@@ -450,10 +450,13 @@ void main(void)
     tv.setSelectedRange(Range.make((i32)3, (i32)3));
     w32CtrlKey(win.handle, (i32)tv.index, (i32)98, (i32)0);
     ck(boldAt(tv, (i32)3) && !boldAt(tv, (i32)0), "Control-B in the native view: the selection bold");
+    String* beforeChords = tv.text();
     w32CtrlKey(win.handle, (i32)tv.index, (i32)105, (i32)0);
     w32CtrlKey(win.handle, (i32)tv.index, (i32)117, (i32)0);
     UXTextStyle* ks = UXTextStyle.at(tv.attributedText(), (i32)3);
     ck(ks.italic && ks.underline, "...Control-I and Control-U");
+    ck(tv.text().equals(beforeChords) && tv.selectedRange().loc == (i32)3 && tv.selectedRange().len == (i32)3,
+       "...and no character typed by them (Control-I's Tab over the selection on real Windows)");
 
     // ---- the full set: headings, fonts, sizes, colours, highlights, alignment, indents ----
     W32Probe* probe = new W32Probe();

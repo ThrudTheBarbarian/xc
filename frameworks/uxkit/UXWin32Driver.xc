@@ -2370,8 +2370,22 @@ class W32TextView : Object
         }
     }
 // A text view's RichEdit: its own proc, and after a paint the placeholder while the text is empty.
+// Control-B, -I and -U are the toolkit's (the message loop toggles the style and consumes the key), but
+// the characters those chords make (2, a Tab, 21) can still reach the RichEdit by another way than the
+// loop (on real Windows a Control-I typed a Tab over the selection): with Control held and Alt not,
+// they are dropped here.  A Tab key without Control, and Control-Tab (taken in the loop), are not
+// these.
 pointer w32RichProc(pointer hwnd, u32 msg, pointer wp, pointer lp)
     {
+    if (msg == (u32)WM_CHAR || msg == (u32)$0286 || msg == (u32)$0109) // WM_CHAR, WM_IME_CHAR, WM_UNICHAR
+        {
+        u32 ch = (u32)(u64)wp;
+        if ((ch == (u32)$02 || ch == (u32)$09 || ch == (u32)$15) &&
+            (i32)GetKeyState((i32)$11) < (i32)0 && (i32)GetKeyState((i32)$12) >= (i32)0)
+            {
+            return (pointer)0;
+            }
+        }
     pointer res = CallWindowProcA(gW32RichProc, hwnd, msg, wp, lp);
     if (msg == (u32)WM_PAINT)
         {
