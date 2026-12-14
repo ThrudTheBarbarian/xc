@@ -5990,6 +5990,12 @@ class ClassInfo
                 IRValue* addr = (n == _cmpLhs && _cmpAddr != 0) ? takeCmpAddr() : lowerExpr(n.kid((u32)0));
                 if (_failed)
                     return (IRValue*)0;
+                // `*p` of a class pointer IS the instance p points to, reached
+                // by its address as an element of `new Cell[6]` is: loading
+                // read its first word (the class pointer) and copied from
+                // there (#1532). As the reference.
+                if (classFor(stripQual(n.ty())) != 0 && !Types.isPointer(n.ty()))
+                    return addr;
                 return loadThrough(addr, n.ty());
                 }
             return lowerUnary(n);

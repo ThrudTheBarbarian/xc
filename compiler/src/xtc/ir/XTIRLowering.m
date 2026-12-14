@@ -6643,6 +6643,12 @@ static XTIROpcode binaryOpcodeFor(XTBinaryOp op, XTType* resolvedType, BOOL* isC
                            operands:@[ [XTIROperand useWithValueId:operand.valueId] ]];
     case XTUnaryOpDeref:
         {
+        // `*p` of a class pointer IS the instance p points to, reached by its
+        // address as an element of `new Cell[6]` is: loading read its first
+        // word (the class pointer) and copied from there (#1532). As the port.
+        if (node.resolvedType.kind == XTTypeKindClass && ![node.resolvedType isKindOfClass:[XTPointerType class]]
+            && operand.type.kind == XTIRTypeKindPtr)
+            return operand;
         // `@p` is a pointer dereference. If the operand is
         // integer-typed (e.g. `@$D01A` where the operand was
         // a u16 literal), insert an IntToPtr so Load sees a
