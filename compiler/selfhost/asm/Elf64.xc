@@ -1289,7 +1289,11 @@ class ElfSharedInfo
         names.add((Object*)String.withCString(".rela.dyn"));
         names.add((Object*)String.withCString(".text"));
         names.add((Object*)String.withCString(".data"));
-        names.add((Object*)String.withCString(".bss"));
+        // .bss (SHT_NOBITS) describes the trailing zero run of .data, and has a
+        // header, and so a name and an index, only when there is such a run.
+        u32 bssSz = data.length() > dataFileSz ? data.length() - dataFileSz : (u32)0;
+        if (bssSz > (u32)0)
+            names.add((Object*)String.withCString(".bss"));
         names.add((Object*)String.withCString(".got"));
         names.add((Object*)String.withCString(".dynamic"));
         names.add((Object*)String.withCString(".symtab"));
@@ -1336,24 +1340,24 @@ class ElfSharedInfo
               dataAddr, dataAddr, dataFileSz, (u32)0, (u32)0, (u32)16, (u32)0);
         // .bss (SHT_NOBITS) describes the trailing zero run: .data holds only
         // the bytes in the file, so its header no longer counts bytes past the
-        // file (the x86-64 half of 642). Emitted only when there are such bytes.
-        u32 bssSz = data.length() > dataFileSz ? data.length() - dataFileSz : (u32)0;
+        // file (the x86-64 half of 642). Emitted only when there are such bytes,
+        // and then the sections after it are one index further on; the headers
+        // are written in the names' order, so each is found by its name.
+        u32 bssAt = bssSz > (u32)0 ? (u32)1 : (u32)0;
         if (bssSz > (u32)0)
-            shdrE(ElfDyn.lookup(shName, (String*)names.get((u32)7)), (u32)8, (u32)3,
+            shdrE(ElfDyn.lookup(shName, String.withCString(".bss")), (u32)8, (u32)3,
                   dataAddr + dataFileSz, dataAddr + dataFileSz, bssSz, (u32)0, (u32)0, (u32)16, (u32)0);
-        // The shdr CALL ORDER is the section index, so .bss (index 7 here) shifts
-        // the rest by one: .got is 8, .dynamic 9, .symtab 10, .strtab 11.
-        shdrE(ElfDyn.lookup(shName, (String*)names.get((u32)8)), (u32)1, (u32)3,
+        shdrE(ElfDyn.lookup(shName, String.withCString(".got")), (u32)1, (u32)3,
               gotOff, gotOff, ngot * (u32)8, (u32)0, (u32)0, (u32)8, (u32)8);
-        shdrE(ElfDyn.lookup(shName, (String*)names.get((u32)9)), (u32)6, (u32)3,
+        shdrE(ElfDyn.lookup(shName, String.withCString(".dynamic")), (u32)6, (u32)3,
               dynOff, dynOff, nDyn * (u32)DYN_SZ, (u32)2, (u32)0, (u32)8, (u32)DYN_SZ);
-        u32 strtabIdx = (u32)11;
-        shdrE(ElfDyn.lookup(shName, (String*)names.get((u32)10)), (u32)2, (u32)0,
+        u32 strtabIdx = (u32)10 + bssAt;
+        shdrE(ElfDyn.lookup(shName, String.withCString(".symtab")), (u32)2, (u32)0,
               (u32)0, symtabOff, symtab.length(), strtabIdx, (u32)1, (u32)8, (u32)SYM_SZ);
-        shdrE(ElfDyn.lookup(shName, (String*)names.get((u32)11)), (u32)3, (u32)0,
+        shdrE(ElfDyn.lookup(shName, String.withCString(".strtab")), (u32)3, (u32)0,
               (u32)0, strtabOff, strtab.length(), (u32)0, (u32)0, (u32)1, (u32)0);
         if (hasIface)
-            shdrE(ElfDyn.lookup(shName, (String*)names.get((u32)12)), (u32)1, (u32)0,
+            shdrE(ElfDyn.lookup(shName, String.withCString(".xtc.iface")), (u32)1, (u32)0,
                   (u32)0, ifaceOff, iface.count(), (u32)0, (u32)0, (u32)1, (u32)0);
         if (dwarf != (DwarfWriter*)0)
             for (u32 k = (u32)0; k < (u32)5; k = k + (u32)1)
