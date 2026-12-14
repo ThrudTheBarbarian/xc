@@ -119,6 +119,29 @@ The shortcut off Apple's platforms, in place of the one
 have them. A key of 0 gives the item no shortcut there, for a Mac-only one.
 Returns the item.
 
+### setIdent
+
+```c
+UXMenuItem* setIdent(u8* i)
+```
+
+The command's stable name, which its shortcut is kept under in
+[`UXShortcuts`](/compiler/api/uxkit/uxshortcuts/): a dotted name that stays the
+same when the title is renamed or translated, such as `"view.hideSidebar"`.
+Returns the item.
+
+### identifier
+
+```c
+u8* identifier(void)
+```
+
+The name its shortcut is kept under: its ident; else, for a platform item
+(`setRole`), `"edit.copy"`, `"app.quit"`, `"window.minimize"` and so on; else
+its action name; else its menu path, such as `"Format/Show Fonts"`. The menu
+path breaks on a rename or a translation, so it's noted in
+`UXShortcuts.unnamed`.
+
 ### shortcutKeyFor
 
 ```c
@@ -128,7 +151,9 @@ i32 shortcutModsFor(bool apple)
 
 The shortcut's key (a [`UXMenuKey`](/compiler/api/uxkit/uxmenukey/) key byte,
 0 for none) and modifier keys (`UX_MOD_*`, as an event carries them) on Apple's
-platforms (`apple`) or elsewhere.
+platforms (`apple`) or elsewhere: the user's or the app's choice in
+[`UXShortcuts`](/compiler/api/uxkit/uxshortcuts/) where `apple` is this
+platform's side, else the item's own.
 
 ### setRole
 

@@ -172,6 +172,8 @@ i32 InternalGetWindowText(pointer hwnd, pointer ws, i32 cap); // the stored UTF-
 i32 GetWindowTextLengthW(pointer hwnd);
 i32 GetTextExtentPoint32W(pointer hdc, pointer ws, i32 n, pointer size);
 i32 AppendMenuW(pointer menu, u32 flags, pointer idOrSubmenu, pointer ws);
+i32 ModifyMenuW(pointer menu, u32 position, u32 flags, pointer idOrSubmenu, pointer ws);
+u32 GetMenuState(pointer menu, u32 id, u32 flags);
 i32 MessageBoxW(pointer hwnd, pointer ws, pointer caption, u32 type);
 
 // GDI

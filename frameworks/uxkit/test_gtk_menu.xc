@@ -100,7 +100,7 @@ void main(void)
     edit.addItem((u8*)"Redo", &c.onRedo).setShortcut((u8)'Z', true);
     // Option, Control and a key without a character (setShortcutMods), read as off Apple's platforms
     UXMenu* mb = bar.addMenu((u8*)"Mailbox");
-    mb.addItem((u8*)"Raw Source", &c.onNew).setShortcutMods((u16)'U', (i32)(UX_MOD_OPTION | UX_MOD_COMMAND));
+    mb.addItem((u8*)"Raw Source", &c.onNew).setIdent((u8*)"mail.rawSource").setShortcutMods((u16)'U', (i32)(UX_MOD_OPTION | UX_MOD_COMMAND));
     mb.addItem((u8*)"Previous Mailbox", &c.onNew).setShortcutMods((u16)'[', (i32)(UX_MOD_CONTROL | UX_MOD_COMMAND));
     mb.addItem((u8*)"Delete", &c.onNew).setShortcutMods((u16)UX_KEY_BACKSPACE, (i32)UX_MOD_COMMAND);
     app.setMenuBar(bar);
@@ -131,6 +131,19 @@ void main(void)
     ck(ux_gtk_menu_test_trigger(win.handle, (i32)4, &acc[(i32)0], (i32)64) == (i32)1 && hasIn(&acc[(i32)0], (u8*)"<Control>") &&
        hasIn(&acc[(i32)0], (u8*)"BackSpace"),
        "...and <Control>BackSpace", (i32)acc[(i32)0]);
+    // the user gives Raw Source another shortcut while the app runs (UXShortcuts): the bar takes it
+    UXShortcuts.setOverride((u8*)"mail.rawSource", (u16)'R', (i32)(UX_MOD_CTRL | UX_MOD_SHIFT));
+    ck(ux_gtk_menu_test_accel((i32)3, (i32)0, &acc[(i32)0], (i32)64) == (i32)1 && streq(&acc[(i32)0], (u8*)"<Control><Shift>r"),
+       "changed: Raw Source shows <Control><Shift>r", (i32)acc[(i32)0]);
+    ck(ux_gtk_menu_test_trigger(win.handle, (i32)2, &acc[(i32)0], (i32)64) == (i32)1 && hasIn(&acc[(i32)0], (u8*)"<Control>") &&
+       hasIn(&acc[(i32)0], (u8*)"<Shift>") && !hasIn(&acc[(i32)0], (u8*)"<Alt>") && hasIn(&acc[(i32)0], (u8*)">r"),
+       "changed: the window's key trigger is <Control><Shift>r", (i32)acc[(i32)0]);
+
+    ck(ux_gtk_menu_test_shortcuts(win.handle, (i32)-1) == (i32)5 && ux_gtk_menu_test_titles(win.handle) == (i32)4,
+       "changed: still five shortcuts and four titles", ux_gtk_menu_test_shortcuts(win.handle, (i32)-1));
+    UXShortcuts.clearOverride((u8*)"mail.rawSource");
+    ck(ux_gtk_menu_test_accel((i32)3, (i32)0, &acc[(i32)0], (i32)64) == (i32)1 && streq(&acc[(i32)0], (u8*)"<Control><Alt>u"),
+       "cleared: Raw Source shows <Control><Alt>u again", (i32)acc[(i32)0]);
     ux_gtk_menu_test_shortcuts(win.handle, (i32)1);
     ck(gRedo == (i32)1 && gUndo == (i32)0, "the Redo shortcut fires Redo", gRedo * (i32)10 + gUndo);
     ux_gtk_menu_test_activate((i32)0, (i32)0);

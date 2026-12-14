@@ -13,6 +13,8 @@
 #import "UXControl.xc"
 #import "UXString.xc" // UXStr.keep: the strings it is given are its own copies
 #import "UXViewDriver.xc"
+#import "UXShortcuts.xc" // the layered shortcuts (UXShortcuts.resolve)
+#import "NotificationCenter.xc"
 #import "Array.xc"
 
 class UXMenuItem : Object
@@ -20,13 +22,18 @@ class UXMenuItem : Object
     u8* ownTitle; // the copy of title this object keeps (freed with it)
     u8* ownName; // the copy of name this object keeps (freed with it)
     u8* ownRole; // the copy of role this object keeps (freed with it)
+    u8* ownIdent; // the copy of ident this object keeps (freed with it)
     void dealloc(void)
         {
         UXStr.drop(ownTitle);
         UXStr.drop(ownName);
         UXStr.drop(ownRole);
+        UXStr.drop(ownIdent);
         }
     u8* title;
+    u8* ident;     // the command's stable name (setIdent; "" = none: identifier works one out)
+    String* pathIdent; // the menu path standing in for a missing ident (UXMenu.assignPaths), or 0
+    String* roleId;    // the name a platform item's shortcut is kept under ("edit.copy"; setRole), or 0
     u8* name;      // the action this item carries, by name (the loader's; "" = none)
     bool isSeparator;
     bool enabled;
@@ -59,6 +66,60 @@ class UXMenuItem : Object
         role = (u8*)"";
         sub = (UXMenu*)0;
         endMark = false;
+        ident = (u8*)"";
+        pathIdent = (String*)0;
+        roleId = (String*)0;
+        }
+
+    // The command's stable name, which its shortcut is kept under (UXShortcuts): a dotted name that
+    // stays the same when the title is renamed or translated ("view.hideSidebar", "mail.rawSource").
+    // Returns the item.
+    UXMenuItem* setIdent(u8* i)
+        {
+        ownIdent = UXStr.keep(i); // the previous copy is not freed: a caller may still hold identifier()
+        ident = i != (u8*)0 ? ownIdent : (u8*)"";
+        return self;
+        }
+    // The name its shortcut is kept under: its ident; else, for a platform item (setRole), "edit.copy",
+    // "app.quit", "window.minimize" and so on; else its action name; else its menu path ("Format/Show
+    // Fonts"), which breaks on a rename or a translation and is warned about (UXShortcuts.warnUnnamed).
+    // "" for a separator, or an item in no menu yet with none of these.
+    u8* identifier(void)
+        {
+        if (ident[0] != (u8)0)
+            {
+            return ident;
+            }
+        if (role[0] != (u8)0)
+            {
+            if (roleId == (String*)0)
+                {
+                roleId = UXMenuItem.roleIdent(role);
+                }
+            return roleId.cString();
+            }
+        if (name[0] != (u8)0)
+            {
+            return name;
+            }
+        if (pathIdent != (String*)0 && !isSeparator)
+            {
+            UXShortcuts.warnUnnamed(pathIdent.cString());
+            return pathIdent.cString();
+            }
+        return (u8*)"";
+        }
+    static String* roleIdent(u8* r)
+        {
+        if (uxIsEditRole(r))
+            {
+            return String.withFormat("edit.%s", r);
+            }
+        if (UXStr.same(r, (u8*)"minimize") || UXStr.same(r, (u8*)"zoom") || UXStr.same(r, (u8*)"front"))
+            {
+            return String.withFormat("window.%s", r);
+            }
+        return String.withFormat("app.%s", r);
         }
 
     // The menu this item opens, or 0 for an ordinary item.
@@ -78,6 +139,7 @@ class UXMenuItem : Object
         {
         ownRole = UXStr.keep(r); // the previous copy is not freed: a menu built from it may hold it
         role = r != (u8*)0 ? ownRole : (u8*)"";
+        roleId = (String*)0; // worked out again (identifier)
         return self;
         }
 
@@ -127,13 +189,39 @@ class UXMenuItem : Object
         }
     // The shortcut's key and modifier keys (UX_MOD_*, as an event carries them) where `apple` (Command is
     // the command key) or elsewhere; key 0 when it has none there.
+    // The user's and the application's choices (UXShortcuts) come first where `apple` is this platform's.
     u8 shortcutKeyFor(bool apple)
         {
-        return UXMenuKey.resolveKey(key, keyMods, otherSet, otherKey, otherMods, apple);
+        u8 k = (u8)0;
+        UXShortcuts.resolve(self.identifier(), key, keyMods, otherSet, otherKey, otherMods, apple, &k);
+        return k;
         }
     i32 shortcutModsFor(bool apple)
         {
-        return UXMenuKey.resolveMods(key, keyMods, otherSet, otherKey, otherMods, apple);
+        u8 k = (u8)0;
+        return UXShortcuts.resolve(self.identifier(), key, keyMods, otherSet, otherKey, otherMods, apple, &k);
+        }
+    // The shortcut the user's or the application's layer gives it on this platform, if one does
+    // (*k 0: none at all there).
+    bool layered(u8* k, i32* m)
+        {
+        u8* id = self.identifier();
+        if (id[0] == (u8)0)
+            {
+            return false;
+            }
+        UXShortcutEntry* e = UXShortcuts.user().find(id);
+        if (e == (UXShortcutEntry*)0 && gUXScPreset != (UXShortcutTable*)0)
+            {
+            e = gUXScPreset.find(id);
+            }
+        if (e == (UXShortcutEntry*)0)
+            {
+            return false;
+            }
+        *k = e.key;
+        *m = e.mods;
+        return true;
         }
 
     void setAction(callback a void(UXMenuItem* sender))
@@ -208,7 +296,31 @@ class UXMenuItem : Object
         }
     u8* encodedLeaf(bool on)
         {
-        if (on && !checked && key == (u8)0 && !otherSet)
+        // the shortcut as the layers have it: a user's or a preset's choice stands in for the code's on
+        // this platform's side of the encoding (the Mac's where this is Apple's, the other otherwise)
+        u8 ek = key;
+        i32 ekm = keyMods;
+        bool eos = otherSet;
+        u8 eok = otherKey;
+        i32 eom = otherMods;
+        u8 lk = (u8)0;
+        i32 lm = (i32)0;
+        if (self.layered(&lk, &lm))
+            {
+            bool web = UXStr.same(UXShortcuts.family(), (u8*)"web"); // the page reads either side, as its browser is
+            if (UXShortcuts.appleSide() || web)
+                {
+                ek = lk;
+                ekm = UXShortcuts.forSide(lm, true);
+                }
+            if (!UXShortcuts.appleSide() || web)
+                {
+                eos = true;
+                eok = lk;
+                eom = UXShortcuts.forSide(lm, false);
+                }
+            }
+        if (on && !checked && ek == (u8)0 && !eos)
             {
             return title;
             }
@@ -231,24 +343,24 @@ class UXMenuItem : Object
             }
         // the shortcut: a tab, the Mac's markers and key, then any shortcut of its own elsewhere
         // (UXMenuKey reads it back)
-        if (key != (u8)0 || otherSet)
+        if (ek != (u8)0 || eos)
             {
             b[at] = (u8)9;
             at = at + (u16)1;
-            if (key != (u8)0)
+            if (ek != (u8)0)
                 {
-                at = self.putMarks(b, at, keyMods, true);
-                b[at] = key;
+                at = self.putMarks(b, at, ekm, true);
+                b[at] = ek;
                 at = at + (u16)1;
                 }
-            if (otherSet)
+            if (eos)
                 {
                 b[at] = (u8)UX_MK_OTHER;
                 at = at + (u16)1;
-                if (otherKey != (u8)0)
+                if (eok != (u8)0)
                     {
-                    at = self.putMarks(b, at, otherMods, false);
-                    b[at] = otherKey;
+                    at = self.putMarks(b, at, eom, false);
+                    b[at] = eok;
                     at = at + (u16)1;
                     }
                 }
@@ -386,6 +498,28 @@ class UXMenuItem : Object
         return (i32)-1;
         }
     // Whether the backend shows submenus (else a submenu is listed in line under a header).
+    // Each item with no name of its own gets its menu path ("Format/Show Fonts") to stand in for one
+    // (UXMenuItem.identifier); a submenu's under its own title.
+    void assignPaths(u8* prefix)
+        {
+        for (u32 i = (u32)0; i < items.count(); i = i + (u32)1)
+            {
+            UXMenuItem* it = (UXMenuItem* ?)items.get(i);
+            if (it.isSeparator)
+                {
+                continue;
+                }
+            String* p = prefix != (u8*)0 && prefix[0] != (u8)0 ? String.withFormat("%s/%s", prefix, it.title) : String.withCString(it.title);
+            if (it.sub != (UXMenu*)0)
+                {
+                it.sub.assignPaths(p.cString());
+                }
+            else
+                {
+                it.pathIdent = p;
+                }
+            }
+        }
     static bool backendHasSubmenus(void)
         {
         if (gDriver == (UXViewDriver*)0)
@@ -562,11 +696,15 @@ void uxMenuPicked(i32 pick)
     {
     Array<UXMenu>* menus;
     pointer tree; // the OBJECT tree menu_build gave us; GEM owns its contents
+    i32 installedW; // install's screen width, for building it again
+    bool watching;  // it follows UXShortcutsDidChangeNotification
 
     void init(void)
         {
         menus = new Array();
         tree = (pointer)0;
+        installedW = (i32)0;
+        watching = false;
         }
 
     UXMenu* addMenu(u8* title)
@@ -607,9 +745,17 @@ void uxMenuPicked(i32 pick)
         UXMenuDef* d = (UXMenuDef*)defs;
 
         bool nested = UXMenu.backendHasSubmenus();
+        installedW = screenW;
+        if (!watching)
+            {
+            watching = true; // a changed shortcut reaches the menus at once (shortcutsChanged)
+            NotificationCenter.shared().addObserver((Object*)self, &self.shortcutsChanged,
+                                                    String.withCString(UXShortcutsDidChangeNotification), (Object*)0);
+            }
         for (u16 i = (u16)0; i < n; i++)
             {
             UXMenu* m = (UXMenu* ?)menus.get(i);
+            m.assignPaths(m.title);
             Array<UXMenuItem>* flat = m.flatten(); // a submenu's entries in line, between its markers
             u16 ni = flat.count();
             pointer strs = malloc((u32)ni * (u32)sizeof(pointer)); // char*[] — pointer-width, NOT 4
@@ -650,6 +796,53 @@ void uxMenuPicked(i32 pick)
                 }
             }
         gDriver.menuShow(tree, (i32)1);
+        }
+
+    // A shortcut changed (UXShortcuts): each item it names takes it in place where the backend can
+    // (menuSetShortcut), else the bar is built again.  An ident of "" means any may have changed.
+    void shortcutsChanged(Notification* note)
+        {
+        if (tree == (pointer)0)
+            {
+            return;
+            }
+        u8* id = (u8*)"";
+        Map* info = note.userInfo;
+        if (info != (Map*)0)
+            {
+            String* s = (String* ?)info.get(String.withCString((u8*)"ident"));
+            if (s != (String*)0)
+                {
+                id = s.cString();
+                }
+            }
+        callback set void(pointer menu, i32 titleOrd, i32 itemOrd, u8* encoded) = &gDriver.menuSetShortcut;
+        if (!set)
+            {
+            self.install(installedW);
+            return;
+            }
+        bool nested = UXMenu.backendHasSubmenus();
+        for (u32 t = (u32)0; t < menus.count(); t = t + (u32)1)
+            {
+            UXMenu* m = (UXMenu* ?)menus.get(t);
+            if (m.flatItems == (Array<UXMenuItem>*)0)
+                {
+                continue;
+                }
+            for (u32 j = (u32)0; j < m.flatItems.count(); j = j + (u32)1)
+                {
+                UXMenuItem* it = (UXMenuItem* ?)m.flatItems.get(j);
+                if (it.isSeparator || it.endMark || it.sub != (UXMenu*)0)
+                    {
+                    continue;
+                    }
+                if (id[0] == (u8)0 || UXStr.same(it.identifier(), id))
+                    {
+                    set(tree, (i32)t, (i32)j, nested ? it.encoded() : it.encodedFlat());
+                    }
+                }
+            }
         }
 
     // MN_SELECTED: msg[3] = title OBJECT index, msg[4] = item OBJECT index.

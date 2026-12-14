@@ -129,7 +129,7 @@ class Controller : Object<UXApplicationDelegate>
         UXMenu* edit = bar.addMenu((u8*)"Edit");
         edit.addItem((u8*)"Cut", &self.onCut).setShortcut((u8)'X', false);
         UXMenu* mb = bar.addMenu((u8*)"Mailbox");
-        mb.addItem((u8*)"Raw Source", &self.onNew).setShortcutMods((u16)'U', (i32)(UX_MOD_OPTION | UX_MOD_COMMAND));
+        mb.addItem((u8*)"Raw Source", &self.onNew).setIdent((u8*)"mail.rawSource").setShortcutMods((u16)'U', (i32)(UX_MOD_OPTION | UX_MOD_COMMAND));
         mb.addItem((u8*)"Previous Mailbox", &self.onNew).setShortcutMods((u16)'[', (i32)(UX_MOD_CONTROL | UX_MOD_COMMAND));
         mb.addItem((u8*)"Delete", &self.onNew).setShortcutMods((u16)UX_KEY_BACKSPACE, (i32)UX_MOD_COMMAND);
         mb.addItem((u8*)"Mac Only", &self.onNew).setShortcutMods((u16)'J', (i32)(UX_MOD_OPTION | UX_MOD_COMMAND)).setShortcutElsewhere((u16)0, (i32)0);
@@ -158,6 +158,17 @@ class Controller : Object<UXApplicationDelegate>
         Stdio.printf("ctrl+[ alone chooses item %d (none -1)\n", pressKey(drv, mh, true, false, false, (u32)$DB, (i32)2));
         Stdio.printf("ctrl+alt+J chooses item %d (none -1: Mac only)\n", pressKey(drv, mh, true, true, false, (u32)$4A, (i32)2));
         Stdio.printf("F5 chooses item %d (Get Mail 4)\n", pressKey(drv, mh, false, false, false, (u32)$74, (i32)2));
+        // the user gives Raw Source another shortcut while the app runs (UXShortcuts): label and table follow
+        UXShortcuts.setOverride((u8*)"mail.rawSource", (u16)'R', (i32)(UX_MOD_CTRL | UX_MOD_SHIFT));
+        GetMenuStringA(GetMenu(mh), (u32)513, &lab[(i32)0], (i32)64, (u32)0);
+        Stdio.printf("changed: raw source shows: %s\n", &lab[(i32)0]);
+        Stdio.printf("changed: accelerator %d/%d\n", accelOf((i32)513) / (i32)65536, accelOf((i32)513) % (i32)65536);
+        Stdio.printf("changed: ctrl+shift+R chooses item %d (Raw Source 0)\n", pressKey(drv, mh, true, false, true, (u32)$52, (i32)2));
+        Stdio.printf("changed: ctrl+alt+U chooses item %d (none -1)\n", pressKey(drv, mh, true, true, false, (u32)$55, (i32)2));
+        Stdio.printf("changed: F5 still chooses item %d (Get Mail 4)\n", pressKey(drv, mh, false, false, false, (u32)$74, (i32)2));
+        UXShortcuts.clearOverride((u8*)"mail.rawSource");
+        GetMenuStringA(GetMenu(mh), (u32)513, &lab[(i32)0], (i32)64, (u32)0);
+        Stdio.printf("cleared: raw source shows: %s\n", &lab[(i32)0]);
         }
 
         // The OS delivers two menu picks, then a quit.  ids encode (title,item)+1:

@@ -65,6 +65,14 @@
       pressIt(mac ? { key: 'u', code: 'KeyU', metaKey: true } : { key: 'u', code: 'KeyU', ctrlKey: true }); // without Option: not it
       const g2 = uxMenuPicks.slice(b2).map((p) => p[0] * 10 + p[1]);
       want(g2.length === 3 && g2[0] === 30 && g2[1] === 31 && g2[2] === 32, 'the new shortcuts picked ' + JSON.stringify(g2));
+      // a shortcut the user changed while the app ran (UXShortcuts): shown, and the new chord takes it
+      want(document.querySelectorAll('.ux-menubar').length === 1, 'the bar built again left ' + document.querySelectorAll('.ux-menubar').length + ' bars');
+      want(label(3) === (mac ? '\u2325\u2318Y' : 'Ctrl+Alt+Y'), 'Reply All (changed) shows ' + label(3));
+      const b3 = uxMenuPicks.length;
+      pressIt(mac ? { key: '\u00a5', code: 'KeyY', altKey: true, metaKey: true } : { key: 'y', code: 'KeyY', altKey: true, ctrlKey: true });
+      pressIt(mac ? { key: 'R', code: 'KeyR', shiftKey: true, metaKey: true } : { key: 'R', code: 'KeyR', shiftKey: true, ctrlKey: true }); // the old one: not it
+      const g3 = uxMenuPicks.slice(b3).map((p) => p[0] * 10 + p[1]);
+      want(g3.length === 1 && g3[0] === 33, 'the changed shortcut picked ' + JSON.stringify(g3));
       uxPage.menuState({ t: 1, j: 1, what: 1, on: 1 });
       want(!items(1)[1].classList.contains('disabled'), 'a state change does not ungrey Rulers');
       document.title = fails.length ? 'FAIL: ' + fails.join('; ') : 'PASS: a DOM menu bar -- opens, follows the pointer, picks, refuses a greyed item, closes on Escape, takes its shortcuts';

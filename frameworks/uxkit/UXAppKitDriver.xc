@@ -118,6 +118,7 @@ i32 ux_ak_quit(void); // nonzero once the close box was hit
 void ux_ak_stop(void);
 void ux_ak_menu_item_key(pointer sub, i32 tag, i32 key, i32 shift);
 void ux_ak_menu_item_keymods(pointer sub, i32 tag, i32 key, i32 mods);
+void ux_ak_menu_set_keymods(pointer bar, i32 tag, i32 key, i32 mods);
 void ux_ak_set_dispatch(pointer fn);
 void ux_ak_set_file_drop(pointer fn); // files dropped on a window: xgAKFileDrop
 void ux_ak_set_item_drop(pointer fn); // a table row dropped on a window: xgAKItemDrop
@@ -3603,6 +3604,12 @@ class UXAppKitDriver : Object<UXViewDriver>
     void menuCheck(pointer menu, i32 titleOrd, i32 itemOrd, i32 on)
         {
         ux_ak_menu_check(menu, self.menuTag(titleOrd, itemOrd), on);
+        }
+    // a changed shortcut, in place: the item's key equivalent and its modifiers (none: cleared)
+    void menuSetShortcut(pointer menu, i32 titleOrd, i32 itemOrd, u8* encoded)
+        {
+        u8* text = encoded[0] == (u8)1 || encoded[0] == (u8)2 ? &encoded[1] : encoded;
+        ux_ak_menu_set_keymods(menu, self.menuTag(titleOrd, itemOrd), (i32)UXMenuKey.keyFor(text, true), UXMenuKey.modsFor(text, true));
         }
     void menuEnable(pointer menu, i32 titleOrd, i32 itemOrd, i32 on)
         {

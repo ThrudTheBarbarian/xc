@@ -72,11 +72,16 @@ void main(void)
     mb.addItem((u8*)"Raw Source", &c.onOther).setShortcutMods((u16)'U', (i32)(UX_MOD_OPTION | UX_MOD_COMMAND));
     mb.addItem((u8*)"Previous Mailbox", &c.onOther).setShortcutMods((u16)'[', (i32)(UX_MOD_CONTROL | UX_MOD_COMMAND));
     mb.addItem((u8*)"Delete", &c.onOther).setShortcutMods((u16)UX_KEY_BACKSPACE, (i32)UX_MOD_COMMAND);
+    mb.addItem((u8*)"Reply All", &c.onOther).setIdent((u8*)"mail.replyAll").setShortcutMods((u16)'R', (i32)(UX_MOD_SHIFT | UX_MOD_COMMAND));
     app.setMenuBar(bar);
+    // the user gives Reply All another shortcut while the app runs (UXShortcuts): the page's bar takes it
+    UXShortcuts.setOverride((u8*)"mail.replyAll", (u16)'Y',
+                            UXShortcuts.appleSide() ? (i32)(UX_MOD_CMD | UX_MOD_ALT) : (i32)(UX_MOD_CTRL | UX_MOD_ALT));
     if (ux_test_menu((i32)-1, (i32)0) >= (i32)0)
         {
         // the node rig: what the page was handed
         ck(ux_test_menu((i32)-1, (i32)0) == (i32)4, "the page gets four titles", ux_test_menu((i32)-1, (i32)0));
+        ck(ux_test_menu((i32)3, (i32)-1) == (i32)4, "...the bar built again for the changed shortcut has Mailbox's four", ux_test_menu((i32)3, (i32)-1));
         ck(sameText((i32)2, (i32)0, (u8*)"Undo"), "a shortcut is not part of the item's text", (i32)0);
         ck(sameText((i32)0, (i32)-1, (u8*)"File") && sameText((i32)1, (i32)-1, (u8*)"View"), "titled File and View", (i32)0);
         ck(ux_test_menu((i32)0, (i32)-1) == (i32)3, "File has three entries", ux_test_menu((i32)0, (i32)-1));

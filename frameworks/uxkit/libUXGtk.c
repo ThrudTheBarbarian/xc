@@ -1734,20 +1734,14 @@ int ux_gtk_menu_test_where(int t, int j, char* out, int cap)
     }
 /* Put the bar at the top of a window: the window's child becomes a vertical box of the bar and the
  * content, and the window grows by the bar's height so the content keeps its size. */
-static void menu_attach(int h)
+/* The window's menu shortcuts as a controller of the current bar's (any older one replaced). */
+static void menu_keys(int h)
     {
-    if (!gMenu || !gWin[h] || gMenuBar[h])
-        return;
-    GtkWidget* bar = gtk_popover_menu_bar_new_from_model(G_MENU_MODEL(gMenu->model));
-    GtkWidget* box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
-    GtkWidget* fix = GTK_WIDGET(gFix[h]);
-    g_object_ref(fix);
-    gtk_window_set_child(gWin[h], NULL);
-    gtk_box_append(GTK_BOX(box), bar);
-    gtk_box_append(GTK_BOX(box), fix);
-    g_object_unref(fix);
-    gtk_window_set_child(gWin[h], box);
-    gtk_widget_insert_action_group(GTK_WIDGET(gWin[h]), "ux", G_ACTION_GROUP(gMenuActions));
+    if (gKeyCtl[h])
+        {
+        gtk_widget_remove_controller(GTK_WIDGET(gWin[h]), gKeyCtl[h]);
+        gKeyCtl[h] = NULL;
+        }
     if (gKeyN > 0)
         {
         GtkEventController* keys = gtk_shortcut_controller_new();
@@ -1759,6 +1753,30 @@ static void menu_attach(int h)
         gtk_widget_add_controller(GTK_WIDGET(gWin[h]), keys);
         gKeyCtl[h] = keys;
         }
+    }
+static void menu_attach(int h)
+    {
+    if (!gMenu || !gWin[h])
+        return;
+    if (gMenuBar[h])
+        {
+        /* a bar built again (a changed shortcut): the window's bar takes the new model, actions and keys */
+        gtk_popover_menu_bar_set_menu_model(GTK_POPOVER_MENU_BAR(gMenuBar[h]), G_MENU_MODEL(gMenu->model));
+        gtk_widget_insert_action_group(GTK_WIDGET(gWin[h]), "ux", G_ACTION_GROUP(gMenuActions));
+        menu_keys(h);
+        return;
+        }
+    GtkWidget* bar = gtk_popover_menu_bar_new_from_model(G_MENU_MODEL(gMenu->model));
+    GtkWidget* box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    GtkWidget* fix = GTK_WIDGET(gFix[h]);
+    g_object_ref(fix);
+    gtk_window_set_child(gWin[h], NULL);
+    gtk_box_append(GTK_BOX(box), bar);
+    gtk_box_append(GTK_BOX(box), fix);
+    g_object_unref(fix);
+    gtk_window_set_child(gWin[h], box);
+    gtk_widget_insert_action_group(GTK_WIDGET(gWin[h]), "ux", G_ACTION_GROUP(gMenuActions));
+    menu_keys(h);
 
     int bh = 0;
     gtk_widget_measure(bar, GTK_ORIENTATION_VERTICAL, -1, NULL, &bh, NULL, NULL);

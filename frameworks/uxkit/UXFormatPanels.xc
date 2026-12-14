@@ -135,8 +135,8 @@ class UXFormatPanels
     // kept alive: their actions are static.
     static void addFormatItems(UXMenu* menu)
         {
-        menu.addItem((u8*)"Show Fonts", &UXFormatPanels.menuShowFonts).setShortcutMods((u16)'T', (i32)UX_MOD_COMMAND);
-        menu.addItem((u8*)"Show Colours", &UXFormatPanels.menuShowColours).setShortcutMods((u16)'C', (i32)(UX_MOD_COMMAND | UX_MOD_SHIFT));
+        menu.addItem((u8*)"Show Fonts", &UXFormatPanels.menuShowFonts).setIdent((u8*)"format.showFonts").setShortcutMods((u16)'T', (i32)UX_MOD_COMMAND);
+        menu.addItem((u8*)"Show Colours", &UXFormatPanels.menuShowColours).setIdent((u8*)"format.showColours").setShortcutMods((u16)'C', (i32)(UX_MOD_COMMAND | UX_MOD_SHIFT));
         }
     static void menuShowFonts(UXMenuItem* mi)
         {

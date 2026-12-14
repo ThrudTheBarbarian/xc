@@ -9353,6 +9353,59 @@ class UXWin32Driver : Object<UXViewDriver>
             }
         return bar;
         }
+    // A changed shortcut, in place: the item's entry in the accelerator table replaced (the table made
+    // again) and its label written again, its check and greying kept.
+    void menuSetShortcut(pointer menu, i32 titleOrd, i32 itemOrd, u8* encoded)
+        {
+        i32 id = self.menuId(titleOrd, itemOrd);
+        u8* text = encoded[0] == (u8)1 || encoded[0] == (u8)2 ? &encoded[1] : encoded;
+        // the entries for this command out, then its new one in
+        i32 kept = (i32)0;
+        for (i32 i = (i32)0; i < gW32AccelN; i = i + (i32)1)
+            {
+            i32 o = i * (i32)6;
+            i32 cmd = (i32)gW32AccelBuf[o + (i32)4] | ((i32)gW32AccelBuf[o + (i32)5] << (i32)8);
+            if (cmd != id)
+                {
+                i32 d = kept * (i32)6;
+                for (i32 b = (i32)0; b < (i32)6; b = b + (i32)1)
+                    {
+                    gW32AccelBuf[d + b] = gW32AccelBuf[o + b];
+                    }
+                kept = kept + (i32)1;
+                }
+            }
+        gW32AccelN = kept;
+        self.accelAdd(text, id);
+        if (gW32Accel != (pointer)0)
+            {
+            DestroyAcceleratorTable(gW32Accel);
+            gW32Accel = (pointer)0;
+            }
+        if (gW32AccelN > (i32)0)
+            {
+            gW32Accel = CreateAcceleratorTableA((pointer)&gW32AccelBuf[(i32)0], gW32AccelN);
+            }
+        // the label: the title and the shortcut spelled out after a tab
+        u32 st = GetMenuState(menu, (u32)id, (u32)MF_BYCOMMAND);
+        if (st == (u32)$FFFFFFFF)
+            {
+            return;
+            }
+        u32 keep = st & ((u32)MF_CHECKED | (u32)MF_GRAYED);
+        u16 b[256];
+        i32 n = (i32)0;
+        u16* w = w32Wide(UXMenuKey.labelledMods(text, (u8*)"\t", (u8*)"Ctrl+", (u8*)"Alt+", (u8*)"Shift+"), (i32)-1, &b[0], (i32)256, &n);
+        ModifyMenuW(menu, (u32)id, (u32)MF_BYCOMMAND | (u32)MF_STRING | keep, (pointer)id, (pointer)w);
+        w32WideDone(w, &b[0]);
+        for (i32 i = (i32)1; i < gW32NextHandle; i = i + (i32)1)
+            {
+            if (gW32Hwnds[i] != (pointer)0 && gW32Menu == menu)
+                {
+                DrawMenuBar(gW32Hwnds[i]);
+                }
+            }
+        }
     // An item's shortcut into the accelerator table being gathered: its virtual key and Control, Alt
     // and Shift as off Apple's platforms (UXMenuKey), firing command `id`.  None for an item without one.
     void accelAdd(u8* text, i32 id)

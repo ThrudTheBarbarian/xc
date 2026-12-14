@@ -4213,6 +4213,30 @@ int ux_ak_test_windows_menu(int titleOrd)
     NSMenu* bar = [NSApp mainMenu];
     return titleOrd >= 0 && titleOrd < [bar numberOfItems] && [NSApp windowsMenu] == [[bar itemAtIndex:titleOrd] submenu];
     }
+/* A built bar's item (any depth) takes a new shortcut, in place; key 0 clears it. */
+void ux_ak_menu_set_keymods(void* bar, int tag, int key, int mods)
+    {
+    NSMenuItem* it = ak_find_tag((__bridge NSMenu*)bar, tag);
+    if (!it)
+        return;
+    if (key <= 0)
+        {
+        [it setKeyEquivalent:@""];
+        [it setKeyEquivalentModifierMask:0];
+        return;
+        }
+    int shift = (mods & 0x03) != 0;
+    unichar c = ak_menu_key_char(key);
+    if (key >= 'A' && key <= 'Z' && !(shift && !(mods & 0x0C)))
+        c = (unichar)(key + 32);
+    [it setKeyEquivalent:[NSString stringWithCharacters:&c length:1]];
+    NSEventModifierFlags f = 0;
+    if (mods & 0x10) f |= NSEventModifierFlagCommand;
+    if (mods & 0x04) f |= NSEventModifierFlagControl;
+    if (mods & 0x08) f |= NSEventModifierFlagOption;
+    if (shift) f |= NSEventModifierFlagShift;
+    [it setKeyEquivalentModifierMask:f];
+    }
 void ux_ak_menu_check(void* bar, int tag, int on)
     {
     NSMenuItem* it = ak_find_tag((__bridge NSMenu*)bar, tag);

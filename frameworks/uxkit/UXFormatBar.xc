@@ -121,6 +121,19 @@ class UXFormatBar : UXView<UXDesignable>
         ownFonts = false;
         refreshing = false;
         self.build();
+        // a changed shortcut (Bold's, say) changes what the tooltips say
+        uxRegisterFormatShortcuts();
+        NotificationCenter.shared().addObserver((Object*)self, &self.shortcutsChanged,
+                                                String.withCString(UXShortcutsDidChangeNotification), (Object*)0);
+        }
+    void shortcutsChanged(Notification* note)
+        {
+        for (u32 i = (u32)0; i < buttons.count(); i = i + (u32)1)
+            {
+            UXFormatButton* b = (UXFormatButton*)buttons.get(i);
+            b.tipFor = (u16)0; // made again when next asked
+            }
+        self.toolTipsChanged();
         }
 
     // ---- what it shows and acts on ------------------------------------------------------------
@@ -523,14 +536,22 @@ class UXFormatBar : UXView<UXDesignable>
         if (cmd == (i32)UX_FMT_CMD_UNDERLINE) { return (u8)'u'; }
         return (u8)0;
         }
+    // The name a command's shortcut is kept under (UXShortcuts), or 0 for one without a shortcut.
+    static u8* identOf(i32 cmd)
+        {
+        if (cmd == (i32)UX_FMT_CMD_BOLD) { return (u8*)"format.bold"; }
+        if (cmd == (i32)UX_FMT_CMD_ITALIC) { return (u8*)"format.italic"; }
+        if (cmd == (i32)UX_FMT_CMD_UNDERLINE) { return (u8*)"format.underline"; }
+        return (u8*)0;
+        }
     // A button's tooltip: its name, and its shortcut as the platform writes it: "Bold (⌘B)" on Apple's
     // platforms, "Bold (Ctrl+B)" elsewhere.
     u8* tipOf(UXFormatButton* b)
         {
         if (b.tip == (u8*)0 || b.tipFor != gUXCommandModifier)
             {
-            bool apple = gUXCommandModifier == (u16)UX_MOD_CMD;
-            u8* key = UXMenuKey.shortcutText(UXFormatBar.keyOf(b.command), apple ? (i32)UX_MOD_CMD : (i32)UX_MOD_CTRL, apple);
+            u8* sid = UXFormatBar.identOf(b.command);
+            u8* key = sid != (u8*)0 ? UXShortcuts.textOf(sid) : (u8*)0; // as the user's choices have it
             String* t = key != (u8*)0 ? String.withFormat("%s (%s)", b.name, key) : String.withCString(b.name);
             UXStr.drop(b.tip);
             b.tip = UXStr.keep(t.cString());

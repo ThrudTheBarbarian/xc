@@ -245,9 +245,10 @@ class UXFindBar : UXView
     // (Shift-Command-G; Shift-F3) step.  The items are added to menu in that order.
     static void addFindItems(UXMenu* menu, UXFindBar* bar)
         {
-        menu.addItem((u8*)"Find…", &bar.menuFind).setShortcutMods((u16)'F', (i32)UX_MOD_COMMAND);
-        menu.addItem((u8*)"Find Next", &bar.menuNext).setShortcutMods((u16)'G', (i32)UX_MOD_COMMAND).setShortcutElsewhere((u16)UX_KEY_F3, (i32)0);
+        menu.addItem((u8*)"Find…", &bar.menuFind).setIdent((u8*)"edit.find").setShortcutMods((u16)'F', (i32)UX_MOD_COMMAND);
+        menu.addItem((u8*)"Find Next", &bar.menuNext).setIdent((u8*)"edit.findNext").setShortcutMods((u16)'G', (i32)UX_MOD_COMMAND).setShortcutElsewhere((u16)UX_KEY_F3, (i32)0);
         menu.addItem((u8*)"Find Previous", &bar.menuPrevious)
+            .setIdent((u8*)"edit.findPrevious")
             .setShortcutMods((u16)'G', (i32)(UX_MOD_COMMAND | UX_MOD_SHIFT))
             .setShortcutElsewhere((u16)UX_KEY_F3, (i32)UX_MOD_SHIFT);
         }

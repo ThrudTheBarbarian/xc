@@ -107,6 +107,10 @@ class UXToolbarItem : Object
     Array<String>* tipTexts;       // ...and their tooltips, kept by identifier through every rearrangement
     bool nativeShown;              // a backend built a native toolbar from this one (nativeItemCount)
 
+    void shortcutsChanged(Notification* note)
+        {
+        self.toolTipsChanged();
+        }
     void init(void)
         {
         super.init();
@@ -128,6 +132,9 @@ class UXToolbarItem : Object
         lastTag = (i32)-1;
         inlineStyle = false;
         inlineBand = true;
+        // an item's tooltip may name a shortcut, which the user can change (UXShortcuts)
+        NotificationCenter.shared().addObserver((Object*)self, &self.shortcutsChanged,
+                                                String.withCString(UXShortcutsDidChangeNotification), (Object*)0);
         pressedIndex = (i32)-1;
         hoveredIndex = (i32)-1;
         openSheet = (UXToolbarSheet*)0;
@@ -392,12 +399,13 @@ class UXToolbarItem : Object
             UXToolbarItem* it = (UXToolbarItem*)miss.get(i);
             UXMenuItem* mi = m.addItem(it.label, &self.morePicked);
             mi.setName(it.ident); // which allowed item it is
+            mi.setIdent(String.withFormat("toolbar.more.%s", it.ident).cString());
             }
         if (miss.count() > (u32)0)
             {
             m.addSeparator();
             }
-        m.addItem((u8*)"Customize Toolbar…", &self.customizePicked);
+        m.addItem((u8*)"Customize Toolbar…", &self.customizePicked).setIdent((u8*)"toolbar.customize");
         return m;
         }
     void morePicked(UXMenuItem* mi)

@@ -22,6 +22,16 @@
 #import "AttributedString.xc"
 #import "UndoManager.xc"
 #import "Range.xc"
+#import "UXShortcuts.xc" // Bold, Italic and Underline's shortcuts (format.bold...), as the user may change them
+
+// The text styles' shortcuts, under the names the shortcut layers keep them by (UXShortcuts): Command-B,
+// -I and -U (Control elsewhere) unless the user or the application chose others.
+void uxRegisterFormatShortcuts(void)
+    {
+    UXShortcuts.registerCommand((u8*)"format.bold", (u16)'B', (i32)UX_MOD_COMMAND);
+    UXShortcuts.registerCommand((u8*)"format.italic", (u16)'I', (i32)UX_MOD_COMMAND);
+    UXShortcuts.registerCommand((u8*)"format.underline", (u16)'U', (i32)UX_MOD_COMMAND);
+    }
 #import "UXHTMLText.xc" // the content as HTML, and HTML as content
 #import "Map.xc"
 #import "UXString.xc" // UXStr.dup: the placeholder is the view's own copy
@@ -1800,6 +1810,34 @@ class UXTextView : UXView<UXFindable>
             }
         }
 
+    // Which text style a key press is the shortcut of (UXShortcuts' "format.bold", "format.italic",
+    // "format.underline"): 1 Bold, 2 Italic, 3 Underline, 0 none.  `letter` is the key's letter in lower
+    // case (a Control-letter's code already turned back into it).
+    static i32 styleKeyOf(UXEvent* e, i32 letter)
+        {
+        uxRegisterFormatShortcuts();
+        i32 held = (((i32)e.modifiers & (i32)UX_MOD_SHIFT) != (i32)0 ? (i32)UX_MOD_SHIFT : (i32)0) |
+                   ((i32)e.modifiers & ((i32)UX_MOD_CTRL | (i32)UX_MOD_ALT | (i32)UX_MOD_CMD));
+        if ((held & ((i32)UX_MOD_CTRL | (i32)UX_MOD_ALT | (i32)UX_MOD_CMD)) == (i32)0)
+            {
+            return (i32)0; // a character typed with at most Shift is typing
+            }
+        u8 c = letter >= (i32)'a' && letter <= (i32)'z' ? (u8)(letter - (i32)32) : (u8)letter;
+        u8* ids[3];
+        ids[0] = (u8*)"format.bold";
+        ids[1] = (u8*)"format.italic";
+        ids[2] = (u8*)"format.underline";
+        for (i32 i = (i32)0; i < (i32)3; i = i + (i32)1)
+            {
+            u8 k = (u8)0;
+            i32 m = UXShortcuts.resolveIdent(ids[i], &k);
+            if (k != (u8)0 && k == c && m == held)
+                {
+                return i + (i32)1;
+                }
+            }
+        return (i32)0;
+        }
     void keyDown(UXEvent* e)
         {
         if (self.isNative())
@@ -1813,25 +1851,27 @@ class UXTextView : UXView<UXFindable>
         bool ctrl = ((u16)e.modifiers & gUXCommandModifier) != (u16)0; // the command key: Command on Apple, Control elsewhere
         // the editing keys with Control: a letter's code, or the letter itself
         i32 letter = ascii >= (i32)1 && ascii <= (i32)26 ? ascii + (i32)96 : (ascii >= (i32)65 && ascii <= (i32)90 ? ascii + (i32)32 : ascii);
+        // Bold, Italic and Underline: whatever chords the shortcut layers give them (Command-B... by default)
+        i32 style = UXTextView.styleKeyOf(e, letter);
+        if (style != (i32)0 && !readOnly)
+            {
+            if (style == (i32)1)
+                {
+                self.toggleBold();
+                }
+            else if (style == (i32)2)
+                {
+                self.toggleItalic();
+                }
+            else
+                {
+                self.toggleUnderline();
+                }
+            self.fireSelection();
+            return;
+            }
         if (ctrl)
             {
-            if ((letter == (i32)'b' || letter == (i32)'i' || letter == (i32)'u') && !shift && !readOnly)
-                {
-                if (letter == (i32)'b')
-                    {
-                    self.toggleBold();
-                    }
-                else if (letter == (i32)'i')
-                    {
-                    self.toggleItalic();
-                    }
-                else
-                    {
-                    self.toggleUnderline();
-                    }
-                self.fireSelection();
-                return;
-                }
             if ((letter == (i32)'z' || letter == (i32)'y') && !readOnly)
                 {
                 if (letter == (i32)'y' || shift)

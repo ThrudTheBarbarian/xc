@@ -79,6 +79,8 @@ class Controller : Object<UXApplicationDelegate>
         mb.addItem((u8*)"Archive", &self.onItem).setShortcutMods((u16)'A', (i32)(UX_MOD_CONTROL | UX_MOD_COMMAND));
         mb.addItem((u8*)"Delete", &self.onDel).setShortcutMods((u16)UX_KEY_BACKSPACE, (i32)UX_MOD_COMMAND);
         mb.addItem((u8*)"Get Mail", &self.onItem).setShortcutMods((u16)UX_KEY_F5, (i32)(UX_MOD_SHIFT | UX_MOD_COMMAND));
+        // a command the user gives another shortcut while the app runs (UXShortcuts)
+        mb.addItem((u8*)"Reply All", &self.onItem).setIdent((u8*)"mail.replyAll").setShortcutMods((u16)'R', (i32)(UX_MOD_SHIFT | UX_MOD_COMMAND));
         Stdio.printf("menu model built\n");
         app.setMenuBar(bar);
         Stdio.printf("menu installed (menuBuild ran)\n");
@@ -108,6 +110,16 @@ class Controller : Object<UXApplicationDelegate>
         Stdio.printf("  taken: opt-cmd-U %d, ctrl-cmd-[ %d, cmd-Delete %d, cmd-U %d (expect 1 1 1 0)\n", p1, p2, p3, p4);
         gKeysOk = gKeysOk && k1 && k2 && k3 && k4 && k5 && k6 && k7 && k8 && k9 && k10 &&
                   p1 == (i32)1 && p2 == (i32)1 && p3 == (i32)1 && p4 == (i32)0;
+        Stdio.printf("-- a shortcut changed while the app runs (UXShortcuts.setOverride)\n");
+        bool s1 = keyIs((u8*)"Reply All", (i32)'R', (i32)(UX_MOD_SHIFT | UX_MOD_CMD));
+        UXShortcuts.setOverride((u8*)"mail.replyAll", (u16)'R', (i32)(UX_MOD_ALT | UX_MOD_CMD));
+        bool s2 = keyIs((u8*)"Reply All", (i32)'r', (i32)(UX_MOD_ALT | UX_MOD_CMD));
+        i32 q1 = ux_ak_test_menu_press_mods((i32)$AE, (i32)'r', (i32)15, (i32)(UX_MOD_ALT | UX_MOD_CMD)); // Option-R types the registered sign
+        i32 q2 = ux_ak_test_menu_press_mods((i32)'R', (i32)'r', (i32)15, (i32)(UX_MOD_SHIFT | UX_MOD_CMD));
+        Stdio.printf("  taken: opt-cmd-R %d, shift-cmd-R %d (expect 1 0)\n", q1, q2);
+        UXShortcuts.clearOverride((u8*)"mail.replyAll");
+        bool s3 = keyIs((u8*)"Reply All", (i32)'R', (i32)(UX_MOD_SHIFT | UX_MOD_CMD));
+        gKeysOk = gKeysOk && s1 && s2 && s3 && q1 == (i32)1 && q2 == (i32)0;
         ux_ak_post_quit();
         return (i32)0;
         }

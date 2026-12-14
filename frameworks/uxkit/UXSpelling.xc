@@ -84,12 +84,13 @@ class UXSpelling : Object
         gUXSpellingKept.add(c);
         UXMenu* sub = menu.addSubmenu((u8*)"Spelling and Grammar");
         sub.addItem((u8*)"Show Spelling and Grammar", &c.menuPanel)
+            .setIdent((u8*)"edit.spelling.panel")
             .setShortcutMods((u16)':', (i32)UX_MOD_COMMAND)
             .setShortcutElsewhere((u16)UX_KEY_F7, (i32)0);
-        sub.addItem((u8*)"Check Document Now", &c.menuCheckNow).setShortcutMods((u16)';', (i32)UX_MOD_COMMAND);
+        sub.addItem((u8*)"Check Document Now", &c.menuCheckNow).setIdent((u8*)"edit.spelling.checkNow").setShortcutMods((u16)';', (i32)UX_MOD_COMMAND);
         sub.addSeparator();
-        c.typingItem = sub.addItem((u8*)"Check Spelling While Typing", &c.menuTyping);
-        c.grammarItem = sub.addItem((u8*)"Check Grammar With Spelling", &c.menuGrammar);
+        c.typingItem = sub.addItem((u8*)"Check Spelling While Typing", &c.menuTyping).setIdent((u8*)"edit.spelling.whileTyping");
+        c.grammarItem = sub.addItem((u8*)"Check Grammar With Spelling", &c.menuGrammar).setIdent((u8*)"edit.spelling.grammar");
         c.refreshChecks();
         return c;
         }

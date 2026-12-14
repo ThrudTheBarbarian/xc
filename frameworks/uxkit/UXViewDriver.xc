@@ -662,6 +662,11 @@ protocol UXViewDriver
     // Makes a built menu bar's item (itemOrd; -1: the menu itself) the platform's own of a kind
     // (UXMenuItem.setRole, UXMenu.setRole).  Optional: only a backend with such items has it.
     optional void menuRole(pointer menu, i32 titleOrd, i32 itemOrd, u8 * role);
+    // A built menu bar's item (titleOrd, itemOrd) takes the shortcut in `encoded`, the item's text as
+    // UXMenuItem.encoded writes it (read it with UXMenuKey.keyFor/modsFor; key 0: none), in place, its
+    // title, check and enabled state left as they are.  Called when a shortcut changes (UXShortcuts).
+    // Optional: without it the bar is built again.
+    optional void menuSetShortcut(pointer menu, i32 titleOrd, i32 itemOrd, u8 * encoded);
     // An Edit role ("copy", "paste"...) carried out by the native control that has the focus (a text
     // field's own copy), for a menu item nothing in the toolkit took: 1 if one did.
     optional i32 editRoleNative(u8 * role);
