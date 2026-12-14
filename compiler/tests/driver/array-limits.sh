@@ -27,7 +27,9 @@ for c in "$REF" "$XC"; do
     n=$(basename "$c")
     for f in count:"elements is past 4 GB; allocate it with new T\[n\]" global:"bytes, past 4 GB; allocate it with new T\[n\]" local:"bytes, past 4 GB; allocate it with new T\[n\]" field:"bytes, past 4 GB; allocate it with new T\[n\]"; do
         src=${f%%:*}; want=${f#*:}
-        if "$c" -q -H . -S -o "$W/o.s" "$W/$src.xc" > "$W/e" 2>&1; then
+        # For arm64 macOS, which refuses all four, whatever this host is: on an
+        # x86-64 Linux host the default target builds the global (#646).
+        if "$c" -q -H . -A arm64 -S -o "$W/o.s" "$W/$src.xc" > "$W/e" 2>&1; then
             echo "FAIL $n: the $src case built"; fail=1
         elif ! grep -q "$want" "$W/e"; then
             echo "FAIL $n: the $src case refused without '$want': $(head -c 200 "$W/e")"; fail=1
