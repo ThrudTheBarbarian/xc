@@ -157,6 +157,33 @@ class MachOLink
 
     // One __text relocation of a pulled object → a fixup against the merged
     // image, or nil for a kind this linker does not express.
+    // A Mach-O data definition `si` as table slots (#1559): a relocation
+    // with r_extern names its symbol, any other points into a section.
+    static Array* tableSlots(MachOObject* obj, u32 si)
+        {
+        Array* sdefs = obj.symdefs();
+        MachOSymDef* sd = (MachOSymDef*)sdefs.get(si);
+        Array* starts = new Array();
+        for (u32 i = (u32)0; i < sdefs.count(); i = i + (u32)1)
+            {
+            MachOSymDef* d = (MachOSymDef*)sdefs.get(i);
+            if (d.where() == (u32)2 && d.name().byteLength() > (u32)0)
+                starts.add((Object*)Number.withU32(d.off()));
+            }
+        Array* offs = new Array();
+        Array* targets = new Array();
+        Array* rl = obj.dataRelocs();
+        for (u32 k = (u32)0; k < rl.count(); k = k + (u32)1)
+            {
+            MachOReloc* r = (MachOReloc*)rl.get(k);
+            offs.add((Object*)Number.withU32(r.off()));
+            MachOSymDef* t = r.ext() != (u32)0 && r.symnum() < sdefs.count() ? (MachOSymDef*)sdefs.get(r.symnum()) : (MachOSymDef*)0;
+            targets.add((Object*)(t == (MachOSymDef*)0 ? String.withCString("local")
+                                                       : DupCheck.slotTarget(t.name(), t.ext() || t.where() == (u32)0, (i64)0)));
+            }
+        return DupCheck.slots(sd.off(), DupCheck.endOf(sd.off(), starts, obj.data().length()), offs, targets);
+        }
+
     static Arm64Fixup* relocFixup(MachOReloc* r, u32 base, MachOObject* obj, u32 oi)
         {
         if (r.ext() == (u32)0 || r.symnum() >= obj.symnames().count())
@@ -218,6 +245,7 @@ class MachOLink
         Array* allObjs = new Array();
         Array* labels = new Array();    // each input's name, for a clash message (#663)
         Map* firstOrigin = new Map();   // name -> [object, origin]: a named object's first definition
+        Map* firstTable = new Map();    // name -> [object, slots]: a class table's first copy (#1559)
         Map* forced = new Map();
         for (u32 i = (u32)0; i < objectFiles.count(); i = i + (u32)1)
             {
@@ -326,6 +354,18 @@ class MachOLink
                     if (sd.where() == (u32)0 || sd.name().byteLength() == (u32)0)
                         continue;
                     String* nm = MachOLink.taggedSym(sd, oi);
+                    // A class table's copies must match, the first standing (#1559).
+                    if (sd.where() == (u32)2 && DupCheck.isClassTable(nm))
+                        {
+                        String* te = DupCheck.checkTable(firstTable, nm, label, MachOLink.tableSlots(obj, si));
+                        if (te != (String*)0)
+                            {
+                            Stdio.error(String.withCString("xcc-ln-arm64: error: ").appending(te).appending(String.withCString("\n")));
+                            _why = String.withCString("a class table differs between two objects");
+                            _rc = (u32)1;
+                            return;
+                            }
+                        }
                     u32 catAt = MachOLink.indexOf(nm, String.withCString("$cat$"));
                     if (catAt != (u32)$FFFFFFFF && msyms.get((Hashable*)nm) != (Object*)0)
                         {

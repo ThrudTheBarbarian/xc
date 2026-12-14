@@ -109,10 +109,10 @@ bool gCSplitPair;
 // --shared-runtime x.xc` (2026-11-27).
 bool gXcSharedRuntime;
 // --closed-world (internal): -c of the one xc file of a several-source line
-// whose other files are C or C++ (#1118). Nothing else xc is in the link,
-// and C and C++ cannot subclass an xc class, so the object is numbered and
-// optimised as a whole program: a method nothing overrides takes no slot
-// and its calls are direct.
+// whose other files are C or C++ (#1118). C and C++ cannot subclass an xc
+// class, but each C file's xcc half carries library classes of its own, so
+// the object is numbered per class like any other (#1559); the flag marks it
+// for a devirtualisation that keeps every slot.
 bool gXcClosedWorld;
 bool gHalfXcArgs;       // the C path: xcc's half has a par block (--xc-* options, #148)
 // -c of a C file: cSplitLink makes one relocatable object, not a program.
@@ -6992,9 +6992,13 @@ void xccMain(void)
     // alike, so either copy serves both. As the reference.
     if (!d.compileOnly() && !d.emitLib() && linkJoinsXcObjects(d))
         d.fe().setLibraryBuild(true);
-    // The one xc file of a line with C or C++ files (#1118): a whole program.
-    if (gXcClosedWorld && d.compileOnly() && !d.emitLib())
-        d.fe().setLibraryBuild(false);
+    // The one xc file of a line with C or C++ files stays numbered per class,
+    // as any object is. Numbered as a whole program (#1118), its class tables
+    // were laid out for it alone, while each C file's xcc half (its lifted
+    // loops) carries the library classes it uses numbered per class: the link
+    // kept one copy of each, and code from the other object called through
+    // the wrong slots (#1555, #1559). --closed-world marks the object that a
+    // closed-world devirtualisation keeping every slot would serve.
     checkCapabilities(d);
     // `--emit-lib` on a target with no library form is REFUSED, never run
     // down the executable path: a library that is silently not a library is

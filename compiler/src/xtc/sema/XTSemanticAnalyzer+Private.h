@@ -56,6 +56,10 @@
     }
 @property(nonatomic, readwrite) XTScope* globalScope;
 @property(nonatomic, readwrite) NSUInteger totalVirtualSlots;
+// Per-class numbering: class name -> its own vtable size, its ancestry's
+// slots without the protocol numbers after every class's (#1559). nil when
+// the program is numbered whole.
+@property(nonatomic, strong) NSMutableDictionary<NSString*, NSNumber*>* classVtableSizes;
 
 @property(nonatomic) XTTypeTable* typeTable;
 /// checkPackFlow:to:compound: is checking a return (#1530).

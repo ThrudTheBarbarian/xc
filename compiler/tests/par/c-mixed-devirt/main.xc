@@ -1,5 +1,5 @@
-// The one xc file of a line with a C file (#1118): a method nothing
-// overrides is called directly, as in a build of this file alone.
+// The one xc file of a line with a C file: numbered per class like any
+// object (#1559), so a method nothing overrides is called through its vtable.
 #import "Stdio.xc"
 extern i32 c_scale(i32 x);
 class Shape : Object

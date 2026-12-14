@@ -11856,7 +11856,8 @@ class Sema
             // slot -> the impl symbol this class puts there, "" for none: the
             // table itself, as the reference fills it.
             Array* ssyms = new Array();
-            for (u32 q = (u32)0; q < _vt.total(); q = q + (u32)1)
+            u32 tsize = _vt.tableSize(cls.name());
+            for (u32 q = (u32)0; q < tsize; q = q + (u32)1)
                 ssyms.add((Object*)String.withCString(""));
             Map* filled = new Map(); // slot -> true, this class
             for (u32 li = (u32)0; li < rSlots.count(); li = li + (u32)1)
@@ -12012,7 +12013,7 @@ class Sema
                 continue;
             if (mine.count() == (u32)0 && !listsProto)
                 continue;
-            cls.setSlots(mine, _vt.total());
+            cls.setSlots(mine, tsize);
             cls.setSymSlots(msyms);
             cls.setSlotSyms(ssyms);
             }

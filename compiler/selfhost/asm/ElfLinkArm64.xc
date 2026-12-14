@@ -252,6 +252,7 @@ class ElfLinkArm64
         Map* strongDefs = new Map();
         Map* weakDefs = new Map();
         Map* firstOrigin = new Map();   // name -> [object, origin]: a named object's first definition (#663)
+        Map* firstTable = new Map();    // name -> [object, slots]: a class table's first copy (#1559)
         bool progress = true;
         while (progress)
             {
@@ -333,6 +334,17 @@ class ElfLinkArm64
                     String* nm = ElfLinkArm64.taggedSym(sd, oi, si);
                     if (nm.byteLength() == (u32)0)
                         continue;
+                    // A class table's copies must match, the first standing (#1559).
+                    if (sd.where() == (u32)2 && !sd.weak() && DupCheck.isClassTable(nm))
+                        {
+                        String* te = DupCheck.checkTable(firstTable, nm, label,
+                                                         DupCheck.elfSlots(sdefs, obj.dataRelocs(), si, obj.data().length()));
+                        if (te != (String*)0)
+                            {
+                            fail(te);
+                            return;
+                            }
+                        }
                     bool have = msyms.get((Hashable*)nm) != (Object*)0;
                     if (have && sd.ext())
                         {

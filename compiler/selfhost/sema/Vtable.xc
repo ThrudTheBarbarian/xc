@@ -52,6 +52,7 @@ class Vtable
     Map* _chainLabels;  // §4.2: root labels living in the CHAIN slot
     Map* _cyclic;       // severed classes (findCycles) — their parent is GONE
     bool _libraryBuild; // --emit-lib / -c: the program is NOT whole
+    Map* _vsize;        // per-class numbering: class -> its own table size (#1559)
     Map* _adoptedProto; // proto -> Map(method -> slot): an imported
                         //   library's protocol numbering, which is
                         //   authoritative for the same reason its method
@@ -137,6 +138,21 @@ class Vtable
     u32 total(void)
         {
         return _total;
+        }
+    // The slots a class's vtable holds. Numbered per class (a library, an
+    // object, a program linked with objects), that is its ancestry's methods
+    // alone: the protocol numbers after every class's are a marker for
+    // lowering, never read from a table (dispatch goes through the itable),
+    // and they start past the largest class THIS compilation has, so two
+    // objects' copies of one class differed in length and in where each
+    // tail entry sat (#1559). Numbered as a whole program, every table is
+    // the total, as before.
+    u32 tableSize(String* cn)
+        {
+        if (_vsize == 0 || cn == 0)
+            return _total;
+        Object* v = _vsize.get((Hashable*)cn);
+        return v == 0 ? _total : ((Number*)v).asU32();
         }
     Map* protoSlotsFor(String* proto)
         {
@@ -551,6 +567,7 @@ class Vtable
                 mx = vs;
             }
         _roots = allRoots;
+        _vsize = vsize;
         // Protocol methods still get a vtable slot NUMBER, appended after the
         // roots — dispatch goes through the itable (which ignores the value),
         // but the number being >= 0 is the marker that tells lowering "this is a

@@ -2215,6 +2215,7 @@
             if (vs > nextSlot)
                 nextSlot = vs;
             }
+        self.classVtableSizes = vmemo;
         }
     else
         {
@@ -2638,9 +2639,17 @@
         // (@"" for slots this class doesn't fill) plus methodName→slot, so
         // the lowering's vtable slot N holds the impl that
         // resolvedVirtualSlot == N dispatches to.
+        // Numbered per class, a table holds its ancestry's slots alone: the
+        // protocol numbers after every class's are a marker for lowering,
+        // never read from a table, and start past the largest class this
+        // compilation has, so two objects' copies of a class differed (#1559).
+        NSUInteger tsize = self.totalVirtualSlots;
+        NSNumber* ownSize = self.classVtableSizes[cls.className];
+        if (ownSize)
+            tsize = ownSize.unsignedIntegerValue;
         NSMutableArray<NSString*>* symArr =
-            [NSMutableArray arrayWithCapacity:self.totalVirtualSlots];
-        for (NSUInteger i = 0; i < self.totalVirtualSlots; i++)
+            [NSMutableArray arrayWithCapacity:tsize];
+        for (NSUInteger i = 0; i < tsize; i++)
             {
             NSString* s = slotSym[@(i)];
             [symArr addObject:(s ?: @"")];

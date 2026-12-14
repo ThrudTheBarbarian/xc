@@ -165,6 +165,7 @@ class MergedImage
     Array* _bssSyms;   // String@ — names whose offset is a BSS offset
     Map* _commonSize;  // name -> Number: what a COMMON defined it with (#686)
     Map* _firstOrigin; // name -> [object, origin]: a named object's first definition (#663)
+    Map* _firstTable;  // name -> [object, slots]: a class table's first copy (#1559)
     u32 _bssAlign;
     Map* _funcSizes;      // name -> byte extent (st_size) of a TEXT function (bug 196 GC)
     Array* _objText;      // Number@ pairs: [start, end) of each merged object's text (bug 196 GC)
@@ -205,6 +206,7 @@ class MergedImage
         _bssSyms = new Array();
         _commonSize = new Map();
         _firstOrigin = new Map();
+        _firstTable = new Map();
         _bssAlign = (u32)1;
         _funcSizes = new Map();
         _objText = new Array();
@@ -1697,6 +1699,8 @@ class MergedImage
         _dataSyms = keepD;
         }
 
+    Map* firstTables(void) { return _firstTable; }
+
     Array* firstOrigin(String* n)
         {
         return (Array*)_firstOrigin.get((Hashable*)n);
@@ -1964,6 +1968,17 @@ class MergedImage
                 continue;
                 }
             String* nm = ElfMerge.tagged(o, si, tag);
+            // A class table's copies must match, the first standing (#1559).
+            if (s.where() == (u32)2 && !s.weak() && DupCheck.isClassTable(nm))
+                {
+                String* te = DupCheck.checkTable(im.firstTables(), nm, label,
+                                                 DupCheck.elfSlots(sd, o.dataRelocs(), si, o.data().length()));
+                if (te != (String*)0)
+                    {
+                    im.fail(te);
+                    return;
+                    }
+                }
             if (im.defines(nm))
                 {
                 // §4.3b: a duplicated `C$cat$Names` (the owner anchor) is the

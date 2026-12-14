@@ -26,6 +26,7 @@ class PeLink
     Map* _tlsSyms;        // name -> Number(offset in _tls), defined when placed
     Map* _tentative;      // name -> 1: defined so far only by a .bss (tentative) definition
     Map* _firstOrigin;    // name -> [object, origin]: a named object's first definition (#663)
+    Map* _firstTable;     // name -> [object, slots]: a class table's first copy (#1559)
     SectionBytes* _ctors; // the objects' .ctors: constructors, run by __main
     Array* _ctorsFix;     // X86Fixup@ against it
     bool _dll;            // the image is a DLL (setDll), not an executable
@@ -43,6 +44,7 @@ class PeLink
         _tlsSyms = new Map();
         _tentative = new Map();
         _firstOrigin = new Map();
+        _firstTable = new Map();
         _ctors = new SectionBytes();
         _ctorsFix = new Array();
         _init = new SectionBytes();
@@ -182,6 +184,18 @@ class PeLink
                 if (_tlsSyms.get((Hashable*)nm) == (Object*)0 && msyms.get((Hashable*)nm) == (Object*)0)
                     _tlsSyms.set((Hashable*)nm, (Object*)Number.withU32(tlbase + sd.off()));
                 continue;
+                }
+            // A class table's copies must match, the first standing (#1559).
+            if (sd.where() == (u32)2 && DupCheck.isClassTable(nm))
+                {
+                String* te = DupCheck.checkTable(_firstTable, nm, whence,
+                                                 DupCheck.elfSlots(sdefs, obj.dataRelocs(), si, obj.data().length()));
+                if (te != (String*)0)
+                    {
+                    Stdio.error(String.withCString("xcc-ln-win64: error: ").appending(te).appending(String.withCString("\n")));
+                    fail(String.withCString("a class table differs between two objects"));
+                    return false;
+                    }
                 }
             if (msyms.get((Hashable*)nm) != (Object*)0)
                 {
