@@ -78,6 +78,7 @@ class UXMenuItem : Object
         {
         ownIdent = UXStr.keep(i); // the previous copy is not freed: a caller may still hold identifier()
         ident = i != (u8*)0 ? ownIdent : (u8*)"";
+        UXShortcuts.noteIdent(ident);
         return self;
         }
     // The name its shortcut is kept under: its ident; else, for a platform item (setRole), "edit.copy",
@@ -210,11 +211,7 @@ class UXMenuItem : Object
             {
             return false;
             }
-        UXShortcutEntry* e = UXShortcuts.user().find(id);
-        if (e == (UXShortcutEntry*)0 && gUXScPreset != (UXShortcutTable*)0)
-            {
-            e = gUXScPreset.find(id);
-            }
+        UXShortcutEntry* e = UXShortcuts.layerEntry(id);
         if (e == (UXShortcutEntry*)0)
             {
             return false;
@@ -517,6 +514,10 @@ class UXMenuItem : Object
             else
                 {
                 it.pathIdent = p;
+                if (it.ident[0] != (u8)0 || it.role[0] != (u8)0 || it.name[0] != (u8)0)
+                    {
+                    UXShortcuts.noteIdent(it.identifier()); // the commands the application has (importJSON)
+                    }
                 }
             }
         }

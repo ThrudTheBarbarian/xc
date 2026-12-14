@@ -169,6 +169,17 @@ class Controller : Object<UXApplicationDelegate>
         UXShortcuts.clearOverride((u8*)"mail.rawSource");
         GetMenuStringA(GetMenu(mh), (u32)513, &lab[(i32)0], (i32)64, (u32)0);
         Stdio.printf("cleared: raw source shows: %s\n", &lab[(i32)0]);
+        // a named preset made active while the app runs: label and table follow, and back with none
+        UXShortcutTable* pt = new UXShortcutTable();
+        pt.set((u8*)"mail.rawSource", (u8)'W', (i32)(UX_MOD_CTRL | UX_MOD_SHIFT));
+        UXShortcuts.registerPreset((u8*)"Test preset", UXShortcuts.family(), pt);
+        UXShortcuts.setActivePresetNamed((u8*)"Test preset");
+        GetMenuStringA(GetMenu(mh), (u32)513, &lab[(i32)0], (i32)64, (u32)0);
+        Stdio.printf("preset: raw source shows: %s\n", &lab[(i32)0]);
+        Stdio.printf("preset: ctrl+shift+W chooses item %d (Raw Source 0)\n", pressKey(drv, mh, true, false, true, (u32)$57, (i32)2));
+        UXShortcuts.setActivePresetNamed((u8*)0);
+        GetMenuStringA(GetMenu(mh), (u32)513, &lab[(i32)0], (i32)64, (u32)0);
+        Stdio.printf("no preset: raw source shows: %s\n", &lab[(i32)0]);
         }
 
         // The OS delivers two menu picks, then a quit.  ids encode (title,item)+1:

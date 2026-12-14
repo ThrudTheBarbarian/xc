@@ -120,6 +120,19 @@ class Controller : Object<UXApplicationDelegate>
         UXShortcuts.clearOverride((u8*)"mail.replyAll");
         bool s3 = keyIs((u8*)"Reply All", (i32)'R', (i32)(UX_MOD_SHIFT | UX_MOD_CMD));
         gKeysOk = gKeysOk && s1 && s2 && s3 && q1 == (i32)1 && q2 == (i32)0;
+        Stdio.printf("-- a named preset made active while the app runs (UXShortcuts.setActivePresetNamed)\n");
+        UXShortcutTable* pt = new UXShortcutTable();
+        pt.set((u8*)"mail.replyAll", (u8)'P', (i32)(UX_MOD_CTRL | UX_MOD_CMD));
+        UXShortcuts.registerPreset((u8*)"Test preset", UXShortcuts.family(), pt);
+        UXShortcuts.setActivePresetNamed((u8*)"Test preset");
+        bool t1 = keyIs((u8*)"Reply All", (i32)'p', (i32)(UX_MOD_CTRL | UX_MOD_CMD));
+        i32 r1 = ux_ak_test_menu_press_mods((i32)$10, (i32)'p', (i32)35, (i32)(UX_MOD_CTRL | UX_MOD_CMD));
+        i32 r2 = ux_ak_test_menu_press_mods((i32)'R', (i32)'r', (i32)15, (i32)(UX_MOD_SHIFT | UX_MOD_CMD));
+        Stdio.printf("  preset: ctrl-cmd-P %d, shift-cmd-R %d (expect 1 0)\n", r1, r2);
+        UXShortcuts.setActivePresetNamed((u8*)0);
+        bool t2 = keyIs((u8*)"Reply All", (i32)'R', (i32)(UX_MOD_SHIFT | UX_MOD_CMD));
+        Stdio.printf("  preset key read back %d, none again %d (expect 1 1)\n", t1 ? (i32)1 : (i32)0, t2 ? (i32)1 : (i32)0);
+        gKeysOk = gKeysOk && t1 && t2 && r1 == (i32)1 && r2 == (i32)0;
         ux_ak_post_quit();
         return (i32)0;
         }

@@ -27,10 +27,15 @@ The layers, first match wins:
 
 1. **The user's choice** (`setOverride`), saved per application and per
    platform family, so a choice made on Windows isn't imposed on a Mac.
-2. **The app's preset** for this platform family (`setActivePreset`).
-3. **The code's own shortcut:** `UXMenuItem.setShortcutMods` and
+2. **The app's preset** for this platform family: one it registers by name
+   and the user or the app picks (`registerPreset`, `setActivePresetNamed`;
+   the choice is saved with the user's), or a table given directly
+   (`setActivePreset`).
+3. **UXKit's own preset** for the family, for UXKit's standard commands (see
+   below). `setBuiltinPresets(false)` leaves it out.
+4. **The code's own shortcut:** `UXMenuItem.setShortcutMods` and
    `setShortcutElsewhere`, or `registerCommand` for a command with no menu item.
-4. **The built-in mapping** off Apple's platforms, for a shortcut given only
+5. **The built-in mapping** off Apple's platforms, for a shortcut given only
    the Mac's way: Command becomes Ctrl, Option becomes Alt, and the Mac's Control
    becomes Shift, else Alt (see [`UXMenuItem`](/compiler/api/uxkit/uxmenuitem/)).
 
@@ -57,6 +62,78 @@ The items UXKit makes have fixed idents:
   `edit.spelling.whileTyping`, `edit.spelling.grammar`
 - Toolbar: `toolbar.customize`, and `toolbar.more.<item>` for More…'s entries
 
+### Presets
+
+An app offers named shortcut sets per platform family, for example "Windows
+standard" and "Emacs" for `windows`, and the user picks one:
+
+```c
+UXShortcutTable* emacs = new UXShortcutTable();
+emacs.set((u8*)"edit.find", (u8)'S', (i32)UX_MOD_CTRL);
+UXShortcuts.registerPreset((u8*)"Emacs", (u8*)"linux", emacs);
+UXShortcuts.setActivePresetNamed((u8*)"Emacs");   // saved; read back by setAutosave
+```
+
+A preset's modifier keys are as an event carries them on that family
+(`UX_MOD_CTRL` is Control there; on the web, `UX_MOD_CMD` stands for the
+browser's command key). A saved choice whose preset is registered only later
+is taken when it is.
+
+UXKit's own preset gives its standard commands each family's usual shortcuts:
+
+| Command | Apple | Windows | Linux | Web |
+|---|---|---|---|---|
+| `edit.find` | ⌘F | Ctrl+F | Ctrl+F | Cmd+F |
+| `edit.findNext` | ⌘G | F3 | Ctrl+G | Cmd+G |
+| `edit.findPrevious` | ⇧⌘G | Shift+F3 | Ctrl+Shift+G | Cmd+Shift+G |
+| `format.showFonts` | ⌘T | Ctrl+D | Ctrl+T | none |
+| `format.showColours` | ⇧⌘C | Ctrl+Shift+C | Ctrl+Shift+C | none |
+| `edit.spelling.panel` | ⌘: | F7 | F7 | — |
+| `edit.spelling.checkNow` | ⌘; | Ctrl+; | Ctrl+; | — |
+| `format.bold`, `.italic`, `.underline` | ⌘B, ⌘I, ⌘U | Ctrl+B, I, U | Ctrl+B, I, U | Cmd+B, I, U |
+
+On the web, Cmd is the browser's command key (Ctrl off Apple's systems). The
+browser keeps Ctrl/Cmd+T (a new tab) and Ctrl/Cmd+Shift+C (its inspector), so
+the format panels have no shortcut there.
+
+### Shortcut sets as JSON
+
+Presets and a user's own set travel as JSON, read and written by
+`UXShortcutsJSON` (`#import "UXShortcutsJSON.xc"`; it's a separate file so an
+app that never reads one carries no JSON reader):
+
+```json
+{
+  "version": 1,
+  "name": "Windows standard",
+  "platform": "windows",
+  "shortcuts": {
+    "edit.findNext": "F3",
+    "view.hideSidebar": "Ctrl+Shift+S",
+    "mail.erase": null
+  }
+}
+```
+
+A shortcut is modifiers then the key, joined by `+`: `Cmd`, `Ctrl`, `Alt` (or
+`Opt`, `Option`) and `Shift`, then a letter, a mark, `F1`–`F12`, or
+`Backspace`, `Del`, `Enter`, `Esc`, `Tab`, `Space`, `Up`, `Down`, `Left`,
+`Right`, `Home`, `End`, `PgUp`, `PgDn`. The Mac's glyphs (`⌥⌘U`) are read too.
+`null` means no shortcut. `"platform"` is the family it was made for.
+
+```c
+UXShortcutsJSON.registerPresetJSON(data);          // a preset, under its own name and platform
+String* mine = UXShortcutsJSON.exportJSON(false);  // the user's choices
+UXShortcutImport* r = UXShortcutsJSON.importJSON(data);
+for (u32 i = 0; i < r.warnings.count(); i++) { /* show r.warnings.get(i) */ }
+```
+
+Importing replaces the user's choices. It warns about a set made for another
+family, commands this app doesn't have (they're kept, for a later version that
+has them) and chords that `reserved` refuses or warns about. A shortcut it
+can't read is passed over with a warning, and nothing changes when the text
+isn't a shortcut set at all (`ok` false, with `error`).
+
 ### Chords an app can't take
 
 Some chords never reach the app, and some are better left alone:
@@ -82,7 +159,7 @@ text view (AppKit, Windows) handles its own Command-B, Command-I and Command-U.
 
 ## Topics
 
-[setAutosave](#setautosave) · [setOverride](#setoverride) · [clearOverride](#clearoverride) · [clearAllOverrides](#clearalloverrides) · [overrideOf](#overrideof) · [setActivePreset](#setactivepreset) · [registerCommand](#registercommand) · [resolve](#resolve) · [resolveIdent](#resolveident) · [textOf](#textof) · [reserved](#reserved) · [reservedFor](#reservedfor) · [family](#family) · [appleSide](#appleside) · [unnamed](#unnamed) · [UXShortcutTable](#uxshortcuttable) · [UXShortcutsDidChangeNotification](#uxshortcutsdidchangenotification)
+[setAutosave](#setautosave) · [setOverride](#setoverride) · [clearOverride](#clearoverride) · [clearAllOverrides](#clearalloverrides) · [overrideOf](#overrideof) · [setActivePreset](#setactivepreset) · [registerPreset](#registerpreset) · [setActivePresetNamed](#setactivepresetnamed) · [activePresetName](#activepresetname) · [presetNames](#presetnames) · [presetNamed](#presetnamed) · [setBuiltinPresets](#setbuiltinpresets) · [builtinPreset](#builtinpreset) · [chordText](#chordtext) · [parseChord](#parsechord) · [registerCommand](#registercommand) · [resolve](#resolve) · [resolveIdent](#resolveident) · [textOf](#textof) · [reserved](#reserved) · [reservedFor](#reservedfor) · [family](#family) · [appleSide](#appleside) · [unnamed](#unnamed) · [UXShortcutTable](#uxshortcuttable) · [UXShortcutsJSON](#uxshortcutsjson) · [UXShortcutsDidChangeNotification](#uxshortcutsdidchangenotification)
 
 ## The user's choices
 
@@ -144,7 +221,69 @@ static void setActivePreset(UXShortcutTable* t)
 ```
 
 The app's shortcuts for this platform family, between the user's and the
-code's; 0 for none.
+code's; 0 for none. A table given this way has no name, so the choice isn't
+saved; `setActivePresetNamed` is.
+
+### registerPreset
+
+```c
+static void registerPreset(u8* name, u8* fam, UXShortcutTable* t)
+```
+
+A named preset for a platform family (`"apple"`, `"windows"`, `"linux"`,
+`"web"`). Registering again under the same name and family replaces it. If the
+user's saved choice names it, it becomes active at once.
+
+### setActivePresetNamed
+
+```c
+static bool setActivePresetNamed(u8* name)
+```
+
+Makes this family's preset of that name the active one, and saves the choice
+with the user's shortcuts; 0 for none. False when no preset of that name is
+registered for this family.
+
+### activePresetName
+
+```c
+static u8* activePresetName(void)
+```
+
+The active preset's name, or 0 (none, or one given as a table).
+
+### presetNames
+
+```c
+static Array<String>* presetNames(u8* fam)
+```
+
+The names of the presets registered for a family (0: this one), in the order
+registered.
+
+### presetNamed
+
+```c
+static UXShortcutTable* presetNamed(u8* name, u8* fam)
+```
+
+A registered preset's shortcuts (`fam` 0: this family), or 0.
+
+### setBuiltinPresets
+
+```c
+static void setBuiltinPresets(bool on)
+```
+
+UXKit's own preset for its standard commands, on (the default) or off.
+
+### builtinPreset
+
+```c
+static UXShortcutTable* builtinPreset(u8* fam)
+```
+
+UXKit's own preset for a family (0: this one), as the table above has it.
 
 ### registerCommand
 
@@ -156,6 +295,24 @@ A command reached by a key but not from a menu: its shortcut as the Mac names
 it (`UX_MOD_COMMAND`, …), resolved like an item's.
 
 ## Reading
+
+### chordText
+
+```c
+static String* chordText(u8 key, i32 mods)
+```
+
+A shortcut as a file or a person writes it: `"Cmd+Shift+G"`, `"Ctrl+Alt+U"`,
+`"F3"`; 0 for none.
+
+### parseChord
+
+```c
+static bool parseChord(u8* s, u8* key, i32* mods)
+```
+
+Reads `chordText`'s form back, and the aliases above. False when it isn't a
+shortcut.
 
 ### resolve
 
@@ -236,6 +393,18 @@ The menu paths that stood in for a missing ident so far.
 
 A layer: command ident to shortcut. `set(ident, key, mods)`, with a key of 0
 for no shortcut; `find(ident)`; `remove(ident)`; `count()` and `at(i)`.
+
+## UXShortcutsJSON
+
+In `UXShortcutsJSON.xc`:
+
+- `parseJSON(Data*)`: reads a set without changing anything, giving a
+  `UXShortcutImport` (`ok`, `error`, `warnings`, `name`, `family`, `table`).
+- `registerPresetJSON(Data*)`: registers a preset under its own `"name"` and
+  `"platform"`.
+- `importJSON(Data*)`: replaces the user's choices, saves and posts the change.
+- `exportJSON(bool everything)`: the user's choices, or with `everything` every
+  command the app has as it resolves here, which can be the start of a preset.
 
 ## UXShortcutsDidChangeNotification
 

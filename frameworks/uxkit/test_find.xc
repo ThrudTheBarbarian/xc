@@ -116,9 +116,14 @@ void main(void)
         ck(fi.shortcutKeyFor(true) == UXMenuKey.fromKeyCode((u16)'F') && fi.shortcutModsFor(true) == (i32)UX_MOD_CMD, "Find: Command-F");
         ck(nx.shortcutKeyFor(true) == UXMenuKey.fromKeyCode((u16)'G') && pr.shortcutModsFor(true) == (i32)(UX_MOD_CMD | UX_MOD_SHIFT),
            "Find Next: Command-G; Find Previous: Shift-Command-G");
+        UXShortcuts.setFamily((u8*)"windows"); // elsewhere as Windows has it (Linux's are Ctrl+G, Ctrl+Shift+G)
         ck(nx.shortcutKeyFor(false) == UXMenuKey.fromKeyCode((u16)UX_KEY_F3) && nx.shortcutModsFor(false) == (i32)0 &&
            pr.shortcutKeyFor(false) == UXMenuKey.fromKeyCode((u16)UX_KEY_F3) && (pr.shortcutModsFor(false) & (i32)UX_MOD_SHIFT) != (i32)0,
-           "elsewhere: F3 and Shift-F3");
+           "elsewhere (Windows): F3 and Shift-F3");
+        UXShortcuts.setFamily((u8*)"linux");
+        ck(nx.shortcutKeyFor(false) == (u8)'G' && nx.shortcutModsFor(false) == (i32)UX_MOD_CTRL && pr.shortcutKeyFor(false) == (u8)'G',
+           "elsewhere (Linux): Ctrl+G and Ctrl+Shift+G");
+        UXShortcuts.setFamily((u8*)0);
         }
 
     Stdio.printf(gFails == (i32)0 ? "PASS: finding text\n" : "FAIL: finding text (%d)\n", gFails);

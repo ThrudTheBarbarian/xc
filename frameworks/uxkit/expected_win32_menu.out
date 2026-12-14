@@ -16,6 +16,9 @@ changed: ctrl+shift+R chooses item 0 (Raw Source 0)
 changed: ctrl+alt+U chooses item -1 (none -1)
 changed: F5 still chooses item 4 (Get Mail 4)
 cleared: raw source shows: Raw Source	Ctrl+Alt+U
+preset: raw source shows: Raw Source	Ctrl+Shift+W
+preset: ctrl+shift+W chooses item 0 (Raw Source 0)
+no preset: raw source shows: Raw Source	Ctrl+Alt+U
 cut shows its shortcut: 1
 action: Open
 action: Cut

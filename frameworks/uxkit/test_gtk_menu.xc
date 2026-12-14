@@ -144,6 +144,16 @@ void main(void)
     UXShortcuts.clearOverride((u8*)"mail.rawSource");
     ck(ux_gtk_menu_test_accel((i32)3, (i32)0, &acc[(i32)0], (i32)64) == (i32)1 && streq(&acc[(i32)0], (u8*)"<Control><Alt>u"),
        "cleared: Raw Source shows <Control><Alt>u again", (i32)acc[(i32)0]);
+    // a named preset made active while the app runs: the bar takes it, and back with none
+    UXShortcutTable* pt = new UXShortcutTable();
+    pt.set((u8*)"mail.rawSource", (u8)'W', (i32)(UX_MOD_CTRL | UX_MOD_SHIFT));
+    UXShortcuts.registerPreset((u8*)"Test preset", UXShortcuts.family(), pt);
+    UXShortcuts.setActivePresetNamed((u8*)"Test preset");
+    ck(ux_gtk_menu_test_accel((i32)3, (i32)0, &acc[(i32)0], (i32)64) == (i32)1 && streq(&acc[(i32)0], (u8*)"<Control><Shift>w"),
+       "preset: Raw Source shows <Control><Shift>w", (i32)acc[(i32)0]);
+    UXShortcuts.setActivePresetNamed((u8*)0);
+    ck(ux_gtk_menu_test_accel((i32)3, (i32)0, &acc[(i32)0], (i32)64) == (i32)1 && streq(&acc[(i32)0], (u8*)"<Control><Alt>u"),
+       "no preset: Raw Source shows <Control><Alt>u", (i32)acc[(i32)0]);
     ux_gtk_menu_test_shortcuts(win.handle, (i32)1);
     ck(gRedo == (i32)1 && gUndo == (i32)0, "the Redo shortcut fires Redo", gRedo * (i32)10 + gUndo);
     ux_gtk_menu_test_activate((i32)0, (i32)0);

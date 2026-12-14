@@ -16,6 +16,14 @@
 // shortcut at all) and the modifier keys as an event carries them on that platform family (UX_MOD_SHIFT,
 // _CTRL, _ALT, _CMD), so what the user recorded on Windows is what Windows gets.
 //
+// Presets: an application registers named shortcut sets per platform family (registerPreset), and the
+// user, or the application, picks one (setActivePresetNamed; the name is saved with the user's layer).
+// Beneath the application's preset, UXKit's own built-in preset for the family gives its standard
+// commands (find, the format panels, spelling, Bold/Italic/Underline) that platform's usual shortcuts.
+// Presets and a user's set are exchanged as JSON by UXShortcutsJSON (its own file, so an application
+// that never reads one carries no JSON reader).  A shortcut is written for people and files as chordText
+// writes it and parseChord reads it: "Cmd+Shift+G", "Ctrl+Alt+U", "F3".
+//
 // Some chords are never the application's to take: the browser keeps Control-W, -T, -N; an input method
 // switches on Control-Space.  reserved() names them, so an editor can refuse or warn, and reservedFor()
 // says whether a command's shortcut is one.
@@ -169,6 +177,14 @@ class UXShortcutTable : Object
         }
     }
 
+// A named shortcut set for one platform family (registerPreset).
+class UXShortcutPreset : Object
+    {
+    String* name;
+    String* family; // "apple", "windows", "linux" or "web"
+    UXShortcutTable* table;
+    }
+
 UXShortcutTable* gUXScUser;     // layer 1, the user's (this platform family's)
 UXShortcutTable* gUXScPreset;   // layer 2, the application's preset for this family, or 0
 UXShortcutTable* gUXScCommands; // registerCommand's shortcuts, as the Mac names them (layer 3)
@@ -176,6 +192,13 @@ UXKeyValueStore* gUXScStore;    // where layer 1 is saved (setAutosave), or 0
 u8* gUXScKey;                   // ...under this key, with ".<family>" after it
 u8* gUXScFamily;                // setFamily's, or 0: worked out (family)
 Array<String>* gUXScUnnamed;    // the menu paths that stood in for a missing ident (warned once each)
+Array<UXShortcutPreset>* gUXScPresets; // registerPreset's
+String* gUXScPresetName;        // the active preset's name (setActivePresetNamed), or 0
+String* gUXScPendingPreset;     // a saved name whose preset is not registered yet, or 0
+bool gUXScBuiltinOff;           // setBuiltinPresets(false)
+UXShortcutTable* gUXScBuiltin;  // UXKit's own preset for gUXScBuiltinFor, built when first asked
+String* gUXScBuiltinFor;
+Array<String>* gUXScKnown;      // the idents the application has (noteIdent), for importJSON's warnings
 
 class UXShortcuts
     {
@@ -241,6 +264,22 @@ class UXShortcuts
             {
             String* k = UXShortcuts.storeKey();
             gUXScUser = UXShortcutTable.parse(gUXScStore.stringFor(k.cString()));
+            String* pk = String.withFormat("%s.preset", k.cString());
+            u8* pn = gUXScStore.stringFor(pk.cString());
+            if (pn != (u8*)0 && pn[0] != (u8)0)
+                {
+                UXShortcutPreset* p = UXShortcuts.presetFor(pn, UXShortcuts.family());
+                if (p != (UXShortcutPreset*)0)
+                    {
+                    gUXScPreset = p.table;
+                    gUXScPresetName = p.name;
+                    gUXScPendingPreset = (String*)0;
+                    }
+                else
+                    {
+                    gUXScPendingPreset = String.withCString(pn); // taken when it is registered
+                    }
+                }
             }
         else
             {
@@ -262,6 +301,15 @@ class UXShortcuts
             {
             String* v = UXShortcuts.user().serialise();
             gUXScStore.setString(k.cString(), v.cString());
+            }
+        String* pk = String.withFormat("%s.preset", k.cString());
+        if (gUXScPresetName == (String*)0)
+            {
+            gUXScStore.removeKey(pk.cString());
+            }
+        else
+            {
+            gUXScStore.setString(pk.cString(), gUXScPresetName.cString());
             }
         }
     // A browser is on a Mac or not, so the web's layers keep the command key as Command (UX_MOD_CMD)
@@ -350,11 +398,394 @@ class UXShortcuts
 
     // ---- the application's preset -------------------------------------------------------------------
     // The application's shortcuts for this platform family, between the user's and the code's (0: none).
+    // A table given directly has no name, so the choice is not saved (setActivePresetNamed is).
     static void setActivePreset(UXShortcutTable* t)
         {
         gUXScPreset = t;
+        gUXScPresetName = (String*)0;
+        gUXScPendingPreset = (String*)0;
         UXShortcuts.changed((u8*)"", (u8)0, (i32)0, (u8)0, (i32)0);
         }
+
+    // ---- named presets ----------------------------------------------------------------------------------
+    // A named shortcut set for a platform family ("apple", "windows", "linux", "web"): the application's
+    // offer of, say, "Windows standard" and "Emacs".  Registering again under the same name and family
+    // replaces it.  If the user's saved choice names it, it becomes the active preset at once.
+    static void registerPreset(u8* name, u8* fam, UXShortcutTable* t)
+        {
+        if (gUXScPresets == (Array<UXShortcutPreset>*)0)
+            {
+            gUXScPresets = new Array();
+            }
+        UXShortcutPreset* p = UXShortcuts.presetFor(name, fam);
+        if (p == (UXShortcutPreset*)0)
+            {
+            p = new UXShortcutPreset();
+            p.name = String.withCString(name);
+            p.family = String.withCString(fam);
+            gUXScPresets.add(p);
+            }
+        p.table = t;
+        for (u32 i = (u32)0; i < t.count(); i = i + (u32)1)
+            {
+            UXShortcuts.noteIdent(t.at(i).ident.cString());
+            }
+        bool here = UXStr.same(fam, UXShortcuts.family());
+        if (here && gUXScPendingPreset != (String*)0 && UXStr.same(gUXScPendingPreset.cString(), name))
+            {
+            gUXScPendingPreset = (String*)0;
+            gUXScPreset = t;
+            gUXScPresetName = p.name;
+            UXShortcuts.changed((u8*)"", (u8)0, (i32)0, (u8)0, (i32)0);
+            }
+        else if (here && gUXScPresetName != (String*)0 && UXStr.same(gUXScPresetName.cString(), name))
+            {
+            gUXScPreset = t; // the active one, replaced
+            UXShortcuts.changed((u8*)"", (u8)0, (i32)0, (u8)0, (i32)0);
+            }
+        }
+    static UXShortcutPreset* presetFor(u8* name, u8* fam)
+        {
+        if (gUXScPresets == (Array<UXShortcutPreset>*)0 || name == (u8*)0)
+            {
+            return (UXShortcutPreset*)0;
+            }
+        for (u32 i = (u32)0; i < gUXScPresets.count(); i = i + (u32)1)
+            {
+            UXShortcutPreset* p = (UXShortcutPreset* ?)gUXScPresets.get(i);
+            if (UXStr.same(p.name.cString(), name) && UXStr.same(p.family.cString(), fam))
+                {
+                return p;
+                }
+            }
+        return (UXShortcutPreset*)0;
+        }
+    // The names of the presets registered for a family (0: this one), in the order registered.
+    static Array<String>* presetNames(u8* fam)
+        {
+        u8* f = fam != (u8*)0 ? fam : UXShortcuts.family();
+        Array<String>* out = new Array();
+        if (gUXScPresets != (Array<UXShortcutPreset>*)0)
+            {
+            for (u32 i = (u32)0; i < gUXScPresets.count(); i = i + (u32)1)
+                {
+                UXShortcutPreset* p = (UXShortcutPreset* ?)gUXScPresets.get(i);
+                if (UXStr.same(p.family.cString(), f))
+                    {
+                    out.add(p.name);
+                    }
+                }
+            }
+        return out;
+        }
+    // A registered preset's shortcuts (0: this family), or 0.
+    static UXShortcutTable* presetNamed(u8* name, u8* fam)
+        {
+        UXShortcutPreset* p = UXShortcuts.presetFor(name, fam != (u8*)0 ? fam : UXShortcuts.family());
+        return p != (UXShortcutPreset*)0 ? p.table : (UXShortcutTable*)0;
+        }
+    // Make this family's preset of that name the active one (0: none, back to UXKit's and the code's),
+    // and save the choice with the user's shortcuts.  False when no preset of that name is registered here.
+    static bool setActivePresetNamed(u8* name)
+        {
+        if (name == (u8*)0 || name[0] == (u8)0)
+            {
+            gUXScPreset = (UXShortcutTable*)0;
+            gUXScPresetName = (String*)0;
+            gUXScPendingPreset = (String*)0;
+            UXShortcuts.save();
+            UXShortcuts.changed((u8*)"", (u8)0, (i32)0, (u8)0, (i32)0);
+            return true;
+            }
+        UXShortcutPreset* p = UXShortcuts.presetFor(name, UXShortcuts.family());
+        if (p == (UXShortcutPreset*)0)
+            {
+            return false;
+            }
+        gUXScPreset = p.table;
+        gUXScPresetName = p.name;
+        gUXScPendingPreset = (String*)0;
+        UXShortcuts.save();
+        UXShortcuts.changed((u8*)"", (u8)0, (i32)0, (u8)0, (i32)0);
+        return true;
+        }
+    // The active preset's name, or 0 (none, or one given as a table).
+    static u8* activePresetName(void)
+        {
+        return gUXScPresetName != (String*)0 ? gUXScPresetName.cString() : (u8*)0;
+        }
+
+    // ---- UXKit's own preset ---------------------------------------------------------------------------
+    // Beneath the application's preset, UXKit gives its standard commands the shortcuts each platform
+    // family usually has (the find, format-panel, spelling and Bold/Italic/Underline commands).  Off by
+    // setBuiltinPresets(false): then the code's own shortcuts and the built-in mapping stand alone.
+    static void setBuiltinPresets(bool on)
+        {
+        gUXScBuiltinOff = !on;
+        UXShortcuts.changed((u8*)"", (u8)0, (i32)0, (u8)0, (i32)0);
+        }
+    // UXKit's preset for a family (0: this one).
+    static UXShortcutTable* builtinPreset(u8* fam)
+        {
+        u8* f = fam != (u8*)0 ? fam : UXShortcuts.family();
+        if (gUXScBuiltin != (UXShortcutTable*)0 && gUXScBuiltinFor != (String*)0 && UXStr.same(gUXScBuiltinFor.cString(), f))
+            {
+            return gUXScBuiltin;
+            }
+        gUXScBuiltin = UXShortcuts.parsePairs(UXShortcuts.builtinPairs(f));
+        gUXScBuiltinFor = String.withCString(f);
+        return gUXScBuiltin;
+        }
+    // "ident=Shortcut" lines (an empty shortcut: none), as the presets below are written.
+    static UXShortcutTable* parsePairs(u8* s)
+        {
+        UXShortcutTable* t = new UXShortcutTable();
+        i32 i = (i32)0;
+        while (s[i] != (u8)0)
+            {
+            i32 a = i;
+            while (s[i] != (u8)0 && s[i] != (u8)'=')
+                {
+                i = i + (i32)1;
+                }
+            String* id = String.withBytes(&s[a], (u32)(i - a));
+            if (s[i] == (u8)'=')
+                {
+                i = i + (i32)1;
+                }
+            i32 c = i;
+            while (s[i] != (u8)0 && s[i] != (u8)10)
+                {
+                i = i + (i32)1;
+                }
+            String* ch = String.withBytes(&s[c], (u32)(i - c));
+            u8 k = (u8)0;
+            i32 m = (i32)0;
+            if (ch.byteLength() == (u32)0 || UXShortcuts.parseChord(ch.cString(), &k, &m))
+                {
+                t.set(id.cString(), k, m);
+                }
+            if (s[i] == (u8)10)
+                {
+                i = i + (i32)1;
+                }
+            }
+        return t;
+        }
+    // Each family's usual shortcuts for UXKit's own commands.
+    static u8* builtinPairs(u8* fam)
+        {
+        if (UXStr.same(fam, (u8*)"apple"))
+            {
+            return (u8*)"edit.find=Cmd+F\nedit.findNext=Cmd+G\nedit.findPrevious=Cmd+Shift+G\n"
+                   "format.showFonts=Cmd+T\nformat.showColours=Cmd+Shift+C\n"
+                   "edit.spelling.panel=Cmd+:\nedit.spelling.checkNow=Cmd+;\n"
+                   "format.bold=Cmd+B\nformat.italic=Cmd+I\nformat.underline=Cmd+U";
+            }
+        if (UXStr.same(fam, (u8*)"windows"))
+            {
+            return (u8*)"edit.find=Ctrl+F\nedit.findNext=F3\nedit.findPrevious=Shift+F3\n"
+                   "format.showFonts=Ctrl+D\nformat.showColours=Ctrl+Shift+C\n"
+                   "edit.spelling.panel=F7\nedit.spelling.checkNow=Ctrl+;\n"
+                   "format.bold=Ctrl+B\nformat.italic=Ctrl+I\nformat.underline=Ctrl+U";
+            }
+        if (UXStr.same(fam, (u8*)"linux"))
+            {
+            return (u8*)"edit.find=Ctrl+F\nedit.findNext=Ctrl+G\nedit.findPrevious=Ctrl+Shift+G\n"
+                   "format.showFonts=Ctrl+T\nformat.showColours=Ctrl+Shift+C\n"
+                   "edit.spelling.panel=F7\nedit.spelling.checkNow=Ctrl+;\n"
+                   "format.bold=Ctrl+B\nformat.italic=Ctrl+I\nformat.underline=Ctrl+U";
+            }
+        // the web: the browser keeps Cmd/Ctrl-T for a new tab and Shift-Cmd/Ctrl-C opens its inspector, so
+        // the format panels have none; spelling is never on in a browser
+        return (u8*)"edit.find=Cmd+F\nedit.findNext=Cmd+G\nedit.findPrevious=Cmd+Shift+G\n"
+               "format.showFonts=\nformat.showColours=\n"
+               "format.bold=Cmd+B\nformat.italic=Cmd+I\nformat.underline=Cmd+U";
+        }
+    // The preset layers' shortcut for a command: the application's, else UXKit's own; 0 when neither.
+    static UXShortcutEntry* presetEntry(u8* ident)
+        {
+        UXShortcutEntry* e = gUXScPreset != (UXShortcutTable*)0 ? gUXScPreset.find(ident) : (UXShortcutEntry*)0;
+        if (e == (UXShortcutEntry*)0 && !gUXScBuiltinOff)
+            {
+            e = UXShortcuts.builtinPreset((u8*)0).find(ident);
+            }
+        return e;
+        }
+    // The user's, else a preset's, shortcut for a command; 0 when no layer above the code has one.
+    static UXShortcutEntry* layerEntry(u8* ident)
+        {
+        UXShortcutEntry* e = UXShortcuts.user().find(ident);
+        return e != (UXShortcutEntry*)0 ? e : UXShortcuts.presetEntry(ident);
+        }
+
+    // ---- the commands the application has ------------------------------------------------------------
+    // Told of each ident a menu item, a registered command or a preset names, so an imported set can say
+    // which of its commands this application does not have.
+    static void noteIdent(u8* ident)
+        {
+        if (ident == (u8*)0 || ident[0] == (u8)0)
+            {
+            return;
+            }
+        if (gUXScKnown == (Array<String>*)0)
+            {
+            gUXScKnown = new Array();
+            }
+        if (!UXShortcuts.knows(ident))
+            {
+            gUXScKnown.add(String.withCString(ident));
+            }
+        }
+    static bool knows(u8* ident)
+        {
+        if (gUXScKnown == (Array<String>*)0)
+            {
+            return false;
+            }
+        for (u32 i = (u32)0; i < gUXScKnown.count(); i = i + (u32)1)
+            {
+            if (UXStr.same(((String* ?)gUXScKnown.get(i)).cString(), ident))
+                {
+                return true;
+                }
+            }
+        return false;
+        }
+
+    // ---- shortcuts as text ---------------------------------------------------------------------------
+    // A shortcut written for people and files: "Cmd+Shift+G", "Ctrl+Alt+U", "F3"; 0 for none.
+    static String* chordText(u8 key, i32 mods)
+        {
+        if (key == (u8)0)
+            {
+            return (String*)0;
+            }
+        String* s = String.withCString((u8*)"");
+        if ((mods & (i32)UX_MOD_CMD) != (i32)0) { s = String.withFormat("%sCmd+", s.cString()); }
+        if ((mods & (i32)UX_MOD_CTRL) != (i32)0) { s = String.withFormat("%sCtrl+", s.cString()); }
+        if ((mods & (i32)UX_MOD_ALT) != (i32)0) { s = String.withFormat("%sAlt+", s.cString()); }
+        if ((mods & (i32)UX_MOD_SHIFT) != (i32)0) { s = String.withFormat("%sShift+", s.cString()); }
+        return String.withFormat("%s%s", s.cString(), UXMenuKey.keyName(key));
+        }
+    // Reads chordText's form back (also Opt/Option for Alt, Control, Command, Return, Escape, Delete,
+    // PageUp/PageDown, and the Mac's glyphs ⌘⌃⌥⇧ before the key).  False when it is not a shortcut.
+    static bool parseChord(u8* s, u8* key, i32* mods)
+        {
+        *key = (u8)0;
+        *mods = (i32)0;
+        if (s == (u8*)0 || s[0] == (u8)0)
+            {
+            return false;
+            }
+        i32 i = (i32)0;
+        while (true)
+            {
+            // the Mac's glyphs, three bytes each in UTF-8
+            if (s[i] == (u8)$E2 && s[i + (i32)1] == (u8)$8C && s[i + (i32)2] == (u8)$98) { *mods = *mods | (i32)UX_MOD_CMD; i = i + (i32)3; continue; }
+            if (s[i] == (u8)$E2 && s[i + (i32)1] == (u8)$8C && s[i + (i32)2] == (u8)$83) { *mods = *mods | (i32)UX_MOD_CTRL; i = i + (i32)3; continue; }
+            if (s[i] == (u8)$E2 && s[i + (i32)1] == (u8)$8C && s[i + (i32)2] == (u8)$A5) { *mods = *mods | (i32)UX_MOD_ALT; i = i + (i32)3; continue; }
+            if (s[i] == (u8)$E2 && s[i + (i32)1] == (u8)$87 && s[i + (i32)2] == (u8)$A7) { *mods = *mods | (i32)UX_MOD_SHIFT; i = i + (i32)3; continue; }
+            // a word ending in '+' (a '+' at the start or alone is the key itself)
+            i32 j = i;
+            while (s[j] != (u8)0 && !(s[j] == (u8)'+' && j > i))
+                {
+                j = j + (i32)1;
+                }
+            if (s[j] == (u8)'+' && s[j + (i32)1] != (u8)0)
+                {
+                i32 m = UXShortcuts.modWord(s, i, j);
+                if (m == (i32)0)
+                    {
+                    return false;
+                    }
+                *mods = *mods | m;
+                i = j + (i32)1;
+                continue;
+                }
+            // the key: the rest
+            u8 k = UXShortcuts.keyWord(s, i, j);
+            if (k == (u8)0 || s[j] != (u8)0 && !(s[j] == (u8)'+' && s[j + (i32)1] == (u8)0))
+                {
+                return false;
+                }
+            *key = k;
+            return true;
+            }
+        return false;
+        }
+    static bool word(u8* s, i32 from, i32 to, u8* w)
+        {
+        i32 n = to - from;
+        for (i32 i = (i32)0; i < n; i = i + (i32)1)
+            {
+            u8 a = s[from + i];
+            u8 b = w[i];
+            if (b == (u8)0)
+                {
+                return false;
+                }
+            if (a >= (u8)'A' && a <= (u8)'Z') { a = a + (u8)32; }
+            if (b >= (u8)'A' && b <= (u8)'Z') { b = b + (u8)32; }
+            if (a != b)
+                {
+                return false;
+                }
+            }
+        return w[n] == (u8)0;
+        }
+    static i32 modWord(u8* s, i32 from, i32 to)
+        {
+        if (UXShortcuts.word(s, from, to, (u8*)"cmd") || UXShortcuts.word(s, from, to, (u8*)"command")) { return (i32)UX_MOD_CMD; }
+        if (UXShortcuts.word(s, from, to, (u8*)"ctrl") || UXShortcuts.word(s, from, to, (u8*)"control")) { return (i32)UX_MOD_CTRL; }
+        if (UXShortcuts.word(s, from, to, (u8*)"alt") || UXShortcuts.word(s, from, to, (u8*)"opt") || UXShortcuts.word(s, from, to, (u8*)"option")) { return (i32)UX_MOD_ALT; }
+        if (UXShortcuts.word(s, from, to, (u8*)"shift")) { return (i32)UX_MOD_SHIFT; }
+        return (i32)0;
+        }
+    static u8 keyWord(u8* s, i32 from, i32 to)
+        {
+        if (to - from == (i32)1)
+            {
+            u8 c = s[from];
+            if (c >= (u8)'a' && c <= (u8)'z')
+                {
+                return c - (u8)32;
+                }
+            return c > (u8)$20 && c < (u8)$7F ? c : (u8)0;
+            }
+        if (UXShortcuts.word(s, from, to, (u8*)"backspace")) { return (u8)UX_MK_BACKSPACE; }
+        if (UXShortcuts.word(s, from, to, (u8*)"tab")) { return (u8)UX_MK_TAB; }
+        if (UXShortcuts.word(s, from, to, (u8*)"enter") || UXShortcuts.word(s, from, to, (u8*)"return")) { return (u8)UX_MK_RETURN; }
+        if (UXShortcuts.word(s, from, to, (u8*)"esc") || UXShortcuts.word(s, from, to, (u8*)"escape")) { return (u8)UX_MK_ESCAPE; }
+        if (UXShortcuts.word(s, from, to, (u8*)"space")) { return (u8)UX_MK_SPACE; }
+        if (UXShortcuts.word(s, from, to, (u8*)"del") || UXShortcuts.word(s, from, to, (u8*)"delete")) { return (u8)UX_MK_DELETE; }
+        if (UXShortcuts.word(s, from, to, (u8*)"up")) { return (u8)UX_MK_UP; }
+        if (UXShortcuts.word(s, from, to, (u8*)"down")) { return (u8)UX_MK_DOWN; }
+        if (UXShortcuts.word(s, from, to, (u8*)"left")) { return (u8)UX_MK_LEFT; }
+        if (UXShortcuts.word(s, from, to, (u8*)"right")) { return (u8)UX_MK_RIGHT; }
+        if (UXShortcuts.word(s, from, to, (u8*)"home")) { return (u8)UX_MK_HOME; }
+        if (UXShortcuts.word(s, from, to, (u8*)"end")) { return (u8)UX_MK_END; }
+        if (UXShortcuts.word(s, from, to, (u8*)"pgup") || UXShortcuts.word(s, from, to, (u8*)"pageup")) { return (u8)UX_MK_PAGEUP; }
+        if (UXShortcuts.word(s, from, to, (u8*)"pgdn") || UXShortcuts.word(s, from, to, (u8*)"pagedown")) { return (u8)UX_MK_PAGEDOWN; }
+        if ((s[from] == (u8)'F' || s[from] == (u8)'f') && to - from >= (i32)2 && to - from <= (i32)3)
+            {
+            i32 n = (i32)0;
+            for (i32 i = from + (i32)1; i < to; i = i + (i32)1)
+                {
+                if (s[i] < (u8)'0' || s[i] > (u8)'9')
+                    {
+                    return (u8)0;
+                    }
+                n = n * (i32)10 + (i32)(s[i] - (u8)'0');
+                }
+            if (n >= (i32)1 && n <= (i32)12)
+                {
+                return (u8)((i32)UX_MK_F1 + n - (i32)1);
+                }
+            }
+        return (u8)0;
+        }
+
 
     // ---- commands with no menu item ----------------------------------------------------------------------
     // A command reached by a key but not from a menu (the format bar's Bold): its shortcut as the Mac
@@ -369,6 +800,7 @@ class UXShortcuts
             {
             gUXScCommands.set(ident, UXMenuKey.fromKeyCode(key), macMods);
             }
+        UXShortcuts.noteIdent(ident);
         }
 
     // ---- the resolver -----------------------------------------------------------------------------
@@ -380,11 +812,7 @@ class UXShortcuts
         {
         if (ident != (u8*)0 && ident[0] != (u8)0 && (apple == UXShortcuts.appleSide() || UXStr.same(UXShortcuts.family(), (u8*)"web")))
             {
-            UXShortcutEntry* e = UXShortcuts.user().find(ident);
-            if (e == (UXShortcutEntry*)0 && gUXScPreset != (UXShortcutTable*)0)
-                {
-                e = gUXScPreset.find(ident);
-                }
+            UXShortcutEntry* e = UXShortcuts.layerEntry(ident);
             if (e != (UXShortcutEntry*)0)
                 {
                 *outKey = e.key;
@@ -494,11 +922,7 @@ class UXShortcuts
     static i32 reservedFor(u8* ident, u8** why)
         {
         *why = (u8*)0;
-        UXShortcutEntry* e = UXShortcuts.user().find(ident);
-        if (e == (UXShortcutEntry*)0 && gUXScPreset != (UXShortcutTable*)0)
-            {
-            e = gUXScPreset.find(ident);
-            }
+        UXShortcutEntry* e = UXShortcuts.layerEntry(ident);
         if (e == (UXShortcutEntry*)0)
             {
             return (i32)UX_SC_FREE;
