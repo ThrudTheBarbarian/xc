@@ -28,6 +28,7 @@
 #import "UXViewDriver.xc"
 #import "UXEvent.xc"
 #import "UXTextLayout.xc" // UX_ALIGN_*
+#import "UXLibc.xc"      // ux_copy_bytes
 #import "UXString.xc"     // UXStr.append — the field announcement copies its text
 
 class UXControl : UXView
@@ -254,7 +255,7 @@ class UXControl : UXView
     static u8* fitted(u8* text, i32 len, i32 width, i32 size)
         {
         u8* out = (u8*)malloc((u32)len + (u32)4);
-        memcpy((pointer)out, (pointer)text, (u32)len);
+        ux_copy_bytes((pointer)out, (pointer)text, (u32)len);
         out[len] = (u8)0;
         if (width <= (i32)0 || gDriver.textWidth(out, size) <= width)
             {
@@ -268,7 +269,7 @@ class UXControl : UXView
                 {
                 n = n - (i32)1; // not inside a UTF-8 sequence
                 }
-            memcpy((pointer)out, (pointer)text, (u32)n);
+            ux_copy_bytes((pointer)out, (pointer)text, (u32)n);
             out[n] = (u8)46;
             out[n + (i32)1] = (u8)46;
             out[n + (i32)2] = (u8)46;

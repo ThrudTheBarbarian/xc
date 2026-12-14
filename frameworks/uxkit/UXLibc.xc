@@ -51,12 +51,28 @@ pointer realloc(pointer p, u32 n)
     _xtc_dealloc(p);
     return np;
     }
+// No C library, so no memcpy here: a byte loop.  (The par runtime defines a memcpy of its own on
+// wasm32 when --par-style imports it, so UXKit must not define one too.)
+void ux_copy_bytes(pointer dst, pointer src, u32 n)
+    {
+    u8* d = (u8*)dst;
+    u8* s = (u8*)src;
+    for (u32 i = (u32)0; i < n; i = i + (u32)1)
+        {
+        d[i] = s[i];
+        }
+    }
 #elif ARCH_armv7
 // 32-bit ARM (GEM/XTOS): C's size_t is 32 bits.
 pointer malloc(u32 n);
 pointer calloc(u32 nmemb, u32 size);
 pointer realloc(pointer p, u32 n);
 void free(pointer p);
+pointer memcpy(pointer dst, pointer src, u32 n);
+void ux_copy_bytes(pointer dst, pointer src, u32 n)
+    {
+    memcpy(dst, src, n);
+    }
 #else
 // size_t is 64 bits on every other target, and the par runtime (which --par-style=auto imports
 // into a unit with a liftable loop) declares malloc and calloc so; the spellings must agree.
@@ -64,4 +80,9 @@ pointer malloc(u64 n);
 pointer calloc(u64 nmemb, u64 size);
 pointer realloc(pointer p, u64 n);
 void free(pointer p);
+pointer memcpy(pointer dst, pointer src, u64 n); // spelled as the par runtime declares it
+void ux_copy_bytes(pointer dst, pointer src, u32 n)
+    {
+    memcpy(dst, src, (u64)n);
+    }
 #endif

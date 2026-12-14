@@ -129,7 +129,7 @@ class UXQRScanner : UXView
             }
         if (n <= (i32)UX_CAMERA_MAX_BYTES)
             {
-            memcpy((pointer)shown, (pointer)cam.pixels, (u32)n);
+            ux_copy_bytes((pointer)shown, (pointer)cam.pixels, (u32)n);
             shownW = cam.width;
             shownH = cam.height;
             self.setNeedsDisplay();
