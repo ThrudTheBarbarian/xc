@@ -14,9 +14,6 @@ cd "$(dirname "$0")/../.."
 PLAT=$( [ "$(uname -s)" = Darwin ] && echo osx || echo linux )
 W=$(mktemp -d /tmp/large-data.XXXX)
 trap 'rm -rf "$W"' EXIT
-# Until the 4 GB refusal is lifted for x86-64 (this branch), the lowering is
-# told to let such an array through.
-export XC_LARGE_DATA_DEV=1
 if [ "$PLAT" = linux ] && [ "$(uname -m)" = x86_64 ]; then RUN() { bash -c "$1"; }; HOST=""
 elif [ -n "${XTC_X86_64_HOST:-}" ]; then RUN() { ssh "$XTC_X86_64_HOST" "$1"; }; HOST=$XTC_X86_64_HOST
     ssh -o BatchMode=yes -o ConnectTimeout=10 "$HOST" true 2>/dev/null \

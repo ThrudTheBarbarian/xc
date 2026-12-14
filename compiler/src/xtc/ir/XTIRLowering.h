@@ -57,6 +57,8 @@ NS_ASSUME_NONNULL_BEGIN
 |* no instruction carries a location and the IR text is unchanged.
 \****************************************************************************/
 + (void)setDebugInfo:(BOOL)on;
+// x86-64 Linux: a zero-filled global array may pass 4 GB (#646).
++ (void)setLargeData:(BOOL)on;
 + (BOOL)debugInfo;
 + (BOOL)itableProtocols;
 

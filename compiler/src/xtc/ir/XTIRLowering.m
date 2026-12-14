@@ -770,6 +770,32 @@ static BOOL sDebugInfo = NO;
     sDebugInfo = on;
     }
 
+// x86-64 Linux: a global array may pass 4 GB (#646). As the port's _largeData.
+static BOOL sLargeData = NO;
+
++ (void)setLargeData:(BOOL)on
+    {
+    sLargeData = on;
+    }
+
+// Over 4 GB, an array is a zero-filled global's only, and only where the
+// target lays such data out (x86-64 Linux, #646): a local or an initialised
+// global that large is still refused, as everywhere else. As the port.
+- (BOOL)refuseLargeArray:(XTType*)t
+    {
+    if (!sLargeData || ![t isKindOfClass:[XTArrayType class]])
+        return NO;
+    XTArrayType* at = (XTArrayType*)t;
+    XTIRLayout* L = [self layoutForArrayType:at];
+    if (!L || L.size64 <= 0xFFFFFFFFull)
+        return NO;
+    [(self.diag ?: sQuietDiag) emitError:[NSString stringWithFormat:@"an array of %lu elements of %u bytes is %llu bytes, past 4 GB; allocate it with new T[n] (heap arrays take any size on the 64-bit targets)",
+                                                    (unsigned long)at.elementCount, (uint32_t)(L.size64 / at.elementCount),
+                                                    (unsigned long long)L.size64]
+                      at:nil];
+    return YES;
+    }
+
 + (BOOL)debugInfo
     {
     return sDebugInfo;
@@ -1327,10 +1353,9 @@ static NSString* XTDescribeNodeKind(XTASTNodeKind k)
 
     // Past 4 GB the size wrapped, and the storage with it, while .length
     // kept the count (#293). The port's layoutFor says the same.
-    // XC_LARGE_DATA_DEV=1 lets one through while the rest of #646 (large-data
-    // sections, the linkers) is built; never set in use. As the port's.
-    const char* largeDev = getenv("XC_LARGE_DATA_DEV");
-    if ((uint64_t)elemW * (uint64_t)at.elementCount > 0xFFFFFFFFull && !(largeDev && strcmp(largeDev, "1") == 0))
+    // On x86-64 Linux a zero-filled global may be larger (#646); a local or an
+    // initialised one is refused where it is declared. As the port's.
+    if ((uint64_t)elemW * (uint64_t)at.elementCount > 0xFFFFFFFFull && !sLargeData)
         [(self.diag ?: sQuietDiag) emitError:[NSString stringWithFormat:@"an array of %lu elements of %u bytes is %llu bytes, past 4 GB; allocate it with new T[n] (heap arrays take any size on the 64-bit targets)",
                                                         (unsigned long)at.elementCount, elemW,
                                                         (unsigned long long)elemW * (unsigned long long)at.elementCount]
@@ -18683,6 +18708,8 @@ typedef NS_ENUM(NSInteger, XTStructARCMode) {
         [self lowerStaticLocalDecl:node];
         return;
         }
+    if (!node.isGlobal && [self refuseLargeArray:node.declaredType])
+        return;
     // ARC: a local ARRAY of class pointers (`Leaf@ arr[N]`) owns each
     // element. Register it for scope-exit teardown so every element is
     // released — the slot itself is a pinned aggregate, so the scalar
@@ -22931,6 +22958,8 @@ static void xtCollectAsmIdentifiers(NSString* line, NSMutableSet<NSString*>* out
         }
     if (decl.initialiser && !decl.isExternalGlobal)
         {
+        if ([self refuseLargeArray:astTy])
+            return;
         NSData* bytes = [self tryFoldInitialiser:decl.initialiser toType:astTy];
         if (bytes)
             {
@@ -23814,6 +23843,8 @@ static void xtCollectAsmIdentifiers(NSString* line, NSMutableSet<NSString*>* out
             continue;
             }
         XTType* ivarType = ivar.declaredType ?: [XTType u8Type];
+        // A field past 4 GB is refused on x86-64 Linux too (#646). As the port.
+        [self refuseLargeArray:ivarType];
         XTIRClassInfo* vic = [self valueIvarLayoutFor:ivar owner:cls.className];
         if (!vic && [self namesClassByValue:ivarType])
             return info;

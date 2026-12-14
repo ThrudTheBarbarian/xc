@@ -450,6 +450,7 @@ class ClassInfo
     // tables. Off, no instruction carries a location and the IR text is
     // unchanged.
     bool _debugInfo;
+    bool _largeData;  // x86-64 Linux: a global array may pass 4 GB (#646)
     bool _dbgPin;           // -g pins each plain local in a slot for the debugger; IR Propose's report keeps lines but not that
     bool _threadSafeStatics;
     // Classes whose name function the driver generated (`_xtc_cname_<C>`,
@@ -1091,6 +1092,27 @@ class ClassInfo
     void setDebugInfo(bool b)
         {
         _debugInfo = b;
+        }
+    void setLargeData(bool b)
+        {
+        _largeData = b;
+        }
+    // Over 4 GB, an array is a zero-filled global's only, and only where the
+    // target lays such data out (x86-64 Linux, #646): a local or an
+    // initialised global that large is still refused, as everywhere else.
+    bool refuseLargeArray(String* spelling)
+        {
+        if (!_largeData || !isArrayLike(spelling))
+            return false;
+        IRLayout* L = layoutOfAgg(aggRefFor(spelling));
+        if (L == (IRLayout*)0 || L.size64() <= (u64)$FFFFFFFF)
+            return false;
+        u32 n = arrayCount(spelling);
+        String* m = String.withCString("an array of ");
+        m.appendFormat("%u elements of %u bytes is %llu bytes, past 4 GB; allocate it with new T[n] (heap arrays take any size on the 64-bit targets)",
+                       n, (u32)(L.size64() / (u64)n), L.size64());
+        errorAtNode(m, (Node*)0);
+        return true;
         }
     void setDebugPinning(bool b)
         {
@@ -1955,10 +1977,9 @@ class ClassInfo
             u32 w = weakElem ? layoutSizeOf(eIr) : sizeOf(elem);
             // Past 4 GB the size wrapped, and the storage with it, while
             // .length kept the count (#293).
-            // XC_LARGE_DATA_DEV=1 lets one through while the rest of #646
-            // (large-data sections, the linkers) is built; never set in use.
-            if ((u64)w * (u64)n > (u64)$FFFFFFFF
-                && !Platform.env(String.withCString("XC_LARGE_DATA_DEV")).equals(String.withCString("1")))
+            // On x86-64 Linux a zero-filled global may be larger (#646); a
+            // local or an initialised one is refused where it is declared.
+            if ((u64)w * (u64)n > (u64)$FFFFFFFF && !_largeData)
                 {
                 String* m = String.withCString("an array of ");
                 m.appendFormat("%u elements of %u bytes is %llu bytes, past 4 GB; allocate it with new T[n] (heap arrays take any size on the 64-bit targets)", n, w, (u64)w * (u64)n);
@@ -11657,6 +11678,8 @@ class ClassInfo
             lowerStaticLocalDecl(n);
             return;
             }
+        if (!n.hasFlag((u32)NF_GLOBAL) && refuseLargeArray(n.op()))
+            return;
         // `T@ p = new T[N]` — remember N against the NAME. `.length` reads it
         // back rather than the runtime header: it is what the binding was made
         // with, and a local reassigned since simply drops out.
@@ -18599,6 +18622,8 @@ class ClassInfo
                 registerStaticIvar(owner, iv);
                 continue;
                 }
+            // A field past 4 GB is refused on x86-64 Linux too (#646).
+            refuseLargeArray(iv.op());
             // Two hidden LINK words precede an auto-zeroing ivar's payload.
             // The recorded index is the PAYLOAD's, so every load and store of
             // the ivar is unchanged and only the layout knows.
