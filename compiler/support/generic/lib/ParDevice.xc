@@ -46,19 +46,9 @@
 // native C library. wasm32 has no C library and does not keep the cache.
 i64 time(pointer t);
 #endif
-#if ARCH_wasm32
-// No C library on wasm32: the bytes, one at a time (reduction partials are small).
-pointer memcpy(pointer dst, pointer src, u64 n)
-    {
-    u8* d = (u8*)dst;
-    u8* s = (u8*)src;
-    for (u64 i = (u64)0; i < n; i = i + (u64)1)
-        d[i] = s[i];
-    return dst;
-    }
-#else
-pointer memcpy(pointer dst, pointer src, u64 n);
-#endif
+// memcpy and memset: the C library's, or on wasm32 (which has none) a byte at
+// a time; one file declares them for the runtime and for programs (#1526).
+#import "CMem.xc"
 // The GPU here is across a bus (CUDA, or a discrete Vulkan card): every
 // array a block uses is copied there and back around a run. Set by the
 // device runtimes when they start; a unified-memory GPU (Metal, an

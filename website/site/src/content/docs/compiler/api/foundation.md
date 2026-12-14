@@ -56,6 +56,21 @@ All of it needs a real heap (**`-falloc=heap`**), which is the default on the
 | [`CSV`](/compiler/api/csv/) | Comma-separated values to rows of strings and back. **Not** in the umbrella — import by name. |
 | [`Coder`](/compiler/api/coder/) | Keyed archiving of an object graph to JSON, optionally gzipped. **Not** in the umbrella — import by name. |
 
+### memcpy and memset
+
+`Foundation.xc` also declares C's `memcpy` and `memset`, with these
+signatures:
+
+```c
+pointer memcpy(pointer dst, pointer src, u64 n);   // dst and src must not overlap
+pointer memset(pointer dst, i32 c, u64 n);         // n bytes of (u8)c
+```
+
+A program that imports `Foundation.xc` can call them under every
+[`--par-style`](/compiler/usage/cli/). They come from the target's C library;
+on wasm32, xt6502 and the Atari ST, which have none, `Foundation` defines
+them, copying or setting one byte at a time.
+
 ### Protocols
 
 | | |
