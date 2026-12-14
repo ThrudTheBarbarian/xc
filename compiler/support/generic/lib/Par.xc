@@ -927,7 +927,13 @@ class Par
     static bool runSmall(ParChunk* proto, ParHead* h, i64 lo, i64 hi)
         {
         i64 n = hi - lo;
-        if (!h.fullRan || ParDevice.reporting())
+        if (ParDevice.reporting())
+            return false;
+        // A block's first run goes the full way, unless it is within the
+        // bound from the compiler's count of its operations, which no other
+        // device can beat (#1549): it asks for no device, so the GPU is not
+        // opened for it. A trial above the bound waits for a full run.
+        if (!h.fullRan && (h.smallMax <= (i64)0 || n > h.smallMax))
             return false;
         // Above the bound, a block with a static one tries a size up to
         // eight times it, timed, at most once per doubling: under
@@ -1217,7 +1223,9 @@ class Par
             }
         // The GPU's identity, for the hardware key auto keeps its choices
         // under, asked of the runtime only when choose() will look them up.
-        if (ParDevice.needsHardware(proto))
+        // Not when its learned choice at this size is the CPU, under the last
+        // run's key (#1549): such a run never asks the GPU anything.
+        if (ParDevice.needsHardware(proto) && !ParDevice.cpuUnderLastKey(proto, hi - lo))
 #if ARCH_wasm32
             ParDevice.setHardware(Par.gpuIdentity(), new String());
 #else

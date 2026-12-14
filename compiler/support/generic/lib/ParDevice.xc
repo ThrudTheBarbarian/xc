@@ -742,6 +742,10 @@ class ParDevice
     static i32 _mode;            // XC_PAR: 0 unread, 1 cpu, 2 gpu, 3 auto, 4 unset
     static Settings* _store;     // the program's settings store, opened on first use
     static String* _hw;          // the hardware key (hex), once the GPU is known
+    // _hw is the last run's key (par.hw.last), taken without asking the GPU
+    // anything, for runs its learned choices keep on the CPU (#1549); a run
+    // that may go to a GPU still asks for the real one (setHardware).
+    static bool _hwProv;
 
     // Whether a GPU run may be cut into tiles (par-tiles-and-devices.md
     // step 2): XC_PAR_TILES=0 keeps every run single shot, for comparison.
@@ -1133,7 +1137,7 @@ class ParDevice
     // (Par.run asks the runtime only then: opening a GPU costs something).
     static bool needsHardware(ParChunk* proto)
         {
-        if (_hw != (String*)0)
+        if (_hw != (String*)0 && !_hwProv)
             return false;
         if (_mode == (i32)0)
             choose(proto, (i64)-1);       // reads XC_PAR
@@ -1176,7 +1180,22 @@ class ParDevice
             both.appendCString("|");
             both.append(workers);
             }
+        String* prov = _hwProv ? _hw : (String*)0;
         _hw = String.withFormat("%08x", hash(both.cString(), (u32)2166136261));
+        _hwProv = false;
+        // The blocks read their learned choices under the last run's key
+        // (cpuUnderLastKey): under another key they are read again.
+        if (prov != (String*)0 && !prov.equals(_hw))
+            for (u32 k = (u32)0; k < gParBlocks; k = k + (u32)1)
+                {
+                gParLearned[k] = false;
+                gParCpuUpTo[k] = (i64)-1;
+                gParGpuFrom[k] = (i64)-1;
+                gParGpusFrom[k] = (i64)-1;
+                gParAllFrom[k] = (i64)-1;
+                gParRemFrom[k] = (i64)-1;
+                gParCpuOne[k] = false;
+                }
         if (reporting())
             Log.info("par: hardware key %s (%s)", _hw.cString(), both.cString());
         // Kept for the next run's start, while its GPU is still opening
@@ -1272,7 +1291,7 @@ class ParDevice
     // the results are the same. Anything else waits for the GPU as before.
     static bool warmCpuFits(ParChunk* proto, i64 n)
         {
-        if (_hw != (String*)0 || n <= (i64)0 || !needsHardware(proto))
+        if ((_hw != (String*)0 && !_hwProv) || n <= (i64)0 || !needsHardware(proto))
             return false;
         Settings* st = store();
         if (st == (Settings*)0)
@@ -1295,6 +1314,26 @@ class ParDevice
             return false;
         u32 at = (u32)0;
         return num(c, &at) >= n;
+        }
+
+    // A run auto would look its choice up for, before the GPU is known
+    // (#1549): when its learned choices, kept under the last run's hardware
+    // key, put n items on the CPU, that key is taken as this run's, and the
+    // GPU is not asked anything: opening it costs every such run up to a
+    // second and more, for a block that runs a few items on one thread.
+    // False: the run asks for the GPU (setHardware) as before.
+    static bool cpuUnderLastKey(ParChunk* proto, i64 n)
+        {
+        if (!warmCpuFits(proto, n))
+            return false;
+        if (_hw == (String*)0)
+            {
+            _hw = store().get(String.withCString("par.hw.last"));
+            _hwProv = true;
+            if (reporting())
+                Log.info("par: %s: its choice at this size is the CPU; the GPU is not opened", gParBlock[slot(proto.parName())]);
+            }
+        return true;
         }
 
     // The user's setting for block i: par.<block>, else par.
