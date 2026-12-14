@@ -81,6 +81,17 @@ disabled where the platform can.
 Keyboard navigation (Right opens a submenu, Left closes it) and accessibility
 are the platform's own on the native backends.
 
+### setValidator
+
+```c
+void setValidator(callback v bool(UXMenuItem* item))
+```
+
+A context menu's own answer for whether each item can be used, asked just
+before [`popUp`](#popup) shows it, in its submenus too. Without one the menu
+asks the application's ([`UXMenuBar.setValidator`](/compiler/api/uxkit/uxmenubar/#setvalidator)),
+and with neither each item keeps the state set on it.
+
 ### popUp
 
 ```c

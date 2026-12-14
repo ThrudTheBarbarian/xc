@@ -1757,6 +1757,52 @@ static void menu_keys(int h)
             gtk_event_controller_set_propagation_phase(keys, GTK_PHASE_NONE);
         }
     }
+/* Validation (UXMenuBar.setValidator): UXKit is asked (g_menu_open_fn, -1 = every menu) before a menu
+ * of the bar opens -- a press on the bar, caught before the bar handles it -- and before the window's
+ * shortcut controller matches a key with Control, Alt or Super, or F10.  The actions' enabled state is
+ * then current, and GTK neither shows nor fires a disabled one. */
+static void (*g_menu_open_fn)(int);
+void ux_gtk_set_menu_open_hook(void* fn)
+    {
+    g_menu_open_fn = (void (*)(int))fn;
+    }
+static void menu_open_press(GtkGestureClick* g, int n, double x, double y, gpointer d)
+    {
+    if (g_menu_open_fn)
+        g_menu_open_fn(-1);
+    }
+static gboolean menu_open_key(GtkEventControllerKey* c, guint kv, guint code, GdkModifierType st, gpointer d)
+    {
+    if (g_menu_open_fn && ((st & (GDK_CONTROL_MASK | GDK_ALT_MASK | GDK_SUPER_MASK | GDK_META_MASK)) || kv == GDK_KEY_F10))
+        g_menu_open_fn(-1);
+    return FALSE; /* the key goes on to the shortcuts and the view */
+    }
+static GtkEventController* gMenuOpenKeys[UXGTK_MAXW];
+/* The window's validation before its shortcuts (once per window), and the bar's before it opens. */
+static void menu_watch(int h, GtkWidget* bar)
+    {
+    if (!gMenuOpenKeys[h])
+        {
+        GtkEventController* k = gtk_event_controller_key_new();
+        gtk_event_controller_set_propagation_phase(k, GTK_PHASE_CAPTURE);
+        g_signal_connect(k, "key-pressed", G_CALLBACK(menu_open_key), NULL);
+        gtk_widget_add_controller(GTK_WIDGET(gWin[h]), k);
+        gMenuOpenKeys[h] = k;
+        }
+    if (bar)
+        {
+        GtkGesture* g = gtk_gesture_click_new();
+        gtk_event_controller_set_propagation_phase(GTK_EVENT_CONTROLLER(g), GTK_PHASE_CAPTURE);
+        g_signal_connect(g, "pressed", G_CALLBACK(menu_open_press), NULL);
+        gtk_widget_add_controller(bar, GTK_EVENT_CONTROLLER(g));
+        }
+    }
+/* For tests: what a press on window h's bar, or a shortcut key, asks first. */
+void ux_gtk_test_menu_will_open(void)
+    {
+    if (g_menu_open_fn)
+        g_menu_open_fn(-1);
+    }
 static void menu_attach(int h)
     {
     if (!gMenu || !gWin[h])
@@ -1780,6 +1826,7 @@ static void menu_attach(int h)
     gtk_window_set_child(gWin[h], box);
     gtk_widget_insert_action_group(GTK_WIDGET(gWin[h]), "ux", G_ACTION_GROUP(gMenuActions));
     menu_keys(h);
+    menu_watch(h, bar);
 
     int bh = 0;
     gtk_widget_measure(bar, GTK_ORIENTATION_VERTICAL, -1, NULL, &bh, NULL, NULL);

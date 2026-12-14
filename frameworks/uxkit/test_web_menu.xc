@@ -25,11 +25,24 @@ void ck(bool ok, u8* what, i32 v)
     }
 i32 gNew;
 i32 gQuit;
+i32 gRaw;
+bool gHaveMessage; // what the validator answers for Raw Source (UXMenuBar.setValidator)
 class Ctl : Object
     {
     void onNew(UXMenuItem* s) { gNew = gNew + (i32)1; }
     void onQuit(UXMenuItem* s) { gQuit = gQuit + (i32)1; }
     void onOther(UXMenuItem* s) { }
+    void onRaw(UXMenuItem* s) { gRaw = gRaw + (i32)1; }
+    // the application's validator: Raw Source only while a message is shown; every other item as set
+    bool validate(UXMenuItem* it)
+        {
+        u8* id = it.identifier();
+        if (id[0] == (u8)'m' && id[5] == (u8)'r' && id[6] == (u8)'a' && id[7] == (u8)'w')
+            {
+            return gHaveMessage;
+            }
+        return it.enabled;
+        }
     }
 bool sameText(i32 t, i32 j, u8* want)
     {
@@ -70,7 +83,7 @@ void main(void)
     edit.addItem((u8*)"Redo", &c.onOther).setShortcut((u8)'Z', true);
     // Option, Control and a key without a character (setShortcutMods): the page reads them per platform
     UXMenu* mb = bar.addMenu((u8*)"Mailbox");
-    mb.addItem((u8*)"Raw Source", &c.onOther).setShortcutMods((u16)'U', (i32)(UX_MOD_OPTION | UX_MOD_COMMAND));
+    mb.addItem((u8*)"Raw Source", &c.onRaw).setIdent((u8*)"mail.rawSource").setShortcutMods((u16)'U', (i32)(UX_MOD_OPTION | UX_MOD_COMMAND));
     mb.addItem((u8*)"Previous Mailbox", &c.onOther).setShortcutMods((u16)'[', (i32)(UX_MOD_CONTROL | UX_MOD_COMMAND));
     mb.addItem((u8*)"Delete", &c.onOther).setShortcutMods((u16)UX_KEY_BACKSPACE, (i32)UX_MOD_COMMAND);
     mb.addItem((u8*)"Reply All", &c.onOther).setIdent((u8*)"mail.replyAll").setShortcutMods((u16)'R', (i32)(UX_MOD_SHIFT | UX_MOD_COMMAND));
@@ -104,6 +117,33 @@ void main(void)
         wd.decodeRing(&r[(i32)0], ev);
         app.dispatchEvent(ev);
         ck(gQuit == (i32)1 && gNew == (i32)0, "a pick through the ring (type 9: File, item 2) fires Quit", gQuit);
+        // validation (UXMenuBar.setValidator): the page says a menu opened (ring type 42), and a pick of an
+        // item the validator refuses does not fire, though the page sends it
+        gHaveMessage = false;
+        bar.setValidator(&c.validate);
+        r[0] = (i32)42;
+        r[1] = (i32)3;
+        r[2] = (i32)0;
+        wd.decodeRing(&r[(i32)0], ev);
+        ck(ev.kind == (u8)UXEventNone, "a menu opening (type 42) is no event of its own", (i32)ev.kind);
+        ck(ux_test_menu((i32)3, (i32)0) == (i32)0, "...and Mailbox > Raw Source is greyed as it opens (no message)", ux_test_menu((i32)3, (i32)0));
+        r[0] = (i32)9;
+        r[1] = (i32)3;
+        r[2] = (i32)0;
+        wd.decodeRing(&r[(i32)0], ev);
+        app.dispatchEvent(ev);
+        ck(gRaw == (i32)0, "...a pick of it (its shortcut, say) does not fire it", gRaw);
+        gHaveMessage = true;
+        r[0] = (i32)42;
+        r[1] = (i32)3;
+        wd.decodeRing(&r[(i32)0], ev);
+        ck(ux_test_menu((i32)3, (i32)0) == (i32)1, "with a message, Raw Source is enabled as Mailbox opens", ux_test_menu((i32)3, (i32)0));
+        r[0] = (i32)9;
+        r[1] = (i32)3;
+        r[2] = (i32)0;
+        wd.decodeRing(&r[(i32)0], ev);
+        app.dispatchEvent(ev);
+        ck(gRaw == (i32)1, "...and a pick of it fires once", gRaw);
         }
     // the shortcut editor (UXShortcutEditor): Reply All recorded as Control-Alt-K (Option-Command-K in a
     // browser on a Mac), then given its Y back for the page's own checks, and left recording, so the page

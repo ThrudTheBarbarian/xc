@@ -293,6 +293,7 @@ pointer GetProcAddress(pointer mod, u8* name);
 #define WM_CHAR $0102
 #define PM_REMOVE $0001
 #define WM_COMMAND $0111
+#define WM_INITMENU $0116 // menu mode begins: a menu opens, or an accelerator is about to fire its item
 #define WS_OVERLAPPEDWINDOW $00CF0000
 #define SW_SHOW 5
 

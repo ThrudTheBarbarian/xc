@@ -59,6 +59,15 @@
       press('z', false);
       press('Z', true);
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', bubbles: true }));
+      // a shortcut of an item shown greyed is still handed to the toolkit, which asks its validator
+      // before firing (UXMenuBar.handleSelection): the item may be usable now
+      uxPage.menuState({ t: 2, j: 0, what: 1, on: 0 });
+      const bg = uxMenuPicks.length;
+      press('z', false);
+      const gg = uxMenuPicks.slice(bg);
+      want(gg.length === 1 && gg[0][0] === 2 && gg[0][1] === 0, 'a greyed item\'s shortcut was not handed on: ' + JSON.stringify(gg));
+      uxPage.menuState({ t: 2, j: 0, what: 1, on: 1 });
+      uxMenuPicks.splice(bg, 1);
       const got = uxMenuPicks.slice(before);
       want(got.length === 2 && got[0][0] === 2 && got[0][1] === 0 && got[1][0] === 2 && got[1][1] === 1,
            'the shortcuts picked ' + JSON.stringify(got));

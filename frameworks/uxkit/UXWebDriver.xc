@@ -2560,6 +2560,13 @@ class UXWebDriver : Object<UXViewDriver>
             uxAppearanceChanged();
             ev.kind = (u8)UXEventNone;
             }
+        else if (t == (i32)42)
+            {
+            // a menu of the page's bar opened (a = its title): its items are validated now, and the
+            // states that change repaint it (UXMenuBar.setValidator)
+            uxMenuWillOpen(r[1]);
+            ev.kind = (u8)UXEventNone;
+            }
         else if (t == (i32)41)
             {
             // prefers-reduced-motion changed: a = 1 reduced

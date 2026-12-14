@@ -198,6 +198,8 @@ void ux_ak_set_control_fire(pointer fn); // register the control-click -> action
 pointer ux_ak_menu_new(void);
 pointer ux_ak_menu_add_submenu(pointer sub, u8* title, i32 tag, i32 disabled);
 pointer ux_ak_menu_add_title(pointer bar, u8* title);
+void ux_ak_menu_watch(pointer menu, i32 t);
+void ux_ak_set_menu_open_hook(pointer fn);
 void ux_ak_menu_add_item(pointer sub, u8* text, i32 tag, i32 checked, i32 disabled, i32 sep);
 void ux_ak_menu_set_main(pointer bar);
 void ux_ak_menu_check(pointer bar, i32 tag, i32 on);
@@ -1155,6 +1157,12 @@ i32 xgAKEditRole(i32 handle, u8* role, i32 perform)
         return (i32)0;
         }
     return w.editRole(role, perform != (i32)0) ? (i32)1 : (i32)0;
+    }
+// A menu of the bar is about to open (t = its title's ordinal), or the bar is about to match a key
+// equivalent (t = -1): the items are validated first (UXMenuBar.setValidator).
+void xgAKMenuWillOpen(i32 t)
+    {
+    uxMenuWillOpen(t);
     }
 void xgAKViewFocus(i32 handle, i32 node)
     {
@@ -3574,11 +3582,13 @@ class UXAppKitDriver : Object<UXViewDriver>
         {
         UXMenuDef* d = (UXMenuDef*)defs;
         pointer bar = ux_ak_menu_new();
+        ux_ak_set_menu_open_hook((pointer)&xgAKMenuWillOpen); // and before a key equivalent is matched
         pointer open[16]; // the menu being filled at each depth: the title's, then its submenus
         for (i32 t = (i32)0; t < n; t = t + (i32)1)
             {
             i32 depth = (i32)0;
             open[0] = ux_ak_menu_add_title(bar, d[t].title);
+            ux_ak_menu_watch(open[0], t); // validated as it opens (UXMenuBar.setValidator)
             u8** items = d[t].items;
             for (i32 j = (i32)0; j < d[t].nitems; j = j + (i32)1)
                 {
@@ -3609,6 +3619,7 @@ class UXAppKitDriver : Object<UXViewDriver>
                     {
                     u8* text = s[0] == (u8)1 || s[0] == (u8)2 ? &s[1] : s;
                     pointer child = ux_ak_menu_add_submenu(sub, UXMenuKey.title(text), tag, s[0] == (u8)2 ? (i32)1 : (i32)0);
+                    ux_ak_menu_watch(child, t);
                     if (depth < (i32)15)
                         {
                         depth = depth + (i32)1;

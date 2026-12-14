@@ -1,5 +1,6 @@
 // test_appkit_menu.xc — menu construction, headless, to isolate the menu path.
 #import <Stdio.xc>
+pointer memcpy(pointer dst, pointer src, u64 n); // until the compiler declares it for every style (#1526)
 #import "UXAppKitDriver.xc"
 #import "UXApplication.xc"
 #import "UXWindow.xc"
@@ -15,10 +16,13 @@ bool gKeysOk;
 i32 gRaw;
 i32 gPrev;
 i32 gDel;
+i32 gFlag;
+bool gHaveMessage; // what the validator answers for Flag (UXMenuBar.setValidator)
 i32 ux_ak_test_menu_press(i32 key, i32 cmd, i32 shift);
 i32 ux_ak_test_menu_item_key(u8* title, i32* mods);
 i32 ux_ak_test_menu_press_mods(i32 chars, i32 bare, i32 code, i32 mods);
 i32 ux_ak_test_window_key_mods(i32 handle, i32 chars, i32 bare, i32 code, i32 mods);
+i32 ux_ak_test_menu_validate(u8* title);
 // an item's native key equivalent and modifier mask, against what it should be
 bool keyIs(u8* title, i32 key, i32 mods)
     {
@@ -54,6 +58,20 @@ class Controller : Object<UXApplicationDelegate>
         {
         gDel = gDel + (i32)1;
         }
+    void onFlag(UXMenuItem* s)
+        {
+        gFlag = gFlag + (i32)1;
+        }
+    // the application's validator: Flag only while a message is shown; every other item as set
+    bool validate(UXMenuItem* it)
+        {
+        u8* id = it.identifier();
+        if (id[0] == (u8)'m' && id[1] == (u8)'s' && id[2] == (u8)'g')
+            {
+            return gHaveMessage;
+            }
+        return it.enabled;
+        }
     i32 applicationDidStart(UXApplication* app)
         {
         UXWindow* win = new UXWindow();
@@ -83,6 +101,8 @@ class Controller : Object<UXApplicationDelegate>
         mb.addItem((u8*)"Get Mail", &self.onItem).setShortcutMods((u16)UX_KEY_F5, (i32)(UX_MOD_SHIFT | UX_MOD_COMMAND));
         // a command the user gives another shortcut while the app runs (UXShortcuts)
         mb.addItem((u8*)"Reply All", &self.onItem).setIdent((u8*)"mail.replyAll").setShortcutMods((u16)'R', (i32)(UX_MOD_SHIFT | UX_MOD_COMMAND));
+        // an item the application validates (UXMenuBar.setValidator)
+        mb.addItem((u8*)"Flag", &self.onFlag).setIdent((u8*)"msg.flag").setShortcutMods((u16)'G', (i32)(UX_MOD_OPTION | UX_MOD_COMMAND));
         Stdio.printf("menu model built\n");
         app.setMenuBar(bar);
         Stdio.printf("menu installed (menuBuild ran)\n");
@@ -135,6 +155,19 @@ class Controller : Object<UXApplicationDelegate>
         bool t2 = keyIs((u8*)"Reply All", (i32)'R', (i32)(UX_MOD_SHIFT | UX_MOD_CMD));
         Stdio.printf("  preset key read back %d, none again %d (expect 1 1)\n", t1 ? (i32)1 : (i32)0, t2 ? (i32)1 : (i32)0);
         gKeysOk = gKeysOk && t1 && t2 && r1 == (i32)1 && r2 == (i32)0;
+        Stdio.printf("-- validation (UXMenuBar.setValidator): Flag only while a message is shown\n");
+        gHaveMessage = false;
+        bar.setValidator(&self.validate);
+        i32 v0 = ux_ak_test_menu_validate((u8*)"Flag"); // as AppKit validates the menu before showing it
+        // Option-G types the copyright sign.  AppKit validates the item before matching it, and consumes the
+        // key of a disabled one without sending its action, so the press counts as taken but fires nothing:
+        // that it did not fire is checked after the run loop (flag=1, the second press's)
+        ux_ak_test_menu_press_mods((i32)$A9, (i32)'g', (i32)5, (i32)(UX_MOD_ALT | UX_MOD_CMD));
+        gHaveMessage = true;
+        i32 f1 = ux_ak_test_menu_press_mods((i32)$A9, (i32)'g', (i32)5, (i32)(UX_MOD_ALT | UX_MOD_CMD));
+        i32 v1 = ux_ak_test_menu_validate((u8*)"Flag");
+        Stdio.printf("  no message: Flag enabled %d (0); with one: opt-cmd-G taken %d (1), enabled %d (1)\n", v0, f1, v1);
+        gKeysOk = gKeysOk && v0 == (i32)0 && f1 == (i32)1 && v1 == (i32)1;
         Stdio.printf("-- the shortcut editor (UXShortcutEditor): Reply All recorded as Option-Command-K\n");
         UXShortcutEditor* ed = UXShortcutEditor.runWith(bar, (UXWindow*)0);
         UXShortcutEditorView* lv = ed.listView();
@@ -169,8 +202,8 @@ class Controller : Object<UXApplicationDelegate>
     app.run();
     // the picks arrive as menu events, handled by the run loop before it quit
     Stdio.printf("undo=%d redo=%d (expect 1 1)\n", gUndo, gRedo);
-    Stdio.printf("raw source=%d previous mailbox=%d delete=%d (expect 1 1 1)\n", gRaw, gPrev, gDel);
-    gKeysOk = gKeysOk && gUndo == (i32)1 && gRedo == (i32)1 && gRaw == (i32)1 && gPrev == (i32)1 && gDel == (i32)1;
+    Stdio.printf("raw source=%d previous mailbox=%d delete=%d flag=%d (expect 1 1 1 1: Flag fired by the allowed press only)\n", gRaw, gPrev, gDel, gFlag);
+    gKeysOk = gKeysOk && gUndo == (i32)1 && gRedo == (i32)1 && gRaw == (i32)1 && gPrev == (i32)1 && gDel == (i32)1 && gFlag == (i32)1;
     if (gKeysOk)
         {
         Stdio.printf("PASS: menu built headless; its shortcuts are native key equivalents\n");

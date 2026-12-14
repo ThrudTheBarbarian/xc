@@ -733,6 +733,8 @@ int ux_ak_test_menu_validate(const char* title)
         for (NSMenuItem* it in [m itemArray])
             if ([[it title] isEqualToString:t])
                 {
+                if ([[m delegate] respondsToSelector:@selector(menuNeedsUpdate:)])
+                    [[m delegate] menuNeedsUpdate:m]; /* as AppKit sends it when tracking starts */
                 [m update];
                 return [it isEnabled] ? 1 : 0;
                 }
@@ -3787,9 +3789,49 @@ int ux_ak_next_event(int timeoutMs, int* kind, int* x, int* y, int* key)
 
 // ---- menus (NSMenu).  The menu tree crosses to xtc as void*, so ARC ownership is bridged: the
 // bar is __bridge_retained out (xtc holds a +1; menus live for the app), submenus are borrowed. ---
+/* Validation (UXMenuBar.setValidator): UXKit is asked (g_menu_open_fn: a title's ordinal, -1 every menu)
+ * as a menu of the bar opens -- its delegate's menuNeedsUpdate:, which AppKit sends as tracking starts --
+ * and before the bar matches a key equivalent (AKMenuBar's performKeyEquivalent:), so the items' enabled
+ * state is the application's answer now when they are shown or fired. */
+static void (*g_menu_open_fn)(int);
+static char g_menu_title_key;
+void ux_ak_set_menu_open_hook(void* fn)
+    {
+    g_menu_open_fn = (void (*)(int))fn;
+    }
+@interface AKMenuOpenDelegate : NSObject <NSMenuDelegate>
+@end
+@implementation AKMenuOpenDelegate
+- (void)menuNeedsUpdate:(NSMenu*)menu
+    {
+    NSNumber* t = objc_getAssociatedObject(menu, &g_menu_title_key);
+    if (g_menu_open_fn && t)
+        g_menu_open_fn([t intValue]);
+    }
+@end
+static AKMenuOpenDelegate* g_menu_open_delegate; /* an NSMenu holds its delegate weakly */
+/* Menu `m` (a title's, or a submenu of it) asks for title `t` as it opens. */
+void ux_ak_menu_watch(void* m, int t)
+    {
+    if (!g_menu_open_delegate)
+        g_menu_open_delegate = [[AKMenuOpenDelegate alloc] init];
+    NSMenu* menu = (__bridge NSMenu*)m;
+    objc_setAssociatedObject(menu, &g_menu_title_key, @(t), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    [menu setDelegate:g_menu_open_delegate];
+    }
+@interface AKMenuBar : NSMenu
+@end
+@implementation AKMenuBar
+- (BOOL)performKeyEquivalent:(NSEvent*)event
+    {
+    if (g_menu_open_fn && ([event modifierFlags] & (NSEventModifierFlagCommand | NSEventModifierFlagControl | NSEventModifierFlagOption)))
+        g_menu_open_fn(-1);
+    return [super performKeyEquivalent:event];
+    }
+@end
 void* ux_ak_menu_new(void)
     {
-    return (__bridge_retained void*)[[NSMenu alloc] initWithTitle:@""];
+    return (__bridge_retained void*)[[AKMenuBar alloc] initWithTitle:@""];
     }
 void* ux_ak_menu_add_title(void* bar, const char* title)
     {

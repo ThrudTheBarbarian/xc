@@ -402,6 +402,36 @@ class UXMenuItem : Object
         }
     }
 
+// ---- validation: whether an item can be used now, asked when it matters -----------------------------
+// The application's answer for any menu item (UXMenuBar.setValidator): asked as a menu opens, for each
+// of its items, and before an item's shortcut or a pick fires it.  Context menus ask it too, unless
+// they have a validator of their own (UXMenu.setValidator).
+callback gUXMenuValidator bool(UXMenuItem* item);
+// Whether `it` can be used now.  An Edit item (an Edit role and no action of its own) is the responder
+// chain's (UXMenuBar.validateEditItems, or the platform's own menus), so its state is left as it is;
+// any other item is the validator's (`v`, else the application's), and with neither it keeps the
+// state set on it (setItemEnabled).
+bool uxMenuItemUsable(UXMenuItem* it, callback v bool(UXMenuItem* item))
+    {
+    if (it == (UXMenuItem*)0 || it.isSeparator || it.endMark)
+        {
+        return false;
+        }
+    if (uxIsEditRole(it.role) && !it.action)
+        {
+        return it.enabled;
+        }
+    if (v)
+        {
+        return v(it);
+        }
+    if (gUXMenuValidator)
+        {
+        return gUXMenuValidator(it);
+        }
+    return it.enabled;
+    }
+
     class UXMenu : Object
     {
     u8* ownTitle; // the copy of title this object keeps (freed with it)
@@ -415,6 +445,7 @@ class UXMenuItem : Object
     Array<UXMenuItem>* items;
     u8* role; // "windows" or "help" (see setRole); "" = none
     Array<UXMenuItem>* flatItems; // what the backend was last given (flatten): ordinals index it
+    callback validator bool(UXMenuItem* item); // this context menu's own (setValidator); 0 = the bar's
 
     void init(void)
         {
@@ -422,6 +453,44 @@ class UXMenuItem : Object
         items = new Array();
         role = (u8*)"";
         flatItems = (Array<UXMenuItem>*)0;
+        validator = (callback bool(UXMenuItem * item))0;
+        }
+
+    // A context menu's own answer for whether each item can be used, asked just before it is shown
+    // (popUp); without one it asks the application's (UXMenuBar.setValidator).
+    void setValidator(callback v bool(UXMenuItem* item))
+        {
+        validator = v;
+        }
+    // Every item, a submenu's included, enabled as its validator says now (uxMenuItemUsable).
+    void validateItems(void)
+        {
+        self.validateWith(validator);
+        }
+    // The same with `v` as the validator, unless a submenu has one of its own.
+    void validateWith(callback v bool(UXMenuItem* item))
+        {
+        for (u32 i = (u32)0; i < items.count(); i = i + (u32)1)
+            {
+            UXMenuItem* it = (UXMenuItem* ?)items.get(i);
+            if (it.isSeparator)
+                {
+                continue;
+                }
+            if (it.sub != (UXMenu*)0)
+                {
+                if (it.sub.validator)
+                    {
+                    it.sub.validateWith(it.sub.validator);
+                    }
+                else
+                    {
+                    it.sub.validateWith(v);
+                    }
+                continue;
+                }
+            it.enabled = uxMenuItemUsable(it, v);
+            }
         }
 
     // A submenu: an item titled `t` that opens the menu returned, to which its items are added as to any
@@ -635,6 +704,7 @@ class UXMenuItem : Object
             {
             return self.popUpLater(window, x, y);
             }
+        self.validateItems(); // what can be used now, as it opens
         Array<UXMenuItem>* flat = self.flatten();
         i32 n = (i32)flat.count();
         bool nested = UXMenu.backendHasSubmenus();
@@ -665,6 +735,7 @@ class UXMenuItem : Object
             {
             return false;
             }
+        self.validateItems();
         Array<UXMenuItem>* flat = self.flatten();
         i32 n = (i32)flat.count();
         bool nested = UXMenu.backendHasSubmenus();
@@ -694,6 +765,16 @@ class UXMenuItem : Object
     }
 // The menu a driver is showing for a pick that comes later (UXMenu.popUpLater), and the driver's way back.
 UXMenu* gUXMenuShown;
+// The bar installed last (UXMenuBar.install), and the drivers' way to it: a menu of it is about to open
+// (`t` its title's ordinal; -1 any, as before a shortcut is matched), so its items are validated first.
+UXMenuBar* gUXMenuBarShown;
+void uxMenuWillOpen(i32 t)
+    {
+    if (gUXMenuBarShown != (UXMenuBar*)0)
+        {
+        gUXMenuBarShown.validateMenu(t);
+        }
+    }
 void uxMenuPicked(i32 pick)
     {
     UXMenu* m = gUXMenuShown;
@@ -717,6 +798,86 @@ void uxMenuPicked(i32 pick)
         tree = (pointer)0;
         installedW = (i32)0;
         watching = false;
+        }
+
+    // The application's answer for whether an item can be used now, instead of pushing setItemEnabled
+    // whenever its state changes.  It is asked as a menu opens, for each of its items (a submenu's
+    // included), and again just before a pick or a shortcut fires an item: a no makes the item show
+    // disabled and keeps it from firing.  It recognises an item by its identifier() (setIdent); for an
+    // item it does not decide, return item.enabled, the state set on it.  Context menus ask it too
+    // unless they have their own (UXMenu.setValidator).  Edit items with no action of their own are the
+    // responder chain's, not the validator's.  Never asked per frame: only as menus open and items fire.
+    void setValidator(callback v bool(UXMenuItem* item))
+        {
+        gUXMenuValidator = v;
+        }
+
+    // The items of menu `t` (-1: every menu) enabled as the validator says now, the live menus updated
+    // where that changes anything; a submenu's item shows disabled while none of its items is enabled.
+    // The drivers call it (uxMenuWillOpen) as a menu opens and before a shortcut is matched.
+    void validateMenu(i32 t)
+        {
+        if (tree == (pointer)0)
+            {
+            return;
+            }
+        for (u32 m = (u32)0; m < menus.count(); m = m + (u32)1)
+            {
+            if (t >= (i32)0 && (i32)m != t)
+                {
+                continue;
+                }
+            UXMenu* mn = (UXMenu* ?)menus.get(m);
+            if (mn.flatItems == (Array<UXMenuItem>*)0)
+                {
+                continue;
+                }
+            bool changed = false;
+            for (u32 j = (u32)0; j < mn.flatItems.count(); j = j + (u32)1)
+                {
+                UXMenuItem* it = (UXMenuItem* ?)mn.flatItems.get(j);
+                if (it.isSeparator || it.endMark || it.sub != (UXMenu*)0)
+                    {
+                    continue;
+                    }
+                bool on = uxMenuItemUsable(it, (callback bool(UXMenuItem * item))0);
+                if (on != it.enabled)
+                    {
+                    it.enabled = on;
+                    gDriver.menuEnable(tree, (i32)m, (i32)j, on ? (i32)1 : (i32)0);
+                    changed = true;
+                    }
+                }
+            if (changed)
+                {
+                for (u32 j = (u32)0; j < mn.flatItems.count(); j = j + (u32)1)
+                    {
+                    UXMenuItem* p = (UXMenuItem* ?)mn.flatItems.get(j);
+                    if (p.sub != (UXMenu*)0)
+                        {
+                        gDriver.menuEnable(tree, (i32)m, (i32)j, p.enabled && p.sub.anyEnabled() ? (i32)1 : (i32)0);
+                        }
+                    }
+                }
+            }
+        }
+    // Whether `it` can be used now: asked of the validator just before it fires, its live menu item
+    // updated if the answer changed.
+    bool usableNow(UXMenuItem* it)
+        {
+        bool on = uxMenuItemUsable(it, (callback bool(UXMenuItem * item))0);
+        if (on != it.enabled)
+            {
+            if (tree != (pointer)0)
+                {
+                self.setItemEnabled(it, on);
+                }
+            else
+                {
+                it.enabled = on; // not installed: the model only
+                }
+            }
+        return on;
         }
 
     UXMenu* addMenu(u8* title)
@@ -785,6 +946,7 @@ void uxMenuPicked(i32 pick)
             }
 
         tree = gDriver.menuBuild((pointer)defs, (i32)n, screenW);
+        gUXMenuBarShown = self; // the drivers' validation reaches this bar (uxMenuWillOpen)
         // the roles, where the backend has the platform's own items (before the bar is shown: AppKit
         // adds its standard Edit menu then, unless the app made one)
         callback role void(pointer menu, i32 titleOrd, i32 itemOrd, u8* role) = &gDriver.menuRole;
@@ -879,6 +1041,10 @@ void uxMenuPicked(i32 pick)
             {
             return;
             }
+        if (!self.usableNow(it))
+            {
+            return; // the validator says no now (a native menu or shortcut may have shown it enabled)
+            }
         it.fire();
         }
 
@@ -926,14 +1092,14 @@ void uxMenuPicked(i32 pick)
                         {
                         return true;
                         }
-                    if (it.action && it.enabled)
+                    if (it.action && self.usableNow(it))
                         {
                         it.action(it);
                         return true;
                         }
                     return false;
                     }
-                if (hit && it.enabled && !it.isSeparator)
+                if (hit && !it.isSeparator && self.usableNow(it))
                     {
                     it.fire();
                     return true;

@@ -32,6 +32,7 @@ editor: preset pop-up has 2 items (2)
 editor: Test preset chosen, raw source shows: Raw Source	Ctrl+Shift+W
 editor: No Preset chosen, raw source shows: Raw Source	Ctrl+Alt+U
 editor: closed and reset, raw source shows: Raw Source	Ctrl+Alt+U
+validator: no message, Flag shows enabled 0, Ctrl+G fires it 0 time(s); with one, Ctrl+G fires it 1, shows enabled 1
 cut shows its shortcut: 1
 action: Open
 action: Cut

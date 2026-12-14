@@ -19,6 +19,14 @@
 
 pointer GetMenu(pointer hwnd);
 i32 GetMenuStringA(pointer menu, u32 id, u8* buf, i32 cap, u32 flags);
+u32 GetMenuState(pointer menu, u32 id, u32 flags);
+pointer SendMessageA(pointer hwnd, u32 msg, pointer wp, pointer lp);
+bool gHaveMessage; // what the validator answers for Flag (UXMenuBar.setValidator)
+// whether command `id` shows enabled (1) or greyed (0) in window `hwnd`'s menu
+i32 menuOn(pointer hwnd, u32 id)
+    {
+    return (GetMenuState(GetMenu(hwnd), id, (u32)0) & (u32)3) == (u32)0 ? (i32)1 : (i32)0; // MF_GRAYED 1 | MF_DISABLED 2
+    }
 i32 SetKeyboardState(u8* keys);
 
 // Keys held (VK_CONTROL $11, VK_MENU $12, VK_SHIFT $10), then key `vk` pressed through the real queue:
@@ -134,6 +142,21 @@ class Controller : Object<UXApplicationDelegate>
     UXWin32Driver* drv;
     i32 fired; // last item fired (1=New 2=Open 3=Quit 4=Cut), 0 none
     i32 cuts;
+    i32 flags;
+    void onFlag(UXMenuItem* s)
+        {
+        flags = flags + (i32)1;
+        }
+    // the application's validator: Flag only while a message is shown; every other item as set
+    bool validate(UXMenuItem* it)
+        {
+        u8* id = it.identifier();
+        if (id[0] == (u8)'m' && id[1] == (u8)'s' && id[2] == (u8)'g')
+            {
+            return gHaveMessage;
+            }
+        return it.enabled;
+        }
     void setDriver(UXWin32Driver* d)
         {
         drv = d;
@@ -182,6 +205,9 @@ class Controller : Object<UXApplicationDelegate>
         mb.addItem((u8*)"Delete", &self.onNew).setShortcutMods((u16)UX_KEY_BACKSPACE, (i32)UX_MOD_COMMAND);
         mb.addItem((u8*)"Mac Only", &self.onNew).setShortcutMods((u16)'J', (i32)(UX_MOD_OPTION | UX_MOD_COMMAND)).setShortcutElsewhere((u16)0, (i32)0);
         mb.addItem((u8*)"Get Mail", &self.onNew).setShortcutMods((u16)UX_KEY_F5, (i32)0);
+        // an item the application validates (UXMenuBar.setValidator): Message > Flag, command 769, Ctrl+G
+        UXMenu* msgm = bar.addMenu((u8*)"Message");
+        msgm.addItem((u8*)"Flag", &self.onFlag).setIdent((u8*)"msg.flag").setShortcutMods((u16)'G', (i32)UX_MOD_COMMAND);
         app.setMenuBar(bar); // menuBuild + menuShow -> a per-window HMENU
         Stdio.printf("menu installed: %s\n", bar.tree != (pointer)0 ? "yes" : "no");
         {
@@ -261,6 +287,30 @@ class Controller : Object<UXApplicationDelegate>
         ed.close();
         GetMenuStringA(GetMenu(mh), (u32)513, &lab[(i32)0], (i32)64, (u32)0);
         Stdio.printf("editor: closed and reset, raw source shows: %s\n", &lab[(i32)0]);
+        }
+
+        // validation: Windows sends WM_INITMENU as the bar opens, and before an accelerator fires
+        {
+        pointer vh = drv.windowNative(win.handle);
+        gHaveMessage = false;
+        bar.setValidator(&self.validate);
+        SendMessageA(vh, (u32)WM_INITMENU, GetMenu(vh), (pointer)0);
+        i32 on0 = menuOn(vh, (u32)769);
+        i32 g0 = pressKey(drv, vh, true, false, false, (u32)'G', (i32)3);
+        if (g0 >= (i32)0)
+            {
+            bar.handleSelection((i32)5, g0); // as the run loop would: title 3 is object 5
+            }
+        i32 n0 = flags;
+        gHaveMessage = true;
+        i32 g1 = pressKey(drv, vh, true, false, false, (u32)'G', (i32)3);
+        if (g1 >= (i32)0)
+            {
+            bar.handleSelection((i32)5, g1);
+            }
+        i32 on1 = menuOn(vh, (u32)769);
+        Stdio.printf("validator: no message, Flag shows enabled %d, Ctrl+G fires it %d time(s); with one, Ctrl+G fires it %d, shows enabled %d\n",
+                     on0, n0, flags - n0, on1);
         }
 
         // The OS delivers two menu picks, then a quit.  ids encode (title,item)+1:

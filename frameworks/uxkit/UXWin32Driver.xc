@@ -3247,6 +3247,14 @@ pointer UXWin32Proc(pointer hwnd, u32 msg, pointer wp, pointer lp)
         SetBkColor((pointer)wp, gW32Face);
         return gW32FaceBrush;
         }
+    // Menu mode begins: the bar is clicked or its keyboard access pressed, or TranslateAcceleratorA is
+    // about to fire an item's shortcut (it sends WM_INITMENU first, then sends no WM_COMMAND for a
+    // disabled item).  Either way the items are validated now (UXMenuBar.setValidator).
+    if (msg == (u32)WM_INITMENU)
+        {
+        uxMenuWillOpen((i32)-1);
+        return (pointer)0;
+        }
     // A menu shortcut (TranslateAcceleratorA, in nextEvent) SENDS its WM_COMMAND here, notified 1; a
     // menu item's is queued.  Note it for nextEvent, which hands it on as the same menu selection.
     if (msg == (u32)WM_COMMAND && lp == (pointer)0 && (((u32)wp >> (u32)16) & (u32)$FFFF) == (u32)1)

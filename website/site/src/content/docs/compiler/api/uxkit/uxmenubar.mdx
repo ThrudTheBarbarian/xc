@@ -39,6 +39,7 @@ void onOpen(UXMenuItem* sender) { ... }
 
 **Building** · [addMenu](#addmenu) · [install](#install)
 **Selections** · [handleSelection](#handleselection) · [performShortcut](#performshortcut)
+**Validation** · [setValidator](#setvalidator) · [validateMenu](#validatemenu)
 **Live state** · [setChecked](#setchecked) · [setEnabled](#setenabled) · [setItemChecked](#setitemchecked) · [setItemEnabled](#setitemenabled)
 
 ### addMenu
@@ -81,6 +82,60 @@ Offers a key press to the menus. If it is an enabled item's
 fires and the result is true. [`UXApplication`](/compiler/api/uxkit/uxapplication/)
 calls it for every key before the key window gets the key, on the backends
 whose menus do not handle their own shortcuts (Win32 and GEM).
+
+### setValidator
+
+```c
+void setValidator(callback v bool(UXMenuItem* item))
+```
+
+Gives the application the say over whether each item can be used right now,
+so it never has to push [`setItemEnabled`](#setitemenabled) whenever its
+state changes (a message shown or not, which window is in front). UXKit asks
+`v` when it matters:
+
+- as a menu opens, for each of its items, a submenu's included;
+- just before an item's shortcut or a pick fires it.
+
+An item the validator refuses shows disabled and does not fire. The validator
+recognises an item by its [`identifier()`](/compiler/api/uxkit/uxmenuitem/)
+(set it with `setIdent`); for an item it does not decide, it returns
+`item.enabled`, the state set on the item. Context menus ask it too, unless
+they have one of their own ([`UXMenu.setValidator`](/compiler/api/uxkit/uxmenu/#setvalidator)).
+An Edit item with no action of its own (Copy, Paste and the rest) is validated
+by the responder chain, not by the validator. The validator is never asked per
+frame or per keystroke: only as menus open and items fire.
+
+```c
+bool validate(UXMenuItem* it) {
+    u8* id = it.identifier();
+    if (same(id, (u8*)"message.reply") || same(id, (u8*)"message.archive"))
+        return currentMessage != nil;
+    return it.enabled;
+}
+bar.setValidator(&controller.validate);
+```
+
+Each platform asks at its own moment: AppKit through the items' target's
+`validateMenuItem:` (the bar's menus enable their items themselves), before a
+menu shows and before a key equivalent fires; Win32 on `WM_INITMENU`, which
+Windows sends as the bar opens and before an accelerator fires its item; GTK
+before a press on the bar opens it and before a key with Control, Alt or Super
+reaches the window's shortcuts; the web when the page opens a menu (its items
+repaint with their new state), with a shortcut always handed to the toolkit,
+which asks before firing. GEM and the other menus ask before a pick or a
+shortcut fires.
+
+### validateMenu
+
+```c
+void validateMenu(i32 t)
+```
+
+Asks the validator now about every item of menu `t` (-1: every menu) and
+updates the live menus where that changes anything. The drivers call it as a
+menu opens; an application only needs it to refresh a menu that is already
+open.
 
 ### setChecked
 

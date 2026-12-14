@@ -51,6 +51,13 @@ void ux_gtk_menu_add_item(pointer bar, i32 t, i32 j, u8* text, i32 checked, i32 
 void ux_gtk_menu_begin_sub(pointer bar, i32 t, u8* text, i32 disabled);
 void ux_gtk_menu_end_sub(pointer bar, i32 t);
 void ux_gtk_menu_show(pointer bar, i32 show);
+void ux_gtk_set_menu_open_hook(pointer fn);
+// A menu of the bar is about to open, or a shortcut key is about to be matched: the items are validated
+// first (UXMenuBar.setValidator; t -1 = every menu).
+void xgGtkMenuWillOpen(i32 t)
+    {
+    uxMenuWillOpen(t);
+    }
 void ux_gtk_menu_check(i32 t, i32 j, i32 on);
 void ux_gtk_menu_enable(i32 t, i32 j, i32 on);
 void ux_gtk_menu_suspend(i32 on);
@@ -2789,6 +2796,7 @@ class UXGtkDriver : Object<UXViewDriver>
         }
     void menuShow(pointer menu, i32 show)
         {
+        ux_gtk_set_menu_open_hook((pointer)&xgGtkMenuWillOpen);
         ux_gtk_menu_show(menu, show);
         }
     // a GMenu submenu, and a popover's page

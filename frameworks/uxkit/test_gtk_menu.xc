@@ -5,6 +5,7 @@
 // greys one so a pick no longer fires; a window opened afterwards has the bar too; and the content
 // keeps the size it was opened at.
 #import <Stdio.xc>
+pointer memcpy(pointer dst, pointer src, u64 n); // until the compiler declares it for every style (#1526)
 #import "UXGtkDriver.xc"
 #import "UXApplication.xc"
 #import "UXWindow.xc"
@@ -21,6 +22,8 @@ extern i32 ux_gtk_menu_test_accel(i32 t, i32 j, u8* buf, i32 cap);
 extern i32 ux_gtk_menu_test_shortcuts(i32 h, i32 fire);
 extern i32 ux_gtk_menu_test_trigger(i32 h, i32 i, u8* buf, i32 cap);
 extern i32 ux_gtk_menu_test_keys_live(i32 h);
+extern void ux_gtk_test_menu_will_open();
+bool gHaveMessage; // what the validator answers for Raw Source (UXMenuBar.setValidator)
 
 i32 gFails = 0;
 void ck(bool ok, u8* what, i32 v)
@@ -69,6 +72,15 @@ class Ctl : Object
     void onGrid(UXMenuItem* s) { gGrid = gGrid + (i32)1; }
     void onUndo(UXMenuItem* s) { gUndo = gUndo + (i32)1; }
     void onRedo(UXMenuItem* s) { gRedo = gRedo + (i32)1; }
+    // the application's validator: Raw Source only while a message is shown; every other item as set
+    bool validate(UXMenuItem* it)
+        {
+        if (streq(it.identifier(), (u8*)"mail.rawSource"))
+            {
+            return gHaveMessage;
+            }
+        return it.enabled;
+        }
     }
 
 void main(void)
@@ -194,6 +206,21 @@ void main(void)
     ck(ux_gtk_menu_test_state((i32)0, (i32)0) == (i32)0, "setEnabled greys File > New", ux_gtk_menu_test_state((i32)0, (i32)0));
     ux_gtk_menu_test_activate((i32)0, (i32)0);
     ck(gNew == (i32)1, "...and a pick of it no longer fires", gNew);
+    // validation (UXMenuBar.setValidator): asked before a menu of the bar opens and before a shortcut
+    // is matched (a press on the bar, or a Control, Alt or Super key: ux_gtk_test_menu_will_open)
+    gHaveMessage = false;
+    bar.setValidator(&c.validate);
+    ux_gtk_test_menu_will_open();
+    ck(ux_gtk_menu_test_state((i32)3, (i32)0) == (i32)0, "validator: no message, Raw Source's action is disabled", ux_gtk_menu_test_state((i32)3, (i32)0));
+    ck(ux_gtk_menu_test_state((i32)0, (i32)0) == (i32)0, "...an item it leaves alone keeps its state (File > New still greyed)", ux_gtk_menu_test_state((i32)0, (i32)0));
+    i32 nb = gNew;
+    ux_gtk_menu_test_activate((i32)3, (i32)0);
+    ck(gNew == nb, "...and a pick of it does not fire", gNew - nb);
+    gHaveMessage = true;
+    ux_gtk_test_menu_will_open();
+    ck(ux_gtk_menu_test_state((i32)3, (i32)0) == (i32)1, "with a message, Raw Source's action is enabled", ux_gtk_menu_test_state((i32)3, (i32)0));
+    ux_gtk_menu_test_activate((i32)3, (i32)0);
+    ck(gNew == nb + (i32)1, "...and a pick of it fires once", gNew - nb);
     i32 cw = (i32)0;
     i32 chh = (i32)0;
     gDriver.windowContentGeometry(win.handle, &cw, &chh);

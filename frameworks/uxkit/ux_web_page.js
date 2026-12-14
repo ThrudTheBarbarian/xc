@@ -74,6 +74,9 @@
     if (open === t) return;
     close();
     if (bar && bar.children[t]) { bar.children[t].classList.add('open'); open = t; }
+    // the toolkit validates the menu's items as it opens (UXMenuBar.setValidator): type 42, a = title;
+    // the states it sets repaint the open menu
+    if (globalThis.xccPushEvent) globalThis.xccPushEvent(42, t, 0);
   };
   // an item by its ordinal (a submenu's entries are in its own drop, so not a child index)
   const itemEl = (t, j) => bar && bar.children[t] && bar.children[t].querySelector(`[data-ord="${j}"]`);
@@ -220,7 +223,9 @@
       for (let j = 0; j < items.length; j++) {
         const it = items[j];
         const k = scKey(it);
-        if (k && scMods(it) === held && !it.disabled && (held & 28 || !(k >= 32 && k < 127)) && scMatches(e, k)) {
+        // a disabled item's shortcut is taken too: the toolkit asks its validator before firing it
+        // (UXMenuBar.handleSelection), since the item may be usable now though it was shown disabled
+        if (k && scMods(it) === held && (held & 28 || !(k >= 32 && k < 127)) && scMatches(e, k)) {
           e.preventDefault();
           e.stopPropagation();
           close();
