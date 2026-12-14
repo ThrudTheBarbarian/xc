@@ -88,7 +88,7 @@ typedef NS_ENUM(NSInteger, XTWarningCategory) {
                              // depends on which item runs last.
     XTWarnParAuto,           // -Wno-par-auto — a loop --par-style=auto made a `par`
                              // block of runs serially after all: its work items
-                             // are not independent, or a GPU could not run it,
+                             // are not independent, or no par form can run it,
                              // and an auto block is demoted rather than refused.
     XTWarnParGpu,            // -Wno-par-gpu — on a target with a GPU, a `par`
                              // block that cannot run there, and why: it runs

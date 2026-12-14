@@ -3599,8 +3599,11 @@ static void narrowSubstAll(XTIRFunction* g, XTIRValueId from, XTIRValueId to)
         if (isAuto)
             {
             [serial addObject:cls];
+            // No par form at all, on the CPU or a GPU: the wording says so
+            // (it read as "only the GPU form is out"). The CPU-only verdict
+            // is "runs on the CPU only". Mirrored in the port.
             [diag emitWarning:[NSString stringWithFormat:@"this loop runs serially, not as a 'par' block (--par-style): "
-                                                         @"a GPU could not run it, since it %@", why]
+                                                         @"no par form can run it, on the CPU or a GPU, since it %@", why]
                      category:XTWarnParAuto
                            at:decl.location];
             continue;

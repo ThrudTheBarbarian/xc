@@ -647,7 +647,10 @@ class ParMMScan
                 {
                 if (_parSerial == (Set*)0) _parSerial = new Set();
                 _parSerial.add((Hashable*)cls);
-                String* w3 = String.withCString("this loop runs serially, not as a 'par' block (--par-style): a GPU could not run it, since it ");
+                // No par form at all, on the CPU or a GPU: the wording says
+                // so. The CPU-only verdict is "runs on the CPU only". As the
+                // reference.
+                String* w3 = String.withCString("this loop runs serially, not as a 'par' block (--par-style): no par form can run it, on the CPU or a GPU, since it ");
                 w3.append(why);
                 self.warnAtNode(String.withCString("par-auto"), w3, (Node*)_classDecls.get((Hashable*)cls));
                 continue;

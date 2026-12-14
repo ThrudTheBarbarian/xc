@@ -1151,11 +1151,20 @@ wrapped like any other; a loop inside a written `par` block is left alone.
 
 What the loop's form cannot tell, the compiler's `par` checks decide afterwards —
 whether the items are independent (a scan, `b[i] = b[i - 1] + …`, is not)
-and whether a GPU could run the body. A written `par` block that fails is an
-error; an automatic one is **demoted to a serial run** instead, so the program
-still means what it did. `-Wpar-auto` reports what was wrapped and what was
-demoted, and why; it is off by default, since the report is useful once and
-noise in every build after. Blocks the checks pass run as any `par` block
+and whether the body can run as a block at all. A body that captures a class
+instance, makes a dynamic call (a virtual or protocol call, a function
+pointer, a callback) or calls a function outside the program has no block
+form on any device. A written `par` block that fails is an error; an
+automatic one is **demoted to a serial run** instead, so the program still
+means what it did. A body only a GPU cannot run (a `double` on Apple GPUs,
+say) still becomes a block, and runs on the CPU's threads. `-Wpar-auto`
+reports what was wrapped and what was demoted, and why; it is off by
+default, since the report is useful once and noise in every build after:
+
+```
+warning: this loop runs serially, not as a 'par' block (--par-style): no par form can run it, on the CPU or a GPU, since it captures an ARC'd value (a class instance, String, Array, Map or block); capture plain values
+warning: this loop runs on the CPU only (--par-style), because it uses double, which Apple GPUs do not have
+``` Blocks the checks pass run as any `par` block
 does: `auto` measures and chooses the device, and `XC_PAR_REPORT=1` names
 each by the file and line of its loop (`prog.xc:4`), which is also the name
 [`Par.ranOn`](#which-hardware-ran-a-block) and `Par.device` take.
