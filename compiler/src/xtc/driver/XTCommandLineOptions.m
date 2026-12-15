@@ -33,6 +33,7 @@
 @property(nonatomic, readwrite) BOOL noXcArgs;
 @property(nonatomic, readwrite, copy, nullable) NSString* runtimeMembersFile;
 @property(nonatomic, readwrite, copy, nullable) NSString* runtimeLibFile;
+@property(nonatomic, readwrite, copy, nullable) NSString* classAbiId;
 @property(nonatomic, readwrite) BOOL linkJoinsXcObjects;
 @property(nonatomic, readwrite) BOOL emitIface;
 @property(nonatomic, readwrite) NSArray<NSString*>* withLibs;
@@ -1114,6 +1115,10 @@ static NSString* sExecutablePath = nil;
         else if ([arg isEqualToString:@"--runtime-lib"] && i + 1 < argc)
             {
             opts.runtimeLibFile = [NSString stringWithUTF8String:argv[++i]];
+            }
+        else if ([arg isEqualToString:@"--class-abi-id"] && i + 1 < argc)
+            {
+            opts.classAbiId = [NSString stringWithUTF8String:argv[++i]];
             }
         else if ([arg isEqualToString:@"--with-lib"] && i + 1 < argc)
             {

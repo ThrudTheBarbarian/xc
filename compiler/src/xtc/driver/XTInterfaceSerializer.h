@@ -14,6 +14,10 @@ NS_ASSUME_NONNULL_BEGIN
 // re-lowers them with the same algorithm, so ivar offsets, vtable slots and the
 // `Class$method` symbol mangling are recomputed identically — the bodies live in
 // the .so, referenced by those deterministic names.
+// The class-layout id of the library being built (#1572), written into its
+// interface as "abi"; set by the driver for --emit-lib, nil otherwise.
+extern NSString * _Nullable XTInterfaceAbiId;
+
 @interface XTInterfaceSerializer : NSObject
 + (nullable NSString*)jsonForProgram:(XTProgramNode*)program;
 

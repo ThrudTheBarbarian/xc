@@ -440,6 +440,7 @@ class JsonVal
     // interface written before class tables existed. A client's own table
     // calls it, so Object.newInstanceOfClass finds this module's classes.
     String* _classTab;
+    String* _abi;      // the library's class-layout id (#1572), or null: built before 1.1
     // The wasm package the module's symbols resolve in, or null.
     String* _pkg;
     // The names of the globals the module defines. Not declarations (a client
@@ -458,6 +459,7 @@ class JsonVal
         _ambientSlots = new Map();
         _protoSlots = new Map();
         _classTab = (String*)0;
+        _abi = (String*)0;
         _pkg = (String*)0;
         _globals = new Set();
         }
@@ -465,6 +467,10 @@ class JsonVal
     String* classTab(void)
         {
         return _classTab;
+        }
+    String* abi(void)
+        {
+        return _abi;
         }
     String* pkg(void)
         {
@@ -1291,6 +1297,9 @@ class JsonVal
         String* ct = root.memberStr((u8*)"classTable");
         if (ct != (String*)0 && ct.byteLength() > (u32)0)
             _classTab = String.withString(ct);
+        String* ab = root.memberStr((u8*)"abi");
+        if (ab != (String*)0 && ab.byteLength() > (u32)0)
+            _abi = String.withString(ab);
         JsonVal* ms = root.member((u8*)"methodSlots");
         if (ms != 0 && ms.kind() == (u8)5)
             {
