@@ -64,7 +64,7 @@ closes as a backstop. From a control's action, prefer
 **Painting** · [display](#display) · [displayAll](#displayall) · [snapshot](#snapshot)
 **Drops** · [dragOver](#dragover--dragleft--dragdrop) · [dragLeft](#dragover--dragleft--dragdrop) · [dragDrop](#dragover--dragleft--dragdrop) · [dropTargetAt](#droptargetat)
 **Views** · [viewAt](#viewat) · [layoutFor](#layoutfor)
-**Focus & dispatch** · [makeFirstResponder](#makefirstresponder) · [platformFocused](#platformfocused) · [setDefaultButton](#setdefaultbutton) · [moveFocus](#movefocus) · [dispatchMouse](#dispatchmouse) · [dispatchMouseDragged](#dispatchmousedragged--dispatchmouseup) · [dispatchMouseUp](#dispatchmousedragged--dispatchmouseup) · [dispatchKey](#dispatchkey) · [dispatchWheel](#dispatchwheel) · [keyDown](#keydown)
+**Focus & dispatch** · [makeFirstResponder](#makefirstresponder) · [platformFocused](#platformfocused) · [setDefaultButton](#setdefaultbutton) · [moveFocus](#movefocus) · [dispatchMouse](#dispatchmouse) · [dispatchMouseDragged](#dispatchmousedragged--dispatchmouseup) · [dispatchMouseUp](#dispatchmousedragged--dispatchmouseup) · [scripted drags](#testing-scripted-drags) · [dispatchKey](#dispatchkey) · [dispatchWheel](#dispatchwheel) · [keyDown](#keydown)
 
 ### open
 
@@ -576,6 +576,46 @@ A display pass follows each one, as after any native event. On the desktops
 these are never called: a view that drags loops on `trackDragStep` inside its
 `mouseDown`. A view written for both asks `gDriver.dragTrackingIsModal()`
 and, when it is false, continues its drag from `mouseDragged` and `mouseUp`.
+
+### Testing: scripted drags
+
+```c
+void scriptDragTo(i32 x, i32 y)
+void scriptDragHold(void)
+void scriptDragRelease(i32 x, i32 y)
+void scriptDragModifiers(u16 mods)
+void dispatchDrag(UXEvent* press, i32 toX, i32 toY, i32 steps)
+```
+
+For tests: a press made with `dispatchMouse` has no pointer behind it, so on
+the desktops and the web a view that follows its press (`trackMouse`, a
+row drag, `beginDrag` or `dragFromPress`, a slider, a split divider) sees it
+let go at once. Script the pointer's path first, then make the press, and
+the drag runs to the release inside `dispatchMouse`, as a person's would:
+
+```c
+win.scriptDragTo(120, 40);       // moves, in this window's content coordinates
+win.scriptDragTo(180, 60);
+win.scriptDragHold();            // optional: held still past the view's holdDelay
+win.scriptDragRelease(200, 64);  // moves there if it isn't there already, then lets go
+win.dispatchMouse(press);
+```
+
+The view gets `mouseDown`, a `mouseDragged` for each move, `mouseHeld` for a
+hold, then `mouseUp`. A drag a view starts from the press is followed along
+the same path, so a drop arrives where the path ends, in any view of the
+window. `scriptDragModifiers` sets the keys held throughout (`UX_MOD_*`).
+`dispatchDrag` does it in one call: `steps` moves in a straight line to
+(`toX`, `toY`), and the release there.
+
+- **Don't follow it with `dispatchMouseUp`:** the release is part of the path.
+- **One press only:** `dispatchMouse` clears whatever is left of the path
+  when it returns, so an unused path never steers a later, real drag.
+- **Without a path, nothing changes:** a press made up with no path is let
+  go at once on the desktops, as before. On the web, where a drag step
+  waits for the pointer, give a path to any press whose view follows it.
+- **Touch backends:** drags arrive as events there, so send
+  `dispatchMouseDragged` and `dispatchMouseUp` instead.
 
 ### dispatchKey
 

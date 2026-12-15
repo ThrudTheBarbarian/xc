@@ -1477,6 +1477,11 @@ class UXGemDriver : Object<UXViewDriver>
         }
     i32 trackDragStep(i32* x, i32* y)
         {
+        i32 scripted = uxScriptedDragStep(x, y, (i32)0);
+        if (scripted >= (i32)0)
+            {
+            return scripted; // a path a test scripted (UXWindow.scriptDragTo): not the platform's pointer
+            }
         // a replayed press must not follow the live pointer
         if (gInputReplay)
             {
@@ -1508,6 +1513,11 @@ class UXGemDriver : Object<UXViewDriver>
     // (arm64) has no timed drag step, so there a held press is not timed (never 2).
     i32 trackDragStepWithin(i32* x, i32* y, i32 ms)
         {
+        i32 scripted = uxScriptedDragStep(x, y, ms > (i32)0 ? ms : (i32)1);
+        if (scripted >= (i32)0)
+            {
+            return scripted; // a path a test scripted (UXWindow.scriptDragTo): not the platform's pointer
+            }
         if (gInputReplay)
             {
             return (i32)0;

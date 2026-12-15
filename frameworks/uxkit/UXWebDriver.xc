@@ -2712,6 +2712,11 @@ class UXWebDriver : Object<UXViewDriver>
     // One drag step; within > 0: give up after that many ms of nothing (2), the press still held.
     i32 webDragStep(i32* x, i32* y, i32 within)
         {
+        i32 scripted = uxScriptedDragStep(x, y, within);
+        if (scripted >= (i32)0)
+            {
+            return scripted; // a path a test scripted (UXWindow.scriptDragTo): not the platform's pointer
+            }
         if (gInputReplay)
             {
             return (i32)0;

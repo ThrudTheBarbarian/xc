@@ -1559,3 +1559,72 @@ bool uxAskReducedMotion(void)
 bool gUXPressLive;
 i32 gUXDragDX;
 i32 gUXDragDY;
+
+// A pointer path a test scripts for the next press it makes (UXWindow.scriptDragTo, scriptDragHold,
+// scriptDragRelease, then dispatchMouse).  While one is set, the modal drivers' trackDragStep and
+// trackDragStepWithin take their steps from here instead of the platform's pointer, so the press is
+// followed as a person's would be (trackMouse, a row drag, beginDrag and dragFromPress, a slider, a split
+// divider).  UXWindow.dispatchMouse clears it when the press is done, so a path that was not used up can
+// never steer a later, real drag.  With no path set every step is the platform's, as before.
+#define UX_SCRIPT_STEPS 256
+#define UX_SCRIPT_MOVE 1
+#define UX_SCRIPT_HOLD 2
+#define UX_SCRIPT_RELEASE 3
+u8 gUXScriptKind[UX_SCRIPT_STEPS];
+i32 gUXScriptX[UX_SCRIPT_STEPS];
+i32 gUXScriptY[UX_SCRIPT_STEPS];
+i32 gUXScriptCount;
+i32 gUXScriptHead;
+u16 gUXScriptMods;
+
+void uxScriptAdd(u8 kind, i32 x, i32 y)
+    {
+    if (gUXScriptCount < (i32)UX_SCRIPT_STEPS)
+        {
+        gUXScriptKind[gUXScriptCount] = kind;
+        gUXScriptX[gUXScriptCount] = x;
+        gUXScriptY[gUXScriptCount] = y;
+        gUXScriptCount = gUXScriptCount + (i32)1;
+        }
+    }
+void uxScriptClear(void)
+    {
+    gUXScriptCount = (i32)0;
+    gUXScriptHead = (i32)0;
+    gUXScriptMods = (u16)0;
+    }
+bool uxScriptSet(void)
+    {
+    return gUXScriptCount > (i32)0;
+    }
+// One step of a scripted path, for a driver's trackDragStep (within 0) or trackDragStepWithin (within > 0):
+// -1 when no path is set (the driver steps the platform's pointer); else 1 for a move (x, y filled in, in
+// the press's terms as the drivers give them), 2 when the press is held still past `within` (a hold step;
+// a plain step passes over it), 0 for the release, and 0 again once the path is used up.
+i32 uxScriptedDragStep(i32* x, i32* y, i32 within)
+    {
+    if (!uxScriptSet())
+        {
+        return (i32)-1;
+        }
+    while (gUXScriptHead < gUXScriptCount)
+        {
+        u8 k = gUXScriptKind[gUXScriptHead];
+        i32 sx = gUXScriptX[gUXScriptHead];
+        i32 sy = gUXScriptY[gUXScriptHead];
+        gUXScriptHead = gUXScriptHead + (i32)1;
+        if (k == (u8)UX_SCRIPT_HOLD)
+            {
+            if (within > (i32)0)
+                {
+                return (i32)2; // the press stayed where it was for as long as was asked
+                }
+            continue;
+            }
+        x[0] = sx + gUXDragDX;
+        y[0] = sy + gUXDragDY;
+        gUXModifiers = gUXScriptMods;
+        return k == (u8)UX_SCRIPT_RELEASE ? (i32)0 : (i32)1;
+        }
+    return (i32)0; // used up: let go where it last was
+    }

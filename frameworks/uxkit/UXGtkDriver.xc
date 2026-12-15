@@ -2905,6 +2905,11 @@ class UXGtkDriver : Object<UXViewDriver>
         }
     i32 gtkDragStep(i32* x, i32* y, i32 within)
         {
+        i32 scripted = uxScriptedDragStep(x, y, within);
+        if (scripted >= (i32)0)
+            {
+            return scripted; // a path a test scripted (UXWindow.scriptDragTo): not the platform's pointer
+            }
         if (gInputReplay)
             {
             return (i32)0;

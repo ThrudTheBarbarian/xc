@@ -6833,6 +6833,11 @@ class UXWin32Driver : Object<UXViewDriver>
         }
     i32 trackDragStep(i32* x, i32* y)
         {
+        i32 scripted = uxScriptedDragStep(x, y, (i32)0);
+        if (scripted >= (i32)0)
+            {
+            return scripted; // a path a test scripted (UXWindow.scriptDragTo): not the platform's pointer
+            }
         // see gInputReplay (UXEvent.xc)
         if (gInputReplay)
             {
@@ -6893,6 +6898,11 @@ class UXWin32Driver : Object<UXViewDriver>
     // Polled, as trackDragStep is, until the pointer leaves (x, y), the buttons come up, or ms go by.
     i32 trackDragStepWithin(i32* x, i32* y, i32 ms)
         {
+        i32 scripted = uxScriptedDragStep(x, y, ms > (i32)0 ? ms : (i32)1);
+        if (scripted >= (i32)0)
+            {
+            return scripted; // a path a test scripted (UXWindow.scriptDragTo): not the platform's pointer
+            }
         i32 end = self.nowMs() + ms;
         i32 nx = x[0];
         i32 ny = y[0];

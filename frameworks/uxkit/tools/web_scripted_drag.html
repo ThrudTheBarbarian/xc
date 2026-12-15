@@ -1,0 +1,23 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>running</title>
+<canvas id="ux-canvas" width="440" height="460"></canvas>
+<script>
+  // run_web_scripted_drag.sh's page: the worker run loop driving whole drags from presses the test makes
+  // up (test_web_scripted_drag.xc).  Nothing is clicked here; the verdict is POSTed.
+  globalThis.xccConfig = { runLoop: 'worker', workerScript: 'ux_web_browser.js', canvas: '#ux-canvas' };
+  const out = [];
+  let reported = false;
+  const report = () => {
+    if (reported) return;
+    reported = true;
+    fetch('/result', { method: 'POST', body: out.join('\n') });
+  };
+  globalThis.xccOut = (s) => {
+    out.push(s);
+    if (/^(PASS|FAIL)/.test(s)) setTimeout(report, 300);
+  };
+  setTimeout(() => { out.push('FAIL: timed out'); report(); }, 30000);
+</script>
+<script src="ux_web_page.js"></script>
+<script src="test_web_scripted_drag.js"></script>

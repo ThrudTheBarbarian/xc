@@ -1510,7 +1510,70 @@ class UXWindow : UXResponder
         return took;
         }
 
+    // ---- testing: a press that is followed as a person's would be ----
+    // A press made with dispatchMouse has no pointer behind it, so a view that follows it (trackMouse,
+    // a row drag, beginDrag or dragFromPress, a slider or a split divider) sees it let go at once.  For a
+    // test that wants the whole drag, script the pointer's path first, then make the press:
+    //
+    //     win.scriptDragTo(120, 40);        // moves, in this window's content coordinates
+    //     win.scriptDragTo(180, 60);
+    //     win.scriptDragHold();             // optional: held still past the view's holdDelay
+    //     win.scriptDragRelease(200, 64);   // moves there (if it is not there already) and lets go
+    //     win.dispatchMouse(press);         // the press, and the drag it starts, run to the release
+    //
+    // The view gets mouseDown, then mouseDragged for each move (and mouseHeld for a hold), then mouseUp,
+    // all inside dispatchMouse, as on a desktop.  Do not follow it with dispatchMouseUp: the release is
+    // part of the path.  The path lasts for one press: dispatchMouse clears whatever is left of it.
+    // On the touch backends, where a drag arrives as events, send dispatchMouseDragged and
+    // dispatchMouseUp instead.
+    void scriptDragTo(i32 x, i32 y)
+        {
+        uxScriptAdd((u8)UX_SCRIPT_MOVE, x, y);
+        }
+    void scriptDragHold(void)
+        {
+        uxScriptAdd((u8)UX_SCRIPT_HOLD, (i32)0, (i32)0);
+        }
+    // Let go at (x, y).  If the path has moved, the pointer moves to (x, y) first unless its last move was
+    // there already, so the view sees it arrive (a desktop reports the release where the pointer last
+    // moved to).  A path with no moves (a press held still, say) lets go where it was pressed.
+    void scriptDragRelease(i32 x, i32 y)
+        {
+        i32 last = gUXScriptCount - (i32)1;
+        while (last >= (i32)0 && gUXScriptKind[last] != (u8)UX_SCRIPT_MOVE)
+            {
+            last = last - (i32)1;
+            }
+        if (last >= (i32)0 && (gUXScriptX[last] != x || gUXScriptY[last] != y))
+            {
+            uxScriptAdd((u8)UX_SCRIPT_MOVE, x, y);
+            }
+        uxScriptAdd((u8)UX_SCRIPT_RELEASE, x, y);
+        }
+    // The modifier keys held through the scripted path (UX_MOD_*), as gUXModifiers reports them at each step.
+    void scriptDragModifiers(u16 mods)
+        {
+        gUXScriptMods = mods;
+        }
+    // The whole thing in one call: the press, then `steps` moves in a straight line to (toX, toY), let
+    // go there.
+    void dispatchDrag(UXEvent* press, i32 toX, i32 toY, i32 steps)
+        {
+        i32 n = steps > (i32)0 ? steps : (i32)1;
+        for (i32 i = (i32)1; i <= n; i = i + (i32)1)
+            {
+            self.scriptDragTo((i32)press.x + (toX - (i32)press.x) * i / n, (i32)press.y + (toY - (i32)press.y) * i / n);
+            }
+        self.scriptDragRelease(toX, toY);
+        self.dispatchMouse(press);
+        }
+
     void dispatchMouse(UXEvent* e)
+        {
+        self.pressAt(e);
+        uxScriptClear(); // a scripted path lasts for one press
+        }
+    void pressAt(UXEvent* e)
         {
         i32 y0 = (i32)e.y;
         i32 x0 = (i32)e.x;
