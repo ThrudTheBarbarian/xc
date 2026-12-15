@@ -17077,7 +17077,8 @@ static void asmClobberWarn(XTDiagnosticEngine* diag, NSString* text, XTAsmBlockN
     NSMutableDictionary<NSString*, NSDictionary*>* frame = self.shadowSaveStack.lastObject;
     if (frame[name])
         return;
-    BOOL bound = (self.locals[name] != nil) || [self.strongLocals containsObject:name] || self.strongArrayLocals[name] || self.weakArrayLocals[name] || [self.weakPinnedLocals containsObject:name] || self.strongStructLocals[name] || self.strongStructArrayLocals[name] || self.pinnedLocals[name] || self.pinnedLocalASTType[name] || self.heapArrayLengthByLocal[name] || [self.arrayLocalNames containsObject:name] || self.arrayLocalElementType[name];
+    BOOL bound = (self.locals[name] != nil) || [self.strongLocals containsObject:name] || self.strongArrayLocals[name] || self.weakArrayLocals[name] || [self.weakPinnedLocals containsObject:name] || self.strongStructLocals[name] || self.strongStructArrayLocals[name] || self.pinnedLocals[name] || self.pinnedLocalASTType[name] || self.heapArrayLengthByLocal[name] || [self.arrayLocalNames containsObject:name] || self.arrayLocalElementType[name]
+                 || self.staticLocalSaved[name];   // a static local's global (#1604)
     if (!bound)
         return;
     NSMutableDictionary* save = [NSMutableDictionary dictionary];
@@ -17106,6 +17107,10 @@ static void asmClobberWarn(XTDiagnosticEngine* diag, NSString* text, XTAsmBlockN
         save[@"arrElem"] = self.arrayLocalElementType[name];
     if (self.valueClassLocals[name])
         save[@"valueClass"] = self.valueClassLocals[name];
+    // …and the global the name reaches: a static local's, or the one it hid
+    // (#1604). As the port.
+    if (self.globalsByName[name])
+        save[@"global"] = self.globalsByName[name];
     frame[name] = save;
     }
 
@@ -17175,6 +17180,10 @@ static void asmClobberWarn(XTDiagnosticEngine* diag, NSString* text, XTAsmBlockN
             self.valueClassLocals[name] = save[@"valueClass"];
         else
             [self.valueClassLocals removeObjectForKey:name];
+        if (save[@"global"])
+            self.globalsByName[name] = save[@"global"];
+        else
+            [self.globalsByName removeObjectForKey:name];
         }
     }
 
@@ -18736,6 +18745,27 @@ typedef NS_ENUM(NSInteger, XTStructARCMode) {
     self.globalsByName[node.varName] = @(sid);
     }
 
+// Forget what a name means as a local, for a declaration that makes it
+// something else in this scope (#1604). saveShadowedBindingsForName: has kept
+// it. As the port's dropLocalBinding.
+- (void)dropLocalBindingForName:(NSString*)name
+    {
+    [self.locals removeObjectForKey:name];
+    [self.strongLocals removeObject:name];
+    [self.weakPinnedLocals removeObject:name];
+    [self.arrayLocalNames removeObject:name];
+    [self.arrayLocalElementType removeObjectForKey:name];
+    [self.strongArrayLocals removeObjectForKey:name];
+    [self.weakArrayLocals removeObjectForKey:name];
+    [self.strongStructLocals removeObjectForKey:name];
+    [self.strongStructArrayLocals removeObjectForKey:name];
+    [self.pinnedLocals removeObjectForKey:name];
+    [self.pinnedLocalASTType removeObjectForKey:name];
+    [self.strongPinnedLocals removeObjectForKey:name];
+    [self.heapArrayLengthByLocal removeObjectForKey:name];
+    [self.valueClassLocals removeObjectForKey:name];
+    }
+
 - (void)lowerVarDecl:(XTVariableDeclNode*)node
     {
     // `simd: T* p = new T[N]` — the allocation lands in a page-aligned pointer,
@@ -18783,6 +18813,15 @@ typedef NS_ENUM(NSInteger, XTStructARCMode) {
     // ordinary local-storage paths below.
     if (node.isStatic && !node.isGlobal)
         {
+        // A static local hides an outer variable of its name for its scope, as
+        // any declaration does, and the outer one is back when the block ends:
+        // the name's local bindings are saved and dropped, so reads reach the
+        // static's global (#1604). As the port.
+        if (node.varName)
+            {
+            [self saveShadowedBindingsForName:node.varName];
+            [self dropLocalBindingForName:node.varName];
+            }
         [self lowerStaticLocalDecl:node];
         return;
         }
@@ -18895,6 +18934,31 @@ typedef NS_ENUM(NSInteger, XTStructARCMode) {
     // typed slot (see pinnedLocalsByType).
     NSMutableDictionary<NSString*, XTIRPinnedLocal*>* byType =
         self.pinnedLocalsByType[node.varName];
+    // A name with one slot has no per-type table, and a static local's
+    // declaration drops the binding for its scope: an ordinary declaration of
+    // the name finds its slot again among the function's slots (#1604). As
+    // the port's advancePinSlot, which rebinds from the slots of every name.
+    if (!byType && node.declaredType && node.varName && !self.pinnedLocals[node.varName] && !(node.isStatic && !node.isGlobal))
+        {
+        XTIRPinnedLocal* only = nil;
+        NSUInteger count = 0;
+        for (XTIRPinnedLocal* c in self.currentFunction.frameInfo.pinnedLocals)
+            if ([c.name isEqualToString:node.varName])
+                {
+                only = c;
+                count++;
+                }
+        if (count == 1)
+            {
+            self.pinnedLocals[node.varName] = only;
+            self.pinnedLocalASTType[node.varName] = node.declaredType;
+            if (node.declaredType.kind == XTTypeKindArray && [node.declaredType isKindOfClass:[XTArrayType class]])
+                {
+                [self.arrayLocalNames addObject:node.varName];
+                self.arrayLocalElementType[node.varName] = ((XTArrayType*)node.declaredType).elementType;
+                }
+            }
+        }
     if (byType && node.declaredType)
         {
         // THIS declaration's slot, by its key (type and shadow depth, #1588).
@@ -21460,6 +21524,54 @@ static void xtCollectAsmIdentifiers(NSString* line, NSMutableSet<NSString*>* out
         }
     }
 
+- (void)collectNonStaticLocalNamesIn:(XTASTNode*)node
+                             into:(NSMutableSet<NSString*>*)out
+    {
+    if (!node)
+        return;
+    switch (node.nodeKind)
+        {
+    case XTASTNodeKindVariableDecl:
+        {
+        XTVariableDeclNode* vd = (XTVariableDeclNode*)node;
+        if (vd.varName && !(vd.isStatic && !vd.isGlobal))
+            [out addObject:vd.varName];
+        break;
+        }
+    case XTASTNodeKindBlock:
+        for (XTASTNode* st in ((XTBlockNode*)node).statements)
+            [self collectNonStaticLocalNamesIn:st into:out];
+        break;
+    case XTASTNodeKindIf:
+        {
+        XTIfNode* n = (XTIfNode*)node;
+        [self collectNonStaticLocalNamesIn:n.thenBlock into:out];
+        [self collectNonStaticLocalNamesIn:n.elseBlock into:out];
+        break;
+        }
+    case XTASTNodeKindWhile:
+        [self collectNonStaticLocalNamesIn:((XTWhileNode*)node).body into:out];
+        break;
+    case XTASTNodeKindForCStyle:
+        {
+        XTForCStyleNode* f = (XTForCStyleNode*)node;
+        [self collectNonStaticLocalNamesIn:f.loopInit into:out];
+        [self collectNonStaticLocalNamesIn:f.body into:out];
+        break;
+        }
+    case XTASTNodeKindForIn:
+        [self collectNonStaticLocalNamesIn:((XTForInNode*)node).body into:out];
+        break;
+    case XTASTNodeKindSwitch:
+        for (XTSwitchCase* c in ((XTSwitchNode*)node).cases)
+            for (XTASTNode* st in c.body)
+                [self collectNonStaticLocalNamesIn:st into:out];
+        break;
+    default:
+        break;
+        }
+    }
+
 // Pre-scan the body, then allocate pinned slots for every address-
 // taken local. Walks the names in alphabetical order so re-runs
 // produce identical IR (the offsets are stable across re-emits).
@@ -21620,6 +21732,13 @@ static void xtCollectAsmIdentifiers(NSString* line, NSMutableSet<NSString*>* out
     // cursor is never static, so the union above is unaffected.
     NSMutableSet<NSString*>* staticLocalNames = [NSMutableSet set];
     [self collectStaticLocalNamesIn:body into:staticLocalNames];
+    // Only a name declared nowhere but as statics is left out by NAME: one
+    // that is also an ordinary local in another block keeps that local's slot,
+    // and the static declaration itself is skipped where slots are collected
+    // (#1604). Dropping the name lost the local's storage. As the port.
+    NSMutableSet<NSString*>* plainLocalNames = [NSMutableSet set];
+    [self collectNonStaticLocalNamesIn:body into:plainLocalNames];
+    [staticLocalNames minusSet:plainLocalNames];
     if (staticLocalNames.count)
         {
         [addressed minusSet:staticLocalNames];
@@ -21988,6 +22107,9 @@ static void xtCollectAsmIdentifiers(NSString* line, NSMutableSet<NSString*>* out
     case XTASTNodeKindVariableDecl:
         {
         XTVariableDeclNode* vd = (XTVariableDeclNode*)node;
+        // A static local is a global, not a frame variable (#1604). As the port.
+        if (vd.isStatic && !vd.isGlobal)
+            break;
         if ([names containsObject:vd.varName] && vd.declaredType)
             {
             out[vd.varName] = vd.declaredType;
@@ -22064,6 +22186,9 @@ static void xtCollectAsmIdentifiers(NSString* line, NSMutableSet<NSString*>* out
     case XTASTNodeKindVariableDecl:
         {
         XTVariableDeclNode* vd = (XTVariableDeclNode*)node;
+        // A static local is a global, not a frame variable (#1604). As the port.
+        if (vd.isStatic && !vd.isGlobal)
+            break;
         if ([names containsObject:vd.varName] && vd.declaredType)
             {
             NSMutableArray<XTType*>* list = out[vd.varName];
@@ -22149,6 +22274,9 @@ static void xtCollectAsmIdentifiers(NSString* line, NSMutableSet<NSString*>* out
     case XTASTNodeKindVariableDecl:
         {
         XTVariableDeclNode* vd = (XTVariableDeclNode*)node;
+        // A static local is a global, not a frame variable (#1604). As the port.
+        if (vd.isStatic && !vd.isGlobal)
+            break;
         XTType* ty = vd.declaredType;
         // Value-typed aggregates — structs AND arrays — can't live
         // in an SSA scalar, so pin them: member access / subscript
@@ -22227,6 +22355,9 @@ static void xtCollectAsmIdentifiers(NSString* line, NSMutableSet<NSString*>* out
     case XTASTNodeKindVariableDecl:
         {
         XTVariableDeclNode* vd = (XTVariableDeclNode*)node;
+        // A static local is a global, not a frame variable (#1604). As the port.
+        if (vd.isStatic && !vd.isGlobal)
+            break;
         XTType* ty = vd.declaredType;
         // Collect value-class locals that need a pinned slot:
         //  * no initialiser (the original `<C> b;` shape), or
@@ -22380,6 +22511,9 @@ static void xtCollectAsmIdentifiers(NSString* line, NSMutableSet<NSString*>* out
     case XTASTNodeKindVariableDecl:
         {
         XTVariableDeclNode* vd = (XTVariableDeclNode*)node;
+        // A static local is a global, not a frame variable (#1604). As the port.
+        if (vd.isStatic && !vd.isGlobal)
+            break;
         XTType* ty = vd.declaredType;
         if (vd.varName && [self scalarByteListStorableType:ty] && vd.initialiser && vd.initialiser.nodeKind == XTASTNodeKindBlock && ![self byteListAllConstant:(XTBlockNode*)vd.initialiser])
             {

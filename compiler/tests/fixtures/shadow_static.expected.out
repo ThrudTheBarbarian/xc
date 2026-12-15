@@ -1,0 +1,12 @@
+inner hits 50 51
+static 1
+inner hits 50 51
+static 2
+inner static w 1 99
+outer w 7 8
+static g 10
+global g 1
+inner static w 2 99
+outer w 7 8
+static g 20
+global g 2

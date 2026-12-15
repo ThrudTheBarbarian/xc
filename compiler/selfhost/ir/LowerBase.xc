@@ -209,6 +209,8 @@ class ClassInfo
     Object* _heapLen;      // _heapArrayLen entry
     Object* _arrElem;      // _arrayElem entry
     Object* _vclass;       // _valueClass entry (#893)
+    Object* _staticName;   // _staticLocalName entry: a static local's global (#1604)
+    Object* _globalTy;     // _globals entry, which a static local overwrites (#1604)
 
     void init(void)
         {
@@ -338,6 +340,22 @@ class ClassInfo
     void setVclass(Object* v)
         {
         _vclass = v;
+        }
+    Object* staticName(void)
+        {
+        return _staticName;
+        }
+    void setStaticName(Object* v)
+        {
+        _staticName = v;
+        }
+    Object* globalTy(void)
+        {
+        return _globalTy;
+        }
+    void setGlobalTy(Object* v)
+        {
+        _globalTy = v;
         }
     }
 
@@ -11786,6 +11804,12 @@ class ClassInfo
         // global already has.
         if (n.hasFlag((u32)NF_STATIC) && !n.hasFlag((u32)NF_GLOBAL))
             {
+            // A static local hides an outer variable of its name for its
+            // scope, as any declaration does, and the outer one is back when
+            // the block ends: the name's local bindings are saved and dropped,
+            // so reads reach the static's global (#1604).
+            saveShadow(n.name());
+            dropLocalBinding(n.name());
             lowerStaticLocalDecl(n);
             return;
             }
@@ -12182,6 +12206,25 @@ class ClassInfo
         for (u32 i = (u32)0; i < ks.count(); i = i + (u32)1)
             _globals.remove((Hashable*)(String*)ks.get(i));
         _staticLocalName = new Map();
+        }
+
+    // Forget what a name means as a local, for a declaration that makes it
+    // something else in this scope (#1604). saveShadow has kept it.
+    void dropLocalBinding(String* name)
+        {
+        _locals.remove((Hashable*)name);
+        _localTypes.remove((Hashable*)name);
+        _strongLocals.remove(name);
+        _weakLocals.remove(name);
+        _strongArray.remove((Hashable*)name);
+        _weakArray.remove((Hashable*)name);
+        _strongStruct.remove((Hashable*)name);
+        _pins.remove((Hashable*)name);
+        _pinAst.remove((Hashable*)name);
+        _strongPins.remove((Hashable*)name);
+        _heapArrayLen.remove((Hashable*)name);
+        _arrayElem.remove((Hashable*)name);
+        _valueClass.remove((Hashable*)name);
         }
 
     void lowerStaticLocalDecl(Node* n)
@@ -14313,6 +14356,16 @@ class ClassInfo
     // the frame slot would shadow the global, losing the static storage across
     // calls (bug 174). A static scalar is never address-taken so was never
     // pinned; restricting to statics leaves every ordinary local pinned.
+    void collectNonStaticLocalNames(Node* n, Array* out)
+        {
+        if (n == 0)
+            return;
+        if (n.kind() == (u16)nkVariableDecl && n.name() != 0 && !(n.hasFlag((u32)NF_STATIC) && !n.hasFlag((u32)NF_GLOBAL)))
+            addUnique(out, n.name());
+        for (u32 i = (u32)0; i < n.kidCount(); i = i + (u32)1)
+            collectNonStaticLocalNames(n.kid(i), out);
+        }
+
     void collectStaticLocalNames(Node* n, Array* out)
         {
         if (n == 0)
@@ -17014,7 +17067,9 @@ class ClassInfo
         // and irwide-diff caught the drift). It is still SAVED below — when
         // a real shadow triggers, restoring it keeps the port's own typing
         // state consistent.
-        if (lv == 0 && !st && !wp && sa == 0 && wa == 0 && ss == 0 && pn == 0 && pa == 0 && hl == 0 && ae == 0)
+        // A static local's name is bound too: its global (#1604).
+        Object* sn = _staticLocalName.get((Hashable*)name);
+        if (lv == 0 && !st && !wp && sa == 0 && wa == 0 && ss == 0 && pn == 0 && pa == 0 && hl == 0 && ae == 0 && sn == 0)
             return;
         ShadowSave* sv = new ShadowSave();
         sv.setName(String.withString(name));
@@ -17031,6 +17086,8 @@ class ClassInfo
         sv.setHeapLen(hl);
         sv.setArrElem(ae);
         sv.setVclass(_valueClass.get((Hashable*)name));
+        sv.setStaticName(sn);
+        sv.setGlobalTy(_globals.get((Hashable*)name));
         frame.add((Object*)sv);
         }
 
@@ -17093,6 +17150,15 @@ class ClassInfo
                 _valueClass.set((Hashable*)name, sv.vclass());
             else
                 _valueClass.remove((Hashable*)name);
+            // …and a static local's name, and the global it may have hidden.
+            if (sv.staticName() != 0)
+                _staticLocalName.set((Hashable*)name, sv.staticName());
+            else
+                _staticLocalName.remove((Hashable*)name);
+            if (sv.globalTy() != 0)
+                _globals.set((Hashable*)name, sv.globalTy());
+            else
+                _globals.remove((Hashable*)name);
             }
         }
 
@@ -19590,7 +19656,18 @@ class ClassInfo
         // they must not be pinned even when address-taken (bug 174).
         Array* staticNames = new Array();
         collectStaticLocalNames(body, staticNames);
-        NameList* staticSet = NameList.of(staticNames);
+        // Only a name declared nowhere but as statics is left out by NAME: one
+        // that is also an ordinary local in another block keeps that local's
+        // slot, and the static declaration itself is skipped where slots are
+        // collected (#1604). Dropping the name lost the local's storage.
+        Array* plainNames = new Array();
+        collectNonStaticLocalNames(body, plainNames);
+        NameList* plainSet = NameList.of(plainNames);
+        Array* staticOnly = new Array();
+        for (u32 i = (u32)0; i < staticNames.count(); i = i + (u32)1)
+            if (!plainSet.has((String*)staticNames.get(i)))
+                staticOnly.add(staticNames.get(i));
+        NameList* staticSet = NameList.of(staticOnly);
         // A function with a goto pins ALL its locals (so a jump is a plain
         // branch, no SSA value reconstruction across the edge). Reject the cases
         // the pinned model cannot yet tear down on a jump.
@@ -20139,6 +20216,9 @@ class ClassInfo
             String* ty = n.op();
             if (n.name() == 0 || ty == 0)
                 return;
+            // A static local is a global, not a frame variable (#1604).
+            if (n.hasFlag((u32)NF_STATIC) && !n.hasFlag((u32)NF_GLOBAL))
+                return;
             if ((isArrayLike(ty) || structDeclFor(ty) != 0) && !Types.isPointer(ty))
                 {
                 addUnique(names, n.name());
@@ -20232,6 +20312,9 @@ class ClassInfo
         u16 k = n.kind();
         if (k == (u16)nkVariableDecl)
             {
+            // A static local is a global, not a frame variable (#1604).
+            if (n.hasFlag((u32)NF_STATIC) && !n.hasFlag((u32)NF_GLOBAL))
+                return;
             if (n.name() != 0 && n.op() != 0 && names.has(n.name()))
                 {
                 out.set((Hashable*)n.name(), (Object*)n.op());
