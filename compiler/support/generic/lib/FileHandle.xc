@@ -41,10 +41,11 @@
 #import "Foundation.xc"
 
 // The hosted targets: arm64 (macOS, iOS, Linux, Android), x86_64, win64, and
-// wasm32: in a browser, the Origin Private File System (from the worker run
-// loop only, where a program may hold OPFS's synchronous access handles; on
-// the page's own thread, or without JSPI, open fails with FILE_ERR_ACCESS),
-// and under node, files under the working directory. On wasm32 one writer
+// wasm32: in a browser, the Origin Private File System, from a worker (the
+// worker run loop through JSPI, or, in a browser without JSPI, through the
+// file-system worker the loader starts; on the page's own thread, which
+// cannot block, open fails with FILE_ERR_ACCESS), and under node, files
+// under the working directory. On wasm32 one writer
 // holds a file at a time, across the browser's tabs too (FILE_ERR_BUSY for
 // another), two handles on one path in one program share it, and sync() is
 // OPFS's flush. The Atari ST, xt6502 and arm9 targets have none.
