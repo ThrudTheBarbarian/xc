@@ -943,9 +943,11 @@ waits for that block first.
 
 A run-time error in a GPU block (an integer divided by zero) is reported when
 the program next waits for the GPU, which may be after some of the program's
-own output has been printed. The message still names the block's line, and the
-program still ends with status 70. `XC_PAR_DEFER=0` makes every GPU run wait
-for its own end, as on other GPUs.
+own output has been printed. If the program stops on an error of its own first,
+the pending blocks are finished before it is reported, and a block's earlier
+error is reported instead. Either way the program reports one error, the first
+in program order, naming its line, and ends with status 70. `XC_PAR_DEFER=0`
+makes every GPU run wait for its own end, as on other GPUs.
 
 #### Arrays kept on the GPU between runs
 

@@ -6274,13 +6274,35 @@ _xt_div_zero:                           # @_xt_div_zero
 	push	rdi
 	sub	rsp, 56
 	mov	rsi, rcx
+	call	GetCurrentThreadId
+	mov	ecx, eax
+	inc	ecx
+	xor	eax, eax
+	lock		cmpxchg	dword ptr [rip + _xt_div_zero.owner], ecx
+	sete	dl
+	cmp	eax, ecx
+	sete	al
+	or	al, dl
+	je	.LBB127_1
+# %bb.2:
+	test	dl, dl
+	je	.LBB127_5
+# %bb.3:
+	mov	rax, qword ptr [rip + xt_exit_drain_code]
+	test	rax, rax
+	je	.LBB127_5
+# %bb.4:
+	mov	qword ptr [rip + xt_exit_drain_code], 0
+	mov	rcx, qword ptr [rip + xt_exit_drain_recv]
+	call	rax
+.LBB127_5:
 	xor	edi, edi
 	.p2align	4, 0x90
-.LBB127_1:                              # =>This Inner Loop Header: Depth=1
+.LBB127_6:                              # =>This Inner Loop Header: Depth=1
 	cmp	byte ptr [rsi + rdi], 0
 	lea	rdi, [rdi + 1]
-	jne	.LBB127_1
-# %bb.2:
+	jne	.LBB127_6
+# %bb.7:
 	dec	edi
 	mov	dword ptr [rsp + 44], 0
 	mov	ecx, -12
@@ -6315,6 +6337,11 @@ _xt_div_zero:                           # @_xt_div_zero
 	pop	rdi
 	pop	rsi
 	ret
+	.p2align	4, 0x90
+.LBB127_1:                              # =>This Inner Loop Header: Depth=1
+	mov	ecx, 100
+	call	Sleep
+	jmp	.LBB127_1
                                         # -- End function
 	.def	_xtc_simd_set_free_hook;
 	.scl	2;
@@ -6802,6 +6829,7 @@ _xt_simd_level:
 	.lcomm	xt_sinit_n,4,4                  # @xt_sinit_n
 	.lcomm	xt_sinit_flag,256,16            # @xt_sinit_flag
 	.lcomm	xt_sinit_owner,128,16           # @xt_sinit_owner
+	.lcomm	_xt_div_zero.owner,4,4          # @_xt_div_zero.owner
 	.section	.rdata,"dr"
 _xt_div_zero.head:                      # @_xt_div_zero.head
 	.asciz	"xcc: "
@@ -6862,6 +6890,7 @@ xt_simd_pick.msg.5:
 	.addrsig_sym _xtc_ca_elem_check.msg
 	.addrsig_sym xt_rt_spin
 	.addrsig_sym xt_alloc_spin
+	.addrsig_sym _xt_div_zero.owner
 	.addrsig_sym _xt_div_zero.head
 	.addrsig_sym _xt_div_zero.tail
 	.addrsig_sym xt_size_check.msg

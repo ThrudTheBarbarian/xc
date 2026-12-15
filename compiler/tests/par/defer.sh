@@ -3,8 +3,10 @@
 # tests/fixtures/par_defer.xc under XC_PAR=gpu gives its expected answers and
 # reports runs not waited for; with XC_PAR_DEFER=0 the same answers and none;
 # a deferred write is seen by the next block however much of the array each
-# reads; and a GPU block that divides by zero, followed by printing, still ends the
-# program with status 70 and a message naming the block's line. Skipped
+# reads; and a GPU block that divides by zero, followed by printing and a
+# divide by zero on the host, ends the program with status 70 and one message,
+# naming the block's line (#1597), as the same program on the CPU does (one
+# message from all its lanes, #1596). Skipped
 # without a GPU. With XTC_LINUX_CUDA_HOST, the same checks run instead on that
 # Linux host's CUDA device (built here for x86-64 Linux with the runtime
 # compiled in, copied there and run), as cuda-park.sh does.
@@ -48,7 +50,8 @@ if [ -n "$LH" ]; then
     cmp -s "$W/off" tests/fixtures/par_defer.expected.out || { echo "FAIL defer ($LH): wrong answers with XC_PAR_DEFER=0"; fail=1; }
     grep -q 'not waited for' "$W/off.all" && { echo "FAIL defer ($LH): XC_PAR_DEFER=0 still deferred"; fail=1; }
     [ "$(cat "$W/z.rc")" = 70 ] || { echo "FAIL defer ($LH): a GPU divide by zero exited $(cat "$W/z.rc"), not 70"; fail=1; }
-    grep -q 'divzero.xc:18' "$W/z.err" || { echo "FAIL defer ($LH): the divide-by-zero message does not name the block's line"; head -3 "$W/z.err"; fail=1; }
+    grep -q 'divzero.xc:20' "$W/z.err" || { echo "FAIL defer ($LH): the divide-by-zero message does not name the block's line"; head -3 "$W/z.err"; fail=1; }
+    [ "$(grep -c 'division by zero' "$W/z.err")" = 1 ] || { echo "FAIL defer ($LH): not one divide-by-zero message"; head -4 "$W/z.err"; fail=1; }
     [ $fail -eq 0 ] && echo "--- defer: pass on $LH ($nd runs not waited for) ---"
     exit $fail
 fi
@@ -116,10 +119,15 @@ if [ "$PLAT" = linux ]; then
         grep -q 'not waited for' "$W/vkoff.all" && { echo "FAIL defer: XC_PAR_DEFER=0 still deferred on Vulkan"; fail=1; }
     fi
 fi
-for api in "" ${ncd:+cuda} ${nvd:+vulkan}; do
-    XC_PAR=gpu XC_PAR_GPU=$api timeout 600 "$W/z" > "$W/z.out" 2> "$W/z.err"; zrc=$?
-    [ $zrc -eq 70 ] || { echo "FAIL defer: a GPU divide by zero exited $zrc, not 70 ${api:+($api)}"; fail=1; }
-    grep -q 'divzero.xc:18' "$W/z.err" || { echo "FAIL defer: the divide-by-zero message does not name the block's line ${api:+($api)}"; head -3 "$W/z.err"; fail=1; }
+for api in "" ${ncd:+cuda} ${nvd:+vulkan} cpu; do
+    if [ "$api" = cpu ]; then
+        XC_PAR=cpu timeout 600 "$W/z" > "$W/z.out" 2> "$W/z.err"; zrc=$?
+    else
+        XC_PAR=gpu XC_PAR_GPU=$api timeout 600 "$W/z" > "$W/z.out" 2> "$W/z.err"; zrc=$?
+    fi
+    [ $zrc -eq 70 ] || { echo "FAIL defer: a divide by zero in the block exited $zrc, not 70 ${api:+($api)}"; fail=1; }
+    grep -q 'divzero.xc:20' "$W/z.err" || { echo "FAIL defer: the divide-by-zero message does not name the block's line ${api:+($api)}"; head -3 "$W/z.err"; fail=1; }
+    [ "$(grep -c 'division by zero' "$W/z.err")" = 1 ] || { echo "FAIL defer: not one divide-by-zero message ${api:+($api)}"; head -4 "$W/z.err"; fail=1; }
 done
 [ $fail -eq 0 ] && echo "--- defer: pass ($nd runs not waited for) ---"
 exit $fail

@@ -837,7 +837,15 @@ void _xt_simd_select(void **table, uint32_t n){
 
 // An integer divide or remainder by zero in an xc program (the compiler tests
 // the divisor before the instruction): the site, then exit status 70.
-void _xt_div_zero(const char *site){fflush(NULL);fprintf(stderr,"xcc: %s: integer division by zero\n",site);_exit(70);}
+/* One error report, and the earliest (#1596, #1597). The first thread to
+   report takes the report, and first drains par's deferred GPU runs: a
+   division by zero a pending block raised came before this one, so the drain
+   reports it (re-entering here on the same thread) and the process ends
+   there. Any other thread that reports meanwhile, as the other lanes of a par
+   block on the CPU do, waits for the process to end. */
+uint32_t _xt_thread_self_id(void);
+static uint32_t xt_dz_owner;
+void _xt_div_zero(const char *site){uint32_t me=_xt_thread_self_id()+1u,was=0;if(!__atomic_compare_exchange_n(&xt_dz_owner,&was,me,0,__ATOMIC_SEQ_CST,__ATOMIC_SEQ_CST)&&was!=me){for(;;)usleep(100000);}if(was==0)xt_exit_drain();fflush(NULL);fprintf(stderr,"xcc: %s: integer division by zero\n",site);_exit(70);}
 
 /* The free hook's setter (see _xtc_simd_free_hook), for a runtime written in
    xc. At the end of the file, so adding it renumbers none of the code above. */

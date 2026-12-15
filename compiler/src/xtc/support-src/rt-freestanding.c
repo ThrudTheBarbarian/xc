@@ -3151,8 +3151,29 @@ void _xt_simd_select4(void** table, uint32_t n)
 void _xt_exit(int32_t code);
 // An integer divide or remainder by zero in an xc program (the compiler tests
 // the divisor before the instruction): the site, then exit status 70.
+//
+// One error report, and the earliest (#1596, #1597): the first thread to
+// report takes the report, and first drains par's deferred GPU runs, since a
+// division by zero a pending block raised came before this one (the drain
+// reports it, re-entering here on the same thread, and the process ends
+// there). Any other thread that reports meanwhile, as the other lanes of a
+// par block on the CPU do, waits for the process to end. As rt.c.
 void _xt_div_zero(const char* site)
     {
+    static uint32_t owner;
+    uint32_t me = _xt_thread_self_id() + 1u, was = 0;
+    if (!__atomic_compare_exchange_n(&owner, &was, me, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST) && was != me)
+        for (;;)
+            _xt_thread_sleep_ms(100);
+    if (was == 0)
+        {
+        void* c = xt_exit_drain_code;
+        if (c)
+            {
+            xt_exit_drain_code = 0;
+            ((void (*)(void*))c)(xt_exit_drain_recv);
+            }
+        }
     static const char head[] = "xcc: ";
     static const char tail[] = ": integer division by zero\n";
     long n = 0;
