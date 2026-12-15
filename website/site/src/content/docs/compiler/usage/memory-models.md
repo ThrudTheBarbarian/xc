@@ -187,6 +187,18 @@ an overflow that reaches past the program's data into its code can crash before 
 A build with `-fbounds-check` checks each function's frame as it is entered instead, and
 names the function that overflows.
 
+## Heap array limits
+
+What one `new T[n]` can hold depends on the target:
+
+| Target | Limit |
+|---|---|
+| `m68k` (Atari ST) | any count that fits in memory. `.length` is a `u16` here, so reading it from an array of more than 65,535 elements stops the program, and so does making an array of more than 65,535 class instances |
+| `arm9`, `wasm32` | 2³² − 1 elements, and 4 GB in all on `arm9` |
+| `arm64`, `x86_64`, `win64` | any size |
+
+A constant count larger than the target can pass is a compile-time error that names the limit, and a count past a limit at run time stops the program with a message. On xt6502 a heap array records no count, so it has no `.length`; its block size limit is under [The heap grows on demand](#the-heap-grows-on-demand).
+
 ## Libraries resolve by architecture × platform
 
 The standard library is selected on **two** axes: the backend's CPU tree

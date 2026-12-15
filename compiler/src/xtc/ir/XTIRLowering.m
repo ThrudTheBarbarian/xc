@@ -12264,6 +12264,23 @@ static NSString* _Nullable primElemNameForType(XTType* t)
     // shape of `new T` to the lowering; this single-call form mirrors
     // the helper convention used elsewhere (the heap allocator already
     // exposes per-class new helpers in support/xt6502/asm/heap/).
+    // A constant count past what the allocator's count argument carries
+    // (#1582): 16 bits on xt6502, 32 on the other 32-bit targets (as the
+    // count is widened below). It used to wrap silently. A count known only
+    // at run time is checked by the allocator. As the port.
+    NSUInteger pw = [XTPointerType heapPointerWidth];
+    if (node.countExpr && pw < 8)
+        {
+        int64_t cv = 0;
+        uint64_t most = pw >= 4 ? 0xFFFFFFFFull : 0xFFFFull;
+        if ([self tryFoldInitialiserInt:node.countExpr value:&cv] && cv > 0 && (uint64_t)cv > most)
+            {
+            [self softFailLoweringAt:node.location
+                         withMessage:[NSString stringWithFormat:@"new %@[%lld]: a heap array holds at most %llu elements on this target",
+                                                                node.className, (long long)cv, (unsigned long long)most]];
+            return nil;
+            }
+        }
     XTIRClassInfo* ci = self.classesByName[node.className];
     if (!ci)
         {
