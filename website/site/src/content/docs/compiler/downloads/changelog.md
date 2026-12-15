@@ -3,6 +3,261 @@ title: ChangeLog
 description: Release notes for the xcc toolchain, with bug fixes and new features per version.
 ---
 
+## Version 1.1 (unreleased) — C in the browser, constant-time code, pointers into arrays of instances, and a checked library ABI
+
+Everything since 1.0.4.
+
+### Before you update
+
+These change what an existing program or library needs. Each is described
+further down.
+
+- **Rebuild every xc library with 1.1.** Classes are laid out per class in
+  every object now (#1559), and each library carries the layout it was built
+  with: a program refuses at build a library whose interface names none, and
+  the loader refuses at start a library of another layout, naming
+  `__xcc_class_abi_2_<name>` (#1572). Third-party libraries (UXKit's
+  included), anything built with `--emit-lib`, and an install's own
+  `libRuntime` need building again with this compiler.
+- **Third-party libraries are found under their ABI version,**
+  `lib<Name>-<major>-<minor>.<ext>`, which is also their load name; `libtls`
+  is `libtls-1-1` and no longer answers to `libtls` (#1577, #1576). A program
+  built against an older `libtls` asks for a name a 1.1 install does not
+  have, instead of running on it.
+- **An integer given to a class pointer is an error** (`Box* b = n;`): write
+  `nil`, or cast with `(Box*)` if the number really is an object's address.
+  Literal `0` is still `nil` (#897).
+- **`return f();` with `f` returning nothing, in a function that returns a
+  value, is an error** (#1492). The caller read whatever the result register
+  held.
+- **A class pointer is not a class value:** `Range r = p;` with `p` a
+  `Range*` is an error naming `*p` (#1530), and a struct is not a class, nor a
+  class a struct (#1207).
+- **xt6502's `Math` trades accuracy for size:** `sin`, `cos`, `tan`, the
+  `atan` family and `sqrt` are short series with a documented accuracy and
+  range, stated on the [Math page](/compiler/api/math/), not near-ulp
+  results (#1521, #1539).
+- **m68k: an array of more than 65,535 elements from `new T[n]` is refused,**
+  at compile time for a constant count and with a message at run time
+  otherwise; the count was silently wrapped (#1582).
+
+### Wrong code and crashes in 1.0.4, fixed
+
+- **A sum of an affine function of the index came out wrong at `-O2` and
+  `-O3`** on arm64 and x86-64 (`w = w + (44 + i)`): each unrolled accumulator
+  now keeps its own sum.
+- **A loop whose counter steps by itself or by another carried value**
+  (`s = s + s`) counted wrong wherever it was unrolled (#1341).
+- **`*p` of a class pointer copied from the wrong address** (`Range q = *p`),
+  so every field came out wrong (#1532).
+- **`new C[n]` set up element 0 only;** a virtual call on any later element
+  crashed (#1138).
+- **A `throws` method reached through a vtable, a category or a protocol lost
+  its error,** and the caller read an indeterminate value (#1045); so did a
+  `throws` function or method exported from an xc library (#1438).
+- **`nil` returned as a pointer, or passed to an inlined pointer parameter,
+  was one byte wide,** leaving the rest of the register or field as it was
+  (#1046, #1339).
+- **A global with a non-constant initialiser stayed zero in a library or a
+  `-c` object** (#1455).
+- **A static call ran a class's instance `init` on its static data block** when
+  the class had instance methods (#1505).
+- **`T name[]` as a parameter was a zero-size array passed by value;** it is a
+  pointer, as in C, so `main(u8 numArgs, string args[])` reads its arguments
+  (#1049).
+- **A `main` returning an integer type other than `i32` trapped** when it fell
+  off its end; it exits with 0 (#1014).
+- **`String.withString` stopped at an embedded NUL,** and `lowercased`,
+  `uppercased` and the case-insensitive compares then wrote past the copy
+  (#1051).
+- **LICM ran a load before the loop's own guard** (`x != nil && i < x.count()`
+  crashed on a nil `x`; #1112, and every other guard in #1139).
+- **x86-64:** a `u16` widening sum added large elements as negative (#1001);
+  an SSE2 vector compare overwrote its right operand (#1004); a 32-bit index
+  was read from a stale copy.
+- **arm64:** the copy peephole dropped a move still read past a conditional
+  branch (#1350).
+- **A narrowed constant folded into a compare lost its type's value** at
+  `-O3` (#977), and an inner store loop was hoisted out of an outer loop that
+  never ran.
+- **A name used through `&`, `[ ]` or `++` inside a method found a global
+  before the field** of the same name (#1466).
+- **A bare call in a `par` block or a block literal** reached an inherited
+  `Object` method before the free function of that name (#1359).
+- **`Thread.spawn(&w.run)` did not keep `w` alive** while the thread ran
+  (#1318).
+- **A callback on either side of `&&` or `||` was tested by its first byte**
+  (#1123).
+- **`--par-style=auto` made a block of a loop that updates a global pointer's
+  elements at a data-dependent index,** whose items then raced (#1510).
+- **A `throw` inside a loop of a `throws` function did not build** under
+  `--par-style=auto`; such a loop stays a loop (#1072).
+- **A struct over 4 GB was laid out modulo 2^32**; it is refused (#1508).
+- **win64: a section with more than 65,535 relocations** was linked with the
+  rest unpatched, and the program crashed (#1209).
+- **A several-source build of xc and C files without a shared `libRuntime`**
+  (win64, `--no-runtime-lib`, `-static`) gave each object its own runtime, and
+  code called through the wrong slots (#1555).
+- **Separately compiled objects laid a library class's tables out
+  differently,** and the link kept one copy silently; a class's tables are
+  the same in every object now, and the link refuses two that differ (#1559).
+- **par on CUDA lost a resident array's only current copy** when runs covered
+  different parts of it (#1423), Vulkan skipped an upload it needed (#1427),
+  and a block with sub-word elements raced when tiled across the CPU and a
+  GPU (#1071).
+- **A program that used par could crash or hang at exit** while the GPU was
+  still opening (#1283, #1376).
+
+### Language changes
+
+- **An integer divide or remainder by zero stops an xc program** on every
+  target and in `par` blocks on every device, printing the source position
+  and exiting with status 70. C and C++ keep their own rules.
+- **An unsuffixed float literal takes the precision of its context** (#1340):
+  `double s = 0.1 + 0.2;` holds the double sum.
+- **Variadic arguments are packed in the caller's frame,** on every target, so
+  more than 16 work and a forwarded `...` keeps them all (#1315, #1317).
+- **A static method has no `self`** and cannot call an instance method by its
+  bare name.
+- **A local declared twice in one scope, and a method defined twice in one
+  class, are errors** naming the first (#1250).
+- **Class-pointer arithmetic is refused where a strong pointer would hold the
+  result** (#1266).
+- **C's reserved words that xc does not reserve** (`char`, `int`, `long`,
+  `signed` …) are ordinary identifiers (#1163).
+- **An import that resolves to the importing file goes on to the library**
+  (#1241).
+
+### New
+
+- **`:constantTime` functions** for cryptographic code: selects and integer
+  compares without branches on every target, every store kept (wipes
+  included), a warning for a divide by a value, FEAT_DIT on arm64 where the
+  CPU has it, no `par` blocks, and `-Wct-audit` to list the branches and
+  indexed accesses left in the final code. X25519, GHASH and ML-KEM-512 are
+  fixtures. See [Constant time](/compiler/language/functions/#constant-time).
+- **Pointers into a heap array of instances** (`Cell* c = &cells[3];`) keep
+  the array alive, on every target, and `-fbounds-check` follows them; a
+  strong pointer may hold an instance held inside another (`&o.part`) (#636).
+- **Tile-scaled tensors:** `mx<E, R x C[, scale: S]>`, the block-scaled FP8
+  formats of downloaded checkpoints.
+- **Inline assembly takes a `clobbers(...)` list** of callee-saved registers on
+  arm64 and x86-64 (#834).
+- **xcc assembles its own `-S` output:** an input ending in `.s` skips the
+  compiler (#1356).
+- **x86-64 Linux: global arrays larger than 4 GB** (#646); arm64 macOS refuses
+  at link a program too large to start (#1390), and arm64 Linux global data
+  past `adrp`'s reach (#1519).
+
+### par and the GPU
+
+- **Array reductions** (`:reduce(op a[])`) take `min` and `max`, and run on
+  CUDA, Vulkan and WebGPU as well as Metal, over 8-, 16- and 32-bit elements
+  (#143).
+- **`:scan` runs on the GPU** (#273), and a block's footprint ends at the
+  bound its accesses are tested against, so such blocks are no longer serial
+  (#1445).
+- **A GPU run the host need not wait for returns at once** on Metal, CUDA and
+  Vulkan (#1322).
+- **Skinny products** (a tensor product of at most 8 rows, as in a language
+  model's decode) get their own kernels on NEON, AVX2, AVX-512, Metal, CUDA,
+  Vulkan and WebGPU, with 16-bit weights read where they lie (#914, #927).
+- **The GPU opens in the background:** a block auto keeps on the CPU starts
+  at once, a GPU block runs on the CPU when that beats the opening, and a run
+  that stays on the CPU never opens the GPU (#230, #1549).
+- **Small runs take a cheap path,** and auto learns where one thread beats all
+  of them (#957, #962, #1103).
+- **`--par-style=auto` lifts more loops:** steps written with a cast (#523),
+  nests whose items write rows of their own, with a GPU kernel over their
+  elements (#16).
+- **par builds on the m68k and the 6502** again, as one serial `Par` (#1048).
+
+### C and C++
+
+- **C in the browser and under Node** (`-A wasm32`, #1092): wasi-libc over
+  xc's heap, files on the origin's private file system (with or without JSPI,
+  #1170), C in a library (#1234) and in a threaded program (#1235), and xc and
+  C files in one command.
+- **C programs for iOS and the iOS simulator** (#1098).
+- **A C file's `-D` macros reach only the C file,** not the library sources
+  xcc compiles itself (#1552).
+- **A matrix multiply in C or C++ goes to xcc's matrix kernel,** lifted or not
+  (#973), with a fused entry on x86-64.
+- **C and C++ multiply-adds round as clang's** (#966, #968), and on x86-64 the
+  whole program fuses at one CPU level (#969); clang's half is built at the
+  build's `-O3` and x86-64 level (#705).
+- **C++:** exception handlers go through the optimiser (#1034), a dynamic
+  exception specification is compiled by xcc (#983), integers of odd widths
+  are read (coroutines, `_BitInt`), and escape-time loops run as SIMD lanes,
+  as C's do.
+- **Byte and halfword sums and counts into an `int`** vectorise (#1000).
+- **An object link of plain xc and C or C++ objects shares the runtime**
+  (#1385), and a cross link finds the target's libraries in its sysroot
+  (#1386).
+
+### Targets
+
+- **Atari ST:** an allocation with no room stops the program with "out of
+  memory" (exit 217).
+- **xt6502:** a software-stack frame past the stack region is refused or
+  stopped (#1127); `printf`'s `%e` and `%g` print as C's do.
+- **arm9:** `Files.createDirectory` works (#614).
+- **x86-64:** a build for one AVX level is VEX throughout (#986), AVX-512 code
+  keeps float constants in xmm16-31, and a shared library or executable with
+  no `.bss` is a valid ELF file.
+- **x86-64 and win64: `sin`, `cos` and `tan` within 1 ulp for any angle.**
+- **Windows:** registering a block for a CUDA card no longer costs 35 times
+  heap memory's (#976), and TLS checks a chain ending in a root Windows has not
+  fetched yet (#1056).
+
+### Libraries
+
+- **Math:** `asin`, `acos`, `atan2`, `sinh`, `cosh`, `tanh`, `log2`, `log10`,
+  `hypot`, `cbrt`, `floor`, `ceil`, `round`, `trunc`, `fmod`, `isNaN` and
+  `isFinite`, in `f32` and `f64`, on every target (#1469).
+- **Foundation:** `FileHandle` (a file read and written at offsets, wasm32
+  included, #1041, #1042), `Date` (the wall clock, #1050), `MonotonicClock`,
+  `JSONSource` (JSON people edit, comments kept), `NetworkMonitor` (#1043),
+  `FdWatch` (a run loop woken by a socket, #1190), `Socket.listenLoopback` and
+  `localPort` (#1132), and `RunLoop` timers on wasm32 (#1090), run in due order
+  (#1409).
+- **`memcpy` and `memset` come from Foundation** under every `--par-style`
+  (#1526).
+- **`Settings` loads a store of n keys in O(n)** (#1284).
+- **Plugins:** provided protocol versions, protocol handles and `loadAsync`
+  (#1458).
+
+### Tools
+
+- **`--emit-app`** packages a macOS or iOS app bundle (#1182), sealed and
+  signed with `--sign`, with `--provisioning-profile` (#1185).
+- **`--emit-apk`:** `--uses-permission` (#1134), `--bundle-id` names the
+  package, `--manifest-attr` (#1216), and the activity keeps running through
+  a rotation (#1264).
+- **A compile leaves nothing behind in `$TMPDIR`.**
+- **Checked builds name the user's source** at every check site (#1077), and
+  `-fbounds-check` counts a block in bytes through a pointer of another size
+  (#1058).
+- **Installs and release archives build their runtime libraries** with the
+  compiler they ship with, and carry TLS for every target.
+
+### Faster
+
+- **C++ reaches C's speed** on the escape-time loops (mandelbrot, nbody), and
+  C++ perlin is ahead of `clang++ -O3 -march=native` on x86-64.
+- **Strength reduction** takes `h*31 + x` off a hash's loop-carried chain,
+  `x * 2.0` is `x + x`, and two float selects on one condition write their pair
+  once.
+
+### UXKit
+
+UXKit's own archive gains, on its backends: `UXHTMLView`, `UXDocView` and
+`UXParts` (rich text with live parts, printing), sheets, popovers, token
+fields, QR codes and a camera, notifications and badges, sign-in through the
+system browser, accessibility, printing, find, spelling, keyboard shortcuts
+and their editor, drag and drop, diagrams, maps, 3-D meshes, music scores, and
+dark appearance.
+
 ## Version 1.0.4 — wrong-code fixes, tensors, and a language model decoder
 
 Everything since 1.0.3. 1.0.3 can compile some programs to code that gives
