@@ -6368,6 +6368,45 @@ static int ak_untitled(void* peer, int ncols)
         }
     return 1;
     }
+/* A table or outline follows its scroll view's visible width both ways.  The clip view widens its
+ * document when it grows, but never narrows it, so the columns kept their first width when the view
+ * shrank and the rows were clipped instead of truncated.  On every change of the visible width the
+ * table is set to that width and its columns refit as its autoresizing style says: the last column
+ * takes up the change for one column (or a sidebar), every column shares it otherwise.  A column is
+ * never made narrower than its minimum, so a table whose columns can't all fit still scrolls sideways. */
+@interface UXTableWidthFollower : NSObject
+@property (weak) NSScrollView* scroll;
+@end
+@implementation UXTableWidthFollower
+- (void)visibleWidthChanged:(NSNotification*)n
+    {
+    NSScrollView* sv = self.scroll;
+    if (!sv || ![[sv documentView] isKindOfClass:[NSTableView class]])
+        return;
+    NSTableView* tv = (NSTableView*)[sv documentView];
+    CGFloat vw = NSWidth([[sv contentView] bounds]);
+    if (vw <= 0)
+        return;
+    NSSize sz = [tv frame].size;
+    if (sz.width != vw)
+        [tv setFrameSize:NSMakeSize(vw, sz.height)];
+    if ([[tv tableColumns] count] == 1 || [tv columnAutoresizingStyle] == NSTableViewLastColumnOnlyAutoresizingStyle)
+        [tv sizeLastColumnToFit];
+    else if ([tv columnAutoresizingStyle] != NSTableViewNoColumnAutoresizing)
+        [tv sizeToFit];
+    }
+@end
+static char g_ak_width_follower_key;
+static void ak_table_follow_width(NSScrollView* sv)
+    {
+    UXTableWidthFollower* f = [[UXTableWidthFollower alloc] init];
+    f.scroll = sv;
+    NSClipView* cv = [sv contentView];
+    [cv setPostsFrameChangedNotifications:YES];
+    [[NSNotificationCenter defaultCenter] addObserver:f selector:@selector(visibleWidthChanged:)
+                                                 name:NSViewFrameDidChangeNotification object:cv];
+    objc_setAssociatedObject(sv, &g_ak_width_follower_key, f, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
 /* A table of one column: the column is the visible width and follows it as the table resizes (the
  * model lays a single column's cells out the same way), rather than the width it was added with. */
 static void ak_single_column_fits(NSScrollView* sv, NSTableView* tv)
@@ -6559,6 +6598,7 @@ void ux_ak_make_table(int handle, int node, int x, int y, int w, int h, void* pe
     [tv setDataSource:src];
     [tv setDelegate:src];
     [sv setDocumentView:tv];
+    ak_table_follow_width(sv);
     [content addSubview:sv];
     g_ctl[handle][node] = sv;      // the scroll view is the positioned/hidden widget
     g_tbl_src[handle][node] = src; // keep the datasource alive
@@ -7842,6 +7882,7 @@ void ux_ak_make_outline(int handle, int node, int x, int y, int w, int h, void* 
     [ov setDataSource:src];
     [ov setDelegate:src];
     [sv setDocumentView:ov];
+    ak_table_follow_width(sv);
     [content addSubview:sv];
     g_ctl[handle][node] = sv;
     g_ol_src[handle][node] = src;

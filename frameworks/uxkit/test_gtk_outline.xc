@@ -10,6 +10,7 @@
 #import "UXOutlineView.xc"
 
 i32 ux_gtk_test_table_rows(i32 handle, i32 node);
+i32 ux_gtk_test_table_overflow(i32 handle, i32 node);
 void ux_gtk_test_table_user_select(i32 handle, i32 node, i32 row);
 void ux_gtk_test_outline_expand(i32 handle, i32 node, i32 row, i32 on);
 i32 ux_gtk_has_control(i32 handle, i32 node);
@@ -132,6 +133,17 @@ void main(void)
     out.reloadData();
     win.displayAll();
     ck((u8*)"an item the app opens shows its children after a reload", ux_gtk_test_table_rows(h, n) == (i32)4);
+
+    // narrower than its first column, then wider: the column follows both ways (it kept its first width)
+    out.setFrame(UXGeom.make((i16)10, (i16)10, (i16)120, (i16)200));
+    win.displayAll();
+    i32 over120 = ux_gtk_test_table_overflow(h, n);
+    out.setFrame(UXGeom.make((i16)10, (i16)10, (i16)320, (i16)200));
+    win.displayAll();
+    i32 over320 = ux_gtk_test_table_overflow(h, n);
+    Stdio.printf("  (overflow at 120: %d, at 320: %d)\n", over120, over320);
+    ck((u8*)"a narrower outline: its column narrows to fit, rows not clipped", over120 > (i32)-9999 && over120 <= (i32)0);
+    ck((u8*)"a wider outline: its column fills it", over320 > (i32)-9999 && over320 <= (i32)0);
 
     win.close();
     Stdio.printf(gFails == (i32)0 ? "PASS: UXOutlineView is a real GTK tree -- items on demand, expansion both ways, selection by item\n" : "FAIL: %d\n", gFails);

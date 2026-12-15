@@ -4454,6 +4454,37 @@ static GtkColumnView* tbl_view(int handle, int node)
     return sw ? GTK_COLUMN_VIEW(g_object_get_data(G_OBJECT(sw), "ux-view")) : NULL;
     }
 static void tbl_columns(GtkWidget* cv, void* peer);
+/* For tests: how far a table's or outline's row cells reach past what its scroll view shows (the
+   furthest right edge of any row cell, in the scroll view's coordinates, less its width; 0 or less:
+   the columns fit; more: they are clipped or scroll sideways), after pending layout. */
+int ux_gtk_test_table_overflow(int handle, int node)
+    {
+    GtkWidget* sw = (handle > 0 && node >= 0) ? gCtl[handle][node] : NULL;
+    GtkWidget* cv = sw ? g_object_get_data(G_OBJECT(sw), "ux-view") : NULL;
+    if (!cv)
+        return -9999;
+    for (int i = 0; i < 40; i++)
+        g_main_context_iteration(NULL, FALSE);
+    float right = -1;
+    GPtrArray* stack = g_ptr_array_new();
+    g_ptr_array_add(stack, cv);
+    while (stack->len)
+        {
+        GtkWidget* w = g_ptr_array_remove_index(stack, stack->len - 1);
+        if (g_object_get_data(G_OBJECT(w), "ux-olitem") || g_object_get_data(G_OBJECT(w), "ux-area"))
+            {
+            graphene_rect_t r;
+            if (gtk_widget_get_mapped(w) && gtk_widget_compute_bounds(w, sw, &r) && r.origin.x + r.size.width > right)
+                right = r.origin.x + r.size.width;
+            }
+        for (GtkWidget* c = gtk_widget_get_first_child(w); c; c = gtk_widget_get_next_sibling(c))
+            g_ptr_array_add(stack, c);
+        }
+    g_ptr_array_free(stack, TRUE);
+    if (right < 0)
+        return -9998;
+    return (int)(right + 0.5f) - gtk_widget_get_width(sw);
+    }
 /* For tests: a native table's column count (-1: no table at the node). */
 static GtkColumnView* tbl_view(int handle, int node);
 int ux_gtk_test_table_columns(int handle, int node)

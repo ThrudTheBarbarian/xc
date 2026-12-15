@@ -10,6 +10,7 @@
 
 i32 ux_ak_test_sourcelist_row(i32 handle, i32 node, i32 row, u8* out, i32 cap);
 i32 ux_ak_test_sourcelist_label(i32 handle, i32 node, i32 row, u8* out, i32 cap);
+i32 ux_ak_test_table_col_width(i32 handle, i32 node, i32 col);
 void ux_ak_set_capture(i32 on);
 i32 ux_ak_test_table_selected(i32 handle, i32 node);
 void ux_ak_run_for(i32 ms);
@@ -183,6 +184,10 @@ void headingWidths(UXAppKitDriver* d)
     // narrower and wider: the title follows
     ov.setFrame(UXGeom.make((i16)0, (i16)0, (i16)120, (i16)240));
     win.displayAll();
+    i32 colAt120 = ux_ak_test_table_col_width(h, n, (i32)0);
+    Stdio.printf("  (the column at a 120-point sidebar: %d)\n", colAt120);
+    // the column fills what the scroll view shows: its width less a scroll bar and the rows' inset
+    ck(colAt120 >= (i32)80 && colAt120 <= (i32)120, "a narrower sidebar: its column narrows with it (it kept its first width)");
     readLabel(h, n, (i32)2);
     i32 fn = lab[0];
     i32 cn = lab[1];
@@ -192,12 +197,52 @@ void headingWidths(UXAppKitDriver* d)
     Stdio.printf("  (narrow: an item row's cell %d, the column %d)\n", itemNarrow, colNarrow);
     ov.setFrame(UXGeom.make((i16)0, (i16)0, (i16)260, (i16)240));
     win.displayAll();
+    i32 colAt260 = ux_ak_test_table_col_width(h, n, (i32)0);
+    Stdio.printf("  (the column at a 260-point sidebar: %d)\n", colAt260);
+    ck(colAt260 >= (i32)220 && colAt260 <= (i32)260 && colAt260 - colAt120 == (i32)140, "a wider sidebar: its column widens with it, by as much as the sidebar");
     readLabel(h, n, (i32)2);
     i32 fw = lab[0];
     i32 cw = lab[1];
     Stdio.printf("  (narrow: field %d of %d; wide: field %d of %d)\n", fn, cn, fw, cw);
     ck(fn >= cn - (i32)6, "a narrower sidebar: the heading's title still spans its row");
     ck(fw > f2 && fw >= cw - (i32)6, "a wider sidebar: the heading's title widens with it");
+    win.close();
+    }
+
+class ColSrc : Object<UXTableDataSource>
+    {
+    i32 numberOfRows(UXTableView* t) { return (i32)5; }
+    u8* valueForCell(UXTableView* t, i32 row, i32 col) { return col == (i32)0 ? (u8*)"Subject of a message" : (u8*)"Sender"; }
+    }
+// A table of several columns follows its view's width both ways, its columns sharing the change.
+void columnsFollow(UXAppKitDriver* d)
+    {
+    Stdio.printf("-- a table's columns follow its width\n");
+    UXTableView* tv = new UXTableView();
+    UXView* root = new UXView();
+    UXWindow* win = new UXWindow();
+    win.open((u8*)"Columns", UXGeom.make((i16)60, (i16)60, (i16)460, (i16)200), root);
+    root.addSubview(tv, UXGeom.make((i16)0, (i16)0, (i16)400, (i16)200));
+    tv.addColumn((u8*)"Subject", (i16)260);
+    tv.addColumn((u8*)"From", (i16)120);
+    tv.setDataSource(new ColSrc());
+    tv.reloadData();
+    win.displayAll();
+    i32 h = win.handle;
+    i32 n = (i32)tv.index;
+    i32 a0 = ux_ak_test_table_col_width(h, n, (i32)0);
+    i32 b0 = ux_ak_test_table_col_width(h, n, (i32)1);
+    tv.setFrame(UXGeom.make((i16)0, (i16)0, (i16)240, (i16)200));
+    win.displayAll();
+    i32 a1 = ux_ak_test_table_col_width(h, n, (i32)0);
+    i32 b1 = ux_ak_test_table_col_width(h, n, (i32)1);
+    tv.setFrame(UXGeom.make((i16)0, (i16)0, (i16)440, (i16)200));
+    win.displayAll();
+    i32 a2 = ux_ak_test_table_col_width(h, n, (i32)0);
+    i32 b2 = ux_ak_test_table_col_width(h, n, (i32)1);
+    Stdio.printf("  (columns at 400: %d + %d; at 240: %d + %d; at 440: %d + %d)\n", a0, b0, a1, b1, a2, b2);
+    ck(a1 + b1 <= (i32)240 && a1 < a0, "a narrower table: its columns narrow to fit (they kept their widths)");
+    ck(a2 + b2 > (i32)400 && a2 + b2 <= (i32)440, "a wider table: its columns widen to fill it");
     win.close();
     }
 
@@ -332,5 +377,6 @@ void main(void)
     ck(ux_ak_test_table_selected(h2, (i32)ov2.index) == (i32)5 && ov2.selectedRow == (i32)5,
        "redrawn again and again: the selection stays, native and in the model");
     headingWidths(d);
+    columnsFollow(d);
     Stdio.printf(gFails == (i32)0 ? "PASS: source list (AppKit)\n" : "FAIL: %d check(s)\n", gFails);
     }
