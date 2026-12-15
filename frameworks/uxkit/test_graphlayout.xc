@@ -127,6 +127,66 @@ bool inBounds(UXGraphLayout* g)
         }
     return true;
     }
+// Whether a route's waypoints (its points between the two ends) lie on one straight line, to a
+// unit: a long edge whose dummies wander off their line is drawn as an S.
+bool waypointsInLine(UXGraphInts* p)
+    {
+    i32 k = p.n / 2;
+    if (k < 5)
+        {
+        return true; // two waypoints or fewer are always in line
+        }
+    i32 x0 = p.get(2);
+    i32 y0 = p.get(3);
+    i32 x1 = p.get(2 * (k - 2));
+    i32 y1 = p.get(2 * (k - 2) + 1);
+    for (i32 i = 2; i < k - 2; i = i + 1)
+        {
+        i64 cross = (i64)(x1 - x0) * (i64)(p.get(2 * i + 1) - y0) - (i64)(y1 - y0) * (i64)(p.get(2 * i) - x0);
+        i64 span = (i64)(y1 - y0) > (i64)0 ? (i64)(y1 - y0) : (i64)1;
+        i64 off = cross < (i64)0 ? -cross : cross;
+        if (off > span)
+            {
+            return false;
+            }
+        }
+    return true;
+    }
+// Steps along a route: places where consecutive waypoints change x (fewer is straighter).
+i32 jogs(UXGraphLayout* g)
+    {
+    i32 n = 0;
+    for (i32 e = 0; e < g.edgeCount(); e = e + 1)
+        {
+        UXGraphInts* p = g.edge(e).points;
+        if (p == (UXGraphInts*)0)
+            {
+            continue;
+            }
+        for (i32 i = 2; i + 3 < p.n; i = i + 2)
+            {
+            if (p.get(i) != p.get(i + 2))
+                {
+                n = n + 1;
+                }
+            }
+        }
+    return n;
+    }
+// Long edges (three waypoints or more) whose waypoints wander off one line: drawn as an S.
+i32 sCurves(UXGraphLayout* g)
+    {
+    i32 n = 0;
+    for (i32 e = 0; e < g.edgeCount(); e = e + 1)
+        {
+        UXGraphInts* p = g.edge(e).points;
+        if (p != (UXGraphInts*)0 && !waypointsInLine(p))
+            {
+            n = n + 1;
+            }
+        }
+    return n;
+    }
 UXGraphLayout* grid(i32 n, i32 w, i32 h)
     {
     UXGraphLayout* g = new UXGraphLayout();
@@ -232,6 +292,33 @@ void testCycleAndLongEdges(void)
     ck(ad.points.n >= 8, "a long edge runs through a dummy on each rank between");
     ck(noOverlaps(g) && orthogonal(g) && inBounds(g), "...no overlaps, orthogonal, inside the bounds");
     dump((u8*)"cycle", g);
+    }
+void testStraightLongEdges(void)
+    {
+    // a chain a-b-c-d with a long edge a-d beside it, skipping two ranks
+    UXGraphLayout* g = grid(4, 60, 24);
+    g.addEdge((u8*)"ab", 0, 1);
+    g.addEdge((u8*)"bc", 1, 2);
+    g.addEdge((u8*)"cd", 2, 3);
+    i32 ad = g.addEdge((u8*)"ad", 0, 3);
+    g.layout();
+    UXGraphInts* p = g.edge(ad).points;
+    ck(p.n == 8 && p.get(2) == p.get(4), "a long edge round a chain, skipping two ranks: its waypoints in one column, no S");
+    ck(g.crossings == 0 && noOverlaps(g) && endsOnBoundaries(g), "...no crossings, no overlaps");
+    // two long edges from one node, each skipping three ranks, either side of a chain
+    UXGraphLayout* h = grid(7, 50, 20);
+    h.addEdge((u8*)"", 0, 1);
+    h.addEdge((u8*)"", 1, 2);
+    h.addEdge((u8*)"", 2, 3);
+    h.addEdge((u8*)"", 3, 4);
+    h.addEdge((u8*)"", 0, 5);
+    h.addEdge((u8*)"", 5, 6);
+    h.addEdge((u8*)"", 0, 4);
+    h.addEdge((u8*)"", 6, 4);
+    h.layout();
+    ck(sCurves(h) == 0 && noOverlaps(h) && endsOnBoundaries(h), "long edges skipping three ranks beside chains: each one's waypoints in line, no overlaps");
+    dump((u8*)"straight", g);
+    dump((u8*)"straight2", h);
     }
 void testLabelsLoopsDirection(void)
     {
@@ -498,7 +585,7 @@ void testLarge(void)
     ck(noOverlaps(g) && endsOnBoundaries(g) && orthogonal(g) && inBounds(g), "200 nodes: no overlaps, every route on its boundaries, inside the bounds");
     ck(ms < (i64)5000, "...within five seconds");
     // the time varies; the result must not
-    Stdio.printf("  (200 nodes, %d edges: %d crossings, %d ranks)\n", g.edgeCount(), g.crossings, g.rankCount);
+    Stdio.printf("  (200 nodes, %d edges: %d crossings, %d ranks, %d off one line, %d steps between waypoints)\n", g.edgeCount(), g.crossings, g.rankCount, sCurves(g), jogs(g));
     dump((u8*)"large", g);
     }
 
@@ -574,6 +661,7 @@ void main(void)
     testChain();
     testKnownCrossings();
     testCycleAndLongEdges();
+    testStraightLongEdges();
     testLabelsLoopsDirection();
     testClusters();
     testCompound();

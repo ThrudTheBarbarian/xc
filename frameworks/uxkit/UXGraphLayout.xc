@@ -30,7 +30,8 @@
 //      another's members.
 //   5. x: each rank in turn is fitted to its neighbours' positions (a weighted isotonic fit:
 //      the closest positions to the targets that keep every pair apart), sweeping down, up and
-//      both ways; dummies weigh more, so long edges run straight.
+//      both ways; dummies weigh more.  Then each long edge's dummies are put on one line where
+//      their ranks have room (vertical when its ends line up), so it draws straight, not as an S.
 //   6. Routes: ports spread along the node's side facing the next rank; each edge as a polyline
 //      through its dummies, as an orthogonal path, and as a smooth cubic Bézier spline.
 // Left-to-right layouts are laid out top-down with each node's sides swapped, then turned.
@@ -1113,6 +1114,7 @@ class UXGraphLayout : Object
             {
             self.sweepX(it < 8 ? it % 2 : 2);
             }
+        self.straightenLongEdges();
         // from x = 0
         i32 lo = 2147483647;
         for (i32 v = 0; v < total; v = v + 1)
@@ -1130,6 +1132,162 @@ class UXGraphLayout : Object
                 cx.set(v, cx.get(v) - lo);
                 }
             }
+        }
+
+    // 5b. Each long edge's dummies on one line, where its ranks have room: a vertical when its ends'
+    // ports line up, else the straight line between them, else one bend at either end (straight from
+    // one port, then across), else, when nodes stand in the way,
+    // as few straight runs beside them as their ranks allow.  The sweeps leave a long edge's dummies near, but rarely on, one line,
+    // which a spline through them draws as an S.  A dummy only moves within the room between its
+    // neighbours in its rank, so the order, and with it the crossings, stay as they are.
+    void straightenLongEdges(void)
+        {
+        i32 m = (i32)chains.count();
+        for (i32 e = 0; e < m; e = e + 1)
+            {
+            UXGraphInts* c = self.chain(e);
+            if (c.n < 3)
+                {
+                continue;
+                }
+            i32 a = c.get(0);
+            i32 b = c.get(c.n - 1);
+            i32 sx = self.portX(a, c.get(1), true);
+            i32 tx = self.portX(b, c.get(c.n - 2), false);
+            i32 ra = rk.get(a);
+            i32 span = rk.get(b) - ra;
+            if (span < 2)
+                {
+                continue;
+                }
+            // candidates: 0 vertical (ends aligned) or the straight line; 1 down from the top port; 2 up from the bottom one
+            bool done = false;
+            for (i32 cand = 0; cand < 3; cand = cand + 1)
+                {
+                bool fits = true;
+                for (i32 k = 1; k + 1 < c.n && fits; k = k + 1)
+                    {
+                    fits = self.dummyFits(c.get(k), self.lineX(cand, sx, tx, rk.get(c.get(k)) - ra, span));
+                    }
+                if (fits)
+                    {
+                    for (i32 k = 1; k + 1 < c.n; k = k + 1)
+                        {
+                        cx.set(c.get(k), self.lineX(cand, sx, tx, rk.get(c.get(k)) - ra, span));
+                        }
+                    done = true;
+                    break;
+                    }
+                }
+            if (!done)
+                {
+                // the ends' column is taken (the edge must go round the nodes there): as few straight
+                // runs as the ranks allow, each one x for as many dummies as share room for it, from
+                // the top; a run keeps the last run's x where it can, else stands as near the straight
+                // line as its room allows.  The edge leaves, runs straight beside the nodes, and comes
+                // back, with clean steps where it must move over, instead of wandering at every rank.
+                i32 prev = sx;
+                i32 k = 1;
+                while (k + 1 < c.n)
+                    {
+                    i32 lo = self.roomLeft(c.get(k));
+                    i32 hi = self.roomRight(c.get(k));
+                    i32 j = k + 1;
+                    while (j + 1 < c.n)
+                        {
+                        i32 l = self.roomLeft(c.get(j));
+                        i32 h = self.roomRight(c.get(j));
+                        i32 nl = l > lo ? l : lo;
+                        i32 nh = h < hi ? h : hi;
+                        if (nl > nh)
+                            {
+                            break;
+                            }
+                        lo = nl;
+                        hi = nh;
+                        j = j + 1;
+                        }
+                    i32 want = prev;
+                    if (want < lo || want > hi)
+                        {
+                        i32 mid = (k + j - 1) / 2;
+                        want = self.lineX(0, sx, tx, rk.get(c.get(mid)) - ra, span);
+                        }
+                    i32 x = want < lo ? lo : want > hi ? hi : want;
+                    for (i32 q = k; q < j; q = q + 1)
+                        {
+                        cx.set(c.get(q), x);
+                        }
+                    prev = x;
+                    k = j;
+                    }
+                }
+            }
+        }
+    // Where candidate cand puts the dummy `step` ranks below the top end of a long edge `span` ranks long.
+    i32 lineX(i32 cand, i32 sx, i32 tx, i32 step, i32 span)
+        {
+        if (cand == 1)
+            {
+            return sx;
+            }
+        if (cand == 2)
+            {
+            return tx;
+            }
+        return sx + (i32)UXGraphLayout.floorDiv64((i64)(tx - sx) * (i64)step, (i64)span);
+        }
+    // The leftmost and rightmost x dummy d can stand at without coming closer to its neighbours in its
+    // rank than their gap (no neighbour that side: no bound).
+    i32 roomLeft(i32 d)
+        {
+        UXGraphInts* l = self.layer(rk.get(d));
+        for (i32 i = 1; i < l.n; i = i + 1)
+            {
+            if (l.get(i) == d)
+                {
+                return cx.get(l.get(i - 1)) + self.gap(l.get(i - 1), d);
+                }
+            }
+        return -2147483647;
+        }
+    i32 roomRight(i32 d)
+        {
+        UXGraphInts* l = self.layer(rk.get(d));
+        for (i32 i = 0; i + 1 < l.n; i = i + 1)
+            {
+            if (l.get(i) == d)
+                {
+                return cx.get(l.get(i + 1)) - self.gap(d, l.get(i + 1));
+                }
+            }
+        return 2147483647;
+        }
+    // Whether dummy d can stand at x without coming closer to its neighbours in its rank than their gap.
+    bool dummyFits(i32 d, i32 x)
+        {
+        UXGraphInts* l = self.layer(rk.get(d));
+        i32 at = -1;
+        for (i32 i = 0; i < l.n; i = i + 1)
+            {
+            if (l.get(i) == d)
+                {
+                at = i;
+                }
+            }
+        if (at < 0)
+            {
+            return false;
+            }
+        if (at > 0 && x < cx.get(l.get(at - 1)) + self.gap(l.get(at - 1), d))
+            {
+            return false;
+            }
+        if (at + 1 < l.n && x > cx.get(l.get(at + 1)) - self.gap(d, l.get(at + 1)))
+            {
+            return false;
+            }
+        return true;
         }
 
     // ---- clusters ------------------------------------------------------------------------------------
