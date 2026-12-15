@@ -13,6 +13,7 @@
 # An ORACLE failure (the reference cannot build it) is counted and NOT a pass.
 # A port refusal is a gap, named separately from a divergence.
 set -u
+FAILED=()   # each failure's line; set before any is added, since set -u refuses an unset array
 XC_PLAT=${XC_PLAT:-$( [ "$(uname -s)" = Darwin ] && echo osx || echo linux )}
 XC_HOST_ARCH=${XC_HOST_ARCH:-$( case "$(uname -m)" in (arm64|aarch64) echo arm64 ;; (*) echo x86_64 ;; esac )}
 cd "$(dirname "$0")/../.." || exit 1

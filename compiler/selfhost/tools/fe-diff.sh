@@ -20,6 +20,7 @@ _root=$(git -C "$(dirname "$0")" rev-parse --show-toplevel 2>/dev/null)
 [ -f "$_root/tools/build-env.sh" ] && . "$_root/tools/build-env.sh"
 
 set -u
+FAILED=()   # each failure's line; set before any is added, since set -u refuses an unset array
 cd "$(dirname "$0")/../.." || exit 1
 BIN=bin/$XC_PLAT
 [ -x "$BIN/xcc-fe" ] || BIN=bin/linux

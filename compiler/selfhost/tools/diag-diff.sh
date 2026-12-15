@@ -22,6 +22,7 @@
 # something. Both halves matter: exiting non-zero silently is a compiler that
 # cannot be debugged, and printing while exiting 0 is a build that looks clean.
 set -u
+FAILED=()   # each failure's line; set before any is added, since set -u refuses an unset array
 XC_PLAT=${XC_PLAT:-$( [ "$(uname -s)" = Darwin ] && echo osx || echo linux )}
 XC_HOST_ARCH=${XC_HOST_ARCH:-$( case "$(uname -m)" in (arm64|aarch64) echo arm64 ;; (*) echo x86_64 ;; esac )}
 cd "$(dirname "$0")/../.." || exit 1

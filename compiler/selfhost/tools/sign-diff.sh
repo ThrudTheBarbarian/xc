@@ -21,6 +21,7 @@
 # identity it fetches must sign byte for byte like the reference. The option
 # and error surface of both is compared message for message.
 set -u
+FAILED=()   # each failure's line; set before any is added, since set -u refuses an unset array
 XC_PLAT=${XC_PLAT:-$( [ "$(uname -s)" = Darwin ] && echo osx || echo linux )}
 XC_HOST_ARCH=${XC_HOST_ARCH:-$( case "$(uname -m)" in (arm64|aarch64) echo arm64 ;; (*) echo x86_64 ;; esac )}
 cd "$(dirname "$0")/../.." || exit 1

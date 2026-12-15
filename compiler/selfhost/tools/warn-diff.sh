@@ -21,6 +21,7 @@
 #   bash selfhost/tools/warn-diff.sh [pattern]
 
 set -u
+FAILED=()   # each failure's line; set before any is added, since set -u refuses an unset array
 XC_PLAT=${XC_PLAT:-$( [ "$(uname -s)" = Darwin ] && echo osx || echo linux )}
 cd "$(dirname "$0")/../.." || exit 1
 BIN=bin/$XC_PLAT

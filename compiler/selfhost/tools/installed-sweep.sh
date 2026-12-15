@@ -22,6 +22,7 @@
 # host, RUNS it, and diffs against the fixture's expected output — a fixture
 # that builds but prints the wrong thing is a failure, not a pass.
 set -u
+FAILED=()   # each failure's line; set before any is added, since set -u refuses an unset array
 cd "$(dirname "$0")/../.." || exit 1
 
 VER=$(cat VERSION 2>/dev/null || echo 0.5)
