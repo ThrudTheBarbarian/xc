@@ -145,11 +145,9 @@ so there is no run-time concatenation or cost.
 
 The **lexer** turns these words into keyword tokens. They are never identifiers.
 
-`asm`, `auto`, `bool`, `break`, `case`, `catch`, `class`, `continue`, `default`, `defer`, `delete`, `double`, `else`, `enum`, `extern`, `false`, `final`, `float`, `for`, `global`, `i8`, `i16`, `i32`, `if`, `in`, `inline`, `new`, `nil`, `optional`, `pointer`, `protocol`, `register`, `release`, `retain`, `return`, `sizeof`, `static`, `string`, `struct`, `switch`, `throw`, `throws`, `true`, `try`, `typedef`, `u8`, `u16`, `u32`, `use`, `void`, `volatile`, `while`.
+`asm`, `auto`, `bool`, `break`, `case`, `catch`, `class`, `continue`, `default`, `defer`, `delete`, `double`, `else`, `enum`, `extern`, `false`, `final`, `float`, `for`, `global`, `goto`, `i8`, `i16`, `i32`, `if`, `in`, `inline`, `new`, `nil`, `optional`, `pointer`, `protocol`, `register`, `release`, `retain`, `return`, `sizeof`, `static`, `string`, `struct`, `switch`, `throw`, `throws`, `true`, `try`, `typedef`, `u8`, `u16`, `u32`, `use`, `void`, `volatile`, `while`.
 
-The parser also rejects the **C reserved words** as variable names, even where xcc gives them no meaning, so that C-shaped source cannot silently acquire a different meaning:
-
-`char`, `const`, `do`, `goto`, `int`, `long`, `restrict`, `short`, `signed`, `union`, `unsigned`, plus those above that C also reserves.
+The **C reserved words** that xc does not reserve are ordinary identifiers, for variables, parameters, fields, methods and functions alike (`i32 signed = 3;`): `char`, `const`, `do`, `int`, `long`, `restrict`, `short`, `signed`, `union` and `unsigned`. The rest of C's reserved words are xc keywords too.
 
 ### Contextual words
 

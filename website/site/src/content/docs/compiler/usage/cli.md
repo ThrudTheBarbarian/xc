@@ -21,28 +21,30 @@ xcc [options] <input.xc>
 xcc [options] <input.c>
 ```
 
-## One source file per invocation
+## Several source files
 
-`xcc` compiles one source file at a time. A second `.xc` on the command line is an
-error:
-
-```
-xcc: error: multi-file inputs not supported on the new-IR path yet
-```
-
-To build a program from several source files, compile each one to an object with
-`-c`, then link the objects in a separate invocation:
+Several sources may be named in one command. Each is compiled as `-c` would
+compile it, and the objects are linked into the program:
 
 ```bash
-xcc -c -o main.o main.xc
+xcc -o prog main.xc util.xc            # one command
+xcc -c -o main.o main.xc               # or compile each, then link
 xcc -c -o util.o util.xc
 xcc -o prog main.o util.o
 ```
 
-Objects (`.o`) and archives (`.a`) may be named together on the link line, but not
-alongside a source file. `-c` is available on `arm64` (including `ios` and
-`ios-sim`), `x86_64`, `win64` and `arm9`. On `6502`, `m68k` and `wasm32` a program
-is compiled from one file; use `#include` to pull in the rest of its source.
+C and C++ files may be named beside xc files (see [C programs](/compiler/usage/c-programs/)).
+Objects (`.o`) and archives (`.a`) may be named together on a link line, but
+not beside a source file. This works where `-c` does: `arm64` (including `ios`
+and `ios-sim`), `x86_64`, `win64` and `arm9`. A `wasm32` build takes one xc file
+with any number of C files. On `6502` and `m68k` a program is compiled from one
+file; use `#include` to pull in the rest of its source.
+
+An input ending in `.s` is assembly, xcc's own `-S` output, on the native
+targets (arm64 macOS and Linux, x86-64 Linux, win64): it is assembled and
+linked as the compiled program would be, skipping the compiler. The `-S`
+output of a program lists the libraries and frameworks it needs in
+`xcc-needs:` comment lines at its head, so the `.s` builds on its own.
 
 ## Inputs and outputs
 

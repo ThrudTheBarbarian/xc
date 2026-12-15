@@ -175,6 +175,8 @@ and every method grouped by task with a jump-list at the top.
 | [`Http`](/compiler/api/http/) | HTTP/1.1 requests, blocking or on their own thread, and the transport behind `url.fetch`; https through the optional TLS library |
 | [`Files`](/compiler/api/files/) | whole-file reads and writes, appends, directories and existence checks |
 | [`AsyncFiles`](/compiler/api/asyncfiles/) | the `Files` operations off the calling thread, run in order, with a completion block |
+| [`FileHandle`](/compiler/api/filehandle/) | an open file read and written at offsets, with a durable sync |
+| [`Directory`](/compiler/api/directory/) | a directory's entries, an atomic move, a durable directory, removal |
 | [`RunLoop`](/compiler/api/runloop/) | a queue of blocks run on one thread, posted to from any thread, and timers; on wasm32, timers on the page's event loop |
 | [`Date`](/compiler/api/date/) | the wall clock and moments in time: i64 seconds since 1970 UTC, civil dates, RFC 3339 and RFC 5322 |
 | [`FdWatch`](/compiler/api/fdwatch/) | a block posted to a run loop each time a socket is ready to read or write |

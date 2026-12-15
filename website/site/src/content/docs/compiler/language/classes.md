@@ -294,6 +294,10 @@ void main(void) {
 
 The method receiver is a pointer behind the scenes, whether the instance is on the stack or the heap, so dot-syntax calls (`c.tick()`) read the same for both.
 
+A class may overload a method name with different parameter types, but defining one method twice with the same parameter types is an error at the second definition, naming the first.
+
+Inside a method, a bare name is looked up as a local or parameter first, then as a field of the class (its own or inherited), then as a global, whichever way it is used: read, written, through `&`, subscripted or incremented.
+
 ## Constructors: `init`
 
 Any method named `init` whose signature matches the construction arguments is the constructor. xcc supports multiple `init` overloads through the same parameter-type overloading as ordinary functions:
@@ -355,6 +359,8 @@ u16 mid = Math.lerp(0, 100, 128);
 Use static methods for operations that belong to a class but need no per-instance state. They give you a namespace without dispatch overhead.
 
 A static method may read and write only `static` fields. In a class that has instance methods, naming an instance field in a static method is an error, because there is no instance for it to belong to: make the field `static`, or the method an instance method. A class whose methods are all static (apart from an `init` that sets up its state) is the exception: its fields are the class's state, kept once for the whole program, as the standard library's `Assert` and `Math` keep theirs.
+
+A static method has no `self`. In a class that makes instances, it cannot call one of the class's instance methods by its bare name, since there is no instance to call it on: call it on an instance (`b.area()`), or make the method static.
 
 ### Bare-call promotion: `use ClassName`
 

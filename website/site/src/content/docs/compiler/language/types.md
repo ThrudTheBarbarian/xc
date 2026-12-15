@@ -516,8 +516,8 @@ and in a local one alike — so a rectangular table is flattened by hand and
 indexed `row * width + col`. (Heap arrays from `new T[N]` are one-dimensional
 for the same reason.)
 
-A global, local or field array is at most 4 GB; a larger one is a compile
-error that says so. Allocate it with `new T[n]` instead: on arm64, x86-64 and
+A global, local or field array is at most 4 GB, and so is a struct; a larger
+one is a compile error that says so. Allocate it with `new T[n]` instead: on arm64, x86-64 and
 win64 a heap array takes any size.
 
 On x86-64 Linux (`-A x86_64`), a global array with no initialiser may be
@@ -525,6 +525,13 @@ larger than 4 GB, statically or dynamically linked. It takes no space in the
 executable: it is laid out after all other data and reached through the GOT,
 and only the pages the program touches are backed by memory. A local array, a
 field, or a global with an initialiser keeps the 4 GB limit there too.
+
+Two targets also limit a program's global data as a whole. On arm64 macOS and
+iOS the image must end far enough below the shared library region, mapped at
+6 GB, for the program to start: keep global data under about 1.9 GB, and the
+link refuses an executable that comes too close. On arm64 Linux code reaches
+its data within 4 GB, so a program whose global data passes 3.75 GB is
+refused. Allocate the largest arrays with `new T[n]` there.
 
 ### Range initialiser
 
@@ -657,6 +664,20 @@ with `f(Node* n)` and `f(u32 x)` declared, `f(nil)` calls the first. It fits
 every pointer parameter alike, so a call that could go to two pointer
 overloads is ambiguous, and a cast picks one: `g((Node*)nil)`. And `nil` is a
 pointer of no particular type, so `auto p = nil` is an error; name the type.
+
+### Integers, structs and class pointers
+
+An integer is not an object. Given to a class pointer (`Box* b = n;`, an
+argument, a return), it is an error naming both types: write `nil` for no
+object, or `(Box*)n` if the number really holds an object's address. The
+literal `0` still converts, as `nil`. An integer given where an `Object` or a
+collection's element is expected is the exception: it becomes a `Number`, so
+`a.add(i)` and `a.remove(i)` work as written.
+
+A class pointer is not a class value. `Range r = p;` with `p` a `Range*` is an
+error; `Range r = *p;` copies the object `p` points to. In the same way a
+struct value does not convert to a class (a value, a pointer or a protocol),
+nor a class value or pointer to a struct.
 
 ## Casting
 

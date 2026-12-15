@@ -32,6 +32,11 @@ declared inside a function and give it storage that outlives the call. For
 file-scope persistent state, write a plain top-level declaration (a bare
 `u16 total = 0;`). `static` and `global static` at file scope do not parse.
 
+Inside a function a name may be declared once per scope: a second declaration
+in the same block is an error (`Redefinition of 'x'`). An inner block may
+declare a name an outer one holds, hiding it for the rest of that block, and so
+may a function's body for a parameter, and a loop's body for its loop variable.
+
 A file-scope name may be declared more than once, as a header imported down two
 paths does, but only with the same type each time. Two declarations at different
 types are an error, because they would name one object:

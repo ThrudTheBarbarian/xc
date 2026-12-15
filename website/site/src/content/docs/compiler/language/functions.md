@@ -95,7 +95,10 @@ class Range : Object {
 A function or method that returns several values may return a call to another
 that returns the same types: `return myFunc();` hands on all of its values.
 
-If the return type is `void`, the `return` statement has no arguments.
+If the return type is `void`, the `return` statement has no arguments. In a
+function, method or block that returns a value, a bare `return;` is an error,
+and so is returning the result of a call that returns nothing
+(`return f();` with `f` a `void` function).
 
 A non-`void` function whose body can reach its closing brace — a path with no
 `return` — is reported as `control reaches the end of non-void function 'name'`.
