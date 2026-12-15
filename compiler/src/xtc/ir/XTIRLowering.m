@@ -18689,8 +18689,15 @@ typedef NS_ENUM(NSInteger, XTStructARCMode) {
         self.newSimd = YES;
     // A declaration REBINDS its name. If an outer scope already bound it,
     // save that binding first so the scope exit can restore it (finding #16).
+    // The outer binding's ownership is saved, not this one's: a `double d`
+    // shadowing a `String* d` is no owned reference, and assigning it released
+    // the double as the string (#1575). A strong declaration marks itself
+    // again below. As the port.
     if (node.varName && !(node.isStatic && !node.isGlobal))
+        {
         [self saveShadowedBindingsForName:node.varName];
+        [self.strongLocals removeObject:node.varName];
+        }
     // Every declaration starts as no strong pinned slot; a class-pointer one
     // enrols itself once its slot is written (bug 584).
     if (node.varName)

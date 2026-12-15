@@ -11664,8 +11664,15 @@ class ClassInfo
         // A declaration REBINDS its name: save an outer binding first so the
         // scope's pop can restore it (finding #16), exactly as the reference
         // does at the top of lowerVarDecl:.
+        // The outer binding's ownership is saved, not this one's: a `double
+        // d` shadowing a `String* d` is no owned reference, and assigning it
+        // released the double as the string (#1575). A strong declaration
+        // marks itself again below. As the reference.
         if (!(n.hasFlag((u32)NF_STATIC) && !n.hasFlag((u32)NF_GLOBAL)))
+            {
             saveShadow(n.name());
+            _strongLocals.remove(n.name());
+            }
         // A name declared more than once in a function has one slot per
         // declaration. Reaching a declaration moves the name onto the next of
         // them; every mention after it means that one.
