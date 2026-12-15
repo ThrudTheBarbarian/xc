@@ -18697,6 +18697,14 @@ typedef NS_ENUM(NSInteger, XTStructARCMode) {
         {
         [self saveShadowedBindingsForName:node.varName];
         [self.strongLocals removeObject:node.varName];
+        // …and so is what the name's ARRAY or STRUCT owns: an inner `T* a`
+        // shadowing an outer `T* a[2]` kept the array's mark, and the block's
+        // end released the pointer as the array's elements (#1586). This
+        // declaration marks itself again below if it owns anything.
+        [self.strongArrayLocals removeObjectForKey:node.varName];
+        [self.weakArrayLocals removeObjectForKey:node.varName];
+        [self.strongStructLocals removeObjectForKey:node.varName];
+        [self.strongStructArrayLocals removeObjectForKey:node.varName];
         }
     // Every declaration starts as no strong pinned slot; a class-pointer one
     // enrols itself once its slot is written (bug 584).
@@ -18854,6 +18862,29 @@ typedef NS_ENUM(NSInteger, XTStructARCMode) {
             }
         }
     XTIRPinnedLocal* pl = self.pinnedLocals[node.varName];
+    // A class value with an instance slot of its own is an instance for as
+    // long as it is in scope, whatever an earlier declaration of the name made
+    // it: a `T* t` (or `i32 t`) before it dropped the name's class (#893's rule
+    // for the other order), and the inner `V t` was then lowered as a null
+    // pointer and crashed (#1587). The outer binding is saved above and comes
+    // back when the block closes. As the port.
+    // Its slot may have gone with it (a name with one slot has no per-type
+    // table to rebind from), so it is found among the function's slots.
+    if (node.varName && !(node.isStatic && !node.isGlobal) && !self.valueClassLocals[node.varName])
+        {
+        XTIRClassInfo* dvc = [self valueClassForASTType:node.declaredType];
+        if (dvc && !pl)
+            for (XTIRPinnedLocal* c in self.currentFunction.frameInfo.pinnedLocals)
+                if ([c.name isEqualToString:node.varName] && c.type.kind == XTIRTypeKindAgg && c.type.layout == dvc.instanceLayout)
+                    {
+                    pl = c;
+                    self.pinnedLocals[node.varName] = c;
+                    self.pinnedLocalASTType[node.varName] = node.declaredType;
+                    break;
+                    }
+        if (dvc && pl && pl.type.kind == XTIRTypeKindAgg && pl.type.layout == dvc.instanceLayout)
+            self.valueClassLocals[node.varName] = dvc;
+        }
     // A name declared as instances of two classes in two blocks is two
     // instances: from here on it is THIS declaration's class (#551).
     if (pl && self.valueClassLocals[node.varName] && [self valueClassForASTType:node.declaredType])
@@ -18863,10 +18894,18 @@ typedef NS_ENUM(NSInteger, XTStructARCMode) {
     // ordinary local until its scope closes, which restores the instance.
     else if (pl && self.valueClassLocals[node.varName])
         {
+        // Only the instance's own slot goes: a declaration with a slot of its
+        // own type (an outer `i32 x[2]` beside an inner `V x`) keeps it, and
+        // only stops being the instance. As the port.
+        XTIRClassInfo* was = self.valueClassLocals[node.varName];
+        BOOL instanceSlot = pl.type.kind == XTIRTypeKindAgg && pl.type.layout == was.instanceLayout;
         [self.valueClassLocals removeObjectForKey:node.varName];
-        [self.pinnedLocals removeObjectForKey:node.varName];
-        [self.pinnedLocalASTType removeObjectForKey:node.varName];
-        pl = nil;
+        if (instanceSlot)
+            {
+            [self.pinnedLocals removeObjectForKey:node.varName];
+            [self.pinnedLocalASTType removeObjectForKey:node.varName];
+            pl = nil;
+            }
         }
     if (pl)
         {

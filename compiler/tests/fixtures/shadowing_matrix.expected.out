@@ -1,0 +1,116 @@
+scalar/scalar in 1004
+scalar/scalar out 104
+scalar/scalar/assigned in 2016
+scalar/scalar/assigned out 108
+scalar/ptr in 1
+scalar/ptr out 112
+scalar/ptr/assigned in 2
+scalar/ptr/assigned out 116
+scalar/owned in 1020
+scalar/owned out 120
+scalar/owned/assigned in 1074
+scalar/owned/assigned out 124
+scalar/arr in 1028 1029
+scalar/arr out 128
+scalar/arr/assigned in 1033 1033
+scalar/arr/assigned out 132
+scalar/ownarr in 1036 1037
+scalar/ownarr out 136
+scalar/ownarr/assigned in 1100 1041
+scalar/ownarr/assigned out 140
+scalar/value in 1044 1045
+scalar/value out 144
+scalar/value/assigned in 1118 1119
+scalar/value/assigned out 148
+ptr/scalar in 1052
+ptr/scalar out 1
+ptr/scalar/assigned in 2112
+ptr/scalar/assigned out 1
+ptr/ptr in 1
+ptr/ptr out 1
+ptr/ptr/assigned in 2
+ptr/ptr/assigned out 1
+ptr/owned in 1068
+ptr/owned out 1
+ptr/owned/assigned in 1122
+ptr/owned/assigned out 1
+ptr/arr in 1076 1077
+ptr/arr out 1
+ptr/arr/assigned in 1081 1081
+ptr/arr/assigned out 1
+ptr/ownarr in 1084 1085
+ptr/ownarr out 1
+ptr/ownarr/assigned in 1148 1089
+ptr/ownarr/assigned out 1
+ptr/value in 1092 1093
+ptr/value out 1
+ptr/value/assigned in 1166 1167
+ptr/value/assigned out 1
+owned/scalar in 1100
+owned/scalar out 200
+owned/scalar/assigned in 2208
+owned/scalar/assigned out 204
+owned/ptr in 1
+owned/ptr out 208
+owned/ptr/assigned in 2
+owned/ptr/assigned out 212
+owned/owned in 1116
+owned/owned out 216
+owned/owned/assigned in 1170
+owned/owned/assigned out 220
+owned/arr in 1124 1125
+owned/arr out 224
+owned/arr/assigned in 1129 1129
+owned/arr/assigned out 228
+owned/ownarr in 1132 1133
+owned/ownarr out 232
+owned/ownarr/assigned in 1196 1137
+owned/ownarr/assigned out 236
+owned/value in 1140 1141
+owned/value out 240
+owned/value/assigned in 1214 1215
+owned/value/assigned out 244
+arr/scalar in 1148
+arr/scalar out 248 249
+arr/scalar/assigned in 2304
+arr/scalar/assigned out 252 253
+arr/ptr in 1
+arr/ptr out 256 257
+arr/ptr/assigned in 2
+arr/ptr/assigned out 260 261
+arr/owned in 1164
+arr/owned out 264 265
+arr/owned/assigned in 1218
+arr/owned/assigned out 268 269
+arr/ownarr in 1172 1173
+arr/ownarr out 272 273
+arr/ownarr/assigned in 1236 1177
+arr/ownarr/assigned out 276 277
+ownarr/scalar in 1180
+ownarr/scalar out 280 281
+ownarr/scalar/assigned in 2368
+ownarr/scalar/assigned out 284 285
+ownarr/ptr in 1
+ownarr/ptr out 288 289
+ownarr/ptr/assigned in 2
+ownarr/ptr/assigned out 292 293
+ownarr/owned in 1196
+ownarr/owned out 296 297
+ownarr/owned/assigned in 1250
+ownarr/owned/assigned out 300 301
+ownarr/arr in 1204 1205
+ownarr/arr out 304 305
+ownarr/arr/assigned in 1209 1209
+ownarr/arr/assigned out 308 309
+value/scalar in 1212
+value/scalar out 312 313
+value/scalar/assigned in 2432
+value/scalar/assigned out 316 317
+value/ptr in 1
+value/ptr out 320 321
+value/ptr/assigned in 2
+value/ptr/assigned out 324 325
+value/owned in 1228
+value/owned out 328 329
+value/owned/assigned in 1282
+value/owned/assigned out 332 333
