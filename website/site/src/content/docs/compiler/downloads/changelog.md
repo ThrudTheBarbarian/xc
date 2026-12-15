@@ -39,11 +39,14 @@ further down.
   `atan` family and `sqrt` are short series with a documented accuracy and
   range, stated on the [Math page](/compiler/api/math/), not near-ulp
   results (#1521, #1539).
-- **m68k and arm9: `new T[n]` past the target's limit is refused, not
-  wrapped** (#1582). A constant count over 65,535 is a compile-time error ("a
-  heap array holds at most 65535 elements on this target"). At run time the
-  m68k stops with "xcc: new: more than 65535 elements", and arm9 stops when
-  the count times the element size passes 32 bits.
+- **m68k and arm9: a heap array past what the target can count stops instead
+  of wrapping** (#1582). On m68k an array of more than 65,535 elements keeps
+  its whole count, but reading its `.length`, a `u16` there, stops the program
+  with "xcc: .length: more than 65535 elements", and an array of more than
+  65,535 class instances stops at allocation. On arm9 a count whose size in
+  bytes passes 32 bits stops the program. A constant count that the target's
+  allocator cannot carry (16 bits on xt6502, 32 on the other 32-bit targets)
+  is a compile-time error.
 
 ### Wrong code and crashes in 1.0.4, fixed
 
