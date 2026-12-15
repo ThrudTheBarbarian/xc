@@ -34,7 +34,8 @@ load=""
 if [ -n "$host" ] && [ -n "$load" ] && [ "${load%.*}" -ge 10 ]; then
   echo "== model (x86-64 Linux): skipped (its load is $load) =="
 elif [ -n "$host" ]; then
-  "$xcc" -A x86_64 -I "$here" "$here/test_model.xc" -o "$work/m_x86" -q &&
+  # --no-runtime-lib: the runtime compiled in, so the program runs on a host without xcc's libRuntime.so
+  "$xcc" -A x86_64 --no-runtime-lib -I "$here" "$here/test_model.xc" -o "$work/m_x86" -q &&
     scp -q "$work/m_x86" "$host:/tmp/xc-model-$$" && ssh "$host" "/tmp/xc-model-$$; rm -f /tmp/xc-model-$$" > "$work/x86_64.txt" 2>&1
   same x86_64 "$work/x86_64.txt"
 else

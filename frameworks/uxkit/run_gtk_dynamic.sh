@@ -20,8 +20,9 @@ echo "== gtk-dynamic: libUXGtk.so on the Linux host =="
 sh "$here/tools/build_libuxgtk.sh" "$work/lib" --with-link-inputs >/dev/null || { echo "== gtk-dynamic: FAILED (libUXGtk.so) =="; exit 1; }
 echo "== gtk-dynamic: linking in-house (xcc -dynamic) =="
 tests="test_gtk_real test_gl_renderer test_gl_setup test_lifecycle"
+# --no-runtime-lib: the runtime compiled in, so the programs run on a host without xcc's libRuntime.so
 for t in $tests; do
-  "$xcc" -A x86_64 -dynamic -I "$here" "$here/$t.xc" -L "$work/lib" -lUXGtk -lgtk-4 -lGL -o "$work/$t" -q || { echo "== gtk-dynamic: FAILED (linking $t) =="; exit 1; }
+  "$xcc" -A x86_64 -dynamic --no-runtime-lib -I "$here" "$here/$t.xc" -L "$work/lib" -lUXGtk -lgtk-4 -lGL -o "$work/$t" -q || { echo "== gtk-dynamic: FAILED (linking $t) =="; exit 1; }
 done
 scp -q "$work/lib/libUXGtk.so" $(for t in $tests; do printf '%s ' "$work/$t"; done) "$host:$rdir/"
 echo "== gtk-dynamic: running under Xvfb =="
