@@ -32,8 +32,9 @@ with [`Files.createDirectory`](/compiler/api/files/).
 
 :::note[Availability]
 **arm64** (macOS, iOS, Linux, Android), **x86_64**, **win64** and **wasm32**.
-On wasm32 the files are the browser's Origin Private File System, and under
-Node the working directory's. In a browser one writer holds a file at a time,
+On wasm32 the files are the browser's Origin Private File System, opened from
+a worker (the page's own thread, which cannot block, gets `FILE_ERR_ACCESS`),
+and under Node the working directory's. In a browser one writer holds a file at a time,
 across tabs too (another gets `FILE_ERR_BUSY`), two handles on one path in one
 program share it, and `sync()` is OPFS's flush. The Atari ST, xt6502 and arm9
 have no `FileHandle`.
