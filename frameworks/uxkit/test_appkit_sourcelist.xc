@@ -9,6 +9,7 @@
 #import "UXEvent.xc"
 
 i32 ux_ak_test_sourcelist_row(i32 handle, i32 node, i32 row, u8* out, i32 cap);
+i32 ux_ak_test_sourcelist_label(i32 handle, i32 node, i32 row, u8* out, i32 cap);
 void ux_ak_set_capture(i32 on);
 i32 ux_ak_test_table_selected(i32 handle, i32 node);
 void ux_ak_run_for(i32 ms);
@@ -95,6 +96,109 @@ class Sidebar : Object<UXOutlineDataSource>
         {
         return ((Box* ?)item).icon;
         }
+    }
+
+// A row label's "field cell need col font" widths (ux_ak_test_sourcelist_label), parsed.
+i32 lab[5];
+void readLabel(i32 h, i32 n, i32 row)
+    {
+    u8 out[128];
+    for (i32 k = (i32)0; k < (i32)5; k = k + (i32)1)
+        {
+        lab[k] = (i32)-1;
+        }
+    if (ux_ak_test_sourcelist_label(h, n, row, &out[0], (i32)128) == (i32)0)
+        {
+        return;
+        }
+    i32 k = (i32)0;
+    i32 v = (i32)0;
+    bool any = false;
+    for (i32 i = (i32)0; out[i] != (u8)0 && k < (i32)5; i = i + (i32)1)
+        {
+        if (out[i] >= (u8)48 && out[i] <= (u8)57)
+            {
+            v = v * (i32)10 + (i32)(out[i] - (u8)48);
+            any = true;
+            }
+        else if (any)
+            {
+            lab[k] = v;
+            k = k + (i32)1;
+            v = (i32)0;
+            any = false;
+            }
+        }
+    if (any && k < (i32)5)
+        {
+        lab[k] = v;
+        }
+    }
+
+// Rock 53: a heading's title is as wide as its row, in the sidebar's heading style on every heading,
+// and follows the sidebar's width; it was cut at its words' width as measured in another font.
+void headingWidths(UXAppKitDriver* d)
+    {
+    Stdio.printf("-- headings as wide as the sidebar\n");
+    Sidebar* sb = new Sidebar();
+    Box* mail = box((u8*)"Mailboxes", (u8*)0, (u8*)0, true);
+    mail.kids.add(box((u8*)"Inbox", (u8*)"3", (u8*)"folder", false));
+    sb.root.kids.add(mail);
+    Box* acct = box((u8*)"someone.with.a.rather.long.name@example.com", (u8*)0, (u8*)0, true);
+    acct.kids.add(box((u8*)"Archive", (u8*)0, (u8*)"folder", false));
+    sb.root.kids.add(acct);
+    UXOutlineView* ov = new UXOutlineView();
+    UXView* root = new UXView();
+    UXWindow* win = new UXWindow();
+    win.open((u8*)"Headings", UXGeom.make((i16)60, (i16)60, (i16)300, (i16)240), root);
+    root.addSubview(ov, UXGeom.make((i16)0, (i16)0, (i16)180, (i16)240)); // a 180-point sidebar
+    ov.addColumn((u8*)"", (i16)180);
+    ov.setSourceList(true);
+    ov.setOutlineSource(sb);
+    ov.reloadData();
+    ov.setExpanded(mail, true);
+    ov.setExpanded(acct, true);
+    ov.reloadData();
+    win.displayAll();
+    i32 h = win.handle;
+    i32 n = (i32)ov.index;
+    readLabel(h, n, (i32)0);
+    i32 f0 = lab[0];
+    i32 c0 = lab[1];
+    i32 need0 = lab[2];
+    i32 font0 = lab[4];
+    Stdio.printf("  (Mailboxes: field %d, cell %d, needs %d, font %d)\n", f0, c0, need0, font0);
+    ck(f0 >= c0 - (i32)6 && f0 > (i32)0, "a heading's title spans its row, not its words' measured width");
+    ck(need0 <= f0, "...so \"Mailboxes\" fits whole in a 180-point sidebar");
+    readLabel(h, n, (i32)2);
+    i32 f2 = lab[0];
+    i32 c2 = lab[1];
+    i32 need2 = lab[2];
+    i32 font2 = lab[4];
+    Stdio.printf("  (long address: field %d, cell %d, needs %d, font %d)\n", f2, c2, need2, font2);
+    ck(font2 == font0 && font0 > (i32)0, "every heading in the same heading style (the second one drew in the item font)");
+    ck(f2 >= c2 - (i32)6 && need2 > f2, "a heading too long for the row is cut where the row ends");
+    readLabel(h, n, (i32)1);
+    ck(lab[4] > font0, "an item row keeps its own, larger font");
+    // narrower and wider: the title follows
+    ov.setFrame(UXGeom.make((i16)0, (i16)0, (i16)120, (i16)240));
+    win.displayAll();
+    readLabel(h, n, (i32)2);
+    i32 fn = lab[0];
+    i32 cn = lab[1];
+    readLabel(h, n, (i32)1);
+    i32 itemNarrow = lab[1];
+    i32 colNarrow = lab[3];
+    Stdio.printf("  (narrow: an item row's cell %d, the column %d)\n", itemNarrow, colNarrow);
+    ov.setFrame(UXGeom.make((i16)0, (i16)0, (i16)260, (i16)240));
+    win.displayAll();
+    readLabel(h, n, (i32)2);
+    i32 fw = lab[0];
+    i32 cw = lab[1];
+    Stdio.printf("  (narrow: field %d of %d; wide: field %d of %d)\n", fn, cn, fw, cw);
+    ck(fn >= cn - (i32)6, "a narrower sidebar: the heading's title still spans its row");
+    ck(fw > f2 && fw >= cw - (i32)6, "a wider sidebar: the heading's title widens with it");
+    win.close();
     }
 
 void main(void)
@@ -227,5 +331,6 @@ void main(void)
                  ux_ak_test_table_selected(h2, (i32)ov2.index));
     ck(ux_ak_test_table_selected(h2, (i32)ov2.index) == (i32)5 && ov2.selectedRow == (i32)5,
        "redrawn again and again: the selection stays, native and in the model");
+    headingWidths(d);
     Stdio.printf(gFails == (i32)0 ? "PASS: source list (AppKit)\n" : "FAIL: %d check(s)\n", gFails);
     }

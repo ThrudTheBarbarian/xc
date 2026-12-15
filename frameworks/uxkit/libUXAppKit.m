@@ -7127,12 +7127,23 @@ static NSImage* ak_symbol_image(const char* syms)
             }
         else
             {
+            /* A heading spans the row: its width is the row's, never its words' as measured once in
+               some font, so it is cut short only where the row ends (rock 53).  It does not push the
+               row wider either. */
+            [tf setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow forOrientation:NSLayoutConstraintOrientationHorizontal];
             [NSLayoutConstraint activateConstraints:@[
                 [tf.leadingAnchor constraintEqualToAnchor:v.leadingAnchor constant:2],
-                [tf.trailingAnchor constraintLessThanOrEqualToAnchor:v.trailingAnchor constant:-2],
+                [tf.trailingAnchor constraintEqualToAnchor:v.trailingAnchor constant:-2],
                 [tf.centerYAnchor constraintEqualToAnchor:v.centerYAnchor],
             ]];
             }
+        }
+    if (group)
+        {
+        /* Every heading in the sidebar's own heading style, set here rather than left to AppKit, which
+           gives it to some group rows and not others (a second heading drew in the item font). */
+        [[v textField] setFont:[NSFont systemFontOfSize:[NSFont smallSystemFontSize] weight:NSFontWeightSemibold]];
+        [[v textField] setTextColor:[NSColor secondaryLabelColor]];
         }
     [[v textField] setStringValue:title ? ak_ns(title) : @""];
     if (!group)
@@ -10520,6 +10531,33 @@ int ux_ak_test_sourcelist_row(int handle, int node, int row, char* out, int cap)
             badge = [(NSTextField*)sub stringValue];
     snprintf(out, (size_t)cap, "%s %d %d %s|%s|%d", style ? "sourcelist" : "plain", group ? 1 : 0, selectable ? 1 : 0,
              v ? [[[v textField] stringValue] UTF8String] : "-", [badge UTF8String], ([v imageView] && [[v imageView] image]) ? 1 : 0);
+    return 1;
+    }
+
+// For the tests: a native source list's row label as "fieldWidth cellWidth textWidth columnWidth
+// fontSize" (points, rounded): how wide the label is, the cell it sits in, the width its text needs,
+// the column, and the label's font size; "" when the node is not a native outline.  The row is laid out first, as on screen.
+int ux_ak_test_sourcelist_label(int handle, int node, int row, char* out, int cap)
+    {
+    if (cap > 0)
+        out[0] = 0;
+    if (handle < 0 || handle >= UX_MAXW || node < 0 || node >= UX_MAXN)
+        return 0;
+    NSScrollView* sv = (NSScrollView*)g_ctl[handle][node];
+    if (![sv isKindOfClass:[NSScrollView class]] || ![[sv documentView] isKindOfClass:[NSOutlineView class]])
+        return 0;
+    NSOutlineView* ov = (NSOutlineView*)[sv documentView];
+    if (row < 0 || row >= [ov numberOfRows])
+        return 0;
+    NSTableCellView* v = [ov viewAtColumn:0 row:row makeIfNecessary:YES];
+    NSTextField* tf = [v textField];
+    if (!v || !tf)
+        return 0;
+    [[v superview] layoutSubtreeIfNeeded];
+    [v layoutSubtreeIfNeeded];
+    NSSize need = [[tf cell] cellSizeForBounds:NSMakeRect(0, 0, 10000, NSHeight([tf bounds]))];
+    snprintf(out, (size_t)cap, "%d %d %d %d %d", (int)lround(NSWidth([tf frame])), (int)lround(NSWidth([v frame])),
+             (int)ceil(need.width), (int)lround([[ov outlineTableColumn] width]), (int)lround([[tf font] pointSize]));
     return 1;
     }
 
