@@ -9,10 +9,14 @@
 # message from all its lanes, #1596). Skipped
 # without a GPU. With XTC_LINUX_CUDA_HOST, the same checks run instead on that
 # Linux host's CUDA device (built here for x86-64 Linux with the runtime
-# compiled in, copied there and run), as cuda-park.sh does.
+# compiled in, copied there and run), as cuda-park.sh does. With
+# XTC_ANDROID_ADB (the adb to use), the same checks run on that Android device
+# or emulator's Vulkan driver instead (#1547): built for Android with the
+# runtime compiled in, pushed to /data/local/tmp and run there.
 #
 #   bash tests/par/defer.sh
 #   XTC_LINUX_CUDA_HOST=<host> bash tests/par/defer.sh
+#   XTC_ANDROID_ADB=<adb> bash tests/par/defer.sh
 set -u
 cd "$(dirname "$0")/../.." || exit 1
 PLAT=$( [ "$(uname -s)" = Darwin ] && echo osx || echo linux )
@@ -20,6 +24,39 @@ XC=${XC:-bin/$PLAT/xcc-xc}
 W=$(mktemp -d); trap 'rm -rf "${W:?}"' EXIT
 fail=0
 ncd=
+AD=${XTC_ANDROID_ADB:-}
+if [ -n "$AD" ]; then
+    for f in tests/fixtures/par_defer tests/par/defer/divzero; do
+        timeout 900 "$XC" -q --par-style=cpu --no-runtime-lib -A android -O2 -H . -o "$W/$(basename $f)" $f.xc > "$W/b" 2>&1 \
+            || { echo "FAIL defer: $f.xc does not build for Android"; head -3 "$W/b"; exit 1; }
+    done
+    RD=/data/local/tmp/xc-defer
+    "$AD" shell "rm -rf $RD && mkdir -p $RD" > /dev/null 2>&1 || { echo "--- defer: skipped (no Android device) ---"; exit 0; }
+    "$AD" push -q "$W/par_defer" "$W/divzero" "$RD/" || { echo "FAIL defer: push to the Android device"; exit 1; }
+    "$AD" shell "cd $RD && chmod +x par_defer divzero && export XC_PAR=gpu XC_PAR_GPU=vulkan XC_PAR_REPORT=1 &&
+        timeout 600 ./par_defer > on.all 2>&1; echo \$? > on.rc;
+        XC_PAR_DEFER=0 timeout 600 ./par_defer > off.all 2>&1; echo \$? > off.rc;
+        XC_PAR_REPORT= timeout 600 ./divzero > z.out 2> z.err; echo \$? > z.rc" > /dev/null 2>&1
+    for o in on.all on.rc off.all off.rc z.out z.err z.rc; do
+        "$AD" pull -q "$RD/$o" "$W/$o" > /dev/null 2>&1 || { echo "FAIL defer: copy back $o from the Android device"; exit 1; }
+    done
+    "$AD" shell "rm -rf $RD" > /dev/null 2>&1
+    grep -q 'Vulkan device is' "$W/on.all" || { echo "--- defer: skipped (no Vulkan device on the Android device) ---"; exit 0; }
+    [ "$(tr -d '\r' < "$W/on.rc")" = 0 ] || { echo "FAIL defer (Android): the Vulkan run exited $(cat "$W/on.rc")"; fail=1; }
+    grep -v '^par: ' "$W/on.all" > "$W/on"
+    cmp -s "$W/on" tests/fixtures/par_defer.expected.out \
+        || { echo "FAIL defer (Android): wrong answers under Vulkan"; diff tests/fixtures/par_defer.expected.out "$W/on" | head -8; fail=1; }
+    nd=$(grep -c 'not waited for' "$W/on.all")
+    [ "$nd" -gt 0 ] || { echo "FAIL defer (Android): no run was committed without waiting"; fail=1; }
+    grep -v '^par: ' "$W/off.all" > "$W/off"
+    cmp -s "$W/off" tests/fixtures/par_defer.expected.out || { echo "FAIL defer (Android): wrong answers with XC_PAR_DEFER=0"; fail=1; }
+    grep -q 'not waited for' "$W/off.all" && { echo "FAIL defer (Android): XC_PAR_DEFER=0 still deferred"; fail=1; }
+    [ "$(tr -d '\r' < "$W/z.rc")" = 70 ] || { echo "FAIL defer (Android): a GPU divide by zero exited $(cat "$W/z.rc"), not 70"; fail=1; }
+    grep -q 'divzero.xc:20' "$W/z.err" || { echo "FAIL defer (Android): the divide-by-zero message does not name the block's line"; head -3 "$W/z.err"; fail=1; }
+    [ "$(grep -c 'division by zero' "$W/z.err")" = 1 ] || { echo "FAIL defer (Android): not one divide-by-zero message"; head -4 "$W/z.err"; fail=1; }
+    [ $fail -eq 0 ] && echo "--- defer: pass on Android ($nd runs not waited for) ---"
+    exit $fail
+fi
 LH=${XTC_LINUX_CUDA_HOST:-}
 if [ -n "$LH" ]; then
     SSHO="-o BatchMode=yes -o LogLevel=ERROR"

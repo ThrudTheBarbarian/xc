@@ -144,7 +144,18 @@ static uint8_t **xt_simd_tab; static unsigned char *xt_simd_flag; static unsigne
 void (*_xtc_simd_free_hook)(void *payload,unsigned long bytes)=0;
 #define XT_SIMD_ONDEV 2
 /* The first entry whose payload is above p. */
-static unsigned long xt_simd_find(const uint8_t *p){unsigned long lo=0,hi=xt_simd_n;while(lo<hi){unsigned long m=(lo+hi)/2;if(xt_simd_tab[2*m]<=p)lo=m+1;else hi=m;}return lo;}
+/* Android tags heap pointers in their top byte, which arm64 ignores on
+   access; the kernel reports a fault's address without it and takes
+   mprotect's without it. So the table is searched by the untagged address
+   (the program's own pointers, tags and all, are what it stores and is asked
+   for), and the system calls are given it untagged (#1547). The top byte is
+   0 everywhere else. */
+#if defined(__aarch64__)
+#define XT_UNTAG(p) ((uint8_t*)((uintptr_t)(p)&0x00FFFFFFFFFFFFFFull))
+#else
+#define XT_UNTAG(p) ((uint8_t*)(p))
+#endif
+static unsigned long xt_simd_find(const uint8_t *p){unsigned long lo=0,hi=xt_simd_n;while(lo<hi){unsigned long m=(lo+hi)/2;if(XT_UNTAG(xt_simd_tab[2*m])<=XT_UNTAG(p))lo=m+1;else hi=m;}return lo;}
 /* Always inlined: a second caller (_xtc_simd_register) must not change how
    clang compiles the allocator that has always inlined it. */
 static inline __attribute__((always_inline)) void xt_simd_reg(uint8_t *payload,unsigned long bytes){_xt_rt_lock();
@@ -194,8 +205,8 @@ static void xt_simd_fault(int sig,siginfo_t*si,void*uc){(void)uc;uint8_t*a=(uint
     /* Inside a block no longer watched: another thread's write faulted first
        and made it writable under this lock, so this one is retried (several
        CPU lanes writing an array a GPU run had watched, 2026-10-26). */
-    if(i>0&&a<xt_simd_tab[2*(i-1)+1]){ours=1;if(xt_simd_flag[i-1]&XT_SIMD_ONDEV)fb=xt_simd_tab[2*(i-1)];
-        else if(xt_simd_flag[i-1]&XT_SIMD_WATCHED){xt_simd_flag[i-1]&=(unsigned char)~XT_SIMD_WATCHED;mprotect(xt_simd_tab[2*(i-1)],xt_simd_pages(i-1),PROT_READ|PROT_WRITE);}}
+    if(i>0&&XT_UNTAG(a)<XT_UNTAG(xt_simd_tab[2*(i-1)+1])){ours=1;if(xt_simd_flag[i-1]&XT_SIMD_ONDEV)fb=xt_simd_tab[2*(i-1)];
+        else if(xt_simd_flag[i-1]&XT_SIMD_WATCHED){xt_simd_flag[i-1]&=(unsigned char)~XT_SIMD_WATCHED;mprotect(XT_UNTAG(xt_simd_tab[2*(i-1)]),xt_simd_pages(i-1),PROT_READ|PROT_WRITE);}}
     _xt_rt_unlock();
     if(fb&&!(xt_simd_hook_code&&((int(*)(void*,void*,int))xt_simd_hook_code)(xt_simd_hook_recv,fb,0)))ours=0;
     if(!ours)sigaction(sig,&xt_simd_old[sig==SIGSEGV?0:1],0);}
@@ -210,22 +221,22 @@ static void xt_simd_install(void){if(!xt_simd_installed){struct sigaction sa;sa.
 int _xtc_simd_watch(void *p){int ok=0;_xt_rt_lock();unsigned long i=xt_simd_find((uint8_t*)p);
     /* A parked block stays no-access: it is the par runtime's to fetch. */
     if(i>0&&xt_simd_tab[2*(i-1)]==(uint8_t*)p&&!(xt_simd_flag[i-1]&XT_SIMD_ONDEV)){xt_simd_install();
-        if(mprotect(p,xt_simd_pages(i-1),PROT_READ)==0){xt_simd_flag[i-1]|=XT_SIMD_WATCHED;ok=1;}}
+        if(mprotect(XT_UNTAG(p),xt_simd_pages(i-1),PROT_READ)==0){xt_simd_flag[i-1]|=XT_SIMD_WATCHED;ok=1;}}
     _xt_rt_unlock();return ok;}
 /* Park the block at payload p on a device (#15): no access until the hook
    copies it back. 1 when it is one and its pages could be protected. */
 int _xtc_simd_park(void *p){int ok=0;_xt_rt_lock();unsigned long i=xt_simd_find((uint8_t*)p);
     if(i>0&&xt_simd_tab[2*(i-1)]==(uint8_t*)p){xt_simd_install();
-        if(mprotect(p,xt_simd_pages(i-1),PROT_NONE)==0){xt_simd_flag[i-1]=(unsigned char)((xt_simd_flag[i-1]&~XT_SIMD_WATCHED)|XT_SIMD_ONDEV);ok=1;}}
+        if(mprotect(XT_UNTAG(p),xt_simd_pages(i-1),PROT_NONE)==0){xt_simd_flag[i-1]=(unsigned char)((xt_simd_flag[i-1]&~XT_SIMD_WATCHED)|XT_SIMD_ONDEV);ok=1;}}
     _xt_rt_unlock();return ok;}
 /* Back on the host: read-write, not parked (the hook, once it has copied). */
 void _xtc_simd_unpark(void *p){_xt_rt_lock();unsigned long i=xt_simd_find((uint8_t*)p);
-    if(i>0&&xt_simd_tab[2*(i-1)]==(uint8_t*)p&&(xt_simd_flag[i-1]&XT_SIMD_ONDEV)){mprotect(p,xt_simd_pages(i-1),PROT_READ|PROT_WRITE);xt_simd_flag[i-1]&=(unsigned char)~XT_SIMD_ONDEV;}
+    if(i>0&&xt_simd_tab[2*(i-1)]==(uint8_t*)p&&(xt_simd_flag[i-1]&XT_SIMD_ONDEV)){mprotect(XT_UNTAG(p),xt_simd_pages(i-1),PROT_READ|PROT_WRITE);xt_simd_flag[i-1]&=(unsigned char)~XT_SIMD_ONDEV;}
     _xt_rt_unlock();}
 /* The block is about to be written by the runtime itself (a copy back): its
    pages are made writable and it reads as written until watched again. */
 void _xtc_simd_unwatch(void *p){_xt_rt_lock();unsigned long i=xt_simd_find((uint8_t*)p);
-    if(i>0&&xt_simd_tab[2*(i-1)]==(uint8_t*)p&&(xt_simd_flag[i-1]&XT_SIMD_WATCHED)){xt_simd_flag[i-1]&=(unsigned char)~XT_SIMD_WATCHED;mprotect(p,xt_simd_pages(i-1),PROT_READ|PROT_WRITE);}
+    if(i>0&&xt_simd_tab[2*(i-1)]==(uint8_t*)p&&(xt_simd_flag[i-1]&XT_SIMD_WATCHED)){xt_simd_flag[i-1]&=(unsigned char)~XT_SIMD_WATCHED;mprotect(XT_UNTAG(p),xt_simd_pages(i-1),PROT_READ|PROT_WRITE);}
     _xt_rt_unlock();}
 /* 0 when the block at p is watched and no write has faulted since; 1 when it
    has been written, is not watched, or is no block at all. */
@@ -507,7 +518,7 @@ static uint8_t* xt_apages(uintptr_t n){
             memset(p,0,n*XT_APAGE);return p;}}
     if(xt_atop+n>XT_ARENA_SPAN/XT_APAGE)return 0;
     uint8_t*p=xt_arena+xt_atop*XT_APAGE;
-    if(mprotect(p,n*XT_APAGE,PROT_READ|PROT_WRITE))return 0;
+    if(mprotect(XT_UNTAG(p),n*XT_APAGE,PROT_READ|PROT_WRITE))return 0;
     xt_atop+=n;return p;}
 static int xt_aclass(size_t b){int c=0;size_t sz=16;while(sz<b){sz<<=1;c++;}return c;}
 static void* xt_arena_alloc(size_t b){

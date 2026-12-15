@@ -109,12 +109,39 @@ i32 main(void)
     return (i32)0;
 }
 XC
+# With XTC_ANDROID_ADB (the adb to use), the programs are built for Android
+# with the runtime compiled in and run on that device or emulator (#1547).
+AD=${XTC_ANDROID_ADB:-}
+RD=/data/local/tmp/xc-device-lost
+# On Android the arrays are 256K elements, not 4M: the emulator's GPU
+# (SwiftShader, run by the emulator on its host) crashes the emulator on the
+# 4M-element dispatch, and 256K takes the same paths.
+[ -n "$AD" ] && sed -i.bak 's/^#define N (4 \* 1024 \* 1024)$/#define N (256 * 1024)/' "$W/lost.xc" "$W/writes.xc"
 for p in lost writes; do
-    "$XC" -q -O2 -o "$W/$p" "$W/$p.xc" > "$W/e" 2>&1 || { echo "FAIL device-lost: $p does not build: $(head -c 300 "$W/e")"; exit 1; }
+    if [ -n "$AD" ]; then
+        "$XC" -q -O2 -A android --no-runtime-lib -o "$W/$p" "$W/$p.xc" > "$W/e" 2>&1 || { echo "FAIL device-lost: $p does not build for Android: $(head -c 300 "$W/e")"; exit 1; }
+    else
+        "$XC" -q -O2 -o "$W/$p" "$W/$p.xc" > "$W/e" 2>&1 || { echo "FAIL device-lost: $p does not build: $(head -c 300 "$W/e")"; exit 1; }
+    fi
 done
+if [ -n "$AD" ]; then
+    "$AD" shell "rm -rf $RD && mkdir -p $RD/st" > /dev/null 2>&1 || { echo "device-lost: ok (no Android device)"; exit 0; }
+    "$AD" push -q "$W/lost" "$W/writes" "$RD/" > /dev/null && "$AD" shell "chmod +x $RD/lost $RD/writes" \
+        || { echo "FAIL device-lost: push to the Android device"; exit 1; }
+    trap 'rm -rf "${W:?}"; "$AD" shell "rm -rf $RD" > /dev/null 2>&1' EXIT
+fi
 mkdir -p "$W/st"
 export XCC_SETTINGS_DIR="$W/st"
-XC_PAR=gpu XC_PAR_REPORT=1 timeout 60 "$W/lost" > "$W/probe" 2>&1
+# devrun <out> <program> <env...>: run it here, or on the Android device.
+devrun() {
+    local out=$1 prog=$2; shift 2
+    if [ -n "$AD" ]; then
+        "$AD" shell "cd $RD && env XCC_SETTINGS_DIR=$RD/st $* timeout 60 ./$prog" > "$out" 2>&1
+    else
+        env "$@" timeout 60 "$W/$prog" > "$out" 2>&1
+    fi
+}
+devrun "$W/probe" lost XC_PAR=gpu XC_PAR_REPORT=1
 if ! grep -q 'Vulkan device is' "$W/probe"; then
     echo "device-lost: ok (no Vulkan GPU here)"
     exit 0
@@ -125,7 +152,7 @@ run() {
     local name=$1 expect=$2 prog=$3; shift 3
     local t0 t1 rc
     t0=$(date +%s%N)
-    env "$@" XC_PAR_TILE_MB=1 timeout 60 "$W/$prog" > "$W/$name.out" 2>&1; rc=$?
+    devrun "$W/$name.out" "$prog" "$@" XC_PAR_TILE_MB=1; rc=$?
     t1=$(date +%s%N)
     local ms=$(( (t1 - t0) / 1000000 ))
     local said
@@ -164,9 +191,10 @@ else
     run writes ok writes XC_PAR_WORKERS=vulkan,cpu XC_PAR_VULKAN_LOSE=2
     run writes-single ok writes XC_PAR=gpu XC_PAR_DEFER=0 XC_PAR_VULKAN_LOSE=1
 fi
-# Deferred (#1417, Linux): the run returned when it was submitted, so a loss
-# found at the drain cannot be redone on the CPU; the program stops on any GPU.
-if [ "$(uname -s)" = Linux ]; then
+# Deferred (#1417 Linux, #1547 Android): the run returned when it was
+# submitted, so a loss found at the drain cannot be redone on the CPU; the
+# program stops on any GPU.
+if [ "$(uname -s)" = Linux ] || [ -n "$AD" ]; then
     run writes-deferred stop writes XC_PAR=gpu XC_PAR_VULKAN_LOSE=1
 fi
 [ $fail = 0 ] && echo "device-lost: ok"

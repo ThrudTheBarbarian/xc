@@ -222,8 +222,8 @@ LBB3_2:
 	cbz	x0, LBB3_27
 ; %bb.3:
 	mov	w8, #16431                      ; =0x402f
-	add	x8, x0, x8
-	and	x19, x8, #0xffffffffffffc000
+	add	x28, x0, x8
+	and	x19, x28, #0xffffffffffffc000
 	mov	x8, #20291                      ; =0x4f43
 	movk	x8, #22612, lsl #16
 	movk	x8, #1, lsl #32
@@ -241,12 +241,12 @@ Lloh11:
 	bl	_pthread_mutex_lock
 LBB3_5:
 	adrp	x25, _xt_simd_n@PAGE
-	ldr	x24, [x25, _xt_simd_n@PAGEOFF]
-	adrp	x28, _xt_simd_cap@PAGE
-	ldr	x8, [x28, _xt_simd_cap@PAGEOFF]
-	adrp	x27, _xt_simd_tab@PAGE
+	ldr	x26, [x25, _xt_simd_n@PAGEOFF]
+	adrp	x24, _xt_simd_cap@PAGE
+	ldr	x8, [x24, _xt_simd_cap@PAGEOFF]
+	adrp	x17, _xt_simd_tab@PAGE
 	adrp	x21, _xt_simd_flag@PAGE
-	cmp	x24, x8
+	cmp	x26, x8
 	b.ne	LBB3_17
 ; %bb.6:
 	lsl	x9, x8, #1
@@ -263,13 +263,14 @@ LBB3_5:
 	mov	x22, x0
 	cmp	x21, #0
 	ccmp	x0, #0, #4, ne
-	cset	w26, ne
+	cset	w27, ne
 	b.eq	LBB3_14
 ; %bb.7:
-	lsl	x8, x24, #1
+	lsl	x8, x26, #1
+	adrp	x12, _xt_simd_tab@PAGE
 	cbz	x8, LBB3_10
 ; %bb.8:
-	ldr	x9, [x27, _xt_simd_tab@PAGEOFF]
+	ldr	x9, [x12, _xt_simd_tab@PAGEOFF]
 	mov	x10, x21
 LBB3_9:                                 ; =>This Inner Loop Header: Depth=1
 	ldr	x11, [x9], #8
@@ -277,7 +278,7 @@ LBB3_9:                                 ; =>This Inner Loop Header: Depth=1
 	subs	x8, x8, #1
 	b.ne	LBB3_9
 LBB3_10:
-	cbz	x24, LBB3_13
+	cbz	x26, LBB3_13
 ; %bb.11:
 Lloh12:
 	adrp	x8, _xt_simd_flag@PAGE
@@ -287,18 +288,19 @@ Lloh13:
 LBB3_12:                                ; =>This Inner Loop Header: Depth=1
 	ldrb	w10, [x8], #1
 	strb	w10, [x9], #1
-	subs	x24, x24, #1
+	subs	x26, x26, #1
 	b.ne	LBB3_12
 LBB3_13:
-	ldr	x0, [x27, _xt_simd_tab@PAGEOFF]
+	ldr	x0, [x12, _xt_simd_tab@PAGEOFF]
 	bl	_free
-	adrp	x24, _xt_simd_flag@PAGE
-	ldr	x0, [x24, _xt_simd_flag@PAGEOFF]
+	adrp	x26, _xt_simd_flag@PAGE
+	ldr	x0, [x26, _xt_simd_flag@PAGEOFF]
 	bl	_free
-	str	x21, [x27, _xt_simd_tab@PAGEOFF]
-	mov	x21, x24
-	str	x22, [x24, _xt_simd_flag@PAGEOFF]
-	str	x20, [x28, _xt_simd_cap@PAGEOFF]
+	adrp	x17, _xt_simd_tab@PAGE
+	str	x21, [x17, _xt_simd_tab@PAGEOFF]
+	mov	x21, x26
+	str	x22, [x26, _xt_simd_flag@PAGEOFF]
+	str	x20, [x24, _xt_simd_cap@PAGEOFF]
 	adrp	x20, __xt_threads_active@PAGE
 	b	LBB3_16
 LBB3_14:
@@ -309,6 +311,7 @@ LBB3_14:
 	adrp	x20, __xt_threads_active@PAGE
 	ldr	w8, [x20, __xt_threads_active@PAGEOFF]
 	adrp	x21, _xt_simd_flag@PAGE
+	adrp	x17, _xt_simd_tab@PAGE
 	cbz	w8, LBB3_16
 ; %bb.15:
 Lloh14:
@@ -316,24 +319,27 @@ Lloh14:
 Lloh15:
 	add	x0, x0, _xt_rt_mtx@PAGEOFF
 	bl	_pthread_mutex_unlock
+	adrp	x17, _xt_simd_tab@PAGE
 LBB3_16:
-	cbz	w26, LBB3_26
+	cbz	w27, LBB3_26
 LBB3_17:
 	ldr	x8, [x25, _xt_simd_n@PAGEOFF]
 	cbz	x8, LBB3_21
 ; %bb.18:
 	mov	x9, #0                          ; =0x0
-	ldr	x10, [x27, _xt_simd_tab@PAGEOFF]
-	mov	x11, x8
+	ldr	x10, [x17, _xt_simd_tab@PAGEOFF]
+	and	x11, x28, #0xffffffffffc000
+	mov	x12, x8
 LBB3_19:                                ; =>This Inner Loop Header: Depth=1
-	add	x12, x11, x9
-	lsr	x13, x12, #1
-	and	x12, x12, #0x1ffffffffffffffe
-	ldr	x12, [x10, x12, lsl #3]
-	cmp	x12, x19
-	csel	x11, x13, x11, hi
+	add	x13, x12, x9
+	and	x14, x13, #0x1ffffffffffffffe
+	ldr	x14, [x10, x14, lsl #3]
+	lsr	x13, x13, #1
+	and	x14, x14, #0xffffffffffffff
+	cmp	x14, x11
+	csel	x12, x13, x12, hi
 	csinc	x9, x9, x13, hi
-	cmp	x9, x11
+	cmp	x9, x12
 	b.lo	LBB3_19
 ; %bb.20:
 	cmp	x8, x9
@@ -344,7 +350,7 @@ LBB3_21:
 	cmp	x8, x9
 	b.ls	LBB3_24
 LBB3_22:
-	ldr	x11, [x27, _xt_simd_tab@PAGEOFF]
+	ldr	x11, [x17, _xt_simd_tab@PAGEOFF]
 	ldr	x12, [x21, _xt_simd_flag@PAGEOFF]
 	sub	x10, x8, #1
 	add	x13, x12, x8
@@ -364,7 +370,7 @@ LBB3_23:                                ; =>This Inner Loop Header: Depth=1
 	mov	x10, x15
 	b.hi	LBB3_23
 LBB3_24:
-	ldr	x10, [x27, _xt_simd_tab@PAGEOFF]
+	ldr	x10, [x17, _xt_simd_tab@PAGEOFF]
 	add	x10, x10, x9, lsl #4
 	add	x11, x19, x23
 	stp	x19, x11, [x10]
@@ -869,16 +875,18 @@ LBB17_17:
 ; %bb.18:
 	mov	x9, #0                          ; =0x0
 	ldr	x10, [x27, _xt_simd_tab@PAGEOFF]
-	mov	x11, x8
+	and	x11, x19, #0xffffffffffffff
+	mov	x12, x8
 LBB17_19:                               ; =>This Inner Loop Header: Depth=1
-	add	x12, x11, x9
-	lsr	x13, x12, #1
-	and	x12, x12, #0x1ffffffffffffffe
-	ldr	x12, [x10, x12, lsl #3]
-	cmp	x12, x19
-	csel	x11, x13, x11, hi
+	add	x13, x12, x9
+	and	x14, x13, #0x1ffffffffffffffe
+	ldr	x14, [x10, x14, lsl #3]
+	lsr	x13, x13, #1
+	and	x14, x14, #0xffffffffffffff
+	cmp	x14, x11
+	csel	x12, x13, x12, hi
 	csinc	x9, x9, x13, hi
-	cmp	x9, x11
+	cmp	x9, x12
 	b.lo	LBB17_19
 ; %bb.20:
 	cmp	x8, x9
@@ -978,12 +986,14 @@ Lloh50:
 	cbz	x10, LBB18_5
 ; %bb.3:
 	ldr	x11, [x8, _xt_simd_tab@PAGEOFF]
+	and	x12, x19, #0xffffffffffffff
 LBB18_4:                                ; =>This Inner Loop Header: Depth=1
-	add	x12, x10, x9
-	lsr	x13, x12, #1
-	and	x12, x12, #0x1ffffffffffffffe
-	ldr	x12, [x11, x12, lsl #3]
-	cmp	x12, x19
+	add	x13, x10, x9
+	and	x14, x13, #0x1ffffffffffffffe
+	ldr	x14, [x11, x14, lsl #3]
+	lsr	x13, x13, #1
+	and	x14, x14, #0xffffffffffffff
+	cmp	x14, x12
 	csel	x10, x13, x10, hi
 	csinc	x9, x9, x13, hi
 	cmp	x9, x10
@@ -1099,12 +1109,14 @@ Lloh65:
 	cbz	x10, LBB21_5
 ; %bb.3:
 	ldr	x11, [x8, _xt_simd_tab@PAGEOFF]
+	and	x12, x19, #0xffffffffffffff
 LBB21_4:                                ; =>This Inner Loop Header: Depth=1
-	add	x12, x10, x9
-	lsr	x13, x12, #1
-	and	x12, x12, #0x1ffffffffffffffe
-	ldr	x12, [x11, x12, lsl #3]
-	cmp	x12, x19
+	add	x13, x10, x9
+	and	x14, x13, #0x1ffffffffffffffe
+	ldr	x14, [x11, x14, lsl #3]
+	lsr	x13, x13, #1
+	and	x14, x14, #0xffffffffffffff
+	cmp	x14, x12
 	csel	x10, x13, x10, hi
 	csinc	x9, x9, x13, hi
 	cmp	x9, x10
@@ -1196,12 +1208,14 @@ Lloh73:
 	cbz	x9, LBB23_5
 ; %bb.3:
 	ldr	x10, [x22, _xt_simd_tab@PAGEOFF]
+	and	x11, x19, #0xffffffffffffff
 LBB23_4:                                ; =>This Inner Loop Header: Depth=1
-	add	x11, x9, x8
-	lsr	x12, x11, #1
-	and	x11, x11, #0x1ffffffffffffffe
-	ldr	x11, [x10, x11, lsl #3]
-	cmp	x11, x19
+	add	x12, x9, x8
+	and	x13, x12, #0x1ffffffffffffffe
+	ldr	x13, [x10, x13, lsl #3]
+	lsr	x12, x12, #1
+	and	x13, x13, #0xffffffffffffff
+	cmp	x13, x11
 	csel	x9, x12, x9, hi
 	csinc	x8, x8, x12, hi
 	cmp	x8, x9
@@ -1252,8 +1266,8 @@ LBB23_10:
 	mov	w10, #16383                     ; =0x3fff
 	sub	x8, x9, x8
 	add	x8, x8, x10
+	and	x0, x19, #0xffffffffffffff
 	and	x1, x8, #0xffffffffffffc000
-	mov	x0, x19
 	mov	w2, #1                          ; =0x1
 	bl	_mprotect
 	cbz	w0, LBB23_14
@@ -1331,12 +1345,14 @@ Lloh83:
 	cbz	x9, LBB24_5
 ; %bb.3:
 	ldr	x10, [x22, _xt_simd_tab@PAGEOFF]
+	and	x11, x19, #0xffffffffffffff
 LBB24_4:                                ; =>This Inner Loop Header: Depth=1
-	add	x11, x9, x8
-	lsr	x12, x11, #1
-	and	x11, x11, #0x1ffffffffffffffe
-	ldr	x11, [x10, x11, lsl #3]
-	cmp	x11, x19
+	add	x12, x9, x8
+	and	x13, x12, #0x1ffffffffffffffe
+	ldr	x13, [x10, x13, lsl #3]
+	lsr	x12, x12, #1
+	and	x13, x13, #0xffffffffffffff
+	cmp	x13, x11
 	csel	x9, x12, x9, hi
 	csinc	x8, x8, x12, hi
 	cmp	x8, x9
@@ -1382,8 +1398,8 @@ LBB24_9:
 	mov	w10, #16383                     ; =0x3fff
 	sub	x8, x9, x8
 	add	x8, x8, x10
+	and	x0, x19, #0xffffffffffffff
 	and	x1, x8, #0xffffffffffffc000
-	mov	x0, x19
 	mov	w2, #0                          ; =0x0
 	bl	_mprotect
 	cbz	w0, LBB24_13
@@ -1462,12 +1478,14 @@ Lloh96:
 	cbz	x10, LBB25_5
 ; %bb.3:
 	ldr	x11, [x8, _xt_simd_tab@PAGEOFF]
+	and	x12, x19, #0xffffffffffffff
 LBB25_4:                                ; =>This Inner Loop Header: Depth=1
-	add	x12, x10, x9
-	lsr	x13, x12, #1
-	and	x12, x12, #0x1ffffffffffffffe
-	ldr	x12, [x11, x12, lsl #3]
-	cmp	x12, x19
+	add	x13, x10, x9
+	and	x14, x13, #0x1ffffffffffffffe
+	ldr	x14, [x11, x14, lsl #3]
+	lsr	x13, x13, #1
+	and	x14, x14, #0xffffffffffffff
+	cmp	x14, x12
 	csel	x10, x13, x10, hi
 	csinc	x9, x9, x13, hi
 	cmp	x9, x10
@@ -1492,8 +1510,8 @@ LBB25_5:
 	mov	w10, #16383                     ; =0x3fff
 	sub	x8, x9, x8
 	add	x8, x8, x10
+	and	x0, x19, #0xffffffffffffff
 	and	x1, x8, #0xffffffffffffc000
-	mov	x0, x19
 	mov	w2, #3                          ; =0x3
 	bl	_mprotect
 	ldr	x8, [x22, _xt_simd_flag@PAGEOFF]
@@ -1556,12 +1574,14 @@ Lloh103:
 	cbz	x10, LBB26_5
 ; %bb.3:
 	ldr	x11, [x8, _xt_simd_tab@PAGEOFF]
+	and	x12, x19, #0xffffffffffffff
 LBB26_4:                                ; =>This Inner Loop Header: Depth=1
-	add	x12, x10, x9
-	lsr	x13, x12, #1
-	and	x12, x12, #0x1ffffffffffffffe
-	ldr	x12, [x11, x12, lsl #3]
-	cmp	x12, x19
+	add	x13, x10, x9
+	and	x14, x13, #0x1ffffffffffffffe
+	ldr	x14, [x11, x14, lsl #3]
+	lsr	x13, x13, #1
+	and	x14, x14, #0xffffffffffffff
+	cmp	x14, x12
 	csel	x10, x13, x10, hi
 	csinc	x9, x9, x13, hi
 	cmp	x9, x10
@@ -1590,8 +1610,8 @@ Lloh105:
 	mov	w10, #16383                     ; =0x3fff
 	sub	x8, x9, x8
 	add	x8, x8, x10
+	and	x0, x19, #0xffffffffffffff
 	and	x1, x8, #0xffffffffffffc000
-	mov	x0, x19
 	mov	w2, #3                          ; =0x3
 	bl	_mprotect
 LBB26_9:
@@ -1652,12 +1672,14 @@ Lloh112:
 	cbz	x10, LBB27_5
 ; %bb.3:
 	ldr	x11, [x8, _xt_simd_tab@PAGEOFF]
+	and	x12, x19, #0xffffffffffffff
 LBB27_4:                                ; =>This Inner Loop Header: Depth=1
-	add	x12, x10, x9
-	lsr	x13, x12, #1
-	and	x12, x12, #0x1ffffffffffffffe
-	ldr	x12, [x11, x12, lsl #3]
-	cmp	x12, x19
+	add	x13, x10, x9
+	and	x14, x13, #0x1ffffffffffffffe
+	ldr	x14, [x11, x14, lsl #3]
+	lsr	x13, x13, #1
+	and	x14, x14, #0xffffffffffffff
+	cmp	x14, x12
 	csel	x10, x13, x10, hi
 	csinc	x9, x9, x13, hi
 	cmp	x9, x10
@@ -2091,12 +2113,14 @@ LBB44_17:
 ; %bb.18:
 	mov	x8, #0                          ; =0x0
 	ldr	x10, [x22, _xt_simd_tab@PAGEOFF]
+	and	x11, x19, #0xffffffffffc000
 LBB44_19:                               ; =>This Inner Loop Header: Depth=1
-	add	x11, x9, x8
-	lsr	x12, x11, #1
-	and	x11, x11, #0x1ffffffffffffffe
-	ldr	x11, [x10, x11, lsl #3]
-	cmp	x11, x19
+	add	x12, x9, x8
+	and	x13, x12, #0x1ffffffffffffffe
+	ldr	x13, [x10, x13, lsl #3]
+	lsr	x12, x12, #1
+	and	x13, x13, #0xffffffffffffff
+	cmp	x13, x11
 	csel	x9, x12, x9, hi
 	csinc	x8, x8, x12, hi
 	cmp	x8, x9
@@ -2204,16 +2228,18 @@ LBB44_43:
 ; %bb.44:
 	mov	x9, #0                          ; =0x0
 	ldr	x10, [x22, _xt_simd_tab@PAGEOFF]
-	mov	x11, x8
+	and	x11, x19, #0xffffffffffc000
+	mov	x12, x8
 LBB44_45:                               ; =>This Inner Loop Header: Depth=1
-	add	x12, x11, x9
-	lsr	x13, x12, #1
-	and	x12, x12, #0x1ffffffffffffffe
-	ldr	x12, [x10, x12, lsl #3]
-	cmp	x12, x19
-	csel	x11, x13, x11, hi
+	add	x13, x12, x9
+	and	x14, x13, #0x1ffffffffffffffe
+	ldr	x14, [x10, x14, lsl #3]
+	lsr	x13, x13, #1
+	and	x14, x14, #0xffffffffffffff
+	cmp	x14, x11
+	csel	x12, x13, x12, hi
 	csinc	x9, x9, x13, hi
-	cmp	x9, x11
+	cmp	x9, x12
 	b.lo	LBB44_45
 ; %bb.46:
 	cbnz	x9, LBB44_48
@@ -2729,7 +2755,7 @@ __xtc_alloc_classarray:                 ; @_xtc_alloc_classarray
 	mov	x8, #-1048577                   ; =0xffffffffffefffff
 	udiv	x8, x8, x19
 	cmp	x8, x21
-	b.lo	LBB51_73
+	b.lo	LBB51_74
 LBB51_2:
 	mul	x8, x19, x21
 	mov	w9, #16                         ; =0x10
@@ -2907,56 +2933,56 @@ LBB51_30:
 LBB51_31:
 	mov	w9, #16                         ; =0x10
 	lsl	x22, x9, x8
-	mov	x27, x8
+	mov	x24, x8
 Lloh175:
-	adrp	x28, _xt_afree@PAGE
+	adrp	x27, _xt_afree@PAGE
 Lloh176:
-	add	x28, x28, _xt_afree@PAGEOFF
-	ldr	x8, [x28, w8, sxtw #3]
+	add	x27, x27, _xt_afree@PAGEOFF
+	ldr	x8, [x27, w8, sxtw #3]
 	cbnz	x8, LBB51_63
 ; %bb.32:
 Lloh177:
 	adrp	x8, _xt_aruns@PAGE
 Lloh178:
-	ldr	x24, [x8, _xt_aruns@PAGEOFF]
-	cmp	x24, #0
+	ldr	x23, [x8, _xt_aruns@PAGEOFF]
+	cmp	x23, #0
 	cset	w25, eq
-	cbz	x24, LBB51_51
+	cbz	x23, LBB51_51
 ; %bb.33:
 	mov	w25, #0                         ; =0x0
 Lloh179:
 	adrp	x19, _xt_aruns@PAGE
 Lloh180:
 	add	x19, x19, _xt_aruns@PAGEOFF
-                                        ; implicit-def: $x23
+                                        ; implicit-def: $x28
 LBB51_34:                               ; =>This Inner Loop Header: Depth=1
-	ldr	x26, [x24, #8]
+	ldr	x26, [x23, #8]
 	cbz	x26, LBB51_39
 ; %bb.35:                               ;   in Loop: Header=BB51_34 Depth=1
 	subs	x9, x26, #1
 	b.ne	LBB51_37
 ; %bb.36:                               ;   in Loop: Header=BB51_34 Depth=1
-	ldr	x8, [x24]
+	ldr	x8, [x23]
 	b	LBB51_38
 LBB51_37:                               ;   in Loop: Header=BB51_34 Depth=1
-	add	x8, x24, #4, lsl #12            ; =16384
-	str	x9, [x24, #16392]
-	ldr	x9, [x24]
-	str	x9, [x24, #16384]
+	add	x8, x23, #4, lsl #12            ; =16384
+	str	x9, [x23, #16392]
+	ldr	x9, [x23]
+	str	x9, [x23, #16384]
 LBB51_38:                               ;   in Loop: Header=BB51_34 Depth=1
 	str	x8, [x19]
-	mov	x0, x24
+	mov	x0, x23
 	mov	w1, #16384                      ; =0x4000
 	bl	_bzero
-	mov	x23, x24
+	mov	x28, x23
 LBB51_39:                               ;   in Loop: Header=BB51_34 Depth=1
 	cbnz	x26, LBB51_52
 ; %bb.40:                               ;   in Loop: Header=BB51_34 Depth=1
 	ldr	x19, [x19]
-	ldr	x24, [x19]
-	cmp	x24, #0
+	ldr	x23, [x19]
+	cmp	x23, #0
 	cset	w25, eq
-	cbnz	x24, LBB51_34
+	cbnz	x23, LBB51_34
 	b	LBB51_52
 LBB51_41:
 	mov	x23, #0                         ; =0x0
@@ -2984,8 +3010,8 @@ Lloh183:
 Lloh184:
 	ldr	x9, [x9, _xt_arena@PAGEOFF]
 	add	x23, x9, x8, lsl #14
+	and	x0, x23, #0xffffffffffffff
 	and	x1, x28, #0xffffffffffffc000
-	mov	x0, x23
 	mov	w2, #3                          ; =0x3
 	bl	_mprotect
 	cbz	w0, LBB51_55
@@ -3016,7 +3042,7 @@ LBB51_50:                               ; =>This Inner Loop Header: Depth=1
 	b.ne	LBB51_50
 	b	LBB51_65
 LBB51_51:
-                                        ; implicit-def: $x23
+                                        ; implicit-def: $x28
 LBB51_52:
 	tbz	w25, #0, LBB51_59
 ; %bb.53:
@@ -3030,8 +3056,8 @@ Lloh190:
 	cmp	x9, x10, lsr #14
 	b.ls	LBB51_57
 ; %bb.54:
-	mov	x23, #0                         ; =0x0
-	cbnz	x23, LBB51_60
+	mov	x28, #0                         ; =0x0
+	cbnz	x28, LBB51_60
 	b	LBB51_72
 LBB51_55:
 	ldr	x8, [x19, _xt_atop@PAGEOFF]
@@ -3046,16 +3072,16 @@ Lloh191:
 	adrp	x9, _xt_arena@PAGE
 Lloh192:
 	ldr	x9, [x9, _xt_arena@PAGEOFF]
-	add	x23, x9, x8, lsl #14
-	mov	x0, x23
+	add	x28, x9, x8, lsl #14
+	and	x0, x28, #0xffffffffffffff
 	mov	w1, #16384                      ; =0x4000
 	mov	w2, #3                          ; =0x3
 	bl	_mprotect
 	cbz	w0, LBB51_71
 ; %bb.58:
-	mov	x23, #0                         ; =0x0
+	mov	x28, #0                         ; =0x0
 LBB51_59:
-	cbz	x23, LBB51_72
+	cbz	x28, LBB51_72
 LBB51_60:
 	orr	w8, w22, #0x80000000
 Lloh193:
@@ -3066,27 +3092,27 @@ Lloh195:
 	adrp	x10, _xt_arena@PAGE
 Lloh196:
 	ldr	x10, [x10, _xt_arena@PAGEOFF]
-	sub	x10, x23, x10
+	sub	x10, x28, x10
 	lsr	x10, x10, #12
 	and	x10, x10, #0xffffffffffffc
 	str	w8, [x9, x10]
-	sub	x8, x23, x22
+	sub	x8, x28, x22
 	mov	w9, #16384                      ; =0x4000
 	ldr	x19, [sp, #24]                  ; 8-byte Folded Reload
 LBB51_61:                               ; =>This Inner Loop Header: Depth=1
-	ldr	x10, [x28, w27, sxtw #3]
+	ldr	x10, [x27, w24, sxtw #3]
 	add	x11, x8, x9
 	str	x10, [x11]
-	str	x11, [x28, w27, sxtw #3]
+	str	x11, [x27, w24, sxtw #3]
 	subs	x9, x9, x22
 	b.ne	LBB51_61
 ; %bb.62:
 	mov	w8, #0                          ; =0x0
-	cbz	x23, LBB51_64
+	cbz	x28, LBB51_73
 LBB51_63:
-	ldr	x23, [x28, w27, sxtw #3]
+	ldr	x23, [x27, w24, sxtw #3]
 	ldr	x8, [x23]
-	str	x8, [x28, w27, sxtw #3]
+	str	x8, [x27, w24, sxtw #3]
 	mov	x0, x23
 	mov	x1, x22
 	bl	_bzero
@@ -3144,13 +3170,15 @@ LBB51_71:
 	ldr	x8, [x19, _xt_atop@PAGEOFF]
 	add	x8, x8, #1
 	str	x8, [x19, _xt_atop@PAGEOFF]
-	cbnz	x23, LBB51_60
+	cbnz	x28, LBB51_60
 LBB51_72:
 	mov	w8, #2                          ; =0x2
 	ldr	x19, [sp, #24]                  ; 8-byte Folded Reload
-	cbnz	x23, LBB51_63
-	b	LBB51_64
+	cbnz	x28, LBB51_63
 LBB51_73:
+	mov	x23, #0                         ; =0x0
+	b	LBB51_64
+LBB51_74:
 Lloh201:
 	adrp	x8, ___stderrp@GOTPAGE
 Lloh202:
@@ -6450,12 +6478,14 @@ LBB171_4:
 ; %bb.5:
 	mov	x8, #0                          ; =0x0
 	ldr	x10, [x23, _xt_simd_tab@PAGEOFF]
+	and	x11, x19, #0xffffffffffffff
 LBB171_6:                               ; =>This Inner Loop Header: Depth=1
-	add	x11, x9, x8
-	lsr	x12, x11, #1
-	and	x11, x11, #0x1ffffffffffffffe
-	ldr	x11, [x10, x11, lsl #3]
-	cmp	x11, x19
+	add	x12, x9, x8
+	and	x13, x12, #0x1ffffffffffffffe
+	ldr	x13, [x10, x13, lsl #3]
+	lsr	x12, x12, #1
+	and	x13, x13, #0xffffffffffffff
+	cmp	x13, x11
 	csel	x9, x12, x9, hi
 	csinc	x8, x8, x12, hi
 	cmp	x8, x9
@@ -6506,16 +6536,18 @@ LBB171_17:
 ; %bb.18:
 	mov	x9, #0                          ; =0x0
 	ldr	x10, [x23, _xt_simd_tab@PAGEOFF]
-	mov	x11, x8
+	and	x11, x19, #0xffffffffffffff
+	mov	x12, x8
 LBB171_19:                              ; =>This Inner Loop Header: Depth=1
-	add	x12, x11, x9
-	lsr	x13, x12, #1
-	and	x12, x12, #0x1ffffffffffffffe
-	ldr	x12, [x10, x12, lsl #3]
-	cmp	x12, x19
-	csel	x11, x13, x11, hi
+	add	x13, x12, x9
+	and	x14, x13, #0x1ffffffffffffffe
+	ldr	x14, [x10, x14, lsl #3]
+	lsr	x13, x13, #1
+	and	x14, x14, #0xffffffffffffff
+	cmp	x14, x11
+	csel	x12, x13, x12, hi
 	csinc	x9, x9, x13, hi
-	cmp	x9, x11
+	cmp	x9, x12
 	b.lo	LBB171_19
 ; %bb.20:
 	cbnz	x9, LBB171_22
@@ -6608,12 +6640,14 @@ Lloh357:
 	cbz	x10, LBB172_5
 ; %bb.3:
 	ldr	x11, [x8, _xt_simd_tab@PAGEOFF]
+	and	x12, x20, #0xffffffffffffff
 LBB172_4:                               ; =>This Inner Loop Header: Depth=1
-	add	x12, x10, x9
-	lsr	x13, x12, #1
-	and	x12, x12, #0x1ffffffffffffffe
-	ldr	x12, [x11, x12, lsl #3]
-	cmp	x12, x20
+	add	x13, x10, x9
+	and	x14, x13, #0x1ffffffffffffffe
+	ldr	x14, [x11, x14, lsl #3]
+	lsr	x13, x13, #1
+	and	x14, x14, #0xffffffffffffff
+	cmp	x14, x12
 	csel	x10, x13, x10, hi
 	csinc	x9, x9, x13, hi
 	cmp	x9, x10
@@ -6621,11 +6655,13 @@ LBB172_4:                               ; =>This Inner Loop Header: Depth=1
 LBB172_5:
 	cbz	x9, LBB172_11
 ; %bb.6:
+	and	x11, x20, #0xffffffffffffff
 	ldr	x8, [x8, _xt_simd_tab@PAGEOFF]
 	sub	x10, x9, #1
 	add	x9, x8, x10, lsl #4
 	ldr	x9, [x9, #8]
-	cmp	x20, x9
+	and	x12, x9, #0xffffffffffffff
+	cmp	x11, x12
 	b.hs	LBB172_11
 ; %bb.7:
 	lsl	x11, x10, #1
@@ -6640,11 +6676,12 @@ Lloh359:
 ; %bb.9:
 	and	w13, w13, #0xfc
 	strb	w13, [x12, x10]
-	ldr	x0, [x8, x11, lsl #3]
-	mov	w8, #16383                      ; =0x3fff
-	sub	x9, x9, x0
-	add	x8, x9, x8
-	and	x1, x8, #0xffffffffffffc000
+	ldr	x8, [x8, x11, lsl #3]
+	mov	w10, #16383                     ; =0x3fff
+	sub	x9, x9, x8
+	add	x9, x9, x10
+	and	x0, x8, #0xffffffffffffff
+	and	x1, x9, #0xffffffffffffc000
 	mov	w2, #3                          ; =0x3
 	bl	_mprotect
 LBB172_10:

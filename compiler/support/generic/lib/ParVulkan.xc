@@ -1493,6 +1493,18 @@ class ParVulkan
 #endif
         }
 
+    // The address without its top byte. Android tags heap pointers there
+    // (arm64 ignores the byte on access), and the kernel takes mremap's
+    // target untagged (#1547).
+    static pointer untagged(pointer p)
+        {
+#if ARCH_arm64
+        return (pointer)((u64)p & (u64)$00FF_FFFF_FFFF_FFFF);
+#else
+        return p;
+#endif
+        }
+
     // A parked block's result, landed at once: fresh pages holding it
     // replace the block's own (mremap), so a thread that touches the block
     // either faults first (and waits for the drain) or sees the whole
@@ -1507,7 +1519,8 @@ class ParVulkan
         if (t == (pointer)0 || (i64)t == (i64)-1)
             return false;
         memcpy(t, (pointer)src, span);
-        if (mremap(t, span, span, (i32)3, h) != h)              // MAYMOVE|FIXED
+        pointer at = untagged(h);
+        if (mremap(t, span, span, (i32)3, at) != at)            // MAYMOVE|FIXED
             {
             munmap(t, span);
             return false;
@@ -1901,10 +1914,9 @@ class ParVulkan
         // the host (no reduction, no array reduction) runs in a frame of its
         // own and returns once submitted. Any other run reads and writes the
         // hosts itself, so the pending runs end, and report, first.
-        // Linux, where a parked block's result can land at once (mremap),
-        // and where it is tested; Android (which has mremap too) and Windows
-        // wait, as before.
-#if OS_linux && !OS_android
+        // Linux and Android, where a parked block's result can land at once
+        // (mremap); Windows waits, as before (#1547).
+#if OS_linux || OS_android
         if (l.nred == (u32)0 && l.narr == (u32)0 && ParDevice.deferOn() && runFrame(proto, l, obj, slot, nb, lo, hi, started))
             return true;
 #endif
