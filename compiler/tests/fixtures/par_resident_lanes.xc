@@ -2,6 +2,9 @@
 // read by a block on the CPU's lanes, round after round: several lanes fault
 // on the parked block at once. One fetches it; the others wait and their
 // reads run again. Every round's sums must be the ones its GPU run wrote.
+// Each block says where it runs: the reading block can run on a GPU too
+// (its inner loop no longer keeps it on the CPU), and on the GPU it would
+// fault on nothing (#1598).
 // tests/par/resident-lanes.sh widens the window (XC_PAR_RESIDENT_SLOW_MS) and
 // counts the fetches: one a round.
 //
@@ -18,12 +21,12 @@ i32 main(void)
     for (u32 r = 0; r < 8; r = r + 1)
     {
         u32 add = r;
-        par fill
+        par fill :device(gpu)
         {
             for (u32 i in 0..n)
                 a[i] = i * 5 + add;
         }
-        par sums
+        par sums :device(cpu)
         {
             for (u32 j in 0..256)
             {
