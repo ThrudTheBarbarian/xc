@@ -35,6 +35,15 @@ further down.
 - **A class pointer is not a class value:** `Range r = p;` with `p` a
   `Range*` is an error naming `*p` (#1530), and a struct is not a class, nor a
   class a struct (#1207).
+- **A local declared twice in one scope, and a method defined twice in one
+  class, are errors** naming the first (#1250). An inner block may still
+  declare a name an outer one holds.
+- **A static method has no `self`,** and cannot call an instance method of
+  its class by its bare name: call it on an instance, or make it static.
+- **Class-pointer arithmetic cannot be held in a strong pointer** (#1266):
+  `Cell* q = cs + 1;` is an error, since the result points inside an array of
+  instances and has no count of its own. It may still be compared, subtracted
+  or cast.
 - **xt6502's `Math` trades accuracy for size:** `sin`, `cos`, `tan`, the
   `atan` family and `sqrt` are short series with a documented accuracy and
   range, stated on the [Math page](/compiler/api/math/), not near-ulp
@@ -114,6 +123,17 @@ further down.
   GPU (#1071).
 - **A program that used par could crash or hang at exit** while the GPU was
   still opening (#1283, #1376).
+- **A declaration shadowing an outer owned pointer was taken as owned:**
+  assigning it released the old value as the outer object, and on wasm32 gave
+  an invalid module (#1575).
+- **`&a[i]` of a local array made with `new` was the variable's address,** not
+  the element's (#1557).
+- **C positions past line 65,535 wrapped** in diagnostics, `-Wpar-auto` and the
+  `-g` line table: a large C file such as SQLite's amalgamation reported line
+  3,127 for 134,199 (#1556).
+- **Metal: a `par` block with a 16-bit rotate of a masked value ran on the
+  CPU,** since Metal's shader compiler stopped on it; the rotate is now written
+  as `rotate()` (#1497).
 
 ### Language changes
 
@@ -124,12 +144,9 @@ further down.
   `double s = 0.1 + 0.2;` holds the double sum.
 - **Variadic arguments are packed in the caller's frame,** on every target, so
   more than 16 work and a forwarded `...` keeps them all (#1315, #1317).
-- **A static method has no `self`** and cannot call an instance method by its
-  bare name.
-- **A local declared twice in one scope, and a method defined twice in one
-  class, are errors** naming the first (#1250).
-- **Class-pointer arithmetic is refused where a strong pointer would hold the
-  result** (#1266).
+- **A `while` loop takes the loop annotations that need no index,** after its
+  `)`: `: serial` keeps `--par-style=auto` from wrapping it, and
+  `:goal(speed)` or `:goal(accuracy)` sets its body's goal (#1524).
 - **C's reserved words that xc does not reserve** (`char`, `int`, `long`,
   `signed` …) are ordinary identifiers (#1163).
 - **An import that resolves to the importing file goes on to the library**
