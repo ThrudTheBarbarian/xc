@@ -154,6 +154,7 @@ extern void ux_draw_pixels(u8* data, i32 w, i32 h, i32 format, i32 sx, i32 sy, i
 extern void ux_fill_circle(i32 cx, i32 cy, i32 rad, i32 r, i32 g, i32 b);
 extern void ux_draw_line(i32 x0, i32 y0, i32 x1, i32 y1, i32 r, i32 g, i32 b);
 extern void ux_fill_poly(i16* xy, i32 n, i32 r, i32 g, i32 b, i32 a);
+extern void ux_fill_poly_fx(i32* xy, i32 n, i32 r, i32 g, i32 b, i32 a); // vertices in 1/16 px
 // The UXSTROKE_* op run, walked JS-side into one Path2D + stroke() — Canvas2D
 // strokes real cubics with joins/caps, and dashes with setLineDash, so the web
 // answers strokesNatively and dashesNatively true.  `dash`/`ndash`/`phase` is the

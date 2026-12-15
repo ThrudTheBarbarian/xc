@@ -91,6 +91,12 @@ protocol UXGraphics
     void fillPolygon(i16 * xy, i32 n, i32 pen);
     void fillPolygonRGB(i16 * xy, i32 n, i32 red, i32 green, i32 blue);
     void fillPolygonRGBA(i16 * xy, i32 n, i32 red, i32 green, i32 blue, i32 alpha);
+    // The same convex polygon with SUB-PIXEL vertices: xy is x,y,x,y... in 1/16 px (UX_FX), so a
+    // flattened curve or a fine polygon keeps the precision the flattener worked to instead of being
+    // snapped to whole pixels, which turned a 20px disc into a visible dozen-sided shape.  Optional:
+    // a backend with a vector rasteriser (CoreGraphics, cairo, canvas) answers it; one without
+    // (GEM's VDI, GDI) leaves it out and UXPainter rounds to whole pixels and calls fillPolygonRGBA.
+    optional void fillPolygonFxRGBA(i32 * xy, i32 n, i32 red, i32 green, i32 blue, i32 alpha);
 
     // ---- alpha --------------------------------------------------------------------------------
     // The RGBA family above is the RGB family with a fourth component: alpha, 0..255, straight (not

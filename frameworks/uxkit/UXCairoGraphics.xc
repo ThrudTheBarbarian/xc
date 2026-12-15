@@ -20,6 +20,7 @@ void ux_gtk_text_weight(u8* s, i32 x, i32 y, u8* family, i32 size, i32 weight, i
                         i32 r, i32 g, i32 b, i32 a);
 void ux_gtk_tri(i32 x0, i32 y0, i32 x1, i32 y1, i32 x2, i32 y2, i32 r, i32 g, i32 b);
 void ux_gtk_poly(i16* xy, i32 n, i32 r, i32 g, i32 b, i32 a);
+void ux_gtk_poly_fx(i32* xy, i32 n, i32 r, i32 g, i32 b, i32 a); // vertices in 1/16 px
 void ux_gtk_stroke_path(i32* ops, i32 n, double width, i32 startCap, i32 endCap, i32 join,
                         i32* dash, i32 ndash, i32 phase, i32 r, i32 g, i32 b, i32 a);
 void ux_gtk_circle(i32 cx, i32 cy, i32 r, i32 cr, i32 cg, i32 cb);
@@ -189,6 +190,27 @@ class UXCairoGraphics : Object<UXGraphics>
     void fillPolygonRGBA(i16* xy, i32 n, i32 red, i32 green, i32 blue, i32 alpha)
         {
         self.polyRGBA(xy, n, red, green, blue, alpha);
+        }
+    // Sub-pixel vertices (1/16 px): cairo takes doubles, and antialiases what it is given.
+    void fillPolygonFxRGBA(i32* xy, i32 n, i32 red, i32 green, i32 blue, i32 alpha)
+        {
+        if (n < (i32)3)
+            {
+            return;
+            }
+        i32 ox = (i32)origin.x * (i32)16;
+        i32 oy = (i32)origin.y * (i32)16;
+        for (i32 i = (i32)0; i < n; i = i + (i32)1)
+            {
+            xy[i * (i32)2] = xy[i * (i32)2] + ox;
+            xy[i * (i32)2 + (i32)1] = xy[i * (i32)2 + (i32)1] + oy;
+            }
+        ux_gtk_poly_fx(xy, n, red, green, blue, alpha);
+        for (i32 i = (i32)0; i < n; i = i + (i32)1)
+            {
+            xy[i * (i32)2] = xy[i * (i32)2] - ox;
+            xy[i * (i32)2 + (i32)1] = xy[i * (i32)2 + (i32)1] - oy;
+            }
         }
     void polyRGBA(i16* xy, i32 n, i32 r, i32 g, i32 b, i32 a)
         {

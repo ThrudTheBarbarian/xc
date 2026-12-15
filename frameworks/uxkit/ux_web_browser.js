@@ -775,6 +775,16 @@
       for (let i = 1; i < n; i++) ctx.lineTo(ox() + m[base + i * 2], oy() + m[base + i * 2 + 1]);
       ctx.closePath(); ctx.fill();
     },
+    // The same polygon with sub-pixel vertices, in 1/16 px (i32 pairs), so a flattened curve keeps
+    // the precision it was flattened to instead of being snapped to whole pixels.
+    ux_fill_poly_fx: (xyp, n, r, g, b, a) => {
+      const m = I32(); const base = (xyp >>> 0) >> 2;
+      if (n < 3) return;
+      ctx.fillStyle = rgba(r, g, b, a);
+      ctx.beginPath(); ctx.moveTo(ox() + m[base] / 16, oy() + m[base + 1] / 16);
+      for (let i = 1; i < n; i++) ctx.lineTo(ox() + m[base + i * 2] / 16, oy() + m[base + i * 2 + 1] / 16);
+      ctx.closePath(); ctx.fill();
+    },
     ux_stroke_ops: (opsp, n, width, cap, join, dashp, ndash, phase, r, g, b, a) => {
       const m = I32(); const base = (opsp >>> 0) >> 2;
       const dm = I32(); const dbase = (dashp >>> 0) >> 2;

@@ -2304,6 +2304,19 @@ void ux_ios_poly(short* xy, int n, int r, int g, int b, int a)
     CGContextClosePath(gCtx);
     CGContextFillPath(gCtx);
     }
+// The same polygon with sub-pixel vertices, in 1/16 px, so a flattened curve keeps its precision.
+void ux_ios_poly_fx(int* xy, int n, int r, int g, int b, int a)
+    {
+    if (!gCtx || n < 3)
+        return;
+    setRGBA(r, g, b, a);
+    CGContextBeginPath(gCtx);
+    CGContextMoveToPoint(gCtx, xy[0] / 16.0, xy[1] / 16.0);
+    for (int i = 1; i < n; i++)
+        CGContextAddLineToPoint(gCtx, xy[i * 2] / 16.0, xy[i * 2 + 1] / 16.0);
+    CGContextClosePath(gCtx);
+    CGContextFillPath(gCtx);
+    }
 static void drawString(const char* s, int x, int y, int r, int g, int b, int a, UIFont* font)
     {
     NSString* t = [NSString stringWithUTF8String:s];

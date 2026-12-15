@@ -9,6 +9,7 @@
 #import "UXShapePath.xc"
 #import "UXGradient.xc"
 #import "UXIcon.xc"
+#import <Math.xc>
 
 i32 gFails;
 void check(u8* what, i32 got, i32 want)
@@ -34,6 +35,24 @@ void checkTrue(u8* what, bool cond)
         Stdio.printf("  FAIL %s\n", what);
         gFails = gFails + (i32)1;
         }
+    }
+
+// A disc as four Beziers, exactly as UXDiagramView.ellipseInto builds one (kept here so the test needs
+// no diagram view).
+void discInto(UXShapePath* p, i32 x, i32 y, i32 w, i32 h)
+    {
+    i32 rx = w / 2;
+    i32 ry = h / 2;
+    i32 cx = x + rx;
+    i32 cy = y + ry;
+    i32 kx = (rx * 552) / 1000;
+    i32 ky = (ry * 552) / 1000;
+    p.moveTo((i16)(cx + rx), (i16)cy);
+    p.curveTo((i16)(cx + rx), (i16)(cy + ky), (i16)(cx + kx), (i16)(cy + ry), (i16)cx, (i16)(cy + ry));
+    p.curveTo((i16)(cx - kx), (i16)(cy + ry), (i16)(cx - rx), (i16)(cy + ky), (i16)(cx - rx), (i16)cy);
+    p.curveTo((i16)(cx - rx), (i16)(cy - ky), (i16)(cx - kx), (i16)(cy - ry), (i16)cx, (i16)(cy - ry));
+    p.curveTo((i16)(cx + kx), (i16)(cy - ry), (i16)(cx + rx), (i16)(cy - ky), (i16)(cx + rx), (i16)cy);
+    p.close();
     }
 
 // A graphics that draws nothing and remembers everything.
@@ -337,6 +356,42 @@ class RecG : Object<UXGraphics>
     checkTrue("a 5px curve adds join discs on top of the same quads", g.polys > thinPolys);
     }
 
+// A recorder that ALSO takes sub-pixel polygons (fillPolygonFxRGBA), the way a vector backend does,
+// and measures how far each vertex it is handed sits from a circle: the error a filled disc's edge
+// will have before the backend's own antialiasing.
+class FxG : RecG
+    {
+    i32 fxPolys;
+    i32 fxPoints;
+    double ccx;
+    double ccy;
+    double rad;
+    double maxDev;
+    void fillPolygonFxRGBA(i32* xy, i32 n, i32 red, i32 green, i32 blue, i32 alpha)
+        {
+        fxPolys = fxPolys + (i32)1;
+        fxPoints = fxPoints + n;
+        for (i32 i = (i32)0; i < n; i = i + (i32)1)
+            {
+            double dx = (double)xy[i * (i32)2] / 16.0 - ccx;
+            double dy = (double)xy[i * (i32)2 + (i32)1] / 16.0 - ccy;
+            double d = Math.sqrt(dx * dx + dy * dy) - rad;
+            d = d < 0.0 ? -d : d;
+            maxDev = d > maxDev ? d : maxDev;
+            }
+        }
+    void aim(double x, double y, double r)
+        {
+        ccx = x;
+        ccy = y;
+        rad = r;
+        maxDev = 0.0;
+        fxPolys = (i32)0;
+        fxPoints = (i32)0;
+        polys = (i32)0;
+        }
+    }
+
 void main(void)
     {
     gFails = (i32)0;
@@ -626,6 +681,58 @@ void main(void)
     check("...and no palette pen", cg.rects, (i32)0);
     UXIcon.drawRGB((UXGraphics*)cg, (u8*)"play", (i32)0, (i32)0, (i32)0x123456);
     checkTrue("...an arrowhead too", cg.tris == (i32)0 && cg.firstR == (i32)0x12 && cg.firstG == (i32)0x34 && cg.firstB == (i32)0x56);
+
+    // ---- small filled curves stay round ----------------------------------------------------------
+    // A 20px disc was filled as a visible dozen-sided polygon: the flattener put its points within a
+    // quarter pixel of the curve, then each was rounded to a whole pixel on its way to the backend.
+    // Where the backend fills at sub-pixel precision it now gets the flattener's own points.
+    Stdio.printf("-- small filled curves stay round (sub-pixel fill)\n");
+    FxG fg = new FxG();
+    fg.aim(20.0, 20.0, 10.0);
+    UXShapePath* small = new UXShapePath();
+    discInto(small, (i32)10, (i32)10, (i32)20, (i32)20);
+    UXPainter.fillShapeRGB((UXGraphics*)fg, small, (i32)0, (i32)0, (i32)0);
+    Stdio.printf("     20px disc: %d points, furthest %d/1000 px from the circle\n", (i16)fg.fxPoints, (i16)(fg.maxDev * 1000.0));
+    checkTrue("a 20px disc goes to the backend at sub-pixel precision, as one polygon", fg.fxPolys == (i32)1 && fg.polys == (i32)0);
+    checkTrue("...every vertex within 0.35px of the true circle", fg.maxDev <= 0.35);
+    checkTrue("...in 16 to 64 segments", fg.fxPoints >= (i32)16 && fg.fxPoints <= (i32)64);
+    i32 smallPts = fg.fxPoints;
+    fg.aim(300.0, 300.0, 200.0);
+    UXShapePath* big = new UXShapePath();
+    discInto(big, (i32)100, (i32)100, (i32)400, (i32)400);
+    UXPainter.fillShapeRGBA((UXGraphics*)fg, big, (i32)10, (i32)20, (i32)30, (i32)200);
+    Stdio.printf("     400px disc: %d points, furthest %d/1000 px from the circle\n", (i16)fg.fxPoints, (i16)(fg.maxDev * 1000.0));
+    checkTrue("a 400px disc: every vertex within 0.35px of the circle", fg.fxPolys == (i32)1 && fg.maxDev <= 0.35);
+    checkTrue("...in more segments than the small one, as its size needs", fg.fxPoints > smallPts && fg.fxPoints <= (i32)2000);
+    // A polygon the app worked out itself (a disc as 40 points) keeps its precision too.
+    fg.aim(20.0, 20.0, 10.0);
+    i32 gon[80];
+    for (i32 k = (i32)0; k < (i32)40; k = k + (i32)1)
+        {
+        double t = 6.283185307179586 * (double)k / 40.0;
+        gon[k * (i32)2] = (i32)((20.0 + 10.0 * Math.cos(t)) * 16.0 + 0.5);
+        gon[k * (i32)2 + (i32)1] = (i32)((20.0 + 10.0 * Math.sin(t)) * 16.0 + 0.5);
+        }
+    UXPainter.fillPolygonFx((UXGraphics*)fg, &gon[(i32)0], (i32)40, (i32)0, (i32)0, (i32)0, (i32)255);
+    Stdio.printf("     40-gon: furthest %d/1000 px from the circle\n", (i16)(fg.maxDev * 1000.0));
+    checkTrue("a 40-point polygon in 1/16 px reaches the backend unrounded", fg.fxPolys == (i32)1 && fg.fxPoints == (i32)40 && fg.maxDev <= 0.07);
+    // An exact ellipse: vertices on the true circle, as many as the size needs.
+    fg.aim(20.0, 20.0, 10.0);
+    UXPainter.fillEllipseFx((UXGraphics*)fg, 20.0, 20.0, 10.0, 10.0, (i32)0, (i32)0, (i32)0, (i32)255);
+    i32 e10 = fg.fxPoints;
+    Stdio.printf("     fillEllipseFx r=10: %d points, furthest %d/1000 px\n", (i16)e10, (i16)(fg.maxDev * 1000.0));
+    checkTrue("fillEllipseFx: a 20px disc's vertices on the circle (within 1/16 px)", fg.fxPolys == (i32)1 && fg.maxDev <= 0.07);
+    fg.aim(300.0, 300.0, 200.0);
+    UXPainter.fillEllipseFx((UXGraphics*)fg, 300.0, 300.0, 200.0, 200.0, (i32)0, (i32)0, (i32)0, (i32)255);
+    checkTrue("...and a 400px one in more vertices, as its size needs", fg.fxPoints > e10 && fg.maxDev <= 0.07);
+    // A backend without the sub-pixel fill still gets the whole-pixel polygon, as before.
+    RecG plain = new RecG();
+    plain.polys = (i32)0;
+    UXPainter.fillShapeRGB((UXGraphics*)plain, small, (i32)0, (i32)0, (i32)0);
+    check("...and a backend without it still gets one whole-pixel polygon", plain.polys, (i32)1);
+    plain.polys = (i32)0;
+    UXPainter.fillPolygonFx((UXGraphics*)plain, &gon[(i32)0], (i32)40, (i32)0, (i32)0, (i32)0, (i32)255);
+    check("...fillPolygonFx rounds for it", plain.polys, (i32)1);
 
     if (gFails == (i32)0)
         {

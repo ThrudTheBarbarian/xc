@@ -203,7 +203,7 @@ all five.
 
 ## Topics
 
-[fillRect](#fillrect) · [fillRectRGB](#fillrectrgb) · [fillRectRGBA](#fillrectrgba) · [drawRect](#drawrect) · [drawRectRGB](#drawrectrgb) · [clearRect](#clearrect) · [drawPixels](#drawpixels) · [fillPolygon](#fillpolygon) · [fillPolygonRGB](#fillpolygonrgb) · [fillPolygonRGBA](#fillpolygonrgba) · [fillTriangle](#filltriangle) · [fillCircle](#fillcircle) · [drawLine](#drawline) · [drawText](#drawtext) · [drawTextRGBA](#drawtextrgba) · [drawTextFont](#drawtextfont) · [drawTextFontRGBA](#drawtextfontrgba) · [drawTheme](#drawtheme) · [hasThemeArt](#hasthemeart) · [blendsAlpha](#blendsalpha) · [strokesNatively](#strokesnatively) · [dashesNatively](#dashesnatively) · [strokeNative](#strokenative) · [strokeNativeRGB](#strokenativergb) · [strokeNativeRGBA](#strokenativergba)
+[fillRect](#fillrect) · [fillRectRGB](#fillrectrgb) · [fillRectRGBA](#fillrectrgba) · [drawRect](#drawrect) · [drawRectRGB](#drawrectrgb) · [clearRect](#clearrect) · [drawPixels](#drawpixels) · [fillPolygon](#fillpolygon) · [fillPolygonRGB](#fillpolygonrgb) · [fillPolygonRGBA](#fillpolygonrgba) · [fillPolygonFxRGBA](#fillpolygonfxrgba) · [fillTriangle](#filltriangle) · [fillCircle](#fillcircle) · [drawLine](#drawline) · [drawText](#drawtext) · [drawTextRGBA](#drawtextrgba) · [drawTextFont](#drawtextfont) · [drawTextFontRGBA](#drawtextfontrgba) · [drawTheme](#drawtheme) · [hasThemeArt](#hasthemeart) · [blendsAlpha](#blendsalpha) · [strokesNatively](#strokesnatively) · [dashesNatively](#dashesnatively) · [strokeNative](#strokenative) · [strokeNativeRGB](#strokenativergb) · [strokeNativeRGBA](#strokenativergba)
 
 ### fillRect
 
@@ -307,6 +307,20 @@ void fillPolygonRGBA(i16* xy, i32 n, i32 red, i32 green, i32 blue, i32 alpha)
 
 [`fillPolygonRGB`](#fillpolygonrgb) with an alpha. The polygon must still be
 convex.
+
+### fillPolygonFxRGBA
+
+```c
+optional void fillPolygonFxRGBA(i32* xy, i32 n, i32 red, i32 green, i32 blue, i32 alpha)
+```
+
+The same convex polygon with sub-pixel vertices: `xy` is x,y,x,y… in sixteenths
+of a pixel. Optional: a backend with a vector rasteriser (AppKit, GTK, the web,
+iOS) answers it, and its antialiasing smooths the edge. One without (GEM, GDI,
+Android for now) leaves it out, and
+[`UXPainter`](/compiler/api/uxkit/uxpainter/) rounds the points to whole pixels
+and calls [`fillPolygonRGBA`](#fillpolygonrgba) instead. Call it through
+`UXPainter.fillPolygonFx`, which makes that choice for you.
 
 ### fillTriangle
 

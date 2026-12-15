@@ -3587,6 +3587,18 @@ void ux_gtk_poly(short* xy, int n, int r, int g, int b, int a)
     cairo_close_path(gCr);
     cairo_fill(gCr);
     }
+/* The same polygon with sub-pixel vertices, in 1/16 px, so a flattened curve keeps its precision. */
+void ux_gtk_poly_fx(int* xy, int n, int r, int g, int b, int a)
+    {
+    if (!gCr || n < 3)
+        return;
+    setRGBA(r, g, b, a);
+    cairo_move_to(gCr, xy[0] / 16.0, xy[1] / 16.0);
+    for (int i = 1; i < n; i++)
+        cairo_line_to(gCr, xy[i * 2] / 16.0, xy[i * 2 + 1] / 16.0);
+    cairo_close_path(gCr);
+    cairo_fill(gCr);
+    }
 /* The distance from the top of the line — the y a drawText is handed — down to the baseline: cairo's
  * ascent for the face and size, with 0.8 of the em as the floor for a face that reports nothing.  The
  * three entries below and ux_gtk_text_ascent all come through it, so the number a caller converts a

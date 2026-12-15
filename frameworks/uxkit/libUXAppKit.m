@@ -3525,6 +3525,19 @@ void ux_ak_poly(const short* xy, int n, int r, int g, int b, int a)
     [p closePath];
     [p fill];
     }
+// The same polygon with sub-pixel vertices, in 1/16 px, so a flattened curve keeps its precision.
+void ux_ak_poly_fx(const int* xy, int n, int r, int g, int b, int a)
+    {
+    if (n < 3)
+        return;
+    [[NSColor colorWithRed:r / 255.0 green:g / 255.0 blue:b / 255.0 alpha:a / 255.0] setFill];
+    NSBezierPath* p = [NSBezierPath bezierPath];
+    [p moveToPoint:NSMakePoint(xy[0] / 16.0, xy[1] / 16.0)];
+    for (int i = 1; i < n; i++)
+        [p lineToPoint:NSMakePoint(xy[i * 2] / 16.0, xy[i * 2 + 1] / 16.0)];
+    [p closePath];
+    [p fill];
+    }
 // Stroke a path NATIVELY: build an NSBezierPath from the op run and let Cocoa stroke it.  This is
 // the whole point of the native path — Cocoa draws the CURVE, not a polyline approximation of it, at
 // sub-pixel precision with its own joins, so the silhouette is a true offset of the bezier instead of

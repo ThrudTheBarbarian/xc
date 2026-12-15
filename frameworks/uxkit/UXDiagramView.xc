@@ -408,8 +408,10 @@ class UXDiagramView : UXView
         i32 ry = h / 2;
         i32 cx = x + rx;
         i32 cy = y + ry;
-        i32 kx = (rx * 552) / 1000;
-        i32 ky = (ry * 552) / 1000;
+        // The Bezier circle constant 0.5523, ROUNDED to a whole pixel (a path's coordinates are whole
+        // pixels): truncating it left a radius-5 disc 0.4px out of round where rounding leaves 0.13.
+        i32 kx = (rx * 552 + 500) / 1000;
+        i32 ky = (ry * 552 + 500) / 1000;
         p.moveTo((i16)(cx + rx), (i16)cy);
         p.curveTo((i16)(cx + rx), (i16)(cy + ky), (i16)(cx + kx), (i16)(cy + ry), (i16)cx, (i16)(cy + ry));
         p.curveTo((i16)(cx - kx), (i16)(cy + ry), (i16)(cx - rx), (i16)(cy + ky), (i16)(cx - rx), (i16)cy);

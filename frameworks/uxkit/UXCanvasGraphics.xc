@@ -200,6 +200,27 @@ class UXCanvasGraphics : Object<UXGraphics>
         {
         self.polyRGBA(xy, n, red, green, blue, alpha);
         }
+    // Sub-pixel vertices (1/16 px): the canvas takes fractional coordinates and antialiases them.
+    void fillPolygonFxRGBA(i32* xy, i32 n, i32 red, i32 green, i32 blue, i32 alpha)
+        {
+        if (n < (i32)3)
+            {
+            return;
+            }
+        i32 ox = (i32)origin.x * (i32)16;
+        i32 oy = (i32)origin.y * (i32)16;
+        for (i32 i = (i32)0; i < n; i = i + (i32)1)
+            {
+            xy[i * (i32)2] = xy[i * (i32)2] + ox;
+            xy[i * (i32)2 + (i32)1] = xy[i * (i32)2 + (i32)1] + oy;
+            }
+        ux_fill_poly_fx(xy, n, red, green, blue, alpha);
+        for (i32 i = (i32)0; i < n; i = i + (i32)1)
+            {
+            xy[i * (i32)2] = xy[i * (i32)2] - ox;
+            xy[i * (i32)2 + (i32)1] = xy[i * (i32)2 + (i32)1] - oy;
+            }
+        }
     void polyRGBA(i16* xy, i32 n, i32 red, i32 green, i32 blue, i32 alpha)
         {
         if (n < (i32)3)

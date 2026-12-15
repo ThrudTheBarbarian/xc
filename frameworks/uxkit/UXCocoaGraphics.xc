@@ -32,6 +32,7 @@ i32 ux_ak_text_width_weight(u8* s, u8* family, i32 size, i32 weight, i32 italic)
 i32 ux_ak_text_ascent(u8* family, i32 size, i32 weight, i32 italic); // top of the line -> baseline
 void ux_ak_tri(i32 x0, i32 y0, i32 x1, i32 y1, i32 x2, i32 y2, i32 r, i32 g, i32 b);
 void ux_ak_poly(i16* xy, i32 n, i32 r, i32 g, i32 b, i32 a); // the general filled polygon
+void ux_ak_poly_fx(i32* xy, i32 n, i32 r, i32 g, i32 b, i32 a); // the same, vertices in 1/16 px
 // Native stroking: Cocoa draws the curve itself, sub-pixel, with its own joins and caps, and dashes
 // it too — `dash`/`ndash`/`phase` is the run in device points (ndash 0 = solid).
 void ux_ak_stroke_path(i32* ops, i32 n, double width, i32 startCap, i32 endCap, i32 join,
@@ -219,6 +220,28 @@ class UXCocoaGraphics : Object<UXGraphics>
     void fillPolygonRGBA(i16* xy, i32 n, i32 red, i32 green, i32 blue, i32 alpha)
         {
         self.polyRGBA(xy, n, red, green, blue, alpha);
+        }
+    // Sub-pixel vertices (1/16 px): NSBezierPath takes CGFloat points, so they reach CoreGraphics as
+    // they are and its antialiasing does the rest.  The origin shift is applied in the same units.
+    void fillPolygonFxRGBA(i32* xy, i32 n, i32 red, i32 green, i32 blue, i32 alpha)
+        {
+        if (n < (i32)3)
+            {
+            return;
+            }
+        i32 ox = (i32)origin.x * (i32)16;
+        i32 oy = (i32)origin.y * (i32)16;
+        for (i32 i = (i32)0; i < n; i = i + (i32)1)
+            {
+            xy[i * (i32)2] = xy[i * (i32)2] + ox;
+            xy[i * (i32)2 + (i32)1] = xy[i * (i32)2 + (i32)1] + oy;
+            }
+        ux_ak_poly_fx(xy, n, red, green, blue, alpha);
+        for (i32 i = (i32)0; i < n; i = i + (i32)1) // leave the caller's points as they were
+            {
+            xy[i * (i32)2] = xy[i * (i32)2] - ox;
+            xy[i * (i32)2 + (i32)1] = xy[i * (i32)2 + (i32)1] - oy;
+            }
         }
     void polyRGBA(i16* xy, i32 n, i32 r, i32 g, i32 b, i32 a)
         {

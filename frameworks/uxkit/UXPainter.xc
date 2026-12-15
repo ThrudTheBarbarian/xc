@@ -18,6 +18,7 @@
 #import "UXGradient.xc"
 #import "UXColor.xc"
 #import "UXGeometry.xc"
+#import <Math.xc>
 
 // The flattened centreline of the path being stroked, in 1/16 px.
 #define UX_FLAT_MAX 2000
@@ -74,6 +75,12 @@ class UXPainter
     // a stroke emits a piece per segment and this is on the hot path of every repaint.
     static void fillShape(UXGraphics* g, UXShapePath* p, i32 colour)
         {
+        if (UXPainter.isRGB(colour) && UXPainter.fillShapeFx(g, p, (colour >> (i32)16) & (i32)255,
+                                                             (colour >> (i32)8) & (i32)255, colour & (i32)255,
+                                                             UXPainter.alphaOf(colour)))
+            {
+            return;
+            }
         i32 n = UXPainter.flatten(p);
         if (n < (i32)3)
             {
@@ -92,6 +99,10 @@ class UXPainter
         }
     static void fillShapeRGBA(UXGraphics* g, UXShapePath* p, i32 r, i32 gr, i32 b, i32 a)
         {
+        if (UXPainter.fillShapeFx(g, p, r, gr, b, a))
+            {
+            return;
+            }
         i32 n = UXPainter.flatten(p);
         if (n >= (i32)3)
             {
@@ -156,6 +167,89 @@ class UXPainter
     static void fillRoundRectRGB(UXGraphics* g, UXRect r, i32 radius, i32 rr, i32 gg, i32 bb)
         {
         UXPainter.fillRoundRectRGBA(g, r, radius, rr, gg, bb, (i32)255);
+        }
+    // Fill a shape at the flattener's own SUB-PIXEL precision, where the backend can take it (false
+    // when it cannot, and the caller rounds to whole pixels instead).  This is what keeps a small
+    // filled curve round: the flattener places its points within a quarter pixel of the curve, and
+    // rounding them to whole pixels afterwards moved each by up to 0.7px — a 20px disc came out as a
+    // visible dozen-sided polygon however finely it had been flattened.
+    static bool fillShapeFx(UXGraphics* g, UXShapePath* p, i32 r, i32 gr, i32 b, i32 a)
+        {
+        callback f void(i32* xy, i32 n, i32 red, i32 green, i32 blue, i32 alpha) = &g.fillPolygonFxRGBA;
+        if (!f)
+            {
+            return false;
+            }
+        i32 fxn = p.flattenFx(&gUXFlatFx[(i32)0], (i32)UX_FLAT_MAX);
+        i32 n = (i32)0;
+        for (i32 i = (i32)0; i < fxn; i = i + (i32)1)
+            {
+            i32 x = gUXFlatFx[i * (i32)2];
+            if (x == (i32)UX_FX_MOVE || x == (i32)UX_FX_CLOSE)
+                {
+                continue;
+                }
+            gUXPaintFx[n * (i32)2] = x;
+            gUXPaintFx[n * (i32)2 + (i32)1] = gUXFlatFx[i * (i32)2 + (i32)1];
+            n = n + (i32)1;
+            }
+        if (n >= (i32)3)
+            {
+            f(&gUXPaintFx[(i32)0], n, r, gr, b, a);
+            }
+        return true;
+        }
+    // A convex polygon the caller has already worked out at SUB-PIXEL precision: xy is x,y,x,y... in
+    // 1/16 px (UX_FX).  For a fine polygon an app builds itself (a disc as 40 points, say), which a
+    // UXShapePath cannot carry because its coordinates are whole pixels.  Drawn at that precision
+    // where the backend fills finely (fillPolygonFxRGBA), else rounded to whole pixels.
+    static void fillPolygonFx(UXGraphics* g, i32* xy, i32 n, i32 r, i32 gr, i32 b, i32 a)
+        {
+        if (n < (i32)3)
+            {
+            return;
+            }
+        callback f void(i32* xy, i32 n, i32 red, i32 green, i32 blue, i32 alpha) = &g.fillPolygonFxRGBA;
+        if (f)
+            {
+            f(xy, n, r, gr, b, a);
+            return;
+            }
+        i32 m = n < (i32)128 ? n : (i32)128;
+        for (i32 i = (i32)0; i < m; i = i + (i32)1)
+            {
+            gUXPaintXY[i * (i32)2] = (i16)UXPainter.fxToPx(xy[i * (i32)2]);
+            gUXPaintXY[i * (i32)2 + (i32)1] = (i16)UXPainter.fxToPx(xy[i * (i32)2 + (i32)1]);
+            }
+        g.fillPolygonRGBA(&gUXPaintXY[(i32)0], m, r, gr, b, a);
+        }
+    // A filled ELLIPSE at sub-pixel precision: centre (cx,cy) and radii in pixels, fractions welcome.
+    // A UXShapePath can only hold whole-pixel control points, which leave a small disc up to 0.4px out
+    // of round however finely it is flattened; this places its vertices on the true ellipse, as many
+    // as its size needs for every chord to stay within an eighth of a pixel of it.  For a disc that
+    // must look round at any size: a go stone, a dot, a marker.
+    static void fillEllipseFx(UXGraphics* g, double cx, double cy, double rx, double ry, i32 r, i32 gr, i32 b, i32 a)
+        {
+        if (rx <= 0.0 || ry <= 0.0)
+            {
+            return;
+            }
+        double big = rx > ry ? rx : ry;
+        // the chord sag r(1 - cos(pi/n)) within 1/8 px
+        double c = 1.0 - 0.125 / big;
+        i32 n = (i32)8;
+        if (c > -1.0 && c < 1.0)
+            {
+            n = (i32)Math.ceil(3.141592653589793 / Math.acos(c));
+            }
+        n = n < (i32)8 ? (i32)8 : (n > (i32)UX_FLAT_MAX ? (i32)UX_FLAT_MAX : n);
+        for (i32 k = (i32)0; k < n; k = k + (i32)1)
+            {
+            double t = 6.283185307179586 * (double)k / (double)n;
+            gUXPaintFx[k * (i32)2] = (i32)Math.floor((cx + rx * Math.cos(t)) * 16.0 + 0.5);
+            gUXPaintFx[k * (i32)2 + (i32)1] = (i32)Math.floor((cy + ry * Math.sin(t)) * 16.0 + 0.5);
+            }
+        UXPainter.fillPolygonFx(g, &gUXPaintFx[(i32)0], n, r, gr, b, a);
         }
     // Copy a path's points into the flat x,y array the seam takes, flattening curves on the way.
     //
@@ -833,6 +927,9 @@ class UXPainter
     i16 gUXPaintXY[256];
 i32 gUXOps[2048];
 i32 gUXFlatFx[4000];
+// The same outline at SUB-PIXEL precision (1/16 px), for a backend that fills polygons that finely
+// (UXGraphics.fillPolygonFxRGBA): the flattener's own points, not snapped to whole pixels.
+i32 gUXPaintFx[4000];
 // The dash run on its way to a backend that can dash: filled from the path for each stroke call, so
 // nothing about it is remembered between calls — which is the property the phase depends on.
 i32 gUXDash[UX_DASH_MAX];

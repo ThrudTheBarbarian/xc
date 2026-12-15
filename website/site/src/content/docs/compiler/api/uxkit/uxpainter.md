@@ -118,7 +118,7 @@ The result is a set of **bands**. 24 is smooth at widget size, and the cost is
 
 ## Topics
 
-[fillShape](#fillshape) · [fillShapeRGB](#fillshapergb) · [strokePath](#strokepath) · [strokeOutlined](#strokeoutlined) · [fillShapeRadial](#fillshaperadial) · [fillRoundRectRGBA](#fillroundrectrgba)
+[fillShape](#fillshape) · [fillShapeRGB](#fillshapergb) · [fillPolygonFx](#fillpolygonfx) · [fillEllipseFx](#fillellipsefx) · [strokePath](#strokepath) · [strokeOutlined](#strokeoutlined) · [fillShapeRadial](#fillshaperadial) · [fillRoundRectRGBA](#fillroundrectrgba)
 
 ### fillShape
 
@@ -127,7 +127,14 @@ static void fillShape(UXGraphics* g, UXShapePath* p, i32 colour)
 ```
 
 Fill a path. Curves are flattened first, so a curved path fills as the polyline
-that approximates it.
+that approximates it, within a quarter of a pixel. On a backend that fills
+polygons at sub-pixel precision ([`fillPolygonFxRGBA`](/compiler/api/uxkit/uxgraphics/#fillpolygonfxrgba):
+AppKit, GTK, the web and iOS), the flattened points reach it as they are, so a
+small filled curve stays round. Elsewhere they are rounded to whole pixels.
+
+A path's own coordinates, its control points included, are whole pixels, which
+leaves a small curve-built disc up to about 0.4 pixel out of round. For a disc or
+ellipse that must be round at any size, use [`fillEllipseFx`](#fillellipsefx).
 
 `colour` is a **pen index or a packed RGB**. The painter tells them apart and
 calls the matching seam entry, so one signature covers a 16-colour palette and a
@@ -140,6 +147,34 @@ static void fillShapeRGB(UXGraphics* g, UXShapePath* p, i32 r, i32 gr, i32 b)
 ```
 
 Fill in an explicit colour, when you have components instead of a packed value.
+
+### fillPolygonFx
+
+```c
+static void fillPolygonFx(UXGraphics* g, i32* xy, i32 n, i32 r, i32 gr, i32 b, i32 a)
+```
+
+Fill a convex polygon whose vertices you have worked out at sub-pixel precision:
+`xy` is x,y,x,y… in sixteenths of a pixel. Use it for a fine polygon a
+[`UXShapePath`](/compiler/api/uxkit/uxshapepath/) can't carry, since a path's
+coordinates are whole pixels. Drawn at that precision where the backend can, and
+rounded to whole pixels where it can't.
+
+### fillEllipseFx
+
+```c
+static void fillEllipseFx(UXGraphics* g, double cx, double cy, double rx, double ry, i32 r, i32 gr, i32 b, i32 a)
+```
+
+Fill an ellipse with centre (`cx`, `cy`) and radii `rx`, `ry` in pixels;
+fractions are fine. Its vertices are on the true ellipse, as many as its size
+needs for every chord to stay within an eighth of a pixel of it (20 for a
+20-pixel disc), so it is round at any size. Use it for dots, markers and game
+pieces.
+
+```c
+UXPainter.fillEllipseFx(g, 20.0, 20.0, 10.0, 10.0, 0, 0, 0, 255); // a 20px black disc
+```
 
 ### strokePath
 
