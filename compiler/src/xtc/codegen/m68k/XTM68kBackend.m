@@ -983,10 +983,10 @@ static NSString* m68kSym(NSString* name)
         {
         [out appendString:
                  @"\t.globl\t_xtc_count\n_xtc_count:\n"
-                 @"\tmove.l\t4(sp),a0\n"
-                 @"\tmoveq\t#0,d0\n"
-                 @"\tmove.w\t-14(a0),d0\n"
-                 @"\trts\n\n"];
+                 // More than 65535 elements cannot be returned in the u16 a
+                 // `.length` is here, so it stops the program instead
+                 // (#1582). As the port.
+                 @"\tmove.l\t4(sp),a0\n\tmoveq\t#0,d0\n\tmove.w\t-14(a0),d0\n\tcmp.w\t#$FFFF,d0\n\tbne.s\t.xc_ret\n\tmove.l\t-18(a0),d0\n\tcmp.l\t#$FFFF,d0\n\tbhi.s\t.xc_big\n.xc_ret:\n\trts\n.xc_big:\n\tlea\t.xc_msg,a0\n\tmove.l\ta0,-(sp)\n\tmove.w\t#9,-(sp)\n\ttrap\t#1\n\taddq.l\t#6,sp\n\tmove.w\t#$FFD9,-(sp)\n\tmove.w\t#$4C,-(sp)\n\ttrap\t#1\n.xc_msg:\n\t.dc.b\t$78,$63,$63,$3A,$20,$2E,$6C,$65,$6E,$67,$74,$68\n\t.dc.b\t$3A,$20,$6D,$6F,$72,$65,$20,$74,$68,$61,$6E,$20\n\t.dc.b\t$36,$35,$35,$33,$35,$20,$65,$6C,$65,$6D,$65,$6E\n\t.dc.b\t$74,$73,$0D,$0A,$00\n\t.even\n\n"];
         }
     // Heap allocator + deallocator over GEMDOS Malloc/Mfree. 10-byte header:
     // [count:2][elemSize:2][dealloc:4][refcount:2]; obj=base+10 (refcount at
@@ -1001,26 +1001,13 @@ static NSString* m68kSym(NSString* name)
                   "; the inline ARC changes. See private:docs/Design/weak-refs-intrusive.md.\n"
                   "\t.globl\t_xtc_alloc\n_xtc_alloc:\n"
                   "\tjsr\t__xtc_stack_check\n"
-                  "\tmove.l\t4(sp),d0\n\tmove.l\t8(sp),d1\n\tjsr\t__mulsi3\n" // d0 = count*stride
-                  "\tmove.l\td0,d1\n\tadd.l\t#14,d0\n"                        // d1 = body size; d0 += header
-                  // Save the body size ACROSS the GEMDOS Malloc trap on the stack — GEMDOS
-                  // clobbers d0-d2 (xst preserves d1 but not d2, which silently corrupted the
-                  // zero count and trashed the heap), so a register can't be trusted here.
-                  "\tmove.l\td1,-(sp)\n"                                                    // save body size
-                  "\tmove.l\td0,-(sp)\n\tmove.w\t#$48,-(sp)\n\ttrap\t#1\n\taddq.l\t#6,sp\n" // Malloc
-                  "\tmove.l\t(sp)+,d2\n"                                                    // restore body size → d2
-                  "\ttst.l\td0\n\tble.s\t.xa_fail\n"
-                  "\tmove.l\td0,a0\n"
-                  "\tmove.w\t6(sp),(a0)\n\tmove.w\t10(sp),2(a0)\n"                // count, elemSize (low words)
-                  "\tmove.l\t12(sp),4(a0)\n\tclr.l\t8(a0)\n\tmove.w\t#1,12(a0)\n" // dealloc; weak_head=0; refcount=1
-                  "\tadd.l\t#14,d0\n\tmove.l\td0,a1\n"                            // d0 = obj = base+14; a1 = zero cursor
-                  ".xa_zl:\n\ttst.l\td2\n\tbeq.s\t.xa_done\n\tclr.b\t(a1)+\n\tsubq.l\t#1,d2\n\tbra.s\t.xa_zl\n"
-                  ".xa_done:\n\trts\n"
-                  // A Malloc with no room (#925) stops the program, as the
-                  // other targets do, instead of returning an object at
-                  // address 0: the message through Cconws, then Pterm with
-                  // ENSMEM (-39). As the port.
-                  ".xa_fail:\n\tlea\t.xa_oom,a0\n\tmove.l\ta0,-(sp)\n\tmove.w\t#9,-(sp)\n\ttrap\t#1\n\taddq.l\t#6,sp\n\tmove.w\t#$FFD9,-(sp)\n\tmove.w\t#$4C,-(sp)\n\ttrap\t#1\n.xa_oom:\n\t.dc.b\t$78,$63,$63,$3A,$20,$6F,$75,$74,$20,$6F,$66,$20\n\t.dc.b\t$6D,$65,$6D,$6F,$72,$79,$0D,$0A,$00\n\t.even\n\n"];
+                  // A count of 65535 or more keeps its whole 32-bit value in
+                  // four bytes before the header, whose 16-bit count then
+                  // reads $FFFF (#1582). An array of more than 65535
+                  // INSTANCES stops the program, since dealloc steps them
+                  // with a 16-bit count; so does a Malloc with no room
+                  // (#925). As the port.
+                  "\tmove.l\t4(sp),d0\n\tmove.l\t8(sp),d1\n\tjsr\t__mulsi3\n\tmove.l\td0,d1\n\tadd.l\t#14,d0\n\tcmp.l\t#$FFFF,4(sp)\n\tbcs.s\t.xa_sz\n\ttst.l\t12(sp)\n\tbeq.s\t.xa_lg\n\tcmp.l\t#$FFFF,4(sp)\n\tbne.s\t.xa_big\n.xa_lg:\n\taddq.l\t#4,d0\n.xa_sz:\n\tmove.l\td1,-(sp)\n\tmove.l\td0,-(sp)\n\tmove.w\t#$48,-(sp)\n\ttrap\t#1\n\taddq.l\t#6,sp\n\tmove.l\t(sp)+,d2\n\ttst.l\td0\n\tble.s\t.xa_fail\n\tmove.l\td0,a0\n\tcmp.l\t#$FFFF,4(sp)\n\tbcs.s\t.xa_hd\n\tmove.l\t4(sp),(a0)+\n\tmove.w\t#$FFFF,(a0)\n\tbra.s\t.xa_hw\n.xa_hd:\n\tmove.w\t6(sp),(a0)\n.xa_hw:\n\tmove.w\t10(sp),2(a0)\n\tmove.l\t12(sp),4(a0)\n\tclr.l\t8(a0)\n\tmove.w\t#1,12(a0)\n\tmove.l\ta0,d0\n\tadd.l\t#14,d0\n\tmove.l\td0,a1\n.xa_zl:\n\ttst.l\td2\n\tbeq.s\t.xa_done\n\tclr.b\t(a1)+\n\tsubq.l\t#1,d2\n\tbra.s\t.xa_zl\n.xa_done:\n\trts\n.xa_big:\n\tlea\t.xa_cnt,a0\n\tbra.s\t.xa_msg\n.xa_fail:\n\tlea\t.xa_oom,a0\n.xa_msg:\n\tmove.l\ta0,-(sp)\n\tmove.w\t#9,-(sp)\n\ttrap\t#1\n\taddq.l\t#6,sp\n\tmove.w\t#$FFD9,-(sp)\n\tmove.w\t#$4C,-(sp)\n\ttrap\t#1\n.xa_oom:\n\t.dc.b\t$78,$63,$63,$3A,$20,$6F,$75,$74,$20,$6F,$66,$20\n\t.dc.b\t$6D,$65,$6D,$6F,$72,$79,$0D,$0A,$00\n.xa_cnt:\n\t.dc.b\t$78,$63,$63,$3A,$20,$6E,$65,$77,$3A,$20,$6D,$6F\n\t.dc.b\t$72,$65,$20,$74,$68,$61,$6E,$20,$36,$35,$35,$33\n\t.dc.b\t$35,$20,$69,$6E,$73,$74,$61,$6E,$63,$65,$73,$0D\n\t.dc.b\t$0A,$00\n\t.even\n\n"];
         }
     // The class-array arena's side of the runtime (#636). As the port's
     // emitClassArenaHelpers: __xtc_ca_owner keeps every register but a0.
@@ -1070,12 +1057,12 @@ static NSString* m68kSym(NSString* name)
                   "\tmove.l\t-8(a6),-(sp)\n\tmove.l\t8(a6),a0\n\tmove.l\t-10(a0),a1\n\tjsr\t(a1)\n\taddq.l\t#4,sp\n" // dealloc(eltptr)
                   "\tmove.w\t-4(a6),d0\n\text.l\td0\n\tadd.l\td0,-8(a6)\n"                                           // eltptr += elemSize
                   "\tsubq.w\t#1,-2(a6)\n\tbra.s\t.xd_loop\n"
-                  ".xd_free:\n\tmove.l\t8(a6),d0\n\tsub.l\t#14,d0\n"]; // base = obj-14
+                  ".xd_free:\n\tmove.l\t8(a6),a0\n\tmove.l\ta0,d0\n\tsub.l\t#14,d0\n\tcmp.w\t#$FFFF,-14(a0)\n\tbne.s\t.xd_b1\n\tsubq.l\t#4,d0\n.xd_b1:\n"]; // base = obj-14
         // An array in the class-array arena (#636) goes back to it, not to
         // GEMDOS. As the port.
         if (gClassArena)
             [out appendString:@"\tmove.l\td0,-(sp)\n\tjsr\t_xtc_classarray_free\n\taddq.l\t#4,sp\n\ttst.b\td0\n\tbne.s\t.xd_out\n"
-                               "\tmove.l\t8(a6),d0\n\tsub.l\t#14,d0\n"];
+                               "\tmove.l\t8(a6),a0\n\tmove.l\ta0,d0\n\tsub.l\t#14,d0\n\tcmp.w\t#$FFFF,-14(a0)\n\tbne.s\t.xd_b2\n\tsubq.l\t#4,d0\n.xd_b2:\n"];
         [out appendString:@"\tmove.l\td0,-(sp)\n\tmove.w\t#$49,-(sp)\n\ttrap\t#1\n\taddq.l\t#6,sp\n"];
         if (gClassArena)
             [out appendString:@".xd_out:\n"];

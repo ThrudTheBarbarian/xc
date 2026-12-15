@@ -273,6 +273,10 @@ _xtc_count:
 	.section	.rodata.str1.4,"aMS",%progbits,1
 	.align	2
 .LC0:
+	.ascii	"xcc: new: %lu elements of %lu bytes is past 4 GB\012"
+	.ascii	"\000"
+	.align	2
+.LC1:
 	.ascii	"xcc: out of memory (%lu x %lu bytes)\012\000"
 	.text
 	.align	2
@@ -284,43 +288,52 @@ _xtc_alloc:
 	@ args = 0, pretend = 0, frame = 0
 	@ frame_needed = 0, uses_anonymous_args = 0
 	push	{r4, r5, r6, lr}
-	mov	r5, r1
-	mul	r1, r1, r0
-	mov	r4, r0
-	mov	r0, #1
+	subs	r4, r1, #0
+	mov	r5, r0
 	mov	r6, r2
+	beq	.L47
+	umull	r2, r3, r4, r0
+	cmp	r3, #0
+	ldrne	r0, .L60
+	ldrne	r1, .L60+4
+	bne	.L58
+.L47:
+	mul	r1, r5, r4
+	mov	r0, #1
 	cmp	r1, #256
 	movcc	r1, #256
 	add	r1, r1, #24
 	bl	calloc
 	cmp	r0, #0
-	beq	.L49
+	beq	.L59
 	movw	r3, #20290
 	mov	r2, #0
 	movt	r3, 22612
-	str	r5, [r0, #4]
+	str	r4, [r0, #4]
 	str	r3, [r0]
 	mov	r3, #1
-	str	r4, [r0, #8]
+	str	r5, [r0, #8]
 	add	r0, r0, #24
 	str	r6, [r0, #-12]
 	str	r2, [r0, #-8]
 	strh	r3, [r0, #-2]	@ movhi
 	pop	{r4, r5, r6, pc}
-.L49:
-	ldr	r0, .L50
-	mov	r3, r5
-	ldr	r1, .L50+4
-	mov	r2, r4
+.L59:
+	ldr	r0, .L60
+	ldr	r1, .L60+8
+.L58:
 	ldr	r0, [r0]
+	mov	r3, r4
+	mov	r2, r5
 	ldr	r0, [r0, #12]
 	bl	fprintf
 	bl	abort
-.L51:
+.L61:
 	.align	2
-.L50:
+.L60:
 	.word	_impure_ptr
 	.word	.LC0
+	.word	.LC1
 	.size	_xtc_alloc, .-_xtc_alloc
 	.align	2
 	.global	_xtc_alloc_classarray
@@ -332,7 +345,7 @@ _xtc_alloc_classarray:
 	@ frame_needed = 0, uses_anonymous_args = 0
 	push	{r4, r5, r6, r7, r8, r9, r10, lr}
 	mul	r9, r1, r0
-	ldr	r7, .L97
+	ldr	r7, .L107
 	mov	r6, r1
 	mov	r8, r2
 	mov	r5, r0
@@ -341,35 +354,35 @@ _xtc_alloc_classarray:
 	add	r3, r7, #400
 	movcc	r9, #16
 	add	r1, r9, #24
-.L93:
+.L103:
 	ldrex	r4, [r3]
 	strex	r0, r2, [r3]
 	cmp	r0, #0
-	bne	.L93
+	bne	.L103
 	cmp	r4, #0
 	dmb	ish
-	bne	.L93
+	bne	.L103
 	cmp	r1, #2048
-	bhi	.L54
+	bhi	.L64
 	cmp	r1, #16
-	bls	.L55
+	bls	.L65
 	mov	r3, #16
-.L56:
+.L66:
 	lsl	r3, r3, #1
 	add	r4, r4, #1
 	cmp	r1, r3
-	bhi	.L56
+	bhi	.L66
 	add	r2, r7, r4, lsl #2
 	mov	r9, #16
 	lsl	r9, r9, r4
 	ldr	r3, [r2, #404]
 	cmp	r3, #0
-	beq	.L57
+	beq	.L67
 	ldr	r1, [r3]
 	cmp	r9, #0
 	str	r1, [r2, #404]
-	beq	.L58
-.L71:
+	beq	.L68
+.L81:
 	cmp	r9, #0
 	mov	r0, r3
 	movne	r2, r9
@@ -377,7 +390,7 @@ _xtc_alloc_classarray:
 	mov	r1, #0
 	bl	memset
 	mov	r3, r0
-.L58:
+.L68:
 	movw	r1, #20290
 	mov	r2, #0
 	movt	r1, 22612
@@ -392,47 +405,47 @@ _xtc_alloc_classarray:
 	str	r2, [r3, #16]
 	strh	r1, [r3, #22]	@ movhi
 	pop	{r4, r5, r6, r7, r8, r9, r10, pc}
-.L54:
+.L64:
 	add	r9, r9, #4096
 	add	r9, r9, #23
 	lsr	r9, r9, #12
 	mov	r0, r9
 	bl	xt_ca_pages
 	subs	r3, r0, #0
-	beq	.L65
+	beq	.L75
 	ldr	lr, [r7, #4]
 	dmb	ish
 	cmp	lr, #0
-	ble	.L66
-	ldr	r1, .L97+4
+	ble	.L76
+	ldr	r1, .L107+4
 	sub	r0, r1, #64
-	b	.L68
-.L95:
+	b	.L78
+.L105:
 	add	r4, r4, #1
 	cmp	lr, r4
-	beq	.L66
-.L68:
+	beq	.L76
+.L78:
 	ldr	r2, [r1], #4
 	ldr	ip, [r0], #4
 	sub	r2, r3, r2
 	cmp	r2, ip
-	bcs	.L95
-.L67:
+	bcs	.L105
+.L77:
 	cmp	r9, #0
 	lsr	r2, r2, #12
-	beq	.L58
+	beq	.L68
 	add	r4, r7, r4, lsl #2
 	add	r9, r9, r2
 	ldr	r1, [r4, #200]
 	add	r9, r1, r9, lsl #2
 	add	r1, r1, r2, lsl #2
 	add	r2, r2, #1
-.L69:
+.L79:
 	str	r2, [r1], #4
 	cmp	r9, r1
-	bne	.L69
-	b	.L58
-.L65:
+	bne	.L79
+	b	.L68
+.L75:
 	mov	r3, #0
 	dmb	ish
 	mov	r2, r8
@@ -441,30 +454,30 @@ _xtc_alloc_classarray:
 	str	r3, [r7, #400]
 	pop	{r4, r5, r6, r7, r8, r9, r10, lr}
 	b	_xtc_alloc
-.L57:
+.L67:
 	mov	r0, #1
 	bl	xt_ca_pages
 	subs	r3, r0, #0
-	beq	.L65
+	beq	.L75
 	ldr	r10, [r7, #4]
 	dmb	ish
 	cmp	r10, #0
-	ble	.L60
-	ldr	r0, .L97+4
+	ble	.L70
+	ldr	r0, .L107+4
 	mov	r1, #0
 	sub	ip, r0, #64
-	b	.L62
-.L96:
+	b	.L72
+.L106:
 	add	r1, r1, #1
 	cmp	r10, r1
-	beq	.L60
-.L62:
+	beq	.L70
+.L72:
 	ldr	r2, [r0], #4
 	ldr	lr, [ip], #4
 	sub	r2, r3, r2
 	cmp	r2, lr
-	bcs	.L96
-.L61:
+	bcs	.L106
+.L71:
 	add	r1, r7, r1, lsl #2
 	add	ip, r3, #4096
 	lsr	r2, r2, #12
@@ -474,44 +487,44 @@ _xtc_alloc_classarray:
 	add	r0, r1, r9
 	cmp	ip, r0
 	str	r10, [lr, r2, lsl #2]
-	bcc	.L58
+	bcc	.L68
 	lsl	r4, r4, #2
 	mov	r2, r1
 	add	r1, r7, r4
 	ldr	r1, [r1, #404]
-.L63:
+.L73:
 	add	r0, r0, r9
 	mov	lr, r1
 	cmp	ip, r0
 	mov	r1, r2
 	str	lr, [r2], r9
-	bcs	.L63
+	bcs	.L73
 	add	r4, r7, r4
 	str	r1, [r4, #404]
-	b	.L58
-.L66:
+	b	.L68
+.L76:
 	ldr	r2, [r7, #200]
 	mov	r4, #16
 	sub	r2, r3, r2
-	b	.L67
-.L55:
+	b	.L77
+.L65:
 	ldr	r3, [r7, #404]
 	cmp	r3, #0
 	moveq	r4, r3
 	moveq	r9, #16
-	beq	.L57
+	beq	.L67
 	ldr	r2, [r3]
 	mov	r9, #16
 	str	r2, [r7, #404]
-	b	.L71
-.L60:
+	b	.L81
+.L70:
 	ldr	r2, [r7, #200]
 	mov	r1, #16
 	sub	r2, r3, r2
-	b	.L61
-.L98:
+	b	.L71
+.L108:
 	.align	2
-.L97:
+.L107:
 	.word	.LANCHOR0
 	.word	.LANCHOR0+136
 	.size	_xtc_alloc_classarray, .-_xtc_alloc_classarray
@@ -528,7 +541,7 @@ _xtc_classarray_block:
 	.size	_xtc_classarray_block, .-_xtc_classarray_block
 	.section	.rodata.str1.4
 	.align	2
-.LC1:
+.LC2:
 	.ascii	"xcc: a pointer into this array of instances is not "
 	.ascii	"supported: the array is larger than the class-array"
 	.ascii	" arena\012\000"
@@ -547,19 +560,19 @@ _xtc_ca_elem_check:
 	bl	xt_ca_array
 	cmp	r0, #0
 	popne	{r4, pc}
-	ldr	r3, .L107
+	ldr	r3, .L117
 	mov	r2, #109
 	mov	r1, #1
-	ldr	r0, .L107+4
+	ldr	r0, .L117+4
 	ldr	r3, [r3]
 	ldr	r3, [r3, #12]
 	bl	fwrite
 	bl	abort
-.L108:
+.L118:
 	.align	2
-.L107:
+.L117:
 	.word	_impure_ptr
-	.word	.LC1
+	.word	.LC2
 	.size	_xtc_ca_elem_check, .-_xtc_ca_elem_check
 	.align	2
 	.global	_xtc_weak_unregister
@@ -575,18 +588,18 @@ _xtc_weak_unregister:
 	bxeq	lr
 	ldr	r2, [r3]
 	cmp	r2, r0
-	beq	.L111
-.L112:
+	beq	.L121
+.L122:
 	mov	r3, #0
 	str	r3, [r0, #-8]
 	str	r3, [r0, #-4]
 	bx	lr
-.L111:
+.L121:
 	ldr	r2, [r0, #-4]
 	cmp	r2, #0
 	str	r2, [r3]
 	strne	r3, [r2, #-8]
-	b	.L112
+	b	.L122
 	.size	_xtc_weak_unregister, .-_xtc_weak_unregister
 	.align	2
 	.global	_xtc_weak_register
@@ -601,15 +614,15 @@ _xtc_weak_register:
 	mov	r5, r0
 	mov	r4, r1
 	cmp	r3, #0
-	beq	.L120
+	beq	.L130
 	ldr	r2, [r3]
 	cmp	r0, r2
-	beq	.L121
-.L122:
+	beq	.L131
+.L132:
 	mov	r3, #0
 	str	r3, [r5, #-8]
 	str	r3, [r5, #-4]
-.L120:
+.L130:
 	cmp	r4, #0
 	popeq	{r4, r5, r6, pc}
 	mov	r0, r4
@@ -619,8 +632,8 @@ _xtc_weak_register:
 	moveq	r1, r4
 	ldrh	r3, [r1, #-2]
 	cmp	r3, #49152
-	beq	.L142
-.L126:
+	beq	.L152
+.L136:
 	ldr	r2, [r1, #-24]
 	movw	r3, #20290
 	movt	r3, 22612
@@ -635,25 +648,25 @@ _xtc_weak_register:
 	strne	r3, [r2, #-8]
 	str	r5, [r1, #-8]
 	pop	{r4, r5, r6, pc}
-.L121:
+.L131:
 	ldr	r2, [r0, #-4]
 	cmp	r2, #0
 	str	r2, [r3]
 	strne	r3, [r2, #-8]
-	b	.L122
-.L142:
+	b	.L132
+.L152:
 	mov	r3, #256
-	b	.L127
-.L143:
+	b	.L137
+.L153:
 	ldr	r2, [r1, #-8]
 	subs	r3, r3, #1
 	sub	r1, r1, r2
-	beq	.L126
-.L127:
+	beq	.L136
+.L137:
 	ldrh	r2, [r1, #-2]
 	cmp	r2, #49152
-	beq	.L143
-	b	.L126
+	beq	.L153
+	b	.L136
 	.size	_xtc_weak_register, .-_xtc_weak_register
 	.align	2
 	.global	_xtc_weak_load
@@ -680,17 +693,17 @@ _xtc_weak_zero_for:
 	bxeq	lr
 	ldr	r3, [r0, #-8]
 	cmp	r3, #0
-	beq	.L147
+	beq	.L157
 	mov	r1, #0
-.L148:
+.L158:
 	mov	r2, r3
 	ldr	r3, [r3, #-4]
 	str	r1, [r2]
 	str	r1, [r2, #-8]
 	cmp	r3, #0
 	str	r1, [r2, #-4]
-	bne	.L148
-.L147:
+	bne	.L158
+.L157:
 	mov	r3, #0
 	str	r3, [r0, #-8]
 	bx	lr
@@ -705,72 +718,72 @@ _xtc_dealloc:
 	@ frame_needed = 0, uses_anonymous_args = 0
 	push	{r4, r5, r6, r7, r8, r9, r10, lr}
 	subs	r4, r0, #0
-	beq	.L157
+	beq	.L167
 	ldr	r3, [r4, #-8]
 	cmp	r3, #0
-	beq	.L159
+	beq	.L169
 	mov	r1, #0
-.L158:
+.L168:
 	mov	r2, r3
 	ldr	r3, [r3, #-4]
 	str	r1, [r2]
 	str	r1, [r2, #-8]
 	cmp	r3, #0
 	str	r1, [r2, #-4]
-	bne	.L158
-.L159:
+	bne	.L168
+.L169:
 	mov	r3, #0
 	str	r3, [r4, #-8]
-.L157:
+.L167:
 	ldr	r8, [r4, #-12]
 	sub	r5, r4, #24
 	cmp	r8, #0
-	beq	.L163
+	beq	.L173
 	ldr	r9, [r4, #-16]
 	mov	r3, #32768
 	ldr	r10, [r4, #-20]
 	strh	r3, [r4, #-2]	@ movhi
 	cmp	r9, #0
-	beq	.L163
+	beq	.L173
 	mov	r7, r4
 	mov	r6, #0
-.L164:
+.L174:
 	mov	r0, r7
 	add	r6, r6, #1
 	blx	r8
 	cmp	r9, r6
 	add	r7, r7, r10
-	bne	.L164
-.L163:
-	ldr	r6, .L195
+	bne	.L174
+.L173:
+	ldr	r6, .L205
 	ldr	lr, [r6, #4]
 	dmb	ish
 	cmp	lr, #0
 	addgt	r0, r6, #136
 	addgt	r1, r6, #72
 	movgt	r2, #0
-	bgt	.L166
-	b	.L162
-.L191:
+	bgt	.L176
+	b	.L172
+.L201:
 	add	r2, r2, #1
 	cmp	lr, r2
-	beq	.L162
-.L166:
+	beq	.L172
+.L176:
 	ldr	r3, [r0], #4
 	ldr	ip, [r1], #4
 	sub	r3, r5, r3
 	cmp	r3, ip
-	bcs	.L191
-	ldr	r1, .L195+4
+	bcs	.L201
+	ldr	r1, .L205+4
 	mov	r0, #1
-.L193:
+.L203:
 	ldrex	r3, [r1]
 	strex	ip, r0, [r1]
 	cmp	ip, #0
-	bne	.L193
+	bne	.L203
 	cmp	r3, #0
 	dmb	ish
-	bne	.L193
+	bne	.L203
 	add	r2, r6, r2, lsl #2
 	ldr	ip, [r2, #136]
 	ldr	r1, [r2, #200]
@@ -779,64 +792,64 @@ _xtc_dealloc:
 	ldr	r8, [r1, ip, lsl #2]
 	add	r0, r1, ip, lsl #2
 	cmp	r8, #0
-	blt	.L167
+	blt	.L177
 	ldr	lr, [r2, #8]
 	add	r2, ip, #1
 	cmp	r2, lr
-	bcs	.L168
+	bcs	.L178
 	mov	r3, r0
 	mov	r7, #1
-	b	.L169
-.L174:
+	b	.L179
+.L184:
 	add	r7, r7, #1
 	add	r1, ip, r7
 	cmp	r1, lr
-	bcs	.L173
-.L169:
+	bcs	.L183
+.L179:
 	ldr	r1, [r3, #4]!
 	cmp	r8, r1
-	beq	.L174
-.L173:
+	beq	.L184
+.L183:
 	lsl	r2, r7, #2
 	mov	r1, #0
 	bl	memset
-.L175:
+.L185:
 	ldr	r3, [r6]
 	str	r3, [r4, #-24]
 	str	r7, [r4, #-20]
 	str	r5, [r6]
-.L172:
+.L182:
 	mov	r3, #0
 	dmb	ish
 	str	r3, [r6, #400]
 	pop	{r4, r5, r6, r7, r8, r9, r10, pc}
-.L162:
+.L172:
 	mov	r0, r5
 	pop	{r4, r5, r6, r7, r8, r9, r10, lr}
 	b	free
-.L167:
+.L177:
 	bic	r2, r8, #-2147483648
 	cmp	r2, #16
-	bls	.L170
+	bls	.L180
 	mov	r1, #16
-.L171:
+.L181:
 	lsl	r1, r1, #1
 	add	r3, r3, #1
 	cmp	r2, r1
-	bhi	.L171
-.L170:
+	bhi	.L181
+.L180:
 	add	r3, r6, r3, lsl #2
 	ldr	r2, [r3, #404]
 	str	r5, [r3, #404]
 	str	r2, [r4, #-24]
-	b	.L172
-.L168:
+	b	.L182
+.L178:
 	mov	r7, #1
 	str	r3, [r1, ip, lsl #2]
-	b	.L175
-.L196:
+	b	.L185
+.L206:
 	.align	2
-.L195:
+.L205:
 	.word	.LANCHOR0
 	.word	.LANCHOR0+400
 	.size	_xtc_dealloc, .-_xtc_dealloc
@@ -872,7 +885,7 @@ _xtc_fwd_init_n:
 	mov	r1, #0
 	mov	lr, #49152
 	mov	ip, r1
-.L200:
+.L210:
 	adds	r1, r1, #1
 	sub	r4, r0, r5
 	adc	ip, ip, #0
@@ -882,7 +895,7 @@ _xtc_fwd_init_n:
 	strh	lr, [r0, #-4]	@ movhi
 	strh	lr, [r0, #-2]	@ movhi
 	add	r0, r0, r6
-	bne	.L200
+	bne	.L210
 	pop	{r4, r5, r6, pc}
 	.size	_xtc_fwd_init_n, .-_xtc_fwd_init_n
 	.align	2
@@ -895,18 +908,18 @@ _xtc_retain_fwd:
 	@ frame_needed = 0, uses_anonymous_args = 0
 	@ link register save eliminated.
 	mov	r3, #256
-	b	.L206
-.L211:
+	b	.L216
+.L221:
 	ldr	r2, [r0, #-8]
 	subs	r3, r3, #1
 	sub	r0, r0, r2
-	beq	.L210
-.L206:
+	beq	.L220
+.L216:
 	ldrh	r2, [r0, #-2]
 	sub	r1, r0, #2
 	cmp	r2, #49152
-	beq	.L211
-.L205:
+	beq	.L221
+.L215:
 	ldrh	r3, [r1]
 	movw	r2, #49149
 	sub	r3, r3, #1
@@ -914,16 +927,16 @@ _xtc_retain_fwd:
 	cmp	r3, r2
 	bxhi	lr
 	dmb	ish
-.L209:
+.L219:
 	ldrexh	r3, [r1]
 	add	r3, r3, #1
 	strexh	r2, r3, [r1]
 	cmp	r2, #0
 	bxeq	lr
-	b	.L209
-.L210:
+	b	.L219
+.L220:
 	sub	r1, r0, #2
-	b	.L205
+	b	.L215
 	.size	_xtc_retain_fwd, .-_xtc_retain_fwd
 	.align	2
 	.global	_xtc_release_fwd
@@ -935,18 +948,18 @@ _xtc_release_fwd:
 	@ frame_needed = 0, uses_anonymous_args = 0
 	@ link register save eliminated.
 	mov	r3, #256
-	b	.L214
-.L221:
+	b	.L224
+.L231:
 	ldr	r2, [r0, #-8]
 	subs	r3, r3, #1
 	sub	r0, r0, r2
-	beq	.L220
-.L214:
+	beq	.L230
+.L224:
 	ldrh	r2, [r0, #-2]
 	sub	r1, r0, #2
 	cmp	r2, #49152
-	beq	.L221
-.L213:
+	beq	.L231
+.L223:
 	ldrh	r3, [r1]
 	movw	r2, #49149
 	sub	r3, r3, #1
@@ -954,20 +967,20 @@ _xtc_release_fwd:
 	cmp	r3, r2
 	bxhi	lr
 	dmb	ish
-.L219:
+.L229:
 	ldrexh	r3, [r1]
 	sub	r2, r3, #1
 	strexh	ip, r2, [r1]
 	cmp	ip, #0
-	bne	.L219
+	bne	.L229
 	uxth	r3, r3
 	dmb	ish
 	cmp	r3, #1
 	bxne	lr
 	b	_xtc_dealloc
-.L220:
+.L230:
 	sub	r1, r0, #2
-	b	.L213
+	b	.L223
 	.size	_xtc_release_fwd, .-_xtc_release_fwd
 	.align	2
 	.global	_xtc_retain_ca
@@ -984,18 +997,18 @@ _xtc_retain_ca:
 	mov	r2, #256
 	movne	r3, r0
 	moveq	r3, r4
-	b	.L225
-.L231:
+	b	.L235
+.L241:
 	ldr	r1, [r3, #-8]
 	subs	r2, r2, #1
 	sub	r3, r3, r1
-	beq	.L230
-.L225:
+	beq	.L240
+.L235:
 	ldrh	r1, [r3, #-2]
 	sub	r0, r3, #2
 	cmp	r1, #49152
-	beq	.L231
-.L224:
+	beq	.L241
+.L234:
 	ldrh	r3, [r0]
 	movw	r2, #49149
 	sub	r3, r3, #1
@@ -1003,16 +1016,16 @@ _xtc_retain_ca:
 	cmp	r3, r2
 	pophi	{r4, pc}
 	dmb	ish
-.L228:
+.L238:
 	ldrexh	r3, [r0]
 	add	r3, r3, #1
 	strexh	r2, r3, [r0]
 	cmp	r2, #0
 	popeq	{r4, pc}
-	b	.L228
-.L230:
+	b	.L238
+.L240:
 	sub	r0, r3, #2
-	b	.L224
+	b	.L234
 	.size	_xtc_retain_ca, .-_xtc_retain_ca
 	.align	2
 	.global	_xtc_release_ca
@@ -1039,10 +1052,10 @@ _xtc_bank:
 	@ args = 0, pretend = 0, frame = 0
 	@ frame_needed = 0, uses_anonymous_args = 0
 	cmp	r0, #1
-	bhi	.L238
+	bhi	.L248
 	push	{r4, lr}
 	add	r1, r1, r0, lsl #8
-	ldr	r4, .L243
+	ldr	r4, .L253
 	add	r4, r4, r1, lsl #2
 	ldr	r0, [r4, #436]
 	cmp	r0, #0
@@ -1052,12 +1065,12 @@ _xtc_bank:
 	bl	calloc
 	str	r0, [r4, #436]
 	pop	{r4, pc}
-.L238:
+.L248:
 	mov	r0, #0
 	bx	lr
-.L244:
+.L254:
 	.align	2
-.L243:
+.L253:
 	.word	.LANCHOR0
 	.size	_xtc_bank, .-_xtc_bank
 	.hidden	_xtc_ca_rangep

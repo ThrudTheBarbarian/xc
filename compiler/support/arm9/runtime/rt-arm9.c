@@ -41,6 +41,13 @@ uint16_t _xtc_count(void* o)
 void* _xtc_alloc(unsigned long count, unsigned long stride, void (*dealloc)(void*))
     {
     /* A count of 0 stays 0, so freeing `new C[0]` runs no dealloc (bug 472). */
+    /* A size past 32 bits stops the program instead of wrapping to a small
+       block (#1582). */
+    if (stride != 0 && count > 0xFFFFFFFFUL / stride)
+        {
+        fprintf(stderr, "xcc: new: %lu elements of %lu bytes is past 4 GB\n", count, stride);
+        abort();
+        }
     unsigned long b = count * stride;
     if (b < 256)
         b = 256;

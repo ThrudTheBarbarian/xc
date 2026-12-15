@@ -14560,6 +14560,22 @@ class ClassInfo
         // count; `new T(a, b)` carries arguments and says how many. The two
         // forms cannot both appear, so which is present tells them apart.
         bool hasCount = n.kidCount() > (u32)n.num();
+        // A constant count past what the allocator's count argument carries
+        // (#1582): 16 bits on xt6502, 32 on the other 32-bit targets (as
+        // lowerCount widens it). It used to wrap silently. A count known only
+        // at run time is checked by the allocator.
+        if (hasCount && _ptrW < (u32)8)
+            {
+            _constOk = true;
+            i64 cv = constEval(n.kid((u32)0));
+            u64 most = _ptrW >= (u32)4 ? (u64)$FFFF_FFFF : (u64)$FFFF;
+            if (_constOk && cv > (i64)0 && (u64)cv > most)
+                {
+                errorAtNode(String.withFormat("new %s[%lld]: a heap array holds at most %llu elements on this target",
+                                              n.name().cString(), cv, most), n);
+                return (IRValue*)0;
+                }
+            }
         ClassInfo* ci = classFor(n.name());
 
         if (ci == 0)
