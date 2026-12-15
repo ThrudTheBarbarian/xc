@@ -48,7 +48,13 @@ if [ $fail = 0 ]; then
     cmp -s "$W/r.use" "$W/x.use" || { echo "FAIL arm64-linux-lib: the two clients differ"; fail=1; }
     strings "$W/x/libAdder.so" | grep -qx 'libAdder.so' || { echo "FAIL arm64-linux-lib: no soname"; fail=1; }
     strings "$W/x/use" | grep -qx 'libAdder.so' || { echo "FAIL arm64-linux-lib: the client does not need libAdder.so"; fail=1; }
-    strings "$W/x/use" | grep -qx "\$ORIGIN:$W/x" || { echo "FAIL arm64-linux-lib: no RUNPATH \$ORIGIN:<dir>"; fail=1; }
+    # $ORIGIN, then the library's directory, first; a program that takes the
+    # target's libRuntime names that library's directory after them.
+    rp=$(strings "$W/x/use" | grep -E "^\\\$ORIGIN:" | head -1)
+    case "$rp" in
+        "\$ORIGIN:$W/x" | "\$ORIGIN:$W/x:"*/runtime-lib/arm64-linux) ;;
+        *) echo "FAIL arm64-linux-lib: RUNPATH is '$rp', not \$ORIGIN:<dir>[:<runtime-lib dir>]"; fail=1 ;;
+    esac
 fi
 msg="code"
 H=${XTC_LINUX_ARM64_HOST:-}

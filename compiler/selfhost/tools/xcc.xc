@@ -8002,6 +8002,13 @@ void emitModule(DriverOptions* d, IRModule* mod)
     // libRuntime (owner, 2026-11-03): a program that took it links the crt and
     // not the runtime, which the library carries and exports.
     // Not Android yet (no device to prove it on); arm64 Linux, macOS and iOS.
+    // Whether the front end already lists libRuntime (a program that imports
+    // its interface): then it keeps that place; otherwise it goes after the
+    // user's -l libraries (below).
+    String* rtFile = d.fe().runtimeLibFile();
+    bool rtListed = false;
+    for (u32 i = (u32)0; rtFile != (String*)0 && i < d.fe().neededLibs().count(); i = i + (u32)1)
+        if (((String*)d.fe().neededLibs().get(i)).equals(rtFile)) rtListed = true;
     bool rtFromLib = !isAndroid(d) && runtimeTaken(d);
     if (rtFromLib) prog = guardThroughGot(prog);
     if (d.emitRuntime()) rt = runtimeForLibRuntime(rt);
@@ -8085,6 +8092,16 @@ void emitModule(DriverOptions* d, IRModule* mod)
             for (u32 k = (u32)0; k < d.fe().neededLibs().count(); k = k + (u32)1)
                 if (((String*)d.fe().neededLibs().get(k)).equals(lp)) have = true;
             if (!have) d.fe().neededLibs().add((Object*)lp);
+        }
+        // libRuntime after the user's -l libraries, in DT_NEEDED and so in the
+        // RUNPATH built from them: a user library's symbol of the same name is
+        // then found before the runtime's, as on x86-64 Linux, and as a C
+        // link names the runtime the driver adds after the user's libraries.
+        if (rtFromLib && !rtListed) {
+            Array* nl = d.fe().neededLibs();
+            for (u32 i = (u32)0; i < nl.count(); i = i + (u32)1)
+                if (((String*)nl.get(i)).equals(rtFile)) { nl.removeAt(i); break; }
+            nl.add((Object*)rtFile);
         }
         String* baseNeeded = new String();
         for (u32 ni = (u32)0; ni < lrow.needed().count(); ni = ni + (u32)1) {

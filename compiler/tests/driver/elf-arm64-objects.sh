@@ -74,6 +74,29 @@ for s in r x; do
         || { echo "FAIL elf-arm64-objects: $(basename "$c") -lm -lpthread: $(head -c 200 "$W/e")"; fail=1; }
 done
 [ $fail = 0 ] && { cmp -s "$W/qr" "$W/qx" || { echo "FAIL elf-arm64-objects: the two -lcsub programs differ"; fail=1; }; }
+# …and with the arm64 Linux libRuntime a release ships, which a tree that
+# built only its host's runtime library does not have: both name it before
+# the -l libraries, in one order. They differed (libcsub first in one), and
+# the check above, run without the library, could not see it. A tree without
+# one gets it built here, under a home of its own.
+RTH=.
+if [ $fail = 0 ] && [ ! -f support/runtime-lib/arm64-linux/libRuntime.so ]; then
+    RTH="$W/home"
+    mkdir -p "$RTH/support/runtime-lib/arm64-linux"
+    for e in support/*; do [ "$(basename "$e")" = runtime-lib ] || ln -s "$PWD/$e" "$RTH/support/"; done
+    "$XC" -q -O2 -A arm64-linux -H . --par-style=cpu --emit-runtime support/generic/lib/Par.xc \
+        -o "$RTH/support/runtime-lib/arm64-linux/libRuntime.so" > "$W/e" 2>&1 \
+        || { echo "FAIL elf-arm64-objects: no arm64 Linux libRuntime: $(head -c 200 "$W/e")"; fail=1; }
+fi
+for s in r x; do
+    [ $fail = 0 ] || break
+    c=$REF; [ $s = x ] && c=$XC
+    "$c" -q -A arm64-linux -H "$RTH" -L "$W/sl" -lcsub -o "$W/t$s" "$W/q.xc" > "$W/e" 2>&1 \
+        || { echo "FAIL elf-arm64-objects: $(basename "$c") -lcsub with libRuntime: $(head -c 200 "$W/e")"; fail=1; continue; }
+    strings "$W/t$s" | grep -qx 'libRuntime.so' \
+        || { echo "FAIL elf-arm64-objects: $(basename "$c") did not take libRuntime"; fail=1; }
+done
+[ $fail = 0 ] && { cmp -s "$W/tr" "$W/tx" || { echo "FAIL elf-arm64-objects: with libRuntime, the two -lcsub programs differ"; fail=1; }; }
 msg="code"
 H=${XTC_LINUX_ARM64_HOST:-}
 if [ $fail = 0 ] && [ -n "$H" ]; then
