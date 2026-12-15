@@ -5831,6 +5831,47 @@ _xt_div_zero:                           // @_xt_div_zero
 // %bb.0:
 	stp	x30, x19, [sp, #-16]!           // 16-byte Folded Spill
 	mov	x19, x0
+	bl	pthread_self
+	lsr	x8, x0, #4
+	lsr	x9, x0, #32
+	adrp	x10, xt_dz_owner
+	add	x10, x10, :lo12:xt_dz_owner
+	eor	w8, w8, w9
+	add	w8, w8, #1
+.Lrt_BB169_1:                              // =>This Inner Loop Header: Depth=1
+	ldaxr	w9, [x10]
+	cbnz	w9, .Lrt_BB169_4
+// %bb.2:                               //   in Loop: Header=BB169_1 Depth=1
+	stlxr	w11, w8, [x10]
+	cbnz	w11, .Lrt_BB169_1
+// %bb.3:
+	mov	w10, #1                         // =0x1
+	b	.Lrt_BB169_5
+.Lrt_BB169_4:
+	mov	w10, wzr
+	clrex
+.Lrt_BB169_5:
+	tbnz	w10, #0, .Lrt_BB169_8
+// %bb.6:
+	cmp	w9, w8
+	b.eq	.Lrt_BB169_8
+.Lrt_BB169_7:                              // =>This Inner Loop Header: Depth=1
+	mov	w0, #34464                      // =0x86a0
+	movk	w0, #1, lsl #16
+	bl	usleep
+	b	.Lrt_BB169_7
+.Lrt_BB169_8:
+	cbz	w10, .Lrt_BB169_11
+// %bb.9:
+	adrp	x9, xt_exit_drain_code
+	ldr	x8, [x9, :lo12:xt_exit_drain_code]
+	cbz	x8, .Lrt_BB169_11
+// %bb.10:
+	adrp	x10, xt_exit_drain_recv
+	str	xzr, [x9, :lo12:xt_exit_drain_code]
+	ldr	x0, [x10, :lo12:xt_exit_drain_recv]
+	blr	x8
+.Lrt_BB169_11:
 	mov	x0, xzr
 	bl	fflush
 	adrp	x8, :got:stderr
@@ -6392,6 +6433,9 @@ __xt_has_dit:
 	.asciz	"xc: XC_SIMD=fp16, but this machine has no FP16 arithmetic; using base\n"
 	.size	.Lrt_.str.11, 71
 
+	.type	xt_dz_owner,@object             // @xt_dz_owner
+	.local	xt_dz_owner
+	.comm	xt_dz_owner,4,4
 	.type	.Lrt_.str.12,@object               // @.str.12
 .Lrt_.str.12:
 	.asciz	"xcc: %s: integer division by zero\n"

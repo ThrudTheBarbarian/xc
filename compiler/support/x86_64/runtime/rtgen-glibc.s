@@ -7341,15 +7341,40 @@ _xt_div_zero:                           # @_xt_div_zero
 # %bb.0:
 	push	r14
 	push	rbx
-	push	rax
+	sub	rsp, 24
 	mov	rbx, rdi
+	call	pthread_self@PLT
+	mov	rdx, rax
+	shr	rdx, 4
+	shr	rax, 32
+	xor	edx, eax
+	inc	edx
+	xor	eax, eax
+	lock		cmpxchg	dword ptr [rip + _xt_div_zero.owner], edx
+	sete	cl
+	cmp	eax, edx
+	sete	al
+	or	al, cl
+	je	.LBB130_1
+# %bb.3:
+	test	cl, cl
+	je	.LBB130_6
+# %bb.4:
+	mov	rax, qword ptr [rip + xt_exit_drain_code]
+	test	rax, rax
+	je	.LBB130_6
+# %bb.5:
+	mov	qword ptr [rip + xt_exit_drain_code], 0
+	mov	rdi, qword ptr [rip + xt_exit_drain_recv]
+	call	rax
+.LBB130_6:
 	mov	r14, -1
 	.p2align	4, 0x90
-.LBB130_1:                              # =>This Inner Loop Header: Depth=1
+.LBB130_7:                              # =>This Inner Loop Header: Depth=1
 	cmp	byte ptr [rbx + r14 + 1], 0
 	lea	r14, [r14 + 1]
-	jne	.LBB130_1
-# %bb.2:
+	jne	.LBB130_7
+# %bb.8:
 	lea	rsi, [rip + _xt_div_zero.head]
 	mov	edx, 5
 	mov	edi, 2
@@ -7363,10 +7388,20 @@ _xt_div_zero:                           # @_xt_div_zero
 	mov	edi, 2
 	call	write@PLT
 	mov	edi, 70
-	add	rsp, 8
+	add	rsp, 24
 	pop	rbx
 	pop	r14
 	jmp	_xt_exit@PLT                    # TAILCALL
+.LBB130_1:
+	mov	rbx, rsp
+	.p2align	4, 0x90
+.LBB130_2:                              # =>This Inner Loop Header: Depth=1
+	mov	qword ptr [rsp], 0
+	mov	qword ptr [rsp + 8], 100000000
+	mov	rdi, rbx
+	xor	esi, esi
+	call	nanosleep@PLT
+	jmp	.LBB130_2
 .Lfunc_end130:
 	.size	_xt_div_zero, .Lfunc_end130-_xt_div_zero
                                         # -- End function
@@ -7944,6 +7979,9 @@ _xt_simd_level:
 	.type	xt_sinit_owner,@object          # @xt_sinit_owner
 	.local	xt_sinit_owner
 	.comm	xt_sinit_owner,128,16
+	.type	_xt_div_zero.owner,@object      # @_xt_div_zero.owner
+	.local	_xt_div_zero.owner
+	.comm	_xt_div_zero.owner,4,4
 	.type	_xt_div_zero.head,@object       # @_xt_div_zero.head
 	.section	.rodata,"a",@progbits
 _xt_div_zero.head:
@@ -8058,6 +8096,7 @@ xt_simd_pick.msg.5:
 	.addrsig_sym _xtc_ca_elem_check.msg
 	.addrsig_sym xt_rt_spin
 	.addrsig_sym xt_alloc_spin
+	.addrsig_sym _xt_div_zero.owner
 	.addrsig_sym _xt_div_zero.head
 	.addrsig_sym _xt_div_zero.tail
 	.addrsig_sym xt_size_check.msg
