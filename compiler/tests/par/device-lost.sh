@@ -47,15 +47,19 @@ i32 main(void)
     {
         for (u32 i in 0..N)
             xs[i] = (i + round) * (u32)2654435761;
-        u64 sum = (u64)0;
+        // A u32 sum (it wraps the same way on both sides), so the block
+        // runs on a GPU without 64-bit integers too, such as the Pi's V3D:
+        // with a u64 sum it stayed on the CPU there, nothing was submitted,
+        // and the loss was never reported.
+        u32 sum = (u32)0;
         par lost :reduce(+ sum)
         {
             for (u32 i in 0..N)
-                sum = sum + (u64)(mix(xs[i]) & (u32)0xFFFF);
+                sum = sum + (mix(xs[i]) & (u32)0xFFFF);
         }
-        u64 want = (u64)0;
+        u32 want = (u32)0;
         for (u32 i in 0..N)
-            want = want + (u64)(mix(xs[i]) & (u32)0xFFFF);
+            want = want + (mix(xs[i]) & (u32)0xFFFF);
         if (sum != want)
             bad = bad + (u32)1;
     }
