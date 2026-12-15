@@ -119,7 +119,29 @@ class UXMesh : Object
         n[count * (i32)3 + (i32)2] = 0.0;
         count = count + (i32)1;
         self.faceNormal(count - (i32)1);
-        self.bound();
+        // The bounds grow by the three new corners alone, so building a mesh triangle by triangle stays
+        // linear in its size (a full bound() pass per triangle made it quadratic).
+        if (count == (i32)1)
+            {
+            minX = x0;
+            minY = y0;
+            minZ = z0;
+            maxX = x0;
+            maxY = y0;
+            maxZ = z0;
+            }
+        self.widen(x0, y0, z0);
+        self.widen(x1, y1, z1);
+        self.widen(x2, y2, z2);
+        }
+    void widen(double x, double y, double z)
+        {
+        minX = x < minX ? x : minX;
+        minY = y < minY ? y : minY;
+        minZ = z < minZ ? z : minZ;
+        maxX = x > maxX ? x : maxX;
+        maxY = y > maxY ? y : maxY;
+        maxZ = z > maxZ ? z : maxZ;
         }
 
     // ---- colours ----------------------------------------------------------------------------------

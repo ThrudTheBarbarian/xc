@@ -49,6 +49,25 @@ void testSTL(void)
     ck(back != (UXMesh*)0 && near(back.width(), 2.0) && near(back.height(), 1.0) && near(back.depth(), 3.0)
        && near(back.centreX(), 1.0) && near(back.centreY(), 0.5) && near(back.centreZ(), 1.5),
        "...its bounds: 2 x 1 x 3, centred at 1, 0.5, 1.5");
+    // bounds kept as triangles are added: the first triangle holds none of the extremes
+    UXMesh* built = UXMesh.withCapacity((i32)3, (u8*)"built");
+    built.addTriangle(0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0);
+    built.addTriangle(-2.0, 0.5, 0.0, 0.0, 3.0, 0.0, 0.0, 0.0, 4.0);
+    built.addTriangle(0.0, -1.5, -0.5, 5.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+    ck(near(built.width(), 7.0) && near(built.height(), 4.5) && near(built.depth(), 4.5)
+           && near(built.centreX(), 1.5) && near(built.centreY(), 0.75) && near(built.centreZ(), 1.75),
+       "triangles added in code: bounds widened by each, 7 x 4.5 x 4.5 centred at 1.5, 0.75, 1.75");
+    // building a large mesh triangle by triangle is linear in its size (it was quadratic)
+    i32 big = (i32)200000;
+    UXMesh* many = UXMesh.withCapacity(big, (u8*)"many");
+    for (i32 i = (i32)0; i < big; i = i + (i32)1)
+        {
+        double x = (double)(i % (i32)1000);
+        double y = (double)(i / (i32)1000);
+        many.addTriangle(x, y, 0.0, x + 1.0, y, 0.0, x, y + 1.0, 0.0);
+        }
+    ck(many.triangleCount() == big && near(many.width(), 1000.0) && near(many.height(), 200.0),
+       "200,000 triangles added one by one, quickly, with bounds 1000 x 200");
     // the first triangle of box() is on the -z face: its normal is (0, 0, -1)
     ck(back != (UXMesh*)0 && near(back.normal((i32)0, (i32)0), 0.0) && near(back.normal((i32)0, (i32)1), 0.0) && near(back.normal((i32)0, (i32)2), -1.0),
        "...a face's normal points out of the box");
