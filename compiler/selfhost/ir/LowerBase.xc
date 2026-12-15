@@ -502,6 +502,9 @@ class ClassInfo
     // Every declaration's slot, in order, for a name declared more than once —
     // and how many of them the lowering has walked past.
     Map* _pinDeclTys;
+    Map* _pinDeclKeys;   // name -> Array of slot keys, parallel to _pinDeclTys (#1588)
+    Map* _pinDeclAt;     // a declaration's position -> its slot key (#1588)
+    Array* _declScopes;  // of NameList: the names each open block declares, while collecting (#1588)
     Map* _pinSeq;
     Map* _pinNext;
     Map* _arrayElem;    // name -> element spelling, for the array locals
@@ -968,6 +971,9 @@ class ClassInfo
         _pinAst = new Map();
         _strongPins = new Map();
         _pinDeclTys = new Map();
+        _pinDeclKeys = new Map();
+        _pinDeclAt = new Map();
+        _declScopes = new Array();
         _pinSeq = new Map();
         _pinNext = new Map();
         _arrayElem = new Map();
@@ -4623,9 +4629,18 @@ class ClassInfo
         Array* tys = (Array*)_pinDeclTys.get((Hashable*)name);
         if (tys == 0)
             return;
+        // THIS declaration's slot, by its key (type and shadow depth, #1588);
+        // a declaration the walk did not see falls back to its type.
+        Object* myKey = _pinDeclAt.get((Hashable*)declPosKey(decl));
+        Array* keys = (Array*)_pinDeclKeys.get((Hashable*)name);
         for (u32 i = (u32)0; i < tys.count() && i < all.count(); i = i + (u32)1)
             {
-            if (!((String*)tys.get(i)).equals(decl.op()))
+            if (myKey != 0 && keys != 0 && i < keys.count())
+                {
+                if (!((String*)keys.get(i)).equals((String*)myKey))
+                    continue;
+                }
+            else if (!((String*)tys.get(i)).equals(decl.op()))
                 continue;
             _pins.set((Hashable*)name, all.get(i));
             _pinAst.set((Hashable*)name, tys.get(i));
@@ -11719,6 +11734,12 @@ class ClassInfo
         if (!(n.hasFlag((u32)NF_STATIC) && !n.hasFlag((u32)NF_GLOBAL)))
             {
             ClassInfo* dvc = valueClassOf(n.op());
+            // A declaration that is not an instance makes the name no instance
+            // while it is in scope: with a slot of its own now (#1588), reads
+            // of a `Box* q` after a `tensor q` went through the pointer's slot
+            // as if it held the tensor. The block's end restores the outer.
+            if (dvc == 0)
+                _valueClass.remove((Hashable*)n.name());
             if (dvc != 0 && _valueClass.get((Hashable*)n.name()) == 0)
                 {
                 IRPinned* dpin = pinOf(n.name());
@@ -11727,7 +11748,7 @@ class ClassInfo
                     for (u32 i = (u32)0; i < ((Array*)seq).count(); i = i + (u32)1)
                         {
                         IRPinned* c = (IRPinned*)((Array*)seq).get(i);
-                        if (c.ty().equals(dvc.agg()))
+                        if (c.ty().equals(_promoted.has(n.name()) ? dvc.selfPtr() : dvc.agg()))
                             {
                             dpin = c;
                             _pins.set((Hashable*)n.name(), (Object*)c);
@@ -11735,7 +11756,9 @@ class ClassInfo
                             break;
                             }
                         }
-                if (dpin != 0 && dpin.ty().equals(dvc.agg()))
+                // The instance itself, or, when its address is taken (#604),
+                // the reference to it on the heap.
+                if (dpin != 0 && dpin.ty().equals(_promoted.has(n.name()) ? dvc.selfPtr() : dvc.agg()))
                     _valueClass.set((Hashable*)n.name(), (Object*)dvc);
                 }
             }
@@ -18260,6 +18283,9 @@ class ClassInfo
         t.add((Object*)_strongPins.copy());
         t.add((Object*)_heapArrayLen.copy());
         t.add((Object*)_arrayElem.copy());
+        // Which names are instances is part of the binding too: a raise's
+        // unwind restores the outer scopes' (#1588).
+        t.add((Object*)_valueClass.copy());
         return t;
         }
 
@@ -18277,6 +18303,7 @@ class ClassInfo
         refillMap(_strongPins, (Map*)t.get((u32)9));
         refillMap(_heapArrayLen, (Map*)t.get((u32)10));
         refillMap(_arrayElem, (Map*)t.get((u32)11));
+        refillMap(_valueClass, (Map*)t.get((u32)12));
         }
 
     void refillMap(Map* m, Map* from)
@@ -19645,6 +19672,9 @@ class ClassInfo
         // aggregate walk already carries an authoritative one, so it wins.
         Map* typesByName = new Map();
         _pinDeclTys = new Map();
+        _pinDeclKeys = new Map();
+        _pinDeclAt = new Map();
+        _declScopes = new Array();
         collectVarDeclTypes(body, NameList.of(addressed), typesByName);
         for (u32 i = (u32)0; i < aggNames.count(); i = i + (u32)1)
             {
@@ -19729,7 +19759,8 @@ class ClassInfo
             // A stack instance is only ever reached through its self-pointer,
             // which is handed to every method it calls — so it escapes for the
             // same reason an `&`-taken local does.
-            bool esc = _ampTaken.has(name) || _vaCursors.has(name) || _valueClass.get((Hashable*)name) != 0 || (_arrayElem.get((Hashable*)name) != 0 && !_asmNamed.has(name));
+            bool escBase = _ampTaken.has(name) || _vaCursors.has(name) || (_arrayElem.get((Hashable*)name) != 0 && !_asmNamed.has(name));
+            bool esc = escBase || _valueClass.get((Hashable*)name) != 0;
             // One slot per DECLARATION of the name — a name declared twice in
             // two blocks is two locals, and giving them one slot makes the
             // second's width and contents overwrite the first's.
@@ -19750,7 +19781,11 @@ class ClassInfo
             // A value-class instance keeps the opt-out whatever it is declared
             // as: its slot is sized by the class's own aggregate, which the
             // per-declaration loop below does not reproduce.
-            bool oneSlot = hasName(aggNames, name) && (vco != (Object*)0 || decls == (Array*)0 || decls.count() <= (u32)1);
+            // A value-class instance now takes the per-declaration loop too
+            // when the name has other declarations: an `i32 x[2]` and a `V x`
+            // are two slots of two shapes, and one slot for both left the
+            // array without storage (#1588).
+            bool oneSlot = hasName(aggNames, name) && (decls == (Array*)0 || decls.count() <= (u32)1);
             // The aggregate walk's own type, only where its one slot takes it:
             // made before the declarations' own, it put the LAST declaration's
             // array layout first in the module where the reference makes them
@@ -19776,13 +19811,19 @@ class ClassInfo
                 bool aggWins = oneSlot || decls == 0;
                 String* dAst = aggWins ? ast : (String*)decls.get(d);
                 String* dIr = irTy;
+                // Per declaration, only an instance escapes for being one: a
+                // scalar declared beside it under the same name does not (#1588).
+                bool dEsc = esc;
                 if (!aggWins || d > (u32)0)
                     {
                     // The value-class agg comes from THIS declaration's type,
                     // not from the name: a name declared as two different
                     // classes is two instances of two sizes.
-                    ClassInfo* dci = vco == 0 ? (ClassInfo*)0 : classFor(stripQual(dAst));
-                    dIr = dci != 0 ? dci.agg() : irType(dAst);
+                    // The same test as everywhere else that asks "is this an
+                    // instance": a tensor value is one, a pointer is not.
+                    ClassInfo* dci = vco == 0 ? (ClassInfo*)0 : valueClassOf(dAst);
+                    dIr = dci != 0 ? (_promoted.has(name) ? dci.selfPtr() : dci.agg()) : irType(dAst);
+                    dEsc = escBase || dci != 0;
                     if (_failed)
                         return;
                     if (isWeakSlot(dAst))
@@ -19793,7 +19834,7 @@ class ClassInfo
                 // a byte offset capped the tail at 255 bytes.
                 if (_vaCursors.has(name))
                     dIr = ptrTo(String.withCString("U8"));
-                IRPinned* p = IRPinned.with(new IRValue(dIr), dIr, off, esc);
+                IRPinned* p = IRPinned.with(new IRValue(dIr), dIr, off, dEsc);
                 dbgNamePin(p, name);
                 _fn.addPinned(p);
                 mine.add((Object*)p);
@@ -20187,13 +20228,38 @@ class ClassInfo
                 // A `u8 c` and a `u32 c` are not: one slot cannot be both
                 // widths, and the narrower one's neighbour would be
                 // overwritten.
+                // …and not when one is NESTED inside the other: an inner
+                // `i32 x[2]` inside an outer one is live at the same time, and
+                // sharing the slot made the inner's writes the outer's (#1588).
+                // The key is the type and the shadow depth, the number of open
+                // enclosing blocks that already declare the name.
                 Array* all = (Array*)seq;
+                Object* kseq = _pinDeclKeys.get((Hashable*)n.name());
+                if (kseq == 0)
+                    {
+                    kseq = (Object*)new Array();
+                    _pinDeclKeys.set((Hashable*)n.name(), kseq);
+                    }
+                Array* keys = (Array*)kseq;
+                u32 depth = (u32)0;
+                for (u32 q = (u32)0; q + (u32)1 < _declScopes.count(); q = q + (u32)1)
+                    if (((NameList*)_declScopes.get(q)).has(n.name()))
+                        depth = depth + (u32)1;
+                if (_declScopes.count() > (u32)0)
+                    ((NameList*)_declScopes.get(_declScopes.count() - (u32)1)).add(n.name());
+                String* key = String.withString(n.op());
+                if (depth > (u32)0)
+                    key.appendFormat("#%u", depth);
+                _pinDeclAt.set((Hashable*)declPosKey(n), (Object*)key);
                 bool seen = false;
-                for (u32 q = (u32)0; q < all.count(); q = q + (u32)1)
-                    if (((String*)all.get(q)).equals(n.op()))
+                for (u32 q = (u32)0; q < keys.count(); q = q + (u32)1)
+                    if (((String*)keys.get(q)).equals(key))
                         seen = true;
                 if (!seen)
+                    {
                     all.add((Object*)n.op());
+                    keys.add((Object*)key);
+                    }
                 }
             return;
             }
@@ -20207,9 +20273,24 @@ class ClassInfo
         if (k == (u16)nkBlock || k == (u16)nkIf || k == (u16)nkWhile || k == (u16)nkForCStyle || k == (u16)nkMarkerInit
             || preScanNested(k))
             {
+            // A block and a for loop each open a scope (#1588).
+            bool scope = k == (u16)nkBlock || k == (u16)nkForCStyle;
+            if (scope)
+                _declScopes.add((Object*)new NameList());
             for (u32 i = (u32)0; i < n.kidCount(); i = i + (u32)1)
                 collectVarDeclTypes(n.kid(i), names, out);
+            if (scope)
+                _declScopes.removeLast();
             }
+        }
+
+    // A declaration's place, which names it among the declarations of its
+    // name (#1588).
+    static String* declPosKey(Node* n)
+        {
+        String* k = String.withString(n.name());
+        k.appendFormat("@%u:%u:%u", n.fileId(), n.line(), n.col());
+        return k;
         }
 
     // Does a string literal read `file:line:col` (a bounds check's site)? The
@@ -20761,9 +20842,15 @@ class ClassInfo
         _pinAst = new Map();
         _strongPins = new Map();
         _pinDeclTys = new Map();
+        _pinDeclKeys = new Map();
+        _pinDeclAt = new Map();
+        _declScopes = new Array();
         _pinSeq = new Map();
         _pinNext = new Map();
         _pinDeclTys = new Map();
+        _pinDeclKeys = new Map();
+        _pinDeclAt = new Map();
+        _declScopes = new Array();
         _pinSeq = new Map();
         _pinNext = new Map();
         _arrayElem = new Map();

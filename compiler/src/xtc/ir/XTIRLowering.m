@@ -381,6 +381,12 @@
 // (byte-identical IR). Populated by the pre-scan.
 @property(nonatomic) NSMutableDictionary<NSString*,
                                          NSMutableDictionary<NSString*, XTIRPinnedLocal*>*>* pinnedLocalsByType;
+// #1588: name -> slot keys (type and shadow depth) parallel to the declared
+// types; a declaration's place -> its key; the names each open block declares
+// while the pre-scan walks.
+@property(nonatomic) NSMutableDictionary<NSString*, NSMutableArray<NSString*>*>* declKeyLists;
+@property(nonatomic) NSMutableDictionary<NSString*, NSString*>* pinDeclKeyAt;
+@property(nonatomic) NSMutableArray<NSMutableSet<NSString*>*>* declScopes;
 
 // Stack-allocated (value) class instances: local name → its
 // XTIRClassInfo. Populated by the pre-scan alongside pinnedLocals — a
@@ -17315,6 +17321,9 @@ static void asmClobberWarn(XTDiagnosticEngine* diag, NSString* text, XTAsmBlockN
     t[@"strongPin"] = [self.strongPinnedLocals copy] ?: @{};
     t[@"heapLen"] = [self.heapArrayLengthByLocal copy] ?: @{};
     t[@"arrElem"] = [self.arrayLocalElementType copy] ?: @{};
+    // Which names are instances is part of the binding too: a raise's unwind
+    // restores the outer scopes' (#1588). As the port.
+    t[@"valueClass"] = [self.valueClassLocals copy] ?: @{};
     return t;
     }
 
@@ -17328,6 +17337,7 @@ static void asmClobberWarn(XTDiagnosticEngine* diag, NSString* text, XTAsmBlockN
     [self.weakArrayLocals setDictionary:t[@"weakArr"]];
     [self.strongStructLocals setDictionary:t[@"strongStruct"]];
     [self.strongStructArrayLocals setDictionary:t[@"strongStructArr"]];
+    [self.valueClassLocals setDictionary:t[@"valueClass"] ?: @{}];
     [self.pinnedLocals setDictionary:t[@"pinned"]];
     [self.pinnedLocalASTType setDictionary:t[@"pinnedAST"]];
     [self.strongPinnedLocals setDictionary:t[@"strongPin"]];
@@ -18801,7 +18811,7 @@ typedef NS_ENUM(NSInteger, XTStructARCMode) {
     // The slot is THIS declaration's: a name declared at several types has
     // one per type, and the name's current binding may be another's (an
     // `i32 n` in an earlier block had its slot zeroed in place of `Pt n`'s).
-    XTIRPinnedLocal* zeroPin = self.pinnedLocalsByType[node.varName][node.declaredType.displayName ?: @""]
+    XTIRPinnedLocal* zeroPin = self.pinnedLocalsByType[node.varName][self.pinDeclKeyAt[[self declPosKey:node]] ?: node.declaredType.displayName ?: @""]
                                    ?: self.pinnedLocals[node.varName];
     if (!node.initialiser && node.declaredType && [node.declaredType isKindOfClass:[XTStructType class]]
         && ![node.declaredType.displayName hasPrefix:@"$bound_"] && ![node.declaredType.displayName hasPrefix:@"$wbound_"]
@@ -18860,7 +18870,8 @@ typedef NS_ENUM(NSInteger, XTStructARCMode) {
         self.pinnedLocalsByType[node.varName];
     if (byType && node.declaredType)
         {
-        XTIRPinnedLocal* typed = byType[node.declaredType.displayName];
+        // THIS declaration's slot, by its key (type and shadow depth, #1588).
+        XTIRPinnedLocal* typed = byType[self.pinDeclKeyAt[[self declPosKey:node]] ?: node.declaredType.displayName];
         if (typed)
             self.pinnedLocals[node.varName] = typed;
         // Rebind ARRAY-NESS to THIS declaration too. arrayLocalNames is a flat
@@ -18890,19 +18901,34 @@ typedef NS_ENUM(NSInteger, XTStructARCMode) {
     // back when the block closes. As the port.
     // Its slot may have gone with it (a name with one slot has no per-type
     // table to rebind from), so it is found among the function's slots.
+    // A declaration that is not an instance makes the name no instance while
+    // it is in scope: with a slot of its own now (#1588), reads of a `Box* q`
+    // after a `tensor q` would go through the pointer's slot as if it held the
+    // tensor. The block's end restores the outer. As the port.
+    if (node.varName && !(node.isStatic && !node.isGlobal) && ![self valueClassForASTType:node.declaredType])
+        [self.valueClassLocals removeObjectForKey:node.varName];
     if (node.varName && !(node.isStatic && !node.isGlobal) && !self.valueClassLocals[node.varName])
         {
         XTIRClassInfo* dvc = [self valueClassForASTType:node.declaredType];
+        // The instance's slot: the instance itself, or, when its address is
+        // taken (#604), the reference to it on the heap.
+        BOOL promoted = [self.promotedLocals containsObject:node.varName];
+        BOOL (^instanceSlot)(XTIRPinnedLocal*) = ^BOOL(XTIRPinnedLocal* c) {
+            if (promoted)
+                return c.type.kind == XTIRTypeKindPtr && c.type.pointeeType.kind == XTIRTypeKindAgg
+                       && c.type.pointeeType.layout == dvc.instanceLayout;
+            return c.type.kind == XTIRTypeKindAgg && c.type.layout == dvc.instanceLayout;
+        };
         if (dvc && !pl)
             for (XTIRPinnedLocal* c in self.currentFunction.frameInfo.pinnedLocals)
-                if ([c.name isEqualToString:node.varName] && c.type.kind == XTIRTypeKindAgg && c.type.layout == dvc.instanceLayout)
+                if ([c.name isEqualToString:node.varName] && instanceSlot(c))
                     {
                     pl = c;
                     self.pinnedLocals[node.varName] = c;
                     self.pinnedLocalASTType[node.varName] = node.declaredType;
                     break;
                     }
-        if (dvc && pl && pl.type.kind == XTIRTypeKindAgg && pl.type.layout == dvc.instanceLayout)
+        if (dvc && pl && instanceSlot(pl))
             self.valueClassLocals[node.varName] = dvc;
         }
     // A name declared as instances of two classes in two blocks is two
@@ -21605,6 +21631,8 @@ static void xtCollectAsmIdentifiers(NSString* line, NSMutableSet<NSString*>* out
     [self collectVarDeclTypeListsIn:body forNames:addressed into:declTypeLists];
     NSMutableDictionary<NSString*, NSArray<XTType*>*>* multiTypeNames =
         [NSMutableDictionary dictionary];
+    NSMutableDictionary<NSString*, NSArray<NSString*>*>* multiTypeKeys =
+        [NSMutableDictionary dictionary];
     for (NSString* nm in declTypeLists)
         {
         // An AGGREGATE declaration no longer opts the name out. It used to:
@@ -21619,7 +21647,11 @@ static void xtCollectAsmIdentifiers(NSString* line, NSMutableSet<NSString*>* out
         // Value-class instances and byte-list scalars keep the opt-out: their
         // slots are sized bespokely below (an instanceLayout Agg, a widened
         // byte-list scalar), which the per-type loop does not reproduce.
-        if (scalarByteListLocals[nm] || classValueLocals[nm])
+        // A value-class instance no longer does when the name has other
+        // declarations: an `i32 x[2]` and a `V x` are two slots of two shapes,
+        // and one slot for both left the array without storage (#1588). The
+        // per-type loop sizes the instance as the single-slot path does.
+        if (scalarByteListLocals[nm])
             continue;
         // Distinctness is by type SPELLING, not object identity. The scalar
         // types are singletons, so identity worked while only scalars got here;
@@ -21627,18 +21659,27 @@ static void xtCollectAsmIdentifiers(NSString* line, NSMutableSet<NSString*>* out
         // are two objects and would have looked like two types — giving one
         // local two slots. The slot map below is keyed by displayName anyway,
         // so the two would then collapse onto one entry and leak the other.
+        // …and by shadow depth: the key is the spelling and the depth (#1588).
         NSMutableArray<XTType*>* distinct = [NSMutableArray array];
+        NSMutableArray<NSString*>* distinctKeys = [NSMutableArray array];
         NSMutableSet<NSString*>* seenSpellings = [NSMutableSet set];
-        for (XTType* t in declTypeLists[nm])
+        NSArray<NSString*>* keys = self.declKeyLists[nm];
+        NSArray<XTType*>* tys = declTypeLists[nm];
+        for (NSUInteger q = 0; q < tys.count; q++)
             {
-            NSString* dn = t.displayName;
-            if (!dn || [seenSpellings containsObject:dn])
+            XTType* t = tys[q];
+            NSString* dn = q < keys.count ? keys[q] : t.displayName;
+            if (!t.displayName || !dn || [seenSpellings containsObject:dn])
                 continue;
             [seenSpellings addObject:dn];
             [distinct addObject:t];
+            [distinctKeys addObject:dn];
             }
         if (distinct.count > 1)
+            {
             multiTypeNames[nm] = distinct;
+            multiTypeKeys[nm] = distinctKeys;
+            }
         }
 
     NSArray<NSString*>* sortedNames =
@@ -21718,9 +21759,18 @@ static void xtCollectAsmIdentifiers(NSString* line, NSMutableSet<NSString*>* out
             // ZP pool a callee reuses. Keyed by name, as it is there — a name
             // with an array declaration escapes for all of its slots.
             BOOL isEscape = [ptrEscapeNames containsObject:name] || ([self.arrayLocalNames containsObject:name] && ![self.preScanAsmNamedNames containsObject:name]);
-            for (XTType* dt in distinctTypes)
+            NSArray<NSString*>* distinctKeys = multiTypeKeys[name];
+            for (NSUInteger q = 0; q < distinctTypes.count; q++)
                 {
-                XTIRType* irTy = [self irTypeForASTTypeQuiet:dt];
+                XTType* dt = distinctTypes[q];
+                // A value-class instance is the instance itself, sized as the
+                // single-slot path sizes it (#1588). As the port.
+                // The same test as everywhere else that asks "is this an
+                // instance": a tensor value is one, a pointer is not. As the port.
+                XTIRClassInfo* dci = classValueLocals[name] ? [self valueClassForASTType:dt] : nil;
+                XTIRType* irTy = dci ? ([self.promotedLocals containsObject:name] ? dci.selfPtrType
+                                                                                 : [XTIRType aggWithLayout:dci.instanceLayout])
+                                     : [self irTypeForASTTypeQuiet:dt];
                 if (!irTy)
                     continue;
                 XTIRValueId vid = [fn allocateValueId];
@@ -21729,14 +21779,17 @@ static void xtCollectAsmIdentifiers(NSString* line, NSMutableSet<NSString*>* out
                             type:irTy
                       byteOffset:offset
                          valueId:vid];
-                if (isEscape)
+                // Per declaration, only an instance escapes for being one: a
+                // scalar declared beside it under the same name does not
+                // (#1588). As the port.
+                if (isEscape || dci)
                     pl.escapesViaPointer = YES;
                 [pinned addObject:pl];
                 XTIRValue* v = [[XTIRValue alloc] initWithValueId:vid
                                                              type:irTy
                                                           defSite:[XTIRDefSite parameterDef]];
                 [fn registerValue:v];
-                byType[dt.displayName] = pl;
+                byType[q < distinctKeys.count ? distinctKeys[q] : dt.displayName] = pl;
                 offset += irTy.byteWidth;
                 }
             if (byType.count)
@@ -21744,7 +21797,7 @@ static void xtCollectAsmIdentifiers(NSString* line, NSMutableSet<NSString*>* out
                 self.pinnedLocalsByType[name] = byType;
                 // Seed a default binding so any reference before the first
                 // in-scope declaration still resolves (lowerVarDecl rebinds).
-                self.pinnedLocals[name] = byType[distinctTypes.firstObject.displayName];
+                self.pinnedLocals[name] = byType[distinctKeys.firstObject ?: distinctTypes.firstObject.displayName];
                 }
             continue;
             }
@@ -21927,6 +21980,14 @@ static void xtCollectAsmIdentifiers(NSString* line, NSMutableSet<NSString*>* out
 // keeping only the last. The pre-scan uses this to spot a name re-declared
 // at more than one distinct type — those need a slot per type (see
 // pinnedLocalsByType) instead of a single name-keyed slot.
+// A declaration's place, which names it among the declarations of its name
+// (#1588).
+- (NSString*)declPosKey:(XTVariableDeclNode*)vd
+    {
+    return [NSString stringWithFormat:@"%@@%@:%lu:%lu", vd.varName, vd.location.filename ?: @"",
+                                      (unsigned long)vd.location.line, (unsigned long)vd.location.column];
+    }
+
 - (void)collectVarDeclTypeListsIn:(XTASTNode*)node
                          forNames:(NSSet<NSString*>*)names
                              into:(NSMutableDictionary<NSString*, NSMutableArray<XTType*>*>*)out
@@ -21937,10 +21998,13 @@ static void xtCollectAsmIdentifiers(NSString* line, NSMutableSet<NSString*>* out
         {
     case XTASTNodeKindBlock:
         {
+        // A block opens a scope (#1588). As the port.
+        [self.declScopes addObject:[NSMutableSet set]];
         for (XTASTNode* s in ((XTBlockNode*)node).statements)
             {
             [self collectVarDeclTypeListsIn:s forNames:names into:out];
             }
+        [self.declScopes removeLastObject];
         break;
         }
     case XTASTNodeKindIf:
@@ -21959,8 +22023,10 @@ static void xtCollectAsmIdentifiers(NSString* line, NSMutableSet<NSString*>* out
     case XTASTNodeKindForCStyle:
         {
         XTForCStyleNode* f = (XTForCStyleNode*)node;
+        [self.declScopes addObject:[NSMutableSet set]];
         [self collectVarDeclTypeListsIn:f.loopInit forNames:names into:out];
         [self collectVarDeclTypeListsIn:f.body forNames:names into:out];
+        [self.declScopes removeLastObject];
         break;
         }
     case XTASTNodeKindTupleAssign:
@@ -21980,6 +22046,25 @@ static void xtCollectAsmIdentifiers(NSString* line, NSMutableSet<NSString*>* out
                 out[vd.varName] = list;
                 }
             [list addObject:vd.declaredType];
+            // The slot key: the type and the shadow depth, the number of open
+            // enclosing blocks that already declare the name. A NESTED
+            // declaration of one type is live with the outer one and needs a
+            // slot of its own; siblings still share (#1588). As the port.
+            NSUInteger depth = 0;
+            for (NSUInteger q = 0; q + 1 < self.declScopes.count; q++)
+                if ([self.declScopes[q] containsObject:vd.varName])
+                    depth++;
+            [self.declScopes.lastObject addObject:vd.varName];
+            NSString* key = depth ? [NSString stringWithFormat:@"%@#%lu", vd.declaredType.displayName, (unsigned long)depth]
+                                  : vd.declaredType.displayName;
+            NSMutableArray<NSString*>* keys = self.declKeyLists[vd.varName];
+            if (!keys)
+                {
+                keys = [NSMutableArray array];
+                self.declKeyLists[vd.varName] = keys;
+                }
+            [keys addObject:key ?: @""];
+            self.pinDeclKeyAt[[self declPosKey:vd]] = key ?: @"";
             }
         break;
         }
@@ -23204,6 +23289,9 @@ static void xtCollectAsmIdentifiers(NSString* line, NSMutableSet<NSString*>* out
     self.pinnedLocalASTType = [NSMutableDictionary dictionary];
     self.weakPinnedLocals = [NSMutableSet set];
     self.pinnedLocalsByType = [NSMutableDictionary dictionary];
+    self.declKeyLists = [NSMutableDictionary dictionary];
+    self.pinDeclKeyAt = [NSMutableDictionary dictionary];
+    self.declScopes = [NSMutableArray array];
     self.valueClassLocals = [NSMutableDictionary dictionary];
     self.promotedLocals = [NSMutableSet set];
     self.valTemps = nil;

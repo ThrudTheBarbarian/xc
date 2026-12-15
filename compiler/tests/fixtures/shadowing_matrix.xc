@@ -184,69 +184,125 @@ i32 main(void)
     i32 x42[2]; x42[0] = 268; x42[1] = 269;
     if (go) { T* x42 = new T(); x42.id = 1168; x42 = new T(); x42.id = 1218; Stdio.printf("arr/owned/assigned in %d\n", x42.id); }
     Stdio.printf("arr/owned/assigned out %d %d\n", x42[0], x42[1]);
-    // arr/ownarr
+    // arr/arr
     i32 x43[2]; x43[0] = 272; x43[1] = 273;
-    if (go) { T* x43[2]; x43[0] = new T(); x43[0].id = 1172; x43[1] = new T(); x43[1].id = 1173;  Stdio.printf("arr/ownarr in %d %d\n", x43[0].id, x43[1].id); }
-    Stdio.printf("arr/ownarr out %d %d\n", x43[0], x43[1]);
-    // arr/ownarr/assigned
+    if (go) { i32 x43[2]; x43[0] = 1172; x43[1] = 1173;  Stdio.printf("arr/arr in %d %d\n", x43[0], x43[1]); }
+    Stdio.printf("arr/arr out %d %d\n", x43[0], x43[1]);
+    // arr/arr/assigned
     i32 x44[2]; x44[0] = 276; x44[1] = 277;
-    if (go) { T* x44[2]; x44[0] = new T(); x44[0].id = 1176; x44[1] = new T(); x44[1].id = 1177; x44[0] = new T(); x44[0].id = 1236; Stdio.printf("arr/ownarr/assigned in %d %d\n", x44[0].id, x44[1].id); }
-    Stdio.printf("arr/ownarr/assigned out %d %d\n", x44[0], x44[1]);
+    if (go) { i32 x44[2]; x44[0] = 1176; x44[1] = 1177; x44[0] = x44[1]; Stdio.printf("arr/arr/assigned in %d %d\n", x44[0], x44[1]); }
+    Stdio.printf("arr/arr/assigned out %d %d\n", x44[0], x44[1]);
+    // arr/ownarr
+    i32 x45[2]; x45[0] = 280; x45[1] = 281;
+    if (go) { T* x45[2]; x45[0] = new T(); x45[0].id = 1180; x45[1] = new T(); x45[1].id = 1181;  Stdio.printf("arr/ownarr in %d %d\n", x45[0].id, x45[1].id); }
+    Stdio.printf("arr/ownarr out %d %d\n", x45[0], x45[1]);
+    // arr/ownarr/assigned
+    i32 x46[2]; x46[0] = 284; x46[1] = 285;
+    if (go) { T* x46[2]; x46[0] = new T(); x46[0].id = 1184; x46[1] = new T(); x46[1].id = 1185; x46[0] = new T(); x46[0].id = 1244; Stdio.printf("arr/ownarr/assigned in %d %d\n", x46[0].id, x46[1].id); }
+    Stdio.printf("arr/ownarr/assigned out %d %d\n", x46[0], x46[1]);
+    // arr/value
+    i32 x47[2]; x47[0] = 288; x47[1] = 289;
+    if (go) { V x47; x47.a = 1188; x47.b = 1189;  Stdio.printf("arr/value in %d %d\n", x47.a, x47.b); }
+    Stdio.printf("arr/value out %d %d\n", x47[0], x47[1]);
+    // arr/value/assigned
+    i32 x48[2]; x48[0] = 292; x48[1] = 293;
+    if (go) { V x48; x48.a = 1192; x48.b = 1193; V w1192; w1192.a = 1262; w1192.b = 1263; x48 = w1192; Stdio.printf("arr/value/assigned in %d %d\n", x48.a, x48.b); }
+    Stdio.printf("arr/value/assigned out %d %d\n", x48[0], x48[1]);
     // ownarr/scalar
-    T* x45[2]; x45[0] = new T(); x45[0].id = 280; x45[1] = new T(); x45[1].id = 281;
-    if (go) { i32 x45 = 1180;  Stdio.printf("ownarr/scalar in %d\n", x45); }
-    Stdio.printf("ownarr/scalar out %d %d\n", x45[0].id, x45[1].id);
-    // ownarr/scalar/assigned
-    T* x46[2]; x46[0] = new T(); x46[0].id = 284; x46[1] = new T(); x46[1].id = 285;
-    if (go) { i32 x46 = 1184; x46 = x46 + 1184; Stdio.printf("ownarr/scalar/assigned in %d\n", x46); }
-    Stdio.printf("ownarr/scalar/assigned out %d %d\n", x46[0].id, x46[1].id);
-    // ownarr/ptr
-    T* x47[2]; x47[0] = new T(); x47[0].id = 288; x47[1] = new T(); x47[1].id = 289;
-    if (go) { T* x47 = keep;  Stdio.printf("ownarr/ptr in %d\n", x47.id); }
-    Stdio.printf("ownarr/ptr out %d %d\n", x47[0].id, x47[1].id);
-    // ownarr/ptr/assigned
-    T* x48[2]; x48[0] = new T(); x48[0].id = 292; x48[1] = new T(); x48[1].id = 293;
-    if (go) { T* x48 = keep; x48 = keep2; Stdio.printf("ownarr/ptr/assigned in %d\n", x48.id); }
-    Stdio.printf("ownarr/ptr/assigned out %d %d\n", x48[0].id, x48[1].id);
-    // ownarr/owned
     T* x49[2]; x49[0] = new T(); x49[0].id = 296; x49[1] = new T(); x49[1].id = 297;
-    if (go) { T* x49 = new T(); x49.id = 1196;  Stdio.printf("ownarr/owned in %d\n", x49.id); }
-    Stdio.printf("ownarr/owned out %d %d\n", x49[0].id, x49[1].id);
-    // ownarr/owned/assigned
+    if (go) { i32 x49 = 1196;  Stdio.printf("ownarr/scalar in %d\n", x49); }
+    Stdio.printf("ownarr/scalar out %d %d\n", x49[0].id, x49[1].id);
+    // ownarr/scalar/assigned
     T* x50[2]; x50[0] = new T(); x50[0].id = 300; x50[1] = new T(); x50[1].id = 301;
-    if (go) { T* x50 = new T(); x50.id = 1200; x50 = new T(); x50.id = 1250; Stdio.printf("ownarr/owned/assigned in %d\n", x50.id); }
-    Stdio.printf("ownarr/owned/assigned out %d %d\n", x50[0].id, x50[1].id);
-    // ownarr/arr
+    if (go) { i32 x50 = 1200; x50 = x50 + 1200; Stdio.printf("ownarr/scalar/assigned in %d\n", x50); }
+    Stdio.printf("ownarr/scalar/assigned out %d %d\n", x50[0].id, x50[1].id);
+    // ownarr/ptr
     T* x51[2]; x51[0] = new T(); x51[0].id = 304; x51[1] = new T(); x51[1].id = 305;
-    if (go) { i32 x51[2]; x51[0] = 1204; x51[1] = 1205;  Stdio.printf("ownarr/arr in %d %d\n", x51[0], x51[1]); }
-    Stdio.printf("ownarr/arr out %d %d\n", x51[0].id, x51[1].id);
-    // ownarr/arr/assigned
+    if (go) { T* x51 = keep;  Stdio.printf("ownarr/ptr in %d\n", x51.id); }
+    Stdio.printf("ownarr/ptr out %d %d\n", x51[0].id, x51[1].id);
+    // ownarr/ptr/assigned
     T* x52[2]; x52[0] = new T(); x52[0].id = 308; x52[1] = new T(); x52[1].id = 309;
-    if (go) { i32 x52[2]; x52[0] = 1208; x52[1] = 1209; x52[0] = x52[1]; Stdio.printf("ownarr/arr/assigned in %d %d\n", x52[0], x52[1]); }
-    Stdio.printf("ownarr/arr/assigned out %d %d\n", x52[0].id, x52[1].id);
+    if (go) { T* x52 = keep; x52 = keep2; Stdio.printf("ownarr/ptr/assigned in %d\n", x52.id); }
+    Stdio.printf("ownarr/ptr/assigned out %d %d\n", x52[0].id, x52[1].id);
+    // ownarr/owned
+    T* x53[2]; x53[0] = new T(); x53[0].id = 312; x53[1] = new T(); x53[1].id = 313;
+    if (go) { T* x53 = new T(); x53.id = 1212;  Stdio.printf("ownarr/owned in %d\n", x53.id); }
+    Stdio.printf("ownarr/owned out %d %d\n", x53[0].id, x53[1].id);
+    // ownarr/owned/assigned
+    T* x54[2]; x54[0] = new T(); x54[0].id = 316; x54[1] = new T(); x54[1].id = 317;
+    if (go) { T* x54 = new T(); x54.id = 1216; x54 = new T(); x54.id = 1266; Stdio.printf("ownarr/owned/assigned in %d\n", x54.id); }
+    Stdio.printf("ownarr/owned/assigned out %d %d\n", x54[0].id, x54[1].id);
+    // ownarr/arr
+    T* x55[2]; x55[0] = new T(); x55[0].id = 320; x55[1] = new T(); x55[1].id = 321;
+    if (go) { i32 x55[2]; x55[0] = 1220; x55[1] = 1221;  Stdio.printf("ownarr/arr in %d %d\n", x55[0], x55[1]); }
+    Stdio.printf("ownarr/arr out %d %d\n", x55[0].id, x55[1].id);
+    // ownarr/arr/assigned
+    T* x56[2]; x56[0] = new T(); x56[0].id = 324; x56[1] = new T(); x56[1].id = 325;
+    if (go) { i32 x56[2]; x56[0] = 1224; x56[1] = 1225; x56[0] = x56[1]; Stdio.printf("ownarr/arr/assigned in %d %d\n", x56[0], x56[1]); }
+    Stdio.printf("ownarr/arr/assigned out %d %d\n", x56[0].id, x56[1].id);
+    // ownarr/ownarr
+    T* x57[2]; x57[0] = new T(); x57[0].id = 328; x57[1] = new T(); x57[1].id = 329;
+    if (go) { T* x57[2]; x57[0] = new T(); x57[0].id = 1228; x57[1] = new T(); x57[1].id = 1229;  Stdio.printf("ownarr/ownarr in %d %d\n", x57[0].id, x57[1].id); }
+    Stdio.printf("ownarr/ownarr out %d %d\n", x57[0].id, x57[1].id);
+    // ownarr/ownarr/assigned
+    T* x58[2]; x58[0] = new T(); x58[0].id = 332; x58[1] = new T(); x58[1].id = 333;
+    if (go) { T* x58[2]; x58[0] = new T(); x58[0].id = 1232; x58[1] = new T(); x58[1].id = 1233; x58[0] = new T(); x58[0].id = 1292; Stdio.printf("ownarr/ownarr/assigned in %d %d\n", x58[0].id, x58[1].id); }
+    Stdio.printf("ownarr/ownarr/assigned out %d %d\n", x58[0].id, x58[1].id);
+    // ownarr/value
+    T* x59[2]; x59[0] = new T(); x59[0].id = 336; x59[1] = new T(); x59[1].id = 337;
+    if (go) { V x59; x59.a = 1236; x59.b = 1237;  Stdio.printf("ownarr/value in %d %d\n", x59.a, x59.b); }
+    Stdio.printf("ownarr/value out %d %d\n", x59[0].id, x59[1].id);
+    // ownarr/value/assigned
+    T* x60[2]; x60[0] = new T(); x60[0].id = 340; x60[1] = new T(); x60[1].id = 341;
+    if (go) { V x60; x60.a = 1240; x60.b = 1241; V w1240; w1240.a = 1310; w1240.b = 1311; x60 = w1240; Stdio.printf("ownarr/value/assigned in %d %d\n", x60.a, x60.b); }
+    Stdio.printf("ownarr/value/assigned out %d %d\n", x60[0].id, x60[1].id);
     // value/scalar
-    V x53; x53.a = 312; x53.b = 313;
-    if (go) { i32 x53 = 1212;  Stdio.printf("value/scalar in %d\n", x53); }
-    Stdio.printf("value/scalar out %d %d\n", x53.a, x53.b);
+    V x61; x61.a = 344; x61.b = 345;
+    if (go) { i32 x61 = 1244;  Stdio.printf("value/scalar in %d\n", x61); }
+    Stdio.printf("value/scalar out %d %d\n", x61.a, x61.b);
     // value/scalar/assigned
-    V x54; x54.a = 316; x54.b = 317;
-    if (go) { i32 x54 = 1216; x54 = x54 + 1216; Stdio.printf("value/scalar/assigned in %d\n", x54); }
-    Stdio.printf("value/scalar/assigned out %d %d\n", x54.a, x54.b);
+    V x62; x62.a = 348; x62.b = 349;
+    if (go) { i32 x62 = 1248; x62 = x62 + 1248; Stdio.printf("value/scalar/assigned in %d\n", x62); }
+    Stdio.printf("value/scalar/assigned out %d %d\n", x62.a, x62.b);
     // value/ptr
-    V x55; x55.a = 320; x55.b = 321;
-    if (go) { T* x55 = keep;  Stdio.printf("value/ptr in %d\n", x55.id); }
-    Stdio.printf("value/ptr out %d %d\n", x55.a, x55.b);
+    V x63; x63.a = 352; x63.b = 353;
+    if (go) { T* x63 = keep;  Stdio.printf("value/ptr in %d\n", x63.id); }
+    Stdio.printf("value/ptr out %d %d\n", x63.a, x63.b);
     // value/ptr/assigned
-    V x56; x56.a = 324; x56.b = 325;
-    if (go) { T* x56 = keep; x56 = keep2; Stdio.printf("value/ptr/assigned in %d\n", x56.id); }
-    Stdio.printf("value/ptr/assigned out %d %d\n", x56.a, x56.b);
+    V x64; x64.a = 356; x64.b = 357;
+    if (go) { T* x64 = keep; x64 = keep2; Stdio.printf("value/ptr/assigned in %d\n", x64.id); }
+    Stdio.printf("value/ptr/assigned out %d %d\n", x64.a, x64.b);
     // value/owned
-    V x57; x57.a = 328; x57.b = 329;
-    if (go) { T* x57 = new T(); x57.id = 1228;  Stdio.printf("value/owned in %d\n", x57.id); }
-    Stdio.printf("value/owned out %d %d\n", x57.a, x57.b);
+    V x65; x65.a = 360; x65.b = 361;
+    if (go) { T* x65 = new T(); x65.id = 1260;  Stdio.printf("value/owned in %d\n", x65.id); }
+    Stdio.printf("value/owned out %d %d\n", x65.a, x65.b);
     // value/owned/assigned
-    V x58; x58.a = 332; x58.b = 333;
-    if (go) { T* x58 = new T(); x58.id = 1232; x58 = new T(); x58.id = 1282; Stdio.printf("value/owned/assigned in %d\n", x58.id); }
-    Stdio.printf("value/owned/assigned out %d %d\n", x58.a, x58.b);
+    V x66; x66.a = 364; x66.b = 365;
+    if (go) { T* x66 = new T(); x66.id = 1264; x66 = new T(); x66.id = 1314; Stdio.printf("value/owned/assigned in %d\n", x66.id); }
+    Stdio.printf("value/owned/assigned out %d %d\n", x66.a, x66.b);
+    // value/arr
+    V x67; x67.a = 368; x67.b = 369;
+    if (go) { i32 x67[2]; x67[0] = 1268; x67[1] = 1269;  Stdio.printf("value/arr in %d %d\n", x67[0], x67[1]); }
+    Stdio.printf("value/arr out %d %d\n", x67.a, x67.b);
+    // value/arr/assigned
+    V x68; x68.a = 372; x68.b = 373;
+    if (go) { i32 x68[2]; x68[0] = 1272; x68[1] = 1273; x68[0] = x68[1]; Stdio.printf("value/arr/assigned in %d %d\n", x68[0], x68[1]); }
+    Stdio.printf("value/arr/assigned out %d %d\n", x68.a, x68.b);
+    // value/ownarr
+    V x69; x69.a = 376; x69.b = 377;
+    if (go) { T* x69[2]; x69[0] = new T(); x69[0].id = 1276; x69[1] = new T(); x69[1].id = 1277;  Stdio.printf("value/ownarr in %d %d\n", x69[0].id, x69[1].id); }
+    Stdio.printf("value/ownarr out %d %d\n", x69.a, x69.b);
+    // value/ownarr/assigned
+    V x70; x70.a = 380; x70.b = 381;
+    if (go) { T* x70[2]; x70[0] = new T(); x70[0].id = 1280; x70[1] = new T(); x70[1].id = 1281; x70[0] = new T(); x70[0].id = 1340; Stdio.printf("value/ownarr/assigned in %d %d\n", x70[0].id, x70[1].id); }
+    Stdio.printf("value/ownarr/assigned out %d %d\n", x70.a, x70.b);
+    // value/value
+    V x71; x71.a = 384; x71.b = 385;
+    if (go) { V x71; x71.a = 1284; x71.b = 1285;  Stdio.printf("value/value in %d %d\n", x71.a, x71.b); }
+    Stdio.printf("value/value out %d %d\n", x71.a, x71.b);
+    // value/value/assigned
+    V x72; x72.a = 388; x72.b = 389;
+    if (go) { V x72; x72.a = 1288; x72.b = 1289; V w1288; w1288.a = 1358; w1288.b = 1359; x72 = w1288; Stdio.printf("value/value/assigned in %d %d\n", x72.a, x72.b); }
+    Stdio.printf("value/value/assigned out %d %d\n", x72.a, x72.b);
     return 0;
     }

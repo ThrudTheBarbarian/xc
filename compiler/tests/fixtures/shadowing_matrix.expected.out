@@ -82,35 +82,63 @@ arr/owned in 1164
 arr/owned out 264 265
 arr/owned/assigned in 1218
 arr/owned/assigned out 268 269
-arr/ownarr in 1172 1173
-arr/ownarr out 272 273
-arr/ownarr/assigned in 1236 1177
-arr/ownarr/assigned out 276 277
-ownarr/scalar in 1180
-ownarr/scalar out 280 281
-ownarr/scalar/assigned in 2368
-ownarr/scalar/assigned out 284 285
+arr/arr in 1172 1173
+arr/arr out 272 273
+arr/arr/assigned in 1177 1177
+arr/arr/assigned out 276 277
+arr/ownarr in 1180 1181
+arr/ownarr out 280 281
+arr/ownarr/assigned in 1244 1185
+arr/ownarr/assigned out 284 285
+arr/value in 1188 1189
+arr/value out 288 289
+arr/value/assigned in 1262 1263
+arr/value/assigned out 292 293
+ownarr/scalar in 1196
+ownarr/scalar out 296 297
+ownarr/scalar/assigned in 2400
+ownarr/scalar/assigned out 300 301
 ownarr/ptr in 1
-ownarr/ptr out 288 289
+ownarr/ptr out 304 305
 ownarr/ptr/assigned in 2
-ownarr/ptr/assigned out 292 293
-ownarr/owned in 1196
-ownarr/owned out 296 297
-ownarr/owned/assigned in 1250
-ownarr/owned/assigned out 300 301
-ownarr/arr in 1204 1205
-ownarr/arr out 304 305
-ownarr/arr/assigned in 1209 1209
-ownarr/arr/assigned out 308 309
-value/scalar in 1212
-value/scalar out 312 313
-value/scalar/assigned in 2432
-value/scalar/assigned out 316 317
+ownarr/ptr/assigned out 308 309
+ownarr/owned in 1212
+ownarr/owned out 312 313
+ownarr/owned/assigned in 1266
+ownarr/owned/assigned out 316 317
+ownarr/arr in 1220 1221
+ownarr/arr out 320 321
+ownarr/arr/assigned in 1225 1225
+ownarr/arr/assigned out 324 325
+ownarr/ownarr in 1228 1229
+ownarr/ownarr out 328 329
+ownarr/ownarr/assigned in 1292 1233
+ownarr/ownarr/assigned out 332 333
+ownarr/value in 1236 1237
+ownarr/value out 336 337
+ownarr/value/assigned in 1310 1311
+ownarr/value/assigned out 340 341
+value/scalar in 1244
+value/scalar out 344 345
+value/scalar/assigned in 2496
+value/scalar/assigned out 348 349
 value/ptr in 1
-value/ptr out 320 321
+value/ptr out 352 353
 value/ptr/assigned in 2
-value/ptr/assigned out 324 325
-value/owned in 1228
-value/owned out 328 329
-value/owned/assigned in 1282
-value/owned/assigned out 332 333
+value/ptr/assigned out 356 357
+value/owned in 1260
+value/owned out 360 361
+value/owned/assigned in 1314
+value/owned/assigned out 364 365
+value/arr in 1268 1269
+value/arr out 368 369
+value/arr/assigned in 1273 1273
+value/arr/assigned out 372 373
+value/ownarr in 1276 1277
+value/ownarr out 376 377
+value/ownarr/assigned in 1340 1281
+value/ownarr/assigned out 380 381
+value/value in 1284 1285
+value/value out 384 385
+value/value/assigned in 1358 1359
+value/value/assigned out 388 389
