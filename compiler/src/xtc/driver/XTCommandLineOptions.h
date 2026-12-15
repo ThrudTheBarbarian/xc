@@ -50,6 +50,9 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic, readonly) BOOL noXcArgs;
 @property(nonatomic, readonly, copy, nullable) NSString* runtimeMembersFile;
 @property(nonatomic, readonly, copy, nullable) NSString* runtimeLibFile;
+// --class-abi-id (internal): the library's class-layout id (#1572), from its
+// final name, which the front end, writing to a temporary file, cannot see.
+@property(nonatomic, readonly, copy, nullable) NSString* classAbiId;
 // The program's link takes an xcc object or archive (the driver tells the
 // front end with --link-joins-objects): it is numbered as a -c object is.
 @property(nonatomic, readonly) BOOL linkJoinsXcObjects;

@@ -57,6 +57,7 @@ class FeOptions
     {
     String* _input;
     String* _output;
+    String* _abiId;     // the library's class-layout id (#1572)
     String* _target;      // arm64 / arm9 / atarist / x86_64 / win64 / xt6502
     String* _libPlatform; // ios / ios-sim: the platform LAYER searched before the arch tree (iOS.md stage 4)
     TargetRow* _targetRow; // the target-table row the driver chose, or 0 (a standalone front end)
@@ -437,6 +438,15 @@ class FeOptions
     void setOutput(String* s)
         {
         _output = s;
+        }
+    // The class-layout id of the library being built (#1572), or null.
+    String* abiId(void)
+        {
+        return _abiId;
+        }
+    void setAbiId(String* s)
+        {
+        _abiId = s;
         }
     void setTarget(String* s)
         {
@@ -859,6 +869,8 @@ class FeOptions
         // A C library read from DWARF does not count: nothing in it dispatches.
         u32 xtcImports = (u32)0;
         Array* xtcLibs = new Array();   // their paths, in import order (shareStdState)
+        Array* abiLibs = new Array();   // the xc LIBRARIES among them (not bare interfaces) (#1572)
+        Array* abiIds = new Array();    // …and each one's class-layout id, "" for none
         // The tensor classes an imported interface names: each module writes
         // its own (a library's interface does not carry them), so the client
         // writes them too, and they are types before the parse. As the
@@ -945,6 +957,11 @@ class FeOptions
                     {
                     xtcImports = xtcImports + (u32)1;
                     xtcLibs.add((Object*)mp);
+                    if (!mp.hasSuffix(String.withCString(".xtc.iface")) && !mp.hasSuffix(String.withCString(".wasm")))
+                        {
+                        abiLibs.add((Object*)mp);
+                        abiIds.add((Object*)(im.abi() != (String*)0 ? im.abi() : String.withCString("")));
+                        }
                     }
                 // No `.xtc.iface`? Then this is a library THIS compiler did not
                 // build, and a C library describes itself in DWARF. That is
@@ -1178,6 +1195,12 @@ class FeOptions
         // per-module tables, before sema like the helpers above. True when a
         // call to either method would change them (see after sema).
         bool namesSwitch = injectClassNames(program, o, importedIfaces, xtcImports);
+        // The class-layout check between a library and its clients (#1572).
+        if (!injectClassAbi(program, o, abiLibs, abiIds))
+            {
+            driverExit((i32)1);
+            return (IRModule*)0;
+            }
         // The C interface the driver reads out of libc's DWARF. The port has no
         // DWARF reader, so the same declarations come from a bundled stub — and
         // everything in it is marked C-ABI here, because that is a property of
@@ -1671,6 +1694,8 @@ class FeOptions
             // A library of xc alone says so (#15): its clients stay all xc.
             if (o.emitLib() && o.pureProgram() && Frontend.onlyRuntimeLibs(o))
                 j = IfaceWrite.withPure(j);
+            if (o.abiId() != (String*)0)
+                j = IfaceWrite.withAbi(j, o.abiId());
             o.setIfaceJson(j);
             }
 
@@ -2205,6 +2230,107 @@ void injectConformanceHelper(Node* program)
         program.add(synth.kid(i));
         }
     }
+
+// The class layout a library and its clients share (#1572). A program calls
+// an xc library's classes through the slots its compiler numbered, so a
+// library built with another layout must not load in its place: each library
+// defines `__xcc_class_abi_<generation>_<id>`, its id (its name as built:
+// libtls-1-1.dylib is `tls_1_1`) recorded in its interface, and each module
+// that imports xc libraries holds the address of every one's symbol. The
+// loader then refuses a library of another generation by name, per library
+// (one shared name would bind to whichever library the link found it in).
+// A library whose interface has no id was built before there was one, and is
+// refused here. Generation 2 is xcc 1.1's layout (method slots per class,
+// #1570). Targets with a dynamic loader for these libraries only.
+u32 classAbiGeneration(void)
+{
+    return (u32)2;
+}
+
+String* libraryAbiId(String* output)
+{
+    if (output == (String*)0)
+        return (String*)0;
+    String* b = output.lastPathComponent();
+    if (b.hasPrefix(String.withCString("lib")))
+        b = b.substringFromByte((u32)3);
+    u32 dot = b.indexOfByte((u8)'.');
+    if (dot != String.notFound())
+        b = b.substringBytes((u32)0, dot);
+    String* id = String.withCString("");
+    for (u32 i = (u32)0; i < b.byteLength(); i = i + (u32)1)
+        {
+        u8 c = b.byteAt(i);
+        bool ok = (c >= (u8)'a' && c <= (u8)'z') || (c >= (u8)'A' && c <= (u8)'Z') || (c >= (u8)'0' && c <= (u8)'9');
+        id.appendByte(ok ? c : (u8)'_');
+        }
+    return id.byteLength() > (u32)0 ? id : (String*)0;
+}
+
+bool injectClassAbi(Node* program, FeOptions* o, Array* libs, Array* ids)
+{
+    String* cpu = layoutRow(o).cpu();
+    if (!cpu.equals(String.withCString("arm64")) && !cpu.equals(String.withCString("x86_64")))
+        return true;
+    String* gen = String.withFormat("%u", classAbiGeneration());
+    String* src = String.withCString("");
+    String* own = (String*)0;
+    if (o.emitLib())
+        {
+        own = libraryAbiId(o.output());
+        if (own != (String*)0)
+            {
+            src.appendCString("i32 __xcc_class_abi_");
+            src.append(gen);
+            src.appendCString("_");
+            src.append(own);
+            src.appendCString("(void) { return (i32)");
+            src.append(gen);
+            src.appendCString("; }\n");
+            o.setAbiId(own);
+            }
+        }
+    Map* seen = new Map();
+    for (u32 i = (u32)0; i < libs.count(); i = i + (u32)1)
+        {
+        String* id = (String*)ids.get(i);
+        if (id.byteLength() == (u32)0)
+            {
+            Stdio.printf("xcc: error: '%s' was built by an older xcc: its interface names no class layout, so a "
+                         "program built here could call its classes through the wrong slots; rebuild it with "
+                         "this xcc\n", ((String*)libs.get(i)).cString());
+            return false;
+            }
+        if (seen.get((Hashable*)id) != (Object*)0 || (own != (String*)0 && id.equals(own)))
+            continue;
+        seen.set((Hashable*)id, (Object*)id);
+        String* sym = String.withCString("__xcc_class_abi_");
+        sym.append(gen);
+        sym.appendCString("_");
+        sym.append(id);
+        src.appendCString("i32 ");
+        src.append(sym);
+        src.appendCString("(void);\nstatic pointer __xcc_class_abi_ref_");
+        src.append(id);
+        src.appendCString(" = (pointer)&");
+        src.append(sym);
+        src.appendCString(";\n");
+        }
+    if (src.byteLength() == (u32)0)
+        return true;
+    Lexer* lex = Lexer.with(src, String.withCString("<class-abi>"));
+    Parser* parser = Parser.with(lex.tokenise());
+    Node* synth = parser.parse();
+    if (synth == 0)
+        return true;
+    for (u32 i = (u32)0; i < synth.kidCount(); i = i + (u32)1)
+        {
+        // SYNTH: the compiler's, not part of the module's interface.
+        synth.kid(i).addFlag((u32)NF_SYNTH);
+        program.add(synth.kid(i));
+        }
+    return true;
+}
 
 // Runtime class names: the per-module half of `Object.className()` and
 // `Object.newInstanceOfClass(name)` (support/generic/lib/Object.xc), mirrored

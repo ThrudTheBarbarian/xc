@@ -42,6 +42,21 @@ i16 main(void)
 `.xtc.iface` section), and `#import <Lib>` reads it back. There is no header file to keep in
 sync: the types you compile against are the types the library was built with.
 
+## A library of another layout does not load
+
+A client calls a library's classes through the method slots its compiler numbered, so the
+two must agree on how classes are laid out. Each library defines a symbol naming the layout
+its compiler uses, `__xcc_class_abi_2_<id>`, where the id is the library's name as
+it was built (`libXtg.dylib` gives `Xtg`, `libtls-1-1.dylib` gives `tls_1_1`) and is recorded
+in its interface. Every program or library that imports it refers to that symbol, so the
+loader refuses, naming the symbol, a library built with another layout, or a different
+library put in its place. Renaming the file does not matter, since the id travels inside it;
+two different libraries built under the same name would have the same id, and could stand in
+for each other.
+
+A library whose interface names no layout was built by an older xcc, and a program that
+imports it is refused when it is built: rebuild the library with the same compiler.
+
 ## What crosses the boundary
 
 A library can export:

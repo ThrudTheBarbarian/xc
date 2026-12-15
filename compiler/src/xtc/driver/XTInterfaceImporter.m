@@ -587,6 +587,16 @@ static NSMutableSet<NSString*>* sUnresolved = nil;
     return [t isKindOfClass:[NSString class]] && t.length ? t : nil;
     }
 
++ (nullable NSString*)abiFromJSON:(NSString*)json
+    {
+    NSData* jd = [json dataUsingEncoding:NSUTF8StringEncoding];
+    NSDictionary* root = jd ? [NSJSONSerialization JSONObjectWithData:jd options:0 error:NULL] : nil;
+    if (![root isKindOfClass:[NSDictionary class]])
+        return nil;
+    NSString* t = root[@"abi"];
+    return [t isKindOfClass:[NSString class]] && t.length ? t : nil;
+    }
+
 + (NSSet<NSString*>*)globalNamesFromJSON:(NSString*)json
     {
     NSData* jd = [json dataUsingEncoding:NSUTF8StringEncoding];

@@ -41,6 +41,8 @@ NS_ASSUME_NONNULL_BEGIN
 |* for an interface written before class tables existed.
 \****************************************************************************/
 + (nullable NSString*)classTableFromJSON:(NSString*)json;
+// A library's class-layout id (#1572), or nil: built before there was one.
++ (nullable NSString*)abiFromJSON:(NSString*)json;
 
 /// The names of the globals the module defines (its `globals` section). They
 /// are not imported as declarations; a client's own `extern` of one resolves

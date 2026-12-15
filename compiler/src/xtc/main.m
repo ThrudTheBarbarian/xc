@@ -5348,6 +5348,25 @@ static int dispatchIRPipeline(const char *argv0, XTCommandLineOptions *opts) {
     // the back end turns them into line tables, so both processes are told.
     if (opts.debugInfo) [feArgs addObject:@"-g"];
     if (opts.emitLib) [feArgs addObject:@"--emit-lib"];  // L2: write the .xtc.iface sidecar
+    // The class-layout id (#1572) comes from the library's FINAL name; the
+    // front end writes to a temporary file. As XTCompilerDriver's libraryAbiId.
+    if (opts.emitLib && opts.outputPath.length)
+        {
+        NSString* b = opts.outputPath.lastPathComponent;
+        if ([b hasPrefix:@"lib"]) b = [b substringFromIndex:3];
+        NSRange dot = [b rangeOfString:@"."];
+        if (dot.location != NSNotFound) b = [b substringToIndex:dot.location];
+        NSMutableString* abiId = [NSMutableString string];
+        for (const char* u = b.UTF8String; *u; u++)
+            {
+            char c = *u;
+            BOOL ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9');
+            [abiId appendFormat:@"%c", ok ? c : '_'];
+            }
+        // An empty id (a library named `lib.dylib`) is passed as one, so the
+        // front end does not fall back to its temporary file's name.
+        [feArgs addObjectsFromArray:@[@"--class-abi-id", abiId.length ? abiId : @"-"]];
+        }
     // An executable or a library of xc alone, built and linked here (#15): one
     // xc source, no -c, not the runtime, nothing named for the link (-l,
     // -framework, -Xlinker, -Wl, $XTC_LDFLAGS). As the port's programIsPureXc;

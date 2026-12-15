@@ -709,6 +709,19 @@ class IfaceWrite
         return JsonVal.canonical(out);
     }
 
+    // A library's class-layout id (#1572), as "abi": its clients reference
+    // __xcc_class_abi_<generation>_<id>, which it defines.
+    static String* withAbi(String* json, String* id)
+    {
+        if (!json.hasPrefix(String.withCString("{")))
+            return json;
+        String* out = String.withCString("{\"abi\": \"");
+        out.append(IfaceWrite.esc(id));
+        out.appendCString("\",");
+        out.append(json.substringFromByte((u32)1));
+        return JsonVal.canonical(out);
+    }
+
     static String* json(Node* program, Vtable* vt, Set* prelude, Array* cImports)
     {
         return IfaceWrite.jsonWithTable(program, vt, prelude, cImports, (String*)0);

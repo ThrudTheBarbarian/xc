@@ -39,6 +39,7 @@
 // that out of the corpus harness into a shared helper.
 
 #import "XTInterfaceImporter.h"
+#import "XTInterfaceSerializer.h"
 
 @implementation XTCompilerDriver
     {
@@ -911,6 +912,91 @@ static NSString* XTStructDeclaration(NSString* name, XTStructType* st,
     parser.libraryFiles = _libraryFiles;
     XTProgramNode* synth = nil;
     synth = [parser parse];
+    if (!synth || _diagnostics.errorCount > 0)
+        return ast;
+    NSMutableArray<XTASTNode*>* decls = [ast.declarations mutableCopy];
+    [decls addObjectsFromArray:synth.declarations];
+    return [[XTProgramNode alloc] initWithDeclarations:decls location:ast.location];
+    }
+
+/****************************************************************************\
+|* The class layout a library and its clients share (#1572). Each library
+|* defines __xcc_class_abi_<generation>_<id>, its id (its name as built)
+|* recorded in its interface, and each module that imports xc libraries holds
+|* the address of every one's symbol, so the loader refuses a library of
+|* another generation by name, per library. A library whose interface has no
+|* id was built before there was one, and is refused here. Generation 2 is
+|* xcc 1.1's layout (#1570). Mirrored in the port (Frontend.injectClassAbi).
+\****************************************************************************/
+static NSString* libraryAbiId(NSString* output)
+    {
+    if (!output.length)
+        return nil;
+    NSString* b = output.lastPathComponent;
+    if ([b hasPrefix:@"lib"])
+        b = [b substringFromIndex:3];
+    NSRange dot = [b rangeOfString:@"."];
+    if (dot.location != NSNotFound)
+        b = [b substringToIndex:dot.location];
+    NSMutableString* id = [NSMutableString string];
+    const char* u = b.UTF8String;
+    for (size_t i = 0; u[i]; i++)
+        {
+        char c = u[i];
+        BOOL ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9');
+        [id appendFormat:@"%c", ok ? c : '_'];
+        }
+    return id.length ? id : nil;
+    }
+
+- (nullable XTProgramNode*)injectClassAbi:(XTProgramNode*)ast
+                                libraries:(NSArray<NSString*>*)libs
+                                      ids:(NSArray<NSString*>*)ids
+                                typeTable:(XTTypeTable*)tt
+                                    arm64:(BOOL)arm64
+    {
+    NSString* cpu = [_options effectiveTarget].cpu;
+    if (![cpu isEqualToString:@"arm64"] && ![cpu isEqualToString:@"x86_64"])
+        return ast;
+    unsigned gen = 2;
+    NSMutableString* src = [NSMutableString string];
+    NSString* own = nil;
+    if (_options.emitLib)
+        {
+        own = _options.classAbiId.length ? ([_options.classAbiId isEqualToString:@"-"] ? nil : _options.classAbiId)
+                                         : libraryAbiId(_options.outputPath);
+        if (own)
+            {
+            [src appendFormat:@"i32 __xcc_class_abi_%u_%@(void) { return (i32)%u; }\n", gen, own, gen];
+            XTInterfaceAbiId = own;
+            }
+        }
+    NSMutableSet<NSString*>* seen = [NSMutableSet set];
+    for (NSUInteger i = 0; i < libs.count; i++)
+        {
+        NSString* id = ids[i];
+        if (!id.length)
+            {
+            printf("xcc: error: '%s' was built by an older xcc: its interface names no class layout, so a "
+                   "program built here could call its classes through the wrong slots; rebuild it with "
+                   "this xcc\n", libs[i].UTF8String);
+            return nil;
+            }
+        if ([seen containsObject:id] || (own && [id isEqualToString:own]))
+            continue;
+        [seen addObject:id];
+        [src appendFormat:@"i32 __xcc_class_abi_%u_%@(void);\nstatic pointer __xcc_class_abi_ref_%@ = (pointer)&__xcc_class_abi_%u_%@;\n",
+                          gen, id, id, gen, id];
+        }
+    if (!src.length)
+        return ast;
+    XTLexer* lexer = [[XTLexer alloc] initWithSource:src
+                                            filename:@"<class-abi>"
+                                         diagnostics:_diagnostics];
+    NSArray<XTToken*>* toks = [lexer tokenise];
+    XTParser* parser = [[XTParser alloc] initWithTokens:toks typeTable:tt diagnostics:_diagnostics];
+    parser.defaultPointerPlacement = arm64 ? XTPointerPlacementMain : XTPointerPlacementHeap;
+    XTProgramNode* synth = [parser parse];
     if (!synth || _diagnostics.errorCount > 0)
         return ast;
     NSMutableArray<XTASTNode*>* decls = [ast.declarations mutableCopy];
@@ -2245,6 +2331,22 @@ static NSString* XTStructDeclaration(NSString* name, XTStructType* st,
         [_diagnostics printAll];
         return nil;
         }
+    // The class-layout check between a library and its clients (#1572).
+    {
+    NSMutableArray<NSString*>* abiLibs = [NSMutableArray array];
+    NSMutableArray<NSString*>* abiIds = [NSMutableArray array];
+    for (NSUInteger li = 0; li < xtcLibJsons.count && li < xtcLibPaths.count; li++)
+        {
+        NSString* mp = xtcLibPaths[li];
+        if ([mp hasSuffix:@".xtc.iface"] || [mp hasSuffix:@".wasm"])
+            continue;
+        [abiLibs addObject:mp];
+        [abiIds addObject:[XTInterfaceImporter abiFromJSON:xtcLibJsons[li]] ?: @""];
+        }
+    ast = [self injectClassAbi:ast libraries:abiLibs ids:abiIds typeTable:tt arm64:arm64];
+    if (!ast)
+        exit(1);
+    }
 
     // Record which libraries are actually needed at link time: a library is
     // DT_NEEDED only if the source references at least one of its symbols

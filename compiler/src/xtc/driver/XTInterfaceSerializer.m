@@ -30,6 +30,10 @@ static void appendCanonicalString(NSMutableString *out, NSString *s) {
     [out appendString:[[NSString alloc] initWithData:b encoding:NSUTF8StringEncoding] ?: @"\"\""];
 }
 
+// The class-layout id of the library being built (#1572), set by the driver
+// for --emit-lib; nil otherwise.
+NSString * _Nullable XTInterfaceAbiId = nil;
+
 static void appendCanonicalJSON(NSMutableString *out, id v) {
     if ([v isKindOfClass:[NSDictionary class]]) {
         NSDictionary *d = v;
@@ -379,6 +383,8 @@ static void appendCanonicalJSON(NSMutableString *out, id v) {
             // stops a client that imports this library from seeing a second
             // declaration and redefining its own injected copy.
             if ([f.funcName hasPrefix:@"_xtc_"]) continue;
+            // …and the class-layout symbol (#1572), the compiler's in every library.
+            if ([f.funcName hasPrefix:@"__xcc_class_abi_"]) continue;
             NSMutableArray *params = [NSMutableArray array];
             for (XTParamNode *pn in f.parameters) {
                 [params addObject:@{ @"name": pn.paramName ?: @"",
@@ -410,6 +416,8 @@ static void appendCanonicalJSON(NSMutableString *out, id v) {
         } else if ([d isKindOfClass:[XTVariableDeclNode class]]) {
             XTVariableDeclNode *v = (XTVariableDeclNode *)d;
             if (v.varName.length == 0) continue;
+            // The class-layout references (#1572): the compiler's, not API.
+            if ([v.varName hasPrefix:@"__xcc_class_abi_"]) continue;
             // An unsized array (`T a[] = {…}`) takes its count from the list
             // in sema, which sets elementCount in place; the type's display
             // name was built at parse time and still reads `T[]`. The
@@ -562,6 +570,13 @@ static void appendCanonicalJSON(NSMutableString *out, id v) {
         NSMutableDictionary *withTable = [root mutableCopy];
         withTable[@"classTable"] = classTable;
         root = withTable;
+    }
+    // A library's class-layout id (#1572): its clients reference
+    // __xcc_class_abi_<generation>_<id>, which it defines.
+    if (XTInterfaceAbiId.length) {
+        NSMutableDictionary *withAbi = [root mutableCopy];
+        withAbi[@"abi"] = XTInterfaceAbiId;
+        root = withAbi;
     }
     // The standard-library files this module was built with (bug 637), by
     // name within the library directory and sorted: the client imports each
