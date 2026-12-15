@@ -26,7 +26,9 @@ further down.
   have, instead of running on it.
 - **An integer given to a class pointer is an error** (`Box* b = n;`): write
   `nil`, or cast with `(Box*)` if the number really is an object's address.
-  Literal `0` is still `nil` (#897).
+  Literal `0` is still `nil`, and an integer given where an `Object` or a
+  collection's element is expected still becomes a `Number`, so `a.add(i)`
+  and `a.remove(i)` are unchanged (#897).
 - **`return f();` with `f` returning nothing, in a function that returns a
   value, is an error** (#1492). The caller read whatever the result register
   held.
@@ -37,9 +39,11 @@ further down.
   `atan` family and `sqrt` are short series with a documented accuracy and
   range, stated on the [Math page](/compiler/api/math/), not near-ulp
   results (#1521, #1539).
-- **m68k: an array of more than 65,535 elements from `new T[n]` is refused,**
-  at compile time for a constant count and with a message at run time
-  otherwise; the count was silently wrapped (#1582).
+- **m68k and arm9: `new T[n]` past the target's limit is refused, not
+  wrapped** (#1582). A constant count over 65,535 is a compile-time error ("a
+  heap array holds at most 65535 elements on this target"). At run time the
+  m68k stops with "xcc: new: more than 65535 elements", and arm9 stops when
+  the count times the element size passes 32 bits.
 
 ### Wrong code and crashes in 1.0.4, fixed
 
