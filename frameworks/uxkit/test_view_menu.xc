@@ -40,6 +40,7 @@ UXMenuItem* gMute;
 bool gMuted;
 UXRect gBody0;
 UXRect gBodyHidden;
+i32 gWinTop0;
 bool gApple;
 i32 gFails;
 i32 gTurn;
@@ -109,6 +110,20 @@ u8* nativeTitle(UXMenuItem* it)
     return it.title;
 #endif
     }
+// The window's top edge on the screen, or -1 where the backend does not say.
+i32 nativeTop(void)
+    {
+    callback f bool(i32 h, i32* x, i32* y, i32* w, i32* hh) = &gDriver.windowGetFrame;
+    i32 x = (i32)0;
+    i32 y = (i32)0;
+    i32 w = (i32)0;
+    i32 h = (i32)0;
+    if (f && f(gW.handle, &x, &y, &w, &h))
+        {
+        return y;
+        }
+    return (i32)-1;
+    }
 bool validate(UXMenuItem* it)
     {
     if (it == gMute)
@@ -171,6 +186,7 @@ void turn(void)
         ck(!gW.isFullScreen(), "the item again: out of full screen");
         Stdio.printf("-- UXWindow: the toolbar shown or hidden\n");
         gBody0 = gBody.frame();
+        gWinTop0 = nativeTop();
         ck(gW.hasToolbar() && gW.isToolbarVisible(), "the window has a toolbar, shown");
         gW.setToolbarVisible(false);
         }
@@ -180,7 +196,8 @@ void turn(void)
         UXRect b = gBody.frame();
         if (UXWindow.toolbarInChrome() && gW.isToolbarVisible() == false && !gTb.isHidden())
             {
-            ck(b.y == gBody0.y && b.h == gBody0.h, "the toolbar is in the title bar: the content keeps its frame");
+            ck(b.y == gBody0.y && (i32)b.h > (i32)gBody0.h, "the toolbar is in the title bar: the content takes its room, its top where it was");
+            ck(gWinTop0 < (i32)0 || nativeTop() == gWinTop0, "...and the window stays where it is");
             }
         else
             {
@@ -196,9 +213,18 @@ void turn(void)
         ck(gW.isToolbarVisible(), "setToolbarVisible(true): shown again");
         // the window's own layout may have run in between (Win32's menu bar takes room after open), so the
         // two frames are compared with each other: the same bottom edge, the height apart by the toolbar's
-        i32 th = UXWindow.toolbarInChrome() && !gTb.isHidden() && (i32)gBodyHidden.y == (i32)b.y ? (i32)0 : (i32)gTb.frame().h;
-        ck(b.y == gBody0.y && (i32)b.y + (i32)b.h == (i32)gBodyHidden.y + (i32)gBodyHidden.h && (i32)gBodyHidden.h == (i32)b.h + th,
-           "...and the content back where it was: it had grown by the toolbar's height while it was hidden");
+        if (UXWindow.toolbarInChrome() && !gTb.isHidden())
+            {
+            // in the title bar: the window kept its frame, so the content grew at its bottom while the
+            // toolbar was hidden and now has its first frame again
+            ck(b.y == gBody0.y && b.h == gBody0.h && (i32)gBodyHidden.h > (i32)b.h,
+               "...and the content back where it was: it had grown by the toolbar's height while it was hidden");
+            }
+        else
+            {
+            ck(b.y == gBody0.y && (i32)b.y + (i32)b.h == (i32)gBodyHidden.y + (i32)gBodyHidden.h && (i32)gBodyHidden.h == (i32)b.h + (i32)gTb.frame().h,
+               "...and the content back where it was: it had grown by the toolbar's height while it was hidden");
+            }
         Stdio.printf("-- the \"toggleToolbar\" role\n");
         opens();
         if (!gApple)

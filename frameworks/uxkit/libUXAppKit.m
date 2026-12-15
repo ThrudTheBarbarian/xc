@@ -2655,12 +2655,20 @@ int ux_ak_window_fullscreen(int handle)
     return ([g_win[handle] styleMask] & NSWindowStyleMaskFullScreen) != 0 ? 1 : 0;
     }
 /* UXWindow.setToolbarVisible: the window's NSToolbar shown or hidden (1 when it has one, 0: none, so the
-   toolbar is a view in the content); and whether it shows (-1: no NSToolbar). */
+   toolbar is a view in the content); and whether it shows (-1: no NSToolbar).  AppKit on its own keeps the
+   content's size and shrinks or grows the window by the toolbar; Mail keeps the window where it is and
+   lets the content take the toolbar's room, so the frame is put back after. */
 int ux_ak_window_set_toolbar_visible(int handle, int on)
     {
     if (handle <= 0 || handle >= UX_MAXW || !g_win[handle] || ![g_win[handle] toolbar])
         return 0;
-    [[g_win[handle] toolbar] setVisible:(on ? YES : NO)];
+    NSWindow* win = g_win[handle];
+    if ([[win toolbar] isVisible] == (on ? YES : NO))
+        return 1;
+    NSRect f = [win frame];
+    [[win toolbar] setVisible:(on ? YES : NO)];
+    if (!([win styleMask] & NSWindowStyleMaskFullScreen))
+        [win setFrame:f display:YES];
     return 1;
     }
 int ux_ak_window_toolbar_visible(int handle)

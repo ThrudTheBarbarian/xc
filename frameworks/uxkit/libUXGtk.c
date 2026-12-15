@@ -2210,6 +2210,16 @@ static gboolean close_later(gpointer ud)
         gMouse(8, 0, 0, GPOINTER_TO_INT(ud), 0);
     return G_SOURCE_REMOVE;
     }
+/* Each window's full-screen state, as UXWindow.isFullScreen reports it: set as soon as it is asked for
+   (the window system confirms later, or never under a bare X server), and kept in step with the window
+   system when it does change, including when the user leaves full screen through the window system. */
+static int gWinFS[UXGTK_MAXW];
+static void fullscreen_notify_cb(GObject* o, GParamSpec* ps, gpointer ud)
+    {
+    int h = GPOINTER_TO_INT(ud);
+    if (h > 0 && h < UXGTK_MAXW && gWin[h] == GTK_WINDOW(o))
+        gWinFS[h] = gtk_window_is_fullscreen(GTK_WINDOW(o)) ? 1 : 0;
+    }
 static gboolean close_request_cb(GtkWindow* w, gpointer ud)
     {
     (void)w;
@@ -2237,6 +2247,8 @@ int ux_gtk_window_create(int x, int y, int w, int h)
     gFix[hh] = fix;
     gArea[hh] = area;
     g_signal_connect(win, "close-request", G_CALLBACK(close_request_cb), GINT_TO_POINTER(hh));
+    gWinFS[hh] = 0;
+    g_signal_connect(win, "notify::fullscreened", G_CALLBACK(fullscreen_notify_cb), GINT_TO_POINTER(hh));
     GtkEventController* ec = gtk_event_controller_legacy_new();
     g_signal_connect(ec, "event", G_CALLBACK(event_cb), GINT_TO_POINTER(hh));
     gtk_widget_add_controller(GTK_WIDGET(win), ec);
@@ -2332,9 +2344,7 @@ void ux_gtk_window_set_state(int handle, int state)
         }
     ux_gtk_pump();
     }
-/* UXWindow.setFullScreen: GTK's fullscreen; whether it is (the state last asked for where no window
-   manager reports it, as under a bare X server). */
-static int gWinFS[UXGTK_MAXW];
+/* UXWindow.setFullScreen: GTK's fullscreen; whether it is (gWinFS above). */
 void ux_gtk_window_set_fullscreen(int handle, int on)
     {
     if (handle <= 0 || handle >= UXGTK_MAXW || !gWin[handle])
@@ -2350,7 +2360,7 @@ int ux_gtk_window_fullscreen(int handle)
     {
     if (handle <= 0 || handle >= UXGTK_MAXW || !gWin[handle])
         return 0;
-    return gtk_window_is_fullscreen(gWin[handle]) ? 1 : gWinFS[handle];
+    return gWinFS[handle];
     }
 int ux_gtk_window_state(int handle)
     {
