@@ -1879,6 +1879,75 @@ void ux_gtk_menu_enable(int t, int j, int on)
     if (a)
         g_simple_action_set_enabled(a, on != 0);
     }
+/* The menu model holding item (t, j) ("ux.m<t>_<j>"), any depth, and where in it; NULL if none.  Every
+ * menu and section in the bar is a GMenu (ux_gtk_menu_add_item builds them so). */
+static GMenu* menu_holder(GMenuModel* mm, const char* action, int* at)
+    {
+    int n = g_menu_model_get_n_items(mm);
+    for (int i = 0; i < n; i++)
+        {
+        char* act = NULL;
+        if (g_menu_model_get_item_attribute(mm, i, "action", "s", &act))
+            {
+            int hit = strcmp(act, action) == 0;
+            g_free(act);
+            if (hit)
+                {
+                *at = i;
+                return G_IS_MENU(mm) ? G_MENU(mm) : NULL;
+                }
+            }
+        const char* links[2] = { G_MENU_LINK_SECTION, G_MENU_LINK_SUBMENU };
+        for (int k = 0; k < 2; k++)
+            {
+            GMenuModel* in = g_menu_model_get_item_link(mm, i, links[k]);
+            if (in)
+                {
+                GMenu* h = menu_holder(in, action, at);
+                g_object_unref(in);
+                if (h)
+                    return h;
+                }
+            }
+        }
+    return NULL;
+    }
+/* UXMenuItem.setTitle: item (t, j) takes a new label in place (a menu model's item cannot change, so it
+ * is put back as a copy with the new label; the bar's popovers follow the model). */
+void ux_gtk_menu_set_title(int t, int j, const char* title)
+    {
+    if (!gMenu || !title)
+        return;
+    char action[40];
+    snprintf(action, sizeof action, "ux.m%d_%d", t, j);
+    int at = -1;
+    GMenu* h = menu_holder(G_MENU_MODEL(gMenu->model), action, &at);
+    if (!h || at < 0)
+        return;
+    GMenuItem* mi = g_menu_item_new_from_model(G_MENU_MODEL(h), at);
+    g_menu_item_set_label(mi, title);
+    g_menu_remove(h, at);
+    g_menu_insert_item(h, at, mi);
+    g_object_unref(mi);
+    }
+/* For tests: item (t, j)'s label in the installed bar's model ("" if none). */
+void ux_gtk_menu_test_title(int t, int j, char* out, int cap)
+    {
+    if (out && cap > 0)
+        out[0] = 0;
+    if (!gMenu || !out || cap <= 0)
+        return;
+    char action[40];
+    snprintf(action, sizeof action, "ux.m%d_%d", t, j);
+    int at = -1;
+    GMenu* h = menu_holder(G_MENU_MODEL(gMenu->model), action, &at);
+    char* label = NULL;
+    if (h && at >= 0 && g_menu_model_get_item_attribute(G_MENU_MODEL(h), at, "label", "s", &label))
+        {
+        snprintf(out, (size_t)cap, "%s", label);
+        g_free(label);
+        }
+    }
 /* For a gate: activate an item the way a click on it does (through its action), and read an item's
  * state back: bit 0 enabled, bit 1 ticked, -1 no such item.  And the bar a window shows: how many
  * titles its model has (0 = no bar). */
@@ -2262,6 +2331,26 @@ void ux_gtk_window_set_state(int handle, int state)
         gtk_window_present(gWin[handle]);
         }
     ux_gtk_pump();
+    }
+/* UXWindow.setFullScreen: GTK's fullscreen; whether it is (the state last asked for where no window
+   manager reports it, as under a bare X server). */
+static int gWinFS[UXGTK_MAXW];
+void ux_gtk_window_set_fullscreen(int handle, int on)
+    {
+    if (handle <= 0 || handle >= UXGTK_MAXW || !gWin[handle])
+        return;
+    gWinFS[handle] = on;
+    if (on)
+        gtk_window_fullscreen(gWin[handle]);
+    else
+        gtk_window_unfullscreen(gWin[handle]);
+    ux_gtk_pump();
+    }
+int ux_gtk_window_fullscreen(int handle)
+    {
+    if (handle <= 0 || handle >= UXGTK_MAXW || !gWin[handle])
+        return 0;
+    return gtk_window_is_fullscreen(gWin[handle]) ? 1 : gWinFS[handle];
     }
 int ux_gtk_window_state(int handle)
     {

@@ -66,6 +66,13 @@ pointer DefWindowProcA(pointer hwnd, u32 msg, pointer wp, pointer lp);
 i32 ShowWindow(pointer hwnd, i32 cmd);
 i32 IsIconic(pointer hwnd); // minimised
 i32 IsZoomed(pointer hwnd); // maximised
+// Full screen (UXWindow.setFullScreen): the monitor the window is on, and its rectangle.
+pointer MonitorFromWindow(pointer hwnd, u32 flags);
+#define MONITOR_DEFAULTTONEAREST 2
+i32 GetMonitorInfoA(pointer monitor, pointer info); // MONITORINFO: cbSize, rcMonitor, rcWork, dwFlags (40 bytes)
+// A menu item's label, read back (UXMenuItem.setTitle keeps its shortcut text after the tab).
+i32 GetMenuStringA(pointer menu, u32 item, pointer buf, i32 max, u32 flags);
+u32 GetMenuItemID(pointer menu, i32 pos);
 i32 PostMessageA(pointer hwnd, u32 msg, pointer wp, pointer lp);
 pointer GetDlgItem(pointer hwnd, i32 id); // a child by its control id (W32_CTRL_ID_BASE + node index)
 pointer GetParent(pointer hwnd);          // a child's owning window (the scroll container's canvas)

@@ -60,6 +60,10 @@ void xgGtkMenuWillOpen(i32 t)
     }
 void ux_gtk_menu_check(i32 t, i32 j, i32 on);
 void ux_gtk_menu_enable(i32 t, i32 j, i32 on);
+void ux_gtk_menu_set_title(i32 t, i32 j, u8* title);
+void ux_gtk_menu_test_title(i32 t, i32 j, u8* out, i32 cap);
+void ux_gtk_window_set_fullscreen(i32 handle, i32 on);
+i32 ux_gtk_window_fullscreen(i32 handle);
 void ux_gtk_menu_suspend(i32 on);
 void ux_gtk_clip_end(void);
 i32 ux_gtk_setting_get(u8* domain, u8* key, u8* out, i32 cap);
@@ -2816,6 +2820,25 @@ class UXGtkDriver : Object<UXViewDriver>
     void menuSuspendShortcuts(i32 on)
         {
         ux_gtk_menu_suspend(on);
+        }
+    void menuSetTitle(pointer menu, i32 titleOrd, i32 itemOrd, u8* title)
+        {
+        ux_gtk_menu_set_title(titleOrd, itemOrd, title);
+        }
+    // For tests: an item's label in the installed bar.
+    u8* testMenuTitle(pointer menu, i32 titleOrd, i32 itemOrd)
+        {
+        u8* buf = (u8*)malloc((u32)256);
+        ux_gtk_menu_test_title(titleOrd, itemOrd, buf, (i32)256);
+        return buf;
+        }
+    void windowSetFullScreen(i32 handle, i32 on)
+        {
+        ux_gtk_window_set_fullscreen(handle, on);
+        }
+    i32 windowFullScreen(i32 handle)
+        {
+        return ux_gtk_window_fullscreen(handle);
         }
     void menuEnable(pointer menu, i32 titleOrd, i32 itemOrd, i32 on)
         {

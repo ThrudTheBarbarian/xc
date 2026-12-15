@@ -77,6 +77,10 @@ void ux_ak_window_open(i32 handle);
 void ux_ak_window_front(i32 handle);
 void ux_ak_window_set_visible(i32 handle, i32 on);
 void ux_ak_window_set_state(i32 handle, i32 state);
+void ux_ak_window_set_fullscreen(i32 handle, i32 on);
+i32 ux_ak_window_fullscreen(i32 handle);
+i32 ux_ak_window_set_toolbar_visible(i32 handle, i32 on);
+i32 ux_ak_window_toolbar_visible(i32 handle);
 i32 ux_ak_window_state(i32 handle);
 i32 ux_ak_open_panel(u8* prompt, u8* startDir, u8* out, i32 outCap);
 i32 ux_ak_save_panel(u8* prompt, u8* startDir, u8* defaultName, u8* out, i32 outCap);
@@ -204,6 +208,8 @@ void ux_ak_menu_add_item(pointer sub, u8* text, i32 tag, i32 checked, i32 disabl
 void ux_ak_menu_set_main(pointer bar);
 void ux_ak_menu_check(pointer bar, i32 tag, i32 on);
 void ux_ak_menu_enable(pointer bar, i32 tag, i32 on);
+void ux_ak_menu_set_title(pointer bar, i32 tag, u8* title);
+void ux_ak_test_menu_title(pointer bar, i32 tag, u8* out, i32 cap);
 void ux_ak_appearance_watch(pointer fn);
 i32 ux_ak_font_panel_show(u8* family, i32 size, i32 bold, i32 italic, pointer chose); // the modeless font panel
 void ux_ak_font_panel_set(u8* family, i32 size, i32 bold, i32 italic);
@@ -1392,6 +1398,22 @@ class UXAppKitDriver : Object<UXViewDriver>
     i32 windowState(i32 handle)
         {
         return ux_ak_window_state(handle);
+        }
+    void windowSetFullScreen(i32 handle, i32 on)
+        {
+        ux_ak_window_set_fullscreen(handle, on);
+        }
+    i32 windowFullScreen(i32 handle)
+        {
+        return ux_ak_window_fullscreen(handle);
+        }
+    i32 windowSetToolbarVisible(i32 handle, i32 on)
+        {
+        return ux_ak_window_set_toolbar_visible(handle, on);
+        }
+    i32 windowToolbarVisible(i32 handle)
+        {
+        return ux_ak_window_toolbar_visible(handle);
         }
     bool hasNativeFileOpen(void)
         {
@@ -3685,6 +3707,17 @@ class UXAppKitDriver : Object<UXViewDriver>
     void menuSuspendShortcuts(i32 on)
         {
         ux_ak_menu_suspend(on);
+        }
+    void menuSetTitle(pointer menu, i32 titleOrd, i32 itemOrd, u8* title)
+        {
+        ux_ak_menu_set_title(menu, self.menuTag(titleOrd, itemOrd), title);
+        }
+    // For tests: the live title of a built bar's item.
+    u8* testMenuTitle(pointer menu, i32 titleOrd, i32 itemOrd)
+        {
+        u8* buf = (u8*)malloc((u32)256);
+        ux_ak_test_menu_title(menu, self.menuTag(titleOrd, itemOrd), buf, (i32)256);
+        return buf;
         }
     void menuEnable(pointer menu, i32 titleOrd, i32 itemOrd, i32 on)
         {

@@ -59,7 +59,7 @@ closes as a backstop. From a control's action, prefer
 
 **Opening** · [open](#open) · [openWithTree](#openwithtree) · [openSheet](#opensheet) · [setOnSheetClose](#setonsheetclose--issheet) · [isSheet](#setonsheetclose--issheet) · [close](#close) · [isOpen](#isopen)
 **Hiding** · [setHidesOnClose](#sethidesonclose) · [onShouldClose](#onshouldclose) · [hide](#hide--show--isvisible) · [show](#hide--show--isvisible) · [isVisible](#hide--show--isvisible)
-**Chrome** · [setTitle](#settitle--setsubtitle--setmodified--setinfo--seticon) · [setSubtitle](#settitle--setsubtitle--setmodified--setinfo--seticon) · [setModified](#settitle--setsubtitle--setmodified--setinfo--seticon) · [setInfo](#settitle--setsubtitle--setmodified--setinfo--seticon) · [setIcon](#settitle--setsubtitle--setmodified--setinfo--seticon) · [orderFront](#orderfront) · [minimize](#minimize--zoom--restore) · [zoom](#minimize--zoom--restore) · [restore](#minimize--zoom--restore) · [isMinimized](#isminimized--iszoomed) · [isZoomed](#isminimized--iszoomed) · [setMinimumSize](#setminimumsize) · [toolbarInChrome](#toolbarinchrome) · [showLine](#showline--hideline) · [hideLine](#showline--hideline)
+**Chrome** · [setTitle](#settitle--setsubtitle--setmodified--setinfo--seticon) · [setSubtitle](#settitle--setsubtitle--setmodified--setinfo--seticon) · [setModified](#settitle--setsubtitle--setmodified--setinfo--seticon) · [setInfo](#settitle--setsubtitle--setmodified--setinfo--seticon) · [setIcon](#settitle--setsubtitle--setmodified--setinfo--seticon) · [orderFront](#orderfront) · [minimize](#minimize--zoom--restore) · [zoom](#minimize--zoom--restore) · [restore](#minimize--zoom--restore) · [isMinimized](#isminimized--iszoomed) · [isZoomed](#isminimized--iszoomed) · [setFullScreen](#setfullscreen--togglefullscreen--isfullscreen) · [toggleFullScreen](#setfullscreen--togglefullscreen--isfullscreen) · [isFullScreen](#setfullscreen--togglefullscreen--isfullscreen) · [canFullScreen](#canfullscreen) · [setToolbarVisible](#settoolbarvisible--istoolbarvisible) · [isToolbarVisible](#settoolbarvisible--istoolbarvisible) · [hasToolbar](#hastoolbar) · [setMinimumSize](#setminimumsize) · [toolbarInChrome](#toolbarinchrome) · [showLine](#showline--hideline) · [hideLine](#showline--hideline)
 **Scrolling** · [setContentSize](#setcontentsize) · [scrollTo](#scrollto--scrollx--scrolly) · [scrollX](#scrollto--scrollx--scrolly) · [scrollY](#scrollto--scrollx--scrolly)
 **Painting** · [display](#display) · [displayAll](#displayall) · [snapshot](#snapshot)
 **Drops** · [dragOver](#dragover--dragleft--dragdrop) · [dragLeft](#dragover--dragleft--dragdrop) · [dragDrop](#dragover--dragleft--dragdrop) · [dropTargetAt](#droptargetat)
@@ -281,6 +281,68 @@ bool isZoomed(void)
 ```
 
 Whether the window is minimised, or zoomed (maximised).
+
+### setFullScreen / toggleFullScreen / isFullScreen
+
+```c
+void setFullScreen(bool on)
+void toggleFullScreen(void)
+bool isFullScreen(void)
+```
+
+The window takes the whole screen, or gives it back.
+
+| backend | full screen is |
+| --- | --- |
+| AppKit | macOS's own full-screen space (the green button's); it animates, so `isFullScreen` is true once the window is there |
+| Win32 | the window without its frame, covering its monitor; leaving puts back its frame and rectangle |
+| GTK | GTK's fullscreen |
+| web | the page's full screen. A browser grants it only while a click or key is fresh, as a menu item's pick is, not from a timer; `isFullScreen` reports what was asked for |
+| iOS, Android | nothing on the screen; the state is only recorded |
+
+The View menu's `"fullscreen"` role (Enter Full Screen / Exit Full Screen) on
+an item with no action of its own calls `toggleFullScreen` on the key window
+(see [`UXMenuItem.setRole`](/compiler/api/uxkit/uxmenuitem/#setrole)).
+
+### canFullScreen
+
+```c
+static bool canFullScreen(void)
+```
+
+Whether this platform has full screen at all. The `"fullscreen"` menu role is
+dimmed where it does not.
+
+### setToolbarVisible / isToolbarVisible
+
+```c
+void setToolbarVisible(bool on)
+bool isToolbarVisible(void)
+```
+
+Shows or hides the window's toolbar: the first
+[`UXToolbar`](/compiler/api/uxkit/uxtoolbar/) in its content that is window
+chrome (an inline bar is not). On macOS the toolbar is in the title bar,
+which shows or hides it. Elsewhere it is a view in the content: it is hidden,
+and the views below it move up into its room (those that stretch with the
+window, `UX_FLEX_HEIGHT`, grow by it), and back when it shows.
+
+With the toolbar's autosave name set
+([`UXToolbar.setAutosaveName`](/compiler/api/uxkit/uxtoolbar/)), the choice is
+saved with its arrangement, and the window applies it when it first draws the
+toolbar.
+
+The View menu's `"toggleToolbar"` role (Hide Toolbar / Show Toolbar) calls
+this on the key window.
+
+### hasToolbar
+
+```c
+bool hasToolbar(void)
+```
+
+Whether the window has a toolbar to show or hide. The `"toggleToolbar"` role
+is dimmed when it does not.
 
 ### setMinimumSize
 

@@ -234,6 +234,22 @@ globalThis.xccImports = { env: {
     const it = globalThis.uxMenuModel && globalThis.uxMenuModel[t] && globalThis.uxMenuModel[t].items[j];
     if (it) { if (what === 0) it.checked = on ? 1 : 0; else it.disabled = on ? 0 : 1; }
   },
+  ux_menu_title: (t, j, p) => {
+    const it = globalThis.uxMenuModel && globalThis.uxMenuModel[t] && globalThis.uxMenuModel[t].items[j];
+    if (it) it.text = cstr(p);
+  },
+  // the page's full screen, recorded: the rig has no screen
+  ux_win_fullscreen: (on) => { globalThis.uxFullscreenAsked = on ? 1 : 0; },
+  // For tests: item (t, j)'s title into buf (its length; -1 none).
+  ux_test_menu_title: (t, j, bp, cap) => {
+    const it = globalThis.uxMenuModel && globalThis.uxMenuModel[t] && globalThis.uxMenuModel[t].items[j];
+    if (!it || cap <= 0) return -1;
+    const b = Buffer.from(String(it.text || ''), 'utf8').subarray(0, cap - 1);
+    const m = new Uint8Array(globalThis.xcc.memory.buffer);
+    m.set(b, bp >>> 0);
+    m[(bp >>> 0) + b.length] = 0;
+    return b.length;
+  },
   // titles: t = -1; items of a title: j = -1; else bit 0 enabled, bit 1 ticked, bit 2 separator.
   ux_test_menu: (t, j) => {
     const m = globalThis.uxMenuModel;

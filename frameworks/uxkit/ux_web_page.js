@@ -308,10 +308,24 @@
   const state = (st) => {
     const it = model[st.t] && model[st.t].items[st.j];
     if (!it || it.sep) return;
+    if (st.what === 2) {
+      it.text = st.title; // UXMenuItem.setTitle: the label in place, its shortcut kept
+      const el = itemEl(st.t, st.j);
+      if (el && el.firstChild && el.firstChild.nodeType === 3) el.firstChild.nodeValue = st.title;
+      return;
+    }
     if (st.what === 0) it.checked = st.on ? 1 : 0;
     else it.disabled = st.on ? 0 : 1;
     const el = itemEl(st.t, st.j);
     if (el) paint(el, it);
+  };
+  // UXWindow.setFullScreen: the page's own full screen.  A browser grants it only while a click or key
+  // is fresh, which a menu item's pick is.
+  const fullscreen = (on) => {
+    const d = globalThis.document;
+    if (!d) return;
+    if (on && !d.fullscreenElement && d.documentElement.requestFullscreen) d.documentElement.requestFullscreen().catch(() => {});
+    else if (!on && d.fullscreenElement && d.exitFullscreen) d.exitFullscreen().catch(() => {});
   };
 
   document.addEventListener('click', close);
@@ -1661,7 +1675,7 @@
     if (q.op === 'info') return cam ? { stream: !!cam.stream, ready: cam.video.readyState, vw: cam.video.videoWidth, vh: cam.video.videoHeight, pending: cam.pending, samples: cam.samples || 0 } : null;
     return -1;
   };
-  globalThis.uxPage = { notify, camera, notifyAsk, menu: build, menuState: state, close, openTitle: show, onPick: null,
+  globalThis.uxPage = { notify, camera, notifyAsk, menu: build, menuState: state, fullscreen, close, openTitle: show, onPick: null,
                         popup, closePopup, onPopupPick: null, alert, onAlert: null, download, openFile, pickColor,
                         textView, htmlView, acc, announce, tips, tipAt };
   // The worker's posts (the loader forwards them here).
@@ -1703,6 +1717,7 @@
     else if (p && p.uxPopup !== undefined) popup(p.uxPopup);
     else if (p && p.uxMenu !== undefined) build(p.uxMenu);
     else if (p && p.uxMenuState) state(p.uxMenuState);
+    else if (p && p.uxFullscreen !== undefined) fullscreen(p.uxFullscreen);
     else if (prev) prev(p);
   };
 })();

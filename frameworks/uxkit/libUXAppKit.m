@@ -2353,6 +2353,8 @@ int ux_ak_window_create(int x, int y, int w, int h)
                     backing:NSBackingStoreBuffered
                       defer:NO];
     [win setReleasedWhenClosed:NO]; // ARC (g_win) owns the lifetime, not the close machinery
+    /* the green button and View > Enter Full Screen take it into a full-screen space of its own */
+    [win setCollectionBehavior:([win collectionBehavior] | NSWindowCollectionBehaviorFullScreenPrimary)];
     /* Tab and Shift-Tab move through the window's native controls in reading order (top to bottom, left
        to right; hidden ones skipped; buttons too when the system's Full Keyboard Access is on): AppKit
        works the loop out from where they are, again as they move. */
@@ -2627,6 +2629,45 @@ int ux_ak_window_state(int handle)
     if ([win isMiniaturized])
         return 1;
     return [win isZoomed] ? 2 : 0;
+    }
+/* UXWindow.setFullScreen: macOS's own full-screen space (toggleFullScreen:, animated, so the state reads
+   true once the window is there); in capture mode, with no real window, the state asked for is kept. */
+static int g_winFS[UX_MAXW];
+void ux_ak_window_set_fullscreen(int handle, int on)
+    {
+    if (handle <= 0 || handle >= UX_MAXW || !g_win[handle])
+        return;
+    g_winFS[handle] = on;
+    if (!g_interactive)
+        return;
+    NSWindow* win = g_win[handle];
+    [win setCollectionBehavior:([win collectionBehavior] | NSWindowCollectionBehaviorFullScreenPrimary)];
+    BOOL is = ([win styleMask] & NSWindowStyleMaskFullScreen) != 0;
+    if (is != (on ? YES : NO))
+        [win toggleFullScreen:nil];
+    }
+int ux_ak_window_fullscreen(int handle)
+    {
+    if (handle <= 0 || handle >= UX_MAXW || !g_win[handle])
+        return 0;
+    if (!g_interactive)
+        return g_winFS[handle];
+    return ([g_win[handle] styleMask] & NSWindowStyleMaskFullScreen) != 0 ? 1 : 0;
+    }
+/* UXWindow.setToolbarVisible: the window's NSToolbar shown or hidden (1 when it has one, 0: none, so the
+   toolbar is a view in the content); and whether it shows (-1: no NSToolbar). */
+int ux_ak_window_set_toolbar_visible(int handle, int on)
+    {
+    if (handle <= 0 || handle >= UX_MAXW || !g_win[handle] || ![g_win[handle] toolbar])
+        return 0;
+    [[g_win[handle] toolbar] setVisible:(on ? YES : NO)];
+    return 1;
+    }
+int ux_ak_window_toolbar_visible(int handle)
+    {
+    if (handle <= 0 || handle >= UX_MAXW || !g_win[handle] || ![g_win[handle] toolbar])
+        return -1;
+    return [[g_win[handle] toolbar] isVisible] ? 1 : 0;
     }
 void ux_ak_window_front(int handle)
     {
@@ -4254,6 +4295,8 @@ void ux_ak_menu_role(void* bar, int titleOrd, int tag, const char* role)
         { "minimize", "performMiniaturize:", "m", NSEventModifierFlagCommand },
         { "zoom", "performZoom:", "", 0 },
         { "front", "arrangeInFront:", "", 0 },
+        { "fullscreen", "toggleFullScreen:", "f", NSEventModifierFlagCommand | NSEventModifierFlagControl },
+        { "toggleToolbar", "toggleToolbarShown:", "t", NSEventModifierFlagCommand | NSEventModifierFlagOption },
         { "undo", "undo:", "z", NSEventModifierFlagCommand },
         { "redo", "redo:", "z", NSEventModifierFlagCommand | NSEventModifierFlagShift },
         { "cut", "cut:", "x", NSEventModifierFlagCommand },
@@ -4374,6 +4417,22 @@ void ux_ak_menu_enable(void* bar, int tag, int on)
     NSMenuItem* it = ak_find_tag((__bridge NSMenu*)bar, tag);
     if (it)
         [it setEnabled:(on ? YES : NO)];
+    }
+/* A built bar's item retitled in place (UXMenuItem.setTitle, pushed as its menu opens). */
+void ux_ak_menu_set_title(void* bar, int tag, const char* title)
+    {
+    NSMenuItem* it = ak_find_tag((__bridge NSMenu*)bar, tag);
+    if (it && title)
+        [it setTitle:ak_ns(title)];
+    }
+/* For tests: the title of the main menu's item with this tag ("" when there is none). */
+void ux_ak_test_menu_title(void* bar, int tag, char* out, int cap)
+    {
+    if (out && cap > 0)
+        out[0] = 0;
+    NSMenuItem* it = ak_find_tag((__bridge NSMenu*)bar, tag);
+    if (it && out && cap > 0)
+        snprintf(out, (size_t)cap, "%s", [[it title] UTF8String]);
     }
 
 // ---- a modal alert (NSAlert) ----------------------------------------------------------------

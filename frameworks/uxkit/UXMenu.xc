@@ -48,6 +48,7 @@ class UXMenuItem : Object
     u8* role;      // the platform's own item this one is ("quit", "copy"...; "" = none): see setRole
     UXMenu* sub;   // the menu this item opens (addSubmenu), or 0
     bool endMark;  // the end of a submenu, in a flattened menu (UXMenu.flatten); never in items
+    bool titleDirty; // setTitle changed the title since the live menu last had it
 
     void init(void)
         {
@@ -120,6 +121,10 @@ class UXMenuItem : Object
             {
             return String.withFormat("window.%s", r);
             }
+        if (UXStr.same(r, (u8*)"fullscreen") || UXStr.same(r, (u8*)"toggleToolbar"))
+            {
+            return String.withFormat("view.%s", r);
+            }
         return String.withFormat("app.%s", r);
         }
 
@@ -129,16 +134,34 @@ class UXMenuItem : Object
         return sub;
         }
 
+    // A new title (Mute / Unmute, Hide Toolbar / Show Toolbar).  Called from a validator, the menu shows
+    // it as it opens; called at any other time, it is shown the next time the menu opens.  A context
+    // menu takes it as it pops up.  Returns the item.
+    UXMenuItem* setTitle(u8* t)
+        {
+        if (t == (u8*)0 || UXStr.same(t, title))
+            {
+            return self;
+            }
+        ownTitle = UXStr.keep(t); // the previous copy is not freed: a built menu may still hold it
+        title = ownTitle;
+        titleDirty = true;
+        return self;
+        }
     // Makes this the platform's own item of a kind, where the platform has one (AppKit): the
     // application menu's "about", "hide", "hideOthers", "showAll" and "quit"; the Window menu's
-    // "minimize", "zoom" and "front" (Bring All to Front); the Edit menu's "undo", "redo", "cut",
+    // "minimize", "zoom" and "front" (Bring All to Front); the View menu's "fullscreen" (Enter / Exit Full
+    // Screen) and "toggleToolbar" (Hide / Show Toolbar), which macOS retitles with the state; the Edit
+    // menu's "undo", "redo", "cut",
     // "copy", "paste" and "selectAll", which go to whatever has the focus (a text field, a text view).
     // There the system carries the item out, and the item's action is not called; an item with no
     // shortcut gets the standard one (Command-Q for quit, Command-C for copy...).  Elsewhere the item is
     // an ordinary one and its action fires; with no action, UXKit carries out the Edit roles (to what has
     // the keyboard) and the window roles itself: "minimize" and "zoom" on the key window, "front" and
-    // "showAll" bring every window back and forward, "hide" minimises them all.  "hideOthers" is dimmed
-    // off macOS, which alone can hide the other apps.  Returns the item.
+    // "showAll" bring every window back and forward, "hide" minimises them all, "fullscreen" and
+    // "toggleToolbar" act on the key window and are retitled with its state as the menu opens (dimmed
+    // where there is no full screen, or no toolbar).  "hideOthers" is dimmed off macOS, which alone can
+    // hide the other apps.  Returns the item.
     UXMenuItem* setRole(u8* r)
         {
         ownRole = UXStr.keep(r); // the previous copy is not freed: a menu built from it may hold it
@@ -407,6 +430,10 @@ class UXMenuItem : Object
 // of its items, and before an item's shortcut or a pick fires it.  Context menus ask it too, unless
 // they have a validator of their own (UXMenu.setValidator).
 callback gUXMenuValidator bool(UXMenuItem* item);
+// Set by UXApplication: a stateful window role ("fullscreen", "toggleToolbar") on an item with no action of
+// its own, off macOS (whose own items retitle and validate themselves): 1 usable, 0 dimmed (no full screen
+// here, no toolbar in the key window), -1 not such a role; *title gets its title for the state now.
+callback gUXWindowRoleStateFn i32(u8* role, u8** title);
 // Whether `it` can be used now.  An Edit item (an Edit role and no action of its own) is the responder
 // chain's (UXMenuBar.validateEditItems, or the platform's own menus), so its state is left as it is;
 // any other item is the validator's (`v`, else the application's), and with neither it keeps the
@@ -420,6 +447,19 @@ bool uxMenuItemUsable(UXMenuItem* it, callback v bool(UXMenuItem* item))
     if (uxIsEditRole(it.role) && !it.action)
         {
         return it.enabled;
+        }
+    if (!it.action && gUXWindowRoleStateFn && !UXStr.same(UXShortcuts.family(), (u8*)"apple"))
+        {
+        u8* t = (u8*)0;
+        i32 st = gUXWindowRoleStateFn(it.role, &t);
+        if (st >= (i32)0)
+            {
+            if (t != (u8*)0)
+                {
+                it.setTitle(t); // Enter / Exit Full Screen, Hide / Show Toolbar
+                }
+            return st != (i32)0;
+            }
         }
     if (v)
         {
@@ -847,6 +887,10 @@ void uxMenuPicked(i32 pick)
                     gDriver.menuEnable(tree, (i32)m, (i32)j, on ? (i32)1 : (i32)0);
                     changed = true;
                     }
+                if (it.titleDirty)
+                    {
+                    self.pushTitle(it, (i32)m, (i32)j);
+                    }
                 }
             if (changed)
                 {
@@ -860,6 +904,16 @@ void uxMenuPicked(i32 pick)
                     }
                 }
             }
+        }
+    // A title set since the bar was built (UXMenuItem.setTitle) into the live menu.
+    void pushTitle(UXMenuItem* it, i32 m, i32 j)
+        {
+        callback f void(pointer menu, i32 t, i32 o, u8* title) = &gDriver.menuSetTitle;
+        if (f && tree != (pointer)0)
+            {
+            f(tree, m, j, it.title);
+            }
+        it.titleDirty = false;
         }
     // Whether `it` can be used now: asked of the validator just before it fires, its live menu item
     // updated if the answer changed.

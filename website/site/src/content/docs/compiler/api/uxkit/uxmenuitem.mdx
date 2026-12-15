@@ -155,6 +155,27 @@ platforms (`apple`) or elsewhere: the user's or the app's choice in
 [`UXShortcuts`](/compiler/api/uxkit/uxshortcuts/) where `apple` is this
 platform's side, else the item's own.
 
+### setTitle
+
+```c
+UXMenuItem* setTitle(u8* t)
+```
+
+A new title, for an item whose name follows a state (Mute / Unmute). Called
+from the bar's [validator](/compiler/api/uxkit/uxmenubar/#setvalidator), the
+menu shows it as it opens; called at any other time, the next time the menu
+opens. A context menu takes it as it pops up. The item's shortcut is kept.
+Returns the item.
+
+```c
+bool validate(UXMenuItem* it)
+    {
+    if (UXStr.same(it.identifier(), "message.mute"))
+        it.setTitle(muted ? "Unmute" : "Mute");
+    return it.enabled;
+    }
+```
+
 ### setRole
 
 ```c
@@ -163,8 +184,11 @@ UXMenuItem* setRole(u8* r)
 
 Makes the item the platform's own item of a kind. In the application menu
 these are `"about"`, `"hide"`, `"hideOthers"`, `"showAll"` and `"quit"`. In
-the Window menu, `"minimize"`, `"zoom"` and `"front"`. On macOS the system
-carries these out. Returns the item.
+the Window menu, `"minimize"`, `"zoom"` and `"front"`. In the View menu,
+`"fullscreen"` (Enter Full Screen / Exit Full Screen, Control-Command-F on
+macOS) and `"toggleToolbar"` (Hide Toolbar / Show Toolbar, Option-Command-T).
+On macOS the system carries these out, and retitles the View items with the
+state. Returns the item.
 
 Elsewhere the item is an ordinary one, and its action fires if it has one.
 With no action of its own, UXKit carries out the window roles itself:
@@ -177,6 +201,14 @@ With no action of its own, UXKit carries out the window roles itself:
   macOS.
 - `"hideOthers"` hides the other apps, which only macOS can do. Elsewhere it
   is dimmed.
+- `"fullscreen"` takes the key window into full screen or out of it
+  ([`UXWindow.toggleFullScreen`](/compiler/api/uxkit/uxwindow/#setfullscreen--togglefullscreen--isfullscreen)),
+  and `"toggleToolbar"` hides or shows its toolbar
+  ([`UXWindow.setToolbarVisible`](/compiler/api/uxkit/uxwindow/#settoolbarvisible--istoolbarvisible)).
+  As the menu opens they are retitled with the state (Exit Full Screen, Show
+  Toolbar), and dimmed where the platform has no full screen or the key window
+  no toolbar. Give them a shortcut of your own off macOS (F11 is usual for full
+  screen on Windows and Linux).
 
 The Edit roles, `"undo"`, `"redo"`, `"cut"`, `"copy"`, `"paste"`,
 `"selectAll"` and `"delete"`, go to whatever has the keyboard on every

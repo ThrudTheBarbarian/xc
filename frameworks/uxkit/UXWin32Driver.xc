@@ -91,6 +91,9 @@ struct W32Node
     // ── driver state ────────────────────────────────────────────────────────────
     i32 gW32Native;     // §10 native-object counter (live windows)
 pointer gW32Hwnds[64];
+bool gW32Fs[64];         // full screen now (UXWindow.setFullScreen)
+pointer gW32FsStyle[64];  // the style it had before
+i32 gW32FsRect[256];      // and its rectangle (x, y, w, h each)
 u32 gW32PopupSig[262144]; // [handle*4096 + node] -> the items last given a native combo box (nativeItemsSig)
 i32 gW32ToolbarGen[262144]; // [handle*4096 + node] -> the toolbar arrangement its control was built from
 i32 gW32SheetOf[64];    // a sheet's parent handle (UXWindow.openSheet), or 0  // i32 handle -> HWND (handles start at 1)
@@ -6126,6 +6129,115 @@ class UXWin32Driver : Object<UXViewDriver>
             return (i32)1;
             }
         return IsZoomed(gW32Hwnds[handle]) != (i32)0 ? (i32)2 : (i32)0;
+        }
+    // UXWindow.setFullScreen: Windows has no full-screen mode of its own, so the window loses its frame
+    // and covers its monitor (as a video player or a browser's F11 does); leaving puts back its style and
+    // the rectangle it had.
+    void windowSetFullScreen(i32 handle, i32 on)
+        {
+        if (handle <= (i32)0 || handle >= (i32)64 || gW32Hwnds[handle] == (pointer)0 || (on != (i32)0) == gW32Fs[handle])
+            {
+            return;
+            }
+        pointer h = gW32Hwnds[handle];
+        if (on != (i32)0)
+            {
+            gW32FsStyle[handle] = GetWindowLongPtrA(h, (i32)GWL_STYLE);
+            RECT wr;
+            GetWindowRect(h, (pointer)&wr);
+            gW32FsRect[handle * (i32)4] = wr.left;
+            gW32FsRect[handle * (i32)4 + (i32)1] = wr.top;
+            gW32FsRect[handle * (i32)4 + (i32)2] = wr.right - wr.left;
+            gW32FsRect[handle * (i32)4 + (i32)3] = wr.bottom - wr.top;
+            i32 mi[10];
+            mi[0] = (i32)40;
+            i32 mx = (i32)0;
+            i32 my = (i32)0;
+            i32 mw = GetSystemMetrics((i32)0);
+            i32 mh = GetSystemMetrics((i32)1);
+            if (GetMonitorInfoA(MonitorFromWindow(h, (u32)MONITOR_DEFAULTTONEAREST), (pointer)&mi[0]) != (i32)0)
+                {
+                mx = mi[1];
+                my = mi[2];
+                mw = mi[3] - mi[1];
+                mh = mi[4] - mi[2];
+                }
+            u64 st = (u64)gW32FsStyle[handle];
+            st = (st & ~(u64)WS_OVERLAPPEDWINDOW) | (u64)WS_POPUP;
+            SetWindowLongPtrA(h, (i32)GWL_STYLE, (pointer)st);
+            SetWindowPos(h, (pointer)0, mx, my, mw, mh, (u32)SWP_FRAMECHANGED | (u32)SWP_NOZORDER);
+            gW32Fs[handle] = true;
+            return;
+            }
+        SetWindowLongPtrA(h, (i32)GWL_STYLE, gW32FsStyle[handle]);
+        SetWindowPos(h, (pointer)0, gW32FsRect[handle * (i32)4], gW32FsRect[handle * (i32)4 + (i32)1],
+                     gW32FsRect[handle * (i32)4 + (i32)2], gW32FsRect[handle * (i32)4 + (i32)3],
+                     (u32)SWP_FRAMECHANGED | (u32)SWP_NOZORDER);
+        gW32Fs[handle] = false;
+        }
+    i32 windowFullScreen(i32 handle)
+        {
+        return handle > (i32)0 && handle < (i32)64 && gW32Fs[handle] ? (i32)1 : (i32)0;
+        }
+    // UXMenuItem.setTitle: the item's label is the title and, after a tab, its shortcut; the new title
+    // keeps the shortcut part the label has now.
+    void menuSetTitle(pointer menu, i32 titleOrd, i32 itemOrd, u8* title)
+        {
+        i32 id = self.menuId(titleOrd, itemOrd);
+        pointer m = menu;
+        u32 at = (u32)id;
+        u32 by = (u32)MF_BYCOMMAND;
+        if (id >= (i32)0 && id < (i32)4096 && gW32SubHolder[id] != (pointer)0)
+            {
+            m = gW32SubHolder[id];
+            at = (u32)gW32SubPos[id];
+            by = (u32)MF_BYPOSITION;
+            }
+        u32 st = GetMenuState(m, at, by);
+        if (st == (u32)$FFFFFFFF)
+            {
+            return;
+            }
+        u8 old[256];
+        old[0] = (u8)0;
+        GetMenuStringA(m, at, (pointer)&old[0], (i32)256, by);
+        u8* tail = (u8*)"";
+        for (i32 i = (i32)0; old[i] != (u8)0; i = i + (i32)1)
+            {
+            if (old[i] == (u8)9)
+                {
+                tail = &old[i];
+                break;
+                }
+            }
+        u8* label = UXStr.append(title, tail);
+        u16 b[256];
+        i32 n = (i32)0;
+        u16* w = w32Wide(label, (i32)-1, &b[0], (i32)256, &n);
+        pointer idOrSub = (pointer)id;
+        if (by == (u32)MF_BYPOSITION)
+            {
+            idOrSub = (pointer)(u64)GetMenuItemID(m, (i32)at);
+            }
+        ModifyMenuW(m, at, by | (u32)MF_STRING | (st & ((u32)MF_CHECKED | (u32)MF_GRAYED)), idOrSub, (pointer)w);
+        w32WideDone(w, &b[0]);
+        UXStr.drop(label);
+        }
+    // For tests: an item's label as the menu shows it (title, tab, shortcut).
+    u8* testMenuTitle(pointer menu, i32 titleOrd, i32 itemOrd)
+        {
+        i32 id = self.menuId(titleOrd, itemOrd);
+        u8* buf = (u8*)malloc((u32)256);
+        buf[0] = (u8)0;
+        if (id >= (i32)0 && id < (i32)4096 && gW32SubHolder[id] != (pointer)0)
+            {
+            GetMenuStringA(gW32SubHolder[id], (u32)gW32SubPos[id], (pointer)buf, (i32)256, (u32)MF_BYPOSITION);
+            }
+        else
+            {
+            GetMenuStringA(menu, (u32)id, (pointer)buf, (i32)256, (u32)MF_BYCOMMAND);
+            }
+        return buf;
         }
     // UXWindow.hide/show: SW_HIDE keeps the window and its child controls; SW_SHOW maps it again where it was.
     void windowSetVisible(i32 handle, bool on)

@@ -2310,6 +2310,23 @@ class UXWebDriver : Object<UXViewDriver>
         {
         ux_menu_state(titleOrd, itemOrd, (i32)1, on);
         }
+    void menuSetTitle(pointer menu, i32 titleOrd, i32 itemOrd, u8* title)
+        {
+        ux_menu_title(titleOrd, itemOrd, title);
+        }
+    // UXWindow.setFullScreen: the page's full screen.  The page alone knows whether the browser granted
+    // it, so the state reported is the one asked for (a browser that refuses, or the user's Escape, can
+    // leave the two apart).
+    bool webFullScreen;
+    void windowSetFullScreen(i32 handle, i32 on)
+        {
+        webFullScreen = on != (i32)0;
+        ux_win_fullscreen(on);
+        }
+    i32 windowFullScreen(i32 handle)
+        {
+        return webFullScreen ? (i32)1 : (i32)0;
+        }
     // Modal, §3's second blocking primitive: post the request (the worker-side
     // shim reads the strings out of module memory — nothing raw crosses), then
     // block until the answer comes back through the ring as a type-7 event.

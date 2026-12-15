@@ -642,6 +642,17 @@ protocol UXViewDriver
     // GEM) leaves them out, and UXWindow then keeps the state it was asked for.
     optional void windowSetState(i32 handle, i32 state);
     optional i32 windowState(i32 handle);
+    // Full screen (UXWindow.setFullScreen): on 1 enters, 0 leaves; and whether the window is full screen
+    // now.  AppKit's own full-screen space, a borderless monitor-sized window on Win32, GTK's fullscreen,
+    // the page's on the web.  Optional: a backend without them has no full screen, and the "fullscreen"
+    // menu role is dimmed there.
+    optional void windowSetFullScreen(i32 handle, i32 on);
+    optional i32 windowFullScreen(i32 handle);
+    // Show (1) or hide (0) a toolbar the platform keeps in the window's chrome (AppKit's NSToolbar), and
+    // whether it shows: 1 shown, 0 hidden, -1 the window has no such toolbar (the toolbar is then a view
+    // in the content, which UXWindow hides itself).  Set returns 1 when it acted on a chrome toolbar.
+    optional i32 windowSetToolbarVisible(i32 handle, i32 on);
+    optional i32 windowToolbarVisible(i32 handle);
     // ---- offscreen drawing (UXView.renderAt) ----
     // Begin drawing into a bitmap of w x h pixels, transparent where the surface has an alpha, standing
     // in for the window's surface; false where the backend cannot (then nothing else is called).
@@ -672,6 +683,10 @@ protocol UXViewDriver
     // title, check and enabled state left as they are.  Called when a shortcut changes (UXShortcuts).
     // Optional: without it the bar is built again.
     optional void menuSetShortcut(pointer menu, i32 titleOrd, i32 itemOrd, u8 * encoded);
+    // A built bar's item takes a new title in place (UXMenuItem.setTitle, from a validator as the menu
+    // opens: Mute / Unmute, Hide / Show Toolbar).  Optional: without it a backend shows the title the
+    // bar was built with until the bar is built again.
+    optional void menuSetTitle(pointer menu, i32 titleOrd, i32 itemOrd, u8 * title);
     // While `on` is 1, the platform's menus take no key press as a shortcut: it goes on to the view with
     // the keyboard instead (a shortcut being recorded, UXShortcuts.setRecording).  0 puts them back.
     // Optional: without it a backend's native menus may take a chord before the editor sees it.

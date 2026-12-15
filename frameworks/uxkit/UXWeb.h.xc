@@ -140,6 +140,11 @@ extern void ux_web_announce(u8* text);
 extern void ux_popup_open(u8* json, i32 len);
 // One item's state: what 0 = ticked, 1 = enabled; on 0/1.
 extern void ux_menu_state(i32 t, i32 j, i32 what, i32 on);
+// One item's new title (UXMenuItem.setTitle).
+extern void ux_menu_title(i32 t, i32 j, u8* title);
+// The page's full screen (UXWindow.setFullScreen): 1 enter, 0 leave.  A browser allows it only during a
+// click's or key's activation, so it works from a menu item or a key, not from a timer.
+extern void ux_win_fullscreen(i32 on);
 // A sound: 16-bit mono PCM at rate, played by its own source node (1 = started).
 extern i32 ux_audio_play(i16* pcm, i32 frames, i32 rate);
 // The application's icon: the page's favicon (1 = set).

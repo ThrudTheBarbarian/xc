@@ -167,6 +167,7 @@ class UXApplication : UXResponder
         gUXReopenHook = &self.reopened;
         gUXEditRoleFn = &self.editRole;
         gUXWindowRoleFn = &self.windowRole;
+        gUXWindowRoleStateFn = &self.windowRoleState;
         gUXEditStateFn = &self.editStateChanged;
         quitsWithLastWindow = true;
         gUXTrackMouse = &uxTrackMouse;
@@ -538,6 +539,22 @@ class UXApplication : UXResponder
                 }
             return true;
             }
+        if (UXStr.same(role, (u8*)"fullscreen"))
+            {
+            if (w != (UXWindow*)0 && UXWindow.canFullScreen())
+                {
+                w.toggleFullScreen();
+                }
+            return true;
+            }
+        if (UXStr.same(role, (u8*)"toggleToolbar"))
+            {
+            if (w != (UXWindow*)0 && w.hasToolbar())
+                {
+                w.setToolbarVisible(!w.isToolbarVisible());
+                }
+            return true;
+            }
         bool front = UXStr.same(role, (u8*)"front");
         bool hide = UXStr.same(role, (u8*)"hide");
         bool showAll = UXStr.same(role, (u8*)"showAll");
@@ -581,6 +598,32 @@ class UXApplication : UXResponder
                 }
             }
         return true;
+        }
+    // A stateful window role's state off macOS, as its menu opens (gUXWindowRoleStateFn): "fullscreen" is
+    // Enter or Exit Full Screen, dimmed where the platform has none; "toggleToolbar" is Hide or Show
+    // Toolbar, dimmed when the key window has no toolbar.  -1 for any other role.
+    i32 windowRoleState(u8* role, u8** title)
+        {
+        bool fs = UXStr.same(role, (u8*)"fullscreen");
+        bool tb = UXStr.same(role, (u8*)"toggleToolbar");
+        if (!fs && !tb)
+            {
+            return (i32)-1;
+            }
+        UXWindow* w = keyWindow;
+        if (w == (UXWindow*)0 && windows.count() > (u32)0)
+            {
+            w = (UXWindow*)windows.get(windows.count() - (u32)1);
+            }
+        if (fs)
+            {
+            bool on = w != (UXWindow*)0 && w.isFullScreen();
+            *title = on ? (u8*)"Exit Full Screen" : (u8*)"Enter Full Screen";
+            return w != (UXWindow*)0 && UXWindow.canFullScreen() ? (i32)1 : (i32)0;
+            }
+        bool has = w != (UXWindow*)0 && w.hasToolbar();
+        *title = has && !w.isToolbarVisible() ? (u8*)"Show Toolbar" : (u8*)"Hide Toolbar";
+        return has ? (i32)1 : (i32)0;
         }
     // What has the keyboard changed: the menu bar's Edit items revalidate.
     void editStateChanged(void)

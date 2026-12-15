@@ -669,6 +669,15 @@
       if (globalThis.xccPost) globalThis.xccPost({ uxMenuState: st });
       else if (globalThis.uxPage) globalThis.uxPage.menuState(st);
     },
+    ux_menu_title: (t, j, p) => {
+      const st = { t, j, what: 2, on: 0, title: ustr(p) };
+      if (globalThis.xccPost) globalThis.xccPost({ uxMenuState: st });
+      else if (globalThis.uxPage) globalThis.uxPage.menuState(st);
+    },
+    ux_win_fullscreen: (on) => {
+      if (globalThis.xccPost) globalThis.xccPost({ uxFullscreen: on ? 1 : 0 });
+      else if (globalThis.uxPage) globalThis.uxPage.fullscreen(on);
+    },
     // Sound: 16-bit mono PCM into an AudioBuffer, played by its own source node, so sounds overlap.
     // A browser only lets audio start after the page has been clicked or typed in: the context is
     // made on the first sound and resumed on the first such gesture.  Until it runs, a sound

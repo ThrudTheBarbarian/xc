@@ -143,6 +143,8 @@ class UXToolbarItem : Object
         tipIdents = new Array();
         tipTexts = new Array();
         nativeShown = false;
+        gUXToolbarSavedShown = &UXToolbar.savedShownOf; // the window asks for the saved visibility
+        gUXToolbarSaveShown = &UXToolbar.saveShownOf;
         disabledTags = new Array();
         }
     void dealloc(void)
@@ -217,6 +219,43 @@ class UXToolbarItem : Object
         if (saved != (u8*)0)
             {
             self.arrange(saved);
+            }
+        }
+    // Whether the toolbar was last shown (1) or hidden (0), saved under the autosave name with the
+    // arrangement; -1 when nothing is saved.  UXWindow.setToolbarVisible saves it, and applies it when
+    // the window first draws the toolbar.
+    i32 savedShown(void)
+        {
+        if (ownAutosave == (u8*)0)
+            {
+            return (i32)-1;
+            }
+        u8* k = UXStr.append(UXStr.append((u8*)"UXToolbar.", ownAutosave), (u8*)".shown");
+        UXKeyValueStore* st = self.autosaveStore();
+        if (!st.hasKey(k))
+            {
+            return (i32)-1;
+            }
+        return st.boolFor(k) ? (i32)1 : (i32)0;
+        }
+    void saveShown(bool on)
+        {
+        if (ownAutosave != (u8*)0)
+            {
+            self.autosaveStore().setBool(UXStr.append(UXStr.append((u8*)"UXToolbar.", ownAutosave), (u8*)".shown"), on);
+            }
+        }
+    static i32 savedShownOf(UXView* tb)
+        {
+        UXToolbar* t = (UXToolbar* ?)tb;
+        return t != (UXToolbar*)0 ? t.savedShown() : (i32)-1;
+        }
+    static void saveShownOf(UXView* tb, bool on)
+        {
+        UXToolbar* t = (UXToolbar* ?)tb;
+        if (t != (UXToolbar*)0)
+            {
+            t.saveShown(on);
             }
         }
     UXKeyValueStore* autosaveStore(void)

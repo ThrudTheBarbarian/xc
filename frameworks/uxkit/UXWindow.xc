@@ -130,6 +130,11 @@ void ux_window_draw(i32 handle, i32 wx, i32 wy, i32 ww, i32 wh, pointer ud)
 #define UX_EDGE_LEFT 2
 #define UX_EDGE_RIGHT 3
 
+// A UXToolbar's saved visibility (its autosave), for UXWindow.setToolbarVisible: set by UXToolbar, which
+// UXWindow cannot import (UXToolbar imports the application, which imports the window).  Saved: -1 none
+// saved, 0 hidden, 1 shown.
+callback gUXToolbarSavedShown i32(UXView* tb);
+callback gUXToolbarSaveShown void(UXView* tb, bool on);
 class UXWindow : UXResponder
     {
     i32 handle;
@@ -186,6 +191,9 @@ class UXWindow : UXResponder
     bool hidesOnClose;           // the user's close hides the window instead (setHidesOnClose)
     bool hiddenByApp;            // hide() ran and show() has not
     i32 askedState;              // minimize/zoom/restore: 0 normal, 1 minimised, 2 zoomed (for a backend without the hooks)
+    bool askedFullScreen;        // setFullScreen's last ask (for a backend without the hooks)
+    i32 toolbarFreed;            // the height a hidden content toolbar gave the views below it (0: none given)
+    bool toolbarRestored;        // a toolbar's saved visibility has been applied
 
     void init(void)
         {
@@ -641,6 +649,10 @@ class UXWindow : UXResponder
             }
         tree.takeDirty();                            // subsumed by a full repaint
         gDriver.realizeTree(handle, tree.objects()); // sync any native control widgets (AppKit)
+        if (!toolbarRestored)
+            {
+            self.restoreToolbarVisible(); // a toolbar's saved visibility, once it exists (AppKit's after realizeTree)
+            }
         self.syncAccessibility();
         self.syncToolTips();
         gDriver.windowInvalidate(handle);
@@ -896,6 +908,169 @@ class UXWindow : UXResponder
             }
         return askedState;
         }
+    // ---- full screen ------------------------------------------------------------
+    // The window takes the whole screen: macOS's own full-screen space, a borderless window the size of its
+    // monitor on Windows, GTK's fullscreen, the page's full screen on the web (where a browser allows it
+    // only from a click's or key's handler, as a menu item's is).  On iOS and Android, and anywhere
+    // without full screen (canFullScreen), it only records the state, which isFullScreen reports.
+    void setFullScreen(bool on)
+        {
+        if (handle == (i32)0)
+            {
+            return;
+            }
+        askedFullScreen = on;
+        callback f void(i32 h, i32 o) = &gDriver.windowSetFullScreen;
+        if (f)
+            {
+            f(handle, on ? (i32)1 : (i32)0);
+            }
+        }
+    void toggleFullScreen(void)
+        {
+        self.setFullScreen(!self.isFullScreen());
+        }
+    bool isFullScreen(void)
+        {
+        if (handle == (i32)0)
+            {
+            return false;
+            }
+        callback f i32(i32 h) = &gDriver.windowFullScreen;
+        if (f)
+            {
+            return f(handle) != (i32)0;
+            }
+        return askedFullScreen;
+        }
+    // Whether this platform has full screen at all (the "fullscreen" menu role is dimmed where not).
+    static bool canFullScreen(void)
+        {
+        callback f void(i32 h, i32 o) = &gDriver.windowSetFullScreen;
+        return f ? true : false;
+        }
+
+    // ---- the toolbar shown or hidden ----------------------------------------------------
+    // The window's toolbar: the first UXToolbar in its content that is window chrome (not an inline
+    // bar), or nil.
+    UXView* toolbarView(void)
+        {
+        return contentView != (UXView*)0 ? UXWindow.findToolbar(contentView) : (UXView*)0;
+        }
+    static UXView* findToolbar(UXView* v)
+        {
+        if (v.kind() == UXKindToolbar)
+            {
+            return v;
+            }
+        if (v.subviews != (Array*)0)
+            {
+            for (u32 i = (u32)0; i < v.subviews.count(); i = i + (u32)1)
+                {
+                UXView* f = UXWindow.findToolbar((UXView*)v.subviews.get(i));
+                if (f != (UXView*)0)
+                    {
+                    return f;
+                    }
+                }
+            }
+        return (UXView*)0;
+        }
+    // Show or hide the window's toolbar (View > Show Toolbar / Hide Toolbar).  macOS's toolbar is in the
+    // title bar, which shows or hides it; elsewhere the toolbar is a view in the content, which is
+    // hidden, and the views below it move up into its room (those that stretch with the window grow by
+    // it), and back when it shows.  With the toolbar's autosave name set, the choice is saved there too.
+    void setToolbarVisible(bool on)
+        {
+        UXView* tb = self.toolbarView();
+        callback c i32(i32 h, i32 o) = &gDriver.windowSetToolbarVisible;
+        bool chrome = c && handle != (i32)0 && c(handle, on ? (i32)1 : (i32)0) != (i32)0;
+        if (!chrome && tb != (UXView*)0 && tb.isHidden() == on)
+            {
+            UXView* sup = tb.superview;
+            UXRect tf = tb.frame();
+            i32 room = on ? toolbarFreed : (i32)tf.h;
+            tb.setHidden(!on);
+            if (sup != (UXView*)0 && sup.subviews != (Array*)0 && room > (i32)0)
+                {
+                i32 edge = (i32)tf.y + (i32)tf.h; // what was below the toolbar
+                i32 d = on ? room : -room;
+                for (u32 i = (u32)0; i < sup.subviews.count(); i = i + (u32)1)
+                    {
+                    UXView* v = (UXView*)sup.subviews.get(i);
+                    if (v == tb)
+                        {
+                        continue;
+                        }
+                    UXRect f = v.frame();
+                    if ((i32)f.y < (on ? edge - room : edge)) // (shown again: they were moved up by room)
+                        {
+                        continue; // beside or above the toolbar
+                        }
+                    bool grows = (v.autoresizeMask & (i32)UX_FLEX_HEIGHT) != (i32)0;
+                    f.y = (i16)((i32)f.y + d);
+                    if (grows)
+                        {
+                        f.h = (i16)((i32)f.h - d);
+                        }
+                    v.setFrame(f);
+                    }
+                }
+            toolbarFreed = on ? (i32)0 : room;
+            if (contentView != (UXView*)0)
+                {
+                contentView.setNeedsDisplay();
+                }
+            }
+        if (tb != (UXView*)0 && gUXToolbarSaveShown)
+            {
+            gUXToolbarSaveShown(tb, on);
+            }
+        }
+    bool isToolbarVisible(void)
+        {
+        callback c i32(i32 h) = &gDriver.windowToolbarVisible;
+        if (c && handle != (i32)0)
+            {
+            i32 v = c(handle);
+            if (v >= (i32)0)
+                {
+                return v != (i32)0;
+                }
+            }
+        UXView* tb = self.toolbarView();
+        return tb != (UXView*)0 && !tb.isHidden();
+        }
+    // Whether the window has a toolbar to show or hide (the "toggleToolbar" menu role is dimmed when not).
+    bool hasToolbar(void)
+        {
+        callback c i32(i32 h) = &gDriver.windowToolbarVisible;
+        if (c && handle != (i32)0 && c(handle) >= (i32)0)
+            {
+            return true;
+            }
+        return self.toolbarView() != (UXView*)0;
+        }
+    // The toolbar's saved visibility (its autosave), applied once, when the window first draws it.
+    void restoreToolbarVisible(void)
+        {
+        if (toolbarRestored || !gUXToolbarSavedShown)
+            {
+            return;
+            }
+        UXView* tb = self.toolbarView();
+        if (tb == (UXView*)0)
+            {
+            return;
+            }
+        toolbarRestored = true;
+        i32 saved = gUXToolbarSavedShown(tb);
+        if (saved == (i32)0)
+            {
+            self.setToolbarVisible(false);
+            }
+        }
+
     // false once close() ran (native window destroyed).  A hidden window is still open.
     bool isOpen(void)
         {
