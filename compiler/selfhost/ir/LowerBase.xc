@@ -11833,6 +11833,17 @@ class ClassInfo
                     _heapArrayLen.set((Hashable*)n.name(), (Object*)Number.with((u32)cnt));
                 }
             }
+        // Whether the name is auto-zeroing is THIS declaration's type: a
+        // `T* w` beside a `weak:T* w` in another block is no weak slot, and
+        // was given the weak one's links and payload offset (#1610 family).
+        // The block's end restores the outer.
+        if (!(n.hasFlag((u32)NF_STATIC) && !n.hasFlag((u32)NF_GLOBAL)) && n.op() != 0)
+            {
+            if (isWeakSlot(n.op()))
+                _weakLocals.add(n.name());
+            else
+                _weakLocals.remove(n.name());
+            }
         // An auto-zeroing local is enrolled in the scope it is DECLARED in,
         // and its links are zeroed before anything can follow them.
         if (_weakLocals.has(n.name()))

@@ -18802,7 +18802,10 @@ typedef NS_ENUM(NSInteger, XTStructARCMode) {
     // declared in an outer scope into an inner one, so its side-table entry was
     // torn down at the inner scope's exit, BEFORE the object it referenced was
     // released there — and nothing ever zeroed the slot.
-    if (node.varName)
+    // A name with a slot per declaration is enrolled once THIS declaration's
+    // slot is bound, below: here it is still bound to an outer declaration's,
+    // whose links were zeroed again.
+    if (node.varName && !self.pinnedLocalsByType[node.varName])
         {
         [self noteWeakPinnedLocal:node.varName];
         [self emitWeakLinkInitForLocalNamed:node.varName];
@@ -18964,7 +18967,24 @@ typedef NS_ENUM(NSInteger, XTStructARCMode) {
         // THIS declaration's slot, by its key (type and shadow depth, #1588).
         XTIRPinnedLocal* typed = byType[self.pinDeclKeyAt[[self declPosKey:node]] ?: node.declaredType.displayName];
         if (typed)
+            {
             self.pinnedLocals[node.varName] = typed;
+            // …with THIS declaration's type, which decides whether it is
+            // auto-zeroing: a `weak:T* w` beside a `T* w` in another block was
+            // never enrolled or given its links, and read its freed object. As
+            // the port, which decides it per declaration.
+            self.pinnedLocalASTType[node.varName] = node.declaredType;
+            if ([self astTypeIsWeakSlot:node.declaredType])
+                {
+                if (![self.weakPinnedLocals containsObject:node.varName])
+                    {
+                    [self noteWeakPinnedLocal:node.varName];
+                    [self emitWeakLinkInitForLocalNamed:node.varName];
+                    }
+                }
+            else
+                [self.weakPinnedLocals removeObject:node.varName];
+            }
         // Rebind ARRAY-NESS to THIS declaration too. arrayLocalNames is a flat
         // per-NAME set, so an array declaration anywhere in the function made
         // every bare-name use of that name decay to the array's address — a
@@ -21919,6 +21939,12 @@ static void xtCollectAsmIdentifiers(NSString* line, NSMutableSet<NSString*>* out
                                      : [self irTypeForASTTypeQuiet:dt];
                 if (!irTy)
                     continue;
+                // An auto-zeroing declaration's slot carries its two link words
+                // before the payload, as the single-slot path makes it: without
+                // them a `weak:T* w` shadowing a `T* w` was never zeroed and
+                // read its freed object. As the port's per-declaration loop.
+                if ([self astTypeIsWeakSlot:dt])
+                    irTy = [self weakSlotAggFor:irTy];
                 XTIRValueId vid = [fn allocateValueId];
                 XTIRPinnedLocal* pl = [[XTIRPinnedLocal alloc]
                     initWithName:name

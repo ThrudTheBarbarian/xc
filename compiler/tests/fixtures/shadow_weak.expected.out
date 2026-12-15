@@ -1,0 +1,5 @@
+inner weak nil 1
+outer w 1 deallocs 1
+inner strong v 8
+outer v 7 deallocs 2
+outer v nil 1 deallocs 3
