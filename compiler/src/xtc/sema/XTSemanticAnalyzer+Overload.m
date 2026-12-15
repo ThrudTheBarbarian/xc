@@ -5289,7 +5289,7 @@ static NSInteger XTFmtWrapperIndex(BOOL isVarArgs, NSArray<XTParamNode*>* params
     if ([expr isKindOfClass:[XTMethodCallExprNode class]] && [((XTMethodCallExprNode*)expr).methodName isEqualToString:@"clone"])
         return;
     [self.diagnostics emitError:[NSString stringWithFormat:@"'%@' does not convert to the class value '%@': declare the variable '%@' "
-                                                           @"to keep the pointer, or copy the object with clone()",
+                                                           @"to keep the pointer, or copy the object (*p or p.clone())",
                                                            from.displayName, type.displayName, from.displayName]
                              at:expr.location];
     }

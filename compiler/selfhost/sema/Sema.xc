@@ -709,7 +709,7 @@ class Sema
             return;
         if (e.kind() == (u16)nkMethodCall && _isOp(e.name(), "clone"))
             return;
-        _errorAt(String.withFormat("'%s' does not convert to the class value '%s': declare the variable '%s' to keep the pointer, or copy the object with clone()",
+        _errorAt(String.withFormat("'%s' does not convert to the class value '%s': declare the variable '%s' to keep the pointer, or copy the object (*p or p.clone())",
                                    e.ty().cString(), want.cString(), e.ty().cString()), e);
         }
 
