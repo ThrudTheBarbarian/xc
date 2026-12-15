@@ -11672,11 +11672,61 @@ class ClassInfo
             {
             saveShadow(n.name());
             _strongLocals.remove(n.name());
+            // …and so is what the name's ARRAY or STRUCT owns: the pre-pass
+            // keys those by name, so an inner `i32 a[2]` shadowing an outer
+            // `T* a[2]` was taken for the array of owned pointers, its stores
+            // released ints as objects, and the program crashed (#1586). Each
+            // declaration says again what it owns, by the pre-pass's rules.
+            String* dty = n.op();
+            bool dagg = dty != 0 && (isArrayLike(dty) || structDeclFor(dty) != 0) && !Types.isPointer(dty);
+            if (dagg && isArrayLike(dty) && isClassPointer(elementOf(dty)))
+                _strongArray.set((Hashable*)n.name(), (Object*)dty);
+            else
+                _strongArray.remove((Hashable*)n.name());
+            if (dagg && isArrayLike(dty) && isWeakSlot(elementOf(dty)))
+                _weakArray.set((Hashable*)n.name(), (Object*)dty);
+            else
+                _weakArray.remove((Hashable*)n.name());
+            if (dagg && (structHasClassField(dty) || (isArrayLike(dty) && structHasClassField(elementOf(dty)))))
+                _strongStruct.set((Hashable*)n.name(), (Object*)dty);
+            else
+                _strongStruct.remove((Hashable*)n.name());
             }
         // A name declared more than once in a function has one slot per
         // declaration. Reaching a declaration moves the name onto the next of
         // them; every mention after it means that one.
         advancePinSlot(n);
+        // A class value with an instance slot of its own is an instance for
+        // as long as it is in scope, whatever an earlier declaration of the
+        // name made it: a `T* t` (or `i32 t`) before it dropped the name's
+        // class (#893's rule for the other order), and the inner `V t` was
+        // then lowered as a null pointer and crashed (#1587). The outer
+        // binding is saved above and comes back when the block closes.
+        // Its slot may have gone with it (a name with one slot has no per-type
+        // list to rebind from), so it is found among the name's slots.
+        if (!(n.hasFlag((u32)NF_STATIC) && !n.hasFlag((u32)NF_GLOBAL)))
+            {
+            ClassInfo* dvc = valueClassOf(n.op());
+            if (dvc != 0 && _valueClass.get((Hashable*)n.name()) == 0)
+                {
+                IRPinned* dpin = pinOf(n.name());
+                Object* seq = _pinSeq.get((Hashable*)n.name());
+                if (dpin == 0 && seq != 0)
+                    for (u32 i = (u32)0; i < ((Array*)seq).count(); i = i + (u32)1)
+                        {
+                        IRPinned* c = (IRPinned*)((Array*)seq).get(i);
+                        if (c.ty().equals(dvc.agg()))
+                            {
+                            dpin = c;
+                            _pins.set((Hashable*)n.name(), (Object*)c);
+                            _pinAst.set((Hashable*)n.name(), (Object*)n.op());
+                            break;
+                            }
+                        }
+                if (dpin != 0 && dpin.ty().equals(dvc.agg()))
+                    _valueClass.set((Hashable*)n.name(), (Object*)dvc);
+                }
+            }
         // Every declaration starts as no strong pinned slot; a class-pointer
         // one enrols itself once its slot is written (bug 584).
         _strongPins.remove((Hashable*)n.name());
@@ -11738,10 +11788,17 @@ class ClassInfo
         // instance. As the reference.
         else if (pin != 0 && _valueClass.get((Hashable*)n.name()) != 0)
             {
+            // Only the instance's own slot goes: a declaration with a slot of
+            // its own type (an outer `i32 x[2]` beside an inner `V x`) keeps
+            // it, and only stops being the instance.
+            bool instanceSlot = ((ClassInfo*)_valueClass.get((Hashable*)n.name())).agg().equals(pin.ty());
             _valueClass.remove((Hashable*)n.name());
-            _pins.remove((Hashable*)n.name());
-            _pinAst.remove((Hashable*)n.name());
-            pin = (IRPinned*)0;
+            if (instanceSlot)
+                {
+                _pins.remove((Hashable*)n.name());
+                _pinAst.remove((Hashable*)n.name());
+                pin = (IRPinned*)0;
+                }
             }
         if (pin != 0)
             {
