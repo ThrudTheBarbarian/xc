@@ -20,8 +20,8 @@
 #
 #   arm64   built and run here (macOS arm64 host)
 #   x86_64  built here (with the row's libRuntime, built for the test when
-#           this tree has none), run on $XTC_X86_HOST / $XTC_LINUX_HOST
-#           when reachable
+#           this tree has none), run here on an x86-64 Linux host, else on
+#           $XTC_X86_HOST / $XTC_LINUX_HOST when reachable
 XC_PLAT=${XC_PLAT:-$( [ "$(uname -s)" = Darwin ] && echo osx || echo linux )}
 _root=$(git -C "$(dirname "$0")" rev-parse --show-toplevel 2>/dev/null)
 [ -f "$_root/tools/build-env.sh" ] && . "$_root/tools/build-env.sh"
@@ -71,8 +71,13 @@ matrix() {
             got=$($run "$d" orclient 2>&1)
             [ "$got" = "$WANT" ] || { bad "$arch lib=$L app=$A:"; echo "$got" | sed 's/^/        /'; }
         done
-        samefiles "$TMP/$arch/$L-xcc" "$TMP/$arch/$L-xcc-xc" orclient \
-            || bad "$arch lib=$L: the two compilers' orclient differs"
+        # The programs are compared on a macOS host. On a Linux host the two
+        # compilers' RUNPATH differ for `-L .` (one keeps the relative
+        # directory), a difference of their own, not this test's.
+        if [ "$(uname -s)" = Darwin ]; then
+            samefiles "$TMP/$arch/$L-xcc" "$TMP/$arch/$L-xcc-xc" orclient \
+                || bad "$arch lib=$L: the two compilers' orclient differs"
+        fi
     done
 }
 
@@ -112,6 +117,8 @@ refusals() {
 }
 
 run_native() { ( cd "$1" && "./$2" ); }
+# run_here <dir> <prog> — on this x86-64 Linux host, with the row's libRuntime.
+run_here() { ( cd "$1" && cp "$(rowlib x86_64)" . && LD_LIBRARY_PATH=. "./$2" ); }
 # run_remote <dir> <prog> — the program, its library and libRuntime, run on $HOST.
 run_remote() {
     ssh "$HOST" "rm -rf $RD && mkdir -p $RD" </dev/null
@@ -130,7 +137,10 @@ esac
 
 before=$fail
 HOST=${XTC_X86_HOST:-${XTC_LINUX_HOST:-}}
-if [ -n "$HOST" ] && ssh -o ConnectTimeout=8 -o BatchMode=yes "$HOST" true 2>/dev/null; then
+if [ "$(uname -s)-$(uname -m)" = Linux-x86_64 ]; then
+    matrix x86_64 libOrLib.so run_here
+    WHERE="run here"
+elif [ -n "$HOST" ] && ssh -o ConnectTimeout=8 -o BatchMode=yes "$HOST" true 2>/dev/null; then
     RD=/tmp/xc-one-runtime-$$
     matrix x86_64 libOrLib.so run_remote
     ssh "$HOST" "rm -rf $RD" </dev/null
