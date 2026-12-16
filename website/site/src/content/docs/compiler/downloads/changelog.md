@@ -144,7 +144,10 @@ further down.
 
 - **An integer divide or remainder by zero stops an xc program** on every
   target and in `par` blocks on every device, printing the source position
-  and exiting with status 70. C and C++ keep their own rules.
+  and exiting with status 70. It is reported once, however many threads or
+  lanes divide by zero, and a GPU block's error still pending is reported
+  before a later one on the host (#1596, #1597). C and C++ keep their own
+  rules.
 - **An unsuffixed float literal takes the precision of its context** (#1340):
   `double s = 0.1 + 0.2;` holds the double sum.
 - **Variadic arguments are packed in the caller's frame,** on every target, so
