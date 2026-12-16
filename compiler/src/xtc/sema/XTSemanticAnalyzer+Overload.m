@@ -2581,6 +2581,10 @@ static NSInteger xtIntWidth(XTType* t)
                                                          arguments:node.arguments
                                                           location:node.location];
                 [self analyzeNode:inv];
+                // The name becomes the callee expression, as the ported
+                // analyser makes it (its last kid): the tree is the same as
+                // for a block-typed callee expression on both sides.
+                node.calleeExpr = ref;
                 node.indirectRewrite = inv;
                 node.resolvedType = inv.resolvedType;
                 return;
