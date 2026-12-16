@@ -125,6 +125,11 @@ class UXSplitDivider : UXView
         }
 
     // Place the two panes + the divider for the current frame + divider position.
+    // My size changed: the panes are laid out again (the second one fills the rest).
+    void sizeChanged(void)
+        {
+        self.layoutPanes();
+        }
     // The panes ABUT at dividerPos (Cocoa look: a hairline, not a fat bar); the divider is a wide
     // GRAB band centred on the seam, drawn last (on top) so it wins the hit test but only paints a
     // 1px line — the panes show through the rest of the band.

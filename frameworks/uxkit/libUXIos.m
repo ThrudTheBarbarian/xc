@@ -2099,6 +2099,19 @@ int ux_ios_test_field_left(int handle, int node)
     f.selectedTextRange = [f textRangeFromPosition:p toPosition:p];
     return 1;
     }
+/* For tests: a node's native control's frame in its window, in points (x, y, w, h); 0 if it has none. */
+int ux_ios_test_control_frame(int handle, int node, int* out)
+    {
+    if (handle <= 0 || handle >= UXIOS_MAXW || node < 0 || node >= UXIOS_MAXN || !gCtl[handle][node])
+        return 0;
+    UIView* v = gCtl[handle][node];
+    CGRect r = v.window ? [v convertRect:v.bounds toView:v.window] : v.frame;
+    out[0] = (int)lround(r.origin.x);
+    out[1] = (int)lround(r.origin.y);
+    out[2] = (int)lround(r.size.width);
+    out[3] = (int)lround(r.size.height);
+    return 1;
+    }
 /* For tests: a node's control made first responder (1 if it took it). */
 /* A native field made the toolkit's first responder from code: UIKit's first responder too (the keyboard
  * up), unless it is already. */

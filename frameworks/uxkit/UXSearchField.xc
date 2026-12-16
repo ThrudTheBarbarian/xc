@@ -598,6 +598,12 @@ class UXSearchField : UXView
         u8* lab = self.tokenLabel(i);
         return (i32)8 + UXTextLayout.spanWidth(lab, (i32)0, UXSearchField.len(lab), (i32)UX_SEARCH_TEXT) + (i32)4 + (i32)UX_SEARCH_X;
         }
+    // My size changed (a form's rules, a window resize, the app): the border layer and the typing field
+    // follow, or the border is drawn at the old width (past a phone's edge).
+    void sizeChanged(void)
+        {
+        self.relayout();
+        }
     void relayout(void)
         {
         UXRect b = self.frame();

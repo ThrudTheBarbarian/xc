@@ -300,8 +300,22 @@ class UXView : UXResponder
             wantFrame = f;
             return;
             }
+        UXRect old = owner.frameOf(index);
         owner.setFrameOf(index, f);
         self.setNeedsDisplay();
+        if (old.w != f.w || old.h != f.h)
+            {
+            self.sizeChanged();
+            }
+        }
+
+    // Called after my size changed while I am in a tree, however it changed: the app's setFrame, a
+    // form's layout rules, or the springs pass of a window resize.  A view that lays its own parts out
+    // from its size (a search field's border and typing field, a tab view's strip) overrides this to
+    // lay them out again; without it they kept the size they were attached at.  A plain view does
+    // nothing.
+    void sizeChanged(void)
+        {
         }
 
     // Bounds are the frame at the origin — drawRect works in bounds coordinates.

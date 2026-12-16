@@ -62,7 +62,7 @@ so a synthetic test click and a native tap land in the same place.
 
 **Identity** · [kind](#kind)
 **Attachment** · [attachTo](#attachto) · [adoptObject](#adoptobject)
-**Geometry** · [frame](#frame) · [setFrame](#setframe) · [bounds](#bounds) · [absoluteFrame](#absoluteframe)
+**Geometry** · [frame](#frame) · [setFrame](#setframe) · [sizeChanged](#sizechanged) · [bounds](#bounds) · [absoluteFrame](#absoluteframe)
 **Hierarchy** · [addSubview](#addsubview) · [removeFromSuperview](#removefromsuperview) · [removeAllSubviews](#removeallsubviews)
 **State** · [isHidden](#ishidden--sethidden) · [setHidden](#ishidden--sethidden) · [isEnabled](#isenabled--setenabled) · [setEnabled](#isenabled--setenabled) · [canBecomeKeyView](#canbecomekeyview) · [keyFocusTarget](#keyfocustarget--keyfocustargetat) · [isInWindow](#isinwindow)
 **Layout** · [setAutoresizeMask](#setautoresizemask) · [resizeSubviews](#resizesubviews)
@@ -122,7 +122,22 @@ look the same), returns a zero rect and does not fault.
 void setFrame(UXRect f)
 ```
 
-Writes the tree node and marks the view dirty.
+Writes the tree node and marks the view dirty. When the view is in a tree and its
+size changed, it then calls [`sizeChanged`](#sizechanged).
+
+### sizeChanged
+
+```c
+void sizeChanged(void)
+```
+
+Called after the view's size changed while it is in a tree, however the change came:
+the app's `setFrame`, a form's layout rules, or the springs pass of a window resize.
+A plain view does nothing. A view that lays its own parts out from its size
+overrides it to lay them out again: `UXSearchField` and `UXTokenField` place their
+drawn layer and typing field, `UXTabView` its strip and pages, `UXSplitView` its
+panes. Without it, such parts kept the size the view was attached at, so a search
+field narrowed to a phone's width drew its border past the screen's edge.
 
 ### bounds
 

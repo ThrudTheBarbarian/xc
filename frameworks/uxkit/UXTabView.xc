@@ -164,6 +164,11 @@ class UXTab : Object
             self.setNeedsDisplay();
             }
         }
+    // My size changed: the strip and the pages follow.
+    void sizeChanged(void)
+        {
+        self.relayout();
+        }
     // Place the strip and the contents for the current size.
     void relayout(void)
         {

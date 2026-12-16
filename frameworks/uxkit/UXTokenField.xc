@@ -790,6 +790,11 @@ class UXTokenField : UXView
             }
         return w;
         }
+    // My size changed: the chips and the typing field are laid out for the new size.
+    void sizeChanged(void)
+        {
+        self.relayout();
+        }
     void relayout(void)
         {
         self.layoutAt((i32)self.frame().w, true);
