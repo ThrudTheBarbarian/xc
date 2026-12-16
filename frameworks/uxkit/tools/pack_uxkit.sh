@@ -3,10 +3,12 @@
 # library (install.sh) for the targets an out-of-tree program can use today, with its version
 # contract, UXKit's source and its licence.  Run install.sh with that version's xcc first.
 #
-#     xcc-uxkit-<version>/3p/uxkit/<target>/...   macOS (arm64), Windows (win64), Linux (x86_64),
-#                                                 the web (wasm32), the Pi 5 (linux-arm64) when
-#                                                 installed, and xc/ (UXAbi.xc, UXVersion.xc)
-#     xcc-uxkit-<version>/src/                    the UXKit sources the libraries are built from
+#     xcc-uxkit-<version>/3p/uxkit/<target>/...   macOS (arm64), Linux (x86_64), the web (wasm32),
+#                                                 the Pi 5 (linux-arm64) when installed, and xc/
+#                                                 (UXAbi.xc, UXVersion.xc)
+#     xcc-uxkit-<version>/src/                    the UXKit sources the libraries are built from;
+#                                                 a Windows program builds UXKit from these for now
+#                                                 (no win64 library: install.sh explains why)
 #     xcc-uxkit-<version>/README, COPYING, COPYING.LESSER
 set -e
 ver=$1
@@ -23,7 +25,7 @@ src=$tp/uxkit
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
 top="$work/xcc-uxkit-$ver"
 mkdir -p "$top/3p/uxkit" "$top/src"
-for t in arm64 win64 x86_64 wasm32 xc; do
+for t in arm64 x86_64 wasm32 xc; do
   [ -d "$src/$t" ] || { echo "pack_uxkit: $src/$t is not installed (run install.sh)"; exit 1; }
   cp -RP "$src/$t" "$top/3p/uxkit/"
 done
@@ -63,12 +65,23 @@ A program then names UXKit once and builds with nothing else:
     UXApplication* app = new UXApplication();
 
     xcc -A arm64  app.xc -o app            # macOS
-    xcc -A win64  app.xc -o app.exe        # Windows: ship libUXKit.dll beside it
     xcc -A x86_64 app.xc -o app            # Linux: ship libUXKit.so and libUXGtk.so beside it
                                             # (and, from xcc 0.9.2, xcc's libRuntime.so); the
                                             # machine needs GTK 4$pinote
     xcc -A wasm32 app.xc -o app            # the web: ship libUXKit.wasm, libUXKit.json,
                                             # ux_web_page.js and ux_web_browser.js beside it
+
+Windows has no installed library for now: a Windows program cannot share its runtime with an
+xc DLL yet, so xcc refuses one that links it.  A Windows program builds UXKit from src/ instead,
+and the same source builds both ways:
+
+    #if OS_windows
+    #import "UXKit.xc"
+    #else
+    #use <UXKit>
+    #endif
+
+    xcc -A win64 -I src app.xc -o app.exe  # Windows
 
 A program may check the library's version with UXAbi.xc (3p/uxkit/xc/).
 

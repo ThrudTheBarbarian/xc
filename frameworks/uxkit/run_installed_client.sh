@@ -2,8 +2,9 @@
 # run_installed_client.sh -- the `installed-client` gate: a program outside this tree, built against
 # the INSTALLED UXKit (install.sh) the way an external project builds it: `#use <UXKit>` and
 # `xcc -A <target> app.xc`, with no -I, no shim and no link flags.  It opens a window through
-# UXPlatform and prints PASS.  arm64 runs here (headless), win64 under Wine (hidden, with
-# libUXKit.dll beside the exe), wasm32 in headless Chrome (with libUXKit.wasm and the page scripts
+# UXPlatform and prints PASS.  arm64 runs here (headless); win64 builds UXKit from its sources
+# (-I, #import "UXKit.xc"), since a win64 program cannot share its runtime with an xc DLL yet and
+# there is no installed win64 library, and runs under Wine (hidden); wasm32 in headless Chrome (with libUXKit.wasm and the page scripts
 # beside app.js), x86_64 on the Linux host (UX_LINUX_HOST) under Xvfb, with libUXKit.so and
 # libUXGtk.so beside it.  A target whose library is not installed, or whose runner is absent, is
 # skipped.
@@ -22,7 +23,11 @@ tp=${XCC_3P:-}
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
 cat > "$work/app.xc" <<'XC'
 #import <Stdio.xc>
+#if OS_windows
+#import "UXKit.xc"
+#else
 #use <UXKit>
+#endif
 // The file classes are in the library too: a client saves and opens files with them.  Compiled and
 // linked, never called (a save panel is modal, and the web reads files through its page).
 void saveAs(void)
@@ -58,15 +63,21 @@ void main(void)
 XC
 fail=0
 for t in arm64 win64 x86_64 wasm32; do
-  case $t in arm64) lib=libUXKit.dylib; out=app ;; win64) lib=libUXKit.dll; out=app.exe ;;
-             x86_64) lib=libUXKit.so; out=app.lin ;; wasm32) lib=libUXKit.wasm; out=app ;; esac
-  if [ ! -e "$tp/uxkit/$t/$lib" ]; then echo "  $t: skipped (no $tp/uxkit/$t/$lib)"; continue; fi
-  ( cd "$work" && "$xcc" -A $t app.xc -o "$out" -q ) || { echo "  $t: FAIL (build)"; fail=1; continue; }
+  # The library is installed under its versioned name only (the web keeps the unversioned one too).
+  case $t in arm64) ext=dylib; out=app ;; win64) ext=; out=app.exe ;;
+             x86_64) ext=so; out=app.lin ;; wasm32) ext=wasm; out=app ;; esac
+  inc=
+  if [ $t = win64 ]; then
+    inc="-I $here"
+  else
+    lib=$(cd "$tp/uxkit/$t" 2>/dev/null && ls libUXKit-*."$ext" 2>/dev/null | head -1)
+    if [ -z "$lib" ]; then echo "  $t: skipped (no $tp/uxkit/$t/libUXKit-*.$ext)"; continue; fi
+  fi
+  ( cd "$work" && "$xcc" -A $t $inc app.xc -o "$out" -q ) || { echo "  $t: FAIL (build)"; fail=1; continue; }
   case $t in
     arm64) got=$(cd "$work" && timeout 60 "./$out" 2>&1) || true ;;
     win64)
       command -v wine >/dev/null 2>&1 || { echo "  $t: skipped (no wine)"; continue; }
-      cp "$tp/uxkit/$t/$lib" "$work/"
       got=$(cd "$work" && WINEDEBUG=-all WINEDLLOVERRIDES="winedbg.exe=d" timeout 120 wine "$out" 2>/dev/null) || true ;;
     x86_64)
       [ -n "$lhost" ] || { echo "  $t: skipped (no UX_LINUX_HOST)"; continue; }
@@ -74,7 +85,7 @@ for t in arm64 win64 x86_64 wasm32; do
       # From 0.9.2 a Linux program (and libUXKit.so) needs xcc's libRuntime.so beside it, as a user ships it.
       rt=$(dirname "$("$xcc" --print-3p-dir 2>/dev/null)")/lib/xc/runtime-lib/x86_64-linux/libRuntime.so
       [ -f "$rt" ] || rt=
-      scp -q "$work/$out" "$tp/uxkit/$t/libUXKit.so" "$tp/uxkit/$t/libUXGtk.so" $rt "$lhost:$rdir/"
+      scp -q "$work/$out" "$tp/uxkit/$t/$lib" "$tp/uxkit/$t/libUXGtk.so" $rt "$lhost:$rdir/"
       got=$(timeout 120 ssh -o BatchMode=yes "$lhost" "cd $rdir && xvfb-run -a ./$out 2>&1; rm -rf $rdir") || true ;;
     wasm32)
       chrome="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"

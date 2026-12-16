@@ -10,7 +10,11 @@
 # (UXPlatform):
 #
 #     arm64    AppKit, with its Objective-C shim (libUXAppKit.m) built here and bundled in
-#     win64    Win32
+#     win64    Win32: NOT installed for now.  A win64 program cannot share its runtime with an xc
+#              DLL yet, so xcc refuses a program that links one; a library that can only be
+#              refused is not shipped.  A win64 program builds UXKit from its sources instead
+#              (-I <uxkit sources>, #import "UXKit.xc").  UX_WIN64_LIB=1 still builds the DLL, for
+#              UXKit's own tests, and only into an explicit XCC_3P, never the compiler's own tree
 #     x86_64   GTK 4 on Linux: the C shim libUXGtk.so is built on a Linux machine (here, or
 #              UX_LINUX_HOST from build.env, by tools/build_libuxgtk.sh) and installed beside
 #              libUXKit.so, which names it, libgtk-4 and libGL as its dependencies
@@ -33,7 +37,7 @@
 # (wasm32) is the exception: its loader fetches the library by the module's unversioned name.
 #
 # arm9 (GEM) is built and deployed by `make libUXKit.so ARCH=arm9`, which needs the GEM loader
-# checkout.  Usage: sh install.sh [target ...]   (default: arm64 win64 wasm32 ios-sim android)
+# checkout.  Usage: sh install.sh [target ...]   (default: arm64 x86_64 wasm32 ios-sim android)
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
 # The library is what UXKit.xc imports: refuse to build one that leaves a public file out.
@@ -47,7 +51,7 @@ tp=${XCC_3P:-}
 dest=$tp/uxkit
 maj=$(sed -n 's/^#define UXK_MAJOR[[:space:]]*//p' "$here/UXVersion.xc")
 min=$(sed -n 's/^#define UXK_MINOR[[:space:]]*//p' "$here/UXVersion.xc")
-targets=${*:-arm64 win64 x86_64 wasm32 ios-sim android}
+targets=${*:-arm64 x86_64 wasm32 ios-sim android}
 lib=libUXKit-$maj-$min
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
 mkdir -p "$dest/xc"
@@ -66,6 +70,17 @@ for t in $targets; do
       "$xcc" -A arm64 --emit-lib -I "$here" "$here/UXKit.xc" -o "$work/$lib.dylib" -Wl,"$work/libUXAppKitShim.a"
       ext=dylib ;;
     win64)
+      if [ "${UX_WIN64_LIB:-}" != 1 ] || [ -z "${XCC_3P:-}" ]; then
+        # A library that can only be refused is not installed; nor is one an earlier install left.
+        for old in "$dest/$d"/libUXKit*.dll; do
+          if [ -e "$old" ]; then rm -f "$old"; echo "install: removed $old"; fi
+        done
+        echo "install: win64 not installed: a win64 program cannot share its runtime with an xc DLL yet,"
+        echo "         so xcc refuses one that links libUXKit.  Build UXKit from its sources instead:"
+        echo "         xcc -A win64 -I <uxkit sources> app.xc -o app.exe, with #import \"UXKit.xc\"."
+        [ "${UX_WIN64_LIB:-}" = 1 ] && echo "         (UX_WIN64_LIB=1 builds it only into an explicit XCC_3P, for UXKit's tests.)"
+        continue
+      fi
       "$xcc" -A win64 --emit-lib -I "$here" "$here/UXKit.xc" -o "$work/$lib.dll"
       ext=dll ;;
     x86_64)
