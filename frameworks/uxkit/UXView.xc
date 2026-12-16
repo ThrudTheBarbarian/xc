@@ -557,6 +557,7 @@ class UXView : UXResponder
             return (UXImage*)0;
             }
         UXImage* im = UXImage.make(w, h);
+        owner.flush(); // the pending display pass first: the picture shows what the screen will
         if (gDriver.windowSnapshot(owner.winHandle, (i32)r.x, (i32)r.y, w, h, im.px) == (i32)0)
             {
             return (UXImage*)0;

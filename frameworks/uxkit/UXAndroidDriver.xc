@@ -209,6 +209,7 @@ void ux_and_textview_set_look(i32 handle, i32 node, i32 bg, i32 ink, i32 caret, 
 void ux_and_make_stepper(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h);
 // the segmented control, composed of native ToggleButtons (Android has no platform one)
 void ux_and_make_segmented(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h, i32 nseg, i32 multi);
+void ux_and_seg_reset(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h, i32 nseg, i32 multi);
 void ux_and_seg_set_label(i32 handle, i32 node, i32 seg, u8* label);
 void ux_and_seg_set(i32 handle, i32 node, i32 seg, i32 on);
 // the toolbar: a real android.widget.Toolbar; type is UXTB_ITEM / SPACE / FLEX / SEP
@@ -564,6 +565,7 @@ void xgAndTableSelectSet(pointer tbl, i32* rows, i32 n)
     }
 // the selection each native popup shows, plus one (0: not pushed yet)
 i32 gAndPopupShown[65536];
+u32 gAndSegSig[65536];   // [handle*1024 + node] -> the segments last given the native control (nativeSegsSig)
 u32 gAndPopupSig[65536]; // [handle*1024 + node] -> the items last given the native popup (nativeItemsSig)
 void uxAndValueChanged(i32 handle, i32 node, i32 value)
     {
@@ -2100,6 +2102,16 @@ class UXAndroidDriver : Object<UXViewDriver>
                     UXSegmentedControl* sgp = (UXSegmentedControl* ?)(Object*)n.peer;
                     if (sgp != (UXSegmentedControl*)0)
                         {
+                        // segments added or relabelled since the control was made: made again in place
+                        if (sgp.nativeSegsSig() != gAndSegSig[handle * (i32)1024 + i])
+                            {
+                            ux_and_seg_reset(handle, i, ax, ay, aw, ah, sgp.nativeSegCount(), sgp.nativeMultiSelect());
+                            for (i32 j = (i32)0; j < sgp.nativeSegCount(); j = j + (i32)1)
+                                {
+                                ux_and_seg_set_label(handle, i, j, sgp.nativeSegLabel(j));
+                                }
+                            gAndSegSig[handle * (i32)1024 + i] = sgp.nativeSegsSig();
+                            }
                         for (i32 j = (i32)0; j < sgp.nativeSegCount(); j = j + (i32)1)
                             {
                             ux_and_seg_set(handle, i, j, sgp.nativeSegSelected(j));
@@ -2291,6 +2303,7 @@ class UXAndroidDriver : Object<UXViewDriver>
                         ux_and_seg_set_label(handle, i, j, gv.nativeSegLabel(j));
                         ux_and_seg_set(handle, i, j, gv.nativeSegSelected(j));
                         }
+                    gAndSegSig[handle * (i32)1024 + i] = gv.nativeSegsSig();
                     gAndCtlPeer[handle * (i32)1024 + i] = n.peer;
                     }
                 }

@@ -3301,10 +3301,9 @@ static void seg_cb(GtkToggleButton* t, gpointer ud)
         gValue(hOf(box), nOf(box),
                GPOINTER_TO_INT(g_object_get_data(G_OBJECT(t), "ux-seg")));
     }
-void ux_gtk_make_segmented(int handle, int node, int x, int y, int w, int h, int nseg)
+// A segmented control's toggle buttons, nseg of them, into its (empty) box: one group, equal widths.
+static void seg_fill(GtkWidget* box, int nseg)
     {
-    GtkWidget* box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
-    gtk_widget_add_css_class(box, "linked");
     GtkWidget* first = NULL;
     for (int i = 0; i < nseg; i++)
         {
@@ -3318,7 +3317,25 @@ void ux_gtk_make_segmented(int handle, int node, int x, int y, int w, int h, int
         g_signal_connect(t, "toggled", G_CALLBACK(seg_cb), NULL);
         gtk_box_append(GTK_BOX(box), t);
         }
+    }
+void ux_gtk_make_segmented(int handle, int node, int x, int y, int w, int h, int nseg)
+    {
+    GtkWidget* box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+    gtk_widget_add_css_class(box, "linked");
+    seg_fill(box, nseg);
     park(handle, node, box, x, y, w, h);
+    }
+// Segments added, removed or relabelled after the control was made: its buttons made again, nseg of
+// them (their labels and the selection follow from the driver).
+void ux_gtk_seg_reset(int handle, int node, int nseg)
+    {
+    GtkWidget* box = gCtl[handle][node];
+    if (!box || !GTK_IS_BOX(box))
+        return;
+    GtkWidget* c;
+    while ((c = gtk_widget_get_first_child(box)) != NULL)
+        gtk_box_remove(GTK_BOX(box), c);
+    seg_fill(box, nseg);
     }
 static GtkWidget* seg_nth(int handle, int node, int i)
     {

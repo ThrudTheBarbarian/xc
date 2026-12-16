@@ -95,6 +95,7 @@ pointer gW32Hwnds[64];
 bool gW32Fs[64];         // full screen now (UXWindow.setFullScreen)
 pointer gW32FsStyle[64];  // the style it had before
 i32 gW32FsRect[256];      // and its rectangle (x, y, w, h each)
+u32 gW32SegSig[262144];   // [handle*4096 + node] -> the segments last given a native segmented control (nativeSegsSig)
 u32 gW32PopupSig[262144]; // [handle*4096 + node] -> the items last given a native combo box (nativeItemsSig)
 i32 gW32ToolbarGen[262144]; // [handle*4096 + node] -> the toolbar arrangement its control was built from
 i32 gW32SheetOf[64];    // a sheet's parent handle (UXWindow.openSheet), or 0  // i32 handle -> HWND (handles start at 1)
@@ -6089,6 +6090,7 @@ class UXWin32Driver : Object<UXViewDriver>
         for (i32 n = (i32)0; n < (i32)4096; n = n + (i32)1)
             {
             gW32PopupSig[handle * (i32)4096 + n] = (u32)0;
+            gW32SegSig[handle * (i32)4096 + n] = (u32)0;
             gW32ToolbarGen[handle * (i32)4096 + n] = (i32)0;
             }
         // No WM_QUIT here, even for the last window: whether the app ends with it is the app's choice
@@ -8666,10 +8668,27 @@ class UXWin32Driver : Object<UXViewDriver>
                         w32SegFit(c, w, hh);
                         SetWindowLongPtrA(c, (i32)GWLP_USERDATA, (pointer)sg); // WM_COMMAND -> the segmented control
                         t.nodes[i].ctrl = c;
+                        gW32SegSig[handle * (i32)4096 + i] = sg.nativeSegsSig();
                         }
                     else
                         {
                         w32Place(t.nodes[i].ctrl, k, ax, ay, w, hh);
+                        // segments added or relabelled since the control was made: its buttons made again
+                        if (sg.nativeSegsSig() != gW32SegSig[handle * (i32)4096 + i])
+                            {
+                            pointer c = t.nodes[i].ctrl;
+                            while ((i32)SendMessageA(c, (u32)TB_BUTTONCOUNT, (pointer)0, (pointer)0) > (i32)0)
+                                {
+                                SendMessageA(c, (u32)TB_DELETEBUTTON, (pointer)0, (pointer)0);
+                                }
+                            i32 bstyle = (sg.nativeMultiSelect() != (i32)0 ? (i32)BTNS_CHECK : (i32)BTNS_CHECKGROUP) | (i32)BTNS_SHOWTEXT;
+                            for (i32 j = (i32)0; j < sg.nativeSegCount(); j = j + (i32)1)
+                                {
+                                self.w32ToolbarAdd(c, j, sg.nativeSegLabel(j), bstyle, sg.nativeSegSelected(j), (i32)-2);
+                                }
+                            w32SegFit(c, w, hh);
+                            gW32SegSig[handle * (i32)4096 + i] = sg.nativeSegsSig();
+                            }
                         // model -> visual
                         for (i32 j = (i32)0; j < sg.nativeSegCount(); j = j + (i32)1)
                             {

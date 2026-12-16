@@ -3095,6 +3095,17 @@ void ux_and_make_segmented(int handle, int node, int x, int y, int w, int h, int
     place(env, handle, node, box, x, y, w, h);
     check(env, "place segmented");
 }
+/* Segments added, removed or relabelled after the control was made: the control made again with nseg
+ * segments, in place (their labels and the selection follow from the driver). */
+void ux_and_seg_reset(int handle, int node, int x, int y, int w, int h, int nseg, int multi) {
+    JNIEnv *env = envNow();
+    if (handle <= 0 || handle >= UXA_MAXW || !gCtl[handle][node] || !gWinV[handle]) return;
+    (*env)->CallVoidMethod(env, gWinV[handle], gRemoveView, gCtl[handle][node]);
+    (*env)->DeleteGlobalRef(env, gCtl[handle][node]);
+    gCtl[handle][node] = NULL;
+    check(env, "seg reset");
+    ux_and_make_segmented(handle, node, x, y, w, h, nseg, multi);
+}
 void ux_and_seg_set_label(int handle, int node, int seg, const char *label) {
     JNIEnv *env = envNow();
     if (!gCtl[handle][node]) return;

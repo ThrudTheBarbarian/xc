@@ -200,6 +200,7 @@ class UXWindow : UXResponder
         super.init();
         handle = (i32)0;
         tree = new UXViewTree();
+        tree.displayPass = &self.display; // a snapshot through the tree runs this window's pending pass
         contentView = (UXView*)0;
         firstResponder = (UXResponder*)0;
         defaultButton = (UXControl*)0;
@@ -343,6 +344,7 @@ class UXWindow : UXResponder
     void openWithTree(u8* title, UXRect f, UXViewTree* vt)
         {
         tree = vt;
+        tree.displayPass = &self.display;                 // as init does for its own tree
         resizesContent = false;                           // the resource decided its own size
         contentView = (UXView* ?)vt.viewAt((u16)0);       // the resource's root
         if (contentView != (UXView*)0)
@@ -368,6 +370,9 @@ class UXWindow : UXResponder
             {
             return (UXImage*)0;
             }
+        // what the run loop has yet to do, first: a pop-up filled since the last pass has its items
+        // pushed to the native control and the changed area drawn, so the picture matches the screen
+        self.display();
         i32 cw = (i32)0;
         i32 ch = (i32)0;
         gDriver.windowContentGeometry(handle, &cw, &ch);

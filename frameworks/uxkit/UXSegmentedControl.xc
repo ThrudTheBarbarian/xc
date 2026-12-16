@@ -60,6 +60,26 @@ class UXSegment : Object
         {
         return self.count();
         }
+    // The segments as a backend last built them: a backend that made its native control with N segments
+    // compares this on each pass, and builds them again when segments were added, removed or relabelled
+    // after the control was made (a control filled after the window's first draw).  Never 0.
+    u32 nativeSegsSig(void)
+        {
+        u32 h = (u32)2166136261;
+        i32 n = self.count();
+        h = (h ^ (u32)n) * (u32)16777619;
+        h = (h ^ (u32)self.nativeMultiSelect()) * (u32)16777619;
+        for (i32 j = (i32)0; j < n; j = j + (i32)1)
+            {
+            u8* t = self.labelAt(j);
+            for (i32 k = (i32)0; t != (u8*)0 && t[k] != (u8)0; k = k + (i32)1)
+                {
+                h = (h ^ (u32)t[k]) * (u32)16777619;
+                }
+            h = (h ^ (u32)255) * (u32)16777619;
+            }
+        return h | (u32)1;
+        }
     u8* nativeSegLabel(i32 i)
         {
         return self.labelAt(i);

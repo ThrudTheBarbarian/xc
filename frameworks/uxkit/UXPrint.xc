@@ -98,6 +98,7 @@ class UXPrint
             return false;
             }
         UXImage* im = UXImage.make(w, h);
+        v.owner.flush(); // the pending display pass first: the picture shows what the screen will
         if (gDriver.windowSnapshot(v.owner.winHandle, (i32)r.x, (i32)r.y, w, h, im.px) == (i32)0)
             {
             return false;

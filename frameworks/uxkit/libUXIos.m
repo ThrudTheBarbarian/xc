@@ -1459,6 +1459,18 @@ void ux_ios_make_segmented(int handle, int node, int x, int y, int w, int h, int
     [gWin[handle] addSubview:s];
     gCtl[handle][node] = s;
     }
+// Segments added, removed or relabelled after the control was made: the native control gets the new
+// number of segments (their labels and the selection follow from the driver).
+void ux_ios_seg_reset(int handle, int node, int nseg)
+    {
+    UIView* c = gCtl[handle][node];
+    if (![c isKindOfClass:UISegmentedControl.class])
+        return;
+    UISegmentedControl* s = (UISegmentedControl*)c;
+    [s removeAllSegments];
+    for (int i = 0; i < nseg; i++)
+        [s insertSegmentWithTitle:@"" atIndex:i animated:NO];
+    }
 void ux_ios_seg_set_label(int handle, int node, int seg, const char* label)
     {
     UIView* c = gCtl[handle][node];
@@ -2098,6 +2110,14 @@ void ux_ios_field_focus(int handle, int node)
     if ([v isKindOfClass:UITextField.class] && !v.isFirstResponder)
         [v becomeFirstResponder];
     }
+// Tests: whether a node's native control has the platform's keyboard focus now.
+int ux_ios_test_has_focus(int handle, int node)
+    {
+    if (handle < 0 || handle >= UXIOS_MAXW || node < 0 || node >= UXIOS_MAXN)
+        return 0;
+    UIView* v = gCtl[handle][node];
+    return v && v.isFirstResponder ? 1 : 0;
+    }
 int ux_ios_test_focus(int handle, int node)
     {
     if (handle <= 0 || handle >= UXIOS_MAXW || node < 0 || node >= UXIOS_MAXN || !gCtl[handle][node])
@@ -2297,6 +2317,10 @@ void ux_ios_post_click(int handle, int x, int y)
             {
             if ([c isKindOfClass:UIButton.class])
                 [(UIButton*)c sendActionsForControlEvents:UIControlEventTouchUpInside];
+            // a text field or text view takes the keyboard, as a finger's tap gives it: its delegate
+            // hears it began editing, which is how a real tap reaches the toolkit
+            else if ([c isKindOfClass:UITextField.class] || [c isKindOfClass:UITextView.class])
+                [c becomeFirstResponder];
             return;
             }
         }

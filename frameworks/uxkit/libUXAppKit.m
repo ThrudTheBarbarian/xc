@@ -5022,6 +5022,26 @@ void ux_ak_make_segmented(int handle, int node, int x, int y, int w, int h, int 
     [content addSubview:sc];
     g_ctl[handle][node] = sc;
     }
+// Segments added, removed or relabelled after the control was made: the native control gets the new
+// number of segments (their labels and the selection follow from the driver).
+// Tests: how many segments a node's native segmented control has (-1: none there).
+int ux_ak_test_seg_count(int handle, int node)
+    {
+    if (handle < 0 || handle >= UX_MAXW || node < 0 || node >= UX_MAXN)
+        return -1;
+    id c = g_ctl[handle][node];
+    return [c isKindOfClass:[NSSegmentedControl class]] ? (int)[(NSSegmentedControl*)c segmentCount] : -1;
+    }
+void ux_ak_seg_reset(int handle, int node, int nseg)
+    {
+    if (handle < 0 || handle >= UX_MAXW || node < 0 || node >= UX_MAXN)
+        return;
+    id c = g_ctl[handle][node];
+    if ([c isKindOfClass:[NSSegmentedControl class]])
+        {
+        [(NSSegmentedControl*)c setSegmentCount:nseg];
+        }
+    }
 void ux_ak_seg_set_label(int handle, int node, int seg, const char* label)
     {
     if (handle < 0 || handle >= UX_MAXW || node < 0 || node >= UX_MAXN)

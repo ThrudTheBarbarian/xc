@@ -338,6 +338,7 @@ void ux_ak_popup_select(i32 handle, i32 node, i32 i);
 void ux_ak_make_stepper(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h, i32 lo, i32 hi, i32 step, i32 wraps, i32 val);
 void ux_ak_set_stepper_value(i32 handle, i32 node, i32 val);
 void ux_ak_make_segmented(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h, i32 nseg);
+void ux_ak_seg_reset(i32 handle, i32 node, i32 nseg);
 void ux_ak_seg_set_label(i32 handle, i32 node, i32 seg, u8* label);
 void ux_ak_seg_select(i32 handle, i32 node, i32 seg);
 void ux_ak_make_progress(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h);
@@ -576,6 +577,7 @@ void xgAKDispatch(i32 kind, i32 x, i32 y, i32 key)
 // no synthetic-click hit-test.  The widget rides gAKCtlPeer, populated in realizeTree.
 pointer gAKCtlPeer[262144]; // [handle*4096 + node] (UX_MAXN in the shim) -> the control's neutral widget
 i32 gAKToolbarGen[262144];  // [handle*4096 + node] the toolbar's arrangement the NSToolbar was built from
+u32 gAKSegSig[262144];      // [handle*4096 + node] -> a native segmented control's segments as last given it (nativeSegsSig)
 u32 gAKPopupSig[262144];    // [handle*4096 + node] -> a native popup's items as last given it (akPopupSig)
 // A popup's items, as one number: they changed when it does (FNV-1a over the count and the titles).
 u32 akPopupSig(UXPopUpButton* pv)
@@ -3082,6 +3084,7 @@ class UXAppKitDriver : Object<UXViewDriver>
                             ux_ak_seg_set_label(handle, i, j, gv.nativeSegLabel(j));
                             }
                         ux_ak_seg_select(handle, i, gv.nativeSelectedSeg());
+                        gAKSegSig[handle * (i32)4096 + i] = gv.nativeSegsSig();
                         gAKCtlPeer[handle * (i32)4096 + i] = t.nodes[i].peer;
                         ux_ak_note_control_frame(handle, i, ax, ay, w, hh); // made at this frame
                         ux_ak_set_control_autoresize(handle, i, (i32)t.nodes[i].autoresize);
@@ -3095,6 +3098,16 @@ class UXAppKitDriver : Object<UXViewDriver>
                         else
                             {
                             ux_ak_set_control_frame_if_moved(handle, i, ax, ay, w, hh); // code moved it (a relayout)
+                            }
+                        // segments added or relabelled since the control was made: built again
+                        if (gv.nativeSegsSig() != gAKSegSig[handle * (i32)4096 + i])
+                            {
+                            ux_ak_seg_reset(handle, i, gv.nativeSegCount());
+                            for (i32 j = (i32)0; j < gv.nativeSegCount(); j = j + (i32)1)
+                                {
+                                ux_ak_seg_set_label(handle, i, j, gv.nativeSegLabel(j));
+                                }
+                            gAKSegSig[handle * (i32)4096 + i] = gv.nativeSegsSig();
                             }
                         ux_ak_seg_select(handle, i, gv.nativeSelectedSeg());
                         }

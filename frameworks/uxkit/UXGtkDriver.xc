@@ -221,6 +221,7 @@ void ux_gtk_popup_select(i32 handle, i32 node, i32 i);
 void ux_gtk_popup_clear(i32 handle, i32 node);
 i32 ux_gtk_test_popup_count(i32 handle, i32 node);
 void ux_gtk_make_segmented(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h, i32 nseg);
+void ux_gtk_seg_reset(i32 handle, i32 node, i32 nseg);
 void ux_gtk_seg_set_label(i32 handle, i32 node, i32 seg, u8* label);
 void ux_gtk_seg_select(i32 handle, i32 node, i32 seg);
 i32 ux_gtk_text_width(u8* s, u8* family, i32 size, i32 bold, i32 italic);
@@ -283,6 +284,7 @@ GKTree* gGtkDrawTree;
 
 // A native control was tapped: fire its neutral widget's action directly, by
 // (handle, node) — the mac driver's fire-by-peer pattern, verbatim.
+u32 gGtkSegSig[262144];   // [handle*4096 + node] -> the segments last given the native control (nativeSegsSig)
 u32 gGtkPopupSig[262144]; // [handle*4096 + node] -> the items last given the native popup (nativeItemsSig)
 pointer gGtkCtlPeer[262144]; // [handle*4096 + node] (UX_MAXN in the shim) -> the control's neutral widget
 UXEvent* gGtkClickEvent;
@@ -2095,9 +2097,22 @@ class UXGtkDriver : Object<UXViewDriver>
         else if (kind == (i32)UXKindSegmented)
             {
             UXSegmentedControl* sg = (UXSegmentedControl* ?)o;
-            if (sg != (UXSegmentedControl*)0 && sg.nativeMultiSelect() == (i32)0)
+            if (sg != (UXSegmentedControl*)0)
                 {
-                ux_gtk_seg_select(handle, i, sg.nativeSelectedSeg());
+                // segments added or relabelled since the control was made: built again
+                if (sg.nativeSegsSig() != gGtkSegSig[handle * (i32)4096 + i])
+                    {
+                    ux_gtk_seg_reset(handle, i, sg.nativeSegCount());
+                    for (i32 j = (i32)0; j < sg.nativeSegCount(); j = j + (i32)1)
+                        {
+                        ux_gtk_seg_set_label(handle, i, j, sg.nativeSegLabel(j));
+                        }
+                    gGtkSegSig[handle * (i32)4096 + i] = sg.nativeSegsSig();
+                    }
+                if (sg.nativeMultiSelect() == (i32)0)
+                    {
+                    ux_gtk_seg_select(handle, i, sg.nativeSelectedSeg());
+                    }
                 }
             }
         else if (kind == (i32)UXKindPopup)
@@ -2472,6 +2487,7 @@ class UXGtkDriver : Object<UXViewDriver>
                         ux_gtk_seg_set_label(handle, i, j, gv.nativeSegLabel(j));
                         }
                     ux_gtk_seg_select(handle, i, gv.nativeSelectedSeg());
+                    gGtkSegSig[handle * (i32)4096 + i] = gv.nativeSegsSig();
                     gGtkCtlPeer[handle * (i32)4096 + i] = n.peer;
                     }
                 }

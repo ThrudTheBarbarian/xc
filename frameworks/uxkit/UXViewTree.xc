@@ -74,6 +74,21 @@ class UXViewTree
             }
         }
 
+    // The window's display pass, bound by the window that owns this tree (a view must not know what a
+    // window is, so the tree holds the window's pass rather than the window).  Null until then.
+    callback displayPass void(void);
+    // Run the pending display pass now, as the run loop would: native controls take what their views
+    // changed (a pop-up's new items), then the changed area is drawn.  Anything that reads the screen
+    // back -- a snapshot -- calls it first, so the picture shows what the screen is about to show
+    // rather than what it showed before the change.
+    void flush(void)
+        {
+        if (displayPass && winHandle != (i32)0)
+            {
+            displayPass();
+            }
+        }
+
     // Adopt a structure somebody else owns — a tree straight out of a .rsc.  The raw handle
     // is opaque here; only the backend (and the GEM-specific rsc loader) knows its shape.
     void adopt(pointer t, u16 n)

@@ -162,6 +162,7 @@ void ux_ios_set_stepper_value(i32 handle, i32 node, i32 val);
 void ux_ios_make_progress(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h, i32 mille);
 void ux_ios_set_progress(i32 handle, i32 node, i32 mille, i32 indeterminate);
 void ux_ios_make_segmented(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h, i32 nseg);
+void ux_ios_seg_reset(i32 handle, i32 node, i32 nseg);
 void ux_ios_seg_set_label(i32 handle, i32 node, i32 seg, u8* label);
 void ux_ios_seg_select(i32 handle, i32 node, i32 seg);
 // the toolbar: a real UIToolbar; type is UXTB_ITEM / SPACE / FLEX / SEP
@@ -526,6 +527,7 @@ void uxIosShellStart(void)
 // is new: its 0/1 lands in the peer UXCheckbox before the fire).
 // the selection each native popup shows, plus one (0: not pushed yet)
 i32 gIosPopupShown[65536];
+u32 gIosSegSig[65536];   // [handle*1024 + node] -> the segments last given the native control (nativeSegsSig)
 u32 gIosPopupSig[65536]; // [handle*1024 + node] -> the items last given the native popup (nativeItemsSig)
 void uxIosValueChanged(i32 handle, i32 node, i32 value)
     {
@@ -2004,6 +2006,16 @@ class UXIosDriver : Object<UXViewDriver>
             UXSegmentedControl* sg = (UXSegmentedControl* ?)o;
             if (sg != (UXSegmentedControl*)0)
                 {
+                // segments added or relabelled since the control was made: built again
+                if (sg.nativeSegsSig() != gIosSegSig[handle * (i32)1024 + i])
+                    {
+                    ux_ios_seg_reset(handle, i, sg.nativeSegCount());
+                    for (i32 j = (i32)0; j < sg.nativeSegCount(); j = j + (i32)1)
+                        {
+                        ux_ios_seg_set_label(handle, i, j, sg.nativeSegLabel(j));
+                        }
+                    gIosSegSig[handle * (i32)1024 + i] = sg.nativeSegsSig();
+                    }
                 ux_ios_seg_select(handle, i, sg.nativeSelectedSeg());
                 }
             }
@@ -2301,6 +2313,7 @@ class UXIosDriver : Object<UXViewDriver>
                         ux_ios_seg_set_label(handle, i, j, gv.nativeSegLabel(j));
                         }
                     ux_ios_seg_select(handle, i, gv.nativeSelectedSeg());
+                    gIosSegSig[handle * (i32)1024 + i] = gv.nativeSegsSig();
                     gIosCtlPeer[handle * (i32)1024 + i] = n.peer;
                     }
                 }

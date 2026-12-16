@@ -491,6 +491,12 @@ region in content coordinates, clipped to the content, or null for the whole
 content. Answers null if the window is not open or the region is empty. The
 image is at the window's own size in points, whatever the screen's scale.
 
+It first runs the window's pending [display](#display) pass, as the run loop
+would: a pop-up filled or a segmented control given segments since the last
+pass has them pushed to its native control and drawn, so a snapshot taken in
+the same turn as the change shows what the screen is about to show. A view's
+own snapshot (through its tree) does the same.
+
 ```c
 UXImage* whole = win.snapshot((UXRect*)0);
 UXRect map = UXGeom.make(0, 40, 1280, 792);

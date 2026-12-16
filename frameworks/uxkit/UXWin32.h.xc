@@ -707,6 +707,7 @@ struct TBBUTTONINFOA
 #define TB_SETBUTTONINFOA $0442 // WM_USER+66 : wParam=idCommand, lParam=TBBUTTONINFOA
 #define TB_SETBUTTONSIZE $041F  // WM_USER+31 : lParam=MAKELONG(cx, cy)
 #define TB_SETPADDING $0457     // WM_USER+87 : lParam=MAKELONG(cx, cy)
+#define TB_DELETEBUTTON $0416   // WM_USER+22
 #define TB_BUTTONCOUNT $0418    // WM_USER+24
 #define TB_SETIMAGELIST $0430     // WM_USER+48 : wParam=index(0), lParam=HIMAGELIST -> the button icons
     // We build the image list BY HAND: Wine's TB_LOADIMAGES(HINST_COMMCTRL) yields an EMPTY list
