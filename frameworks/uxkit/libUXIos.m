@@ -501,6 +501,69 @@ static void sheetPresent(UXSheetController* vc, int tries)
         }
     [top presentViewController:vc animated:NO completion:nil];
     }
+/* A window opened over a presented controller: its host, a view of the UIWindow's own above the
+ * presentation, which passes on every touch that misses the window in it. */
+@interface UXOverHost : UIView
+@end
+@implementation UXOverHost
+- (UIView*)hitTest:(CGPoint)p withEvent:(UIEvent*)e
+    {
+    UIView* hit = [super hitTest:p withEvent:e];
+    return hit == self ? nil : hit;
+    }
+@end
+static UXOverHost* gOver[UXIOS_MAXW];
+static int uxIosPresenting(void)
+    {
+    UIViewController* p = gWindow.rootViewController.presentedViewController;
+    return p && !p.isBeingDismissed;
+    }
+static int uxIosOverLive(void)
+    {
+    for (int i = 1; i < UXIOS_MAXW; i++)
+        if (gOver[i])
+            return 1;
+    return 0;
+    }
+/* Put a window's host above what it opened over: the topmost presentation's container (overTop) and
+ * every other window's host.  UIKit adds a presentation's container to the UIWindow when the presentation
+ * commits, which can be after the window opened (a sheet presented in the same turn), so the host is
+ * placed again until the container is there. */
+static void uxIosPlaceOver(int handle, int tries, int overTop)
+    {
+    UXOverHost* host = gOver[handle];
+    if (!host || host.superview != gWindow)
+        return;
+    UIView* below = nil;
+    NSUInteger at = 0;
+    UIViewController* top = gWindow.rootViewController;
+    while (top.presentedViewController && !top.presentedViewController.isBeingDismissed)
+        top = top.presentedViewController;
+    UIView* box = !overTop || top == gWindow.rootViewController ? nil : top.presentationController.containerView;
+    for (UIView* c = box; c; c = c.superview)
+        if (c.superview == gWindow)
+            {
+            below = c;
+            at = [gWindow.subviews indexOfObject:c];
+            break;
+            }
+    for (int i = 1; i < UXIOS_MAXW; i++)
+        if (i != handle && gOver[i] && gOver[i].superview == gWindow)
+            {
+            NSUInteger k = [gWindow.subviews indexOfObject:gOver[i]];
+            if (!below || k > at)
+                {
+                below = gOver[i];
+                at = k;
+                }
+            }
+    if (below && [gWindow.subviews indexOfObject:host] < at)
+        [gWindow insertSubview:host aboveSubview:below];
+    if (overTop && top != gWindow.rootViewController && (!box || !box.window) && tries < 50)
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 20 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+            uxIosPlaceOver(handle, tries + 1, 1);
+        });
+    }
 void ux_ios_window_open(int handle, int x, int y, int w, int h)
     {
     UIView* v = gWin[handle];
@@ -529,13 +592,37 @@ void ux_ios_window_open(int handle, int x, int y, int w, int h)
     v.frame = CGRectMake(x, y, w, h);
     gDraw[handle].frame = v.bounds;
     // safe-area coordinates: (0,0) is below the notch, above the home bar
+    if (gWindow && (uxIosPresenting() || uxIosOverLive()))
+        {
+        /* A sheet (or an alert, a popover) is up, or a window already went over one: the root's
+         * views lie under it, hidden and dimmed (UIKit greys every tinted control there), so this
+         * window goes over it, in a host of its own pinned to the safe area like the root's. */
+        UXOverHost* host = [UXOverHost new];
+        host.translatesAutoresizingMaskIntoConstraints = NO;
+        [gWindow addSubview:host];
+        UILayoutGuide* safe = gWindow.safeAreaLayoutGuide;
+        [NSLayoutConstraint activateConstraints:@[
+            [host.topAnchor constraintEqualToAnchor:safe.topAnchor],
+            [host.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor],
+            [host.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor],
+            [host.bottomAnchor constraintEqualToAnchor:safe.bottomAnchor],
+        ]];
+        [host addSubview:v];
+        [gWindow layoutIfNeeded];
+        gOver[handle] = host;
+        uxIosPlaceOver(handle, 0, 1);
+        return;
+        }
     [(gSafeRoot ?: gWindow.rootViewController.view) addSubview:v];
     }
 void ux_ios_window_front(int handle)
     {
     UIView* v = gWin[handle];
-    if (v)
-        [v.superview bringSubviewToFront:v];
+    if (!v)
+        return;
+    [v.superview bringSubviewToFront:v];
+    if (gOver[handle])
+        uxIosPlaceOver(handle, 0, 0); // in front of the other windows, still under a sheet presented since
     }
 static void navWindowClosed(int handle);
 void ux_ios_window_close(int handle)
@@ -549,6 +636,8 @@ void ux_ios_window_close(int handle)
     gSheetVC[handle] = nil;
     gSheetStyle[handle] = 0;
     [v removeFromSuperview];
+    [gOver[handle] removeFromSuperview];
+    gOver[handle] = nil;
     for (int n = 0; n < UXIOS_MAXN; n++)
         {
         gCtl[handle][n] = nil;
@@ -669,6 +758,7 @@ void ux_ios_content_geometry(int handle, int* w, int* h)
  * w * h opaque 0xAARRGGBB words: the container and every subview -- the draw view (with the GL frame
  * painted into it), the native controls -- rendered by UIKit at 1x (the window's point size), over
  * the window's background colour. */
+static void uxIosDrawWebViews(int handle, CGContextRef ctx, int x, int y);
 int ux_ios_window_snapshot(int handle, int x, int y, int w, int h, uint32_t* out)
     {
     UIView* v = (handle > 0 && handle < UXIOS_MAXW) ? gWin[handle] : nil;
@@ -693,6 +783,8 @@ int ux_ios_window_snapshot(int handle, int x, int y, int w, int h, uint32_t* out
             ok = [v drawViewHierarchyInRect:CGRectMake(-x, -y, v.bounds.size.width, v.bounds.size.height)
                          afterScreenUpdates:YES] ? 1 : 0;
             UIGraphicsPopContext();
+            if (ok)
+                uxIosDrawWebViews(handle, ctx, x, y); // the pages, which the hierarchy's picture lacks
             CGContextRelease(ctx);
             for (int i = 0; i < w * h; i++)
                 out[i] |= 0xFF000000u; /* opaque: painted over the background */
@@ -5664,6 +5756,52 @@ void ux_ios_set_busy(int on, const char* reason)
 #define UX_WK_CTL(h, n) gCtl[h][n]
 #define UX_WK_MAC 0
 #include "ux_wk_html.h"
+/* A snapshot and the window's web views: drawViewHierarchyInRect does not have a web view's page
+ * (WebKit draws it in another process, and a page set in the same turn is not even loaded), so each
+ * visible web view's page is waited for -- at most two seconds in all -- taken with WebKit's own
+ * snapshot, and drawn over its frame.  ctx is flipped to UIKit's y-down; (x, y) the region's origin
+ * in the window. */
+static void uxIosDrawWebViews(int handle, CGContextRef ctx, int x, int y)
+    {
+    Class wk = NSClassFromString(@"WKWebView");
+    UIView* win = gWin[handle];
+    if (!wk || !win)
+        return;
+    NSDate* limit = [NSDate dateWithTimeIntervalSinceNow:2.0];
+    for (int n = 0; n < UXIOS_MAXN; n++)
+        {
+        UIView* c = gCtl[handle][n];
+        if (!c || ![c isKindOfClass:wk] || c.hidden || c.bounds.size.width <= 0 || c.bounds.size.height <= 0)
+            continue;
+        BOOL shown = YES;
+        for (UIView* a = c; a && a != win; a = a.superview)
+            if (a.hidden)
+                shown = NO;
+        if (!shown)
+            continue;
+        WKWebView* wv = (WKWebView*)c;
+        while (wv.isLoading && [limit timeIntervalSinceNow] > 0)
+            [[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
+        __block UIImage* pic = nil;
+        __block int done = 0;
+        WKSnapshotConfiguration* cfg = [NSClassFromString(@"WKSnapshotConfiguration") new];
+        cfg.afterScreenUpdates = YES;
+        [wv takeSnapshotWithConfiguration:cfg completionHandler:^(UIImage* img, NSError* err) {
+            pic = img;
+            done = 1;
+        }];
+        while (!done && [limit timeIntervalSinceNow] > 0)
+            [[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
+        if (!pic)
+            continue;
+        CGRect r = [c convertRect:c.bounds toView:win];
+        r.origin.x -= x;
+        r.origin.y -= y;
+        UIGraphicsPushContext(ctx);
+        [pic drawInRect:r];
+        UIGraphicsPopContext();
+        }
+    }
 
 /* ── printing (UXPrint) ─────────────────────────────────────────────────────────────────────────────
  * HTML in an offscreen sandboxed web view (the HTML view's: cid: through the resource hook as handle 0,
@@ -6351,6 +6489,7 @@ static void uxIosResetSlot(int handle)
         return;
     gContentUd[handle] = NULL;
     gSheetStyle[handle] = 0;
+    gOver[handle] = nil;
     gSheetVC[handle] = nil;
     gAccEls[handle] = nil;
     for (int n = 0; n < UXIOS_MAXN; n++)
@@ -6376,4 +6515,28 @@ static void uxIosResetSlot(int handle)
             if ([key hasPrefix:prefix])
                 [gTbSearchBars removeObjectForKey:key];
         }
+    }
+
+/* For tests: how UIKit draws a window's control: "en=E tam=T tint=R,G,B key=K scene=S presented=P
+ * over=O" -- enabled, the control's effective tint adjustment (0 automatic, 1 normal, 2 dimmed), its
+ * tint colour as 0..255, the UIWindow key, a scene, a controller presented over the root, and how
+ * many sibling windows' views lie above this window's. */
+int ux_ios_test_control_tint(int handle, int node, char* out, int cap)
+    {
+    if (cap > 0)
+        out[0] = 0;
+    if (handle <= 0 || handle >= UXIOS_MAXW || node < 0 || node >= UXIOS_MAXN || !gCtl[handle][node])
+        return 0;
+    UIView* c = gCtl[handle][node];
+    CGFloat r = 0, g = 0, b = 0, a = 0;
+    [c.tintColor getRed:&r green:&g blue:&b alpha:&a];
+    UIView* v = gWin[handle];
+    NSUInteger at = [v.superview.subviews indexOfObject:v];
+    int over = v.superview ? (int)(v.superview.subviews.count - 1 - at) : -1;
+    snprintf(out, (size_t)cap, "en=%d tam=%d tint=%d,%d,%d key=%d scene=%d presented=%d over=%d win=%d",
+             [c isKindOfClass:UIControl.class] ? (int)((UIControl*)c).enabled : -1, (int)c.tintAdjustmentMode,
+             (int)(r * 255 + 0.5), (int)(g * 255 + 0.5), (int)(b * 255 + 0.5), (int)gWindow.isKeyWindow,
+             gWindow.windowScene != nil, gWindow.rootViewController.presentedViewController != nil, over,
+             c.window == gWindow);
+    return 1;
     }

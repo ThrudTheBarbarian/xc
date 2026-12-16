@@ -76,6 +76,10 @@ Attaches `content` (it becomes the tree's root, sized to the window), creates
 and shows the native window, and does the first paint. The content view's
 responder chain ends at the window.
 
+On iOS a window opened while a sheet, an alert or a popover is up goes over it,
+in front, as a window opened on the desktop would: it is not left under the
+presentation, hidden and drawn dimmed.
+
 ### openWithTree
 
 ```c
@@ -483,7 +487,7 @@ movie.add(part);                      // UXMovie
 | Windows | `PrintWindow`; under Wine, the window's own surface |
 | GTK | the window rendered through its paintable, for the current frame |
 | web | the window's region of the canvas, GL views composed under the 2-D layer |
-| iOS | `drawViewHierarchyInRect:` |
+| iOS | `drawViewHierarchyInRect:`, with each web view's page from WebKit's own snapshot (waited for while it loads, up to 2 s) |
 | Android | the window's layout drawn into a bitmap |
 | GEM | the window repainted, and its work area read back from the surface it drew into: its own backing store under `gemd` |
 
