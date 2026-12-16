@@ -32,17 +32,21 @@ WAPP="$ROOT/tests/x86_64/emit-lib/weakapp.xc"
 WANT=$'add=42\ntwice=42'
 WWANT=$'twice=42\ngot=0 word=0'
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
+# The client shares the library's runtime (#1642), so it needs the x86-64
+# Linux libRuntime: a tree without it builds one into a home of its own.
+. "$ROOT/tests/crossmod/row-home.sh"
+XH=$(homefor x86_64)
 cd "$TMP"
 
 fail=0
 python3 "$ROOT/tests/x86_64/emit-lib/weakobj.py" weak.o || { echo "FAIL: could not write weak.o" >&2; exit 1; }
 for C in xcc xcc-xc; do
     mkdir -p "$C"
-    ( cd "$C" && "$BIN/$C" --emit-lib -A x86_64 -H "$ROOT" -q -o libAdder.so "$LIB" ) || {
+    ( cd "$C" && "$BIN/$C" --emit-lib -A x86_64 -H "$XH" -q -o libAdder.so "$LIB" ) || {
         echo "FAIL: $C could not build the .so" >&2; fail=1; continue; }
-    ( cd "$C" && "$BIN/$C" -A x86_64 -H "$ROOT" -q -L . -o app "$APP" ) || {
+    ( cd "$C" && "$BIN/$C" -A x86_64 -H "$XH" -q -L . -o app "$APP" ) || {
         echo "FAIL: $C could not link the client" >&2; fail=1; continue; }
-    ( cd "$C" && "$BIN/$C" -A x86_64 -H "$ROOT" -q -L . -Wl,../weak.o -o weakapp "$WAPP" ) || {
+    ( cd "$C" && "$BIN/$C" -A x86_64 -H "$XH" -q -L . -Wl,../weak.o -o weakapp "$WAPP" ) || {
         echo "FAIL: $C could not link the weak-undefined client" >&2; fail=1; continue; }
 done
 # weakapp is a dynamic link in which a weak undefined resolved to absolute 0:
@@ -57,10 +61,10 @@ fi
 # was shared by concurrent runs.
 for C in xcc xcc-xc; do
     RD=$(ssh "$HOST" 'mktemp -d /tmp/xc-emitlib.XXXXXX' </dev/null)
-    scp -q "$C/app" "$C/weakapp" "$C/libAdder.so" "$HOST":"$RD"/
-    OUT="$(ssh "$HOST" "cd $RD && ./app" </dev/null 2>&1)"
+    scp -q "$C/app" "$C/weakapp" "$C/libAdder.so" "$(rowlib x86_64)" "$HOST":"$RD"/
+    OUT="$(ssh "$HOST" "cd $RD && LD_LIBRARY_PATH=. ./app" </dev/null 2>&1)"
     [ "$OUT" = "$WANT" ] || { echo "FAIL: $C produced:" >&2; echo "$OUT" >&2; fail=1; }
-    OUT="$(ssh "$HOST" "cd $RD && ./weakapp" </dev/null 2>&1)"
+    OUT="$(ssh "$HOST" "cd $RD && LD_LIBRARY_PATH=. ./weakapp" </dev/null 2>&1)"
     [ "$OUT" = "$WWANT" ] || { echo "FAIL: $C weakapp produced:" >&2; echo "$OUT" >&2; fail=1; }
     ssh "$HOST" "rm -rf $RD" </dev/null
 done

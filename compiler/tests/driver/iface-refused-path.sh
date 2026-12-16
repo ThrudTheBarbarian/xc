@@ -21,6 +21,11 @@ PLAT=$( [ "$(uname -s)" = Darwin ] && echo osx || echo linux )
 REF=${REF:-bin/$PLAT/xcc}
 XC=${XC:-bin/$PLAT/xcc-xc}
 W=$(mktemp -d); trap 'rm -rf "${W:?}"' EXIT
+# The client shares the library's runtime (#1642), so it needs the arm64
+# Linux libRuntime: a tree without it builds one into a home of its own.
+ROOT=$PWD; BIN=$PWD/bin/$PLAT; TMP=$W
+. tests/crossmod/row-home.sh
+RTH=$(homefor arm64-linux)
 fail=0
 cat > "$W/Adder.xc" <<'XC'
 class Adder { i32 base; void init(i32 b) { base = b; } i32 add(i32 x) { return base + x; } }
@@ -37,12 +42,12 @@ i32 main(i32 argc, u8** argv)
 XC
 for c in "$REF" "$XC"; do
     n=$(basename "$c"); d="$W/lib-$n"; mkdir -p "$d"
-    "$c" -q -A arm64-linux --emit-lib -o "$d/libAdder.so" "$W/Adder.xc" > "$W/e" 2>&1 \
+    "$c" -q -A arm64-linux -H "$RTH" --emit-lib -o "$d/libAdder.so" "$W/Adder.xc" > "$W/e" 2>&1 \
         || { echo "FAIL iface-refused-path: $n does not build the library: $(head -c 200 "$W/e")"; fail=1; continue; }
     grep -aq '"ifaceVersion":3' "$d/libAdder.so" \
         || { echo "FAIL iface-refused-path: no \"ifaceVersion\":3 in $n's library"; fail=1; continue; }
     LC_ALL=C perl -pi -e 's/"ifaceVersion":3/"ifaceVersion":9/g' "$d/libAdder.so"
-    if "$c" -q -A arm64-linux -L "$d" -o "$W/use" "$W/use.xc" > "$W/e" 2>&1; then
+    if "$c" -q -A arm64-linux -H "$RTH" -L "$d" -o "$W/use" "$W/use.xc" > "$W/e" 2>&1; then
         echo "FAIL iface-refused-path: $n built a client against a v9 interface"; fail=1
     elif ! grep -q "carries interface format v9" "$W/e"; then
         echo "FAIL iface-refused-path: $n refused it, but not for its format: $(head -c 200 "$W/e")"; fail=1
@@ -54,9 +59,9 @@ for c in "$REF" "$XC"; do
     # A readable copy further along the search: the unreadable one is skipped
     # with a warning naming both, and the client builds against the good one.
     g="$W/good-$n"; mkdir -p "$g"
-    "$c" -q -A arm64-linux --emit-lib -o "$g/libAdder.so" "$W/Adder.xc" > "$W/e" 2>&1 \
+    "$c" -q -A arm64-linux -H "$RTH" --emit-lib -o "$g/libAdder.so" "$W/Adder.xc" > "$W/e" 2>&1 \
         || { echo "FAIL iface-refused-path: $n does not build the second library"; fail=1; continue; }
-    if ! "$c" -A arm64-linux -L "$d" -L "$g" -o "$W/use2" "$W/use.xc" > "$W/e" 2>&1; then
+    if ! "$c" -A arm64-linux -H "$RTH" -L "$d" -L "$g" -o "$W/use2" "$W/use.xc" > "$W/e" 2>&1; then
         echo "FAIL iface-refused-path: $n did not go on to the readable copy: $(grep -i 'error' "$W/e" | head -1)"; fail=1
     elif ! grep -q "warning:.*'$d/libAdder.so' carries interface format v9.*skipped, using '$g/libAdder.so'" "$W/e"; then
         echo "FAIL iface-refused-path: $n took the readable copy without the warning: $(head -c 300 "$W/e")"; fail=1

@@ -998,6 +998,64 @@ bool runtimeTaken(DriverOptions* d)
     return true;
 }
 
+// One runtime per process (#1642). A class instance's weak references are
+// listed in a table of the runtime that registered them, so an image that
+// links an xc library must use the library's runtime, libRuntime: with a copy
+// of its own, an object freed on one side left the other side's weak
+// references to it set. The rows whose programs share libRuntime.
+bool rowSharesRuntime(TargetRow* r)
+{
+    return r != (TargetRow*)0 && (r.os().equals(String.withCString("macos"))
+                                  || r.os().equals(String.withCString("linux")));
+}
+
+// Why this image carries its own runtime: what resolveRuntimeLib went by.
+String* ownRuntimeReason(DriverOptions* d)
+{
+    if (d.noRuntimeLib()) return String.withCString("--no-runtime-lib");
+    if (Platform.env(String.withCString("XCC_NO_RUNTIME_LIB")).equals(String.withCString("1")))
+        return String.withCString("XCC_NO_RUNTIME_LIB=1");
+    if (d.caps().staticLink()) return String.withCString("-static");
+    Array* li = d.linkInputs();
+    for (u32 i = (u32)0; li != (Array*)0 && i < li.count(); i = i + (u32)1) {
+        String* t = (String*)li.get(i);
+        if ((t.hasSuffix(String.withCString(".o")) || t.hasSuffix(String.withCString(".a"))) && namesRuntime(t))
+            return String.withCString("it links xcc objects, which carry the runtime they read");
+    }
+    if (!d.lto() && isX86_64(d) && objectsReadGuardDirectly(d))
+        return String.withCString("it links xcc objects, which carry the runtime they read");
+    return String.withFormat("this xcc has no libRuntime for %s", d.targetRow().name().cString());
+}
+
+// Refuses an image (a program or a library, not -c) that links an xc library
+// while the two would not share one runtime: this image has its own, or the
+// library does. False after the error is printed.
+bool oneRuntimeWithLibraries(DriverOptions* d)
+{
+    if (d.compileOnly() || d.emitRuntime() || d.emitIfaceOnly() || !rowSharesRuntime(d.targetRow())) return true;
+    Array* nl = d.fe().neededLibs();
+    for (u32 i = (u32)0; nl != (Array*)0 && i < nl.count(); i = i + (u32)1) {
+        String* lib = (String*)nl.get(i);
+        String* base = lib.lastPathComponent();
+        if (lib.hasPrefix(String.withCString("framework:")) || base.hasPrefix(String.withCString("libRuntime"))
+            || IfaceImport.ifaceText(lib) == (String*)0)
+            continue;
+        if (d.fe().runtimeLibFile() == (String*)0) {
+            Stdio.printf("xcc: error: %s is an xc library, and a program that links one must share its "
+                         "runtime (libRuntime), but this build has a runtime of its own (%s)\n",
+                         base.cString(), ownRuntimeReason(d).cString());
+            return false;
+        }
+        Data* data = Files.readData(lib);
+        if (data == (Data*)0 || !String.withBytes(data.bytes(), data.length()).contains(String.withCString("libRuntime."))) {
+            Stdio.printf("xcc: error: %s is an xc library built with a runtime of its own, "
+                         "which a program cannot share: rebuild it with this xcc\n", base.cString());
+            return false;
+        }
+    }
+    return true;
+}
+
 // The stack canary's guard word is the runtime's: a program that takes
 // libRuntime reads the library's through the GOT, as any imported data.
 String* guardThroughGot(String* prog)
@@ -7380,6 +7438,7 @@ void xccMain(void)
     else
         mod = Frontend.lower(d.fe());
     if (mod == 0) { driverExit((i32)3); return; }
+    if (!oneRuntimeWithLibraries(d)) { driverExit((i32)1); return; }
     // --emit-ir: the module as lowering left it, before any optimisation.
     if (d.emitIR()) Stdio.error(mod.text());
 

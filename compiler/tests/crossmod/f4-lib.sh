@@ -29,6 +29,7 @@ BIN="$ROOT/bin/$XC_PLAT"; [ -d "$BIN" ] || BIN="$ROOT/bin/linux"
 T="$ROOT/tests/crossmod"
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
+. "$T/row-home.sh"
 
 WANT='t 2.000000 total 8.000000 n -0.500000 3.000000 9 c 3.000000 -6.000000 10.000000'
 
@@ -41,11 +42,11 @@ samefiles() {  # <dir1> <dir2> <file>...
 buildlib() {  # <target> <compiler> <dir> <libfile> [extra flags]
     local a=$1 c=$2 d=$3 lib=$4; shift 4
     mkdir -p "$d"
-    ( cd "$d" && "$BIN/$c" --emit-lib -A "$a" -H "$ROOT" -q "$@" -o "$lib" "$T/f4lib.xc" )
+    ( cd "$d" && "$BIN/$c" --emit-lib -A "$a" -H "$(homefor "$a")" -q "$@" -o "$lib" "$T/f4lib.xc" )
 }
 buildapp() {  # <target> <compiler> <dir> <output> [extra flags]
     local a=$1 c=$2 d=$3 out=$4; shift 4
-    ( cd "$d" && "$BIN/$c" -A "$a" -H "$ROOT" -q -L . "$@" -o "$out" "$T/f4client.xc" )
+    ( cd "$d" && "$BIN/$c" -A "$a" -H "$(homefor "$a")" -q -L . "$@" -o "$out" "$T/f4client.xc" )
 }
 matrix() {  # <target> <libfile> <runner> [extra flags]
     local arch=$1 lib=$2 run=$3 L A got; shift 3
@@ -74,8 +75,8 @@ run_node()   { ( cd "$1" && node "$2.js" ); }
 run_wine()   { ( cd "$1" && WINEDLLOVERRIDES="winedbg.exe=d" WINEDEBUG=-all wine "./$2" 2>/dev/null | tr -d '\r' ); }
 run_x86() {
     ssh "$HOST" "rm -rf $RD && mkdir -p $RD" </dev/null
-    scp -q "$1/$2" $(ls "$1"/*.so 2>/dev/null) $RTX "$HOST:$RD/"
-    ssh "$HOST" "cd $RD && ./$2" </dev/null
+    scp -q "$1/$2" $(ls "$1"/*.so 2>/dev/null) "$(rowlib x86_64)" "$HOST:$RD/"
+    ssh "$HOST" "cd $RD && LD_LIBRARY_PATH=. ./$2" </dev/null
 }
 
 before=$fail

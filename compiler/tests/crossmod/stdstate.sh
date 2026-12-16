@@ -40,6 +40,7 @@ BIN="$ROOT/bin/$XC_PLAT"; [ -d "$BIN" ] || BIN="$ROOT/bin/linux"
 T="$ROOT/tests/crossmod"
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
+. "$T/row-home.sh"
 
 ONE=$'one OperationQueue.main(): 1\none NotificationCenter.shared(): 1\none Null.null(): 1\nthe library\'s defines: 42 14'
 WANT=$'library ran 1 of the program\'s posts, hits 1\none RunLoop.main(): 1\n'"$ONE"
@@ -52,13 +53,13 @@ samefiles() {  # <dir1> <dir2> <file>...
     for f in "$@"; do cmp -s "$d1/$f" "$d2/$f" || return 1; done
 }
 buildlib() {  # <target> <compiler> <dir> <libfile> [root]
-    local a=$1 c=$2 d=$3 lib=$4 r=${5:-$ROOT}
+    local a=$1 c=$2 d=$3 lib=$4 r=${5:-$(homefor "$1")}
     mkdir -p "$d"
     ( cd "$d" && "$BIN/$c" --emit-lib -A "$a" -H "$r" -q -o "$lib" "$T/sslib.xc" )
 }
 buildapp() {  # <target> <compiler> <dir> <output>
     local a=$1 c=$2 d=$3 out=$4
-    ( cd "$d" && "$BIN/$c" -A "$a" -H "$ROOT" -q -L . -o "$out" "$T/ssclient.xc" )
+    ( cd "$d" && "$BIN/$c" -A "$a" -H "$(homefor "$a")" -q -L . -o "$out" "$T/ssclient.xc" )
 }
 libmatrix() {  # <target> <libfile> <program> <runner> <want>
     local arch=$1 lib=$2 prog=$3 run=$4 want=$5 L A got
@@ -89,8 +90,8 @@ run_node()   { ( cd "$1" && node "${2%.js}.js" ); }
 run_wine()   { ( cd "$1" && WINEDLLOVERRIDES="winedbg.exe=d" WINEDEBUG=-all wine "./$2" 2>/dev/null | tr -d '\r' ); }
 run_x86() {
     ssh "$HOST" "rm -rf $RD && mkdir -p $RD" </dev/null
-    scp -q "$1/$2" $(ls "$1"/*.so 2>/dev/null) $RTX "$HOST:$RD/"
-    ssh "$HOST" "cd $RD && ./$2" </dev/null
+    scp -q "$1/$2" $(ls "$1"/*.so 2>/dev/null) "$(rowlib x86_64)" "$HOST:$RD/"
+    ssh "$HOST" "cd $RD && LD_LIBRARY_PATH=. ./$2" </dev/null
 }
 
 before=$fail

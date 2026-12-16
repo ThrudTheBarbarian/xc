@@ -149,6 +149,14 @@ the loops `--par-style` makes into blocks. A C or C++ program that links an xc
 library keeps `libRuntime`, as that library does, so the process has one
 runtime.
 
+A program and the xc libraries it links always share that one runtime. On
+macOS and Linux, xcc refuses a program that would link an xc library while
+carrying a runtime of its own (`--no-runtime-lib`, `XCC_NO_RUNTIME_LIB=1`,
+`-static`, or an install without `libRuntime` for the target). It also
+refuses a program that links an xc library built with a runtime of its own;
+rebuild that library with the same compiler. With two runtimes, an object
+freed by one never cleared the other's weak references to it.
+
 A program finds the library beside itself first, then where the compiler
 that built it keeps it. **To run a program on another machine, copy
 `libRuntime` (or, for a C or C++ program, `libRuntimeSupport`) from the same
@@ -156,7 +164,7 @@ compiler next to it**, or build it with `--no-runtime-lib`.
 
 | Flag | Effect |
 |------|--------|
-| `--no-runtime-lib` | Compile the runtime into the program instead: one file that runs without `libRuntime`, larger, and slower to build when it uses `par`. `XCC_NO_RUNTIME_LIB=1` does the same. A `-static` link, and a link that brings object files or archives (`-Wl,x.o`), always do. |
+| `--no-runtime-lib` | Compile the runtime into the program instead: one file that runs without `libRuntime`, larger, and slower to build when it uses `par`. `XCC_NO_RUNTIME_LIB=1` does the same. A `-static` link, and a link that brings object files or archives (`-Wl,x.o`), always do. Not for a program that links an xc library, which must share its runtime. |
 | `--shared-runtime` | With `-c` of an xc file: an object for a program linked with C or C++ objects, which shares their `libRuntime`. See [C++ programs](/compiler/usage/cpp-programs/#several-files). |
 | `--emit-runtime` | Build a target's `libRuntime` from its root file, `support/generic/lib/Par.xc`, as `make runtime-libs` does. |
 | `--emit-runtime-support` | Build a target's `libRuntimeSupport` from the same root file, as `make runtime-libs` does. |

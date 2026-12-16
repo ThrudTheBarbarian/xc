@@ -15,6 +15,11 @@ PLAT=$( [ "$(uname -s)" = Darwin ] && echo osx || echo linux )
 REF=${REF:-bin/$PLAT/xcc}
 XC=${XC:-bin/$PLAT/xcc-xc}
 W=$(mktemp -d); trap 'rm -rf "${W:?}"' EXIT
+# The client shares the library's runtime (#1642), so it needs the arm64
+# Linux libRuntime: a tree without it builds one into a home of its own.
+ROOT=$PWD; BIN=$PWD/bin/$PLAT; TMP=$W
+. tests/crossmod/row-home.sh
+RTH=$(homefor arm64-linux)
 fail=0
 mkdir -p "$W/r" "$W/x"
 cat > "$W/Adder.xc" <<'XC'
@@ -33,11 +38,11 @@ XC
 for s in r x; do
     c=$REF; [ $s = x ] && c=$XC
     n=$(basename "$c")
-    "$c" -q -A arm64-linux --emit-lib -o "$W/$s/libAdder.so" "$W/Adder.xc" > "$W/$s.e" 2>&1 \
+    "$c" -q -A arm64-linux -H "$RTH" --emit-lib -o "$W/$s/libAdder.so" "$W/Adder.xc" > "$W/$s.e" 2>&1 \
         || { echo "FAIL arm64-linux-lib: $n does not build the library: $(head -c 200 "$W/$s.e")"; fail=1; continue; }
     # A stale .dylib beside it must not be taken: android and arm64 Linux load .so alone.
     printf 'junk' > "$W/$s/libAdder.dylib"
-    "$c" -q -A arm64-linux -L "$W/$s" -o "$W/$s/use" "$W/use.xc" > "$W/$s.e" 2>&1 \
+    "$c" -q -A arm64-linux -H "$RTH" -L "$W/$s" -o "$W/$s/use" "$W/use.xc" > "$W/$s.e" 2>&1 \
         || { echo "FAIL arm64-linux-lib: $n does not build the client: $(head -c 200 "$W/$s.e")"; fail=1; }
 done
 if [ $fail = 0 ]; then
@@ -64,9 +69,9 @@ if [ $fail = 0 ] && [ -n "$H" ]; then
     # directory collide between gate legs that share the host.
     RD=$(ssh $SSHO "$H" 'mktemp -d /tmp/xc-a64lib.XXXXXX') || { echo "FAIL: no scratch dir on $H"; exit 1; }
     trap 'rm -rf "$W"; ssh -o BatchMode=yes "$H" "rm -rf $RD" 2>/dev/null' EXIT
-    ssh $SSHO "$H" "cd $RD && "'rm -rf a64lib && mkdir a64lib' && scp $SSHO -q "$W/x/use" "$W/x/libAdder.so" "$H:$RD/a64lib/" \
+    ssh $SSHO "$H" "cd $RD && "'rm -rf a64lib && mkdir a64lib' && scp $SSHO -q "$W/x/use" "$W/x/libAdder.so" "$(rowlib arm64-linux)" "$H:$RD/a64lib/" \
         || { echo "FAIL: copy to the host"; exit 1; }
-    out=$(ssh $SSHO "$H" "cd $RD && "'cd a64lib && ./use a; echo "rc=$?"; cd && rm -rf a64lib')
+    out=$(ssh $SSHO "$H" "cd $RD && "'cd a64lib && LD_LIBRARY_PATH=. ./use a; echo "rc=$?"; cd && rm -rf a64lib')
     [ "$out" = "adder 43
 rc=0" ] || { echo "FAIL arm64-linux-lib: on the host it printed: $out"; fail=1; }
     msg="code and run"

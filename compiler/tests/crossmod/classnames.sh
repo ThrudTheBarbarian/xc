@@ -43,6 +43,7 @@ BIN="$ROOT/bin/$XC_PLAT"; [ -d "$BIN" ] || BIN="$ROOT/bin/linux"
 T="$ROOT/tests/crossmod"
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
+. "$T/row-home.sh"
 
 WANT_LIB=$'lib wedge: Wedge\nLocal: Local\nShape: Shape\nSquare: Square\nWedge: Wedge\nString: String\nNothing: null\nsquare sides=4\nlib lookup: Wedge\nlib lookup of a client class: null'
 WANT_OBJ=$'obj marker: Marker\nLocal: Local\nToken: Token\nMarker: Marker\nNothing: null\nmarker tag=42'
@@ -58,11 +59,11 @@ samefiles() {  # <dir1> <dir2> <file>...
 buildlib() {  # <target> <compiler> <dir> <libfile> [extra flags]
     local a=$1 c=$2 d=$3 lib=$4; shift 4
     mkdir -p "$d"
-    ( cd "$d" && "$BIN/$c" --emit-lib -A "$a" -H "$ROOT" -q "$@" -o "$lib" "$T/cnlib.xc" )
+    ( cd "$d" && "$BIN/$c" --emit-lib -A "$a" -H "$(homefor "$a")" -q "$@" -o "$lib" "$T/cnlib.xc" )
 }
 buildapp() {  # <target> <compiler> <dir> <output> [extra flags]
     local a=$1 c=$2 d=$3 out=$4; shift 4
-    ( cd "$d" && "$BIN/$c" -A "$a" -H "$ROOT" -q -L . "$@" -o "$out" "$T/cnclient.xc" )
+    ( cd "$d" && "$BIN/$c" -A "$a" -H "$(homefor "$a")" -q -L . "$@" -o "$out" "$T/cnclient.xc" )
 }
 libmatrix() {  # <target> <libfile> <runner>
     local arch=$1 lib=$2 run=$3 L A got
@@ -138,8 +139,8 @@ run_wine()   { ( cd "$1" && WINEDLLOVERRIDES="winedbg.exe=d" WINEDEBUG=-all wine
 # run_x86 <dir> <prog> — the program and any libraries beside it, run on $HOST.
 run_x86() {
     ssh "$HOST" "rm -rf $RD && mkdir -p $RD" </dev/null
-    scp -q "$1/$2" $(ls "$1"/*.so 2>/dev/null) $RTX "$HOST:$RD/"
-    ssh "$HOST" "cd $RD && ./$2" </dev/null
+    scp -q "$1/$2" $(ls "$1"/*.so 2>/dev/null) "$(rowlib x86_64)" "$HOST:$RD/"
+    ssh "$HOST" "cd $RD && LD_LIBRARY_PATH=. ./$2" </dev/null
 }
 
 before=$fail

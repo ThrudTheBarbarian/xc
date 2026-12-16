@@ -1,0 +1,60 @@
+# row-home.sh — sourced by the tests that build an xc library and its client
+# for another target than the host's (#1642).
+#
+# A program that links an xc library shares the library's runtime, libRuntime,
+# so a cross-built library and client need the target row's libRuntime. A
+# gate tree builds only the host's row, on purpose: a cross-built gate program
+# keeps its runtime its own, so it still runs on the host it is copied to.
+# Such a test builds the row it needs into a home of its own instead, and
+# hands that to -H:
+#
+#   . "$T/row-home.sh"            (after ROOT, BIN and TMP are set)
+#   "$BIN/xcc" -A x86_64 -H "$(homefor x86_64)" ...
+#
+# homefor <arch> names the tree itself when the row's libRuntime is built
+# there, or for a target that does not share one (its programs keep their
+# own), and otherwise a home under $TMP whose support/ is the tree's (by
+# symlink) plus that row's libRuntime, built once by this tree's xcc-xc.
+
+# The row a library-sharing -A names, and its library's extension; nothing for
+# a target whose programs keep their runtime their own.
+_row_of() {
+    case "$1" in
+        x86_64|x86_64-linux) echo "x86_64-linux so" ;;
+        arm64-linux)         echo "arm64-linux so" ;;
+        arm64|arm64-macos)   echo "arm64-macos dylib" ;;
+    esac
+}
+
+homefor() {
+    local re row ext home
+    re=$(_row_of "$1")
+    [ -n "$re" ] || { echo "$ROOT"; return; }
+    row=${re% *}; ext=${re#* }
+    [ -f "$ROOT/support/runtime-lib/$row/libRuntime.$ext" ] && { echo "$ROOT"; return; }
+    home="$TMP/home-$row"
+    if [ ! -f "$home/support/runtime-lib/$row/libRuntime.$ext" ]; then
+        mkdir -p "$home/support/runtime-lib/$row"
+        local e
+        for e in "$ROOT"/support/*; do
+            [ "$(basename "$e")" = runtime-lib ] || ln -sfn "$e" "$home/support/$(basename "$e")"
+        done
+        for e in "$ROOT"/support/runtime-lib/*; do
+            [ -e "$e" ] && ln -sfn "$e" "$home/support/runtime-lib/$(basename "$e")"
+        done
+        "$BIN/xcc-xc" -q -O2 -A "$row" -H "$ROOT" --par-style=cpu --emit-runtime \
+            "$ROOT/support/generic/lib/Par.xc" -o "$home/support/runtime-lib/$row/libRuntime.$ext" >&2 \
+            || { echo "row-home: cannot build libRuntime for $row" >&2; echo "$ROOT"; return; }
+    fi
+    echo "$home"
+}
+
+# rowlib <arch>: the row's libRuntime that a program homefor built links, to
+# copy beside it on the host that runs it; nothing for a target without one.
+rowlib() {
+    local re row ext
+    re=$(_row_of "$1")
+    [ -n "$re" ] || return 0
+    row=${re% *}; ext=${re#* }
+    echo "$(homefor "$1")/support/runtime-lib/$row/libRuntime.$ext"
+}

@@ -980,9 +980,13 @@ install-tls: $(XTC_BIN) $(XTC_FE_BIN) $(XTCG_ARM64_BIN) $(XTCLN_ARM64_BIN)
 	@# INSTALLED xcc (support resolves via its own location) and pin XCC_HOME so
 	@# the ambiguous cwd never enters resolution. That xcc is the self-hosted
 	@# compiler, and `--emit-lib` for arm64 and x86_64 is all this step needs.
+	@# libtls is a library for users' programs, not one of this Makefile's
+	@# tools: it shares their runtime, libRuntime, so XCC_NO_RUNTIME_LIB is
+	@# cleared for it (a copy of its own left two runtimes in a TLS program;
+	@# a program now refuses such a library, #1642).
 	@if [ -x "$(BINDIR)/xcc" ]; then TLSXCC="$(BINDIR)/xcc"; TLSHOME="$(PREFIX)"; \
 	 else echo "install-tls: no installed xcc at $(BINDIR) — run make install first"; exit 1; fi; \
-	 XCC="$$TLSXCC" XCC_HOME="$$TLSHOME" DEST="$(THIRDPARTY)/tls" sh $(TLS_SRC)/install.sh || \
+	 XCC_NO_RUNTIME_LIB= XCC="$$TLSXCC" XCC_HOME="$$TLSHOME" DEST="$(THIRDPARTY)/tls" sh $(TLS_SRC)/install.sh || \
 	  echo "  NOTE tls xtc-lib install reported an issue (host shim installed)"
 	@# What this host could not build (a missing toolchain or SDK), said where it
 	@# is seen: a release archive refuses an install without every one.

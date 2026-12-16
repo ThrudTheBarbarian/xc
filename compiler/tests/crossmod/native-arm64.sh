@@ -413,7 +413,10 @@ else
 fi
 
 # ── a library that WRAPS external C is self-contained ───────────────────────
-# The shape libtls has: an xtc library over a C shim plus a static archive. Both
+# The shape libtls has: an xtc library over a C shim plus a static archive (its
+# names xt_*, as libtls's xt_tls_*: one that looks like the runtime's own,
+# __xt_*, makes the library keep a runtime of its own, which a program that
+# shares libRuntime refuses, #1642). Both
 # must land IN the .dylib, or the library exports the right symbols, loads, and
 # fails on the first wrapped call. Two separate bugs made it fail that way:
 # --emit-lib dropped -Wl objects and archives entirely (the driver resolved them
@@ -423,17 +426,17 @@ fi
 # fixup stayed zero, which encodes `bl .`, so the call HUNG rather than crashing.
 if command -v clang >/dev/null 2>&1 && command -v ar >/dev/null 2>&1; then
     cat > "$TMP/wshim.c" <<'EOF'
-int _xt_w_read(int v);
-int _xt_w_shim(int v) { return _xt_w_read(v) + 1; }
+int xt_w_read(int v);
+int xt_w_shim(int v) { return xt_w_read(v) + 1; }
 EOF
     cat > "$TMP/wcore.c" <<'EOF'
-int _xt_w_read(int v) { return v * 2; }
+int xt_w_read(int v) { return v * 2; }
 EOF
     ( cd "$TMP" && clang -c wshim.c -o wshim.o && clang -c wcore.c -o wcore.o \
         && ar rcs libwcore.a wcore.o ) 2>/dev/null
     cat > "$TMP/Wrap.xc" <<'EOF'
-i32 _xt_w_shim(i32 v);
-class Wrap { static i32 go(i32 v) { return _xt_w_shim(v); } }
+i32 xt_w_shim(i32 v);
+class Wrap { static i32 go(i32 v) { return xt_w_shim(v); } }
 EOF
     cat > "$TMP/wcli.xc" <<'EOF'
 #import "Stdio.xc"

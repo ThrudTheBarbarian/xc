@@ -1,0 +1,146 @@
+#!/bin/bash
+# one-runtime.sh — a program and the xc library it links share one runtime
+# (#1642), on every target this host can build and run.
+#
+#   bash tests/crossmod/one-runtime.sh
+#
+# A class instance's weak references are listed in a table of the runtime that
+# registered them. A program that carried a runtime of its own beside its
+# library's left weak references set after their object died. orlib.xc
+# (--emit-lib) and its client orclient.xc check, across the boundary:
+#   - a weak reference the library holds to a program object that dies;
+#   - a weak reference the program holds to a library object the library frees;
+#   - a NotificationCenter observer of the program's that dies;
+#   - a singleton both sides reach.
+# Each is a compiler MATRIX (xcc, xcc-xc for each half), the two compilers'
+# libraries and programs compared byte for byte. Then the refusals, from both
+# compilers with the same words: a program that links an xc library while it
+# has a runtime of its own (XCC_NO_RUNTIME_LIB=1), and a program that links a
+# library built with a runtime of its own.
+#
+#   arm64   built and run here (macOS arm64 host)
+#   x86_64  built here (with the row's libRuntime, built for the test when
+#           this tree has none), run on $XTC_X86_HOST / $XTC_LINUX_HOST
+#           when reachable
+XC_PLAT=${XC_PLAT:-$( [ "$(uname -s)" = Darwin ] && echo osx || echo linux )}
+_root=$(git -C "$(dirname "$0")" rev-parse --show-toplevel 2>/dev/null)
+[ -f "$_root/tools/build-env.sh" ] && . "$_root/tools/build-env.sh"
+set -u
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+BIN="$ROOT/bin/$XC_PLAT"; [ -d "$BIN" ] || BIN="$ROOT/bin/linux"
+T="$ROOT/tests/crossmod"
+TMP=$(mktemp -d)
+trap 'rm -rf "$TMP"' EXIT
+. "$T/row-home.sh"
+
+WANT=$'view 7 got 1\nlib: target gone\nclient: thing 5\nclient: thing gone\nview 9 pinged\nobservers 0\ncounter 41'
+
+fail=0
+bad() { echo "FAIL  $*"; fail=$((fail+1)); }
+samefiles() {  # <dir1> <dir2> <file>...
+    local d1=$1 d2=$2; shift 2
+    for f in "$@"; do cmp -s "$d1/$f" "$d2/$f" || return 1; done
+}
+
+buildlib() {  # <target> <compiler> <dir> <libfile>
+    local a=$1 c=$2 d=$3 lib=$4
+    mkdir -p "$d"
+    ( cd "$d" && "$BIN/$c" --emit-lib -A "$a" -H "$(homefor "$a")" -q -o "$lib" "$T/orlib.xc" )
+}
+buildapp() {  # <target> <compiler> <dir> <output>
+    local a=$1 c=$2 d=$3 out=$4
+    ( cd "$d" && "$BIN/$c" -A "$a" -H "$(homefor "$a")" -q -L . -o "$out" "$T/orclient.xc" )
+}
+
+# matrix <target> <libfile> <runner>: each compiler's library, each
+# compiler's program against it, run; the compilers' files compared.
+matrix() {
+    local arch=$1 lib=$2 run=$3 L A got
+    for L in xcc xcc-xc; do
+        buildlib "$arch" "$L" "$TMP/$arch/lib-$L" "$lib" || bad "$arch: $L could not build the library"
+    done
+    samefiles "$TMP/$arch/lib-xcc" "$TMP/$arch/lib-xcc-xc" $(ls "$TMP/$arch/lib-xcc") \
+        || bad "$arch: the two compilers' libraries differ"
+    for L in xcc xcc-xc; do
+        for A in xcc xcc-xc; do
+            local d="$TMP/$arch/$L-$A"
+            mkdir -p "$d"; cp "$TMP/$arch/lib-$L"/* "$d/"
+            buildapp "$arch" "$A" "$d" orclient 2>"$d/err" \
+                || { bad "$arch lib=$L app=$A: orclient did not build"; sed 's/^/        /' "$d/err"; continue; }
+            [ -n "$run" ] || continue
+            got=$($run "$d" orclient 2>&1)
+            [ "$got" = "$WANT" ] || { bad "$arch lib=$L app=$A:"; echo "$got" | sed 's/^/        /'; }
+        done
+        samefiles "$TMP/$arch/$L-xcc" "$TMP/$arch/$L-xcc-xc" orclient \
+            || bad "$arch lib=$L: the two compilers' orclient differs"
+    done
+}
+
+# refusals <target> <libfile>: both refusals, from both compilers, in the same
+# words, and no program written.
+refusals() {
+    local arch=$1 lib=$2 A out first
+    local d="$TMP/$arch/refuse-own"
+    mkdir -p "$d"; cp "$TMP/$arch/lib-xcc"/* "$d/"
+    first=
+    for A in xcc xcc-xc; do
+        out=$(cd "$d" && XCC_NO_RUNTIME_LIB=1 "$BIN/$A" -A "$arch" -H "$(homefor "$arch")" -q -L . -o orclient-$A "$T/orclient.xc" 2>&1) \
+            && bad "$arch: $A linked an xc library into a program with a runtime of its own"
+        case "$out" in
+            *"is an xc library, and a program that links one must share its runtime (libRuntime), but this build has a runtime of its own (XCC_NO_RUNTIME_LIB=1)"*) ;;
+            *) bad "$arch: $A did not say why it refused a program with a runtime of its own: $out" ;;
+        esac
+        [ -e "$d/orclient-$A" ] && bad "$arch: $A wrote a program it refused"
+        out=${out//$d\//}
+        [ -z "$first" ] && first=$out || [ "$out" = "$first" ] || bad "$arch: the two compilers refuse in different words"
+    done
+    d="$TMP/$arch/refuse-lib"
+    mkdir -p "$d"
+    ( cd "$d" && XCC_NO_RUNTIME_LIB=1 "$BIN/xcc-xc" --emit-lib -A "$arch" -H "$(homefor "$arch")" -q -o "$lib" "$T/orlib.xc" ) \
+        || { bad "$arch: no library with a runtime of its own to refuse"; return; }
+    first=
+    for A in xcc xcc-xc; do
+        out=$(cd "$d" && "$BIN/$A" -A "$arch" -H "$(homefor "$arch")" -q -L . -o orclient-$A "$T/orclient.xc" 2>&1) \
+            && bad "$arch: $A linked an xc library built with a runtime of its own"
+        case "$out" in
+            *"is an xc library built with a runtime of its own, which a program cannot share: rebuild it with this xcc"*) ;;
+            *) bad "$arch: $A did not say why it refused a library with a runtime of its own: $out" ;;
+        esac
+        out=${out//$d\//}
+        [ -z "$first" ] && first=$out || [ "$out" = "$first" ] || bad "$arch: the two compilers refuse in different words"
+    done
+}
+
+run_native() { ( cd "$1" && "./$2" ); }
+# run_remote <dir> <prog> — the program, its library and libRuntime, run on $HOST.
+run_remote() {
+    ssh "$HOST" "rm -rf $RD && mkdir -p $RD" </dev/null
+    scp -q "$1/$2" "$1"/*.so "$(rowlib x86_64)" "$HOST:$RD/"
+    ssh "$HOST" "cd $RD && LD_LIBRARY_PATH=. ./$2" </dev/null
+}
+
+before=$fail
+case "$(uname -s)-$(uname -m)" in
+    Darwin-arm64)
+        matrix arm64 libOrLib.dylib run_native
+        refusals arm64 libOrLib.dylib
+        [ $fail = $before ] && echo "PASS  arm64: one runtime with a library" ;;
+    *)  echo "SKIP  arm64: needs a macOS arm64 host" ;;
+esac
+
+before=$fail
+HOST=${XTC_X86_HOST:-${XTC_LINUX_HOST:-}}
+if [ -n "$HOST" ] && ssh -o ConnectTimeout=8 -o BatchMode=yes "$HOST" true 2>/dev/null; then
+    RD=/tmp/xc-one-runtime-$$
+    matrix x86_64 libOrLib.so run_remote
+    ssh "$HOST" "rm -rf $RD" </dev/null
+    WHERE="run on $HOST"
+else
+    matrix x86_64 libOrLib.so ""
+    WHERE="built, not run: no x86-64 host reachable"
+fi
+refusals x86_64 libOrLib.so
+[ $fail = $before ] && echo "PASS  x86_64: one runtime with a library ($WHERE)"
+
+[ $fail = 0 ] && echo "one-runtime: PASS" || echo "one-runtime: $fail failure(s)"
+exit $((fail > 0))

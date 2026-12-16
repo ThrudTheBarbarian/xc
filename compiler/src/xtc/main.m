@@ -341,6 +341,68 @@ static NSString *runtimeLibFile(const char *argv0, XTCommandLineOptions *opts) {
     return [row runtimeLibInSupport:support];
 }
 
+// One runtime per process (#1642), as the port's oneRuntimeWithLibraries: an
+// image that links an xc library must use the library's runtime, libRuntime.
+// A class instance's weak references are listed in a table of the runtime
+// that registered them, so with a copy of its own, an object freed on one side
+// left the other side's weak references to it set. The rows whose programs
+// share libRuntime.
+static BOOL rowSharesRuntime(XTTarget *row) {
+    return row && ([row.os isEqualToString:@"macos"] || [row.os isEqualToString:@"linux"]);
+}
+// Why this image carries its own runtime: what runtimeLibFile went by.
+static NSString *ownRuntimeReason(XTCommandLineOptions *opts) {
+    if (opts.noRuntimeLib) return @"--no-runtime-lib";
+    const char *e = getenv("XCC_NO_RUNTIME_LIB");
+    if (e && !strcmp(e, "1")) return @"XCC_NO_RUNTIME_LIB=1";
+    if (opts.staticLink) return @"-static";
+    for (NSString *t in appendLinkerFlags(opts, YES))
+        if (([t hasSuffix:@".o"] || [t hasSuffix:@".a"]) && namesRuntime(t))
+            return @"it links xcc objects, which carry the runtime they read";
+    return [NSString stringWithFormat:@"this xcc has no libRuntime for %@", opts.effectiveTarget.name];
+}
+// Whether a library is one xcc built: it carries an interface section (the
+// port's IfaceImport: `__iface` in Mach-O, `.xtc.iface` in ELF, `xtciface` in
+// PE, `xtc.iface` in wasm), whose name is found among its bytes.
+static BOOL isXcLibrary(NSString *path) {
+    NSData *d = [NSData dataWithContentsOfFile:path];
+    if (!d) return NO;
+    static const char macho[16] = "__iface";
+    NSArray<NSData *> *marks = @[[NSData dataWithBytes:macho length:16],
+                                 [NSData dataWithBytes:".xtc.iface" length:11],
+                                 [NSData dataWithBytes:"xtciface" length:8],
+                                 [NSData dataWithBytes:"xtc.iface" length:9]];
+    for (NSData *m in marks)
+        if ([d rangeOfData:m options:0 range:NSMakeRange(0, d.length)].location != NSNotFound) return YES;
+    return NO;
+}
+// NO after the error is printed: an image (a program or a library, not -c)
+// links an xc library while the two would not share one runtime.
+static BOOL oneRuntimeWithLibraries(const char *argv0, XTCommandLineOptions *opts,
+                                    NSArray<NSString *> *neededLibs) {
+    if (opts.compileOnly || opts.emitRuntime || opts.emitIface || !rowSharesRuntime(opts.effectiveTarget)) return YES;
+    NSString *rt = runtimeLibFile(argv0, opts);
+    NSData *tag = [@"libRuntime." dataUsingEncoding:NSUTF8StringEncoding];
+    for (NSString *lib in neededLibs) {
+        if ([lib hasPrefix:@"framework:"] || [lib.lastPathComponent hasPrefix:@"libRuntime"]
+            || !isXcLibrary(lib))
+            continue;
+        if (!rt) {
+            fprintf(stderr, "xcc: error: %s is an xc library, and a program that links one must share its "
+                            "runtime (libRuntime), but this build has a runtime of its own (%s)\n",
+                    lib.lastPathComponent.UTF8String, ownRuntimeReason(opts).UTF8String);
+            return NO;
+        }
+        NSData *d = [NSData dataWithContentsOfFile:lib];
+        if (!d || [d rangeOfData:tag options:0 range:NSMakeRange(0, d.length)].location == NSNotFound) {
+            fprintf(stderr, "xcc: error: %s is an xc library built with a runtime of its own, "
+                            "which a program cannot share: rebuild it with this xcc\n", lib.lastPathComponent.UTF8String);
+            return NO;
+        }
+    }
+    return YES;
+}
+
 // The stack canary's guard word and the glibc crt's argc/argv are the
 // runtime's: an image that takes libRuntime reaches them through the GOT.
 // The same rewrites as the port's (guardThroughGot, in XTArm64Link.h,
@@ -5540,6 +5602,7 @@ static int dispatchIRPipeline(const char *argv0, XTCommandLineOptions *opts) {
         }
         return 0;
     }
+    if (!oneRuntimeWithLibraries(argv0, opts, neededLibs)) return 1;
     // -c keeps it beside the object as `<out>.xtc.iface`: the interface is a
     // BUILD ARTIFACT of compiling the module, exactly as the .o is, and whoever
     // compiles against this module reads it rather than its source.

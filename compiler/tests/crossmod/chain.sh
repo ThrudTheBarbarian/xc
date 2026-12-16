@@ -72,6 +72,7 @@ BIN="${XCC_BIN:-$ROOT/bin/$XC_PLAT}"; [ -d "$BIN" ] || BIN="$ROOT/bin/linux"
 T="$ROOT/tests/crossmod"
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
+. "$T/row-home.sh"
 
 WANT_chainclient=$'base=502\nsub=27\napp=705'
 WANT_chainrev=$'boot=102\nmany=4\nbase=102'
@@ -88,7 +89,7 @@ flags() { [ "$1" = arm9 ] && [ -n "${XTC_ARM9_SYSROOT:-}" ] && echo "-L $XTC_ARM
 lib() {
     local a=$1 c=$2 d=$3 out=$4 src=$5; shift 5
     mkdir -p "$d"
-    ( cd "$d" && "$BIN/$c" --emit-lib -A "$a" -H "$ROOT" -q -L . $(flags "$a") "$@" -o "$out" "$T/$src.xc" )
+    ( cd "$d" && "$BIN/$c" --emit-lib -A "$a" -H "$(homefor "$a")" -q -L . $(flags "$a") "$@" -o "$out" "$T/$src.xc" )
 }
 samefiles() {  # <dir1> <dir2> <file>...
     local d1=$1 d2=$2; shift 2
@@ -190,7 +191,7 @@ runmatrix() {
             for app in "$@"; do
                 d="$TMP/run-$a/$L-$A-$app"
                 mkdir -p "$d"; cp "$TMP/run-$a/lib-$L"/* "$d/"
-                ( cd "$d" && "$BIN/$A" -A "$a" -H "$ROOT" -q -L . -o "$app" "$T/$app.xc" ) 2>"$d/err" \
+                ( cd "$d" && "$BIN/$A" -A "$a" -H "$(homefor "$a")" -q -L . -o "$app" "$T/$app.xc" ) 2>"$d/err" \
                     || { bad "$a lib=$L app=$A $app: the app did not build"; continue; }
                 got=$($run "$d" "$app" 2>&1)
                 want=WANT_$app
@@ -214,8 +215,8 @@ run_node()   { ( cd "$1" && node "$2.js" ); }
 run_wine() { ( cd "$1" && WINEDLLOVERRIDES="winedbg.exe=d" WINEDEBUG=-all wine "./$2" 2>/dev/null | tr -d '\r' ); }
 run_x86() {
     ssh "$HOST" "rm -rf $RD && mkdir -p $RD" </dev/null
-    scp -q "$1/$2" "$1"/*.so $RTX "$HOST:$RD/"
-    ssh "$HOST" "cd $RD && ./$2" </dev/null
+    scp -q "$1/$2" "$1"/*.so "$(rowlib x86_64)" "$HOST:$RD/"
+    ssh "$HOST" "cd $RD && LD_LIBRARY_PATH=. ./$2" </dev/null
 }
 
 before=$fail

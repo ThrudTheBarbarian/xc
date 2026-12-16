@@ -41,6 +41,7 @@ BIN="$ROOT/bin/$XC_PLAT"; [ -d "$BIN" ] || BIN="$ROOT/bin/linux"
 T="$ROOT/tests/crossmod"
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
+. "$T/row-home.sh"
 
 WANT_CLIENT=$'own=2\nlib-hash=77\nlib-cmp=1\nlib-obj=1\nlib-bound=77\nlib-len=5\napp-hash=22\napp-cmp=0\napp-obj=0'
 WANT_SUB=$'own=2\nlib-hash=99\nlib-cmp=1\nlib-obj=1\nlib-bound=99\napp-hash=99\napp-box=99'
@@ -52,11 +53,11 @@ bad() { echo "FAIL  $*"; fail=$((fail+1)); }
 # (its file name is recorded in it).
 buildlib() {
     mkdir -p "$3"
-    ( cd "$3" && "$BIN/$2" --emit-lib -A "$1" -H "$ROOT" -q -o "$4" "$T/protolib.xc" )
+    ( cd "$3" && "$BIN/$2" --emit-lib -A "$1" -H "$(homefor "$1")" -q -o "$4" "$T/protolib.xc" )
 }
 buildapp() {  # <target> <compiler> <dir> <client> <output> [extra flags]
     local a=$1 c=$2 d=$3 src=$4 out=$5; shift 5
-    ( cd "$d" && "$BIN/$c" -A "$a" -H "$ROOT" -q -L . "$@" -o "$out" "$T/$src.xc" )
+    ( cd "$d" && "$BIN/$c" -A "$a" -H "$(homefor "$a")" -q -L . "$@" -o "$out" "$T/$src.xc" )
 }
 samefiles() {  # <dir1> <dir2> <file>...
     local d1=$1 d2=$2; shift 2
@@ -107,8 +108,8 @@ run_wine() { ( cd "$1" && WINEDLLOVERRIDES="winedbg.exe=d" WINEDEBUG=-all wine "
 # run_x86 <dir> <prog> — the program and the libraries beside it, run on $HOST.
 run_x86() {
     ssh "$HOST" "rm -rf $RD && mkdir -p $RD" </dev/null
-    scp -q "$1/$2" "$1"/*.so $RTX "$HOST:$RD/"
-    ssh "$HOST" "cd $RD && ./$2" </dev/null
+    scp -q "$1/$2" "$1"/*.so "$(rowlib x86_64)" "$HOST:$RD/"
+    ssh "$HOST" "cd $RD && LD_LIBRARY_PATH=. ./$2" </dev/null
 }
 
 before=$fail
