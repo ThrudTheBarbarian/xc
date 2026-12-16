@@ -248,6 +248,10 @@ further down.
 - **Windows:** registering a block for a CUDA card no longer costs 35 times
   heap memory's (#976), and TLS checks a chain ending in a root Windows has not
   fetched yet (#1056).
+- **arm64 Linux: a program searches its own `-l` libraries before
+  `libRuntime`,** in the libraries it needs and in its `RUNPATH`, as on x86-64
+  Linux, so a library's symbol of the same name as the runtime's is the one
+  found (#1608).
 
 ### Libraries
 
