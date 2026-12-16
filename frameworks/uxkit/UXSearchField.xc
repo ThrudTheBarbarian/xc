@@ -541,6 +541,28 @@ class UXSearchField : UXView
         }
 
     // ---- presses on the drawn parts -----------------------------------------------------------
+    // The token under x (in the field's coordinates), or -1.
+    i32 tokenIndexAtX(i32 x)
+        {
+        for (u32 k = (u32)0; k < tokens.count(); k = k + (u32)1)
+            {
+            UXSearchToken* t = (UXSearchToken*)tokens.get(k);
+            if (x >= (i32)t.x && x < (i32)t.x + (i32)t.w)
+                {
+                return (i32)k;
+                }
+            }
+        return (i32)-1;
+        }
+    // Given the keyboard, the field types in its text field.
+    UXView* keyFocusTarget(void)
+        {
+        return (UXView*)entry;
+        }
+    UXView* keyFocusTargetAt(i32 x, i32 y)
+        {
+        return (UXView*)entry;
+        }
     void pressAt(i32 x, i32 y)
         {
         UXRect b = self.frame();
@@ -969,6 +991,16 @@ class UXSearchChips : UXView
             UXRect a = self.absoluteFrame();
             field.pressAt((i32)e.x - (i32)a.x, (i32)e.y - (i32)a.y);
             }
+        }
+    // A press on the magnifier, the padding or the clear button gives the text field the keyboard; a
+    // press on a token acts on the token.
+    UXView* keyFocusTargetAt(i32 x, i32 y)
+        {
+        if (field == (UXSearchField*)0 || field.tokenIndexAtX(x) >= (i32)0)
+            {
+            return (UXView*)self;
+            }
+        return (UXView*)field.entry;
         }
     }
 

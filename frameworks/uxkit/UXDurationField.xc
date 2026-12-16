@@ -66,6 +66,11 @@ class UXDurationField : UXControl
         {
         return UXKindView;
         }
+    // Given the keyboard, the field types in its number.
+    UXView* keyFocusTarget(void)
+        {
+        return (UXView*)field;
+        }
     void attachTo(UXViewTree* t, UXRect frame)
         {
         super.attachTo(t, frame);

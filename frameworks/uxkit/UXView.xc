@@ -779,6 +779,23 @@ class UXView : UXResponder
             }
         }
 
+    // Where the keyboard goes when this view is given it: itself.  A composite control whose editing
+    // part is a child (a token field's or a search field's text field, a duration field's number)
+    // answers that child, so makeFirstResponder on the composite lands in the part that types.
+    UXView* keyFocusTarget(void)
+        {
+        return self;
+        }
+    // Where the keyboard goes when this view is pressed at (x, y), in its own coordinates: where
+    // keyFocusTarget says.  A composite's drawn part answers its editing child for a press on its own
+    // area (a token field's space past its tokens, a search field's magnifier) and itself where the
+    // press acts on what is drawn there (a token), so a press anywhere in the control that is not on
+    // something of its own puts the keyboard where the user types, as the platforms do.
+    UXView* keyFocusTargetAt(i32 x, i32 y)
+        {
+        return self.keyFocusTarget();
+        }
+
     // Whether the keys here go to a native control of the view's own (a native text view), which takes
     // the platform's focus itself, rather than to the window for the toolkit to deliver.
     bool keyboardIsNative(void)

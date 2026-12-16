@@ -1189,6 +1189,16 @@ class UXWindow : UXResponder
     // a bool rather than being a notification.
     bool makeFirstResponder(UXResponder* r)
         {
+        // a composite given the keyboard passes it to its editing part (keyFocusTarget)
+        UXView* rv = (UXView* ?)(Object*)r;
+        if (rv != (UXView*)0)
+            {
+            UXView* kt = rv.keyFocusTarget();
+            if (kt != (UXView*)0 && kt != rv && kt.canBecomeKeyView())
+                {
+                r = (UXResponder*)kt;
+                }
+            }
         if (firstResponder == r)
             {
             return true;
@@ -1680,10 +1690,13 @@ class UXWindow : UXResponder
             }
 
         // Clicking something that wants the keyboard gives it the keyboard.  The WINDOW
-        // does this, not the view, so UXView stays ignorant of windows.
-        if (v.canBecomeKeyView())
+        // does this, not the view, so UXView stays ignorant of windows.  A composite's own drawn
+        // area hands the press's keyboard to its editing part (keyFocusTargetAt).
+        UXRect va = v.absoluteFrame();
+        UXView* kt = v.keyFocusTargetAt((i32)e.x - (i32)va.x, (i32)e.y - (i32)va.y);
+        if (kt != (UXView*)0 && kt.canBecomeKeyView())
             {
-            self.makeFirstResponder(v);
+            self.makeFirstResponder(kt);
             }
 
         mouseGrab = v;

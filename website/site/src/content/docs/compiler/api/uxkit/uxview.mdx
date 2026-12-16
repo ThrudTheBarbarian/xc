@@ -64,7 +64,7 @@ so a synthetic test click and a native tap land in the same place.
 **Attachment** · [attachTo](#attachto) · [adoptObject](#adoptobject)
 **Geometry** · [frame](#frame) · [setFrame](#setframe) · [bounds](#bounds) · [absoluteFrame](#absoluteframe)
 **Hierarchy** · [addSubview](#addsubview) · [removeFromSuperview](#removefromsuperview) · [removeAllSubviews](#removeallsubviews)
-**State** · [isHidden](#ishidden--sethidden) · [setHidden](#ishidden--sethidden) · [isEnabled](#isenabled--setenabled) · [setEnabled](#isenabled--setenabled) · [canBecomeKeyView](#canbecomekeyview) · [isInWindow](#isinwindow)
+**State** · [isHidden](#ishidden--sethidden) · [setHidden](#ishidden--sethidden) · [isEnabled](#isenabled--setenabled) · [setEnabled](#isenabled--setenabled) · [canBecomeKeyView](#canbecomekeyview) · [keyFocusTarget](#keyfocustarget--keyfocustargetat) · [isInWindow](#isinwindow)
 **Layout** · [setAutoresizeMask](#setautoresizemask) · [resizeSubviews](#resizesubviews)
 **Drawing** · [drawRect](#drawrect) · [setNeedsDisplay](#setneedsdisplay) · [setNeedsDisplayInRect](#setneedsdisplayinrect) · [renderAt](#renderat)
 **Surfaces** · [setOwnSurface](#setownsurface) · [paintsInOwnSurface](#setownsurface)
@@ -260,6 +260,31 @@ such views, and so does AppKit's own Tab loop where a view the toolkit draws
 takes part in it.
 
 A view with no size still counts. Hide a view to take it out of the Tab order.
+
+### keyFocusTarget / keyFocusTargetAt
+
+```c
+UXView* keyFocusTarget(void)
+UXView* keyFocusTargetAt(i32 x, i32 y)
+```
+
+Where the keyboard goes when this view is given it. By default it's the view
+itself. A composite control whose typing happens in a child answers that child,
+so the keyboard lands where the user types:
+
+- `keyFocusTarget` is used by
+  [`UXWindow.makeFirstResponder`](/compiler/api/uxkit/uxwindow/). Giving the
+  keyboard to a token field, search field or duration field puts it in their
+  text field (a token field's tokens while one of them is selected).
+- `keyFocusTargetAt` is used when the view is pressed at (`x`, `y`), in its own
+  coordinates. A token field pressed past its tokens, or between their lines
+  where its text field has wrapped below them, gives its text field the
+  keyboard, and so does a search field pressed on its magnifier. A press on a
+  token still acts on the token.
+
+The keyboard goes there only if [`canBecomeKeyView`](#canbecomekeyview) is true
+for the target. A control of your own made of parts can override either to do
+the same.
 
 ### isInWindow
 

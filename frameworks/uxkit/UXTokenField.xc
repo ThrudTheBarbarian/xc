@@ -143,6 +143,22 @@ class UXTokenChips : UXView
         {
         return field != (UXTokenField*)0 && field.selectedToken() >= (i32)0;
         }
+    // A press on a token acts on the token (mouseDown selects it, and the keyboard comes here then);
+    // a press anywhere else in the field (past the tokens, between their lines) gives the text field
+    // the keyboard.
+    UXView* keyFocusTargetAt(i32 x, i32 y)
+        {
+        if (field == (UXTokenField*)0)
+            {
+            return (UXView*)self;
+            }
+        UXRect a = self.frame();
+        if (field.tokenAtPoint(x + (i32)a.x, y + (i32)a.y, (bool*)0) >= (i32)0)
+            {
+            return (UXView*)self;
+            }
+        return (UXView*)field.entry;
+        }
     void keyDown(UXEvent* e)
         {
         if (field != (UXTokenField*)0 && field.chipKey(e))
@@ -313,6 +329,15 @@ class UXTokenField : UXView
     u8* typedText(void)
         {
         return entry.text();
+        }
+    // Given the keyboard, the field types: the text field, or the tokens while one is selected.
+    UXView* keyFocusTarget(void)
+        {
+        return selected >= (i32)0 ? (UXView*)chips : (UXView*)entry;
+        }
+    UXView* keyFocusTargetAt(i32 x, i32 y)
+        {
+        return self.tokenAtPoint(x, y, (bool*)0) >= (i32)0 ? (UXView*)chips : (UXView*)entry;
         }
     UXTextField* textField(void)
         {
