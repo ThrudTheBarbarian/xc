@@ -7155,6 +7155,115 @@ static XTIROpcode binaryOpcodeFor(XTBinaryOp op, XTType* resolvedType, BOOL* isC
         }
     }
 
+// Does an element of this type own anything an assignment must take care
+// of: a strong or weak class pointer, a `^`, an instance held by value, or a
+// struct holding any of them? As the port's elemOwns.
+- (BOOL)arrayElementOwns:(XTType*)elem
+    {
+    if (!elem)
+        return NO;
+    if ([self astTypeIsClassPointer:elem] || [self astTypeIsWeakClassPointer:elem] || elem.boundMethodSignature != nil
+        || [self astTypeIsWeakSlot:elem])
+        return YES;
+    if ([self valueIvarClassFor:elem])
+        return YES;
+    if ([elem isKindOfClass:[XTStructType class]]
+        && ([self structWalkWouldEmit:(XTStructType*)elem zero:NO] || [self structWalkWouldEmit:(XTStructType*)elem zero:YES]))
+        return YES;
+    if ([elem isKindOfClass:[XTArrayType class]])
+        return [self arrayElementOwns:((XTArrayType*)elem).elementType];
+    return NO;
+    }
+
+// A path that reads the same place however often it is lowered: a name, a
+// field of one, an element at a constant or a named index. As the port's
+// samePlacePath.
+- (BOOL)isSamePlacePath:(XTASTNode*)e
+    {
+    if (!e)
+        return NO;
+    if (e.nodeKind == XTASTNodeKindIdentifier)
+        return YES;
+    if (e.nodeKind == XTASTNodeKindMemberAccess)
+        return [self isSamePlacePath:((XTMemberAccessNode*)e).base];
+    if (XTIsBuiltinSubscript(e))
+        {
+        XTSubscriptExprNode* sub = (XTSubscriptExprNode*)e;
+        XTASTNodeKind ik = sub.index.nodeKind;
+        return [self isSamePlacePath:sub.base] && (ik == XTASTNodeKindLiteralInt || ik == XTASTNodeKindIdentifier);
+        }
+    return NO;
+    }
+
+// `a = b` between two fixed-size arrays is a COPY of the elements, as a
+// struct assignment is and as a block's capture of an array is (#1624): each
+// element is assigned in turn, so a class pointer is retained and the one it
+// replaces released, a weak one re-registered, a struct's owned fields handled
+// as a struct assignment handles them. Elements that own nothing are copied
+// at once, through the two arrays' addresses. Before, the right-hand side's
+// decayed ADDRESS was stored into the array. As the port's lowerArrayCopy.
+- (void)lowerArrayCopy:(XTAssignExprNode*)node
+    {
+    XTArrayType* lt = (XTArrayType*)node.lhs.resolvedType;
+    XTArrayType* rt = (XTArrayType*)node.rhs.resolvedType;
+    if (lt.elementCount != rt.elementCount)
+        {
+        [self softFailLoweringAt:node.location withMessage:@"cannot assign arrays of different lengths"];
+        return;
+        }
+    if (![self arrayElementOwns:lt.elementType])
+        {
+        XTIRType* aty = [self irTypeForASTType:lt at:node.location];
+        if (!aty)
+            return;
+        // The source by ADDRESS when it names a place, as the destination
+        // is. As the port.
+        XTIRValue* src = [self isSamePlacePath:node.rhs] ? [self addressOfStructLValue:node.rhs] : [self lowerExpression:node.rhs];
+        if (!src)
+            return;
+        XTIRValue* dst = [self addressOfStructLValue:node.lhs];
+        if (!dst)
+            return;
+        XTIRType* aptr = [XTIRType ptrToType:aty window:XTIRWindowUnbanked];
+        XTIRValue* v = src;
+        if (src.type.kind == XTIRTypeKindPtr)
+            {
+            XTIRValue* sp = [self emitInsnOpcode:XTIROpBitcast result:aptr operands:@[ [XTIROperand useWithValueId:src.valueId] ]];
+            v = [self emitLoadRaw:sp pointeeType:aty];
+            }
+        XTIRValue* dp = [self emitInsnOpcode:XTIROpBitcast result:aptr operands:@[ [XTIROperand useWithValueId:dst.valueId] ]];
+        [self emitStore:dp value:v];
+        return;
+        }
+    if (![self isSamePlacePath:node.lhs] || ![self isSamePlacePath:node.rhs])
+        {
+        [self softFailLoweringAt:node.location
+                     withMessage:@"an array of owned elements is assigned element by element, so both sides must name a place (a variable, a field, an element): assign the array to a local first"];
+        return;
+        }
+    for (NSUInteger k = 0; k < lt.elementCount; k++)
+        {
+        XTAssignExprNode* a = [[XTAssignExprNode alloc] initWithOp:XTAssignOpAssign
+                                                               lhs:[self arrayCopyElement:node.lhs at:k type:lt.elementType]
+                                                               rhs:[self arrayCopyElement:node.rhs at:k type:rt.elementType]
+                                                          location:node.location];
+        a.resolvedType = lt.elementType;
+        [self lowerAssignExpr:a];
+        if (self.aborted)
+            return;
+        }
+    }
+
+// `arr[k]` for the element copy above.
+- (XTASTNode*)arrayCopyElement:(XTASTNode*)arr at:(NSUInteger)k type:(XTType*)elem
+    {
+    XTLiteralIntNode* i = [[XTLiteralIntNode alloc] initWithValue:(int64_t)k location:arr.location];
+    i.resolvedType = [XTType u32Type];
+    XTSubscriptExprNode* sub = [[XTSubscriptExprNode alloc] initWithBase:arr index:i location:arr.location];
+    sub.resolvedType = elem;
+    return sub;
+    }
+
 - (nullable XTIRValue*)lowerAssignExpr:(XTAssignExprNode*)node
     {
     // `p = new T[N]` into a `simd:` pointer: the allocation must be
@@ -7244,6 +7353,15 @@ static XTIROpcode binaryOpcodeFor(XTBinaryOp op, XTType* resolvedType, BOOL* isC
         return rhsVal;
         }
 
+    // `a = b` between two fixed-size ARRAYS copies the elements (#1624). As
+    // the port's lowerArrayCopy.
+    if (node.assignOp == XTAssignOpAssign && node.rhs && node.rhs.nodeKind != XTASTNodeKindBlock
+        && [node.lhs.resolvedType isKindOfClass:[XTArrayType class]] && [node.rhs.resolvedType isKindOfClass:[XTArrayType class]])
+        {
+        [self lowerArrayCopy:node];
+        return nil;
+        }
+
     // Member-access LHS: `obj.field = expr` (or `self.field = expr`
     // inside a method body). Walk through to FieldAddr+Store; for
     // class-pointer fields apply ARC release-old / retain-new.
@@ -7287,6 +7405,19 @@ static XTIROpcode binaryOpcodeFor(XTBinaryOp op, XTType* resolvedType, BOOL* isC
             {
             [self emitStructARCWalkAt:addr type:saElemSt mode:XTStructARCRelease];
             [self emitStructARCWalkAt:addr type:saElemSt mode:XTStructARCZeroInit];
+            }
+        else if (saElemSt)
+            {
+            // A struct COPIED in from a place keeps what it holds: the element
+            // retains the source's fields, then lets go of its old occupant's
+            // — in that order, so `s[0] = s[0]` frees nothing (#1624). Before,
+            // the element took the fields unretained and the source's release
+            // freed them under it. As the port's structElemAdoptARC.
+            XTIRValue* srcAddr = [self addressOfStructLValue:node.rhs];
+            if (!srcAddr)
+                return nil;
+            [self emitStructARCWalkAt:srcAddr type:saElemSt mode:XTStructARCRetain];
+            [self emitStructARCWalkAt:addr type:saElemSt mode:XTStructARCRelease];
             }
         XTType* elemAST = node.lhs.resolvedType;
         // ARC: reassigning an element of a strong local array of class
@@ -7598,7 +7729,9 @@ static XTIROpcode binaryOpcodeFor(XTBinaryOp op, XTType* resolvedType, BOOL* isC
             // release-of-old emitted AFTER the RHS would free the NEW value and
             // the callee's zero-init would leak the old (xt6502 arc_struct_return).
             XTStructType* copySt = self.strongStructLocals[lhs.identName];
-            BOOL borrowedStructCopy = copySt && [self arcRhsIsBorrowed:node.rhs] && (node.rhs.nodeKind == XTASTNodeKindIdentifier || node.rhs.nodeKind == XTASTNodeKindMemberAccess);
+            // An ELEMENT of an array of structs is read in place too (#1624),
+            // as the port's isStructCopySource.
+            BOOL borrowedStructCopy = copySt && [self arcRhsIsBorrowed:node.rhs] && (node.rhs.nodeKind == XTASTNodeKindIdentifier || node.rhs.nodeKind == XTASTNodeKindMemberAccess || XTIsBuiltinSubscript(node.rhs));
             if (copySt && !borrowedStructCopy)
                 {
                 // OWNED rhs (maker/return, already +1): release dst's prior
@@ -19333,7 +19466,7 @@ typedef NS_ENUM(NSInteger, XTStructARCMode) {
         // exit releases them (#757). A struct a call made arrives owned.
         XTStructType* copySt = node.initialiser && !byteListInit ? self.strongStructLocals[node.varName] : nil;
         if (copySt && [self arcRhsIsBorrowed:node.initialiser]
-            && (node.initialiser.nodeKind == XTASTNodeKindIdentifier || node.initialiser.nodeKind == XTASTNodeKindMemberAccess))
+            && (node.initialiser.nodeKind == XTASTNodeKindIdentifier || node.initialiser.nodeKind == XTASTNodeKindMemberAccess || XTIsBuiltinSubscript(node.initialiser)))
             {
             XTIRValue* srcAddr = [self addressOfStructLValue:node.initialiser];
             if (srcAddr)

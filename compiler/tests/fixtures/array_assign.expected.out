@@ -1,0 +1,15 @@
+ints 1 2 3
+strong copy deallocs 1
+b 5 6 deallocs 1
+strong after 3
+weak 8 nil 1
+weak zeroed 1 1 deallocs 1
+ivar 1 2 40 41 deallocs 0
+ivar after 2
+struct field 10 11 12
+nested 3 30 4 31 deallocs 0
+nested after 2
+block 11 deallocs 0
+block after 2
+from elem 40 41 deallocs 0
+from elem after 2

@@ -6863,6 +6863,122 @@ class ClassInfo
         return packFromF32(emit(mn, String.withCString("F32"), ops), pack);
         }
 
+    // Does an element of this type own anything an assignment must take
+    // care of: a strong or weak class pointer, a `^`, an instance held by
+    // value, or a struct holding any of them?
+    bool elemOwns(String* elem)
+        {
+        String* e = stripQual(elem);
+        if (isClassPointer(e) || isWeakClassPtr(e) || isBoundSig(e) || isWeakClassPtr(elem))
+            return true;
+        if (valueIvarClass(e) != 0)
+            return true;
+        if (structDeclFor(e) != 0 && (structFieldsWouldEmit(e, false) || structFieldsWouldEmit(e, true)))
+            return true;
+        if (isArrayLike(e))
+            return elemOwns(elementOf(e));
+        return false;
+        }
+
+    // A path that reads the same place however often it is lowered: a name, a
+    // field of one, an element at a constant or a named index.
+    bool samePlacePath(Node* e)
+        {
+        if (e == 0)
+            return false;
+        u16 k = e.kind();
+        if (k == (u16)nkIdent)
+            return true;
+        if (k == (u16)nkMember && e.kidCount() > (u32)0)
+            return samePlacePath(e.kid((u32)0));
+        if (k == (u16)nkSubscript && e.kidCount() > (u32)1 && !e.hasFlag((u32)NF_OPCALL))
+            {
+            u16 ik = e.kid((u32)1).kind();
+            return samePlacePath(e.kid((u32)0)) && (ik == (u16)nkInt || ik == (u16)nkIdent);
+            }
+        return false;
+        }
+
+    // `a = b` between two fixed-size arrays is a COPY of the elements, as a
+    // struct assignment is and as a block's capture of an array is (#1624):
+    // each element is assigned in turn, so a class pointer is retained and the
+    // one it replaces released, a weak one re-registered, a struct's owned
+    // fields handled as a struct assignment handles them. Elements that own
+    // nothing are copied at once, through the two arrays' addresses. Before,
+    // the right-hand side's decayed ADDRESS was stored into the array.
+    void lowerArrayCopy(Node* n)
+        {
+        Node* lhs = n.kid((u32)0);
+        Node* rhs = n.kid((u32)1);
+        String* lt = stripQual(lhs.ty());
+        String* rt = stripQual(rhs.ty());
+        u32 count = arrayCount(lt);
+        if (count != arrayCount(rt))
+            {
+            giveUpAt(String.withCString("cannot assign arrays of different lengths"), n);
+            return;
+            }
+        // The ELEMENT keeps its qualifier: a `weak:T*` element is a weak
+        // store, not a strong one.
+        String* elem = elementOf(lhs.ty());
+        if (!elemOwns(elem))
+            {
+            // The source by ADDRESS when it names a place, as the
+            // destination is: both are read and written whole through a
+            // pointer to the array's type.
+            String* aty = irType(lt);
+            IRValue* src = samePlacePath(rhs) ? aggregateAddr(rhs) : lowerExpr(rhs);
+            if (_failed || src == 0)
+                return;
+            IRValue* dst = aggregateAddr(lhs);
+            if (_failed || dst == 0)
+                return;
+            IRValue* v = src;
+            if (isPtrIr(src.ty()))
+                {
+                Array* so = new Array();
+                so.add((Object*)IROperand.useVal(src));
+                v = loadThroughIr(emit(String.withCString("Bitcast"), ptrTo(aty), so), aty);
+                }
+            Array* dop = new Array();
+            dop.add((Object*)IROperand.useVal(dst));
+            storeThrough(emit(String.withCString("Bitcast"), ptrTo(aty), dop), v);
+            return;
+            }
+        if (!samePlacePath(lhs) || !samePlacePath(rhs))
+            {
+            giveUpAt(String.withCString("an array of owned elements is assigned element by element, so both sides must name a place (a variable, a field, an element): assign the array to a local first"), n);
+            return;
+            }
+        for (u32 k = (u32)0; k < count; k = k + (u32)1)
+            {
+            Node* a = Node.with((u16)nkAssign);
+            a.setOp(String.withCString("="));
+            a.add(arrayCopyElem(lhs, k, elem));
+            a.add(arrayCopyElem(rhs, k, elementOf(rhs.ty())));
+            a.setTy(elem);
+            a.setPos(n.fileId(), n.line(), n.col());
+            lowerAssign(a);
+            if (_failed)
+                return;
+            }
+        }
+
+    // `arr[k]` for the element copy above.
+    Node* arrayCopyElem(Node* arr, u32 k, String* elem)
+        {
+        Node* i = Node.with((u16)nkInt);
+        i.setNum((i64)k);
+        i.setTy(String.withCString("u32"));
+        i.setPos(arr.fileId(), arr.line(), arr.col());
+        Node* sub = Node.with((u16)nkSubscript);
+        sub.add(arr);
+        sub.add(i);
+        sub.setTy(elem);
+        sub.setPos(arr.fileId(), arr.line(), arr.col());
+        return sub;
+        }
+
     Node* compoundAsPlain(Node* n, Node* lhs)
         {
         Node* bin = Node.with((u16)nkBinary);
@@ -6892,6 +7008,14 @@ class ClassInfo
         // one handed to the setter — not whatever the setter chose to keep.
         if (n.setter() != 0 && lhs.kind() == (u16)nkMember)
             return lowerPropertySet(n, lhs);
+        // `a = b` between two fixed-size ARRAYS copies the elements (#1624).
+        if (isName(n.op(), "=") && n.kidCount() > (u32)1 && n.kid((u32)1).kind() != (u16)nkBlock
+            && lhs.ty() != 0 && n.kid((u32)1).ty() != 0
+            && isArrayLike(stripQual(lhs.ty())) && isArrayLike(stripQual(n.kid((u32)1).ty())))
+            {
+            lowerArrayCopy(n);
+            return (IRValue*)0;
+            }
         // `a = { … }` on an AGGREGATE is a field-by-field write, not a value
         // assignment: there is no aggregate rvalue to build and store, and the
         // list is a shape rather than an expression.
@@ -12651,11 +12775,25 @@ class ClassInfo
         if (lhs.kid((u32)0).kind() != (u16)nkIdent)
             return;
         Object* ty = _strongStruct.get((Hashable*)lhs.kid((u32)0).name());
-        if (ty == 0 || isStructCopySource(rhs))
+        if (ty == 0)
             return;
         String* elem = elementOf((String*)ty);
         if (structDeclFor(elem) == 0)
             return;
+        // A struct COPIED in from a place keeps what it holds: the element
+        // retains the source's fields, then lets go of its old occupant's —
+        // in that order, so `s[0] = s[0]` frees nothing (#1624). Before, the
+        // element took the fields unretained and the source's release freed
+        // them under it.
+        if (isStructCopySource(rhs))
+            {
+            IRValue* srcAddr = aggregateAddr(rhs);
+            if (_failed)
+                return;
+            structFieldsAt(srcAddr, elem, false, true);
+            structFieldsAt(addr, elem, false);
+            return;
+            }
         structFieldsAt(addr, elem, false);
         structFieldsAt(addr, elem, true);
         }
@@ -12676,7 +12814,10 @@ class ClassInfo
     // else is a value the callee made, and its fields arrive owned.
     bool isStructCopySource(Node* rhs)
         {
-        return rhs != 0 && (rhs.kind() == (u16)nkIdent || rhs.kind() == (u16)nkMember);
+        // An ELEMENT of an array of structs is read in place too (#1624):
+        // taken for a fresh value, `b = s[0]` kept fields it never retained.
+        return rhs != 0 && (rhs.kind() == (u16)nkIdent || rhs.kind() == (u16)nkMember
+                            || (rhs.kind() == (u16)nkSubscript && !rhs.hasFlag((u32)NF_OPCALL)));
         }
 
     // Every element of a class-pointer array, in order for the zeroing and in
