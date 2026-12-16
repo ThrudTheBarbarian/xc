@@ -158,6 +158,10 @@ refuses a program that links an xc library built with a runtime of its own;
 rebuild that library with the same compiler. With two runtimes, an object
 freed by one never cleared the other's weak references to it.
 
+On Windows (win64) there is no shared runtime yet, so a program or DLL that
+links an xc library is refused; build the library's sources into the program
+instead.
+
 A program finds the library beside itself first, then where the compiler
 that built it keeps it. **To run a program on another machine, copy
 `libRuntime` (or, for a C or C++ program, `libRuntimeSupport`) from the same

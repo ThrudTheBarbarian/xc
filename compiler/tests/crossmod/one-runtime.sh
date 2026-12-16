@@ -21,6 +21,8 @@
 #   arm64   built and run here (macOS arm64 host)
 #   android built here, run over adb when a device or emulator is up (an
 #           android program always shares libRuntime.so, pushed beside it)
+#   win64   refused: a program or DLL that links an xc library (no shared
+#           runtime there yet)
 #   x86_64  built here (with the row's libRuntime, built for the test when
 #           this tree has none), run here on an x86-64 Linux host, else on
 #           $XTC_X86_HOST / $XTC_LINUX_HOST when reachable
@@ -174,6 +176,29 @@ else
 fi
 refusals android libOrLib.so
 [ $fail = $before ] && echo "PASS  android: one runtime with a library ($WHERE)"
+
+# win64 has no shared runtime yet: a program, and a DLL, that links an xc
+# library is refused, from both compilers in the same words, and nothing is
+# written.
+before=$fail
+d="$TMP/win64"; mkdir -p "$d"
+( cd "$d" && "$BIN/xcc-xc" --emit-lib -A win64 -H "$ROOT" -q -o libOrLib.dll "$T/orlib.xc" ) \
+    || bad "win64: no library to refuse"
+for kind in program dll; do
+    first=
+    for A in xcc xcc-xc; do
+        if [ $kind = program ]; then o=orclient-$A.exe; f=; else o=liborclient-$A.dll; f=--emit-lib; fi
+        out=$(cd "$d" && env -u XCC_INTERNAL_TEST_WIN64_TWO_RUNTIMES "$BIN/$A" -A win64 $f -H "$ROOT" -q -L . -o "$o" "$T/orclient.xc" 2>&1) \
+            && bad "win64: $A linked an xc library into a $kind"
+        case "$out" in
+            *"error: libOrLib.dll is an xc library, and on win64 a program cannot share its runtime with one yet, so each would carry its own: build the library's sources into the program instead"*) ;;
+            *) bad "win64: $A did not say why it refused a $kind: $out" ;;
+        esac
+        [ -e "$d/$o" ] && bad "win64: $A wrote a $kind it refused"
+        [ -z "$first" ] && first=$out || [ "$out" = "$first" ] || bad "win64: the two compilers refuse a $kind in different words"
+    done
+done
+[ $fail = $before ] && echo "PASS  win64: a program or DLL that links an xc library is refused (no shared runtime yet)"
 
 [ $fail = 0 ] && echo "one-runtime: PASS" || echo "one-runtime: $fail failure(s)"
 exit $((fail > 0))

@@ -24,6 +24,10 @@
 #
 #   bash tests/driver/vtbl-check.sh
 set -u
+# win64 refuses a program that links an xc library until it shares one
+# runtime with it (#1642); this test checks the DLL mechanics, so it lets
+# them through.
+export XCC_INTERNAL_TEST_WIN64_TWO_RUNTIMES=1
 cd "$(dirname "$0")/../.." || exit 1
 _root=$(git rev-parse --show-toplevel 2>/dev/null)
 [ -f "$_root/tools/build-env.sh" ] && . "$_root/tools/build-env.sh"

@@ -9,6 +9,10 @@
 #
 #   bash tests/driver/3p-versioned-lib.sh
 set -u
+# win64 refuses a program that links an xc library until it shares one
+# runtime with it (#1642); this test checks the DLL mechanics, so it lets
+# them through.
+export XCC_INTERNAL_TEST_WIN64_TWO_RUNTIMES=1
 cd "$(dirname "$0")/../.." || exit 1
 PLAT=$( [ "$(uname -s)" = Darwin ] && echo osx || echo linux )
 XC=${XC:-bin/$PLAT/xcc-xc}

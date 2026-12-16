@@ -24,6 +24,10 @@ export WINEDLLOVERRIDES="winedbg.exe=d;${WINEDLLOVERRIDES:-}"
 _root=$(git -C "$(dirname "$0")" rev-parse --show-toplevel 2>/dev/null)
 [ -f "$_root/tools/build-env.sh" ] && . "$_root/tools/build-env.sh"
 set -u
+# win64 refuses a program that links an xc library until it shares one
+# runtime with it (#1642); this test checks the DLL mechanics, so it lets
+# them through.
+export XCC_INTERNAL_TEST_WIN64_TWO_RUNTIMES=1
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"; cd "$ROOT"
 # The compiler that ships: the self-hosted one. XCC=<driver> runs another.
 # It was the reference driver, whose x86-64 linker has no thread-local layout

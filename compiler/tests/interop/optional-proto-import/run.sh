@@ -8,6 +8,10 @@
 # Before the fix (XTInterfaceSerializer/Importer round-tripping `optional`), the
 # client below failed with "Class 'Object' claims conformance to protocol
 # 'Comparable' but doesn't implement 'compare'". Runs on the reachable hosts.
+# win64 refuses a program that links an xc library until it shares one
+# runtime with it (#1642); this test checks the DLL mechanics, so it lets
+# them through.
+export XCC_INTERNAL_TEST_WIN64_TWO_RUNTIMES=1
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../../.." && pwd)

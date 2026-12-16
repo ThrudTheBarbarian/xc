@@ -5,6 +5,10 @@
 # the code lacks (read from its PE export directory before LoadLibraryEx), and
 # a dependency shipped in the bundle (--bundle-lib).
 #     XC=bin/linux/xcc-xc XTC_WIN64_HOST=<windows host> bash tests/bundle/win64.sh
+# win64 refuses a program that links an xc library until it shares one
+# runtime with it (#1642); this test checks the DLL mechanics, so it lets
+# them through.
+export XCC_INTERNAL_TEST_WIN64_TWO_RUNTIMES=1
 cd "$(dirname "$0")/../.."
 XC="${XC:-bin/osx/xcc-xc}"
 WH="${XTC_WIN64_HOST:-}"

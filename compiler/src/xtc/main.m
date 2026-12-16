@@ -386,15 +386,33 @@ static BOOL isXcLibrary(NSString *path) {
 // links an xc library while the two would not share one runtime.
 static BOOL oneRuntimeWithLibraries(const char *argv0, XTCommandLineOptions *opts,
                                     NSArray<NSString *> *neededLibs) {
-    if (opts.compileOnly || opts.emitRuntime || opts.emitIface || !rowSharesRuntime(opts.effectiveTarget)) return YES;
+    if (opts.compileOnly || opts.emitRuntime || opts.emitIface) return YES;
+    BOOL win64 = [opts.effectiveTarget.os isEqualToString:@"windows"];
+    if (!win64 && !rowSharesRuntime(opts.effectiveTarget)) return YES;
     // Assembly out (-S, an output named .s or .asm): no image is linked. As the port.
     if ([opts.outputPath hasSuffix:@".s"] || [opts.outputPath hasSuffix:@".asm"]) return YES;
     NSString *rt = runtimeLibFile(argv0, opts);
     NSData *tag = [@"libRuntime." dataUsingEncoding:NSUTF8StringEncoding];
     for (NSString *lib in neededLibs) {
-        if ([lib hasPrefix:@"framework:"] || [lib.lastPathComponent hasPrefix:@"libRuntime"]
+        // A shared library xcc built: one with a runtime (not an archive, an
+        // import library or a bare interface). As the port.
+        NSString *lower = lib.lastPathComponent.lowercaseString;
+        BOOL shared = [lower hasSuffix:@".dylib"] || [lower hasSuffix:@".so"] || [lower hasSuffix:@".dll"];
+        if (!shared || [lib hasPrefix:@"framework:"] || [lib.lastPathComponent hasPrefix:@"libRuntime"]
             || !isXcLibrary(lib))
             continue;
+        // win64 has no shared runtime yet: each image would carry its own.
+        // XCC_INTERNAL_TEST_WIN64_TWO_RUNTIMES=1 makes it a warning, for the
+        // tests of the DLL mechanics alone; it goes with the refusal. As the port.
+        if (win64) {
+            const char *t = getenv("XCC_INTERNAL_TEST_WIN64_TWO_RUNTIMES");
+            BOOL testing = t && !strcmp(t, "1");
+            fprintf(stderr, "xcc: %s: %s is an xc library, and on win64 a program cannot share its runtime "
+                            "with one yet, so each would carry its own: build the library's sources into the "
+                            "program instead\n", testing ? "warning" : "error", lib.lastPathComponent.UTF8String);
+            if (testing) continue;
+            return NO;
+        }
         if (!rt) {
             fprintf(stderr, "xcc: error: %s is an xc library, and a program that links one must share its "
                             "runtime (libRuntime), but this build has a runtime of its own (%s)\n",

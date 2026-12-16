@@ -1038,7 +1038,9 @@ String* ownRuntimeReason(DriverOptions* d)
 // library does. False after the error is printed.
 bool oneRuntimeWithLibraries(DriverOptions* d)
 {
-    if (d.compileOnly() || d.emitRuntime() || d.emitIfaceOnly() || !rowSharesRuntime(d.targetRow())) return true;
+    if (d.compileOnly() || d.emitRuntime() || d.emitIfaceOnly()) return true;
+    bool win64 = isWin64(d);
+    if (!win64 && !rowSharesRuntime(d.targetRow())) return true;
     // Assembly out (-S, an output named .s or .asm): no image is linked.
     String* out = d.fe().output();
     if (out != (String*)0 && (out.hasSuffix(String.withCString(".s")) || out.hasSuffix(String.withCString(".asm"))))
@@ -1047,9 +1049,25 @@ bool oneRuntimeWithLibraries(DriverOptions* d)
     for (u32 i = (u32)0; nl != (Array*)0 && i < nl.count(); i = i + (u32)1) {
         String* lib = (String*)nl.get(i);
         String* base = lib.lastPathComponent();
-        if (lib.hasPrefix(String.withCString("framework:")) || base.hasPrefix(String.withCString("libRuntime"))
+        // A shared library xcc built: one with a runtime (not an archive, an
+        // import library or a bare interface).
+        String* lower = base.lowercased();
+        bool shared = lower.hasSuffix(String.withCString(".dylib")) || lower.hasSuffix(String.withCString(".so"))
+                      || lower.hasSuffix(String.withCString(".dll"));
+        if (!shared || lib.hasPrefix(String.withCString("framework:")) || base.hasPrefix(String.withCString("libRuntime"))
             || IfaceImport.ifaceText(lib) == (String*)0)
             continue;
+        // win64 has no shared runtime yet: each image would carry its own.
+        // XCC_INTERNAL_TEST_WIN64_TWO_RUNTIMES=1 makes it a warning, for the
+        // tests of the DLL mechanics alone; it goes with the refusal.
+        if (win64) {
+            bool testing = Platform.env(String.withCString("XCC_INTERNAL_TEST_WIN64_TWO_RUNTIMES")).equals(String.withCString("1"));
+            Stdio.printf("xcc: %s: %s is an xc library, and on win64 a program cannot share its runtime "
+                         "with one yet, so each would carry its own: build the library's sources into the "
+                         "program instead\n", testing ? "warning" : "error", base.cString());
+            if (testing) continue;
+            return false;
+        }
         if (d.fe().runtimeLibFile() == (String*)0) {
             Stdio.printf("xcc: error: %s is an xc library, and a program that links one must share its "
                          "runtime (libRuntime), but this build has a runtime of its own (%s)\n",
