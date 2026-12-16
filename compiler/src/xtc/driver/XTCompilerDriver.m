@@ -926,7 +926,9 @@ static NSString* XTStructDeclaration(NSString* name, XTStructType* st,
 |* the address of every one's symbol, so the loader refuses a library of
 |* another generation by name, per library. A library whose interface has no
 |* id was built before there was one, and is refused here. Generation 2 is
-|* xcc 1.1's layout (#1570). Mirrored in the port (Frontend.injectClassAbi).
+|* xcc 1.1's layout (#1570). On wasm32 the library exports the symbol and the
+|* app's loader checks every library for it before instantiating any, so the
+|* app holds no reference. Mirrored in the port (Frontend.injectClassAbi).
 \****************************************************************************/
 static NSString* libraryAbiId(NSString* output)
     {
@@ -956,7 +958,8 @@ static NSString* libraryAbiId(NSString* output)
                                     arm64:(BOOL)arm64
     {
     NSString* cpu = [_options effectiveTarget].cpu;
-    if (![cpu isEqualToString:@"arm64"] && ![cpu isEqualToString:@"x86_64"])
+    BOOL wasm = [cpu isEqualToString:@"wasm32"];
+    if (!wasm && ![cpu isEqualToString:@"arm64"] && ![cpu isEqualToString:@"x86_64"])
         return ast;
     unsigned gen = 2;
     NSMutableString* src = [NSMutableString string];
@@ -982,7 +985,7 @@ static NSString* libraryAbiId(NSString* output)
                    "this xcc\n", libs[i].UTF8String);
             return nil;
             }
-        if ([seen containsObject:id] || (own && [id isEqualToString:own]))
+        if (wasm || [seen containsObject:id] || (own && [id isEqualToString:own]))
             continue;
         [seen addObject:id];
         [src appendFormat:@"i32 __xcc_class_abi_%u_%@(void);\nstatic pointer __xcc_class_abi_ref_%@ = (pointer)&__xcc_class_abi_%u_%@;\n",
@@ -2338,7 +2341,7 @@ static NSString* libraryAbiId(NSString* output)
     for (NSUInteger li = 0; li < xtcLibJsons.count && li < xtcLibPaths.count; li++)
         {
         NSString* mp = xtcLibPaths[li];
-        if ([mp hasSuffix:@".xtc.iface"] || [mp hasSuffix:@".wasm"])
+        if ([mp hasSuffix:@".xtc.iface"])
             continue;
         [abiLibs addObject:mp];
         [abiIds addObject:[XTInterfaceImporter abiFromJSON:xtcLibJsons[li]] ?: @""];

@@ -813,6 +813,17 @@
       throw new Error(`xcc: cannot load lib${d}${from ? `, which lib${from} imports` : ""}: ${e.message}`);
     }
     [libBytes[d], libMeta[d]] = lib;
+    // The class layout (#1572): an xc library exports
+    // __xcc_class_abi_<generation>_<id>, its id its name as built (libFoo-1-1
+    // is Foo_1_1). One of another layout, or another library in its place,
+    // would be called through the wrong slots, so it is refused here, before
+    // any module runs, as the native loaders refuse it. The generation is
+    // this xcc's (Frontend.classAbiGeneration).
+    libBytes[d] = await WebAssembly.compile(libBytes[d]);
+    const abiSym = `__xcc_class_abi_2_${d.split(".")[0].replace(/[^A-Za-z0-9]/g, "_")}`;
+    if (!WebAssembly.Module.exports(libBytes[d]).some((e) => e.name === abiSym))
+      throw new Error(`xcc: lib${d}.wasm${from ? `, which lib${from} imports,` : ""} defines no ${abiSym}: ` +
+        "it was built by another xcc, or is another library in its place; rebuild it with this xcc");
     for (const o of libMeta[d].deps || []) await visit(o, d);
     visiting.pop();
     order.push(d);
@@ -1977,8 +1988,8 @@
     // exports, so those table slots hold its wasm functions directly.
     const dimp = Object.assign({}, imports, { env: denv });
     for (const o of order) if (o !== d) dimp[o] = depExports[o] || imports[o];
-    const di = await WebAssembly.instantiate(dbytes, dimp);
-    depExports[d] = di.instance.exports;
+    const di = await WebAssembly.instantiate(dbytes, dimp);   // a compiled module: an Instance
+    depExports[d] = di.exports;
     dcur = dbase + dmeta.dataSize;
   }
   // Relocate after every dep exists: a library's vtable words can name

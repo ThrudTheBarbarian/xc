@@ -58,4 +58,40 @@ if "$XC" -q -A win64 --emit-lib -o "$W/w/libFoo.dll" "$W/foo.xc" > "$W/w.log" 2>
     [ -f "$W/w/a.exe" ] && { grep -aq "__xcc_class_abi_2_Foo" "$W/w/a.exe" \
         || { echo "FAIL class-abi: the win64 program does not import __xcc_class_abi_2_Foo"; fail=1; }; }
 fi
+# wasm32: the library exports the symbol and records its id in the interface
+# in the module; the app's loader refuses, before it runs anything, a library
+# that does not export the symbol for its name, and the build refuses one whose
+# interface names no layout.
+if command -v node > /dev/null 2>&1; then
+    mkdir -p "$W/wa" "$W/wb" "$W/wn"
+    "$XC" -q -A wasm32 --emit-lib -o "$W/wa/libFoo" "$W/foo.xc" > "$W/wa.log" 2>&1 \
+        || { echo "FAIL class-abi: the wasm32 library does not build"; head -3 "$W/wa.log"; fail=1; }
+    exports() { node -e 'for (const e of WebAssembly.Module.exports(new WebAssembly.Module(require("fs").readFileSync(process.argv[1])))) console.log(e.name)' "$1"; }
+    [ -f "$W/wa/libFoo.wasm" ] && { exports "$W/wa/libFoo.wasm" | grep -qx "__xcc_class_abi_2_Foo" \
+        || { echo "FAIL class-abi: the wasm32 library exports no __xcc_class_abi_2_Foo"; fail=1; }; }
+    if "$XC" -q -A wasm32 -L "$W/wa" -o "$W/wa/a" "$W/main.xc" > "$W/wa2.log" 2>&1; then
+        out=$(cd "$W/wa" && node a.js 2>&1); [ "$out" = 3 ] || { echo "FAIL class-abi: wasm32 printed '$out', want 3"; fail=1; }
+        # Another library in libFoo's place: the loader refuses it, naming the symbol.
+        "$XC" -q -A wasm32 --emit-lib -o "$W/wb/libBar" "$W/foo.xc" > "$W/wb.log" 2>&1 \
+            || { echo "FAIL class-abi: the wasm32 libBar does not build"; fail=1; }
+        cp "$W/wb/libBar.wasm" "$W/wa/libFoo.wasm"; cp "$W/wb/libBar.json" "$W/wa/libFoo.json"
+        if out=$(cd "$W/wa" && node a.js 2>&1); then
+            echo "FAIL class-abi: the wasm32 program ran on another library: '$out'"; fail=1
+        else
+            echo "$out" | grep -q "defines no __xcc_class_abi_2_Foo" \
+                || { echo "FAIL class-abi: wasm32 refused without naming the symbol: $(echo "$out" | grep -m1 xcc)"; fail=1; }
+        fi
+    else
+        echo "FAIL class-abi: the wasm32 program does not build"; head -3 "$W/wa2.log"; fail=1
+    fi
+    # A library whose interface names no layout: refused at build.
+    "$XC" -q -A wasm32 --emit-lib -o "$W/wn/lib" "$W/foo.xc" > "$W/wn.log" 2>&1
+    cp "$W/wn/lib.wasm" "$W/wn/libFoo.wasm" 2>/dev/null; cp "$W/wn/lib.json" "$W/wn/libFoo.json" 2>/dev/null
+    if "$XC" -q -A wasm32 -L "$W/wn" -o "$W/wn/a" "$W/main.xc" > "$W/wn2.log" 2>&1; then
+        echo "FAIL class-abi: a wasm32 program built against a library that names no layout"; fail=1
+    else
+        grep -q "names no class layout" "$W/wn2.log" \
+            || { echo "FAIL class-abi: wasm32 refused for another reason: $(head -1 "$W/wn2.log")"; fail=1; }
+    fi
+fi
 [ $fail = 0 ] && echo "class-abi: ok" || exit 1

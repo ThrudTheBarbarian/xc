@@ -957,7 +957,7 @@ class FeOptions
                     {
                     xtcImports = xtcImports + (u32)1;
                     xtcLibs.add((Object*)mp);
-                    if (!mp.hasSuffix(String.withCString(".xtc.iface")) && !mp.hasSuffix(String.withCString(".wasm")))
+                    if (!mp.hasSuffix(String.withCString(".xtc.iface")))
                         {
                         abiLibs.add((Object*)mp);
                         abiIds.add((Object*)(im.abi() != (String*)0 ? im.abi() : String.withCString("")));
@@ -2241,7 +2241,10 @@ void injectConformanceHelper(Node* program)
 // (one shared name would bind to whichever library the link found it in).
 // A library whose interface has no id was built before there was one, and is
 // refused here. Generation 2 is xcc 1.1's layout (method slots per class,
-// #1570). Targets with a dynamic loader for these libraries only.
+// #1570). Targets with a dynamic loader for these libraries only. On wasm32
+// the library exports the symbol and the app's loader (loader.js.in) checks
+// every library it loads for it before instantiating any, so the app holds
+// no reference of its own.
 u32 classAbiGeneration(void)
 {
     return (u32)2;
@@ -2270,7 +2273,8 @@ String* libraryAbiId(String* output)
 bool injectClassAbi(Node* program, FeOptions* o, Array* libs, Array* ids)
 {
     String* cpu = layoutRow(o).cpu();
-    if (!cpu.equals(String.withCString("arm64")) && !cpu.equals(String.withCString("x86_64")))
+    bool wasm = cpu.equals(String.withCString("wasm32"));
+    if (!wasm && !cpu.equals(String.withCString("arm64")) && !cpu.equals(String.withCString("x86_64")))
         return true;
     String* gen = String.withFormat("%u", classAbiGeneration());
     String* src = String.withCString("");
@@ -2301,7 +2305,7 @@ bool injectClassAbi(Node* program, FeOptions* o, Array* libs, Array* ids)
                          "this xcc\n", ((String*)libs.get(i)).cString());
             return false;
             }
-        if (seen.get((Hashable*)id) != (Object*)0 || (own != (String*)0 && id.equals(own)))
+        if (wasm || seen.get((Hashable*)id) != (Object*)0 || (own != (String*)0 && id.equals(own)))
             continue;
         seen.set((Hashable*)id, (Object*)id);
         String* sym = String.withCString("__xcc_class_abi_");
