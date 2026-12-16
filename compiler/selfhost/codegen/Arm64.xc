@@ -2952,9 +2952,10 @@ class Arm64
 
     // ── ARC, vtables, indirect calls ─────────────────────────────────────
     //
-    // A `.L` label is FILE-scoped in Mach-O, so a bare counter would collide
-    // across functions — every internal label carries the function name, with
-    // `$` mapped to `_` because the assembler will not take it.
+    // A `.L` label is FILE-scoped (Mach-O and ELF), and the counter restarts
+    // per function, so every internal label carries the function name as it
+    // is, `$` included, as the block labels do: mapping `$` to `_` made
+    // `Foo$bar_baz` and `Foo_bar$baz` share their labels.
     String* localLabel(String* kind)
     {
         String* o = labelFor(kind, _labelCounter);
@@ -2969,21 +2970,11 @@ class Arm64
     String* labelFor(String* kind, u32 n)
     {
         String* o = String.withCString(".L");
-        o.append(sanitised(_fn.name()));
+        o.append(_fn.name());
         o.appendCString("_");
         o.append(kind);
         o.appendCString("_");
         o.appendFormat("%lu", n);
-        return o;
-    }
-
-    static String* sanitised(String* n)
-    {
-        String* o = String.withCString("");
-        for (u32 i = (u32)0; i < n.byteLength(); i = i + (u32)1) {
-            u8 c = n.byteAt(i);
-            o.appendByte(c == (u8)'$' ? (u8)'_' : c);
-        }
         return o;
     }
 
@@ -10247,8 +10238,7 @@ class Arm64
             if (icmp.isOp(opFCmp)) {
                 String* fc = emitCompareF(icmp);
                 if (takenPhiClobbersFallSrc(t, f, _bb)) {
-                    String* lf = String.withCString(".Lpc_");
-                    lf.appendFormat("%lu", _labelCounter);
+                    String* lf = labelFor(String.withCString("pc"), _labelCounter);
                     _labelCounter = _labelCounter + (u32)1;
                     _out.appendFormat("    b.%s %s\n", invertCond(fc).cString(), lf.cString());
                     emitPhiCopies(_bb, t);
@@ -10340,8 +10330,7 @@ class Arm64
             if (takenPhiClobbersFallSrc(t, f, _bb)) {
                 // The taken copies would clobber a value the fall copies read,
                 // so they go on the taken path only — inverted, to skip to fall.
-                String* lf = String.withCString(".Lpc_");
-                lf.appendFormat("%lu", _labelCounter);
+                String* lf = labelFor(String.withCString("pc"), _labelCounter);
                 _labelCounter = _labelCounter + (u32)1;
                 _out.appendFormat("    b.%s %s\n",
                                   condString(negatePred(icmp.pred())).cString(), lf.cString());
@@ -10394,8 +10383,7 @@ class Arm64
         if (takenPhiClobbersFallSrc(t, f, _bb)) {
             String* cr = condReg(c);
             materialise(c, cr);
-            String* lf = String.withCString(".Lpc_");
-            lf.appendFormat("%lu", _labelCounter);
+            String* lf = labelFor(String.withCString("pc"), _labelCounter);
             _labelCounter = _labelCounter + (u32)1;
             _out.appendFormat("    cbz %s, %s\n", cr.cString(), lf.cString());
             emitPhiCopies(_bb, t);

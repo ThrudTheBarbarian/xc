@@ -6271,7 +6271,7 @@ static void xtMagicS(int64_t dIn, int W, int64_t *Mout, int *sout) {
                       ctx:(XTArm64FnCtx *)ctx {
     [ctx.out appendFormat:@"    mov w15, #%u\n", pid & 0xFFFFu];
     [ctx.out appendFormat:@"    movk w15, #%u, lsl #16\n", (pid >> 16) & 0xFFFFu];
-    NSString *fnl = [ctx.fn.name stringByReplacingOccurrencesOfString:@"$" withString:@"_"];
+    NSString *fnl = ctx.fn.name;
     NSUInteger loop = ctx.labelCounter++;
     [ctx.out appendFormat:@".L%@_itab_walk_%lu:\n", fnl, (unsigned long)loop];
     [ctx.out appendString:@"    ldr x17, [x16]\n"];
@@ -7179,7 +7179,7 @@ static void xtMagicS(int64_t dIn, int W, int64_t *Mout, int *sout) {
             if (c.kind == XTIROperandKindUse && ctx.fusedOrs[@(c.valueId)]) {
                 NSArray<XTIRInsn *> *both = ctx.fusedOrs[@(c.valueId)];
                 NSUInteger lbl = ctx.labelCounter++;
-                NSString *fnl = [ctx.fn.name stringByReplacingOccurrencesOfString:@"$" withString:@"_"];
+                NSString *fnl = ctx.fn.name;
                 NSString *L1 = [NSString stringWithFormat:@".L%@_so1_%lu", fnl, (unsigned long)lbl];
                 NSString *L2 = [NSString stringWithFormat:@".L%@_so2_%lu", fnl, (unsigned long)lbl];
                 for (NSUInteger k = 0; k < 2; k++) {
@@ -7211,7 +7211,7 @@ static void xtMagicS(int64_t dIn, int W, int64_t *Mout, int *sout) {
                 // and one assembly unit carries them all, which the assembler
                 // (rightly) rejects as a duplicate label rather than silently
                 // retargeting a branch.
-                NSString *fnl = [ctx.fn.name stringByReplacingOccurrencesOfString:@"$" withString:@"_"];
+                NSString *fnl = ctx.fn.name;
                 NSString *L1 = [NSString stringWithFormat:@".L%@_sc1_%lu", fnl, (unsigned long)lbl];
                 NSString *L2 = [NSString stringWithFormat:@".L%@_sc2_%lu", fnl, (unsigned long)lbl];
                 // The comparisons and both edges' copies are built aside
@@ -7279,7 +7279,7 @@ static void xtMagicS(int64_t dIn, int W, int64_t *Mout, int *sout) {
                     NSString *fc = [self emitCompareForFCmp:icmp ctx:ctx];
                     if (takenPhiClobbersFallSrc(t.blockRef, f.blockRef, block)) {
                         NSUInteger lbl = ctx.labelCounter++;
-                        NSString *Lf = [NSString stringWithFormat:@".Lpc_%lu", (unsigned long)lbl];
+                        NSString *Lf = [NSString stringWithFormat:@".L%@_pc_%lu", ctx.fn.name, (unsigned long)lbl];
                         [ctx.out appendFormat:@"    b.%@ %@\n", [self invertCond:fc], Lf];
                         [self emitPhiCopiesFrom:block to:t.blockRef ctx:ctx];
                         [ctx.out appendFormat:@"    b %@\n",
@@ -7372,7 +7372,7 @@ static void xtMagicS(int64_t dIn, int W, int64_t *Mout, int *sout) {
                         intoScratch:([self irTypeNeedsXReg:vt] ? @"x16" : @"w16") ctx:ctx];
                     XTIRICmpPredicate zp = icmp.predicate;
                     BOOL zeq = zp == XTIRICmpEQ || zp == XTIRICmpULE || zp == XTIRICmpUGE;
-                    NSString *fnl = [ctx.fn.name stringByReplacingOccurrencesOfString:@"$" withString:@"_"];
+                    NSString *fnl = ctx.fn.name;
                     NSString *Ls = [NSString stringWithFormat:@".L%@_cold_%lu", fnl, (unsigned long)ctx.labelCounter++];
                     // The branch is to f, taken when the test fails.
                     [ctx.out appendFormat:@"    %@ %@, %@\n", zeq ? @"cbnz" : @"cbz", reg, Ls];
@@ -7393,7 +7393,7 @@ static void xtMagicS(int64_t dIn, int W, int64_t *Mout, int *sout) {
                     XTIRICmpPredicate invp =
                         [self negateICmpPredicate:(XTIRICmpPredicate)icmp.predicate];
                     NSUInteger lbl = ctx.labelCounter++;
-                    NSString *Lf = [NSString stringWithFormat:@".Lpc_%lu", (unsigned long)lbl];
+                    NSString *Lf = [NSString stringWithFormat:@".L%@_pc_%lu", ctx.fn.name, (unsigned long)lbl];
                     [ctx.out appendFormat:@"    b.%@ %@\n",
                      [self condStringForICmpPredicate:(uint8_t)invp], Lf];
                     [self emitPhiCopiesFrom:block to:t.blockRef ctx:ctx];
@@ -7428,7 +7428,7 @@ static void xtMagicS(int64_t dIn, int W, int64_t *Mout, int *sout) {
                 if (t.blockRef && t.blockRef == ctx.nextBlock &&
                     !phiCopiesNeeded(t.blockRef, block) && phiCopiesNeeded(f.blockRef, block)
                     && edgeLeavesLoop(ctx.fn, ctx.innerBody, block, f.blockRef)) {
-                    NSString *fnl = [ctx.fn.name stringByReplacingOccurrencesOfString:@"$" withString:@"_"];
+                    NSString *fnl = ctx.fn.name;
                     NSString *Ls = [NSString stringWithFormat:@".L%@_cold_%lu", fnl, (unsigned long)ctx.labelCounter++];
                     XTIRICmpPredicate invp =
                         [self negateICmpPredicate:(XTIRICmpPredicate)icmp.predicate];
@@ -7472,7 +7472,7 @@ static void xtMagicS(int64_t dIn, int W, int64_t *Mout, int *sout) {
                 NSString *cr = [self condRegForOperand:c ctx:ctx];
                 [self materialiseOperand:c intoReg:cr ctx:ctx];
                 NSUInteger lbl = ctx.labelCounter++;
-                NSString *Lf = [NSString stringWithFormat:@".Lpc_%lu", (unsigned long)lbl];
+                NSString *Lf = [NSString stringWithFormat:@".L%@_pc_%lu", ctx.fn.name, (unsigned long)lbl];
                 [ctx.out appendFormat:@"    cbz %@, %@\n", cr, Lf];
                 [self emitPhiCopiesFrom:block to:t.blockRef ctx:ctx];
                 [ctx.out appendFormat:@"    b %@\n",
@@ -8029,8 +8029,7 @@ static void xtMagicS(int64_t dIn, int W, int64_t *Mout, int *sout) {
             XTIROperand *slotOp = insn.operands[1];
             if (slotOp.kind != XTIROperandKindImmI) break;
             [self materialiseOperand:insn.operands[0] intoReg:@"x16" ctx:ctx];
-            NSString *fnl = [ctx.fn.name stringByReplacingOccurrencesOfString:@"$"
-                                                                   withString:@"_"];
+            NSString *fnl = ctx.fn.name;
             NSUInteger lbl = ctx.labelCounter++;
             // x17 = 0, and stays 0 if recv is null.
             [ctx.out appendString:@"    mov x17, #0\n"];
@@ -8055,8 +8054,7 @@ static void xtMagicS(int64_t dIn, int W, int64_t *Mout, int *sout) {
             XTIROperand *idxOp = insn.operands[2];
             if (pidOp.kind != XTIROperandKindImmI || idxOp.kind != XTIROperandKindImmI) break;
             [self materialiseOperand:insn.operands[0] intoReg:@"x16" ctx:ctx];
-            NSString *fnl = [ctx.fn.name stringByReplacingOccurrencesOfString:@"$"
-                                                                   withString:@"_"];
+            NSString *fnl = ctx.fn.name;
             NSUInteger hit = ctx.labelCounter++;
             NSUInteger done = ctx.labelCounter++;
             NSString *doneL = [NSString stringWithFormat:@".L%@_itab_done_%lu", fnl, (unsigned long)done];
@@ -8084,7 +8082,7 @@ static void xtMagicS(int64_t dIn, int W, int64_t *Mout, int *sout) {
             // function, so a bare `.Lretain_done_N` collides across
             // functions (Mach-O `.L` labels are file-scoped). Qualify
             // with the function name, as the block labels do.
-            NSString *fnl = [ctx.fn.name stringByReplacingOccurrencesOfString:@"$" withString:@"_"];
+            NSString *fnl = ctx.fn.name;
             NSUInteger lbl = ctx.labelCounter++;
             // Null is one of the small values below: the < 0x10000 test is the
             // null test too.
@@ -8177,7 +8175,7 @@ static void xtMagicS(int64_t dIn, int W, int64_t *Mout, int *sout) {
             // every emit site.
             if (insn.operands.count < 2) break;
             [self materialiseOperand:insn.operands[0] intoReg:@"x0" ctx:ctx];
-            NSString *fnl = [ctx.fn.name stringByReplacingOccurrencesOfString:@"$" withString:@"_"];
+            NSString *fnl = ctx.fn.name;
             NSUInteger lbl = ctx.labelCounter++;
             // Skip small pointer values (< 64 KB) (see Retain): sentinels
             // and non-heap addresses are not refcounted heap objects. Null is
@@ -8344,8 +8342,7 @@ static void xtMagicS(int64_t dIn, int W, int64_t *Mout, int *sout) {
             if (viaItable) {
                 // A receiver whose class does not answer to the protocol
                 // calls 0, as an empty vtable slot does.
-                NSString *fnl = [ctx.fn.name stringByReplacingOccurrencesOfString:@"$"
-                                                                       withString:@"_"];
+                NSString *fnl = ctx.fn.name;
                 NSUInteger hit = ctx.labelCounter++;
                 NSUInteger miss = ctx.labelCounter++;
                 NSUInteger call = ctx.labelCounter++;
@@ -8456,7 +8453,7 @@ static void xtMagicS(int64_t dIn, int W, int64_t *Mout, int *sout) {
             // class-id byte.
             (void)idOp;
             if (insn.opcode == XTIROpClassDowncastFailable) {
-                NSString *fnl = [ctx.fn.name stringByReplacingOccurrencesOfString:@"$" withString:@"_"];
+                NSString *fnl = ctx.fn.name;
                 [ctx.out appendFormat:@"    cbz x16, .L%@_downcast_done_%lu\n",
                  fnl, (unsigned long)lbl];
                 [ctx.out appendFormat:@".L%@_downcast_done_%lu:\n", fnl, (unsigned long)lbl];
@@ -11383,7 +11380,7 @@ static NSUInteger asmLineBytes(NSString *t) {
                 if (!near) {
                     NSString *mn = [t substringToIndex:sp.location];
                     NSString *inv = [mn isEqualToString:@"tbz"] ? @"tbnz" : @"tbz";
-                    NSString *fnl = [ctx.fn.name stringByReplacingOccurrencesOfString:@"$" withString:@"_"];
+                    NSString *fnl = ctx.fn.name;
                     NSString *skip = [NSString stringWithFormat:@".L%@_tbr_%lu", fnl, (unsigned long)ctx.labelCounter++];
                     [out addObject:[NSString stringWithFormat:@"    %@ %@, %@, %@", inv,
                         [ops[0] stringByTrimmingCharactersInSet:ws], [ops[1] stringByTrimmingCharactersInSet:ws], skip]];
