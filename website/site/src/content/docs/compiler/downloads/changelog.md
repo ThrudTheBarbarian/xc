@@ -131,6 +131,11 @@ further down.
   elements as objects and crashed after the block (#1586), and an inner class
   value shadowing an outer pointer, number or array was given no instance and
   crashed (#1587).
+- **An array, struct or class value declared inside a block that already had
+  one of the same name and type shared its storage:** the inner one's writes
+  changed the outer one (`i32 x[2]` in a nested block overwrote the outer
+  `x`), and a name declared both as a class value and as an array gave the
+  array no storage, a crash or a refusal to compile (#1588).
 - **`&a[i]` of a local array made with `new` was the variable's address,** not
   the element's (#1557).
 - **C positions past line 65,535 wrapped** in diagnostics, `-Wpar-auto` and the
