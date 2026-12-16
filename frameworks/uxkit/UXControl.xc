@@ -1042,6 +1042,22 @@ class UXControl : UXView
         return true;
         }
 
+    // Where the field is the platform's own control (the backend gives it the keyboard, fieldFocus), the
+    // keyboard is its: the window does not move the platform's focus to the drawn content after it
+    // (UXWindow.makeFirstResponder), which on iOS took it straight back from the field.
+    bool keyboardIsNative(void)
+        {
+        if (gDriver == (UXViewDriver*)0 || owner == (UXViewTree*)0)
+            {
+            return false;
+            }
+        callback f void(pointer ed, i32 handle, i32 node) = &gDriver.fieldFocus;
+        if (f) // (a callback is never an operand of && here: wasm32 misreads one, #1123)
+            {
+            return owner.winHandle != (i32)0;
+            }
+        return false;
+        }
     bool resignFirstResponder(void)
         {
         owner.editText(index, (i32)0, &caret, (i32)UXEditEnd);

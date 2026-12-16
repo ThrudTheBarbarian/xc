@@ -837,6 +837,10 @@ i32 ux_gtk_appearance_is_dark(void);
 i32 ux_gtk_clip_set(u8* s);
 u8* ux_gtk_clip_text(void);
 i32 ux_gtk_clip_count(void);
+i32 ux_gtk_clip_private(i32 on);  // a store for the native widgets' cut, copy and paste (setGeneral)
+void ux_gtk_clip_private_set(u8* s);
+u8* ux_gtk_clip_private_text(void);
+i32 ux_gtk_clip_private_count(void);
 
 void ux_gtk_set_label_selectable(i32 handle, i32 node, i32 on);
 void ux_gtk_set_field_editable(i32 handle, i32 node, i32 on);
@@ -1027,6 +1031,24 @@ class UXGtkDriver : Object<UXViewDriver>
     i32 clipboardChangeCount(void)
         {
         return ux_gtk_clip_count();
+        }
+    // a clipboard of the app's own (UXPasteboard.setGeneral): the fields' and text views' own cut, copy
+    // and paste go through the shim's store while it is on
+    bool clipboardSetPrivate(bool on)
+        {
+        return ux_gtk_clip_private(on ? (i32)1 : (i32)0) != (i32)0;
+        }
+    void clipboardPrivateSetText(u8* s)
+        {
+        ux_gtk_clip_private_set(s);
+        }
+    u8* clipboardPrivateText(void)
+        {
+        return ux_gtk_clip_private_text();
+        }
+    i32 clipboardPrivateChangeCount(void)
+        {
+        return ux_gtk_clip_private_count();
         }
     bool appearanceIsDark(void)
         {

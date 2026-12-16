@@ -58,6 +58,8 @@ static ux_fire_fn     gFieldChanged;      /* the field overlay: a later slice */
 static ux_fire_fn     gFieldSubmit;       /* the same field's Return (onEditorAction) */
 
 static jclass gBridgeCls, gRunCls, gDrawCls;          /* global refs, dex classes  */
+static jclass gFieldEditCls;                       /* UXField: a field's EditText (dex) */
+static jmethodID gFieldEditInit;
 static jclass gBtnCls, gLabelCls, gFrameCls, gViewCls, gCanvasCls, gPaintCls,
     gBitmapCls, gPathCls, gDashCls,
     gCheckCls, gRadioCls, gCompoundCls, gSeekCls, gProgCls, gSpinCls, gEditCls, gAdapterCls, gLinearCls;
@@ -2659,7 +2661,9 @@ void ux_and_popup_select(int handle, int node, int i) {
 void ux_and_make_field(int handle, int node, int x, int y, int w, int h,
                        char *buf, int cap, int secure) {
     JNIEnv *env = envNow();
-    jobject ed = (*env)->NewObject(env, gEditCls, gEditInit, gActivity);
+    /* UXField, the bridge's EditText: its Cut, Copy and Paste follow the app's own clipboard (setGeneral) */
+    jobject ed = gFieldEditInit ? (*env)->NewObject(env, gFieldEditCls, gFieldEditInit, gActivity)
+                                : (*env)->NewObject(env, gEditCls, gEditInit, gActivity);
     /* the platform's minimums and padding push the text past a toolkit-sized
      * frame (descenders clipped against the underline): drop the floors and
      * centre vertically, as the button does */
@@ -4812,6 +4816,69 @@ static jclass loadAppClass(JNIEnv *env, const char *name) {
     return (jclass)(*env)->NewGlobalRef(env, k);
 }
 
+/* ── a clipboard of the app's own (UXPasteboard.setGeneral with a private board) ──
+ * While it is on, a field's and a text view's Cut, Copy and Paste go through the bridge's privClip
+ * (UXBridge.clipItem), and the system clipboard is left alone. */
+static char *g_priv_text = NULL;
+int ux_and_clip_private(int on) {
+    JNIEnv *env = envNow();
+    if (!gBridgeCls) return 0;
+    jmethodID m = (*env)->GetStaticMethodID(env, gBridgeCls, "clipPrivate", "(Z)V");
+    if (!m) { check(env, "clipPrivate"); return 0; }
+    (*env)->CallStaticVoidMethod(env, gBridgeCls, m, on ? JNI_TRUE : JNI_FALSE);
+    return check(env, "clip_private");
+}
+void ux_and_clip_private_set(const char *s) {
+    JNIEnv *env = envNow();
+    if (!gBridgeCls) return;
+    jmethodID m = (*env)->GetStaticMethodID(env, gBridgeCls, "clipPrivateSet", "(Ljava/lang/String;)V");
+    if (!m) { check(env, "clipPrivateSet"); return; }
+    jstring js = (*env)->NewStringUTF(env, s ? s : "");
+    (*env)->CallStaticVoidMethod(env, gBridgeCls, m, js);
+    (*env)->DeleteLocalRef(env, js);
+    check(env, "clip_private_set");
+}
+const char *ux_and_clip_private_text(void) {
+    JNIEnv *env = envNow();
+    if (!gBridgeCls) return NULL;
+    jfieldID f = (*env)->GetStaticFieldID(env, gBridgeCls, "privClip", "Ljava/lang/String;");
+    if (!f) { check(env, "privClip"); return NULL; }
+    jstring js = (jstring)(*env)->GetStaticObjectField(env, gBridgeCls, f);
+    if (!js) return NULL;
+    const char *c = (*env)->GetStringUTFChars(env, js, NULL);
+    free(g_priv_text);
+    g_priv_text = strdup(c ? c : "");
+    if (c) (*env)->ReleaseStringUTFChars(env, js, c);
+    (*env)->DeleteLocalRef(env, js);
+    return g_priv_text;
+}
+/* For tests: a text menu item (0 copy, 1 cut, 2 paste) on the view with the focus, as its menu or a
+ * Control key gives it (TextView.onTextContextMenuItem); 1 if a text view took it. */
+int ux_and_test_text_item(int which) {
+    JNIEnv *env = envNow();
+    if (!gActivity) return 0;
+    jclass ac = (*env)->GetObjectClass(env, gActivity);
+    jobject v = (*env)->CallObjectMethod(env, gActivity, (*env)->GetMethodID(env, ac, "getCurrentFocus", "()Landroid/view/View;"));
+    (*env)->DeleteLocalRef(env, ac);
+    if (!check(env, "getCurrentFocus") || !v) return 0;
+    int took = 0;
+    if ((*env)->IsInstanceOf(env, v, gEditCls)) {
+        jint id = which == 0 ? 0x01020021 : which == 1 ? 0x01020020 : 0x01020022; /* android.R.id.copy, cut, paste */
+        jclass vc = (*env)->GetObjectClass(env, v);
+        took = (*env)->CallBooleanMethod(env, v, (*env)->GetMethodID(env, vc, "onTextContextMenuItem", "(I)Z"), id) ? 1 : 0;
+        (*env)->DeleteLocalRef(env, vc);
+        check(env, "onTextContextMenuItem");
+    }
+    (*env)->DeleteLocalRef(env, v);
+    return took;
+}
+int ux_and_clip_private_count(void) {
+    JNIEnv *env = envNow();
+    if (!gBridgeCls) return 0;
+    jfieldID f = (*env)->GetStaticFieldID(env, gBridgeCls, "privClipCount", "I");
+    if (!f) { check(env, "privClipCount"); return 0; }
+    return (int)(*env)->GetStaticIntField(env, gBridgeCls, f);
+}
 /* ── the clipboard (UXPasteboard.general) ─────────────────────────────────────
  * ClipboardManager's primary clip, as plain text.  Android has no change count: it moves with each
  * copy made here and each time the text read back differs from the last. */
@@ -5030,6 +5097,10 @@ JNIEXPORT void ANativeActivity_onCreate(ANativeActivity *activity,
     LOADC(gMenuCls, "UXMenuButton")
     LOADC(gPickerCls, "UXBridge$Picker")
     LOADC(gTextEditCls, "UXTextEdit")
+    LOADC(gFieldEditCls, "UXField")
+    gFieldEditInit = (*env)->GetMethodID(env, gFieldEditCls, "<init>", "(Landroid/content/Context;)V");
+    if (!check(env, "UXField <init>"))
+        gFieldEditInit = 0;
     tvClassReady(env);
     LOADC(gHtmlCls, "UXHtmlView")
     htmlClassReady(env);

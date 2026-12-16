@@ -414,8 +414,272 @@ void w32FieldEdge(pointer hwnd, pointer hdc)
     DeleteObject(clip);
     gW32CloseTheme(th);
     }
+// ---- a clipboard of the app's own (UXPasteboard.setGeneral with a private board) ---------------------
+// While gW32ClipPriv is set, an EDIT's (a field's, the toolbar's search) and a text view's RichEdit's
+// cut, copy and paste go through gW32PrivText, and the system clipboard is left alone: WM_CUT, WM_COPY
+// and WM_PASTE, which an EDIT's own keys, its context menu and the Edit menu send, and a RichEdit's own
+// key chords (Control-C, -X, -V, Control-Insert, Shift-Insert, Shift-Delete), which it carries out
+// without those messages.  A password's text is never copied, and a read-only control is not changed.
+bool gW32ClipPriv;
+u8* gW32PrivText;   // UTF-8 with LF line ends, or 0
+i32 gW32PrivCount;
+void w32PrivKeep(u8* s)
+    {
+    if (gW32PrivText != (u8*)0)
+        {
+        free((pointer)gW32PrivText);
+        gW32PrivText = (u8*)0;
+        }
+    if (s != (u8*)0)
+        {
+        i32 n = (i32)0;
+        while (s[n] != (u8)0)
+            {
+            n = n + (i32)1;
+            }
+        gW32PrivText = (u8*)malloc((u32)(n + (i32)1));
+        for (i32 k = (i32)0; k <= n; k = k + (i32)1)
+            {
+            gW32PrivText[k] = s[k];
+            }
+        }
+    gW32PrivCount = gW32PrivCount + (i32)1;
+    }
+// The selected text as UTF-8 with LF line ends (the caller frees it), or 0 when nothing is selected.  A
+// RichEdit counts a paragraph's end as one CR; an EDIT's text has CR LF, two.
+u8* w32PrivSelText(pointer hwnd, bool rich)
+    {
+    i32 a = (i32)0;
+    i32 b = (i32)0;
+    i32 n = (i32)0;
+    u16* w = (u16*)0;
+    if (rich)
+        {
+        i32 cr[2];
+        cr[0] = (i32)0;
+        cr[1] = (i32)0;
+        SendMessageW(hwnd, (u32)EM_EXGETSEL, (pointer)0, (pointer)&cr[0]);
+        a = cr[0];
+        b = cr[1];
+        if (b <= a)
+            {
+            return (u8*)0;
+            }
+        u8 gl[8];
+        ((u32*)&gl[0])[0] = (u32)10; // GTL_NUMCHARS | GTL_PRECISE
+        ((u32*)&gl[0])[1] = (u32)CP_UTF16;
+        i32 len = (i32)(i64)SendMessageA(hwnd, (u32)EM_GETTEXTLENGTHEX, (pointer)&gl[0], (pointer)0);
+        if (len < (i32)0)
+            {
+            len = (i32)0;
+            }
+        w = (u16*)malloc((u32)(len + (i32)1) * (u32)2);
+        u32 gt[8];
+        for (i32 k = (i32)0; k < (i32)8; k = k + (i32)1)
+            {
+            gt[k] = (u32)0;
+            }
+        gt[0] = (u32)(len + (i32)1) * (u32)2;
+        gt[2] = (u32)CP_UTF16;
+        n = (i32)(i64)SendMessageA(hwnd, (u32)EM_GETTEXTEX, (pointer)&gt[0], (pointer)w);
+        if (n < (i32)0 || n > len)
+            {
+            n = (i32)0;
+            }
+        }
+    else
+        {
+        u32 sa = (u32)0;
+        u32 sb = (u32)0;
+        SendMessageW(hwnd, (u32)$00B0, (pointer)&sa, (pointer)&sb); // EM_GETSEL
+        a = (i32)sa;
+        b = (i32)sb;
+        if (b <= a)
+            {
+            return (u8*)0;
+            }
+        i32 len = GetWindowTextLengthW(hwnd);
+        w = (u16*)malloc((u32)(len + (i32)1) * (u32)2);
+        n = GetWindowTextW(hwnd, (pointer)w, len + (i32)1);
+        }
+    if (b > n)
+        {
+        b = n;
+        }
+    u16* s = (u16*)malloc((u32)(b - a + (i32)1) * (u32)2);
+    i32 k = (i32)0;
+    for (i32 i = a; i < b; i = i + (i32)1)
+        {
+        if (w[i] == (u16)13)
+            {
+            s[k] = (u16)10;
+            k = k + (i32)1;
+            if (i + (i32)1 < b && w[i + (i32)1] == (u16)10)
+                {
+                i = i + (i32)1;
+                }
+            }
+        else
+            {
+            s[k] = w[i];
+            k = k + (i32)1;
+            }
+        }
+    free((pointer)w);
+    i32 nb = k > (i32)0 ? WideCharToMultiByte((u32)CP_UTF8, (u32)0, (pointer)s, k, (pointer)0, (i32)0, (pointer)0, (pointer)0) : (i32)0;
+    u8* out = (u8*)malloc((u32)(nb + (i32)1));
+    if (nb > (i32)0)
+        {
+        WideCharToMultiByte((u32)CP_UTF8, (u32)0, (pointer)s, k, (pointer)out, nb, (pointer)0, (pointer)0);
+        }
+    out[nb] = (u8)0;
+    free((pointer)s);
+    return out;
+    }
+// Text typed over the selection, as a paste does (undoable): UTF-8 with LF ends, as CR LF in an EDIT (a
+// single-line one takes the first line only, as its own paste does) and CR in a RichEdit.
+void w32PrivReplace(pointer hwnd, bool rich, u8* t, bool multi)
+    {
+    i32 nb = (i32)0;
+    while (t[nb] != (u8)0)
+        {
+        nb = nb + (i32)1;
+        }
+    i32 len = nb > (i32)0 ? MultiByteToWideChar((u32)CP_UTF8, (u32)0, (pointer)t, nb, (pointer)0, (i32)0) : (i32)0;
+    u16* u = (u16*)malloc((u32)(len + (i32)1) * (u32)2);
+    if (len > (i32)0)
+        {
+        MultiByteToWideChar((u32)CP_UTF8, (u32)0, (pointer)t, nb, (pointer)u, len);
+        }
+    u16* w = (u16*)malloc((u32)(len * (i32)2 + (i32)1) * (u32)2);
+    i32 k = (i32)0;
+    for (i32 i = (i32)0; i < len; i = i + (i32)1)
+        {
+        if (u[i] == (u16)10)
+            {
+            if (!rich && !multi)
+                {
+                break;
+                }
+            w[k] = (u16)13;
+            k = k + (i32)1;
+            if (!rich)
+                {
+                w[k] = (u16)10;
+                k = k + (i32)1;
+                }
+            }
+        else
+            {
+            w[k] = u[i];
+            k = k + (i32)1;
+            }
+        }
+    w[k] = (u16)0;
+    free((pointer)u);
+    if (rich)
+        {
+        u32 st[2];
+        st[0] = (u32)3; // ST_KEEPUNDO | ST_SELECTION: the selection replaced, as typing does
+        st[1] = (u32)CP_UTF16;
+        SendMessageA(hwnd, (u32)EM_SETTEXTEX, (pointer)&st[0], (pointer)w);
+        }
+    else
+        {
+        SendMessageW(hwnd, (u32)EM_REPLACESEL, (pointer)1, (pointer)w);
+        }
+    free((pointer)w);
+    }
+// The message (or a RichEdit's key) taken for the private clipboard: true when it was, and the control's
+// own procedure is not to see it.
+bool w32PrivClipMsg(pointer hwnd, u32 msg, pointer wp, bool rich)
+    {
+    if (!gW32ClipPriv)
+        {
+        return false;
+        }
+    i32 op = (i32)0; // 1 copy, 2 cut, 3 paste
+    if (msg == (u32)$0301)
+        {
+        op = (i32)1;
+        }
+    else if (msg == (u32)$0300)
+        {
+        op = (i32)2;
+        }
+    else if (msg == (u32)$0302 || (rich && msg == (u32)$0440)) // WM_PASTE, EM_PASTESPECIAL
+        {
+        op = (i32)3;
+        }
+    else if (rich && (msg == (u32)WM_KEYDOWN || msg == (u32)WM_CHAR))
+        {
+        bool ctrl = (i32)GetKeyState((i32)$11) < (i32)0;
+        bool shift = (i32)GetKeyState((i32)$10) < (i32)0;
+        bool alt = (i32)GetKeyState((i32)$12) < (i32)0;
+        u32 k = (u32)(u64)wp;
+        if (alt)
+            {
+            return false;
+            }
+        if (msg == (u32)WM_CHAR)
+            {
+            // the characters the chords make (3, 24, 22): not typed while the clipboard is the app's
+            return ctrl && (k == (u32)3 || k == (u32)24 || k == (u32)22);
+            }
+        if (ctrl && !shift && (k == (u32)'C' || k == (u32)$2D))
+            {
+            op = (i32)1;
+            }
+        else if ((ctrl && !shift && k == (u32)'X') || (shift && !ctrl && k == (u32)$2E))
+            {
+            op = (i32)2;
+            }
+        else if ((ctrl && !shift && k == (u32)'V') || (shift && !ctrl && k == (u32)$2D))
+            {
+            op = (i32)3;
+            }
+        }
+    if (op == (i32)0)
+        {
+        return false;
+        }
+    u32 style = (u32)(u64)GetWindowLongPtrA(hwnd, (i32)GWL_STYLE);
+    bool ro = (style & (u32)ES_READONLY) != (u32)0;
+    if (op == (i32)3)
+        {
+        if (!ro && gW32PrivText != (u8*)0)
+            {
+            w32PrivReplace(hwnd, rich, gW32PrivText, rich || (style & (u32)ES_MULTILINE) != (u32)0);
+            }
+        return true;
+        }
+    if (!rich && (style & (u32)ES_PASSWORD) != (u32)0)
+        {
+        return true; // a password is not copied
+        }
+    if (op == (i32)2 && ro)
+        {
+        return true; // a read-only control's cut does nothing, as its own does
+        }
+    u8* t = w32PrivSelText(hwnd, rich);
+    if (t == (u8*)0)
+        {
+        return true;
+        }
+    w32PrivKeep(t);
+    free((pointer)t);
+    if (op == (i32)2)
+        {
+        w32PrivReplace(hwnd, rich, (u8*)"", true);
+        }
+    return true;
+    }
 pointer w32FieldProc(pointer hwnd, u32 msg, pointer wp, pointer lp)
     {
+    if (w32PrivClipMsg(hwnd, msg, wp, false))
+        {
+        return (pointer)0;
+        }
     if (msg == (u32)WM_NCCALCSIZE)
         {
         pointer res = CallWindowProcW(gW32EditProc, hwnd, msg, wp, lp);
@@ -2451,6 +2715,10 @@ class W32TextView : Object
 // these.
 pointer w32RichProc(pointer hwnd, u32 msg, pointer wp, pointer lp)
     {
+    if (w32PrivClipMsg(hwnd, msg, wp, true))
+        {
+        return (pointer)0;
+        }
     if (msg == (u32)WM_CHAR || msg == (u32)$0286 || msg == (u32)$0109) // WM_CHAR, WM_IME_CHAR, WM_UNICHAR
         {
         u32 ch = (u32)(u64)wp;
@@ -2960,6 +3228,10 @@ UXToolbar* w32SearchToolbar(pointer edit)
     }
 pointer w32SearchProc(pointer hwnd, u32 msg, pointer wp, pointer lp)
     {
+    if (w32PrivClipMsg(hwnd, msg, wp, false))
+        {
+        return (pointer)0;
+        }
     if (msg == (u32)WM_KEYDOWN && (u32)(u64)wp == (u32)$0D)
         {
         UXToolbar* tb = w32SearchToolbar(hwnd);
@@ -5252,6 +5524,26 @@ class UXWin32Driver : Object<UXViewDriver>
     i32 clipboardChangeCount(void)
         {
         return (i32)GetClipboardSequenceNumber();
+        }
+    // a clipboard of the app's own (UXPasteboard.setGeneral): the fields' and text views' own cut, copy
+    // and paste go through gW32PrivText while it is on (w32PrivClipMsg)
+    bool clipboardSetPrivate(bool on)
+        {
+        gW32ClipPriv = on;
+        w32PrivKeep((u8*)0);
+        return true;
+        }
+    void clipboardPrivateSetText(u8* s)
+        {
+        w32PrivKeep(s != (u8*)0 ? s : (u8*)"");
+        }
+    u8* clipboardPrivateText(void)
+        {
+        return gW32PrivText;
+        }
+    i32 clipboardPrivateChangeCount(void)
+        {
+        return gW32PrivCount;
         }
     bool windowSetFrame(i32 handle, i32 x, i32 y, i32 w, i32 h)
         {

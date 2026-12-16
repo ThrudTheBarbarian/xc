@@ -9639,6 +9639,18 @@ int ux_ak_test_menu_send(int handle, int key, int shift)
         }
     return [NSApp sendAction:[it action] to:to from:it] ? 1 : 0;
     }
+/* For tests: an action (copy:, cut:, paste:) sent to window `handle`'s first responder, as an Edit menu
+ * item sends it; 1 if it was taken. */
+int ux_ak_test_responder_action(int handle, const char* sel)
+    {
+    if (handle <= 0 || handle >= UX_MAXW || !g_win[handle] || !sel)
+        return 0;
+    NSResponder* r = [g_win[handle] firstResponder];
+    SEL s = sel_registerName(sel);
+    if (!r || ![r respondsToSelector:s])
+        return 0;
+    return [NSApp sendAction:s to:r from:nil] ? 1 : 0;
+    }
 /* For tests: the general pasteboard's text set. */
 void ux_ak_test_pasteboard_set(const char* s)
     {
@@ -10317,6 +10329,147 @@ const char* ux_ak_clip_text(void)
 int ux_ak_clip_count(void)
     {
     return (int)[[NSPasteboard generalPasteboard] changeCount];
+    }
+
+/* A clipboard of the app's own (UXPasteboard.setGeneral with a private board): while it is on, every
+ * NSTextView -- a native text view, a field's editor -- cuts, copies and pastes through a private
+ * NSPasteboard, and the system's general pasteboard is left alone.  NSTextView's own methods are
+ * replaced the first time it goes on, and do just what they did while it is off.  A subclass with a
+ * copy: of its own (a secure field's editor, which copies nothing) keeps it. */
+static NSPasteboard* g_privPb = nil;
+static char* g_priv_text = NULL;
+static IMP g_tv_copy, g_tv_cut, g_tv_paste, g_tv_paste_plain, g_tv_paste_rich, g_tv_validate_ui, g_tv_validate_menu;
+static BOOL ak_priv_copy(NSTextView* tv)
+    {
+    NSRange r = [tv selectedRange];
+    if (r.length == 0 || ![tv isSelectable])
+        return NO;
+    if ([tv isFieldEditor] && [(id)[tv delegate] isKindOfClass:[NSSecureTextField class]])
+        return NO; /* a password is not copied */
+    return [tv writeSelectionToPasteboard:g_privPb types:[tv writablePasteboardTypes]];
+    }
+static void ak_tv_copy(__unsafe_unretained id self, SEL _cmd, __unsafe_unretained id sender)
+    {
+    if (!g_privPb)
+        {
+        ((void (*)(id, SEL, id))g_tv_copy)(self, _cmd, sender);
+        return;
+        }
+    ak_priv_copy((NSTextView*)self);
+    }
+static void ak_tv_cut(__unsafe_unretained id self, SEL _cmd, __unsafe_unretained id sender)
+    {
+    if (!g_privPb)
+        {
+        ((void (*)(id, SEL, id))g_tv_cut)(self, _cmd, sender);
+        return;
+        }
+    NSTextView* tv = (NSTextView*)self;
+    if ([tv isEditable] && ak_priv_copy(tv))
+        [tv delete:sender]; /* the selection goes, as an undoable change the delegate is asked about */
+    }
+static void ak_priv_paste(NSTextView* tv, NSString* type)
+    {
+    if (![tv isEditable])
+        return;
+    if (type)
+        [tv readSelectionFromPasteboard:g_privPb type:type];
+    else
+        [tv readSelectionFromPasteboard:g_privPb];
+    }
+static void ak_tv_paste(__unsafe_unretained id self, SEL _cmd, __unsafe_unretained id sender)
+    {
+    if (!g_privPb)
+        ((void (*)(id, SEL, id))g_tv_paste)(self, _cmd, sender);
+    else
+        ak_priv_paste((NSTextView*)self, nil);
+    }
+static void ak_tv_paste_plain(__unsafe_unretained id self, SEL _cmd, __unsafe_unretained id sender)
+    {
+    if (!g_privPb)
+        ((void (*)(id, SEL, id))g_tv_paste_plain)(self, _cmd, sender);
+    else if ([g_privPb stringForType:NSPasteboardTypeString])
+        ak_priv_paste((NSTextView*)self, NSPasteboardTypeString);
+    }
+static void ak_tv_paste_rich(__unsafe_unretained id self, SEL _cmd, __unsafe_unretained id sender)
+    {
+    if (!g_privPb)
+        ((void (*)(id, SEL, id))g_tv_paste_rich)(self, _cmd, sender);
+    else
+        ak_priv_paste((NSTextView*)self, nil);
+    }
+/* Paste and its kin are there while the private pasteboard holds something the view reads; the rest
+ * as AppKit says. */
+static int ak_priv_paste_item(NSTextView* tv, SEL a)
+    {
+    if (!g_privPb || !(a == @selector(paste:) || a == @selector(pasteAsPlainText:) || a == @selector(pasteAsRichText:)))
+        return -1;
+    if (![tv isEditable])
+        return 0;
+    return [g_privPb availableTypeFromArray:[tv readablePasteboardTypes]] != nil ? 1 : 0;
+    }
+static BOOL ak_tv_validate_ui(__unsafe_unretained id self, SEL _cmd, __unsafe_unretained id item)
+    {
+    int v = ak_priv_paste_item((NSTextView*)self, [item action]);
+    if (v >= 0)
+        return v ? YES : NO;
+    return ((BOOL (*)(id, SEL, id))g_tv_validate_ui)(self, _cmd, item);
+    }
+static BOOL ak_tv_validate_menu(__unsafe_unretained id self, SEL _cmd, __unsafe_unretained id item)
+    {
+    int v = ak_priv_paste_item((NSTextView*)self, [item action]);
+    if (v >= 0)
+        return v ? YES : NO;
+    return ((BOOL (*)(id, SEL, id))g_tv_validate_menu)(self, _cmd, item);
+    }
+static void ak_tv_replace(SEL sel, IMP imp, IMP* old, const char* types)
+    {
+    Class c = [NSTextView class];
+    *old = class_getMethodImplementation(c, sel); /* NSTextView's own, or what it inherits */
+    class_replaceMethod(c, sel, imp, types);
+    }
+int ux_ak_clip_private(int on)
+    {
+    static int replaced = 0;
+    if (on && !replaced)
+        {
+        replaced = 1;
+        ak_tv_replace(@selector(copy:), (IMP)ak_tv_copy, &g_tv_copy, "v@:@");
+        ak_tv_replace(@selector(cut:), (IMP)ak_tv_cut, &g_tv_cut, "v@:@");
+        ak_tv_replace(@selector(paste:), (IMP)ak_tv_paste, &g_tv_paste, "v@:@");
+        ak_tv_replace(@selector(pasteAsPlainText:), (IMP)ak_tv_paste_plain, &g_tv_paste_plain, "v@:@");
+        ak_tv_replace(@selector(pasteAsRichText:), (IMP)ak_tv_paste_rich, &g_tv_paste_rich, "v@:@");
+        ak_tv_replace(@selector(validateUserInterfaceItem:), (IMP)ak_tv_validate_ui, &g_tv_validate_ui, "c@:@");
+        ak_tv_replace(@selector(validateMenuItem:), (IMP)ak_tv_validate_menu, &g_tv_validate_menu, "c@:@");
+        }
+    if (g_privPb)
+        {
+        [g_privPb releaseGlobally];
+        g_privPb = nil;
+        }
+    if (on)
+        g_privPb = [NSPasteboard pasteboardWithUniqueName]; /* starts empty */
+    return 1;
+    }
+void ux_ak_clip_private_set(const char* s)
+    {
+    if (!g_privPb)
+        return;
+    [g_privPb clearContents];
+    [g_privPb setString:ak_ns(s ? s : "") forType:NSPasteboardTypeString];
+    }
+const char* ux_ak_clip_private_text(void)
+    {
+    NSString* t = g_privPb ? [g_privPb stringForType:NSPasteboardTypeString] : nil;
+    if (!t)
+        return NULL;
+    free(g_priv_text);
+    g_priv_text = strdup([t UTF8String] ?: "");
+    return g_priv_text;
+    }
+int ux_ak_clip_private_count(void)
+    {
+    return g_privPb ? (int)[g_privPb changeCount] : 0;
     }
 
 /* ── busy (UXApplication.beginBusy) ──────────────────────────────────────────

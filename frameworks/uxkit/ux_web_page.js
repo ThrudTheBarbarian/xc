@@ -633,6 +633,7 @@
       return enc.length;
     }
     if (req && req.kind === 'uxTv') return textView(req.payload);
+    if (req && req.kind === 'uxClipTest') return clipTest(req.payload);
     if (req && req.kind === 'uxField') return fieldAnswer(req.payload);
     if (req && req.kind === 'uxHtml') return htmlView(req.payload);
     if (req && req.kind === 'uxCamera') return camera(req.payload);
@@ -706,6 +707,7 @@
       return 1;
     }
     if (q.op === 'setsel') { el.setSelectionRange(fieldU16(t, q.start), fieldU16(t, q.start + q.len)); return 1; }
+    if (q.op === 'focus') { if (document.activeElement !== el) el.focus({ preventScroll: true }); return 1; }
     if (q.op === 'text') { // the value now, as UTF-8 (the worker syncs it at once after replace)
       const b = new TextEncoder().encode(t), out = new Uint8Array(q.sab), n = Math.min(b.length, out.length);
       out.set(b.subarray(0, n));
@@ -1685,9 +1687,87 @@
     if (q.op === 'info') return cam ? { stream: !!cam.stream, ready: cam.video.readyState, vw: cam.video.videoWidth, vh: cam.video.videoHeight, pending: cam.pending, samples: cam.samples || 0 } : null;
     return -1;
   };
+  // A CLIPBOARD OF THE APP'S OWN (UXPasteboard.setGeneral with a private board): while it is on, the
+  // page's text inputs and text views cut, copy and paste through clipText here, never the browser's
+  // clipboard.  A copy or a cut goes to the worker as UTF-8 through the ring (type 43: the length, then
+  // type 44: an offset and twenty bytes, four to an int, as a field's text goes); the worker's own writes
+  // come here (uxClipText).  A password is never copied, and an input that is read-only or a view that
+  // is not editable is not changed.
+  let clipOn = false, clipText = null;
+  const clipSent = [];
+  globalThis.uxClipSent = clipSent; // what went to the worker, for a test to read
+  const clipSend = (t) => {
+    clipText = t;
+    clipSent.push(t);
+    if (!globalThis.xccPushEvent) return;
+    const bytes = new TextEncoder().encode(t);
+    globalThis.xccPushEvent(43, bytes.length);
+    for (let off = 0; off < bytes.length; off += 20) {
+      const w = [0, 0, 0, 0, 0];
+      for (let k = 0; k < 20 && off + k < bytes.length; k++) w[k >> 2] |= bytes[off + k] << ((k & 3) * 8);
+      globalThis.xccPushEvent(44, off, w[0], w[1], w[2], w[3], w[4]);
+    }
+  };
+  const clipEvent = (e) => {
+    if (!clipOn) return;
+    const t = e.target && e.target.nodeType === 1 ? e.target : (e.target ? e.target.parentElement : null);
+    const input = t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA') ? t : null;
+    const editable = input ? !input.readOnly && !input.disabled : !!(t && t.isContentEditable);
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.type === 'paste') {
+      if (editable && clipText !== null) document.execCommand('insertText', false, clipText);
+      return;
+    }
+    if (input && input.type === 'password') return;
+    const s = input ? input.value.slice(input.selectionStart, input.selectionEnd) : String(document.getSelection() || '');
+    if (!s) return;
+    clipSend(s);
+    if (e.type === 'cut' && editable) document.execCommand('delete');
+  };
+  document.addEventListener('copy', clipEvent, true);
+  document.addEventListener('cut', clipEvent, true);
+  document.addEventListener('paste', clipEvent, true);
+  // For a test (ux_web_test_clip): the user's copy (op 0), cut (1) or paste (2) at the focused input or
+  // text view, as a ClipboardEvent; what the browser itself does with one nothing took is played against
+  // testSysClip, a stand-in for the browser's clipboard (which a page reads only asynchronously, and with
+  // leave).  Op 3 sets it, 4 reads it into the request's buffer (-1: empty).
+  let testSysClip = null;
+  const clipTest = (q) => {
+    if (q.op === 3) { testSysClip = q.text; return 1; }
+    if (q.op === 4) {
+      if (testSysClip === null) return -1;
+      const enc = new TextEncoder().encode(testSysClip).slice(0, q.sab.byteLength);
+      new Uint8Array(q.sab).set(enc);
+      return enc.length;
+    }
+    const type = q.op === 0 ? 'copy' : q.op === 1 ? 'cut' : 'paste';
+    const el = document.activeElement || document.body;
+    const init = { bubbles: true, cancelable: true };
+    if (type === 'paste' && testSysClip !== null) {
+      init.clipboardData = new DataTransfer();
+      init.clipboardData.setData('text/plain', testSysClip);
+    }
+    const ev = new ClipboardEvent(type, init);
+    el.dispatchEvent(ev);
+    if (ev.defaultPrevented) return 1;
+    const input = el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' ? el : null;
+    if (type === 'paste') {
+      if (testSysClip !== null) document.execCommand('insertText', false, testSysClip);
+      return 1;
+    }
+    const s = input ? input.value.slice(input.selectionStart, input.selectionEnd) : String(document.getSelection() || '');
+    if (s) {
+      testSysClip = s;
+      if (type === 'cut') document.execCommand('delete');
+    }
+    return 1;
+  };
+  const clipSetOn = (on) => { clipOn = !!on; clipText = null; };
+  const clipSetText = (t) => { clipText = String(t); };
   globalThis.uxPage = { notify, camera, notifyAsk, menu: build, menuState: state, fullscreen, close, openTitle: show, onPick: null,
                         popup, closePopup, onPopupPick: null, alert, onAlert: null, download, openFile, pickColor,
-                        textView, htmlView, acc, announce, tips, tipAt };
+                        textView, htmlView, acc, announce, tips, tipAt, clipOn: clipSetOn, clipText: clipSetText, clipTest };
   // The worker's posts (the loader forwards them here).
   const prev = globalThis.xccOnMessage;
   globalThis.xccOnMessage = (p) => {
@@ -1709,6 +1789,8 @@
       link.type = 'image/png';
       link.href = c.toDataURL('image/png');
     }
+    else if (p && p.uxClipOn !== undefined) clipSetOn(p.uxClipOn);   // the clipboard the app's own, or not
+    else if (p && p.uxClipText !== undefined) clipSetText(p.uxClipText); // the app wrote its own clipboard
     else if (p && p.uxClip !== undefined) {      // the worker's copy: a worker has no clipboard, the page does
       try { if (navigator.clipboard) navigator.clipboard.writeText(String(p.uxClip)).catch(() => {}); } catch (e) {}
     }

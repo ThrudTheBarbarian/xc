@@ -885,6 +885,10 @@ i32 ux_ios_appearance_is_dark(void);
 i32 ux_ios_clip_set(u8* s);
 u8* ux_ios_clip_text(void);
 i32 ux_ios_clip_count(void);
+i32 ux_ios_clip_private(i32 on);  // a store for the native fields' and text views' cut, copy, paste
+void ux_ios_clip_private_set(u8* s);
+u8* ux_ios_clip_private_text(void);
+i32 ux_ios_clip_private_count(void);
 
 void ux_ios_set_label_selectable(i32 handle, i32 node, i32 on);
 void ux_ios_set_field_editable(i32 handle, i32 node, i32 on);
@@ -908,6 +912,24 @@ class UXIosDriver : Object<UXViewDriver>
     i32 clipboardChangeCount(void)
         {
         return ux_ios_clip_count();
+        }
+    // a clipboard of the app's own (UXPasteboard.setGeneral): the native fields' and text views' own
+    // cut, copy and paste go through the shim's store while it is on
+    bool clipboardSetPrivate(bool on)
+        {
+        return ux_ios_clip_private(on ? (i32)1 : (i32)0) != (i32)0;
+        }
+    void clipboardPrivateSetText(u8* s)
+        {
+        ux_ios_clip_private_set(s);
+        }
+    u8* clipboardPrivateText(void)
+        {
+        return ux_ios_clip_private_text();
+        }
+    i32 clipboardPrivateChangeCount(void)
+        {
+        return ux_ios_clip_private_count();
         }
     bool appearanceIsDark(void)
         {

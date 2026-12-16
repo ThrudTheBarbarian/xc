@@ -55,6 +55,7 @@ extern void ux_field_overlay_hide(i32 token);
 // answered, 0 when there is none (the toolkit keeps the field's selection then).
 extern i32 ux_field_selection(i32 token, i32* start, i32* length);
 extern i32 ux_field_set_selection(i32 token, i32 start, i32 length);
+extern i32 ux_field_focus(i32 token); // the page's <input> over the field takes the keyboard
 extern i32 ux_field_replace_selection(i32 token, u8* text);
 extern void ux_field_set_text(i32 token, u8* text);       // text set from code while the page's <input> is up
 extern i32 ux_field_text(i32 token, u8* buf, i32 cap);    // the <input>'s text now (UTF-8 bytes), or -1

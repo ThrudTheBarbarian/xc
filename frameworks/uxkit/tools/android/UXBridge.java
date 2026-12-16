@@ -249,6 +249,35 @@ public class UXBridge implements View.OnClickListener, SeekBar.OnSeekBarChangeLi
         searchQuiet--;
     }
     // The keyboard in the search field: opened if iconified, focused, its query selected so typing replaces it.
+    // A clipboard of the app's own (UXPasteboard.setGeneral with a private board): while privClipOn, a
+    // field's and a text view's Cut, Copy and Paste (their text menu, a hardware keyboard's Control keys,
+    // which TextView turns into the same items) go through privClip, and the system clipboard is left
+    // alone.  A password is never copied, and a read-only view (no key listener) is not changed.
+    static boolean privClipOn;
+    static String privClip;
+    static int privClipCount;
+    static void clipPrivate(boolean on) { privClipOn = on; privClip = null; privClipCount++; }
+    static void clipPrivateSet(String s) { privClip = s; privClipCount++; }
+    static boolean clipItem(EditText e, int item) {
+        if (!privClipOn) return false;
+        boolean copy = item == android.R.id.copy, cut = item == android.R.id.cut;
+        boolean paste = item == android.R.id.paste || item == android.R.id.pasteAsPlainText;
+        if (!copy && !cut && !paste) return false;
+        Editable t = e.getText();
+        int s0 = e.getSelectionStart(), s1 = e.getSelectionEnd();
+        int a = Math.max(0, Math.min(s0, s1)), b = Math.max(s0, s1);
+        boolean editable = e.isEnabled() && e.getKeyListener() != null;
+        if (paste) {
+            if (privClip != null && editable) t.replace(a, b, privClip);
+            return true;
+        }
+        if (e.getTransformationMethod() instanceof android.text.method.PasswordTransformationMethod) return true;
+        if (b <= a) return true;
+        privClip = t.subSequence(a, b).toString();
+        privClipCount++;
+        if (cut && editable) t.delete(a, b);
+        return true;
+    }
     static android.widget.EditText searchText(android.widget.SearchView sv) {
         int id = sv.getContext().getResources().getIdentifier("android:id/search_src_text", null, null);
         View v = id != 0 ? sv.findViewById(id) : null;
@@ -1927,6 +1956,15 @@ class UXScroller extends android.widget.ScrollView {
     }
 }
 
+// A field (UXTextField): an EditText whose Cut, Copy and Paste go through the app's own clipboard while it
+// has one (UXBridge.clipItem).
+class UXField extends EditText {
+    UXField(Context c) { super(c); }
+    @Override public boolean onTextContextMenuItem(int item) {
+        return UXBridge.clipItem(this, item) || super.onTextContextMenuItem(item);
+    }
+}
+
 // The native text view (UXTextView): a multi-line EditText whose styles are spans.  The text crosses as
 // UTF-8 bytes (not JNI's modified UTF-8, which splits an emoji in two) and style runs of five ints:
 // byte start, byte length, flags (1 bold, 2 italic, 4 underline, 8 monospace, 64 strikethrough, the
@@ -2221,8 +2259,10 @@ class UXTextEdit extends EditText implements TextWatcher {
         if (tookUndoKey(code, ev) || tookPartKey(code, ev) || tookFormatKey(code, ev)) return true;
         return super.onKeyShortcut(code, ev);
     }
-    // the text menu's Undo and Redo, where a version has them: the toolkit's too
+    // the text menu's Undo and Redo, where a version has them: the toolkit's too; Cut, Copy and Paste
+    // through the app's own clipboard while it has one (UXBridge.clipItem)
     @Override public boolean onTextContextMenuItem(int item) {
+        if (UXBridge.clipItem(this, item)) return true;
         if (item == android.R.id.undo || item == android.R.id.redo) {
             nativeTvUndo(id, item == android.R.id.redo ? 1 : 0);
             return true;

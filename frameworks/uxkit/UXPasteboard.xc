@@ -34,11 +34,14 @@ class UXPasteboard
     Array<UXPasteboardEntry>* entries;
     i32 changeCount;
     bool isGeneral; // the clipboard: its plain text is the system's, where the driver reaches it
+    bool viaDriver; // a private board in the clipboard's place: its plain text is the driver's private
+                    // store, which native text controls copy into and paste from too (setGeneral)
     void init(void)
         {
         entries = new Array();
         changeCount = (i32)0;
         isGeneral = false;
+        viaDriver = false;
         }
 
     static UXPasteboard* general(void)
@@ -53,11 +56,56 @@ class UXPasteboard
     // Put pb in the clipboard's place: general() returns it from now on, so UXKit's own copy and paste
     // (drawn text views, documents, the app's own calls) use it.  A board made with new UXPasteboard()
     // is private: what is copied into it never reaches the system clipboard, and a paste reads only it,
-    // for tests, tours and sandboxed runs.  A native text control's own Cut, Copy and Paste still use the
-    // system's clipboard.  nil puts the system clipboard back (made afresh by the next general()).
+    // for tests, tours and sandboxed runs.  The native text controls' own Cut, Copy and Paste use it too,
+    // where the backend can route them (AppKit, Win32, GTK, the web, iOS, Android): their plain text
+    // lives in the driver's private store while pb is in place, and comes back into pb when it is
+    // replaced.  nil puts the system clipboard back (made afresh by the next general()).
     static void setGeneral(UXPasteboard* pb)
         {
+        UXPasteboard* old = gUXGeneralPasteboard;
+        if (old == pb)
+            {
+            return;
+            }
+        if (old != (UXPasteboard*)0 && old.viaDriver)
+            {
+            // its text comes home from the driver's store, what a native control copied last included
+            u8* t = old.text();
+            u8* keep = t != (u8*)0 ? UXStr.keep(t) : (u8*)0;
+            old.viaDriver = false;
+            if (keep != (u8*)0)
+                {
+                old.setString(keep, (u8*)"public.utf8-plain-text");
+                UXStr.drop(keep);
+                }
+            }
         gUXGeneralPasteboard = pb;
+        bool priv = pb != (UXPasteboard*)0 && !pb.isGeneral;
+        if (gDriver == (UXViewDriver*)0)
+            {
+            return;
+            }
+        callback setPriv bool(bool on) = &gDriver.clipboardSetPrivate;
+        if (!setPriv)
+            {
+            return; // no store: native controls keep the system's clipboard
+            }
+        if (!setPriv(priv) || !priv)
+            {
+            return;
+            }
+        pb.viaDriver = true;
+        // the store starts with what pb holds, so a native paste reads it
+        UXPasteboardEntry* e = pb.entryForType((u8*)"public.utf8-plain-text");
+        if (e == (UXPasteboardEntry*)0)
+            {
+            e = pb.entryForType((u8*)"public.plain-text");
+            }
+        callback put void(u8* s) = &gDriver.clipboardPrivateSetText;
+        if (e != (UXPasteboardEntry*)0 && put)
+            {
+            put(e.data);
+            }
         }
     static bool isPlainText(u8* type)
         {
@@ -67,6 +115,14 @@ class UXPasteboard
     // too), else this pasteboard's own.
     i32 currentChangeCount(void)
         {
+        if (viaDriver && gDriver != (UXViewDriver*)0)
+            {
+            callback p i32(void) = &gDriver.clipboardPrivateChangeCount;
+            if (p)
+                {
+                return p();
+                }
+            }
         if (isGeneral && gDriver != (UXViewDriver*)0)
             {
             callback f i32(void) = &gDriver.clipboardChangeCount;
@@ -129,6 +185,15 @@ class UXPasteboard
         e.data = e.ownData;
         UXStr.drop(old);
         changeCount = changeCount + (i32)1;
+        // a private board in the clipboard's place: its text goes to the driver's store, for a native paste
+        if (viaDriver && UXPasteboard.isPlainText(type) && gDriver != (UXViewDriver*)0)
+            {
+            callback p void(u8* s) = &gDriver.clipboardPrivateSetText;
+            if (p)
+                {
+                p(s);
+                }
+            }
         // the general pasteboard's text goes to the system clipboard, for other apps
         if (isGeneral && UXPasteboard.isPlainText(type) && gDriver != (UXViewDriver*)0)
             {
@@ -147,6 +212,15 @@ class UXPasteboard
 
     u8* stringForType(u8* type)
         {
+        // a private board in the clipboard's place: what the driver's store has (a native copy too)
+        if (viaDriver && UXPasteboard.isPlainText(type) && gDriver != (UXViewDriver*)0)
+            {
+            callback p u8*(void) = &gDriver.clipboardPrivateText;
+            if (p)
+                {
+                return p();
+                }
+            }
         // the general pasteboard's text is what the system clipboard has now (another app's copy too)
         if (isGeneral && UXPasteboard.isPlainText(type) && gDriver != (UXViewDriver*)0)
             {
@@ -165,6 +239,14 @@ class UXPasteboard
         }
     bool hasType(u8* type)
         {
+        if (viaDriver && UXPasteboard.isPlainText(type) && gDriver != (UXViewDriver*)0)
+            {
+            callback p u8*(void) = &gDriver.clipboardPrivateText;
+            if (p)
+                {
+                return p() != (u8*)0;
+                }
+            }
         if (isGeneral && UXPasteboard.isPlainText(type) && gDriver != (UXViewDriver*)0)
             {
             callback f u8*(void) = &gDriver.clipboardText;

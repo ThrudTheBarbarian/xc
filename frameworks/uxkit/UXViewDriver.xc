@@ -733,6 +733,16 @@ protocol UXViewDriver
     optional bool clipboardSetText(u8 * s);
     optional u8* clipboardText(void);
     optional i32 clipboardChangeCount(void);
+    // A clipboard of the app's own in the system's place (UXPasteboard.setGeneral with a private board):
+    // on, the platform's native text controls (fields, text views) cut, copy and paste through a store
+    // of the driver's, which clipboardPrivateSetText, clipboardPrivateText and
+    // clipboardPrivateChangeCount reach, and the system clipboard is left alone; off, they use the
+    // system's again and the store is emptied.  false where the backend cannot: its native controls go
+    // on using the system clipboard.
+    optional bool clipboardSetPrivate(bool on);
+    optional void clipboardPrivateSetText(u8 * s);
+    optional u8* clipboardPrivateText(void);
+    optional i32 clipboardPrivateChangeCount(void);
     // The same, the window sliding to it where the platform animates a resize (AppKit).  Optional: without
     // it UXWindow.setFrameAnimated is setFrame.
     optional bool windowSetFrameAnimated(i32 handle, i32 x, i32 y, i32 w, i32 h);

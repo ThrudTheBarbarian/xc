@@ -260,6 +260,115 @@ int ux_gtk_clip_count(void)
     clip_board();
     return g_clip_count;
     }
+/* A clipboard of the app's own (UXPasteboard.setGeneral with a private board): while g_priv_on, a field's
+ * GtkText and a text view's GtkTextView cut, copy and paste through g_priv_text -- their copy-clipboard,
+ * cut-clipboard and paste-clipboard signals, which their keys, their context menus' clipboard actions and
+ * the Edit menu's roles all emit -- and the display's clipboard is left alone.  A password is never
+ * copied, and a read-only widget is not changed. */
+static int g_priv_on = 0;
+static char* g_priv_text = NULL;
+static int g_priv_count = 0;
+static void priv_keep(const char* s)
+    {
+    free(g_priv_text);
+    g_priv_text = s ? strdup(s) : NULL;
+    g_priv_count++;
+    }
+static void priv_text_copy(GtkText* t, gpointer cut)
+    {
+    if (!g_priv_on)
+        return;
+    g_signal_stop_emission_by_name(t, cut ? "cut-clipboard" : "copy-clipboard");
+    if (!gtk_text_get_visibility(t))
+        return;
+    GtkEditable* e = GTK_EDITABLE(t);
+    int a, b;
+    if (!gtk_editable_get_selection_bounds(e, &a, &b))
+        return;
+    char* s = gtk_editable_get_chars(e, a, b);
+    priv_keep(s);
+    g_free(s);
+    if (cut && gtk_editable_get_editable(e))
+        gtk_editable_delete_selection(e);
+    }
+static void priv_text_paste(GtkText* t, gpointer d)
+    {
+    if (!g_priv_on)
+        return;
+    g_signal_stop_emission_by_name(t, "paste-clipboard");
+    GtkEditable* e = GTK_EDITABLE(t);
+    if (!g_priv_text || !gtk_editable_get_editable(e))
+        return;
+    gtk_editable_delete_selection(e);
+    int pos = gtk_editable_get_position(e);
+    gtk_editable_insert_text(e, g_priv_text, -1, &pos);
+    gtk_editable_set_position(e, pos);
+    }
+static void priv_tv_copy(GtkTextView* tv, gpointer cut)
+    {
+    if (!g_priv_on)
+        return;
+    g_signal_stop_emission_by_name(tv, cut ? "cut-clipboard" : "copy-clipboard");
+    GtkTextBuffer* b = gtk_text_view_get_buffer(tv);
+    GtkTextIter s, e;
+    if (!gtk_text_buffer_get_selection_bounds(b, &s, &e))
+        return;
+    char* t = gtk_text_buffer_get_text(b, &s, &e, FALSE);
+    priv_keep(t);
+    g_free(t);
+    if (cut)
+        gtk_text_buffer_delete_selection(b, TRUE, gtk_text_view_get_editable(tv));
+    }
+static void priv_tv_paste(GtkTextView* tv, gpointer d)
+    {
+    if (!g_priv_on)
+        return;
+    g_signal_stop_emission_by_name(tv, "paste-clipboard");
+    GtkTextBuffer* b = gtk_text_view_get_buffer(tv);
+    if (!g_priv_text || !gtk_text_view_get_editable(tv))
+        return;
+    gtk_text_buffer_begin_user_action(b);
+    gtk_text_buffer_delete_selection(b, TRUE, TRUE);
+    gtk_text_buffer_insert_interactive_at_cursor(b, g_priv_text, -1, TRUE);
+    gtk_text_buffer_end_user_action(b);
+    gtk_text_view_scroll_mark_onscreen(tv, gtk_text_buffer_get_insert(b));
+    }
+/* the handlers on a field's GtkText (the entry's delegate) or a text view */
+static void priv_hook(GtkWidget* w)
+    {
+    if (GTK_IS_TEXT_VIEW(w))
+        {
+        g_signal_connect(w, "copy-clipboard", G_CALLBACK(priv_tv_copy), GINT_TO_POINTER(0));
+        g_signal_connect(w, "cut-clipboard", G_CALLBACK(priv_tv_copy), GINT_TO_POINTER(1));
+        g_signal_connect(w, "paste-clipboard", G_CALLBACK(priv_tv_paste), NULL);
+        return;
+        }
+    GtkEditable* d = GTK_IS_EDITABLE(w) ? gtk_editable_get_delegate(GTK_EDITABLE(w)) : NULL;
+    GtkWidget* t = d && GTK_IS_TEXT(d) ? GTK_WIDGET(d) : GTK_IS_TEXT(w) ? w : NULL;
+    if (!t)
+        return;
+    g_signal_connect(t, "copy-clipboard", G_CALLBACK(priv_text_copy), GINT_TO_POINTER(0));
+    g_signal_connect(t, "cut-clipboard", G_CALLBACK(priv_text_copy), GINT_TO_POINTER(1));
+    g_signal_connect(t, "paste-clipboard", G_CALLBACK(priv_text_paste), NULL);
+    }
+int ux_gtk_clip_private(int on)
+    {
+    g_priv_on = on ? 1 : 0;
+    priv_keep(NULL);
+    return 1;
+    }
+void ux_gtk_clip_private_set(const char* s)
+    {
+    priv_keep(s ? s : "");
+    }
+const char* ux_gtk_clip_private_text(void)
+    {
+    return g_priv_text;
+    }
+int ux_gtk_clip_private_count(void)
+    {
+    return g_priv_count;
+    }
 /* ---- the appearance (UXApplication.isDarkAppearance) ----------------------------------------------
  * Dark where any of the desktop's signs says so: GTK_THEME naming a dark variant, GtkSettings'
  * gtk-application-prefer-dark-theme, a theme whose name says dark (Adwaita-dark), or GNOME's
@@ -3424,6 +3533,7 @@ void ux_gtk_make_field(int handle, int node, int x, int y, int w, int h,
     gtk_event_controller_set_propagation_phase(kc, GTK_PHASE_CAPTURE); // before the entry's own text widget
     g_signal_connect(kc, "key-pressed", G_CALLBACK(entry_key_cb), e);
     gtk_widget_add_controller(e, kc);
+    priv_hook(e);
     park(handle, node, e, x, y, w, h);
     }
 /* The app's text into the entry now (UXTextField.setText), with no change report: 1 when what it shows
@@ -6390,6 +6500,25 @@ void ux_gtk_test_window_key_mods(int handle, int keyval, int shift)
     }
 /* For tests: a key with modifiers (1 Shift, 2 Control) as GTK delivers a real one: to the focused text
  * view's controller, or, no native widget focused, to the window's Tab capture, then its key controller. */
+/* For tests: the main context turned for ms (a paste reads another app's clipboard asynchronously). */
+void ux_gtk_test_spin(int ms)
+    {
+    gint64 until = g_get_monotonic_time() + (gint64)ms * 1000;
+    while (g_get_monotonic_time() < until)
+        g_main_context_iteration(NULL, FALSE);
+    }
+/* For tests: the focused widget's own clipboard action in window `handle` (clipboard.copy, .cut,
+ * .paste), as its context menu or a key binding runs it; 1 if there was one to run. */
+int ux_gtk_test_clip_action(int handle, const char* role)
+    {
+    if (handle < 0 || handle >= UXGTK_MAXW || !gWin[handle] || !role)
+        return 0;
+    GtkWidget* f = gtk_root_get_focus(GTK_ROOT(gWin[handle]));
+    if (!f || !(GTK_IS_TEXT(f) || GTK_IS_TEXT_VIEW(f)))
+        return 0;
+    const char* act = strcmp(role, "copy") == 0 ? "clipboard.copy" : strcmp(role, "cut") == 0 ? "clipboard.cut" : "clipboard.paste";
+    return gtk_widget_activate_action(f, act, NULL) ? 1 : 0;
+    }
 void ux_gtk_test_key_mods(int handle, int keyval, int mods)
     {
     if (handle < 0 || handle >= UXGTK_MAXW || !gWin[handle])
@@ -6457,6 +6586,7 @@ void ux_gtk_make_textview(int handle, int node, int x, int y, int w, int h)
     gtk_event_controller_set_propagation_phase(keys, GTK_PHASE_CAPTURE);
     g_signal_connect(keys, "key-pressed", G_CALLBACK(tv_key), tv);
     gtk_widget_add_controller(tw, keys);
+    priv_hook(tw);
     gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(sw), tw);
     park(handle, node, sw, x, y, w, h);
     gTv[handle][node] = tv;

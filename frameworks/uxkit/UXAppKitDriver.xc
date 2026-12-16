@@ -1140,6 +1140,10 @@ i32 ux_ak_window_set_frame_animated(i32 handle, i32 x, i32 y, i32 w, i32 h);
 i32 ux_ak_clip_set(u8* s);
 u8* ux_ak_clip_text(void);
 i32 ux_ak_clip_count(void);
+i32 ux_ak_clip_private(i32 on);        // a private NSPasteboard for native text views' cut, copy, paste
+void ux_ak_clip_private_set(u8* s);
+u8* ux_ak_clip_private_text(void);
+i32 ux_ak_clip_private_count(void);
 void ux_ak_set_label_selectable(i32 handle, i32 node, i32 on);
 void ux_ak_set_field_editable(i32 handle, i32 node, i32 on);
 void ux_ak_set_focus_hook(pointer fn);
@@ -2489,6 +2493,24 @@ class UXAppKitDriver : Object<UXViewDriver>
     i32 clipboardChangeCount(void)
         {
         return ux_ak_clip_count();
+        }
+    // a clipboard of the app's own (UXPasteboard.setGeneral): every NSTextView (a field's editor too)
+    // cuts, copies and pastes through a private NSPasteboard while it is on
+    bool clipboardSetPrivate(bool on)
+        {
+        return ux_ak_clip_private(on ? (i32)1 : (i32)0) != (i32)0;
+        }
+    void clipboardPrivateSetText(u8* s)
+        {
+        ux_ak_clip_private_set(s);
+        }
+    u8* clipboardPrivateText(void)
+        {
+        return ux_ak_clip_private_text();
+        }
+    i32 clipboardPrivateChangeCount(void)
+        {
+        return ux_ak_clip_private_count();
         }
     void appearanceSet(i32 mode)
         {

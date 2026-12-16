@@ -95,6 +95,7 @@
       }
     return true;
   };
+  let clipPriv = false; // the clipboard is the app's own (ux_web_clip_private)
   const wins = new Map();
   let nextH = 1, target = 0, front = 0;
   // Settings PERSIST: on a plain page straight to localStorage; in the worker run loop (no
@@ -399,14 +400,29 @@
     },
     // THE CLIPBOARD (UXPasteboard.general): the page's navigator.clipboard (a worker has none: the page
     // writes it).  The browser reads the clipboard only asynchronously, with leave, so a paste reads the
-    // app's own pasteboard; a copy reaches other apps.
+    // app's own pasteboard; a copy reaches other apps.  While the clipboard is the app's own
+    // (ux_web_clip_private), the text goes to the page's store instead, for its inputs' paste.
     ux_web_clip_set: (p) => {
       const t = cstr(p);
+      if (clipPriv) {
+        if (globalThis.xccPost && globalThis.xccRequest) globalThis.xccPost({ uxClipText: t });
+        else if (globalThis.uxPage && globalThis.uxPage.clipText) globalThis.uxPage.clipText(t);
+        return 1;
+      }
       try {
         if (globalThis.navigator && navigator.clipboard && navigator.clipboard.writeText) { navigator.clipboard.writeText(t).catch(() => {}); return 1; }
         if (globalThis.xccPost) { globalThis.xccPost({ uxClip: t }); return 1; }
       } catch (e) {}
       return 0;
+    },
+    // A CLIPBOARD OF THE APP'S OWN (UXPasteboard.setGeneral with a private board): on, the page's text
+    // inputs and text views cut, copy and paste through a store of the page's (ux_web_page.js), and the
+    // browser's clipboard is left alone; off, they use the browser's again.
+    ux_web_clip_private: (on) => {
+      clipPriv = !!on;
+      if (globalThis.xccPost && globalThis.xccRequest) globalThis.xccPost({ uxClipOn: clipPriv ? 1 : 0 });
+      else if (globalThis.uxPage && globalThis.uxPage.clipOn) globalThis.uxPage.clipOn(clipPriv);
+      return 1;
     },
     // THE APPEARANCE (UXApplication.isDarkAppearance): prefers-color-scheme on the page; in a worker
     // the page's answer at start (later changes come as ring type 29).
@@ -523,6 +539,7 @@
       return 1;
     },
     ux_field_set_selection: (token, start, len) => fieldAsk({ op: 'setsel', token, start, len }) > 0 ? 1 : 0,
+    ux_field_focus: (token) => fieldAsk({ op: 'focus', token }) > 0 ? 1 : 0,
     ux_field_replace_selection: (token, tp) => {
       const m = U8(); let e = tp >>> 0; while (m[e]) e++;
       return fieldAsk({ op: 'replace', token, text: new TextDecoder().decode(m.slice(tp >>> 0, e)) }) > 0 ? 1 : 0;
@@ -595,6 +612,21 @@
     ux_tv_set_typing: (win, node, flags, colour, size) => tvAsk({ op: 'typing', id: win * 4096 + node, flags, colour, size }),
     ux_tv_focus: (win, node) => tvAsk({ op: 'focus', id: win * 4096 + node }),
     ux_tv_has_focus: (win, node) => tvAsk({ op: 'hasFocus', id: win * 4096 + node }),
+    // a test's copy, cut or paste at the page's focused input (op 0-2), and the page's stand-in for the
+    // browser's clipboard: set (3), read into out (4; its length, -1 empty)
+    ux_web_test_clip: (op, p, out, cap) => {
+      const q = { op };
+      if (op === 3) q.text = cstr(p);
+      if (op === 4) q.sab = tvBuf(Math.max(cap - 1, 1));
+      const n = (globalThis.xccRequest && globalThis.xccPost) ? globalThis.xccRequest('uxClipTest', q)
+              : (globalThis.uxPage && globalThis.uxPage.clipTest) ? globalThis.uxPage.clipTest(q) : -1;
+      if (op === 4 && n >= 0) {
+        const m = U8();
+        m.set(new Uint8Array(q.sab).slice(0, n), out >>> 0);
+        m[(out >>> 0) + n] = 0;
+      }
+      return n;
+    },
     ux_tv_test_type: (win, node, p) => {
       const m = U8(); let e = p >>> 0;
       while (m[e]) e++;

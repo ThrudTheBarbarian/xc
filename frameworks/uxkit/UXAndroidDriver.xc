@@ -890,6 +890,10 @@ class UXAndroidFileSink : UXFileSink
 i32 ux_and_clip_set(u8* s);
 u8* ux_and_clip_text(void);
 i32 ux_and_clip_count(void);
+i32 ux_and_clip_private(i32 on);  // the bridge's store for the fields' and text views' cut, copy, paste
+void ux_and_clip_private_set(u8* s);
+u8* ux_and_clip_private_text(void);
+i32 ux_and_clip_private_count(void);
 
 void ux_and_textview_set_editable(i32 handle, i32 node, i32 on);
 void ux_and_textview_set_embedded(i32 handle, i32 node, i32 on);
@@ -917,6 +921,24 @@ class UXAndroidDriver : Object<UXViewDriver>
     i32 clipboardChangeCount(void)
         {
         return ux_and_clip_count();
+        }
+    // a clipboard of the app's own (UXPasteboard.setGeneral): the fields' and text views' own Cut, Copy
+    // and Paste go through the bridge's store while it is on
+    bool clipboardSetPrivate(bool on)
+        {
+        return ux_and_clip_private(on ? (i32)1 : (i32)0) != (i32)0;
+        }
+    void clipboardPrivateSetText(u8* s)
+        {
+        ux_and_clip_private_set(s);
+        }
+    u8* clipboardPrivateText(void)
+        {
+        return ux_and_clip_private_text();
+        }
+    i32 clipboardPrivateChangeCount(void)
+        {
+        return ux_and_clip_private_count();
         }
     bool appearanceIsDark(void)
         {

@@ -168,6 +168,71 @@ int ux_ios_clip_count(void)
     {
     return (int)[UIPasteboard generalPasteboard].changeCount;
     }
+/* A clipboard of the app's own (UXPasteboard.setGeneral with a private board): while it is on, the native
+ * fields and text views cut, copy and paste through gPrivText -- their edit menu's actions and a hardware
+ * keyboard's Command keys -- and UIPasteboard's general pasteboard is left alone.  A cut and a paste go in
+ * as the user's typing does (the delegate asked, the change reported); a password is never copied. */
+static int gPrivOn = 0;
+static NSString* gPrivText = nil;
+static int gPrivCount = 0;
+static char* gPrivC = NULL;
+static void ios_priv_keep(NSString* t)
+    {
+    gPrivText = t;
+    gPrivCount++;
+    }
+/* 1 when it was taken (the private clipboard is on), 0 for UIKit's own */
+static int ios_priv_copy(UIResponder<UITextInput>* t, BOOL editable, BOOL secure, int cut)
+    {
+    if (!gPrivOn)
+        return 0;
+    UITextRange* r = t.selectedTextRange;
+    if (!r || r.isEmpty || secure)
+        return 1;
+    ios_priv_keep([t textInRange:r] ?: @"");
+    if (cut && editable)
+        [t insertText:@""]; /* just the selection, as typing over it does: no smart delete of a space beside it */
+    return 1;
+    }
+static int ios_priv_paste(UIResponder<UITextInput>* t, BOOL editable)
+    {
+    if (!gPrivOn)
+        return 0;
+    if (gPrivText && editable)
+        [t insertText:gPrivText];
+    return 1;
+    }
+/* Paste is there while the private clipboard holds text */
+static int ios_priv_can(SEL a, int* ok)
+    {
+    if (!gPrivOn || !(a == @selector(paste:)))
+        return 0;
+    *ok = gPrivText != nil;
+    return 1;
+    }
+int ux_ios_clip_private(int on)
+    {
+    gPrivOn = on ? 1 : 0;
+    gPrivText = nil;
+    gPrivCount++;
+    return 1;
+    }
+void ux_ios_clip_private_set(const char* s)
+    {
+    ios_priv_keep([NSString stringWithUTF8String:(s ? s : "")] ?: @"");
+    }
+const char* ux_ios_clip_private_text(void)
+    {
+    if (!gPrivText)
+        return NULL;
+    free(gPrivC);
+    gPrivC = strdup([gPrivText UTF8String] ?: "");
+    return gPrivC;
+    }
+int ux_ios_clip_private_count(void)
+    {
+    return gPrivCount;
+    }
 /* The appearance (UXApplication.isDarkAppearance): the window's trait collection; a drawing view hears
  * when it changes (traitCollectionDidChange:) and tells the neutral layer. */
 static void (*g_appearance_fn)(void) = NULL;
@@ -1830,6 +1895,28 @@ void ux_ios_set_field_key_hooks(void* fn)
 - (BOOL)uxFieldKey:(int)k;
 @end
 @implementation UXNativeField
+- (void)copy:(id)sender
+    {
+    if (!ios_priv_copy(self, self.isEnabled, self.isSecureTextEntry, 0))
+        [super copy:sender];
+    }
+- (void)cut:(id)sender
+    {
+    if (!ios_priv_copy(self, self.isEnabled, self.isSecureTextEntry, 1))
+        [super cut:sender];
+    }
+- (void)paste:(id)sender
+    {
+    if (!ios_priv_paste(self, self.isEnabled))
+        [super paste:sender];
+    }
+- (BOOL)canPerformAction:(SEL)action withSender:(id)sender
+    {
+    int ok = 0;
+    if (ios_priv_can(action, &ok))
+        return ok && self.isEnabled ? YES : NO;
+    return [super canPerformAction:action withSender:sender];
+    }
 - (BOOL)uxFieldKey:(int)k
     {
     return gFieldKey && gFieldKey((int)(self.tag >> 8), (int)(self.tag & 0xFF), k) ? YES : NO;
@@ -4710,6 +4797,28 @@ void ux_ios_textview_set_edge_hook(void* fn)
 - (BOOL)uxExtendForKey:(long)code;
 @end
 @implementation UXNativeTextView
+- (void)copy:(id)sender
+    {
+    if (!ios_priv_copy(self, self.isEditable, self.isSecureTextEntry, 0))
+        [super copy:sender];
+    }
+- (void)cut:(id)sender
+    {
+    if (!ios_priv_copy(self, self.isEditable, self.isSecureTextEntry, 1))
+        [super cut:sender];
+    }
+- (void)paste:(id)sender
+    {
+    if (!ios_priv_paste(self, self.isEditable))
+        [super paste:sender];
+    }
+- (BOOL)canPerformAction:(SEL)action withSender:(id)sender
+    {
+    int ok = 0;
+    if (ios_priv_can(action, &ok))
+        return ok && self.isEditable ? YES : NO;
+    return [super canPerformAction:action withSender:sender];
+    }
 - (NSUndoManager*)undoManager { return self.uxUndo; }
 /* The placeholder: shown while the text is empty, at the text's own inset. */
 - (void)uxSyncPlaceholder
@@ -5504,6 +5613,17 @@ void ux_ios_test_press_command(int handle, int code, const char* chars, int shif
     }
 /* the rigs': a hardware key with modifiers (1 Shift, 2 Control), as UIKit routes it to the first
  * responder: the drawn content's key to the toolkit, or a text view's Control-Tab */
+/* For tests: the main run loop turned for ms (what an action posted is delivered). */
+void ux_ios_test_spin(int ms)
+    {
+    [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:ms / 1000.0]];
+    }
+/* For tests: an edit action (copy:, cut:, paste:) sent to the first responder, as the edit menu sends it;
+ * 1 if one took it. */
+int ux_ios_test_responder_action(const char* sel)
+    {
+    return [[UIApplication sharedApplication] sendAction:sel_registerName(sel) to:nil from:nil forEvent:nil] ? 1 : 0;
+    }
 void ux_ios_test_press_mods(int handle, int code, int mods)
     {
     if (handle < 0 || handle >= UXIOS_MAXW)

@@ -84,10 +84,16 @@ system clipboard, and a paste reads only it. Use it for tests, tours and
 sandboxed runs, so they leave the user's clipboard alone. Its change count is
 its own.
 
-`setGeneral(nil)` puts the system clipboard back; the next `general()` makes
-it afresh.
+The native text controls use it too: a field's and a text view's own Cut, Copy
+and Paste, from their keys, their context menu or the Edit menu, go through the
+private board on AppKit, Win32, GTK, the web, iOS and Android. What a native
+control copies, `pb.text()` reads, and what the app writes to `pb` a native paste
+puts in. A password field still copies nothing, and a read-only control is not
+changed.
 
-A native text control's own Cut, Copy and Paste still use the system clipboard.
+`setGeneral(nil)` puts the system clipboard back; the next `general()` makes
+it afresh. The board keeps the last text a native control copied into it, and
+the native controls use the system clipboard again.
 
 ```c
 UXPasteboard.setGeneral(new UXPasteboard());   // copies stay in the app

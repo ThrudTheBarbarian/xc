@@ -105,6 +105,7 @@ i32 ux_web_camera_open(i32 facing); // UXCamera: getUserMedia on the page; ring 
 i32 ux_web_camera_frame(u8* buf, i32 cap, i32* w, i32* h);
 i32 ux_web_languages(u8* buf, i32 cap); // navigator.languages, comma-separated; its length
 i32 ux_web_clip_set(u8* s);              // the page's navigator.clipboard.writeText (UXPasteboard.general)
+i32 ux_web_clip_private(i32 on);        // the page's inputs cut, copy and paste through a store of its own
 i32 ux_web_dark(void);                  // prefers-color-scheme: dark (1), as the page has it
 i32 ux_web_reduced_motion(void);        // prefers-reduced-motion: reduce (1), as the page has it
 void ux_web_camera_close(void);
@@ -146,6 +147,91 @@ class UXWebDriver : Object<UXViewDriver>
     bool clipboardSetText(u8* s)
         {
         return ux_web_clip_set(s) != (i32)0;
+        }
+    // A clipboard of the app's own (UXPasteboard.setGeneral): the page's text inputs and text views cut,
+    // copy and paste through a store of the page's while it is on.  What they copy comes back here (ring
+    // types 43 and 44) into gWebClipText; what the app writes goes to the page (ux_web_clip_set).
+    bool clipboardSetPrivate(bool on)
+        {
+        gWebClipPriv = on;
+        self.clipKeep((u8*)0, (i32)0);
+        return ux_web_clip_private(on ? (i32)1 : (i32)0) != (i32)0;
+        }
+    void clipboardPrivateSetText(u8* s)
+        {
+        u8* t = s != (u8*)0 ? s : (u8*)"";
+        i32 n = (i32)0;
+        while (t[n] != (u8)0)
+            {
+            n = n + (i32)1;
+            }
+        self.clipKeep(t, n);
+        ux_web_clip_set(t);
+        }
+    u8* clipboardPrivateText(void)
+        {
+        return gWebClipText;
+        }
+    i32 clipboardPrivateChangeCount(void)
+        {
+        return gWebClipCount;
+        }
+    void clipKeep(u8* t, i32 n)
+        {
+        if (gWebClipText != (u8*)0)
+            {
+            free((pointer)gWebClipText);
+            gWebClipText = (u8*)0;
+            }
+        if (t != (u8*)0)
+            {
+            gWebClipText = (u8*)malloc((u32)(n + (i32)1));
+            for (i32 k = (i32)0; k < n; k = k + (i32)1)
+                {
+                gWebClipText[k] = t[k];
+                }
+            gWebClipText[n] = (u8)0;
+            }
+        gWebClipCount = gWebClipCount + (i32)1;
+        }
+    // The page's input copied (ring type 43: the UTF-8 length; 44: an offset and twenty bytes)
+    void clipTextBegin(i32 len)
+        {
+        if (gWebClipIn != (u8*)0)
+            {
+            free((pointer)gWebClipIn);
+            }
+        gWebClipIn = (u8*)malloc((u32)((len < (i32)0 ? (i32)0 : len) + (i32)1));
+        gWebClipInLen = len < (i32)0 ? (i32)0 : len;
+        gWebClipInGot = (i32)0;
+        if (gWebClipInLen == (i32)0)
+            {
+            self.clipKeep(gWebClipIn, (i32)0);
+            }
+        }
+    void clipTextPiece(i32* r)
+        {
+        if (gWebClipIn == (u8*)0)
+            {
+            return;
+            }
+        i32 off = r[1];
+        for (i32 k = (i32)0; k < (i32)20; k = k + (i32)1)
+            {
+            i32 at = off + k;
+            if (at >= gWebClipInLen)
+                {
+                break;
+                }
+            gWebClipIn[at] = (u8)((r[(i32)2 + k / (i32)4] >> ((k % (i32)4) * (i32)8)) & (i32)$FF);
+            gWebClipInGot = gWebClipInGot + (i32)1;
+            }
+        if (gWebClipInGot >= gWebClipInLen)
+            {
+            self.clipKeep(gWebClipIn, gWebClipInLen);
+            free((pointer)gWebClipIn);
+            gWebClipIn = (u8*)0;
+            }
         }
     bool appearanceIsDark(void)
         {
@@ -894,6 +980,14 @@ class UXWebDriver : Object<UXViewDriver>
     i32 gWebFieldInLen;
     i32 gWebFieldInGot;
     u8* gWebFieldShown; // the text the page's <input> has, as far as this side knows
+    // A clipboard of the app's own (clipboardSetPrivate): on, its text (what the page's inputs copied
+    // last, or the app wrote), its change count, and a copy arriving through the ring (types 43, 44).
+    bool gWebClipPriv;
+    u8* gWebClipText;
+    i32 gWebClipCount;
+    u8* gWebClipIn;
+    i32 gWebClipInLen;
+    i32 gWebClipInGot;
     // A field gains the keyboard: ask the page to put a real <input> over it, for IME, selection and
     // a mobile keyboard, which a canvas cannot give.  It loses it: take the input away.
     void fieldOverlay(WebTree* t, i32 obj, WebField* f, bool begin)
@@ -939,6 +1033,32 @@ class UXWebDriver : Object<UXViewDriver>
     i32 fieldGetSelection(pointer ed, i32 handle, i32 node, i32* start, i32* length)
         {
         return self.webFieldIs(handle, node) ? ux_field_selection(gWebFieldToken, start, length) : (i32)0;
+        }
+    // The field's text set from code while the page's <input> is up: there now, not at the next frame,
+    // so a selection set after it is set in the new text.  1 when the input's text changed, 2 when it
+    // had it already, 0 when the field has no input here (it is drawn: the frame shows it).
+    i32 fieldSetText(pointer ed, i32 handle, i32 node, u8* text)
+        {
+        if (!self.webFieldIs(handle, node) || text == (u8*)0)
+            {
+            return (i32)0;
+            }
+        if (gWebFieldShown != (u8*)0 && UXStr.same(gWebFieldShown, text))
+            {
+            return (i32)2;
+            }
+        self.noteFieldShown(text);
+        ux_field_set_text(gWebFieldToken, text);
+        return (i32)1;
+        }
+    // The field made the first responder from code: the page's <input> over it (put there, focused, as
+    // its editing began) has the keyboard, not the canvas.
+    void fieldFocus(pointer ed, i32 handle, i32 node)
+        {
+        if (self.webFieldIs(handle, node))
+            {
+            ux_field_focus(gWebFieldToken);
+            }
         }
     i32 fieldSetSelection(pointer ed, i32 handle, i32 node, i32 start, i32 length)
         {
@@ -2512,6 +2632,18 @@ class UXWebDriver : Object<UXViewDriver>
         else if (t == (i32)6)
             {
             self.webPresentAll();
+            ev.kind = (u8)UXEventNone;
+            }
+        else if (t == (i32)43)
+            {
+            // the page's input copied into the app's own clipboard: the UTF-8 length that follows
+            self.clipTextBegin(r[1]);
+            ev.kind = (u8)UXEventNone;
+            }
+        else if (t == (i32)44)
+            {
+            // ...and a piece of it: an offset, then 20 bytes, four to an int
+            self.clipTextPiece(r);
             ev.kind = (u8)UXEventNone;
             }
         else if (t == (i32)12)
