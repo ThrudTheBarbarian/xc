@@ -100,8 +100,17 @@ void finish(void)
     ux_ios_quit(gFails == (i32)0 ? (i32)0 : (i32)1);
     }
 
+// Nothing left presented over the app (a sheet whose dismissal was lost would stay, dimming it).
+bool nothingPresented(UXWindow* w, UXButton* b)
+    {
+    u8 out[256];
+    ux_ios_test_control_tint(w.handle, (i32)b.index, &out[0], (i32)256);
+    return has(&out[0], (u8*)"presented=0");
+    }
+
 void afterClose(void)
     {
+    ck(nothingPresented(gFirst, gGo), "after the second closes, nothing is left presented over the app");
     ck(tintOk(gFirst, gGo, (u8*)"Go"), "after the second closes, the first window's button is enabled and not dimmed");
     UXImage* img = gFirst.snapshot((UXRect*)0);
     ck(img != (UXImage*)0 && blue(centre(img, (u8*)"Go", (i32)20, (i32)20)), "after the second closes, the first window's button is blue in its snapshot");
@@ -160,6 +169,24 @@ void testBody(void)
     gFirst.displayAll();
 
     u8* variant = getenv((u8*)"UX_VARIANT");
+    if (variant != (u8*)0 && has(variant, (u8*)"popover"))
+        {
+        // a popover (a half sheet on a phone) opened, left to show, then closed and the second window
+        // opened and photographed in one turn, with no return to the run loop between
+        gSheet = new UXWindow();
+        gSheet.openPopover(UXGeom.make((i16)0, (i16)0, (i16)300, (i16)200), new UXView(), gFirst, UXGeom.make((i16)20, (i16)20, (i16)100, (i16)44), (i32)UX_EDGE_BOTTOM);
+        app.addWindow(gSheet);
+        if (has(variant, (u8*)"turn"))
+            {
+            // all in one turn: the popover opened, photographed and closed before it is even up
+            UXImage* shot = gSheet.snapshot((UXRect*)0);
+            Stdio.printf("  (the popover photographed: %s)\n", shot != (UXImage*)0 ? (u8*)"yes" : (u8*)"no");
+            closePopoverThenSecond();
+            return;
+            }
+        ux_ios_test_call_later((pointer)&closePopoverThenSecond, (i32)1200);
+        return;
+        }
     if (variant != (u8*)0)
         {
         Stdio.printf("variant %s\n", variant);
@@ -173,6 +200,16 @@ void testBody(void)
             }
         }
     openSecond();
+    }
+
+void closePopoverThenSecond(void)
+    {
+    gSheet.close();
+    gSheet = (UXWindow*)0;
+    openSecond();
+    ck(tintOk(gSecond, gBack, (u8*)"Back, in the turn the popover closed"), "in the turn the popover closed: Back is enabled and not dimmed");
+    UXImage* img = gSecond.snapshot((UXRect*)0);
+    ck(img != (UXImage*)0 && blue(centre(img, (u8*)"Back", (i32)20, (i32)20)), "in the turn the popover closed: Back is blue in the snapshot");
     }
 
 void closeSheetThenSecond(void)

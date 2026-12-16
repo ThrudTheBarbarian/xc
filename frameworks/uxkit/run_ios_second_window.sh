@@ -43,11 +43,14 @@ UDID=$(xcrun simctl list devices available | grep -m1 "iPhone 16 Pro (" | grep -
 [ -n "$UDID" ] || UDID=$(xcrun simctl list devices available | grep -m1 "iPhone" | grep -oE "[0-9A-F-]{36}")
 ux_sim_boot "$UDID"
 xcrun simctl install "$UDID" "$APP"
-# Twice: a second window over the first; and one opened while a sheet is up over the first, its
-# snapshot taken in the turn its page was set.  Each holds the second window up for a moment after
+# Four times: a second window over the first; one opened while a sheet is up over the first, its
+# snapshot taken in the turn its page was set; one opened, checked and photographed in the turn a
+# popover (a half sheet on a phone) over the first was closed, with no return to the run loop between;
+# and the same with the popover opened, photographed and closed in that turn too.
+# UX_VARIANTS picks some of them.  Each holds the second window up for a moment after
 # "READY": the screen as the user sees it.
 fail=0
-for variant in plain sheet-open-now; do
+for variant in ${UX_VARIANTS:-plain sheet-open-now popover popover-turn}; do
     echo "-- $variant"
     rm -f "$work/out.log" "$work/screen.png"
     if [ $variant = plain ]; then
