@@ -139,6 +139,13 @@ further down.
 - **Metal: a `par` block with a 16-bit rotate of a masked value ran on the
   CPU,** since Metal's shader compiler stopped on it; the rotate is now written
   as `rotate()` (#1497).
+- **A large global with a short initialiser stalled the compiler:** the
+  initialiser was expanded to the array's whole size, a byte at a time, so
+  `u8 g[3000000000] = { 1, 2, 3 };` never finished and 16 MB took close to a
+  minute. The image now ends at the last value given and the rest is zero; a
+  zero tail of 16 MB or more is zero-filled storage set up at startup. A
+  `static` that would need such a tail has no startup code, and is refused
+  with a message to leave it uninitialised and fill it at run time (#1509).
 
 ### Language changes
 
