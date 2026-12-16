@@ -18,6 +18,11 @@ REF=${REF:-$ROOT/bin/$PLAT/xcc}
 XC=${XC:-$ROOT/bin/$PLAT/xcc-xc}
 W=$(mktemp -d); trap 'rm -rf "${W:?}"' EXIT
 fail=0
+# The programs link an xc library and share its runtime (#1642), so they need
+# the arm64 macOS libRuntime, which a host without the macOS SDK cannot build.
+BIN=$ROOT/bin/$PLAT; TMP=$W
+. tests/crossmod/row-home.sh
+rowok arm64 || { echo "thirdparty-roots: skipped (this host cannot build the arm64 macOS libRuntime)"; exit 0; }
 # The programs are arm64 Mach-O: otool reads their load commands on macOS,
 # llvm-otool elsewhere.
 OTOOL=$(command -v otool || command -v llvm-otool) || { echo "FAIL thirdparty-roots: no otool or llvm-otool"; exit 1; }

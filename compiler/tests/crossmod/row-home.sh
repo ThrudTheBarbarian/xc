@@ -33,6 +33,9 @@ homefor() {
     row=${re% *}; ext=${re#* }
     [ -f "$ROOT/support/runtime-lib/$row/libRuntime.$ext" ] && { echo "$ROOT"; return; }
     home="$TMP/home-$row"
+    # A row this host cannot build (the macOS one needs the macOS SDK): said
+    # once, and the tree named, whose build of a library's client is refused.
+    [ -f "$home.cannot" ] && { echo "$ROOT"; return 1; }
     if [ ! -f "$home/support/runtime-lib/$row/libRuntime.$ext" ]; then
         mkdir -p "$home/support/runtime-lib/$row"
         local e
@@ -43,8 +46,8 @@ homefor() {
             [ -e "$e" ] && ln -sfn "$e" "$home/support/runtime-lib/$(basename "$e")"
         done
         "$BIN/xcc-xc" -q -O2 -A "$row" -H "$ROOT" --par-style=cpu --emit-runtime \
-            "$ROOT/support/generic/lib/Par.xc" -o "$home/support/runtime-lib/$row/libRuntime.$ext" >&2 \
-            || { echo "row-home: cannot build libRuntime for $row" >&2; echo "$ROOT"; return; }
+            "$ROOT/support/generic/lib/Par.xc" -o "$home/support/runtime-lib/$row/libRuntime.$ext" \
+            >"$home.err" 2>&1 || { echo "row-home: this host cannot build libRuntime for $row" >&2; : > "$home.cannot"; rm -f "$home/support/runtime-lib/$row/libRuntime.$ext"; echo "$ROOT"; return 1; }
     fi
     echo "$home"
 }
@@ -57,4 +60,17 @@ rowlib() {
     [ -n "$re" ] || return 0
     row=${re% *}; ext=${re#* }
     echo "$(homefor "$1")/support/runtime-lib/$row/libRuntime.$ext"
+}
+
+# rowok <arch>: whether a program that links an xc library can be built for
+# <arch> here: the row's libRuntime is in the tree, or this host can build it
+# (a Linux host cannot build the macOS one). A test skips, saying so, what it
+# cannot build.
+rowok() {
+    local re row ext h
+    re=$(_row_of "$1")
+    [ -n "$re" ] || return 0
+    row=${re% *}; ext=${re#* }
+    h=$(homefor "$1")
+    [ -f "$h/support/runtime-lib/$row/libRuntime.$ext" ]
 }

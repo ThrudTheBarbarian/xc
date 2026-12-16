@@ -17,16 +17,22 @@ BIN=$ROOT/bin/$XC_PLAT; [ -x "$BIN/xcc" ] || BIN=$ROOT/bin/linux
 T=$ROOT/tests/crossmod
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/designable-import.XXXXXX")
 trap 'rm -rf "$TMP"' EXIT
+. "$T/row-home.sh"
 fail=0
 ok()  { echo "PASS  $*"; }
 bad() { echo "FAIL  $*"; fail=$((fail+1)); }
 
 check() {   # <arch> <ext>
     local arch=$1 ext=$2
+    # The second library links the first and shares its runtime (#1642): a
+    # host that cannot build the row's libRuntime cannot build it.
+    rowok "$arch" || { echo "SKIP  $arch: this host cannot build the row's libRuntime (dqlib links dplib and shares it)"; return; }
+    local H
+    H=$(homefor "$arch")
     for C in xcc xcc-xc; do
         local d="$TMP/$arch-$C"; mkdir -p "$d"
-        ( cd "$d" && "$BIN/$C" -q -H "$ROOT" -A "$arch" --emit-lib -o "libdplib.$ext" "$T/dplib.xc" \
-            && "$BIN/$C" -q -H "$ROOT" -A "$arch" -L . --emit-lib -o "libdqlib.$ext" "$T/dqlib.xc" ) \
+        ( cd "$d" && "$BIN/$C" -q -H "$H" -A "$arch" --emit-lib -o "libdplib.$ext" "$T/dplib.xc" \
+            && "$BIN/$C" -q -H "$H" -A "$arch" -L . --emit-lib -o "libdqlib.$ext" "$T/dqlib.xc" ) \
             2>"$d/err" || { bad "$arch $C: did not build"; sed 's/^/        /' "$d/err"; return; }
     done
     for f in "libdplib.$ext" "libdqlib.$ext"; do

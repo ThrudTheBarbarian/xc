@@ -1033,6 +1033,10 @@ String* ownRuntimeReason(DriverOptions* d)
 bool oneRuntimeWithLibraries(DriverOptions* d)
 {
     if (d.compileOnly() || d.emitRuntime() || d.emitIfaceOnly() || !rowSharesRuntime(d.targetRow())) return true;
+    // Assembly out (-S, an output named .s or .asm): no image is linked.
+    String* out = d.fe().output();
+    if (out != (String*)0 && (out.hasSuffix(String.withCString(".s")) || out.hasSuffix(String.withCString(".asm"))))
+        return true;
     Array* nl = d.fe().neededLibs();
     for (u32 i = (u32)0; nl != (Array*)0 && i < nl.count(); i = i + (u32)1) {
         String* lib = (String*)nl.get(i);

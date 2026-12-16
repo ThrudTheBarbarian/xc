@@ -141,6 +141,12 @@ for spec in arm64:.dylib x86_64:.so win64:.dll arm9:.so wasm32:; do
         echo "SKIP  arm9: skipped (no arm9 sysroot: set \$XTC_ARM9_SYSROOT)"
         continue
     fi
+    # A library that links another shares its runtime (#1642): a host that
+    # cannot build the row's libRuntime cannot build it.
+    if ! rowok "$a"; then
+        echo "SKIP  $a: this host cannot build the row's libRuntime (a library that links another shares it)"
+        continue
+    fi
     before=$fail
     check "$a" "$x"
     [ $fail = $before ] && echo "PASS  $a: Sub's slot map, and the two compilers agree"

@@ -381,6 +381,8 @@ static BOOL isXcLibrary(NSString *path) {
 static BOOL oneRuntimeWithLibraries(const char *argv0, XTCommandLineOptions *opts,
                                     NSArray<NSString *> *neededLibs) {
     if (opts.compileOnly || opts.emitRuntime || opts.emitIface || !rowSharesRuntime(opts.effectiveTarget)) return YES;
+    // Assembly out (-S, an output named .s or .asm): no image is linked. As the port.
+    if ([opts.outputPath hasSuffix:@".s"] || [opts.outputPath hasSuffix:@".asm"]) return YES;
     NSString *rt = runtimeLibFile(argv0, opts);
     NSData *tag = [@"libRuntime." dataUsingEncoding:NSUTF8StringEncoding];
     for (NSString *lib in neededLibs) {
