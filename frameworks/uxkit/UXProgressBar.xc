@@ -44,11 +44,13 @@ class UXProgressBar : UXControl
     void setProgress(Progress* p)
         {
         progress = p;
+        self.setNeedsDisplay();
         }
     // the run loop animates this for indeterminate
     void setPipPhase(i32 ph)
         {
         pipPhase = ph & (i32)255;
+        self.setNeedsDisplay();
         }
 
     bool isIndeterminate(void)

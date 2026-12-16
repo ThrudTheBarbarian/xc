@@ -43,6 +43,7 @@ class UXSlider : UXControl
     void setKnobWidth(i16 w)
         {
         knobW = w;
+        self.setNeedsDisplay();
         }
     i32 nativeMin(void)
         {
@@ -67,11 +68,13 @@ class UXSlider : UXControl
         minVal = lo;
         maxVal = hi > lo ? hi : lo + (i32)1;
         self.clampValue();
+        self.setNeedsDisplay();
         }
     void setValue(i32 v)
         {
         value = v;
         self.clampValue();
+        self.setNeedsDisplay();
         }
     i32 intValue(void)
         {

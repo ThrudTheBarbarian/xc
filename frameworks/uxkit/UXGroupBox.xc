@@ -32,6 +32,7 @@ class UXGroupBox : UXView
         ownTitle = UXStr.keep(t);
         title = ownTitle;
         UXStr.drop(old);
+        self.setNeedsDisplay();
         }
     void drawRect(UXGraphics* g, UXRect dirty)
         {

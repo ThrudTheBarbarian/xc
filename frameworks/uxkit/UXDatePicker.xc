@@ -27,6 +27,7 @@ class UXDatePicker : UXControl
     void setDate(UXDate* d)
         {
         dateVal = d;
+        self.setNeedsDisplay();
         }
     UXDate* date(void)
         {

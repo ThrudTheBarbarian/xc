@@ -883,6 +883,7 @@ class UXControl : UXView
             {
             free((pointer)old);
             }
+        self.setNeedsDisplay();
         }
 
     // Text the platform must not learn from or send anywhere (a recovery phrase): still shown, unlike
@@ -919,6 +920,7 @@ class UXControl : UXView
             {
             gDriver.fieldEditorSetSecure(editor, on ? (i32)1 : (i32)0);
             }
+        self.setNeedsDisplay();
         }
 
     // The backend calls this after the native field's text changed (buf already synced); on GEM

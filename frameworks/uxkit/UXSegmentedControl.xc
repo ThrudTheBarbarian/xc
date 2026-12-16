@@ -89,10 +89,12 @@ class UXSegment : Object
         s.label = s.ownLabel;
         s.tag = tag;
         segments.add(s);
+        self.setNeedsDisplay();
         }
     void setMultiSelect(bool on)
         {
         multiSelect = on;
+        self.setNeedsDisplay();
         }
     i32 count(void)
         {
@@ -157,6 +159,7 @@ class UXSegment : Object
         {
         if (i < (i32)0 || i >= self.count())
             {
+            self.setNeedsDisplay();
             return;
             }
         if (multiSelect)
@@ -171,6 +174,7 @@ class UXSegment : Object
                 self.segAt(k).selected = (k == i);
                 }
             }
+        self.setNeedsDisplay();
         }
 
     void mouseDown(UXEvent* e)

@@ -86,11 +86,13 @@ class UXBreadcrumbSegment : Object
         s.title = s.ownTitle;
         s.tag = tag;
         segments.add(s);
+        self.setNeedsDisplay();
         }
     void clear(void)
         {
         segments.removeAll();
         selectedIndex = (i32)-1;
+        self.setNeedsDisplay();
         }
     i32 count(void)
         {
@@ -118,10 +120,12 @@ class UXBreadcrumbSegment : Object
         ownSeparator = UXStr.keep(s);
         separator = ownSeparator;
         UXStr.drop(old);
+        self.setNeedsDisplay();
         }
     void setCharWidth(i16 w)
         {
         charWidth = w;
+        self.setNeedsDisplay();
         }
 
     static i32 slen(u8* s)

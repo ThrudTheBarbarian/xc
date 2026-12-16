@@ -68,6 +68,7 @@ class UXStepper : UXControl
         minVal = lo;
         maxVal = hi > lo ? hi : lo;
         self.clamp();
+        self.setNeedsDisplay();
         }
     void setStep(i32 s)
         {
@@ -81,6 +82,7 @@ class UXStepper : UXControl
         {
         value = v;
         self.clamp();
+        self.setNeedsDisplay();
         }
     i32 intValue(void)
         {

@@ -50,10 +50,12 @@ class UXComboItem : Object
         it.ownS = UXStr.keep(s);
         it.s = it.ownS;
         items.add(it);
+        self.setNeedsDisplay();
         }
     void removeAllItems(void)
         {
         items.removeAll();
+        self.setNeedsDisplay();
         }
     i32 count(void)
         {
@@ -70,6 +72,7 @@ class UXComboItem : Object
         ownText = UXStr.keep(s);
         textVal = ownText;
         UXStr.drop(old);
+        self.setNeedsDisplay();
         }
     u8* text(void)
         {
@@ -141,6 +144,7 @@ class UXComboItem : Object
             {
             textVal = self.itemAt(i);
             }
+        self.setNeedsDisplay();
         }
     void acceptCompletion(void)
         {
@@ -149,6 +153,7 @@ class UXComboItem : Object
             {
             textVal = self.itemAt(i);
             }
+        self.setNeedsDisplay();
         }
 
     void mouseDown(UXEvent* e)

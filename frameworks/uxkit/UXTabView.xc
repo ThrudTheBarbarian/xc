@@ -81,6 +81,13 @@ class UXTab : Object
         if (i >= (i32)0 && i < self.count())
             {
             selected = i;
+            // an app's choice shows at once: the strip follows it and only that tab's content shows
+            if (strip != (UXSegmentedControl*)0 && strip.selectedSegment() != i)
+                {
+                strip.selectSegment(i);
+                }
+            self.layoutTabs();
+            self.setNeedsDisplay();
             }
         }
     i32 selectedIndex(void)

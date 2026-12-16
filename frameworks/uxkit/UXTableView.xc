@@ -786,6 +786,7 @@ bool gUXCellRowEmphasized;
                     }
                 }
             }
+        self.setNeedsDisplay();
         }
     i16 rowHeightValue(void)
         {
@@ -866,6 +867,7 @@ bool gUXCellRowEmphasized;
         c.title = c.ownTitle;
         c.width = width;
         columns.add(c);
+        self.setNeedsDisplay();
         }
 
     // How tall the table really is.  The window hands this to setContentSize, and the
@@ -1627,6 +1629,7 @@ bool gUXCellRowEmphasized;
             header.setHidden(!on);
             scroll.setHeaderView(header, on ? headerH : (i16)0);
             }
+        self.setNeedsDisplay();
         }
     // Stripes on every other row, where the platform draws them (AppKit; on by default, as before).  A
     // mail client's sidebar and message list want none.

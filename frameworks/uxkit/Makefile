@@ -425,6 +425,9 @@ win32-focus: ; XCC=$(XCC) sh run_win32_focus.sh
 # ---- focus-skip — Tab passes over hidden and disabled views; a text view is a stop (Win32 + AppKit) ----
 focus-skip: ; XCC=$(XCC) sh run_focus_skip.sh
 
+# ---- setters-redraw — a control setter marks the control for display (web + AppKit) ----
+setters-redraw: ; XCC=$(XCC) sh run_setters_redraw.sh
+
 # ---- win32-check — a checkbox (custom-drawn neutral control) on Win32 -------------
 win32-check: ; XCC=$(XCC) sh run_win32_check.sh
 
@@ -528,6 +531,6 @@ win64-lib:
 
 clean: ; rm -f $(PROGS) libUXKit.so test_host
 
-.PHONY: all lib host clean version run-demo run-rscdemo run-spine run-window mac a9 gem gem-build win32 win64 win32-real win32-loop win32-field win32-memgate win32-menu win32-focus focus-skip win32-check win32-radio win32-valid win32-alert win32-scroll win32-enabled win32-hidden win32-kitchensink win32-toolbar win32-winroute win32-gl gtk-gl web-gl appkit-gl appkit-glbench win64-lib
+.PHONY: all lib host clean version run-demo run-rscdemo run-spine run-window mac a9 gem gem-build win32 win64 win32-real win32-loop win32-field win32-memgate win32-menu win32-focus focus-skip setters-redraw win32-check win32-radio win32-valid win32-alert win32-scroll win32-enabled win32-hidden win32-kitchensink win32-toolbar win32-winroute win32-gl gtk-gl web-gl appkit-gl appkit-glbench win64-lib
 .PHONY: mac-alpha mac-weight mac-dash mac-vector mac-chrome mac-settings
 .PHONY: metrics-audit metrics-audit-appkit metrics-audit-win32 metrics-audit-gtk metrics-audit-web metrics-audit-gem

@@ -96,11 +96,13 @@ class UXPopUpItem : Object
             {
             selected = (i32)0;
             }
+        self.setNeedsDisplay();
         }
     void removeAllItems(void)
         {
         items.removeAll();
         selected = (i32)-1;
+        self.setNeedsDisplay();
         }
     i32 count(void)
         {
@@ -124,6 +126,7 @@ class UXPopUpItem : Object
             {
             selected = i;
             }
+        self.setNeedsDisplay();
         }
     void selectByTag(i32 tag)
         {
@@ -132,9 +135,11 @@ class UXPopUpItem : Object
             if (self.itemAt(i).tag == tag)
                 {
                 selected = i;
+                self.setNeedsDisplay();
                 return;
                 }
             }
+        self.setNeedsDisplay();
         }
     void selectByTitle(u8* title)
         {
@@ -143,9 +148,11 @@ class UXPopUpItem : Object
             if (UXPopUpButton.streq(self.itemAt(i).title, title))
                 {
                 selected = i;
+                self.setNeedsDisplay();
                 return;
                 }
             }
+        self.setNeedsDisplay();
         }
     static bool streq(u8* a, u8* b)
         {
