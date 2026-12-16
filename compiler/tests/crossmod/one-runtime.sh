@@ -19,6 +19,8 @@
 # library built with a runtime of its own.
 #
 #   arm64   built and run here (macOS arm64 host)
+#   android built here, run over adb when a device or emulator is up (an
+#           android program always shares libRuntime.so, pushed beside it)
 #   x86_64  built here (with the row's libRuntime, built for the test when
 #           this tree has none), run here on an x86-64 Linux host, else on
 #           $XTC_X86_HOST / $XTC_LINUX_HOST when reachable
@@ -151,6 +153,27 @@ else
 fi
 refusals x86_64 libOrLib.so
 [ $fail = $before ] && echo "PASS  x86_64: one runtime with a library ($WHERE)"
+
+before=$fail
+: "${ANDROID_HOME:=$HOME/Library/Android/sdk}"
+ADB="$ANDROID_HOME/platform-tools/adb"
+# run_adb <dir> <prog> — the program, its library and libRuntime.so, run in a
+# private directory on the device.
+run_adb() {
+    local rd=/data/local/tmp/xc-one-runtime-$$
+    "$ADB" shell "rm -rf $rd && mkdir -p $rd" </dev/null >/dev/null
+    "$ADB" push "$1"/*.so "$(rowlib android)" "$1/$2" "$rd/" >/dev/null 2>&1
+    "$ADB" shell "cd $rd && LD_LIBRARY_PATH=. ./$2; s=\$?; cd / && rm -rf $rd; exit \$s" </dev/null 2>&1 | tr -d '\r'
+}
+if [ -x "$ADB" ] && [ "$("$ADB" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ]; then
+    matrix android libOrLib.so run_adb
+    WHERE="run over adb"
+else
+    matrix android libOrLib.so ""
+    WHERE="built, not run: no device or emulator visible to adb"
+fi
+refusals android libOrLib.so
+[ $fail = $before ] && echo "PASS  android: one runtime with a library ($WHERE)"
 
 [ $fail = 0 ] && echo "one-runtime: PASS" || echo "one-runtime: $fail failure(s)"
 exit $((fail > 0))

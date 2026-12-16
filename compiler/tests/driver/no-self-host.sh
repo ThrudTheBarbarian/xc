@@ -79,8 +79,14 @@ for s in r x; do
     "$c" -q -O2 --no-self-host -A android --emit-apk -o "$W/nshapk.apk" "$W/p.xc" > "$W/e" 2>&1 \
         || { echo "FAIL no-self-host: $n android APK does not link through the NDK: $(head -c 300 "$W/e")"; fail=1; continue; }
     if [ -n "$ADB" ] && [ "$("$ADB" get-state 2>/dev/null)" = device ]; then
-        "$ADB" push -q "$W/and" /data/local/tmp/xc-nsh > /dev/null
-        got=$("$ADB" shell 'chmod 755 /data/local/tmp/xc-nsh; /data/local/tmp/xc-nsh; rm -f /data/local/tmp/xc-nsh' | tr -d '\r')
+        # A private directory, with the libRuntime.so an android program shares
+        # when this tree has the row's (#1642).
+        AD=/data/local/tmp/xc-nsh-$$
+        "$ADB" shell "rm -rf $AD && mkdir -p $AD" > /dev/null
+        "$ADB" push -q "$W/and" "$AD/xc-nsh" > /dev/null
+        RTA=support/runtime-lib/arm64-android/libRuntime.so
+        [ -f "$RTA" ] && "$ADB" push -q "$RTA" "$AD/" > /dev/null
+        got=$("$ADB" shell "cd $AD && chmod 755 xc-nsh && LD_LIBRARY_PATH=. ./xc-nsh; cd / && rm -rf $AD" | tr -d '\r')
         [ "$got" = "$want" ] || { echo "FAIL no-self-host: $n android through the NDK prints '$got' (want '$want')"; fail=1; }
         PKG=org.compile_xc.nshapk
         "$ADB" uninstall $PKG > /dev/null 2>&1

@@ -399,8 +399,14 @@ if [ $fail = 0 ] && [ -n "$ADB" ] && "$ADB" get-state > /dev/null 2>&1; then
         f=""; [ $k = ndk ] && f=--no-self-host
         "$XC" -q -O2 -A android -fbounds-check=light $f -H . -o "$W/and-$k" "$W/f.xc" > "$W/e" 2>&1 \
             || { bad "-A android $f: $(head -c 300 "$W/e")"; continue; }
-        "$ADB" push "$W/and-$k" /data/local/tmp/vtbl-check > /dev/null 2>&1 || { bad "adb push"; continue; }
-        out=$("$ADB" shell 'cd /data/local/tmp && ./vtbl-check; echo rc=$?; ./vtbl-check forge 2>&1; echo rc=$?; rm -f vtbl-check' | tr -d '\r')
+        # A private directory, with the libRuntime.so an android program shares
+        # when this tree has the row's (#1642).
+        AD=/data/local/tmp/xc-vtbl-$$
+        "$ADB" shell "rm -rf $AD && mkdir -p $AD" > /dev/null 2>&1
+        "$ADB" push "$W/and-$k" "$AD/vtbl-check" > /dev/null 2>&1 || { bad "adb push"; continue; }
+        RTA=support/runtime-lib/arm64-android/libRuntime.so
+        [ -f "$RTA" ] && { "$ADB" push "$RTA" "$AD/" > /dev/null 2>&1 || { bad "adb push libRuntime.so"; continue; }; }
+        out=$("$ADB" shell "cd $AD && LD_LIBRARY_PATH=. ./vtbl-check; echo rc=\$?; LD_LIBRARY_PATH=. ./vtbl-check forge 2>&1; echo rc=\$?; cd / && rm -rf $AD" | tr -d '\r')
         case "$out" in
             "$want_ok"*"rc=0"*"not a vtable"*"at f.xc:20:31"*"rc=134") ;;
             *) bad "-A android $f on the device printed: $out" ;;

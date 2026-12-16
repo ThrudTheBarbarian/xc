@@ -22,6 +22,7 @@ _row_of() {
     case "$1" in
         x86_64|x86_64-linux) echo "x86_64-linux so" ;;
         arm64-linux)         echo "arm64-linux so" ;;
+        android|arm64-android) echo "arm64-android so" ;;
         arm64|arm64-macos)   echo "arm64-macos dylib" ;;
     esac
 }

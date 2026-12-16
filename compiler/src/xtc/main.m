@@ -330,6 +330,10 @@ static NSString *runtimeLibFile(const char *argv0, XTCommandLineOptions *opts) {
     // uses, so the dynamic and the -static object link can both take it. As
     // the port.
     if (opts.compileOnly && opts.useX86_64Backend) return nil;
+    // An android image the NDK links (--no-self-host) keeps the runtime its own:
+    // lld cannot read the DT_NEEDED entries of an ELF image xcc wrote (#1642).
+    // As the port.
+    if ([row.os isEqualToString:@"android"] && opts.noSelfHost) return nil;
     // …and so does a C program: its xc half is linked as an object, with clang's.
     if ([opts.inputFiles.firstObject hasSuffix:@".c"]) return nil;
     const char *e = getenv("XCC_NO_RUNTIME_LIB");
@@ -348,7 +352,8 @@ static NSString *runtimeLibFile(const char *argv0, XTCommandLineOptions *opts) {
 // left the other side's weak references to it set. The rows whose programs
 // share libRuntime.
 static BOOL rowSharesRuntime(XTTarget *row) {
-    return row && ([row.os isEqualToString:@"macos"] || [row.os isEqualToString:@"linux"]);
+    return row && ([row.os isEqualToString:@"macos"] || [row.os isEqualToString:@"linux"]
+                   || [row.os isEqualToString:@"android"]);
 }
 // Why this image carries its own runtime: what runtimeLibFile went by.
 static NSString *ownRuntimeReason(XTCommandLineOptions *opts) {
@@ -356,6 +361,7 @@ static NSString *ownRuntimeReason(XTCommandLineOptions *opts) {
     const char *e = getenv("XCC_NO_RUNTIME_LIB");
     if (e && !strcmp(e, "1")) return @"XCC_NO_RUNTIME_LIB=1";
     if (opts.staticLink) return @"-static";
+    if ([opts.effectiveTarget.os isEqualToString:@"android"] && opts.noSelfHost) return @"--no-self-host";
     for (NSString *t in appendLinkerFlags(opts, YES))
         if (([t hasSuffix:@".o"] || [t hasSuffix:@".a"]) && namesRuntime(t))
             return @"it links xcc objects, which carry the runtime they read";
@@ -2185,9 +2191,10 @@ static int linkAndroidSelfHost(const char *argv0, XTCommandLineOptions *opts,
         crtsrc = crtArm64WithXcArgs(support, crtsrc ?: @"", lrow.crt);
         if (!crtsrc) return 1;
     }
-    // libRuntime (owner, 2026-11-03): arm64 Linux takes the object runtime
-    // from it (not Android yet: no device to prove it on). As the port.
-    NSString *rtLibF = [lrow.os isEqualToString:@"android"] ? nil : runtimeLibFile(argv0, opts);
+    // libRuntime (owner, 2026-11-03): arm64 Linux and android take the object
+    // runtime from it (android from #1642: one runtime per process, an app's
+    // and its xc libraries'). As the port.
+    NSString *rtLibF = runtimeLibFile(argv0, opts);
     if (rtLibF) {
         prog = XTArm64GuardThroughGot(prog);
         rtsrc = @"";
@@ -2260,7 +2267,7 @@ static int linkAndroidShared(const char *argv0, XTCommandLineOptions *opts,
         rtsrc = runtimeForLibRuntime(rtsrc);
         for (NSString *gname in globlNames(rtsrc))
             [exports addObject:gname];
-    } else if (![lrow.os isEqualToString:@"android"]) {
+    } else {
         NSString *rtLibF = runtimeLibFile(argv0, opts);
         if (rtLibF) {
             asmText = XTArm64GuardThroughGot(asmText);
@@ -2476,10 +2483,17 @@ static int linkAndroidApk(const char *argv0, XTCommandLineOptions *opts,
     NSString *glueS  = [support stringByAppendingPathComponent:@"arm64/runtime/glue-android.s"];
     BOOL inHouse = useSelfHost(opts) && ln
                 && [fm fileExistsAtPath:rt] && [fm fileExistsAtPath:glueS];
+    // An app that took libRuntime (#1642) shares it with its xc libraries: the
+    // runtime is the library's, needed beside the payload in the APK. As the port.
+    NSString *rtLibF = runtimeLibFile(argv0, opts);
+    if (rtLibF) {
+        renamed = XTArm64GuardThroughGot(renamed);
+        if (![neededLibs containsObject:rtLibF]) neededLibs = [neededLibs arrayByAddingObject:rtLibF];
+    }
     if (inHouse) {
         // Same shape as the executable's in-house link, minus the crt (a .so has
         // no entry point) and plus the glue.
-        NSString *rtsrc  = [NSString stringWithContentsOfFile:rt    encoding:NSUTF8StringEncoding error:NULL];
+        NSString *rtsrc  = rtLibF ? @"" : [NSString stringWithContentsOfFile:rt encoding:NSUTF8StringEncoding error:NULL];
         NSString *gsrc   = [NSString stringWithContentsOfFile:glueS encoding:NSUTF8StringEncoding error:NULL];
         NSString *combined = [NSString stringWithFormat:@"%@\n%@\n%@\n%@",
             gsrc, rtsrc,
@@ -2560,6 +2574,17 @@ static int linkAndroidApk(const char *argv0, XTCommandLineOptions *opts,
                 return 1;
             }
         [extraLibs addObject:@{@"name": entry, @"data": extraLib}];
+    }
+    // …and libRuntime.so, when the app took it and no --with-lib gave one. As the port.
+    if (rtLibF) {
+        NSString *rtEntry = @"lib/arm64-v8a/libRuntime.so";
+        BOOL given = NO;
+        for (NSDictionary *e in extraLibs) if ([e[@"name"] isEqualToString:rtEntry]) given = YES;
+        if (!given) {
+            NSData *rtData = [NSData dataWithContentsOfFile:rtLibF];
+            if (!rtData) { fprintf(stderr, "xcc: error: cannot read '%s'\n", rtLibF.UTF8String); return 1; }
+            [extraLibs addObject:@{@"name": rtEntry, @"data": rtData}];
+        }
     }
     NSString *manifestLib = opts.libName.length ? opts.libName : name;
     for (NSString *m in opts.manifestAttrs) {

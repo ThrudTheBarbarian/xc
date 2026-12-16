@@ -291,7 +291,7 @@ ADB="$ANDROID_HOME/platform-tools/adb"
 run_adb() {
     local rd=/data/local/tmp/xc-chain-$$
     "$ADB" shell "rm -rf $rd && mkdir -p $rd" </dev/null >/dev/null
-    "$ADB" push "$1"/*.so "$1/$2" "$rd/" >/dev/null 2>&1
+    "$ADB" push "$1"/*.so "$(rowlib android)" "$1/$2" "$rd/" >/dev/null 2>&1
     "$ADB" shell "cd $rd && LD_LIBRARY_PATH=. ./$2; s=\$?; rm -rf $rd; exit \$s" </dev/null 2>&1 | tr -d '\r'; return ${PIPESTATUS[0]}
 }
 before=$fail
@@ -302,7 +302,7 @@ for c in xcc xcc-xc; do
             || bad "android: $c could not build libChain$l.so"
     done
     for app in chainclient chainmany chainrev chainuseonly; do
-        ( cd "$d" && "$BIN/$c" -A android -H "$ROOT" -q -L . -o "$app" "$T/$app.xc" ) 2>>"$d.err" \
+        ( cd "$d" && "$BIN/$c" -A android -H "$(homefor android)" -q -L . -o "$app" "$T/$app.xc" ) 2>>"$d.err" \
             || bad "android: $c could not build $app"
     done
     [ -s "$d.err" ] && sed 's/^/        /' "$d.err" | head -5
@@ -338,7 +338,7 @@ before=$fail
 for c in xcc xcc-xc; do
     ad="$TMP/apk/$c"; mkdir -p "$ad/v"   # not `d`: the run step below reads it
     cp "$TMP/android/$c/libChainBase.so" "$ad/v/libChainBase-1-0.so"
-    ( cd "$TMP/android/$c" && "$BIN/$c" -A android --emit-apk -H "$ROOT" -q -L . \
+    ( cd "$TMP/android/$c" && "$BIN/$c" -A android --emit-apk -H "$(homefor android)" -q -L . \
         --with-lib "$ad/v/libChainBase-1-0.so" -o "$ad/chainrev.apk" "$T/chainrev.xc" ) 2>"$ad.err" \
         || { bad "android apk: $c could not build chainrev.apk"; sed 's/^/        /' "$ad.err" | head -5; continue; }
     ( cd "$ad" && unzip -qo chainrev.apk 'lib/arm64-v8a/*' ) 2>/dev/null
@@ -346,8 +346,13 @@ for c in xcc xcc-xc; do
         || bad "android apk: $c's payload has no DT_NEEDED for libChainBase.so"
     [ -f "$ad/lib/arm64-v8a/libChainBase.so" ] \
         || bad "android apk: $c stored the versioned --with-lib under its file name, not its soname"
+    # The app shares its libraries' runtime (#1642): the APK carries it too.
+    needed "$ad/lib/arm64-v8a/libchainrev.so" 2>/dev/null | grep -qx libRuntime.so \
+        || bad "android apk: $c's payload has no DT_NEEDED for libRuntime.so"
+    cmp -s "$ad/lib/arm64-v8a/libRuntime.so" "$(rowlib android)" \
+        || bad "android apk: $c's APK does not carry the libRuntime.so its payload needs"
 done
-samefiles "$TMP/apk/xcc/lib/arm64-v8a" "$TMP/apk/xcc-xc/lib/arm64-v8a" libchainrev.so libChainBase.so \
+samefiles "$TMP/apk/xcc/lib/arm64-v8a" "$TMP/apk/xcc-xc/lib/arm64-v8a" libchainrev.so libChainBase.so libRuntime.so \
     || bad "android apk: the two compilers' payloads differ"
 [ $fail = $before ] && echo "PASS  android: an APK names and carries the libraries its program imports"
 before=$fail

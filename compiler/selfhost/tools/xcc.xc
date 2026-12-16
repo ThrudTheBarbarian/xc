@@ -895,6 +895,10 @@ void resolveRuntimeLib(DriverOptions* d)
     // archive ships, which must not name this tree's libRuntime.
     if (Platform.env(String.withCString("XCC_NO_RUNTIME_LIB")).equals(String.withCString("1"))) return;
     if (d.noRuntimeLib() || d.caps().staticLink() || d.targetRow() == (TargetRow*)0) return;
+    // An android image the NDK links (--no-self-host) keeps the runtime its own:
+    // lld cannot read the DT_NEEDED entries of an ELF image xcc wrote, which has
+    // no .dynsym section header to name its string table (#1642).
+    if (isAndroid(d) && d.caps().noSelfHost()) return;
     // An image that links an xcc object or archive (-Wl,x.o, -Xlinker liby.a,
     // $XTC_LDFLAGS) keeps the runtime its own, as before: an xcc -c object
     // reads the canary guard and the runtime's data directly, which the
@@ -1006,7 +1010,8 @@ bool runtimeTaken(DriverOptions* d)
 bool rowSharesRuntime(TargetRow* r)
 {
     return r != (TargetRow*)0 && (r.os().equals(String.withCString("macos"))
-                                  || r.os().equals(String.withCString("linux")));
+                                  || r.os().equals(String.withCString("linux"))
+                                  || r.os().equals(String.withCString("android")));
 }
 
 // Why this image carries its own runtime: what resolveRuntimeLib went by.
@@ -1016,6 +1021,7 @@ String* ownRuntimeReason(DriverOptions* d)
     if (Platform.env(String.withCString("XCC_NO_RUNTIME_LIB")).equals(String.withCString("1")))
         return String.withCString("XCC_NO_RUNTIME_LIB=1");
     if (d.caps().staticLink()) return String.withCString("-static");
+    if (isAndroid(d) && d.caps().noSelfHost()) return String.withCString("--no-self-host");
     Array* li = d.linkInputs();
     for (u32 i = (u32)0; li != (Array*)0 && i < li.count(); i = i + (u32)1) {
         String* t = (String*)li.get(i);
@@ -1929,10 +1935,16 @@ void emitApkPackage(DriverOptions* d, String* prog)
         driverExit((i32)1); return;
     }
     String* renamed = renameMain(prog);
+    // An app that took libRuntime (#1642) shares it with its xc libraries:
+    // the runtime is the library's, needed beside the payload in the APK.
+    bool rtFromLib = runtimeTaken(d);
+    if (rtFromLib) renamed = guardThroughGot(renamed);
     String* combined = String.withString(glue);
     combined.appendCString("\n");
-    combined.append(rt);
-    combined.appendCString("\n");
+    if (!rtFromLib) {
+        combined.append(rt);
+        combined.appendCString("\n");
+    }
     combined.append(stripLeadingUnderscore(classAllocStubs(renamed)));
     combined.appendCString("\n");
     combined.append(stripLeadingUnderscore(renamed));
@@ -2055,6 +2067,22 @@ void packageApk(DriverOptions* d, String* name, String* soname, Data* soBytes)
                 driverExit((i32)1); return;
             }
         extras.add((Object*)ApkEntry.with(extraEntry, extraLib));
+    }
+    // The runtime the app shares with its xc libraries (#1642): libRuntime.so
+    // rides beside it, as each --with-lib does, unless one was given.
+    if (runtimeTaken(d)) {
+        String* rtEntry = String.withCString("lib/arm64-v8a/libRuntime.so");
+        bool given = false;
+        for (u32 k = (u32)0; k < extras.count(); k = k + (u32)1)
+            if (((ApkEntry*)extras.get(k)).name.equals(rtEntry)) given = true;
+        if (!given) {
+            Data* rtBytes = Files.readData(d.fe().runtimeLibFile());
+            if (rtBytes == (Data*)0) {
+                Stdio.printf("xcc: error: cannot read '%s'\n", d.fe().runtimeLibFile().cString());
+                driverExit((i32)1); return;
+            }
+            extras.add((Object*)ApkEntry.with(rtEntry, rtBytes));
+        }
     }
     String* manifestLib = name;
     if (c.libName() != (String*)0 && c.libName().byteLength() > (u32)0) manifestLib = c.libName();
@@ -8101,8 +8129,9 @@ void emitModule(DriverOptions* d, IRModule* mod)
     String* stubs = classAllocStubs(prog);
     String* combined = new String();
     // libRuntime (owner, 2026-11-03): a program that took it links the crt and
-    // not the runtime, which the library carries and exports.
-    // Not Android yet (no device to prove it on); arm64 Linux, macOS and iOS.
+    // not the runtime, which the library carries and exports. arm64 Linux,
+    // android (from #1642: one runtime per process, an app's and its xc
+    // libraries'), macOS and iOS.
     // Whether the front end already lists libRuntime (a program that imports
     // its interface): then it keeps that place; otherwise it goes after the
     // user's -l libraries (below).
@@ -8110,7 +8139,7 @@ void emitModule(DriverOptions* d, IRModule* mod)
     bool rtListed = false;
     for (u32 i = (u32)0; rtFile != (String*)0 && i < d.fe().neededLibs().count(); i = i + (u32)1)
         if (((String*)d.fe().neededLibs().get(i)).equals(rtFile)) rtListed = true;
-    bool rtFromLib = !isAndroid(d) && runtimeTaken(d);
+    bool rtFromLib = runtimeTaken(d);
     if (rtFromLib) prog = guardThroughGot(prog);
     if (d.emitRuntime()) rt = runtimeForLibRuntime(rt);
     // A LIBRARY gets the runtime but NOT the crt. The crt is the program
