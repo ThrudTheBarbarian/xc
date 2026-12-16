@@ -7477,8 +7477,16 @@ static XTIROpcode binaryOpcodeFor(XTBinaryOp op, XTType* resolvedType, BOOL* isC
                  && [self astTypeIsClassPointer:((XTMemberAccessNode*)sub.base).base.resolvedType]
                  && [self astTypeIsClassPtrArray:sub.base.resolvedType])
             {
-            // The same array ivar reached as `obj.parts[i]` (bug 585). A STRUCT's
-            // array field is not one: nothing would release it.
+            // The same array ivar reached as `obj.parts[i]` (bug 585).
+            strongBase = YES;
+            }
+        // …and an array FIELD of a struct the teardown tracks, which owns its
+        // elements as it owns a plain class-pointer field: the struct's walk
+        // releases them (#1658). As the port.
+        else if (sub.base.nodeKind == XTASTNodeKindMemberAccess && elemAST && [self astTypeIsClassPointer:elemAST]
+                 && [self astTypeIsClassPtrArray:sub.base.resolvedType]
+                 && [self structFieldBaseIsTrackedLocal:sub.base])
+            {
             strongBase = YES;
             }
         if (strongBase)
@@ -17690,6 +17698,18 @@ static void asmClobberWarn(XTDiagnosticEngine* diag, NSString* text, XTAsmBlockN
             return YES;
         if ([ft isKindOfClass:[XTStructType class]] && [self structWalkWouldEmit:(XTStructType*)ft zero:zero])
             return YES;
+        // An ARRAY of class pointers, or of structs holding them: the walk
+        // takes each element (#1658), so it emits for one. Without this a
+        // struct whose only owned field was such an array was never zeroed or
+        // torn down. As the port.
+        if ([ft isKindOfClass:[XTArrayType class]])
+            {
+            XTType* et = ((XTArrayType*)ft).elementType;
+            if ([self astTypeIsClassPointer:et] || [self astTypeIsWeakClassPointer:et])
+                return YES;
+            if ([et isKindOfClass:[XTStructType class]] && [self structWalkWouldEmit:(XTStructType*)et zero:zero])
+                return YES;
+            }
         }
     return NO;
     }
@@ -17769,6 +17789,13 @@ typedef NS_ENUM(NSInteger, XTStructARCMode) {
     XTIRType* elemPtrIR = [XTIRType ptrToType:elemIR window:XTIRWindowUnbanked];
     BOOL strong = [self astTypeIsClassPointer:et];
     BOOL nested = [et isKindOfClass:[XTStructType class]];
+    // The array's address as a pointer to its ELEMENT: an ElementAddr steps by
+    // its base's pointee, and a struct field's address typed as the whole array
+    // put element 1 the array's width away (#1658). As the port.
+    if (arrAddr.type.kind == XTIRTypeKindPtr && ![arrAddr.type.pointeeType isEqual:elemIR])
+        arrAddr = [self emitInsnOpcode:XTIROpBitcast
+                                result:elemPtrIR
+                              operands:@[ [XTIROperand useWithValueId:arrAddr.valueId] ]];
     for (NSUInteger i = 0; i < at.elementCount; i++)
         {
         XTIRValue* idxV = [self emitInsnOpcode:XTIROpConst
