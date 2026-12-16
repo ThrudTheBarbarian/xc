@@ -536,6 +536,25 @@ link refuses an executable that comes too close. On arm64 Linux code reaches
 its data within 4 GB, so a program whose global data passes 3.75 GB is
 refused. Allocate the largest arrays with `new T[n]` there.
 
+### Assigning an array
+
+Assigning one array to another of the same type copies the elements, as a struct assignment
+copies the fields:
+
+```c
+i32 x[3] = {1, 2, 3};
+i32 y[3];
+y = x;                      // y is 1 2 3
+x[0] = 9;                   // y[0] is still 1
+```
+
+Each element is assigned as `y[i] = x[i]` would be. A class pointer is retained, and the one
+it replaces is released. A `weak:` element is registered with its new referent, and a struct
+element's class pointers are retained. An array whose elements own nothing (numbers, plain
+structs) is copied in one move. When the elements do own something, both sides must name a place
+(a variable, a field or an element); otherwise, assign the array to a local first. Arrays of
+different lengths can't be assigned to each other.
+
 ### `T[]`: a reference to an array
 
 Empty brackets with no initialiser to size them make a reference to an array:

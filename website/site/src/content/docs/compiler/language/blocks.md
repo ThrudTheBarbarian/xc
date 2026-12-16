@@ -69,7 +69,10 @@ plus(7);                             // 107 — the snapshot holds 100
 ```
 
 A captured class pointer copies the *reference*: the object is shared
-and retained, but the binding is not. Two rules apply to captures:
+and retained, but the binding is not. A captured fixed-size array is a
+snapshot of its elements, as an [array assignment](/compiler/language/types/#assigning-an-array)
+copies them. Changing the array afterwards doesn't reach the block, and
+class pointers in it are retained. Two rules apply to captures:
 
 - **Locals and parameters only.** A block cannot capture `self` or an
   ivar directly. Copy it into a local first (`auto me = self;`), which
