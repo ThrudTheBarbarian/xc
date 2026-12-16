@@ -157,6 +157,26 @@ static NSSet<NSString*>* stdStateNamesIn(XTProgramNode* ast, NSSet<NSString*>* f
 // which is linked like any import. A client of the second library of a chain
 // kept its own copy of RunLoop.main() and the like before. As the port's
 // importsWithStateOwners.
+// The owner a `"stdState": "@<owner>[:<hash>]"` names (#1649: the hash is of
+// the library's own standard-library files). As the port's stdStateOwnerOf.
+static NSString* stdStateOwnerOf(NSString* st)
+    {
+    NSString* o = [st substringFromIndex:1];
+    NSRange c = [o rangeOfString:@":" options:NSBackwardsSearch];
+    return c.location == NSNotFound ? o : [o substringToIndex:c.location];
+    }
+
+// The standard-library files a library was built with beyond those its owner's
+// state covers (#1649), in the library's order. As the port's stdOwnNames.
+static NSArray<NSString*>* stdOwnNames(NSArray<NSString*>* imports, NSSet<NSString*>* ownerNames)
+    {
+    NSMutableArray<NSString*>* out = [NSMutableArray array];
+    for (NSString* n in imports)
+        if (![ownerNames containsObject:n])
+            [out addObject:n];
+    return out;
+    }
+
 - (NSArray<NSString*>*)importsWithStateOwners:(NSArray<NSString*>*)imports
     {
     NSMutableArray<NSString*>* out = [NSMutableArray array];
@@ -170,7 +190,7 @@ static NSSet<NSString*>* stdStateNamesIn(XTProgramNode* ast, NSSet<NSString*>* f
             NSString* st = [root isKindOfClass:[NSDictionary class]] ? root[@"stdState"] : nil;
             if ([st isKindOfClass:[NSString class]] && [st hasPrefix:@"@"] && st.length > 1)
                 {
-                NSString* owner = [p.stringByDeletingLastPathComponent stringByAppendingPathComponent:[st substringFromIndex:1]];
+                NSString* owner = [p.stringByDeletingLastPathComponent stringByAppendingPathComponent:stdStateOwnerOf(st)];
                 if (![imports containsObject:owner] && ![out containsObject:owner] &&
                     [[NSFileManager defaultManager] fileExistsAtPath:owner])
                     [out addObject:owner];
@@ -199,6 +219,7 @@ static NSSet<NSString*>* stdStateNamesIn(XTProgramNode* ast, NSSet<NSString*>* f
     // The client side: the first imported library whose stdState matches.
     NSMutableSet<NSString*>* bound = [NSMutableSet set];
     NSString* boundLib = nil;   // the library it bound to, by file name
+    NSMutableSet<NSString*>* boundNames = [NSMutableSet set];   // …and the files it bound, by name
     NSString* boundPkg = nil;   // wasm32: the library's package (`libX.wasm` -> X)
     for (NSUInteger i = 0; i < libJsons.count; i++)
         {
@@ -228,6 +249,7 @@ static NSSet<NSString*>* stdStateNamesIn(XTProgramNode* ast, NSSet<NSString*>* f
             }
         for (NSString* p in _preludeFiles)
             [bound addObject:p];
+        [boundNames addObjectsFromArray:names];
         boundLib = libPaths[i].lastPathComponent;
         for (NSString* n in imps)
             {
@@ -244,11 +266,52 @@ static NSSet<NSString*>* stdStateNamesIn(XTProgramNode* ast, NSSet<NSString*>* f
             }
         break;
         }
-    NSSet<NSString*>* boundNames = bound.count ? stdStateNamesIn(ast, bound) : [NSSet set];
+    // A library whose base state is the bound library's (`@<owner>:<hash>`)
+    // has state of its own besides: the standard-library files it was built
+    // with beyond its owner's, which it exports. Bound to it as well, when the
+    // client's copies of them hash the same (#1649). As the port.
+    NSMutableDictionary<NSString*, NSString*>* boundPkgOf = [NSMutableDictionary dictionary];
+    for (NSUInteger i = 0; boundLib && i < libJsons.count; i++)
+        {
+        NSDictionary* root = [NSJSONSerialization JSONObjectWithData:[libJsons[i] dataUsingEncoding:NSUTF8StringEncoding]
+                                                             options:0
+                                                               error:NULL];
+        NSString* theirs = [root isKindOfClass:[NSDictionary class]] ? root[@"stdState"] : nil;
+        if (![theirs isKindOfClass:[NSString class]] || ![theirs hasPrefix:@"@"])
+            continue;
+        NSRange c = [theirs rangeOfString:@":" options:NSBackwardsSearch];
+        if (c.location == NSNotFound || ![[theirs substringWithRange:NSMakeRange(1, c.location - 1)] isEqualToString:boundLib])
+            continue;
+        NSArray* imps = [root[@"stdImports"] isKindOfClass:[NSArray class]] ? root[@"stdImports"] : @[];
+        NSArray<NSString*>* own = stdOwnNames(imps, boundNames);
+        if (!own.count || ![stdStateHashOf(own, dirs) isEqualToString:[theirs substringFromIndex:c.location + 1]])
+            continue;
+        NSMutableSet<NSString*>* ownFiles = [NSMutableSet set];
+        for (NSString* n in own)
+            {
+            NSString* p = stdlibPathOf(n, dirs);
+            if (p)
+                {
+                [bound addObject:p];
+                [ownFiles addObject:p];
+                }
+            }
+        if (_options.useWasm32Backend)
+            {
+            NSString* stem = libPaths[i].lastPathComponent;
+            if ([stem hasPrefix:@"lib"])
+                {
+                NSString* pkg = [stem substringFromIndex:3].stringByDeletingPathExtension;
+                for (NSString* sn in stdStateNamesIn(ast, ownFiles))
+                    boundPkgOf[sn] = pkg;
+                }
+            }
+        }
+    NSSet<NSString*>* boundStateNames = bound.count ? stdStateNamesIn(ast, bound) : [NSSet set];
     // …and the error in flight (#1438): a throw in the library sets it, and
     // the client's call tests it after the call.
     if (bound.count)
-        boundNames = [boundNames setByAddingObject:@"__xtc_inflight_err"];
+        boundStateNames = [boundStateNames setByAddingObject:@"__xtc_inflight_err"];
     // The library side: every other standard-library file it was built with.
     NSSet<NSString*>* exportNames = [NSSet set];
     if (libraryBuild)
@@ -269,7 +332,21 @@ static NSSet<NSString*>* stdStateNamesIn(XTProgramNode* ast, NSSet<NSString*>* f
         // it names the owner (`@libA.dylib`), and a client of it alone imports
         // that library too and binds to it (importsWithStateOwners). Without
         // this such a client kept its own copy. As the port.
-        _stdStateHash = bound.count ? [@"@" stringByAppendingString:boundLib ?: @""] : stdStateHashOf(names, dirs);
+        if (!bound.count)
+            _stdStateHash = stdStateHashOf(names, dirs);
+        else
+            {
+            // …and, when it was built with standard-library files beyond its
+            // owner's, a hash of those, which a client binds to it (#1649).
+            NSMutableArray<NSString*>* imps = [NSMutableArray array];
+            for (NSString* p in _stdlibFiles)
+                if (![_preludeFiles containsObject:p])
+                    [imps addObject:_stdlibFiles[p]];
+            NSArray<NSString*>* mine = stdOwnNames(imps, boundNames);
+            _stdStateHash = [@"@" stringByAppendingString:boundLib ?: @""];
+            if (boundLib && mine.count)
+                _stdStateHash = [NSString stringWithFormat:@"%@:%@", _stdStateHash, stdStateHashOf(mine, dirs)];
+            }
         exportNames = [stdStateNamesIn(ast, own) setByAddingObject:@"__xtc_inflight_err"];
         }
     for (XTIRSymbol* sym in mod.symbols)
@@ -277,17 +354,18 @@ static NSSet<NSString*>* stdStateNamesIn(XTProgramNode* ast, NSSet<NSString*>* f
         BOOL vtab = sym.kind == XTIRSymbolKindVTable;
         if ((sym.kind != XTIRSymbolKindDataGlobal && !vtab) || sym.taskLocal)
             continue;
-        if ([boundNames containsObject:sym.name])
+        if ([boundStateNames containsObject:sym.name])
             {
             sym.isExternalGlobal = YES;
             if (!vtab)
                 sym.initialBytes = nil;
             // wasm32 reaches it through the library's __addr_ getter, imported
             // from the library's package, as an imported class's vtable is.
-            if (boundPkg.length)
+            NSString* symPkg = boundPkgOf[sym.name] ?: boundPkg;
+            if (symPkg.length)
                 {
                 NSMutableDictionary* a = [sym.attributes mutableCopy] ?: [NSMutableDictionary dictionary];
-                a[[@"pkg_" stringByAppendingString:boundPkg]] = @YES;
+                a[[@"pkg_" stringByAppendingString:symPkg]] = @YES;
                 sym.attributes = a;
                 }
             // win64 through its import-table slot (`dllimport`): only this

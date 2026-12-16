@@ -126,6 +126,19 @@ static inline BOOL xt_pp_isalpha(unichar c) { return c < 0x80 && isalpha(c); }
 /****************************************************************************\
 |* The standard-library files a library provides (libRuntime's `provides`).
 \****************************************************************************/
+// A library's standard-library state (`stdState`), or nil.
+- (nullable NSString*)stdStateOfLibrary:(NSString*)path
+    {
+    NSString* json = [XTInterfaceImporter interfaceJSONFromLibrary:path];
+    if (!json.length)
+        return nil;
+    NSDictionary* root = [NSJSONSerialization JSONObjectWithData:[json dataUsingEncoding:NSUTF8StringEncoding]
+                                                         options:0
+                                                           error:NULL];
+    NSString* st = [root isKindOfClass:[NSDictionary class]] ? root[@"stdState"] : nil;
+    return [st isKindOfClass:[NSString class]] ? st : nil;
+    }
+
 - (NSArray<NSString*>*)providesOfLibrary:(NSString*)path
     {
     NSString* json = [XTInterfaceImporter interfaceJSONFromLibrary:path];
@@ -1818,6 +1831,16 @@ static NSInteger digitsValue(NSString* s)
                 // source this unit then skips — before its stdImports, one
                 // of which could import one of them.
                 [_provided addObjectsFromArray:[self providesOfLibrary:abs]];
+                // A library whose standard-library state is bound to the
+                // target's libRuntime (`@libRuntime.<ext>[:<hash>]`: it took
+                // the runtime) has this unit take it too, ahead of the
+                // library's standard library, so the unit binds that state as
+                // the library did (#1649). As the port.
+                if (!_runtimeTaken && _runtimeOffer.count && [[self stdStateOfLibrary:abs] hasPrefix:@"@libRuntime."])
+                    {
+                    _runtimeTaken = YES;
+                    [self handleInclude:@"import <Runtime>" location:loc output:output onceOnly:YES];
+                    }
                 // The standard-library files the library was built with
                 // (bug 637). Its interface does not carry their classes, as
                 // it does not carry the prelude's; the client imports the

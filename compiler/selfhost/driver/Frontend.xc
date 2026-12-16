@@ -1432,6 +1432,7 @@ class FeOptions
         Set* boundFiles = new Set();
         String* boundPkg = (String*)0;   // wasm32: the library's package (`libX.wasm` -> X)
         String* boundLib = (String*)0;   // the library it bound to, by file name
+        Set* boundNames = new Set();     // …and the standard-library files it bound, by name
         for (u32 li = (u32)0; li < xtcLibs.count(); li = li + (u32)1)
             {
             String* lp = (String*)xtcLibs.get(li);
@@ -1470,6 +1471,8 @@ class FeOptions
                 for (u32 j = (u32)0; j < sp.count(); j = j + (u32)1)
                     boundFiles.add((Hashable*)sp.get(j));
                 }
+            for (u32 k = (u32)0; k < names.count(); k = k + (u32)1)
+                boundNames.add((Hashable*)names.get(k));
             if (lp.hasSuffix(String.withCString(".wasm")))
                 {
                 String* fn = lp.lastPathComponent();
@@ -1478,6 +1481,49 @@ class FeOptions
                 }
             boundLib = lp.lastPathComponent();
             break;
+            }
+        // A library whose base state is the bound library's (`@<owner>:<hash>`)
+        // has state of its own besides: the standard-library files it was built
+        // with beyond its owner's, which it exports. Bound to it as well, when
+        // the client's copies of them hash the same (#1649): they were
+        // compiled again here, so a library posted to its NotificationCenter
+        // while the program's observers sat in another.
+        Map* boundPkgOf = new Map();     // wasm32: such a library's state, by name, to its package
+        for (u32 li = (u32)0; boundLib != (String*)0 && li < xtcLibs.count(); li = li + (u32)1)
+            {
+            String* lp = (String*)xtcLibs.get(li);
+            String* theirs = IfaceImport.stdStateOf(lp);
+            if (theirs == (String*)0 || !theirs.hasPrefix(String.withCString("@")))
+                continue;
+            u32 colon = theirs.byteLength();
+            while (colon > (u32)0 && theirs.byteAt(colon - (u32)1) != (u8)':')
+                colon = colon - (u32)1;
+            if (colon == (u32)0 || !theirs.substringBytes((u32)1, colon - (u32)2).equals(boundLib))
+                continue;
+            Array* own = stdOwnNames(IfaceImport.stdImportsOf(lp), boundNames);
+            if (own.count() == (u32)0 || !stdStateHashOf(own, sdirs).equals(theirs.substringFromByte(colon)))
+                continue;
+            Set* ownFiles = new Set();
+            for (u32 k = (u32)0; k < own.count(); k = k + (u32)1)
+                {
+                Array* sp = pp.spellingsOf((String*)own.get(k));
+                for (u32 j = (u32)0; j < sp.count(); j = j + (u32)1)
+                    {
+                    boundFiles.add((Hashable*)sp.get(j));
+                    ownFiles.add((Hashable*)sp.get(j));
+                    }
+                }
+            if (lp.hasSuffix(String.withCString(".wasm")))
+                {
+                String* fn = lp.lastPathComponent();
+                if (fn.hasPrefix(String.withCString("lib")))
+                    {
+                    String* pkg = fn.substringBytes((u32)3, fn.byteLength() - (u32)3 - (u32)5);
+                    Array* sn = stdStateNames(program, ownFiles).allObjects();
+                    for (u32 k = (u32)0; k < sn.count(); k = k + (u32)1)
+                        boundPkgOf.set((Hashable*)sn.get(k), (Object*)pkg);
+                    }
+                }
             }
         Set* stdBound = stdStateNames(program, boundFiles);
         // …and the error in flight (#1438): a throw in the library sets it,
@@ -1505,6 +1551,15 @@ class FeOptions
                 stdState = String.withCString("@");
                 if (boundLib != (String*)0)
                     stdState.append(boundLib);
+                // …and, when it was built with standard-library files beyond
+                // its owner's, a hash of those, which a client binds to it
+                // (#1649).
+                Array* mine = stdOwnNames(own, boundNames);
+                if (boundLib != (String*)0 && mine.count() > (u32)0)
+                    {
+                    stdState.appendCString(":");
+                    stdState.append(stdStateHashOf(mine, sdirs));
+                    }
                 }
             Set* ownFiles = new Set();
             Array* pf = pp.preludeFiles().allObjects();
@@ -1625,10 +1680,13 @@ class FeOptions
                     // wasm32 reaches it through the library's __addr_ getter,
                     // imported from the library's package, as an imported
                     // class's vtable is.
-                    if (boundPkg != (String*)0)
+                    String* symPkg = (String*)boundPkgOf.get((Hashable*)sym.name());
+                    if (symPkg == (String*)0)
+                        symPkg = boundPkg;
+                    if (symPkg != (String*)0)
                         {
                         String* pk = String.withCString("pkg_");
-                        pk.append(boundPkg);
+                        pk.append(symPkg);
                         sym.setAttr(pk, true);
                         }
                     // win64 through its import-table slot: only this state,
@@ -3048,7 +3106,7 @@ Array* importsWithStateOwners(Array* imports)
                 String* owner = p.deletingLastPathComponent();
                 if (owner.byteLength() > (u32)0)
                     owner.appendCString("/");
-                owner.append(st.substringFromByte((u32)1));
+                owner.append(stdStateOwnerOf(st));
                 if (!importsHas(imports, owner) && !importsHas(out, owner) && Files.exists(owner))
                     out.add((Object*)owner);
                 }
@@ -3056,6 +3114,28 @@ Array* importsWithStateOwners(Array* imports)
         if (!importsHas(out, p))
             out.add((Object*)p);
         }
+    return out;
+}
+
+// The owner a `"stdState": "@<owner>[:<hash>]"` names (#1649: the hash is of
+// the library's own standard-library files).
+String* stdStateOwnerOf(String* st)
+{
+    String* o = st.substringFromByte((u32)1);
+    u32 colon = o.byteLength();
+    while (colon > (u32)0 && o.byteAt(colon - (u32)1) != (u8)':')
+        colon = colon - (u32)1;
+    return colon == (u32)0 ? o : o.substringBytes((u32)0, colon - (u32)1);
+}
+
+// The standard-library files a library was built with beyond those its owner's
+// state covers (#1649), in the library's order.
+Array* stdOwnNames(Array* imports, Set* ownerNames)
+{
+    Array* out = new Array();
+    for (u32 i = (u32)0; i < imports.count(); i = i + (u32)1)
+        if (!ownerNames.contains((Hashable*)imports.get(i)))
+            out.add(imports.get(i));
     return out;
 }
 
@@ -3199,6 +3279,12 @@ Array* definesOfLibrary(String* lib)
     return IfaceImport.definesOf(lib);
     }
 
+// …and its standard-library state (`stdState`), or null.
+String* stdStateOfLibrary(String* lib)
+    {
+    return IfaceImport.stdStateOf(lib);
+    }
+
 // …and the standard-library files it provides (libRuntime).
 Array* providesOfLibrary(String* lib)
     {
@@ -3257,6 +3343,7 @@ Preprocessor* buildPP(FeOptions* o)
     pp.setIfaceVersionReader(&ifaceUnreadableOf);
     pp.setDefinesReader(&definesOfLibrary);
     pp.setProvidesReader(&providesOfLibrary);
+    pp.setStdStateReader(&stdStateOfLibrary);
     // libRuntime: building it, its files are the module's own; a program
     // imports the target's prebuilt one first of all, so what it provides is
     // never read as source after it (an explicit #import "Par.xc" included).

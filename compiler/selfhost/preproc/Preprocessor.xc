@@ -129,6 +129,8 @@ class IfFrame
     Set* _stdlibFiles;    // of String@ — canonical keys and #line spellings
     Array* _stdNames;     // of String@ — names within their directory, first-seen order
     Array* _pendingStd;   // of String@ — a newly named library's stdImports, to import
+    bool _pendingRuntime; // …and the target's libRuntime first: the library's state is bound to it (#1649)
+    callback _stdStateOf String*(String* lib);   // a library's `stdState`, or null
     // libRuntime (owner, 2026-11-03): the standard-library files the runtime
     // library is made of (support/generic/lib/Runtime.list). Building it, they
     // are this module's own, exported, not ambient; a client that imported a
@@ -182,6 +184,8 @@ class IfFrame
         _preludeNames = new Array();
         _stdNames = new Array();
         _pendingStd = new Array();
+        _pendingRuntime = false;
+        _stdStateOf = (callback String*(String* lib))0;
         _stdImportsOf = (callback Array*(String* lib))0;
         _runtimeMembers = new Set();
         _runtimeFiles = new Set();
@@ -518,6 +522,21 @@ class IfFrame
             if (((String*)_metadataImports.get(i)).equals(p))
                 return;
         _metadataImports.add((Object*)p);
+        // A library whose standard-library state is bound to the target's
+        // libRuntime (`@libRuntime.<ext>[:<hash>]`: it took the runtime) has
+        // this unit take it too, ahead of the library's standard library, so
+        // the unit binds that state as the library did. A client that imported
+        // no file of the runtime's own kept a copy of everything (#1649).
+        callback sf String*(String* lib) = _stdStateOf;
+        if (sf && _runtimeOffer.count() > (u32)0)
+            {
+            String* st = sf(p);
+            String* rt = String.withCString("@lib");
+            rt.append(_runtimeName);
+            rt.appendCString(".");
+            if (st != (String*)0 && st.hasPrefix(rt))
+                _pendingRuntime = true;
+            }
         // …and its standard library, imported as source (bug 637).
         callback f Array*(String* lib) = _stdImportsOf;
         if (f)
@@ -543,6 +562,11 @@ class IfFrame
             for (u32 i = (u32)0; ds != (Array*)0 && i < ds.count(); i = i + (u32)1)
                 _pendingDefines.add(ds.get(i));
             }
+        }
+
+    void setStdStateReader(callback f String*(String* lib))
+        {
+        _stdStateOf = f;
         }
 
     void setDefinesReader(callback f Array*(String* lib))
@@ -2069,6 +2093,20 @@ class IfFrame
         _pendingStd = new Array();
         Array* defs = _pendingDefines;
         _pendingDefines = new Array();
+        // The runtime the library's state is bound to (#1649), with its own
+        // standard library, ahead of the library's. As the reference.
+        if (_pendingRuntime)
+            {
+            _pendingRuntime = false;
+            if (!_runtimeTaken)
+                {
+                _runtimeTaken = true;
+                String* imp = String.withCString("import <");
+                imp.append(_runtimeName);
+                imp.appendCString(">");
+                handleInclude(imp, filename, line, output, true);
+                }
+            }
         for (u32 si = (u32)0; si < stds.count(); si = si + (u32)1)
             {
             String* nm = (String*)stds.get(si);

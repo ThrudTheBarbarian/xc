@@ -19,6 +19,8 @@
 #            programs run.
 #   mismatch a library built from a standard library that differs by one
 #            comment: the client warns and keeps its own copy (arm64).
+#   par      the library built with Par.xc, so its state is bound to
+#            libRuntime's and the rest is its own (arm64, #1649).
 #
 #   arm64   built and run here (macOS arm64 host)
 #   x86_64  run on $XTC_X86_HOST / $XTC_LINUX_HOST
@@ -125,6 +127,25 @@ case "$(uname -s)-$(uname -m)" in
             got=$(run_native "$d" sschainclient 2>&1)
             [ "$got" = "$WANT_CHAIN" ] || { bad "arm64 chain, $L:"; echo "$got" | sed 's/^/        /'; }
         done
+        # A library whose standard-library state is bound to libRuntime's
+        # (it imports Par.xc, which libRuntime provides) has state of its own
+        # besides, which its clients bind to as well: they compiled it again,
+        # with a NotificationCenter.shared() of their own, before (#1649).
+        if [ -f "$ROOT/support/runtime-lib/arm64-macos/libRuntime.dylib" ]; then
+            for L in xcc xcc-xc; do
+                d="$TMP/arm64/par-$L"; mkdir -p "$d"
+                ( cd "$d" && "$BIN/$L" --emit-lib -A arm64 -H "$ROOT" -q -o libSsLib.dylib "$T/sspar.xc" ) 2>"$d/err1" \
+                    || { bad "arm64 par: $L could not build the library"; sed 's/^/        /' "$d/err1"; continue; }
+                strings "$d/libSsLib.dylib" | grep -q '"stdState":"@libRuntime.dylib:' \
+                    || bad "arm64 par: $L's library does not name libRuntime and its own state"
+                buildapp arm64 "$L" "$d" ssclient 2>"$d/err2" \
+                    || { bad "arm64 par: $L: ssclient did not build"; sed 's/^/        /' "$d/err2"; continue; }
+                got=$(run_native "$d" ssclient 2>&1)
+                [ "$got" = "$WANT" ] || { bad "arm64 par, $L:"; echo "$got" | sed 's/^/        /'; }
+            done
+            samefiles "$TMP/arm64/par-xcc" "$TMP/arm64/par-xcc-xc" libSsLib.dylib ssclient \
+                || bad "arm64 par: the two compilers' library or program differ"
+        fi
         [ $fail = $before ] && echo "PASS  arm64: one stdlib singleton per process across a library" ;;
     *)  echo "SKIP  arm64: needs a macOS arm64 host" ;;
 esac
