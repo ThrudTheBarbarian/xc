@@ -309,6 +309,8 @@ static NSMutableArray<NSString *> *sFnTableOrder;
 // call_indirect signatures: sig text "(param i32) (result i32)" → type name.
 static NSMutableDictionary<NSString *, NSString *> *sIndirectTypes;
 static BOOL sNeedsARC, sNeedsAlloc, sNeedsHeapInfo;
+// The program asks how far a pointer's heap block runs (Par.spanOf, #1544).
+static BOOL sNeedsSimd;
 static BOOL sNeedsFwd;   // the program calls the forward-header runtime (#636)
 static BOOL sNeedsCa;    // the program holds the class-array arena (ClassArena.xc, #636)
 // ── emit-lib state ─────────────────────────────────────────────────────────
@@ -422,7 +424,7 @@ static NSString *watStringLit(NSData *bytes) {
     sFnTableOrder = [NSMutableArray array];
     sIndirectTypes = [NSMutableDictionary dictionary];
     sNewSuffixes = [NSMutableSet set];
-    sNeedsARC = sNeedsAlloc = sNeedsHeapInfo = NO;
+    sNeedsARC = sNeedsAlloc = sNeedsHeapInfo = sNeedsSimd = NO;
     sNeedsFwd = NO;
     sNeedsCa = NO;
     sLibImage = sEmitLib ? [NSMutableData data] : nil;
@@ -477,6 +479,13 @@ static NSString *watStringLit(NSData *bytes) {
             sNeedsHeapInfo = YES;
             sNeedsAlloc = YES;   // the helpers read $__heap / $__free
         }
+        // par sizes a captured pointer from the heap block it points into
+        // (Par.spanOf): the allocator keeps a registry of its large blocks,
+        // as the native runtimes do (#1544).
+        if ([sym.name isEqualToString:@"_xtc_simd_span"]) {
+            sNeedsSimd = YES;
+            sNeedsAlloc = YES;
+        }
         if ([sym.name isEqualToString:@"_xtc_fwd_init"] || [sym.name isEqualToString:@"_xtc_fwd_init_n"]
             || [sym.name isEqualToString:@"_xtc_retain_fwd"] || [sym.name isEqualToString:@"_xtc_release_fwd"]) {
             sNeedsFwd = YES;
@@ -508,6 +517,7 @@ static NSString *watStringLit(NSData *bytes) {
     if (sLinkLibs) {
         sNeedsAlloc = YES;
         sNeedsHeapInfo = YES;
+        sNeedsSimd = YES;  // a library's par block may size a pointer (#1544)
         sNeedsFwd = YES;   // a library may make forward headers (#636)
         [sNewSuffixes addObject:@"__count__"];
     }
@@ -537,6 +547,8 @@ static NSString *watStringLit(NSData *bytes) {
             [sDefinedFns addObject:@"_xtc_heap_total_bytes"];
             [sDefinedFns addObject:@"_xtc_heap_largest"];
         }
+        if (sNeedsSimd)
+            [sDefinedFns addObject:@"_xtc_simd_span"];
         for (NSString *suffix in sNewSuffixes)
             if (![suffix isEqualToString:@"__count__"])
                 [sDefinedFns addObject:[@"_xtc_new_" stringByAppendingString:suffix]];
@@ -677,6 +689,8 @@ static NSString *watStringLit(NSData *bytes) {
         else
             [out appendFormat:@"  (global $__heap (mut i32) (i32.const %u))\n", sHeapBase];
         [out appendString:@"  (global $__free (mut i32) (i32.const 0))\n"];
+        if (sNeedsSimd)
+            [out appendString:@"  (global $__simd (mut i32) (i32.const 0))\n"];
     }
     // The vararg pack buffer is each thread's own (#1246): the main thread's
     // is the static one, and the loader gives every thread it starts a
@@ -2548,7 +2562,7 @@ static NSString *opPrefix(XTIRType *t) { return wasmValType(t); }
             [out appendString:[f substringFromIndex:end.location + 4]];
             continue;
         }
-        if (name && (touches || [name hasPrefix:@"$_xtc_weak_"])) {
+        if (name && (touches || [name hasPrefix:@"$_xtc_weak_"] || [name hasPrefix:@"$_xtc_simd_"])) {
             // The body as $name__nl; $name takes the lock around it.
             NSRange hdrEnd = [f rangeOfString:@"\n" options:0 range:NSMakeRange(1, f.length - 1)];
             NSString *hdr = [f substringWithRange:NSMakeRange(1, hdrEnd.location - 1)];
@@ -2558,6 +2572,9 @@ static NSString *opPrefix(XTIRType *t) { return wasmValType(t); }
             NSArray *toks = [sig componentsSeparatedByString:@" "];
             NSMutableString *args = [NSMutableString string];
             BOOL result = [sig containsString:@"(result"];
+            // The result's own type: the registry's span is an i64.
+            NSString *rloc = [NSString stringWithFormat:@"    (local $__r %s)\n",
+                                                        [sig containsString:@"(result i64)"] ? "i64" : "i32"];
             for (NSUInteger k = 0; k + 1 < toks.count; k++)
                 if ([toks[k] isEqualToString:@"(param"])
                     [args appendFormat:@"    local.get %@\n", toks[k + 1]];
@@ -2565,7 +2582,7 @@ static NSString *opPrefix(XTIRType *t) { return wasmValType(t); }
             NSString *ex = [name isEqualToString:@"$_xtc_alloc"]  ? @" (export \"_xtc_alloc\")"
                          : [name isEqualToString:@"$_xtc_free"]   ? @" (export \"_xtc_free\")" : @"";
             [wrappers appendFormat:@"  (func %@%@%@\n%@    call $__xt_lock\n%@    call %@__nl\n%@    call $__xt_unlock\n%@  )\n",
-                                   name, ex, sig, result ? @"    (local $__r i32)\n" : @"", args, name,
+                                   name, ex, sig, result ? rloc : @"", args, name,
                                    result ? @"    local.set $__r\n" : @"", result ? @"    local.get $__r\n" : @""];
         }
         [out appendString:f];
@@ -2575,6 +2592,10 @@ static NSString *opPrefix(XTIRType *t) { return wasmValType(t); }
     r = [r stringByReplacingOccurrencesOfString:@"global.set $__heap\n" withString:@"call $__heap_set\n"];
     r = [r stringByReplacingOccurrencesOfString:@"global.get $__free\n" withString:@"call $__free_get\n"];
     r = [r stringByReplacingOccurrencesOfString:@"global.set $__free\n" withString:@"call $__free_set\n"];
+    if (sNeedsSimd) {
+        r = [r stringByReplacingOccurrencesOfString:@"global.get $__simd\n" withString:@"call $__simd_get\n"];
+        r = [r stringByReplacingOccurrencesOfString:@"global.set $__simd\n" withString:@"call $__simd_set\n"];
+    }
     NSMutableString *h = [NSMutableString stringWithString:r];
     [h appendString:wrappers];
     [h appendFormat:@""
@@ -2583,6 +2604,12 @@ static NSString *opPrefix(XTIRType *t) { return wasmValType(t); }
     "  (func $__free_get (result i32)\n    i32.const %u\n    i32.atomic.load\n  )\n"
     "  (func $__free_set (param $v i32)\n    i32.const %u\n    local.get $v\n    i32.atomic.store\n  )\n",
     heapW, heapW, freeW, freeW];
+    // The registry's table (#1544), past the loader's TLS key counter at +16.
+    if (sNeedsSimd)
+        [h appendFormat:@""
+        "  (func $__simd_get (result i32)\n    i32.const %u\n    i32.atomic.load\n  )\n"
+        "  (func $__simd_set (param $v i32)\n    i32.const %u\n    local.get $v\n    i32.atomic.store\n  )\n",
+        sRtWords + 20, sRtWords + 20];
     // The lock: the owner's __tid in lockW (0 free), the depth in depthW. A
     // contended thread sleeps on the word (a Worker may block).
     [h appendFormat:@""
@@ -2660,6 +2687,131 @@ static NSString *opPrefix(XTIRType *t) { return wasmValType(t); }
     "    local.get $rc\n    i32.const 1\n    i32.eq\n"
     "    if\n      local.get $p\n      call $_xtc_dealloc\n    end\n  )\n", [self caLocal], [self caWalk:@"p"], [self fwdWalk]];
 }
+
+// The registry of large heap blocks (#1544): par sizes a captured pointer
+// from the block it points into (Par.spanOf), as rt.c's registry lets the
+// native runtimes do. A block of 64 KB and more with no dealloc (numbers,
+// plain structs, C's malloc) is entered as it is made and taken out as it is
+// freed. $__simd is the table, an allocator block: the count, the capacity, a
+// flag set while the table itself is being replaced (whose new block is then
+// not entered), and (start, end) pairs sorted by start. A threaded program
+// keeps $__simd at __xt_rt + 20 and takes the heap's lock around the
+// $_xtc_simd_ functions. As the port's text.
+static const char *kSimdRegHook =
+    "    local.get $d\n    i32.eqz\n"
+    "    if\n"
+    "      local.get $c\n      local.get $s\n      i32.mul\n      i32.const 65536\n      i32.ge_u\n"
+    "      if\n"
+    "        local.get $p\n        i32.const 40\n        i32.add\n"
+    "        local.get $c\n        local.get $s\n        i32.mul\n"
+    "        call $_xtc_simd_reg\n"
+    "      end\n"
+    "    end\n";
+static const char *kSimdUnregHook =
+    "    local.get $blk\n    i32.load offset=20\n    i32.eqz\n"
+    "    if\n"
+    "      local.get $blk\n      i32.load offset=12\n      local.get $blk\n      i32.load offset=4\n"
+    "      i32.mul\n      i32.const 65536\n      i32.ge_u\n"
+    "      if\n"
+    "        local.get $blk\n        i32.const 40\n        i32.add\n"
+    "        call $_xtc_simd_unreg\n"
+    "      end\n"
+    "    end\n";
+#define kSimdRuntime \
+    "  (func $__xtc_simd_find (param $p i32) (result i32)\n" \
+    "    (local $r i32) (local $lo i32) (local $hi i32) (local $m i32)\n" \
+    "    global.get $__simd\n    local.set $r\n" \
+    "    i32.const 0\n    local.set $lo\n" \
+    "    local.get $r\n    i32.load\n    local.set $hi\n" \
+    "    block $done\n    loop $bs\n" \
+    "    local.get $lo\n    local.get $hi\n    i32.ge_u\n    br_if $done\n" \
+    "    local.get $lo\n    local.get $hi\n    i32.add\n    i32.const 1\n    i32.shr_u\n    local.set $m\n" \
+    "    local.get $r\n    local.get $m\n    i32.const 3\n    i32.shl\n    i32.add\n" \
+    "    i32.load offset=16\n    local.get $p\n    i32.le_u\n" \
+    "    if\n      local.get $m\n      i32.const 1\n      i32.add\n      local.set $lo\n" \
+    "    else\n      local.get $m\n      local.set $hi\n    end\n" \
+    "    br $bs\n    end\n    end\n" \
+    "    local.get $lo\n  )\n" \
+    "  (func $_xtc_simd_reg (param $p i32) (param $bytes i32)\n" \
+    "    (local $r i32) (local $q i32) (local $cap i32) (local $i i32)\n" \
+    "    global.get $__simd\n    local.set $r\n" \
+    "    local.get $r\n" \
+    "    if\n" \
+    "      ;; the table's own new block, while the table is replaced\n" \
+    "      local.get $r\n      i32.load offset=8\n" \
+    "      if\n        return\n      end\n" \
+    "    end\n" \
+    "    ;; full, or none yet\n" \
+    "    local.get $r\n    i32.eqz\n    local.set $i\n" \
+    "    local.get $r\n" \
+    "    if\n" \
+    "      local.get $r\n      i32.load\n      local.get $r\n      i32.load offset=4\n      i32.ge_u\n" \
+    "      local.set $i\n" \
+    "    end\n" \
+    "    local.get $i\n" \
+    "    if\n" \
+    "      ;; a table of twice the room, 64 to start\n" \
+    "      i32.const 64\n      local.set $cap\n" \
+    "      local.get $r\n" \
+    "      if\n" \
+    "        local.get $r\n        i32.load offset=4\n        i32.const 1\n        i32.shl\n        local.set $cap\n" \
+    "        local.get $r\n        i32.const 1\n        i32.store offset=8\n" \
+    "      end\n" \
+    "      local.get $cap\n      i32.const 3\n      i32.shl\n      i32.const 16\n      i32.add\n" \
+    "      i32.const 1\n      i32.const 0\n      call $_xtc_alloc\n      local.set $q\n" \
+    "      local.get $r\n" \
+    "      if\n" \
+    "        local.get $q\n        i32.const 16\n        i32.add\n" \
+    "        local.get $r\n        i32.const 16\n        i32.add\n" \
+    "        local.get $r\n        i32.load\n        i32.const 3\n        i32.shl\n" \
+    "        memory.copy\n" \
+    "        local.get $q\n        local.get $r\n        i32.load\n        i32.store\n" \
+    "      end\n" \
+    "      local.get $q\n      local.get $cap\n      i32.store offset=4\n" \
+    "      local.get $q\n      global.set $__simd\n" \
+    "      local.get $r\n" \
+    "      if\n        local.get $r\n        i32.const 40\n        i32.sub\n        call $_xtc_free\n      end\n" \
+    "      local.get $q\n      local.set $r\n" \
+    "    end\n" \
+    "    ;; open a slot at the first entry that starts above p\n" \
+    "    local.get $r\n    i32.const 16\n    i32.add\n" \
+    "    local.get $p\n    call $__xtc_simd_find\n    i32.const 3\n    i32.shl\n    i32.add\n" \
+    "    local.tee $i\n    i32.const 8\n    i32.add\n" \
+    "    local.get $i\n" \
+    "    local.get $r\n    i32.const 16\n    i32.add\n" \
+    "    local.get $r\n    i32.load\n    i32.const 3\n    i32.shl\n    i32.add\n" \
+    "    local.get $i\n    i32.sub\n" \
+    "    memory.copy\n" \
+    "    local.get $i\n    local.get $p\n    i32.store\n" \
+    "    local.get $i\n    local.get $p\n    local.get $bytes\n    i32.add\n    i32.store offset=4\n" \
+    "    local.get $r\n    local.get $r\n    i32.load\n    i32.const 1\n    i32.add\n    i32.store\n  )\n" \
+    "  (func $_xtc_simd_unreg (param $p i32)\n" \
+    "    (local $r i32) (local $i i32) (local $e i32)\n" \
+    "    global.get $__simd\n    local.tee $r\n    i32.eqz\n" \
+    "    if\n      return\n    end\n" \
+    "    local.get $p\n    call $__xtc_simd_find\n    local.tee $i\n    i32.eqz\n" \
+    "    if\n      return\n    end\n" \
+    "    ;; the entry before: the one that starts at p, if any\n" \
+    "    local.get $r\n    i32.const 8\n    i32.add\n" \
+    "    local.get $i\n    i32.const 3\n    i32.shl\n    i32.add\n    local.tee $e\n" \
+    "    i32.load\n    local.get $p\n    i32.ne\n" \
+    "    if\n      return\n    end\n" \
+    "    local.get $e\n" \
+    "    local.get $e\n    i32.const 8\n    i32.add\n" \
+    "    local.get $r\n    i32.load\n    local.get $i\n    i32.sub\n    i32.const 3\n    i32.shl\n" \
+    "    memory.copy\n" \
+    "    local.get $r\n    local.get $r\n    i32.load\n    i32.const 1\n    i32.sub\n    i32.store\n  )\n" \
+    "  (func $_xtc_simd_span%s (param $p i32) (result i64)\n" \
+    "    (local $r i32) (local $i i32) (local $e i32)\n" \
+    "    global.get $__simd\n    local.tee $r\n    i32.eqz\n" \
+    "    if\n      i64.const -1\n      return\n    end\n" \
+    "    local.get $p\n    call $__xtc_simd_find\n    local.tee $i\n    i32.eqz\n" \
+    "    if\n      i64.const -1\n      return\n    end\n" \
+    "    local.get $r\n    i32.const 8\n    i32.add\n" \
+    "    local.get $i\n    i32.const 3\n    i32.shl\n    i32.add\n    local.tee $e\n" \
+    "    i32.load offset=4\n    local.get $p\n    i32.le_u\n" \
+    "    if\n      i64.const -1\n      return\n    end\n" \
+    "    local.get $e\n    i32.load offset=4\n    local.get $p\n    i32.sub\n    i64.extend_i32_u\n  )\n"
 
 + (void)emitRuntimeInto:(NSMutableString *)out {
     // Ensure the per-element dealloc functype exists for the loop below.
@@ -2755,9 +2907,10 @@ static NSString *opPrefix(XTIRType *t) { return wasmValType(t); }
     "    local.get $p\n    i32.const 20\n    i32.add\n    local.get $d\n    i32.store\n"
     "    local.get $p\n    i32.const 28\n    i32.add\n    i32.const 0\n    i32.store\n"
     "    local.get $p\n    i32.const 32\n    i32.add\n    local.get $total\n    i32.store\n"
-    "    local.get $p\n    i32.const 36\n    i32.add\n    i32.const 1\n    i32.store\n  )\n"
+    "    local.get $p\n    i32.const 36\n    i32.add\n    i32.const 1\n    i32.store\n%s  )\n"
     "  (func $_xtc_free (param $blk i32)\n"
     "    (local $sz i32) (local $prev i32) (local $cur i32)\n"
+    "%s"
     "    local.get $blk\n    i32.const 32\n    i32.add\n    i32.load\n    local.set $sz\n"
     "    ;; poison the magic so a dangling .length / release reads garbage loudly\n"
     "    local.get $blk\n    i32.const 0\n    i32.store\n"
@@ -2800,7 +2953,9 @@ static NSString *opPrefix(XTIRType *t) { return wasmValType(t); }
     "      local.get $prev\n      local.get $blk\n      i32.store offset=4\n"
     "    else\n"
     "      local.get $blk\n      global.set $__free\n"
-    "    end\n  )\n", X(@"_xtc_alloc")];
+    "    end\n  )\n", X(@"_xtc_alloc"), sNeedsSimd ? kSimdRegHook : "", sNeedsSimd ? kSimdUnregHook : ""];
+    if (sNeedsSimd)
+        [out appendFormat:@(kSimdRuntime), X(@"_xtc_simd_span").UTF8String];
 
     if (sNeedsHeapInfo) {
         // Heap introspection over the allocator's real state. Byte

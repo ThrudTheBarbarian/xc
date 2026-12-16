@@ -84,6 +84,11 @@ pointer malloc(u64 n);
 void free(pointer p);
 pointer memset(pointer dst, i32 c, u64 n);
 #endif
+#if ARCH_wasm32
+// The same, from the registry the wasm32 allocator keeps of its blocks of
+// 64 KB and more (#1544).
+i64 _xtc_simd_span(pointer p);
+#endif
 
 // Two C strings equal: how a block's generated gpuGlobal() finds a global by
 // the name its Metal kernel gives it.
@@ -762,6 +767,14 @@ class Par
         // No GPU, and no element count in a primitive array's header.
         return (i64)0 - (i64)1;
 #else
+#if ARCH_wasm32
+        // A heap block of 64 KB and more is in the allocator's registry, as
+        // on the native targets (#1544); a smaller `simd:` array is sized
+        // from its header below.
+        i64 span = _xtc_simd_span(p);
+        if (span >= (i64)0)
+            return span;
+#endif
         if (!simdType)
             return (i64)0 - (i64)1;
         return (i64)((u8*)p).length * elem;

@@ -639,7 +639,8 @@
   // this costs a Browser-free module nothing.
   const bdec = new TextDecoder();
   const bmem = () => new Uint8Array(XCC.memory.buffer);
-  const bstr = (p, n) => bdec.decode(bmem().subarray(p, p + n));
+  // Through cdecode: a threaded program's memory is shared.
+  const bstr = (p, n) => cdecode(bmem().subarray(p, p + n));
   const wsOpen = {};
   const timers = {};
   let netWatch = null;
