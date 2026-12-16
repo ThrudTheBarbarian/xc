@@ -45,13 +45,31 @@ for s in auto cpu; do
 done
 "$XC" -q -O2 --par-style=auto -Wpar-auto -H . -o "$W/t.w" "$W/t.xc" 2> "$W/w" > /dev/null
 grep -q "became a 'par' block" "$W/w" || { echo "FAIL small-loop: auto made no block of the nest (nothing to check)"; fail=1; }
-ms() { local s=$1 best=""; for r in 1 2 3 4 5; do d=$(mktemp -d "$W/s.XXXX"); t0=$(perl -MTime::HiRes=time -e 'printf "%d", time*1000'); XCC_SETTINGS_DIR=$d "$W/t.$s" > "$W/o.$s"; t1=$(perl -MTime::HiRes=time -e 'printf "%d", time*1000'); e=$((t1 - t0)); [ -z "$best" ] || [ $e -lt $best ] && best=$e; done; echo $best; }
-a=$(ms auto); c=$(ms cpu)
+# One run, in ms, with a settings directory of its own: every run is a first
+# run, so auto makes its trial each time, as a one-shot program does.
+run1() { local d t0 t1; d=$(mktemp -d "$W/s.XXXX"); t0=$(perl -MTime::HiRes=time -e 'printf "%d", time*1000'); XCC_SETTINGS_DIR=$d "$W/t.$1" > "$W/o.$1"; t1=$(perl -MTime::HiRes=time -e 'printf "%d", time*1000'); echo $((t1 - t0)); }
+# Best of seven each, the runs interleaved (auto, cpu, auto, ...) after one
+# untimed run of each, so a burst of load on a shared gate host falls on both
+# styles alike rather than on whichever ran in it.
+measure() {
+    a=""; c=""
+    run1 auto > /dev/null; run1 cpu > /dev/null
+    for r in 1 2 3 4 5 6 7; do
+        e=$(run1 auto); { [ -z "$a" ] || [ "$e" -lt "$a" ]; } && a=$e
+        e=$(run1 cpu);  { [ -z "$c" ] || [ "$e" -lt "$c" ]; } && c=$e
+    done
+}
+# Within six times the threads alone plus 150 ms (process and pool start):
+# the bug this guards took ~100 times as long, and a size stuck on the lanes
+# after one unlucky trial retries (noteFastLanes). A miss is measured once
+# more before it fails: a real regression misses both rounds.
+within() { [ "$a" -le $((c * 6 + 150)) ]; }
+measure
 cmp -s "$W/o.auto" "$W/o.cpu" || { echo "FAIL small-loop: auto and cpu answers differ"; fail=1; }
-# Best of five each, within six times the threads alone plus 150 ms (process
-# and pool start, and a loaded gate host): the bug this guards took ~100
-# times as long, and a size stuck on the lanes after one unlucky trial now
-# retries (noteFastLanes).
-[ "$a" -le $((c * 6 + 150)) ] || { echo "FAIL small-loop: auto took ${a} ms, cpu ${c} ms"; fail=1; }
+if ! within; then
+    first="auto ${a} ms, cpu ${c} ms"
+    measure
+    within || { echo "FAIL small-loop: auto took ${a} ms, cpu ${c} ms (first round: $first)"; fail=1; }
+fi
 [ $fail = 0 ] && echo "small-loop: ok (auto ${a} ms, cpu ${c} ms)"
 exit $fail
