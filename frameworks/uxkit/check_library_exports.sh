@@ -13,9 +13,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 #   UXAbi.xc    the CLIENT half of the version gate: a client imports it, the library must not
 #   UXBoot.xc   test scaffolding that starts the GEM window server under qemu; no app uses it
 #   UXRscJson.xc a build-time converter (JSON forms to rsc) for the uxrsc tool and the tests
-#   UXPartBundle.xc, UXPartPlugin.xc  loadAsyncThen takes a block, which a library interface cannot carry
-#               yet (the client fails "unsupported: type Blk$..."); apps import UXPartBundle.xc from source
-NOT_IN_LIBRARY="UXAbi.xc UXBoot.xc UXRscJson.xc UXPartBundle.xc UXPartPlugin.xc"
+NOT_IN_LIBRARY="UXAbi.xc UXBoot.xc UXRscJson.xc"
 python3 - "$here" "$NOT_IN_LIBRARY" <<'EOF'
 import os, re, sys
 here, skip = sys.argv[1], set(sys.argv[2].split())

@@ -139,5 +139,5 @@ i32 UXK_ABI_SYM(void)
 #import "UXFrameHud.xc"      // the on-screen frame-time readout
 #import "UXShortcutsJSON.xc" // shortcut sets as JSON: presets and a user's own set
 #import "UXRscWrite.xc"      // the classic .rsc writer
-// UXPartBundle (and UXPartPlugin, which only it imports) stays out for now: its loadAsyncThen takes a block,
-// and a library interface cannot carry a block-typed parameter yet, so every client of the library would fail.
+#import "UXPartBundle.xc"    // parts from bundles and plugins (it imports UXPartPlugin); loadAsyncThen's block
+                             // reaches a client through the interface
