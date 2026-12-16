@@ -1,0 +1,11 @@
+copy 1 2 deallocs 0
+replace 3 deallocs 1
+by value 5 deallocs 1
+after 3
+overwrite 6 7 deallocs 2
+overwrite after 4
+nested 8 9 deallocs 0
+nested after 2
+weak 10 nil 1
+weak zeroed 1 deallocs 1
+weak after 1

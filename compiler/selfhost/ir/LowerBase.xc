@@ -6769,7 +6769,6 @@ class ClassInfo
         // owns its elements as a scalar object ivar owns its one, and the
         // class's dealloc releases them (bug 585). Named bare inside a method
         // (and not shadowed by a local), or as `obj.parts[i]` on an object.
-        // A STRUCT's array field is not one: nothing would release it.
         if (!strongElem && lhs.kind() == (u16)nkSubscript && isClassPointer(lhs.ty()))
             {
             Node* base = lhs.kid((u32)0);
@@ -6779,6 +6778,10 @@ class ClassInfo
                 strongElem = true;
             else if (base.kind() == (u16)nkMember && base.kidCount() > (u32)0
              && isClassPointer(base.kid((u32)0).ty()) && isClassPtrArray(base.ty()))
+                strongElem = true;
+            // …and an array FIELD of a struct the teardown tracks, which owns
+            // its elements as it owns a plain class-pointer field (#1658).
+            else if (base.kind() == (u16)nkMember && isClassPtrArray(base.ty()) && structFieldBaseIsTracked(base))
                 strongElem = true;
             }
         IRValue* oldElem = strongElem ? loadThrough(addr, lhs.ty()) : (IRValue*)0;
@@ -12927,6 +12930,16 @@ class ClassInfo
                 return true;
             if (structDeclFor(ft) != 0 && structFieldsWouldEmit(ft, zero))
                 return true;
+            // An ARRAY of class pointers, or of structs holding them: the walk
+            // takes each element (#1658). As the reference.
+            if (isArrayLike(ft))
+                {
+                String* el = elementOf(ft);
+                if (isClassPointer(el) || isWeakClassPtr(el))
+                    return true;
+                if (structDeclFor(el) != 0 && structFieldsWouldEmit(el, zero))
+                    return true;
+                }
             }
         return false;
         }
@@ -13118,8 +13131,25 @@ class ClassInfo
                 return true;
             if (structDeclFor(ft) != 0 && structHasTrackedField(ft))
                 return true;
+            // An ARRAY of class pointers, or of structs that hold them, owns
+            // its elements as a plain field does (#1658).
+            if (arrayFieldOwns(ft))
+                return true;
             }
         return false;
+        }
+
+    // Is this field an array whose elements a struct owns: strong or weak
+    // class pointers, or structs holding them (#1658)? As the reference's
+    // astTypeOwnsClassPointer of an array.
+    bool arrayFieldOwns(String* ft)
+        {
+        if (!isArrayLike(ft))
+            return false;
+        String* el = elementOf(ft);
+        if (isClassPointer(el) || isWeakClassPtr(el))
+            return true;
+        return structDeclFor(el) != 0 && structHasTrackedField(el);
         }
 
     void structFieldsAt(IRValue* base, String* ty, bool zero)
@@ -13169,32 +13199,62 @@ class ClassInfo
                 structFieldsAt(fieldAddr(base, here, ptrTo(irType(ft))), ft, zero, claim);
                 continue;
                 }
+            // An ARRAY of them: each element in turn, a struct element walked
+            // as a nested struct is (#1658). As the reference's emitArrayARCAt.
+            if (arrayFieldOwns(ft))
+                {
+                String* el = elementOf(ft);
+                // The field's address as a pointer to its ELEMENT: an
+                // ElementAddr steps by its base's pointee, and the array's own
+                // type made element 1 the whole array's width away.
+                String* ep = ptrTo(irType(el));
+                Array* bo = new Array();
+                bo.add((Object*)IROperand.useVal(fieldAddr(base, here, ptrTo(irType(ft)))));
+                IRValue* aa = emit(String.withCString("Bitcast"), ep, bo);
+                u32 cnt = arrayCount(ft);
+                for (u32 k = (u32)0; k < cnt; k = k + (u32)1)
+                    {
+                    IRValue* ea = byteSlotAddr(aa, k, ep);
+                    if (structDeclFor(el) != 0)
+                        structFieldsAt(ea, el, zero, claim);
+                    else
+                        classPtrSlotARC(ea, el, zero, claim);
+                    }
+                continue;
+                }
             if (!isClassPointer(ft) && !isWeakClassPtr(ft))
                 continue;
             IRValue* fa = fieldAddr(base, here, ptrTo(irType(ft)));
-            if (zero)
-                {
-                Array* zo = new Array();
-                zo.add((Object*)IROperand.immI((i32)0, String.withCString("U16")));
-                IRValue* z = emit(String.withCString("Const"), String.withCString("U16"), zo);
-                Array* io = new Array();
-                io.add((Object*)IROperand.useVal(z));
-                storeThrough(fa, emit(String.withCString("IntToPtr"), irType(ft), io));
-                }
-            else if (isWeakClassPtr(ft))
-                {
-                // Auto-zeroing and owning nothing: there is no release, but
-                // the chain entry must come out, or a later dealloc of the
-                // still-live referent writes through storage that has since
-                // been reused. (A `^` FIELD is left alone — the original does
-                // not unregister one at teardown, only a `weak:T@`.)
-                if (!claim)
-                    weakOp(String.withCString("WeakUnregister"), fa, (IRValue*)0);
-                }
-            else
-                {
-                refOp(String.withCString(claim ? "Retain" : "Release"), loadThrough(fa, ft));
-                }
+            classPtrSlotARC(fa, ft, zero, claim);
+            }
+        }
+
+    // One class-pointer slot of a struct: nulled, retained (a copy's claim)
+    // or let go — a weak one unregistered, a strong one released.
+    void classPtrSlotARC(IRValue* fa, String* ft, bool zero, bool claim)
+        {
+        if (zero)
+            {
+            Array* zo = new Array();
+            zo.add((Object*)IROperand.immI((i32)0, String.withCString("U16")));
+            IRValue* z = emit(String.withCString("Const"), String.withCString("U16"), zo);
+            Array* io = new Array();
+            io.add((Object*)IROperand.useVal(z));
+            storeThrough(fa, emit(String.withCString("IntToPtr"), irType(ft), io));
+            }
+        else if (isWeakClassPtr(ft))
+            {
+            // Auto-zeroing and owning nothing: there is no release, but
+            // the chain entry must come out, or a later dealloc of the
+            // still-live referent writes through storage that has since
+            // been reused. (A `^` FIELD is left alone — the original does
+            // not unregister one at teardown, only a `weak:T@`.)
+            if (!claim)
+                weakOp(String.withCString("WeakUnregister"), fa, (IRValue*)0);
+            }
+        else
+            {
+            refOp(String.withCString(claim ? "Retain" : "Release"), loadThrough(fa, ft));
             }
         }
 
