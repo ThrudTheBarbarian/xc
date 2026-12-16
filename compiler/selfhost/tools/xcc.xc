@@ -3718,8 +3718,11 @@ void linkX86_64Glibc(DriverOptions* d, String* prog)
         rtNames.add((Object*)String.withCString("rtfiles-linux.s"));
         rtNames.add((Object*)String.withCString("libmgen-linux.s"));
     }
+    // A library with load-time constructors runs them when the loader
+    // initialises it (libinit-glibc.s): it imports nothing only a program
+    // defines, so a plugin loaded later runs them too (#1656).
     if (shared && prog.contains(String.withCString("\n__xt_ctors_start:")))
-        rtNames.add((Object*)String.withCString("libinit-linux.s"));
+        rtNames.add((Object*)String.withCString("libinit-glibc.s"));
     Array* rtExports = new Array();
     for (u32 k = (u32)0; k < rtNames.count(); k = k + (u32)1) {
         String* t = readRuntimeIn(d.fe(), "x86_64/runtime", (String*)rtNames.get(k));

@@ -3424,10 +3424,11 @@ static int linkX86_64GlibcShared(const char *argv0, XTCommandLineOptions *opts, 
         [prog writeToFile:asmPath atomically:YES encoding:NSUTF8StringEncoding error:NULL];
         if (![neededLibs containsObject:rtLibF]) neededLibs = [neededLibs arrayByAddingObject:rtLibF];
     }
-    // Load-time constructors register with the program, which runs them before
-    // main (crt-glibc.s), as a musl library's do.
+    // Load-time constructors run when the loader initialises the library
+    // (libinit-glibc.s): it imports nothing only a program defines, so a
+    // plugin loaded later runs them too (#1656). As the port.
     if ([prog containsString:@"\n__xt_ctors_start:"]) {
-        NSString *li = [support stringByAppendingPathComponent:@"x86_64/runtime/libinit-linux.s"];
+        NSString *li = [support stringByAppendingPathComponent:@"x86_64/runtime/libinit-glibc.s"];
         if (![fm fileExistsAtPath:li]) {
             fprintf(stderr, "xcc: error: x86-64 runtime file missing: %s\n", li.UTF8String);
             return 1;
