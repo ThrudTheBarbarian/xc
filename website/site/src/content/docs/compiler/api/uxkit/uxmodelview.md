@@ -16,7 +16,9 @@ same picture.
 A program that uses it links its platform's GL library, as any program that uses
 [`UXGL`](/compiler/api/uxkit/uxgl/) does: `-framework OpenGL` on macOS,
 `-framework OpenGLES` on iOS, `--needed libGLESv3.so` on Android, and `-lGL` on
-Linux. Windows and the web need nothing more.
+Linux. Windows and the web need nothing more. On iOS, leaving out
+`-framework OpenGLES` still links, but the app crashes at launch on
+`_glCreateShader`.
 
 ## Overview
 

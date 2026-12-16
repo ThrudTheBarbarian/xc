@@ -188,7 +188,17 @@
 
   const env = Object.assign((globalThis.xccImports || {}).env || {}, {
     ux_boot: (pw, ph) => { wi32(pw, canvas.width); wi32(ph, canvas.height); return 1; },
-    ux_win_create: (x, y, w, h) => { const hh = nextH++; wins.set(hh, { x, y, w, h }); return hh; },
+    // A free handle (the toolkit's tables hold 63): a closed window's is reused, so a long run never
+    // runs out.  The search goes round from just after the last one given, so a handle freed a moment
+    // ago is the last reused.  0 only when all 63 are open at once.
+    ux_win_create: (x, y, w, h) => {
+      for (let i = 0; i < 63; i++) {
+        const hh = 1 + (nextH - 1 + i) % 63;
+        if (!wins.has(hh)) { nextH = hh % 63 + 1; wins.set(hh, { x, y, w, h }); return hh; }
+      }
+      console.error('UXKit: no free window handle: 63 windows are open at once');
+      return 0;
+    },
     ux_win_open: (h, x, y, w, hh) => { const s = wins.get(h); if (s) { s.x = x; s.y = y; s.w = w; s.h = hh; front = h; } },
     ux_win_destroy: (h) => { wins.delete(h); },
     ux_win_set_title: (h, sp) => {

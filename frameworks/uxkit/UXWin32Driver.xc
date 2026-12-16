@@ -5771,6 +5771,33 @@ class UXWin32Driver : Object<UXViewDriver>
             }
         DestroyWindow(gW32Hwnds[handle]);
         gW32Hwnds[handle] = (pointer)0;
+        // The slot is reused by the next window: nothing of this one's may carry over (a stale line
+        // window, already destroyed with its owner, or a modified mark in the next window's title).
+        gW32LineWin[handle] = (pointer)0;
+        gW32LineOn[handle] = (i32)0;
+        for (i32 k = (i32)0; k < (i32)8; k = k + (i32)1)
+            {
+            gW32LineV[handle * (i32)8 + k] = (i32)0;
+            }
+        gW32TreeOf[handle] = (pointer)0;
+        gW32Fs[handle] = false;
+        gW32FsStyle[handle] = (pointer)0;
+        if (gW32Title[handle] != (u8*)0)
+            {
+            free((pointer)gW32Title[handle]);
+            gW32Title[handle] = (u8*)0;
+            }
+        if (gW32Subtitle[handle] != (u8*)0)
+            {
+            free((pointer)gW32Subtitle[handle]);
+            gW32Subtitle[handle] = (u8*)0;
+            }
+        gW32Modified[handle] = false;
+        for (i32 n = (i32)0; n < (i32)4096; n = n + (i32)1)
+            {
+            gW32PopupSig[handle * (i32)4096 + n] = (u32)0;
+            gW32ToolbarGen[handle * (i32)4096 + n] = (i32)0;
+            }
         // No WM_QUIT here, even for the last window: whether the app ends with it is the app's choice
         // (UXApplication.setQuitsWhenLastWindowCloses), and its stop() wakes the loop (requestStop).
         gW32Native = gW32Native - (i32)1;

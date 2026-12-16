@@ -1559,8 +1559,24 @@ void ux_and_test_nav_system_back(void *token) {
 
 /* ── windows ────────────────────────────────────────────────────────────── */
 static int gRootAttached;
+static void and_reset_slot(JNIEnv *env, int handle);
+/* A free handle: a closed window's slot is reused, so a long run (every sheet, popover and compose
+ * window takes one) never runs out.  The search goes round from just after the last handle given, so a
+ * slot freed a moment ago is the last reused: a late callback for a closed window finds its slot empty
+ * rather than another window in it.  0 only when every slot is open at once. */
+static int and_free_handle(void) {
+    for (int i = 0; i < UXA_MAXW - 1; i++) {
+        int h = 1 + (gNextH - 1 + i) % (UXA_MAXW - 1);
+        if (!gWinV[h]) { gNextH = h % (UXA_MAXW - 1) + 1; return h; }
+    }
+    return 0;
+}
 int ux_and_window_create(int x, int y, int w, int h) {
-    if (gNextH >= UXA_MAXW) return 0;
+    int hh = and_free_handle();
+    if (hh == 0) {
+        __android_log_print(ANDROID_LOG_ERROR, "uxkit", "no free window handle: %d windows are open at once", UXA_MAXW - 1);
+        return 0;
+    }
     JNIEnv *env = envNow();
     if (!gRootAttached) {
         /* the safe-area shift: windows at y=0 land below the cutout */
@@ -1591,7 +1607,7 @@ int ux_and_window_create(int x, int y, int w, int h) {
         }
         gRootAttached = 1;
     }
-    int hh = gNextH++;
+    and_reset_slot(env, hh); /* nothing of a previous window in this slot reaches the new one */
     jobject win = (*env)->NewObject(env, gFrameCls, gFrameInit, gActivity);
     /* a window is white, as on iOS (and as UXKit's light palette assumes): left transparent, the
      * theme's grey showed through every view that does not fill itself */
@@ -1658,7 +1674,7 @@ static void screenChanged(JNIEnv *env, int nw, int nh) {
        sizes above are already less the insets: screenNow measures them so) */
     if (gInsetsKnown && gRoot)
         (*env)->CallVoidMethod(env, gRoot, (*env)->GetMethodID(env, gViewCls, "setPadding", "(IIII)V"), gInsetL, gInsetT, gInsetR, gInsetB);
-    for (int h = 1; h < gNextH && h < UXA_MAXW; h++) {
+    for (int h = 1; h < UXA_MAXW; h++) {
         if (!gWinV[h] || gSheetStyle[h] || gWinW[h] != ow || gWinH[h] != oh) continue;
         resizeView(env, gWinV[h], PX(nw), PX(nh));
         resizeView(env, gAccDraw[h], PX(nw), PX(nh));
@@ -1715,6 +1731,7 @@ void ux_and_window_close(int handle) {
         gFieldBuf[handle][n] = NULL;
     }
     gShieldNode[handle] = 0;
+    and_reset_slot(env, handle); /* the rest of the slot's state, so the handle can be reused */
     gLive--;
     check(env, "window_close");
 }
@@ -5170,4 +5187,29 @@ JNIEXPORT void ANativeActivity_onCreate(ANativeActivity *activity,
     activity->callbacks->onConfigurationChanged = onConfigChanged;
     g_glueResume = activity->callbacks->onResume;
     activity->callbacks->onResume = onResumed;
+}
+
+/* ── reusing a window's slot ───────────────────────────────────────────────────────────────────────
+ * Everything kept per window handle, cleared when the window closes and again when its slot is handed
+ * to a new window, so a reused handle starts as a fresh one: global references the shim made are
+ * deleted, the rest zeroed.  (Defined last: some of these tables are declared further down the file
+ * than the window calls.) */
+static void and_reset_slot(JNIEnv *env, int handle) {
+    if (handle <= 0 || handle >= UXA_MAXW) return;
+    gContentUd[handle] = NULL;
+    gWinW[handle] = gWinH[handle] = 0;
+    gShieldX[handle] = gShieldY[handle] = gShieldNode[handle] = 0;
+    gSheetStyle[handle] = 0;
+    for (int n = 0; n < UXA_MAXN; n++) {
+        if (gFieldKeys[handle][n]) { (*env)->DeleteGlobalRef(env, gFieldKeys[handle][n]); gFieldKeys[handle][n] = NULL; }
+        gHtml[handle][n] = NULL; /* these two share gCtl's reference, deleted with it */
+        gTv[handle][n] = NULL;
+        gFieldBuf[handle][n] = NULL; /* the toolkit's buffer, not ours */
+        gFieldCap[handle][n] = 0;
+        gTblPeer[handle][n] = NULL;
+        gLabelStyleSet[handle][n] = 0;
+        gTipCtl[handle][n] = 0;
+        gSensOn[handle][n] = 0;
+        gSensType[handle][n] = 0;
+    }
 }

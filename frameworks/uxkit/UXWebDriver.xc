@@ -194,6 +194,14 @@ class UXWebDriver : Object<UXViewDriver>
         gWebWinY[hh] = y;
         gWebContentFn[hh] = (pointer)0;
         gWebContentUd[hh] = (pointer)0;
+        // a handle is reused once its window closes: nothing of the last one's may carry over
+        gWebWinW[hh] = w;
+        gWebSheetOf[hh] = (i32)0;
+        gWebLineOn[hh] = (i32)0;
+        for (i32 k = (i32)0; k < (i32)8; k = k + (i32)1)
+            {
+            gWebLineV[hh * (i32)8 + k] = (i32)0;
+            }
         gWebNative = gWebNative + (i32)1;
         return hh;
         }

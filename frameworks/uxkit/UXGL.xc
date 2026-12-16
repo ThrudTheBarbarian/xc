@@ -13,6 +13,10 @@
 // The set is the GL 3.2 core a 2-D-and-tiles renderer uses -- buffers, vertex arrays, shaders,
 // textures, framebuffers, uniforms -- plus their deletes and glViewport / glGetError.  A call not
 // here can be reached through glProc, or added here.
+//
+// iOS: the link must name -framework OpenGLES.  Without it the app (any that uses UXGL, UXModelView
+// among them) still links, its gl* calls bound lazily, and crashes at launch on the first of them
+// (_glCreateShader) when the system finds no library that has it.
 
 #if OS_windows
 #import "UXViewDriver.xc" // gDriver.glProc

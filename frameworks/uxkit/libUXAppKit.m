@@ -11166,6 +11166,7 @@ void ux_ak_bg_stop(const char* ident)
 /* A closed window's native controls, forgotten: the next window given its handle makes its own.  Left
  * in place, a control the old window had at a node stood in for the new window's (it was "already
  * made"), so the new one never showed its view there, while its text and frame went to the old one. */
+static void ak_forget_tips(int handle);
 static void ak_forget_controls(int handle)
     {
     if (handle <= 0 || handle >= UX_MAXW)
@@ -11183,6 +11184,17 @@ static void ak_forget_controls(int handle)
         }
     memset(g_tv_look[handle], 0, sizeof(g_tv_look[handle]));
     memset(g_ctlPushed[handle], 0, sizeof(g_ctlPushed[handle]));
+    /* and the window's own state, which a reused handle must not inherit: in capture mode the hidden,
+       zoomed and full-screen flags are what the tests read back */
+    g_winHidden[handle] = 0;
+    g_winState[handle] = 0;
+    g_winFS[handle] = 0;
+    g_accEls[handle] = nil;
+    g_tb_delegate[handle] = nil;
+    if (g_lineWin[handle])
+        [g_lineWin[handle] orderOut:nil]; /* a connection's line over the closed window */
+    g_lineWin[handle] = nil;
+    ak_forget_tips(handle);
     }
 /* ---- the camera (UXCamera): AVFoundation, in ux_av_camera.h --------------------------------- */
 #include "ux_av_camera.h"
@@ -11301,6 +11313,13 @@ static NSMutableArray* g_tipStrs[UX_MAXW];  // the words of the current rects, k
 static NSMutableArray* g_tipViews[UX_MAXW]; // the views given rects, to clear next time
 static char g_tipCtl[UX_MAXW][UX_MAXN];     // nodes whose control was given a toolTip
 static NSMutableArray* g_tipRec[UX_MAXW];   // for tests: "x,y,w,h|words" of each rect, in window coordinates
+static void ak_forget_tips(int handle) /* a closed window's tooltips (ak_forget_controls) */
+    {
+    g_tipStrs[handle] = nil;
+    g_tipViews[handle] = nil;
+    g_tipRec[handle] = nil;
+    memset(g_tipCtl[handle], 0, sizeof(g_tipCtl[handle]));
+    }
 void ux_ak_tips_begin(int handle)
     {
     if (handle <= 0 || handle >= UX_MAXW)

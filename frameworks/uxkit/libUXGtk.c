@@ -2228,11 +2228,33 @@ static gboolean close_request_cb(GtkWindow* w, gpointer ud)
     g_idle_add(close_later, ud);
     return TRUE;
     }
+static void gtk_reset_slot(int handle);
+/* A free handle: a closed window's slot is reused, so a long run (every sheet, popover and compose
+ * window takes one) never runs out.  The search goes round from just after the last handle given, so a
+ * slot freed a moment ago is the last reused: a late timer or idle for a closed window finds its slot
+ * empty rather than another window in it.  0 only when every slot is open at once. */
+static int gtk_free_handle(void)
+    {
+    for (int i = 0; i < UXGTK_MAXW - 1; i++)
+        {
+        int h = 1 + (gNextH - 1 + i) % (UXGTK_MAXW - 1);
+        if (!gWin[h])
+            {
+            gNextH = h % (UXGTK_MAXW - 1) + 1;
+            return h;
+            }
+        }
+    return 0;
+    }
 int ux_gtk_window_create(int x, int y, int w, int h)
     {
-    if (gNextH >= UXGTK_MAXW)
+    int hh = gtk_free_handle();
+    if (hh == 0)
+        {
+        fprintf(stderr, "UXKit: no free window handle: %d windows are open at once\n", UXGTK_MAXW - 1);
         return 0;
-    int hh = gNextH++;
+        }
+    gtk_reset_slot(hh); /* nothing of a previous window in this slot reaches the new one */
     GtkWindow* win = GTK_WINDOW(gtk_window_new());
     gtk_window_set_default_size(win, w, h);
     GtkFixed* fix = GTK_FIXED(gtk_fixed_new());
@@ -2413,6 +2435,7 @@ void ux_gtk_window_close(int handle)
     gFix[handle] = NULL;
     gArea[handle] = NULL;
     gContent[handle] = NULL;
+    gtk_reset_slot(handle); /* the rest of the slot's state, so the handle can be reused */
     gLive--;
     ux_gtk_pump();
     }
@@ -7772,4 +7795,54 @@ int ux_gtk_open_url(const char* url)
     if (err)
         g_error_free(err);
     return ok ? 1 : 0;
+    }
+
+/* ── reusing a window's slot ──────────────────────────────────────────────────────────────────────
+ * Everything kept per window handle, cleared when the window closes and again when its slot is handed
+ * to a new window, so a reused handle starts as a fresh one.  The widgets and controllers went with
+ * the window; what the shim allocated itself is freed here.  (Defined last: some of these tables are
+ * declared further down the file than the window calls.) */
+static void gtk_reset_slot(int handle)
+    {
+    if (handle <= 0 || handle >= UXGTK_MAXW)
+        return;
+    gContentUd[handle] = NULL;
+    gDrawnFocus[handle] = 0;
+    gShieldW[handle] = NULL;
+    gKeyCtl[handle] = NULL;
+    gMenuOpenKeys[handle] = NULL;
+    gMenuBar[handle] = NULL;
+    gMenuBarH[handle] = 0;
+    gWinFS[handle] = 0;
+    gWinState[handle] = 0;
+    for (int k = 0; k < gTipN[handle]; k++)
+        free(gTips[handle][k].t);
+    free(gTips[handle]);
+    gTips[handle] = NULL;
+    gTipN[handle] = gTipCap[handle] = 0;
+    if (gAccW[handle])
+        g_ptr_array_set_size(gAccW[handle], 0); /* its widgets were children of the window */
+    if (gSnapP[handle])
+        g_object_unref(gSnapP[handle]); /* it watched the old window */
+    gSnapP[handle] = NULL;
+    gLineW[handle] = NULL;
+    memset(gLine[handle], 0, sizeof gLine[handle]);
+    ux_gtk_gl_forget(handle);
+    for (int n = 0; n < UXGTK_MAXN; n++)
+        {
+        gCtl[handle][n] = NULL;
+        gScroll[handle][n] = (GtkScrollRec){0};
+        gInDoc[handle][n] = 0;
+        gLabelStyleSet[handle][n] = 0;
+        gTipCtl[handle][n] = 0;
+        gTv[handle][n] = NULL;
+        memset(gTvTyping[handle][n], 0, sizeof gTvTyping[handle][n]);
+        gTvLastSel[handle][n][0] = gTvLastSel[handle][n][1] = 0;
+        gTvSwEdge[handle][n] = 0;
+        gTvForcedW[handle][n] = 0;
+        gTvToolkitUndo[handle][n] = 0;
+        g_free(gTvCss[handle][n]);
+        gTvCss[handle][n] = NULL;
+        gSens[handle][n] = 0;
+        }
     }

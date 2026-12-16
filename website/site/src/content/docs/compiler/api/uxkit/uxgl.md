@@ -35,6 +35,11 @@ build's link line names the GL library, and only that differs between platforms:
 | Web | nothing: the calls are host imports, backed by WebGL2 |
 | Windows | nothing: see below |
 
+On iOS the framework is required even though the link succeeds without it: the
+`gl*` calls are bound when the app starts, so an app built without
+`-framework OpenGLES` crashes at launch on the first one (`_glCreateShader`).
+[`UXModelView`](/compiler/api/uxkit/uxmodelview/) is such an app.
+
 `opengl32.dll` exports only GL 1.1, and the win64 toolchain links none of it. On
 win64 each call in `UXGL.xc` is a small function instead. The first time it is
 called, with a context current, it finds the real entry point through the

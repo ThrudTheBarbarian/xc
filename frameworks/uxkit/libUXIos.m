@@ -55,7 +55,7 @@ typedef struct
 static UXIosScrollRec gScroll[UXIOS_MAXW][UXIOS_MAXN];
 static unsigned short gInDoc[UXIOS_MAXW][UXIOS_MAXN]; /* a control moved into scroll node n's document: n + 1 */
 static void (*gScrollContent)(void* sv, int docW, int docH);
-static int gNextH = 1;
+static int gNextH = 1;     // where the search for a free handle starts (round-robin, see below)
 static int gLive = 0;     // the §10 counter (windows)
 static CGContextRef gCtx; // the CGContext of the draw in flight
 
@@ -372,11 +372,33 @@ int ux_ios_orientation(void)
     CGSize s = UIScreen.mainScreen.bounds.size;
     return s.width > s.height ? 2 /* UX_ORIENT_LANDSCAPE */ : 1 /* UX_ORIENT_PORTRAIT */;
     }
+static void uxIosResetSlot(int handle);
+// A free handle: a closed window's slot is reused, so a long run (every sheet, popover and compose
+// window takes one) never runs out.  The search goes round from just after the last handle given,
+// so a slot freed a moment ago is the last to be reused: a late callback for a closed window then
+// finds its slot empty rather than another window in it.  0 only when every slot is open at once.
+static int uxIosFreeHandle(void)
+    {
+    for (int i = 0; i < UXIOS_MAXW - 1; i++)
+        {
+        int h = 1 + (gNextH - 1 + i) % (UXIOS_MAXW - 1);
+        if (!gWin[h])
+            {
+            gNextH = h % (UXIOS_MAXW - 1) + 1;
+            return h;
+            }
+        }
+    return 0;
+    }
 int ux_ios_window_create(int x, int y, int w, int h)
     {
-    if (gNextH >= UXIOS_MAXW)
+    int hh = uxIosFreeHandle();
+    if (hh == 0)
+        {
+        NSLog(@"UXKit: no free window handle: %d windows are open at once", UXIOS_MAXW - 1);
         return 0;
-    int hh = gNextH++;
+        }
+    uxIosResetSlot(hh); // nothing of a previous window in this slot reaches the new one
     UIView* v = [[UIView alloc] initWithFrame:CGRectMake(x, y, w, h)];
     v.backgroundColor = UIColor.whiteColor;
     UXDrawView* d = [[UXDrawView alloc] initWithFrame:v.bounds];
@@ -537,6 +559,7 @@ void ux_ios_window_close(int handle)
     gDraw[handle] = nil;
     gShield[handle] = nil;
     gContent[handle] = NULL;
+    uxIosResetSlot(handle); // the rest of the slot's state, so the handle can be reused
     gLive--;
     }
 // ── the input shield ────────────────────────────────────────────────────────
@@ -4389,12 +4412,16 @@ static void navRenderBars(int handle, CGContextRef ctx)
 static void navWindowClosed(int handle)
     {
     for (UXNavHost* h in gNavHosts)
-        if (h.handle == handle && h.nav)
+        if (h.handle == handle)
             {
-            [h.nav willMoveToParentViewController:nil];
-            [h.nav.view removeFromSuperview];
-            [h.nav removeFromParentViewController];
-            h.nav = nil;
+            if (h.nav)
+                {
+                [h.nav willMoveToParentViewController:nil];
+                [h.nav.view removeFromSuperview];
+                [h.nav removeFromParentViewController];
+                h.nav = nil;
+                }
+            h.handle = 0; // detached: a window that reuses this handle is not this host's
             }
     }
 
@@ -6312,4 +6339,41 @@ void ux_ios_camera_close(void)
 int ux_ios_test_camera_open(void)
     {
     return g_av_cam_session != nil;
+    }
+
+// ── reusing a window's slot ─────────────────────────────────────────────────────
+// Everything kept per window handle, cleared when the window closes and again when its slot is handed
+// to a new window, so a reused handle starts as a fresh one.  (Defined last: some of these tables are
+// declared further down the file than the window calls.)
+static void uxIosResetSlot(int handle)
+    {
+    if (handle <= 0 || handle >= UXIOS_MAXW)
+        return;
+    gContentUd[handle] = NULL;
+    gSheetStyle[handle] = 0;
+    gSheetVC[handle] = nil;
+    gAccEls[handle] = nil;
+    for (int n = 0; n < UXIOS_MAXN; n++)
+        {
+        gCtl[handle][n] = nil;
+        gScroll[handle][n] = (UXIosScrollRec){0};
+        gInDoc[handle][n] = 0;
+        gAccHid[handle][n] = 0;
+        gTv[handle][n] = nil;
+        gTvLen[handle][n] = 0;
+        gTvLook[handle][n] = (ios_tv_look){0};
+        gSens[handle][n] = 0;
+        int k = handle * UXIOS_MAXN + n;
+        gFieldBuf[k] = NULL; // the toolkit's buffer, not ours: forgotten, never freed
+        gFieldCap[k] = 0;
+        gFieldReadOnly[k] = 0;
+        gPopupItems[k] = nil;
+        }
+    if (gTbSearchBars)
+        {
+        NSString* prefix = [NSString stringWithFormat:@"%d/", handle];
+        for (NSString* key in gTbSearchBars.allKeys)
+            if ([key hasPrefix:prefix])
+                [gTbSearchBars removeObjectForKey:key];
+        }
     }

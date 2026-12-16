@@ -95,10 +95,18 @@ globalThis.xccImports = { env: {
   // A GL entry point as the web delivers it: a host import (see UXWeb.h.xc).  The
   // rig has one so the delivery path is exercised; a page shim has the real set.
   ux_host_add: (a, b) => (a + b) | 0,
+  // as the page does (ux_web_browser.js): a closed window's handle is reused, round from the last
+  // one given, and 0 only when all 63 the toolkit's tables hold are open at once
   ux_win_create: (x, y, w, h) => {
-    const hh = nextH++;
-    wins.set(hh, { x, y, w, h, open: 0, title: '', ops: [], presents: 0 });
-    return hh;
+    for (let i = 0; i < 63; i++) {
+      const hh = 1 + (nextH - 1 + i) % 63;
+      if (!wins.has(hh)) {
+        nextH = hh % 63 + 1;
+        wins.set(hh, { x, y, w, h, open: 0, title: '', ops: [], presents: 0 });
+        return hh;
+      }
+    }
+    return 0;
   },
   ux_win_open:    (h, x, y, w, hh) => { const s = wins.get(h); if (s) { s.x = x; s.y = y; s.w = w; s.h = hh; s.open = 1; } },
   ux_win_destroy: (h) => { wins.delete(h); },
@@ -112,7 +120,7 @@ globalThis.xccImports = { env: {
   // was painted, then drops it and puts the target and clips back.
   ux_offscreen_begin: (w, hh) => {
     if (offPrev || w <= 0 || hh <= 0) return 0;
-    const h = nextH++;
+    const h = -1; // the scratch window: never a handle the toolkit is given
     wins.set(h, { x: 0, y: 0, w, h: hh, open: 0, title: '', ops: [], presents: 0, offscreen: 1 });
     offPrev = { h, target, clip, stack: clipStack.splice(0) };
     target = h;
