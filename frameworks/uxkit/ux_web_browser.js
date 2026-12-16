@@ -516,6 +516,12 @@
       return 1;
     },
     ux_field_overlay_hide: (token) => { if (globalThis.xccPost) globalThis.xccPost({ uxFieldEnd: token }); },
+    // the field's placeholder, shown by the <input> while it is empty ("" for none)
+    ux_field_set_placeholder: (token, tp) => {
+      if (!globalThis.xccPost) return;
+      const m = U8(); let e = tp >>> 0; while (m[e]) e++;
+      globalThis.xccPost({ uxFieldPlace: { token, text: new TextDecoder().decode(m.slice(tp >>> 0, e)) } });
+    },
     // text set from code while the <input> is up, and the <input>'s text read back now (UTF-8 bytes, or -1)
     ux_field_set_text: (token, tp) => {
       if (!globalThis.xccPost) return;

@@ -731,6 +731,20 @@
     field.el.value = o.text;
     field.el.setSelectionRange(o.text.length, o.text.length);
   };
+  // the field's placeholder on its <input>, dimmed as the drawn field draws it (rgb 150); set when
+  // the input appears and again when the field's placeholder changes while it is up
+  const fieldPlaceCss = () => {
+    if (document.getElementById('ux-field-placeholder')) return;
+    const st = document.createElement('style');
+    st.id = 'ux-field-placeholder';
+    st.textContent = '.ux-field::placeholder { color: rgb(150,150,150); opacity: 1; }';
+    document.head.appendChild(st);
+  };
+  const fieldSetPlace = (o) => {
+    if (!field || field.token !== o.token) return;
+    fieldPlaceCss();
+    if (o.text) field.el.placeholder = o.text; else field.el.removeAttribute('placeholder');
+  };
   const fieldHide = (token) => {
     if (field && (token === undefined || token === field.token)) { field.el.remove(); field = null; }
   };
@@ -1776,6 +1790,7 @@
     else if (p && p.uxField !== undefined) fieldShow(p.uxField);
     else if (p && p.uxFieldEnd !== undefined) fieldHide(p.uxFieldEnd);
     else if (p && p.uxFieldText !== undefined) fieldSetText(p.uxFieldText);
+    else if (p && p.uxFieldPlace !== undefined) fieldSetPlace(p.uxFieldPlace);
     else if (p && p.uxTitle !== undefined) { document.title = p.uxTitle; }
     else if (p && p.uxAcc !== undefined) acc(p.uxAcc);
     else if (p && p.uxTips !== undefined) tips(p.uxTips);

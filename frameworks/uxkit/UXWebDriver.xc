@@ -982,6 +982,7 @@ class UXWebDriver : Object<UXViewDriver>
     u8* gWebFieldShown; // the text the page's <input> has, as far as this side knows
     // A clipboard of the app's own (clipboardSetPrivate): on, its text (what the page's inputs copied
     // last, or the app wrote), its change count, and a copy arriving through the ring (types 43, 44).
+    pointer gWebFieldEd; // the editor (WebField) of the field the page's <input> is over
     bool gWebClipPriv;
     u8* gWebClipText;
     i32 gWebClipCount;
@@ -999,6 +1000,7 @@ class UXWebDriver : Object<UXViewDriver>
                 {
                 ux_field_overlay_hide(gWebFieldToken);
                 gWebField = (UXTextField*)0;
+                gWebFieldEd = (pointer)0;
                 }
             return;
             }
@@ -1018,7 +1020,10 @@ class UXWebDriver : Object<UXViewDriver>
                                   f.secure | (f.sensitive != (i32)0 ? (i32)2 : (i32)0) | (tf.wantsKeys() ? (i32)4 : (i32)0), f.cap) != (i32)0)
             {
             gWebField = tf;
+            gWebFieldEd = (pointer)f;
             self.noteFieldShown(f.buf);
+            // its placeholder too, shown by the input while it is empty, as the drawn field shows it
+            ux_field_set_placeholder(gWebFieldToken, f.place != (u8*)0 ? f.place : (u8*)"");
             }
         }
     // The selection of the field the page's <input> is over (code points); 0 for any other field
@@ -2173,6 +2178,11 @@ class UXWebDriver : Object<UXViewDriver>
     void fieldEditorSetPlaceholder(pointer ed, u8* s)
         {
         ((WebField*)ed).place = s;
+        // the field being edited: its <input> shows the new one now
+        if (gWebField != (UXTextField*)0 && gWebFieldEd == ed)
+            {
+            ux_field_set_placeholder(gWebFieldToken, s != (u8*)0 ? s : (u8*)"");
+            }
         }
     void fieldEditorSetSecure(pointer ed, i32 on)
         {

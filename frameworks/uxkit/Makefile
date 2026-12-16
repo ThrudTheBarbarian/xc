@@ -429,6 +429,9 @@ focus-skip: ; XCC=$(XCC) sh run_focus_skip.sh
 # ---- clip-private — a private board in the clipboard's place: the native text controls cut, copy and paste through it ----
 clip-private: ; XCC=$(XCC) sh run_clip_private.sh
 
+# ---- web-field-placeholder — the edited field's <input> on the web shows its placeholder (headless Chrome) ----
+web-field-placeholder: ; sh run_web_field_placeholder.sh
+
 # ---- setters-redraw — a control setter marks the control for display (web + AppKit) ----
 setters-redraw: ; XCC=$(XCC) sh run_setters_redraw.sh
 
@@ -535,6 +538,6 @@ win64-lib:
 
 clean: ; rm -f $(PROGS) libUXKit.so test_host
 
-.PHONY: all lib host clean version run-demo run-rscdemo run-spine run-window mac a9 gem gem-build win32 win64 win32-real win32-loop win32-field win32-memgate win32-menu win32-focus focus-skip setters-redraw clip-private win32-check win32-radio win32-valid win32-alert win32-scroll win32-enabled win32-hidden win32-kitchensink win32-toolbar win32-winroute win32-gl gtk-gl web-gl appkit-gl appkit-glbench win64-lib ios-native-state appkit-native-state
+.PHONY: all lib host clean version run-demo run-rscdemo run-spine run-window mac a9 gem gem-build win32 win64 win32-real win32-loop win32-field win32-memgate win32-menu win32-focus focus-skip setters-redraw clip-private win32-check win32-radio win32-valid win32-alert win32-scroll win32-enabled win32-hidden win32-kitchensink win32-toolbar win32-winroute win32-gl gtk-gl web-gl appkit-gl appkit-glbench win64-lib ios-native-state appkit-native-state web-field-placeholder
 .PHONY: mac-alpha mac-weight mac-dash mac-vector mac-chrome mac-settings
 .PHONY: metrics-audit metrics-audit-appkit metrics-audit-win32 metrics-audit-gtk metrics-audit-web metrics-audit-gem

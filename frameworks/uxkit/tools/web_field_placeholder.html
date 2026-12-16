@@ -1,0 +1,48 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>running</title>
+<canvas id="ux-canvas" width="340" height="120"></canvas>
+<script>
+  // run_web_field_placeholder.sh's page: the worker run loop; at each STEP line the app prints, the
+  // page's <input> over the edited field is checked here, and the verdict is POSTed back.
+  globalThis.xccConfig = { runLoop: 'worker', workerScript: 'ux_web_browser.js', canvas: '#ux-canvas' };
+  const out = [];
+  let fails = 0, reported = false;
+  const ck = (ok, what) => { out.push((ok ? 'ok   ' : 'FAIL ') + what); if (!ok) fails++; };
+  const input = () => document.querySelector('input.ux-field');
+  const report = () => {
+    if (reported) return;
+    reported = true;
+    out.push(fails === 0 ? 'PASS: the edited field\'s <input> shows its placeholder' : 'FAIL: ' + fails + ' check(s)');
+    fetch('/result', { method: 'POST', body: out.join('\n') });
+  };
+  const step = (s) => {
+    const el = input();
+    if (s === 'STEP1') {
+      ck(!!el, 'the field being edited has an <input>');
+      if (!el) return;
+      ck(el.placeholder === 'Search Settings', 'its placeholder is the field\'s: "' + el.placeholder + '"');
+      ck(el.value === '' && el.matches(':placeholder-shown'), 'empty, the placeholder shows');
+      ck(getComputedStyle(el, '::placeholder').color === 'rgb(150, 150, 150)',
+         'dimmed as the drawn field draws it: ' + getComputedStyle(el, '::placeholder').color);
+      el.value = 'a'; el.dispatchEvent(new Event('input'));
+      ck(!el.matches(':placeholder-shown'), 'typed into, the placeholder hides');
+      el.value = ''; el.dispatchEvent(new Event('input'));
+      ck(el.matches(':placeholder-shown') && el.placeholder === 'Search Settings', 'cleared, it shows again');
+    } else if (s === 'STEP2') {
+      ck(!!el && el.placeholder === 'Find a setting', 'setPlaceholder while editing reaches the <input>: "' + (el ? el.placeholder : '') + '"');
+    } else if (s === 'STEP3') {
+      ck(!!el && el.type === 'password', 'the secure field\'s <input> is a password input');
+      ck(!!el && el.placeholder === 'Password', 'and shows its placeholder: "' + (el ? el.placeholder : '') + '"');
+    } else if (s === 'DONE') {
+      report();
+    }
+  };
+  globalThis.xccOut = (s) => {
+    s = String(s).trim();
+    if (/^(STEP\d|DONE)$/.test(s)) setTimeout(() => step(s), 200); else out.push(s);
+  };
+  setTimeout(() => { out.push('FAIL: timed out'); fails++; report(); }, 30000);
+</script>
+<script src="ux_web_page.js"></script>
+<script src="test_web_field_placeholder.js"></script>
