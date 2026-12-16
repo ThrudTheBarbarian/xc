@@ -13,3 +13,4 @@ block 11 deallocs 0
 block after 2
 from elem 40 41 deallocs 0
 from elem after 2
+write-back 3 5 7

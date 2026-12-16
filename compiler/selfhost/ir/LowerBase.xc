@@ -1477,6 +1477,12 @@ class ClassInfo
         {
         if (t == 0)
             return false;
+        // A POINTER to an array (`i32[3]*`, a block's write-back pointer) has
+        // a `[` in its spelling but is a pointer: aligned as one, assigned as
+        // one. Taken for an array, it sat at 20 in a block's record where the
+        // reference puts it at 24.
+        if (Types.isPointer(stripQual(t)))
+            return false;
         for (u32 i = (u32)0; i < t.byteLength(); i = i + (u32)1)
             if (t.byteAt(i) == (u8)'[')
                 return true;

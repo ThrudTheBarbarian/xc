@@ -1,9 +1,10 @@
 // array_assign.xc — #1624. Assigning one fixed-size array to another copies
 // the elements, as a struct assignment does: ints, strong and weak class
 // pointers, a class's and a struct's array fields, an array of structs that
-// own class pointers, a block's capture of an array of class pointers, and
-// a struct copied out of an array element. The dealloc counts check that
-// nothing is released twice and nothing leaks.
+// own class pointers, a block's capture of an array of class pointers, a
+// struct copied out of an array element, and a `block:` write-back capture of
+// an array. The dealloc counts check that nothing is released twice and
+// nothing leaks.
 #import "Stdio.xc"
 #import "Foundation.xc"
 i32 deallocs;
@@ -12,6 +13,7 @@ struct S { i32 n; T* t; }
 struct Box { i32 tag; u16 xs[3]; }
 class H { T* objs[2]; i32 nums[2]; }
 T* mk(i32 id) { T* t = new T(); t.id = id; return t; }
+void each(block blk i32(i32 v), i32 n) { for (i32 i = 0; i < n; i++) blk(i); }
 i32 main(void)
     {
     i32 x[3]; x[0] = 1; x[1] = 2; x[2] = 3;
@@ -83,5 +85,8 @@ i32 main(void)
         Stdio.printf("from elem %d %d deallocs %d\n", b2.t.id, c2.t.id, deallocs);
         }
     Stdio.printf("from elem after %d\n", deallocs);
+    block:i32 acc[3]; acc[0] = 0; acc[1] = 0; acc[2] = 0;
+    each(block i32(i32 v) { acc[v % 3] = acc[v % 3] + v; return v; }, 6);
+    Stdio.printf("write-back %d %d %d\n", acc[0], acc[1], acc[2]);
     return 0;
     }
