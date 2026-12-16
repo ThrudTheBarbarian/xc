@@ -151,6 +151,16 @@ further down.
   zero tail of 16 MB or more is zero-filled storage set up at startup. A
   `static` that would need such a tail has no startup code, and is refused
   with a message to leave it uninitialised and fill it at run time (#1509).
+- **A program could keep its own copy of a library's standard-library
+  state:** a library that took `libRuntime` recorded all of its state as
+  `libRuntime`'s, so a program bound only the files `libRuntime` carries and
+  compiled the rest again. `NotificationCenter.shared()` was then two centres,
+  and a post from the library never reached the program's observers (#1649,
+  #1662).
+- **x86-64 Linux: a plugin with load-time constructors was refused,**
+  "undefined symbol: `__xt_lib_ctors`". A library now runs its constructors
+  when it is loaded, as on arm64 Linux, android and win64, so it loads into
+  any program, a plugin included (#1656).
 
 ### Language changes
 
