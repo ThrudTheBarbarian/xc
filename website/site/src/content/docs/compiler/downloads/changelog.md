@@ -56,6 +56,14 @@ further down.
   bytes passes 32 bits stops the program. A constant count that the target's
   allocator cannot carry (16 bits on xt6502, 32 on the other 32-bit targets)
   is a compile-time error.
+- **A program and the xc libraries it links share one runtime** (#1642), so
+  a weak reference across a library is cleared when its object dies. On
+  macOS, Linux and android, a program or library that links an xc library is
+  refused when it would carry a runtime of its own (`--no-runtime-lib`,
+  `XCC_NO_RUNTIME_LIB=1`, `-static`, linked xcc objects, or no `libRuntime`
+  for the target), and so is a link with an xc library built with a runtime
+  of its own: rebuild it with this compiler. Android programs and libraries
+  now take `libRuntime.so`, which an APK carries beside the app's library.
 
 ### Wrong code and crashes in 1.0.4, fixed
 
@@ -205,6 +213,10 @@ further down.
 
 ### par and the GPU
 
+- **wasm32: `par` blocks over heap arrays run where they do on native
+  targets.** The runtime finds a large heap array's size from its allocation,
+  so a block over an array with no stated size, or over two arrays of
+  structs, runs on WebGPU instead of the CPU or serially (#1544).
 - **Array reductions** (`:reduce(op a[])`) take `min` and `max`, and run on
   CUDA, Vulkan and WebGPU as well as Metal, over 8-, 16- and 32-bit elements
   (#143).
