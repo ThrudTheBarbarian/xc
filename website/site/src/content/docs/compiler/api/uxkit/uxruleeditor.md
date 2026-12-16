@@ -117,6 +117,16 @@ English by default. `{n}` is a line's number. The operators', units' and
 booleans' names belong to the vocabulary
 ([`setName`](/compiler/api/uxkit/uxrule/#setname)).
 
+## On a narrow screen
+
+Where a line can't keep every control at its natural width, with its value at
+a usable width, in one row, as on a phone, each line takes two rows. The field
+and its operator share the upper row (an action has it to itself), and the
+arguments, the value or the action's target, and − and +, take the lower. Which
+it is depends on the rule's own lines, not on a fixed width. It changes live
+as the editor is resized, and the editor's height follows (`onHeightChange`).
+A pop-up too narrow for its title cuts it with "…" on one line.
+
 ## In a form
 
 A form places one as class `UXRuleEditor`. Its owner gives it its vocabulary,
@@ -124,7 +134,7 @@ or itself as delegate, in code.
 
 ## Topics
 
-[setVocabulary](#setvocabulary) · [setDelegate](#setdelegate) · [setRule](#setrule) · [rule](#rule) · [setText](#settext) · [vocabulary](#vocabulary) · [isValid](#isvalid) · [preferredHeight](#preferredheight) · [onChange](#onchange) · [onHeightChange](#onheightchange) · [conditionRow](#conditionrow) · [actionRow](#actionrow) · [matchButton](#matchbutton) · [rowSentence](#rowsentence) · [rowInvalid](#rowinvalid)
+[setVocabulary](#setvocabulary) · [setDelegate](#setdelegate) · [setRule](#setrule) · [rule](#rule) · [setText](#settext) · [vocabulary](#vocabulary) · [isValid](#isvalid) · [preferredHeight](#preferredheight) · [heightForWidth](#heightforwidth) · [isNarrow](#isnarrow) · [narrowAt](#narrowat) · [onChange](#onchange) · [onHeightChange](#onheightchange) · [conditionRow](#conditionrow) · [actionRow](#actionrow) · [matchButton](#matchbutton) · [rowSentence](#rowsentence) · [rowInvalid](#rowinvalid)
 
 ### setVocabulary
 
@@ -185,7 +195,34 @@ by the delegate.
 i32 preferredHeight(void)
 ```
 
-The height its lines take. The editor sets its own frame to it.
+The height its lines take at its width. The editor sets its own frame to it.
+
+### heightForWidth
+
+```c
+i32 heightForWidth(i32 w)
+```
+
+The height its lines would take at width `w`: one row a line, or two where
+[`narrowAt`](#narrowat) says so. A sheet sizes itself with it before it is
+shown.
+
+### isNarrow
+
+```c
+bool isNarrow(void)
+```
+
+Whether its lines are each in two rows now.
+
+### narrowAt
+
+```c
+bool narrowAt(i32 w)
+```
+
+Whether its lines would each take two rows at width `w`: true when any line of
+its rule doesn't fit in one.
 
 ### onChange
 
@@ -201,7 +238,8 @@ Each edit.
 callback onHeightChange void(UXRuleEditor* e, i32 height)
 ```
 
-A line added or removed changed the editor's height.
+A line added or removed, or a new width that changed its layout, changed the
+editor's height.
 
 ### conditionRow
 

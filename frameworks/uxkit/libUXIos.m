@@ -2162,8 +2162,13 @@ void ux_ios_make_popup(int handle, int node, int x, int y, int w, int h)
         // GRAY, not tinted: the platform's pull-down idiom is the neutral
         // capsule with tinted text — the tinted wash read as a highlighted state
         UIButtonConfiguration* cfg = [UIButtonConfiguration grayButtonConfiguration];
+        // one line, its tail cut with an ellipsis where the popup is narrow: a configuration's title
+        // wraps by default, a narrow popup's word for word and then letter by letter down the button
+        cfg.titleLineBreakMode = NSLineBreakByTruncatingTail;
         b.configuration = cfg;
         }
+    b.titleLabel.numberOfLines = 1;
+    b.titleLabel.lineBreakMode = NSLineBreakByTruncatingTail;
     b.frame = CGRectMake(x, y, w, h);
     b.tag = (handle << 8) | node;
     gPopupItems[handle * UXIOS_MAXN + node] = [NSMutableArray array];

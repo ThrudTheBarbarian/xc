@@ -208,6 +208,15 @@ class UXPopUpItem : Object
         // The themed popup bezel (its right end carries the disclosure chevron), for a backend that
         // realizes no popup.  Just lay the current title over it.
         g.drawTheme((u8*)"popup", UXGeom.make((i16)0, (i16)0, b.w, b.h));
-        g.drawText(self.selectedTitle(), (i16)8, (i16)((b.h - (i16)12) / (i16)2), (i32)1, (i32)0);
+        // one line, cut with "..." where it is wider than the bezel leaves (8 at the left, the chevron's
+        // 22 at the right), as a native popup cuts its title: never broken onto further lines
+        u8* t = self.selectedTitle();
+        if (t == (u8*)0)
+            {
+            return;
+            }
+        u8* line = UXLabel.fitted(t, (i32)UXStr.len(t), (i32)b.w - (i32)30, (i32)0);
+        g.drawText(line, (i16)8, (i16)((b.h - (i16)12) / (i16)2), (i32)1, (i32)0);
+        free((pointer)line);
         }
     }

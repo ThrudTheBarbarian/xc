@@ -442,6 +442,149 @@ void testWords(UXView* content, UXRuleVocabulary* v)
     ed.removeFromSuperview();
     }
 
+// ---- narrow: each line in two rows ---------------------------------------------------------------
+
+// A vocabulary with every kind of line the layout has: a field with an argument, a plain text field, a
+// boolean (no operator), a date "in the last" (a duration), an action whose target has a long name, an
+// action with a number and its unit, and one with no argument.
+UXRuleVocabulary* narrowVocabulary(void)
+    {
+    UXRuleVocabulary* v = new UXRuleVocabulary();
+    v.addField((u8*)"header", (u8*)"Any header", (i32)UX_RULE_TEXT).addArgument((u8*)"Header name");
+    v.addField((u8*)"from", (u8*)"From", (i32)UX_RULE_TEXT);
+    v.addField((u8*)"encrypted", (u8*)"Encrypted", (i32)UX_RULE_BOOL);
+    v.addField((u8*)"date", (u8*)"Date received", (i32)UX_RULE_DATE);
+    v.addAction((u8*)"move", (u8*)"Move to").addArgument((i32)UX_RULE_CHOICE, (u8*)"Folder")
+        .addChoice((u8*)"money", (u8*)"Money and Household Accounts 2026").addChoice((u8*)"junk", (u8*)"Junk");
+    v.addAction((u8*)"feed", (u8*)"Reduce feed rate").addArgument((i32)UX_RULE_NUMBER, (u8*)"Rate").setSuffix((u8*)"t/h");
+    v.addAction((u8*)"read", (u8*)"Mark as read");
+    return v;
+    }
+UXRule* narrowRule(void)
+    {
+    UXRule* r = new UXRule();
+    r.addCondition((u8*)"header", (u8*)"contains", (u8*)"yes").addArg((u8*)"X-Spam");
+    r.addCondition((u8*)"from", (u8*)"contains", (u8*)"bob");
+    r.addCondition((u8*)"encrypted", (u8*)"is", (u8*)"true");
+    r.addCondition((u8*)"date", (u8*)"inLast", (u8*)"6 month");
+    r.addAction((u8*)"move").addArg((u8*)"money");
+    r.addAction((u8*)"feed").addArg((u8*)"12");
+    r.addAction((u8*)"read");
+    return r;
+    }
+bool overlaps(UXRect a, UXRect b)
+    {
+    return (i32)a.x < (i32)b.x + (i32)b.w && (i32)b.x < (i32)a.x + (i32)a.w && (i32)a.y < (i32)b.y + (i32)b.h && (i32)b.y < (i32)a.y + (i32)a.h;
+    }
+// Every control of the line: inside its box and the editor, no two overlapping, none narrower than
+// it can be used at (a pop-up 56, a value field 50, a − or + its button), the value at least 80 where
+// it is the last in its row.
+bool lineFits(UXRuleEditor* ed, UXRuleRow* r, i32 at)
+    {
+    UXRect box = r.box.frame();
+    i32 w = (i32)ed.frame().w;
+    bool ok = (i32)box.x >= (i32)0 && (i32)box.x + (i32)box.w <= w;
+    Array* subs = r.box.subviews;
+    for (u32 i = (u32)0; i < subs.count(); i = i + (u32)1)
+        {
+        UXView* a = (UXView*)subs.get(i);
+        UXRect fa = a.frame();
+        i32 min = (i32)24;
+        if ((UXPopUpButton* ?)a != (UXPopUpButton*)0)
+            {
+            min = (i32)56;
+            }
+        else if ((UXTextField* ?)a != (UXTextField*)0)
+            {
+            min = (i32)50;
+            }
+        if ((i32)fa.w < min || (i32)fa.x < (i32)0 || (i32)fa.x + (i32)fa.w > (i32)box.w || (i32)fa.y + (i32)fa.h > (i32)box.h)
+            {
+            Stdio.printf("    %d wide, %s %d: control %u at %d,%d %dx%d (box %dx%d, min %d)\n", at, r.isAction ? (u8*)"action" : (u8*)"condition",
+                         r.i + (i32)1, i, (i32)fa.x, (i32)fa.y, (i32)fa.w, (i32)fa.h,
+                         (i32)box.w, (i32)box.h, min);
+            ok = false;
+            }
+        for (u32 j = i + (u32)1; j < subs.count(); j = j + (u32)1)
+            {
+            UXView* b = (UXView*)subs.get(j);
+            if (overlaps(fa, b.frame()))
+                {
+                Stdio.printf("    %d wide, line %d: controls %u and %u overlap\n", at, r.i + (i32)1, i, j);
+                ok = false;
+                }
+            }
+        }
+    if (r.value != (UXRuleSlot*)0 && r.value.field != (UXTextField*)0 && r.value.unit == (UXPopUpButton*)0)
+        {
+        UXRect vf = r.value.field.frame();
+        if ((i32)vf.w < (i32)UX_RULE_VALUE_MIN - (i32)40)
+            {
+            Stdio.printf("    %d wide, line %d: the value field is %d wide\n", at, r.i + (i32)1, (i32)vf.w);
+            ok = false;
+            }
+        }
+    return ok;
+    }
+void testNarrow(UXView* content)
+    {
+    Stdio.printf("-- the editor, narrow: each line in two rows below the width one row needs\n");
+    i32 widths[5];
+    widths[0] = (i32)320; widths[1] = (i32)340; widths[2] = (i32)400; widths[3] = (i32)600; widths[4] = (i32)900;
+    UXRuleVocabulary* v = narrowVocabulary();
+    for (i32 k = (i32)0; k < (i32)5; k = k + (i32)1)
+        {
+        i32 w = widths[k];
+        UXRuleEditor* ed = new UXRuleEditor();
+        content.addSubview(ed, UXGeom.make((i16)10, (i16)10, (i16)w, (i16)10));
+        ed.setVocabulary(v);
+        ed.setRule(narrowRule());
+        bool fits = true;
+        for (i32 i = (i32)0; i < (i32)4; i = i + (i32)1)
+            {
+            fits = lineFits(ed, ed.conditionRow(i), w) && fits;
+            }
+        for (i32 j = (i32)0; j < (i32)3; j = j + (i32)1)
+            {
+            fits = lineFits(ed, ed.actionRow(j), w) && fits;
+            }
+        bool narrow = ed.isNarrow();
+        bool wantNarrow = w <= (i32)400;
+        UXRuleRow* a0 = ed.actionRow((i32)0);
+        UXRect target = a0.arg((i32)0).pop.frame();
+        UXRect kind = a0.kindPop.frame();
+        UXRect plus = a0.plus.frame();
+        Stdio.printf("  %d wide: %s\n", w, narrow ? (u8*)"two rows a line" : (u8*)"one row a line");
+        ck(narrow == wantNarrow && fits && (i32)ed.frame().h == ed.heightForWidth(w)
+           && (!narrow || ((i32)target.y > (i32)kind.y && (i32)plus.y == (i32)target.y && (i32)target.w >= (i32)UX_RULE_VALUE_MIN)),
+           wantNarrow ? (u8*)"narrow (320-400): two rows a line, every control usable, the target below the action" : (u8*)"wide (600, 900): one row a line, every control usable");
+        // a drawn pop-up's title, too long for it, is cut with "..." on its one line (never broken down
+        // the button letter by letter): what it draws at the target's narrow width
+        if (k == (i32)0)
+            {
+            u8* t = a0.arg((i32)0).pop.selectedTitle();
+            i32 room = (i32)target.w - (i32)30;
+            u8* line = UXLabel.fitted(t, (i32)UXStr.len(t), room, (i32)0);
+            i32 n = (i32)UXStr.len(line);
+            ck(gDriver.textWidth(t, (i32)0) > room && n > (i32)3 && line[n - (i32)1] == (u8)46 && line[n - (i32)3] == (u8)46
+               && gDriver.textWidth(line, (i32)0) <= room,
+               "the long target's title, drawn at 320: cut with \"...\" to fit its pop-up");
+            free((pointer)line);
+            }
+        // the same rule wide again, live: the editor follows its width
+        if (k == (i32)1)
+            {
+            UXRect f = ed.frame();
+            ed.setFrame(UXGeom.make(f.x, f.y, (i16)900, f.h));
+            ck(!ed.isNarrow() && (i32)ed.frame().h == ed.heightForWidth((i32)900) && lineFits(ed, ed.actionRow((i32)0), (i32)900),
+               "340 widened to 900: one row a line again, and its height with it");
+            ed.setFrame(UXGeom.make(f.x, f.y, (i16)340, f.h));
+            ck(ed.isNarrow() && (i32)ed.frame().h == ed.heightForWidth((i32)340), "and back to 340: two rows again");
+            }
+        ed.removeFromSuperview();
+        }
+    }
+
 // Everything, once the driver main made is up (on iOS and Android, from the shell's entry).
 void body(void)
     {
@@ -467,6 +610,7 @@ void body(void)
     testKilnEditor(content, kiln);
     testDelegate(content, kilnVocabulary());
     testWords(content, kilnVocabulary());
+    testNarrow(content);
     Stdio.printf("-- the rsc class\n");
     ck((UXRuleEditor* ?)UXRsc.make((u8*)"UXRuleEditor") != (UXRuleEditor*)0, "a form can place one: UXRsc makes a UXRuleEditor");
     Stdio.printf(gFails == (i32)0 ? "PASS: rule editor\n" : "FAIL: %d check(s)\n", gFails);

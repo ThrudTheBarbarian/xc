@@ -27,6 +27,9 @@
 #define UX_RULE_GAP 6      // between lines
 #define UX_RULE_MARK 8     // the left margin the invalid mark is drawn in
 #define UX_RULE_BTN 32     // a − or + button's width: AppKit's push button needs 29 for either, or its bezel is cut
+#define UX_RULE_VALUE_MIN 80 // the narrowest a value field (or the last pop-up) is still usable at
+#define UX_RULE_LINE_GAP 4 // between a narrow line's two rows
+#define UX_RULE_UNIT_MIN 56 // a duration's unit pop-up, at its narrowest
 
 // What the editor asks of, and tells, its delegate.  Every method is optional.
 protocol UXRuleEditorDelegate
@@ -231,6 +234,7 @@ class UXRuleEditor : UXView
                               // control may be running its action when a build replaces it
     UXPopUpButton* matchPop;  // any / all
     bool building;
+    bool narrowRows;          // the last build stacked each line in two rows (too narrow for one)
 
     void init(void)
         {
@@ -307,15 +311,123 @@ class UXRuleEditor : UXView
             }
         return true;
         }
-    // The height its lines need: the header, the conditions, the actions' heading, the actions.
+    // The height its lines need at its width: the header, the conditions, the actions' heading, the
+    // actions.
     i32 preferredHeight(void)
         {
-        i32 lines = (i32)2;
+        return self.heightForWidth((i32)self.frame().w);
+        }
+    // The same at width w: where a line does not fit in one row, each line takes two (narrowAt).
+    i32 heightForWidth(i32 w)
+        {
+        i32 n = (i32)0;
         if (current != (UXRule*)0)
             {
-            lines = lines + current.conditionCount() + current.actionCount();
+            n = current.conditionCount() + current.actionCount();
             }
-        return lines * (i32)UX_RULE_ROW_H + (lines - (i32)1) * (i32)UX_RULE_GAP;
+        i32 rh = self.rowHeight(self.narrowAt(w));
+        return self.headerHeight(w) + (n + (i32)1) * (i32)UX_RULE_GAP + n * rh + (i32)UX_RULE_ROW_H;
+        }
+    // Whether its lines are each stacked in two rows at width w: the field and operator (the action)
+    // above, the value (the action's arguments) and − + below.  They are when any line of the rule
+    // cannot keep every control at its natural width and its value at a usable one in a single row
+    // (a phone's width), as Mail's narrow rules sheet does.
+    bool narrowAt(i32 w)
+        {
+        UXRuleVocabulary* v = self.vocabulary();
+        if (v == (UXRuleVocabulary*)0 || current == (UXRule*)0)
+            {
+            return false;
+            }
+        for (i32 i = (i32)0; i < current.conditionCount(); i = i + (i32)1)
+            {
+            if (self.conditionWidth(v, i) > w)
+                {
+                return true;
+                }
+            }
+        for (i32 j = (i32)0; j < current.actionCount(); j = j + (i32)1)
+            {
+            if (self.actionWidth(v, j) > w)
+                {
+                return true;
+                }
+            }
+        return false;
+        }
+    // Whether the editor's lines are stacked in two rows now.
+    bool isNarrow(void)
+        {
+        return narrowRows;
+        }
+    i32 rowHeight(bool narrow)
+        {
+        return narrow ? (i32)2 * (i32)UX_RULE_ROW_H + (i32)UX_RULE_LINE_GAP : (i32)UX_RULE_ROW_H;
+        }
+    // The width one row needs for a value of kind k that is the last in its row (it takes the rest):
+    // a usable field, a field and its unit, or a field and its suffix.
+    static i32 lastSlotWidth(i32 k, String* suffix)
+        {
+        if (k == (i32)UX_RULE_DURATION)
+            {
+            return (i32)176;
+            }
+        return (i32)UX_RULE_VALUE_MIN + (suffix != (String*)0 && k != (i32)UX_RULE_CHOICE && k != (i32)UX_RULE_BOOL ? (i32)40 : (i32)0);
+        }
+    // The width condition i needs in one row (what buildCondition lays out, with its value at its
+    // narrowest usable width).
+    i32 conditionWidth(UXRuleVocabulary* v, i32 i)
+        {
+        UXRuleCondition* c = current.conditionAt(i);
+        UXRuleField* f = v.field(c.field.cString());
+        i32 need = (i32)UX_RULE_MARK + (i32)156 + (i32)2 * (i32)UX_RULE_BTN + (i32)10;
+        if (f == (UXRuleField*)0)
+            {
+            return need;
+            }
+        for (i32 a = (i32)0; a < f.argCount(); a = a + (i32)1)
+            {
+            need = need + (f.argAt(a).kind == (i32)UX_RULE_DURATION ? (i32)182 : (i32)116);
+            }
+        if (f.kind != (i32)UX_RULE_BOOL)
+            {
+            need = need + (i32)136;
+            }
+        i32 vk = UXRuleVocabulary.valueKind(f, c.op.cString());
+        return need + UXRuleEditor.lastSlotWidth(vk, vk == f.kind ? f.suffix : (String*)0);
+        }
+    // The width action i needs in one row.
+    i32 actionWidth(UXRuleVocabulary* v, i32 i)
+        {
+        UXRuleActionKind* k = v.action(current.actionAt(i).action.cString());
+        i32 need = (i32)UX_RULE_MARK + (i32)236 + (i32)2 * (i32)UX_RULE_BTN + (i32)10;
+        for (i32 g = (i32)0; k != (UXRuleActionKind*)0 && g < k.argCount(); g = g + (i32)1)
+            {
+            UXRuleArg* ag = k.argAt(g);
+            if (g == k.argCount() - (i32)1)
+                {
+                need = need + UXRuleEditor.lastSlotWidth(ag.kind, ag.suffix);
+                }
+            else
+                {
+                need = need + (ag.kind == (i32)UX_RULE_DURATION ? (i32)182 : (i32)146);
+                }
+            }
+        return need;
+        }
+    // The header ("If [any] of the following conditions are met:"): one row, or two where its words
+    // after the pop-up do not fit beside it.
+    bool tailBelow(i32 w)
+        {
+        if (gDriver == (UXViewDriver*)0 || text == (UXRuleEditorText*)0)
+            {
+            return false;
+            }
+        return (i32)UX_RULE_MARK + (i32)120 + gDriver.textWidth(text.conditionsTail.cString(), (i32)0) > w;
+        }
+    i32 headerHeight(i32 w)
+        {
+        return self.tailBelow(w) ? (i32)UX_RULE_ROW_H + (i32)22 : (i32)UX_RULE_ROW_H;
         }
     // The line for condition (action) i, for an app or a test to reach its controls.
     UXRuleRow* conditionRow(i32 i)
@@ -574,6 +686,8 @@ class UXRuleEditor : UXView
         rows = new Array();
         i32 w = (i32)self.frame().w;
         i32 y = (i32)0;
+        narrowRows = self.narrowAt(w);
+        i32 rh = self.rowHeight(narrowRows);
         // the header: If [any|all] of the following conditions are met:
         UXLabel* ifl = new UXLabel();
         ifl.setText(text.ifWord.cString());
@@ -587,12 +701,19 @@ class UXRuleEditor : UXView
         self.addSubview(matchPop, self.at((i32)UX_RULE_MARK + (i32)34, y, (i32)80, (i32)UX_RULE_ROW_H));
         UXLabel* tail = new UXLabel();
         tail.setText(text.conditionsTail.cString());
-        self.addSubview(tail, self.at((i32)UX_RULE_MARK + (i32)120, y + (i32)4, w - (i32)UX_RULE_MARK - (i32)120, (i32)20));
-        y = y + (i32)UX_RULE_ROW_H + (i32)UX_RULE_GAP;
+        if (self.tailBelow(w))
+            {
+            self.addSubview(tail, self.at((i32)UX_RULE_MARK, y + (i32)UX_RULE_ROW_H + (i32)2, w - (i32)UX_RULE_MARK, (i32)20));
+            }
+        else
+            {
+            self.addSubview(tail, self.at((i32)UX_RULE_MARK + (i32)120, y + (i32)4, w - (i32)UX_RULE_MARK - (i32)120, (i32)20));
+            }
+        y = y + self.headerHeight(w) + (i32)UX_RULE_GAP;
         for (i32 i = (i32)0; i < current.conditionCount(); i = i + (i32)1)
             {
             rows.add((Object*)self.buildCondition(v, i, y, w));
-            y = y + (i32)UX_RULE_ROW_H + (i32)UX_RULE_GAP;
+            y = y + rh + (i32)UX_RULE_GAP;
             }
         UXLabel* perform = new UXLabel();
         perform.setText(text.actionsHeading.cString());
@@ -601,7 +722,7 @@ class UXRuleEditor : UXView
         for (i32 j = (i32)0; j < current.actionCount(); j = j + (i32)1)
             {
             rows.add((Object*)self.buildAction(v, j, y, w));
-            y = y + (i32)UX_RULE_ROW_H + (i32)UX_RULE_GAP;
+            y = y + rh + (i32)UX_RULE_GAP;
             }
         // the editor's own height follows its lines
         UXRect f = self.frame();
@@ -627,22 +748,36 @@ class UXRuleEditor : UXView
         r.args = new Array();
         r.box = new UXRuleRowView();
         r.box.setAccessibilityRole((i32)UX_ROLE_GROUP);
-        self.addSubview(r.box, self.at((i32)0, y, w, (i32)UX_RULE_ROW_H));
+        self.addSubview(r.box, self.at((i32)0, y, w, self.rowHeight(narrowRows)));
         return r;
         }
+    // − and + at the right of the line's (last) row.
     void addButtons(UXRuleRow* r, i32 w)
         {
         i32 n = r.i + (i32)1;
+        i32 by = self.lowerRow();
         r.minus = new UXButton();
         r.minus.setTitle((u8*)"−"); // a minus sign
         r.minus.setAccessibilityLabel(UXRuleEditorText.numbered(r.isAction ? text.removeAction : text.removeCondition, n).cString());
         r.minus.setAction(&r.minusPressed);
-        r.box.addSubview(r.minus, self.at(w - (i32)2 * (i32)UX_RULE_BTN - (i32)4, (i32)0, (i32)UX_RULE_BTN, (i32)UX_RULE_ROW_H));
+        r.box.addSubview(r.minus, self.at(w - (i32)2 * (i32)UX_RULE_BTN - (i32)4, by, (i32)UX_RULE_BTN, (i32)UX_RULE_ROW_H));
         r.plus = new UXButton();
         r.plus.setTitle((u8*)"+");
         r.plus.setAccessibilityLabel(UXRuleEditorText.numbered(r.isAction ? text.addAction : text.addCondition, n).cString());
         r.plus.setAction(&r.plusPressed);
-        r.box.addSubview(r.plus, self.at(w - (i32)UX_RULE_BTN, (i32)0, (i32)UX_RULE_BTN, (i32)UX_RULE_ROW_H));
+        r.box.addSubview(r.plus, self.at(w - (i32)UX_RULE_BTN, by, (i32)UX_RULE_BTN, (i32)UX_RULE_ROW_H));
+        }
+    // Where a line's lower row starts in its box: its only row, or the second of a narrow line's two.
+    i32 lowerRow(void)
+        {
+        return narrowRows ? (i32)UX_RULE_ROW_H + (i32)UX_RULE_LINE_GAP : (i32)0;
+        }
+    // The width each of n values shares in a narrow line's lower row, from MARK to `right` (the last
+    // takes what is left).
+    i32 shareOf(i32 n, i32 right)
+        {
+        i32 avail = right - (i32)UX_RULE_MARK - (n - (i32)1) * (i32)6;
+        return n > (i32)0 ? avail / n : avail;
         }
     // The editor for one value of kind k at x, `width` wide (0: to `right`), into `into`; returns where
     // the next control goes.
@@ -655,6 +790,7 @@ class UXRuleEditor : UXView
         into.add((Object*)s);
         u8* label = name != (String*)0 && name.byteLength() > (u32)0 ? name.cString() : text.valueWord.cString();
         i32 w = width > (i32)0 ? width : right - x;
+        i32 sy = self.lowerRow();
         UXRuleVocabulary* v = self.vocabulary();
         if (k == (i32)UX_RULE_CHOICE || k == (i32)UX_RULE_BOOL)
             {
@@ -672,7 +808,7 @@ class UXRuleEditor : UXView
                 }
             s.pop.setAccessibilityLabel(label);
             s.pop.setAction(&s.picked);
-            r.box.addSubview(s.pop, self.at(x, (i32)0, w, (i32)UX_RULE_ROW_H));
+            r.box.addSubview(s.pop, self.at(x, sy, w, (i32)UX_RULE_ROW_H));
             return x + w + (i32)6;
             }
         s.field = new UXTextField();
@@ -694,7 +830,7 @@ class UXRuleEditor : UXView
             num[sp] = (u8)0;
             s.field.setText(num);
             free((pointer)num);
-            r.box.addSubview(s.field, self.at(x, (i32)2, (i32)60, (i32)24));
+            r.box.addSubview(s.field, self.at(x, sy + (i32)2, (i32)60, (i32)24));
             s.unit = new UXPopUpButton();
             i32 unit = (i32)2; // days, unless the value names another
             for (i32 u = (i32)0; u < UXRuleVocabulary.unitCount(); u = u + (i32)1)
@@ -708,18 +844,21 @@ class UXRuleEditor : UXView
             s.unit.selectItem(unit);
             s.unit.setAccessibilityLabel(text.unitWord.cString());
             s.unit.setAction(&s.picked);
-            r.box.addSubview(s.unit, self.at(x + (i32)66, (i32)0, (i32)110, (i32)UX_RULE_ROW_H));
-            return x + (i32)182;
+            // its unit at 110 where the line has room (one row), else what is left of its share
+            i32 uw = narrowRows ? w - (i32)66 : (i32)110;
+            uw = uw > (i32)110 ? (i32)110 : (uw < (i32)UX_RULE_UNIT_MIN ? (i32)UX_RULE_UNIT_MIN : uw);
+            r.box.addSubview(s.unit, self.at(x + (i32)66, sy, uw, (i32)UX_RULE_ROW_H));
+            return x + (i32)66 + uw + (i32)6;
             }
         s.field.setText(value);
         i32 fw = suffix != (String*)0 ? w - (i32)40 : w;
-        r.box.addSubview(s.field, self.at(x, (i32)2, fw, (i32)24));
+        r.box.addSubview(s.field, self.at(x, sy + (i32)2, fw, (i32)24));
         if (suffix != (String*)0)
             {
             UXLabel* u = new UXLabel();
             u.setText(suffix.cString());
             u.setAccessibilityHidden(true); // read as part of the line's words
-            r.box.addSubview(u, self.at(x + fw + (i32)4, (i32)4, (i32)36, (i32)20));
+            r.box.addSubview(u, self.at(x + fw + (i32)4, sy + (i32)4, (i32)36, (i32)20));
             }
         return x + w + (i32)6;
         }
@@ -741,14 +880,26 @@ class UXRuleEditor : UXView
             }
         r.kindPop.setAccessibilityLabel(text.fieldWord.cString());
         r.kindPop.setAction(&r.kindChanged);
-        r.box.addSubview(r.kindPop, self.at(x, (i32)0, (i32)150, (i32)UX_RULE_ROW_H));
-        x = x + (i32)156;
+        bool hasOp = f != (UXRuleField*)0 && f.kind != (i32)UX_RULE_BOOL;
+        // narrow: the field and the operator share the upper row; the arguments and the value the lower
+        i32 half = (w - (i32)UX_RULE_MARK - (i32)6) / (i32)2;
+        i32 kw = narrowRows ? (hasOp ? half : w - (i32)UX_RULE_MARK) : (i32)150;
+        r.box.addSubview(r.kindPop, self.at(x, (i32)0, kw, (i32)UX_RULE_ROW_H));
+        x = x + kw + (i32)6;
+        i32 opX = x;
+        i32 opW = narrowRows ? w - x : (i32)130;
         if (f != (UXRuleField*)0)
             {
+            i32 share = self.shareOf(f.argCount() + (i32)1, right);
+            if (narrowRows)
+                {
+                x = (i32)UX_RULE_MARK; // the lower row
+                }
             for (i32 a = (i32)0; a < f.argCount(); a = a + (i32)1)
                 {
                 UXRuleArg* g = f.argAt(a);
-                x = self.addSlot(r, r.args, g.kind, self.choicesFor(false, i, a, g.choices), g.name, g.suffix, c.argAt(a), x, (i32)110, right);
+                x = self.addSlot(r, r.args, g.kind, self.choicesFor(false, i, a, g.choices), g.name, g.suffix, c.argAt(a), x,
+                                 narrowRows ? share : (i32)110, right);
                 }
             if (f.kind != (i32)UX_RULE_BOOL)
                 {
@@ -765,8 +916,15 @@ class UXRuleEditor : UXView
                     }
                 r.opPop.setAccessibilityLabel(text.operatorWord.cString());
                 r.opPop.setAction(&r.opChanged);
-                r.box.addSubview(r.opPop, self.at(x, (i32)0, (i32)130, (i32)UX_RULE_ROW_H));
-                x = x + (i32)136;
+                if (narrowRows)
+                    {
+                    r.box.addSubview(r.opPop, self.at(opX, (i32)0, opW, (i32)UX_RULE_ROW_H));
+                    }
+                else
+                    {
+                    r.box.addSubview(r.opPop, self.at(x, (i32)0, opW, (i32)UX_RULE_ROW_H));
+                    x = x + (i32)136;
+                    }
                 }
             i32 vk = UXRuleVocabulary.valueKind(f, c.op.cString());
             Array* into = new Array();
@@ -796,14 +954,18 @@ class UXRuleEditor : UXView
             }
         r.kindPop.setAccessibilityLabel(text.actionWord.cString());
         r.kindPop.setAction(&r.kindChanged);
-        r.box.addSubview(r.kindPop, self.at(x, (i32)0, (i32)230, (i32)UX_RULE_ROW_H));
-        x = x + (i32)236;
-        for (i32 g = (i32)0; k != (UXRuleActionKind*)0 && g < k.argCount(); g = g + (i32)1)
+        // narrow: the action alone in the upper row, its arguments in the lower
+        i32 kw = narrowRows ? w - (i32)UX_RULE_MARK : (i32)230;
+        r.box.addSubview(r.kindPop, self.at(x, (i32)0, kw, (i32)UX_RULE_ROW_H));
+        x = narrowRows ? (i32)UX_RULE_MARK : x + (i32)236;
+        i32 nargs = k != (UXRuleActionKind*)0 ? k.argCount() : (i32)0;
+        i32 share = self.shareOf(nargs, right);
+        for (i32 g = (i32)0; g < nargs; g = g + (i32)1)
             {
             UXRuleArg* ag = k.argAt(g);
-            bool last = g == k.argCount() - (i32)1;
+            bool last = g == nargs - (i32)1;
             x = self.addSlot(r, r.args, ag.kind, self.choicesFor(true, i, g, ag.choices), ag.name, ag.suffix, a.argAt(g), x,
-                             last ? (i32)0 : (i32)140, right);
+                             last ? (i32)0 : (narrowRows ? share : (i32)140), right);
             }
         self.addButtons(r, w);
         self.mark(r);
