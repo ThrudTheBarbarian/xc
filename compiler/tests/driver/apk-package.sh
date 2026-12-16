@@ -67,8 +67,11 @@ for XCC in $XCCS; do
     echo "$m" | grep -q "org.compile_xc.app_lib" || bad "no org.compile_xc.app_lib meta-data"
     echo "$m" | grep -q "UXAndroid" || bad "android.app.lib_name no longer names the --lib-name shim"
     if [ -n "$AAPT2" ] && [ -x "$AAPT2" ]; then
-        echo "$m" | grep -A1 '"org.compile_xc.app_lib"' | grep -q 'android:value.*="app"' \
-            || bad "aapt2: org.compile_xc.app_lib is not \"app\": $(echo "$m" | grep -A1 app_lib | tail -1)"
+        # The app's own library, lib<name>.so in the APK: its name comes from
+        # the output's (-o shim.apk: libshim.so), not the source's.
+        al=$(unzip -l shim.apk | sed -n 's#.*lib/arm64-v8a/lib\(.*\)\.so$#\1#p' | grep -vx UXAndroid | head -1)
+        echo "$m" | grep -A1 '"org.compile_xc.app_lib"' | grep -q "android:value.*=\"$al\"" \
+            || bad "aapt2: org.compile_xc.app_lib is not \"$al\", the APK's lib$al.so: $(echo "$m" | grep -A1 app_lib | tail -1)"
         echo "$m" | grep -A1 '"android.app.lib_name"' | grep -q 'android:value.*="UXAndroid"' \
             || bad "aapt2: android.app.lib_name is not \"UXAndroid\": $(echo "$m" | grep -A1 lib_name | tail -1)"
     fi

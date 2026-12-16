@@ -38,6 +38,32 @@ ROOT=$(pwd)
 W=$(mktemp -d); trap 'rm -rf "${W:?}"' EXIT
 fail=0
 bad() { echo "FAIL vtbl-check: $*"; fail=1; }
+# rt_home <row>...: RTH, a support home with each row's libRuntime.so. This
+# tree when it has them; otherwise a home of its own that links the rest of
+# this tree's support and builds the rows it lacks: a tree that built its own
+# host's runtime library alone (the gate's) has no Linux ones, and a program
+# copied to a Linux host with its libRuntime needs one.
+RTH=$ROOT
+rt_home() {
+    local r e need=0
+    for r in "$@"; do [ -f "support/runtime-lib/$r/libRuntime.so" ] || need=1; done
+    [ $need = 0 ] && { RTH=$ROOT; return 0; }
+    RTH="$W/home"
+    if [ ! -d "$RTH" ]; then
+        mkdir -p "$RTH/support/runtime-lib"
+        for e in support/*; do [ "$(basename "$e")" = runtime-lib ] || ln -s "$ROOT/$e" "$RTH/support/"; done
+        for e in support/runtime-lib/*/; do
+            ls "$e"libRuntime.* > /dev/null 2>&1 && ln -s "$ROOT/${e%/}" "$RTH/support/runtime-lib/"
+        done
+    fi
+    for r in "$@"; do
+        [ -f "$RTH/support/runtime-lib/$r/libRuntime.so" ] && continue
+        mkdir -p "$RTH/support/runtime-lib/$r"
+        "$XC" -q -O2 -A $r -H . --par-style=cpu --emit-runtime support/generic/lib/Par.xc \
+            -o "$RTH/support/runtime-lib/$r/libRuntime.so" > "$W/e" 2>&1 \
+            || { bad "no $r libRuntime: $(head -c 200 "$W/e")"; return 1; }
+    done
+}
 # reach <host> — the host answers ssh without a password, asked once; a host
 # that does not has its rows skipped, with a note, rather than failed.
 REACHED=" "
@@ -245,14 +271,14 @@ done
 # the host's, and from an unchecked library into the plugin's. --bundle is the
 # shipped compiler's. With XTC_LINUX_HOST set, the x86-64 build runs there.
 want_pl="into 103 out 208 lib 206"
-plugin() { # <dir> <-A target or ""> <lib ext> <plugin ext>
-    local d=$1 a=$2 le=$3 pe=$4
+plugin() { # <dir> <-A target or ""> <lib ext> <plugin ext> [<support home>]
+    local d=$1 a=$2 le=$3 pe=$4 h=${5:-$ROOT}
     mkdir -p "$d"
     ( cd "$d" && export XCC_PLUGIN_STORE="$d/store" \
-      && "$ROOT/$XC" --emit-lib -q $a -H "$ROOT" -o "libVtLib.$le" "$W/pllib.xc" \
-      && "$ROOT/$XC" -q -O2 $a -fbounds-check=light -H "$ROOT" -L . --bundle tri --bundle-key key \
+      && "$ROOT/$XC" --emit-lib -q $a -H "$h" -o "libVtLib.$le" "$W/pllib.xc" \
+      && "$ROOT/$XC" -q -O2 $a -fbounds-check=light -H "$h" -L . --bundle tri --bundle-key key \
              --bundle-version 1.0 --publisher Example --bundle-lib "libVtLib.$le" -o "tri.$pe" "$W/tri.xc" \
-      && "$ROOT/$XC" -q -O2 $a -fbounds-check=light -H "$ROOT" -L . -o host "$W/plhost.xc" ) > "$W/e" 2>&1
+      && "$ROOT/$XC" -q -O2 $a -fbounds-check=light -H "$h" -L . -o host "$W/plhost.xc" ) > "$W/e" 2>&1
 }
 if [ -x "$XC" ] && [ "$PLAT" = osx ]; then
     if plugin "$W/pl" "" dylib dylib; then
@@ -265,8 +291,8 @@ fi
 H=${XTC_LINUX_HOST:-}
 if [ -x "$XC" ] && reach "$H"; then
     SSHO="-o BatchMode=yes -o LogLevel=ERROR -o ConnectTimeout=10"
-    if plugin "$W/plx" "-A x86_64" so so; then
-        cp support/runtime-lib/x86_64-linux/libRuntime.so "$W/plx/"
+    if rt_home x86_64-linux && plugin "$W/plx" "-A x86_64" so so "$RTH"; then
+        cp "$RTH/support/runtime-lib/x86_64-linux/libRuntime.so" "$W/plx/"
         # A private directory on the host, removed after: a fixed one in the
         # home directory collides between gate legs that share the host.
         RD=$(ssh $SSHO "$H" 'mktemp -d /tmp/xc-vtblplugin.XXXXXX') \
@@ -310,12 +336,16 @@ for m in -fbounds-check=light -fbounds-check; do
 done
 cmp -s "$W/xccplain" "$W/xcc-xcplain" || bad "arm64-macos: the two compilers' unchecked programs differ"
 
-# The other 64-bit rows: the same bytes from both compilers.
+# The other 64-bit rows: the same bytes from both compilers. A Linux row whose
+# programs run on a host below is built with its libRuntime, as a release has.
+LXH=.; [ -n "${XTC_LINUX_HOST:-}" ] && rt_home x86_64-linux && LXH=$RTH
+LAH=.; [ -n "${XTC_LINUX_ARM64_HOST:-}" ] && rt_home arm64-linux && LAH=$RTH
 for t in arm64-linux arm64-android x86_64 x86_64-linux-musl win64; do
+    case $t in arm64-linux) th=$LAH ;; x86_64) th=$LXH ;; *) th=. ;; esac
     for m in "" -fbounds-check=light -fbounds-check; do
         for s in r x; do
             c=$REF; [ $s = x ] && c=$XC
-            "$c" -q -O2 -A $t $m -H . -o "$W/$s-$t$m" "$W/f.xc" > "$W/e" 2>&1 \
+            "$c" -q -O2 -A $t $m -H "$th" -o "$W/$s-$t$m" "$W/f.xc" > "$W/e" 2>&1 \
                 || bad "$(basename "$c") -A $t $m: $(head -c 300 "$W/e")"
         done
         [ -f "$W/r-$t$m" ] && [ -f "$W/x-$t$m" ] && { cmp -s "$W/r-$t$m" "$W/x-$t$m" \
@@ -333,7 +363,7 @@ if [ $fail = 0 ] && reach "$H"; then
             # Straight into a private directory, removed after: copied to the
             # home directory first, a libRuntime.so could be left there.
             RD=$(ssh $SSHO "$H" 'mktemp -d /tmp/xc-vtbl.XXXXXX') \
-                && scp $SSHO -q "$W/x-$t$m" support/runtime-lib/x86_64-linux/libRuntime.so "$H:$RD/" \
+                && scp $SSHO -q "$W/x-$t$m" "$LXH/support/runtime-lib/x86_64-linux/libRuntime.so" "$H:$RD/" \
                 || { bad "copy to the Linux host"; break 2; }
             out=$(ssh $SSHO "$H" "cd $RD && LD_LIBRARY_PATH=. ./x-$t$m; echo rc=\$?; LD_LIBRARY_PATH=. ./x-$t$m forge 2>&1; echo rc=\$?; cd / && rm -rf $RD")
             case "$out" in
@@ -350,7 +380,7 @@ if [ $fail = 0 ] && reach "$H"; then
     SSHO="-o BatchMode=yes -o LogLevel=ERROR -o ConnectTimeout=10"
     for m in -fbounds-check=light -fbounds-check; do
         RD=$(ssh $SSHO "$H" 'mktemp -d /tmp/xc-vtbl.XXXXXX') \
-            && scp $SSHO -q "$W/x-arm64-linux$m" support/runtime-lib/arm64-linux/libRuntime.so "$H:$RD/" \
+            && scp $SSHO -q "$W/x-arm64-linux$m" "$LAH/support/runtime-lib/arm64-linux/libRuntime.so" "$H:$RD/" \
             || { bad "copy to the arm64 Linux host"; break; }
         out=$(ssh $SSHO "$H" "cd $RD && LD_LIBRARY_PATH=. ./x-arm64-linux$m; echo rc=\$?; LD_LIBRARY_PATH=. ./x-arm64-linux$m forge 2>&1; echo rc=\$?; cd / && rm -rf $RD")
         case "$out" in
