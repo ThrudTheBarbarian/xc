@@ -155,6 +155,25 @@ injected without `extern`: referring to one you have not declared `extern` gives
 
 `extern` globals may not have an initialiser, because the defining module owns it.
 
+### A library exports its state through accessors
+
+A library interface does not yet carry global variables: a client learns a library's
+classes, functions and `#define`s from the interface, but not its globals, so it cannot
+name one without knowing its declaration. A library therefore exports such state through
+accessors, static methods on the class it belongs to, and a client calls those:
+
+```c
+#use <UXKit>
+
+UXApplication* app = UXApplication.shared();  // not the library's own global
+UXPasteboard* pb = UXPasteboard.general();
+if (e.hasCommand()) { /* ⌘ on a Mac, Ctrl elsewhere */ }
+```
+
+The accessor is also the better contract: the library can create the value on first use,
+check it, or move it, without breaking its clients. Interfaces carrying public globals
+are tracked in [issue #1635](https://github.com/ThrudTheBarbarian/xc/issues/1635).
+
 ## Importing a C library
 
 `#import <Foo>` also works for a plain C `.so`. It has no `.xtc.iface`, so xcc reads its

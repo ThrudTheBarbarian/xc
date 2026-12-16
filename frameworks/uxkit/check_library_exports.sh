@@ -6,7 +6,8 @@
 # from source, but a `#use <UXKit>` client gets "Undefined identifier" for it (UXSavePanel and
 # UXFileIO once, UXDocPrint later).  This follows every #import "…" from UXKit.xc, whatever #if it
 # sits under (a per-target import still counts), and fails for any UX*.xc it does not reach that is
-# not listed below with its reason.  install.sh runs it before building.
+# not listed below with its reason.  install.sh runs it before building.  It also lists, as an advisory,
+# library globals the apps use that have no accessor (a library interface does not carry globals yet).
 here=$(cd "$(dirname "$0")" && pwd)
 # Files that are deliberately not in the library, and why:
 #   UXAbi.xc    the CLIENT half of the version gate: a client imports it, the library must not
@@ -36,4 +37,37 @@ for f in stale:
 if missing or stale:
     sys.exit(1)
 print(f"== library-exports: OK ({len(public) - len(skip)} public files in the library, {len(skip)} left out on purpose) ==")
+
+# Advisory: a library interface does not yet carry global variables, so a `#use <UXKit>` client
+# reaches the toolkit's state only through accessors (UXApplication.shared(), UXPasteboard.general(),
+# UXEvent.commandModifier()).  List every library global that code outside the toolkit (the apps in
+# this tree) names and that no method returns, so a new one gets an accessor.  It does not fail:
+# an app built from source may use an internal global on purpose (Rocks's tests set gDriver).
+decl = re.compile(r'^[ \t]*(?:static\s+|const\s+)*[A-Za-z_][\w$<>]*\s*\**\s+(g[A-Z]\w*)\s*(?:\[[^\]]*\])?\s*[=;]', re.M)
+lib = {}
+for f in seen:
+    if not re.match(r"UX[A-Za-z0-9_]*\.xc$", f):
+        continue
+    with open(os.path.join(here, f), errors="ignore") as fh:
+        src = fh.read()
+    for g in decl.findall(src):
+        lib.setdefault(g, f)
+    for g in re.findall(r'\breturn\s+(g[A-Z]\w*)\b', src):
+        lib.setdefault("@" + g, f)
+apps = os.path.normpath(os.path.join(here, "..", "..", "apps"))
+used = {}
+names = re.compile(r'\b(g[A-Z]\w*)\b')
+for dp, dn, fn in os.walk(apps):
+    dn[:] = [d for d in dn if not d.startswith(".") and d not in ("build", "node_modules")]
+    for name in fn:
+        if not name.endswith(".xc"):
+            continue
+        with open(os.path.join(dp, name), errors="ignore") as fh:
+            for g in set(names.findall(fh.read())):
+                if g in lib:
+                    used.setdefault(g, os.path.relpath(os.path.join(dp, name), apps))
+bare = sorted(g for g in used if "@" + g not in lib)
+for g in bare:
+    print(f"check_library_exports: note: {g} ({lib[g]}) is used by apps/{used[g]} and has no accessor; a #use <UXKit> client cannot reach it")
+print(f"== library-globals: {len(used)} toolkit globals used by apps, {len(bare)} without an accessor (advisory) ==")
 EOF

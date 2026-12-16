@@ -165,13 +165,14 @@ if ((e.modifiers & UX_MOD_CTRL) != 0) { /* ctrl was held */ }
 ```
 
 Presses, moves, the wheel and keys all carry them. During a drag, the modifiers
-held at each step are in `gUXModifiers`, so a drag can change when Shift or
-Option is pressed partway through.
+held at each step come from [`currentModifiers`](#commandmodifier--currentmodifiers),
+so a drag can change when Shift or Option is pressed partway through.
 
 ### The command key
 
 ```c
-u16 gUXCommandModifier
+static u16 commandModifier(void)
+bool hasCommand(void)
 ```
 
 The modifier that makes a key a command: `UX_MOD_CMD` on macOS, iOS and the web
@@ -181,8 +182,13 @@ view's editing keys all test this, so ⌘Z undoes on a Mac and Ctrl+Z undoes on
 Windows without any code that checks the platform.
 
 ```c
-if ((e.modifiers & gUXCommandModifier) != 0) { /* a command */ }
+if (e.hasCommand()) { /* a command */ }
 ```
+
+Inside the toolkit the value lives in the global `gUXCommandModifier`. A program
+built against the installed library (`#use <UXKit>`) calls `commandModifier()`
+or `hasCommand()` instead: a library interface does not yet carry global
+variables (see [Modules](/compiler/language/modules/#a-library-exports-its-state-through-accessors)).
 
 ## Carrying more than two integers
 
@@ -258,7 +264,7 @@ app.setEventTap(&w.onEvent);
 
 ## Topics
 
-[init](#init)
+[init](#init) · [commandModifier / currentModifiers](#commandmodifier--currentmodifiers) · [hasCommand](#hascommand)
 
 ### init
 
@@ -270,6 +276,29 @@ Zeroes every field and sets `kind` to `UXEventNone`. Drivers reuse a single
 event object across the loop instead of allocating per event, so `init` is
 called before each fill. A stale `data` pointer surviving into the next event
 would carry a payload from the wrong interaction.
+
+### commandModifier / currentModifiers
+
+```c
+static u16 commandModifier(void)
+static u16 currentModifiers(void)
+```
+
+`commandModifier` is the platform's command key, `UX_MOD_CMD` on Apple's
+platforms and `UX_MOD_CTRL` elsewhere, as the driver set it at boot.
+`currentModifiers` is the modifier keys held at the latest event the driver
+decoded, which a drag followed by `trackMouse` reads at each step. Both are the
+toolkit's globals `gUXCommandModifier` and `gUXModifiers`, read through a method
+so that a `#use <UXKit>` client can reach them.
+
+### hasCommand
+
+```c
+bool hasCommand(void)
+```
+
+True when the platform's command key was held for this event: the test for a
+menu shortcut, or a click that adds to a selection.
 
 ## Conforms to
 

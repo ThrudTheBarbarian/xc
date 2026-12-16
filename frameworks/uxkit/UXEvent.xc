@@ -155,4 +155,25 @@ class UXEvent
         b = (i32)0;
         dx = (i32)0;
         }
+
+    // The platform's command key: UX_MOD_CMD on Apple's platforms, UX_MOD_CTRL elsewhere.  The
+    // driver sets it at boot.  A program built against the installed library (#use <UXKit>) reads
+    // it here: a library interface does not carry global variables.
+    static u16 commandModifier(void)
+        {
+        return gUXCommandModifier;
+        }
+
+    // The modifier keys held at the latest event the driver decoded (a drag's steps carry them).
+    static u16 currentModifiers(void)
+        {
+        return gUXModifiers;
+        }
+
+    // True when the platform's command key was held for this event: a menu shortcut, or a click
+    // that adds to a selection.
+    bool hasCommand(void)
+        {
+        return (modifiers & gUXCommandModifier) != (u16)0;
+        }
     }
