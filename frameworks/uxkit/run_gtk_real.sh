@@ -13,7 +13,7 @@ echo "== gtk-real: building the shim + the test =="
 cc -dynamiclib -install_name "$work/libUXGtk.dylib" "$here/libUXGtk.c" \
     $(pkg-config --cflags --libs gtk4) -o "$work/libUXGtk.dylib"
 "$xcc" -A arm64 -I "$here" "$here/test_gtk_real.xc" \
-    -Xlinker "$work/libUXGtk.dylib" -o "$work/gtk_real" -q 2>/dev/null
+    -Xlinker "$work/libUXGtk.dylib" -o "$work/gtk_real" -q
 
 echo "== gtk-real: running =="
 out=$(ux_mac_run "$work/gtk_real" 2>&1 | grep -v Warning) || true

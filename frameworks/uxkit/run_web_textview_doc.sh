@@ -11,7 +11,7 @@ page=$(echo "$test" | sed 's/^test_//').html
 CHROME="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 [ -x "$CHROME" ] || { echo "== $test: skipped (no Chrome) =="; exit 0; }
 work=$(mktemp -d /tmp/uxwebtv.XXXXXX)
-"$xcc" -A wasm32 -I "$here" -o "$work/$test" "$here/$test.xc" -q 2>/dev/null
+"$xcc" -A wasm32 -I "$here" -o "$work/$test" "$here/$test.xc" -q
 grep -q xccPost "$work/$test.js" || { echo "== $test: skipped (this compiler's loader has no xccPost) =="; rm -rf "$work"; exit 0; }
 cp "$here/ux_web_browser.js" "$here/ux_web_page.js" "$here/tools/$page" "$work/"
 port=$(python3 -I -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')

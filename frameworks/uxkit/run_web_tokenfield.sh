@@ -8,7 +8,7 @@ command -v node >/dev/null || { echo "== web-tokenfield: skipped (no node on PAT
 
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
 echo "== web-tokenfield: building test_web_tokenfield for wasm32 =="
-"$xcc" -A wasm32 -I "$here" -o "$work/test_web_tokenfield" "$here/test_web_tokenfield.xc" -q 2>/dev/null
+"$xcc" -A wasm32 -I "$here" -o "$work/test_web_tokenfield" "$here/test_web_tokenfield.xc" -q
 
 echo "== web-tokenfield: running under node + the recording rig =="
 out=$(node --require "$here/ux_web_node.js" "$work/test_web_tokenfield.js")

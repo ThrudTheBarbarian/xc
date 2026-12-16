@@ -25,7 +25,7 @@ echo "== android-cells: the shim (NDK), then the APK in one xcc line =="
 # match its method's return type ends the app here, as it does a client's debuggable build.
 "$xcc" -A android --emit-apk --manifest-attr debuggable=true -I "$here" "$here/test_android_cells.xc" \
     --needed libUXAndroid.so --with-lib "$work/libUXAndroid.so" --lib-name UXAndroid \
-    --with-dex "$here/tools/android/classes.dex" -o "$work/uxcells.apk" -q 2>/dev/null
+    --with-dex "$here/tools/android/classes.dex" -o "$work/uxcells.apk" -q
 
 echo "== android-cells: installing + launching =="
 # A regenerated keystore signs with a new key, which Android refuses as an

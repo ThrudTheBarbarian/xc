@@ -8,6 +8,7 @@
 // FALSE — GTK's main context pumps under the neutral blocking loop
 // (gtk-loop milestone wires the queue; the gate drives directly).
 #import "UXViewDriver.xc"
+#import "UXMenu.xc"        // uxMenuWillOpen / uxMenuPicked: the menu hooks this driver calls
 #import "Bundle.xc"     // the program's own path, for the login entry
 #import "Directory.xc"  // removing the login entry
 #import "Files.xc"

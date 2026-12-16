@@ -9,7 +9,7 @@ command -v node >/dev/null || { echo "== web-sound: skipped (no node on PATH) ==
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 echo "== web-sound: building test_web_sound for wasm32 =="
-"$xcc" -A wasm32 -I "$here" -o "$work/test_web_sound" "$here/test_web_sound.xc" -q 2>/dev/null
+"$xcc" -A wasm32 -I "$here" -o "$work/test_web_sound" "$here/test_web_sound.xc" -q
 echo "== web-sound: node rig =="
 out=$(node --require "$here/ux_web_node.js" "$work/test_web_sound.js")
 echo "$out"

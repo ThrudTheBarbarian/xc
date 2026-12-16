@@ -9,7 +9,7 @@ CHROME="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 [ -x "$CHROME" ] || { echo "== web-glclamp: skipped (no Chrome) =="; exit 0; }
 work=$(mktemp -d)
 echo "== web-glclamp: building test_web_glclamp for wasm32 =="
-"$xcc" -A wasm32 -I "$here" -o "$work/test_web_glclamp" "$here/test_web_glclamp.xc" -q 2>/dev/null
+"$xcc" -A wasm32 -I "$here" -o "$work/test_web_glclamp" "$here/test_web_glclamp.xc" -q
 cp "$here/ux_web_browser.js" "$here/tools/web_glclamp.html" "$work/"
 port=8937
 pkill -f "http.server $port" 2>/dev/null || true

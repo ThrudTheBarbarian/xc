@@ -11,7 +11,7 @@ echo "== mac-icon: building the shim + the test =="
 cc -fobjc-arc -fno-objc-msgsend-selector-stubs -dynamiclib -install_name "$work/libUXAppKit.dylib" \
     "$here/libUXAppKit.m" -framework Cocoa -framework OpenGL -o "$work/libUXAppKit.dylib" 2>/dev/null
 "$xcc" -A arm64 -I "$here" "$here/test_mac_icon.xc" \
-    -Xlinker "$work/libUXAppKit.dylib" -framework Cocoa -framework OpenGL -o "$work/test_mac_icon" -q 2>/dev/null
+    -Xlinker "$work/libUXAppKit.dylib" -framework Cocoa -framework OpenGL -o "$work/test_mac_icon" -q
 echo "== mac-icon: running (headless; the icon read back from NSApp) =="
 out=$(ux_mac_run "$work/test_mac_icon")
 printf '%s\n' "$out"

@@ -15,11 +15,11 @@ if [ "$(uname)" = Darwin ]; then
     cc -I "$here" -fobjc-arc -fno-objc-msgsend-selector-stubs -dynamiclib -install_name "$work/libUXAppKit.dylib" \
         "$here/libUXAppKit.m" -framework Cocoa -framework OpenGL -o "$work/libUXAppKit.dylib" 2>/dev/null
     "$xcc" -A arm64 -I "$here" "$here/test_busy.xc" -Xlinker "$work/libUXAppKit.dylib" \
-        -framework Cocoa -framework OpenGL -o "$work/busy" -q 2>/dev/null
+        -framework Cocoa -framework OpenGL -o "$work/busy" -q
     check appkit "$("$work/busy")"
 fi
 if command -v wine >/dev/null 2>&1; then
-    "$xcc" -A win64 -I "$here" "$here/test_busy.xc" -o "$work/busy.exe" -q 2>/dev/null
+    "$xcc" -A win64 -I "$here" "$here/test_busy.xc" -o "$work/busy.exe" -q
     check win32 "$(cd "$work" && WINEDEBUG=-all WINEDLLOVERRIDES="winedbg.exe=d;" timeout 40 wine busy.exe 2>/dev/null | tr -d '\r')"
 fi
 exit $fail

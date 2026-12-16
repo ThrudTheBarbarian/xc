@@ -15,7 +15,6 @@
 
 pointer GetMenu(pointer hwnd);
 pointer GetSubMenu(pointer menu, i32 pos);
-i32 GetMenuStringA(pointer menu, u32 id, u8* buf, i32 cap, u32 flags);
 u32 GetMenuState(pointer menu, u32 id, u32 flags);
 i32 DestroyMenu(pointer menu);
 i32 SetKeyboardState(u8* keys);

@@ -11,7 +11,7 @@ fail=0
 cc -I "$here" -fobjc-arc -fno-objc-msgsend-selector-stubs -dynamiclib -install_name "$work/libUXAppKit.dylib" \
     "$here/libUXAppKit.m" -framework Cocoa -framework OpenGL -o "$work/libUXAppKit.dylib" 2>/dev/null
 "$xcc" -A arm64 -I "$here" "$here/test_trackmouse.xc" -Xlinker "$work/libUXAppKit.dylib" \
-    -framework Cocoa -framework OpenGL -o "$work/track_appkit" -q 2>/dev/null
+    -framework Cocoa -framework OpenGL -o "$work/track_appkit" -q
 out=$(timeout 30 "$work/track_appkit" 2>&1) || true
 printf '%s\n' "$out"
 printf '%s\n' "$out" | grep -q '^PASS' && echo "== trackmouse (appkit): OK ==" || { echo "== trackmouse (appkit): FAIL =="; fail=1; }
@@ -19,7 +19,7 @@ if pkg-config --exists gtk4 2>/dev/null; then
     cc -I "$here" -dynamiclib -install_name "$work/libUXGtk.dylib" "$here/libUXGtk.c" \
         $(pkg-config --cflags --libs gtk4) -o "$work/libUXGtk.dylib" 2>/dev/null
     "$xcc" -A arm64 -D UX_TRACK_GTK -I "$here" "$here/test_trackmouse.xc" -Xlinker "$work/libUXGtk.dylib" \
-        -o "$work/track_gtk" -q 2>/dev/null
+        -o "$work/track_gtk" -q
     out=$(timeout 30 "$work/track_gtk" 2>&1 | grep -v Warning) || true
     printf '%s\n' "$out"
     printf '%s\n' "$out" | grep -q '^PASS\|^SKIP' && echo "== trackmouse (gtk): OK ==" || { echo "== trackmouse (gtk): FAIL =="; fail=1; }

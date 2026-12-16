@@ -8,7 +8,7 @@ command -v node >/dev/null || { echo "== web-popup: skipped (no node on PATH) ==
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 echo "== web-popup: building test_web_popup for wasm32 =="
-"$xcc" -A wasm32 -I "$here" -o "$work/test_web_popup" "$here/test_web_popup.xc" -q 2>/dev/null
+"$xcc" -A wasm32 -I "$here" -o "$work/test_web_popup" "$here/test_web_popup.xc" -q
 echo "== web-popup: node rig =="
 out=$(node --require "$here/ux_web_node.js" "$work/test_web_popup.js")
 echo "$out"

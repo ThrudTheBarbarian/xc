@@ -12,7 +12,7 @@ CHROME="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 command -v "$xcc" >/dev/null 2>&1 || { echo "== web-qrscan: skipped (no compiler at $xcc) =="; exit 0; }
 work=$(mktemp -d)
 echo "== web-qrscan: building test_web_qrscan for wasm32, and the camera's clip =="
-"$xcc" -A wasm32 -I "$here" -o "$work/test_web_qrscan" "$here/test_web_qrscan.xc" -q 2>/dev/null
+"$xcc" -A wasm32 -I "$here" -o "$work/test_web_qrscan" "$here/test_web_qrscan.xc" -q
 grep -q xccPost "$work/test_web_qrscan.js" || { echo "== web-qrscan: skipped (this compiler's loader has no xccPost) =="; rm -rf "$work"; exit 0; }
 "$xcc" -I "$here" -o "$work/qr_y4m" "$here/tools/qr/qr_y4m.xc" -q
 UX_QR_Y4M="$work/qr.y4m" "$work/qr_y4m" >/dev/null

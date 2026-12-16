@@ -8,7 +8,7 @@ command -v node >/dev/null || { echo "== web-pixels: skipped (no node on PATH) =
 
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
 echo "== web-pixels: building test_web_pixels for wasm32 =="
-"$xcc" -A wasm32 -I "$here" -o "$work/test_web_pixels" "$here/test_web_pixels.xc" -q 2>/dev/null
+"$xcc" -A wasm32 -I "$here" -o "$work/test_web_pixels" "$here/test_web_pixels.xc" -q
 
 echo "== web-pixels: running under node + the recording rig =="
 out=$(node --require "$here/ux_web_node.js" "$work/test_web_pixels.js")

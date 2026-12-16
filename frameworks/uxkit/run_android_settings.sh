@@ -17,7 +17,7 @@ echo "== android-settings: the shim (NDK), then the APK in one xcc line =="
     "$here/libUXAndroid.c" -llog -landroid -o "$work/libUXAndroid.so"
 "$xcc" -A android --emit-apk -I "$here" "$here/test_android_settings.xc" \
     --needed libUXAndroid.so --with-lib "$work/libUXAndroid.so" --lib-name UXAndroid \
-    --with-dex "$here/tools/android/classes.dex" -o "$work/uxset.apk" -q 2>/dev/null
+    --with-dex "$here/tools/android/classes.dex" -o "$work/uxset.apk" -q
 
 # A regenerated keystore signs with a new key, which Android refuses as an
 # update of a package signed by the old one. Replace it rather than fail.

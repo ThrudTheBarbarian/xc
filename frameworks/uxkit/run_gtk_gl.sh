@@ -18,7 +18,7 @@ echo "== gtk-gl: building the shim + the test =="
 cc -dynamiclib -install_name "$work/libUXGtk.dylib" "$here/libUXGtk.c" \
     $(pkg-config --cflags --libs gtk4) -o "$work/libUXGtk.dylib"
 "$xcc" -A arm64 -I "$here" "$here/test_gtk_gl.xc" \
-    -Xlinker "$work/libUXGtk.dylib" -o "$work/gtk_gl" -q 2>/dev/null
+    -Xlinker "$work/libUXGtk.dylib" -o "$work/gtk_gl" -q
 
 echo "== gtk-gl: running (surface, context, viewport, a drawn pixel, a clean close) =="
 out=$(ux_mac_run "$work/gtk_gl" 2>&1 | grep -v Warning) || true

@@ -26,12 +26,12 @@ appkit)
     cc -fobjc-arc -fno-objc-msgsend-selector-stubs -dynamiclib -install_name "$work/libUXAppKit.dylib" "$here/libUXAppKit.m" \
         -framework Cocoa -framework OpenGL -o "$work/libUXAppKit.dylib" 2>/dev/null
     "$xcc" -A arm64 -I "$here" -D SNAP_APPKIT $flags "$here/test_metrics_audit.xc" \
-        -Xlinker "$work/libUXAppKit.dylib" -framework Cocoa -framework OpenGL -o "$work/audit" -q 2>/dev/null
+        -Xlinker "$work/libUXAppKit.dylib" -framework Cocoa -framework OpenGL -o "$work/audit" -q
     ux_mac_run -t 60 "$work/audit" >"$work/out.txt" 2>&1 || true
     ;;
 win32)
     command -v wine >/dev/null 2>&1 || skip "wine absent"
-    "$xcc" -A win64 -I "$here" -D SNAP_WIN32 $flags -o "$work/audit.exe" "$here/test_metrics_audit.xc" -q 2>/dev/null
+    "$xcc" -A win64 -I "$here" -D SNAP_WIN32 $flags -o "$work/audit.exe" "$here/test_metrics_audit.xc" -q
     (cd "$work" && WINEDEBUG=-all WINEDLLOVERRIDES="winedbg.exe=d;" timeout 60 wine audit.exe >"$work/out.txt" 2>/dev/null) || true
     ;;
 gtk)
@@ -42,7 +42,7 @@ gtk)
 web)
     CHROME="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
     [ -x "$CHROME" ] || skip "no Chrome"
-    "$xcc" -A wasm32 -I "$here" -D SNAP_WEB $flags -o "$work/audit" "$here/test_metrics_audit.xc" -q 2>/dev/null
+    "$xcc" -A wasm32 -I "$here" -D SNAP_WEB $flags -o "$work/audit" "$here/test_metrics_audit.xc" -q
     grep -q xccPost "$work/audit.js" || skip "this compiler's loader has no xccPost"
     cp "$here/ux_web_browser.js" "$here/ux_web_page.js" "$work/"
     sed -e 's/width="480" height="320"/width="640" height="400"/' -e 's/test_snapshot\.js/audit.js/' \
@@ -62,7 +62,7 @@ gem)
     [ -d "$UX_GEM_DIR" ] || skip "no GEM tree; set GEM_DIR"
     printf 'DELAY 4000\n' >/tmp/hostgem_script.txt
     bash "$here/hostgem/build_gemd.sh" >/dev/null 2>&1 || { echo "== $name: FAILED (gemd build) =="; exit 1; }
-    "$xcc" -A arm64 -I "$here" -L /tmp -D SNAP_GEM $flags "$here/test_metrics_audit.xc" -o "$work/audit" -q 2>/dev/null
+    "$xcc" -A arm64 -I "$here" -L /tmp -D SNAP_GEM $flags "$here/test_metrics_audit.xc" -o "$work/audit" -q
     /tmp/xg_hostgemd/host_gemd script 3 >"$work/gemd.log" 2>&1 &
     gpid=$!
     sleep 1.5

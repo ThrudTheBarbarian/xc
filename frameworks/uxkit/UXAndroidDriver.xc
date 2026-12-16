@@ -19,6 +19,7 @@
 // EditText overlay, menus, alerts (AlertDialog), scrolling (ScrollView),
 // SharedPreferences settings, Typeface-styled measurement.
 #import "UXViewDriver.xc"
+#import "UXMenu.xc"        // uxMenuWillOpen / uxMenuPicked: the menu hooks this driver calls
 #import "NetworkMonitor.xc" // the driver is Android's NetworkMonitor source (ConnectivityManager, through the JVM)
 #import "UXNotifier.xc" // ux_notify_permission / ux_notify_opened: the shim answers through them
 #import "UXCamera.xc"   // ux_camera_event: the bridge's frames and refusals

@@ -13,7 +13,7 @@ echo "== gtk-input: building the shim + the test =="
 cc -dynamiclib -install_name "$work/libUXGtk.dylib" "$here/libUXGtk.c" \
     $(pkg-config --cflags --libs gtk4) -o "$work/libUXGtk.dylib"
 "$xcc" -A arm64 -I "$here" "$here/test_gtk_input.xc" \
-    -Xlinker "$work/libUXGtk.dylib" -o "$work/gtk_input" -q 2>/dev/null
+    -Xlinker "$work/libUXGtk.dylib" -o "$work/gtk_input" -q
 
 echo "== gtk-input: running =="
 out=$(ux_mac_run "$work/gtk_input" 2>&1 | grep -v Warning) || true

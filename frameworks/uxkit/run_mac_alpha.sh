@@ -16,7 +16,7 @@ echo "== mac-alpha: building the shim + the test =="
 cc -fobjc-arc -fno-objc-msgsend-selector-stubs -dynamiclib -install_name "$work/libUXAppKit.dylib" \
     "$here/libUXAppKit.m" -framework Cocoa -framework OpenGL -o "$work/libUXAppKit.dylib" 2>/dev/null
 "$xcc" -A arm64 -I "$here" "$here/test_mac_alpha.xc" \
-    -Xlinker "$work/libUXAppKit.dylib" -framework Cocoa -framework OpenGL -o "$work/test_mac_alpha" -q 2>/dev/null
+    -Xlinker "$work/libUXAppKit.dylib" -framework Cocoa -framework OpenGL -o "$work/test_mac_alpha" -q
 echo "== mac-alpha: running (headless; one forced paint, pixels read back) =="
 out=$(ux_mac_run "$work/test_mac_alpha")
 printf '%s\n' "$out"

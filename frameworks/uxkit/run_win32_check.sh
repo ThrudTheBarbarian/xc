@@ -12,7 +12,7 @@ if ! command -v wine >/dev/null 2>&1; then echo "== win32-check: skipped (wine a
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
 
 echo "== win32-check: compiling a checkbox on Win32 ($srcs) for win64 =="
-"$xcc" -A win64 -I "$here" -o "$work/test_win32_check.exe" "$here/$srcs" -q 2>/dev/null
+"$xcc" -A win64 -I "$here" -o "$work/test_win32_check.exe" "$here/$srcs" -q
 
 echo "== win32-check: launching under Wine (two clicks toggle a custom-drawn control) =="
 got=$(cd "$work" && WINEDEBUG=-all WINEDLLOVERRIDES="winedbg.exe=d;" timeout 40 wine test_win32_check.exe 2>/dev/null)

@@ -12,6 +12,7 @@
 // notably windowSetSubtitle/Info/Icon/Modified, which Win32 has no window-chrome equivalent for.
 #import <Stdio.xc>
 #import "UXViewDriver.xc"
+#import "UXMenu.xc"        // uxMenuWillOpen / uxMenuPicked: the menu hooks this driver calls
 #import "UXControl.xc"          // UXCheckbox / UXRadioButton — the driver reads their toggle state
 #import "UXTableView.xc"        // the native SysListView32 reads columns/rows from the peer UXTableView
 #import "UXOutlineView.xc"      // the native SysTreeView32 reads the item tree from the peer UXOutlineView

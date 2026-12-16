@@ -9,7 +9,7 @@ if ! command -v wine >/dev/null 2>&1; then echo "== win32-winroute: skipped (win
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
 
 echo "== win32-winroute: compiling multi-window click routing for win64 =="
-"$xcc" -A win64 -I "$here" -o "$work/wr.exe" "$here/test_win32_winroute.xc" -q 2>/dev/null
+"$xcc" -A win64 -I "$here" -o "$work/wr.exe" "$here/test_win32_winroute.xc" -q
 
 echo "== win32-winroute: launching under Wine (click the 2nd window, check it routes there) =="
 got=$(cd "$work" && WINEDEBUG=-all WINEDLLOVERRIDES="winedbg.exe=d;" timeout 40 wine wr.exe 2>/dev/null)

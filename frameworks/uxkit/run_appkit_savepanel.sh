@@ -11,7 +11,7 @@ echo "== appkit-savepanel: building the shim + the test =="
 cc -fobjc-arc -fno-objc-msgsend-selector-stubs -dynamiclib -install_name "$work/libUXAppKit.dylib" \
     "$here/libUXAppKit.m" -framework Cocoa -framework OpenGL -o "$work/libUXAppKit.dylib" 2>/dev/null
 "$xcc" -A arm64 -I "$here" "$here/test_savepanel.xc" \
-    -Xlinker "$work/libUXAppKit.dylib" -framework Cocoa -framework OpenGL -o "$work/test_savepanel" -q 2>/dev/null
+    -Xlinker "$work/libUXAppKit.dylib" -framework Cocoa -framework OpenGL -o "$work/test_savepanel" -q
 echo "== appkit-savepanel: running =="
 out=$(ux_mac_run "$work/test_savepanel")
 printf '%s\n' "$out"

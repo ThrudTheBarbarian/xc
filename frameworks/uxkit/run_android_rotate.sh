@@ -25,7 +25,7 @@ echo "== android-rotate: the shim (NDK), then the APK =="
     "$here/libUXAndroid.c" -llog -landroid -o "$work/libUXAndroid.so"
 "$xcc" -A android --emit-apk -I "$here" "$here/test_android_rotate.xc" \
     --needed libUXAndroid.so --with-lib "$work/libUXAndroid.so" --lib-name UXAndroid \
-    --with-dex "$here/tools/android/classes.dex" -o "$work/uxrotate.apk" -q 2>/dev/null
+    --with-dex "$here/tools/android/classes.dex" -o "$work/uxrotate.apk" -q
 
 "$ADB" shell settings put system accelerometer_rotation 0 >/dev/null
 "$ADB" shell settings put system user_rotation 0 >/dev/null

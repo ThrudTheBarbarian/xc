@@ -10,7 +10,7 @@ xcc=${XCC:-xcc}
 if ! command -v wine >/dev/null 2>&1; then echo "== win32-settings: skipped (wine absent) =="; exit 0; fi
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
 echo "== win32-settings: compiling for win64 =="
-"$xcc" -A win64 -I "$here" -o "$work/test_win32_settings.exe" "$here/test_win32_settings.xc" -q 2>/dev/null
+"$xcc" -A win64 -I "$here" -o "$work/test_win32_settings.exe" "$here/test_win32_settings.xc" -q
 
 # Its own Wine prefix, so the test writes to a THROWAWAY %APPDATA% and a stale UXKit.ini from an
 # earlier run can never make a broken write pass look like a working read pass.

@@ -15,7 +15,7 @@ ssh "$host" 'pkg-config --exists gtk4 && which xvfb-run' >/dev/null 2>&1 || { ec
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
 echo "== gtk-htmlview: building test_gtk_htmlview for x86_64 =="
 sh "$here/tools/build_libuxgtk.sh" "$work/lib" --with-link-inputs >/dev/null
-"$xcc" -A x86_64 -I "$here" "$here/test_gtk_htmlview.xc" -L "$work/lib" -lUXGtk -lgtk-4 -o "$work/gtk_html" -q 2>/dev/null
+"$xcc" -A x86_64 -I "$here" "$here/test_gtk_htmlview.xc" -L "$work/lib" -lUXGtk -lgtk-4 -o "$work/gtk_html" -q
 rt=$(dirname "$("$xcc" --print-3p-dir 2>/dev/null)")/lib/xc/runtime-lib/x86_64-linux/libRuntime.so
 [ -f "$rt" ] || rt=
 rdir=$(ssh "$host" 'mktemp -d')

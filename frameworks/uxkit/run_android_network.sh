@@ -22,7 +22,7 @@ echo "== android-network: the shim (NDK), then the APK in one xcc line =="
 "$xcc" -A android --emit-apk -I "$here" "$here/test_android_network.xc" \
     --needed libUXAndroid.so --with-lib "$work/libUXAndroid.so" --lib-name UXAndroid \
     --with-dex "$here/tools/android/classes.dex" --uses-permission ACCESS_NETWORK_STATE \
-    -o "$work/uxnetwork.apk" -q 2>/dev/null
+    -o "$work/uxnetwork.apk" -q
 
 echo "== android-network: installing + launching =="
 "$ADB" install -r "$work/uxnetwork.apk" >/dev/null 2>&1 || {

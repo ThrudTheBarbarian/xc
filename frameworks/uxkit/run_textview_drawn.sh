@@ -8,7 +8,7 @@ command -v node >/dev/null || { echo "== textview-drawn: skipped (no node on PAT
 
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
 echo "== textview-drawn: building test_textview_drawn for wasm32 =="
-"$xcc" -A wasm32 -I "$here" -o "$work/test_textview_drawn" "$here/test_textview_drawn.xc" -q 2>/dev/null
+"$xcc" -A wasm32 -I "$here" -o "$work/test_textview_drawn" "$here/test_textview_drawn.xc" -q
 
 echo "== textview-drawn: running under node + the recording rig =="
 out=$(node --require "$here/ux_web_node.js" "$work/test_textview_drawn.js")

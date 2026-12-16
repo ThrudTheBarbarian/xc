@@ -20,6 +20,7 @@
 #import <OpenGL>
 #import <QuartzCore>
 #import "UXViewDriver.xc"
+#import "UXMenu.xc"        // uxMenuWillOpen / uxMenuPicked: the menu hooks this driver calls
 #import "UXAuthSession.xc" // ux_auth_finished: the shim ends a sign-in through it
 #import "UXNotifier.xc"
 #import "UXCamera.xc"   // ux_camera_event: the shim's frames and refusals

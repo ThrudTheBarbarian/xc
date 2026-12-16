@@ -20,6 +20,7 @@
 // panels take over), and drag tracking (web-scroll).
 #import <Stdio.xc>
 #import "UXViewDriver.xc"
+#import "UXMenu.xc"        // uxMenuWillOpen / uxMenuPicked: the menu hooks this driver calls
 #import "UXNotifier.xc" // ux_notify_permission / ux_notify_opened: the page answers through them
 #import "UXCamera.xc"   // ux_camera_event: the page's frames and refusals
 #import "UXStrings.xc"  // gUXSystemLanguages: read at boot

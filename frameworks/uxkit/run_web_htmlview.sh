@@ -14,7 +14,7 @@ CHROME="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 [ -x "$xcc" ] || { echo "== web-htmlview: skipped (no compiler at $xcc) =="; exit 0; }
 work=$(mktemp -d)
 echo "== web-htmlview: building test_web_htmlview for wasm32 =="
-"$xcc" -A wasm32 -I "$here" -o "$work/test_web_htmlview" "$here/test_web_htmlview.xc" -q 2>/dev/null
+"$xcc" -A wasm32 -I "$here" -o "$work/test_web_htmlview" "$here/test_web_htmlview.xc" -q
 grep -q xccPost "$work/test_web_htmlview.js" || { echo "== web-htmlview: skipped (this compiler's loader has no xccPost) =="; rm -rf "$work"; exit 0; }
 cp "$here/ux_web_browser.js" "$here/ux_web_page.js" "$here/tools/web_htmlview.html" "$work/"
 port=8973

@@ -28,7 +28,7 @@ ssh "$host" 'pkg-config --exists gtk4 && which xvfb-run' >/dev/null 2>&1 || { ec
 
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
 echo "== gtk-mouse: emitting x86_64 asm =="
-"$xcc" -A x86_64 -I "$here" "$here/test_gtk_mouse.xc" -o "$work/test.s" -q 2>/dev/null
+"$xcc" -A x86_64 -I "$here" "$here/test_gtk_mouse.xc" -o "$work/test.s" -q
 
 echo "== gtk-mouse: building the hybrid on $host =="
 rdir=$(ssh "$host" 'mktemp -d')

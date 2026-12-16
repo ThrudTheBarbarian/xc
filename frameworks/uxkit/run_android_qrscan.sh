@@ -28,7 +28,7 @@ for mode in allowed denied; do
     def=; [ $mode = denied ] && def="-D UX_QR_EXPECT_DENIED"
     "$xcc" -A android --emit-apk -I "$here" $def "$here/test_android_qrscan.xc" \
         --needed libUXAndroid.so --with-lib "$work/libUXAndroid.so" --lib-name UXAndroid \
-        --with-dex "$here/tools/android/classes.dex" --uses-permission CAMERA -o "$work/uxqrscan.apk" -q 2>/dev/null
+        --with-dex "$here/tools/android/classes.dex" --uses-permission CAMERA -o "$work/uxqrscan.apk" -q
     echo "== android-qrscan: the camera $mode =="
     "$ADB" uninstall $PKG >/dev/null 2>&1 || true
     "$ADB" install "$work/uxqrscan.apk" >/dev/null

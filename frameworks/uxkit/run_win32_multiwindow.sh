@@ -9,7 +9,7 @@ if ! command -v wine >/dev/null 2>&1; then echo "== win32-multiwindow: skipped (
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
 
 echo "== win32-multiwindow: compiling for win64 =="
-"$xcc" -A win64 -I "$here" -o "$work/test_win32_multiwindow.exe" "$here/test_win32_multiwindow.xc" -q 2>/dev/null
+"$xcc" -A win64 -I "$here" -o "$work/test_win32_multiwindow.exe" "$here/test_win32_multiwindow.xc" -q
 
 echo "== win32-multiwindow: launching under Wine =="
 got=$(cd "$work" && WINEDEBUG=-all WINEDLLOVERRIDES="winedbg.exe=d;" timeout 40 wine test_win32_multiwindow.exe 2>/dev/null)

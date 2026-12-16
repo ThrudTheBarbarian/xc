@@ -21,7 +21,7 @@ echo "== android-bundle-id: the shim (NDK), then the APK in one xcc line =="
 # makes the shim the library Android loads first; the bridge dex rides from tools/android/.
 "$xcc" -A android --emit-apk -I "$here" -D SNAP_ANDROID "$here/test_snapshot.xc" \
     --needed libUXAndroid.so --with-lib "$work/libUXAndroid.so" --lib-name UXAndroid --bundle-id net.example.android \
-    --with-dex "$here/tools/android/classes.dex" -o "$work/uxsnap.apk" -q 2>/dev/null
+    --with-dex "$here/tools/android/classes.dex" -o "$work/uxsnap.apk" -q
 
 echo "== android-bundle-id: installing + launching =="
 # A regenerated keystore signs with a new key, which Android refuses as an

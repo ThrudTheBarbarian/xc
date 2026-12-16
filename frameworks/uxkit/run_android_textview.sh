@@ -24,7 +24,7 @@ echo "== android-textview: the shim (NDK), then the APK in one xcc line =="
 # library Android loads first; the bridge dex rides from tools/android/.
 "$xcc" -A android --emit-apk -I "$here" "$here/test_android_textview.xc" \
     --needed libUXAndroid.so --with-lib "$work/libUXAndroid.so" --lib-name UXAndroid \
-    --with-dex "$here/tools/android/classes.dex" -o "$work/uxtextview.apk" -q 2>/dev/null
+    --with-dex "$here/tools/android/classes.dex" -o "$work/uxtextview.apk" -q
 
 echo "== android-textview: installing + launching =="
 # A regenerated keystore signs with a new key, which Android refuses as an

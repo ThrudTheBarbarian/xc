@@ -13,7 +13,7 @@ CHROME="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 [ -x "$xcc" ] || { echo "== web-notify: skipped (no compiler at $xcc) =="; exit 0; }
 work=$(mktemp -d)
 echo "== web-notify: building test_web_notify for wasm32 =="
-"$xcc" -A wasm32 -I "$here" -o "$work/test_web_notify" "$here/test_web_notify.xc" -q 2>/dev/null
+"$xcc" -A wasm32 -I "$here" -o "$work/test_web_notify" "$here/test_web_notify.xc" -q
 grep -q xccPost "$work/test_web_notify.js" || { echo "== web-notify: skipped (this compiler's loader has no xccPost) =="; rm -rf "$work"; exit 0; }
 cp "$here/ux_web_browser.js" "$here/ux_web_page.js" "$here/tools/web_notify.html" "$work/"
 port=8975

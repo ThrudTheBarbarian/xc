@@ -7,7 +7,7 @@ xcc=${XCC:-xcc}
 command -v node >/dev/null || { echo "== web-appearance: skipped (no node on PATH) =="; exit 0; }
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
 echo "== web-appearance: building test_web_appearance for wasm32 =="
-"$xcc" -A wasm32 -I "$here" -o "$work/test_web_appearance" "$here/test_web_appearance.xc" -q 2>/dev/null
+"$xcc" -A wasm32 -I "$here" -o "$work/test_web_appearance" "$here/test_web_appearance.xc" -q
 out=$(UX_TEST_DARK=1 UX_TEST_MOTION=1 node --require "$here/ux_web_node.js" "$work/test_web_appearance.js")
 echo "$out"
 echo "$out" | grep -q "^PASS" || { echo "== web-appearance: FAILED =="; exit 1; }

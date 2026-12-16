@@ -42,7 +42,7 @@ if [ "$ARCH" = arm9 ] && [ ! -d "${GEMLIB:-}" ]; then
 fi
 pass=0; fail=0
 for t in $TESTS; do
-  if "$xcc" -A "$ARCH" -I . $LIB -o "$WORK/$t$CEXT" "$t.xc" -q 2>/dev/null; then
+  if "$xcc" -A "$ARCH" -I . $LIB -o "$WORK/$t$CEXT" "$t.xc" -q; then
     if [ "$ARCH" = arm9 ]; then
       # No host runner for the board: a clean BUILD is the whole result here.  Counting an
       # unrunnable binary as a failure made every arm9 run read 0/56 and hid real breakage.

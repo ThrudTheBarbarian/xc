@@ -18,7 +18,6 @@
 #import "UXGeometry.xc"
 
 pointer GetMenu(pointer hwnd);
-i32 GetMenuStringA(pointer menu, u32 id, u8* buf, i32 cap, u32 flags);
 u32 GetMenuState(pointer menu, u32 id, u32 flags);
 pointer SendMessageA(pointer hwnd, u32 msg, pointer wp, pointer lp);
 bool gHaveMessage; // what the validator answers for Flag (UXMenuBar.setValidator)

@@ -25,7 +25,7 @@ if ! command -v wine >/dev/null 2>&1; then echo "== win32: skipped (wine absent)
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
 
 echo "== win32: compiling $srcs for win64 =="
-"$xcc" -A win64 -I "$here" -o "$work/test_win32.exe" "$here/$srcs" -q 2>/dev/null
+"$xcc" -A win64 -I "$here" -o "$work/test_win32.exe" "$here/$srcs" -q
 
 echo "== win32: launching the demo under Wine =="
 got=$(cd "$work" && WINEDEBUG=-all WINEDLLOVERRIDES="winedbg.exe=d;" timeout 40 wine test_win32.exe 2>/dev/null)

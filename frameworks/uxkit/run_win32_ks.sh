@@ -18,7 +18,7 @@ if ! command -v wine >/dev/null 2>&1; then echo "== win32: skipped (wine absent)
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
 
 echo "== win32: compiling the kitchen-sink for win64 =="
-"$xcc" -A win64 -I "$here" -o "$work/ks_win32.exe" "$here/ks_win32.xc" -q 2>/dev/null
+"$xcc" -A win64 -I "$here" -o "$work/ks_win32.exe" "$here/ks_win32.xc" -q
 
 if [ "$UX_KS_WAIT" = 0 ]; then
     echo "== win32: launching under Wine — close the window to exit =="

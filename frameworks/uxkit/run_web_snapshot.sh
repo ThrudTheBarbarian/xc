@@ -14,7 +14,7 @@ CHROME="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 [ -x "$xcc" ] || { echo "== web-snapshot: skipped (no compiler at $xcc) =="; exit 0; }
 work=$(mktemp -d)
 echo "== web-snapshot: building test_snapshot for wasm32 =="
-"$xcc" -A wasm32 -I "$here" -o "$work/test_snapshot" -D SNAP_WEB "$here/test_snapshot.xc" -q 2>/dev/null
+"$xcc" -A wasm32 -I "$here" -o "$work/test_snapshot" -D SNAP_WEB "$here/test_snapshot.xc" -q
 grep -q xccPost "$work/test_snapshot.js" || { echo "== web-snapshot: skipped (this compiler's loader has no xccPost) =="; rm -rf "$work"; exit 0; }
 cp "$here/ux_web_browser.js" "$here/ux_web_page.js" "$here/tools/web_snapshot.html" "$work/"
 port=8968

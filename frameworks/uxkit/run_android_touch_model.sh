@@ -18,7 +18,7 @@ echo "== android-touch-model: the shim (NDK), then the APK in one xcc line =="
 # makes the shim the library Android loads first; the bridge dex rides from tools/android/.
 "$xcc" -A android --emit-apk -D TOUCH_ANDROID -I "$here" "$here/test_touch_model.xc" \
     --needed libUXAndroid.so --needed libGLESv3.so --with-lib "$work/libUXAndroid.so" --lib-name UXAndroid \
-    --with-dex "$here/tools/android/classes.dex" -o "$work/uxtouchmodel.apk" -q 2>/dev/null
+    --with-dex "$here/tools/android/classes.dex" -o "$work/uxtouchmodel.apk" -q
 
 echo "== android-touch-model: installing + launching =="
 # A regenerated keystore signs with a new key, which Android refuses as an

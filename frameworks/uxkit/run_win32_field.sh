@@ -12,7 +12,7 @@ if ! command -v wine >/dev/null 2>&1; then echo "== win32-field: skipped (wine a
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
 
 echo "== win32-field: compiling a live text field on Win32 ($srcs) for win64 =="
-"$xcc" -A win64 -I "$here" -o "$work/test_win32_field.exe" "$here/$srcs" -q 2>/dev/null
+"$xcc" -A win64 -I "$here" -o "$work/test_win32_field.exe" "$here/$srcs" -q
 
 echo "== win32-field: launching under Wine (type through the real message pump) =="
 got=$(cd "$work" && WINEDEBUG=-all WINEDLLOVERRIDES="winedbg.exe=d;" timeout 40 wine test_win32_field.exe 2>/dev/null)

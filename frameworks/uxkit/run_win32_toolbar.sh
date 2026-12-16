@@ -12,7 +12,7 @@ if ! command -v wine >/dev/null 2>&1; then echo "== win32-toolbar: skipped (wine
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
 
 echo "== win32-toolbar: compiling native toolbar/segmented on Win32 ($srcs) for win64 =="
-"$xcc" -A win64 -I "$here" -o "$work/test_win32_toolbar.exe" "$here/$srcs" -q 2>/dev/null
+"$xcc" -A win64 -I "$here" -o "$work/test_win32_toolbar.exe" "$here/$srcs" -q
 
 echo "== win32-toolbar: launching under Wine (synthesised button clicks route to the neutral model) =="
 got=$(cd "$work" && WINEDEBUG=-all WINEDLLOVERRIDES="winedbg.exe=d;" timeout 40 wine test_win32_toolbar.exe 2>/dev/null)

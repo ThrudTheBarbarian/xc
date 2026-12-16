@@ -21,7 +21,7 @@ echo "== android-submenu: the shim (NDK), then the APK in one xcc line =="
 # makes the shim the library Android loads first; the bridge dex rides from tools/android/.
 "$xcc" -A android --emit-apk -D TABLE_ANDROID -I "$here" "$here/test_submenu_native.xc" \
     --needed libUXAndroid.so --with-lib "$work/libUXAndroid.so" --lib-name UXAndroid \
-    --with-dex "$here/tools/android/classes.dex" -o "$work/uxsubmenu.apk" -q 2>/dev/null
+    --with-dex "$here/tools/android/classes.dex" -o "$work/uxsubmenu.apk" -q
 
 echo "== android-submenu: installing + launching =="
 # A regenerated keystore signs with a new key, which Android refuses as an

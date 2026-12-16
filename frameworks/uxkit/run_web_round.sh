@@ -8,7 +8,7 @@ command -v node >/dev/null || { echo "== web-round: skipped (no node on PATH) ==
 
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
 echo "== web-round: building test_web_round for wasm32 =="
-"$xcc" -A wasm32 -I "$here" -o "$work/test_web_round" "$here/test_web_round.xc" -q 2>/dev/null
+"$xcc" -A wasm32 -I "$here" -o "$work/test_web_round" "$here/test_web_round.xc" -q
 
 echo "== web-round: running under node + the recording rig =="
 out=$(node --require "$here/ux_web_node.js" "$work/test_web_round.js")

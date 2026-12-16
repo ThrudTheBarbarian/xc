@@ -24,7 +24,7 @@ echo "== mac: building the ObjC shim + the kitchen-sink for arm64 =="
 cc -fobjc-arc -fno-objc-msgsend-selector-stubs -dynamiclib -install_name "$work/libUXAppKit.dylib" \
     "$here/libUXAppKit.m" -framework Cocoa -framework OpenGL -o "$work/libUXAppKit.dylib"
 "$xcc" -A arm64 -I "$here" "$here/ks_mac.xc" \
-    -Xlinker "$work/libUXAppKit.dylib" -framework Cocoa -framework OpenGL -o "$work/ks_mac" -q 2>/dev/null
+    -Xlinker "$work/libUXAppKit.dylib" -framework Cocoa -framework OpenGL -o "$work/ks_mac" -q
 
 echo "== mac: launching (self-closing; --stay to keep it up) =="
 ux_mac_run "$work/ks_mac"

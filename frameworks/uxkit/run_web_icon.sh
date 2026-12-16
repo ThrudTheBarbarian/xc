@@ -9,7 +9,7 @@ command -v node >/dev/null || { echo "== web-icon: skipped (no node on PATH) =="
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 echo "== web-icon: building test_web_icon for wasm32 =="
-"$xcc" -A wasm32 -I "$here" -o "$work/test_web_icon" "$here/test_web_icon.xc" -q 2>/dev/null
+"$xcc" -A wasm32 -I "$here" -o "$work/test_web_icon" "$here/test_web_icon.xc" -q
 echo "== web-icon: node rig =="
 out=$(node --require "$here/ux_web_node.js" "$work/test_web_icon.js")
 echo "$out"

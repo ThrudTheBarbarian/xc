@@ -14,7 +14,7 @@ CHROME="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 [ -x "$xcc" ] || { echo "== web-diagram: skipped (no compiler at $xcc) =="; exit 0; }
 work=$(mktemp -d)
 echo "== web-diagram: building test_diagram_view for wasm32 =="
-"$xcc" -A wasm32 -I "$here" -o "$work/test_diagram_view" -D DG_WEB "$here/test_diagram_view.xc" -q 2>/dev/null
+"$xcc" -A wasm32 -I "$here" -o "$work/test_diagram_view" -D DG_WEB "$here/test_diagram_view.xc" -q
 grep -q xccPost "$work/test_diagram_view.js" || { echo "== web-diagram: skipped (this compiler's loader has no xccPost) =="; rm -rf "$work"; exit 0; }
 cp "$here/ux_web_browser.js" "$here/ux_web_page.js" "$here/tools/web_diagram.html" "$work/"
 port=8991

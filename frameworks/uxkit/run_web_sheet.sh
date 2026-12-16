@@ -8,7 +8,7 @@ command -v node >/dev/null || { echo "== web-sheet: skipped (no node on PATH) ==
 
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
 echo "== web-sheet: building test_web_sheet for wasm32 =="
-"$xcc" -A wasm32 -I "$here" -o "$work/test_web_sheet" "$here/test_web_sheet.xc" -q 2>/dev/null
+"$xcc" -A wasm32 -I "$here" -o "$work/test_web_sheet" "$here/test_web_sheet.xc" -q
 
 echo "== web-sheet: running under node + the recording rig =="
 out=$(node --require "$here/ux_web_node.js" "$work/test_web_sheet.js")

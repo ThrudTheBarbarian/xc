@@ -8,7 +8,7 @@ command -v node >/dev/null || { echo "== web-hold: skipped (no node on PATH) =="
 
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
 echo "== web-hold: building test_web_hold for wasm32 =="
-"$xcc" -A wasm32 -I "$here" -o "$work/test_web_hold" "$here/test_web_hold.xc" -q 2>/dev/null
+"$xcc" -A wasm32 -I "$here" -o "$work/test_web_hold" "$here/test_web_hold.xc" -q
 
 echo "== web-hold: running (worker blocks, parent scripts the presses) =="
 out=$(node "$here/run_web_hold.mjs" "$work/test_web_hold.js")

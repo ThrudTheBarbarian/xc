@@ -18,7 +18,7 @@ echo "== android-touch-staff: the shim (NDK), then the APK in one xcc line =="
 # makes the shim the library Android loads first; the bridge dex rides from tools/android/.
 "$xcc" -A android --emit-apk -D TOUCH_ANDROID -I "$here" "$here/test_touch_staff.xc" \
     --needed libUXAndroid.so --with-lib "$work/libUXAndroid.so" --lib-name UXAndroid \
-    --with-dex "$here/tools/android/classes.dex" -o "$work/uxtouchstaff.apk" -q 2>/dev/null
+    --with-dex "$here/tools/android/classes.dex" -o "$work/uxtouchstaff.apk" -q
 
 echo "== android-touch-staff: installing + launching =="
 # A regenerated keystore signs with a new key, which Android refuses as an

@@ -9,7 +9,7 @@ command -v node >/dev/null || { echo "== web-drag: skipped (no node on PATH) =="
 
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
 echo "== web-drag: building test_web_drag for wasm32 =="
-"$xcc" -A wasm32 -I "$here" -o "$work/test_web_drag" "$here/test_web_drag.xc" -q 2>/dev/null
+"$xcc" -A wasm32 -I "$here" -o "$work/test_web_drag" "$here/test_web_drag.xc" -q
 
 echo "== web-drag: running (worker blocks, parent pushes the click) =="
 out=$(node "$here/run_web_drag.mjs" "$work/test_web_drag.js")

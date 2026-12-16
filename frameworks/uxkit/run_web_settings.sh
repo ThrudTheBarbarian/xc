@@ -11,7 +11,7 @@ CHROME="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 [ -x "$CHROME" ] || { echo "== web-settings: skipped (no Chrome) =="; exit 0; }
 work=$(mktemp -d)
 echo "== web-settings: building test_web_settings for wasm32 =="
-"$xcc" -A wasm32 -I "$here" -o "$work/test_web_settings" "$here/test_web_settings.xc" -q 2>/dev/null
+"$xcc" -A wasm32 -I "$here" -o "$work/test_web_settings" "$here/test_web_settings.xc" -q
 cp "$here/ux_web_browser.js" "$here/ux_web_page.js" "$here/tools/web_settings.html" "$work/"
 port=8964
 pkill -f "coi_server.py $port" 2>/dev/null || true

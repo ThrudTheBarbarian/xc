@@ -15,7 +15,7 @@ echo "== gtk-settings: building the shim + the test =="
 cc -dynamiclib -install_name "$work/libUXGtk.dylib" "$here/libUXGtk.c" \
     $(pkg-config --cflags --libs gtk4) -o "$work/libUXGtk.dylib"
 "$xcc" -A arm64 -I "$here" "$here/test_gtk_settings.xc" \
-    -Xlinker "$work/libUXGtk.dylib" -o "$work/gtk_settings" -q 2>/dev/null
+    -Xlinker "$work/libUXGtk.dylib" -o "$work/gtk_settings" -q
 
 echo "== gtk-settings: pass 1 (write) =="
 export UX_SETTINGS_PASS=write

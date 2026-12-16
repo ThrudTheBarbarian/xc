@@ -18,7 +18,7 @@ echo "== android-print: the shim (NDK), then the APK =="
     "$here/libUXAndroid.c" -llog -landroid -o "$work/libUXAndroid.so"
 "$xcc" -A android --emit-apk -I "$here" "$here/test_android_print.xc" \
     --needed libUXAndroid.so --with-lib "$work/libUXAndroid.so" --lib-name UXAndroid \
-    --with-dex "$here/tools/android/classes.dex" -o "$work/uxprint.apk" -q 2>/dev/null
+    --with-dex "$here/tools/android/classes.dex" -o "$work/uxprint.apk" -q
 "$ADB" install -r "$work/uxprint.apk" >/dev/null 2>&1 || {
     "$ADB" uninstall org.compile_xc.uxprint >/dev/null 2>&1
     "$ADB" install "$work/uxprint.apk" >/dev/null

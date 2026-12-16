@@ -14,7 +14,7 @@ command -v node >/dev/null || { echo "== web-gl: skipped (no node on PATH) =="; 
 
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
 echo "== web-gl: building test_web_gl for wasm32 =="
-"$xcc" -A wasm32 -I "$here" -o "$work/test_web_gl" "$here/test_web_gl.xc" -q 2>/dev/null
+"$xcc" -A wasm32 -I "$here" -o "$work/test_web_gl" "$here/test_web_gl.xc" -q || { echo "== web-gl: FAILED (build) =="; exit 1; }
 
 echo "== web-gl: running under node + the recording rig =="
 out=$(node --require "$here/ux_web_node.js" "$work/test_web_gl.js")

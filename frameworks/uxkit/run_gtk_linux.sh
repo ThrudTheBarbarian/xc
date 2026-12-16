@@ -23,7 +23,7 @@ work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
 echo "== gtk-linux: building $test for x86_64 (xcc links it, against the host's GTK 4) =="
 sh "$here/tools/build_libuxgtk.sh" "$work/lib" --with-link-inputs >/dev/null
 "$xcc" -A x86_64 -I "$here" ${UX_LINUX_XCFLAGS:-} "$here/$test.xc" -L "$work/lib" -lUXGtk -lgtk-4 ${UX_LINUX_LIBS:-} \
-    -o "$work/gtk_real" -q 2>/dev/null
+    -o "$work/gtk_real" -q
 # From 0.9.2 a Linux program needs xcc's libRuntime.so beside it on a machine without xcc.
 rt=$(dirname "$("$xcc" --print-3p-dir 2>/dev/null)")/lib/xc/runtime-lib/x86_64-linux/libRuntime.so
 [ -f "$rt" ] || rt=

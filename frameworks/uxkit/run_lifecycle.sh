@@ -33,13 +33,13 @@ if [ "$leg" = all ] || [ "$leg" = appkit ]; then
   cc -fobjc-arc -fno-objc-msgsend-selector-stubs -dynamiclib -install_name "$work/libUXAppKit.dylib" \
      "$here/libUXAppKit.m" -framework Cocoa -framework OpenGL -o "$work/libUXAppKit.dylib" 2>/dev/null
   "$xcc" -A arm64 -I "$here" "$here/test_lifecycle.xc" -Xlinker "$work/libUXAppKit.dylib" \
-     -framework Cocoa -framework OpenGL -o "$work/lc_appkit" -q 2>/dev/null
+     -framework Cocoa -framework OpenGL -o "$work/lc_appkit" -q
   three appkit mac_leg "$work/lc_appkit"
 fi
 if [ "$leg" = all ] || [ "$leg" = gtk ]; then
   if pkg-config --exists gtk4 2>/dev/null; then
     cc -dynamiclib -install_name "$work/libUXGtk.dylib" "$here/libUXGtk.c" $(pkg-config --cflags --libs gtk4) -o "$work/libUXGtk.dylib"
-    "$xcc" -A arm64 -D UX_GTK -I "$here" "$here/test_lifecycle.xc" -Xlinker "$work/libUXGtk.dylib" -o "$work/lc_gtk" -q 2>/dev/null
+    "$xcc" -A arm64 -D UX_GTK -I "$here" "$here/test_lifecycle.xc" -Xlinker "$work/libUXGtk.dylib" -o "$work/lc_gtk" -q
     three gtk mac_leg "$work/lc_gtk"
   else
     echo "== gtk-lifecycle: skipped (no gtk4) =="
@@ -47,7 +47,7 @@ if [ "$leg" = all ] || [ "$leg" = gtk ]; then
 fi
 if [ "$leg" = all ] || [ "$leg" = win32 ]; then
   if command -v wine >/dev/null 2>&1; then
-    "$xcc" -A win64 -I "$here" "$here/test_lifecycle.xc" -o "$work/lc.exe" -q 2>/dev/null
+    "$xcc" -A win64 -I "$here" "$here/test_lifecycle.xc" -o "$work/lc.exe" -q
     three win32 win_leg "$work/lc.exe"
   else
     echo "== win32-lifecycle: skipped (no wine) =="

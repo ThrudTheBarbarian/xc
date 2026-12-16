@@ -36,7 +36,7 @@ for leg in $legs; do
         cc -I "$here" -fobjc-arc -fno-objc-msgsend-selector-stubs -dynamiclib -install_name "$work/libUXAppKit.dylib" \
             "$here/libUXAppKit.m" -framework Cocoa -framework OpenGL -o "$work/libUXAppKit.dylib" 2>/dev/null
         "$xcc" -A arm64 -I "$here" "$here/test_posted.xc" -Xlinker "$work/libUXAppKit.dylib" \
-            -framework Cocoa -framework OpenGL -o "$work/posted_appkit" -q 2>/dev/null
+            -framework Cocoa -framework OpenGL -o "$work/posted_appkit" -q
         check appkit "$(ux_mac_run -t 30 UX_AUTOQUIT=10000 "$work/posted_appkit" 2>/dev/null)"
         ;;
     gtk)
@@ -45,7 +45,7 @@ for leg in $legs; do
         cc -I "$here" -dynamiclib -install_name "$work/libUXGtk.dylib" "$here/libUXGtk.c" \
             $(pkg-config --cflags --libs gtk4) -o "$work/libUXGtk.dylib" 2>/dev/null
         "$xcc" -A arm64 -D UX_POSTED_GTK -I "$here" "$here/test_posted.xc" \
-            -Xlinker "$work/libUXGtk.dylib" -o "$work/posted_gtk" -q 2>/dev/null
+            -Xlinker "$work/libUXGtk.dylib" -o "$work/posted_gtk" -q
         check gtk "$(ux_mac_run -t 30 UX_AUTOQUIT=10000 "$work/posted_gtk" 2>&1 | grep -v Warning)"
         ;;
     linux)
@@ -54,7 +54,7 @@ for leg in $legs; do
             || { echo "== posted (linux): skipped (no Linux host) =="; continue; }
         sh "$here/tools/build_libuxgtk.sh" "$work/lib" --with-link-inputs >/dev/null
         "$xcc" -A x86_64 -dynamic -I "$here" "$here/test_posted.xc" -L "$work/lib" -lUXGtk -lgtk-4 \
-            -o "$work/posted_linux" -q 2>/dev/null
+            -o "$work/posted_linux" -q
         rdir=$(ssh -o BatchMode=yes "$host" 'mktemp -d')
         # From 0.9.2 a Linux program needs xcc's libRuntime.so beside it on a machine without xcc.
         rt=$(dirname "$("$xcc" --print-3p-dir 2>/dev/null)")/lib/xc/runtime-lib/x86_64-linux/libRuntime.so
@@ -67,7 +67,7 @@ for leg in $legs; do
         ;;
     win32)
         command -v wine >/dev/null 2>&1 || { echo "== posted (win32): skipped (wine absent) =="; continue; }
-        "$xcc" -A win64 -I "$here" "$here/test_posted.xc" -o "$work/posted.exe" -q 2>/dev/null
+        "$xcc" -A win64 -I "$here" "$here/test_posted.xc" -o "$work/posted.exe" -q
         check win32 "$(cd "$work" && WINEDEBUG=-all WINEDLLOVERRIDES="winedbg.exe=d;" UX_AUTOQUIT=10000 \
             timeout 40 wine posted.exe 2>/dev/null | tr -d '\r')"
         ;;
@@ -78,7 +78,7 @@ for leg in $legs; do
             -fno-objc-msgsend-selector-stubs -c "$here/libUXIos.m" -o "$work/libUXIos.o"
         app="$work/UXPosted.app"; mkdir "$app"
         "$xcc" -A ios-sim -I "$here" "$here/test_posted.xc" -Xlinker "$work/libUXIos.o" -lobjc -framework UIKit \
-            -framework Foundation -framework QuartzCore -framework CoreGraphics -o "$app/UXPosted" -q 2>/dev/null
+            -framework Foundation -framework QuartzCore -framework CoreGraphics -o "$app/UXPosted" -q
         cat > "$app/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -111,7 +111,7 @@ PLIST
             "$here/libUXAndroid.c" -llog -landroid -o "$work/libUXAndroid.so"
         "$xcc" -A android --emit-apk -I "$here" "$here/test_posted.xc" \
             --needed libUXAndroid.so --with-lib "$work/libUXAndroid.so" --lib-name UXAndroid \
-            --with-dex "$here/tools/android/classes.dex" -o "$work/uxposted.apk" -q 2>/dev/null
+            --with-dex "$here/tools/android/classes.dex" -o "$work/uxposted.apk" -q
         pkg=org.compile_xc.uxposted # xcc names the package after the APK
         "$adb" install -r "$work/uxposted.apk" >/dev/null 2>&1 || {
             "$adb" uninstall "$pkg" >/dev/null 2>&1

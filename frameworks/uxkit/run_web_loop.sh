@@ -9,7 +9,7 @@ command -v node >/dev/null || { echo "== web-loop: skipped (no node on PATH) =="
 
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
 echo "== web-loop: building test_web_loop for wasm32 =="
-"$xcc" -A wasm32 -I "$here" -o "$work/test_web_loop" "$here/test_web_loop.xc" -q 2>/dev/null
+"$xcc" -A wasm32 -I "$here" -o "$work/test_web_loop" "$here/test_web_loop.xc" -q
 
 echo "== web-loop: running (worker blocks, parent pushes the click) =="
 out=$(node "$here/run_web_loop.mjs" "$work/test_web_loop.js")

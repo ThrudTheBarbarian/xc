@@ -12,7 +12,7 @@ echo "== gtk-menu: building the shim + the test =="
 cc -dynamiclib -install_name "$work/libUXGtk.dylib" "$here/libUXGtk.c" \
     $(pkg-config --cflags --libs gtk4) -o "$work/libUXGtk.dylib"
 "$xcc" -A arm64 -I "$here" "$here/test_gtk_menu.xc" \
-    -Xlinker "$work/libUXGtk.dylib" -o "$work/gtk_pixels" -q 2>/dev/null
+    -Xlinker "$work/libUXGtk.dylib" -o "$work/gtk_pixels" -q
 
 echo "== gtk-menu: running =="
 out=$(ux_mac_run "$work/gtk_pixels" 2>&1 | grep -v Warning) || true

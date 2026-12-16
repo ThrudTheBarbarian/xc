@@ -24,7 +24,7 @@ echo "== android-notify: the shim (NDK), then the APK in one xcc line =="
 # library Android loads first; the bridge dex rides from tools/android/.
 "$xcc" -A android --emit-apk -I "$here" "$here/test_android_notify.xc" \
     --needed libUXAndroid.so --with-lib "$work/libUXAndroid.so" --lib-name UXAndroid \
-    --with-dex "$here/tools/android/classes.dex" --uses-permission POST_NOTIFICATIONS -o "$work/uxnotify.apk" -q 2>/dev/null
+    --with-dex "$here/tools/android/classes.dex" --uses-permission POST_NOTIFICATIONS -o "$work/uxnotify.apk" -q
 
 echo "== android-notify: installing + launching =="
 # A regenerated keystore signs with a new key, which Android refuses as an

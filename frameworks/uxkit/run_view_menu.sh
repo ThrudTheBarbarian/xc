@@ -19,14 +19,14 @@ if [ "$leg" = all ] || [ "$leg" = appkit ]; then
   cc -fobjc-arc -fno-objc-msgsend-selector-stubs -dynamiclib -install_name @executable_path/libUXAppKit.dylib \
      "$here/libUXAppKit.m" -framework Cocoa -framework OpenGL -o "$work/appkit/libUXAppKit.dylib" 2>/dev/null
   "$xcc" -A arm64 -I "$here" "$here/test_view_menu.xc" -Xlinker "$work/appkit/libUXAppKit.dylib" \
-     -framework Cocoa -framework OpenGL -o "$work/appkit/vm" -q 2>/dev/null
+     -framework Cocoa -framework OpenGL -o "$work/appkit/vm" -q
   check appkit "$(ux_mac_run -t 90 "$work/appkit/vm" 2>&1)"
 fi
 if [ "$leg" = all ] || [ "$leg" = gtk ]; then
   if pkg-config --exists gtk4 2>/dev/null; then
     mkdir -p "$work/gtk"
     cc -dynamiclib -install_name @executable_path/libUXGtk.dylib "$here/libUXGtk.c" $(pkg-config --cflags --libs gtk4) -o "$work/gtk/libUXGtk.dylib"
-    "$xcc" -A arm64 -D UX_GTK -I "$here" "$here/test_view_menu.xc" -Xlinker "$work/gtk/libUXGtk.dylib" -o "$work/gtk/vm" -q 2>/dev/null
+    "$xcc" -A arm64 -D UX_GTK -I "$here" "$here/test_view_menu.xc" -Xlinker "$work/gtk/libUXGtk.dylib" -o "$work/gtk/vm" -q
     check gtk "$(ux_mac_run -t 90 "$work/gtk/vm" 2>&1)"
   else
     echo "== gtk-view-menu: skipped (no gtk4) =="
@@ -34,7 +34,7 @@ if [ "$leg" = all ] || [ "$leg" = gtk ]; then
 fi
 if [ "$leg" = all ] || [ "$leg" = win32 ]; then
   if command -v wine >/dev/null 2>&1; then
-    "$xcc" -A win64 -I "$here" "$here/test_view_menu.xc" -o "$work/vm.exe" -q 2>/dev/null
+    "$xcc" -A win64 -I "$here" "$here/test_view_menu.xc" -o "$work/vm.exe" -q
     check win32 "$(cd "$work" && WINEDEBUG=-all WINEDLLOVERRIDES="winedbg.exe=d" timeout 150 wine vm.exe 2>/dev/null | tr -d '\r')"
   else
     echo "== win32-view-menu: skipped (no wine) =="
@@ -42,7 +42,7 @@ if [ "$leg" = all ] || [ "$leg" = win32 ]; then
 fi
 if [ "$leg" = all ] || [ "$leg" = web ]; then
   if command -v node >/dev/null 2>&1; then
-    "$xcc" -A wasm32 -I "$here" "$here/test_view_menu.xc" -o "$work/vm" -q 2>/dev/null
+    "$xcc" -A wasm32 -I "$here" "$here/test_view_menu.xc" -o "$work/vm" -q
     check web "$(timeout 120 node --require "$here/ux_web_node.js" "$work/vm.js" 2>&1)"
   else
     echo "== web-view-menu: skipped (no node) =="

@@ -23,7 +23,7 @@ if ! command -v wine >/dev/null 2>&1; then echo "== win32-gl: skipped (wine abse
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
 
 echo "== win32-gl: compiling the GL surface ($srcs) for win64 =="
-"$xcc" -A win64 -I "$here" -o "$work/test_win32_gl.exe" "$here/$srcs" -q 2>/dev/null
+"$xcc" -A win64 -I "$here" -o "$work/test_win32_gl.exe" "$here/$srcs" -q
 
 echo "== win32-gl: launching under Wine (surface, context, viewport, a drawn pixel, a clean close) =="
 got=$(cd "$work" && WINEDEBUG=-all WINEDLLOVERRIDES="winedbg.exe=d;" timeout 60 wine test_win32_gl.exe 2>/dev/null)

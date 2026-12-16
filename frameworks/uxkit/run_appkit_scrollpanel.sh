@@ -11,7 +11,7 @@ work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
 echo "== appkit-scrollpanel: building the ObjC shim + the demo for arm64 =="
 cc -fobjc-arc -fno-objc-msgsend-selector-stubs -dynamiclib -install_name "$work/libUXAppKit.dylib" "$here/libUXAppKit.m" -framework Cocoa -framework OpenGL -o "$work/libUXAppKit.dylib" 2>/dev/null
 "$xcc" -A arm64 -I "$here" "$here/demo_appkit_scrollpanel.xc" \
-    -Xlinker "$work/libUXAppKit.dylib" -framework Cocoa -framework OpenGL -o "$work/demo_appkit_scrollpanel" -q 2>/dev/null
+    -Xlinker "$work/libUXAppKit.dylib" -framework Cocoa -framework OpenGL -o "$work/demo_appkit_scrollpanel" -q
 for mode in headless live; do
   echo "== appkit-scrollpanel: $mode =="
   if [ "$mode" = headless ]; then out=$(ux_mac_run UX_GL_HEADLESS=1 "$work/demo_appkit_scrollpanel")

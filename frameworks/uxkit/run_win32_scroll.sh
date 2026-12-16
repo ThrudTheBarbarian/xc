@@ -10,7 +10,7 @@ srcs="test_win32_scroll.xc"
 if ! command -v wine >/dev/null 2>&1; then echo "== win32-scroll: skipped (wine absent) =="; exit 0; fi
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
 echo "== win32-scroll: compiling scrolling on Win32 ($srcs) for win64 =="
-"$xcc" -A win64 -I "$here" -o "$work/test_win32_scroll.exe" "$here/$srcs" -q 2>/dev/null
+"$xcc" -A win64 -I "$here" -o "$work/test_win32_scroll.exe" "$here/$srcs" -q
 echo "== win32-scroll: launching under Wine (tree + hit-testing scroll with the offset) =="
 got=$(cd "$work" && WINEDEBUG=-all WINEDLLOVERRIDES="winedbg.exe=d;" timeout 40 wine test_win32_scroll.exe 2>/dev/null)
 printf '%s\n' "$got"
