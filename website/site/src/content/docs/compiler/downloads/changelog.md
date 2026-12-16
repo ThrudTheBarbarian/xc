@@ -126,6 +126,11 @@ further down.
 - **A declaration shadowing an outer owned pointer was taken as owned:**
   assigning it released the old value as the outer object, and on wasm32 gave
   an invalid module (#1575).
+- **A declaration in an inner block took on the outer one of the same name:**
+  an inner array shadowing an outer array of owned pointers released its
+  elements as objects and crashed after the block (#1586), and an inner class
+  value shadowing an outer pointer, number or array was given no instance and
+  crashed (#1587).
 - **`&a[i]` of a local array made with `new` was the variable's address,** not
   the element's (#1557).
 - **C positions past line 65,535 wrapped** in diagnostics, `-Wpar-auto` and the
