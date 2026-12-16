@@ -8415,6 +8415,25 @@ class Sema
                 return;
                 }
             }
+        // `a(1)` where a is a variable holding a BLOCK — a pointer to its
+        // `Blk$…` impl class — the parser did not know was one. It binds the
+        // locals whose type it can see (a spelled block type, a literal, a
+        // free function's result); `auto a = p.adder(7);`, a field or an
+        // array element it cannot type. Sema can: the name becomes the callee
+        // expression, and the block case below makes the call `.invoke`
+        // dispatch (#1625).
+        if (n.kidCount() == (u32)n.num())
+            {
+            String* bt = lookup(n.name());
+            String* bn = bt != 0 ? classNameOf(bt) : (String*)0;
+            if (bn != 0 && bn.hasPrefix(String.withCString("Blk$")))
+                {
+                Node* ref = Node.withName((u16)nkIdent, n.name());
+                ref.setPos(n.fileId(), n.line(), n.col());
+                typeExpr(ref);
+                n.add(ref);
+                }
+            }
         // A callee written as an EXPRESSION rather than a name — `tbl[0](5)`,
         // `mk()(6)`. The parser leaves it as one extra kid after the
         // arguments; the KIND of call comes from its type, exactly as it comes

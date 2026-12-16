@@ -11,9 +11,10 @@
 # The library takes and returns blocks (methods and a free function), keeps
 # one in a field and two in an array field, and takes a block that takes a
 # block. One client passes literals; the other never names a block type: it
-# takes a free function's block with `auto` and hands blocks back to the
-# library. Every pair of compilers in this tree, as library and client, on
-# this machine; on wasm32 too where node is installed.
+# takes blocks with `auto`, from a free function and from a method (#1625),
+# and hands blocks back to the library. Every pair of compilers in this
+# tree, as library and client, on this machine; on wasm32 too where node is
+# installed.
 #
 #   bash tests/driver/lib-blocks.sh
 set -u
@@ -73,6 +74,8 @@ i32 main(void)
     Stdio.printf("apply %u\n", p.apply(d, 2));
     p.setSteps(d, p.adder(1));
     Stdio.printf("run %u\n", p.run(3));
+    auto a = p.adder(7);
+    Stdio.printf("adder %u\n", a(1));
     p.fire(String.withCString("nothing kept"));
     return 0;
 }
@@ -84,7 +87,8 @@ each 107
 adder 8'
 want_plain='doubler 42
 apply 4
-run 7'
+run 7
+adder 8'
 fail=0
 # check NAME WANT GOT
 check() {

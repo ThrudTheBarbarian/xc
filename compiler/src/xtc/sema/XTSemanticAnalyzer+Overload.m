@@ -2561,6 +2561,31 @@ static NSInteger xtIntWidth(XTType* t)
                 [self analyzeNode:arg];
             return;
             }
+        // `a(1)` where a is a variable holding a BLOCK — a pointer to its
+        // `Blk$…` impl class — the parser did not know was one. It binds the
+        // locals whose type it can see (a spelled block type, a literal, a
+        // free function's result); `auto a = p.adder(7);`, a field or an
+        // array element it cannot type. Sema can: the call is `.invoke`
+        // dispatch, as for a block-typed callee expression above (#1625).
+        if (varSym && varSym.storageClass != XTStorageClassFunction &&
+            [varSym.symbolType isKindOfClass:[XTPointerType class]])
+            {
+            XTType* pe = ((XTPointerType*)varSym.symbolType).pointeeType;
+            if (pe && pe.kind == XTTypeKindClass && [pe.displayName hasPrefix:@"Blk$"])
+                {
+                XTIdentifierNode* ref = [[XTIdentifierNode alloc] initWithName:node.calleeName
+                                                                      location:node.location];
+                XTMethodCallExprNode* inv =
+                    [[XTMethodCallExprNode alloc] initWithReceiver:ref
+                                                        methodName:@"invoke"
+                                                         arguments:node.arguments
+                                                          location:node.location];
+                [self analyzeNode:inv];
+                node.indirectRewrite = inv;
+                node.resolvedType = inv.resolvedType;
+                return;
+                }
+            }
         }
     // Resolve over the free-function overload set — but NOT when the enclosing
     // class already declares the name. Member scope is searched first, as it is
