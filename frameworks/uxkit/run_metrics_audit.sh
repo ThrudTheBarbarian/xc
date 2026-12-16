@@ -9,6 +9,7 @@ _root=$(git -C "$(dirname "$0")" rev-parse --show-toplevel 2>/dev/null)
 [ -f "$_root/tools/build-env.sh" ] && . "$_root/tools/build-env.sh"
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
+. "$here/tools/procs.sh"; CHR=
 . "$here/tools/mac_run.sh" # ux_mac_run: here, or on UX_MAC_GUI_HOST
 xcc=${XCC:-xcc}
 backend=${1:-appkit}
@@ -50,9 +51,9 @@ web)
     port=8969
     ( cd "$work" && exec python3 "$here/tools/coi_server.py" $port ) >/dev/null 2>&1 &
     srv=$!
-    cleanup() { kill $srv 2>/dev/null; wait $srv 2>/dev/null || true; pkill -f "user-data-dir=$work/chrome" 2>/dev/null || true; sleep 1; rm -rf "$work" 2>/dev/null; }
+    cleanup() { kill $srv 2>/dev/null; wait $srv 2>/dev/null || true; ux_kill_tree $CHR; sleep 1; rm -rf "$work" 2>/dev/null; }
     sleep 1
-    ( "$CHROME" --headless=new --user-data-dir="$work/chrome" "http://localhost:$port/page.html?v=$$" >/dev/null 2>&1 & )
+    "$CHROME" --headless=new --user-data-dir="$work/chrome" "http://localhost:$port/page.html?v=$$" >/dev/null 2>&1 & CHR="$CHR $!"
     for i in $(seq 1 40); do [ -f "$work/result.txt" ] && break; sleep 1; done
     cp "$work/result.txt" "$work/out.txt" 2>/dev/null || echo "FAIL: no result from the page" >"$work/out.txt"
     ;;

@@ -7,11 +7,12 @@
 # Wine and node legs skip without theirs.
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
+. "$here/tools/procs.sh"; CHR=
 xcc=${XCC:-xcc}
 command -v ffmpeg >/dev/null 2>&1 && command -v ffprobe >/dev/null 2>&1 || { echo "== movie: skipped (no ffmpeg) =="; exit 0; }
 work=$(mktemp -d)
 SRV=
-trap '[ -n "$SRV" ] && kill $SRV 2>/dev/null; pkill -f "user-data-dir=$work/chrome" 2>/dev/null || true; rm -rf "$work" 2>/dev/null || true' EXIT
+trap '[ -n "$SRV" ] && kill $SRV 2>/dev/null; ux_kill_tree $CHR; rm -rf "$work" 2>/dev/null || true' EXIT
 fails=0
 ok() { echo "  ok   $1"; }
 bad() { echo "  FAIL $1"; fails=1; }
@@ -47,11 +48,11 @@ if [ -x "$CHROME" ]; then
   echo "== movie: headless Chrome plays it =="
   cp "$here/tools/movie_play.html" "$work/"
   port=8966
-  pkill -f "coi_server.py $port" 2>/dev/null || true
+  port=$(ux_free_port $port)
   ( cd "$work" && exec python3 "$here/tools/coi_server.py" $port ) >/dev/null 2>&1 &
   SRV=$!
   sleep 1
-  ( "$CHROME" --headless=new --autoplay-policy=no-user-gesture-required --user-data-dir="$work/chrome" "http://localhost:$port/movie_play.html" >/dev/null 2>&1 & )
+  "$CHROME" --headless=new --autoplay-policy=no-user-gesture-required --user-data-dir="$work/chrome" "http://localhost:$port/movie_play.html" >/dev/null 2>&1 & CHR="$CHR $!"
   for i in $(seq 1 30); do [ -f "$work/result.txt" ] && break; sleep 1; done
   r=$(cat "$work/result.txt" 2>/dev/null || echo "no result from the page")
   echo "$r" | sed 's/^/  (/; s/$/)/'

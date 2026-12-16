@@ -7,6 +7,7 @@
 # without one or without Chrome.
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
+. "$here/tools/procs.sh"; CHR=
 xcc=${XCC_WORKER:-"$here/../../compiler/bin/osx/xcc-xc"}
 case "$xcc" in "$here/../../compiler/"*) export XCC_HOME=${XCC_HOME:-"$(cd "$here/../../compiler" && pwd)"} ;; esac
 CHROME="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
@@ -19,18 +20,18 @@ grep -q xccPost "$work/test_web_htmlview.js" || { echo "== web-htmlview: skipped
 cp "$here/ux_web_browser.js" "$here/ux_web_page.js" "$here/tools/web_htmlview.html" "$work/"
 port=8973
 canary=8972
-pkill -f "coi_server.py $port" 2>/dev/null || true
+port=$(ux_free_port $port)
 ( cd "$work" && exec python3 "$here/tools/coi_server.py" $port ) >/dev/null 2>&1 &
 SRV=$!
 mkdir "$work/canary"
 ( cd "$work/canary" && exec python3 -I -m http.server $canary --bind 127.0.0.1 ) >"$work/canary.log" 2>&1 &
 CAN=$!
 CLK=
-trap 'kill $SRV $CAN $CLK 2>/dev/null; pkill -f "user-data-dir=$work/chrome" 2>/dev/null; sleep 1; rm -rf "$work" 2>/dev/null' EXIT
+trap 'kill $SRV $CAN $CLK 2>/dev/null; ux_kill_tree $CHR; sleep 1; rm -rf "$work" 2>/dev/null' EXIT
 sleep 1
 echo "== web-htmlview: headless Chrome =="
 devtools=9334
-( "$CHROME" --headless=new --remote-debugging-port=$devtools --user-data-dir="$work/chrome" "http://localhost:$port/web_htmlview.html?v=$$" >/dev/null 2>&1 & )
+"$CHROME" --headless=new --remote-debugging-port=$devtools --user-data-dir="$work/chrome" "http://localhost:$port/web_htmlview.html?v=$$" >/dev/null 2>&1 & CHR="$CHR $!"
 node "$here/run_web_htmlview_click.mjs" $devtools >"$work/click.log" 2>&1 &
 CLK=$!
 for i in $(seq 1 40); do [ -f "$work/result.txt" ] && break; sleep 1; done

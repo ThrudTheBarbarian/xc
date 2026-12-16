@@ -10,6 +10,7 @@ _root=$(git -C "$(dirname "$0")" rev-parse --show-toplevel 2>/dev/null)
 [ -f "$_root/tools/build-env.sh" ] && . "$_root/tools/build-env.sh"
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
+. "$here/../procs.sh"
 ux="$here/../.."
 outdir="$ux/../../website/site/public/uxkit"
 mkdir -p "$outdir"
@@ -110,15 +111,15 @@ web_leg() {
   web_theme "$work"
   # exec so $SRV IS the python pid (killing a subshell orphans its child —
   # a stale server kept answering the port with the previous build's wasm).
-  pkill -f "http.server 8931" 2>/dev/null || true
-  ( cd "$work" && exec python3 -m http.server 8931 ) >/dev/null 2>&1 &
+  cport=$(ux_free_port 8931)
+  ( cd "$work" && exec python3 -m http.server $cport ) >/dev/null 2>&1 &
   SRV=$!
   trap 'kill $SRV 2>/dev/null' EXIT
   sleep 1
   "$CHROME" --headless --disable-gpu --hide-scrollbars \
       --screenshot="$outdir/sheet-web.png" --window-size=440,300 \
       --virtual-time-budget=5000 \
-      "http://localhost:8931/page.html?v=$$" >/dev/null 2>&1
+      "http://localhost:$cport/page.html?v=$$" >/dev/null 2>&1
   kill $SRV 2>/dev/null; trap - EXIT
   crop_sheet "$outdir/sheet-web.png" web
 }
@@ -266,15 +267,15 @@ web_leg2() {
   "$xcc" -A wasm32 -I "$ux" -I "$here" -o "$work/showcase_web" "$here/showcase_web2.xc" -q 2>/dev/null
   cp "$ux/ux_web_browser.js" "$here/page.html" "$work/"
   web_theme "$work"
-  pkill -f "http.server 8931" 2>/dev/null || true
-  ( cd "$work" && exec python3 -m http.server 8931 ) >/dev/null 2>&1 &
+  cport=$(ux_free_port 8931)
+  ( cd "$work" && exec python3 -m http.server $cport ) >/dev/null 2>&1 &
   SRV=$!
   trap 'kill $SRV 2>/dev/null' EXIT
   sleep 1
   "$CHROME" --headless --disable-gpu --hide-scrollbars \
       --screenshot="$outdir/sheet2-web.png" --window-size=440,630 \
       --virtual-time-budget=5000 \
-      "http://localhost:8931/page.html?v=$$" >/dev/null 2>&1
+      "http://localhost:$cport/page.html?v=$$" >/dev/null 2>&1
   kill $SRV 2>/dev/null; trap - EXIT
   crop_sheet2 "$outdir/sheet2-web.png" web
 }

@@ -49,7 +49,7 @@ else
     ssh -o BatchMode=yes "$UX_MAC_GUI_HOST" "mkdir -p $r && rm -rf $r/UXKitCameraTest.app $r/uxkit-test-libs" || true
     scp -qr "$APP" "$LIBS" "$UX_MAC_GUI_HOST:Applications/"
     # (a watchdog in place of timeout(1), which a stock Mac has not)
-    out=$(ssh -o BatchMode=yes "$UX_MAC_GUI_HOST" "$LSREG -f $r/UXKitCameraTest.app; t=\$(mktemp); open -W -n --env UX_CAMERA_DEBUG=1 ${UX_QR_HOLD:+--env UX_QR_HOLD=1 }--stdout \$t --stderr \$t $r/UXKitCameraTest.app & p=\$!; (sleep 620; kill \$p 2>/dev/null; pkill -x UXKitCameraTest) >/dev/null 2>&1 & w=\$!; wait \$p; kill \$w 2>/dev/null; cat \$t; rm -f \$t" 2>&1) || true
+    out=$(ssh -o BatchMode=yes "$UX_MAC_GUI_HOST" "$LSREG -f $r/UXKitCameraTest.app; t=\$(mktemp); open -W -n --env UX_CAMERA_DEBUG=1 ${UX_QR_HOLD:+--env UX_QR_HOLD=1 }--stdout \$t --stderr \$t $r/UXKitCameraTest.app & p=\$!; (sleep 620; kill \$p 2>/dev/null; kill \$(lsappinfo info -only pid \"\$(lsappinfo find bundlepath=$r/UXKitCameraTest.app)\" | sed 's/.*=//') 2>/dev/null) >/dev/null 2>&1 & w=\$!; wait \$p; kill \$w 2>/dev/null; cat \$t; rm -f \$t" 2>&1) || true
 fi
 printf '%s\n' "$out"
 printf '%s\n' "$out" | grep -q '^PASS' || { echo "== appkit-qrscan: FAIL =="; exit 1; }

@@ -5,6 +5,8 @@
 _root=$(git -C "$(dirname "$0")" rev-parse --show-toplevel 2>/dev/null)
 [ -f "$_root/tools/build-env.sh" ] && . "$_root/tools/build-env.sh"
 set -e
+# The runners stop only what they started (never pkill or killall on a shared machine).
+sh "$(dirname "$0")/check_runner_kills.sh" || exit 1
 ARCH="${1:-arm64}"
 # The compiler: $XCC like every other runner here, `xcc` only if it is on PATH.
 # This used to be a bare `xcc` with its stderr discarded, so an xcc that was not

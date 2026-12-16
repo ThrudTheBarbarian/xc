@@ -5,6 +5,7 @@
 # software picture within a tolerance.  Each leg skips when its platform is absent.
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
+. "$here/tools/procs.sh"; CHR=
 . "$here/tools/mac_run.sh" # ux_mac_run: here, or on UX_MAC_GUI_HOST
 xcc=${XCC:-xcc}
 work=$(mktemp -d)
@@ -38,10 +39,10 @@ if [ -x "$CHROME" ] && [ -x "$wxcc" ]; then
   port=8973
   ( cd "$work/web" && exec python3 "$here/tools/coi_server.py" $port ) >/dev/null 2>&1 & SRV=$!
   sleep 1
-  ( "$CHROME" --headless=new --user-data-dir="$work/chrome" "http://localhost:$port/web_model_view.html?v=$$" >/dev/null 2>&1 & )
+  "$CHROME" --headless=new --user-data-dir="$work/chrome" "http://localhost:$port/web_model_view.html?v=$$" >/dev/null 2>&1 & CHR="$CHR $!"
   for i in $(seq 1 40); do [ -f "$work/web/result.txt" ] && break; sleep 1; done
   leg web "$(cat "$work/web/result.txt" 2>/dev/null || echo 'FAIL: no result from the page')"
-  kill $SRV 2>/dev/null; pkill -f "user-data-dir=$work/chrome" 2>/dev/null; sleep 1
+  kill $SRV 2>/dev/null; ux_kill_tree $CHR; sleep 1
 else
   echo "== model-view-web: skipped (no Chrome, or no worker compiler at $wxcc) =="
 fi

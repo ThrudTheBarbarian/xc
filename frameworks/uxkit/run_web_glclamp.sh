@@ -4,6 +4,7 @@
 # page) with the view's aspect, its CSS size the view's, and a resize followed.  Skips without Chrome.
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
+. "$here/tools/procs.sh"; CHR=
 xcc=${XCC:-xcc}
 CHROME="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 [ -x "$CHROME" ] || { echo "== web-glclamp: skipped (no Chrome) =="; exit 0; }
@@ -12,7 +13,7 @@ echo "== web-glclamp: building test_web_glclamp for wasm32 =="
 "$xcc" -A wasm32 -I "$here" -o "$work/test_web_glclamp" "$here/test_web_glclamp.xc" -q
 cp "$here/ux_web_browser.js" "$here/tools/web_glclamp.html" "$work/"
 port=8937
-pkill -f "http.server $port" 2>/dev/null || true
+port=$(ux_free_port $port)
 ( cd "$work" && exec python3 -m http.server $port ) >/dev/null 2>&1 &
 SRV=$!
 trap 'kill $SRV 2>/dev/null; rm -rf "$work"' EXIT

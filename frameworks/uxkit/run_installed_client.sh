@@ -9,6 +9,7 @@
 # skipped.
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
+. "$here/tools/procs.sh"; CHR=
 _root=$(git -C "$here" rev-parse --show-toplevel 2>/dev/null)
 [ -f "$_root/tools/build-env.sh" ] && . "$_root/tools/build-env.sh"
 lhost=${UX_LINUX_HOST:-${XTC_LINUX_HOST:-}}
@@ -100,7 +101,7 @@ HTML
       ( "$chrome" --headless=new --user-data-dir="$work/chrome" "http://localhost:$port/index.html" >/dev/null 2>&1 & )
       for i in $(seq 1 30); do [ -f "$work/result.txt" ] && break; sleep 1; done
       got=$(cat "$work/result.txt" 2>/dev/null)
-      kill $srv 2>/dev/null; wait $srv 2>/dev/null || true; pkill -f "user-data-dir=$work/chrome" 2>/dev/null || true ;;
+      kill $srv 2>/dev/null; wait $srv 2>/dev/null || true; ux_kill_tree $CHR ;;
   esac
   if printf '%s\n' "$got" | grep -q '^PASS'; then echo "  $t: $(printf '%s\n' "$got" | grep '^PASS')"; else echo "  $t: FAIL"; printf '%s\n' "$got" | tail -3; fail=1; fi
 done

@@ -42,7 +42,7 @@ else
     ssh -o BatchMode=yes "$UX_MAC_GUI_HOST" "mkdir -p $r && rm -rf $r/UXKitNotifyTest.app" || true
     scp -qr "$APP" "$UX_MAC_GUI_HOST:Applications/"
     # (a watchdog in place of timeout(1), which a stock Mac has not)
-    out=$(ssh -o BatchMode=yes "$UX_MAC_GUI_HOST" "$LSREG -f $r/UXKitNotifyTest.app; t=\$(mktemp); open -W -n --env UX_NOTIFY_DEBUG=1 --stdout \$t --stderr \$t $r/UXKitNotifyTest.app & p=\$!; (sleep 620; kill \$p 2>/dev/null; pkill -x UXKitNotifyTest) >/dev/null 2>&1 & w=\$!; wait \$p; kill \$w 2>/dev/null; cat \$t; rm -f \$t" 2>&1) || true
+    out=$(ssh -o BatchMode=yes "$UX_MAC_GUI_HOST" "$LSREG -f $r/UXKitNotifyTest.app; t=\$(mktemp); open -W -n --env UX_NOTIFY_DEBUG=1 --stdout \$t --stderr \$t $r/UXKitNotifyTest.app & p=\$!; (sleep 620; kill \$p 2>/dev/null; kill \$(lsappinfo info -only pid \"\$(lsappinfo find bundlepath=$r/UXKitNotifyTest.app)\" | sed 's/.*=//') 2>/dev/null) >/dev/null 2>&1 & w=\$!; wait \$p; kill \$w 2>/dev/null; cat \$t; rm -f \$t" 2>&1) || true
 fi
 printf '%s\n' "$out"
 printf '%s\n' "$out" | grep -q '^PASS' || { echo "== appkit-notify-shown: FAIL =="; exit 1; }

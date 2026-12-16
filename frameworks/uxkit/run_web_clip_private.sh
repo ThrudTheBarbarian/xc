@@ -6,6 +6,7 @@
 # without one or without Chrome.
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
+. "$here/tools/procs.sh"; CHR=
 xcc=${XCC_WORKER:-"$here/../../compiler/bin/osx/xcc-xc"}
 case "$xcc" in "$here/../../compiler/"*) export XCC_HOME=${XCC_HOME:-"$(cd "$here/../../compiler" && pwd)"} ;; esac
 CHROME="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
@@ -21,10 +22,10 @@ cp "$here/ux_web_browser.js" "$here/ux_web_page.js" "$here/tools/web_clip_privat
 port=8973
 ( cd "$work" && exec python3 "$here/tools/coi_server.py" $port ) >/dev/null 2>&1 &
 SRV=$!
-trap 'kill $SRV 2>/dev/null; pkill -f "user-data-dir=$work/chrome" 2>/dev/null; sleep 1; rm -rf "$work" 2>/dev/null' EXIT
+trap 'kill $SRV 2>/dev/null; ux_kill_tree $CHR; sleep 1; rm -rf "$work" 2>/dev/null' EXIT
 sleep 1
 echo "== web-clip-private: headless Chrome =="
-( "$CHROME" --headless=new --user-data-dir="$work/chrome" "http://localhost:$port/web_clip_private.html?v=$$" >/dev/null 2>&1 & )
+"$CHROME" --headless=new --user-data-dir="$work/chrome" "http://localhost:$port/web_clip_private.html?v=$$" >/dev/null 2>&1 & CHR="$CHR $!"
 for i in $(seq 1 40); do [ -f "$work/result.txt" ] && break; sleep 1; done
 out=$(cat "$work/result.txt" 2>/dev/null || echo "FAIL: no result from the page")
 echo "$out"

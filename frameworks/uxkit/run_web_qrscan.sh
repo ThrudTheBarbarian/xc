@@ -6,6 +6,7 @@
 # compiler whose wasm32 loader has xccRequest (XCC_WORKER); skips cleanly without one or without Chrome.
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
+. "$here/tools/procs.sh"; CHR=
 xcc=${XCC_WORKER:-${XCC:-xcc}}
 CHROME="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 [ -x "$CHROME" ] || { echo "== web-qrscan: skipped (no Chrome) =="; exit 0; }
@@ -21,7 +22,7 @@ port=8977
 ( cd "$work" && exec python3 "$here/tools/coi_server.py" $port ) >/dev/null 2>&1 &
 SRV=$!
 # (cleanup can find nothing left to stop; the gate's verdict is the OK or FAILED line, not its status)
-cleanup() { kill $SRV 2>/dev/null; pkill -f "user-data-dir=$work/chrome" 2>/dev/null || true; sleep 1; rm -rf "$work" 2>/dev/null || true; }
+cleanup() { kill $SRV 2>/dev/null; ux_kill_tree $CHR; sleep 1; rm -rf "$work" 2>/dev/null || true; }
 trap cleanup EXIT
 sleep 1
 fail=0
@@ -29,10 +30,10 @@ for mode in allowed denied; do
     echo "== web-qrscan: headless Chrome, the camera $mode =="
     rm -rf "$work/chrome" "$work/result.txt"
     if [ $mode = allowed ]; then ui=--use-fake-ui-for-media-stream; q=; else ui=--use-fake-ui-for-media-stream=deny; q='&denied=1'; fi
-    ( "$CHROME" --headless=new --user-data-dir="$work/chrome" $ui --use-fake-device-for-media-stream \
-        --use-file-for-fake-video-capture="$work/qr.y4m" "http://localhost:$port/web_qrscan.html?v=$$$q" >/dev/null 2>&1 & )
+    "$CHROME" --headless=new --user-data-dir="$work/chrome" $ui --use-fake-device-for-media-stream \
+        --use-file-for-fake-video-capture="$work/qr.y4m" "http://localhost:$port/web_qrscan.html?v=$$$q" >/dev/null 2>&1 & CHR="$CHR $!"
     for i in $(seq 1 40); do [ -f "$work/result.txt" ] && break; sleep 1; done
-    pkill -f "user-data-dir=$work/chrome" 2>/dev/null || true
+    ux_kill_tree $CHR; CHR=
     out=$(cat "$work/result.txt" 2>/dev/null || echo "FAIL: no result from the page")
     echo "$out"
     echo "$out" | grep -q "^PAGE-FAIL" && fail=1

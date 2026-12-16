@@ -6,6 +6,7 @@
 # xccPost (XCC_WORKER, default the in-tree bin/osx/xcc-xc, the compiler that ships); skips cleanly without one or without Chrome.
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
+. "$here/tools/procs.sh"; CHR=
 xcc=${XCC_WORKER:-"$here/../../compiler/bin/osx/xcc-xc"}
 # The in-tree compilers find their OWN support tree (loader, libraries) only through XCC_HOME until
 # compiler 593: run from here they would otherwise fall back to the installed one.
@@ -19,13 +20,13 @@ echo "== web-worker: building test_web_worker for wasm32 =="
 grep -q xccPost "$work/test_web_worker.js" || { echo "== web-worker: skipped (this compiler's loader has no xccPost) =="; rm -rf "$work"; exit 0; }
 cp "$here/ux_web_browser.js" "$here/ux_web_page.js" "$here/tools/web_worker.html" "$work/"
 port=8963
-pkill -f "coi_server.py $port" 2>/dev/null || true
+port=$(ux_free_port $port)
 ( cd "$work" && exec python3 "$here/tools/coi_server.py" $port ) >/dev/null 2>&1 &
 SRV=$!
-trap 'kill $SRV 2>/dev/null; pkill -f "user-data-dir=$work/chrome" 2>/dev/null; sleep 1; rm -rf "$work" 2>/dev/null' EXIT
+trap 'kill $SRV 2>/dev/null; ux_kill_tree $CHR; sleep 1; rm -rf "$work" 2>/dev/null' EXIT
 sleep 1
 echo "== web-worker: headless Chrome =="
-( "$CHROME" --headless=new --user-data-dir="$work/chrome" "http://localhost:$port/web_worker.html?v=$$" >/dev/null 2>&1 & )
+"$CHROME" --headless=new --user-data-dir="$work/chrome" "http://localhost:$port/web_worker.html?v=$$" >/dev/null 2>&1 & CHR="$CHR $!"
 for i in $(seq 1 40); do [ -f "$work/result.txt" ] && break; sleep 1; done
 out=$(cat "$work/result.txt" 2>/dev/null || echo "FAIL: no result from the page")
 echo "$out"

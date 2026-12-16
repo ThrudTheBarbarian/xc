@@ -6,6 +6,7 @@
 # in-tree xcc-xc (XCC_WORKER), which has the worker hooks.  Skips cleanly without Chrome.
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
+. "$here/tools/procs.sh"; CHR=
 xcc=${XCC:-xcc}
 CHROME="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 [ -x "$CHROME" ] || { echo "== web-settings: skipped (no Chrome) =="; exit 0; }
@@ -14,19 +15,19 @@ echo "== web-settings: building test_web_settings for wasm32 =="
 "$xcc" -A wasm32 -I "$here" -o "$work/test_web_settings" "$here/test_web_settings.xc" -q
 cp "$here/ux_web_browser.js" "$here/ux_web_page.js" "$here/tools/web_settings.html" "$work/"
 port=8964
-pkill -f "coi_server.py $port" 2>/dev/null || true
+port=$(ux_free_port $port)
 ( cd "$work" && exec python3 "$here/tools/coi_server.py" $port ) >/dev/null 2>&1 &
 SRV=$!
-trap 'kill $SRV 2>/dev/null || true; pkill -f "user-data-dir=$work/chrome" 2>/dev/null || true; rm -rf "$work" 2>/dev/null || true' EXIT
+trap 'kill $SRV 2>/dev/null || true; ux_kill_tree $CHR; rm -rf "$work" 2>/dev/null || true' EXIT
 sleep 1
 page=web_settings.html
 load() {
   rm -f "$work/result.txt"
-  ( "$CHROME" --headless=new --user-data-dir="$work/chrome" "http://localhost:$port/$page" >/dev/null 2>&1 & )
+  "$CHROME" --headless=new --user-data-dir="$work/chrome" "http://localhost:$port/$page" >/dev/null 2>&1 & CHR="$CHR $!"
   for i in $(seq 1 30); do [ -f "$work/result.txt" ] && break; sleep 1; done
   # Chrome writes localStorage to disk lazily: let it settle before the browser is stopped
   sleep 4
-  pkill -f "user-data-dir=$work/chrome" 2>/dev/null || true
+  ux_kill_tree $CHR; CHR=
   sleep 1
   cat "$work/result.txt" 2>/dev/null || echo "FAIL: no result from the page"
 }

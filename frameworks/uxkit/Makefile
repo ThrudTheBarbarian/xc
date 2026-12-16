@@ -138,6 +138,7 @@ run-window:  test_window.so ; $(MAKE) -C $(LOADER) xtcrun XTC_SO=$(CURDIR)/test_
 # The same KitchenSink delegate on each driver: native widgets on AppKit, GDI on Win32, GEM
 # objects on arm9.  It grows as the toolkit does.  AppKit closes itself after a moment and Win32 is
 # bounded (--stay keeps either up to poke at).  make mac / make win32 / make a9 / make gem.
+runner-kills: ; sh check_runner_kills.sh
 mac:   ; XCC=$(XCC) sh run_mac.sh
 # ---- mac-settings — preferences in NSUserDefaults --------------------------------
 # Written by one process, read by the next; the test's suites are deleted afterwards.
@@ -538,6 +539,6 @@ win64-lib:
 
 clean: ; rm -f $(PROGS) libUXKit.so test_host
 
-.PHONY: all lib host clean version run-demo run-rscdemo run-spine run-window mac a9 gem gem-build win32 win64 win32-real win32-loop win32-field win32-memgate win32-menu win32-focus focus-skip setters-redraw clip-private win32-check win32-radio win32-valid win32-alert win32-scroll win32-enabled win32-hidden win32-kitchensink win32-toolbar win32-winroute win32-gl gtk-gl web-gl appkit-gl appkit-glbench win64-lib ios-native-state appkit-native-state web-field-placeholder
+.PHONY: all lib host clean version runner-kills run-demo run-rscdemo run-spine run-window mac a9 gem gem-build win32 win64 win32-real win32-loop win32-field win32-memgate win32-menu win32-focus focus-skip setters-redraw clip-private win32-check win32-radio win32-valid win32-alert win32-scroll win32-enabled win32-hidden win32-kitchensink win32-toolbar win32-winroute win32-gl gtk-gl web-gl appkit-gl appkit-glbench win64-lib ios-native-state appkit-native-state web-field-placeholder
 .PHONY: mac-alpha mac-weight mac-dash mac-vector mac-chrome mac-settings
 .PHONY: metrics-audit metrics-audit-appkit metrics-audit-win32 metrics-audit-gtk metrics-audit-web metrics-audit-gem

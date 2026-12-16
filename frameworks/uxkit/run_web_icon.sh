@@ -4,6 +4,7 @@
 # where the page decodes the <link rel="icon"> it ends up with.
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
+. "$here/tools/procs.sh"; CHR=
 xcc=${XCC:-xcc}
 command -v node >/dev/null || { echo "== web-icon: skipped (no node on PATH) =="; exit 0; }
 work=$(mktemp -d)
@@ -18,7 +19,7 @@ CHROME="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 if [ -x "$CHROME" ]; then
   cp "$here/ux_web_browser.js" "$here/tools/web_icon.html" "$work/"
   port=8938
-  pkill -f "http.server $port" 2>/dev/null || true
+  port=$(ux_free_port $port)
   ( cd "$work" && exec python3 -m http.server $port ) >/dev/null 2>&1 &
   SRV=$!
   trap 'kill $SRV 2>/dev/null; rm -rf "$work"' EXIT
