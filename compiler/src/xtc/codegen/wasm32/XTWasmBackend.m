@@ -27,6 +27,60 @@
 #import "XTIRValue.h"
 #import "XTIRConstant.h"
 
+// A float constant in the WAT, as C's %a spells it on macOS: a subnormal
+// normalised (0x1p-1074), not glibc's 0x0.0000000000001p-1022, so the text is
+// the same on every host. The value is the same either way. As the port's
+// Wasm32.hexFloat, digit for digit.
+static NSString* wasmHexFloat(double d)
+    {
+    uint64_t bits = 0;
+    memcpy(&bits, &d, 8);
+    NSMutableString* s = [NSMutableString string];
+    if (bits >> 63)
+        [s appendString:@"-"];
+    uint32_t ef = (uint32_t)((bits >> 52) & 0x7FF);
+    uint64_t mant = bits & 0xFFFFFFFFFFFFFull;
+    if (ef == 0x7FF)
+        {
+        [s appendString:mant == 0 ? @"inf" : @"nan"];
+        return s;
+        }
+    if (ef == 0 && mant == 0)
+        {
+        [s appendString:@"0x0p+0"];
+        return s;
+        }
+    int e;
+    uint64_t frac;
+    if (ef == 0)
+        {
+        int nb = 51;
+        while (((mant >> nb) & 1) == 0)
+            nb--;
+        e = nb - 1074;
+        frac = (mant << (52 - nb)) & 0xFFFFFFFFFFFFFull;
+        }
+    else
+        {
+        e = (int)ef - 1023;
+        frac = mant;
+        }
+    [s appendString:@"0x1"];
+    if (frac)
+        {
+        static const char digits[] = "0123456789abcdef";
+        int last = 0;
+        for (int i = 0; i < 13; i++)
+            if ((frac >> (48 - 4 * i)) & 0xF)
+                last = i;
+        [s appendString:@"."];
+        for (int i = 0; i <= last; i++)
+            [s appendFormat:@"%c", digits[(frac >> (48 - 4 * i)) & 0xF]];
+        }
+    [s appendFormat:@"p%s%d", e >= 0 ? "+" : "", e];
+    return s;
+    }
+
 static BOOL sThreadSafeARC = NO;
 static NSInteger sThreadSafeARCOverride = -1;
 static NSInteger sOptLevel = 0;
@@ -1443,9 +1497,9 @@ static NSString *wasmExportNameOf(XTIRSymbol *sym, NSString *fallback) {
             // that way (bug 131); the corpus does not run wasm32 on this host
             // and lnwasm-diff compared two writers agreeing on it.
             if (t && t.kind == XTIRTypeKindF64)
-                [out appendFormat:@"    f64.const %a\n", (double)op.intValue];
+                [out appendFormat:@"    f64.const %@\n", wasmHexFloat((double)op.intValue)];
             else if (t && t.kind == XTIRTypeKindF32)
-                [out appendFormat:@"    f32.const %a\n", (double)(float)op.intValue];
+                [out appendFormat:@"    f32.const %@\n", wasmHexFloat((double)(float)op.intValue)];
             else if (is64(t)) [out appendFormat:@"    i64.const %lld\n", (long long)op.intValue];
             else [out appendFormat:@"    i32.const %d\n", (int32_t)op.intValue];
             return;
@@ -1454,9 +1508,9 @@ static NSString *wasmExportNameOf(XTIRSymbol *sym, NSString *fallback) {
             uint64_t raw = op.floatRawBytes;
             double d; memcpy(&d, &raw, 8);
             if (op.type && op.type.kind == XTIRTypeKindF32)
-                [out appendFormat:@"    f32.const %a\n", (double)(float)d];
+                [out appendFormat:@"    f32.const %@\n", wasmHexFloat((double)(float)d)];
             else
-                [out appendFormat:@"    f64.const %a\n", d];
+                [out appendFormat:@"    f64.const %@\n", wasmHexFloat(d)];
             return;
         }
         case XTIROperandKindSym: {

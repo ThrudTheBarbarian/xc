@@ -609,8 +609,7 @@ static XTIRInsn* simpFoldFloat(XTIRInsn* n, XTIRFunction* fn, NSDictionary<NSNum
         return nil;
     // Not NaN or infinite, and not subnormal: a subnormal result is the
     // hardware's to make (a device that flushes subnormals to zero would not
-    // make it), and the WAT printer spells one through the C library's %a,
-    // which glibc and macOS write differently (math_lnexp_ieee, wasm).
+    // make it).
     if (!isfinite(v) || (!f32 && v != 0.0 && fabs(v) < DBL_MIN))
         return nil;
     uint64_t bits = 0;
