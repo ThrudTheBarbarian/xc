@@ -84,6 +84,30 @@ if command -v node > /dev/null 2>&1; then
     else
         echo "FAIL class-abi: the wasm32 program does not build"; head -3 "$W/wa2.log"; fail=1
     fi
+    # A library built under its versioned name (libFoo-1-1, its id Foo_1_1)
+    # and loaded through its plain one, as a third-party library is: the app
+    # checks the id the interface records, not one made from the file name.
+    # Then through a library that imports it, the app naming only that one:
+    # the importing library's .json carries the id.
+    mkdir -p "$W/wv"
+    "$XC" -q -A wasm32 --emit-lib -o "$W/wv/libFoo-1-1" "$W/foo.xc" > "$W/wv.log" 2>&1 \
+        || { echo "FAIL class-abi: the versioned wasm32 library does not build"; head -3 "$W/wv.log"; fail=1; }
+    cp "$W/wv/libFoo-1-1.wasm" "$W/wv/libFoo.wasm"; cp "$W/wv/libFoo-1-1.json" "$W/wv/libFoo.json"
+    if "$XC" -q -A wasm32 -L "$W/wv" -o "$W/wv/a" "$W/main.xc" > "$W/wv2.log" 2>&1; then
+        out=$(cd "$W/wv" && node a.js 2>&1)
+        [ "$out" = 3 ] || { echo "FAIL class-abi: wasm32, a versioned library through its plain name: '$out'"; fail=1; }
+    else
+        echo "FAIL class-abi: the wasm32 program on a versioned library does not build"; head -3 "$W/wv2.log"; fail=1
+    fi
+    printf '#import <Foo>\nclass Use : Object\n    {\n    static i32 v(void) { return Foo.v() + 4; }\n    }\n' > "$W/use.xc"
+    printf '#import <Use>\n#import "Stdio.xc"\ni32 main(void) { Stdio.printf("%%d\\n", Use.v()); return 0; }\n' > "$W/main2.xc"
+    if "$XC" -q -A wasm32 --emit-lib -L "$W/wv" -o "$W/wv/libUse" "$W/use.xc" > "$W/wv3.log" 2>&1 \
+       && "$XC" -q -A wasm32 -L "$W/wv" -o "$W/wv/b" "$W/main2.xc" > "$W/wv4.log" 2>&1; then
+        out=$(cd "$W/wv" && node b.js 2>&1)
+        [ "$out" = 7 ] || { echo "FAIL class-abi: wasm32, a versioned library through an importing one: '$out'"; fail=1; }
+    else
+        echo "FAIL class-abi: the wasm32 importing library or its program does not build"; cat "$W/wv3.log" "$W/wv4.log" | head -3; fail=1
+    fi
     # A library whose interface names no layout: refused at build.
     "$XC" -q -A wasm32 --emit-lib -o "$W/wn/lib" "$W/foo.xc" > "$W/wn.log" 2>&1
     cp "$W/wn/lib.wasm" "$W/wn/libFoo.wasm" 2>/dev/null; cp "$W/wn/lib.json" "$W/wn/libFoo.json" 2>/dev/null

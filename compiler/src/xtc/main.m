@@ -244,6 +244,45 @@ static BOOL writeSidecar(NSString *path, NSString *_Nullable text) {
     return YES;
 }
 
+// The class-layout id (#1572) a wasm32 library's interface records: the
+// "abi" of the JSON in its `xtc.iface` custom section, or nil. Only the
+// section headers are walked (id, LEB128 size; a custom section's name).
+// As the port's IfaceImport.abiOf.
+static uint32_t wasmLeb(const uint8_t *p, NSUInteger n, NSUInteger *at) {
+    uint32_t v = 0; unsigned sh = 0;
+    while (*at < n) {
+        uint8_t b = p[(*at)++];
+        v |= (uint32_t)(b & 0x7F) << sh;
+        if (!(b & 0x80)) break;
+        sh += 7;
+    }
+    return v;
+}
+static NSString *wasmIfaceAbi(NSString *path) {
+    NSData *d = [NSData dataWithContentsOfFile:path];
+    const uint8_t *p = d.bytes;
+    NSUInteger n = d.length, at = 8;
+    if (n < 8 || memcmp(p, "\0asm", 4)) return nil;
+    while (at < n) {
+        uint8_t sid = p[at++];
+        uint32_t size = wasmLeb(p, n, &at);
+        NSUInteger end = at + size;
+        if (end > n) return nil;
+        if (sid == 0) {
+            NSUInteger q = at;
+            uint32_t nl = wasmLeb(p, n, &q);
+            if (q + nl <= end && nl == 9 && !memcmp(p + q, "xtc.iface", 9)) {
+                NSData *body = [d subdataWithRange:NSMakeRange(q + nl, end - q - nl)];
+                id root = [NSJSONSerialization JSONObjectWithData:body options:0 error:NULL];
+                id abi = [root isKindOfClass:[NSDictionary class]] ? root[@"abi"] : nil;
+                return [abi isKindOfClass:[NSString class]] && [abi length] ? abi : nil;
+            }
+        }
+        at = end;
+    }
+    return nil;
+}
+
 static NSString *resolveSupportRoot(const char *argv0, XTCommandLineOptions *opts) {
     NSString *r = [XTCommandLineOptions resolveSupportRoot:opts.xtcHome];
     if (r) return r;
@@ -4556,8 +4595,12 @@ static int linkWasm32Module(const char *argv0, XTCommandLineOptions *opts,
         NSString *fn = lib.lastPathComponent;
         if (![fn hasPrefix:@"lib"] || ![fn.pathExtension isEqualToString:@"wasm"])
             continue;
-        [args addObjectsFromArray:@[@"--dep",
-            [[fn substringFromIndex:3] stringByDeletingPathExtension]]];
+        NSString *dn = [[fn substringFromIndex:3] stringByDeletingPathExtension];
+        [args addObjectsFromArray:@[@"--dep", dn]];
+        // …and its class-layout id, from the interface in the module (#1572).
+        NSString *abi = wasmIfaceAbi(lib);
+        if (abi.length)
+            [args addObjectsFromArray:@[@"--dep-abi", dn, abi]];
     }
     int rc = runChild(ln, args);
     if (ifaceTmp)

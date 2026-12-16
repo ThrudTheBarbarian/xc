@@ -2133,7 +2133,7 @@ void appendWasmCustomSection(Data* mod, String* name, String* payload)
 // `deps` names the libraries this one imports, so the loader can load the
 // ones an app does not import itself and set each library up before the
 // libraries that import it.
-String* wasmLibSidecar(String* wat, Array* deps)
+String* wasmLibSidecar(String* wat, Array* deps, String* abis)
 {
     u32 dataSize = (u32)0;
     u32 tableSize = (u32)0;
@@ -2161,6 +2161,10 @@ String* wasmLibSidecar(String* wat, Array* deps)
     String* j = new String();
     j.appendFormat("{\"dataSize\": %lu, \"tableSize\": %lu, \"deps\": ", dataSize, tableSize);
     j.append(wasmDepList(deps));
+    if (abis.byteLength() > (u32)2) {
+        j.appendCString(", \"abi\": ");
+        j.append(abis);
+    }
     if (cimp != (String*)0) {
         j.appendCString(", \"cImports\": ");
         j.append(cimp);
@@ -2187,6 +2191,36 @@ Array* wasmDepNames(FeOptions* fe)
         if (!seen) names.add((Object*)nm);
     }
     return names;
+}
+
+// `{"A": "<id>", "B": "<id>"}`: each wasm library's class-layout id, as its
+// interface records it (#1572), by the bare name wasmDepNames gives it. The
+// loader checks each library for exactly that symbol, so a library loaded
+// through another name (libUXKit.wasm, a link to libUXKit-1-1.wasm) passes.
+// A library with none is left out: the build has refused it already.
+String* wasmDepAbis(FeOptions* fe)
+{
+    String* s = String.withCString("{");
+    Array* nl = fe.neededLibs();
+    Array* names = new Array();
+    for (u32 i = (u32)0; nl != (Array*)0 && i < nl.count(); i = i + (u32)1) {
+        String* lp = (String*)nl.get(i);
+        if (!lp.hasSuffix(String.withCString(".wasm"))) continue;
+        String* fn = baseNameOf(lp);
+        if (!fn.hasPrefix(String.withCString("lib"))) continue;
+        String* nm = fn.substringBytes((u32)3, fn.byteLength() - (u32)3 - (u32)5);
+        bool seen = false;
+        for (u32 k = (u32)0; k < names.count(); k = k + (u32)1)
+            if (((String*)names.get(k)).equals(nm)) seen = true;
+        if (seen) continue;
+        names.add((Object*)nm);
+        String* id = IfaceImport.abiOf(lp);
+        if (id == (String*)0) continue;
+        if (s.byteLength() > (u32)1) s.appendCString(", ");
+        s.appendFormat("\"%s\": \"%s\"", nm.cString(), id.cString());
+    }
+    s.appendCString("}");
+    return s;
 }
 
 // `["A", "B"]`, the form both the loader's __DEPS__ and the sidecar use.
@@ -2386,7 +2420,7 @@ void emitWasm(DriverOptions* d, IRModule* mod)
             driverExit((i32)1); return;
         }
         String* jpath = String.withString(lbase); jpath.appendCString(".json");
-        if (!Files.writeText(jpath, wasmLibSidecar(wat, wasmDepNames(d.fe())))) {
+        if (!Files.writeText(jpath, wasmLibSidecar(wat, wasmDepNames(d.fe()), wasmDepAbis(d.fe())))) {
             Stdio.printf("xcc: error: cannot write '%s'\n", jpath.cString());
             driverExit((i32)1); return;
         }
@@ -2420,6 +2454,7 @@ void emitWasm(DriverOptions* d, IRModule* mod)
     // all and died on `missing host import env.Greeter$init` — the imports were
     // in the module, and nothing supplied them.
     js = js.replacing(String.withCString("__DEPS__"), wasmDepList(wasmDepNames(d.fe())));
+    js = js.replacing(String.withCString("__ABI__"), wasmDepAbis(d.fe()));
     String* jsPath = String.withString(base);
     jsPath.appendCString(".js");
     if (!Files.writeText(jsPath, js)) {

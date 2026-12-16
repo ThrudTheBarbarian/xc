@@ -788,6 +788,11 @@
   // libraries it imports. That is the order they are instantiated and
   // relocated in, so a library's startup code finds its imports set up.
   const deps = __DEPS__;
+  // Each library's class-layout id, as its interface recorded it when the
+  // module importing it was built (the app's here, a library's in its .json):
+  // a library loaded through another name (libUXKit.wasm for
+  // libUXKit-1-1.wasm) keeps the id it was built with.
+  const abiIds = Object.assign({}, __ABI__);
   const depExports = {};
   const libBytes = {}, libMeta = {}, order = [], visiting = [];
   const readLib = async (d) => {
@@ -814,16 +819,21 @@
     }
     [libBytes[d], libMeta[d]] = lib;
     // The class layout (#1572): an xc library exports
-    // __xcc_class_abi_<generation>_<id>, its id its name as built (libFoo-1-1
-    // is Foo_1_1). One of another layout, or another library in its place,
-    // would be called through the wrong slots, so it is refused here, before
-    // any module runs, as the native loaders refuse it. The generation is
-    // this xcc's (Frontend.classAbiGeneration).
+    // __xcc_class_abi_<generation>_<id>, its id recorded in its interface.
+    // One of another layout, or another library in its place, would be called
+    // through the wrong slots, so it is refused here, before any module runs,
+    // as the native loaders refuse it. The generation is this xcc's
+    // (Frontend.classAbiGeneration).
     libBytes[d] = await WebAssembly.compile(libBytes[d]);
-    const abiSym = `__xcc_class_abi_2_${d.split(".")[0].replace(/[^A-Za-z0-9]/g, "_")}`;
+    const via = from ? `, which lib${from} imports,` : "";
+    if (!abiIds[d])
+      throw new Error(`xcc: lib${d}.wasm${via} has no class layout recorded for it: ` +
+        `${from ? `lib${from}` : "the program"} was built by another xcc; rebuild it with this xcc`);
+    const abiSym = `__xcc_class_abi_2_${abiIds[d]}`;
     if (!WebAssembly.Module.exports(libBytes[d]).some((e) => e.name === abiSym))
-      throw new Error(`xcc: lib${d}.wasm${from ? `, which lib${from} imports,` : ""} defines no ${abiSym}: ` +
+      throw new Error(`xcc: lib${d}.wasm${via} defines no ${abiSym}: ` +
         "it was built by another xcc, or is another library in its place; rebuild it with this xcc");
+    for (const [o, id] of Object.entries(libMeta[d].abi || {})) if (!abiIds[o]) abiIds[o] = id;
     for (const o of libMeta[d].deps || []) await visit(o, d);
     visiting.pop();
     order.push(d);

@@ -58,7 +58,22 @@
 // and, for a host package's worker shim, globalThis.xccRequest(kind, payload)
 // (blocking, structured payload) and globalThis.xccPost(payload) (to the
 // page's globalThis.xccOnMessage).
-static NSString* _Nullable loaderJS(NSString* baseName, NSArray<NSString*>* deps, NSString* _Nullable templatePath)
+// `{"A": "<id>", ...}`: each imported library's class-layout id (#1572), in
+// the order of `deps`; a library given none is left out. The loader checks a
+// library for exactly `__xcc_class_abi_<generation>_<id>`, so one loaded
+// through another name (libUXKit.wasm for libUXKit-1-1.wasm) passes. As the
+// port's wasmDepAbis.
+static NSString* abiJSON(NSArray<NSString*>* deps, NSDictionary<NSString*, NSString*>* abis)
+    {
+    NSMutableArray<NSString*>* kv = [NSMutableArray array];
+    for (NSString* d in deps)
+        if (abis[d])
+            [kv addObject:[NSString stringWithFormat:@"\"%@\": \"%@\"", d, abis[d]]];
+    return [NSString stringWithFormat:@"{%@}", [kv componentsJoinedByString:@", "]];
+    }
+
+static NSString* _Nullable loaderJS(NSString* baseName, NSArray<NSString*>* deps, NSString* abis,
+                                    NSString* _Nullable templatePath)
     {
     NSString* fromTree = templatePath ? [NSString stringWithContentsOfFile:templatePath
                                                                   encoding:NSUTF8StringEncoding
@@ -68,6 +83,7 @@ static NSString* _Nullable loaderJS(NSString* baseName, NSArray<NSString*>* deps
         return nil;
     NSString* t = fromTree;
     t = [t stringByReplacingOccurrencesOfString:@"__BASE__" withString:baseName];
+    t = [t stringByReplacingOccurrencesOfString:@"__ABI__" withString:abis];
     NSMutableArray<NSString*>* quoted = [NSMutableArray array];
     for (NSString* d in deps)
         [quoted addObject:[NSString stringWithFormat:@"\"%@\"", d]];
@@ -116,6 +132,7 @@ int main(int argc, const char* argv[])
         {
         NSString *inPath = nil, *outBase = nil, *ifacePath = nil, *loaderPath = nil;
         NSMutableArray<NSString*>* deps = [NSMutableArray array];
+        NSMutableDictionary<NSString*, NSString*>* abis = [NSMutableDictionary dictionary];
         BOOL quiet = NO, emitLib = NO;
         for (int i = 1; i < argc; i++)
             {
@@ -142,6 +159,13 @@ int main(int argc, const char* argv[])
                 // The support tree's wasm32/runtime/loader.js.in, the one the
                 // shipped driver reads too.
                 loaderPath = @(argv[++i]);
+                }
+            else if ([a isEqualToString:@"--dep-abi"] && i + 2 < argc)
+                {
+                // --dep-abi <name> <id>: the class-layout id a --dep library's
+                // interface records.
+                NSString* d = @(argv[++i]);
+                abis[d] = @(argv[++i]);
                 }
             else if ([a isEqualToString:@"--dep"] && i + 1 < argc)
                 {
@@ -260,10 +284,12 @@ int main(int argc, const char* argv[])
             for (NSString* d in deps)
                 [quotedDeps addObject:[NSString stringWithFormat:@"\"%@\"", d]];
             NSString* jsonPath = [base stringByAppendingPathExtension:@"json"];
+            NSString* abiObj = abiJSON(deps, abis);
             NSString* sidecar = [NSString stringWithFormat:
-                                              @"{\"dataSize\": %llu, \"tableSize\": %llu, \"deps\": [%@]}\n",
+                                              @"{\"dataSize\": %llu, \"tableSize\": %llu, \"deps\": [%@]%@}\n",
                                               (unsigned long long)dataSize, (unsigned long long)tableSize,
-                                              [quotedDeps componentsJoinedByString:@", "]];
+                                              [quotedDeps componentsJoinedByString:@", "],
+                                              abiObj.length > 2 ? [@", \"abi\": " stringByAppendingString:abiObj] : @""];
             if (![sidecar writeToFile:jsonPath
                            atomically:YES
                              encoding:NSUTF8StringEncoding
@@ -301,7 +327,7 @@ int main(int argc, const char* argv[])
                     }
                 }
             }
-        NSString* js = loaderJS(base.lastPathComponent, deps, loaderPath);
+        NSString* js = loaderJS(base.lastPathComponent, deps, abiJSON(deps, abis), loaderPath);
         if (!js)
             {
             fprintf(stderr, "xcc-ln-wasm32: cannot read the loader template (--loader %s)\n",

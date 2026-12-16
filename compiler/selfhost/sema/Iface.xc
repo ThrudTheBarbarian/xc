@@ -922,6 +922,20 @@ class JsonVal
         return out;
         }
 
+    // The class-layout id a library's interface records (#1572), or null for
+    // none: a wasm32 client writes it into its loader, which checks the
+    // library exports `__xcc_class_abi_<generation>_<id>` (a library loaded
+    // through another name, libUXKit.wasm for libUXKit-1-1.wasm, keeps its id).
+    static String* abiOf(String* path)
+        {
+        String* text = IfaceImport.ifaceText(path);
+        if (text == 0)
+            return (String*)0;
+        JsonVal* root = JsonParser.parse(text);
+        String* ab = root == (JsonVal*)0 ? (String*)0 : root.memberStr((u8*)"abi");
+        return ab != (String*)0 && ab.byteLength() > (u32)0 ? String.withString(ab) : (String*)0;
+        }
+
     // The standard-library files a library provides (libRuntime's
     // `provides`): a client skips their source. Empty for any other library.
     static Array* providesOf(String* path)
