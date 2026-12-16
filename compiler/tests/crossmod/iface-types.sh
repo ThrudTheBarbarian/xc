@@ -23,6 +23,10 @@ _root=$(git -C "$(dirname "$0")" rev-parse --show-toplevel 2>/dev/null)
 [ -f "$_root/tools/build-env.sh" ] && . "$_root/tools/build-env.sh"
 set -u
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+# The x86-64 Linux libRuntime a program built here takes when this tree has
+# it (as a release does): copied beside the program on the Linux host, where
+# its RUNPATH's $ORIGIN finds it. Empty in a tree without it (the gate's).
+RTX=$(ls "$ROOT/support/runtime-lib/x86_64-linux/libRuntime.so" 2>/dev/null)
 BIN="$ROOT/bin/$XC_PLAT"; [ -d "$BIN" ] || BIN="$ROOT/bin/linux"
 T="$ROOT/tests/crossmod"
 TMP=$(mktemp -d)
@@ -72,7 +76,7 @@ run_node()   { ( cd "$1" && node "$2.js" ); }
 run_wine()   { ( cd "$1" && WINEDLLOVERRIDES="winedbg.exe=d" WINEDEBUG=-all wine "./$2" 2>/dev/null | tr -d '\r' ); }
 run_x86() {
     ssh "$HOST" "rm -rf $RD && mkdir -p $RD" </dev/null
-    scp -q "$1/$2" $(ls "$1"/*.so 2>/dev/null) "$HOST:$RD/"
+    scp -q "$1/$2" $(ls "$1"/*.so 2>/dev/null) $RTX "$HOST:$RD/"
     ssh "$HOST" "cd $RD && ./$2" </dev/null
 }
 

@@ -39,6 +39,10 @@ _root=$(git -C "$(dirname "$0")" rev-parse --show-toplevel 2>/dev/null)
 [ -f "$_root/tools/build-env.sh" ] && . "$_root/tools/build-env.sh"
 set -u
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+# The x86-64 Linux libRuntime a program built here takes when this tree has
+# it (as a release does): copied beside the program on the Linux host, where
+# its RUNPATH's $ORIGIN finds it. Empty in a tree without it (the gate's).
+RTX=$(ls "$ROOT/support/runtime-lib/x86_64-linux/libRuntime.so" 2>/dev/null)
 BIN="$ROOT/bin/$XC_PLAT"; [ -d "$BIN" ] || BIN="$ROOT/bin/linux"
 T="$ROOT/tests/crossmod"
 TMP=$(mktemp -d)
@@ -102,7 +106,7 @@ HOST=${XTC_X86_HOST:-${XTC_LINUX_HOST:-}}
 if [ -n "$HOST" ] && ssh -o ConnectTimeout=8 -o BatchMode=yes "$HOST" true 2>/dev/null; then
     RD=/tmp/gistatic.$$
     ssh "$HOST" "rm -rf $RD && mkdir -p $RD" </dev/null
-    scp -q "$TMP/static-xcc-xc/gistatic" "$HOST:$RD/"
+    scp -q "$TMP/static-xcc-xc/gistatic" $RTX "$HOST:$RD/"
     got=$(ssh "$HOST" "cd $RD && ./gistatic" </dev/null)
     ssh "$HOST" "rm -rf $RD" </dev/null
     [ "$got" = "$WANT_S" ] && echo "PASS  x86_64: a -static link keeps a global instance's header with it" || { bad "x86_64: static gistatic"; echo "$got"; }
@@ -142,8 +146,8 @@ order x86_64 x86-dynamic
 if [ -n "$HOST" ] && ssh -o ConnectTimeout=8 -o BatchMode=yes "$HOST" true 2>/dev/null; then
     RD=/tmp/giorder.$$
     ssh "$HOST" "rm -rf $RD && mkdir -p $RD/s $RD/d" </dev/null
-    scp -q "$TMP/order-x86-static/xcc-xc/ab" "$TMP/order-x86-static/xcc-xc/ba" "$HOST:$RD/s/"
-    scp -q "$TMP/order-x86-dynamic/xcc-xc/ab" "$TMP/order-x86-dynamic/xcc-xc/ba" "$HOST:$RD/d/"
+    scp -q "$TMP/order-x86-static/xcc-xc/ab" "$TMP/order-x86-static/xcc-xc/ba" $RTX "$HOST:$RD/s/"
+    scp -q "$TMP/order-x86-dynamic/xcc-xc/ab" "$TMP/order-x86-dynamic/xcc-xc/ba" $RTX "$HOST:$RD/d/"
     check_order "x86_64 -static" "$(ssh "$HOST" "$RD/s/ab" </dev/null)" "$(ssh "$HOST" "$RD/s/ba" </dev/null)"
     check_order "x86_64 dynamic" "$(ssh "$HOST" "$RD/d/ab" </dev/null)" "$(ssh "$HOST" "$RD/d/ba" </dev/null)"
     ssh "$HOST" "rm -rf $RD" </dev/null

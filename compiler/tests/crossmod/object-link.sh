@@ -34,6 +34,10 @@ _root=$(git -C "$(dirname "$0")" rev-parse --show-toplevel 2>/dev/null)
 [ -f "$_root/tools/build-env.sh" ] && . "$_root/tools/build-env.sh"
 set -u
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+# The x86-64 Linux libRuntime a program built here takes when this tree has
+# it (as a release does): copied beside the program on the Linux host, where
+# its RUNPATH's $ORIGIN finds it. Empty in a tree without it (the gate's).
+RTX=$(ls "$ROOT/support/runtime-lib/x86_64-linux/libRuntime.so" 2>/dev/null)
 BIN="$ROOT/bin/$XC_PLAT"; [ -d "$BIN" ] || BIN="$ROOT/bin/linux"
 T="$ROOT/tests/crossmod"
 TMP=$(mktemp -d)
@@ -101,7 +105,7 @@ run_here() { "$1"; }
 run_wine() { ( cd "$(dirname "$1")" && WINEDEBUG=-all wine "./$(basename "$1")" 2>/dev/null | tr -d '\r' ); }
 run_x86() {
     ssh "$HOST" "rm -rf $RD && mkdir -p $RD" </dev/null
-    scp -q "$1" "$HOST:$RD/"
+    scp -q "$1" $RTX "$HOST:$RD/"
     ssh "$HOST" "$RD/$(basename "$1")" </dev/null
 }
 # run_arm9 <prog.so>: on the XTOS loader under qemu; the program's stdout
@@ -126,8 +130,8 @@ HOST=${XTC_X86_HOST:-${XTC_LINUX_HOST:-}}
 if [ -n "$HOST" ] && ssh -o ConnectTimeout=8 -o BatchMode=yes "$HOST" true 2>/dev/null; then
     RD=/tmp/object-link.$$
     ssh "$HOST" "rm -rf $RD && mkdir -p $RD/s $RD/d" </dev/null
-    scp -q "$TMP/str-x86s/xcc-xc/olmain" "$HOST:$RD/s/"
-    scp -q "$TMP/str-x86d/xcc-xc/olmain" "$HOST:$RD/d/"
+    scp -q "$TMP/str-x86s/xcc-xc/olmain" $RTX "$HOST:$RD/s/"
+    scp -q "$TMP/str-x86d/xcc-xc/olmain" $RTX "$HOST:$RD/d/"
     check "x86_64 -static" "$STR_WHAT" "$WANT_STR" "$(ssh "$HOST" "$RD/s/olmain" </dev/null)"
     check "x86_64 dynamic" "$STR_WHAT" "$WANT_STR" "$(ssh "$HOST" "$RD/d/olmain" </dev/null)"
     statics x86_64 si-x86s "" run_x86 -- -static
