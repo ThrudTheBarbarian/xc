@@ -6707,8 +6707,8 @@ class UXWin32Driver : Object<UXViewDriver>
         pat[n + (i32)1] = (u8)42;
         pat[n + (i32)2] = (u8)0; // '\' '*'
         WIN32_FIND_DATAA wfd;
-        pointer h = FindFirstFileA((pointer)&pat[0], (pointer)&wfd);
-        if (h == (pointer)INVALID_HANDLE_VALUE)
+        u8* h = FindFirstFileA(&pat[0], (u8*)&wfd);
+        if ((pointer)h == (pointer)INVALID_HANDLE_VALUE)
             {
             out[0] = (u8)0;
             return (i32)-1;
@@ -6764,7 +6764,7 @@ class UXWin32Driver : Object<UXViewDriver>
                 off = off + (i32)1; // '\n'
                 cnt = cnt + (i32)1;
                 }
-            more = FindNextFileA(h, (pointer)&wfd);
+            more = FindNextFileA(h, (u8*)&wfd);
             }
         FindClose(h);
         out[off] = (u8)0;
@@ -6772,7 +6772,7 @@ class UXWin32Driver : Object<UXViewDriver>
         }
     i32 fileDelete(u8* path)
         {
-        return DeleteFileA((pointer)path) != (i32)0 ? (i32)1 : (i32)0;
+        return DeleteFileA(path) != (i32)0 ? (i32)1 : (i32)0;
         }
     i32 fileRename(u8* src, u8* dst)
         {

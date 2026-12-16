@@ -146,7 +146,7 @@ void main(void)
     TmpPathFn* tp = (TmpPathFn*)GetProcAddress(LoadLibraryA("kernel32.dll"), (u8*)"GetTempPathA");
     tp((u32)200, &tmp[0]);
     String* pdf = String.withCString(&tmp[0]).appending(String.withCString((u8*)"uxprint_page.pdf"));
-    DeleteFileA((pointer)pdf.cString());
+    DeleteFileA(pdf.cString());
 
     Outcome* o = new Outcome();
     ck(UXPrint.htmlTo(html, (u8*)"Report", (UXHTMLViewDelegate*)parts, &o.printed, pdf.cString()), "htmlToPDF: started");
@@ -170,6 +170,6 @@ void main(void)
     Stdio.printf("  (to a missing printer: result %d)\n", o3.result);
     ck(came && o3.result == (i32)-1, "to a printer that is not there: the job reports failed");
     w2Pump((i32)300); // the print views' teardown
-    DeleteFileA((pointer)pdf.cString());
+    DeleteFileA(pdf.cString());
     Stdio.printf(gFails == (i32)0 ? "PASS: printing a page (Win32)\n" : "FAIL: %d check(s)\n", gFails);
     }

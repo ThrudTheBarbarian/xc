@@ -475,12 +475,15 @@ struct WIN32_FIND_DATAA
     u32 dwReserved1;
     u8 cFileName[260];
     u8 cAlternateFileName[14];
-    } pointer FindFirstFileA(pointer pattern, pointer wfd); // -> handle, or INVALID_HANDLE_VALUE
-i32 FindNextFileA(pointer h, pointer wfd);
-i32 FindClose(pointer h);
+    }
+// Declared exactly as xc's Directory.xc declares them (a C function has one signature), so a unit that
+// has both (the library, through Plugin) builds.
+u8* FindFirstFileA(u8* pattern, u8* data); // -> handle, or INVALID_HANDLE_VALUE
+i32 FindNextFileA(u8* h, u8* data);
+i32 FindClose(u8* h);
 #define INVALID_HANDLE_VALUE $FFFFFFFFFFFFFFFF
 #define FILE_ATTRIBUTE_DIRECTORY $0010
-i32 DeleteFileA(pointer path);
+i32 DeleteFileA(u8* path);
 i32 MoveFileA(pointer src, pointer dst);
 i32 CopyFileA(pointer src, pointer dst, i32 failIfExists);
 #define WS_CHILD $40000000

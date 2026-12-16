@@ -133,3 +133,11 @@ i32 UXK_ABI_SYM(void)
 #import "UXVecCanvas.xc" // a drawing as polygons and text: the screen, SVG, and the same image bytes everywhere
 #import "UXScore.xc"     // music from ABC notation, and UXStaffView
 #import "UXChess.xc"     // a chess position (FEN) and UXChessBoardView
+// The rest of the public API that nothing above happens to import, so a `#use <UXKit>` client can name it
+// (check_library_exports.sh fails the build when a public file is missing here):
+#import "UXDocPrint.xc"      // printing a document with live parts, or straight to a PDF
+#import "UXFrameHud.xc"      // the on-screen frame-time readout
+#import "UXShortcutsJSON.xc" // shortcut sets as JSON: presets and a user's own set
+#import "UXRscWrite.xc"      // the classic .rsc writer
+// UXPartBundle (and UXPartPlugin, which only it imports) stays out for now: its loadAsyncThen takes a block,
+// and a library interface cannot carry a block-typed parameter yet, so every client of the library would fail.

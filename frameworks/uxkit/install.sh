@@ -36,6 +36,8 @@
 # checkout.  Usage: sh install.sh [target ...]   (default: arm64 win64 wasm32 ios-sim android)
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
+# The library is what UXKit.xc imports: refuse to build one that leaves a public file out.
+sh "$here/check_library_exports.sh" || exit 1
 xcc=${XCC:-xcc}
 home=$(cd "$(dirname "$(command -v "$xcc")")/.." && pwd)
 # The compiler's own third-party tree: XCC_3P, else what `xcc --print-3p-dir` names (0.90 on:
