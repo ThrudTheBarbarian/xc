@@ -216,7 +216,7 @@ further down.
 - **wasm32: `par` blocks over heap arrays run where they do on native
   targets.** The runtime finds a large heap array's size from its allocation,
   so a block over an array with no stated size, or over two arrays of
-  structs, runs on WebGPU instead of the CPU or serially (#1544).
+  structs, runs on WebGPU instead of the CPU or serially (#1541, #1544).
 - **Array reductions** (`:reduce(op a[])`) take `min` and `max`, and run on
   CUDA, Vulkan and WebGPU as well as Metal, over 8-, 16- and 32-bit elements
   (#143).
