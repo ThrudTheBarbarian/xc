@@ -39,6 +39,15 @@ NS_ASSUME_NONNULL_BEGIN
 /// offsets once all declarations are in (see XTSemanticAnalyzer+Analysis).
 - (NSArray*)allStructTypes;
 
+/// The block signatures an imported interface carries (#1622): the base
+/// class's mangled name (`Blk$void$K$P`) -> @[return XTType, the parameter
+/// XTParamNodes]. The parser starts its own per-signature bases from these, so
+/// a client makes each base class just as if it had spelled the signature.
+@property(nonatomic, readonly) NSMutableDictionary<NSString*, NSArray*>* importedBlockBases;
+/// An imported free function that returns a block -> that block type, so the
+/// parse binds `auto b = f();` as a block (#1622).
+@property(nonatomic, readonly) NSMutableDictionary<NSString*, XTType*>* importedBlockFnRets;
+
 @end
 
 NS_ASSUME_NONNULL_END

@@ -735,7 +735,9 @@ class Parser
     // diverge (platform_neutral.xc under the preludeless dump modes).
     String* blkTypeSpellingChecked(void)
     {
-        bool unknown = check((u16)tokIdentifier) && !isTypeName(cur().value());
+        // A block or callback header is a type here too: a block that takes
+        // a block, `block visit u32(block f u32(u32))` (#1622).
+        bool unknown = check((u16)tokIdentifier) && !isTypeName(cur().value()) && !blkAhead() && !cbAhead();
         String* uname = unknown ? cur().value() : (String*)0;
         if (unknown)
             _error(String.withFormat("Unknown type '%s'", uname.cString()));
@@ -786,10 +788,15 @@ class Parser
         } else if (!check((u16)tokRParen)) {
             u32 idx = (u32)0;
             while (!check((u16)tokRParen) && !check((u16)tokEOF)) {
+                _lastBlkName = (String*)0;
                 String* pt = blkTypeSpellingChecked();
+                // A block parameter names itself inside its header
+                // (`block f u32(u32)`), as a block parameter of a function does.
+                String* inner = _lastBlkName;
                 String* pn = String.withCString("p");
                 pn.append(String.withU32(idx));
                 if (check((u16)tokIdentifier)) pn = advance().value();
+                else if (inner != 0) pn = inner;
                 Node* p = mkNamed((u16)nkParam, pn);
                 p.setOp(pt);
                 params.add((Object*)p);
@@ -1247,6 +1254,33 @@ class Parser
     // declarations BEFORE the parse, the original's ordering) — task #36.
     void addTypeName(String* w)   { if (w != 0) _typeNames.add((Hashable*)String.withString(w)); }
     void addStructName(String* w) { if (w != 0) _structNames.add((Hashable*)String.withString(w)); }
+    // A block signature an imported interface names (#1622): its types spell
+    // it (`Blk$void$K$P*`), so this unit makes its base class as if it had
+    // spelled the signature, and a call through such a block resolves. `sig`
+    // is the interface's record: named for the base, its return as op, its
+    // parameters as kids. As the reference.
+    // An imported free function that returns a block (#1622): `auto b = f();`
+    // binds a block, as for one of the unit's own functions. As the reference.
+    void addImportedBlockFnRet(String* name, String* ret)
+    {
+        if (name == 0 || ret == 0 || !ret.hasPrefix(String.withCString("Blk$"))) return;
+        if (_blkFnRet.get((Hashable*)name) != 0) return;
+        _blkFnRet.set((Hashable*)String.withString(name), (Object*)String.withString(ret));
+    }
+    void addImportedBlockBase(Node* sig)
+    {
+        if (sig == 0 || sig.name() == 0) return;
+        String* name = String.withString(sig.name());
+        _typeNames.add((Hashable*)name);
+        if (_blkBases.get((Hashable*)name) != 0) return;
+        Array* params = new Array();
+        for (u32 i = (u32)0; i < sig.kidCount(); i = i + (u32)1)
+            if (sig.kid(i).kind() == (u16)nkParam) params.add((Object*)sig.kid(i));
+        Map* m = new Map();
+        m.set((Hashable*)String.withCString("ret"), (Object*)String.withString(sig.op()));
+        m.set((Hashable*)String.withCString("params"), (Object*)params);
+        _blkBases.set((Hashable*)name, (Object*)m);
+    }
     // An imported `typedef <target> <alias>;`: the alias is substituted at
     // parse time like a source typedef, so it needs its target here too.
     void addTypedef(String* alias, String* target)

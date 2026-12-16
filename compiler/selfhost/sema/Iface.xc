@@ -450,6 +450,11 @@ class JsonVal
     // The interface's text, for the tensor class names it uses (the front
     // end's tensorNamesInText).
     String* _text;
+    // The block signatures its types name (#1622): one method node per
+    // signature, named for the base class (`Blk$void$K$P`), its return as op
+    // and its parameters as kids. The parser makes each base class from these,
+    // as for a signature the unit spells itself.
+    Array* _blocks;
 
     void init(void)
         {
@@ -462,6 +467,7 @@ class JsonVal
         _abi = (String*)0;
         _pkg = (String*)0;
         _globals = new Set();
+        _blocks = new Array();
         }
 
     String* classTab(void)
@@ -492,6 +498,22 @@ class JsonVal
     Set* globals(void)
         {
         return _globals;
+        }
+    Array* blocks(void)
+        {
+        return _blocks;
+        }
+    void readBlocks(JsonVal* bs)
+        {
+        if (bs == 0)
+            return;
+        for (u32 i = (u32)0; i < bs.count(); i = i + (u32)1)
+            {
+            String* nm = bs.at(i).memberStr((u8*)"name");
+            if (nm == 0 || !nm.hasPrefix(String.withCString("Blk$")))
+                continue;
+            _blocks.add((Object*)methodNode(bs.at(i)));
+            }
         }
     void readGlobals(JsonVal* gs)
         {
@@ -1029,6 +1051,7 @@ class JsonVal
         im.readProtocols(root.member((u8*)"protocols"));
         im.readFunctions(root.member((u8*)"functions"));
         im.readGlobals(root.member((u8*)"globals"));
+        im.readBlocks(root.member((u8*)"blocks"));
         im.readSlots(root);
         return im;
         }

@@ -1071,6 +1071,16 @@ class FeOptions
                         if (!have) ifaceTensors.add((Object*)nm);
                         }
                     }
+                // The block signatures its types name (#1622), for the parse
+                // to make their base classes.
+                for (u32 j = (u32)0; j < im.blocks().count(); j = j + (u32)1)
+                    parser.addImportedBlockBase((Node*)im.blocks().get(j));
+                for (u32 j = (u32)0; j < im.decls().count(); j = j + (u32)1)
+                    {
+                    Node* fd = (Node*)im.decls().get(j);
+                    if (fd.kind() == (u16)nkFunctionDecl)
+                        parser.addImportedBlockFnRet(fd.name(), fd.op());
+                    }
                 importedIfaces.add((Object*)im);
                 adoptedSlots.add((Object*)im);
                 }

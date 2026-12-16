@@ -1652,6 +1652,35 @@ static inline BOOL XTIsPointerSigil(XTTokenType t)
     // parse and errored on the body.
     while (YES)
         {
+        // A block or callback HEADER as the type — a method that returns a
+        // block, `block g u32(u32) adder(u32 base)` (#1622) — skipped whole:
+        // `block`, its optional name and array suffix, the return type and the
+        // parenthesised parameters. Judged "not a function" at `block`, the
+        // method was read as an ivar and failed at its own name. (`block:T`
+        // is the write-back qualifier, not a header.)
+        XTToken* hk = [self currentToken];
+        if (hk.type == XTTokenIdentifier && ([hk.value isEqualToString:@"block"] || [hk.value isEqualToString:@"callback"])
+            && [self peekToken:1].type != XTTokenColon)
+            {
+            [self advance]; // `block`
+            while (![self check:XTTokenLParen] && ![self check:XTTokenSemicolon] && ![self check:XTTokenLBrace]
+                   && ![self check:XTTokenEOF])
+                [self advance]; // name, `[N]`, the return type
+            if (![self check:XTTokenLParen])
+                break;
+            NSInteger depth = 0;
+            do
+                {
+                if ([self check:XTTokenLParen])
+                    depth++;
+                else if ([self check:XTTokenRParen])
+                    depth--;
+                [self advance];
+                } while (depth > 0 && ![self check:XTTokenEOF]);
+            if (![self match:XTTokenComma])
+                break;
+            continue;
+            }
         // Prefix qualifiers (colon-optional, any count): `weak outlet T@`,
         // `weak:banked:T@`, … — one shared scan/consume.
         if ([self currentBeginsQualifierPrefix])

@@ -436,6 +436,92 @@ class IfaceWrite
         out.appendCString("]");
     }
 
+    // Whether `text` names the block type `name*` (#1622): the name followed
+    // by `*`, and not the tail of a longer name. A signature that takes a
+    // block mangles it into its own name (`Blk$void$Blk$u32$u32$P`), which is
+    // no use of `Blk$u32$u32`; its base names that one through its parameters
+    // instead. As the reference.
+    static bool namesBlockType(String* text, String* name)
+    {
+        String* want = String.withString(name);
+        want.appendByte((u8)'*');
+        u32 from = (u32)0;
+        while (true) {
+            u32 at = text.byteIndexOf(want, from);
+            if (at == String.notFound()) return false;
+            u8 c = at > (u32)0 ? text.byteAt(at - (u32)1) : (u8)' ';
+            bool word = (c >= (u8)'a' && c <= (u8)'z') || (c >= (u8)'A' && c <= (u8)'Z')
+                        || (c >= (u8)'0' && c <= (u8)'9') || c == (u8)'_' || c == (u8)'$';
+            if (!word) return true;
+            from = at + (u32)1;
+        }
+        return false;
+    }
+
+    // The block signatures an interface's types name (#1622), as `, "blocks":
+    // [...]` — nothing when it names none, so such an interface reads exactly
+    // as before. A block type is a pointer to its signature's base class
+    // (`Blk$void$K$P*`), which every unit spelling the signature makes for
+    // itself, so a client that never spelled it had no class for the type.
+    // Each is its base's `invoke` (positional parameters, its return), sorted
+    // by name; a signature named only by another's parameters is included
+    // too. As the reference.
+    static void blockSignatures(String* out, Node* program)
+    {
+        Array* names = new Array();
+        Map* invokes = new Map();
+        for (u32 i = (u32)0; program != (Node*)0 && i < program.kidCount(); i = i + (u32)1) {
+            Node* c = program.kid(i);
+            if (c == (Node*)0 || c.kind() != (u16)nkClassDecl) continue;
+            String* cn = IfaceWrite.nm(c.name());
+            if (!cn.hasPrefix(String.withCString("Blk$"))) continue;
+            for (u32 k = (u32)0; k < c.kidCount(); k = k + (u32)1) {
+                Node* m = c.kid(k);
+                if (m == (Node*)0 || m.kind() != (u16)nkMethodDecl) continue;
+                if (!IfaceWrite.nm(m.name()).equals(String.withCString("invoke"))) continue;
+                if (invokes.get((Hashable*)cn) == (Object*)0) names.add((Object*)cn);
+                invokes.set((Hashable*)cn, (Object*)m);
+            }
+        }
+        // Name order, byte by byte, as the reference sorts them.
+        for (u32 i = (u32)1; i < names.count(); i = i + (u32)1) {
+            u32 j = i;
+            while (j > (u32)0 && ((String*)names.get(j - (u32)1)).compare((String*)names.get(j)) > (i8)0) {
+                Object* t = names.get(j);
+                names.set(j, names.get(j - (u32)1));
+                names.set(j - (u32)1, t);
+                j = j - (u32)1;
+            }
+        }
+        String* seen = String.withString(out);
+        Map* found = new Map();
+        bool grew = true;
+        while (grew) {
+            grew = false;
+            for (u32 i = (u32)0; i < names.count(); i = i + (u32)1) {
+                String* cn = (String*)names.get(i);
+                if (found.get((Hashable*)cn) != (Object*)0) continue;
+                if (!IfaceWrite.namesBlockType(seen, cn)) continue;
+                String* e = String.withCString("{");
+                IfaceWrite.kv(e, "name", cn, true);
+                IfaceWrite.params(e, (Node*)invokes.get((Hashable*)cn));
+                IfaceWrite.returnsList(e, (Node*)invokes.get((Hashable*)cn));
+                found.set((Hashable*)cn, (Object*)e);
+                seen.append(e);
+                grew = true;
+            }
+        }
+        bool first = true;
+        for (u32 i = (u32)0; i < names.count(); i = i + (u32)1) {
+            String* e = (String*)found.get((Hashable*)names.get(i));
+            if (e == (String*)0) continue;
+            out.appendCString(first ? ", \"blocks\": [" : ", ");
+            first = false;
+            out.append(e);
+        }
+        if (!first) out.appendCString("]");
+    }
+
     // ── one class (or protocol — same shape, the reader reads both) ──────
     // The record of what this module's categories added to an imported class
     // `c`: its final and static methods with a body here, each marked final.
@@ -1219,6 +1305,8 @@ class IfaceWrite
             }
             out.appendCString("]");
         }
+        // The block signatures its types name (#1622). Only when there are any.
+        IfaceWrite.blockSignatures(out, program);
         out.appendCString("\n");
         out.appendCString("}\n");
         IfaceWrite.indexNames((Node*)0);

@@ -2028,6 +2028,8 @@ static NSString* libraryAbiId(NSString* output)
     // classes and protocols define, so the parse reads them as it reads the
     // unit's own.
     [parser addImportedOperatorShapes:importedXtcDecls];
+    // What the imported interfaces say of blocks (#1622).
+    [parser addImportedBlockBases:tt.importedBlockBases fnReturns:tt.importedBlockFnRets];
     parser.tensorReady = _tensorImport;
     parser.importedTensorNames = ifaceTensors;
     parser.tensorKernels = _tensorKernels;

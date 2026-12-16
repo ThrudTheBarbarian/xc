@@ -70,6 +70,7 @@ A library can export:
 | **free functions**, **typedefs** | |
 | **`weak:` fields** | object references; a `callback` field is already non-owning |
 | **bound methods** (`callback`) | widened plain functions and bound `&obj.method` alike |
+| **blocks** | as parameters, results and fields, including a block that takes a block |
 | **C types from another library** | by reference, not by copy (see below) |
 
 ### Protocols across a `.so`

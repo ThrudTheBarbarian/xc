@@ -639,6 +639,9 @@ static NSMutableSet<NSString*>* sUnresolved = nil;
     NSArray* jFunctions = root[@"functions"] ?: @[];
     NSArray* jGlobals = root[@"globals"] ?: @[];
     NSArray* jTypedefs = root[@"typedefs"] ?: @[];
+    // The block signatures the interface's types name (#1622), absent from
+    // an interface that names none.
+    NSArray* jBlocks = root[@"blocks"] ?: @[];
 
     // Collect protocol names up front (typeFromString needs them).
     NSMutableSet<NSString*>* protos = [NSMutableSet set];
@@ -652,6 +655,14 @@ static NSMutableSet<NSString*>* sUnresolved = nil;
         {
         NSString* nm = c[@"name"];
         if (nm.length && ![tt isTypeName:nm])
+            [tt registerType:[[XTType alloc] initWithKind:XTTypeKindClass displayName:nm] forName:nm];
+        }
+    // A block's per-signature base class is a class to every type that names
+    // it (`Blk$void$K$P*`), whether or not this unit spells the signature.
+    for (NSDictionary* b in jBlocks)
+        {
+        NSString* nm = b[@"name"];
+        if ([nm hasPrefix:@"Blk$"] && ![tt isTypeName:nm])
             [tt registerType:[[XTType alloc] initWithKind:XTTypeKindClass displayName:nm] forName:nm];
         }
     for (NSString* pn in protos)
@@ -721,6 +732,18 @@ static NSMutableSet<NSString*>* sUnresolved = nil;
     XTSourceLocation* loc = [XTSourceLocation locationWithFilename:@"<imported>" line:0 column:0];
     NSMutableArray<XTASTNode*>* decls = [NSMutableArray array];
 
+    // Each block signature, for the parser to make its base class from (the
+    // base is per unit, as for a signature the unit spells; see
+    // XTParser+Blocks). Once every type it may name is registered.
+    for (NSDictionary* b in jBlocks)
+        {
+        NSString* nm = b[@"name"];
+        if (![nm hasPrefix:@"Blk$"] || tt.importedBlockBases[nm])
+            continue;
+        XTMethodDeclNode* sig = [self methodFrom:b tt:tt protos:protos location:loc];
+        tt.importedBlockBases[nm] = @[ sig.returnTypes.firstObject ?: [XTType voidType], sig.parameters ];
+        }
+
     // Free functions and globals: body-less / initialiser-less declarations, which the
     // backend emits as external symbols for the linker to resolve against the .so.
     for (NSDictionary* f in jFunctions)
@@ -728,6 +751,10 @@ static NSMutableSet<NSString*>* sUnresolved = nil;
         NSString* nm = f[@"name"];
         if (nm.length == 0)
             continue;
+        // One that returns a block (#1622): `auto b = f();` binds a block.
+        NSString* r0 = [(f[@"returns"] ?: @[]) firstObject];
+        if ([r0 hasPrefix:@"Blk$"] && [r0 hasSuffix:@"*"] && !tt.importedBlockFnRets[nm])
+            tt.importedBlockFnRets[nm] = [self typeFromString:r0 tt:tt protos:protos];
         NSMutableArray<XTParamNode*>* params = [NSMutableArray array];
         for (NSDictionary* pd in (f[@"params"] ?: @[]))
             {

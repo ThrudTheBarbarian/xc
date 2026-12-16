@@ -78,7 +78,65 @@ static void appendCanonicalJSON(NSMutableString *out, id v) {
     }
 }
 
+// Whether `text` names the block type `name*` (#1622): the name followed by
+// `*`, and not the tail of a longer name. A signature that takes a block
+// mangles it into its own name (`Blk$void$Blk$u32$u32$P`), which is no use of
+// `Blk$u32$u32`; its base names that one through its parameters instead.
+static BOOL namesBlockType(NSString *text, NSString *name) {
+    NSString *want = [name stringByAppendingString:@"*"];
+    NSRange r = NSMakeRange(0, text.length);
+    for (;;) {
+        NSRange f = [text rangeOfString:want options:NSLiteralSearch range:r];
+        if (f.location == NSNotFound) return NO;
+        unichar c = f.location ? [text characterAtIndex:f.location - 1] : ' ';
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '$'))
+            return YES;
+        r = NSMakeRange(f.location + 1, text.length - f.location - 1);
+    }
+}
+
 @implementation XTInterfaceSerializer
+
+/****************************************************************************\
+|* The block signatures an interface's types name (#1622). A block type is a
+|* pointer to its signature's base class (`Blk$void$K$P*`), which every unit
+|* spelling the signature makes for itself, so a client that never spelled it
+|* had no class for the type. Each is written as its base's `invoke`
+|* (positional parameters, its return), sorted by name; a signature named only
+|* by another's parameters is included too. Empty when the interface names
+|* none, so such an interface reads exactly as before.
+\****************************************************************************/
++ (NSArray *)blockSignaturesFor:(XTProgramNode *)program namedIn:(NSString *)text {
+    NSMutableDictionary<NSString *, XTMethodDeclNode *> *bases = [NSMutableDictionary dictionary];
+    for (XTASTNode *d in program.declarations) {
+        if (![d isKindOfClass:[XTClassDeclNode class]]) continue;
+        XTClassDeclNode *c = (XTClassDeclNode *)d;
+        if (![c.className hasPrefix:@"Blk$"]) continue;
+        for (XTMethodDeclNode *m in c.methods)
+            if ([m.methodName isEqualToString:@"invoke"]) bases[c.className] = m;
+    }
+    NSArray *names = [bases.allKeys sortedArrayUsingComparator:^NSComparisonResult(NSString *a, NSString *b) {
+        int c = strcmp(a.UTF8String, b.UTF8String);
+        return c < 0 ? NSOrderedAscending : c > 0 ? NSOrderedDescending : NSOrderedSame;
+    }];
+    NSMutableString *seen = [text mutableCopy];
+    NSMutableDictionary<NSString *, NSDictionary *> *found = [NSMutableDictionary dictionary];
+    for (BOOL grew = YES; grew;) {
+        grew = NO;
+        for (NSString *nm in names) {
+            if (found[nm] || !namesBlockType(seen, nm)) continue;
+            NSDictionary *md = [self dictForMethod:bases[nm] inClass:nil];
+            NSDictionary *e = @{ @"name": nm, @"params": md[@"params"], @"returns": md[@"returns"] };
+            found[nm] = e;
+            appendCanonicalJSON(seen, e);
+            grew = YES;
+        }
+    }
+    NSMutableArray *out = [NSMutableArray array];
+    for (NSString *nm in names)
+        if (found[nm]) [out addObject:found[nm]];
+    return out;
+}
 
 + (NSString*)json:(NSString*)json withProvides:(NSArray<NSString*>*)names
 {
@@ -603,6 +661,17 @@ static void appendCanonicalJSON(NSMutableString *out, id v) {
         NSMutableDictionary *withDefines = [root mutableCopy];
         withDefines[@"defines"] = defines;
         root = withDefines;
+    }
+    // The block signatures its types name (#1622). Only when there are any.
+    {
+        NSMutableString *text = [NSMutableString string];
+        appendCanonicalJSON(text, root);
+        NSArray *blocks = [self blockSignaturesFor:program namedIn:text];
+        if (blocks.count) {
+            NSMutableDictionary *withBlocks = [root mutableCopy];
+            withBlocks[@"blocks"] = blocks;
+            root = withBlocks;
+        }
     }
     NSMutableString *out = [NSMutableString string];
     appendCanonicalJSON(out, root);

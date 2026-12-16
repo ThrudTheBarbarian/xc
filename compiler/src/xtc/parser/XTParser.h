@@ -102,6 +102,10 @@ NS_ASSUME_NONNULL_BEGIN
 |* before -parse with the declarations it reconstructed.
 \****************************************************************************/
 - (void)addImportedOperatorShapes:(NSArray<XTASTNode*>*)decls;
+/// The block signatures imported interfaces name, and their free functions
+/// that return a block (#1622), for this parse (XTParser+Blocks).
+- (void)addImportedBlockBases:(NSDictionary<NSString*, NSArray*>*)bases
+                    fnReturns:(NSDictionary<NSString*, XTType*>*)fnReturns;
 
 /****************************************************************************\
 |* Protocol names declared outside the tokens this parser reads, so a bare

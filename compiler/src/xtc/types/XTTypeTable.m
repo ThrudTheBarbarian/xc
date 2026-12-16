@@ -17,6 +17,8 @@
     if (self)
         {
         _table = [NSMutableDictionary dictionary];
+        _importedBlockBases = [NSMutableDictionary dictionary];
+        _importedBlockFnRets = [NSMutableDictionary dictionary];
         // Pre-register scalars
         _table[@"i8"] = [XTType i8Type];
         _table[@"u8"] = [XTType u8Type];

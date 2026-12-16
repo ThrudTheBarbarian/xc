@@ -231,6 +231,26 @@ NS_ASSUME_NONNULL_BEGIN
     return self.blkState[@"bases"];
     }
 /****************************************************************************\
+|* What the imported interfaces say of blocks (#1622), for the unit's own
+|* parse only: the signatures their types name, whose base classes this unit
+|* makes as if it had spelled them, so a type naming one has its class and a
+|* call through such a block resolves; and the free functions that return a
+|* block, so `auto b = makeAdder(5);` binds a block as for one of the unit's
+|* own functions. Mirrored in the port (addImportedBlockBase / addImportedBlockFnRet).
+\****************************************************************************/
+- (void)addImportedBlockBases:(NSDictionary<NSString*, NSArray*>*)bases
+                    fnReturns:(NSDictionary<NSString*, XTType*>*)fnReturns
+    {
+    for (NSString* nm in bases)
+        if (![self blkBases][nm])
+            [self blkBases][nm] = bases[nm];
+    if (fnReturns.count && !self.blkState[@"fnRet"])
+        self.blkState[@"fnRet"] = [NSMutableDictionary dictionary];
+    for (NSString* nm in fnReturns)
+        if (!self.blkState[@"fnRet"][nm])
+            self.blkState[@"fnRet"][nm] = fnReturns[nm];
+    }
+/****************************************************************************\
 |* The ivar names a block in the class being parsed cannot capture: that
 |* class's own and its parents' (as far as this parse has seen them). A
 |* class's names stay with the class, so a global or a local in code outside
@@ -915,13 +935,22 @@ static NSString* blkMangleFragment(XTType* ty)
         NSUInteger idx = 0;
         while (![self check:XTTokenRParen] && ![self check:XTTokenEOF])
             {
+            self.lastBlockDeclName = nil;
             XTType* pt = [self parseType];
             if (!pt)
                 return nil;
+            // A block parameter names itself inside its header
+            // (`block f u32(u32)`, #1622), as a block parameter of a function
+            // does.
+            NSString* inner = self.lastBlockDeclName;
             NSString* pname = [NSString stringWithFormat:@"p%lu", (unsigned long)idx];
             if ([self check:XTTokenIdentifier])
                 {
                 pname = [self advance].value;
+                }
+            else if (inner.length)
+                {
+                pname = inner;
                 }
             [params addObject:[[XTParamNode alloc] initWithType:pt
                                                            name:pname
