@@ -42,7 +42,7 @@ application's own. Nothing validates them; the contract is an agreed string.
 
 ## Topics
 
-[fileURLOf](#fileurlof--pathoffileurl) · [pathOfFileURL](#fileurlof--pathoffileurl) · [general](#general) · [setString](#setstring) · [writeText](#writetext) · [stringForType](#stringfortype) · [text](#text) · [hasType](#hastype) · [preferredType](#preferredtype) · [typeCount](#typecount--typeat) · [typeAt](#typecount--typeat) · [clearContents](#clearcontents) · [entryForType](#entryfortype)
+[fileURLOf](#fileurlof--pathoffileurl) · [pathOfFileURL](#fileurlof--pathoffileurl) · [general](#general) · [setGeneral](#setgeneral) · [setString](#setstring) · [writeText](#writetext) · [stringForType](#stringfortype) · [text](#text) · [hasType](#hastype) · [preferredType](#preferredtype) · [typeCount](#typecount--typeat) · [typeAt](#typecount--typeat) · [clearContents](#clearcontents) · [entryForType](#entryfortype)
 
 ### fileURLOf / pathOfFileURL
 
@@ -69,6 +69,31 @@ The shared clipboard, made on first use.
 **A drag does not use this.** A drag session carries its own fresh pasteboard,
 so dragging something never destroys what the user copied earlier. See
 [`UXDragSession`](/compiler/api/uxkit/uxdragsession/).
+
+### setGeneral
+
+```c
+static void setGeneral(UXPasteboard* pb)
+```
+
+Puts `pb` in the clipboard's place: [`general`](#general) returns it from now
+on, so UXKit's own copy and paste use it. That covers drawn text views,
+documents and the app's own pasteboard calls. A board made with
+`new UXPasteboard()` is private: what is copied into it never reaches the
+system clipboard, and a paste reads only it. Use it for tests, tours and
+sandboxed runs, so they leave the user's clipboard alone. Its change count is
+its own.
+
+`setGeneral(nil)` puts the system clipboard back; the next `general()` makes
+it afresh.
+
+A native text control's own Cut, Copy and Paste still use the system clipboard.
+
+```c
+UXPasteboard.setGeneral(new UXPasteboard());   // copies stay in the app
+// ...
+UXPasteboard.setGeneral(nil);                  // the clipboard again
+```
 
 ### setString
 

@@ -50,6 +50,15 @@ class UXPasteboard
             }
         return gUXGeneralPasteboard;
         }
+    // Put pb in the clipboard's place: general() returns it from now on, so UXKit's own copy and paste
+    // (drawn text views, documents, the app's own calls) use it.  A board made with new UXPasteboard()
+    // is private: what is copied into it never reaches the system clipboard, and a paste reads only it,
+    // for tests, tours and sandboxed runs.  A native text control's own Cut, Copy and Paste still use the
+    // system's clipboard.  nil puts the system clipboard back (made afresh by the next general()).
+    static void setGeneral(UXPasteboard* pb)
+        {
+        gUXGeneralPasteboard = pb;
+        }
     static bool isPlainText(u8* type)
         {
         return type != (u8*)0 && (UXPasteboard.streq(type, (u8*)"public.utf8-plain-text") || UXPasteboard.streq(type, (u8*)"public.plain-text"));

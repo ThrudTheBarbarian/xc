@@ -38,7 +38,7 @@ u8* w = UXMenuKey.labelledMods(s, (u8*)"\t", (u8*)"Ctrl+", (u8*)"Alt+", (u8*)"Sh
 
 ## Topics
 
-[keyFor](#keyfor) · [modsFor](#modsfor) · [resolveKey](#resolvekey) · [title](#title) · [labelledMods](#labelledmods) · [shortcutText](#shortcuttext) · [keyName](#keyname) · [fromKeyCode](#fromkeycode) · [fromEvent](#fromevent) · [key](#key) · [shift](#shift) · [labelled](#labelled) · [tabAt](#tabat) · [append](#append)
+[keyFor](#keyfor) · [modsFor](#modsfor) · [resolveKey](#resolvekey) · [title](#title) · [labelledMods](#labelledmods) · [shortcutText](#shortcuttext) · [keyName](#keyname) · [fromKeyCode](#fromkeycode) · [fromEvent](#fromevent) · [key](#key--shift) · [shift](#key--shift) · [labelled](#labelled) · [tabAt](#tabat) · [append](#append)
 
 ### keyFor
 
@@ -131,7 +131,7 @@ The key byte a key press is, for matching a shortcut. A Control-letter may
 arrive as a control code (Control-Z is `$1A`), and Control-`[`, `\` and `]` as
 `$1B` to `$1D`; scan codes tell those from Escape, Backspace, Tab and Return.
 
-### key
+### key / shift
 
 ```c
 static u8 key(u8* s)

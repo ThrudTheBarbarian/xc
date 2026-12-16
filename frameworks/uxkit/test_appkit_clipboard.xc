@@ -1,10 +1,13 @@
 // test_appkit_clipboard.xc — UXPasteboard.general() is the system clipboard on AppKit
 // (run_appkit_clipboard.sh): its text reaches NSPasteboard for other apps, text another app copied is
-// read back, and the change count is NSPasteboard's.  What the clipboard held is put back after.
+// read back, and the change count is NSPasteboard's.  A private board put in its place (setGeneral)
+// takes UXKit's copy and paste while the system clipboard keeps what it had; setGeneral(nil) puts the
+// clipboard back.  What the clipboard held is put back after.
 #import <Stdio.xc>
 #import "UXAppKitDriver.xc"
 #import "UXApplication.xc"
 #import "UXPasteboard.xc"
+#import "UXTextView.xc"
 void ux_ak_set_capture(i32 on);
 u8* ux_ak_clip_text(void);
 void ux_ak_test_pasteboard_set(u8* s);
@@ -17,6 +20,13 @@ void ck(bool ok, u8* what)
         {
         gFails = gFails + 1;
         }
+    }
+UXEvent* keyMod(u16 k, u16 mods)
+    {
+    UXEvent* e = new UXEvent();
+    e.key = k;
+    e.modifiers = mods;
+    return e;
     }
 bool same(u8* a, u8* b)
     {
@@ -47,6 +57,31 @@ void main(void)
     UXPasteboard* drag = new UXPasteboard();
     drag.writeText((u8*)"dragged");
     ck(same(ux_ak_clip_text(), (u8*)"copied in Mail") && same(drag.text(), (u8*)"dragged"), "a drag's own pasteboard does not touch the clipboard");
+    // a private board in the clipboard's place (a tour's): Command-C and Command-V in drawn text views
+    // use it, and the system clipboard keeps what it had
+    ux_ak_test_pasteboard_set((u8*)"the user's own copy");
+    UXPasteboard* mine = new UXPasteboard();
+    UXPasteboard.setGeneral(mine);
+    ck(UXPasteboard.general() == mine, "setGeneral: general() is the private board");
+    UXTextView* from = new UXTextView();
+    from.setText(String.withCString((u8*)"tour text here"));
+    from.setSelectedRange(Range.make((i32)0, (i32)9));
+    i32 m0 = mine.currentChangeCount();
+    from.keyDown(keyMod((u16)'c', gUXCommandModifier));
+    ck(same(mine.text(), (u8*)"tour text"), "Command-C in a drawn text view copies to the private board");
+    ck(mine.currentChangeCount() != m0, "...and its own change count moves");
+    ck(same(ux_ak_clip_text(), (u8*)"the user's own copy"), "...and the system clipboard is untouched");
+    UXTextView* into = new UXTextView();
+    into.setText(String.withCString((u8*)""));
+    into.keyDown(keyMod((u16)'v', gUXCommandModifier));
+    ck(same(into.text().cString(), (u8*)"tour text"), "Command-V pastes from the private board");
+    UXPasteboard.setGeneral((UXPasteboard*)0);
+    ck(UXPasteboard.general() != mine && same(UXPasteboard.general().text(), (u8*)"the user's own copy"),
+       "setGeneral(nil): general() is the system clipboard again");
+    UXTextView* back = new UXTextView();
+    back.setText(String.withCString((u8*)""));
+    back.keyDown(keyMod((u16)'v', gUXCommandModifier));
+    ck(same(back.text().cString(), (u8*)"the user's own copy"), "...and Command-V pastes the system's text");
     ux_ak_test_pasteboard_set(keep != (String*)0 ? keep.cString() : (u8*)"");
     Stdio.printf(gFails == (i32)0 ? "PASS: the clipboard (AppKit)\n" : "FAIL: %d check(s)\n", gFails);
     }
