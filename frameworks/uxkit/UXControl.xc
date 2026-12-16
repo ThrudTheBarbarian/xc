@@ -560,7 +560,7 @@ class UXControl : UXView
     i32 selLen;                                  // the selection's length after the caret, in code points, where
                                                  // UXKit keeps it (a drawn field; a native one without the keyboard)
     pointer editor;                              // the backend field-editor bound to buf (GEM: a TEDINFO)
-    u8* place;                                   // placeholder prompt shown while empty (AppKit/Win32; GEM ignores it)
+    u8* place;                                   // placeholder prompt shown while empty (every backend but GEM)
     bool secure;                                 // mask input as a password (AppKit/Win32; GEM shows plain text)
     bool sensitive;                              // shown, but kept from the platform's text services (setSensitive)
     callback onChange void(UXTextField* sender); // per-keystroke hook; never owns its receiver

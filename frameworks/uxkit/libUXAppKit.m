@@ -9982,6 +9982,36 @@ void ux_ak_textview_set_placeholder(int handle, int node, const char* text)
     [tv setNeedsDisplay:YES];
     }
 /* For tests: a text view's placeholder into out; 1 while it shows (the text empty), else 0. */
+/* For tests: the title a native popup shows ("" for none; -1: no popup at the node). */
+int ux_ak_test_popup_title(int handle, int node, char* out, int cap)
+    {
+    if (cap > 0)
+        out[0] = 0;
+    if (node < 0 || node >= UX_MAXN)
+        return -1;
+    NSView* v = g_ctl[handle][node];
+    if (!v || ![v isKindOfClass:[NSPopUpButton class]])
+        return -1;
+    NSString* t = [(NSPopUpButton*)v titleOfSelectedItem];
+    if (t)
+        snprintf(out, cap, "%s", t.UTF8String);
+    return 0;
+    }
+/* For tests: a native field's placeholder ("" for none; -1: no field at the node). */
+int ux_ak_test_field_placeholder(int handle, int node, char* out, int cap)
+    {
+    if (cap > 0)
+        out[0] = 0;
+    if (node < 0 || node >= UX_MAXN)
+        return -1;
+    NSView* v = g_ctl[handle][node];
+    if (!v || ![v isKindOfClass:[NSTextField class]])
+        return -1;
+    NSString* t = [(NSTextField*)v placeholderString];
+    if (t)
+        snprintf(out, cap, "%s", t.UTF8String);
+    return 0;
+    }
 int ux_ak_test_textview_placeholder(int handle, int node, char* out, int cap)
     {
     NSTextView* tv = ak_tv(handle, node);

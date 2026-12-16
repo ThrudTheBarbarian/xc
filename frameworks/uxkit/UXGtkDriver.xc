@@ -286,6 +286,7 @@ GKTree* gGtkDrawTree;
 // (handle, node) — the mac driver's fire-by-peer pattern, verbatim.
 u32 gGtkSegSig[262144];   // [handle*4096 + node] -> the segments last given the native control (nativeSegsSig)
 u32 gGtkPopupSig[262144]; // [handle*4096 + node] -> the items last given the native popup (nativeItemsSig)
+pointer gGtkFieldPlace[262144]; // [handle*4096 + node] -> the placeholder last given a native field (the field's own copy)
 pointer gGtkCtlPeer[262144]; // [handle*4096 + node] (UX_MAXN in the shim) -> the control's neutral widget
 UXEvent* gGtkClickEvent;
 // A native value control moved: adopt the number into the peer, fire its
@@ -846,6 +847,7 @@ i32 ux_gtk_clip_private_count(void);
 
 void ux_gtk_set_label_selectable(i32 handle, i32 node, i32 on);
 void ux_gtk_set_field_editable(i32 handle, i32 node, i32 on);
+void ux_gtk_set_field_placeholder(i32 handle, i32 node, u8* text);
 class UXGtkDriver : Object<UXViewDriver>
     {
     // A menu item's text for the shim: the title, then a tab and its shortcut as a GTK accelerator
@@ -2343,6 +2345,12 @@ class UXGtkDriver : Object<UXViewDriver>
                 if ((i32)n.kind == (i32)UXKindField && edf != (UXTextField*)0)
                     {
                     ux_gtk_set_field_editable(handle, i, edf.nativeEditable());
+                    // the placeholder as it is now (each setPlaceholder keeps a fresh copy)
+                    if ((pointer)edf.place != gGtkFieldPlace[handle * (i32)4096 + i])
+                        {
+                        ux_gtk_set_field_placeholder(handle, i, edf.place);
+                        gGtkFieldPlace[handle * (i32)4096 + i] = (pointer)edf.place;
+                        }
                     }
                 continue;
                 }
@@ -2394,7 +2402,9 @@ class UXGtkDriver : Object<UXViewDriver>
                     if (sf != (UXTextField*)0)
                         {
                         ux_gtk_set_field_editable(handle, i, sf.nativeEditable());
+                        ux_gtk_set_field_placeholder(handle, i, sf.place); // given before the field existed
                         }
+                    gGtkFieldPlace[handle * (i32)4096 + i] = sf != (UXTextField*)0 ? (pointer)sf.place : (pointer)0;
                     }
                 }
             else if (n.kind == (i32)UXKindCheckbox || n.kind == (i32)UXKindRadio)

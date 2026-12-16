@@ -213,7 +213,10 @@ static void applyAttrs(UXView* v, UXRscDoc* doc, i32 formId, i32 logicalId, i32 
 Gives a control its settings from the document's attributes: a slider's
 `min`, `max` and `value`; a stepper's and its `step`; a progress bar's `total`
 and `completed`; a segmented control's `segments` (`"One|Two|Three"`) and
-`selected`; a combo box's `items` and `text`; a text view's `text`,
+`selected`; a pop-up's `items` (`"One|Two|Three"`, tagged 0, 1, 2) and
+`selected`, which replace the label a classic tree gives it (a pop-up with
+neither starts empty, for the app to fill); a combo box's `items` and `text`;
+a text view's `text`,
 `fontSize` and `monospace` (1 for on); a date picker's `date`, written
 `2026-10-08`; a breadcrumb's `segments` and `separator`; a table's (or
 outline's) `columns`, written `"Name:120|Size:60"`; a collection view's

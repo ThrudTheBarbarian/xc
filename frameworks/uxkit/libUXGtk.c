@@ -1036,6 +1036,13 @@ void ux_gtk_set_field_editable(int handle, int node, int on)
     if (c && GTK_IS_EDITABLE(c) && (gtk_editable_get_editable(GTK_EDITABLE(c)) ? 1 : 0) != (on ? 1 : 0))
         gtk_editable_set_editable(GTK_EDITABLE(c), on ? TRUE : FALSE);
     }
+/* A field's placeholder: the entry's own dimmed prompt, shown while its text is empty. */
+void ux_gtk_set_field_placeholder(int handle, int node, const char* text)
+    {
+    GtkWidget* c = (handle >= 0 && handle < UXGTK_MAXW && node >= 0 && node < UXGTK_MAXN) ? gCtl[handle][node] : NULL;
+    if (c && g_object_class_find_property(G_OBJECT_GET_CLASS(c), "placeholder-text"))
+        g_object_set(G_OBJECT(c), "placeholder-text", text && text[0] ? text : NULL, NULL);
+    }
 /* For tests: 1 selectable (a label), 2 editable (a field); -1 for neither there. */
 int ux_gtk_test_text_flags(int handle, int node)
     {

@@ -9582,7 +9582,19 @@ class UXWin32Driver : Object<UXViewDriver>
         }
     void fieldEditorSetPlaceholder(pointer ed, u8* s)
         {
-        ((W32Field*)ed).place = s;
+        W32Field* f = (W32Field*)ed;
+        f.place = s;
+        // a field already made takes the new cue banner at once (EM_SETCUEBANNER; "" clears it)
+        if (f.ctl != (pointer)0)
+            {
+            u16 wbuf[256];
+            wbuf[0] = (u16)0;
+            if (s != (u8*)0)
+                {
+                MultiByteToWideChar((u32)CP_UTF8, (u32)0, (pointer)s, (i32)-1, (pointer)&wbuf[0], (i32)256);
+                }
+            SendMessageA(f.ctl, (u32)EM_SETCUEBANNER, (pointer)1, (pointer)&wbuf[0]);
+            }
         }
     void fieldEditorSetSecure(pointer ed, i32 on)
         {

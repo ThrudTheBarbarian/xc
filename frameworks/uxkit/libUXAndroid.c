@@ -4614,6 +4614,18 @@ int ux_and_textview_content_height(int handle, int node, int width) {
     if (!check(env, "textview_content_height")) return 0;
     return (int)(px / gDensity + 0.5f);
 }
+/* A field's placeholder: the EditText's hint, shown while its text is empty. */
+void ux_and_set_field_placeholder(int handle, int node, const char* text) {
+    if (handle <= 0 || handle >= UXA_MAXW || node < 0 || node >= UXA_MAXN || !gCtl[handle][node]) return;
+    JNIEnv *env = envNow();
+    jobject v = gCtl[handle][node];
+    if (!(*env)->IsInstanceOf(env, v, gEditCls)) return;
+    jmethodID m = (*env)->GetMethodID(env, gLabelCls, "setHint", "(Ljava/lang/CharSequence;)V");
+    jstring s = (text && text[0]) ? (*env)->NewStringUTF(env, text) : NULL;
+    if (m) (*env)->CallVoidMethod(env, v, m, s);
+    if (s) (*env)->DeleteLocalRef(env, s);
+    check(env, "set_field_placeholder");
+}
 /* A text view's placeholder: EditText's own hint, shown while its text is empty. */
 void ux_and_textview_set_placeholder(int handle, int node, const char* text) {
     JNIEnv *env = envNow();

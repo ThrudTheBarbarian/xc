@@ -52,6 +52,7 @@
 i32 ux_and_boot(i32* w, i32* h);
 void ux_and_set_label_selectable(i32 handle, i32 node, i32 on);
 void ux_and_set_field_editable(i32 handle, i32 node, i32 on);
+void ux_and_set_field_placeholder(i32 handle, i32 node, u8* text);
 void ux_and_appearance_watch(pointer fn);
 void ux_and_motion_watch(pointer fn);  // asked again on resume and configuration change: fn() (uxReducedMotionChanged)
 i32 ux_and_reduced_motion(void);       // Settings.Global animator_duration_scale == 0
@@ -567,6 +568,7 @@ void xgAndTableSelectSet(pointer tbl, i32* rows, i32 n)
 i32 gAndPopupShown[65536];
 u32 gAndSegSig[65536];   // [handle*1024 + node] -> the segments last given the native control (nativeSegsSig)
 u32 gAndPopupSig[65536]; // [handle*1024 + node] -> the items last given the native popup (nativeItemsSig)
+pointer gAndFieldPlace[65536]; // [handle*1024 + node] -> the placeholder last given a native field (the field's own copy)
 void uxAndValueChanged(i32 handle, i32 node, i32 value)
     {
     if (handle < (i32)0 || handle >= (i32)64 || node < (i32)0 || node >= (i32)1024)
@@ -2066,6 +2068,12 @@ class UXAndroidDriver : Object<UXViewDriver>
                 if (n.kind == (i32)UXKindField && edf != (UXTextField*)0)
                     {
                     ux_and_set_field_editable(handle, i, edf.nativeEditable());
+                    // the placeholder as it is now (each setPlaceholder keeps a fresh copy)
+                    if ((pointer)edf.place != gAndFieldPlace[handle * (i32)1024 + i])
+                        {
+                        ux_and_set_field_placeholder(handle, i, edf.place);
+                        gAndFieldPlace[handle * (i32)1024 + i] = (pointer)edf.place;
+                        }
                     }
                 UXTextField* sfld = (UXTextField* ?)(Object*)n.peer;
                 if (n.kind == (i32)UXKindField && sfld != (UXTextField*)0)
@@ -2328,7 +2336,9 @@ class UXAndroidDriver : Object<UXViewDriver>
                     if (sf != (UXTextField*)0)
                         {
                         ux_and_set_field_editable(handle, i, sf.nativeEditable());
+                        ux_and_set_field_placeholder(handle, i, sf.place); // given before the field existed
                         }
+                    gAndFieldPlace[handle * (i32)1024 + i] = sf != (UXTextField*)0 ? (pointer)sf.place : (pointer)0;
                     }
                 }
             // apply the node's INITIAL state to a control created THIS pass —

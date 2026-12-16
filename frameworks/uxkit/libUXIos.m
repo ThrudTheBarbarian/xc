@@ -2292,6 +2292,45 @@ void ux_ios_popup_clear(int handle, int node)
     [gPopupItems[handle * UXIOS_MAXN + node] removeAllObjects];
     popupRebuild((UIButton*)gCtl[handle][node], handle, node, -1);
     }
+/* A native field's placeholder: the grey prompt UITextField shows while its text is empty. */
+void ux_ios_set_field_placeholder(int handle, int node, const char* text)
+    {
+    UITextField* f = (UITextField*)gCtl[handle][node];
+    if (!f || ![f isKindOfClass:UITextField.class])
+        return;
+    f.placeholder = text && text[0] ? [NSString stringWithUTF8String:text] : nil;
+    }
+/* For tests: the title a native popup shows ("" for none; -1: no popup at the node). */
+int ux_ios_test_popup_title(int handle, int node, char* out, int cap)
+    {
+    UIButton* b = (UIButton*)gCtl[handle][node];
+    if (cap > 0)
+        out[0] = 0;
+    if (!b || ![b isKindOfClass:UIButton.class])
+        return -1;
+    [b layoutIfNeeded];
+    NSString* t = b.titleLabel.text;
+    if (@available(iOS 15.0, *))
+        if (b.configuration && b.configuration.title.length > 0)
+            t = b.configuration.title;
+    if (t.length == 0)
+        t = [b titleForState:UIControlStateNormal];
+    if (t)
+        snprintf(out, cap, "%s", t.UTF8String);
+    return 0;
+    }
+/* For tests: a native text field's placeholder ("" for none; -1: no field at the node). */
+int ux_ios_test_field_placeholder(int handle, int node, char* out, int cap)
+    {
+    UITextField* f = (UITextField*)gCtl[handle][node];
+    if (cap > 0)
+        out[0] = 0;
+    if (!f || ![f isKindOfClass:UITextField.class])
+        return -1;
+    if (f.placeholder)
+        snprintf(out, cap, "%s", f.placeholder.UTF8String);
+    return 0;
+    }
 /* For tests: a native popup's item count (-1: none at the node). */
 int ux_ios_test_popup_count(int handle, int node)
     {

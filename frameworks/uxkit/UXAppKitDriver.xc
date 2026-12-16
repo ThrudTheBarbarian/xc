@@ -578,6 +578,7 @@ void xgAKDispatch(i32 kind, i32 x, i32 y, i32 key)
 pointer gAKCtlPeer[262144]; // [handle*4096 + node] (UX_MAXN in the shim) -> the control's neutral widget
 i32 gAKToolbarGen[262144];  // [handle*4096 + node] the toolbar's arrangement the NSToolbar was built from
 u32 gAKSegSig[262144];      // [handle*4096 + node] -> a native segmented control's segments as last given it (nativeSegsSig)
+pointer gAKFieldPlace[262144]; // [handle*4096 + node] -> the placeholder last given a native field (the field's own copy)
 u32 gAKPopupSig[262144];    // [handle*4096 + node] -> a native popup's items as last given it (akPopupSig)
 // A popup's items, as one number: they changed when it does (FNV-1a over the count and the titles).
 u32 akPopupSig(UXPopUpButton* pv)
@@ -3378,6 +3379,7 @@ class UXAppKitDriver : Object<UXViewDriver>
                             {
                             ux_ak_set_field_placeholder(handle, i, f.place);
                             }
+                        gAKFieldPlace[handle * (i32)4096 + i] = f != (AKField*)0 ? (pointer)f.place : (pointer)0;
                         }
                     else
                         {
@@ -3447,6 +3449,13 @@ class UXAppKitDriver : Object<UXViewDriver>
                 if (k == (i32)UXKindField && edf != (UXTextField*)0)
                     {
                     ux_ak_set_field_editable(handle, i, edf.nativeEditable()); // read-only, still selectable
+                    // the placeholder as it is now: setPlaceholder after the field was made reached only
+                    // the toolkit (each call keeps a fresh copy, so a different pointer is a new prompt)
+                    if ((pointer)edf.place != gAKFieldPlace[handle * (i32)4096 + i])
+                        {
+                        ux_ak_set_field_placeholder(handle, i, edf.place != (u8*)0 ? edf.place : (u8*)"");
+                        gAKFieldPlace[handle * (i32)4096 + i] = (pointer)edf.place;
+                        }
                     }
                 }
             }

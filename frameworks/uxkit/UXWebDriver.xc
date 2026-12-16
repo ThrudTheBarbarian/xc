@@ -2046,6 +2046,12 @@ class UXWebDriver : Object<UXViewDriver>
                 ux_draw_text(src, ax + (i32)4, ay + (i32)3,
                              (u8*)"", (i32)0, (i32)0, (i32)0, (i32)0, (i32)0, (i32)0, (i32)255);
                 }
+            else if (f != (WebField*)0 && f.place != (u8*)0 && f.place[0] != (u8)0)
+                {
+                // empty: its placeholder, dimmed, where its text would be
+                ux_draw_text(f.place, ax + (i32)4, ay + (i32)3,
+                             (u8*)"", (i32)0, (i32)0, (i32)0, (i32)150, (i32)150, (i32)150, (i32)255);
+                }
             }
         else if (k == (i32)UXKindTable)
             {

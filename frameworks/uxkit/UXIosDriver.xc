@@ -223,6 +223,7 @@ void ux_ios_textview_set_embedded(i32 handle, i32 node, i32 on);
 void ux_ios_textview_set_spelling(i32 handle, i32 node, i32 flags);
 i32 ux_ios_textview_spelling(i32 handle, i32 node);
 void ux_ios_textview_set_placeholder(i32 handle, i32 node, u8* text);
+void ux_ios_set_field_placeholder(i32 handle, i32 node, u8* text);
 i32 ux_ios_textview_content_height(i32 handle, i32 node, i32 width);
 void ux_ios_textview_set_look(i32 handle, i32 node, i32 bg, i32 ink, i32 caret, i32 sel, i32 size, i32 mono);
 void ux_ios_update_field(i32 handle, i32 node);
@@ -529,6 +530,7 @@ void uxIosShellStart(void)
 i32 gIosPopupShown[65536];
 u32 gIosSegSig[65536];   // [handle*1024 + node] -> the segments last given the native control (nativeSegsSig)
 u32 gIosPopupSig[65536]; // [handle*1024 + node] -> the items last given the native popup (nativeItemsSig)
+u8* gIosFieldPlace[65536]; // [handle*1024 + node] -> the placeholder last given the native field (the field's own copy)
 void uxIosValueChanged(i32 handle, i32 node, i32 value)
     {
     if (handle < (i32)0 || handle >= (i32)64 || node < (i32)0 || node >= (i32)1024)
@@ -1948,6 +1950,13 @@ class UXIosDriver : Object<UXViewDriver>
             {
             ux_ios_set_sensitive(handle, i, sfld.sensitive ? (i32)1 : (i32)0);
             ux_ios_set_field_editable(handle, i, sfld.nativeEditable()); // read-only, still selectable
+            // the placeholder as it is now: setPlaceholder after the field was made (each call keeps
+            // a fresh copy, so a different pointer is a different prompt)
+            if (sfld.place != gIosFieldPlace[handle * (i32)1024 + i])
+                {
+                ux_ios_set_field_placeholder(handle, i, sfld.place);
+                gIosFieldPlace[handle * (i32)1024 + i] = sfld.place;
+                }
             }
         // a label's or button's text as it is now: setTitle after the control was made reached only
         // the toolkit's tree, so the screen (and a snapshot) kept the first text
@@ -2205,7 +2214,10 @@ class UXIosDriver : Object<UXViewDriver>
                     if (sf != (UXTextField*)0)
                         {
                         ux_ios_set_field_editable(handle, i, sf.nativeEditable()); // read-only from the start
+                        // the placeholder given before the field existed (a form's, or the app's)
+                        ux_ios_set_field_placeholder(handle, i, sf.place);
                         }
+                    gIosFieldPlace[handle * (i32)1024 + i] = sf != (UXTextField*)0 ? sf.place : (u8*)0;
                     }
                 }
             else if (n.kind == (i32)UXKindCheckbox)
@@ -2329,6 +2341,9 @@ class UXIosDriver : Object<UXViewDriver>
                         }
                     ux_ios_popup_select(handle, i, pv.nativeSelected());
                     gIosPopupSig[handle * (i32)1024 + i] = pv.nativeItemsSig();
+                    // what it shows now: a slot a closed window left (its handle reused) must not
+                    // pass for this popup's selection
+                    gIosPopupShown[handle * (i32)1024 + i] = pv.nativeSelected() + (i32)1;
                     gIosCtlPeer[handle * (i32)1024 + i] = n.peer;
                     }
                 }

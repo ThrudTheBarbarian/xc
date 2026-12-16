@@ -524,6 +524,22 @@ class UXRsc
                 }
             return;
             }
+        // A pop-up's choices as "A|B|C" (tags 0, 1, 2) and the one it shows: they replace the label
+        // the classic tree gave it.  With none, the app fills it, and finds it empty.
+        UXPopUpButton* pp = (UXPopUpButton* ?)(Object*)v;
+        if (pp != (UXPopUpButton*)0)
+            {
+            u8* items = doc.attrIn(formId, logicalId, theme, (u8*)"items");
+            if (items != (u8*)0)
+                {
+                pp.removeAllItems();
+                if (UXRsc.eachPart(items, (pointer)pp, (i32)5) > (i32)0)
+                    {
+                    pp.selectItem(UXRsc.attrInt(doc, formId, logicalId, theme, (u8*)"selected", (i32)0));
+                    }
+                }
+            return;
+            }
         UXComboBox* cb = (UXComboBox* ?)(Object*)v;
         if (cb != (UXComboBox*)0)
             {
@@ -746,6 +762,9 @@ class UXRsc
                     }
                 else if (to == (i32)3)
                     { ((UXCollectionView*)(Object*)target).addItem((Object*)0, part);
+                    }
+                else if (to == (i32)5)
+                    { ((UXPopUpButton*)(Object*)target).addItem(part, n); // its tag is its place
                     }
                 else
                     { ((UXTabView*)(Object*)target).addTab(part, new UXView()); }
@@ -1396,9 +1415,15 @@ class UXRsc
             {
             // A GEM popup's spec is its label; the menu behind it lives in a linked tree.  Showing
             // the control with its current value beats a hole in the form.
+            // A form drawn without a label (its choices the app's to give) starts empty: an empty
+            // item would be the one a later selectByTag(0) found, and the pop-up would show nothing.
             UXPopUpButton* p = new UXPopUpButton();
-            p.addItem(UXRsc.textOf(o), (i32)0);
-            p.selectItem((i32)0);
+            u8* label = UXRsc.textOf(o);
+            if (label[0] != (u8)0)
+                {
+                p.addItem(label, (i32)0);
+                p.selectItem((i32)0);
+                }
             return (UXView*)p;
             }
         if (t == (i32)UXR_T_BOX || t == (i32)UXR_T_BOXCHAR)
