@@ -2117,6 +2117,24 @@ static NSString* XTDescribeNodeKind(XTASTNodeKind k)
 |* integer-extend EVERY non-pointer param — including an Agg, emitting the
 |* nonsense `ZExt %agg` from the argument's pointer width.
 \****************************************************************************/
+// An array passed to a parameter that takes the array BY VALUE (a block's
+// capture of a local array, #1619): its bare name has decayed to the first
+// element's address, so the value the parameter wants is the whole array read
+// through it. Passed as the address, the callee copied the pointer's bytes and
+// what lay beyond them. nil when `av` is no decayed array. As the port's
+// coerceArg.
+- (nullable XTIRValue*)arrayValueArg:(XTIRValue*)av ofASTType:(XTType*)srcAST toAgg:(XTIRType*)dstIR
+    {
+    if (!av || !srcAST || dstIR.kind != XTIRTypeKindAgg || av.type.kind != XTIRTypeKindPtr)
+        return nil;
+    if (srcAST.kind != XTTypeKindArray || ![srcAST isKindOfClass:[XTArrayType class]])
+        return nil;
+    XTIRValue* at = [self emitInsnOpcode:XTIROpBitcast
+                                  result:[XTIRType ptrToType:dstIR window:XTIRWindowUnbanked]
+                                operands:@[ [XTIROperand useWithValueId:av.valueId] ]];
+    return [self emitLoad:at pointeeType:dstIR];
+    }
+
 - (void)widenBoundArgAt:(NSUInteger)idx
                      in:(NSMutableArray<XTIRValue*>*)args
               ofASTType:(XTType*)srcAST
@@ -2124,6 +2142,12 @@ static NSString* XTDescribeNodeKind(XTASTNodeKind k)
     {
     if (idx >= args.count)
         return;
+    XTIRValue* whole = [self arrayValueArg:args[idx] ofASTType:srcAST toAgg:dstIR];
+    if (whole)
+        {
+        args[idx] = whole;
+        return;
+        }
     XTFunctionType* sig = [self fnSignatureForWidening:srcAST];
     if (!sig)
         return;
@@ -2161,6 +2185,9 @@ static NSString* XTDescribeNodeKind(XTASTNodeKind k)
     // other aggregate is already the value the callee wants.
     if (dstIR.kind == XTIRTypeKindAgg)
         {
+        XTIRValue* whole = [self arrayValueArg:av ofASTType:srcAST toAgg:dstIR];
+        if (whole)
+            return whole;
         if (dstAST.boundMethodSignature == nil)
             return av;
         XTFunctionType* wsig = [self fnSignatureForWidening:srcAST];

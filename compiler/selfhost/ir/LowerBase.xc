@@ -8037,6 +8037,19 @@ class ClassInfo
         // and a bound method share one parameter type with no second ABI.
         if (IRType.isAgg(dstIr))
             {
+            // An array passed to a parameter that takes the array BY VALUE (a
+            // block's capture of a local array, #1619): its bare name has
+            // decayed to the first element's address, so the value the
+            // parameter wants is the whole array read through it. Passed as
+            // the address, the callee copied the pointer's bytes and what lay
+            // beyond them.
+            if (isArrayLike(stripQual(srcAst)) && isArrayLike(stripQual(dstAst)) && isPtrIr(v.ty()))
+                {
+                Array* bops = new Array();
+                bops.add((Object*)IROperand.useVal(v));
+                IRValue* at = emit(String.withCString("Bitcast"), ptrTo(dstIr), bops);
+                return loadThroughIr(at, dstIr);
+                }
             if (isBoundSig(stripQual(dstAst)) && isFnPointer(srcAst))
                 {
                 refuseVariadicWiden(v, srcAst);
