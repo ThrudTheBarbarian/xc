@@ -19759,12 +19759,21 @@ class ClassInfo
             // A stack instance is only ever reached through its self-pointer,
             // which is handed to every method it calls — so it escapes for the
             // same reason an `&`-taken local does.
-            bool escBase = _ampTaken.has(name) || _vaCursors.has(name) || (_arrayElem.get((Hashable*)name) != 0 && !_asmNamed.has(name));
-            bool esc = escBase || _valueClass.get((Hashable*)name) != 0;
             // One slot per DECLARATION of the name — a name declared twice in
             // two blocks is two locals, and giving them one slot makes the
             // second's width and contents overwrite the first's.
             Array* decls = (Array*)_pinDeclTys.get((Hashable*)name);
+            // An array escapes when ANY declaration of the name is one, as the
+            // reference's arrayLocalNames says: _arrayElem alone lost the name
+            // where a class-value declaration of it came last (xt6502), and
+            // the outer array went unmarked (#1588).
+            bool anyArray = _arrayElem.get((Hashable*)name) != 0;
+            if (!anyArray && decls != (Array*)0)
+                for (u32 q = (u32)0; q < decls.count(); q = q + (u32)1)
+                    if (isArrayLike(stripQual((String*)decls.get(q))))
+                        anyArray = true;
+            bool escBase = _ampTaken.has(name) || _vaCursors.has(name) || (anyArray && !_asmNamed.has(name));
+            bool esc = escBase || _valueClass.get((Hashable*)name) != 0;
 
             // An ARRAY or struct keeps the aggregate walk's spelling and one
             // slot; everything else gets one per declared TYPE, value-class
