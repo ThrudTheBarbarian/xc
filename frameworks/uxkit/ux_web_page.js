@@ -1171,6 +1171,15 @@
     });
     el.addEventListener('keydown', (e) => {
       const mod = isMac ? e.metaKey : e.ctrlKey;
+      // Tab and Shift-Tab: a tab typed, or the toolkit moves the keyboard on (UXTextView.acceptsTab); a
+      // document's block (tabs 2) leaves them to the browser
+      const tabs = t.tabs === undefined ? 1 : t.tabs;
+      if (e.key === 'Tab' && tabs !== 2 && !e.ctrlKey && !e.altKey && !e.metaKey && !t.composing) {
+        e.preventDefault(); e.stopPropagation();
+        if (!e.shiftKey && tabs === 1 && t.el.isContentEditable) document.execCommand('insertText', false, '\t');
+        else tvPush(30, q.id, e.shiftKey ? 21 : 20);
+        return;
+      }
       // the caret trying to leave the text: the toolkit's (a document moves to the block beside it)
       if (t.edges && !mod && !e.altKey && !e.shiftKey && !t.composing) {
         const edge = tvEdge(t, e.key);
@@ -1178,7 +1187,7 @@
       }
       // Control-Tab (Shift-Control-Tab), where the browser lets the page have it: out of the text to a
       // document's next (previous) part
-      if (t.edges && e.key === 'Tab' && e.ctrlKey && !e.altKey && !e.metaKey && !t.composing) {
+      if ((t.edges || tabs !== 2) && e.key === 'Tab' && e.ctrlKey && !e.altKey && !e.metaKey && !t.composing) {
         e.preventDefault(); e.stopPropagation(); tvPush(30, q.id, e.shiftKey ? 16 : 15); return;
       }
       // Command-B, -I, -U (Control off Apple's platforms): the toolkit toggles the style, in every text
@@ -1375,6 +1384,7 @@
       return 1;
     }
     if (q.op === 'edges') { t.edges = !!q.on; return 1; }
+    if (q.op === 'tabs') { t.tabs = q.on; return 1; } // UXTextView.acceptsTab: 1 typed, 0 the toolkit's, 2 the browser's
     if (q.op === 'height') {
       // at the width asked for (the view's, which its frame message may not have brought yet): the
       // editor takes it while it is measured, and its own back

@@ -19,6 +19,15 @@
 #import "UXString.xc"  // UXStr.dup: the accessibility strings are the view's own copies
 #import "UXDragSession.xc" // the drop-target methods (dropUpdated, dropPerform)
 
+// A view in tree t (at index) was hidden or disabled: the application tells the window that owns t, which
+// moves its keyboard on if the keyboard was in that view or under it (UXWindow.keyViewGone).  A hook,
+// because a view must not know what a window is (that import would be a cycle).
+callback gUXKeyViewGoneFn void(UXViewTree* t, u16 index);
+// The keyboard on from the view in tree t at index to the next view that takes it (back, to the one before),
+// as Tab moves it: for a native view that has the platform's keyboard (a text view's Tab), which the
+// window may not know has it (UXWindow.moveFocusFrom).
+callback gUXMoveFocusFromFn void(UXViewTree* t, u16 index, bool forward);
+
 // ---- accessibility: what a screen reader is told about a view --------------------------------
 // A role says what a view is.  UX_ROLE_AUTO (0): what its kind says (a native button is a button,
 // and a drawn view with a label reads as text).
@@ -141,6 +150,8 @@ class UXView : UXResponder
     i8 wantHidden;      // ...setHidden likewise
     UXRect wantFrame;   // the frame it was given while its parent had no tree, used when it is attached
     bool pendingAttach; // in a parent's subviews, waiting for that parent to be attached
+    bool detached;      // taken out of its superview (removeFromSuperview): its tree slot stays, unused
+    bool moving;        // being moved to another superview: not taken out of the window meanwhile
 
     void init(void)
         {
@@ -342,8 +353,11 @@ class UXView : UXResponder
         {
         if (v.superview != (UXView*)0)
             {
+            v.moving = true;
             v.removeFromSuperview();
+            v.moving = false;
             }
+        v.detached = false;
         if (owner == (UXViewTree*)0)
             {
             v.wantFrame = f;
@@ -400,6 +414,11 @@ class UXView : UXResponder
             }
         p.setNeedsDisplay();
         superview = (UXView*)0;
+        detached = true;
+        if (owner != (UXViewTree*)0 && !moving && gUXKeyViewGoneFn)
+            {
+            gUXKeyViewGoneFn(owner, index); // the keyboard does not stay in a view taken out of the window
+            }
         }
 
     // Empty this view.  Removing children one at a time by index is the trap
@@ -567,6 +586,10 @@ class UXView : UXResponder
         if (was != h && superview != (UXView*)0)
             {
             superview.subviewDidChangeHidden(self);
+            }
+        if (h && !was && gUXKeyViewGoneFn)
+            {
+            gUXKeyViewGoneFn(owner, index); // the keyboard does not stay in a view no one can see
             }
         }
     // One of this view's subviews was hidden or shown.  A container that lays its subviews out (a
@@ -746,8 +769,61 @@ class UXView : UXResponder
             wantEnabled = e ? (i8)1 : (i8)0;
             return;
             }
+        bool was = owner.enabledOf(index);
         owner.setEnabledOf(index, e);
         self.setNeedsDisplay();
+        if (!e && was && gUXKeyViewGoneFn)
+            {
+            gUXKeyViewGoneFn(owner, index);
+            }
+        }
+
+    // Whether the keys here go to a native control of the view's own (a native text view), which takes
+    // the platform's focus itself, rather than to the window for the toolkit to deliver.
+    bool keyboardIsNative(void)
+        {
+        return false;
+        }
+
+    // Whether the view is in its window's interface: in a tree, and neither it nor any view above it was
+    // removed from its superview.  A removed view keeps its slot in the tree's table, unused.
+    bool isInWindow(void)
+        {
+        if (owner == (UXViewTree*)0)
+            {
+            return false;
+            }
+        i32 guard = (i32)0;
+        for (UXView* a = self; a != (UXView*)0 && guard < (i32)65536; a = a.superview)
+            {
+            if (a.detached)
+                {
+                return false;
+                }
+            guard = guard + (i32)1;
+            }
+        return true;
+        }
+
+    // Whether the keyboard can come here now.  The view takes it (acceptsFirstResponder), is enabled,
+    // is in its window (isInWindow), and neither it nor any view above it is hidden.  Tab and Shift-Tab stop
+    // only at such views, so a hidden row of a form, or a field in a hidden pane, is passed over, and
+    // a disabled field is too.  A view with no size still counts: a hidden one is hidden, and a view
+    // can be laid out after it takes the keyboard.
+    bool canBecomeKeyView(void)
+        {
+        if (!self.isInWindow() || !self.acceptsFirstResponder() || !self.isEnabled())
+            {
+            return false;
+            }
+        for (UXView* a = self; a != (UXView*)0; a = a.superview)
+            {
+            if (a.isHidden())
+                {
+                return false;
+                }
+            }
+        return true;
         }
 
     // Springs & struts: which edges this view stays glued to, and which dimensions it may stretch,

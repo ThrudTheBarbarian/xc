@@ -633,6 +633,7 @@
     // The words shown, dimmed, while the editor is empty ("" for none).
     ux_tv_set_placeholder: (win, node, p) => tvAsk({ op: 'placeholder', id: win * 4096 + node, text: cstr(p) }),
     ux_tv_set_edges: (win, node, on) => tvAsk({ op: 'edges', id: win * 4096 + node, on }),
+    ux_tv_set_tabs: (win, node, on) => tvAsk({ op: 'tabs', id: win * 4096 + node, on }),
     ux_tv_focus_drawn: (win) => tvAsk({ op: 'drawnFocus', id: win * 4096 }),
     ux_tv_content_height: (win, node, w) => tvAsk({ op: 'height', id: win * 4096 + node, w }),
     // THE HTML VIEW (UXHTMLView): a sandboxed <iframe> on the page (ux_web_page.js).  Parts are staged

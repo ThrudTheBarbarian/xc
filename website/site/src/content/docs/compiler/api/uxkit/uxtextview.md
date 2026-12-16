@@ -67,7 +67,7 @@ content clears a find.
 
 ## Topics
 
-[indexAtPoint](#indexatpoint--caretrectat) · [caretRectAt](#indexatpoint--caretrectat) · [setAttributedText](#setattributedtext) · [setText](#settext) · [attributedText](#attributedtext) · [text](#text) · [htmlText](#htmltext--sethtmltext) · [setHTMLText](#htmltext--sethtmltext) · [length](#length) · [selectedRange](#selectedrange) · [setSelectedRange](#setselectedrange) · [focus](#focus) · [insertText](#inserttext) · [toggleBold](#togglebold--toggleitalic--toggleunderline--togglestrikethrough) · [toggleItalic](#togglebold--toggleitalic--toggleunderline--togglestrikethrough) · [toggleUnderline](#togglebold--toggleitalic--toggleunderline--togglestrikethrough) · [toggleStrikethrough](#togglebold--toggleitalic--toggleunderline--togglestrikethrough) · [setLink](#setlink) · [linkAt](#linkat--selectionlink--linkrange) · [selectionLink](#linkat--selectionlink--linkrange) · [linkRange](#linkat--selectionlink--linkrange) · [quoteLevel](#quotelevel--setquotelevel) · [setQuoteLevel](#quotelevel--setquotelevel) · [increaseQuoteLevel](#increasequotelevel--decreasequotelevel) · [decreaseQuoteLevel](#increasequotelevel--decreasequotelevel) · [listKind](#listkind) · [toggleList](#togglelist) · [setColor](#setcolor) · [setHighlight](#sethighlight) · [setFontFamily](#setfontfamily) · [setFontSize](#setfontsize) · [setAlignment](#setalignment) · [alignmentOfSelection](#setalignment) · [headingLevel](#headinglevel--setheading) · [setHeading](#headinglevel--setheading) · [indentLevel](#indentlevel--setindentlevel--indent--outdent) · [setIndentLevel](#indentlevel--setindentlevel--indent--outdent) · [indent](#indentlevel--setindentlevel--indent--outdent) · [outdent](#indentlevel--setindentlevel--indent--outdent) · [selectionStyle](#selectionstyle) · [setBackgroundColor](#setbackgroundcolor--setink--setcaretcolor--setselectioncolor) · [setInk](#setbackgroundcolor--setink--setcaretcolor--setselectioncolor) · [setCaretColor](#setbackgroundcolor--setink--setcaretcolor--setselectioncolor) · [setSelectionColor](#setbackgroundcolor--setink--setcaretcolor--setselectioncolor) · [setDefaultFontSize](#setdefaultfontsize) · [setMonospace](#setmonospace) · [setSpellChecking](#setspellchecking--setgrammarchecking) · [setGrammarChecking](#setspellchecking--setgrammarchecking) · [checkSpellingNow](#checkspellingnow) · [showSpellingPanel](#showspellingpanel--selectnextmisspelling) · [selectNextMisspelling](#showspellingpanel--selectnextmisspelling) · [setPlaceholder](#setplaceholder) · [showsPlaceholder](#showsplaceholder) · [wordCount](#wordcount--charactercount) · [characterCount](#wordcount--charactercount) · [setCountLabel](#setcountlabel) · [undo](#undo--redo) · [redo](#undo--redo) · [canUndo](#canundo--canredo) · [canRedo](#canundo--canredo) · [delegate](#delegate)
+[indexAtPoint](#indexatpoint--caretrectat) · [caretRectAt](#indexatpoint--caretrectat) · [setAttributedText](#setattributedtext) · [setText](#settext) · [attributedText](#attributedtext) · [text](#text) · [htmlText](#htmltext--sethtmltext) · [setHTMLText](#htmltext--sethtmltext) · [length](#length) · [selectedRange](#selectedrange) · [setSelectedRange](#setselectedrange) · [focus](#focus) · [setAcceptsTab](#setacceptstab--acceptstab) · [acceptsTab](#setacceptstab--acceptstab) · [insertText](#inserttext) · [toggleBold](#togglebold--toggleitalic--toggleunderline--togglestrikethrough) · [toggleItalic](#togglebold--toggleitalic--toggleunderline--togglestrikethrough) · [toggleUnderline](#togglebold--toggleitalic--toggleunderline--togglestrikethrough) · [toggleStrikethrough](#togglebold--toggleitalic--toggleunderline--togglestrikethrough) · [setLink](#setlink) · [linkAt](#linkat--selectionlink--linkrange) · [selectionLink](#linkat--selectionlink--linkrange) · [linkRange](#linkat--selectionlink--linkrange) · [quoteLevel](#quotelevel--setquotelevel) · [setQuoteLevel](#quotelevel--setquotelevel) · [increaseQuoteLevel](#increasequotelevel--decreasequotelevel) · [decreaseQuoteLevel](#increasequotelevel--decreasequotelevel) · [listKind](#listkind) · [toggleList](#togglelist) · [setColor](#setcolor) · [setHighlight](#sethighlight) · [setFontFamily](#setfontfamily) · [setFontSize](#setfontsize) · [setAlignment](#setalignment) · [alignmentOfSelection](#setalignment) · [headingLevel](#headinglevel--setheading) · [setHeading](#headinglevel--setheading) · [indentLevel](#indentlevel--setindentlevel--indent--outdent) · [setIndentLevel](#indentlevel--setindentlevel--indent--outdent) · [indent](#indentlevel--setindentlevel--indent--outdent) · [outdent](#indentlevel--setindentlevel--indent--outdent) · [selectionStyle](#selectionstyle) · [setBackgroundColor](#setbackgroundcolor--setink--setcaretcolor--setselectioncolor) · [setInk](#setbackgroundcolor--setink--setcaretcolor--setselectioncolor) · [setCaretColor](#setbackgroundcolor--setink--setcaretcolor--setselectioncolor) · [setSelectionColor](#setbackgroundcolor--setink--setcaretcolor--setselectioncolor) · [setDefaultFontSize](#setdefaultfontsize) · [setMonospace](#setmonospace) · [setSpellChecking](#setspellchecking--setgrammarchecking) · [setGrammarChecking](#setspellchecking--setgrammarchecking) · [checkSpellingNow](#checkspellingnow) · [showSpellingPanel](#showspellingpanel--selectnextmisspelling) · [selectNextMisspelling](#showspellingpanel--selectnextmisspelling) · [setPlaceholder](#setplaceholder) · [showsPlaceholder](#showsplaceholder) · [wordCount](#wordcount--charactercount) · [characterCount](#wordcount--charactercount) · [setCountLabel](#setcountlabel) · [undo](#undo--redo) · [redo](#undo--redo) · [canUndo](#canundo--canredo) · [canRedo](#canundo--canredo) · [delegate](#delegate)
 
 ### indexAtPoint / caretRectAt
 
@@ -169,6 +169,36 @@ void focus(void)
 ```
 
 Puts the keyboard focus in the view.
+
+### setAcceptsTab / acceptsTab
+
+```c
+void setAcceptsTab(bool on)
+bool acceptsTab(void)
+```
+
+What Tab does in the view. By default it types a tab, as in a letter, and
+Control-Tab moves the keyboard on to the next view (Shift-Control-Tab back to
+the one before). Shift-Tab always moves the keyboard back.
+
+`setAcceptsTab(false)` makes the view work like a form's text area: Tab moves
+the keyboard on too, and types nothing. A view that isn't editable never takes a
+tab: `acceptsTab` is false while `setEditable(false)` holds.
+
+The view is a stop in the window's Tab order like any field
+([`UXWindow.moveFocus`](/compiler/api/uxkit/uxwindow/#movefocus)). When Tab
+brings the keyboard to it, its native view takes the keys. This works the same
+with the native view on every backend:
+
+- **AppKit:** the text view's Tab and Shift-Tab.
+- **Win32:** the RichEdit's Tab key.
+- **GTK:** the text view's key handler.
+- **Web:** the page's editor.
+- **iOS and Android:** a hardware keyboard's Tab.
+
+A document's text blocks ([`UXDocView`](/compiler/api/uxkit/uxdocview/)) are not
+stops of their own: the document takes the keyboard into its blocks, and its
+blocks' Tab keys are as before.
 
 ### hasPlatformFocus
 

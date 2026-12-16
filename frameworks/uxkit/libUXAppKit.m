@@ -426,6 +426,9 @@ void ux_ak_set_file_drop(void* fn)
  * it), the keys it takes go to the toolkit as the content view's do, and Tab moves on through the loop.
  * Clicks pass through it to the content view underneath. */
 static void (*g_focus_fn)(int handle, int node) = NULL;
+/* Whether the drawn view behind a proxy can take the keyboard now (enabled, not hidden, no hidden view
+ * above it): the toolkit's own answer, so AppKit's Tab loop and the toolkit's agree. */
+static int (*g_can_focus_fn)(int handle, int node) = NULL;
 static void ak_keyDown(__unsafe_unretained id self, SEL _cmd, __unsafe_unretained id ev);
 static void ak_keyUp(__unsafe_unretained id self, SEL _cmd, __unsafe_unretained id ev);
 @interface AKFocusProxy : NSView
@@ -444,6 +447,10 @@ static void ak_keyUp(__unsafe_unretained id self, SEL _cmd, __unsafe_unretained 
     }
 - (BOOL)canBecomeKeyView
     {
+    /* The toolkit's answer when it gives one: a proxy is not inside the NSViews of the drawn views
+     * above its view, so hiding one of those hides nothing here by itself. */
+    if (g_can_focus_fn)
+        return g_can_focus_fn(self.handle, self.node) != 0;
     return ![self isHiddenOrHasHiddenAncestor];
     }
 - (BOOL)becomeFirstResponder
@@ -495,6 +502,10 @@ void ux_ak_set_focus_hook(void* fn)
     {
     g_focus_fn = (void (*)(int, int))fn;
     }
+void ux_ak_set_can_focus_hook(void* fn)
+    {
+    g_can_focus_fn = (int (*)(int, int))fn;
+    }
 /* A drawn view's proxy, at its frame (made the first time), shown or hidden as the view is. */
 void ux_ak_focus_proxy_tab(int handle, int node, int takesTab)
     {
@@ -545,6 +556,18 @@ void ux_ak_focus_proxy(int handle, int node, int scrollNode, int x, int y, int w
         }
     if ([p isHidden] != (hidden ? YES : NO))
         [p setHidden:(hidden ? YES : NO)];
+    }
+/* A drawn view, or a view above it, was hidden or shown: its proxy follows (no proxy: nothing). */
+void ux_ak_focus_proxy_hidden(int handle, int node, int hidden)
+    {
+    if (handle <= 0 || handle >= UX_MAXW || node < 0 || node >= UX_MAXN)
+        return;
+    AKFocusProxy* p = g_proxy[handle][node];
+    if (!p || [p isHidden] == (hidden ? YES : NO))
+        return;
+    if (hidden && [p window] && [[p window] firstResponder] == p)
+        [[p window] makeFirstResponder:nil];
+    [p setHidden:(hidden ? YES : NO)];
     }
 /* The toolkit made the view its first responder (a click on it): AppKit's focus follows, so the next
  * Tab goes on from there. */
@@ -8878,6 +8901,16 @@ static BOOL ak_tv_do_command(__unsafe_unretained id self, SEL _cmd, __unsafe_unr
     NSTextView* tv = (NSTextView*)tvObj;
     if (!g_tv_edge)
         return NO;
+    /* Tab and Shift-Tab, whatever is selected: the view types a tab, or the toolkit moves the keyboard on
+     * (UXTextView.acceptsTab); Control-Tab (AppKit's selectNextKeyView: in a text view) out of it */
+    if (cmd == @selector(insertTab:) || cmd == @selector(insertBacktab:) || cmd == @selector(selectNextKeyView:) ||
+        cmd == @selector(selectPreviousKeyView:))
+        {
+        int edge = cmd == @selector(insertTab:) ? 20 : cmd == @selector(insertBacktab:) ? 21
+                 : (cmd == @selector(selectPreviousKeyView:) || (g_tv_key_mods & NSEventModifierFlagShift)) ? 16 : 15;
+        int tg = ak_tv_tag(tv);
+        return g_tv_edge(tg / 1000, tg % 1000, edge) ? YES : NO;
+        }
     NSUInteger at = [tv selectedRange].location, n = [[tv textStorage] length];
     NSUInteger end = at + [tv selectedRange].length;
     int edge = 0;
@@ -8909,10 +8942,6 @@ static BOOL ak_tv_do_command(__unsafe_unretained id self, SEL _cmd, __unsafe_unr
         edge = 1;
     else if (cmd == @selector(moveDown:) && ak_tv_line_of(tv, at) == ak_tv_line_of(tv, n))
         edge = 2;
-    else if (cmd == @selector(selectNextKeyView:)) /* Control-Tab out of the text: a document's next part */
-        edge = (g_tv_key_mods & NSEventModifierFlagShift) ? 16 : 15;
-    else if (cmd == @selector(selectPreviousKeyView:))
-        edge = 16;
     if (!edge)
         return NO;
     int tag = ak_tv_tag(tv);

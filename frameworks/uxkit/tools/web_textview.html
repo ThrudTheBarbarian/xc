@@ -92,6 +92,24 @@
       const mac = /Mac/.test(navigator.platform);
       el.dispatchEvent(new KeyboardEvent('keydown', { key: 'b', metaKey: mac, ctrlKey: !mac, bubbles: true, cancelable: true }));
     }, 50),
+    // Tab: typed in the editor (the view takes tabs by default)
+    tab: () => setTimeout(() => {
+      const el = ed();
+      el.focus();
+      caretAt(lastText(el), lastText(el).length);
+      el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }));
+    }, 50),
+    // Tab again, the view set not to take tabs: the keyboard goes to the next text view, where "x" is typed
+    'tab-out': () => setTimeout(() => {
+      const el = ed();
+      el.focus();
+      el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }));
+      setTimeout(() => {
+        const sv = document.querySelectorAll('.ux-textview')[1];
+        want(document.activeElement === sv, 'Tab did not move the page\'s focus to the next text view');
+        document.execCommand('insertText', false, 'x');
+      }, 150);
+    }, 50),
   };
   globalThis.xccOut = (s) => {
     out.push(s);

@@ -10110,6 +10110,18 @@ class UXWin32Driver : Object<UXViewDriver>
                         return; // consumed: not the RichEdit's (and no WM_CHAR made of it)
                         }
                     }
+                // Tab and Shift-Tab: typed by the RichEdit, or the keyboard moved on, as the text view
+                // says (UXTextView.acceptsTab); taken here, no WM_CHAR is made of it
+                if (msg.message == (u32)WM_KEYDOWN && ktv.tv != (UXTextView*)0 && vk == (u32)$09 &&
+                    (i32)GetKeyState((i32)$11) >= (i32)0 && (i32)GetKeyState((i32)$12) >= (i32)0 &&
+                    ktv.tv.nativeEdge((i32)GetKeyState((i32)$10) < (i32)0 ? (i32)UX_TV_EDGE_BACKTAB : (i32)UX_TV_EDGE_TAB))
+                    {
+                    if (gApp != (UXApplication*)0)
+                        {
+                        gApp.displayIfNeeded();
+                        }
+                    return;
+                    }
                 // Control-Tab (Shift-Control-Tab): out of the text to a document's next (previous)
                 // part, if the toolkit takes it, wherever the caret is; else the RichEdit's
                 if (msg.message == (u32)WM_KEYDOWN && ktv.tv != (UXTextView*)0 && vk == (u32)$09 &&

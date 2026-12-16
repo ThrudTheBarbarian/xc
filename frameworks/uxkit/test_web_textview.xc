@@ -5,7 +5,9 @@
 //   2. the user types " 👋" at the end: the view hears it and its text is read back from the page;
 //   3. the user selects "hello": the view hears it and makes it italic, which the page shows;
 //   4. the user presses the undo key: the italic goes, on the page and in the view;
-//   5. the user presses it again: the typing goes too, as one step.
+//   5. the user presses it again: the typing goes too, as one step;
+//   6. the user presses Tab: a tab is typed (acceptsTab, the default); with setAcceptsTab(false) Tab
+//      moves the keyboard on to the next text view, where the user's typing then goes.
 #import <Stdio.xc>
 #import "UXWebDriver.xc"
 #import "UXApplication.xc"
@@ -62,6 +64,8 @@ bool textIs(UXTextView* tv, u8* want)
 class Steps : Object<UXTextViewDelegate>
     {
     i32 step;
+    UXTextView* first; // the text view the steps are about
+    UXTextView* next;  // the one after it, where Tab moves the keyboard
     void init(void)
         {
         step = (i32)0;
@@ -70,6 +74,25 @@ class Steps : Object<UXTextViewDelegate>
         {
         String* t = tv.text();
         Stdio.printf("TEXT %d: %s\n", step, t.cString());
+        if (step == (i32)7 && tv == first && t.contains(String.withCString((u8*)"\t")))
+            {
+            ck(gWebWin.firstResponder == (UXResponder*)first, "Tab in the editor: a tab typed (acceptsTab), the keyboard stays");
+            first.setAcceptsTab(false);
+            step = (i32)8;
+            Stdio.printf("STEP tab-out\n");
+            return;
+            }
+        if (step == (i32)8)
+            {
+            // the page pressed Tab, then typed "x" where the keyboard was
+            ck(tv == next && textIs(next, (u8*)"x") && gWebWin.firstResponder == (UXResponder*)next,
+               "setAcceptsTab(false), Tab: the keyboard went on to the next text view, and the typing with it");
+            ck(!first.text().contains(String.withCString((u8*)"x")), "...nothing typed in the first");
+            step = (i32)9;
+            Stdio.printf(gFails == (i32)0 ? "PASS: UXTextView in a browser\n" : "FAIL: %d check(s)\n", gFails);
+            gTheApp.stop();
+            return;
+            }
         if (step == (i32)0 && textIs(tv, (u8*)"hello world \U0001F44B"))
             {
             ck(UXTextStyle.at(tv.attributedText(), (i32)6).bold, "the bold survives typing after it");
@@ -121,8 +144,10 @@ class Steps : Object<UXTextViewDelegate>
             ck(tv.htmlText().equals(sh0) && !sh0.contains(String.withCString((u8*)"spellcheck")),
                "spelling: the HTML unchanged and without the attribute");
             UXSpelling.setOnDeviceOnly(true);
-            Stdio.printf(gFails == (i32)0 ? "PASS: UXTextView in a browser\n" : "FAIL: %d check(s)\n", gFails);
-            gTheApp.stop();
+            // Tab: typed here by default, then (setAcceptsTab(false)) on to the next view
+            gWebWin.makeFirstResponder((UXResponder*)tv);
+            step = (i32)7;
+            Stdio.printf("STEP tab\n");
             }
         }
     void selectionDidChange(UXTextView* tv)
@@ -174,6 +199,7 @@ void main(void)
     UXTextView* tv = new UXTextView();
     Steps* steps = new Steps();
     tv.delegate = steps;
+    steps.first = tv;
     win.contentView.addSubview(tv, UXGeom.make((i16)10, (i16)10, (i16)280, (i16)140));
     AttributedString* as = AttributedString.withString(String.withCString((u8*)"hello world"));
     UXTextStyle.setBold(as, true, (i32)6, (i32)5);
@@ -183,6 +209,8 @@ void main(void)
     win.contentView.addSubview(words, UXGeom.make((i16)10, (i16)160, (i16)280, (i16)80));
     words.setSensitive(true);
     words.setPlaceholder((u8*)"Add a note"); // the page checks it shows while the view is empty
+    words.delegate = steps;
+    steps.next = words;
     win.tree.finalise();
     win.displayAll();
     ck(tv.isNative(), "the page made an editor");
@@ -194,7 +222,7 @@ void main(void)
     Stdio.printf("STEP ready\n");
     app.setDelegate(new Starter());
     app.run(); // until the last step stops it
-    if (steps.step != (i32)6)
+    if (steps.step != (i32)9)
         {
         Stdio.printf("FAIL: stopped at step %d\n", steps.step);
         }

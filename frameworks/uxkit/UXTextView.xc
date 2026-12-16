@@ -163,6 +163,10 @@ protocol UXTextViewDelegate
 #define UX_TV_EDGE_BOLD 17
 #define UX_TV_EDGE_ITALIC 18
 #define UX_TV_EDGE_UNDERLINE 19
+// Tab and Shift-Tab, with no other modifier, in a native view: the view decides (acceptsTab) whether
+// Tab is typed or moves the keyboard on; Shift-Tab always moves it back.
+#define UX_TV_EDGE_TAB 20
+#define UX_TV_EDGE_BACKTAB 21
 // Shift with an arrow at the text's edge (the selection's moving end at the first line, the last line,
 // the start or the end): a document extends the selection into the block beside it.
 #define UX_TV_EDGE_EXTEND_UP 11
@@ -202,6 +206,7 @@ class UXTextView : UXView<UXFindable>
     bool spelling;  // misspelled words marked as the user types (setSpellChecking)
     bool grammar;   // ...and grammar, where the platform checks it (setGrammarChecking)
     bool wantsFocus; // focus() before the native view was made: it takes the keyboard once it is
+    bool noTabs;     // Tab moves the keyboard on rather than typing a tab (setAcceptsTab(false))
     bool userSelecting; // true while the selection the delegate hears of is the user's, in the native view
     weak : UXTextViewDelegate* delegate;
     u8* placeholder;          // shown, dimmed, while the text is empty (the view's own copy), or 0
@@ -245,6 +250,7 @@ class UXTextView : UXView<UXFindable>
         readOnly = false;
         sharedUndo = false;
         wantsFocus = false;
+        noTabs = false;
         spelling = true;
         grammar = false;
         }
@@ -1073,10 +1079,24 @@ class UXTextView : UXView<UXFindable>
         readOnly = !on;
         self.pushEditable();
         self.pushSpelling();
+        self.pushAcceptsTab();
         }
     bool isEditable(void)
         {
         return !readOnly;
+        }
+    // Whether Tab types a tab here.  Yes by default in a view the user edits, as in a letter: Tab types
+    // a tab and Control-Tab (Shift-Control-Tab) moves the keyboard on to the next view (back to the one
+    // before).  setAcceptsTab(false) makes the view a form's: Tab moves the keyboard on too.  Shift-Tab
+    // always moves the keyboard back, and a view that is not editable never takes a tab.
+    void setAcceptsTab(bool on)
+        {
+        noTabs = !on;
+        self.pushAcceptsTab();
+        }
+    bool acceptsTab(void)
+        {
+        return !noTabs && !readOnly;
         }
     // Embedded in a larger view that lays it out and scrolls it (a document's text block): no border
     // or bezel, no scroller of its own, no background of its own, and sized by its owner to its
@@ -1085,6 +1105,7 @@ class UXTextView : UXView<UXFindable>
         {
         embedded = on;
         self.pushEmbedded();
+        self.pushAcceptsTab();
         }
     bool isEmbedded(void)
         {
@@ -1355,6 +1376,18 @@ class UXTextView : UXView<UXFindable>
         free((pointer)num);
         }
 
+    void pushAcceptsTab(void)
+        {
+        callback f void(i32 handle, i32 node, i32 on) = &gDriver.textViewSetAcceptsTab;
+        if (f)
+            {
+            if (self.isNative())
+                {
+                // 2: a document's block, whose Tab is the native view's and the document's
+                f(nativeWin, nativeNode, embedded ? (i32)2 : (self.acceptsTab() ? (i32)1 : (i32)0));
+                }
+            }
+        }
     void pushEditable(void)
         {
         callback f void(i32 handle, i32 node, i32 on) = &gDriver.textViewSetEditable;
@@ -1418,6 +1451,7 @@ class UXTextView : UXView<UXFindable>
         nativeNode = node;
         self.pushSensitive();
         self.pushEditable();
+        self.pushAcceptsTab();
         self.pushEmbedded();
         self.pushSpelling();
         self.pushPlaceholder();
@@ -1452,9 +1486,42 @@ class UXTextView : UXView<UXFindable>
         self.fireChange();
         }
 
-    // The native view's caret tried to leave the text (UX_TV_EDGE_*): the delegate's to take.
+    // The native view's caret tried to leave the text (UX_TV_EDGE_*): the delegate's to take.  Tab and
+    // Shift-Tab are the view's own: typed, or the keyboard moved on.  Control-Tab that the delegate (a
+    // document going into its next part) does not take moves the keyboard on as Tab does in a form.
     bool nativeEdge(i32 edge)
         {
+        // a document's text block (embedded): the document and the native view have its keys, as before
+        if (embedded && (edge == (i32)UX_TV_EDGE_TAB || edge == (i32)UX_TV_EDGE_BACKTAB))
+            {
+            return false;
+            }
+        if (edge == (i32)UX_TV_EDGE_TAB || edge == (i32)UX_TV_EDGE_BACKTAB)
+            {
+            if (edge == (i32)UX_TV_EDGE_TAB && self.acceptsTab())
+                {
+                return false; // the native view types it
+                }
+            self.moveKeyboardOn(edge == (i32)UX_TV_EDGE_TAB);
+            return true;
+            }
+        if (!embedded && (edge == (i32)UX_TV_EDGE_NEXT_PART || edge == (i32)UX_TV_EDGE_PREVIOUS_PART))
+            {
+            bool took = false;
+            if (delegate != (UXTextViewDelegate*)0)
+                {
+                callback pf bool(UXTextView * tv, i32 e) = &delegate.textViewEdge;
+                if (pf)
+                    {
+                    took = pf(self, edge);
+                    }
+                }
+            if (!took)
+                {
+                self.moveKeyboardOn(edge == (i32)UX_TV_EDGE_NEXT_PART);
+                }
+            return true;
+            }
         if (edge >= (i32)UX_TV_EDGE_BOLD && edge <= (i32)UX_TV_EDGE_UNDERLINE) // Command-B, -I, -U
             {
             if (readOnly)
@@ -1532,9 +1599,31 @@ class UXTextView : UXView<UXFindable>
     // arrows, Home and End (Shift extends the selection), a click and a drag, the wheel, the clipboard
     // and the undo keys (Control-Z, Shift-Control-Z, Control-Y), a run of typing being one step.
 
+    // The keyboard comes here by Tab as to any field: to the native view, where there is one, through
+    // becomeFirstResponder.  A document's native text block is not a stop of the window's own: the
+    // document takes the keyboard into its blocks.
     bool acceptsFirstResponder(void)
         {
-        return !self.isNative();
+        return !(embedded && self.isNative());
+        }
+    bool keyboardIsNative(void)
+        {
+        return self.isNative();
+        }
+    // Having the keyboard, Tab is this view's to type (acceptsTab), not the window's; a document's block
+    // leaves it to the document.
+    bool takesTabKey(void)
+        {
+        return !embedded && self.acceptsTab();
+        }
+    // The keyboard on to the next view that takes it (back, to the one before), from this one, as the
+    // window's Tab moves it.
+    void moveKeyboardOn(bool forward)
+        {
+        if (owner != (UXViewTree*)0 && gUXMoveFocusFromFn)
+            {
+            gUXMoveFocusFromFn(owner, index, forward);
+            }
         }
 
     // The drawn view's default size.
@@ -2004,6 +2093,13 @@ class UXTextView : UXView<UXFindable>
         if (ascii == (i32)13 || ascii == (i32)10)
             {
             self.typeText(String.withCString((u8*)"\n"));
+            return;
+            }
+        // Tab types a tab where the view takes it (acceptsTab); else, and Shift-Tab and Control-Tab
+        // always, it goes up the chain to the window, which moves the keyboard on
+        if (ascii == (i32)UX_KEY_TAB && !shift && ((u16)e.modifiers & (u16)(UX_MOD_CTRL | UX_MOD_ALT)) == (u16)0 && self.takesTabKey())
+            {
+            self.typeText(String.withCString((u8*)"\t"));
             return;
             }
         if (ascii >= (i32)32 && ascii < (i32)127 && !ctrl)
@@ -3101,6 +3197,10 @@ class UXTextView : UXView<UXFindable>
         bool took = super.becomeFirstResponder();
         if (took)
             {
+            if (self.isNative() && self.hasPlatformFocus() != (i32)1)
+                {
+                self.focus(); // the native view takes the keys (Tab into it, or the app's own move)
+                }
             self.postSelectionChange();
             }
         return took;

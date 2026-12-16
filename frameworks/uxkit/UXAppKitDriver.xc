@@ -1143,6 +1143,8 @@ i32 ux_ak_clip_count(void);
 void ux_ak_set_label_selectable(i32 handle, i32 node, i32 on);
 void ux_ak_set_field_editable(i32 handle, i32 node, i32 on);
 void ux_ak_set_focus_hook(pointer fn);
+void ux_ak_set_can_focus_hook(pointer fn);
+void ux_ak_focus_proxy_hidden(i32 handle, i32 node, i32 hidden);
 void ux_ak_set_edit_hook(pointer fn);
 // scrollNode: the nearest realized scroll view it is inside (the proxy goes in its document), or -1
 void ux_ak_focus_proxy(i32 handle, i32 node, i32 scrollNode, i32 x, i32 y, i32 w, i32 h, i32 hidden);
@@ -1183,10 +1185,26 @@ void xgAKViewFocus(i32 handle, i32 node)
         return;
         }
     UXView* v = (UXView* ?)w.tree.viewAt((u16)node);
-    if (v != (UXView*)0 && v.acceptsFirstResponder())
+    if (v != (UXView*)0 && v.canBecomeKeyView())
         {
         w.makeFirstResponder(v);
         }
+    }
+// AppKit's Tab loop asks whether a drawn view's proxy is a stop: a disabled view, or one in a hidden
+// view that has no NSView of its own to hide the proxy with, is not.
+i32 xgAKViewCanFocus(i32 handle, i32 node)
+    {
+    if (gApp == (UXApplication*)0)
+        {
+        return (i32)1;
+        }
+    UXWindow* w = gApp.windowWithHandle(handle);
+    if (w == (UXWindow*)0 || node < (i32)0 || node >= (i32)w.tree.length())
+        {
+        return (i32)0;
+        }
+    UXView* v = (UXView* ?)w.tree.viewAt((u16)node);
+    return v != (UXView*)0 && v.canBecomeKeyView() ? (i32)1 : (i32)0;
     }
 class UXAppKitDriver : Object<UXViewDriver>
     {
@@ -1216,6 +1234,7 @@ class UXAppKitDriver : Object<UXViewDriver>
         ux_ak_set_reopen_hook((pointer)&uxAppReopened);          // the Dock icon clicked
         ux_ak_set_status_hook((pointer)&ux_status_clicked);      // a status item clicked
         ux_ak_set_focus_hook((pointer)&xgAKViewFocus);             // Tab onto a drawn view
+        ux_ak_set_can_focus_hook((pointer)&xgAKViewCanFocus);      // ...only one that can take it now
         ux_ak_set_edit_hook((pointer)&xgAKEditRole);               // the Edit menu to a drawn view
         ux_ak_set_table_swipe_hooks((pointer)&xgAKSwipeCount, (pointer)&xgAKSwipeTitle, (pointer)&xgAKSwipeColor, (pointer)&xgAKSwipeStyle,
                                     (pointer)&xgAKSwipeChose);
@@ -1979,6 +1998,7 @@ class UXAppKitDriver : Object<UXViewDriver>
             {
             ux_ak_set_control_hidden(t.win, i, self.effectiveHidden(h, i));
             }
+        ux_ak_focus_proxy_hidden(t.win, i, self.effectiveHidden(h, i)); // a drawn view's place in the Tab loop
         i32 c = (i32)t.nodes[i].head;
         i32 guard = (i32)0;
         while (c >= (i32)0 && c < t.count && guard <= t.count)

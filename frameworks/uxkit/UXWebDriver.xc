@@ -1777,6 +1777,10 @@ class UXWebDriver : Object<UXViewDriver>
         {
         ux_tv_set_editable(handle, node, on);
         }
+    void textViewSetAcceptsTab(i32 handle, i32 node, i32 on)
+        {
+        ux_tv_set_tabs(handle, node, on);
+        }
     void textViewSetEmbedded(i32 handle, i32 node, i32 on)
         {
         ux_tv_set_embedded(handle, node, on);

@@ -169,6 +169,8 @@ class UXApplication : UXResponder
         gUXWindowRoleFn = &self.windowRole;
         gUXWindowRoleStateFn = &self.windowRoleState;
         gUXEditStateFn = &self.editStateChanged;
+        gUXKeyViewGoneFn = &self.keyViewGone;
+        gUXMoveFocusFromFn = &self.moveFocusFrom;
         quitsWithLastWindow = true;
         gUXTrackMouse = &uxTrackMouse;
         gUXBeginDrag = &uxBeginDrag;
@@ -495,6 +497,35 @@ class UXApplication : UXResponder
             return false;
             }
         return gDriver.boot(&screenW, &screenH); // the driver owns its graphics + theme
+        }
+
+    // A view was hidden or disabled (gUXKeyViewGoneFn): the window whose tree it is in moves its
+    // keyboard on if the keyboard was there.
+    void keyViewGone(UXViewTree* t, u16 index)
+        {
+        for (u32 i = (u32)0; i < windows.count(); i = i + (u32)1)
+            {
+            UXWindow* w = (UXWindow*)windows.get(i);
+            if (w.tree == t)
+                {
+                w.keyViewGone((UXView* ?)t.viewAt(index));
+                return;
+                }
+            }
+        }
+
+    // The keyboard on from a view (a native text view's Tab), in the window whose tree it is in.
+    void moveFocusFrom(UXViewTree* t, u16 index, bool forward)
+        {
+        for (u32 i = (u32)0; i < windows.count(); i = i + (u32)1)
+            {
+            UXWindow* w = (UXWindow*)windows.get(i);
+            if (w.tree == t)
+                {
+                w.moveFocusFrom((UXView* ?)t.viewAt(index), forward);
+                return;
+                }
+            }
         }
 
     // ---- the Edit menu ---------------------------------------------------------

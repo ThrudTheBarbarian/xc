@@ -431,8 +431,25 @@ someone inserts a control.
 void moveFocus(bool forward)
 ```
 
-Tab and Shift-Tab. Walks the tree for the next view whose
-[`acceptsFirstResponder`](/compiler/api/uxkit/uxview/) is true.
+Tab and Shift-Tab. Walks the tree for the next view that
+[`canBecomeKeyView`](/compiler/api/uxkit/uxview/#canbecomekeyview): it takes the
+keyboard (`acceptsFirstResponder`), it's enabled, and neither it nor any view
+above it is hidden. So a hidden row of a form, a field in a hidden pane and a
+disabled field are passed over. It wraps round at either end. When no view can
+take the keyboard, focus stays where it is.
+
+The walk goes through the views as they are now: the content view's subviews,
+each followed by its own. A view removed from its superview is never visited,
+though it keeps its slot in the tree's table.
+
+A view that's hidden, disabled or removed while it has the keyboard, or has it
+in a view under it, passes the keyboard on to the next view that can take it, as
+Tab would. If none can, no view has it. A click gives the keyboard only to a view
+that can take it.
+
+A [text view](/compiler/api/uxkit/uxtextview/#setacceptstab--acceptstab) is a
+stop like any field. Its native view takes the keys when Tab brings the
+keyboard to it.
 
 :::tip[Tree order *is* tab order]
 There is no separate tab index. The application builds the tree in the order it

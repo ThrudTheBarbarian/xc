@@ -803,6 +803,11 @@ protocol UXViewDriver
     // height its laid-out text takes at a width (the view's own: the toolkit may not have pushed it to
     // the platform yet), insets included (UXTextView.setEditable, contentHeight).
     optional void textViewSetEditable(i32 handle, i32 node, i32 on);
+    // What Tab does in the native text view (UXTextView.setAcceptsTab), for a backend whose page decides
+    // at once (elsewhere the native view asks, UX_TV_EDGE_TAB): 1 types a tab, 0 reports Tab and Shift-
+    // Tab (UX_TV_EDGE_TAB, UX_TV_EDGE_BACKTAB) for the toolkit to move the keyboard on, 2 leaves them to
+    // the native view (a document's block).
+    optional void textViewSetAcceptsTab(i32 handle, i32 node, i32 on);
     // A text view embedded in a larger view (a document): no border, no scroller, no background of its own.
     optional void textViewSetEmbedded(i32 handle, i32 node, i32 on);
     // Spelling (UX_SPELL_TYPING: misspelled words marked as the user types, with the platform's

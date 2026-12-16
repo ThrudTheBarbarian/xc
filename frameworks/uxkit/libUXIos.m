@@ -4767,13 +4767,16 @@ void ux_ios_textview_set_edge_hook(void* fn)
     return edge ? [self uxReport:edge] : NO;
     }
 /* Control-Tab (Shift-Control-Tab): out of the text to a document's next (previous) part, if the toolkit
- * takes it; wherever the caret is. */
+ * takes it, else to the next view; wherever the caret is.  Tab and Shift-Tab too (UXTextView.acceptsTab). */
 - (BOOL)uxPartKey:(long)code modifiers:(long)mods
     {
     if (@available(iOS 13.4, *))
         {
-        if (code != 0x2B || !(mods & UIKeyModifierControl) || (mods & (UIKeyModifierCommand | UIKeyModifierAlternate)))
+        if (code != 0x2B || (mods & (UIKeyModifierCommand | UIKeyModifierAlternate)))
             return NO;
+        /* plain Tab and Shift-Tab: typed by the view, or the keyboard moved on (UXTextView.acceptsTab) */
+        if (!(mods & UIKeyModifierControl))
+            return [self uxReport:(mods & UIKeyModifierShift) ? 21 : 20];
         return [self uxReport:(mods & UIKeyModifierShift) ? 16 : 15];
         }
     return NO;

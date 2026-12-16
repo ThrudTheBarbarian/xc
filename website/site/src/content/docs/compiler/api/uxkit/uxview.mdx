@@ -64,7 +64,7 @@ so a synthetic test click and a native tap land in the same place.
 **Attachment** · [attachTo](#attachto) · [adoptObject](#adoptobject)
 **Geometry** · [frame](#frame) · [setFrame](#setframe) · [bounds](#bounds) · [absoluteFrame](#absoluteframe)
 **Hierarchy** · [addSubview](#addsubview) · [removeFromSuperview](#removefromsuperview) · [removeAllSubviews](#removeallsubviews)
-**State** · [isHidden](#ishidden--sethidden) · [setHidden](#ishidden--sethidden) · [isEnabled](#isenabled--setenabled) · [setEnabled](#isenabled--setenabled)
+**State** · [isHidden](#ishidden--sethidden) · [setHidden](#ishidden--sethidden) · [isEnabled](#isenabled--setenabled) · [setEnabled](#isenabled--setenabled) · [canBecomeKeyView](#canbecomekeyview) · [isInWindow](#isinwindow)
 **Layout** · [setAutoresizeMask](#setautoresizemask) · [resizeSubviews](#resizesubviews)
 **Drawing** · [drawRect](#drawrect) · [setNeedsDisplay](#setneedsdisplay) · [setNeedsDisplayInRect](#setneedsdisplayinrect) · [renderAt](#renderat)
 **Surfaces** · [setOwnSurface](#setownsurface) · [paintsInOwnSurface](#setownsurface)
@@ -242,6 +242,36 @@ void setEnabled(bool e)
 
 Enablement, stored on the tree node. A disabled control draws greyed and
 consumes no clicks.
+
+Hiding or disabling the view that has the keyboard, or a view above it, moves
+the keyboard on (see [`canBecomeKeyView`](#canbecomekeyview)).
+
+### canBecomeKeyView
+
+```c
+bool canBecomeKeyView(void)
+```
+
+Whether the keyboard can come here now. It's true when the view takes the
+keyboard (`acceptsFirstResponder`), is enabled, is in its window
+(`isInWindow`), and neither it nor any view above it is hidden. Tab and Shift-Tab
+([`UXWindow.moveFocus`](/compiler/api/uxkit/uxwindow/#movefocus)) stop only at
+such views, and so does AppKit's own Tab loop where a view the toolkit draws
+takes part in it.
+
+A view with no size still counts. Hide a view to take it out of the Tab order.
+
+### isInWindow
+
+```c
+bool isInWindow(void)
+```
+
+Whether the view is in its window's interface. It must be in a tree, and neither
+it nor any view above it has been removed from its superview. A removed view
+keeps its slot in the tree's table, but it isn't drawn, hit, listed for
+accessibility or visited by Tab. Adding it back to a view in the same window puts
+it back in.
 
 ### dropUpdated / dropExited / dropPerform
 

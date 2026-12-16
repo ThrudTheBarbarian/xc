@@ -2229,8 +2229,14 @@ class UXTextEdit extends EditText implements TextWatcher {
         }
         return super.onTextContextMenuItem(item);
     }
+    // Tab and Shift-Tab: typed by the view, or the keyboard moved on, as the toolkit's text view says
+    // (UXTextView.acceptsTab).
+    boolean tookTabKey(int code, KeyEvent ev) {
+        if (code != KeyEvent.KEYCODE_TAB || ev.isCtrlPressed() || ev.isAltPressed() || ev.isMetaPressed()) return false;
+        return nativeTvEdge(id, ev.isShiftPressed() ? 21 : 20) != 0;
+    }
     @Override public boolean onKeyDown(int code, KeyEvent ev) {
-        if (tookUndoKey(code, ev) || tookPartKey(code, ev) || tookFormatKey(code, ev)) return true;
+        if (tookUndoKey(code, ev) || tookPartKey(code, ev) || tookFormatKey(code, ev) || tookTabKey(code, ev)) return true;
         if (ev.getMetaState() == 0 && tookEdge(code)) return true; // the toolkit moved on: the key is used
         if (ev.isShiftPressed() && !ev.isCtrlPressed() && !ev.isAltPressed() && !ev.isMetaPressed() && tookExtend(code))
             return true; // the selection went on into the next block: the view does not extend its own

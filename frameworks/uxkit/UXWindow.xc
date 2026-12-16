@@ -1205,9 +1205,11 @@ class UXWindow : UXResponder
         if (r != (UXResponder*)0)
             {
             took = r.becomeFirstResponder();
-            // a drawn view that took the keyboard: the platform's own focus follows (AppKit's Tab loop)
+            // a drawn view that took the keyboard: the platform's own focus follows (AppKit's Tab loop); a
+            // native view has given it to its own control already (becomeFirstResponder)
             UXView* fv = (UXView* ?)(Object*)r;
-            if (took && fv != (UXView*)0 && fv.owner == tree && handle != (i32)0 && gDriver != (UXViewDriver*)0)
+            if (took && fv != (UXView*)0 && fv.owner == tree && handle != (i32)0 && gDriver != (UXViewDriver*)0 &&
+                !fv.keyboardIsNative())
                 {
                 callback f void(i32 handle, i32 node) = &gDriver.viewTookFocus;
                 if (f)
@@ -1290,29 +1292,70 @@ class UXWindow : UXResponder
 
     // Move focus to the next focusable view, wrapping; reversed for Shift-Tab.  Tree
     // order IS tab order: the app builds the tree in the order it wants traversed, and
-    // acceptsFirstResponder() decides who is a stop (a label is not, a field is).
+    // canBecomeKeyView() decides who is a stop: a field is, a label is not, and neither is a
+    // field that is disabled, hidden, or inside a hidden view.  When none is, focus stays.
     void moveFocus(bool forward)
         {
-        u16 n = tree.length();
-        if (n == (u16)0)
+        // the views in tree order: the content view's subviews, each followed by its own, as they are now
+        // (a view removed from the window is not among them, though its slot in the tree's table stays)
+        Array* order = new Array();
+        if (contentView != (UXView*)0 && (contentView.subviews.count() > (u16)0 || tree.length() <= (u16)1))
+            {
+            UXWindow.keyOrder(contentView, order);
+            }
+        else
+            {
+            // a tree from a resource, whose views are bound to its objects without superviews: its
+            // objects' order, which is its tree order
+            for (u16 i = (u16)0; i < tree.length(); i = i + (u16)1)
+                {
+                Object* o = tree.viewAt(i);
+                if (o != (Object*)0)
+                    {
+                    order.add(o);
+                    }
+                }
+            }
+        u32 n = order.count();
+        if (n == (u32)0)
             {
             return;
             }
         i32 cur = (i32)-1;
         if (firstResponder != (UXResponder*)0)
             {
-            for (u16 i = (u16)0; i < n; i = i + (u16)1)
+            for (u32 i = (u32)0; i < n; i = i + (u32)1)
                 {
-                if ((Object*)firstResponder == tree.viewAt(i))
+                if ((Object*)firstResponder == order.get(i))
                     {
                     cur = (i32)i;
                     break;
                     }
                 }
             }
+        // the keyboard in a view no longer in the window: on from where that view's slot was
+        if (cur < (i32)0)
+            {
+            UXView* gone = (UXView* ?)(Object*)firstResponder;
+            if (gone != (UXView*)0 && gone.owner == tree)
+                {
+                for (u32 i = (u32)0; i < n; i = i + (u32)1)
+                    {
+                    if (((UXView*)order.get(i)).index > gone.index)
+                        {
+                        cur = forward ? (i32)i - (i32)1 : (i32)i;
+                        break;
+                        }
+                    }
+                if (cur < (i32)0)
+                    {
+                    cur = forward ? (i32)n - (i32)1 : (i32)n;
+                    }
+                }
+            }
         i32 step = forward ? (i32)1 : (i32)-1;
         i32 idx = cur;
-        for (u16 k = (u16)0; k < n; k = k + (u16)1)
+        for (u32 k = (u32)0; k < n; k = k + (u32)1)
             {
             idx = idx + step;
             if (idx < (i32)0)
@@ -1323,11 +1366,53 @@ class UXWindow : UXResponder
                 {
                 idx = (i32)0;
                 }
-            UXView* v = (UXView* ?)tree.viewAt((u16)idx);
-            if (v != (UXView*)0 && v.acceptsFirstResponder())
+            UXView* v = (UXView* ?)order.get((u32)idx);
+            if (v != (UXView*)0 && v.canBecomeKeyView())
                 {
                 self.makeFirstResponder(v);
                 return;
+                }
+            }
+        }
+
+    // Tab from v, which has the platform's keyboard though the window may not have heard (a native text
+    // view clicked into): the window's first responder is v first, then the keyboard moves on.
+    void moveFocusFrom(UXView* v, bool forward)
+        {
+        if (v != (UXView*)0 && v.owner == tree && firstResponder != (UXResponder*)v)
+            {
+            self.platformFocused(v);
+            }
+        self.moveFocus(forward);
+        }
+
+    // A view in this window was hidden or disabled.  If the keyboard was in it, or in a view under
+    // it, the keyboard moves on to the next view that can take it, as Tab would, or to none when no
+    // view can, so typing never goes into a field the user cannot see or use.
+    void keyViewGone(UXView* v)
+        {
+        UXView* fr = (UXView* ?)(Object*)firstResponder;
+        if (v == (UXView*)0 || fr == (UXView*)0 || !UXWindow.viewHolds(v, fr) || fr.canBecomeKeyView())
+            {
+            return;
+            }
+        self.moveFocus(true);
+        if (firstResponder == (UXResponder*)fr)
+            {
+            self.makeFirstResponder((UXResponder*)0);
+            }
+        }
+
+    // v and the views under it, in tree order (depth first), onto out.
+    static void keyOrder(UXView* v, Array* out)
+        {
+        out.add((Object*)v);
+        for (u16 i = (u16)0; i < v.subviews.count(); i = i + (u16)1)
+            {
+            UXView* s = (UXView* ?)v.subviews.get(i);
+            if (s != (UXView*)0)
+                {
+                UXWindow.keyOrder(s, out);
                 }
             }
         }
@@ -1591,7 +1676,7 @@ class UXWindow : UXResponder
 
         // Clicking something that wants the keyboard gives it the keyboard.  The WINDOW
         // does this, not the view, so UXView stays ignorant of windows.
-        if (v.acceptsFirstResponder())
+        if (v.canBecomeKeyView())
             {
             self.makeFirstResponder(v);
             }

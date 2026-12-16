@@ -6264,6 +6264,12 @@ static gboolean tv_key(GtkEventControllerKey* k, guint keyval, guint code, GdkMo
         (m & ~GDK_SHIFT_MASK) == GDK_CONTROL_MASK &&
         gTvEdge(hOf(GTK_WIDGET(tv)), nOf(GTK_WIDGET(tv)), (m & GDK_SHIFT_MASK) || keyval == GDK_KEY_ISO_Left_Tab ? 16 : 15))
         return TRUE;
+    /* Tab and Shift-Tab: typed by the view, or the keyboard moved on, as the toolkit's text view says
+     * (UXTextView.acceptsTab) */
+    if ((keyval == GDK_KEY_Tab || keyval == GDK_KEY_ISO_Left_Tab || keyval == GDK_KEY_KP_Tab) && gTvEdge &&
+        (m & ~GDK_SHIFT_MASK) == 0 &&
+        gTvEdge(hOf(GTK_WIDGET(tv)), nOf(GTK_WIDGET(tv)), (m & GDK_SHIFT_MASK) || keyval == GDK_KEY_ISO_Left_Tab ? 21 : 20))
+        return TRUE;
     if (m == 0 && gTvEdge)
         {
         int edge = tv_edge_of(tv, keyval);
