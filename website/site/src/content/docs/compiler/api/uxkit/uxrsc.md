@@ -67,7 +67,7 @@ instance.
 
 ## Topics
 
-[load](#load) · [loadDoc](#loaddoc) · [loadDocAs](#loaddocas) · [selectTree](#selecttree) · [viewFor](#viewfor) · [defaultClassFor](#defaultclassfor) · [classFor](#classfor) · [applyState](#applystate) · [applyText](#applytext) · [textOf](#textof) · [typeName](#typename) · [make](#make) · [makeUXKit](#makeuxkit) · [applyAttrs](#applyattrs) · [autoresizeOf](#autoresizeof) · [attrInt](#attrint) · [intFrom](#intfrom) · [eachPart](#eachpart) · [eachColumn](#eachcolumn) · [dateFrom](#datefrom) · [registerObjectFactory](#registerobjectfactory) · [registerViewFactory](#registerviewfactory)
+[load](#load) · [loadDoc](#loaddoc) · [loadDocAs](#loaddocas) · [selectTree](#selecttree) · [viewFor](#viewfor) · [defaultClassFor](#defaultclassfor) · [classFor](#classfor) · [applyState](#applystate) · [applyText](#applytext) · [textOf](#textof) · [typeName](#typename) · [make](#make) · [makeUXKit](#makeuxkit) · [applyAttrs](#applyattrs) · [autoresizeOf](#autoresizeof) · [attrInt](#attrint) · [intFrom](#intfrom) · [eachPart](#eachpart) · [eachColumn](#eachcolumn) · [dateFrom](#datefrom) · [timeFrom](#timefrom) · [registerObjectFactory](#registerobjectfactory) · [registerViewFactory](#registerviewfactory)
 
 ### load
 
@@ -194,7 +194,7 @@ static Object* makeUXKit(u8* cls)
 
 UXKit's controls that GEM has no type for, by class name: `UXSlider`,
 `UXStepper`, `UXProgressBar`, `UXSegmentedControl`, `UXComboBox`,
-`UXTextView`, `UXDatePicker`, `UXBreadcrumb`, `UXTableView`,
+`UXTextView`, `UXDatePicker`, `UXTimePicker`, `UXBreadcrumb`, `UXTableView`,
 `UXOutlineView`, `UXCollectionView`, `UXScrollView`, `UXSplitView` and
 `UXTabView`. A `UXScrollView`, `UXSplitView` and `UXTabView` are containers: a
 scroll view builds its designed children into its document view, a split view
@@ -218,7 +218,8 @@ and `completed`; a segmented control's `segments` (`"One|Two|Three"`) and
 neither starts empty, for the app to fill); a combo box's `items` and `text`;
 a text view's `text`,
 `fontSize` and `monospace` (1 for on); a date picker's `date`, written
-`2026-10-08`; a breadcrumb's `segments` and `separator`; a table's (or
+`2026-10-08`; a time picker's `time`, written `14:05` or `14:05:30` (the
+seconds form shows the seconds field); a breadcrumb's `segments` and `separator`; a table's (or
 outline's) `columns`, written `"Name:120|Size:60"`; a collection view's
 `items` (`"One|Two|Three"`), `itemSize` (a square, in pixels) and `spacing`
 (both gaps); a scroll view's `lineHeight`; a split view's `vertical` (1 for
@@ -281,6 +282,15 @@ static UXDate* dateFrom(u8* s)
 ```
 
 The date a `YYYY-MM-DD` value names, or null when it is empty or not a date.
+
+### timeFrom
+
+```c
+static bool timeFrom(u8* s, i32* f)
+```
+
+Reads an `HH:MM` or `HH:MM:SS` value into `f`: hour, minute, second, and 1
+when the seconds form was present. False when it is not a time.
 
 ### registerObjectFactory
 
