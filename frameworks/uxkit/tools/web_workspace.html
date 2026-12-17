@@ -1,0 +1,41 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>running</title>
+<canvas id="ux-canvas" width="200" height="80"></canvas>
+<script>
+  // run_web_workspace.sh's page: the worker run loop; when the app prints DONE, the download
+  // UXWorkspace.openFile asked for is checked here, and the verdict is POSTed back.
+  globalThis.xccConfig = { runLoop: 'worker', workerScript: 'ux_web_browser.js', canvas: '#ux-canvas' };
+  const out = [], seen = {};
+  let fails = 0, reported = false;
+  const ck = (ok, what) => { out.push((ok ? 'ok   ' : 'FAIL ') + what); if (!ok) fails++; };
+  const report = () => {
+    if (reported) return;
+    reported = true;
+    out.push(fails === 0 ? 'PASS: openFile downloads the file' : 'FAIL: ' + fails + ' check(s)');
+    fetch('/result', { method: 'POST', body: out.join('\n') });
+  };
+  const done = () => {
+    const d = globalThis.uxLastDownload;
+    ck(seen.WROTE && seen.WROTE[0] === '1', 'the app wrote its file');
+    ck(seen.OPEN === '1', 'openFile answered true');
+    ck(!!d, 'the page started a download');
+    if (d) {
+      ck(d.name === 'invite.ics', 'under the file\'s own name: "' + d.name + '"');
+      ck(d.type === 'text/calendar', 'as its type: "' + d.type + '"');
+      ck(String(d.size) === seen.WROTE.split(' ')[1], 'all ' + d.size + ' bytes');
+    }
+    ck(seen.MISSING === '0', 'a missing file is false');
+    report();
+  };
+  globalThis.xccOut = (s) => {
+    s = String(s).trim();
+    const m = /^(WROTE|OPEN|MISSING) (.*)$/.exec(s);
+    if (m) seen[m[1]] = m[2];
+    else if (s === 'DONE') setTimeout(done, 500);
+    else out.push(s);
+  };
+  setTimeout(() => { out.push('FAIL: timed out'); fails++; report(); }, 30000);
+</script>
+<script src="ux_web_page.js"></script>
+<script src="test_web_workspace.js"></script>

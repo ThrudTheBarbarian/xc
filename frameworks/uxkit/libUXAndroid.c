@@ -430,6 +430,20 @@ int ux_and_net_watch(int on) {
     if (!check(env, "netWatch")) r = 0;
     return r;
 }
+/* UXWorkspace.openFile: UXBridge.openFile (a view intent, the file shared through UXFileProvider).
+ * 0 when no app takes the type or the APK declares no provider. */
+int ux_and_open_file(const char *path, const char *mime) {
+    JNIEnv *env = envNow();
+    jmethodID m = (*env)->GetStaticMethodID(env, gBridgeCls, "openFile",
+                                            "(Landroid/app/Activity;Ljava/lang/String;Ljava/lang/String;)I");
+    if (!check(env, "openFile") || !m || !path) return 0;
+    jstring p = (*env)->NewStringUTF(env, path), t = (*env)->NewStringUTF(env, mime ? mime : "application/octet-stream");
+    jint r = (*env)->CallStaticIntMethod(env, gBridgeCls, m, gActivity, p, t);
+    if (!check(env, "openFile")) r = 0;
+    (*env)->DeleteLocalRef(env, p);
+    (*env)->DeleteLocalRef(env, t);
+    return r;
+}
 /* ── printing (UXPrint): UXBridge.printImage / printHtml, the end through nativePrintDone ── */
 typedef void (*ux_print_done_fn)(int job, int result);
 static ux_print_done_fn gPrintDone;

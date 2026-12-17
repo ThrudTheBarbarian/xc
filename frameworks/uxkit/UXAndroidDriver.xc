@@ -185,6 +185,7 @@ void uxAndPrintDone(i32 job, i32 result)
     }
 void ux_and_net_set_hook(pointer fn);
 i32 ux_and_net_watch(i32 on);
+i32 ux_and_open_file(u8* path, u8* mime);
 // The bridge's report of the default network, from ConnectivityManager's thread.
 void uxAndNetPath(i32 satisfied, i32 expensive, i32 constrained, i32 interfaces, i32 first)
     {
@@ -913,6 +914,11 @@ class UXAndroidDriver : Object<UXViewDriver>
         }
 
     // ---- boot / windows ------------------------------------------------------
+    // UXWorkspace.openFile: a view intent for the user's app for the type (0: none, or no provider)
+    i32 openFile(u8* path, u8* mime)
+        {
+        return ux_and_open_file(path, mime);
+        }
     // the system clipboard's plain text (UXPasteboard.general)
     bool clipboardSetText(u8* s)
         {

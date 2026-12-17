@@ -113,6 +113,7 @@ void ux_gtk_set_table_menukey_hook(pointer fn);
 void ux_gtk_set_table_key_hook(pointer fn);
 void ux_gtk_table_scroll_to(i32 handle, i32 node, i32 row);
 i32 ux_gtk_open_url(u8* url);
+i32 ux_gtk_open_file(u8* path);
 void ux_gtk_make_outline(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h, pointer peer);
 void ux_gtk_outline_reload(i32 handle, i32 node);
 void ux_gtk_make_label(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h, u8* text);
@@ -1301,6 +1302,11 @@ class UXGtkDriver : Object<UXViewDriver>
     i32 openURL(u8* url)
         {
         return ux_gtk_open_url(url);
+        }
+    // UXWorkspace.openFile: the desktop's default app for the file's type
+    i32 openFile(u8* path, u8* mime)
+        {
+        return ux_gtk_open_file(path);
         }
     i32 authStart(i32 handle, u8* url, u8* scheme, i32 ephemeral, pointer sess)
         {

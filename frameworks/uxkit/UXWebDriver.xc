@@ -20,6 +20,7 @@
 // panels take over), and drag tracking (web-scroll).
 #import <Stdio.xc>
 #import "UXViewDriver.xc"
+#import "UXFileIO.xc"    // openFile reads the file to hand the browser its bytes
 #import "UXMenu.xc"        // uxMenuWillOpen / uxMenuPicked: the menu hooks this driver calls
 #import "UXNotifier.xc" // ux_notify_permission / ux_notify_opened: the page answers through them
 #import "UXCamera.xc"   // ux_camera_event: the page's frames and refusals
@@ -391,6 +392,28 @@ class UXWebDriver : Object<UXViewDriver>
     i32 notifyBadge(i32 n)
         {
         return ux_web_notify((i32)3, n, (u8*)0, (u8*)0);
+        }
+    // UXWorkspace.openFile: a page has no apps of its own, so the browser downloads the file (under
+    // its own name, as the MIME type), and the user opens it from there.
+    i32 openFile(u8* path, u8* mime)
+        {
+        Data* d = UXFileIO.read(path);
+        if (d == (Data*)0)
+            {
+            return (i32)0;
+            }
+        u8* name = path;
+        i32 k = (i32)0;
+        while (path[k] != (u8)0)
+            {
+            if (path[k] == (u8)'/')
+                {
+                name = path + k + (i32)1;
+                }
+            k = k + (i32)1;
+            }
+        ux_web_download(name, mime, d.bytes(), (i32)d.length());
+        return (i32)1;
         }
     // The camera: the page's getUserMedia, sampled into a canvas; ring type 27 for each frame or refusal.
     i32 cameraOpen(i32 facing)

@@ -101,6 +101,7 @@ i32 UXK_ABI_SYM(void)
 #import "UXMarkdown.xc"
 #import "UXOpenPanel.xc"
 #import "UXPasteboard.xc"
+#import "UXWorkspace.xc"
 #import "UXPng.xc"
 #import "UXPopUpButton.xc"
 #import "UXProgressBar.xc"

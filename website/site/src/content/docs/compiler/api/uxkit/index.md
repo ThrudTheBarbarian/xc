@@ -82,6 +82,7 @@ a platform. The platforms are grouped by realm:
 - [`UXStatusItem`](/compiler/api/uxkit/uxstatusitem/)
 - [`UXTimer`](/compiler/api/uxkit/uxtimer/)
 - [`UXWindow`](/compiler/api/uxkit/uxwindow/)
+- [`UXWorkspace`](/compiler/api/uxkit/uxworkspace/)
 
 ## Text & content
 

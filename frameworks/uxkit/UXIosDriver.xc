@@ -84,6 +84,7 @@ i32 ux_ios_notify_request(void);
 i32 ux_ios_notify_post(u8* ident, u8* title, u8* body);
 void ux_ios_notify_remove(u8* ident);
 i32 ux_ios_notify_badge(i32 n);
+i32 ux_ios_open_file(u8* path, u8* mime);
 void ux_ios_set_notify_action_hook(pointer fn);
 i32 ux_ios_notify_supports_actions(void);
 i32 ux_ios_notify_category(u8* ident, u8* spec);
@@ -1170,6 +1171,10 @@ class UXIosDriver : Object<UXViewDriver>
     i32 notifyBadge(i32 n)
         {
         return ux_ios_notify_badge(n);
+        }
+    i32 openFile(u8* path, u8* mime)
+        {
+        return ux_ios_open_file(path, mime);
         }
     i32 notifySupportsActions(void)
         {

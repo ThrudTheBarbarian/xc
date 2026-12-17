@@ -11311,6 +11311,31 @@ void ux_ak_notify_remove(const char* ident)
     [c removePendingNotificationRequestsWithIdentifiers:@[ ak_ns(ident) ]];
     }
 /* The Dock tile's badge: the number, or none for 0. */
+/* UXWorkspace.openFile: the default app for the file's type opens it; 0 when there is none. */
+int ux_ak_open_file(const char* path)
+    {
+    if (!path) return 0;
+    NSURL* url = [NSURL fileURLWithPath:[NSString stringWithUTF8String:path]];
+    NSWorkspace* ws = [NSWorkspace sharedWorkspace];
+    if (!url || ![ws URLForApplicationToOpenURL:url]) return 0;
+    return [ws openURL:url] ? 1 : 0;
+    }
+/* Tests: the pid of the default app for path's type if it is running (0 if not, -1 if there is none);
+ * and quitting one app by its pid (only what the test itself started). */
+int ux_ak_test_default_app_pid(const char* path)
+    {
+    NSURL* app = [[NSWorkspace sharedWorkspace] URLForApplicationToOpenURL:[NSURL fileURLWithPath:[NSString stringWithUTF8String:path]]];
+    if (!app) return -1;
+    NSString* bid = [[NSBundle bundleWithURL:app] bundleIdentifier];
+    for (NSRunningApplication* r in [NSRunningApplication runningApplicationsWithBundleIdentifier:bid])
+        return (int)r.processIdentifier;
+    return 0;
+    }
+int ux_ak_test_quit_pid(int pid)
+    {
+    NSRunningApplication* r = [NSRunningApplication runningApplicationWithProcessIdentifier:(pid_t)pid];
+    return r ? ([r terminate] ? 1 : 0) : 0;
+    }
 int ux_ak_notify_badge(int n)
     {
     [NSApplication sharedApplication];

@@ -938,6 +938,10 @@ protocol UXViewDriver
     optional i32 authStart(i32 handle, u8* url, u8* scheme, i32 ephemeral, pointer sess);
     optional void authCancel(pointer sess);
 
+    // Open a local file with the system's app for its type (UXWorkspace.openFile): 1 when an app was
+    // started or offered, 0 when nothing handles it.  mime is never null (UXWorkspace infers it).
+    optional i32 openFile(u8* path, u8* mime);
+
     // Notifications and the icon badge (UXNotifier): whether the app may notify (UX_NOTIFY_*); ask
     // (1 when asked: the driver calls ux_notify_permission with the answer); show one now; take one
     // away; the badge (1 when shown).  The user opening one is ux_notify_opened(ident).

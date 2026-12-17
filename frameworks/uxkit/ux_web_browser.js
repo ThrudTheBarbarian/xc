@@ -517,6 +517,13 @@
     },
     ux_field_overlay_hide: (token) => { if (globalThis.xccPost) globalThis.xccPost({ uxFieldEnd: token }); },
     // the field's placeholder, shown by the <input> while it is empty ("" for none)
+    // UXWorkspace.openFile: hand the page the bytes to download (a Blob, an <a download>, then revoked)
+    ux_web_download: (np, mp, bp, n) => {
+      const m = U8(), str = (p) => { let e = p >>> 0; while (m[e]) e++; return new TextDecoder().decode(m.slice(p >>> 0, e)); };
+      const msg = { name: str(np), mime: str(mp), bytes: m.slice(bp >>> 0, (bp >>> 0) + (n >>> 0)) };
+      if (globalThis.xccPost) globalThis.xccPost({ uxDownload: msg });
+      else if (globalThis.uxDownload) globalThis.uxDownload(msg);
+    },
     ux_field_set_placeholder: (token, tp) => {
       if (!globalThis.xccPost) return;
       const m = U8(); let e = tp >>> 0; while (m[e]) e++;

@@ -7957,6 +7957,26 @@ int ux_gtk_open_url(const char* url)
     return ok ? 1 : 0;
     }
 
+/* UXWorkspace.openFile: the desktop's default app for the file's type; 0 when there is none. */
+int ux_gtk_open_file(const char* path)
+    {
+    if (!path)
+        return 0;
+    GError* err = NULL;
+    gchar* uri = g_filename_to_uri(path, NULL, &err);
+    if (!uri)
+        {
+        if (err)
+            g_error_free(err);
+        return 0;
+        }
+    gboolean ok = g_app_info_launch_default_for_uri(uri, NULL, &err);
+    if (err)
+        g_error_free(err);
+    g_free(uri);
+    return ok ? 1 : 0;
+    }
+
 /* ── reusing a window's slot ──────────────────────────────────────────────────────────────────────
  * Everything kept per window handle, cleared when the window closes and again when its slot is handed
  * to a new window, so a reused handle starts as a fresh one.  The widgets and controllers went with

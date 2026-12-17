@@ -924,6 +924,27 @@ public class UXBridge implements View.OnClickListener, SeekBar.OnSeekBarChangeLi
                                    == android.net.ConnectivityManager.RESTRICT_BACKGROUND_STATUS_ENABLED;
         nativeNetPath(1, metered ? 1 : 0, saver ? 1 : 0, ifs, netFirstNow());
     }
+    // UXWorkspace.openFile: a view intent for the app the user chose for the type, the file shared
+    // read-only through UXFileProvider.  1 when an app was started; 0 when none takes the type, or
+    // when the APK declares no provider (its manifest must name UXFileProvider, authority
+    // "<package>.uxfiles", grantUriPermissions) -- then the app falls back to Save.
+    public static int openFile(android.app.Activity a, String path, String mime) {
+        if (a == null || path == null) return 0;
+        String auth = a.getPackageName() + ".uxfiles";
+        if (a.getPackageManager().resolveContentProvider(auth, 0) == null) return 0;
+        android.net.Uri u = new android.net.Uri.Builder().scheme("content").authority(auth)
+                .encodedPath(android.net.Uri.encode(path, "/")).build();
+        android.content.Intent i = new android.content.Intent(android.content.Intent.ACTION_VIEW);
+        i.setDataAndType(u, mime != null ? mime : "application/octet-stream");
+        i.addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION | android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+        try {
+            a.startActivity(i);
+            return 1;
+        } catch (android.content.ActivityNotFoundException e) {
+            return 0;
+        }
+    }
+
     static int netWatch(android.app.Activity a, int on) {
         final android.net.ConnectivityManager cm =
             (android.net.ConnectivityManager)a.getSystemService(Context.CONNECTIVITY_SERVICE);
@@ -2566,4 +2587,38 @@ class UXHtmlView extends android.webkit.WebView {
         d.recycle();
         u.recycle();
     }
+}
+
+// UXWorkspace.openFile's file sharing: hands another app a read-only stream on one of this app's own
+// files (its files, cache or external-files folders only), for the content:// address openFile makes.
+// Needs no support library; the APK's manifest declares it.
+class UXFileProvider extends android.content.ContentProvider {
+    @Override public boolean onCreate() { return true; }
+    private java.io.File fileFor(android.net.Uri u) throws java.io.FileNotFoundException {
+        java.io.File f = new java.io.File(u.getPath());
+        try {
+            String c = f.getCanonicalPath();
+            android.content.Context ctx = getContext();
+            java.io.File[] roots = { ctx.getFilesDir(), ctx.getCacheDir(), ctx.getExternalFilesDir(null) };
+            for (java.io.File r : roots)
+                if (r != null && c.startsWith(r.getCanonicalPath() + "/")) return f;
+        } catch (java.io.IOException e) { }
+        throw new java.io.FileNotFoundException(u.toString());
+    }
+    @Override public android.os.ParcelFileDescriptor openFile(android.net.Uri u, String mode) throws java.io.FileNotFoundException {
+        return android.os.ParcelFileDescriptor.open(fileFor(u), android.os.ParcelFileDescriptor.MODE_READ_ONLY);
+    }
+    @Override public String getType(android.net.Uri u) { return null; }
+    @Override public android.database.Cursor query(android.net.Uri u, String[] p, String s, String[] a, String o) {
+        try {
+            java.io.File f = fileFor(u);
+            android.database.MatrixCursor c = new android.database.MatrixCursor(
+                    new String[] { android.provider.OpenableColumns.DISPLAY_NAME, android.provider.OpenableColumns.SIZE });
+            c.addRow(new Object[] { f.getName(), f.length() });
+            return c;
+        } catch (java.io.FileNotFoundException e) { return null; }
+    }
+    @Override public android.net.Uri insert(android.net.Uri u, android.content.ContentValues v) { return null; }
+    @Override public int delete(android.net.Uri u, String s, String[] a) { return 0; }
+    @Override public int update(android.net.Uri u, android.content.ContentValues v, String s, String[] a) { return 0; }
 }

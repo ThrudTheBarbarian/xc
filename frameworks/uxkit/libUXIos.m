@@ -6524,6 +6524,28 @@ void ux_ios_notify_remove(const char* ident)
     [c removeDeliveredNotificationsWithIdentifiers:@[ [NSString stringWithUTF8String:ident] ]];
     [c removePendingNotificationRequestsWithIdentifiers:@[ [NSString stringWithUTF8String:ident] ]];
     }
+/* UXWorkspace.openFile: iOS has no default app, so the "Open in" menu offers the apps that take the
+ * file; 0 when none does.  The controller is kept until the next call (it must outlive the menu). */
+static UIDocumentInteractionController* gOpenDoc;
+int gOpenDocShown; /* tests: the menu was presented */
+int ux_ios_open_file(const char* path, const char* mime)
+    {
+    (void)mime;
+    if (!path || !gWindow) return 0;
+    NSURL* url = [NSURL fileURLWithPath:[NSString stringWithUTF8String:path]];
+    if (!url) return 0;
+    if (gOpenDoc) [gOpenDoc dismissMenuAnimated:NO];
+    gOpenDoc = [UIDocumentInteractionController interactionControllerWithURL:url];
+    UIViewController* top = gWindow.rootViewController;
+    while (top.presentedViewController && !top.presentedViewController.isBeingDismissed)
+        top = top.presentedViewController;
+    UIView* v = top.view ?: gWindow;
+    CGRect r = CGRectMake(CGRectGetMidX(v.bounds), CGRectGetMidY(v.bounds), 1, 1);
+    BOOL ok = [gOpenDoc presentOpenInMenuFromRect:r inView:v animated:YES];
+    if (ok) gOpenDocShown++;
+    return ok ? 1 : 0;
+    }
+int ux_ios_test_open_doc_shown(void) { return gOpenDocShown; }
 /* The home-screen icon's badge: the number, or none for 0. */
 int ux_ios_notify_badge(int n)
     {

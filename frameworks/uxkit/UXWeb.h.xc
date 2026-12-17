@@ -51,6 +51,7 @@ extern void ux_menu_set(u8* json, i32 len);
 // 12-14).  0 where there is no page (the toolkit's own editor carries on).
 extern i32 ux_field_overlay_show(i32 win, i32 token, i32 x, i32 y, i32 w, i32 h, u8* text, i32 secure, i32 cap);
 extern void ux_field_overlay_hide(i32 token);
+extern void ux_web_download(u8* name, u8* mime, u8* bytes, i32 n); // UXWorkspace.openFile: the browser downloads the bytes as name
 extern void ux_field_set_placeholder(i32 token, u8* text); // the field's placeholder on the page's <input> ("" none)
 // That <input>'s selection in code points, set, and typed over: 1 when the page's input for this token
 // answered, 0 when there is none (the toolkit keeps the field's selection then).

@@ -740,6 +740,16 @@
     st.textContent = '.ux-field::placeholder { color: rgb(150,150,150); opacity: 1; }';
     document.head.appendChild(st);
   };
+  // UXWorkspace.openFile on the web: the browser downloads the bytes under the file's name.
+  const uxDownload = (d) => {
+    const url = URL.createObjectURL(new Blob([d.bytes], { type: d.mime || 'application/octet-stream' }));
+    const a = document.createElement('a');
+    a.href = url; a.download = d.name || 'file'; a.style.display = 'none';
+    document.body.appendChild(a); a.click(); a.remove();
+    globalThis.uxLastDownload = { name: a.download, type: d.mime, size: d.bytes.length };  // tests
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+  globalThis.uxDownload = uxDownload;
   const fieldSetPlace = (o) => {
     if (!field || field.token !== o.token) return;
     fieldPlaceCss();
@@ -1791,6 +1801,7 @@
     else if (p && p.uxFieldEnd !== undefined) fieldHide(p.uxFieldEnd);
     else if (p && p.uxFieldText !== undefined) fieldSetText(p.uxFieldText);
     else if (p && p.uxFieldPlace !== undefined) fieldSetPlace(p.uxFieldPlace);
+    else if (p && p.uxDownload !== undefined) uxDownload(p.uxDownload);
     else if (p && p.uxTitle !== undefined) { document.title = p.uxTitle; }
     else if (p && p.uxAcc !== undefined) acc(p.uxAcc);
     else if (p && p.uxTips !== undefined) tips(p.uxTips);

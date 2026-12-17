@@ -6113,6 +6113,20 @@ class UXWin32Driver : Object<UXViewDriver>
         w32WideDone(wu, &wb[0]);
         return (i64)r > (i64)32 ? (i32)1 : (i32)0;
         }
+    // UXWorkspace.openFile: the shell's "open" verb on the file.  Above 32 is success; SE_ERR_NOASSOC
+    // (31: no app for the type) and every other error answer 0.  A '/' in the path becomes '\\'.
+    i32 openFile(u8* path, u8* mime)
+        {
+        u8 nb[1024];
+        i32 k = (i32)0;
+        while (path[k] != (u8)0 && k < (i32)1023)
+            {
+            nb[k] = path[k] == (u8)'/' ? (u8)'\\' : path[k];
+            k = k + (i32)1;
+            }
+        nb[k] = (u8)0;
+        return self.openURL(&nb[0]);
+        }
     i32 authStart(i32 handle, u8* url, u8* scheme, i32 ephemeral, pointer sess)
         {
         return ux_auth_loopback_start(url, sess, &self.openURL);
