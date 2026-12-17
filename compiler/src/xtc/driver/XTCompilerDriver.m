@@ -2136,12 +2136,18 @@ static NSString* libraryAbiId(NSString* output)
             [tt registerType:[[XTType alloc] initWithKind:XTTypeKindClass displayName:nm] forName:nm];
     NSMutableDictionary* impProtoSlots = [NSMutableDictionary dictionary];
     NSMutableDictionary* impMethodSlots = [NSMutableDictionary dictionary];
+    NSMutableDictionary<NSString*, NSString*>* importedFrom = [NSMutableDictionary dictionary];
     for (NSUInteger li = 0; li < xtcLibJsons.count; li++)
         {
         NSString* json = xtcLibJsons[li];
         NSArray<XTASTNode*>* libDecls =
             [XTInterfaceImporter declarationsFromJSON:json
                                         intoTypeTable:tt];
+        // …and which library declared each class, which a redefinition of it
+        // names (#1697). As the port.
+        for (XTASTNode* d in libDecls)
+            if ([d isKindOfClass:[XTClassDeclNode class]] && !importedFrom[((XTClassDeclNode*)d).className])
+                importedFrom[((XTClassDeclNode*)d).className] = xtcLibPaths[li].lastPathComponent;
         // wasm32 multi-module (W2): a library symbol resolves as a wasm
         // import in the LIBRARY's package (`libX.wasm` → package "X"), so
         // the loader can wire each call to that library's exports. Stamp
@@ -2626,6 +2632,7 @@ static NSString* libraryAbiId(NSString* output)
         initWithTypeTable:tt
               diagnostics:_diagnostics];
     sema.allocator = _options.allocator;
+    sema.importedFrom = importedFrom;
     sema.heapBank = arm64 ? 0 : 1;
     // Whole-program devirtualisation is unsound when the program isn't whole,
     // and a `-c` object is no more whole than a `.so`. Compiled as a whole

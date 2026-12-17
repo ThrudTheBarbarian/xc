@@ -1227,14 +1227,21 @@ class FeOptions
             return (IRModule*)0;
             }
         u32 at = (u32)0;
+        Map* importedFrom = new Map();   // class name -> the library that declared it (#1697)
             {
             for (u32 i = (u32)0; i < importedIfaces.count(); i = i + (u32)1)
                 {
                 IfaceImport* im = (IfaceImport*)importedIfaces.get(i);
                 for (u32 j = (u32)0; j < im.decls().count(); j = j + (u32)1)
                     {
-                    program.insertKid(at, (Node*)im.decls().get(j));
+                    Node* d = (Node*)im.decls().get(j);
+                    program.insertKid(at, d);
                     at = at + (u32)1;
+                    // …and which library declared each class, which a
+                    // redefinition of it names (#1697).
+                    if (d.kind() == (u16)nkClassDecl && im.source() != (String*)0
+                        && importedFrom.get((Hashable*)d.name()) == (Object*)0)
+                        importedFrom.set((Hashable*)d.name(), (Object*)im.source());
                     }
                 }
             }
@@ -1293,6 +1300,7 @@ class FeOptions
         injectCInterface(program, o, tokens, pp.preludeFiles(), at);
 
         Sema* sema = Sema.make();
+        sema.setImportedFrom(importedFrom);
         // §4.2 chain slots exist only where the vtable carries the chain word.
         sema.setChainCapable(carriesItable(o));
         // The target's pointer width, for the ptrdiff type of `p - q`. The same
