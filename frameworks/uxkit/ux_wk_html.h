@@ -16,6 +16,9 @@ static ux_html_res_fn g_html_resource = 0;
 static ux_html_link_fn g_html_link = 0;
 static WKContentRuleList* g_html_rules = nil;
 static int g_html_rules_done = 0;
+static int g_html_rules_started = 0; // the compile was asked for (ak_html_rules_start)
+static int g_html_rules_compiled = 0; // …and its completion has run
+static void ak_html_rules_start(void);
 void UX_WK_FN(htmlview_set_hooks)(void* resource, void* link)
     {
     g_html_resource = (ux_html_res_fn)resource;
@@ -110,34 +113,45 @@ static int ak_webkit(void)
         {
         // by dlopen, which a simulator's dyld resolves inside its own runtime root
         state = (dlopen("/System/Library/Frameworks/WebKit.framework/WebKit", RTLD_NOW) && NSClassFromString(@"WKWebView")) ? 1 : -1;
+        // The sandbox's rule list compiles asynchronously: start it now, when WebKit is first
+        // asked for, so the first web view finds it done rather than waiting on it (#1571).
+        if (state > 0)
+            ak_html_rules_start();
         }
     return state > 0;
     }
 // The rule list: block everything, then let cid: and data: (and the page itself) through.  Compiled
-// once; the compile is asynchronous, so the first view waits for it on the run loop.
-static WKContentRuleList* ak_html_rules(void)
+// once, asynchronously: started when WebKit is first loaded (ak_html_rules_start), and the first
+// view waits on the run loop only for whatever of it is left.
+static void ak_html_rules_start(void)
     {
-    if (g_html_rules_done)
-        return g_html_rules;
+    if (g_html_rules_started)
+        return;
+    g_html_rules_started = 1;
     Class store = NSClassFromString(@"WKContentRuleListStore");
     if (!store)
         {
-        g_html_rules_done = 1;
-        return nil;
+        g_html_rules_compiled = 1;
+        return;
         }
     // one rule per scheme: WebKit's rule language has no disjunction (a "(cid|data)" fails to compile)
     NSString* json = @"[{\"trigger\":{\"url-filter\":\".*\"},\"action\":{\"type\":\"block\"}},"
                       "{\"trigger\":{\"url-filter\":\"^cid:\"},\"action\":{\"type\":\"ignore-previous-rules\"}},"
                       "{\"trigger\":{\"url-filter\":\"^data:\"},\"action\":{\"type\":\"ignore-previous-rules\"}},"
                       "{\"trigger\":{\"url-filter\":\"^about:\"},\"action\":{\"type\":\"ignore-previous-rules\"}}]";
-    __block int done = 0;
     [[store defaultStore] compileContentRuleListForIdentifier:@"ux-html-sandbox" encodedContentRuleList:json
                                             completionHandler:^(WKContentRuleList* list, NSError* err) {
                                                 g_html_rules = list;
-                                                done = 1;
+                                                g_html_rules_compiled = 1;
                                             }];
+    }
+static WKContentRuleList* ak_html_rules(void)
+    {
+    if (g_html_rules_done)
+        return g_html_rules;
+    ak_html_rules_start();
     NSDate* limit = [NSDate dateWithTimeIntervalSinceNow:5.0];
-    while (!done && [limit timeIntervalSinceNow] > 0)
+    while (!g_html_rules_compiled && [limit timeIntervalSinceNow] > 0)
         [[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
     g_html_rules_done = 1;
     return g_html_rules;

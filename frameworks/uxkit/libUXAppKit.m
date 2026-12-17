@@ -2332,6 +2332,27 @@ int ux_ak_in_live_resize(int handle)
     }
 
 static void ak_default_menu(void);
+/* The first web view's data store asks LaunchServices, once per process and on the main thread,
+ * which applications open an https URL (WebKit's isFullWebBrowserOrRunningTest), and that can stall
+ * in LaunchServices' sandbox check (#1571).  The same question, asked at launch on a background
+ * queue, warms that path: on an M3 Max the first store took 1.3-1.5 ms on the main thread without
+ * it and 0.6-0.7 ms with it (0.6-1.2 ms against 1.3-6.5 ms at load 70).  No main-thread time, and
+ * no WebKit: an app that never shows a web view pays only the background query. */
+static void ak_warm_launch_services(void)
+    {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        NSWorkspace* ws = [NSWorkspace sharedWorkspace];
+        if (![ws respondsToSelector:@selector(URLsForApplicationsToOpenURL:)])
+            return;
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+            @autoreleasepool
+                {
+                (void)[ws URLsForApplicationsToOpenURL:[NSURL URLWithString:@"https://example.invalid/"]];
+                }
+        });
+    });
+    }
 void ux_ak_boot(void)
     {
     [NSApplication sharedApplication];
@@ -2346,6 +2367,7 @@ void ux_ak_boot(void)
     if ([[NSApp mainMenu] numberOfItems] == 0)
         ak_default_menu(); // until the app sets its own (ux_ak_menu_set_main keeps an Edit menu in it)
     ak_view_class();
+    ak_warm_launch_services();
     }
 
 // ---- windows --------------------------------------------------------------------------------
