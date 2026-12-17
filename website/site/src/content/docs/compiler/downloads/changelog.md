@@ -346,7 +346,10 @@ further down.
   signed with `--sign`, with `--provisioning-profile` (#1185).
 - **`--emit-apk`:** `--uses-permission` (#1134), `--bundle-id` names the
   package, `--manifest-attr` (#1216), and the activity keeps running through
-  a rotation (#1264).
+  a rotation (#1264). `--manifest-fragment <file>` puts a library's elements
+  (a `<provider>`, `<service>`, `<receiver>` or `<meta-data>`) inside the
+  manifest's `<application>`, so a library that needs one ships it beside
+  its `.so` (#1671).
 - **A compile leaves nothing behind in `$TMPDIR`.**
 - **Checked builds name the user's source** at every check site (#1077), and
   `-fbounds-check` counts a block in bytes through a pointer of another size
