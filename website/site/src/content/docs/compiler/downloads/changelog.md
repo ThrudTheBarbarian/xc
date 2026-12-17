@@ -21,7 +21,8 @@ further down.
   `libRuntime` need building again with this compiler. A library now also
   provides the standard-library classes it carries, and a program uses the
   library's copy of them, code and state, its classes' static ivars
-  included, instead of compiling its own (#1695).
+  included, instead of compiling its own (#1695); a program built from other
+  standard-library sources than its library's is refused.
 - **Third-party libraries are found under their ABI version,**
   `lib<Name>-<major>-<minor>.<ext>`, which is also their load name; `libtls`
   is `libtls-1-1` and no longer answers to `libtls` (#1577, #1576). A program
@@ -42,10 +43,11 @@ further down.
   `Range*` is an error naming `*p` (#1530), and a struct is not a class, nor a
   class a struct (#1207).
 - **A local declared twice in one scope, and a method defined twice in one
-  class, are errors** naming the first (#1250). An inner block may still
+  class, are errors** naming the first (#988, #1250). An inner block may still
   declare a name an outer one holds.
 - **A static method has no `self`,** and cannot call an instance method of
-  its class by its bare name: call it on an instance, or make it static.
+  its class by its bare name: call it on an instance, or make it static
+  (#1015).
 - **Class-pointer arithmetic cannot be held in a strong pointer** (#1266):
   `Cell* q = cs + 1;` is an error, since the result points inside an array of
   instances and has no count of its own. It may still be compared, subtracted
@@ -197,6 +199,27 @@ further down.
 - **A library whose interface overloads a method on tensor types broke every
   client:** the client took parts of the overload's name for tensor classes
   it had to write (#1702).
+- **Optimiser and vectoriser:** a sum of `(constant + i)` totalled wrong at
+  `-O2` on arm64 and x86-64 (#1038); an inner store loop ran when its outer
+  loop ran no times (#1012); an accumulator read twice after a collapsed
+  nest read a partial value; a loop count whose `u32` constant had its top
+  bit set lost it.
+- **C: `internal ` and `linkonce_odr ` were deleted from inside string
+  literals** (#1091), and a packed struct's bitfields stored in an odd-width
+  integer crashed the compile (#1672).
+- **Checked builds:** `-fbounds-check` stopped a correct large program, its
+  report giving an address as the element size (#1079), and
+  `-fbounds-check=light` failed to assemble `CoderInflate` (#1059).
+- **WebGPU: a `par` block under `:goal(accuracy)` differed from the CPU's
+  answer;** each sum and difference is rounded on its own now (#967).
+- **wasm32: threads shared one variadic buffer,** so concurrent `printf` or
+  `String.withFormat` calls corrupted each other (#1246).
+- **A free function passed as a callback into a prebuilt library crashed**
+  (a bound method worked) (#1249).
+- **Generics across a library:** an optional protocol method with a generic
+  parameter was left out when the protocol came from a library (#1666), and
+  a block literal with a generic parameter type was refused where that block
+  type was expected (#1673).
 - **x86-64 Linux: a plugin with load-time constructors was refused,**
   "undefined symbol: `__xt_lib_ctors`". A library now runs its constructors
   when it is loaded, as on arm64 Linux, android and win64, so it loads into
