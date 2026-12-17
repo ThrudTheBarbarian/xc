@@ -144,6 +144,26 @@ further down.
   changed the outer one (`i32 x[2]` in a nested block overwrote the outer
   `x`), and a name declared both as a class value and as an array gave the
   array no storage, a crash or a refusal to compile (#1588).
+- **A `static` local array and an ordinary one of the same name in nested
+  blocks shared storage,** or did not compile (#1604).
+- **`y = x` between two fixed-size arrays stored the address of `x` in `y`**
+  instead of copying its elements, and an array of class pointers then
+  crashed. It is now a copy, as a struct assignment is: elements that own
+  something (class pointers, weak references, instances, structs holding
+  them) are assigned one by one, with the retains and releases their own
+  assignment makes (#1624). Copying a struct out of an array element retains
+  the class pointers it holds.
+- **A block's capture of a local array read garbage;** it is a snapshot of
+  the array's elements (#1619).
+- **A struct's array of class pointers did not own its elements:** a copy of
+  the struct did not take them, a store neither retained nor released, and
+  the objects leaked (#1658).
+- **A library whose interface names a block type** its client did not spell
+  itself failed in the client; the interface now carries the block types it
+  names (#1622).
+- **arm64: two functions in one file could define the same local labels**
+  (a rotated loop's exit copies, or names differing only in `$` and `_`),
+  and the file did not assemble (#1628).
 - **`&a[i]` of a local array made with `new` was the variable's address,** not
   the element's (#1557).
 - **C positions past line 65,535 wrapped** in diagnostics, `-Wpar-auto` and the
@@ -172,6 +192,9 @@ further down.
 
 ### Language changes
 
+- **`auto` takes its type from any expression whose type is a block,** a call
+  through a block-typed variable or a library method's block included
+  (#1625).
 - **An integer divide or remainder by zero stops an xc program** on every
   target and in `par` blocks on every device, printing the source position
   and exiting with status 70. It is reported once, however many threads or
@@ -213,6 +236,10 @@ further down.
 
 ### par and the GPU
 
+- **Vulkan on Linux and Android: a GPU run the program need not wait for
+  returns once it is submitted** (one that reduces nothing into a value); the
+  program waits only when it comes back to an array the run writes (#1417,
+  #1602).
 - **wasm32: `par` blocks over heap arrays run where they do on native
   targets.** The runtime finds a large heap array's size from its allocation,
   so a block over an array with no stated size, or over two arrays of
@@ -299,6 +326,10 @@ further down.
 
 ### Tools
 
+- **Clearer messages:** a local array of class instances is refused with an
+  ordinary error, source line and caret (#1564), and `--par-style=auto` says
+  when a loop gets no `par` block on the CPU either, not only on a GPU
+  (#1561).
 - **`--emit-app`** packages a macOS or iOS app bundle (#1182), sealed and
   signed with `--sign`, with `--provisioning-profile` (#1185).
 - **`--emit-apk`:** `--uses-permission` (#1134), `--bundle-id` names the
