@@ -50,6 +50,11 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic, readonly) BOOL noXcArgs;
 @property(nonatomic, readonly, copy, nullable) NSString* runtimeMembersFile;
 @property(nonatomic, readonly, copy, nullable) NSString* runtimeLibFile;
+// --pending-runtime-lib (internal, win64, #1642): the libRuntime a program
+// takes only once it imports an xc library, so one that imports none stays a
+// standalone .exe. The front end takes it, and starts again, at the first.
+@property(nonatomic, readonly, copy, nullable) NSString* pendingRuntimeLibFile;
+- (void)takePendingRuntime;
 // --class-abi-id (internal): the library's class-layout id (#1572), from its
 // final name, which the front end, writing to a temporary file, cannot see.
 @property(nonatomic, readonly, copy, nullable) NSString* classAbiId;

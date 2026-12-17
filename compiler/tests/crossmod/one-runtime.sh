@@ -21,8 +21,11 @@
 #   arm64   built and run here (macOS arm64 host)
 #   android built here, run over adb when a device or emulator is up (an
 #           android program always shares libRuntime.so, pushed beside it)
-#   win64   refused: a program or DLL that links an xc library (no shared
-#           runtime there yet)
+#   win64   built here, run under wine when it is installed (the DLL, and a
+#           program that links it, import libRuntime.dll, which the link
+#           copies beside each; a program that links no xc library stays a
+#           standalone .exe, and an object link of objects that import one
+#           is refused, -flto too)
 #   x86_64  built here (with the row's libRuntime, built for the test when
 #           this tree has none), run here on an x86-64 Linux host, else on
 #           $XTC_X86_HOST / $XTC_LINUX_HOST when reachable
@@ -56,10 +59,10 @@ buildapp() {  # <target> <compiler> <dir> <output>
     ( cd "$d" && "$BIN/$c" -A "$a" -H "$(homefor "$a")" -q -L . -o "$out" "$T/orclient.xc" )
 }
 
-# matrix <target> <libfile> <runner>: each compiler's library, each
+# matrix <target> <libfile> <runner> [program]: each compiler's library, each
 # compiler's program against it, run; the compilers' files compared.
 matrix() {
-    local arch=$1 lib=$2 run=$3 L A got
+    local arch=$1 lib=$2 run=$3 prog=${4:-orclient} L A got
     for L in xcc xcc-xc; do
         buildlib "$arch" "$L" "$TMP/$arch/lib-$L" "$lib" || bad "$arch: $L could not build the library"
     done
@@ -69,18 +72,18 @@ matrix() {
         for A in xcc xcc-xc; do
             local d="$TMP/$arch/$L-$A"
             mkdir -p "$d"; cp "$TMP/$arch/lib-$L"/* "$d/"
-            buildapp "$arch" "$A" "$d" orclient 2>"$d/err" \
-                || { bad "$arch lib=$L app=$A: orclient did not build"; sed 's/^/        /' "$d/err"; continue; }
+            buildapp "$arch" "$A" "$d" "$prog" 2>"$d/err" \
+                || { bad "$arch lib=$L app=$A: $prog did not build"; sed 's/^/        /' "$d/err"; continue; }
             [ -n "$run" ] || continue
-            got=$($run "$d" orclient 2>&1)
+            got=$($run "$d" "$prog" 2>&1)
             [ "$got" = "$WANT" ] || { bad "$arch lib=$L app=$A:"; echo "$got" | sed 's/^/        /'; }
         done
         # The programs are compared on a macOS host. On a Linux host the two
         # compilers' RUNPATH differ for `-L .` (one keeps the relative
         # directory), a difference of their own, not this test's.
         if [ "$(uname -s)" = Darwin ]; then
-            samefiles "$TMP/$arch/$L-xcc" "$TMP/$arch/$L-xcc-xc" orclient \
-                || bad "$arch lib=$L: the two compilers' orclient differs"
+            samefiles "$TMP/$arch/$L-xcc" "$TMP/$arch/$L-xcc-xc" "$prog" \
+                || bad "$arch lib=$L: the two compilers' $prog differs"
         fi
     done
 }
@@ -177,28 +180,75 @@ fi
 refusals android libOrLib.so
 [ $fail = $before ] && echo "PASS  android: one runtime with a library ($WHERE)"
 
-# win64 has no shared runtime yet: a program, and a DLL, that links an xc
-# library is refused, from both compilers in the same words, and nothing is
-# written.
+# win64: the DLL, and a program because it links it, import libRuntime.dll
+# (the row's, built for the test when this tree has none), and each link
+# copies it beside its image, where Windows looks first.
 before=$fail
-d="$TMP/win64"; mkdir -p "$d"
-( cd "$d" && "$BIN/xcc-xc" --emit-lib -A win64 -H "$ROOT" -q -o libOrLib.dll "$T/orlib.xc" ) \
-    || bad "win64: no library to refuse"
-for kind in program dll; do
+run_wine() { ( cd "$1" && WINEDLLOVERRIDES="winedbg.exe=d" WINEDEBUG=-all wine "./$2" 2>/dev/null | tr -d '\r' ); }
+if command -v wine >/dev/null 2>&1; then
+    matrix win64 libOrLib.dll run_wine orclient.exe
+    WHERE="run under wine"
+else
+    matrix win64 libOrLib.dll "" orclient.exe
+    WHERE="built, not run: no wine"
+fi
+for L in xcc xcc-xc; do
+    for f in lib-$L/libRuntime.dll $L-xcc/libRuntime.dll; do
+        cmp -s "$TMP/win64/$f" "$(rowlib win64)" || bad "win64: $f is not the row's libRuntime.dll beside its image"
+    done
+    grep -q 'libRuntime\.dll' "$TMP/win64/$L-xcc/orclient.exe" || bad "win64 lib=$L: the program does not import libRuntime.dll"
+done
+refusals win64 libOrLib.dll
+# A program that links no xc library keeps its runtime: a standalone .exe,
+# with no libRuntime.dll to import or copy.
+d="$TMP/win64/alone"; mkdir -p "$d"
+cat > "$d/alone.xc" <<'XC'
+class Box { i64 v; }
+class Keep { weak : Box* b; }
+void make(Keep* k) { Box* b = new Box(); b.v = 6; k.b = b; }
+i32 main(void)
+    {
+    Keep* k = new Keep();
+    make(k);
+    Stdio.printf("alone: box %s\n", k.b == (Box*)0 ? "gone" : "still set");
+    return 0;
+    }
+XC
+for A in xcc xcc-xc; do
+    mkdir -p "$d/$A"
+    ( cd "$d/$A" && "$BIN/$A" -A win64 -H "$(homefor win64)" -q -o alone.exe ../alone.xc ) \
+        || { bad "win64: $A could not build a program that links no library"; continue; }
+    grep -q 'libRuntime\.dll' "$d/$A/alone.exe" && bad "win64: $A's program that links no library imports libRuntime.dll"
+    [ -e "$d/$A/libRuntime.dll" ] && bad "win64: $A copied libRuntime.dll beside a program that links no library"
+    if command -v wine >/dev/null 2>&1; then
+        got=$(run_wine "$d/$A" alone.exe)
+        [ "$got" = "alone: box gone" ] || bad "win64: $A's standalone program said: $got"
+    fi
+done
+cmp -s "$d/xcc/alone.exe" "$d/xcc-xc/alone.exe" || bad "win64: the two compilers' standalone programs differ"
+# An object link keeps the runtime its objects carry, so objects that import
+# an xc library are refused, -flto too, in the same words, and nothing written.
+d="$TMP/win64/objs"; mkdir -p "$d"; cp "$TMP/win64/lib-xcc"/* "$d/"
+for A in xcc xcc-xc; do
+    ( cd "$d" && "$BIN/$A" -c -A win64 -H "$(homefor win64)" -q -L . -o orclient-$A.o "$T/orclient.xc" ) \
+        || { bad "win64: $A could not compile the client with -c"; continue; }
+done
+for lto in "" -flto; do
     first=
     for A in xcc xcc-xc; do
-        if [ $kind = program ]; then o=orclient-$A.exe; f=; else o=liborclient-$A.dll; f=--emit-lib; fi
-        out=$(cd "$d" && env -u XCC_INTERNAL_TEST_WIN64_TWO_RUNTIMES "$BIN/$A" -A win64 $f -H "$ROOT" -q -L . -o "$o" "$T/orclient.xc" 2>&1) \
-            && bad "win64: $A linked an xc library into a $kind"
+        out=$(cd "$d" && "$BIN/$A" $lto -A win64 -H "$(homefor win64)" -q -L . -o objprog-$A.exe orclient-$A.o 2>&1) \
+            && bad "win64: $A ${lto:-object} link of objects that import an xc library was not refused"
         case "$out" in
-            *"error: libOrLib.dll is an xc library, and on win64 a program cannot share its runtime with one yet, so each would carry its own: build the library's sources into the program instead"*) ;;
-            *) bad "win64: $A did not say why it refused a $kind: $out" ;;
+            *"but a win64 object link cannot record a DLL dependency for them yet"*) ;;
+            *) bad "win64: $A did not say why it refused a ${lto:-plain} object link: $out" ;;
         esac
-        [ -e "$d/$o" ] && bad "win64: $A wrote a $kind it refused"
-        [ -z "$first" ] && first=$out || [ "$out" = "$first" ] || bad "win64: the two compilers refuse a $kind in different words"
+        [ -e "$d/objprog-$A.exe" ] && bad "win64: $A wrote a program it refused"
+        # The library as each compiler recorded it for -L . (one keeps "./").
+        out=${out//.\/libOrLib/libOrLib}
+        [ -z "$first" ] && first=$out || [ "$out" = "$first" ] || bad "win64: the two compilers refuse a ${lto:-plain} object link in different words"
     done
 done
-[ $fail = $before ] && echo "PASS  win64: a program or DLL that links an xc library is refused (no shared runtime yet)"
+[ $fail = $before ] && echo "PASS  win64: one runtime with a library ($WHERE)"
 
 [ $fail = 0 ] && echo "one-runtime: PASS" || echo "one-runtime: $fail failure(s)"
 exit $((fail > 0))

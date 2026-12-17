@@ -9,10 +9,6 @@
 #
 #   bash tests/driver/class-abi.sh
 set -u
-# win64 refuses a program that links an xc library until it shares one
-# runtime with it (#1642); this test checks the DLL mechanics, so it lets
-# them through.
-export XCC_INTERNAL_TEST_WIN64_TWO_RUNTIMES=1
 cd "$(dirname "$0")/../.." || exit 1
 PLAT=$( [ "$(uname -s)" = Darwin ] && echo osx || echo linux )
 XC=${XC:-bin/$PLAT/xcc-xc}
@@ -22,6 +18,10 @@ case "$(uname -s)-$(uname -m)" in
     *) echo "class-abi: skipped (no host row)"; exit 0 ;;
 esac
 W=$(mktemp -d); trap 'rm -rf "${W:?}"' EXIT
+# The win64 row's libRuntime.dll, which a program that links an xc DLL shares
+# (#1642): this tree's, or one built for the test (tests/crossmod/row-home.sh).
+ROOT=$(pwd); BIN=$(cd "$(dirname "$XC")" && pwd); TMP=$W
+. tests/crossmod/row-home.sh
 mkdir -p "$W/lib" "$W/other" "$W/noid"
 printf 'class Foo : Object\n    {\n    static i32 v(void) { return 3; }\n    }\n' > "$W/foo.xc"
 printf '#import <Foo>\n#import "Stdio.xc"\ni32 main(void) { Stdio.printf("%%d\\n", Foo.v()); return 0; }\n' > "$W/main.xc"
@@ -56,8 +56,8 @@ else
 fi
 # win64: the program imports the symbol from the DLL.
 mkdir -p "$W/w"
-if "$XC" -q -A win64 --emit-lib -o "$W/w/libFoo.dll" "$W/foo.xc" > "$W/w.log" 2>&1; then
-    "$XC" -q -A win64 -L "$W/w" -o "$W/w/a.exe" "$W/main.xc" > "$W/w2.log" 2>&1 \
+if "$XC" -q -A win64 -H "$(homefor win64)" --emit-lib -o "$W/w/libFoo.dll" "$W/foo.xc" > "$W/w.log" 2>&1; then
+    "$XC" -q -A win64 -H "$(homefor win64)" -L "$W/w" -o "$W/w/a.exe" "$W/main.xc" > "$W/w2.log" 2>&1 \
         || { echo "FAIL class-abi: the win64 program does not build"; head -3 "$W/w2.log"; fail=1; }
     [ -f "$W/w/a.exe" ] && { grep -aq "__xcc_class_abi_2_Foo" "$W/w/a.exe" \
         || { echo "FAIL class-abi: the win64 program does not import __xcc_class_abi_2_Foo"; fail=1; }; }

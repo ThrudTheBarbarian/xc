@@ -5,10 +5,6 @@
 # the code lacks (read from its PE export directory before LoadLibraryEx), and
 # a dependency shipped in the bundle (--bundle-lib).
 #     XC=bin/linux/xcc-xc XTC_WIN64_HOST=<windows host> bash tests/bundle/win64.sh
-# win64 refuses a program that links an xc library until it shares one
-# runtime with it (#1642); this test checks the DLL mechanics, so it lets
-# them through.
-export XCC_INTERNAL_TEST_WIN64_TWO_RUNTIMES=1
 cd "$(dirname "$0")/../.."
 XC="${XC:-bin/osx/xcc-xc}"
 WH="${XTC_WIN64_HOST:-}"
@@ -18,7 +14,12 @@ L=$(mktemp -d /tmp/plugwin.XXXX)
 R="xcplug-$$"
 trap 'rm -rf "$L"; ssh $SSHO "$WH" "Remove-Item -Recurse -Force $R -ErrorAction SilentlyContinue" 2>/dev/null' EXIT
 rc=0
-W="-A win64"
+# The host and every bundle share the win64 row's libRuntime.dll (#1642): this
+# tree's, or one built for the test (tests/crossmod/row-home.sh). Each link
+# copies it beside its image; the host's is the one the bundles load with.
+ROOT=$(pwd); BIN=$(cd "$(dirname "$XC")" && pwd); TMP=$L
+. tests/crossmod/row-home.sh
+W="-A win64 -H $(homefor win64)"
 mkdir -p "$L/stage" "$L/deplib"
 B="$L/stage"
 "$XC" --bundle "$B/spice" --bundle-key "$L/key" --bundle-name spice $W -o "$L/spice.dll" tests/bundle/spice.xc > /dev/null || { echo "FAIL win64 build"; exit 1; }
@@ -27,11 +28,11 @@ cp -R "$B/spice" "$B/bad"; printf x >> "$B/bad/Exec/windows-x86_64/spice.dll"
 "$XC" --bundle "$B/ghost" --bundle-key "$L/key" --bundle-name ghost $W -o "$L/ghost.dll" tests/bundle/spice.xc > /dev/null
 sed -i.bak 's/"provides": {}/"provides": {"Ghost": "1.0"}/' "$B/ghost/bundle.json"; rm -f "$B/ghost/bundle.json.bak"
 "$L/bundletool" sign "$B/ghost" "$L/key" > /dev/null
-ROOT=$(pwd); XCA="$(cd "$(dirname "$XC")" && pwd)/$(basename "$XC")"
-(cd "$L/deplib" && "$XCA" --emit-lib $W -H "$ROOT" -q -o libSpicelib.dll "$ROOT/tests/bundle/Spicelib.xc")
+XCA="$(cd "$(dirname "$XC")" && pwd)/$(basename "$XC")"
+(cd "$L/deplib" && "$XCA" --emit-lib $W -q -o libSpicelib.dll "$ROOT/tests/bundle/Spicelib.xc")
 "$XC" --bundle "$B/dep" --bundle-key "$L/key" $W -L "$L/deplib" --bundle-lib "$L/deplib/libSpicelib.dll" \
     -o "$L/dep.dll" tests/bundle/spicedep.xc > /dev/null || { echo "FAIL win64 build dep"; rc=1; }
-"$XC" -q $W -H . -o "$B/host.exe" tests/bundle/plughost.xc || { echo "FAIL win64 host build"; exit 1; }
+"$XC" -q $W -o "$B/host.exe" tests/bundle/plughost.xc || { echo "FAIL win64 host build"; exit 1; }
 ssh $SSHO "$WH" "Remove-Item -Recurse -Force $R -ErrorAction SilentlyContinue; New-Item -ItemType Directory $R | Out-Null"
 scp $SSHO -q -r "$B/"* "$WH:$R/" || { echo "FAIL win64: cannot copy to $WH"; exit 1; }
 win() { ssh $SSHO "$WH" "cd $R; \$env:XCC_PLUGIN_STORE=\"\$PWD\\store\"; .\\host.exe $1 $2" 2>&1; }
