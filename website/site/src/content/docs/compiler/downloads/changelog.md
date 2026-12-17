@@ -192,6 +192,11 @@ further down.
   "undefined symbol: `__xt_lib_ctors`". A library now runs its constructors
   when it is loaded, as on arm64 Linux, android and win64, so it loads into
   any program, a plugin included (#1656).
+- **An `-flto` link also linked the objects it recompiled,** beside the
+  module made from their IR, so their code was in the program twice; on
+  x86-64 Linux with the target's `libRuntime` the link failed, "undefined
+  symbol reached without a GOT load ... `__xt_stack_guard`". The recompiled
+  module replaces the objects; archives stay (#1677).
 
 ### Language changes
 
@@ -218,6 +223,10 @@ further down.
 
 ### New
 
+- **wasm32: a page learns when the program has finished** through
+  `globalThis.xccOnExit`, called with `main`'s result when `main` returns,
+  in the page or in the worker run loop, after all of the program's output
+  (#1680).
 - **`:constantTime` functions** for cryptographic code: selects and integer
   compares without branches on every target, every store kept (wipes
   included), a warning for a divide by a value, FEAT_DIT on arm64 where the
