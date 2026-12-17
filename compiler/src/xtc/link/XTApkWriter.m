@@ -196,6 +196,467 @@ static void writeEndElem(NSMutableData* out, uint32_t nsIdx, uint32_t nameIdx)
     w32(out, nameIdx);
     }
 
+
+// ── manifest fragments (#1671) ────────────────────────────────────────────
+// `--manifest-fragment <file>`: XML elements that go inside <application> (a
+// <provider>, <service>, <receiver>, <meta-data>, another <activity>), so a
+// library that needs one can ship it beside its .so. Read by a small XML reader
+// (elements, attributes, comments; no text, DTD or CDATA), then each attribute
+// is encoded as aapt2 would from the framework's attribute table
+// (support/arm64/android-attrs.txt, made from android.jar by
+// tools/gen-android-attrs.sh): its resource id, and its value typed by the
+// attribute's format. Mirrors ApkFragment in the port, byte for byte.
+
+@implementation XTApkFragAttr
+@end
+@implementation XTApkFragElem
+@end
+
+@interface XTApkAttrInfo : NSObject
+@property(nonatomic) uint32_t rid;
+@property(nonatomic, copy) NSString* formats;
+@property(nonatomic) NSMutableDictionary<NSString*, NSNumber*>* syms;
+@end
+@implementation XTApkAttrInfo
+- (BOOL)takes:(NSString*)f
+    {
+    return [[self.formats componentsSeparatedByString:@"|"] containsObject:f];
+    }
+@end
+
+@interface XTApkFragReader : NSObject
+{
+  @public
+    const uint8_t* _t;
+    NSUInteger _n;
+    NSUInteger _i;
+    uint32_t _line;
+    NSString* _file;
+    NSString* _err;
+    NSData* _bytes;
+}
+@end
+
+static BOOL fragSpace(uint8_t c) { return c == ' ' || c == '\t' || c == '\n' || c == '\r'; }
+static BOOL fragNameStart(uint8_t c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' || c == ':'; }
+static BOOL fragNameChar(uint8_t c) { return fragNameStart(c) || (c >= '0' && c <= '9') || c == '-' || c == '.'; }
+
+// Decimal or hex digits, or -1 when there are none or another character.
+static int64_t fragNumber(NSString* s, BOOL hex)
+    {
+    const char* p = s.UTF8String;
+    size_t len = strlen(p);
+    if (len == 0 || len > 10)
+        return -1;
+    int64_t n = 0;
+    for (size_t i = 0; i < len; i++)
+        {
+        uint8_t c = (uint8_t)p[i];
+        int64_t dv = -1;
+        if (c >= '0' && c <= '9') dv = c - '0';
+        else if (hex && c >= 'a' && c <= 'f') dv = c - 'a' + 10;
+        else if (hex && c >= 'A' && c <= 'F') dv = c - 'A' + 10;
+        if (dv < 0)
+            return -1;
+        n = n * (hex ? 16 : 10) + dv;
+        }
+    return n;
+    }
+
+@implementation XTApkFragReader
+- (void)fail:(NSString*)m
+    {
+    if (_err)
+        return;
+    _err = [NSString stringWithFormat:@"%@:%u: %@", _file, _line, m];
+    }
+- (BOOL)atEnd { return _i >= _n || _err != nil; }
+- (uint8_t)peek:(NSUInteger)k { return _i + k < _n ? _t[_i + k] : 0; }
+- (BOOL)looking:(const char*)s
+    {
+    size_t l = strlen(s);
+    return _i + l <= _n && memcmp(_t + _i, s, l) == 0;
+    }
+- (void)bump
+    {
+    if (_t[_i] == '\n')
+        _line++;
+    _i++;
+    }
+- (void)skipSpace
+    {
+    while (![self atEnd] && fragSpace([self peek:0]))
+        [self bump];
+    }
+- (NSUInteger)find:(const char*)s from:(NSUInteger)from
+    {
+    size_t l = strlen(s);
+    for (NSUInteger k = from; k + l <= _n; k++)
+        if (memcmp(_t + k, s, l) == 0)
+            return k;
+    return NSNotFound;
+    }
+- (NSString*)sub:(NSUInteger)at len:(NSUInteger)len
+    {
+    return [[NSString alloc] initWithBytes:_t + at length:len encoding:NSISOLatin1StringEncoding];
+    }
+// Spaces, comments and (before the first element) an XML declaration.
+- (void)skipMisc:(BOOL)decl
+    {
+    while (![self atEnd])
+        {
+        [self skipSpace];
+        if ([self looking:"<!--"])
+            {
+            NSUInteger at = [self find:"-->" from:_i + 4];
+            if (at == NSNotFound) { [self fail:@"a comment is not closed"]; return; }
+            while (_i < at + 3) [self bump];
+            continue;
+            }
+        if (decl && [self looking:"<?xml"])
+            {
+            NSUInteger at = [self find:"?>" from:_i];
+            if (at == NSNotFound) { [self fail:@"the XML declaration is not closed"]; return; }
+            while (_i < at + 2) [self bump];
+            decl = NO;
+            continue;
+            }
+        return;
+        }
+    }
+- (nullable NSString*)readName
+    {
+    NSUInteger s = _i;
+    if ([self atEnd] || !fragNameStart([self peek:0])) { [self fail:@"expected a name"]; return nil; }
+    while (![self atEnd] && fragNameChar([self peek:0])) [self bump];
+    return [self sub:s len:_i - s];
+    }
+// An attribute value with its entities decoded; ASCII only (the manifest's
+// string pool is written as ASCII).
+- (nullable NSString*)readValue
+    {
+    uint8_t q = [self peek:0];
+    if (q != '"' && q != '\'') { [self fail:@"an attribute value must be quoted"]; return nil; }
+    [self bump];
+    NSMutableString* v = [NSMutableString string];
+    while (YES)
+        {
+        if ([self atEnd]) { [self fail:@"an attribute value is not closed"]; return nil; }
+        uint8_t c = [self peek:0];
+        if (c == q) { [self bump]; return v; }
+        if (c == '<') { [self fail:@"'<' in an attribute value"]; return nil; }
+        if (c >= 0x80) { [self fail:@"an attribute value must be ASCII"]; return nil; }
+        if (c != '&') { [v appendFormat:@"%c", c]; [self bump]; continue; }
+        NSUInteger semi = [self find:";" from:_i];
+        if (semi == NSNotFound || semi - _i > 10) { [self fail:@"a bare '&' in an attribute value (write &amp;)"]; return nil; }
+        NSString* ent = [self sub:_i + 1 len:semi - _i - 1];
+        uint32_t code = 0;
+        if ([ent isEqualToString:@"amp"]) code = '&';
+        else if ([ent isEqualToString:@"lt"]) code = '<';
+        else if ([ent isEqualToString:@"gt"]) code = '>';
+        else if ([ent isEqualToString:@"quot"]) code = '"';
+        else if ([ent isEqualToString:@"apos"]) code = '\'';
+        else if (ent.length > 1 && [ent characterAtIndex:0] == '#')
+            {
+            BOOL hex = [ent characterAtIndex:1] == 'x';
+            int64_t n = fragNumber([ent substringFromIndex:hex ? 2 : 1], hex);
+            if (n < 1 || n > 127) { [self fail:[NSString stringWithFormat:@"'&%@;' is not an ASCII character", ent]]; return nil; }
+            code = (uint32_t)n;
+            }
+        else { [self fail:[NSString stringWithFormat:@"unknown entity '&%@;'", ent]]; return nil; }
+        [v appendFormat:@"%c", (char)code];
+        while (_i <= semi) [self bump];
+        }
+    }
+- (nullable XTApkFragElem*)readElement
+    {
+    uint32_t line = _line;
+    [self bump]; // '<'
+    XTApkFragElem* e = [XTApkFragElem new];
+    e.line = line;
+    e.name = [self readName];
+    e.attrs = [NSMutableArray array];
+    e.kids = [NSMutableArray array];
+    if (_err) return nil;
+    while (YES)
+        {
+        BOOL sp = ![self atEnd] && fragSpace([self peek:0]);
+        [self skipSpace];
+        if ([self atEnd]) { [self fail:[NSString stringWithFormat:@"<%@> is not closed", e.name]]; return nil; }
+        if ([self looking:"/>"]) { [self bump]; [self bump]; return e; }
+        if ([self peek:0] == '>') { [self bump]; break; }
+        if (!sp) { [self fail:[NSString stringWithFormat:@"expected a space between attributes in <%@>", e.name]]; return nil; }
+        XTApkFragAttr* a = [XTApkFragAttr new];
+        a.line = _line;
+        a.qname = [self readName];
+        if (_err) return nil;
+        [self skipSpace];
+        if ([self peek:0] != '=') { [self fail:[NSString stringWithFormat:@"attribute '%@' has no value", a.qname]]; return nil; }
+        [self bump];
+        [self skipSpace];
+        a.value = [self readValue];
+        if (_err) return nil;
+        for (XTApkFragAttr* k in e.attrs)
+            if ([k.qname isEqualToString:a.qname])
+                { [self fail:[NSString stringWithFormat:@"<%@> has attribute '%@' twice", e.name, a.qname]]; return nil; }
+        [e.attrs addObject:a];
+        }
+    // Content: elements, spaces and comments, then the end tag.
+    while (YES)
+        {
+        [self skipMisc:NO];
+        if ([self atEnd]) { [self fail:[NSString stringWithFormat:@"<%@> is not closed", e.name]]; return nil; }
+        if ([self looking:"</"])
+            {
+            [self bump]; [self bump];
+            NSString* n = [self readName];
+            if (_err) return nil;
+            if (![n isEqualToString:e.name]) { [self fail:[NSString stringWithFormat:@"</%@> closes <%@>", n, e.name]]; return nil; }
+            [self skipSpace];
+            if ([self peek:0] != '>') { [self fail:[NSString stringWithFormat:@"</%@> is not closed", n]]; return nil; }
+            [self bump];
+            return e;
+            }
+        if ([self looking:"<!"] || [self looking:"<?"]) { [self fail:@"a DTD, CDATA section or processing instruction is not taken in a manifest fragment"]; return nil; }
+        if ([self peek:0] == '<') { XTApkFragElem* k = [self readElement]; if (!k) return nil; [e.kids addObject:k]; continue; }
+        [self fail:[NSString stringWithFormat:@"text in <%@>: a manifest element holds only elements", e.name]];
+        return nil;
+        }
+    }
+@end
+
+@implementation XTApkFragment
+
++ (nullable NSArray<XTApkFragElem*>*)readFragment:(NSString*)text file:(NSString*)file error:(NSString**)err
+    {
+    XTApkFragReader* r = [XTApkFragReader new];
+    r->_bytes = [text dataUsingEncoding:NSUTF8StringEncoding] ?: [NSData data];
+    r->_t = r->_bytes.bytes;
+    r->_n = r->_bytes.length;
+    r->_i = 0;
+    r->_line = 1;
+    r->_file = file;
+    NSMutableArray* out = [NSMutableArray array];
+    [r skipMisc:YES];
+    while (![r atEnd])
+        {
+        if ([r looking:"<!"] || [r looking:"<?"] || [r looking:"</"] || [r peek:0] != '<')
+            { [r fail:@"expected an element"]; break; }
+        XTApkFragElem* e = [r readElement];
+        if (!e) break;
+        [out addObject:e];
+        [r skipMisc:NO];
+        }
+    if (!r->_err && out.count == 0)
+        { r->_line = 1; [r fail:@"no elements"]; }
+    *err = r->_err;
+    return r->_err ? nil : out;
+    }
+
++ (NSDictionary*)attrTable:(NSString*)text
+    {
+    NSMutableDictionary* m = [NSMutableDictionary dictionary];
+    for (NSString* l in [text componentsSeparatedByString:@"\n"])
+        {
+        if (l.length == 0 || [l characterAtIndex:0] == '#') continue;
+        NSArray<NSString*>* w = [l componentsSeparatedByString:@" "];
+        if (w.count < 3) continue;
+        XTApkAttrInfo* info = [XTApkAttrInfo new];
+        info.rid = (uint32_t)fragNumber([w[1] substringFromIndex:2], YES);
+        info.formats = w[2];
+        info.syms = [NSMutableDictionary dictionary];
+        for (NSUInteger k = 3; k < w.count; k++)
+            {
+            NSRange eq = [w[k] rangeOfString:@"="];
+            if (eq.location == NSNotFound) continue;
+            info.syms[[w[k] substringToIndex:eq.location]] = @((uint32_t)fragNumber([w[k] substringFromIndex:eq.location + 3], YES));
+            }
+        m[w[0]] = info;
+        }
+    return m;
+    }
+
+static BOOL fragComponentElem(NSString* n)
+    {
+    return [@[ @"activity", @"activity-alias", @"service", @"receiver", @"provider" ] containsObject:n];
+    }
+
+// A class name as aapt2 writes it: `.Foo` and `Foo` are the package's.
+static NSString* fragClassName(NSString* v, NSString* pkg)
+    {
+    if (v.length > 0 && [v characterAtIndex:0] == '.')
+        return [pkg stringByAppendingString:v];
+    if ([v rangeOfString:@"."].location == NSNotFound)
+        return [NSString stringWithFormat:@"%@.%@", pkg, v];
+    return v;
+    }
+
+static NSString* fragWhere(NSString* file, uint32_t line)
+    {
+    return [NSString stringWithFormat:@"%@:%u: ", file, line];
+    }
+
+// Type and data for one attribute, as aapt2 chooses from its formats: a
+// boolean, an enum symbol or flags, an integer, else a string. nil, or the
+// error.
+static NSString* fragEncodeValue(XTApkFragAttr* a, XTApkAttrInfo* info)
+    {
+    NSString* v = a.value;
+    a.isStr = NO;
+    if (v.length > 0 && ([v characterAtIndex:0] == '@' || [v characterAtIndex:0] == '?'))
+        return [NSString stringWithFormat:@"%@=\"%@\" names a resource, and an APK xcc writes has none", a.qname, v];
+    if ([info takes:@"boolean"] && ([v isEqualToString:@"true"] || [v isEqualToString:@"false"]))
+        { a.ty = TYPE_INT_BOOLEAN; a.data = [v isEqualToString:@"true"] ? 0xFFFFFFFFu : 0; return nil; }
+    BOOL isEnum = [info takes:@"enum"];
+    BOOL isFlags = [info takes:@"flags"];
+    if (isEnum || isFlags)
+        {
+        NSArray<NSString*>* parts = [v componentsSeparatedByString:@"|"];
+        uint32_t bits = 0;
+        BOOL all = parts.count > 0 && (isFlags || parts.count == 1);
+        for (NSUInteger i = 0; all && i < parts.count; i++)
+            {
+            NSNumber* sv = info.syms[[parts[i] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]]];
+            if (!sv) all = NO;
+            else bits |= sv.unsignedIntValue;
+            }
+        if (all) { a.ty = isFlags ? TYPE_INT_HEX : TYPE_INT_DEC; a.data = bits; return nil; }
+        }
+    if ([info takes:@"integer"])
+        {
+        BOOL neg = [v hasPrefix:@"-"];
+        NSString* body = neg ? [v substringFromIndex:1] : v;
+        BOOL hex = [body hasPrefix:@"0x"] || [body hasPrefix:@"0X"];
+        int64_t n = fragNumber(hex ? [body substringFromIndex:2] : body, hex);
+        if (n >= 0 && n <= 0xFFFFFFFFll && !(neg && hex))
+            {
+            a.ty = hex ? TYPE_INT_HEX : TYPE_INT_DEC;
+            a.data = neg ? (uint32_t)0 - (uint32_t)n : (uint32_t)n;
+            return nil;
+            }
+        }
+    if ([info takes:@"string"]) { a.isStr = YES; a.ty = TYPE_STRING; return nil; }
+    return [NSString stringWithFormat:@"%@ takes %@, and xcc writes no such value from \"%@\"", a.qname, info.formats, v];
+    }
+
+static NSString* fragEncodeElem(XTApkFragElem* e, NSString* pkg, NSDictionary* table, NSString* file)
+    {
+    NSMutableArray<XTApkFragAttr*>* kept = [NSMutableArray array];
+    for (XTApkFragAttr* a in e.attrs)
+        {
+        if ([a.qname isEqualToString:@"xmlns:android"] && [a.value isEqualToString:ANDROID_NS])
+            continue;
+        if (![a.qname hasPrefix:@"android:"])
+            return [fragWhere(file, a.line) stringByAppendingFormat:@"'%@' on <%@>: a manifest fragment takes android: attributes only", a.qname, e.name];
+        a.local = [a.qname substringFromIndex:8];
+        XTApkAttrInfo* info = table[a.local];
+        if (!info)
+            return [fragWhere(file, a.line) stringByAppendingFormat:@"%@ is not an Android framework attribute", a.qname];
+        a.rid = info.rid;
+        a.value = [a.value stringByReplacingOccurrencesOfString:@"${package}" withString:pkg];
+        if (fragComponentElem(e.name) && ([a.local isEqualToString:@"name"] || [a.local isEqualToString:@"targetActivity"]))
+            a.value = fragClassName(a.value, pkg);
+        NSString* err = fragEncodeValue(a, info);
+        if (err)
+            return [fragWhere(file, a.line) stringByAppendingString:err];
+        [kept addObject:a];
+        }
+    // Ascending resource id, as aapt2 writes them (an insertion sort, as the port).
+    for (NSUInteger i = 1; i < kept.count; i++)
+        for (NSUInteger j = i; j > 0 && kept[j - 1].rid > kept[j].rid; j--)
+            [kept exchangeObjectAtIndex:j withObjectAtIndex:j - 1];
+    e.attrs = kept;
+    for (XTApkFragElem* k in e.kids)
+        {
+        NSString* err = fragEncodeElem(k, pkg, table, file);
+        if (err) return err;
+        }
+    return nil;
+    }
+
+static NSString* fragNameOf(XTApkFragElem* e)
+    {
+    for (XTApkFragAttr* a in e.attrs)
+        if ([a.local isEqualToString:@"name"])
+            return a.value;
+    return nil;
+    }
+
+// Elements that belong to <manifest>, not <application>.
+static BOOL fragManifestLevel(NSString* n)
+    {
+    return [@[ @"manifest", @"application", @"uses-sdk", @"uses-permission", @"uses-permission-sdk-23",
+               @"uses-feature", @"permission", @"permission-group", @"permission-tree", @"queries",
+               @"instrumentation", @"supports-screens", @"compatible-screens", @"supports-gl-texture",
+               @"uses-configuration" ] containsObject:n];
+    }
+
++ (nullable NSString*)encodeFragments:(NSArray<XTApkFragElem*>*)roots
+                                files:(NSArray<NSString*>*)files
+                              package:(NSString*)pkg
+                                table:(NSDictionary*)table
+    {
+    NSMutableDictionary<NSString*, NSString*>* seen = [NSMutableDictionary dictionary];
+    for (NSUInteger i = 0; i < roots.count; i++)
+        {
+        XTApkFragElem* e = roots[i];
+        NSString* file = files[i];
+        if (fragManifestLevel(e.name))
+            {
+            NSString* m = [fragWhere(file, e.line) stringByAppendingFormat:@"<%@> belongs in <manifest>; a manifest fragment's elements go inside <application>", e.name];
+            if ([e.name hasPrefix:@"uses-permission"]) m = [m stringByAppendingString:@" (use --uses-permission)"];
+            return m;
+            }
+        NSString* err = fragEncodeElem(e, pkg, table, file);
+        if (err) return err;
+        NSString* n = fragNameOf(e);
+        if (!n) continue;
+        if ((([e.name isEqualToString:@"activity"] || [e.name isEqualToString:@"activity-alias"])
+             && [n isEqualToString:@"android.app.NativeActivity"])
+            || ([e.name isEqualToString:@"meta-data"] && [n isEqualToString:@"org.compile_xc.app_lib"]))
+            return [fragWhere(file, e.line) stringByAppendingFormat:@"<%@ android:name=\"%@\"> is written by xcc itself", e.name, n];
+        NSString* key = [NSString stringWithFormat:@"%@ %@", e.name, n];
+        if (seen[key])
+            return [fragWhere(file, e.line) stringByAppendingFormat:@"<%@ android:name=\"%@\"> is declared twice (first at %@)", e.name, n, seen[key]];
+        seen[key] = [NSString stringWithFormat:@"%@:%u", file, e.line];
+        }
+    return nil;
+    }
+@end
+
+// Each android: attribute the elements use, once, into the manifest's
+// attribute table (name, id pairs).
+static void fragCollectAttrs(NSArray<XTApkFragElem*>* elems, NSMutableArray<NSArray*>* table)
+    {
+    for (XTApkFragElem* e in elems)
+        {
+        for (XTApkFragAttr* a in e.attrs)
+            {
+            BOOL have = NO;
+            for (NSArray* t in table)
+                if ([t[0] isEqualToString:a.local]) have = YES;
+            if (!have) [table addObject:@[ a.local, @(a.rid) ]];
+            }
+        fragCollectAttrs(e.kids, table);
+        }
+    }
+
+static void fragEmit(NSMutableData* body, XTApkPool* p, uint32_t sNsUri, XTApkFragElem* e)
+    {
+    uint32_t sName = [p intern:e.name];
+    NSMutableData* a = [NSMutableData data];
+    for (XTApkFragAttr* fa in e.attrs)
+        {
+        uint32_t an = [p intern:fa.local];
+        if (fa.isStr) { uint32_t sv = [p intern:fa.value]; writeAttr(a, sNsUri, an, sv, (uint8_t)fa.ty, sv); }
+        else writeAttr(a, sNsUri, an, NO_ENTRY, (uint8_t)fa.ty, fa.data);
+        }
+    writeStartElem(body, NO_ENTRY, sName, a, e.attrs.count);
+    for (XTApkFragElem* k in e.kids)
+        fragEmit(body, p, sNsUri, k);
+    writeEndElem(body, NO_ENTRY, sName);
+    }
+
 @implementation XTApkWriter
 
 + (uint32_t)crc32:(NSData*)data
@@ -262,6 +723,7 @@ static void writeEndElem(NSMutableData* out, uint32_t nsIdx, uint32_t nameIdx)
                             hasCode:(BOOL)hasCode
                              extras:(NSArray<NSString*>*)extras
                         permissions:(NSArray<NSString*>*)permissions
+                          fragments:(NSArray<XTApkFragElem*>*)fragments
     {
     // --manifest-attr name=value, checked by manifestAttrError: (a later one
     // wins). `label` replaces the default label, on the activity too, which
@@ -292,6 +754,8 @@ static void writeEndElem(NSMutableData* out, uint32_t nsIdx, uint32_t nameIdx)
         [table addObject:@[ a[0], a[1] ]];
         [appExtras addObject:a];
         }
+    // …and each attribute a --manifest-fragment element uses (#1671).
+    fragCollectAttrs(fragments, table);
     [table sortUsingComparator:^NSComparisonResult(NSArray* x, NSArray* y) {
       return [(NSNumber*)x[1] compare:(NSNumber*)y[1]];
     }];
@@ -461,6 +925,9 @@ static void writeEndElem(NSMutableData* out, uint32_t nsIdx, uint32_t nameIdx)
         writeEndElem(body, NO_ENTRY, sFilter);
         }
     writeEndElem(body, NO_ENTRY, sActivity);
+    // The --manifest-fragment elements, after the activity (#1671).
+    for (XTApkFragElem* fe in fragments)
+        fragEmit(body, p, sNsUri, fe);
     writeEndElem(body, NO_ENTRY, sApp);
     writeEndElem(body, NO_ENTRY, sManifest);
     w16(body, RES_XML_END_NS);

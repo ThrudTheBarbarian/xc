@@ -150,6 +150,7 @@ class CapOptions
     Array* _withLibs;      // --with-lib <path>, each one given
     String* _libName;      // --lib-name <name>
     Array*  _manifestAttrs; // --manifest-attr name=value, repeatable (bug 616)
+    Array*  _manifestFrags; // --manifest-fragment <file>, repeatable (#1671)
     Array*  _usesPerms;     // --uses-permission <name>[=<reason>], repeatable (#1134, #1182)
     Array*  _plistMerges;   // --plist-merge <file>, repeatable (#1182)
     String* _provProfile;   // --provisioning-profile <file> (#1185)
@@ -180,6 +181,7 @@ class CapOptions
         _withLibs = new Array();
         _libName = (String*)0;
         _manifestAttrs = new Array();
+        _manifestFrags = new Array();
         _usesPerms = new Array();
         _plistMerges = new Array();
         _provProfile = (String*)0;
@@ -209,6 +211,7 @@ class CapOptions
     Array* withLibs(void)   { return _withLibs; }
     String* libName(void)   { return _libName; }
     Array* manifestAttrs(void) { return _manifestAttrs; }
+    Array* manifestFrags(void) { return _manifestFrags; }
     Array* usesPerms(void) { return _usesPerms; }
     Array* plistMerges(void) { return _plistMerges; }
     String* provisioningProfile(void) { return _provProfile; }
@@ -2138,7 +2141,39 @@ void packageApk(DriverOptions* d, String* name, String* soname, Data* soBytes)
         }
         perms.add((Object*)pn);
     }
-    Data* manifest = ApkXml.manifest(pkg, manifestLib, name, name, (u32)24, (u32)35, dex != (Data*)0, c.manifestAttrs(), perms);
+    // --manifest-fragment (#1671): each file's elements, inside <application>.
+    Array* frags = new Array();
+    if (c.manifestFrags().count() > (u32)0) {
+        Array* fragFiles = new Array();
+        for (u32 k = (u32)0; k < c.manifestFrags().count(); k = k + (u32)1) {
+            String* fp = (String*)c.manifestFrags().get(k);
+            String* text = Files.readText(fp);
+            if (text == (String*)0) {
+                Stdio.printf("xcc: error: cannot read --manifest-fragment '%s'\n", fp.cString());
+                driverExit((i32)1); return;
+            }
+            ApkFragment* rd = ApkFragment.read(text, fp);
+            if (rd.error() != (String*)0) {
+                Stdio.printf("xcc: error: %s\n", rd.error().cString());
+                driverExit((i32)1); return;
+            }
+            for (u32 e = (u32)0; e < rd.roots().count(); e = e + (u32)1) {
+                frags.add(rd.roots().get(e));
+                fragFiles.add((Object*)fp);
+            }
+        }
+        String* tableText = readRuntimeIn(d.fe(), "arm64", String.withCString("android-attrs.txt"));
+        if (tableText == (String*)0) {
+            Stdio.printf("xcc: error: --manifest-fragment needs arm64/android-attrs.txt in the support directory\n");
+            driverExit((i32)1); return;
+        }
+        String* err = ApkFragment.encode(frags, fragFiles, pkg, ApkFragment.attrTable(tableText));
+        if (err != (String*)0) {
+            Stdio.printf("xcc: error: %s\n", err.cString());
+            driverExit((i32)1); return;
+        }
+    }
+    Data* manifest = ApkXml.manifest(pkg, manifestLib, name, name, (u32)24, (u32)35, dex != (Data*)0, c.manifestAttrs(), perms, frags);
 
     Array* entries = new Array();
     entries.add((Object*)ApkEntry.with(String.withCString("AndroidManifest.xml"), manifest));
@@ -9247,6 +9282,9 @@ void capabilityUsage(void)
     Stdio.printf("  --lib-name <name>          (--emit-apk) The library Android loads first\n");
     Stdio.printf("  --manifest-attr <n>=<v>    (--emit-apk) An attribute on <application>; repeatable.\n");
     Stdio.printf("                             android:<n>=<v> is the same\n");
+    Stdio.printf("  --manifest-fragment <file> (--emit-apk) XML elements to put inside <application>\n");
+    Stdio.printf("                             (a <provider>, <service>, <receiver>...); ${package}\n");
+    Stdio.printf("                             is the package name; repeatable\n");
     Stdio.printf("  --uses-permission <name>[=<reason>]\n");
     Stdio.printf("                             (--emit-apk, --emit-app) A permission; repeatable.\n");
     Stdio.printf("                             Android: a <uses-permission> (INTERNET means\n");
@@ -10004,6 +10042,9 @@ bool parseCapabilityFlag(DriverOptions* d, u32* ip, u32 argc)
         if (spec.hasPrefix(String.withCString("android:"))) spec = spec.substringFromByte((u32)8);
         c.manifestAttrs().add((Object*)spec); *ip = i + (u32)2; return true;
     }
+    if (a.equals(String.withCString("--manifest-fragment")) && hasVal) {
+        c.manifestFrags().add((Object*)Process.argument(i + (u32)1)); *ip = i + (u32)2; return true;
+    }
     if (a.equals(String.withCString("--uses-permission")) && hasVal) {
         c.usesPerms().add((Object*)Process.argument(i + (u32)1)); *ip = i + (u32)2; return true;
     }
@@ -10151,9 +10192,9 @@ void checkCapabilities(DriverOptions* d)
         driverExit((i32)1); return;
     }
     if ((c.withLibs().count() > (u32)0 || c.libName() != (String*)0 || c.withDex() != (String*)0
-         || c.manifestAttrs().count() > (u32)0)
+         || c.manifestAttrs().count() > (u32)0 || c.manifestFrags().count() > (u32)0)
         && !(isAndroid(d) && d.emitApk())) {
-        Stdio.printf("xcc: error: --with-lib, --lib-name, --with-dex and --manifest-attr package an APK "
+        Stdio.printf("xcc: error: --with-lib, --lib-name, --with-dex, --manifest-attr and --manifest-fragment package an APK "
                      "and need -A android --emit-apk\n");
         driverExit((i32)1); return;
     }
@@ -11352,6 +11393,7 @@ String* driverStateDump(DriverOptions* d)
     stateDumpArray(out, "caps._withLibs", c._withLibs);
     stateDumpStr(out, "caps._libName", c._libName);
     stateDumpArray(out, "caps._manifestAttrs", c._manifestAttrs);
+    stateDumpArray(out, "caps._manifestFrags", c._manifestFrags);
     stateDumpArray(out, "caps._usesPerms", c._usesPerms);
     stateDumpStr(out, "caps._withDex", c._withDex);
     stateDumpBool(out, "caps._noSelfHost", c._noSelfHost);

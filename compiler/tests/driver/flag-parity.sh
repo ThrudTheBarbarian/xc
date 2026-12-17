@@ -762,7 +762,7 @@ xcconly "--link-libs (-A arm64, refused)" 1 "applies to -A wasm32" -q -A arm64 -
 # checked for acceptance, status and output kind on both drivers.
 cover -fthread-safe-arc -fno-thread-safe-arc -fmalloc= -falloc= -fpic -fPIC -mpic \
       -mhard-float -mfpu -msoft-float -g --no-self-host --needed --with-lib --lib-name \
-      --with-dex --manifest-attr --uses-permission
+      --with-dex --manifest-attr --uses-permission --manifest-fragment
 same "-fthread-safe-arc"    -q -fthread-safe-arc -o @OUT@ ret.xc
 same "-fno-thread-safe-arc" -q -fno-thread-safe-arc -o @OUT@ ret.xc
 same "-fmalloc=system"      -q -A x86_64 -fmalloc=system -o @OUT@ ret.xc
@@ -809,6 +809,12 @@ same "--with-dex"           -q -A android --emit-apk --with-dex classes.dex -o @
 same "--manifest-attr"      -q -A android --emit-apk --manifest-attr label=Rocks \
                              --manifest-attr enableOnBackInvokedCallback=true -o @OUT@.apk ret.xc
 same "--manifest-attr (unknown, refused)" -q -A android --emit-apk --manifest-attr theme=x -o @OUT@.apk ret.xc
+# #1671: --manifest-fragment puts a library's elements inside <application>.
+printf '<service android:name=".Sync" android:exported="false"/>\n' > frag.xml
+printf '<uses-feature android:name="android.hardware.camera"/>\n' > fragtop.xml
+same "--manifest-fragment"  -q -A android --emit-apk --manifest-fragment frag.xml -o @OUT@.apk ret.xc
+same "--manifest-fragment (manifest-level element, refused)" -q -A android --emit-apk --manifest-fragment fragtop.xml -o @OUT@.apk ret.xc
+same "--manifest-fragment (no --emit-apk, refused)" -q -A android --manifest-fragment frag.xml -o @OUT@ ret.xc
 same "--uses-permission"    -q -A android --emit-apk --uses-permission INTERNET \
                              --uses-permission android.permission.ACCESS_NETWORK_STATE -o @OUT@.apk ret.xc
 same "--uses-permission (not a name, refused)" -q -A android --emit-apk --uses-permission 'a b' -o @OUT@.apk ret.xc

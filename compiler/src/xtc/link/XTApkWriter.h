@@ -16,6 +16,40 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
+// One element of a --manifest-fragment (#1671), and its attributes; an
+// attribute carries its encoding once XTApkFragment has checked it.
+@interface XTApkFragAttr : NSObject
+@property(nonatomic, copy) NSString* qname;
+@property(nonatomic, copy, nullable) NSString* local;
+@property(nonatomic, copy) NSString* value;
+@property(nonatomic) uint32_t line;
+@property(nonatomic) uint32_t rid;
+@property(nonatomic) uint32_t ty;
+@property(nonatomic) uint32_t data;
+@property(nonatomic) BOOL isStr;
+@end
+@interface XTApkFragElem : NSObject
+@property(nonatomic, copy) NSString* name;
+@property(nonatomic) uint32_t line;
+@property(nonatomic) NSMutableArray<XTApkFragAttr*>* attrs;
+@property(nonatomic) NSMutableArray<XTApkFragElem*>* kids;
+@end
+
+// `--manifest-fragment <file>` (#1671): XML elements that go inside
+// <application>. Mirrors ApkFragment in the port.
+@interface XTApkFragment : NSObject
+// The fragment's top-level elements, or nil with *err set.
++ (nullable NSArray<XTApkFragElem*>*)readFragment:(NSString*)text file:(NSString*)file error:(NSString* _Nullable * _Nonnull)err;
+// support/arm64/android-attrs.txt, as name -> attribute.
++ (NSDictionary*)attrTable:(NSString*)text;
+// Every fragment's elements encoded for package `pkg`, checked against what
+// xcc writes itself and against each other: nil, or the error.
++ (nullable NSString*)encodeFragments:(NSArray<XTApkFragElem*>*)roots
+                                files:(NSArray<NSString*>*)files
+                              package:(NSString*)pkg
+                                table:(NSDictionary*)table;
+@end
+
 @interface XTApkWriter : NSObject
 
 // AndroidManifest.xml, compiled. A NativeActivity manifest and nothing else:
@@ -37,7 +71,8 @@ NS_ASSUME_NONNULL_BEGIN
                           targetSdk:(int)targetSdk
                             hasCode:(BOOL)hasCode
                              extras:(NSArray<NSString*>*)extras
-                        permissions:(NSArray<NSString*>*)permissions;
+                        permissions:(NSArray<NSString*>*)permissions
+                          fragments:(NSArray<XTApkFragElem*>*)fragments;
 
 // A --uses-permission name as the manifest writes it: a bare name is one of
 // the platform's (INTERNET is android.permission.INTERNET), a dotted one is

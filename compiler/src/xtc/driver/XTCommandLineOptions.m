@@ -39,6 +39,7 @@
 @property(nonatomic, readwrite) NSArray<NSString*>* withLibs;
 @property(nonatomic, readwrite, nullable) NSString* libName;
 @property(nonatomic, readwrite, nullable) NSArray<NSString*>* manifestAttrs;
+@property(nonatomic, readwrite, nullable) NSArray<NSString*>* manifestFragments;
 @property(nonatomic, readwrite, nullable) NSArray<NSString*>* usesPermissions;
 @property(nonatomic, readwrite) BOOL emitApp;
 @property(nonatomic, readwrite, nullable) NSArray<NSString*>* plistMerges;
@@ -1140,6 +1141,11 @@ static NSString* sExecutablePath = nil;
                 m = [m substringFromIndex:8];
             opts.manifestAttrs = [(opts.manifestAttrs ?: @[]) arrayByAddingObject:m];
             }
+        else if ([arg isEqualToString:@"--manifest-fragment"] && i + 1 < argc)
+            {
+            // Repeatable: XML elements for the APK manifest's <application> (#1671).
+            opts.manifestFragments = [(opts.manifestFragments ?: @[]) arrayByAddingObject:[NSString stringWithUTF8String:argv[++i]]];
+            }
         else if ([arg isEqualToString:@"--uses-permission"] && i + 1 < argc)
             {
             // Repeatable: a <uses-permission> for the APK manifest (#1134).
@@ -2016,6 +2022,10 @@ static NSString* sExecutablePath = nil;
             "                             on the manifest's <application> (label,\n"
             "                             debuggable, enableOnBackInvokedCallback,\n"
             "                             ...); repeatable. android:<n>=<v> is the same.\n"
+            "  --manifest-fragment <file> -A android --emit-apk: XML elements to put\n"
+            "                             inside <application> (a <provider>, <service>,\n"
+            "                             <receiver>...); ${package} is the package\n"
+            "                             name; repeatable.\n"
             "  --uses-permission <name>[=<reason>]\n"
             "                             (--emit-apk, --emit-app) A permission; repeatable.\n"
             "                             Android: a <uses-permission> (INTERNET means\n"

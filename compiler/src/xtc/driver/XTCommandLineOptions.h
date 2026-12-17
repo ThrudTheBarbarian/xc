@@ -80,6 +80,8 @@ NS_ASSUME_NONNULL_BEGIN
 // <application> (label, debuggable, enableOnBackInvokedCallback, …), checked
 // and written by XTApkWriter (bug 616).
 @property(nonatomic, readonly, nullable) NSArray<NSString*>* manifestAttrs;
+// --manifest-fragment <file>, repeatable (#1671): elements inside <application>.
+@property(nonatomic, readonly, nullable) NSArray<NSString*>* manifestFragments;
 // --uses-permission <name>[=<reason>], repeatable: the APK manifest's
 // <uses-permission>s (#1134), or an app bundle's usage descriptions (#1182).
 @property(nonatomic, readonly, nullable) NSArray<NSString*>* usesPermissions;

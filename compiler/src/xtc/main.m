@@ -2630,11 +2630,43 @@ static int linkAndroidApk(const char *argv0, XTCommandLineOptions *opts,
         }
         [perms addObject:full];
     }
+    // --manifest-fragment (#1671): each file's elements, inside <application>.
+    NSMutableArray<XTApkFragElem *> *frags = [NSMutableArray array];
+    if (opts.manifestFragments.count) {
+        NSMutableArray<NSString *> *fragFiles = [NSMutableArray array];
+        for (NSString *fp in opts.manifestFragments) {
+            NSString *text = [NSString stringWithContentsOfFile:fp encoding:NSUTF8StringEncoding error:NULL];
+            if (!text) {
+                fprintf(stderr, "xcc: error: cannot read --manifest-fragment '%s'\n", fp.UTF8String);
+                return 1;
+            }
+            NSString *err = nil;
+            NSArray<XTApkFragElem *> *roots = [XTApkFragment readFragment:text file:fp error:&err];
+            if (!roots) {
+                fprintf(stderr, "xcc: error: %s\n", err.UTF8String);
+                return 1;
+            }
+            for (XTApkFragElem *e in roots) { [frags addObject:e]; [fragFiles addObject:fp]; }
+        }
+        NSString *tableText = [NSString stringWithContentsOfFile:[support stringByAppendingPathComponent:@"arm64/android-attrs.txt"]
+                                                        encoding:NSUTF8StringEncoding error:NULL];
+        if (!tableText) {
+            fprintf(stderr, "xcc: error: --manifest-fragment needs arm64/android-attrs.txt in the support directory\n");
+            return 1;
+        }
+        NSString *err = [XTApkFragment encodeFragments:frags files:fragFiles package:pkg
+                                                 table:[XTApkFragment attrTable:tableText]];
+        if (err) {
+            fprintf(stderr, "xcc: error: %s\n", err.UTF8String);
+            return 1;
+        }
+    }
     NSData *axml = [XTApkWriter binaryManifestForPackage:pkg libName:manifestLib appLib:name
                                                    label:base minSdk:24 targetSdk:35
                                                  hasCode:(dexData != nil)
                                                   extras:opts.manifestAttrs ?: @[]
-                                             permissions:perms];
+                                             permissions:perms
+                                               fragments:frags];
     // The native library is aligned to 4 KB so the loader can map it straight
     // out of the package; the manifest is read, not mapped, so it needs none.
     NSMutableArray<NSDictionary *> *entries = [@[
@@ -6036,6 +6068,12 @@ int main(int argc, const char *argv[]) {
                                     "each a letter followed by letters, digits or underscores (net.example.app)\n", opts.bundleId.UTF8String);
                     return 1;
                 }
+            }
+            if ((opts.withLibs.count || opts.libName || opts.withDex || opts.manifestAttrs.count || opts.manifestFragments.count)
+                && !(opts.androidTarget && opts.emitApk)) {
+                fprintf(stderr, "xcc: error: --with-lib, --lib-name, --with-dex, --manifest-attr and --manifest-fragment package an APK "
+                                "and need -A android --emit-apk\n");
+                return 1;
             }
             if (opts.usesPermissions.count && !(opts.androidTarget && opts.emitApk) && !opts.emitApp) {
                 fprintf(stderr, "xcc: error: --uses-permission packages a permission into an app and needs "
