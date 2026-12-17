@@ -1108,6 +1108,19 @@ String* guardThroughGotX86(String* prog)
                        String.withCString("\tmov\tr10, qword ptr [rip + __xt_stack_guard@GOTPCREL]\n\tmov\tr11, qword ptr [rbp-8]\n\tcmp\tr11, qword ptr [r10]\n"));
 }
 
+// …and on win64, from libRuntime.dll (#1642): PE has no GOT, so the guard's
+// address is the content of its import-table slot, `__imp___xt_stack_guard`,
+// as for any data a DLL exports. The in-house PE link rewrites only a `lea`
+// of an import (to a load from its slot); these are a load and a compare,
+// so they are rewritten here, as the GOT form is for ELF.
+String* guardThroughImpX86(String* prog)
+{
+    String* a = prog.replacing(String.withCString("\tmov\tr11, qword ptr [rip + __xt_stack_guard]\n"),
+                               String.withCString("\tmov\tr11, qword ptr [rip + __imp___xt_stack_guard]\n\tmov\tr11, qword ptr [r11]\n"));
+    return a.replacing(String.withCString("\tmov\tr11, qword ptr [rbp-8]\n\tcmp\tr11, qword ptr [rip + __xt_stack_guard]\n"),
+                       String.withCString("\tmov\tr10, qword ptr [rip + __imp___xt_stack_guard]\n\tmov\tr11, qword ptr [rbp-8]\n\tcmp\tr11, qword ptr [r10]\n"));
+}
+
 // The glibc crt keeps argc and argv for Process.arguments() in the runtime's
 // variables: through the GOT when the runtime is libRuntime's (rax is free
 // there: the entry has stored nothing in it).
@@ -3216,7 +3229,11 @@ void emitWin64(DriverOptions* d, IRModule* mod)
     if (d.compileOnly()) {
         // An OBJECT: stubs + program assembled, every unresolved fixup a
         // COFF relocation, the kernel32 imports included — an object
-        // declares no import table (bug 139/141).
+        // declares no import table (bug 139/141). An object whose program
+        // will take libRuntime.dll (--shared-runtime, a C/C++ file's xc
+        // half) reads that DLL's canary guard, as on x86-64 Linux (#1642).
+        if ((gCSplitOut != (String*)0 || gXcSharedRuntime) && d.fe().runtimeLibFile() != (String*)0)
+            prog = guardThroughImpX86(prog);
         String* one = new String();
         one.append(x86ClassAllocStubs(prog, true));
         one.appendCString("\n");
@@ -3307,6 +3324,8 @@ String* win64StubSource(String* prog, bool shared)
 void linkWin64(DriverOptions* d, String* prog)
 {
     bool shared = d.emitLib() && !d.compileOnly();
+    // An image that takes libRuntime.dll reads its canary guard (#1642).
+    if (runtimeTaken(d)) prog = guardThroughImpX86(prog);
     Array* srcs = new Array();
     Array* rtNames = new Array();
     if (!shared) rtNames.add((Object*)String.withCString("crt-win64.s"));

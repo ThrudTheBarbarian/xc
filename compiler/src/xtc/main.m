@@ -440,6 +440,15 @@ static NSString *guardThroughGotX86(NSString *prog) {
     return [a stringByReplacingOccurrencesOfString:@"\tmov\tr11, qword ptr [rbp-8]\n\tcmp\tr11, qword ptr [rip + __xt_stack_guard]\n"
                                         withString:@"\tmov\tr10, qword ptr [rip + __xt_stack_guard@GOTPCREL]\n\tmov\tr11, qword ptr [rbp-8]\n\tcmp\tr11, qword ptr [r10]\n"];
 }
+// …and on win64, from libRuntime.dll's import-table slot (#1642): PE has no
+// GOT, and the in-house link rewrites only a `lea` of an import. As the
+// port's guardThroughImpX86.
+static NSString *guardThroughImpX86(NSString *prog) {
+    NSString *a = [prog stringByReplacingOccurrencesOfString:@"\tmov\tr11, qword ptr [rip + __xt_stack_guard]\n"
+                                                  withString:@"\tmov\tr11, qword ptr [rip + __imp___xt_stack_guard]\n\tmov\tr11, qword ptr [r11]\n"];
+    return [a stringByReplacingOccurrencesOfString:@"\tmov\tr11, qword ptr [rbp-8]\n\tcmp\tr11, qword ptr [rip + __xt_stack_guard]\n"
+                                        withString:@"\tmov\tr10, qword ptr [rip + __imp___xt_stack_guard]\n\tmov\tr11, qword ptr [rbp-8]\n\tcmp\tr11, qword ptr [r10]\n"];
+}
 static NSString *crtArgsThroughGot(NSString *crt) {
     NSString *a = [crt stringByReplacingOccurrencesOfString:@"\tmov\t[rip + _xt_saved_argc], edi"
                                                  withString:@"\tmov\trax, [rip + _xt_saved_argc@GOTPCREL]\n\tmov\t[rax], edi"];
@@ -4044,6 +4053,13 @@ static int linkWin64Executable(const char *argv0, XTCommandLineOptions *opts,
         if (haveRt) {
             NSString *prog = [NSString stringWithContentsOfFile:asmPath
                                                        encoding:NSUTF8StringEncoding error:NULL];
+            // An image that takes libRuntime.dll reads its canary guard
+            // (#1642). As the port's linkWin64.
+            if (runtimeLibFile(argv0, opts)) {
+                prog = guardThroughImpX86(prog ?: @"");
+                asmPath = [xtcTempDir() stringByAppendingPathComponent:@"xtc-win64-prog.s"];
+                [prog writeToFile:asmPath atomically:YES encoding:NSUTF8StringEncoding error:NULL];
+            }
             if (!shared) x86XcArgsInputs(opts, support, prog, rtPaths, @"win64/runtime/xcargs-win64.s");
             NSString *stubPath = [xtcTempDir() stringByAppendingPathComponent:@"xtc-win64-newstubs.s"];
             [win64StubSource(prog, shared) writeToFile:stubPath atomically:YES
