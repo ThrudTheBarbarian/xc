@@ -30,23 +30,30 @@ const ce = console.error.bind(console);
 console.error = (...a) => { put("ERR " + a.map(String).join(" ")); ce(...a); };
 </script><script src="webhost.js"></script></body></html>
 HTML
-printf '%s\n' "asked about spice (domain '')" "host emit 5 bytes" "host note 17" "run -> 17" "sum -> 10, first byte now 99" "resource: signed words" > "$L/want"
+# Everything webhost prints, in order, as tests/bundle/web/run.sh checks it
+# line by line: the load with a block, the provided versions and an
+# unprovided protocol's table (#1458), a protocol handle, then the calls both
+# ways and the bundle's resource.
+printf '%s\n' "asked about spice (domain '')" "done: the load it started" "provides Spice 1.0, Nonesuch nil" \
+    "table for a protocol it does not provide: none" "host emit 5 bytes" "host note 17" \
+    "handle run -> 17, same handle again: yes" "host emit 5 bytes" "host note 17" "run -> 17" \
+    "sum -> 10, first byte now 99" "resource: signed words" > "$L/want"
 PORT=$((48900 + RANDOM % 300))
-python3 $D/serve.py $PORT 0 "$L/site" & SP=$!
-sleep 1
+. $D/pages.sh
+page_server $PORT 0 "$L/site"
 rc=0
 check() {   # check <browser> <output file>
     grep '^OUT ' "$2" | sed 's/^OUT //' > "$2.out"
     if diff -q "$2.out" "$L/want" > /dev/null; then echo "PASS $1 web plugin"
-    else echo "FAIL $1 web plugin"; head -6 "$2"; rc=1; fi
+    else echo "FAIL $1 web plugin"; head -20 "$2"; rc=1; fi
 }
 if [ -x "$CHROME" ]; then
     DP=$((PORT + 2))
-    "$CHROME" --headless=new --user-data-dir="$L/chrome" --remote-debugging-port=$DP about:blank > /dev/null 2>&1 & CP=$!
-    sleep 3
-    timeout 60 "$NODE" $D/cdp.js "http://127.0.0.1:$PORT/webhost.html" 6 $DP > "$L/chrome.log" 2>&1
+    page_chrome $DP "$L/chrome"
+    # The plugin loads after main returns (Plugin.loadAsync), so the page is
+    # done at its last line, not at main's return.
+    page_read "http://127.0.0.1:$PORT/webhost.html" 60 $DP "$L/chrome.log" "resource: "
     check chrome "$L/chrome.log"
-    kill $CP; wait $CP 2> /dev/null
 else
     echo "SKIP chrome: none at $CHROME"
 fi
@@ -61,6 +68,6 @@ if [ -x "$FIREFOX" ]; then
 else
     echo "SKIP firefox: none at $FIREFOX"
 fi
-kill $SP; wait $SP 2> /dev/null
+page_stop
 echo "--- web plugins in browsers: $([ $rc = 0 ] && echo pass || echo FAIL) ---"
 exit $rc

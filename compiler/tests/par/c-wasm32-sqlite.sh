@@ -38,14 +38,14 @@ command -v google-chrome >/dev/null 2>&1 && CHROME=$(command -v google-chrome)
 # wait read a slow page before it was done. The server answers, and Chrome's
 # debugging port is retried by the client, before the page is loaded: under
 # load either could still be starting, and the page then printed nothing.
+. tests/wasm32/threads/pages.sh
 page_run() {
-    local site=$1 page=$2 iso=$3 raw=$4 port prof sp cp k
+    local site=$1 page=$2 iso=$3 raw=$4 port prof
     port=$((49200 + RANDOM % 1200)); prof=$(mktemp -d)
-    python3 tests/wasm32/threads/serve.py $port $iso "$site" & sp=$!
-    for k in $(seq 1 120); do curl -s -o /dev/null "http://127.0.0.1:$port/$page" && break; sleep 0.25; done
-    "$CHROME" --headless=new --user-data-dir="$prof" --remote-debugging-port=$((port + 1)) about:blank > /dev/null 2>&1 & cp=$!
-    timeout 200 node tests/wasm32/threads/cdp.js "http://127.0.0.1:$port/$page" 120 $((port + 1)) "EXIT " > "$raw" 2>&1
-    kill $cp $sp; wait $cp $sp 2>/dev/null
+    page_server $port $iso "$site"
+    page_chrome $((port + 1)) "$prof"
+    page_read "http://127.0.0.1:$port/$page" 120 $((port + 1)) "$raw"
+    page_stop
     rm -rf "${prof:?}"
 }
 if [ -x "$CHROME" ] && command -v python3 >/dev/null 2>&1; then

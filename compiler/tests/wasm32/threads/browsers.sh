@@ -26,6 +26,7 @@ page() {   # page <base>: stdout into #o, errors too
 <script>
 const put = (s) => { document.getElementById("o").textContent += s + "\n"; };
 globalThis.xccOut = (s) => put("OUT " + s);
+globalThis.xccOnExit = (c) => put("EXIT " + c);
 const ce = console.error.bind(console);
 console.error = (...a) => { put("ERR " + a.map(String).join(" ")); ce(...a); };
 </script><script src="$1.js"></script></body></html>
@@ -38,29 +39,28 @@ for f in $FIX; do
     page "$b"
 done
 PORT=$((48600 + RANDOM % 300))
-python3 $D/serve.py $PORT 1 "$L/site" & SP=$!
+. $D/pages.sh
+page_server $PORT 1 "$L/site"
 PORT0=$((PORT + 1))
-python3 $D/serve.py $PORT0 0 "$L/site" & SP0=$!
-sleep 1
+page_server $PORT0 0 "$L/site"
 rc=0
 check() {   # check <browser> <base> <output file>
     grep '^OUT ' "$3" | sed 's/^OUT //' > "$3.out"
     if diff -q "$3.out" "tests/fixtures/$2.expected.out" > /dev/null; then echo "PASS $1 $2"
-    else echo "FAIL $1 $2"; head -3 "$3"; rc=1; fi
+    else echo "FAIL $1 $2"; head -20 "$3"; rc=1; fi
 }
 if [ -x "$CHROME" ]; then
     DP=$((PORT + 2))
-    "$CHROME" --headless=new --user-data-dir="$L/chrome" --remote-debugging-port=$DP about:blank > /dev/null 2>&1 & CP=$!
-    sleep 3
+    page_chrome $DP "$L/chrome"
     for f in $FIX; do
         b=$(basename "$f" .xc)
-        timeout 60 "$NODE" $D/cdp.js "http://127.0.0.1:$PORT/$b.html" 8 $DP > "$L/chrome_$b" 2>&1
+        page_read "http://127.0.0.1:$PORT/$b.html" 60 $DP "$L/chrome_$b"
         check chrome "$b" "$L/chrome_$b"
     done
-    timeout 60 "$NODE" $D/cdp.js "http://127.0.0.1:$PORT0/threads_spawn_join.html" 4 $DP > "$L/chrome_noiso" 2>&1
+    # Not isolated: refused, with an error that names the header it needs.
+    page_read "http://127.0.0.1:$PORT0/threads_spawn_join.html" 30 $DP "$L/chrome_noiso" "require-corp"
     if grep -q 'Cross-Origin-Embedder-Policy: require-corp' "$L/chrome_noiso"; then echo "PASS chrome refuses without isolation"
     else echo "FAIL chrome without isolation"; cat "$L/chrome_noiso"; rc=1; fi
-    kill $CP
 else
     echo "SKIP chrome: none at $CHROME"
 fi
@@ -79,6 +79,6 @@ if [ -x "$FIREFOX" ]; then
 else
     echo "SKIP firefox: none at $FIREFOX"
 fi
-kill $SP $SP0; wait $SP $SP0 2> /dev/null
+page_stop
 echo "--- wasm32 threads in browsers: $([ $rc = 0 ] && echo pass || echo FAIL) ---"
 exit $rc

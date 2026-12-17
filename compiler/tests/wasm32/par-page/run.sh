@@ -41,22 +41,23 @@ if [ -x "$CHROME" ]; then
 <script>
 const put = (s) => { document.getElementById("o").textContent += s + "\n"; };
 globalThis.xccOut = (s) => put("OUT " + s);
+globalThis.xccOnExit = (c) => put("EXIT " + c);
 console.error = (...a) => put("ERR " + a.map(String).join(" "));
 $stub
 </script><script src="pp.js"></script></body></html>
 HTML
     done
     PORT=$((49300 + RANDOM % 300))
-    python3 $T/serve.py $PORT 0 "$L/site" & SP=$!
+    . $T/pages.sh
     DP=$((PORT + 1))
-    "$CHROME" --headless=new --enable-unsafe-webgpu --user-data-dir="$L/profile" --remote-debugging-port=$DP about:blank > /dev/null 2>&1 & CP=$!
-    sleep 3
+    page_server $PORT 0 "$L/site"
+    page_chrome $DP "$L/profile" --enable-unsafe-webgpu
     for page in silent plain; do
-        timeout 60 "$NODE" $T/cdp.js "http://127.0.0.1:$PORT/$page.html" 8 $DP > "$L/chrome-$page" 2>&1
+        page_read "http://127.0.0.1:$PORT/$page.html" 60 $DP "$L/chrome-$page"
         grep '^OUT ' "$L/chrome-$page" | sed 's/^OUT //' > "$L/chrome-$page.out"
-        diff -q "$L/chrome-$page.out" "$L/expected" > /dev/null && pass "chrome ($page)" || { fail "chrome ($page)"; head -5 "$L/chrome-$page"; }
+        diff -q "$L/chrome-$page.out" "$L/expected" > /dev/null && pass "chrome ($page)" || { fail "chrome ($page)"; head -20 "$L/chrome-$page"; }
     done
-    kill $CP $SP; wait $CP $SP 2> /dev/null
+    page_stop
 else
     echo "SKIP par-page chrome: none at $CHROME"
 fi

@@ -23,6 +23,7 @@ done
 # server, the program in the worker run loop.
 CHROME="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 command -v google-chrome >/dev/null 2>&1 && CHROME=$(command -v google-chrome)
+. tests/wasm32/threads/pages.sh
 if [ -x "$CHROME" ]; then
     mkdir "$W/site"
     cp "$W/t2.js" "$W/t2.wasm" "$W/site/"
@@ -31,18 +32,19 @@ if [ -x "$CHROME" ]; then
 <script>
 const put = (s) => { document.getElementById("o").textContent += s + "\\n"; };
 globalThis.xccOut = (s) => put("OUT " + s);
+globalThis.xccOnExit = (c) => put("EXIT " + c);
 console.error = (...a) => put("ERR " + a.map(String).join(" "));
 globalThis.xccConfig = { runLoop: "worker" };
 </script><script src="t2.js"></script></body></html>
 HTML
     port=$((49800 + RANDOM % 600)); prof=$(mktemp -d)
-    python3 tests/wasm32/threads/serve.py $port 1 "$W/site" & sp=$!
-    "$CHROME" --headless=new --user-data-dir="$prof" --remote-debugging-port=$((port + 1)) about:blank > /dev/null 2>&1 & cp=$!
-    sleep 3
-    timeout 90 node tests/wasm32/threads/cdp.js "http://127.0.0.1:$port/t.html" 15 $((port + 1)) 2>&1 | grep '^OUT ' | sed 's/^OUT //' > "$W/page.out"
-    kill $cp $sp; wait $cp $sp 2>/dev/null
+    page_server $port 1 "$W/site"
+    page_chrome $((port + 1)) "$prof"
+    page_read "http://127.0.0.1:$port/t.html" 120 $((port + 1)) "$W/page.raw"
+    page_stop
     rm -rf "${prof:?}"
-    cmp -s $S/expected "$W/page.out" || { echo "FAIL c-wasm32-threads: in Chrome"; diff $S/expected "$W/page.out" | head -4; exit 1; }
+    grep '^OUT ' "$W/page.raw" | sed 's/^OUT //' > "$W/page.out"
+    cmp -s $S/expected "$W/page.out" || { echo "FAIL c-wasm32-threads: in Chrome; the page printed:"; head -20 "$W/page.raw"; exit 1; }
 else
     echo "c-wasm32-threads: no Chrome; the page is not run"
 fi

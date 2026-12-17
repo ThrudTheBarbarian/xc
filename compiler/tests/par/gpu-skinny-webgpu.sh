@@ -13,6 +13,7 @@ cd "$(dirname "$0")/../.." || exit 1
 PLAT=$( [ "$(uname -s)" = Darwin ] && echo osx || echo linux )
 XC=${XC:-bin/$PLAT/xcc-xc}
 T=tests/wasm32/threads
+. $T/pages.sh
 CHROME=${CHROME:-"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"}
 NODE=$(command -v node) || { echo "--- gpu-skinny-webgpu: skipped (no node) ---"; exit 0; }
 [ -x "$CHROME" ] || { echo "--- gpu-skinny-webgpu: skipped (no Chrome) ---"; exit 0; }
@@ -27,6 +28,7 @@ for p in shapes; do
 <script>
 const put = (s) => { document.getElementById("o").textContent += s + "\n"; };
 globalThis.xccOut = (s) => put("OUT " + s);
+globalThis.xccOnExit = (c) => put("EXIT " + c);
 console.error = console.warn = console.log = (...a) => put("ERR " + a.map(String).join(" "));
 globalThis.xccEnv = { XC_PAR: "gpu", XC_PAR_REPORT: "1" };
 </script><script src="$p.js"></script></body></html>
@@ -34,19 +36,18 @@ HTML
 done
 timeout 300 "$NODE" "$L/site/shapes.js" > "$L/expected" 2>&1 || { echo "FAIL gpu-skinny-webgpu: shapes under node"; head -3 "$L/expected"; exit 1; }
 PORT=$((49600 + RANDOM % 300))
-python3 $T/serve.py $PORT 0 "$L/site" & SP=$!
 DP=$((PORT + 1))
-"$CHROME" --headless=new --enable-unsafe-webgpu --user-data-dir="$L/profile" --remote-debugging-port=$DP about:blank > /dev/null 2>&1 & CP=$!
-sleep 3
+page_server $PORT 0 "$L/site"
+page_chrome $DP "$L/profile" --enable-unsafe-webgpu
 for p in shapes; do
-    timeout 300 "$NODE" $T/cdp.js "http://127.0.0.1:$PORT/$p.html" 200 $DP > "$L/chrome-$p" 2>&1
+    page_read "http://127.0.0.1:$PORT/$p.html" 200 $DP "$L/chrome-$p"
     grep '^OUT ' "$L/chrome-$p" | sed 's/^OUT //' > "$L/$p.out"
 done
-kill $CP $SP; wait $CP $SP 2> /dev/null
+page_stop
 if ! grep -q 'items on the GPU' "$L/chrome-shapes"; then
     echo "--- gpu-skinny-webgpu: skipped (no WebGPU adapter ran) ---"; exit 0
 fi
-cmp -s "$L/shapes.out" "$L/expected" || { echo "FAIL gpu-skinny-webgpu: the GPU's bits differ from the CPU's"; diff "$L/shapes.out" "$L/expected" | head -6; fail=1; }
+cmp -s "$L/shapes.out" "$L/expected" || { echo "FAIL gpu-skinny-webgpu: the GPU's bits differ from the CPU's"; diff "$L/shapes.out" "$L/expected" | head -6; grep -v '^OUT ' "$L/chrome-shapes" | head -5; fail=1; }
 nr=$(grep -c 'by rows of B' "$L/chrome-shapes")
 [ "$nr" -gt 0 ] || { echo "FAIL gpu-skinny-webgpu: no product ran skinny by rows of B"; grep -m3 'ERR' "$L/chrome-shapes"; fail=1; }
 [ $fail = 0 ] && echo "--- gpu-skinny-webgpu: pass ($nr products by rows of B) ---" || echo "--- gpu-skinny-webgpu: FAIL ---"

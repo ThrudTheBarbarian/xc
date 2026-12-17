@@ -32,6 +32,7 @@ for p in webgpu threads; do
 <script>
 const put = (s) => { document.getElementById("o").textContent += s + "\n"; };
 globalThis.xccOut = (s) => put("OUT " + s);
+globalThis.xccOnExit = (c) => put("EXIT " + c);
 console.error = console.warn = console.log = (...a) => put("ERR " + a.map(String).join(" "));
 globalThis.xccEnv = { XC_PAR: "gpu", XC_PAR_REPORT: "1" };
 $loop
@@ -40,15 +41,15 @@ HTML
 done
 [ -x "$CHROME" ] || { [ $fail = 0 ] && echo "--- heap-span-webgpu: node ok; skipped in Chrome (no Chrome) ---"; exit $fail; }
 PORT=$((49600 + RANDOM % 300))
-python3 $T/serve.py $PORT 1 "$L/site" & SP=$!
+. $T/pages.sh
 DP=$((PORT + 1))
-"$CHROME" --headless=new --enable-unsafe-webgpu --user-data-dir="$L/profile" --remote-debugging-port=$DP about:blank > /dev/null 2>&1 & CP=$!
-sleep 3
+page_server $PORT 1 "$L/site"
+page_chrome $DP "$L/profile" --enable-unsafe-webgpu
 for p in webgpu threads; do
-    perl -e 'alarm 300; exec @ARGV' "$NODE" $T/cdp.js "http://127.0.0.1:$PORT/$p.html" 200 $DP > "$L/chrome-$p" 2>&1
+    page_read "http://127.0.0.1:$PORT/$p.html" 200 $DP "$L/chrome-$p"
     grep '^OUT ' "$L/chrome-$p" | sed 's/^OUT //' > "$L/$p.out"
 done
-kill $CP $SP; wait $CP $SP 2> /dev/null
+page_stop
 if ! grep -q 'items on the GPU' "$L/chrome-webgpu"; then
     [ $fail = 0 ] && echo "--- heap-span-webgpu: node ok; skipped in Chrome (no WebGPU adapter ran) ---"; exit $fail
 fi

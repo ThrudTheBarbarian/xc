@@ -40,6 +40,7 @@ if [ -x "$CHROME" ]; then
 <script>
 const put = (s) => { document.getElementById("o").textContent += s + "\n"; };
 globalThis.xccOut = (s) => put("OUT " + s);
+globalThis.xccOnExit = (c) => put("EXIT " + c);
 console.error = (...a) => put("ERR " + a.map(String).join(" "));
 $2
 </script><script src="${3:-fh.js}"></script></body></html>
@@ -51,27 +52,27 @@ HTML
     page fsth.html 'globalThis.xccConfig = { fsWorker: true };' th.js
     page main.html '' pt.js
     PORT=$((49200 + RANDOM % 300))
-    python3 $T/serve.py $PORT 1 "$L/site" & SP=$!
+    . $T/pages.sh
     DP=$((PORT + 1))
-    "$CHROME" --headless=new --user-data-dir="$L/profile" --remote-debugging-port=$DP about:blank > /dev/null 2>&1 & CP=$!
-    sleep 3
-    timeout 60 "$NODE" $T/cdp.js "http://127.0.0.1:$PORT/worker.html" 5 $DP > "$L/chrome" 2>&1
+    page_server $PORT 1 "$L/site"
+    page_chrome $DP "$L/profile"
+    page_read "http://127.0.0.1:$PORT/worker.html" 60 $DP "$L/chrome"
     grep '^OUT ' "$L/chrome" | sed 's/^OUT //' > "$L/chrome.out"
     diff -q "$L/chrome.out" "$E" > /dev/null && pass "chrome (worker run loop, OPFS)" || { fail "chrome (worker run loop, OPFS)"; diff "$L/chrome.out" "$E" | head -6; grep '^ERR' "$L/chrome" | head -3; }
-    timeout 60 "$NODE" $T/cdp.js "http://127.0.0.1:$PORT/fsworker.html" 5 $DP > "$L/chrome-fsw" 2>&1
+    page_read "http://127.0.0.1:$PORT/fsworker.html" 60 $DP "$L/chrome-fsw"
     grep '^OUT ' "$L/chrome-fsw" | sed 's/^OUT //' > "$L/chrome-fsw.out"
     diff -q "$L/chrome-fsw.out" "$E" > /dev/null && pass "chrome (file-system worker, no JSPI)" || { fail "chrome (file-system worker, no JSPI)"; diff "$L/chrome-fsw.out" "$E" | head -6; grep '^ERR' "$L/chrome-fsw" | head -3; }
-    timeout 60 "$NODE" $T/cdp.js "http://127.0.0.1:$PORT/fsbig.html" 10 $DP > "$L/chrome-big" 2>&1
+    page_read "http://127.0.0.1:$PORT/fsbig.html" 60 $DP "$L/chrome-big"
     grep -q "^OUT $BIG\$" "$L/chrome-big" && pass "chrome (file-system worker, 3 MiB in 1 MiB pieces)" \
-        || { fail "chrome (file-system worker, 3 MiB)"; head -5 "$L/chrome-big"; }
-    timeout 60 "$NODE" $T/cdp.js "http://127.0.0.1:$PORT/fsth.html" 10 $DP > "$L/chrome-th" 2>&1
+        || { fail "chrome (file-system worker, 3 MiB)"; head -20 "$L/chrome-big"; }
+    page_read "http://127.0.0.1:$PORT/fsth.html" 60 $DP "$L/chrome-th"
     grep -q "^OUT $TH\$" "$L/chrome-th" && pass "chrome (file-system worker, a program's threads)" \
-        || { fail "chrome (file-system worker, threads)"; head -5 "$L/chrome-th"; }
-    timeout 60 "$NODE" $T/cdp.js "http://127.0.0.1:$PORT/main.html" 3 $DP > "$L/chrome-main" 2>&1
+        || { fail "chrome (file-system worker, threads)"; head -20 "$L/chrome-th"; }
+    page_read "http://127.0.0.1:$PORT/main.html" 60 $DP "$L/chrome-main"
     grep -q "^OUT open refused, error 5$" "$L/chrome-main" \
         && pass "chrome (page thread: no OPFS handles, FILE_ERR_ACCESS)" \
-        || { fail "chrome (page thread)"; head -5 "$L/chrome-main"; }
-    kill $CP $SP; wait $CP $SP 2> /dev/null
+        || { fail "chrome (page thread)"; head -20 "$L/chrome-main"; }
+    page_stop
 else
     echo "SKIP file-handle chrome: none at $CHROME"
 fi

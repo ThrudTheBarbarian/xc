@@ -42,6 +42,7 @@ done
 # Files in a page: fileio.c in headless Chrome's worker run loop, on the
 # origin's private file system, when Chrome is here.
 CHROME=${CHROME:-"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"}
+. tests/wasm32/threads/pages.sh
 # opfs_run <site dir> <program.js> <out file> [config]: the program in headless Chrome,
 # in the worker run loop (the origin's private file system), through the
 # threads harness's server and DevTools client; its standard output to <out>.
@@ -52,25 +53,26 @@ opfs_run() {
 <script>
 const put = (s) => { document.getElementById("o").textContent += s + "\\n"; };
 globalThis.xccOut = (s) => put("OUT " + s);
+globalThis.xccOnExit = (c) => put("EXIT " + c);
 console.error = (...a) => put("ERR " + a.map(String).join(" "));
 globalThis.xccConfig = { runLoop: "worker"$conf };
 </script><script src="$js"></script></body></html>
 HTML
     local port=$((49200 + RANDOM % 600)) prof
     prof=$(mktemp -d)
-    python3 tests/wasm32/threads/serve.py $port 1 "$site" & local sp=$!
-    "$CHROME" --headless=new --user-data-dir="$prof" --remote-debugging-port=$((port + 1)) about:blank > /dev/null 2>&1 & local cp=$!
-    sleep 3
-    timeout 90 node tests/wasm32/threads/cdp.js "http://127.0.0.1:$port/opfs.html" 15 $((port + 1)) 2>&1 | grep '^OUT ' | sed 's/^OUT //' > "$out"
-    kill $cp $sp; wait $cp $sp 2>/dev/null
+    page_server $port 1 "$site"
+    page_chrome $((port + 1)) "$prof"
+    page_read "http://127.0.0.1:$port/opfs.html" 120 $((port + 1)) "$out.raw"
+    page_stop
     rm -rf "${prof:?}"
+    grep '^OUT ' "$out.raw" | sed 's/^OUT //' > "$out"
 }
 if [ -x "$CHROME" ] && [ -f "$W/fileio.js" ]; then
     opfs_run "$W" fileio.js "$W/fileio.page.out"
-    cmp -s "$W/fileio.page.out" "$W/fileio.ref.out" || { echo "FAIL c-wasm32: fileio in Chrome (OPFS)"; diff "$W/fileio.ref.out" "$W/fileio.page.out" | head -4; fail=1; }
+    cmp -s "$W/fileio.page.out" "$W/fileio.ref.out" || { echo "FAIL c-wasm32: fileio in Chrome (OPFS); the page printed:"; head -20 "$W/fileio.page.out.raw"; fail=1; }
     # Through a file-system worker, as a browser without JSPI runs it (#1170).
     opfs_run "$W" fileio.js "$W/fileio.fsw.out" ", fsWorker: true"
-    cmp -s "$W/fileio.fsw.out" "$W/fileio.ref.out" || { echo "FAIL c-wasm32: fileio in Chrome through a file-system worker"; diff "$W/fileio.ref.out" "$W/fileio.fsw.out" | head -4; fail=1; }
+    cmp -s "$W/fileio.fsw.out" "$W/fileio.ref.out" || { echo "FAIL c-wasm32: fileio in Chrome through a file-system worker; the page printed:"; head -20 "$W/fileio.fsw.out.raw"; fail=1; }
 else
     echo "c-wasm32: no Chrome; files on OPFS are not run"
 fi
