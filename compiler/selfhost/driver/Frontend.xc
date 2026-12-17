@@ -108,6 +108,8 @@ class FeOptions
     String* _runtimeLibDir;
     String* _runtimeLibFile;
     bool _runtimeAllStd;        // building libRuntimeSupport (#278)
+    Array* _preProvided;        // std files a library provides, skipped from the start (#1695)
+    Array* _preCarried;         // …and those one carries as source, never this library's own
     bool _noPlatformPrelude;    // ...and a C program's stub that takes it
     // …and whether it is `-c` in particular: an object without `main` leaves
     // the class-name root (`_xtc_class_new`) to the module that has it.
@@ -141,6 +143,8 @@ class FeOptions
         _runtimeLibDir = (String*)0;
         _runtimeLibFile = (String*)0;
         _runtimeAllStd = false;
+        _preProvided = new Array();
+        _preCarried = new Array();
         _noPlatformPrelude = false;
         _emitLib = false;
         _compileOnly = false;
@@ -349,6 +353,18 @@ class FeOptions
     bool runtimeAllStd(void)
         {
         return _runtimeAllStd;
+        }
+    // The standard-library files an imported library provides that the unit
+    // reads before it names the library (#1695): skipped from the start.
+    Array* preProvided(void)
+        {
+        return _preProvided;
+        }
+    // …and those an imported library carries as source, which a library being
+    // built takes as source too, not as its own.
+    Array* preCarried(void)
+        {
+        return _preCarried;
         }
     void setRuntimeAllStd(bool b)
         {
@@ -765,6 +781,21 @@ class FeOptions
                   String.withCString(o.parMatmul() || o.runtimeMembers() != (Array*)0 ? "1" : "0"));
 
         String* source = pp.preprocessFile(o.input());
+        // A library the unit named provides standard-library files the unit
+        // had read as source before it (`#import "Deflate.xc"` above `#import
+        // <Lib>`): again, with them skipped from the first, so the unit has
+        // the library's copy alone, not a second (#1695). As the reference.
+        // …and a library being built had taken as its own a file a library it
+        // names later carries as source: again, leaving it source from the first.
+        if (pp.errors().count() == (u32)0
+            && (pp.lateProvided().count() > (u32)0 || pp.lateCarried().count() > (u32)0))
+            {
+            for (u32 k = (u32)0; k < pp.lateProvided().count(); k = k + (u32)1)
+                o.preProvided().add(pp.lateProvided().get(k));
+            for (u32 k = (u32)0; k < pp.lateCarried().count(); k = k + (u32)1)
+                o.preCarried().add(pp.lateCarried().get(k));
+            return Frontend.lowerUnit(o);
+            }
         // What this pass says before the parse is held here and printed after
         // it, once --par-style=auto has decided not to start again. A restart
         // drops it, as the reference truncates its diagnostics to the mark, so
@@ -1747,10 +1778,14 @@ class FeOptions
             String* j = IfaceWrite.jsonWithState(program, sema.vtable(), pp.ambientFiles(), cImports,
                                                  o.classTable(), pp.stdImports(), stdState, stdHashes,
                                                  o.emitLib() ? pp.ownDefines() : (Array*)0);
+            // libRuntime, and an xc library: the standard-library files it
+            // provides.
+            Array* pv = pp.providedFiles();
+            if (o.runtimeMembers() == (Array*)0 && pv.count() > (u32)0)
+                j = IfaceWrite.withProvides(j, pv);
             if (o.runtimeMembers() != (Array*)0)
                 {
                 // …and the root file itself, which no #import named.
-                Array* pv = pp.providedFiles();
                 String* root = o.input() == (String*)0 ? (String*)0 : o.input().lastPathComponent();
                 bool member = false, listed = false;
                 for (u32 k = (u32)0; root != (String*)0 && k < o.runtimeMembers().count(); k = k + (u32)1)
@@ -3406,6 +3441,8 @@ Preprocessor* buildPP(FeOptions* o)
     pp.setDefinesReader(&definesOfLibrary);
     pp.setProvidesReader(&providesOfLibrary);
     pp.setStdStateReader(&stdStateOfLibrary);
+    pp.preProvide(o.preProvided());
+    pp.preCarry(o.preCarried());
     // libRuntime: building it, its files are the module's own; a program
     // imports the target's prebuilt one first of all, so what it provides is
     // never read as source after it (an explicit #import "Par.xc" included).
@@ -3424,6 +3461,17 @@ Preprocessor* buildPP(FeOptions* o)
         if (base.hasPrefix(String.withCString("lib")) && dot != String.notFound() && dot > (u32)3)
             pp.setRuntimeName(base.substringBytes((u32)3, dot - (u32)3));
         }
+    // An xc library carries the standard-library files it uses beyond those
+    // it takes from libRuntime or another library, and they are its own, as
+    // libRuntime's members are: exported, declared in its interface and named
+    // in its `provides`. A client then compiles no copy of them. Before, it
+    // compiled its own methods over the library's vtables and state, so a
+    // call crossed between two copies of one class: the client's
+    // CoderDeflate.deflate filled the client's tables and the library's
+    // _compress, reached through the library's vtable, read its own, still
+    // empty (#1695). One copy of each class per process, code and state.
+    if (o.emitLib() && o.runtimeMembers() == (Array*)0)
+        pp.setRuntimeAllStd(true);
     // macOS and iOS: `#import <F>` may name a system framework.
     // On exactly when the row names an Apple SDK (the reference says why).
     if (o.targetRow() != (TargetRow*)0 && o.targetRow().appleSdk() != (String*)0)

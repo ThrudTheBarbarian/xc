@@ -71,6 +71,9 @@ static inline BOOL xt_pp_isalpha(unichar c) { return c < 0x80 && isalpha(c); }
 @property(nonatomic) NSMutableDictionary<NSString*, NSString*>* runtimeFiles;
 @property(nonatomic) NSMutableSet<NSString*>* runtimeSpellings;  // …both spellings, for ownDefines
 @property(nonatomic) NSMutableSet<NSString*>* provided;
+@property(nonatomic) NSMutableArray<NSString*>* mutableLateProvided;
+@property(nonatomic) NSMutableSet<NSString*>* carried;   // std files an imported library carries as source
+@property(nonatomic) NSMutableArray<NSString*>* mutableLateCarried;
 @property(nonatomic) BOOL runtimeTaken;
 // Libraries the current search found and passed over for their interface
 // format: path -> the format they carry, in the order found.
@@ -114,8 +117,42 @@ static inline BOOL xt_pp_isalpha(unichar c) { return c < 0x80 && isalpha(c); }
         _runtimeFiles = [NSMutableDictionary dictionary];
         _runtimeSpellings = [NSMutableSet set];
         _provided = [NSMutableSet set];
+        _mutableLateProvided = [NSMutableArray array];
+        _carried = [NSMutableSet set];
+        _mutableLateCarried = [NSMutableArray array];
         }
     return self;
+    }
+
+// The standard-library files an xc library leaves as source, which a program
+// compiles itself (with the library's state bound): ParSoftFloat.xc, whose
+// bodies a GPU kernel inlines, and Url.xc, whose fetch takes a block, a type
+// an interface cannot carry yet. As the port's keepAsSource.
++ (BOOL)keepAsSource:(NSString*)name
+    {
+    return [name isEqualToString:@"ParSoftFloat.xc"] || [name isEqualToString:@"Url.xc"];
+    }
+
+- (NSArray<NSString*>*)lateProvided
+    {
+    return _mutableLateProvided;
+    }
+
+- (void)preProvide:(NSArray<NSString*>*)names
+    {
+    if (names)
+        [_provided addObjectsFromArray:names];
+    }
+
+- (NSArray<NSString*>*)lateCarried
+    {
+    return _mutableLateCarried;
+    }
+
+- (void)preCarry:(NSArray<NSString*>*)names
+    {
+    if (names)
+        [_carried addObjectsFromArray:names];
     }
 
 - (NSArray<NSString*>*)providedFiles
@@ -1830,7 +1867,17 @@ static NSInteger digitsValue(NSString* s)
                 // The standard-library files it provides (libRuntime), whose
                 // source this unit then skips — before its stdImports, one
                 // of which could import one of them.
-                [_provided addObjectsFromArray:[self providesOfLibrary:abs]];
+                // One this unit has read as source already, before it
+                // named the library, is noted: the driver starts again with it
+                // provided from the first (#1695).
+                for (NSString* nm in [self providesOfLibrary:abs])
+                    {
+                    if (![_provided containsObject:nm]
+                        && ([_mutableStdlibFiles.allValues containsObject:nm]
+                            || (_runtimeAllStd && [_runtimeFiles.allValues containsObject:nm])))
+                        [_mutableLateProvided addObject:nm];
+                    [_provided addObject:nm];
+                    }
                 // A library whose standard-library state is bound to the
                 // target's libRuntime (`@libRuntime.<ext>[:<hash>]`: it took
                 // the runtime) has this unit take it too, ahead of the
@@ -1846,7 +1893,18 @@ static NSInteger digitsValue(NSString* s)
                 // it does not carry the prelude's; the client imports the
                 // same sources itself, once only, so a later
                 // `#import <Socket.xc>` is the no-op it should be.
-                for (NSString* std in [self stdImportsOfLibrary:abs])
+                // A file it carries is not this library's to provide: its
+                // state is the imported library's, and this unit binds to it
+                // (#1649). One already taken as this library's own is noted,
+                // and the driver starts again (#1695). As the port.
+                NSArray<NSString*>* carries = [self stdImportsOfLibrary:abs];
+                for (NSString* std in carries)
+                    {
+                    if (_runtimeAllStd && ![_carried containsObject:std] && [_runtimeFiles.allValues containsObject:std])
+                        [_mutableLateCarried addObject:std];
+                    [_carried addObject:std];
+                    }
+                for (NSString* std in carries)
                     [self handleInclude:[NSString stringWithFormat:@"import <%@>", std]
                                location:loc
                                  output:output
@@ -1975,11 +2033,13 @@ static NSInteger digitsValue(NSString* s)
                     _runtimeTaken = YES;
                     [self handleInclude:@"import <Runtime>" location:loc output:output onceOnly:YES];
                     }
-                // Provided by an imported library: its interface declared it.
+                // Provided by an imported library (libRuntime, or an xc
+                // library, #1695): its interface declared it.
                 if ([_provided containsObject:nm])
                     return;
-                // Building libRuntime: one of its own files.
-                if ([_runtimeMembers containsObject:nm])
+                // Building libRuntime, or an xc library: one of its own files.
+                if ([_runtimeMembers containsObject:nm]
+                    || (_runtimeAllStd && ![XTPreprocessor keepAsSource:nm] && ![_carried containsObject:nm]))
                     {
                     _runtimeFiles[absPath] = nm;
                     [_runtimeSpellings addObject:absPath];

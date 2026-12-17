@@ -97,44 +97,45 @@ nothing type-checks it and nothing reports it.
 
 The client does not need to know: importing `libXtg` pulls in `libGEM`.
 
-## The standard library's state is the library's
+## A library's standard-library classes are the program's
 
-A library and the program that imports it each compile the standard library from source,
-but there is one copy of its state per process. `RunLoop.main()`,
-`OperationQueue.main()`, `NotificationCenter.shared()`, `Null.null()` and every other
-global the standard library keeps (and its classes' static data) are the library's own in
-the program too. A program can `post()` to `RunLoop.main()` and have the library's loop
-run it.
+A library carries the standard-library files it uses, compiled into it, and provides
+them: its interface declares their classes, and a program that imports the library uses
+the library's copy instead of compiling its own. There is one copy of each class per
+process, code and state. `RunLoop.main()`, `NotificationCenter.shared()`, `Null.null()`,
+`CoderDeflate`'s tables and every other global or static the standard library keeps are
+the library's in the program too. A program can `post()` to `RunLoop.main()` and have
+the library's loop run it.
 
-The library exports that state, and the program refers to it instead of keeping its own.
-For that, both must be built from the same standard-library sources: the interface records
-a hash of each file. A library built from other sources, by another compiler version or
-from an edited standard library, would leave the program a copy of its own, and two of
-each singleton, so the build is refused, naming the files that differ:
+It does not matter where the program imports such a file, above or below the library.
+The program compiles none of it.
+
+The standard-library files that libRuntime carries (`Data`, `Number`, `Set`, `Thread`
+and others) belong to libRuntime, not to the library. They, the prelude, and
+`ParSoftFloat.xc` and `Url.xc` are compiled into each image, and their state is shared
+across a library boundary instead. A library exports that state, and the program refers to it. For that,
+both must be built from the same sources of those files: the interface records a hash of
+each. A library built from other sources, by another compiler version or from an edited
+standard library, would leave the program a copy of its own, and two of each singleton,
+so the build is refused, naming the files that differ:
 
 ```
-xcc: error: libSsLib.dylib was built from a different Null.xc than this xcc's, so a program cannot share its standard-library state: rebuild it with this xcc
+xcc: error: libSsLib.dylib was built from a different Map.xc than this xcc's, so a program cannot share its standard-library state: rebuild it with this xcc
 ```
 
 Rebuild the library with the compiler that builds the program.
 
-A program shares the state of the first library it imports. If it imports two libraries
-that both use, say, `RunLoop.xc`, the second keeps its own copy.
+A program takes a class from the first library it imports that provides it. If it imports
+two libraries built independently that both use, say, `Deflate.xc`, each library still
+has its own copy inside it.
 
 ### A library brings its standard-library classes with it
 
-The interface records which standard-library files the library was built from, and a
-client that imports the library sees every class those files define, whether or not it
-names them. It shares the library's copy of their state, one per process, rather than
-keeping its own, and is refused if its copies of those files differ (see above). A class of the client's own with one of those names is
-refused:
-
-```
-error: Redefinition of class 'Sha512' (previously defined at …/generic/lib/Sha512.xc:54)
-```
-
-Rename the client's class, or use the standard library's class of that name instead. Which
-files come in depends on the library. UXKit currently brings these:
+A client that imports a library sees every class the library's standard-library files
+define, whether or not it names them. A class of the client's own with one of those names
+is refused as a redefinition. Rename the client's class, or use the standard library's
+class of that name instead. Which files come in depends on the library. UXKit currently
+brings these:
 
 `Atomic`, `AttributedString`, `Bag`, `Base64`, `BinaryHeap`, `Bundle`, `BundleRules`,
 `BundleSign`, `CMem`, `Cache`, `Cond`, `Data`, `Date`, `Directory`, `Ed25519`, `Error`,

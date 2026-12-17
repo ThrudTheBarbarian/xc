@@ -137,6 +137,21 @@ NS_ASSUME_NONNULL_BEGIN
 \****************************************************************************/
 @property(nonatomic, copy, nullable) NSSet<NSString*>* runtimeMembers;
 @property(nonatomic, copy, nullable) NSSet<NSString*>* runtimeOffer;
+// Building an xc library (#1695): every standard-library file it reaches but
+// those it takes from an imported library is a member, as libRuntime's are,
+// except the ones +keepAsSource names.
+@property(nonatomic) BOOL runtimeAllStd;
++ (BOOL)keepAsSource:(NSString*)name;
+// The standard-library files a library provides that this unit had read as
+// source before it named the library (#1695), and those to skip from the start
+// on the pass that follows. As the port.
+@property(nonatomic, readonly) NSArray<NSString*>* lateProvided;
+- (void)preProvide:(NSArray<NSString*>*)names;
+// …and those an imported library carries as source that this library had
+// taken as its own before it named that library, and those to leave as source
+// from the start on the pass that follows.
+@property(nonatomic, readonly) NSArray<NSString*>* lateCarried;
+- (void)preCarry:(NSArray<NSString*>*)names;
 // The members this unit took in, sorted: the interface's `provides`.
 - (NSArray<NSString*>*)providedFiles;
 // What a library provides (its interface's `provides`), empty for any other.

@@ -721,6 +721,9 @@ int main(int argc, const char* argv[])
                                                               stdState:(opts.emitLib ? driver.stdStateHash : nil)
                                                              stdHashes:(opts.emitLib ? driver.stdStateHashes : nil)
                                                                defines:(opts.emitLib ? driver.ownDefines : nil)];
+                // An xc library: the standard-library files it provides (#1695).
+                if (json.length && !opts.runtimeMembersFile.length && driver.providedFiles.count)
+                    json = [XTInterfaceSerializer json:json withProvides:driver.providedFiles];
                 // libRuntime: what it provides, its root file included.
                 if (json.length && opts.runtimeMembersFile.length)
                     {

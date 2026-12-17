@@ -139,8 +139,11 @@ class IfFrame
     Set* _runtimeMembers; // of String@ — names within the directory, while building libRuntime, else empty
     Set* _runtimeFiles;   // of String@ — those files' keys and #line spellings (library code all the same)
     Set* _provided;       // of String@ — names an imported library provides
+    Array* _lateProvided; // of String@ — …that this unit had read as source before the library was named (#1695)
+    Set* _carried;        // of String@ — standard-library files an imported library carries as source (its stdImports)
+    Array* _lateCarried;  // of String@ — …that this library had already taken as its own (#1695)
     Set* _runtimeOffer;   // of String@ — what the target's prebuilt libRuntime provides, before it is taken
-    bool _runtimeAllStd;  // building libRuntimeSupport: every standard-library file is a member (#278)
+    bool _runtimeAllStd;  // building libRuntimeSupport (#278) or an xc library (#1695): every standard-library file is a member
     String* _runtimeName; // the prebuilt runtime library a program takes: Runtime, or RuntimeSupport
     bool _runtimeTaken;   // …and whether this unit has imported it (at the first file it provides)
     callback _providesOf Array*(String* lib);
@@ -190,6 +193,9 @@ class IfFrame
         _runtimeMembers = new Set();
         _runtimeFiles = new Set();
         _provided = new Set();
+        _lateProvided = new Array();
+        _carried = new Set();
+        _lateCarried = new Array();
         _runtimeOffer = new Set();
         _runtimeAllStd = false;
         _runtimeName = String.withCString("Runtime");
@@ -543,16 +549,33 @@ class IfFrame
             {
             Array* names = f(p);
             for (u32 i = (u32)0; names != (Array*)0 && i < names.count(); i = i + (u32)1)
+                {
                 _pendingStd.add(names.get(i));
+                // A file it carries is not this library's to provide: its
+                // state is the imported library's, and this unit binds to it
+                // (#1649). One already taken as this library's own is noted,
+                // and the front end starts again (#1695).
+                String* nm = (String*)names.get(i);
+                if (_runtimeAllStd && !_carried.contains((Hashable*)nm) && _runtimeMembers.contains((Hashable*)nm))
+                    _lateCarried.add((Object*)nm);
+                _carried.add((Hashable*)nm);
+                }
             }
         // …and the standard-library files it provides, whose source this unit
-        // then skips (libRuntime).
+        // then skips (libRuntime, an xc library). One this unit has read as
+        // source already, before it named the library, is noted: the front
+        // end starts again with it provided from the first (#1695).
         callback pv Array*(String* lib) = _providesOf;
         if (pv)
             {
             Array* names = pv(p);
             for (u32 i = (u32)0; names != (Array*)0 && i < names.count(); i = i + (u32)1)
-                _provided.add((Hashable*)names.get(i));
+                {
+                String* nm = (String*)names.get(i);
+                if (!_provided.contains((Hashable*)nm) && readAsSource(nm))
+                    _lateProvided.add((Object*)nm);
+                _provided.add((Hashable*)nm);
+                }
             }
         // …and its own #defines, after them.
         callback g Array*(String* lib) = _definesOf;
@@ -562,6 +585,43 @@ class IfFrame
             for (u32 i = (u32)0; ds != (Array*)0 && i < ds.count(); i = i + (u32)1)
                 _pendingDefines.add(ds.get(i));
             }
+        }
+
+    // Whether this unit has read a standard-library file as source: as one of
+    // its own standard library, or as a member of the library it is building.
+    bool readAsSource(String* nm)
+        {
+        if (_runtimeAllStd && _runtimeMembers.contains((Hashable*)nm))
+            return true;
+        for (u32 i = (u32)0; i < _stdNames.count(); i = i + (u32)1)
+            if (((String*)_stdNames.get(i)).equals(nm))
+                return true;
+        return false;
+        }
+
+    // The standard-library files a library provides that this unit had read
+    // as source before it named the library (#1695), and those to skip from
+    // the start on the pass that follows.
+    Array* lateProvided(void)
+        {
+        return _lateProvided;
+        }
+    void preProvide(Array* names)
+        {
+        for (u32 i = (u32)0; names != (Array*)0 && i < names.count(); i = i + (u32)1)
+            _provided.add((Hashable*)names.get(i));
+        }
+    // …and those an imported library carries as source that this library had
+    // taken as its own before it named that library, and those to leave as
+    // source from the start on the pass that follows.
+    Array* lateCarried(void)
+        {
+        return _lateCarried;
+        }
+    void preCarry(Array* names)
+        {
+        for (u32 i = (u32)0; names != (Array*)0 && i < names.count(); i = i + (u32)1)
+            _carried.add((Hashable*)names.get(i));
         }
 
     void setStdStateReader(callback f String*(String* lib))
@@ -597,8 +657,9 @@ class IfFrame
         _runtimeAllStd = b;
         }
 
-    // The standard-library files libRuntimeSupport leaves as source, which a
-    // program compiles itself: ParSoftFloat.xc, whose bodies a GPU kernel
+    // The standard-library files libRuntimeSupport and an xc library leave as
+    // source, which a program compiles itself (with the library's state bound,
+    // #1695): ParSoftFloat.xc, whose bodies a GPU kernel
     // inlines, and Url.xc, whose fetch takes a block, a type an interface
     // cannot carry yet.
     static bool keepAsSource(String* nm)
@@ -2462,13 +2523,16 @@ class IfFrame
                             imp.appendCString(">");
                             handleInclude(imp, filename, line, output, true);
                             }
-                        // Provided by an imported library (libRuntime): its
-                        // declarations came with that library's interface.
+                        // Provided by an imported library (libRuntime, or an
+                        // xc library, #1695): its declarations came with that
+                        // library's interface.
                         if (_provided.contains((Hashable*)nm))
                             return;
                         // Building libRuntime: one of its own files.
+                        // An xc library: one no library it imports carries
+                        // (#1695).
                         if (_runtimeMembers.contains((Hashable*)nm)
-                            || (_runtimeAllStd && !Preprocessor.keepAsSource(nm)))
+                            || (_runtimeAllStd && !Preprocessor.keepAsSource(nm) && !_carried.contains((Hashable*)nm)))
                             {
                             _runtimeMembers.add((Hashable*)nm); // so providedFiles lists it
                             _runtimeFiles.add((Hashable*)key);

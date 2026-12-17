@@ -51,6 +51,8 @@
     BOOL _tensorImport;                // the unit uses a tensor type: TensorStorage.xc is imported
     BOOL _classArenaImport;            // m68k: the unit takes `&arr[i]`, so ClassArena.xc is imported (#636)
     BOOL _parMatmul;                   // a grid block may be a matrix product: PAR_MATMUL is 1
+    NSMutableArray<NSString*>* _preProvided;  // std files a library provides, skipped from the start (#1695)
+    NSMutableArray<NSString*>* _preCarried;   // …and those one carries as source, never this library's own
     NSArray<NSString*>* _tensorKernels;  // the kernels of its tensor expressions (signatures), sema's ask
     NSArray<NSString*>* _stdlibDirs;   // the preprocessor's standard-library directories
     NSMutableSet<NSString*>* _noDebugInfoWarned;   // libraries already warned about, once across a --par-style=auto restart
@@ -1760,6 +1762,12 @@ static NSString* libraryAbiId(NSString* output)
         pp.libraryPaths = [pp.libraryPaths arrayByAddingObject:_options.runtimeLibFile.stringByDeletingLastPathComponent];
         pp.runtimeOffer = [NSSet setWithArray:[pp providesOfLibrary:_options.runtimeLibFile]];
         }
+    // An xc library provides the standard-library files it carries beyond
+    // those it takes from libRuntime or another library, as libRuntime its
+    // members: a client then compiles no copy of their code or state (#1695).
+    // As the port's buildPP.
+    if (_options.emitLib && !_options.runtimeMembersFile.length)
+        pp.runtimeAllStd = YES;
     [self setupPreprocessor:pp arm64:arm64];
     // The `%@` gate: every backend's Stdio pulls in the Object root (and
     // String) for `%@` -> description() dispatch only when the program passes
@@ -1774,8 +1782,26 @@ static NSString* libraryAbiId(NSString* output)
     // port.
     [pp defineMacro:@"PAR_MATMUL" value:(_parMatmul || _options.runtimeMembersFile.length) ? @"1" : @"0"];
 
+    [pp preProvide:_preProvided];
+    [pp preCarry:_preCarried];
     NSString* expanded = nil;
     expanded = [pp preprocessSource:rawSource filename:inputFile];
+    // A library the unit named provides standard-library files the unit had
+    // read as source before it: again, with them skipped from the first, so the
+    // unit has the library's copy alone (#1695). As the port.
+    // …and a library being built had taken as its own a file a library it
+    // names later carries as source: again, leaving it source from the first.
+    if (expanded && !_diagnostics.hasFatalError && (pp.lateProvided.count || pp.lateCarried.count))
+        {
+        if (!_preProvided)
+            _preProvided = [NSMutableArray array];
+        if (!_preCarried)
+            _preCarried = [NSMutableArray array];
+        [_preProvided addObjectsFromArray:pp.lateProvided];
+        [_preCarried addObjectsFromArray:pp.lateCarried];
+        [_diagnostics truncateToCount:diagMark];
+        return [self frontendPassForFile:inputFile];
+        }
     _goalDirective = pp.goalDirective;
     _libraryFiles = pp.libraryFiles;
     _preludeFiles = pp.preludeFiles;

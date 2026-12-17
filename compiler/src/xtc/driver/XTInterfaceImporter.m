@@ -408,10 +408,19 @@ static NSUInteger sUnderPointer = 0;
             placement = XTPointerPlacementRaw;
             body = [body substringFromIndex:4];
             }
+        // …and `simd:` after them (page-aligned storage): a library that
+        // provides TensorStorage.xc has `simd:u8*` fields in its interface
+        // (#1695).
+        BOOL isSimd = NO;
+        if ([body hasPrefix:@"simd:"])
+            {
+            isSimd = YES;
+            body = [body substringFromIndex:5];
+            }
         sUnderPointer++;
         XTType* pointee = [self typeFromString:body tt:tt protos:protos];
         sUnderPointer--;
-        return [XTPointerType pointerToType:pointee placement:placement isWeak:isWeak];
+        return [XTPointerType pointerToType:pointee placement:placement isWeak:isWeak isSimd:isSimd];
         }
     if ([protos containsObject:s])
         {

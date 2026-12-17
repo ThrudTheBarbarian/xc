@@ -18,11 +18,13 @@
 #            libraries and the programs are compared byte for byte, and the
 #            programs run.
 #   mismatch a library built from a standard library that differs by one
-#            comment: the client is refused, naming the file, as it would
-#            keep a copy of the state of its own (arm64).
+#            comment in a file both sides compile (the prelude's Map.xc): the
+#            client is refused, naming the file, as it would keep a copy of
+#            the state of its own (arm64). In a file the library provides
+#            (Null.xc) it is not: the program uses the library's (#1695).
 #   par      the library built with Par.xc, so its state is bound to
-#            libRuntime's and the rest is its own (arm64, #1649); and built
-#            from a RunLoop.xc that differs: its client is refused.
+#            libRuntime's, and it provides the rest (arm64, #1649, #1695); and
+#            built from a RunLoop.xc that differs, which is the library's own.
 #
 #   arm64   built and run here (macOS arm64 host)
 #   x86_64  run on $XTC_X86_HOST / $XTC_LINUX_HOST
@@ -104,22 +106,36 @@ before=$fail
 case "$(uname -s)-$(uname -m)" in
     Darwin-arm64)
         libmatrix arm64 libSsLib.dylib ssclient run_native "$WANT"
-        # A library from other standard-library sources: the client would
-        # keep its own copy, and the singletons would be two again, so it is
-        # refused, naming the file that differs, and nothing is written.
+        # A library from other standard-library sources, in a file both sides
+        # compile: the client would keep its own copy, and the singletons
+        # would be two again, so it is refused, naming the file that differs,
+        # and nothing is written.
         mkdir -p "$TMP/other"
         cp -R "$ROOT/support" "$TMP/other/support"
-        printf '\n// a different standard library\n' >> "$TMP/other/support/generic/lib/Null.xc"
+        printf '\n// a different standard library\n' >> "$TMP/other/support/generic/lib/Map.xc"
         d="$TMP/arm64/mismatch"
         first=
         for L in xcc xcc-xc; do
             buildlib arm64 "$L" "$d-$L" libSsLib.dylib "$TMP/other" || { bad "arm64 mismatch: $L could not build the library"; continue; }
             buildapp arm64 "$L" "$d-$L" ssclient 2>"$d-$L/err" && bad "arm64 mismatch: $L linked a library built from other sources"
-            grep -qx "xcc: error: libSsLib.dylib was built from a different Null.xc than this xcc's, so a program cannot share its standard-library state: rebuild it with this xcc" "$d-$L/err" \
+            grep -qx "xcc: error: libSsLib.dylib was built from a different Map.xc than this xcc's, so a program cannot share its standard-library state: rebuild it with this xcc" "$d-$L/err" \
                 || { bad "arm64 mismatch: $L did not say why it refused:"; sed 's/^/        /' "$d-$L/err"; }
             [ -e "$d-$L/ssclient" ] && bad "arm64 mismatch: $L wrote a program it refused"
             [ -z "$first" ] && first=$(cat "$d-$L/err") || [ "$(cat "$d-$L/err")" = "$first" ] \
                 || bad "arm64 mismatch: the refusals differ between the compilers"
+        done
+        # …but in a file the library provides (Null.xc), the program compiles
+        # none of it and uses the library's: linked, one singleton (#1695).
+        mkdir -p "$TMP/other-null"
+        cp -R "$ROOT/support" "$TMP/other-null/support"
+        printf '\n// a different standard library\n' >> "$TMP/other-null/support/generic/lib/Null.xc"
+        for L in xcc xcc-xc; do
+            d="$TMP/arm64/provided-$L"
+            buildlib arm64 "$L" "$d" libSsLib.dylib "$TMP/other-null" || { bad "arm64 provided: $L could not build the library"; continue; }
+            buildapp arm64 "$L" "$d" ssclient 2>"$d/err" \
+                || { bad "arm64 provided: $L refused a library whose differing file it provides"; sed 's/^/        /' "$d/err"; continue; }
+            got=$(run_native "$d" ssclient 2>&1)
+            [ "$got" = "$WANT" ] || { bad "arm64 provided, $L:"; echo "$got" | sed 's/^/        /'; }
         done
         # A chain: libSsChain imports libSsLib, and a program imports only
         # libSsChain. Its singletons must be libSsLib's (the second library
@@ -137,16 +153,18 @@ case "$(uname -s)-$(uname -m)" in
             [ "$got" = "$WANT_CHAIN" ] || { bad "arm64 chain, $L:"; echo "$got" | sed 's/^/        /'; }
         done
         # A library whose standard-library state is bound to libRuntime's
-        # (it imports Par.xc, which libRuntime provides) has state of its own
-        # besides, which its clients bind to as well: they compiled it again,
-        # with a NotificationCenter.shared() of their own, before (#1649).
+        # (it imports Par.xc, which libRuntime provides) has classes of its own
+        # besides, which it provides: its clients compiled them again, with a
+        # NotificationCenter.shared() of their own, before (#1649, #1695).
         if [ -f "$ROOT/support/runtime-lib/arm64-macos/libRuntime.dylib" ]; then
             for L in xcc xcc-xc; do
                 d="$TMP/arm64/par-$L"; mkdir -p "$d"
                 ( cd "$d" && "$BIN/$L" --emit-lib -A arm64 -H "$ROOT" -q -o libSsLib.dylib "$T/sspar.xc" ) 2>"$d/err1" \
                     || { bad "arm64 par: $L could not build the library"; sed 's/^/        /' "$d/err1"; continue; }
-                strings "$d/libSsLib.dylib" | grep -q '"stdState":"@libRuntime.dylib:' \
-                    || bad "arm64 par: $L's library does not name libRuntime and its own state"
+                strings "$d/libSsLib.dylib" | grep -q '"stdState":"@libRuntime.dylib"' \
+                    || bad "arm64 par: $L's library does not name libRuntime as its state's owner"
+                strings "$d/libSsLib.dylib" | grep -q '"provides":\[[^]]*"RunLoop.xc"' \
+                    || bad "arm64 par: $L's library does not provide RunLoop.xc"
                 buildapp arm64 "$L" "$d" ssclient 2>"$d/err2" \
                     || { bad "arm64 par: $L: ssclient did not build"; sed 's/^/        /' "$d/err2"; continue; }
                 got=$(run_native "$d" ssclient 2>&1)
@@ -155,18 +173,20 @@ case "$(uname -s)-$(uname -m)" in
             samefiles "$TMP/arm64/par-xcc" "$TMP/arm64/par-xcc-xc" libSsLib.dylib ssclient \
                 || bad "arm64 par: the two compilers' library or program differ"
             # …built from a RunLoop.xc that differs (one of its own files, not
-            # libRuntime's): the client is refused, naming it.
+            # libRuntime's): the library provides it, so the program compiles
+            # none of it and uses the library's (#1695). It was refused before,
+            # when the program kept a copy.
             mkdir -p "$TMP/other-rl"
             cp -R "$ROOT/support" "$TMP/other-rl/support"
             printf '\n// a different standard library\n' >> "$TMP/other-rl/support/generic/lib/RunLoop.xc"
             for L in xcc xcc-xc; do
-                d="$TMP/arm64/par-mismatch-$L"; mkdir -p "$d"
+                d="$TMP/arm64/par-other-$L"; mkdir -p "$d"
                 ( cd "$d" && "$BIN/$L" --emit-lib -A arm64 -H "$TMP/other-rl" -q -o libSsLib.dylib "$T/sspar.xc" ) 2>"$d/err1" \
-                    || { bad "arm64 par mismatch: $L could not build the library"; sed 's/^/        /' "$d/err1"; continue; }
-                buildapp arm64 "$L" "$d" ssclient 2>"$d/err2" && bad "arm64 par mismatch: $L linked a library built from other sources"
-                grep -qx "xcc: error: libSsLib.dylib was built from a different RunLoop.xc than this xcc's, so a program cannot share its standard-library state: rebuild it with this xcc" "$d/err2" \
-                    || { bad "arm64 par mismatch: $L did not say why it refused:"; sed 's/^/        /' "$d/err2"; }
-                [ -e "$d/ssclient" ] && bad "arm64 par mismatch: $L wrote a program it refused"
+                    || { bad "arm64 par other: $L could not build the library"; sed 's/^/        /' "$d/err1"; continue; }
+                buildapp arm64 "$L" "$d" ssclient 2>"$d/err2" \
+                    || { bad "arm64 par other: $L refused a library whose differing file it provides"; sed 's/^/        /' "$d/err2"; continue; }
+                got=$(run_native "$d" ssclient 2>&1)
+                [ "$got" = "$WANT" ] || { bad "arm64 par other, $L:"; echo "$got" | sed 's/^/        /'; }
             done
         fi
         [ $fail = $before ] && echo "PASS  arm64: one stdlib singleton per process across a library" ;;
