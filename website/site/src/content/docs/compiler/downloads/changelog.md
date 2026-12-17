@@ -248,10 +248,6 @@ further down.
 
 ### par and the GPU
 
-- **Vulkan on Linux and Android: a GPU run the program need not wait for
-  returns once it is submitted** (one that reduces nothing into a value); the
-  program waits only when it comes back to an array the run writes (#1417,
-  #1602).
 - **wasm32: `par` blocks over heap arrays run where they do on native
   targets.** The runtime finds a large heap array's size from its allocation,
   so a block over an array with no stated size, or over two arrays of
@@ -262,8 +258,13 @@ further down.
 - **`:scan` runs on the GPU** (#273), and a block's footprint ends at the
   bound its accesses are tested against, so such blocks are no longer serial
   (#1445).
-- **A GPU run the host need not wait for returns at once** on Metal, CUDA and
-  Vulkan (#1322).
+- **A GPU run the host need not wait for returns at once** on Metal and CUDA
+  (#1322): the program waits only when it comes back to an array the run
+  writes. On Vulkan it is opt-in, with `XC_PAR_DEFER=1`: there a run that
+  does not wait copies its arrays in and back, and was slower than waiting
+  on every Vulkan device measured, discrete and integrated (#1691). With
+  it, Vulkan runs return once submitted on Linux and Android (#1417,
+  #1602).
 - **Skinny products** (a tensor product of at most 8 rows, as in a language
   model's decode) get their own kernels on NEON, AVX2, AVX-512, Metal, CUDA,
   Vulkan and WebGPU, with 16-bit weights read where they lie (#914, #927).
