@@ -32,7 +32,12 @@ fail=0
 # CPU has it (arm64 always has it).
 FMA=""
 [ -r /proc/cpuinfo ] && grep -qw fma /proc/cpuinfo && FMA=-mfma
-clang++ -O2 $FMA -std=c++17 -o "$W/ref" "$F" || { echo "FAIL cpp-escape: clang++ does not build it"; exit 1; }
+# At -O1: the answer of the source as clang marks it, which every clang
+# gives there. An older clang's -O2 changes one of the answers (Apple clang
+# 1700.0.13 folds the float kernels to 3919895531, where -O0, -O1 and a newer
+# clang give 4242084939), so an -O2 reference failed a correct build on one
+# host.
+clang++ -O1 $FMA -std=c++17 -o "$W/ref" "$F" || { echo "FAIL cpp-escape: clang++ does not build it"; exit 1; }
 want=$("$W/ref"); wantBig=$("$W/ref" $BIG)
 for how in cpu auto; do
     if ! "$XC" -q -O3 -std=c++17 --par-style=$how -H . -o "$W/x" "$F" > "$W/b" 2>&1; then

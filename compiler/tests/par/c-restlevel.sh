@@ -22,6 +22,9 @@ else echo "--- c-restlevel: skipped (no disassembler) ---"; exit 0; fi
 W=$(mktemp -d); trap 'rm -rf "${W:?}"' EXIT
 F=tests/par/c-restlevel/madd.cpp
 fail=0
+# A host without the x86-64 Linux C++ headers cannot build madd.cpp for it.
+XC_C_TRACE=0 "$XC" -q -A x86_64 -O3 -std=c++17 -H . -S -o "$W/probe.s" "$F" > "$W/probe" 2>&1 \
+    || { echo "--- c-restlevel: skipped (no x86-64 C++ build here: $(grep -v warning "$W/probe" | head -1 | cut -c1-120)) ---"; exit 0; }
 # madd's instructions in a linked binary.
 madd_code() { "${DIS[@]}" "$1" | awk '/<_Z4madd[^>]*>:$/{f=1; next} f && /^$/{exit} f'; }
 for lv in "" -mavx2 -msimd=avx512; do

@@ -40,6 +40,11 @@ for t in x86_64-linux arm64-linux; do
     if [ "$t" = arm64-linux ] && [ "$(uname -s)-$(uname -m)" = Linux-aarch64 ]; then echo "cross-object-link ($t): skipped, this machine's own"; continue; fi
     "$XC" -q -O2 -A "$t" -H . -c -o "$o/probe.o" "$W/a.cpp" > "$o/probe.log" 2>&1 \
         || { echo "cross-object-link ($t): skipped, C++ does not compile for it here: $(grep -v 'unused during' "$o/probe.log" | head -1)"; continue; }
+    # …nor link without the target's C++ runtime (libstdc++.so.6 in its
+    # sysroot), which a host may have its headers but not.
+    printf '#include <string>\nint main(int c, char**) { std::string s(c, (char)120); return (int)s.size() - c; }\n' > "$o/probe-link.cpp"
+    "$XC" -q -O2 -A "$t" -H . -o "$o/probe-link" "$o/probe-link.cpp" > "$o/probe-link.log" 2>&1 \
+        || { echo "cross-object-link ($t): skipped, C++ does not link for it here: $(grep -v 'unused during' "$o/probe-link.log" | head -1)"; continue; }
     "$XC" -q -O2 -A "$t" -H . -o "$o/one" "$W/a.cpp" "$W/b.c" > "$o/one.log" 2>&1 \
         || { echo "FAIL cross-object-link ($t): the one-command build does not link"; grep -v 'unused during' "$o/one.log" | head -3; fail=1; continue; }
     for f in a.cpp b.c; do

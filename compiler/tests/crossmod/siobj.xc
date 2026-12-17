@@ -8,14 +8,7 @@ class Base40 : Object
     static i32 get(void) { return base + 2; }
     }
 
-class Counted : Object
-    {
-    static i32 base;
-    static u32 runs;
-    static void init(void) { runs = runs + 1; base = 40; }
-    static i32 get(void) { return base + 2; }
-    static u32 initRuns(void) { return runs; }
-    }
+#import "sicounted.xc"
 
 // Set up before main, so the object uses Counted's statics first.
 class Early : Object

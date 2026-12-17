@@ -4,14 +4,7 @@
 // uses them first, before main. Printed with Stdio.print, as simain.xc.
 #import "Stdio.xc"
 
-class Counted : Object
-    {
-    static i32 base;
-    static u32 runs;
-    static void init(void) { runs = runs + 1; base = 40; }
-    static i32 get(void) { return base + 2; }
-    static u32 initRuns(void) { return runs; }
-    }
+#import "sicounted.xc"
 
 i32 countedFromObject(void);
 i32 earlyFromObject(void);
