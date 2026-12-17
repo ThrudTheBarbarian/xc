@@ -256,7 +256,10 @@ plugins read the variables only.
 | `XCD_HOME` | a directory | `~/.xcc/xcd` | xcd: where the daemon keeps its certificate |
 
 In a browser (wasm32), a program reads these from `globalThis.xccEnv`, an
-object of strings the page sets before it starts the program.
+object of strings the page sets before it starts the program. A page learns
+that the program has finished from `globalThis.xccOnExit`, a function it
+sets the same way: it is called with `main`'s result when `main` returns, in
+the page or in the worker run loop, after all of the program's output.
 
 ## While compiling
 

@@ -100,7 +100,12 @@
       // through the page, which never waits.
       if (d.xccFsPort !== undefined) { fsPagePort = d.xccFsPort; return; }
       if (d.xccFsWake !== undefined) { if (fsPagePort) fsPagePort.postMessage(0); return; }
-      if (d.xccExit) console.warn(`main() returned ${d.xccExit}`);
+      if (d.xccExit !== undefined) {
+        if (d.xccExit) console.warn(`main() returned ${d.xccExit}`);
+        // The page's hook for main's return: the program's output has all
+        // come before it (the worker flushes, then posts this).
+        if (globalThis.xccOnExit) globalThis.xccOnExit(d.xccExit);
+      }
     };
     // A threaded program's pool (the worker side explains why it is the
     // page's): `want` workers now, then one more whenever runs wait in the
@@ -2057,7 +2062,10 @@
   errFlush();
   if (isNode) process.exitCode = rc | 0;
   else if (isWorker) self.postMessage({ xccExit: rc | 0 });
-  else if (rc) console.warn(`main() returned ${rc}`);
+  else {
+    if (rc) console.warn(`main() returned ${rc}`);
+    if (globalThis.xccOnExit) globalThis.xccOnExit(rc | 0);
+  }
 })().catch((e) => {
   const isNode = typeof process !== "undefined" && !!(process.versions && process.versions.node);
   if (isNode) { console.error(e); process.exitCode = 70; }
