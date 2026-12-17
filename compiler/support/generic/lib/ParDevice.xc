@@ -597,7 +597,7 @@ Object* gParDefEnt[PAR_DEFER_DEPTH];   // the pending runs (ParDeferred), oldest
 u32 gParDefN;
 pointer gParDefHost[PAR_DEFER_HOSTS];  // the blocks parked for them
 u32 gParDefHostN;
-i32 gParDefOn;                         // 0 not read yet, 1 on, 2 off (XC_PAR_DEFER=0)
+i32 gParDefOn;                         // 0 not read yet, 1 on, 2 off (XC_PAR_DEFER=0), 3 asked for (XC_PAR_DEFER=1)
 i32 gParDefLock;
 Object* gParDefExit;                   // the drain at exit, once
 #if ARCH_arm64 || ARCH_x86_64 || OS_windows
@@ -2791,11 +2791,21 @@ class ParDevice
         {
 #if ARCH_arm64 || ARCH_x86_64 || OS_windows
         if (gParDefOn == (i32)0)
-            gParDefOn = Platform.env(String.withCString("XC_PAR_DEFER")).equals(String.withCString("0")) ? (i32)2 : (i32)1;
-        return gParDefOn == (i32)1;
+            {
+            String* v = Platform.env(String.withCString("XC_PAR_DEFER"));
+            gParDefOn = v.equals(String.withCString("0")) ? (i32)2 : v.equals(String.withCString("1")) ? (i32)3 : (i32)1;
+            }
+        return gParDefOn == (i32)1 || gParDefOn == (i32)3;
 #else
         return false;
 #endif
+        }
+
+    // Whether deferring was asked for (XC_PAR_DEFER=1): a back end where it
+    // does not pay by default (Vulkan, #1547) defers then too.
+    static bool deferAsked(void)
+        {
+        return deferOn() && gParDefOn == (i32)3;
         }
 
     // Nothing defers where there is no page parking (and no threads): the

@@ -33,7 +33,7 @@ if [ -n "$AD" ]; then
     RD=/data/local/tmp/xc-defer
     "$AD" shell "rm -rf $RD && mkdir -p $RD" > /dev/null 2>&1 || { echo "--- defer: skipped (no Android device) ---"; exit 0; }
     "$AD" push -q "$W/par_defer" "$W/divzero" "$RD/" || { echo "FAIL defer: push to the Android device"; exit 1; }
-    "$AD" shell "cd $RD && chmod +x par_defer divzero && export XC_PAR=gpu XC_PAR_GPU=vulkan XC_PAR_REPORT=1 &&
+    "$AD" shell "cd $RD && chmod +x par_defer divzero && export XC_PAR=gpu XC_PAR_GPU=vulkan XC_PAR_REPORT=1 XC_PAR_DEFER=1 &&
         timeout 600 ./par_defer > on.all 2>&1; echo \$? > on.rc;
         XC_PAR_DEFER=0 timeout 600 ./par_defer > off.all 2>&1; echo \$? > off.rc;
         XC_PAR_REPORT= timeout 600 ./divzero > z.out 2> z.err; echo \$? > z.rc" > /dev/null 2>&1
@@ -130,25 +130,30 @@ timeout 900 "$XC" -q -O2 -H . -o "$W/a" tests/par/defer/alias.xc > "$W/ab" 2>&1 
 XC_PAR=cpu timeout 600 "$W/a" > "$W/a.ref" 2>&1
 abad=0
 for r in 1 2 3 4 5 6 7 8; do
-    XC_PAR=gpu timeout 600 "$W/a" > "$W/a.out" 2>&1
+    XC_PAR=gpu XC_PAR_DEFER=1 timeout 600 "$W/a" > "$W/a.out" 2>&1
     cmp -s "$W/a.out" "$W/a.ref" || abad=$((abad + 1))
 done
 [ $abad -eq 0 ] || { echo "FAIL defer: alias.xc differs from the CPU in $abad of 8 GPU runs"; fail=1; }
 timeout 900 "$XC" -q -O2 -H . -o "$W/z" tests/par/defer/divzero.xc > "$W/zb" 2>&1 \
     || { echo "FAIL defer: divzero.xc does not build"; head -3 "$W/zb"; exit 1; }
-# Vulkan, where there is a device: the same answers, and runs not waited
-# for (#1417: each pending run in a frame of driver-owned buffers, so any
-# Vulkan device defers: discrete, integrated, the Pi 5's V3D).
+# Vulkan, where there is a device: the same answers, and no run deferred
+# unless XC_PAR_DEFER=1 asks (#1547: it lost on every device measured); then
+# runs not waited for (#1417: each pending run in a frame of driver-owned
+# buffers, so any Vulkan device can: discrete, integrated, the Pi 5's V3D).
 nvd=
 if [ "$PLAT" = linux ]; then
-    XC_PAR=gpu XC_PAR_GPU=vulkan XC_PAR_REPORT=1 timeout 600 "$W/d" > "$W/vk.all" 2>&1; vrc=$?
+    XC_PAR=gpu XC_PAR_GPU=vulkan XC_PAR_REPORT=1 timeout 600 "$W/d" > "$W/vkdef.all" 2>&1
+    XC_PAR=gpu XC_PAR_GPU=vulkan XC_PAR_DEFER=1 XC_PAR_REPORT=1 timeout 600 "$W/d" > "$W/vk.all" 2>&1; vrc=$?
     if grep -q 'par: Vulkan device is' "$W/vk.all"; then
+        grep -v '^par: ' "$W/vkdef.all" > "$W/vkdef"
+        cmp -s "$W/vkdef" tests/fixtures/par_defer.expected.out || { echo "FAIL defer: wrong answers under Vulkan"; fail=1; }
+        grep -q 'not waited for' "$W/vkdef.all" && { echo "FAIL defer: a Vulkan run deferred without XC_PAR_DEFER=1"; fail=1; }
         grep -v '^par: ' "$W/vk.all" > "$W/vk"
         [ $vrc -eq 0 ] || { echo "FAIL defer: the Vulkan run exited $vrc"; fail=1; }
         cmp -s "$W/vk" tests/fixtures/par_defer.expected.out \
             || { echo "FAIL defer: wrong answers under Vulkan"; diff tests/fixtures/par_defer.expected.out "$W/vk" | head -8; fail=1; }
         nvd=$(grep -c 'not waited for' "$W/vk.all")
-        [ "$nvd" -gt 0 ] || { echo "FAIL defer: no run was submitted without waiting on Vulkan"; fail=1; }
+        [ "$nvd" -gt 0 ] || { echo "FAIL defer: no run was submitted without waiting on Vulkan with XC_PAR_DEFER=1"; fail=1; }
         nd=$((nd + nvd))
         XC_PAR=gpu XC_PAR_GPU=vulkan XC_PAR_DEFER=0 XC_PAR_REPORT=1 timeout 600 "$W/d" > "$W/vkoff.all" 2>&1
         grep -v '^par: ' "$W/vkoff.all" > "$W/vkoff"
@@ -160,7 +165,8 @@ for api in "" ${ncd:+cuda} ${nvd:+vulkan} cpu; do
     if [ "$api" = cpu ]; then
         XC_PAR=cpu timeout 600 "$W/z" > "$W/z.out" 2> "$W/z.err"; zrc=$?
     else
-        XC_PAR=gpu XC_PAR_GPU=$api timeout 600 "$W/z" > "$W/z.out" 2> "$W/z.err"; zrc=$?
+        # Vulkan defers only when asked (#1547): the deferred run's report.
+        env XC_PAR=gpu XC_PAR_GPU=$api $([ "$api" = vulkan ] && echo XC_PAR_DEFER=1) timeout 600 "$W/z" > "$W/z.out" 2> "$W/z.err"; zrc=$?
     fi
     [ $zrc -eq 70 ] || { echo "FAIL defer: a divide by zero in the block exited $zrc, not 70 ${api:+($api)}"; fail=1; }
     grep -q 'divzero.xc:20' "$W/z.err" || { echo "FAIL defer: the divide-by-zero message does not name the block's line ${api:+($api)}"; head -3 "$W/z.err"; fail=1; }

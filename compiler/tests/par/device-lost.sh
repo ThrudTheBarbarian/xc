@@ -191,11 +191,12 @@ else
     run writes ok writes XC_PAR_WORKERS=vulkan,cpu XC_PAR_VULKAN_LOSE=2
     run writes-single ok writes XC_PAR=gpu XC_PAR_DEFER=0 XC_PAR_VULKAN_LOSE=1
 fi
-# Deferred (#1417 Linux, #1547 Android): the run returned when it was
-# submitted, so a loss found at the drain cannot be redone on the CPU; the
-# program stops on any GPU.
+# Deferred (#1417 Linux, #1547 Android; asked for with XC_PAR_DEFER=1, as
+# Vulkan does not defer by default): the run returned when it was submitted,
+# so a loss found at the drain cannot be redone on the CPU; the program stops
+# on any GPU.
 if [ "$(uname -s)" = Linux ] || [ -n "$AD" ]; then
-    run writes-deferred stop writes XC_PAR=gpu XC_PAR_VULKAN_LOSE=1
+    run writes-deferred stop writes XC_PAR=gpu XC_PAR_DEFER=1 XC_PAR_VULKAN_LOSE=1
 fi
 [ $fail = 0 ] && echo "device-lost: ok"
 exit $fail

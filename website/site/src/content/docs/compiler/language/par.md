@@ -934,11 +934,12 @@ program's end. Until then the arrays can't be touched, and the first touch
 waits for the GPU. Nothing in the program's code changes, and its results are
 the same.
 
-With Vulkan on Linux (any GPU: discrete, integrated, or the Pi 5's) and on
-Android, a
-block that reduces nothing into a value returns once it is
-submitted, too. Its arrays go to buffers of the GPU's own, and the ones it
-writes come back when the program next waits. Blocks that do not depend on
+With Vulkan, on Linux (any GPU: discrete, integrated, or the Pi 5's) and on
+Android, `XC_PAR_DEFER=1` makes a block that reduces nothing into a value
+return once it is submitted, too. It is off by default because it was slower
+than waiting on every Vulkan device measured: its arrays go to buffers of the
+GPU's own and come back from them, copies that a run that waits does not make.
+The ones it writes come back when the program next waits. Blocks that do not depend on
 one another run back to back; a block that reads what a pending block wrote
 waits for that block first.
 
