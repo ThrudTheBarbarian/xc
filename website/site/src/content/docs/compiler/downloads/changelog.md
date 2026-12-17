@@ -18,12 +18,18 @@ further down.
   the loader refuses at start a library of another layout, naming
   `__xcc_class_abi_2_<name>` (#1572). Third-party libraries (UXKit's
   included), anything built with `--emit-lib`, and an install's own
-  `libRuntime` need building again with this compiler.
+  `libRuntime` need building again with this compiler. A library now also
+  provides the standard-library classes it carries, and a program uses the
+  library's copy of them, code and state, its classes' static ivars
+  included, instead of compiling its own (#1695).
 - **Third-party libraries are found under their ABI version,**
   `lib<Name>-<major>-<minor>.<ext>`, which is also their load name; `libtls`
   is `libtls-1-1` and no longer answers to `libtls` (#1577, #1576). A program
   built against an older `libtls` asks for a name a 1.1 install does not
-  have, instead of running on it.
+  have, instead of running on it. A program records the name the library
+  carries (its install name on arm64 macOS, the name in a DLL's export
+  directory on win64), so one linked through `libUXKit.dylib` asks for
+  `libUXKit-1-1.dylib` (#1699).
 - **An integer given to a class pointer is an error** (`Box* b = n;`): write
   `nil`, or cast with `(Box*)` if the number really is an object's address.
   Literal `0` is still `nil`, and an integer given where an `Object` or a
@@ -188,6 +194,9 @@ further down.
   compiled the rest again. `NotificationCenter.shared()` was then two centres,
   and a post from the library never reached the program's observers (#1649,
   #1662).
+- **A library whose interface overloads a method on tensor types broke every
+  client:** the client took parts of the overload's name for tensor classes
+  it had to write (#1702).
 - **x86-64 Linux: a plugin with load-time constructors was refused,**
   "undefined symbol: `__xt_lib_ctors`". A library now runs its constructors
   when it is loaded, as on arm64 Linux, android and win64, so it loads into
