@@ -82,6 +82,7 @@ NS_ASSUME_NONNULL_BEGIN
 - (BOOL)methodSignaturesMatch:(XTMethodDeclNode*)a
                           and:(XTMethodDeclNode*)b;
 - (nullable XTMethodDeclNode*)methodIn:(XTClassDeclNode*)c matching:(XTMethodDeclNode*)want;
+- (void)checkOptionalNamesake:(XTClassDeclNode*)cls protocol:(NSString*)pname requirement:(XTMethodDeclNode*)reqM;
 - (NSString*)returnSpelling:(XTMethodDeclNode*)m;
 - (void)wireSubclassInitChains;
 - (void)wireSubclassDeallocChains;

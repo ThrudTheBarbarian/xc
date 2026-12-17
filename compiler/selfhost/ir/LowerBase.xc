@@ -19506,6 +19506,11 @@ class ClassInfo
         return (Node*)0;
         }
 
+    // Compared as the analyser compares an override (Vtable.sameType): a
+    // typed collection's arguments are not part of its identity. As
+    // spellings, a client's `Array<UXView>*` did not match the `Array*` a
+    // library's interface declares, so the class passed the conformance
+    // check and its protocol row kept a null entry for the method (#1666).
     bool paramsMatch(Node* a, Node* b)
         {
         Array* pa = paramSpellings(a);
@@ -19513,7 +19518,7 @@ class ClassInfo
         if (pa.count() != pb.count())
             return false;
         for (u32 i = (u32)0; i < pa.count(); i = i + (u32)1)
-            if (!((String*)pa.get(i)).equals((String*)pb.get(i)))
+            if (!Vtable.sameType((String*)pa.get(i), (String*)pb.get(i)))
                 return false;
         return true;
         }

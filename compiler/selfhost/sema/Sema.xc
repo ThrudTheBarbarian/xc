@@ -1650,7 +1650,7 @@ class Sema
                 for (u32 mi = (u32)0; mi < proto.kidCount(); mi = mi + (u32)1)
                     {
                     Node* req = proto.kid(mi);
-                    if (req.kind() != (u16)nkMethodDecl || req.hasFlag((u32)NF_OPTIONAL))
+                    if (req.kind() != (u16)nkMethodDecl)
                         continue;
                     Node* impl = (Node*)0;
                     Node* implCls = (Node*)0;
@@ -1661,7 +1661,13 @@ class Sema
                         }
                     if (impl != 0)
                         {
-                        checkOpRequirement(req, pn, impl, implCls, cls);
+                        if (!req.hasFlag((u32)NF_OPTIONAL))
+                            checkOpRequirement(req, pn, impl, implCls, cls);
+                        continue;
+                        }
+                    if (req.hasFlag((u32)NF_OPTIONAL))
+                        {
+                        checkOptionalNamesake(cls, pn, req);
                         continue;
                         }
                     String* e = String.withCString("Class '");
@@ -1674,6 +1680,37 @@ class Sema
                     _errorAt(e, cls);
                     }
                 }
+            }
+        }
+
+    // A class that declares a method with an optional requirement's name, none
+    // of whose declarations matches the requirement, almost certainly meant to
+    // implement it: the protocol's entry for it stays empty, and every caller
+    // that tests `&obj.method` decides the class does not have it (#1666).
+    // An error, at the class's first such method. Not for a class from a
+    // library, which its own build checked.
+    void checkOptionalNamesake(Node* cls, String* pn, Node* req)
+        {
+        if (cls.hasFlag((u32)NF_EXTERNAL))
+            return;
+        for (u32 j = (u32)0; j < cls.kidCount(); j = j + (u32)1)
+            {
+            Node* m = cls.kid(j);
+            if (m.kind() != (u16)nkMethodDecl || m.name() == 0 || !m.name().equals(req.name()))
+                continue;
+            if (m.hasFlag((u32)NF_STATIC) || m.hasFlag((u32)NF_SYNTH))
+                continue;
+            String* e = String.withCString("Method '");
+            e.append(req.name());
+            e.appendCString("' of class '");
+            e.append(cls.name());
+            e.appendCString("' does not match the optional method '");
+            e.append(req.name());
+            e.appendCString("' of protocol '");
+            e.append(pn);
+            e.appendCString("', so the protocol does not reach it: give it the protocol's parameter types, or rename it");
+            _errorAt(e, m);
+            return;
             }
         }
 

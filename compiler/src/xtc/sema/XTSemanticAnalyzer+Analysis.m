@@ -1452,6 +1452,32 @@
     return first;
     }
 
+// A class that declares a method with an optional requirement's name, none of
+// whose declarations matches the requirement, almost certainly meant to
+// implement it: the protocol's entry for it stays empty, and every caller that
+// tests `&obj.method` decides the class does not have it (#1666). An error, at
+// the class's first such method. Not for a class from a library, which its own
+// build checked. Mirrors `checkOptionalNamesake` in the port.
+- (void)checkOptionalNamesake:(XTClassDeclNode*)cls
+                     protocol:(NSString*)pname
+                  requirement:(XTMethodDeclNode*)reqM
+    {
+    if (cls.isExternal)
+        return;
+    for (XTMethodDeclNode* m in cls.methods)
+        {
+        if (![m.methodName isEqualToString:reqM.methodName] || m.isStatic || m.isSynthesized)
+            continue;
+        [self.diagnostics emitError:[NSString stringWithFormat:
+                                                  @"Method '%@' of class '%@' does not match the optional method '%@' "
+                                                  @"of protocol '%@', so the protocol does not reach it: give it the "
+                                                  @"protocol's parameter types, or rename it",
+                                                  reqM.methodName, cls.className, reqM.methodName, pname]
+                                 at:m.location];
+        return;
+        }
+    }
+
 // Does `impl` (a parameter match for `root` found below `rootCls`) return what
 // another overload of `root` in `rootCls` returns, while `root` returns
 // something else? Then it overrides that overload, not `root`. Mirrors
@@ -2348,7 +2374,10 @@
                     // that null is exactly what makes `&obj.method` come
                     // back falsy at the call site.
                     if (reqM.isOptional)
+                        {
+                        [self checkOptionalNamesake:cls protocol:pname requirement:reqM];
                         continue;
+                        }
                     [self.diagnostics emitError:[NSString stringWithFormat:
                                                               @"Class '%@' claims conformance to protocol '%@' "
                                                               @"but doesn't implement '%@'",
