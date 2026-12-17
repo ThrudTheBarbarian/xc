@@ -1577,8 +1577,16 @@ static NSString* libraryAbiId(NSString* output)
                 break;
             e++;
             }
+        // A whole name only: not a run inside a longer one, such as an
+        // overload's symbol (`OvLib$n__C__tensor_f16_2_C__tensor_i32_1`), whose
+        // tail read as a class whose element type was `f16:pack(2, C)`
+        // (#1702). Its parameters' types are in the text on their own. As the
+        // port.
+        unichar before = r.location > 0 ? [text characterAtIndex:r.location - 1] : ' ';
+        BOOL whole = !((before >= 'a' && before <= 'z') || (before >= 'A' && before <= 'Z')
+                       || (before >= '0' && before <= '9') || before == '_');
         NSString* nm = [text substringWithRange:NSMakeRange(r.location, e - r.location)];
-        if ([XTParser tensorClassSource:nm] && ![out containsObject:nm])
+        if (whole && [XTParser tensorClassSource:nm] && ![out containsObject:nm])
             [out addObject:nm];
         r = [text rangeOfString:@"__tensor_" options:0 range:NSMakeRange(e, n - e)];
         }

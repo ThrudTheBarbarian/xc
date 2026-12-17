@@ -707,8 +707,16 @@ class FeOptions
                     break;
                 e = e + (u32)1;
                 }
+            // A whole name only: not a run inside a longer one, such as an
+            // overload's symbol (`OvLib$n__C__tensor_f16_2_C__tensor_i32_1`),
+            // whose tail read as a class whose element type was
+            // `f16:pack(2, C)` (#1702). Its parameters' types are in the text
+            // on their own. As the reference.
+            u8 b = at > (u32)0 ? text.byteAt(at - (u32)1) : (u8)' ';
+            bool whole = !((b >= (u8)'a' && b <= (u8)'z') || (b >= (u8)'A' && b <= (u8)'Z')
+                           || (b >= (u8)'0' && b <= (u8)'9') || b == (u8)'_');
             String* nm = text.substringBytes(at, e - at);
-            if (Parser.tensorClassSource(nm) != (String*)0)
+            if (whole && Parser.tensorClassSource(nm) != (String*)0)
                 {
                 bool have = false;
                 for (u32 q = (u32)0; q < out.count(); q = q + (u32)1)
