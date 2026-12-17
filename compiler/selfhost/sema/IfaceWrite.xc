@@ -829,17 +829,19 @@ class IfaceWrite
     static String* jsonWithStd(Node* program, Vtable* vt, Set* prelude, Array* cImports,
                                String* classTable, Array* stdImports)
     {
-        return IfaceWrite.jsonWithState(program, vt, prelude, cImports, classTable, stdImports, (String*)0,
+        return IfaceWrite.jsonWithState(program, vt, prelude, cImports, classTable, stdImports, (String*)0, (Map*)0,
                                         (Array*)0);
     }
 
     // …and a library's standard-library state hash (`stdState`): a client
     // built from the same sources binds to its copy. Written only when given.
+    // …and each of those files' own hash, by name (`stdHashes`), so a client
+    // built from other sources can name the files that differ.
     // …and its own #defines (`defines`, Preprocessor.ownDefines), which a
     // client defines on importing it. Written only when there are any.
     static String* jsonWithState(Node* program, Vtable* vt, Set* prelude, Array* cImports,
                                  String* classTable, Array* stdImports, String* stdState,
-                                 Array* defines)
+                                 Map* stdHashes, Array* defines)
     {
         IfaceWrite.indexNames(program);
         String* out = new String();
@@ -1297,6 +1299,17 @@ class IfaceWrite
         }
         if (stdState != (String*)0 && stdState.byteLength() > (u32)0)
             out.appendFormat(", \"stdState\": \"%s\"", IfaceWrite.esc(stdState).cString());
+        if (stdHashes != (Map*)0 && stdHashes.count() > (u32)0) {
+            Array* ks = stdHashes.allKeys();
+            ks.sort();
+            out.appendCString(", \"stdHashes\": {");
+            for (u32 i = (u32)0; i < ks.count(); i = i + (u32)1) {
+                if (i > (u32)0) out.appendCString(", ");
+                out.appendFormat("\"%s\": \"%s\"", IfaceWrite.esc((String*)ks.get(i)).cString(),
+                                 IfaceWrite.esc((String*)stdHashes.get((Hashable*)ks.get(i))).cString());
+            }
+            out.appendCString("}");
+        }
         if (defines != (Array*)0 && defines.count() > (u32)0) {
             out.appendCString(", \"defines\": [");
             for (u32 i = (u32)0; i < defines.count(); i = i + (u32)1) {

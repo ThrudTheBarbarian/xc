@@ -107,11 +107,16 @@ the program too. A program can `post()` to `RunLoop.main()` and have the library
 run it.
 
 The library exports that state, and the program refers to it instead of keeping its own.
-This happens only when both were built from the same standard-library sources: the
-interface records a hash of them. A library built by another compiler version gets a
-warning, *"…was built from other standard-library sources than this compiler's, so this
-program keeps its own copy of their state…"*, and then works as two copies would. Rebuild
-the library with the compiler that builds the program.
+For that, both must be built from the same standard-library sources: the interface records
+a hash of each file. A library built from other sources, by another compiler version or
+from an edited standard library, would leave the program a copy of its own, and two of
+each singleton, so the build is refused, naming the files that differ:
+
+```
+xcc: error: libSsLib.dylib was built from a different Null.xc than this xcc's, so a program cannot share its standard-library state: rebuild it with this xcc
+```
+
+Rebuild the library with the compiler that builds the program.
 
 A program shares the state of the first library it imports. If it imports two libraries
 that both use, say, `RunLoop.xc`, the second keeps its own copy.
@@ -121,7 +126,7 @@ that both use, say, `RunLoop.xc`, the second keeps its own copy.
 The interface records which standard-library files the library was built from, and a
 client that imports the library sees every class those files define, whether or not it
 names them. It shares the library's copy of their state, one per process, rather than
-keeping its own (see above). A class of the client's own with one of those names is
+keeping its own, and is refused if its copies of those files differ (see above). A class of the client's own with one of those names is
 refused:
 
 ```

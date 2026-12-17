@@ -719,6 +719,7 @@ int main(int argc, const char* argv[])
                                                             classTable:driver.classTableSymbol
                                                            stdlibFiles:driver.stdlibFiles
                                                               stdState:(opts.emitLib ? driver.stdStateHash : nil)
+                                                             stdHashes:(opts.emitLib ? driver.stdStateHashes : nil)
                                                                defines:(opts.emitLib ? driver.ownDefines : nil)];
                 // libRuntime: what it provides, its root file included.
                 if (json.length && opts.runtimeMembersFile.length)

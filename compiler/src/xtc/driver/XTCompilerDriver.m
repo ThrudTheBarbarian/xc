@@ -113,6 +113,49 @@ static NSString* stdStateHashOf(NSArray<NSString*>* names, NSArray<NSString*>* d
     return [NSString stringWithFormat:@"%016llx", (unsigned long long)h];
     }
 
+// Each named standard-library file's hash alone, which a library's interface
+// records as `stdHashes`. As the port's stdFileHashes.
+static NSDictionary<NSString*, NSString*>* stdFileHashes(NSArray<NSString*>* names, NSArray<NSString*>* dirs)
+    {
+    NSMutableDictionary<NSString*, NSString*>* out = [NSMutableDictionary dictionary];
+    for (NSString* n in names)
+        out[n] = stdStateHashOf(@[ n ], dirs);
+    return out;
+    }
+
+// The refusal of a library built from other standard-library sources than
+// this compiler's (names: the files whose state the program would share),
+// naming the files that differ when its interface records their hashes. As
+// the port's stdSourcesRefusal.
+static NSString* stdSourcesRefusal(NSString* lib, NSDictionary* root, NSArray<NSString*>* names, NSArray<NSString*>* dirs)
+    {
+    NSDictionary* theirs = [root[@"stdHashes"] isKindOfClass:[NSDictionary class]] ? root[@"stdHashes"] : nil;
+    NSMutableArray<NSString*>* differ = [NSMutableArray array];
+    for (NSString* n in theirs ? [NSOrderedSet orderedSetWithArray:names].array : @[])
+        {
+        NSString* h = theirs[n];
+        if (![h isKindOfClass:[NSString class]] || ![h isEqualToString:stdStateHashOf(@[ n ], dirs)])
+            [differ addObject:n];
+        }
+    [differ sortUsingSelector:@selector(compare:)];
+    NSMutableString* m = [NSMutableString stringWithFormat:@"xcc: error: %@", lib.lastPathComponent];
+    if (!differ.count)
+        [m appendString:@" was built from other standard-library sources than this xcc's"];
+    else
+        {
+        [m appendString:@" was built from a different "];
+        for (NSUInteger i = 0; i < differ.count; i++)
+            {
+            if (i > 0)
+                [m appendString:i + 1 == differ.count ? @" and " : @", "];
+            [m appendString:differ[i]];
+            }
+        [m appendString:@" than this xcc's"];
+        }
+    [m appendString:@", so a program cannot share its standard-library state: rebuild it with this xcc\n"];
+    return m;
+    }
+
 // The names of the state a set of files declares: each top-level global, and
 // each class's static data block and its once-flag.
 static NSSet<NSString*>* stdStateNamesIn(XTProgramNode* ast, NSSet<NSString*>* files)
@@ -202,7 +245,7 @@ static NSArray<NSString*>* stdOwnNames(NSArray<NSString*>* imports, NSSet<NSStri
     return out;
     }
 
-- (void)shareStdlibStateIn:(XTIRModule*)mod
+- (BOOL)shareStdlibStateIn:(XTIRModule*)mod
                    program:(XTProgramNode*)ast
                   libPaths:(NSArray<NSString*>*)libPaths
                   libJsons:(NSArray<NSString*>*)libJsons
@@ -236,16 +279,13 @@ static NSArray<NSString*>* stdOwnNames(NSArray<NSString*>* imports, NSSet<NSStri
         NSArray* imps = [root[@"stdImports"] isKindOfClass:[NSArray class]] ? root[@"stdImports"] : @[];
         NSMutableArray<NSString*>* names = [preludeNames mutableCopy];
         [names addObjectsFromArray:imps];
+        // Built from other sources than this compiler's, the program would
+        // keep a copy of the state of its own, and two
+        // NotificationCenter.shared() and RunLoop.main(): refused. As the port.
         if (![stdStateHashOf(names, dirs) isEqualToString:theirs])
             {
-            [_diagnostics emitWarning:[NSString stringWithFormat:
-                                                    @"'%@' was built from other standard-library sources than this "
-                                                    @"compiler's, so this program keeps its own copy of their state "
-                                                    @"(RunLoop.main() and the like are not the library's); rebuild "
-                                                    @"the library with this compiler",
-                                                    libPaths[i].lastPathComponent]
-                                   at:[XTSourceLocation locationWithFilename:@"<import>" line:0 column:0]];
-            continue;
+            fputs(stdSourcesRefusal(libPaths[i], root, names, dirs).UTF8String, stderr);
+            return NO;
             }
         for (NSString* p in _preludeFiles)
             [bound addObject:p];
@@ -284,8 +324,13 @@ static NSArray<NSString*>* stdOwnNames(NSArray<NSString*>* imports, NSSet<NSStri
             continue;
         NSArray* imps = [root[@"stdImports"] isKindOfClass:[NSArray class]] ? root[@"stdImports"] : @[];
         NSArray<NSString*>* own = stdOwnNames(imps, boundNames);
-        if (!own.count || ![stdStateHashOf(own, dirs) isEqualToString:[theirs substringFromIndex:c.location + 1]])
+        if (!own.count)
             continue;
+        if (![stdStateHashOf(own, dirs) isEqualToString:[theirs substringFromIndex:c.location + 1]])
+            {
+            fputs(stdSourcesRefusal(libPaths[i], root, own, dirs).UTF8String, stderr);
+            return NO;
+            }
         NSMutableSet<NSString*>* ownFiles = [NSMutableSet set];
         for (NSString* n in own)
             {
@@ -333,7 +378,10 @@ static NSArray<NSString*>* stdOwnNames(NSArray<NSString*>* imports, NSSet<NSStri
         // that library too and binds to it (importsWithStateOwners). Without
         // this such a client kept its own copy. As the port.
         if (!bound.count)
+            {
             _stdStateHash = stdStateHashOf(names, dirs);
+            _stdStateHashes = stdFileHashes(names, dirs);
+            }
         else
             {
             // …and, when it was built with standard-library files beyond its
@@ -345,7 +393,10 @@ static NSArray<NSString*>* stdOwnNames(NSArray<NSString*>* imports, NSSet<NSStri
             NSArray<NSString*>* mine = stdOwnNames(imps, boundNames);
             _stdStateHash = [@"@" stringByAppendingString:boundLib ?: @""];
             if (boundLib && mine.count)
+                {
                 _stdStateHash = [NSString stringWithFormat:@"%@:%@", _stdStateHash, stdStateHashOf(mine, dirs)];
+                _stdStateHashes = stdFileHashes(mine, dirs);
+                }
             }
         exportNames = [stdStateNamesIn(ast, own) setByAddingObject:@"__xtc_inflight_err"];
         }
@@ -385,6 +436,7 @@ static NSArray<NSString*>* stdOwnNames(NSArray<NSString*>* imports, NSSet<NSStri
             sym.attributes = a;
             }
         }
+    return YES;
     }
 
 - (instancetype)initWithOptions:(XTCommandLineOptions*)options
@@ -2758,8 +2810,9 @@ static NSString* libraryAbiId(NSString* output)
     // Instructions an optimisation pass makes later carry no location of their
     // own; they must not take the last statement's.
     [XTIRDbgLoc setCurrent:nil];
-    if (mod && !_diagnostics.hasFatalError)
-        [self shareStdlibStateIn:mod program:ast libPaths:xtcLibPaths libJsons:xtcLibJsons libraryBuild:_options.emitLib];
+    if (mod && !_diagnostics.hasFatalError &&
+        ![self shareStdlibStateIn:mod program:ast libPaths:xtcLibPaths libJsons:xtcLibJsons libraryBuild:_options.emitLib])
+        return nil;
     if (!mod || _diagnostics.hasFatalError)
         {
         [_diagnostics printAll];

@@ -999,6 +999,17 @@ class JsonVal
         return v == (JsonVal*)0 ? (String*)0 : v.asStr();
         }
 
+    // A library's `stdHashes`: each standard-library file's own hash, by
+    // name (Frontend.xc's stdFileHashes). Null when it records none.
+    static JsonVal* stdHashesOf(String* path)
+        {
+        String* text = IfaceImport.ifaceText(path);
+        if (text == 0)
+            return (JsonVal*)0;
+        JsonVal* root = JsonParser.parse(text);
+        return root == (JsonVal*)0 ? (JsonVal*)0 : root.member("stdHashes");
+        }
+
     // On a compact-objects target an interface must be v2 (the front end sets
     // this from the target row); elsewhere v1 is still the layout.
     static void setNeedsV2(bool b)

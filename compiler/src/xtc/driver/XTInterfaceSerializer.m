@@ -266,7 +266,7 @@ static BOOL namesBlockType(NSString *text, NSString *name) {
                  stdlibFiles:(NSDictionary<NSString *, NSString *> *)stdlibFiles {
     return [self jsonForProgram:program protocolSlots:protocolSlots methodSlots:methodSlots cImports:cImports
                    excludeFiles:excludeFiles classTable:classTable stdlibFiles:stdlibFiles stdState:nil
-                        defines:nil];
+                      stdHashes:nil defines:nil];
 }
 
 + (NSString *)jsonForProgram:(XTProgramNode *)program
@@ -277,6 +277,7 @@ static BOOL namesBlockType(NSString *text, NSString *name) {
                   classTable:(NSString *)classTable
                  stdlibFiles:(NSDictionary<NSString *, NSString *> *)stdlibFiles
                     stdState:(NSString *)stdState
+                   stdHashes:(NSDictionary<NSString *, NSString *> *)stdHashes
                      defines:(NSArray<NSString *> *)defines {
     if (!program) return nil;
     NSMutableArray *classes   = [NSMutableArray array];
@@ -654,6 +655,13 @@ static BOOL namesBlockType(NSString *text, NSString *name) {
         NSMutableDictionary *withState = [root mutableCopy];
         withState[@"stdState"] = stdState;
         root = withState;
+    }
+    // …and each of those files' own hash, by name, so a client built from
+    // other sources can name the files that differ. Only when there are any.
+    if (stdHashes.count) {
+        NSMutableDictionary *withHashes = [root mutableCopy];
+        withHashes[@"stdHashes"] = stdHashes;
+        root = withHashes;
     }
     // A library's own #defines (XTPreprocessor.ownDefines), which a client
     // defines on importing it. Only when there are any.

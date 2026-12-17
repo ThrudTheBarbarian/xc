@@ -1449,18 +1449,14 @@ class FeOptions
                 names.add(pp.preludeNames().get(k));
             for (u32 k = (u32)0; k < imps.count(); k = k + (u32)1)
                 names.add(imps.get(k));
+            // Built from other sources than this compiler's, the program
+            // would keep a copy of the state of its own, and two
+            // NotificationCenter.shared() and RunLoop.main(): refused.
             if (!stdStateHashOf(names, sdirs).equals(theirs))
                 {
-                String* w = String.withCString("xcc: warning: '");
-                u32 slash = lp.byteLength();
-                while (slash > (u32)0 && lp.byteAt(slash - (u32)1) != (u8)'/')
-                    slash = slash - (u32)1;
-                w.append(lp.substringFromByte(slash));
-                w.appendCString("' was built from other standard-library sources than this compiler's, so this "
-                                "program keeps its own copy of their state (RunLoop.main() and the like are not the "
-                                "library's); rebuild the library with this compiler\n");
-                Stdio.error(w);
-                continue;
+                Stdio.error(stdSourcesRefusal(lp, names, sdirs));
+                driverExit((i32)1);
+                return (IRModule*)0;
                 }
             Array* pf = pp.preludeFiles().allObjects();
             for (u32 k = (u32)0; k < pf.count(); k = k + (u32)1)
@@ -1501,8 +1497,14 @@ class FeOptions
             if (colon == (u32)0 || !theirs.substringBytes((u32)1, colon - (u32)2).equals(boundLib))
                 continue;
             Array* own = stdOwnNames(IfaceImport.stdImportsOf(lp), boundNames);
-            if (own.count() == (u32)0 || !stdStateHashOf(own, sdirs).equals(theirs.substringFromByte(colon)))
+            if (own.count() == (u32)0)
                 continue;
+            if (!stdStateHashOf(own, sdirs).equals(theirs.substringFromByte(colon)))
+                {
+                Stdio.error(stdSourcesRefusal(lp, own, sdirs));
+                driverExit((i32)1);
+                return (IRModule*)0;
+                }
             Set* ownFiles = new Set();
             for (u32 k = (u32)0; k < own.count(); k = k + (u32)1)
                 {
@@ -1532,6 +1534,7 @@ class FeOptions
             stdBound.add((Hashable*)String.withCString("__xtc_inflight_err"));
         Set* stdExport = new Set();
         String* stdState = (String*)0;
+        Map* stdHashes = (Map*)0;        // …and each of those files' hash, by name
         if (o.emitLib())
             {
             Array* names = new Array();
@@ -1545,7 +1548,10 @@ class FeOptions
             // imports that library too and binds to it (importsWithState-
             // Owners). As the reference.
             if (boundFiles.count() == (u32)0)
+                {
                 stdState = stdStateHashOf(names, sdirs);
+                stdHashes = stdFileHashes(names, sdirs);
+                }
             else
                 {
                 stdState = String.withCString("@");
@@ -1559,6 +1565,7 @@ class FeOptions
                     {
                     stdState.appendCString(":");
                     stdState.append(stdStateHashOf(mine, sdirs));
+                    stdHashes = stdFileHashes(mine, sdirs);
                     }
                 }
             Set* ownFiles = new Set();
@@ -1738,7 +1745,7 @@ class FeOptions
         if (o.emitIface())
             {
             String* j = IfaceWrite.jsonWithState(program, sema.vtable(), pp.ambientFiles(), cImports,
-                                                 o.classTable(), pp.stdImports(), stdState,
+                                                 o.classTable(), pp.stdImports(), stdState, stdHashes,
                                                  o.emitLib() ? pp.ownDefines() : (Array*)0);
             if (o.runtimeMembers() != (Array*)0)
                 {
@@ -3176,6 +3183,61 @@ String* stdStateHashOf(Array* names, Array* dirs)
     for (i32 sh = (i32)60; sh >= (i32)0; sh = sh - (i32)4)
         out.appendByte(digits[(u32)((h >> (u64)sh) & (u64)$F)]);
     return out;
+    }
+
+// Each named standard-library file's hash alone (stdStateHashOf of one name),
+// which a library's interface records as `stdHashes`, so a client built from
+// other sources can name the files that differ.
+Map* stdFileHashes(Array* names, Array* dirs)
+    {
+    Map* out = new Map();
+    for (u32 i = (u32)0; i < names.count(); i = i + (u32)1)
+        {
+        Array* one = new Array();
+        one.add(names.get(i));
+        out.set((Hashable*)names.get(i), (Object*)stdStateHashOf(one, dirs));
+        }
+    return out;
+    }
+
+// The refusal of a library built from other standard-library sources than
+// this compiler's (names: the files whose state the program would share),
+// naming the files that differ when its interface records their hashes.
+String* stdSourcesRefusal(String* lib, Array* names, Array* dirs)
+    {
+    Array* differ = new Array();
+    JsonVal* theirs = IfaceImport.stdHashesOf(lib);
+    Set* seen = new Set();
+    for (u32 i = (u32)0; theirs != (JsonVal*)0 && i < names.count(); i = i + (u32)1)
+        {
+        String* n = (String*)names.get(i);
+        if (seen.contains((Hashable*)n))
+            continue;
+        seen.add((Hashable*)n);
+        Array* one = new Array();
+        one.add((Object*)n);
+        JsonVal* h = theirs.member(n.cString());
+        if (h == (JsonVal*)0 || h.asStr() == (String*)0 || !h.asStr().equals(stdStateHashOf(one, dirs)))
+            differ.add((Object*)n);
+        }
+    differ.sort();
+    String* m = String.withCString("xcc: error: ");
+    m.append(lib.lastPathComponent());
+    if (differ.count() == (u32)0)
+        m.appendCString(" was built from other standard-library sources than this xcc's");
+    else
+        {
+        m.appendCString(" was built from a different ");
+        for (u32 i = (u32)0; i < differ.count(); i = i + (u32)1)
+            {
+            if (i > (u32)0)
+                m.appendCString(i + (u32)1 == differ.count() ? " and " : ", ");
+            m.append((String*)differ.get(i));
+            }
+        m.appendCString(" than this xcc's");
+        }
+    m.appendCString(", so a program cannot share its standard-library state: rebuild it with this xcc\n");
+    return m;
     }
 
 // The names of the state a set of files declares (by #line spelling).

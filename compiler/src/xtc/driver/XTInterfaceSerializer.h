@@ -95,7 +95,8 @@ extern NSString * _Nullable XTInterfaceAbiId;
 // A library built of xc alone (#15): `"pure": true` added to an interface
 // already written. As the port's IfaceWrite.withPure.
 + (NSString*)jsonWithPure:(NSString*)json;
-// …and a library's standard-library state hash, written as `stdState`.
+// …and a library's standard-library state hash, written as `stdState`, and
+// each of its files' own hash, by name, written as `stdHashes`.
 + (nullable NSString*)jsonForProgram:(XTProgramNode*)program
                        protocolSlots:(nullable NSDictionary*)protocolSlots
                          methodSlots:(nullable NSDictionary*)methodSlots
@@ -104,6 +105,7 @@ extern NSString * _Nullable XTInterfaceAbiId;
                           classTable:(nullable NSString*)classTable
                          stdlibFiles:(nullable NSDictionary<NSString*, NSString*>*)stdlibFiles
                             stdState:(nullable NSString*)stdState
+                           stdHashes:(nullable NSDictionary<NSString*, NSString*>*)stdHashes
                              defines:(nullable NSArray<NSString*>*)defines;
 @end
 

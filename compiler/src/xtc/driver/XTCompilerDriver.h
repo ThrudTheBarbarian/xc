@@ -44,6 +44,9 @@ NS_ASSUME_NONNULL_BEGIN
 // their state (globals, class static data) instead of keeping its own, so a
 // stdlib singleton is one per process. nil unless --emit-lib.
 @property (nonatomic, readonly, nullable) NSString *stdStateHash;
+// …and each of those files' own hash, by name (`stdHashes`), so a client built
+// from other sources can name the files that differ. nil unless --emit-lib.
+@property (nonatomic, readonly, nullable) NSDictionary<NSString *, NSString *> *stdStateHashes;
 // The macros the unit's own files define (XTPreprocessor.ownDefines), which a
 // library's interface carries as `defines`.
 @property (nonatomic, readonly, nullable) NSArray<NSString *> *ownDefines;
