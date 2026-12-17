@@ -6658,6 +6658,18 @@ void linkObjects(DriverOptions* d)
         // from their sidecars, as the reference's LTO link does; the merged
         // module has no front end to name them.
         if (isArm9(d)) d.fe().setNeededLibs(objectNeeds(d.objectInputs()));
+        // The module recompiled from their IR replaces the objects: the link
+        // takes it, not them as well. They were compiled to read the stack
+        // guard directly, which a link that takes libRuntime cannot resolve
+        // ("undefined symbol reached without a GOT load"), and their code
+        // came a second time beside the module's. As the reference, which
+        // links the recompiled module alone. Archives are not in the IR.
+        Array* oi = d.objectInputs();
+        u32 k = (u32)0;
+        while (k < oi.count()) {
+            if (((String*)oi.get(k)).hasSuffix(String.withCString(".o"))) oi.removeAt(k);
+            else k = k + (u32)1;
+        }
         d.fe().setTarget(backendTargetOf(d));
     if (isIos(d)) d.fe().setLibPlatform(d.arch());
     d.fe().setTargetRow(d.targetRow());

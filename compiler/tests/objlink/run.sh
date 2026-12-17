@@ -29,6 +29,10 @@ set -u
 # them through.
 export XCC_INTERNAL_TEST_WIN64_TWO_RUNTIMES=1
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"; cd "$ROOT"
+# The x86-64 Linux libRuntime a program built here takes when this tree has
+# it (as a release does): copied beside the program on the Linux host, where
+# its RUNPATH's $ORIGIN finds it. Empty in a tree without it (the gate's).
+RTX=$(ls "$ROOT/support/runtime-lib/x86_64-linux/libRuntime.so" 2>/dev/null)
 # The compiler that ships: the self-hosted one. XCC=<driver> runs another.
 # It was the reference driver, whose x86-64 linker has no thread-local layout
 # for a glibc executable (#611 is the port's), so the __thread case failed
@@ -597,6 +601,7 @@ if "$XCC" -q -A x86_64 "$W/modMain-x86.o" "$W/modA-x86.o" -o "$W/xprog" 2>"$W/xl
     if ssh -o ConnectTimeout=8 -o BatchMode=yes "$XH" true 2>/dev/null; then
         RD=$(ssh -o BatchMode=yes "$XH" 'mktemp -d /tmp/xc-objlink.XXXXXX' 2>/dev/null)
         scp -q "$W/xprog" "$XH:$RD/p" 2>/dev/null
+        [ -n "$RTX" ] && scp -q "$RTX" "$XH:$RD/" 2>/dev/null
         out="$(ssh -o BatchMode=yes "$XH" "chmod +x $RD/p && $RD/p; rm -rf $RD" 2>/dev/null)"
         [ "$out" = "9" ] && ok "x86_64 linked program runs on $XH (got 9)" \
                          || bad "x86_64 linked program (got '$out', want 9)"
@@ -619,6 +624,7 @@ if "$XCC" -q -A x86_64 "$W/catOver-x86.o" "$W/catBase-x86.o" -o "$W/xcat" 2>>"$W
     if ssh -o ConnectTimeout=8 -o BatchMode=yes "$XH" true 2>/dev/null; then
         RD=$(ssh -o BatchMode=yes "$XH" 'mktemp -d /tmp/xc-objlink.XXXXXX' 2>/dev/null)
         scp -q "$W/xcat" "$XH:$RD/p" 2>/dev/null
+        [ -n "$RTX" ] && scp -q "$RTX" "$XH:$RD/" 2>/dev/null
         out="$(ssh -o BatchMode=yes "$XH" "chmod +x $RD/p && $RD/p; rm -rf $RD" 2>/dev/null)"
         [ "$out" = "1011 1012 2011" ] \
             && ok "x86_64 interface + category chain across objects (got '$out')" \
@@ -638,6 +644,7 @@ if "$XCC" -q -A x86_64 -flto "$W/modMain-x86.o" "$W/modA-x86.o" -o "$W/xlto" 2>"
     if ssh -o ConnectTimeout=8 -o BatchMode=yes "$XH" true 2>/dev/null; then
         RD=$(ssh -o BatchMode=yes "$XH" 'mktemp -d /tmp/xc-objlink.XXXXXX' 2>/dev/null)
         scp -q "$W/xlto" "$XH:$RD/p" 2>/dev/null
+        [ -n "$RTX" ] && scp -q "$RTX" "$XH:$RD/" 2>/dev/null
         out="$(ssh -o BatchMode=yes "$XH" "chmod +x $RD/p && $RD/p; rm -rf $RD" 2>/dev/null)"
         [ "$out" = "9" ] && ok "x86_64 -flto links and runs (got 9)" \
                          || bad "x86_64 -flto (got '$out', want 9)"
@@ -646,6 +653,36 @@ if "$XCC" -q -A x86_64 -flto "$W/modMain-x86.o" "$W/modA-x86.o" -o "$W/xlto" 2>"
     fi
 else
     bad "x86_64 -flto link"; cat "$W/xlto.err"
+fi
+# …and with the x86-64 Linux libRuntime, as a release has it: the program
+# takes it, so the link has only the recompiled module, whose stack-guard
+# reads go through the GOT. The objects themselves read the guard directly,
+# and an -flto link that took them as well failed: "undefined symbol reached
+# without a GOT load ... '__xt_stack_guard'". A tree without the row builds
+# it into a home of its own (row-home.sh).
+BIN=$(dirname "$XCC"); TMP=$W
+. tests/crossmod/row-home.sh
+if XHOME=$(homefor x86_64) && [ "$XHOME" != "$ROOT" -o -n "$RTX" ]; then
+    if "$XCC" -q -A x86_64 -H "$XHOME" -flto "$W/modMain-x86.o" "$W/modA-x86.o" -o "$W/xltort" 2>"$W/xltort.err"; then
+        strings "$W/xltort" | grep -qx 'libRuntime.so' \
+            && ok "x86_64 -flto with libRuntime links and takes it" \
+            || bad "x86_64 -flto with libRuntime: the program does not take libRuntime.so"
+        XH="${XTC_X86_HOST:-${XTC_LINUX_HOST:-}}"
+        if ssh -o ConnectTimeout=8 -o BatchMode=yes "$XH" true 2>/dev/null; then
+            RD=$(ssh -o BatchMode=yes "$XH" 'mktemp -d /tmp/xc-objlink.XXXXXX' 2>/dev/null)
+            scp -q "$W/xltort" "$XH:$RD/p" 2>/dev/null
+            scp -q "$(rowlib x86_64)" "$XH:$RD/" 2>/dev/null
+            out="$(ssh -o BatchMode=yes "$XH" "chmod +x $RD/p && $RD/p; rm -rf $RD" 2>/dev/null)"
+            [ "$out" = "9" ] && ok "x86_64 -flto with libRuntime runs (got 9)" \
+                             || bad "x86_64 -flto with libRuntime (got '$out', want 9)"
+        else
+            echo "SKIP  x86_64 -flto with libRuntime run — no Linux host at '$XH' (EXECUTION WAS NOT CHECKED)"
+        fi
+    else
+        bad "x86_64 -flto link with libRuntime"; head -3 "$W/xltort.err"
+    fi
+else
+    echo "SKIP  x86_64 -flto with libRuntime — this host cannot build the x86-64 Linux libRuntime"
 fi
 
 # ── win64: the same two stages, in COFF/PE ───────────────────────────────
@@ -1110,6 +1147,7 @@ GOT9EOF
         if ssh -o ConnectTimeout=3 "$X86HOST" true 2>/dev/null; then
             RD=$(ssh "$X86HOST" 'mktemp -d /tmp/xc-objlink.XXXXXX' 2>/dev/null)
             scp -q "$W/got9m" "$X86HOST:$RD/p" 2>/dev/null
+            [ -n "$RTX" ] && scp -q "$RTX" "$X86HOST:$RD/" 2>/dev/null
             run9=$(ssh "$X86HOST" "$RD/p; rm -rf $RD" 2>/dev/null)
             [ "$run9" = "49 0 2 7" ] \
                 && ok "type-9 slot reads, weak-undef 0, strong-over-weak run right (got '$run9')" \
@@ -1151,6 +1189,7 @@ TLSEOF
         if ssh -o ConnectTimeout=3 "$X86HOST" true 2>/dev/null; then
             RD=$(ssh "$X86HOST" 'mktemp -d /tmp/xc-objlink.XXXXXX' 2>/dev/null)
             scp -q "$W/tlsm" "$X86HOST:$RD/p" 2>/dev/null
+            [ -n "$RTX" ] && scp -q "$RTX" "$X86HOST:$RD/" 2>/dev/null
             runt=$(ssh "$X86HOST" "$RD/p; rm -rf $RD" 2>/dev/null)
             [ "$runt" = "44" ]                 && ok "__thread image initialised and writable (got '$runt')"                 || bad "__thread program ran wrong (got '$runt', want '44')"
         else
@@ -1204,6 +1243,7 @@ EOF
         if ssh -o ConnectTimeout=8 -o BatchMode=yes "$XH" true 2>/dev/null; then
             RD=$(ssh -o BatchMode=yes "$XH" 'mktemp -d /tmp/xc-objlink.XXXXXX' 2>/dev/null)
             scp -q "$W/ar_yes" "$XH:$RD/p" 2>/dev/null
+            [ -n "$RTX" ] && scp -q "$RTX" "$XH:$RD/" 2>/dev/null
             out="$(ssh -o BatchMode=yes "$XH" "chmod +x $RD/p && $RD/p; rm -rf $RD" 2>/dev/null)"
             [ "$out" = "4711" ] && ok "libc.a member pulled in by our own linker (got 4711)" \
                                 || bad "archive pull (got '$out', want 4711)"
