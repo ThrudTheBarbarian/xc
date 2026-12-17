@@ -924,6 +924,10 @@ void resolveRuntimeLib(DriverOptions* d)
     if (isX86_64(d) && d.compileOnly() && d.fe().input() != (String*)0
         && Languages.forFile(d.fe().input()) == (LanguageRow*)0 && !gXcSharedRuntime) return;
     if (!d.lto() && isX86_64(d) && objectsReadGuardDirectly(d)) return;
+    // A win64 object link (-flto too) keeps the runtime its own: an xcc -c
+    // object reads the guard and the runtime's data directly, and the link
+    // records no DLL dependency for its objects yet.
+    if (isWin64(d) && d.objectInputs().count() > (u32)0) return;
     // A C or C++ program takes it too (2026-11-14): its xc half's objects
     // then share one runtime, so a program of several C/C++ objects has one.
     String* dir = String.withString(root);
@@ -940,6 +944,16 @@ void resolveRuntimeLib(DriverOptions* d)
     bool support = !d.compileOnly() && !linksXcLibrary(d)
                    && ((d.fe().input() != (String*)0 && Languages.forFile(d.fe().input()) != (LanguageRow*)0)
                        || gObjWantRuntimeSupport);
+    // win64 (#1642, B): a library always takes libRuntime.dll, a program
+    // only when it links an xc library, so one that links none stays a
+    // standalone .exe. A program that names one on the command line takes it
+    // now; one that imports one (#use <X>) has it left pending, for the front
+    // end to take and start again. An object (-c, --shared-runtime and a C or
+    // C++ file's xc half too) keeps its own, as its object link does, which
+    // is refused when the objects import an xc library.
+    if (isWin64(d) && !d.emitLib() && d.compileOnly()) return;
+    bool w64Pending = isWin64(d) && !d.emitLib() && !linksXcLibrary(d);
+    if (w64Pending) support = false;
     for (u32 pass = (u32)0; pass < (u32)2; pass = pass + (u32)1) {
     if (pass == (u32)0 && !support) continue;
     for (u32 i = (u32)0; exts != (Array*)0 && i < exts.count(); i = i + (u32)1) {
@@ -957,19 +971,20 @@ void resolveRuntimeLib(DriverOptions* d)
         }
         IRDbg.setWorkingDirectory(Frontend.workingDirectory());
         abs = IRDbg.canonicalPath(abs);
-        d.fe().setRuntimeLibDir(abs);
         String* file = String.withString(abs);
         file.appendCString(pass == (u32)0 ? "/libRuntimeSupport." : "/libRuntime.");
         file.append((String*)exts.get(i));
-        d.fe().setRuntimeLibFile(file);
-        if (pass == (u32)0)
-            d.fe().setNoPlatformPrelude(true);
         // The program knows it shares the library, and which: a plugin built
         // to share it is loaded only into a program that does, by this xcc
         // (Plugin._checkAbi).
         String* def = String.withCString("XC_RUNTIME_LIB=\"");
         def.appendCString(XCC_VERSION);
         def.appendCString("\"");
+        if (w64Pending) { d.fe().setPendingRuntime(file, def); return; }
+        d.fe().setRuntimeLibDir(abs);
+        d.fe().setRuntimeLibFile(file);
+        if (pass == (u32)0)
+            d.fe().setNoPlatformPrelude(true);
         d.fe().defs().add((Object*)def);
         return;
     }
@@ -1014,7 +1029,8 @@ bool rowSharesRuntime(TargetRow* r)
 {
     return r != (TargetRow*)0 && (r.os().equals(String.withCString("macos"))
                                   || r.os().equals(String.withCString("linux"))
-                                  || r.os().equals(String.withCString("android")));
+                                  || r.os().equals(String.withCString("android"))
+                                  || r.os().equals(String.withCString("windows")));
 }
 
 // Why this image carries its own runtime: what resolveRuntimeLib went by.
@@ -1033,6 +1049,8 @@ String* ownRuntimeReason(DriverOptions* d)
     }
     if (!d.lto() && isX86_64(d) && objectsReadGuardDirectly(d))
         return String.withCString("it links xcc objects, which carry the runtime they read");
+    if (isWin64(d) && d.objectInputs().count() > (u32)0)
+        return String.withCString("a win64 object link carries the runtime its objects read");
     return String.withFormat("this xcc has no libRuntime for %s", d.targetRow().name().cString());
 }
 
@@ -1041,9 +1059,7 @@ String* ownRuntimeReason(DriverOptions* d)
 // library does. False after the error is printed.
 bool oneRuntimeWithLibraries(DriverOptions* d)
 {
-    if (d.compileOnly() || d.emitRuntime() || d.emitIfaceOnly()) return true;
-    bool win64 = isWin64(d);
-    if (!win64 && !rowSharesRuntime(d.targetRow())) return true;
+    if (d.compileOnly() || d.emitRuntime() || d.emitIfaceOnly() || !rowSharesRuntime(d.targetRow())) return true;
     // Assembly out (-S, an output named .s or .asm): no image is linked.
     String* out = d.fe().output();
     if (out != (String*)0 && (out.hasSuffix(String.withCString(".s")) || out.hasSuffix(String.withCString(".asm"))))
@@ -1060,17 +1076,6 @@ bool oneRuntimeWithLibraries(DriverOptions* d)
         if (!shared || lib.hasPrefix(String.withCString("framework:")) || base.hasPrefix(String.withCString("libRuntime"))
             || IfaceImport.ifaceText(lib) == (String*)0)
             continue;
-        // win64 has no shared runtime yet: each image would carry its own.
-        // XCC_INTERNAL_TEST_WIN64_TWO_RUNTIMES=1 makes it a warning, for the
-        // tests of the DLL mechanics alone; it goes with the refusal.
-        if (win64) {
-            bool testing = Platform.env(String.withCString("XCC_INTERNAL_TEST_WIN64_TWO_RUNTIMES")).equals(String.withCString("1"));
-            Stdio.printf("xcc: %s: %s is an xc library, and on win64 a program cannot share its runtime "
-                         "with one yet, so each would carry its own: build the library's sources into the "
-                         "program instead\n", testing ? "warning" : "error", base.cString());
-            if (testing) continue;
-            return false;
-        }
         if (d.fe().runtimeLibFile() == (String*)0) {
             Stdio.printf("xcc: error: %s is an xc library, and a program that links one must share its "
                          "runtime (libRuntime), but this build has a runtime of its own (%s)\n",
@@ -3366,16 +3371,24 @@ String* win64StubSource(String* prog, bool shared)
 void linkWin64(DriverOptions* d, String* prog)
 {
     bool shared = d.emitLib() && !d.compileOnly();
-    // An image that takes libRuntime.dll reads its canary guard (#1642).
-    if (runtimeTaken(d)) prog = guardThroughImpX86(prog);
+    // libRuntime.dll (#1642): an image that takes it links none of the
+    // runtime, and imports it, so a program and the xc DLLs it loads have one
+    // runtime between them. The linker turns each `lea` of an import into a
+    // load of its IAT slot and each data word naming one into a
+    // pseudo-relocation; the canary guard, read by `mov` and `cmp`, is read
+    // through its __imp_ slot.
+    bool rtFromLib = runtimeTaken(d);
+    if (rtFromLib) prog = guardThroughImpX86(prog);
     Array* srcs = new Array();
     Array* rtNames = new Array();
     if (!shared) rtNames.add((Object*)String.withCString("crt-win64.s"));
     bool xcArgs = !shared && xcArgsFor(d, prog);
     if (xcArgs) rtNames.add((Object*)String.withCString("xcargs-win64.s"));
-    rtNames.add((Object*)String.withCString("rtgen-win64.s"));
-    rtNames.add((Object*)String.withCString("rtfiles-win64.s"));
-    rtNames.add((Object*)String.withCString("libmgen-win64.s"));
+    if (!rtFromLib) {
+        rtNames.add((Object*)String.withCString("rtgen-win64.s"));
+        rtNames.add((Object*)String.withCString("rtfiles-win64.s"));
+        rtNames.add((Object*)String.withCString("libmgen-win64.s"));
+    }
     if (shared) rtNames.add((Object*)String.withCString("dllmain-win64.s"));
     for (u32 k = (u32)0; k < rtNames.count(); k = k + (u32)1) {
         String* t = readRuntimeIn(d.fe(), "win64/runtime", (String*)rtNames.get(k));
@@ -3560,6 +3573,29 @@ void linkWin64(DriverOptions* d, String* prog)
         driverExit((i32)1); return;
     }
     Files.setExecutable(d.fe().output());
+    if (rtFromLib && !besideImage(d, d.fe().runtimeLibFile())) { driverExit((i32)1); return; }
+}
+
+// Windows has no run path: the loader looks for a DLL beside the program
+// first. An image that takes libRuntime.dll gets a copy of it in its own
+// directory (unless one with the same bytes is there already), as a program
+// ships the DLLs it needs. False after the error is printed.
+bool besideImage(DriverOptions* d, String* dll)
+{
+    String* to = d.fe().output().deletingLastPathComponent().appendingPathComponent(dll.lastPathComponent());
+    Data* want = Files.readData(dll);
+    if (want == (Data*)0) {
+        Stdio.printf("xcc: error: cannot read '%s'\n", dll.cString());
+        return false;
+    }
+    Data* have = Files.readData(to);
+    if (have != (Data*)0 && have.equals(want)) return true;
+    if (!Files.writeData(to, want)) {
+        Stdio.printf("xcc: error: cannot write '%s' beside '%s', which needs it\n", to.cString(),
+                     d.fe().output().cString());
+        return false;
+    }
+    return true;
 }
 
 // The three files `-c` leaves beside the object. Each is a BUILD ARTIFACT of
@@ -3602,8 +3638,11 @@ void writeObjectSidecars(DriverOptions* d)
         String* l = (String*)nl.get(i);
         // A framework the module imported by name (`framework:CoreFoundation`)
         // goes with the object too: the link that takes it adds the framework.
+        // …and a win64 DLL: a win64 object link refuses objects that import
+        // one, which it cannot record (#1642).
         if (!l.hasSuffix(String.withCString(".so"))
          && !l.hasSuffix(String.withCString(".dylib"))
+         && !l.lowercased().hasSuffix(String.withCString(".dll"))
          && !l.contains(String.withCString(".so."))
          && !l.hasPrefix(String.withCString("framework:"))) continue;
         if (needs.byteLength() > (u32)0) needs.appendCString("\n");
@@ -6691,6 +6730,21 @@ void linkObjects(DriverOptions* d)
         driverExit((i32)1); return;
     }
     if (!shareRuntimeInMixedLink(d)) { driverExit((i32)1); return; }
+    // A win64 object link, -flto too, keeps the runtime its objects carry,
+    // so it cannot share one with an xc library they imported (#1642).
+    Array* w64Needs = isWin64(d) ? objectNeeds(d.objectInputs()) : new Array();
+    if (w64Needs.count() > (u32)0) {
+        String* names = new String();
+        for (u32 i = (u32)0; i < w64Needs.count(); i = i + (u32)1) {
+            if (i > (u32)0) names.appendCString(", ");
+            names.append((String*)w64Needs.get(i));
+        }
+        Stdio.printf("xcc: error: these objects import xtc librar%s (%s), but a win64 object link "
+                     "cannot record a DLL dependency for them yet.\n  Link from source, or "
+                     "compile the modules together.\n",
+                     w64Needs.count() == (u32)1 ? "y" : "ies", names.cString());
+        driverExit((i32)1); return;
+    }
     if (d.lto()) {
         // Link-time recompile: every object's carried IR (`<obj>.xtc.ir`,
         // written by -c) merged into one module and compiled as if the
@@ -6798,15 +6852,8 @@ void linkObjects(DriverOptions* d)
     }
     if (isArm9(d)) { linkObjectsArm9(d); return; }
     if (isWin64(d)) {
-        // A win64 object link is a STATIC PE and cannot record a DLL
-        // dependency for an xtc library the objects imported.
-        Array* needs = objectNeeds(d.objectInputs());
-        if (needs.count() > (u32)0) {
-            Stdio.printf("xcc: error: these objects import xtc libraries, but a win64 object link "
-                         "cannot record a DLL dependency for them yet.\n  Link from source, or "
-                         "compile the modules together.\n");
-            driverExit((i32)1); return;
-        }
+        // A win64 object link is a STATIC PE (refused above when the objects
+        // imported an xtc library).
         linkWin64(d, String.withCString(""));
         return;
     }

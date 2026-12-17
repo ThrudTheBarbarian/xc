@@ -288,11 +288,13 @@ $(XCC_XC_BIN): $(XTC_BIN) $(XCC_XC_SRC) $(wildcard selfhost/*/*.xc) \
 # (LLVM-IR language) programs link, so they compile none of it. RUNTIME_ROWS: the targets — on a Mac its own and
 # the Linux and android rows (cross-built); elsewhere the Linux and android
 # rows (a macOS libRuntime needs the SDK's Metal and CoreFoundation). An
-# android app shares it with its xc libraries, and its APK carries it (#1642).
+# android app shares it with its xc libraries, and its APK carries it (#1642);
+# a win64 program and its xc DLLs share libRuntime.dll, which each link copies
+# beside its image.
 ifeq ($(UNAME_S),Darwin)
-RUNTIME_ROWS ?= arm64-macos x86_64-linux arm64-linux arm64-android
+RUNTIME_ROWS ?= arm64-macos x86_64-linux arm64-linux arm64-android x86_64-windows
 else
-RUNTIME_ROWS ?= x86_64-linux arm64-linux arm64-android
+RUNTIME_ROWS ?= x86_64-linux arm64-linux arm64-android x86_64-windows
 endif
 #
 # Each library is a file target, rebuilt when this tree's compiler or any

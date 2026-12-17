@@ -38,10 +38,6 @@ export WINEDLLOVERRIDES="winedbg.exe=d;${WINEDLLOVERRIDES:-}"
 _root=$(git -C "$(dirname "$0")" rev-parse --show-toplevel 2>/dev/null)
 [ -f "$_root/tools/build-env.sh" ] && . "$_root/tools/build-env.sh"
 set -u
-# win64 refuses a program that links an xc library until it shares one
-# runtime with it (#1642); this test checks the DLL mechanics, so it lets
-# them through.
-export XCC_INTERNAL_TEST_WIN64_TWO_RUNTIMES=1
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 # The x86-64 Linux libRuntime a program built here takes when this tree has
 # it (as a release does): copied beside the program on the Linux host, where
@@ -51,6 +47,7 @@ BIN="$ROOT/bin/$XC_PLAT"; [ -d "$BIN" ] || BIN="$ROOT/bin/linux"
 T="$ROOT/tests/crossmod"
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
+. "$T/row-home.sh"
 
 WANT=$'library instance set up\nprogram instance set up\nmain\nbump 41 42 mark 7\nextern 43 same 1\nagain 44'
 WANT_C=$'C sees 7\nxc sees 30 34\nsame address 1 count 40000000'
@@ -64,7 +61,7 @@ matrix() {
     local lc ac d got
     for lc in xcc xcc-xc; do
         mkdir -p "$TMP/$a/lib-$lc"
-        ( cd "$TMP/$a/lib-$lc" && "$BIN/$lc" -q -A "$a" -H "$ROOT" --emit-lib -o "libgilib.$ext" "$T/gilib.xc" ) \
+        ( cd "$TMP/$a/lib-$lc" && "$BIN/$lc" -q -A "$a" -H "$(homefor "$a")" --emit-lib -o "libgilib.$ext" "$T/gilib.xc" ) \
             || { bad "$a: $lc could not build libgilib"; return; }
     done
     cmp -s "$TMP/$a/lib-xcc/libgilib.$ext" "$TMP/$a/lib-xcc-xc/libgilib.$ext" || bad "$a: the two compilers' libgilib differ"
@@ -73,7 +70,7 @@ matrix() {
             d="$TMP/$a/$lc-$ac"
             mkdir -p "$d"
             cp "$TMP/$a/lib-$lc"/* "$d/"
-            ( cd "$d" && "$BIN/$ac" -q -A "$a" -H "$ROOT" -L . -o giclient "$T/giclient.xc" ) \
+            ( cd "$d" && "$BIN/$ac" -q -A "$a" -H "$(homefor "$a")" -L . -o giclient "$T/giclient.xc" ) \
                 || { bad "$a: $ac could not build giclient against $lc's library"; continue; }
             got=$(cd "$d" && "$@" ./giclient 2>/dev/null | tr -d '\r')
             [ "$got" = "$WANT" ] || { bad "$a: giclient ($ac, library by $lc)"; echo "$got" | head -6; }
