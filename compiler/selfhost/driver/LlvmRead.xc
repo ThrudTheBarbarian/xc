@@ -3388,6 +3388,15 @@ class LlvmReader
                && _s.byteAt(_p) != (u8)' ' && _s.byteAt(_p) != (u8)']' && _s.byteAt(_p) != (u8)'>')
             _p = _p + (u32)1;
         String* w = _s.substringBytes(cb, _p - cb);
+        // A constant of a type the reader does not hold (an odd-width integer
+        // in arithmetic, an integer wider than 64 bits): the instruction is
+        // not read, and the function stays clang's, as for any other value of
+        // such a type. Used as a type, it crashed the compile (#1672).
+        if (t == (String*)0)
+            {
+            fail("a constant of a type not held");
+            return (IRValue*)0;
+            }
         if (w.equals(String.withCString("true")) || w.equals(String.withCString("false")))
             return emit(String.withCString("Const"), t, IROperand.immI(w.equals(String.withCString("true")) ? (i64)1 : (i64)0, t), (IROperand*)0, (IROperand*)0);
         if (w.equals(String.withCString("null")))
@@ -4260,7 +4269,19 @@ class LlvmReader
                 readPairPhi(res);
                 return;
                 }
-            String* t = irOf(llType());
+            // An odd-width integer is held in the next standard width with
+            // its upper bits clear (narrowIr), and a phi only moves it, so it
+            // keeps that. A type the reader holds in no form (an i128) leaves
+            // the function to clang: a phi of no type crashed later (#1672).
+            String* plt = llType();
+            String* t = irOf(plt);
+            if (t == (String*)0 && LlvmReader.narrowBits(plt) != (i64)0)
+                t = LlvmReader.narrowIr(plt);
+            if (t == (String*)0)
+                {
+                fail("a phi of a type not held");
+                return;
+                }
             IRInsn* phi = IRInsn.with(String.withCString("Phi"));
             IRValue* r = valNamed(res, t);
             r.setTy(t);
