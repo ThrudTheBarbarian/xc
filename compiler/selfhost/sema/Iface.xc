@@ -441,6 +441,7 @@ class JsonVal
     // calls it, so Object.newInstanceOfClass finds this module's classes.
     String* _classTab;
     String* _abi;      // the library's class-layout id (#1572), or null: built before 1.1
+    String* _source;   // the file it was read from, by name (`libUXKit-1-1.dylib`), or null (#1697)
     // The wasm package the module's symbols resolve in, or null.
     String* _pkg;
     // The names of the globals the module defines. Not declarations (a client
@@ -473,6 +474,11 @@ class JsonVal
     String* classTab(void)
         {
         return _classTab;
+        }
+    // The file the interface was read from, by name: a diagnostic names it.
+    String* source(void)
+        {
+        return _source;
         }
     String* abi(void)
         {
@@ -1102,6 +1108,7 @@ class JsonVal
             }
         IfaceImport* im = new IfaceImport();
         im._text = text;
+        im._source = path.lastPathComponent();
         // Types first: a class field, a method signature or a function may name
         // an imported struct, enum or alias, and every one of them must exist
         // before anything that uses it.

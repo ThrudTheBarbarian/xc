@@ -211,10 +211,15 @@
                 }
             if (prev)
                 {
-                [self.diagnostics emitError:[NSString stringWithFormat:
-                                                          @"Redefinition of class '%@' (previously defined at %@:%lu)",
-                                                          cls.className, prev.location.filename,
-                                                          (unsigned long)prev.location.line]
+                // A class an imported library declared has no place in a
+                // file: name the library (#1697). As the port.
+                NSString* lib = [prev.location.filename isEqualToString:@"<imported>"] ? self.importedFrom[cls.className] : nil;
+                [self.diagnostics emitError:lib ? [NSString stringWithFormat:@"Redefinition of class '%@' (declared by %@)",
+                                                                             cls.className, lib]
+                                                : [NSString stringWithFormat:
+                                                                @"Redefinition of class '%@' (previously defined at %@:%lu)",
+                                                                cls.className, prev.location.filename,
+                                                                (unsigned long)prev.location.line]
                                          at:cls.location];
                 continue;
                 }

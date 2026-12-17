@@ -38,6 +38,7 @@
 class Sema
     {
     Map* _classes;      // class name  -> ClassDecl node
+    Map* _importedFrom; // class name -> the library whose interface declared it (#1697), or null
     Map* _fmtWrappers;  // function name or `Class.method` -> its format index (see fmtWrapperIndex)
     Map* _protocols;    // protocol name -> ProtocolDecl node
     Array* _classDecls; // EVERY class/protocol declaration node, duplicates
@@ -212,6 +213,12 @@ class Sema
         _chainHostByLabel = new Map();
         _chainCountByHost = new Map();
         _chainCapable = false;
+        }
+
+    // Which library's interface declared each imported class (#1697).
+    void setImportedFrom(Map* m)
+        {
+        _importedFrom = m;
         }
 
     static Sema* make(void)
@@ -12816,9 +12823,22 @@ class Sema
                     Node* prevCls = (Node*)_classes.get((Hashable*)d.name());
                     String* msg = String.withCString("Redefinition of class '");
                     msg.append(d.name());
-                    msg.appendCString("' (previously defined at ");
-                    msg.append(prevCls.file() != 0 ? prevCls.file() : String.withCString("(null)"));
-                    msg.appendFormat(":%u)", prevCls.line());
+                    // A class an imported library declared has no place in a
+                    // file: name the library (#1697). As the reference.
+                    String* lib = _importedFrom == (Map*)0 || prevCls.file() != 0
+                                ? (String*)0 : (String*)_importedFrom.get((Hashable*)d.name());
+                    if (lib != (String*)0)
+                        {
+                        msg.appendCString("' (declared by ");
+                        msg.append(lib);
+                        msg.appendCString(")");
+                        }
+                    else
+                        {
+                        msg.appendCString("' (previously defined at ");
+                        msg.append(prevCls.file() != 0 ? prevCls.file() : String.withCString("(null)"));
+                        msg.appendFormat(":%u)", prevCls.line());
+                        }
                     _errorAt(msg, d);
                     }
                 else
