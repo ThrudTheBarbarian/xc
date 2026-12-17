@@ -59,12 +59,10 @@ else
 fi
 if [ -x "$FIREFOX" ]; then
     FP=$((PORT + 3))
-    mkdir -p "$L/ff"
-    "$FIREFOX" --headless --remote-debugging-port $FP --profile "$L/ff" about:blank > /dev/null 2>&1 & FFP=$!
-    sleep 5
-    timeout 60 "$NODE" $D/bidi.js "http://127.0.0.1:$PORT/webhost.html" 6 $FP > "$L/firefox.log" 2>&1
+    page_firefox $FP "$L/ff"
+    page_read "http://127.0.0.1:$PORT/webhost.html" 60 $FP "$L/firefox.log" "resource: "
     check firefox "$L/firefox.log"
-    kill $FFP; wait $FFP 2> /dev/null
+    page_close
 else
     echo "SKIP firefox: none at $FIREFOX"
 fi

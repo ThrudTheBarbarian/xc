@@ -69,12 +69,10 @@ if [ -x "$FIREFOX" ]; then
     for f in $FIX; do
         b=$(basename "$f" .xc)
         n=$((n + 1)); FP=$((PORT + 10 + n))
-        mkdir -p "$L/ff$n"
-        "$FIREFOX" --headless --remote-debugging-port $FP --profile "$L/ff$n" about:blank > /dev/null 2>&1 & FFP=$!
-        sleep 5
-        timeout 60 "$NODE" $D/bidi.js "http://127.0.0.1:$PORT/$b.html" 8 $FP > "$L/firefox_$b" 2>&1
+        page_firefox $FP "$L/ff$n"
+        page_read "http://127.0.0.1:$PORT/$b.html" 60 $FP "$L/firefox_$b"
         check firefox "$b" "$L/firefox_$b"
-        kill $FFP; wait $FFP 2> /dev/null
+        page_close
     done
 else
     echo "SKIP firefox: none at $FIREFOX"
