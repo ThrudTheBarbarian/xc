@@ -114,18 +114,20 @@ and links Cocoa itself; on Linux it needs GTK 4 on the machine it runs on.
 
 iOS and Android use their installed libraries too, with `#use <UXKit>`. Each
 carries its native part: the iOS library has its UIKit shim built in, and the
-Android directory holds the library, its native shim `libUXAndroid.so` and the
-Java bridge `classes.dex`. The app packages them:
+Android directory holds the library, its native shim `libUXAndroid.so`, the
+Java bridge `classes.dex` and `manifest-fragment.xml` (the file provider
+`UXWorkspace.openFile` shares a file through). The app packages them:
 
 ```sh
 # iOS simulator: an .app bundle, with the library copied in beside the program
 xcc -A ios-sim --emit-app first_window.xc -o FirstWindow.app
 cp "$(xcc --print-3p-dir)/uxkit/ios-sim/libUXKit-1-1.dylib" FirstWindow.app/
 
-# Android: an APK carrying the library, its shim and the bridge
+# Android: an APK carrying the library, its shim, the bridge and the manifest fragment
 a="$(xcc --print-3p-dir)/uxkit/android"
 xcc -A android --emit-apk first_window.xc -o first_window.apk \
-    --with-lib "$a/libUXKit-1-1.so" --with-lib "$a/libUXAndroid.so" --with-dex "$a/classes.dex"
+    --with-lib "$a/libUXKit-1-1.so" --with-lib "$a/libUXAndroid.so" --with-dex "$a/classes.dex" \
+    --manifest-fragment "$a/manifest-fragment.xml"
 ```
 
 For working on UXKit itself, build against the sources:
