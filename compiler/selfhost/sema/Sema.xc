@@ -1283,6 +1283,18 @@ class Sema
         // so the deliberate out survives.
         if ((lCls || lProto) != (rCls || rProto))
             {
+            // A block type that names no class: no block matches it, and its
+            // value is no raw pointer, whatever the site (#1673).
+            if (lhs.hasPrefix(String.withCString("Blk$")) && rp != 0 && rp.hasPrefix(String.withCString("Blk")))
+                {
+                String* be = String.withCString("a block of type '");
+                be.append(rp);
+                be.appendCString("*' does not match the block type '");
+                be.append(lhs);
+                be.appendCString("' expected here");
+                _errorAt(be, at);
+                return;
+                }
             String* e = String.withCString(site);
             if (lCls || lProto)
                 {

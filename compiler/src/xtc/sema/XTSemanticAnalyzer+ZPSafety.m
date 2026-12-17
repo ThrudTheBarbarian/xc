@@ -1692,6 +1692,16 @@ static void XTCheckF4Unary(XTDiagnosticEngine* diags, XTUnaryExprNode* node)
         if (lp.kind == XTTypeKindClass && !storeSite
             && [self autoboxClassNameForArgType:rhsType toParamType:lhsType])
             return;
+        // A block type that names no class: no block matches it, and its
+        // value is no raw pointer, whatever the site (#1673). As the port.
+        if (rp.kind == XTTypeKindClass && [lhsType.displayName hasPrefix:@"Blk$"] && [rp.displayName hasPrefix:@"Blk"])
+            {
+            [self.diagnostics emitError:[NSString stringWithFormat:
+                                                      @"a block of type '%@*' does not match the block type '%@' expected here",
+                                                      rp.displayName, lhsType.displayName]
+                                     at:loc];
+            return;
+            }
         if (lp.kind == XTTypeKindClass)
             {
             [self.diagnostics emitError:[NSString stringWithFormat:

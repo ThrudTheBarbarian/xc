@@ -717,9 +717,14 @@ class Parser
         return out;
     }
 
+    // A typed collection's arguments are no part of a block's signature, as
+    // they are none of an override's (Vtable.sameType): `Array<String>*`
+    // mangles as `Array*` does. Kept, the field's `Blk$void$Array<String>$P…`
+    // was no class at all, and a literal for it was refused (#1673). As the
+    // reference, which mangles the erased display name.
     String* blkMangleFragment(String* sp)
     {
-        String* s = sp.replacing(String.withCString("*"), String.withCString("$P"));
+        String* s = Node.stripElem(sp).replacing(String.withCString("*"), String.withCString("$P"));
         s = s.replacing(String.withCString("@"), String.withCString("$P"));
         s = s.replacing(String.withCString(" "), String.withCString(""));
         s = s.replacing(String.withCString(":"), String.withCString("$q"));
