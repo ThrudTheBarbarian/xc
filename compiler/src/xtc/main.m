@@ -4927,6 +4927,36 @@ static int dispatchIRPipeline(const char *argv0, XTCommandLineOptions *opts) {
                 }
             }
         }
+        // -flto: every object carries its IR, so merge it and compile the
+        // result as a build from source is, through this same pipeline: the
+        // code generator's options (SIMD dispatch, the class arena, ...), the
+        // runtime the program takes (libRuntime where the target has it) and
+        // the link are a source build's, and the objects themselves are not
+        // linked beside it. As the port, whose -flto link emits the merged
+        // module as any other. arm9 keeps its own branch below: it records
+        // the objects' library needs for its link.
+        if (allObjects && opts.lto && !opts.compileOnly && !opts.useArm9Backend
+            && (opts.useX86_64Backend || opts.useWin64Backend || opts.useArm64Backend)) {
+            NSMutableArray<NSString *> *irs = [NSMutableArray array];
+            for (NSString *o in opts.inputFiles) {
+                NSString *side = [[o stringByDeletingPathExtension] stringByAppendingPathExtension:@"xtc.ir"];
+                NSString *t = [NSString stringWithContentsOfFile:side encoding:NSUTF8StringEncoding error:NULL];
+                if (!t.length) {
+                    fprintf(stderr, "xcc: error: -flto needs '%s' (compile that module "
+                                    "with -c so it carries its IR)\n", side.UTF8String);
+                    return 1;
+                }
+                [irs addObject:t];
+            }
+            NSString *mergedPath = [xtcTempDir() stringByAppendingPathComponent:@"lto.ir"];
+            if (![mergeIRTexts(irs) writeToFile:mergedPath atomically:YES encoding:NSUTF8StringEncoding error:NULL]) {
+                fprintf(stderr, "xcc: error: -flto: cannot write '%s'\n", mergedPath.UTF8String);
+                return 1;
+            }
+            [opts setValue:[NSMutableArray arrayWithObject:mergedPath] forKey:@"mutableInputFiles"];
+            [opts setValue:@NO forKey:@"lto"];
+            return dispatchIRPipeline(argv0, opts);
+        }
         if (allObjects && opts.inputFiles.count >= 1 && !opts.compileOnly
             && opts.useArm9Backend) {
             // arm9: the objects carry no runtime stub (GNU ld has no first-wins
@@ -5076,57 +5106,6 @@ static int dispatchIRPipeline(const char *argv0, XTCommandLineOptions *opts) {
                 }
                 [args addObject:p];
             }
-            // -flto: every object carries its IR, so merge them and recompile
-            // as ONE module — the same shape as arm64 and x86-64, with the
-            // Windows code generator and MS-ABI allocator stubs. The IR already
-            // round-trips as text on every ordinary compile, so this needs no
-            // new format; only the back end differs.
-            if (opts.lto) {
-                NSMutableArray<NSString *> *irs = [NSMutableArray array];
-                for (NSString *o in opts.inputFiles) {
-                    NSString *side = [[o stringByDeletingPathExtension]
-                                         stringByAppendingPathExtension:@"xtc.ir"];
-                    NSString *t = [NSString stringWithContentsOfFile:side
-                                                            encoding:NSUTF8StringEncoding error:NULL];
-                    if (!t.length) {
-                        fprintf(stderr, "xcc: error: -flto needs '%s' (compile that module "
-                                        "with -c so it carries its IR)\n", side.UTF8String);
-                        return 1;
-                    }
-                    [irs addObject:t];
-                }
-                NSString *mergedPath = [xtcTempDir() stringByAppendingPathComponent:@"xtc-lto-win.ir"];
-                [mergeIRTexts(irs) writeToFile:mergedPath atomically:YES
-                                      encoding:NSUTF8StringEncoding error:NULL];
-                NSString *cg = resolveSiblingTool(argv0, @"xcc-cg-win64");
-                NSString *ltoAsm = [xtcTempDir() stringByAppendingPathComponent:@"xtc-lto-win.s"];
-                NSMutableArray<NSString *> *cgArgs2 =
-                    [@[[NSString stringWithFormat:@"-O%ld", (long)opts.optimisationLevel],
-                       @"-o", ltoAsm, mergedPath] mutableCopy];
-                if (opts.quiet) [cgArgs2 insertObject:@"-q" atIndex:0];
-                int crc = runChild(cg, cgArgs2);
-                if (crc != 0) return crc;
-                NSString *prog2 = [NSString stringWithContentsOfFile:ltoAsm
-                                                            encoding:NSUTF8StringEncoding error:NULL];
-                NSString *stubPath = [xtcTempDir() stringByAppendingPathComponent:@"xtc-lto-win-stubs.s"];
-                [x86_64ClassAllocStubs(prog2, YES) writeToFile:stubPath atomically:YES
-                                                      encoding:NSUTF8StringEncoding error:NULL];
-                [args addObject:stubPath];
-                [args addObject:ltoAsm];
-                for (NSString *a in win64Libc(support) ?: @[]) [args addObject:a];
-                [args addObjectsFromArray:@[@"-import",
-                    @"kernel32.dll:ExitProcess,GetStdHandle,WriteFile,VirtualAlloc,"
-                    @"GetSystemTimeAsFileTime,Sleep"]];
-                NSString *impMap2 = [support stringByAppendingPathComponent:@"win64/win32-imports.map"];
-                if ([lfm fileExistsAtPath:impMap2])
-                    [args addObjectsFromArray:@[@"-importmap", impMap2]];
-                [args addObjectsFromArray:@[@"-e", @"_start", @"-o", opts.outputPath]];
-                int rc2 = runChild(ln, args);
-                if (rc2 == 0 && !opts.quiet)
-                    fprintf(stderr, "xcc: win64 PE (LTO, %lu modules) -> '%s'\n",
-                            (unsigned long)opts.inputFiles.count, opts.outputPath.UTF8String);
-                return rc2;
-            }
             // As x86-64 below: an xtc `#import <Lib>` has no DLL import entry
             // here, so refuse rather than emit a PE that dies at load.
             if (objNeeds.count) {
@@ -5181,57 +5160,6 @@ static int dispatchIRPipeline(const char *argv0, XTCommandLineOptions *opts) {
                     return 1;
                 }
                 [args addObject:p];
-            }
-            // -flto: the same trick as arm64 — every object carries its IR, so
-            // merge those and recompile as ONE module, which gives the inliner
-            // and cross-function DCE the whole program back. The IR is already
-            // a text format with a parser (it crosses a process boundary on
-            // every compile), so this needs no new format on either target.
-            if (opts.lto) {
-                NSMutableArray<NSString *> *irs = [NSMutableArray array];
-                for (NSString *o in opts.inputFiles) {
-                    NSString *side = [[o stringByDeletingPathExtension]
-                                         stringByAppendingPathExtension:@"xtc.ir"];
-                    NSString *t = [NSString stringWithContentsOfFile:side
-                                                           encoding:NSUTF8StringEncoding error:NULL];
-                    if (!t.length) {
-                        fprintf(stderr, "xcc: error: -flto needs '%s' (compile that module "
-                                        "with -c so it carries its IR)\n", side.UTF8String);
-                        return 1;
-                    }
-                    [irs addObject:t];
-                }
-                NSString *mergedPath = [xtcTempDir() stringByAppendingPathComponent:@"xtc-lto-x86.ir"];
-                [mergeIRTexts(irs) writeToFile:mergedPath atomically:YES
-                                      encoding:NSUTF8StringEncoding error:NULL];
-                NSString *cg = resolveSiblingTool(argv0, @"xcc-cg-x86_64");
-                NSString *ltoAsm = [xtcTempDir() stringByAppendingPathComponent:@"xtc-lto-x86.s"];
-                NSMutableArray<NSString *> *cgArgs2 =
-                    [@[[NSString stringWithFormat:@"-O%ld", (long)opts.optimisationLevel],
-                       @"-o", ltoAsm, mergedPath] mutableCopy];
-                if (opts.quiet) [cgArgs2 insertObject:@"-q" atIndex:0];
-                int crc = runChild(cg, cgArgs2);
-                if (crc != 0) return crc;
-                // Linked as a build from source is: glibc, dynamic, unless -static.
-                if (!opts.staticLink)
-                    return linkX86_64Glibc(argv0, opts, ltoAsm, nil, opts.outputPath, @[]);
-                NSString *prog2 = [NSString stringWithContentsOfFile:ltoAsm
-                                                           encoding:NSUTF8StringEncoding error:NULL];
-                NSString *stubPath = [xtcTempDir() stringByAppendingPathComponent:@"xtc-lto-x86-stubs.s"];
-                [x86_64ClassAllocStubs(prog2, NO) writeToFile:stubPath atomically:YES
-                                                     encoding:NSUTF8StringEncoding error:NULL];
-                [args addObject:stubPath];
-                [args addObject:ltoAsm];
-                { NSString *mA = x86MuslLibc(support);
-                  if (!mA) return x86MissingPool(support);
-                  [args addObject:mA];
-                  NSString *gA = x86MuslLibgcc(support); if (gA) [args addObject:gA]; }
-                [args addObjectsFromArray:@[@"-o", opts.outputPath]];
-                int rc2 = runChild(ln, args);
-                if (rc2 == 0 && !opts.quiet)
-                    fprintf(stderr, "xcc: x86-64 ELF (LTO, %lu modules) -> '%s'\n",
-                            (unsigned long)opts.inputFiles.count, opts.outputPath.UTF8String);
-                return rc2;
             }
             // A `#import <Lib>` recorded by one of these objects cannot be
             // honoured by -static: a STATIC ELF has no DT_NEEDED to record it
@@ -5288,50 +5216,6 @@ static int dispatchIRPipeline(const char *argv0, XTCommandLineOptions *opts) {
                 fprintf(stderr, "xcc: error: link tools missing (ln=%s, crt=%s)\n",
                         ln ? ln.UTF8String : "(missing)", crt.UTF8String);
                 return 1;
-            }
-            // -flto: every object carries its IR, so merge them and recompile
-            // as ONE module. That restores exactly what per-object compilation
-            // gives up — the inliner and cross-function DCE see the whole
-            // program again — and it needs no new format, because the IR
-            // already round-trips as text on every ordinary compile.
-            if (opts.lto) {
-                NSMutableArray<NSString *> *irs = [NSMutableArray array];
-                for (NSString *o in opts.inputFiles) {
-                    NSString *side = [[o stringByDeletingPathExtension]
-                                         stringByAppendingPathExtension:@"xtc.ir"];
-                    NSString *t = [NSString stringWithContentsOfFile:side
-                                                            encoding:NSUTF8StringEncoding error:NULL];
-                    if (!t.length) {
-                        fprintf(stderr, "xcc: error: -flto needs '%s' (compile that module "
-                                        "with -c so it carries its IR)\n", side.UTF8String);
-                        return 1;
-                    }
-                    [irs addObject:t];
-                }
-                NSString *merged = mergeIRTexts(irs);
-                NSString *mergedPath = [xtcTempDir() stringByAppendingPathComponent:@"xtc-lto.ir"];
-                [merged writeToFile:mergedPath atomically:YES encoding:NSUTF8StringEncoding error:NULL];
-                NSString *cg = resolveSiblingTool(argv0, @"xcc-cg-arm64");
-                NSString *ltoAsm = [xtcTempDir() stringByAppendingPathComponent:@"xtc-lto.s"];
-                NSMutableArray<NSString *> *cgArgs2 =
-                    [@[[NSString stringWithFormat:@"-O%ld", (long)opts.optimisationLevel],
-                       @"-o", ltoAsm, mergedPath] mutableCopy];
-                if (opts.quiet) [cgArgs2 insertObject:@"-q" atIndex:0];
-                int crc = runChild(cg, cgArgs2);
-                if (crc != 0) return crc;
-                NSString *prog2 = [NSString stringWithContentsOfFile:ltoAsm
-                                                           encoding:NSUTF8StringEncoding error:NULL];
-                NSString *ltoCombined = [NSString stringWithFormat:@"%@\n%@\n%@\n%@",
-                    [NSString stringWithContentsOfFile:crt encoding:NSUTF8StringEncoding error:NULL] ?: @"",
-                    [NSString stringWithContentsOfFile:rt  encoding:NSUTF8StringEncoding error:NULL] ?: @"",
-                    XTArm64ClassAllocStubs(prog2), prog2 ?: @""];
-                NSString *ltoPath = [xtcTempDir() stringByAppendingPathComponent:@"xtc-lto-all.s"];
-                [ltoCombined writeToFile:ltoPath atomically:YES encoding:NSUTF8StringEncoding error:NULL];
-                int rc2 = runChild(ln, @[ltoPath, opts.outputPath]);
-                if (rc2 == 0 && !opts.quiet)
-                    fprintf(stderr, "xcc: arm64 executable (LTO, %lu modules) -> '%s'\n",
-                            (unsigned long)opts.inputFiles.count, opts.outputPath.UTF8String);
-                return rc2;
             }
             NSString *combined = [NSString stringWithFormat:@"%@\n%@",
                 [NSString stringWithContentsOfFile:crt encoding:NSUTF8StringEncoding error:NULL] ?: @"",
@@ -5578,10 +5462,28 @@ static int dispatchIRPipeline(const char *argv0, XTCommandLineOptions *opts) {
                            opts.migrateVersions]];
     [feArgs addObjectsFromArray:@[input, @"-o", irPath]];
 
-    int feRc = runChild(feTool, feArgs);
+    // IR text as the input (what --emit-ir writes, and an -flto link's merged
+    // module): it is already what the front end would produce, so it is the
+    // IR, and the front end does not run. As the port.
+    int feRc;
+    if ([input.pathExtension isEqualToString:@"ir"]) {
+        NSString *t = [NSString stringWithContentsOfFile:input encoding:NSUTF8StringEncoding error:NULL];
+        if (!t || ![t writeToFile:irPath atomically:YES encoding:NSUTF8StringEncoding error:NULL]) {
+            fprintf(stderr, "xcc: error: cannot read '%s'\n", input.UTF8String);
+            return 1;
+        }
+        feRc = 0;
+    } else
+        feRc = runChild(feTool, feArgs);
     if (feRc != 0) {
         [[NSFileManager defaultManager] removeItemAtPath:irPath error:NULL];
         return feRc < 0 ? 1 : feRc;
+    }
+    // --emit-ir: the module as lowering left it, before any optimisation, to
+    // stderr. As the port.
+    if (opts.emitIR) {
+        NSString *t = [NSString stringWithContentsOfFile:irPath encoding:NSUTF8StringEncoding error:NULL];
+        if (t) fputs(t.UTF8String, stderr);
     }
 
     // Pick up the DT_NEEDED sidecar the front end wrote (the .so paths whose

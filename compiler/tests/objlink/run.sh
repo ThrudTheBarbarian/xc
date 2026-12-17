@@ -1308,5 +1308,29 @@ for order in "cbig.o csml.o" "csml.o cbig.o"; do
     fi
 done
 
+# The same -flto link by each compiler, from the same objects, is the same
+# image: arm64, x86-64 (with the x86-64 Linux libRuntime too) and win64.
+REFC="${REFC:-bin/$XC_PLAT/xcc}"
+if [ -x "$REFC" ] && [ "$REFC" != "$XCC" ]; then
+    # Objects of their own, with their IR: the cases above remove some.
+    mkdir -p "$W/ls"
+    ltosame() {  # <label> <-A> <home>
+        local l=$1 a=$2 h=$3 m
+        for m in modA modMain; do
+            "$XCC" -q -A "$a" -c "$W/$m.xc" -o "$W/ls/$m-$a.o" > "$W/ls.err" 2>&1 \
+                || { bad "$l -flto by each compiler: $m does not compile: $(head -c 200 "$W/ls.err")"; return; }
+        done
+        "$XCC"  -q -A "$a" -H "$h" -flto "$W/ls/modMain-$a.o" "$W/ls/modA-$a.o" -o "$W/ls/x" > "$W/ls.err" 2>&1 \
+            && "$REFC" -q -A "$a" -H "$h" -flto "$W/ls/modMain-$a.o" "$W/ls/modA-$a.o" -o "$W/ls/r" >> "$W/ls.err" 2>&1 \
+            || { bad "$l -flto by each compiler: $(head -c 200 "$W/ls.err")"; return; }
+        cmp -s "$W/ls/x" "$W/ls/r" && ok "$l -flto: the same image from each compiler" \
+                                   || bad "$l -flto: the two compilers' images differ"
+    }
+    ltosame arm64  arm64  "$ROOT"
+    ltosame x86_64 x86_64 "$ROOT"
+    [ -n "${XHOME:-}" ] && ltosame "x86_64 (libRuntime)" x86_64 "$XHOME"
+    ltosame win64  win64  "$ROOT"
+fi
+
 echo "--- objlink: $([ $fail -eq 0 ] && echo ALL PASS || echo FAILURES) ---"
 exit $fail
