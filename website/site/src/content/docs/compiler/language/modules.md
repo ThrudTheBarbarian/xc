@@ -119,9 +119,10 @@ that both use, say, `RunLoop.xc`, the second keeps its own copy.
 ### A library brings its standard-library classes with it
 
 The interface records which standard-library files the library was built from, and a
-client compiles those files in as if it had imported them itself, once each. So a client
-has every class those files define, whether or not it names them, and a class of its own
-with one of those names is refused:
+client that imports the library sees every class those files define, whether or not it
+names them. It shares the library's copy of their state, one per process, rather than
+keeping its own (see above). A class of the client's own with one of those names is
+refused:
 
 ```
 error: Redefinition of class 'Sha512' (previously defined at …/generic/lib/Sha512.xc:54)
