@@ -23,6 +23,14 @@ fi
 
 W=$(mktemp -d)
 trap 'rm -rf "$W"' EXIT
+# A program that links an xc library shares its runtime, libRuntime (#1642):
+# the x86-64 Linux one, from this tree or built into a home of its own when
+# the tree has none (a gate tree builds only its host's), and copied beside
+# the programs on the host.
+BIN=$ROOT/bin/$XC_PLAT; TMP=$W
+. "$ROOT/tests/crossmod/row-home.sh"
+XH=$(homefor x86_64) || { echo "selfhost-lib: SKIP (this host cannot build the x86-64 Linux libRuntime)"; exit 0; }
+RTL=$(rowlib x86_64)
 cat > "$W/Greeter.xc" <<'EOF'
 class Greeter
 {
@@ -67,20 +75,21 @@ check() {   # check <name> <expected> <got>
 }
 
 cd "$W"
-libout=$("$ROOT"/bin/$XC_PLAT/xcc -A x86_64 --self-host --emit-lib Greeter.xc -o libGreeter.so 2>&1)
-appout=$("$ROOT"/bin/$XC_PLAT/xcc -A x86_64 --self-host -L. app.xc -o app 2>&1)
+libout=$("$ROOT"/bin/$XC_PLAT/xcc -A x86_64 -H "$XH" --self-host --emit-lib Greeter.xc -o libGreeter.so 2>&1)
+appout=$("$ROOT"/bin/$XC_PLAT/xcc -A x86_64 -H "$XH" --self-host -L. app.xc -o app 2>&1)
 
-# The driver falls back to clang if the in-house link fails, so "it ran" is not
-# enough — confirm the self-hosted path is what produced each file.
-case "$libout" in *"self-hosted, no clang"*) lib_sh=yes;; *) lib_sh=no;; esac
-case "$appout" in *"self-hosted, no clang"*) app_sh=yes;; *) app_sh=no;; esac
+# Built in-house: the file is there and nothing ran clang (a failed in-house
+# link fails the build; --no-self-host is the only way to clang).
+inhouse() { [ -f "$1" ] && case "$2" in *clang*) false ;; *) true ;; esac && echo yes || echo no; }
+lib_sh=$(inhouse libGreeter.so "$libout")
+app_sh=$(inhouse app "$appout")
 check "library built without clang"  yes "$lib_sh"
 check "app built without clang"      yes "$app_sh"
 
-libout2=$("$ROOT"/bin/$XC_PLAT/xcc -A x86_64 --self-host --emit-lib Counter.xc -o libCounter.so 2>&1)
-appout2=$("$ROOT"/bin/$XC_PLAT/xcc -A x86_64 --self-host -L. app2.xc -o app2 2>&1)
-case "$libout2" in *"self-hosted, no clang"*) lib2_sh=yes;; *) lib2_sh=no;; esac
-case "$appout2" in *"self-hosted, no clang"*) app2_sh=yes;; *) app2_sh=no;; esac
+libout2=$("$ROOT"/bin/$XC_PLAT/xcc -A x86_64 -H "$XH" --self-host --emit-lib Counter.xc -o libCounter.so 2>&1)
+appout2=$("$ROOT"/bin/$XC_PLAT/xcc -A x86_64 -H "$XH" --self-host -L. app2.xc -o app2 2>&1)
+lib2_sh=$(inhouse libCounter.so "$libout2")
+app2_sh=$(inhouse app2 "$appout2")
 check "class library built without clang" yes "$lib2_sh"
 check "class app built without clang"     yes "$app2_sh"
 
@@ -88,7 +97,7 @@ check "class app built without clang"     yes "$app2_sh"
 # so the run finds these libraries and no other run's (a libRuntime left in
 # /tmp itself was found first).
 RD=$(ssh "$HOST" 'mktemp -d /tmp/xc-shlib.XXXXXX') || { echo "selfhost-lib: no scratch dir on $HOST"; exit 1; }
-scp -q libGreeter.so app libCounter.so app2 "$HOST:$RD/" || { echo "selfhost-lib: scp failed"; exit 1; }
+scp -q libGreeter.so app libCounter.so app2 "$RTL" "$HOST:$RD/" || { echo "selfhost-lib: scp failed"; exit 1; }
 # No LD_LIBRARY_PATH: DT_RUNPATH $ORIGIN has to do the work.
 got=$(ssh "$HOST" "cd $RD && chmod +x app && ./app" 2>/dev/null) || true
 check "app resolves the library and runs" "triple(14)=42" "$got"

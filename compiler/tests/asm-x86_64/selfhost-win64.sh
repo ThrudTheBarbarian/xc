@@ -36,7 +36,7 @@ check() {   # check <name> <exe> <expected-fixture-or-status>
 
 # 1. exit status through a real kernel32 import.
 cat > "$W/ret42.xc" <<'EOF'
-i32 main() (( return 42; ))
+i32 main() { return 42; }
 EOF
 "$ROOT"/bin/$XC_PLAT/xcc -A win64 --self-host "$W/ret42.xc" -o "$W/ret42.exe" >"$W/log" 2>&1
 grep -q "self-hosted, no mingw" "$W/log" || { echo "  ret42 fell back to mingw"; fail=1; }

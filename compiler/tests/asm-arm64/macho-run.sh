@@ -7,7 +7,9 @@ set -e
 XC_PLAT=${XC_PLAT:-$( [ "$(uname -s)" = Darwin ] && echo osx || echo linux )}
 cd "$(dirname "$0")/../.."
 BIN=bin/$XC_PLAT/macho-smoke
-[ -x "$BIN" ] || { echo "build first: make macho-smoke"; exit 1; }
+# Its tool is built here when the tree has not made it (a gate tree builds
+# only the compiler).
+[ -x "$BIN" ] || make -s macho-smoke > /dev/null 2>&1 || { echo "FAIL macho-run: make macho-smoke"; exit 1; }
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT   # private: no fixed names in /tmp
 fail=0
 run() { # name  src-file  expected-exit  [expected-stdout]

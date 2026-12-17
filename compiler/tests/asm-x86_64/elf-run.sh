@@ -14,7 +14,9 @@ cd "$(dirname "$0")/../.."
 
 HOST="${XTC_LINUX_HOST:-}"
 SMOKE=bin/$XC_PLAT/elf-smoke
-[ -x "$SMOKE" ] || { echo "elf-run: build it first: make elf-smoke"; exit 1; }
+# Its tool is built here when the tree has not made it (a gate tree builds
+# only the compiler).
+[ -x "$SMOKE" ] || make -s elf-smoke > /dev/null 2>&1 || { echo "FAIL elf-run: make elf-smoke"; exit 1; }
 
 if ! ssh -o BatchMode=yes -o ConnectTimeout=5 "$HOST" true 2>/dev/null; then
     echo "elf-run: SKIP (no Linux host '$HOST')"; exit 0
