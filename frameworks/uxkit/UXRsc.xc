@@ -27,6 +27,7 @@
 #import "UXComboBox.xc"
 #import "UXTextView.xc"
 #import "UXDatePicker.xc"
+#import "UXTimePicker.xc"
 #import "UXRuleEditor.xc"
 #import "UXDiagramView.xc"
 #import "UXBreadcrumb.xc"
@@ -273,6 +274,10 @@ class UXRsc
         if (UXRscDoc.seq(cls, (u8*)"UXDatePicker"))
             {
             return (Object*)new UXDatePicker();
+            }
+        if (UXRscDoc.seq(cls, (u8*)"UXTimePicker"))
+            {
+            return (Object*)new UXTimePicker();
             }
         if (UXRscDoc.seq(cls, (u8*)"UXDiagramView"))
             {
@@ -577,6 +582,21 @@ class UXRsc
                 }
             return;
             }
+        UXTimePicker* tp = (UXTimePicker* ?)(Object*)v;
+        if (tp != (UXTimePicker*)0)
+            {
+            i32 tf[4];
+            if (UXRsc.timeFrom(doc.attrIn(formId, logicalId, theme, (u8*)"time"), &tf[0]))
+                {
+                tp.setTime(tf[0], tf[1]);
+                if (tf[3] != (i32)0)
+                    {
+                    tp.setSeconds(tf[2]);
+                    tp.setShowsSeconds(true);
+                    }
+                }
+            return;
+            }
         UXBreadcrumb* bc = (UXBreadcrumb* ?)(Object*)v;
         if (bc != (UXBreadcrumb*)0)
             {
@@ -728,6 +748,55 @@ class UXRsc
             return (UXDate*)0;
             }
         return UXDate.make(f[0], f[1], f[2]);
+        }
+    // A time written HH:MM or HH:MM:SS into f[0..3] (hour, minute, second, seconds shown);
+    // false when it is not a time (the picker keeps 00:00).
+    static bool timeFrom(u8* s, i32* f)
+        {
+        if (s == (u8*)0)
+            {
+            return false;
+            }
+        for (i32 j = (i32)0; j < (i32)4; j = j + (i32)1)
+            {
+            f[j] = (i32)0;
+            }
+        i32 k = (i32)0;
+        i32 digits = (i32)0;
+        i32 i = (i32)0;
+        while (s[i] != (u8)0)
+            {
+            u8 c = s[i];
+            if (c >= (u8)'0' && c <= (u8)'9')
+                {
+                if (digits >= (i32)2 || k > (i32)2)
+                    {
+                    return false;
+                    }
+                f[k] = f[k] * (i32)10 + (i32)(c - (u8)'0');
+                digits = digits + (i32)1;
+                }
+            else if (c == (u8)':' && digits > (i32)0 && k < (i32)2)
+                {
+                k = k + (i32)1;
+                digits = (i32)0;
+                }
+            else
+                {
+                return false;
+                }
+            i = i + (i32)1;
+            }
+        if (digits == (i32)0 || k == (i32)0)
+            {
+            return false;
+            }
+        if (f[0] > (i32)23 || f[1] > (i32)59 || (k == (i32)2 && f[2] > (i32)59))
+            {
+            return false;
+            }
+        f[3] = k == (i32)2 ? (i32)1 : (i32)0;
+        return true;
         }
     // Add each part of "A|B|C" to a list control: 0 a segmented control's segments, 1 a combo box's
     // items, 2 a breadcrumb's segments, 3 a collection view's items, 4 a tab view's tabs (each a new

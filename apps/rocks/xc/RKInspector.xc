@@ -430,6 +430,10 @@ class RKRow : Object
             {
             ks.add(RKChoice.of((u8*)"date"));
             }
+        else if (UXRscDoc.seq(cls, (u8*)"UXTimePicker"))
+            {
+            ks.add(RKChoice.of((u8*)"time"));
+            }
         else if (UXRscDoc.seq(cls, (u8*)"UXBreadcrumb"))
             {
             ks.add(RKChoice.of((u8*)"segments"));

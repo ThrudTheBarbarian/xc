@@ -993,6 +993,7 @@ class RKClassBook : Object
         self.ux((u8*)"UXProgressBar", (u8*)"UXControl");
         self.ux((u8*)"UXSegmentedControl", (u8*)"UXControl");
         self.ux((u8*)"UXDatePicker", (u8*)"UXControl");
+        self.ux((u8*)"UXTimePicker", (u8*)"UXControl");
         self.ux((u8*)"UXToolbar", (u8*)"UXControl");
         self.ux((u8*)"UXGroupBox", (u8*)"UXView");
         self.ux((u8*)"UXScrollView", (u8*)"UXView");

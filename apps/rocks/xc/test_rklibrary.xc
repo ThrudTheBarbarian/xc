@@ -214,12 +214,24 @@ void main(void)
     UXRscObject* dfo = place(c, (u8*)"Duration Field", (i32)20, (i32)1820);
     UXRscObject* fbo = place(c, (u8*)"Format Bar", (i32)20, (i32)1880);
     UXRscObject* reo = place(c, (u8*)"Rule Editor", (i32)20, (i32)1940);
+    UXRscObject* tpo = place(c, (u8*)"Time Picker", (i32)20, (i32)2000);
+    if (tpo != (UXRscObject*)0)
+        {
+        setAttr(c, (u8*)"time", (u8*)"14:05:30");
+        }
     checkTrue("a search field, a status line, a duration field, a format bar and a rule editor on the canvas",
               (UXSearchField* ?)(Object*)c.canvasMap.viewFor(sfo) != (UXSearchField*)0 &&
               (UXStatusLine* ?)(Object*)c.canvasMap.viewFor(slo) != (UXStatusLine*)0 &&
               (UXDurationField* ?)(Object*)c.canvasMap.viewFor(dfo) != (UXDurationField*)0 &&
               (UXFormatBar* ?)(Object*)c.canvasMap.viewFor(fbo) != (UXFormatBar*)0 &&
               (UXRuleEditor* ?)(Object*)c.canvasMap.viewFor(reo) != (UXRuleEditor*)0);
+
+    checkTrue("a time picker on the canvas, at 14:05:30",
+              (UXTimePicker* ?)(Object*)c.canvasMap.viewFor(tpo) != (UXTimePicker*)0 &&
+              ((UXTimePicker* ?)(Object*)c.canvasMap.viewFor(tpo)).hour() == (i32)14 &&
+              ((UXTimePicker* ?)(Object*)c.canvasMap.viewFor(tpo)).minute() == (i32)5 &&
+              ((UXTimePicker* ?)(Object*)c.canvasMap.viewFor(tpo)).second() == (i32)30 &&
+              ((UXTimePicker* ?)(Object*)c.canvasMap.viewFor(tpo)).showsSeconds());
 
     Stdio.printf("-- saved and loaded\n");
     Data* b = UXRscWriter.write(c.doc);
@@ -278,7 +290,15 @@ void main(void)
     checkTrue("the duration field loads as one, at 6 months", dfl != (UXDurationField*)0 && dfl.countValue() == (i32)6);
     checkTrue("the format bar loads as one", (UXFormatBar* ?)(Object*)loadedFor(ni, bt.root.childAt((i32)14)) != (UXFormatBar*)0);
     checkTrue("the rule editor loads as one", (UXRuleEditor* ?)(Object*)loadedFor(ni, bt.root.childAt((i32)15)) != (UXRuleEditor*)0);
+    UXTimePicker* tpl = (UXTimePicker* ?)(Object*)loadedFor(ni, bt.root.childAt((i32)16));
+    checkTrue("the time picker loads as one, at 14:05:30 with seconds", tpl != (UXTimePicker*)0 &&
+              tpl.hour() == (i32)14 && tpl.minute() == (i32)5 && tpl.second() == (i32)30 && tpl.showsSeconds());
     checkTrue("a bad date is no date", UXRsc.dateFrom((u8*)"2026-13-01") == (UXDate*)0 && UXRsc.dateFrom((u8*)"soon") == (UXDate*)0);
+    i32 tf[4];
+    checkTrue("a good time parses", UXRsc.timeFrom((u8*)"12:34", &tf[0]) && tf[0] == (i32)12 && tf[1] == (i32)34 && tf[3] == (i32)0);
+    checkTrue("with seconds parses and shows them", UXRsc.timeFrom((u8*)"23:59:58", &tf[0]) && tf[2] == (i32)58 && tf[3] == (i32)1);
+    checkTrue("a bad time is no time", !UXRsc.timeFrom((u8*)"24:00", &tf[0]) && !UXRsc.timeFrom((u8*)"12:60", &tf[0]) &&
+              !UXRsc.timeFrom((u8*)"12", &tf[0]) && !UXRsc.timeFrom((u8*)"soon", &tf[0]) && !UXRsc.timeFrom((u8*)0, &tf[0]));
 
     win.close();
     if (gFails == (i32)0)

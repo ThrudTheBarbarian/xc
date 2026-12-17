@@ -73,6 +73,7 @@ class RKLibrary : Object<UXTableDataSource>
         all.add(RKLibraryItem.uxkit((u8*)"Format Bar", (u8*)"UXFormatBar", (i32)320, (i32)28, (u8*)"", (u8*)"Bold, italic, lists, links and quotes for a text view"));
         all.add(RKLibraryItem.uxkit((u8*)"Rule Editor", (u8*)"UXRuleEditor", (i32)480, (i32)140, (u8*)"", (u8*)"Rules: conditions and actions, in the app's words"));
         all.add(RKLibraryItem.uxkit((u8*)"Date Picker", (u8*)"UXDatePicker", (i32)140, (i32)24, (u8*)"date=", (u8*)"A day of the year"));
+        all.add(RKLibraryItem.uxkit((u8*)"Time Picker", (u8*)"UXTimePicker", (i32)120, (i32)24, (u8*)"time=09:30", (u8*)"A time of day"));
         all.add(RKLibraryItem.uxkit((u8*)"Duration Field", (u8*)"UXDurationField", (i32)180, (i32)24, (u8*)"units=days|weeks|months;value=6;unit=months", (u8*)"A length of time: a count and a unit"));
         all.add(RKLibraryItem.uxkit((u8*)"Breadcrumb", (u8*)"UXBreadcrumb", (i32)240, (i32)24, (u8*)"segments=Home|Documents|Work", (u8*)"Where you are, one level a step"));
         all.add(RKLibraryItem.uxkit((u8*)"Table View", (u8*)"UXTableView", (i32)240, (i32)120, (u8*)"columns=Name:120|Size:60", (u8*)"Rows and columns of data"));
