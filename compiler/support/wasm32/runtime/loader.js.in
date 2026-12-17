@@ -1622,9 +1622,14 @@
       }
     };
   };
-  // This program's imports of protocols a plugin provides: late-bound, to
-  // whichever plugin P.bind() named.
-  for (const i of WebAssembly.Module.imports(wasmModule)) {
+  // This program's imports of protocols a plugin provides, and its xc
+  // libraries': late-bound, to whichever plugin P.bind() named. A library is
+  // instantiated with this import object, so the namespaces its own calls
+  // need are made here too (libUXKit calls UXPartPlugin's members); the
+  // slots are shared, so a bind() from either side serves both.
+  const lateMods = [wasmModule];
+  for (const d of order) if (libBytes[d] instanceof WebAssembly.Module) lateMods.push(libBytes[d]);
+  for (const i of lateMods.flatMap((mod) => WebAssembly.Module.imports(mod))) {
     const pre = `_XtP_${i.module}__`;
     if (i.kind !== "function" || !i.name.startsWith(pre)) continue;
     const ns = i.module, m = i.name.slice(pre.length);

@@ -108,6 +108,24 @@ if command -v node > /dev/null 2>&1; then
     else
         echo "FAIL class-abi: the wasm32 importing library or its program does not build"; cat "$W/wv3.log" "$W/wv4.log" | head -3; fail=1
     fi
+    # A library that calls a plugin protocol's member (no class of its own
+    # provides it, so the library imports it from the protocol's namespace,
+    # as libUXKit does UXPartPlugin's), its program naming no such protocol:
+    # the program loads, and the call before Fence.bind() named a plugin is
+    # refused by the loader's late-bound slot.
+    mkdir -p "$W/wp"
+    printf 'protocol Fence\n    {\n    static void note(i32 v);\n    }\nclass Plib : Object\n    {\n    static i32 v(void) { return 3; }\n    static void ping(void) { Fence.note(1); }\n    }\n' > "$W/plib.xc"
+    printf '#import <Plib>\n#import "Stdio.xc"\ni32 main(i32 argc, u8** argv)\n{\n    Stdio.printf("%%d\\n", Plib.v());\n    if (argc > 1) Plib.ping();\n    return 0;\n}\n' > "$W/main3.xc"
+    if "$XC" -q -A wasm32 --emit-lib -o "$W/wp/libPlib" "$W/plib.xc" > "$W/wp.log" 2>&1 \
+       && "$XC" -q -A wasm32 -L "$W/wp" -o "$W/wp/a" "$W/main3.xc" > "$W/wp2.log" 2>&1; then
+        out=$(cd "$W/wp" && node a.js 2>&1)
+        [ "$out" = 3 ] || { echo "FAIL class-abi: wasm32, a library that calls a plugin protocol: '$(echo "$out" | grep -m1 -i 'error' || echo "$out")'"; fail=1; }
+        out=$(cd "$W/wp" && node a.js ping 2>&1)
+        echo "$out" | grep -q "Fence.note was called before Fence.bind()" \
+            || { echo "FAIL class-abi: wasm32, a library's unbound plugin call: '$(echo "$out" | grep -m1 -i 'error')'"; fail=1; }
+    else
+        echo "FAIL class-abi: the wasm32 plugin-protocol library or its program does not build"; cat "$W/wp.log" "$W/wp2.log" | head -3; fail=1
+    fi
     # A library whose interface names no layout: refused at build.
     "$XC" -q -A wasm32 --emit-lib -o "$W/wn/lib" "$W/foo.xc" > "$W/wn.log" 2>&1
     cp "$W/wn/lib.wasm" "$W/wn/libFoo.wasm" 2>/dev/null; cp "$W/wn/lib.json" "$W/wn/libFoo.json" 2>/dev/null
