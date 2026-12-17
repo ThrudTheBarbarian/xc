@@ -116,6 +116,28 @@ the library with the compiler that builds the program.
 A program shares the state of the first library it imports. If it imports two libraries
 that both use, say, `RunLoop.xc`, the second keeps its own copy.
 
+### A library brings its standard-library classes with it
+
+The interface records which standard-library files the library was built from, and a
+client compiles those files in as if it had imported them itself, once each. So a client
+has every class those files define, whether or not it names them, and a class of its own
+with one of those names is refused:
+
+```
+error: Redefinition of class 'Sha512' (previously defined at …/generic/lib/Sha512.xc:54)
+```
+
+Rename the client's class, or use the standard library's class of that name instead. Which
+files come in depends on the library. UXKit currently brings these:
+
+`Atomic`, `AttributedString`, `Bag`, `Base64`, `BinaryHeap`, `Bundle`, `BundleRules`,
+`BundleSign`, `CMem`, `Cache`, `Cond`, `Data`, `Date`, `Directory`, `Ed25519`, `Error`,
+`EventQueue`, `Exports`, `Files`, `FloatPack`, `Foundation`, `Http`, `IndexSet`, `JSON`,
+`Math`, `MonotonicClock`, `Mutex`, `NotificationCenter`, `Null`, `Number`, `ParSoftFloat`,
+`Plugin`, `Process`, `Progress`, `Range`, `RunLoop`, `SecureRandom`, `Sem`, `Set`,
+`Settings`, `SettingsStore`, `Sha256`, `Sha512`, `Socket`, `Thread`, `Time` and
+`UndoManager` (each a `.xc` file in the standard library).
+
 ## A library's `#define`s
 
 A library's interface carries the `#define`s its own files make, object-like and
