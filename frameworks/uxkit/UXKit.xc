@@ -143,3 +143,13 @@ i32 UXK_ABI_SYM(void)
 #import "UXRscWrite.xc"      // the classic .rsc writer
 #import "UXPartBundle.xc"    // parts from bundles and plugins (it imports UXPartPlugin); loadAsyncThen's block
                              // reaches a client through the interface
+// Public classes a platform's driver uses, imported here too so every target's library has them: a
+// platform without the feature answers UX_AUTH_UNAVAILABLE, UX_NOTIFY_UNAVAILABLE or 0, and a client
+// builds unchanged for every target (check_library_exports.sh fails when one is reached only under an #if)
+#import "UXAuthSession.xc"       // sign-in through the system browser
+#import "UXAuthLoopback.xc"      // the loopback redirect for it (no listener where there is no TCP)
+#import "UXNotifier.xc"          // notifications and the icon badge
+#import "UXBackgroundRefresh.xc" // work the system runs while the app is in the background
+#import "UXPDF.xc"               // a picture saved as a one-page PDF
+#import "UXMenuEncode.xc"        // the menus as one string, for the mobile drivers' native menus
+#import "UXTouch.xc"             // touches on drawn content as mouse events, for the touch drivers

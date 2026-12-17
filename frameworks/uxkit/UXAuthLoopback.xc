@@ -4,11 +4,13 @@
 // loopback address only (§8.3) -- and names it in its authorisation request; UXAuthSession.start then
 // opens the request in the default browser, and a thread waits for the browser's one request to that
 // address, answers it with a short page, and hands the URL it asked for (the code and state in its
-// query) back to the app on the main thread.
+// query) back to the app on the main thread.  Where there is no TCP (the web) redirect() answers 0.
 #import "UXAuthSession.xc"
 #import "UXViewDriver.xc"
 #import "Socket.xc"
-#import "Thread.xc"
+#if !_SOCKET_NO_TCP
+#import "Thread.xc" // where there is no TCP (the web) there is no listener to wait on, and a wasm32 library starts no thread
+#endif
 #import "RunLoop.xc"
 
 class UXAuthLoopback : Object
@@ -16,7 +18,9 @@ class UXAuthLoopback : Object
     Socket* server;
     u16 port;
     UXAuthSession* sess;
+#if !_SOCKET_NO_TCP
     Thread* waiter;
+#endif
     String* got;      // the request target the browser asked for (path and query)
     bool cancelled;
 
@@ -64,7 +68,12 @@ class UXAuthLoopback : Object
     void begin(UXAuthSession* s)
         {
         sess = s;
+#if _SOCKET_NO_TCP
+        // No TCP (the web): redirect() cannot listen and returns 0, so no sign-in comes here.
+        deliver();
+#else
         waiter = Thread.spawn(&self.wait);
+#endif
         }
     // The waiting thread: one connection (five minutes at most), its request line read, a page sent.
     void wait(void)

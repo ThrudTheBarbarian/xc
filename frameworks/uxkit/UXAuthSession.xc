@@ -3,7 +3,8 @@
 // passwords and passkeys, and hears the redirect back to its callback scheme carrying the code.  The
 // app never sees the password, and the page is not a web view the app could read.
 //
-// macOS and iOS: ASWebAuthenticationSession.  Elsewhere status() is UX_AUTH_UNAVAILABLE for now.
+// macOS and iOS: ASWebAuthenticationSession.  Linux and Windows: the default browser and a loopback
+// redirect (UXAuthLoopback).  Elsewhere (Android, the web, GEM) status() is UX_AUTH_UNAVAILABLE for now.
 #import "UXViewDriver.xc"
 #import "UXWindow.xc"
 #import "UXLibc.xc"

@@ -41,7 +41,7 @@
 # checkout.  Usage: sh install.sh [target ...]   (default: arm64 x86_64 wasm32 ios-sim android)
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
-# The library is what UXKit.xc imports: refuse to build one that leaves a public file out.
+# The library is what UXKit.xc imports: refuse to build one that leaves a public file out, for any target.
 sh "$here/check_library_exports.sh" || exit 1
 xcc=${XCC:-xcc}
 home=$(cd "$(dirname "$(command -v "$xcc")")/.." && pwd)
@@ -120,6 +120,9 @@ for t in $targets; do
       ext=so ;;
     *) echo "install: no recipe for $t yet"; continue ;;
   esac
+  # every public class is in this target's library, not only in some targets' (a driver's import)
+  sh "$here/check_library_exports.sh" --lib "$work/$lib.$ext" >/dev/null || {
+    sh "$here/check_library_exports.sh" --lib "$work/$lib.$ext" | grep -v '^==\|note:'; exit 1; }
   mkdir -p "$dest/$d"
   # no unversioned name, and no other minor's library, for #use <UXKit> to find
   for old in "$dest/$d/libUXKit.$ext" "$dest/$d/libUXKit.json" "$dest/$d"/libUXKit-*."$ext" "$dest/$d"/libUXKit-*.json; do

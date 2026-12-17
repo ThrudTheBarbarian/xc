@@ -6,8 +6,8 @@
 # (-I, #import "UXKit.xc"), since a win64 program cannot share its runtime with an xc DLL yet and
 # there is no installed win64 library, and runs under Wine (hidden); wasm32 in headless Chrome (with libUXKit.wasm and the page scripts
 # beside app.js), x86_64 on the Linux host (UX_LINUX_HOST) under Xvfb, with libUXKit.so and
-# libUXGtk.so beside it.  A target whose library is not installed, or whose runner is absent, is
-# skipped.
+# libUXGtk.so beside it.  ios-sim, android and arm64-linux are built against their libraries, not
+# run.  A target whose library is not installed, or whose runner is absent, is skipped.
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
 . "$here/tools/procs.sh"; CHR=
@@ -37,6 +37,31 @@ void saveAs(void)
     }
 class App : Object<UXApplicationDelegate>
     {
+    // So are the classes a platform's driver uses, on every target: sign-in, notifications, background
+    // refresh and PDF pages.  Compiled and linked, never called; where the platform has none, the
+    // answer is UX_AUTH_UNAVAILABLE, UX_NOTIFY_UNAVAILABLE, 0 or false.
+    void signedIn(UXAuthSession* s)
+        {
+        if (s.status() == (i32)UX_AUTH_OK || s.status() == (i32)UX_AUTH_CANCELLED)
+            {
+            Stdio.printf("%s\n", s.callbackURL().cString());
+            }
+        }
+    void refresh(UXBackgroundRefresh* r)
+        {
+        }
+    void platformFeatures(void)
+        {
+        String* redirect = UXAuthLoopback.redirect((u8*)"/oauth");
+        UXAuthSession.start((UXWindow*)0, redirect.cString(), (u8*)"net.example.app", false, &self.signedIn);
+        if (UXNotifier.permission() == (i32)UX_NOTIFY_GRANTED)
+            {
+            UXNotifier.post((u8*)"n", (u8*)"Title", (u8*)"Body");
+            }
+        UXBackgroundRefresh.start((u8*)"net.example.app.refresh", (i32)900, &self.refresh);
+        u8 px[4];
+        UXPDF.writeImage(&px[0], (i32)1, (i32)1, (u8*)"Page", (u8*)"out.pdf");
+        }
     i32 applicationDidStart(UXApplication* app)
         {
         UXView* content = new UXView();
@@ -115,6 +140,23 @@ HTML
       kill $srv 2>/dev/null; wait $srv 2>/dev/null || true; ux_kill_tree $CHR ;;
   esac
   if printf '%s\n' "$got" | grep -q '^PASS'; then echo "  $t: $(printf '%s\n' "$got" | grep '^PASS')"; else echo "  $t: FAIL"; printf '%s\n' "$got" | tail -3; fail=1; fi
+done
+# The rows with no runner here are built: the client must compile and link against each one's library.
+for t in ios-sim android arm64-linux; do
+  d=$t; ext=so; env=
+  [ $t = arm64-linux ] && d=linux-arm64
+  if [ $t = ios-sim ]; then
+    ext=dylib
+    sdk=$(xcrun --sdk iphonesimulator --show-sdk-path 2>/dev/null) || { echo "  $t: skipped (no iOS simulator SDK)"; continue; }
+    env="SDKROOT=$sdk"
+  fi
+  lib=$(cd "$tp/uxkit/$d" 2>/dev/null && ls libUXKit-*."$ext" 2>/dev/null | head -1)
+  if [ -z "$lib" ]; then echo "  $t: skipped (no $tp/uxkit/$d/libUXKit-*.$ext)"; continue; fi
+  if ( cd "$work" && env $env "$xcc" -A $t app.xc -o "app-$t" -q ); then
+    echo "  $t: built against $lib (not run here)"
+  else
+    echo "  $t: FAIL (build)"; fail=1
+  fi
 done
 [ $fail = 0 ] || { echo "== installed-client: FAILED =="; exit 1; }
 echo "== installed-client: OK =="
