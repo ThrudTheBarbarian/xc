@@ -82,6 +82,10 @@ the shim, and `--lib-name` makes the shim the library Android starts. The
 package is `org.compile_xc.<name>`, from the `-o` file's name, and the shim
 loads `lib<name>.so` from it.
 
+An app that calls [`UXWorkspace.openFile`](/compiler/api/uxkit/uxworkspace/)
+also passes `--manifest-fragment tools/android/manifest-fragment.xml`, which
+declares the file provider it shares the file through.
+
 :::caution[Assembling `.s` through the NDK does not work]
 The compiler emits Mach-O-dialect assembly, which the NDK's assembler does not
 accept. The build uses the compiler's own path instead.

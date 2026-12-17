@@ -1,12 +1,14 @@
-// UXBridge.java — the Android backend's ONE Java source (the bootstrap
-// artifact; see spikes/android-bridge).  A handful of tiny classes: the
-// listener bridge (grown to the full listener set the widget overlays
-// need), the UI-thread runnable, and the custom-draw view — every one a
-// funnel into a RegisterNatives-bound native.  Compiled once by a
-// maintainer (javac + d8), committed as classes.dex, shipped in the APK.
+// UXBridge.java — the Android backend's Java bridge (the bootstrap artifact;
+// see spikes/android-bridge).  A handful of tiny classes: the listener bridge
+// (grown to the full listener set the widget overlays need), the UI-thread
+// runnable, and the custom-draw view — every one a funnel into a
+// RegisterNatives-bound native.  Compiled once by a maintainer (javac + d8),
+// committed as classes.dex, shipped in the APK.  UXFileProvider.java, in the
+// package the manifest names it by, is compiled into the same dex.
 //
 // Regenerate:
-//   javac --release 8 -cp $ANDROID_HOME/platforms/android-35/android.jar UXBridge.java
+//   javac --release 8 -cp $ANDROID_HOME/platforms/android-35/android.jar \
+//       UXBridge.java UXFileProvider.java
 //   d8 *.class --lib .../android.jar --min-api 26 --output .
 import android.content.Context;
 import android.content.DialogInterface;
@@ -925,9 +927,9 @@ public class UXBridge implements View.OnClickListener, SeekBar.OnSeekBarChangeLi
         nativeNetPath(1, metered ? 1 : 0, saver ? 1 : 0, ifs, netFirstNow());
     }
     // UXWorkspace.openFile: a view intent for the app the user chose for the type, the file shared
-    // read-only through UXFileProvider.  1 when an app was started; 0 when none takes the type, or
-    // when the APK declares no provider (its manifest must name UXFileProvider, authority
-    // "<package>.uxfiles", grantUriPermissions) -- then the app falls back to Save.
+    // read-only through org.compile_xc.uxkit.UXFileProvider.  1 when an app was started; 0 when none
+    // takes the type, or when the APK declares no provider (its manifest carries manifest-fragment.xml,
+    // authority "<package>.uxfiles", grantUriPermissions) -- then the app falls back to Save.
     public static int openFile(android.app.Activity a, String path, String mime) {
         if (a == null || path == null) return 0;
         String auth = a.getPackageName() + ".uxfiles";
@@ -2587,38 +2589,4 @@ class UXHtmlView extends android.webkit.WebView {
         d.recycle();
         u.recycle();
     }
-}
-
-// UXWorkspace.openFile's file sharing: hands another app a read-only stream on one of this app's own
-// files (its files, cache or external-files folders only), for the content:// address openFile makes.
-// Needs no support library; the APK's manifest declares it.
-class UXFileProvider extends android.content.ContentProvider {
-    @Override public boolean onCreate() { return true; }
-    private java.io.File fileFor(android.net.Uri u) throws java.io.FileNotFoundException {
-        java.io.File f = new java.io.File(u.getPath());
-        try {
-            String c = f.getCanonicalPath();
-            android.content.Context ctx = getContext();
-            java.io.File[] roots = { ctx.getFilesDir(), ctx.getCacheDir(), ctx.getExternalFilesDir(null) };
-            for (java.io.File r : roots)
-                if (r != null && c.startsWith(r.getCanonicalPath() + "/")) return f;
-        } catch (java.io.IOException e) { }
-        throw new java.io.FileNotFoundException(u.toString());
-    }
-    @Override public android.os.ParcelFileDescriptor openFile(android.net.Uri u, String mode) throws java.io.FileNotFoundException {
-        return android.os.ParcelFileDescriptor.open(fileFor(u), android.os.ParcelFileDescriptor.MODE_READ_ONLY);
-    }
-    @Override public String getType(android.net.Uri u) { return null; }
-    @Override public android.database.Cursor query(android.net.Uri u, String[] p, String s, String[] a, String o) {
-        try {
-            java.io.File f = fileFor(u);
-            android.database.MatrixCursor c = new android.database.MatrixCursor(
-                    new String[] { android.provider.OpenableColumns.DISPLAY_NAME, android.provider.OpenableColumns.SIZE });
-            c.addRow(new Object[] { f.getName(), f.length() });
-            return c;
-        } catch (java.io.FileNotFoundException e) { return null; }
-    }
-    @Override public android.net.Uri insert(android.net.Uri u, android.content.ContentValues v) { return null; }
-    @Override public int delete(android.net.Uri u, String s, String[] a) { return 0; }
-    @Override public int update(android.net.Uri u, android.content.ContentValues v, String s, String[] a) { return 0; }
 }

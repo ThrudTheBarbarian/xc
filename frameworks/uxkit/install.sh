@@ -26,7 +26,8 @@
 #              them (ux_web_browser.js, ux_web_page.js)
 #     ios-sim  UIKit, with its shim bundled in, against the simulator's SDK
 #     android  Android: libUXKit.so needs the NDK-built shim libUXAndroid.so (installed beside it)
-#              and the bridge's classes.dex, which the APK carries too
+#              and the bridge's classes.dex, which the APK carries too, with manifest-fragment.xml
+#              (the file provider UXWorkspace.openFile shares through) for --manifest-fragment
 #
 # The library is BUILT under its versioned name, so the name a client records (the install name on
 # macOS, the SONAME on Linux and Android, the DLL name on Windows) carries major.minor, and there is
@@ -115,7 +116,7 @@ for t in $targets; do
           -llog -landroid -o "$work/libUXAndroid.so"
       "$xcc" -A android --emit-lib -I "$here" "$here/UXKit.xc" --needed libUXAndroid.so -o "$work/$lib.so"
       mkdir -p "$dest/$t"
-      cp "$work/libUXAndroid.so" "$here/tools/android/classes.dex" "$dest/$t/"
+      cp "$work/libUXAndroid.so" "$here/tools/android/classes.dex" "$here/tools/android/manifest-fragment.xml" "$dest/$t/"
       ext=so ;;
     *) echo "install: no recipe for $t yet"; continue ;;
   esac

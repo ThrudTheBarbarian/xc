@@ -46,11 +46,18 @@ Whether `path` names a file that can be read.
 |---|---|
 | macOS | The default app for the file's type opens it. False when no app is registered for the type. |
 | iOS | iOS has no default app, so the "Open in" menu offers the apps that take the file, and the user picks one. False when no app takes it. |
-| Android | A view intent goes to the app the user chose for the type, and the file is shared with it read-only. False when no app takes the type. Sharing the file needs UXKit's file provider (`UXFileProvider`, authority `<package>.uxfiles`) declared in the APK's manifest, which `xcc --emit-apk` does not write yet, so for now the answer on Android is false and the app offers Save. |
+| Android | A view intent goes to the app the user chose for the type, and the file is shared with it read-only. False when no app takes the type. Sharing the file needs UXKit's file provider (`org.compile_xc.uxkit.UXFileProvider`, authority `<package>.uxfiles`) declared in the APK's manifest: pass `manifest-fragment.xml`, installed beside the Android library, with `--manifest-fragment`. Without it the answer is false and the app offers Save. |
 | Linux (GTK) | The desktop's default app for the type opens it. |
 | Windows | The shell's "open" verb. False when no app is registered for the type. |
 | Web | A page has no apps of its own, so the browser downloads the file under its own name and type, and the user opens it from there. |
 | GEM | Not supported: false. |
 
 On Android, only files in the app's own files, cache or external-files folders
-can be shared.
+can be shared. The installed Android library carries the fragment:
+
+```sh
+a="$(xcc --print-3p-dir)/uxkit/android"
+xcc -A android --emit-apk app.xc -o app.apk --with-lib "$a/libUXKit-1-1.so" \
+    --with-lib "$a/libUXAndroid.so" --with-dex "$a/classes.dex" \
+    --manifest-fragment "$a/manifest-fragment.xml"
+```

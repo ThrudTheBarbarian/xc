@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- UXKit's entries for an Android app's manifest, for xcc's manifest-fragment option. -->
+<provider xmlns:android="http://schemas.android.com/apk/res/android"
+          android:name="org.compile_xc.uxkit.UXFileProvider"
+          android:authorities="${package}.uxfiles"
+          android:exported="false"
+          android:grantUriPermissions="true"/>

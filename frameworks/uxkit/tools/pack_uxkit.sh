@@ -33,7 +33,8 @@ done
 pi=0
 if [ -d "$src/linux-arm64" ]; then cp -RP "$src/linux-arm64" "$top/3p/uxkit/"; pi=1; fi
 ( cd "$here" && git ls-files -- 'UX*.xc' 'lib*.m' 'lib*.c' '*.h' 'ux_web_*.js' install.sh \
-      tools/build_libuxgtk.sh tools/android/UXBridge.java | tar cf - -T - ) | ( cd "$top/src" && tar xf - )
+      tools/build_libuxgtk.sh tools/android/UXBridge.java tools/android/UXFileProvider.java \
+      tools/android/manifest-fragment.xml | tar cf - -T - ) | ( cd "$top/src" && tar xf - )
 cp "$here/COPYING" "$here/COPYING.LESSER" "$top/"
 # Where the README says to put it: xcc 0.90 and later search their own tree, earlier ones the shared one.
 if "$xcc" --print-3p-dir >/dev/null 2>&1; then
