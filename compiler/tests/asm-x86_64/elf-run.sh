@@ -18,9 +18,10 @@ SMOKE=bin/$XC_PLAT/elf-smoke
 # only the compiler).
 [ -x "$SMOKE" ] || make -s elf-smoke > /dev/null 2>&1 || { echo "FAIL elf-run: make elf-smoke"; exit 1; }
 
-if ! ssh -o BatchMode=yes -o ConnectTimeout=5 "$HOST" true 2>/dev/null; then
-    echo "elf-run: SKIP (no Linux host '$HOST')"; exit 0
-fi
+# Run on $XTC_LINUX_HOST over ssh, or here on an x86-64 Linux host that names
+# none (a gate's Linux leg).
+. tests/linux-host.sh
+linux_host_ok || { echo "elf-run: SKIP (no Linux host '$HOST')"; exit 0; }
 
 TMP=$(mktemp -d)
 trap 'rm -f "$TMP"/elf-exit42 "$TMP"/elf-hello; rmdir "$TMP" 2>/dev/null' EXIT
@@ -35,17 +36,17 @@ check() {   # check <name> <expected-status> <expected-stdout>
 "$SMOKE" "$TMP/elf-hello"  --hello   >/dev/null
 # A private directory on the host, removed after: a binary run from /tmp
 # itself would load whatever libRuntime another run left there.
-RD=$(ssh "$HOST" 'mktemp -d /tmp/xc-elfrun.XXXXXX') || { echo "elf-run: no scratch dir on $HOST"; exit 1; }
-scp -q "$TMP/elf-exit42" "$TMP/elf-hello" "$HOST:$RD/" || { echo "elf-run: scp failed"; exit 1; }
+RD=$(on 'mktemp -d /tmp/xc-elfrun.XXXXXX') || { echo "elf-run: no scratch dir on $HOST"; exit 1; }
+put "$RD" "$TMP/elf-exit42" "$TMP/elf-hello" || { echo "elf-run: scp failed"; exit 1; }
 
-got_out=$(ssh "$HOST" "chmod +x $RD/elf-exit42; $RD/elf-exit42" 2>/dev/null) || true
-got_status=$(ssh "$HOST" "chmod +x $RD/elf-exit42; $RD/elf-exit42 >/dev/null 2>&1; echo \$?")
+got_out=$(on "chmod +x $RD/elf-exit42; $RD/elf-exit42" 2>/dev/null) || true
+got_status=$(on "chmod +x $RD/elf-exit42; $RD/elf-exit42 >/dev/null 2>&1; echo \$?")
 check "exit status passthrough" 42 ""
 
-got_out=$(ssh "$HOST" "chmod +x $RD/elf-hello; $RD/elf-hello" 2>/dev/null) || true
-got_status=$(ssh "$HOST" "chmod +x $RD/elf-hello; $RD/elf-hello >/dev/null 2>&1; echo \$?")
+got_out=$(on "chmod +x $RD/elf-hello; $RD/elf-hello" 2>/dev/null) || true
+got_status=$(on "chmod +x $RD/elf-hello; $RD/elf-hello >/dev/null 2>&1; echo \$?")
 check "write(2) + absolute data" 0 "hello from xtc"
 
-ssh "$HOST" "rm -rf $RD" 2>/dev/null || true
+on "rm -rf $RD" 2>/dev/null || true
 [ $fail = 0 ] && echo "elf-run: all ok" || echo "elf-run: FAILURES"
 exit $fail

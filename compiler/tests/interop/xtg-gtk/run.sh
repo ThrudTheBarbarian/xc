@@ -14,32 +14,35 @@ _root=$(git -C "$(dirname "$0")" rev-parse --show-toplevel 2>/dev/null)
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../../.." && pwd)
-xtc="$root/bin/osx/xcc"
+xtc="$root/bin/$( [ "$(uname -s)" = Darwin ] && echo osx || echo linux )/xcc"
 exp="$(cat "$here/expected.out")"
 HOST="${XTC_X86_HOST:-${XTC_LINUX_HOST:-}}"
 L=/usr/lib/x86_64-linux-gnu
 
-ssh -o ConnectTimeout=6 -o BatchMode=yes "$HOST" true 2>/dev/null || { echo "== skipped ($HOST unreachable) =="; exit 0; }
-ssh -o BatchMode=yes "$HOST" "test -e $L/libgtk-4.so.1 && command -v xvfb-run cc >/dev/null" 2>/dev/null \
+# On $XTC_X86_HOST / $XTC_LINUX_HOST over ssh, or here on an x86-64 Linux host
+# that names none (a gate's Linux leg).
+. "$root/tests/linux-host.sh"
+linux_host_ok || { echo "== skipped ($HOST unreachable) =="; exit 0; }
+on "test -e $L/libgtk-4.so.1 && command -v xvfb-run cc >/dev/null" 2>/dev/null \
     || { echo "== skipped ($HOST lacks GTK4 runtime / Xvfb / cc) =="; exit 0; }
 
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
 rd="/tmp/xtg-gtk-run.$$"
-ssh -o BatchMode=yes "$HOST" "mkdir -p $rd"
-trap 'rm -rf "$work"; ssh -o BatchMode=yes "$HOST" "rm -rf $rd" 2>/dev/null' EXIT
+on "mkdir -p $rd"
+trap 'rm -rf "$work"; on "rm -rf $rd" 2>/dev/null' EXIT
 
 # 1. build the wrapper .so on the host (versioned GTK .so's by path, no headers)
-scp -o BatchMode=yes -q "$here/gtkshim.c" "$HOST:$rd/"
-ssh -o BatchMode=yes "$HOST" "cd $rd && cc -shared -fPIC -Wl,-soname,libgtkshim.so gtkshim.c \
+put "$rd" "$here/gtkshim.c"
+on "cd $rd && cc -shared -fPIC -Wl,-soname,libgtkshim.so gtkshim.c \
     $L/libgtk-4.so.1 $L/libgobject-2.0.so.0 $L/libglib-2.0.so.0 -o libgtkshim.so"
-scp -o BatchMode=yes -q "$HOST:$rd/libgtkshim.so" "$work/"
+get "$rd/libgtkshim.so" "$work"
 
-# 2. link the xtc app against it on the Mac
+# 2. link the xtc app against it here
 "$xtc" -H "$root" -A x86_64 -L "$work" -o "$work/app" "$here/gtk_driver.xc" -q 2>/dev/null
 
 # 3. run under Xvfb on the host
-scp -o BatchMode=yes -q "$work/libgtkshim.so" "$work/app" "$HOST:$rd/"
-got=$(ssh -o BatchMode=yes "$HOST" "cd $rd && chmod +x app && \
+put "$rd" "$work/libgtkshim.so" "$work/app"
+got=$(on "cd $rd && chmod +x app && \
     LD_LIBRARY_PATH=. GDK_BACKEND=x11 xvfb-run -a ./app 2>/dev/null")
 if [ "$got" = "$exp" ]; then echo "== Linux/GTK4 (x86_64, Xvfb): PASS =="; exit 0
 else echo "== Linux/GTK4: FAIL =="; printf 'want:\n%s\ngot:\n%s\n' "$exp" "$got"; exit 1; fi

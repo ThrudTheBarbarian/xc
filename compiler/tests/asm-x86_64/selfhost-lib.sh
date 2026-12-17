@@ -17,9 +17,10 @@ ROOT=$(pwd)
 
 HOST="${XTC_LINUX_HOST:-}"
 [ -x bin/$XC_PLAT/xcc ] || { echo "build first: make"; exit 1; }
-if ! ssh -o BatchMode=yes -o ConnectTimeout=5 "$HOST" true 2>/dev/null; then
-    echo "selfhost-lib: SKIP (no Linux host '$HOST')"; exit 0
-fi
+# Run on $XTC_LINUX_HOST over ssh, or here on an x86-64 Linux host that names
+# none (a gate's Linux leg).
+. "$ROOT/tests/linux-host.sh"
+linux_host_ok || { echo "selfhost-lib: SKIP (no Linux host '$HOST')"; exit 0; }
 
 W=$(mktemp -d)
 trap 'rm -rf "$W"' EXIT
@@ -96,14 +97,14 @@ check "class app built without clang"     yes "$app2_sh"
 # A private directory on the host, removed after. $ORIGIN is that directory,
 # so the run finds these libraries and no other run's (a libRuntime left in
 # /tmp itself was found first).
-RD=$(ssh "$HOST" 'mktemp -d /tmp/xc-shlib.XXXXXX') || { echo "selfhost-lib: no scratch dir on $HOST"; exit 1; }
-scp -q libGreeter.so app libCounter.so app2 "$RTL" "$HOST:$RD/" || { echo "selfhost-lib: scp failed"; exit 1; }
+RD=$(on 'mktemp -d /tmp/xc-shlib.XXXXXX') || { echo "selfhost-lib: no scratch dir on $HOST"; exit 1; }
+put "$RD" libGreeter.so app libCounter.so app2 "$RTL" || { echo "selfhost-lib: scp failed"; exit 1; }
 # No LD_LIBRARY_PATH: DT_RUNPATH $ORIGIN has to do the work.
-got=$(ssh "$HOST" "cd $RD && chmod +x app && ./app" 2>/dev/null) || true
+got=$(on "cd $RD && chmod +x app && ./app" 2>/dev/null) || true
 check "app resolves the library and runs" "triple(14)=42" "$got"
-got=$(ssh "$HOST" "cd $RD && chmod +x app2 && ./app2" 2>/dev/null) || true
+got=$(on "cd $RD && chmod +x app2 && ./app2" 2>/dev/null) || true
 check "heap + vtable + ARC across the .so" "count=42" "$got"
 
-ssh "$HOST" "rm -rf $RD" 2>/dev/null || true
+on "rm -rf $RD" 2>/dev/null || true
 [ $fail = 0 ] && echo "selfhost-lib: all ok" || echo "selfhost-lib: FAILURES"
 exit $fail
