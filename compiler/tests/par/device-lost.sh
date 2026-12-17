@@ -11,7 +11,11 @@
 # timeout, so a hang fails. A machine without a Vulkan GPU has nothing to
 # check and passes.
 #
+# With XTC_WIN_GPU_HOST (an ssh host with a PowerShell shell), the programs
+# are built for win64 and run on that Windows host's Vulkan driver (#1547).
+#
 #   bash tests/par/device-lost.sh
+#   XTC_WIN_GPU_HOST=<host> bash tests/par/device-lost.sh
 set -u
 export XC_PAR_REMOTE=none
 cd "$(dirname "$0")/../.." || exit 1
@@ -117,8 +121,13 @@ RD=/data/local/tmp/xc-device-lost
 # (SwiftShader, run by the emulator on its host) crashes the emulator on the
 # 4M-element dispatch, and 256K takes the same paths.
 [ -n "$AD" ] && sed -i.bak 's/^#define N (4 \* 1024 \* 1024)$/#define N (256 * 1024)/' "$W/lost.xc" "$W/writes.xc"
+WH=${XTC_WIN_GPU_HOST:-}
+SSHO="-o BatchMode=yes -o LogLevel=ERROR"
+WD='C:/xctmp/xc-device-lost.'$$
 for p in lost writes; do
-    if [ -n "$AD" ]; then
+    if [ -n "$WH" ]; then
+        "$XC" -q -O2 -A win64 --no-runtime-lib -o "$W/$p.exe" "$W/$p.xc" > "$W/e" 2>&1 || { echo "FAIL device-lost: $p does not build for win64: $(head -c 300 "$W/e")"; exit 1; }
+    elif [ -n "$AD" ]; then
         "$XC" -q -O2 -A android --no-runtime-lib -o "$W/$p" "$W/$p.xc" > "$W/e" 2>&1 || { echo "FAIL device-lost: $p does not build for Android: $(head -c 300 "$W/e")"; exit 1; }
     else
         "$XC" -q -O2 -o "$W/$p" "$W/$p.xc" > "$W/e" 2>&1 || { echo "FAIL device-lost: $p does not build: $(head -c 300 "$W/e")"; exit 1; }
@@ -130,12 +139,25 @@ if [ -n "$AD" ]; then
         || { echo "FAIL device-lost: push to the Android device"; exit 1; }
     trap 'rm -rf "${W:?}"; "$AD" shell "rm -rf $RD" > /dev/null 2>&1' EXIT
 fi
+if [ -n "$WH" ]; then
+    ssh $SSHO "$WH" "New-Item -ItemType Directory -Force '$WD/st' | Out-Null" || { echo "device-lost: ok (no Windows host $WH)"; exit 0; }
+    scp $SSHO -q "$W/lost.exe" "$W/writes.exe" "$WH:$WD/" || { echo "FAIL device-lost: copy to $WH"; exit 1; }
+    trap 'rm -rf "${W:?}"; ssh $SSHO "$WH" "Remove-Item -Recurse -Force '"'"'$WD'"'"' -ErrorAction SilentlyContinue" > /dev/null 2>&1' EXIT
+fi
 mkdir -p "$W/st"
 export XCC_SETTINGS_DIR="$W/st"
 # devrun <out> <program> <env...>: run it here, or on the Android device.
 devrun() {
     local out=$1 prog=$2; shift 2
-    if [ -n "$AD" ]; then
+    if [ -n "$WH" ]; then
+        # Vulkan, not the CUDA an NVIDIA card would otherwise take.
+        local envs="\$env:XCC_SETTINGS_DIR='$WD/st'; \$env:XC_PAR_GPU='vulkan'; " kv
+        for kv in "$@"; do envs="$envs\$env:${kv%%=*}='${kv#*=}'; "; done
+        ssh $SSHO "$WH" "cd '$WD'; $envs\$p = Start-Process -FilePath .\\$prog.exe -NoNewWindow -PassThru -RedirectStandardOutput o.txt -RedirectStandardError e.txt; \$null = \$p.Handle; if (-not \$p.WaitForExit(60000)) { \$p.Kill(); \$rc = 124 } else { \$rc = \$p.ExitCode }; Get-Content o.txt, e.txt; exit \$rc" > "$out" 2>&1
+        local rc=$?
+        tr -d '\r' < "$out" > "$out.t" && mv "$out.t" "$out"
+        return $rc
+    elif [ -n "$AD" ]; then
         "$AD" shell "cd $RD && env XCC_SETTINGS_DIR=$RD/st $* timeout 60 ./$prog" > "$out" 2>&1
     else
         env "$@" timeout 60 "$W/$prog" > "$out" 2>&1
@@ -191,11 +213,11 @@ else
     run writes ok writes XC_PAR_WORKERS=vulkan,cpu XC_PAR_VULKAN_LOSE=2
     run writes-single ok writes XC_PAR=gpu XC_PAR_DEFER=0 XC_PAR_VULKAN_LOSE=1
 fi
-# Deferred (#1417 Linux, #1547 Android; asked for with XC_PAR_DEFER=1, as
+# Deferred (#1417 Linux, #1547 Android and Windows; asked for with XC_PAR_DEFER=1, as
 # Vulkan does not defer by default): the run returned when it was submitted,
 # so a loss found at the drain cannot be redone on the CPU; the program stops
 # on any GPU.
-if [ "$(uname -s)" = Linux ] || [ -n "$AD" ]; then
+if [ "$(uname -s)" = Linux ] || [ -n "$AD" ] || [ -n "$WH" ]; then
     run writes-deferred stop writes XC_PAR=gpu XC_PAR_DEFER=1 XC_PAR_VULKAN_LOSE=1
 fi
 [ $fail = 0 ] && echo "device-lost: ok"

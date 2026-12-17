@@ -934,8 +934,8 @@ program's end. Until then the arrays can't be touched, and the first touch
 waits for the GPU. Nothing in the program's code changes, and its results are
 the same.
 
-With Vulkan, on Linux (any GPU: discrete, integrated, or the Pi 5's) and on
-Android, `XC_PAR_DEFER=1` makes a block that reduces nothing into a value
+With Vulkan, on Linux (any GPU: discrete, integrated, or the Pi 5's), on
+Android and on Windows, `XC_PAR_DEFER=1` makes a block that reduces nothing into a value
 return once it is submitted, too. It is off by default because it was slower
 than waiting on every Vulkan device measured: its arrays go to buffers of the
 GPU's own and come back from them, copies that a run that waits does not make.

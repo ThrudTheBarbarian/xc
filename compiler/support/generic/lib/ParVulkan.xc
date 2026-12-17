@@ -1632,12 +1632,18 @@ class ParVulkan
     // Whether a written array can land atomically at the drain: it starts a
     // block (the whole block lands, so what the run does not write, a view's
     // neighbours in the same block, comes back as it was), and CUDA does not
-    // keep the block registered (its pages must stay put).
+    // keep the block registered (its pages must stay put). On Windows the
+    // block also needs its second view (#798), which the result is copied
+    // into while the program's view stays parked (#1547).
     static bool landable(pointer h, i64 len)
         {
-#if OS_linux || OS_android
+#if OS_linux || OS_android || OS_windows
         if (ParDevice.simdBase(h) != h || Par.spanOf(h, (i64)1, true) < len)
             return false;
+#if OS_windows
+        if (_xtc_simd_alias(h) == (pointer)0)
+            return false;
+#endif
 #if PAR_CUDA
         if (ParCuda.registered(h))
             return false;
@@ -1665,10 +1671,19 @@ class ParVulkan
     // either faults first (and waits for the drain) or sees the whole
     // result, never a part. A copy into the pages after unparking them
     // would let another thread read them half written (a CPU block's lanes
-    // after a deferred run). False when it could not be done.
+    // after a deferred run). On Windows, which has no mremap, the result is
+    // copied through the block's second view while the program's view is
+    // still no-access, and the unpark that follows opens it with one
+    // VirtualProtect (#1547). False when it could not be done.
     static bool land(pointer h, u8* src)
         {
-#if OS_linux || OS_android
+#if OS_windows
+        pointer a = _xtc_simd_alias(h);
+        if (a == (pointer)0)
+            return false;
+        memcpy(a, (pointer)src, (u64)Par.spanOf(h, (i64)1, true));
+        return true;
+#elif OS_linux || OS_android
         u64 span = (u64)Par.spanOf(h, (i64)1, true);
         // MAP_POPULATE: the pages made in one call, not one fault each while
         // the result is copied in (a 4 MB block landed in 650 us, not 900).
@@ -2086,14 +2101,15 @@ class ParVulkan
         // own and returns once submitted. Any other run reads and writes the
         // hosts itself, so the pending runs end, and report, first.
         // Linux and Android, where a parked block's result can land at once
-        // (mremap); Windows waits, as before (#1547). Not by default: the
+        // (mremap), and Windows, through the block's second view (#1547). Not
+        // by default: the
         // frame's buffers are copies a waiting run does not make (in, and
         // back at the drain), and a run that deferred was slower than one
         // that waited on most patterns measured, discrete, integrated and the
         // Pi 5's (#1547, #1692). A block defers when asked (XC_PAR_DEFER=1),
         // or when auto has timed both ways for it and deferring won
         // (ParDevice.deferWanted).
-#if OS_linux || OS_android
+#if OS_linux || OS_android || OS_windows
         if (l.nred == (u32)0 && l.narr == (u32)0 && ParDevice.deferWanted(proto, false) && runFrame(proto, l, obj, slot, nb, lo, hi, started))
             return true;
 #endif
