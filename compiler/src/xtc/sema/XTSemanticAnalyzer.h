@@ -27,6 +27,11 @@ NS_ASSUME_NONNULL_BEGIN
 |* is a no-op). Defaults to @"bump". Driver sets it from the options.
 \****************************************************************************/
 @property(nonatomic, copy) NSString* allocator;
+/****************************************************************************\
+|* Which library's interface declared each imported class (class name ->
+|* the library's file name): a redefinition of one names it (#1697).
+\****************************************************************************/
+@property(nonatomic, copy, nullable) NSDictionary<NSString*, NSString*>* importedFrom;
 
 /****************************************************************************\
 |* First heap bank reserved by the active memory model (0 = non-banked
