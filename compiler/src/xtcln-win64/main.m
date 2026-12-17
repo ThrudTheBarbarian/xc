@@ -245,7 +245,10 @@ int main(int argc, const char* argv[])
                             inp.UTF8String);
                     return 1;
                     }
-                NSString* dll = inp.lastPathComponent;
+                // By the name the DLL gives itself, not the file's: a program
+                // linked through a link to the versioned DLL imports that
+                // (#1699). As the port.
+                NSString* dll = [XTPEWriter exportedNameOfDLL:inp] ?: inp.lastPathComponent;
                 if (!imports[dll])
                     imports[dll] = [NSMutableArray array];
                 for (NSString* sym in ex)

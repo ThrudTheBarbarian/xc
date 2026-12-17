@@ -660,6 +660,43 @@ class JsonVal
     // A node is: terminalSize (ULEB); if non-zero, flags (ULEB) and address
     // (ULEB); then childCount (1 byte); then that many (NUL-terminated edge
     // string, child-offset ULEB) pairs. Names accumulate down the edges.
+    // A Mach-O dylib's install name (LC_ID_DYLIB), or null when it has none:
+    // what a program that links it records as its load path, as Apple's
+    // linker does. Not the name the file was found under: a library reached
+    // through `libUXKit.dylib -> libUXKit-1-1.dylib` is asked for by its
+    // versioned name, or the program stops loading where only that is
+    // installed (#1699).
+    static String* machoInstallName(String* path)
+        {
+        Data* d = Files.readData(path);
+        if (d == (Data*)0 || d.length() < (u32)32)
+            return (String*)0;
+        if (d.byteAt((u32)0) != (u8)$CF || d.byteAt((u32)1) != (u8)$FA || d.byteAt((u32)2) != (u8)$ED || d.byteAt((u32)3) != (u8)$FE)
+            return (String*)0;
+        u32 ncmds = IfaceImport.le32(d, (u32)16);
+        u32 at = (u32)32;
+        for (u32 c = (u32)0; c < ncmds && at + (u32)8 <= d.length(); c = c + (u32)1)
+            {
+            u32 cmd = IfaceImport.le32(d, at);
+            u32 size = IfaceImport.le32(d, at + (u32)4);
+            if (size == (u32)0)
+                return (String*)0;
+            if (cmd == (u32)$D && at + (u32)12 <= d.length())
+                {
+                u32 k = at + IfaceImport.le32(d, at + (u32)8);
+                String* nm = new String();
+                while (k < at + size && k < d.length() && d.byteAt(k) != (u8)0)
+                    {
+                    nm.appendByte(d.byteAt(k));
+                    k = k + (u32)1;
+                    }
+                return nm.byteLength() > (u32)0 ? nm : (String*)0;
+                }
+            at = at + size;
+            }
+        return (String*)0;
+        }
+
     static Array* machoExports(String* path)
         {
         Array* out = new Array();

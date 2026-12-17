@@ -148,7 +148,9 @@ void main(void)
             Process.exit((i32)1);
             return;
             }
-        u32 slot = dllSlot(dp.lastPathComponent());
+        // By the name the DLL gives itself, not the file's (#1699).
+        String* dn = Pe.dllName(dp);
+        u32 slot = dllSlot(dn != (String*)0 ? dn : dp.lastPathComponent());
         for (u32 j = (u32)0; j < ex.count(); j = j + (u32)1)
             {
             String* sym = (String*)ex.get(j);

@@ -1550,6 +1550,19 @@ void checkSystemImports(DriverOptions* d, MachO* m)
     driverExit((i32)1);
 }
 
+// The load path a program records for a dylib it links: the install name the
+// library carries (LC_ID_DYLIB), as Apple's linker records it, not the
+// name it was found under (#1699); else `@rpath/<file>`, or with `byPath` its
+// path when that is absolute.
+String* dylibLoadName(String* lp, bool byPath)
+{
+    String* inst = IfaceImport.machoInstallName(lp);
+    if (inst != (String*)0) return inst;
+    return byPath && lp.hasPrefix(String.withCString("/"))
+         ? String.withString(lp)
+         : String.withCString("@rpath/").appending(lp.lastPathComponent());
+}
+
 MachODep* depForPath(DriverOptions* d, String* lp)
 {
     if (lp.hasSuffix(String.withCString(".tbd"))) {
@@ -1561,10 +1574,7 @@ MachODep* depForPath(DriverOptions* d, String* lp)
         }
         return MachODep.with(t.install(), t.symbols());
     }
-    String* install = lp.hasPrefix(String.withCString("/"))
-                    ? String.withString(lp)
-                    : String.withCString("@rpath/").appending(lp.lastPathComponent());
-    return MachODep.with(install, IfaceImport.machoExports(lp));
+    return MachODep.with(dylibLoadName(lp, true), IfaceImport.machoExports(lp));
 }
 
 // `-framework <F>` binds `<F>.framework/<F>.tbd` from the SDK (Frameworks,
@@ -1702,8 +1712,7 @@ Array* dylibImportDeps(DriverOptions* d, Array* neededLibs)
             continue;
         }
         if (!lp.hasSuffix(String.withCString(".dylib")) && !isMachOFile(lp)) continue;
-        String* rp = String.withCString("@rpath/");
-        rp.append(lp.lastPathComponent());
+        String* rp = dylibLoadName(lp, false);
         bool have = false;
         for (u32 k = (u32)0; k < deps.count(); k = k + (u32)1)
             if (((MachODep*)deps.get(k)).path().equals(rp)) have = true;
@@ -1771,9 +1780,7 @@ Array* arm64LinkDeps(DriverOptions* d, Array* neededLibs, Array* extraObjects)
         // arm64 is found by `#use <Foo>`, its interface is read, and it has to
         // be linked too, or its classes bind to nothing (bug 583).
         if (!lp.hasSuffix(String.withCString(".dylib")) && !isMachOFile(lp)) continue;
-        String* rp = String.withCString("@rpath/");
-        rp.append(lp.lastPathComponent());
-        deps.add((Object*)MachODep.with(rp, IfaceImport.machoExports(lp)));
+        deps.add((Object*)MachODep.with(dylibLoadName(lp, false), IfaceImport.machoExports(lp)));
     }
     Array* li = d.linkInputs();
     for (u32 i = (u32)0; li != (Array*)0 && i < li.count(); i = i + (u32)1) {
@@ -3462,7 +3469,10 @@ void linkWin64(DriverOptions* d, String* prog)
                              lp.cString());
                 driverExit((i32)1); return;
             }
-            String* dn = lp.lastPathComponent();
+            // By the name the DLL gives itself, not the file's: a program
+            // linked through a link to the versioned DLL imports that (#1699).
+            String* dn = Pe.dllName(lp);
+            if (dn == (String*)0) dn = lp.lastPathComponent();
             i32 at = (i32)-1;
             for (u32 k = (u32)0; k < dlls.count(); k = k + (u32)1)
                 if (((String*)dlls.get(k)).equals(dn)) at = (i32)k;

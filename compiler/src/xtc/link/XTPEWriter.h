@@ -104,6 +104,9 @@ NS_ASSUME_NONNULL_BEGIN
 // not a PE image with an export directory. A client links against a DLL by
 // reading this list: no import library is needed.
 + (nullable NSArray<NSString*>*)exportNamesOfDLL:(NSString*)path;
+// The name a DLL's export directory gives itself, or nil: what a program that
+// links it imports it by (#1699). As the port's Pe.dllName.
++ (nullable NSString*)exportedNameOfDLL:(NSString*)path;
 
 @end
 

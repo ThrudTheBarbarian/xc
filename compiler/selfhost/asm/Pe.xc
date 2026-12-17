@@ -1742,6 +1742,43 @@ class Pe
         return out;
         }
 
+    // The name a DLL's export directory gives itself (`libUXKit-1-1.dll`), or
+    // null when it has none: what a program that links it imports it by, as
+    // a Windows import library names it, not the name the file was found
+    // under, which may be a link to the versioned file (#1699). Mirrors
+    // XTPEWriter's exportedNameOfDLL.
+    static String* dllName(String* path)
+        {
+        Data* d = Files.readData(path);
+        if (d == (Data*)0)
+            return (String*)0;
+        u32 n = d.length();
+        if (n < (u32)$40 || d.byteAt((u32)0) != (u8)'M' || d.byteAt((u32)1) != (u8)'Z')
+            return (String*)0;
+        u32 pe = Pe.le32(d, (u32)$3C);
+        if (Pe.le32(d, pe) != (u32)$00004550 || Pe.le16(d, pe + (u32)24) != (u32)$20B)
+            return (String*)0;
+        u32 nsect = Pe.le16(d, pe + (u32)6);
+        u32 opt = pe + (u32)24;
+        u32 secTab = opt + Pe.le16(d, pe + (u32)20);
+        u32 expRVA = Pe.le32(d, opt + (u32)112);
+        if (expRVA == (u32)0)
+            return (String*)0;
+        i32 e = Pe.fileOff(d, nsect, secTab, expRVA);
+        if (e < (i32)0)
+            return (String*)0;
+        u32 nameRVA = Pe.le32(d, (u32)e + (u32)12);
+        if (nameRVA == (u32)0)
+            return (String*)0;
+        i32 s = Pe.fileOff(d, nsect, secTab, nameRVA);
+        if (s < (i32)0)
+            return (String*)0;
+        String* nm = new String();
+        for (u32 k = (u32)s; k < n && d.byteAt(k) != (u8)0; k = k + (u32)1)
+            nm.appendByte(d.byteAt(k));
+        return nm.byteLength() > (u32)0 ? nm : (String*)0;
+        }
+
     static i32 fileOff(Data* d, u32 nsect, u32 secTab, u32 rva)
         {
         for (u32 i = (u32)0; i < nsect; i = i + (u32)1)

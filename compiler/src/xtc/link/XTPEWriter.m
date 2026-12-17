@@ -1546,6 +1546,52 @@ static BOOL peVtblRun(NSDictionary<NSString*, NSNumber*>* symbols, uint64_t* out
 // The client side of a DLL link. The export directory's name pointer table is
 // all a linker needs: which names the DLL provides. Walked through the section
 // table because the directory is given as an RVA, not a file offset.
++ (nullable NSString*)exportedNameOfDLL:(NSString*)path
+    {
+    NSData* d = [NSData dataWithContentsOfFile:path];
+    if (!d)
+        return nil;
+    const uint8_t* b = d.bytes;
+    NSUInteger n = d.length;
+    uint32_t (^r32)(uint64_t) = ^uint32_t(uint64_t o) {
+      return o + 4 <= n ? (uint32_t)(b[o] | (b[o + 1] << 8) | (b[o + 2] << 16) | ((uint32_t)b[o + 3] << 24)) : 0;
+    };
+    uint16_t (^r16)(uint64_t) = ^uint16_t(uint64_t o) {
+      return o + 2 <= n ? (uint16_t)(b[o] | (b[o + 1] << 8)) : 0;
+    };
+    if (n < 0x40 || b[0] != 'M' || b[1] != 'Z')
+        return nil;
+    uint32_t pe = r32(0x3C);
+    if (r32(pe) != 0x00004550 || r16(pe + 24) != PE_MAGIC_PE32PLUS)
+        return nil;
+    uint16_t nsect = r16(pe + 6);
+    uint64_t opt = pe + 24;
+    uint64_t secTab = opt + r16(pe + 20);
+    uint32_t expRVA = r32(opt + 112);
+    if (!expRVA)
+        return nil;
+    int64_t (^fileOff)(uint32_t) = ^int64_t(uint32_t rva) {
+      for (uint16_t i = 0; i < nsect; i++)
+          {
+          uint64_t s = secTab + (uint64_t)i * PE_SECT_HDR_SIZE;
+          uint32_t va = r32(s + 12), vsz = r32(s + 8), raw = r32(s + 20);
+          if (rva >= va && rva < va + vsz)
+              return (int64_t)raw + (rva - va);
+          }
+      return -1;
+    };
+    int64_t e = fileOff(expRVA);
+    if (e < 0 || !r32(e + 12))
+        return nil;
+    int64_t s = fileOff(r32(e + 12));
+    if (s < 0)
+        return nil;
+    uint64_t k = s;
+    while (k < n && b[k])
+        k++;
+    return k > (uint64_t)s ? [[NSString alloc] initWithBytes:b + s length:k - s encoding:NSUTF8StringEncoding] : nil;
+    }
+
 + (nullable NSArray<NSString*>*)exportNamesOfDLL:(NSString*)path
     {
     NSData* d = [NSData dataWithContentsOfFile:path];
