@@ -51,6 +51,7 @@ a platform. The platforms are grouped by realm:
 - [`UXTabView`](/compiler/api/uxkit/uxtabview/)
 - [`UXTableView`](/compiler/api/uxkit/uxtableview/)
 - [`UXTextField`](/compiler/api/uxkit/uxtextfield/)
+- [`UXTimePicker`](/compiler/api/uxkit/uxtimepicker/)
 - [`UXToolbar`](/compiler/api/uxkit/uxtoolbar/)
 - [`UXView`](/compiler/api/uxkit/uxview/)
 - [`UXGLView`](/compiler/api/uxkit/uxglview/)

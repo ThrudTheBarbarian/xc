@@ -66,6 +66,7 @@ export default {
 				{ label: 'UXTextField', slug: 'compiler/api/uxkit/uxtextfield' },
 				{ label: 'UXTokenField', slug: 'compiler/api/uxkit/uxtokenfield' },
 				{ label: 'UXTextView', slug: 'compiler/api/uxkit/uxtextview' },
+				{ label: 'UXTimePicker', slug: 'compiler/api/uxkit/uxtimepicker' },
 				{ label: 'UXToolbar', slug: 'compiler/api/uxkit/uxtoolbar' },
 				{ label: 'UXView', slug: 'compiler/api/uxkit/uxview' },
 				{ label: 'UXViewTree', slug: 'compiler/api/uxkit/uxviewtree' },
