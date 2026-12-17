@@ -24,6 +24,7 @@ _row_of() {
         arm64-linux)         echo "arm64-linux so" ;;
         android|arm64-android) echo "arm64-android so" ;;
         arm64|arm64-macos)   echo "arm64-macos dylib" ;;
+        win64|x86_64-windows) echo "x86_64-windows dll" ;;
     esac
 }
 

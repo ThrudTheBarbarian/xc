@@ -38,10 +38,6 @@ _root=$(git -C "$(dirname "$0")" rev-parse --show-toplevel 2>/dev/null)
 [ -f "$_root/tools/build-env.sh" ] && . "$_root/tools/build-env.sh"
 set -e
 cd "$(dirname "$0")/../.."
-# win64 refuses a program that links an xc library until it shares one
-# runtime with it (#1642); this test checks the DLL mechanics, so it lets
-# them through, as stdstate.sh does. Its win64 leg was refused since #1660.
-export XCC_INTERNAL_TEST_WIN64_TWO_RUNTIMES=1
 
 # ── win64: the same pairs as DLLs, under wine ──────────────────────────────
 # Every pair below except the bound-method one (bmlib imports libGEM, an arm9

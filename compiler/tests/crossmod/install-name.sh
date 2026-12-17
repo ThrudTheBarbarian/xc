@@ -22,10 +22,6 @@ export WINEDLLOVERRIDES="winedbg.exe=d;${WINEDLLOVERRIDES:-}"
 _root=$(git -C "$(dirname "$0")" rev-parse --show-toplevel 2>/dev/null)
 [ -f "$_root/tools/build-env.sh" ] && . "$_root/tools/build-env.sh"
 set -u
-# win64 refuses a program that links an xc library until it shares one
-# runtime with it (#1642); this test checks the name it imports the library
-# by, so it lets them through, as stdstate.sh does.
-export XCC_INTERNAL_TEST_WIN64_TWO_RUNTIMES=1
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 BIN="$ROOT/bin/$XC_PLAT"; [ -d "$BIN" ] || BIN="$ROOT/bin/linux"
 T="$ROOT/tests/crossmod"

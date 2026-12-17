@@ -11,10 +11,6 @@
 #   arm64  — native (this Mac)
 #   win64  — under Wine
 #   x86_64 — over ssh (XTC_X86_HOST, or XTC_LINUX_HOST)
-# win64 refuses a program that links an xc library until it shares one
-# runtime with it (#1642); this test checks the DLL mechanics, so it lets
-# them through.
-export XCC_INTERNAL_TEST_WIN64_TWO_RUNTIMES=1
 _root=$(git -C "$(dirname "$0")" rev-parse --show-toplevel 2>/dev/null)
 [ -f "$_root/tools/build-env.sh" ] && . "$_root/tools/build-env.sh"
 set -e
@@ -23,6 +19,10 @@ root=$(cd "$here/../../.." && pwd)
 xtc="$root/bin/osx/xcc"
 exp="$(cat "$here/expected.out")"
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
+# The win64 row's libRuntime.dll, which a program that links an xc DLL shares
+# (#1642): this tree's, or one built for the test (tests/crossmod/row-home.sh).
+ROOT=$root; BIN="$root/bin/osx"; TMP=$work
+. "$root/tests/crossmod/row-home.sh"
 fail=0
 check() { [ "$1" = "$exp" ] && echo "  PASS" || { echo "  FAIL"; printf '  want:\n%s\n  got:\n%s\n' "$exp" "$1"; fail=1; }; }
 
@@ -33,8 +33,8 @@ check "$("$work/app")"
 
 if command -v x86_64-w64-mingw32-gcc >/dev/null 2>&1 && command -v wine >/dev/null 2>&1; then
     echo "== win64 (Wine) =="
-    "$xtc" -H "$root" -A win64 --emit-lib -o "$work/libxgspike_lib.dll" "$here/xgspike_lib.xc" -q 2>/dev/null
-    "$xtc" -H "$root" -A win64 -L "$work" -o "$work/app.exe" "$here/xgspike_app.xc" -q 2>/dev/null
+    "$xtc" -H "$(homefor win64)" -A win64 --emit-lib -o "$work/libxgspike_lib.dll" "$here/xgspike_lib.xc" -q 2>/dev/null
+    "$xtc" -H "$(homefor win64)" -A win64 -L "$work" -o "$work/app.exe" "$here/xgspike_app.xc" -q 2>/dev/null
     check "$(cd "$work" && WINEDEBUG=-all WINEDLLOVERRIDES="winedbg.exe=d;" wine app.exe 2>/dev/null)"
 else
     echo "== win64: skipped (mingw/wine absent) =="

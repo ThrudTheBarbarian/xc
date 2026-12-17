@@ -107,6 +107,10 @@ class FeOptions
     Array* _runtimeMembers;
     String* _runtimeLibDir;
     String* _runtimeLibFile;
+    // win64 (#1642): the libRuntime a program takes only once it turns out
+    // to import an xc library, and the define that says so; else 0.
+    String* _pendingRuntimeLibFile;
+    String* _pendingRuntimeDef;
     bool _runtimeAllStd;        // building libRuntimeSupport (#278)
     Array* _preProvided;        // std files a library provides, skipped from the start (#1695)
     Array* _preCarried;         // …and those one carries as source, never this library's own
@@ -142,6 +146,8 @@ class FeOptions
         _runtimeMembers = (Array*)0;
         _runtimeLibDir = (String*)0;
         _runtimeLibFile = (String*)0;
+        _pendingRuntimeLibFile = (String*)0;
+        _pendingRuntimeDef = (String*)0;
         _runtimeAllStd = false;
         _preProvided = new Array();
         _preCarried = new Array();
@@ -345,6 +351,27 @@ class FeOptions
     void setRuntimeLibFile(String* f)
         {
         _runtimeLibFile = f;
+        }
+    // win64 (#1642): a program takes libRuntime.dll only when it imports an
+    // xc library (a library always does), so one that imports none stays a
+    // standalone .exe. The driver leaves the runtime pending; the front end
+    // takes it, and starts again, at the first xc library it imports.
+    String* pendingRuntimeLibFile(void)
+        {
+        return _pendingRuntimeLibFile;
+        }
+    void setPendingRuntime(String* f, String* def)
+        {
+        _pendingRuntimeLibFile = f;
+        _pendingRuntimeDef = def;
+        }
+    void takePendingRuntime(void)
+        {
+        _runtimeLibFile = _pendingRuntimeLibFile;
+        _runtimeLibDir = _pendingRuntimeLibFile.deletingLastPathComponent();
+        defs().add((Object*)_pendingRuntimeDef);
+        _pendingRuntimeLibFile = (String*)0;
+        _pendingRuntimeDef = (String*)0;
         }
     // libRuntimeSupport (#278): the par runtime with every standard-library
     // file it reaches as its own, for the LLVM-IR languages. Built and taken
@@ -998,6 +1025,15 @@ class FeOptions
                     xtcLibs.add((Object*)mp);
                     if (!mp.hasSuffix(String.withCString(".xtc.iface")))
                         {
+                        // win64: an xc library, so the program shares its
+                        // runtime: take the pending libRuntime and start
+                        // again, as libRuntime is read before every import.
+                        if (o.pendingRuntimeLibFile() != (String*)0 && o.runtimeLibFile() == (String*)0
+                            && !mp.lastPathComponent().hasPrefix(String.withCString("libRuntime")))
+                            {
+                            o.takePendingRuntime();
+                            return Frontend.lowerUnit(o);
+                            }
                         abiLibs.add((Object*)mp);
                         abiIds.add((Object*)(im.abi() != (String*)0 ? im.abi() : String.withCString("")));
                         }

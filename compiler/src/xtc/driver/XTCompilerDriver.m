@@ -49,6 +49,7 @@
     NSSet<NSString*>* _seenLibs;       // every library the preprocessor saw imported (#786), or nil
     BOOL _parAutoImport;               // --par-style=auto wraps a loop in a program without Par.xc: import it
     BOOL _tensorImport;                // the unit uses a tensor type: TensorStorage.xc is imported
+    BOOL _tookPendingRuntime;          // win64: an imported xc library made it take libRuntime (#1642)
     BOOL _classArenaImport;            // m68k: the unit takes `&arr[i]`, so ClassArena.xc is imported (#636)
     BOOL _parMatmul;                   // a grid block may be a matrix product: PAR_MATMUL is 1
     NSMutableArray<NSString*>* _preProvided;  // std files a library provides, skipped from the start (#1695)
@@ -2023,6 +2024,17 @@ static NSString* libraryAbiId(NSString* output)
                 continue;
                 }
             }
+        // win64: an xc library, so the program shares its runtime: take the
+        // pending libRuntime and start again, as libRuntime is read before
+        // every import. As the port.
+        if (json.length && _options.pendingRuntimeLibFile.length && !_options.runtimeLibFile.length
+            && ![p hasSuffix:@".xtc.iface"] && ![p.lastPathComponent hasPrefix:@"libRuntime"])
+            {
+            [_options takePendingRuntime];
+            _tookPendingRuntime = YES;
+            [_diagnostics truncateToCount:diagMark];
+            return [self frontendPassForFile:inputFile];
+            }
         if (json.length)
             {
             [xtcLibPaths addObject:p];
@@ -2555,6 +2567,9 @@ static NSString* libraryAbiId(NSString* output)
     [needed addObjectsFromArray:xtcLibPaths];
     // `#import`ed system frameworks: the dispatcher links each as -framework.
     [needed addObjectsFromArray:frameworkImports];
+    // …and the libRuntime it took for one (win64), so the dispatcher knows.
+    if (_tookPendingRuntime && ![needed containsObject:_options.runtimeLibFile])
+        [needed addObject:_options.runtimeLibFile];
     _neededLibraryPaths = [needed copy];
 
     // ── Semantic analysis ───────────────────────────────────────────────

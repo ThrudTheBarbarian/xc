@@ -316,6 +316,36 @@ static BOOL namesRuntime(NSString *path) {
     }
     return NO;
 }
+// Whether a shared library the link names (-l, or a path) is an xc one: it
+// depends on libRuntime. As the port's linksXcLibrary.
+static BOOL linksXcLibrary(XTCommandLineOptions *opts) {
+    NSData *tag = [@"libRuntime." dataUsingEncoding:NSUTF8StringEncoding];
+    for (NSString *t in appendLinkerFlags(opts, YES)) {
+        NSMutableArray<NSString *> *cands = [NSMutableArray array];
+        if ([t hasPrefix:@"-l"]) {
+            NSString *stem = [t substringFromIndex:2];
+            for (NSString *dir in opts.libraryPaths)
+                for (NSString *ext in @[@"dylib", @"so", @"dll"])
+                    [cands addObject:[NSString stringWithFormat:@"%@/lib%@.%@", dir, stem, ext]];
+        } else if ([t hasSuffix:@".dylib"] || [t hasSuffix:@".dll"] || [t hasSuffix:@".so"] || [t containsString:@".so."]) {
+            [cands addObject:t];
+        }
+        for (NSString *f in cands) {
+            NSData *d = [NSData dataWithContentsOfFile:f];
+            if (d && [d rangeOfData:tag options:0 range:NSMakeRange(0, d.length)].location != NSNotFound) return YES;
+        }
+    }
+    return NO;
+}
+// win64 (#1642, B): a library always takes libRuntime.dll, a program only
+// when it links an xc library, so one that links none stays a standalone
+// .exe. One that names such a library for the link takes it at once; one
+// that imports it (#use <X>) has it pending until the front end says so. An
+// object (-c) keeps its own. As the port.
+static BOOL gWin64RuntimeTaken;
+static BOOL win64RuntimePending(XTCommandLineOptions *opts) {
+    return opts.useWin64Backend && !opts.emitLib && !gWin64RuntimeTaken && !linksXcLibrary(opts);
+}
 static NSString *runtimeLibFile(const char *argv0, XTCommandLineOptions *opts) {
     XTTarget *row = opts.effectiveTarget;
     if (opts.emitRuntime || opts.noRuntimeLib || opts.staticLink || !row) return nil;
@@ -330,6 +360,9 @@ static NSString *runtimeLibFile(const char *argv0, XTCommandLineOptions *opts) {
     // uses, so the dynamic and the -static object link can both take it. As
     // the port.
     if (opts.compileOnly && opts.useX86_64Backend) return nil;
+    // A win64 object (-c) keeps its own, as its object link does (#1642). As
+    // the port.
+    if (opts.compileOnly && opts.useWin64Backend && !opts.emitLib) return nil;
     // An android image the NDK links (--no-self-host) keeps the runtime its own:
     // lld cannot read the DT_NEEDED entries of an ELF image xcc wrote (#1642).
     // As the port.
@@ -342,7 +375,19 @@ static NSString *runtimeLibFile(const char *argv0, XTCommandLineOptions *opts) {
     if (!support) return nil;
     if (!support.isAbsolutePath)
         support = [[[NSFileManager defaultManager] currentDirectoryPath] stringByAppendingPathComponent:support];
-    return [row runtimeLibInSupport:support];
+    NSString *lib = [row runtimeLibInSupport:support];
+    if (lib && win64RuntimePending(opts)) return nil;
+    return lib;
+}
+// The libRuntime a win64 program has pending (#1642, B): taken by the front
+// end, which starts again, at the first xc library the program imports.
+// nil when the program takes it already, or keeps its own.
+static NSString *pendingRuntimeLibFile(const char *argv0, XTCommandLineOptions *opts) {
+    if (!win64RuntimePending(opts) || opts.compileOnly) return nil;
+    gWin64RuntimeTaken = YES;
+    NSString *lib = runtimeLibFile(argv0, opts);
+    gWin64RuntimeTaken = NO;
+    return lib;
 }
 
 // One runtime per process (#1642), as the port's oneRuntimeWithLibraries: an
@@ -353,7 +398,7 @@ static NSString *runtimeLibFile(const char *argv0, XTCommandLineOptions *opts) {
 // share libRuntime.
 static BOOL rowSharesRuntime(XTTarget *row) {
     return row && ([row.os isEqualToString:@"macos"] || [row.os isEqualToString:@"linux"]
-                   || [row.os isEqualToString:@"android"]);
+                   || [row.os isEqualToString:@"android"] || [row.os isEqualToString:@"windows"]);
 }
 // Why this image carries its own runtime: what runtimeLibFile went by.
 static NSString *ownRuntimeReason(XTCommandLineOptions *opts) {
@@ -386,9 +431,7 @@ static BOOL isXcLibrary(NSString *path) {
 // links an xc library while the two would not share one runtime.
 static BOOL oneRuntimeWithLibraries(const char *argv0, XTCommandLineOptions *opts,
                                     NSArray<NSString *> *neededLibs) {
-    if (opts.compileOnly || opts.emitRuntime || opts.emitIface) return YES;
-    BOOL win64 = [opts.effectiveTarget.os isEqualToString:@"windows"];
-    if (!win64 && !rowSharesRuntime(opts.effectiveTarget)) return YES;
+    if (opts.compileOnly || opts.emitRuntime || opts.emitIface || !rowSharesRuntime(opts.effectiveTarget)) return YES;
     // Assembly out (-S, an output named .s or .asm): no image is linked. As the port.
     if ([opts.outputPath hasSuffix:@".s"] || [opts.outputPath hasSuffix:@".asm"]) return YES;
     NSString *rt = runtimeLibFile(argv0, opts);
@@ -401,18 +444,6 @@ static BOOL oneRuntimeWithLibraries(const char *argv0, XTCommandLineOptions *opt
         if (!shared || [lib hasPrefix:@"framework:"] || [lib.lastPathComponent hasPrefix:@"libRuntime"]
             || !isXcLibrary(lib))
             continue;
-        // win64 has no shared runtime yet: each image would carry its own.
-        // XCC_INTERNAL_TEST_WIN64_TWO_RUNTIMES=1 makes it a warning, for the
-        // tests of the DLL mechanics alone; it goes with the refusal. As the port.
-        if (win64) {
-            const char *t = getenv("XCC_INTERNAL_TEST_WIN64_TWO_RUNTIMES");
-            BOOL testing = t && !strcmp(t, "1");
-            fprintf(stderr, "xcc: %s: %s is an xc library, and on win64 a program cannot share its runtime "
-                            "with one yet, so each would carry its own: build the library's sources into the "
-                            "program instead\n", testing ? "warning" : "error", lib.lastPathComponent.UTF8String);
-            if (testing) continue;
-            return NO;
-        }
         if (!rt) {
             fprintf(stderr, "xcc: error: %s is an xc library, and a program that links one must share its "
                             "runtime (libRuntime), but this build has a runtime of its own (%s)\n",
@@ -4073,9 +4104,13 @@ static int linkWin64Executable(const char *argv0, XTCommandLineOptions *opts,
         NSString *ln = resolveSiblingTool(argv0, @"xcc-ln-win64");
         NSMutableArray<NSString *> *rtPaths = [NSMutableArray array];
         BOOL haveRt = (support != nil && ln != nil);
+        // libRuntime.dll (#1642): an image that takes it links none of the
+        // runtime and imports it, and reads the canary guard through its
+        // import slot. As the port's linkWin64.
+        NSString *rtLibF = runtimeLibFile(argv0, opts);
         NSArray<NSString *> *rtNames = shared
-            ? @[@"rtgen-win64.s", @"rtfiles-win64.s", @"libmgen-win64.s", @"dllmain-win64.s"]
-            : @[@"crt-win64.s", @"rtgen-win64.s", @"rtfiles-win64.s", @"libmgen-win64.s"];
+            ? (rtLibF ? @[@"dllmain-win64.s"] : @[@"rtgen-win64.s", @"rtfiles-win64.s", @"libmgen-win64.s", @"dllmain-win64.s"])
+            : (rtLibF ? @[@"crt-win64.s"] : @[@"crt-win64.s", @"rtgen-win64.s", @"rtfiles-win64.s", @"libmgen-win64.s"]);
         for (NSString *n in rtNames) {
             NSString *pth = [support stringByAppendingPathComponent:
                              [@"win64/runtime/" stringByAppendingString:n]];
@@ -4085,12 +4120,11 @@ static int linkWin64Executable(const char *argv0, XTCommandLineOptions *opts,
         if (haveRt) {
             NSString *prog = [NSString stringWithContentsOfFile:asmPath
                                                        encoding:NSUTF8StringEncoding error:NULL];
-            // An image that takes libRuntime.dll reads its canary guard
-            // (#1642). As the port's linkWin64.
-            if (runtimeLibFile(argv0, opts)) {
+            NSString *progPath = asmPath;
+            if (rtLibF) {
                 prog = guardThroughImpX86(prog ?: @"");
-                asmPath = [xtcTempDir() stringByAppendingPathComponent:@"xtc-win64-prog.s"];
-                [prog writeToFile:asmPath atomically:YES encoding:NSUTF8StringEncoding error:NULL];
+                progPath = [xtcTempDir() stringByAppendingPathComponent:@"xtc-win64-rtlib.s"];
+                [prog writeToFile:progPath atomically:YES encoding:NSUTF8StringEncoding error:NULL];
             }
             if (!shared) x86XcArgsInputs(opts, support, prog, rtPaths, @"win64/runtime/xcargs-win64.s");
             NSString *stubPath = [xtcTempDir() stringByAppendingPathComponent:@"xtc-win64-newstubs.s"];
@@ -4098,9 +4132,11 @@ static int linkWin64Executable(const char *argv0, XTCommandLineOptions *opts,
                                               encoding:NSUTF8StringEncoding error:NULL];
             NSMutableArray<NSString *> *args = [rtPaths mutableCopy];
             [args addObject:stubPath];
-            [args addObject:asmPath];
-            // The xc DLLs this image imports, after the assembly inputs.
+            [args addObject:progPath];
+            // The xc DLLs this image imports, after the assembly inputs, and
+            // libRuntime.dll.
             [args addObjectsFromArray:xcDlls];
+            if (rtLibF && ![xcDlls containsObject:rtLibF]) [args addObject:rtLibF];
             // The user's -l archives before the libc pool (finding #15).
             [args addObjectsFromArray:w64UserArchives];
             // The real C runtime goes LAST, so it is only ever a POOL for what
@@ -4139,6 +4175,24 @@ static int linkWin64Executable(const char *argv0, XTCommandLineOptions *opts,
             if (!opts.verbose) {
                 [fm removeItemAtPath:stubPath error:NULL];
                 if (ifacePath.length > 1) [fm removeItemAtPath:ifacePath error:NULL];
+                if (progPath != asmPath) [fm removeItemAtPath:progPath error:NULL];
+            }
+            // Windows has no run path: the loader looks for a DLL beside the
+            // program first, so libRuntime.dll is copied there (unless the same
+            // bytes are there already). As the port's besideImage.
+            if (rc == 0 && rtLibF) {
+                NSString *to = [outPath.stringByDeletingLastPathComponent
+                                   stringByAppendingPathComponent:rtLibF.lastPathComponent];
+                NSData *want = [NSData dataWithContentsOfFile:rtLibF];
+                if (!want) {
+                    fprintf(stderr, "xcc: error: cannot read '%s'\n", rtLibF.UTF8String);
+                    return 1;
+                }
+                if (![[NSData dataWithContentsOfFile:to] isEqualToData:want] && ![want writeToFile:to atomically:NO]) {
+                    fprintf(stderr, "xcc: error: cannot write '%s' beside '%s', which needs it\n",
+                            to.UTF8String, outPath.UTF8String);
+                    return 1;
+                }
             }
             if (rc == 0) {
                 if (!opts.quiet)
@@ -4983,6 +5037,19 @@ static int dispatchIRPipeline(const char *argv0, XTCommandLineOptions *opts) {
         // linked beside it. As the port, whose -flto link emits the merged
         // module as any other. arm9 keeps its own branch below: it records
         // the objects' library needs for its link.
+        // win64: an object link, -flto's included, records no DLL dependency
+        // for the xtc libraries its objects import, and keeps the runtime the
+        // objects carry, so it could not share one with them (#1642): refuse
+        // rather than emit a PE that dies at load. As the port.
+        if (allObjects && opts.useWin64Backend && !opts.compileOnly && objNeeds.count) {
+            fprintf(stderr, "xcc: error: these objects import xtc librar%s (%s), "
+                    "but a win64 object link cannot record a DLL dependency for "
+                    "them yet.\n  Link from source, or compile the modules "
+                    "together.\n",
+                    objNeeds.count == 1 ? "y" : "ies",
+                    [objNeeds componentsJoinedByString:@", "].UTF8String);
+            return 1;
+        }
         if (allObjects && opts.lto && !opts.compileOnly && !opts.useArm9Backend
             && (opts.useX86_64Backend || opts.useWin64Backend || opts.useArm64Backend)) {
             NSMutableArray<NSString *> *irs = [NSMutableArray array];
@@ -5153,17 +5220,6 @@ static int dispatchIRPipeline(const char *argv0, XTCommandLineOptions *opts) {
                     return 1;
                 }
                 [args addObject:p];
-            }
-            // As x86-64 below: an xtc `#import <Lib>` has no DLL import entry
-            // here, so refuse rather than emit a PE that dies at load.
-            if (objNeeds.count) {
-                fprintf(stderr, "xcc: error: these objects import xtc librar%s (%s), "
-                        "but a win64 object link cannot record a DLL dependency for "
-                        "them yet.\n  Link from source, or compile the modules "
-                        "together.\n",
-                        objNeeds.count == 1 ? "y" : "ies",
-                        [objNeeds componentsJoinedByString:@", "].UTF8String);
-                return 1;
             }
             [args addObjectsFromArray:opts.inputFiles];
             // The C-runtime pool last, as the source link and the LTO object
@@ -5471,6 +5527,8 @@ static int dispatchIRPipeline(const char *argv0, XTCommandLineOptions *opts) {
         // to share it loads only into a program that does). As the port.
         [feArgs addObject:[NSString stringWithFormat:@"-DXC_RUNTIME_LIB=\"%s\"", XTC_VERSION]];
     }
+    NSString *pendingRt = opts.emitRuntime ? nil : pendingRuntimeLibFile(argv0, opts);
+    if (pendingRt) [feArgs addObjectsFromArray:@[@"--pending-runtime-lib", pendingRt]];
     if (opts.emitIface) [feArgs addObject:@"--emit-iface"];  // same sidecar, without becoming a library build
     // -c wants the same sidecar (stage 3): the front end is a separate process,
     // so it has to be told, or compileOnly is simply false over there.
@@ -5564,6 +5622,9 @@ static int dispatchIRPipeline(const char *argv0, XTCommandLineOptions *opts) {
         }
         [[NSFileManager defaultManager] removeItemAtPath:needsPath error:NULL];
     }
+    // The front end took the pending libRuntime: the program imports an xc
+    // library, so from here it shares the runtime.
+    if (pendingRt && [neededLibs containsObject:pendingRt]) gWin64RuntimeTaken = YES;
 
     // --emit-lib: the front end serialised the public declarations to
     // `<irPath>.iface`; the dispatcher embeds them in the library's `.xtc.iface`
@@ -5639,7 +5700,10 @@ static int dispatchIRPipeline(const char *argv0, XTCommandLineOptions *opts) {
         NSMutableArray<NSString *> *shared = [NSMutableArray array];
         for (NSString *l in needsLines) {
             NSString *base = l.lastPathComponent;
+            // …and a win64 DLL: a win64 object link refuses objects that
+            // import one, which it cannot record (#1642). As the port.
             if ([base hasSuffix:@".dylib"] || [base hasSuffix:@".so"]
+                || [base.lowercaseString hasSuffix:@".dll"]
                 || [base rangeOfString:@".so."].location != NSNotFound
                 || [l hasPrefix:@"framework:"])
                 [shared addObject:l];

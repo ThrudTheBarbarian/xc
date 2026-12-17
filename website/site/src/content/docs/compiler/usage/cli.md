@@ -131,16 +131,24 @@ supplies its functions, types and enum constants. See
 Every program links its runtime from **libRuntime**, a shared library built
 once for each target and installed with the compiler, in
 `lib/xc/runtime-lib/<target>/` (`libRuntime.dylib` on macOS, `libRuntime.so` on
-Linux, the Raspberry Pi and Android). It holds the object runtime (allocation, reference
+Linux, the Raspberry Pi and Android, `libRuntime.dll` on Windows). It holds the object runtime (allocation, reference
 counting, threads) and the `par` runtime (CPU threads, Metal, Vulkan, CUDA and
 the network devices). A program that uses `par`, written or made of a loop by
 `--par-style`, takes the runtime's declarations from the library instead of
 compiling its source, so it builds in a few seconds rather than half a minute
 on a Raspberry Pi, and is less than half the size. This is so on macOS,
-x86-64 Linux, arm64 Linux and Android; on the other targets (Windows, iOS,
-WebAssembly, the 6502 and m68k) the runtime is still compiled into each
-program. An Android app's APK (`--emit-apk`) carries `libRuntime.so` beside
-the app's own library.
+x86-64 Linux, arm64 Linux and Android, and on Windows for a DLL and a program
+that links one; on the other targets (iOS, WebAssembly, the 6502 and m68k) the
+runtime is still compiled into each program. An Android app's APK
+(`--emit-apk`) carries `libRuntime.so` beside the app's own library.
+
+On Windows, a program that links no xc library carries its runtime itself, so
+it stays a single `.exe` you can copy anywhere. A DLL, and a program that links
+one, take `libRuntime.dll`. Windows has no run path, so xcc writes a copy of
+`libRuntime.dll` beside each of them, where Windows looks first. A Windows link
+of objects (`.o` files, `-flto` too) carries the runtime in the program, so it
+is refused when its objects import an xc library: build that program from its
+sources.
 
 A C or C++ program links **libRuntimeSupport** instead, from the same
 directory: the same runtime together with the standard-library classes it uses
@@ -151,16 +159,12 @@ library keeps `libRuntime`, as that library does, so the process has one
 runtime.
 
 A program and the xc libraries it links always share that one runtime. On
-macOS, Linux and Android, xcc refuses a program that would link an xc library while
+macOS, Linux, Android and Windows, xcc refuses a program that would link an xc library while
 carrying a runtime of its own (`--no-runtime-lib`, `XCC_NO_RUNTIME_LIB=1`,
 `-static`, or an install without `libRuntime` for the target). It also
 refuses a program that links an xc library built with a runtime of its own;
 rebuild that library with the same compiler. With two runtimes, an object
 freed by one never cleared the other's weak references to it.
-
-On Windows (win64) there is no shared runtime yet, so a program or DLL that
-links an xc library is refused; build the library's sources into the program
-instead.
 
 A program finds the library beside itself first, then where the compiler
 that built it keeps it. **To run a program on another machine, copy

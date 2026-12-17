@@ -33,6 +33,7 @@
 @property(nonatomic, readwrite) BOOL noXcArgs;
 @property(nonatomic, readwrite, copy, nullable) NSString* runtimeMembersFile;
 @property(nonatomic, readwrite, copy, nullable) NSString* runtimeLibFile;
+@property(nonatomic, readwrite, copy, nullable) NSString* pendingRuntimeLibFile;
 @property(nonatomic, readwrite, copy, nullable) NSString* classAbiId;
 @property(nonatomic, readwrite) BOOL linkJoinsXcObjects;
 @property(nonatomic, readwrite) BOOL emitIface;
@@ -114,6 +115,16 @@
 @end
 
 @implementation XTCommandLineOptions
+
+// The program shares its xc library's runtime: the pending libRuntime is
+// taken, with the define that says so (the dispatcher's, for a runtime it
+// passed with --runtime-lib). As the port's takePendingRuntime.
+- (void)takePendingRuntime
+    {
+    self.runtimeLibFile = self.pendingRuntimeLibFile;
+    self.mutableDefines[@"XC_RUNTIME_LIB"] = @"\"" XTC_VERSION "\"";
+    self.pendingRuntimeLibFile = nil;
+    }
 
 // The vector level of the machine running the compiler, for -mnative:
 // "avx512" when the CPU has AVX-512 F, DQ, BW and VL and the OS saves the zmm
@@ -1116,6 +1127,10 @@ static NSString* sExecutablePath = nil;
         else if ([arg isEqualToString:@"--runtime-lib"] && i + 1 < argc)
             {
             opts.runtimeLibFile = [NSString stringWithUTF8String:argv[++i]];
+            }
+        else if ([arg isEqualToString:@"--pending-runtime-lib"] && i + 1 < argc)
+            {
+            opts.pendingRuntimeLibFile = [NSString stringWithUTF8String:argv[++i]];
             }
         else if ([arg isEqualToString:@"--class-abi-id"] && i + 1 < argc)
             {
