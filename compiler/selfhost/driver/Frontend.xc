@@ -3295,6 +3295,23 @@ Set* stdStateNames(Node* program, Set* files)
             String* si = String.withCString("__sinit_");
             si.append(d.name());
             out.add((Hashable*)si);
+            // …and each static ivar's global (`__sivar_<Class>_<ivar>`), the
+            // class's state as much as its static data: it was not bound, so
+            // a CoderDeflate method on one side filled tables that the other
+            // side's methods, reached through the shared vtable, never saw
+            // (#1695). Not an instantiation's, as for the vtable below.
+            if (d.name().indexOfByte((u8)'$') == (u32)$FFFFFFFF)
+                for (u32 k = (u32)0; k < d.kidCount(); k = k + (u32)1)
+                    {
+                    Node* iv = d.kid(k);
+                    if (iv.kind() != (u16)nkVariableDecl || !iv.hasFlag((u32)NF_STATIC))
+                        continue;
+                    String* sv = String.withCString("__sivar_");
+                    sv.append(d.name());
+                    sv.appendByte((u8)'_');
+                    sv.append(iv.name());
+                    out.add((Hashable*)sv);
+                    }
             // …and its vtable (2026-11-03): an object one side made is the
             // other's class too, or a checked downcast of a String the
             // library returned missed (the vtables were two). The slots

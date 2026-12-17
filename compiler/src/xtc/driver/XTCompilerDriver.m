@@ -179,6 +179,13 @@ static NSSet<NSString*>* stdStateNamesIn(XTProgramNode* ast, NSSet<NSString*>* f
             NSString* cn = ((XTClassDeclNode*)d).className;
             [out addObject:[@"__sdata_" stringByAppendingString:cn]];
             [out addObject:[@"__sinit_" stringByAppendingString:cn]];
+            // …and each static ivar's global (`__sivar_<Class>_<ivar>`), the
+            // class's state as much as its static data (#1695). Not an
+            // instantiation's. As the port.
+            if ([cn rangeOfString:@"$"].location == NSNotFound)
+                for (XTVariableDeclNode* iv in ((XTClassDeclNode*)d).ivars)
+                    if (iv.isStatic)
+                        [out addObject:[NSString stringWithFormat:@"__sivar_%@_%@", cn, iv.varName]];
             // …and its vtable (2026-11-03): an object one side made is the
             // other's class too, or a checked downcast of a String the library
             // returned missed. Not an instantiation (`Blk$u32$u32`): each image
