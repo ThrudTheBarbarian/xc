@@ -64,6 +64,9 @@ further down.
   for the target), and so is a link with an xc library built with a runtime
   of its own: rebuild it with this compiler. Android programs and libraries
   now take `libRuntime.so`, which an APK carries beside the app's library.
+  win64 has no shared runtime yet, so a win64 program or DLL that links an xc
+  library is refused in 1.1: build the library's sources into the program
+  instead (#1660).
 
 ### Wrong code and crashes in 1.0.4, fixed
 
