@@ -397,6 +397,7 @@ further down.
 - **Strength reduction** takes `h*31 + x` off a hash's loop-carried chain,
   `x * 2.0` is `x + x`, and two float selects on one condition write their pair
   once.
+- x86-64: a cast between two integer registers is one move.
 
 ### UXKit
 
