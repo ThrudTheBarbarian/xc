@@ -734,7 +734,10 @@ class CPath
         // has its loops moved into functions of their own, which xcc takes
         // (Languages.extractLoops); in clang's build, whose calls they are,
         // and added to the read build as they are there.
-        if (lang.loopsOnly())
+        // XCC_INTERNAL_TEST_C_NOEXTRACT=1 (the tests' switch): none moved, a
+        // function with a handler read whole where the reader takes
+        // handlers, its loops lifted in place.
+        if (lang.loopsOnly() && !(gCPathHandlers && Platform.env(String.withCString("XCC_INTERNAL_TEST_C_NOEXTRACT")).equals(String.withCString("1"))))
             {
             text = Languages.extractLoops(text);
             if (readBuild != (String*)0)
