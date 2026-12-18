@@ -805,7 +805,26 @@
             _cpFuseChecked = new Map();
             _cpFuseCopies = new Map();
             self.cpFuseLoops(m);
+            // The functions with handlers (held out, Opt.run) have their
+            // loops judged too: each Invoke's normal edge through a block of
+            // its own, so a loop after a call that may throw is entered from a
+            // Branch; a loop with a handler inside it stays (ppHandlerIn). The
+            // blocks made are the module's; the held functions go back out.
+            Array* heldIn = _held;
+            if (heldIn != (Array*)0)
+                for (u32 h = (u32)0; h < heldIn.count(); h = h + (u32)1)
+                    {
+                    self.ehSplitNormalEdges((IRFunc*)heldIn.get(h));
+                    m.funcs().add(heldIn.get(h));
+                    }
             self.parProposeOutline(m);
+            if (heldIn != (Array*)0)
+                for (u32 h = (u32)0; h < heldIn.count(); h = h + (u32)1)
+                    {
+                    IRFunc* hf = (IRFunc*)heldIn.get(h);
+                    m.funcs().removeAt(m.funcs().indexOf((Object*)hf));
+                    self.ehJoinNormalEdges(hf);
+                    }
             _ppOutlined = true;
             self.libFallback(m, true);
             // No block made: the runtime the C path lowered for the blocks
@@ -1200,6 +1219,18 @@
             }
         _dfeReach = Map.withCapacity((u32)64);
         _dfeSlotsDone = new Map();
+        // The functions with handlers, held out while the passes run
+        // (Opt.run), are the program's too: what they call stays (a block the
+        // outliner made of one of their loops).
+        if (_held != (Array*)0)
+            for (u32 i = (u32)0; i < _held.count(); i = i + (u32)1)
+                {
+                IRFunc* hf = (IRFunc*)_held.get(i);
+                if (hf.name() != 0 && _dfeFns.get((Hashable*)hf.name()) == (Object*)0)
+                    _dfeFns.set((Hashable*)hf.name(), (Object*)hf);
+                if (hf.name() != 0)
+                    self.seed(m, reachable, work, hf.name());
+                }
 
         // `main` is the canonical entry, and a load-time constructor is a root
         // even though nothing calls it: the backend emits the constructor list
