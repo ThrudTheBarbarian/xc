@@ -159,6 +159,23 @@
             return false;
         if (E == (IRBlock*)0 || B.phis().count() != (u32)0 || E.phis().count() != (u32)0)
             return false;
+        // The body is entered from the header alone. The unroll splices the
+        // body out and puts its copies in its place, so any other branch into
+        // it (a switch's cleanup jumping into an outer loop's body, #1713)
+        // would be left aimed at a block no longer in the function.
+        for (u32 bi = (u32)0; bi < fn.blocks().count(); bi = bi + (u32)1)
+            {
+            IRBlock* pb = (IRBlock*)fn.blocks().get(bi);
+            if (pb == H || pb.term() == (IRInsn*)0)
+                continue;
+            Array* tops = pb.term().ops();
+            for (u32 k = (u32)0; k < tops.count(); k = k + (u32)1)
+                {
+                IROperand* to = (IROperand*)tops.get(k);
+                if (to.kind() == (u8)OPK_BLOCK && to.blk() == B)
+                    return false;
+                }
+            }
         if (B.insns().count() == (u32)0 || B.insns().count() > (u32)48)
             return false;
         // Call-free, and free of the horizontal reduces (which live in the exit
