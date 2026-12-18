@@ -401,6 +401,9 @@ further down.
 
 ### Slower
 
+- x86-64: a sum of bytes widened through 16 bits is up to about 20% slower
+  (string_scan), the cost of #1001's fix for 16-bit sums of large values; a
+  1.1.1 change restores the fast path when the values come from bytes.
 - **Known issue:** under the default `--par-style=auto`, a program whose loops
   auto considers but keeps serial still links the par runtime, so its binary
   is larger and it starts about 1.5 ms later on macOS; `--par-style=cpu`
