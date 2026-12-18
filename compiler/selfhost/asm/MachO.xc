@@ -3823,7 +3823,26 @@ class MachOSha256
         be32Into(a, lo);
         }
 
-    // The names by offset, then by name. Each is sorted as its offset in
+    // An assembler-local label: a branch or data label the assembly resolved
+    // (`L…`, `.L…`, and a split build's `__L<n>$…`). A linked image's symbol
+    // table leaves them out (#1708), as Apple's linker leaves out L names: a
+    // program's own symbols all start with `_`, and nothing reads a label
+    // once the image is linked. They were most of the table, four to an
+    // inline retain or release.
+    static bool isAsmLabel(String* nm)
+        {
+        if (nm.hasPrefix(String.withCString("L")) || nm.hasPrefix(String.withCString(".L")))
+            return true;
+        if (!nm.hasPrefix(String.withCString("__L")))
+            return false;
+        u32 i = (u32)3;
+        while (i < nm.byteLength() && nm.byteAt(i) >= (u8)'0' && nm.byteAt(i) <= (u8)'9')
+            i = i + (u32)1;
+        return i > (u32)3 && i < nm.byteLength() && nm.byteAt(i) == (u8)'$';
+        }
+
+    // The names a linked image's symbol table lists, by offset, then by name
+    // (assembler-local labels left out). Each is sorted as its offset in
     // eight hex digits followed by the name, whose plain order is that order;
     // an insertion sort over the names, two map lookups a comparison, took
     // minutes linking xcc itself (#63).
@@ -3835,6 +3854,8 @@ class MachOSha256
         for (u32 i = (u32)0; i < names.count(); i = i + (u32)1)
             {
             String* nm = (String*)names.get(i);
+            if (MachO.isAsmLabel(nm))
+                continue;
             String* k = new String();
             k.appendFormat("%08x", ((Number*)symbols.get((Hashable*)nm)).asU32());
             k.append(nm);

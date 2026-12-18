@@ -233,6 +233,22 @@ static NSDictionary<NSString*, NSData*>* _Nullable XTElfDwarfSections(BOOL isExe
 // RIP-relative operand with a trailing immediate, where the displacement is
 // more than 4 bytes from the end of the instruction.
 //
+// An assembler-local label: `.L…`, and a split build's `__L<n>$…`. A linked
+// image's symbol table leaves them out (#1708): nothing reads a label once the
+// image is linked. Not a bare `L…`, which in the ELF spelling is also a
+// class's (`Log$Codable$itab`). As the port's Elf64.isAsmLabel.
+static BOOL XTElfIsAsmLabel(NSString* n)
+    {
+    if ([n hasPrefix:@".L"])
+        return YES;
+    if (![n hasPrefix:@"__L"])
+        return NO;
+    NSUInteger i = 3, len = n.length;
+    while (i < len && [n characterAtIndex:i] >= '0' && [n characterAtIndex:i] <= '9')
+        i++;
+    return i > 3 && i < len && [n characterAtIndex:i] == '$';
+    }
+
 // Layout: ehdr | .text | .data | .rela.text | .rela.data | .symtab | .strtab
 //         | .shstrtab | section headers. The two RELA sections are emitted
 // even when empty so the section indices are fixed — a conditional section
@@ -2098,6 +2114,8 @@ static uint64_t sTailExtent;
         put8v(symtab, 0); // the null symbol
     for (NSString* n in [symbols.allKeys sortedArrayUsingSelector:@selector(compare:)])
         {
+        if (XTElfIsAsmLabel(n))
+            continue;
         BOOL inData = [dataSymbols containsObject:n];
         put32v(symtab, (uint32_t)strtab.length);
         [strtab appendData:[n dataUsingEncoding:NSUTF8StringEncoding]];
@@ -2397,8 +2415,10 @@ static uint64_t sTailExtent;
         SHF_EXECINSTR = 4,
         SHDR_SZ = 64
         };
-    NSArray<NSString*>* names =
-        [symbols.allKeys sortedArrayUsingSelector:@selector(compare:)];
+    NSMutableArray<NSString*>* names = [NSMutableArray array];
+    for (NSString* n in [symbols.allKeys sortedArrayUsingSelector:@selector(compare:)])
+        if (!XTElfIsAsmLabel(n))
+            [names addObject:n];
 
     // .text and .data are at these indices in the section list built below; the
     // symbols' st_shndx must name them, so the two are declared together rather

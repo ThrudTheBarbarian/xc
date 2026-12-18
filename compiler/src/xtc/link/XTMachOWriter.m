@@ -47,6 +47,34 @@ enum
     XS_ATTR_PURE_INSTRUCTIONS = 0x80000000u,
     XS_ATTR_SOME_INSTRUCTIONS = 0x400,
     };
+// An assembler-local label: a branch or data label the assembly resolved
+// (`L…`, `.L…`, and a split build's `__L<n>$…`). A linked image's symbol table
+// leaves them out (#1708), as Apple's linker leaves out L names: a program's
+// own symbols all start with `_`, and nothing reads a label once the image is
+// linked. As the port's MachO.isAsmLabel.
+static BOOL XTMachOIsAsmLabel(NSString* nm)
+    {
+    if ([nm hasPrefix:@"L"] || [nm hasPrefix:@".L"])
+        return YES;
+    if (![nm hasPrefix:@"__L"])
+        return NO;
+    NSUInteger i = 3, n = nm.length;
+    while (i < n && [nm characterAtIndex:i] >= '0' && [nm characterAtIndex:i] <= '9')
+        i++;
+    return i > 3 && i < n && [nm characterAtIndex:i] == '$';
+    }
+
+// The defined names a linked image's symbol table lists: every one but the
+// assembler-local labels.
+static NSArray<NSString*>* XTMachOImageSymbols(NSDictionary* symbols)
+    {
+    NSMutableArray<NSString*>* out = [NSMutableArray array];
+    for (NSString* nm in symbols)
+        if (!XTMachOIsAsmLabel(nm))
+            [out addObject:nm];
+    return out;
+    }
+
 // nlist
 enum
     {
@@ -2035,7 +2063,7 @@ static NSMutableDictionary<NSString*, NSDictionary*>* sTbdCache = nil;
     // offset — a text label at 0 and a data label at 0 always do — and leaving
     // that tie to `allKeys` would make the symbol table's order depend on how
     // the dictionary happened to hash.
-    NSArray* defNames = [symbols.allKeys sortedArrayUsingComparator:^(NSString* a, NSString* b) {
+    NSArray* defNames = [XTMachOImageSymbols(symbols) sortedArrayUsingComparator:^(NSString* a, NSString* b) {
       NSComparisonResult r = [symbols[a] compare:symbols[b]];
       return r != NSOrderedSame ? r : [a compare:b];
     }];
@@ -2851,7 +2879,7 @@ static NSMutableDictionary<NSString*, NSDictionary*>* sTbdCache = nil;
     // offset — a text label at 0 and a data label at 0 always do — and leaving
     // that tie to `allKeys` would make the symbol table's order depend on how
     // the dictionary happened to hash.
-    NSArray* defNames = [symbols.allKeys sortedArrayUsingComparator:^(NSString* a, NSString* b) {
+    NSArray* defNames = [XTMachOImageSymbols(symbols) sortedArrayUsingComparator:^(NSString* a, NSString* b) {
       NSComparisonResult r = [symbols[a] compare:symbols[b]];
       return r != NSOrderedSame ? r : [a compare:b];
     }];

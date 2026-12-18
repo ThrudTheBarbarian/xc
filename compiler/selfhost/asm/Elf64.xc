@@ -1352,7 +1352,8 @@ class ElfSharedInfo
         Array* defNames = new Array();
         Array* dk = symbols.allKeys();
         for (u32 i = (u32)0; i < dk.count(); i = i + (u32)1)
-            defNames.add(dk.get(i));
+            if (!Elf64.isAsmLabel((String*)dk.get(i)))
+                defNames.add(dk.get(i));
         Elf64.sortStrings(defNames);
         Data* strtab = new Data();
         strtab.appendByte((u8)0);
@@ -2349,6 +2350,8 @@ class ElfSharedInfo
         for (u32 i = (u32)0; i < names.count(); i = i + (u32)1)
             {
             String* n = (String*)names.get(i);
+            if (Elf64.isAsmLabel(n))
+                continue;
             bool inData = Elf64.inSet(dataSet, n);
             u32 nameOff = strtab.length();
             strInto(strtab, n);
@@ -2502,6 +2505,23 @@ class ElfSharedInfo
         DwarfWriter.functionsOf(symbols, dataSyms, String.withCString(""), textLen, names, offs);
         dwarf.build((u64)textAddr, textLen, names, offs, (u32)1, (u32)6);
         return dwarf;
+        }
+
+    // An assembler-local label: `.L…`, and a split build's `__L<n>$…`. A
+    // linked image's symbol table leaves them out (#1708): nothing reads a
+    // label once the image is linked, and they were most of the table, four
+    // to an inline retain or release. Not a bare `L…`, which in the ELF
+    // spelling is also a class's (`Log$Codable$itab`).
+    static bool isAsmLabel(String* nm)
+        {
+        if (nm.hasPrefix(String.withCString(".L")))
+            return true;
+        if (!nm.hasPrefix(String.withCString("__L")))
+            return false;
+        u32 i = (u32)3;
+        while (i < nm.byteLength() && nm.byteAt(i) >= (u8)'0' && nm.byteAt(i) <= (u8)'9')
+            i = i + (u32)1;
+        return i > (u32)3 && i < nm.byteLength() && nm.byteAt(i) == (u8)'$';
         }
 
     static Array* sortedNames(Map* symbols)
