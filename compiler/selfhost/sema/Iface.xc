@@ -1205,6 +1205,9 @@ class JsonVal
             // here. As the reference.
             if (c.memberBool((u8*)"instantiated"))
                 cd.setUsedByNew();
+            // Its library defines its $dealloc (#1707).
+            if (c.memberBool((u8*)"dealloc"))
+                cd.setHasDealloc();
             JsonVal* ivs = c.member((u8*)"ivars");
             if (ivs != 0)
                 {
