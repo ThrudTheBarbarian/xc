@@ -660,6 +660,22 @@ class ParMMScan
             self.errorAtNode(msg, (Node*)_classDecls.get((Hashable*)cls));
             return;
             }
+        // Every block --par-style=auto's, and every one demoted: the driver
+        // builds the unit again without the runtime (#1709). As the reference.
+        u32 blocks = (u32)0;
+        u32 demoted = (u32)0;
+        for (u32 i = (u32)0; i < _m.funcs().count(); i = i + (u32)1)
+            {
+            IRFunc* f = (IRFunc*)_m.funcs().get(i);
+            if (f.parKernel() != (u8)PARK_BLOCK || !f.name().hasSuffix(String.withCString("$run")))
+                continue;
+            String* cls = f.name().substringBytes((u32)0, f.name().byteLength() - (u32)4);
+            blocks = blocks + (u32)1;
+            if (parIsAutoBlock(cls.substringBytes((u32)8, cls.byteLength() - (u32)8))
+                && _parSerial != (Set*)0 && _parSerial.contains((Hashable*)cls))
+                demoted = demoted + (u32)1;
+            }
+        _parAllAutoDemoted = blocks > (u32)0 && demoted == blocks;
         self.parResolveKept();
         }
 
