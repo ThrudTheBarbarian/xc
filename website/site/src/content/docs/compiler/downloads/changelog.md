@@ -407,6 +407,9 @@ further down.
 - perlin on the CPU is about 10% slower (16% on one core of an M3 Max):
   rewriting `x * 2.0` as `x + x` keeps two equal products apart. 1.1.1 fixes
   it.
+- C on a Cortex-A76 (Raspberry Pi 5): mandelbrot is about 24% slower, since
+  C multiply-adds now round as clang's (#966) and a product they share is
+  computed twice; 1.1.1 shares it again.
 - **Known issue:** under the default `--par-style=auto`, a program whose loops
   auto considers but keeps serial still links the par runtime, so its binary
   is larger and it starts about 1.5 ms later on macOS; `--par-style=cpu`
