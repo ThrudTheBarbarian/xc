@@ -73,16 +73,16 @@ AMD Ryzen 9 9955HX (16 cores, 32 threads), Linux, its integrated Radeon 610M (2 
 
 ### Intel Core i5-14500 with an RTX 5070
 
-Intel Core i5-14500 (14 cores, 20 threads), Linux, an NVIDIA RTX 5070 through CUDA and Vulkan (from 0.88) (ms; best of eight runs; measured with 1.0.4)
+Intel Core i5-14500 (14 cores, 20 threads), Linux, an NVIDIA RTX 5070 through CUDA and Vulkan (from 0.88) (ms; best of eight runs)
 
 | benchmark | one thread | all threads | GPU | Vulkan | all devices | `auto` | GPU vs all threads | GPU's first run | Vulkan's first run |
 |---|---|---|---|---|---|---|---|---|---|
-| [`mandelbrot`](/compiler/benchmark-sources/#mandelbrot) | 102 | 8.4 | 199 µs | 250 µs | 236 µs | 199 µs | 42× faster | 122 | 121 |
-| [`md5`](/compiler/benchmark-sources/#md5) | 647 | 61.8 | 1.5 | 2.5 | 1.7 | 1.5 | 42× faster | 215 | 119 |
-| [`md5_mask`](/compiler/benchmark-sources/#md5_mask) | 526 | 48.6 | 1.2 | 2.1 | 1.3 | 1.2 | 39× faster | 124 | 122 |
-| [`nbody`](/compiler/benchmark-sources/#nbody) | 18.5 | 3.4 | 369 µs | 344 µs | 398 µs | 369 µs | 9.2× faster | 122 | 114 |
-| [`perlin`](/compiler/benchmark-sources/#perlin) | 94.9 | 9.3 | 380 µs | 601 µs | 412 µs | 374 µs | 25× faster | 250 | 116 |
-| [`saxpy`](/compiler/benchmark-sources/#saxpy) | 4.3 | 2.5 | 6.3 | 14.7 | 2.6 | 2.5 | 2.6× slower | 11.0 | 27.3 |
+| [`mandelbrot`](/compiler/benchmark-sources/#mandelbrot) | 102 | 8.4 | 198 µs | 250 µs | 236 µs | 198 µs | 42× faster | 117 | 117 |
+| [`md5`](/compiler/benchmark-sources/#md5) | 647 | 62.1 | 1.5 | 2.6 | 1.7 | 1.5 | 42× faster | 121 | 114 |
+| [`md5_mask`](/compiler/benchmark-sources/#md5_mask) | 527 | 48.6 | 1.2 | 2.1 | 1.3 | 1.2 | 39× faster | 116 | 116 |
+| [`nbody`](/compiler/benchmark-sources/#nbody) | 18.5 | 3.0 | 367 µs | 269 µs | 397 µs | 366 µs | 8.2× faster | 154 | 114 |
+| [`perlin`](/compiler/benchmark-sources/#perlin) | 99.3 | 9.6 | 376 µs | 669 µs | 412 µs | 379 µs | 25× faster | 196 | 115 |
+| [`saxpy`](/compiler/benchmark-sources/#saxpy) | 4.4 | 2.6 | 6.3 | 14.5 | 2.7 | 2.5 | 2.5× slower | 10.8 | 27.4 |
 
 ### Raspberry Pi 5
 

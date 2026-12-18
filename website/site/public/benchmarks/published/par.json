@@ -2,22 +2,21 @@
  "mandel_deep": {
   "linuxgpu": {
    "auto": {
-    "best_us": 20294,
-    "first_us": 336538
+    "best_us": 20226,
+    "first_us": 315119
    },
    "checksum": "2738",
    "gpu": {
-    "best_us": 20296,
-    "first_us": 143154
+    "best_us": 20267,
+    "first_us": 141167
    },
    "gpus": {
-    "best_us": 20190,
-    "first_us": 325890
+    "best_us": 20106,
+    "first_us": 329401
    },
-   "measured_with": "1.0.4",
    "vulkan": {
-    "best_us": 29139,
-    "first_us": 161101
+    "best_us": 29874,
+    "first_us": 160005
    }
   },
   "mac": {
@@ -128,33 +127,32 @@
   "linuxgpu": {
    "all": {
     "best_us": 236,
-    "first_us": 286749
+    "first_us": 282118
    },
    "auto": {
-    "best_us": 199,
-    "first_us": 290109
+    "best_us": 198,
+    "first_us": 274938
    },
    "checksum": "199",
    "cpu": {
-    "best_us": 8405,
-    "first_us": 9231
+    "best_us": 8379,
+    "first_us": 9078
    },
    "gpu": {
-    "best_us": 199,
-    "first_us": 122392
+    "best_us": 198,
+    "first_us": 116769
    },
    "gpus": {
-    "best_us": 237,
-    "first_us": 344052
+    "best_us": 236,
+    "first_us": 288591
    },
-   "measured_with": "1.0.4",
    "serial": {
-    "best_us": 101516,
-    "first_us": 111644
+    "best_us": 101730,
+    "first_us": 111196
    },
    "vulkan": {
     "best_us": 250,
-    "first_us": 120696
+    "first_us": 117021
    }
   },
   "mac": {
@@ -289,33 +287,32 @@
   "linuxgpu": {
    "all": {
     "best_us": 1730,
-    "first_us": 290643
+    "first_us": 282373
    },
    "auto": {
-    "best_us": 1484,
-    "first_us": 289591
+    "best_us": 1482,
+    "first_us": 289293
    },
    "checksum": "2573682417",
    "cpu": {
-    "best_us": 61751,
-    "first_us": 62452
+    "best_us": 62064,
+    "first_us": 62533
    },
    "gpu": {
-    "best_us": 1484,
-    "first_us": 214887
+    "best_us": 1483,
+    "first_us": 120702
    },
    "gpus": {
-    "best_us": 1697,
-    "first_us": 293536
+    "best_us": 1699,
+    "first_us": 287914
    },
-   "measured_with": "1.0.4",
    "serial": {
-    "best_us": 647378,
-    "first_us": 650729
+    "best_us": 647469,
+    "first_us": 651442
    },
    "vulkan": {
-    "best_us": 2506,
-    "first_us": 118543
+    "best_us": 2558,
+    "first_us": 113985
    }
   },
   "mac": {
@@ -449,34 +446,33 @@
   },
   "linuxgpu": {
    "all": {
-    "best_us": 1346,
-    "first_us": 304042
+    "best_us": 1335,
+    "first_us": 284290
    },
    "auto": {
-    "best_us": 1239,
-    "first_us": 296975
+    "best_us": 1237,
+    "first_us": 282289
    },
    "checksum": "1683609514",
    "cpu": {
-    "best_us": 48650,
-    "first_us": 49276
+    "best_us": 48628,
+    "first_us": 49470
    },
    "gpu": {
-    "best_us": 1238,
-    "first_us": 124384
+    "best_us": 1237,
+    "first_us": 116309
    },
    "gpus": {
-    "best_us": 1354,
-    "first_us": 320359
+    "best_us": 1351,
+    "first_us": 283116
    },
-   "measured_with": "1.0.4",
    "serial": {
-    "best_us": 526418,
-    "first_us": 530756
+    "best_us": 526858,
+    "first_us": 531317
    },
    "vulkan": {
-    "best_us": 2121,
-    "first_us": 122093
+    "best_us": 2119,
+    "first_us": 115885
    }
   },
   "mac": {
@@ -610,34 +606,33 @@
   },
   "linuxgpu": {
    "all": {
-    "best_us": 398,
-    "first_us": 295337
+    "best_us": 397,
+    "first_us": 300144
    },
    "auto": {
-    "best_us": 369,
-    "first_us": 287020
+    "best_us": 366,
+    "first_us": 276569
    },
    "checksum": "42",
    "cpu": {
-    "best_us": 3409,
-    "first_us": 7315
+    "best_us": 3001,
+    "first_us": 3859
    },
    "gpu": {
-    "best_us": 369,
-    "first_us": 121811
+    "best_us": 367,
+    "first_us": 154309
    },
    "gpus": {
     "best_us": 397,
-    "first_us": 300539
+    "first_us": 299406
    },
-   "measured_with": "1.0.4",
    "serial": {
-    "best_us": 18513,
-    "first_us": 32520
+    "best_us": 18510,
+    "first_us": 22204
    },
    "vulkan": {
-    "best_us": 344,
-    "first_us": 113928
+    "best_us": 269,
+    "first_us": 114207
    }
   },
   "mac": {
@@ -772,33 +767,32 @@
   "linuxgpu": {
    "all": {
     "best_us": 412,
-    "first_us": 283410
+    "first_us": 295558
    },
    "auto": {
-    "best_us": 374,
-    "first_us": 289700
+    "best_us": 379,
+    "first_us": 279878
    },
    "checksum": "243",
    "cpu": {
-    "best_us": 9330,
-    "first_us": 9823
+    "best_us": 9576,
+    "first_us": 10199
    },
    "gpu": {
-    "best_us": 380,
-    "first_us": 249732
+    "best_us": 376,
+    "first_us": 196423
    },
    "gpus": {
-    "best_us": 404,
-    "first_us": 346661
+    "best_us": 408,
+    "first_us": 285780
    },
-   "measured_with": "1.0.4",
    "serial": {
-    "best_us": 94854,
-    "first_us": 106883
+    "best_us": 99272,
+    "first_us": 103121
    },
    "vulkan": {
-    "best_us": 601,
-    "first_us": 116216
+    "best_us": 669,
+    "first_us": 115111
    }
   },
   "mac": {
@@ -932,34 +926,33 @@
   },
   "linuxgpu": {
    "all": {
-    "best_us": 2646,
-    "first_us": 9993
+    "best_us": 2732,
+    "first_us": 4777
    },
    "auto": {
-    "best_us": 2549,
+    "best_us": 2545,
     "first_us": 2732
    },
    "checksum": "3011510272",
    "cpu": {
-    "best_us": 2467,
-    "first_us": 2782
+    "best_us": 2552,
+    "first_us": 2753
    },
    "gpu": {
-    "best_us": 6310,
-    "first_us": 11041
+    "best_us": 6265,
+    "first_us": 10761
    },
    "gpus": {
-    "best_us": 6324,
-    "first_us": 10949
+    "best_us": 6331,
+    "first_us": 11128
    },
-   "measured_with": "1.0.4",
    "serial": {
-    "best_us": 4313,
-    "first_us": 4467
+    "best_us": 4375,
+    "first_us": 4786
    },
    "vulkan": {
-    "best_us": 14703,
-    "first_us": 27282
+    "best_us": 14461,
+    "first_us": 27388
    }
   },
   "mac": {
