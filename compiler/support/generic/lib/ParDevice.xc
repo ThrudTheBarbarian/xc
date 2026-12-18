@@ -741,6 +741,7 @@ class ParDevice
     {
     static i32 _mode;            // XC_PAR: 0 unread, 1 cpu, 2 gpu, 3 auto, 4 unset
     static Settings* _store;     // the program's settings store, opened on first use
+    static bool _storePurged;    // ...and purged of other versions' records, by store()
     static String* _hw;          // the hardware key (hex), once the GPU is known
     // _hw is the last run's key (par.hw.last), taken without asking the GPU
     // anything, for runs its learned choices keep on the CPU (#1549); a run
@@ -993,22 +994,54 @@ class ParDevice
 
     static Settings* store(void)
         {
+        // Not while the warm-up thread has it (Par.warmDecided).
+        Par.warmDecided();
         if (_store == (Settings*)0)
+            _store = openStore();
+        // Purged here, on the thread that uses the store, and never on the
+        // warm-up thread: a purge may write the store back, and the process
+        // may end at any instant while that thread runs (a trap, an exit).
+        if (!_storePurged)
             {
-            String* name = String.withCString("xc-program");
-            Array* av = Process.arguments();
-            if (av != (Array*)0 && av.count() > (u32)0)
-                {
-                String* a0 = ((String*)av.get((u32)0)).lastPathComponent();
-                if (a0.hasSuffix(String.withCString(".exe")))
-                    a0 = a0.substringBytes((u32)0, a0.byteLength() - (u32)4);
-                if (a0.byteLength() > (u32)0)
-                    name = a0;
-                }
-            _store = Settings.standard(name);
+            _storePurged = true;
             purge(_store);
             }
         return _store;
+        }
+
+    // The store for the warm-up thread, while it decides (ParWarmUp.run):
+    // opened and read, never purged or written there, so the process may end
+    // at any instruction of that thread and leave the store as it was.
+    // store() purges it on first use.
+    static Settings* warmStore(void)
+        {
+        if (_store == (Settings*)0)
+            _store = openStore();
+        return _store;
+        }
+
+    static Settings* openStore(void)
+        {
+        String* name = String.withCString("xc-program");
+        Array* av = Process.arguments();
+        if (av != (Array*)0 && av.count() > (u32)0)
+            {
+            String* a0 = ((String*)av.get((u32)0)).lastPathComponent();
+            if (a0.hasSuffix(String.withCString(".exe")))
+                a0 = a0.substringBytes((u32)0, a0.byteLength() - (u32)4);
+            if (a0.byteLength() > (u32)0)
+                name = a0;
+            }
+        return Settings.standard(name);
+        }
+
+    // The environment's no to a warm-up, which main reads without opening the
+    // store: XC_PAR_WARMUP=0 or XC_PAR=cpu.
+    static bool warmUpRefused(void)
+        {
+        if (Platform.env(String.withCString("XC_PAR_WARMUP")).equals(String.withCString("0")))
+            return true;
+        return Platform.env(String.withCString("XC_PAR")).equals(String.withCString("cpu"));
         }
 
     // Whether opening the GPU early, in the background, would pay (#230): the
@@ -1016,16 +1049,16 @@ class ParDevice
     // a block to one (par.<block> = gpu), or auto has learned a size from
     // which the GPU wins for some block. Never with XC_PAR=cpu or
     // XC_PAR_WARMUP=0.
-    static bool warmUpWanted(void)
+    // Runs on the warm-up thread (ParWarmUp.run), given the store it opened.
+    // The learned records it reads carry this compiler's version (keyHead), so
+    // a store not yet purged gives the same answer.
+    static bool warmUpWanted(Settings* st)
         {
-        if (Platform.env(String.withCString("XC_PAR_WARMUP")).equals(String.withCString("0")))
+        if (warmUpRefused())
             return false;
         String* env = Platform.env(String.withCString("XC_PAR"));
-        if (env.equals(String.withCString("cpu")))
-            return false;
         if (env.equals(String.withCString("gpu")) || env.equals(String.withCString("gpus")) || env.equals(String.withCString("all")))
             return true;
-        Settings* st = ParDevice.store();
         if (st == (Settings*)0)
             return false;
         String* learned = keyHead("learned");
@@ -2954,7 +2987,8 @@ class ParDevice
 #endif
         }
 
-    // The drain at the process's end, set once.
+    // The drain at the process's end, set once: par's deferred GPU runs
+    // finish, and a warm-up still deciding is called off (Par.warmCancel).
     static void deferHookExit(void)
         {
 #if ARCH_arm64 || ARCH_x86_64 || OS_windows
@@ -4718,6 +4752,7 @@ class ParDeferExit
     {
     void drain(void)
         {
+        Par.warmCancel();
         ParDevice.deferDrain();
         }
     }

@@ -611,7 +611,9 @@ class ParFnChunkBase : ParFnChunk
 i64 gParWarmStart;
 i64 gParWarmOpenUs;
 #if (ARCH_arm64 && !OS_ios) || ARCH_x86_64
-// The background opening of the GPU (#230): 0 none, 1 opening, 2 open.
+// The background opening of the GPU (#230): 0 none, 1 opening, 2 open, 3
+// deciding (on macOS, the warm-up thread is reading the settings that say
+// whether to open it; main does not wait for them).
 i32 gParWarmState;
 // Marks the opening for the runtime, whose exit paths wait while it lasts: an
 // exit() inside the driver's set-up crashes Mesa's Vulkan (#1283), and
@@ -621,6 +623,33 @@ class ParWarmUp
     {
     void run(void)
         {
+#if OS_macos
+        // On macOS whether to open the GPU at all is decided here, off main:
+        // the settings it reads come through CFPreferences, a round trip to
+        // cfprefsd that cost every start 1.5 ms (#1709). The state stays 3
+        // (deciding) until it has decided, so nothing else uses the store
+        // meanwhile. The store is only read here (ParDevice.warmStore): the
+        // process may end at any instruction of this thread, by a trap or an
+        // exit that does not wait, and leaves the store as it was.
+        Settings* st = ParDevice.warmStore();
+        bool want = ParDevice.warmUpWanted(st);
+        // Exit waits only while this is marked (#1283), so it is marked before
+        // a driver is opened, and that goes ahead only if the process's end
+        // has not called the warm-up off already (Par.warmCancel, from the
+        // exit drain, which then waits).
+        _xtc_warm_busy((i32)1);
+        if (_xt_atomic_load_i32((pointer)&gParWarmState) != (i32)3)
+            {
+            _xtc_warm_busy((i32)0);
+            return;
+            }
+        gParWarmStart = ParDevice.nowUs();
+        if (_xt_atomic_cas_i32((pointer)&gParWarmState, (i32)3, want ? (i32)1 : (i32)0) == (i32)0 || !want)
+            {
+            _xtc_warm_busy((i32)0);
+            return;
+            }
+#endif
         i64 t0 = ParDevice.nowUs();
         String* id = Par.gpuIdentity();
         i64 took = ParDevice.nowUs() - t0;
@@ -709,6 +738,14 @@ class Par
         }
 
     static void warmUp(void)
+        {
+        }
+
+    static void warmDecided(void)
+        {
+        }
+
+    static void warmCancel(void)
         {
         }
 
@@ -1101,6 +1138,7 @@ class Par
     static i32 warmGate(ParChunk* proto, i64 lo, i64 hi)
         {
 #if (ARCH_arm64 && !OS_ios) || ARCH_x86_64
+        Par.warmDecided();
         if (_xt_atomic_load_i32((pointer)&gParWarmState) != (i32)1)
             return (i32)0;
         if (ParDevice.warmCpuFits(proto, hi - lo))
@@ -1120,10 +1158,31 @@ class Par
         return (i32)0;
         }
 
+    // The process is ending: a warm-up still deciding does not open the GPU.
+    // Called from the exit drain, before exit waits for an opening.
+    static void warmCancel(void)
+        {
+#if (ARCH_arm64 && !OS_ios) || ARCH_x86_64
+        _xt_atomic_cas_i32((pointer)&gParWarmState, (i32)3, (i32)0);
+#endif
+        }
+
+    // Waits while the warm-up thread decides whether to open the GPU (state 3):
+    // a block, or the settings store, used before then sees what it would have
+    // seen had main decided (#1709). Returns at once in any other state.
+    static void warmDecided(void)
+        {
+#if (ARCH_arm64 && !OS_ios) || ARCH_x86_64
+        while (_xt_atomic_load_i32((pointer)&gParWarmState) == (i32)3)
+            _xt_thread_yield();
+#endif
+        }
+
     // Waits while the GPU is still opening in the background (#230).
     static void warmWait(ParChunk* proto)
         {
 #if (ARCH_arm64 && !OS_ios) || ARCH_x86_64
+        Par.warmDecided();
         if (_xt_atomic_load_i32((pointer)&gParWarmState) != (i32)1)
             return;
         i64 w0 = ParDevice.nowUs();
@@ -1359,11 +1418,21 @@ class Par
             _xtc_twin_set((i32)0);
 #endif
 #if (ARCH_arm64 && !OS_ios) || ARCH_x86_64
-        if (!ParDevice.warmUpWanted())
+        if (ParDevice.warmUpRefused())
+            return;
+#if OS_macos
+        // The settings are read on the warm-up thread (ParWarmUp.run), which
+        // costs less than reading them here. Elsewhere they are a file or the
+        // registry, cheaper to read than a thread is to start.
+        _xt_atomic_store_i32((pointer)&gParWarmState, (i32)3);
+        ParDevice.deferHookExit();
+#else
+        if (!ParDevice.warmUpWanted(ParDevice.store()))
             return;
         _xt_atomic_store_i32((pointer)&gParWarmState, (i32)1);
         _xtc_warm_busy((i32)1);
         gParWarmStart = ParDevice.nowUs();
+#endif
         ParWarmUp* w = new ParWarmUp();
         Thread.spawn(&w.run);
 #endif
