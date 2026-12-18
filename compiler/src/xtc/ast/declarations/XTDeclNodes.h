@@ -644,6 +644,10 @@ typedef NS_ENUM(NSInteger, XTPlacement) {
 |* method's own bank.
 \****************************************************************************/
 @property(nonatomic) BOOL usedByNew;
+/// A class whose module defines its `$dealloc`, written or generated. Set by
+/// the lowering, written to the interface, and read back on import, where the
+/// importer references that destructor instead of generating one (#1707).
+@property(nonatomic) BOOL hasDealloc;
 /****************************************************************************\
 |* Category / extension marker. `class Shape (Drawing) { … }` is a CATEGORY —
 |* methods only, merged into the class of that name. `class Shape () { … }` is

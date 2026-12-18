@@ -400,6 +400,11 @@ static BOOL namesBlockType(NSString *text, NSString *name) {
             // signs. Written only when true, so no other interface changes.
             if (c.usedByNew)
                 cd[@"instantiated"] = @YES;
+            // A class whose $dealloc this module defines, written or
+            // generated (#1707): a client references it rather than
+            // generating its own. Only when true.
+            if (c.hasDealloc)
+                cd[@"dealloc"] = @YES;
             if (outlets.count || actions.count) {
                 cd[@"designable"] = @YES;
                 cd[@"outlets"]    = outlets;

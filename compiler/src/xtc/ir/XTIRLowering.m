@@ -25019,6 +25019,7 @@ static void xtCollectAsmIdentifiers(NSString* line, NSMutableSet<NSString*>* out
         }
     if (userDealloc)
         {
+        cls.hasDealloc = YES;
         // Record whether the body already chains to super, so the teardown
         // doesn't auto-append a second super.dealloc() (Dog.dealloc).
         if ([self astCallsSuperDealloc:userDealloc.body])
@@ -25075,7 +25076,27 @@ static void xtCollectAsmIdentifiers(NSString* line, NSMutableSet<NSString*>* out
                 }
             }
         NSString* deallocSym = [NSString stringWithFormat:@"%@$dealloc", cls.className];
-        if ((hasStrongOwnIvar || ancestorHasDealloc) && ![self.module symbolForName:deallocSym])
+        // A class from a library whose interface says the library defines its
+        // $dealloc (#1707): that one is referenced, as a written one is, and
+        // no copy is generated here. An interface without the mark is read as
+        // before.
+        if (cls.isExternal && cls.hasDealloc && ![self.module symbolForName:deallocSym])
+            {
+            XTIRBlock* eentry = [[XTIRBlock alloc] init];
+            eentry.name = @"bb_entry";
+            XTIRFunction* efn = [[XTIRFunction alloc]
+                initWithName:deallocSym
+                  returnType:[self irTypeForASTTypeQuiet:[XTType voidType]]
+                  paramTypes:@[ info.selfPtrType, [XTIRType memoryType] ]
+                  entryBlock:eentry];
+            XTIRSymbol* esym = [XTIRSymbol functionWithName:deallocSym function:efn type:nil];
+            NSMutableDictionary* eattrs = [@{@"cloaked" : @NO, @"banked" : @NO} mutableCopy];
+            if (cls.importPackage.length)
+                eattrs[[@"pkg_" stringByAppendingString:cls.importPackage]] = @YES;
+            esym.attributes = eattrs;
+            [self.module addSymbol:esym];
+            }
+        else if ((hasStrongOwnIvar || ancestorHasDealloc) && ![self.module symbolForName:deallocSym])
             {
             XTIRBlock* dentry = [[XTIRBlock alloc] init];
             dentry.name = @"bb_entry";
@@ -25090,6 +25111,7 @@ static void xtCollectAsmIdentifiers(NSString* line, NSMutableSet<NSString*>* out
             if (!self.synthDeallocClasses)
                 self.synthDeallocClasses = [NSMutableSet set];
             [self.synthDeallocClasses addObject:cls.className];
+            cls.hasDealloc = YES;
             }
         }
     // Compact objects: the vtable's dealloc word names the class's $dealloc,

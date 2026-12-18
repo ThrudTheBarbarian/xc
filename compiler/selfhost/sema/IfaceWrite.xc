@@ -575,6 +575,11 @@ class IfaceWrite
             // reference.
             if (c.usedByNew())
                 out.appendCString("\"instantiated\": true, ");
+            // A class whose $dealloc this module defines, written or
+            // generated (#1707): a client references it rather than generating
+            // its own. Only when true.
+            if (c.hasDealloc())
+                out.appendCString("\"dealloc\": true, ");
 
             // Protocols ride on `extra` as a comma-separated list, "-" when
             // there are none — the shape Iface.xc's reader produces, so the

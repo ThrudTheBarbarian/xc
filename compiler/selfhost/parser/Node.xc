@@ -396,6 +396,7 @@ class Node
                          // EXTERNAL class — the extended class's name.
                          // Mirrors importedCategoryHost; nil elsewhere.
     bool _usedByNew;     // a class the program instantiates
+    bool _hasDealloc;    // a class whose $dealloc its module defines (#1707)
     bool _heapRecv;      // a method reached through a heap receiver…
     bool _stackRecv;     // …and one reached through a stack instance
 
@@ -446,6 +447,7 @@ class Node
         _slotSyms = (Array*)0;
         _vslots = (u32)0;
         _usedByNew = false;
+        _hasDealloc = false;
         _heapRecv = false;
         _stackRecv = false;
         }
@@ -628,6 +630,16 @@ class Node
     bool usedByNew(void)
         {
         return _usedByNew;
+        }
+    // A class whose module defines its $dealloc, written or generated: the
+    // interface says so, and an importer references that one (#1707).
+    bool hasDealloc(void)
+        {
+        return _hasDealloc;
+        }
+    void setHasDealloc(void)
+        {
+        _hasDealloc = true;
         }
     bool heapRecv(void)
         {
@@ -1160,6 +1172,7 @@ class Node
         n._category = _category;
         n._catHost = _catHost;
         n._usedByNew = _usedByNew;
+        n._hasDealloc = _hasDealloc;
         n._heapRecv = _heapRecv;
         n._stackRecv = _stackRecv;
         n._opPat = _opPat;
@@ -1220,6 +1233,7 @@ class Node
         _category = o._category;
         _catHost = o._catHost;
         _usedByNew = o._usedByNew;
+        _hasDealloc = o._hasDealloc;
         _heapRecv = o._heapRecv;
         _stackRecv = o._stackRecv;
         _opPat = o._opPat;
