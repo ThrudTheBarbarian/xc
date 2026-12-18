@@ -26,6 +26,10 @@ NS_ASSUME_NONNULL_BEGIN
 // -fbounds-check (full or light): --par-style=auto keeps a loop that checks
 // its subscripts a loop.
 + (void)setBoundsCheck:(BOOL)on;
+/// After checkModule: the module has blocks, all made by --par-style=auto, and
+/// every one was demoted to a serial run, so the unit needs no par runtime
+/// (#1709). Mirrored in the port.
++ (BOOL)allAutoDemoted;
 + (void)setEmitsWGSL:(BOOL)on;
 
 // NO when a block broke a rule; each such block has an error in `diag`.

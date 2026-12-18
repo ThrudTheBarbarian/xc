@@ -78,6 +78,7 @@ class FeOptions
     bool _parAuto;       // --par-style auto|threads|gpu (the default auto): a plain range loop becomes a par block where its shape allows
     u32 _parDeviceDefault; // --par-style's device for a block with no :device: 1 the CPU, 2 the GPU, 0 the run's choice
     bool _parAutoImport; // --par-style=auto wraps a loop in a program without Par.xc: import it
+    bool _parAutoDemoted; // …and par-check then demoted every block it made: the unit is parsed once more without the runtime (#1709)
     bool _tensorImport;  // the unit uses a tensor type: TensorStorage.xc is imported
     bool _classArenaImport; // m68k: the unit takes `&arr[i]`, so ClassArena.xc is imported (#636)
     bool _parMatmul;     // a grid block may be a matrix product: PAR_MATMUL is 1
@@ -177,6 +178,7 @@ class FeOptions
         _parAuto = true;
         _parDeviceDefault = (u32)0;
         _parAutoImport = false;
+        _parAutoDemoted = false;
         _tensorImport = false;
         _classArenaImport = false;
         _parMatmul = false;
@@ -601,6 +603,14 @@ class FeOptions
     void setParAutoImport(bool b)
         {
         _parAutoImport = b;
+        }
+    bool parAutoDemoted(void)
+        {
+        return _parAutoDemoted;
+        }
+    void setParAutoDemoted(bool b)
+        {
+        _parAutoDemoted = b;
         }
     bool tensorImport(void)
         {
@@ -1189,7 +1199,7 @@ class FeOptions
         // import the par runtime: import it, and start again. Only then, so a
         // program with nothing to wrap does not pay for the runtime (3 s and
         // 380 KB for a small one), and only where the target has it.
-        if (parser.parAutoWantsRuntime() && !o.parAutoImport() && parRuntimeAvailable(o))
+        if (parser.parAutoWantsRuntime() && !o.parAutoImport() && !o.parAutoDemoted() && parRuntimeAvailable(o))
             {
             o.setParAutoImport(true);
             return Frontend.lowerUnit(o);
@@ -1473,12 +1483,18 @@ class FeOptions
                 }
             return Frontend.lowerUnit(o);
             }
-        Frontend.printAutoTrace(parser);
+        // The pass after a demotion (#1709) prints no warning or trace line:
+        // the pass before it printed them, for the same source.
+        bool quiet = o.parAutoDemoted();
+        if (!quiet)
+            Frontend.printAutoTrace(parser);
+        if (quiet)
+            early.removeAll();
         Frontend.flushEarly(early);
         // SEMA warnings — same shape and same suppression as the parser's
         // ("<category>\t<text>"), and printed BEFORE the error check so a
         // warning about the code that then failed still reaches the reader.
-        for (u32 w = (u32)0; w < sema.warnings().count(); w = w + (u32)1)
+        for (u32 w = (u32)0; !quiet && w < sema.warnings().count(); w = w + (u32)1)
             {
             String* raw = (String*)sema.warnings().get(w);
             u32 tab = (u32)0;
@@ -1511,7 +1527,7 @@ class FeOptions
         // write their artefact to stdout and the differentials compare it byte
         // for byte, so a warning landing in the middle of one would read as a
         // divergence in whichever file happened to warn.
-        if (o.analyze())
+        if (o.analyze() && !quiet)
             {
             Analyze* an = new Analyze();
             an.run(program);
@@ -1773,6 +1789,19 @@ class FeOptions
                            && kr.os().equals(String.withCString("linux")));
         lower.setVtable(sema.vtable());
         IRModule* mod = lower.run(program, moduleNameOf(o.input()));
+        // --par-style=auto imported the runtime for loops par-check has now
+        // demoted, every one: the unit needs no runtime. Its warnings are
+        // printed, and it is parsed once more without Par.xc, so it is the
+        // program --par-style=cpu builds: no runtime, no warm-up at start
+        // (#1709).
+        if (mod != (IRModule*)0 && o.parAutoImport() && !o.parAutoDemoted() && lower.parAllAutoDemoted()
+            && lower.errors().count() == (u32)0 && !lower.failed())
+            {
+            Frontend.printLowerWarnings(o, lower);
+            o.setParAutoImport(false);
+            o.setParAutoDemoted(true);
+            return Frontend.lowerUnit(o);
+            }
         if (mod != (IRModule*)0)
             {
             Array* syms = mod.syms();
@@ -1813,18 +1842,9 @@ class FeOptions
         // their own; they must not take the last statement's.
         IRDbg.clearCurrent();
         o.setCallSites(lower.callSites());
-        // Lowering warnings, "<category>\t<text>" as the parser's are, and
-        // printed even when the lowering then fails.
-        for (u32 w = (u32)0; w < lower.warnings().count(); w = w + (u32)1)
-            {
-            String* raw = (String*)lower.warnings().get(w);
-            u32 tab = (u32)0;
-            while (tab < raw.byteLength() && raw.byteAt(tab) != (u8)9)
-                tab = tab + (u32)1;
-            if (o.warningSuppressed(raw.substringBytes((u32)0, tab)))
-                continue;
-            Frontend.printDiagnostic(raw.substringBytes(tab + (u32)1, raw.byteLength() - tab - (u32)1));
-            }
+        // Lowering warnings, printed even when the lowering then fails.
+        if (!quiet)
+            Frontend.printLowerWarnings(o, lower);
         if (lower.errors().count() > (u32)0)
             {
             for (u32 e = (u32)0; e < lower.errors().count(); e = e + (u32)1)
@@ -1912,6 +1932,21 @@ class FeOptions
         String* held = String.withCString(diagnostic ? "D" : "R");
         held.append(msg);
         early.add((Object*)held);
+        }
+
+    // Lowering warnings, "<category>\t<text>" as the parser's are.
+    static void printLowerWarnings(FeOptions* o, Lower* lower)
+        {
+        for (u32 w = (u32)0; w < lower.warnings().count(); w = w + (u32)1)
+            {
+            String* raw = (String*)lower.warnings().get(w);
+            u32 tab = (u32)0;
+            while (tab < raw.byteLength() && raw.byteAt(tab) != (u8)9)
+                tab = tab + (u32)1;
+            if (o.warningSuppressed(raw.substringBytes((u32)0, tab)))
+                continue;
+            Frontend.printDiagnostic(raw.substringBytes(tab + (u32)1, raw.byteLength() - tab - (u32)1));
+            }
         }
 
     static void flushEarly(Array* early)
