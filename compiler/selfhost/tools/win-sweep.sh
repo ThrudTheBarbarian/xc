@@ -4,6 +4,12 @@
 # Exits 1 when any fixture differs, or when fewer than MIN_FIXTURES (default 700)
 # were compared. SHARD_I/SHARD_N: compare only every Nth fixture (index mod N ==
 # I), so hosts can split the sweep; MIN_FIXTURES is then shared out by N.
+
+# The other driver has no cross-function par fusion (#147): blocks that
+# inlining makes neighbours are compared here unfused. xcc's fused blocks are
+# compared xcc against xcc by the before/after sweeps, and checked by their
+# fixtures' expected output and tests/par/fuse-inline.sh.
+export XC_PAR_FUSE_INLINE=0
 XC_PLAT=${XC_PLAT:-$( [ "$(uname -s)" = Darwin ] && echo osx || echo linux )}
 cd "$(dirname "$0")/../.." || exit 1
 J=${GATE_SHARDS:-$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)}

@@ -17,6 +17,12 @@
 # well. Found while porting the device fold (bug 645): the port's fold entry
 # point emitted one extra OpAccessChain a tree level and the modules differed by
 # 80 words, with both validating and both computing the right answer.
+
+# The other driver has no cross-function par fusion (#147): blocks that
+# inlining makes neighbours are compared here unfused. xcc's fused blocks are
+# compared xcc against xcc by the before/after sweeps, and checked by their
+# fixtures' expected output and tests/par/fuse-inline.sh.
+export XC_PAR_FUSE_INLINE=0
 XC_PLAT=${XC_PLAT:-$( [ "$(uname -s)" = Darwin ] && echo osx || echo linux )}
 XC_HOST_ARCH=${XC_HOST_ARCH:-$( case "$(uname -m)" in (arm64|aarch64) echo arm64 ;; (*) echo x86_64 ;; esac )}
 _root=$(git -C "$(dirname "$0")" rev-parse --show-toplevel 2>/dev/null)

@@ -21,6 +21,12 @@
 # XCC_DIFF_FLAGS adds options to both drivers' command lines, e.g.
 # XCC_DIFF_ARCHS=xt6502 XCC_DIFF_FLAGS="--xtc-stack -Fmb 50".
 set -u
+
+# The other driver has no cross-function par fusion (#147): blocks that
+# inlining makes neighbours are compared here unfused. xcc's fused blocks are
+# compared xcc against xcc by the before/after sweeps, and checked by their
+# fixtures' expected output and tests/par/fuse-inline.sh.
+export XC_PAR_FUSE_INLINE=0
 FAILED=()   # each failure's line; set before any is added, since set -u refuses an unset array
 XC_PLAT=${XC_PLAT:-$( [ "$(uname -s)" = Darwin ] && echo osx || echo linux )}
 XC_HOST_ARCH=${XC_HOST_ARCH:-$( case "$(uname -m)" in (arm64|aarch64) echo arm64 ;; (*) echo x86_64 ;; esac )}
