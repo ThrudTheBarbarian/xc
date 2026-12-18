@@ -47,7 +47,10 @@
     // perlin doubles x and y each octave on that chain: 294.4 -> 293.2 ms on
     // one Raspberry Pi 5 core (#22). A product whose one use is an FAdd or
     // FSub stays a product, since the back ends may fuse that pair into a
-    // multiply-add under :goal(speed).
+    // multiply-add under :goal(speed). Every product of the same x by 2.0 goes
+    // the same way: all become x + x if any may, so equal products stay one
+    // value (a product kept for fusion beside an x + x made both be computed:
+    // perlin's grad(), `c ? 0.0f - 2.0f * v : 2.0f * v`, 9% slower).
     final void simpDoubleFn(IRFunc* fn)
         {
         Map* defOf = self.defMapAll(fn);
@@ -68,6 +71,10 @@
                     }
                 }
             }
+        // Pass 0 notes each x with a product that may become x + x; pass 1
+        // rewrites every product of those x.
+        Map* doubled = new Map();
+        for (u32 pass = (u32)0; pass < (u32)2; pass = pass + (u32)1)
         for (u32 b = (u32)0; b < fn.blocks().count(); b = b + (u32)1)
             {
             IRBlock* bb = (IRBlock*)fn.blocks().get(b);
@@ -89,12 +96,20 @@
                     x = o1;
                 if (x == (IROperand*)0 || x.kind() != (u8)OPK_USE || x.val() == (IRValue*)0)
                     continue;
-                if (countOf(uses, n.res()) == (u32)1)
+                if (pass == (u32)0)
                     {
-                    IRInsn* u = (IRInsn*)user.get((Hashable*)n.res());
-                    if (u != (IRInsn*)0 && (u.isOp(opFAdd) || u.isOp(opFSub)))
-                        continue;
+                    bool kept = false;
+                    if (countOf(uses, n.res()) == (u32)1)
+                        {
+                        IRInsn* u = (IRInsn*)user.get((Hashable*)n.res());
+                        kept = u != (IRInsn*)0 && (u.isOp(opFAdd) || u.isOp(opFSub));
+                        }
+                    if (!kept)
+                        doubled.set((Hashable*)x.val(), (Object*)n);
+                    continue;
                     }
+                if (doubled.get((Hashable*)x.val()) == (Object*)0)
+                    continue;
                 IRInsn* a = IRInsn.with(String.withCString("FAdd"));
                 a.copyDbg(n);
                 a.setRes(n.res());

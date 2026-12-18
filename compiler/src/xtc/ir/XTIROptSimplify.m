@@ -63,7 +63,9 @@ static int64_t simpWrap(int64_t v, XTIRType* t)
 // `x * 2.0` is `x + x`: the same value for every float (NaN, infinities and
 // -0 alike), and an add is the shorter latency (#22). A product whose one use
 // is an FAdd or FSub stays a product, since the back ends may fuse that pair
-// into a multiply-add under :goal(speed). As the port's simpDoubleFn.
+// into a multiply-add under :goal(speed). Every product of the same x by 2.0
+// goes the same way: all become x + x if any may, so equal products stay one
+// value. As the port's simpDoubleFn.
 static BOOL simpFConst(XTIROperand* o, NSDictionary<NSNumber*, XTIRInsn*>* defOf,
                        NSDictionary<NSNumber*, NSNumber*>* repl, double* out);
 
@@ -99,6 +101,10 @@ static BOOL simpFConst(XTIROperand* o, NSDictionary<NSNumber*, XTIRInsn*>* defOf
                     [uses addObject:@(o.valueId)];
         }
     NSDictionary<NSNumber*, NSNumber*>* repl = @{};
+    // Pass 0 notes each x with a product that may become x + x; pass 1
+    // rewrites every product of those x.
+    NSMutableSet<NSNumber*>* doubled = [NSMutableSet set];
+    for (int pass = 0; pass < 2; pass++)
     for (XTIRBlock* bb in fn.blocks)
         {
         for (NSUInteger i = 0; i < bb.instructions.count; i++)
@@ -117,12 +123,20 @@ static BOOL simpFConst(XTIROperand* o, NSDictionary<NSNumber*, XTIRInsn*>* defOf
                 x = n.operands[1];
             if (!x || x.kind != XTIROperandKindUse)
                 continue;
-            if ([uses countForObject:@(n.result.valueId)] == 1)
+            if (pass == 0)
                 {
-                XTIRInsn* u = user[@(n.result.valueId)];
-                if (u && (u.opcode == XTIROpFAdd || u.opcode == XTIROpFSub))
-                    continue;
+                BOOL kept = NO;
+                if ([uses countForObject:@(n.result.valueId)] == 1)
+                    {
+                    XTIRInsn* u = user[@(n.result.valueId)];
+                    kept = u && (u.opcode == XTIROpFAdd || u.opcode == XTIROpFSub);
+                    }
+                if (!kept)
+                    [doubled addObject:@(x.valueId)];
+                continue;
                 }
+            if (![doubled containsObject:@(x.valueId)])
+                continue;
             bb.instructions[i] = [[XTIRInsn alloc] initWithOpcode:XTIROpFAdd
                                                            result:n.result
                                                          operands:@[ [XTIROperand useWithValueId:x.valueId],
