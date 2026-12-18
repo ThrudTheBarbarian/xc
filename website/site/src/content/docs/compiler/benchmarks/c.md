@@ -82,30 +82,30 @@ Milliseconds; the median of up to fifteen runs:
 
 | benchmark | xcc | GCC | clang | xcc against GCC | xcc against clang |
 |---|---|---|---|---|---|
+| `mandel_deep` | 61931 | 127666 | 132470 | **2.1× faster** | **2.1× faster** |
 | `mandelbrot` | 395 | 770 | 809 | **1.95× faster** | **2.0× faster** |
 | `md5` | 2868 | 5154 | 2913 | **1.80× faster** | **1.02× faster** |
 | `md5_mask` | 2321 | 4107 | 2386 | **1.77× faster** | **1.03× faster** |
 | `nbody` | 94.9 | 108 | 97.2 | **1.13× faster** | **1.02× faster** |
 | `perlin` | 293 | 286 | 339 | **1.03× slower** | **1.16× faster** |
 | `saxpy` | 29.8 | 30.4 | 29.1 | **1.02× faster** | **1.02× slower** |
-| `mandel_deep` | pending | | | | |
-| geometric mean | | | | **1.38× faster** | **1.16× faster** |
+| geometric mean | | | | **1.46× faster** | **1.27× faster** |
 
 ### Every thread
 
 xcc `--par-style=auto`, GCC and clang with OpenMP, milliseconds. xcc is ahead
-of both on 4 of the 6:
+of both on 5 of the 7:
 
 | benchmark | xcc | GCC | clang | xcc against GCC | xcc against clang |
 |---|---|---|---|---|---|
+| `mandel_deep` | 16811 | 31948 | 34010 | **1.90× faster** | **2.0× faster** |
 | `mandelbrot` | 105 | 193 | 203 | **1.83× faster** | **1.93× faster** |
 | `md5` | 717 | 1296 | 732 | **1.81× faster** | **1.02× faster** |
 | `md5_mask` | 580 | 1027 | 598 | **1.77× faster** | **1.03× faster** |
 | `nbody` | 23.8 | 26.9 | 24.1 | **1.13× faster** | **1.01× faster** |
 | `perlin` | 73.6 | 71.6 | 88.2 | **1.03× slower** | **1.20× faster** |
 | `saxpy` | 34.8 | 34.6 | 34.2 | **1.01× slower** | **1.02× slower** |
-| `mandel_deep` | pending | | | | |
-| geometric mean | | | | **1.36× faster** | **1.16× faster** |
+| geometric mean | | | | **1.43× faster** | **1.25× faster** |
 
 On the Pi, xcc's escape vectoriser runs `mandelbrot`'s and `mandel_deep`'s
 per-pixel loop four pixels at a time in NEON, which neither GCC nor clang

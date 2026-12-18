@@ -70,30 +70,30 @@ Milliseconds; the median of up to fifteen runs:
 
 | benchmark | xcc | GCC | clang | xcc against GCC | xcc against clang |
 |---|---|---|---|---|---|
+| `mandel_deep` | 63308 | 127797 | 135955 | **2.0× faster** | **2.1× faster** |
 | `mandelbrot` | 402 | 774 | 821 | **1.93× faster** | **2.0× faster** |
 | `md5` | 2860 | 5154 | 2929 | **1.80× faster** | **1.02× faster** |
 | `md5_mask` | 2380 | 4126 | 2377 | **1.73× faster** | **the same** |
 | `nbody` | 95.0 | 92.8 | 95.6 | **1.02× slower** | **1.01× faster** |
 | `perlin` | 303 | 297 | 339 | **1.02× slower** | **1.12× faster** |
 | `saxpy` | 29.8 | 28.4 | 28.5 | **1.05× slower** | **1.05× slower** |
-| `mandel_deep` | pending | | | | |
-| geometric mean | | | | **1.33× faster** | **1.14× faster** |
+| geometric mean | | | | **1.41× faster** | **1.25× faster** |
 
 ### Every thread
 
 xcc `--par-style=auto`, GCC and clang with OpenMP, milliseconds. xcc is ahead
-of both on 2 of the 6:
+of both on 3 of the 7:
 
 | benchmark | xcc | GCC | clang | xcc against GCC | xcc against clang |
 |---|---|---|---|---|---|
+| `mandel_deep` | 16863 | 32187 | 33132 | **1.91× faster** | **1.96× faster** |
 | `mandelbrot` | 109 | 370 | 393 | **3.4× faster** | **3.6× faster** |
 | `md5` | 715 | 1293 | 729 | **1.81× faster** | **1.02× faster** |
 | `md5_mask` | 595 | 1027 | 593 | **1.73× faster** | **the same** |
 | `nbody` | 24.0 | 26.9 | 23.9 | **1.12× faster** | **the same** |
 | `perlin` | 76.3 | 75.6 | 85.7 | **1.01× slower** | **1.12× faster** |
 | `saxpy` | 35.9 | 35.8 | 35.6 | **the same** | **1.01× slower** |
-| `mandel_deep` | pending | | | | |
-| geometric mean | | | | **1.51× faster** | **1.26× faster** |
+| geometric mean | | | | **1.56× faster** | **1.35× faster** |
 
 ## How they were measured
 
