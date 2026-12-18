@@ -399,6 +399,13 @@ further down.
   once.
 - x86-64: a cast between two integer registers is one move.
 
+### Slower
+
+- **Known issue:** under the default `--par-style=auto`, a program whose loops
+  auto considers but keeps serial still links the par runtime, so its binary
+  is larger and it starts about 1.5 ms later on macOS; `--par-style=cpu`
+  avoids it. Fixed in 1.1.1 (#1709).
+
 ### UXKit
 
 UXKit's own archive gains, on its backends: `UXHTMLView`, `UXDocView` and
