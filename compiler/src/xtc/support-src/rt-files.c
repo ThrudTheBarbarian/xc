@@ -96,12 +96,15 @@ int32_t _xt_file_open(const char* path, const char* mode)
         return -1;
     if (append)
         SetFilePointerEx(h, 0, 0, 2); // FILE_END
+    // The table is shared by every thread (a program's own, and the par
+    // runtime's warm-up, #1709): a slot is claimed by compare-and-swap and
+    // given up by exchange, so two threads never share one.
     for (int i = 0; i < XT_MAX_FILES; i++)
-        if (!xt_files[i])
-            {
-            xt_files[i] = h;
+        {
+        void* e = 0;
+        if (__atomic_compare_exchange_n(&xt_files[i], &e, h, 0, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED))
             return i + 3;
-            }
+        }
     CloseHandle(h);
     return -1;
     }
@@ -109,7 +112,7 @@ static void* xt_handle(int32_t fd)
     {
     if (fd < 3 || fd >= XT_MAX_FILES + 3)
         return 0;
-    return xt_files[fd - 3];
+    return __atomic_load_n(&xt_files[fd - 3], __ATOMIC_SEQ_CST);
     }
 int32_t _xt_file_read(int32_t fd, uint8_t* buf, uint32_t n)
     {
@@ -133,11 +136,11 @@ int32_t _xt_file_write(int32_t fd, const uint8_t* buf, uint32_t n)
     }
 void _xt_file_close(int32_t fd)
     {
-    void* h = xt_handle(fd);
-    if (!h)
+    if (fd < 3 || fd >= XT_MAX_FILES + 3)
         return;
-    CloseHandle(h);
-    xt_files[fd - 3] = 0;
+    void* h = __atomic_exchange_n(&xt_files[fd - 3], (void*)0, __ATOMIC_ACQ_REL);
+    if (h)
+        CloseHandle(h);
     }
 int32_t _xt_file_size(const char* path)
     {

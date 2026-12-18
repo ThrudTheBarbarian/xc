@@ -4340,31 +4340,63 @@ _xtc_bank:                              // @_xtc_bank
 	.type	_xt_file_open,@function
 _xt_file_open:                          // @_xt_file_open
 // %bb.0:
-	str	x30, [sp, #-32]!                // 8-byte Folded Spill
-	stp	x20, x19, [sp, #16]             // 16-byte Folded Spill
-	mov	x19, xzr
-	adrp	x20, xt_files
-	add	x20, x20, :lo12:xt_files
-.Lrt_BB110_1:                              // =>This Inner Loop Header: Depth=1
-	ldr	x8, [x20, x19, lsl #3]
-	cbz	x8, .Lrt_BB110_3
-// %bb.2:                               //   in Loop: Header=BB110_1 Depth=1
-	add	x19, x19, #1
-	cmp	x19, #8
-	b.ne	.Lrt_BB110_1
-	b	.Lrt_BB110_5
-.Lrt_BB110_3:
+	str	x30, [sp, #-16]!                // 8-byte Folded Spill
 	bl	fopen
-	cbz	x0, .Lrt_BB110_5
+	cbz	x0, .Lrt_BB110_15
+// %bb.1:
+	adrp	x9, xt_files
+	add	x9, x9, :lo12:xt_files
+.Lrt_BB110_2:                              // =>This Inner Loop Header: Depth=1
+	ldaxr	x8, [x9]
+	cbnz	x8, .Lrt_BB110_5
+// %bb.3:                               //   in Loop: Header=BB110_2 Depth=1
+	stlxr	w8, x0, [x9]
+	cbnz	w8, .Lrt_BB110_2
 // %bb.4:
-	str	x0, [x20, x19, lsl #3]
-	b	.Lrt_BB110_6
+	mov	w9, wzr
+	cbnz	w9, .Lrt_BB110_14
+	b	.Lrt_BB110_16
 .Lrt_BB110_5:
-	mov	w19, #-1                        // =0xffffffff
-.Lrt_BB110_6:
-	mov	w0, w19
-	ldp	x20, x19, [sp, #16]             // 16-byte Folded Reload
-	ldr	x30, [sp], #32                  // 8-byte Folded Reload
+	mov	w8, wzr
+	mov	x10, xzr
+	clrex
+	b	.Lrt_BB110_8
+.Lrt_BB110_6:                              //   in Loop: Header=BB110_8 Depth=1
+	mov	w12, wzr
+	clrex
+.Lrt_BB110_7:                              //   in Loop: Header=BB110_8 Depth=1
+	cmp	w12, #0
+	csel	w8, w10, w8, ne
+	cbnz	w12, .Lrt_BB110_13
+.Lrt_BB110_8:                              // =>This Loop Header: Depth=1
+                                        //     Child Loop BB110_10 Depth 2
+	mov	x11, x10
+	add	x10, x10, #1
+	cmp	x10, #8
+	b.eq	.Lrt_BB110_13
+// %bb.9:                               //   in Loop: Header=BB110_8 Depth=1
+	add	x12, x9, x10, lsl #3
+.Lrt_BB110_10:                             //   Parent Loop BB110_8 Depth=1
+                                        // =>  This Inner Loop Header: Depth=2
+	ldaxr	x13, [x12]
+	cbnz	x13, .Lrt_BB110_6
+// %bb.11:                              //   in Loop: Header=BB110_10 Depth=2
+	stlxr	w13, x0, [x12]
+	cbnz	w13, .Lrt_BB110_10
+// %bb.12:                              //   in Loop: Header=BB110_8 Depth=1
+	mov	w12, #1                         // =0x1
+	b	.Lrt_BB110_7
+.Lrt_BB110_13:
+	cmp	x11, #6
+	cset	w9, hi
+	cbz	w9, .Lrt_BB110_16
+.Lrt_BB110_14:
+	bl	fclose
+.Lrt_BB110_15:
+	mov	w8, #-1                         // =0xffffffff
+.Lrt_BB110_16:
+	mov	w0, w8
+	ldr	x30, [sp], #16                  // 8-byte Folded Reload
 	ret
 .Lrt_func_end110:
 	.size	_xt_file_open, .Lrt_func_end110-_xt_file_open
@@ -4374,33 +4406,38 @@ _xt_file_open:                          // @_xt_file_open
 	.type	_xt_file_read,@function
 _xt_file_read:                          // @_xt_file_read
 // %bb.0:
-	stp	x30, x21, [sp, #-32]!           // 16-byte Folded Spill
+	str	x30, [sp, #-32]!                // 8-byte Folded Spill
 	cmp	w0, #7
 	stp	x20, x19, [sp, #16]             // 16-byte Folded Spill
-	b.hi	.Lrt_BB111_4
+	b.ls	.Lrt_BB111_2
 // %bb.1:
-	adrp	x20, xt_files
-	add	x20, x20, :lo12:xt_files
-	ldr	x3, [x20, w0, uxtw #3]
-	cbz	x3, .Lrt_BB111_4
-// %bb.2:
-	mov	w21, w0
+	mov	x19, xzr
+	cbnz	x19, .Lrt_BB111_3
+	b	.Lrt_BB111_5
+.Lrt_BB111_2:
+	adrp	x8, xt_files
+	add	x8, x8, :lo12:xt_files
+	add	x8, x8, w0, uxtw #3
+	ldar	x19, [x8]
+	cbz	x19, .Lrt_BB111_5
+.Lrt_BB111_3:
 	mov	w2, w2
 	mov	x0, x1
 	mov	w1, #1                          // =0x1
+	mov	x3, x19
 	bl	fread
-	mov	x19, x0
-	cbnz	x0, .Lrt_BB111_5
-// %bb.3:
-	ldr	x0, [x20, w21, uxtw #3]
+	mov	x20, x0
+	cbnz	x0, .Lrt_BB111_6
+// %bb.4:
+	mov	x0, x19
 	bl	ferror
-	cbz	w0, .Lrt_BB111_5
-.Lrt_BB111_4:
-	mov	w19, #-1                        // =0xffffffff
+	cbz	w0, .Lrt_BB111_6
 .Lrt_BB111_5:
-	mov	w0, w19
+	mov	w20, #-1                        // =0xffffffff
+.Lrt_BB111_6:
+	mov	w0, w20
 	ldp	x20, x19, [sp, #16]             // 16-byte Folded Reload
-	ldp	x30, x21, [sp], #32             // 16-byte Folded Reload
+	ldr	x30, [sp], #32                  // 8-byte Folded Reload
 	ret
 .Lrt_func_end111:
 	.size	_xt_file_read, .Lrt_func_end111-_xt_file_read
@@ -4411,13 +4448,11 @@ _xt_file_read:                          // @_xt_file_read
 _xt_file_write:                         // @_xt_file_write
 // %bb.0:
 	cmp	w0, #7
-	b.hi	.Lrt_BB112_3
+	b.ls	.Lrt_BB112_3
 // %bb.1:
-	adrp	x8, xt_files
-	add	x8, x8, :lo12:xt_files
-	ldr	x3, [x8, w0, uxtw #3]
-	cbz	x3, .Lrt_BB112_3
-// %bb.2:
+	mov	x3, xzr
+	cbz	x3, .Lrt_BB112_4
+.Lrt_BB112_2:
 	str	x30, [sp, #-16]!                // 8-byte Folded Spill
 	mov	w2, w2
 	mov	x0, x1
@@ -4427,6 +4462,12 @@ _xt_file_write:                         // @_xt_file_write
                                         // kill: def $w0 killed $w0 killed $x0
 	ret
 .Lrt_BB112_3:
+	adrp	x8, xt_files
+	add	x8, x8, :lo12:xt_files
+	add	x8, x8, w0, uxtw #3
+	ldar	x3, [x8]
+	cbnz	x3, .Lrt_BB112_2
+.Lrt_BB112_4:
 	mov	w0, #-1                         // =0xffffffff
                                         // kill: def $w0 killed $w0 killed $x0
 	ret
@@ -4439,23 +4480,20 @@ _xt_file_write:                         // @_xt_file_write
 _xt_file_close:                         // @_xt_file_close
 // %bb.0:
 	cmp	w0, #7
-	b.hi	.Lrt_BB113_4
+	b.hi	.Lrt_BB113_5
 // %bb.1:
-	str	x30, [sp, #-32]!                // 8-byte Folded Spill
-	stp	x20, x19, [sp, #16]             // 16-byte Folded Spill
-	adrp	x19, xt_files
-	add	x19, x19, :lo12:xt_files
-	ldr	x8, [x19, w0, uxtw #3]
-	cbz	x8, .Lrt_BB113_3
-// %bb.2:
-	mov	w20, w0
-	mov	x0, x8
-	bl	fclose
-	str	xzr, [x19, w20, uxtw #3]
-.Lrt_BB113_3:
-	ldp	x20, x19, [sp, #16]             // 16-byte Folded Reload
-	ldr	x30, [sp], #32                  // 8-byte Folded Reload
-.Lrt_BB113_4:
+	adrp	x8, xt_files
+	add	x8, x8, :lo12:xt_files
+	add	x8, x8, w0, uxtw #3
+.Lrt_BB113_2:                              // =>This Inner Loop Header: Depth=1
+	ldaxr	x0, [x8]
+	stlxr	w9, xzr, [x8]
+	cbnz	w9, .Lrt_BB113_2
+// %bb.3:
+	cbz	x0, .Lrt_BB113_5
+// %bb.4:
+	b	fclose
+.Lrt_BB113_5:
 	ret
 .Lrt_func_end113:
 	.size	_xt_file_close, .Lrt_func_end113-_xt_file_close
