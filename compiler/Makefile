@@ -1719,6 +1719,10 @@ $(WIN64_ARCHIVE): $(SHIP_WIN64) $(RUNTIME_LIB_FILES)
 XCD_OSX_ARCHIVE   = $(DIST_DIR)/xcd-osx-$(VERSION).tar.bz2
 XCD_LINUX_ARCHIVE = $(DIST_DIR)/xcd-linux-$(VERSION).tar.bz2
 XCD_WIN64_ARCHIVE = $(DIST_DIR)/xcd-win64-$(VERSION).zip
+# The installed libtls carries its ABI version in its file name, as tls's
+# install.sh names it from TlsVersion.xc; the daemon loads it beside itself
+# under the plain name.
+TLS_ABI = $(shell sed -n 's/^\#define XTLS_MAJOR \([0-9]*\).*/\1/p' $(TLS_SRC)/xc/TlsVersion.xc)-$(shell sed -n 's/^\#define XTLS_MINOR \([0-9]*\).*/\1/p' $(TLS_SRC)/xc/TlsVersion.xc)
 define STAGE_XCD
 @rm -rf $(DIST_STAGE)/xcd-$(1)-$(VERSION)
 @mkdir -p $(DIST_STAGE)/xcd-$(1)-$(VERSION)/bin $(DIST_DIR)
@@ -1734,17 +1738,17 @@ define STAGE_XCD
 @$(CP) $(TLS_SRC)/LICENSE-mbedtls.txt $(DIST_STAGE)/xcd-$(1)-$(VERSION)/LICENSE-mbedtls.txt
 endef
 $(XCD_OSX_ARCHIVE): $(XCD_BIN) $(XCMON_BIN) tools/xcmon.html
-	$(call STAGE_XCD,osx,$(XCD_BIN),,,$(THIRDPARTY)/tls/arm64/libtls-1-0.dylib,libtls.dylib,$(XCMON_BIN))
+	$(call STAGE_XCD,osx,$(XCD_BIN),,,$(THIRDPARTY)/tls/arm64/libtls-$(TLS_ABI).dylib,libtls.dylib,$(XCMON_BIN))
 	@rm -f $@
 	tar -cjf $@ -C $(DIST_STAGE) xcd-osx-$(VERSION)
 	@echo "dist -> $@"
 $(XCD_LINUX_ARCHIVE): $(XCD_LINUX_BIN) $(XCMON_LINUX_BIN) tools/xcmon.html
-	$(call STAGE_XCD,linux,$(XCD_LINUX_BIN),,/opt/homebrew/opt/llvm/bin/llvm-strip,$(THIRDPARTY)/tls/x86_64/libtls-1-0.so,libtls.so,$(XCMON_LINUX_BIN))
+	$(call STAGE_XCD,linux,$(XCD_LINUX_BIN),,/opt/homebrew/opt/llvm/bin/llvm-strip,$(THIRDPARTY)/tls/x86_64/libtls-$(TLS_ABI).so,libtls.so,$(XCMON_LINUX_BIN))
 	@rm -f $@
 	tar -cjf $@ -C $(DIST_STAGE) xcd-linux-$(VERSION)
 	@echo "dist -> $@"
 $(XCD_WIN64_ARCHIVE): $(XCD_WIN64_BIN) $(XCMON_WIN64_BIN) tools/xcmon.html
-	$(call STAGE_XCD,win64,$(XCD_WIN64_BIN),.exe,/opt/homebrew/opt/llvm/bin/llvm-strip,$(THIRDPARTY)/tls/win64/libtls.dll,libtls.dll,$(XCMON_WIN64_BIN))
+	$(call STAGE_XCD,win64,$(XCD_WIN64_BIN),.exe,/opt/homebrew/opt/llvm/bin/llvm-strip,$(THIRDPARTY)/tls/win64/libtls-$(TLS_ABI).dll,libtls.dll,$(XCMON_WIN64_BIN))
 	@rm -f $@
 	cd $(DIST_STAGE) && zip -qr $(abspath $@) xcd-win64-$(VERSION)
 	@echo "dist -> $@"
