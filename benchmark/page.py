@@ -590,8 +590,9 @@ PAR_MACHINES = (("mac", "Apple MacBook Pro, %s (12 performance and 4 efficiency 
                        "(V3D 7.1) through Vulkan (from 0.89)", False),
                 ("windows", "AMD Ryzen 9 5950X (16 cores, 32 threads), Windows, an NVIDIA RTX 5080 through CUDA "
                             "and an RTX 3090 through Vulkan", True),
-                ("browser", "Chrome on the Apple M4 Max: wasm32 (one thread) and WebGPU (from 0.73); "
-                            "measured with 0.86, as the M3 Max has no Chrome", False))
+                # Measured on the same Mac as the "mac" rows, with them, each release; a
+                # row carried from an earlier release says so (measured_with).
+                ("browser", "Chrome on the Mac above: wasm32 (one thread) and WebGPU (from 0.73)", False))
 
 # Each machine's heading on the GPU page, so the page's contents list names
 # the machines as the CPU page's does.
