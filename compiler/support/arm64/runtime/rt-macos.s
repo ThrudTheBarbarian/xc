@@ -4625,38 +4625,52 @@ LBB109_4:
 __xt_file_open:                         ; @_xt_file_open
 	.cfi_startproc
 ; %bb.0:
-	stp	x20, x19, [sp, #-32]!           ; 16-byte Folded Spill
-	stp	x29, x30, [sp, #16]             ; 16-byte Folded Spill
-	.cfi_def_cfa_offset 32
+	stp	x29, x30, [sp, #-16]!           ; 16-byte Folded Spill
+	.cfi_def_cfa_offset 16
 	.cfi_offset w30, -8
 	.cfi_offset w29, -16
-	.cfi_offset w19, -24
-	.cfi_offset w20, -32
-	mov	x19, #0                         ; =0x0
-Lloh260:
-	adrp	x20, _xt_files@PAGE
-Lloh261:
-	add	x20, x20, _xt_files@PAGEOFF
-LBB110_1:                               ; =>This Inner Loop Header: Depth=1
-	ldr	x8, [x20, x19, lsl #3]
-	cbz	x8, LBB110_3
-; %bb.2:                                ;   in Loop: Header=BB110_1 Depth=1
-	add	x19, x19, #1
-	cmp	x19, #8
-	b.ne	LBB110_1
-	b	LBB110_5
-LBB110_3:
 	bl	_fopen
-	cbz	x0, LBB110_5
-; %bb.4:
-	str	x0, [x20, x19, lsl #3]
-	b	LBB110_6
-LBB110_5:
-	mov	w19, #-1                        ; =0xffffffff
+	cbz	x0, LBB110_8
+; %bb.1:
+	mov	x8, #0                          ; =0x0
+Lloh260:
+	adrp	x9, _xt_files@PAGE
+Lloh261:
+	add	x9, x9, _xt_files@PAGEOFF
+	casal	x8, x0, [x9]
+	cmp	x8, #0
+	b.ne	LBB110_3
+; %bb.2:
+	mov	w9, #0                          ; =0x0
+	cbnz	w9, LBB110_7
+	b	LBB110_9
+LBB110_3:
+	mov	w8, #0                          ; =0x0
+	mov	w11, #1                         ; =0x1
+LBB110_4:                               ; =>This Inner Loop Header: Depth=1
+	mov	x10, x11
+	cmp	x11, #8
+	b.eq	LBB110_6
+; %bb.5:                                ;   in Loop: Header=BB110_4 Depth=1
+	mov	x12, #0                         ; =0x0
+	add	x11, x9, x10, lsl #3
+	casal	x12, x0, [x11]
+	add	x11, x10, #1
+	cmp	x12, #0
+	csel	w8, w10, w8, eq
+	b.ne	LBB110_4
 LBB110_6:
-	mov	x0, x19
-	ldp	x29, x30, [sp, #16]             ; 16-byte Folded Reload
-	ldp	x20, x19, [sp], #32             ; 16-byte Folded Reload
+	sub	x9, x10, #1
+	cmp	x9, #6
+	cset	w9, hi
+	cbz	w9, LBB110_9
+LBB110_7:
+	bl	_fclose
+LBB110_8:
+	mov	w8, #-1                         ; =0xffffffff
+LBB110_9:
+	mov	x0, x8
+	ldp	x29, x30, [sp], #16             ; 16-byte Folded Reload
 	ret
 	.loh AdrpAdd	Lloh260, Lloh261
 	.cfi_endproc
@@ -4666,44 +4680,45 @@ LBB110_6:
 __xt_file_read:                         ; @_xt_file_read
 	.cfi_startproc
 ; %bb.0:
-	stp	x22, x21, [sp, #-48]!           ; 16-byte Folded Spill
-	stp	x20, x19, [sp, #16]             ; 16-byte Folded Spill
-	stp	x29, x30, [sp, #32]             ; 16-byte Folded Spill
-	.cfi_def_cfa_offset 48
+	stp	x20, x19, [sp, #-32]!           ; 16-byte Folded Spill
+	stp	x29, x30, [sp, #16]             ; 16-byte Folded Spill
+	.cfi_def_cfa_offset 32
 	.cfi_offset w30, -8
 	.cfi_offset w29, -16
 	.cfi_offset w19, -24
 	.cfi_offset w20, -32
-	.cfi_offset w21, -40
-	.cfi_offset w22, -48
 	cmp	w0, #7
-	b.hi	LBB111_4
+	b.ls	LBB111_2
 ; %bb.1:
+	mov	x19, #0                         ; =0x0
+	cbnz	x19, LBB111_3
+	b	LBB111_5
+LBB111_2:
 Lloh262:
-	adrp	x20, _xt_files@PAGE
+	adrp	x8, _xt_files@PAGE
 Lloh263:
-	add	x20, x20, _xt_files@PAGEOFF
-	ldr	x3, [x20, w0, uxtw #3]
-	cbz	x3, LBB111_4
-; %bb.2:
-	mov	x21, x0
+	add	x8, x8, _xt_files@PAGEOFF
+	add	x8, x8, w0, uxtw #3
+	ldar	x19, [x8]
+	cbz	x19, LBB111_5
+LBB111_3:
 	mov	w2, w2
 	mov	x0, x1
 	mov	w1, #1                          ; =0x1
+	mov	x3, x19
 	bl	_fread
-	mov	x19, x0
-	cbnz	x0, LBB111_5
-; %bb.3:
-	ldr	x0, [x20, w21, uxtw #3]
-	bl	_ferror
-	cbz	w0, LBB111_5
-LBB111_4:
-	mov	w19, #-1                        ; =0xffffffff
-LBB111_5:
+	mov	x20, x0
+	cbnz	x0, LBB111_6
+; %bb.4:
 	mov	x0, x19
-	ldp	x29, x30, [sp, #32]             ; 16-byte Folded Reload
-	ldp	x20, x19, [sp, #16]             ; 16-byte Folded Reload
-	ldp	x22, x21, [sp], #48             ; 16-byte Folded Reload
+	bl	_ferror
+	cbz	w0, LBB111_6
+LBB111_5:
+	mov	w20, #-1                        ; =0xffffffff
+LBB111_6:
+	mov	x0, x20
+	ldp	x29, x30, [sp, #16]             ; 16-byte Folded Reload
+	ldp	x20, x19, [sp], #32             ; 16-byte Folded Reload
 	ret
 	.loh AdrpAdd	Lloh262, Lloh263
 	.cfi_endproc
@@ -4714,15 +4729,11 @@ __xt_file_write:                        ; @_xt_file_write
 	.cfi_startproc
 ; %bb.0:
 	cmp	w0, #7
-	b.hi	LBB112_3
+	b.ls	LBB112_3
 ; %bb.1:
-Lloh264:
-	adrp	x8, _xt_files@PAGE
-Lloh265:
-	add	x8, x8, _xt_files@PAGEOFF
-	ldr	x3, [x8, w0, uxtw #3]
-	cbz	x3, LBB112_3
-; %bb.2:
+	mov	x3, #0                          ; =0x0
+	cbz	x3, LBB112_4
+LBB112_2:
 	stp	x29, x30, [sp, #-16]!           ; 16-byte Folded Spill
 	.cfi_def_cfa_offset 16
 	.cfi_offset w30, -8
@@ -4735,6 +4746,14 @@ Lloh265:
                                         ; kill: def $w0 killed $w0 killed $x0
 	ret
 LBB112_3:
+Lloh264:
+	adrp	x8, _xt_files@PAGE
+Lloh265:
+	add	x8, x8, _xt_files@PAGEOFF
+	add	x8, x8, w0, uxtw #3
+	ldar	x3, [x8]
+	cbnz	x3, LBB112_2
+LBB112_4:
 	mov	w0, #-1                         ; =0xffffffff
                                         ; kill: def $w0 killed $w0 killed $x0
 	ret
@@ -4747,30 +4766,18 @@ __xt_file_close:                        ; @_xt_file_close
 	.cfi_startproc
 ; %bb.0:
 	cmp	w0, #7
-	b.hi	LBB113_4
+	b.hi	LBB113_3
 ; %bb.1:
-	stp	x20, x19, [sp, #-32]!           ; 16-byte Folded Spill
-	stp	x29, x30, [sp, #16]             ; 16-byte Folded Spill
-	.cfi_def_cfa_offset 32
-	.cfi_offset w30, -8
-	.cfi_offset w29, -16
-	.cfi_offset w19, -24
-	.cfi_offset w20, -32
 Lloh266:
-	adrp	x19, _xt_files@PAGE
+	adrp	x8, _xt_files@PAGE
 Lloh267:
-	add	x19, x19, _xt_files@PAGEOFF
-	ldr	x8, [x19, w0, uxtw #3]
-	cbz	x8, LBB113_3
+	add	x8, x8, _xt_files@PAGEOFF
+	add	x8, x8, w0, uxtw #3
+	swpal	xzr, x0, [x8]
+	cbz	x0, LBB113_3
 ; %bb.2:
-	mov	x20, x0
-	mov	x0, x8
-	bl	_fclose
-	str	xzr, [x19, w20, uxtw #3]
+	b	_fclose
 LBB113_3:
-	ldp	x29, x30, [sp, #16]             ; 16-byte Folded Reload
-	ldp	x20, x19, [sp], #32             ; 16-byte Folded Reload
-LBB113_4:
 	ret
 	.loh AdrpAdd	Lloh266, Lloh267
 	.cfi_endproc

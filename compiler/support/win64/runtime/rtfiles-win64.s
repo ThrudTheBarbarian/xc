@@ -40,30 +40,31 @@ _xt_file_open:                          # @_xt_file_open
 # %bb.0:
 	push	rsi
 	push	rdi
-	sub	rsp, 56
+	push	rbx
+	sub	rsp, 64
 	movzx	eax, byte ptr [rdx]
 	mov	esi, -1
 	cmp	eax, 97
 	je	.LBB0_5
 # %bb.1:
-	mov	dil, 1
+	mov	bl, 1
 	cmp	eax, 114
 	je	.LBB0_2
 # %bb.3:
 	cmp	eax, 119
-	jne	.LBB0_19
+	jne	.LBB0_18
 # %bb.4:
-	mov	r8d, 2
 	mov	r9d, 1073741824
+	mov	r8d, 2
 	jmp	.LBB0_6
 .LBB0_2:
-	mov	r8d, 3
 	mov	r9d, -2147483648
+	mov	r8d, 3
 	jmp	.LBB0_6
 .LBB0_5:
-	mov	r8d, 4
 	mov	r9d, 1073741824
-	xor	edi, edi
+	mov	r8d, 4
+	xor	ebx, ebx
 .LBB0_6:
 	movzx	r10d, byte ptr [rdx + 1]
 	test	r10d, r10d
@@ -86,50 +87,48 @@ _xt_file_open:                          # @_xt_file_open
 	xor	r9d, r9d
 	call	CreateFileA
 	cmp	rax, -1
-	je	.LBB0_19
+	je	.LBB0_18
 # %bb.11:
-	test	dil, dil
+	mov	rdi, rax
+	test	bl, bl
 	jne	.LBB0_13
 # %bb.12:
-	mov	rcx, rax
+	mov	rcx, rdi
 	xor	edx, edx
 	xor	r8d, r8d
 	mov	r9d, 2
-	mov	rsi, rax
 	call	SetFilePointerEx
-	mov	rax, rsi
 .LBB0_13:
-	mov	esi, 3
-	xor	ecx, ecx
+	mov	ecx, 3
+	xor	r8d, r8d
 	lea	rdx, [rip + xt_files]
+                                        # implicit-def: $esi
 	.p2align	4
 .LBB0_14:                               # =>This Inner Loop Header: Depth=1
-	mov	r8, qword ptr [rcx + rdx]
-	test	r8, r8
-	je	.LBB0_15
-# %bb.16:                               #   in Loop: Header=BB0_14 Depth=1
-	inc	esi
-	add	rcx, 8
-	cmp	rcx, 512
+	xor	eax, eax
+	lock		cmpxchg	qword ptr [r8 + rdx], rdi
+	sete	al
+	cmove	esi, ecx
+	je	.LBB0_16
+# %bb.15:                               #   in Loop: Header=BB0_14 Depth=1
+	inc	ecx
+	cmp	r8, 504
+	lea	r8, [r8 + 8]
 	jne	.LBB0_14
+.LBB0_16:
+	test	al, al
+	jne	.LBB0_18
 # %bb.17:
-	test	r8, r8
-	je	.LBB0_19
-.LBB0_18:
-	mov	rcx, rax
+	mov	rcx, rdi
 	call	CloseHandle
 	mov	esi, -1
-.LBB0_19:
+.LBB0_18:
 	mov	eax, esi
-	add	rsp, 56
+	add	rsp, 64
+	pop	rbx
 	pop	rdi
 	pop	rsi
 	ret
-.LBB0_15:
-	mov	qword ptr [rcx + rdx], rax
-	test	r8, r8
-	jne	.LBB0_18
-	jmp	.LBB0_19
                                         # -- End function
 	.def	_xt_file_read;
 	.scl	2;
@@ -219,31 +218,18 @@ _xt_file_write:                         # @_xt_file_write
 	.p2align	4
 _xt_file_close:                         # @_xt_file_close
 # %bb.0:
-	push	rsi
-	sub	rsp, 32
-	mov	esi, ecx
-	lea	eax, [rsi - 67]
+                                        # kill: def $ecx killed $ecx def $rcx
+	lea	eax, [rcx - 67]
 	cmp	eax, -64
-	jae	.LBB3_2
+	jb	.LBB3_2
 # %bb.1:
+	mov	eax, ecx
+	lea	rdx, [rip + xt_files]
 	xor	ecx, ecx
+	xchg	qword ptr [rdx + 8*rax - 24], rcx
 	test	rcx, rcx
-	jne	.LBB3_4
-	jmp	.LBB3_5
+	jne	CloseHandle                     # TAILCALL
 .LBB3_2:
-	mov	eax, esi
-	lea	rcx, [rip + xt_files]
-	mov	rcx, qword ptr [rcx + 8*rax - 24]
-	test	rcx, rcx
-	je	.LBB3_5
-.LBB3_4:
-	call	CloseHandle
-	movsxd	rax, esi
-	lea	rcx, [rip + xt_files]
-	mov	qword ptr [rcx + 8*rax - 24], 0
-.LBB3_5:
-	add	rsp, 32
-	pop	rsi
 	ret
                                         # -- End function
 	.def	_xt_file_size;
@@ -734,6 +720,7 @@ xt_argc_v:
 .Ltmp1:
 	.p2align	2, 0x0
 	.addrsig
+	.addrsig_sym xt_files
 	.addrsig_sym xt_argv_v
 	.addrsig_sym xt_env
 	.addrsig_sym xt_cmd

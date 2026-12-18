@@ -138,46 +138,61 @@ int32_t _xt_file_chmod_exec(const char* path)
     return chmod(path, 0755) == 0 ? 1 : 0;
     }
 
+// The table is shared by every thread: a program's own threads, and the par
+// runtime's warm-up, which reads the program's settings while main goes on
+// (#1709). A slot is claimed by compare-and-swap and given up by exchange, and
+// each call reads its handle once, so two threads never share a slot and a
+// close on one thread never leaves another with a null FILE*. As rt.c.
+static FILE* xt_file_get(int32_t h)
+    {
+    if (h < 0 || h >= XT_MAX_FILES)
+        return NULL;
+    return __atomic_load_n(&xt_files[h], __ATOMIC_SEQ_CST);
+    }
+
 int32_t _xt_file_open(const char* path, const char* mode)
     {
+    FILE* f = fopen(path, mode);
+    if (!f)
+        return -1;
     for (int i = 0; i < XT_MAX_FILES; i++)
         {
-        if (xt_files[i])
-            continue;
-        FILE* f = fopen(path, mode);
-        if (!f)
-            return -1;
-        xt_files[i] = f;
-        return i;
+        FILE* e = NULL;
+        if (__atomic_compare_exchange_n(&xt_files[i], &e, f, 0, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED))
+            return i;
         }
+    fclose(f);
     return -1; // table full
     }
 
 int32_t _xt_file_read(int32_t h, uint8_t* buf, uint32_t n)
     {
-    if (h < 0 || h >= XT_MAX_FILES || !xt_files[h])
+    FILE* f = xt_file_get(h);
+    if (!f)
         return -1;
-    size_t got = fread(buf, 1, (size_t)n, xt_files[h]);
+    size_t got = fread(buf, 1, (size_t)n, f);
     // A failed read is -1, not an empty one (a directory on macOS, #476).
-    if (got == 0 && ferror(xt_files[h]))
+    if (got == 0 && ferror(f))
         return -1;
     return (int32_t)got;
     }
 
 int32_t _xt_file_write(int32_t h, const uint8_t* buf, uint32_t n)
     {
-    if (h < 0 || h >= XT_MAX_FILES || !xt_files[h])
+    FILE* f = xt_file_get(h);
+    if (!f)
         return -1;
-    size_t put = fwrite(buf, 1, (size_t)n, xt_files[h]);
+    size_t put = fwrite(buf, 1, (size_t)n, f);
     return (int32_t)put;
     }
 
 void _xt_file_close(int32_t h)
     {
-    if (h < 0 || h >= XT_MAX_FILES || !xt_files[h])
+    if (h < 0 || h >= XT_MAX_FILES)
         return;
-    fclose(xt_files[h]);
-    xt_files[h] = NULL;
+    FILE* f = __atomic_exchange_n(&xt_files[h], (FILE*)NULL, __ATOMIC_ACQ_REL);
+    if (f)
+        fclose(f);
     }
 
 // -1 when the file cannot be opened, so "missing" and "empty" stay distinct.
