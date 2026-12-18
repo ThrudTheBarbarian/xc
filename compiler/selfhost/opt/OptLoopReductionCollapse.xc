@@ -395,6 +395,26 @@
                 }
             if (Ei == (IRBlock*)0 || multiExit)
                 return false;
+            // …and no OTHER block of L leaves it either. A `break` exits from
+            // the body, not the header: hoisting such a loop sent its break edge
+            // into O's body ahead of O's header, so O's latch read a phi of
+            // O's header that had not run (a C triple loop's middle counter
+            // came out 13, not 7).
+            for (u32 bi = (u32)0; bi < L.body().count() && !multiExit; bi = bi + (u32)1)
+                {
+                Array* bs = self.lrcSuccs(fn, (IRBlock*)L.body().get(bi));
+                for (u32 i = (u32)0; i < bs.count(); i = i + (u32)1)
+                    {
+                    IRBlock* s = (IRBlock*)bs.get(i);
+                    if (!hasBlock(L.body(), s) && s != Ei)
+                        {
+                        multiExit = true;
+                        break;
+                        }
+                    }
+                }
+            if (multiExit)
+                return false;
 
             // The region that moves out is L's body plus its preheader. It must
             // use no value defined inside O's body but outside the region — so

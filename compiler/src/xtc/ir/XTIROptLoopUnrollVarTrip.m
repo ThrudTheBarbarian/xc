@@ -346,6 +346,21 @@ static XTIRInsn* buildLike(XTIRInsn* insn, XTIRValue* _Nullable result,
             continue;
         if (!E || B.phiNodes.count != 0 || E.phiNodes.count != 0)
             continue;
+        // The body is entered from the header alone. The unroll splices the
+        // body out and puts its copies in its place, so any other branch into
+        // it (a switch's cleanup jumping into an outer loop's body, #1713)
+        // would be left aimed at a block no longer in the function. As the port.
+        BOOL otherEntry = NO;
+        for (XTIRBlock* pb in fn.blocks)
+            {
+            if (pb == H || !pb.terminator)
+                continue;
+            for (XTIROperand* to in pb.terminator.operands)
+                if (to.kind == XTIROperandKindBlock && to.blockRef == B)
+                    otherEntry = YES;
+            }
+        if (otherEntry)
+            continue;
         if (B.instructions.count == 0 || B.instructions.count > kMaxBodyInsns)
             continue;
 

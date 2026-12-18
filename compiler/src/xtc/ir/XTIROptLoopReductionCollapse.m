@@ -553,6 +553,14 @@ static NSNumber* lrcAddrBaseSym(XTIROperand* addr,
             }
         if (exitIdx < 0)
             return NO;
+        // …and no OTHER block of L leaves it either. A `break` exits from the
+        // body, not the header: hoisting such a loop sent its break edge into
+        // O's body ahead of O's header, so O's latch read a phi of O's header
+        // that had not run. As the port.
+        for (NSNumber* bn in L.body)
+            for (NSNumber* sn in [self succIdxOf:bn.unsignedIntegerValue blocks:blocks])
+                if (![L.body containsObject:sn] && (NSInteger)sn.unsignedIntegerValue != exitIdx)
+                    return NO;
         XTIRBlock* Ei = blocks[exitIdx];
 
         // The region that moves out (L's body + its preheader). It must not use
