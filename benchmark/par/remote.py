@@ -40,6 +40,7 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 import run as common  # noqa: E402
+import settle  # noqa: E402  (how many runs a mode takes, #1726)
 
 BENCHES = ["md5", "mandel_deep", "mandelbrot", "saxpy"]
 _HASHCAT = os.path.join(common.REPO, "apps", "hashcat")
@@ -138,7 +139,6 @@ def measure(runner, binary, remote_env):
         # its report, so the report is on and checked.
         if mode != "local":
             e["XC_PAR_REPORT"] = "1"
-        best = None
         if mode == "learned":
             # One run of the program measures and learns; it is not counted.
             _keep["dir"] = "learned-%d" % len(_learned_seen)
@@ -147,7 +147,7 @@ def measure(runner, binary, remote_env):
             if runner(binary, e) is None:
                 sys.exit("par/remote.py: %s (learned) printed nothing usable" % binary)
             _keep["fresh"] = False
-        for _ in range(REPEATS):
+        def once():
             got = runner(binary, e)
             if got is None:
                 sys.exit("par/remote.py: %s (%s) printed nothing usable" % (binary, mode))
@@ -160,10 +160,9 @@ def measure(runner, binary, remote_env):
             if mode == "remote" and got[5]:
                 sys.exit("par/remote.py: %s (remote) ran a block on this machine: %s" % (binary, got[5]))
             sums.add(got[0])
-            if best is None or got[1] < best["best_us"]:
-                best = {"best_us": got[1], "first_us": got[2]}
+            return got
+        out[mode] = settle.figure(settle.runs(once, REPEATS))
         _keep["dir"] = None
-        out[mode] = best
     if len(sums) != 1:
         sys.exit("par/remote.py: %s: the checksums differ between modes: %s" % (binary, sorted(sums)))
     out["checksum"] = sums.pop()

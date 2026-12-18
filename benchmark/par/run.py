@@ -50,6 +50,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 import run as common  # noqa: E402  (../run.py: load waiting, build.env, the shipped xcc)
+import settle  # noqa: E402  (how many runs a mode takes, #1726)
 
 BENCHES = ["mandelbrot", "perlin", "nbody", "saxpy", "md5", "md5_mask"]
 # GPU-saturation benchmarks (from 0.8x): sized so one GPU is busy for tens of
@@ -136,15 +137,14 @@ def measure_c(runner, ref, xc, gpu_only, fastmath=False):
         runs.append(("serial", xc, {"XC_PAR": "cpu", "XC_PAR_THREADS": "1"}))
     runs += [("cpu", xc, {"XC_PAR": "cpu"}), ("gpu", xc, {"XC_PAR": "gpu"}), ("auto", xc, {})]
     for mode, binary, env in runs:
-        best = None
-        for _ in range(1 if mode in ("clang", "serial") and gpu_only else REPEATS):
+        def once():
             got = runner(binary, env)
             if got is None:
                 sys.exit("par/run.py: %s (%s) printed nothing usable" % (binary, mode))
             (gsums if fastmath and mode in ("gpu", "auto") else sums).add(got[0])
-            if best is None or got[1] < best["best_us"]:
-                best = {"best_us": got[1], "first_us": got[2]}
-        out[mode] = best
+            return got
+        least = 1 if mode in ("clang", "serial") and gpu_only else REPEATS
+        out[mode] = settle.figure(settle.runs(once, least))
     if len(sums) != 1:
         sys.exit("par/run.py: %s: the checksums differ: %s" % (xc, sorted(sums)))
     out["checksum"] = sums.pop()
@@ -332,7 +332,7 @@ MODES = [("serial", {"XC_PAR": "cpu", "XC_PAR_THREADS": "1"}),
 
 
 def measure(runner, binary, gpus, threads=True, multi=True, gpu_only=False):
-    """Best of REPEATS for each mode (gpus: the GPU modes this machine has;
+    """Best of REPEATS for each mode, more for a sub-millisecond one (settle.py) (gpus: the GPU modes this machine has;
     threads false where there are none, as in a browser's wasm); the checksums
     must all agree. gpu_only drops the CPU-bound modes for a GPU-saturation
     benchmark (serial/all-threads/all-devices), leaving the GPU paths and auto."""
@@ -357,15 +357,13 @@ def measure(runner, binary, gpus, threads=True, multi=True, gpu_only=False):
             global _AUTO_STORES
             _AUTO_STORES += 1
             env = dict(env, XCC_SETTINGS_DIR="%s-%d-%d" % (AUTO_STORE_BASE, os.getpid(), _AUTO_STORES))
-        best = None
-        for _ in range(REPEATS):
+        def once():
             got = runner(binary, env)
             if got is None:
                 sys.exit("par/run.py: %s (%s) printed nothing usable" % (binary, mode))
             sums.add(got[0])
-            if best is None or got[1] < best["best_us"]:
-                best = {"best_us": got[1], "first_us": got[2]}
-        out[mode] = best
+            return got
+        out[mode] = settle.figure(settle.runs(once, REPEATS))
     if len(sums) != 1:
         sys.exit("par/run.py: %s: the checksums differ between modes: %s" % (binary, sorted(sums)))
     out["checksum"] = sums.pop()
