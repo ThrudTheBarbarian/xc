@@ -404,6 +404,9 @@ further down.
 - x86-64: a sum of bytes widened through 16 bits is up to about 20% slower
   (string_scan), the cost of #1001's fix for 16-bit sums of large values; a
   1.1.1 change restores the fast path when the values come from bytes.
+- perlin on the CPU is about 10% slower (16% on one core of an M3 Max):
+  rewriting `x * 2.0` as `x + x` keeps two equal products apart. 1.1.1 fixes
+  it.
 - **Known issue:** under the default `--par-style=auto`, a program whose loops
   auto considers but keeps serial still links the par runtime, so its binary
   is larger and it starts about 1.5 ms later on macOS; `--par-style=cpu`
