@@ -1,0 +1,261 @@
+---
+title: Modules & shared libraries
+description: Building an xcc shared library with --emit-lib, importing it with #import <Lib>, what crosses the interface, and the extern keyword for globals.
+slug: versions/1.1/compiler/language/modules
+banner:
+  content: 'This is the documentation for xc 1.1. <a href="/compiler/">The current documentation</a> describes the newest version.'
+pagefind: false
+---
+
+On every target with a dynamic loader (the native hosts `arm64`, `x86_64`, `win64`, and
+**arm9** under XTOS), a program can be split into a **shared library** and its clients. The
+library is a real `.dylib` / `.so` / `.dll`. The client is type-checked against the actual
+binary, not against a header that might have drifted from it.
+
+```bash
+# build the library (native host — add -A arm9 etc. to cross-compile)
+xcc --emit-lib -o libXtg.dylib xtg.xc
+
+# build a client against it
+xcc -L . -o app app.xc
+```
+
+`--emit-lib` also writes a sibling `.xtc.iface` describing the classes, protocols, structs
+and enums the library exports, which `#import <Lib>` reads. The 6502 and m68k targets
+have no dynamic loader and remain whole-program.
+
+`#import <Lib>` looks for `libLib` with the target's extension in each `-L` directory, then
+in the third-party tree, and `#use <Lib>` does the same and also promotes the static methods
+of a class named `Lib`. [Preprocessor → Where it looks](/versions/1.1/compiler/language/preprocessor/#where-it-looks)
+gives the full search order.
+
+```c
+#import <Xtg>          // resolves to libXtg.so on the -L search path
+
+i16 main(void)
+{
+    XGButton* b = new XGButton();   // a class from the library
+    b.setAction(&onClick);          // …taking a bound method from HERE
+    return 0;
+}
+```
+
+## The interface travels with the binary
+
+`--emit-lib` embeds a description of the library's public API in the `.so` itself (an
+`.xtc.iface` section), and `#import <Lib>` reads it back. There is no header file to keep in
+sync: the types you compile against are the types the library was built with.
+
+## A library of another layout does not load
+
+A client calls a library's classes through the method slots its compiler numbered, so the
+two must agree on how classes are laid out. Each library defines a symbol naming the layout
+its compiler uses, `__xcc_class_abi_2_<id>`, where the id is the library's name as
+it was built (`libXtg.dylib` gives `Xtg`, `libtls-1-1.dylib` gives `tls_1_1`) and is recorded
+in its interface. Every program or library that imports it refers to that symbol, so the
+loader refuses, naming the symbol, a library built with another layout, or a different
+library put in its place. Renaming the file does not matter, since the id travels inside it;
+two different libraries built under the same name would have the same id, and could stand in
+for each other.
+
+A library whose interface names no layout was built by an older xcc, and a program that
+imports it is refused when it is built: rebuild the library with the same compiler.
+
+## What crosses the boundary
+
+A library can export:
+
+| | |
+|---|---|
+| **classes** | with inheritance, static methods, and virtual dispatch, including the library calling back into a client subclass |
+| **protocols** | with working dispatch across the `.so` (see below) |
+| **structs** | by value, in and out of a library method |
+| **enums** | both the constants and the type name |
+| **free functions**, **typedefs** | |
+| **`weak:` fields** | object references; a `callback` field is already non-owning |
+| **bound methods** (`callback`) | widened plain functions and bound `&obj.method` alike |
+| **blocks** | as parameters, results and fields, including a block that takes a block |
+| **C types from another library** | by reference, not by copy (see below) |
+
+### Protocols across a `.so`
+
+A protocol method's dispatch index is its position in the protocol's own declaration, so
+every module derives it identically without coordination. The protocol's identity is a
+hash of its name, a value and not an address.
+
+Two libraries built independently, neither importing the other, have no way to agree on a
+shared slot number, and they do not need one. A class conforming to a protocol from each
+dispatches correctly through both.
+
+### C types come by reference
+
+A binding library, one that exposes a C library, has a problem to solve. If `libXtg`
+exposes GEM's `OBJECT`, that type belongs to **libGEM**, not to Xtg, so Xtg does not
+describe it.
+
+The interface records only where the type lives (`"cImports": ["GEM"]`), and the client
+re-imports the same `libGEM.so` through the same DWARF reader, so there is one source of
+truth. Copying the layout would let two libraries silently disagree about `OBJECT` after a
+header change. A layout disagreement across a `.so` is the worst failure there is, because
+nothing type-checks it and nothing reports it.
+
+The client does not need to know: importing `libXtg` pulls in `libGEM`.
+
+## A library's standard-library classes are the program's
+
+A library carries the standard-library files it uses, compiled into it, and provides
+them: its interface declares their classes, and a program that imports the library uses
+the library's copy instead of compiling its own. There is one copy of each class per
+process, code and state. `RunLoop.main()`, `NotificationCenter.shared()`, `Null.null()`,
+`CoderDeflate`'s tables and every other global or static the standard library keeps are
+the library's in the program too. A program can `post()` to `RunLoop.main()` and have
+the library's loop run it.
+
+It does not matter where the program imports such a file, above or below the library.
+The program compiles none of it.
+
+The standard-library files that libRuntime carries (`Data`, `Number`, `Set`, `Thread`
+and others) belong to libRuntime, not to the library. They, the prelude, and
+`ParSoftFloat.xc` and `Url.xc` are compiled into each image, and their state is shared
+across a library boundary instead. A library exports that state, and the program refers to it. For that,
+both must be built from the same sources of those files: the interface records a hash of
+each. A library built from other sources, by another compiler version or from an edited
+standard library, would leave the program a copy of its own, and two of each singleton,
+so the build is refused, naming the files that differ:
+
+```
+xcc: error: libSsLib.dylib was built from a different Map.xc than this xcc's, so a program cannot share its standard-library state: rebuild it with this xcc
+```
+
+Rebuild the library with the compiler that builds the program.
+
+A program takes a class from the first library it imports that provides it. If it imports
+two libraries built independently that both use, say, `Deflate.xc`, each library still
+has its own copy inside it.
+
+### A library brings its standard-library classes with it
+
+A client that imports a library sees every class the library's standard-library files
+define, whether or not it names them. A class of the client's own with one of those names
+is refused as a redefinition. Rename the client's class, or use the standard library's
+class of that name instead. Which files come in depends on the library. UXKit currently
+brings these:
+
+`Atomic`, `AttributedString`, `Bag`, `Base64`, `BinaryHeap`, `Bundle`, `BundleRules`,
+`BundleSign`, `CMem`, `Cache`, `Cond`, `Data`, `Date`, `Directory`, `Ed25519`, `Error`,
+`EventQueue`, `Exports`, `Files`, `FloatPack`, `Foundation`, `Http`, `IndexSet`, `JSON`,
+`Math`, `MonotonicClock`, `Mutex`, `NotificationCenter`, `Null`, `Number`, `ParSoftFloat`,
+`Plugin`, `Process`, `Progress`, `Range`, `RunLoop`, `SecureRandom`, `Sem`, `Set`,
+`Settings`, `SettingsStore`, `Sha256`, `Sha512`, `Socket`, `Thread`, `Time` and
+`UndoManager` (each a `.xc` file in the standard library).
+
+## A library's `#define`s
+
+A library's interface carries the `#define`s its own files make, object-like and
+function-like. `#import <Lib>` defines each one the program has not defined itself, as an
+`#import` of the library's source would, so they work in `#if` too:
+
+```c
+#import <MyLib>        // MyLib's own source says #define MYLIB_LEVEL 3
+
+#if MYLIB_LEVEL >= 3
+...
+#endif
+```
+
+Only the library's own macros travel: not the standard library's, not those given with
+`-D`, and not those of another library it imports.
+
+## `extern` — globals are module-scoped
+
+A global belongs to the module it was compiled in. To refer to one that lives in another
+module, declare it `extern`:
+
+```c
+extern u16 gCounter;      // DEFINED in the library; reserve no storage here
+
+i16 main(void)
+{
+    gCounter = 10;   // the app writes it…
+    bump();               // …the library increments it…
+    return gCounter; // …and both see the same variable. 11.
+}
+```
+
+Without `extern`, a plain declaration defines a second copy in the client, and writes
+through it silently never reach the library's copy. An imported library's globals are not
+injected without `extern`: referring to one you have not declared `extern` gives
+*"Undefined identifier"*.
+
+`extern` globals may not have an initialiser, because the defining module owns it.
+
+### A library exports its state through accessors
+
+A library interface does not yet carry global variables: a client learns a library's
+classes, functions and `#define`s from the interface, but not its globals, so it cannot
+name one without knowing its declaration. A library therefore exports such state through
+accessors, static methods on the class it belongs to, and a client calls those:
+
+```c
+#use <UXKit>
+
+UXApplication* app = UXApplication.shared();  // not the library's own global
+UXPasteboard* pb = UXPasteboard.general();
+if (e.hasCommand()) { /* ⌘ on a Mac, Ctrl elsewhere */ }
+```
+
+The accessor is also the better contract: the library can create the value on first use,
+check it, or move it, without breaking its clients. Interfaces carrying public globals
+are tracked in [issue #1635](https://github.com/ThrudTheBarbarian/xc/issues/1635).
+
+## Importing a C library
+
+`#import <Foo>` also works for a plain C `.so`. It has no `.xtc.iface`, so xcc reads its
+**DWARF** instead and brings in its functions, its types and its enum constants:
+
+```c
+#import <GEM>
+
+if (obj.ob_state == OS_DISABLED) { … }     // OS_DISABLED comes from the .so
+```
+
+:::caution[Build the C library with `-fno-eliminate-unused-debug-types`]
+gcc's `-feliminate-unused-debug-types` is on by default, and using an enumerator does not
+count as using the enum type. A header that declares its constants in an enum whose type is
+never named (most of them) loses every constant from its DWARF.
+
+One flag on the C library's build brings them all back, at zero runtime cost (only debug
+sections grow, and they are not loaded):
+
+```make
+CFLAGS += -g -fno-eliminate-unused-debug-types
+```
+:::
+
+## Windows DLLs
+
+On `win64`, `--emit-lib` writes a DLL, and `#import <Lib>` finds `libLib.dll` on the `-L`
+path:
+
+```bash
+xcc -A win64 --emit-lib -o libXtg.dll xtg.xc
+xcc -A win64 -L . -o app.exe app.xc
+```
+
+- **No import library.** The client links against the DLL itself: `xcc` reads the DLL's
+  export table. Keep the DLL beside the program (or on `PATH`) when it runs.
+- **Every public symbol is exported**, and the interface rides in the DLL as an
+  `xtciface` section.
+- **One heap.** The program and every DLL allocate from the process heap, so an object may
+  be created in one image and released in another.
+- **Load-time code runs in dependency order.** A library's load-time constructors run from
+  its `DllMain`, after those of the DLLs it imports and before the program's.
+
+## Limits
+
+- **6502 and m68k are whole-program.** They have no dynamic loader, so `--emit-lib` does
+  not apply there.
+- **No limit on exported symbols.** The Mach-O export trie is a real prefix tree, so a
+  macOS dylib exports as many symbols as an ELF or PE library does.
+- **A library and its dependencies compose**, transitively. Two libraries built without
+  knowledge of each other also compose, which is what the protocol design above provides.

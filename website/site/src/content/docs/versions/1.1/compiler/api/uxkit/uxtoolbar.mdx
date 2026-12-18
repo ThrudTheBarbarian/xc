@@ -1,0 +1,535 @@
+---
+title: UXToolbar
+description: "A toolbar of items with flexible spaces and overflow: pure layout and hit-testing, and a native NSToolbar where the platform has window chrome."
+slug: versions/1.1/compiler/api/uxkit/uxtoolbar
+banner:
+  content: 'This is the documentation for xc 1.1. <a href="/compiler/">The current documentation</a> describes the newest version.'
+pagefind: false
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+
+`UXToolbar` is a row of toolbar items (icon-and-label buttons, fixed gaps,
+separators) laid out left to right. Two behaviours distinguish it from a
+row of buttons. **Flexible spaces** absorb the leftover width, to push a
+group right or centre one between two others. When the fixed items exceed
+the width, the trailing ones move into an **overflow** set, which a native
+toolbar shows under a chevron. The layout and hit test are pure geometry,
+unit-tested without a window.
+
+On macOS it realizes as an `NSToolbar`, which is *window chrome* above the
+content area, so it has its own `kind`. On Win32 it realizes as a native
+toolbar control, on iOS as a `UIToolbar`, on Android as an
+`android.widget.Toolbar`, and on GEM, GTK and the web as the app-drawn row.
+An Android toolbar puts its actions at its end and moves those that do not
+fit under its own overflow menu, so the spaces in a UXToolbar have no effect
+there.
+
+```c
+#use <UXKit>
+```
+
+## Overview
+
+```c
+UXToolbar* tb = new UXToolbar();
+tb.addItem((u8*)"doc.new",  (u8*)"New",  1, 48);
+tb.addItem((u8*)"doc.open", (u8*)"Open", 2, 48);
+tb.setItemIcon(1, (u8*)"new");                       // each platform's own picture for it
+tb.setItemIcon(2, (u8*)"open");
+tb.addSeparator();
+tb.addFlexibleSpace();
+tb.addItem((u8*)"search",   (u8*)"Find", 9, 48);   // pushed to the right edge
+tb.setAction(&controller.onTool);
+
+void onTool(UXControl* sender) {
+    UXToolbar* t = (UXToolbar* ?)sender;
+    i32 tag = t.itemAt(t.selection()).tag;
+    ...
+}
+```
+
+## Topics
+
+**Items** · [addItem](#additem) · [setItemIcon](#setitemicon) · [setItemImage](#setitemimage) · [addSpace](#addspace) · [addFlexibleSpace](#addflexiblespace) · [addSeparator](#addseparator) · [count](#count)
+**Search** · [addSearchField](#addsearchfield) · [searchText](#searchtext--setsearchtext) · [setSearchText](#searchtext--setsearchtext) · [setOnSearchChange](#setonsearchchange--setonsearchsubmit) · [setOnSearchSubmit](#setonsearchchange--setonsearchsubmit) · [focusSearchField](#focussearchfield--searchfieldhasfocus) · [searchFieldHasFocus](#focussearchfield--searchfieldhasfocus)
+**Customisation** · [allowItem](#allowitem--allowsearchfield) · [allowSearchField](#allowitem--allowsearchfield) · [setDefaultItems](#setdefaultitems) · [setAutosaveName](#setautosavename--setautosavestore) · [setAutosaveStore](#setautosavename--setautosavestore) · [runCustomization](#runcustomization--runcustomizationsheet) · [runCustomizationSheet](#runcustomization--runcustomizationsheet) · [customizationSheet](#runcustomization--runcustomizationsheet) · [itemIdentifiers](#itemidentifiers--setitemidentifiers) · [setItemIdentifiers](#itemidentifiers--setitemidentifiers) · [resetToDefaults](#resettodefaults) · [setShowsMoreItem](#setshowsmoreitem--moremenu--missingitems) · [moreMenu](#setshowsmoreitem--moremenu--missingitems) · [missingItems](#setshowsmoreitem--moremenu--missingitems) · [clickedTag](#clickedtag)
+**Selection** · [selection](#selection)
+**Overflow** · [overflow](#overflow)
+**Geometry** · [layout](#layout)
+**Inline** · [setInline](#setinline) · [setDrawsBand](#setdrawsband) · [inlineWidth](#inlinewidth)
+**Tooltips** · [setItemToolTip](#setitemtooltip) · [itemToolTip](#setitemtooltip)
+**Enabling** · [setItemEnabled](#setitemenabled) · [isItemEnabled](#setitemenabled) · [setItemEnabledIdent](#setitemenabled)
+
+### addItem
+
+```c
+void addItem(u8* ident, u8* label, i32 tag, i16 width)
+```
+
+A clickable item. `ident` identifies it (a native toolbar keys its items on it),
+`label` is the text, `tag` is yours to use, and `width` is its fixed extent. It
+shows its label alone until it is given an icon or an image.
+
+### setItemIcon
+
+```c
+void setItemIcon(i32 tag, u8* name)
+```
+
+The icon of the item with this tag, by a [`UXIcon`](/versions/1.1/compiler/api/uxkit/uxicon/)
+name such as `"new"`, `"delete"` or `"play"`. Each platform shows its own
+picture for the name: an SF Symbol on macOS and iOS, an Android system
+drawable, and UXKit's own glyph on Windows, GTK, GEM and the web. A name the
+platform has no picture for shows the label alone.
+
+### setItemImage
+
+```c
+void setItemImage(i32 tag, UXImage* img)
+```
+
+A picture of the app's own for the item with this tag, shown in place of its
+icon on every platform.
+
+### setItemToolTip
+
+```c
+void setItemToolTip(u8* ident, u8* text)
+u8* itemToolTip(u8* ident)
+```
+
+The tooltip of the item with this identifier, shown when the pointer rests on
+it. Null clears it. It is kept by identifier, so it follows the item through
+customisation, rearranging and an overflow, and works for an allowed item and
+for one added with `addItem` alike.
+
+An item without a tooltip of its own says:
+- its label, when the label is not shown: an inline bar's picture-only button,
+  or a native toolbar's item with a picture, which the platform may show alone;
+- for the More… item, "More items, and Customize Toolbar…", unless the app
+  gives `"more"` its own.
+
+A drawn bar (an inline bar, and the toolbar on Linux and the web) gives a
+region per visible item, through [`UXView.toolTipRegions`](/versions/1.1/compiler/api/uxkit/uxview/#tooltipregions),
+laid out at the bar's width when the window collects them. A native toolbar
+puts each item's tooltip on the item itself: the `NSToolbarItem` on macOS, and
+the button's tool in the toolbar's own tooltip control on Windows.
+
+```c
+tb.allowItem((u8*)"table", (u8*)"Spreadsheet", (u8*)"table", (i32)1, (i16)0);
+tb.setItemToolTip((u8*)"table", (u8*)"Insert a spreadsheet");
+```
+
+### setItemEnabled
+
+```c
+void setItemEnabled(i32 tag, bool on)
+bool isItemEnabled(i32 tag)
+bool setItemEnabledIdent(u8* ident, bool on)
+bool isItemEnabledIdent(u8* ident)
+```
+
+Greys out one item while it can't be used, and enables it again. A greyed-out
+item is drawn dimmed, isn't lit by the pointer, and a click on it does nothing.
+Its tooltip still shows. In the More… menu it is listed dimmed, and choosing it
+does nothing.
+
+The state is kept by tag, so it lasts through customisation, rearranging,
+overflow and every rebuild of a native toolbar, until the app enables the item
+again. The identifier forms look the tag up from the items on the bar or
+allowed on it; `setItemEnabledIdent` returns false when no item has that
+identifier. `setEnabled(false)` on the whole toolbar still disables every item.
+
+| Platform | Greyed out as |
+|---|---|
+| macOS | the `NSToolbarItem`'s enabled state, with automatic validation off for it |
+| Windows | `TB_ENABLEBUTTON` on the toolbar button |
+| Linux, the web, and inline bars | drawn in the format bar's disabled ink, taking no click or hover |
+| iOS | the `UIBarButtonItem`'s enabled state |
+| Android | the toolbar menu item's enabled state |
+
+```c
+// nothing selected: the actions on a message can't be used
+tb.setItemEnabled(TAG_REPLY, false);
+tb.setItemEnabled(TAG_ARCHIVE, false);
+tb.setItemEnabledIdent((u8*)"flag", false);
+```
+
+### addSpace
+
+```c
+void addSpace(void)
+```
+
+A fixed gap.
+
+### addFlexibleSpace
+
+```c
+void addFlexibleSpace(void)
+```
+
+A gap that absorbs an equal share of the leftover width. This one item type
+provides all of a toolbar's layout control.
+
+### addSeparator
+
+```c
+void addSeparator(void)
+```
+
+A thin rule between groups.
+
+### addSearchField
+
+```c
+void addSearchField(u8* ident, u8* placeholder, i32 tag, i16 width)
+```
+
+Adds a search field `width` wide, showing `placeholder` while it is empty, as
+a mail client's toolbar has. `tag` identifies it to the calls below. A click on
+it is not a button press.
+
+On macOS it is an `NSSearchToolbarItem` in the window's toolbar, which
+collapses to a magnifier when the toolbar is short of room. On Windows it is an
+edit control in the toolbar, with the placeholder as its cue banner, on iOS a
+`UISearchBar` in the toolbar, and on Android a `SearchView` in the `Toolbar`.
+Where the toolkit draws the toolbar (GTK, the web, GEM), the toolbar hosts a
+[`UXTextField`](/versions/1.1/compiler/api/uxkit/uxtextfield/) over the item, which follows
+the layout and hides when the item overflows.
+
+### searchText / setSearchText
+
+```c
+u8* searchText(i32 tag)
+void setSearchText(i32 tag, u8* text)
+```
+
+The search field's text, and setting it from the app. Text the app sets is
+not reported as an edit.
+
+### setOnSearchChange / setOnSearchSubmit
+
+```c
+void setOnSearchChange(callback c void(UXToolbar* sender, i32 tag))
+void setOnSearchSubmit(callback c void(UXToolbar* sender, i32 tag))
+```
+
+Called with the field's tag on each edit the user makes, and when the user
+presses Return in it. Like every callback, these never own their receiver.
+
+### focusSearchField / searchFieldHasFocus
+
+```c
+bool focusSearchField(i32 tag)
+bool searchFieldHasFocus(i32 tag)
+```
+
+Puts the keyboard in the search field with this tag from code, as ⌘F and "/" do in a mail app, with
+its text selected so that typing replaces it. Where the toolbar has the platform's own search control
+(an `NSSearchToolbarItem` on macOS, the toolbar's search box on Windows, a `UISearchBar` on iOS, a
+`SearchView` on Android) that control takes the keyboard, and its window comes to the front; an
+Android `SearchView` that is collapsed opens. Elsewhere the field the toolbar hosts becomes the
+window's first responder. It returns false when there is no search field with that tag, or it is
+hidden because the toolbar overflows.
+
+`searchFieldHasFocus` says whether that field has the keyboard now.
+
+```c
+// the palette's "Search Mail", or "/" in the message list
+void searchMail(void)
+    {
+    toolbar.focusSearchField(SEARCH_TAG);
+    }
+```
+
+## Inline
+
+A toolbar can also sit inside a view, for example above a message or beside a
+[`UXFormatBar`](/versions/1.1/compiler/api/uxkit/uxformatbar/), instead of being the
+window's toolbar. `setInline(true)` makes it a view that UXKit draws on every
+backend, with the format bar's look:
+
+- It is `UX_BAR_HEIGHT` (26) points high, as `UX_FMT_HEIGHT` is.
+- Its buttons are flat and touch one another. A button lights under the
+  pointer and darkens while it is pressed.
+- An item with an icon or an image is a `UX_BAR_BUTTON`-wide button that
+  shows only the picture. The label is what a screen reader says. An item
+  without a picture shows its label.
+- A separator is a hairline in a `UX_BAR_GAP`-wide gap, and a search field
+  is UXKit's own text field.
+
+As with a button, an item acts on the release, and only when the pointer is
+still over it.
+
+```c
+UXToolbar* actions = new UXToolbar();
+actions.setInline(true);                  // before it is added to a view
+actions.addItem((u8*)"delete",  (u8*)"Delete",  1, 0);
+actions.setItemIcon(1, (u8*)"delete");
+actions.addItem((u8*)"archive", (u8*)"Archive", 2, 0);
+actions.setItemIcon(2, (u8*)"archive");
+actions.addSeparator();
+actions.addItem((u8*)"later",   (u8*)"Later",   3, 0);   // no icon: its label
+actions.setAction(&self.onAction);
+content.addSubview(actions, UXGeom.make(x, 8, actions.inlineWidth(), UX_BAR_HEIGHT));
+```
+
+### setInline
+
+```c
+void setInline(bool on)
+bool isInline(void)
+```
+
+Makes the toolbar a bar inside a view, drawn by UXKit with the format bar's
+look, or (`false`) the window's toolbar again. Set it before the toolbar is
+added to a view. The width given to `addItem` is not used for an inline
+item: the bar sizes its buttons itself.
+
+### setDrawsBand
+
+```c
+void setDrawsBand(bool on)
+```
+
+Whether an inline toolbar draws the format bar's band behind its items
+(`true`, the default). With `false` the view beneath shows through.
+
+### inlineWidth
+
+```c
+i32 inlineWidth(void)
+```
+
+The width an inline toolbar's items take, end to end. A flexible space takes
+none, so give the bar a wider frame to push items right.
+
+## Customisation
+
+The user can choose which items are on the bar and in what order, as with
+"Customize Toolbar…" in a Mac app. The app declares every item that may be on
+the bar and a default arrangement. The user's arrangement is saved under a key
+and restored the next time the app starts. A trailing "More…" item can list the
+allowed items that are not on the bar, so every action stays reachable.
+
+```c
+tb.allowItem((u8*)"new",    (u8*)"New",    (u8*)"compose", NEW, 48);
+tb.allowItem((u8*)"reply",  (u8*)"Reply",  (u8*)"reply",   REPLY, 48);
+tb.allowItem((u8*)"delete", (u8*)"Delete", (u8*)"delete",  DELETE, 48);
+tb.allowItem((u8*)"flag",   (u8*)"Flag",   (u8*)"flag",    FLAG, 48);
+tb.allowItem((u8*)"print",  (u8*)"Print",  (u8*)"print",   PRINT, 48);
+tb.allowSearchField((u8*)"search", (u8*)"Search", (u8*)"Search Mail", SEARCH, 180);
+tb.setAutosaveStore(UXKeyValueStore.forDomain((u8*)"mymail"));
+tb.setAutosaveName((u8*)"main");                        // restores the saved arrangement, if any
+tb.setDefaultItems((u8*)"new,reply,delete,flex,search"); // the first launch's, and Reset's
+tb.setShowsMoreItem(true);
+tb.setAction(&self.onTool);
+
+void onTool(UXControl* sender) {
+    switch (((UXToolbar*)sender).clickedTag()) { ... } // a click on the bar or a pick from More...
+}
+```
+
+An arrangement is a list of item identifiers separated by commas. Besides the
+allowed items' identifiers it can hold `space` (a fixed gap), `flex` (a flexible
+space) and `sep` (a separator), each as often as wanted. An item is on the bar
+once.
+
+The user customises the bar in one of these places:
+
+- **macOS:** AppKit's own customisation palette. It opens from the toolbar's
+  context menu, or from `runCustomization`. The palette offers the allowed items
+  and the app's default set.
+- **Everywhere else:** a sheet that UXKit draws. It opens from `runCustomization`,
+  from the toolbar's context menu, or from More…'s "Customize Toolbar…". It
+  shows the allowed items and the gaps in a grid, with the bar beneath them.
+  Drag an item from the grid onto the bar to add it, along the bar to move it,
+  or off the bar to remove it. "Reset to Defaults" puts back the default set.
+
+Every change lands on the bar at once and is saved.
+
+On iOS and Android the native toolbar is built from the arrangement, the saved
+one or the default, and from More…, when its window is shown. The drawn sheet
+can open there too, but the native bar does not show a new arrangement until
+the window is built again. Phone toolbars are usually not the user's to
+customise.
+
+### allowItem / allowSearchField
+
+```c
+void allowItem(u8* ident, u8* label, u8* icon, i32 tag, i16 width)
+void allowSearchField(u8* ident, u8* label, u8* placeholder, i32 tag, i16 width)
+```
+
+These declare an item that may be on the bar. It has an identifier, the label
+shown under it and in More…, a [`UXIcon`](/versions/1.1/compiler/api/uxkit/uxicon/) name (or
+`""`), its tag (for the action) and its width. `allowSearchField` declares a
+search field, as [`addSearchField`](#addsearchfield) would add one.
+
+### setDefaultItems
+
+```c
+void setDefaultItems(u8* idents)
+u8* defaultItems(void)
+```
+
+The default arrangement. The bar takes it now, unless an arrangement was saved
+under the autosave name. Call it after `setAutosaveName`, as above.
+
+### setAutosaveName / setAutosaveStore
+
+```c
+void setAutosaveName(u8* key)
+void setAutosaveStore(UXKeyValueStore* store)
+```
+
+The arrangement is saved under `UXToolbar.<key>` in a
+[`UXKeyValueStore`](/versions/1.1/compiler/api/uxkit/uxkeyvaluestore/), and restored when
+the name is set. Without `setAutosaveStore` the store is
+`UXKeyValueStore.standard()`, which every program shares. Give the app's own
+domain to keep its key apart from other programs' keys.
+
+### runCustomization / runCustomizationSheet
+
+```c
+UXToolbarSheet* runCustomization(void)
+UXToolbarSheet* runCustomizationSheet(void)
+UXToolbarSheet* customizationSheet(void)
+```
+
+`runCustomization` opens the platform's own customisation where there is one
+(AppKit's palette for the native `NSToolbar`), and returns null. Elsewhere it
+opens the drawn sheet, on the toolbar's window as a sheet, and returns it.
+`runCustomizationSheet` opens the drawn sheet on every backend, for an app that
+wants the same sheet everywhere. `UXToolbarSheet.close` closes it, as its Done
+button does.
+
+The toolbar keeps the drawn sheet while it is open, so the caller need not keep
+the result: a callback never owns its receiver, and the sheet's buttons call the
+sheet. One sheet is open at a time; opening another closes the first.
+`customizationSheet` is the drawn sheet now open, or null.
+
+### itemIdentifiers / setItemIdentifiers
+
+```c
+u8* itemIdentifiers(void)
+void setItemIdentifiers(u8* idents)
+```
+
+The arrangement now, and a new one. `setItemIdentifiers` drops unknown
+identifiers and second copies of an item, saves the result under the autosave
+name, and rebuilds a native toolbar.
+
+### resetToDefaults
+
+```c
+void resetToDefaults(void)
+```
+
+The default arrangement again, saved. This is what the sheet's "Reset to
+Defaults" button does.
+
+### setShowsMoreItem / moreMenu / missingItems
+
+```c
+void setShowsMoreItem(bool on)
+UXMenu* moreMenu(void)
+Array<UXToolbarItem>* missingItems(void)
+```
+
+`setShowsMoreItem(true)` puts a "More…" item at the end of the bar. A click on
+it pops up `moreMenu`: the allowed items that are not on the bar, by name, in
+the order allowed, then "Customize Toolbar…". Choosing an item fires the
+toolbar's action as a click on it would. `missingItems` is that list of items,
+for an app that builds a menu of its own. The More… item has the tag
+`UXTB_MORE_TAG` and is not part of the arrangement.
+
+### clickedTag
+
+```c
+i32 clickedTag(void)
+```
+
+The tag of the item last clicked on the bar or chosen from More…, or `-1`
+before any. It is the same on every backend, native or drawn.
+
+### count
+
+```c
+i32 count(void)
+```
+
+How many items there are, including spaces and separators.
+
+### selection
+
+```c
+i32 selection(void)
+```
+
+The index of the last clicked item, or `-1` before any click. A native
+toolbar's click arrives by tag and is recorded here too, so reading it works the
+same on every backend.
+
+### overflow
+
+```c
+i32 overflow(void)
+```
+
+How many trailing items did not fit at the last layout. The chevron menu shows
+these.
+
+### layout
+
+```c
+void layout(i16 width)
+```
+
+Places every item: fixed widths first, then flexible spaces sharing the
+remainder, with trailing items marked invisible when the width runs out. Pure
+geometry; the tests call it without a window.
+
+## Platform appearance
+
+<div class="ux-platforms">
+<Tabs>
+  <TabItem label="Web">
+    <img src="/uxkit/toolbar-web.png" alt="UXToolbar on Web" width="220" />
+
+    The app-drawn fallback: bezeled items, separators, and a flexible space pushing the last group right.
+  </TabItem>
+  <TabItem label="iOS">
+    <img src="/uxkit/toolbar-ios.png" alt="UXToolbar on iOS" width="220" />
+
+    A real `UIToolbar`. Each item is a `UIBarButtonItem`, and a flexible space is UIKit's own.
+  </TabItem>
+  <TabItem label="Android">
+    <img src="/uxkit/toolbar-android.png" alt="UXToolbar on Android" width="220" />
+
+    A real `android.widget.Toolbar`. Its items are the toolbar's actions, shown as room allows, with the rest under the platform's overflow menu.
+  </TabItem>
+  <TabItem label="macOS">
+    <img src="/uxkit/toolbar-macos.png" alt="UXToolbar on macOS" width="220" />
+
+    A native `NSToolbar` in the window chrome, with traffic lights, title, and icon-above-label items.
+  </TabItem>
+  <TabItem label="Windows">
+    <img src="/uxkit/toolbar-windows.png" alt="UXToolbar on Windows" width="220" />
+
+    A native toolbar control (`ToolbarWindow32`) showing the system's own icon for each item's UXIcon name.
+  </TabItem>
+  <TabItem label="Linux">
+    <img src="/uxkit/toolbar-linux.png" alt="UXToolbar on Linux" width="220" />
+
+    The app-drawn fallback: bezeled items, separators, and a flexible space pushing the last group right.
+  </TabItem>
+  <TabItem label="GEM">
+    <img src="/uxkit/toolbar-gem.png" alt="UXToolbar on GEM" width="220" />
+
+    The app-drawn fallback: bezeled items, separators, and a flexible space pushing the last group right.
+  </TabItem>
+</Tabs>
+</div>

@@ -1,0 +1,251 @@
+---
+title: UXMenuItem
+description: "One entry of a UXMenu: title, enabled/checked state, a keyboard shortcut, and the weak bound-method action a selection fires."
+slug: versions/1.1/compiler/api/uxkit/uxmenuitem
+banner:
+  content: 'This is the documentation for xc 1.1. <a href="/compiler/">The current documentation</a> describes the newest version.'
+pagefind: false
+---
+
+`UXMenuItem` is one entry of a [`UXMenu`](/versions/1.1/compiler/api/uxkit/uxmenu/):
+the `title`, the `enabled` and `checked` state, `isSeparator`, the submenu
+it opens if any, and the `callback` action a selection fires (auto-zeroing).
+`addItem` and `addSubmenu` make them. Change live state through the bar's
+`setItemChecked` / `setItemEnabled` (or `setChecked` / `setEnabled` by
+position) so the platform menu stays in step; the fields only describe the
+state at install time.
+
+## Keyboard shortcuts
+
+An item can have a shortcut:
+
+```c
+edit.addItem((u8*)"Undo", &self.onUndo).setShortcut('Z', false);
+edit.addItem((u8*)"Redo", &self.onRedo).setShortcut('Z', true);   // with Shift
+```
+
+The key is pressed with the platform's command key: Command on macOS and iOS,
+Control elsewhere. A shortcut can use Option, Control and Shift as well, and a
+key without a character, with [`setShortcutMods`](#setshortcutmods):
+
+```c
+mailbox.addItem((u8*)"Raw Source", &self.onRaw)
+    .setShortcutMods((u16)'U', (i32)(UX_MOD_OPTION | UX_MOD_COMMAND));      // ⌥⌘U
+mailbox.addItem((u8*)"Previous Mailbox", &self.onPrev)
+    .setShortcutMods((u16)'[', (i32)(UX_MOD_CONTROL | UX_MOD_COMMAND));     // ⌃⌘[
+mailbox.addItem((u8*)"Delete", &self.onDelete)
+    .setShortcutMods((u16)UX_KEY_BACKSPACE, (i32)UX_MOD_COMMAND);           // ⌘⌫
+```
+
+The modifiers are named as macOS names them. Off Apple's platforms Command is
+Control, Option is Alt, and Shift is Shift. The Mac's Control has no key of its
+own there once Command has taken Control, so it becomes Shift when the shortcut
+has none, else Alt when it has none; a shortcut that already uses all four has
+none there. Control+Alt is AltGr on many keyboards, which types characters, so
+it is never chosen for the Mac's Control. [`setShortcutElsewhere`](#setshortcutelsewhere)
+gives the shortcut off Apple's platforms explicitly, or none there.
+
+| on a Mac | elsewhere |
+| --- | --- |
+| ⌘Z | Ctrl+Z |
+| ⌥⌘U | Ctrl+Alt+U |
+| ⌃⌘S | Ctrl+Shift+S |
+| ⌃⇧⌘S | Ctrl+Alt+Shift+S |
+| ⌃X (Control alone) | Ctrl+X |
+
+Each backend shows the shortcut the way its own menus do and fires the item
+when it is pressed, a native text field having the keyboard included:
+
+| backend | shown as | handled by |
+| --- | --- | --- |
+| AppKit | ⌘Z, ⌥⌘U, ⌃⌘[ | the menu's key equivalent |
+| GTK | Ctrl+Z, Ctrl+Alt+U | a shortcut controller on each window |
+| Win32 | Ctrl+Z, Ctrl+Alt+U, right-aligned | the window's accelerator table |
+| web | ⌥⌘U on a Mac, Ctrl+Alt+U elsewhere | the page, by the key's code |
+| GEM | `^Z` in the item's text | [`UXMenuBar.performShortcut`](/versions/1.1/compiler/api/uxkit/uxmenubar/#performshortcut) |
+| iOS, Android | not shown | `UXMenuBar.performShortcut`, from a hardware keyboard |
+
+## Topics
+
+### submenu
+
+```c
+UXMenu* submenu(void)
+```
+
+The submenu this item opens ([`UXMenu.addSubmenu`](/versions/1.1/compiler/api/uxkit/uxmenu/#addsubmenu)),
+or 0 for an ordinary item. An item with a submenu has no action of its own.
+
+### setAction
+
+```c
+void setAction(callback a void(UXMenuItem* sender))
+```
+
+The callback a selection fires. A callback never owns its
+controller. The handler receives the item, so one method can serve
+several entries.
+
+### setShortcut
+
+```c
+UXMenuItem* setShortcut(u8 k, bool shift)
+```
+
+Gives the item a shortcut: the command key with `k`, and Shift as well when
+`shift`. A letter is stored in upper case. Returns the item, so it can follow
+`addItem` on the same line. Set it before the bar is installed.
+
+### setShortcutMods
+
+```c
+UXMenuItem* setShortcutMods(u16 k, i32 mods)
+```
+
+Gives the item a shortcut with any modifier keys: `UX_MOD_COMMAND` (the
+command key), `UX_MOD_CONTROL`, `UX_MOD_OPTION` and `UX_MOD_SHIFT`, combined
+with `|`. `k` is a character (a letter in either case, a digit, a mark such as
+`[` or `]`) or a key without one: `UX_KEY_BACKSPACE`, `UX_KEY_DELETE` (forward
+delete), `UX_KEY_RETURN`, `UX_KEY_ESCAPE`, `UX_KEY_TAB`, `UX_KEY_SPACE`, the
+arrows, `UX_KEY_HOME`, `UX_KEY_END`, `UX_KEY_PAGEUP`, `UX_KEY_PAGEDOWN` and
+`UX_KEY_F1` to `UX_KEY_F12`. A shortcut without the command key, such as F5
+alone, is allowed. A key of 0 clears the shortcut. Returns the item.
+
+### setShortcutElsewhere
+
+```c
+UXMenuItem* setShortcutElsewhere(u16 k, i32 mods)
+```
+
+The shortcut off Apple's platforms, in place of the one
+[`setShortcutMods`](#setshortcutmods) derives there. `mods` are
+`UX_MOD_CONTROL`, `UX_MOD_OPTION` (Alt) and `UX_MOD_SHIFT` as those keyboards
+have them. A key of 0 gives the item no shortcut there, for a Mac-only one.
+Returns the item.
+
+### setIdent
+
+```c
+UXMenuItem* setIdent(u8* i)
+```
+
+The command's stable name, which its shortcut is kept under in
+[`UXShortcuts`](/versions/1.1/compiler/api/uxkit/uxshortcuts/): a dotted name that stays the
+same when the title is renamed or translated, such as `"view.hideSidebar"`.
+Returns the item.
+
+### identifier
+
+```c
+u8* identifier(void)
+```
+
+The name its shortcut is kept under: its ident; else, for a platform item
+(`setRole`), `"edit.copy"`, `"app.quit"`, `"window.minimize"` and so on; else
+its action name; else its menu path, such as `"Format/Show Fonts"`. The menu
+path breaks on a rename or a translation, so it's noted in
+`UXShortcuts.unnamed`.
+
+### shortcutKeyFor
+
+```c
+u8 shortcutKeyFor(bool apple)
+i32 shortcutModsFor(bool apple)
+```
+
+The shortcut's key (a [`UXMenuKey`](/versions/1.1/compiler/api/uxkit/uxmenukey/) key byte,
+0 for none) and modifier keys (`UX_MOD_*`, as an event carries them) on Apple's
+platforms (`apple`) or elsewhere: the user's or the app's choice in
+[`UXShortcuts`](/versions/1.1/compiler/api/uxkit/uxshortcuts/) where `apple` is this
+platform's side, else the item's own.
+
+### setTitle
+
+```c
+UXMenuItem* setTitle(u8* t)
+```
+
+A new title, for an item whose name follows a state (Mute / Unmute). Called
+from the bar's [validator](/versions/1.1/compiler/api/uxkit/uxmenubar/#setvalidator), the
+menu shows it as it opens; called at any other time, the next time the menu
+opens. A context menu takes it as it pops up. The item's shortcut is kept.
+Returns the item.
+
+```c
+bool validate(UXMenuItem* it)
+    {
+    if (UXStr.same(it.identifier(), "message.mute"))
+        it.setTitle(muted ? "Unmute" : "Mute");
+    return it.enabled;
+    }
+```
+
+### setRole
+
+```c
+UXMenuItem* setRole(u8* r)
+```
+
+Makes the item the platform's own item of a kind. In the application menu
+these are `"about"`, `"hide"`, `"hideOthers"`, `"showAll"` and `"quit"`. In
+the Window menu, `"minimize"`, `"zoom"` and `"front"`. In the View menu,
+`"fullscreen"` (Enter Full Screen / Exit Full Screen, Control-Command-F on
+macOS) and `"toggleToolbar"` (Hide Toolbar / Show Toolbar, Option-Command-T).
+On macOS the system carries these out, and retitles the View items with the
+state. Returns the item.
+
+Elsewhere the item is an ordinary one, and its action fires if it has one.
+With no action of its own, UXKit carries out the window roles itself:
+
+- `"minimize"` and `"zoom"` act on the key window, through
+  [`UXWindow.minimize` and `zoom`](/versions/1.1/compiler/api/uxkit/uxwindow/#minimize--zoom--restore).
+- `"front"` and `"showAll"` bring every window back from the Dock or taskbar
+  and forward, with the key window last, so it ends in front.
+- `"hide"` minimises every window, the nearest thing to hiding an app outside
+  macOS.
+- `"hideOthers"` hides the other apps, which only macOS can do. Elsewhere it
+  is dimmed.
+- `"fullscreen"` takes the key window into full screen or out of it
+  ([`UXWindow.toggleFullScreen`](/versions/1.1/compiler/api/uxkit/uxwindow/#setfullscreen--togglefullscreen--isfullscreen)),
+  and `"toggleToolbar"` hides or shows its toolbar
+  ([`UXWindow.setToolbarVisible`](/versions/1.1/compiler/api/uxkit/uxwindow/#settoolbarvisible--istoolbarvisible)).
+  As the menu opens they are retitled with the state (Exit Full Screen, Show
+  Toolbar), and dimmed where the platform has no full screen or the key window
+  no toolbar. Give them a shortcut of your own off macOS (F11 is usual for full
+  screen on Windows and Linux).
+
+The Edit roles, `"undo"`, `"redo"`, `"cut"`, `"copy"`, `"paste"`,
+`"selectAll"` and `"delete"`, go to whatever has the keyboard on every
+backend. A native text field or text view carries them out itself. A drawn
+view takes them through `UXResponder.performEditRole`, and the item is enabled
+as `validateEditRole` says. An Edit item with no shortcut gets the standard
+one on macOS (Command-C for copy).
+
+```c
+edit.addItem("Copy", 0).setRole("copy").setShortcut('C', false);
+```
+
+### fire
+
+```c
+void fire(void)
+```
+
+Calls the action if one is set. An Edit item goes first to whatever has the
+keyboard (`performEditRole` up the responder chain), and to its action only
+if nothing takes it. The bar's selection decoder calls this; app code rarely
+does.
+
+### encoded
+
+```c
+u8* encoded(void)
+```
+
+The driver form: `"-"` for a separator, a marker byte for pre-ticked or
+greyed items, then the title and, after a tab, the shortcut (`"Undo\tZ"`,
+`"Redo\t+Z"`). [`UXMenuKey`](/versions/1.1/compiler/api/uxkit/uxmenukey/) reads it back.
+A submenu's item is `\x03` and its own encoding; the submenu's entries follow
+in line, and `\x04` ends them, so an entry's position in the list is its
+ordinal on every backend. A backend without submenus gets a disabled heading
+and a separator at the same positions. Driver plumbing.

@@ -1,0 +1,212 @@
+---
+title: UXMenuBar
+description: "The app's menu bar as a model: describe the menus, install once, and selections come back as callback calls. The platform does all the tracking."
+slug: versions/1.1/compiler/api/uxkit/uxmenubar
+banner:
+  content: 'This is the documentation for xc 1.1. <a href="/compiler/">The current documentation</a> describes the newest version.'
+pagefind: false
+---
+
+`UXMenuBar` is the app-level menu model. A menu is **not a widget**: the
+platform assembles it, draws it, tracks the pull-down, highlights the
+hover, and hit-tests the pick. GEM does this inside `evnt_multi`, AppKit
+as a real `NSMenu`, Win32 as a per-window `HMENU`, GTK as a per-window
+`GtkPopoverMenuBar`, the web as a DOM menu bar on the page. The model contains no
+drawing, no tracking and no hit-testing. It describes the menu, hands
+that description to the driver in [`install`](#install), and turns the
+resulting selection back into a callback call. This follows the same
+approach as [`UXButton`](/versions/1.1/compiler/api/uxkit/uxbutton/) (no drawing) and
+[`UXTextField`](/versions/1.1/compiler/api/uxkit/uxtextfield/) (no editing).
+
+```c
+#use <UXKit>
+```
+
+## Overview
+
+```c
+UXMenuBar* bar = new UXMenuBar();
+UXMenu* file = bar.addMenu((u8*)" File ");
+file.addItem((u8*)"  Open...  ", &controller.onOpen);
+file.addSeparator();
+file.addItem((u8*)"  Quit  ", &controller.onQuit);
+bar.install(screenW);              // from here on the bar is the platform's
+```
+
+A handler receives the item, so one method can serve several:
+
+```c
+void onOpen(UXMenuItem* sender) { ... }
+```
+
+## Topics
+
+**Building** · [addMenu](#addmenu) · [install](#install)
+**Selections** · [handleSelection](#handleselection) · [performShortcut](#performshortcut)
+**Validation** · [setValidator](#setvalidator) · [validateMenu](#validatemenu)
+**Live state** · [setChecked](#setchecked) · [setEnabled](#setenabled) · [setItemChecked](#setitemchecked) · [setItemEnabled](#setitemenabled)
+
+### addMenu
+
+```c
+UXMenu* addMenu(u8* title)
+```
+
+Appends a titled menu (see [`UXMenu`](/versions/1.1/compiler/api/uxkit/uxmenu/)) and
+returns it for item building.
+
+### install
+
+```c
+void install(i32 screenW)
+```
+
+Hands the whole model to the driver and shows the bar. Build the model
+completely first, because the platform realizes it once.
+
+### handleSelection
+
+```c
+void handleSelection(i32 titleObj, i32 itemObj)
+```
+
+The selection decoder the run loop calls with the platform's message
+(GEM's `MN_SELECTED` shape). It resolves the ordinals and fires the
+item's action. Separators never fire, and stale indices fire nothing.
+App code never calls this directly.
+
+### performShortcut
+
+```c
+bool performShortcut(UXEvent* ev)
+```
+
+Offers a key press to the menus. If it is an enabled item's
+[shortcut](/versions/1.1/compiler/api/uxkit/uxmenuitem/#keyboard-shortcuts), the item
+fires and the result is true. [`UXApplication`](/versions/1.1/compiler/api/uxkit/uxapplication/)
+calls it for every key before the key window gets the key, on the backends
+whose menus do not handle their own shortcuts (Win32 and GEM).
+
+### setValidator
+
+```c
+void setValidator(callback v bool(UXMenuItem* item))
+```
+
+Gives the application the say over whether each item can be used right now,
+so it never has to push [`setItemEnabled`](#setitemenabled) whenever its
+state changes (a message shown or not, which window is in front). UXKit asks
+`v` when it matters:
+
+- as a menu opens, for each of its items, a submenu's included;
+- just before an item's shortcut or a pick fires it.
+
+An item the validator refuses shows disabled and does not fire. The validator
+recognises an item by its [`identifier()`](/versions/1.1/compiler/api/uxkit/uxmenuitem/)
+(set it with `setIdent`); for an item it does not decide, it returns
+`item.enabled`, the state set on the item. Context menus ask it too, unless
+they have one of their own ([`UXMenu.setValidator`](/versions/1.1/compiler/api/uxkit/uxmenu/#setvalidator)).
+An Edit item with no action of its own (Copy, Paste and the rest) is validated
+by the responder chain, not by the validator. The validator is never asked per
+frame or per keystroke: only as menus open and items fire.
+
+```c
+bool validate(UXMenuItem* it) {
+    u8* id = it.identifier();
+    if (same(id, (u8*)"message.reply") || same(id, (u8*)"message.archive"))
+        return currentMessage != nil;
+    return it.enabled;
+}
+bar.setValidator(&controller.validate);
+```
+
+Each platform asks at its own moment: AppKit through the items' target's
+`validateMenuItem:` (the bar's menus enable their items themselves), before a
+menu shows and before a key equivalent fires; Win32 on `WM_INITMENU`, which
+Windows sends as the bar opens and before an accelerator fires its item; GTK
+before a press on the bar opens it and before a key with Control, Alt or Super
+reaches the window's shortcuts; the web when the page opens a menu (its items
+repaint with their new state), with a shortcut always handed to the toolkit,
+which asks before firing. GEM and the other menus ask before a pick or a
+shortcut fires.
+
+### validateMenu
+
+```c
+void validateMenu(i32 t)
+```
+
+Asks the validator now about every item of menu `t` (-1: every menu) and
+updates the live menus where that changes anything. The drivers call it as a
+menu opens; an application only needs it to refresh a menu that is already
+open.
+
+### setChecked
+
+```c
+void setChecked(u16 mi, u16 ii, bool on)
+```
+
+Sets the item's tick in the model and the live menu together. The
+platform redraws.
+
+### setEnabled
+
+```c
+void setEnabled(u16 mi, u16 ii, bool on)
+```
+
+Enables or greys the item in the model and the live menu together.
+
+### setItemChecked
+
+```c
+void setItemChecked(UXMenuItem* it, bool on)
+```
+
+Ticks or clears an item by the item itself, wherever it is, in a submenu as
+well, in the model and the live menu together.
+
+### setItemEnabled
+
+```c
+void setItemEnabled(UXMenuItem* it, bool on)
+```
+
+Enables or greys an item by the item itself, in a submenu as well. The items
+that open submenus in the same menu follow: one shows disabled while nothing
+in its submenu is enabled, where the platform can.
+
+## Platform notes
+
+One neutral model has several realizations. GEM builds a bar of `G_TITLE`s
+with dropdown boxes and delivers `MN_SELECTED`. AppKit builds a real
+`NSMenu` on the system bar. Win32 has no screen bar, so it attaches the
+same model as an `HMENU` to **every** window, and a window opened after
+`install` still gets it. GTK does the same with a `GtkPopoverMenuBar` over a
+`GMenu`, one action per item, placed above the content. The window grows by
+the bar's height, so the content keeps the size it was opened at. On the web
+the canvas is the widget layer, but a menu is a native service: the driver
+hands the page the whole bar, and `ux_web_page.js` (loaded on the page) builds
+it above the canvas as DOM. A pull-down opens on a click, follows the pointer
+from title to title while open, and closes on a pick, a click elsewhere or
+Escape. A phone or a tablet has no menu bar at all, so on iOS and Android the
+bar hangs from a button at the top right of the screen, above every window: a
+"⋯" that opens a `UIMenu` on iOS, and the overflow "⋮" that opens a
+`PopupMenu` on Android. Each title is a submenu, and separators divide the
+items. Checked and disabled states show the way each platform shows them,
+and a pick fires the item's action just as a click in a desktop's bar does.
+
+## Example
+
+A checkable view option:
+
+```c
+UXMenu* view = bar.addMenu((u8*)" View ");
+view.addItem((u8*)"  Show Ruler  ", &controller.onRuler);
+
+void onRuler(UXMenuItem* sender) {
+    showRuler = !showRuler;
+    bar.setChecked(1, 0, showRuler);
+}
+```

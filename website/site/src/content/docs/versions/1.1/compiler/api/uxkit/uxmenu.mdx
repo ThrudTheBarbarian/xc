@@ -1,0 +1,111 @@
+---
+title: UXMenu
+description: "One titled menu of a UXMenuBar: items, separators and submenus, built in order, fired by callbacks."
+slug: versions/1.1/compiler/api/uxkit/uxmenu
+banner:
+  content: 'This is the documentation for xc 1.1. <a href="/compiler/">The current documentation</a> describes the newest version.'
+pagefind: false
+---
+
+`UXMenu` is one titled menu of a
+[`UXMenuBar`](/versions/1.1/compiler/api/uxkit/uxmenubar/), a context menu, or a submenu
+inside either: a list of
+[`UXMenuItem`](/versions/1.1/compiler/api/uxkit/uxmenuitem/)s, separators and submenus, built in
+display order before the bar's `install`. Like every menu class it draws
+nothing and tracks nothing; the platform does both.
+
+```c
+UXMenu* edit = bar.addMenu((u8*)" Edit ");
+edit.addItem((u8*)"  Cut  ",  &controller.onCut);
+edit.addItem((u8*)"  Copy  ", &controller.onCopy);
+edit.addSeparator();
+edit.addItem((u8*)"  Select All  ", &controller.onSelectAll);
+```
+
+## Topics
+
+### addItem
+
+```c
+UXMenuItem* addItem(u8* t, callback a void(UXMenuItem* sender))
+```
+
+Appends an item with its callback action and returns it, so initial state
+(`checked`, `enabled`) can be set before install. The callback ensures a menu
+never owns its controller.
+
+### addSeparator
+
+```c
+void addSeparator(void)
+```
+
+Appends a separator rule. Separators never fire.
+
+### addSubmenu
+
+```c
+UXMenu* addSubmenu(u8* title)
+```
+
+Appends an item that opens a submenu, and returns the submenu to fill. The
+title is copied. Submenus nest to any depth, in the menu bar and in context
+menus, and the item's [`submenu`](/versions/1.1/compiler/api/uxkit/uxmenuitem/#submenu)
+gives the menu back.
+
+```c
+UXMenu* message = bar.addMenu((u8*)"Message");
+UXMenu* snooze = message.addSubmenu((u8*)"Snooze");
+snooze.addItem((u8*)"Later Today", &self.onSnooze).setShortcut('L', true);
+snooze.addItem((u8*)"Tomorrow Morning", &self.onSnooze);
+snooze.addItem((u8*)"Next Week", &self.onSnooze);
+UXMenu* remind = message.addSubmenu((u8*)"Remind Me");
+remind.addItem((u8*)"in 3 Days", &self.onRemind);
+remind.addItem((u8*)"in a Week", &self.onRemind);
+```
+
+An item in a submenu is enabled, checked and given a shortcut as any other.
+Its shortcut works from the menu bar whether or not the submenu is open.
+Change its state with the bar's
+[`setItemEnabled`](/versions/1.1/compiler/api/uxkit/uxmenubar/#setitemenabled) and
+[`setItemChecked`](/versions/1.1/compiler/api/uxkit/uxmenubar/#setitemchecked), which reach
+the menu already showing. A submenu with no enabled item shows its own item
+disabled where the platform can.
+
+| backend | a submenu is | its item disabled when nothing in it is |
+| --- | --- | --- |
+| AppKit | an `NSMenu` set as the item's submenu | yes |
+| Win32 | an `MF_POPUP` menu | yes |
+| GTK | a `GMenu` submenu; in a context menu, a page the menu slides to (‹ goes back) | no: GTK cannot grey a submenu's item, so its items show disabled |
+| web | a menu opening beside its item, on the pointer or a click, marked `aria-haspopup` | yes |
+| iOS | a `UIMenu` child; in a context menu, an action sheet of its own | no, as GTK |
+| Android | a submenu of the title; one level deeper, or in a context menu, a menu of its own (`Snooze ›`) | yes |
+| GEM | its items listed in line under a disabled heading, closed by a separator | the heading is always disabled |
+
+Keyboard navigation (Right opens a submenu, Left closes it) and accessibility
+are the platform's own on the native backends.
+
+### setValidator
+
+```c
+void setValidator(callback v bool(UXMenuItem* item))
+```
+
+A context menu's own answer for whether each item can be used, asked just
+before [`popUp`](#popup) shows it, in its submenus too. Without one the menu
+asks the application's ([`UXMenuBar.setValidator`](/versions/1.1/compiler/api/uxkit/uxmenubar/#setvalidator)),
+and with neither each item keeps the state set on it.
+
+### popUp
+
+```c
+bool popUp(i32 window, i32 x, i32 y)
+```
+
+Shows the menu as a context menu at point (x, y) of the window's content and
+fires the item picked, from a submenu as from the menu itself. On macOS, Linux
+and Windows it waits for the pick and
+returns false when the menu is dismissed. On iOS (an action sheet, waited for
+as an alert is) the same. On Android (a `PopupMenu`) and the web (a list on the
+page) the platform cannot wait: `popUp` shows the menu, returns true, and the
+item fires when it is picked. False where the backend has no pop-up menus.

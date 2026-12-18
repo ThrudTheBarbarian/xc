@@ -1,0 +1,749 @@
+---
+title: UXWindow
+description: "One native window handle, one view tree: open, damage-driven repaint, focus, and the dispatch entries every backend routes through."
+slug: versions/1.1/compiler/api/uxkit/uxwindow
+banner:
+  content: 'This is the documentation for xc 1.1. <a href="/compiler/">The current documentation</a> describes the newest version.'
+pagefind: false
+---
+
+`UXWindow` binds one native window to one
+[`UXViewTree`](/versions/1.1/compiler/api/uxkit/uxviewtree/). The platform draws the frame
+(title, closer, mover, all themed), and the toolkit does not handle it. The
+window supplies the content: the tree, whose stock widgets draw themselves and
+whose custom views call back through
+[`drawRect`](/versions/1.1/compiler/api/uxkit/uxview/#drawrect).
+
+```c
+#use <UXKit>
+```
+
+## Overview
+
+**Opening is one call.** [`open`](#open) attaches your content view to the
+tree at the window's size, creates the native window, registers the paint
+callback, shows the window, and does the first full paint:
+
+```c
+UXWindow* win = new UXWindow();
+app.addWindow(win);                                  // register BEFORE open
+win.open((u8*)"Editor", UXGeom.make(20, 20, 320, 200), content);
+```
+
+(The `.rsc`/rsc path is [`openWithTree`](#openwithtree): the resource already
+defines its tree and sizes, and the window adopts it.)
+
+**Repaints are damage-driven at two levels.** Views mark rects
+([`setNeedsDisplayInRect`](/versions/1.1/compiler/api/uxkit/uxview/#setneedsdisplayinrect)),
+and [`display`](#display) repaints the union under a clip. During the walk, a
+view whose absolute frame misses the damage is skipped *before its `drawRect`
+runs*. Because of this second check, one typed character repaints one line and
+does not run every `drawRect` in the window.
+
+**Events enter here.** The run loop routes a decoded event to the window, and
+the window routes it inward. [`dispatchMouse`](#dispatchmouse) goes through the
+tree's shared hit-test to the deepest willing view.
+[`dispatchKey`](#dispatchkey) goes to the first responder; Tab/Shift-Tab move
+focus between editable and selectable controls, and Return fires the
+[default button](#setdefaultbutton). A headless test uses the same entry with a
+synthesized event, so a test click and a native click are indistinguishable
+above the driver.
+
+**Closing is explicit and idempotent.** [`close`](#close) destroys the native
+window and zeroes the handle ([`isOpen`](#isopen) becomes false); `dealloc`
+closes as a backstop. From a control's action, prefer
+[`UXApplication.closeWindowLater`](/versions/1.1/compiler/api/uxkit/uxapplication/#closewindowlater).
+
+## Conforms to
+
+- Inherits [`UXResponder`](/versions/1.1/compiler/api/uxkit/uxresponder/): the content
+  view's `nextResponder` is the window, so unclaimed events arrive here.
+
+## Topics
+
+**Opening** · [open](#open) · [openWithTree](#openwithtree) · [openSheet](#opensheet) · [setOnSheetClose](#setonsheetclose--issheet) · [isSheet](#setonsheetclose--issheet) · [close](#close) · [isOpen](#isopen)
+**Hiding** · [setHidesOnClose](#sethidesonclose) · [onShouldClose](#onshouldclose) · [hide](#hide--show--isvisible) · [show](#hide--show--isvisible) · [isVisible](#hide--show--isvisible)
+**Chrome** · [setTitle](#settitle--setsubtitle--setmodified--setinfo--seticon) · [setSubtitle](#settitle--setsubtitle--setmodified--setinfo--seticon) · [setModified](#settitle--setsubtitle--setmodified--setinfo--seticon) · [setInfo](#settitle--setsubtitle--setmodified--setinfo--seticon) · [setIcon](#settitle--setsubtitle--setmodified--setinfo--seticon) · [orderFront](#orderfront) · [minimize](#minimize--zoom--restore) · [zoom](#minimize--zoom--restore) · [restore](#minimize--zoom--restore) · [isMinimized](#isminimized--iszoomed) · [isZoomed](#isminimized--iszoomed) · [setFullScreen](#setfullscreen--togglefullscreen--isfullscreen) · [toggleFullScreen](#setfullscreen--togglefullscreen--isfullscreen) · [isFullScreen](#setfullscreen--togglefullscreen--isfullscreen) · [canFullScreen](#canfullscreen) · [setToolbarVisible](#settoolbarvisible--istoolbarvisible) · [isToolbarVisible](#settoolbarvisible--istoolbarvisible) · [hasToolbar](#hastoolbar) · [setMinimumSize](#setminimumsize) · [toolbarInChrome](#toolbarinchrome) · [showLine](#showline--hideline) · [hideLine](#showline--hideline)
+**Scrolling** · [setContentSize](#setcontentsize) · [scrollTo](#scrollto--scrollx--scrolly) · [scrollX](#scrollto--scrollx--scrolly) · [scrollY](#scrollto--scrollx--scrolly)
+**Painting** · [display](#display) · [displayAll](#displayall) · [snapshot](#snapshot)
+**Drops** · [dragOver](#dragover--dragleft--dragdrop) · [dragLeft](#dragover--dragleft--dragdrop) · [dragDrop](#dragover--dragleft--dragdrop) · [dropTargetAt](#droptargetat)
+**Views** · [viewAt](#viewat) · [layoutFor](#layoutfor)
+**Focus & dispatch** · [makeFirstResponder](#makefirstresponder) · [platformFocused](#platformfocused) · [setDefaultButton](#setdefaultbutton) · [moveFocus](#movefocus) · [dispatchMouse](#dispatchmouse) · [dispatchMouseDragged](#dispatchmousedragged--dispatchmouseup) · [dispatchMouseUp](#dispatchmousedragged--dispatchmouseup) · [scripted drags](#testing-scripted-drags) · [dispatchKey](#dispatchkey) · [dispatchWheel](#dispatchwheel) · [keyDown](#keydown)
+
+### open
+
+```c
+void open(u8* title, UXRect f, UXView* content)
+```
+
+Attaches `content` (it becomes the tree's root, sized to the window), creates
+and shows the native window, and does the first paint. The content view's
+responder chain ends at the window.
+
+On iOS a window opened while a sheet, an alert or a popover is up goes over it,
+in front, as a window opened on the desktop would: it is not left under the
+presentation, hidden and drawn dimmed.
+
+### openWithTree
+
+```c
+void openWithTree(u8* title, UXRect f, UXViewTree* vt)
+```
+
+The rsc path: adopts a tree that already exists.
+[`UXRsc`](/versions/1.1/compiler/api/uxkit/uxrsc/) built it from the resource, with behaviour
+already bound.
+
+### openSheet
+
+```c
+void openSheet(u8* title, UXRect f, UXView* content, UXWindow* parent, i32 style)
+```
+
+Opens the window as a sheet on `parent`: a compose sheet on a phone, or a
+dialog that belongs to one window on the desktop. Add it to the application
+with `addWindow`, as any other window. Close it with [`close`](#close) or
+`app.closeWindow`; the parent stays open.
+
+- `UX_SHEET_FULL`: the sheet's full height.
+- `UX_SHEET_HALF`: on iOS, half the screen first, with a grabber the user pulls to bring it up to full height; on Android, the bottom half of the screen. Elsewhere it is the same as `UX_SHEET_FULL`.
+
+| Backend | The sheet |
+|---|---|
+| macOS | an AppKit sheet attached below the parent's title bar, at the size `f` gives |
+| iOS | a page sheet that slides up over what is open, whatever `f` says; the user can swipe it away |
+| Android | across the bottom of the screen over a dimmed scrim, half its height or all but a strip at the top; a tap on the scrim dismisses it |
+| Windows | a window owned by the parent, centred on it, with no minimise or maximise box; the parent takes no input until the sheet closes |
+| Linux | a GTK window transient for the parent and modal |
+| Web | the front window, centred on the parent at its top; the parent takes no input until the sheet closes |
+| GEM | an ordinary window at `f` |
+
+On iOS and Android the sheet's content is laid out again at the sheet's size,
+and the user dismissing it closes the window.
+
+```c
+UXWindow* compose = new UXWindow();
+compose.setOnSheetClose(&self.composeClosed);
+compose.openSheet((u8*)"New Message", UXGeom.make((i16)0, (i16)0, (i16)560, (i16)420),
+                  form, mainWindow, (i32)UX_SHEET_HALF);
+app.addWindow(compose);
+```
+
+### openUtility
+
+```c
+void openUtility(u8* title, UXRect f, UXView* content, UXWindow* owner)
+```
+
+Opens as a utility window: a small floating panel, such as the font and colour
+panels, that stays above `owner`'s windows and isn't modal, so the user goes on
+working in the document while it's open. It's an owned tool window on Windows
+and transient for `owner` on Linux. Where the driver has no utility windows it
+opens as an ordinary window. `owner` may be null.
+
+### setOnSheetClose / isSheet
+
+```c
+void setOnSheetClose(callback c void(UXWindow* sheet))
+bool isSheet(void)
+```
+
+`c` is called when the sheet closes, by `close` or by the user swiping it away,
+after its native window has gone; the sheet's views and fields can still be
+read. `isSheet` is true for a window opened with `openSheet`.
+
+### close
+
+```c
+void close(void)
+```
+
+Destroys the native window and zeroes the handle. Safe to call twice; `dealloc`
+calls it as a backstop.
+
+### isOpen
+
+```c
+bool isOpen(void)
+```
+
+True while a native window exists. The window object may outlive its native
+window; the handle shows which state it is in. A hidden window is still open.
+
+### setHidesOnClose
+
+```c
+void setHidesOnClose(bool on)
+bool hidesWhenClosed(void)
+```
+
+With `true`, the user's close (the close box, and Cmd-W where the app's menu
+has a Close item) hides the window instead of closing it. The window keeps
+its views, their state and its first responder, and [`isOpen`](#isopen) stays
+true. An app that keeps running with no window open hides its main window this
+way, then shows it again when it is asked to (see
+[`UXApplication`](/versions/1.1/compiler/api/uxkit/uxapplication/)).
+
+```c
+app.setQuitsWhenLastWindowCloses(false);
+mainWindow.setHidesOnClose(true);
+// on UXApplicationShouldReopenNotification, and "Open" in the status item's menu:
+mainWindow.show();
+// Quit in the app menu ends it: app.quit(0)
+```
+
+[`close`](#close) from code still closes the window for good.
+
+### onShouldClose
+
+```c
+callback onShouldClose bool(UXWindow* w);
+```
+
+Asked when the user closes the window, before it closes or hides. Return
+`false` to keep it, for example while a draft is saved; the app may hide it
+itself. Not asked for [`close`](#close) from code.
+
+### hide / show / isVisible
+
+```c
+void hide(void)
+void show(void)
+bool isVisible(void)
+```
+
+`hide` takes the window off the screen and keeps it, with everything it holds.
+`show` puts it back where it was, at its size, with its views and first
+responder, in front and key. `isVisible` is true while the window is open and
+not hidden. A hidden window still counts as one of the app's windows, so hiding
+never ends the app, even when it [quits with its last
+window](/versions/1.1/compiler/api/uxkit/uxapplication/#setquitswhenlastwindowcloses).
+
+On macOS, Windows and Linux the native window is ordered out (or unmapped) and
+back. On iOS and Android, where a window is the app's screen, and on the web,
+`hide` and `show` record the state and leave the window on the screen.
+
+### setTitle / setSubtitle / setModified / setInfo / setIcon
+
+```c
+void setTitle(u8* s)
+void setSubtitle(u8* s)      // a path, a second line
+void setModified(bool m)     // the edited dot
+void setInfo(u8* s)          // the footer line
+void setIcon(u8* slice)      // a theme slice NAME, not an image
+```
+
+Window chrome, where the platform has it. macOS renders the subtitle and the
+modified dot; other platforms ignore what they lack. The toolkit never draws
+chrome.
+
+`setInfo` sets GEM's footer line, which has no macOS or Windows equivalent and
+is a no-op there. `setIcon` takes a **theme slice name**, not an image, so the
+icon is whatever the current theme draws for that name. This is the same
+indirection as [`drawTheme`](/versions/1.1/compiler/api/uxkit/uxgraphics/#drawtheme).
+
+:::note[These are all one-line forwards to the driver]
+Each is `gDriver.windowSetX(handle, …)`. Application code calls
+`setTitle("Rocks")` and never sees a handle, and a platform without the feature
+absorbs the call, so no `if` is needed around each use.
+:::
+
+### orderFront
+
+```c
+void orderFront(void)
+```
+
+Raises and focuses the window, for example on a Windows-menu pick or when
+re-selecting an open document.
+
+### minimize / zoom / restore
+
+```c
+void minimize(void)
+void zoom(void)
+void restore(void)
+```
+
+`minimize` puts the window in the Dock or taskbar: miniaturised on macOS,
+minimised on Windows and Linux. `zoom` is the window's zoom box: it maximises
+the window, or puts a zoomed one back to its size. `restore` brings it back
+to its ordinary size from either.
+
+On the web, iOS and Android, where a window is the app's page or screen, they
+change nothing on the screen and only record the state, which
+[`isMinimized`](#isminimized--iszoomed) and
+[`isZoomed`](#isminimized--iszoomed) report. On Linux the window manager
+carries out a minimise, and GTK can't read it back, so `isMinimized` reports
+what was last asked for.
+
+The Window menu's `"minimize"` and `"zoom"` roles, on an item with no action
+of its own, call these on the key window (see
+[`UXMenuItem.setRole`](/versions/1.1/compiler/api/uxkit/uxmenuitem/#setrole)).
+
+### isMinimized / isZoomed
+
+```c
+bool isMinimized(void)
+bool isZoomed(void)
+```
+
+Whether the window is minimised, or zoomed (maximised).
+
+### setFullScreen / toggleFullScreen / isFullScreen
+
+```c
+void setFullScreen(bool on)
+void toggleFullScreen(void)
+bool isFullScreen(void)
+```
+
+The window takes the whole screen, or gives it back.
+
+| backend | full screen is |
+| --- | --- |
+| AppKit | macOS's own full-screen space (the green button's); it animates, so `isFullScreen` is true once the window is there |
+| Win32 | the window without its frame, covering its monitor; leaving puts back its frame and rectangle |
+| GTK | GTK's fullscreen |
+| web | the page's full screen. A browser grants it only while a click or key is fresh, as a menu item's pick is, not from a timer; `isFullScreen` reports what was asked for |
+| iOS, Android | nothing on the screen; the state is only recorded |
+
+The View menu's `"fullscreen"` role (Enter Full Screen / Exit Full Screen) on
+an item with no action of its own calls `toggleFullScreen` on the key window
+(see [`UXMenuItem.setRole`](/versions/1.1/compiler/api/uxkit/uxmenuitem/#setrole)).
+
+### canFullScreen
+
+```c
+static bool canFullScreen(void)
+```
+
+Whether this platform has full screen at all. The `"fullscreen"` menu role is
+dimmed where it does not.
+
+### setToolbarVisible / isToolbarVisible
+
+```c
+void setToolbarVisible(bool on)
+bool isToolbarVisible(void)
+```
+
+Shows or hides the window's toolbar: the first
+[`UXToolbar`](/versions/1.1/compiler/api/uxkit/uxtoolbar/) in its content that is window
+chrome (an inline bar is not). On macOS the toolbar is in the title bar,
+which shows or hides it. Elsewhere it is a view in the content: it is hidden,
+and the views below it move up into its room (those that stretch with the
+window, `UX_FLEX_HEIGHT`, grow by it), and back when it shows.
+
+With the toolbar's autosave name set
+([`UXToolbar.setAutosaveName`](/versions/1.1/compiler/api/uxkit/uxtoolbar/)), the choice is
+saved with its arrangement, and the window applies it when it first draws the
+toolbar.
+
+The View menu's `"toggleToolbar"` role (Hide Toolbar / Show Toolbar) calls
+this on the key window.
+
+### hasToolbar
+
+```c
+bool hasToolbar(void)
+```
+
+Whether the window has a toolbar to show or hide. The `"toggleToolbar"` role
+is dimmed when it does not.
+
+### setMinimumSize
+
+```c
+void setMinimumSize(i32 w, i32 h)
+```
+
+The smallest the window's content may be made by hand. AppKit and GTK keep to
+it, and Windows; on a backend whose windows are not
+resized by hand it does nothing.
+
+### toolbarInChrome
+
+```c
+static bool toolbarInChrome(void)
+```
+
+Whether a [`UXToolbar`](/versions/1.1/compiler/api/uxkit/uxtoolbar/) is drawn in the
+window's own chrome, as AppKit draws it in the title bar, so the content need
+leave no room for it.
+
+### showLine / hideLine
+
+```c
+bool showLine(i32 x0, i32 y0, i32 x1, i32 y1, UXRect hot)
+void hideLine(void)
+```
+
+A line between two points of the content, drawn above everything in the
+window, native controls included, with `hot` framed when it is not empty: the
+guide for a drag, such as a connection being drawn. `showLine` returns false
+where the backend cannot draw one, and the app then draws its own. On AppKit, and on GTK, Windows and the web.
+
+### setContentSize
+
+```c
+void setContentSize(i16 w, i16 h)
+```
+
+Reports the CONTENT's full extent. The platform frame owns the scrollbars and
+shows them when this exceeds the work area. On GEM the result is asynchronous:
+call [`pump`](/versions/1.1/compiler/api/uxkit/uxapplication/#pump) before reading geometry
+back.
+
+### scrollTo / scrollX / scrollY
+
+```c
+void scrollTo(i16 x, i16 y)
+i16  scrollX(void)
+i16  scrollY(void)
+```
+
+Sets the scroll offset from code (to reveal a row or restore a position) and
+reads back the resulting offset.
+
+:::caution[`scrollTo` is a request, not a command]
+The window server clamps it to `[0, content − work]`, and **the actual offset
+is whatever `scrollX`/`scrollY` return afterwards**. Scrolling past the end
+leaves you at the end, with no error.
+
+To save a scroll position, read it back; do not store the value you requested.
+The contract matches a rectangle clamped to the screen: you propose a value, the
+platform applies its limits, and the getter is authoritative.
+:::
+
+### viewAt
+
+```c
+UXView* viewAt(u16 i)
+```
+
+A view by its object index. An application uses this to reach a control that a
+[rsc](/versions/1.1/compiler/api/uxkit/guide-rsc/) made.
+
+Write `views[MAIN_OK]`, not `views[3]`. A resource editor exports symbolic names
+for its objects, so the index is a named constant and does not shift when
+someone inserts a control.
+
+### moveFocus
+
+```c
+void moveFocus(bool forward)
+```
+
+Tab and Shift-Tab. Walks the tree for the next view that
+[`canBecomeKeyView`](/versions/1.1/compiler/api/uxkit/uxview/#canbecomekeyview): it takes the
+keyboard (`acceptsFirstResponder`), it's enabled, and neither it nor any view
+above it is hidden. So a hidden row of a form, a field in a hidden pane and a
+disabled field are passed over. It wraps round at either end. When no view can
+take the keyboard, focus stays where it is.
+
+The walk goes through the views as they are now: the content view's subviews,
+each followed by its own. A view removed from its superview is never visited,
+though it keeps its slot in the tree's table.
+
+A view that's hidden, disabled or removed while it has the keyboard, or has it
+in a view under it, passes the keyboard on to the next view that can take it, as
+Tab would. If none can, no view has it. A click gives the keyboard only to a view
+that can take it.
+
+A [text view](/versions/1.1/compiler/api/uxkit/uxtextview/#setacceptstab--acceptstab) is a
+stop like any field. Its native view takes the keys when Tab brings the
+keyboard to it.
+
+:::tip[Tree order *is* tab order]
+There is no separate tab index. The application builds the tree in the order it
+wants traversed, and a view opts in or out through `acceptsFirstResponder`: a
+label is not a stop, a field is.
+
+To fix a wrong tab order, reorder the views. There is no second list to keep in
+step.
+:::
+
+### display
+
+```c
+void display(void)
+```
+
+Repaints the accumulated damage (or everything, if nothing was marked) under
+one clip, then clears the marks.
+
+### displayAll
+
+```c
+void displayAll(void)
+```
+
+Full repaint. On the native-overlay backends this is also where `realizeTree`
+reconciles native controls with the tree, so the examples call it after building
+the view hierarchy.
+
+### snapshot
+
+```c
+UXImage* snapshot(UXRect* r)
+```
+
+The window's content as it is on screen, as a [`UXImage`](/versions/1.1/compiler/api/uxkit/uximage/):
+the views, the native controls and any GL view's frame, composited. `r` is a
+region in content coordinates, clipped to the content, or null for the whole
+content. Answers null if the window is not open or the region is empty. The
+image is at the window's own size in points, whatever the screen's scale.
+
+It first runs the window's pending [display](#display) pass, as the run loop
+would: a pop-up filled or a segmented control given segments since the last
+pass has them pushed to its native control and drawn, so a snapshot taken in
+the same turn as the change shows what the screen is about to show. A view's
+own snapshot (through its tree) does the same.
+
+```c
+UXImage* whole = win.snapshot((UXRect*)0);
+UXRect map = UXGeom.make(0, 40, 1280, 792);
+UXImage* part = win.snapshot(&map);
+movie.add(part);                      // UXMovie
+```
+
+| backend | how |
+| --- | --- |
+| macOS | the content view and its subviews rendered into a bitmap |
+| Windows | `PrintWindow`; under Wine, the window's own surface |
+| GTK | the window rendered through its paintable, for the current frame |
+| web | the window's region of the canvas, GL views composed under the 2-D layer |
+| iOS | `drawViewHierarchyInRect:`, with each web view's page from WebKit's own snapshot (waited for while it loads, up to 2 s) |
+| Android | the window's layout drawn into a bitmap |
+| GEM | the window repainted, and its work area read back from the surface it drew into: its own backing store under `gemd` |
+
+A whole-window snapshot takes a few milliseconds on most backends. On GTK it
+waits for two frames to be painted, about 33 ms at 60 Hz.
+
+### makeFirstResponder
+
+```c
+bool makeFirstResponder(UXResponder* r)
+```
+
+Moves keyboard focus, honouring `acceptsFirstResponder`. Returns false if the
+target declined. Each view holding the old or the new responder then hears
+[`keyboardMovedWithin`](/versions/1.1/compiler/api/uxkit/uxview/#keyboardmovedwithin).
+
+### platformFocused
+
+```c
+void platformFocused(UXView* v)
+```
+
+The platform moved its own keyboard focus onto `v`'s native control, as a click
+or Tab into a native text field does. The first responder follows, so the
+window and the views above `v` know where the keys are, and each view holding
+the old or the new responder hears
+[`keyboardMovedWithin`](/versions/1.1/compiler/api/uxkit/uxview/#keyboardmovedwithin). A
+drawn view that had the keyboard is told to resign; a native field that had it
+is not, because the platform has already ended its editing. Nothing can refuse:
+the platform has moved already. The backends call it through
+[`UXApplication.controlTookFocus`](/versions/1.1/compiler/api/uxkit/uxapplication/#controltookfocus);
+an application has no need to.
+
+### setDefaultButton
+
+```c
+void setDefaultButton(UXControl* b)
+```
+
+The control that Return fires when no more specific view has focus.
+
+### dispatchMouse
+
+```c
+void dispatchMouse(UXEvent* e)
+```
+
+Takes window-local coordinates, as the window shows on screen. The tree's
+hit-test finds the deepest visible, willing view, and the click walks the
+responder chain from there. Synthetic tests and the platform share this entry.
+
+Over a scroll view whose native container owns the offset, the window adds that
+offset itself and hit-tests the document again, so the view gets the point in the
+document's coordinates, as it would after a toolkit scroll. The press's drags and
+release get the same offset. `dispatchMouseMoved`, `dispatchWheel` and
+`dispatchRightMouse` do the same.
+
+The view hit becomes the window's **grab** until the press is released (see
+below), and the press point is recorded on the tree (`pressX`, `pressY`).
+
+### dispatchMouseDragged / dispatchMouseUp
+
+```c
+void dispatchMouseDragged(UXEvent* e)
+void dispatchMouseUp(UXEvent* e)
+```
+
+A held press moving, and its release. Both go to the view that took the
+press (the grab), not to whatever is under the pointer now: a drag that
+leaves its view still belongs to it. Unhandled, they climb the responder
+chain, which is how a drag that starts on a list row reaches the
+[`UXScrollView`](/versions/1.1/compiler/api/uxkit/uxscrollview/#touch-panning) holding it.
+
+#### Touch
+
+These matter on iOS and Android. There the platform owns the run loop, so a
+view cannot track a drag modally
+([`dragTrackingIsModal`](/versions/1.1/compiler/api/uxkit/uxviewdriver/#capability-flags-not-assumptions)
+is false). Native widgets take their own touches. Everything **drawn**
+(tables, custom views, an editor's canvas) receives its touches as these
+events:
+
+| finger | event |
+| --- | --- |
+| down | `dispatchMouse`: a press at that point, which takes the keyboard if the view wants it, as a click does |
+| moving | `dispatchMouseDragged`, to the grab |
+| up, or cancelled by the system | `dispatchMouseUp`, to the grab |
+
+A display pass follows each one, as after any native event. On the desktops
+these are never called: a view that drags loops on `trackDragStep` inside its
+`mouseDown`. A view written for both asks `gDriver.dragTrackingIsModal()`
+and, when it is false, continues its drag from `mouseDragged` and `mouseUp`.
+
+### Testing: scripted drags
+
+```c
+void scriptDragTo(i32 x, i32 y)
+void scriptDragHold(void)
+void scriptDragRelease(i32 x, i32 y)
+void scriptDragModifiers(u16 mods)
+void dispatchDrag(UXEvent* press, i32 toX, i32 toY, i32 steps)
+```
+
+For tests: a press made with `dispatchMouse` has no pointer behind it, so on
+the desktops and the web a view that follows its press (`trackMouse`, a
+row drag, `beginDrag` or `dragFromPress`, a slider, a split divider) sees it
+let go at once. Script the pointer's path first, then make the press, and
+the drag runs to the release inside `dispatchMouse`, as a person's would:
+
+```c
+win.scriptDragTo(120, 40);       // moves, in this window's content coordinates
+win.scriptDragTo(180, 60);
+win.scriptDragHold();            // optional: held still past the view's holdDelay
+win.scriptDragRelease(200, 64);  // moves there if it isn't there already, then lets go
+win.dispatchMouse(press);
+```
+
+The view gets `mouseDown`, a `mouseDragged` for each move, `mouseHeld` for a
+hold, then `mouseUp`. A drag a view starts from the press is followed along
+the same path, so a drop arrives where the path ends, in any view of the
+window. `scriptDragModifiers` sets the keys held throughout (`UX_MOD_*`).
+`dispatchDrag` does it in one call: `steps` moves in a straight line to
+(`toX`, `toY`), and the release there.
+
+- **Don't follow it with `dispatchMouseUp`:** the release is part of the path.
+- **One press only:** `dispatchMouse` clears whatever is left of the path
+  when it returns, so an unused path never steers a later, real drag.
+- **Without a path, nothing changes:** a press made up with no path is let
+  go at once on the desktops, as before. On the web, where a drag step
+  waits for the pointer, give a path to any press whose view follows it.
+- **Touch backends:** drags arrive as events there, so send
+  `dispatchMouseDragged` and `dispatchMouseUp` instead.
+
+### dispatchKey
+
+```c
+void dispatchKey(UXEvent* e)
+```
+
+Sends the key to the first responder; Tab/Shift-Tab move focus; Return fires
+the default button.
+
+### dispatchWheel
+
+```c
+void dispatchWheel(UXEvent* e)
+```
+
+A scroll-wheel or trackpad event, routed like a click: to the deepest view
+under the pointer, then up the responder chain until something handles it.
+
+A wheel over a scrolling list therefore scrolls the list and not the window,
+because the list is deeper and gets the event first.
+
+### keyDown
+
+```c
+void keyDown(UXEvent* e)
+```
+
+Receives a key that climbed the whole responder chain **unconsumed**. The window
+is the last stop before the application.
+
+It handles two keys: Tab traverses focus (see [`moveFocus`](#movefocus)), and
+Return fires the default button. Other keys continue up the chain.
+
+A control consumes the keys it understands, and the window implements only the
+keys that belong to *being a window* and not to any control in it.
+
+### layoutFor
+
+```c
+void layoutFor(i32 wx, i32 wy, i32 ww, i32 wh)
+```
+
+Re-places the root for a new work area. A resize or a scroll calls it.
+
+The driver reports the work area on every draw and the root tracks it, so **the
+whole tree moves with the window**: children are parent-relative, and moving the
+root moves everything under it without walking the tree.
+
+The scroll offset is also applied here, so a non-scrolling window pays nothing
+for scrolling: a window that never reported a content size reads a scroll of
+zero and behaves as if scrolling did not exist.
+
+You rarely call this; the window calls it on the events that change its
+geometry.
+
+## Example
+
+Two windows sharing one controller, with key status and dispatch handled by the
+app:
+
+```c
+UXWindow* doc = new UXWindow();
+UXWindow* pal = new UXWindow();
+app.addWindow(doc);
+app.addWindow(pal);
+doc.open((u8*)"Document", UXGeom.make(20, 20, 360, 240), docView);
+pal.open((u8*)"Palette",  UXGeom.make(400, 20, 120, 240), palView);
+pal.setSubtitle((u8*)"tools");
+doc.setModified(true);                       // the close-button dot, where the platform has one
+```
+
+## Drops
+
+### dragOver / dragLeft / dragDrop
+
+```c
+i32  dragOver(UXDragSession* s, i32 x, i32 y)
+void dragLeft(UXDragSession* s)
+bool dragDrop(UXDragSession* s, i32 x, i32 y)
+```
+
+A drag over the window at (x, y) of its content, as it shows on screen.
+`dragOver` asks the view under the point (and then the views holding it) whether
+it would take the drag ([`UXView.dropUpdated`](/versions/1.1/compiler/api/uxkit/uxview/#dropupdated--dropexited--dropperform))
+and returns the operation, or `UX_DRAG_NONE`; the view it was over before is
+told it left. `dragLeft` tells that view the drag has gone. `dragDrop` delivers
+the drop to the view that would take it there and returns whether one did. A
+point over a natively scrolled document is measured in the document, as a
+click is. [`UXApplication`](/versions/1.1/compiler/api/uxkit/uxapplication/#setfiledrophandler)
+calls these for the drags each driver reports.
+
+### dropTargetAt
+
+```c
+UXView* dropTargetAt(UXDragSession* s, i32 x, i32 y, i32* lx, i32* ly, i32* op)
+```
+
+The view that would take a drag at window point (x, y), its point in its own
+coordinates in `lx`, `ly`, and the operation in `op`. Null when no view would.
