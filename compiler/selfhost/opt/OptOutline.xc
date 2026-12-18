@@ -2531,6 +2531,24 @@
         return out;
         }
 
+    // L holds an exception's way out of a call (an Invoke, whose unwind edge
+    // a block of its own would not have), a landing pad or a Resume: a C++
+    // function read with its handlers, where the loop stays as it is. A call
+    // that may throw with no handler in the loop is a Call, judged as any.
+    static bool ppHandlerIn(LRCLoop* L)
+        {
+        for (u32 b = (u32)0; b < L.body().count(); b = b + (u32)1)
+            {
+            IRBlock* blk = (IRBlock*)L.body().get(b);
+            if (blk.term() != (IRInsn*)0 && (blk.term().isInvoke() || blk.term().isOp(opResume)))
+                return true;
+            for (u32 k = (u32)0; k < blk.insns().count(); k = k + (u32)1)
+                if (((IRInsn*)blk.insns().get(k)).isOp(opLandingPad))
+                    return true;
+            }
+        return false;
+        }
+
     // L's header is one a `: serial` marked, or a copy of one (`<header>_…`)
     // (#727).
     final bool ppSerialLoop(IRFunc* fn, LRCLoop* L)
@@ -2558,6 +2576,8 @@
         Array* body = L.body();
         if (P == (IRBlock*)0 || P.term() == (IRInsn*)0 || !P.term().isOp(opBranch))
             return ppNo("cut 1");
+        if (ppHandlerIn(L))
+            return ppNo("an exception may be caught inside it");
         Map* defBlk = self.defBlockMap(fn);
         // One exit block.
         IRBlock* E = (IRBlock*)0;
@@ -7219,6 +7239,8 @@
         {
         if (L.pre() == (IRBlock*)0)
             return String.withCString("no single entry");
+        if (ppHandlerIn(L))
+            return String.withCString("an exception may be caught inside it");
         Map* defOf = self.defMapAll(fn);
         Map* defBlk = self.defBlockMap(fn);
         IRBlock* H = L.header();
