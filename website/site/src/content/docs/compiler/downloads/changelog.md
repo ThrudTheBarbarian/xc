@@ -408,8 +408,9 @@ further down.
   rewriting `x * 2.0` as `x + x` keeps two equal products apart. 1.1.1 fixes
   it.
 - C on a Cortex-A76 (Raspberry Pi 5): mandelbrot and mandel_deep are about
-  24% slower, since C multiply-adds now round as clang's (#966) and a
-  product they share is computed twice; 1.1.1 shares it again.
+  24% slower, since C multiply-adds now round as clang's (#966) and that
+  core runs the fused loop more slowly. They remain about twice as fast as
+  clang's own build.
 - **Known issue:** under the default `--par-style=auto`, a program whose loops
   auto considers but keeps serial still links the par runtime, so its binary
   is larger and it starts about 1.5 ms later on macOS; `--par-style=cpu`
