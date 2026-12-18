@@ -49,9 +49,12 @@ else
 
     sudo cp -R 3p /opt/xcc/"
 fi
+# The Linux libraries' file name, which carries the ABI version (install.sh builds no unversioned one).
+lin=$(cd "$src/x86_64" && ls libUXKit-*.so 2>/dev/null | head -1)
+[ -n "$lin" ] || { echo "pack_uxkit: no libUXKit-<major>-<minor>.so in $src/x86_64"; exit 1; }
 pinote=""
 [ $pi = 1 ] && pinote="
-    xcc -A arm64-linux app.xc -o app       # Raspberry Pi 5 (64-bit Pi OS): ship libUXKit.so,
+    xcc -A arm64-linux app.xc -o app       # Raspberry Pi 5 (64-bit Pi OS): ship $lin,
                                             # libUXGtk.so and xcc's libRuntime.so beside it; the
                                             # Pi needs GTK 4"
 cat > "$top/README" <<TXT
@@ -66,9 +69,8 @@ A program then names UXKit once and builds with nothing else:
     UXApplication* app = new UXApplication();
 
     xcc -A arm64  app.xc -o app            # macOS
-    xcc -A x86_64 app.xc -o app            # Linux: ship libUXKit.so and libUXGtk.so beside it
-                                            # (and, from xcc 0.9.2, xcc's libRuntime.so); the
-                                            # machine needs GTK 4$pinote
+    xcc -A x86_64 app.xc -o app            # Linux: ship $lin, libUXGtk.so and xcc's
+                                            # libRuntime.so beside it; the machine needs GTK 4$pinote
     xcc -A wasm32 app.xc -o app            # the web: ship libUXKit.wasm, libUXKit.json,
                                             # ux_web_page.js and ux_web_browser.js beside it
 
