@@ -19606,7 +19606,26 @@ class ClassInfo
         String* dname = String.withString(cls.name());
         dname.appendCString("$dealloc");
         if (symbolExists(dname))
+            {
+            cls.setHasDealloc();
             return;
+            }
+        // A class from a library whose interface says the library defines its
+        // $dealloc (#1707): that one is referenced, as a written one is, and
+        // no copy is generated here. An interface without the mark is read as
+        // before: the destructor is generated when the rules below ask for it.
+        if (cls.hasFlag((u32)NF_EXTERNAL) && cls.hasDealloc())
+            {
+            String* esig = String.withCString("(");
+            esig.append(info.selfPtr());
+            esig.appendCString(") -> Void");
+            IRSymbol* es = IRSymbol.func(dname, esig, false, false);
+            es.setPlain();
+            if (cls.pkg() != (String*)0 && cls.pkg().byteLength() > (u32)0)
+                es.setAttr(String.withFormat("pkg_%s", cls.pkg().cString()), true);
+            _m.addSym(es);
+            return;
+            }
         bool ownsStrong = false;
         for (u32 i = (u32)0; i < cls.kidCount(); i = i + (u32)1)
             {
@@ -19654,6 +19673,7 @@ class ClassInfo
         ds.setPlain();
         _m.addSym(ds);
         _synthDealloc.add(cls.name());
+        cls.setHasDealloc();
         }
 
     // The generated body: release each of the class's OWN strong ivars, in

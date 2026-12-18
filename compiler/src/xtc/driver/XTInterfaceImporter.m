@@ -853,6 +853,9 @@ static NSMutableSet<NSString*>* sUnresolved = nil;
         // Instantiated where it is defined: no static-init guard for it here.
         if ([c[@"instantiated"] boolValue])
             cd.usedByNew = YES;
+        // Its library defines its $dealloc (#1707).
+        if ([c[@"dealloc"] boolValue])
+            cd.hasDealloc = YES;
         [decls addObject:cd];
         }
     // What the module added to classes it imported (2026-11-01): each record
