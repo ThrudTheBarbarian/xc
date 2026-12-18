@@ -47,7 +47,10 @@ if ssh -o ConnectTimeout=6 -o BatchMode=yes "$HOST" true 2>/dev/null; then
     "$xtc" -H "$root" -A x86_64 -L "$work" -o "$work/app_x86" "$here/xgspike_app.xc" -q 2>/dev/null
     rd="/tmp/xtg-spike0-run.$$"
     ssh -o BatchMode=yes "$HOST" "mkdir -p $rd"
-    scp -o BatchMode=yes -q "$work/libxgspike_lib.so" "$work/app_x86" "$HOST:$rd/"
+    # The x86-64 Linux libRuntime the program takes when this tree has it (as
+    # a release does), copied beside it; none in a tree without it (the gate's).
+    rtx=$(ls "$root/support/runtime-lib/x86_64-linux/libRuntime.so" 2>/dev/null || true)
+    scp -o BatchMode=yes -q "$work/libxgspike_lib.so" "$work/app_x86" ${rtx:+"$rtx"} "$HOST:$rd/"
     got=$(ssh -o BatchMode=yes "$HOST" "cd $rd && chmod +x app_x86 && LD_LIBRARY_PATH=. ./app_x86; rm -rf $rd")
     check "$got"
 else
