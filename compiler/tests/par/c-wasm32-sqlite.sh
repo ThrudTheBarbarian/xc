@@ -41,10 +41,10 @@ command -v google-chrome >/dev/null 2>&1 && CHROME=$(command -v google-chrome)
 . tests/wasm32/threads/pages.sh
 page_run() {
     local site=$1 page=$2 iso=$3 raw=$4 port prof
-    port=$((49200 + RANDOM % 1200)); prof=$(mktemp -d)
-    page_server $port $iso "$site"
-    page_chrome $((port + 1)) "$prof"
-    page_read "http://127.0.0.1:$port/$page" 120 $((port + 1)) "$raw"
+    prof=$(mktemp -d)
+    page_server 0 $iso "$site"; port=$PAGE_PORT
+    page_chrome 0 "$prof"; dp=$PAGE_DPORT
+    page_read "http://127.0.0.1:$port/$page" 120 $dp "$raw"
     page_stop
     rm -rf "${prof:?}"
 }

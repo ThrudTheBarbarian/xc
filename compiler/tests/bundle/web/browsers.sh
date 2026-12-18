@@ -38,9 +38,8 @@ printf '%s\n' "asked about spice (domain '')" "done: the load it started" "provi
     "table for a protocol it does not provide: none" "host emit 5 bytes" "host note 17" \
     "handle run -> 17, same handle again: yes" "host emit 5 bytes" "host note 17" "run -> 17" \
     "sum -> 10, first byte now 99" "resource: signed words" > "$L/want"
-PORT=$((48900 + RANDOM % 300))
 . $D/pages.sh
-page_server $PORT 0 "$L/site"
+page_server 0 0 "$L/site"; PORT=$PAGE_PORT
 rc=0
 check() {   # check <browser> <output file>
     grep '^OUT ' "$2" | sed 's/^OUT //' > "$2.out"
@@ -48,8 +47,7 @@ check() {   # check <browser> <output file>
     else echo "FAIL $1 web plugin"; head -20 "$2"; rc=1; fi
 }
 if [ -x "$CHROME" ]; then
-    DP=$((PORT + 2))
-    page_chrome $DP "$L/chrome"
+    page_chrome 0 "$L/chrome"; DP=$PAGE_DPORT
     # The plugin loads after main returns (Plugin.loadAsync), so the page is
     # done at its last line, not at main's return.
     page_read "http://127.0.0.1:$PORT/webhost.html" 60 $DP "$L/chrome.log" "resource: "
@@ -58,8 +56,7 @@ else
     echo "SKIP chrome: none at $CHROME"
 fi
 if [ -x "$FIREFOX" ]; then
-    FP=$((PORT + 3))
-    page_firefox $FP "$L/ff"
+    page_firefox 0 "$L/ff"; FP=$PAGE_DPORT
     page_read "http://127.0.0.1:$PORT/webhost.html" 60 $FP "$L/firefox.log" "resource: "
     check firefox "$L/firefox.log"
     page_close

@@ -51,11 +51,9 @@ HTML
     page fsbig.html 'globalThis.xccConfig = { runLoop: "worker", fsWorker: true };' big.js
     page fsth.html 'globalThis.xccConfig = { fsWorker: true };' th.js
     page main.html '' pt.js
-    PORT=$((49200 + RANDOM % 300))
     . $T/pages.sh
-    DP=$((PORT + 1))
-    page_server $PORT 1 "$L/site"
-    page_chrome $DP "$L/profile"
+    page_server 0 1 "$L/site"; PORT=$PAGE_PORT
+    page_chrome 0 "$L/profile"; DP=$PAGE_DPORT
     page_read "http://127.0.0.1:$PORT/worker.html" 60 $DP "$L/chrome"
     grep '^OUT ' "$L/chrome" | sed 's/^OUT //' > "$L/chrome.out"
     diff -q "$L/chrome.out" "$E" > /dev/null && pass "chrome (worker run loop, OPFS)" || { fail "chrome (worker run loop, OPFS)"; diff "$L/chrome.out" "$E" | head -6; grep '^ERR' "$L/chrome" | head -3; }

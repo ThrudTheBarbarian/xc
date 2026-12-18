@@ -35,10 +35,8 @@ globalThis.xccEnv = { XC_PAR: "gpu", XC_PAR_REPORT: "1" };
 HTML
 done
 timeout 300 "$NODE" "$L/site/shapes.js" > "$L/expected" 2>&1 || { echo "FAIL gpu-skinny-webgpu: shapes under node"; head -3 "$L/expected"; exit 1; }
-PORT=$((49600 + RANDOM % 300))
-DP=$((PORT + 1))
-page_server $PORT 0 "$L/site"
-page_chrome $DP "$L/profile" --enable-unsafe-webgpu
+page_server 0 0 "$L/site"; PORT=$PAGE_PORT
+page_chrome 0 "$L/profile" --enable-unsafe-webgpu; DP=$PAGE_DPORT
 for p in shapes; do
     page_read "http://127.0.0.1:$PORT/$p.html" 200 $DP "$L/chrome-$p"
     grep '^OUT ' "$L/chrome-$p" | sed 's/^OUT //' > "$L/$p.out"

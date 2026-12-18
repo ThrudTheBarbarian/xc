@@ -47,11 +47,9 @@ $stub
 </script><script src="pp.js"></script></body></html>
 HTML
     done
-    PORT=$((49300 + RANDOM % 300))
     . $T/pages.sh
-    DP=$((PORT + 1))
-    page_server $PORT 0 "$L/site"
-    page_chrome $DP "$L/profile" --enable-unsafe-webgpu
+    page_server 0 0 "$L/site"; PORT=$PAGE_PORT
+    page_chrome 0 "$L/profile" --enable-unsafe-webgpu; DP=$PAGE_DPORT
     for page in silent plain; do
         page_read "http://127.0.0.1:$PORT/$page.html" 60 $DP "$L/chrome-$page"
         grep '^OUT ' "$L/chrome-$page" | sed 's/^OUT //' > "$L/chrome-$page.out"

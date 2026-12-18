@@ -58,11 +58,11 @@ console.error = (...a) => put("ERR " + a.map(String).join(" "));
 globalThis.xccConfig = { runLoop: "worker"$conf };
 </script><script src="$js"></script></body></html>
 HTML
-    local port=$((49200 + RANDOM % 600)) prof
+    local port dp prof
     prof=$(mktemp -d)
-    page_server $port 1 "$site"
-    page_chrome $((port + 1)) "$prof"
-    page_read "http://127.0.0.1:$port/opfs.html" 120 $((port + 1)) "$out.raw"
+    page_server 0 1 "$site"; port=$PAGE_PORT
+    page_chrome 0 "$prof"; dp=$PAGE_DPORT
+    page_read "http://127.0.0.1:$port/opfs.html" 120 $dp "$out.raw"
     page_stop
     rm -rf "${prof:?}"
     grep '^OUT ' "$out.raw" | sed 's/^OUT //' > "$out"

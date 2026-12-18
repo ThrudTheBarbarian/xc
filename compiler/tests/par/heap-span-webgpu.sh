@@ -40,11 +40,9 @@ $loop
 HTML
 done
 [ -x "$CHROME" ] || { [ $fail = 0 ] && echo "--- heap-span-webgpu: node ok; skipped in Chrome (no Chrome) ---"; exit $fail; }
-PORT=$((49600 + RANDOM % 300))
 . $T/pages.sh
-DP=$((PORT + 1))
-page_server $PORT 1 "$L/site"
-page_chrome $DP "$L/profile" --enable-unsafe-webgpu
+page_server 0 1 "$L/site"; PORT=$PAGE_PORT
+page_chrome 0 "$L/profile" --enable-unsafe-webgpu; DP=$PAGE_DPORT
 for p in webgpu threads; do
     page_read "http://127.0.0.1:$PORT/$p.html" 200 $DP "$L/chrome-$p"
     grep '^OUT ' "$L/chrome-$p" | sed 's/^OUT //' > "$L/$p.out"

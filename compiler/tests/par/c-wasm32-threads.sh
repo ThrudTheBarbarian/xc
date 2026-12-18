@@ -37,10 +37,10 @@ console.error = (...a) => put("ERR " + a.map(String).join(" "));
 globalThis.xccConfig = { runLoop: "worker" };
 </script><script src="t2.js"></script></body></html>
 HTML
-    port=$((49800 + RANDOM % 600)); prof=$(mktemp -d)
-    page_server $port 1 "$W/site"
-    page_chrome $((port + 1)) "$prof"
-    page_read "http://127.0.0.1:$port/t.html" 120 $((port + 1)) "$W/page.raw"
+    prof=$(mktemp -d)
+    page_server 0 1 "$W/site"; port=$PAGE_PORT
+    page_chrome 0 "$prof"; dp=$PAGE_DPORT
+    page_read "http://127.0.0.1:$port/t.html" 120 $dp "$W/page.raw"
     page_stop
     rm -rf "${prof:?}"
     grep '^OUT ' "$W/page.raw" | sed 's/^OUT //' > "$W/page.out"

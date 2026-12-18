@@ -32,11 +32,9 @@ globalThis.xccOut = (s) => put("OUT " + s);
 console.error = (...a) => put("ERR " + a.map(String).join(" "));
 </script><script src="rt.js"></script></body></html>
 HTML
-    PORT=$((48900 + RANDOM % 300))
     . $T/pages.sh
-    DP=$((PORT + 1))
-    page_server $PORT 0 "$L/site"
-    page_chrome $DP "$L/profile"
+    page_server 0 0 "$L/site"; PORT=$PAGE_PORT
+    page_chrome 0 "$L/profile"; DP=$PAGE_DPORT
     # Timers run after main returns in a page: done at the last line the
     # program prints, not at main's return.
     page_read "http://127.0.0.1:$PORT/page.html" 60 $DP "$L/chrome" "OUT $(tail -1 "$E")"
