@@ -1,0 +1,229 @@
+{
+ "cpu": "AMD Ryzen 9 9955HX 16-Core Processor",
+ "missing": [],
+ "results": {
+  "mandel_deep": {
+   "all": {
+    "clang": {
+     "median_us": 2234634.0,
+     "runs": 14
+    },
+    "gcc": {
+     "median_us": 2179619.5,
+     "runs": 14
+    },
+    "xcc": {
+     "median_us": 372295,
+     "runs": 15
+    }
+   },
+   "checksum": "2738",
+   "one": {
+    "clang": {
+     "median_us": 58418946,
+     "runs": 3
+    },
+    "gcc": {
+     "median_us": 56103358,
+     "runs": 3
+    },
+    "xcc": {
+     "median_us": 8793658,
+     "runs": 3
+    }
+   }
+  },
+  "mandelbrot": {
+   "all": {
+    "clang": {
+     "median_us": 36120,
+     "runs": 15
+    },
+    "gcc": {
+     "median_us": 39647,
+     "runs": 15
+    },
+    "xcc": {
+     "median_us": 2584,
+     "runs": 15
+    }
+   },
+   "checksum": "199",
+   "one": {
+    "clang": {
+     "median_us": 333703,
+     "runs": 15
+    },
+    "gcc": {
+     "median_us": 326707,
+     "runs": 15
+    },
+    "xcc": {
+     "median_us": 56863,
+     "runs": 15
+    }
+   }
+  },
+  "md5": {
+   "all": {
+    "clang": {
+     "median_us": 15681,
+     "runs": 15
+    },
+    "gcc": {
+     "median_us": 16243,
+     "runs": 15
+    },
+    "xcc": {
+     "median_us": 9514,
+     "runs": 15
+    }
+   },
+   "checksum": "2573682417",
+   "one": {
+    "clang": {
+     "median_us": 212319,
+     "runs": 15
+    },
+    "gcc": {
+     "median_us": 386723,
+     "runs": 15
+    },
+    "xcc": {
+     "median_us": 230740,
+     "runs": 15
+    }
+   }
+  },
+  "md5_mask": {
+   "all": {
+    "clang": {
+     "median_us": 13041,
+     "runs": 15
+    },
+    "gcc": {
+     "median_us": 12111,
+     "runs": 15
+    },
+    "xcc": {
+     "median_us": 8369,
+     "runs": 15
+    }
+   },
+   "checksum": "1683609514",
+   "one": {
+    "clang": {
+     "median_us": 175860,
+     "runs": 15
+    },
+    "gcc": {
+     "median_us": 275515,
+     "runs": 15
+    },
+    "xcc": {
+     "median_us": 196041,
+     "runs": 15
+    }
+   }
+  },
+  "nbody": {
+   "all": {
+    "clang": {
+     "median_us": 10013,
+     "runs": 15
+    },
+    "gcc": {
+     "median_us": 1307,
+     "runs": 15
+    },
+    "xcc": {
+     "median_us": 506,
+     "runs": 15
+    }
+   },
+   "checksum": "42",
+   "one": {
+    "clang": {
+     "median_us": 95814,
+     "runs": 15
+    },
+    "gcc": {
+     "median_us": 6024,
+     "runs": 15
+    },
+    "xcc": {
+     "median_us": 5966,
+     "runs": 15
+    }
+   }
+  },
+  "perlin": {
+   "all": {
+    "clang": {
+     "median_us": 7241,
+     "runs": 15
+    },
+    "gcc": {
+     "median_us": 4504,
+     "runs": 15
+    },
+    "xcc": {
+     "median_us": 5071,
+     "runs": 15
+    }
+   },
+   "checksum": "243",
+   "one": {
+    "clang": {
+     "median_us": 73511,
+     "runs": 15
+    },
+    "gcc": {
+     "median_us": 64042,
+     "runs": 15
+    },
+    "xcc": {
+     "median_us": 67570,
+     "runs": 15
+    }
+   }
+  },
+  "saxpy": {
+   "all": {
+    "clang": {
+     "median_us": 2522,
+     "runs": 15
+    },
+    "gcc": {
+     "median_us": 2180,
+     "runs": 15
+    },
+    "xcc": {
+     "median_us": 2445,
+     "runs": 15
+    }
+   },
+   "checksum": "3011510272",
+   "one": {
+    "clang": {
+     "median_us": 4908,
+     "runs": 15
+    },
+    "gcc": {
+     "median_us": 5065,
+     "runs": 15
+    },
+    "xcc": {
+     "median_us": 4607,
+     "runs": 15
+    }
+   }
+  }
+ },
+ "threads": 32,
+ "toolchains": {
+  "clang": "Ubuntu clang version 21.1.8 (6ubuntu1)",
+  "gcc": "g++ (Ubuntu 15.2.0-16ubuntu1) 15.2.0",
+  "xcc": "1.1"
+ }
+}

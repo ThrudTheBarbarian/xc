@@ -1,0 +1,198 @@
+{
+ "cpu": "Raspberry Pi 5 Model B Rev 1.0 (Cortex-A76)",
+ "missing": [],
+ "results": {
+  "mandelbrot": {
+   "all": {
+    "clang": {
+     "median_us": 202917,
+     "runs": 15
+    },
+    "gcc": {
+     "median_us": 193003,
+     "runs": 15
+    },
+    "xcc": {
+     "median_us": 105195,
+     "runs": 15
+    }
+   },
+   "checksum": "199",
+   "one": {
+    "clang": {
+     "median_us": 809197,
+     "runs": 15
+    },
+    "gcc": {
+     "median_us": 769942,
+     "runs": 15
+    },
+    "xcc": {
+     "median_us": 395466,
+     "runs": 15
+    }
+   }
+  },
+  "md5": {
+   "all": {
+    "clang": {
+     "median_us": 731931,
+     "runs": 15
+    },
+    "gcc": {
+     "median_us": 1295534,
+     "runs": 15
+    },
+    "xcc": {
+     "median_us": 717109,
+     "runs": 15
+    }
+   },
+   "checksum": "2573682417",
+   "one": {
+    "clang": {
+     "median_us": 2912776.5,
+     "runs": 10
+    },
+    "gcc": {
+     "median_us": 5154170,
+     "runs": 5
+    },
+    "xcc": {
+     "median_us": 2868188.0,
+     "runs": 10
+    }
+   }
+  },
+  "md5_mask": {
+   "all": {
+    "clang": {
+     "median_us": 597624,
+     "runs": 15
+    },
+    "gcc": {
+     "median_us": 1026664,
+     "runs": 15
+    },
+    "xcc": {
+     "median_us": 580272,
+     "runs": 15
+    }
+   },
+   "checksum": "1683609514",
+   "one": {
+    "clang": {
+     "median_us": 2385804.0,
+     "runs": 12
+    },
+    "gcc": {
+     "median_us": 4106633,
+     "runs": 7
+    },
+    "xcc": {
+     "median_us": 2320603.5,
+     "runs": 12
+    }
+   }
+  },
+  "nbody": {
+   "all": {
+    "clang": {
+     "median_us": 24083,
+     "runs": 15
+    },
+    "gcc": {
+     "median_us": 26934,
+     "runs": 15
+    },
+    "xcc": {
+     "median_us": 23767,
+     "runs": 15
+    }
+   },
+   "checksum": "42",
+   "one": {
+    "clang": {
+     "median_us": 97212,
+     "runs": 15
+    },
+    "gcc": {
+     "median_us": 107721,
+     "runs": 15
+    },
+    "xcc": {
+     "median_us": 94940,
+     "runs": 15
+    }
+   }
+  },
+  "perlin": {
+   "all": {
+    "clang": {
+     "median_us": 88188,
+     "runs": 15
+    },
+    "gcc": {
+     "median_us": 71571,
+     "runs": 15
+    },
+    "xcc": {
+     "median_us": 73615,
+     "runs": 15
+    }
+   },
+   "checksum": "243",
+   "one": {
+    "clang": {
+     "median_us": 339386,
+     "runs": 15
+    },
+    "gcc": {
+     "median_us": 285545,
+     "runs": 15
+    },
+    "xcc": {
+     "median_us": 293190,
+     "runs": 15
+    }
+   }
+  },
+  "saxpy": {
+   "all": {
+    "clang": {
+     "median_us": 34203,
+     "runs": 15
+    },
+    "gcc": {
+     "median_us": 34578,
+     "runs": 15
+    },
+    "xcc": {
+     "median_us": 34766,
+     "runs": 15
+    }
+   },
+   "checksum": "3011510272",
+   "one": {
+    "clang": {
+     "median_us": 29121,
+     "runs": 15
+    },
+    "gcc": {
+     "median_us": 30386,
+     "runs": 15
+    },
+    "xcc": {
+     "median_us": 29825,
+     "runs": 15
+    }
+   }
+  }
+ },
+ "threads": 4,
+ "toolchains": {
+  "clang": "Debian clang version 19.1.7 (3+b1)",
+  "gcc": "gcc (Debian 14.2.0-19) 14.2.0",
+  "xcc": "1.1"
+ }
+}

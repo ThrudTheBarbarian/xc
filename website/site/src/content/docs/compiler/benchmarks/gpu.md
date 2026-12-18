@@ -3,7 +3,7 @@ title: "Performance: GPU"
 description: How plain loops, which xcc makes par blocks of, run on every CPU thread and on GPUs through Metal, CUDA, Vulkan and WebGPU, measured with the released xcc.
 ---
 
-Each figure is measured with the released 1.0.4 `xcc`, on an Apple
+Each figure is measured with the released 1.1 `xcc`, on an Apple
 MacBook Pro with an M3 Max (Metal), a Linux machine with an AMD Ryzen 9
 9955HX and its integrated Radeon (Vulkan), and a Windows machine with an RTX
 5080 and an RTX 3090 (CUDA and Vulkan). How the CPU code compares with other
@@ -51,12 +51,12 @@ Apple MacBook Pro, M3 Max, a 40-core GPU (12 performance and 4 efficiency cores)
 
 | benchmark | one thread | all threads | GPU | all devices | `auto` | GPU vs all threads | GPU's first run |
 |---|---|---|---|---|---|---|---|
-| [`mandelbrot`](/compiler/benchmark-sources/#mandelbrot) | 168 | 13.7 | 1.1 | 1.2 | 1.6 | 12.5× faster | 41.0 |
-| [`md5`](/compiler/benchmark-sources/#md5) | 1375 | 109 | 5.0 | 5.7 | 5.0 | 22× faster | 42.2 |
-| [`md5_mask`](/compiler/benchmark-sources/#md5_mask) | 1111 | 85.0 | 4.2 | 4.3 | 4.2 | 20× faster | 32.3 |
-| [`nbody`](/compiler/benchmark-sources/#nbody) | 18.2 | 1.5 | 1.1 | 1.1 | 1.1 | 1.39× faster | 34.4 |
-| [`perlin`](/compiler/benchmark-sources/#perlin) | 66.8 | 5.8 | 785 µs | 838 µs | 900 µs | 7.3× faster | 32.6 |
-| [`saxpy`](/compiler/benchmark-sources/#saxpy) | 1.4 | 1.1 | 3.4 | 2.1 | 1.1 | 3.1× slower | 3.9 |
+| [`mandelbrot`](/compiler/benchmark-sources/#mandelbrot) | 168 | 13.8 | 1.1 | 1.2 | 994 µs | 12.5× faster | 80.8 |
+| [`md5`](/compiler/benchmark-sources/#md5) | 1375 | 108 | 4.9 | 5.7 | 5.0 | 22× faster | 98.2 |
+| [`md5_mask`](/compiler/benchmark-sources/#md5_mask) | 1084 | 85.0 | 4.2 | 4.4 | 4.2 | 20× faster | 93.5 |
+| [`nbody`](/compiler/benchmark-sources/#nbody) | 18.3 | 1.5 | 1.1 | 1.0 | 1.1 | 1.42× faster | 87.4 |
+| [`perlin`](/compiler/benchmark-sources/#perlin) | 77.4 | 6.3 | 1.1 | 1.2 | 1.2 | 5.6× faster | 82.7 |
+| [`saxpy`](/compiler/benchmark-sources/#saxpy) | 1.5 | 1.1 | 1.2 | 1.2 | 1.1 | 1.05× slower | 5.9 |
 
 ### AMD Ryzen 9 9955HX
 
@@ -64,16 +64,16 @@ AMD Ryzen 9 9955HX (16 cores, 32 threads), Linux, its integrated Radeon 610M (2 
 
 | benchmark | one thread | all threads | GPU | all devices | `auto` | GPU vs all threads | GPU's first run |
 |---|---|---|---|---|---|---|---|
-| [`mandelbrot`](/compiler/benchmark-sources/#mandelbrot) | 56.1 | 2.3 | 9.3 | 9.4 | 2.4 | 4.0× slower | 32.0 |
-| [`md5`](/compiler/benchmark-sources/#md5) | 228 | 9.4 | 108 | 109 | 9.4 | 11.5× slower | 138 |
-| [`md5_mask`](/compiler/benchmark-sources/#md5_mask) | 199 | 8.2 | 89.1 | 87.1 | 8.2 | 10.9× slower | 118 |
-| [`nbody`](/compiler/benchmark-sources/#nbody) | 7.4 | 547 µs | 3.3 | 3.4 | 560 µs | 6.1× slower | 27.1 |
-| [`perlin`](/compiler/benchmark-sources/#perlin) | 70.2 | 4.8 | 5.0 | 5.3 | 4.8 | 1.03× slower | 26.9 |
-| [`saxpy`](/compiler/benchmark-sources/#saxpy) | 3.4 | 2.2 | 9.6 | 2.6 | 2.2 | 4.3× slower | 10.0 |
+| [`mandelbrot`](/compiler/benchmark-sources/#mandelbrot) | 56.2 | 2.4 | 9.3 | 9.4 | 2.4 | 3.9× slower | 30.9 |
+| [`md5`](/compiler/benchmark-sources/#md5) | 229 | 9.5 | 108 | 109 | 9.6 | 11.3× slower | 138 |
+| [`md5_mask`](/compiler/benchmark-sources/#md5_mask) | 199 | 8.3 | 88.8 | 87.2 | 8.3 | 10.7× slower | 116 |
+| [`nbody`](/compiler/benchmark-sources/#nbody) | 7.5 | 534 µs | 3.3 | 3.4 | 555 µs | 6.2× slower | 25.4 |
+| [`perlin`](/compiler/benchmark-sources/#perlin) | 73.2 | 5.2 | 5.0 | 5.3 | 3.4 | 1.05× faster | 25.9 |
+| [`saxpy`](/compiler/benchmark-sources/#saxpy) | 3.3 | 2.2 | 9.7 | 2.5 | 2.2 | 4.4× slower | 10.1 |
 
 ### Intel Core i5-14500 with an RTX 5070
 
-Intel Core i5-14500 (14 cores, 20 threads), Linux, an NVIDIA RTX 5070 through CUDA and Vulkan (from 0.88) (ms; best of eight runs)
+Intel Core i5-14500 (14 cores, 20 threads), Linux, an NVIDIA RTX 5070 through CUDA and Vulkan (from 0.88) (ms; best of eight runs; measured with 1.0.4)
 
 | benchmark | one thread | all threads | GPU | Vulkan | all devices | `auto` | GPU vs all threads | GPU's first run | Vulkan's first run |
 |---|---|---|---|---|---|---|---|---|---|
@@ -90,13 +90,13 @@ Raspberry Pi 5 (four Cortex-A76 cores at 2.4 GHz), Raspberry Pi OS, its VideoCor
 
 | benchmark | one thread | all threads | GPU | all devices | `auto` | GPU vs all threads | GPU's first run |
 |---|---|---|---|---|---|---|---|
-| [`mandel_deep`](/compiler/benchmark-sources/#mandel_deep) | 50772 | 13523 | 8394 | 8356 | 5702 | 1.61× faster | 8467 |
-| [`mandelbrot`](/compiler/benchmark-sources/#mandelbrot) | 325 | 86.5 | 110 | 111 | 60.7 | 1.28× slower | 157 |
-| [`md5`](/compiler/benchmark-sources/#md5) | 2874 | 719 | 660 | 1133 | 609 | 1.09× faster | 707 |
-| [`md5_mask`](/compiler/benchmark-sources/#md5_mask) | 2345 | 586 | 474 | 475 | 327 | 1.24× faster | 519 |
-| [`nbody`](/compiler/benchmark-sources/#nbody) | 95.9 | 23.8 | 23.7 | 23.9 | 19.8 | the same | 67.6 |
-| [`perlin`](/compiler/benchmark-sources/#perlin) | 298 | 74.7 | 56.2 | 77.4 | 52.0 | 1.33× faster | 127 |
-| [`saxpy`](/compiler/benchmark-sources/#saxpy) | 26.5 | 34.5 | 120 | 59.9 | 26.9 | 3.5× slower | 135 |
+| [`mandel_deep`](/compiler/benchmark-sources/#mandel_deep) | 50771 | 13523 | 8394 | 8356 | 5700 | 1.61× faster | 8467 |
+| [`mandelbrot`](/compiler/benchmark-sources/#mandelbrot) | 325 | 86.5 | 110 | 111 | 63.8 | 1.28× slower | 158 |
+| [`md5`](/compiler/benchmark-sources/#md5) | 2874 | 719 | 660 | 1133 | 609 | 1.09× faster | 708 |
+| [`md5_mask`](/compiler/benchmark-sources/#md5_mask) | 2339 | 585 | 474 | 475 | 327 | 1.23× faster | 524 |
+| [`nbody`](/compiler/benchmark-sources/#nbody) | 95.1 | 23.8 | 23.7 | 23.9 | 16.0 | the same | 67.4 |
+| [`perlin`](/compiler/benchmark-sources/#perlin) | 323 | 81.1 | 56.2 | 77.4 | 55.2 | 1.44× faster | 130 |
+| [`saxpy`](/compiler/benchmark-sources/#saxpy) | 26.8 | 34.5 | 120 | 57.6 | 28.6 | 3.5× slower | 135 |
 
 ### AMD Ryzen 9 5950X with an RTX 5080 and an RTX 3090
 
@@ -104,12 +104,12 @@ AMD Ryzen 9 5950X (16 cores, 32 threads), Windows, an NVIDIA RTX 5080 through CU
 
 | benchmark | one thread | all threads | GPU | all GPUs | Vulkan | all devices | `auto` | GPU vs all threads | GPU's first run | Vulkan's first run |
 |---|---|---|---|---|---|---|---|---|---|---|
-| [`mandelbrot`](/compiler/benchmark-sources/#mandelbrot) | 84.5 | 4.1 | 144 µs | 201 µs | 290 µs | 196 µs | 143 µs | 29× faster | 88.4 | 206 |
-| [`md5`](/compiler/benchmark-sources/#md5) | 709 | 32.2 | 897 µs | 791 µs | 1.6 | 786 µs | 896 µs | 36× faster | 90.6 | 209 |
-| [`md5_mask`](/compiler/benchmark-sources/#md5_mask) | 572 | 27.5 | 748 µs | 655 µs | 1.4 | 711 µs | 751 µs | 37× faster | 90.6 | 209 |
-| [`nbody`](/compiler/benchmark-sources/#nbody) | 14.9 | 1.0 | 398 µs | 445 µs | 730 µs | 447 µs | 401 µs | 2.6× faster | 90.1 | 210 |
-| [`perlin`](/compiler/benchmark-sources/#perlin) | 98.6 | 6.5 | 449 µs | 502 µs | 709 µs | 382 µs | 439 µs | 14.4× faster | 82.7 | 215 |
-| [`saxpy`](/compiler/benchmark-sources/#saxpy) | 4.8 | 3.1 | 5.4 | 5.4 | 16.6 | 3.4 | 3.2 | 1.77× slower | 20.3 | 27.2 |
+| [`mandelbrot`](/compiler/benchmark-sources/#mandelbrot) | 84.7 | 4.2 | 140 µs | 195 µs | 291 µs | 198 µs | 149 µs | 30× faster | 142 | 222 |
+| [`md5`](/compiler/benchmark-sources/#md5) | 712 | 32.5 | 895 µs | 788 µs | 1.6 | 790 µs | 894 µs | 36× faster | 133 | 228 |
+| [`md5_mask`](/compiler/benchmark-sources/#md5_mask) | 574 | 27.5 | 748 µs | 660 µs | 1.4 | 690 µs | 748 µs | 37× faster | 127 | 226 |
+| [`nbody`](/compiler/benchmark-sources/#nbody) | 14.9 | 1.1 | 396 µs | 441 µs | 727 µs | 442 µs | 397 µs | 2.7× faster | 98.0 | 232 |
+| [`perlin`](/compiler/benchmark-sources/#perlin) | 102 | 7.1 | 442 µs | 496 µs | 705 µs | 374 µs | 443 µs | 16.2× faster | 112 | 229 |
+| [`saxpy`](/compiler/benchmark-sources/#saxpy) | 4.8 | 3.1 | 5.4 | 5.4 | 16.8 | 3.2 | 3.1 | 1.76× slower | 16.3 | 27.5 |
 
 ### Chrome: wasm32 and WebGPU
 
@@ -117,12 +117,12 @@ Chrome on the Apple M4 Max: wasm32 (one thread) and WebGPU (from 0.73); measured
 
 | benchmark | one thread | all threads | GPU | `auto` | GPU vs one thread | GPU's first run |
 |---|---|---|---|---|---|---|
-| [`mandelbrot`](/compiler/benchmark-sources/#mandelbrot) | 487 | – | 1.8 | 1.6 | 270× faster | 9.8 |
-| [`md5`](/compiler/benchmark-sources/#md5) | 4328 | – | 5.4 | 5.4 | 802× faster | 25.4 |
-| [`md5_mask`](/compiler/benchmark-sources/#md5_mask) | 3507 | – | 4.4 | 4.3 | 797× faster | 32.1 |
-| [`nbody`](/compiler/benchmark-sources/#nbody) | 60.1 | – | 1.0 | 1.0 | 60× faster | 8.4 |
-| [`perlin`](/compiler/benchmark-sources/#perlin) | 107 | – | 2.4 | 3.1 | 44× faster | 11.9 |
-| [`saxpy`](/compiler/benchmark-sources/#saxpy) | 1.5 | – | 29.9 | 1.5 | 19.9× slower | 53.3 |
+| [`mandelbrot`](/compiler/benchmark-sources/#mandelbrot) | 466 | – | 2.0 | 1.3 | 233× faster | 44.0 |
+| [`md5`](/compiler/benchmark-sources/#md5) | 4310 | – | 5.4 | 5.4 | 798× faster | 85.5 |
+| [`md5_mask`](/compiler/benchmark-sources/#md5_mask) | 3460 | – | 4.3 | 4.3 | 805× faster | 15.2 |
+| [`nbody`](/compiler/benchmark-sources/#nbody) | 59.7 | – | 1.7 | 1.5 | 35× faster | 45.6 |
+| [`perlin`](/compiler/benchmark-sources/#perlin) | 115 | – | 2.2 | 2.7 | 52× faster | 12.5 |
+| [`saxpy`](/compiler/benchmark-sources/#saxpy) | 1.5 | – | 30.2 | 1.5 | 20× slower | 74.1 |
 
 
 
@@ -159,11 +159,11 @@ What the tables show:
 - **The Ryzen's integrated Radeon** has 128 shader lanes against the CPU's 32
   threads. It just beats them on `mandelbrot`, `perlin` and `md5` and loses on
   `nbody` and `saxpy`, where `auto` keeps the CPU.
-- **Vulkan against CUDA:** the RTX 3090 through Vulkan against the RTX 5080 through CUDA, two cards, so this compares the APIs only roughly: Vulkan is slower on `mandel_deep` (27.6 ms against 17.6) and `mandelbrot` (290 µs against 144 µs) and `md5` (1.6 ms against 897 µs) and `md5_mask` (1.4 ms against 748 µs) and `nbody` (730 µs against 398 µs) and `perlin` (709 µs against 449 µs) and `saxpy` (16.6 ms against 5.4).
+- **Vulkan against CUDA:** the RTX 3090 through Vulkan against the RTX 5080 through CUDA, two cards, so this compares the APIs only roughly: Vulkan is slower on `mandel_deep` (27.7 ms against 17.5) and `mandelbrot` (291 µs against 140 µs) and `md5` (1.6 ms against 895 µs) and `md5_mask` (1.4 ms against 748 µs) and `nbody` (727 µs against 396 µs) and `perlin` (705 µs against 442 µs) and `saxpy` (16.8 ms against 5.4).
 - **The first run** carries one-off costs (building the kernel, and on NVIDIA
   creating the driver context and compiling the PTX or SPIR-V), so it is shown
   apart: a few tens of milliseconds on Metal and the integrated GPU, and on the
-  3090 20 to 130 ms through CUDA and 27 to 255 ms through Vulkan. `auto` pays it
+  3090 16 to 147 ms through CUDA and 27 to 282 ms through Vulkan. `auto` pays it
   once, while it measures.
 
 ## Reproducing

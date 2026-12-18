@@ -1,0 +1,286 @@
+{
+ "mandel_deep": {
+  "linux": {
+   "all": {
+    "best_us": 227408,
+    "first_us": 307765
+   },
+   "auto": {
+    "best_us": 228868,
+    "first_us": 1282714
+   },
+   "checksum": "2738",
+   "learned": {
+    "best_us": 205206,
+    "first_us": 379540
+   },
+   "local": {
+    "best_us": 346271,
+    "first_us": 1277955
+   },
+   "remote": {
+    "best_us": 294379,
+    "first_us": 356064
+   }
+  },
+  "mac": {
+   "all": {
+    "best_us": 72364,
+    "first_us": 170624
+   },
+   "auto": {
+    "best_us": 34991,
+    "first_us": 120047
+   },
+   "checksum": "2738",
+   "learned": {
+    "best_us": 35039,
+    "first_us": 80416
+   },
+   "local": {
+    "best_us": 35280,
+    "first_us": 77167
+   },
+   "remote": {
+    "best_us": 214587,
+    "first_us": 302075
+   }
+  },
+  "pi": {
+   "all": {
+    "best_us": 574479,
+    "first_us": 1668574
+   },
+   "auto": {
+    "best_us": 576914,
+    "first_us": 8491359
+   },
+   "checksum": "2738",
+   "learned": {
+    "best_us": 576028,
+    "first_us": 708582
+   },
+   "local": {
+    "best_us": 5732825,
+    "first_us": 8466892
+   },
+   "remote": {
+    "best_us": 635134,
+    "first_us": 731378
+   }
+  }
+ },
+ "mandelbrot": {
+  "linux": {
+   "all": {
+    "best_us": 1138,
+    "first_us": 41103
+   },
+   "auto": {
+    "best_us": 1099,
+    "first_us": 46611
+   },
+   "checksum": "199",
+   "learned": {
+    "best_us": 1132,
+    "first_us": 37910
+   },
+   "local": {
+    "best_us": 2753,
+    "first_us": 30875
+   },
+   "remote": {
+    "best_us": 825,
+    "first_us": 38238
+   }
+  },
+  "mac": {
+   "all": {
+    "best_us": 1254,
+    "first_us": 47021
+   },
+   "auto": {
+    "best_us": 1419,
+    "first_us": 56394
+   },
+   "checksum": "199",
+   "learned": {
+    "best_us": 1783,
+    "first_us": 51537
+   },
+   "local": {
+    "best_us": 1899,
+    "first_us": 62224
+   },
+   "remote": {
+    "best_us": 1119,
+    "first_us": 46649
+   }
+  },
+  "pi": {
+   "all": {
+    "best_us": 1666,
+    "first_us": 93131
+   },
+   "auto": {
+    "best_us": 1828,
+    "first_us": 182141
+   },
+   "checksum": "199",
+   "learned": {
+    "best_us": 1445,
+    "first_us": 71235
+   },
+   "local": {
+    "best_us": 65200,
+    "first_us": 157316
+   },
+   "remote": {
+    "best_us": 948,
+    "first_us": 71446
+   }
+  }
+ },
+ "md5": {
+  "linux": {
+   "all": {
+    "best_us": 3849,
+    "first_us": 65864
+   },
+   "auto": {
+    "best_us": 4961,
+    "first_us": 147754
+   },
+   "checksum": "2573682417",
+   "learned": {
+    "best_us": 3914,
+    "first_us": 294419
+   },
+   "local": {
+    "best_us": 10045,
+    "first_us": 135529
+   },
+   "remote": {
+    "best_us": 3912,
+    "first_us": 39891
+   }
+  },
+  "mac": {
+   "all": {
+    "best_us": 16346,
+    "first_us": 62668
+   },
+   "auto": {
+    "best_us": 7583,
+    "first_us": 61884
+   },
+   "checksum": "2573682417",
+   "learned": {
+    "best_us": 4365,
+    "first_us": 1371389
+   },
+   "local": {
+    "best_us": 6504,
+    "first_us": 37278
+   },
+   "remote": {
+    "best_us": 23052,
+    "first_us": 63869
+   }
+  },
+  "pi": {
+   "all": {
+    "best_us": 117105,
+    "first_us": 325690
+   },
+   "auto": {
+    "best_us": 117753,
+    "first_us": 732942
+   },
+   "checksum": "2573682417",
+   "learned": {
+    "best_us": 117569,
+    "first_us": 243761
+   },
+   "local": {
+    "best_us": 611356,
+    "first_us": 708520
+   },
+   "remote": {
+    "best_us": 123463,
+    "first_us": 197725
+   }
+  }
+ },
+ "saxpy": {
+  "linux": {
+   "all": {
+    "best_us": 49279,
+    "first_us": 276777
+   },
+   "auto": {
+    "best_us": 3502,
+    "first_us": 9923
+   },
+   "checksum": "3011510272",
+   "learned": {
+    "best_us": 2248,
+    "first_us": 4693
+   },
+   "local": {
+    "best_us": 2599,
+    "first_us": 9845
+   },
+   "remote": {
+    "best_us": 341331,
+    "first_us": 815508
+   }
+  },
+  "mac": {
+   "all": {
+    "best_us": 38209,
+    "first_us": 242009
+   },
+   "auto": {
+    "best_us": 799,
+    "first_us": 1665
+   },
+   "checksum": "3011510272",
+   "learned": {
+    "best_us": 527,
+    "first_us": 1124
+   },
+   "local": {
+    "best_us": 527,
+    "first_us": 2175
+   },
+   "remote": {
+    "best_us": 245176,
+    "first_us": 911990
+   }
+  },
+  "pi": {
+   "all": {
+    "best_us": 420760,
+    "first_us": 916514
+   },
+   "auto": {
+    "best_us": 34439,
+    "first_us": 134754
+   },
+   "checksum": "3011510272",
+   "learned": {
+    "best_us": 27051,
+    "first_us": 27180
+   },
+   "local": {
+    "best_us": 27019,
+    "first_us": 135209
+   },
+   "remote": {
+    "best_us": 901335,
+    "first_us": 2425671
+   }
+  }
+ }
+}

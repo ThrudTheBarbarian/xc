@@ -82,7 +82,7 @@ def ssh_hostname(alias):
 class Daemon:
     """xcd on the Windows host, on its default port, with a fresh secret."""
 
-    def __init__(self, host, work):
+    def __init__(self, host, work, tls):
         self.host = host
         # xcd's own port, 7227: the Windows host admits it on any network
         # profile, where an arbitrary port is admitted only for xcd.exe on a
@@ -92,9 +92,9 @@ class Daemon:
         self.secret = secrets.token_hex(16)
         exe = os.path.join(work, "xcd.exe")
         build(os.path.join(common.REPO, "compiler", "selfhost", "tools", "xcd.xc"), "win64", exe)
-        tls = "/opt/xcc/3p/tls/win64/libtls.dll"
         subprocess.run(["ssh", host, "New-Item -ItemType Directory -Force xcdbench | Out-Null"], check=True)
-        subprocess.run(["scp", "-q", exe, tls, "%s:xcdbench/" % host], check=True)
+        subprocess.run(["scp", "-q", exe, "%s:xcdbench/" % host], check=True)
+        subprocess.run(["scp", "-q", tls, "%s:xcdbench/libtls.dll" % host], check=True)
         cmd = ("cd xcdbench; $env:XC_PAR_SECRET='%s'; $env:XC_TLS_LIB=\"$PWD\\libtls.dll\"; "
                "$env:XCD_HOME=\"$PWD\\home\"; .\\xcd.exe -port %d -no-mdns" % (self.secret, self.port))
         self.proc = subprocess.Popen(["ssh", host, cmd], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
@@ -175,6 +175,7 @@ def run_mac(binary, env):
     e = dict(os.environ)
     e.update(env)
     e["XCC_SETTINGS_DIR"] = kept_settings() or fresh_settings()
+    e["XC_TLS_LIB"] = tls_lib("arm64", "dylib")
     r = subprocess.run([binary], capture_output=True, text=True, env=e)
     return with_remote(parse(r.stdout), r.stdout + r.stderr)
 
@@ -231,7 +232,7 @@ def run_linux(host, binary, env):
     pre = " ".join("%s=%s" % kv for kv in env.items())
     sd, rm = remote_settings("/tmp/par-remote-settings")
     pre = "%s%s XCC_SETTINGS_DIR=%s" % (rm, pre, sd)
-    pre += " XC_TLS_LIB=$HOME/ci/3p/tls/x86_64/libtls.so"
+    pre += " XC_TLS_LIB=/tmp/par-remote-libtls-x86.so"
     r = subprocess.run(["ssh", host, "%s %s" % (pre, binary)], capture_output=True, text=True)
     return with_remote(parse(r.stdout), r.stdout + r.stderr)
 
@@ -247,10 +248,19 @@ def run_pi(host, binary, env, tls):
     return with_remote(parse(r.stdout), r.stdout + r.stderr)
 
 
-def tls_lib(target):
-    """The libtls the compiler under test ships for a target (its 3p tree)."""
+def tls_lib(target, ext="so"):
+    """The libtls the compiler under test ships for a target (its 3p tree):
+    libtls.<ext>, or the file named for its ABI version, libtls-<major>-<minor>.<ext>,
+    the newest when there are several. A program loads it under the plain name,
+    so it is copied or named as that wherever it goes."""
     r = subprocess.run(xcc_cmd()[:1] + ["--print-3p-dir"], capture_output=True, text=True)
-    p = os.path.join(r.stdout.strip(), "tls", target, "libtls.so")
+    d = os.path.join(r.stdout.strip(), "tls", target)
+    p = os.path.join(d, "libtls." + ext)
+    if r.returncode == 0 and not os.path.exists(p) and os.path.isdir(d):
+        vers = [f for f in os.listdir(d) if re.match(r"libtls-\d+-\d+\.%s$" % re.escape(ext), f)]
+        vers.sort(key=lambda f: [int(x) for x in re.findall(r"\d+", f)])
+        if vers:
+            p = os.path.join(d, vers[-1])
     if r.returncode != 0 or not os.path.exists(p):
         sys.exit("par/remote.py: no %s libtls in the compiler's 3p tree (%s)" % (target, p))
     return p
@@ -286,15 +296,26 @@ def main():
         sys.exit("par/remote.py: no XTC_WIN_GPU_HOST in build.env (the machine whose GPU is served)")
     work = os.path.join(HERE, "build")
     os.makedirs(work, exist_ok=True)
-    daemon = Daemon(gpu_host, work)
-    remote_env = {"XC_PAR_REMOTE": "%s:%d" % (ssh_hostname(gpu_host), daemon.port), "XC_PAR_SECRET": daemon.secret}
+    # Every libtls a run needs, found before the daemon starts, so a missing
+    # one stops the run without leaving the daemon behind.
     clients = a.clients.split(",")
-    results = {}
+    tls = {"win64": tls_lib("win64", "dll")}
+    if "mac" in clients:
+        tls["arm64"] = tls_lib("arm64", "dylib")
+    if "linux" in clients and env.get("XTC_LINUX_HOST"):
+        tls["x86_64"] = tls_lib("x86_64")
+        subprocess.run(["scp", "-q", tls["x86_64"], "%s:/tmp/par-remote-libtls-x86.so" % env["XTC_LINUX_HOST"]],
+                       check=True)
+    if "pi" in clients:
+        tls["linux-arm64"] = tls_lib("linux-arm64")
     pi = env.get("XTC_LINUX_ARM64_HOST") if "pi" in clients else None
     if "pi" in clients and not pi:
         sys.exit("par/remote.py: --clients pi needs XTC_LINUX_ARM64_HOST in build.env")
     if pi:
-        subprocess.run(["scp", "-q", tls_lib("linux-arm64"), "%s:/tmp/par-remote-libtls.so" % pi], check=True)
+        subprocess.run(["scp", "-q", tls["linux-arm64"], "%s:/tmp/par-remote-libtls.so" % pi], check=True)
+    daemon = Daemon(gpu_host, work, tls["win64"])
+    remote_env = {"XC_PAR_REMOTE": "%s:%d" % (ssh_hostname(gpu_host), daemon.port), "XC_PAR_SECRET": daemon.secret}
+    results = {}
     try:
         for name in a.bench or BENCHES:
             src = os.path.join(SRC_DIRS.get(name, HERE), name + ".xc")

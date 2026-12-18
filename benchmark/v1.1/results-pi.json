@@ -1,0 +1,333 @@
+{
+  "mismatches": [],
+  "net": {
+    "arc_alloc": {
+      "O3": {
+        "cpp_pi": 1.980471,
+        "gcc_pi": 1.955953,
+        "xc_pi": 2.218729
+      }
+    },
+    "arc_array": {
+      "O3": {
+        "cpp_pi": 1.756078,
+        "gcc_pi": 2.608942,
+        "xc_pi": 1.804461
+      }
+    },
+    "array_map": {
+      "O3": {
+        "cpp_pi": 4.329107,
+        "gcc_pi": 10.208224,
+        "xc_pi": 4.671193
+      }
+    },
+    "array_sum": {
+      "O3": {
+        "cpp_pi": 3.790497,
+        "gcc_pi": 8.373237,
+        "xc_pi": 3.066603
+      }
+    },
+    "array_sum_hoist": {
+      "O3": {
+        "cpp_pi": 3.046383,
+        "gcc_pi": 5.976022,
+        "xc_pi": 0.0
+      }
+    },
+    "bit_ops": {
+      "O3": {
+        "cpp_pi": 2.945995,
+        "gcc_pi": 2.879642,
+        "xc_pi": 2.174878
+      }
+    },
+    "branch_mix": {
+      "O3": {
+        "cpp_pi": 2.152118,
+        "gcc_pi": 2.1434,
+        "xc_pi": 1.799577
+      }
+    },
+    "call_depth": {
+      "O3": {
+        "cpp_pi": 3.20983,
+        "gcc_pi": 4.15817,
+        "xc_pi": 3.762061
+      }
+    },
+    "float_math": {
+      "O3": {
+        "cpp_pi": 1.385514,
+        "gcc_pi": 1.710505,
+        "xc_pi": 1.382943
+      }
+    },
+    "hash_mix": {
+      "O3": {
+        "cpp_pi": 1.339764,
+        "gcc_pi": 1.347448,
+        "xc_pi": 1.345547
+      }
+    },
+    "int_accum": {
+      "O3": {
+        "cpp_pi": 2.054299,
+        "gcc_pi": 2.049071,
+        "xc_pi": 2.049197
+      }
+    },
+    "int_muldiv": {
+      "O3": {
+        "cpp_pi": 5.456742,
+        "gcc_pi": 6.628114,
+        "xc_pi": 5.473657
+      }
+    },
+    "int_muldiv_hoist": {
+      "O3": {
+        "cpp_pi": 4.815288,
+        "gcc_pi": 1.451356,
+        "xc_pi": 1e-06
+      }
+    },
+    "matrix_mul": {
+      "O3": {
+        "cpp_pi": 1.325452,
+        "gcc_pi": 1.353726,
+        "xc_pi": 1.230268
+      }
+    },
+    "matrix_mul_f32": {
+      "O3": {
+        "cpp_pi": 17.84117,
+        "gcc_pi": 4.230335,
+        "xc_pi": 1.355153
+      }
+    },
+    "mem_copy": {
+      "O3": {
+        "cpp_pi": 3.683427,
+        "gcc_pi": 4.405056,
+        "xc_pi": 3.308455
+      }
+    },
+    "method_call": {
+      "O3": {
+        "cpp_pi": 2.667936,
+        "gcc_pi": 2.667931,
+        "xc_pi": 0.363065
+      }
+    },
+    "poly_dispatch": {
+      "O3": {
+        "cpp_pi": 2.391166,
+        "gcc_pi": 1.943458,
+        "xc_pi": 1.944706
+      }
+    },
+    "sieve": {
+      "O3": {
+        "cpp_pi": 4.580339,
+        "gcc_pi": 3.057288,
+        "xc_pi": 4.249868
+      }
+    },
+    "sort_small": {
+      "O3": {
+        "cpp_pi": 3.245209,
+        "gcc_pi": 2.968834,
+        "xc_pi": 2.989086
+      }
+    },
+    "string_scan": {
+      "O3": {
+        "cpp_pi": 9.554892,
+        "gcc_pi": 7.994554,
+        "xc_pi": 3.41838
+      }
+    },
+    "struct_copy": {
+      "O3": {
+        "cpp_pi": 1.834625,
+        "gcc_pi": 2.447153,
+        "xc_pi": 2.576103
+      }
+    }
+  },
+  "platform": "arm64-linux",
+  "raw": {
+    "arc_alloc": {
+      "O3": {
+        "cpp_pi": 1.980471,
+        "gcc_pi": 1.955953,
+        "xc_pi": 2.218729
+      }
+    },
+    "arc_array": {
+      "O3": {
+        "cpp_pi": 1.756078,
+        "gcc_pi": 2.608942,
+        "xc_pi": 1.804461
+      }
+    },
+    "array_map": {
+      "O3": {
+        "cpp_pi": 4.329107,
+        "gcc_pi": 10.208224,
+        "xc_pi": 4.671193
+      }
+    },
+    "array_sum": {
+      "O3": {
+        "cpp_pi": 3.790497,
+        "gcc_pi": 8.373237,
+        "xc_pi": 3.066603
+      }
+    },
+    "array_sum_hoist": {
+      "O3": {
+        "cpp_pi": 3.046383,
+        "gcc_pi": 5.976022,
+        "xc_pi": 0.0
+      }
+    },
+    "baseline": {
+      "O3": {
+        "cpp_pi": 0.0,
+        "gcc_pi": 0.0,
+        "xc_pi": 0.0
+      }
+    },
+    "bit_ops": {
+      "O3": {
+        "cpp_pi": 2.945995,
+        "gcc_pi": 2.879642,
+        "xc_pi": 2.174878
+      }
+    },
+    "branch_mix": {
+      "O3": {
+        "cpp_pi": 2.152118,
+        "gcc_pi": 2.1434,
+        "xc_pi": 1.799577
+      }
+    },
+    "call_depth": {
+      "O3": {
+        "cpp_pi": 3.20983,
+        "gcc_pi": 4.15817,
+        "xc_pi": 3.762061
+      }
+    },
+    "float_math": {
+      "O3": {
+        "cpp_pi": 1.385514,
+        "gcc_pi": 1.710505,
+        "xc_pi": 1.382943
+      }
+    },
+    "hash_mix": {
+      "O3": {
+        "cpp_pi": 1.339764,
+        "gcc_pi": 1.347448,
+        "xc_pi": 1.345547
+      }
+    },
+    "int_accum": {
+      "O3": {
+        "cpp_pi": 2.054299,
+        "gcc_pi": 2.049071,
+        "xc_pi": 2.049197
+      }
+    },
+    "int_muldiv": {
+      "O3": {
+        "cpp_pi": 5.456742,
+        "gcc_pi": 6.628114,
+        "xc_pi": 5.473657
+      }
+    },
+    "int_muldiv_hoist": {
+      "O3": {
+        "cpp_pi": 4.815288,
+        "gcc_pi": 1.451356,
+        "xc_pi": 1e-06
+      }
+    },
+    "matrix_mul": {
+      "O3": {
+        "cpp_pi": 1.325452,
+        "gcc_pi": 1.353726,
+        "xc_pi": 1.230268
+      }
+    },
+    "matrix_mul_f32": {
+      "O3": {
+        "cpp_pi": 17.84117,
+        "gcc_pi": 4.230335,
+        "xc_pi": 1.355153
+      }
+    },
+    "mem_copy": {
+      "O3": {
+        "cpp_pi": 3.683427,
+        "gcc_pi": 4.405056,
+        "xc_pi": 3.308455
+      }
+    },
+    "method_call": {
+      "O3": {
+        "cpp_pi": 2.667936,
+        "gcc_pi": 2.667931,
+        "xc_pi": 0.363065
+      }
+    },
+    "poly_dispatch": {
+      "O3": {
+        "cpp_pi": 2.391166,
+        "gcc_pi": 1.943458,
+        "xc_pi": 1.944706
+      }
+    },
+    "sieve": {
+      "O3": {
+        "cpp_pi": 4.580339,
+        "gcc_pi": 3.057288,
+        "xc_pi": 4.249868
+      }
+    },
+    "sort_small": {
+      "O3": {
+        "cpp_pi": 3.245209,
+        "gcc_pi": 2.968834,
+        "xc_pi": 2.989086
+      }
+    },
+    "string_scan": {
+      "O3": {
+        "cpp_pi": 9.554892,
+        "gcc_pi": 7.994554,
+        "xc_pi": 3.41838
+      }
+    },
+    "struct_copy": {
+      "O3": {
+        "cpp_pi": 1.834625,
+        "gcc_pi": 2.447153,
+        "xc_pi": 2.576103
+      }
+    }
+  },
+  "repeats": 5,
+  "toolchains": {
+    "arm64_linux": {
+      "clang": "Debian clang version 19.1.7 (3+b1)",
+      "cpu": "Raspberry Pi 5 Model B Rev 1.0 (Cortex-A76)",
+      "gcc": "g++ (Debian 14.2.0-19) 14.2.0"
+    },
+    "xcc": "1.1"
+  },
+  "version": "v1.1"
+}

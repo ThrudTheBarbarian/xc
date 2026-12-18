@@ -23,36 +23,36 @@ the remote GPU. Every mode's checksum must agree.
 
 ## From an Apple M4 Max
 
-Apple M4 Max (Metal), using the remote RTX 5080 (ms; best of eight runs; measured with 1.0.4)
+Apple M4 Max (Metal), using the remote RTX 5080 (ms; best of eight runs; measured with 1.1)
 
 | benchmark | this machine | the remote GPU | every GPU | `auto`, first run | `auto`, once learned |
 |---|---|---|---|---|---|
-| [`mandel_deep`](/compiler/benchmark-sources/#mandel_deep) | 35.0 | 239 | 97.5 | 35.8 | 35.1 |
-| [`mandelbrot`](/compiler/benchmark-sources/#mandelbrot) | 2.0 | 2.0 | 1.3 | 1.9 | 2.0 |
-| [`md5`](/compiler/benchmark-sources/#md5) | 6.5 | 21.4 | 15.6 | 7.7 | 4.3 |
-| [`saxpy`](/compiler/benchmark-sources/#saxpy) | 541 µs | 305 | 94.8 | 904 µs | 496 µs |
+| [`mandel_deep`](/compiler/benchmark-sources/#mandel_deep) | 35.3 | 215 | 72.4 | 35.0 | 35.0 |
+| [`mandelbrot`](/compiler/benchmark-sources/#mandelbrot) | 1.9 | 1.1 | 1.3 | 1.4 | 1.8 |
+| [`md5`](/compiler/benchmark-sources/#md5) | 6.5 | 23.1 | 16.3 | 7.6 | 4.4 |
+| [`saxpy`](/compiler/benchmark-sources/#saxpy) | 527 µs | 245 | 38.2 | 799 µs | 527 µs |
 
 ## From an AMD Ryzen 9 9955HX
 
-AMD Ryzen 9 9955HX with its integrated Radeon (Vulkan), using the remote RTX 5080 (ms; best of eight runs; measured with 1.0.4)
+AMD Ryzen 9 9955HX with its integrated Radeon (Vulkan), using the remote RTX 5080 (ms; best of eight runs; measured with 1.1)
 
 | benchmark | this machine | the remote GPU | every GPU | `auto`, first run | `auto`, once learned |
 |---|---|---|---|---|---|
-| [`mandel_deep`](/compiler/benchmark-sources/#mandel_deep) | 346 | 335 | 264 | 266 | 239 |
-| [`mandelbrot`](/compiler/benchmark-sources/#mandelbrot) | 2.7 | 748 µs | 1.9 | 977 µs | 1.0 |
-| [`md5`](/compiler/benchmark-sources/#md5) | 9.7 | 4.1 | 4.0 | 4.9 | 4.5 |
-| [`saxpy`](/compiler/benchmark-sources/#saxpy) | 2.7 | 408 | 97.5 | 3.5 | 2.2 |
+| [`mandel_deep`](/compiler/benchmark-sources/#mandel_deep) | 346 | 294 | 227 | 229 | 205 |
+| [`mandelbrot`](/compiler/benchmark-sources/#mandelbrot) | 2.8 | 825 µs | 1.1 | 1.1 | 1.1 |
+| [`md5`](/compiler/benchmark-sources/#md5) | 10.0 | 3.9 | 3.8 | 5.0 | 3.9 |
+| [`saxpy`](/compiler/benchmark-sources/#saxpy) | 2.6 | 341 | 49.3 | 3.5 | 2.2 |
 
 ## From a Raspberry Pi 5
 
-Raspberry Pi 5 with its V3D GPU (Vulkan), using the remote RTX 5080 (ms; best of eight runs; measured with 1.0.4)
+Raspberry Pi 5 with its V3D GPU (Vulkan), using the remote RTX 5080 (ms; best of eight runs; measured with 1.1)
 
 | benchmark | this machine | the remote GPU | every GPU | `auto`, first run | `auto`, once learned |
 |---|---|---|---|---|---|
-| [`mandel_deep`](/compiler/benchmark-sources/#mandel_deep) | 5725 | 672 | 611 | 611 | 610 |
-| [`mandelbrot`](/compiler/benchmark-sources/#mandelbrot) | 69.4 | 948 µs | 1.8 | 1.8 | 1.7 |
-| [`md5`](/compiler/benchmark-sources/#md5) | 616 | 123 | 117 | 118 | 112 |
-| [`saxpy`](/compiler/benchmark-sources/#saxpy) | 27.4 | 988 | 458 | 34.6 | 27.3 |
+| [`mandel_deep`](/compiler/benchmark-sources/#mandel_deep) | 5733 | 635 | 574 | 577 | 576 |
+| [`mandelbrot`](/compiler/benchmark-sources/#mandelbrot) | 65.2 | 948 µs | 1.7 | 1.8 | 1.4 |
+| [`md5`](/compiler/benchmark-sources/#md5) | 611 | 123 | 117 | 118 | 118 |
+| [`saxpy`](/compiler/benchmark-sources/#saxpy) | 27.0 | 901 | 421 | 34.4 | 27.1 |
 
 
 ## What the tables show

@@ -727,6 +727,14 @@ def remote_tables(version):
     return "\n".join(out)
 
 
+def measured_with(rows):
+    """A machine's rows carried from an earlier release (a "measured_with"
+    entry, put there when this release could not measure that machine) say
+    which release measured them."""
+    older = sorted({r.get("measured_with") for _, r in rows} - {None})
+    return "; measured with %s" % ", ".join(older) if older else ""
+
+
 def par_tables(version):
     """The par benchmarks (benchmark/par/run.py): milliseconds for the best of
     eight runs of each block, per machine and device, and the first run's."""
@@ -746,7 +754,7 @@ def par_tables(version):
         vk = any("vulkan" in r for _, r in rows)   # Windows from 0.72: CUDA and Vulkan
         head = PAR_HEADINGS[m] % par_mac().split(",")[0] if "%s" in PAR_HEADINGS[m] else PAR_HEADINGS[m]
         out.append("### %s\n" % head)
-        out.append("%s (ms; best of eight runs)\n" % name)
+        out.append("%s (ms; best of eight runs%s)\n" % (name, measured_with(rows)))
         # "all GPUs" only where there are two or more to combine (0.8).
         gpus_m = multi_gpu and any("gpus" in r for _, r in rows)
         alldev = any("all" in r for _, r in rows)     # all devices (from 0.8)
@@ -832,7 +840,7 @@ def gpu_saturation(version):
             continue
         vk = any("vulkan" in r for _, r in rows)
         gpus_m = multi_gpu and any("gpus" in r for _, r in rows)
-        out.append("**%s** (ms; best of eight runs)\n" % name)
+        out.append("**%s** (ms; best of eight runs%s)\n" % (name, measured_with(rows)))
         heads = ["benchmark", "GPU"] + (["all GPUs"] if gpus_m else []) + \
                 (["Vulkan"] if vk else []) + ["`auto`", "GPU's first run"]
         out.append("| " + " | ".join(heads) + " |")
