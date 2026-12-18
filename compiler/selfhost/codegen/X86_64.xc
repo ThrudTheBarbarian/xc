@@ -3386,9 +3386,12 @@ class X86_64
             return;
         String* inLane = laneOf(o.val().ty());
         u32 iw = inLane == (String*)0 ? (u32)2 : fieldWidth(inLane);
+        // u16 lanes that are themselves sums of u8 pairs are at most 510, so
+        // pmaddwd's signed multiply adds them exactly, in one instruction.
+        bool exact = iw != (u32)1 && !sumOfBytePairs(o.val());
         // 256 and 512 bits (bug 644): the VEX/EVEX three-operand forms (the
         // reference explains).
-        if (iw != (u32)1 && (d.hasPrefix(String.withCString("ymm")) || d.hasPrefix(String.withCString("zmm"))))
+        if (exact && (d.hasPrefix(String.withCString("ymm")) || d.hasPrefix(String.withCString("zmm"))))
             {
             string k = d.hasPrefix(String.withCString("zmm")) ? "zmm0" : "ymm0";
             _out.appendFormat("\tvpsrld\t%s, %s, 16\n\tvpslld\t%s, %s, 16\n\tvpsrld\t%s, %s, 16\n\tvpaddd\t%s, %s, %s\n",
@@ -3415,7 +3418,7 @@ class X86_64
                 _out.appendFormat("\tvpmaddwd\t%s, %s, %s\n", d.cString(), a.cString(), k);
             return;
             }
-        if (iw != (u32)1)
+        if (exact)
             _out.appendFormat("\tmovdqa\txmm0, %s\n\tpsrld\txmm0, 16\n", a.cString());
         if (!d.equals(a))
             _out.appendFormat("\tmovdqa\t%s, %s\n", d.cString(), a.cString());
@@ -3424,8 +3427,27 @@ class X86_64
             _out.appendCString("\tpcmpeqd\txmm0, xmm0\n\tpabsb\txmm0, xmm0\n");
             _out.appendFormat("\tpmaddubsw\t%s, xmm0\n", d.cString());
             }
-        else
+        else if (exact)
             _out.appendFormat("\tpslld\t%s, 16\n\tpsrld\t%s, 16\n\tpaddd\t%s, xmm0\n", d.cString(), d.cString(), d.cString());
+        else
+            {
+            _out.appendCString("\tpcmpeqd\txmm0, xmm0\n\tpsrlw\txmm0, 15\n");
+            _out.appendFormat("\tpmaddwd\t%s, xmm0\n", d.cString());
+            }
+        }
+
+    // Whether a u16 vector is a widening pairwise add of u8 lanes: each lane
+    // then holds at most 2 x 255, below pmaddwd's signed range.
+    bool sumOfBytePairs(IRValue* v)
+        {
+        IRInsn* w = defInsnFor(v);
+        if (w == (IRInsn*)0 || w.opc() != (u16)opVAddLP || w.ops().count() < (u32)1)
+            return false;
+        IROperand* wo = (IROperand*)w.ops().get((u32)0);
+        if (wo.kind() != (u8)OPK_USE)
+            return false;
+        String* l = laneOf(wo.val().ty());
+        return l != (String*)0 && fieldWidth(l) == (u32)1;
         }
 
     // Whether a vector phi's incoming value must keep its own register (#220):

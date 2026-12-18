@@ -8500,10 +8500,20 @@ static BOOL xtConstThrough(XTIRValueId v, XTIRInsn* (^defOf)(XTIRValueId), int d
         NSString *d = sVec[@(res.valueId)], *a = sVec[@(ops[0].valueId)];
         XTIRType* inLane = fn.values[@(ops[0].valueId)].type.pointeeType;
         NSUInteger iw = inLane ? [self fieldWidth:inLane] : 2;
+        // u16 lanes that are themselves sums of u8 pairs are at most 510, so
+        // pmaddwd's signed multiply adds them exactly, in one instruction.
+        BOOL exact = NO;
+        if (iw != 1)
+            {
+            XTIRInsn* w = [self x86DefInsnFor:ops[0].valueId inFn:fn];
+            XTIRType* wl = (w && w.opcode == XTIROpVAddLP && w.operands.count >= 1 && w.operands[0].kind == XTIROperandKindUse)
+                ? fn.values[@(w.operands[0].valueId)].type.pointeeType : nil;
+            exact = !(wl && [self fieldWidth:wl] == 1);
+            }
         // 256 and 512 bits (bug 644): the VEX/EVEX three-operand forms, the +1
         // constant built in ymm0/zmm0 (all-ones: vpcmpeqd, or vpternlogd 0xff
         // for a zmm, which vpcmpeqd cannot write).
-        if (iw != 1 && ([d hasPrefix:@"ymm"] || [d hasPrefix:@"zmm"]))
+        if (exact && ([d hasPrefix:@"ymm"] || [d hasPrefix:@"zmm"]))
             {
             NSString* k = [d hasPrefix:@"zmm"] ? @"zmm0" : @"ymm0";
             [out appendFormat:@"\tvpsrld\t%@, %@, 16\n\tvpslld\t%@, %@, 16\n\tvpsrld\t%@, %@, 16\n\tvpaddd\t%@, %@, %@\n",
@@ -8532,7 +8542,7 @@ static BOOL xtConstThrough(XTIRValueId v, XTIRInsn* (^defOf)(XTIRValueId), int d
                 [out appendFormat:@"\tvpmaddwd\t%@, %@, %@\n", d, a, k];
             return;
             }
-        if (iw != 1)
+        if (exact)
             [out appendFormat:@"\tmovdqa\txmm0, %@\n\tpsrld\txmm0, 16\n", a];
         if (![d isEqualToString:a])
             [out appendFormat:@"\tmovdqa\t%@, %@\n", d, a];
@@ -8543,8 +8553,14 @@ static BOOL xtConstThrough(XTIRValueId v, XTIRInsn* (^defOf)(XTIRValueId), int d
             [out appendFormat:@"\tpmaddubsw\t%@, xmm0\n", d];
             }
         // u16 pairs → u32 : the low halves, plus the high ones in xmm0
-        else
+        else if (exact)
             [out appendFormat:@"\tpslld\t%@, 16\n\tpsrld\t%@, 16\n\tpaddd\t%@, xmm0\n", d, d, d];
+        // sums of u8 pairs (at most 510): pmaddwd with +1 words
+        else
+            {
+            [out appendString:@"\tpcmpeqd\txmm0, xmm0\n\tpsrlw\txmm0, 15\n"];
+            [out appendFormat:@"\tpmaddwd\t%@, xmm0\n", d];
+            }
         return;
         }
 
