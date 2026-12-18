@@ -19,6 +19,7 @@ GPU figures, measured on different days, differ by up to about 10% with
 nothing changed; a difference that size is checked by running the two builds
 alternately in one session before it is called a change.
 """
+import math
 import statistics
 import time
 
@@ -53,3 +54,60 @@ def figure(got):
     t = sorted(x[1] for x in got)
     return {"best_us": b[1], "first_us": b[2], "runs": len(got),
             "median_us": int(statistics.median(t)), "q1_us": t[(len(t) - 1) // 4]}
+
+
+
+def median_ci(r):
+    """A 95% confidence interval for the median of the sorted values r, from
+    their order statistics (no assumption about their distribution)."""
+    n = len(r)
+    h = 1.96 * math.sqrt(n) / 2
+    return r[max(0, int(math.floor(n / 2 - h)))], r[min(n - 1, int(math.ceil(n / 2 + h)) - 1)]
+
+
+def verdict(r, flag=0.03):
+    """"slower" or "faster" when the median ratio's whole confidence interval
+    lies past 1 +- flag, "level" when it lies wholly within, else None."""
+    lo, hi = median_ci(r)
+    if lo > 1 + flag:
+        return "slower"
+    if hi < 1 - flag:
+        return "faster"
+    if lo >= 1 - flag and hi <= 1 + flag:
+        return "level"
+    return None
+
+
+def pairs(run_old, run_new, least=6, most=60, seconds=400, flag=0.03):
+    """Run the old build and the new one alternately (old, new, old, new...)
+    and settle on their ratio (new's best over old's), not on either figure: a
+    drift in the machine over the run (a GPU's clocks) moves both builds
+    alike. Pairs go on until the median ratio's confidence interval decides
+    (verdict), after at least `least`, at most `most` pairs or `seconds`."""
+    got = []
+    t0 = time.monotonic()
+    while True:
+        got.append((run_old(), run_new()))
+        if len(got) < least:
+            continue
+        if verdict(sorted(n[1] / max(o[1], 1) for o, n in got), flag) is not None:
+            break
+        if len(got) >= most or time.monotonic() - t0 > seconds:
+            break
+    return got
+
+
+def ratio(got, flag=0.03):
+    """A mode's comparison: the median of the per-pair ratios (new over old;
+    above 1 is slower), its 95% confidence interval, the ratios' quartiles
+    (one pair's spread), the number of pairs, each build's best, and the
+    verdict: "slower" or "faster" when the median's whole interval lies past
+    1 +- flag, "level" when wholly within, "unsettled" when the pairs ran out
+    first. The quartiles are not what decides: one pair's spread does not
+    shrink with more pairs, the median's interval does."""
+    r = sorted(n[1] / max(o[1], 1) for o, n in got)
+    lo, hi = median_ci(r)
+    return {"ratio": round(statistics.median(r), 4), "ci_lo": round(lo, 4), "ci_hi": round(hi, 4),
+            "q1": round(r[(len(r) - 1) // 4], 4), "q3": round(r[(3 * len(r)) // 4], 4),
+            "pairs": len(got), "verdict": verdict(r, flag) or "unsettled",
+            "old_best_us": min(o[1] for o, _ in got), "new_best_us": min(n[1] for _, n in got)}

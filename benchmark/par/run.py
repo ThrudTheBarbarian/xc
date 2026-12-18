@@ -204,9 +204,15 @@ def table_c(results):
     return "\n".join(lines)
 
 
-def build(name, arch, out):
-    if XCC:
-        cmd = [XCC, "-H", os.path.join(common.REPO, "compiler"), "-O3"] + common.bench_flags(XCC)
+def build(name, arch, out, xcc=None):
+    """Build a benchmark with xcc (--compare's old compiler), else --xcc's,
+    else the shipped one."""
+    if xcc:
+        home = [] if xcc.startswith("/opt/xcc/") else ["-H", os.path.join(common.REPO, "compiler")]
+        cmd = [xcc] + home + ["-O3"] + common.bench_flags(xcc)
+    elif XCC:
+        home = [] if XCC.startswith("/opt/xcc/") else ["-H", os.path.join(common.REPO, "compiler")]
+        cmd = [XCC] + home + ["-O3"] + common.bench_flags(XCC)
     else:
         cmd = [common.xcc_path()] + common.xcc_home_args() + ["-O3"] + common.bench_flags()
     if arch:
@@ -370,6 +376,146 @@ def measure(runner, binary, gpus, threads=True, multi=True, gpu_only=False):
     return out
 
 
+def compare(runner, old, new, gpus, threads=True, multi=True, gpu_only=False):
+    """--compare: each mode measure() would run, the old build and the new
+    alternately until the ratio settles (settle.pairs); the entry per mode is
+    settle.ratio's. auto gives each build a fresh settings store of its own."""
+    global _AUTO_STORES
+    out = {}
+    for mode, env in MODES:
+        if gpu_only and mode in ("serial", "cpu", "all"):
+            continue
+        if mode in ("gpu", "vulkan") and mode not in gpus:
+            continue
+        if mode == "gpus" and (not multi or "gpu" not in gpus):
+            continue
+        if mode == "all" and (not multi or "gpu" not in gpus or not threads):
+            continue
+        if mode == "cpu" and not threads:
+            continue
+        envs = {}
+        for which in ("old", "new"):
+            envs[which] = env
+            if mode == "auto":
+                _AUTO_STORES += 1
+                envs[which] = dict(env, XCC_SETTINGS_DIR="%s-%d-%d" % (AUTO_STORE_BASE, os.getpid(), _AUTO_STORES))
+        sums = {"old": set(), "new": set()}
+
+        def one(which, binary):
+            def run():
+                got = runner(binary, envs[which])
+                if got is None:
+                    sys.exit("par/run.py: %s (%s) printed nothing usable" % (binary, mode))
+                sums[which].add(got[0])
+                return got
+            return run
+        out[mode] = settle.ratio(settle.pairs(one("old", old), one("new", new)))
+        if sums["old"] != sums["new"]:
+            out[mode]["checksums"] = "old %s, new %s" % ("/".join(sorted(sums["old"])), "/".join(sorted(sums["new"])))
+    return out
+
+
+def stage(host, exe, name, which, xcc):
+    """Copy a build to <host>:/tmp/par-cmp-<which>/par-<name>, with the
+    libRuntime of the xcc that built it beside it (each build finds its own)."""
+    d = "/tmp/par-cmp-%s" % which
+    subprocess.run(["ssh", host, "mkdir -p %s" % d], check=True)
+    subprocess.run(["scp", "-q", exe, "%s:%s/par-%s" % (host, d, name)], check=True)
+    lib = common.runtime_lib_for(exe, xcc)
+    if lib is not None:
+        subprocess.run(["scp", "-q", lib, "%s:%s/" % (host, d)], check=True)
+    return "%s/par-%s" % (d, name)
+
+
+def compare_main(a, benches, machines, env, work):
+    """--compare OLD_XCC: every benchmark built by the old compiler and the new
+    (the shipped one, or --xcc), both before the first run, then compared mode
+    by mode. Writes v<version>/compare-<label>.json and prints the ratios, the
+    rows whose whole interquartile range lies past 3% marked."""
+    old_xcc = os.path.abspath(a.compare)
+    label = a.compare_label or (old_xcc.split("/")[3] if old_xcc.startswith("/opt/xcc/") else "old")
+    new_xcc = XCC or common.xcc_path()
+    results = {}
+    browser = None
+    for name in benches:
+        results[name] = {}
+        gpu_only = name in GPU_BENCHES
+        if "mac" in machines:
+            o, n = os.path.join(work, name + ".old"), os.path.join(work, name)
+            build(name, None, o, old_xcc)
+            build(name, None, n)
+            results[name]["mac"] = compare(run_mac, o, n, ["gpu"], gpu_only=gpu_only)
+        for m, key, arch, gpus in (("linux", "XTC_LINUX_HOST", "x86_64", ["gpu"]),
+                                   ("linuxgpu", "XTC_LINUX_GPU_HOST", "x86_64", ["gpu", "vulkan"]),
+                                   ("pi", "XTC_LINUX_ARM64_HOST", "arm64-linux", ["gpu"])):
+            if m not in machines or not env.get(key) or (m == "linux" and gpu_only):
+                continue
+            host = env[key]
+            o, n = os.path.join(work, "%s.%s.old" % (name, m)), os.path.join(work, "%s.%s" % (name, m))
+            build(name, arch, o, old_xcc)
+            build(name, arch, n)
+            ro, rn = stage(host, o, name, "old", old_xcc), stage(host, n, name, "new", new_xcc)
+            results[name][m] = compare(lambda b, e, h=host: run_linux(h, b, e), ro, rn, gpus,
+                                       gpu_only=gpu_only and m != "pi")
+        if "windows" in machines and env.get("XTC_WIN_GPU_HOST"):
+            host = env["XTC_WIN_GPU_HOST"]
+            o, n = os.path.join(work, name + ".old.exe"), os.path.join(work, name + ".exe")
+            build(name, "win64", o, old_xcc)
+            build(name, "win64", n)
+            subprocess.run(["scp", "-q", o, "%s:par-old-%s.exe" % (host, name)], check=True)
+            subprocess.run(["scp", "-q", n, "%s:par-%s.exe" % (host, name)], check=True)
+            results[name]["windows"] = compare(lambda b, e: run_windows(host, b, e), ".\\par-old-%s.exe" % name,
+                                               ".\\par-%s.exe" % name, ["gpu", "vulkan"], gpu_only=gpu_only)
+        if "browser" in machines and not gpu_only and os.path.exists(Browser.CHROME):
+            web = os.path.join(work, "web")
+            os.makedirs(web, exist_ok=True)
+            build(name, "wasm32", os.path.join(web, "old_" + name), old_xcc)
+            build(name, "wasm32", os.path.join(web, name))
+            if browser is None:
+                browser = Browser(web)
+            results[name]["browser"] = compare(lambda b, e: browser.run(b, e), "old_" + name, name, ["gpu"],
+                                               threads=False, multi=False)
+        print(name, json.dumps(results[name]), flush=True)
+    if browser:
+        browser.close()
+    outdir = os.path.join(HERE, "v" + a.version)
+    os.makedirs(outdir, exist_ok=True)
+    with open(os.path.join(outdir, "compare-%s.json" % label), "w") as fh:
+        json.dump(results, fh, indent=1, sort_keys=True)
+    print(compare_table(results, label, a.version))
+
+
+def compare_table(results, label, version):
+    """The comparison as markdown: every mode's ratio, the 95% interval of
+    that median, the ratios' quartiles, and below it the rows a release would
+    call slower or faster (the whole interval past 3%), then those the pairs
+    could not decide."""
+    lines = ["| benchmark | machine | mode | %s / %s | 95%% interval | quartiles | pairs | |" % (version, label),
+             "|---|---|---|---|---|---|---|---|"]
+    decided, unsettled = [], []
+    for b in sorted(results):
+        for m in sorted(results[b]):
+            for mode, r in sorted(results[b][m].items()):
+                mark = {"slower": "**slower**", "faster": "faster", "unsettled": "unsettled"}.get(r["verdict"], "")
+                lines.append("| %s | %s | %s | %.3f | %.3f–%.3f | %.3f–%.3f | %d | %s%s |" % (
+                    b, m, mode, r["ratio"], r["ci_lo"], r["ci_hi"], r["q1"], r["q3"], r["pairs"], mark,
+                    " (checksums: %s)" % r["checksums"] if "checksums" in r else ""))
+                line = "%s on %s, %s: %+.1f%% (95%% interval %+.1f%% to %+.1f%%, %d pairs)" % (
+                    b, m, mode, 100 * (r["ratio"] - 1), 100 * (r["ci_lo"] - 1), 100 * (r["ci_hi"] - 1), r["pairs"])
+                if r["verdict"] in ("slower", "faster"):
+                    decided.append("%s: %s" % (r["verdict"], line))
+                elif r["verdict"] == "unsettled":
+                    unsettled.append(line)
+    lines.append("")
+    lines.append("Slower or faster, the whole interval past 3%%: %s" % ("none" if not decided else ""))
+    lines += ["- " + d for d in decided]
+    if unsettled:
+        lines.append("")
+        lines.append("Not decided (the interval spans 3%; an A/B of its own, or a quieter machine):")
+        lines += ["- " + u for u in unsettled]
+    return "\n".join(lines)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--bench", action="append")
@@ -380,6 +526,10 @@ def main():
     ap.add_argument("--c", action="store_true", help="the C programs in c/: clang -O2 against xcc --par-style=auto")
     ap.add_argument("--linux-xcc", help="with --c: an xcc on the Linux host that has the C path")
     ap.add_argument("--linux-home", help="with --c: that xcc's compiler tree on the host (its -H)")
+    ap.add_argument("--compare", metavar="OLD_XCC",
+                    help="compare this (older) xcc's builds with the new one's, alternating runs; "
+                         "writes v<version>/compare-<label>.json (the release's Slower check)")
+    ap.add_argument("--compare-label", help="the old compiler's name in the output (default: its /opt/xcc version)")
     a = ap.parse_args()
     global XCC
     XCC = a.xcc
@@ -395,6 +545,9 @@ def main():
     os.makedirs(work, exist_ok=True)
     if a.c:
         c_mode(a, [m for m in machines if m in ("mac", "linux")], env, work)
+        return
+    if a.compare:
+        compare_main(a, benches, machines, env, work)
         return
     results = {}
     browser = None

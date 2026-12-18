@@ -336,10 +336,11 @@ def run_remote(remote_path, repeats, host, env_prefix=""):
     return best, checksum
 
 
-def runtime_lib_for(binary):
-    """The libRuntime an ELF program links (0.9.2), from the measured xcc's
-    install: x86-64 or arm64 Linux by the ELF machine field. None for a
-    program that carries its runtime, or another format."""
+def runtime_lib_for(binary, xcc=None):
+    """The libRuntime an ELF program links (0.9.2), from the install of the
+    xcc that built it (xcc, else the measured one): x86-64 or arm64 Linux by
+    the ELF machine field. None for a program that carries its runtime, or
+    another format."""
     try:
         with open(binary, "rb") as f:
             head = f.read(20)
@@ -353,7 +354,7 @@ def runtime_lib_for(binary):
         return None
     # An installed xcc is <root>/bin/xcc; a build-tree one is
     # compiler/bin/<host>/xcc-xc, its runtime in compiler/support.
-    root = os.path.dirname(os.path.dirname(xcc_path()))
+    root = os.path.dirname(os.path.dirname(xcc or xcc_path()))
     for base in (os.path.join(root, "lib", "xc"), os.path.join(root, "support"),
                  os.path.join(os.path.dirname(root), "support")):
         lib = os.path.join(base, "runtime-lib", row, "libRuntime.so")
