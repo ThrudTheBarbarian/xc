@@ -28,8 +28,15 @@ for n in sieve sort_small poly_dispatch; do
     if [ -s "$W/$n.xcc.s" ] && [ -s "$W/$n.xcc-xc.s" ] && ! cmp -s "$W/$n.xcc.s" "$W/$n.xcc-xc.s"; then echo "FAIL: the two compilers' code for $n differs"; fail=1; fi
 done
 S="$W/sieve.$(basename "$XC").s"
-last=$(awk '/^\.L_main_bb_10_for_body:/ {on = 1; next} on && /^\.L/ {exit} on && /\tjmp\t/ {j = $2} END {print j}' "$S")
-[ "$last" = ".L_main_bb_10_for_body" ] || { echo "FAIL: sieve's loop body ends in 'jmp $last', want a jump back to .L_main_bb_10_for_body"; fail=1; }
+# The sieving loop, by its shape rather than its block number (which moves
+# with the blocks main has before it): the for_body that branches to a then
+# block, the test of a composite number.
+body=$(awk '/^\.L_main_bb_[0-9]+_for_body:/ {cur = substr($1, 1, length($1) - 1); next}
+            /^\.L/ {cur = ""; next}
+            cur != "" && /\tj[a-z]+\t\.L_main_bb_[0-9]+_then$/ {print cur; exit}' "$S")
+[ -n "$body" ] || { echo "FAIL: no loop body in sieve's main that branches to a then block"; fail=1; }
+last=$(awk -v L="$body:" '$1 == L {on = 1; next} on && /^\.L/ {exit} on && /\tjmp\t/ {j = $2} END {print j}' "$S")
+[ -z "$body" ] || [ "$last" = "$body" ] || { echo "FAIL: sieve's loop body ends in 'jmp $last', want a jump back to $body"; fail=1; }
 if [ "$(uname -s)" = Linux ] && [ "$(uname -m)" = x86_64 ]; then
     "$XC" -q -A x86_64 -O2 -H . -I "$D" -o "$W/sieve" "$D/sieve.xc" || { echo "FAIL: build"; fail=1; }
     got=$(XC_PAR=cpu XC_PAR_THREADS=1 "$W/sieve" x 2>/dev/null | cut -d' ' -f1)
