@@ -19,6 +19,12 @@
 //
 // The memory itself is not asserted here — a fixture cannot read its own VmSize
 // portably — so this is the behavioural half. The measurement is in the doc.
+//
+// Detached threads cannot be joined, so each check waits until the runs it
+// counts have happened (ranAtLeast, up to 30 s), never a fixed time: in a
+// browser a spawn only queues, the page starts a worker at most every 20 ms,
+// and 64 detached runs did not all finish in the 264 ms T2 once allowed on a
+// loaded machine.
 
 #import "Stdio.xc"
 #import "Assert.xc"
@@ -47,6 +53,14 @@ class Worker
 // arranges that (the same reason Pool holds its workers).
 Array* gWorkers;
 
+// Wait until at least n bodies have run, polling every 5 ms for up to 30 s;
+// the check after it then says whether they did.
+void ranAtLeast(u32 n)
+{
+    for (u32 k = (u32)0; k < (u32)6000 && (u32)gRan.load() < n; k++)
+        Thread.sleepMs((u32)5);
+}
+
 void main(void)
 {
     gRan    = new Atomic();
@@ -61,7 +75,7 @@ void main(void)
         t.detach();
         Assert.isFalse(t.isValid());                 // T1a — handle consumed
     }
-    Thread.sleepMs((u32)50);
+    ranAtLeast((u32)1);
     Assert.isEqual((u32)gRan.load(), (u32)1);        // T1b — the body ran
 
     // ── T2: 64 detach-and-forget threads. Without reclamation each one holds
@@ -74,7 +88,7 @@ void main(void)
         t.detach();
         Thread.sleepMs((u32)1);
     }
-    Thread.sleepMs((u32)200);
+    ranAtLeast((u32)65);
     Assert.isEqual((u32)gRan.load(), (u32)65);       // T2
 
     // ── T3: detach after the thread has certainly finished, then again.
@@ -82,12 +96,11 @@ void main(void)
         Worker* w = new Worker();
         gWorkers.add((Object*)w);
         Thread* t = Thread.spawn(&w.run);
-        Thread.sleepMs((u32)50);                     // let it end first
+        ranAtLeast((u32)66);                         // let it end first
         t.detach();
         t.detach();                                  // no-op, not a double free
         Assert.isFalse(t.join());                    // T3a — nothing to join
     }
-    Thread.sleepMs((u32)50);
     Assert.isEqual((u32)gRan.load(), (u32)66);       // T3b
 
     // ── T4: joined and detached threads in the same program.
@@ -101,7 +114,7 @@ void main(void)
         tb.detach();
         Assert.isTrue(ta.join());                    // T4a
     }
-    Thread.sleepMs((u32)50);
+    ranAtLeast((u32)68);
     Assert.isEqual((u32)gRan.load(), (u32)68);       // T4b
 
     Assert.summary();
