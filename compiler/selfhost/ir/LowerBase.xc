@@ -728,6 +728,7 @@ class ClassInfo
     // The rule holds on every target, the CPU included. One error per block, at
     // the block, naming the construct.
     Set* _parSerial;  // the auto blocks par-check demoted to a serial run
+    bool _parAllAutoDemoted; // the unit has blocks, all made by --par-style=auto, and par-check demoted every one
     Map* _parFns;      // function name -> IRFunc
     Map* _parSyms;     // symbol name -> IRSymbol
     Map* _parVerdict;  // function name -> reason ("" = clean)
@@ -1204,6 +1205,11 @@ class ClassInfo
     void setVtable(Vtable* v)
         {
         _vt = v;
+        }
+
+    bool parAllAutoDemoted(void)
+        {
+        return _parAllAutoDemoted;
         }
 
     bool failed(void)

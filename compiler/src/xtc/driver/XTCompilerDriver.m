@@ -48,6 +48,7 @@
     NSSet<NSString*>* _ownLibs;        // the imported libraries a file of the program imports (#786), or nil
     NSSet<NSString*>* _seenLibs;       // every library the preprocessor saw imported (#786), or nil
     BOOL _parAutoImport;               // --par-style=auto wraps a loop in a program without Par.xc: import it
+    BOOL _parAutoDemoted;              // …and par-check then demoted every block it made: parsed once more without the runtime (#1709)
     BOOL _tensorImport;                // the unit uses a tensor type: TensorStorage.xc is imported
     BOOL _tookPendingRuntime;          // win64: an imported xc library made it take libRuntime (#1642)
     BOOL _classArenaImport;            // m68k: the unit takes `&arr[i]`, so ClassArena.xc is imported (#636)
@@ -2264,7 +2265,7 @@ static NSString* libraryAbiId(NSString* output)
     // import the par runtime: import it, and start again. Only then, so a
     // program with nothing to wrap does not pay for the runtime (3 s and
     // 380 KB for a small one), and only where the target has it.
-    if (parser.parAutoWantsRuntime && !_parAutoImport && ast && !_diagnostics.hasFatalError &&
+    if (parser.parAutoWantsRuntime && !_parAutoImport && !_parAutoDemoted && ast && !_diagnostics.hasFatalError &&
         [self parRuntimeAvailable])
         {
         _parAutoImport = YES;
@@ -2833,8 +2834,11 @@ static NSString* libraryAbiId(NSString* output)
         [_diagnostics truncateToCount:diagMark];
         return [self frontendPassForFile:inputFile];
         }
-    for (NSString* line in parser.parAutoTrace)
-        fprintf(stderr, "%s\n", line.UTF8String);
+    // The pass after a demotion (#1709) prints no trace line and keeps none of
+    // its own warnings: the pass before it has them, for the same source.
+    if (!_parAutoDemoted)
+        for (NSString* line in parser.parAutoTrace)
+            fprintf(stderr, "%s\n", line.UTF8String);
     if (_diagnostics.hasFatalError)
         {
         // The warnings first, then the errors that stop the build, as the
@@ -2882,6 +2886,16 @@ static NSString* libraryAbiId(NSString* output)
                          diagnostics:_diagnostics
                        nativeVarargs:[_options effectiveTarget].nativeVarargs
                          boundsCheck:(_options.boundsCheck)];
+    // --par-style=auto imported the runtime for loops par-check has now
+    // demoted, every one: the unit needs no runtime. Its diagnostics are kept,
+    // and it is parsed once more without Par.xc, so it is the program
+    // --par-style=cpu builds: no runtime, no warm-up at start (#1709).
+    if (mod && !_diagnostics.hasFatalError && _parAutoImport && !_parAutoDemoted && [XTIRParCheck allAutoDemoted])
+        {
+        _parAutoImport = NO;
+        _parAutoDemoted = YES;
+        return [self frontendPassForFile:inputFile];
+        }
     // Instructions an optimisation pass makes later carry no location of their
     // own; they must not take the last statement's.
     [XTIRDbgLoc setCurrent:nil];
@@ -2913,6 +2927,8 @@ static NSString* libraryAbiId(NSString* output)
     // every warning on the new-IR frontend — including the printf
     // format-specifier checks (e.g. `%d` given an i32) that the legacy
     // driver surfaces via its end-of-run printAll.
+    if (_parAutoDemoted)
+        [_diagnostics truncateToCount:diagMark];
     [_diagnostics printAll];
 
     _analyzedProgram = ast; // expose for --emit-lib interface serialisation

@@ -2210,6 +2210,12 @@ static BOOL gParBoundsCheck = NO;
     gEmitsSPIRV = on;
     }
 
+static BOOL gParAllAutoDemoted;
++ (BOOL)allAutoDemoted
+    {
+    return gParAllAutoDemoted;
+    }
+
 + (void)setBoundsCheck:(BOOL)on
     {
     gParBoundsCheck = on;
@@ -3467,6 +3473,7 @@ static void narrowSubstAll(XTIRFunction* g, XTIRValueId from, XTIRValueId to)
          classDecls:(NSDictionary<NSString*, XTClassDeclNode*>*)classDecls
         diagnostics:(XTDiagnosticEngine*)diag
     {
+    gParAllAutoDemoted = NO;
     XTIRParCheck* c = [XTIRParCheck new];
     c.module = module;
     c.fnByName = [NSMutableDictionary dictionary];
@@ -3615,6 +3622,20 @@ static void narrowSubstAll(XTIRFunction* g, XTIRValueId from, XTIRValueId to)
         }
     if (ok)
         {
+        // Every block --par-style=auto's, and every one demoted: the driver
+        // builds the unit again without the runtime (#1709). Mirrored in the
+        // port.
+        NSUInteger blocks = 0, demoted = 0;
+        for (XTIRFunction* f in module.functions)
+            {
+            if (f.parKernel != XTIRParKernelBlock || ![f.name hasSuffix:@"$run"])
+                continue;
+            NSString* cls = [f.name substringToIndex:f.name.length - 4];
+            blocks++;
+            if ([self isAutoBlock:module number:[cls substringFromIndex:8]] && [serial containsObject:cls])
+                demoted++;
+            }
+        gParAllAutoDemoted = blocks > 0 && demoted == blocks;
         parResolveKept(module, serial);
         [self fillSourcesIn:module classDecls:classDecls diagnostics:diag serial:serial];
         }
