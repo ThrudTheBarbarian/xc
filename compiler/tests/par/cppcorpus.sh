@@ -12,9 +12,9 @@
 # (libstdc++). Skipped where there is no clang++. Self-hosted compiler only.
 # A third build, XCC_INTERNAL_TEST_C_NOEXTRACT=1, takes the loops of a
 # function an exception passes through where they are instead of moving
-# them out first; each program's line counts the blocks made in place, from
-# moved-out loops ($xcl) and with nothing moved, so the moving can be seen
-# to shrink.
+# them out first. Each program's line counts the blocks that build makes,
+# the loops the plain one moves out ($xcl), and how many of those the
+# in-place build does not take yet: the moving can be seen to shrink.
 #
 #   bash tests/par/cppcorpus.sh [pattern]
 set -u
@@ -52,9 +52,12 @@ for f in tests/par/cpp/${1:-}*.cpp; do
         got=$(XC_PAR=$d "$W/$b.nx" 2>&1)
         [ "$got" = "$ref" ] || { echo "FAIL cppcorpus: $b (in place, $d) gives '$got', clang++'s '$ref'"; fail=1; }
     done
-    all=$(grep -c 'outlined, a block' "$W/$b.plog"); xcl=$(grep 'outlined, a block' "$W/$b.plog" | grep -c 'xcl')
-    nx=$(grep -c 'outlined, a block' "$W/$b.nlog")
-    printf '  %-12s in place %d, moved out %d; nothing moved: %d\n' "$b" $((all - xcl)) "$xcl" "$nx"
+    # A block by its function and line; a moved-out loop's function is its
+    # own, <f>$xcl<k>, named here as <f>.
+    grep 'outlined, a block' "$W/$b.plog" | grep 'xcl' | sed 's/^outline: //; s/\$xcl[0-9]*//; s/: outlined.*//' | sort > "$W/$b.moved"
+    grep 'outlined, a block' "$W/$b.nlog" | sed 's/^outline: //; s/: outlined.*//' | sort > "$W/$b.inplace"
+    printf '  %-12s in place %d; moved out %d, %d of them not taken in place\n' "$b" \
+        "$(grep -c . "$W/$b.inplace")" "$(grep -c . "$W/$b.moved")" "$(comm -23 "$W/$b.moved" "$W/$b.inplace" | grep -c .)"
 done
 echo "cppcorpus: $n programs, $taken blocks"
 [ $fail = 0 ] && echo "--- cppcorpus: pass ---" || echo "--- cppcorpus: FAIL ---"
