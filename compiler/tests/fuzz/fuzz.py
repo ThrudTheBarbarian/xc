@@ -158,8 +158,15 @@ WIDE   = [("i64",64,True),("u64",64,False)]
 # on the narrow lane widths.
 VEC_TYPES = NARROW
 
+# --nest: steer every program toward deep loop nests with break, continue and
+# early return (#1713, #1719). Off by default, and it draws nothing from the
+# seed's generator when off, so every seed without it is the program it was.
+NEST = False
+
 class Gen:
     def __init__(self, rng):
+        self.useNest = NEST
+        self.nestfns = []      # (name, nparams) — i32 functions with nests and early returns
         self.divzero = False   # a divisor may be 0: the run may stop with exit 70 (#1030)
         self.rng = rng
         # ── per-seed feature dice ──────────────────────────────────────────
@@ -1192,6 +1199,8 @@ class Gen:
         if self.useObjFn and self.objmakers:   kinds += ["objmake"] * 2
         if self.throwers and scope:            kinds += ["try"] * 3
         if self.fvars:                         kinds += ["fassign"] * 4
+        if self.useNest and scope:             kinds += ["loopnest"] * 6
+        if self.useNest and scope and self.nestfns: kinds += ["nestcall"] * 2
         if not kinds: return []
         return getattr(self, "st_" + r.choice(kinds))(scope, ind, depth)
 
@@ -1223,6 +1232,97 @@ class Gen:
         out.append(f"{ind}    {v} = ({vty[0]})({self.expr(inner, vty, 2)});")
         out.append(f"{ind}}}")
         return out
+
+    def nest_loops(self, scope, ind, ctrs, body, early=None):
+        """Loops over ctrs, outermost first, around body(inner, ind). Each
+        level may test its bound against the level outside it (a triangular
+        nest), count down to zero, and leave early: a break or continue before
+        or after the level inside it, or a bare break that ends the level on
+        its first trip. `early(inner, ind)`, when given, returns lines that may
+        leave the whole function. Every counter is declared OUTSIDE the nest,
+        so its final value is still in scope (and printed) afterwards: that is
+        what an optimiser that moves or splits a loop has to get right."""
+        r = self.rng; I16 = "i16"
+        def level(k, ind):
+            c = ctrs[k]; inner = scope + [(x, ("i16", 16, True)) for x in ctrs[:k + 1]]
+            if k > 0 and r.random() < 0.3:
+                hi = f"{ctrs[k - 1]} + ({I16}){r.randint(0, 2)}"
+            else:
+                hi = f"({I16}){r.randint(0, 7)}"
+            if r.random() < 0.3:
+                head = f"for ({c} = {hi}; {c} >= ({I16})0; {c} = {c} - ({I16})1)"
+            else:
+                head = f"for ({c} = ({I16})0; {c} < {hi}; {c} = {c} + ({I16})1)"
+            out = [f"{ind}{head} {{"]
+            sub = ind + "    "
+            def leave():
+                # On the counter, on anything in scope, or on what is outside
+                # the nest alone: a test the loops cannot change, which leaves
+                # an inner loop invariant in the loops around it (#1719).
+                x = r.random()
+                if x < 0.3:  return [f"{sub}if ({c} == ({I16}){r.randint(0, 4)}) {{ {r.choice(['break', 'continue'])}; }}"]
+                if x < 0.55: return [f"{sub}if ({self.cond(inner)}) {{ {r.choice(['break', 'break', 'continue'])}; }}"]
+                if x < 0.85 and scope: return [f"{sub}if ({self.cond(scope)}) {{ {r.choice(['break', 'break', 'continue'])}; }}"]
+                return []
+            if r.random() < 0.5: out += leave()
+            if early and r.random() < 0.35: out += early(inner, sub)
+            if k + 1 < len(ctrs):
+                if r.random() < 0.3: out += body(inner, sub)
+                out += level(k + 1, sub)
+                if r.random() < 0.5: out += body(inner, sub)
+            else:
+                out += body(inner, sub)
+            if r.random() < 0.5: out += leave()
+            if r.random() < 0.12: out.append(f"{sub}break;")
+            out.append(f"{ind}}}")
+            return out
+        return level(0, ind)
+
+    def st_loopnest(self, scope, ind, depth):
+        # A 2-4 deep nest updating one or two variables from outside it.
+        r = self.rng
+        accs = r.sample(scope, min(len(scope), r.randint(1, 2)))
+        ctrs = []; out = []
+        for _ in range(r.randint(2, 4)):
+            c = f"nc{self.n}"; self.n += 1; ctrs.append(c)
+            out.append(f"{ind}i16 {c} = (i16)0;")
+        bare = r.random() < 0.4     # loops that only count and leave (#1713, #1719)
+        def body(inner, sub):
+            if bare and r.random() < 0.7: return []
+            v, vty = r.choice(accs)
+            if r.random() < 0.5:
+                return [f"{sub}{v} = ({vty[0]})({v} + ({vty[0]})({self.expr(inner, vty, 1)}));"]
+            return [f"{sub}{v} = ({vty[0]})({self.expr(inner, vty, 2)});"]
+        out += self.nest_loops(scope, ind, ctrs, body)
+        for c in ctrs: scope.append((c, ("i16", 16, True)))
+        return out
+
+    def gen_nestfn(self):
+        # An i32 function whose nest can return from any level, with the
+        # counters folded into what it returns either way.
+        r = self.rng; nm = f"nf{len(self.nestfns)}"; npar = r.randint(1, 2)
+        I32 = ("i32", 32, True)
+        params = [(f"p{i}", ("i16", 16, True)) for i in range(npar)]
+        scope = params[:] + [("s", I32)]
+        ctrs = [f"c{i}" for i in range(r.randint(2, 3))]
+        lines = [f"i32 {nm}({', '.join(f'i16 {p}' for p, _ in params)})", "{",
+                 "    i32 s = (i32)p0;"]
+        lines += [f"    i16 {c} = (i16)0;" for c in ctrs]
+        def body(inner, sub):
+            return [f"{sub}s = s + (i32)({self.expr(inner, ('i16', 16, True), 1)});"]
+        def early(inner, sub):
+            return [f"{sub}if ({self.cond(inner)}) {{ return s + (i32){r.choice(ctrs)}; }}"]
+        lines += self.nest_loops(scope, "    ", ctrs, body, early)
+        lines.append("    return s + " + " + ".join(f"(i32){c} * (i32){r.randint(1, 9)}" for c in ctrs) + ";")
+        lines.append("}")
+        self.nestfns.append((nm, npar))
+        return "\n".join(lines)
+
+    def st_nestcall(self, scope, ind, depth):
+        r = self.rng; nm, npar = r.choice(self.nestfns)
+        args = ", ".join(f"(i16)({self.expr(scope, ('i16', 16, True), 1)})" for _ in range(npar))
+        v = self.fresh(scope, ("i32", 32, True))
+        return [f"{ind}i32 {v} = {nm}({args});"]
 
     def st_unrollfor(self, scope, ind, depth):
         r = self.rng; v, vty = r.choice(scope); K = r.randint(2, 6)
@@ -1577,6 +1677,9 @@ class Gen:
         for _ in range(r.randint(0, 2)):     # a few multi-return functions
             lines.append(self.gen_multiret())
         if self.useObjFn: lines += self.gen_objfns(1)   # object args + object returns
+        if self.useNest:                     # nests that return from inside (--nest)
+            for _ in range(r.randint(1, 2)):
+                lines.append(self.gen_nestfn())
         tdAt = len(lines)                    # body-hoisted typedefs land here
         lines += ["", "void main(void)", "{"]
         scope = []
@@ -1908,8 +2011,13 @@ def main():
                          "sharpest check of the shared IR optimiser.")
     ap.add_argument("-j", type=int, default=4, help="programs tested in parallel")
     ap.add_argument("--reduce", type=int, default=0, help="minimize the finding at this seed and print it")
+    ap.add_argument("--nest", action="store_true",
+                    help="steer programs toward deep loop nests with break, continue "
+                         "and early return (a seed gives a different program with it)")
     ap.add_argument("-v", action="store_true")
     a = ap.parse_args()
+    global NEST
+    NEST = a.nest
     levels = [o for o in a.opt.split(",") if o]
     backends = []
     for spec in a.only.split(","):
