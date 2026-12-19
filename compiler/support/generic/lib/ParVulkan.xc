@@ -1515,7 +1515,9 @@ class ParVulkan
         {
 #if OS_linux || OS_android
         u64 span = (u64)Par.spanOf(h, (i64)1, true);
-        pointer t = mmap((pointer)0, span, (i32)3, (i32)$22, (i32)-1, (i64)0);   // READ|WRITE, PRIVATE|ANONYMOUS
+        // MAP_POPULATE: the pages made in one call, not one fault each while
+        // the result is copied in (a 4 MB block landed in 650 us, not 900).
+        pointer t = mmap((pointer)0, span, (i32)3, (i32)$8022, (i32)-1, (i64)0);   // READ|WRITE, PRIVATE|ANONYMOUS|POPULATE
         if (t == (pointer)0 || (i64)t == (i64)-1)
             return false;
         memcpy(t, (pointer)src, span);
@@ -1624,9 +1626,15 @@ class ParVulkan
         memcpy((pointer)maps[0], (pointer)obj, (u64)l.size);
         if (l.dz != (i64)0)
             *(u32*)(pointer)maps[nb - (u32)1] = (u32)0;
+        // A block that lands whole needs only what the run does not write in
+        // the frame: all of it for an array the run reads, the part past the
+        // array for one it writes whole (#1692; usually nothing, and copying
+        // the whole block in cost a deferred run as much as the run itself).
         for (u32 i = (u32)1; i < nb; i = i + (u32)1)
-            if (host[i] != (pointer)0 && whole[i])
+            if (host[i] != (pointer)0 && whole[i] && reads[i])
                 memcpy((pointer)maps[i], host[i], (u64)span[i]);
+            else if (host[i] != (pointer)0 && whole[i] && span[i] > lens[i])
+                memcpy((pointer)(maps[i] + lens[i]), (pointer)((u8*)host[i] + lens[i]), (u64)(span[i] - lens[i]));
             else if (host[i] != (pointer)0 && reads[i])
                 memcpy((pointer)maps[i], host[i], (u64)lens[i]);
         // The frame's descriptor set naming them.
