@@ -488,8 +488,10 @@ class Plugin : Object
                                      by != (String*)0 ? by.cString() : "(unknown)", ours.cString());
 #else
             return String.withFormat("%s: built to share the program's libRuntime, which this program does not "
-                                     "link (built -static or --no-runtime-lib); rebuild the plugin with "
-                                     "--no-runtime-lib", name.cString());
+                                     "link: a program that loads plugins shares libRuntime, but this one was "
+                                     "built without it (-static, --no-runtime-lib or XCC_NO_RUNTIME_LIB=1); "
+                                     "rebuild the program without those, or the plugin with --no-runtime-lib",
+                                     name.cString());
 #endif
             }
         if (abi == (String*)0)
