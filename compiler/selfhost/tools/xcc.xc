@@ -7348,9 +7348,13 @@ void xccMain(void)
         String* cin = d.fe().input();
         if (d.fe().parAuto())
             optSetOutline(true);
-        // -fgoal=speed: a float sum may become a block too (#206).
+        // -fgoal=speed: a float sum may become a block too (#206). Without
+        // it the blocks keep precise maths on the GPU, so they give clang's
+        // answer.
         if (d.fe().goalDefault() == (u32)1)
             optSetOutlineFloatSum(true);
+        else
+            optSetOutlinePrecise(true);
         Array* cIncs = new Array();
         cIncs.addAll(d.fe().incs());
         Array* cDefs = new Array();
