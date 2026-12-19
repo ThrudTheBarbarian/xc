@@ -19,6 +19,7 @@
 @property(nonatomic, readwrite) BOOL compactObjects;
 @property(nonatomic, readwrite) NSUInteger loopAlign;
 @property(nonatomic, readwrite) BOOL rotateChain;
+@property(nonatomic, readwrite) BOOL runpath;
 @property(nonatomic, readwrite, copy, nullable) NSString* appleSdk;
 @property(nonatomic, readwrite, copy) NSArray<NSString*>* parKernels;
 @property(nonatomic, readwrite, copy, nullable) NSString* matmul;
@@ -126,6 +127,12 @@ static XTTarget* row(NSString* name, NSString* cpu, NSInteger variant, NSString*
     return self;
     }
 
+- (XTTarget*)withRunpath
+    {
+    self.runpath = YES;
+    return self;
+    }
+
 + (NSArray<XTTarget*>*)rows
     {
     static NSArray<XTTarget*>* t;
@@ -140,12 +147,12 @@ static XTTarget* row(NSString* name, NSString* cpu, NSInteger variant, NSString*
                 @"ios-sim arm64-apple-ios-simulator") withLoopAlign:5],
             [row(@"arm64-android", @"arm64", 0, @"android", @"", @"bionic", @"android", @"arm64", @"arm64", @"arm64", @"android", @"aapcs64", NO, @"", @"spirv", @"", @"elf-pie", @"crt-android.s", @"rt-android.s", @"/system/bin/linker64", @"libc.so libm.so libdl.so", @"android-arm64", @"so", @"", @"", YES,
                 @"android aarch64-linux-android") withRotateChain],
-            [[row(@"arm64-linux", @"arm64", 0, @"linux", @"", @"glibc", @"arm64-linux", @"arm64", @"arm64", @"arm64", @"linux-arm64", @"aapcs64", NO, @"", @"spirv", @"neon", @"elf-pie", @"crt-glibc.s", @"rt-glibc.s", @"/lib/ld-linux-aarch64.so.1", @"libc.so.6 libm.so.6", @"linux-arm64", @"so", @"", @"aarch64-linux-gnu", YES,
-                @"aarch64-linux-gnu arm64-linux-gnu aarch64-unknown-linux-gnu") withRotateChain] withLoopAlign:5],
-            row(@"x86_64-linux", @"x86_64", 0, @"linux", @"", @"glibc", @"x86_64", @"x86_64", @"x86_64", @"x86_64", @"", @"sysv", NO, @"", @"ptx spirv", @"x86", @"elf-dyn", @"", @"", @"", @"", @"linux-x86_64", @"so dylib", @"", @"x86_64-linux-gnu", YES,
-                @"x86_64 x86-64 amd64 x86_64-linux-gnu x86_64-pc-linux-gnu"),
-            row(@"x86_64-linux-musl", @"x86_64", 0, @"linux", @"", @"musl", @"x86_64", @"x86_64", @"x86_64", @"x86_64", @"", @"sysv", NO, @"", @"", @"x86", @"elf-static", @"", @"", @"", @"", @"linux-x86_64", @"so dylib", @"", @"x86_64-linux-musl", YES,
-                @"x86_64-pc-linux-musl"),
+            [[[row(@"arm64-linux", @"arm64", 0, @"linux", @"", @"glibc", @"arm64-linux", @"arm64", @"arm64", @"arm64", @"linux-arm64", @"aapcs64", NO, @"", @"spirv", @"neon", @"elf-pie", @"crt-glibc.s", @"rt-glibc.s", @"/lib/ld-linux-aarch64.so.1", @"libc.so.6 libm.so.6", @"linux-arm64", @"so", @"", @"aarch64-linux-gnu", YES,
+                @"aarch64-linux-gnu arm64-linux-gnu aarch64-unknown-linux-gnu") withRotateChain] withLoopAlign:5] withRunpath],
+            [row(@"x86_64-linux", @"x86_64", 0, @"linux", @"", @"glibc", @"x86_64", @"x86_64", @"x86_64", @"x86_64", @"", @"sysv", NO, @"", @"ptx spirv", @"x86", @"elf-dyn", @"", @"", @"", @"", @"linux-x86_64", @"so dylib", @"", @"x86_64-linux-gnu", YES,
+                @"x86_64 x86-64 amd64 x86_64-linux-gnu x86_64-pc-linux-gnu") withRunpath],
+            [row(@"x86_64-linux-musl", @"x86_64", 0, @"linux", @"", @"musl", @"x86_64", @"x86_64", @"x86_64", @"x86_64", @"", @"sysv", NO, @"", @"", @"x86", @"elf-static", @"", @"", @"", @"", @"linux-x86_64", @"so dylib", @"", @"x86_64-linux-musl", YES,
+                @"x86_64-pc-linux-musl") withRunpath],
             row(@"x86_64-windows", @"x86_64", 0, @"windows", @"", @"msvcrt", @"win64", @"win64", @"win64", @"win64 x86_64", @"", @"win64", NO, @"", @"ptx spirv", @"", @"pe", @"", @"", @"", @"", @"windows-x86_64", @"dll dll.a a", @"", @"x86_64-w64-windows-gnu", YES,
                 @"win64 windows x86_64-w64-mingw32 x86_64-w64-windows-gnu x86_64-pc-windows-gnu"),
             row(@"armv7-xtos", @"armv7", 0, @"xtos", @"", @"xtos", @"arm9", @"arm9", @"arm9", @"arm9", @"", @"aapcs-vfp", NO, @"", @"", @"", @"elf32-dyn", @"", @"", @"", @"", @"xtos-arm9", @"so dylib", @"", @"", NO,
@@ -234,6 +241,8 @@ static XTTarget* row(NSString* name, NSString* cpu, NSInteger variant, NSString*
         [s appendFormat:@"runtime %@ %@\n", self.crt, self.runtime];
     if (self.interp)
         [s appendFormat:@"interp %@\n", self.interp];
+    if (self.runpath)
+        [s appendString:@"runpath\n"];
     if (self.needed.count)
         {
         [s appendString:@"needed"];

@@ -1921,20 +1921,23 @@ Map* arm64KnownImports(DriverOptions* d)
     return m;
 }
 
-// arm64 Linux: the imported libraries' DT_RUNPATH, $ORIGIN then where each
-// was linked from (the reference's arm64ElfRunpath); 0 when it imports none,
-// and always for android, whose images carry none.
-String* arm64ElfRunpath(DriverOptions* d, TargetRow* row)
+// An ELF image's DT_RUNPATH, on a row that records one (TargetRow.runpath,
+// the Linux rows; android images carry none): $ORIGIN, then the directory of
+// each shared library in `libs` (the image's DT_NEEDED order: imported xc
+// libraries, those its objects import, -l and .so inputs, libRuntime), each
+// once. 0 when it needs none. One rule for programs and libraries on every
+// such row (#1618).
+String* elfRunpath(TargetRow* row, Array* libs)
 {
-    if (!row.os().equals(String.withCString("linux"))) return (String*)0;
-    Array* nl = d.fe().neededLibs();
+    if (row == (TargetRow*)0 || !row.runpath()) return (String*)0;
     String* rp = String.withCString("$ORIGIN");
     bool any = false;
     Array* dirs = new Array();
-    for (u32 i = (u32)0; nl != (Array*)0 && i < nl.count(); i = i + (u32)1) {
-        String* lp = (String*)nl.get(i);
+    for (u32 i = (u32)0; libs != (Array*)0 && i < libs.count(); i = i + (u32)1) {
+        String* lp = (String*)libs.get(i);
         if (!isSharedLib(lp)) continue;
-        String* dir = standardPath(lp.deletingLastPathComponent());
+        any = true;
+        String* dir = runpathDir(lp);
         bool seen = false;
         for (u32 k = (u32)0; k < dirs.count(); k = k + (u32)1)
             if (((String*)dirs.get(k)).equals(dir)) seen = true;
@@ -1942,10 +1945,16 @@ String* arm64ElfRunpath(DriverOptions* d, TargetRow* row)
             dirs.add((Object*)dir);
             rp.appendCString(":");
             rp.append(dir);
-            any = true;
         }
     }
     return any ? rp : (String*)0;
+}
+
+// The runpath entry for a shared library at `lib`: the directory it was
+// linked from.
+String* runpathDir(String* lib)
+{
+    return standardPath(lib.deletingLastPathComponent());
 }
 
 Array* androidNeededWithImports(DriverOptions* d, string base)
@@ -4052,30 +4061,18 @@ void linkX86_64Glibc(DriverOptions* d, String* prog)
         String* libgcc = String.withString(pooldir); libgcc.appendCString("/libgcc.a");
         if (Files.exists(libgcc)) ars.add((Object*)libgcc);
     }
-    // Libraries the program #imported (xc-built .so files).
-    // Found beside the program ($ORIGIN) or where each was linked from, in
-    // that order: DT_RUNPATH as the reference writes it (bug 626). A library
+    // Libraries the program #imported (xc-built .so files), after the -l and
+    // .so inputs: DT_NEEDED in that order. Found beside the image ($ORIGIN),
+    // then where each was linked from (elfRunpath, #1618; bug 626). A library
     // writes the same (#620): libRuntime's directory among them, so it loads
     // into a program linked from objects, which keeps the runtime its own.
     Array* nl = d.fe().neededLibs();
-    bool haveDeps = false;
-    String* runpath = String.withCString("$ORIGIN");
-    Array* depDirs = new Array();
     for (u32 i = (u32)0; nl != (Array*)0 && i < nl.count(); i = i + (u32)1) {
         String* lp = (String*)nl.get(i);
         if (!lp.hasSuffix(String.withCString(".so"))) continue;
         sos.add((Object*)lp);
-        haveDeps = true;
-        String* dir = standardPath(lp.deletingLastPathComponent());
-        bool seen = false;
-        for (u32 k = (u32)0; k < depDirs.count(); k = k + (u32)1)
-            if (((String*)depDirs.get(k)).equals(dir)) seen = true;
-        if (dir.byteLength() > (u32)0 && !seen) {
-            depDirs.add((Object*)dir);
-            runpath.appendCString(":");
-            runpath.append(dir);
-        }
     }
+    String* runpath = elfRunpath(d.targetRow(), sos);
     X86Link* ln = new X86Link();
     // A C or C++ program: its large malloc blocks are the runtime's (#235).
     if (!shared && cAllocFor(d, false)) ln.setCAlloc(cAllocRedirects(false), cAllocExports());
@@ -4092,8 +4089,7 @@ void linkX86_64Glibc(DriverOptions* d, String* prog)
         img = ln.linkGlibcShared(srcs, objs, ars, sos, mapText, baseNameOf(d.fe().output()),
                                  exports, runpath, iface);
     } else {
-        img = ln.linkGlibc(srcs, objs, ars, String.withCString("_start"), sos, mapText,
-                           haveDeps ? runpath : (String*)0);
+        img = ln.linkGlibc(srcs, objs, ars, String.withCString("_start"), sos, mapText, runpath);
     }
     if (ln.failed()) {
         noteUndefinedCall(d, ln.why());
@@ -4298,9 +4294,9 @@ void linkX86_64(DriverOptions* d, String* prog)
             for (u32 i = (u32)0; i < ij.byteLength(); i = i + (u32)1)
                 iface.add((Object*)Number.withU32((u32)ij.byteAt(i)));
         // The libraries this one `#import`s (bug 471): each a DT_NEEDED,
-        // found beside this library through a DT_RUNPATH of $ORIGIN, so a
-        // program that imports only this library still loads them, and
-        // before this one.
+        // found beside this library or where it was linked from (elfRunpath,
+        // #1618), so a program that imports only this library still loads
+        // them, and before this one.
         Array* needed = new Array();
         Array* nl = d.fe().neededLibs();
         for (u32 i = (u32)0; nl != (Array*)0 && i < nl.count(); i = i + (u32)1) {
@@ -4315,14 +4311,14 @@ void linkX86_64(DriverOptions* d, String* prog)
         }
         img = ln.linkShared(srcs, objs, ars,
                             baseNameOf(d.fe().output()), (Array*)0,
-                            needed, needed.count() > (u32)0 ? String.withCString("$ORIGIN") : (String*)0,
+                            needed, elfRunpath(d.targetRow(), d.fe().neededLibs()),
                             iface);
     } else {
         // A program that `#import <Lib>`ed a `.so` must be DYNAMIC: a static
         // image has no interpreter and no DT_NEEDED, so the library it named
         // is simply not there when it runs. One DT_NEEDED per library, and a
-        // DT_RUNPATH of `$ORIGIN` so a library beside the program is found
-        // without the caller saying so.
+        // DT_RUNPATH (elfRunpath, #1618) so a library beside the program, or
+        // where it was linked from, is found without the caller saying so.
         Array* needed = new Array();
         Array* provide = new Array();
         Array* nl = d.fe().neededLibs();
@@ -4343,7 +4339,7 @@ void linkX86_64(DriverOptions* d, String* prog)
         }
         if (needed.count() > (u32)0)
             img = ln.linkDynamic(srcs, objs, ars, String.withCString("_start"),
-                                 needed, String.withCString("$ORIGIN"), provide);
+                                 needed, elfRunpath(d.targetRow(), d.fe().neededLibs()), provide);
         else
             img = ln.link(srcs, objs, ars, String.withCString("_start"));
     }
@@ -5677,7 +5673,7 @@ void linkObjectsArm64Elf(DriverOptions* d)
     w.setDataAlign(as.dataAlign());
     w.setLargeTail(as.largeCommons());   // commons over 4 GB, after all other data (#646)
     w.setInterp(lrow.interp());
-    w.setRunpath(arm64ElfRunpath(d, lrow));
+    w.setRunpath(elfRunpath(lrow, d.fe().neededLibs()));
     if (lrow.os().equals(String.withCString("linux")))
         w.setKnownImports(arm64KnownImports(d));
     w.image(as.textBytes(), aData, as.symbols(), as.dataSyms(), gArm64CExports != (Array*)0 ? gArm64CExports : new Array(), aFix, (String*)0,
@@ -8390,7 +8386,7 @@ void emitModule(DriverOptions* d, IRModule* mod)
         w.setDataAlign(as.dataAlign());
         w.setLargeTail(as.largeCommons());   // commons over 4 GB, after all other data (#646)
         w.setInterp(lrow.interp());
-        w.setRunpath(arm64ElfRunpath(d, lrow));
+        w.setRunpath(elfRunpath(lrow, d.fe().neededLibs()));
         if (!d.emitLib() && lrow.os().equals(String.withCString("linux")))
             w.setKnownImports(arm64KnownImports(d));
         if (d.emitLib()) {
