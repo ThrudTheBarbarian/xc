@@ -1,8 +1,14 @@
 // defer.xc <pattern> [floats] [rounds]: GPU blocks that may defer (#1692),
-// in one of #1691's three patterns, timed per round:
+// in one of four patterns, timed per round:
+//   single:  one block, then a read of its output (nothing to hide a wait
+//            behind: what deferring costs on its own);
 //   chain:   two dependent blocks, then a read of the second's output;
 //   overlap: one block, host work, then a read of its output;
 //   indep:   two independent blocks, then a read of both.
+// The blocks of a pattern are kept apart, so it measures what it names: the
+// chain's second block reads its neighbour's result (b[i + 1]), which needs the
+// whole first block done, and the independent pair runs over different
+// lengths; written as plain neighbours, par fusion made each pair one block.
 // Prints "<checksum> <best_us> <first_us>" as the other par benchmarks do:
 // the best of three passes' time per round, and the first pass's. Run by
 // benchmark/par/defer_run.py with XC_PAR_DEFER=0 and =1, or two compilers'
@@ -32,8 +38,10 @@ u32 num(u8* s)
 
 i32 main(i32 argc, u8** argv)
 {
-    u32 pat = (u32)0;
-    if (argc > 1 && argv[1][0] == (u8)111)          // 'o'verlap
+    u32 pat = (u32)0;                               // 'c'hain
+    if (argc > 1 && argv[1][0] == (u8)115)          // 's'ingle
+        pat = (u32)3;
+    else if (argc > 1 && argv[1][0] == (u8)111)     // 'o'verlap
         pat = (u32)1;
     else if (argc > 1 && argv[1][0] == (u8)105)     // 'i'ndep
         pat = (u32)2;
@@ -58,7 +66,7 @@ i32 main(i32 argc, u8** argv)
             if (pat == (u32)0)
             {
                 par defer_chain_one { for (u32 i in 0..n) b[i] = a[i] * 1.5f + k; }
-                par defer_chain_two { for (u32 i in 0..n) c[i] = b[i] * 0.5f + 1.0f; }
+                par defer_chain_two { for (u32 i in 0..n - (u32)1) c[i] = b[i + (u32)1] * 0.5f + 1.0f; }
                 chk = chk + c[r % n];
             }
             else if (pat == (u32)1)
@@ -67,10 +75,15 @@ i32 main(i32 argc, u8** argv)
                 hs = hs + host(h, n);
                 chk = chk + b[r % n];
             }
+            else if (pat == (u32)3)
+            {
+                par defer_single { for (u32 i in 0..n) b[i] = a[i] * 1.5f + k; }
+                chk = chk + b[r % n];
+            }
             else
             {
                 par defer_indep_one { for (u32 i in 0..n) b[i] = a[i] + k; }
-                par defer_indep_two { for (u32 i in 0..n) d[i] = a[i] * k; }
+                par defer_indep_two { for (u32 i in 0..n - (u32)1) d[i] = a[i] * k; }
                 chk = chk + b[r % n] + d[r % n];
             }
         }

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """defer_run.py — whether a GPU run that defers (returns once submitted) pays,
-per device and per pattern (#1692), with defer.xc's three patterns: chain (two
+per device and per pattern (#1692), with defer.xc's four patterns: single (one
+block, then a read: what deferring costs with nothing to hide), chain (two
 dependent blocks, then a read), overlap (one block, host work, then a read) and
 indep (two independent blocks).
 
@@ -33,7 +34,7 @@ parrun = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(parrun)
 common = parrun.common
 
-PATTERNS = ["chain", "overlap", "indep"]
+PATTERNS = ["single", "chain", "overlap", "indep"]
 # machine -> (build.env key or None for this Mac, target, {device: env})
 MACHINES = {
     "mac": (None, None, {"metal": {"XC_PAR": "gpu"}}),
