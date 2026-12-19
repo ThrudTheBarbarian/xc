@@ -789,6 +789,48 @@ class IfaceWrite
         return JsonVal.canonical(out);
     }
 
+    // An xc library's interface: which of its declarations come from the
+    // standard-library files it provides (`stdDecls`, name -> file), out of
+    // `candidates`, kept to those the interface declares. A client sees one
+    // only when it imports that file itself or something it sees names it:
+    // the rest are the library's own business (#1674). Added to an interface
+    // already written; absent, every declaration is public.
+    static String* withStdDecls(String* json, Map* candidates)
+    {
+        if (candidates == (Map*)0 || candidates.count() == (u32)0 || !json.hasPrefix(String.withCString("{")))
+            return json;
+        JsonVal* root = JsonParser.parse(json);
+        if (root == (JsonVal*)0 || root.kind() != (u8)5)
+            return json;
+        Set* declared = new Set();
+        u8* lists[6];
+        lists[0] = (u8*)"classes"; lists[1] = (u8*)"protocols"; lists[2] = (u8*)"functions";
+        lists[3] = (u8*)"structs"; lists[4] = (u8*)"typedefs"; lists[5] = (u8*)"enums";
+        for (u32 l = (u32)0; l < (u32)6; l = l + (u32)1) {
+            JsonVal* a = root.member(lists[l]);
+            for (u32 i = (u32)0; a != (JsonVal*)0 && i < a.count(); i = i + (u32)1) {
+                String* n = a.at(i).memberStr((u8*)"name");
+                if (n != (String*)0) declared.add((Hashable*)n);
+            }
+        }
+        String* body = new String();
+        Array* ks = candidates.allKeys();
+        for (u32 i = (u32)0; i < ks.count(); i = i + (u32)1) {
+            String* k = (String*)ks.get(i);
+            if (!declared.contains((Hashable*)k)) continue;
+            if (body.byteLength() > (u32)0) body.appendCString(", ");
+            body.appendFormat("\"%s\": \"%s\"", IfaceWrite.esc(k).cString(),
+                              IfaceWrite.esc((String*)candidates.get((Hashable*)k)).cString());
+        }
+        if (body.byteLength() == (u32)0)
+            return json;
+        String* out = String.withCString("{\"stdDecls\": {");
+        out.append(body);
+        out.appendCString("},");
+        out.append(json.substringFromByte((u32)1));
+        return JsonVal.canonical(out);
+    }
+
     // A library built of xc alone (#15): `"pure": true`, added to an
     // interface already written; absent, a library is taken to hold C.
     static String* withPure(String* json)

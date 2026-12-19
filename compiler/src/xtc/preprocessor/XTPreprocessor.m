@@ -71,6 +71,8 @@ static inline BOOL xt_pp_isalpha(unichar c) { return c < 0x80 && isalpha(c); }
 @property(nonatomic) NSMutableDictionary<NSString*, NSString*>* runtimeFiles;
 @property(nonatomic) NSMutableSet<NSString*>* runtimeSpellings;  // …both spellings, for ownDefines
 @property(nonatomic) NSMutableSet<NSString*>* provided;
+@property(nonatomic) NSMutableSet<NSString*>* requested;   // …that this unit imports (#1674)
+@property(nonatomic) NSMutableDictionary<NSString*, NSString*>* runtimeNames;  // spelling -> name (#1674)
 @property(nonatomic) NSMutableArray<NSString*>* mutableLateProvided;
 @property(nonatomic) NSMutableSet<NSString*>* carried;   // std files an imported library carries as source
 @property(nonatomic) NSMutableArray<NSString*>* mutableLateCarried;
@@ -117,6 +119,8 @@ static inline BOOL xt_pp_isalpha(unichar c) { return c < 0x80 && isalpha(c); }
         _runtimeFiles = [NSMutableDictionary dictionary];
         _runtimeSpellings = [NSMutableSet set];
         _provided = [NSMutableSet set];
+        _requested = [NSMutableSet set];
+        _runtimeNames = [NSMutableDictionary dictionary];
         _mutableLateProvided = [NSMutableArray array];
         _carried = [NSMutableSet set];
         _mutableLateCarried = [NSMutableArray array];
@@ -153,6 +157,74 @@ static inline BOOL xt_pp_isalpha(unichar c) { return c < 0x80 && isalpha(c); }
     {
     if (names)
         [_carried addObjectsFromArray:names];
+    }
+
+// A standard-library file a library provides that this unit imports, and
+// what that file imports in turn, by its `#import "…"` lines: the unit reads
+// none of them, but it sees their declarations in the library's interface,
+// which a library otherwise keeps to itself (#1674). As the port.
+- (void)noteRequested:(NSString*)nm
+    {
+    if ([_requested containsObject:nm])
+        return;
+    [_requested addObject:nm];
+    NSString* text = nil;
+    for (NSString* dir in _stdlibDirs)
+        {
+        NSString* f = [[dir stringByAppendingString:@"/"] stringByAppendingString:nm];
+        if ([[NSFileManager defaultManager] fileExistsAtPath:f])
+            {
+            text = [NSString stringWithContentsOfFile:f encoding:NSUTF8StringEncoding error:NULL];
+            break;
+            }
+        }
+    for (NSString* name in [XTPreprocessor quotedImportsIn:text ?: @""])
+        [self noteRequested:name];
+    }
+
+// The files a source's `#import "…"` lines name, in order: a line that
+// starts, after blanks, with `#import` and then a quoted name.
++ (NSArray<NSString*>*)quotedImportsIn:(NSString*)text
+    {
+    NSMutableArray* out = [NSMutableArray array];
+    NSData* d = [text dataUsingEncoding:NSUTF8StringEncoding];
+    const unsigned char* b = d.bytes;
+    NSUInteger n = d.length, at = 0;
+    while (at < n)
+        {
+        NSUInteger eol = at;
+        while (eol < n && b[eol] != 10)
+            eol++;
+        NSUInteger p = at;
+        while (p < eol && (b[p] == 32 || b[p] == 9))
+            p++;
+        if (p + 7 <= eol && memcmp(b + p, "#import", 7) == 0)
+            {
+            p += 7;
+            while (p < eol && (b[p] == 32 || b[p] == 9))
+                p++;
+            if (p < eol && b[p] == 34)
+                {
+                NSUInteger q = p + 1;
+                while (q < eol && b[q] != 34)
+                    q++;
+                if (q < eol && q > p + 1)
+                    [out addObject:[[NSString alloc] initWithBytes:b + p + 1 length:q - p - 1 encoding:NSUTF8StringEncoding]];
+                }
+            }
+        at = eol + 1;
+        }
+    return out;
+    }
+
+- (NSSet<NSString*>*)requestedProvided
+    {
+    return _requested;
+    }
+
+- (NSDictionary<NSString*, NSString*>*)runtimeFileNames
+    {
+    return _runtimeNames;
     }
 
 - (NSArray<NSString*>*)providedFiles
@@ -1878,6 +1950,37 @@ static NSInteger digitsValue(NSString* s)
                         [_mutableLateProvided addObject:nm];
                     [_provided addObject:nm];
                     }
+                // …and those of the library whose standard-library state it
+                // binds to (`"stdState": "@<owner>"`, beside it), and of that
+                // one's, along the chain: the driver imports each owner too, so
+                // the unit uses its copy of those files and reads none of them
+                // (#1674). libRuntime is taken below. As the port.
+                NSString* lib = abs;
+                for (int hop = 0; hop < 16; hop++)
+                    {
+                    NSString* st = [self stdStateOfLibrary:lib];
+                    if (st.length < 2 || ![st hasPrefix:@"@"])
+                        break;
+                    NSString* on = [st substringFromIndex:1];
+                    NSRange colon = [on rangeOfString:@":" options:NSBackwardsSearch];
+                    if (colon.location != NSNotFound)
+                        on = [on substringToIndex:colon.location];
+                    if ([on hasPrefix:@"libRuntime."] || [on hasPrefix:@"libRuntimeSupport."])
+                        break;
+                    NSString* dir = [lib stringByDeletingLastPathComponent];
+                    NSString* owner = dir.length ? [[dir stringByAppendingString:@"/"] stringByAppendingString:on] : on;
+                    if (![fm fileExistsAtPath:owner])
+                        break;
+                    for (NSString* nm in [self providesOfLibrary:owner])
+                        {
+                        if (![_provided containsObject:nm]
+                            && ([_mutableStdlibFiles.allValues containsObject:nm]
+                                || (_runtimeAllStd && [_runtimeFiles.allValues containsObject:nm])))
+                            [_mutableLateProvided addObject:nm];
+                        [_provided addObject:nm];
+                        }
+                    lib = owner;
+                    }
                 // A library whose standard-library state is bound to the
                 // target's libRuntime (`@libRuntime.<ext>[:<hash>]`: it took
                 // the runtime) has this unit take it too, ahead of the
@@ -2036,12 +2139,17 @@ static NSInteger digitsValue(NSString* s)
                 // Provided by an imported library (libRuntime, or an xc
                 // library, #1695): its interface declared it.
                 if ([_provided containsObject:nm])
+                    {
+                    [self noteRequested:nm];
                     return;
+                    }
                 // Building libRuntime, or an xc library: one of its own files.
                 if ([_runtimeMembers containsObject:nm]
                     || (_runtimeAllStd && ![XTPreprocessor keepAsSource:nm] && ![_carried containsObject:nm]))
                     {
                     _runtimeFiles[absPath] = nm;
+                    _runtimeNames[absPath] = nm;
+                    _runtimeNames[foundPath] = nm;
                     [_runtimeSpellings addObject:absPath];
                     [_runtimeSpellings addObject:foundPath];
                     [_mutableLibraryFiles addObject:absPath];

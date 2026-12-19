@@ -1875,6 +1875,11 @@ class FeOptions
             Array* pv = pp.providedFiles();
             if (o.runtimeMembers() == (Array*)0 && pv.count() > (u32)0)
                 j = IfaceWrite.withProvides(j, pv);
+            // …and which of its declarations those files made, which its
+            // clients see only when they import the file or reach the
+            // declaration through one they see (#1674).
+            if (o.emitLib() && o.runtimeMembers() == (Array*)0 && pv.count() > (u32)0)
+                j = IfaceWrite.withStdDecls(j, stdDeclFiles(program, pp));
             if (o.runtimeMembers() != (Array*)0)
                 {
                 // …and the root file itself, which no #import named.
@@ -3327,6 +3332,27 @@ String* stdStateHashOf(Array* names, Array* dirs)
     return out;
     }
 
+// A library's own declarations from the standard-library files it provides,
+// name -> file (#1674): its classes, protocols, functions, structs, typedefs
+// and enums, by the file each was declared in. (Its globals are no client's
+// declarations.)
+Map* stdDeclFiles(Node* program, Preprocessor* pp)
+{
+    Map* out = new Map();
+    for (u32 i = (u32)0; program != (Node*)0 && i < program.kidCount(); i = i + (u32)1) {
+        Node* d = program.kid(i);
+        if (d == (Node*)0 || d.hasFlag((u32)NF_EXTERNAL) || d.name() == (String*)0) continue;
+        u16 k = d.kind();
+        if (k != (u16)nkClassDecl && k != (u16)nkProtocolDecl && k != (u16)nkFunctionDecl
+            && k != (u16)nkStructDecl && k != (u16)nkTypedefDecl && k != (u16)nkEnumDecl) continue;
+        if (k == (u16)nkClassDecl && d.category() != (String*)0) continue;
+        String* f = pp.runtimeFileName(d.file());
+        if (f != (String*)0 && out.get((Hashable*)d.name()) == (Object*)0)
+            out.set((Hashable*)d.name(), (Object*)f);
+    }
+    return out;
+}
+
 // Each named standard-library file's hash alone (stdStateHashOf of one name),
 // which a library's interface records as `stdHashes`, so a client built from
 // other sources can name the files that differ.
@@ -3561,6 +3587,10 @@ Preprocessor* buildPP(FeOptions* o)
         pp.addStdlibDir((String*)o.stdlibs().get(i));
     pp.setStdImportsReader(&stdImportsOfLibrary);
     IfaceImport.setNeedsV2(o.targetRow() != (TargetRow*)0 && o.targetRow().compactObjects());
+    // The provided standard-library files this unit imports, as it reads
+    // them: a library's interface shows their declarations alone of those
+    // files' (#1674).
+    IfaceImport.setRequestedStd(pp.requestedProvided());
     pp.setIfaceVersionReader(&ifaceUnreadableOf);
     pp.setDefinesReader(&definesOfLibrary);
     pp.setProvidesReader(&providesOfLibrary);

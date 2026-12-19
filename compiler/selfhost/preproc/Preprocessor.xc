@@ -139,6 +139,8 @@ class IfFrame
     Set* _runtimeMembers; // of String@ — names within the directory, while building libRuntime, else empty
     Set* _runtimeFiles;   // of String@ — those files' keys and #line spellings (library code all the same)
     Set* _provided;       // of String@ — names an imported library provides
+    Set* _requested;      // of String@ — …that this unit imports, directly or through one of them (#1674)
+    Map* _runtimeNames;   // String@ spelling -> String@ name, of _runtimeFiles (#1674)
     Array* _lateProvided; // of String@ — …that this unit had read as source before the library was named (#1695)
     Set* _carried;        // of String@ — standard-library files an imported library carries as source (its stdImports)
     Array* _lateCarried;  // of String@ — …that this library had already taken as its own (#1695)
@@ -193,6 +195,8 @@ class IfFrame
         _runtimeMembers = new Set();
         _runtimeFiles = new Set();
         _provided = new Set();
+        _requested = new Set();
+        _runtimeNames = new Map();
         _lateProvided = new Array();
         _carried = new Set();
         _lateCarried = new Array();
@@ -576,6 +580,43 @@ class IfFrame
                     _lateProvided.add((Object*)nm);
                 _provided.add((Hashable*)nm);
                 }
+            // …and those of the library whose standard-library state it binds
+            // to (`"stdState": "@<owner>"`, beside it), and of that one's, along
+            // the chain. The front end imports each owner too
+            // (importsWithStateOwners), so the unit uses its copy of those files
+            // and reads none of them: a client of the second library of a chain
+            // that imported one compiled a copy of its own (#1674). libRuntime
+            // is taken as above.
+            String* lib = p;
+            for (u32 hop = (u32)0; sf && hop < (u32)16; hop = hop + (u32)1)
+                {
+                String* st = sf(lib);
+                if (st == (String*)0 || !st.hasPrefix(String.withCString("@")) || st.byteLength() < (u32)2)
+                    break;
+                String* on = st.substringFromByte((u32)1);
+                u32 colon = on.byteLength();
+                while (colon > (u32)0 && on.byteAt(colon - (u32)1) != (u8)':')
+                    colon = colon - (u32)1;
+                if (colon > (u32)0)
+                    on = on.substringBytes((u32)0, colon - (u32)1);
+                if (on.hasPrefix(String.withCString("libRuntime.")) || on.hasPrefix(String.withCString("libRuntimeSupport.")))
+                    break;
+                String* owner = lib.deletingLastPathComponent();
+                if (owner.byteLength() > (u32)0)
+                    owner.appendCString("/");
+                owner.append(on);
+                if (!Files.exists(owner))
+                    break;
+                Array* more = pv(owner);
+                for (u32 i = (u32)0; more != (Array*)0 && i < more.count(); i = i + (u32)1)
+                    {
+                    String* nm = (String*)more.get(i);
+                    if (!_provided.contains((Hashable*)nm) && readAsSource(nm))
+                        _lateProvided.add((Object*)nm);
+                    _provided.add((Hashable*)nm);
+                    }
+                lib = owner;
+                }
             }
         // …and its own #defines, after them.
         callback g Array*(String* lib) = _definesOf;
@@ -585,6 +626,80 @@ class IfFrame
             for (u32 i = (u32)0; ds != (Array*)0 && i < ds.count(); i = i + (u32)1)
                 _pendingDefines.add(ds.get(i));
             }
+        }
+
+    // A standard-library file a library provides that this unit imports, and
+    // what that file imports in turn, by its `#import "…"` lines: the unit
+    // reads none of them, but it sees their declarations in the library's
+    // interface, which a library otherwise keeps to itself (#1674).
+    void noteRequested(String* nm)
+        {
+        if (_requested.contains((Hashable*)nm))
+            return;
+        _requested.add((Hashable*)nm);
+        String* text = (String*)0;
+        for (u32 d = (u32)0; d < _stdlibDirs.count() && text == (String*)0; d = d + (u32)1)
+            {
+            String* f = String.withString((String*)_stdlibDirs.get(d));
+            f.appendCString("/");
+            f.append(nm);
+            if (Files.exists(f))
+                text = Files.readText(f);
+            }
+        if (text == (String*)0)
+            return;
+        Array* names = Preprocessor.quotedImports(text);
+        for (u32 i = (u32)0; i < names.count(); i = i + (u32)1)
+            noteRequested((String*)names.get(i));
+        }
+
+    // The files a source's `#import "…"` lines name, in order: a line that
+    // starts, after blanks, with `#import` and then a quoted name.
+    static Array* quotedImports(String* text)
+        {
+        Array* out = new Array();
+        u32 n = text.byteLength();
+        u32 at = (u32)0;
+        while (at < n)
+            {
+            u32 eol = at;
+            while (eol < n && text.byteAt(eol) != (u8)10)
+                eol = eol + (u32)1;
+            u32 p = at;
+            while (p < eol && (text.byteAt(p) == (u8)32 || text.byteAt(p) == (u8)9))
+                p = p + (u32)1;
+            if (p + (u32)7 <= eol && text.substringBytes(p, (u32)7).equals(String.withCString("#import")))
+                {
+                p = p + (u32)7;
+                while (p < eol && (text.byteAt(p) == (u8)32 || text.byteAt(p) == (u8)9))
+                    p = p + (u32)1;
+                if (p < eol && text.byteAt(p) == (u8)34)
+                    {
+                    u32 q = p + (u32)1;
+                    while (q < eol && text.byteAt(q) != (u8)34)
+                        q = q + (u32)1;
+                    if (q < eol && q > p + (u32)1)
+                        out.add((Object*)text.substringBytes(p + (u32)1, q - p - (u32)1));
+                    }
+                }
+            at = eol + (u32)1;
+            }
+        return out;
+        }
+
+    // Those files, as names (#1674).
+    Set* requestedProvided(void)
+        {
+        return _requested;
+        }
+
+    // The name of one of this library's own standard-library files, from a
+    // spelling of its path (a declaration's file), or null (#1674).
+    String* runtimeFileName(String* spelling)
+        {
+        if (spelling == (String*)0)
+            return (String*)0;
+        return (String*)_runtimeNames.get((Hashable*)spelling);
         }
 
     // Whether this unit has read a standard-library file as source: as one of
@@ -2527,7 +2642,10 @@ class IfFrame
                         // xc library, #1695): its declarations came with that
                         // library's interface.
                         if (_provided.contains((Hashable*)nm))
+                            {
+                            noteRequested(nm);
                             return;
+                            }
                         // Building libRuntime: one of its own files.
                         // An xc library: one no library it imports carries
                         // (#1695).
@@ -2537,6 +2655,8 @@ class IfFrame
                             _runtimeMembers.add((Hashable*)nm); // so providedFiles lists it
                             _runtimeFiles.add((Hashable*)key);
                             _runtimeFiles.add((Hashable*)String.withString(foundPath));
+                            _runtimeNames.set((Hashable*)key, (Object*)nm);
+                            _runtimeNames.set((Hashable*)String.withString(foundPath), (Object*)nm);
                             break;
                             }
                         _stdlibFiles.add((Hashable*)key);

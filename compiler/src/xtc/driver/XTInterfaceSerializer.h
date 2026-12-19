@@ -92,6 +92,9 @@ extern NSString * _Nullable XTInterfaceAbiId;
 // of, sorted) added to an interface already written, canonical again. As the
 // port's IfaceWrite.withProvides.
 + (NSString*)json:(NSString*)json withProvides:(NSArray<NSString*>*)names;
+// …and which of an xc library's declarations its provided standard-library
+// files made (`stdDecls`, name -> file), kept to those it declares (#1674).
++ (NSString*)json:(NSString*)json withStdDecls:(NSDictionary<NSString*, NSString*>*)candidates;
 // A library built of xc alone (#15): `"pure": true` added to an interface
 // already written. As the port's IfaceWrite.withPure.
 + (NSString*)jsonWithPure:(NSString*)json;

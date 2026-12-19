@@ -13,6 +13,9 @@
 // Depth of pointer types being read (typeFromString:): a name met behind one
 // is an opaque class, not an unresolved type.
 static NSUInteger sUnderPointer = 0;
+// The standard-library files a library provides that the unit imports
+// (#1674), for every interface read after.
+static NSSet<NSString*>* sRequestedStd = nil;
 
 @implementation XTInterfaceImporter
 
@@ -619,14 +622,179 @@ static NSMutableSet<NSString*>* sUnresolved = nil;
     return names;
     }
 
++ (void)setRequestedStdFiles:(NSSet<NSString*>*)files
+    {
+    sRequestedStd = [files copy];
+    }
+
+// The identifiers in the types a record names: its `parent`, `type` and
+// `target`, its `protocols` and `returns`, and those of its `ivars`,
+// `methods`, `params` and `fields`. As the port.
++ (void)typeNamesOf:(id)r into:(NSMutableArray<NSString*>*)out
+    {
+    if (![r isKindOfClass:[NSDictionary class]])
+        return;
+    for (NSString* k in (NSDictionary*)r)
+        {
+        id v = ((NSDictionary*)r)[k];
+        if ([k isEqualToString:@"parent"] || [k isEqualToString:@"type"] || [k isEqualToString:@"target"])
+            {
+            if ([v isKindOfClass:[NSString class]])
+                [self identifiersIn:v into:out];
+            }
+        else if ([k isEqualToString:@"protocols"] || [k isEqualToString:@"returns"])
+            {
+            if ([v isKindOfClass:[NSArray class]])
+                for (id s in (NSArray*)v)
+                    if ([s isKindOfClass:[NSString class]])
+                        [self identifiersIn:s into:out];
+            }
+        else if ([k isEqualToString:@"ivars"] || [k isEqualToString:@"methods"] || [k isEqualToString:@"params"]
+                 || [k isEqualToString:@"fields"])
+            {
+            if ([v isKindOfClass:[NSArray class]])
+                for (id e in (NSArray*)v)
+                    [self typeNamesOf:e into:out];
+            }
+        }
+    }
+
+// Each run of letters, digits and `_` in a type's spelling that does not
+// start with a digit.
++ (void)identifiersIn:(NSString*)s into:(NSMutableArray<NSString*>*)out
+    {
+    NSData* d = [s dataUsingEncoding:NSUTF8StringEncoding];
+    const unsigned char* b = d.bytes;
+    NSUInteger n = d.length, i = 0;
+    while (i < n)
+        {
+        unsigned char c = b[i];
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'))
+            {
+            i++;
+            continue;
+            }
+        NSUInteger j = i;
+        while (j < n && ((b[j] >= 'a' && b[j] <= 'z') || (b[j] >= 'A' && b[j] <= 'Z') || (b[j] >= '0' && b[j] <= '9')
+                         || b[j] == '_'))
+            j++;
+        [out addObject:[[NSString alloc] initWithBytes:b + i length:j - i encoding:NSUTF8StringEncoding]];
+        i = j;
+        }
+    }
+
+// What a library's interface keeps from this unit (#1674): each declaration
+// of a standard-library file it provides (`stdDecls`), unless the unit
+// imports that file, or a declaration it sees names it, as a superclass,
+// protocol, field, parameter, result or typedef target, followed to a
+// fixpoint. As the port's hiddenStd.
++ (NSSet<NSString*>*)hiddenStdIn:(NSDictionary*)root
+    {
+    NSDictionary* sd = [root[@"stdDecls"] isKindOfClass:[NSDictionary class]] ? root[@"stdDecls"] : nil;
+    NSMutableSet<NSString*>* hidden = [NSMutableSet set];
+    for (NSString* n in sd)
+        if ([sd[n] isKindOfClass:[NSString class]] && ![sRequestedStd containsObject:sd[n]])
+            [hidden addObject:n];
+    if (!hidden.count)
+        return hidden;
+    NSMutableSet<NSString*>* shown = [NSMutableSet set];
+    NSMutableDictionary<NSString*, NSMutableArray*>* byName = [NSMutableDictionary dictionary];
+    NSMutableArray* work = [NSMutableArray array];
+    for (NSString* list in @[@"classes", @"protocols", @"functions", @"structs", @"typedefs", @"enums", @"categories"])
+        {
+        NSString* key = [list isEqualToString:@"categories"] ? @"host" : @"name";
+        for (NSDictionary* r in ([root[list] isKindOfClass:[NSArray class]] ? root[list] : @[]))
+            {
+            NSString* n = [r isKindOfClass:[NSDictionary class]] ? r[key] : nil;
+            if (![n isKindOfClass:[NSString class]] || ![hidden containsObject:n])
+                {
+                [work addObject:r];
+                continue;
+                }
+            if (!byName[n])
+                byName[n] = [NSMutableArray array];
+            [byName[n] addObject:r];
+            }
+        }
+    while (work.count)
+        {
+        id r = work.lastObject;
+        [work removeLastObject];
+        NSMutableArray<NSString*>* names = [NSMutableArray array];
+        [self typeNamesOf:r into:names];
+        for (NSString* t in names)
+            {
+            if (![hidden containsObject:t] || [shown containsObject:t])
+                continue;
+            [shown addObject:t];
+            [work addObjectsFromArray:byName[t] ?: @[]];
+            }
+        }
+    [hidden minusSet:shown];
+    return hidden;
+    }
+
+// The records of `list` this unit sees.
++ (NSArray*)shown:(id)list key:(NSString*)key hidden:(NSSet<NSString*>*)hidden
+    {
+    if (![list isKindOfClass:[NSArray class]])
+        return @[];
+    if (!hidden.count)
+        return list;
+    NSMutableArray* out = [NSMutableArray array];
+    for (NSDictionary* r in (NSArray*)list)
+        {
+        NSString* n = [r isKindOfClass:[NSDictionary class]] ? r[key] : nil;
+        if (![n isKindOfClass:[NSString class]] || ![hidden containsObject:n])
+            [out addObject:r];
+        }
+    return out;
+    }
+
+// The class a slot label (`_cls_<C>_<m>`) belongs to: the longest of the
+// interface's class names that fits, since a name may hold `_`.
++ (nullable NSString*)slotOwner:(NSString*)key classes:(NSArray<NSString*>*)classNames
+    {
+    NSString* best = nil;
+    for (NSString* c in classNames)
+        if ([key hasPrefix:[NSString stringWithFormat:@"_cls_%@_", c]] && (!best || c.length > best.length))
+            best = c;
+    return best;
+    }
+
 + (NSDictionary*)slotsFromJSON:(NSString*)json
     {
     NSData* jd = [json dataUsingEncoding:NSUTF8StringEncoding];
     NSDictionary* root = jd ? [NSJSONSerialization JSONObjectWithData:jd options:0 error:NULL] : nil;
     if (![root isKindOfClass:[NSDictionary class]])
         return @{};
-    return @{@"protocolSlots" : root[@"protocolSlots"] ?: @{},
-             @"methodSlots" : root[@"methodSlots"] ?: @{},
+    // Not a hidden class's or protocol's (#1674): a class of the unit's own of
+    // that name numbers its own slots.
+    NSSet<NSString*>* hidden = [self hiddenStdIn:root];
+    NSDictionary* methodSlots = root[@"methodSlots"] ?: @{};
+    NSDictionary* protocolSlots = root[@"protocolSlots"] ?: @{};
+    if (hidden.count)
+        {
+        NSMutableArray<NSString*>* classNames = [NSMutableArray array];
+        for (NSDictionary* c in (root[@"classes"] ?: @[]))
+            if ([c[@"name"] isKindOfClass:[NSString class]])
+                [classNames addObject:c[@"name"]];
+        NSMutableDictionary* ms = [NSMutableDictionary dictionary];
+        for (NSString* k in methodSlots)
+            {
+            NSString* owner = [self slotOwner:k classes:classNames];
+            if (!owner || ![hidden containsObject:owner])
+                ms[k] = methodSlots[k];
+            }
+        methodSlots = ms;
+        NSMutableDictionary* ps = [NSMutableDictionary dictionary];
+        for (NSString* k in protocolSlots)
+            if (![hidden containsObject:k])
+                ps[k] = protocolSlots[k];
+        protocolSlots = ps;
+        }
+    return @{@"protocolSlots" : protocolSlots,
+             @"methodSlots" : methodSlots,
              // The slots the library assumed for classes it does NOT export
              // — the ambient prelude ones. Absent in an interface written
              // before 091, which simply means no assumption to honour.
@@ -641,13 +809,16 @@ static NSMutableSet<NSString*>* sUnresolved = nil;
     if (![root isKindOfClass:[NSDictionary class]])
         return @[];
 
-    NSArray* jClasses = root[@"classes"] ?: @[];
-    NSArray* jProtocols = root[@"protocols"] ?: @[];
-    NSArray* jEnums = root[@"enums"] ?: @[];
-    NSArray* jStructs = root[@"structs"] ?: @[];
-    NSArray* jFunctions = root[@"functions"] ?: @[];
+    // What the library keeps to itself is not declared here (#1674).
+    NSSet<NSString*>* hidden = [self hiddenStdIn:root];
+    NSArray* jClasses = [self shown:root[@"classes"] key:@"name" hidden:hidden];
+    NSArray* jProtocols = [self shown:root[@"protocols"] key:@"name" hidden:hidden];
+    NSArray* jEnums = [self shown:root[@"enums"] key:@"name" hidden:hidden];
+    NSArray* jStructs = [self shown:root[@"structs"] key:@"name" hidden:hidden];
+    NSArray* jFunctions = [self shown:root[@"functions"] key:@"name" hidden:hidden];
     NSArray* jGlobals = root[@"globals"] ?: @[];
-    NSArray* jTypedefs = root[@"typedefs"] ?: @[];
+    NSArray* jTypedefs = [self shown:root[@"typedefs"] key:@"name" hidden:hidden];
+    NSArray* jCategories = [self shown:root[@"categories"] key:@"host" hidden:hidden];
     // The block signatures the interface's types name (#1622), absent from
     // an interface that names none.
     NSArray* jBlocks = root[@"blocks"] ?: @[];
@@ -862,7 +1033,7 @@ static NSMutableSet<NSString*>* sUnresolved = nil;
     // becomes an external category on its host, merged by sema like any
     // other — so the host's own module must be imported too, which sema says
     // in so many words when it is not.
-    for (NSDictionary* g in (root[@"categories"] ?: @[]))
+    for (NSDictionary* g in jCategories)
         {
         NSMutableArray<XTMethodDeclNode*>* methods = [NSMutableArray array];
         for (NSDictionary* m in (g[@"methods"] ?: @[]))

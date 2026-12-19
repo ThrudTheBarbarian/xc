@@ -2,6 +2,14 @@
 // imports (stdstate.sh): each must be the library's, one per process.
 #import <Stdio.xc>
 #import <SsLib>
+// The singletons' classes: a library's standard-library classes are out of
+// a client's scope unless it imports their files (#1674).
+#if !ARCH_wasm32
+#import "RunLoop.xc"
+#endif
+#import "OperationQueue.xc"
+#import "NotificationCenter.xc"
+#import "Null.xc"
 class Hits : Object { u32 n; }
 i32 main(void)
     {

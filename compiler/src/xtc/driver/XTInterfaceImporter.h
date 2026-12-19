@@ -27,6 +27,9 @@ NS_ASSUME_NONNULL_BEGIN
 |* disagree, and the library's vtables are already emitted.
 \****************************************************************************/
 + (NSDictionary*)slotsFromJSON:(NSString*)json;
+// The standard-library files a library provides that the unit imports: an
+// interface read after shows their declarations alone of those files' (#1674).
++ (void)setRequestedStdFiles:(nullable NSSet<NSString*>*)files;
 
 /****************************************************************************\
 |* The C libraries an imported xtc library depends on for its types (`#import

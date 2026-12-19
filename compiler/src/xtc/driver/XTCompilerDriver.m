@@ -1838,6 +1838,10 @@ static NSString* libraryAbiId(NSString* output)
     _stdlibDirs = pp.stdlibDirs;
     _ownDefines = pp.ownDefines;
     _providedFiles = pp.providedFiles;
+    _runtimeFileNames = [pp.runtimeFileNames copy];
+    // The provided standard-library files this unit imports: a library's
+    // interface shows their declarations alone of those files' (#1674).
+    [XTInterfaceImporter setRequestedStdFiles:pp.requestedProvided];
     if (!expanded || _diagnostics.hasFatalError)
         {
         [_diagnostics printAll];

@@ -5,6 +5,11 @@
 // found nothing to bind to.
 #import <Stdio.xc>
 #import <SsChain>
+// The singletons' classes: a library's standard-library classes are out of
+// a client's scope unless it imports their files (#1674).
+#import "OperationQueue.xc"
+#import "NotificationCenter.xc"
+#import "Null.xc"
 i32 main(void)
     {
     Stdio.printf("one OperationQueue.main(): %d\n", (i32)(SsChain.queue() == (pointer)OperationQueue.main()));

@@ -153,6 +153,35 @@ static BOOL namesBlockType(NSString *text, NSString *name) {
     return out;
 }
 
+// An xc library's interface: which of its declarations come from the
+// standard-library files it provides (`stdDecls`, name -> file), out of
+// `candidates`, kept to those the interface declares (#1674). As the port.
++ (NSString*)json:(NSString*)json withStdDecls:(NSDictionary<NSString*, NSString*>*)candidates
+{
+    if (!candidates.count || !json.length)
+        return json;
+    NSMutableDictionary *root = [[NSJSONSerialization JSONObjectWithData:[json dataUsingEncoding:NSUTF8StringEncoding]
+                                                                  options:NSJSONReadingMutableContainers
+                                                                    error:NULL] mutableCopy];
+    if (![root isKindOfClass:[NSDictionary class]])
+        return json;
+    NSMutableSet *declared = [NSMutableSet set];
+    for (NSString *list in @[@"classes", @"protocols", @"functions", @"structs", @"typedefs", @"enums"])
+        for (NSDictionary *r in ([root[list] isKindOfClass:[NSArray class]] ? root[list] : @[]))
+            if ([r isKindOfClass:[NSDictionary class]] && [r[@"name"] isKindOfClass:[NSString class]])
+                [declared addObject:r[@"name"]];
+    NSMutableDictionary *kept = [NSMutableDictionary dictionary];
+    for (NSString *k in candidates)
+        if ([declared containsObject:k])
+            kept[k] = candidates[k];
+    if (!kept.count)
+        return json;
+    root[@"stdDecls"] = kept;
+    NSMutableString *out = [NSMutableString string];
+    appendCanonicalJSON(out, root);
+    return out;
+}
+
 + (NSString*)jsonWithPure:(NSString*)json
 {
     if (!json.length)

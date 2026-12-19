@@ -154,6 +154,12 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)preCarry:(NSArray<NSString*>*)names;
 // The members this unit took in, sorted: the interface's `provides`.
 - (NSArray<NSString*>*)providedFiles;
+// The standard-library files a library provides that this unit imports,
+// directly or through one of them (#1674). As the port's requestedProvided.
+@property(nonatomic, readonly) NSSet<NSString*>* requestedProvided;
+// A library being built: each spelling of one of its own standard-library
+// files -> its name (#1674).
+@property(nonatomic, readonly) NSDictionary<NSString*, NSString*>* runtimeFileNames;
 // What a library provides (its interface's `provides`), empty for any other.
 - (NSArray<NSString*>*)providesOfLibrary:(NSString*)path;
 // The macros this unit's own files define, as `#define` text, sorted: a

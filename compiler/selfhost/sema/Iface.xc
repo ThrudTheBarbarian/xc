@@ -456,10 +456,18 @@ class JsonVal
     // and its parameters as kids. The parser makes each base class from these,
     // as for a signature the unit spells itself.
     Array* _blocks;
+    // The declarations of the standard-library files the library provides
+    // that this unit does not see (#1674): not declared here, and their slots
+    // not adopted.
+    Set* _hidden;
+    // The standard-library files the unit imports that a library provides
+    // (Preprocessor.requestedProvided), for every interface read after.
+    static Set* _requestedStd;
 
     void init(void)
         {
         _text = (String*)0;
+        _hidden = new Set();
         _decls = new Array();
         _methodSlots = new Map();
         _ambientSlots = new Map();
@@ -1055,6 +1063,167 @@ class JsonVal
 
     // On a compact-objects target an interface must be v2 (the front end sets
     // this from the target row); elsewhere v1 is still the layout.
+    static void setRequestedStd(Set* s)
+        {
+        _requestedStd = s;
+        }
+
+    // What a library's interface keeps from this unit (#1674): each
+    // declaration of a standard-library file it provides (`stdDecls`), unless
+    // the unit imports that file, or a declaration it sees names it, as a
+    // superclass, protocol, field, parameter, result or typedef target,
+    // followed to a fixpoint. The same rule as the reference.
+    static Set* hiddenStd(JsonVal* root)
+        {
+        Set* hidden = new Set();
+        JsonVal* sd = root.member((u8*)"stdDecls");
+        if (sd == (JsonVal*)0 || sd.kind() != (u8)5)
+            return hidden;
+        for (u32 i = (u32)0; i < sd._keys.count(); i = i + (u32)1)
+            {
+            JsonVal* f = (JsonVal*)sd._items.get(i);
+            if (f.kind() == (u8)3 && (_requestedStd == (Set*)0 || !_requestedStd.contains((Hashable*)f.asStr())))
+                hidden.add((Hashable*)(String*)sd._keys.get(i));
+            }
+        if (hidden.count() == (u32)0)
+            return hidden;
+        Set* shown = new Set();
+        Map* byName = new Map();   // hidden name -> Array@ of its records (and categories on it)
+        Array* work = new Array();
+        u8* lists[6];
+        lists[0] = (u8*)"classes"; lists[1] = (u8*)"protocols"; lists[2] = (u8*)"functions";
+        lists[3] = (u8*)"structs"; lists[4] = (u8*)"typedefs"; lists[5] = (u8*)"enums";
+        for (u32 l = (u32)0; l < (u32)7; l = l + (u32)1)
+            {
+            JsonVal* a = root.member(l == (u32)6 ? (u8*)"categories" : lists[l]);
+            for (u32 i = (u32)0; a != (JsonVal*)0 && i < a.count(); i = i + (u32)1)
+                {
+                JsonVal* r = a.at(i);
+                String* n = r.memberStr(l == (u32)6 ? (u8*)"host" : (u8*)"name");
+                if (n == (String*)0 || !hidden.contains((Hashable*)n))
+                    {
+                    work.add((Object*)r);
+                    continue;
+                    }
+                Array* rs = (Array*)byName.get((Hashable*)n);
+                if (rs == (Array*)0)
+                    {
+                    rs = new Array();
+                    byName.set((Hashable*)n, (Object*)rs);
+                    }
+                rs.add((Object*)r);
+                }
+            }
+        while (work.count() > (u32)0)
+            {
+            JsonVal* r = (JsonVal*)work.get(work.count() - (u32)1);
+            work.removeLast();
+            Array* names = new Array();
+            IfaceImport.typeNames(r, names);
+            for (u32 i = (u32)0; i < names.count(); i = i + (u32)1)
+                {
+                String* t = (String*)names.get(i);
+                if (!hidden.contains((Hashable*)t) || shown.contains((Hashable*)t))
+                    continue;
+                shown.add((Hashable*)t);
+                Array* rs = (Array*)byName.get((Hashable*)t);
+                for (u32 j = (u32)0; rs != (Array*)0 && j < rs.count(); j = j + (u32)1)
+                    work.add(rs.get(j));
+                }
+            }
+        Set* out = new Set();
+        Array* all = hidden.allObjects();
+        for (u32 i = (u32)0; i < all.count(); i = i + (u32)1)
+            if (!shown.contains((Hashable*)all.get(i)))
+                out.add((Hashable*)all.get(i));
+        return out;
+        }
+
+    // The identifiers in the types a record names: its `parent`, `type` and
+    // `target`, its `protocols` and `returns`, and those of its `ivars`,
+    // `methods`, `params` and `fields`.
+    static void typeNames(JsonVal* r, Array* out)
+        {
+        if (r == (JsonVal*)0 || r.kind() != (u8)5)
+            return;
+        for (u32 i = (u32)0; i < r._keys.count(); i = i + (u32)1)
+            {
+            String* k = (String*)r._keys.get(i);
+            JsonVal* v = (JsonVal*)r._items.get(i);
+            if (k.equals(String.withCString("parent")) || k.equals(String.withCString("type"))
+                || k.equals(String.withCString("target")))
+                {
+                if (v.kind() == (u8)3)
+                    IfaceImport.identifiers(v.asStr(), out);
+                }
+            else if (k.equals(String.withCString("protocols")) || k.equals(String.withCString("returns")))
+                {
+                for (u32 j = (u32)0; j < v.count(); j = j + (u32)1)
+                    if (v.at(j).kind() == (u8)3)
+                        IfaceImport.identifiers(v.at(j).asStr(), out);
+                }
+            else if (k.equals(String.withCString("ivars")) || k.equals(String.withCString("methods"))
+                     || k.equals(String.withCString("params")) || k.equals(String.withCString("fields")))
+                {
+                for (u32 j = (u32)0; j < v.count(); j = j + (u32)1)
+                    IfaceImport.typeNames(v.at(j), out);
+                }
+            }
+        }
+
+    // Each run of letters, digits and `_` in a type's spelling that does not
+    // start with a digit.
+    static void identifiers(String* s, Array* out)
+        {
+        u32 n = s.byteLength();
+        u32 i = (u32)0;
+        while (i < n)
+            {
+            u8 c = s.byteAt(i);
+            bool word = (c >= (u8)'a' && c <= (u8)'z') || (c >= (u8)'A' && c <= (u8)'Z') || c == (u8)'_';
+            if (!word)
+                {
+                i = i + (u32)1;
+                continue;
+                }
+            u32 j = i;
+            while (j < n)
+                {
+                u8 d = s.byteAt(j);
+                if (!((d >= (u8)'a' && d <= (u8)'z') || (d >= (u8)'A' && d <= (u8)'Z') || (d >= (u8)'0' && d <= (u8)'9')
+                      || d == (u8)'_'))
+                    break;
+                j = j + (u32)1;
+                }
+            out.add((Object*)s.substringBytes(i, j - i));
+            i = j;
+            }
+        }
+
+    // The class a slot label (`_cls_<C>_<m>`) belongs to: the longest of the
+    // interface's class names that fits, since a name may hold `_`.
+    static String* slotOwner(String* key, Array* classNames)
+        {
+        String* best = (String*)0;
+        for (u32 i = (u32)0; i < classNames.count(); i = i + (u32)1)
+            {
+            String* c = (String*)classNames.get(i);
+            String* pre = String.withCString("_cls_");
+            pre.append(c);
+            pre.appendCString("_");
+            if (key.hasPrefix(pre) && (best == (String*)0 || c.byteLength() > best.byteLength()))
+                best = c;
+            }
+        return best;
+        }
+
+    // Whether a record is one this unit does not see.
+    bool hides(JsonVal* r, u8* key)
+        {
+        String* n = r.memberStr(key);
+        return n != (String*)0 && _hidden.contains((Hashable*)n);
+        }
+
     static void setNeedsV2(bool b)
         {
         gIfaceNeedsV2 = b;
@@ -1109,6 +1278,7 @@ class JsonVal
         IfaceImport* im = new IfaceImport();
         im._text = text;
         im._source = path.lastPathComponent();
+        im._hidden = IfaceImport.hiddenStd(root);
         // Types first: a class field, a method signature or a function may name
         // an imported struct, enum or alias, and every one of them must exist
         // before anything that uses it.
@@ -1183,6 +1353,8 @@ class JsonVal
         for (u32 i = (u32)0; i < cs.count(); i = i + (u32)1)
             {
             JsonVal* c = cs.at(i);
+            if (hides(c, (u8*)"name"))
+                continue;
             Node* cd = Node.withName((u16)nkClassDecl, c.memberStr((u8*)"name"));
             String* parent = c.memberStr((u8*)"parent");
             cd.setOp((parent == 0 || parent.byteLength() == (u32)0)
@@ -1239,6 +1411,8 @@ class JsonVal
         for (u32 i = (u32)0; i < gs.count(); i = i + (u32)1)
             {
             JsonVal* g = gs.at(i);
+            if (hides(g, (u8*)"host"))
+                continue;
             Node* cd = Node.withName((u16)nkClassDecl, g.memberStr((u8*)"host"));
             cd.setOp(String.withCString("-"));
             cd.setExtra(String.withCString("-"));
@@ -1264,6 +1438,8 @@ class JsonVal
         for (u32 i = (u32)0; i < ss.count(); i = i + (u32)1)
             {
             JsonVal* sv = ss.at(i);
+            if (hides(sv, (u8*)"name"))
+                continue;
             String* nm = sv.memberStr((u8*)"name");
             if (nm == 0 || nm.byteLength() == (u32)0)
                 continue;
@@ -1292,6 +1468,8 @@ class JsonVal
         for (u32 i = (u32)0; i < es.count(); i = i + (u32)1)
             {
             JsonVal* ev = es.at(i);
+            if (hides(ev, (u8*)"name"))
+                continue;
             String* nm = ev.memberStr((u8*)"name");
             if (nm == 0 || nm.byteLength() == (u32)0)
                 continue;
@@ -1320,6 +1498,8 @@ class JsonVal
         for (u32 i = (u32)0; i < ts.count(); i = i + (u32)1)
             {
             JsonVal* tv = ts.at(i);
+            if (hides(tv, (u8*)"name"))
+                continue;
             String* nm = tv.memberStr((u8*)"name");
             String* tg = tv.memberStr((u8*)"target");
             if (nm == 0 || nm.byteLength() == (u32)0 || tg == 0 || tg.byteLength() == (u32)0)
@@ -1338,6 +1518,8 @@ class JsonVal
         for (u32 i = (u32)0; i < ps.count(); i = i + (u32)1)
             {
             JsonVal* p = ps.at(i);
+            if (hides(p, (u8*)"name"))
+                continue;
             Node* pd = Node.withName((u16)nkProtocolDecl, p.memberStr((u8*)"name"));
             pd.addFlag((u32)NF_EXTERNAL);
             JsonVal* ms = p.member((u8*)"methods");
@@ -1355,6 +1537,8 @@ class JsonVal
         for (u32 i = (u32)0; i < fs.count(); i = i + (u32)1)
             {
             JsonVal* f = fs.at(i);
+            if (hides(f, (u8*)"name"))
+                continue;
             Node* fd = Node.withName((u16)nkFunctionDecl, f.memberStr((u8*)"name"));
             JsonVal* rets = f.member((u8*)"returns");
             String* rt = (rets != 0 && rets.count() > (u32)0)
@@ -1398,8 +1582,21 @@ class JsonVal
         JsonVal* ms = root.member((u8*)"methodSlots");
         if (ms != 0 && ms.kind() == (u8)5)
             {
+            Array* classNames = new Array();
+            JsonVal* cs = root.member((u8*)"classes");
+            for (u32 i = (u32)0; _hidden.count() > (u32)0 && cs != (JsonVal*)0 && i < cs.count(); i = i + (u32)1)
+                if (cs.at(i).memberStr((u8*)"name") != (String*)0)
+                    classNames.add((Object*)cs.at(i).memberStr((u8*)"name"));
             for (u32 i = (u32)0; i < ms._keys.count(); i = i + (u32)1)
                 {
+                // Not a hidden class's (#1674): a class of the unit's own of
+                // that name numbers its own slots.
+                if (_hidden.count() > (u32)0)
+                    {
+                    String* owner = IfaceImport.slotOwner((String*)ms._keys.get(i), classNames);
+                    if (owner != (String*)0 && _hidden.contains((Hashable*)owner))
+                        continue;
+                    }
                 JsonVal* v = (JsonVal*)ms._items.get(i);
                 _methodSlots.set((Hashable*)(String*)ms._keys.get(i),
                                  (Object*)Number.withU32((u32)v.asNum()));
@@ -1425,6 +1622,8 @@ class JsonVal
             {
             for (u32 i = (u32)0; i < ps._keys.count(); i = i + (u32)1)
                 {
+                if (_hidden.contains((Hashable*)(String*)ps._keys.get(i)))
+                    continue;
                 JsonVal* pv = (JsonVal*)ps._items.get(i);
                 Map* inner = new Map();
                 if (pv.kind() == (u8)5)

@@ -129,21 +129,30 @@ A program takes a class from the first library it imports that provides it. If i
 two libraries built independently that both use, say, `Deflate.xc`, each library still
 has its own copy inside it.
 
-### A library brings its standard-library classes with it
+### What a client sees of them
 
-A client that imports a library sees every class the library's standard-library files
-define, whether or not it names them. A class of the client's own with one of those names
-is refused as a redefinition. Rename the client's class, or use the standard library's
-class of that name instead. Which files come in depends on the library. UXKit currently
-brings these:
+A library's standard-library classes are its own business unless its public API names
+them. A client sees one of them only when:
 
-`Atomic`, `AttributedString`, `Bag`, `Base64`, `BinaryHeap`, `Bundle`, `BundleRules`,
-`BundleSign`, `CMem`, `Cache`, `Cond`, `Data`, `Date`, `Directory`, `Ed25519`, `Error`,
-`EventQueue`, `Exports`, `Files`, `FloatPack`, `Foundation`, `Http`, `IndexSet`, `JSON`,
-`Math`, `MonotonicClock`, `Mutex`, `NotificationCenter`, `Null`, `Number`, `ParSoftFloat`,
-`Plugin`, `Process`, `Progress`, `Range`, `RunLoop`, `SecureRandom`, `Sem`, `Set`,
-`Settings`, `SettingsStore`, `Sha256`, `Sha512`, `Socket`, `Thread`, `Time` and
-`UndoManager` (each a `.xc` file in the standard library).
+- the library's own declarations name it, as a superclass, protocol, field, parameter or
+  result, directly or through another class they name; or
+- the client imports that file itself (`#import "Sha512.xc"`), or a file that imports it.
+  It then uses the library's copy, as above.
+
+Any other class stays out of the client's scope, so a client can have a class of its own
+with the same name. A library that hashes with `Sha512` inside does not stop its client
+from writing a `Sha512` class: each calls its own. A class the library's API does name is
+the library's in the client too, and a client class of that name is refused, naming the
+library:
+
+```
+error: Redefinition of class 'Sha512' (declared by libStpPub.dylib)
+```
+
+The same holds for the library's functions, structs, enums and typedefs from those files.
+This is about the files a library makes its own. The classes of the files libRuntime
+carries, of the prelude, and of `ParSoftFloat.xc` and `Url.xc` are in every client's
+scope: they are libRuntime's, or compiled into the client.
 
 ## A library's `#define`s
 

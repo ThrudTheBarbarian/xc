@@ -97,6 +97,43 @@ static NSString* XTOriginTable(XTProgramNode* program)
     return out;
     }
 
+// A library's own declarations from the standard-library files it provides,
+// name -> file (#1674): its classes, protocols, functions, structs, typedefs
+// and enums, by the file each was declared in. As the port's stdDeclFiles.
+static NSDictionary<NSString*, NSString*>* XTStdDeclFiles(XTProgramNode* program, NSDictionary<NSString*, NSString*>* files)
+{
+    NSMutableDictionary* out = [NSMutableDictionary dictionary];
+    NSString* cwd = [[NSFileManager defaultManager] currentDirectoryPath];
+    for (XTASTNode* d in program.declarations) {
+        NSString* name = nil;
+        if ([d isKindOfClass:[XTClassDeclNode class]]) {
+            XTClassDeclNode* c = (XTClassDeclNode*)d;
+            if (c.isExternal || c.isCategory) continue;
+            name = c.className;
+        } else if ([d isKindOfClass:[XTProtocolDeclNode class]]) {
+            if (((XTProtocolDeclNode*)d).isExternal) continue;
+            name = ((XTProtocolDeclNode*)d).protocolName;
+        } else if ([d isKindOfClass:[XTFunctionDeclNode class]]) {
+            name = ((XTFunctionDeclNode*)d).funcName;
+        } else if ([d isKindOfClass:[XTStructDeclNode class]]) {
+            name = ((XTStructDeclNode*)d).structName;
+        } else if ([d isKindOfClass:[XTTypedefNode class]]) {
+            name = ((XTTypedefNode*)d).aliasName;
+        } else if ([d isKindOfClass:[XTEnumDeclNode class]]) {
+            name = ((XTEnumDeclNode*)d).enumName;
+        }
+        NSString* fn = d.location.filename;
+        if (!name.length || !fn.length) continue;
+        NSString* f = files[fn];
+        if (!f) {
+            NSString* abs = fn.isAbsolutePath ? fn : [cwd stringByAppendingPathComponent:fn];
+            f = files[abs] ?: files[[abs stringByStandardizingPath]];
+        }
+        if (f && !out[name]) out[name] = f;
+    }
+    return out;
+}
+
 static NSString* XTEscapeTokenText(NSString* s)
     {
     // Escape per UTF-8 BYTE, not per unichar: the xtc lexer sees bytes, and a
@@ -724,6 +761,12 @@ int main(int argc, const char* argv[])
                 // An xc library: the standard-library files it provides (#1695).
                 if (json.length && !opts.runtimeMembersFile.length && driver.providedFiles.count)
                     json = [XTInterfaceSerializer json:json withProvides:driver.providedFiles];
+                // …and which of its declarations those files made, which its
+                // clients see only when they import the file or reach the
+                // declaration through one they see (#1674).
+                if (json.length && opts.emitLib && !opts.runtimeMembersFile.length && driver.providedFiles.count)
+                    json = [XTInterfaceSerializer json:json
+                                         withStdDecls:XTStdDeclFiles(driver.analyzedProgram, driver.runtimeFileNames ?: @{})];
                 // libRuntime: what it provides, its root file included.
                 if (json.length && opts.runtimeMembersFile.length)
                     {
