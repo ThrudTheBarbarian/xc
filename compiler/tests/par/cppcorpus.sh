@@ -10,6 +10,11 @@
 # alone and by xcc, plain and with --par-style=auto (run on the CPU and the
 # GPU); every xcc build must give clang++'s output. macOS (libc++) and Linux
 # (libstdc++). Skipped where there is no clang++. Self-hosted compiler only.
+# A third build, XCC_INTERNAL_TEST_C_NOEXTRACT=1, takes the loops of a
+# function an exception passes through where they are instead of moving
+# them out first; each program's line counts the blocks made in place, from
+# moved-out loops ($xcl) and with nothing moved, so the moving can be seen
+# to shrink.
 #
 #   bash tests/par/cppcorpus.sh [pattern]
 set -u
@@ -41,6 +46,15 @@ for f in tests/par/cpp/${1:-}*.cpp; do
         [ "$got" = "$ref" ] || { echo "FAIL cppcorpus: $b ($d) gives '$got', clang++'s '$ref'"; fail=1; }
     done
     taken=$((taken + $(grep -c 'outlined, a block' "$W/$b.plog")))
+    XCC_INTERNAL_TEST_C_NOEXTRACT=1 XC_PAR_OUTLINE_TRACE=1 "$XC" -q -O3 --par-style=auto -std=c++20 -H . -o "$W/$b.nx" "$f" > "$W/$b.nlog" 2>&1 \
+        || { echo "FAIL cppcorpus: $b does not build with XCC_INTERNAL_TEST_C_NOEXTRACT=1"; grep -v 'warning' "$W/$b.nlog" | sed -n 1,5p; fail=1; continue; }
+    for d in cpu gpu; do
+        got=$(XC_PAR=$d "$W/$b.nx" 2>&1)
+        [ "$got" = "$ref" ] || { echo "FAIL cppcorpus: $b (in place, $d) gives '$got', clang++'s '$ref'"; fail=1; }
+    done
+    all=$(grep -c 'outlined, a block' "$W/$b.plog"); xcl=$(grep 'outlined, a block' "$W/$b.plog" | grep -c 'xcl')
+    nx=$(grep -c 'outlined, a block' "$W/$b.nlog")
+    printf '  %-12s in place %d, moved out %d; nothing moved: %d\n' "$b" $((all - xcl)) "$xcl" "$nx"
 done
 echo "cppcorpus: $n programs, $taken blocks"
 [ $fail = 0 ] && echo "--- cppcorpus: pass ---" || echo "--- cppcorpus: FAIL ---"
