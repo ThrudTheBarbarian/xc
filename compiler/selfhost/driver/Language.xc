@@ -338,7 +338,7 @@ class Languages
                 Languages.elementOffsets(lines, i + 1, end, String.withCString("xeo"));
                 Languages.byteCounts(lines, i + 1, end);
                 Languages.counted(lines, i + 1, end);
-                Languages.pointerLoops(lines, i + 1, end, structs);
+                Languages.pointerLoops(lines, i + 1, end, structs, Languages.hasHandler(lines, i + 1, end));
                 // Again after it: an element read beside a pointer it made one
                 // (a reverse iterator's `*(p - 1)`).
                 Languages.elementOffsets(lines, i + 1, end, String.withCString("xeb"));
@@ -2840,7 +2840,12 @@ class Languages
     // at [i]. Other pointer phis of the header that step with it by their own
     // constant are written the same way. A line that grows is several lines
     // joined by newlines.
-    static void pointerLoops(Array* lines, u32 from, u32 end, Array* structs)
+    // In a function with handlers (ownPre), a preheader that ends in a
+    // conditional branch (the exit test of the loop before, which clang's
+    // build leads straight into this one's header) is not where n is made:
+    // a block of its own on that edge is, so the loop before does not leave
+    // n, or the pointers' last values, for the code after it.
+    static void pointerLoops(Array* lines, u32 from, u32 end, Array* structs, bool ownPre)
         {
         u32 made = 0;
         u32 blockStart = from;
@@ -2946,9 +2951,42 @@ class Languages
                 pre.appendFormat("  %s.m%u = mul i64 %s, %ld\n  %s.f%u = getelementptr inbounds i8, ptr %s, i64 %s.m%u\n",
                                  tag.cString(), k, cnt.cString(), q.step(), tag.cString(), k, q.start().cString(), tag.cString(), k);
                 }
-            lines.set(preBr, (Object*)pre.appending((String*)lines.get(preBr)));
+            String* enter = iv.pre();
+            String* preLine = (String*)lines.get(preBr);
+            String* hl = blockStart > from ? (String*)lines.get(blockStart - 1) : (String*)0;
+            u32 hlc = hl != (String*)0 ? Languages.byteFrom(hl, (u8)':', 0) : String.notFound();
+            String* toHdr = hlc != String.notFound() ? String.withFormat("label %%%s", hl.substringBytes(0, hlc).cString()) : (String*)0;
+            u32 named = 0;
+            if (toHdr != (String*)0)
+                {
+                String* tc = toHdr.appending(String.withCString(","));
+                named = (preLine.byteLength() - preLine.replacing(tc, String.withCString("")).byteLength()) / tc.byteLength();
+                if (preLine.hasSuffix(toHdr))
+                    named = named + 1;
+                }
+            if (ownPre && named == 1 && preLine.trimmed().hasPrefix(String.withCString("br i1 ")))
+                {
+                String* np = tag.substringFromByte(1).appending(String.withCString(".pre"));
+                String* npl = String.withFormat("label %%%s", np.cString());
+                String* nb = preLine.replacing(toHdr.appending(String.withCString(",")), npl.appending(String.withCString(",")));
+                if (nb.hasSuffix(toHdr))
+                    nb = nb.substringToByte(nb.byteLength() - toHdr.byteLength()).appending(npl);
+                lines.set(preBr, (Object*)String.withFormat("%s\n%s:\n%s  br %s", nb.cString(), np.cString(), pre.cString(), toHdr.cString()));
+                // The header's phis come in from it now.
+                String* oldIn = enter.appending(String.withCString(" ]"));
+                String* newIn = String.withFormat("%%%s ]", np.cString());
+                for (u32 k = blockStart; k < i; k = k + 1)
+                    {
+                    String* m = (String*)lines.get(k);
+                    if (m.contains(String.withCString(" = phi ")))
+                        lines.set(k, (Object*)m.replacing(oldIn, newIn));
+                    }
+                enter = String.withFormat("%%%s", np.cString());
+                }
+            else
+                lines.set(preBr, (Object*)pre.appending(preLine));
             // The header: the counter's phi, then each pointer as [i].
-            String* hdr = String.withFormat("  %s = phi i64 [ 0, %s ], [ %s, %s ]", idx.cString(), iv.pre().cString(), nxt.cString(), iv.latch().cString());
+            String* hdr = String.withFormat("  %s = phi i64 [ 0, %s ], [ %s, %s ]", idx.cString(), enter.cString(), nxt.cString(), iv.latch().cString());
             // The body: the branch's target in the loop (the false one for eq).
             String* bodyLabel = Languages.branchTarget((String*)lines.get(brAt), c, eq ? 1 : 0);
             u32 bodyAt = bodyLabel != (String*)0 ? Languages.labelLine(lines, from, end, bodyLabel) : String.notFound();
