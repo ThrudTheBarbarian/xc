@@ -10,7 +10,9 @@
 # For x86_64-linux and arm64-linux: a program linked with `-L <dir> -lfoo`, a
 # program that imports an xc library from another directory, and a library
 # built without libRuntime (needing no shared library, as libRuntime itself),
-# each built by XC and by REF and compared byte for byte.
+# each built by XC and by REF and compared byte for byte. The programs are
+# built into a directory of their own, so each library's directory is
+# recorded absolute (runpath-forms.sh has the other forms, #1746).
 #
 #   bash tests/driver/elf-runpath.sh
 set -u
@@ -53,22 +55,22 @@ for t in x86_64-linux arm64-linux; do
     for n in 1 2; do
         drv=XC; [ $n = 2 ] && drv=REF
         cc=${!drv}
-        D="$W/$t-$n"; mkdir -p "$D/ldir" "$D/idir"
+        D="$W/$t-$n"; mkdir -p "$D/ldir" "$D/idir" "$D/bin"
         if ! (cd "$D/ldir" && "$cc" -q -O2 -A $t -H "$H" --emit-lib "$W/foo.xc" -o libfoo.so) > "$D/err" 2>&1 \
            || ! (cd "$D/idir" && "$cc" -q -O2 -A $t -H "$H" --emit-lib "$W/bar.xc" -o libbar.so) >> "$D/err" 2>&1; then
             echo "FAIL $t ($drv): a library does not build: $(grep -m1 -i error "$D/err")"; fail=1; continue
         fi
-        "$cc" -q -O2 -A $t -H "$H" -L "$D/ldir" -lfoo -o "$D/lprog" "$W/lmain.xc" >> "$D/err" 2>&1 \
+        "$cc" -q -O2 -A $t -H "$H" -L "$D/ldir" -lfoo -o "$D/bin/lprog" "$W/lmain.xc" >> "$D/err" 2>&1 \
             || { echo "FAIL $t ($drv): -lfoo does not link: $(grep -m1 -i error "$D/err")"; fail=1; }
-        "$cc" -q -O2 -A $t -H "$H" -L "$D/idir" -o "$D/iprog" "$W/imain.xc" >> "$D/err" 2>&1 \
+        "$cc" -q -O2 -A $t -H "$H" -L "$D/idir" -o "$D/bin/iprog" "$W/imain.xc" >> "$D/err" 2>&1 \
             || { echo "FAIL $t ($drv): the import does not link: $(grep -m1 -i error "$D/err")"; fail=1; }
         (cd "$D" && "$cc" -q -O2 -A $t -H "$H" --emit-lib --no-runtime-lib "$W/foo.xc" -o libnodeps.so) >> "$D/err" 2>&1 \
             || { echo "FAIL $t ($drv): a library without libRuntime does not build: $(grep -m1 -i error "$D/err")"; fail=1; }
         # The runtime's directory is the row's runtime-lib, wherever its home is.
-        [ -f "$D/lprog" ] && { got=$(runpath "$D/lprog")
+        [ -f "$D/bin/lprog" ] && { got=$(runpath "$D/bin/lprog")
             case "$got" in "\$ORIGIN:$D/ldir:"*/runtime-lib/$t) ;;
                 *) echo "FAIL $t ($drv): -L/-l program RUNPATH '$got', want \$ORIGIN:$D/ldir:<runtime-lib/$t>"; fail=1 ;; esac; }
-        [ -f "$D/iprog" ] && { got=$(runpath "$D/iprog")
+        [ -f "$D/bin/iprog" ] && { got=$(runpath "$D/bin/iprog")
             case "$got" in "\$ORIGIN:$D/idir:"*/runtime-lib/$t) ;;
                 *) echo "FAIL $t ($drv): importing program RUNPATH '$got', want \$ORIGIN:$D/idir:<runtime-lib/$t>"; fail=1 ;; esac; }
         [ -f "$D/ldir/libfoo.so" ] && { got=$(runpath "$D/ldir/libfoo.so")
@@ -80,7 +82,7 @@ for t in x86_64-linux arm64-linux; do
     # Both drivers' images, byte for byte (each built in its own directory,
     # which the RUNPATH names: compared with that name, of one length, made
     # the same).
-    for f in lprog iprog ldir/libfoo.so idir/libbar.so libnodeps.so; do
+    for f in bin/lprog bin/iprog ldir/libfoo.so idir/libbar.so libnodeps.so; do
         a="$W/$t-1/$f"; b="$W/$t-2/$f"
         [ -f "$a" ] && [ -f "$b" ] || continue
         if ! cmp -s <(perl -pe "s|\Q$t-1\E|$t-0|g" "$a") <(perl -pe "s|\Q$t-2\E|$t-0|g" "$b"); then

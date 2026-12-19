@@ -657,6 +657,28 @@ static int mergeMachOInputs(NSArray<NSString *> *objectFiles,
     return 0;
 }
 
+// How a dylib's directory is recorded as an LC_RPATH (#1746): at or under the
+// output's own directory, relative to the image (@loader_path, or
+// @loader_path/<rel>, which the first entry already covers when it is the
+// directory itself); /usr/lib, which dyld searches anyway, none (""); anywhere
+// else, absolute from the working directory. The driver's libDirEntry rule.
+static NSString *machoRpathEntry(NSString *dylib, NSString *outPath) {
+    NSString *(^absDir)(NSString *) = ^NSString *(NSString *dir) {
+        if (!dir.length) dir = @".";
+        if (![dir hasPrefix:@"/"])
+            dir = [[[NSFileManager defaultManager] currentDirectoryPath] stringByAppendingPathComponent:dir];
+        return [dir stringByStandardizingPath];
+    };
+    NSString *abs = absDir([dylib stringByDeletingLastPathComponent]);
+    NSString *od = absDir([outPath stringByDeletingLastPathComponent]);
+    if ([abs isEqualToString:od]) return @"@loader_path";
+    NSString *pre = [od hasSuffix:@"/"] ? od : [od stringByAppendingString:@"/"];
+    if ([abs hasPrefix:pre])
+        return [@"@loader_path/" stringByAppendingString:[abs substringFromIndex:pre.length]];
+    if ([abs isEqualToString:@"/usr/lib"]) return @"";
+    return abs;
+}
+
 int main(int argc, const char *argv[]) {
     @autoreleasepool {
         // `-platform macos|ios|ios-sim` may appear anywhere on the line and
@@ -920,9 +942,9 @@ int main(int argc, const char *argv[]) {
                     // keeps the runtime its own. A .tbd names a shared-cache
                     // library and a library in the current directory is found
                     // through @loader_path already: neither adds one.
-                    NSString *dir = [[p stringByDeletingLastPathComponent] stringByStandardizingPath];
-                    if ([e isEqualToString:@"dylib"] && [p containsString:@"/"] && dir.length
-                        && ![dir isEqualToString:@"."] && ![dir isEqualToString:@"@loader_path"]
+                    NSString *dir = machoRpathEntry(p, outPath);
+                    if ([e isEqualToString:@"dylib"] && dir.length
+                        && ![dir isEqualToString:@"@loader_path"]
                         && ![dRpaths containsObject:dir])
                         [dRpaths addObject:dir];
                 }
@@ -1099,7 +1121,7 @@ int main(int argc, const char *argv[]) {
             // A .tbd names a shared-cache library by an absolute install-name (e.g.
             // /usr/lib/libz.1.dylib) that dyld finds without help — no rpath. An
             // on-disk .dylib is @rpath-relative, so add its directory.
-            if (!isTbd) addRpath([dp stringByDeletingLastPathComponent]);
+            if (!isTbd) addRpath(machoRpathEntry(dp, outPath));
         }
 
         // Static-archive linking: pull each `.a` member that DEFINES a symbol the

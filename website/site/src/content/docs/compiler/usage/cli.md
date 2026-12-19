@@ -125,10 +125,23 @@ xcc -L . -o app app.xc                  # build a client against it
 program or library records a search path (its `RUNPATH`): first `$ORIGIN`, the
 directory the image itself is in, then the directory each shared library it needs was
 linked from: a library it imports with `#import <Lib>`, one named with `-l<name>` or
-by path, and `libRuntime`. A library beside the program is found wherever the two are
-copied, and the others are found where they were on the build machine. An image that
-needs no shared library records no search path. macOS records the same directories
-after `@loader_path`. Android images record none: an APK carries its libraries.
+by path, and `libRuntime`. macOS records the same directories after `@loader_path`.
+Each directory is recorded so that it does not depend on where the program is started
+from:
+
+- A directory at or under the image's own directory is recorded relative to the image:
+  `$ORIGIN/libs` (macOS: `@loader_path/libs`) for `-L libs` with the program built
+  beside `libs`. A library in the image's own directory adds nothing after `$ORIGIN`.
+  A program copied together with its libraries still finds them.
+- A directory the loader searches anyway (`/lib`, `/usr/lib` and their `lib64` and
+  multiarch forms, also under a cross build's sysroot; `/usr/lib` on macOS) is not
+  recorded.
+- Any other directory is recorded as an absolute path, so a relative `-L` names the
+  same place whatever directory the program is run from. The library is found there on
+  the build machine.
+
+An image that needs no shared library records no search path. Android images record
+none: an APK carries its libraries.
 
 `#import <Lib>` type-checks the client against the **actual binary**, so there is no
 header to fall out of sync. It also works on a plain **C** `.so`, whose DWARF

@@ -1734,34 +1734,21 @@ Array* dylibImportDeps(DriverOptions* d, Array* neededLibs)
 // -rpath. A `.tbd` names a shared-cache library dyld finds without help, so it
 // adds none. Without the dylib directories a program importing a library
 // from /opt/xcc/3p (`#use <tls>`) built but could not load it.
-// The directory a dylib's rpath names, or "" for none. A library in the
-// current directory gets none: "." is resolved against wherever the program is
-// RUN from, and the @loader_path every image carries already finds a library
-// beside the binary — which is also all the reference's in-process link writes.
-String* rpathDirOf(String* lp)
-{
-    // Spelt as the reference spells it (standardPath, bug 629).
-    String* dir = standardPath(lp.deletingLastPathComponent());
-    if (dir.equals(String.withCString(".")) || dir.equals(String.withCString("./")))
-        return String.withCString("");
-    for (u32 i = (u32)0; i < lp.byteLength(); i = i + (u32)1)
-        if (lp.byteAt(i) == (u8)'/') return dir;
-    return String.withCString("");
-}
-
+// Each directory in the form libDirEntry gives it with @loader_path (#1746):
+// a library beside the binary adds none, as @loader_path is always first.
 Array* arm64Rpaths(DriverOptions* d, Array* neededLibs)
 {
     Array* out = new Array();
     Array* dirs = new Array();
     for (u32 i = (u32)0; neededLibs != (Array*)0 && i < neededLibs.count(); i = i + (u32)1) {
         String* lp = (String*)neededLibs.get(i);
-        if (lp.hasSuffix(String.withCString(".dylib"))) dirs.add((Object*)rpathDirOf(lp));
+        if (lp.hasSuffix(String.withCString(".dylib"))) dirs.add((Object*)libDirEntry(d, lp, "@loader_path"));
     }
     Array* li = d.linkInputs();
     for (u32 i = (u32)0; li != (Array*)0 && i < li.count(); i = i + (u32)1) {
         String* lp = resolveLinkInput(d, (String*)li.get(i));
         if (lp != (String*)0 && lp.hasSuffix(String.withCString(".dylib")))
-            dirs.add((Object*)rpathDirOf(lp));
+            dirs.add((Object*)libDirEntry(d, lp, "@loader_path"));
     }
     for (u32 i = (u32)0; i < d.rpaths().count(); i = i + (u32)1)
         dirs.add(d.rpaths().get(i));
@@ -1925,24 +1912,26 @@ Map* arm64KnownImports(DriverOptions* d)
 // the Linux rows; android images carry none): $ORIGIN, then the directory of
 // each shared library in `libs` (the image's DT_NEEDED order: imported xc
 // libraries, those its objects import, -l and .so inputs, libRuntime), each
-// once. 0 when it needs none. One rule for programs and libraries on every
-// such row (#1618).
-String* elfRunpath(TargetRow* row, Array* libs)
+// once, in the form libDirEntry gives it. 0 when it needs none. One rule for
+// programs and libraries on every such row (#1618).
+String* elfRunpath(DriverOptions* d, TargetRow* row, Array* libs)
 {
     if (row == (TargetRow*)0 || !row.runpath()) return (String*)0;
     String* rp = String.withCString("$ORIGIN");
     bool any = false;
     Array* dirs = new Array();
+    dirs.add((Object*)rp);
     for (u32 i = (u32)0; libs != (Array*)0 && i < libs.count(); i = i + (u32)1) {
         String* lp = (String*)libs.get(i);
         if (!isSharedLib(lp)) continue;
         any = true;
-        String* dir = runpathDir(lp);
+        String* dir = libDirEntry(d, lp, "$ORIGIN");
         bool seen = false;
         for (u32 k = (u32)0; k < dirs.count(); k = k + (u32)1)
             if (((String*)dirs.get(k)).equals(dir)) seen = true;
         if (dir.byteLength() > (u32)0 && !seen) {
             dirs.add((Object*)dir);
+            rp = String.withString(rp);
             rp.appendCString(":");
             rp.append(dir);
         }
@@ -1950,11 +1939,76 @@ String* elfRunpath(TargetRow* row, Array* libs)
     return any ? rp : (String*)0;
 }
 
-// The runpath entry for a shared library at `lib`: the directory it was
-// linked from.
-String* runpathDir(String* lib)
+// How the directory of a library at `lib` is recorded in an image's search
+// path (#1746), `origin` naming the image's own directory ($ORIGIN, or
+// @loader_path on Mach-O): the dynamic loader reads the entry wherever the
+// program runs, so it is never relative to the working directory.
+//   - At or under the output's own directory: relative to the image
+//     (`origin`, `origin/<rel>`), so a program moved with its libraries runs
+//     and no build-machine path is in it.
+//   - A directory the loader searches anyway (libraryDirIsSystem): none.
+//   - Anywhere else: absolute.
+// "" for none.
+String* libDirEntry(DriverOptions* d, String* lib, string origin)
 {
-    return standardPath(lib.deletingLastPathComponent());
+    String* abs = absoluteDir(lib.deletingLastPathComponent());
+    String* out = d.fe().output() != (String*)0 ? d.fe().output() : String.withCString("a.out");
+    String* od = absoluteDir(out.deletingLastPathComponent());
+    if (abs.equals(od)) return String.withCString(origin);
+    String* pre = String.withString(od);
+    if (!pre.hasSuffix(String.withCString("/"))) pre.appendCString("/");
+    if (abs.hasPrefix(pre)) {
+        String* e = String.withCString(origin);
+        e.appendCString("/");
+        e.append(abs.substringFromByte(pre.byteLength()));
+        return e;
+    }
+    if (libraryDirIsSystem(d, abs)) return String.withCString("");
+    return abs;
+}
+
+// A directory, absolute from the compile's working directory and canonical
+// as libRuntime's is (no `.`, `..` or empty component; macOS's /private
+// dropped where the rest names the same place).
+String* absoluteDir(String* dir)
+{
+    IRDbg.setWorkingDirectory(Frontend.workingDirectory());
+    return IRDbg.canonicalPath(dir.byteLength() == (u32)0 ? String.withCString(".") : dir);
+}
+
+// Whether `dir` (absolute) is one the dynamic loader searches without being
+// told: on ELF the C library's directories (/lib, /usr/lib, their lib64 and
+// multiarch forms) and the same under the cross sysroot a -l is searched in;
+// on Mach-O /usr/lib. A search path naming one adds nothing on the target,
+// and a sysroot's is a path on the build machine (#1746).
+bool libraryDirIsSystem(DriverOptions* d, String* dir)
+{
+    TargetRow* row = d.targetRow();
+    if (row == (TargetRow*)0) return false;
+    Array* sys = new Array();
+    if (row.exeFormat().equals(String.withCString("macho"))) {
+        sys.add((Object*)String.withCString("/usr/lib"));
+    } else {
+        String* triple = row.cpu().equals(String.withCString("arm64"))
+                       ? String.withCString("aarch64-linux-gnu") : String.withCString("x86_64-linux-gnu");
+        Array* roots = new Array();
+        roots.add((Object*)String.withCString(""));
+        String* sysroot = gCPathRoot != (String*)0 ? gCPathRoot : crossLibRoot(d);
+        if (sysroot != (String*)0) roots.add((Object*)absoluteDir(sysroot));
+        for (u32 r = (u32)0; r < roots.count(); r = r + (u32)1) {
+            String* root = (String*)roots.get(r);
+            if (root.equals(String.withCString("/"))) root = String.withCString("");
+            sys.add((Object*)String.withFormat("%s/lib", root.cString()));
+            sys.add((Object*)String.withFormat("%s/usr/lib", root.cString()));
+            sys.add((Object*)String.withFormat("%s/lib64", root.cString()));
+            sys.add((Object*)String.withFormat("%s/usr/lib64", root.cString()));
+            sys.add((Object*)String.withFormat("%s/lib/%s", root.cString(), triple.cString()));
+            sys.add((Object*)String.withFormat("%s/usr/lib/%s", root.cString(), triple.cString()));
+        }
+    }
+    for (u32 i = (u32)0; i < sys.count(); i = i + (u32)1)
+        if (((String*)sys.get(i)).equals(dir)) return true;
+    return false;
 }
 
 Array* androidNeededWithImports(DriverOptions* d, string base)
@@ -4072,7 +4126,7 @@ void linkX86_64Glibc(DriverOptions* d, String* prog)
         if (!lp.hasSuffix(String.withCString(".so"))) continue;
         sos.add((Object*)lp);
     }
-    String* runpath = elfRunpath(d.targetRow(), sos);
+    String* runpath = elfRunpath(d, d.targetRow(), sos);
     X86Link* ln = new X86Link();
     // A C or C++ program: its large malloc blocks are the runtime's (#235).
     if (!shared && cAllocFor(d, false)) ln.setCAlloc(cAllocRedirects(false), cAllocExports());
@@ -4311,7 +4365,7 @@ void linkX86_64(DriverOptions* d, String* prog)
         }
         img = ln.linkShared(srcs, objs, ars,
                             baseNameOf(d.fe().output()), (Array*)0,
-                            needed, elfRunpath(d.targetRow(), d.fe().neededLibs()),
+                            needed, elfRunpath(d, d.targetRow(), d.fe().neededLibs()),
                             iface);
     } else {
         // A program that `#import <Lib>`ed a `.so` must be DYNAMIC: a static
@@ -4339,7 +4393,7 @@ void linkX86_64(DriverOptions* d, String* prog)
         }
         if (needed.count() > (u32)0)
             img = ln.linkDynamic(srcs, objs, ars, String.withCString("_start"),
-                                 needed, elfRunpath(d.targetRow(), d.fe().neededLibs()), provide);
+                                 needed, elfRunpath(d, d.targetRow(), d.fe().neededLibs()), provide);
         else
             img = ln.link(srcs, objs, ars, String.withCString("_start"));
     }
@@ -5673,7 +5727,7 @@ void linkObjectsArm64Elf(DriverOptions* d)
     w.setDataAlign(as.dataAlign());
     w.setLargeTail(as.largeCommons());   // commons over 4 GB, after all other data (#646)
     w.setInterp(lrow.interp());
-    w.setRunpath(elfRunpath(lrow, d.fe().neededLibs()));
+    w.setRunpath(elfRunpath(d, lrow, d.fe().neededLibs()));
     if (lrow.os().equals(String.withCString("linux")))
         w.setKnownImports(arm64KnownImports(d));
     w.image(as.textBytes(), aData, as.symbols(), as.dataSyms(), gArm64CExports != (Array*)0 ? gArm64CExports : new Array(), aFix, (String*)0,
@@ -8412,7 +8466,7 @@ void emitModule(DriverOptions* d, IRModule* mod)
         w.setDataAlign(as.dataAlign());
         w.setLargeTail(as.largeCommons());   // commons over 4 GB, after all other data (#646)
         w.setInterp(lrow.interp());
-        w.setRunpath(elfRunpath(lrow, d.fe().neededLibs()));
+        w.setRunpath(elfRunpath(d, lrow, d.fe().neededLibs()));
         if (!d.emitLib() && lrow.os().equals(String.withCString("linux")))
             w.setKnownImports(arm64KnownImports(d));
         if (d.emitLib()) {

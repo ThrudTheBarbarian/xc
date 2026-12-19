@@ -2010,16 +2010,44 @@ static NSString *androidNeededCsvWithImports(XTCommandLineOptions *opts, NSStrin
     return androidNeededCsv(opts, [all componentsJoinedByString:@","]);
 }
 
-// The runpath entry for a shared library at `lib`: the directory it was
-// linked from, `./` dropped and `/private/` too where the rest names the same
-// place (bug 629). As the port's runpathDir.
-static NSString *runpathDir(NSString *lib) {
-    NSString *p = [lib stringByDeletingLastPathComponent];
-    while ([p hasPrefix:@"./"]) p = [p substringFromIndex:2];
-    if ([p isEqualToString:@"."]) return @"";
-    if (![p hasPrefix:@"/private/"]) return p;
-    NSString *rest = [p substringFromIndex:8];
-    return [[NSFileManager defaultManager] fileExistsAtPath:rest] ? rest : p;
+// A directory, absolute from the working directory and standardised (no `.`,
+// `..` or empty component; /private dropped where the rest names the same
+// place). As the port's absoluteDir.
+static NSString *absoluteDir(NSString *dir) {
+    if (!dir.length) dir = @".";
+    if (![dir hasPrefix:@"/"])
+        dir = [[[NSFileManager defaultManager] currentDirectoryPath] stringByAppendingPathComponent:dir];
+    return [dir stringByStandardizingPath];
+}
+
+// Whether `dir` (absolute) is one the dynamic loader searches without being
+// told: on ELF the C library's directories (/lib, /usr/lib, their lib64 and
+// multiarch forms), on Mach-O /usr/lib (#1746). As the port's
+// libraryDirIsSystem, which also takes them under the cross sysroot a -l is
+// searched in.
+static BOOL libraryDirIsSystem(XTTarget *row, NSString *dir) {
+    if ([row.exeFormat isEqualToString:@"macho"]) return [dir isEqualToString:@"/usr/lib"];
+    NSString *triple = [row.cpu isEqualToString:@"arm64"] ? @"aarch64-linux-gnu" : @"x86_64-linux-gnu";
+    NSArray<NSString *> *sys = @[@"/lib", @"/usr/lib", @"/lib64", @"/usr/lib64",
+                                 [@"/lib/" stringByAppendingString:triple],
+                                 [@"/usr/lib/" stringByAppendingString:triple]];
+    return [sys containsObject:dir];
+}
+
+// How the directory of a library at `lib` is recorded in an image's search
+// path (#1746), `origin` naming the image's own directory ($ORIGIN, or
+// @loader_path): at or under the output's directory, relative to the image;
+// one the loader searches anyway, none (""); anywhere else, absolute. As the
+// port's libDirEntry.
+static NSString *libDirEntry(XTTarget *row, NSString *lib, NSString *outPath, NSString *origin) {
+    NSString *abs = absoluteDir([lib stringByDeletingLastPathComponent]);
+    NSString *od = absoluteDir([(outPath.length ? outPath : @"a.out") stringByDeletingLastPathComponent]);
+    if ([abs isEqualToString:od]) return origin;
+    NSString *pre = [od hasSuffix:@"/"] ? od : [od stringByAppendingString:@"/"];
+    if ([abs hasPrefix:pre])
+        return [NSString stringWithFormat:@"%@/%@", origin, [abs substringFromIndex:pre.length]];
+    if (libraryDirIsSystem(row, abs)) return @"";
+    return abs;
 }
 
 // An ELF image's DT_RUNPATH entries, on a row that records one (runpath: the
@@ -2028,28 +2056,30 @@ static NSString *runpathDir(NSString *lib) {
 // libraries, those its objects import, -l and .so inputs, libRuntime), each
 // once. nil when it needs none. One rule for programs and libraries on every
 // such row (#1618). As the port's elfRunpath.
-static NSArray<NSString *> * _Nullable elfRunpathEntries(XTTarget *row, NSArray<NSString *> *libs) {
+static NSArray<NSString *> * _Nullable elfRunpathEntries(XTTarget *row, NSArray<NSString *> *libs,
+                                                         NSString *outPath) {
     if (!row.runpath) return nil;
     NSMutableArray<NSString *> *rp = [NSMutableArray arrayWithObject:@"$ORIGIN"];
     BOOL any = NO;
     for (NSString *lib in libs) {
         if (![lib hasSuffix:@".so"] && [lib rangeOfString:@".so."].location == NSNotFound) continue;
         any = YES;
-        NSString *dir = runpathDir(lib);
+        NSString *dir = libDirEntry(row, lib, outPath, @"$ORIGIN");
         if (dir.length && ![rp containsObject:dir]) [rp addObject:dir];
     }
     return any ? rp : nil;
 }
 
 // …as one string for the arm64 linker, "-" for none.
-static NSString *elfRunpath(XTTarget *row, NSArray<NSString *> *libs) {
-    NSArray<NSString *> *rp = elfRunpathEntries(row, libs);
+static NSString *elfRunpath(XTTarget *row, NSArray<NSString *> *libs, NSString *outPath) {
+    NSArray<NSString *> *rp = elfRunpathEntries(row, libs, outPath);
     return rp ? [rp componentsJoinedByString:@":"] : @"-";
 }
 
 // …as -rpath arguments for the x86-64 linker, which joins them in order.
-static void addElfRunpathArgs(NSMutableArray<NSString *> *args, XTTarget *row, NSArray<NSString *> *libs) {
-    for (NSString *e in elfRunpathEntries(row, libs) ?: @[]) {
+static void addElfRunpathArgs(NSMutableArray<NSString *> *args, XTTarget *row, NSArray<NSString *> *libs,
+                              NSString *outPath) {
+    for (NSString *e in elfRunpathEntries(row, libs, outPath) ?: @[]) {
         [args addObject:@"-rpath"];
         [args addObject:e];
     }
@@ -2301,7 +2331,7 @@ static int linkAndroidSelfHost(const char *argv0, XTCommandLineOptions *opts,
                             androidNeededCsvWithImports(opts, [lrow.needed componentsJoinedByString:@","],
                                                         neededLibs),
                             combinedPath, outPath, @"-", lrow.interp ?: @"-",
-                            elfRunpath(lrow, neededLibs), known]);
+                            elfRunpath(lrow, neededLibs, outPath), known]);
     if (!opts.verbose) [fm removeItemAtPath:combinedPath error:NULL];
     if (rc == 0 && !opts.quiet)
         fprintf(stderr, "xcc: %s aarch64 ELF (self-hosted, no clang) -> '%s'%s\n",
@@ -2394,7 +2424,7 @@ static int linkAndroidShared(const char *argv0, XTCommandLineOptions *opts,
     int rc = runChild(ln, @[@"--android", @"so", soname, exportsPath,
                             androidNeededCsvWithImports(opts, [lrow.needed componentsJoinedByString:@","],
                                                         neededLibs),
-                            elfPath, outPath, ifacePath, @"-", elfRunpath(lrow, neededLibs)]);
+                            elfPath, outPath, ifacePath, @"-", elfRunpath(lrow, neededLibs, outPath)]);
     const char *tname = [lrow.os isEqualToString:@"android"] ? "android" : lrow.name.UTF8String;
     if (rc != 0) {
         fprintf(stderr, "xcc: error: %s shared-library link failed\n", tname);
@@ -3456,7 +3486,7 @@ static int linkX86_64Glibc(const char *argv0, XTCommandLineOptions *opts, NSStri
         if ([lib hasSuffix:@".so"]) [sos addObject:lib];
     }
     [args addObjectsFromArray:@[@"-e", @"_start", @"-o", outPath]];
-    addElfRunpathArgs(args, opts.effectiveTarget, sos);
+    addElfRunpathArgs(args, opts.effectiveTarget, sos, outPath);
     int rc = runChild(ln, args);
     if (!opts.verbose) [fm removeItemAtPath:stubPath error:NULL];
     if (rc != 0) return 1;
@@ -3535,7 +3565,7 @@ static int linkX86_64Dynamic(const char *argv0, XTCommandLineOptions *opts, NSSt
             { NSString *gcc = x86MuslLibgcc(support); if (gcc) [args addObject:gcc]; }
             [args addObjectsFromArray:@[@"-pie", @"-e", @"_start",
                                         @"-o", outPath]];
-            addElfRunpathArgs(args, opts.effectiveTarget, neededLibs);
+            addElfRunpathArgs(args, opts.effectiveTarget, neededLibs, outPath);
             int rc = runChild(ln, args);
             if (!opts.verbose) [fm removeItemAtPath:stubPath error:NULL];
             if (rc == 0) {
@@ -3679,7 +3709,7 @@ static int linkX86_64GlibcShared(const char *argv0, XTCommandLineOptions *opts, 
     // libRuntime's directory among them, as a program's: the library then
     // loads into a program linked from objects, which keeps the runtime its
     // own (#620; elfRunpath, #1618).
-    addElfRunpathArgs(args, opts.effectiveTarget, glibcSoLibs);
+    addElfRunpathArgs(args, opts.effectiveTarget, glibcSoLibs, outPath);
     int rc = runChild(ln, args);
     if (!opts.verbose) {
         [fm removeItemAtPath:stubPath error:NULL];
@@ -3788,7 +3818,7 @@ static int linkX86_64Shared(const char *argv0, XTCommandLineOptions *opts, NSStr
             if ([lib.pathExtension isEqualToString:@"so"]) [args addObject:lib];
         [args addObjectsFromArray:@[@"-shared", @"-soname", outPath.lastPathComponent,
                                     @"-iface", ifacePath, @"-o", outPath]];
-        addElfRunpathArgs(args, opts.effectiveTarget, neededLibs);
+        addElfRunpathArgs(args, opts.effectiveTarget, neededLibs, outPath);
         int rc = runChild(ln, args);
         if (!opts.verbose) [fm removeItemAtPath:stubPath error:NULL];
         if (rc == 0) {
