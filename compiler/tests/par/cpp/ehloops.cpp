@@ -74,6 +74,22 @@ static unsigned mixed(int n)
     return x;
     }
 
+// A range-for over a vector straight after the loop that fills it (the
+// fill's exit test leads into the range-for's header), then a throw.
+static long ranged(int n, bool late)
+    {
+    Guard g("ranged");
+    std::vector<long> a(n);
+    for (int i = 0; i < n; i++)
+        a[i] = (long)i * 3 - 7;
+    long s = 0;
+    for (long x : a)
+        s += x;
+    if (late)
+        throw std::length_error("after the range");
+    return s;
+    }
+
 int main()
     {
     const int n = 1 << 16;
@@ -101,6 +117,16 @@ int main()
         std::printf("caught: %s\n", e.what());
         }
     std::printf("mixed: %u\n", mixed(n));
+    std::printf("ranged: %ld\n", ranged(n, false));
+    try
+        {
+        ranged(n, true);
+        std::printf("not reached\n");
+        }
+    catch (const std::length_error& e)
+        {
+        std::printf("caught: %s\n", e.what());
+        }
     std::printf("destroyed: %d\n", gDestroyed);
     return 0;
     }
