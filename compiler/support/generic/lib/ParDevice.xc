@@ -1085,8 +1085,8 @@ class ParDevice
         return false;
         }
 
-    // Once per process, on first open: drop learned/measuring/runs records that are
-    // not this compiler's (a different version prefix), so a release upgrade
+    // Once per process, on first open: drop learned/measuring/runs/resident/
+    // variant records that are not this compiler's (a different version prefix), so a release upgrade
     // re-learns rather than acting on another code generator's crossover, and
     // the old records do not pile up. XC_PAR_FORGET=1 drops ALL of them, for a
     // clean re-measure.
@@ -1097,17 +1097,21 @@ class ParDevice
         String* curM = keyHead("measuring");
         String* curR = keyHead("runs");
         String* curP = keyHead("resident");
+        String* curV = keyHead("variant");
         String* anyL = String.withCString("par.learned.");
         String* anyM = String.withCString("par.measuring.");
         String* anyR = String.withCString("par.runs.");
         String* anyP = String.withCString("par.resident.");
+        String* anyV = String.withCString("par.variant.");
         Array* ks = st.keys();
         bool changed = false;
         for (u32 j = (u32)0; j < ks.count(); j = j + (u32)1)
             {
             String* k = (String*)ks.get(j);
-            bool mine = k.hasPrefix(curL) || k.hasPrefix(curM) || k.hasPrefix(curR) || k.hasPrefix(curP);
-            bool ours = k.hasPrefix(anyL) || k.hasPrefix(anyM) || k.hasPrefix(anyR) || k.hasPrefix(anyP);
+            bool mine = k.hasPrefix(curL) || k.hasPrefix(curM) || k.hasPrefix(curR) || k.hasPrefix(curP)
+                        || k.hasPrefix(curV);
+            bool ours = k.hasPrefix(anyL) || k.hasPrefix(anyM) || k.hasPrefix(anyR) || k.hasPrefix(anyP)
+                        || k.hasPrefix(anyV);
             if (ours && (forget || !mine))
                 {
                 st.remove(k);

@@ -142,6 +142,7 @@ first time a program from the new one runs:
 | `par.learned.v<version>.<hw>.<block>.<code>` | the largest size the CPU won at and the smallest the GPU won at (`-1`: not yet); on a machine with several kinds of GPU, the interface it chose |
 | `par.measuring.v<version>.…` | a measurement still in progress, so it can finish over several runs |
 | `par.probe.v<version>.…` | what an [`XC_PAR_PROBE`](#par-at-run-time) run found for each worker |
+| `par.variant.v<version>.<hw>.<block>.<code>` | which of a block's two GPU kernels it keeps on that GPU (`plain` or `trips`), or the times measured so far |
 
 `<hw>` is a hash of the machine's GPUs and CPU, so a new GPU is measured
 afresh and the old one's records wait in case it comes back; `<code>` is a
@@ -150,8 +151,8 @@ too. [How auto learns](/compiler/language/par/#how-auto-learns-across-runs-of-di
 explains the two numbers.
 
 To make a program measure everything again, run it once with
-`XC_PAR_FORGET=1`, which removes its `par.learned`, `par.measuring` and `par.resident`
-records (your own `par` keys and the probe records stay). Or delete the
+`XC_PAR_FORGET=1`, which removes its `par.learned`, `par.measuring`, `par.resident`
+and `par.variant` records (your own `par` keys and the probe records stay). Or delete the
 keys by hand, with the commands above.
 
 ### Remote GPUs
@@ -188,7 +189,7 @@ empty value is the same as an unset one.
 | `XC_PAR_THREADS` | a number above 0 | the machine's CPU count | how many threads a block on the CPU uses |
 | `XC_PAR_REPORT` | `1`, or `2` | off | prints where each block ran, how long it took, why it stayed on the CPU, and what `auto` measured and learned. `2` adds each tile's worker and time, and the text of a matrix product's tiled kernel |
 | `XC_PAR_WARMUP` | `0` | on | when the run will use a GPU (`XC_PAR` asks for one, or `auto` has learned that a block runs faster there), the program opens it on a thread of its own from the start of `main`, so the first block finds it open; `0` opens it when the first block needs it |
-| `XC_PAR_FORGET` | `1` | off | removes the program's `par.learned`, `par.measuring` and `par.resident` records when it starts, so `auto` measures again |
+| `XC_PAR_FORGET` | `1` | off | removes the program's `par.learned`, `par.measuring`, `par.resident` and `par.variant` records when it starts, so `auto` measures again |
 | `XC_PAR_RESIDENT` | `1`, `auto`, `0` | `auto` in a program of xc alone, else off | a CUDA card keeps a block's outputs between runs instead of copying them back: `1` every output it can, `auto` per block until the host touches one between runs (see [Arrays kept on the GPU](/compiler/language/par/#arrays-kept-on-the-gpu-between-runs)) |
 | `XC_PAR_DEFER` | `0`, `1` | on, where it can be (Apple silicon, CUDA on Linux) | `0` makes every GPU run wait for its own end before it returns, instead of letting a chain of GPU blocks run back to back; `1` also lets Vulkan runs on Linux and Android defer, which they do not by default (see [GPU runs the host doesn't wait for](/compiler/language/par/#gpu-runs-the-host-doesnt-wait-for)) |
 | `XC_PAR_GPU` | `cuda`, `vulkan` | CUDA where there is a CUDA card, else Vulkan | which GPU interface is used where both exist (Windows, Linux on x86-64) |
