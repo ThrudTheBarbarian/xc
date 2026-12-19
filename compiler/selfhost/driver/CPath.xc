@@ -730,11 +730,15 @@ class CPath
                     return (IRModule*)0;
                 }
             }
-        // A function xcc leaves to clang (one an exception may pass through)
-        // has its loops moved into functions of their own, which xcc takes
+        // A function xcc leaves to clang (one with an exception handler, on
+        // a target whose back end does not write handler tables) has its
+        // loops moved into functions of their own, which xcc takes
         // (Languages.extractLoops); in clang's build, whose calls they are,
-        // and added to the read build as they are there.
-        if (lang.loopsOnly())
+        // and added to the read build as they are there. Where the reader
+        // takes handlers, xcc reads such a function whole and its loops are
+        // lifted where they are (Opt.run): moved out as well, the copies
+        // were compiled but nothing called them (#1736).
+        if (lang.loopsOnly() && !gCPathHandlers)
             {
             text = Languages.extractLoops(text);
             if (readBuild != (String*)0)

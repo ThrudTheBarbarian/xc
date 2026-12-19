@@ -10,6 +10,11 @@
 # alone and by xcc, plain and with --par-style=auto (run on the CPU and the
 # GPU); every xcc build must give clang++'s output. macOS (libc++) and Linux
 # (libstdc++). Skipped where there is no clang++. Self-hosted compiler only.
+# Every function a loop was moved into ($xcl, Languages.extractLoops) must
+# be called from outside such functions in the image: a copy nothing calls
+# is a loop that runs serially where it was, and blocks made of it are
+# counted for nothing (#1736). Each program's line counts its blocks,
+# those in moved-out loops, and the loops refused.
 #
 #   bash tests/par/cppcorpus.sh [pattern]
 set -u
@@ -24,6 +29,19 @@ if ! clang++ --version >/dev/null 2>&1; then
     exit 0
 fi
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
+# The $xcl functions in an image that no code outside them refers to.
+xclDead() {
+    local syms dis
+    syms=$(nm "$1" 2>/dev/null | awk '{ print $NF }' | grep '\$xcl[0-9]' | sort -u)
+    [ -n "$syms" ] || return 0
+    if [ "$(uname -s)" = Darwin ]; then dis=$(otool -tV "$1"); else dis=$(objdump -d --no-show-raw-insn "$1"); fi
+    # The disassembly outside the $xcl functions: a line that starts in
+    # column 0 and ends in ':' names the function the lines after it are in.
+    printf '%s\n' "$dis" | awk '/^[^ \t].*:$/ { inx = ($0 ~ /[$]xcl[0-9]/); next } !inx' > "$W/outside"
+    for s in $syms; do
+        grep -qF "$s" "$W/outside" || printf '%s ' "$s"
+    done
+}
 fail=0; n=0; taken=0
 for f in tests/par/cpp/${1:-}*.cpp; do
     b=$(basename "$f" .cpp)
@@ -41,6 +59,12 @@ for f in tests/par/cpp/${1:-}*.cpp; do
         [ "$got" = "$ref" ] || { echo "FAIL cppcorpus: $b ($d) gives '$got', clang++'s '$ref'"; fail=1; }
     done
     taken=$((taken + $(grep -c 'outlined, a block' "$W/$b.plog")))
+    for img in "$W/$b" "$W/$b.par"; do
+        dead=$(xclDead "$img")
+        [ -z "$dead" ] || { echo "FAIL cppcorpus: $b: $(basename "$img") has moved-out loops nothing calls: $dead"; fail=1; }
+    done
+    printf '  %-12s blocks %d (%d of them in moved-out loops), loops refused %d\n' "$b" \
+        "$(grep -c 'outlined, a block' "$W/$b.plog")" "$(grep 'outlined, a block' "$W/$b.plog" | grep -c '\$xcl[0-9]')" "$(grep -c 'not a block' "$W/$b.plog")"
 done
 echo "cppcorpus: $n programs, $taken blocks"
 [ $fail = 0 ] && echo "--- cppcorpus: pass ---" || echo "--- cppcorpus: FAIL ---"
