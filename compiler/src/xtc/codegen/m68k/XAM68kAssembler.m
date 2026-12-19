@@ -1347,6 +1347,24 @@ static NSArray<NSString*>* splitOperands(NSString* s)
                 }
             if ([dir isEqualToString:@".text"] || [dir isEqualToString:@".globl"])
                 continue;
+            // Code and data within what the CPU addresses, counted before a
+            // .space is laid out (#1739). As the port's imageInReach.
+            if ([dir isEqualToString:@".space"] || [dir isEqualToString:@".ds.b"])
+                {
+                BOOL ok;
+                long n = parseNum(it[@"args"], &ok);
+                uint64_t total = (uint64_t)off + (uint64_t)(ok && n > 0 ? n : 0);
+                if (self.cpu < 68020 && total > 0x1000000ull)
+                    {
+                    *error = [NSString stringWithFormat:@"the program is at least %llu bytes; a 68000 addresses 16 MB, so its code and data must stay under 16 MB", (unsigned long long)total];
+                    return nil;
+                    }
+                if (self.cpu >= 68020 && total > 0x70000000ull)
+                    {
+                    *error = [NSString stringWithFormat:@"the program is at least %llu bytes; a 68020 or later reaches its data within 2 GB, so its code and data must stay under 1.75 GB", (unsigned long long)total];
+                    return nil;
+                    }
+                }
             off += dataForDir(dir, it[@"args"], off).length;
             if (dirError)
                 {

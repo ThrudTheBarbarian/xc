@@ -557,7 +557,9 @@ class Arm9
         if (b == 0 || b.count() == (u32)0)
             {
             // `.comm` so the symbol is global — it escapes to a linking C stub.
-            _out.appendFormat("\t.comm\t%s, %ld, 4\n", s.name().cString(), (i32)size);
+            // Unsigned, as the reference: past 2 GB a signed size went negative
+            // and the assembler gave the global no room (#1739).
+            _out.appendFormat("\t.comm\t%s, %lu, 4\n", s.name().cString(), (u32)size);
             return;
             }
         // A float global carries its value as the 8 bytes of an IEEE double;

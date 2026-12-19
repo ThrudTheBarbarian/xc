@@ -119,6 +119,12 @@ class X86Link
         // has no separate stage to allocate them (bug 36 cross-object). Foreign
         // `.o` commons are resolved by the merge below.
         a.demoteCommonsToLocalData();
+        // This unit's commons over 2 GB: defined, laid in the writer's tail,
+        // as in an executable (#646). A library left them out and refused
+        // them as undefined (#1739).
+        _large = new Map();
+        for (u32 k = (u32)0; k < a.largeCommons().count(); k = k + (u32)1)
+            _large.set((Hashable*)((Array*)a.largeCommons().get(k)).get((u32)0), (Object*)Number.withU32((u32)1));
         Array* pub = exports != (Array*)0 ? exports : a.globalSyms();
         // A glibc library exports only the listed names it declares global
         // (the reference's -exports): never the runtime.
@@ -135,6 +141,7 @@ class X86Link
                     pub.add(exports.get(k));
             }
         Elf64* e = new Elf64();
+        e.setLargeTail(a.largeCommons());
         if (objs.count() == (u32)0 && ars.count() == (u32)0)
             {
             if (_glibc)

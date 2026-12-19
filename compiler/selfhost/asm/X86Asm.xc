@@ -591,6 +591,20 @@ class X86Mn
             }
         }
 
+    // x86-64 code reaches its data RIP-relative, a 32-bit displacement of
+    // ±2 GB, so the data an image keeps in reach stays under 1.75 GB, the rest
+    // left for the code (#1739; arm64's 4 GB is #1519). A common over 2 GB is
+    // not counted: the link lays it after everything else and reaches it
+    // through its GOT slot (#646). Counted in 64 bits before anything is
+    // appended, so the 32-bit section lengths never wrap.
+    bool dataInReach(u64 total)
+        {
+        if (total <= (u64)$70000000)
+            return true;
+        fail(String.withFormat("the program's global data is at least %llu bytes; x86-64 code reaches its data within 2 GB, so it must stay under 1.75 GB: allocate the largest arrays with new T[n]", total));
+        return false;
+        }
+
     void failWith(String* what, String* detail)
         {
         String* m = new String();
@@ -3770,6 +3784,21 @@ class X86Mn
         _lsdaSyms = _symbols;
         if (_dwarf != (DwarfWriter*)0 && (_dwarf.hasRows() || _dwarf.hasSaves()))
             DwarfWriter.setPending(_dwarf);
+        // With the commons a single image folds into its data (#1739).
+        {
+        u64 total = (u64)_data.length() + (u64)_bss.length() + (u64)_bssAlign;
+        Array* cn = _commonSyms.allKeys();
+        for (u32 k = (u32)0; k < cn.count(); k = k + (u32)1)
+            {
+            Array* info = (Array*)_commonSyms.get((Hashable*)cn.get(k));
+            u64 sz64 = ((Number*)info.get((u32)0)).asU64();
+            u64 al = (u64)((Number*)info.get((u32)1)).asU32();
+            if (sz64 <= (u64)$7FFFFFFF)
+                total = total + al + sz64;
+            }
+        if (!dataInReach(total))
+            return;
+        }
         // The bss, after all the data (bug 642): its labels become data symbols
         // at their final offsets. Before the branch resolution, which must see
         // them as data. Mirrors the reference assembler.
@@ -3949,12 +3978,14 @@ class X86Mn
                 _commonSyms.set((Hashable*)nm, (Object*)info);
                 return section;
                 }
+            if (!dataInReach((u64)_data.length() + (u64)_bss.length() + (u64)(u32)alg + sz64))
+                return section;
             if (alg > (i32)1)
                 _data.padTo((u32)alg);
             _symbols.set((Hashable*)nm, (Object*)Number.withU32(_data.length()));
             _dataSyms.add((Object*)nm);
-            if (sz > (i32)0)
-                _data.appendZeros((u32)sz);
+            if (sz64 > (u64)0)
+                _data.appendZeros((u32)sz64);
             return section;
             }
         // Debug and type annotations carry no bytes at all.
@@ -4029,6 +4060,11 @@ class X86Mn
         if (d.equals(String.withCString(".zero")) || d.equals(String.withCString(".space")))
             {
             i32 n = ops.count() > (u32)0 ? parseNum((String*)ops.get((u32)0)) : (i32)0;
+            // The size in 64 bits: past 2 GB it read as negative and appended
+            // nothing, so the next label sat inside the global (#1739).
+            u64 n64 = _numOk && _numHi < (u32)$80000000 ? (((u64)_numHi << (u64)32) | (u64)(u32)n) : (u64)0;
+            if (section != (u32)0 && n64 > (u64)0 && !dataInReach((u64)_data.length() + (u64)_bss.length() + n64))
+                return section;
             i32 fill = (i32)0;
             if (ops.count() > (u32)1)
                 {

@@ -265,10 +265,12 @@ class M68kMn
 
     // ── Numbers and registers ────────────────────────────────────────────
     bool _numOk;
+    u64  _numMag;   // the last number's magnitude, all 64 bits (a .space size)
 
     i32 parseNum(String* s0)
         {
         _numOk = false;
+        _numMag = (u64)0;
         if (s0 == (String*)0)
             return (i32)0;
         String* s = s0.trimmed();
@@ -282,7 +284,29 @@ class M68kMn
         if (NumLit.scan(s, (u32)0, (u32)(NUM_DOLLAR | NUM_PERCENT), &mag, &neg, &end) == (u32)0 || end != s.byteLength())
             return (i32)0;
         _numOk = true;
+        _numMag = neg ? (u64)0 : mag;
         return (i32)(u32)(neg ? (u64)0 - mag : mag);
+        }
+
+    // A program's code and data must lie within what the CPU reaches: a
+    // 68000's 24-bit bus addresses 16 MB; a 68020+ reaches its data with
+    // d32(pc), a signed 32-bit displacement of ±2 GB, so 1.75 GB is kept, the
+    // rest left for the code (as x86-64). Counted in 64 bits before a .space
+    // is laid out: past 2 GB its size read as negative, it took no room, and
+    // the next label sat inside it (#1739).
+    bool imageInReach(u64 total)
+        {
+        if (_cpu < (u32)68020)
+            {
+            if (total <= (u64)$1000000)
+                return true;
+            fail(String.withFormat("the program is at least %llu bytes; a 68000 addresses 16 MB, so its code and data must stay under 16 MB", total));
+            return false;
+            }
+        if (total <= (u64)$70000000)
+            return true;
+        fail(String.withFormat("the program is at least %llu bytes; a 68020 or later reaches its data within 2 GB, so its code and data must stay under 1.75 GB", total));
+        return false;
         }
 
     // Returns the register number, or -1. `_regIsAddr` says which file.
@@ -1721,6 +1745,12 @@ class M68kMn
                     }
                 if (dir.equals(String.withCString(".text")) || dir.equals(String.withCString(".globl")))
                     continue;
+                if (dir.equals(String.withCString(".space")) || dir.equals(String.withCString(".ds.b")))
+                    {
+                    parseNum((String*)_itemB.get(i));
+                    if (_numOk && !imageInReach((u64)off + _numMag))
+                        return;
+                    }
                 off = off + dataForDir(dir, (String*)_itemB.get(i), off).length();
                 continue;
                 }

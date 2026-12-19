@@ -580,12 +580,25 @@ static void patchWord(NSMutableData* sec, uint32_t at, uint32_t value, BOOL keep
     // ALIGNMENT until here and an offset afterwards — the one place those two
     // fields swap meaning.
     uint32_t bssSize = 0;
+    uint64_t bss64 = 0;
     for (XAArm32Symbol* s in syms)
         {
         if (s.section != 3)
             continue;
         s.value = bssSize;
         bssSize = alignUp32(bssSize + s.size, 4);
+        bss64 = (bss64 + (uint64_t)s.size + 3) & ~(uint64_t)3;
+        }
+    // The image within 3.75 GB, counted in 64 bits (#1739). As the port.
+    uint64_t image = (uint64_t)textBase + (uint64_t)codeSize + (uint64_t)dataIn.length + bss64;
+    if (image > 0xF0000000ull)
+        {
+        if (error)
+            *error = [NSError errorWithDomain:@"XTElf32Writer"
+                                         code:3
+                                     userInfo:@{NSLocalizedDescriptionKey :
+                                                    [NSString stringWithFormat:@"the program is at least %llu bytes; arm9 code reaches 4 GB, so its code and data must stay under 3.75 GB", (unsigned long long)image]}];
+        return nil;
         }
 
     // Imports: every symbol a relocation names that this image does not define.

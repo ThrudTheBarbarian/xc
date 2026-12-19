@@ -244,6 +244,7 @@ class Wasm32
     Map*      _symAddr;         // name -> Number@ linear address
     Array*    _constAddr;       // Number@ addr or (Object*)0 per constant id
     u32       _dataEnd;
+    u64       _dataOver;   // the data's end when it passed 4 GB and _dataEnd wrapped (#1739)
     // The layout of an app's linear memory, low to high (as the reference):
     //   [0, 0x10000)            never used: an address below it is a class id
     //   [0x10000, +_stackSize)  the shadow stack; a frame push below
@@ -634,6 +635,8 @@ class Wasm32
                 c.tlsOff.add((Object*)Number.with((u32)$FFFFFFFF));
                 _dataEnd = Wasm32.alignUp(_dataEnd, g.align == (u32)0 ? (u32)1 : g.align);
                 c.segBase.add((Object*)Number.with(_dataEnd));
+                if ((u64)_dataEnd + (u64)g.len > (u64)$FFFFFFFF && (u64)_dataEnd + (u64)g.len > _dataOver)
+                    _dataOver = (u64)_dataEnd + (u64)g.len;
                 _dataEnd = _dataEnd + g.len;
             }
             // xcc's half reaches C's globals by name (AddrOf of an extern).
@@ -1412,6 +1415,7 @@ class Wasm32
         // after the shadow stack there; a LIBRARY's offsets are relative to
         // __memory_base, so start at 0.
         _dataEnd = _emitLib ? (u32)0 : (u32)$10000 + _stackSize;
+        _dataOver = (u64)0;
 
         for (u32 i = (u32)0; i < mod.syms().count(); i = i + (u32)1) {
             IRSymbol* s = (IRSymbol*)mod.syms().get(i);
@@ -1455,6 +1459,19 @@ class Wasm32
                          "and a library is a module of its own). Build it as one program.\n",
                          _emitLib ? "is a library" : "links wasm libraries");
             _fatalImport = true;
+        }
+        // wasm32 memory is at most 4 GB (65536 pages), and a program that
+        // starts threads declares a shared memory of at most 1 GB. The data
+        // (above the stack) leaves room for the runtime's words and a heap.
+        // Past 4 GB its end wrapped, and the data overlapped itself (#1739).
+        {
+        u64 dend = _dataOver != (u64)0 ? _dataOver : (u64)_dataEnd;
+        if (dend > (_threaded ? (u64)$3C000000 : (u64)$F0000000)) {
+            Stdio.printf("xcc-cg-wasm32: error: the program's global data ends at %llu bytes; wasm32 memory is 4 GB "
+                         "(1 GB for a program that starts threads), so the data must stay under %s\n",
+                         dend, _threaded ? "960 MB" : "3.75 GB");
+            _fatalImport = true;
+        }
         }
         _rtWords = Wasm32.alignUp(_dataEnd, (u32)16);
         _heapBase = Wasm32.alignUp(_threaded ? _rtWords + (u32)32 : _dataEnd, (u32)$10000);
@@ -2035,6 +2052,8 @@ class Wasm32
                     _getterOffs.add((Object*)Number.with(
                         ((Number*)_symAddr.get((Hashable*)sym.name())).asU32()));
                 }
+                if ((u64)_dataEnd + (u64)size > (u64)$FFFFFFFF && (u64)_dataEnd + (u64)size > _dataOver)
+                    _dataOver = (u64)_dataEnd + (u64)size;
                 _dataEnd = Wasm32.alignUp(_dataEnd + size, (u32)8);
             }
         }

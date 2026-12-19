@@ -35,6 +35,17 @@ static NSError *xerr(NSString *fmt, ...) {
                            userInfo:@{NSLocalizedDescriptionKey: m}];
 }
 
+// x86-64 code reaches its data RIP-relative, a 32-bit displacement of ±2 GB,
+// so the data an image keeps in reach stays under 1.75 GB, the rest left for
+// the code (#1739; arm64's 4 GB is #1519). A common over 2 GB is not counted:
+// the link reaches it through its GOT slot (#646). Counted before anything is
+// appended. As the port's dataInReach.
+static NSError *xDataReach(uint64_t total) {
+    if (total <= 0x70000000ull) return nil;
+    return xerr(@"the program's global data is at least %llu bytes; x86-64 code reaches its data within 2 GB, so it must stay under 1.75 GB: allocate the largest arrays with new T[n]",
+                (unsigned long long)total);
+}
+
 // Register table: name -> (number, size). Covers the 64/32/16/8-bit encodings
 // the backend emits, including the r8-r15 families and the sil/dil/spl/bpl forms
 // that require a REX prefix even with no extended register.
@@ -1987,6 +1998,8 @@ static BOOL isPlainIntLiteral(NSString *s) {
                     _commonSymbols[cops[0]] = @[@(sz), @(alg > 0 ? alg : 1)];
                     continue;
                 }
+                NSError *far = xDataReach((uint64_t)_data.length + bss.length + (uint64_t)(alg > 0 ? alg : 0) + (uint64_t)(sz > 0 ? sz : 0));
+                if (far) { if (error) *error = far; return nil; }
                 if (alg > 1) { while (_data.length % (uint64_t)alg) emit8(_data, 0); }
                 _symbols[cops[0]] = @(_data.length);
                 [_dataSymbolNames addObject:cops[0]];
@@ -2015,6 +2028,10 @@ static BOOL isPlainIntLiteral(NSString *s) {
                 int64_t n = 0, fill = 0;
                 if (ops.count) parseNum(ops[0], &n);
                 if (ops.count > 1) parseNum(ops[1], &fill);
+                if (section != 0 && n > 0) {
+                    NSError *far = xDataReach((uint64_t)_data.length + bss.length + (uint64_t)n);
+                    if (far) { if (error) *error = far; return nil; }
+                }
                 if ((uint8_t)fill == 0) emitZeros(sec, n);
                 else for (int64_t i = 0; i < n; i++) emit8(sec, (uint8_t)fill);
                 continue;
@@ -2124,6 +2141,16 @@ static BOOL isPlainIntLiteral(NSString *s) {
     }
     if (dwarf.hasRows) [XTDwarfWriter setPending:dwarf];
 
+    // With the commons a single image folds into its data (#1739).
+    {
+        uint64_t total = (uint64_t)_data.length + bss.length + bssAlign;
+        for (NSString *nm in _commonSymbols) {
+            uint64_t sz = _commonSymbols[nm][0].unsignedLongLongValue, al = _commonSymbols[nm][1].unsignedLongLongValue;
+            if (sz <= 0x7FFFFFFFull) total += al + sz;
+        }
+        NSError *far = xDataReach(total);
+        if (far) { if (error) *error = far; return nil; }
+    }
     // The bss, after all the data (bug 642): its labels become data symbols at
     // their final offsets. Before the branch resolution below, which must see
     // them as data.

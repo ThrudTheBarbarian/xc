@@ -240,6 +240,7 @@ class Elf32DynRel
         // is an ALIGNMENT until here and an offset afterwards — the one place
         // those two fields swap meaning.
         u32 bssSize = (u32)0;
+        u64 bss64 = (u64)0;
         for (u32 i = (u32)0; i < syms.count(); i = i + (u32)1)
             {
             AsmSymbol* sy = (AsmSymbol*)syms.get(i);
@@ -247,6 +248,17 @@ class Elf32DynRel
                 continue;
             sy.setValue(bssSize);
             bssSize = align4(bssSize + sy.size());
+            bss64 = (bss64 + (u64)sy.size() + (u64)3) & ~(u64)3;
+            }
+        // arm9 code reaches its data with 32-bit addresses, so the image stays
+        // within 3.75 GB, the rest left to the system. Counted in 64 bits:
+        // past 4 GB the offsets above wrapped (#1739).
+        u64 image = (u64)textBase + (u64)codeSize + (u64)(dataIn != (Data*)0 ? dataIn.length() : (u32)0) + bss64;
+        if (image > (u64)$F0000000)
+            {
+            _failed = true;
+            _why = String.withFormat("the program is at least %llu bytes; arm9 code reaches 4 GB, so its code and data must stay under 3.75 GB", image);
+            return (Data*)0;
             }
 
         // Imports: every symbol a relocation names that this image does not

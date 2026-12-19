@@ -270,6 +270,7 @@ static BOOL threadVaBuf(void) {
 }
 static NSMutableDictionary<NSNumber *, NSNumber *> *sConstAddr;  // constantId → addr
 static uint32_t sDataEnd;
+static uint64_t sDataOver; // the data's end when it passed 4 GB and sDataEnd wrapped (#1739)
 static NSMutableArray<NSString *> *sDataSegments;
 static NSMutableDictionary<NSString *, NSString *> *sImportSigs; // name → (param…)(result…)
 static NSMutableDictionary<NSString *, NSString *> *sImportPkg;  // name → #package namespace
@@ -442,6 +443,7 @@ static NSString *watStringLit(NSData *bytes) {
     // it at ≥ 0x10000 and asserts so), so its own offsets start at 0. An app's
     // data starts above its shadow stack, which sits at 0x10000.
     sDataEnd = sEmitLib ? 0 : 0x10000 + sStackSize;
+    sDataOver = 0;
 
     for (XTIRFunction *fn in mod.functions) [sDefinedFns addObject:fn.name];
 
@@ -569,6 +571,17 @@ static NSString *watStringLit(NSData *bytes) {
                 "and a library is a module of its own). Build it as one program.\n",
                 sEmitLib ? "is a library" : "links wasm libraries");
         sFatalImportError = YES;
+    }
+    // wasm32 memory: at most 4 GB, 1 GB shared for a program that starts
+    // threads (#1739). As the port.
+    {
+        uint64_t dend = sDataOver ? sDataOver : (uint64_t)sDataEnd;
+        if (dend > (sThreaded ? 0x3C000000ull : 0xF0000000ull)) {
+            fprintf(stderr, "xcc-cg-wasm32: error: the program's global data ends at %llu bytes; wasm32 memory is 4 GB "
+                    "(1 GB for a program that starts threads), so the data must stay under %s\n",
+                    (unsigned long long)dend, sThreaded ? "960 MB" : "3.75 GB");
+            sFatalImportError = YES;
+        }
     }
     sRtWords = alignUp32(sDataEnd, 16);
     sHeapBase = alignUp32(sThreaded ? sRtWords + 32 : sDataEnd, 0x10000u);
@@ -951,6 +964,8 @@ static NSString *wasmExportNameOf(XTIRSymbol *sym, NSString *fallback) {
                     sym.name, sym.name, sSymAddr[sym.name].unsignedIntValue]];
             if (sEmitLib)
                 [sAddrGetters addObject:@[sym.name, @(sSymAddr[sym.name].unsignedIntValue)]];
+            if ((uint64_t)sDataEnd + size > 0xFFFFFFFFull && (uint64_t)sDataEnd + size > sDataOver)
+                sDataOver = (uint64_t)sDataEnd + size;
             sDataEnd = alignUp32(sDataEnd + size, 8);
         }
     }
