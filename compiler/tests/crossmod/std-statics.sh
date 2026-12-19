@@ -46,6 +46,21 @@ class SsTally
     }
 XC
 
+# A program that links an xc library shares its runtime (#1642), so each
+# library-sharing row needs its libRuntime in this home too: the tree's, or
+# one row-home.sh builds when the tree has only the host's row (a gate tree).
+# A row this host cannot build is skipped, saying so.
+rowhere() {  # <arch>: put the row's libRuntime in $H; fails if it cannot be built
+    local re row ext src
+    re=$(_row_of "$1"); [ -n "$re" ] || return 0
+    row=${re% *}; ext=${re#* }
+    [ -f "$H/support/runtime-lib/$row/libRuntime.$ext" ] && return 0
+    rowok "$1" || return 1
+    src=$(rowlib "$1")
+    mkdir -p "$H/support/runtime-lib/$row" && cp "$src" "$H/support/runtime-lib/$row/"
+}
+norow() { echo "SKIP  $1: this host cannot build the row's libRuntime (a program that links an xc library shares it)"; }
+
 WANT='tally: 1 2 3'
 fail=0
 bad() { echo "FAIL  $*"; fail=$((fail+1)); }
@@ -89,14 +104,18 @@ run_x86() {
 before=$fail
 case "$(uname -s)-$(uname -m)" in
     Darwin-arm64)
+        if ! rowhere arm64; then norow arm64; else
         matrix arm64 libStLib.dylib stclient run_native
-        [ $fail = $before ] && echo "PASS  arm64: a static ivar is one per process across a library" ;;
+        [ $fail = $before ] && echo "PASS  arm64: a static ivar is one per process across a library"
+        fi ;;
     *)  echo "SKIP  arm64: needs a macOS arm64 host" ;;
 esac
 
 before=$fail
 HOST=${XTC_X86_HOST:-${XTC_LINUX_HOST:-}}
-if [ -n "$HOST" ] && ssh -o ConnectTimeout=8 -o BatchMode=yes "$HOST" true 2>/dev/null; then
+if [ -n "$HOST" ] && ! rowhere x86_64; then
+    norow x86_64
+elif [ -n "$HOST" ] && ssh -o ConnectTimeout=8 -o BatchMode=yes "$HOST" true 2>/dev/null; then
     RD=/tmp/xc-ststatics-$$
     matrix x86_64 libStLib.so stclient run_x86
     ssh "$HOST" "rm -rf $RD" </dev/null
@@ -106,11 +125,13 @@ else
 fi
 
 before=$fail
-if command -v wine >/dev/null 2>&1; then
+if ! command -v wine >/dev/null 2>&1; then
+    echo "SKIP  win64: no wine"
+elif ! rowhere win64; then
+    norow win64
+else
     matrix win64 libStLib.dll stclient.exe run_wine
     [ $fail = $before ] && echo "PASS  win64: a static ivar is one per process across a library (under wine)"
-else
-    echo "SKIP  win64: no wine"
 fi
 
 before=$fail
