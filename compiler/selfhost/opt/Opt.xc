@@ -601,6 +601,292 @@
         self.invalidateCfg(fn);
         }
 
+    // Each loop entered from one block outside it that does not end in a
+    // plain Branch (the exit test of the loop before it, a guard) is given
+    // a block of its own on that edge, placed before the header, which only
+    // branches on: the preheader the outliner needs. A C++ function read
+    // with its handlers has these, as clang wrote it; the rest of a program
+    // reaches the outliner through passes that leave its loops so. Those
+    // still empty afterwards come out again (ehJoinLoopEntries).
+    final void ehSplitLoopEntries(IRFunc* fn)
+        {
+        Array* loops = self.lrcLoops(fn);
+        Map* preds = self.lrcPredMap(fn);
+        Array* done = new Array();
+        for (u32 i = (u32)0; i < loops.count(); i = i + (u32)1)
+            {
+            LRCLoop* L = (LRCLoop*)loops.get(i);
+            IRBlock* H = L.header();
+            if (done.indexOf((Object*)H) != (u32)$FFFFFFFF)
+                continue;
+            done.add((Object*)H);
+            // The one block outside the loop that enters it, by one edge.
+            Map* inBody = new Map();
+            for (u32 b = (u32)0; b < L.body().count(); b = b + (u32)1)
+                inBody.set((Hashable*)L.body().get(b), L.body().get(b));
+            Array* hp = self.lrcPredsIn(preds, H);
+            IRBlock* P = (IRBlock*)0;
+            u32 edges = (u32)0;
+            for (u32 p = (u32)0; p < hp.count(); p = p + (u32)1)
+                {
+                IRBlock* pb = (IRBlock*)hp.get(p);
+                if (inBody.get((Hashable*)pb) != (Object*)0)
+                    continue;
+                edges = edges + (u32)1;
+                P = pb;
+                }
+            if (edges != (u32)1 || P.term() == (IRInsn*)0 || P.term().isOp(opBranch))
+                continue;
+            String* nm = String.withCString("ehp_");
+            nm.append(H.name() == (String*)0 ? String.withCString("h") : H.name());
+            IRBlock* e = new IRBlock(nm);
+            IRInsn* br = IRInsn.with(String.withCString("Branch"));
+            br.copyDbg(P.term());
+            br.add(IROperand.block(H));
+            e.setTerm(br);
+            IRInsn* t = P.term();
+            for (u32 k = (u32)0; k < t.ops().count(); k = k + (u32)1)
+                {
+                IROperand* o = (IROperand*)t.ops().get(k);
+                if (o.kind() == (u8)OPK_BLOCK && o.blk() == H)
+                    t.ops().set(k, (Object*)IROperand.block(e));
+                }
+            for (u32 pi = (u32)0; pi < H.phis().count(); pi = pi + (u32)1)
+                {
+                IRInsn* phi = (IRInsn*)H.phis().get(pi);
+                for (u32 j = (u32)0; j < phi.ops().count(); j = j + (u32)1)
+                    {
+                    IROperand* po = (IROperand*)phi.ops().get(j);
+                    if (po.kind() == (u8)OPK_BLOCK && po.blk() == P)
+                        phi.ops().set(j, (Object*)IROperand.block(e));
+                    }
+                }
+            fn.blocks().insert(self.blockIndex(fn, H), (Object*)e);
+            self.invalidateCfg(fn);
+            }
+        // And each way out of a loop into a block the code after it shares
+        // (the next loop's header, whose phis take a value on the edge from
+        // this one; a block with another way in) through a block of its own:
+        // the exit the outliner needs, with nothing of the next loop's in it.
+        loops = self.lrcLoops(fn);
+        preds = self.lrcPredMap(fn);
+        for (u32 i = (u32)0; i < loops.count(); i = i + (u32)1)
+            {
+            LRCLoop* L = (LRCLoop*)loops.get(i);
+            Map* inBody = new Map();
+            for (u32 b = (u32)0; b < L.body().count(); b = b + (u32)1)
+                inBody.set((Hashable*)L.body().get(b), L.body().get(b));
+            for (u32 b = (u32)0; b < L.body().count(); b = b + (u32)1)
+                {
+                IRBlock* B = (IRBlock*)L.body().get(b);
+                IRInsn* t = B.term();
+                if (t == (IRInsn*)0 || t.isInvoke() || !(t.isOp(opBranch) || t.isOp(opCondBranch)))
+                    continue;
+                for (u32 k = (u32)0; k < t.ops().count(); k = k + (u32)1)
+                    {
+                    IROperand* o = (IROperand*)t.ops().get(k);
+                    if (o.kind() != (u8)OPK_BLOCK || o.blk() == (IRBlock*)0 || inBody.get((Hashable*)o.blk()) != (Object*)0)
+                        continue;
+                    IRBlock* E = o.blk();
+                    if (E.name() != (String*)0 && E.name().hasPrefix(String.withCString("ehx_")))
+                        continue;
+                    u32 named = (u32)0;
+                    for (u32 j = (u32)0; j < t.ops().count(); j = j + (u32)1)
+                        if (((IROperand*)t.ops().get(j)).kind() == (u8)OPK_BLOCK && ((IROperand*)t.ops().get(j)).blk() == E)
+                            named = named + (u32)1;
+                    if (named != (u32)1 || (E.phis().count() == (u32)0 && self.lrcPredsIn(preds, E).count() == (u32)1))
+                        continue;
+                    String* nm = String.withCString("ehx_");
+                    nm.append(B.name() == (String*)0 ? String.withCString("b") : B.name());
+                    IRBlock* x = new IRBlock(nm);
+                    IRInsn* br = IRInsn.with(String.withCString("Branch"));
+                    br.copyDbg(t);
+                    br.add(IROperand.block(E));
+                    x.setTerm(br);
+                    t.ops().set(k, (Object*)IROperand.block(x));
+                    for (u32 pi = (u32)0; pi < E.phis().count(); pi = pi + (u32)1)
+                        {
+                        IRInsn* phi = (IRInsn*)E.phis().get(pi);
+                        for (u32 j = (u32)0; j < phi.ops().count(); j = j + (u32)1)
+                            {
+                            IROperand* po = (IROperand*)phi.ops().get(j);
+                            if (po.kind() == (u8)OPK_BLOCK && po.blk() == B)
+                                phi.ops().set(j, (Object*)IROperand.block(x));
+                            }
+                        }
+                    fn.blocks().insert(self.blockIndex(fn, B) + (u32)1, (Object*)x);
+                    self.invalidateCfg(fn);
+                    }
+                }
+            }
+        }
+
+    // A value a loop's blocks define that the code after it uses, and that
+    // needs nothing the loop computes: a constant (the reader puts a phi's
+    // constant in the block its edge leaves from, which may be the loop's
+    // header), or the address of an element or field of values from before
+    // the loop. Each use after the loop is given a copy of its own, made
+    // where it is used (for a phi, at the end of the block its edge leaves
+    // from, outside the loop now that ehSplitLoopEntries gave each loop exits
+    // of their own), so the loop leaves nothing for the code after it.
+    final void ehSinkLiveOuts(IRFunc* fn)
+        {
+        Array* loops = self.lrcLoops(fn);
+        for (u32 i = (u32)0; i < loops.count(); i = i + (u32)1)
+            {
+            LRCLoop* L = (LRCLoop*)loops.get(i);
+            Map* inBody = new Map();
+            for (u32 b = (u32)0; b < L.body().count(); b = b + (u32)1)
+                inBody.set((Hashable*)L.body().get(b), L.body().get(b));
+            Map* defOf = self.defMapAll(fn);
+            Map* defBlk = self.defBlockMap(fn);
+            for (u32 u = (u32)0; u < fn.blocks().count(); u = u + (u32)1)
+                {
+                IRBlock* U = (IRBlock*)fn.blocks().get(u);
+                if (inBody.get((Hashable*)U) != (Object*)0)
+                    continue;
+                for (u32 pi = (u32)0; pi < U.phis().count(); pi = pi + (u32)1)
+                    {
+                    IRInsn* phi = (IRInsn*)U.phis().get(pi);
+                    for (u32 k = (u32)0; k + (u32)1 < phi.ops().count(); k = k + (u32)2)
+                        {
+                        IROperand* bo = (IROperand*)phi.ops().get(k);
+                        IROperand* vo = (IROperand*)phi.ops().get(k + (u32)1);
+                        if (bo.kind() != (u8)OPK_BLOCK || vo.kind() != (u8)OPK_USE || bo.blk() == (IRBlock*)0
+                            || inBody.get((Hashable*)bo.blk()) != (Object*)0)
+                            continue;
+                        IRValue* nv = self.ehSinkCopy(vo.val(), inBody, defOf, defBlk, bo.blk(), true);
+                        if (nv != (IRValue*)0)
+                            phi.ops().set(k + (u32)1, (Object*)IROperand.useVal(nv));
+                        }
+                    }
+                Array* all = new Array();
+                all.addAll(U.insns());
+                if (U.term() != (IRInsn*)0)
+                    all.add((Object*)U.term());
+                for (u32 n = (u32)0; n < all.count(); n = n + (u32)1)
+                    {
+                    IRInsn* x = (IRInsn*)all.get(n);
+                    for (u32 k = (u32)0; k < x.ops().count(); k = k + (u32)1)
+                        {
+                        IROperand* o = (IROperand*)x.ops().get(k);
+                        if (o.kind() != (u8)OPK_USE || o.val() == (IRValue*)0)
+                            continue;
+                        IRValue* nv = self.ehSinkCopy(o.val(), inBody, defOf, defBlk, U, false);
+                        if (nv != (IRValue*)0)
+                            x.ops().set(k, (Object*)IROperand.useVal(nv));
+                        }
+                    }
+                }
+            }
+        }
+
+    // A copy of v made in `at` (at its end, before the branch, or at its
+    // start), when the loop defines v and v needs nothing else the loop
+    // computes; else 0.
+    final IRValue* ehSinkCopy(IRValue* v, Map* inBody, Map* defOf, Map* defBlk, IRBlock* at, bool atEnd)
+        {
+        IRBlock* db = (IRBlock*)defBlk.get((Hashable*)v);
+        IRInsn* d = (IRInsn*)defOf.get((Hashable*)v);
+        if (db == (IRBlock*)0 || d == (IRInsn*)0 || inBody.get((Hashable*)db) == (Object*)0 || d.memRes() != (IRValue*)0)
+            return (IRValue*)0;
+        if (!(d.isOp(opConst) || d.isOp(opElementAddr) || d.isOp(opFieldAddr)))
+            return (IRValue*)0;
+        // Its operands: from before the loop, or constants the loop makes
+        // (copied too, before it).
+        Map* vmap = new Map();
+        Array* pre = new Array();
+        for (u32 k = (u32)0; k < d.ops().count(); k = k + (u32)1)
+            {
+            IROperand* o = (IROperand*)d.ops().get(k);
+            if (o.kind() != (u8)OPK_USE || o.val() == (IRValue*)0)
+                continue;
+            IRBlock* ob = (IRBlock*)defBlk.get((Hashable*)o.val());
+            if (ob == (IRBlock*)0 || inBody.get((Hashable*)ob) == (Object*)0)
+                continue;
+            IRInsn* od = (IRInsn*)defOf.get((Hashable*)o.val());
+            if (od == (IRInsn*)0 || !od.isOp(opConst))
+                return (IRValue*)0;
+            pre.add((Object*)self.vecCloneInsn(od, vmap, new Map()));
+            }
+        IRInsn* cl = self.vecCloneInsn(d, vmap, new Map());
+        pre.add((Object*)cl);
+        u32 pos = atEnd ? at.insns().count() : (u32)0;
+        for (u32 k = (u32)0; k < pre.count(); k = k + (u32)1)
+            at.insns().insert(pos + k, pre.get(k));
+        return cl.res();
+        }
+
+    // The blocks ehSplitLoopEntries made that are still empty come out: the
+    // block before goes straight to the loop again, or the loop straight to
+    // what follows it.
+    final void ehJoinLoopEntries(IRFunc* fn)
+        {
+        Array* gone = new Array();
+        for (u32 b = (u32)0; b < fn.blocks().count(); b = b + (u32)1)
+            {
+            IRBlock* e = (IRBlock*)fn.blocks().get(b);
+            if (e.name() == (String*)0 || !(e.name().hasPrefix(String.withCString("ehp_")) || e.name().hasPrefix(String.withCString("ehx_")))
+                || e.phis().count() != (u32)0 || e.insns().count() != (u32)0 || e.term() == (IRInsn*)0
+                || !e.term().isOp(opBranch) || e.term().ops().count() != (u32)1)
+                continue;
+            IRBlock* d = ((IROperand*)e.term().ops().get((u32)0)).blk();
+            // Its one predecessor, by one edge, and one that does not reach
+            // the target by another (a phi would have two entries for it).
+            IRBlock* p = (IRBlock*)0;
+            u32 edges = (u32)0;
+            bool direct = false;
+            for (u32 q = (u32)0; q < fn.blocks().count(); q = q + (u32)1)
+                {
+                IRBlock* qb = (IRBlock*)fn.blocks().get(q);
+                IRInsn* qt = qb.term();
+                if (qt == (IRInsn*)0)
+                    continue;
+                for (u32 j = (u32)0; j < qt.ops().count(); j = j + (u32)1)
+                    {
+                    IROperand* o = (IROperand*)qt.ops().get(j);
+                    if (o.kind() == (u8)OPK_BLOCK && o.blk() == e)
+                        {
+                        edges = edges + (u32)1;
+                        p = qb;
+                        }
+                    }
+                }
+            if (edges != (u32)1 || d == (IRBlock*)0)
+                continue;
+            IRInsn* pt = p.term();
+            for (u32 j = (u32)0; j < pt.ops().count(); j = j + (u32)1)
+                {
+                IROperand* o = (IROperand*)pt.ops().get(j);
+                if (o.kind() == (u8)OPK_BLOCK && o.blk() == d)
+                    direct = true;
+                }
+            if (direct)
+                continue;
+            for (u32 j = (u32)0; j < pt.ops().count(); j = j + (u32)1)
+                {
+                IROperand* o = (IROperand*)pt.ops().get(j);
+                if (o.kind() == (u8)OPK_BLOCK && o.blk() == e)
+                    pt.ops().set(j, (Object*)IROperand.block(d));
+                }
+            for (u32 pi = (u32)0; pi < d.phis().count(); pi = pi + (u32)1)
+                {
+                IRInsn* phi = (IRInsn*)d.phis().get(pi);
+                for (u32 j = (u32)0; j < phi.ops().count(); j = j + (u32)1)
+                    {
+                    IROperand* po = (IROperand*)phi.ops().get(j);
+                    if (po.kind() == (u8)OPK_BLOCK && po.blk() == e)
+                        phi.ops().set(j, (Object*)IROperand.block(p));
+                    }
+                }
+            gone.add((Object*)e);
+            }
+        for (u32 i = (u32)0; i < gone.count(); i = i + (u32)1)
+            fn.blocks().removeAt(self.blockIndex(fn, (IRBlock*)gone.get(i)));
+        if (gone.count() != (u32)0)
+            self.invalidateCfg(fn);
+        }
+
     // The split blocks still empty (no phi, no instruction, a branch on)
     // come out again: the Invoke goes straight to the branch's target.
     final void ehJoinNormalEdges(IRFunc* fn)
@@ -805,7 +1091,30 @@
             _cpFuseChecked = new Map();
             _cpFuseCopies = new Map();
             self.cpFuseLoops(m);
+            // The functions with handlers (held out, Opt.run) have their
+            // loops judged too: each Invoke's normal edge through a block of
+            // its own, so a loop after a call that may throw is entered from a
+            // Branch, and so is every loop entered from another's exit test
+            // (ehSplitLoopEntries); a loop with a handler inside it stays (ppHandlerIn). The
+            // blocks made are the module's; the held functions go back out.
+            Array* heldIn = _held;
+            if (heldIn != (Array*)0)
+                for (u32 h = (u32)0; h < heldIn.count(); h = h + (u32)1)
+                    {
+                    self.ehSplitNormalEdges((IRFunc*)heldIn.get(h));
+                    self.ehSplitLoopEntries((IRFunc*)heldIn.get(h));
+                    self.ehSinkLiveOuts((IRFunc*)heldIn.get(h));
+                    m.funcs().add(heldIn.get(h));
+                    }
             self.parProposeOutline(m);
+            if (heldIn != (Array*)0)
+                for (u32 h = (u32)0; h < heldIn.count(); h = h + (u32)1)
+                    {
+                    IRFunc* hf = (IRFunc*)heldIn.get(h);
+                    m.funcs().removeAt(m.funcs().indexOf((Object*)hf));
+                    self.ehJoinLoopEntries(hf);
+                    self.ehJoinNormalEdges(hf);
+                    }
             _ppOutlined = true;
             self.libFallback(m, true);
             // No block made: the runtime the C path lowered for the blocks
@@ -1200,6 +1509,18 @@
             }
         _dfeReach = Map.withCapacity((u32)64);
         _dfeSlotsDone = new Map();
+        // The functions with handlers, held out while the passes run
+        // (Opt.run), are the program's too: what they call stays (a block the
+        // outliner made of one of their loops).
+        if (_held != (Array*)0)
+            for (u32 i = (u32)0; i < _held.count(); i = i + (u32)1)
+                {
+                IRFunc* hf = (IRFunc*)_held.get(i);
+                if (hf.name() != 0 && _dfeFns.get((Hashable*)hf.name()) == (Object*)0)
+                    _dfeFns.set((Hashable*)hf.name(), (Object*)hf);
+                if (hf.name() != 0)
+                    self.seed(m, reachable, work, hf.name());
+                }
 
         // `main` is the canonical entry, and a load-time constructor is a root
         // even though nothing calls it: the backend emits the constructor list
