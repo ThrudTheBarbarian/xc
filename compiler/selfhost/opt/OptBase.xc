@@ -107,10 +107,17 @@ bool gOptOutline;
 // (the explicit speed goal xc's parser scan asks for; C has no :goal or #goal).
 bool gOptOutlineFloatSum;
 
+// The blocks the outliner makes keep precise float maths on the GPU: a C or
+// C++ build without -fgoal=speed, whose results must be clang's. Their
+// kernels then divide, take roots and keep subnormals as the CPU does. xc's
+// par auto keeps the speed goal its blocks have always had.
+bool gOptOutlinePrecise;
+
 // The three switches above, as functions: a file compiled against Opt's
 // interface (the split build) sees functions, not globals.
 bool optOutline(void) { return gOptOutline; }
 bool optOutlineFloatSum(void) { return gOptOutlineFloatSum; }
+bool optOutlinePrecise(void) { return gOptOutlinePrecise; }
 // The globals as functions, for the files compiled against this one's
 // interface (a global is not in an interface).
 bool optPromoteScalars(void) { return gOptPromoteScalars; }
@@ -131,6 +138,7 @@ void optRoundCap(u8* pass, u32 cap, IRFunc* fn)
 }
 void optSetOutline(bool b) { gOptOutline = b; }
 void optSetOutlineFloatSum(bool b) { gOptOutlineFloatSum = b; }
+void optSetOutlinePrecise(bool b) { gOptOutlinePrecise = b; }
 void optSetPromoteScalars(bool b) { gOptPromoteScalars = b; }
 void optSetParKernelHook(ParKernelHook* h) { gParKernelHook = h; }
 // A whole program (not -c, not -S): when the outliner lifts no loop, the
