@@ -1303,7 +1303,7 @@ class Par
 #if ARCH_wasm32
             ParDevice.setHardware(Par.gpuIdentity(), new String());
 #else
-            ParDevice.setHardware(Par.gpuIdentity(), ParTiles.identities());
+            ParDevice.setHardware(Par.gpuIdentity(), ParDevice.workerIds(Par.gpuIdentity()));
         // Several devices on one tile queue (par-tiles-and-devices.md step
         // 3): every block when XC_PAR_WORKERS names the workers, else when
         // auto finds the GPUs (3) or every device (4) the fastest. Not on

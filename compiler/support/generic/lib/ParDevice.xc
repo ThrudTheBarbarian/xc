@@ -1200,6 +1200,96 @@ class ParDevice
         return true;
         }
 
+#if !ARCH_wasm32
+    // The tile pool's worker identities for the hardware key, without starting
+    // the pool when it can be helped (#1616). Starting it opens every GPU API
+    // the machine has (CUDA's workers, then Vulkan only to read its device's
+    // name), which a one-shot program paid even when its blocks ran on the
+    // GPU it had already opened. So the key takes the identities the last
+    // started pool had, kept in the store as par.workers.last with the GPU
+    // identity they were seen with, while that GPU is the one open now; with
+    // none kept, or another GPU, the pool is started as before. Whenever the
+    // pool does start, workersStarted() puts its own list in their place.
+    static String* _workersUsed;    // the identities the key was built from
+    static String* workerIds(String* gpu)
+        {
+        // A started pool knows its identities; XC_PAR_WORKERS names a set of
+        // its own (the user's, not the machine's), keyed as it is and never
+        // kept as the machine's list.
+        if (ParTiles.started() || ParTiles.explicit())
+            return ParTiles.identities();
+        Settings* st = store();
+        if (st != (Settings*)0)
+            {
+            String* kept = st.get(String.withCString("par.workers.last"));
+            String* mine = String.withString(gpu);
+            mine.appendCString("|");
+            if (kept != (String*)0 && kept.hasPrefix(mine))
+                {
+                _workersUsed = kept.substringBytes(mine.byteLength(), kept.byteLength() - mine.byteLength());
+                countWorkers(_workersUsed);
+                return _workersUsed;
+                }
+            }
+        return ParTiles.identities();    // starts the pool; workersStarted keeps its list
+        }
+
+    // The GPU and remote workers in a kept list, as ParTiles.count() tells
+    // them for a started pool: auto tries the GPUs together, every device and
+    // a remote GPU only where there are such workers, so a key from the kept
+    // list keeps those trials. Running one starts the pool, and a kept list
+    // that no longer holds (a card gone) is then corrected (workersStarted).
+    static void countWorkers(String* ids)
+        {
+        u32 gpus = (u32)0, remotes = (u32)0, at = (u32)0;
+        while (at < ids.byteLength())
+            {
+            u32 end = at;
+            while (end < ids.byteLength() && ids.byteAt(end) != (u8)',')
+                end = end + (u32)1;
+            String* id = ids.substringBytes(at, end - at);
+            if (id.byteLength() > (u32)0 && !id.equals(String.withCString("cpu")))
+                gpus = gpus + (u32)1;
+            if (id.hasPrefix(String.withCString("remote:")))
+                remotes = remotes + (u32)1;
+            at = end + (u32)1;
+            }
+        gParGpuWorkers = gpus;
+        gParRemoteWorkers = remotes;
+        }
+
+    // The pool has started and these are its identities: kept for the next
+    // run's key, and, when the key was built from a kept list that differs (a
+    // card gone or added since), the key is built again from these, so the
+    // blocks read their learned choices under the right one (the provisional
+    // key's path, #1549).
+    static void workersStarted(String* ids)
+        {
+        String* gpu = Par.gpuIdentity();
+        Settings* st = store();
+        if (st != (Settings*)0)
+            {
+            String* now = String.withString(gpu);
+            now.appendCString("|");
+            now.append(ids);
+            String* key = String.withCString("par.workers.last");
+            String* was = st.get(key);
+            if (was == (String*)0 || !was.equals(now))
+                {
+                st.set(key, now);
+                st.save();
+                }
+            }
+        if (_workersUsed != (String*)0 && !_workersUsed.equals(ids) && _hw != (String*)0)
+            {
+            _workersUsed = (String*)0;
+            _hwProv = true;
+            setHardware(gpu, ids);
+            }
+        }
+
+#endif
+
     // The GPU's identity from its runtime ("" for none) and the tile queue's
     // workers (sorted, "" where there is no queue): the hardware key, so a
     // box with a second card learns apart from the same box with one.
