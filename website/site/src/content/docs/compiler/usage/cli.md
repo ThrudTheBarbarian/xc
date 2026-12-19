@@ -143,8 +143,9 @@ runtime is still compiled into each program. An Android app's APK
 (`--emit-apk`) carries `libRuntime.so` beside the app's own library.
 
 On Windows, a program that links no xc library carries its runtime itself, so
-it stays a single `.exe` you can copy anywhere. A DLL, and a program that links
-one, take `libRuntime.dll`. Windows has no run path, so xcc writes a copy of
+it stays a single `.exe` you can copy anywhere. A DLL takes `libRuntime.dll`,
+and so does a program that can load xc code: one that links an xc library, or
+imports `Plugin.xc` to load plugins at run time. Windows has no run path, so xcc writes a copy of
 `libRuntime.dll` beside each of them, where Windows looks first. A Windows link
 of objects (`.o` files, `-flto` too) carries the runtime in the program, so it
 is refused when its objects import an xc library: build that program from its

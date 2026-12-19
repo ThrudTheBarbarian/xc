@@ -29,6 +29,11 @@
 #   x86_64  built here (with the row's libRuntime, built for the test when
 #           this tree has none), run here on an x86-64 Linux host, else on
 #           $XTC_X86_HOST / $XTC_LINUX_HOST when reachable
+#
+# A program that can load xc code at run time shares the runtime too: one that
+# imports Plugin (tests/bundle/plughost.xc) links libRuntime on every target,
+# win64's included, though it links no xc library. On win64 under wine, a
+# signed bundle is then loaded into it and called.
 XC_PLAT=${XC_PLAT:-$( [ "$(uname -s)" = Darwin ] && echo osx || echo linux )}
 _root=$(git -C "$(dirname "$0")" rev-parse --show-toplevel 2>/dev/null)
 [ -f "$_root/tools/build-env.sh" ] && . "$_root/tools/build-env.sh"
@@ -249,6 +254,47 @@ for lto in "" -flto; do
     done
 done
 [ $fail = $before ] && echo "PASS  win64: one runtime with a library ($WHERE)"
+
+# plughost <target> <runtime file name> <output>: a program that imports
+# Plugin, from both compilers, links libRuntime (and on win64 has the copy
+# beside it); the two compilers' programs are the same.
+plughost() {
+    local arch=$1 rt=$2 out=$3 A d
+    for A in xcc xcc-xc; do
+        d="$TMP/$arch/plug-$A"; mkdir -p "$d"
+        ( cd "$d" && "$BIN/$A" -A "$arch" -H "$(homefor "$arch")" -q -o "$out" "$ROOT/tests/bundle/plughost.xc" ) \
+            || { bad "$arch: $A could not build a program that imports Plugin"; continue; }
+        grep -q "${rt//./\\.}" "$d/$out" || bad "$arch: $A's program that imports Plugin does not link $rt"
+    done
+    [ "$arch" = win64 ] && for A in xcc xcc-xc; do
+        cmp -s "$TMP/win64/plug-$A/libRuntime.dll" "$(rowlib win64)" \
+            || bad "win64: $A did not copy libRuntime.dll beside a program that imports Plugin"
+    done
+    samefiles "$TMP/$arch/plug-xcc" "$TMP/$arch/plug-xcc-xc" "$out" \
+        || bad "$arch: the two compilers' programs that import Plugin differ"
+}
+before=$fail
+case "$(uname -s)-$(uname -m)" in
+    Darwin-arm64) plughost arm64 libRuntime.dylib plughost ;;
+esac
+plughost x86_64 libRuntime.so plughost
+plughost android libRuntime.so plughost
+plughost win64 libRuntime.dll plughost.exe
+# …and under wine, a signed bundle loaded into it shares that runtime: the
+# plugin imports libRuntime.dll, which the process has already.
+if command -v wine >/dev/null 2>&1 && [ -e "$TMP/win64/plug-xcc/plughost.exe" ]; then
+    d="$TMP/win64/plug-xcc"
+    ( cd "$d" && "$BIN/xcc-xc" --bundle spice --bundle-key "$TMP/win64/key" --bundle-name spice -A win64 \
+          -H "$(homefor win64)" -q -o "$TMP/win64/spice.dll" "$ROOT/tests/bundle/spice.xc" >/dev/null ) \
+        || bad "win64: could not build the spice bundle"
+    got=$(cd "$d" && XCC_PLUGIN_STORE="$d/store" WINEDLLOVERRIDES="winedbg.exe=d" WINEDEBUG=-all \
+          wine ./plughost.exe spice yes 2>/dev/null | tr -d '\r')
+    case "$got" in
+        *"run -> 17"*) ;;
+        *) bad "win64: a plugin loaded into a program that imports Plugin did not run:"; echo "$got" | sed 's/^/        /' ;;
+    esac
+fi
+[ $fail = $before ] && echo "PASS  a program that imports Plugin shares libRuntime"
 
 [ $fail = 0 ] && echo "one-runtime: PASS" || echo "one-runtime: $fail failure(s)"
 exit $((fail > 0))

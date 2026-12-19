@@ -1818,6 +1818,18 @@ static NSString* libraryAbiId(NSString* output)
         [_diagnostics truncateToCount:diagMark];
         return [self frontendPassForFile:inputFile];
         }
+    // A program that can load xc code at run time shares the runtime with it:
+    // one that imports Plugin, as one that imports an xc library (below).
+    // Only win64 has it pending; elsewhere a program takes it already. As the
+    // port.
+    if (expanded && !_diagnostics.hasFatalError && _options.pendingRuntimeLibFile.length
+        && !_options.runtimeLibFile.length && [pp.stdlibFiles.allValues containsObject:@"Plugin.xc"])
+        {
+        [_options takePendingRuntime];
+        _tookPendingRuntime = YES;
+        [_diagnostics truncateToCount:diagMark];
+        return [self frontendPassForFile:inputFile];
+        }
     _goalDirective = pp.goalDirective;
     _libraryFiles = pp.libraryFiles;
     _preludeFiles = pp.preludeFiles;

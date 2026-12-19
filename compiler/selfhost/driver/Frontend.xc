@@ -784,6 +784,16 @@ class FeOptions
             }
         }
 
+    // Whether the unit imported the standard library's Plugin.xc: it can load
+    // xc code at run time.
+    static bool importsPlugin(Preprocessor* pp)
+        {
+        Array* names = pp.stdImports();
+        for (u32 i = (u32)0; i < names.count(); i = i + (u32)1)
+            if (((String*)names.get(i)).equals(String.withCString("Plugin.xc")))
+                return true;
+        return false;
+        }
     static IRModule* lowerUnit(FeOptions* o)
         {
         resolveIncludePaths(o);
@@ -829,6 +839,16 @@ class FeOptions
                 o.preProvided().add(pp.lateProvided().get(k));
             for (u32 k = (u32)0; k < pp.lateCarried().count(); k = k + (u32)1)
                 o.preCarried().add(pp.lateCarried().get(k));
+            return Frontend.lowerUnit(o);
+            }
+        // A program that can load xc code at run time shares the runtime with
+        // it: one that imports Plugin, as one that imports an xc library
+        // (below). Only win64 has it pending; elsewhere a program takes it
+        // already. As the reference.
+        if (pp.errors().count() == (u32)0 && o.pendingRuntimeLibFile() != (String*)0
+            && o.runtimeLibFile() == (String*)0 && Frontend.importsPlugin(pp))
+            {
+            o.takePendingRuntime();
             return Frontend.lowerUnit(o);
             }
         // What this pass says before the parse is held here and printed after
