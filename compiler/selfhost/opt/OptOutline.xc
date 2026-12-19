@@ -5124,7 +5124,11 @@
 
         // gpuSource(): the placeholder the printers fill: the tag, `auto;`,
         // and each reduction as `<field>=<op>;`, as the parser writes them.
-        String* tagText = String.withFormat("__XC_PAR_FAST_o%u%s__auto;", _ppOutN, optModTag().cString());
+        // The tag gives the block's goal: speed (fast maths on the GPU), or,
+        // in a C or C++ build without -fgoal=speed, accuracy, so the kernels
+        // give clang's answer (a float division rounds as the CPU's does).
+        String* tagText = String.withFormat(optOutlinePrecise() ? "__XC_PAR_MSL_o%u%s__auto;" : "__XC_PAR_FAST_o%u%s__auto;",
+                                            _ppOutN, optModTag().cString());
         for (u32 i = (u32)0; i < reds.count(); i = i + (u32)1)
             tagText.append(String.withFormat("%u=%s;", (u32)3 + nIn + i, ppRedWord((String*)redOps.get(i)).cString()));
         Array* tagBytes = new Array();
