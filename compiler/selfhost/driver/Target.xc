@@ -31,6 +31,7 @@ class TargetRow
     bool _compact;      // `new C` gets the 8-byte instance header (compact-object-header.md)
     u32 _loopAlign;     // arm64: loop heads on 2^n bytes, 0 none (5 on Apple's cores; as the reference)
     bool _rotateChain;  // arm64: loops whose test is a short-circuit chain rotate (not on Apple's cores; as the reference)
+    bool _runpath;      // an ELF image records DT_RUNPATH: $ORIGIN, then each needed library's directory (#1618)
     String* _appleSdk;  // macosx, iphoneos, iphonesimulator, or 0: frameworks are on exactly when set
     Array* _parKernels; // of String*: the par kernel forms its runtime runs (metal, ptx, spirv, wgsl)
     String* _matmul;    // the matrix-multiply kernels: sme, x86, or 0
@@ -90,6 +91,8 @@ class TargetRow
     TargetRow* withLoopAlign(u32 p2) { _loopAlign = p2; return self; }
     bool rotateChain(void) { return _rotateChain; }
     TargetRow* withRotateChain(void) { _rotateChain = true; return self; }
+    bool runpath(void) { return _runpath; }
+    TargetRow* withRunpath(void) { _runpath = true; return self; }
     String* appleSdk(void) { return _appleSdk; }
     Array* parKernels(void) { return _parKernels; }
     String* matmul(void) { return _matmul; }
@@ -323,6 +326,8 @@ class TargetRow
             s.appendFormat("runtime %s %s\n", _crt.cString(), _runtime.cString());
         if (_interp != (String*)0)
             s.appendFormat("interp %s\n", _interp.cString());
+        if (_runpath)
+            s.appendCString("runpath\n");
         if (_needed.count() > (u32)0)
             {
             s.appendCString("needed");
@@ -379,11 +384,11 @@ class Targets
         t.add((Object*)TargetRow.make("arm64-android", "arm64", (u32)0, "android", "", "bionic", "android", "arm64", "arm64", "arm64", "android", "aapcs64", false, "", "spirv", "", "elf-pie", "crt-android.s", "rt-android.s", "/system/bin/linker64", "libc.so libm.so libdl.so", "android-arm64", "so", "", "", true,
                                       "android aarch64-linux-android").withRotateChain());
         t.add((Object*)TargetRow.make("arm64-linux", "arm64", (u32)0, "linux", "", "glibc", "arm64-linux", "arm64", "arm64", "arm64", "linux-arm64", "aapcs64", false, "", "spirv", "neon", "elf-pie", "crt-glibc.s", "rt-glibc.s", "/lib/ld-linux-aarch64.so.1", "libc.so.6 libm.so.6", "linux-arm64", "so", "", "aarch64-linux-gnu", true,
-                                      "aarch64-linux-gnu arm64-linux-gnu aarch64-unknown-linux-gnu").withRotateChain().withLoopAlign((u32)5));
+                                      "aarch64-linux-gnu arm64-linux-gnu aarch64-unknown-linux-gnu").withRotateChain().withLoopAlign((u32)5).withRunpath());
         t.add((Object*)TargetRow.make("x86_64-linux", "x86_64", (u32)0, "linux", "", "glibc", "x86_64", "x86_64", "x86_64", "x86_64", "", "sysv", false, "", "ptx spirv", "x86", "elf-dyn", "", "", "", "", "linux-x86_64", "so dylib", "", "x86_64-linux-gnu", true,
-                                      "x86_64 x86-64 amd64 x86_64-linux-gnu x86_64-pc-linux-gnu"));
+                                      "x86_64 x86-64 amd64 x86_64-linux-gnu x86_64-pc-linux-gnu").withRunpath());
         t.add((Object*)TargetRow.make("x86_64-linux-musl", "x86_64", (u32)0, "linux", "", "musl", "x86_64", "x86_64", "x86_64", "x86_64", "", "sysv", false, "", "", "x86", "elf-static", "", "", "", "", "linux-x86_64", "so dylib", "", "x86_64-linux-musl", true,
-                                      "x86_64-pc-linux-musl"));
+                                      "x86_64-pc-linux-musl").withRunpath());
         t.add((Object*)TargetRow.make("x86_64-windows", "x86_64", (u32)0, "windows", "", "msvcrt", "win64", "win64", "win64", "win64 x86_64", "", "win64", false, "", "ptx spirv", "", "pe", "", "", "", "", "windows-x86_64", "dll dll.a a", "", "x86_64-w64-windows-gnu", true,
                                       "win64 windows x86_64-w64-mingw32 x86_64-w64-windows-gnu x86_64-pc-windows-gnu"));
         t.add((Object*)TargetRow.make("armv7-xtos", "armv7", (u32)0, "xtos", "", "xtos", "arm9", "arm9", "arm9", "arm9", "", "aapcs-vfp", false, "", "", "", "elf32-dyn", "", "", "", "", "xtos-arm9", "so dylib", "", "", false,

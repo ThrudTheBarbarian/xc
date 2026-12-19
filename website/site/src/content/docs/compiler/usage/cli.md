@@ -114,12 +114,21 @@ linker or `clang`.
 | Flag | Effect |
 |------|--------|
 | `--emit-lib` | Emit a **shared library** instead of an executable, together with a sibling `.xtc.iface` describing the classes, protocols, structs and enums it exports. Implies `-fpic`. On `-A x86_64` the library links against glibc, as an executable does: each `-l` library it names becomes one of its dependencies, so a program that imports it loads them too, and it exports only its own API. A program that imports it links against glibc. |
-| `-L <path>` | Add a search path for `#import <Lib>`, which resolves to `lib<Lib>.so` and reads its interface (or, for a C library, its DWARF). Repeatable. The long form is `--library-path`. |
+| `-L <path>` | Add a search path for `#import <Lib>`, which resolves to `lib<Lib>.so` and reads its interface (or, for a C library, its DWARF), and for `-l<name>`. Repeatable. The long form is `--library-path`. |
 
 ```bash
 xcc --emit-lib -o libXtg.so xtg.xc      # build the library
 xcc -L . -o app app.xc                  # build a client against it
 ```
+
+**Where a program finds its libraries at run time.** On Linux (x86-64 and arm64), a
+program or library records a search path (its `RUNPATH`): first `$ORIGIN`, the
+directory the image itself is in, then the directory each shared library it needs was
+linked from: a library it imports with `#import <Lib>`, one named with `-l<name>` or
+by path, and `libRuntime`. A library beside the program is found wherever the two are
+copied, and the others are found where they were on the build machine. An image that
+needs no shared library records no search path. macOS records the same directories
+after `@loader_path`. Android images record none: an APK carries its libraries.
 
 `#import <Lib>` type-checks the client against the **actual binary**, so there is no
 header to fall out of sync. It also works on a plain **C** `.so`, whose DWARF

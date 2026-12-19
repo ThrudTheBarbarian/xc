@@ -2010,20 +2010,49 @@ static NSString *androidNeededCsvWithImports(XTCommandLineOptions *opts, NSStrin
     return androidNeededCsv(opts, [all componentsJoinedByString:@","]);
 }
 
-// arm64 Linux: the libraries the program imported are found beside it
-// ($ORIGIN) or where each was linked from, as the x86-64 glibc link has them;
-// "-" (none) when it imports none, and always for android, whose images carry
-// no DT_RUNPATH.
-static NSString *arm64ElfRunpath(XTTarget *row, NSArray<NSString *> *neededLibs) {
-    if (![row.os isEqualToString:@"linux"]) return @"-";
-    NSMutableArray<NSString *> *dirs = [NSMutableArray array];
-    for (NSString *lib in neededLibs) {
-        if (![lib hasSuffix:@".so"]) continue;
-        NSString *dir = [lib stringByDeletingLastPathComponent];
-        if (dir.length && ![dirs containsObject:dir]) [dirs addObject:dir];
+// The runpath entry for a shared library at `lib`: the directory it was
+// linked from, `./` dropped and `/private/` too where the rest names the same
+// place (bug 629). As the port's runpathDir.
+static NSString *runpathDir(NSString *lib) {
+    NSString *p = [lib stringByDeletingLastPathComponent];
+    while ([p hasPrefix:@"./"]) p = [p substringFromIndex:2];
+    if ([p isEqualToString:@"."]) return @"";
+    if (![p hasPrefix:@"/private/"]) return p;
+    NSString *rest = [p substringFromIndex:8];
+    return [[NSFileManager defaultManager] fileExistsAtPath:rest] ? rest : p;
+}
+
+// An ELF image's DT_RUNPATH entries, on a row that records one (runpath: the
+// Linux rows; android images carry none): $ORIGIN, then the directory of each
+// shared library in `libs` (the image's DT_NEEDED order: imported xc
+// libraries, those its objects import, -l and .so inputs, libRuntime), each
+// once. nil when it needs none. One rule for programs and libraries on every
+// such row (#1618). As the port's elfRunpath.
+static NSArray<NSString *> * _Nullable elfRunpathEntries(XTTarget *row, NSArray<NSString *> *libs) {
+    if (!row.runpath) return nil;
+    NSMutableArray<NSString *> *rp = [NSMutableArray arrayWithObject:@"$ORIGIN"];
+    BOOL any = NO;
+    for (NSString *lib in libs) {
+        if (![lib hasSuffix:@".so"] && [lib rangeOfString:@".so."].location == NSNotFound) continue;
+        any = YES;
+        NSString *dir = runpathDir(lib);
+        if (dir.length && ![rp containsObject:dir]) [rp addObject:dir];
     }
-    if (!dirs.count) return @"-";
-    return [@"$ORIGIN:" stringByAppendingString:[dirs componentsJoinedByString:@":"]];
+    return any ? rp : nil;
+}
+
+// …as one string for the arm64 linker, "-" for none.
+static NSString *elfRunpath(XTTarget *row, NSArray<NSString *> *libs) {
+    NSArray<NSString *> *rp = elfRunpathEntries(row, libs);
+    return rp ? [rp componentsJoinedByString:@":"] : @"-";
+}
+
+// …as -rpath arguments for the x86-64 linker, which joins them in order.
+static void addElfRunpathArgs(NSMutableArray<NSString *> *args, XTTarget *row, NSArray<NSString *> *libs) {
+    for (NSString *e in elfRunpathEntries(row, libs) ?: @[]) {
+        [args addObject:@"-rpath"];
+        [args addObject:e];
+    }
 }
 
 // arm64 Linux: the symbols an executable may import, as a file the linker
@@ -2272,7 +2301,7 @@ static int linkAndroidSelfHost(const char *argv0, XTCommandLineOptions *opts,
                             androidNeededCsvWithImports(opts, [lrow.needed componentsJoinedByString:@","],
                                                         neededLibs),
                             combinedPath, outPath, @"-", lrow.interp ?: @"-",
-                            arm64ElfRunpath(lrow, neededLibs), known]);
+                            elfRunpath(lrow, neededLibs), known]);
     if (!opts.verbose) [fm removeItemAtPath:combinedPath error:NULL];
     if (rc == 0 && !opts.quiet)
         fprintf(stderr, "xcc: %s aarch64 ELF (self-hosted, no clang) -> '%s'%s\n",
@@ -2365,7 +2394,7 @@ static int linkAndroidShared(const char *argv0, XTCommandLineOptions *opts,
     int rc = runChild(ln, @[@"--android", @"so", soname, exportsPath,
                             androidNeededCsvWithImports(opts, [lrow.needed componentsJoinedByString:@","],
                                                         neededLibs),
-                            elfPath, outPath, ifacePath, @"-", arm64ElfRunpath(lrow, neededLibs)]);
+                            elfPath, outPath, ifacePath, @"-", elfRunpath(lrow, neededLibs)]);
     const char *tname = [lrow.os isEqualToString:@"android"] ? "android" : lrow.name.UTF8String;
     if (rc != 0) {
         fprintf(stderr, "xcc: error: %s shared-library link failed\n", tname);
@@ -3409,24 +3438,25 @@ static int linkX86_64Glibc(const char *argv0, XTCommandLineOptions *opts, NSStri
     [args addObject:stubPath];
     [args addObject:asmPath];
     if (objects) [args addObjectsFromArray:objects];
+    NSUInteger userFrom = args.count;
     if (!x86GlibcLinkInputs(opts, fm, args)) return 1;
+    // The -l and .so inputs, in DT_NEEDED order before the imported libraries.
+    NSMutableArray<NSString *> *sos = [NSMutableArray array];
+    for (NSUInteger k = userFrom; k < args.count; k++)
+        if ([args[k] hasSuffix:@".so"] || [args[k] rangeOfString:@".so."].location != NSNotFound)
+            [sos addObject:args[k]];
     // libgcc as a pool: the helpers C compiled by gcc or clang calls where the
     // ISA has no instruction (__udivti3, Mbed TLS's 128-bit divide). A member
     // joins only when something still needs it.
     { NSString *gcc = x86MuslLibgcc(support); if (gcc) [args addObject:gcc]; }
     // Libraries the program #imported (xc-built .so files): DT_NEEDED, found
-    // beside the program or where they were linked from.
-    NSMutableArray<NSString *> *depDirs = [NSMutableArray array];
+    // beside the program or where they were linked from (elfRunpath, #1618).
     for (NSString *lib in neededLibs) {
         [args addObject:lib];
-        NSString *dir = [lib stringByDeletingLastPathComponent];
-        if (dir.length && ![depDirs containsObject:dir]) [depDirs addObject:dir];
+        if ([lib hasSuffix:@".so"]) [sos addObject:lib];
     }
     [args addObjectsFromArray:@[@"-e", @"_start", @"-o", outPath]];
-    if (neededLibs.count) {
-        [args addObjectsFromArray:@[@"-rpath", @"$ORIGIN"]];
-        for (NSString *dir in depDirs) { [args addObject:@"-rpath"]; [args addObject:dir]; }
-    }
+    addElfRunpathArgs(args, opts.effectiveTarget, sos);
     int rc = runChild(ln, args);
     if (!opts.verbose) [fm removeItemAtPath:stubPath error:NULL];
     if (rc != 0) return 1;
@@ -3497,20 +3527,15 @@ static int linkX86_64Dynamic(const char *argv0, XTCommandLineOptions *opts, NSSt
             // in-house linker reads each .so's soname (→ DT_NEEDED) and its
             // libc/crt imports, which it then satisfies from libc.a below and
             // exports, so the .so binds to THIS exe's one initialised musl.
-            NSMutableSet<NSString *> *depDirs = [NSMutableSet set];
-            for (NSString *lib in neededLibs) {
-                [args addObject:lib];
-                NSString *dir = [lib stringByDeletingLastPathComponent];
-                if (dir.length) [depDirs addObject:dir];
-            }
+            for (NSString *lib in neededLibs) [args addObject:lib];
             // The exe is the single libc provider (musl is static — no libc.so):
             // it pulls libc.a for its own AND its shared deps' needs, plus the
             // libgcc builtins pool the wrapped C may reach for.
             { NSString *libc = x86MuslLibc(support); if (libc) [args addObject:libc]; }
             { NSString *gcc = x86MuslLibgcc(support); if (gcc) [args addObject:gcc]; }
             [args addObjectsFromArray:@[@"-pie", @"-e", @"_start",
-                                        @"-rpath", @"$ORIGIN", @"-o", outPath]];
-            for (NSString *dir in depDirs) { [args addObject:@"-rpath"]; [args addObject:dir]; }
+                                        @"-o", outPath]];
+            addElfRunpathArgs(args, opts.effectiveTarget, neededLibs);
             int rc = runChild(ln, args);
             if (!opts.verbose) [fm removeItemAtPath:stubPath error:NULL];
             if (rc == 0) {
@@ -3619,14 +3644,22 @@ static int linkX86_64GlibcShared(const char *argv0, XTCommandLineOptions *opts, 
                                         encoding:NSUTF8StringEncoding error:NULL];
     [args addObject:stubPath];
     [args addObject:asmPath];
+    NSUInteger userFrom = args.count;
     if (!x86GlibcLinkInputs(opts, fm, args)) return 1;
+    // The -l and .so inputs, in DT_NEEDED order before the imported libraries.
+    NSMutableArray<NSString *> *glibcSoLibs = [NSMutableArray array];
+    for (NSUInteger k = userFrom; k < args.count; k++)
+        if ([args[k] hasSuffix:@".so"] || [args[k] rangeOfString:@".so."].location != NSNotFound)
+            [glibcSoLibs addObject:args[k]];
     // libgcc as a pool: the helpers C compiled by gcc or clang calls where the
     // ISA has no instruction (__udivti3, Mbed TLS's 128-bit divide). A member
     // joins only when something still needs it.
     { NSString *gcc = x86MuslLibgcc(support); if (gcc) [args addObject:gcc]; }
-    // The libraries this one #imports (xc-built .so files): DT_NEEDED, found
-    // beside it through $ORIGIN.
-    for (NSString *lib in neededLibs) [args addObject:lib];
+    // The libraries this one #imports (xc-built .so files): DT_NEEDED.
+    for (NSString *lib in neededLibs) {
+        [args addObject:lib];
+        if ([lib hasSuffix:@".so"]) [glibcSoLibs addObject:lib];
+    }
     // Its own API: the globals the library's module declares.
     NSMutableSet<NSString *> *exports = [NSMutableSet set];
     for (NSString *gname in globlNames(prog))
@@ -3641,17 +3674,12 @@ static int linkX86_64GlibcShared(const char *argv0, XTCommandLineOptions *opts, 
         [ifaceJson writeToFile:ifacePath atomically:YES encoding:NSUTF8StringEncoding error:NULL];
     }
     [args addObjectsFromArray:@[@"-soname", outPath.lastPathComponent, @"-iface", ifacePath,
-                                @"-exports", exportsPath, @"-rpath", @"$ORIGIN", @"-o", outPath]];
-    // …then where each library it imports was linked from, libRuntime's
-    // directory among them, as a program's: the library then loads into a
-    // program linked from objects, which keeps the runtime its own (#620).
-    NSMutableArray<NSString *> *soDirs = [NSMutableArray array];
-    for (NSString *lib in neededLibs) {
-        if (![lib hasSuffix:@".so"]) continue;
-        NSString *dir = [lib stringByDeletingLastPathComponent];
-        if (dir.length && ![soDirs containsObject:dir]) [soDirs addObject:dir];
-    }
-    for (NSString *dir in soDirs) { [args addObject:@"-rpath"]; [args addObject:dir]; }
+                                @"-exports", exportsPath, @"-o", outPath]];
+    // Found beside it, then where each library it needs was linked from,
+    // libRuntime's directory among them, as a program's: the library then
+    // loads into a program linked from objects, which keeps the runtime its
+    // own (#620; elfRunpath, #1618).
+    addElfRunpathArgs(args, opts.effectiveTarget, glibcSoLibs);
     int rc = runChild(ln, args);
     if (!opts.verbose) {
         [fm removeItemAtPath:stubPath error:NULL];
@@ -3753,14 +3781,14 @@ static int linkX86_64Shared(const char *argv0, XTCommandLineOptions *opts, NSStr
             if (gccA) [args addObject:gccA];
         }
         // The libraries this one `#import`s (bug 471): each a DT_NEEDED, found
-        // beside this library through a DT_RUNPATH of $ORIGIN, so a program
-        // that imports only this library still loads them, and before this one.
-        BOOL anySo = NO;
+        // beside this library or where it was linked from (elfRunpath, #1618),
+        // so a program that imports only this library still loads them, and
+        // before this one.
         for (NSString *lib in neededLibs)
-            if ([lib.pathExtension isEqualToString:@"so"]) { [args addObject:lib]; anySo = YES; }
+            if ([lib.pathExtension isEqualToString:@"so"]) [args addObject:lib];
         [args addObjectsFromArray:@[@"-shared", @"-soname", outPath.lastPathComponent,
                                     @"-iface", ifacePath, @"-o", outPath]];
-        if (anySo) [args addObjectsFromArray:@[@"-rpath", @"$ORIGIN"]];
+        addElfRunpathArgs(args, opts.effectiveTarget, neededLibs);
         int rc = runChild(ln, args);
         if (!opts.verbose) [fm removeItemAtPath:stubPath error:NULL];
         if (rc == 0) {

@@ -48,6 +48,10 @@ NS_ASSUME_NONNULL_BEGIN
 /// insertion loop goes 4.50 s -> 3.54 s).
 @property(nonatomic, readonly) BOOL rotateChain;
 - (XTTarget*)withRotateChain;
+/// An ELF image records DT_RUNPATH: $ORIGIN, then the directory of each
+/// shared library it needs (#1618). The Linux rows; android carries none.
+@property(nonatomic, readonly) BOOL runpath;
+- (XTTarget*)withRunpath;
 // The Apple SDK whose frameworks `#import <F>` may name (macosx, iphoneos,
 // iphonesimulator), or nil: frameworks are on exactly when it is set.
 @property(nonatomic, readonly, copy, nullable) NSString* appleSdk;
