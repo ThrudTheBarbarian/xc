@@ -4,7 +4,8 @@
 # for the blocks (#278): no ParFnChunk, no Foundation classes, no heap
 # (_xc_malloc), and it gives clang's answer. A program whose loop is lifted
 # still has them, and its loop runs as a block. -c keeps the runtime: another
-# object of the program may lift a loop.
+# object of the program may lift a loop, so the object records libRuntime as a
+# need, and objects built with -c link into a program whose loops run as blocks.
 #
 # Skipped where there is no clang. Self-hosted compiler only.
 #
@@ -94,13 +95,40 @@ check lift "$W/lift.c" clang 1
 runs=$(XC_PAR=cpu XC_PAR_REPORT=1 "$W/lift" 2>&1 | grep -c 'lift.c:[0-9]*: [0-9]* items on')
 [ "$runs" -gt 0 ] && echo "  ok: lift.c's loops ran as blocks ($runs)" \
     || { echo "  FAIL: lift.c's loops never ran as blocks"; fail=1; }
-# -c: the object keeps the runtime (another object may lift a loop).
+# -c: the object keeps the runtime (another object may lift a loop). What a
+# later link goes by is the object's recorded need, <obj>.xtc.needs, which
+# must name the row's libRuntime. Symbols in the object prove nothing: the
+# destructors of the runtime's classes used to be copied into it, and those
+# copies were never called.
 if "$XC" -q -O2 -H . -c -o "$W/hello.o" "$W/hello.c" > "$W/o.b" 2>&1; then
-    k=$(nm "$W/hello.o" 2>/dev/null | grep -cE 'ParFnChunk')
-    [ "$k" != 0 ] && echo "  ok: -c keeps the runtime ($k ParFnChunk symbol(s))" \
-        || { echo "  FAIL: -c dropped the runtime"; fail=1; }
+    grep -q 'libRuntime' "$W/hello.xtc.needs" 2>/dev/null \
+        && echo "  ok: -c records the runtime in hello.xtc.needs" \
+        || { echo "  FAIL: -c dropped the runtime (hello.xtc.needs: '$(tr '\n' ' ' < "$W/hello.xtc.needs" 2>/dev/null)')"; fail=1; }
 else
     echo "  FAIL: -c of hello.c does not build"; head -5 "$W/o.b"; fail=1
+fi
+# The direct proof: an object that lifts no loop, linked with one that does,
+# makes a program whose loops run as blocks.
+cat > "$W/callmain.c" <<'C'
+#include <stdio.h>
+double work(void);
+int main(void)
+{
+    printf("%.1f\n", work());
+    return 0;
+}
+C
+sed 's/^int main(void)$/double work(void)/; s/^    printf.*$/    return t;/; /^    return 0;$/d' "$W/lift.c" > "$W/work.c"
+if "$XC" -q -O2 -H . -c -o "$W/callmain.o" "$W/callmain.c" > "$W/l.b" 2>&1 \
+   && "$XC" -q -O2 -H . -c -o "$W/work.o" "$W/work.c" >> "$W/l.b" 2>&1 \
+   && "$XC" -q -O2 -H . -o "$W/two" "$W/callmain.o" "$W/work.o" >> "$W/l.b" 2>&1; then
+    got=$(XC_PAR=cpu "$W/two" 2>&1); ref=$("$W/lift.ref")
+    runs=$(XC_PAR=cpu XC_PAR_REPORT=1 "$W/two" 2>&1 | grep -c 'work.c:[0-9]*: [0-9]* items on')
+    if [ "$got" != "$ref" ]; then echo "  FAIL: the -c objects' program gives '$got', clang's '$ref'"; fail=1
+    elif [ "$runs" -gt 0 ]; then echo "  ok: the -c objects' program runs work.c's loops as blocks ($runs)"
+    else echo "  FAIL: the -c objects' program never runs work.c's loops as blocks"; fail=1; fi
+else
+    echo "  FAIL: the -c objects do not build or link"; head -5 "$W/l.b"; fail=1
 fi
 [ $fail = 0 ] && echo "--- c-no-runtime: pass ---" || echo "--- c-no-runtime: FAIL ---"
 exit $fail
