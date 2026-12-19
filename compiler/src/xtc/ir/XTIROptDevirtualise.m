@@ -28,6 +28,12 @@
     NSUInteger _seq;                    // the _dv<seq> in new block names
     XTIRModule* _mod;
     XTIRFunction* _fn;
+    // Indexes for the run, as the port's _dvVt/_dvFn/_dvLay/_dvCand: each
+    // keeps the FIRST match the scan it replaces found.
+    NSMutableDictionary<NSString*, XTIRSymbol*>* _vtByName;
+    NSMutableDictionary<NSString*, XTIRFunction*>* _fnByName;
+    NSMutableDictionary<XTIRType*, id>* _layVt;       // NSNull: no class
+    NSMutableDictionary<NSArray*, NSArray<XTIRSymbol*>*>* _cand;
     }
 
 - (NSString*)passName { return @"devirtualise"; }
@@ -39,6 +45,16 @@
     if (!self.profile || !self.profile.devirtualises)
         return YES;
     _mod = mod;
+    _vtByName = [NSMutableDictionary dictionary];
+    _fnByName = [NSMutableDictionary dictionary];
+    _layVt = [NSMutableDictionary dictionary];
+    _cand = [NSMutableDictionary dictionary];
+    for (XTIRSymbol* s in mod.symbols)
+        if (s.kind == XTIRSymbolKindVTable && s.name && !_vtByName[s.name])
+            _vtByName[s.name] = s;
+    for (XTIRFunction* f in mod.functions)
+        if (f.name && !_fnByName[f.name])
+            _fnByName[f.name] = f;
     for (XTIRFunction* fn in [mod.functions copy])
         {
         _fn = fn;
@@ -105,10 +121,7 @@ static BOOL hasBlock(NSArray<XTIRBlock*>* a, XTIRBlock* b)
 
 - (nullable XTIRFunction*)func:(NSString*)name
     {
-    for (XTIRFunction* f in _mod.functions)
-        if ([f.name isEqualToString:name])
-            return f;
-    return nil;
+    return name ? _fnByName[name] : nil;
     }
 
 static NSString* selectorOf(NSString* impl)
@@ -127,10 +140,7 @@ static BOOL hasSlot(XTIRSymbol* v, int64_t slot)
 
 - (nullable XTIRSymbol*)vtableNamed:(NSString*)name
     {
-    for (XTIRSymbol* s in _mod.symbols)
-        if (s.kind == XTIRSymbolKindVTable && [s.name isEqualToString:name])
-            return s;
-    return nil;
+    return name ? _vtByName[name] : nil;
     }
 
 - (nullable XTIRSymbol*)parentOf:(XTIRSymbol*)v
@@ -158,6 +168,16 @@ static BOOL hasSlot(XTIRSymbol* v, int64_t slot)
 
 // The class whose own methods take a self of this type.
 - (nullable XTIRSymbol*)vtableOfLayout:(XTIRType*)ty
+    {
+    id had = _layVt[ty];
+    if (had)
+        return had == [NSNull null] ? nil : had;
+    XTIRSymbol* v = [self vtableOfLayoutScan:ty];
+    _layVt[ty] = v ?: (id)[NSNull null];
+    return v;
+    }
+
+- (nullable XTIRSymbol*)vtableOfLayoutScan:(XTIRType*)ty
     {
     for (XTIRSymbol* v in _mod.symbols)
         {
@@ -197,7 +217,22 @@ static BOOL smallLeaf(XTIRFunction* f)
     return YES;
     }
 
+// A leaf method has no call for this pass to rewrite, so the answer for a
+// slot and type holds for the whole run.
 - (NSArray<XTIRSymbol*>*)candidates:(int64_t)slot receiver:(nullable XTIRType*)recvTy
+    {
+    if (slot < 0 || !recvTy)
+        return @[];
+    NSArray* key = @[@(slot), recvTy];
+    NSArray<XTIRSymbol*>* had = _cand[key];
+    if (had)
+        return had;
+    NSArray<XTIRSymbol*>* got = [[self candidatesOf:slot receiver:recvTy] copy];
+    _cand[key] = got;
+    return got;
+    }
+
+- (NSArray<XTIRSymbol*>*)candidatesOf:(int64_t)slot receiver:(nullable XTIRType*)recvTy
     {
     NSMutableArray<XTIRSymbol*>* out = [NSMutableArray array];
     if (slot < 0 || !recvTy)
