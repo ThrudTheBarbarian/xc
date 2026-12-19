@@ -286,7 +286,18 @@ class ParTiles
             _workers = new Array();
             ParTiles.defaultWorkers();
             ParTiles.count();
+            // The hardware key may have been built from the identities an
+            // earlier run's pool had (#1616): now that this one has started,
+            // its own list replaces them, and a key that changes is re-read.
+            ParDevice.workersStarted(_ids);
             }
+        }
+
+    // Whether the pool has been started in this process (its identities are
+    // then known without starting anything).
+    static bool started(void)
+        {
+        return _workers != (Array*)0;
         }
 
     // The GPU workers in the set, for auto; and the sorted identities, for
