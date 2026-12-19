@@ -1,8 +1,8 @@
 #!/bin/bash
 # purge-records.sh — what par keeps in the program's settings store is
 # dropped when it is another compiler version's, and by XC_PAR_FORGET=1:
-# every kind of auto's records, the kernel choice's (par.variant) included,
-# which no purge reached before. The user's own par keys stay either way.
+# every kind of auto's records, the kernel choice's (par.variant) and the
+# deferral choice's (par.defer) included. The user's own par keys stay either way.
 # tests/par/warmup-exit.xc, built by both compilers, runs its block once
 # under auto against a store seeded with another version's records and this
 # version's (current: PAR_CACHE_VER in ParDevice.xc):
@@ -18,7 +18,7 @@ W=$(mktemp -d); trap 'rm -rf "${W:?}"' EXIT
 F=tests/par/warmup-exit.xc
 V=$(sed -n 's/^#define PAR_CACHE_VER "\(.*\)"/\1/p' support/generic/lib/ParDevice.xc)
 [ -n "$V" ] || { echo "FAIL purge-records: no PAR_CACHE_VER in ParDevice.xc"; exit 1; }
-KINDS="learned measuring runs resident variant"
+KINDS="learned measuring runs resident variant defer"
 fail=0
 for C in xcc-xc xcc; do
     XC=bin/$PLAT/$C

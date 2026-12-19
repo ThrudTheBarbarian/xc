@@ -1923,15 +1923,15 @@ class ParVulkan
         // own and returns once submitted. Any other run reads and writes the
         // hosts itself, so the pending runs end, and report, first.
         // Linux and Android, where a parked block's result can land at once
-        // (mremap); Windows waits, as before (#1547). Only when asked for
-        // (XC_PAR_DEFER=1): the frame's buffers are copies a waiting run does
-        // not make (in, and back at the drain), and a run that deferred was
-        // slower than one that waited on every device measured, discrete,
-        // integrated and the Pi 5's (1.1 to 3.5 times for a chain of blocks),
-        // gaining at most its GPU time when the host had work of its own in
-        // between (#1547).
+        // (mremap); Windows waits, as before (#1547). Not by default: the
+        // frame's buffers are copies a waiting run does not make (in, and
+        // back at the drain), and a run that deferred was slower than one
+        // that waited on most patterns measured, discrete, integrated and the
+        // Pi 5's (#1547, #1692). A block defers when asked (XC_PAR_DEFER=1),
+        // or when auto has timed both ways for it and deferring won
+        // (ParDevice.deferWanted).
 #if OS_linux || OS_android
-        if (l.nred == (u32)0 && l.narr == (u32)0 && ParDevice.deferAsked() && runFrame(proto, l, obj, slot, nb, lo, hi, started))
+        if (l.nred == (u32)0 && l.narr == (u32)0 && ParDevice.deferWanted(proto, false) && runFrame(proto, l, obj, slot, nb, lo, hi, started))
             return true;
 #endif
         ParDevice.deferDrain();

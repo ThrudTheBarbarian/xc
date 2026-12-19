@@ -943,6 +943,20 @@ The ones it writes come back when the program next waits. Blocks that do not dep
 one another run back to back; a block that reads what a pending block wrote
 waits for that block first.
 
+Whether returning early pays depends on the block: it gains only when the
+program has something to do before it next waits, such as another block to
+hand over or work of its own, and a block whose result is read straight away
+is slower for it. So each block that runs on the GPU again and again learns
+which is faster for it on that GPU, on every back end: once it has run a few
+times, the other way is tried for a few runs, and the way after which the
+program comes back to the block sooner is kept. One block is tried at a time,
+with the others as they are, and a way that is much slower is given up after
+one run. Under `auto`, what a block learned is kept in the program's settings store
+with auto's other choices, under `par.defer.…` keys (see
+[Environment variables](/compiler/usage/environment/)), so a later run of the
+program starts with it. `XC_PAR_DEFER=1` or `0` decides for every block
+instead, and nothing is tried.
+
 A run-time error in a GPU block (an integer divided by zero) is reported when
 the program next waits for the GPU, which may be after some of the program's
 own output has been printed. If the program stops on an error of its own first,

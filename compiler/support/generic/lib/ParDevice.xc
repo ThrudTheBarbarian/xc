@@ -20,6 +20,12 @@
 //                                            won at and the smallest the GPU
 //                                            won at (-1: none yet).
 //
+//   par.defer.<hw>.<block>.<code>.<api> = wait | defer | <w>:<n>,<d>:<n>
+//                                            auto's: whether the block's GPU
+//                                            runs defer on that interface
+//                                            (#1692), or its periods each way
+//                                            and how many were timed.
+//
 // <hw> hashes the GPU (interface, name, ids) and the CPU (model, threads), so
 // a different GPU learns afresh and the old one's entries wait for it; <code>
 // hashes the block's GPU version, so a changed block learns afresh. A size
@@ -143,6 +149,35 @@ u32 gParVarKept[64];
 u32 gParVarNow[64];
 i64 gParVarUs[128];
 bool gParVarRead[64];
+// Whether a block's GPU runs defer (#1692), learned per block and device as
+// the kernel above is: 0 not known, 1 wait, 2 defer; the host's blocked time
+// each way ([i*2] waiting, [i*2+1] deferred; -1 not yet); the way the block's
+// next run is timed (0 not timing, 1 waiting, 2 deferred). What is timed is
+// the block's period: the host's time from one GPU run of the block to its
+// next, everything the program did in between included (the read of the
+// result, other blocks, the drain). A deferred run's own time cannot show
+// what deferring gains, which is the host going on meanwhile, and splitting
+// the drain's wait among the runs it ends puts the gain on whichever ends
+// last. Kept per block and the interface the run went through (gParRanApi),
+// so one block learns on CUDA and on Vulkan apart.
+#define PAR_DEFER_TRIES 3
+u32 gParDefKept[192];   // [block*3 + interface]: 0 Metal (or the only one), 1 CUDA, 2 Vulkan
+i64 gParDefUs[384];
+u32 gParDefNow[192];
+bool gParDefRead[192];
+u32 gParDefSeen[192];
+u32 gParDefCnt[384];    // timed runs so far each way ([k*2] waiting, [k*2+1] deferred)
+i64 gParDefLast[64];    // when the block's last GPU run started (0: none to time from)
+// One block is timed at a time (gParDefTrial: its entry + 1, 0 none): a
+// block's way changes the others' periods (a waiting run drains the deferred
+// runs before it), so each is timed with the rest in their kept or default
+// ways. gParDefSkips: the samples others dropped meanwhile; a block that
+// stops running lets the next go after PAR_DEFER_HOLD of them.
+u32 gParDefTrial;
+u32 gParDefSkips;
+#define PAR_DEFER_HOLD 64
+bool gParDefLastWay[64];// whether it deferred
+u32 gParDefLastApi[64]; // and the interface it went through
 i32 gParRunSlot = (i32)-1;
 bool gParProbed[64];    // XC_PAR_PROBE: the block's first run was the sweep
 i64 gParMeasN[64];
@@ -1086,7 +1121,7 @@ class ParDevice
         }
 
     // Once per process, on first open: drop learned/measuring/runs/resident/
-    // variant records that are not this compiler's (a different version prefix), so a release upgrade
+    // variant/defer records that are not this compiler's (a different version prefix), so a release upgrade
     // re-learns rather than acting on another code generator's crossover, and
     // the old records do not pile up. XC_PAR_FORGET=1 drops ALL of them, for a
     // clean re-measure.
@@ -1098,20 +1133,22 @@ class ParDevice
         String* curR = keyHead("runs");
         String* curP = keyHead("resident");
         String* curV = keyHead("variant");
+        String* curD = keyHead("defer");
         String* anyL = String.withCString("par.learned.");
         String* anyM = String.withCString("par.measuring.");
         String* anyR = String.withCString("par.runs.");
         String* anyP = String.withCString("par.resident.");
         String* anyV = String.withCString("par.variant.");
+        String* anyD = String.withCString("par.defer.");
         Array* ks = st.keys();
         bool changed = false;
         for (u32 j = (u32)0; j < ks.count(); j = j + (u32)1)
             {
             String* k = (String*)ks.get(j);
             bool mine = k.hasPrefix(curL) || k.hasPrefix(curM) || k.hasPrefix(curR) || k.hasPrefix(curP)
-                        || k.hasPrefix(curV);
+                        || k.hasPrefix(curV) || k.hasPrefix(curD);
             bool ours = k.hasPrefix(anyL) || k.hasPrefix(anyM) || k.hasPrefix(anyR) || k.hasPrefix(anyP)
-                        || k.hasPrefix(anyV);
+                        || k.hasPrefix(anyV) || k.hasPrefix(anyD);
             if (ours && (forget || !mine))
                 {
                 st.remove(k);
@@ -1569,6 +1606,178 @@ class ParDevice
         Settings* st = store();
         st.set(variantKey(i, proto), v);
         st.save();
+        }
+
+    // Whether the block's GPU runs defer on this device (#1692): `wait`,
+    // `defer`, or `<waiting us>,<deferred us>` while auto times them. Keyed by
+    // the device the run went to, so one block learns on CUDA and Vulkan apart.
+    static String* deferKey(u32 i, u32 api, ParChunk* proto)
+        {
+        String* key = keyHead("defer");
+        key.append(_hw);
+        key.appendCString(".");
+        key.appendCString(gParBlock[i]);
+        key.appendFormat(".%08x.%u", hash(proto.gpuSource(), (u32)2166136261), api);
+        return key;
+        }
+
+    // The interface a run goes through now, as the defer tables index it.
+    static u32 deferApi(void)
+        {
+#if PAR_CUDA
+        return gParRanApi == (i32)1 ? (u32)1 : gParRanApi == (i32)2 ? (u32)2 : (u32)0;
+#else
+        return (u32)0;
+#endif
+        }
+
+    static void readDefer(u32 i, u32 api, ParChunk* proto)
+        {
+        u32 k = i * (u32)3 + api;
+        if (gParDefRead[k])
+            return;
+        gParDefRead[k] = true;
+        gParDefUs[k * (u32)2] = (i64)-1;
+        gParDefUs[k * (u32)2 + (u32)1] = (i64)-1;
+        if (_hw == (String*)0)
+            return;                 // learned in this process only
+        String* v = store().get(deferKey(i, api, proto));
+        if (v == (String*)0)
+            return;
+        if (v.equals(String.withCString("wait")))
+            gParDefKept[k] = (u32)1;
+        else if (v.equals(String.withCString("defer")))
+            gParDefKept[k] = (u32)2;
+        else
+            {
+            u8* c = v.cString();
+            u32 at = (u32)0;
+            for (u32 m = (u32)0; m < (u32)2; m = m + (u32)1)
+                {
+                bool ng = c[at] == (u8)'-';
+                if (ng) at = at + (u32)1;
+                i64 x = num(c, &at);
+                gParDefUs[k * (u32)2 + m] = ng ? (i64)-1 : x;
+                if (c[at] == (u8)':')
+                    {
+                    at = at + (u32)1;
+                    gParDefCnt[k * (u32)2 + m] = (u32)num(c, &at);
+                    }
+                if (c[at] == (u8)',') at = at + (u32)1;
+                }
+            }
+        }
+
+    static void saveDefer(u32 i, u32 api, ParChunk* proto)
+        {
+        u32 k = i * (u32)3 + api;
+        if (_hw == (String*)0)
+            return;
+        String* v = gParDefKept[k] == (u32)1 ? String.withCString("wait")
+                  : gParDefKept[k] == (u32)2 ? String.withCString("defer")
+                  : String.withFormat("%ld:%u,%ld:%u", gParDefUs[k * (u32)2], gParDefCnt[k * (u32)2],
+                                      gParDefUs[k * (u32)2 + (u32)1], gParDefCnt[k * (u32)2 + (u32)1]);
+        Settings* st = store();
+        st.set(deferKey(i, api, proto), v);
+        st.save();
+        }
+
+    // A timed run of block i, waiting (deferred false) or deferred, with the
+    // host's blocked time: once the block has run a few times settled, and
+    // its runs block for long enough to matter (PAR_SMALL_US, the small
+    // path's bound), the other way is timed next; with both known the shorter
+    // is kept, as the faster kernel is (#6).
+    static void deferSample(u32 i, u32 api, ParChunk* proto, bool deferred, i64 blocked)
+        {
+        u32 k = i * (u32)3 + api;
+        if (gParMeasuring[i] || gParDefOn == (i32)2 || gParDefOn == (i32)3)
+            return;
+        readDefer(i, api, proto);
+        if (gParDefKept[k] != (u32)0)
+            return;
+        gParDefSeen[k] = gParDefSeen[k] + (u32)1;
+        if (gParDefSeen[k] < (u32)3 && gParDefNow[k] == (u32)0)
+            return;
+        if (gParDefNow[k] == (u32)0 && blocked < (i64)20)     // Par.xc's PAR_SMALL_US
+            return;
+        if (gParDefTrial != (u32)0 && gParDefTrial != k + (u32)1)
+            {
+            gParDefSkips = gParDefSkips + (u32)1;
+            if (gParDefSkips < (u32)PAR_DEFER_HOLD)
+                return;
+            gParDefTrial = (u32)0;      // the one being timed stopped running
+            }
+        gParDefTrial = k + (u32)1;
+        gParDefSkips = (u32)0;
+        // Each way keeps its best of PAR_DEFER_TRIES timed runs (one run is
+        // too noisy: a lone sample each kept opposite ways in two processes).
+        u32 m = deferred ? (u32)1 : (u32)0;
+        u32 e = k * (u32)2 + m;
+        // A run that went the other way than the one being timed (a block
+        // whose run could not defer: not a parkable heap block, a reduction
+        // on Vulkan) adds nothing once its way is timed, and saves nothing.
+        if (gParDefNow[k] != (u32)0 && gParDefNow[k] != m + (u32)1 && gParDefCnt[e] >= (u32)PAR_DEFER_TRIES)
+            return;
+        if (gParDefUs[e] < (i64)0 || blocked < gParDefUs[e])
+            gParDefUs[e] = blocked;
+        gParDefCnt[e] = gParDefCnt[e] + (u32)1;
+        i64 w = gParDefUs[k * (u32)2];
+        i64 d = gParDefUs[k * (u32)2 + (u32)1];
+        u32 next = (u32)0;
+        // A way far slower than the other's best (half as long again) needs
+        // no more runs to lose: a trial costs one bad period, not
+        // PAR_DEFER_TRIES (a deferred run of a block read straight after
+        // took five times a waiting one on Vulkan).
+        u32 o = k * (u32)2 + ((u32)1 - m);
+        bool lost = gParDefCnt[o] >= (u32)PAR_DEFER_TRIES && gParDefUs[o] >= (i64)0
+                    && blocked * (i64)2 > gParDefUs[o] * (i64)3;
+        if (lost)
+            gParDefCnt[e] = (u32)PAR_DEFER_TRIES;
+        else if (gParDefCnt[e] < (u32)PAR_DEFER_TRIES)
+            next = m + (u32)1;                                 // this way again
+        else if (gParDefCnt[k * (u32)2 + ((u32)1 - m)] < (u32)PAR_DEFER_TRIES)
+            next = (u32)2 - m;                                 // the other way
+        if (next != (u32)0)
+            {
+            bool fresh = gParDefNow[k] != next;
+            gParDefNow[k] = next;
+            saveDefer(i, api, proto);
+            if (fresh && reporting())
+                Log.info("par: %s: auto times %s runs next (%s took %ld us of the host's time)", gParBlock[i],
+                         next == (u32)2 ? "deferred" : "waiting", deferred ? "deferred" : "waiting", blocked);
+            return;
+            }
+        gParDefKept[k] = d < w ? (u32)2 : (u32)1;
+        gParDefNow[k] = (u32)0;
+        gParDefTrial = (u32)0;
+        saveDefer(i, api, proto);
+        if (reporting())
+            Log.info("par: %s: auto keeps %s runs (the host waits %ld us waiting, %ld us deferred)", gParBlock[i],
+                     d < w ? "deferred" : "waiting", w, d);
+        }
+
+    // Whether block proto's next GPU run defers (#1692): XC_PAR_DEFER forces
+    // either way; else what auto learned for the block on this device (on
+    // the GPU however it got there: auto, a setting or XC_PAR=gpu), or the
+    // way it is timing next; else the back end's default (dflt: CUDA and
+    // Metal defer, Vulkan waits). Never while auto measures the block.
+    static bool deferWanted(ParChunk* proto, bool dflt)
+        {
+        if (!deferOn())
+            return false;
+        u32 i = slot(proto.parName());
+        u32 api = deferApi();
+        u32 k = i * (u32)3 + api;
+        if (gParMeasuring[i])
+            return false;
+        if (gParDefOn == (i32)3)
+            return true;
+        readDefer(i, api, proto);
+        if (gParDefKept[k] != (u32)0)
+            return gParDefKept[k] == (u32)2;
+        if (gParDefNow[k] != (u32)0)
+            return gParDefNow[k] == (u32)2;
+        return dflt;
         }
 
     // A GPU candidate's timed run, for a block with two kernels: true while
@@ -2928,13 +3137,6 @@ class ParDevice
 #endif
         }
 
-    // Whether deferring was asked for (XC_PAR_DEFER=1): a back end where it
-    // does not pay by default (Vulkan, #1547) defers then too.
-    static bool deferAsked(void)
-        {
-        return deferOn() && gParDefOn == (i32)3;
-        }
-
     // Nothing defers where there is no page parking (and no threads): the
     // lock and the drain are empty there.
     static void deferTake(void)
@@ -2974,7 +3176,7 @@ class ParDevice
     static bool deferBegin(ParChunk* proto, pointer* hosts, u32 n)
         {
 #if ARCH_arm64 || ARCH_x86_64 || OS_windows
-        if (!deferOn() || gParMeasuring[slot(proto.parName())])
+        if (!deferWanted(proto, true))
             return false;
         for (u32 k = (u32)0; k < n; k = k + (u32)1)
             if (!simdBlock(hosts[k]) || resident(hosts[k]))
@@ -3017,6 +3219,10 @@ class ParDevice
                 onFree(hosts[k], &parDeferFreed);
             hookFetch();
             deferHookExit();
+            // The block's period from this run is a deferred one (#1692).
+            u32 bi = slot(proto.parName());
+            gParDefLastWay[bi] = true;
+            gParDefLastApi[bi] = deferApi();
             }
         return ok;
 #else
@@ -3029,6 +3235,20 @@ class ParDevice
     // block, whose free hook (parDeferFreed) takes the lock. A slot's old
     // value is held in a local over the store; locals are released at scope
     // exit, after deferGive.
+    // A GPU run of proto starts (#1692): the period since its last one is
+    // timed, as the way that run went.
+    static void deferTick(ParChunk* proto)
+        {
+        u32 i = slot(proto.parName());
+        i64 now = nowUs();
+        if (gParMeasuring[i])
+            now = (i64)0;           // auto's timed runs are not periods
+        else if (gParDefLast[i] > (i64)0)
+            deferSample(i, gParDefLastApi[i], proto, gParDefLastWay[i], now - gParDefLast[i]);
+        gParDefLast[i] = now;
+        gParDefLastWay[i] = false;
+        }
+
     static void deferAdd(ParDeferred* e)
         {
         deferTake();
@@ -3291,6 +3511,11 @@ class ParDevice
         {
         u32 bi = slot(proto.parName());
         noteRun(bi, proto);
+        // The interface the block's period is kept under (#1692); a deferred
+        // run's report comes from the drain, after later runs, and says so in
+        // deferBegin instead.
+        if (!gParDefLastWay[bi])
+            gParDefLastApi[bi] = deferApi();
         if (gParMeasuring[bi])
             gParGpuRuns[bi] = gParGpuRuns[bi] + (u32)1;
         if (gParMeasuring[bi] && gParRecheck[bi] == (u32)1)

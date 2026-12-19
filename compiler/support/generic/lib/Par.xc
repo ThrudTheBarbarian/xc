@@ -1451,6 +1451,7 @@ class Par
 #endif
         if (choice == (i32)2)
             {
+            ParDevice.deferTick(proto);
 #if ARCH_wasm32
             if (ParWebGpu.run(proto, proto.gpuSource(), lo, hi))
                 {
