@@ -1943,9 +1943,13 @@ String* elfRunpath(DriverOptions* d, TargetRow* row, Array* libs)
 // path (#1746), `origin` naming the image's own directory ($ORIGIN, or
 // @loader_path on Mach-O): the dynamic loader reads the entry wherever the
 // program runs, so it is never relative to the working directory.
-//   - At or under the output's own directory: relative to the image
-//     (`origin`, `origin/<rel>`), so a program moved with its libraries runs
-//     and no build-machine path is in it.
+//   - The output's own directory: `origin`.
+//   - Under one of the compiler's own roots (compilerOwnRoots): absolute. The
+//     library belongs to the install, not to the program, wherever the
+//     output sits.
+//   - Otherwise at or under the output's own directory: relative to the
+//     image (`origin/<rel>`), so a program moved with its libraries runs and
+//     no build-machine path is in it.
 //   - A directory the loader searches anyway (libraryDirIsSystem): none.
 //   - Anywhere else: absolute.
 // "" for none.
@@ -1955,6 +1959,9 @@ String* libDirEntry(DriverOptions* d, String* lib, string origin)
     String* out = d.fe().output() != (String*)0 ? d.fe().output() : String.withCString("a.out");
     String* od = absoluteDir(out.deletingLastPathComponent());
     if (abs.equals(od)) return String.withCString(origin);
+    Array* roots = compilerOwnRoots(d);
+    for (u32 i = (u32)0; i < roots.count(); i = i + (u32)1)
+        if (dirIsUnder(abs, (String*)roots.get(i))) return abs;
     String* pre = String.withString(od);
     if (!pre.hasSuffix(String.withCString("/"))) pre.appendCString("/");
     if (abs.hasPrefix(pre)) {
@@ -1965,6 +1972,42 @@ String* libDirEntry(DriverOptions* d, String* lib, string origin)
     }
     if (libraryDirIsSystem(d, abs)) return String.withCString("");
     return abs;
+}
+
+// The compiler's own library directories (#1746): its support root (where
+// libRuntime is) and its third-party roots ($XCC_3P, <home>/3p, <home>/../3p,
+// the OS's standard place), each absolute, as libDirEntry compares them.
+Array* compilerOwnRoots(DriverOptions* d)
+{
+    Array* roots = new Array();
+    String* env3p = Platform.env(String.withCString("XCC_3P"));
+    if (env3p != (String*)0 && env3p.byteLength() > (u32)0) roots.add((Object*)absoluteDir(env3p));
+    String* sup = supportRoot(d.fe());
+    if (sup != (String*)0) {
+        roots.add((Object*)absoluteDir(sup));
+        String* home = sup.hasSuffix(String.withCString("/lib/xc"))
+                     ? sup.deletingLastPathComponent().deletingLastPathComponent()
+                     : sup.deletingLastPathComponent();
+        roots.add((Object*)absoluteDir(home.appendingPathComponent(String.withCString("3p"))));
+        roots.add((Object*)absoluteDir(home.appendingPathComponent(String.withCString("../3p"))));
+    }
+#if OS_windows
+    String* pf = Platform.env(String.withCString("ProgramFiles"));
+    if (pf != (String*)0 && pf.byteLength() > (u32)0)
+        roots.add((Object*)absoluteDir(pf.appendingPathComponent(String.withCString("xcc")).appendingPathComponent(String.withCString("3p"))));
+#else
+    roots.add((Object*)String.withCString("/opt/xcc/3p"));
+#endif
+    return roots;
+}
+
+// Whether the directory `dir` is `root` or under it (both absolute).
+bool dirIsUnder(String* dir, String* root)
+{
+    if (dir.equals(root)) return true;
+    String* pre = String.withString(root);
+    if (!pre.hasSuffix(String.withCString("/"))) pre.appendCString("/");
+    return dir.hasPrefix(pre);
 }
 
 // A directory, absolute from the compile's working directory and canonical

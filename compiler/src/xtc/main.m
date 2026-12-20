@@ -2034,15 +2034,60 @@ static BOOL libraryDirIsSystem(XTTarget *row, NSString *dir) {
     return [sys containsObject:dir];
 }
 
+// The compiler's own library directories (#1746): its support root (where
+// libRuntime is) and its third-party roots ($XCC_3P, <home>/3p, <home>/../3p,
+// the OS's standard place). A library under one belongs to the install, not
+// to the program, so it is recorded absolute even when the output happens to
+// sit above it. As the port's compilerOwnRoots.
+static NSArray<NSString *> *compilerOwnRoots(const char *argv0, XTCommandLineOptions *opts) {
+    NSMutableArray<NSString *> *roots = [NSMutableArray array];
+    const char *env = getenv("XCC_3P");
+    if (env && *env) [roots addObject:absoluteDir(@(env))];
+    NSString *support = resolveSupportRoot(argv0, opts);
+    if (support.length) {
+        [roots addObject:absoluteDir(support)];
+        NSString *home = [support hasSuffix:@"/lib/xc"]
+                             ? [[support stringByDeletingLastPathComponent] stringByDeletingLastPathComponent]
+                             : [support stringByDeletingLastPathComponent];
+        [roots addObject:absoluteDir([home stringByAppendingPathComponent:@"3p"])];
+        [roots addObject:absoluteDir([home stringByAppendingPathComponent:@"../3p"])];
+    }
+#if defined(_WIN32)
+    const char *pf = getenv("ProgramFiles");
+    if (pf && *pf) [roots addObject:absoluteDir([[@(pf) stringByAppendingPathComponent:@"xcc"] stringByAppendingPathComponent:@"3p"])];
+#else
+    [roots addObject:@"/opt/xcc/3p"];
+#endif
+    return roots;
+}
+
+// …as `-own-root <dir>` arguments for the arm64 Mach-O linker, which records
+// the LC_RPATHs itself.
+static NSArray<NSString *> *ownRootArgs(const char *argv0, XTCommandLineOptions *opts) {
+    NSMutableArray<NSString *> *args = [NSMutableArray array];
+    for (NSString *r in compilerOwnRoots(argv0, opts)) [args addObjectsFromArray:@[@"-own-root", r]];
+    return args;
+}
+
+// Whether the directory `abs` is `root` or under it.
+static BOOL dirIsUnder(NSString *abs, NSString *root) {
+    if ([abs isEqualToString:root]) return YES;
+    return [abs hasPrefix:[root hasSuffix:@"/"] ? root : [root stringByAppendingString:@"/"]];
+}
+
 // How the directory of a library at `lib` is recorded in an image's search
 // path (#1746), `origin` naming the image's own directory ($ORIGIN, or
-// @loader_path): at or under the output's directory, relative to the image;
-// one the loader searches anyway, none (""); anywhere else, absolute. As the
-// port's libDirEntry.
-static NSString *libDirEntry(XTTarget *row, NSString *lib, NSString *outPath, NSString *origin) {
+// @loader_path): the output's own directory, `origin`; under one of the
+// compiler's own roots (`roots`), absolute; otherwise under the output's
+// directory, relative to the image; one the loader searches anyway, none
+// (""); anywhere else, absolute. As the port's libDirEntry.
+static NSString *libDirEntry(XTTarget *row, NSString *lib, NSString *outPath, NSString *origin,
+                             NSArray<NSString *> *roots) {
     NSString *abs = absoluteDir([lib stringByDeletingLastPathComponent]);
     NSString *od = absoluteDir([(outPath.length ? outPath : @"a.out") stringByDeletingLastPathComponent]);
     if ([abs isEqualToString:od]) return origin;
+    for (NSString *r in roots)
+        if (dirIsUnder(abs, r)) return abs;
     NSString *pre = [od hasSuffix:@"/"] ? od : [od stringByAppendingString:@"/"];
     if ([abs hasPrefix:pre])
         return [NSString stringWithFormat:@"%@/%@", origin, [abs substringFromIndex:pre.length]];
@@ -2057,29 +2102,30 @@ static NSString *libDirEntry(XTTarget *row, NSString *lib, NSString *outPath, NS
 // once. nil when it needs none. One rule for programs and libraries on every
 // such row (#1618). As the port's elfRunpath.
 static NSArray<NSString *> * _Nullable elfRunpathEntries(XTTarget *row, NSArray<NSString *> *libs,
-                                                         NSString *outPath) {
+                                                         NSString *outPath, NSArray<NSString *> *roots) {
     if (!row.runpath) return nil;
     NSMutableArray<NSString *> *rp = [NSMutableArray arrayWithObject:@"$ORIGIN"];
     BOOL any = NO;
     for (NSString *lib in libs) {
         if (![lib hasSuffix:@".so"] && [lib rangeOfString:@".so."].location == NSNotFound) continue;
         any = YES;
-        NSString *dir = libDirEntry(row, lib, outPath, @"$ORIGIN");
+        NSString *dir = libDirEntry(row, lib, outPath, @"$ORIGIN", roots);
         if (dir.length && ![rp containsObject:dir]) [rp addObject:dir];
     }
     return any ? rp : nil;
 }
 
 // …as one string for the arm64 linker, "-" for none.
-static NSString *elfRunpath(XTTarget *row, NSArray<NSString *> *libs, NSString *outPath) {
-    NSArray<NSString *> *rp = elfRunpathEntries(row, libs, outPath);
+static NSString *elfRunpath(XTTarget *row, NSArray<NSString *> *libs, NSString *outPath,
+                            NSArray<NSString *> *roots) {
+    NSArray<NSString *> *rp = elfRunpathEntries(row, libs, outPath, roots);
     return rp ? [rp componentsJoinedByString:@":"] : @"-";
 }
 
 // …as -rpath arguments for the x86-64 linker, which joins them in order.
 static void addElfRunpathArgs(NSMutableArray<NSString *> *args, XTTarget *row, NSArray<NSString *> *libs,
-                              NSString *outPath) {
-    for (NSString *e in elfRunpathEntries(row, libs, outPath) ?: @[]) {
+                              NSString *outPath, NSArray<NSString *> *roots) {
+    for (NSString *e in elfRunpathEntries(row, libs, outPath, roots) ?: @[]) {
         [args addObject:@"-rpath"];
         [args addObject:e];
     }
@@ -2331,7 +2377,7 @@ static int linkAndroidSelfHost(const char *argv0, XTCommandLineOptions *opts,
                             androidNeededCsvWithImports(opts, [lrow.needed componentsJoinedByString:@","],
                                                         neededLibs),
                             combinedPath, outPath, @"-", lrow.interp ?: @"-",
-                            elfRunpath(lrow, neededLibs, outPath), known]);
+                            elfRunpath(lrow, neededLibs, outPath, compilerOwnRoots(argv0, opts)), known]);
     if (!opts.verbose) [fm removeItemAtPath:combinedPath error:NULL];
     if (rc == 0 && !opts.quiet)
         fprintf(stderr, "xcc: %s aarch64 ELF (self-hosted, no clang) -> '%s'%s\n",
@@ -2424,7 +2470,7 @@ static int linkAndroidShared(const char *argv0, XTCommandLineOptions *opts,
     int rc = runChild(ln, @[@"--android", @"so", soname, exportsPath,
                             androidNeededCsvWithImports(opts, [lrow.needed componentsJoinedByString:@","],
                                                         neededLibs),
-                            elfPath, outPath, ifacePath, @"-", elfRunpath(lrow, neededLibs, outPath)]);
+                            elfPath, outPath, ifacePath, @"-", elfRunpath(lrow, neededLibs, outPath, compilerOwnRoots(argv0, opts))]);
     const char *tname = [lrow.os isEqualToString:@"android"] ? "android" : lrow.name.UTF8String;
     if (rc != 0) {
         fprintf(stderr, "xcc: error: %s shared-library link failed\n", tname);
@@ -2942,6 +2988,7 @@ static int linkArm64Executable(const char *argv0, XTCommandLineOptions *opts,
         NSMutableArray<NSString *> *args = [@[combinedPath, outPath] mutableCopy];
         if (opts.applePlatform)
             [args addObjectsFromArray:@[@"-platform", opts.applePlatform]];
+        [args addObjectsFromArray:ownRootArgs(argv0, opts)];   // recorded absolute (#1746)
         [args addObjectsFromArray:neededLibs];               // #import <Lib> dylib paths
         [args addObjectsFromArray:userDylibs];               // resolved -l<name> dylib paths
         [args addObjectsFromArray:linkerRaw];                // forwarded ld directives (-rpath, …)
@@ -3188,6 +3235,7 @@ static int linkArm64Shared(const char *argv0, XTCommandLineOptions *opts,
             // (have 'macOS', need 'iOS-sim')" (bug 633).
             if (opts.applePlatform)
                 [dylibArgs addObjectsFromArray:@[@"-platform", opts.applePlatform]];
+            [dylibArgs addObjectsFromArray:ownRootArgs(argv0, opts)];   // recorded absolute (#1746)
             // The libraries this one `#import`s (bug 440): the linker records
             // each as an LC_LOAD_DYLIB, so a client that imports only this
             // library still loads them.
@@ -3486,7 +3534,7 @@ static int linkX86_64Glibc(const char *argv0, XTCommandLineOptions *opts, NSStri
         if ([lib hasSuffix:@".so"]) [sos addObject:lib];
     }
     [args addObjectsFromArray:@[@"-e", @"_start", @"-o", outPath]];
-    addElfRunpathArgs(args, opts.effectiveTarget, sos, outPath);
+    addElfRunpathArgs(args, opts.effectiveTarget, sos, outPath, compilerOwnRoots(argv0, opts));
     int rc = runChild(ln, args);
     if (!opts.verbose) [fm removeItemAtPath:stubPath error:NULL];
     if (rc != 0) return 1;
@@ -3565,7 +3613,7 @@ static int linkX86_64Dynamic(const char *argv0, XTCommandLineOptions *opts, NSSt
             { NSString *gcc = x86MuslLibgcc(support); if (gcc) [args addObject:gcc]; }
             [args addObjectsFromArray:@[@"-pie", @"-e", @"_start",
                                         @"-o", outPath]];
-            addElfRunpathArgs(args, opts.effectiveTarget, neededLibs, outPath);
+            addElfRunpathArgs(args, opts.effectiveTarget, neededLibs, outPath, compilerOwnRoots(argv0, opts));
             int rc = runChild(ln, args);
             if (!opts.verbose) [fm removeItemAtPath:stubPath error:NULL];
             if (rc == 0) {
@@ -3709,7 +3757,7 @@ static int linkX86_64GlibcShared(const char *argv0, XTCommandLineOptions *opts, 
     // libRuntime's directory among them, as a program's: the library then
     // loads into a program linked from objects, which keeps the runtime its
     // own (#620; elfRunpath, #1618).
-    addElfRunpathArgs(args, opts.effectiveTarget, glibcSoLibs, outPath);
+    addElfRunpathArgs(args, opts.effectiveTarget, glibcSoLibs, outPath, compilerOwnRoots(argv0, opts));
     int rc = runChild(ln, args);
     if (!opts.verbose) {
         [fm removeItemAtPath:stubPath error:NULL];
@@ -3818,7 +3866,7 @@ static int linkX86_64Shared(const char *argv0, XTCommandLineOptions *opts, NSStr
             if ([lib.pathExtension isEqualToString:@"so"]) [args addObject:lib];
         [args addObjectsFromArray:@[@"-shared", @"-soname", outPath.lastPathComponent,
                                     @"-iface", ifacePath, @"-o", outPath]];
-        addElfRunpathArgs(args, opts.effectiveTarget, neededLibs, outPath);
+        addElfRunpathArgs(args, opts.effectiveTarget, neededLibs, outPath, compilerOwnRoots(argv0, opts));
         int rc = runChild(ln, args);
         if (!opts.verbose) [fm removeItemAtPath:stubPath error:NULL];
         if (rc == 0) {
@@ -5399,6 +5447,7 @@ static int dispatchIRPipeline(const char *argv0, XTCommandLineOptions *opts) {
                 [@[rtPath, opts.outputPath] mutableCopy];
             // The platform stamp, as the source path passes it (137's other half).
             if (opts.applePlatform) [args addObjectsFromArray:@[@"-platform", opts.applePlatform]];
+            [args addObjectsFromArray:ownRootArgs(argv0, opts)];   // recorded absolute (#1746)
             [args addObjectsFromArray:opts.inputFiles];
             [args addObjectsFromArray:objNeeds];    // LC_LOAD_DYLIB per #import <Lib>
             // -l / -framework, and libobjc when an object references ObjC, as

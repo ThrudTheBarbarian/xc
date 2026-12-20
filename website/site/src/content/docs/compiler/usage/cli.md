@@ -133,6 +133,10 @@ from:
   `$ORIGIN/libs` (macOS: `@loader_path/libs`) for `-L libs` with the program built
   beside `libs`. A library in the image's own directory adds nothing after `$ORIGIN`.
   A program copied together with its libraries still finds them.
+- A directory in the compiler's own installation (its `libRuntime`, its third-party
+  roots: `3p` beside it, the shared `/opt/xcc/3p`, `$XCC_3P`) is recorded as an
+  absolute path, even when the program is built in a directory above it. Those
+  libraries belong to the installation, not to the program.
 - A directory the loader searches anyway (`/lib`, `/usr/lib` and their `lib64` and
   multiarch forms, also under a cross build's sysroot; `/usr/lib` on macOS) is not
   recorded.

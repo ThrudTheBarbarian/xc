@@ -657,11 +657,16 @@ static int mergeMachOInputs(NSArray<NSString *> *objectFiles,
     return 0;
 }
 
-// How a dylib's directory is recorded as an LC_RPATH (#1746): at or under the
-// output's own directory, relative to the image (@loader_path, or
-// @loader_path/<rel>, which the first entry already covers when it is the
-// directory itself); /usr/lib, which dyld searches anyway, none (""); anywhere
+// How a dylib's directory is recorded as an LC_RPATH (#1746): the output's
+// own directory, which the first entry (@loader_path) already covers; under
+// one of the compiler's own roots, absolute; otherwise under the output's
+// directory, relative to the image (@loader_path/<rel>); /usr/lib, which dyld searches anyway, none (""); anywhere
 // else, absolute from the working directory. The driver's libDirEntry rule.
+// The compiler's own library directories, from `-own-root <dir>` (#1746): a
+// dylib under one belongs to the install, not to the program, so it is
+// recorded absolute even when the output sits above it.
+static NSMutableArray<NSString *> *gOwnRoots;
+
 static NSString *machoRpathEntry(NSString *dylib, NSString *outPath) {
     NSString *(^absDir)(NSString *) = ^NSString *(NSString *dir) {
         if (!dir.length) dir = @".";
@@ -672,6 +677,11 @@ static NSString *machoRpathEntry(NSString *dylib, NSString *outPath) {
     NSString *abs = absDir([dylib stringByDeletingLastPathComponent]);
     NSString *od = absDir([outPath stringByDeletingLastPathComponent]);
     if ([abs isEqualToString:od]) return @"@loader_path";
+    for (NSString *r in gOwnRoots) {
+        NSString *ra = absDir(r);
+        if ([abs isEqualToString:ra] || [abs hasPrefix:[ra hasSuffix:@"/"] ? ra : [ra stringByAppendingString:@"/"]])
+            return abs;
+    }
     NSString *pre = [od hasSuffix:@"/"] ? od : [od stringByAppendingString:@"/"];
     if ([abs hasPrefix:pre])
         return [@"@loader_path/" stringByAppendingString:[abs substringFromIndex:pre.length]];
@@ -683,7 +693,8 @@ int main(int argc, const char *argv[]) {
     @autoreleasepool {
         // `-platform macos|ios|ios-sim` may appear anywhere on the line and
         // applies to every image this invocation writes (the LC_BUILD_VERSION
-        // stamp). Stripped here so the mode parsers below never see it.
+        // stamp); so may `-own-root <dir>` (machoRpathEntry). Stripped here so
+        // the mode parsers below never see them.
         {
             NSMutableArray<NSString *> *kept = [NSMutableArray array];
             for (int i = 0; i < argc; i++) {
@@ -691,11 +702,17 @@ int main(int argc, const char *argv[]) {
                     [XTMachOWriter setApplePlatform:@(argv[++i])];
                     continue;
                 }
+                if (strcmp(argv[i], "-own-root") == 0 && i + 1 < argc) {
+                    if (!gOwnRoots) gOwnRoots = [NSMutableArray array];
+                    [gOwnRoots addObject:@(argv[++i])];
+                    continue;
+                }
                 [kept addObject:@(argv[i])];
             }
             if ((int)kept.count != argc) {
-                static const char *newArgv[256];
-                argc = (int)MIN(kept.count, (NSUInteger)256);
+                // Sized to the line: a fixed 256 dropped the inputs after it.
+                const char **newArgv = (const char **)calloc(kept.count + 1, sizeof(char *));
+                argc = (int)kept.count;
                 for (int i = 0; i < argc; i++) newArgv[i] = [kept[i] UTF8String];
                 argv = newArgv;
             }

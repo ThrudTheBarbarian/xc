@@ -6,6 +6,9 @@
 #     to the image: $ORIGIN/<rel> (ELF RUNPATH) or @loader_path/<rel> (Mach-O
 #     LC_RPATH), and the output's directory itself adds nothing after the
 #     $ORIGIN or @loader_path every such image starts with;
+#   - a directory under one of the compiler's own roots (its support tree,
+#     its third-party roots) is recorded absolute, wherever the output is:
+#     the library belongs to the install, not to the program;
 #   - any other directory is recorded absolute;
 #   - a directory the loader searches anyway (the C library's, here under the
 #     cross sysroot a -l is searched in) is not recorded.
@@ -85,10 +88,17 @@ for t in $rows; do
         (cd "$D" && "$cc" -q -O2 ${A[@]+"${A[@]}"} -H "$H" -L here -lfoo -o here/prog "$W/main.xc") >> "$D/err" 2>&1 \
             && check "$t ($drv) library beside the program" "$($get "$D/here/prog")" "$O:RT" \
             || { [ -f "$D/here/prog" ] || { echo "FAIL $t ($drv): -L here does not link: $(grep -m1 -i error "$D/err")"; fail=1; }; }
+        # A library in a third-party root of the compiler's ($XCC_3P), the
+        # output above it: absolute, as the install's own 3p is. It belongs
+        # to the install, not to the program.
+        mkdir -p "$D/3p/acme" && cp "$D/libs/libfoo.$ext" "$D/3p/acme/"
+        (cd "$D" && env XCC_3P="$D/3p" "$cc" -q -O2 ${A[@]+"${A[@]}"} -H "$H" -L 3p/acme -lfoo -o prog3p "$W/main.xc") >> "$D/err" 2>&1 \
+            && check "$t ($drv) -L in a third-party root, output above it" "$($get "$D/prog3p")" "$O:$(lib "$D/3p/acme")" \
+            || { [ -f "$D/prog3p" ] || { echo "FAIL $t ($drv): -L 3p/acme does not link: $(grep -m1 -i error "$D/err")"; fail=1; }; }
     done
     # Both drivers' images, byte for byte (the absolute entry names each one's
     # directory: compared with that name, of one length, made the same).
-    for f in prog out/prog here/prog libs/libfoo.$ext; do
+    for f in prog out/prog here/prog prog3p libs/libfoo.$ext; do
         a="$W/$t-1/$f"; b="$W/$t-2/$f"
         [ -f "$a" ] && [ -f "$b" ] || continue
         # A Mach-O image's signature hashes its pages: compared unsigned.
