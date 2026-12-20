@@ -147,6 +147,13 @@ class TargetRow
             _cRootVar = String.withCString("XTC_MUSL_ROOT");
             _cxxRoot = String.withCString("/opt/clang/linux/x86_64-linux-gnu");
             _cxxRootVar = String.withCString("XTC_X86_64_LINUX_ROOT");
+            // A static (musl) program's C++ is musl's too: glibc's headers
+            // under a musl target do not compile (#1767).
+            if (t.contains(String.withCString("-musl")))
+                {
+                _cxxRoot = _cRoot;
+                _cxxRootVar = _cRootVar;
+                }
             }
         else if (t.hasPrefix(String.withCString("aarch64-linux")))
             {

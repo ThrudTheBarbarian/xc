@@ -2982,6 +2982,27 @@ String* cPathTargetFlags(DriverOptions* d, bool cxx)
         String* env = Platform.env(rootVar);
         if (env != 0 && env.byteLength() > (u32)0) root = env;
     }
+    // C++ for musl (-static on x86-64 Linux): C++ links glibc's libstdc++,
+    // which has no musl form, so a static C++ program needs a musl C++
+    // library of its own, libc++ (#1767). Said plainly, not as a header
+    // error inside clang.
+    if (cxx && triple.contains(String.withCString("-musl"))) {
+        String* inc = String.withString(root); inc.appendCString("/include/c++/v1/cstdio");
+        String* lib = String.withString(root); lib.appendCString("/lib/libc++.a");
+        String* missing = !Files.exists(inc) ? String.withCString("libc++'s headers (include/c++/v1)")
+                        : !Files.exists(lib) ? String.withCString("libc++.a (lib/)")
+                        : (String*)0;
+        if (missing != (String*)0)
+            Stdio.error(String.withFormat("xcc: error: a C++ program for %s (-static: musl) needs a musl C++ standard library, "
+                                          "and %s has no %s (set %s to a musl sysroot with libc++); "
+                                          "without -static, C++ for x86-64 Linux links glibc's libstdc++\n",
+                                          row.name().cString(), root.cString(), missing.cString(),
+                                          rootVar != (String*)0 ? rootVar.cString() : "XTC_MUSL_ROOT"));
+        else
+            Stdio.error(String.withFormat("xcc: error: a C++ program for %s (-static: musl) is not built yet: "
+                                          "build it without -static (glibc's libstdc++)\n", row.name().cString()));
+        return (String*)0;
+    }
     // musl's and mingw's roots keep the headers in include/, glibc's in usr/include.
     String* hdr = String.withString(root);
     hdr.appendCString("/include/stdio.h");
