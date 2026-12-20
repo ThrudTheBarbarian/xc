@@ -25,6 +25,12 @@
 // of the kernel. The sizes below were measured (private:docs/Design/
 // xc-tensor-framework.md, step T4a).
 #import "Foundation.xc"
+// The par runtime's ParChunk, which a product's chunk is. In a program Par.xc
+// imports this file before declaring it, and this import is then a no-op: the
+// unit has it already. Read on its own (the sema, ast and IR differentials
+// read every library file so), it brings it itself. An undeclared ParChunk*
+// used to read as void* (#1755).
+#import "Par.xc"
 // A product of at most this many rows is skinny, on the CPU and on a GPU
 // (ParGemmGpu.xc defines it too; whichever comes first).
 #ifndef PAR_SKINNY_ROWS

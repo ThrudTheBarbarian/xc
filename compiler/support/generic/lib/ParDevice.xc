@@ -55,6 +55,13 @@ i64 time(pointer t);
 // memcpy and memset: the C library's, or on wasm32 (which has none) a byte at
 // a time; one file declares them for the runtime and for programs (#1526).
 #import "CMem.xc"
+// The par runtime's own classes it takes (ParChunk, ParHead). In a program
+// Par.xc imports this file through its device runtimes, before declaring
+// them, and this import is then a no-op: the unit has them already. Read on
+// its own (the sema, ast and IR differentials read every library file so),
+// it brings them itself. An undeclared ParChunk* used to read as void*
+// (#1755).
+#import "Par.xc"
 // The GPU here is across a bus (CUDA, or a discrete Vulkan card): every
 // array a block uses is copied there and back around a run. Set by the
 // device runtimes when they start; a unified-memory GPU (Metal, an

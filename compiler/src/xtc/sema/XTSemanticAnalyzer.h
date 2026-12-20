@@ -43,6 +43,13 @@ NS_ASSUME_NONNULL_BEGIN
 |* the error names (#1755).
 \****************************************************************************/
 @property(nonatomic, copy, nullable) NSDictionary<NSString*, NSString*>* forwardFiles;
+/****************************************************************************\
+|* Both at once, from the parser's set and the preprocessor's forwardFiles:
+|* every driver of the passes calls this (#1755). As the port's
+|* setForwardClasses.
+\****************************************************************************/
+- (void)setForwardClasses:(nullable NSSet<NSString*>*)names
+                    files:(nullable NSDictionary<NSString*, NSString*>*)files;
 
 /****************************************************************************\
 |* First heap bank reserved by the active memory model (0 = non-banked

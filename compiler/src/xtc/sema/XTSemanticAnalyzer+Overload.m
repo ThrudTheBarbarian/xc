@@ -3778,6 +3778,12 @@ static NSInteger XTFmtWrapperIndex(BOOL isVarArgs, NSArray<XTParamNode*>* params
     return YES;
     }
 
+- (void)setForwardClasses:(NSSet<NSString*>*)names files:(NSDictionary<NSString*, NSString*>*)files
+    {
+    self.forwardClasses = names;
+    self.forwardFiles = files;
+    }
+
 - (BOOL)undefinedForward:(NSString*)name at:(XTSourceLocation*)loc
     {
     if (!name || ![self.forwardClasses containsObject:name] || self.classesByName[name])
@@ -3804,6 +3810,11 @@ static NSInteger XTFmtWrapperIndex(BOOL isVarArgs, NSArray<XTParamNode*>* params
         && ![[self currentScope] lookupSymbol:((XTIdentifierNode*)node.receiver).identName]
         && [self undefinedForward:((XTIdentifierNode*)node.receiver).identName at:node.receiver.location])
         {
+        // The receiver is a u8 and the arguments are analysed, the call is a
+        // u8. As the port.
+        node.receiver.resolvedType = [XTType u8Type];
+        for (XTASTNode* arg in node.arguments)
+            [self analyzeNode:arg];
         node.resolvedType = [XTType u8Type];
         return;
         }
@@ -3931,6 +3942,9 @@ static NSInteger XTFmtWrapperIndex(BOOL isVarArgs, NSArray<XTParamNode*>* params
         [self analyzeNode:node.receiver];
     if ([self undefinedForward:[self classNameThrough:node.receiver.resolvedType] at:node.location])
         {
+        // The arguments are analysed, the call is a u8. As the port.
+        for (XTASTNode* arg in node.arguments)
+            [self analyzeNode:arg];
         node.resolvedType = [XTType u8Type];
         return;
         }
@@ -5568,7 +5582,7 @@ static NSInteger XTFmtWrapperIndex(BOOL isVarArgs, NSArray<XTParamNode*>* params
     XTType* elemType = [self.typeTable typeForName:node.className];
     if (elemType && [self undefinedForward:[self classNameThrough:elemType] at:node.location])
         {
-        node.resolvedType = [XTType pointerType];
+        node.resolvedType = [XTPointerType pointerToType:elemType];   // `X*`, as the port
         return;
         }
     if (!elemType)

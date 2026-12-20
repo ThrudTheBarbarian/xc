@@ -176,6 +176,7 @@ void main(void)
             }
 
         sema = Sema.make();
+        sema.setForwardClasses(parser.forwardClasses(), pp.forwardFiles(parser.forwardClasses()));   // as the front end (#1755)
         // This tool dumps the tree for COMPARISON against xcc-fe --dump-sema, and
         // that mode lays everything out with an 8-byte pointer regardless of
         // target (XTDumpSema parses only -I/-D and the filename). Say so, rather

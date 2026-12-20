@@ -2651,20 +2651,7 @@ static NSString* libraryAbiId(NSString* output)
               diagnostics:_diagnostics];
     sema.allocator = _options.allocator;
     sema.importedFrom = importedFrom;
-    sema.forwardClasses = [parser forwardClasses];   // `class X;` (#1755)
-    // For each, X.xc when a directory of the include path has it: the file
-    // the error for using X undefined names. As the port's forwardFiles.
-    {
-    NSMutableDictionary<NSString*, NSString*>* ff = [NSMutableDictionary dictionary];
-    for (NSString* name in [parser forwardClasses])
-        for (NSString* dir in pp.includePaths)
-            if ([[NSFileManager defaultManager] fileExistsAtPath:[dir stringByAppendingPathComponent:[name stringByAppendingString:@".xc"]]])
-                {
-                ff[name] = [name stringByAppendingString:@".xc"];
-                break;
-                }
-    sema.forwardFiles = ff;
-    }
+    [sema setForwardClasses:[parser forwardClasses] files:[pp forwardFiles:[parser forwardClasses]]];   // `class X;` (#1755)
     sema.heapBank = arm64 ? 0 : 1;
     // Whole-program devirtualisation is unsound when the program isn't whole,
     // and a `-c` object is no more whole than a `.so`. Compiled as a whole
