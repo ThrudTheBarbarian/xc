@@ -5,6 +5,7 @@
 #import "UXWin32.h.xc"
 #import "UXGeometry.xc"
 #import "UXGraphics.xc"
+#import "UXGdiPlus.xc"
 
 // UTF-8 to UTF-16, NUL-terminated: `n` bytes of `s` (-1: up to its NUL), into `buf` (cap u16s) when
 // it fits, else into a malloc'd copy that w32WideDone frees.  wn gets the length without the NUL.
@@ -366,6 +367,31 @@ class UXGdiGraphics : Object<UXGraphics>
         {
         self.fillPolygonRGB(xy, n, red, green, blue);
         }
+    // Sub-pixel vertices (1/16 px), filled and antialiased through GDI+ where it is available.
+    // Without GDI+ the vertices round to whole pixels and GDI fills as before.
+    void fillPolygonFxRGBA(i32* xy, i32 n, i32 red, i32 green, i32 blue, i32 alpha)
+        {
+        if (n < (i32)3)
+            {
+            return;
+            }
+        // GDI has no alpha fill (blendsAlpha answers false), so the colour is opaque here too;
+        // the antialiasing still blends the edge pixels by their coverage.
+        if (gdipFillPolygonFx(hdc, xy, n, (i32)origin.x, (i32)origin.y, red, green, blue, (i32)255))
+            {
+            return;
+            }
+        i32 m = n < (i32)128 ? n : (i32)128;
+        i16 pts[256];
+        for (i32 i = (i32)0; i < m; i = i + (i32)1)
+            {
+            i32 vx = xy[i * (i32)2];
+            i32 vy = xy[i * (i32)2 + (i32)1];
+            pts[i * (i32)2] = (i16)(vx >= (i32)0 ? (vx + (i32)8) / (i32)16 : -(((-vx) + (i32)8) / (i32)16));
+            pts[i * (i32)2 + (i32)1] = (i16)(vy >= (i32)0 ? (vy + (i32)8) / (i32)16 : -(((-vy) + (i32)8) / (i32)16));
+            }
+        self.fillPolygonRGBA(&pts[0], m, red, green, blue, (i32)255);
+        }
     // GDI wants 32-bit POINTs, so the i16 pairs are widened on the way through; 128 matches the
     // ceiling libGEM's v_fillarea imposes, so a shape that draws on one backend draws on all.
     void fillPoly(i16* xy, i32 n, u32 colorref)
@@ -393,9 +419,9 @@ class UXGdiGraphics : Object<UXGraphics>
         DeleteObject(br);
         }
 
-    // GDI strokes curves natively with a GEOMETRIC pen: PolyBezierTo draws the cubic, and the pen
-    // supplies width, round joins and the cap.  That gives a true offset of the curve rather than an
-    // offset of a polyline rounded to whole pixels, which is the lumpiness the neutral stroker has.
+    // Win32 strokes curves natively, antialiased through GDI+ where it is available (see UXGdiPlus),
+    // and with a GEOMETRIC pen + PolyBezierTo as the fallback: either way the CURVE is stroked
+    // rather than a polyline rounded to whole pixels, which is the lumpiness the neutral stroker has.
     bool strokesNatively(void)
         {
         return true;
@@ -433,6 +459,14 @@ class UXGdiGraphics : Object<UXGraphics>
         }
     void strokeOps(i32* ops, i32 n, double widthFx, i32 startCap, i32 endCap, i32 join, u32 colorref)
         {
+        // GDI+ strokes the path with antialiasing and a fractional width where it is available.
+        u32 argb = gdipArgb((i32)(colorref & (u32)255), (i32)((colorref >> (u32)8) & (u32)255),
+                            (i32)((colorref >> (u32)16) & (u32)255), (i32)255);
+        if (gdipStrokeOps(hdc, ops, n, widthFx, startCap, endCap, join, argb,
+                          (i32)origin.x, (i32)origin.y))
+            {
+            return;
+            }
         // ExtCreatePen's width is a whole number of pixels, so a fractional pen rounds here — the
         // coarse-but-honest half of the seam's width rule (see UXGraphics' strokeNative comment).
         i32 width = (i32)(widthFx + 0.5);

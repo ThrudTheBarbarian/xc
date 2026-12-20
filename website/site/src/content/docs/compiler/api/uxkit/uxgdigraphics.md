@@ -44,28 +44,33 @@ Answering `false` is safe because there is a neutral fallback. A capability
 query asks whether the backend *can* do something, not whether it must, and
 the toolkit always has an answer for no.
 
-## It strokes natively
+## It strokes natively, antialiased through GDI+
 
 ```c
 strokesNatively()      // true
 ```
 
 [`UXPainter.strokePath`](/compiler/api/uxkit/uxpainter/#strokepath) hands
-GDI the path, and GDI draws the curve at its own precision with its own
-joins, instead of the toolkit offsetting a whole-pixel polyline.
+Win32 the path, and GDI+ draws the curve antialiased with its own joins, caps
+and fractional width. GDI+ is loaded by name from `gdiplus.dll` when the first
+sub-pixel fill or native stroke needs it; if it is unavailable, the backend
+falls back to GDI with a geometric pen and `PolyBezierTo`.
 
-## The stroke width rounds to a whole pixel
+Sub-pixel polygon fills (`fillPolygonFxRGBA`) also go through GDI+ where it is
+available, so discs and segments that come from `UXPainter` get smooth edges.
+Without GDI+ they round to whole pixels and fill with `Polygon`, as before.
+
+## The stroke width is exact with GDI+, rounded without it
 
 ```c
-// strokeNative* take an f64, but GDI's pen is an integer:
-// 1.536 is drawn at 2, 1.0 at 1, 0 at 1.
+// with GDI+: 1.536 is drawn at 1.536
+// fallback GDI pen: 1.536 is drawn at 2, 1.0 at 1, 0 at 1
 ```
 
-A GDI pen has no fractional width, so the seam's `f64` width — which the
-five real strokers draw exactly — is **rounded to the nearest pixel** here (a
-width below half a pixel becomes a hairline rather than nothing). The VDI is
-the same. It is the one place where the width the caller passed and the width
-drawn are not the same number, and it errs towards ink.
+GDI+'s pen takes a fractional width, so the seam's `f64` width is drawn
+exactly. The plain-GDI fallback pen is an integer, so width is rounded to the
+nearest pixel there (a width below half a pixel becomes a hairline rather than
+nothing). The VDI is the same.
 
 ## It does not dash natively
 

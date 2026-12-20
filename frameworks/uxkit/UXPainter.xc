@@ -251,6 +251,40 @@ class UXPainter
             }
         UXPainter.fillPolygonFx(g, &gUXPaintFx[(i32)0], n, r, gr, b, a);
         }
+    // A STRAIGHT SEGMENT at sub-pixel precision: endpoints and width are in pixels and fractions are
+    // welcome; the ends are flat.  The quad is built in 1/16 px and filled through fillPolygonFx, so
+    // it antialiases on every backend whose fillPolygonFxRGBA rasterises vectors — CoreGraphics,
+    // cairo, Canvas2D and GDI+ — and falls back to a whole-pixel quad on the hard-pixel ones.  For
+    // dashed or broken links that are a run of exact segments, and for callers whose endpoints are
+    // f64 geometry rather than a UXShapePath's whole pixels.
+    static void fillSegmentFx(UXGraphics* g, double x0, double y0, double x1, double y1,
+                              double width, i32 r, i32 gr, i32 b, i32 a)
+        {
+        if (width <= 0.0)
+            {
+            return;
+            }
+        double dx = x1 - x0;
+        double dy = y1 - y0;
+        double d = Math.sqrt(dx * dx + dy * dy);
+        if (d < 0.001)
+            {
+            return;
+            }
+        double half = width * 0.5;
+        double nx = -dy / d * half;
+        double ny = dx / d * half;
+        i32 xy[8];
+        xy[0] = (i32)Math.floor((x0 + nx) * (double)UX_FX + 0.5);
+        xy[1] = (i32)Math.floor((y0 + ny) * (double)UX_FX + 0.5);
+        xy[2] = (i32)Math.floor((x1 + nx) * (double)UX_FX + 0.5);
+        xy[3] = (i32)Math.floor((y1 + ny) * (double)UX_FX + 0.5);
+        xy[4] = (i32)Math.floor((x1 - nx) * (double)UX_FX + 0.5);
+        xy[5] = (i32)Math.floor((y1 - ny) * (double)UX_FX + 0.5);
+        xy[6] = (i32)Math.floor((x0 - nx) * (double)UX_FX + 0.5);
+        xy[7] = (i32)Math.floor((y0 - ny) * (double)UX_FX + 0.5);
+        UXPainter.fillPolygonFx(g, &xy[0], (i32)4, r, gr, b, a);
+        }
     // Copy a path's points into the flat x,y array the seam takes, flattening curves on the way.
     //
     // Through the SUB-PIXEL flattener and rounded exactly as the stroker rounds, which matters more

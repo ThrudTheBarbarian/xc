@@ -94,8 +94,10 @@ protocol UXGraphics
     // The same convex polygon with SUB-PIXEL vertices: xy is x,y,x,y... in 1/16 px (UX_FX), so a
     // flattened curve or a fine polygon keeps the precision the flattener worked to instead of being
     // snapped to whole pixels, which turned a 20px disc into a visible dozen-sided shape.  Optional:
-    // a backend with a vector rasteriser (CoreGraphics, cairo, canvas) answers it; one without
-    // (GEM's VDI, GDI) leaves it out and UXPainter rounds to whole pixels and calls fillPolygonRGBA.
+    // a backend with a vector rasteriser (CoreGraphics, cairo, canvas, and GDI+ on Win32) answers
+    // it; GEM's VDI has none and leaves it out, so UXPainter rounds to whole pixels and calls
+    // fillPolygonRGBA there.  The GDI backend answers it through GDI+ where that is available and
+    // rounds internally where it is not.
     optional void fillPolygonFxRGBA(i32 * xy, i32 n, i32 red, i32 green, i32 blue, i32 alpha);
 
     // ---- alpha --------------------------------------------------------------------------------
@@ -112,10 +114,11 @@ protocol UXGraphics
     bool blendsAlpha(void);
 
     // ---- native stroking ------------------------------------------------------------------------
-    // True where the BACKEND can stroke a path itself: AppKit (NSBezierPath + setLineWidth:) and GDI
-    // (a geometric pen + PolyBezierTo).  Those two draw the CURVE, at sub-pixel precision, with their
-    // own joins and caps — the only way to get a smooth silhouette, because the toolkit's own stroker
-    // offsets a polyline whose vertices are whole pixels and so wobbles by up to half a pixel.
+    // True where the BACKEND can stroke a path itself: AppKit (NSBezierPath + setLineWidth:), GDI+
+    // on Win32 (antialiased vectors, and a fallback to GDI's geometric pen + PolyBezierTo where
+    // gdiplus.dll is absent).  Those draw the CURVE, at sub-pixel precision, with their own joins
+    // and caps — the only way to get a smooth silhouette, because the toolkit's own stroker offsets
+    // a polyline whose vertices are whole pixels and so wobbles by up to half a pixel.
     // GEM answers false and keeps the neutral stroker: the VDI has no wide-curve stroke, and on hard
     // pixels the wobble is invisible anyway.
     //
@@ -141,9 +144,10 @@ protocol UXGraphics
     // backend whole and no shim splits anything.  See UXShapePath's dash comment.
     bool dashesNatively(void);
     // The stroke width is in DEVICE PIXELS and is a FRACTION: a pen of 1.536 is a pen of 1.536.  The
-    // backends that stroke through a real stroker (AppKit, cairo, Skia, CoreGraphics, Canvas2D) draw
-    // it exactly; GDI's pen width and the VDI's line width are whole numbers, so those two round to
-    // the nearest pixel — a coarse hairline beats a wrong one.  The dash run and phase stay whole
+    // backends that stroke through a real stroker (AppKit, cairo, Skia, CoreGraphics, Canvas2D, and
+    // GDI+ on Win32) draw it exactly; the plain-GDI fallback's pen width and the VDI's line width
+    // are whole numbers, so those two round to the nearest pixel — a coarse hairline beats a wrong
+    // one.  The dash run and phase stay whole
     // pixels: a paint's dashes are its solid rhythm, and no caller has wanted a fraction of one yet.
     void strokeNative(i32 * ops, i32 n, double width, i32 startCap, i32 endCap, i32 join,
                       i32 * dash, i32 ndash, i32 phase, i32 pen);

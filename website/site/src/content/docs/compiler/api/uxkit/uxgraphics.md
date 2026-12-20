@@ -128,9 +128,10 @@ void strokeNative(i32* ops, i32 n, f64 width, i32 startCap, i32 endCap, i32 join
 ```
 
 True where the **backend** can stroke a path itself: AppKit through
-`NSBezierPath` with `setLineWidth:`, and GDI through a geometric pen and
-`PolyBezierTo`. Those two draw the curve at sub-pixel precision with their
-own joins and caps. This gives a smooth silhouette. The toolkit's own
+`NSBezierPath` with `setLineWidth:`, and Win32 through GDI+ where it is
+available (falling back to a GDI geometric pen and `PolyBezierTo` when
+`gdiplus.dll` is absent). Those draw the curve at sub-pixel precision with
+their own joins and caps; GDI+ also antialiases it. This gives a smooth silhouette. The toolkit's own
 stroker offsets a polyline whose vertices are whole pixels, so it wobbles by
 up to half a pixel.
 
@@ -158,10 +159,10 @@ The last three arguments are the **dash** ([`dashesNatively`](#dashesnatively)).
 
 `width` is in **device pixels and may be a fraction** — a border stroked at
 `1.536` is a border stroked at 1.536, not at 2. Every backend that strokes
-through a real stroker (AppKit, cairo, Skia, CoreGraphics, Canvas2D) draws the
-fraction exactly. GDI's pen width and the VDI's line width are whole numbers,
-so those two round to the nearest pixel: a coarse hairline beats a wrong
-precise one. The **dash run and phase stay whole pixels** — a paint's dashes
+through a real stroker (AppKit, cairo, Skia, CoreGraphics, Canvas2D, and GDI+
+on Windows) draws the fraction exactly. The plain-GDI fallback's pen width and
+the VDI's line width are whole numbers, so those two round to the nearest
+pixel: a coarse hairline beats a wrong precise one. The **dash run and phase stay whole pixels** — a paint's dashes
 are its solid rhythm, and no caller has wanted a fraction of one.
 
 ### dashesNatively
@@ -316,11 +317,13 @@ optional void fillPolygonFxRGBA(i32* xy, i32 n, i32 red, i32 green, i32 blue, i3
 
 The same convex polygon with sub-pixel vertices: `xy` is x,y,x,y… in sixteenths
 of a pixel. Optional: a backend with a vector rasteriser (AppKit, GTK, the web,
-iOS) answers it, and its antialiasing smooths the edge. One without (GEM, GDI,
-Android for now) leaves it out, and
+iOS, and GDI+ on Windows) answers it, and its antialiasing smooths the edge.
+One without (GEM, Android for now) leaves it out, and
 [`UXPainter`](/compiler/api/uxkit/uxpainter/) rounds the points to whole pixels
-and calls [`fillPolygonRGBA`](#fillpolygonrgba) instead. Call it through
-`UXPainter.fillPolygonFx`, which makes that choice for you.
+and calls [`fillPolygonRGBA`](#fillpolygonrgba) instead. The Win32 backend
+answers it through GDI+ where `gdiplus.dll` is available, and rounds internally
+where it is not. Call it through `UXPainter.fillPolygonFx`, which makes that
+choice for you.
 
 ### fillTriangle
 

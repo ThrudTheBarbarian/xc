@@ -391,7 +391,6 @@ class FxG : RecG
         polys = (i32)0;
         }
     }
-
 void main(void)
     {
     gFails = (i32)0;
@@ -733,6 +732,17 @@ void main(void)
     plain.polys = (i32)0;
     UXPainter.fillPolygonFx((UXGraphics*)plain, &gon[(i32)0], (i32)40, (i32)0, (i32)0, (i32)0, (i32)255);
     check("...fillPolygonFx rounds for it", plain.polys, (i32)1);
+    // A straight segment keeps its fractional endpoints and width in 1/16 px: its four corners
+    // sit on the circle through the swept rectangle's corners, at exactly the requested radius.
+    fg.aim(25.0, 20.0, Math.sqrt(15.0 * 15.0 + 1.5 * 1.5));
+    UXPainter.fillSegmentFx((UXGraphics*)fg, 10.0, 20.0, 40.0, 20.0, 3.0, (i32)0, (i32)0, (i32)0, (i32)255);
+    check("fillSegmentFx is one sub-pixel quad", fg.fxPolys, (i32)1);
+    check("...of four points", fg.fxPoints, (i32)4);
+    checkTrue("...its corners on the exact swept rectangle", fg.maxDev <= 0.04);
+    plain.reset();
+    UXPainter.fillSegmentFx((UXGraphics*)plain, 10.0, 20.0, 40.0, 20.0, 3.0, (i32)0, (i32)0, (i32)0, (i32)255);
+    check("...and a whole-pixel backend still gets the segment's width", plain.maxy - plain.miny, (i32)3);
+    check("...and its length", plain.maxx - plain.minx, (i32)30);
 
     if (gFails == (i32)0)
         {

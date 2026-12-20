@@ -32,7 +32,7 @@ PLATFORM_ONLY="UXAppKitDriver.xc UXCocoaGraphics.xc
   UXIosDriver.xc UXIosGraphics.xc
   UXAndroidDriver.xc UXAndroidGraphics.xc
   UXGtkDriver.xc UXCairoGraphics.xc
-  UXWin32Driver.xc UXGdiGraphics.xc UXWin32.h.xc UXWin32Acc.xc UXWebView2.xc
+  UXWin32Driver.xc UXGdiGraphics.xc UXGdiPlus.xc UXWin32.h.xc UXWin32Acc.xc UXWebView2.xc
   UXWebDriver.xc UXCanvasGraphics.xc UXWeb.h.xc
   UXGemDriver.xc UXGemGraphics.xc UXGem.h.xc UXRscGem.xc
   UXGLProtos.xc"

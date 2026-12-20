@@ -118,7 +118,7 @@ The result is a set of **bands**. 24 is smooth at widget size, and the cost is
 
 ## Topics
 
-[fillShape](#fillshape) · [fillShapeRGB](#fillshapergb) · [fillPolygonFx](#fillpolygonfx) · [fillEllipseFx](#fillellipsefx) · [strokePath](#strokepath) · [strokeOutlined](#strokeoutlined) · [fillShapeRadial](#fillshaperadial) · [fillRoundRectRGBA](#fillroundrectrgba)
+[fillShape](#fillshape) · [fillShapeRGB](#fillshapergb) · [fillPolygonFx](#fillpolygonfx) · [fillEllipseFx](#fillellipsefx) · [fillSegmentFx](#fillsegmentfx) · [strokePath](#strokepath) · [strokeOutlined](#strokeoutlined) · [fillShapeRadial](#fillshaperadial) · [fillRoundRectRGBA](#fillroundrectrgba)
 
 ### fillShape
 
@@ -129,8 +129,9 @@ static void fillShape(UXGraphics* g, UXShapePath* p, i32 colour)
 Fill a path. Curves are flattened first, so a curved path fills as the polyline
 that approximates it, within a quarter of a pixel. On a backend that fills
 polygons at sub-pixel precision ([`fillPolygonFxRGBA`](/compiler/api/uxkit/uxgraphics/#fillpolygonfxrgba):
-AppKit, GTK, the web and iOS), the flattened points reach it as they are, so a
-small filled curve stays round. Elsewhere they are rounded to whole pixels.
+AppKit, GTK, the web, iOS and GDI+ on Windows), the flattened points reach it
+as they are, so a small filled curve stays round. Elsewhere they are rounded to
+whole pixels.
 
 A path's own coordinates, its control points included, are whole pixels, which
 leaves a small curve-built disc up to about 0.4 pixel out of round. For a disc or
@@ -176,6 +177,23 @@ pieces.
 UXPainter.fillEllipseFx(g, 20.0, 20.0, 10.0, 10.0, 0, 0, 0, 255); // a 20px black disc
 ```
 
+### fillSegmentFx
+
+```c
+static void fillSegmentFx(UXGraphics* g, double x0, double y0, double x1, double y1, double width, i32 r, i32 gr, i32 b, i32 a)
+```
+
+Fill a straight segment with flat ends; its endpoints and width are in pixels
+and fractions are welcome. The quad is built in sixteenths of a pixel and
+filled through [`fillPolygonFx`](#fillpolygonfx), so it antialiases on every
+backend whose `fillPolygonFxRGBA` rasterises vectors. Use it for dashed or
+broken links that are a run of exact segments, or whenever the endpoints are
+floating-point geometry rather than a path's whole-pixel coordinates.
+
+```c
+UXPainter.fillSegmentFx(g, 20.25, 10.0, 80.25, 10.0, 3.0, 0, 0, 0, 255); // a 3px link
+```
+
 ### strokePath
 
 ```c
@@ -191,9 +209,9 @@ centreline and emits the ON pieces as segments — so a dashed border is never a
 silently solid one.
 
 `width` is in device pixels and may be a **fraction**. A backend with a real
-stroker draws it exactly; a backend without one (GEM, and GDI for the dashes)
-goes through the toolkit's own stroker, which works in sixteenths of a pixel
-and so rounds to the nearest one. The picture is the same on every backend
+stroker draws it exactly; a backend without one (GEM, and the plain-GDI fallback
+used when `gdiplus.dll` is absent) goes through the toolkit's own stroker, which
+works in sixteenths of a pixel and so rounds to the nearest one. The picture is the same on every backend
 down to the pixel for whole-pixel widths, and within one sixteenth for the
 rest.
 
