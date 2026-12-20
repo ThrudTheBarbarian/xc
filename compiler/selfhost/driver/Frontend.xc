@@ -119,6 +119,9 @@ class FeOptions
     // …and whether it is `-c` in particular: an object without `main` leaves
     // the class-name root (`_xtc_class_new`) to the module that has it.
     bool _compileOnly;
+    // …but the root all the same: the one xc file of a several-source line
+    // linked without a shared libRuntime, whose `main` may be a C file's.
+    bool _classRoot;
     // This module's class table function (`_xtc_cnew_<hash>`), or 0; written
     // into the interface as `classTable`.
     String* _classTable;
@@ -155,6 +158,7 @@ class FeOptions
         _noPlatformPrelude = false;
         _emitLib = false;
         _compileOnly = false;
+        _classRoot = false;
         _classTable = (String*)0;
         _analyze = false;
         _ifaceJson = (String*)0;
@@ -414,6 +418,14 @@ class FeOptions
     void setCompileOnly(bool b)
         {
         _compileOnly = b;
+        }
+    bool classRoot(void)
+        {
+        return _classRoot;
+        }
+    void setClassRoot(bool b)
+        {
+        _classRoot = b;
         }
     String* classTable(void)
         {
@@ -2617,7 +2629,7 @@ bool injectClassNames(Node* program, FeOptions* o, Array* ifaces, u32 xtcImports
     bool m68k = layoutRow(o).cpu().equals(String.withCString("m68k"));
     bool always = !m68k && (o.libraryBuild() || xtcImports > (u32)0);
     bool emit = o.classNames() || always;
-    bool isRoot = !o.compileOnly() || definesMain;
+    bool isRoot = !o.compileOnly() || definesMain || o.classRoot();
 
     // The classes this module defines, by name. `$` cannot occur in a name
     // anybody wrote: those are the compiler's own (block shapes).

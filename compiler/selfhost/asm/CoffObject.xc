@@ -268,6 +268,10 @@ bool gCoffKeepUnwind;
                     String* nm = w.substringFromByte((u32)12);
                     if (nm.hasPrefix(String.withCString("\"")) && nm.hasSuffix(String.withCString("\"")) && nm.byteLength() >= (u32)2)
                         nm = nm.substringBytes((u32)1, nm.byteLength() - (u32)2);
+                    // clang's `--dependent-lib=c++` (and `#pragma comment(lib)`)
+                    // names the library's file, c++.lib: the library is c++.
+                    if (nm.byteLength() > (u32)4 && nm.lowercased().hasSuffix(String.withCString(".lib")))
+                        nm = nm.substringBytes((u32)0, nm.byteLength() - (u32)4);
                     if (nm.byteLength() > (u32)0) out.add((Object*)nm);
                     }
                 }

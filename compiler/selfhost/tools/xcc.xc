@@ -6989,6 +6989,17 @@ bool linkSharesRuntime(DriverOptions* d)
     return false;
 }
 
+// C++ for win64 from another host: clang's target flags with the mingw
+// root's libc++ headers (its static libraries come in the link: the row's
+// windows: libraries). Other targets' flags as they are.
+String* cxxMingwStdlib(String* tgt)
+{
+    if (!tgt.contains(String.withCString("mingw"))) return tgt;
+    u32 sr = tgt.byteIndexOf(String.withCString("--sysroot "));
+    String* root = tgt.substringFromByte(sr + (u32)10);
+    return tgt.appending(String.withFormat(" -stdlib=libc++ -nostdinc++ -cxx-isystem %s/include/c++/v1", root.cString()));
+}
+
 // A C or C++ file of a several-source build compiled whole by clang (or the
 // language's own compiler), with the line's -I, -D, -U, -O, -g and its
 // language's -std=, into a plain object: no xcc half, so no runtime of its
@@ -6998,6 +7009,7 @@ bool compileCWhole(DriverOptions* d, LanguageRow* lr, String* src, String* obj, 
     bool cxx = !lr.name().equals(String.withCString("c"));
     String* tf = cPathTargetFlags(d, cxx);
     if (tf == (String*)0) return false;
+    if (cxx) tf = cxxMingwStdlib(tf);
     String* cmd = String.withString(cxx ? lr.command() : CPath.clang());
     cmd.append(tf);
     bool optSet = false;
@@ -7018,6 +7030,15 @@ bool compileCWhole(DriverOptions* d, LanguageRow* lr, String* src, String* obj, 
         cmd.appendFormat(" %s", CPath.quoted(f).cString());
     }
     if (!optSet) cmd.appendCString(" -O2");
+    // The object asks for its language's libraries (C++: libc++, where
+    // __gxx_personality_v0 and operator new live) as an xcc half's does:
+    // LC_LINKER_OPTION, ELF .deplibs, COFF .drectve. The object link reads
+    // those, and on win64 keeps the C++ tables for it (SEH, weak externals).
+    if (d.targetRow() != (TargetRow*)0) {
+        Array* ll = lr.libsFor(d.targetRow().os());
+        for (u32 q = (u32)0; q < ll.count(); q = q + (u32)1)
+            cmd.appendFormat(" -Xclang --dependent-lib=%s", CPath.quoted((String*)ll.get(q)).cString());
+    }
     cmd.appendFormat(" -c -o %s %s", CPath.quoted(obj).cString(), CPath.quoted(src).cString());
     if (!CPath.shell(cmd)) {
         Stdio.printf("xcc: error: %s could not compile '%s'\n", cxx ? lr.command().cString() : CPath.clang().cString(), src.cString());
@@ -7259,6 +7280,11 @@ void xccMain(void)
     // alike, so either copy serves both. As the reference.
     if (!d.compileOnly() && !d.emitLib() && linkJoinsXcObjects(d))
         d.fe().setLibraryBuild(true);
+    // Without a shared libRuntime nothing else defines the class-name root
+    // (`_xtc_class_new`) the object's runtime calls, so the one xc file of a
+    // line with C or C++ files defines it, wherever `main` is.
+    if (gXcClosedWorld && d.compileOnly() && !linkSharesRuntime(d))
+        d.fe().setClassRoot(true);
     // The one xc file of a line with C or C++ files stays numbered per class,
     // as any object is. Numbered as a whole program (#1118), its class tables
     // were laid out for it alone, while each C file's xcc half (its lifted
@@ -7486,12 +7512,8 @@ void xccMain(void)
         // C++ for win64 from another host: the mingw root's libc++ (its
         // headers here, its static libraries in the link: libc++, libc++abi
         // and libunwind, the row's windows: libraries).
-        if (lang.name().equals(String.withCString("c++")) && tgt.contains(String.withCString("mingw")))
-            {
-            u32 sr = tgt.byteIndexOf(String.withCString("--sysroot "));
-            String* root = tgt.substringFromByte(sr + (u32)10);
-            tgt = tgt.appending(String.withFormat(" -stdlib=libc++ -nostdinc++ -cxx-isystem %s/include/c++/v1", root.cString()));
-            }
+        if (lang.name().equals(String.withCString("c++")))
+            tgt = cxxMingwStdlib(tgt);
         cPathSetTarget(tgt);
         // C fuses the multiply-adds clang marks (llvm.fmuladd, its default
         // -ffp-contract=on), on every target, as GCC and clang do (owner,
