@@ -252,6 +252,7 @@ plugins read the variables only.
 | `XC_SIMD` | `base`, `avx2`, `avx512` (x86-64); `base`, `fp16` (arm64) | the best the CPU supports | which version of each [`-msimd=auto`](/compiler/usage/cli/) function runs; asking for more than the CPU has falls back, with a note on stderr |
 | `XC_MATMUL_KERNEL` | `sme`, `amx`, `neon` | the best the CPU has: SME (M4 and later), else AMX (M1–M3), else NEON | which kernel an arm64 macOS program runs for a recognised `f32`/`f64` matrix multiply; every kernel gives the same result bit for bit, and asking for one the CPU lacks falls back, with a note on stderr |
 | `XCC_SETTINGS_DIR` | a directory | unset | every settings store becomes `<dir>/<name>.conf` ([above](#where-a-programs-settings-live)) |
+| `XCC_CACHE_DIR` | a directory | the platform's cache directory | where [`Bundle`](/compiler/api/bundle/#fetched-resources) keeps resources it fetched, on every target (under Node too; a browser keeps them in IndexedDB) |
 | `XDG_CONFIG_HOME` | a directory | `~/.config` | where the text stores are kept on Linux and Android |
 | `XCC_BUNDLE_ROOT` | a directory | the program's own directory | the root [Bundle](/compiler/api/bundle/) resources are found from |
 | `XCC_PLUGIN_STORE` | a directory | `~/.xcc/plugins` | where [plugins](/compiler/api/plugin/) are kept |
