@@ -167,13 +167,19 @@ bool gParVarRead[64];
 // the drain's wait among the runs it ends puts the gain on whichever ends
 // last. Kept per block and the interface the run went through (gParRanApi),
 // so one block learns on CUDA and on Vulkan apart.
-#define PAR_DEFER_TRIES 3
+#define PAR_DEFER_TRIES 4
+// A deferred way's window goes on past PAR_DEFER_TRIES periods until a drain
+// has landed in it, up to this many (a block whose runs never drain until the
+// program ends has no drain to wait for).
+#define PAR_DEFER_SPAN 64
 u32 gParDefKept[192];   // [block*3 + interface]: 0 Metal (or the only one), 1 CUDA, 2 Vulkan
 i64 gParDefUs[384];
 u32 gParDefNow[192];
 bool gParDefRead[192];
 u32 gParDefSeen[192];
 u32 gParDefCnt[384];    // timed runs so far each way ([k*2] waiting, [k*2+1] deferred)
+u32 gParDefDrainAt[384];// gParDefDrains when that way's window began
+u32 gParDefDrains;      // drains that have ended at least one run, so far
 i64 gParDefLast[64];    // when the block's last GPU run started (0: none to time from)
 // One block is timed at a time (gParDefTrial: its entry + 1, 0 none): a
 // block's way changes the others' periods (a waiting run drains the deferred
@@ -1721,8 +1727,13 @@ class ParDevice
             }
         gParDefTrial = k + (u32)1;
         gParDefSkips = (u32)0;
-        // Each way keeps its best of PAR_DEFER_TRIES timed runs (one run is
-        // too noisy: a lone sample each kept opposite ways in two processes).
+        // Each way keeps the MEAN of its PAR_DEFER_TRIES timed periods. Not the
+        // best: a deferred block's cost comes unevenly (the periods that end in
+        // a drain carry the GPU's wait, the others little), so its best period
+        // missed the drain and deferring won where it was slower (Vulkan, a
+        // block over 16M floats the host reads after working: 58 ms deferred
+        // against 52.7 waiting, and auto kept deferring). The mean charges every
+        // period its share.
         u32 m = deferred ? (u32)1 : (u32)0;
         u32 e = k * (u32)2 + m;
         // A run that went the other way than the one being timed (a block
@@ -1730,22 +1741,31 @@ class ParDevice
         // on Vulkan) adds nothing once its way is timed, and saves nothing.
         if (gParDefNow[k] != (u32)0 && gParDefNow[k] != m + (u32)1 && gParDefCnt[e] >= (u32)PAR_DEFER_TRIES)
             return;
-        if (gParDefUs[e] < (i64)0 || blocked < gParDefUs[e])
-            gParDefUs[e] = blocked;
         gParDefCnt[e] = gParDefCnt[e] + (u32)1;
+        if (gParDefCnt[e] == (u32)1)
+            gParDefDrainAt[e] = gParDefDrains;
+        if (gParDefUs[e] < (i64)0 || gParDefCnt[e] == (u32)1)
+            gParDefUs[e] = blocked;
+        else
+            gParDefUs[e] = gParDefUs[e] + (blocked - gParDefUs[e]) / (i64)gParDefCnt[e];
         i64 w = gParDefUs[k * (u32)2];
         i64 d = gParDefUs[k * (u32)2 + (u32)1];
         u32 next = (u32)0;
-        // A way far slower than the other's best (half as long again) needs
+        // A way far slower than the other's mean (half as long again) needs
         // no more runs to lose: a trial costs one bad period, not
         // PAR_DEFER_TRIES (a deferred run of a block read straight after
         // took five times a waiting one on Vulkan).
         u32 o = k * (u32)2 + ((u32)1 - m);
         bool lost = gParDefCnt[o] >= (u32)PAR_DEFER_TRIES && gParDefUs[o] >= (i64)0
                     && blocked * (i64)2 > gParDefUs[o] * (i64)3;
+        // The window holds whole drain cycles: a deferred way is not timed
+        // until a drain has landed in its window (a block that drains every
+        // few periods costs its share of each drain), else its mean is the
+        // cheap periods alone.
+        bool undrained = deferred && gParDefDrains == gParDefDrainAt[e] && gParDefCnt[e] < (u32)PAR_DEFER_SPAN;
         if (lost)
             gParDefCnt[e] = (u32)PAR_DEFER_TRIES;
-        else if (gParDefCnt[e] < (u32)PAR_DEFER_TRIES)
+        else if (gParDefCnt[e] < (u32)PAR_DEFER_TRIES || undrained)
             next = m + (u32)1;                                 // this way again
         else if (gParDefCnt[k * (u32)2 + ((u32)1 - m)] < (u32)PAR_DEFER_TRIES)
             next = (u32)2 - m;                                 // the other way
@@ -3284,6 +3304,8 @@ class ParDevice
         pointer hosts[PAR_DEFER_HOSTS];
         deferTake();
         u32 ne = gParDefN;
+        if (ne > (u32)0)
+            gParDefDrains = gParDefDrains + (u32)1;
         u32 nh = gParDefHostN;
         for (u32 i = (u32)0; i < ne; i = i + (u32)1)
             ents[i] = gParDefEnt[i];
