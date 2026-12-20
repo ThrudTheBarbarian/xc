@@ -818,26 +818,6 @@ class FeOptions
             }
         }
 
-    // For each name `class X;` declares, X.xc when a directory of the include
-    // path has it: the file the error for using X undefined names (#1755).
-    static Map* forwardFiles(Set* names, Array* dirs)
-        {
-        Map* out = new Map();
-        Array* all = names.allObjects();
-        for (u32 i = (u32)0; i < all.count(); i = i + (u32)1)
-            {
-            String* name = (String*)all.get(i);
-            String* file = String.withFormat("%s.xc", name.cString());
-            for (u32 d = (u32)0; d < dirs.count(); d = d + (u32)1)
-                if (Files.exists(((String*)dirs.get(d)).appendingPathComponent(file)))
-                    {
-                    out.set((Hashable*)name, (Object*)file);
-                    break;
-                    }
-            }
-        return out;
-        }
-
     // Whether the unit imported the standard library's Plugin.xc: it can load
     // xc code at run time.
     static bool importsPlugin(Preprocessor* pp)
@@ -1376,8 +1356,7 @@ class FeOptions
         Sema* sema = Sema.make();
         sema.setImportedFrom(importedFrom);
         // A use of a class only `class X;` declares is refused (#1755).
-        sema.setForwardClasses(parser.forwardClasses());
-        sema.setForwardFiles(forwardFiles(parser.forwardClasses(), pp.includePaths()));
+        sema.setForwardClasses(parser.forwardClasses(), pp.forwardFiles(parser.forwardClasses()));
         // §4.2 chain slots exist only where the vtable carries the chain word.
         sema.setChainCapable(carriesItable(o));
         // The target's pointer width, for the ptrdiff type of `p - q`. The same

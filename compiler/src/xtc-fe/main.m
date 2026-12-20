@@ -587,6 +587,7 @@ again:;
     sema.itableProtocols = NO;
     sema.vtableConforms = YES;
     sema.tensorKernelsGiven = kernels;
+    [sema setForwardClasses:[parser forwardClasses] files:[pp forwardFiles:[parser forwardClasses]]];   // as a compile (#1755)
     [sema analyzeProgram:program];
     // The kernels of its tensor expressions, written by the parse, as a
     // compile does.

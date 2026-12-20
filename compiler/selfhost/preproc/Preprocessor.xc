@@ -489,6 +489,29 @@ class IfFrame
         {
         return _includePaths;
         }
+
+    // For each name in `names`, X.xc when a directory of the include path has
+    // it: the file the error for using a class only `class X;` declares
+    // names (#1755).
+    Map* forwardFiles(Set* names)
+        {
+        Map* out = new Map();
+        if (names == 0)
+            return out;
+        Array* all = names.allObjects();
+        for (u32 i = (u32)0; i < all.count(); i = i + (u32)1)
+            {
+            String* name = (String*)all.get(i);
+            String* file = String.withFormat("%s.xc", name.cString());
+            for (u32 d = (u32)0; d < _includePaths.count(); d = d + (u32)1)
+                if (Files.exists(((String*)_includePaths.get(d)).appendingPathComponent(file)))
+                    {
+                    out.set((Hashable*)name, (Object*)file);
+                    break;
+                    }
+            }
+        return out;
+        }
     void addLibraryPath(String* dir)
         {
         _libraryPaths.add((Object*)dir);

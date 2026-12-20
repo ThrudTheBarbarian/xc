@@ -223,17 +223,14 @@ class Sema
         _importedFrom = m;
         }
 
-    // The names the unit forward-declares, `class X;` (#1755).
-    void setForwardClasses(Set* s)
+    // The names the unit forward-declares, `class X;` (#1755), and for each
+    // the file the include path has under its name (the preprocessor's
+    // forwardFiles), which the error for using it undefined names. Every
+    // driver of the passes calls this with its parser's set.
+    void setForwardClasses(Set* names, Map* files)
         {
-        _fwdClasses = s;
-        }
-
-    // For each of them the file the include path has under its name, X.xc,
-    // which the error names (#1755).
-    void setForwardFiles(Map* m)
-        {
-        _fwdFiles = m;
+        _fwdClasses = names;
+        _fwdFiles = files;
         }
 
     // A use that needs class `name` itself, its layout or its methods, where
@@ -8294,7 +8291,10 @@ class Sema
         if (recv == 0)
             return;
         if (undefinedForward(classNameOf(recv), n))
+            {
+            n.setTy(String.withCString("u8"));
             return;
+            }
         // `arr.length` is a built-in on an array or a slice, not a field of
         // anything — a u16 count.
         // `.length` is a built-in on an ARRAY. On a pointer it is one too —
@@ -9266,10 +9266,14 @@ class Sema
         String* owner = (String*)0;
         if (recv != 0)
             owner = classNameOf(recv);
-        if (owner != 0 && undefinedForward(owner, n))
+        // A class only `class X;` declares (#1755): the arguments are typed
+        // (above), the call is a u8, as after any unresolved call.
+        if ((owner != 0 && undefinedForward(owner, n))
+            || (recv == 0 && n.kid((u32)0).kind() == (u16)nkIdent && undefinedForward(n.kid((u32)0).name(), n.kid((u32)0))))
+            {
+            n.setTy(String.withCString("u8"));
             return;
-        if (recv == 0 && n.kid((u32)0).kind() == (u16)nkIdent && undefinedForward(n.kid((u32)0).name(), n.kid((u32)0)))
-            return;
+            }
         // A PROTOCOL-typed receiver keeps the protocol's name — checked before
         // the static-call fallback below, which would otherwise replace it with
         // the RECEIVER VARIABLE's name and lose the dispatch entirely.

@@ -2870,4 +2870,17 @@ static BOOL isSpaceToken(NSString* tok)
     return [out componentsJoinedByString:@""];
     }
 
+- (NSDictionary<NSString*, NSString*>*)forwardFiles:(NSSet<NSString*>*)names
+    {
+    NSMutableDictionary<NSString*, NSString*>* out = [NSMutableDictionary dictionary];
+    for (NSString* name in names)
+        for (NSString* dir in self.includePaths)
+            if ([[NSFileManager defaultManager] fileExistsAtPath:[dir stringByAppendingPathComponent:[name stringByAppendingString:@".xc"]]])
+                {
+                out[name] = [name stringByAppendingString:@".xc"];
+                break;
+                }
+    return out;
+    }
+
 @end

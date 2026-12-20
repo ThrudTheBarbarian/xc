@@ -126,6 +126,7 @@ void main(void)
     String* source = (String*)0;
     Node* program = (Node*)0;
     Sema* sema = (Sema*)0;
+    Set* fwdClasses = (Set*)0;      // `class X;` (#1755), for sema and the lowering
     // A tensor type: TensorStorage.xc imported and read again, as the driver does.
     bool withTensor = false;
     // The kernels of its tensor expressions, written by the parse, as the
@@ -189,6 +190,7 @@ void main(void)
         parser.setTensorReady(withTensor);
         parser.setTensorKernels(kernels);
         program = parser.parse();
+        fwdClasses = parser.forwardClasses();
         if (!raw && !matmul && parser.parMatMulSeen())
             {
             matmul = true;
@@ -223,6 +225,7 @@ void main(void)
         // one makes its arrays there.
         sema.setClassArrayPointers(true);
         sema.setTensorKernelsGiven(kernels);
+        sema.setForwardClasses(fwdClasses, pp.forwardFiles(fwdClasses));   // as the front end (#1755)
         sema.analyse(program);
         if (raw)
             break;
@@ -255,6 +258,7 @@ void main(void)
     lower.setPointerWidth((u32)3);
     lower.setClassArrayPointers(sema.takesClassElemAddr());
     lower.setVtable(sema.vtable());
+    lower.setForwardClasses(fwdClasses);                        // as the front end (#1755)
     IRModule* mod = lower.run(program, moduleNameOf(input));
     if (mod == 0 || lower.failed())
         {

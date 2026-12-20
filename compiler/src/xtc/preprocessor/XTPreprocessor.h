@@ -9,6 +9,12 @@ NS_ASSUME_NONNULL_BEGIN
 |* Search paths for #include <file>
 \****************************************************************************/
 @property(nonatomic) NSArray<NSString*>* includePaths;
+/****************************************************************************\
+|* For each name, X.xc when a directory of the include path has it: the file
+|* the error for using a class only `class X;` declares names (#1755). As the
+|* port's forwardFiles.
+\****************************************************************************/
+- (NSDictionary<NSString*, NSString*>*)forwardFiles:(nullable NSSet<NSString*>*)names;
 
 /****************************************************************************\
 |* Search paths for shared-library metadata imports. When `#import <GEM>`
