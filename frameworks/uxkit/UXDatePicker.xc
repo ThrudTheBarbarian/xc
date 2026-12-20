@@ -72,17 +72,10 @@ class UXDatePicker : UXControl
         return field;
         }
 
+    // The month's length in that year; UXDate owns the calendar arithmetic, so no copy of it here.
     static i32 daysInMonth(i32 y, i32 m)
         {
-        if (m == (i32)2)
-            {
-            return UXDate.isLeapYear(y) ? (i32)29 : (i32)28;
-            }
-        if (m == (i32)4 || m == (i32)6 || m == (i32)9 || m == (i32)11)
-            {
-            return (i32)30;
-            }
-        return (i32)31;
+        return UXDate.daysInMonth(y, m);
         }
 
     // Day stepping goes through the day-number so it rolls across months/years exactly.

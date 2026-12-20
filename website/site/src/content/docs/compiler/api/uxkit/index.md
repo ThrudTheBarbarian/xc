@@ -23,6 +23,7 @@ a platform. The platforms are grouped by realm:
 - [`UXComboBox`](/compiler/api/uxkit/uxcombobox/)
 - [`UXControl`](/compiler/api/uxkit/uxcontrol/)
 - [`UXDatePicker`](/compiler/api/uxkit/uxdatepicker/)
+- [`UXDateTimePicker`](/compiler/api/uxkit/uxdatetimepicker/)
 - [`UXDurationField`](/compiler/api/uxkit/uxdurationfield/)
 - [`UXFoldView`](/compiler/api/uxkit/uxfoldview/)
 - [`UXFrameHud`](/compiler/api/uxkit/uxframehud/)

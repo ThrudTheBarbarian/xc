@@ -76,6 +76,7 @@ i32 UXK_ABI_SYM(void)
 #import "Data.xc"
 #import "UXDate.xc"
 #import "UXDatePicker.xc"
+#import "UXDateTimePicker.xc"
 #import "UXTimePicker.xc"
 #import "UXRule.xc"
 #import "UXRuleEditor.xc"
