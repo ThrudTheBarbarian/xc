@@ -11354,6 +11354,7 @@ u32 applyOption(DriverOptions* d, u32 id, String* a, u32 i, u32 argc)
     }
     if (id == (u32)doptClosedWorld) {
         gXcClosedWorld = true;
+        o.setClosedWorld(true);
         return (u32)1;
     }
     if (id == (u32)doptClassRoot) {

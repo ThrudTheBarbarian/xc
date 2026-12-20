@@ -451,6 +451,8 @@ class ClassInfo
     // header before the address is used. Off by default; an ordinary build emits
     // none of this and links none of the runtime.
     bool _boundsCheck;
+    bool _closedWorld;  // calls nothing overrides are direct (closedDirect, #1565)
+    Map* _closedMemo;   // "<class>|<slot>" -> whether closedDirect holds
     Node* _vtSite;          // the position a vtable check names (#34): set before each dispatch
     bool _uncheckedFn;      // a function the compiler wrote: no checks (#1077)
     u32 _dispVa;            // a dispatch to a variadic method: where its tail starts (receiver
@@ -1105,6 +1107,10 @@ class ClassInfo
     void setBoundsCheck(bool b)
         {
         _boundsCheck = b;
+        }
+    void setClosedWorld(bool b)
+        {
+        _closedWorld = b;
         }
     void setParFields(bool b)
         {
@@ -7779,6 +7785,8 @@ class ClassInfo
             // — and the override would never run. §4.2 first: a category
             // method on an imported class has a CHAIN slot, never a vtable one.
             i32 vs = st ? (i32)-1 : selfSlotFor(_curClass, n);
+            if (vs >= (i32)0 && closedDirect(_curClass, vs, methodSymbolFor(_curClass, n)))
+                vs = (i32)-1;
             _vtSite = n;
             _dispThrows = !st && decl.hasFlag((u32)NF_THROWS);
             if (!st && catSlotFor(_curClass, n) >= (i32)0)
@@ -15982,6 +15990,8 @@ class ClassInfo
         i32 vs = (i32)-1;
         if (!isStatic && catSlotFor(ci, n) < (i32)0)
             vs = slotFor(ci, n);
+        if (vs >= (i32)0 && closedDirect(ci, vs, methodSymbolFor(ci, n)))
+            vs = (i32)-1;
         _vtSite = n;
         _dispThrows = !isStatic && decl != (Node*)0 && decl.hasFlag((u32)NF_THROWS);
         if (!isStatic && catSlotFor(ci, n) >= (i32)0)
@@ -16177,6 +16187,52 @@ class ClassInfo
         if (so == 0)
             return (i32)-1;
         return (i32)((Number*)so).asU32();
+        }
+
+    // A closed-world object (#1565): its tables keep every slot, numbered per
+    // class, so that the C and C++ files' copies of the library classes agree
+    // with them (#1559), but no other module can subclass its classes (C and
+    // C++ cannot, and the line has no other xc file). A call through `slot` on
+    // a receiver of class ci then always runs `sym` when ci and every class
+    // below it fill that slot with `sym`: the call is made direct, as a
+    // whole-program build makes it, and can be inlined. A class from another
+    // module (an imported library's) may have subclasses this module cannot
+    // see, so its calls still dispatch.
+    bool closedDirect(ClassInfo* ci, i32 slot, String* sym)
+        {
+        if (!_closedWorld || slot < (i32)0 || ci == 0 || sym == 0)
+            return false;
+        if (ci.decl() == 0 || ci.decl().hasFlag((u32)NF_EXTERNAL))
+            return false;
+        if (_closedMemo == 0)
+            _closedMemo = new Map();
+        String* key = String.withFormat("%s|%d|%s", ci.name().cString(), slot, sym.cString());
+        Object* had = _closedMemo.get((Hashable*)key);
+        if (had != 0)
+            return ((Number*)had).asU32() != (u32)0;
+        bool ok = true;
+        Array* names = _classes.allKeys();
+        for (u32 i = (u32)0; ok && i < names.count(); i = i + (u32)1)
+            {
+            ClassInfo* c = (ClassInfo*)_classes.get((Hashable*)names.get(i));
+            bool below = false;
+            for (ClassInfo* p = c; p != 0 && !below; p = p.parent())
+                if (p == ci)
+                    below = true;
+            if (!below)
+                continue;
+            Node* d = c.decl();
+            if (d == 0 || d.hasFlag((u32)NF_EXTERNAL))
+                {
+                ok = false;
+                continue;
+                }
+            Array* ss = d.slotSyms();
+            if (ss == 0 || (u32)slot >= ss.count() || !((String*)ss.get((u32)slot)).equals(sym))
+                ok = false;
+            }
+        _closedMemo.set((Hashable*)key, (Object*)Number.withU32(ok ? (u32)1 : (u32)0));
+        return ok;
         }
 
     // §4.2: the CHAIN slot for a call, or -1 — checked before the vtable slot

@@ -68,6 +68,10 @@ class FeOptions
     Array* _libs; // -L dirs: `.xtc.iface` side files resolve here
     bool _verbose;
     bool _boundsCheck; // subscripts checked: -fbounds-check or -fbounds-check=light
+    // The one xc file of a several-source line whose other files are C or
+    // C++ (--closed-world): an object, its tables numbered per class with
+    // every slot, but no other module can subclass its classes (#1565).
+    bool _closedWorld;
     bool _noParFuse;   // -fno-par-fuse: adjacent par blocks are never fused (#147)
     bool _pureProgram; // the driver links an executable of xc alone (#15: residency learned by default)
     bool _boundsReport; // -fbounds-check: the debug build (frames kept, a symbolised backtrace)
@@ -243,6 +247,14 @@ class FeOptions
     bool boundsCheck(void)
         {
         return _boundsCheck;
+        }
+    bool closedWorld(void)
+        {
+        return _closedWorld;
+        }
+    void setClosedWorld(bool b)
+        {
+        _closedWorld = b;
         }
     bool debugInfo(void)
         {
@@ -1766,6 +1778,7 @@ class FeOptions
         // once ride the same switch and a program that asks for one gets both.
         lower.setThreadSafeStatics(o.threadSafeArc());
         lower.setBoundsCheck(o.boundsCheck());
+        lower.setClosedWorld(o.closedWorld());
         lower.setParFields(!o.warningSuppressed(String.withCString("par-fields")));
         // An executable of xc alone (the driver's word) that imports no
         // library but xcc's runtime: main tells the par runtime so (#15).
