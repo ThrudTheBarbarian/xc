@@ -335,7 +335,14 @@ class UXHTMLView : UXView<UXFindable>
             {
             return (UXHTMLResource*)0;
             }
-        return delegate.htmlViewResource(self, url);
+        // htmlViewResource is optional: a delegate without it leaves a null
+        // slot, which a direct call jumped through (#1758).
+        callback f UXHTMLResource*(UXHTMLView* v, u8* u) = &delegate.htmlViewResource;
+        if (!f)
+            {
+            return (UXHTMLResource*)0;
+            }
+        return f(self, url);
         }
     // For a backend that cannot ask as the page loads (the web's frame, Android's WebView, whose
     // requests come on another thread): every cid: part the page names that the delegate has, each
@@ -498,7 +505,12 @@ class UXHTMLView : UXView<UXFindable>
         {
         if (delegate != (UXHTMLViewDelegate*)0 && url != (u8*)0)
             {
-            delegate.htmlViewLinkActivated(self, url);
+            // htmlViewLinkActivated is optional (#1758).
+            callback f void(UXHTMLView* v, u8* u) = &delegate.htmlViewLinkActivated;
+            if (f)
+                {
+                f(self, url);
+                }
             }
         }
 

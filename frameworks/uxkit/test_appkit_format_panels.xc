@@ -13,6 +13,36 @@
 #import "UXTextView.xc"
 #import "UXFormatPanels.xc"
 i32 gFails;
+// The driver's panel queries and test hooks are optional on UXViewDriver
+// (#1758): each is called through its bound method, and an absent one is -1
+// or nothing.
+i32 driverFontPanelVisible(void)
+{
+    callback f i32(void) = &gDriver.fontPanelVisible;
+    if (!f)
+        return (i32)-1;
+    return f();
+}
+i32 driverColorPanelVisible(void)
+{
+    callback f i32(void) = &gDriver.colorPanelVisible;
+    if (!f)
+        return (i32)-1;
+    return f();
+}
+void driverFontPick(u8* family, i32 size, i32 bold, i32 italic)
+{
+    callback f void(u8* fa, i32 sz, i32 b, i32 it) = &gDriver.testFontPanelPick;
+    if (f)
+        f(family, size, bold, italic);
+}
+void driverColorPick(i32 rgb)
+{
+    callback f void(i32 c) = &gDriver.testColorPanelPick;
+    if (f)
+        f(rgb);
+}
+
 void ck(bool ok, u8* what)
     {
     Stdio.printf("  %s %s\n", ok ? "ok  " : "FAIL", what);
@@ -52,7 +82,7 @@ class Controller : Object<UXApplicationDelegate>
         m.items.get((u32)0).fire();
         m.items.get((u32)1).fire();
         ck(fp.isNative() && cp.isNative(), "Show Fonts and Show Colours open AppKit's own panels");
-        ck(gDriver.fontPanelVisible() == (i32)1 && gDriver.colorPanelVisible() == (i32)1, "both are on screen, and the test goes on with them open (not modal)");
+        ck(driverFontPanelVisible() == (i32)1 && driverColorPanelVisible() == (i32)1, "both are on screen, and the test goes on with them open (not modal)");
         ck(fp.targetText() == tv && cp.targetText() == tv, "...working on the focused view's selection");
 
         Stdio.printf("-- following the selection\n");
@@ -62,12 +92,12 @@ class Controller : Object<UXApplicationDelegate>
         ck(fp.shownFamily() != (String*)0 && fp.shownFamily().equals(String.withCString((u8*)"Verdana")), "...the font panel is set to its selection's family");
 
         Stdio.printf("-- changes through the panels, live\n");
-        gDriver.testFontPanelPick((u8*)"Georgia", (i32)20, (i32)1, (i32)0);
+        driverFontPick((u8*)"Georgia", (i32)20, (i32)1, (i32)0);
         UXTextStyle* st = tv2.selectionStyle();
         Stdio.printf("  (now %s %d bold %d)\n", st.font != (String*)0 ? st.font.cString() : (u8*)"-", (i32)st.size, st.bold ? 1 : 0);
         ck(st.font != (String*)0 && st.font.equals(String.withCString((u8*)"Georgia")) && (i32)st.size == (i32)20, "a font panel change applies the family and size to the selection");
         ck(st.bold, "...and bold, sent through the font manager's changeFont: to the panel's target");
-        gDriver.testColorPanelPick((i32)$C86432);
+        driverColorPick((i32)$C86432);
         ck(tv2.selectionStyle().color == (i32)$C86432, "a colour panel change applies through its target and action");
         ck(has(tv2.htmlText(), (u8*)"Georgia") && (has(tv2.htmlText(), (u8*)"c86432") || has(tv2.htmlText(), (u8*)"C86432") || has(tv2.htmlText(), (u8*)"200, 100, 50")),
            "...both in the view's HTML");
@@ -77,7 +107,7 @@ class Controller : Object<UXApplicationDelegate>
         win.makeFirstResponder((UXResponder*)tv);
         tv.setSelectedRange(Range.make((i32)0, (i32)5));
         ck(fp.targetText() == tv && cp.shownColour() == (i32)0, "selecting in the first view moves the panels back (its ink: black)");
-        gDriver.testColorPanelPick((i32)$2980B9);
+        driverColorPick((i32)$2980B9);
         ck(tv.selectionStyle().color == (i32)$2980B9 && tv2.selectionStyle().color == (i32)$C86432, "...and changes now go to it, not the second view");
 
         win.close();

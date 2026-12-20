@@ -144,7 +144,11 @@ void itemsSettled(void)
     // app read the clipboard only while its window has the focus, which a configuration change takes away
     // for a moment)
     UXPasteboard.general().writeText((u8*)"x9-Bridge-Password");
-    u8* clip = gDriver.clipboardText();
+    // clipboardText is optional on UXViewDriver (#1758): through its bound method.
+    callback clipFn u8*(void) = &gDriver.clipboardText;
+    u8* clip = (u8*)0;
+    if (clipFn)
+        clip = clipFn();
     ck((u8*)"UXPasteboard.general() is Android's clipboard: the text goes there and comes back",
        clip != (u8*)0 && String.withCString(clip).equals(String.withCString((u8*)"x9-Bridge-Password")));
     // the app's own appearance (UiModeManager on Android 12+): the app is dark, then the system's again

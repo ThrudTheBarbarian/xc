@@ -9384,6 +9384,19 @@ class Sema
                     continue;
                 if (pm.name() != 0 && pm.name().equals(n.name()))
                     {
+                    // An optional method may be absent: its slot is null, and a
+                    // direct call jumped through zero (#1758). The caller takes
+                    // `&recv.method` and tests it, which covers a null receiver
+                    // too. As the reference.
+                    if (pm.hasFlag((u32)NF_OPTIONAL))
+                        {
+                        Node* rv = n.kid((u32)0);
+                        String* rn = (rv != 0 && rv.kind() == (u16)nkIdent && rv.name() != 0) ? rv.name() : String.withCString("recv");
+                        _errorAt(String.withFormat("'%s' is optional on protocol '%s' — it may not be implemented, so it cannot be called directly. Take '&%s.%s' and test it before calling.",
+                                                   n.name().cString(), owner.cString(), rn.cString(), n.name().cString()), n);
+                        n.setTy(firstReturn(pm.op()));
+                        return;
+                        }
                     // A protocol method is the only candidate there is, and
                     // dispatch reaches whichever class implements it — so a
                     // wrong count lands in a body that reads parameters that

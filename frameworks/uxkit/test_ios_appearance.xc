@@ -90,7 +90,11 @@ void testBody(void)
     gWin.displayAll();
     // the clipboard: UIPasteboard's, both ways
     UXPasteboard.general().writeText((u8*)"x9-Bridge-Password");
-    u8* back = gDriver.clipboardText();
+    // clipboardText is optional on UXViewDriver (#1758): through its bound method.
+    callback clipFn u8*(void) = &gDriver.clipboardText;
+    u8* back = (u8*)0;
+    if (clipFn)
+        back = clipFn();
     ck((u8*)"UXPasteboard.general() is UIPasteboard's: the text goes there and comes back",
        back != (u8*)0 && String.withCString(back).equals(String.withCString((u8*)"x9-Bridge-Password")));
     ux_ios_test_set_appearance((i32)1);

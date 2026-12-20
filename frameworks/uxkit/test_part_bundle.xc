@@ -96,8 +96,11 @@ void both(void)
        "each kind answers its own type");
     callback pa UXImage*(UXView* view, i32 w, i32 h) = &gKindA.partPreview;
     callback pb UXImage*(UXView* view, i32 w, i32 h) = &gKindB.partPreview;
-    UXView* va = gKindA.makePartView(gKindA.newPartSource(), true);
-    UXView* vb = gKindB.makePartView(gKindB.newPartSource(), true);
+    // newPartSource is optional on UXPartKind (#1758): through its bound method.
+    callback sa Data*(void) = &gKindA.newPartSource;
+    callback sb Data*(void) = &gKindB.newPartSource;
+    UXView* va = gKindA.makePartView(sa ? sa() : (Data*)0, true);
+    UXView* vb = gKindB.makePartView(sb ? sb() : (Data*)0, true);
     UXImage* ia = pa ? pa(va, (i32)4, (i32)2) : (UXImage*)0;
     UXImage* ib = pb ? pb(vb, (i32)4, (i32)2) : (UXImage*)0;
     ck(ia != (UXImage*)0 && ia.px[0] == (u32)0xFFFF0000 && ib != (UXImage*)0 && ib.px[0] == (u32)0xFF00FF00,
