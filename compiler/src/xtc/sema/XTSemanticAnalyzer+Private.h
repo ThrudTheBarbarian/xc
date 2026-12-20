@@ -132,6 +132,11 @@
 // analysis so nested assigns don't lose context.
 @property(nonatomic) BOOL memberAccessAsLValue;
 @property(nonatomic) NSMutableDictionary<NSString*, XTClassDeclNode*>* classesByName;
+// A use that needs class `name` itself, its layout or its methods, where only
+// `class X;` declares it (#1755): reported, and YES. As the port.
+- (BOOL)undefinedForward:(nullable NSString*)name at:(nullable XTSourceLocation*)loc;
+// The class a type names, by value or through one pointer, or nil.
+- (nullable NSString*)classNameThrough:(nullable XTType*)t;
 // Some class in the program defines an operator (`:operator(pattern)`); until
 // one does, no operator expression needs resolving.
 @property(nonatomic) BOOL hasOperatorMethods;

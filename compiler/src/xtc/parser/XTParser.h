@@ -95,6 +95,8 @@ NS_ASSUME_NONNULL_BEGIN
 |* placeholder the parse will fill (task #36). Idempotent.
 \****************************************************************************/
 - (void)prescanForwardTypeDeclarations;
+// The names `class X;` forward-declares in this unit (#1755).
+- (NSSet<NSString*>*)forwardClasses;
 
 /****************************************************************************\
 |* The operators of their own shape that the classes of imported interfaces

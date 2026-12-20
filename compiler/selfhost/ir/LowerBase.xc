@@ -545,6 +545,7 @@ class ClassInfo
     Map* _scanRestDone; // class names whose phase-2 pre-scan has run
     Map* _classIds;     // class name -> its RTTI id, 1..N in NAME order
     Map* _protocols;    // protocol name -> its ProtocolDecl node
+    Set* _fwdClasses;   // names `class X;` declares (#1755), or null
     Map* _sdata;        // class name -> its static-storage symbol
     Map* _enumConsts;   // enum member name -> its value
     Map* _enums;        // enum TYPE name -> its declaration
@@ -1083,6 +1084,18 @@ class ClassInfo
     void setCompactObjects(bool v)
         {
         _compactObjects = v;
+        }
+    // The names the unit forward-declares (#1755): a pointer to one is a class
+    // reference, owned as any class pointer is, whether or not the class's
+    // declaration is in reach. As the reference, whose type table holds the
+    // name as a class.
+    void setForwardClasses(Set* s)
+        {
+        _fwdClasses = s;
+        }
+    bool isForwardClass(String* name)
+        {
+        return _fwdClasses != 0 && name != 0 && _fwdClasses.contains((Hashable*)name);
         }
     void setVtableItable(bool v)
         {
@@ -17216,7 +17229,7 @@ class ClassInfo
         if (s.byteLength() == (u32)0 || s.byteAt(s.byteLength() - (u32)1) != (u8)'*')
             return false;
         String* pointee = s.substringBytes((u32)0, s.byteLength() - (u32)1);
-        return classFor(pointee) != 0 || _protocols.get((Hashable*)pointee) != 0;
+        return classFor(pointee) != 0 || _protocols.get((Hashable*)pointee) != 0 || isForwardClass(pointee);
         }
 
     // A `weak:T@` — auto-zeroing and owning nothing. A `^` is auto-zeroing
@@ -17240,7 +17253,8 @@ class ClassInfo
         String* pointee = s.substringBytes((u32)0, s.byteLength() - (u32)1);
         // A PROTOCOL pointer owns its referent exactly as a class pointer
         // does — which class is behind it changes nothing about who holds it.
-        return classFor(pointee) != 0 || _protocols.get((Hashable*)pointee) != 0;
+        // So does a pointer to a class only `class X;` declares (#1755).
+        return classFor(pointee) != 0 || _protocols.get((Hashable*)pointee) != 0 || isForwardClass(pointee);
         }
 
     // A +1 arrives from `new`, and from any CALL that yields a class pointer:

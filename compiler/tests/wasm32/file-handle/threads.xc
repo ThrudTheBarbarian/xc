@@ -49,7 +49,7 @@ i32 main(void)
     if (n >= (i64)0)
         buf[n] = (u8)0;
     Stdio.printf("thread read %lld, through main's handle %lld; main read back %lld: %s\n",
-                 c.got, c.viaShared, n, n >= (i64)0 ? (char*)&buf[0] : "-");
+                 c.got, c.viaShared, n, n >= (i64)0 ? (u8*)&buf[0] : "-");
     a.close();
     if (b != (FileHandle*)0)
         b.close();

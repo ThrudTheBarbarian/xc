@@ -678,6 +678,35 @@ volatile u8* COLBK = (u8*)$D01A;
 *COLBK = *COLBK + 1;      // both accesses happen even at -O3 (volatile)
 ```
 
+### Forward declarations
+
+A type name must be declared before a pointer to it is written. `Gadget* g`
+with no `Gadget` anywhere in reach is an error, `Unknown type 'Gadget'`, as a
+by-value use of the name is. To name a class whose declaration is somewhere
+else, declare it forward:
+
+```c
+class Coder;                  // Coder is a class, declared elsewhere
+
+void save(Coder* c);          // a pointer to it: fine
+```
+
+A pointer is all a forward declaration gives. Calling a method, reading a
+field, `new`, `sizeof` and a variable of the class itself need the class's
+declaration, and without it each is an error that names the file when the
+include path has one of that name:
+
+```
+error: 'Coder' is declared but not defined here; #import "Coder.xc"
+```
+
+The declaration may come later in the same file, or from a file or library
+the program imports, and a library that only forward-declares a class works
+with the class its client declares. A forward declaration of a name that is
+a struct, an enumeration or a protocol is an error. `struct S;` declares a
+struct the same way, C's incomplete type, for a handle only ever used
+through a pointer.
+
 ### The null pointer: `nil`
 
 `nil` is the null pointer, of whatever pointer type the place it is used in

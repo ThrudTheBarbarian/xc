@@ -71,10 +71,10 @@
 // ── Why this file does not import Coder.xc ──────────────────────────────────
 //
 // Object.xc imports this file, and every program imports Object. `Coder*` in
-// the signatures below names a class this file never defines: the language
-// treats `T*` as opaque until something needs the class's layout, so the name
-// alone is enough. A program that never archives compiles none of Coder and
-// links none of it; one that does imports Coder.xc itself.
+// the signatures below names a class this file only forward-declares
+// (`class Coder;`): a pointer to it needs no more until something uses the
+// class's layout or methods. A program that never archives compiles none of
+// Coder and links none of it; one that does imports Coder.xc itself.
 //
 // ── Availability ────────────────────────────────────────────────────────────
 //
@@ -84,6 +84,8 @@
 #if ARCH_6502
 #error "Codable: archiving is not available on xt6502"
 #endif
+
+class Coder;
 
 protocol Codable
     {

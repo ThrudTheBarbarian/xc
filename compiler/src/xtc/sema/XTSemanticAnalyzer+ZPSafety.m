@@ -729,6 +729,9 @@ static void XTCheckF4Unary(XTDiagnosticEngine* diags, XTUnaryExprNode* node)
     [self validateWeakQualifierOnType:node.declaredType
                                    at:node.location
                        allowBankedKey:YES];
+    // A local or global of a class only `class X;` declares (#1755).
+    if (node.declaredType.kind == XTTypeKindClass)
+        [self undefinedForward:node.declaredType.displayName at:node.location];
     if (node.initialiser)
         {
         XTType* prev = self.expectedType;

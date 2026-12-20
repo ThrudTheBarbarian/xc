@@ -34,6 +34,17 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic, copy, nullable) NSDictionary<NSString*, NSString*>* importedFrom;
 
 /****************************************************************************\
+|* The names the unit forward-declares, `class X;` (#1755): a use that needs
+|* one of them itself, where nothing declares it, is refused.
+\****************************************************************************/
+@property(nonatomic, copy, nullable) NSSet<NSString*>* forwardClasses;
+/****************************************************************************\
+|* For each of them the file the include path has under its name, X.xc, which
+|* the error names (#1755).
+\****************************************************************************/
+@property(nonatomic, copy, nullable) NSDictionary<NSString*, NSString*>* forwardFiles;
+
+/****************************************************************************\
 |* First heap bank reserved by the active memory model (0 = non-banked
 |* heap target). Used by visitNewExpr to decide whether a `new T(…)`
 |* expression returns a banked pointer (3 bytes, placement=banked)

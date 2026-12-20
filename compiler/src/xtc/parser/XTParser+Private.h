@@ -21,6 +21,11 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic) XTDiagnosticEngine* diagnostics;
 @property(nonatomic) NSUInteger pos;
 @property(nonatomic) NSMutableSet<NSString*>* protocolNames;
+// The names `class X;` forward-declares in this unit, and what else the unit
+// declares a name as ("struct" / "enum" / "protocol"), for a forward class
+// declaration that disagrees (#1755).
+@property(nonatomic) NSMutableSet<NSString*>* fwdClasses;
+@property(nonatomic) NSMutableDictionary<NSString*, NSString*>* declKinds;
 // The `#package <name>` in force (arrives as the parser-level `package x;`
 // the preprocessor emits): the host import namespace stamped onto bodyless
 // (imported) top-level function declarations. nil = the default package.
