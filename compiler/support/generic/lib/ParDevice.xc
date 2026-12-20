@@ -1682,6 +1682,11 @@ class ParDevice
         st.save();
         }
 
+    // Its reports say "defer choice", not auto's words for the CPU/GPU choice
+    // ("auto picks", "auto keeps", "learned"): a defer trial never measures
+    // or changes that choice (it runs only while the block is not measured,
+    // and touches no bounds), and a program's later run that times its
+    // blocks' defer ways is not measuring again (tests/par/keep.sh).
     // A timed run of block i, waiting (deferred false) or deferred, with the
     // host's blocked time: once the block has run a few times settled, and
     // its runs block for long enough to matter (PAR_SMALL_US, the small
@@ -1743,7 +1748,7 @@ class ParDevice
             gParDefNow[k] = next;
             saveDefer(i, api, proto);
             if (fresh && reporting())
-                Log.info("par: %s: auto times %s runs next (%s took %ld us of the host's time)", gParBlock[i],
+                Log.info("par: %s: defer choice: times %s runs next (%s took %ld us of the host's time)", gParBlock[i],
                          next == (u32)2 ? "deferred" : "waiting", deferred ? "deferred" : "waiting", blocked);
             return;
             }
@@ -1752,7 +1757,7 @@ class ParDevice
         gParDefTrial = (u32)0;
         saveDefer(i, api, proto);
         if (reporting())
-            Log.info("par: %s: auto keeps %s runs (the host waits %ld us waiting, %ld us deferred)", gParBlock[i],
+            Log.info("par: %s: defer choice: %s runs win (the host waits %ld us waiting, %ld us deferred)", gParBlock[i],
                      d < w ? "deferred" : "waiting", w, d);
         }
 

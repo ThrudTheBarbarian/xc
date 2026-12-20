@@ -24,18 +24,18 @@ check()
     [ "$(cat "$D/learn.rc")" = 0 ] || { echo "FAIL defer-learn ($L): the run exited $(cat "$D/learn.rc")"; fail=1; }
     grep -v '^par: ' "$D/learn.all" | cmp -s - "$D/cpu" || { echo "FAIL defer-learn ($L): the GPU differs from the CPU"; fail=1; }
     for b in lone ahead; do
-        grep -q "defer_learn_$b: auto times .* runs next" "$D/learn.all" \
+        grep -q "defer_learn_$b: defer choice: times .* runs next" "$D/learn.all" \
             || { echo "FAIL defer-learn ($L): $b: auto did not time the other way"; fail=1; }
-        [ "$(grep -c "defer_learn_$b: auto keeps .* runs (the host waits" "$D/learn.all")" = 1 ] \
+        [ "$(grep -c "defer_learn_$b: defer choice: .* runs win (the host waits" "$D/learn.all")" = 1 ] \
             || { echo "FAIL defer-learn ($L): $b: not one way kept"; fail=1; }
     done
     for m in on off; do
         grep -v '^par: ' "$D/$m.all" | cmp -s - "$D/cpu" || { echo "FAIL defer-learn ($L): XC_PAR_DEFER $m differs from the CPU"; fail=1; }
-        grep -q 'auto times\|auto keeps .* runs (the host' "$D/$m.all" && { echo "FAIL defer-learn ($L): XC_PAR_DEFER $m still timed both ways"; fail=1; }
+        grep -q 'defer choice' "$D/$m.all" && { echo "FAIL defer-learn ($L): XC_PAR_DEFER $m still timed both ways"; fail=1; }
     done
     grep -q 'not waited for' "$D/on.all" || { echo "FAIL defer-learn ($L): XC_PAR_DEFER=1 did not defer"; fail=1; }
     grep -q 'not waited for' "$D/off.all" && { echo "FAIL defer-learn ($L): XC_PAR_DEFER=0 deferred"; fail=1; }
-    grep -h "auto keeps .* runs (the host" "$D/learn.all" | sed 's/^par: /    /'
+    grep -h "defer choice: .* runs win" "$D/learn.all" | sed 's/^par: /    /'
 }
 RUNS='XC_PAR=cpu timeout 600 ./f > cpu 2>&1
     for g in $GPUS; do mkdir -p $g; cp cpu $g/;
