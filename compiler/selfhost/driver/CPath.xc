@@ -85,7 +85,7 @@ i32 cPathRelocatable(String* xo, String* out)
     String* cc = String.withString(CPath.clang());
     if (gCPathTarget != (String*)0 && gCPathTarget.byteLength() > (u32)0)
         {
-        cc.append(gCPathTarget);
+        cc.append(cPathTargetCode());
         // ld.lld for another target's objects (the Mac's linker reads only
         // Mach-O); a Linux host without it combines with its own ld -r.
         if (cPathOnPath("ld.lld"))
@@ -139,6 +139,34 @@ void cPathSetFuseMulAdd(bool b) { gCPathFuseMulAdd = b; }
 bool gCPathFmaCopies;
 void cPathSetFmaCopies(bool b) { gCPathFmaCopies = b; }
 void cPathSetTarget(String* t) { gCPathTarget = t; }
+
+// The target flags for a clang step that reads no source (IR to IR, IR to an
+// object, the -r link): without the header options (-cxx-isystem <dir>,
+// -nostdinc++, -stdlib=), which clang reports there as unused, once per
+// option on every C++ build for another target.
+String* cPathTargetCode(void)
+    {
+    if (gCPathTarget == (String*)0)
+        return (String*)0;
+    Array* ws = gCPathTarget.splitOnByte((u8)' ');
+    String* out = new String();
+    for (u32 i = (u32)0; i < ws.count(); i = i + (u32)1)
+        {
+        String* w = (String*)ws.get(i);
+        if (w.equals(String.withCString("-cxx-isystem")))
+            {
+            i = i + (u32)1;
+            continue;
+            }
+        if (w.equals(String.withCString("-nostdinc++")) || w.hasPrefix(String.withCString("-stdlib=")))
+            continue;
+        if (w.byteLength() == (u32)0)
+            continue;
+        out.appendCString(" ");
+        out.append(w);
+        }
+    return out;
+    }
 void cPathSetFpContract(String* v) { gCPathFpContract = v; }
 String* cPathFpContract(void) { return gCPathFpContract; }
 // -std=<x>: the language standard, handed to clang; 0 for clang's default.
@@ -449,7 +477,7 @@ class CPath
             }
         String* cmd = String.withString(CPath.clang());
         if (gCPathTarget != (String*)0)
-            cmd.append(gCPathTarget);
+            cmd.append(cPathTargetCode());
         cmd.appendCString(" ");
         cmd.append(lang.passes());
         cmd.appendCString(" -Wno-override-module -S -emit-llvm -o ");
@@ -910,7 +938,7 @@ class CPath
         // security review, 2026-10-21).
         String* cc = String.withString(CPath.clang());
         if (gCPathTarget != (String*)0)
-            cc.append(gCPathTarget);
+            cc.append(cPathTargetCode());
         cc.appendCString(gCPathRestOpt3 ? " -O3" : " -O2");
         if (gCPathProtect)
             cc.appendCString(" -fstack-protector-strong");

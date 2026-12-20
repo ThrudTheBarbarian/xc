@@ -7119,7 +7119,7 @@ String* cxxMingwStdlib(String* tgt)
     if (!tgt.contains(String.withCString("mingw"))) return tgt;
     u32 sr = tgt.byteIndexOf(String.withCString("--sysroot "));
     String* root = tgt.substringFromByte(sr + (u32)10);
-    return tgt.appending(String.withFormat(" -stdlib=libc++ -nostdinc++ -cxx-isystem %s/include/c++/v1", root.cString()));
+    return tgt.appending(String.withFormat(" -nostdinc++ -cxx-isystem %s/include/c++/v1", root.cString()));
 }
 
 // A C or C++ file of a several-source build compiled whole by clang (or the
