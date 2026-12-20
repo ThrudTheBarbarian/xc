@@ -351,8 +351,46 @@ class Arm64Asm
     // that forgets to append it silently drops every load-time constructor,
     // with nothing to diagnose. One copy, because the android link, the APK
     // link and xtlnandroid must all produce the same bytes.
+    // The large globals' constructors first (#646): each object's
+    // ___xt_large_init (`__L<n>$___xt_large_init` once merged) ahead of every
+    // other constructor in the image, so none of them, a C or C++ constructor
+    // in a mixed build included, can touch a large global before its pages
+    // exist. Each constructor is one 8-byte pointer slot with one fixup; a
+    // list of any other shape, or with no such constructor, is left as it is.
+    static bool isLargeInit(String* s)
+    {
+        return s != (String*)0 && (s.equals(String.withCString("___xt_large_init"))
+                                   || s.hasSuffix(String.withCString("$___xt_large_init")));
+    }
+    void largeInitsFirst(void)
+    {
+        u32 n = _modInitFixups.count();
+        if (n < (u32)2 || _modInitBytes.length() != n * (u32)8) return;
+        Array* order = new Array();
+        for (u32 pass = (u32)0; pass < (u32)2; pass = pass + (u32)1)
+            for (u32 i = (u32)0; i < n; i = i + (u32)1) {
+                Arm64Fixup* f = (Arm64Fixup*)_modInitFixups.get(i);
+                if (Arm64Asm.isLargeInit(f.symbol()) == (pass == (u32)0))
+                    order.add((Object*)f);
+            }
+        if (!Arm64Asm.isLargeInit(((Arm64Fixup*)order.get((u32)0)).symbol())) return;
+        SectionBytes* nb = new SectionBytes();
+        Array* nf = new Array();
+        for (u32 k = (u32)0; k < n; k = k + (u32)1) {
+            Arm64Fixup* f = (Arm64Fixup*)order.get(k);
+            for (u32 b = (u32)0; b < (u32)8; b = b + (u32)1)
+                nb.appendByte(_modInitBytes.byteAt(f.offset() + b));
+            Arm64Fixup* g = Arm64Fixup.make(k * (u32)8, f.kind(), f.symbol(), f.scale());
+            g.setAddend(f.addend());
+            nf.add((Object*)g);
+        }
+        _modInitBytes = nb;
+        _modInitFixups = nf;
+    }
+
     static u32 appendModInit(Arm64Asm* as, SectionBytes* dataBytes, Array* fixups)
     {
+        as.largeInitsFirst();
         u32 miLen = as.modInitBytes().length();
         if (miLen == (u32)0) return (u32)0;
         dataBytes.padTo((u32)8);

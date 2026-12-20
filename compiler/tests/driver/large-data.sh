@@ -20,6 +20,12 @@
 #     global (once refused the same way at 4 GB / 3.75 GB).
 #   Android (built only, no device needed): the 4.8 GB global, the two
 #     compilers' images the same.
+#   arm64 macOS (on a Mac): the image cannot hold such a global, so its pages
+#     are mapped at start-up into an 8-byte cell. A 1.9 GB and a 4.8 GB
+#     global; one in a library its client calls; a constructor in another
+#     object that touches one, linked before and after it (the large globals'
+#     constructors run first); and one too big to map, which stops start-up
+#     with its message and status 70.
 #
 # Each leg runs natively on its own kind of Linux machine, or from a Mac on the
 # host its variable names, and is skipped otherwise:
@@ -120,6 +126,55 @@ i32 main(void)
 }
 EOF
 
+cat > "$W/A.xc" <<'EOF'
+u64 big[600000000];
+u64 touch(u64 v)
+{
+    big[599999999] = v;
+    return big[599999999] + big[0];
+}
+EOF
+cat > "$W/B.xc" <<'EOF'
+#import "Stdio.xc"
+u64 touch(u64 v);
+u64 gB = touch((u64)42);
+i32 main(void)
+{
+    Stdio.printf("%llu %llu\n", gB, touch((u64)7));
+    return 0;
+}
+EOF
+cat > "$W/LargeLib.xc" <<'EOF'
+u64 big[600000000];
+u64 gInit = (u64)5;
+u64 poke(u64 v)
+{
+    big[0] = gInit;
+    big[599999999] = v;
+    return big[0] + big[599999999];
+}
+EOF
+cat > "$W/client.xc" <<'EOF'
+#import "Stdio.xc"
+#import <LargeLib>
+i32 main(void)
+{
+    Stdio.printf("%llu\n", poke((u64)37));
+    return 0;
+}
+EOF
+cat > "$W/huge.xc" <<'EOF'
+#import "Stdio.xc"
+struct S { u64 a[8192]; }
+S huge[2000000000];
+i32 main(void)
+{
+    huge[0].a[0] = (u64)1;
+    Stdio.printf("%llu\n", huge[0].a[0]);
+    return 0;
+}
+EOF
+
 # host NATIVE-ARCH VAR: where a leg runs — "" for this machine, a host name,
 # or "skip".
 host() {
@@ -190,6 +245,40 @@ else
     done
     check "$H" "arm64: a 4.8 GB global" "1 7 9" big48
     check "$H" "arm64: a 4.1 GB global" "1 7 9" gap41
+fi
+
+# arm64 macOS: here, on a Mac.
+if [ "$(uname -s)" = Darwin ] && [ "$(uname -m)" = arm64 ]; then
+    ran=1
+    for C in xcc-xc xcc; do
+        X=bin/$PLAT/$C
+        "$X" -q -H . -O2 -o "$W/m19.$C" "$W/gap19.xc" || rc=1
+        "$X" -q -H . -O2 -o "$W/m48.$C" "$W/big48.xc" || rc=1
+        "$X" -q -H . -O2 -c -o "$W/A.$C.o" "$W/A.xc" || rc=1
+        "$X" -q -H . -O2 -c -o "$W/B.$C.o" "$W/B.xc" || rc=1
+        "$X" -q -H . -O2 -o "$W/ab.$C" "$W/A.$C.o" "$W/B.$C.o" || rc=1
+        "$X" -q -H . -O2 -o "$W/ba.$C" "$W/B.$C.o" "$W/A.$C.o" || rc=1
+        "$X" -q -H . -O2 -o "$W/huge.$C" "$W/huge.xc" || rc=1
+        mkdir -p "$W/lib.$C"
+        "$X" -q -H . -O2 --emit-lib -o "$W/lib.$C/libLargeLib.dylib" "$W/LargeLib.xc" || rc=1
+        "$X" -q -H . -O2 -L "$W/lib.$C" -o "$W/lib.$C/client" "$W/client.xc" || rc=1
+        cp "$W/lib.$C/client" "$W/client.$C"
+    done
+    for n in m19 m48 ab ba huge; do
+        codesign --verify "$W/$n.xcc-xc" 2>/dev/null || { echo "FAIL large-data macOS $n: codesign does not verify it"; rc=1; }
+    done
+    check "" "macOS: a 1.9 GB global" "1 7 9" m19
+    check "" "macOS: a 4.8 GB global" "1 7 9" m48
+    check "" "macOS: a constructor in an object linked after the global's" "42 7" ab
+    check "" "macOS: a constructor in an object linked before the global's" "42 7" ba
+    cmp -s "$W/lib.xcc-xc/libLargeLib.dylib" "$W/lib.xcc/libLargeLib.dylib" || { echo "FAIL large-data macOS: the two libraries differ"; rc=1; }
+    got=$(cd "$W/lib.xcc-xc" && DYLD_LIBRARY_PATH=. timeout 60 ./client)
+    [ "$got" = 42 ] && echo "PASS large-data macOS: a 4.8 GB global in a library" || { echo "FAIL large-data macOS library: printed '$got', wanted 42"; rc=1; }
+    cmp -s "$W/huge.xcc-xc" "$W/huge.xcc" || { echo "FAIL large-data macOS huge: the two images differ"; rc=1; }
+    got=$(timeout 60 "$W/huge.xcc-xc" 2>&1); st=$?
+    if [ $st = 70 ] && [ "$got" = "xc: cannot reserve 131072000000000 bytes for the global 'huge'" ]; then
+        echo "PASS large-data macOS: a global too big to map stops start-up"
+    else echo "FAIL large-data macOS huge: status $st, printed '$got'"; rc=1; fi
 fi
 
 # Android: built here, no device; the two compilers' images must agree.

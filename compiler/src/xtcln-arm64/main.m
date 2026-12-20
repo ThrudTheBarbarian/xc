@@ -281,7 +281,36 @@ static NSUInteger appendModInit(XAArm64Assembler *as, NSMutableData *mdata,
         g.kind = f.kind; g.scale = f.scale; g.addend = f.addend;
         [mfix addObject:g];
     }
-    return mi.length + objMi.length;
+    // The large globals' constructors first (#646): each object's
+    // ___xt_large_init (`__L<n>$___xt_large_init` once merged) ahead of every
+    // other constructor, one 8-byte slot with one fixup each; a list of any
+    // other shape, or with none, is left as it is. As the port's
+    // largeInitsFirst.
+    NSUInteger total = mi.length + objMi.length;
+    NSMutableArray<XAArm64Fixup *> *mine = [NSMutableArray array];
+    for (XAArm64Fixup *f in mfix)
+        if (f.offset >= base && f.offset < base + total) [mine addObject:f];
+    BOOL (^isLarge)(NSString *) = ^BOOL(NSString *nm) {
+        return [nm isEqualToString:@"___xt_large_init"] || [nm hasSuffix:@"$___xt_large_init"];
+    };
+    if (mine.count >= 2 && total == mine.count * 8) {
+        NSMutableArray<XAArm64Fixup *> *order = [NSMutableArray array];
+        for (int pass = 0; pass < 2; pass++)
+            for (XAArm64Fixup *f in mine)
+                if (isLarge(f.symbol) == (pass == 0)) [order addObject:f];
+        if (isLarge(order[0].symbol)) {
+            NSData *old = [mdata subdataWithRange:NSMakeRange(base, total)];
+            uint8_t *dst = (uint8_t *)mdata.mutableBytes + base;
+            for (NSUInteger k = 0; k < order.count; k++) {
+                memcpy(dst + k * 8, (const uint8_t *)old.bytes + (order[k].offset - base), 8);
+                order[k].offset = base + k * 8;
+            }
+            // In the list too, in the new order, as the port's.
+            [mfix removeObjectsInArray:mine];
+            [mfix addObjectsFromArray:order];
+        }
+    }
+    return total;
 }
 
 static XAArm64Fixup *stubFixup(uint64_t off, XAArm64FixupKind kind, NSString *sym, uint32_t scale) {

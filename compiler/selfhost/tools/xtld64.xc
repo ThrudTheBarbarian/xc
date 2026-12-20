@@ -81,7 +81,8 @@ void main(void)
     Array* mObjc = new Array();
     MachOLink.addVtblRuns(a.symbols(), mObjc);
     Array* objcSects = MachOLink.repartitionObjc(dataBytes, mObjc, a.symbols(), a.dataSyms(), fixups);
-    u32 miLen = a.modInitBytes().length();
+    a.largeInitsFirst();   // the large globals' constructors first (#646)
+        u32 miLen = a.modInitBytes().length();
     if (miLen > (u32)0)
         {
         dataBytes.padTo((u32)8);

@@ -1813,11 +1813,14 @@ class FeOptions
         lower.setParSPIRV(allK || (kr != (TargetRow*)0 && kr.hasParKernel("spirv")));
         lower.setParWGSL(allK || (kr != (TargetRow*)0 && kr.hasParKernel("wgsl")));
         // x86-64 and arm64 Linux, and Android (arm64 ELF, the same link), lay
-        // a global over 4 GB after all other data (#646).
+        // a global over 4 GB after all other data; arm64 macOS and iOS reserve
+        // it at start-up (#646).
         lower.setLargeData(kr != (TargetRow*)0
                            && (((kr.cpu().equals(String.withCString("x86_64")) || kr.cpu().equals(String.withCString("arm64")))
                                 && kr.os().equals(String.withCString("linux")))
-                               || (kr.cpu().equals(String.withCString("arm64")) && kr.os().equals(String.withCString("android")))));
+                               || (kr.cpu().equals(String.withCString("arm64"))
+                                   && (kr.os().equals(String.withCString("android")) || kr.os().equals(String.withCString("macos"))
+                                       || kr.os().equals(String.withCString("ios"))))));
         lower.setVtable(sema.vtable());
         IRModule* mod = lower.run(program, moduleNameOf(o.input()));
         // --par-style=auto imported the runtime for loops par-check has now

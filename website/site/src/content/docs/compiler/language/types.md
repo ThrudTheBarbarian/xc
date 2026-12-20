@@ -516,25 +516,42 @@ and in a local one alike — so a rectangular table is flattened by hand and
 indexed `row * width + col`. (Heap arrays from `new T[N]` are one-dimensional
 for the same reason.)
 
-A global, local or field array is at most 4 GB, and so is a struct; a larger
-one is a compile error that says so. Allocate it with `new T[n]` instead: on arm64, x86-64 and
-win64 a heap array takes any size.
+A local or field array is at most 4 GB, and so is a struct and, except for the
+large globals below, a global array; a larger one is a compile error that says
+so. Allocate it with `new T[n]` instead: on arm64, x86-64 and win64 a heap
+array takes any size.
 
-On x86-64 Linux (`-A x86_64`, statically or dynamically linked) and arm64
-Linux (`-A arm64-linux`), a global array with no initialiser may be larger
-than 4 GB. It takes no space in the executable: it is laid out after all other
-data and reached through the GOT, and only the pages the program touches are
-backed by memory. A local array, a field, or a global with an initialiser
-keeps the 4 GB limit there too. On arm64 Linux the rest of a program's global
-data, the arrays of 4 GB or less included, stays under 3.75 GB, which is as far
-as its code reaches directly.
+A global array with no initialiser that is 1 GiB or more is a *large* global
+on the 64-bit targets that have room for one. It takes no space in the
+executable, only the pages the program touches are backed by memory, and it
+may be larger than 4 GB:
 
-Two targets also limit a program's global data as a whole. On arm64 macOS and
-iOS the image must end far enough below the shared library region, mapped at
-6 GB, for the program to start: keep global data under about 1.9 GB, and the
-link refuses an executable that comes too close. On arm64 Linux code reaches
-its data within 4 GB, so a program whose global data passes 3.75 GB is
-refused. Allocate the largest arrays with `new T[n]` there.
+- On x86-64 Linux (`-A x86_64`, statically or dynamically linked, and in
+  shared libraries), arm64 Linux (`-A arm64-linux`) and Android, it is laid
+  out after all other data and reached through the GOT.
+- On arm64 macOS and iOS, where an image must stay below the shared library
+  region, it is reserved at start-up: before any other initialiser of the
+  program or library that uses it runs, its pages are mapped, zeroed and
+  page-aligned. If they cannot be, start-up stops with
+  `xc: cannot reserve N bytes for the global 'name'` and exit status 70. C code
+  cannot declare such a global `extern` there.
+
+A local array, a field, or a global with an initialiser keeps the 4 GB limit.
+
+The rest of a program's global data has a limit of its own, set by how far
+its code reaches it directly; past it the link is refused:
+
+| target | the rest of the global data |
+|---|---|
+| x86-64 Linux, win64 | under 1.75 GB (RIP-relative addressing reaches 2 GB) |
+| arm64 Linux, Android | under 3.75 GB (`adrp` reaches 4 GB) |
+| arm64 macOS, iOS | about 1.9 GB (the image must end below the shared library region, at 6 GB) |
+| wasm32 | under 3.75 GB, 960 MB in a program that starts threads |
+| m68k | 16 MB on a 68000, 1.75 GB on a 68020 or later |
+| arm9 | 3.75 GB for the whole image |
+
+win64 has no large globals: a PE image cannot hold one, so allocate the largest
+arrays with `new T[n]` there, as anywhere a limit is in the way.
 
 ### Assigning an array
 

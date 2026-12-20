@@ -2879,12 +2879,15 @@ static NSString* libraryAbiId(NSString* output)
     [XTIRParCheck setBoundsCheck:_options.boundsCheck];
     [XTIRLowering setDebugInfo:_options.debugInfo];
     // x86-64 and arm64 Linux, and Android (arm64 ELF, the same link), lay a
-    // global over 4 GB after all other data (#646). As the port.
+    // global over 4 GB after all other data; arm64 macOS and iOS reserve it at
+    // start-up (#646). As the port.
     [XTIRLowering setLargeData:((([_options.effectiveTarget.cpu isEqualToString:@"x86_64"]
                                   || [_options.effectiveTarget.cpu isEqualToString:@"arm64"])
                                  && [_options.effectiveTarget.os isEqualToString:@"linux"])
                                 || ([_options.effectiveTarget.cpu isEqualToString:@"arm64"]
-                                    && [_options.effectiveTarget.os isEqualToString:@"android"]))];
+                                    && ([_options.effectiveTarget.os isEqualToString:@"android"]
+                                        || [_options.effectiveTarget.os isEqualToString:@"macos"]
+                                        || [_options.effectiveTarget.os isEqualToString:@"ios"])))];
     [XTIRDbgLoc resetFiles];
     // -g: the program's own source is file 1, which names the compile unit
     // (imports are lowered first and would otherwise take the number).

@@ -8676,6 +8676,7 @@ void emitModule(DriverOptions* d, IRModule* mod)
         // S_MOD_INIT_FUNC_POINTERS section. Without it dyld sees inert data and
         // no load-time constructor runs. Same placement as xtld64, because the
         // two must produce the same bytes.
+        as.largeInitsFirst();   // the large globals' constructors first (#646)
         u32 miLen = as.modInitBytes().length();
         if (miLen > (u32)0) {
             dataBytes.padTo((u32)8);

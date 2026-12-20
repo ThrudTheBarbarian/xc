@@ -309,6 +309,7 @@ class Arm64
             module.append(joinLines(tbzInRange(elideLeafFrame(expandStagedSlots(pl)))));
             _out = module;
         }
+        emitHeapLargeInit(m);
         // The selection: one table of {slot, base, fp16} and a load-time
         // constructor that hands it to the runtime, which fills each slot for
         // the level this machine (or XC_SIMD) picks. First in the constructor
@@ -4693,13 +4694,18 @@ class Arm64
         emitStringLits(m);
         emitVTables(m);
         bool simdInit = _simdNames != (Array*)0 && _simdNames.count() > (u32)0;
-        if (m.modinits().count() > (u32)0 || simdInit) {
+        bool largeInit = _heapLarge != (Array*)0 && _heapLarge.count() > (u32)0;
+        if (m.modinits().count() > (u32)0 || simdInit || largeInit) {
             // dyld (and the XTOS loader's equivalent scan) runs everything in
             // __mod_init_func before main, which is what drives the XG-NIB
             // object factories' self-registration with no per-app code.
             _out.appendCString("\n// Load-time constructors\n");
             _out.appendCString("    .section __DATA,__mod_init_func,mod_init_funcs\n");
             _out.appendCString("    .p2align 3\n");
+            // The large globals' storage first: every later constructor may
+            // touch them (#646).
+            if (largeInit)
+                _out.appendCString("    .quad ___xt_large_init\n");
             if (simdInit)
                 _out.appendCString("    .quad ___xt_simd_init\n");
             for (u32 i = (u32)0; i < m.modinits().count(); i = i + (u32)1)
@@ -4725,6 +4731,12 @@ class Arm64
             // Defining it here would give this module a SECOND copy whose
             // writes never reach the defining module's — silently.
             if (sym.isExtern()) continue;
+            // Reserved at start-up (#646): here only its 8-byte cell, a common,
+            // so every object that defines the global shares one.
+            if (symbolIsHeapLarge(sym)) {
+                _out.appendFormat("    .comm _%s$xl, 8, 3\n", sym.name().cString());
+                continue;
+            }
             u32 size = fieldWidth(sym.globalTy());
             if (size == (u32)0) size = (u32)8;
             // A numeric array the optimiser gave pages of its own (gpu-globals):
@@ -9307,6 +9319,20 @@ class Arm64
         if (n.ops().count() < (u32)1 || n.res() == (IRValue*)0) { unsupported(n.op()); return; }
         IROperand* op = (IROperand*)n.ops().get((u32)0);
         String* dest = resultReg(n.res(), String.withCString("x16"));
+        if (op.kind() == (u8)OPK_SYM && symbolIsHeapLarge(symbolNamed(op.name()))) {
+            // Its storage's address is in its cell (#646): the cell itself
+            // through its GOT slot when another image or object defines it.
+            if (symbolNamed(op.name()).isExtern()) {
+                _out.appendFormat("    adrp %s, _%s$xl@GOTPAGE\n", dest.cString(), op.name().cString());
+                _out.appendFormat("    ldr %s, [%s, _%s$xl@GOTPAGEOFF]\n", dest.cString(), dest.cString(), op.name().cString());
+                _out.appendFormat("    ldr %s, [%s]\n", dest.cString(), dest.cString());
+            } else {
+                _out.appendFormat("    adrp %s, _%s$xl@PAGE\n", dest.cString(), op.name().cString());
+                _out.appendFormat("    ldr %s, [%s, _%s$xl@PAGEOFF]\n", dest.cString(), dest.cString(), op.name().cString());
+            }
+            storeReg(dest, n.res());
+            return;
+        }
         if (op.kind() == (u8)OPK_SYM) {
             // A symbol defined in ANOTHER module, or an external function
             // (a body-less prototype resolved at link), has no address fixed
@@ -9345,6 +9371,81 @@ class Arm64
         // lays it in the large tail; Mach-O has no large path yet (#646).
         return l != (IRLayout*)0 && (l.size64() > (u64)$FFFFFFFF
                                      || (_aapcs64Abi && l.size64() >= (u64)$40000000));
+    }
+
+    // A zero-filled data global of 1 GiB or more on Mach-O (#646). An image
+    // cannot hold it: dyld maps an executable as one range, which must stay
+    // below the shared cache (#1390). So it lives in pages mmap reserves at
+    // start-up, reached through an 8-byte cell, `_<name>$xl`, that
+    // ___xt_large_init fills before any other constructor of this object.
+    // ___xt_large_init (#646): for each zero-filled global of 1 GiB or more
+    // this object defines or refers to, a cell still 0 gets fresh pages from
+    // mmap(MAP_ANON|MAP_PRIVATE): page-aligned and zero until touched. A cell
+    // another object's constructor (or a library's, which runs first) has
+    // filled is left alone. Failure says which global and exits with 70.
+    // First in __mod_init_func, so it precedes every constructor of this
+    // object that could touch the global.
+    Array* _heapLarge;
+
+    void emitHeapLargeInit(IRModule* m)
+    {
+        _heapLarge = new Array();
+        for (u32 i = (u32)0; i < m.syms().count(); i = i + (u32)1) {
+            IRSymbol* s = (IRSymbol*)m.syms().get(i);
+            if (symbolIsHeapLarge(s))
+                _heapLarge.add((Object*)s);
+        }
+        if (_heapLarge.count() == (u32)0)
+            return;
+        _out.appendCString("\n.p2align 2\n___xt_large_init:\n    stp x29, x30, [sp, #-16]!\n    mov x29, sp\n");
+        for (u32 i = (u32)0; i < _heapLarge.count(); i = i + (u32)1) {
+            IRSymbol* s = (IRSymbol*)_heapLarge.get(i);
+            u64 sz = layoutOf(s.globalTy()).size64();
+            if (s.isExtern())
+                _out.appendFormat("    adrp x8, _%s$xl@GOTPAGE\n    ldr x8, [x8, _%s$xl@GOTPAGEOFF]\n",
+                                  s.name().cString(), s.name().cString());
+            else
+                _out.appendFormat("    adrp x8, _%s$xl@PAGE\n    add x8, x8, _%s$xl@PAGEOFF\n",
+                                  s.name().cString(), s.name().cString());
+            _out.appendFormat("    ldr x9, [x8]\n    cbnz x9, ___xt_large_ok%lu\n    str x8, [sp, #-16]!\n    mov x0, #0\n", i);
+            _out.appendFormat("    movz x1, #%lu\n    movk x1, #%lu, lsl #16\n    movk x1, #%lu, lsl #32\n    movk x1, #%lu, lsl #48\n",
+                              (u32)(sz & (u64)$FFFF), (u32)((sz >> (u64)16) & (u64)$FFFF),
+                              (u32)((sz >> (u64)32) & (u64)$FFFF), (u32)((sz >> (u64)48) & (u64)$FFFF));
+            _out.appendFormat("    mov w2, #3\n    mov w3, #4098\n    movn w4, #0\n    mov x5, #0\n    bl _mmap\n"
+                              "    ldr x8, [sp], #16\n    cmn x0, #1\n    b.eq ___xt_large_fail%lu\n    str x0, [x8]\n___xt_large_ok%lu:\n", i, i);
+        }
+        _out.appendCString("    ldp x29, x30, [sp], #16\n    ret\n");
+        for (u32 i = (u32)0; i < _heapLarge.count(); i = i + (u32)1) {
+            IRSymbol* s = (IRSymbol*)_heapLarge.get(i);
+            String* msg = String.withFormat("xc: cannot reserve %llu bytes for the global '%s'\n",
+                                            layoutOf(s.globalTy()).size64(), s.name().cString());
+            _out.appendFormat("___xt_large_fail%lu:\n    mov x0, #2\n    adrp x1, ___xt_large_msg%lu@PAGE\n"
+                              "    add x1, x1, ___xt_large_msg%lu@PAGEOFF\n    mov x2, #%lu\n    bl _write\n"
+                              "    mov w0, #70\n    bl __exit\n", i, i, i, msg.byteLength());
+        }
+        _out.appendCString("    .section __DATA,__data\n");
+        for (u32 i = (u32)0; i < _heapLarge.count(); i = i + (u32)1) {
+            IRSymbol* s = (IRSymbol*)_heapLarge.get(i);
+            String* msg = String.withFormat("xc: cannot reserve %llu bytes for the global '%s'\n",
+                                            layoutOf(s.globalTy()).size64(), s.name().cString());
+            _out.appendFormat("___xt_large_msg%lu:\n", i);
+            for (u32 k = (u32)0; k < msg.byteLength(); k = k + (u32)1)
+                _out.appendFormat("    .byte %lu\n", (u32)msg.byteAt(k));
+        }
+        _out.appendCString("    .text\n");
+    }
+
+    bool symbolIsHeapLarge(IRSymbol* s)
+    {
+        if (_aapcs64Abi || s == (IRSymbol*)0 || s.kind() != (u8)SYM_DATAGLOBAL || s.globalTy() == (String*)0)
+            return false;
+        if (s.attr(String.withCString("instance")))
+            return false;
+        Array* b = s.bytes();
+        if (b != (Array*)0 && b.count() > (u32)0)
+            return false;
+        IRLayout* l = layoutOf(s.globalTy());
+        return l != (IRLayout*)0 && l.size64() >= (u64)$40000000;
     }
 
     bool symbolIsExternal(String* name)

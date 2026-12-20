@@ -1629,6 +1629,19 @@ static int64_t XTAsmClobberMask(XTIRFunction *fn)
     return m;
 }
 
+// A zero-filled data global of 1 GiB or more on Mach-O (#646): it lives in
+// pages mmap reserves at start-up, reached through an 8-byte cell,
+// `_<name>$xl`, that ___xt_large_init fills before any other constructor of
+// this object. As the port's symbolIsHeapLarge.
+static BOOL sArm64Aapcs64Abi;
+static BOOL arm64SymbolIsHeapLarge(XTIRSymbol *s)
+{
+    if (sArm64Aapcs64Abi || !s || s.kind != XTIRSymbolKindDataGlobal || !s.globalType) return NO;
+    if ([s.attributes[@"instance"] boolValue]) return NO;
+    if (s.initialBytes.length > 0) return NO;
+    return s.globalType.kind == XTIRTypeKindAgg && s.globalType.layout.size64 >= 0x40000000ull;
+}
+
 @implementation XTArm64Backend
 
 #pragma mark - Frame / slot helpers
@@ -7748,7 +7761,19 @@ static void xtMagicS(int64_t dIn, int W, int64_t *Mout, int *sout) {
             // Compute the address straight into the result's home register
             // (no store) when homed.
             NSString *dest = [self resultReg:insn.result.valueId scratch:@"x16" ctx:ctx];
-            if (op.kind == XTIROperandKindSym) {
+            if (op.kind == XTIROperandKindSym && arm64SymbolIsHeapLarge([ctx.module symbolForId:op.symbolId])) {
+                // Its storage's address is in its cell (#646). As the port.
+                XTIRSymbol *sym = [ctx.module symbolForId:op.symbolId];
+                if (sym.isExternalGlobal) {
+                    [ctx.out appendFormat:@"    adrp %@, _%@$xl@GOTPAGE\n", dest, sym.name];
+                    [ctx.out appendFormat:@"    ldr %@, [%@, _%@$xl@GOTPAGEOFF]\n", dest, dest, sym.name];
+                    [ctx.out appendFormat:@"    ldr %@, [%@]\n", dest, dest];
+                } else {
+                    [ctx.out appendFormat:@"    adrp %@, _%@$xl@PAGE\n", dest, sym.name];
+                    [ctx.out appendFormat:@"    ldr %@, [%@, _%@$xl@PAGEOFF]\n", dest, dest, sym.name];
+                }
+                [self storeReg:dest intoValue:insn.result.valueId ctx:ctx];
+            } else if (op.kind == XTIROperandKindSym) {
                 XTIRSymbol *sym = [ctx.module symbolForId:op.symbolId];
                 if (!sym) break;
                 BOOL external = sym.isExternalGlobal;
@@ -11465,6 +11490,54 @@ static BOOL sArm64LseAtomics = YES;  // Apple Silicon is ARMv8.5; Android's floo
         }
         @autoreleasepool { [self emitFunction:fn module:mod into:out]; }
     }
+    // ___xt_large_init (#646): each zero-filled global of 1 GiB or more this
+    // object defines or refers to gets mmap'd pages in its cell, if no other
+    // object (or library) has filled it. As the port's emitHeapLargeInit.
+    NSMutableArray<XTIRSymbol *> *heapLarge = [NSMutableArray array];
+    for (XTIRSymbol *s in mod.symbols)
+        if (arm64SymbolIsHeapLarge(s))
+            [heapLarge addObject:s];
+    if (heapLarge.count) {
+        [out appendString:@"\n.p2align 2\n___xt_large_init:\n    stp x29, x30, [sp, #-16]!\n    mov x29, sp\n"];
+        unsigned long i = 0;
+        for (XTIRSymbol *s in heapLarge) {
+            uint64_t sz = s.globalType.layout.size64;
+            if (s.isExternalGlobal)
+                [out appendFormat:@"    adrp x8, _%@$xl@GOTPAGE\n    ldr x8, [x8, _%@$xl@GOTPAGEOFF]\n", s.name, s.name];
+            else
+                [out appendFormat:@"    adrp x8, _%@$xl@PAGE\n    add x8, x8, _%@$xl@PAGEOFF\n", s.name, s.name];
+            [out appendFormat:@"    ldr x9, [x8]\n    cbnz x9, ___xt_large_ok%lu\n    str x8, [sp, #-16]!\n    mov x0, #0\n", i];
+            [out appendFormat:@"    movz x1, #%lu\n    movk x1, #%lu, lsl #16\n    movk x1, #%lu, lsl #32\n    movk x1, #%lu, lsl #48\n",
+                              (unsigned long)(sz & 0xFFFF), (unsigned long)((sz >> 16) & 0xFFFF),
+                              (unsigned long)((sz >> 32) & 0xFFFF), (unsigned long)((sz >> 48) & 0xFFFF)];
+            [out appendFormat:@"    mov w2, #3\n    mov w3, #4098\n    movn w4, #0\n    mov x5, #0\n    bl _mmap\n"
+                              @"    ldr x8, [sp], #16\n    cmn x0, #1\n    b.eq ___xt_large_fail%lu\n    str x0, [x8]\n___xt_large_ok%lu:\n", i, i];
+            i++;
+        }
+        [out appendString:@"    ldp x29, x30, [sp], #16\n    ret\n"];
+        i = 0;
+        for (XTIRSymbol *s in heapLarge) {
+            NSString *msg = [NSString stringWithFormat:@"xc: cannot reserve %llu bytes for the global '%@'\n",
+                                                        (unsigned long long)s.globalType.layout.size64, s.name];
+            [out appendFormat:@"___xt_large_fail%lu:\n    mov x0, #2\n    adrp x1, ___xt_large_msg%lu@PAGE\n"
+                              @"    add x1, x1, ___xt_large_msg%lu@PAGEOFF\n    mov x2, #%lu\n    bl _write\n"
+                              @"    mov w0, #70\n    bl __exit\n", i, i, i, (unsigned long)[msg lengthOfBytesUsingEncoding:NSUTF8StringEncoding]];
+            i++;
+        }
+        [out appendString:@"    .section __DATA,__data\n"];
+        i = 0;
+        for (XTIRSymbol *s in heapLarge) {
+            NSString *msg = [NSString stringWithFormat:@"xc: cannot reserve %llu bytes for the global '%@'\n",
+                                                        (unsigned long long)s.globalType.layout.size64, s.name];
+            [out appendFormat:@"___xt_large_msg%lu:\n", i];
+            NSData *mb = [msg dataUsingEncoding:NSUTF8StringEncoding];
+            const uint8_t *p = mb.bytes;
+            for (NSUInteger k = 0; k < mb.length; k++)
+                [out appendFormat:@"    .byte %u\n", (unsigned)p[k]];
+            i++;
+        }
+        [out appendString:@"    .text\n"];
+    }
     // The selection: one table of {slot, base, fp16} and a load-time
     // constructor that hands it to the runtime, which fills each slot for the
     // level this machine (or XC_SIMD) picks. First in the constructor list, so
@@ -11581,6 +11654,11 @@ static BOOL sArm64LseAtomics = YES;  // Apple Silicon is ARMv8.5; Android's floo
         // Defining it here would give this module a SECOND COPY, whose writes would
         // never reach the defining module's — silently.
         if (sym.isExternalGlobal) continue;
+        // Reserved at start-up (#646): here only its 8-byte cell. As the port.
+        if (arm64SymbolIsHeapLarge(sym)) {
+            [out appendFormat:@"    .comm _%@$xl, 8, 3\n", sym.name];
+            continue;
+        }
         // Agg globals (e.g. struct globals, or __sdata once static
         // fields land) size in arm64-native widths (8-byte pointers),
         // not the shared 2-byte-pointer layout size.
@@ -11787,10 +11865,14 @@ static BOOL sArm64LseAtomics = YES;  // Apple Silicon is ARMv8.5; Android's floo
     // Load-time constructors: a pointer to each in the Mach-O __mod_init_func
     // section, which dyld (and the XTOS loader's equivalent scan) runs before
     // main. Drives XG-NIB object-factory self-registration with no per-app code.
-    if (mod.moduleInitFunctionNames.count > 0 || simdNames.count > 0) {
+    if (mod.moduleInitFunctionNames.count > 0 || simdNames.count > 0 || heapLarge.count > 0) {
         [out appendString:@"\n// Load-time constructors\n"];
         [out appendString:@"    .section __DATA,__mod_init_func,mod_init_funcs\n"];
         [out appendString:@"    .p2align 3\n"];
+        // The large globals' storage first: every later constructor may
+        // touch them (#646). As the port.
+        if (heapLarge.count > 0)
+            [out appendString:@"    .quad ___xt_large_init\n"];
         if (simdNames.count > 0)
             [out appendString:@"    .quad ___xt_simd_init\n"];
         for (NSString *initName in mod.moduleInitFunctionNames) {
