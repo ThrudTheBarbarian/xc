@@ -90,6 +90,13 @@ extern i32 ux_tv_set_editable(i32 win, i32 node, i32 on);
 extern i32 ux_tv_set_embedded(i32 win, i32 node, i32 on);
 extern i32 ux_tv_set_spelling(i32 win, i32 node, i32 flags);
 extern i32 ux_tv_spelling(i32 win, i32 node);
+// On-device web spelling (#1523): the page's dictionary cache (ux_web_page.js), and the editor's
+// misspelled-range highlight.
+extern void ux_spell_web_start(u8* lang, u8* url, u8* version);
+extern i32 ux_spell_web_status(void);
+extern i32 ux_spell_web_size(void);
+extern i32 ux_spell_web_read(u8* out, i32 cap);
+extern i32 ux_tv_set_spell_marks(i32 win, i32 node, i32* ranges, i32 n);
 extern i32 ux_spell_policy(i32 open);
 // A shortcut being recorded (1): the page's menus take no key press as a shortcut until 0.
 extern i32 ux_menu_suspend(i32 on);

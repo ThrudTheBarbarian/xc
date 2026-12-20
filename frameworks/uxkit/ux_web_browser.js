@@ -128,6 +128,11 @@
     if (globalThis.uxPage && globalThis.uxPage.textView) return globalThis.uxPage.textView(q);
     return -1;
   };
+  const spellAsk = (q) => {
+    if (globalThis.xccRequest && globalThis.xccPost) return globalThis.xccRequest('uxSpell', q);
+    if (globalThis.uxPage && globalThis.uxPage.spelling) return globalThis.uxPage.spelling(q);
+    return -1;
+  };
   // the page's <input> over a text field, asked for its selection and edits (ux_web_page.js 'uxField')
   const fieldAsk = (q) => {
     if (globalThis.xccRequest && globalThis.xccPost) return globalThis.xccRequest('uxField', q);
@@ -670,6 +675,21 @@
     ux_tv_set_embedded: (win, node, on) => tvAsk({ op: 'embedded', id: win * 4096 + node, on }),
     ux_tv_set_spelling: (win, node, flags) => tvAsk({ op: 'spelling', id: win * 4096 + node, flags }),
     ux_tv_spelling: (win, node) => tvAsk({ op: 'spellState', id: win * 4096 + node }),
+    ux_tv_set_spell_marks: (win, node, p, n) => {
+      const m = I32(), ranges = [];
+      for (let i = 0; i < n * 2; i++) ranges.push(m[(p >>> 2) + i]);
+      return tvAsk({ op: 'spellmarks', id: win * 4096 + node, ranges });
+    },
+    ux_spell_web_start: (lp, up, vp) => spellAsk({ op: 'start', lang: cstr(lp), url: cstr(up), version: cstr(vp) }),
+    ux_spell_web_status: () => spellAsk({ op: 'status' }),
+    ux_spell_web_size: () => spellAsk({ op: 'size' }),
+    ux_spell_web_read: (bp, cap) => {
+      const sab = tvBuf(Math.max(cap, 1));
+      const n = spellAsk({ op: 'read', sab });
+      if (n < 0) return -1;
+      U8().set(new Uint8Array(sab).subarray(0, n), bp >>> 0);
+      return n;
+    },
     // the app's spelling policy, for the page's own fields: 1 accepts the browser's checker (UXSpelling)
     ux_spell_policy: (open) => tvAsk({ op: 'spellPolicy', open }),
     // a shortcut being recorded (UXShortcuts.setRecording): the page's menus leave the keys alone

@@ -22,7 +22,8 @@
 #import "AttributedString.xc"
 #import "UndoManager.xc"
 #import "Range.xc"
-#import "UXShortcuts.xc" // Bold, Italic and Underline's shortcuts (format.bold...), as the user may change them
+#import "UXShortcuts.xc"
+#import "UXSpellCheck.xc" // Bold, Italic and Underline's shortcuts (format.bold...), as the user may change them
 
 // The text styles' shortcuts, under the names the shortcut layers keep them by (UXShortcuts): Command-B,
 // -I and -U (Control elsewhere) unless the user or the application chose others.
@@ -1218,6 +1219,41 @@ class UXTextView : UXView<UXFindable>
             }
         return false;
         }
+    // The web's own checker (#1523): compute the misspelled byte ranges from the local word list and
+    // push them to a backend that draws its own marks (textViewSetSpellMarks).  -1 where the backend
+    // has no such seam; else the count marked (0 clears them).
+    i32 pushLocalSpellMarks(void)
+        {
+        callback f i32(i32, i32, i32*, i32) = &gDriver.textViewSetSpellMarks;
+        if (!f || !self.isNative())
+            {
+            return (i32)-1;
+            }
+        if (self.spellingFlags() == (i32)0)
+            {
+            f(nativeWin, nativeNode, (i32*)0, (i32)0);
+            return (i32)0;
+            }
+        Array<Range>* rs = UXSpellCheck.misspelled(self.text());
+        if (rs == (Array<Range>*)0 || rs.count() == (u32)0)
+            {
+            f(nativeWin, nativeNode, (i32*)0, (i32)0);
+            return (i32)0;
+            }
+        i32 flat[1024];
+        i32 n = (i32)0;
+        i32 k = (i32)0;
+        while (n < (i32)rs.count() && n < (i32)512)
+            {
+            Range* rg = (Range*)rs.get((u32)n);
+            flat[k] = rg.loc;
+            flat[k + (i32)1] = rg.len;
+            k = k + (i32)2;
+            n = n + (i32)1;
+            }
+        f(nativeWin, nativeNode, &flat[0], n);
+        return n;
+        }
     void pushSpelling(void)
         {
         callback f void(i32 handle, i32 node, i32 flags) = &gDriver.textViewSetSpelling;
@@ -1228,6 +1264,7 @@ class UXTextView : UXView<UXFindable>
                 f(nativeWin, nativeNode, self.spellingFlags());
                 }
             }
+        self.pushLocalSpellMarks();
         }
     // What the native view checks now, as UX_SPELL_* flags, or -1 where the platform cannot say (or has
     // no checker).
@@ -1247,6 +1284,11 @@ class UXTextView : UXView<UXFindable>
     // platform cannot check on request.
     i32 checkSpellingNow(void)
         {
+        i32 n = self.pushLocalSpellMarks();
+        if (n >= (i32)0)
+            {
+            return n;
+            }
         return self.spellCommand((i32)UX_SPELL_CHECK_NOW);
         }
     // Show Spelling and Grammar: the platform's spelling panel, true where one opened (AppKit).
@@ -1257,6 +1299,33 @@ class UXTextView : UXView<UXFindable>
     // The next misspelled word after the selection selected, true if there is one (AppKit).
     bool selectNextMisspelling(void)
         {
+        callback f i32(i32, i32, i32*, i32) = &gDriver.textViewSetSpellMarks;
+        if (f && self.isNative())
+            {
+            Array<Range>* rs = UXSpellCheck.misspelled(self.text());
+            if (rs == (Array<Range>*)0 || rs.count() == (u32)0)
+                {
+                return false;
+                }
+            Range* sel = self.selectedRange();
+            i32 from = sel.len > (i32)0 ? sel.loc + sel.len : sel.loc;
+            Range* pick = (Range*)0;
+            for (u32 i = (u32)0; i < rs.count(); i = (u32)1)
+                {
+                Range* rg = (Range*)rs.get(i);
+                if (rg.loc >= from)
+                    {
+                    pick = rg;
+                    break;
+                    }
+                }
+            if (pick == (Range*)0)
+                {
+                pick = (Range*)rs.get((u32)0);
+                }
+            self.setSelectedRange(Range.make(pick.loc, pick.len));
+            return true;
+            }
         return self.spellCommand((i32)UX_SPELL_NEXT) > (i32)0;
         }
     i32 spellCommand(i32 cmd)
@@ -1484,6 +1553,7 @@ class UXTextView : UXView<UXFindable>
             }
         self.pull();
         self.fireChange();
+        self.pushLocalSpellMarks();
         }
 
     // The native view's caret tried to leave the text (UX_TV_EDGE_*): the delegate's to take.  Tab and

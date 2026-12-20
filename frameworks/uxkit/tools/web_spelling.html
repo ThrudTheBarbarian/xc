@@ -1,0 +1,33 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>spelling</title>
+<canvas id="ux-canvas" width="320" height="180"></canvas>
+<script>
+  globalThis.xccConfig = { runLoop: 'worker', workerScript: 'ux_web_browser.js', canvas: '#ux-canvas' };
+  const fails = [];
+  const out = [];
+  let reported = false;
+  const report = () => {
+    if (reported) return;
+    reported = true;
+    // the misspelled range after ignoring "teh": one range, "quikc"
+    try {
+      const hl = globalThis.CSS && CSS.highlights ? CSS.highlights.get('ux-tv-spell') : null;
+      const texts = [];
+      if (hl) for (const r of hl) texts.push(r.toString());
+      if (!hl) fails.push('no CSS highlight for spelling');
+      else if (texts.length !== 1 || texts[0] !== 'quikc') fails.push('spelling highlight: ' + JSON.stringify(texts));
+    } catch (e) { fails.push('highlight check: ' + e); }
+    const ed = document.querySelector('.ux-textview');
+    if (!ed) fails.push('no editor on the page');
+    else if (ed.spellcheck !== false) fails.push('the browser spellcheck was turned on');
+    fetch('/result', { method: 'POST', body: (fails.length ? 'PAGE-FAIL: ' + fails.join('; ') + '\n' : '') + out.join('\n') });
+  };
+  globalThis.xccOut = (s) => {
+    out.push(s);
+    if (/^(PASS|FAIL)/.test(s)) setTimeout(report, 300);
+  };
+  setTimeout(() => { fails.push('timed out'); report(); }, 15000);
+</script>
+<script src="ux_web_page.js"></script>
+<script src="test_web_spelling.js"></script>

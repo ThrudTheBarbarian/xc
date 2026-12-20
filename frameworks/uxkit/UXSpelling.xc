@@ -12,6 +12,8 @@
 #import "UXTextView.xc"
 #import "UXDocView.xc"
 #import "UXApplication.xc"
+#import "UXSpellCheck.xc"
+#import "NotificationCenter.xc"
 
 // The controllers addSpellingItems made: a menu item never owns its target (a stored callback holds it
 // weakly), and a menu lives as long as the program, so its controller is kept here.
@@ -45,6 +47,31 @@ class UXSpelling : Object
         {
         return UXTextView.spellingAllowed();
         }
+    // The web's on-device checker (#1523): ask for a word list at url (UTF-8, one word per line or
+    // whitespace separated; '#' comments).  The page fetches and caches it (version replaces a cached
+    // copy); checking runs in the worker, and nothing about the text leaves the device.  It becomes
+    // available once the dictionary is loaded.  Where the backend has no such checker, nothing happens.
+    static void setWebDictionary(u8* lang, u8* url, u8* version)
+        {
+        UXSpellCheck.setWebDictionary(lang, url, version);
+        }
+    static bool webDictionaryReady(void)
+        {
+        return UXSpellCheck.webStatus() == (i32)1;
+        }
+    // Words to leave alone (ignored for this session / learned): added to the local checker's own list.
+    static void ignoreWord(u8* word)
+        {
+        UXSpellCheck.ignoreWord(word);
+        }
+    static void learnWord(u8* word)
+        {
+        UXSpellCheck.learnWord(word);
+        }
+    static Array<String>* suggestions(u8* word, i32 max)
+        {
+        return UXSpellCheck.suggestions(word, max);
+        }
     // Why spell checking is off here, in words an app can show beside the dimmed menu items or in its
     // help ("" when it is available).
     static u8* unavailableReason(void)
@@ -57,6 +84,11 @@ class UXSpelling : Object
             {
             return (u8*)"Not available in the browser: browsers may send text to a server to check it, "
                         "and a page cannot see or prevent that.";
+            }
+        if (UXSpellCheck.webConfigured() && !UXTextView.spellCheckerIsLocal())
+            {
+            return UXSpellCheck.webStatus() < (i32)0 ? (u8*)"The spelling dictionary could not be loaded."
+                                                      : (u8*)"Loading the spelling dictionary...";
             }
         if (gDriver == (UXViewDriver*)0)
             {
@@ -92,7 +124,13 @@ class UXSpelling : Object
         c.typingItem = sub.addItem((u8*)"Check Spelling While Typing", &c.menuTyping).setIdent((u8*)"edit.spelling.whileTyping");
         c.grammarItem = sub.addItem((u8*)"Check Grammar With Spelling", &c.menuGrammar).setIdent((u8*)"edit.spelling.grammar");
         c.refreshChecks();
+        NotificationCenter.shared().addObserver((Object*)c, &c.spellAvailabilityChanged,
+                                                 String.withCString((u8*)"UXSpellAvailabilityDidChange"), (Object*)0);
         return c;
+        }
+    void spellAvailabilityChanged(Notification* note)
+        {
+        self.refreshChecks();
         }
 
     // The view the items act on now: the target, or the text view (or the document view round it) that

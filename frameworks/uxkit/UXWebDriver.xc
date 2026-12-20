@@ -34,6 +34,8 @@
 #import "UXTextView.xc"    // a contenteditable on the page edits it
 #import "UXHTMLView.xc"    // a sandboxed <iframe> on the page shows it
 #import "UXPrint.xc"       // printing, through a frame of the same kind
+#import "UXSpellCheck.xc"  // the on-device web spell checker (#1523)
+#import "NotificationCenter.xc"
 #import "Array.xc"
 
 // The draw-seam callbacks (call_indirect through a declared signature — the
@@ -135,6 +137,8 @@ bool gWebDarkKnown; // the page has reported the appearance (ring type 29): gWeb
 i32 gWebDark;
 bool gWebMotionKnown; // the page has reported prefers-reduced-motion (ring type 41): gWebMotion is it
 i32 gWebMotion;
+i32 gWebSpellConfigured; // UXSpelling.setWebDictionary asked for a dictionary
+i32 gWebSpellState;      // 0 loading, 1 ready, -1 failed (ring 45 from the page)
 
 class UXWebDriver : Object<UXViewDriver>
     {
@@ -1950,7 +1954,40 @@ class UXWebDriver : Object<UXViewDriver>
     // so the web never spell checks (the page writes spellcheck false on every editor and field).
     i32 spellCheckingRefused(void)
         {
-        return (i32)1;
+        // the browser's checker is always refused; once a local dictionary is configured the page's
+        // own checker is off and the worker's word list takes over (#1523)
+        return gWebSpellConfigured != (i32)0 ? (i32)0 : (i32)1;
+        }
+    // On-device web spelling (#1523): the page fetches and caches the dictionary; the worker checks.
+    void spellWebStart(u8* lang, u8* url, u8* version)
+        {
+        gWebSpellConfigured = (i32)1;
+        gWebSpellState = (i32)0;
+        ux_spell_web_start(lang, url, version);
+        }
+    i32 spellWebConfigured(void)
+        {
+        return gWebSpellConfigured;
+        }
+    i32 spellWebStatus(void)
+        {
+        return gWebSpellState;
+        }
+    i32 spellWebSize(void)
+        {
+        return ux_spell_web_size();
+        }
+    i32 spellWebRead(u8* out, i32 cap)
+        {
+        return ux_spell_web_read(out, cap);
+        }
+    i32 textViewSetSpellMarks(i32 handle, i32 node, i32* ranges, i32 n)
+        {
+        return ux_tv_set_spell_marks(handle, node, ranges, n);
+        }
+    i32 spellCheckerIsLocal(void)
+        {
+        return gWebSpellState == (i32)1 ? (i32)1 : (i32)0;
         }
     void textViewSetPlaceholder(i32 handle, i32 node, u8* text)
         {
@@ -2766,6 +2803,14 @@ class UXWebDriver : Object<UXViewDriver>
             // a menu of the page's bar opened (a = its title): its items are validated now, and the
             // states that change repaint it (UXMenuBar.setValidator)
             uxMenuWillOpen(r[1]);
+            ev.kind = (u8)UXEventNone;
+            }
+        else if (t == (i32)45)
+            {
+            // the page's spelling dictionary loaded (a = 1 ready, -1 failed): the menu items enable
+            gWebSpellState = r[1];
+            UXSpellCheck.webStateChanged();
+            NotificationCenter.shared().post(String.withCString((u8*)"UXSpellAvailabilityDidChange"), (Object*)0);
             ev.kind = (u8)UXEventNone;
             }
         else if (t == (i32)41)

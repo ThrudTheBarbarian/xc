@@ -622,6 +622,67 @@
     if (typeof Notification === 'undefined') return ring(25, 3);
     Notification.requestPermission().then((p) => ring(25, permOf(p)), () => ring(25, 2));
   };
+  // ON-DEVICE SPELLING (#1523): the dictionary a word-list URL names, fetched from the app's origin
+  // (or the configured URL) and cached in IndexedDB with its version.  No text is sent anywhere; the
+  // worker checks against these words.
+  const spell = { lang: '', url: '', version: '', state: 0, text: null, bytes: null };
+  const spellDb = () => new Promise((resolve, reject) => {
+    let rq;
+    try { rq = indexedDB.open('uxkit-spelling', 1); } catch (e) { reject(e); return; }
+    rq.onupgradeneeded = () => { const d = rq.result; if (!d.objectStoreNames.contains('dict')) d.createObjectStore('dict'); };
+    rq.onsuccess = () => resolve(rq.result);
+    rq.onerror = () => reject(rq.error);
+  });
+  const spellStart = (q) => {
+    spell.lang = q.lang || ''; spell.url = q.url || ''; spell.version = q.version || '';
+    spell.state = 0; spell.text = null; spell.bytes = null;
+    const key = spell.lang;
+    (async () => {
+      try {
+        if (!spell.url) throw new Error('no dictionary URL');
+        let rec = null;
+        if (typeof indexedDB !== 'undefined') {
+          try {
+            const db = await spellDb();
+            rec = await new Promise((res, rej) => {
+              const rq = db.transaction('dict', 'readonly').objectStore('dict').get(key);
+              rq.onsuccess = () => res(rq.result || null); rq.onerror = () => rej(rq.error);
+            });
+            if (rec && rec.version !== spell.version) rec = null;
+          } catch (e) { rec = null; }
+        }
+        if (!rec) {
+          const resp = await fetch(spell.url, { cache: 'no-store' });
+          if (!resp.ok) throw new Error('HTTP ' + resp.status);
+          rec = { version: spell.version, text: await resp.text() };
+          if (typeof indexedDB !== 'undefined') {
+            try {
+              const db = await spellDb();
+              await new Promise((res, rej) => {
+                const tx = db.transaction('dict', 'readwrite'); tx.objectStore('dict').put(rec, key);
+                tx.oncomplete = () => res(); tx.onerror = () => rej(tx.error);
+              });
+            } catch (e) { /* cache best-effort */ }
+          }
+        }
+        spell.text = rec.text; spell.bytes = enc.encode(spell.text); spell.state = 1; ring(45, 1);
+      } catch (e) { spell.state = -1; ring(45, -1); }
+    })();
+    return 1;
+  };
+  const spelling = (q) => {
+    if (!q) return -1;
+    if (q.op === 'start') return spellStart(q);
+    if (q.op === 'status') return spell.state;
+    if (q.op === 'size') return spell.bytes ? spell.bytes.length : 0;
+    if (q.op === 'read') {
+      if (!spell.bytes) return -1;
+      const n = Math.min(spell.bytes.length, q.sab.byteLength);
+      new Uint8Array(q.sab).set(spell.bytes.subarray(0, n));
+      return n;
+    }
+    return -1;
+  };
   // the worker's pulls of a picked file: its name, its size, its bytes (into the request's buffer)
   const prevReq = globalThis.xccOnRequest;
   globalThis.xccOnRequest = (req) => {
@@ -633,6 +694,7 @@
       return enc.length;
     }
     if (req && req.kind === 'uxTv') return textView(req.payload);
+    if (req && req.kind === 'uxSpell') return spelling(req.payload);
     if (req && req.kind === 'uxClipTest') return clipTest(req.payload);
     if (req && req.kind === 'uxField') return fieldAnswer(req.payload);
     if (req && req.kind === 'uxHtml') return htmlView(req.payload);
@@ -1126,12 +1188,30 @@
     const st = document.createElement('style');
     st.textContent = '::highlight(ux-tv-find) { background-color: #ffeb5a; color: inherit; }\n' +
       '::highlight(ux-tv-findcur) { background-color: #ff9600; color: inherit; }\n' +
-      '::highlight(ux-tv-sel) { background-color: #b4d5fe; color: inherit; }';
+      '::highlight(ux-tv-sel) { background-color: #b4d5fe; color: inherit; }\n' +
+      '::highlight(ux-tv-spell) { text-decoration: underline wavy #e00000; text-decoration-skip-ink: none; }';
     document.head.appendChild(st);
   }
   // A find's matches (UXTextView.find), painted with two more highlights: never in the document.
   const tvFindHl = tvHl ? new Highlight() : null, tvFindCurHl = tvHl ? new Highlight() : null;
   if (tvHl) { CSS.highlights.set('ux-tv-find', tvFindHl); CSS.highlights.set('ux-tv-findcur', tvFindCurHl); }
+  // Spelling marks (#1523): one highlight across the page's editors, ranges added per view.
+  const tvSpellHl = tvHl ? new Highlight() : null;
+  if (tvHl) CSS.highlights.set('ux-tv-spell', tvSpellHl);
+  const tvSetSpell = (t, ranges) => {
+    if (!tvSpellHl) return;
+    for (const r of (t.spellRanges || [])) tvSpellHl.delete(r);
+    t.spellRanges = [];
+    if (!ranges || !ranges.length) return;
+    const text = tvText(tvWalk(t.el));
+    for (let i = 0; i < ranges.length; i += 2) {
+      const a = u16of(text, ranges[i]), b = u16of(text, ranges[i] + ranges[i + 1]);
+      const r = document.createRange();
+      const [n0, o0] = tvPosOf(t.el, a), [n1, o1] = tvPosOf(t.el, b);
+      r.setStart(n0, o0); r.setEnd(n1, o1);
+      t.spellRanges.push(r); tvSpellHl.add(r);
+    }
+  };
   const tvSetFind = (t, ranges, current) => {
     if (!tvFindHl) return;
     for (const r of (t.find || [])) { tvFindHl.delete(r); tvFindCurHl.delete(r); }
@@ -1273,7 +1353,7 @@
     if (q.op === 'font') { if (q.index > 0 && q.index < 64) tvFonts[q.index] = String(q.name); return 1; }
     const t = tvs.get(q.id);
     if (!t) return -1;
-    if (q.op === 'set') { tvPaint(t, null); tvRender(t.el, dec.decode(q.text), q.runs); t.typing = null; tvSetSel(t, 0, 0); return 1; }
+    if (q.op === 'set') { tvPaint(t, null); tvRender(t.el, dec.decode(q.text), q.runs); t.typing = null; tvSetSel(t, 0, 0); tvSetSpell(t, t.spell || []); return 1; }
     if (q.op === 'replace') {
       const cur = tvRead(t.el);
       const bytes = enc.encode(cur.text);
@@ -1295,6 +1375,7 @@
       const sel = tvSel(t);
       tvRender(t.el, dec.decode(out), [].concat(...order));
       tvSetSel(t, sel[0], sel[1]);
+      tvSetSpell(t, t.spell || []);
       return 1;
     }
     if (q.op === 'size') { const c = tvRead(t.el); const w = new Int32Array(q.sab); w[0] = u8len(c.text); w[1] = c.runs.length / 5; return 1; }
@@ -1332,6 +1413,7 @@
       return 1;
     }
     if (q.op === 'findmarks') { try { tvSetFind(t, q.ranges || [], q.current); return 1; } catch (e) { console.log('uxfind: ' + e); return -2; } }
+    if (q.op === 'spellmarks') { t.spell = q.ranges || []; try { tvSetSpell(t, t.spell); return 1; } catch (e) { return -2; } }
     // For a test: a find's mark at byte q.at -- 2 the current match, 1 another, 0 none
     if (q.op === 'testFindMark') {
       try {
@@ -1791,7 +1873,8 @@
   const clipSetText = (t) => { clipText = String(t); };
   globalThis.uxPage = { notify, camera, notifyAsk, menu: build, menuState: state, fullscreen, close, openTitle: show, onPick: null,
                         popup, closePopup, onPopupPick: null, alert, onAlert: null, download, openFile, pickColor,
-                        textView, htmlView, acc, announce, tips, tipAt, clipOn: clipSetOn, clipText: clipSetText, clipTest };
+                        textView, htmlView, acc, announce, tips, tipAt, clipOn: clipSetOn, clipText: clipSetText, clipTest,
+                        spelling };
   // The worker's posts (the loader forwards them here).
   const prev = globalThis.xccOnMessage;
   globalThis.xccOnMessage = (p) => {

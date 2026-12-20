@@ -829,6 +829,18 @@ protocol UXViewDriver
     optional void textViewSetSpelling(i32 handle, i32 node, i32 flags);
     optional i32 textViewSpelling(i32 handle, i32 node);
     optional i32 textViewSpellCommand(i32 handle, i32 node, i32 cmd);
+    // The web's on-device spell checker (#1523): the page fetches and caches the dictionary, the
+    // worker checks.  spellWebStart asks for lang's dictionary at url (version replaces the cache);
+    // spellWebConfigured says one was asked for; spellWebStatus is 1 ready, 0 loading, -1 failed;
+    // spellWebSize/spellWebRead hand its bytes to the worker when ready.  textViewSetSpellMarks marks
+    // the misspelled byte ranges (start, length pairs) in a native text view, n 0 clearing them (the
+    // marks are shown, never part of the text); returns how many marks were set.
+    optional void spellWebStart(u8 * lang, u8 * url, u8 * version);
+    optional i32 spellWebConfigured(void);
+    optional i32 spellWebStatus(void);
+    optional i32 spellWebSize(void);
+    optional i32 spellWebRead(u8 * out, i32 cap);
+    optional i32 textViewSetSpellMarks(i32 handle, i32 node, i32 * ranges, i32 n);
     // 1 where the platform's spell checker is known to run on the device (AppKit, Windows, iOS); a
     // backend without this, or one that answers 0, may send the text elsewhere (a browser's cloud
     // checker, a user-chosen Android service), so UXKit leaves its checking off there while
