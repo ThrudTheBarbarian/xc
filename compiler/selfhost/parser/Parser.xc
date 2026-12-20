@@ -58,6 +58,8 @@ class Parser
     bool    _fatal;         // a diagnostic the original treats as end-of-parse
     Set*    _typeNames;     // class / struct / enum / protocol / typedef names
     Set*    _structNames;   // just the structs — `va_arg(ap, T@)` needs the split
+    Set*    _fwdClasses;    // names a `class X;` forward-declares (#1755)
+    Map*    _declKinds;     // name -> "struct" / "enum" / "protocol", as declared in the unit (#1755)
     Array*  _pendingMembers;// extra declarators from `u8 r,g,b;` in a class body
     bool    _sawVarargForward;  // parseArgList saw a trailing `...` (private:docs/bugs/047)
     Map*    _typedefs;      // typedef name → the spelling it stands for
@@ -207,6 +209,8 @@ class Parser
         _fatal     = false;
         _typeNames = new Set();
         _structNames = new Set();
+        _fwdClasses = new Set();
+        _declKinds = new Map();
         _typedefs  = new Map();
         _pendingMembers = new Array();
         _blkScopes  = new Array();
@@ -1228,6 +1232,17 @@ class Parser
                 if (n.type() == (u16)tokIdentifier) {
                     _typeNames.add((Hashable*)n.value());
                     if (ty == (u16)tokStruct) _structNames.add((Hashable*)n.value());
+                    // What else the unit declares the name as, for a forward
+                    // class declaration that disagrees (#1755).
+                    if (ty == (u16)tokClass && i + (u32)2 < _tokens.count()
+                        && ((Token*)_tokens.get(i + (u32)2)).type() == (u16)tokSemicolon)
+                        _fwdClasses.add((Hashable*)n.value());
+                    else if (ty == (u16)tokStruct)
+                        _declKinds.set((Hashable*)n.value(), (Object*)String.withCString("struct"));
+                    else if (ty == (u16)tokEnum)
+                        _declKinds.set((Hashable*)n.value(), (Object*)String.withCString("enum"));
+                    else if (ty == (u16)tokProtocol)
+                        _declKinds.set((Hashable*)n.value(), (Object*)String.withCString("protocol"));
                     // A protocol's handle class (P.with(table)), generated
                     // with its companions after the parse, is named in the
                     // source before then (#1458).
@@ -5313,11 +5328,35 @@ class Parser
         if (check((u16)tokTypedef))  return parseTypedef();
         if (check((u16)tokStruct))   return parseStruct(true);
         if (check((u16)tokEnum))     return parseEnum();
+        if (check((u16)tokClass) && checkAt((u32)1, (u16)tokIdentifier) && checkAt((u32)2, (u16)tokSemicolon))
+            return parseClassForward();
         if (check((u16)tokClass))    return parseClass();
         if (check((u16)tokProtocol)) return parseProtocol();
         if (check((u16)tokSemicolon)) { advance(); return (Node*)0; }
         return parseFunctionOrVar();
     }
+
+    // `class X;` — a forward declaration (#1755): X is a class, so `X*` is a
+    // type before, or without, its declaration. Code that needs the class's
+    // layout or methods still needs the declaration. The name is already a
+    // type (the prescan saw it); a struct, enum or protocol of that name in
+    // the unit, or a struct an interface declared, disagrees with it.
+    Node* parseClassForward(void)
+    {
+        advance();                                  // `class`
+        Token* nameTok = advance();
+        advance();                                  // `;`
+        String* kind = (String*)_declKinds.get((Hashable*)nameTok.value());
+        if (kind == (String*)0 && _structNames.contains((Hashable*)nameTok.value()))
+            kind = String.withCString("struct");
+        if (kind != (String*)0)
+            _errorAtTok(String.withFormat("'%s' is declared as a class here, and as a %s elsewhere",
+                                          nameTok.value().cString(), kind.cString()), nameTok);
+        return (Node*)0;
+    }
+
+    // The names `class X;` forward-declares in this unit (#1755).
+    Set* forwardClasses(void) { return _fwdClasses; }
 
     Node* parseUseDecl(void)
     {
@@ -5502,18 +5541,20 @@ class Parser
         } else if (isTypeKeywordToken(curType())) {
             out.append(advance().value());
         } else if (check((u16)tokIdentifier)) {
-            String* word = advance().value();
+            Token* wordTok = advance();
+            String* word = wordTok.value();
             // A typedef stands for its target: the original resolves through
             // the type table, so `op_t@` prints as `u8(u8)@`, not as `op_t@`.
             String* expansion = (String* ?)_typedefs.get((Hashable*)word);
-            // An undefined type name used AS A POINTER TARGET is an opaque
-            // handle — C's incomplete-type idiom (`iop*`). It names no type this
-            // unit knows, so it collapses to `void*` (Ptr(Void)) exactly as the
-            // reference's parseType does at parse time; keeping the name would
-            // leave the AST/sema dumps diverging from `void*` while the code is
-            // already identical. Gated to a following pointer sigil — a by-value
-            // unknown name stays itself and is rejected later.
+            // An undefined type name AS A POINTER TARGET is an error too
+            // (#1755): it used to collapse to `void*` in silence, so a typo, or
+            // a class a library keeps to itself, compiled. An opaque handle is
+            // declared (`struct iop;`), as C's incomplete type is. The spelling
+            // still collapses to `void`, as the reference's parseType does, so
+            // the later errors are the same. (A by-value unknown name stays
+            // itself and is rejected later.)
             if (expansion == 0 && !isTypeName(word) && isPointerSigil(cur().type())) {
+                _errorAtTok(String.withFormat("Unknown type '%s'", word.cString()), wordTok);
                 out.appendCString("void");
             } else {
                 out.append((expansion != 0) ? expansion : word);

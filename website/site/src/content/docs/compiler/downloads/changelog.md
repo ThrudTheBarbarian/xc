@@ -19,6 +19,23 @@ Everything since 1.1.
   uses privately; #import "Number.xc" to use it here". Add the import: the
   program still uses the library's copy of the class. A class of the
   program's own may now share a name with one its library keeps to itself.
+- **An undeclared type name before `*` is an error** (#1755). `Gadgte* g`,
+  with no `Gadgte` anywhere, used to compile as a `void*`, so a misspelt
+  class name, or a class a library keeps to itself, went unnoticed. It is
+  now "Unknown type 'Gadgte'". Declare a class whose declaration is
+  elsewhere with `class Gadget;`, or an opaque handle with `struct S;`.
+
+### Added
+
+- **`class X;`, a forward class declaration** (#1755). It declares a class
+  whose declaration comes later or from elsewhere, so `X*` is a type before
+  then. A pointer is all it gives: a method call, a field, `new`, `sizeof`
+  or a variable of the class itself without its declaration is an error
+  that names the file to import when the include path has `X.xc`. A
+  forward-declared class pointer is a class reference, retained and released
+  like any other. A library that only forward-declares a class works with the
+  class its client declares. The standard library's `Codable.xc`
+  forward-declares `Coder`; no program's code changes with it.
 
 ## Version 1.1 — C in the browser, constant-time code, pointers into arrays of instances, and a checked library ABI
 

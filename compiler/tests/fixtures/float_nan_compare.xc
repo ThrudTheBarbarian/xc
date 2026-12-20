@@ -35,7 +35,7 @@ u32 sne(double a, double b) { return a != b ? (u32)7 : (u32)3; }
 u32 slt(double a, double b) { return a < b ? (u32)7 : (u32)3; }
 u32 sge(double a, double b) { return a >= b ? (u32)7 : (u32)3; }
 
-void show(char* what, double a, double b)
+void show(u8* what, double a, double b)
 {
     // Materialised bools.
     bool m0 = a == b;

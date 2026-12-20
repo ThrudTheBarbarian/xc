@@ -1,6 +1,9 @@
-// A method whose return type is an undeclared name used as a pointer: an
-// opaque handle, as everywhere else. Both parsers read it as a method; the
-// reference used to read it as fields and report every token after it.
+// A method whose return type is a pointer to a class declared only forward
+// (`class Missing;`, #1755): both parsers read it as a method; the reference
+// used to read it as fields and report every token after it. (Undeclared, the
+// name is an unknown type now, where it used to become a pointer.)
+
+class Missing;
 
 class Holder
 {

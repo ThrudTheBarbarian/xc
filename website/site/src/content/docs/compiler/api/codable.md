@@ -81,9 +81,10 @@ reads nothing.
 
 ## Cost
 
-`Codable.xc` names `Coder*` without importing `Coder.xc`: the language treats
-a pointer to a class as opaque until something needs the class's layout. A
-program that never archives compiles and links none of `Coder`. What every
+`Codable.xc` names `Coder*` without importing `Coder.xc`: it declares the
+class forward, `class Coder;`, and a pointer to a forward-declared class needs
+nothing more until something calls its methods. A program that never archives
+compiles and links none of `Coder`. What every
 program does carry is the two empty methods on `Object` and their two vtable
 entries in each class.
 

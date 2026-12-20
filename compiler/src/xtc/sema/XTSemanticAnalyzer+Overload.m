@@ -3778,8 +3778,35 @@ static NSInteger XTFmtWrapperIndex(BOOL isVarArgs, NSArray<XTParamNode*>* params
     return YES;
     }
 
+- (BOOL)undefinedForward:(NSString*)name at:(XTSourceLocation*)loc
+    {
+    if (!name || ![self.forwardClasses containsObject:name] || self.classesByName[name])
+        return NO;
+    NSString* file = self.forwardFiles[name];
+    [self.diagnostics emitError:file ? [NSString stringWithFormat:@"'%@' is declared but not defined here; #import \"%@\"", name, file]
+                                     : [NSString stringWithFormat:@"'%@' is declared but not defined here", name]
+                             at:loc];
+    return YES;
+    }
+
+- (NSString*)classNameThrough:(XTType*)t
+    {
+    if ([t isKindOfClass:[XTPointerType class]])
+        t = ((XTPointerType*)t).pointeeType;
+    return t.kind == XTTypeKindClass ? t.displayName : nil;
+    }
+
 - (void)visitMethodCallExpr:(XTMethodCallExprNode*)node
     {
+    // `X.m()` on a class only `class X;` declares (#1755): reported at the
+    // receiver, before anything below analyses it as a value.
+    if (node.operatorMethod == nil && [node.receiver isKindOfClass:[XTIdentifierNode class]]
+        && ![[self currentScope] lookupSymbol:((XTIdentifierNode*)node.receiver).identName]
+        && [self undefinedForward:((XTIdentifierNode*)node.receiver).identName at:node.receiver.location])
+        {
+        node.resolvedType = [XTType u8Type];
+        return;
+        }
     // `Math.sqrt(t)` on a tensor: an element-wise expression.
     if ([self tensorExprMath:node])
         return;
@@ -3902,6 +3929,11 @@ static NSInteger XTFmtWrapperIndex(BOOL isVarArgs, NSArray<XTParamNode*>* params
     BOOL operandsDone = node.operatorMethod != nil;
     if (!operandsDone)
         [self analyzeNode:node.receiver];
+    if ([self undefinedForward:[self classNameThrough:node.receiver.resolvedType] at:node.location])
+        {
+        node.resolvedType = [XTType u8Type];
+        return;
+        }
 
     // Not a method call at all — the member is a field holding a callback or
     // a function pointer. private:docs/bugs/074.
@@ -4824,6 +4856,11 @@ static NSInteger XTFmtWrapperIndex(BOOL isVarArgs, NSArray<XTParamNode*>* params
     {
     [self analyzeNode:node.base];
     XTType* rawBase = node.base.resolvedType;
+    if ([self undefinedForward:[self classNameThrough:rawBase] at:node.location])
+        {
+        node.resolvedType = [XTType u8Type];
+        return;
+        }
 
     // `.length` pseudo-property. Works on:
     //   - any fixed-size array type — resolves at codegen time to the
@@ -5043,6 +5080,12 @@ static NSInteger XTFmtWrapperIndex(BOOL isVarArgs, NSArray<XTParamNode*>* params
         XTType* clsType = [self.typeTable typeForName:self.currentClassNode.className];
         node.resolvedType = clsType ? [XTPointerType pointerToType:clsType]
                                     : [XTType pointerType];
+        }
+    else if ([self undefinedForward:node.identName at:node.location])
+        {
+        // A class only `class X;` declares, named as a value or a receiver
+        // (#1755). As the port.
+        node.resolvedType = [XTType u8Type];
         }
     else if ([self.typeTable isTypeName:node.identName])
         {
@@ -5523,6 +5566,11 @@ static NSInteger XTFmtWrapperIndex(BOOL isVarArgs, NSArray<XTParamNode*>* params
     // Resolve the element type. Accepts keyword types (u8, u16, …,
     // float, bool, pointer) and user-defined names (class / struct).
     XTType* elemType = [self.typeTable typeForName:node.className];
+    if (elemType && [self undefinedForward:[self classNameThrough:elemType] at:node.location])
+        {
+        node.resolvedType = [XTType pointerType];
+        return;
+        }
     if (!elemType)
         {
         [self.diagnostics emitError:
@@ -5818,6 +5866,8 @@ static NSInteger XTFmtWrapperIndex(BOOL isVarArgs, NSArray<XTParamNode*>* params
         {
         [self analyzeNode:(XTASTNode*)node.operand];
         }
+    else if ([node.operand isKindOfClass:[XTType class]] && ((XTType*)node.operand).kind == XTTypeKindClass)
+        [self undefinedForward:((XTType*)node.operand).displayName at:node.location];
     NSUInteger pw = [XTPointerType heapPointerWidth];
     node.resolvedType = pw >= 8   ? [XTType u64Type]
                         : pw >= 4 ? [XTType u32Type]

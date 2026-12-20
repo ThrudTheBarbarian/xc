@@ -39,6 +39,8 @@ class Sema
     {
     Map* _classes;      // class name  -> ClassDecl node
     Map* _importedFrom; // class name -> the library whose interface declared it (#1697), or null
+    Set* _fwdClasses;   // names a `class X;` forward-declares in the unit (#1755), or null
+    Map* _fwdFiles;     // forward-declared name -> the X.xc on the include path, if any (#1755)
     Map* _fmtWrappers;  // function name or `Class.method` -> its format index (see fmtWrapperIndex)
     Map* _protocols;    // protocol name -> ProtocolDecl node
     Array* _classDecls; // EVERY class/protocol declaration node, duplicates
@@ -219,6 +221,36 @@ class Sema
     void setImportedFrom(Map* m)
         {
         _importedFrom = m;
+        }
+
+    // The names the unit forward-declares, `class X;` (#1755).
+    void setForwardClasses(Set* s)
+        {
+        _fwdClasses = s;
+        }
+
+    // For each of them the file the include path has under its name, X.xc,
+    // which the error names (#1755).
+    void setForwardFiles(Map* m)
+        {
+        _fwdFiles = m;
+        }
+
+    // A use that needs class `name` itself, its layout or its methods, where
+    // only `class X;` declares it (#1755): reported, and true. A pointer to it
+    // needs neither and is not a use here.
+    bool undefinedForward(String* name, Node* at)
+        {
+        if (_fwdClasses == 0 || name == 0 || !_fwdClasses.contains((Hashable*)name)
+            || _classes.get((Hashable*)name) != 0)
+            return false;
+        String* file = _fwdFiles != 0 ? (String*)_fwdFiles.get((Hashable*)name) : (String*)0;
+        if (file != 0)
+            _errorAt(String.withFormat("'%s' is declared but not defined here; #import \"%s\"",
+                                       name.cString(), file.cString()), at);
+        else
+            _errorAt(String.withFormat("'%s' is declared but not defined here", name.cString()), at);
+        return true;
         }
 
     static Sema* make(void)
@@ -438,48 +470,6 @@ class Sema
         e.append(tc);
         e.appendCString(">`");
         _errorAt(e, n);
-        }
-
-    // The declaration-order reading of an overload clash (bug 557), or 0.
-    String* declOrderClash(Node* ext, Node* fn)
-        {
-        Array* ep = new Array();
-        Array* fp = new Array();
-        for (u32 k = (u32)0; k < ext.kidCount(); k = k + (u32)1)
-            if (ext.kid(k).kind() == (u16)nkParam)
-                ep.add((Object*)ext.kid(k));
-        for (u32 k = (u32)0; k < fn.kidCount(); k = k + (u32)1)
-            if (fn.kid(k).kind() == (u16)nkParam)
-                fp.add((Object*)fn.kid(k));
-        if (ep.count() != fp.count())
-            return (String*)0;
-        for (u32 k = (u32)0; k < ep.count(); k = k + (u32)1)
-            {
-            String* et = ((Node*)ep.get(k)).op();
-            String* ft = ((Node*)fp.get(k)).op();
-            if (et == 0 || ft == 0 || !et.equals(String.withCString("void*")) || !ft.hasSuffix(String.withCString("*")) || ft.equals(et))
-                continue;
-            String* tn = ft.substringBytes((u32)0, ft.byteLength() - (u32)1);
-            if (_structs.get((Hashable*)tn) == 0 && _classes.get((Hashable*)tn) == 0)
-                continue;
-            String* m = String.withCString("'");
-            m.append(fn.name());
-            m.appendCString("' is declared at ");
-            m.append(ext.file() != 0 ? ext.file().lastPathComponent() : String.withCString("?"));
-            m.appendByte((u8)':');
-            m.append(String.withU32(ext.line()));
-            m.appendCString(" taking 'void*' where this takes '");
-            m.append(ft);
-            m.appendCString("': at that line '");
-            m.append(tn);
-            m.appendCString("' was not declared yet, so it was read as an opaque pointer. Declare '");
-            m.append(tn);
-            m.appendCString("' above the first declaration of '");
-            m.append(fn.name());
-            m.appendCString("'");
-            return m;
-            }
-        return (String*)0;
         }
 
     void _error(String* msg)
@@ -3858,6 +3848,7 @@ class Sema
         if (k == (u16)nkVariableDecl)
             {
             checkWeakSpelling(n.op(), n);
+            undefinedForward(n.op(), n);
             // `auto` is INFERRED from the initialiser, and the inference is
             // written back onto the declaration — the dump prints `type=u16`
             // where the source said `auto`, because by then that is what the
@@ -4486,6 +4477,12 @@ class Sema
             // came out as "unsupported: unbound identifier" or, for an
             // undeclared TYPE (`Data* d = …` parses as a product), as
             // "unsupported: assignment target".
+            // A class only `class X;` declares, named as a value (#1755).
+            if (undefinedForward(n.name(), n))
+                {
+                n.setTy(String.withCString("u8"));
+                return;
+                }
             String* um = String.withCString("Undefined identifier '");
             um.append(n.name());
             um.appendCString("'");
@@ -4575,6 +4572,7 @@ class Sema
             }
         if (k == (u16)nkSizeof)
             {
+            undefinedForward(n.name(), n);
             // The target's size type, C's size_t, as the reference: u64
             // where pointers are 8 bytes, u32 where 4, u16 on the banked 6502.
             n.setTy(_ptrW >= (u32)8   ? String.withCString("u64")
@@ -4602,6 +4600,11 @@ class Sema
             // a typedef is written. Under the alias it was allocated as raw
             // memory (#730).
             String* tn = newTargetType(n.name());
+            if (undefinedForward(tn, n))
+                {
+                n.setTy(String.withFormat("%s*", tn.cString()));
+                return;
+                }
             if (!tn.equals(n.name()) && _classes.get((Hashable*)tn) != 0)
                 n.setName(String.withString(tn));
             String* t = String.withString(newTargetType(n.name()));
@@ -8290,6 +8293,8 @@ class Sema
         String* recv = n.kid((u32)0).ty();
         if (recv == 0)
             return;
+        if (undefinedForward(classNameOf(recv), n))
+            return;
         // `arr.length` is a built-in on an array or a slice, not a field of
         // anything — a u16 count.
         // `.length` is a built-in on an ARRAY. On a pointer it is one too —
@@ -9261,6 +9266,10 @@ class Sema
         String* owner = (String*)0;
         if (recv != 0)
             owner = classNameOf(recv);
+        if (owner != 0 && undefinedForward(owner, n))
+            return;
+        if (recv == 0 && n.kid((u32)0).kind() == (u16)nkIdent && undefinedForward(n.kid((u32)0).name(), n.kid((u32)0)))
+            return;
         // A PROTOCOL-typed receiver keeps the protocol's name — checked before
         // the static-call fallback below, which would otherwise replace it with
         // the RECEIVER VARIABLE's name and lose the dispatch entirely.
@@ -13142,16 +13151,9 @@ class Sema
                             // was declared, with a way out (c2xc 08). A bare
                             // "cannot overload an external C function" named
                             // neither and pointed nowhere.
-                            // Bug 557: a forward declaration ABOVE its parameter's
-                            // type read `T*` as an opaque `void*`, so it and the
-                            // definition below the type look like two signatures.
-                            // Say so, instead of blaming a stray C symbol.
-                            String* order = declOrderClash(ext, fn);
-                            if (order != (String*)0)
-                                {
-                                _errorAt(order, fn);
-                                continue;
-                                }
+                            // (A declaration above its parameter's type, bug 557,
+                            // no longer reaches here: the undeclared name is an
+                            // unknown type at that line, #1755.)
                             String* em = String.withCString("Cannot overload '");
                             em.append(fn.name());
                             em.appendCString("' \u2014 it is an external C function (declared without a body at ");

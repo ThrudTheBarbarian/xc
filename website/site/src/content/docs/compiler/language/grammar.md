@@ -235,6 +235,7 @@ as bare identifiers, so a member is written `blue`, not `colours.blue`.
 ```bnf
 class-decl      ::= 'class' IDENT class-category? class-parent? class-protocols?
                     '{' class-member* '}'
+                  | 'class' IDENT ';'               // a forward declaration
 
 class-category  ::= '(' IDENT? ')'                  // '()' is an extension
 class-parent    ::= ':' IDENT

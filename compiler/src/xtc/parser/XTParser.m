@@ -29,6 +29,8 @@
         _pos = 0;
         _defaultPointerPlacement = XTPointerPlacementMain;
         _protocolNames = [NSMutableSet set];
+        _fwdClasses = [NSMutableSet set];
+        _declKinds = [NSMutableDictionary dictionary];
         }
     return self;
     }
@@ -733,6 +735,16 @@ static inline BOOL XTIsPointerSigil(XTTokenType t)
         XTToken* nameTok = _tokens[i + 1];
         if (nameTok.type != XTTokenIdentifier)
             continue;
+        // What else the unit declares the name as, for a forward class
+        // declaration that disagrees (#1755). As the port.
+        if (tok.type == XTTokenClass && i + 2 < n && _tokens[i + 2].type == XTTokenSemicolon)
+            [_fwdClasses addObject:nameTok.value];
+        else if (tok.type == XTTokenStruct)
+            _declKinds[nameTok.value] = @"struct";
+        else if (tok.type == XTTokenEnum)
+            _declKinds[nameTok.value] = @"enum";
+        else if (tok.type == XTTokenProtocol)
+            _declKinds[nameTok.value] = @"protocol";
 
         // Skip if something else with the same name is already known
         // (another pre-existing type, a typedef alias registered by
@@ -810,6 +822,9 @@ static inline BOOL XTIsPointerSigil(XTTokenType t)
         return [self parseStructDecl:YES];
     if (cur.type == XTTokenEnum)
         return [self parseEnumDecl];
+    if (cur.type == XTTokenClass && [self peekToken:1].type == XTTokenIdentifier
+        && [self peekToken:2].type == XTTokenSemicolon)
+        return [self parseClassForward];
     if (cur.type == XTTokenClass)
         return [self parseClassDecl];
     if (cur.type == XTTokenProtocol)
@@ -1231,6 +1246,34 @@ static inline BOOL XTIsPointerSigil(XTTokenType t)
 |* `u8 r,g,b;`) are unwrapped into individual ivar nodes.
 |* @return  An XTClassDeclNode, or nil on error.
 \****************************************************************************/
+/****************************************************************************\
+|* `class X;` — a forward declaration (#1755): X is a class, so `X*` is a type
+|* before, or without, its declaration. Code that needs the class's layout or
+|* methods still needs the declaration. The name is already a class marker
+|* (the pre-scan saw it); a struct, enum or protocol of that name in the
+|* unit, or a struct an interface declared, disagrees with it. As the port.
+\****************************************************************************/
+- (nullable XTASTNode*)parseClassForward
+    {
+    [self advance]; // 'class'
+    XTToken* nameTok = [self currentToken];
+    [self advance]; // name
+    [self advance]; // ';'
+    NSString* kind = _declKinds[nameTok.value];
+    if (!kind && [[_typeTable typeForName:nameTok.value] isKindOfClass:[XTStructType class]])
+        kind = @"struct";
+    if (kind)
+        [_diagnostics emitError:[NSString stringWithFormat:@"'%@' is declared as a class here, and as a %@ elsewhere",
+                                                           nameTok.value, kind]
+                             at:nameTok.location];
+    return nil;
+    }
+
+- (NSSet<NSString*>*)forwardClasses
+    {
+    return _fwdClasses;
+    }
+
 - (nullable XTASTNode*)parseClassDecl
     {
     XTSourceLocation* loc = [self currentLocation];
@@ -3033,27 +3076,19 @@ static inline BOOL XTIsPointerSigil(XTTokenType t)
         base = [_typeTable typeForName:cur.value];
         if (!base)
             {
-            // An undefined type used ONLY as a pointer target is an opaque
-            // handle — C's incomplete-type idiom (c2xc leaves `iop` undefined
-            // and only ever writes `iop*`). A pointer to it is pointer-sized,
-            // so there is NO truncation risk — the by-value case (an unexported
-            // struct silently becoming u8, noted above) is the only thing the
-            // strictness had to catch, and that still errors here. Match the
-            // self-hosted compiler, which lowers such a pointer to Ptr(Void):
-            // take the base as void, so `iop*` becomes `void*`. Member access /
-            // deref on it still fails (incomplete type). Only when a pointer
-            // sigil actually follows; a by-value use of the name stays an error.
+            // An undefined type is an error, as a pointer target too (#1755):
+            // `iop*` used to become `void*` in silence, so a typo, or a class a
+            // library keeps to itself, compiled. An opaque handle is declared,
+            // `struct iop;`, as C's incomplete type is. The pointer still
+            // becomes `void*`, as the self-hosted compiler's spelling does, so
+            // the errors after it are the same.
+            [_diagnostics emitError:[NSString stringWithFormat:
+                                                  @"Unknown type '%@'", cur.value]
+                                 at:cur.location];
             if (XTIsPointerSigil([self currentToken].type))
-                {
                 base = [XTType voidType];
-                }
             else
-                {
-                [_diagnostics emitError:[NSString stringWithFormat:
-                                                      @"Unknown type '%@'", cur.value]
-                                     at:cur.location];
                 base = [XTType u8Type]; // keep parsing so later errors still surface
-                }
             }
         }
 

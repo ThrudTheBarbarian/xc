@@ -17,8 +17,8 @@ class E <Error>
     String* msg;
     void init(String* m)  { msg = m; }
     String* message(void) { return msg; }
-    static E* with(char* s) { return new E(String.withCString(s)); }
-    E* again(char* s) { return new E(String.withCString(s)); }
+    static E* with(u8* s) { return new E(String.withCString(s)); }
+    E* again(u8* s) { return new E(String.withCString(s)); }
 }
 
 i32 fromCall(void) throws

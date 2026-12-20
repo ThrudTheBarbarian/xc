@@ -1,9 +1,10 @@
 //xtc-flags: expect=sema-error
 // A function declared ABOVE its parameter's type: at that line `MTerr` is not
-// a type yet, so `MTerr*` reads as an opaque `void*`, and the definition below
-// the type then looks like a second signature. The diagnosis is the
-// declaration order, not "Cannot overload ... an external C function".
-// Refused: 'palTerrIndex' is declared at ... taking 'void*' where this takes 'MTerr*'
+// a type yet. It used to read as an opaque `void*`, and the definition below
+// the type then looked like a second signature (bug 557). An undeclared name
+// before `*` is an unknown type now (#1755), so the error is at the line that
+// uses the name too early.
+// Refused: Unknown type 'MTerr'
 #import "Stdio.xc"
 
 i32 palTerrIndex(MTerr* t);
