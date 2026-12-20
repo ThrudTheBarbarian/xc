@@ -52,6 +52,13 @@
         return new Lower();
         }
 
+    // The module's functions whose results depend on their arguments alone
+    // (LowerPar's libPureFns, #1589), for a library's interface.
+    final Map* pureFns(void)
+        {
+        return self.libPureFns();
+        }
+
     // ── the module: run, and the functions it lowers ─────────────────────
 
     final IRModule* run(Node* program, String* moduleName)

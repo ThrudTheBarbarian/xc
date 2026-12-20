@@ -2221,6 +2221,248 @@ static BOOL gParAllAutoDemoted;
     gParBoundsCheck = on;
     }
 
+// Library effect summaries (#1589): an imported function's symbol -> the
+// marker its library defines while the function stays pure, and the markers a
+// par block here relied on (each referenced at load, so a library rebuilt
+// with that function impure is refused). `gParFns`: the module's functions by
+// name when checkModule began, as the port's _parFns. Mirrored in the port.
+static NSDictionary<NSString*, NSString*>* gPureImports = nil;
+static NSString* gPureTag = nil;
+static NSMutableSet<NSString*>* gPureUsed = nil;
+static NSDictionary<NSString*, XTIRFunction*>* gParFns = nil;
+
++ (void)setPureImports:(NSDictionary<NSString*, NSString*>*)imports tag:(NSString*)tag
+    {
+    gPureImports = imports.count ? [imports copy] : nil;
+    gPureTag = [tag copy];
+    }
+
+// The first pure library function (#1589) f or a function it calls here
+// calls, or nil. As the port's parLibraryCall.
+static NSString* _Nullable parLibraryCall(XTIRModule* module, NSDictionary<NSString*, XTIRFunction*>* fns, XTIRFunction* f,
+                                          NSMutableSet<NSString*>* seen)
+    {
+    if (!gPureImports || [seen containsObject:f.name])
+        return nil;
+    [seen addObject:f.name];
+    for (XTIRBlock* bb in f.blocks)
+        for (XTIRInsn* n in bb.instructions)
+            {
+            if (n.opcode != XTIROpCall || n.operands.count == 0)
+                continue;
+            XTIROperand* c = n.operands[0];
+            if (c.kind != XTIROperandKindSym)
+                continue;
+            NSString* name = [module symbolForId:c.symbolId].name;
+            if (!name)
+                continue;
+            if (gPureImports[name])
+                return name;
+            XTIRFunction* callee = fns[name];
+            if (callee)
+                {
+                NSString* inner = parLibraryCall(module, fns, callee, seen);
+                if (inner)
+                    return inner;
+                }
+            }
+    return nil;
+    }
+
+// The markers the par blocks relied on (#1589), each referenced from a
+// load-time function as the class layout's symbol is (#1572): the loader then
+// refuses a library rebuilt with one of those functions impure, rather than
+// the program racing on it. As the port's parPureRefs.
+static void parPureRefs(XTIRModule* module)
+    {
+    if (gPureUsed.count == 0)
+        return;
+    NSArray<NSString*>* mks = [gPureUsed.allObjects sortedArrayUsingComparator:^NSComparisonResult(NSString* a, NSString* b) {
+      int c = strcmp(a.UTF8String, b.UTF8String);
+      return c < 0 ? NSOrderedAscending : c > 0 ? NSOrderedDescending : NSOrderedSame;
+    }];
+    uint32_t h = 2166136261u;
+    NSMutableString* seed = [NSMutableString stringWithString:gPureTag ?: @""];
+    for (NSString* mk in mks)
+        [seed appendString:mk];
+    const char* sb = seed.UTF8String;
+    for (size_t i = 0; sb[i]; i++)
+        {
+        h ^= (uint32_t)(uint8_t)sb[i];
+        h *= 16777619u;
+        }
+    NSString* fname = [NSString stringWithFormat:@"__xc_pure_refs_%08x", h];
+    XTIRType* vp = [XTIRType ptrToType:[XTIRType voidType] window:XTIRWindowUnbanked];
+    XTIRType* vpp = [XTIRType ptrToType:vp window:XTIRWindowUnbanked];
+    XTIRBlock* b = [[XTIRBlock alloc] init];
+    b.name = @"bb_entry";
+    XTIRFunction* fn = [[XTIRFunction alloc] initWithName:fname
+                                               returnType:[XTIRType voidType]
+                                               paramTypes:@[ [XTIRType memoryType] ]
+                                               entryBlock:b];
+    XTIRValue* mem = [[XTIRValue alloc] initWithValueId:[fn allocateValueId]
+                                                   type:[XTIRType memoryType]
+                                                defSite:[XTIRDefSite parameterDef]];
+    [fn registerValue:mem];
+    for (NSString* mk in mks)
+        {
+        // The marker, `i32 <marker>(void)`, defined by the library.
+        XTIRBlock* me = [[XTIRBlock alloc] init];
+        me.name = @"bb_entry";
+        XTIRFunction* mf = [[XTIRFunction alloc] initWithName:mk
+                                                   returnType:[XTIRType i32Type]
+                                                   paramTypes:@[ [XTIRType memoryType] ]
+                                                   entryBlock:me];
+        XTIRSymbol* ms = [XTIRSymbol functionWithName:mk function:mf type:nil];
+        ms.attributes = @{@"banked" : @NO, @"cabi" : @NO, @"cloaked" : @NO, @"variadic" : @NO, @"extern" : @YES};
+        XTIRSymbolId mid = [module addSymbol:ms];
+        NSString* rn = [@"__xcc_pure_ref_" stringByAppendingString:mk];
+        XTIRSymbolId rid = [module addSymbol:[XTIRSymbol dataGlobalWithName:rn type:vp volatile:NO escapes:YES taskLocal:NO]];
+        XTIRValue* av = [[XTIRValue alloc] initWithValueId:[fn allocateValueId]
+                                                      type:vp
+                                                   defSite:[[XTIRDefSite alloc] initWithBlock:b insnIndex:b.instructions.count]];
+        [fn registerValue:av];
+        [b.instructions addObject:[[XTIRInsn alloc] initWithOpcode:XTIROpAddrOf
+                                                            result:av
+                                                          operands:@[ [XTIROperand symWithSymbolId:mid] ]
+                                                            dbgLoc:nil]];
+        XTIRValue* rv = [[XTIRValue alloc] initWithValueId:[fn allocateValueId]
+                                                      type:vpp
+                                                   defSite:[[XTIRDefSite alloc] initWithBlock:b insnIndex:b.instructions.count]];
+        [fn registerValue:rv];
+        [b.instructions addObject:[[XTIRInsn alloc] initWithOpcode:XTIROpAddrOf
+                                                            result:rv
+                                                          operands:@[ [XTIROperand symWithSymbolId:rid] ]
+                                                            dbgLoc:nil]];
+        XTIRInsn* st = [[XTIRInsn alloc] initWithOpcode:XTIROpStore
+                                                 result:nil
+                                               operands:@[ [XTIROperand useWithValueId:rv.valueId], [XTIROperand useWithValueId:av.valueId],
+                                                           [XTIROperand useWithValueId:mem.valueId] ]
+                                                 dbgLoc:nil];
+        XTIRValue* nm = [[XTIRValue alloc] initWithValueId:[fn allocateValueId]
+                                                      type:[XTIRType memoryType]
+                                                   defSite:[[XTIRDefSite alloc] initWithBlock:b insnIndex:b.instructions.count]];
+        [fn registerValue:nm];
+        st.memoryResult = nm;
+        [b.instructions addObject:st];
+        mem = nm;
+        }
+    [b setTerminator:[[XTIRInsn alloc] initWithOpcode:XTIROpReturn
+                                               result:nil
+                                             operands:@[ [XTIROperand useWithValueId:mem.valueId] ]
+                                               dbgLoc:nil]];
+    [module addFunction:fn];
+    XTIRSymbol* fs = [XTIRSymbol functionWithName:fname function:fn type:nil];
+    fs.attributes = @{@"banked" : @NO, @"cabi" : @NO, @"cloaked" : @NO, @"variadic" : @NO};
+    [module addSymbol:fs];
+    [module.moduleInitFunctionNames addObject:fname];
+    }
+
+// The opcodes the port marks OPF_PURE: a value computed from operands alone.
+static BOOL parPureOpcode(XTIROpcode oc)
+    {
+    switch (oc)
+        {
+        case XTIROpConst: case XTIROpCopy: case XTIROpAdd: case XTIROpSub: case XTIROpMul: case XTIROpNeg:
+        case XTIROpFAdd: case XTIROpFSub: case XTIROpFMul: case XTIROpFNeg: case XTIROpFSqrt:
+        case XTIROpAnd: case XTIROpOr: case XTIROpXor: case XTIROpNot: case XTIROpShl: case XTIROpLShr:
+        case XTIROpAShr: case XTIROpRol: case XTIROpRor: case XTIROpSExt: case XTIROpZExt: case XTIROpTrunc:
+        case XTIROpBitcast: case XTIROpIntToPtr: case XTIROpPtrToInt: case XTIROpFpToSI: case XTIROpFpToUI:
+        case XTIROpSIToFp: case XTIROpUIToFp: case XTIROpFpExt: case XTIROpFpTrunc: case XTIROpICmp:
+        case XTIROpFCmp: case XTIROpSelect: case XTIROpAddrOf: case XTIROpFieldAddr: case XTIROpElementAddr:
+            return YES;
+        default:
+            return NO;
+        }
+    }
+
+// Whether any instruction, phi or terminator of f uses v. As the port's
+// libValueUsed.
+static BOOL libValueUsed(XTIRFunction* f, XTIRValue* v)
+    {
+    for (XTIRBlock* bb in f.blocks)
+        {
+        NSMutableArray<XTIRInsn*>* all = [NSMutableArray array];
+        [all addObjectsFromArray:bb.phiNodes];
+        [all addObjectsFromArray:bb.instructions];
+        if (bb.terminator)
+            [all addObject:bb.terminator];
+        for (XTIRInsn* n in all)
+            for (XTIROperand* o in n.operands)
+                if (o.kind == XTIROperandKindUse && o.valueId == v.valueId)
+                    return YES;
+        }
+    return NO;
+    }
+
+// Whether the function named returns a value that depends on its arguments'
+// values alone (#1589): no memory touched (no load or store, no address but a
+// string constant's), and no call but to such a function here, a maths
+// intrinsic, or a trap (a check that stops the program). What a library's
+// interface calls pure, for its clients' par blocks. As the port's libPureFn.
+static BOOL libPureFn(XTIRModule* module, NSString* name, NSUInteger depth, NSMutableDictionary<NSString*, NSNumber*>* memo,
+                      NSSet<NSString*>* lits)
+    {
+    NSNumber* had = memo[name];
+    if (had)
+        return had.boolValue;
+    if (depth > 4)
+        return NO;
+    XTIRFunction* f = gParFns[name];
+    if (!f || f.blocks.count == 0)
+        return NO;
+    memo[name] = @NO; // recursion: not pure
+    BOOL ok = YES;
+    for (NSUInteger b = 0; ok && b < f.blocks.count; b++)
+        {
+        XTIRBlock* bb = f.blocks[b];
+        for (NSUInteger i = 0; ok && i < bb.instructions.count; i++)
+            {
+            XTIRInsn* n = bb.instructions[i];
+            XTIROpcode oc = n.opcode;
+            XTIROperand* c = n.operands.count > 0 ? n.operands[0] : nil;
+            if (oc == XTIROpCall)
+                {
+                NSString* cn = c && c.kind == XTIROperandKindSym ? [module symbolForId:c.symbolId].name : nil;
+                if (!c || c.kind != XTIROperandKindSym)
+                    ok = NO;
+                else if (!XTIRRuntimeIsTrap(cn) && !isMathIntrinsic(cn) && !libPureFn(module, cn, depth + 1, memo, lits))
+                    ok = NO;
+                continue;
+                }
+            // An address nothing uses (a static method's class data's)
+            // touches nothing; a string constant's is read-only.
+            if (oc == XTIROpAddrOf)
+                {
+                BOOL lit = c && c.kind == XTIROperandKindSym && [lits containsObject:[module symbolForId:c.symbolId].name ?: @""];
+                if (!lit && (!n.result || libValueUsed(f, n.result)))
+                    ok = NO;
+                continue;
+                }
+            if (!parPureOpcode(oc))
+                ok = NO;
+            }
+        }
+    memo[name] = @(ok);
+    return ok;
+    }
+
++ (NSSet<NSString*>*)pureFunctionsIn:(XTIRModule*)module
+    {
+    NSMutableSet<NSString*>* out = [NSMutableSet set];
+    if (!gParFns)
+        return out;
+    NSMutableSet<NSString*>* lits = [NSMutableSet set];
+    for (XTIRSymbol* s in module.symbols)
+        if (s.kind == XTIRSymbolKindStringLit && s.name)
+            [lits addObject:s.name];
+    NSMutableDictionary<NSString*, NSNumber*>* memo = [NSMutableDictionary dictionary];
+    for (XTIRFunction* f in module.functions)
+        if (libPureFn(module, f.name, 0, memo, lits))
+            [out addObject:f.name];
+    return out;
+    }
+
 // Whether f checks a subscript: it names a check site, the string a checked
 // build's subscript check reports (`file:line:col`). As the port's
 // parChecksSubscripts.
@@ -3290,7 +3532,14 @@ static void narrowSubstAll(XTIRFunction* g, XTIRValueId from, XTIRValueId to)
         if (transc)
             mslWhy = ptxWhy = wgslWhy = spvWhy = [NSString stringWithFormat:@"it calls %@, whose GPU versions differ from the "
                                                                             @"CPU's, and its goal is accuracy", transc];
-        BOOL noForms = serialBlock || lost || f4Pass || tensorPass || transc;
+        // A pure library function has no GPU version: the block keeps the CPU
+        // (#1589). Mirrored in the port.
+        NSString* libCall = !serialBlock && !lost && !arrRed && !f4Pass && !tensorPass && !transc
+                                ? parLibraryCall(module, gParFns, f, [NSMutableSet set]) : nil;
+        if (libCall)
+            mslWhy = ptxWhy = wgslWhy = spvWhy = [NSString stringWithFormat:@"it calls '%@' from a library, whose code has "
+                                                                            @"no GPU version", shownName(libCall)];
+        BOOL noForms = serialBlock || lost || f4Pass || tensorPass || transc || libCall;
         NSString* msl = gEmitsMetal && !noForms ? metalOf(&mslWhy) : nil;
         NSString* ptx = gEmitsPTX && !noForms ? ptxOf(&ptxWhy) : nil;
         NSString* wgsl = gEmitsWGSL && !noForms ? wgslOf(&wgslWhy) : nil;
@@ -3481,6 +3730,8 @@ static void narrowSubstAll(XTIRFunction* g, XTIRValueId from, XTIRValueId to)
     c.verdict = [NSMutableDictionary dictionary];
     for (XTIRFunction* f in module.functions)
         c.fnByName[f.name] = f;
+    gParFns = [c.fnByName copy];
+    gPureUsed = nil;
 
     BOOL ok = YES;
     gParGuards = [NSMutableDictionary dictionary];
@@ -3637,6 +3888,7 @@ static void narrowSubstAll(XTIRFunction* g, XTIRValueId from, XTIRValueId to)
             }
         gParAllAutoDemoted = blocks > 0 && demoted == blocks;
         parResolveKept(module, serial);
+        parPureRefs(module);
         [self fillSourcesIn:module classDecls:classDecls diagnostics:diag serial:serial];
         }
     return ok;
@@ -6391,6 +6643,19 @@ static BOOL parIsValue(XTIROperand* op, XTIRValueId v, NSDictionary<NSNumber*, X
                         {
                         if ([allowedExternals() containsObject:name])
                             break;
+                        // A library function its interface says is pure
+                        // (#1589): its result depends on its arguments' values
+                        // alone, so a call is like arithmetic here. The block
+                        // keeps the CPU (parLibraryCall), and the program refers
+                        // to the library's marker for it (parPureRefs).
+                        NSString* mk = gPureImports[name];
+                        if (mk)
+                            {
+                            if (!gPureUsed)
+                                gPureUsed = [NSMutableSet set];
+                            [gPureUsed addObject:mk];
+                            break;
+                            }
                         return [NSString stringWithFormat:@"calls '%@', which is outside the program "
                                                           @"and cannot run on a GPU", shownName(name)];
                         }

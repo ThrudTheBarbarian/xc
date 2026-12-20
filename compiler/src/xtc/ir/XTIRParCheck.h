@@ -31,6 +31,17 @@ NS_ASSUME_NONNULL_BEGIN
 /// (#1709). Mirrored in the port.
 + (BOOL)allAutoDemoted;
 + (void)setEmitsWGSL:(BOOL)on;
+/// Library effect summaries (#1589), set by the driver before the lowering:
+/// an imported function's symbol -> the marker its library defines while the
+/// function stays pure (nil for none), and the input path, which names this
+/// module's load-time reference function. A par block may call such a
+/// function; it then keeps the CPU, and the module refers to the marker at
+/// load. Mirrored in the port (Lower.setPureImports).
++ (void)setPureImports:(nullable NSDictionary<NSString*, NSString*>*)imports tag:(nullable NSString*)tag;
+/// After checkModule: the module's functions whose results depend on their
+/// arguments' values alone (#1589), by name, for a library's interface. As
+/// the port's libPureFns.
++ (NSSet<NSString*>*)pureFunctionsIn:(XTIRModule*)module;
 
 // NO when a block broke a rule; each such block has an error in `diag`.
 + (BOOL)checkModule:(XTIRModule*)module

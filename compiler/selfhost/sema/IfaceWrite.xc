@@ -31,8 +31,33 @@
 #import <Iface>
 #import "Files.xc"
 
+// The library's functions the lowering found pure (#1589), by symbol, and
+// those the interface then wrote as such: the library defines a marker for
+// each of those, which a client that relied on it refers to.
+Map* gIfacePure;
+Array* gIfacePureWritten;
+
 class IfaceWrite
 {
+    static void setPure(Map* pure)
+    {
+        gIfacePure = pure;
+        gIfacePureWritten = new Array();
+    }
+    static Array* pureWritten(void)
+    {
+        return gIfacePureWritten;
+    }
+    // `"effects": "pure"` for a function or static method whose result
+    // depends on its arguments' values alone (#1589), only when set: other
+    // interfaces stay byte-stable.
+    static void effects(String* out, String* sym)
+    {
+        if (gIfacePure == (Map*)0 || sym == (String*)0 || gIfacePure.get((Hashable*)sym) == (Object*)0)
+            return;
+        IfaceWrite.kv(out, "effects", String.withCString("pure"), true);
+        gIfacePureWritten.add((Object*)String.withString(sym));
+    }
     // The program's classes and protocols by name, the first of each name
     // (as the scans in classNamed and protocolNamed find it), while
     // jsonWithState writes that program (#335): the slot walks asked per
@@ -374,6 +399,9 @@ class IfaceWrite
         // `throws`: a client passes the hidden error slot and tests it (#1438).
         if (m.hasFlag((u32)NF_THROWS))
             IfaceWrite.kb(out, "throws", true, true);
+        // A static method whose result depends on its arguments alone (#1589).
+        if (m.hasFlag((u32)NF_STATIC))
+            IfaceWrite.effects(out, sym);
         // `:operator(pattern)`, as "<shape> <names…>", so a client of a library
         // class resolves its operators as the library itself does. Written only
         // when set.
@@ -1076,6 +1104,7 @@ class IfaceWrite
             // `throws`: a client passes the hidden error slot and tests it (#1438).
             if (d.hasFlag((u32)NF_THROWS))
                 IfaceWrite.kb(out, "throws", true, true);
+            IfaceWrite.effects(out, IfaceWrite.nm(d.sym() != (String*)0 ? d.sym() : d.name()));
             IfaceWrite.kb(out, "varargs", d.hasFlag((u32)NF_VARARGS), true);
             IfaceWrite.params(out, d);
             IfaceWrite.returnsList(out, d);

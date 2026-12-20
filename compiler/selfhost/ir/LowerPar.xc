@@ -677,6 +677,7 @@ class ParMMScan
             }
         _parAllAutoDemoted = blocks > (u32)0 && demoted == blocks;
         self.parResolveKept();
+        self.parPureRefs();
         }
 
     // Each `Par.kept(n)` the parser put at a lifted loop's site becomes the
@@ -6375,6 +6376,18 @@ class ParMMScan
                 lostWhy.appendCString(", whose GPU versions differ from the CPU's, and its goal is accuracy");
                 }
             }
+        // A pure library function has no GPU version: the block keeps the CPU
+        // (#1589).
+        if (lostWhy == (String*)0 && !serialBlock && lost == (String*)0 && !arrRed)
+            {
+            String* lib = parLibraryCall(f, new Map());
+            if (lib != (String*)0)
+                {
+                lostWhy = String.withCString("it calls '");
+                lostWhy.append(self.parShown(lib));
+                lostWhy.appendCString("' from a library, whose code has no GPU version");
+                }
+            }
         bool noForms = serialBlock || lostWhy != (String*)0;
         _mWhy = lostWhy;
         String* mslText = _parMetal && !noForms ? parMslK(f, kfUse, kmod) : (String*)0;
@@ -6691,6 +6704,201 @@ class ParMMScan
         return (String*)0;
         }
 
+    // The first pure library function (#1589) f or a function it calls here
+    // calls, or 0.
+    final String* parLibraryCall(IRFunc* f, Map* seen)
+        {
+        if (_pureImports == (Map*)0 || seen.get((Hashable*)f.name()) != (Object*)0)
+            return (String*)0;
+        seen.set((Hashable*)f.name(), (Object*)f);
+        for (u32 b = (u32)0; b < f.blocks().count(); b = b + (u32)1)
+            {
+            IRBlock* bb = (IRBlock*)f.blocks().get(b);
+            for (u32 i = (u32)0; i < bb.insns().count(); i = i + (u32)1)
+                {
+                IRInsn* n = (IRInsn*)bb.insns().get(i);
+                if (n.opc() != opCall || n.ops().count() == (u32)0)
+                    continue;
+                IROperand* c = (IROperand*)n.ops().get((u32)0);
+                if (c.kind() != (u8)OPK_SYM)
+                    continue;
+                if (_pureImports.get((Hashable*)c.name()) != (Object*)0)
+                    return c.name();
+                IRFunc* callee = (IRFunc*)_parFns.get((Hashable*)c.name());
+                if (callee != (IRFunc*)0)
+                    {
+                    String* inner = parLibraryCall(callee, seen);
+                    if (inner != (String*)0)
+                        return inner;
+                    }
+                }
+            }
+        return (String*)0;
+        }
+
+    // The markers the par blocks relied on (#1589), each referenced from a
+    // load-time function as the class layout's symbol is (#1572): the loader
+    // then refuses a library rebuilt with one of those functions impure,
+    // rather than the program racing on it.
+    final void parPureRefs(void)
+        {
+        if (_pureUsed == (Map*)0 || _pureUsed.count() == (u32)0)
+            return;
+        Array* mks = _pureUsed.allKeys();
+        mks.sort();
+        u32 h = (u32)2166136261;
+        String* seed = String.withString(_pureTag != (String*)0 ? _pureTag : String.withCString(""));
+        for (u32 i = (u32)0; i < mks.count(); i = i + (u32)1)
+            seed.append((String*)mks.get(i));
+        for (u32 i = (u32)0; i < seed.byteLength(); i = i + (u32)1)
+            {
+            h = h ^ (u32)seed.byteAt(i);
+            h = h * (u32)16777619;
+            }
+        String* fname = String.withFormat("__xc_pure_refs_%08x", h);
+        String* vp = String.withCString("Ptr(Void, unbanked)");
+        String* vpp = String.withCString("Ptr(Ptr(Void, unbanked), unbanked)");
+        IRFunc* fn = new IRFunc();
+        fn.setName(fname);
+        IRValue* mem = new IRValue(String.withCString("Mem"));
+        fn.addParam(mem);
+        IRBlock* b = new IRBlock(String.withCString("bb_entry"));
+        for (u32 i = (u32)0; i < mks.count(); i = i + (u32)1)
+            {
+            String* mk = (String*)mks.get(i);
+            IRSymbol* ms = IRSymbol.func(mk, String.withCString("() -> I32"), false, false);
+            ms.setAttr(String.withCString("extern"), true);
+            _m.addSym(ms);
+            String* rn = String.withCString("__xcc_pure_ref_");
+            rn.append(mk);
+            _m.addSym(IRSymbol.dataGlobal(rn, vp));
+            IRInsn* a = IRInsn.with(String.withCString("AddrOf"));
+            a.add(IROperand.sym(mk));
+            IRValue* av = new IRValue(vp);
+            a.setRes(av);
+            b.add(a);
+            IRInsn* r = IRInsn.with(String.withCString("AddrOf"));
+            r.add(IROperand.sym(rn));
+            IRValue* rv = new IRValue(vpp);
+            r.setRes(rv);
+            b.add(r);
+            IRInsn* st = IRInsn.with(String.withCString("Store"));
+            st.add(IROperand.useVal(rv));
+            st.add(IROperand.useVal(av));
+            st.add(IROperand.useVal(mem));
+            IRValue* nm = new IRValue(String.withCString("Mem"));
+            st.setMemRes(nm);
+            b.add(st);
+            mem = nm;
+            }
+        IRInsn* ret = IRInsn.with(String.withCString("Return"));
+        ret.add(IROperand.useVal(mem));
+        b.setTerm(ret);
+        fn.addBlock(b);
+        _m.addFunc(fn);
+        _m.addSym(IRSymbol.func(fname, String.withCString("() -> Void"), false, false));
+        _m.modinits().add((Object*)fname);
+        }
+
+    // Whether the function named returns a value that depends on its
+    // arguments' values alone (#1589): no memory touched (no load or store,
+    // no address but a string constant's), and no call but to such a function
+    // here, a maths intrinsic, or a trap (a check that stops the program).
+    // What a library's interface calls pure, for its clients' par blocks.
+    final bool libPureFn(String* name, u32 depth, Map* memo, Map* lits)
+        {
+        Object* had = memo.get((Hashable*)name);
+        if (had != (Object*)0)
+            return ((Number*)had).asU32() == (u32)1;
+        if (depth > (u32)4)
+            return false;
+        IRFunc* f = (IRFunc*)_parFns.get((Hashable*)name);
+        if (f == (IRFunc*)0 || f.blocks().count() == (u32)0)
+            return false;
+        memo.set((Hashable*)name, (Object*)Number.withU32((u32)0));   // recursion: not pure
+        bool ok = true;
+        for (u32 b = (u32)0; ok && b < f.blocks().count(); b = b + (u32)1)
+            {
+            IRBlock* bb = (IRBlock*)f.blocks().get(b);
+            for (u32 i = (u32)0; ok && i < bb.insns().count(); i = i + (u32)1)
+                {
+                IRInsn* n = (IRInsn*)bb.insns().get(i);
+                u16 oc = n.opc();
+                IROperand* c = n.ops().count() > (u32)0 ? (IROperand*)n.ops().get((u32)0) : (IROperand*)0;
+                if (oc == opCall)
+                    {
+                    if (c == (IROperand*)0 || c.kind() != (u8)OPK_SYM)
+                        ok = false;
+                    else if (!IRRuntime.isTrap(c.name()) && !parMathIntrinsic(c.name())
+                             && !libPureFn(c.name(), depth + (u32)1, memo, lits))
+                        ok = false;
+                    continue;
+                    }
+                // An address nothing uses (a static method's class data's)
+                // touches nothing; a string constant's is read-only.
+                if (oc == opAddrOf)
+                    {
+                    bool lit = c != (IROperand*)0 && c.kind() == (u8)OPK_SYM && lits.get((Hashable*)c.name()) != (Object*)0;
+                    if (!lit && (n.res() == (IRValue*)0 || libValueUsed(f, n.res())))
+                        ok = false;
+                    continue;
+                    }
+                if (!IROp.has(oc, OPF_PURE))
+                    ok = false;
+                }
+            }
+        memo.set((Hashable*)name, (Object*)Number.withU32(ok ? (u32)1 : (u32)0));
+        return ok;
+        }
+
+    // Whether any instruction, phi or terminator of f uses v.
+    final bool libValueUsed(IRFunc* f, IRValue* v)
+        {
+        for (u32 b = (u32)0; b < f.blocks().count(); b = b + (u32)1)
+            {
+            IRBlock* bb = (IRBlock*)f.blocks().get(b);
+            Array* all = new Array();
+            all.addAll(bb.phis());
+            all.addAll(bb.insns());
+            if (bb.term() != (IRInsn*)0)
+                all.add((Object*)bb.term());
+            for (u32 i = (u32)0; i < all.count(); i = i + (u32)1)
+                {
+                IRInsn* n = (IRInsn*)all.get(i);
+                for (u32 k = (u32)0; k < n.ops().count(); k = k + (u32)1)
+                    {
+                    IROperand* o = (IROperand*)n.ops().get(k);
+                    if (o.kind() == (u8)OPK_USE && o.val() == v)
+                        return true;
+                    }
+                }
+            }
+        return false;
+        }
+
+    // The module's functions libPureFn calls pure, by name.
+    final Map* libPureFns(void)
+        {
+        Map* out = new Map();
+        if (_parFns == (Map*)0)
+            return out;
+        Map* lits = new Map();
+        for (u32 i = (u32)0; i < _m.syms().count(); i = i + (u32)1)
+            {
+            IRSymbol* s = (IRSymbol*)_m.syms().get(i);
+            if (s.kind() == (u8)SYM_STRINGLIT)
+                lits.set((Hashable*)s.name(), (Object*)s);
+            }
+        Map* memo = new Map();
+        for (u32 i = (u32)0; i < _m.funcs().count(); i = i + (u32)1)
+            {
+            IRFunc* f = (IRFunc*)_m.funcs().get(i);
+            if (libPureFn(f.name(), (u32)0, memo, lits))
+                out.set((Hashable*)f.name(), (Object*)f.name());
+            }
+        return out;
+        }
+
     // What a kernel may call outside the program: the static-init once (the
     // host has run it before any block starts), the bounds checks of a
     // -fbounds-check build, block copies, and the maths every GPU has natively.
@@ -6804,6 +7012,19 @@ class ParMMScan
                         {
                         if (parAllowedExternal(name))
                             continue;
+                        // A library function its interface says is pure
+                        // (#1589): its result depends on its arguments' values
+                        // alone, so a call is like arithmetic here. The block
+                        // keeps the CPU (parLibraryCall), and the program refers
+                        // to the library's marker for it (parPureRefs).
+                        String* mk = _pureImports != (Map*)0 ? (String*)_pureImports.get((Hashable*)name) : (String*)0;
+                        if (mk != (String*)0)
+                            {
+                            if (_pureUsed == (Map*)0)
+                                _pureUsed = new Map();
+                            _pureUsed.set((Hashable*)mk, (Object*)mk);
+                            continue;
+                            }
                         String* r = String.withCString("calls '");
                         r.append(self.parShown(name));
                         r.appendCString("', which is outside the program and cannot run on a GPU");

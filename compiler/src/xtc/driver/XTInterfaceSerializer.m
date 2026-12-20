@@ -306,6 +306,34 @@ static BOOL namesBlockType(NSString *text, NSString *name) {
     return out;
 }
 
+// The library's functions the lowering found pure (#1589), by symbol, and
+// those the interface then wrote as such, methods and functions apart (the
+// port writes every class before any function). Mirrored in the port
+// (IfaceWrite.setPure).
+static NSSet<NSString *> *gIfacePure = nil;
+static NSMutableArray<NSString *> *gIfacePureMethods = nil;
+static NSMutableArray<NSString *> *gIfacePureFunctions = nil;
+
++ (void)setPure:(NSSet<NSString *> *)pure {
+    gIfacePure = [pure copy];
+    gIfacePureMethods = [NSMutableArray array];
+    gIfacePureFunctions = [NSMutableArray array];
+}
+
++ (NSArray<NSString *> *)pureWritten {
+    return [(gIfacePureMethods ?: @[]) arrayByAddingObjectsFromArray:gIfacePureFunctions ?: @[]];
+}
+
+// `"effects": "pure"` for a function or static method whose result depends on
+// its arguments' values alone (#1589), only when set: other interfaces stay
+// byte-stable.
+static void noteEffects(NSMutableDictionary *d, NSString *sym, NSMutableArray<NSString *> *written) {
+    if (!gIfacePure || !sym.length || ![gIfacePure containsObject:sym])
+        return;
+    d[@"effects"] = @"pure";
+    [written addObject:sym];
+}
+
 // One method signature → dict {name, static, varargs, symbol, params[], returns[]}.
 // `symbol` is the body's exported name in the .so. For a class method that's the
 // lowering convention `Class$method` (matches .dynsym); protocol methods carry no
@@ -342,6 +370,8 @@ static BOOL namesBlockType(NSString *text, NSString *name) {
     if (m.byValueReturn) d[@"byValue"] = @YES;
     // `throws`: a client passes the hidden error slot and tests it (#1438).
     if (m.throwsError) d[@"throws"] = @YES;
+    // A static method whose result depends on its arguments alone (#1589).
+    if (m.isStatic) noteEffects(d, symbol, gIfacePureMethods);
     // `:operator(pattern)`, as "<shape> <names…>", so a client of a library
     // class resolves its operators (and gives up pointer arithmetic for them)
     // as the library itself does. Written only when set.
@@ -604,6 +634,7 @@ static BOOL namesBlockType(NSString *text, NSString *name) {
             // `throws`: a client passes the hidden error slot and tests it (#1438).
             if (f.throwsError)
                 fj[@"throws"] = @YES;
+            noteEffects(fj, fj[@"symbol"], gIfacePureFunctions);
             [functions addObject:fj];
         } else if ([d isKindOfClass:[XTVariableDeclNode class]]) {
             XTVariableDeclNode *v = (XTVariableDeclNode *)d;

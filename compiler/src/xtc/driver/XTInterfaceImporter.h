@@ -46,6 +46,11 @@ NS_ASSUME_NONNULL_BEGIN
 + (nullable NSString*)classTableFromJSON:(NSString*)json;
 // A library's class-layout id (#1572), or nil: built before there was one.
 + (nullable NSString*)abiFromJSON:(NSString*)json;
+// The symbols of the functions and methods a library's interface says are
+// pure (#1589: `"effects": "pure"`), from the records this unit sees. An
+// interface without one (an older library) says nothing, and a call to it
+// keeps a par block serial, as before. As the port's IfaceImport.pureSyms.
++ (NSArray<NSString*>*)pureSymbolsFromJSON:(NSString*)json;
 
 /// The names of the globals the module defines (its `globals` section). They
 /// are not imported as declarations; a client's own `extern` of one resolves

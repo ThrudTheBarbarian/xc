@@ -17,6 +17,48 @@
 #import "XTStructType.h"
 #import "XTType.h"
 #import "XTDeclNodes.h"
+#import "XTIRFunction.h"
+#import "XTIRBlock.h"
+#import "XTIRInsn.h"
+#import "XTIROperand.h"
+#import "XTIRType.h"
+#import "XTIRValue.h"
+#import "XTIRSymbol.h"
+#import "XTIRParCheck.h"
+
+// `i32 <marker>(void) { return 1; }`, in a library's module: defined while
+// the function or method it names is pure (#1589), and referred to by a
+// client that relied on it. Mirrored in the port (Frontend.addPureMarker).
+static void XTAddPureMarker(XTIRModule* mod, NSString* name)
+    {
+    XTIRBlock* b = [[XTIRBlock alloc] init];
+    b.name = @"bb_entry";
+    XTIRFunction* f = [[XTIRFunction alloc] initWithName:name
+                                              returnType:[XTIRType i32Type]
+                                              paramTypes:@[ [XTIRType memoryType] ]
+                                              entryBlock:b];
+    XTIRValue* mem = [[XTIRValue alloc] initWithValueId:[f allocateValueId]
+                                                   type:[XTIRType memoryType]
+                                                defSite:[XTIRDefSite parameterDef]];
+    [f registerValue:mem];
+    XTIRValue* v = [[XTIRValue alloc] initWithValueId:[f allocateValueId]
+                                                 type:[XTIRType i32Type]
+                                              defSite:[[XTIRDefSite alloc] initWithBlock:b insnIndex:0]];
+    [f registerValue:v];
+    [b.instructions addObject:[[XTIRInsn alloc] initWithOpcode:XTIROpConst
+                                                        result:v
+                                                      operands:@[ [XTIROperand immIWithType:[XTIRType i32Type] value:1] ]
+                                                        dbgLoc:nil]];
+    [b setTerminator:[[XTIRInsn alloc] initWithOpcode:XTIROpReturn
+                                               result:nil
+                                             operands:@[ [XTIROperand useWithValueId:v.valueId],
+                                                         [XTIROperand useWithValueId:mem.valueId] ]
+                                               dbgLoc:nil]];
+    [mod addFunction:f];
+    XTIRSymbol* sym = [XTIRSymbol functionWithName:name function:f type:nil];
+    sym.attributes = @{@"banked" : @NO, @"cabi" : @NO, @"cloaked" : @NO, @"variadic" : @NO};
+    [mod addSymbol:sym];
+    }
 
 // xtc-fe — IR-emitting frontend for the new-IR pipeline.
 //
@@ -696,6 +738,30 @@ int main(int argc, const char* argv[])
         if (!mod)
             return 1;
 
+        // The interface, before the IR is printed: a library defines a marker
+        // for each function it says is pure (#1589), in its module. As the
+        // port, which adds them after writing the interface.
+        BOOL wantIface = (opts.emitLib || opts.compileOnly || opts.emitIface) && driver.analyzedProgram;
+        BOOL pureLib = opts.emitLib && XTInterfaceAbiId.length;
+        [XTInterfaceSerializer setPure:(pureLib ? [XTIRParCheck pureFunctionsIn:mod] : nil)];
+        NSString* json = nil;
+        if (wantIface)
+            {
+            json = [XTInterfaceSerializer jsonForProgram:driver.analyzedProgram
+                                           protocolSlots:driver.protocolSlots
+                                             methodSlots:driver.virtualMethodSlots
+                                                cImports:driver.cLibraryImports
+                                            excludeFiles:driver.preludeFiles
+                                              classTable:driver.classTableSymbol
+                                             stdlibFiles:driver.stdlibFiles
+                                                stdState:(opts.emitLib ? driver.stdStateHash : nil)
+                                               stdHashes:(opts.emitLib ? driver.stdStateHashes : nil)
+                                                 defines:(opts.emitLib ? driver.ownDefines : nil)];
+            if (XTInterfaceAbiId.length)
+                for (NSString* ps in [XTInterfaceSerializer pureWritten])
+                    XTAddPureMarker(mod, [NSString stringWithFormat:@"__xcc_pure_%@_%@", XTInterfaceAbiId, ps]);
+            }
+
         NSString* irText = [XTIRPrinter stringFromModule:mod];
         NSString* outPath = opts.outputPath;
         if (outPath)
@@ -747,18 +813,8 @@ int main(int argc, const char* argv[])
             // compilation cannot re-derive it and agree by luck.
             // private:docs/Design/separate-compilation.md stage 3.
             NSString* ifacePath = [outPath stringByAppendingPathExtension:@"iface"];
-            if ((opts.emitLib || opts.compileOnly || opts.emitIface) && driver.analyzedProgram)
+            if (wantIface)
                 {
-                NSString* json = [XTInterfaceSerializer jsonForProgram:driver.analyzedProgram
-                                                         protocolSlots:driver.protocolSlots
-                                                           methodSlots:driver.virtualMethodSlots
-                                                              cImports:driver.cLibraryImports
-                                                          excludeFiles:driver.preludeFiles
-                                                            classTable:driver.classTableSymbol
-                                                           stdlibFiles:driver.stdlibFiles
-                                                              stdState:(opts.emitLib ? driver.stdStateHash : nil)
-                                                             stdHashes:(opts.emitLib ? driver.stdStateHashes : nil)
-                                                               defines:(opts.emitLib ? driver.ownDefines : nil)];
                 // An xc library: its bindable standard-library files' classes
                 // (#1762). As the port.
                 if (json.length && opts.emitLib && driver.bindableFiles.count)

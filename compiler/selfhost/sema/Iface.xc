@@ -459,6 +459,7 @@ class JsonVal
     // calls it, so Object.newInstanceOfClass finds this module's classes.
     String* _classTab;
     String* _abi;      // the library's class-layout id (#1572), or null: built before 1.1
+    Array* _pureSyms;  // symbols of the functions and methods it says are pure (#1589)
     String* _source;   // the file it was read from, by name (`libUXKit-1-1.dylib`), or null (#1697)
     // The wasm package the module's symbols resolve in, or null.
     String* _pkg;
@@ -489,6 +490,7 @@ class JsonVal
 
     void init(void)
         {
+        _pureSyms = new Array();
         _text = (String*)0;
         _hidden = new Set();
         _decls = new Array();
@@ -516,6 +518,20 @@ class JsonVal
     String* abi(void)
         {
         return _abi;
+        }
+    Array* pureSyms(void)
+        {
+        return _pureSyms;
+        }
+    // An entry's effect summary (#1589): "pure" puts its symbol on the list.
+    // An interface without one (an older library) says nothing, and a call
+    // to it keeps a par block serial, as before.
+    void notePure(JsonVal* e)
+        {
+        String* ef = e.memberStr((u8*)"effects");
+        String* sym = e.memberStr((u8*)"symbol");
+        if (ef != 0 && ef.equals(String.withCString("pure")) && sym != 0 && sym.byteLength() > (u32)0)
+            _pureSyms.add((Object*)String.withString(sym));
         }
     String* pkg(void)
         {
@@ -1473,6 +1489,7 @@ class JsonVal
             md.addFlag((u32)NF_BYVALUE);
         if (m.memberBool((u8*)"throws"))
             md.addFlag((u32)NF_THROWS);
+        notePure(m);
         // `:operator(pattern)`: "<shape> <names…>".
         String* opPat = m.memberStr((u8*)"operator");
         if (opPat != 0 && opPat.byteLength() > (u32)0)
@@ -1705,6 +1722,7 @@ class JsonVal
                 fd.addFlag((u32)NF_BYVALUE);
             if (f.memberBool((u8*)"throws"))
                 fd.addFlag((u32)NF_THROWS);
+            notePure(f);
             fd.addFlag((u32)NF_EXTERNAL);
             JsonVal* ps = f.member((u8*)"params");
             if (ps != 0)

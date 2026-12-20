@@ -23,6 +23,17 @@ extern NSString * _Nullable XTInterfaceAbiId;
 @interface XTInterfaceSerializer : NSObject
 + (nullable NSString*)jsonForProgram:(XTProgramNode*)program;
 
+// The library's functions the lowering found pure (#1589), by symbol: the
+// interface writes `"effects": "pure"` on each free function and static
+// method among them (nil: none, every interface as before). Resets the list
+// pureWritten returns.
++ (void)setPure:(nullable NSSet<NSString*>*)pure;
+// The symbols the last interface wrote as pure, class methods first (in
+// declaration order), then free functions, as the port writes them: the
+// library defines a marker for each, which a client that relied on it
+// refers to.
++ (NSArray<NSString*>*)pureWritten;
+
 /****************************************************************************\
 |* As above, but also records the VTABLE SLOT indices this build committed to.
 |*

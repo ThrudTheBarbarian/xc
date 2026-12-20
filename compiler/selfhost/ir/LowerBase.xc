@@ -453,6 +453,13 @@ class ClassInfo
     bool _boundsCheck;
     bool _closedWorld;  // calls nothing overrides are direct (closedDirect, #1565)
     Map* _closedMemo;   // "<class>|<slot>" -> whether closedDirect holds
+    // Library effect summaries (#1589): an imported function's symbol -> the
+    // marker its library defines while the function stays pure, and the
+    // markers a par block here relied on (each referenced at load, so a
+    // library rebuilt with that function impure is refused).
+    Map* _pureImports;
+    Map* _pureUsed;
+    String* _pureTag;   // names this module's load-time reference function
     Node* _vtSite;          // the position a vtable check names (#34): set before each dispatch
     bool _uncheckedFn;      // a function the compiler wrote: no checks (#1077)
     u32 _dispVa;            // a dispatch to a variadic method: where its tail starts (receiver
@@ -1124,6 +1131,11 @@ class ClassInfo
     void setClosedWorld(bool b)
         {
         _closedWorld = b;
+        }
+    void setPureImports(Map* m, String* tag)
+        {
+        _pureImports = m;
+        _pureTag = tag;
         }
     void setParFields(bool b)
         {

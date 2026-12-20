@@ -1023,6 +1023,11 @@ class FeOptions
         Array* xtcLibs = new Array();   // their paths, in import order (shareStdState)
         Array* abiLibs = new Array();   // the xc LIBRARIES among them (not bare interfaces) (#1572)
         Array* abiIds = new Array();    // …and each one's class-layout id, "" for none
+        // Their pure functions and methods (#1589): symbol -> the marker the
+        // library defines for it. Only where a loader checks the markers.
+        Map* pureImports = new Map();
+        String* pcpu = layoutRow(o).cpu();
+        bool pureTarget = pcpu.equals(String.withCString("arm64")) || pcpu.equals(String.withCString("x86_64"));
         // The tensor classes an imported interface names: each module writes
         // its own (a library's interface does not carry them), so the client
         // writes them too, and they are types before the parse. As the
@@ -1122,6 +1127,11 @@ class FeOptions
                             }
                         abiLibs.add((Object*)mp);
                         abiIds.add((Object*)(im.abi() != (String*)0 ? im.abi() : String.withCString("")));
+                        for (u32 q = (u32)0; pureTarget && im.abi() != (String*)0 && q < im.pureSyms().count(); q = q + (u32)1)
+                            {
+                            String* ps = (String*)im.pureSyms().get(q);
+                            pureImports.set((Hashable*)ps, (Object*)Frontend.pureMarker(im.abi(), ps));
+                            }
                         }
                     }
                 // No `.xtc.iface`? Then this is a library THIS compiler did not
@@ -1845,6 +1855,7 @@ class FeOptions
         lower.setThreadSafeStatics(o.threadSafeArc());
         lower.setBoundsCheck(o.boundsCheck());
         lower.setClosedWorld(o.closedWorld());
+        lower.setPureImports(pureImports.count() > (u32)0 ? pureImports : (Map*)0, o.input());
         lower.setParFields(!o.warningSuppressed(String.withCString("par-fields")));
         // An executable of xc alone (the driver's word) that imports no
         // library but xcc's runtime: main tells the par runtime so (#15).
@@ -2016,6 +2027,9 @@ class FeOptions
         // The interface, after the lowering: whether a function returns its
         // class by value is decided there from the body (NF_BYVALUE), and a
         // client that sees no body takes it from here. As the reference.
+        // A library's functions whose results depend on their arguments alone
+        // (#1589): its interface says so, and it defines a marker for each.
+        IfaceWrite.setPure(o.emitIface() && o.emitLib() && o.abiId() != (String*)0 ? lower.pureFns() : (Map*)0);
         if (o.emitIface())
             {
             String* j = IfaceWrite.jsonWithState(program, sema.vtable(), pp.ambientFiles(), cImports,
@@ -2057,9 +2071,45 @@ class FeOptions
             if (o.abiId() != (String*)0)
                 j = IfaceWrite.withAbi(j, o.abiId());
             o.setIfaceJson(j);
+            Array* pw = IfaceWrite.pureWritten();
+            for (u32 k = (u32)0; pw != (Array*)0 && o.abiId() != (String*)0 && k < pw.count(); k = k + (u32)1)
+                Frontend.addPureMarker(mod, Frontend.pureMarker(o.abiId(), (String*)pw.get(k)));
             }
 
         return mod;
+        }
+
+    // The marker a library defines while its function or method `sym` is pure
+    // (#1589), and a client that relied on it refers to.
+    static String* pureMarker(String* abi, String* sym)
+        {
+        String* m = String.withCString("__xcc_pure_");
+        m.append(abi);
+        m.appendCString("_");
+        m.append(sym);
+        return m;
+        }
+
+    // `i32 <marker>(void) { return 1; }`, in the library's module.
+    static void addPureMarker(IRModule* mod, String* name)
+        {
+        IRFunc* f = new IRFunc();
+        f.setName(name);
+        IRValue* mem = new IRValue(String.withCString("Mem"));
+        f.addParam(mem);
+        IRBlock* b = new IRBlock(String.withCString("bb_entry"));
+        IRInsn* c = IRInsn.with(String.withCString("Const"));
+        c.add(IROperand.immI((i64)1, String.withCString("I32")));
+        IRValue* v = new IRValue(String.withCString("I32"));
+        c.setRes(v);
+        b.add(c);
+        IRInsn* r = IRInsn.with(String.withCString("Return"));
+        r.add(IROperand.useVal(v));
+        r.add(IROperand.useVal(mem));
+        b.setTerm(r);
+        f.addBlock(b);
+        mod.addFunc(f);
+        mod.addSym(IRSymbol.func(name, String.withCString("() -> I32"), false, false));
         }
 
     // Print one diagnostic the way the reference's XTDiagnosticEngine does,

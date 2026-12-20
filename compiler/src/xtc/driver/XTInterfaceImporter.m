@@ -610,6 +610,46 @@ static NSMutableSet<NSString*>* sUnresolved = nil;
     return [t isKindOfClass:[NSString class]] && t.length ? t : nil;
     }
 
+// An entry's effect summary (#1589): "pure" puts its symbol on the list.
+static void notePure(id e, NSMutableArray<NSString*>* out)
+    {
+    if (![e isKindOfClass:[NSDictionary class]])
+        return;
+    id ef = e[@"effects"];
+    id sym = e[@"symbol"];
+    if ([ef isKindOfClass:[NSString class]] && [ef isEqualToString:@"pure"] && [sym isKindOfClass:[NSString class]] &&
+        [sym length] > 0)
+        [out addObject:sym];
+    }
+
++ (NSArray<NSString*>*)pureSymbolsFromJSON:(NSString*)json
+    {
+    NSData* jd = [json dataUsingEncoding:NSUTF8StringEncoding];
+    NSDictionary* root = jd ? [NSJSONSerialization JSONObjectWithData:jd options:0 error:NULL] : nil;
+    if (![root isKindOfClass:[NSDictionary class]])
+        return @[];
+    NSSet<NSString*>* hidden = [self hiddenStdIn:root];
+    NSMutableArray<NSString*>* out = [NSMutableArray array];
+    // The records the reader turns into declarations, in its order: classes,
+    // categories and protocols (their methods), functions, block signatures.
+    for (NSString* key in @[ @"classes", @"categories", @"protocols" ])
+        for (NSDictionary* c in [self shown:root[key] key:([key isEqualToString:@"categories"] ? @"host" : @"name") hidden:hidden])
+            {
+            id ms = [c isKindOfClass:[NSDictionary class]] ? c[@"methods"] : nil;
+            if ([ms isKindOfClass:[NSArray class]])
+                for (id m in (NSArray*)ms)
+                    notePure(m, out);
+            }
+    for (id f in [self shown:root[@"functions"] key:@"name" hidden:hidden])
+        notePure(f, out);
+    id bs = root[@"blocks"];
+    if ([bs isKindOfClass:[NSArray class]])
+        for (id b in (NSArray*)bs)
+            if ([b isKindOfClass:[NSDictionary class]] && [b[@"name"] isKindOfClass:[NSString class]] && [b[@"name"] hasPrefix:@"Blk$"])
+                notePure(b, out);
+    return out;
+    }
+
 + (NSSet<NSString*>*)globalNamesFromJSON:(NSString*)json
     {
     NSData* jd = [json dataUsingEncoding:NSUTF8StringEncoding];

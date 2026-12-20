@@ -2921,7 +2921,13 @@ static NSString* libraryAbiId(NSString* output)
         return nil;
         }
     // The class-layout check between a library and its clients (#1572).
+    // Their pure functions and methods (#1589): symbol -> the marker the
+    // library defines for it. Only where a loader checks the markers. As the
+    // port.
+    NSMutableDictionary<NSString*, NSString*>* pureImports = [NSMutableDictionary dictionary];
     {
+    NSString* pcpu = [_options effectiveTarget].cpu;
+    BOOL pureTarget = [pcpu isEqualToString:@"arm64"] || [pcpu isEqualToString:@"x86_64"];
     NSMutableArray<NSString*>* abiLibs = [NSMutableArray array];
     NSMutableArray<NSString*>* abiIds = [NSMutableArray array];
     for (NSUInteger li = 0; li < xtcLibJsons.count && li < xtcLibPaths.count; li++)
@@ -2930,7 +2936,11 @@ static NSString* libraryAbiId(NSString* output)
         if ([mp hasSuffix:@".xtc.iface"])
             continue;
         [abiLibs addObject:mp];
-        [abiIds addObject:[XTInterfaceImporter abiFromJSON:xtcLibJsons[li]] ?: @""];
+        NSString* abi = [XTInterfaceImporter abiFromJSON:xtcLibJsons[li]];
+        [abiIds addObject:abi ?: @""];
+        if (pureTarget && abi)
+            for (NSString* ps in [XTInterfaceImporter pureSymbolsFromJSON:xtcLibJsons[li]])
+                pureImports[ps] = [NSString stringWithFormat:@"__xcc_pure_%@_%@", abi, ps];
         }
     ast = [self injectClassAbi:ast libraries:abiLibs ids:abiIds typeTable:tt arm64:arm64];
     // …and of each library global the unit names (#1635).
@@ -3257,6 +3267,7 @@ static NSString* libraryAbiId(NSString* output)
     [XTIRParCheck setEmitsSPIRV:(allK || [kinds containsObject:@"spirv"])];
     [XTIRParCheck setEmitsWGSL:(allK || [kinds containsObject:@"wgsl"])];
     [XTIRParCheck setBoundsCheck:_options.boundsCheck];
+    [XTIRParCheck setPureImports:(pureImports.count ? pureImports : nil) tag:inputFile];
     [XTIRLowering setDebugInfo:_options.debugInfo];
     // x86-64 and arm64 Linux, and Android (arm64 ELF, the same link), lay a
     // global over 4 GB after all other data; arm64 macOS and iOS reserve it at
