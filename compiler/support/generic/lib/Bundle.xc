@@ -348,7 +348,10 @@ class Bundle
             return _ident;
         String* exe = Bundle.executablePath();
         if (exe == 0 || exe.byteLength() == (u32)0)
-            return String.withCString("xcc-program");
+            // Not "xcc-…": every object carries this string, and "xcc-" and six
+            // letters is the compiler's own scratch-directory name, which a
+            // test looks for to prove none leaks (cpp-object-repro.sh).
+            return String.withCString("xc-program");
         u8* b = exe.cString();
         u32 n = exe.byteLength();
         u32 from = (u32)0;

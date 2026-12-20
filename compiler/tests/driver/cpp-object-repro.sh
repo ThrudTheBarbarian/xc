@@ -20,7 +20,9 @@ for O in O0 O2; do
     sleep 1
     ( cd "$W" && "$XC" -q -$O -H "$ROOT" -c -o b.o t.cpp ) > "$W/e" 2>&1 || { echo "FAIL cpp-object-repro -$O: no second object"; fail=1; continue; }
     cmp -s "$W/a.o" "$W/b.o" || { echo "FAIL cpp-object-repro -$O: two builds give different objects"; fail=1; }
-    strings -a "$W/a.o" | grep -q "xcc-[A-Za-z0-9]\{6\}" && { echo "FAIL cpp-object-repro -$O: the object names the scratch directory"; fail=1; }
+    # The scratch directory as a path component (mkdtemp's xcc-XXXXXX), not
+    # any string that happens to start "xcc-" and six letters.
+    strings -a "$W/a.o" | grep -Eq "/xcc-[A-Za-z0-9]{6}(/|\$)" && { echo "FAIL cpp-object-repro -$O: the object names the scratch directory"; fail=1; }
 done
 [ $fail = 0 ] && echo "cpp-object-repro: ok"
 exit $fail
