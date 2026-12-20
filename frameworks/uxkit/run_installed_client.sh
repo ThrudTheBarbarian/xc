@@ -108,8 +108,15 @@ for t in arm64 win64 x86_64 wasm32; do
       [ -n "$lhost" ] || { echo "  $t: skipped (no UX_LINUX_HOST)"; continue; }
       rdir=$(ssh -o BatchMode=yes "$lhost" 'mktemp -d')
       # From 0.9.2 a Linux program (and libUXKit.so) needs xcc's libRuntime.so beside it, as a user ships it.
-      rt=$(dirname "$("$xcc" --print-3p-dir 2>/dev/null)")/lib/xc/runtime-lib/x86_64-linux/libRuntime.so
-      [ -f "$rt" ] || rt=
+      # The support tree is <prefix>/lib/xc in an installed xcc, XCC_HOME/support (or <home>/compiler/support)
+      # in an SDK: look beside --print-3p-dir's directory in each of those places.
+      rt=
+      rtbase=$(dirname "$("$xcc" --print-3p-dir 2>/dev/null)")
+      for cand in "$rtbase/lib/xc/runtime-lib/x86_64-linux/libRuntime.so" \
+                  "$rtbase/support/runtime-lib/x86_64-linux/libRuntime.so" \
+                  "$rtbase/compiler/support/runtime-lib/x86_64-linux/libRuntime.so"; do
+        if [ -f "$cand" ]; then rt=$cand; break; fi
+      done
       scp -q "$work/$out" "$tp/uxkit/$t/$lib" "$tp/uxkit/$t/libUXGtk.so" $rt "$lhost:$rdir/"
       got=$(timeout 120 ssh -o BatchMode=yes "$lhost" "cd $rdir && xvfb-run -a ./$out 2>&1; rm -rf $rdir") || true ;;
     wasm32)
