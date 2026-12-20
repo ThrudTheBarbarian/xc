@@ -158,6 +158,7 @@ i32 ux_ak_test_textview_spell_marks(i32 handle, i32 node);
 void ux_ak_textview_set_hooks(pointer changed, pointer selected);
 void ux_ak_textview_set_edge_hook(pointer fn);
 void ux_ak_make_htmlview(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h);
+void ux_ak_htmlview_warm(void);
 void ux_ak_htmlview_load(i32 handle, i32 node, u8 * html, i32 nbytes);
 i32 ux_ak_htmlview_eval(i32 handle, i32 node, u8* expr, u8* out, i32 cap);
 void ux_ak_htmlview_set_hooks(pointer resource, pointer link);
@@ -2276,6 +2277,12 @@ class UXAppKitDriver : Object<UXViewDriver>
         }
 
     // ---- the native text view (UXTextView) -----------------------------------------------------
+    // Before any window lays out the first UXHTMLView: make WebKit's non-persistent data store, whose
+    // first creation asks LaunchServices and can stall on the main thread (#1571).
+    void htmlViewWarm(void)
+        {
+        ux_ak_htmlview_warm();
+        }
     i32 htmlViewEvaluate(i32 handle, i32 node, u8* expr, u8* out, i32 cap)
         {
         return ux_ak_htmlview_eval(handle, node, expr, out, cap);

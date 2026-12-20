@@ -21,6 +21,9 @@
 #import "String.xc"
 #import "UXFind.xc"
 
+// Set once the backend has been asked to warm its web view machinery (htmlViewWarm, #1571).
+bool gUXHTMLViewWarmed;
+
 #define UX_HTML_PAD 6   // the drawn view's inset
 #define UX_HTML_SIZE 13 // the drawn view's text size
 #define UX_HTML_LINE 17 // the drawn view's line spacing
@@ -81,6 +84,25 @@ class UXHTMLView : UXView<UXFindable>
         plain = (Data*)0;
         nativeWin = (i32)-1;
         nativeNode = (i32)-1;
+        self.warmOnce();
+        }
+
+    // Give the backend one chance to prepare its web view machinery, before a window lays the view out:
+    // once per process, and only where the backend has a warm hook (#1571).
+    void warmOnce(void)
+        {
+        if (gUXHTMLViewWarmed || gDriver == (UXViewDriver*)0)
+            {
+            return;
+            }
+        callback f void(void) = &gDriver.htmlViewWarm;
+        if (!f)
+            {
+            gUXHTMLViewWarmed = true;
+            return;
+            }
+        gUXHTMLViewWarmed = true;
+        f();
         }
 
     UXKind kind(void)
@@ -105,6 +127,7 @@ class UXHTMLView : UXView<UXFindable>
     // The backend finds the view from its node (to attach the native view and ask for resources).
     void attachTo(UXViewTree* t, UXRect frame)
         {
+        self.warmOnce();
         super.attachTo(t, frame);
         t.setPeerOf(index, (pointer)self);
         }
@@ -128,6 +151,7 @@ class UXHTMLView : UXView<UXFindable>
     // Show html (UTF-8).  The view keeps its own copy.
     void setHTML(u8* html)
         {
+        self.warmOnce();
         u8* src = html != (u8*)0 ? html : (u8*)"";
         u8* pol = UXHTMLView.policy();
         Data* d = Data.withCapacity((u32)(UXHTMLView.lenOf(pol) + UXHTMLView.lenOf(src) + (i32)1));

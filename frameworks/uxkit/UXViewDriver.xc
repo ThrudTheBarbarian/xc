@@ -855,6 +855,11 @@ protocol UXViewDriver
     optional void textViewSetLook(i32 handle, i32 node, i32 background, i32 ink, i32 caret, i32 selection, i32 size,
                                   i32 monospace);
 
+    // Called once in a process when the toolkit is about to make its first UXHTMLView, before any
+    // window lays it out: a backend whose web view sets up expensive state does it here.  AppKit makes
+    // WebKit's non-persistent data store here, whose first creation asks LaunchServices on the main
+    // thread and can stall in the sandbox check (#1571).  Optional; nothing happens without it.
+    optional void htmlViewWarm(void);
     // A native sandboxed HTML view for the UXKindHTMLView node (UXHTMLView).  htmlViewLoad replaces
     // the content (UTF-8; the view has already put its Content-Security-Policy at the top).  The
     // backend asks the view for each resource the page names (UXHTMLView.nativeResource) and hands

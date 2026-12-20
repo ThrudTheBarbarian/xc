@@ -19,6 +19,7 @@ static int g_html_rules_done = 0;
 static int g_html_rules_started = 0; // the compile was asked for (ak_html_rules_start)
 static int g_html_rules_compiled = 0; // …and its completion has run
 static void ak_html_rules_start(void);
+static WKWebsiteDataStore* g_html_store = nil; // the one non-persistent store, made on first need
 void UX_WK_FN(htmlview_set_hooks)(void* resource, void* link)
     {
     g_html_resource = (ux_html_res_fn)resource;
@@ -156,6 +157,21 @@ static WKContentRuleList* ak_html_rules(void)
     g_html_rules_done = 1;
     return g_html_rules;
     }
+// WebKit's non-persistent data store, made once.  Its first creation asks LaunchServices which apps
+// open an https URL, on the main thread, and that can stall in the sandbox check (#1571).  The
+// backend's htmlViewWarm calls this before any window is laid out; every view then reuses it.
+static WKWebsiteDataStore* ak_html_store(void)
+    {
+    if (!g_html_store)
+        g_html_store = [NSClassFromString(@"WKWebsiteDataStore") nonPersistentDataStore];
+    return g_html_store;
+    }
+void UX_WK_FN(htmlview_warm)(void)
+    {
+    if (!ak_webkit())
+        return;
+    (void)ak_html_store();
+    }
 // For the tests: whether the content rule list compiled and is installed in the web views.
 int UX_WK_FN(htmlview_has_rules)(void)
     {
@@ -177,7 +193,7 @@ static WKWebView* ux_wk_sandboxed(int handle, int node, CGRect frame)
     guard.handle = handle;
     guard.node = node;
     WKWebViewConfiguration* cfg = [NSClassFromString(@"WKWebViewConfiguration") new];
-    [cfg setWebsiteDataStore:[NSClassFromString(@"WKWebsiteDataStore") nonPersistentDataStore]];
+    [cfg setWebsiteDataStore:ak_html_store()];
     [cfg setURLSchemeHandler:guard forURLScheme:@"cid"];
     [[cfg preferences] setJavaScriptCanOpenWindowsAutomatically:NO];
     if ([[cfg defaultWebpagePreferences] respondsToSelector:@selector(setAllowsContentJavaScript:)])
