@@ -20,7 +20,7 @@
 //                                            won at and the smallest the GPU
 //                                            won at (-1: none yet).
 //
-//   par.defer.<hw>.<block>.<code>.<api> = wait | defer | <w>:<n>,<d>:<n>
+//   par.defer.<gpu>.<block>.<code>.<api>.b<band> = wait | defer
 //                                            auto's: whether the block's GPU
 //                                            runs defer on that interface
 //                                            (#1692), or its periods each way
@@ -172,13 +172,33 @@ bool gParVarRead[64];
 // has landed in it, up to this many (a block whose runs never drain until the
 // program ends has no drain to wait for).
 #define PAR_DEFER_SPAN 64
-u32 gParDefKept[192];   // [block*3 + interface]: 0 Metal (or the only one), 1 CUDA, 2 Vulkan
-i64 gParDefUs[384];
-u32 gParDefNow[192];
-bool gParDefRead[192];
-u32 gParDefSeen[192];
-u32 gParDefCnt[384];    // timed runs so far each way ([k*2] waiting, [k*2+1] deferred)
-u32 gParDefDrainAt[384];// gParDefDrains when that way's window began
+// A kept choice is timed again after this many of the block's runs at that
+// size.
+#define PAR_DEFER_RECHECK 1024
+// A process starts one trial, and another only once this many GPU runs have
+// passed since its last one ended: a short run (a benchmark, a test) stays
+// close to the back ends' defaults, and a long one still learns its blocks.
+#define PAR_DEFER_TRIAL_GAP 256
+// A way other than the back end's default is kept only when its mean period
+// is at least this much shorter (in percent): a near tie on a busy machine
+// keeps the default.
+#define PAR_DEFER_MARGIN 5
+// [(block*3 + interface)*PAR_DEFER_BANDS + size band]: interface 0 Metal (or
+// the only one), 1 CUDA, 2 Vulkan; the band from the run's items (deferBand).
+#define PAR_DEFER_BANDS 8
+u32 gParDefKept[1536];
+i64 gParDefUs[3072];
+u32 gParDefNow[1536];
+bool gParDefRead[1536];
+u32 gParDefSeen[1536];
+u32 gParDefCnt[3072];   // timed runs so far each way ([k*2] waiting, [k*2+1] deferred)
+u32 gParDefDrainAt[3072];// gParDefDrains when that way's window began
+u32 gParDefKeptRuns[1536];// runs since the choice was kept (PAR_DEFER_RECHECK)
+u32 gParDefDflt[1536];  // the back end's default way there (1 wait, 2 defer; 0 not seen)
+u32 gParDefTrialsRun;   // trials this process has started
+u32 gParDefSinceTrial;  // GPU runs since its last trial ended (PAR_DEFER_TRIAL_GAP)
+u32 gParDefBand[64];    // the band of the block's run starting now
+u32 gParDefLastBand[64];// and of its last one
 u32 gParDefDrains;      // drains that have ended at least one run, so far
 i64 gParDefLast[64];    // when the block's last GPU run started (0: none to time from)
 // One block is timed at a time (gParDefTrial: its entry + 1, 0 none): a
@@ -1624,14 +1644,53 @@ class ParDevice
     // Whether the block's GPU runs defer on this device (#1692): `wait`,
     // `defer`, or `<waiting us>,<deferred us>` while auto times them. Keyed by
     // the device the run went to, so one block learns on CUDA and Vulkan apart.
-    static String* deferKey(u32 i, u32 api, ParChunk* proto)
+    static String* deferKey(u32 i, u32 api, u32 band, ParChunk* proto)
         {
         String* key = keyHead("defer");
-        key.append(_hw);
+        key.append(deferHw());
         key.appendCString(".");
         key.appendCString(gParBlock[i]);
-        key.appendFormat(".%08x.%u", hash(proto.gpuSource(), (u32)2166136261), api);
+        key.appendFormat(".%08x.%u.b%u", hash(proto.gpuSource(), (u32)2166136261), api, band);
         return key;
+        }
+
+    // The GPU the defer records are kept under: a hash of its identity alone,
+    // not auto's hardware key, which is made only when auto looks its table
+    // up. A block put on the GPU by a setting or XC_PAR=gpu keeps its choice
+    // too, so only a program's first run times both ways, and the CPU has no
+    // part in whether a GPU run should wait. 0 where there is no GPU identity.
+    static String* _defHw;
+    static String* deferHw(void)
+        {
+        if (_defHw == (String*)0)
+            {
+            String* g = Par.gpuIdentity();
+            if (g == (String*)0 || g.byteLength() == (u32)0)
+                return (String*)0;
+            _defHw = String.withFormat("g%08x", hash(g.cString(), (u32)2166136261));
+            }
+        return _defHw;
+        }
+
+    // The defer tables' entry for block i on an interface in a size band.
+    static u32 deferIndex(u32 i, u32 api, u32 band)
+        {
+        return (i * (u32)3 + api) * (u32)PAR_DEFER_BANDS + band;
+        }
+
+    // A run's size band: two powers of two a band (a choice learned over a
+    // million items need not hold over sixteen million: the GPU's share of the
+    // period grows with the size). The edges are at odd powers of two, 2^11,
+    // 2^13 … 2^23, so that 2^20 items and 2^20 - 1 (a block and its neighbour
+    // over one fewer) share a band.
+    static u32 deferBand(i64 n)
+        {
+        u32 bits = (u32)0;
+        for (i64 v = n; v > (i64)0; v = v >> (i64)1)
+            bits = bits + (u32)1;
+        u32 b = bits / (u32)2;
+        b = b > (u32)5 ? b - (u32)5 : (u32)0;
+        return b < (u32)PAR_DEFER_BANDS ? b : (u32)PAR_DEFER_BANDS - (u32)1;
         }
 
     // The interface a run goes through now, as the defer tables index it.
@@ -1644,54 +1703,39 @@ class ParDevice
 #endif
         }
 
-    static void readDefer(u32 i, u32 api, ParChunk* proto)
+    static void readDefer(u32 i, u32 api, u32 band, ParChunk* proto)
         {
-        u32 k = i * (u32)3 + api;
+        u32 k = deferIndex(i, api, band);
         if (gParDefRead[k])
             return;
         gParDefRead[k] = true;
         gParDefUs[k * (u32)2] = (i64)-1;
         gParDefUs[k * (u32)2 + (u32)1] = (i64)-1;
-        if (_hw == (String*)0)
+        if (deferHw() == (String*)0)
             return;                 // learned in this process only
-        String* v = store().get(deferKey(i, api, proto));
+        String* v = store().get(deferKey(i, api, band, proto));
         if (v == (String*)0)
             return;
+        // Only a decision is kept, never a trial's partial times: a trial
+        // pieced together from many short processes timed each one's first,
+        // cold periods (the GPU and caches just woken) and decided wrongly
+        // (Metal kept waiting for two blocks that defer faster, 1.29 times
+        // 1.1's time). A process that cannot finish a trial learns nothing
+        // and runs the back end's default, as 1.1 did.
         if (v.equals(String.withCString("wait")))
             gParDefKept[k] = (u32)1;
         else if (v.equals(String.withCString("defer")))
             gParDefKept[k] = (u32)2;
-        else
-            {
-            u8* c = v.cString();
-            u32 at = (u32)0;
-            for (u32 m = (u32)0; m < (u32)2; m = m + (u32)1)
-                {
-                bool ng = c[at] == (u8)'-';
-                if (ng) at = at + (u32)1;
-                i64 x = num(c, &at);
-                gParDefUs[k * (u32)2 + m] = ng ? (i64)-1 : x;
-                if (c[at] == (u8)':')
-                    {
-                    at = at + (u32)1;
-                    gParDefCnt[k * (u32)2 + m] = (u32)num(c, &at);
-                    }
-                if (c[at] == (u8)',') at = at + (u32)1;
-                }
-            }
         }
 
-    static void saveDefer(u32 i, u32 api, ParChunk* proto)
+    static void saveDefer(u32 i, u32 api, u32 band, ParChunk* proto)
         {
-        u32 k = i * (u32)3 + api;
-        if (_hw == (String*)0)
-            return;
-        String* v = gParDefKept[k] == (u32)1 ? String.withCString("wait")
-                  : gParDefKept[k] == (u32)2 ? String.withCString("defer")
-                  : String.withFormat("%ld:%u,%ld:%u", gParDefUs[k * (u32)2], gParDefCnt[k * (u32)2],
-                                      gParDefUs[k * (u32)2 + (u32)1], gParDefCnt[k * (u32)2 + (u32)1]);
+        u32 k = deferIndex(i, api, band);
+        if (deferHw() == (String*)0 || gParDefKept[k] == (u32)0)
+            return;                 // a decision only (readDefer)
+        String* v = gParDefKept[k] == (u32)1 ? String.withCString("wait") : String.withCString("defer");
         Settings* st = store();
-        st.set(deferKey(i, api, proto), v);
+        st.set(deferKey(i, api, band, proto), v);
         st.save();
         }
 
@@ -1707,10 +1751,10 @@ class ParDevice
     // is kept, as the faster kernel is (#6).
     static void deferSample(u32 i, u32 api, ParChunk* proto, bool deferred, i64 blocked)
         {
-        u32 k = i * (u32)3 + api;
+        u32 k = deferIndex(i, api, gParDefLastBand[i]);
         if (gParMeasuring[i] || gParDefOn == (i32)2 || gParDefOn == (i32)3)
             return;
-        readDefer(i, api, proto);
+        readDefer(i, api, gParDefLastBand[i], proto);
         if (gParDefKept[k] != (u32)0)
             return;
         gParDefSeen[k] = gParDefSeen[k] + (u32)1;
@@ -1724,6 +1768,12 @@ class ParDevice
             if (gParDefSkips < (u32)PAR_DEFER_HOLD)
                 return;
             gParDefTrial = (u32)0;      // the one being timed stopped running
+            }
+        if (gParDefTrial == (u32)0)
+            {
+            if (gParDefTrialsRun > (u32)0 && gParDefSinceTrial < (u32)PAR_DEFER_TRIAL_GAP)
+                return;
+            gParDefTrialsRun = gParDefTrialsRun + (u32)1;
             }
         gParDefTrial = k + (u32)1;
         gParDefSkips = (u32)0;
@@ -1752,12 +1802,14 @@ class ParDevice
         i64 d = gParDefUs[k * (u32)2 + (u32)1];
         u32 next = (u32)0;
         // A way far slower than the other's mean (half as long again) needs
-        // no more runs to lose: a trial costs one bad period, not
+        // no more runs to lose: a trial costs two bad periods, not
         // PAR_DEFER_TRIES (a deferred run of a block read straight after
         // took five times a waiting one on Vulkan).
         u32 o = k * (u32)2 + ((u32)1 - m);
+        // Two periods at least, by their mean: one period preempted on a busy
+        // machine ended a trial that the way would have won.
         bool lost = gParDefCnt[o] >= (u32)PAR_DEFER_TRIES && gParDefUs[o] >= (i64)0
-                    && blocked * (i64)2 > gParDefUs[o] * (i64)3;
+                    && gParDefCnt[e] >= (u32)2 && gParDefUs[e] * (i64)2 > gParDefUs[o] * (i64)3;
         // The window holds whole drain cycles: a deferred way is not timed
         // until a drain has landed in its window (a block that drains every
         // few periods costs its share of each drain), else its mean is the
@@ -1773,19 +1825,24 @@ class ParDevice
             {
             bool fresh = gParDefNow[k] != next;
             gParDefNow[k] = next;
-            saveDefer(i, api, proto);
+            saveDefer(i, api, gParDefLastBand[i], proto);
             if (fresh && reporting())
                 Log.info("par: %s: defer choice: times %s runs next (%s took %ld us of the host's time)", gParBlock[i],
                          next == (u32)2 ? "deferred" : "waiting", deferred ? "deferred" : "waiting", blocked);
             return;
             }
-        gParDefKept[k] = d < w ? (u32)2 : (u32)1;
+        // The back end's default unless the other way is clearly shorter.
+        bool deferWins = gParDefDflt[k] == (u32)2
+                         ? !(w * (i64)100 <= d * (i64)(100 - PAR_DEFER_MARGIN))
+                         : d * (i64)100 <= w * (i64)(100 - PAR_DEFER_MARGIN);
+        gParDefKept[k] = deferWins ? (u32)2 : (u32)1;
         gParDefNow[k] = (u32)0;
         gParDefTrial = (u32)0;
-        saveDefer(i, api, proto);
+        gParDefSinceTrial = (u32)0;
+        saveDefer(i, api, gParDefLastBand[i], proto);
         if (reporting())
             Log.info("par: %s: defer choice: %s runs win (the host waits %ld us waiting, %ld us deferred)", gParBlock[i],
-                     d < w ? "deferred" : "waiting", w, d);
+                     deferWins ? "deferred" : "waiting", w, d);
         }
 
     // Whether block proto's next GPU run defers (#1692): XC_PAR_DEFER forces
@@ -1799,14 +1856,32 @@ class ParDevice
             return false;
         u32 i = slot(proto.parName());
         u32 api = deferApi();
-        u32 k = i * (u32)3 + api;
+        u32 k = deferIndex(i, api, gParDefBand[i]);
         if (gParMeasuring[i])
             return false;
         if (gParDefOn == (i32)3)
             return true;
-        readDefer(i, api, proto);
+        readDefer(i, api, gParDefBand[i], proto);
+        gParDefDflt[k] = dflt ? (u32)2 : (u32)1;
         if (gParDefKept[k] != (u32)0)
-            return gParDefKept[k] == (u32)2;
+            {
+            // A kept choice is timed again now and then (as a size kept on
+            // the lanes is, cfdc388fb): one taken on a busy machine, or before
+            // the program changed what it does around the block, need not
+            // stand for good.
+            gParDefKeptRuns[k] = gParDefKeptRuns[k] + (u32)1;
+            if (gParDefKeptRuns[k] < (u32)PAR_DEFER_RECHECK)
+                return gParDefKept[k] == (u32)2;
+            bool was = gParDefKept[k] == (u32)2;
+            gParDefKept[k] = (u32)0;
+            gParDefKeptRuns[k] = (u32)0;
+            gParDefSeen[k] = (u32)0;
+            gParDefCnt[k * (u32)2] = (u32)0;
+            gParDefCnt[k * (u32)2 + (u32)1] = (u32)0;
+            gParDefUs[k * (u32)2] = (i64)-1;
+            gParDefUs[k * (u32)2 + (u32)1] = (i64)-1;
+            return was;
+            }
         if (gParDefNow[k] != (u32)0)
             return gParDefNow[k] == (u32)2;
         return dflt;
@@ -3269,9 +3344,12 @@ class ParDevice
     // exit, after deferGive.
     // A GPU run of proto starts (#1692): the period since its last one is
     // timed, as the way that run went.
-    static void deferTick(ParChunk* proto)
+    static void deferTick(ParChunk* proto, i64 n)
         {
         u32 i = slot(proto.parName());
+        gParDefLastBand[i] = gParDefBand[i];
+        if (gParDefSinceTrial < (u32)0xFFFFFFF0)
+            gParDefSinceTrial = gParDefSinceTrial + (u32)1;
         i64 now = nowUs();
         if (gParMeasuring[i])
             now = (i64)0;           // auto's timed runs are not periods
@@ -3279,6 +3357,7 @@ class ParDevice
             deferSample(i, gParDefLastApi[i], proto, gParDefLastWay[i], now - gParDefLast[i]);
         gParDefLast[i] = now;
         gParDefLastWay[i] = false;
+        gParDefBand[i] = deferBand(n);
         }
 
     static void deferAdd(ParDeferred* e)

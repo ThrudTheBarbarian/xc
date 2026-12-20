@@ -4,6 +4,11 @@
 # the CPU's answer, and auto times both ways for each of its two blocks and
 # keeps one for each (which one is the machine's: not checked); with
 # XC_PAR_DEFER=0 or 1 nothing is timed and the runs wait or defer as told.
+# What was learned is kept (the program's settings store, in a scratch
+# $XCC_SETTINGS_DIR here), so a second run starts from it and times nothing;
+# records kept for another GPU (the same records under another GPU's hash)
+# are not used, so that run times both ways again; and a run past 1024 runs
+# of a block times its kept choice again (the recheck).
 # Run here on this machine's GPU, and, with XTC_LINUX_GPU_HOST, on that Linux
 # host's CUDA and Vulkan devices (built here for x86-64 Linux with the
 # runtime compiled in, copied there and run). Skipped without a GPU.
@@ -17,12 +22,14 @@ XC=${XC:-bin/$PLAT/xcc-xc}
 W=$(mktemp -d); trap 'rm -rf "${W:?}"' EXIT
 F=tests/par/defer/learn.xc
 fail=0
-# check <label> <dir>: cpu, learn.all, on.all, off.all and their .rc files in dir
+# check <label> <dir>: cpu (40 rounds), cpu400, learn.all (400 rounds: a
+# process starts its second trial only 256 GPU runs after its first ends),
+# again, othergpu, long (1100 rounds), on.all and off.all in dir
 check()
 {
     local L=$1 D=$2
     [ "$(cat "$D/learn.rc")" = 0 ] || { echo "FAIL defer-learn ($L): the run exited $(cat "$D/learn.rc")"; fail=1; }
-    grep -v '^par: ' "$D/learn.all" | cmp -s - "$D/cpu" || { echo "FAIL defer-learn ($L): the GPU differs from the CPU"; fail=1; }
+    grep -v '^par: ' "$D/learn.all" | cmp -s - "$D/cpu400" || { echo "FAIL defer-learn ($L): the GPU differs from the CPU"; fail=1; }
     for b in lone ahead; do
         grep -q "defer_learn_$b: defer choice: times .* runs next" "$D/learn.all" \
             || { echo "FAIL defer-learn ($L): $b: auto did not time the other way"; fail=1; }
@@ -35,11 +42,22 @@ check()
     done
     grep -q 'not waited for' "$D/on.all" || { echo "FAIL defer-learn ($L): XC_PAR_DEFER=1 did not defer"; fail=1; }
     grep -q 'not waited for' "$D/off.all" && { echo "FAIL defer-learn ($L): XC_PAR_DEFER=0 deferred"; fail=1; }
+    grep -v '^par: ' "$D/again.all" | cmp -s - "$D/cpu" || { echo "FAIL defer-learn ($L): the second run differs from the CPU"; fail=1; }
+    grep -q 'defer choice' "$D/again.all" && { echo "FAIL defer-learn ($L): the second run timed both ways again"; fail=1; }
+    grep -q 'defer_learn_lone: defer choice: times' "$D/othergpu.all" || { echo "FAIL defer-learn ($L): another GPU's records were used"; fail=1; }
+    grep -q 'defer_learn_lone: defer choice: times' "$D/long.all" || { echo "FAIL defer-learn ($L): no recheck in 1100 runs of a kept choice"; fail=1; }
     grep -h "defer choice: .* runs win" "$D/learn.all" | sed 's/^par: /    /'
 }
-RUNS='XC_PAR=cpu timeout 600 ./f > cpu 2>&1
-    for g in $GPUS; do mkdir -p $g; cp cpu $g/;
-        env XC_PAR=gpu $GENV XC_PAR_REPORT=1 timeout 600 ./f > $g/learn.all 2>&1; echo $? > $g/learn.rc
+RUNS='XC_PAR=cpu timeout 600 ./f > cpu 2>&1; XC_PAR=cpu timeout 900 ./f 400 > cpu400 2>&1
+    for g in $GPUS; do mkdir -p $g; cp cpu cpu400 $g/;
+        export XCC_SETTINGS_DIR=$PWD/$g/st; mkdir -p $XCC_SETTINGS_DIR
+        env XC_PAR=gpu $GENV XC_PAR_REPORT=1 timeout 900 ./f 400 > $g/learn.all 2>&1; echo $? > $g/learn.rc
+        env XC_PAR=gpu $GENV XC_PAR_REPORT=1 timeout 600 ./f > $g/again.all 2>&1
+        cp -R $g/st $g/kept
+        sed -i.bak "s/\.g[0-9a-f]\{8\}\./.g00000000./" $g/st/*.conf
+        env XC_PAR=gpu $GENV XC_PAR_REPORT=1 timeout 600 ./f > $g/othergpu.all 2>&1
+        rm -rf $g/st; mv $g/kept $g/st
+        env XC_PAR=gpu $GENV XC_PAR_REPORT=1 timeout 900 ./f 1100 > $g/long.all 2>&1
         env XC_PAR=gpu $GENV XC_PAR_REPORT=1 XC_PAR_DEFER=1 timeout 600 ./f > $g/on.all 2>&1
         env XC_PAR=gpu $GENV XC_PAR_REPORT=1 XC_PAR_DEFER=0 timeout 600 ./f > $g/off.all 2>&1
     done'

@@ -947,14 +947,22 @@ Whether returning early pays depends on the block: it gains only when the
 program has something to do before it next waits, such as another block to
 hand over or work of its own, and a block whose result is read straight away
 is slower for it. So each block that runs on the GPU again and again learns
-which is faster for it on that GPU, on every back end: once it has run a few
-times, the other way is tried for a few runs, and the way after which the
-program comes back to the block sooner is kept. One block is tried at a time,
-with the others as they are, and a way that is much slower is given up after
-one run. Under `auto`, what a block learned is kept in the program's settings store
-with auto's other choices, under `par.defer.…` keys (see
-[Environment variables](/compiler/usage/environment/)), so a later run of the
-program starts with it. `XC_PAR_DEFER=1` or `0` decides for every block
+which is faster for it on that GPU, at each size (in bands of four times the
+items), on every back end. Once it has run a few times, the other way is tried
+for a few runs. The way after which the program comes back to the block sooner
+on average is kept, with a deferred way timed over enough runs to include the
+waits it puts off. A way other than the back end's default is kept only when
+it is clearly faster. One block is tried at a time, with the others as they
+are, and a way that is much slower is given up after two runs. A run of the
+program tries one block, and another only after a few hundred more GPU runs.
+A trial is finished within one run of the program or not kept, so a run too
+short to finish one keeps the default. What a block learned
+is kept in the program's settings store, under `par.defer.…` keys for that GPU
+(see [Environment variables](/compiler/usage/environment/)), however the block
+came to the GPU (`auto`, a setting or `XC_PAR=gpu`), so later runs of the
+program start with it. After a thousand runs at one size, the block tries the
+other way again, so a choice made while the machine was busy does not stand
+for good. `XC_PAR_DEFER=1` or `0` decides for every block
 instead, and nothing is tried.
 
 A run-time error in a GPU block (an integer divided by zero) is reported when

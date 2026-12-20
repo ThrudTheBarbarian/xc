@@ -143,7 +143,7 @@ first time a program from the new one runs:
 | `par.measuring.v<version>.…` | a measurement still in progress, so it can finish over several runs |
 | `par.probe.v<version>.…` | what an [`XC_PAR_PROBE`](#par-at-run-time) run found for each worker |
 | `par.variant.v<version>.<hw>.<block>.<code>` | which of a block's two GPU kernels it keeps on that GPU (`plain` or `trips`), or the times measured so far |
-| `par.defer.v<version>.<hw>.<block>.<code>.<interface>` | whether the block's GPU runs return before the GPU finishes (`defer`) or wait (`wait`) on that interface, or the times measured so far (see [GPU runs the host doesn't wait for](/compiler/language/par/#gpu-runs-the-host-doesnt-wait-for)) |
+| `par.defer.v<version>.<gpu>.<block>.<code>.<interface>.b<band>` | whether the block's GPU runs return before the GPU finishes (`defer`) or wait (`wait`) on that GPU and interface, at that size band (`<gpu>` hashes the GPU alone) (see [GPU runs the host doesn't wait for](/compiler/language/par/#gpu-runs-the-host-doesnt-wait-for)) |
 
 `<hw>` is a hash of the machine's GPUs and CPU, so a new GPU is measured
 afresh and the old one's records wait in case it comes back; `<code>` is a
