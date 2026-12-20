@@ -114,6 +114,10 @@ bool gXcSharedRuntime;
 // the object is numbered per class like any other (#1559); the flag marks it
 // for a devirtualisation that keeps every slot.
 bool gXcClosedWorld;
+// --class-root (internal): -c of the runtime-carrying xc file of a
+// several-source line without a shared libRuntime, when none of the line's
+// other xc objects defines the class-name root (`main` is a C or C++ file's).
+bool gXcClassRoot;
 bool gHalfXcArgs;       // the C path: xcc's half has a par block (--xc-* options, #148)
 // -c of a C file: cSplitLink makes one relocatable object, not a program.
 bool gCSplitRelocatable;
@@ -7144,6 +7148,39 @@ bool compileCWhole(DriverOptions* d, LanguageRow* lr, String* src, String* obj, 
     return true;
 }
 
+// Whether the object at path defines the symbol named (its C spelling: Mach-O
+// adds the underscore) globally: a Mach-O, ELF or COFF object.
+bool objectDefinesSymbol(String* path, String* name)
+{
+    Data* od = Files.readData(path);
+    if (od == (Data*)0 || od.length() < (u32)4) return false;
+    u8 b0 = od.byteAt((u32)0);
+    u8 b1 = od.byteAt((u32)1);
+    Map* want = new Map();
+    if (b0 == (u8)$CF && b1 == (u8)$FA) {
+        MachOObject* mo = MachOObject.atPath(path);
+        if (mo == (MachOObject*)0) return false;
+        String* m = String.withCString("_").appending(name);
+        want.set((Hashable*)m, (Object*)m);
+        return mo.definesAny(want);
+    }
+    want.set((Hashable*)name, (Object*)name);
+    if (b0 == (u8)$7F && b1 == (u8)'E') {
+        ElfObject* eo = ElfObject.parse(od);
+        return eo != (ElfObject*)0 && eo.definesAnyOf(want);
+    }
+    if (b0 == (u8)$64 && b1 == (u8)$86) {
+        CoffObject* co = CoffObject.parse(od);
+        if (co == (CoffObject*)0) return false;
+        Array* sd = co.symdefs();
+        for (u32 i = (u32)0; i < sd.count(); i = i + (u32)1) {
+            ElfSymDef* e = (ElfSymDef*)sd.get(i);
+            if (e.where() != (u32)0 && e.ext() && e.name() != (String*)0 && e.name().equals(name)) return true;
+        }
+    }
+    return false;
+}
+
 // A build of several source files: each compiled by this xcc as `-c` would
 // compile it, with the line's other options, into an object (a temporary
 // one, or with -c `<name>.o` here, as other compilers do), then the objects
@@ -7200,8 +7237,22 @@ i32 multiSourceBuild(DriverOptions* d)
             if (Languages.forFile((String*)srcs.get(k)) == (LanguageRow*)0) carrier = (String*)srcs.get(k);
         if (carrier == (String*)0) carrier = (String*)srcs.get((u32)0);
     }
-    for (u32 k = (u32)0; k < srcs.count(); k = k + (u32)1) {
+    // With several xc files the carrier is compiled last: if none of the
+    // others defines the class-name root (`main` is a C or C++ file's), the
+    // carrier does (--class-root). Their objects keep the line's order.
+    bool rootLast = carrier != (String*)0 && Languages.forFile(carrier) == (LanguageRow*)0 && xcFiles > (u32)1;
+    Array* order = new Array();
+    for (u32 k = (u32)0; k < srcs.count(); k = k + (u32)1)
+        if (!rootLast || !((String*)srcs.get(k)).equals(carrier)) order.add((Object*)Number.withU32(k));
+    for (u32 k = (u32)0; rootLast && k < srcs.count(); k = k + (u32)1)
+        if (((String*)srcs.get(k)).equals(carrier)) order.add((Object*)Number.withU32(k));
+    Array* objsOf = new Array();   // per source: its objects
+    for (u32 k = (u32)0; k < srcs.count(); k = k + (u32)1) objsOf.add((Object*)new Array());
+    bool rootSeen = false;
+    for (u32 oi = (u32)0; oi < order.count(); oi = oi + (u32)1) {
+        u32 k = ((Number*)order.get(oi)).asU32();
         String* src = (String*)srcs.get(k);
+        Array* mine = (Array*)objsOf.get(k);
         String* obj = (String*)0;
         if (cOnly) {
             String* base = src.lastPathComponent();
@@ -7213,7 +7264,7 @@ i32 multiSourceBuild(DriverOptions* d)
             obj = External.tempPath(String.withFormat("xcc-src%u.o", k).cString());
         if (carrier != (String*)0 && !src.equals(carrier) && Languages.forFile(src) != (LanguageRow*)0) {
             if (!compileCWhole(d, Languages.forFile(src), src, obj, flags)) return (i32)1;
-            objs.add((Object*)obj);
+            mine.add((Object*)obj);
             continue;
         }
         Array* argv = new Array();
@@ -7241,15 +7292,20 @@ i32 multiSourceBuild(DriverOptions* d)
         // win64 has no relocatable COFF link: a C/C++ file's two objects.
         if (!cOnly && isWin64(d))
             argv.add((Object*)String.withCString("--c-pair"));
+        if (rootLast && src.equals(carrier) && !rootSeen)
+            argv.add((Object*)String.withCString("--class-root"));
         argv.add((Object*)String.withCString("-o"));
         argv.add((Object*)obj);
         argv.add((Object*)src);
         if (External.run(argv) != (i32)0) return (i32)1;
-        objs.add((Object*)obj);
+        mine.add((Object*)obj);
+        if (rootLast && lr == (LanguageRow*)0 && objectDefinesSymbol(obj, String.withCString("_xtc_class_new")))
+            rootSeen = true;
         String* rest = stripExtension(obj);
         rest.appendCString(".rest.o");
-        if (Files.exists(rest)) objs.add((Object*)rest);
+        if (Files.exists(rest)) mine.add((Object*)rest);
     }
+    for (u32 k = (u32)0; k < objsOf.count(); k = k + (u32)1) objs.addAll((Array*)objsOf.get(k));
     if (cOnly) return (i32)0;
     Array* link = new Array();
     link.add((Object*)self);
@@ -7381,6 +7437,10 @@ void xccMain(void)
     // (`_xtc_class_new`) the object's runtime calls, so the one xc file of a
     // line with C or C++ files defines it, wherever `main` is.
     if (gXcClosedWorld && d.compileOnly() && !linkSharesRuntime(d))
+        d.fe().setClassRoot(true);
+    // …or, of a line with several xc files, the one that carries the runtime
+    // when no other defines the root (multiSourceBuild asks: --class-root).
+    if (gXcClassRoot && d.compileOnly())
         d.fe().setClassRoot(true);
     // The one xc file of a line with C or C++ files stays numbered per class,
     // as any object is. Numbered as a whole program (#1118), its class tables
@@ -10522,6 +10582,7 @@ enum DriverOptionId = {
     doptCPair,
     doptSharedRuntimeObject,
     doptClosedWorld,
+    doptClassRoot,
     doptWasmCObject,
     doptWasmCSource,
     doptWasmCFlags
@@ -10662,6 +10723,7 @@ Array* driverOptions(void)
     driverOption((u32)doptCPair, (u32)doptkExact, "--c-pair", (u32)0);
     driverOption((u32)doptSharedRuntimeObject, (u32)doptkExact, "--shared-runtime", (u32)0);
     driverOption((u32)doptClosedWorld, (u32)doptkExact, "--closed-world", (u32)0);
+    driverOption((u32)doptClassRoot, (u32)doptkExact, "--class-root", (u32)0);
     driverOption((u32)doptWasmCObject, (u32)doptkExactValue, "--wasm-c-object", (u32)0);
     driverOption((u32)doptWasmCSource, (u32)doptkExactValue, "--wasm-c-source", (u32)0);
     driverOption((u32)doptWasmCFlags, (u32)doptkExactValue, "--wasm-c-flags", (u32)0);
@@ -11271,6 +11333,10 @@ u32 applyOption(DriverOptions* d, u32 id, String* a, u32 i, u32 argc)
     }
     if (id == (u32)doptClosedWorld) {
         gXcClosedWorld = true;
+        return (u32)1;
+    }
+    if (id == (u32)doptClassRoot) {
+        gXcClassRoot = true;
         return (u32)1;
     }
     if (id == (u32)doptSharedRuntimeObject) {
