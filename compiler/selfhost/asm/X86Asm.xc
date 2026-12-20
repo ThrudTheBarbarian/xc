@@ -553,9 +553,10 @@ class X86Mn
             u32 al = ((Number*)info.get((u32)1)).asU32();
             if (al < (u32)1)
                 al = (u32)1;
-            // Over 2 GB it stays out of the data: the link lays it after
-            // everything else, in memory only, never as file bytes (#646).
-            if (sz64 > (u64)$7FFFFFFF)
+            // 1 GiB or more it stays out of the data: the link lays it after
+            // everything else, in memory only, never as file bytes, so no
+            // single global falls between this and the reach cap (#646).
+            if (sz64 >= (u64)$40000000)
                 {
                 Array* big = new Array();
                 big.add((Object*)nm);
@@ -593,8 +594,8 @@ class X86Mn
 
     // x86-64 code reaches its data RIP-relative, a 32-bit displacement of
     // ±2 GB, so the data an image keeps in reach stays under 1.75 GB, the rest
-    // left for the code (#1739; arm64's 4 GB is #1519). A common over 2 GB is
-    // not counted: the link lays it after everything else and reaches it
+    // left for the code (#1739; arm64's 4 GB is #1519). A common of 1 GiB or
+    // more is not counted: the link lays it after everything else and reaches it
     // through its GOT slot (#646). Counted in 64 bits before anything is
     // appended, so the 32-bit section lengths never wrap.
     bool dataInReach(u64 total)
@@ -3793,7 +3794,7 @@ class X86Mn
             Array* info = (Array*)_commonSyms.get((Hashable*)cn.get(k));
             u64 sz64 = ((Number*)info.get((u32)0)).asU64();
             u64 al = (u64)((Number*)info.get((u32)1)).asU32();
-            if (sz64 <= (u64)$7FFFFFFF)
+            if (sz64 < (u64)$40000000)
                 total = total + al + sz64;
             }
         if (!dataInReach(total))

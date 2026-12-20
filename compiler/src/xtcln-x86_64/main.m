@@ -241,9 +241,9 @@ static BOOL mergeElfObject(NSDictionary* obj, NSString* label, NSUInteger tag,
             if (cal < 1)
                 cal = 1;
             uint64_t lsize = [sdefs[si][@"size"] unsignedLongLongValue];
-            if (lsize > 0x7FFFFFFFull)
+            if (lsize >= 0x40000000ull)
                 {
-                // Over 2 GB: not bss bytes; the writer lays it in the tail. The
+                // 1 GiB or more: not bss bytes; the writer lays it in the tail. The
                 // name is defined (its address comes from the tail first).
                 if (!gLargeCommons)
                     gLargeCommons = [NSMutableArray array];

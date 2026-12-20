@@ -9312,9 +9312,9 @@ class Arm64
             // (a body-less prototype resolved at link), has no address fixed
             // at static-link time, so it is taken through the GOT — a direct
             // adrp/add fails with "target does not have address".
-            // A data global over 4 GB (#646) too: the ELF link lays these after
-            // all other data, past where adrp reaches from the code. The lowering
-            // lets one through only where the target does this.
+            // A large data global (#646) too: the ELF link lays these after all
+            // other data, past where adrp reaches from the code. The lowering
+            // lets one over 4 GB through only where the target does this.
             if (symbolIsExternal(op.name()) || symbolIsLarge(op.name())) {
                 _out.appendFormat("    adrp %s, _%s@GOTPAGE\n", dest.cString(), op.name().cString());
                 _out.appendFormat("    ldr %s, [%s, _%s@GOTPAGEOFF]\n",
@@ -9341,7 +9341,10 @@ class Arm64
         if (s == (IRSymbol*)0 || s.kind() != (u8)SYM_DATAGLOBAL)
             return false;
         IRLayout* l = layoutOf(s.globalTy());
-        return l != (IRLayout*)0 && l.size64() > (u64)$FFFFFFFF;
+        // 1 GiB or more on the ELF targets (Android, arm64 Linux), whose link
+        // lays it in the large tail; Mach-O has no large path yet (#646).
+        return l != (IRLayout*)0 && (l.size64() > (u64)$FFFFFFFF
+                                     || (_aapcs64Abi && l.size64() >= (u64)$40000000));
     }
 
     bool symbolIsExternal(String* name)

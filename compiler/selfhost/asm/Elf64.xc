@@ -480,7 +480,7 @@ class ElfSharedInfo
                         text.setByteAt(f.offset() + k, (u8)(((u32)grel >> ((u32)8 * k)) & (u32)$FF));
                     continue;
                     }
-                failWith(String.withCString("a global over 2 GB is reached only through its GOT slot or a 64-bit address"), f.symbol());
+                failWith(String.withCString("a global of 1 GiB or more is reached only through its GOT slot or a 64-bit address"), f.symbol());
                 return;
                 }
             Object* off = symbols.get((Hashable*)f.symbol());
@@ -1066,7 +1066,7 @@ class ElfSharedInfo
                 {
                 if (!isGot || f.offset() + (u32)4 > text.length())
                     {
-                    failWith(String.withCString("a global over 2 GB is reached only through its GOT slot:"), f.symbol());
+                    failWith(String.withCString("a global of 1 GiB or more is reached only through its GOT slot:"), f.symbol());
                     return;
                     }
                 u32 lt = gotOff + (imports.count() + absGot.count() + localGotAt.at(f.symbol())) * (u32)8;

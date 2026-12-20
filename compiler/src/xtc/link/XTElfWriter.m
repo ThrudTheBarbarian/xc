@@ -1311,7 +1311,7 @@ static uint64_t sTailExtent;
                 continue;
                 }
             if (error)
-                *error = elfErr(@"'%@': a global over 2 GB is reached only through its GOT slot or a 64-bit address", f.symbol);
+                *error = elfErr(@"'%@': a global of 1 GiB or more is reached only through its GOT slot or a 64-bit address", f.symbol);
             return nil;
             }
         NSNumber* off = symbols[f.symbol];
@@ -1757,7 +1757,7 @@ static uint64_t sTailExtent;
             if (!lgot || f.offset + 4 > text.length)
                 {
                 if (error)
-                    *error = elfErr(@"'%@': a global over 2 GB is reached only through its GOT slot", f.symbol);
+                    *error = elfErr(@"'%@': a global of 1 GiB or more is reached only through its GOT slot", f.symbol);
                 return nil;
                 }
             uint64_t lt = gotOff + (imports.count + absGot.count + localGotIdx[f.symbol].unsignedIntegerValue) * 8;

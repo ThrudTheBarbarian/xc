@@ -7763,12 +7763,14 @@ static void xtMagicS(int64_t dIn, int W, int64_t *Mout, int *sout) {
                         if ([fn.name isEqualToString:sym.name]) { defined = YES; break; }
                     external = !defined;
                 }
-                // A data global over 4 GB (#646): the ELF link lays these after
-                // all other data, past where adrp reaches from the code, so its
-                // address comes from its GOT slot. The lowering lets one through
-                // only where the target does this. As the port's symbolIsLarge.
+                // A large data global (#646): the ELF link lays these after all
+                // other data, past where adrp reaches from the code, so its
+                // address comes from its GOT slot: over 4 GB (the lowering lets
+                // one through only where the target does this), or 1 GiB or more
+                // on the ELF targets. As the port's symbolIsLarge.
                 if (!external && sym.kind == XTIRSymbolKindDataGlobal && sym.globalType.kind == XTIRTypeKindAgg
-                    && sym.globalType.layout.size64 > 0xFFFFFFFFull)
+                    && (sym.globalType.layout.size64 > 0xFFFFFFFFull
+                        || (sArm64Aapcs64Abi && sym.globalType.layout.size64 >= 0x40000000ull)))
                     external = YES;
                 if (external) {
                     // Defined in ANOTHER module (dylib import — e.g. an imported class's

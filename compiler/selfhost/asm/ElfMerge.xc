@@ -2042,10 +2042,10 @@ class MergedImage
                 // One slot per name (im.defines above already dropped dup defs,
                 // first-def-wins; our codegen emits one COMMON def + externs).
                 u32 cal = s.align() < (u32)1 ? (u32)1 : s.align();
-                // Over 2 GB: not bss bytes; the writer lays it in its tail. The
+                // 1 GiB or more: not bss bytes; the writer lays it in its tail. The
                 // name stays defined through the merge (a placeholder the link
                 // drops before writing) (#646).
-                if (s.size64() > (u64)$7FFFFFFF)
+                if (s.size64() >= (u64)$40000000)
                     {
                     Array* big = new Array();
                     big.add((Object*)nm);

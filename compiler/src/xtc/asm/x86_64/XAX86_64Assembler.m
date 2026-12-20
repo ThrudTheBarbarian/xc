@@ -37,7 +37,7 @@ static NSError *xerr(NSString *fmt, ...) {
 
 // x86-64 code reaches its data RIP-relative, a 32-bit displacement of ±2 GB,
 // so the data an image keeps in reach stays under 1.75 GB, the rest left for
-// the code (#1739; arm64's 4 GB is #1519). A common over 2 GB is not counted:
+// the code (#1739; arm64's 4 GB is #1519). A common of 1 GiB or more is not counted:
 // the link reaches it through its GOT slot (#646). Counted before anything is
 // appended. As the port's dataInReach.
 static NSError *xDataReach(uint64_t total) {
@@ -446,10 +446,10 @@ static BOOL namesHighZmm(NSString *s) {
         NSArray<NSNumber *> *info = _commonSymbols[nm];
         uint64_t sz = info[0].unsignedLongLongValue, al = info[1].unsignedLongLongValue;
         if (al < 1) al = 1;
-        // Over 2 GB it stays out of the data: the link lays it after
+        // 1 GiB or more it stays out of the data: the link lays it after
         // everything else, in memory only, never as file bytes (#646). As the
         // port's demoteCommonsToLocalData.
-        if (sz > 0x7FFFFFFFull) {
+        if (sz >= 0x40000000ull) {
             if (!_largeCommonsM) _largeCommonsM = [NSMutableArray array];
             [_largeCommonsM addObject:@[nm, @(sz), @(al)]];
             continue;
@@ -2146,7 +2146,7 @@ static BOOL isPlainIntLiteral(NSString *s) {
         uint64_t total = (uint64_t)_data.length + bss.length + bssAlign;
         for (NSString *nm in _commonSymbols) {
             uint64_t sz = _commonSymbols[nm][0].unsignedLongLongValue, al = _commonSymbols[nm][1].unsignedLongLongValue;
-            if (sz <= 0x7FFFFFFFull) total += al + sz;
+            if (sz < 0x40000000ull) total += al + sz;
         }
         NSError *far = xDataReach(total);
         if (far) { if (error) *error = far; return nil; }

@@ -7910,9 +7910,10 @@ class X86_64
         return s != (IRSymbol*)0 && s.isExtern() && s.kind() == (u8)SYM_DATAGLOBAL && s.attr(String.withCString("dllimport"));
         }
 
-    // A data global over 2 GB (#646): the linkers lay these after all other
-    // data, where a 32-bit RIP-relative offset may not reach, so its address
-    // comes from its GOT slot, which holds the whole 64 bits.
+    // A data global of 1 GiB or more (#646): the ELF links lay these after all
+    // other data, where a 32-bit RIP-relative offset may not reach, so its
+    // address comes from its GOT slot, which holds the whole 64 bits. Not on
+    // win64, whose image cannot hold one past its reach anyway (#1739).
     bool symbolIsLarge(String* name)
         {
         if (_m == (IRModule*)0)
@@ -7921,7 +7922,7 @@ class X86_64
         if (s == (IRSymbol*)0 || s.kind() != (u8)SYM_DATAGLOBAL || !isAggTy(s.globalTy()))
             return false;
         IRLayout* l = layoutOf(s.globalTy());
-        return l != (IRLayout*)0 && l.size64() > (u64)$7FFFFFFF;
+        return !_win64 && l != (IRLayout*)0 && l.size64() >= (u64)$40000000;
         }
 
     bool symbolIsExtern(String* name)

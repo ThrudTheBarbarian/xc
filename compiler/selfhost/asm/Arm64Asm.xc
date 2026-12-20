@@ -395,13 +395,13 @@ class Arm64Asm
         // data stays within 3.75 GB, the rest left for the code. Counted in 64
         // bits before any is laid out: past 4 GB the offsets wrapped and the
         // link went through, to an image that crashed (#1519).
-        // A common over 4 GB is not counted: it goes after all other data,
-        // reached through its GOT slot (#646).
+        // A common of 1 GiB or more is not counted: it goes after all other
+        // data, reached through its GOT slot (#646).
         u64 total = (u64)_dataBytes.length();
         for (u32 k = (u32)0; k < names.count(); k = k + (u32)1) {
             Array* info = (Array*)_commonSyms.get((Hashable*)names.get(k));
             u64 csz = ((Number*)info.get((u32)0)).asU64();
-            if (csz > (u64)$FFFFFFFF) continue;
+            if (csz >= (u64)$40000000) continue;
             u64 al = (u64)1 << (u64)((Number*)info.get((u32)1)).asU32();
             total = ((total + al - (u64)1) & ~(al - (u64)1)) + csz;
         }
@@ -415,9 +415,10 @@ class Arm64Asm
             u64 sz64 = ((Number*)info.get((u32)0)).asU64();
             u32 alg = ((Number*)info.get((u32)1)).asU32();
             u32 al = (u32)1 << alg;
-            // Over 4 GB: not data bytes; the ELF writer lays it after all other
-            // data, reached through its GOT slot (#646).
-            if (sz64 > (u64)$FFFFFFFF) {
+            // 1 GiB or more: not data bytes; the ELF writer lays it after all
+            // other data, reached through its GOT slot, so no single global
+            // falls between this and the reach cap (#646).
+            if (sz64 >= (u64)$40000000) {
                 Array* big = new Array();
                 big.add((Object*)nm);
                 big.add((Object*)Number.with(sz64));

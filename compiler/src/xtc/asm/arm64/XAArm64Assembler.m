@@ -248,12 +248,12 @@ static int condCode(NSString *cc) {
     // arm64 code reaches its data with adrp, a page offset of ±4 GB, so the
     // data stays within 3.75 GB, the rest left for the code. Counted before
     // any is laid out (#1519). As the port's.
-    // A common over 4 GB is not counted: it goes after all other data,
+    // A common of 1 GiB or more is not counted: it goes after all other data,
     // reached through its GOT slot (#646).
     uint64_t total = _data.length;
     for (NSString *nm in names) {
         NSArray<NSNumber *> *info = _commonSymbols[nm];
-        if (info[0].unsignedLongLongValue > 0xFFFFFFFFull)
+        if (info[0].unsignedLongLongValue >= 0x40000000ull)
             continue;
         uint64_t al = 1ull << info[1].unsignedLongLongValue;
         total = ((total + al - 1) & ~(al - 1)) + info[0].unsignedLongLongValue;
@@ -267,9 +267,9 @@ static int condCode(NSString *cc) {
         NSArray<NSNumber *> *info = _commonSymbols[nm];
         uint64_t sz = info[0].unsignedLongLongValue, alg = info[1].unsignedLongLongValue;
         uint64_t al = 1ull << alg;
-        // Over 4 GB: not data bytes; the ELF writer lays it after all other
-        // data, reached through its GOT slot (#646). As the port's.
-        if (sz > 0xFFFFFFFFull) {
+        // 1 GiB or more: not data bytes; the ELF writer lays it after all
+        // other data, reached through its GOT slot (#646). As the port's.
+        if (sz >= 0x40000000ull) {
             if (!_largeCommons) _largeCommons = [NSMutableArray array];
             [_largeCommons addObject:@[nm, @(sz), @(al)]];
             continue;
