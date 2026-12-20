@@ -646,6 +646,43 @@
   const bmem = () => new Uint8Array(XCC.memory.buffer);
   // Through cdecode: a threaded program's memory is shared.
   const bstr = (p, n) => cdecode(bmem().subarray(p, p + n));
+  const bcache = isNode ? (() => {
+    const fs = require("fs"), path = require("path"), os = require("os");
+    // $XCC_CACHE_DIR is the cache itself, as natively; the others hold one
+    // directory per program (the key's first part).
+    const at = (k) => {
+      const [id, entry] = [k.slice(0, k.indexOf("/")), k.slice(k.indexOf("/") + 1)];
+      if (process.env.XCC_CACHE_DIR) return path.join(process.env.XCC_CACHE_DIR, entry);
+      return path.join(process.env.XDG_CACHE_HOME || path.join(os.homedir(), ".cache"), id, entry);
+    };
+    let seq = 0;
+    return {
+      get: async (k) => { try { return new Uint8Array(fs.readFileSync(at(k))); } catch (e) { return null; } },
+      put: async (k, b) => {
+        const f = at(k), t = `${f}.tmp-${process.pid}-${++seq}`;
+        fs.mkdirSync(path.dirname(f), { recursive: true });
+        fs.writeFileSync(t, b);
+        fs.renameSync(t, f);
+      },
+    };
+  })() : (() => {
+    let db = null;
+    const open = () => db || (db = new Promise((ok, no) => {
+      const r = indexedDB.open("xcc-cache", 1);
+      r.onupgradeneeded = () => r.result.createObjectStore("resources");
+      r.onsuccess = () => ok(r.result);
+      r.onerror = () => no(r.error);
+    }));
+    const tx = (mode, f) => open().then((d) => new Promise((ok, no) => {
+      const q = f(d.transaction("resources", mode).objectStore("resources"));
+      q.onsuccess = () => ok(q.result);
+      q.onerror = () => no(q.error);
+    }));
+    return {
+      get: (k) => tx("readonly", (st) => st.get(k)).then((v) => v ? new Uint8Array(v) : null),
+      put: (k, b) => tx("readwrite", (st) => st.put(b, k)),
+    };
+  })();
   const wsOpen = {};
   const timers = {};
   let netWatch = null;
@@ -662,6 +699,27 @@
           e._xt_browser_dispatch(tok, r.status, p, b.length);
         }))
         .catch(() => XCC.instance.exports._xt_browser_dispatch(tok, 0, 0, 0));
+    },
+    // Bundle's cache (Bundle.xc, #1764): IndexedDB in a browser (database
+    // xcc-cache, store resources, keyed <id>/<entry>), and under Node files
+    // under $XCC_CACHE_DIR, else $XDG_CACHE_HOME or ~/.cache, written to a
+    // temporary name and renamed. A lookup answers through
+    // _xt_bundle_cache_done(token, found, bytes, length); a failure is "not
+    // found", and a failed write is dropped (the bytes were answered anyway).
+    _b_cache_get(tok, kp, kn) {
+      const k = bstr(kp, kn);
+      const done = (b) => {
+        const e = XCC.instance.exports;
+        if (!b) { e._xt_bundle_cache_done(tok, 0, 0, 0); return; }
+        const p = b.length ? e._xt_browser_alloc(b.length) : 0;
+        if (b.length) bmem().set(b, p);
+        e._xt_bundle_cache_done(tok, 1, p, b.length);
+      };
+      Promise.resolve().then(() => bcache.get(k)).then(done, () => done(null));
+    },
+    _b_cache_put(kp, kn, p, n) {
+      const k = bstr(kp, kn), b = bmem().slice(p, p + n);
+      Promise.resolve().then(() => bcache.put(k, b)).catch(() => {});
     },
     // WebSocket (wasm32 WebSocket.xc): the host's own client. Events go back
     // through the module's _xt_ws_event(token, kind, code, bytes, length):

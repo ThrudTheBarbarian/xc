@@ -34,14 +34,88 @@ exists and `<root>` otherwise, so the same source works for an app that has a
 A missing resource is **`0`, not an empty string**, so "there is no such
 resource" and "the resource is empty" stay different answers.
 
+A resource too large to ship, or one that changes apart from the program (a
+spelling dictionary, a dataset), can be [fetched once and
+kept](#fetched-resources) instead.
+
 :::note[Availability]
 `Bundle` is a `generic/lib/` class and is cross-platform: **arm64**, **arm9**,
 **m68k**, **x86_64** and **win64** read resources; **wasm32** reads them through
 its loader. On **xt6502** there is no filesystem and no `argv`, so a bundle can
 be named — [`root`](#root), [`directoryOf`](#directoryof) and the path builders
 all work — but [`textForResource`](#textforresource) and its siblings always
-answer `0`.
+answer `0`. [Fetched resources](#fetched-resources) are on the targets that can
+fetch: arm64 (macOS, iOS, Android), x86_64, win64 and wasm32.
 :::
+
+## Fetched resources
+
+```c
+Bundle* b = Bundle.main();
+b.dataForResourceWithSourceUrl(String.withCString("words"), String.withCString("txt"),
+    String.withCString("https://example.org/words.txt"),
+    block void(u32 status, Data* data) {
+        if (status == (u32)200) { /* data holds the bytes */ }
+    });
+```
+
+[`dataForResourceWithSourceUrl`](#dataforresourcewithsourceurl) looks in three
+places:
+1. The installed resource, as [`dataForResource`](#dataforresource) reads it.
+2. The program's cache.
+3. The URL, fetched once: the bytes are kept in the cache, so the next run
+   finds them there, without the network.
+
+The fetch is [`Url.fetch`](/compiler/api/url/), so it works wherever that does:
+- the browser's own fetch on wasm32;
+- [`Http.install()`](/compiler/api/http/) in a native program (https needs the
+  TLS library);
+- an app's platform delegate, as UXKit's apps have.
+
+The bytes can be anything: text or binary.
+
+Pass the SHA-256 the resource must have, and a fetched copy is checked before
+it is used or kept. One that does not match answers
+[`statusMismatch()`](#statusmismatch) and is not kept. A cached copy is
+checked each time it is read, so a damaged one is fetched again. The installed
+resource is the program's own and is not checked.
+
+| status | data | meaning |
+|---|---|---|
+| `200` | the bytes | installed, cached, or fetched |
+| another HTTP status | `0` | the fetch answered with it (`404`: not there) |
+| `0` | `0` | no transport for the URL, or the fetch failed |
+| `600`, [`statusMismatch()`](#statusmismatch) | `0` | the bytes do not match the SHA-256 asked for |
+
+**When the block runs.** Natively, an installed or cached resource is answered
+before the method returns, on the calling thread. A fetch is answered where
+`Url.fetch` answers: with `Http`, on the fetch's own thread, unless
+[`Http.deliverOn`](/compiler/api/http/) names a run loop. On wasm32 even the
+cache is asked asynchronously, so the block runs after the method returns.
+
+**One fetch for many requests.** A second request for a resource already being
+fetched waits for that fetch, and both blocks get its answer. Each copy is
+written under a temporary name and then moved into place, so a reader (another
+thread, another process) sees the old copy or the new one, never part of one.
+
+**Where the cache is.**
+
+| platform | directory |
+|---|---|
+| any, when set | `$XCC_CACHE_DIR` (for tests and scripts) |
+| macOS, iOS | `~/Library/Caches/<id>` (on iOS the app's own home) |
+| Linux | `$XDG_CACHE_HOME/<id>`, else `~/.cache/<id>` |
+| Windows | `%LOCALAPPDATA%\<id>\Cache` |
+| Android | the app's cache directory; a plain executable uses `$TMPDIR/<id>` |
+| wasm32 in a browser | IndexedDB: database `xcc-cache`, store `resources`, key `<id>/<entry>` |
+| wasm32 under Node | as on Linux |
+
+`<id>` is [`identifier()`](#identifier). A cache entry is
+`<name>-<h>.<ext>`, where `<h>` is the first 16 hex digits of the URL's SHA-256,
+so a resource fetched from a new URL is a new entry. A copy that cannot be kept
+(no cache directory, a full disk) is still answered with `200`, and a warning
+is logged.
+
 
 ## Signed bundles
 
@@ -124,6 +198,8 @@ signed.
 **Paths** · [root](#root) · [resourcePath](#resourcepath) · [pathFor](#pathfor) · [pathForResource](#pathforresource)
 
 **Contents** · [resourceExists](#resourceexists) · [textForResource](#textforresource) · [dataForResource](#dataforresource)
+
+**Fetched resources** · [dataForResourceWithSourceUrl](#dataforresourcewithsourceurl) · [statusMismatch](#statusmismatch) · [identifier](#identifier) · [setIdentifier](#setidentifier) · [cacheDirectory](#cachedirectory)
 
 ---
 
@@ -220,9 +296,53 @@ missing.
 
 [↑ Topics](#topics)
 
+## Fetched resources (methods)
+
+### dataForResourceWithSourceUrl
+```c
+void dataForResourceWithSourceUrl(String* name, String* ext, String* sourceUrl,
+                                  block void(u32 status, Data* data))
+void dataForResourceWithSourceUrl(String* name, String* ext, String* sourceUrl,
+                                  String* sha256, block void(u32 status, Data* data))
+```
+The resource `name.ext`: installed, else cached, else fetched from `sourceUrl`
+and kept (see [Fetched resources](#fetched-resources)). `sha256` is 64 hex
+digits, either case; null or empty checks nothing.
+
+### statusMismatch
+```c
+static u32 statusMismatch(void)
+```
+`600`: the status of a fetched resource whose bytes do not match the SHA-256
+asked for. It is outside the range of HTTP statuses.
+
+### identifier
+```c
+String* identifier(void)
+```
+The name the program's cache is kept under: the executable's name without its
+extension, unless [`setIdentifier`](#setidentifier) named another.
+
+### setIdentifier
+```c
+void setIdentifier(String* ident)
+```
+Keeps the cache under `ident` instead (an app's reverse-DNS id, say).
+
+### cacheDirectory
+```c
+String* cacheDirectory(void)
+```
+The directory this program's fetched resources are kept in, made if it is not
+there. `0` when there is none. Not on wasm32, whose cache is the loader's.
+
+[↑ Topics](#topics)
+
 ## See also
 
 - [Settings](/compiler/api/settings/): where a program's *values* are kept, as
   opposed to where its *files* live.
 - [String](/compiler/api/string/): the type a resource path and a text resource
   come back as.
+- [Url](/compiler/api/url/) and [Http](/compiler/api/http/): how a resource is
+  fetched.
