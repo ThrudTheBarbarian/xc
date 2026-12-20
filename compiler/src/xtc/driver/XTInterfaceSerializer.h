@@ -3,6 +3,8 @@
 NS_ASSUME_NONNULL_BEGIN
 
 @class XTProgramNode;
+@class XTClassDeclNode;
+@class XTProtocolDeclNode;
 
 // Serialises a compiled module's PUBLIC declarations (classes, protocols, enums)
 // into a JSON "module interface" — the payload embedded in a binary library's
@@ -92,6 +94,15 @@ extern NSString * _Nullable XTInterfaceAbiId;
 // of, sorted) added to an interface already written, canonical again. As the
 // port's IfaceWrite.withProvides.
 + (NSString*)json:(NSString*)json withProvides:(NSArray<NSString*>*)names;
+// An xc library's interface: its bindable standard-library files' classes
+// (#1762). As the port's IfaceWrite.withBindable.
++ (NSString*)json:(NSString*)json withBindable:(NSSet<NSString*>*)files program:(XTProgramNode *)program;
+// A class's and a protocol's interface records, as `classes`, `protocols` and
+// `bindable` write them, and a JSON value written canonically: what a client
+// compares with a library's `bindable` (#1762).
++ (NSDictionary*)dictForClass:(XTClassDeclNode*)c;
++ (NSDictionary*)dictForProtocol:(XTProtocolDeclNode*)p;
++ (NSString*)canonicalJSON:(id)value;
 // …and which of an xc library's declarations its provided standard-library
 // files made (`stdDecls`, name -> file), kept to those it declares (#1674).
 + (NSString*)json:(NSString*)json withStdDecls:(NSDictionary<NSString*, NSString*>*)candidates;

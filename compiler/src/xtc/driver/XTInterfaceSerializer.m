@@ -138,6 +138,115 @@ static BOOL namesBlockType(NSString *text, NSString *name) {
     return out;
 }
 
+// One class's record as `classes` holds it: its ivars (not the static ones),
+// methods, parent, protocols and the flags below. `bindable` uses the same
+// record (#1762). As the port's IfaceWrite.classDecl.
++ (NSDictionary *)dictForClass:(XTClassDeclNode *)c {
+    NSMutableArray *ivars = [NSMutableArray array];
+    for (XTVariableDeclNode *v in c.ivars) {
+        // A `static` ivar occupies no instance slot — it is a module
+        // global private to this unit. Emitting it here would insert a
+        // phantom field into every importer's layout and shift every
+        // ivar after it.
+        if (v.isStatic) continue;
+        [ivars addObject:@{ @"name": v.varName ?: @"",
+                            @"type": v.declaredType.displayName ?: @"void" }];
+    }
+    NSMutableArray *methods = [NSMutableArray array];
+    for (XTMethodDeclNode *m in c.methods) [methods addObject:[self dictForMethod:m inClass:c.className]];
+    // XG-NIB designable surface: the `outlet` fields and `:action`
+    // methods Rocks reflects on to offer connections and validate wires.
+    NSMutableArray *outlets = [NSMutableArray array];
+    for (XTVariableDeclNode *v in c.ivars) {
+        if (!v.isOutlet) continue;
+        [outlets addObject:@{ @"name": v.varName ?: @"",
+                              @"type": v.declaredType.displayName ?: @"void" }];
+    }
+    NSMutableArray *actions = [NSMutableArray array];
+    for (XTMethodDeclNode *m in c.methods) {
+        if (!m.isAction) continue;
+        NSString *senderType = m.parameters.firstObject.paramType.displayName ?: @"Object@";
+        [actions addObject:@{ @"name": m.methodName ?: @"",
+                              @"sender": senderType }];
+    }
+    NSMutableDictionary *cd = [@{ @"name":      c.className ?: @"",
+                                 @"parent":    c.parentName ?: @"",
+                                 @"protocols": c.protocolNames ?: @[],
+                                 @"ivars":     ivars,
+                                 @"methods":   methods } mutableCopy];
+    // A class this module instantiates. A client that only calls its
+    // static methods would otherwise run the INSTANCE init on the
+    // class's static block before the first call (the static-class
+    // idiom's guard, which skips instantiated classes but could not
+    // tell): Bignum.init's virtual setZero() called through that
+    // block's empty vtable, in every split-built compiler file that
+    // signs. Written only when true, so no other interface changes.
+    if (c.usedByNew)
+        cd[@"instantiated"] = @YES;
+    // A class whose $dealloc this module defines, written or
+    // generated (#1707): a client references it rather than
+    // generating its own. Only when true.
+    if (c.hasDealloc)
+        cd[@"dealloc"] = @YES;
+    if (outlets.count || actions.count) {
+        cd[@"designable"] = @YES;
+        cd[@"outlets"]    = outlets;
+        cd[@"actions"]    = actions;
+    }
+    return cd;
+}
+
++ (NSString*)canonicalJSON:(id)value {
+    NSMutableString *out = [NSMutableString string];
+    appendCanonicalJSON(out, value);
+    return out;
+}
+
+// A protocol's interface record: its name and methods. `protocols` and
+// `bindable` write it (#1762). As the port's IfaceWrite.classDecl(…, false).
++ (NSDictionary *)dictForProtocol:(XTProtocolDeclNode *)p {
+    NSMutableArray *methods = [NSMutableArray array];
+    for (XTMethodDeclNode *m in p.methods) [methods addObject:[self dictForMethod:m inClass:nil]];
+    return @{ @"name": p.protocolName ?: @"", @"methods": methods };
+}
+
+// An xc library's interface: the standard-library files it compiles as its
+// own copies (the prelude, the kept-as-source ones), whose method bodies it
+// exports, each with the classes and the protocols it declares (`bindable`,
+// file name -> {classes, protocols}). A client built from other sources of one
+// compares its own declarations with these, and where they agree binds the
+// library's bodies (#1762). An instantiation (`Name$T`) is each image's own
+// and is left out. As the port's withBindable.
++ (NSString*)json:(NSString*)json withBindable:(NSSet<NSString*>*)files program:(XTProgramNode *)program {
+    if (!files.count || ![json hasPrefix:@"{"]) return json;
+    NSString* cwd = [[NSFileManager defaultManager] currentDirectoryPath];
+    NSMutableDictionary<NSString*, NSDictionary*>* perFile = [NSMutableDictionary dictionary];
+    for (XTASTNode* d in program.declarations) {
+        BOOL proto = [d isKindOfClass:[XTProtocolDeclNode class]];
+        if (![d isKindOfClass:[XTClassDeclNode class]] && !proto) continue;
+        NSString* name = proto ? ((XTProtocolDeclNode*)d).protocolName : ((XTClassDeclNode*)d).className;
+        if (!name.length || [name containsString:@"$"]) continue;
+        NSString* df = d.location.filename;
+        if (!df.length) continue;
+        NSString* abs = [(df.isAbsolutePath ? df : [cwd stringByAppendingPathComponent:df]) stringByStandardizingPath];
+        if (![files containsObject:abs]) continue;
+        NSString* key = abs.lastPathComponent;
+        if (!perFile[key]) perFile[key] = @{ @"classes": [NSMutableArray array], @"protocols": [NSMutableArray array] };
+        if (proto)
+            [perFile[key][@"protocols"] addObject:[self dictForProtocol:(XTProtocolDeclNode*)d]];
+        else
+            [perFile[key][@"classes"] addObject:[self dictForClass:(XTClassDeclNode*)d]];
+    }
+    if (!perFile.count) return json;
+    NSData* data = [json dataUsingEncoding:NSUTF8StringEncoding];
+    NSMutableDictionary* root = [[NSJSONSerialization JSONObjectWithData:data options:NSJSONReadingMutableContainers error:nil] mutableCopy];
+    if (!root) return json;
+    root[@"bindable"] = perFile;
+    NSMutableString *out = [NSMutableString string];
+    appendCanonicalJSON(out, root);
+    return out;
+}
+
 + (NSString*)json:(NSString*)json withProvides:(NSArray<NSString*>*)names
 {
     if (!names.count || !json.length)
@@ -388,58 +497,7 @@ static BOOL namesBlockType(NSString *text, NSString *name) {
             // different rule for the same decision — spelled explicitly on
             // both sides now, because a contract spelled two ways drifts).
             if ([c.className containsString:@"$"]) continue;
-            NSMutableArray *ivars = [NSMutableArray array];
-            for (XTVariableDeclNode *v in c.ivars) {
-                // A `static` ivar occupies no instance slot — it is a module
-                // global private to this unit. Emitting it here would insert a
-                // phantom field into every importer's layout and shift every
-                // ivar after it.
-                if (v.isStatic) continue;
-                [ivars addObject:@{ @"name": v.varName ?: @"",
-                                    @"type": v.declaredType.displayName ?: @"void" }];
-            }
-            NSMutableArray *methods = [NSMutableArray array];
-            for (XTMethodDeclNode *m in c.methods) [methods addObject:[self dictForMethod:m inClass:c.className]];
-            // XG-NIB designable surface: the `outlet` fields and `:action`
-            // methods Rocks reflects on to offer connections and validate wires.
-            NSMutableArray *outlets = [NSMutableArray array];
-            for (XTVariableDeclNode *v in c.ivars) {
-                if (!v.isOutlet) continue;
-                [outlets addObject:@{ @"name": v.varName ?: @"",
-                                      @"type": v.declaredType.displayName ?: @"void" }];
-            }
-            NSMutableArray *actions = [NSMutableArray array];
-            for (XTMethodDeclNode *m in c.methods) {
-                if (!m.isAction) continue;
-                NSString *senderType = m.parameters.firstObject.paramType.displayName ?: @"Object@";
-                [actions addObject:@{ @"name": m.methodName ?: @"",
-                                      @"sender": senderType }];
-            }
-            NSMutableDictionary *cd = [@{ @"name":      c.className ?: @"",
-                                         @"parent":    c.parentName ?: @"",
-                                         @"protocols": c.protocolNames ?: @[],
-                                         @"ivars":     ivars,
-                                         @"methods":   methods } mutableCopy];
-            // A class this module instantiates. A client that only calls its
-            // static methods would otherwise run the INSTANCE init on the
-            // class's static block before the first call (the static-class
-            // idiom's guard, which skips instantiated classes but could not
-            // tell): Bignum.init's virtual setZero() called through that
-            // block's empty vtable, in every split-built compiler file that
-            // signs. Written only when true, so no other interface changes.
-            if (c.usedByNew)
-                cd[@"instantiated"] = @YES;
-            // A class whose $dealloc this module defines, written or
-            // generated (#1707): a client references it rather than
-            // generating its own. Only when true.
-            if (c.hasDealloc)
-                cd[@"dealloc"] = @YES;
-            if (outlets.count || actions.count) {
-                cd[@"designable"] = @YES;
-                cd[@"outlets"]    = outlets;
-                cd[@"actions"]    = actions;
-            }
-            [classes addObject:cd];
+            [classes addObject:[self dictForClass:c]];
         } else if ([d isKindOfClass:[XTStructDeclNode class]]) {
             // Structs are part of the API just as much as classes are: a library that
             // takes `XGRect` in a method signature is unusable without the type. They
@@ -527,9 +585,7 @@ static BOOL namesBlockType(NSString *text, NSString *name) {
             // Another library's protocol, imported: a client that wants it
             // imports the library that owns it (bug 443).
             if (p.isExternal) continue;
-            NSMutableArray *methods = [NSMutableArray array];
-            for (XTMethodDeclNode *m in p.methods) [methods addObject:[self dictForMethod:m inClass:nil]];
-            [protocols addObject:@{ @"name": p.protocolName ?: @"", @"methods": methods }];
+            [protocols addObject:[self dictForProtocol:p]];
         } else if ([d isKindOfClass:[XTEnumDeclNode class]]) {
             XTEnumDeclNode *e = (XTEnumDeclNode *)d;
             // `$imported_constants` is the synthesised bucket holding the enum

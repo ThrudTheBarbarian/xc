@@ -759,6 +759,11 @@ int main(int argc, const char* argv[])
                                                               stdState:(opts.emitLib ? driver.stdStateHash : nil)
                                                              stdHashes:(opts.emitLib ? driver.stdStateHashes : nil)
                                                                defines:(opts.emitLib ? driver.ownDefines : nil)];
+                // An xc library: its bindable standard-library files' classes
+                // (#1762). As the port.
+                if (json.length && opts.emitLib && driver.bindableFiles.count)
+                    json = [XTInterfaceSerializer json:json withBindable:driver.bindableFiles
+                                               program:driver.analyzedProgram];
                 // An xc library: the standard-library files it provides (#1695).
                 if (json.length && !opts.runtimeMembersFile.length && driver.providedFiles.count)
                     json = [XTInterfaceSerializer json:json withProvides:driver.providedFiles];

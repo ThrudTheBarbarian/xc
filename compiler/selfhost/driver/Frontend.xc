@@ -1678,6 +1678,11 @@ class FeOptions
         if (boundFiles.count() > (u32)0)
             stdBound.add((Hashable*)String.withCString("__xtc_inflight_err"));
         Set* stdExport = new Set();
+        // The standard-library files this library compiles as its own copies
+        // (the prelude, the kept-as-source ones): their classes go in the
+        // interface's `bindable`, so a client built from other sources can bind
+        // the library's bodies where their declarations agree (#1762).
+        Set* bindFiles = (Set*)0;
         String* stdState = (String*)0;
         Map* stdHashes = (Map*)0;        // …and each of those files' hash, by name
         if (o.emitLib())
@@ -1727,6 +1732,7 @@ class FeOptions
                 }
             stdExport = stdStateNames(program, ownFiles);
             stdExport.add((Hashable*)String.withCString("__xtc_inflight_err"));
+            bindFiles = ownFiles;
             }
         // Where each definition came from, for the link's clash check (#663).
         if (o.emitIface())
@@ -1904,6 +1910,8 @@ class FeOptions
             String* j = IfaceWrite.jsonWithState(program, sema.vtable(), pp.ambientFiles(), cImports,
                                                  o.classTable(), pp.stdImports(), stdState, stdHashes,
                                                  o.emitLib() ? pp.ownDefines() : (Array*)0);
+            if (o.emitLib() && bindFiles != (Set*)0)
+                j = IfaceWrite.withBindable(j, program, bindFiles);
             // libRuntime, and an xc library: the standard-library files it
             // provides.
             Array* pv = pp.providedFiles();

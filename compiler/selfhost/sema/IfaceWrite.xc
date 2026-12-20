@@ -789,6 +789,58 @@ class IfaceWrite
         return JsonVal.canonical(out);
     }
 
+    // An xc library's interface: the standard-library files it compiles as its
+    // own copies (the prelude, the kept-as-source ones), whose method bodies it
+    // exports, each with the classes and the protocols it declares, as
+    // `classes` and `protocols` write them (`bindable`, file name ->
+    // {classes, protocols}). A client built from other sources of one of them
+    // compares its own declarations with these, and where they agree binds the
+    // library's bodies rather than compiling its own (#1762). An instantiation
+    // (`Name$T`) is each image's own and is left out.
+    static String* withBindable(String* json, Node* program, Set* files)
+    {
+        if (files == (Set*)0 || files.count() == (u32)0 || !json.hasPrefix(String.withCString("{")))
+            return json;
+        Map* classesOf = new Map();
+        Map* protosOf = new Map();
+        Array* keys = new Array();
+        for (u32 i = (u32)0; i < program.kidCount(); i = i + (u32)1) {
+            Node* d = program.kid(i);
+            String* f = d.file();
+            bool proto = d.kind() == (u16)nkProtocolDecl;
+            if (f == (String*)0 || !files.contains((Hashable*)f) || (d.kind() != (u16)nkClassDecl && !proto))
+                continue;
+            if (d.name() == (String*)0 || d.name().indexOfByte((u8)'$') != (u32)$FFFFFFFF)
+                continue;
+            u32 slash = f.lastIndexOfByte((u8)'/');
+            String* key = slash == (u32)$FFFFFFFF ? f : f.substringFromByte(slash + (u32)1);
+            if (classesOf.get((Hashable*)key) == (Object*)0) {
+                classesOf.set((Hashable*)key, (Object*)new String());
+                protosOf.set((Hashable*)key, (Object*)new String());
+                keys.add((Object*)key);
+            }
+            String* s = (String*)(proto ? protosOf : classesOf).get((Hashable*)key);
+            if (s.byteLength() > (u32)0)
+                s.appendCString(", ");
+            IfaceWrite.classDecl(s, d, !proto);
+        }
+        if (keys.count() == (u32)0)
+            return json;
+        String* out = String.withCString("{\"bindable\": {");
+        for (u32 i = (u32)0; i < keys.count(); i = i + (u32)1) {
+            String* k = (String*)keys.get(i);
+            if (i > (u32)0) out.appendCString(", ");
+            out.appendFormat("\"%s\": {\"classes\": [", IfaceWrite.esc(k).cString());
+            out.append((String*)classesOf.get((Hashable*)k));
+            out.appendCString("], \"protocols\": [");
+            out.append((String*)protosOf.get((Hashable*)k));
+            out.appendCString("]}");
+        }
+        out.appendCString("},");
+        out.append(json.substringFromByte((u32)1));
+        return JsonVal.canonical(out);
+    }
+
     // An xc library's interface: which of its declarations come from the
     // standard-library files it provides (`stdDecls`, name -> file), out of
     // `candidates`, kept to those the interface declares. A client sees one

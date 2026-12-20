@@ -52,6 +52,9 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, readonly, nullable) NSArray<NSString *> *ownDefines;
 // Building libRuntime: the runtime files the unit took in (its `provides`).
 @property (nonatomic, readonly, nullable) NSArray<NSString *> *providedFiles;
+// A library build: the standard-library files it compiles as its own copies,
+// whose classes go in the interface's `bindable` (#1762). As the port.
+@property (nonatomic, readonly, nullable) NSSet<NSString *> *bindableFiles;
 // …and each spelling of one of an xc library's own standard-library files ->
 // its name, by which its interface says where a declaration came from (#1674).
 @property (nonatomic, readonly, nullable) NSDictionary<NSString *, NSString *> *runtimeFileNames;

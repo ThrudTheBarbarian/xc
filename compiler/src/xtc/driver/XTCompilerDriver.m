@@ -410,6 +410,7 @@ static NSArray<NSString*>* stdOwnNames(NSArray<NSString*>* imports, NSSet<NSStri
                 }
             }
         exportNames = [stdStateNamesIn(ast, own) setByAddingObject:@"__xtc_inflight_err"];
+        _bindableFiles = [own copy];
         }
     for (XTIRSymbol* sym in mod.symbols)
         {
