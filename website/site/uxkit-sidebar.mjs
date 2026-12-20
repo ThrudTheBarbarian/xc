@@ -54,6 +54,7 @@ export default {
 				{ label: 'UXSegmentedControl', slug: 'compiler/api/uxkit/uxsegmentedcontrol' },
 				{ label: 'UXSlider', slug: 'compiler/api/uxkit/uxslider' },
 				{ label: 'UXSplitView', slug: 'compiler/api/uxkit/uxsplitview' },
+				{ label: 'UXFoldView', slug: 'compiler/api/uxkit/uxfoldview' },
 				{ label: 'UXFormatBar', slug: 'compiler/api/uxkit/uxformatbar' },
 				{ label: 'UXFindBar', slug: 'compiler/api/uxkit/uxfindbar' },
 				{ label: 'UXFormatPanels', slug: 'compiler/api/uxkit/uxformatpanels' },

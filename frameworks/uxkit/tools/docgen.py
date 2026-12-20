@@ -22,7 +22,7 @@ GROUPS = {
         "UXRadioGroup", "UXTextField", "UXSlider", "UXStepper", "UXPopUpButton",
         "UXSegmentedControl", "UXProgressBar", "UXTableView", "UXOutlineView",
         "UXCollectionView", "UXScrollView", "UXSplitView", "UXTabView", "UXToolbar",
-        "UXComboBox", "UXDatePicker", "UXTimePicker", "UXColorPanel", "UXColorList", "UXBreadcrumb",
+        "UXComboBox", "UXDatePicker", "UXTimePicker", "UXFoldView", "UXDisclosure", "UXColorPanel", "UXColorList", "UXBreadcrumb",
         "UXViewTree", "UXResponder", "UXRule", "UXRuleEditor", "UXSearchField", "UXMesh", "UXModelView", "UXAxes3D",
         "UXMap", "UXMapView"],
     "Application & windows": ["UXApplication", "UXAccessibility", "UXWindow", "UXMenu", "UXMenuBar", "UXShortcuts", "UXShortcutEditor", "UXAlert",

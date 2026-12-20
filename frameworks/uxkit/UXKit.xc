@@ -66,6 +66,7 @@ i32 UXK_ABI_SYM(void)
 // Backend-specific files come in only through UXPlatform, for the target being built: a driver
 // names its platform's system libraries, which do not exist elsewhere.  UXBoot is test scaffolding.
 #import "UXAnimation.xc"
+#import "UXFoldView.xc"
 #import "UXBreadcrumb.xc"
 #import "UXCollectionView.xc"
 #import "UXColor.xc"
