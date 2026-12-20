@@ -616,7 +616,15 @@ static BOOL namesBlockType(NSString *text, NSString *name) {
         // RunLoop wake hook set by a library, called by the client's post,
         // crashed). So its slots are published as the prelude's are.
         BOOL blockBase = [rest hasPrefix:@"Blk$"];
-        if (!owned && (blockBase || [rest rangeOfString:@"$"].location == NSNotFound))
+        // The test is on the class and method name, not the whole label: an
+        // overload's label carries its parameter types after `__`
+        // (`Bundle_dataForResourceWithSourceUrl__pCString_..._pCBlk$void$u32$Data$P`),
+        // and a block parameter's type has `$` in it. The label was taken for a
+        // generated class's and its slot left out, where the shipped compiler,
+        // which tests the class name, kept it.
+        NSRange params = [rest rangeOfString:@"__"];
+        NSString *head = params.location == NSNotFound ? rest : [rest substringToIndex:params.location];
+        if (!owned && (blockBase || [head rangeOfString:@"$"].location == NSNotFound))
             ambientSlots[label] = methodSlots[label];
 
     }
