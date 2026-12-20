@@ -353,6 +353,39 @@ static NSString* XTPackSpelling(NSString* text0)
 
 @implementation XTDiagnosticEngine
 
+static NSMutableDictionary<NSString*, NSArray<NSString*>*>* gHiddenHints;
+
++ (void)noteHiddenName:(NSString*)name file:(NSString*)file library:(NSString*)library
+    {
+    if (!gHiddenHints)
+        gHiddenHints = [NSMutableDictionary dictionary];
+    if (!gHiddenHints[name])
+        gHiddenHints[name] = @[ file, library ];
+    }
+
++ (NSString*)withHiddenHint:(NSString*)message
+    {
+    if (!gHiddenHints.count || !message)
+        return message;
+    for (NSString* head in @[ @"Undefined identifier '", @"Unknown type '", @"`new` on unknown type '", @"Unknown parent class '" ])
+        {
+        NSRange r = [message rangeOfString:head];
+        if (r.location == NSNotFound)
+            continue;
+        NSUInteger b = NSMaxRange(r);
+        NSRange q = [message rangeOfString:@"'" options:0 range:NSMakeRange(b, message.length - b)];
+        if (q.location == NSNotFound || q.location == b)
+            return message;
+        NSString* name = [message substringWithRange:NSMakeRange(b, q.location - b)];
+        NSArray<NSString*>* v = gHiddenHints[name];
+        if (!v)
+            return message;
+        return [NSString stringWithFormat:@"%@: %@ is in %@, which %@ uses privately; #import \"%@\" to use it here",
+                                          message, name, v[0], v[1], v[0]];
+        }
+    return message;
+    }
+
 /****************************************************************************\
 |* Initialise an empty diagnostic engine with no stored diagnostics.
 |* @return  A fresh diagnostic engine instance.
@@ -619,6 +652,8 @@ static NSString* XTPackSpelling(NSString* text0)
         // harness reads it from the diagnostic to tally the remaining gaps;
         // the user is told what was not supported, not the marker (bug 556).
         NSString* shown = [d.message hasPrefix:@"ABANDON|"] ? [d.message substringFromIndex:8] : d.message;
+        // A name a library keeps to itself: say which file to import (#1674).
+        shown = [XTDiagnosticEngine withHiddenHint:shown];
         fprintf(stderr, "%s%s:%s %s%s:%s %s\n",
                 bold, d.location.description.UTF8String, reset,
                 levelColor, levelStr.UTF8String, reset,

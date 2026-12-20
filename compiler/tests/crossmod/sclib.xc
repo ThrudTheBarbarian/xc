@@ -1,5 +1,5 @@
 // sclib.xc — a library that uses Number and exports a class of its own.
-// Its client (scclient.xc) sees Number only through this library.
+// Its client (scclient.xc) calls Number's code in this library.
 #import "Stdio.xc"
 #import "Number.xc"
 

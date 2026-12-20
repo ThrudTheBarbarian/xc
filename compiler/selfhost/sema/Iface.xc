@@ -463,6 +463,9 @@ class JsonVal
     // The standard-library files the unit imports that a library provides
     // (Preprocessor.requestedProvided), for every interface read after.
     static Set* _requestedStd;
+    // Each hidden declaration's name -> "<file>\t<library>", from every
+    // interface read, for the hint an error naming it gets (#1674).
+    static Map* _hiddenHints;
 
     void init(void)
         {
@@ -1217,6 +1220,76 @@ class JsonVal
         return best;
         }
 
+    // Records where each of an interface's hidden declarations lives, for
+    // hintFor: the file, by `stdDecls`, and the library, by its file's name
+    // without the extension. The first library read keeps a name.
+    static void noteHidden(JsonVal* root, Set* hidden, String* source)
+        {
+        if (hidden.count() == (u32)0)
+            return;
+        if (_hiddenHints == (Map*)0)
+            _hiddenHints = new Map();
+        JsonVal* sd = root.member((u8*)"stdDecls");
+        String* lib = source == (String*)0 ? String.withCString("a library") : source.deletingPathExtension();
+        for (u32 i = (u32)0; sd != (JsonVal*)0 && i < sd._keys.count(); i = i + (u32)1)
+            {
+            String* n = (String*)sd._keys.get(i);
+            JsonVal* f = (JsonVal*)sd._items.get(i);
+            if (f.kind() != (u8)3 || !hidden.contains((Hashable*)n) || _hiddenHints.get((Hashable*)n) != (Object*)0)
+                continue;
+            String* v = String.withString(f.asStr());
+            v.appendCString("\t");
+            v.append(lib);
+            _hiddenHints.set((Hashable*)n, (Object*)v);
+            }
+        }
+
+    // An error that names a declaration a library keeps to itself, with how
+    // to see it (#1674): "Undefined identifier 'Number'" (or "Unknown type
+    // 'Number'", "`new` on unknown type 'Number'", "Unknown parent class
+    // 'Number'") ends with ": Number is in Number.xc, which libSCLib uses
+    // privately; #import "Number.xc" to use it here". Any other message is
+    // returned as it is.
+    static String* withHint(String* msg)
+        {
+        if (_hiddenHints == (Map*)0 || msg == (String*)0)
+            return msg;
+        u8* heads[4];
+        heads[0] = (u8*)"Undefined identifier '"; heads[1] = (u8*)"Unknown type '"; heads[2] = (u8*)"`new` on unknown type '";
+        heads[3] = (u8*)"Unknown parent class '";
+        for (u32 h = (u32)0; h < (u32)4; h = h + (u32)1)
+            {
+            String* head = String.withCString(heads[h]);
+            u32 at = msg.byteIndexOf(head);
+            if (at == String.notFound())
+                continue;
+            u32 b = at + head.byteLength();
+            u32 e = b;
+            while (e < msg.byteLength() && msg.byteAt(e) != (u8)39)
+                e = e + (u32)1;
+            if (e >= msg.byteLength() || e == b)
+                return msg;
+            String* name = msg.substringBytes(b, e - b);
+            String* v = (String*)_hiddenHints.get((Hashable*)name);
+            if (v == (String*)0)
+                return msg;
+            u32 tab = v.byteIndexOf(String.withCString("\t"));
+            String* file = v.substringBytes((u32)0, tab);
+            String* out = String.withString(msg);
+            out.appendCString(": ");
+            out.append(name);
+            out.appendCString(" is in ");
+            out.append(file);
+            out.appendCString(", which ");
+            out.append(v.substringFromByte(tab + (u32)1));
+            out.appendCString(" uses privately; #import \"");
+            out.append(file);
+            out.appendCString("\" to use it here");
+            return out;
+            }
+        return msg;
+        }
+
     // Whether a record is one this unit does not see.
     bool hides(JsonVal* r, u8* key)
         {
@@ -1279,6 +1352,7 @@ class JsonVal
         im._text = text;
         im._source = path.lastPathComponent();
         im._hidden = IfaceImport.hiddenStd(root);
+        IfaceImport.noteHidden(root, im._hidden, im._source);
         // Types first: a class field, a method signature or a function may name
         // an imported struct, enum or alias, and every one of them must exist
         // before anything that uses it.

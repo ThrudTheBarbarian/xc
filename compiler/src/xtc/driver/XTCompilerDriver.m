@@ -2160,6 +2160,7 @@ static NSString* libraryAbiId(NSString* output)
         NSArray<XTASTNode*>* libDecls =
             [XTInterfaceImporter declarationsFromJSON:json
                                         intoTypeTable:tt];
+        [XTInterfaceImporter noteHiddenFromJSON:json library:xtcLibPaths[li].lastPathComponent];
         // …and which library declared each class, which a redefinition of it
         // names (#1697). As the port.
         for (XTASTNode* d in libDecls)

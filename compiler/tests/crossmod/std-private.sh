@@ -13,6 +13,8 @@
 #              side calls its own class (before, it was refused).
 #   stpuse     imports Sha512.xc itself: it sees the library's class and
 #              uses the library's copy (no Sha512 code of its own).
+#   stpnoimp   names Sha512 without importing Sha512.xc: refused, and the
+#              error says to import Sha512.xc, which libStpLib uses privately.
 #   stppubown  a class of its own named Sha512 against libStpPub, whose API
 #              names Sha512: still refused, naming the library.
 #
@@ -74,6 +76,12 @@ matrix() {  # <target> <lib extension, with its dot, or nothing> <exe suffix> <r
                 local want=$WANT_OWN; [ $p = stpuse ] && want=$WANT_USE
                 [ "$got" = "$want" ] || { bad "$arch lib=$L app=$A, $p:"; echo "$got" | sed 's/^/        /'; }
             done
+            if ( cd "$d" && "$BIN/$A" -A "$arch" -H "$(homefor "$arch")" -q -L . -o "stpnoimp$ext" "$T/stpnoimp.xc" ) >"$d/noimp.err" 2>&1; then
+                bad "$arch lib=$L app=$A: stpnoimp built, but it names Sha512 without importing Sha512.xc"
+            else
+                sed 's/\x1b\[[0-9;]*m//g' "$d/noimp.err" | grep -qF "error: Undefined identifier 'Sha512': Sha512 is in Sha512.xc, which libStpLib uses privately; #import \"Sha512.xc\" to use it here" \
+                    || { bad "$arch lib=$L app=$A: stpnoimp's refusal does not say to import Sha512.xc"; sed 's/^/        /' "$d/noimp.err"; }
+            fi
             if ( cd "$d" && "$BIN/$A" -A "$arch" -H "$(homefor "$arch")" -q -L . -o "stppubown$ext" "$T/stppubown.xc" ) >"$d/pub.err" 2>&1; then
                 bad "$arch lib=$L app=$A: stppubown built, but libStpPub's API names Sha512"
             else

@@ -139,8 +139,14 @@ them. A client sees one of them only when:
 - the client imports that file itself (`#import "Sha512.xc"`), or a file that imports it.
   It then uses the library's copy, as above.
 
-Any other class stays out of the client's scope, so a client can have a class of its own
-with the same name. A library that hashes with `Sha512` inside does not stop its client
+Any other class stays out of the client's scope. A client that names one without importing
+its file is told which file to import:
+
+```
+error: Undefined identifier 'Sha512': Sha512 is in Sha512.xc, which libStpLib uses privately; #import "Sha512.xc" to use it here
+```
+
+So a client can also have a class of its own with the same name. A library that hashes with `Sha512` inside does not stop its client
 from writing a `Sha512` class: each calls its own. A class the library's API does name is
 the library's in the client too, and a client class of that name is refused, naming the
 library:

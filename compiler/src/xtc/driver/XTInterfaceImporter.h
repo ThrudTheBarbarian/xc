@@ -63,6 +63,11 @@ NS_ASSUME_NONNULL_BEGIN
 + (NSArray<XTASTNode*>*)declarationsFromJSON:(NSString*)json
                                intoTypeTable:(XTTypeTable*)tt;
 
+// Records the declarations a library's interface keeps from this unit
+// (#1674) with XTDiagnosticEngine, so an error naming one says which file to
+// import. `library` is the library's file name.
++ (void)noteHiddenFromJSON:(NSString*)json library:(NSString*)library;
+
 @end
 
 NS_ASSUME_NONNULL_END

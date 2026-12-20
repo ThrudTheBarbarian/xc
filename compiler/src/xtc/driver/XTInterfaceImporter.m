@@ -1,4 +1,5 @@
 #import "XTInterfaceImporter.h"
+#import "XTDiagnosticEngine.h"
 #import "XTASTNode.h"
 #import "XTDeclNodes.h"
 #import "XTType.h"
@@ -760,6 +761,24 @@ static NSMutableSet<NSString*>* sUnresolved = nil;
         if ([key hasPrefix:[NSString stringWithFormat:@"_cls_%@_", c]] && (!best || c.length > best.length))
             best = c;
     return best;
+    }
+
++ (void)noteHiddenFromJSON:(NSString*)json library:(NSString*)library
+    {
+    NSData* jd = [json dataUsingEncoding:NSUTF8StringEncoding];
+    NSDictionary* root = jd ? [NSJSONSerialization JSONObjectWithData:jd options:0 error:NULL] : nil;
+    if (![root isKindOfClass:[NSDictionary class]])
+        return;
+    NSSet<NSString*>* hidden = [self hiddenStdIn:root];
+    if (!hidden.count)
+        return;
+    NSDictionary* sd = [root[@"stdDecls"] isKindOfClass:[NSDictionary class]] ? root[@"stdDecls"] : @{};
+    NSString* lib = library.length ? library.stringByDeletingPathExtension : @"a library";
+    // A name comes once in an interface, so the order here does not matter;
+    // across libraries the first one read keeps it.
+    for (NSString* n in [sd.allKeys sortedArrayUsingSelector:@selector(compare:)])
+        if ([hidden containsObject:n] && [sd[n] isKindOfClass:[NSString class]])
+            [XTDiagnosticEngine noteHiddenName:n file:sd[n] library:lib];
     }
 
 + (NSDictionary*)slotsFromJSON:(NSString*)json

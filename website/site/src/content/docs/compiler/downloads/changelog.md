@@ -3,6 +3,23 @@ title: ChangeLog
 description: Release notes for the xcc toolchain, with bug fixes and new features per version.
 ---
 
+## Version 1.1.1
+
+Everything since 1.1.
+
+### Changed
+
+- **A library's own use of a standard-library class stays its own** (#1674).
+  A program sees a class, function or type from a standard-library file its
+  library uses only when the program imports that file itself, or reaches the
+  declaration through the library's own API (a superclass, a field, a
+  parameter or a result). A program that named such a class without
+  importing its file, `Number` from a library that imports `Number.xc`, now
+  gets "Undefined identifier 'Number': Number is in Number.xc, which libX
+  uses privately; #import "Number.xc" to use it here". Add the import: the
+  program still uses the library's copy of the class. A class of the
+  program's own may now share a name with one its library keeps to itself.
+
 ## Version 1.1 — C in the browser, constant-time code, pointers into arrays of instances, and a checked library ABI
 
 Everything since 1.0.4.

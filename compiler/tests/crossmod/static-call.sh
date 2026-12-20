@@ -4,7 +4,8 @@
 #
 #   bash tests/crossmod/static-call.sh
 #
-# libSCLib imports Number; its client (scclient.xc) never imports Number.xc and
+# libSCLib imports Number, so it provides Number.xc: its client (scclient.xc)
+# imports the file too, for the name, and binds the library's copy when it
 # calls `Number.with(...)`. The call runs Number's static-init guard inside the
 # library, with the library's flag still clear: the client's own guard sets the
 # client's copy of the flag. On arm64 and x86_64 the guard hoisted to the entry

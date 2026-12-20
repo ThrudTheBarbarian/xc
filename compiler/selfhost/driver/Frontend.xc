@@ -1980,6 +1980,8 @@ class FeOptions
         {
         // A small float's canonical type name as the source writes it.
         msg = Types.packSpelling(msg);
+        // A name a library keeps to itself: say which file to import (#1674).
+        msg = IfaceImport.withHint(msg);
         String* bold = String.withCString("\x1b[1m");
         String* red = String.withCString("\x1b[1;31m");
         String* green = String.withCString("\x1b[1;32m");

@@ -1,7 +1,10 @@
-// scclient.xc — static calls into a class the client knows only through a
-// library: Number comes from libSCLib's interface, not from Number.xc.
+// scclient.xc — static calls into a class whose code is in a library:
+// libSCLib provides Number.xc, so the client's import of it binds the
+// library's copy rather than compiling its own. The client names Number
+// itself (libSCLib's API does not), so it imports the file it uses.
 // The first call is the one that runs Number's static init in the library.
 #import <SCLib>
+#import "Number.xc"
 #import "Stdio.xc"
 
 void main(void)

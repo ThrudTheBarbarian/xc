@@ -253,6 +253,22 @@ NSArray<NSString*>* XTWarningCategoryAllNames(void);
 // The warnings from `mark` on ahead of the errors and notes, each in order.
 - (void)warningsFirstFrom:(NSUInteger)mark;
 
+/****************************************************************************\
+|* A declaration a library keeps to itself (#1674): its name, the standard-
+|* library file that declares it and the library. The first library noted
+|* keeps a name. An error that names it says which file to import.
+\****************************************************************************/
++ (void)noteHiddenName:(NSString*)name file:(NSString*)file library:(NSString*)library;
+
+/****************************************************************************\
+|* An error naming Number ("Undefined identifier 'Number'", "Unknown type
+|* 'Number'", "Unknown parent class 'Number' ...") ending with
+|* ": Number is in Number.xc, which libSCLib uses privately; #import
+|* "Number.xc" to use it here" when Number is such a name; any other
+|* message as it is. As the port's IfaceImport.withHint.
+\****************************************************************************/
++ (NSString*)withHiddenHint:(NSString*)message;
+
 @end
 
 NS_ASSUME_NONNULL_END
