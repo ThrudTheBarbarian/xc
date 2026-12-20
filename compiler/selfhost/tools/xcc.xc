@@ -1500,6 +1500,35 @@ u64 machoLe(u8* b, u32 at, u32 n)
     return v;
 }
 
+void machoImageEndError(u64 end)
+{
+    Stdio.printf("xcc: error: the program's code and global data reach 0x%llx, past 0x%llx: too close "
+                 "to the shared library region macOS and iOS map at 6 GB, so it could not start. Keep "
+                 "global data under about 1.9 GB here and allocate larger arrays with new T[n] "
+                 "(large globals: #646)\n", end, MACHO_IMAGE_END_LIMIT);
+    driverExit((i32)1);
+}
+
+// The global data counted in 64 bits before allocateBss lays it out with
+// 32-bit offsets (#1780). Past 4 GB an executable's offsets wrapped, and the
+// image-end check below measured the wrapped size; a library had no check at
+// all, and its code reaches its data with adrp, within 4 GB, so it stays under
+// 3.75 GB as on arm64 Linux (#1519).
+bool machoDataFits(Array* commons, SectionBytes* data, Map* syms, u32 textLen, bool lib)
+{
+    u64 end = Arm64Asm.bssEnd64(commons, data, syms);
+    if (lib) {
+        if (end <= (u64)$F0000000) return true;
+        Stdio.printf("xcc: error: the program's global data is %llu bytes; arm64 code reaches its data within 4 GB, "
+                     "so it must stay under 3.75 GB: allocate the largest arrays with new T[n]\n", end);
+        driverExit((i32)1);
+        return false;
+    }
+    if (end <= (u64)$FFFFFFFF) return true;
+    machoImageEndError((u64)$100000000 + (u64)textLen + end);
+    return false;
+}
+
 void checkMachOImageEnd(Data* img)
 {
     if (img == (Data*)0 || img.length() < (u32)32) return;
@@ -1521,11 +1550,7 @@ void checkMachOImageEnd(Data* img)
         at = at + size;
     }
     if (end <= MACHO_IMAGE_END_LIMIT) return;
-    Stdio.printf("xcc: error: the program's code and global data reach 0x%llx, past 0x%llx: too close "
-                 "to the shared library region macOS and iOS map at 6 GB, so it could not start. Keep "
-                 "global data under about 1.9 GB here and allocate larger arrays with new T[n] "
-                 "(large globals: #646)\n", end, MACHO_IMAGE_END_LIMIT);
-    driverExit((i32)1);
+    machoImageEndError(end);
 }
 
 void checkSystemImports(DriverOptions* d, MachO* m)
@@ -6046,6 +6071,7 @@ void linkObjectsArm64(DriverOptions* d)
                                         as.dataSyms(), fixups, d.objectInputs(), as);
     u32 miLen = Arm64Asm.appendModInit(as, dataBytes, fixups);
     // After the mod-init tail, so the __bss symbols sit past the data (642).
+    if (!machoDataFits(bssCommons, dataBytes, as.symbols(), as.textBytes().length(), false)) return;
     u32 bssLen = Arm64Asm.allocateBss(bssCommons, dataBytes, as.symbols(), as.dataSyms());
 
     // What the objects `#import <Lib>`ed (their .xtc.needs sidecars), then
@@ -8662,6 +8688,7 @@ void emitModule(DriverOptions* d, IRModule* mod)
             }
         }
         // After the mod-init tail, so the __bss symbols sit past the data (642).
+        if (!machoDataFits(bssCommons, dataBytes, as.symbols(), as.textBytes().length(), d.emitLib())) return;
         u32 bssLen = Arm64Asm.allocateBss(bssCommons, dataBytes, as.symbols(), as.dataSyms());
         MachO* m = new MachO();
         // Every image for -A ios/ios-sim carries the iOS LC_BUILD_VERSION

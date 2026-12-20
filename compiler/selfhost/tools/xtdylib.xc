@@ -127,6 +127,12 @@ void main(void)
         }
 
     // After the mod-init tail, so the __bss symbols sit past the data (642).
+    if (Arm64Asm.bssEnd64(bssCommons, dataBytes, a.symbols()) > (u64)$F0000000)
+        {
+        Stdio.printf("xtdylib: global data past 3.75 GB in the library (#1780)\n");
+        Process.exit((i32)1);
+        return;
+        }
     u32 bssLen = Arm64Asm.allocateBss(bssCommons, dataBytes, a.symbols(), a.dataSyms());
     // Defined HERE, or not exported at all — see the header note. Read after
     // the __bss is allocated: a COMMON (zero-initialised `.comm` storage, such

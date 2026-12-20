@@ -989,6 +989,15 @@ int main(int argc, const char *argv[]) {
                 repartitionObjcSections(mdata, mObjc, msyms, mdataSyms, mfix);
             NSUInteger miLen = appendModInit(as, mdata, mfix, dObjMi, dObjMiFix);
             NSUInteger bssLen = allocateBss(bssCommons, mdata, msyms, mdataSyms);
+            // A library's code reaches its data with adrp, within 4 GB, so its
+            // data stays under 3.75 GB, as on arm64 Linux (#1519, #1780). As
+            // the port's machoDataFits.
+            if ((uint64_t)mdata.length + (uint64_t)bssLen > 0xF0000000ull) {
+                fprintf(stderr, "xcc-ln-arm64: the program's global data is %llu bytes; arm64 code reaches its data "
+                                "within 4 GB, so it must stay under 3.75 GB: allocate the largest arrays with new T[n]\n",
+                        (unsigned long long)((uint64_t)mdata.length + (uint64_t)bssLen));
+                return 1;
+            }
             // Defined here, or not exported. Read after the __bss is allocated:
             // a COMMON (zero-initialised `.comm` storage, such as a library's
             // standard-library state) is defined only from then on.

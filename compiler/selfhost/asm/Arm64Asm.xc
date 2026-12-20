@@ -461,6 +461,24 @@ class Arm64Asm
     // of `data`, aligned as declared (at least 8), in list order. A name the
     // symbol table already defines keeps that definition (a strong def beats a
     // common). Returns the run's length. Mirrors the reference's allocateBss.
+    // Where the commons allocateBss would lay out end, in 64 bits: data's
+    // length plus each common not already defined, aligned as allocateBss
+    // aligns it. allocateBss keeps 32-bit offsets, so past 4 GB they wrapped
+    // and the image held a fraction of its storage, overlapping (#1780); each
+    // caller checks this first.
+    static u64 bssEnd64(Array* commons, SectionBytes* data, Map* symbols)
+    {
+        u64 cursor = (u64)0;
+        for (u32 i = (u32)0; i < commons.count(); i = i + (u32)1) {
+            Array* c = (Array*)commons.get(i);
+            if (symbols.get((Hashable*)c.get((u32)0)) != (Object*)0) continue;
+            u64 al = (u64)1 << (u64)((Number*)c.get((u32)2)).asU32();
+            if (al < (u64)8) al = (u64)8;
+            cursor = ((cursor + al - (u64)1) & ~(al - (u64)1)) + ((Number*)c.get((u32)1)).asU64();
+        }
+        return (u64)data.length() + cursor;
+    }
+
     static u32 allocateBss(Array* commons, SectionBytes* data, Map* symbols, Array* dataSyms)
     {
         u32 cursor = (u32)0;

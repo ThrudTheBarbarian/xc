@@ -96,6 +96,12 @@ void main(void)
         }
 
     // After the mod-init tail, so the __bss symbols sit past the data (642).
+    if (Arm64Asm.bssEnd64(bssCommons, dataBytes, a.symbols()) > (u64)$FFFFFFFF)
+        {
+        Stdio.printf("xtld64: global data past 4 GB in the executable (#1780)\n");
+        Process.exit((i32)1);
+        return;
+        }
     u32 bssLen = Arm64Asm.allocateBss(bssCommons, dataBytes, a.symbols(), a.dataSyms());
     MachO* m = new MachO();
     if (platform != 0)

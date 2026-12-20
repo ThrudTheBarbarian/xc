@@ -2809,11 +2809,12 @@ class MachOSha256
         }
 
     // The page-relative displacement an adrp encodes. VMBASE is page-aligned,
-    // so masking file offsets gives the same answer as masking addresses.
+    // so page numbers of file offsets give the same answer as of addresses.
+    // Pages, not masked offsets: an offset past 2 GB went negative as an i32,
+    // and an adrp to data more than 2 GB away pointed backwards (#1780).
     static void patchAdrp(SectionBytes* txt, u32 off, u32 target, u32 site)
         {
-        i32 d = (i32)(target & ~(u32)$FFF) - (i32)(site & ~(u32)$FFF);
-        i32 imm = d >> (i32)12;
+        i32 imm = (i32)(target >> (u32)12) - (i32)(site >> (u32)12);
         u32 w = rdw(txt, off) & ~(((u32)3 << (u32)29) | ((u32)$7FFFF << (u32)5));
         wrw(txt, off, w | (((u32)imm & (u32)3) << (u32)29) | ((((u32)imm >> (u32)2) & (u32)$7FFFF) << (u32)5));
         }
