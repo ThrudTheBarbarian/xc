@@ -1899,7 +1899,7 @@ class FeOptions
                 libGlobals.add((Hashable*)dg.get(q));
             }
         Set* publicGlobals = new Set();
-        if (o.emitLib())
+        if (o.emitIface())
             for (u32 k = (u32)0; k < program.kidCount(); k = k + (u32)1)
                 if (IfaceWrite.publicGlobal(program.kid(k), pp.ambientFiles()))
                     publicGlobals.add((Hashable*)program.kid(k).name());
@@ -1937,7 +1937,7 @@ class FeOptions
                     }
                 else if (stdExport.contains((Hashable*)sym.name()))
                     sym.setAttr(String.withCString("exported"), true);
-                else if (!vtab && !sym.isExtern() && publicGlobals.contains((Hashable*)sym.name()))
+                else if (o.emitLib() && !vtab && !sym.isExtern() && publicGlobals.contains((Hashable*)sym.name()))
                     sym.setAttr(String.withCString("exported"), true);
                 else if (!vtab && sym.isExtern() && o.target().equals(String.withCString("win64"))
                          && (libGlobals.contains((Hashable*)sym.name())
@@ -1945,12 +1945,14 @@ class FeOptions
                     sym.setAttr(String.withCString("dllimport"), true);
                 }
             // Each public global's load-time check (#1635): a byte the
-            // library exports under a name hashing the global's type as its
+            // module exports under a name hashing the global's type as its
             // interface spells it, which a client that names the global
             // refers to (injectGlobalAbi). Added here, after sema has sized
-            // an unsized array, so the spelling is the interface's.
+            // an unsized array, so the spelling is the interface's. Every
+            // module with an interface defines them, an object (-c) too, so
+            // its clients' references resolve when the objects are linked.
             String* acpu = layoutRow(o).cpu();
-            if (o.emitLib() && (acpu.equals(String.withCString("arm64")) || acpu.equals(String.withCString("x86_64"))
+            if (o.emitIface() && (acpu.equals(String.withCString("arm64")) || acpu.equals(String.withCString("x86_64"))
                                 || acpu.equals(String.withCString("wasm32"))))
                 {
                 Set* stamped = new Set();

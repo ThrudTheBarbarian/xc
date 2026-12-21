@@ -416,7 +416,11 @@ static NSArray<NSString*>* stdOwnNames(NSArray<NSString*>* imports, NSSet<NSStri
     // A library exports its public globals (#1635), the ones its interface
     // records: a zero-initialised one too, which is otherwise a common symbol
     // no export list names. As the port.
-    NSSet<NSString*>* publicGlobals = libraryBuild
+    // Every module with an interface (a library, or an object, -c) defines
+    // the load-time checks below, so its clients' references resolve when
+    // objects are linked too.
+    BOOL emitsIface = libraryBuild || _options.compileOnly || _options.emitIface;
+    NSSet<NSString*>* publicGlobals = emitsIface
         ? [XTInterfaceSerializer publicGlobalNamesIn:ast excludeFiles:self.preludeFiles stdlibFiles:self.stdlibFiles]
         : [NSSet set];
     for (XTIRSymbol* sym in mod.symbols)
@@ -449,7 +453,7 @@ static NSArray<NSString*>* stdOwnNames(NSArray<NSString*>* imports, NSSet<NSStri
                 }
             }
         else if ([exportNames containsObject:sym.name]
-                 || (!vtab && !sym.isExternalGlobal && [publicGlobals containsObject:sym.name]))
+                 || (libraryBuild && !vtab && !sym.isExternalGlobal && [publicGlobals containsObject:sym.name]))
             {
             NSMutableDictionary* a = [sym.attributes mutableCopy] ?: [NSMutableDictionary dictionary];
             a[@"exported"] = @YES;
@@ -471,8 +475,8 @@ static NSArray<NSString*>* stdOwnNames(NSArray<NSString*>* imports, NSSet<NSStri
     // a client that names the global refers to (injectGlobalAbi). Added after
     // sema has sized an unsized array, so the spelling is the interface's. As
     // the port.
-    if (libraryBuild && (_options.useArm64Backend || _options.useX86_64Backend || _options.useWin64Backend
-                         || _options.useWasm32Backend))
+    if (emitsIface && (_options.useArm64Backend || _options.useX86_64Backend || _options.useWin64Backend
+                       || _options.useWasm32Backend))
         {
         NSMutableSet<NSString*>* stamped = [NSMutableSet set];
         for (XTASTNode* d in ast.declarations)

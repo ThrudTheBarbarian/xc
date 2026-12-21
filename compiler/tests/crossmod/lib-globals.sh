@@ -18,7 +18,8 @@
 #
 # Then the load-time check: the library is rebuilt with gSeed a u16. lguse,
 # which names gSeed, is refused when it loads; lgsame, which names only
-# gCount, still runs.
+# gCount, still runs. On arm64 the library is also built as an object (-c)
+# and linked into lguse.
 #
 # Each is a MATRIX (xcc and xcc-xc for each half): the libraries and the
 # programs each pairing makes are compared byte for byte, and the programs run.
@@ -92,14 +93,39 @@ matrix() {  # <target> <lib extension, with its dot, or nothing> <exe suffix> <r
             || bad "$arch lib=$L: xcc's and xcc-xc's programs differ"
     done
     # The load-time check: gSeed becomes a u16 in a rebuilt library.
-    local d="$TMP/$arch/xcc-xc-xcc-xc"
+    local d="$TMP/$arch/xcc-xc-xcc-xc" old
+    old=$(strings "$d"/libLgLib* 2>/dev/null | grep -o '__xcc_global_abi_gSeed_[0-9a-f]*' | head -1)
     sed 's/^u32 gSeed = 7;/u16 gSeed = (u16)7;/' "$T/lglib.xc" > "$TMP/lglib2.xc"
     ( cd "$d" && "$BIN/xcc-xc" --emit-lib -A "$arch" -H "$(homefor "$arch")" -q -o "libLgLib$lx" "$TMP/lglib2.xc" ) 2>"$d/lib2.err" \
         || { bad "$arch: the changed library does not build"; return; }
-    got=$($run "$d" "lguse$ext" 2>&1)
-    [ "$got" = "$WANT_USE" ] && bad "$arch: lguse ran against a library whose gSeed changed type"
+    # Wine starts a program whose import it cannot resolve (it stubs the
+    # import), so win64 shows the check by the names: the old client imports
+    # the old check, which the changed library no longer exports. Windows
+    # refuses that pair at load (STATUS_ENTRYPOINT_NOT_FOUND, checked on
+    # Windows 10).
+    if [ "$arch" = win64 ]; then
+        strings "$d/lguse$ext" | grep -q "$old" || bad "win64: lguse does not import gSeed's check ($old)"
+        strings "$d"/libLgLib* | grep -q "$old" && bad "win64: the changed library still exports gSeed's old check"
+    else
+        got=$($run "$d" "lguse$ext" 2>&1)
+        [ "$got" = "$WANT_USE" ] && bad "$arch: lguse ran against a library whose gSeed changed type"
+    fi
     got=$($run "$d" "lgsame$ext" 2>&1)
     [ "$got" = "$WANT_SAME" ] || { bad "$arch: lgsame, which names only gCount, no longer runs against the changed library"; echo "$got" | sed 's/^/        /' | head -3; }
+}
+
+# The same library as an object (-c), linked into its client: the client
+# imports the object's interface and the object defines each global's check.
+objects() {
+    local c d got
+    for c in xcc xcc-xc; do
+        d="$TMP/obj-$c"; mkdir -p "$d"
+        ( cd "$d" && "$BIN/$c" -q -A arm64 -H "$ROOT" -c -o LgLib.o "$T/lglib.xc" \
+            && "$BIN/$c" -q -A arm64 -H "$ROOT" -L . -o lguse "$T/lguse.xc" -Wl,LgLib.o ) > "$d/err" 2>&1 \
+            || { bad "arm64 objects ($c): lguse does not build against LgLib.o"; sed 's/^/        /' "$d/err" | head -4; continue; }
+        got=$(cd "$d" && ./lguse 2>&1)
+        [ "$got" = "$WANT_USE" ] || { bad "arm64 objects ($c): lguse"; echo "$got" | sed 's/^/        /' | head -3; }
+    done
 }
 
 run_native() { ( cd "$1" && "./$2" ); }
@@ -115,7 +141,8 @@ before=$fail
 case "$(uname -s)-$(uname -m)" in
     Darwin-arm64)
         matrix arm64 .dylib "" run_native
-        [ $fail = $before ] && echo "PASS  arm64: a library's public globals, through its interface" ;;
+        objects
+        [ $fail = $before ] && echo "PASS  arm64: a library's public globals, through its interface, and an object's" ;;
     *)  echo "SKIP  arm64: needs a macOS arm64 host" ;;
 esac
 
