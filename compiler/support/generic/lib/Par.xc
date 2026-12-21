@@ -1717,6 +1717,14 @@ class Par
         return cpus > (i32)0 ? cpus : (i32)1;
         }
 #endif
+#if ARCH_wasm32
+    // One: on wasm32 a block runs on the calling thread (a page has no
+    // worker pool), so ParGemm splits nothing (#1363).
+    static i32 threads(void)
+        {
+        return (i32)1;
+        }
+#endif
     }
 #endif
 

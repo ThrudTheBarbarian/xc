@@ -13,6 +13,24 @@
 // thread, folded here afterwards in thread order). Each is described to the
 // loader as (address, bytes, copy back?).
 #import "ParDevice.xc"
+
+// A block's matrix kernel (ParGemmGpu's tiles or skinny kernel), through
+// gParWebGpuMM: ParWebGpuTiles where the unit has ParGemmGpu, else none, and
+// the block runs its own kernel. A unit with a matrix product (the driver's
+// PAR_MATMUL) has it, and so does one with ParGemm (Inference's decode,
+// #1363), which sets it on a product's first use.
+class ParWebGpuMM : Object
+    {
+    // The kernel to run in place of the block's, its workgroups at groups,
+    // or 0.
+    u8* kernel(ParChunk* proto, u8* src, ParLayout* l, u8* obj, i64 lo, i64 hi, u32* groups)
+        {
+        return (u8*)0;
+        }
+    }
+
+ParWebGpuMM* gParWebGpuMM;
+
 // The tiled matrix kernel, only in a unit that may have a matrix product
 // (the driver's PAR_MATMUL) and in libRuntime.
 #if PAR_MATMUL
@@ -71,19 +89,17 @@ class ParWebGpu
         bool tiled = false;
         u32 mmGroups = (u32)0;
 #if PAR_MATMUL
-        ParMMDesc* mm = ParGemmGpu.descOf(src);
-        if (mm != (ParMMDesc*)0 && ParGemmGpu.fits(mm, l, obj, lo, hi, (u32)4, (u32)4))
+        ParWebGpuTiles.install();
+#endif
+        if (gParWebGpuMM != (ParWebGpuMM*)0)
             {
-            u8* w = ParGemmGpu.kernel(mm, "wgsl", l);
+            u8* w = gParWebGpuMM.kernel(proto, src, l, obj, lo, hi, &mmGroups);
             if (w != (u8*)0)
                 {
                 ksrc = w;
                 tiled = true;
-                mmGroups = mm._gx * mm._gy;
-                ParGemmGpu.report(proto, mm);
                 }
             }
-#endif
         // The divide-by-zero flag word (header `dz=`): the last binding, of the
         // block's own kernel (a matrix product's runtime kernel has none).
         bool dz = l.dz != (i64)0 && !tiled;
