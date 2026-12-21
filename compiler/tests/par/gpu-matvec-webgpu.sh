@@ -3,8 +3,10 @@
 # through ParGemm.matVec on wasm32, in headless Chrome with WebGPU on (and
 # JSPI, which the GPU's wait needs). gpu-matvec's shapes (f32, bf16 and f16
 # weights, m = 1..8, both orders) give the CPU's bits, the expected output
-# from node (no GPU); an f32 weight in k order runs WebGPU's skinny kernel,
-# the rest the chunk's WGSL kernel. inference_qwen35, the decoder end to end
+# from node (no GPU); in k order every weight type runs WebGPU's skinny
+# kernel (a 16-bit one widened in the kernel), the 64-lane order the chunk's
+# WGSL kernel. edges.xc: f16 weights at the format's edges (subnormals,
+# signed zeros, the largest), in both orders, with the CPU's bits. inference_qwen35, the decoder end to end
 # (its checkpoint written and loaded, every position's logits, greedy
 # decoding), runs on wasm32 under node, through ParGemm on the CPU: its
 # output must be the fixture's. (Not in Chrome yet: a page's Files calls
@@ -47,7 +49,7 @@ XC
 for XC in $XCS; do
     [ -x "$XC" ] || continue
     C=$(basename "$XC")
-    for src in "$L/probe.xc" tests/par/gpu-matvec/linear.xc tests/fixtures/inference_qwen35.xc; do
+    for src in "$L/probe.xc" tests/par/gpu-matvec/linear.xc tests/par/gpu-matvec/edges.xc tests/fixtures/inference_qwen35.xc; do
         p=$(basename "$src" .xc).$C
         "$XC" -q -O2 -A wasm32 -H . -o "$L/site/$p.wasm" "$src" > "$L/b.$p" 2>&1 \
             || { echo "FAIL gpu-matvec-webgpu: $p does not build"; head -3 "$L/b.$p"; exit 1; }
@@ -90,8 +92,10 @@ for p in $pages; do
         || { echo "FAIL gpu-matvec-webgpu: $p: the GPU's output differs from the CPU's"; diff "$L/$p.out" "$L/expected.$p" | head -6; fail=1; continue; }
     ng=$(grep -c 'items on the GPU' "$L/chrome-$p")
     nk=$(grep -c 'run skinny' "$L/chrome-$p")
-    [ "$nk" -gt 0 ] || { echo "FAIL gpu-matvec-webgpu: $p: no product ran skinny"; fail=1; }
-    [ "$ng" -gt "$nk" ] || { echo "FAIL gpu-matvec-webgpu: $p: no product ran the chunk's own kernel"; fail=1; }
+    # Every weight type in k order runs skinny (f32, bf16 and f16 widened in
+    # the kernel): half the products; the 64-lane order runs the chunk's own
+    # kernel.
+    [ $((nk * 2)) = "$ng" ] || { echo "FAIL gpu-matvec-webgpu: $p: $nk of $ng products ran skinny, not half"; fail=1; }
     echo "gpu-matvec-webgpu: $p: ok ($ng GPU runs, $nk skinny)"
 done
 [ $fail = 0 ] && echo "--- gpu-matvec-webgpu: pass ---" || echo "--- gpu-matvec-webgpu: FAIL ---"

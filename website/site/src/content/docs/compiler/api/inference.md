@@ -316,9 +316,9 @@ about 1 ms with `speed`. [Qwen35](/compiler/api/qwen35/) uses `speed`.
 The product is a [par block](/compiler/language/par/), so the CPU's threads
 or a GPU run it as par decides, on every target with a GPU runtime. In a
 browser (wasm32) the CPU's share runs on the calling thread, and WebGPU runs
-an `f32` weight in k order as the skinny kernel and the other weights and
-the 64-lane order one element per work item, with the same bits in both
-orders.
+the k order as the skinny kernel, an `f16` or `bf16` weight widened as the
+kernel reads it, and the 64-lane order one element per work item, with the
+same bits in both orders.
 
 ### l2Norm
 ```c

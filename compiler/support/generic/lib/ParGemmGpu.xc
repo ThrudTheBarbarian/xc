@@ -1634,8 +1634,9 @@ class ParGemmGpu
                 return d._skSpv;
                 }
             }
-        // WebGPU's: the row form only, for an f32 B (as Vulkan's).
-        if (d._sk && d._skRow && d.plainB() && kind[0] == (u8)'w' && d._esz == (u32)4)
+        // WebGPU's: the row form only (as Vulkan's), B f32 or widened from
+        // bf16 or f16 in the kernel (#1363).
+        if (d._sk && d._skRow && kind[0] == (u8)'w' && d._esz == (u32)4)
             {
             if (!d._skWgslTried)
                 {
@@ -2459,8 +2460,9 @@ class ParGemmGpu
         }
 
     // The skinny kernel's row form in WGSL (WebGPU), as mslSkinnyRows: for B
-    // contiguous along k, each of a workgroup's 256 invocations owns a column
-    // and reads its row of B, A's rows shared through the cache; one loop for
+    // contiguous along k (f32, or bf16 or f16 widened exactly as it is read),
+    // each of a workgroup's 256 invocations owns a column and reads its row of
+    // B, A's rows shared through the cache; one loop for
     // one row, one for up to PAR_SKINNY_ROWS (a row past `rows` reads the
     // last real row and is not stored). The workgroups come in rows of 65535
     // (the loader), numbered as the tiles'. Each element is the k-ordered
@@ -2475,7 +2477,24 @@ class ParGemmGpu
         s.appendCString("\n@group(0) @binding(0) var<storage, read> args: array<u32>;\n"
                         "@group(0) @binding(1) var<storage, read> span: array<vec2<u32>, 3>;\n");
         for (u32 i = (u32)0; i < l.nbuf; i = i + (u32)1)
-            s.appendFormat("@group(0) @binding(%u) var<storage, read_write> b%u: array<f32>;\n", i + (u32)2, i);
+            s.appendFormat("@group(0) @binding(%u) var<storage, read_write> b%u: array<%s>;\n", i + (u32)2, i,
+                           i == d._ib && !d.plainB() ? "u32" : "f32");
+        // B's element e: an f32, or a 16-bit one read a u32 word at a time and
+        // widened exactly in integer operations (an f16 subnormal too).
+        if (d.plainB())
+            s.appendFormat("fn bv(e: u32) -> f32 { return b%d[e]; }\n", d._ib);
+        else
+            s.appendFormat("fn bh(e: u32) -> u32 { return (b%d[e >> 1u] >> ((e & 1u) * 16u)) & 0xffffu; }\n", d._ib);
+        if (d._bt == (u32)1)
+            s.appendCString("fn bv(e: u32) -> f32 { return bitcast<f32>(bh(e) << 16u); }\n");
+        if (d._bt == (u32)2)
+            s.appendCString("fn bv(e: u32) -> f32 {\n  let h = bh(e);\n  let sg = (h & 0x8000u) << 16u;\n"
+                            "  let ex = (h >> 10u) & 0x1fu;\n  var m = h & 0x3ffu;\n"
+                            "  if (ex == 0x1fu) { return bitcast<f32>(sg | 0x7f800000u | (m << 13u)); }\n"
+                            "  if (ex != 0u) { return bitcast<f32>(sg | ((ex + 112u) << 23u) | (m << 13u)); }\n"
+                            "  if (m == 0u) { return bitcast<f32>(sg); }\n  var eb = 113u;\n"
+                            "  loop { if ((m & 0x400u) != 0u) { break; } m = m << 1u; eb = eb - 1u; }\n"
+                            "  return bitcast<f32>(sg | (eb << 23u) | ((m & 0x3ffu) << 13u));\n}\n");
         s.appendCString("@compute @workgroup_size(256)\n"
                         "fn main(@builtin(local_invocation_index) tid: u32, @builtin(workgroup_id) wid: vec3<u32>) {\n");
         u8* names[12];
@@ -2490,8 +2509,8 @@ class ParGemmGpu
             s.appendCString("  let z = select(0u, 1u, K == 4294967295u);\n");
         // One row.
         s.appendFormat("  if (rows == 1u) {\n    let a0 = oA + r0 * yA;\n    var c0 = 0.0f;\n"
-                       "    for (var k = 0u; k < K; k = k + 1u) {\n      let a = b%d[a0 + k * kA];\n      let b = b%d[bb + k];\n      ",
-                       d._ia, d._ib);
+                       "    for (var k = 0u; k < K; k = k + 1u) {\n      let a = b%d[a0 + k * kA];\n      let b = bv(bb + k);\n      ",
+                       d._ia);
         if (d._fast)
             s.appendCString("c0 = fma(a, b, c0);\n");
         else
@@ -2500,7 +2519,7 @@ class ParGemmGpu
         // Up to R rows.
         for (u32 y = (u32)0; y < R; y = y + (u32)1)
             s.appendFormat("  let a%u = oA + (r0 + min(%uu, rl)) * yA;\n  var c%u = 0.0f;\n", y, y, y);
-        s.appendFormat("  for (var k = 0u; k < K; k = k + 1u) {\n    let b = b%d[bb + k];\n", d._ib);
+        s.appendCString("  for (var k = 0u; k < K; k = k + 1u) {\n    let b = bv(bb + k);\n");
         for (u32 y = (u32)0; y < R; y = y + (u32)1)
             {
             s.appendFormat("    { let a = b%d[a%u + k * kA]; ", d._ia, y);
