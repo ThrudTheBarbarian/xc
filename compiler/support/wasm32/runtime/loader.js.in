@@ -26,12 +26,36 @@
 // Browser: <script src="__BASE__.js"></script> (with __BASE__.wasm beside the page)
 // Worker run loop: set globalThis.xccConfig = { runLoop: "worker" } BEFORE the
 // script tag (needs COOP/COEP headers for SharedArrayBuffer).
+// There the page does the worker's fetches and Bundle cache reads and writes,
+// and hands each result over through the ring; xccConfig.asyncCap (bytes,
+// 256 MiB if unset) bounds what one result may be: a larger one is a failure.
 (async () => {
   const isNode = typeof process !== "undefined" && !!(process.versions && process.versions.node);
   const isWorker = !isNode && typeof importScripts === "function";
   const cfg = (!isNode && !isWorker && globalThis.xccConfig) || {};
   let XCC = null;   // this module's handle; see where it is assigned
 
+  // Bundle's cache in a browser (Bundle.xc, #1764): IndexedDB, database
+  // xcc-cache, store resources, keyed <id>/<entry>. Made here so the page can
+  // use it for a worker as well as for itself (asyncDrain).
+  const idbCache = () => {
+    let db = null;
+    const open = () => db || (db = new Promise((ok, no) => {
+      const r = indexedDB.open("xcc-cache", 1);
+      r.onupgradeneeded = () => r.result.createObjectStore("resources");
+      r.onsuccess = () => ok(r.result);
+      r.onerror = () => no(r.error);
+    }));
+    const tx = (mode, f) => open().then((d) => new Promise((ok, no) => {
+      const q = f(d.transaction("resources", mode).objectStore("resources"));
+      q.onsuccess = () => ok(q.result);
+      q.onerror = () => no(q.error);
+    }));
+    return {
+      get: (k) => tx("readonly", (st) => st.get(k)).then((v) => v ? new Uint8Array(v) : null),
+      put: (k, b) => tx("readwrite", (st) => st.put(b, k)),
+    };
+  };
   // ── Worker-mode MAIN-THREAD side: own the DOM, feed the ring, spawn. ──
   // Also where a THREADED program's page goes (below): blocking is illegal on
   // the page thread, so its main runs in a Worker.
@@ -77,6 +101,49 @@
     const url = (document.currentScript && document.currentScript.src) || "__BASE__.js";
     const worker = new Worker(url);
     let fsPagePort = null;
+    // A worker's fetches and cache reads and writes (#1769 follow-up): the
+    // page does them, since a worker blocked in a run loop on the ring never
+    // lets its own Promises settle. A finished one is queued, counted in ring
+    // word 4 and announced on word 0, which wakes _xt_ring_wait; the worker
+    // takes it with two requests (its size, then its bytes into a
+    // SharedArrayBuffer the worker made: the one way to hand bytes to a
+    // worker that is busy). A result larger than ASYNC_CAP (xccConfig.asyncCap,
+    // else 256 MiB) is answered as a failure.
+    const ASYNC_CAP = cfg.asyncCap || 256 * 1024 * 1024;
+    const asyncDone = [];
+    let pcache = null;
+    const asyncPut = (r) => {
+      if (r.bytes && r.bytes.length > ASYNC_CAP) {
+        console.error(`xcc: a ${r.op === 1 ? "fetched" : "cached"} resource of ${r.bytes.length} bytes is larger than the ${ASYNC_CAP} a worker is handed; answered as a failure`);
+        r = { op: r.op, tok: r.tok, status: 0, found: 0, bytes: null };
+      }
+      asyncDone.push(r);
+      Atomics.add(i32, 4, 1);
+      Atomics.notify(i32, 0);
+      worker.postMessage({ xccAsyncReady: 1 });   // a worker not blocked drains on its own
+    };
+    const asyncJob = (a) => {
+      if (a.op === 1)
+        fetch(a.url).then(r => r.arrayBuffer().then(b =>
+          asyncPut({ op: 1, tok: a.tok, status: r.status, found: 1, bytes: new Uint8Array(b) })))
+          .catch(() => asyncPut({ op: 1, tok: a.tok, status: 0, found: 0, bytes: null }));
+      else if (a.op === 2)
+        Promise.resolve().then(() => (pcache = pcache || idbCache()).get(a.key))
+          .then(b => asyncPut({ op: 2, tok: a.tok, status: 0, found: b ? 1 : 0, bytes: b || null }),
+                () => asyncPut({ op: 2, tok: a.tok, status: 0, found: 0, bytes: null }));
+      else if (a.op === 3)
+        Promise.resolve().then(() => (pcache = pcache || idbCache()).put(a.key, a.bytes)).catch(() => {});
+    };
+    const asyncReply = (q) => {
+      if (q.kind === "xccAsyncNext")
+        return asyncDone.length ? (asyncDone[0].bytes ? asyncDone[0].bytes.length : 0) : -1;
+      const r = asyncDone.shift();
+      if (!r) return -1;
+      const h = new Int32Array(q.sab, 0, 4);
+      h[0] = r.op; h[1] = r.tok; h[2] = r.status; h[3] = r.found;
+      if (r.bytes) new Uint8Array(q.sab, 16, r.bytes.length).set(r.bytes);
+      return 0;
+    };
     // An error inside the worker, on the page's console.
     worker.onerror = (e) => console.error(`xcc: ${e.message || e}`);
     worker.onmessage = (m) => {
@@ -88,8 +155,11 @@
         return;
       }
       if (d.xccMsg !== undefined) { (globalThis.xccOnMessage || (() => {}))(d.xccMsg); return; }
+      if (d.xccAsync !== undefined) { asyncJob(d.xccAsync); return; }
       if (d.xccReq !== undefined) {
-        const v = (globalThis.xccOnRequest || (() => 0))(d.xccReq) | 0;
+        const k = d.xccReq.kind;
+        const v = (k === "xccAsyncNext" || k === "xccAsyncTake" ? asyncReply(d.xccReq)
+                   : (globalThis.xccOnRequest || (() => 0))(d.xccReq)) | 0;
         Atomics.store(i32, 3, v);
         Atomics.store(i32, 2, d.xccReq.seq | 0);
         Atomics.notify(i32, 2);
@@ -145,6 +215,9 @@
 
   // ── Node, plain browser, or the WORKER side: instantiate and run. ──
   let ringI32 = null, reqSeq = 0;
+  // A worker's results from the page (asyncJob): drained where it waits on
+  // the ring, and when a message from the page finds it idle.
+  let asyncDrain = () => {};
   let fsServe = null, fsForce = false;
   if (isWorker) {
     const boot = await new Promise((res) => { self.onmessage = (m) => res(m.data); });
@@ -159,6 +232,7 @@
     globalThis.xccWorkerData = boot.workerData;
     if (boot.env) globalThis.xccEnv = boot.env;
     if (boot.workerScript) importScripts(boot.workerScript); // may set xccImports HERE
+    self.onmessage = (m) => { if (m.data && m.data.xccAsyncReady !== undefined) asyncDrain(); };
   }
   let line = [];
   // Output is UTF-8: decoded as such (one byte a character turned é into
@@ -484,14 +558,46 @@
     // xccPushEvent.
     globalThis.xccRequest = (kind, payload) => reqBlock({ kind, payload });
     globalThis.xccPost = (payload) => self.postMessage({ xccMsg: payload });
+    // The page's finished jobs, taken in order: each one's size, then its
+    // header and bytes into a SharedArrayBuffer made here (dropped after), and
+    // its completion called as the job's own would have been.
+    let asyncTaken = 0, asyncBusy = false;
+    asyncDrain = () => {
+      if (asyncBusy || !XCC.instance) return;
+      asyncBusy = true;
+      try {
+        while (Atomics.load(ri, 4) > asyncTaken) {
+          const n = reqBlock({ kind: "xccAsyncNext" });
+          if (n < 0) break;
+          const sab = new SharedArrayBuffer(16 + n);
+          if (reqBlock({ kind: "xccAsyncTake", sab }) !== 0) break;
+          asyncTaken++;
+          const h = new Int32Array(sab, 0, 4);
+          const e = XCC.instance.exports;
+          if (h[0] === 1) {
+            if (!h[3]) { e._xt_browser_dispatch(h[1], h[2], 0, 0); continue; }
+            const p = e._xt_browser_alloc(n);
+            new Uint8Array(XCC.memory.buffer).set(new Uint8Array(sab, 16, n), p);
+            e._xt_browser_dispatch(h[1], h[2], p, n);
+          } else if (h[0] === 2) {
+            if (!h[3]) { e._xt_bundle_cache_done(h[1], 0, 0, 0); continue; }
+            const p = n ? e._xt_browser_alloc(n) : 0;
+            if (n) new Uint8Array(XCC.memory.buffer).set(new Uint8Array(sab, 16, n), p);
+            e._xt_bundle_cache_done(h[1], 1, p, n);
+          }
+        }
+      } finally { asyncBusy = false; }
+    };
     Object.assign(base, {
       _xt_ring_wait: (timeoutMs) => {
+        asyncDrain();
         const w = Atomics.load(ri, 0);
         if (Atomics.load(ri, 1) < w) return 1;
         const r = Atomics.wait(ri, 0, w, timeoutMs < 0 ? Infinity : timeoutMs);
         return r === "timed-out" ? 0 : 1;
       },
       _xt_ring_read: (ptr) => {
+        asyncDrain();
         const r = Atomics.load(ri, 1);
         if (r >= Atomics.load(ri, 0)) return -1;
         const cap = (ri.length - 8) >> 3;
@@ -665,29 +771,18 @@
         fs.renameSync(t, f);
       },
     };
-  })() : (() => {
-    let db = null;
-    const open = () => db || (db = new Promise((ok, no) => {
-      const r = indexedDB.open("xcc-cache", 1);
-      r.onupgradeneeded = () => r.result.createObjectStore("resources");
-      r.onsuccess = () => ok(r.result);
-      r.onerror = () => no(r.error);
-    }));
-    const tx = (mode, f) => open().then((d) => new Promise((ok, no) => {
-      const q = f(d.transaction("resources", mode).objectStore("resources"));
-      q.onsuccess = () => ok(q.result);
-      q.onerror = () => no(q.error);
-    }));
-    return {
-      get: (k) => tx("readonly", (st) => st.get(k)).then((v) => v ? new Uint8Array(v) : null),
-      put: (k, b) => tx("readwrite", (st) => st.put(b, k)),
-    };
-  })();
+  })() : idbCache();
+  // In a worker with a ring, the page does the asynchronous work (asyncJob).
+  const asyncProxy = isWorker && ringI32 !== null;
   const wsOpen = {};
   const timers = {};
   let netWatch = null;
   imports.browser = Object.assign({
     _b_fetch(tok, url, n) {
+      if (asyncProxy) {                  // relative to the worker's URL, as fetch() here would be
+        self.postMessage({ xccAsync: { op: 1, tok, url: new URL(bstr(url, n), self.location.href).href } });
+        return;
+      }
       const u = bstr(url, n);            // decode BEFORE awaiting: the
       Promise.resolve()                  //   pointer dies when this returns
         .then(() => fetch(u))
@@ -708,6 +803,7 @@
     // found", and a failed write is dropped (the bytes were answered anyway).
     _b_cache_get(tok, kp, kn) {
       const k = bstr(kp, kn);
+      if (asyncProxy) { self.postMessage({ xccAsync: { op: 2, tok, key: k } }); return; }
       const done = (b) => {
         const e = XCC.instance.exports;
         if (!b) { e._xt_bundle_cache_done(tok, 0, 0, 0); return; }
@@ -719,6 +815,7 @@
     },
     _b_cache_put(kp, kn, p, n) {
       const k = bstr(kp, kn), b = bmem().slice(p, p + n);
+      if (asyncProxy) { self.postMessage({ xccAsync: { op: 3, key: k, bytes: b } }); return; }
       Promise.resolve().then(() => bcache.put(k, b)).catch(() => {});
     },
     // WebSocket (wasm32 WebSocket.xc): the host's own client. Events go back
