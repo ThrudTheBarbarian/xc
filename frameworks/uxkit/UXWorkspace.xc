@@ -1,17 +1,18 @@
-// UXWorkspace.xc — hand a local file to the system's own app for its type: "Add to Calendar" gives an
-// .ics to the calendar, "Open" gives an attachment to whatever views it.  Only a file already on disk;
-// never an address, and nothing is fetched.
+// UXWorkspace.xc — hand a local file to the system's own app for its type, and open an http/https
+// address in the system's browser: "Add to Calendar" gives an .ics to the calendar, "Open" gives an
+// attachment to whatever views it, and a link opens in the user's browser.  openFile takes only a file
+// already on disk; openURL takes only http/https (never file:, javascript:, data: or another scheme).
 //
 // What each platform does:
-//   macOS     the default app for the file's type opens it (NSWorkspace)
-//   iOS       the "Open in" menu: iOS has no default app, so the user picks one
+//   macOS     the default app for the file's type opens it, and URLs open in the default browser (NSWorkspace)
+//   iOS       the "Open in" menu: iOS has no default app, so the user picks one; URLs open in UIApplication's browser
 //   Android   the app the user chose for the type (a view intent; the file is shared read-only)
 //   Linux     the desktop's default app (GTK)
-//   Windows   the shell's "open" verb
-//   web       the browser downloads the file, under its own name
+//   Windows   the shell's "open" verb / ShellExecuteW
+//   web       the browser downloads the file; a URL opens in a new window with no opener
 //   GEM       nothing: false
 // openFile answers false when nothing handles the file (or it is missing), so the app can offer Save
-// instead.
+// instead.  openURL answers false when the address is not http/https or nothing opened it.
 #import "UXViewDriver.xc"
 #import "UXFileIO.xc"
 
@@ -36,6 +37,80 @@ class UXWorkspace
             mime = UXWorkspace.mimeFor(path);
             }
         return f(path, mime) != (i32)0;
+        }
+
+    // Open an http/https URL in the system's browser (nil/malformed or any other scheme is false).
+    // The URL is checked here, so every backend receives only an http/https address.
+    static bool openURL(u8* url)
+        {
+        if (!UXWorkspace.isHttpURL(url))
+            {
+            return false;
+            }
+        callback f i32(u8* u) = &gDriver.openURL;
+        if (!f)
+            {
+            return false;
+            }
+        return f(url) != (i32)0;
+        }
+
+    // Whether url is an absolute http:// or https:// URL: case-insensitive scheme, a non-empty
+    // host, and no space or control characters.
+    static bool isHttpURL(u8* url)
+        {
+        if (url == (u8*)0 || url[0] == (u8)0)
+            {
+            return false;
+            }
+        i32 i = (i32)0;
+        while (url[i] != (u8)0)
+            {
+            u8 c = url[i];
+            if (c <= (u8)32 || c == (u8)127)
+                {
+                return false;
+                }
+            i = i + (i32)1;
+            }
+        i32 n = (i32)0;
+        while (url[n] != (u8)0 && url[n] != (u8)':' && n <= (i32)6)
+            {
+            n = n + (i32)1;
+            }
+        if (url[n] != (u8)':' || n < (i32)4 || n > (i32)5)
+            {
+            return false;
+            }
+        if (UXWorkspace.lowerAt(url, (i32)0) != (u8)'h' || UXWorkspace.lowerAt(url, (i32)1) != (u8)'t'
+            || UXWorkspace.lowerAt(url, (i32)2) != (u8)'t' || UXWorkspace.lowerAt(url, (i32)3) != (u8)'p')
+            {
+            return false;
+            }
+        if (n == (i32)5 && UXWorkspace.lowerAt(url, (i32)4) != (u8)'s')
+            {
+            return false;
+            }
+        if (url[n + (i32)1] != (u8)'/' || url[n + (i32)2] != (u8)'/' || url[n + (i32)3] == (u8)0)
+            {
+            return false;
+            }
+        u8 h = url[n + (i32)3];
+        if (h == (u8)'/' || h == (u8)'?' || h == (u8)'#' || h == (u8)':')
+            {
+            return false;
+            }
+        return true;
+        }
+
+    static u8 lowerAt(u8* s, i32 i)
+        {
+        u8 c = s[i];
+        if (c >= (u8)'A' && c <= (u8)'Z')
+            {
+            c = (u8)(c + (u8)32);
+            }
+        return c;
         }
 
     // The MIME type for a file name's extension; "application/octet-stream" when it is not known.
