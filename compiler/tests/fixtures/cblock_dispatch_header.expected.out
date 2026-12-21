@@ -1,0 +1,5 @@
+sync 42
+apply 4950
+group 8950, p 42
+barrier
+freed 1

@@ -1,0 +1,5 @@
+c2xc: t_complete parameter 1: a block taking a block or a struct
+c2xc: t_complete left out: parameter 1 has no xc form
+c2xc: t_move parameter 1: a struct or union by value
+c2xc: t_move left out: parameter 1 has no xc form
+c2xc: t_make left out: its result has no xc form

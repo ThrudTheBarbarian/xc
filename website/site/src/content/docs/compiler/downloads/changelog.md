@@ -45,6 +45,10 @@ Everything since 1.1.
   on its own threads; the captures are released once, when it lets go.
   Import `CBlock.xc`. On macOS and iOS.
   See [Blocks](/compiler/language/blocks/#c-blocks-cblock).
+- **`Dispatch.xc`: Grand Central Dispatch on macOS and iOS** (#1792).
+  Generated from the system's `<dispatch/dispatch.h>`, so queues, groups,
+  semaphores, sources and their constants are declared as the header has
+  them, and every function that takes a block takes an xc block.
 - **A library's public globals cross its interface** (#1635). Every global at
   the top level of a library's own files that is not `static` is exported,
   the zero-initialised ones too, and recorded in the library's interface. A

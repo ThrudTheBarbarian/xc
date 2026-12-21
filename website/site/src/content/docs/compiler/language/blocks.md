@@ -126,6 +126,19 @@ before the method that calls it; `self.cb.invoke(…)` always works.
 
 ## C blocks: `cblock`
 
+On macOS and iOS, `#import "Dispatch.xc"` declares Grand Central Dispatch,
+generated from the system's own header, and its functions take xc blocks
+directly:
+
+```c
+#import "Dispatch.xc"
+
+pointer q = dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0);
+dispatch_async(q, block void(void) { Stdio.printf("on a queue thread\n"); });
+```
+
+The rest of this section is for declaring such a C function yourself.
+
 Apple's C APIs (Dispatch, XPC, Security and others) take blocks in the
 layout clang gives them, the Blocks ABI, which is not how an xc block is
 built. A C function declared with a `cblock` parameter takes an ordinary xc

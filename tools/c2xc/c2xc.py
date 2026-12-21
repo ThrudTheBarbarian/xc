@@ -2190,7 +2190,17 @@ def main():
     ap.add_argument("--hoist-double-varargs", action="store_true", help="hoist non-variable double varargs into locals (private:xcc-bugs/29, builds before 2026-09-07)")
     ap.add_argument("--par", action="store_true", help="wrap a canonical + reduction loop (for (i = lo; i < hi; i++) acc += f(i);) in a par :reduce block; xcc's par-check then holds the body to what work items may do")
     ap.add_argument("-q", action="store_true")
+    ap.add_argument("--header", action="store_true", help="declarations only, from the real header (see header.py): prototypes, constants and objects; Blocks-ABI block parameters become cblock")
+    ap.add_argument("--from", dest="from_dirs", action="append", default=[], help="--header: write declarations from files under this directory (default: the header's own)")
+    ap.add_argument("--sysroot", default=None, help="--header: the SDK to read system headers from")
     a = ap.parse_args()
+    if a.header:
+        import header as H
+        if len(a.files) != 1 or not a.o: sys.exit("c2xc --header: one header and -o")
+        notes = H.convert(a.files[0], a.from_dirs, a.sysroot, a.D, a.o)
+        if not a.q:
+            for n in notes: sys.stderr.write("c2xc: %s\n" % n)
+        return 0
     parser = c_parser.CParser()
     asts = []
     for f in a.files:

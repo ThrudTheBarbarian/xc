@@ -59,6 +59,31 @@ statement, another operator, a stride — is left as the loop it was. Opt-in;
 `tests/run.py` passes it for a test named `*_par_*`, whose output must still
 agree with clang's.
 
+## `--header`: declarations from a real header
+
+    python3 c2xc.py --header [--from DIR]... [--sysroot SDK] [-D name=v]... -o Out.xc header.h
+
+Reads a system header as it is (not the fake libc), and writes only what an
+xc program needs to call the library it declares:
+
+| C | xc |
+|---|---|
+| a prototype | a bodyless declaration in xc spelling |
+| a block parameter, `void (^handler)(xpc_object_t)` | `cblock handler void(pointer)`: the program passes an ordinary xc block (`CBlock.xc`, imported by the output) |
+| an opaque object type (`dispatch_queue_t`), a union of object pointers (`dispatch_object_t`) | `pointer` |
+| an enumerator, or a `#define` whose value is an integer constant | `#define NAME value`; unsigned values stay unsigned (`~0ull` is `$FFFFFFFFFFFFFFFF`) |
+| an extern struct object, and a macro taking its address (`DISPATCH_GLOBAL_OBJECT(t, _dispatch_main_q)`) | `extern u8 name;` and `#define NAME ((pointer)&name)` |
+
+Only declarations from files under a `--from` directory are written (default:
+the header's own directory). Inline functions in the header are not exported
+symbols and are left out. Anything else without an xc form (a struct passed by
+value, a block that takes a block, a function returning a block) is left out
+with a note on stderr naming it, never mistranslated.
+
+`bindings/gen-dispatch.sh` makes `compiler/support/generic/lib/Dispatch.xc`
+this way from the macOS SDK. `tests/header/run.sh` checks the output for a
+header that covers each case.
+
 ## Status
 
 `tests/`: 13 programs agree with clang. Sparse 1.4: the library (14.7k
