@@ -124,6 +124,41 @@ expression (`(block …{…})(5)`); bind it to a name first. A block-typed
 *ivar* can be called with the `cb(…)` sugar only when it is declared
 before the method that calls it; `self.cb.invoke(…)` always works.
 
+## C blocks: `cblock`
+
+Apple's C APIs (Dispatch, XPC, Security and others) take blocks in the
+layout clang gives them, the Blocks ABI, which is not how an xc block is
+built. A C function declared with a `cblock` parameter takes an ordinary xc
+block, and xcc builds the C block for it:
+
+```c
+#import "CBlock.xc"
+
+void dispatch_async(pointer queue, cblock work void(void));
+void dispatch_apply(u64 iterations, pointer queue, cblock work void(u64));
+
+dispatch_async(q, block void(void) { Stdio.printf("on a queue thread\n"); });
+dispatch_apply(10, q, block void(u64 i) { total.add((i32)i); });
+```
+
+- `cblock [name] RET(params)` has the same shape as `block`. It is written
+  only in a parameter of a function without a body, that is, a C function.
+  A function with a body takes a `block`.
+- The signature may use the integer types, `float`, `double`, `bool`,
+  `pointer` and raw pointers. C objects such as `dispatch_queue_t` and
+  `xpc_object_t` are `pointer`. A class pointer is refused.
+- The argument is any block of exactly that signature: a literal, a variable
+  or a parameter. A block of another signature is a type error. `0`, `nil`
+  or `null` passes a null block.
+- The C side may keep the block and call it later, on any thread. The block's
+  captures live as long as the C side holds it, and are released once, when
+  it lets go. A program that passes C blocks gets thread-safe reference
+  counting.
+- `cblock` is a contextual word: a variable may still be called `cblock`.
+- Available on macOS and iOS, and on Linux when the program links a Blocks
+  runtime (libBlocksRuntime). Importing `CBlock.xc` on other targets is an
+  error.
+
 ## Worked example
 
 `examples/compiler/blocks.xc`, compiled and run by the docs harness:

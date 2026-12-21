@@ -697,7 +697,9 @@ static BOOL XTProgramDeclaresThreadCreate(XTProgramNode* program)
         {
         if (decl.nodeKind != XTASTNodeKindFunctionDecl)
             continue;
-        if ([((XTFunctionDeclNode*)decl).funcName isEqualToString:@"_xt_thread_create"])
+        // A C block (CBlock.xc) may run on a thread the C side owns.
+        if ([((XTFunctionDeclNode*)decl).funcName isEqualToString:@"_xt_thread_create"]
+            || [((XTFunctionDeclNode*)decl).funcName isEqualToString:@"__xt_cblock_dispose"])
             return YES;
         }
     return NO;

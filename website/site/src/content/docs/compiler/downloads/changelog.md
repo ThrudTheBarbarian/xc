@@ -38,6 +38,13 @@ Everything since 1.1.
 
 ### Added
 
+- **`cblock`: xc blocks for C APIs that take blocks** (#1792). A C function
+  declared with a parameter such as `cblock work void(void)` takes an
+  ordinary xc block, and xcc passes it in the Blocks ABI that Dispatch, XPC
+  and Apple's other C APIs expect. The C side may keep the block and run it
+  on its own threads; the captures are released once, when it lets go.
+  Import `CBlock.xc`. On macOS and iOS, and on Linux with a Blocks runtime.
+  See [Blocks](/compiler/language/blocks/#c-blocks-cblock).
 - **A library's public globals cross its interface** (#1635). Every global at
   the top level of a library's own files that is not `static` is exported,
   the zero-initialised ones too, and recorded in the library's interface. A

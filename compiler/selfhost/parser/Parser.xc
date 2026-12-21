@@ -63,6 +63,12 @@ class Parser
     Array*  _pendingMembers;// extra declarators from `u8 r,g,b;` in a class body
     bool    _sawVarargForward;  // parseArgList saw a trailing `...` (private:docs/bugs/047)
     Map*    _typedefs;      // typedef name → the spelling it stands for
+    // cblock (c-blocks.md): a C function's Blocks-ABI parameters. Per
+    // function, an Array of [index, signature hash]; the signatures whose
+    // trampoline and wrapper are already queued; the current list's entries.
+    Map*    _cblkFns;
+    Set*    _cblkSigs;
+    Array*  _cblkPending;
 
     // ── Blocks v1 (task #26) — parse-time desugaring, the reference's
     //    XTParser+Blocks.m mirrored. See private:docs/Design/blocks.md §5.
@@ -217,6 +223,9 @@ class Parser
         _fwdClasses = new Set();
         _declKinds = new Map();
         _typedefs  = new Map();
+        _cblkFns   = new Map();
+        _cblkSigs  = new Set();
+        _cblkPending = new Array();
         _pendingMembers = new Array();
         _blkScopes  = new Array();
         _blkFrames  = new Array();
@@ -650,6 +659,269 @@ class Parser
         // and the signature. private:docs/bugs/074.
         if (t2.type() == (u16)tokLBracket) return true;
         return isTypeKeywordToken(t2.type()) || isTypeName(t2.value());
+    }
+
+    // ── cblock (c-blocks.md) ─────────────────────────────────────
+    // `cblock [name] RET(params)`: a parameter of a C function that takes a
+    // block of the Blocks ABI. As narrow as blkAhead, so `cblock` stays an
+    // ordinary identifier everywhere else.
+    bool cblkAhead(void)
+    {
+        if (!check((u16)tokIdentifier)) return false;
+        if (!Parser._same(cur().value(), "cblock")) return false;
+        Token* t1 = peek((u32)1);
+        if (isTypeKeywordToken(t1.type()) || isTypeName(t1.value())) return true;
+        if (t1.type() != (u16)tokIdentifier) return false;
+        Token* t2 = peek((u32)2);
+        return isTypeKeywordToken(t2.type()) || isTypeName(t2.value());
+    }
+
+    // A type a C block's signature may carry, and its Objective-C type
+    // encoding: the scalars, bool, `pointer` and raw pointers (`void` only
+    // as the return). 0 when the type is not allowed.
+    static string cblkEncoding(String* t, bool isRet)
+    {
+        if (t.byteLength() > (u32)0 && t.byteAt(t.byteLength() - (u32)1) == (u8)'*') {
+            u32 n = t.byteLength();
+            while (n > (u32)0 && t.byteAt(n - (u32)1) == (u8)'*') n = n - (u32)1;
+            String* b = t.substringToByte(n);
+            if (Parser._same(b, "void") || cblkEncoding(b, false) != (string)0) return "^v";
+            return (string)0;
+        }
+        if (Parser._same(t, "pointer") || Parser._same(t, "string")) return "^v";
+        if (Parser._same(t, "void")) return isRet ? "v" : (string)0;
+        if (Parser._same(t, "bool")) return "B";
+        if (Parser._same(t, "i8")) return "c";
+        if (Parser._same(t, "u8")) return "C";
+        if (Parser._same(t, "i16")) return "s";
+        if (Parser._same(t, "u16")) return "S";
+        if (Parser._same(t, "i32")) return "i";
+        if (Parser._same(t, "u32")) return "I";
+        if (Parser._same(t, "i64")) return "q";
+        if (Parser._same(t, "u64")) return "Q";
+        if (Parser._same(t, "float")) return "f";
+        if (Parser._same(t, "double")) return "d";
+        return (string)0;
+    }
+
+    // Rewrite the cblock header at the cursor to `pointer [name]`, the C
+    // side's view of it, and note parameter `index` as a block of that
+    // signature. The first use of a signature queues its trampoline (the
+    // block's invoke) and its wrapper (xc block -> CBlock) at the end of the
+    // token stream, where the main parse reaches them as ordinary functions.
+    void cblkRewrite(u32 index)
+    {
+        Token* kw = cur();
+        u32 i = _pos + (u32)1;
+        String* pname = (String*)0;
+        Token* t1 = (Token*)_tokens.get(i);
+        if (t1.type() == (u16)tokIdentifier && !isTypeName(t1.value()) && !isTypeKeywordToken(t1.type())) {
+            pname = t1.value();
+            i = i + (u32)1;
+        }
+        String* ret = new String();
+        while (i < _tokens.count() && ((Token*)_tokens.get(i)).type() != (u16)tokLParen
+               && ((Token*)_tokens.get(i)).type() != (u16)tokEOF) {
+            ret.append(((Token*)_tokens.get(i)).value());
+            i = i + (u32)1;
+        }
+        if (i >= _tokens.count() || ((Token*)_tokens.get(i)).type() != (u16)tokLParen) {
+            _error(String.withCString("a cblock needs a signature: `cblock name RET(params)`"));
+            return;
+        }
+        i = i + (u32)1;
+        Array* types = new Array();
+        Array* cur1 = new Array();
+        u32 depth = (u32)0;
+        while (i < _tokens.count()) {
+            Token* t = (Token*)_tokens.get(i);
+            u16 ty = t.type();
+            if (ty == (u16)tokEOF) break;
+            if (depth == (u32)0 && (ty == (u16)tokRParen || ty == (u16)tokComma)) {
+                if (cur1.count() > (u32)0) types.add((Object*)cur1);
+                cur1 = new Array();
+                i = i + (u32)1;
+                if (ty == (u16)tokRParen) break;
+                continue;
+            }
+            if (ty == (u16)tokLParen || ty == (u16)tokLBracket || ty == (u16)tokLBrace) depth = depth + (u32)1;
+            if (ty == (u16)tokRParen || ty == (u16)tokRBracket || ty == (u16)tokRBrace) depth = depth - (u32)1;
+            cur1.add((Object*)t);
+            i = i + (u32)1;
+        }
+        u32 end = i;
+        // Each parameter's type, its name dropped.
+        Array* ptypes = new Array();
+        for (u32 k = (u32)0; k < types.count(); k = k + (u32)1) {
+            Array* ts = (Array*)types.get(k);
+            u32 n = ts.count();
+            Token* last = (Token*)ts.get(n - (u32)1);
+            if (n >= (u32)2 && last.type() == (u16)tokIdentifier && !isTypeName(last.value())) n = n - (u32)1;
+            String* t = new String();
+            for (u32 m = (u32)0; m < n; m = m + (u32)1) t.append(((Token*)ts.get(m)).value());
+            if (types.count() == (u32)1 && Parser._same(t, "void")) break;
+            ptypes.add((Object*)t);
+        }
+        // A refused signature is still rewritten below, so the parse goes on
+        // with one error rather than a cascade about the leftover header.
+        bool bad = false;
+        if (cblkEncoding(ret, true) == (string)0) {
+            _error(String.withFormat("a cblock may return void, a scalar, bool or a pointer, not '%s'", ret.cString()));
+            bad = true;
+        }
+        for (u32 k = (u32)0; k < ptypes.count() && !bad; k = k + (u32)1)
+            if (cblkEncoding((String*)ptypes.get(k), false) == (string)0) {
+                _error(String.withFormat("a cblock parameter may be a scalar, bool or a pointer, not '%s'",
+                                         ((String*)ptypes.get(k)).cString()));
+                bad = true;
+            }
+        if (!bad && !isTypeName(String.withCString("CBlock"))) {
+            _error(String.withCString("cblock needs the CBlock class: #import \"CBlock.xc\""));
+            bad = true;
+        }
+        if (bad) {
+            cblkReplaceHeader(kw, pname, end);
+            return;
+        }
+        // The signature's canonical spelling, its hash, and its encoding.
+        String* sig = String.withString(ret);
+        sig.appendByte((u8)'(');
+        String* plist = new String();
+        String* encArgs = new String();
+        u32 off = (u32)8;
+        for (u32 k = (u32)0; k < ptypes.count(); k = k + (u32)1) {
+            String* t = (String*)ptypes.get(k);
+            if (k > (u32)0) { sig.appendByte((u8)','); plist.appendCString(", "); }
+            sig.append(t);
+            plist.append(t);
+            string e = cblkEncoding(t, false);
+            encArgs.appendCString(e);
+            encArgs.appendFormat("%lu", off);
+            u8 c0 = (u8)e[0];
+            off = off + ((c0 == (u8)'^' || c0 == (u8)'q' || c0 == (u8)'Q' || c0 == (u8)'d') ? (u32)8 : (u32)4);
+        }
+        sig.appendByte((u8)')');
+        u32 h = (u32)$811C9DC5;
+        for (u32 k = (u32)0; k < sig.byteLength(); k = k + (u32)1)
+            h = (h ^ (u32)sig.byteAt(k)) * (u32)$01000193;
+        String* hx = String.withFormat("%08lx", h);
+        if (!_cblkSigs.contains((Hashable*)hx)) {
+            _cblkSigs.add((Hashable*)hx);
+            String* enc = String.withCString(cblkEncoding(ret, true));
+            enc.appendFormat("%lu@?0", off);
+            enc.append(encArgs);
+            String* hdr = ptypes.count() == (u32)0 ? String.withCString("void") : plist;
+            bool isVoid = Parser._same(ret, "void");
+            String* src = new String();
+            src.appendFormat("void __xt_cbinv_%s(pointer lit", hx.cString());
+            if (!isVoid) { src = new String(); src.appendFormat("%s __xt_cbinv_%s(pointer lit", ret.cString(), hx.cString()); }
+            String* args = new String();
+            for (u32 k = (u32)0; k < ptypes.count(); k = k + (u32)1) {
+                src.appendFormat(", %s a%lu", ((String*)ptypes.get(k)).cString(), k);
+                if (k > (u32)0) args.appendCString(", ");
+                args.appendFormat("a%lu", k);
+            }
+            src.appendFormat(") { block b %s(%s) = (block %s(%s))(Object*)((pointer*)lit)[4]; %sb(%s); }\n",
+                             ret.cString(), hdr.cString(), ret.cString(), hdr.cString(), isVoid ? "" : "return ", args.cString());
+            src.appendFormat("CBlock* __xt_cbwrap_%s(block b %s(%s)) { return CBlock.make((Object*)b, (pointer)(&__xt_cbinv_%s), \"%s\"); }\n",
+                             hx.cString(), ret.cString(), hdr.cString(), hx.cString(), enc.cString());
+            Lexer* lx = Lexer.with(src, String.withCString("<cblock>"));
+            Array* toks = lx.tokenise();
+            u32 at = _tokens.count() - (u32)1;            // before EOF
+            for (u32 k = (u32)0; k + (u32)1 < toks.count(); k = k + (u32)1) {
+                _tokens.insert(at, toks.get(k));
+                at = at + (u32)1;
+            }
+        }
+        cblkReplaceHeader(kw, pname, end);
+        Array* e = new Array();
+        e.add((Object*)Number.with(index));
+        e.add((Object*)hx);
+        _cblkPending.add((Object*)e);
+    }
+
+    // The C side's view of the header at the cursor: `pointer [name]`.
+    void cblkReplaceHeader(Token* kw, String* pname, u32 end)
+    {
+        for (u32 k = _pos; k < end; k = k + (u32)1) _tokens.removeAt(_pos);
+        _tokens.insert(_pos, (Object*)cblkTok((u16)tokPointer, "pointer", kw));
+        if (pname != 0)
+            _tokens.insert(_pos + (u32)1, (Object*)cblkTokS((u16)tokIdentifier, pname, kw));
+    }
+
+    // At a call's arguments (the cursor just past its `(`): when the callee is
+    // a C function with cblock parameters, each such argument `a` becomes
+    // `__xt_cbwrap_<sig>(a).lit()`. The wrapper's parameter is the xc block
+    // type, so a block of the wrong signature is an ordinary type error; the
+    // CBlock it returns lives to the end of the full expression. A literal 0,
+    // nil or null passes through as a null block.
+    void cblkSplice(void)
+    {
+        if (_cblkFns.count() == (u32)0 || _pos < (u32)2) return;
+        Token* lp = (Token*)_tokens.get(_pos - (u32)1);
+        Token* fn = (Token*)_tokens.get(_pos - (u32)2);
+        if (lp.type() != (u16)tokLParen || fn.type() != (u16)tokIdentifier) return;
+        if (_pos >= (u32)3) {
+            u16 pt = ((Token*)_tokens.get(_pos - (u32)3)).type();
+            if (pt == (u16)tokDot || pt == (u16)tokArrow) return;
+        }
+        Array* want = (Array*)_cblkFns.get((Hashable*)fn.value());
+        if (want == 0) return;
+        Array* starts = new Array();
+        Array* ends = new Array();
+        u32 i = _pos;
+        u32 s = i;
+        u32 depth = (u32)0;
+        while (i < _tokens.count()) {
+            u16 ty = ((Token*)_tokens.get(i)).type();
+            if (ty == (u16)tokEOF) break;
+            if (depth == (u32)0 && (ty == (u16)tokRParen || ty == (u16)tokComma)) {
+                starts.add((Object*)Number.with(s));
+                ends.add((Object*)Number.with(i));
+                if (ty == (u16)tokRParen) break;
+                s = i + (u32)1;
+            } else if (ty == (u16)tokLParen || ty == (u16)tokLBracket || ty == (u16)tokLBrace) {
+                depth = depth + (u32)1;
+            } else if (ty == (u16)tokRParen || ty == (u16)tokRBracket || ty == (u16)tokRBrace) {
+                depth = depth - (u32)1;
+            }
+            i = i + (u32)1;
+        }
+        // Last argument first, so the earlier ranges stay where they are.
+        for (u32 w = want.count(); w > (u32)0; w = w - (u32)1) {
+            Array* e = (Array*)want.get(w - (u32)1);
+            u32 idx = ((Number*)e.get((u32)0)).asU32();
+            if (idx >= starts.count()) continue;
+            u32 a = ((Number*)starts.get(idx)).asU32();
+            u32 b = ((Number*)ends.get(idx)).asU32();
+            if (b <= a) continue;
+            Token* first = (Token*)_tokens.get(a);
+            if (first.value() != 0 && first.value().hasPrefix(String.withCString("__xt_cbwrap_"))) continue;
+            if (b == a + (u32)1 && (Parser._same(first.value(), "0") || Parser._same(first.value(), "nil")
+                                    || Parser._same(first.value(), "null"))) continue;
+            Token* lastTok = (Token*)_tokens.get(b - (u32)1);
+            String* wn = String.withCString("__xt_cbwrap_");
+            wn.append((String*)e.get((u32)1));
+            _tokens.insert(b, (Object*)cblkTok((u16)tokRParen, ")", lastTok));
+            _tokens.insert(b, (Object*)cblkTok((u16)tokLParen, "(", lastTok));
+            _tokens.insert(b, (Object*)cblkTokS((u16)tokIdentifier, String.withCString("lit"), lastTok));
+            _tokens.insert(b, (Object*)cblkTok((u16)tokDot, ".", lastTok));
+            _tokens.insert(b, (Object*)cblkTok((u16)tokRParen, ")", lastTok));
+            _tokens.insert(a, (Object*)cblkTok((u16)tokLParen, "(", first));
+            _tokens.insert(a, (Object*)cblkTokS((u16)tokIdentifier, wn, first));
+        }
+    }
+
+    Token* cblkTokS(u16 ty, String* v, Token* at)
+    {
+        Token* t = Token.with(ty, v, at.line(), at.col());
+        t.setFileId(at.fileId());
+        return t;
+    }
+
+    Token* cblkTok(u16 ty, string v, Token* at)
+    {
+        return cblkTokS(ty, String.withCString(v), at);
     }
 
     // `callback` — the named spelling of a bound method (0.5). Contextual, and
@@ -6366,11 +6638,14 @@ class Parser
         }
         if (match((u16)tokRParen)) return;
 
+        u32 pidx = (u32)0;
         while (!check((u16)tokEOF)) {
             if (match((u16)tokEllipsis)) {
                 owner.addFlag((u32)NF_VARARGS);
                 break;
             }
+            if (owner.kind() == (u16)nkFunctionDecl && cblkAhead()) cblkRewrite(pidx);
+            pidx = pidx + (u32)1;
             String* ty = parseTypeSpelling();
             String* pname = String.withCString("-");
             if (_lastBlkName != 0) {                 // blocks (task #26)
@@ -7619,6 +7894,13 @@ class Parser
             if (match((u16)tokThrows)) f.addFlag((u32)NF_THROWS);
             match((u16)tokColon);           // optional `:` before the body
             skipAnnotations(f);
+            if (_cblkPending.count() > (u32)0) {
+                if (checkBlockOpen())
+                    _error(String.withFormat("a cblock parameter is for a C function, and '%s' has a body: take a block instead", name.cString()));
+                else
+                    _cblkFns.set((Hashable*)String.withString(name), (Object*)_cblkPending);
+                _cblkPending = new Array();
+            }
             if (checkBlockOpen()) {
                 blkPushScope();                      // params visible (task #26)
                 for (u32 bi = (u32)0; bi < f.kidCount(); bi = bi + (u32)1) {
@@ -17410,6 +17692,7 @@ class Parser
 
     Array* parseArgList(void)
     {
+        cblkSplice();                                // cblock (c-blocks.md)
         Array* args = new Array();
         _sawVarargForward = false;
         if (check((u16)tokRParen)) return args;

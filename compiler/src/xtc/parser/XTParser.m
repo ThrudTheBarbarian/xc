@@ -2092,6 +2092,8 @@ static inline BOOL XTIsPointerSigil(XTTokenType t)
                 isVarArgs = YES;
                 break;
                 }
+            if ([self cblkAhead])           // cblock (c-blocks.md)
+                [self cblkRewriteAt:params.count];
             XTType* paramType = [self parseType];
             XTToken* paramName = nil;
             // task #26
@@ -2283,6 +2285,7 @@ static inline BOOL XTIsPointerSigil(XTTokenType t)
         throwsError = YES;
         }
 
+    [self cblkFinishFunction:name hasBody:[self checkBlockOpen]];
     XTASTNode* body = nil;
     if ([self checkBlockOpen])
         {

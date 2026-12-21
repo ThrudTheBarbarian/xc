@@ -2918,7 +2918,8 @@ static NSInteger sX86ThreadSafeARCOverride = -1;
             arcHasMain = YES;
     sX86ThreadSafeARC = sX86ThreadSafeARCOverride >= 0
                             ? (sX86ThreadSafeARCOverride != 0)
-                            : ([mod referencesSymbolNamed:@"_xt_thread_create"] || !arcHasMain
+                            : ([mod referencesSymbolNamed:@"_xt_thread_create"]
+                               || [mod referencesSymbolNamed:@"CBlock$make"] || !arcHasMain
                                || [mod referencesSymbolNamed:@"Plugin$load"]);
     NSMutableString* out = [NSMutableString string];
     [out appendString:@"\t.intel_syntax noprefix\n\t.text\n"];

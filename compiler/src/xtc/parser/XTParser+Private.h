@@ -265,6 +265,22 @@ NSString* _Nullable parMinMaxKey(XTASTNode* _Nullable node);
 // type: both end in boundMethodTypeForSignature:, which interns by signature.
 @class XTFunctionType;
 
+// cblock (c-blocks.md, XTParser+CBlocks.m): a C function's Blocks-ABI
+// parameters, per function [index, signature hash]; the signatures already
+// queued; the entries of the parameter list being parsed.
+@interface XTParser ()
+@property(nonatomic, strong, nullable) NSMutableDictionary<NSString*, NSArray*>* cblkFns;
+@property(nonatomic, strong, nullable) NSMutableSet<NSString*>* cblkSigs;
+@property(nonatomic, strong, nullable) NSMutableArray* cblkPending;
+@end
+
+@interface XTParser (CBlocks)
+- (BOOL)cblkAhead;
+- (void)cblkRewriteAt:(NSUInteger)index;
+- (void)cblkSplice;
+- (void)cblkFinishFunction:(NSString*)name hasBody:(BOOL)hasBody;
+@end
+
 @interface XTParser (Callbacks)
 - (NSUInteger)resolveArraySizeExpr:(XTASTNode*)sizeExpr;
 - (BOOL)cbKeywordAhead;

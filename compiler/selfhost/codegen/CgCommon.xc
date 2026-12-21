@@ -270,9 +270,12 @@ class CgCommon
         return referencesSymbol(m, String.withCString("_xtc_alloc_classarray"));
     }
 
+    // A thread of its own, or a C block (CBlock.xc), which the C side may
+    // run and release on a thread of its own (Dispatch always does).
     static bool spawnsThreads(IRModule* m)
     {
-        return referencesSymbol(m, String.withCString("_xt_thread_create"));
+        return referencesSymbol(m, String.withCString("_xt_thread_create"))
+            || referencesSymbol(m, String.withCString("CBlock$make"));
     }
 
     // Whether ARC's count updates must be atomic (the security review of

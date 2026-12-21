@@ -11468,7 +11468,8 @@ static BOOL sArm64LseAtomics = YES;  // Apple Silicon is ARMv8.5; Android's floo
         if ([f.name isEqualToString:@"main"]) hasMain = YES;
     sArm64ThreadSafeARC = sArm64ThreadSafeARCOverride >= 0
         ? (sArm64ThreadSafeARCOverride != 0)
-        : (sArm64LseAtomics || [mod referencesSymbolNamed:@"_xt_thread_create"] || !hasMain
+        : (sArm64LseAtomics || [mod referencesSymbolNamed:@"_xt_thread_create"]
+           || [mod referencesSymbolNamed:@"CBlock$make"] || !hasMain
            || [mod referencesSymbolNamed:@"Plugin$load"]);
 
     NSMutableString *out = [NSMutableString string];

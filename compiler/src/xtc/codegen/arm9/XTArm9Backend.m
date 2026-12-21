@@ -4212,7 +4212,8 @@ static NSInteger sArm9ThreadSafeARCOverride = -1;
             arcHasMain = YES;
     sArm9ThreadSafeARC = sArm9ThreadSafeARCOverride >= 0
                              ? (sArm9ThreadSafeARCOverride != 0)
-                             : ([mod referencesSymbolNamed:@"_xt_thread_create"] || !arcHasMain
+                             : ([mod referencesSymbolNamed:@"_xt_thread_create"]
+                                || [mod referencesSymbolNamed:@"CBlock$make"] || !arcHasMain
                                 || [mod referencesSymbolNamed:@"Plugin$load"]);
     // The class-array arena test (#636): when the program makes arrays of
     // instances, or the module has no main (a library or an object). The

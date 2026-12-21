@@ -42,7 +42,7 @@ u32      u64      void     volatile while
 
 Several words that behave like keywords are **contextual** and stay usable as
 ordinary identifiers: `use` (a directive only as `use Name;` at the top level
-of a file), `block`, `callback`, `weak`, `main`, `shadow`, `banked`,
+of a file), `block`, `callback`, `cblock`, `weak`, `main`, `shadow`, `banked`,
 `cloaked`, `packed`, `since`, `step`, `unroll`, and the annotation
 names below. `i32 callback = 7;` compiles.
 
@@ -136,12 +136,17 @@ A protocol name in a type position accepts any conforming instance.
 ```bnf
 callback-type   ::= 'callback' IDENT? array-suffix? type '(' param-list ')'
 block-type      ::= 'block'    IDENT? array-suffix? type '(' param-list ')'
+cblock-type     ::= 'cblock'   IDENT? type '(' param-list ')'   // a parameter of a bodyless function only
 ```
 
 The declared name comes before the signature, and an array suffix binds to that
 name: `callback tbl[2] i32(i32 n)`. A callback type also has the older spelling
 `T^`, where `T` is a function typedef. The two spellings are one type and mix
 freely.
+
+A `cblock` is a block in the C Blocks ABI. It is written only as a parameter of
+a function without a body, and the call passes an ordinary block
+([Blocks](/compiler/language/blocks/#c-blocks-cblock)).
 
 ## Declarations
 

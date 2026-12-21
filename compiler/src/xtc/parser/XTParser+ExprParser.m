@@ -1094,6 +1094,7 @@ static BOOL parPlainDecimal(NSString* t)
 
 - (NSArray<XTASTNode*>*)parseArgList
     {
+    [self cblkSplice];                  // cblock (c-blocks.md)
     self.sawVarargForward = NO;
     NSMutableArray<XTASTNode*>* args = [NSMutableArray array];
     if ([self check:XTTokenRParen])

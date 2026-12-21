@@ -93,7 +93,8 @@
                 Node* td = program.kid(ti);
                 if (td.kind() != (u16)nkFunctionDecl)
                     continue;
-                if (td.name().equals(String.withCString("_xt_thread_create")))
+                if (td.name().equals(String.withCString("_xt_thread_create"))
+                    || td.name().equals(String.withCString("__xt_cblock_dispose")))
                     _threadSafeStatics = true;
                 }
             }
