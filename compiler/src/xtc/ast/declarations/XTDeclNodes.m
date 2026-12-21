@@ -337,6 +337,11 @@
     if ([visitor respondsToSelector:@selector(visitMethodDecl:)])
         [visitor visitMethodDecl:self];
     }
+
+- (void)dropBody
+    {
+    _body = nil;
+    }
 @end
 
 // ─────────────────────────────────────────────────────────────────────────────

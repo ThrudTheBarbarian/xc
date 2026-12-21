@@ -567,6 +567,9 @@ typedef NS_ENUM(NSInteger, XTPlacement) {
 \****************************************************************************/
 @property(nonatomic) BOOL autoSuperDealloc;
 @property(nonatomic, readonly, nullable) XTASTNode* body;
+// The method without its body, as an interface's is: its class is bound to a
+// library's copy (#1762).
+- (void)dropBody;
 /****************************************************************************\
 |* Create a method declaration node.
 |* @param name         The unmangled method name.

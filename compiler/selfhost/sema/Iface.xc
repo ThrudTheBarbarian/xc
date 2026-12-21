@@ -67,6 +67,24 @@ class JsonVal
         return (JsonVal*)_items.get(i);
         }
 
+    // An object without the member `name`, every one of that name.
+    void removeMember(u8* name)
+        {
+        if (_keys == 0)
+            return;
+        String* want = String.withCString(name);
+        Array* keys = new Array();
+        Array* items = new Array();
+        for (u32 i = (u32)0; i < _keys.count(); i = i + (u32)1)
+            if (!((String*)_keys.get(i)).equals(want))
+                {
+                keys.add(_keys.get(i));
+                items.add(_items.get(i));
+                }
+        _keys = keys;
+        _items = items;
+        }
+
     JsonVal* member(u8* name)
         {
         if (_keys == 0)
@@ -1099,6 +1117,17 @@ class JsonVal
 
     // A library's `stdHashes`: each standard-library file's own hash, by
     // name (Frontend.xc's stdFileHashes). Null when it records none.
+    // A library's `bindable` (#1762): the standard-library files it compiles
+    // as its own copies, file name -> their classes; 0 when it records none.
+    static JsonVal* bindableOf(String* path)
+        {
+        String* text = IfaceImport.ifaceText(path);
+        if (text == 0)
+            return (JsonVal*)0;
+        JsonVal* root = JsonParser.parse(text);
+        return root == (JsonVal*)0 ? (JsonVal*)0 : root.member("bindable");
+        }
+
     static JsonVal* stdHashesOf(String* path)
         {
         String* text = IfaceImport.ifaceText(path);

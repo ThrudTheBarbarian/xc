@@ -113,14 +113,23 @@ The program compiles none of it.
 The standard-library files that libRuntime carries (`Data`, `Number`, `Set`, `Thread`
 and others) belong to libRuntime, not to the library. They, the prelude, and
 `ParSoftFloat.xc` and `Url.xc` are compiled into each image, and their state is shared
-across a library boundary instead. A library exports that state, and the program refers to it. For that,
-both must be built from the same sources of those files: the interface records a hash of
-each. A library built from other sources, by another compiler version or from an edited
-standard library, would leave the program a copy of its own, and two of each singleton,
-so the build is refused, naming the files that differ:
+across a library boundary instead. A library exports that state, and the program refers to it. The
+interface records a hash of each of those files, and the classes and protocols each one
+declares.
+
+A library built from other sources of one of them, by another compiler version or from
+an edited standard library, still links when the file declares the same things in both:
+the same classes with the same fields, parents and protocols, and the same methods with
+the same types, in the same order. The program then uses the library's copy of that
+file's classes, code and state, as it does for a file the library provides. An edit to a
+method's body, or a comment, changes nothing a program sees. Free functions in an edited
+standard file stay each image's own.
+
+When the declarations differ, the program's calls would not fit the library's code, so
+the build is refused, naming the file and the first difference:
 
 ```
-xcc: error: libSsLib.dylib was built from a different Map.xc than this xcc's, so a program cannot share its standard-library state: rebuild it with this xcc
+xcc: error: libSsLib.dylib was built from a different Map.xc than this xcc's, and Map.isEmpty's signature differs from libSsLib.dylib's, so a program cannot use it: rebuild it with this xcc
 ```
 
 Rebuild the library with the compiler that builds the program.

@@ -1620,6 +1620,8 @@ class FeOptions
         String* boundPkg = (String*)0;   // wasm32: the library's package (`libX.wasm` -> X)
         String* boundLib = (String*)0;   // the library it bound to, by file name
         Set* boundNames = new Set();     // …and the standard-library files it bound, by name
+        Map* bindBodies = new Map();     // …of which, built from other sources, its copy's classes too, by name (#1762)
+        String* bindPkg = (String*)0;    // wasm32: their package
         for (u32 li = (u32)0; li < xtcLibs.count(); li = li + (u32)1)
             {
             String* lp = (String*)xtcLibs.get(li);
@@ -1636,14 +1638,21 @@ class FeOptions
                 names.add(pp.preludeNames().get(k));
             for (u32 k = (u32)0; k < imps.count(); k = k + (u32)1)
                 names.add(imps.get(k));
-            // Built from other sources than this compiler's, the program
-            // would keep a copy of the state of its own, and two
-            // NotificationCenter.shared() and RunLoop.main(): refused.
+            // Built from other sources than this compiler's, the program's
+            // copies of the differing files would disagree with the library's
+            // over the one state: each is bound to the library's copy where
+            // their classes agree, and refused where they do not (#1762).
             if (!stdStateHashOf(names, sdirs).equals(theirs))
                 {
-                Stdio.error(stdSourcesRefusal(lp, names, sdirs));
-                driverExit((i32)1);
-                return (IRModule*)0;
+                String* why = stdBindOrRefuse(lp, names, sdirs, program, bindBodies);
+                if (why != (String*)0)
+                    {
+                    Stdio.error(why);
+                    driverExit((i32)1);
+                    return (IRModule*)0;
+                    }
+                if (lp.hasSuffix(String.withCString(".wasm")) && lp.lastPathComponent().hasPrefix(String.withCString("lib")))
+                    bindPkg = lp.lastPathComponent().substringBytes((u32)3, lp.lastPathComponent().byteLength() - (u32)8);
                 }
             Array* pf = pp.preludeFiles().allObjects();
             for (u32 k = (u32)0; k < pf.count(); k = k + (u32)1)
@@ -1688,9 +1697,15 @@ class FeOptions
                 continue;
             if (!stdStateHashOf(own, sdirs).equals(theirs.substringFromByte(colon)))
                 {
-                Stdio.error(stdSourcesRefusal(lp, own, sdirs));
-                driverExit((i32)1);
-                return (IRModule*)0;
+                String* why = stdBindOrRefuse(lp, own, sdirs, program, bindBodies);
+                if (why != (String*)0)
+                    {
+                    Stdio.error(why);
+                    driverExit((i32)1);
+                    return (IRModule*)0;
+                    }
+                if (lp.hasSuffix(String.withCString(".wasm")) && lp.lastPathComponent().hasPrefix(String.withCString("lib")))
+                    bindPkg = lp.lastPathComponent().substringBytes((u32)3, lp.lastPathComponent().byteLength() - (u32)8);
                 }
             Set* ownFiles = new Set();
             for (u32 k = (u32)0; k < own.count(); k = k + (u32)1)
@@ -1870,6 +1885,8 @@ class FeOptions
                                    && (kr.os().equals(String.withCString("android")) || kr.os().equals(String.withCString("macos"))
                                        || kr.os().equals(String.withCString("ios"))))));
         lower.setVtable(sema.vtable());
+        if (bindBodies.count() > (u32)0)
+            bindStdClasses(program, bindBodies, bindPkg);
         IRModule* mod = lower.run(program, moduleNameOf(o.input()));
         // --par-style=auto imported the runtime for loops par-check has now
         // demoted, every one: the unit needs no runtime. Its warnings are
@@ -3555,6 +3572,231 @@ Map* stdFileHashes(Array* names, Array* dirs)
         out.set((Hashable*)names.get(i), (Object*)stdStateHashOf(one, dirs));
         }
     return out;
+    }
+
+// A standard-library file's record as a library's `bindable` holds it
+// ({classes, protocols}), less what is not its ABI: the flags that say how a
+// module uses a class (`instantiated`, `dealloc`), as a client's use differs
+// from the library's, and the parameters' names. For comparing (#1762).
+JsonVal* stdRecordAbi(JsonVal* rec)
+    {
+    u8* lists[2] = { "classes", "protocols" };
+    for (u32 l = (u32)0; rec != (JsonVal*)0 && l < (u32)2; l = l + (u32)1)
+        {
+        JsonVal* cs = rec.member(lists[l]);
+        for (u32 i = (u32)0; cs != (JsonVal*)0 && i < cs.count(); i = i + (u32)1)
+            {
+            cs.at(i).removeMember("instantiated");
+            cs.at(i).removeMember("dealloc");
+            JsonVal* ms = cs.at(i).member("methods");
+            for (u32 k = (u32)0; ms != (JsonVal*)0 && k < ms.count(); k = k + (u32)1)
+                {
+                JsonVal* ps = ms.at(k).member("params");
+                for (u32 j = (u32)0; ps != (JsonVal*)0 && j < ps.count(); j = j + (u32)1)
+                    ps.at(j).removeMember("name");
+                }
+            }
+        }
+    return rec;
+    }
+
+// The classes and protocols a standard-library file (by name) declares in
+// this program, as a library's `bindable` holds them, less the usage flags:
+// what is compared before the library's copy of the file is bound (#1762).
+JsonVal* stdFileRecord(Node* program, String* name)
+    {
+    String* cs = new String();
+    String* ps = new String();
+    for (u32 i = (u32)0; i < program.kidCount(); i = i + (u32)1)
+        {
+        Node* d = program.kid(i);
+        bool proto = d.kind() == (u16)nkProtocolDecl;
+        if ((d.kind() != (u16)nkClassDecl && !proto) || d.file() == (String*)0 || d.name() == (String*)0)
+            continue;
+        if (d.name().indexOfByte((u8)'$') != (u32)$FFFFFFFF || !d.file().lastPathComponent().equals(name))
+            continue;
+        String* s = proto ? ps : cs;
+        if (s.byteLength() > (u32)0)
+            s.appendCString(", ");
+        IfaceWrite.classDecl(s, d, !proto);
+        }
+    String* j = String.withCString("{\"classes\": [");
+    j.append(cs);
+    j.appendCString("], \"protocols\": [");
+    j.append(ps);
+    j.appendCString("]}");
+    return stdRecordAbi(JsonParser.parse(j));
+    }
+
+String* stdJson(JsonVal* v)
+    {
+    String* out = new String();
+    if (v != (JsonVal*)0)
+        v.write(out);
+    return out;
+    }
+
+// The record named `name` in a list of class or protocol records; 0 if none.
+JsonVal* stdRecordNamed(JsonVal* list, String* name)
+    {
+    for (u32 j = (u32)0; list != (JsonVal*)0 && j < list.count(); j = j + (u32)1)
+        if (list.at(j).memberStr("name").equals(name))
+            return list.at(j);
+    return (JsonVal*)0;
+    }
+
+// The first way two lists of method records differ, for `what` (`Map`, or
+// `protocol Logger`); 0 if they agree.
+String* stdMethodsDiff(JsonVal* mm, JsonVal* tm, String* what, String* lib)
+    {
+    u32 mc = mm == (JsonVal*)0 ? (u32)0 : mm.count();
+    u32 tc = tm == (JsonVal*)0 ? (u32)0 : tm.count();
+    for (u32 k = (u32)0; k < mc || k < tc; k = k + (u32)1)
+        {
+        if (k >= mc)
+            return String.withFormat("%s's %s.%s is not in this program's", lib.cString(), what.cString(),
+                                     tm.at(k).memberStr("name").cString());
+        String* mn = mm.at(k).memberStr("name");
+        if (k >= tc)
+            return String.withFormat("%s.%s is not in %s's", what.cString(), mn.cString(), lib.cString());
+        if (stdJson(mm.at(k)).equals(stdJson(tm.at(k))))
+            continue;
+        if (mn.equals(tm.at(k).memberStr("name")))
+            return String.withFormat("%s.%s's signature differs from %s's", what.cString(), mn.cString(), lib.cString());
+        return String.withFormat("%s's methods differ from %s's at %s.%s", what.cString(), lib.cString(),
+                                 what.cString(), mn.cString());
+        }
+    return (String*)0;
+    }
+
+// The first way this program's declarations of a file differ from a
+// library's (`lib`), both as stdFileRecord gives them: which class or
+// protocol, and its fields, its parent and protocols, or which method. For
+// the refusal's message.
+String* stdRecordDiff(JsonVal* mine, JsonVal* theirs, String* lib)
+    {
+    u8* lists[2] = { "classes", "protocols" };
+    for (u32 l = (u32)0; l < (u32)2; l = l + (u32)1)
+        {
+        bool proto = l == (u32)1;
+        JsonVal* ml = mine.member(lists[l]);
+        JsonVal* tl = theirs.member(lists[l]);
+        for (u32 i = (u32)0; ml != (JsonVal*)0 && i < ml.count(); i = i + (u32)1)
+            {
+            JsonVal* c = ml.at(i);
+            String* cn = c.memberStr("name");
+            String* what = proto ? String.withFormat("protocol %s", cn.cString()) : cn;
+            JsonVal* t = stdRecordNamed(tl, cn);
+            if (t == (JsonVal*)0)
+                return String.withFormat("%s is not in %s's", what.cString(), lib.cString());
+            if (!stdJson(c.member("ivars")).equals(stdJson(t.member("ivars"))))
+                return String.withFormat("%s's fields differ from %s's", what.cString(), lib.cString());
+            if (!stdJson(c.member("parent")).equals(stdJson(t.member("parent")))
+                || !stdJson(c.member("protocols")).equals(stdJson(t.member("protocols"))))
+                return String.withFormat("%s's parent or protocols differ from %s's", what.cString(), lib.cString());
+            String* md = stdMethodsDiff(c.member("methods"), t.member("methods"), what, lib);
+            if (md != (String*)0)
+                return md;
+            if (!stdJson(c).equals(stdJson(t)))
+                return String.withFormat("%s differs from %s's", what.cString(), lib.cString());
+            }
+        for (u32 j = (u32)0; tl != (JsonVal*)0 && j < tl.count(); j = j + (u32)1)
+            {
+            String* tn = tl.at(j).memberStr("name");
+            if (stdRecordNamed(ml, tn) == (JsonVal*)0)
+                return String.withFormat("%s's %s%s is not in this program's", lib.cString(),
+                                         proto ? "protocol " : "", tn.cString());
+            }
+        }
+    return String.withFormat("its declarations differ from %s's", lib.cString());
+    }
+
+// A library built from other sources of some of the standard-library files a
+// program shares with it (`names`): each such file is bound to the library's
+// copy when this program's classes and protocols of it agree with the
+// library's in all but method bodies, and the library's classes of it go in
+// `bindOut` (class name -> its record). Otherwise, or when the library records
+// no hashes or no bindable files (an older xcc built it), the refusal, naming
+// the file and what differs. 0 when every file binds (#1762).
+String* stdBindOrRefuse(String* lib, Array* names, Array* dirs, Node* program, Map* bindOut)
+    {
+    JsonVal* hashes = IfaceImport.stdHashesOf(lib);
+    JsonVal* bind = IfaceImport.bindableOf(lib);
+    if (hashes == (JsonVal*)0 || bind == (JsonVal*)0)
+        return stdSourcesRefusal(lib, names, dirs);
+    String* ln = lib.lastPathComponent();
+    Set* seen = new Set();
+    Map* binds = new Map();
+    for (u32 i = (u32)0; i < names.count(); i = i + (u32)1)
+        {
+        String* n = (String*)names.get(i);
+        if (seen.contains((Hashable*)n))
+            continue;
+        seen.add((Hashable*)n);
+        Array* one = new Array();
+        one.add((Object*)n);
+        JsonVal* h = hashes.member(n.cString());
+        if (h != (JsonVal*)0 && h.asStr() != (String*)0 && h.asStr().equals(stdStateHashOf(one, dirs)))
+            continue;
+        JsonVal* theirs = bind.member(n.cString());
+        String* why = (String*)0;
+        if (h == (JsonVal*)0 || theirs == (JsonVal*)0)
+            why = String.withFormat("%s cannot share its %s", ln.cString(), n.cString());
+        else
+            {
+            // The usage flags are taken from a copy: the library's are what
+            // the bound classes then carry.
+            JsonVal* mine = stdFileRecord(program, n);
+            JsonVal* abi = stdRecordAbi(JsonParser.parse(stdJson(theirs)));
+            if (!stdJson(mine).equals(stdJson(abi)))
+                why = stdRecordDiff(mine, abi, ln);
+            }
+        if (why != (String*)0)
+            return String.withFormat("xcc: error: %s was built from a different %s than this xcc's, and %s, "
+                                     "so a program cannot use it: rebuild it with this xcc\n",
+                                     ln.cString(), n.cString(), why.cString());
+        JsonVal* cs = theirs.member("classes");
+        for (u32 k = (u32)0; cs != (JsonVal*)0 && k < cs.count(); k = k + (u32)1)
+            binds.set((Hashable*)cs.at(k).memberStr("name"), (Object*)cs.at(k));
+        }
+    Array* b = binds.allKeys();
+    for (u32 i = (u32)0; i < b.count(); i = i + (u32)1)
+        bindOut.set((Hashable*)b.get(i), binds.get((Hashable*)b.get(i)));
+    return (String*)0;
+    }
+
+// The classes of the standard-library files bound to a library's copy
+// (#1762), by name to the library's record of each, become imported classes
+// as an interface's are: no body of theirs is compiled here, a call goes to
+// the library's, and they carry the library's `instantiated` and `dealloc`.
+// On wasm32 they are imports from the library's package.
+void bindStdClasses(Node* program, Map* recs, String* pkg)
+    {
+    for (u32 i = (u32)0; i < program.kidCount(); i = i + (u32)1)
+        {
+        Node* d = program.kid(i);
+        if (d.kind() != (u16)nkClassDecl || d.name() == (String*)0)
+            continue;
+        JsonVal* rec = (JsonVal*)recs.get((Hashable*)d.name());
+        if (rec == (JsonVal*)0)
+            continue;
+        d.addFlag((u32)NF_EXTERNAL);
+        if (pkg != (String*)0)
+            d.setPkg(pkg);
+        if (rec.memberBool("instantiated"))
+            d.setUsedByNew();
+        if (rec.memberBool("dealloc"))
+            d.setHasDealloc();
+        for (u32 k = (u32)0; k < d.kidCount(); k = k + (u32)1)
+            {
+            Node* m = d.kid(k);
+            if (m.kind() != (u16)nkMethodDecl)
+                continue;
+            for (u32 j = m.kidCount(); j > (u32)0; j = j - (u32)1)
+                if (m.kid(j - (u32)1).kind() == (u16)nkBlock)
+                    m.dropKid(j - (u32)1);
+            }
+        }
     }
 
 // The refusal of a library built from other standard-library sources than

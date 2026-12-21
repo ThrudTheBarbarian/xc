@@ -44,6 +44,8 @@
 @implementation XTCompilerDriver
     {
     NSUInteger _goalDirective;   // the unit's #goal, read after preprocessing
+    NSMutableDictionary* _stdBindRecs; // the classes bound to a library's copies, by name to its record (#1762)
+    NSString* _stdBindPkg;              // wasm32: that library's package, or nil
     NSSet<NSString*>* _libraryFiles;   // the library's files, which --par-style=auto leaves alone
     NSSet<NSString*>* _ownLibs;        // the imported libraries a file of the program imports (#786), or nil
     NSSet<NSString*>* _seenLibs;       // every library the preprocessor saw imported (#786), or nil
@@ -161,6 +163,202 @@ static NSString* stdSourcesRefusal(NSString* lib, NSDictionary* root, NSArray<NS
     return m;
     }
 
+// A standard-library file's record as a library's `bindable` holds it
+// ({classes, protocols}), less what is not its ABI: the flags that say how a
+// module uses a class (`instantiated`, `dealloc`), as a client's use differs
+// from the library's, and the parameters' names. A copy, parsed back from
+// canonical JSON, so two records compare as their text does (#1762). As the
+// port's stdRecordAbi.
+static NSDictionary* stdRecordAbi(id rec)
+    {
+    if (![rec isKindOfClass:[NSDictionary class]])
+        return nil;
+    NSMutableDictionary* r = [NSJSONSerialization JSONObjectWithData:[[XTInterfaceSerializer canonicalJSON:rec] dataUsingEncoding:NSUTF8StringEncoding]
+                                                             options:NSJSONReadingMutableContainers
+                                                               error:NULL];
+    for (NSString* list in @[ @"classes", @"protocols" ])
+        {
+        NSArray* cs = [r[list] isKindOfClass:[NSArray class]] ? r[list] : @[];
+        for (NSMutableDictionary* c in cs)
+            {
+            if (![c isKindOfClass:[NSMutableDictionary class]])
+                continue;
+            [c removeObjectsForKeys:@[ @"instantiated", @"dealloc" ]];
+            NSArray* ms = [c[@"methods"] isKindOfClass:[NSArray class]] ? c[@"methods"] : @[];
+            for (NSMutableDictionary* m in ms)
+                {
+                NSArray* ps = [m isKindOfClass:[NSDictionary class]] && [m[@"params"] isKindOfClass:[NSArray class]] ? m[@"params"] : @[];
+                for (NSMutableDictionary* p in ps)
+                    if ([p isKindOfClass:[NSMutableDictionary class]])
+                        [p removeObjectForKey:@"name"];
+                }
+            }
+        }
+    return r;
+    }
+
+// The classes and protocols a standard-library file (by name) declares in
+// this program, as a library's `bindable` holds them, less the usage flags.
+// As the port's stdFileRecord.
+static NSDictionary* stdFileRecord(XTProgramNode* ast, NSString* name)
+    {
+    NSMutableArray* cs = [NSMutableArray array];
+    NSMutableArray* ps = [NSMutableArray array];
+    for (XTASTNode* d in ast.declarations)
+        {
+        BOOL proto = [d isKindOfClass:[XTProtocolDeclNode class]];
+        if (![d isKindOfClass:[XTClassDeclNode class]] && !proto)
+            continue;
+        NSString* dn = proto ? ((XTProtocolDeclNode*)d).protocolName : ((XTClassDeclNode*)d).className;
+        if (!dn.length || [dn containsString:@"$"] || ![d.location.filename.lastPathComponent isEqualToString:name])
+            continue;
+        if (proto)
+            [ps addObject:[XTInterfaceSerializer dictForProtocol:(XTProtocolDeclNode*)d]];
+        else
+            [cs addObject:[XTInterfaceSerializer dictForClass:(XTClassDeclNode*)d]];
+        }
+    return stdRecordAbi(@{ @"classes": cs, @"protocols": ps });
+    }
+
+static NSString* stdJson(id v)
+    {
+    return v ? [XTInterfaceSerializer canonicalJSON:v] : @"";
+    }
+
+static NSDictionary* stdRecordNamed(NSArray* list, NSString* name)
+    {
+    for (NSDictionary* r in list)
+        if ([r isKindOfClass:[NSDictionary class]] && [r[@"name"] isEqual:name])
+            return r;
+    return nil;
+    }
+
+// The first way two lists of method records differ, for `what`; nil if they
+// agree. As the port's stdMethodsDiff.
+static NSString* stdMethodsDiff(NSArray* mm, NSArray* tm, NSString* what, NSString* lib)
+    {
+    NSUInteger mc = [mm isKindOfClass:[NSArray class]] ? mm.count : 0;
+    NSUInteger tc = [tm isKindOfClass:[NSArray class]] ? tm.count : 0;
+    for (NSUInteger k = 0; k < mc || k < tc; k++)
+        {
+        if (k >= mc)
+            return [NSString stringWithFormat:@"%@'s %@.%@ is not in this program's", lib, what, tm[k][@"name"]];
+        NSString* mn = mm[k][@"name"];
+        if (k >= tc)
+            return [NSString stringWithFormat:@"%@.%@ is not in %@'s", what, mn, lib];
+        if ([stdJson(mm[k]) isEqualToString:stdJson(tm[k])])
+            continue;
+        if ([mn isEqual:tm[k][@"name"]])
+            return [NSString stringWithFormat:@"%@.%@'s signature differs from %@'s", what, mn, lib];
+        return [NSString stringWithFormat:@"%@'s methods differ from %@'s at %@.%@", what, lib, what, mn];
+        }
+    return nil;
+    }
+
+// The first way this program's declarations of a file differ from a
+// library's. As the port's stdRecordDiff.
+static NSString* stdRecordDiff(NSDictionary* mine, NSDictionary* theirs, NSString* lib)
+    {
+    for (NSString* list in @[ @"classes", @"protocols" ])
+        {
+        BOOL proto = [list isEqualToString:@"protocols"];
+        NSArray* ml = [mine[list] isKindOfClass:[NSArray class]] ? mine[list] : @[];
+        NSArray* tl = [theirs[list] isKindOfClass:[NSArray class]] ? theirs[list] : @[];
+        for (NSDictionary* c in ml)
+            {
+            NSString* cn = c[@"name"];
+            NSString* what = proto ? [@"protocol " stringByAppendingString:cn] : cn;
+            NSDictionary* t = stdRecordNamed(tl, cn);
+            if (!t)
+                return [NSString stringWithFormat:@"%@ is not in %@'s", what, lib];
+            if (![stdJson(c[@"ivars"]) isEqualToString:stdJson(t[@"ivars"])])
+                return [NSString stringWithFormat:@"%@'s fields differ from %@'s", what, lib];
+            if (![stdJson(c[@"parent"]) isEqualToString:stdJson(t[@"parent"])]
+                || ![stdJson(c[@"protocols"]) isEqualToString:stdJson(t[@"protocols"])])
+                return [NSString stringWithFormat:@"%@'s parent or protocols differ from %@'s", what, lib];
+            NSString* md = stdMethodsDiff(c[@"methods"], t[@"methods"], what, lib);
+            if (md)
+                return md;
+            if (![stdJson(c) isEqualToString:stdJson(t)])
+                return [NSString stringWithFormat:@"%@ differs from %@'s", what, lib];
+            }
+        for (NSDictionary* t in tl)
+            if (!stdRecordNamed(ml, t[@"name"]))
+                return [NSString stringWithFormat:@"%@'s %@%@ is not in this program's", lib, proto ? @"protocol " : @"", t[@"name"]];
+        }
+    return [NSString stringWithFormat:@"its declarations differ from %@'s", lib];
+    }
+
+// A library built from other sources of some of the standard-library files a
+// program shares with it: each such file is bound to the library's copy when
+// this program's classes and protocols of it agree with the library's in all
+// but method bodies, and the library's classes of it go in `bindOut` (class
+// name -> its record). Otherwise the refusal; nil when every file binds
+// (#1762). As the port's stdBindOrRefuse.
+static NSString* stdBindOrRefuse(NSString* lib, NSDictionary* root, NSArray<NSString*>* names, NSArray<NSString*>* dirs,
+                                 XTProgramNode* ast, NSMutableDictionary* bindOut)
+    {
+    NSDictionary* hashes = [root[@"stdHashes"] isKindOfClass:[NSDictionary class]] ? root[@"stdHashes"] : nil;
+    NSDictionary* bind = [root[@"bindable"] isKindOfClass:[NSDictionary class]] ? root[@"bindable"] : nil;
+    if (!hashes || !bind)
+        return stdSourcesRefusal(lib, root, names, dirs);
+    NSString* ln = lib.lastPathComponent;
+    NSMutableDictionary* binds = [NSMutableDictionary dictionary];
+    for (NSString* n in [NSOrderedSet orderedSetWithArray:names].array)
+        {
+        NSString* h = hashes[n];
+        if ([h isKindOfClass:[NSString class]] && [h isEqualToString:stdStateHashOf(@[ n ], dirs)])
+            continue;
+        NSDictionary* theirs = [bind[n] isKindOfClass:[NSDictionary class]] ? bind[n] : nil;
+        NSString* why = nil;
+        if (!h || !theirs)
+            why = [NSString stringWithFormat:@"%@ cannot share its %@", ln, n];
+        else
+            {
+            NSDictionary* mine = stdFileRecord(ast, n);
+            NSDictionary* abi = stdRecordAbi(theirs);
+            if (![stdJson(mine) isEqualToString:stdJson(abi)])
+                why = stdRecordDiff(mine, abi, ln);
+            }
+        if (why)
+            return [NSString stringWithFormat:@"xcc: error: %@ was built from a different %@ than this xcc's, and %@, "
+                                              @"so a program cannot use it: rebuild it with this xcc\n",
+                                              ln, n, why];
+        NSArray* cs = [theirs[@"classes"] isKindOfClass:[NSArray class]] ? theirs[@"classes"] : @[];
+        for (NSDictionary* c in cs)
+            if ([c isKindOfClass:[NSDictionary class]] && [c[@"name"] isKindOfClass:[NSString class]])
+                binds[c[@"name"]] = c;
+        }
+    [bindOut addEntriesFromDictionary:binds];
+    return nil;
+    }
+
+// The classes of the standard-library files bound to a library's copy
+// (#1762) become imported classes, as an interface's are: no body of theirs
+// is compiled here, a call goes to the library's, and they carry the
+// library's `instantiated` and `dealloc`. As the port's bindStdClasses.
+static void bindStdClasses(XTProgramNode* ast, NSDictionary* recs, NSString* pkg)
+    {
+    for (XTASTNode* d in ast.declarations)
+        {
+        if (![d isKindOfClass:[XTClassDeclNode class]])
+            continue;
+        XTClassDeclNode* c = (XTClassDeclNode*)d;
+        NSDictionary* rec = c.className ? recs[c.className] : nil;
+        if (!rec)
+            continue;
+        c.isExternal = YES;
+        if (pkg)
+            c.importPackage = pkg;
+        if ([rec[@"instantiated"] boolValue])
+            c.usedByNew = YES;
+        if ([rec[@"dealloc"] boolValue])
+            c.hasDealloc = YES;
+        for (XTMethodDeclNode* m in c.methods)
+            [m dropBody];
+        }
+    }
+
 // The names of the state a set of files declares: each top-level global, and
 // each class's static data block and its once-flag.
 static NSSet<NSString*>* stdStateNamesIn(XTProgramNode* ast, NSSet<NSString*>* files)
@@ -257,7 +455,7 @@ static NSArray<NSString*>* stdOwnNames(NSArray<NSString*>* imports, NSSet<NSStri
     return out;
     }
 
-- (BOOL)shareStdlibStateIn:(XTIRModule*)mod
+- (BOOL)shareStdlibStateIn:(nullable XTIRModule*)mod
                    program:(XTProgramNode*)ast
                   libPaths:(NSArray<NSString*>*)libPaths
                   libJsons:(NSArray<NSString*>*)libJsons
@@ -294,10 +492,19 @@ static NSArray<NSString*>* stdOwnNames(NSArray<NSString*>* imports, NSSet<NSStri
         // Built from other sources than this compiler's, the program would
         // keep a copy of the state of its own, and two
         // NotificationCenter.shared() and RunLoop.main(): refused. As the port.
-        if (![stdStateHashOf(names, dirs) isEqualToString:theirs])
+        // …or, built from other sources, bound to the library's copies of
+        // the files that differ where their classes agree (#1762). Decided
+        // once, before lowering (mod is nil then). As the port.
+        if (![stdStateHashOf(names, dirs) isEqualToString:theirs] && !mod)
             {
-            fputs(stdSourcesRefusal(libPaths[i], root, names, dirs).UTF8String, stderr);
-            return NO;
+            NSString* why = stdBindOrRefuse(libPaths[i], root, names, dirs, ast, _stdBindRecs);
+            if (why)
+                {
+                fputs(why.UTF8String, stderr);
+                return NO;
+                }
+            if (_options.useWasm32Backend && [libPaths[i].lastPathComponent hasPrefix:@"lib"])
+                _stdBindPkg = [libPaths[i].lastPathComponent substringFromIndex:3].stringByDeletingPathExtension;
             }
         for (NSString* p in _preludeFiles)
             [bound addObject:p];
@@ -338,10 +545,16 @@ static NSArray<NSString*>* stdOwnNames(NSArray<NSString*>* imports, NSSet<NSStri
         NSArray<NSString*>* own = stdOwnNames(imps, boundNames);
         if (!own.count)
             continue;
-        if (![stdStateHashOf(own, dirs) isEqualToString:[theirs substringFromIndex:c.location + 1]])
+        if (![stdStateHashOf(own, dirs) isEqualToString:[theirs substringFromIndex:c.location + 1]] && !mod)
             {
-            fputs(stdSourcesRefusal(libPaths[i], root, own, dirs).UTF8String, stderr);
-            return NO;
+            NSString* why = stdBindOrRefuse(libPaths[i], root, own, dirs, ast, _stdBindRecs);
+            if (why)
+                {
+                fputs(why.UTF8String, stderr);
+                return NO;
+                }
+            if (_options.useWasm32Backend && [libPaths[i].lastPathComponent hasPrefix:@"lib"])
+                _stdBindPkg = [libPaths[i].lastPathComponent substringFromIndex:3].stringByDeletingPathExtension;
             }
         NSMutableSet<NSString*>* ownFiles = [NSMutableSet set];
         for (NSString* n in own)
@@ -364,6 +577,9 @@ static NSArray<NSString*>* stdOwnNames(NSArray<NSString*>* imports, NSSet<NSStri
                 }
             }
         }
+    // Before lowering: the decision alone; the state is marked after it.
+    if (!mod)
+        return YES;
     NSSet<NSString*>* boundStateNames = bound.count ? stdStateNamesIn(ast, bound) : [NSSet set];
     // …and the error in flight (#1438): a throw in the library sets it, and
     // the client's call tests it after the call.
@@ -3057,6 +3273,16 @@ static NSString* libraryAbiId(NSString* output)
     // (imports are lowered first and would otherwise take the number).
     if (_options.debugInfo && _options.inputFiles.count > 0)
         [XTIRDbgLoc fileIdForPath:[XTIRDbgLoc canonicalPath:_options.inputFiles.firstObject]];
+    // The standard-library files bound to a library's copies (#1762): decided
+    // before lowering, so the classes of those built from other sources are
+    // lowered as imported ones. As the port.
+    _stdBindRecs = [NSMutableDictionary dictionary];
+    _stdBindPkg = nil;
+    if (!_diagnostics.hasFatalError
+        && ![self shareStdlibStateIn:nil program:ast libPaths:xtcLibPaths libJsons:xtcLibJsons libraryBuild:_options.emitLib])
+        return nil;
+    if (_stdBindRecs.count)
+        bindStdClasses(ast, _stdBindRecs, _stdBindPkg);
     mod = [XTIRLowering lowerProgram:ast
                           moduleName:modName
                          diagnostics:_diagnostics
