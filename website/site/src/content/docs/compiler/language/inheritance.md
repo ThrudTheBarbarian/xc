@@ -116,7 +116,7 @@ protocol Drawable {
 }
 ```
 
-Bodies, instance variables, static methods, and nested declarations inside a protocol are rejected at parse time.
+Bodies, instance variables and nested declarations inside a protocol are rejected at parse time. A protocol may declare `static` members; see [Static members](#static-members-an-interface-between-programs).
 
 ### Conforming to a protocol
 
@@ -236,6 +236,10 @@ protocol Fence :version(2.1)
     static void note(i32 v);
     }
 ```
+
+A static member cannot be `optional`: the members are the interface both
+programs are built against, and a member added later is marked by raising the
+protocol's version instead.
 
 In the program that **provides** them, a class conforms and defines each member
 as a static method; `Fence.emit(...)` calls it, and `Fence.table()` returns

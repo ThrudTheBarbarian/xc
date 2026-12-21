@@ -1528,6 +1528,19 @@ static inline BOOL XTIsPointerSigil(XTTokenType t)
     NSMutableArray<XTMethodDeclNode*>* methods = [NSMutableArray array];
     while (![self checkBlockClose] && ![self check:XTTokenEOF])
         {
+        // `optional static` / `static optional` (#1788): a static member is
+        // the plugin interface, which a version, not `optional`, makes
+        // partial. Refused, and the member dropped. As the port.
+        if (nameTok && (([self check:XTTokenOptional] && [self peekToken:1].type == XTTokenStatic)
+                        || ([self check:XTTokenStatic] && [self peekToken:1].type == XTTokenOptional)))
+            {
+            [_diagnostics emitError:@"a protocol's static members are its plugin interface and cannot be optional; give the member a version instead"
+                                 at:[self currentLocation]];
+            [self advance];
+            [self advance];
+            [self parseFunctionOrVarDecl:NO];
+            continue;
+            }
         // `optional bool windowShouldClose(...)` — a method a conforming
         // class may omit, leaving its vtable slot 0.
         BOOL isOptional = [self match:XTTokenOptional];

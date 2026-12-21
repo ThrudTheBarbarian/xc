@@ -5962,6 +5962,18 @@ class Parser
         if (openBlock()) {
             while (!closeBlockAhead() && !check((u16)tokEOF)) {
                 if (match((u16)tokSemicolon)) continue;
+                // `optional static` / `static optional` (#1788): a static
+                // member is the plugin interface, which a version, not
+                // `optional`, makes partial. Refused, and the member dropped.
+                if (nameTok != 0 && ((check((u16)tokOptional) && checkAt((u32)1, (u16)tokStatic))
+                                     || (check((u16)tokStatic) && checkAt((u32)1, (u16)tokOptional)))) {
+                    _errorAtTok(String.withCString("a protocol's static members are its plugin interface and cannot be optional; give the member a version instead"), cur());
+                    advance();
+                    advance();
+                    parseMember();
+                    while (_pendingMembers.count() > (u32)0) _pendingMembers.removeAt((u32)0);
+                    continue;
+                }
                 // A static member: the companion's, kept as text (as the reference).
                 if (nameTok != 0 && check((u16)tokStatic)) {
                     u32 from = _pos + (u32)1;
