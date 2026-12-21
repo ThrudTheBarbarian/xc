@@ -6117,11 +6117,15 @@ class ClassInfo
         return (IRValue*)0;
         }
 
+    // A global array named bare: its first element's address, typed as a
+    // pointer to the ELEMENT, as a local array's is (#1798). Typed as the
+    // whole aggregate, a pointer the inliner carried into a callee stepped by
+    // the array's size, not the element's, and wrote far past it.
     IRValue* globalArrayAddr(Node* n, String* ty)
         {
         Array* ops = new Array();
         ops.add((Object*)IROperand.sym(globalSymName(n.name())));
-        return emit(String.withCString("AddrOf"), ptrTo(irType(ty)), ops);
+        return emit(String.withCString("AddrOf"), ptrTo(irType(elementOf(stripQual(ty)))), ops);
         }
 
     IRValue* loadGlobal(String* name, String* astTy)
@@ -6386,6 +6390,12 @@ class ClassInfo
             String* ity = (String*)_curClass.ivarType().get((Hashable*)n.name());
             if (valueIvarClass(ity) != 0)
                 return ivarAddr(n.name(), n);
+            // An ARRAY ivar named bare DECAYS to its first element's address,
+            // as `obj.arr` and a bare local array do (#1798): read as the
+            // whole aggregate and passed to a `u32*` parameter, its contents
+            // were taken for an address.
+            if (ity != (String*)0 && isArrayLike(stripQual(ity)))
+                return ivarAddrAs(n.name(), n, ptrTo(irType(elementOf(stripQual(ity)))));
             return loadThrough(ivarAddr(n.name(), n), ity);
             }
         Object* ec = _enumConsts.get((Hashable*)n.name());
@@ -16785,6 +16795,13 @@ class ClassInfo
 
     IRValue* ivarAddr(String* name, Node* at)
         {
+        String* ty = (String*)_curClass.ivarType().get((Hashable*)name);
+        return ivarAddrAs(name, at, ivarFieldPtr(ty));
+        }
+
+    // As ivarAddr, typed as `ptrTy` (an array ivar's decayed address, #1798).
+    IRValue* ivarAddrAs(String* name, Node* at, String* ptrTy)
+        {
         // A static method has no instance, so in a class that makes instances
         // a field named there is a mistake: it would read and write the
         // class's one `__sdata` copy, shared by nobody. (A class whose methods
@@ -16798,8 +16815,7 @@ class ClassInfo
             msg.appendCString(", and a static method has no instance: make the field static, or the method an instance method");
             errorAtNode(msg, at);
             }
-        String* ty = (String*)_curClass.ivarType().get((Hashable*)name);
-        return fieldAddr(_self, (u32)ivarIndexOf(name), ivarFieldPtr(ty));
+        return fieldAddr(_self, (u32)ivarIndexOf(name), ptrTy);
         }
 
     // Does the class declare an instance method of its own, other than init?

@@ -5536,6 +5536,17 @@ static BOOL isGridSize(XTASTNode* n);
     return YES;
     }
 
+// An array type's decayed pointer: a pointer to its element; nil for any
+// other type (#1798).
+- (nullable XTIRType*)arrayElemPtrTypeFor:(nullable XTType*)t at:(XTSourceLocation*)loc
+    {
+    if (!t || t.kind != XTTypeKindArray || ![t isKindOfClass:[XTArrayType class]])
+        return nil;
+    XTType* elemAst = ((XTArrayType*)t).elementType;
+    XTIRType* elemIR = elemAst ? [self irTypeForASTType:elemAst at:loc] : nil;
+    return elemIR ? [XTIRType ptrToType:elemIR window:XTIRWindowUnbanked] : nil;
+    }
+
 - (nullable XTIRValue*)lowerIdentifier:(XTIdentifierNode*)node
     {
     // `self` — the receiver pointer of the enclosing instance method.
@@ -5635,6 +5646,11 @@ static BOOL isGridSize(XTASTNode* n);
                 return [self emitFieldAddr:self.currentSelf
                                 fieldIndex:slot.unsignedIntegerValue
                                 resultType:vic.selfPtrType];
+            // An ARRAY ivar named bare DECAYS to its first element's address
+            // (#1798). As the port.
+            XTIRType* ivarElemPtr = [self arrayElemPtrTypeFor:ivarAST at:node.location];
+            if (ivarElemPtr)
+                return [self emitFieldAddr:self.currentSelf fieldIndex:slot.unsignedIntegerValue resultType:ivarElemPtr];
             XTIRType* fieldIRType = [self irTypeForASTType:ivarAST at:node.location];
             if (!fieldIRType)
                 return nil;
@@ -5668,6 +5684,15 @@ static BOOL isGridSize(XTASTNode* n);
         XTIRClassInfo* gci = self.valueClassGlobals[sym.name];
         if (gci)
             return [self globalInstanceAddr:gid.unsignedIntegerValue class:gci];
+        // A global ARRAY named bare: its first element's address, typed as a
+        // pointer to the ELEMENT, as a local array's is (#1798). Typed as the
+        // whole aggregate, a pointer the inliner carried into a callee stepped
+        // by the array's size and wrote far past it. As the port.
+        XTIRType* globalElemPtr = !self.weakGlobals[sym.name] ? [self arrayElemPtrTypeFor:node.resolvedType at:node.location] : nil;
+        if (globalElemPtr && sym.globalType.kind == XTIRTypeKindAgg)
+            return [self emitInsnOpcode:XTIROpAddrOf
+                                 result:globalElemPtr
+                               operands:@[ [XTIROperand symWithSymbolId:gid.unsignedIntegerValue] ]];
         if (sym.globalType.kind == XTIRTypeKindAgg && !self.weakGlobals[sym.name])
             {
             // Aggregate global (array or struct): emit the address
@@ -9608,6 +9633,12 @@ static XTIROpcode binaryOpcodeFor(XTBinaryOp op, XTType* resolvedType, BOOL* isC
         return [self emitFieldAddr:basePtr
                         fieldIndex:slot.unsignedIntegerValue
                         resultType:vic.selfPtrType];
+    // An ARRAY ivar DECAYS to its first element's address, as a struct's
+    // array field does (#1798): loaded as the whole aggregate and passed to a
+    // `u32*` parameter, its contents were taken for an address. As the port.
+    XTIRType* ivarElemPtr = [self arrayElemPtrTypeFor:ivarAST at:node.location];
+    if (ivarElemPtr)
+        return [self emitFieldAddr:basePtr fieldIndex:slot.unsignedIntegerValue resultType:ivarElemPtr];
     XTIRType* fieldIRType = [self irTypeForASTType:ivarAST at:node.location];
     if (!fieldIRType)
         return nil;
