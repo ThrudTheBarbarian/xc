@@ -975,14 +975,14 @@ makes every GPU run wait for its own end, as on other GPUs.
 
 #### Arrays kept on the GPU between runs
 
-On a discrete CUDA card, a block's output can stay on the card after a run
+On a discrete GPU, through CUDA or Vulkan, a block's output can stay on the card after a run
 instead of being copied back, and go back into the next run without being
 sent again. For a block run many times over arrays the host doesn't look at
 in between (accumulators updated frame after frame, a simulation's state), it
 saves a copy of every output after every run. `XC_PAR_RESIDENT` decides:
 
 - `XC_PAR_RESIDENT=1` keeps every output that can be kept: a page-aligned
-  array of its own of 1 MB or more, written by a run on one CUDA device;
+  array of its own of 1 MB or more, written by a run on one device;
 - `XC_PAR_RESIDENT=auto` learns it per block: a block's outputs stay on the
   card until the host touches one between runs, and from then on that block
   copies back after every run, in this run of the program and the next (the
@@ -995,6 +995,11 @@ saves a copy of every output after every run. `XC_PAR_RESIDENT` decides:
   library it imports (or an xc library holding C), keeps nothing unless the
   variable says otherwise, because its C code may hand an array to a system
   call.
+
+When the card runs short of memory for a run, the arrays kept there longest
+ago go back to the host first, as if the program had read them, and the run
+goes ahead. An array the run uses is never given back to make room for it.
+`XC_PAR_REPORT=1` says what was copied back.
 
 The host can't tell an array that is on the card from one that isn't: the
 first time the program's code reads or writes it, the array is copied back

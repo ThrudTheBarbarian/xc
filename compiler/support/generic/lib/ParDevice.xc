@@ -645,6 +645,15 @@ u32 gParResRunTid;             // the thread inside a single-shot device run, pl
 i32 gParResOn;                 // XC_PAR_RESIDENT: 0 not read yet, 1 on, 2 off, 3 learned per block
 Object* gParResFetcher;        // the fault hook's receiver, kept reachable
 u32 gParResBlock[PAR_RES];     // the block (ParDevice.slot) whose run left entry i resident
+// Eviction (#1800): when a device allocation fails, the kept block used
+// longest ago goes back to the host first. gParResUse is when each entry was
+// last kept or bound (gParResClock's count); a run starts at gParResRunFrom,
+// and nothing it has bound since is given back. XC_PAR_DEVICE_CAP (tests):
+// the bytes par's single-device slots may hold on a device, -1 until read.
+u64 gParResUse[PAR_RES];
+u64 gParResClock;
+u64 gParResRunFrom;
+i64 gParResCap = (i64)-1;
 // Residency learned per block (#15, mode 3): on by default in a program that
 // is all xc (the driver marks it, Par.markPure), off elsewhere. A block's
 // outputs are kept on the device until the host touches one between runs;
@@ -3112,6 +3121,62 @@ class ParDevice
     // A single-shot device run starts or ends on this thread: a fault there
     // is the runtime touching a block it set aside, and a fault elsewhere
     // waits for the run to end.
+    // A single-device run starts (#1800): what it binds from here on is
+    // never given back to make room for it.
+    static void runStamp(void)
+        {
+        resLock();
+        gParResClock = gParResClock + (u64)1;
+        gParResRunFrom = gParResClock;
+        resUnlock();
+        }
+
+    // Block host, kept on a device, is bound by the run now (#1800).
+    static void residentTouch(pointer host)
+        {
+        resLock();
+        gParResClock = gParResClock + (u64)1;
+        for (u32 i = (u32)0; i < (u32)PAR_RES; i = i + (u32)1)
+            if (gParResHost[i] == host)
+                gParResUse[i] = gParResClock;
+        resUnlock();
+        }
+
+    // The block owner keeps whose use is longest ago and not in the run now
+    // (#1800), and its slot through *slot; 0 when there is none.
+    static pointer residentVictim(Object* owner, u32* slot)
+        {
+        pointer best = (pointer)0;
+        u64 when = (u64)0;
+        resLock();
+        for (u32 i = (u32)0; i < (u32)PAR_RES; i = i + (u32)1)
+            if (gParResHost[i] != (pointer)0 && gParResOwner[i] == owner && gParResUse[i] < gParResRunFrom
+                && (best == (pointer)0 || gParResUse[i] < when))
+                {
+                best = gParResHost[i];
+                when = gParResUse[i];
+                *slot = gParResSlot[i];
+                }
+        resUnlock();
+        return best;
+        }
+
+    // XC_PAR_DEVICE_CAP (tests, #1800): the bytes a device's single-device
+    // slots may hold, past which an allocation fails as if the card were
+    // full; 0 when unset.
+    static i64 deviceCap(void)
+        {
+        if (gParResCap < (i64)0)
+            {
+            String* v = Platform.env(String.withCString("XC_PAR_DEVICE_CAP"));
+            i64 c = (i64)0;
+            for (u32 i = (u32)0; i < v.byteLength() && v.byteAt(i) >= (u8)'0' && v.byteAt(i) <= (u8)'9'; i = i + (u32)1)
+                c = c * (i64)10 + (i64)(v.byteAt(i) - (u8)'0');
+            gParResCap = c;
+            }
+        return gParResCap;
+        }
+
     static void runStarts(void)
         {
 #if ARCH_arm64 || ARCH_x86_64 || OS_windows
@@ -3207,6 +3272,8 @@ class ParDevice
         if (kept)
             {
             gParResHost[at] = host;
+            gParResClock = gParResClock + (u64)1;
+            gParResUse[at] = gParResClock;
             gParResEver = true;
             gParResOwner[at] = owner;
             gParResSlot[at] = slot;

@@ -908,6 +908,34 @@ class ParVulkan
         return true;
         }
 
+    // A binding slot's device buffer, bytes long (#1800): when the card has
+    // no room for it (or XC_PAR_DEVICE_CAP's test budget would be passed),
+    // the block kept on the GPU whose use is longest ago, and not bound by
+    // this run, goes back to the host and its slot's buffers are freed, and
+    // the allocation is tried again, until it is made or nothing is left.
+    static bool deviceBuffer(i64 bytes, u64* db, u64* dm)
+        {
+        for (;;)
+            {
+            i64 cap = ParDevice.deviceCap();
+            i64 held = (i64)0;
+            for (u32 k = (u32)0; k < (u32)49; k = k + (u32)1)
+                if (gParVkDev[k] != (u64)0)
+                    held = held + gParVkCap[k];
+            if ((cap <= (i64)0 || held + bytes <= cap) && buffer(bytes, true, db, dm, (u8**)0))
+                return true;
+            u32 s = (u32)49;
+            pointer v = gParVkOwner == (Object*)0 ? (pointer)0 : ParDevice.residentVictim(gParVkOwner, &s);
+            if (v == (pointer)0 || s >= (u32)49)
+                return false;
+            i64 vb = ParDevice.residentBytes(v);
+            ParDevice.fetchResident(v, false);
+            drop(s);
+            if (ParDevice.reporting())
+                Log.info("par: %ld bytes kept on the GPU copied back to make room", vb);
+            }
+        }
+
     // Frees binding slot i's kept buffers, if any.
     // Binding slots i and j trade their buffers and what each knows of its
     // contents, and the blocks kept in them follow (#1444). Each run writes
@@ -2035,6 +2063,7 @@ class ParVulkan
 
     static bool run(ParChunk* proto, u8* src, i64 lo, i64 hi)
         {
+        ParDevice.runStamp();
         u8* whole = src;
         src = spirvOf(src);
         if (src == (u8*)0)
@@ -2198,6 +2227,10 @@ class ParVulkan
                     ParDevice.fetchResident(kept, false);
                 if (want != (pointer)0 && ParDevice.residentIn(gParVkOwner, i) != want)
                     ParDevice.fetchResident(want, false);
+                // Bound by this run and staying where it is: never given
+                // back to make room for the run's other slots (#1800).
+                if (want != (pointer)0 && ParDevice.residentIn(gParVkOwner, i) == want)
+                    ParDevice.residentTouch(want);
                 }
         bool ok = true;
         for (u32 i = (u32)0; i < nb && ok; i = i + (u32)1)
@@ -2239,7 +2272,7 @@ class ParVulkan
                     ok = buffer(sizes[i], false, &hb, &hm, &hp);
                 gParVkHost[i] = want;
                 if (ok && _discrete)
-                    ok = buffer(sizes[i], true, &db, &dm, (u8**)0);
+                    ok = ParVulkan.deviceBuffer(sizes[i], &db, &dm);
                 // Kept even when half made, so drop() frees what was made.
                 gParVkBuf[i] = hb;
                 gParVkMem[i] = hm;
@@ -2296,6 +2329,7 @@ class ParVulkan
                         back[b] = false;
                     if (ParDevice.reporting())
                         Log.info("par: %ld bytes already on the GPU (kept there)", len);
+                    ParDevice.residentTouch(h);
                     }
                 else
                     {

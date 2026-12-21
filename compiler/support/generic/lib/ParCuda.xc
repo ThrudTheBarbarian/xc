@@ -597,6 +597,67 @@ class ParCuda
             Log.info("par: a block kept on the GPU comes back from the park to parameter %u", k);
         }
 
+    // Device memory for a parameter slot, bytes long (#1800): when the card
+    // has no room (or XC_PAR_DEVICE_CAP's test budget would be passed), the
+    // parked copies of unchanged inputs go first (nothing to copy back), then
+    // the block kept on the GPU whose use is longest ago, and not bound by
+    // this run so far, goes back to the host and its memory is freed; the
+    // allocation is tried again until it is made or nothing is left. 0 then.
+    static u64 deviceAlloc(i64 bytes)
+        {
+        for (;;)
+            {
+            i64 cap = ParDevice.deviceCap();
+            i64 held = (i64)0;
+            for (u32 k = (u32)0; k < (u32)52; k = k + (u32)1)
+                held = held + gParCuCap[k];
+            for (u32 p = (u32)0; p < (u32)PAR_CU_PARK; p = p + (u32)1)
+                held = held + gParCuParkCap[p];
+            u64 d = (u64)0;
+            if ((cap <= (i64)0 || held + bytes <= cap) && _alloc(&d, (u64)bytes) == (i32)0)
+                return d;
+            bool freed = false;
+            for (u32 p = (u32)0; p < (u32)PAR_CU_PARK && !freed; p = p + (u32)1)
+                if (gParCuParkDev[p] != (u64)0
+                    && ParDevice.residentIn(owner(), (u32)PAR_CU_RES_PARK + p) == (pointer)0)
+                    {
+                    _free(gParCuParkDev[p]);
+                    gParCuParkHost[p] = (pointer)0;
+                    gParCuParkDev[p] = (u64)0;
+                    gParCuParkCap[p] = (i64)0;
+                    freed = true;
+                    }
+            if (freed)
+                continue;
+            u32 s = (u32)0;
+            pointer v = ParDevice.residentVictim(owner(), &s);
+            if (v == (pointer)0)
+                return (u64)0;
+            i64 vb = ParDevice.residentBytes(v);
+            ParDevice.fetchResident(v, false);
+            if (s >= (u32)PAR_CU_RES_PARK && s < (u32)PAR_CU_RES_PARK + (u32)PAR_CU_PARK)
+                {
+                u32 p = s - (u32)PAR_CU_RES_PARK;
+                if (gParCuParkDev[p] != (u64)0)
+                    _free(gParCuParkDev[p]);
+                gParCuParkHost[p] = (pointer)0;
+                gParCuParkDev[p] = (u64)0;
+                gParCuParkCap[p] = (i64)0;
+                }
+            else if (s < (u32)52)
+                {
+                if (gParCuDev[s] != (u64)0)
+                    _free(gParCuDev[s]);
+                gParCuDev[s] = (u64)0;
+                gParCuCap[s] = (i64)0;
+                gParCuUpHost[s] = (pointer)0;
+                gParCuUpLen[s] = (i64)0;
+                }
+            if (ParDevice.reporting())
+                Log.info("par: %ld bytes kept on the GPU copied back to make room", vb);
+            }
+        }
+
     // Parameter slot k's device memory, holding a copy of host (or space the
     // kernel fills, when host is nil). Kept for the next run and reused where
     // big enough, as allocating device memory costs more than most blocks.
@@ -630,6 +691,7 @@ class ParCuda
             {
             if (ParDevice.reporting())
                 Log.info("par: %ld bytes already on the GPU (kept there)", bytes);
+            ParDevice.residentTouch(host);
             return gParCuDev[k];
             }
         bool keep = readOnly && host != (pointer)0 && bytes > (i64)0 && bytes <= (i64)65536;
@@ -690,8 +752,8 @@ class ParCuda
                 _free(gParCuDev[k]);
             gParCuDev[k] = (u64)0;
             gParCuCap[k] = (i64)0;
-            u64 d = (u64)0;
-            if (_alloc(&d, (u64)bytes) != (i32)0)
+            u64 d = ParCuda.deviceAlloc(bytes);
+            if (d == (u64)0)
                 return (u64)0;
             gParCuDev[k] = d;
             gParCuCap[k] = bytes;
@@ -1593,6 +1655,7 @@ class ParCuda
     // The single-shot run, with the thread inside it known to the fetch (#15).
     static bool run(ParChunk* proto, u8* src, i64 lo, i64 hi)
         {
+        ParDevice.runStamp();
         ParDevice.runStarts();
         bool ok = runOne(proto, src, lo, hi);
         ParDevice.runEnds();
