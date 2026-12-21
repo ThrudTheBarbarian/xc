@@ -47,6 +47,18 @@ void _xt_exit(i32 code);
 void _xtc_exit_wait(void);
 #endif
 
+// Starting another program (Process.run): POSIX spawn where there is one.
+#if OS_macos || OS_linux
+i32 posix_spawnp(i32* pid, u8* file, pointer actions, pointer attrs, pointer argv, pointer envp);
+i32 waitpid(i32 pid, i32* status, i32 options);
+#if OS_darwin
+pointer* _NSGetEnviron(void);
+#else
+extern pointer environ;
+#endif
+#define _PROCESS_CAN_SPAWN 1
+#endif
+
 class Process
     {
     u8 _unused; // no instances: every entry point is static
@@ -78,6 +90,52 @@ class Process
     static String* argument(u32 i)
         {
         return String.withCString(_xt_argv((i32)i));
+        }
+
+    // Run another program and wait for it to finish. `path` is looked up on
+    // PATH when it has no '/'; `args` are its arguments (Strings), not
+    // counting its own name. Its exit status, or 128 + the signal that ended
+    // it, or -1 when it could not be started. The child inherits this
+    // process's environment, standard input, output and error.
+    //
+    // macOS and Linux. Elsewhere (iOS, Windows, the web and the small
+    // targets) it starts nothing and returns -1.
+    static i32 run(String* path, Array* args)
+        {
+#if _PROCESS_CAN_SPAWN
+        u32 n = args == (Array*)0 ? (u32)0 : args.count();
+        pointer* argv = new pointer[n + (u32)2];
+        Array* keep = new Array();          // the Strings whose bytes argv points at
+        keep.add((Object*)path);
+        argv[0] = (pointer)path.cString();
+        for (u32 i = (u32)0; i < n; i++)
+            {
+            String* a = (String*)args.get(i);
+            keep.add((Object*)a);
+            argv[i + (u32)1] = (pointer)a.cString();
+            }
+        argv[n + (u32)1] = (pointer)0;
+#if OS_darwin
+        pointer envp = *_NSGetEnviron();
+#else
+        pointer envp = environ;
+#endif
+        i32 pid = (i32)0;
+        i32 rc = posix_spawnp(&pid, path.cString(), (pointer)0, (pointer)0, (pointer)argv, envp);
+        delete argv;
+        if (rc != (i32)0)
+            return (i32)-1;
+        i32 status = (i32)0;
+        while (waitpid(pid, &status, (i32)0) < (i32)0)
+            {
+            }
+        i32 sig = status & (i32)$7F;
+        if (sig != (i32)0)
+            return (i32)128 + sig;
+        return (status >> (i32)8) & (i32)$FF;
+#else
+        return (i32)-1;
+#endif
         }
 
     // Terminate now with this status. Nothing after it runs, including ARC
