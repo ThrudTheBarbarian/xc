@@ -1629,6 +1629,7 @@ class FeOptions
         Set* boundFiles = new Set();
         String* boundPkg = (String*)0;   // wasm32: the library's package (`libX.wasm` -> X)
         String* boundLib = (String*)0;   // the library it bound to, by file name
+        String* boundPath = (String*)0;  // …and its path
         Set* boundNames = new Set();     // …and the standard-library files it bound, by name
         Map* bindBodies = new Map();     // …of which, built from other sources, its copy's classes too, by name (#1762)
         String* bindPkg = (String*)0;    // wasm32: their package
@@ -1682,6 +1683,7 @@ class FeOptions
                     boundPkg = fn.substringBytes((u32)3, fn.byteLength() - (u32)3 - (u32)5);
                 }
             boundLib = lp.lastPathComponent();
+            boundPath = lp;
             break;
             }
         // A library whose base state is the bound library's (`@<owner>:<hash>`)
@@ -1737,6 +1739,24 @@ class FeOptions
                     for (u32 k = (u32)0; k < sn.count(); k = k + (u32)1)
                         boundPkgOf.set((Hashable*)sn.get(k), (Object*)pkg);
                     }
+                }
+            }
+        // Another library built independently, with standard-library state
+        // of its own, keeps its own copy of the files it carries: a file both
+        // carry is two copies in the process (#1696). Where they disagree in
+        // more than bodies, refused, naming the difference.
+        for (u32 li = (u32)0; boundPath != (String*)0 && li < xtcLibs.count(); li = li + (u32)1)
+            {
+            String* lp = (String*)xtcLibs.get(li);
+            String* theirs = IfaceImport.stdStateOf(lp);
+            if (theirs == (String*)0 || theirs.hasPrefix(String.withCString("@")) || lp.equals(boundPath))
+                continue;
+            String* why = stdLibsRefusal(boundPath, lp);
+            if (why != (String*)0)
+                {
+                Stdio.error(why);
+                driverExit((i32)1);
+                return (IRModule*)0;
                 }
             }
         Set* stdBound = stdStateNames(program, boundFiles);
@@ -3701,15 +3721,15 @@ JsonVal* stdRecordNamed(JsonVal* list, String* name)
 
 // The first way two lists of method records differ, for `what` (`Map`, or
 // `protocol Logger`); 0 if they agree.
-String* stdMethodsDiff(JsonVal* mm, JsonVal* tm, String* what, String* lib)
+String* stdMethodsDiff(JsonVal* mm, JsonVal* tm, String* what, String* lib, String* mineName)
     {
     u32 mc = mm == (JsonVal*)0 ? (u32)0 : mm.count();
     u32 tc = tm == (JsonVal*)0 ? (u32)0 : tm.count();
     for (u32 k = (u32)0; k < mc || k < tc; k = k + (u32)1)
         {
         if (k >= mc)
-            return String.withFormat("%s's %s.%s is not in this program's", lib.cString(), what.cString(),
-                                     tm.at(k).memberStr("name").cString());
+            return String.withFormat("%s's %s.%s is not in %s's", lib.cString(), what.cString(),
+                                     tm.at(k).memberStr("name").cString(), mineName.cString());
         String* mn = mm.at(k).memberStr("name");
         if (k >= tc)
             return String.withFormat("%s.%s is not in %s's", what.cString(), mn.cString(), lib.cString());
@@ -3723,11 +3743,11 @@ String* stdMethodsDiff(JsonVal* mm, JsonVal* tm, String* what, String* lib)
     return (String*)0;
     }
 
-// The first way this program's declarations of a file differ from a
-// library's (`lib`), both as stdFileRecord gives them: which class or
+// The first way one copy's declarations of a file (this program's, or the
+// library `mineName` names) differ from a library's (`lib`), both as stdFileRecord gives them: which class or
 // protocol, and its fields, its parent and protocols, or which method. For
 // the refusal's message.
-String* stdRecordDiff(JsonVal* mine, JsonVal* theirs, String* lib)
+String* stdRecordDiff(JsonVal* mine, JsonVal* theirs, String* lib, String* mineName)
     {
     u8* lists[2] = { "classes", "protocols" };
     for (u32 l = (u32)0; l < (u32)2; l = l + (u32)1)
@@ -3748,7 +3768,7 @@ String* stdRecordDiff(JsonVal* mine, JsonVal* theirs, String* lib)
             if (!stdJson(c.member("parent")).equals(stdJson(t.member("parent")))
                 || !stdJson(c.member("protocols")).equals(stdJson(t.member("protocols"))))
                 return String.withFormat("%s's parent or protocols differ from %s's", what.cString(), lib.cString());
-            String* md = stdMethodsDiff(c.member("methods"), t.member("methods"), what, lib);
+            String* md = stdMethodsDiff(c.member("methods"), t.member("methods"), what, lib, mineName);
             if (md != (String*)0)
                 return md;
             if (!stdJson(c).equals(stdJson(t)))
@@ -3758,8 +3778,8 @@ String* stdRecordDiff(JsonVal* mine, JsonVal* theirs, String* lib)
             {
             String* tn = tl.at(j).memberStr("name");
             if (stdRecordNamed(ml, tn) == (JsonVal*)0)
-                return String.withFormat("%s's %s%s is not in this program's", lib.cString(),
-                                         proto ? "protocol " : "", tn.cString());
+                return String.withFormat("%s's %s%s is not in %s's", lib.cString(),
+                                         proto ? "protocol " : "", tn.cString(), mineName.cString());
             }
         }
     return String.withFormat("its declarations differ from %s's", lib.cString());
@@ -3803,7 +3823,7 @@ String* stdBindOrRefuse(String* lib, Array* names, Array* dirs, Node* program, M
             JsonVal* mine = stdFileRecord(program, n);
             JsonVal* abi = stdRecordAbi(JsonParser.parse(stdJson(theirs)));
             if (!stdJson(mine).equals(stdJson(abi)))
-                why = stdRecordDiff(mine, abi, ln);
+                why = stdRecordDiff(mine, abi, ln, String.withCString("this program"));
             }
         if (why != (String*)0)
             return String.withFormat("xcc: error: %s was built from a different %s than this xcc's, and %s, "
@@ -3816,6 +3836,46 @@ String* stdBindOrRefuse(String* lib, Array* names, Array* dirs, Node* program, M
     Array* b = binds.allKeys();
     for (u32 i = (u32)0; i < b.count(); i = i + (u32)1)
         bindOut.set((Hashable*)b.get(i), binds.get((Hashable*)b.get(i)));
+    return (String*)0;
+    }
+
+// Two libraries built independently that both carry a standard-library file
+// (`win`, the one the program binds to, and `other`): the first file they
+// record with different sources whose declarations differ in more than
+// bodies, as the refusal; 0 when there is none, or when either library
+// records no `bindable` (an older xcc built it), as before (#1696).
+String* stdLibsRefusal(String* win, String* other)
+    {
+    JsonVal* wh = IfaceImport.stdHashesOf(win);
+    JsonVal* oh = IfaceImport.stdHashesOf(other);
+    JsonVal* wb = IfaceImport.bindableOf(win);
+    JsonVal* ob = IfaceImport.bindableOf(other);
+    if (wh == (JsonVal*)0 || oh == (JsonVal*)0 || wb == (JsonVal*)0 || ob == (JsonVal*)0)
+        return (String*)0;
+    String* wn = win.lastPathComponent();
+    String* on = other.lastPathComponent();
+    Array* files = ob.keys();
+    files.sort();
+    for (u32 i = (u32)0; i < files.count(); i = i + (u32)1)
+        {
+        String* n = (String*)files.get(i);
+        JsonVal* wr = wb.member(n.cString());
+        if (wr == (JsonVal*)0)
+            continue;
+        JsonVal* h1 = wh.member(n.cString());
+        JsonVal* h2 = oh.member(n.cString());
+        if (h1 != (JsonVal*)0 && h2 != (JsonVal*)0 && h1.asStr() != (String*)0 && h2.asStr() != (String*)0
+            && h1.asStr().equals(h2.asStr()))
+            continue;
+        JsonVal* mine = stdRecordAbi(JsonParser.parse(stdJson(ob.member(n.cString()))));
+        JsonVal* abi = stdRecordAbi(JsonParser.parse(stdJson(wr)));
+        if (stdJson(mine).equals(stdJson(abi)))
+            continue;
+        String* why = stdRecordDiff(mine, abi, wn, on);
+        return String.withFormat("xcc: error: %s and %s were built from different %s, and %s, so a program "
+                                 "cannot link both: rebuild them with the same xcc\n",
+                                 on.cString(), wn.cString(), n.cString(), why.cString());
+        }
     return (String*)0;
     }
 

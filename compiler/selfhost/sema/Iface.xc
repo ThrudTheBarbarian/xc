@@ -67,6 +67,15 @@ class JsonVal
         return (JsonVal*)_items.get(i);
         }
 
+    // An object's member names, in file order; empty for anything else.
+    Array* keys(void)
+        {
+        Array* out = new Array();
+        for (u32 i = (u32)0; _keys != 0 && i < _keys.count(); i = i + (u32)1)
+            out.add(_keys.get(i));
+        return out;
+        }
+
     // An object without the member `name`, every one of that name.
     void removeMember(u8* name)
         {

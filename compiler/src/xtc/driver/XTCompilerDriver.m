@@ -235,14 +235,14 @@ static NSDictionary* stdRecordNamed(NSArray* list, NSString* name)
 
 // The first way two lists of method records differ, for `what`; nil if they
 // agree. As the port's stdMethodsDiff.
-static NSString* stdMethodsDiff(NSArray* mm, NSArray* tm, NSString* what, NSString* lib)
+static NSString* stdMethodsDiff(NSArray* mm, NSArray* tm, NSString* what, NSString* lib, NSString* mineName)
     {
     NSUInteger mc = [mm isKindOfClass:[NSArray class]] ? mm.count : 0;
     NSUInteger tc = [tm isKindOfClass:[NSArray class]] ? tm.count : 0;
     for (NSUInteger k = 0; k < mc || k < tc; k++)
         {
         if (k >= mc)
-            return [NSString stringWithFormat:@"%@'s %@.%@ is not in this program's", lib, what, tm[k][@"name"]];
+            return [NSString stringWithFormat:@"%@'s %@.%@ is not in %@'s", lib, what, tm[k][@"name"], mineName];
         NSString* mn = mm[k][@"name"];
         if (k >= tc)
             return [NSString stringWithFormat:@"%@.%@ is not in %@'s", what, mn, lib];
@@ -255,9 +255,10 @@ static NSString* stdMethodsDiff(NSArray* mm, NSArray* tm, NSString* what, NSStri
     return nil;
     }
 
-// The first way this program's declarations of a file differ from a
-// library's. As the port's stdRecordDiff.
-static NSString* stdRecordDiff(NSDictionary* mine, NSDictionary* theirs, NSString* lib)
+// The first way one copy's declarations of a file (this program's, or the
+// library `mineName` names) differ from a library's. As the port's
+// stdRecordDiff.
+static NSString* stdRecordDiff(NSDictionary* mine, NSDictionary* theirs, NSString* lib, NSString* mineName)
     {
     for (NSString* list in @[ @"classes", @"protocols" ])
         {
@@ -276,7 +277,7 @@ static NSString* stdRecordDiff(NSDictionary* mine, NSDictionary* theirs, NSStrin
             if (![stdJson(c[@"parent"]) isEqualToString:stdJson(t[@"parent"])]
                 || ![stdJson(c[@"protocols"]) isEqualToString:stdJson(t[@"protocols"])])
                 return [NSString stringWithFormat:@"%@'s parent or protocols differ from %@'s", what, lib];
-            NSString* md = stdMethodsDiff(c[@"methods"], t[@"methods"], what, lib);
+            NSString* md = stdMethodsDiff(c[@"methods"], t[@"methods"], what, lib, mineName);
             if (md)
                 return md;
             if (![stdJson(c) isEqualToString:stdJson(t)])
@@ -284,7 +285,7 @@ static NSString* stdRecordDiff(NSDictionary* mine, NSDictionary* theirs, NSStrin
             }
         for (NSDictionary* t in tl)
             if (!stdRecordNamed(ml, t[@"name"]))
-                return [NSString stringWithFormat:@"%@'s %@%@ is not in this program's", lib, proto ? @"protocol " : @"", t[@"name"]];
+                return [NSString stringWithFormat:@"%@'s %@%@ is not in %@'s", lib, proto ? @"protocol " : @"", t[@"name"], mineName];
         }
     return [NSString stringWithFormat:@"its declarations differ from %@'s", lib];
     }
@@ -318,7 +319,7 @@ static NSString* stdBindOrRefuse(NSString* lib, NSDictionary* root, NSArray<NSSt
             NSDictionary* mine = stdFileRecord(ast, n);
             NSDictionary* abi = stdRecordAbi(theirs);
             if (![stdJson(mine) isEqualToString:stdJson(abi)])
-                why = stdRecordDiff(mine, abi, ln);
+                why = stdRecordDiff(mine, abi, ln, @"this program");
             }
         if (why)
             return [NSString stringWithFormat:@"xcc: error: %@ was built from a different %@ than this xcc's, and %@, "
@@ -330,6 +331,41 @@ static NSString* stdBindOrRefuse(NSString* lib, NSDictionary* root, NSArray<NSSt
                 binds[c[@"name"]] = c;
         }
     [bindOut addEntriesFromDictionary:binds];
+    return nil;
+    }
+
+// Two libraries built independently that both carry a standard-library file
+// (`win`, the one the program binds to, and `other`, as interface roots): the
+// first file they record with different sources whose declarations differ in
+// more than bodies, as the refusal; nil when there is none, or when either
+// records no `bindable` (an older xcc built it), as before (#1696). As the
+// port's stdLibsRefusal.
+static NSString* stdLibsRefusal(NSDictionary* win, NSString* winPath, NSDictionary* other, NSString* otherPath)
+    {
+    NSDictionary* wh = [win[@"stdHashes"] isKindOfClass:[NSDictionary class]] ? win[@"stdHashes"] : nil;
+    NSDictionary* oh = [other[@"stdHashes"] isKindOfClass:[NSDictionary class]] ? other[@"stdHashes"] : nil;
+    NSDictionary* wb = [win[@"bindable"] isKindOfClass:[NSDictionary class]] ? win[@"bindable"] : nil;
+    NSDictionary* ob = [other[@"bindable"] isKindOfClass:[NSDictionary class]] ? other[@"bindable"] : nil;
+    if (!wh || !oh || !wb || !ob)
+        return nil;
+    NSString* wn = winPath.lastPathComponent;
+    NSString* on = otherPath.lastPathComponent;
+    for (NSString* n in [ob.allKeys sortedArrayUsingSelector:@selector(compare:)])
+        {
+        NSDictionary* wr = [wb[n] isKindOfClass:[NSDictionary class]] ? wb[n] : nil;
+        if (!wr)
+            continue;
+        if ([wh[n] isKindOfClass:[NSString class]] && [oh[n] isKindOfClass:[NSString class]] && [wh[n] isEqualToString:oh[n]])
+            continue;
+        NSDictionary* mine = stdRecordAbi(ob[n]);
+        NSDictionary* abi = stdRecordAbi(wr);
+        if ([stdJson(mine) isEqualToString:stdJson(abi)])
+            continue;
+        NSString* why = stdRecordDiff(mine, abi, wn, on);
+        return [NSString stringWithFormat:@"xcc: error: %@ and %@ were built from different %@, and %@, so a program "
+                                          @"cannot link both: rebuild them with the same xcc\n",
+                                          on, wn, n, why];
+        }
     return nil;
     }
 
@@ -472,6 +508,8 @@ static NSArray<NSString*>* stdOwnNames(NSArray<NSString*>* imports, NSSet<NSStri
     // The client side: the first imported library whose stdState matches.
     NSMutableSet<NSString*>* bound = [NSMutableSet set];
     NSString* boundLib = nil;   // the library it bound to, by file name
+    NSDictionary* boundRoot = nil;   // …its interface
+    NSString* boundPath = nil;       // …and its path
     NSMutableSet<NSString*>* boundNames = [NSMutableSet set];   // …and the files it bound, by name
     NSString* boundPkg = nil;   // wasm32: the library's package (`libX.wasm` -> X)
     for (NSUInteger i = 0; i < libJsons.count; i++)
@@ -510,6 +548,8 @@ static NSArray<NSString*>* stdOwnNames(NSArray<NSString*>* imports, NSSet<NSStri
             [bound addObject:p];
         [boundNames addObjectsFromArray:names];
         boundLib = libPaths[i].lastPathComponent;
+        boundRoot = root;
+        boundPath = libPaths[i];
         for (NSString* n in imps)
             {
             NSString* p = stdlibPathOf(n, dirs);
@@ -575,6 +615,25 @@ static NSArray<NSString*>* stdOwnNames(NSArray<NSString*>* imports, NSSet<NSStri
                 for (NSString* sn in stdStateNamesIn(ast, ownFiles))
                     boundPkgOf[sn] = pkg;
                 }
+            }
+        }
+    // Another library built independently, with standard-library state of
+    // its own, keeps its own copy of the files it carries: a file both carry
+    // is two copies in the process (#1696). Where they disagree in more than
+    // bodies, refused, naming the difference. As the port.
+    for (NSUInteger i = 0; !mod && boundPath && i < libJsons.count; i++)
+        {
+        NSDictionary* root = [NSJSONSerialization JSONObjectWithData:[libJsons[i] dataUsingEncoding:NSUTF8StringEncoding]
+                                                             options:0
+                                                               error:NULL];
+        NSString* theirs = [root isKindOfClass:[NSDictionary class]] ? root[@"stdState"] : nil;
+        if (![theirs isKindOfClass:[NSString class]] || [theirs hasPrefix:@"@"] || [libPaths[i] isEqualToString:boundPath])
+            continue;
+        NSString* why = stdLibsRefusal(boundRoot, boundPath, root, libPaths[i]);
+        if (why)
+            {
+            fputs(why.UTF8String, stderr);
+            return NO;
             }
         }
     // Before lowering: the decision alone; the state is marked after it.
