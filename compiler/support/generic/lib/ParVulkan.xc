@@ -909,6 +909,31 @@ class ParVulkan
         }
 
     // Frees binding slot i's kept buffers, if any.
+    // Binding slots i and j trade their buffers and what each knows of its
+    // contents, and the blocks kept in them follow (#1444). Each run writes
+    // its descriptor set afresh, so nothing else names a slot's buffer.
+    static void swapSlots(u32 i, u32 j)
+        {
+        pointer ki = ParDevice.residentIn(gParVkOwner, i);
+        pointer kj = ParDevice.residentIn(gParVkOwner, j);
+        u64 t = gParVkBuf[i]; gParVkBuf[i] = gParVkBuf[j]; gParVkBuf[j] = t;
+        t = gParVkMem[i]; gParVkMem[i] = gParVkMem[j]; gParVkMem[j] = t;
+        t = gParVkDev[i]; gParVkDev[i] = gParVkDev[j]; gParVkDev[j] = t;
+        t = gParVkDMem[i]; gParVkDMem[i] = gParVkDMem[j]; gParVkDMem[j] = t;
+        u8* m = gParVkMap[i]; gParVkMap[i] = gParVkMap[j]; gParVkMap[j] = m;
+        i64 c = gParVkCap[i]; gParVkCap[i] = gParVkCap[j]; gParVkCap[j] = c;
+        pointer h = gParVkHost[i]; gParVkHost[i] = gParVkHost[j]; gParVkHost[j] = h;
+        h = gParVkUpHost[i]; gParVkUpHost[i] = gParVkUpHost[j]; gParVkUpHost[j] = h;
+        c = gParVkUpLen[i]; gParVkUpLen[i] = gParVkUpLen[j]; gParVkUpLen[j] = c;
+        c = gParVkUpGen[i]; gParVkUpGen[i] = gParVkUpGen[j]; gParVkUpGen[j] = c;
+        if (ki != (pointer)0)
+            ParDevice.residentMoved(ki, j);
+        if (kj != (pointer)0)
+            ParDevice.residentMoved(kj, i);
+        if (ParDevice.reporting())
+            Log.info("par: a block kept on the GPU moves from binding %u to %u", j, i);
+        }
+
     // Vulkan's ParResidentOwner (#1444), made once.
     static Object* owner(void)
         {
@@ -986,10 +1011,44 @@ class ParVulkan
             }
         if (!ok)
             return false;
+        // The bytes are in the pages before the pages open. Unparked first
+        // and then copied, a CPU lane that had not faulted read the block
+        // while the copy ran (par_resident_lanes: 512 of its sums wrong). On
+        // Linux and Android the block's pages are replaced whole by ones
+        // already holding the result (land: mremap), on Windows the result
+        // goes in through the block's second view while the program's view
+        // stays parked; elsewhere nothing is kept (keepable).
+#if OS_linux || OS_android
+        if (!land(host, gParVkMap[k]))
+            return false;
+#elif OS_windows
+        pointer view = _xtc_simd_alias(host);
+        if (view == (pointer)0)
+            return false;
+        memcpy(view, (pointer)gParVkMap[k], (u64)bytes);
+#else
+        return false;
+#endif
         _xtc_simd_unpark(host);
-        memcpy(host, (pointer)gParVkMap[k], (u64)bytes);
         gParVkFetchLen = bytes;
         return true;
+        }
+
+    // Whether an output a run writes whole may be kept on the device: its
+    // copy back must be able to fill the block before its pages open
+    // (fetchSlot): all of a page-aligned block, on Linux and Android, or a
+    // block with a second view on Windows.
+    static bool keepable(pointer h, i64 bytes)
+        {
+        if (Par.spanOf(h, (i64)1, true) != bytes)
+            return false;
+#if OS_linux || OS_android
+        return true;
+#elif OS_windows
+        return _xtc_simd_alias(h) != (pointer)0;
+#else
+        return false;
+#endif
         }
 
     static void drop(u32 i)
@@ -1674,6 +1733,14 @@ class ParVulkan
             reads[b] = !whole;
             b = b + (u32)1;
             }
+        // An array kept on the device (#1444) is the waiting path's: its
+        // current copy is in a slot's buffer, which the frame does not bind,
+        // and a frame that wrote it would land the host's copy while the slot
+        // kept the old one, read by the next run as current (par_resident_lanes:
+        // the sums a deferred trial of its fill block left two rounds stale).
+        for (u32 i = (u32)1; i < b; i = i + (u32)1)
+            if (ParDevice.resident(host[i]))
+                return false;
         if (l.dz != (i64)0)
             {
             sizes[nb - (u32)1] = (i64)4;
@@ -2085,6 +2152,26 @@ class ParVulkan
         // another size, comes back; so does a block this run binds that is
         // resident in another slot. What is resident in its own slot at its
         // own size stays (its slot's copy is current).
+        // First, a block this run binds that is kept in ANOTHER slot at the
+        // size this run binds it: the two slots swap buffers, and the block's
+        // kept copy is where this run binds it, with nothing copied (as CUDA
+        // moves a kept copy between its slots, #846). Copied back and sent
+        // again instead, a chain of two blocks, the second reading what the
+        // first kept, ran 1.32 times main's time on Vulkan.
+        if (gParVkOwner != (Object*)0)
+            for (u32 i = (u32)1; i < nb && i <= l.nbuf; i = i + (u32)1)
+                {
+                pointer want = *(pointer*)(obj + l.bufOff[i - (u32)1]);
+                if (want == (pointer)0 || ParDevice.residentIn(gParVkOwner, i) == want
+                    || ParDevice.residentBytes(want) != l.bufLen[i - (u32)1])
+                    continue;
+                for (u32 j = (u32)1; j < (u32)49; j = j + (u32)1)
+                    if (j != i && ParDevice.residentIn(gParVkOwner, j) == want)
+                        {
+                        ParVulkan.swapSlots(i, j);
+                        break;
+                        }
+                }
         if (gParVkOwner != (Object*)0)
             for (u32 i = (u32)0; i < nb; i = i + (u32)1)
                 {
@@ -2230,7 +2317,7 @@ class ParVulkan
                     u32 kb = (u32)1 + i;
                     pointer h = *(pointer*)(obj + l.bufOff[i]);
                     if (l.bufIn[i] == (i64)0 && (pointer)maps[kb] != h && ParDevice.simdBase(h) == h
-                        && Par.spanOf(h, (i64)1, true) == l.bufLen[i] && ParDevice.residentFor(proto, hi - lo))
+                        && keepable(h, l.bufLen[i]) && ParDevice.residentFor(proto, hi - lo))
                         {
                         keep[kb] = true;
                         back[kb] = false;
