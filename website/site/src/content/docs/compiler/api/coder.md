@@ -118,15 +118,46 @@ archive; [`containsKey`](#containskey) tells the two apart. A value of the
 wrong type or out of range for the method is recorded, and
 [`unarchive`](#unarchive) throws it once the graph is finished.
 
+## Untrusted input
+
+[`unarchive`](#unarchive) makes whatever classes an archive names, as long as
+the program has them, and runs each one's `init` and `initWithCoder`. That is
+right for the program's own files. It is wrong for data from somewhere the
+program does not trust: another process, or a file from elsewhere. For that
+data, use [`unarchiveStrict`](#unarchivestrict):
+
+```c
+Set* allowed = new Set();
+allowed.add((Hashable*)String.withCString("Point"));
+Point* p = (Point* ?)Coder.unarchiveStrict(data, allowed, nil);
+```
+
+- The root may only be one of the classes in `allowed`.
+- Inside `initWithCoder`, each object is read with
+  [`decodeObjectOfClass`](#decodeobjectofclass), which allows exactly the
+  class it names. [`decodeObject`](#decodeobject) is refused.
+- The archive can therefore only make classes the program named. A class it
+  merely names is refused before anything of it runs, its `init` included.
+- The library's value classes (`String`, `Number`, `Data`, `Array`, `Set`,
+  `Map`) are always allowed.
+- Compressed input is refused.
+- [`CoderLimits`](#coderlimits) caps the input's size, its object count, the
+  nesting depth and each collection's size.
+- Scalars are range-checked against the method that reads them, as they are
+  everywhere: `decodeI8` on 300 is an error, not 44.
+
+A class written for such input adopts
+[`SecureCodable`](/compiler/api/codable/#securecodable).
+
 ## Topics
 
 **Archiving** · [archive](#archive) · [archiveJSON](#archivejson)
 
-**Unarchiving** · [unarchive](#unarchive) · [unarchiveJSON](#unarchivejson)
+**Unarchiving** · [unarchive](#unarchive) · [unarchiveJSON](#unarchivejson) · [unarchiveStrict](#unarchivestrict) · [CoderLimits](#coderlimits)
 
 **Encoding** · [encodeObject](#encodeobject) · [encodeBool](#encodebool) · [encodeI32](#encodei32) · [encodeU32](#encodeu32) · [encodeI64](#encodei64) · [encodeU64](#encodeu64) · [encodeFloat](#encodefloat) · [encodeDouble](#encodedouble)
 
-**Decoding** · [decodeObject](#decodeobject) · [decodeBool](#decodebool) · [decodeI32](#decodei32) · [decodeU32](#decodeu32) · [decodeI64](#decodei64) · [decodeU64](#decodeu64) · [decodeFloat](#decodefloat) · [decodeDouble](#decodedouble) · [containsKey](#containskey)
+**Decoding** · [decodeObject](#decodeobject) · [decodeObjectOfClass](#decodeobjectofclass) · [decodeObjectOfClasses](#decodeobjectofclasses) · [decodeBool](#decodebool) · [decodeI32](#decodei32) · [decodeU32](#decodeu32) · [decodeI64](#decodei64) · [decodeU64](#decodeu64) · [decodeFloat](#decodefloat) · [decodeDouble](#decodedouble) · [containsKey](#containskey)
 
 **gzip** · [gzip](#gzip) · [gunzip](#gunzip) · [crc32](#crc32)
 
@@ -165,6 +196,34 @@ not. Downcast the result to the class you expect. Throws a
 static Object* unarchiveJSON(String* json) throws
 ```
 The same, from JSON text.
+
+### unarchiveStrict
+```c
+static Object* unarchiveStrict(Data* data, Set* allowed, CoderLimits* limits) throws
+```
+The root object of an archive from somewhere the program does not trust (see
+[Untrusted input](#untrusted-input)). `allowed` holds the names of the classes
+the root may be. `limits` may be `nil` for the defaults. Throws a
+[`CoderError`](#codererror) for compressed input, for input over a limit, and
+for a class not allowed where it appears.
+
+### CoderLimits
+```c
+class CoderLimits {
+    u32 maxBytes;       // 16 MiB
+    u32 maxObjects;     // 100 000
+    u32 maxDepth;       // 64
+    u32 maxElements;    // 1 000 000
+}
+```
+What [`unarchiveStrict`](#unarchivestrict) accepts at most:
+- the archive's size in bytes;
+- the entries in its object table;
+- how deep objects nest inside objects;
+- the items in one `Array`, `Set` or `Map`.
+
+`new CoderLimits()` has the defaults shown. The defaults suit a message
+between processes; raise them for a large file.
 
 ## Encoding
 
@@ -227,11 +286,39 @@ Object* decodeObject(string key)
 ```
 The object stored under `key`. Downcast it: `(Point* ?)coder.decodeObject("next")`.
 Inside a cycle this can be an object whose own `initWithCoder` has not finished.
+In a [strict decode](#unarchivestrict) it is refused: use
+[`decodeObjectOfClass`](#decodeobjectofclass).
+
+### decodeObjectOfClass
+```c
+Object* decodeObjectOfClass(string key, string className)
+```
+The object stored under `key`, which must be of class `className` exactly,
+else an error. In a [strict decode](#unarchivestrict), naming the class is
+what allows it. Works in an ordinary decode too.
+
+### decodeObjectOfClasses
+```c
+Object* decodeObjectOfClasses(string key, Set* classNames)
+```
+As [`decodeObjectOfClass`](#decodeobjectofclass), for a value that may be
+any of several classes: a base class and the subclasses it accepts, or the
+element classes of a collection read here.
 
 ### decodeBool
 ```c
 bool decodeBool(string key)
 ```
+
+### decodeI8, decodeU8, decodeI16, decodeU16
+```c
+i8 decodeI8(string key)
+u8 decodeU8(string key)
+i16 decodeI16(string key)
+u16 decodeU16(string key)
+```
+The narrow integers, range-checked. Their `encode…` partners write the same
+JSON number as [`encodeI32`](#encodei32).
 
 ### decodeI32
 ```c

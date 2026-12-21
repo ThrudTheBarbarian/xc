@@ -56,6 +56,15 @@ Everything since 1.1.
   like any other. A library that only forward-declares a class works with the
   class its client declares. The standard library's `Codable.xc`
   forward-declares `Coder`; no program's code changes with it.
+- **`Coder.unarchiveStrict`, for archives from somewhere the program does
+  not trust** (#1792). The root may only be a class the caller lists, and
+  each object inside is read with the new `decodeObjectOfClass`, which allows
+  exactly the class it names; so an archive can make only classes the
+  program named, and a class it merely names is refused before its `init`
+  runs. Compressed input is refused, and `CoderLimits` caps the size, the
+  object count, the nesting depth and each collection. A class written for
+  such input adopts the new `SecureCodable` protocol. `decodeI8`, `decodeU8`,
+  `decodeI16` and `decodeU16` (and their `encode…` partners) are new too.
 
 ## Version 1.1 — C in the browser, constant-time code, pointers into arrays of instances, and a checked library ABI
 

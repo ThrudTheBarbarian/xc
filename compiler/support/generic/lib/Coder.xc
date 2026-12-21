@@ -148,6 +148,24 @@ class CoderError <Error>
 
 u8* _coder_b64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
+// What a strict decode (Coder.unarchiveStrict) accepts at most. The defaults
+// suit a message between processes; raise them for a large file.
+class CoderLimits
+    {
+    u32 maxBytes;       // the archive's size: 16 MiB
+    u32 maxObjects;     // entries in its object table: 100 000
+    u32 maxDepth;       // objects inside objects: 64
+    u32 maxElements;    // items in one Array, Set or Map: 1 000 000
+
+    void init(void)
+        {
+        maxBytes = (u32)16777216;
+        maxObjects = (u32)100000;
+        maxDepth = (u32)64;
+        maxElements = (u32)1000000;
+        }
+    }
+
 class Coder
     {
     bool _decoding;
@@ -168,6 +186,13 @@ class Coder
     _JSONNode* _rec;    // the entry being read
     String* _error;     // first problem found while decoding
 
+    // strict decoding (unarchiveStrict): input from another process
+    bool _strict;
+    Set* _allowed;      // the classes the root may be
+    Set* _permit;       // the classes decodeObjectOfClass allows for the value it reads
+    CoderLimits* _limits;
+    u32 _depth;         // objects being decoded, one inside another
+
 
     void init(void)
         {
@@ -177,6 +202,8 @@ class Coder
         _idCap = (u32)0;
         _idCount = (u32)0;
         _state = (u8*)0;
+        _strict = false;
+        _depth = (u32)0;
         }
 
     void dealloc(void)
@@ -247,6 +274,11 @@ class Coder
             return;
         _cur.append(String.withI32(v));
         }
+
+    void encodeI8(i8 v, string key)   { encodeI32((i32)v, key); }
+    void encodeU8(u8 v, string key)   { encodeI32((i32)v, key); }
+    void encodeI16(i16 v, string key) { encodeI32((i32)v, key); }
+    void encodeU16(u16 v, string key) { encodeI32((i32)v, key); }
 
     void encodeU32(u32 v, string key)
         {
@@ -530,7 +562,36 @@ class Coder
         return Coder._unarchiveBytes(json.cString(), json.byteLength());
         }
 
+    // An archive from somewhere this program does not trust (another
+    // process, a file from elsewhere). Only the classes in `allowed` may be
+    // the root; inside initWithCoder each object is read with
+    // decodeObjectOfClass, which allows exactly the class it names, and plain
+    // decodeObject is refused; so the archive can only make classes the
+    // program named, never one it merely contains. `limits` (null for
+    // the defaults) caps the input's size, its object count, the nesting
+    // depth and each collection's size. Compressed input is refused: the
+    // cost of inflating it falls on the reader. The library's value classes
+    // (String, Number, Data, Array, Set, Map) are always allowed.
+    static Object* unarchiveStrict(Data* data, Set* allowed, CoderLimits* limits) throws
+        {
+        if (data == 0)
+            throw new CoderError(String.withCString("Coder: no data"));
+        CoderLimits* lim = limits != 0 ? limits : new CoderLimits();
+        u8* b = data.bytes();
+        u32 n = data.length();
+        if (n >= (u32)2 && b[0] == (u8)$1F && b[1] == (u8)$8B)
+            throw new CoderError(String.withCString("Coder: a strict decode does not take compressed input"));
+        if (n > lim.maxBytes)
+            throw new CoderError(String.withCString("Coder: the archive is larger than the limit"));
+        return Coder._unarchive(b, n, allowed != 0 ? allowed : new Set(), lim);
+        }
+
     static Object* _unarchiveBytes(u8* p, u32 n) throws
+        {
+        return Coder._unarchive(p, n, (Set*)0, (CoderLimits*)0);
+        }
+
+    static Object* _unarchive(u8* p, u32 n, Set* allowed, CoderLimits* lim) throws
         {
         _JSONReader* parser = new _JSONReader();
         _JSONNode* doc = parser.parse(p, n);
@@ -556,6 +617,14 @@ class Coder
         c._decoding = true;
         c._nodes = objects.items;
         u32 count = objects.items.count();
+        if (allowed != 0)
+            {
+            if (count > lim.maxObjects)
+                throw new CoderError(String.withCString("Coder: the archive has more objects than the limit"));
+            c._strict = true;
+            c._allowed = allowed;
+            c._limits = lim;
+            }
         c._made = Array.withCapacity(count);
         u8* state = new u8[count + (u32)1];
         for (u32 i = (u32)0; i < count; i++)
@@ -588,6 +657,15 @@ class Coder
         _error.appendCString(why);
         }
 
+    void _failClass(string what, String* name)
+        {
+        if (_error != 0)
+            return;
+        _error = String.withCString("Coder: ");
+        _error.appendCString(what);
+        _error.append(name);
+        }
+
     // The index a `{"$ref":n}` node points at, or 0 (null) with an error set.
     u32 _refIndex(_JSONNode* node, string key)
         {
@@ -616,8 +694,33 @@ class Coder
         return v;
         }
 
-    // The object at $objects index `idx`, decoding it the first time.
+    // The object at $objects index `idx`, decoding it the first time; in a
+    // strict decode, no deeper than the limit.
     Object* _object(u32 idx)
+        {
+        if (_strict && _depth >= _limits.maxDepth)
+            {
+            _fail("the archive nests deeper than the limit", (string)0, "");
+            return (Object*)0;
+            }
+        _depth = _depth + (u32)1;
+        Object* o = _objectAt(idx);
+        _depth = _depth - (u32)1;
+        return o;
+        }
+
+    // A collection's size, against the limit in a strict decode.
+    bool _sizeOk(u32 n)
+        {
+        if (_strict && n > _limits.maxElements)
+            {
+            _fail("a collection is larger than the limit", (string)0, "");
+            return false;
+            }
+        return true;
+        }
+
+    Object* _objectAt(u32 idx)
         {
         if (idx == (u32)0)
             return (Object*)0;
@@ -689,6 +792,8 @@ class Coder
             if (!_checkRefs(items))
                 return a;
             u32 n = items.items.count();
+            if (!_sizeOk(n))
+                return a;
             for (u32 i = (u32)0; i < n; i++)
                 a.add(_object(Coder._indexOf((_JSONNode*)items.items.get(i))));
             return a;
@@ -701,6 +806,8 @@ class Coder
             if (!_checkRefs(items))
                 return s;
             u32 n = items.items.count();
+            if (!_sizeOk(n))
+                return s;
             for (u32 i = (u32)0; i < n; i++)
                 {
                 Object* e = _object(Coder._indexOf((_JSONNode*)items.items.get(i)));
@@ -718,6 +825,8 @@ class Coder
             if (!_checkRefs(keys) || !_checkRefs(vals))
                 return m;
             u32 n = keys.items.count();
+            if (!_sizeOk(n))
+                return m;
             if (vals.items.count() != n)
                 {
                 _fail("an archived Map has unequal key and value counts", (string)0, "");
@@ -732,6 +841,18 @@ class Coder
                 }
             return m;
             }
+        // Strict: the class must be allowed here BEFORE anything of it runs,
+        // even its init.
+        if (_strict)
+            {
+            bool ok = (_permit == 0 && _allowed.contains((Hashable*)cls.text))
+                   || (_permit != 0 && _permit.contains((Hashable*)cls.text));
+            if (!ok)
+                {
+                _failClass("class not allowed here: ", cls.text);
+                return (Object*)0;
+                }
+            }
         Object* obj = _coder_newInstance(cls.text);
         if (obj == 0)
             {
@@ -742,9 +863,12 @@ class Coder
         // from inside its own graph finds it.
         _made.set(idx, obj);
         _JSONNode* saved = _rec;
+        Set* savedPermit = _permit;
         _rec = node;
+        _permit = (Set*)0;              // its fields name their own classes
         obj.initWithCoder(self);
         _rec = saved;
+        _permit = savedPermit;
         return obj;
         }
 
@@ -784,6 +908,56 @@ class Coder
         }
 
     Object* decodeObject(string key)
+        {
+        if (_strict)
+            {
+            _fail("value for key", key, ": a strict decode reads objects with decodeObjectOfClass");
+            return (Object*)0;
+            }
+        return _decodeObject(key);
+        }
+
+    // The object under `key`, which must be of class `className` exactly.
+    // In a strict decode this is how initWithCoder reads an object, and
+    // naming the class is what allows it.
+    Object* decodeObjectOfClass(string key, string className)
+        {
+        Set* one = new Set();
+        one.add((Hashable*)String.withCString(className));
+        return decodeObjectOfClasses(key, one);
+        }
+
+    // As decodeObjectOfClass, for a value that may be any of `classNames`
+    // (a base class and the subclasses it accepts), and for the elements
+    // of a collection read here.
+    Object* decodeObjectOfClasses(string key, Set* classNames)
+        {
+        Set* saved = _permit;
+        _permit = classNames;
+        Object* o = _decodeObject(key);
+        _permit = saved;
+        if (o != 0 && _error == 0 && !classNames.contains((Hashable*)o.className())
+            && !_valueClassIn(o, classNames))
+            {
+            _fail("value for key", key, " is not of an expected class");
+            return (Object*)0;
+            }
+        return o;
+        }
+
+    // A library value class may come back as its own class (an archived
+    // Array decodes as Array whatever subclass was written).
+    static bool _valueClassIn(Object* o, Set* names)
+        {
+        return names.contains((Hashable*)String.withCString("Array")) && (Array* ?)o != (Array*)0
+            || names.contains((Hashable*)String.withCString("Map")) && (Map* ?)o != (Map*)0
+            || names.contains((Hashable*)String.withCString("Set")) && (Set* ?)o != (Set*)0
+            || names.contains((Hashable*)String.withCString("String")) && (String* ?)o != (String*)0
+            || names.contains((Hashable*)String.withCString("Number")) && (Number* ?)o != (Number*)0
+            || names.contains((Hashable*)String.withCString("Data")) && (Data* ?)o != (Data*)0;
+        }
+
+    Object* _decodeObject(string key)
         {
         _JSONNode* v = _lookup(key);
         if (v == 0)
@@ -852,6 +1026,11 @@ class Coder
             }
         return r;
         }
+
+    i8 decodeI8(string key)   { return (i8)_signed(key, (i64)-128, (i64)127); }
+    u8 decodeU8(string key)   { return (u8)_signed(key, (i64)0, (i64)255); }
+    i16 decodeI16(string key) { return (i16)_signed(key, (i64)-32768, (i64)32767); }
+    u16 decodeU16(string key) { return (u16)_signed(key, (i64)0, (i64)65535); }
 
     i32 decodeI32(string key)
         {

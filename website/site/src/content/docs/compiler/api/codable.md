@@ -79,6 +79,35 @@ Read the state back with the coder's `decode…` methods. Called on an instance
 the unarchiver has just created with `init(void)`. The default on `Object`
 reads nothing.
 
+## SecureCodable
+
+```c
+protocol SecureCodable { }
+```
+The mark of a class written for input from somewhere the program does not
+trust. Its `initWithCoder` reads every object with
+[`decodeObjectOfClass`](/compiler/api/coder/#decodeobjectofclass), naming the
+class it expects, and checks the values it reads. Adopting it is the author's
+statement that this is so:
+
+```c
+class Point <SecureCodable>
+{
+    i32 x;
+    Point* next;
+
+    void initWithCoder(Coder* coder)
+    {
+        x = coder.decodeI32("x");
+        next = (Point* ?)coder.decodeObjectOfClass("next", "Point");
+    }
+}
+```
+
+[`Coder.unarchiveStrict`](/compiler/api/coder/#unarchivestrict) reads such
+classes. The protocol has no methods: it marks the class, and an interface
+between processes may name only classes that adopt it.
+
 ## Cost
 
 `Codable.xc` names `Coder*` without importing `Coder.xc`: it declares the

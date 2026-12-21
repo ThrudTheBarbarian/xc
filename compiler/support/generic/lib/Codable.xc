@@ -96,3 +96,27 @@ protocol Codable
     // `init(void)`.
     void initWithCoder(Coder* coder);
     }
+
+// SecureCodable — a class whose initWithCoder is written for input from
+// somewhere the program does not trust: another process (IPC), or a file
+// from elsewhere. Adopting it is the class author's statement that
+// initWithCoder reads each object with decodeObjectOfClass, naming the class
+// it expects, and checks the values it reads. An IPC protocol (`:ipc`) may
+// name only classes that adopt it. Coder.unarchiveStrict, for its part,
+// creates only classes the program names: the allowed set, and each
+// decodeObjectOfClass.
+//
+//     class Point <SecureCodable>
+//     {
+//         i32 x;
+//         Point* next;
+//         void initWithCoder(Coder* coder)
+//         {
+//             x = coder.decodeI32("x");
+//             next = (Point* ?)coder.decodeObjectOfClass("next", "Point");
+//         }
+//         …
+//     }
+protocol SecureCodable
+    {
+    }

@@ -1,0 +1,14 @@
+S1: 1 2 cycle=1 tag=red
+S2: Coder: class not allowed here: Bomb
+S3: Coder: class not allowed here: Bomb
+bomb inits: 0
+S4: Coder: value for key 'more': a strict decode reads objects with decodeObjectOfClass
+S5: Coder: value for key 'o': a strict decode reads objects with decodeObjectOfClass
+S6 gzip: Coder: a strict decode does not take compressed input
+S6 size: Coder: the archive is larger than the limit
+S7 objects: Coder: the archive has more objects than the limit
+S7 depth: Coder: the archive nests deeper than the limit
+S7 elements: Coder: a collection is larger than the limit
+S8: Coder: value for key 'v' is out of range
+S9: Point
+bomb inits: 0
