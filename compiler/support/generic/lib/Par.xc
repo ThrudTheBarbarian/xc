@@ -831,16 +831,18 @@ class Par
         }
 
     // The block about to run is a link of a chain (#862): the next statement
-    // is another block, and the host does nothing between them. Nothing uses
-    // it yet; the GPU runtimes will run such a block without waiting for it.
+    // is another block, and the host does nothing between them
+    // (ParDevice.chainNext).
     static void chainNext(void)
         {
+        ParDevice.chainNext();
         }
 
     // A time-step loop whose last block is a link (#862) has exited: the
-    // chain ends here. Nothing uses it yet.
+    // chain ends here.
     static void chainEnd(void)
         {
+        ParDevice.chainEnd();
         }
 
     // Whether the block --par-style made of a loop (ParImpl$<n>) runs as a
@@ -864,6 +866,10 @@ class Par
     // program crashed now and then.
     static void run(ParChunk* proto, i64 lo, i64 hi)
         {
+#if !(ARCH_6502 || ARCH_m68k)
+        // Whether this run is a link of a chain (#862), taken by every run.
+        ParDevice.chainTake();
+#endif
         if (hi <= lo)
             return;
 #if !(ARCH_6502 || ARCH_m68k)

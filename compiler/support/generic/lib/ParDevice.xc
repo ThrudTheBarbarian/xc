@@ -661,6 +661,18 @@ i64 gParResCap = (i64)-1;
 // (the settings store) the next.
 bool gParPure;
 u8 gParResLearn[64];           // per block: 0 not known yet, 1 kept, 2 copied back
+// A chain's links (#862): Par.chainNext marks this thread's next run as
+// one, Par.run takes the mark (chainTake). A link's outputs stay on the GPU
+// whatever the block learned, and are kept for no block (PAR_RES_CHAIN): a
+// host access after the chain fetches them and teaches nothing, since the
+// compiler saw that the host does nothing between the chain's blocks. A link
+// is not waited for. A run in a chain (a link, or the run after one) is not
+// cut into tiles.
+#define PAR_RES_CHAIN 4294967295
+u32 gParChainTid;                      // the thread whose next run is a link, + 1
+bool gParRunLink;                      // the run under way is a link
+bool gParRunInChain;                   // ...or follows one
+bool gParChainOpen;                    // the last run was a link
 bool gParResTouched[64];       // the host touched the block's resident output since its last run
 
 // Deferred GPU completion (#1322): a GPU run whose every array the GPU shares
@@ -1862,6 +1874,38 @@ class ParDevice
     // the GPU however it got there: auto, a setting or XC_PAR=gpu), or the
     // way it is timing next; else the back end's default (dflt: CUDA and
     // Metal defer, Vulkan waits). Never while auto measures the block.
+    // Par.chainNext (#862): this thread's next run is a link.
+    static void chainNext(void)
+        {
+        gParChainTid = _xt_thread_self_id() + (u32)1;
+        }
+
+    // Par.run: whether this run is a link, and whether it is in a chain.
+    static void chainTake(void)
+        {
+        bool mine = gParChainTid == _xt_thread_self_id() + (u32)1;
+        gParChainTid = (u32)0;
+        gParRunLink = mine;
+        gParRunInChain = mine || gParChainOpen;
+        gParChainOpen = mine;
+        }
+
+    // Par.chainEnd: the loop whose last block was a link has exited.
+    static void chainEnd(void)
+        {
+        gParChainOpen = false;
+        }
+
+    static bool runIsLink(void)
+        {
+        return gParRunLink;
+        }
+
+    static bool runInChain(void)
+        {
+        return gParRunInChain;
+        }
+
     static bool deferWanted(ParChunk* proto, bool dflt)
         {
         if (!deferOn())
@@ -1871,7 +1915,10 @@ class ParDevice
         u32 k = deferIndex(i, api, gParDefBand[i]);
         if (gParMeasuring[i])
             return false;
-        if (gParDefOn == (i32)3)
+        // A chain's link is not waited for where the back end defers by
+        // default (CUDA, Metal; #862): Vulkan's frames lose on chains of
+        // small runs, and Vulkan's chain runs are its own work.
+        if (gParDefOn == (i32)3 || (gParRunLink && dflt))
             return true;
         readDefer(i, api, gParDefBand[i], proto);
         gParDefDflt[k] = dflt ? (u32)2 : (u32)1;
@@ -3019,6 +3066,9 @@ class ParDevice
     static bool residentFor(ParChunk* proto, i64 n)
         {
         i32 m = residentMode();
+        // A chain's link keeps its outputs wherever residency is on (#862).
+        if (gParRunLink && (m == (i32)1 || m == (i32)3) && !wouldMeasure(proto, n))
+            return true;
         if (m == (i32)1)
             return !wouldMeasure(proto, n);
         if (m != (i32)3)
@@ -3278,7 +3328,7 @@ class ParDevice
             gParResOwner[at] = owner;
             gParResSlot[at] = slot;
             gParResBytes[at] = bytes;
-            gParResBlock[at] = ParDevice.slot(proto.parName());
+            gParResBlock[at] = gParRunLink ? (u32)PAR_RES_CHAIN : ParDevice.slot(proto.parName());
             }
         else if (at != (u32)PAR_RES && gParResHost[at] == host)
             gParResHost[at] = (pointer)0;
@@ -3291,7 +3341,7 @@ class ParDevice
     // block's output now, for what the host's next access teaches.
     static void residentNowOf(pointer host, ParChunk* proto)
         {
-        u32 b = slot(proto.parName());
+        u32 b = gParRunLink ? (u32)PAR_RES_CHAIN : slot(proto.parName());
         for (u32 i = (u32)0; i < (u32)PAR_RES; i = i + (u32)1)
             if (gParResHost[i] == host)
                 gParResBlock[i] = b;
@@ -3558,7 +3608,7 @@ class ParDevice
                 // The host touched it: if the block runs again, the access
                 // was between runs and the block copies back from then on
                 // (learned residency); a read after its last run is not.
-                if (fromFault && gParResActive == (i32)0 && gParResOn == (i32)3)
+                if (fromFault && gParResActive == (i32)0 && gParResOn == (i32)3 && gParResBlock[i] < (u32)64)
                     gParResTouched[gParResBlock[i]] = true;
                 if (ParDevice.reporting())
                     Log.info("par: %ld bytes fetched from the GPU", gParResBytes[i]);
