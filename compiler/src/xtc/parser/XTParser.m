@@ -517,7 +517,13 @@ static inline BOOL XTIsPointerSigil(XTTokenType t)
             continue;
         NSUInteger j = i + 2;
         while (j < n && _tokens[j].type != XTTokenLBrace)
+            {
+            // `protocol P :version(1.0) :ipc` — its P.ipc() is the companion's
+            if (_tokens[j].type == XTTokenColon && j + 1 < n && _tokens[j + 1].type == XTTokenIdentifier
+                && [_tokens[j + 1].value isEqualToString:@"ipc"])
+                [withStatics addObject:_tokens[i + 1].value];
             j++;
+            }
         NSInteger depth = 0;
         for (; j < n; j++)
             {
@@ -1594,10 +1600,39 @@ static inline BOOL XTIsPointerSigil(XTTokenType t)
         pv[nameTok.value] = @[ @([parts[0] integerValue]), @(parts.count > 1 ? [parts[1] integerValue] : 0) ];
         [self expect:XTTokenRParen];
         }
+    // `:ipc` (ipc.md §3.1), after the version.
+    BOOL ipc = NO, ipcBad = NO;
+    NSMutableArray* ipcMethods = [NSMutableArray array];
+    if (nameTok && [self check:XTTokenColon] && [self peekToken:1].type == XTTokenIdentifier
+        && [[self peekToken:1].value isEqualToString:@"ipc"])
+        {
+        XTToken* ipcTok = [self peekToken:1];
+        [self advance];
+        [self advance];
+        ipc = YES;
+        if (!self.blkState[@"pversion"][nameTok.value])
+            {
+            [_diagnostics emitError:@"an :ipc protocol needs :version(major.minor) before :ipc" at:ipcTok.location];
+            ipcBad = YES;
+            }
+        else if (![_typeTable isTypeName:@"IPCInterface"])
+            {
+            [_diagnostics emitError:@"an :ipc protocol needs #import \"IPC.xc\"" at:ipcTok.location];
+            ipcBad = YES;
+            }
+        }
     [self expectBlockOpen];
     NSMutableArray<XTMethodDeclNode*>* methods = [NSMutableArray array];
     while (![self checkBlockClose] && ![self check:XTTokenEOF])
         {
+        if (ipc && [self check:XTTokenStatic])
+            {
+            [_diagnostics emitError:@"an :ipc protocol cannot have static members" at:[self currentLocation]];
+            ipcBad = YES;
+            [self advance];
+            [self parseFunctionOrVarDecl:NO];
+            continue;
+            }
         // `optional static` / `static optional` (#1788): a static member is
         // the plugin interface, which a version, not `optional`, makes
         // partial. Refused, and the member dropped. As the port.
@@ -1696,7 +1731,16 @@ static inline BOOL XTIsPointerSigil(XTTokenType t)
             [self advance];
             continue;
             }
+        NSUInteger memFrom = _pos;
         XTASTNode* decl = [self parseFunctionOrVarDecl:NO];
+        if (ipc && !ipcBad)
+            {
+            NSArray* im = [self ipcMemberFrom:memFrom to:_pos];
+            if (!im)
+                ipcBad = YES;
+            else
+                [ipcMethods addObject:im];
+            }
         if ([decl isKindOfClass:[XTFunctionDeclNode class]])
             {
             XTFunctionDeclNode* fn = (XTFunctionDeclNode*)decl;
@@ -1728,6 +1772,16 @@ static inline BOOL XTIsPointerSigil(XTTokenType t)
             }
         }
     [self expectBlockClose];
+    if (ipc && !ipcBad)
+        {
+        NSArray* v = self.blkState[@"pversion"][nameTok.value];
+        [self appendSource:[self ipcSourceFor:nameTok.value
+                                        major:[v[0] stringValue]
+                                        minor:[v[1] stringValue]
+                                      methods:ipcMethods]
+                      file:@"<ipc>"];
+        [self ipcRegister:nameTok.value methods:ipcMethods];
+        }
     NSString* protoName = nameTok ? nameTok.value : @"<anonymous>";
     return [[XTProtocolDeclNode alloc] initWithName:protoName
                                             methods:methods

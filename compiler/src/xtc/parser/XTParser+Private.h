@@ -289,6 +289,13 @@ NSString* _Nullable parMinMaxKey(XTASTNode* _Nullable node);
 - (void)cblkFinishFunction:(NSString*)name hasBody:(BOOL)hasBody;
 @end
 
+@interface XTParser (IPC)
+- (nullable NSArray*)ipcMemberFrom:(NSUInteger)from to:(NSUInteger)to;
+- (NSString*)ipcSourceFor:(NSString*)P major:(NSString*)major minor:(NSString*)minor methods:(NSArray*)methods;
+- (void)appendSource:(NSString*)src file:(NSString*)file;
+- (void)ipcRegister:(NSString*)P methods:(NSArray*)methods;
+@end
+
 @interface XTParser (Callbacks)
 - (NSUInteger)resolveArraySizeExpr:(XTASTNode*)sizeExpr;
 - (BOOL)cbKeywordAhead;

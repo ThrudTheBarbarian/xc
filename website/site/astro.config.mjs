@@ -118,6 +118,7 @@ const SIDEBAR = [
 								{ label: 'FileHandle', slug: 'compiler/api/filehandle' },
 								{ label: 'Files', slug: 'compiler/api/files' },
 								{ label: 'Http', slug: 'compiler/api/http' },
+								{ label: 'IPC', slug: 'compiler/api/ipc' },
 								{ label: 'Log', slug: 'compiler/api/log' },
 								{ label: 'Math', slug: 'compiler/api/math' },
 								{ label: 'NetworkMonitor', slug: 'compiler/api/networkmonitor' },

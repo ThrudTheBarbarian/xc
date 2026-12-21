@@ -49,6 +49,15 @@ Everything since 1.1.
   Generated from the system's `<dispatch/dispatch.h>`, so queues, groups,
   semaphores, sources and their constants are declared as the header has
   them, and every function that takes a block takes an xc block.
+- **`IPC`: a client and a worker through an agreed protocol** (#1792). A
+  protocol marked `:ipc` gets a proxy, the encoding of each call and the
+  worker's dispatch from the compiler. `P.connect(name, nil)` returns the
+  proxy, and `P.serve(name, impl, nil)` serves an implementation. Each
+  reply block runs exactly once, and each method with a reply has a
+  blocking `…Wait` form with a timeout. Everything that crosses is decoded
+  strictly, and versions are checked per method. This version carries
+  calls within one process; the transports between processes come next.
+  See [IPC](/compiler/api/ipc/).
 - **A library's public globals cross its interface** (#1635). Every global at
   the top level of a library's own files that is not `static` is exported,
   the zero-initialised ones too, and recorded in the library's interface. A

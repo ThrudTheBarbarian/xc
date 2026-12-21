@@ -928,6 +928,432 @@ class Parser
         return cblkTokS(ty, String.withCString(v), at);
     }
 
+    // ── :ipc protocols (ipc.md §3) ───────────────────────────────
+    // A member of an `:ipc` protocol, from its tokens [from, to): [name,
+    // params, hasReply, reply], each parameter [type, name], or 0 with an
+    // error. Mirrored in the reference's ipcMemberFrom:to:, text for text.
+    Array* ipcSplit(u32 a, u32 b)
+    {
+        Array* out = new Array();
+        Array* cur1 = new Array();
+        u32 depth = (u32)0;
+        for (u32 i = a; i < b; i = i + (u32)1) {
+            Token* t = (Token*)_tokens.get(i);
+            u16 ty = t.type();
+            if (depth == (u32)0 && ty == (u16)tokComma) {
+                out.add((Object*)cur1);
+                cur1 = new Array();
+                continue;
+            }
+            if (ty == (u16)tokLParen || ty == (u16)tokLBracket || ty == (u16)tokLBrace || ty == (u16)tokLess) depth = depth + (u32)1;
+            if (ty == (u16)tokRParen || ty == (u16)tokRBracket || ty == (u16)tokRBrace || ty == (u16)tokGreater) depth = depth - (u32)1;
+            cur1.add((Object*)t);
+        }
+        if (cur1.count() > (u32)0) out.add((Object*)cur1);
+        return out;
+    }
+
+    // [type, name] of one parameter's tokens; the name "" when there is none.
+    Array* ipcParam(Array* ts)
+    {
+        u32 n = ts.count();
+        String* nm = String.withCString("");
+        Token* last = (Token*)ts.get(n - (u32)1);
+        if (n >= (u32)2 && last.type() == (u16)tokIdentifier && !isTypeName(last.value())) {
+            nm = last.value();
+            n = n - (u32)1;
+        }
+        String* t = new String();
+        for (u32 k = (u32)0; k < n; k = k + (u32)1) t.append(((Token*)ts.get(k)).value());
+        Array* r = new Array();
+        r.add((Object*)t);
+        r.add((Object*)nm);
+        return r;
+    }
+
+    Array* ipcMember(u32 from, u32 to)
+    {
+        Token* at = (Token*)_tokens.get(from);
+        u32 lp = from;
+        while (lp < to && ((Token*)_tokens.get(lp)).type() != (u16)tokLParen) lp = lp + (u32)1;
+        if (lp >= to || lp == from) return (Array*)0;
+        String* ret = new String();
+        for (u32 k = from; k + (u32)1 < lp; k = k + (u32)1) ret.append(((Token*)_tokens.get(k)).value());
+        String* name = ((Token*)_tokens.get(lp - (u32)1)).value();
+        if (!Parser._same(ret, "void")) {
+            _errorAtTok(String.withFormat("an :ipc method returns void, and '%s' returns %s: a result comes back through a reply block", name.cString(), ret.cString()), at);
+            return (Array*)0;
+        }
+        u32 rp = lp + (u32)1;
+        u32 depth = (u32)1;
+        while (rp < to) {
+            u16 ty = ((Token*)_tokens.get(rp)).type();
+            if (ty == (u16)tokLParen) depth = depth + (u32)1;
+            if (ty == (u16)tokRParen) { depth = depth - (u32)1; if (depth == (u32)0) break; }
+            rp = rp + (u32)1;
+        }
+        Array* groups = ipcSplit(lp + (u32)1, rp);
+        Array* params = new Array();
+        Array* reply = new Array();
+        bool hasReply = false;
+        for (u32 g = (u32)0; g < groups.count(); g = g + (u32)1) {
+            Array* ts = (Array*)groups.get(g);
+            Token* t0 = (Token*)ts.get((u32)0);
+            if (t0.type() == (u16)tokVoid && ts.count() == (u32)1) continue;
+            if (t0.type() == (u16)tokIdentifier && Parser._same(t0.value(), "block")) {
+                // block [name] void ( reply params )
+                u32 q = (u32)1;
+                while (q < ts.count() && ((Token*)ts.get(q)).type() != (u16)tokLParen) q = q + (u32)1;
+                if (g + (u32)1 != groups.count() || q >= ts.count() || ((Token*)ts.get(q - (u32)1)).type() != (u16)tokVoid) {
+                    _errorAtTok(String.withFormat("'%s': an :ipc method's reply block comes last and returns void", name.cString()), at);
+                    return (Array*)0;
+                }
+                // the reply's parameters: the tokens between this ( and the last )
+                Array* inner = new Array();
+                for (u32 k = q + (u32)1; k + (u32)1 < ts.count(); k = k + (u32)1) inner.add(ts.get(k));
+                Array* rg = new Array();
+                Array* c1 = new Array();
+                u32 d = (u32)0;
+                for (u32 k = (u32)0; k < inner.count(); k = k + (u32)1) {
+                    Token* t = (Token*)inner.get(k);
+                    u16 ty = t.type();
+                    if (d == (u32)0 && ty == (u16)tokComma) { rg.add((Object*)c1); c1 = new Array(); continue; }
+                    if (ty == (u16)tokLParen || ty == (u16)tokLess) d = d + (u32)1;
+                    if (ty == (u16)tokRParen || ty == (u16)tokGreater) d = d - (u32)1;
+                    c1.add((Object*)t);
+                }
+                if (c1.count() > (u32)0) rg.add((Object*)c1);
+                bool endsWithError = rg.count() > (u32)0
+                    && Parser._same((String*)ipcParam((Array*)rg.get(rg.count() - (u32)1)).get((u32)0), "Error*");
+                if (!endsWithError) {
+                    _errorAtTok(String.withFormat("'%s': an :ipc method's reply block ends with `Error* e`", name.cString()), at);
+                    return (Array*)0;
+                }
+                for (u32 k = (u32)0; k + (u32)1 < rg.count(); k = k + (u32)1) {
+                    Array* pr = ipcParam((Array*)rg.get(k));
+                    if (((String*)pr.get((u32)1)).byteLength() == (u32)0 || Parser._same((String*)pr.get((u32)1), "error")) {
+                        _errorAtTok(String.withFormat("'%s': each reply parameter needs a name, and not 'error'", name.cString()), at);
+                        return (Array*)0;
+                    }
+                    if (ipcKind((String*)pr.get((u32)0)) == 0) {
+                        _errorAtTok(String.withFormat("'%s': a reply parameter of an :ipc method must be a scalar, bool, an enum or a class pointer, not '%s'",
+                                                      name.cString(), ((String*)pr.get((u32)0)).cString()), at);
+                        return (Array*)0;
+                    }
+                    reply.add((Object*)pr);
+                }
+                hasReply = true;
+                continue;
+            }
+            Array* pr = ipcParam(ts);
+            if (ipcKind((String*)pr.get((u32)0)) == 0) {
+                _errorAtTok(String.withFormat("'%s': a parameter of an :ipc method must be a scalar, bool, an enum or a class pointer, not '%s'",
+                                              name.cString(), ((String*)pr.get((u32)0)).cString()), at);
+                return (Array*)0;
+            }
+            params.add((Object*)pr);
+        }
+        Array* e = new Array();
+        e.add((Object*)name);
+        e.add((Object*)params);
+        e.add((Object*)Number.with((u32)(hasReply ? 1 : 0)));
+        e.add((Object*)reply);
+        return e;
+    }
+
+    // How a type crosses: "I32" and the like for a scalar (the Coder method's
+    // suffix), "enum", "class" for a class pointer (generic collections
+    // included), or 0 when it cannot.
+    string ipcKind(String* t)
+    {
+        if (Parser._same(t, "i8")) return "I8";
+        if (Parser._same(t, "u8")) return "U8";
+        if (Parser._same(t, "i16")) return "I16";
+        if (Parser._same(t, "u16")) return "U16";
+        if (Parser._same(t, "i32")) return "I32";
+        if (Parser._same(t, "u32")) return "U32";
+        if (Parser._same(t, "i64")) return "I64";
+        if (Parser._same(t, "u64")) return "U64";
+        if (Parser._same(t, "bool")) return "Bool";
+        if (Parser._same(t, "float")) return "Float";
+        if (Parser._same(t, "double")) return "Double";
+        String* k = (String*)_declKinds.get((Hashable*)t);
+        if (k != 0 && Parser._same(k, "enum")) return "enum";
+        u32 n = t.byteLength();
+        if (n < (u32)2 || t.byteAt(n - (u32)1) != (u8)'*' || t.byteAt(n - (u32)2) == (u8)'*') return (string)0;
+        String* base = t.substringToByte(n - (u32)1);
+        if (k != 0) return (string)0;                   // a struct or protocol pointer
+        u32 lt = base.indexOfByte((u8)'<');
+        String* cls = lt == String.notFound() ? base : base.substringToByte(lt);
+        if (Parser._same(cls, "Error") || Parser._same(cls, "pointer") || Parser._same(cls, "void") || Parser._same(cls, "u8")) return (string)0;
+        if (!isTypeName(cls)) return (string)0;
+        return "class";
+    }
+
+    // The class names a class-pointer type lets the decoder make: the class,
+    // and for a generic collection its element classes.
+    static Array* ipcClasses(String* t)
+    {
+        String* base = t.substringToByte(t.byteLength() - (u32)1);
+        Array* out = new Array();
+        String* cur1 = new String();
+        for (u32 i = (u32)0; i < base.byteLength(); i = i + (u32)1) {
+            u8 c = base.byteAt(i);
+            if (c == (u8)'<' || c == (u8)'>' || c == (u8)',' || c == (u8)'*' || c == (u8)' ') {
+                if (cur1.byteLength() > (u32)0 && !out.contains((Object*)cur1)) out.add((Object*)cur1);
+                cur1 = new String();
+                continue;
+            }
+            cur1.appendByte(c);
+        }
+        if (cur1.byteLength() > (u32)0 && !out.contains((Object*)cur1)) out.add((Object*)cur1);
+        return out;
+    }
+
+    static bool ipcValueClass(String* c)
+    {
+        return Parser._same(c, "String") || Parser._same(c, "Number") || Parser._same(c, "Data")
+            || Parser._same(c, "Array") || Parser._same(c, "Map") || Parser._same(c, "Set") || Parser._same(c, "IPCError");
+    }
+
+    // `x = <decode>;` and `<encode>;` for one field.
+    String* ipcEncode(String* t, String* field, String* key)
+    {
+        string k = ipcKind(t);
+        String* out = new String();
+        if (Parser._same(String.withCString(k), "class")) {
+            Array* cs = Parser.ipcClasses(t);
+            if (!Parser.ipcValueClass((String*)cs.get((u32)0)))
+                out.appendFormat("IPCInterface.secure(%s); ", field.cString());
+            out.appendFormat("__c.encodeObject((Object*)%s, \"%s\");", field.cString(), key.cString());
+        } else if (Parser._same(String.withCString(k), "enum")) {
+            out.appendFormat("__c.encodeI32((i32)%s, \"%s\");", field.cString(), key.cString());
+        } else {
+            out.appendFormat("__c.encode%s(%s, \"%s\");", k, field.cString(), key.cString());
+        }
+        return out;
+    }
+
+    String* ipcDecode(String* t, String* field, String* key)
+    {
+        string k = ipcKind(t);
+        String* out = new String();
+        if (Parser._same(String.withCString(k), "class")) {
+            Array* cs = Parser.ipcClasses(t);
+            if (cs.count() == (u32)1) {
+                out.appendFormat("%s = (%s ?)__c.decodeObjectOfClass(\"%s\", \"%s\");", field.cString(), t.cString(), key.cString(),
+                                 ((String*)cs.get((u32)0)).cString());
+            } else {
+                out.appendCString("{ Set* __s = new Set();");
+                for (u32 i = (u32)0; i < cs.count(); i = i + (u32)1)
+                    out.appendFormat(" __s.add((Hashable*)String.withCString(\"%s\"));", ((String*)cs.get(i)).cString());
+                out.appendFormat(" %s = (%s ?)__c.decodeObjectOfClasses(\"%s\", __s); }", field.cString(), t.cString(), key.cString());
+            }
+        } else if (Parser._same(String.withCString(k), "enum")) {
+            out.appendFormat("%s = (%s)__c.decodeI32(\"%s\");", field.cString(), t.cString(), key.cString());
+        } else {
+            out.appendFormat("%s = __c.decode%s(\"%s\");", field.cString(), k, key.cString());
+        }
+        return out;
+    }
+
+    // The value a reply parameter gets when the call failed.
+    String* ipcZero(String* t)
+    {
+        string k = ipcKind(t);
+        if (Parser._same(String.withCString(k), "class")) return String.withCString("nil");
+        if (Parser._same(String.withCString(k), "Bool")) return String.withCString("false");
+        return String.withFormat("(%s)0", t.cString());
+    }
+
+    // FNV-1a 64 as 16 hex digits.
+    static String* ipcHash(String* s)
+    {
+        u64 h = (u64)$CBF29CE484222325;
+        for (u32 i = (u32)0; i < s.byteLength(); i = i + (u32)1)
+            h = (h ^ (u64)s.byteAt(i)) * (u64)$00000100000001B3;
+        String* out = new String();
+        for (u32 i = (u32)0; i < (u32)16; i = i + (u32)1) {
+            u32 d = (u32)((h >> (u64)(60 - (u32)4 * i)) & (u64)15);
+            out.appendByte(d < (u32)10 ? (u8)((u32)'0' + d) : (u8)((u32)'a' + d - (u32)10));
+        }
+        return out;
+    }
+
+    // The generated source for protocol P (ipc.md §3.3).
+    String* ipcSource(String* P, String* major, String* minor, Array* methods)
+    {
+        String* src = new String();
+        string pn = P.cString();
+        for (u32 k = (u32)0; k < methods.count(); k = k + (u32)1) {
+            Array* m = (Array*)methods.get(k);
+            string mn = ((String*)m.get((u32)0)).cString();
+            Array* params = (Array*)m.get((u32)1);
+            bool hasReply = ((Number*)m.get((u32)2)).asU32() != (u32)0;
+            Array* reply = (Array*)m.get((u32)3);
+            // the arguments' record
+            src.appendFormat("class _XtIPC_%s_%s_Args <SecureCodable>\n{\n", pn, mn);
+            for (u32 i = (u32)0; i < params.count(); i = i + (u32)1)
+                src.appendFormat("%s a%lu;\n", ((String*)((Array*)params.get(i)).get((u32)0)).cString(), i);
+            src.appendCString("void encodeWithCoder(Coder* __c) {");
+            for (u32 i = (u32)0; i < params.count(); i = i + (u32)1)
+                src.appendFormat(" %s", ipcEncode((String*)((Array*)params.get(i)).get((u32)0), String.withFormat("a%lu", i), String.withFormat("%lu", i)).cString());
+            src.appendCString(" }\nvoid initWithCoder(Coder* __c) {");
+            for (u32 i = (u32)0; i < params.count(); i = i + (u32)1)
+                src.appendFormat(" %s", ipcDecode((String*)((Array*)params.get(i)).get((u32)0), String.withFormat("a%lu", i), String.withFormat("%lu", i)).cString());
+            src.appendCString(" }\n}\n");
+            if (hasReply) {
+                src.appendFormat("class %s_%sReply <SecureCodable>\n{\n", pn, mn);
+                for (u32 i = (u32)0; i < reply.count(); i = i + (u32)1) {
+                    Array* r = (Array*)reply.get(i);
+                    src.appendFormat("%s %s;\n", ((String*)r.get((u32)0)).cString(), ((String*)r.get((u32)1)).cString());
+                }
+                src.appendCString("Error* error;\nvoid encodeWithCoder(Coder* __c) {");
+                for (u32 i = (u32)0; i < reply.count(); i = i + (u32)1) {
+                    Array* r = (Array*)reply.get(i);
+                    src.appendFormat(" %s", ipcEncode((String*)r.get((u32)0), (String*)r.get((u32)1), (String*)r.get((u32)1)).cString());
+                }
+                src.appendCString(" __c.encodeObject((Object*)IPCError.from(error), \"error\"); }\nvoid initWithCoder(Coder* __c) {");
+                for (u32 i = (u32)0; i < reply.count(); i = i + (u32)1) {
+                    Array* r = (Array*)reply.get(i);
+                    src.appendFormat(" %s", ipcDecode((String*)r.get((u32)0), (String*)r.get((u32)1), (String*)r.get((u32)1)).cString());
+                }
+                src.appendCString(" error = (Error*)(IPCError* ?)__c.decodeObjectOfClass(\"error\", \"IPCError\"); }\n}\n");
+            }
+        }
+        // the proxy
+        src.appendFormat("class _XtIPC_%s_Proxy : IPCProxy <%s>\n{\n", pn, pn);
+        for (u32 k = (u32)0; k < methods.count(); k = k + (u32)1) {
+            Array* m = (Array*)methods.get(k);
+            string mn = ((String*)m.get((u32)0)).cString();
+            Array* params = (Array*)m.get((u32)1);
+            bool hasReply = ((Number*)m.get((u32)2)).asU32() != (u32)0;
+            Array* reply = (Array*)m.get((u32)3);
+            String* plist = new String();
+            String* fill = new String();
+            for (u32 i = (u32)0; i < params.count(); i = i + (u32)1) {
+                Array* pr = (Array*)params.get(i);
+                if (i > (u32)0) plist.appendCString(", ");
+                plist.appendFormat("%s __a%lu", ((String*)pr.get((u32)0)).cString(), i);
+                fill.appendFormat(" __x.a%lu = __a%lu;", i, i);
+            }
+            String* rlist = new String();
+            String* rzero = new String();
+            String* rvals = new String();
+            for (u32 i = (u32)0; i < reply.count(); i = i + (u32)1) {
+                Array* r = (Array*)reply.get(i);
+                rlist.appendFormat("%s %s, ", ((String*)r.get((u32)0)).cString(), ((String*)r.get((u32)1)).cString());
+                rzero.appendFormat("%s, ", ipcZero((String*)r.get((u32)0)).cString());
+                rvals.appendFormat("__r.%s, ", ((String*)r.get((u32)1)).cString());
+            }
+            String* sep = params.count() > (u32)0 ? String.withCString(", ") : String.withCString("");
+            if (!hasReply) {
+                src.appendFormat("void %s(%s)\n{ _XtIPC_%s_%s_Args* __x = new _XtIPC_%s_%s_Args();%s _post((u32)%lu, (Object*)__x); }\n",
+                                 mn, params.count() > (u32)0 ? plist.cString() : "void", pn, mn, pn, mn, fill.cString(), k);
+                continue;
+            }
+            src.appendFormat("void %s(%s%sblock __reply void(%sError* e))\n{\n", mn, plist.cString(), sep.cString(), rlist.cString());
+            src.appendFormat("_XtIPC_%s_%s_Args* __x = new _XtIPC_%s_%s_Args();%s\n", pn, mn, pn, mn, fill.cString());
+            src.appendFormat("_call((u32)%lu, (Object*)__x, block void(Data* __p, Error* __e) {\n", k);
+            src.appendFormat("IPCPending* __q = new IPCPending();\nif (__e != nil) { __reply(%s__e); return; }\n", rzero.cString());
+            src.appendFormat("%s_%sReply* __r = (%s_%sReply* ?)IPCProxy._decode(__p, \"%s_%sReply\", __q);\n", pn, mn, pn, mn, pn, mn);
+            src.appendFormat("if (__r == nil) { __reply(%s__q.error); return; }\n__reply(%s__r.error);\n});\n}\n", rzero.cString(), rvals.cString());
+            src.appendFormat("%s_%sReply* %sWait(%s%su32 __timeoutMs)\n{\n", pn, mn, mn, plist.cString(), sep.cString());
+            src.appendFormat("_XtIPC_%s_%s_Args* __x = new _XtIPC_%s_%s_Args();%s\n", pn, mn, pn, mn, fill.cString());
+            src.appendFormat("IPCPending* __q = _wait((u32)%lu, (Object*)__x, __timeoutMs);\n", k);
+            src.appendFormat("%s_%sReply* __r = (%s_%sReply* ?)IPCProxy._decode(__q.result, \"%s_%sReply\", __q);\n", pn, mn, pn, mn, pn, mn);
+            src.appendFormat("if (__r == nil) { __r = new %s_%sReply(); __r.error = __q.error; }\nreturn __r;\n}\n", pn, mn);
+        }
+        src.appendCString("}\n");
+        src.appendFormat("IPCProxy* _XtIPC_%s_make(IPCConnection* __c) { _XtIPC_%s_Proxy* __p = new _XtIPC_%s_Proxy(); __p._conn = __c; return (IPCProxy*)__p; }\n", pn, pn, pn);
+        // the dispatcher
+        src.appendFormat("void _XtIPC_%s_dispatch(Object* __impl, u32 __m, Data* __payload, IPCReplier* __rep)\n{\n%s* __v = (%s*)__impl;\n", pn, pn, pn);
+        for (u32 k = (u32)0; k < methods.count(); k = k + (u32)1) {
+            Array* m = (Array*)methods.get(k);
+            string mn = ((String*)m.get((u32)0)).cString();
+            Array* params = (Array*)m.get((u32)1);
+            bool hasReply = ((Number*)m.get((u32)2)).asU32() != (u32)0;
+            Array* reply = (Array*)m.get((u32)3);
+            String* args = new String();
+            for (u32 i = (u32)0; i < params.count(); i = i + (u32)1) {
+                if (i > (u32)0) args.appendCString(", ");
+                args.appendFormat("__x.a%lu", i);
+            }
+            src.appendFormat("if (__m == (u32)%lu) {\n_XtIPC_%s_%s_Args* __x = (_XtIPC_%s_%s_Args* ?)IPCProxy._args(__payload, \"_XtIPC_%s_%s_Args\", __rep);\nif (__x == nil) return;\n",
+                             k, pn, mn, pn, mn, pn, mn);
+            if (!hasReply) {
+                src.appendFormat("__v.%s(%s);\nreturn;\n}\n", mn, args.cString());
+                continue;
+            }
+            String* rlist = new String();
+            String* rset = new String();
+            for (u32 i = (u32)0; i < reply.count(); i = i + (u32)1) {
+                Array* r = (Array*)reply.get(i);
+                string rn = ((String*)r.get((u32)1)).cString();
+                rlist.appendFormat("%s %s, ", ((String*)r.get((u32)0)).cString(), rn);
+                rset.appendFormat(" __r.%s = %s;", rn, rn);
+            }
+            src.appendFormat("__v.%s(%s%sblock void(%sError* __e) { %s_%sReply* __r = new %s_%sReply();%s __r.error = __e; __rep.send((Object*)__r); });\nreturn;\n}\n",
+                             mn, args.cString(), params.count() > (u32)0 ? ", " : "", rlist.cString(), pn, mn, pn, mn, rset.cString());
+        }
+        src.appendCString("__rep.fail(IPCError.withC(IPCError.unsupportedMethod(), \"IPC: no such method\"));\n}\n");
+        // P.ipc()
+        src.appendFormat("class _XtP_%s\n{\nstatic IPCInterface* ipc(void)\n{\nIPCInterface* __i = IPCInterface.make(\"%s\", (u32)%s, (u32)%s);\n",
+                         pn, pn, major.cString(), minor.cString());
+        for (u32 k = (u32)0; k < methods.count(); k = k + (u32)1) {
+            Array* m = (Array*)methods.get(k);
+            String* canon = String.withString((String*)m.get((u32)0));
+            canon.appendByte((u8)'(');
+            Array* params = (Array*)m.get((u32)1);
+            for (u32 i = (u32)0; i < params.count(); i = i + (u32)1) {
+                if (i > (u32)0) canon.appendByte((u8)',');
+                canon.append((String*)((Array*)params.get(i)).get((u32)0));
+            }
+            canon.appendCString(")->(");
+            Array* reply = (Array*)m.get((u32)3);
+            for (u32 i = (u32)0; i < reply.count(); i = i + (u32)1) {
+                if (i > (u32)0) canon.appendByte((u8)',');
+                canon.append((String*)((Array*)reply.get(i)).get((u32)0));
+            }
+            canon.appendCString(((Number*)m.get((u32)2)).asU32() != (u32)0 ? ")" : ")!");
+            src.appendFormat("__i.method(\"%s\", \"%s\");\n", ((String*)m.get((u32)0)).cString(), Parser.ipcHash(canon).cString());
+        }
+        src.appendFormat("__i.makeProxy = &_XtIPC_%s_make;\n__i.dispatch = &_XtIPC_%s_dispatch;\nreturn __i;\n}\n", pn, pn);
+        src.appendFormat("static _XtIPC_%s_Proxy* connect(String* __name, IPCRequirement* __worker) { return (_XtIPC_%s_Proxy*)IPC.connect(__name, _XtP_%s.ipc(), __worker); }\n", pn, pn, pn);
+        src.appendFormat("static void serve(String* __name, %s* __impl, IPCRequirement* __clients) { IPC.serve(__name, _XtP_%s.ipc(), (Object*)__impl, __clients); }\n}\n", pn, pn);
+        return src;
+    }
+
+    // The generated classes are types from here on: a program names the
+    // proxy and the reply records after the protocol, before the parse
+    // reaches their declarations at the end of the stream.
+    void ipcRegister(String* P, Array* methods)
+    {
+        String* px = String.withFormat("_XtIPC_%s_Proxy", P.cString());
+        _typeNames.add((Hashable*)px);
+        _typeNames.add((Hashable*)String.withFormat("_XtP_%s", P.cString()));
+        for (u32 k = (u32)0; k < methods.count(); k = k + (u32)1) {
+            Array* m = (Array*)methods.get(k);
+            string mn = ((String*)m.get((u32)0)).cString();
+            _typeNames.add((Hashable*)String.withFormat("_XtIPC_%s_%s_Args", P.cString(), mn));
+            if (((Number*)m.get((u32)2)).asU32() != (u32)0)
+                _typeNames.add((Hashable*)String.withFormat("%s_%sReply", P.cString(), mn));
+        }
+    }
+
+    // Lex `src` and put its tokens before the end of the stream, where the
+    // main parse reaches them as ordinary declarations.
+    void appendSource(String* src, string file)
+    {
+        Lexer* lx = Lexer.with(src, String.withCString(file));
+        Array* toks = lx.tokenise();
+        u32 at = _tokens.count() - (u32)1;            // before EOF
+        for (u32 k = (u32)0; k + (u32)1 < toks.count(); k = k + (u32)1) {
+            _tokens.insert(at, toks.get(k));
+            at = at + (u32)1;
+        }
+    }
+
     // `callback` — the named spelling of a bound method (0.5). Contextual, and
     // as narrow as blkAhead for the same reason: a program already using
     // `callback` as an ordinary identifier must keep working.
@@ -5473,7 +5899,14 @@ class Parser
             Token* nt = (Token*)_tokens.get(i + (u32)1);
             if (t.type() != (u16)tokProtocol || nt.type() != (u16)tokIdentifier) continue;
             u32 j = i + (u32)2;
-            while (j < n && ((Token*)_tokens.get(j)).type() != (u16)tokLBrace) j = j + (u32)1;
+            while (j < n && ((Token*)_tokens.get(j)).type() != (u16)tokLBrace) {
+                // `protocol P :version(1.0) :ipc` — its P.ipc() is the companion's
+                if (((Token*)_tokens.get(j)).type() == (u16)tokColon && j + (u32)1 < n
+                    && ((Token*)_tokens.get(j + (u32)1)).type() == (u16)tokIdentifier
+                    && Parser._same(((Token*)_tokens.get(j + (u32)1)).value(), "ipc"))
+                    withStatics.set((Hashable*)nt.value(), (Object*)nt.value());
+                j = j + (u32)1;
+            }
             i32 depth = (i32)0;
             while (j < n) {
                 u16 ty = ((Token*)_tokens.get(j)).type();
@@ -6343,9 +6776,34 @@ class Parser
             _pVersion.set((Hashable*)nameTok.value(), (Object*)v);
             expect((u16)tokRParen);
         }
+        // `:ipc` (ipc.md §3.1), after the version.
+        bool ipc = false;
+        Array* ipcMethods = new Array();
+        bool ipcBad = false;
+        if (nameTok != 0 && check((u16)tokColon) && checkAt((u32)1, (u16)tokIdentifier)
+            && peek((u32)1).value().equals(String.withCString("ipc"))) {
+            Token* ipcTok = peek((u32)1);
+            advance();
+            advance();
+            ipc = true;
+            if (_pVersion == (Map*)0 || _pVersion.get((Hashable*)nameTok.value()) == (Object*)0) {
+                _errorAtTok(String.withCString("an :ipc protocol needs :version(major.minor) before :ipc"), ipcTok);
+                ipcBad = true;
+            } else if (!isTypeName(String.withCString("IPCInterface"))) {
+                _errorAtTok(String.withCString("an :ipc protocol needs #import \"IPC.xc\""), ipcTok);
+                ipcBad = true;
+            }
+        }
         if (openBlock()) {
             while (!closeBlockAhead() && !check((u16)tokEOF)) {
                 if (match((u16)tokSemicolon)) continue;
+                if (ipc && check((u16)tokStatic)) {
+                    _error(String.withCString("an :ipc protocol cannot have static members"));
+                    ipcBad = true;
+                    parseMember();
+                    while (_pendingMembers.count() > (u32)0) _pendingMembers.removeAt((u32)0);
+                    continue;
+                }
                 // `optional static` / `static optional` (#1788): a static
                 // member is the plugin interface, which a version, not
                 // `optional`, makes partial. Refused, and the member dropped.
@@ -6375,8 +6833,14 @@ class Parser
                     while (_pendingMembers.count() > (u32)0) _pendingMembers.removeAt((u32)0);
                     continue;
                 }
+                u32 memFrom = _pos;
                 Node* m = parseMember();
                 if (m != 0) n.add(m);
+                if (ipc && !ipcBad) {
+                    Array* im = ipcMember(memFrom, _pos);
+                    if (im == (Array*)0) ipcBad = true;
+                    else ipcMethods.add((Object*)im);
+                }
                 while (_pendingMembers.count() > (u32)0) {
                     n.add((Node*)_pendingMembers.get((u32)0));
                     _pendingMembers.removeAt((u32)0);
@@ -6385,6 +6849,11 @@ class Parser
             closeBlock();
         }
         match((u16)tokSemicolon);
+        if (ipc && !ipcBad) {
+            Array* v = (Array*)_pVersion.get((Hashable*)nameTok.value());
+            appendSource(ipcSource(nameTok.value(), (String*)v.get((u32)0), (String*)v.get((u32)1), ipcMethods), "<ipc>");
+            ipcRegister(nameTok.value(), ipcMethods);
+        }
         if (declTok != 0) n.setPos(declTok.fileId(), declTok.line(), declTok.col());
         return n;
     }

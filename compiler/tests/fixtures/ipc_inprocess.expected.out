@@ -1,0 +1,12 @@
+I1 add 42 (none)
+I1 echo hello!
+I1 shift 11,12 mood 1
+I2 nothing to echo
+I3 IPC: the worker dropped the reply without answering
+I4 IPC: the call timed out
+I5 add 42 (none), notes 2
+I7 IPC: nothing serves 'org.example.none'
+I7 IPC: the worker has Calc 1.2; this program uses Calc2 2.x
+I8 IPC: the worker's Calc is 1.1 and has no 'shift'
+I8 IPC: 'echo' has a different signature in the worker
+I8 add 7; peer 1.1

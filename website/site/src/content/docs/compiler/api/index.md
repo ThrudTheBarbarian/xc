@@ -32,6 +32,7 @@ support/
     SortDescriptor.xc   ← sort records by keys
     Socket.xc           ← a TCP connection
     WebSocket.xc        ← WebSocket clients and servers over it
+    IPC.xc              ← a client and a worker through an agreed protocol
     Comparable.xc  Hashable.xc  Enumerable.xc  Copying.xc  Codable.xc  Error.xc   ← protocols
     Coder.xc            ← keyed archiving to JSON, with gzip
     Tensor.xc           ← tensors typed at run time; safetensors and GGUF files
@@ -152,6 +153,7 @@ and every method grouped by task with a jump-list at the top.
 | [`SortDescriptor`](/compiler/api/sortdescriptor/) | sort records by keys |
 | [`Socket`](/compiler/api/socket/) | a TCP connection |
 | [`WebSocket`](/compiler/api/websocket/) | WebSocket (RFC 6455) clients and servers over Socket; wss through the TLS layer |
+| [`IPC`](/compiler/api/ipc/) | a client and a worker through an agreed `:ipc` protocol: generated proxies, every reply exactly once, blocking calls with a timeout |
 | [`CSV`](/compiler/api/csv/) | comma-separated values to rows and back |
 | [`Coder`](/compiler/api/coder/) | keyed archiving of an object graph to JSON, optionally gzipped |
 | [`Tensor`](/compiler/api/tensor/) | a tensor whose element type and rank are known at run time; safetensors files loaded and saved, GGUF files loaded |
