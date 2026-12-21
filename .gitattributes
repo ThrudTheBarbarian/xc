@@ -1,0 +1,3 @@
+# Pull requests that add changelog entries at the same place merge with both
+# entries kept, one after the other, instead of conflicting.
+website/site/src/content/docs/compiler/downloads/changelog.md merge=union
