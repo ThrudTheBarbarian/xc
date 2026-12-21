@@ -962,7 +962,8 @@ static NSString *wasmExportNameOf(XTIRSymbol *sym, NSString *fallback) {
                 [sDataSegments addObject:[NSString stringWithFormat:
                     @"  (global $__exp_%@ (export \"%@\") i32 (i32.const %u))\n",
                     sym.name, sym.name, sSymAddr[sym.name].unsignedIntValue]];
-            if (sEmitLib)
+            // A `static` global is the library's own: no getter (#1635).
+            if (sEmitLib && ![sym.attributes[@"local"] boolValue])
                 [sAddrGetters addObject:@[sym.name, @(sSymAddr[sym.name].unsignedIntValue)]];
             if ((uint64_t)sDataEnd + size > 0xFFFFFFFFull && (uint64_t)sDataEnd + size > sDataOver)
                 sDataOver = (uint64_t)sDataEnd + size;

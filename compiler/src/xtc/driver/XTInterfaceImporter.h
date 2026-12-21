@@ -68,6 +68,15 @@ NS_ASSUME_NONNULL_BEGIN
 // import. `library` is the library's file name.
 + (void)noteHiddenFromJSON:(NSString*)json library:(NSString*)library;
 
+/// The load-time check symbol of a public global (#1635): named with a
+/// FNV-1a hash of its type as the interface spells it. As the port's
+/// globalAbiSymbol.
++ (NSString*)globalAbiSymbol:(NSString*)name type:(nullable NSString*)type;
+
+/// A library's public globals and the type its interface gives each, where
+/// it exports every one it lists (#1635); empty otherwise.
++ (NSDictionary<NSString*, NSString*>*)globalTypesFromJSON:(NSString*)json;
+
 @end
 
 NS_ASSUME_NONNULL_END

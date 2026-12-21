@@ -58,6 +58,7 @@
     NSArray<NSString*>* _tensorKernels;  // the kernels of its tensor expressions (signatures), sema's ask
     NSArray<NSString*>* _stdlibDirs;   // the preprocessor's standard-library directories
     NSMutableSet<NSString*>* _noDebugInfoWarned;   // libraries already warned about, once across a --par-style=auto restart
+    NSSet<NSString*>* _libGlobals;     // the imported libraries' public globals (#1635): dllimport on win64
     BOOL _classNamesUsed;              // sema found a call to Object.className()/newInstanceOfClass(): the class-name table is on
     BOOL _atFmtUsed;                   // sema found a printf-family format holding `%@`: HAS_ATFMT is 1
     NSUInteger _packRoutines;          // sema found a small float: its routine files (1 FloatPack, 2 FloatPackKinds)
@@ -412,6 +413,12 @@ static NSArray<NSString*>* stdOwnNames(NSArray<NSString*>* imports, NSSet<NSStri
         exportNames = [stdStateNamesIn(ast, own) setByAddingObject:@"__xtc_inflight_err"];
         _bindableFiles = [own copy];
         }
+    // A library exports its public globals (#1635), the ones its interface
+    // records: a zero-initialised one too, which is otherwise a common symbol
+    // no export list names. As the port.
+    NSSet<NSString*>* publicGlobals = libraryBuild
+        ? [XTInterfaceSerializer publicGlobalNamesIn:ast excludeFiles:self.preludeFiles stdlibFiles:self.stdlibFiles]
+        : [NSSet set];
     for (XTIRSymbol* sym in mod.symbols)
         {
         BOOL vtab = sym.kind == XTIRSymbolKindVTable;
@@ -441,11 +448,52 @@ static NSArray<NSString*>* stdOwnNames(NSArray<NSString*>* imports, NSSet<NSStri
                 sym.attributes = a;
                 }
             }
-        else if ([exportNames containsObject:sym.name])
+        else if ([exportNames containsObject:sym.name]
+                 || (!vtab && !sym.isExternalGlobal && [publicGlobals containsObject:sym.name]))
             {
             NSMutableDictionary* a = [sym.attributes mutableCopy] ?: [NSMutableDictionary dictionary];
             a[@"exported"] = @YES;
             sym.attributes = a;
+            }
+        // …and a unit reaches a library's public globals on win64 through
+        // their import-table slots (#1635): the program's own matching
+        // `extern` stands for one. As the port.
+        else if (!vtab && sym.isExternalGlobal && _options.useWin64Backend
+                 && ([_libGlobals containsObject:sym.name] || [sym.name hasPrefix:@"__xcc_global_abi_"]))
+            {
+            NSMutableDictionary* a = [sym.attributes mutableCopy] ?: [NSMutableDictionary dictionary];
+            a[@"dllimport"] = @YES;
+            sym.attributes = a;
+            }
+        }
+    // Each public global's load-time check (#1635): a byte the library exports
+    // under a name hashing the global's type as its interface spells it, which
+    // a client that names the global refers to (injectGlobalAbi). Added after
+    // sema has sized an unsized array, so the spelling is the interface's. As
+    // the port.
+    if (libraryBuild && (_options.useArm64Backend || _options.useX86_64Backend || _options.useWin64Backend
+                         || _options.useWasm32Backend))
+        {
+        NSMutableSet<NSString*>* stamped = [NSMutableSet set];
+        for (XTASTNode* d in ast.declarations)
+            {
+            if (![d isKindOfClass:[XTVariableDeclNode class]])
+                continue;
+            XTVariableDeclNode* v = (XTVariableDeclNode*)d;
+            if (![publicGlobals containsObject:v.varName] || [stamped containsObject:v.varName])
+                continue;
+            [stamped addObject:v.varName];
+            NSString* stamp = [XTInterfaceImporter globalAbiSymbol:v.varName
+                                                              type:[XTInterfaceSerializer globalTypeSpelling:v]];
+            XTIRSymbol* st = [XTIRSymbol dataGlobalWithName:stamp
+                                                       type:[XTIRType u8Type]
+                                                   volatile:NO
+                                                    escapes:YES
+                                                  taskLocal:NO];
+            uint8_t one = 1;
+            st.initialBytes = [NSData dataWithBytes:&one length:1];
+            st.attributes = @{@"cloaked" : @NO, @"banked" : @NO, @"exported" : @YES};
+            [mod addSymbol:st];
             }
         }
     return YES;
@@ -1091,6 +1139,66 @@ static NSString* libraryAbiId(NSString* output)
         [id appendFormat:@"%c", ok ? c : '_'];
         }
     return id.length ? id : nil;
+    }
+
+/****************************************************************************\
+|* A client's half of a public global's load-time check (#1635): for each
+|* library global the unit's source names (an identifier token), an `extern`
+|* of the symbol the library defines for it (globalAbiSymbol, from the type
+|* the interface gives it) and a static reference to it, so the loader binds
+|* it and refuses a library whose global changed type. Only the globals the
+|* unit names: a change to another breaks nothing. On wasm32 the reference is
+|* an import from the library's package. As the port's injectGlobalAbi.
+\****************************************************************************/
+- (nullable XTProgramNode*)injectGlobalAbi:(XTProgramNode*)ast
+                                    tokens:(NSArray<XTToken*>*)tokens
+                                  libJsons:(NSArray<NSString*>*)libJsons
+                                  libPaths:(NSArray<NSString*>*)libPaths
+                                 typeTable:(XTTypeTable*)tt
+                                     arm64:(BOOL)arm64
+    {
+    NSString* cpu = [_options effectiveTarget].cpu;
+    BOOL wasm = [cpu isEqualToString:@"wasm32"];
+    if (!wasm && ![cpu isEqualToString:@"arm64"] && ![cpu isEqualToString:@"x86_64"])
+        return ast;
+    NSMutableSet<NSString*>* named = [NSMutableSet set];
+    for (XTToken* t in tokens)
+        if (t.type == XTTokenIdentifier && t.value)
+            [named addObject:t.value];
+    NSMutableSet<NSString*>* done = [NSMutableSet set];
+    NSMutableArray<XTASTNode*>* added = [NSMutableArray array];
+    for (NSUInteger li = 0; li < libJsons.count && li < libPaths.count; li++)
+        {
+        NSDictionary<NSString*, NSString*>* types = [XTInterfaceImporter globalTypesFromJSON:libJsons[li]];
+        NSString* stem = libPaths[li].lastPathComponent;
+        if ([stem hasPrefix:@"lib"])
+            stem = [stem substringFromIndex:3];
+        stem = stem.stringByDeletingPathExtension;
+        for (NSString* g in [types.allKeys sortedArrayUsingSelector:@selector(compare:)])
+            {
+            if (![named containsObject:g] || [done containsObject:g])
+                continue;
+            [done addObject:g];
+            NSString* sym = [XTInterfaceImporter globalAbiSymbol:g type:types[g]];
+            NSString* src = [NSString stringWithFormat:@"extern u8 %@;\nstatic pointer __xcc_gabi_ref_%@ = (pointer)&%@;\n",
+                                                       sym, g, sym];
+            XTLexer* lexer = [[XTLexer alloc] initWithSource:src filename:@"<global-abi>" diagnostics:_diagnostics];
+            XTParser* parser = [[XTParser alloc] initWithTokens:[lexer tokenise] typeTable:tt diagnostics:_diagnostics];
+            parser.defaultPointerPlacement = arm64 ? XTPointerPlacementMain : XTPointerPlacementHeap;
+            XTProgramNode* synth = [parser parse];
+            if (!synth || _diagnostics.errorCount > 0)
+                return ast;
+            for (XTASTNode* d in synth.declarations)
+                if (wasm && [d isKindOfClass:[XTVariableDeclNode class]] && ((XTVariableDeclNode*)d).isExternalGlobal)
+                    ((XTVariableDeclNode*)d).importPackage = stem;
+            [added addObjectsFromArray:synth.declarations];
+            }
+        }
+    if (!added.count)
+        return ast;
+    NSMutableArray<XTASTNode*>* decls = [ast.declarations mutableCopy];
+    [decls addObjectsFromArray:added];
+    return [[XTProgramNode alloc] initWithDeclarations:decls location:ast.location];
     }
 
 - (nullable XTProgramNode*)injectClassAbi:(XTProgramNode*)ast
@@ -2141,6 +2249,11 @@ static NSString* libraryAbiId(NSString* output)
     // Reconstruct each imported xtc module's declarations (classes/protocols/
     // enums) into the type table; collect the decl nodes to prepend after parse.
     NSMutableArray<XTASTNode*>* importedXtcDecls = [NSMutableArray array];
+    // A library's public globals (#1635): name -> the library's declaration,
+    // and the library's file, which a conflicting declaration names.
+    NSMutableDictionary<NSString*, XTVariableDeclNode*>* importedGlobals = [NSMutableDictionary dictionary];
+    NSMutableDictionary<NSString*, NSString*>* importedGlobalLib = [NSMutableDictionary dictionary];
+    _libGlobals = nil;
     // The tensor classes an imported interface names: each module writes its
     // own (a library's interface does not carry them), so the client writes
     // them too, and they are classes before the interface is read.
@@ -2165,8 +2278,16 @@ static NSString* libraryAbiId(NSString* output)
         // …and which library declared each class, which a redefinition of it
         // names (#1697). As the port.
         for (XTASTNode* d in libDecls)
+            {
             if ([d isKindOfClass:[XTClassDeclNode class]] && !importedFrom[((XTClassDeclNode*)d).className])
                 importedFrom[((XTClassDeclNode*)d).className] = xtcLibPaths[li].lastPathComponent;
+            if ([d isKindOfClass:[XTVariableDeclNode class]] && ((XTVariableDeclNode*)d).isInterfaceImport
+                && !importedGlobals[((XTVariableDeclNode*)d).varName])
+                {
+                importedGlobals[((XTVariableDeclNode*)d).varName] = (XTVariableDeclNode*)d;
+                importedGlobalLib[((XTVariableDeclNode*)d).varName] = xtcLibPaths[li].lastPathComponent;
+                }
+            }
         // wasm32 multi-module (W2): a library symbol resolves as a wasm
         // import in the LIBRARY's package (`libX.wasm` → package "X"), so
         // the loader can wire each call to that library's exports. Stamp
@@ -2409,6 +2530,41 @@ static NSString* libraryAbiId(NSString* output)
             if ([d isKindOfClass:[XTProtocolDeclNode class]])
                 [importedProtos addObject:((XTProtocolDeclNode*)d).protocolName];
         NSMutableArray<XTASTNode*>* localDecls = [NSMutableArray array];
+        // A library's public global (#1635) the unit declares itself: its own
+        // `extern` with the library's type is that declaration again, and
+        // stands for it; another type, or a definition, is a second variable
+        // of the library's name. As the port's ownGlobalMeets.
+        NSMutableSet<NSString*>* ownGlobals = [NSMutableSet set];
+        _libGlobals = [NSSet setWithArray:importedGlobals.allKeys];
+        for (XTASTNode* d in ast.declarations)
+            {
+            if (![d isKindOfClass:[XTVariableDeclNode class]])
+                continue;
+            XTVariableDeclNode* v = (XTVariableDeclNode*)d;
+            XTVariableDeclNode* lib = importedGlobals[v.varName];
+            if (!lib || v.isInterfaceImport)
+                continue;
+            [ownGlobals addObject:v.varName];
+            NSString* libName = importedGlobalLib[v.varName];
+            if (!v.isExternalGlobal || v.initialiser)
+                [_diagnostics emitError:[NSString stringWithFormat:@"'%@' is a global of %@; this defines it again",
+                                                                   v.varName, libName]
+                                     at:d.location];
+            else if (![v.declaredType.displayName isEqualToString:lib.declaredType.displayName])
+                [_diagnostics emitError:[NSString stringWithFormat:@"'%@' is a %@ in %@; this declares it a %@",
+                                                                   v.varName, lib.declaredType.displayName, libName,
+                                                                   v.declaredType.displayName ?: @"?"]
+                                     at:d.location];
+            }
+        if (ownGlobals.count)
+            {
+            NSMutableArray<XTASTNode*>* kept = [NSMutableArray array];
+            for (XTASTNode* d in importedXtcDecls)
+                if (!([d isKindOfClass:[XTVariableDeclNode class]] && ((XTVariableDeclNode*)d).isInterfaceImport
+                      && [ownGlobals containsObject:((XTVariableDeclNode*)d).varName]))
+                    [kept addObject:d];
+            importedXtcDecls = kept;
+            }
         for (XTASTNode* d in ast.declarations)
             {
             if ([d isKindOfClass:[XTProtocolDeclNode class]] &&
@@ -2557,6 +2713,9 @@ static NSString* libraryAbiId(NSString* output)
         [abiIds addObject:[XTInterfaceImporter abiFromJSON:xtcLibJsons[li]] ?: @""];
         }
     ast = [self injectClassAbi:ast libraries:abiLibs ids:abiIds typeTable:tt arm64:arm64];
+    // …and of each library global the unit names (#1635).
+    if (ast)
+        ast = [self injectGlobalAbi:ast tokens:tokens libJsons:xtcLibJsons libPaths:xtcLibPaths typeTable:tt arm64:arm64];
     if (!ast)
         exit(1);
     }

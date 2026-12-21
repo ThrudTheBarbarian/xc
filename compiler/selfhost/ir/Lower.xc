@@ -344,6 +344,10 @@
             // parser already swapped NF_EXTERN for NF_EXPORTED on it.
             if (d.hasFlag((u32)NF_EXPORTED))
                 g.setAttr(String.withCString("exported"), true);
+            // A `static` global is private to its module (#1635): no `.globl`,
+            // so a library does not export it and its interface leaves it out.
+            if (d.hasFlag((u32)NF_STATIC))
+                g.setAttr(String.withCString("local"), true);
             // A bodyless `extern` global is defined in another module (a C
             // library or a framework's `kSecClass`): a reference through the
             // GOT, no storage here. Without this it was emitted as a common

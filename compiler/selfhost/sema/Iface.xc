@@ -448,6 +448,8 @@ class JsonVal
     // copy would be a second variable): a client's own `extern` of one of them
     // resolves in the module's package (#648).
     Set* _globals;
+    Set* _declaredGlobals;   // globals declared to the unit (#1635)
+    Map* _globalTypes;       // …and the type the library gives each
     // The interface's text, for the tensor class names it uses (the front
     // end's tensorNamesInText).
     String* _text;
@@ -479,6 +481,8 @@ class JsonVal
         _abi = (String*)0;
         _pkg = (String*)0;
         _globals = new Set();
+        _declaredGlobals = new Set();
+        _globalTypes = new Map();
         _blocks = new Array();
         }
 
@@ -532,12 +536,52 @@ class JsonVal
             _blocks.add((Object*)methodNode(bs.at(i)));
             }
         }
-    void readGlobals(JsonVal* gs)
+    // The library's globals: each name (a wasm program's own `extern` of one
+    // resolves in the library's package, #648) and, where the library
+    // exports every one it lists (`globalsExported`, #1635), an `extern`
+    // declaration of each, as a function's is, with the type the library
+    // gives it.
+    void readGlobals(JsonVal* gs, bool exported)
         {
         if (gs == 0)
             return;
         for (u32 i = (u32)0; i < gs.count(); i = i + (u32)1)
-            _globals.add((Hashable*)String.withString(gs.at(i).memberStr((u8*)"name")));
+            {
+            JsonVal* g = gs.at(i);
+            String* nm = String.withString(g.memberStr((u8*)"name"));
+            _globals.add((Hashable*)nm);
+            if (!exported)
+                continue;
+            Node* vd = Node.withName((u16)nkVariableDecl, nm);
+            vd.setOp(String.withString(g.memberStr((u8*)"type")));
+            vd.addFlag((u32)NF_EXTERN);
+            vd.addFlag((u32)NF_EXTERNAL);
+            _decls.add((Object*)vd);
+            _declaredGlobals.add((Hashable*)nm);
+            _globalTypes.set((Hashable*)nm, (Object*)vd.op());
+            }
+        }
+    // The globals this library declares to the unit (#1635).
+    Set* declaredGlobals(void)
+        {
+        return _declaredGlobals;
+        }
+    // The type the library gives one of them, as its interface spells it.
+    String* globalType(String* name)
+        {
+        return (String*)_globalTypes.get((Hashable*)name);
+        }
+
+    // The load-time check of a public global (#1635): the symbol a library
+    // defines for it, named with a hash of its type as the interface spells
+    // it (FNV-1a, 32 bits). A client refers to the one of each global it
+    // names, so a library whose global changed type is refused at load.
+    static String* globalAbiSymbol(String* name, String* type)
+        {
+        u32 h = (u32)2166136261;
+        for (u32 i = (u32)0; type != (String*)0 && i < type.byteLength(); i = i + (u32)1)
+            h = (h ^ (u32)type.byteAt(i)) * (u32)16777619;
+        return String.withFormat("__xcc_global_abi_%s_%08x", name.cString(), h);
         }
     Map* methodSlots(void)
         {
@@ -1117,6 +1161,11 @@ class JsonVal
                 rs.add((Object*)r);
                 }
             }
+        // A library's public globals are API too (#1635): a class one names
+        // is shown.
+        JsonVal* ga = root.memberBool((u8*)"globalsExported") ? root.member((u8*)"globals") : (JsonVal*)0;
+        for (u32 i = (u32)0; ga != (JsonVal*)0 && i < ga.count(); i = i + (u32)1)
+            work.add((Object*)ga.at(i));
         while (work.count() > (u32)0)
             {
             JsonVal* r = (JsonVal*)work.get(work.count() - (u32)1);
@@ -1363,7 +1412,7 @@ class JsonVal
         im.readCategories(root.member((u8*)"categories"));
         im.readProtocols(root.member((u8*)"protocols"));
         im.readFunctions(root.member((u8*)"functions"));
-        im.readGlobals(root.member((u8*)"globals"));
+        im.readGlobals(root.member((u8*)"globals"), root.memberBool((u8*)"globalsExported"));
         im.readBlocks(root.member((u8*)"blocks"));
         im.readSlots(root);
         return im;

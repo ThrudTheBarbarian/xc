@@ -818,6 +818,38 @@ class FeOptions
             }
         }
 
+    // Whether the unit declares a library's public global itself (#1635):
+    // true when it does (so the library's declaration is not added); an
+    // `extern` of another type, or a definition, is reported and stops the
+    // compile. As the reference.
+    static bool ownGlobalMeets(Node* program, Node* lib, String* source)
+        {
+        String* libName = source != (String*)0 ? source.lastPathComponent() : String.withCString("its library");
+        for (u32 k = (u32)0; k < program.kidCount(); k = k + (u32)1)
+            {
+            Node* d = program.kid(k);
+            if (d.kind() != (u16)nkVariableDecl || d.hasFlag((u32)NF_EXTERNAL) || d.name() == (String*)0
+                || !d.name().equals(lib.name()))
+                continue;
+            String* msg = (String*)0;
+            if (!d.hasFlag((u32)NF_EXTERN) || d.kidCount() > (u32)0)
+                msg = String.withFormat("'%s' is a global of %s; this defines it again",
+                                        d.name().cString(), libName.cString());
+            else if (d.op() == (String*)0 || !d.op().equals(lib.op()))
+                msg = String.withFormat("'%s' is a %s in %s; this declares it a %s",
+                                        d.name().cString(), lib.op().cString(), libName.cString(),
+                                        d.op() == (String*)0 ? "?" : d.op().cString());
+            if (msg == (String*)0)
+                return true;
+            Frontend.printDiagnostic(String.withFormat("%s:%u:%u: error: %s",
+                                                       d.file() != (String*)0 ? d.file().cString() : "?",
+                                                       d.line(), d.col(), msg.cString()));
+            driverExit((i32)1);
+            return true;
+            }
+        return false;
+        }
+
     // Whether the unit imported the standard library's Plugin.xc: it can load
     // xc code at run time.
     static bool importsPlugin(Preprocessor* pp)
@@ -1289,6 +1321,14 @@ class FeOptions
                 for (u32 j = (u32)0; j < im.decls().count(); j = j + (u32)1)
                     {
                     Node* d = (Node*)im.decls().get(j);
+                    // A library's public global (#1635) the unit declares
+                    // itself: its own `extern` with the library's type is
+                    // that declaration again, and stands for it; another type,
+                    // or a definition, is a second variable of the library's
+                    // name.
+                    if (d.kind() == (u16)nkVariableDecl && d.hasFlag((u32)NF_EXTERNAL)
+                        && Frontend.ownGlobalMeets(program, d, im.source()))
+                        continue;
                     program.insertKid(at, d);
                     at = at + (u32)1;
                     // …and which library declared each class, which a
@@ -1347,6 +1387,8 @@ class FeOptions
             driverExit((i32)1);
             return (IRModule*)0;
             }
+        // …and of each library global the unit names (#1635).
+        injectGlobalAbi(program, o, importedIfaces, tokens);
         // The C interface the driver reads out of libc's DWARF. The port has no
         // DWARF reader, so the same declarations come from a bundled stub — and
         // everything in it is marked C-ABI here, because that is a property of
@@ -1842,6 +1884,25 @@ class FeOptions
             o.setParAutoDemoted(true);
             return Frontend.lowerUnit(o);
             }
+        // A library exports its public globals (#1635), the ones its
+        // interface records (IfaceWrite.publicGlobal, on the same files): a
+        // zero-initialised one too, which is otherwise a common symbol no
+        // export list names.
+        // …and a unit reaches a library's public globals on win64 through
+        // their import-table slots, as the library's bound standard-library
+        // state (#1635): the program's own matching `extern` stands for one.
+        Set* libGlobals = new Set();
+        for (u32 k = (u32)0; k < importedIfaces.count(); k = k + (u32)1)
+            {
+            Array* dg = ((IfaceImport*)importedIfaces.get(k)).declaredGlobals().allObjects();
+            for (u32 q = (u32)0; q < dg.count(); q = q + (u32)1)
+                libGlobals.add((Hashable*)dg.get(q));
+            }
+        Set* publicGlobals = new Set();
+        if (o.emitLib())
+            for (u32 k = (u32)0; k < program.kidCount(); k = k + (u32)1)
+                if (IfaceWrite.publicGlobal(program.kid(k), pp.ambientFiles()))
+                    publicGlobals.add((Hashable*)program.kid(k).name());
         if (mod != (IRModule*)0)
             {
             Array* syms = mod.syms();
@@ -1876,6 +1937,37 @@ class FeOptions
                     }
                 else if (stdExport.contains((Hashable*)sym.name()))
                     sym.setAttr(String.withCString("exported"), true);
+                else if (!vtab && !sym.isExtern() && publicGlobals.contains((Hashable*)sym.name()))
+                    sym.setAttr(String.withCString("exported"), true);
+                else if (!vtab && sym.isExtern() && o.target().equals(String.withCString("win64"))
+                         && (libGlobals.contains((Hashable*)sym.name())
+                             || sym.name().hasPrefix(String.withCString("__xcc_global_abi_"))))
+                    sym.setAttr(String.withCString("dllimport"), true);
+                }
+            // Each public global's load-time check (#1635): a byte the
+            // library exports under a name hashing the global's type as its
+            // interface spells it, which a client that names the global
+            // refers to (injectGlobalAbi). Added here, after sema has sized
+            // an unsized array, so the spelling is the interface's.
+            String* acpu = layoutRow(o).cpu();
+            if (o.emitLib() && (acpu.equals(String.withCString("arm64")) || acpu.equals(String.withCString("x86_64"))
+                                || acpu.equals(String.withCString("wasm32"))))
+                {
+                Set* stamped = new Set();
+                for (u32 k = (u32)0; k < program.kidCount(); k = k + (u32)1)
+                    {
+                    Node* d = program.kid(k);
+                    if (!IfaceWrite.publicGlobal(d, pp.ambientFiles()) || stamped.contains((Hashable*)d.name()))
+                        continue;
+                    stamped.add((Hashable*)d.name());
+                    IRSymbol* st = IRSymbol.dataGlobal(IfaceImport.globalAbiSymbol(d.name(), IfaceWrite.ty(d)),
+                                                       String.withCString("U8"));
+                    Array* one = new Array();
+                    one.add((Object*)Number.with((u32)1));
+                    st.setBytes(one);
+                    st.setAttr(String.withCString("exported"), true);
+                    mod.addSym(st);
+                    }
                 }
             }
         // Instructions an optimisation pass makes later carry no location of
@@ -2534,6 +2626,57 @@ String* libraryAbiId(String* output)
         id.appendByte(ok ? c : (u8)'_');
         }
     return id.byteLength() > (u32)0 ? id : (String*)0;
+}
+
+// A client's half of a public global's load-time check (#1635): for each
+// library global the unit's source names (an identifier token), an `extern`
+// of the symbol the
+// library defines for it (IfaceImport.globalAbiSymbol, from the type the
+// interface gives it) and a static reference to it, so the loader binds it
+// and refuses a library whose global changed type. Only the globals the unit
+// names: a change to another breaks nothing. The targets injectClassAbi
+// serves; on wasm32 the reference is an import from the library's package.
+void injectGlobalAbi(Node* program, FeOptions* o, Array* ifaces, Array* tokens)
+{
+    String* cpu = layoutRow(o).cpu();
+    if (!cpu.equals(String.withCString("wasm32")) && !cpu.equals(String.withCString("arm64"))
+        && !cpu.equals(String.withCString("x86_64")))
+        return;
+    Set* named = new Set();
+    for (u32 i = (u32)0; tokens != (Array*)0 && i < tokens.count(); i = i + (u32)1)
+        {
+        Token* t = (Token*)tokens.get(i);
+        if (t.type() == (u16)tokIdentifier)
+            named.add((Hashable*)t.value());
+        }
+    Set* done = new Set();
+    for (u32 i = (u32)0; i < ifaces.count(); i = i + (u32)1)
+        {
+        IfaceImport* im = (IfaceImport*)ifaces.get(i);
+        Array* gs = im.declaredGlobals().allObjects().sorted();   // in name order, as the reference
+        for (u32 j = (u32)0; j < gs.count(); j = j + (u32)1)
+            {
+            String* g = (String*)gs.get(j);
+            if (!named.contains((Hashable*)g) || done.contains((Hashable*)g))
+                continue;
+            done.add((Hashable*)g);
+            String* sym = IfaceImport.globalAbiSymbol(g, im.globalType(g));
+            String* src = String.withFormat("extern u8 %s;\nstatic pointer __xcc_gabi_ref_%s = (pointer)&%s;\n",
+                                            sym.cString(), g.cString(), sym.cString());
+            Lexer* lex = Lexer.with(src, String.withCString("<global-abi>"));
+            Parser* parser = Parser.with(lex.tokenise());
+            Node* synth = parser.parse();
+            for (u32 k = (u32)0; synth != (Node*)0 && k < synth.kidCount(); k = k + (u32)1)
+                {
+                Node* n = synth.kid(k);
+                // SYNTH: the compiler's, not part of the module's interface.
+                n.addFlag((u32)NF_SYNTH);
+                if (n.hasFlag((u32)NF_EXTERN) && im.pkg() != (String*)0)
+                    n.setPkg(im.pkg());
+                program.add(n);
+                }
+            }
+        }
 }
 
 bool injectClassAbi(Node* program, FeOptions* o, Array* libs, Array* ids)

@@ -355,6 +355,74 @@ static BOOL namesBlockType(NSString *text, NSString *name) {
     return d;
 }
 
+// A global's type as the interface spells it: an unsized array (`T a[] =
+// {…}`) takes its count from the list in sema, which sets elementCount in
+// place, while the type's display name was built at parse time and still
+// reads `T[]`; the interface publishes the size a client needs, `T[n]`, as
+// the port does.
++ (NSString *)globalTypeSpelling:(XTVariableDeclNode *)v {
+    NSString *gty = v.declaredType.displayName ?: @"void";
+    if ([v.declaredType isKindOfClass:[XTArrayType class]] && [gty hasSuffix:@"[]"]
+        && ((XTArrayType *)v.declaredType).elementCount > 0)
+        gty = [NSString stringWithFormat:@"%@[%lu]", ((XTArrayType *)v.declaredType).elementType.displayName,
+                                          (unsigned long)((XTArrayType *)v.declaredType).elementCount];
+    return gty;
+}
+
+// Whether a declaration is AMBIENT (#1635 factors this out of the record
+// loop): the prelude's, the standard library's, or the compiler's own, so
+// not this module's to export.
++ (BOOL)isAmbient:(XTASTNode *)d
+     excludeFiles:(NSSet<NSString *> *)excludeFiles
+      stdlibFiles:(NSDictionary<NSString *, NSString *> *)stdlibFiles {
+    NSString *cwd = [[NSFileManager defaultManager] currentDirectoryPath];
+        // Prelude-originated declarations are the AMBIENT surface — every
+        // unit already has them, so they are not this module's to export
+        // (task #36). Locations carry the #line spelling; anchor at the cwd
+        // exactly as the preprocessor keyed its set.
+        // A declaration with no source position at all is the compiler's own
+        // (a runtime helper declaration), not this module's public surface.
+        // Mirrors the shipped compiler's first `ambient()` test.
+        if (!d.location.filename.length) return YES;
+        // The tensor classes the compiler writes (`<tensor>`): every module
+        // writes its own, from the tensor types it names, so they are not
+        // this module's to export.
+        if ([d.location.filename isEqualToString:@"<tensor>"]) return YES;
+        if (excludeFiles.count && d.location.filename.length) {
+            NSString *df = d.location.filename;
+            NSString *abs = df.isAbsolutePath ? df
+                : [cwd stringByAppendingPathComponent:df];
+            if ([excludeFiles containsObject:[abs stringByStandardizingPath]])
+                return YES;
+        }
+        // …and the standard library imported outside the prelude (bug 637):
+        // every unit can import the same file, so its classes are not this
+        // module's to export. `stdImports` below names the files instead.
+        if (stdlibFiles.count && d.location.filename.length) {
+            NSString *df = d.location.filename;
+            NSString *abs = df.isAbsolutePath ? df
+                : [cwd stringByAppendingPathComponent:df];
+            if (stdlibFiles[[abs stringByStandardizingPath]]) return YES;
+        }
+    return NO;
+}
+
+// The public globals a library exports (#1635): those the interface records.
+// As the port's publicGlobal.
++ (NSSet<NSString *> *)publicGlobalNamesIn:(XTProgramNode *)program
+                              excludeFiles:(NSSet<NSString *> *)excludeFiles
+                               stdlibFiles:(NSDictionary<NSString *, NSString *> *)stdlibFiles {
+    NSMutableSet<NSString *> *out = [NSMutableSet set];
+    for (XTASTNode *d in program.declarations) {
+        if (![d isKindOfClass:[XTVariableDeclNode class]]) continue;
+        XTVariableDeclNode *v = (XTVariableDeclNode *)d;
+        if (!v.varName.length || [v.varName hasPrefix:@"__xcc_"] || v.isExternalGlobal || v.isStatic) continue;
+        if ([self isAmbient:d excludeFiles:excludeFiles stdlibFiles:stdlibFiles]) continue;
+        [out addObject:v.varName];
+    }
+    return out;
+}
+
 + (NSString *)jsonForProgram:(XTProgramNode *)program {
     return [self jsonForProgram:program protocolSlots:nil methodSlots:nil];
 }
@@ -425,38 +493,11 @@ static BOOL namesBlockType(NSString *text, NSString *name) {
     NSMutableArray *structs   = [NSMutableArray array];
     NSMutableArray *functions = [NSMutableArray array];   // free (non-method) functions
     NSMutableArray *globals   = [NSMutableArray array];   // global variables
+    NSMutableSet<NSString *> *globalSeen = [NSMutableSet set];   // each once (#1635)
     NSMutableArray *typedefs  = [NSMutableArray array];   // type aliases
 
-    NSString *cwd = [[NSFileManager defaultManager] currentDirectoryPath];
     for (XTASTNode *d in program.declarations) {
-        // Prelude-originated declarations are the AMBIENT surface — every
-        // unit already has them, so they are not this module's to export
-        // (task #36). Locations carry the #line spelling; anchor at the cwd
-        // exactly as the preprocessor keyed its set.
-        // A declaration with no source position at all is the compiler's own
-        // (a runtime helper declaration), not this module's public surface.
-        // Mirrors the shipped compiler's first `ambient()` test.
-        if (!d.location.filename.length) continue;
-        // The tensor classes the compiler writes (`<tensor>`): every module
-        // writes its own, from the tensor types it names, so they are not
-        // this module's to export.
-        if ([d.location.filename isEqualToString:@"<tensor>"]) continue;
-        if (excludeFiles.count && d.location.filename.length) {
-            NSString *df = d.location.filename;
-            NSString *abs = df.isAbsolutePath ? df
-                : [cwd stringByAppendingPathComponent:df];
-            if ([excludeFiles containsObject:[abs stringByStandardizingPath]])
-                continue;
-        }
-        // …and the standard library imported outside the prelude (bug 637):
-        // every unit can import the same file, so its classes are not this
-        // module's to export. `stdImports` below names the files instead.
-        if (stdlibFiles.count && d.location.filename.length) {
-            NSString *df = d.location.filename;
-            NSString *abs = df.isAbsolutePath ? df
-                : [cwd stringByAppendingPathComponent:df];
-            if (stdlibFiles[[abs stringByStandardizingPath]]) continue;
-        }
+        if ([self isAmbient:d excludeFiles:excludeFiles stdlibFiles:stdlibFiles]) continue;
         if ([d isKindOfClass:[XTClassDeclNode class]]) {
             XTClassDeclNode *c = (XTClassDeclNode *)d;
             // A class that ARRIVED through an import is not this module's to
@@ -567,19 +608,26 @@ static BOOL namesBlockType(NSString *text, NSString *name) {
         } else if ([d isKindOfClass:[XTVariableDeclNode class]]) {
             XTVariableDeclNode *v = (XTVariableDeclNode *)d;
             if (v.varName.length == 0) continue;
-            // The class-layout references (#1572): the compiler's, not API.
-            if ([v.varName hasPrefix:@"__xcc_class_abi_"]) continue;
+            // The compiler's own (#1572 class-layout references, #1635
+            // stamps): not API.
+            if ([v.varName hasPrefix:@"__xcc_"]) continue;
+            // Only a public global (#1635): one this module defines (not a
+            // bodyless `extern`, nor one an interface declared), not `static`,
+            // each once. As the port's publicGlobal.
+            if (v.isExternalGlobal || v.isStatic) continue;
+            if ([globalSeen containsObject:v.varName]) continue;
+            [globalSeen addObject:v.varName];
             // An unsized array (`T a[] = {…}`) takes its count from the list
             // in sema, which sets elementCount in place; the type's display
             // name was built at parse time and still reads `T[]`. The
             // interface publishes the size a client needs, `T[n]`, as the
             // port does.
-            NSString *gty = v.declaredType.displayName ?: @"void";
-            if ([v.declaredType isKindOfClass:[XTArrayType class]] && [gty hasSuffix:@"[]"]
-                && ((XTArrayType *)v.declaredType).elementCount > 0)
-                gty = [NSString stringWithFormat:@"%@[%lu]", ((XTArrayType *)v.declaredType).elementType.displayName,
-                                                  (unsigned long)((XTArrayType *)v.declaredType).elementCount];
-            [globals addObject:@{ @"name": v.varName, @"type": gty }];
+            NSString *gty = [self globalTypeSpelling:v];
+            // How it starts: an initialiser, a class held by value (an object
+            // in the library's data), or zero. As the port's globalInit.
+            NSString *ginit = v.declaredType.kind == XTTypeKindClass ? @"instance"
+                              : (v.initialiser ? @"data" : @"zero");
+            [globals addObject:@{ @"name": v.varName, @"type": gty, @"init": ginit }];
         } else if ([d isKindOfClass:[XTProtocolDeclNode class]]) {
             XTProtocolDeclNode *p = (XTProtocolDeclNode *)d;
             // Another library's protocol, imported: a client that wants it
@@ -709,6 +757,10 @@ static BOOL namesBlockType(NSString *text, NSString *name) {
                             @"structs":   structs,
                             @"functions": functions,
                             @"globals":   globals,
+                            // Each global listed is exported (#1635): a client
+                            // declares them. An older library's list named
+                            // globals it did not export, and is not used so.
+                            @"globalsExported": @YES,
                             @"typedefs":  typedefs,
                             @"protocolSlots": prunedProtoSlots,
                             @"methodSlots":   prunedMethodSlots,

@@ -740,6 +740,33 @@ class IfaceWrite
     // Did this declaration arrive with the PRELUDE? Keyed by file, the same
     // way the preprocessor recorded it, so a later explicit `#import
     // "Stdio.xc"` — a once-only no-op — does not make Stdio ours to export.
+    // A global the module offers its clients (#1635): one of its own, defined
+    // here (not a bodyless `extern` that names another module's), not
+    // `static`, and not one the compiler writes. A library exports exactly
+    // these, and its interface records them.
+    static bool publicGlobal(Node* d, Set* prelude)
+    {
+        if (d == (Node*)0 || d.kind() != (u16)nkVariableDecl) return false;
+        if (d.hasFlag((u32)NF_EXTERNAL) || d.hasFlag((u32)NF_STATIC)) return false;
+        if (d.hasFlag((u32)NF_EXTERN) && d.kidCount() == (u32)0) return false;
+        if (d.name() == (String*)0 || d.name().byteLength() == (u32)0) return false;
+        if (d.name().hasPrefix(String.withCString("__xcc_"))) return false;
+        return !IfaceWrite.ambient(d, prelude);
+    }
+
+    // How a public global starts (#1635): "instance" (a class held by value,
+    // an object in the library's data), "data" (an initialiser) or "zero".
+    static string globalInit(Node* d, Node* program)
+    {
+        String* t = d.op();
+        for (u32 i = (u32)0; t != (String*)0 && program != (Node*)0 && i < program.kidCount(); i = i + (u32)1) {
+            Node* c = program.kid(i);
+            if (c != (Node*)0 && c.kind() == (u16)nkClassDecl && c.name() != (String*)0 && c.name().equals(t))
+                return "instance";
+        }
+        return d.kidCount() > (u32)0 ? "data" : "zero";
+    }
+
     static bool ambient(Node* d, Set* prelude)
     {
         if (d == (Node*)0) return false;
@@ -1335,22 +1362,26 @@ class IfaceWrite
             IfaceWrite.kb(out, "packed", d.hasFlag((u32)NF_PACKED), false);
             out.appendCString("}");
         }
+        // The public globals (#1635), each once (a global a library declares
+        // in two of its files is one global): name, type and how it starts.
+        // The library exports each, and a client declares it from here.
         out.appendCString("], \"globals\": [");
         bool gf = true;
+        Set* gseen = new Set();
         for (u32 i = (u32)0; program != (Node*)0 && i < program.kidCount(); i = i + (u32)1) {
             Node* d = program.kid(i);
-            if (d == (Node*)0 || d.kind() != (u16)nkVariableDecl) continue;
-            if (d.hasFlag((u32)NF_EXTERNAL)) continue;
-            if (IfaceWrite.ambient(d, prelude)) continue;
-            if (d.name() == (String*)0 || d.name().byteLength() == (u32)0) continue;
+            if (!IfaceWrite.publicGlobal(d, prelude)) continue;
+            if (gseen.contains((Hashable*)d.name())) continue;
+            gseen.add((Hashable*)d.name());
             if (!gf) out.appendCString(", ");
             gf = false;
             out.appendCString("{");
             IfaceWrite.kv(out, "name", IfaceWrite.nm(d.name()), true);
-            IfaceWrite.kv(out, "type", IfaceWrite.ty(d), false);
+            IfaceWrite.kv(out, "type", IfaceWrite.ty(d), true);
+            IfaceWrite.kv(out, "init", String.withCString(IfaceWrite.globalInit(d, program)), false);
             out.appendCString("}");
         }
-        out.appendCString("],\n");
+        out.appendCString("], \"globalsExported\": true,\n");
         // A type ALIAS. `typedef struct {…} Foo;` is already covered by the
         // struct export, which names the type; this carries the plain
         // `typedef <type> <alias>;` form so a client can spell the alias too.

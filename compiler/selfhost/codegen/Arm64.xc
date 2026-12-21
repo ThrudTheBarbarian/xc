@@ -4758,8 +4758,10 @@ class Arm64
                 if (ip2 > (u32)3)
                     _out.appendFormat("    .space %lu\n", ((u32)1 << ip2) - (u32)8);
                 _out.appendCString("    .long 0x58544F4E\n    .long 0x40000000\n");
-                _out.appendFormat("    .globl _%s\n_%s:\n", sym.name().cString(),
-                                  sym.name().cString());
+                // A `static` global is the module's own: no `.globl` (#1635).
+                if (!sym.attr(String.withCString("local")))
+                    _out.appendFormat("    .globl _%s\n", sym.name().cString());
+                _out.appendFormat("_%s:\n", sym.name().cString());
                 _out.appendFormat("    .space %lu\n", size);
                 continue;
             }
@@ -4780,8 +4782,9 @@ class Arm64
                 // Natural alignment, capped at 8 (uxkit/029) — see the
                 // reference's xtArm64GlobalP2Align for why size decides it.
                 _out.appendFormat("    .p2align %lu\n", p2);
-                _out.appendFormat("    .globl _%s\n_%s:\n", sym.name().cString(),
-                                  sym.name().cString());
+                if (!sym.attr(String.withCString("local")))
+                    _out.appendFormat("    .globl _%s\n", sym.name().cString());
+                _out.appendFormat("_%s:\n", sym.name().cString());
                 IRSymbol.appendHexList(_out, bytes, "    .byte 0x", "\n");
                 _out.appendByte((u8)10);
                 // Zero to the end of the slot when the image falls short.

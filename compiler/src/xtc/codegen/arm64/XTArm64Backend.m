@@ -11693,7 +11693,9 @@ static BOOL sArm64LseAtomics = YES;  // Apple Silicon is ARMv8.5; Android's floo
             if (ip2 > 3u)
                 [out appendFormat:@"    .space %u\n", (1u << ip2) - 8u];
             [out appendString:@"    .long 0x58544F4E\n    .long 0x40000000\n"];
-            [out appendFormat:@"    .globl _%@\n", sym.name];
+            // A `static` global is the module's own: no `.globl` (#1635).
+            if (![sym.attributes[@"local"] boolValue])
+                [out appendFormat:@"    .globl _%@\n", sym.name];
             [out appendFormat:@"_%@:\n", sym.name];
             [out appendFormat:@"    .space %u\n", (unsigned)size];
             continue;
@@ -11752,7 +11754,8 @@ static BOOL sArm64LseAtomics = YES;  // Apple Silicon is ARMv8.5; Android's floo
             // every `-c` object unusable in a mixed clang link, the exact
             // interop surface `-c` exists for.
             [out appendFormat:@"    .p2align %u\n", p2];
-            [out appendFormat:@"    .globl _%@\n", sym.name];
+            if (![sym.attributes[@"local"] boolValue])
+                [out appendFormat:@"    .globl _%@\n", sym.name];
             [out appendFormat:@"_%@:\n", sym.name];
             const uint8_t *p = bytes.bytes;
             NSUInteger len = bytes.length;

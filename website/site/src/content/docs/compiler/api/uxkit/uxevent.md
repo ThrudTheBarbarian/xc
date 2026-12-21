@@ -186,9 +186,9 @@ if (e.hasCommand()) { /* a command */ }
 ```
 
 Inside the toolkit the value lives in the global `gUXCommandModifier`. A program
-built against the installed library (`#use <UXKit>`) calls `commandModifier()`
-or `hasCommand()` instead: a library interface does not yet carry global
-variables (see [Modules](/compiler/language/modules/#a-library-exports-its-state-through-accessors)).
+built against a UXKit built by xcc 1.1.1 or later can name it directly, as a
+library's public global (see [Modules](/compiler/language/modules/#globals-across-modules));
+`commandModifier()` and `hasCommand()` work with every version.
 
 ## Carrying more than two integers
 

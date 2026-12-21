@@ -1,6 +1,6 @@
 ---
 title: Modules & shared libraries
-description: Building an xcc shared library with --emit-lib, importing it with #import <Lib>, what crosses the interface, and the extern keyword for globals.
+description: Building an xcc shared library with --emit-lib, importing it with #import <Lib>, what crosses the interface, and how globals cross it.
 ---
 
 On every target with a dynamic loader (the native hosts `arm64`, `x86_64`, `win64`, and
@@ -177,47 +177,70 @@ function-like. `#import <Lib>` defines each one the program has not defined itse
 Only the library's own macros travel: not the standard library's, not those given with
 `-D`, and not those of another library it imports.
 
-## `extern` — globals are module-scoped
+## Globals across modules
 
-A global belongs to the module it was compiled in. To refer to one that lives in another
-module, declare it `extern`:
+A library's **public globals** cross its interface: every global at the top level of the
+library's own files that is not `static`. The library exports each one, and a client that
+imports the library names it directly, with no declaration of its own:
 
 ```c
-extern u16 gCounter;      // DEFINED in the library; reserve no storage here
+// in the library
+u16 gCounter;                 // public: in the interface
+static u16 gScratch;          // the library's own: not exported, not in the interface
+void bump(void) { gCounter = gCounter + 1; }
+
+// in a client
+#import <Counter>
 
 i16 main(void)
 {
     gCounter = 10;   // the app writes it…
-    bump();               // …the library increments it…
+    bump();          // …the library increments it…
     return gCounter; // …and both see the same variable. 11.
 }
 ```
 
-Without `extern`, a plain declaration defines a second copy in the client, and writes
-through it silently never reach the library's copy. An imported library's globals are not
-injected without `extern`: referring to one you have not declared `extern` gives
-*"Undefined identifier"*.
+The client reaches the library's variable itself, on every target: through the global
+offset table on macOS, Linux, iOS and Android, through the import table on Windows, and as
+an import from the library's module on wasm32.
 
-`extern` globals may not have an initialiser, because the defining module owns it.
+A client may still declare one of them `extern`, as before; the declaration must give the
+library's type. Another type is an error that names it (*"'gCounter' is a u16 in
+libCounter.dylib; this declares it a u32"*), and so is a definition of the same name
+(*"'gCounter' is a global of libCounter.dylib; this defines it again"*): either would be a
+second variable the library never sees.
 
-### A library exports its state through accessors
+`extern` also names a global that lives in a module with no xc interface, such as a C
+library or an object file:
 
-A library interface does not yet carry global variables: a client learns a library's
-classes, functions and `#define`s from the interface, but not its globals, so it cannot
-name one without knowing its declaration. A library therefore exports such state through
-accessors, static methods on the class it belongs to, and a client calls those:
+```c
+extern u16 gTicks;            // DEFINED elsewhere; reserve no storage here
+```
+
+Without `extern`, a plain declaration defines a variable of the client's own. `extern`
+globals may not have an initialiser, because the defining module owns it.
+
+### The load-time check
+
+Each public global carries a check. The library defines a symbol for it named with a hash
+of its type, `__xcc_global_abi_<name>_<hash>`, and a client that names the global refers to
+that symbol. When a newer build of the library changes the global's type, the loader
+refuses a client built against the old one, naming the symbol, instead of letting it read
+the variable with the wrong size. A change to a global that a client does not name breaks
+nothing.
+
+### Accessors
+
+An accessor, a static method on the class the state belongs to, is still often the better
+contract: the library can create the value on first use, check it, or move it, without
+breaking its clients.
 
 ```c
 #use <UXKit>
 
-UXApplication* app = UXApplication.shared();  // not the library's own global
+UXApplication* app = UXApplication.shared();
 UXPasteboard* pb = UXPasteboard.general();
-if (e.hasCommand()) { /* ⌘ on a Mac, Ctrl elsewhere */ }
 ```
-
-The accessor is also the better contract: the library can create the value on first use,
-check it, or move it, without breaking its clients. Interfaces carrying public globals
-are tracked in [issue #1635](https://github.com/ThrudTheBarbarian/xc/issues/1635).
 
 ## Importing a C library
 

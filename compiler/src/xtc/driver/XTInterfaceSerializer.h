@@ -123,4 +123,24 @@ extern NSString * _Nullable XTInterfaceAbiId;
                              defines:(nullable NSArray<NSString*>*)defines;
 @end
 
+@class XTASTNode;
+@class XTVariableDeclNode;
+
+// What a library exports of its globals (#1635).
+@interface XTInterfaceSerializer (PublicGlobals)
+/// Whether a declaration is ambient: the prelude's, the standard library's
+/// or the compiler's own, so not this module's to export.
++ (BOOL)isAmbient:(XTASTNode *)d
+     excludeFiles:(nullable NSSet<NSString *> *)excludeFiles
+      stdlibFiles:(nullable NSDictionary<NSString *, NSString *> *)stdlibFiles;
+
+/// The public globals a library exports and its interface records (#1635).
++ (NSSet<NSString *> *)publicGlobalNamesIn:(XTProgramNode *)program
+                              excludeFiles:(nullable NSSet<NSString *> *)excludeFiles
+                               stdlibFiles:(nullable NSDictionary<NSString *, NSString *> *)stdlibFiles;
+
+/// A global's type as the interface spells it (an unsized array sized).
++ (NSString *)globalTypeSpelling:(XTVariableDeclNode *)v;
+@end
+
 NS_ASSUME_NONNULL_END

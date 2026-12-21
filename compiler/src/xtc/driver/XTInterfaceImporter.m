@@ -717,6 +717,11 @@ static NSMutableSet<NSString*>* sUnresolved = nil;
             [byName[n] addObject:r];
             }
         }
+    // A library's public globals are API too (#1635): a class one names is
+    // shown. As the port.
+    if ([root[@"globalsExported"] boolValue])
+        for (id r in (root[@"globals"] ?: @[]))
+            [work addObject:r];
     while (work.count)
         {
         id r = work.lastObject;
@@ -981,13 +986,26 @@ static NSMutableSet<NSString*>* sUnresolved = nil;
         proto.throwsError = [f[@"throws"] boolValue];
         [decls addObject:proto];
         }
-    // GLOBALS ARE DELIBERATELY NOT IMPORTED. XTVariableDeclNode has no "external"
-    // form, so injecting one here would DEFINE a second copy of the variable in the
-    // client — writes through it would never reach the library's, and nothing would
-    // say so. A wrong import is worse than no import: leave the honest "Undefined
-    // identifier". They are serialised (so the data is there the day lowering grows
-    // an extern-global), just not injected.
-    (void)jGlobals;
+    // The library's public globals (#1635): an external declaration of each,
+    // with the type the library gives it, where the library exports every one
+    // it lists (`globalsExported`). An older library's list named globals it
+    // did not export, and declares nothing. As the port's readGlobals.
+    if ([root[@"globalsExported"] boolValue])
+        for (NSDictionary* g in jGlobals)
+            {
+            NSString* nm = g[@"name"];
+            if (nm.length == 0)
+                continue;
+            XTVariableDeclNode* vd =
+                [[XTVariableDeclNode alloc] initWithName:nm
+                                                    type:[self typeFromString:g[@"type"] tt:tt protos:protos]
+                                             initialiser:nil
+                                                location:loc];
+            vd.isGlobal = YES;
+            vd.isExternalGlobal = YES;
+            vd.isInterfaceImport = YES;
+            [decls addObject:vd];
+            }
 
     // Pass 2 — build the declaration nodes.
     for (NSDictionary* p in jProtocols)
@@ -1068,6 +1086,29 @@ static NSMutableSet<NSString*>* sUnresolved = nil;
         [decls addObject:cd];
         }
     return decls;
+    }
+
++ (NSString*)globalAbiSymbol:(NSString*)name type:(NSString*)type
+    {
+    uint32_t h = 2166136261u;
+    const char* t = type.UTF8String ?: "";
+    for (; *t; t++)
+        h = (h ^ (uint8_t)*t) * 16777619u;
+    return [NSString stringWithFormat:@"__xcc_global_abi_%@_%08x", name, h];
+    }
+
++ (NSDictionary<NSString*, NSString*>*)globalTypesFromJSON:(NSString*)json
+    {
+    NSDictionary* root = [NSJSONSerialization JSONObjectWithData:[json dataUsingEncoding:NSUTF8StringEncoding]
+                                                         options:0
+                                                           error:NULL];
+    NSMutableDictionary<NSString*, NSString*>* out = [NSMutableDictionary dictionary];
+    if (![root isKindOfClass:[NSDictionary class]] || ![root[@"globalsExported"] boolValue])
+        return out;
+    for (NSDictionary* g in (root[@"globals"] ?: @[]))
+        if ([g[@"name"] length])
+            out[g[@"name"]] = g[@"type"] ?: @"";
+    return out;
     }
 
 @end

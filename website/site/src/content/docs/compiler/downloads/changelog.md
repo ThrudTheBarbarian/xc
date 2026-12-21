@@ -25,8 +25,21 @@ Everything since 1.1.
   now "Unknown type 'Gadgte'". Declare a class whose declaration is
   elsewhere with `class Gadget;`, or an opaque handle with `struct S;`.
 
+- **A `static` global is private to its module** (#1635). It is no longer
+  exported from a library or an object, and a library's interface leaves it
+  out. A global another module reads must not be `static`.
+
 ### Added
 
+- **A library's public globals cross its interface** (#1635). Every global at
+  the top level of a library's own files that is not `static` is exported,
+  the zero-initialised ones too, and recorded in the library's interface. A
+  client that imports the library names it directly, and reaches the
+  library's variable on every target. A client's own `extern` of one must give
+  the library's type; another type, or a second definition, is an error. Each
+  global a client names is checked when it loads: a newer build of the
+  library that changed the global's type is refused, naming
+  `__xcc_global_abi_<name>_<hash>`.
 - **`class X;`, a forward class declaration** (#1755). It declares a class
   whose declaration comes later or from elsewhere, so `X*` is a type before
   then. A pointer is all it gives: a method call, a field, `new`, `sizeof`

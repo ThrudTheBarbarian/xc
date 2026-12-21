@@ -23529,6 +23529,14 @@ static void xtCollectAsmIdentifiers(NSString* line, NSMutableSet<NSString*>* out
         a[[@"pkg_" stringByAppendingString:decl.importPackage]] = @YES;
         sym.attributes = a;
         }
+    // A `static` global is private to its module (#1635): no `.globl`, so a
+    // library does not export it and its interface leaves it out. As the port.
+    if (decl.isStatic)
+        {
+        NSMutableDictionary* a = [sym.attributes mutableCopy];
+        a[@"local"] = @YES;
+        sym.attributes = a;
+        }
     if (decl.initialiser && !decl.isExternalGlobal)
         {
         if ([self refuseLargeArray:astTy])

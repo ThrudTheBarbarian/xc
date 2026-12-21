@@ -11388,8 +11388,10 @@ class X86_64
             // it ends there and the global's ELF size (taken to the next
             // symbol) is the instance's alone.
             data.appendFormat("__xtc_gihdr_%s:\n\t.long\t0x58544F4E\n\t.long\t0x40000000\n", sym.name().cString());
-            data.appendFormat("\t.globl\t%s\n%s:\n\t.zero\t%lu\n", safeSym(sym.name()).cString(),
-                              safeSym(sym.name()).cString(), isz);
+            // A `static` global is the module's own: no `.globl` (#1635).
+            if (!sym.attr(String.withCString("local")))
+                data.appendFormat("\t.globl\t%s\n", safeSym(sym.name()).cString());
+            data.appendFormat("%s:\n\t.zero\t%lu\n", safeSym(sym.name()).cString(), isz);
             return;
             }
         if (bytes != (Array*)0 && bytes.count() > (u32)0)
@@ -11410,8 +11412,9 @@ class X86_64
             // "(null)" for every string). The PE linker keeps the first
             // definition, as ELF keeps one COMMON slot; a DLL exports it, and
             // a client imports it only when bound (`dllimport`). As the
-            // reference.
-            data.appendFormat("\t.globl\t%s\n", safeSym(sym.name()).cString());
+            // reference. A `static` global is the module's own (#1635).
+            if (!sym.attr(String.withCString("local")))
+                data.appendFormat("\t.globl\t%s\n", safeSym(sym.name()).cString());
             // The image ends with the last element its initialiser gives; the
             // rest of the slot is one zero fill (#1509).
             // A scalar's image is already its whole width.
@@ -11451,8 +11454,10 @@ class X86_64
                 bss.appendCString("\t.p2align\t14\n");
             else if (sz >= (u64)256)
                 bss.appendCString("\t.p2align\t6\n");
-            // Shared by every object, as initialised data above.
-            bss.appendFormat("\t.globl\t%s\n", safeSym(sym.name()).cString());
+            // Shared by every object, as initialised data above; a `static`
+            // global is the module's own (#1635).
+            if (!sym.attr(String.withCString("local")))
+                bss.appendFormat("\t.globl\t%s\n", safeSym(sym.name()).cString());
             bss.appendFormat("%s:\n\t.zero\t%llu\n", safeSym(sym.name()).cString(), sz);
             }
         else

@@ -298,6 +298,11 @@ typedef NS_ENUM(NSInteger, XTPlacement) {
 |* @param location     Source location of the variable declaration.
 |* @return A new variable declaration node.
 \****************************************************************************/
+/****************************************************************************\
+|* A library's public global, declared from its interface (#1635): an
+|* external global the unit did not write.
+\****************************************************************************/
+@property(nonatomic) BOOL isInterfaceImport;
 - (instancetype)initWithName:(NSString*)name
                         type:(nullable XTType*)type
                  initialiser:(nullable XTASTNode*)initialiser

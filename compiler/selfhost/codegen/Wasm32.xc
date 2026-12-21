@@ -2047,7 +2047,8 @@ class Wasm32
                                      sym.name().cString(), sym.name().cString(), addr);
                     _dataSegs.add((Object*)seg);
                 }
-                if (_emitLib) {
+                // A `static` global is the library's own: no getter (#1635).
+                if (_emitLib && !sym.attr(String.withCString("local"))) {
                     _getterNames.add((Object*)sym.name());
                     _getterOffs.add((Object*)Number.with(
                         ((Number*)_symAddr.get((Hashable*)sym.name())).asU32()));
