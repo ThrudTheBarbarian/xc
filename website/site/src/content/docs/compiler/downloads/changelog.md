@@ -43,7 +43,7 @@ Everything since 1.1.
   ordinary xc block, and xcc passes it in the Blocks ABI that Dispatch, XPC
   and Apple's other C APIs expect. The C side may keep the block and run it
   on its own threads; the captures are released once, when it lets go.
-  Import `CBlock.xc`. On macOS and iOS, and on Linux with a Blocks runtime.
+  Import `CBlock.xc`. On macOS and iOS.
   See [Blocks](/compiler/language/blocks/#c-blocks-cblock).
 - **A library's public globals cross its interface** (#1635). Every global at
   the top level of a library's own files that is not `static` is exported,

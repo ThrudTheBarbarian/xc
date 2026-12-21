@@ -155,9 +155,9 @@ dispatch_apply(10, q, block void(u64 i) { total.add((i32)i); });
   it lets go. A program that passes C blocks gets thread-safe reference
   counting.
 - `cblock` is a contextual word: a variable may still be called `cblock`.
-- Available on macOS and iOS, and on Linux when the program links a Blocks
-  runtime (libBlocksRuntime). Importing `CBlock.xc` on other targets is an
-  error.
+- Available on macOS and iOS, whose system library has the Blocks runtime.
+  On every other target, importing `CBlock.xc` is a compile-time error that
+  names the target.
 
 ## Worked example
 

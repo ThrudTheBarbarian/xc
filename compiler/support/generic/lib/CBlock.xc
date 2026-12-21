@@ -53,12 +53,26 @@
 //
 // ── Availability ────────────────────────────────────────────────────────────
 //
-// Where the platform has the Blocks runtime: macOS and iOS (libSystem), and
-// Linux when the program links one (libBlocksRuntime, or a libdispatch build
-// that carries it). Elsewhere importing this file is an error.
+// Where the platform has the Blocks runtime: macOS and iOS, in libSystem.
+// Importing this file anywhere else is an error that names the target, at
+// compile time, rather than a link that fails on _Block_release.
 
-#if !(OS_darwin || OS_linux) || ARCH_6502 || ARCH_wasm32 || ARCH_arm9 || ARCH_m68k
-#error "cblock: this platform has no Blocks runtime"
+#if ARCH_6502
+#error "cblock: xt6502 has no Blocks runtime; C blocks are for macOS and iOS"
+#elif ARCH_m68k
+#error "cblock: m68k has no Blocks runtime; C blocks are for macOS and iOS"
+#elif ARCH_arm9
+#error "cblock: arm9 has no Blocks runtime; C blocks are for macOS and iOS"
+#elif ARCH_wasm32
+#error "cblock: wasm32 has no Blocks runtime; C blocks are for macOS and iOS"
+#elif OS_windows
+#error "cblock: Windows has no Blocks runtime; C blocks are for macOS and iOS"
+#elif OS_android
+#error "cblock: Android has no Blocks runtime; C blocks are for macOS and iOS"
+#elif OS_linux
+#error "cblock: Linux has no Blocks runtime; C blocks are for macOS and iOS"
+#elif !OS_darwin
+#error "cblock: this target has no Blocks runtime; C blocks are for macOS and iOS"
 #endif
 
 #import "Foundation.xc"

@@ -1,4 +1,4 @@
-//xtc-flags: target=arm64
+//xtc-na: x86_64, win64, wasm32, arm9, m68k, xt6502, arm64-linux — Grand Central Dispatch and the Blocks runtime are macOS's
 // cblock_dispatch.xc — xc blocks passed where C takes a Blocks-ABI block
 // (private:docs/Design/c-blocks.md), through declarations written by hand.
 //
