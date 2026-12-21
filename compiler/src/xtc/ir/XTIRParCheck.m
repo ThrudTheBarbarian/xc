@@ -6753,8 +6753,10 @@ static BOOL parIsValue(XTIROperand* op, XTIRValueId v, NSDictionary<NSNumber*, X
         // a buffer of numbers, may write it from every item: the parser
         // lifted the loop on its own summary of the callee, which this one
         // does not confirm, or saw the buffer only through a pointer the body
-        // declared (`u32* q = a; f(q, 0)`).
-        if (!g || g.blocks.count == 0 || [name rangeOfString:@"$"].location != NSNotFound)
+        // declared (`u32* q = a; f(q, 0)`). The check runtime (a checked
+        // build's _xt_check_bounds, passed the buffer it checks) writes
+        // nothing the program reads.
+        if (!g || g.blocks.count == 0 || [name rangeOfString:@"$"].location != NSNotFound || XTIRRuntimeIsRuntime(name))
             return nil;
         for (NSUInteger j = 0; j < nArgs; j++)
             {
