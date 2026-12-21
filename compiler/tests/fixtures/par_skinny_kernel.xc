@@ -8,10 +8,10 @@
 // accuracy the sum in k order from +0.0 of x times the widened weight, a
 // multiply and an add each rounded; under speed, that sum in 64 lanes then
 // the lanes in order.
-//xtc-na: xt6502, m68k, arm9, win64 — tensors are not available on the 6502, and on the ST the products outrun the simulator's time limit (#925); not yet run on win64, where ParGemm runs its loops
+//xtc-na: xt6502, m68k, arm9 — tensors are not available on the 6502, and on the ST the products outrun the simulator's time limit (#925)
 #import "Stdio.xc"
 #import "Par.xc"
-#import "ParGemm.xc"    // Par imports it only where it has kernels; wasm32 runs it too (#1363)
+#import "ParGemm.xc"    // Par imports it only where it has kernels; wasm32 and win64 run it too (#1363)
 
 u32 gSeed;
 
