@@ -415,6 +415,11 @@ class UXWebDriver : Object<UXViewDriver>
         ux_web_download(name, mime, d.bytes(), (i32)d.length());
         return (i32)1;
         }
+    // UXWorkspace.openURL: the page opens a new window with no opener.
+    i32 openURL(u8* url)
+        {
+        return ux_web_open_url(url);
+        }
     // The camera: the page's getUserMedia, sampled into a canvas; ring type 27 for each frame or refusal.
     i32 cameraOpen(i32 facing)
         {

@@ -6100,8 +6100,8 @@ class UXWin32Driver : Object<UXViewDriver>
     // Windows has one title, so UXKit's title, subtitle and modified flag are COMPOSED into it the
     // way Windows applications do it: "*Notes - draft" -- a leading "*" for unsaved changes (as
     // Notepad shows "*Untitled"), and the subtitle after a dash.
-    // Sign-in through the system browser: the default browser opened on the request, the loopback
-    // redirect (UXAuthLoopback) waited on.
+    // UXWorkspace.openURL and sign-in through the system browser (the loopback redirect waited on):
+    // ShellExecuteW opens the URL in the default browser.  UXWorkspace has checked the scheme.
     i32 openURL(u8* url)
         {
         u16 wb[2048];

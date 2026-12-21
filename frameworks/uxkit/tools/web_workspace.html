@@ -26,11 +26,21 @@
       ck(String(d.size) === seen.WROTE.split(' ')[1], 'all ' + d.size + ' bytes');
     }
     ck(seen.MISSING === '0', 'a missing file is false');
+    ck(seen.URL === '1', 'openURL answered true');
+    ck(seen.URLBAD === '0', 'openURL refuses a non-http(s) address');
+    const op = globalThis.uxOpened || [];
+    ck(op.length === 1, 'the page opened one window');
+    if (op[0]) {
+      ck(op[0].url === 'https://example.org/invite?x=1', '...to the exact address: ' + op[0].url);
+      ck(op[0].target === '_blank', '...in a new window');
+      ck(/(^|,)\s*noopener\s*(,|$)/.test(op[0].features), '...with noopener: ' + op[0].features);
+      ck(op[0].w.opener === null, '...and opener null');
+    }
     report();
   };
   globalThis.xccOut = (s) => {
     s = String(s).trim();
-    const m = /^(WROTE|OPEN|MISSING) (.*)$/.exec(s);
+    const m = /^(WROTE|OPEN|MISSING|URL|URLBAD) (.*)$/.exec(s);
     if (m) seen[m[1]] = m[2];
     else if (s === 'DONE') setTimeout(done, 500);
     else out.push(s);
@@ -38,4 +48,13 @@
   setTimeout(() => { out.push('FAIL: timed out'); fails++; report(); }, 30000);
 </script>
 <script src="ux_web_page.js"></script>
+<script>
+  // UXWorkspace.openURL's page side calls window.open; record it instead of opening a tab.
+  globalThis.uxOpened = [];
+  window.open = (url, target, features) => {
+    const w = { opener: {} };
+    globalThis.uxOpened.push({ url: String(url), target: String(target), features: String(features || ''), w });
+    return w;
+  };
+</script>
 <script src="test_web_workspace.js"></script>

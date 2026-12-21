@@ -946,6 +946,9 @@ protocol UXViewDriver
     // Open a local file with the system's app for its type (UXWorkspace.openFile): 1 when an app was
     // started or offered, 0 when nothing handles it.  mime is never null (UXWorkspace infers it).
     optional i32 openFile(u8* path, u8* mime);
+    // Open an http/https URL in the system's browser (UXWorkspace.openURL): 1 when it was handed over,
+    // 0 when nothing opened it.  UXWorkspace has already checked the scheme.
+    optional i32 openURL(u8* url);
 
     // Notifications and the icon badge (UXNotifier): whether the app may notify (UX_NOTIFY_*); ask
     // (1 when asked: the driver calls ux_notify_permission with the answer); show one now; take one

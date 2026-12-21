@@ -638,6 +638,7 @@
     if (req && req.kind === 'uxHtml') return htmlView(req.payload);
     if (req && req.kind === 'uxCamera') return camera(req.payload);
     if (req && req.kind === 'uxNotify') return notify(req.payload);
+    if (req && req.kind === 'uxOpenURL') return openURL(req.payload.url);
     if (req && req.kind === 'uxFileSize') return f ? f.bytes.length : -1;
     if (req && req.kind === 'uxFileFill') {
       if (!f) return -1;
@@ -750,6 +751,14 @@
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
   globalThis.uxDownload = uxDownload;
+  // UXWorkspace.openURL on the web: a new window with no opener to the app.
+  const openURL = (url) => {
+    try {
+      const w = window.open(String(url), '_blank', 'noopener');
+      if (w) { try { w.opener = null; } catch (e) {} }
+      return 1;
+    } catch (e) { return 0; }
+  };
   const fieldSetPlace = (o) => {
     if (!field || field.token !== o.token) return;
     fieldPlaceCss();
@@ -1790,7 +1799,7 @@
   const clipSetOn = (on) => { clipOn = !!on; clipText = null; };
   const clipSetText = (t) => { clipText = String(t); };
   globalThis.uxPage = { notify, camera, notifyAsk, menu: build, menuState: state, fullscreen, close, openTitle: show, onPick: null,
-                        popup, closePopup, onPopupPick: null, alert, onAlert: null, download, openFile, pickColor,
+                        popup, closePopup, onPopupPick: null, alert, onAlert: null, download, openFile, openURL, pickColor,
                         textView, htmlView, acc, announce, tips, tipAt, clipOn: clipSetOn, clipText: clipSetText, clipTest };
   // The worker's posts (the loader forwards them here).
   const prev = globalThis.xccOnMessage;

@@ -68,6 +68,7 @@ i32 ux_ak_notify_post(u8* ident, u8* title, u8* body);
 void ux_ak_notify_remove(u8* ident);
 i32 ux_ak_notify_badge(i32 n);
 i32 ux_ak_open_file(u8* path);
+i32 ux_ak_open_url(u8* url);
 void ux_ak_set_notify_action_hook(pointer fn);
 i32 ux_ak_notify_supports_actions(void);
 i32 ux_ak_notify_category(u8* ident, u8* spec);
@@ -1378,6 +1379,10 @@ class UXAppKitDriver : Object<UXViewDriver>
     i32 openFile(u8* path, u8* mime)
         {
         return ux_ak_open_file(path);
+        }
+    i32 openURL(u8* url)
+        {
+        return ux_ak_open_url(url);
         }
     i32 notifySupportsActions(void)
         {

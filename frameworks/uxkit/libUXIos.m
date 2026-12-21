@@ -6546,6 +6546,17 @@ int ux_ios_open_file(const char* path, const char* mime)
     return ok ? 1 : 0;
     }
 int ux_ios_test_open_doc_shown(void) { return gOpenDocShown; }
+/* UXWorkspace.openURL: an http/https address in UIApplication's browser (0 when no app opens it). */
+int ux_ios_open_url(const char* url)
+    {
+    if (!url || !url[0] || !gWindow) return 0;
+    NSURL* u = [NSURL URLWithString:[NSString stringWithUTF8String:url]];
+    if (!u || !u.scheme) return 0;
+    UIApplication* app = [UIApplication sharedApplication];
+    if (![app canOpenURL:u]) return 0;
+    [app openURL:u options:@{} completionHandler:nil];
+    return 1;
+    }
 /* The home-screen icon's badge: the number, or none for 0. */
 int ux_ios_notify_badge(int n)
     {

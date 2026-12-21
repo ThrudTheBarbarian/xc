@@ -517,6 +517,13 @@
     },
     ux_field_overlay_hide: (token) => { if (globalThis.xccPost) globalThis.xccPost({ uxFieldEnd: token }); },
     // the field's placeholder, shown by the <input> while it is empty ("" for none)
+    // UXWorkspace.openURL: the page opens a new window with no opener (the worker asks the page).
+    ux_web_open_url: (up) => {
+      const url = ustr(up);
+      if (globalThis.xccRequest && globalThis.xccPost) return globalThis.xccRequest('uxOpenURL', { url });
+      if (globalThis.uxPage && globalThis.uxPage.openURL) return globalThis.uxPage.openURL(url);
+      return 0;
+    },
     // UXWorkspace.openFile: hand the page the bytes to download (a Blob, an <a download>, then revoked)
     ux_web_download: (np, mp, bp, n) => {
       const m = U8(), str = (p) => { let e = p >>> 0; while (m[e]) e++; return new TextDecoder().decode(m.slice(p >>> 0, e)); };

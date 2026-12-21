@@ -11342,6 +11342,15 @@ int ux_ak_open_file(const char* path)
     if (!url || ![ws URLForApplicationToOpenURL:url]) return 0;
     return [ws openURL:url] ? 1 : 0;
     }
+/* UXWorkspace.openURL: an http/https address in the user's default browser (0 when no browser opens it). */
+int ux_ak_open_url(const char* url)
+    {
+    if (!url || !url[0]) return 0;
+    NSString* s = [NSString stringWithUTF8String:url];
+    NSURL* u = s ? [NSURL URLWithString:s] : nil;
+    if (!u || !u.scheme) return 0;
+    return [[NSWorkspace sharedWorkspace] openURL:u] ? 1 : 0;
+    }
 /* Tests: the pid of the default app for path's type if it is running (0 if not, -1 if there is none);
  * and quitting one app by its pid (only what the test itself started). */
 int ux_ak_test_default_app_pid(const char* path)
