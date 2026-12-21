@@ -567,6 +567,36 @@ class ParCuda
             Log.info("par: a block kept on the GPU moves from parameter %u to %u", j, i);
         }
 
+    // A block kept in park entry p back into parameter slot k, device memory
+    // and all (#862): what slot k holds goes aside first, as when it takes
+    // another block. A kept block the next run binds was set aside when a
+    // run between used its slot; fetched back and sent up again instead, a
+    // chain moved it over the bus twice a run.
+    static void unparkInto(u32 k, u32 p, pointer want)
+        {
+        pointer res = ParDevice.residentIn(owner(), k);
+        if (res != (pointer)0 && !ParCuda.parkResident(k, res))
+            ParDevice.fetchResident(res, false);
+        ParCuda.parkSlot(k);
+        // The park may have given up the entry to make room: then the block
+        // was fetched (parkSlot does that for a kept block), and nothing moves.
+        if (gParCuParkHost[p] != want || gParCuParkDev[p] == (u64)0)
+            return;
+        if (gParCuDev[k] != (u64)0)
+            _free(gParCuDev[k]);
+        gParCuDev[k] = gParCuParkDev[p];
+        gParCuCap[k] = gParCuParkCap[p];
+        gParCuUpHost[k] = want;
+        gParCuUpLen[k] = gParCuParkLen[p];
+        gParCuUpGen[k] = gParCuParkGen[p];
+        gParCuParkHost[p] = (pointer)0;
+        gParCuParkDev[p] = (u64)0;
+        gParCuParkCap[p] = (i64)0;
+        ParDevice.residentMoved(want, k);
+        if (ParDevice.reporting())
+            Log.info("par: a block kept on the GPU comes back from the park to parameter %u", k);
+        }
+
     // Parameter slot k's device memory, holding a copy of host (or space the
     // kernel fills, when host is nil). Kept for the next run and reused where
     // big enough, as allocating device memory costs more than most blocks.
@@ -1595,6 +1625,17 @@ class ParCuda
         l.maxThreads = (i64)1 << (i64)30;
         l.plan(lo, hi);
         u8* obj = proto.objBytes();
+        // An array reached through a pointer INTO a block kept on the GPU
+        // (`stack + k * n`): the kept copy is the block's only current one,
+        // and this run reads or writes the host's, so the block comes back
+        // first (#862: a block a run wrote from its start is kept whole).
+        for (u32 i = (u32)0; i < l.nbuf; i = i + (u32)1)
+            {
+            pointer h = *(pointer*)(obj + l.bufOff[i]);
+            pointer base = h != (pointer)0 ? ParDevice.simdBase(h) : (pointer)0;
+            if (base != (pointer)0 && base != h && ParDevice.resident(base))
+                ParDevice.fetchResident(base, false);
+            }
         // A matrix product (ParGemmGpu): the runtime's tiled kernel, over the
         // same parameters, in one launch of 256-thread blocks.
         bool tiled = false;
@@ -1650,6 +1691,27 @@ class ParCuda
             dev[nd] = upload(nd, (pointer)&span[0], (i64)24);
             nd = nd + (u32)1;
             }
+        // The length each array is held at: its run's extent, or (#862) the
+        // whole array for an output the run writes from its start but not to
+        // its end (b[0 .. N - 1), a stencil's boundary) when it may stay on
+        // the GPU. Kept whole, the slot holds all of it: the part past the
+        // run's writes is the device's copy of the host's, sent up below
+        // unless the slot already holds the array (kept from an earlier run,
+        // so the host has not touched it since: a host access fetches it).
+        i64 keepLen[52];
+        bool tailOk = true;
+        for (u32 i = (u32)0; i < l.nbuf && i < (u32)52; i = i + (u32)1)
+            {
+            keepLen[i] = l.bufLen[i];
+            pointer h = *(pointer*)(obj + l.bufOff[i]);
+            if (l.bufOut[i] != (i64)0 && l.bufIn[i] == (i64)0 && h != (pointer)0 && ParDevice.simdBase(h) == h
+                && ParDevice.residentFor(proto, hi - lo))
+                {
+                i64 span = Par.spanOf(h, (i64)1, true);
+                if (span > l.bufLen[i])
+                    keepLen[i] = span;
+                }
+            }
         // A block this run binds that is kept in ANOTHER slot at the size
         // this run binds it: the two slots swap, and the kept copy is where
         // this run binds it, before any slot below is written.
@@ -1659,13 +1721,20 @@ class ParCuda
                 pointer want = *(pointer*)(obj + l.bufOff[i]);
                 u32 k = nd + i;
                 if (want == (pointer)0 || ParDevice.residentIn(gParCuOwner, k) == want
-                    || ParDevice.residentBytes(want) != l.bufLen[i])
+                    || ParDevice.residentBytes(want) != keepLen[i])
                     continue;
-                for (u32 j = (u32)0; j < (u32)52; j = j + (u32)1)
+                bool moved = false;
+                for (u32 j = (u32)0; j < (u32)52 && !moved; j = j + (u32)1)
                     if (j != k && ParDevice.residentIn(gParCuOwner, j) == want)
                         {
                         ParCuda.swapSlots(k, j);
-                        break;
+                        moved = true;
+                        }
+                for (u32 q = (u32)0; q < (u32)PAR_CU_PARK && !moved; q = q + (u32)1)
+                    if (ParDevice.residentIn(gParCuOwner, (u32)PAR_CU_RES_PARK + q) == want)
+                        {
+                        ParCuda.unparkInto(k, q, want);
+                        moved = true;
                         }
                 }
         for (u32 i = (u32)0; i < l.nbuf; i = i + (u32)1)
@@ -1677,15 +1746,22 @@ class ParCuda
             // length: a run that writes part of an array the slot keeps
             // whole would otherwise replace the only copy of the rest.
             pointer h = *(pointer*)(obj + l.bufOff[i]);
-            if (l.bufOut[i] != (i64)0 && (ParDevice.residentIn(owner(), nd) != h || ParDevice.residentBytes(h) != l.bufLen[i]))
+            if (l.bufOut[i] != (i64)0 && (ParDevice.residentIn(owner(), nd) != h || ParDevice.residentBytes(h) != keepLen[i]))
                 ParDevice.fetchResident(h, false);
+            bool held = ParDevice.residentIn(owner(), nd) == h;
             // Kept in this slot at this size, it is named, as the tiled path
             // names it: uploadKeeping then finds it there, where for no array
             // it would set the kept copy aside with the registry still naming
             // it, and a block that copies back (learned residency) would have
             // that older copy fetched over its result.
-            dev[nd] = uploadKeeping(nd, l.bufOut[i] != (i64)0 && ParDevice.residentIn(owner(), nd) != h ? (pointer)0 : h, l.bufLen[i],
+            dev[nd] = uploadKeeping(nd, l.bufOut[i] != (i64)0 && !held ? (pointer)0 : h, keepLen[i],
                                     l.bufIn[i] != (i64)0);
+            // Held whole but not yet there: the rest of the array goes up
+            // from the host, whose copy of it is the current one.
+            if (keepLen[i] > l.bufLen[i] && !held && dev[nd] != (u64)0
+                && _toDevice(dev[nd] + (u64)l.bufLen[i], (pointer)((u64)h + (u64)l.bufLen[i]),
+                             (u64)(keepLen[i] - l.bufLen[i])) != (i32)0)
+                tailOk = false;
             nd = nd + (u32)1;
             }
         for (u32 i = (u32)0; i < l.nglob; i = i + (u32)1)
@@ -1721,7 +1797,7 @@ class ParCuda
             dev[nd] = upload(nd, (pointer)&flag0, (i64)4);
             nd = nd + (u32)1;
             }
-        bool ok = true;
+        bool ok = tailOk;
         pointer params[52];
         for (u32 i = (u32)0; i < nd; i = i + (u32)1)
             {
@@ -1804,16 +1880,16 @@ class ParCuda
                         at = at + (u32)1;
                         continue;
                         }
-                    bool pin = pinned(h, l.bufLen[i]);
+                    bool pin = pinned(h, keepLen[i]);
                     // Resident instead (#15): the whole block, in its own slot,
                     // when auto is not measuring.
                     if (pin && dev[at] == gParCuDev[at] && ParDevice.simdBase(h) == h
-                        && Par.spanOf(h, (i64)1, true) == l.bufLen[i] && ParDevice.residentFor(proto, hi - lo))
+                        && Par.spanOf(h, (i64)1, true) == keepLen[i] && ParDevice.residentFor(proto, hi - lo))
                         {
                         gParCuUpHost[at] = h;
-                        gParCuUpLen[at] = l.bufLen[i];
+                        gParCuUpLen[at] = keepLen[i];
                         gParCuUpGen[at] = ParDevice.generation(h);
-                        bool kept = ParDevice.keepResident(h, owner(), at, l.bufLen[i], proto);
+                        bool kept = ParDevice.keepResident(h, owner(), at, keepLen[i], proto);
                         if (kept)
                             {
                             if (ParDevice.reporting())
