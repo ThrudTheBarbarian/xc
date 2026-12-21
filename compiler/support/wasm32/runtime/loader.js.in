@@ -305,34 +305,38 @@
       return 0;
     },
     // Files.xc / Process.xc host surface (CI task #81). Node has a
-    // filesystem and a command line; a page has neither, so there every
-    // file call answers the way a missing file does and argc is 1.
-    // Handles are node's fds. Modes are fopen's, with the `b` dropped.
+    // filesystem and a command line; a page has no command line (argc is
+    // 1), and its files are the file layer's (#1808, hf below): the Origin
+    // Private File System in the worker run loop, or the file-system worker.
+    // On the page's own thread every file call answers the way a missing
+    // file does. Handles are node's fds, or hf's numbers in a browser. Modes
+    // are fopen's, with the `b` dropped.
     // `_xt_argv` hands the module a pointer, so the string is copied INTO
     // linear memory through the module's own `_xt_browser_alloc` (every
     // wasm32 build exports it — Platform.xc) once per index and kept.
     _xt_file_open: (p, m) => {
-      if (!isNode) return -1;
+      if (!isNode) return fsRemote ? hf.open(p, m) : -1;
       try { return require("fs").openSync(cstr(p), cstr(m).replace(/b/g, "")); } catch (e) { return -1; }
     },
     _xt_file_read: (fd, buf, n) => {
-      if (!isNode) return -1;
+      if (!isNode) return hf.read(fd, buf, n);
       try { return require("fs").readSync(fd, mem8(), buf, n, null); } catch (e) { return -1; }
     },
     _xt_file_write: (fd, buf, n) => {
-      if (!isNode) return -1;
+      if (!isNode) return hf.write(fd, buf, n);
       try { return require("fs").writeSync(fd, mem8(), buf, n); } catch (e) { return -1; }
     },
-    _xt_file_close: (fd) => { if (isNode) { try { require("fs").closeSync(fd); } catch (e) {} } },
+    _xt_file_close: (fd) => { if (isNode) { try { require("fs").closeSync(fd); } catch (e) {} } else hf.close(fd); },
     _xt_file_size: (p) => {
-      if (!isNode) return -1;
+      if (!isNode) return fsRemote ? hf.size(p) : -1;
       try { return require("fs").statSync(cstr(p)).size; } catch (e) { return -1; }
     },
-    _xt_file_exists: (p) => (isNode && require("fs").existsSync(cstr(p))) ? 1 : 0,
+    _xt_file_exists: (p) => isNode ? (require("fs").existsSync(cstr(p)) ? 1 : 0) : fsRemote ? hf.exists(p) : 0,
     _xt_file_exists_exact: (p) => {
       // The host filesystem may be case-insensitive (macOS); ask for the
-      // real spelling and compare the last component.
-      if (!isNode) return 0;
+      // real spelling and compare the last component. OPFS's names are
+      // exact.
+      if (!isNode) return fsRemote ? hf.exists(p) : 0;
       try {
         const fs = require("fs"), path = require("path"), q = cstr(p);
         const real = fs.realpathSync.native(q);
@@ -344,7 +348,7 @@
       try { require("fs").chmodSync(cstr(p), 0o755); return 0; } catch (e) { return -1; }
     },
     _xt_mkdir: (p) => {
-      if (!isNode) return -1;
+      if (!isNode) return fsRemote ? hf.mkdir(p) : -1;
       try { require("fs").mkdirSync(cstr(p)); return 0; } catch (e) { return -1; }
     },
     _xt_argc: () => isNode ? Math.max(1, process.argv.length - 1) : 1,
@@ -1491,6 +1495,82 @@
     _xcfs_list: fsWait(async (p, buf, cap) => fsList(await fsLayer.list(cstr(p)), buf, cap)),
   };
   if (isNode || fsRemote) imports.xcfs._xcfs_list = (p, buf, cap) => fsList(fsLayer.list(cstr(p)), buf, cap);
+  // Files.xc's calls in a browser (#1808): over fsLayer, as FileHandle's
+  // are, each file open with its own position (fopen's modes). Opening,
+  // a path's size, whether it exists and mkdir answer at once through the
+  // file-system worker, and through OPFS in the worker run loop only by
+  // waiting (JSPI): those go through the _wait imports, which Files.xc calls
+  // only when _xt_hf_can_wait says it may (main's promising frame, not
+  // already waiting), else the plain ones, which answer as for a missing
+  // file. A file read or written is read or written at once either way.
+  const hfFiles = new Map();       // number -> { h, pos, app }
+  let hfNext = 1;
+  const hfOpfs = !isNode && isWorker && fsJspi && !fsRemote;
+  const hfFlags = (m) => {
+    const plus = m.includes("+");
+    if (m[0] === "r") return plus ? 3 : 1;
+    if (m[0] === "w") return (plus ? 3 : 2) | 4 | 16;
+    if (m[0] === "a") return (plus ? 3 : 2) | 4;
+    return -1;
+  };
+  const hf = {
+    open: (p, m) => {
+      const path = cstr(p), mode = cstr(m).replace(/b/g, ""), fl = hfFlags(mode);
+      if (fl < 0) return -1;
+      return thenv(fsLayer.open(path, fl), (h) => {
+        if (h < 0) return -1;
+        const id = hfNext++;
+        hfFiles.set(id, { h, pos: 0, app: mode[0] === "a" });
+        return id;
+      });
+    },
+    read: (id, buf, n) => {
+      const f = hfFiles.get(id);
+      if (!f) return -1;
+      const r = fsLayer.readAt(f.h, mem8().subarray(buf, buf + n), f.pos);
+      if (r > 0) f.pos += r;
+      return r < 0 ? -1 : r;
+    },
+    write: (id, buf, n) => {
+      const f = hfFiles.get(id);
+      if (!f) return -1;
+      if (f.app) { const z = fsLayer.size(f.h); if (z >= 0) f.pos = z; }
+      const r = fsLayer.writeAt(f.h, mem8().subarray(buf, buf + n), f.pos);
+      if (r > 0) f.pos += r;
+      return r < 0 ? -1 : r;
+    },
+    close: (id) => {
+      const f = hfFiles.get(id);
+      if (f) { hfFiles.delete(id); fsLayer.close(f.h); }
+    },
+    size: (p) => thenv(fsLayer.open(cstr(p), 1), (h) => {
+      if (h < 0) return -1;
+      const z = fsLayer.size(h);
+      fsLayer.close(h);
+      return z < 0 ? -1 : z;
+    }),
+    exists: (p) => {
+      const path = cstr(p);
+      return thenv(fsLayer.open(path, 1), (h) => {
+        if (h >= 0) { fsLayer.close(h); return 1; }
+        return thenv(fsLayer.list(path), (l) => Array.isArray(l) ? 1 : 0);
+      });
+    },
+    mkdir: (p) => thenv(fsLayer.mkdir(cstr(p)), (r) => r < 0 ? -1 : 0),
+  };
+  const hfWait = (plain, f) => hfOpfs ? new WebAssembly.Suspending(async (...a) => f(...a)) : plain;
+  Object.assign(base, {
+    _xt_hf_can_wait: () => hfOpfs && gpuInMain ? 1 : 0,
+    _xt_hf_open: base._xt_file_open,
+    _xt_hf_size: base._xt_file_size,
+    _xt_hf_exists: base._xt_file_exists,
+    _xt_hf_exists_exact: base._xt_file_exists_exact,
+    _xt_hf_mkdir: base._xt_mkdir,
+    _xt_hf_open_wait: hfWait(base._xt_file_open, hf.open),
+    _xt_hf_size_wait: hfWait(base._xt_file_size, hf.size),
+    _xt_hf_exists_wait: hfWait(base._xt_file_exists, hf.exists),
+    _xt_hf_mkdir_wait: hfWait(base._xt_mkdir, hf.mkdir),
+  });
   // A C program's files (#1092): the WASI shim's file calls over fsLayer.
   // One preopened directory, "/", the file layer's root (OPFS in a browser,
   // the working directory under node), as descriptor 3; each file opened is
@@ -1717,7 +1797,8 @@
   };
   const wasmModule = threadBoot ? threadBoot.module : await WebAssembly.compile(bytes);
   if (fsMain && WebAssembly.Module.imports(wasmModule).some((m) => m.module === "xcfs"
-                || (m.module === "wasi_snapshot_preview1" && m.name === "path_open")))
+                || (m.module === "wasi_snapshot_preview1" && m.name === "path_open")
+                || (m.module === "env" && m.name === "_xt_hf_open")))      // Files.xc (#1808)
     await fsStart();
   const threaded = WebAssembly.Module.imports(wasmModule).some((i) => i.module === "env" && i.kind === "memory");
   if (threaded && !isNode && !isWorker) {
@@ -1954,7 +2035,8 @@
   const instance = await WebAssembly.instantiate(wasmModule, imports);
   const usesGpu = gpuJspi && WebAssembly.Module.imports(wasmModule).some((m) => m.module === "xcgpu");
   const usesFsWait = !isNode && fsJspi && !fsRemote && WebAssembly.Module.imports(wasmModule).some((m) => m.module === "xcfs"
-                       || (m.module === "wasi_snapshot_preview1" && m.name === "path_open"));
+                       || (m.module === "wasi_snapshot_preview1" && m.name === "path_open")
+                       || (hfOpfs && m.module === "env" && m.name === "_xt_hf_open_wait"));
   // A per-module handle. This used to be ONLY `globalThis.xcc`, so loading a
   // second independent module clobbered the first — and the clobber was not
   // cosmetic: the callbacks below read `XCC.memory`, so module A's

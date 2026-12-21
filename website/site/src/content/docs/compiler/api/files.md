@@ -32,6 +32,15 @@ background thread.
 loader). **xt6502** has no filesystem.
 :::
 
+On wasm32 under Node the files are the working directory's. In a browser
+they are the Origin Private File System's, as
+[FileHandle](/compiler/api/filehandle/)'s are: in the worker run loop
+(`xccConfig.runLoop = "worker"`), or through the file-system worker
+(`xccConfig.fsWorker`). In the worker run loop, opening a file waits,
+which `main` and the functions it calls can do; where nothing can wait (a
+block the page's event loop calls directly), a file answers as missing. On the page's own thread there are no files:
+every read answers `0`, and every write `false`.
+
 ## Methods
 
 ### readText
