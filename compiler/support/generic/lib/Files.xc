@@ -76,6 +76,61 @@ i32 _xt_file_exists(u8* path);
 i32 _xt_file_exists_exact(u8* path);
 i32 _xt_file_chmod_exec(u8* path);
 
+#if ARCH_wasm32
+// wasm32 (#1808): opening, a path's size, whether it exists and mkdir go to
+// the host's _xt_hf_ calls. In a browser's worker run loop, files are the
+// Origin Private File System's, which opens only by waiting: there the
+// _wait forms suspend (JSPI), when the host says the program may wait here
+// (main's own frame, not already waiting); elsewhere (node, the file-system
+// worker, a page's thread, a callback) the plain forms answer at once.
+i32 _xt_hf_can_wait(void);
+i32 _xt_hf_open(u8* path, u8* mode);
+i32 _xt_hf_size(u8* path);
+i32 _xt_hf_exists(u8* path);
+i32 _xt_hf_exists_exact(u8* path);
+i32 _xt_hf_mkdir(u8* path);
+i32 _xt_hf_open_wait(u8* path, u8* mode);
+i32 _xt_hf_size_wait(u8* path);
+i32 _xt_hf_exists_wait(u8* path);
+i32 _xt_hf_mkdir_wait(u8* path);
+
+i32 _xt_file_open(u8* path, u8* mode)
+    {
+    if (_xt_hf_can_wait() != 0)
+        return _xt_hf_open_wait(path, mode);
+    return _xt_hf_open(path, mode);
+    }
+
+i32 _xt_file_size(u8* path)
+    {
+    if (_xt_hf_can_wait() != 0)
+        return _xt_hf_size_wait(path);
+    return _xt_hf_size(path);
+    }
+
+i32 _xt_file_exists(u8* path)
+    {
+    if (_xt_hf_can_wait() != 0)
+        return _xt_hf_exists_wait(path);
+    return _xt_hf_exists(path);
+    }
+
+// OPFS's names are exact: there, the same question as exists.
+i32 _xt_file_exists_exact(u8* path)
+    {
+    if (_xt_hf_can_wait() != 0)
+        return _xt_hf_exists_wait(path);
+    return _xt_hf_exists_exact(path);
+    }
+
+i32 _xt_mkdir(u8* path)
+    {
+    if (_xt_hf_can_wait() != 0)
+        return _xt_hf_mkdir_wait(path);
+    return _xt_hf_mkdir(path);
+    }
+#endif
+
 class Files
     {
     u8 _unused; // no instances: every entry point is static
