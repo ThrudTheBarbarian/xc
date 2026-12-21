@@ -668,6 +668,9 @@ u32 gParDefHostN;
 i32 gParDefOn;                         // 0 not read yet, 1 on, 2 off (XC_PAR_DEFER=0), 3 asked for (XC_PAR_DEFER=1)
 i32 gParDefLock;
 Object* gParDefExit;                   // the drain at exit, once
+// WebGPU's matrix kernels (ParWebGpu's ParWebGpuMM, #1363): here, where every
+// target has it, so ParWebGpu.xc defines no global of its own.
+Object* gParWebGpuMM;
 #if ARCH_arm64 || ARCH_x86_64 || OS_windows
 void _xtc_on_exit_drain(pointer code, pointer recv);
 #endif
