@@ -538,6 +538,35 @@ class ParCuda
             }
         }
 
+    // Parameter slots i and j trade their device memory and what each knows
+    // of its contents, and the blocks kept in them follow: a block kept in
+    // one slot that the next run binds at another is then where that run
+    // binds it, with nothing copied (as Vulkan's swapSlots, #1444). Fetched
+    // and sent again instead, a chain whose second block reads what the
+    // first kept moved the array over the bus twice a run (#862).
+    static void swapSlots(u32 i, u32 j)
+        {
+        pointer ki = ParDevice.residentIn(owner(), i);
+        pointer kj = ParDevice.residentIn(owner(), j);
+        u64 d = gParCuDev[i]; gParCuDev[i] = gParCuDev[j]; gParCuDev[j] = d;
+        i64 c = gParCuCap[i]; gParCuCap[i] = gParCuCap[j]; gParCuCap[j] = c;
+        pointer h = gParCuUpHost[i]; gParCuUpHost[i] = gParCuUpHost[j]; gParCuUpHost[j] = h;
+        c = gParCuUpLen[i]; gParCuUpLen[i] = gParCuUpLen[j]; gParCuUpLen[j] = c;
+        c = gParCuUpGen[i]; gParCuUpGen[i] = gParCuUpGen[j]; gParCuUpGen[j] = c;
+        h = gParCuShadowHost[i]; gParCuShadowHost[i] = gParCuShadowHost[j]; gParCuShadowHost[j] = h;
+        c = gParCuShadowLen[i]; gParCuShadowLen[i] = gParCuShadowLen[j]; gParCuShadowLen[j] = c;
+        u8* m = gParCuShadow[i]; gParCuShadow[i] = gParCuShadow[j]; gParCuShadow[j] = m;
+        h = gParCuSeenHost[i]; gParCuSeenHost[i] = gParCuSeenHost[j]; gParCuSeenHost[j] = h;
+        c = gParCuSeenLen[i]; gParCuSeenLen[i] = gParCuSeenLen[j]; gParCuSeenLen[j] = c;
+        c = gParCuSeenGen[i]; gParCuSeenGen[i] = gParCuSeenGen[j]; gParCuSeenGen[j] = c;
+        if (ki != (pointer)0)
+            ParDevice.residentMoved(ki, j);
+        if (kj != (pointer)0)
+            ParDevice.residentMoved(kj, i);
+        if (ParDevice.reporting())
+            Log.info("par: a block kept on the GPU moves from parameter %u to %u", j, i);
+        }
+
     // Parameter slot k's device memory, holding a copy of host (or space the
     // kernel fills, when host is nil). Kept for the next run and reused where
     // big enough, as allocating device memory costs more than most blocks.
@@ -1621,6 +1650,24 @@ class ParCuda
             dev[nd] = upload(nd, (pointer)&span[0], (i64)24);
             nd = nd + (u32)1;
             }
+        // A block this run binds that is kept in ANOTHER slot at the size
+        // this run binds it: the two slots swap, and the kept copy is where
+        // this run binds it, before any slot below is written.
+        if (gParCuOwner != (Object*)0)
+            for (u32 i = (u32)0; i < l.nbuf && nd + i < (u32)52; i = i + (u32)1)
+                {
+                pointer want = *(pointer*)(obj + l.bufOff[i]);
+                u32 k = nd + i;
+                if (want == (pointer)0 || ParDevice.residentIn(gParCuOwner, k) == want
+                    || ParDevice.residentBytes(want) != l.bufLen[i])
+                    continue;
+                for (u32 j = (u32)0; j < (u32)52; j = j + (u32)1)
+                    if (j != k && ParDevice.residentIn(gParCuOwner, j) == want)
+                        {
+                        ParCuda.swapSlots(k, j);
+                        break;
+                        }
+                }
         for (u32 i = (u32)0; i < l.nbuf; i = i + (u32)1)
             {
             // An array written whole is not sent, but a copy of it kept in
