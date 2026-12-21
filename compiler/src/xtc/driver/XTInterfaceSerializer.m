@@ -334,6 +334,42 @@ static void noteEffects(NSMutableDictionary *d, NSString *sym, NSMutableArray<NS
     [written addObject:sym];
 }
 
+// The library's own-index writers (#1774), by symbol, each with its pairs
+// (pointer argument, index argument), flat, and those the interface then
+// wrote as such, methods and functions apart. Mirrored in the port
+// (IfaceWrite.setOwnIdx).
+static NSDictionary<NSString *, NSArray<NSNumber *> *> *gIfaceOwnIdx = nil;
+static NSMutableArray<NSString *> *gIfaceOwnIdxMethods = nil;
+static NSMutableArray<NSString *> *gIfaceOwnIdxFunctions = nil;
+
++ (void)setOwnIdx:(NSDictionary<NSString *, NSArray<NSNumber *> *> *)ownIdx {
+    gIfaceOwnIdx = [ownIdx copy];
+    gIfaceOwnIdxMethods = [NSMutableArray array];
+    gIfaceOwnIdxFunctions = [NSMutableArray array];
+}
+
++ (NSArray<NSString *> *)ownIdxWritten {
+    return [(gIfaceOwnIdxMethods ?: @[]) arrayByAddingObjectsFromArray:gIfaceOwnIdxFunctions ?: @[]];
+}
+
+// `"writes": [[p, k], ...]` for a function or static method that writes
+// through its pointer argument p only at the element its index argument k
+// names (#1774), in order, only when set; a pure one says "pure" alone.
+static void noteWrites(NSMutableDictionary *d, NSString *sym, NSMutableArray<NSString *> *written) {
+    if (!gIfaceOwnIdx || !sym.length)
+        return;
+    if (gIfacePure && [gIfacePure containsObject:sym])
+        return;
+    NSArray<NSNumber *> *pk = gIfaceOwnIdx[sym];
+    if (pk.count < 2)
+        return;
+    NSMutableArray *pairs = [NSMutableArray array];
+    for (NSUInteger i = 0; i + 1 < pk.count; i += 2)
+        [pairs addObject:@[ @(pk[i].longLongValue), @(pk[i + 1].longLongValue) ]];
+    d[@"writes"] = pairs;
+    [written addObject:sym];
+}
+
 // One method signature → dict {name, static, varargs, symbol, params[], returns[]}.
 // `symbol` is the body's exported name in the .so. For a class method that's the
 // lowering convention `Class$method` (matches .dynsym); protocol methods carry no
@@ -372,6 +408,10 @@ static void noteEffects(NSMutableDictionary *d, NSString *sym, NSMutableArray<NS
     if (m.throwsError) d[@"throws"] = @YES;
     // A static method whose result depends on its arguments alone (#1589).
     if (m.isStatic) noteEffects(d, symbol, gIfacePureMethods);
+    // …or writes through a pointer argument at its own index (#1774): one
+    // with no hidden argument, so its pairs count the declared ones.
+    if (m.isStatic && !m.throwsError && !m.isVarArgs && !m.byValueReturn)
+        noteWrites(d, symbol, gIfaceOwnIdxMethods);
     // `:operator(pattern)`, as "<shape> <names…>", so a client of a library
     // class resolves its operators (and gives up pointer arithmetic for them)
     // as the library itself does. Written only when set.
@@ -635,6 +675,8 @@ static void noteEffects(NSMutableDictionary *d, NSString *sym, NSMutableArray<NS
             if (f.throwsError)
                 fj[@"throws"] = @YES;
             noteEffects(fj, fj[@"symbol"], gIfacePureFunctions);
+            if (!f.throwsError && !f.isVarArgs && !f.byValueReturn)
+                noteWrites(fj, fj[@"symbol"], gIfaceOwnIdxFunctions);
             [functions addObject:fj];
         } else if ([d isKindOfClass:[XTVariableDeclNode class]]) {
             XTVariableDeclNode *v = (XTVariableDeclNode *)d;

@@ -163,6 +163,11 @@ class Parser
     Map*    _blkBases;      // mangled -> Map{"ret": spelling, "params": Array<Node nkParam>}
     Map*    _blkImplBase;   // impl name -> base name
     Map*    _blkFnRet;      // function name -> return spelling
+    // Own-index writers (#1774): a function's name -> the pairs (pointer
+    // parameter, index parameter), flat, by which it writes or reads through
+    // a pointer only at the element the index names; an empty list for a
+    // function that is none (or two of the name that disagree).
+    Map*    _ownIdxFns;
     Map*    _blkClassIvars; // class -> Set of its own ivar names (capture error)
     Map*    _blkClassParent; // class -> parent class
     Map*    _blkClassMethods; // class -> Set of its method names (bare-call error)
@@ -220,6 +225,7 @@ class Parser
         _blkBases   = new Map();
         _blkImplBase = new Map();
         _blkFnRet   = new Map();
+        _ownIdxFns  = new Map();
         _blkClassIvars = new Map();
         _blkClassParent = new Map();
         _blkClassMethods = new Map();
@@ -1296,6 +1302,31 @@ class Parser
     void addImportedBlockFnRet(String* name, String* ret)
     {
         if (name == 0 || ret == 0 || !ret.hasPrefix(String.withCString("Blk$"))) return;
+        if (_blkFnRet.get((Hashable*)name) != 0) return;
+        _blkFnRet.set((Hashable*)String.withString(name), (Object*)String.withString(ret));
+    }
+    // A function's own-index summary (#1774), 0 for none: one of the unit's
+    // own as its body is parsed, or an imported one. A second function of
+    // the name with other pairs leaves the name with none.
+    void addOwnIndex(String* name, Array* pk)
+    {
+        if (name == 0) return;
+        Array* now = pk != (Array*)0 ? pk : new Array();
+        Array* had = (Array*)_ownIdxFns.get((Hashable*)name);
+        if (had != (Array*)0) {
+            bool same = had.count() == now.count();
+            for (u32 i = 0; same && i < now.count(); i++)
+                same = ((Number*)had.get(i)).asU32() == ((Number*)now.get(i)).asU32();
+            if (!same) now = new Array();
+        }
+        _ownIdxFns.set((Hashable*)String.withString(name), (Object*)now);
+    }
+    // An imported function's numeric result (#1774), for one an xc
+    // library's interface says is pure or an own-index writer: an argument
+    // computed from its call (`put(a, i, mix(i))`) passes no pointer.
+    void addImportedFnRet(String* name, String* ret)
+    {
+        if (name == 0 || !Parser.plNumeric(ret)) return;
         if (_blkFnRet.get((Hashable*)name) != 0) return;
         _blkFnRet.set((Hashable*)String.withString(name), (Object*)String.withString(ret));
     }
@@ -7605,8 +7636,10 @@ class Parser
                 _fnTok = outerTok;
                 _ctBody = outerCt;
                 blkPopScope();
+                addOwnIndex(name, Parser.ownIdxOfBody(f));
             }
             else {
+                addOwnIndex(name, (Array*)0);
                 match((u16)tokSemicolon);
                 // BODYLESS = an import. It rides in the `#package` in force,
                 // which the wasm back end turns into the import's module name.
@@ -9612,6 +9645,7 @@ class Parser
     Map*    _plDecls;       // the index of a declaration's first token -> its names
     Map*    _plAddrs;       // the index of an address-of's `&` -> the variable it names, or ""
     Map*    _plArgs;        // the index of a call argument's first token -> the variables it may pass a pointer from
+    Map*    _plCalls;       // …and -> [the call (a named function's), the argument's position] (#1774)
     Token*  _plAt;          // the place the walk's tokens carry
     bool    _plStream;      // the scan's body rules are reading the walk's tokens
     Array*  _plSites;       // [site, kind, plain or body, params, increment]
@@ -9881,10 +9915,17 @@ class Parser
     // first token with the variables it may pass a pointer from (_plArgs).
     void plCallArgs(Node* n, u32 from, u32 to)
     {
+        bool named = n.kind() == nkCall && !Parser._same(n.name(), "<indirect>") && n.name().byteLength() > 0;
         for (u32 i = from; i < to; i++) : serial {
             if (i > from) plTok(tokComma, ",");
             String* roots = plArgRoots(n.kid(i));
             if (roots.byteLength() > 0) _plArgs.set((Hashable*)String.withU32(_plToks.count()), (Object*)roots);
+            if (roots.byteLength() > 0 && named) {
+                Array* at = new Array();
+                at.add((Object*)n);
+                at.add((Object*)Number.withU32(i));
+                _plCalls.set((Hashable*)String.withU32(_plToks.count()), (Object*)at);
+            }
             plExpr(n.kid(i));
         }
     }
@@ -10649,6 +10690,7 @@ class Parser
         _plDecls = (Map*)0;
         _plAddrs = (Map*)0;
         _plArgs = (Map*)0;
+        _plCalls = (Map*)0;
     }
 
     void plBegin(Token* at)
@@ -10658,6 +10700,7 @@ class Parser
         _plDecls = new Map();
         _plAddrs = new Map();
         _plArgs = new Map();
+        _plCalls = new Map();
         _plLits = 0;
         _plSkipWhileIf = false;
     }
@@ -10704,6 +10747,7 @@ class Parser
         Map* decls = _plDecls;
         Map* addrs = _plAddrs;
         Map* args = _plArgs;
+        Map* calls = _plCalls;
         String* var = (String*)0;
         u32 bndFrom = 0;
         u32 bndTo = 0;
@@ -10762,6 +10806,7 @@ class Parser
         _plDecls = decls;
         _plAddrs = addrs;
         _plArgs = args;
+        _plCalls = calls;
         _parAutoWhy = (String*)0;
         _parAutoGridCap = 3;
         _parScanAcc = (String*)0;
@@ -10987,6 +11032,159 @@ class Parser
         return (String*)0;
     }
 
+    // ── own-index writers (#1774) ────────────────────────────────────────
+    // A numeric type's spelling: an integer, a float (`float` and `double`
+    // as the tree spells f32 and f64) or bool.
+    static bool plNumeric(String* t)
+    {
+        if (t == (String*)0) return false;
+        return Parser._same(t, "u8") || Parser._same(t, "i8") || Parser._same(t, "u16") || Parser._same(t, "i16")
+            || Parser._same(t, "u32") || Parser._same(t, "i32") || Parser._same(t, "u64") || Parser._same(t, "i64")
+            || Parser._same(t, "f32") || Parser._same(t, "f64") || Parser._same(t, "float") || Parser._same(t, "double")
+            || Parser._same(t, "bool");
+    }
+    static bool plIntegral(String* t)
+    {
+        if (t == (String*)0) return false;
+        return Parser._same(t, "u8") || Parser._same(t, "i8") || Parser._same(t, "u16") || Parser._same(t, "i16")
+            || Parser._same(t, "u32") || Parser._same(t, "i32") || Parser._same(t, "u64") || Parser._same(t, "i64");
+    }
+    // A pointer to numbers: `u32*`.
+    static bool plNumericPtr(String* t)
+    {
+        if (t == (String*)0 || t.byteLength() < 2 || t.byteAt(t.byteLength() - 1) != '*') return false;
+        return Parser.plNumeric(t.substringBytes(0, t.byteLength() - 1));
+    }
+
+    // The function's own-index summary from its tree (#1774), or 0: the pairs
+    // (pointer parameter, index parameter), flat and in order, for which its
+    // body uses a pointer parameter p only as `p[k]`, k an integer parameter,
+    // read or written. The body calls nothing, takes no address, reads no
+    // name but its parameters and its own numeric locals, and assigns only
+    // to those locals and to `p[k]`; a parameter is never assigned. The
+    // lowering checks the callee's code again (LowerPar's parOwnIdxOf).
+    static Array* ownIdxOfBody(Node* f)
+    {
+        if (f == (Node*)0 || f.kidCount() == 0 || f.hasFlag((u32)NF_THROWS) || f.hasFlag((u32)NF_VARARGS)) return (Array*)0;
+        Node* body = f.kid(f.kidCount() - 1);
+        if (body == (Node*)0 || body.kind() != nkBlock) return (Array*)0;
+        Map* params = new Map();   // name -> its index
+        Map* ptrs = new Map();     // the pointer parameters' names
+        Map* ints = new Map();     // the integer parameters' names
+        u32 np = 0;
+        for (u32 i = 0; i < f.kidCount(); i++) {
+            Node* pk = f.kid(i);
+            if (pk == (Node*)0 || pk.kind() != nkParam) continue;
+            if (Parser.plNumericPtr(pk.op())) ptrs.set((Hashable*)pk.name(), (Object*)pk);
+            else if (Parser.plIntegral(pk.op())) ints.set((Hashable*)pk.name(), (Object*)pk);
+            else if (!Parser.plNumeric(pk.op())) return (Array*)0;
+            params.set((Hashable*)pk.name(), (Object*)Number.withU32(np));
+            np++;
+        }
+        if (ptrs.count() == 0) return (Array*)0;
+        Map* locals = new Map();
+        Map* pairs = new Map();
+        if (!Parser.ownIdxWalk(body, params, ptrs, ints, locals, pairs)) return (Array*)0;
+        if (pairs.count() == 0) return (Array*)0;
+        Array* keys = pairs.allKeys();
+        keys.sort();
+        Array* out = new Array();
+        for (u32 i = 0; i < keys.count(); i++)
+            out.addAll((Array*)pairs.get((Hashable*)keys.get(i)));
+        return out;
+    }
+
+    // Whether `n` keeps to ownIdxOfBody's rules; the pairs it uses go on
+    // `pairs` (p * 65536 + k, as ten digits -> [p, k]).
+    static bool ownIdxWalk(Node* n, Map* params, Map* ptrs, Map* ints, Map* locals, Map* pairs)
+    {
+        if (n == (Node*)0) return true;
+        u16 k = n.kind();
+        if (k == nkInt || k == nkFloat || k == nkChar || k == nkBool || k == nkBreak || k == nkContinue) return true;
+        if (k == nkIdent)
+            return locals.get((Hashable*)n.name()) != (Object*)0
+                || (params.get((Hashable*)n.name()) != (Object*)0 && ptrs.get((Hashable*)n.name()) == (Object*)0);
+        if (k == nkSubscript) {
+            // `p[k]`, and nothing else is subscripted.
+            Node* b = n.kid(0);
+            Node* x = n.kidCount() == 2 ? n.kid(1) : (Node*)0;
+            if (b == (Node*)0 || b.kind() != nkIdent || ptrs.get((Hashable*)b.name()) == (Object*)0) return false;
+            if (x == (Node*)0 || x.kind() != nkIdent || ints.get((Hashable*)x.name()) == (Object*)0) return false;
+            u32 p = ((Number*)params.get((Hashable*)b.name())).asU32();
+            u32 q = ((Number*)params.get((Hashable*)x.name())).asU32();
+            Array* pr = new Array();
+            pr.add((Object*)Number.withU32(p));
+            pr.add((Object*)Number.withU32(q));
+            pairs.set((Hashable*)String.withU32((u32)1000000000 + p * (u32)65536 + q), (Object*)pr);
+            return true;
+        }
+        if (k == nkVariableDecl) {
+            if (!Parser.plNumeric(n.op())) return false;
+            for (u32 i = 0; i < n.kidCount(); i++)
+                if (!Parser.ownIdxWalk(n.kid(i), params, ptrs, ints, locals, pairs)) return false;
+            locals.set((Hashable*)n.name(), (Object*)n);
+            return true;
+        }
+        // An assignment, `++` or `--`: to a local or to `p[k]`.
+        bool writes = k == nkAssign || k == nkPostfix
+            || (k == nkUnary && (Parser._same(n.op(), "++") || Parser._same(n.op(), "--")));
+        if (writes) {
+            Node* t = n.kid(0);
+            if (t == (Node*)0) return false;
+            bool ok = (t.kind() == nkIdent && locals.get((Hashable*)t.name()) != (Object*)0) || t.kind() == nkSubscript;
+            if (!ok) return false;
+        }
+        if (k == nkUnary && (Parser._same(n.op(), "&") || Parser._same(n.op(), "*"))) return false;
+        bool shape = writes || k == nkBlock || k == nkIf || k == nkWhile || k == nkForCStyle || k == nkReturn
+            || k == nkExprStatement || k == nkBinary || k == nkUnary || k == nkTernary || k == nkCast
+            || k == nkMarkerInit || k == nkMarkerCond || k == nkMarkerStep;
+        if (!shape) return false;
+        for (u32 i = 0; i < n.kidCount(); i++)
+            if (!Parser.ownIdxWalk(n.kid(i), params, ptrs, ints, locals, pairs)) return false;
+        return true;
+    }
+
+    // Whether the call argument at the walk's token i is exempt from the
+    // pointer-arg rule (#1774): a bare outer pointer to numbers, passed to a
+    // function of the unit or of an xc library that writes through that
+    // argument only at the element of an index argument, which is the
+    // loop's own variable (bare, or cast to a 32- or 64-bit integer). The
+    // lowering places those accesses as the block's own (parDependence).
+    bool parAutoOwnIndexArg(u32 i, String* var, Set* declared)
+    {
+        Array* at = _plCalls != (Map*)0 ? (Array*)_plCalls.get((Hashable*)String.withU32(i)) : (Array*)0;
+        if (at == (Array*)0 || var == (String*)0) return false;
+        Node* call = (Node*)at.get(0);
+        u32 p = ((Number*)at.get(1)).asU32();
+        String* fn = call.name();
+        if (fn == (String*)0 || declared.contains((Hashable*)fn) || blkLookup(fn, (u32*)0) != (Map*)0) return false;
+        Array* pk = (Array*)_ownIdxFns.get((Hashable*)fn);
+        if (pk == (Array*)0 || p >= call.kidCount()) return false;
+        // The argument: an outer pointer to numbers, by its bare name. (A
+        // global array passes the address of its aggregate, which is not the
+        // callee's pointer type: the lowering could not place it.)
+        Node* a = call.kid(p);
+        if (a == (Node*)0 || a.kind() != nkIdent || declared.contains((Hashable*)a.name())) return false;
+        Map* info = blkLookup(a.name(), (u32*)0);
+        String* ty = info != (Map*)0 ? blkTyOf(info) : (String*)0;
+        if (info == (Map*)0 && _parTopVars != (Map*)0) ty = (String*)_parTopVars.get((Hashable*)a.name());
+        if (!Parser.plNumericPtr(ty)) return false;
+        for (u32 q = 0; q + 1 < pk.count(); q = q + 2) {
+            if (((Number*)pk.get(q)).asU32() != p) continue;
+            u32 kx = ((Number*)pk.get(q + 1)).asU32();
+            if (kx >= call.kidCount()) return false;
+            Node* x = call.kid(kx);
+            if (x != (Node*)0 && x.kind() == nkCast && x.kidCount() == 1
+                && (Parser._same(x.name(), "u32") || Parser._same(x.name(), "i32") || Parser._same(x.name(), "u64") || Parser._same(x.name(), "i64")))
+                x = x.kid(0);
+            if (x == (Node*)0 || x.kind() != nkIdent || !x.name().equals(var)) return false;
+        }
+        // At least one pair for the argument, each at the loop's variable.
+        for (u32 q = 0; q + 1 < pk.count(); q = q + 2)
+            if (((Number*)pk.get(q)).asU32() == p) return true;
+        return false;
+    }
+
     bool parAutoScanBodyAfter(u32 pe, String* var, u32 bndFrom, u32 bndTo, Array* reds, u32* goalOut)
     {
         u32 n = _tokens.count();
@@ -11079,6 +11277,9 @@ class Parser
             // value is no pointer.
             String* argRoots = _plArgs != (Map*)0 ? (String*)_plArgs.get((Hashable*)String.withU32(i)) : (String*)0;
             String* passed = argRoots != (String*)0 ? parAutoPointerArg(argRoots, declared) : (String*)0;
+            // …but not an outer pointer an own-index writer writes only at
+            // the element of the loop's own variable (#1774).
+            if (passed != (String*)0 && parAutoOwnIndexArg(i, var, declared)) passed = (String*)0;
             if (passed != (String*)0) {
                 String* w = String.withCString("its body passes a member to a call, which may write through it");
                 if (Parser._same(passed, "()")) w = String.withCString("its body passes a call's result to a call, which may write through it");

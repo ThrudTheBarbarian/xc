@@ -33,6 +33,16 @@ extern NSString * _Nullable XTInterfaceAbiId;
 // library defines a marker for each, which a client that relied on it
 // refers to.
 + (NSArray<NSString*>*)pureWritten;
+// The library's own-index writers (#1774), by symbol, each with its pairs
+// (pointer argument, index argument), flat: the interface writes
+// `"writes": [[p, k], ...]` on each free function and static method among
+// them that is not pure, throws, variadic or returns by value (nil: none).
+// Resets the list ownIdxWritten returns.
++ (void)setOwnIdx:(nullable NSDictionary<NSString*, NSArray<NSNumber*>*>*)ownIdx;
+// The symbols the last interface wrote with "writes", methods first, then
+// free functions, as the port writes them: the library defines a marker for
+// each, which a client that relied on it refers to.
++ (NSArray<NSString*>*)ownIdxWritten;
 
 /****************************************************************************\
 |* As above, but also records the VTABLE SLOT indices this build committed to.

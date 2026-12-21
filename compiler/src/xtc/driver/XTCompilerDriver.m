@@ -2547,12 +2547,22 @@ static NSString* libraryAbiId(NSString* output)
     NSMutableDictionary* impProtoSlots = [NSMutableDictionary dictionary];
     NSMutableDictionary* impMethodSlots = [NSMutableDictionary dictionary];
     NSMutableDictionary<NSString*, NSString*>* importedFrom = [NSMutableDictionary dictionary];
+    // Each library's free functions, for the parse's own-index summaries
+    // (#1774).
+    NSMutableArray<NSArray<XTFunctionDeclNode*>*>* libFnDecls = [NSMutableArray array];
     for (NSUInteger li = 0; li < xtcLibJsons.count; li++)
         {
         NSString* json = xtcLibJsons[li];
         NSArray<XTASTNode*>* libDecls =
             [XTInterfaceImporter declarationsFromJSON:json
                                         intoTypeTable:tt];
+        {
+        NSMutableArray<XTFunctionDeclNode*>* fns = [NSMutableArray array];
+        for (XTASTNode* d in libDecls)
+            if ([d isKindOfClass:[XTFunctionDeclNode class]])
+                [fns addObject:(XTFunctionDeclNode*)d];
+        [libFnDecls addObject:fns];
+        }
         [XTInterfaceImporter noteHiddenFromJSON:json library:xtcLibPaths[li].lastPathComponent];
         // …and which library declared each class, which a redefinition of it
         // names (#1697). As the port.
@@ -2638,6 +2648,32 @@ static NSString* libraryAbiId(NSString* output)
     [parser addImportedOperatorShapes:importedXtcDecls];
     // What the imported interfaces say of blocks (#1622).
     [parser addImportedBlockBases:tt.importedBlockBases fnReturns:tt.importedBlockFnRets];
+    // An xc library's own-index writers (#1774), by name, for the parse's
+    // lifting, and the numeric results of its pure functions and such
+    // writers; every other imported function is none. As the port.
+    {
+    NSString* ocpu = [_options effectiveTarget].cpu;
+    BOOL ownTarget = [ocpu isEqualToString:@"arm64"] || [ocpu isEqualToString:@"x86_64"];
+    for (NSUInteger li = 0; li < libFnDecls.count && li < xtcLibJsons.count && li < xtcLibPaths.count; li++)
+        {
+        BOOL ownLib = ownTarget && [XTInterfaceImporter abiFromJSON:xtcLibJsons[li]] && ![xtcLibPaths[li] hasSuffix:@".xtc.iface"];
+        NSMutableSet<NSString*>* summarised = [NSMutableSet set];
+        NSDictionary<NSString*, NSArray<NSNumber*>*>* named =
+            ownLib ? [XTInterfaceImporter ownIndexNamedFromJSON:xtcLibJsons[li] summarised:summarised] : nil;
+        for (XTFunctionDeclNode* fd in libFnDecls[li])
+            {
+            if (!fd.funcName)
+                continue;
+            [parser addOwnIndex:fd.funcName pairs:(ownLib ? named[fd.funcName] : nil)];
+            if (ownLib && [summarised containsObject:fd.funcName])
+                [parser addImportedFnRet:fd.funcName type:fd.returnTypes.firstObject];
+            }
+        }
+    for (XTDwarfInterface* iface in importedLibs)
+        for (XTDwarfFunction* fn in iface.functions)
+            if (fn.name)
+                [parser addOwnIndex:fn.name pairs:nil];
+    }
     parser.tensorReady = _tensorImport;
     parser.importedTensorNames = ifaceTensors;
     parser.tensorKernels = _tensorKernels;
@@ -2984,6 +3020,10 @@ static NSString* libraryAbiId(NSString* output)
     // library defines for it. Only where a loader checks the markers. As the
     // port.
     NSMutableDictionary<NSString*, NSString*>* pureImports = [NSMutableDictionary dictionary];
+    // Their own-index writers (#1774): symbol -> the marker, and symbol ->
+    // the pairs (pointer argument, index argument), flat. As the port.
+    NSMutableDictionary<NSString*, NSString*>* ownIdxImports = [NSMutableDictionary dictionary];
+    NSMutableDictionary<NSString*, NSArray<NSNumber*>*>* ownIdxSums = [NSMutableDictionary dictionary];
     {
     NSString* pcpu = [_options effectiveTarget].cpu;
     BOOL pureTarget = [pcpu isEqualToString:@"arm64"] || [pcpu isEqualToString:@"x86_64"];
@@ -3000,6 +3040,15 @@ static NSString* libraryAbiId(NSString* output)
         if (pureTarget && abi)
             for (NSString* ps in [XTInterfaceImporter pureSymbolsFromJSON:xtcLibJsons[li]])
                 pureImports[ps] = [NSString stringWithFormat:@"__xcc_pure_%@_%@", abi, ps];
+        if (pureTarget && abi)
+            {
+            NSDictionary<NSString*, NSArray<NSNumber*>*>* oi = [XTInterfaceImporter ownIndexSymbolsFromJSON:xtcLibJsons[li]];
+            for (NSString* os in oi)
+                {
+                ownIdxImports[os] = [NSString stringWithFormat:@"__xcc_ownidx_%@_%@", abi, os];
+                ownIdxSums[os] = oi[os];
+                }
+            }
         }
     ast = [self injectClassAbi:ast libraries:abiLibs ids:abiIds typeTable:tt arm64:arm64];
     // …and of each library global the unit names (#1635).
@@ -3327,6 +3376,7 @@ static NSString* libraryAbiId(NSString* output)
     [XTIRParCheck setEmitsWGSL:(allK || [kinds containsObject:@"wgsl"])];
     [XTIRParCheck setBoundsCheck:_options.boundsCheck];
     [XTIRParCheck setPureImports:(pureImports.count ? pureImports : nil) tag:inputFile];
+    [XTIRParCheck setOwnIdxImports:(ownIdxImports.count ? ownIdxImports : nil) sums:(ownIdxImports.count ? ownIdxSums : nil)];
     [XTIRLowering setDebugInfo:_options.debugInfo];
     // x86-64 and arm64 Linux, and Android (arm64 ELF, the same link), lay a
     // global over 4 GB after all other data; arm64 macOS and iOS reserve it at

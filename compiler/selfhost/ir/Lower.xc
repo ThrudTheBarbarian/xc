@@ -59,6 +59,14 @@
         return self.libPureFns();
         }
 
+    // The module's functions that write through a pointer argument only at
+    // the element an index argument names (LowerPar's libOwnIdxFns, #1774),
+    // each with its pairs, for a library's interface.
+    final Map* ownIdxFns(void)
+        {
+        return self.libOwnIdxFns();
+        }
+
     // ── the module: run, and the functions it lowers ─────────────────────
 
     final IRModule* run(Node* program, String* moduleName)

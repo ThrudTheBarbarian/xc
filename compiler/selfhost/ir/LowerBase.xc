@@ -460,6 +460,18 @@ class ClassInfo
     Map* _pureImports;
     Map* _pureUsed;
     String* _pureTag;   // names this module's load-time reference function
+    // Own-index writers (#1774): an imported function's symbol -> the marker
+    // its library defines while the function writes through its pointer
+    // arguments only at the element its index argument names, and the pairs
+    // (pointer argument, index argument) it does so for, flat. The pairs
+    // this module's functions have (empty: none), as asked, and whether the
+    // block being checked is one the compiler lifted by itself.
+    Map* _ownIdxImports;
+    Map* _ownIdxSums;
+    Map* _ownIdxMemo;
+    Map* _ownIdxPure;
+    Map* _ownIdxLits;
+    bool _parDepAuto;
     Node* _vtSite;          // the position a vtable check names (#34): set before each dispatch
     bool _uncheckedFn;      // a function the compiler wrote: no checks (#1077)
     u32 _dispVa;            // a dispatch to a variadic method: where its tail starts (receiver
@@ -1136,6 +1148,11 @@ class ClassInfo
         {
         _pureImports = m;
         _pureTag = tag;
+        }
+    void setOwnIdxImports(Map* markers, Map* sums)
+        {
+        _ownIdxImports = markers;
+        _ownIdxSums = sums;
         }
     void setParFields(bool b)
         {

@@ -469,6 +469,12 @@ class JsonVal
     String* _classTab;
     String* _abi;      // the library's class-layout id (#1572), or null: built before 1.1
     Array* _pureSyms;  // symbols of the functions and methods it says are pure (#1589)
+    // Its own-index writers (#1774): symbol -> the pairs (pointer argument,
+    // index argument), flat; and a free function's name -> its pairs, or an
+    // empty list for a name with none (or two functions that disagree).
+    Map* _ownIdx;
+    Map* _ownIdxNamed;
+    Map* _summaryNamed;   // a free function's name -> "1" when one of the name is pure or such a writer, "0" when two are
     String* _source;   // the file it was read from, by name (`libUXKit-1-1.dylib`), or null (#1697)
     // The wasm package the module's symbols resolve in, or null.
     String* _pkg;
@@ -500,6 +506,9 @@ class JsonVal
     void init(void)
         {
         _pureSyms = new Array();
+        _ownIdx = new Map();
+        _ownIdxNamed = new Map();
+        _summaryNamed = new Map();
         _text = (String*)0;
         _hidden = new Set();
         _decls = new Array();
@@ -541,6 +550,82 @@ class JsonVal
         String* sym = e.memberStr((u8*)"symbol");
         if (ef != 0 && ef.equals(String.withCString("pure")) && sym != 0 && sym.byteLength() > (u32)0)
             _pureSyms.add((Object*)String.withString(sym));
+        }
+    Map* ownIdx(void)
+        {
+        return _ownIdx;
+        }
+    Map* ownIdxNamed(void)
+        {
+        return _ownIdxNamed;
+        }
+    // Whether the interface's one free function of the name is pure or an
+    // own-index writer (#1774): its result is a number the parse may pass on.
+    bool summarisedNamed(String* name)
+        {
+        String* v = (String*)_summaryNamed.get((Hashable*)name);
+        return v != (String*)0 && v.equals(String.withCString("1"));
+        }
+    // An entry's own-index summary (#1774), `"writes": [[p, k], ...]`: the
+    // pairs, flat, or 0 for none or a malformed one. A pure entry has none.
+    Array* ownIdxOf(JsonVal* e)
+        {
+        JsonVal* w = e.member((u8*)"writes");
+        if (w == (JsonVal*)0 || w.kind() != (u8)4 || w.count() == (u32)0)
+            return (Array*)0;
+        String* ef = e.memberStr((u8*)"effects");
+        if (ef != 0 && ef.equals(String.withCString("pure")))
+            return (Array*)0;
+        Array* out = new Array();
+        for (u32 i = (u32)0; i < w.count(); i = i + (u32)1)
+            {
+            JsonVal* pr = w.at(i);
+            if (pr.kind() != (u8)4 || pr.count() != (u32)2)
+                return (Array*)0;
+            for (u32 j = (u32)0; j < (u32)2; j = j + (u32)1)
+                {
+                JsonVal* x = pr.at(j);
+                if (x.kind() != (u8)2 || x.asNum() < (i64)0 || x.asNum() > (i64)1000)
+                    return (Array*)0;
+                out.add((Object*)Number.withU32((u32)x.asNum()));
+                }
+            }
+        return out;
+        }
+    void noteOwnIdx(JsonVal* e)
+        {
+        String* sym = e.memberStr((u8*)"symbol");
+        Array* pk = ownIdxOf(e);
+        if (pk != (Array*)0 && sym != 0 && sym.byteLength() > (u32)0)
+            _ownIdx.set((Hashable*)String.withString(sym), (Object*)pk);
+        }
+    // A free function's summary by its name, for the parse (#1774): an
+    // overload with another summary, or none, leaves the name with none.
+    void noteOwnIdxNamed(JsonVal* e)
+        {
+        String* name = e.memberStr((u8*)"name");
+        if (name == 0 || name.byteLength() == (u32)0)
+            return;
+        Array* pk = ownIdxOf(e);
+        String* ef = e.memberStr((u8*)"effects");
+        bool sum = pk != (Array*)0 || (ef != 0 && ef.equals(String.withCString("pure")));
+        bool two = _summaryNamed.get((Hashable*)name) != (Object*)0;
+        _summaryNamed.set((Hashable*)String.withString(name), (Object*)String.withCString(sum && !two ? "1" : "0"));
+        if (pk == (Array*)0)
+            pk = new Array();
+        Array* had = (Array*)_ownIdxNamed.get((Hashable*)name);
+        if (had != (Array*)0 && !IfaceImport.sameNumbers(had, pk))
+            pk = new Array();
+        _ownIdxNamed.set((Hashable*)String.withString(name), (Object*)pk);
+        }
+    static bool sameNumbers(Array* a, Array* b)
+        {
+        if (a.count() != b.count())
+            return false;
+        for (u32 i = (u32)0; i < a.count(); i = i + (u32)1)
+            if (((Number*)a.get(i)).asU32() != ((Number*)b.get(i)).asU32())
+                return false;
+        return true;
         }
     String* pkg(void)
         {
@@ -1499,6 +1584,7 @@ class JsonVal
         if (m.memberBool((u8*)"throws"))
             md.addFlag((u32)NF_THROWS);
         notePure(m);
+        noteOwnIdx(m);
         // `:operator(pattern)`: "<shape> <names…>".
         String* opPat = m.memberStr((u8*)"operator");
         if (opPat != 0 && opPat.byteLength() > (u32)0)
@@ -1732,6 +1818,8 @@ class JsonVal
             if (f.memberBool((u8*)"throws"))
                 fd.addFlag((u32)NF_THROWS);
             notePure(f);
+            noteOwnIdx(f);
+            noteOwnIdxNamed(f);
             fd.addFlag((u32)NF_EXTERNAL);
             JsonVal* ps = f.member((u8*)"params");
             if (ps != 0)

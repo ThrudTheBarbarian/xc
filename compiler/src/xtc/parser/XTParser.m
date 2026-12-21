@@ -2,6 +2,10 @@
 #import "XTParser+Private.h"
 #import "XTLexer.h"
 
+// A function's own-index summary from its tree (#1774); defined with the
+// --par-style=auto recogniser below.
+static NSArray<NSNumber*>* _Nullable ownIdxOfBody(XTFunctionDeclNode* f);
+
 
 @implementation XTParser
 
@@ -1918,7 +1922,18 @@ static inline BOOL XTIsPointerSigil(XTTokenType t)
                 self.blkState[@"topFnRet"] = [NSMutableDictionary dictionary];
             self.blkState[@"topFnRet"][nameTok.value] = types.firstObject;
             }
-        return [self parseFunctionDeclWithReturnTypes:types name:nameTok.value location:loc];
+        {
+        XTASTNode* fd = [self parseFunctionDeclWithReturnTypes:types name:nameTok.value location:loc];
+        // A top-level function's own-index summary (#1774), for a lifted
+        // loop that calls it: from its body, or none for one without.
+        // Mirrored in the port.
+        if (topLevel && nameTok.value && [fd isKindOfClass:[XTFunctionDeclNode class]])
+            {
+            XTFunctionDeclNode* fdn = (XTFunctionDeclNode*)fd;
+            [self addOwnIndex:nameTok.value pairs:(fdn.body ? ownIdxOfBody(fdn) : nil)];
+            }
+        return fd;
+        }
         }
 
     // Variable declaration: first type is the type, name is already consumed
@@ -4851,6 +4866,289 @@ static BOOL parAutoTypeUnknown(XTType* _Nullable t, NSUInteger strip)
     return nil;
     }
 
+// ── own-index writers (#1774) ──────────────────────────────────────────
+// A numeric type: an integer, a float or bool. Mirrored in the port
+// (plNumeric).
+static BOOL plNumericType(XTType* _Nullable t)
+    {
+    if (!t || [t isKindOfClass:[XTPointerType class]] || [t isKindOfClass:[XTArrayType class]])
+        return NO;
+    switch (t.kind)
+        {
+        case XTTypeKindI8: case XTTypeKindU8: case XTTypeKindI16: case XTTypeKindU16: case XTTypeKindI32:
+        case XTTypeKindU32: case XTTypeKindI64: case XTTypeKindU64: case XTTypeKindFloat: case XTTypeKindDouble:
+        case XTTypeKindBool:
+            return YES;
+        default:
+            return NO;
+        }
+    }
+static BOOL plIntegralType(XTType* _Nullable t)
+    {
+    return plNumericType(t) && t.kind != XTTypeKindFloat && t.kind != XTTypeKindDouble && t.kind != XTTypeKindBool;
+    }
+// A pointer to numbers: `u32*`.
+static BOOL plNumericPtrType(XTType* _Nullable t)
+    {
+    if (![t isKindOfClass:[XTPointerType class]])
+        return NO;
+    XTPointerType* pt = (XTPointerType*)t;
+    if (pt.placement != XTPointerPlacementMain || pt.isWeak || pt.isSimd)
+        return NO;
+    return plNumericType(pt.pointeeType);
+    }
+
+// Whether `n` keeps to ownIdxOfBody's rules; the pairs it uses go on `pairs`
+// (p * 65536 + k). Mirrored in the port (ownIdxWalk).
+static BOOL ownIdxWalk(XTASTNode* _Nullable n, NSDictionary<NSString*, NSNumber*>* params, NSSet<NSString*>* ptrs,
+                       NSSet<NSString*>* ints, NSMutableSet<NSString*>* locals, NSMutableSet<NSNumber*>* pairs)
+    {
+    if (!n)
+        return YES;
+    if ([n isKindOfClass:[XTLiteralIntNode class]] || [n isKindOfClass:[XTLiteralFloatNode class]] ||
+        [n isKindOfClass:[XTLiteralCharNode class]] || [n isKindOfClass:[XTLiteralBoolNode class]] ||
+        [n isKindOfClass:[XTBreakNode class]] || [n isKindOfClass:[XTContinueNode class]])
+        return YES;
+    if ([n isKindOfClass:[XTIdentifierNode class]])
+        {
+        NSString* nm = ((XTIdentifierNode*)n).identName;
+        return [locals containsObject:nm] || (params[nm] && ![ptrs containsObject:nm]);
+        }
+    if ([n isKindOfClass:[XTSubscriptExprNode class]])
+        {
+        // `p[k]`, and nothing else is subscripted.
+        XTSubscriptExprNode* sub = (XTSubscriptExprNode*)n;
+        XTASTNode* b = sub.base;
+        XTASTNode* x = sub.extraIndices.count ? nil : sub.index;
+        if (![b isKindOfClass:[XTIdentifierNode class]] || ![ptrs containsObject:((XTIdentifierNode*)b).identName])
+            return NO;
+        if (![x isKindOfClass:[XTIdentifierNode class]] || ![ints containsObject:((XTIdentifierNode*)x).identName])
+            return NO;
+        NSUInteger p = params[((XTIdentifierNode*)b).identName].unsignedIntegerValue;
+        NSUInteger q = params[((XTIdentifierNode*)x).identName].unsignedIntegerValue;
+        [pairs addObject:@(p * 65536 + q)];
+        return YES;
+        }
+    if ([n isKindOfClass:[XTVariableDeclNode class]])
+        {
+        XTVariableDeclNode* v = (XTVariableDeclNode*)n;
+        if (!plNumericType(v.declaredType))
+            return NO;
+        if (!ownIdxWalk(v.initialiser, params, ptrs, ints, locals, pairs))
+            return NO;
+        for (XTASTNode* a in v.constructorArgs)
+            if (!ownIdxWalk(a, params, ptrs, ints, locals, pairs))
+                return NO;
+        if (v.varName)
+            [locals addObject:v.varName];
+        return YES;
+        }
+    // An assignment, `++` or `--`: to a local or to `p[k]`.
+    XTUnaryExprNode* un = [n isKindOfClass:[XTUnaryExprNode class]] ? (XTUnaryExprNode*)n : nil;
+    BOOL writes = [n isKindOfClass:[XTAssignExprNode class]] || [n isKindOfClass:[XTPostfixExprNode class]] ||
+                  (un && (un.op == XTUnaryOpPreInc || un.op == XTUnaryOpPreDec));
+    if (writes)
+        {
+        XTASTNode* t = [n isKindOfClass:[XTAssignExprNode class]] ? ((XTAssignExprNode*)n).lhs
+                     : [n isKindOfClass:[XTPostfixExprNode class]] ? ((XTPostfixExprNode*)n).operand
+                                                                    : un.operand;
+        BOOL ok = ([t isKindOfClass:[XTIdentifierNode class]] && [locals containsObject:((XTIdentifierNode*)t).identName]) ||
+                  [t isKindOfClass:[XTSubscriptExprNode class]];
+        if (!ok)
+            return NO;
+        }
+    if (un && (un.op == XTUnaryOpAddrOf || un.op == XTUnaryOpDeref))
+        return NO;
+    NSMutableArray<XTASTNode*>* kids = [NSMutableArray array];
+    void (^add)(XTASTNode* _Nullable) = ^(XTASTNode* _Nullable k) {
+      if (k)
+          [kids addObject:k];
+    };
+    if ([n isKindOfClass:[XTAssignExprNode class]])
+        {
+        add(((XTAssignExprNode*)n).lhs);
+        add(((XTAssignExprNode*)n).rhs);
+        }
+    else if ([n isKindOfClass:[XTPostfixExprNode class]])
+        add(((XTPostfixExprNode*)n).operand);
+    else if (un)
+        add(un.operand);
+    else if ([n isKindOfClass:[XTBlockNode class]])
+        [kids addObjectsFromArray:((XTBlockNode*)n).statements];
+    else if ([n isKindOfClass:[XTIfNode class]])
+        {
+        add(((XTIfNode*)n).condition);
+        add(((XTIfNode*)n).thenBlock);
+        add(((XTIfNode*)n).elseBlock);
+        }
+    else if ([n isKindOfClass:[XTWhileNode class]])
+        {
+        add(((XTWhileNode*)n).condition);
+        add(((XTWhileNode*)n).body);
+        }
+    else if ([n isKindOfClass:[XTForCStyleNode class]])
+        {
+        XTForCStyleNode* fl = (XTForCStyleNode*)n;
+        add(fl.loopInit);
+        add(fl.condition);
+        add(fl.increment);
+        add(fl.body);
+        }
+    else if ([n isKindOfClass:[XTReturnNode class]])
+        [kids addObjectsFromArray:((XTReturnNode*)n).values ?: @[]];
+    else if ([n isKindOfClass:[XTExpressionStatementNode class]])
+        add(((XTExpressionStatementNode*)n).expression);
+    else if ([n isKindOfClass:[XTBinaryExprNode class]])
+        {
+        add(((XTBinaryExprNode*)n).left);
+        add(((XTBinaryExprNode*)n).right);
+        }
+    else if ([n isKindOfClass:[XTTernaryExprNode class]])
+        {
+        add(((XTTernaryExprNode*)n).condition);
+        add(((XTTernaryExprNode*)n).thenExpr);
+        add(((XTTernaryExprNode*)n).elseExpr);
+        }
+    else if ([n isKindOfClass:[XTCastExprNode class]])
+        add(((XTCastExprNode*)n).operand);
+    else
+        return NO;
+    for (XTASTNode* k in kids)
+        if (!ownIdxWalk(k, params, ptrs, ints, locals, pairs))
+            return NO;
+    return YES;
+    }
+
+// The function's own-index summary from its tree (#1774), or nil: the pairs
+// (pointer parameter, index parameter), flat and in order, for which its body
+// uses a pointer parameter p only as `p[k]`, k an integer parameter, read or
+// written. The body calls nothing, takes no address, reads no name but its
+// parameters and its own numeric locals, and assigns only to those locals and
+// to `p[k]`; a parameter is never assigned. The lowering checks the callee's
+// code again (XTIRParCheck's parOwnIdxOf). Mirrored in the port
+// (ownIdxOfBody).
+static NSArray<NSNumber*>* _Nullable ownIdxOfBody(XTFunctionDeclNode* f)
+    {
+    if (!f.body || f.throwsError || f.isVarArgs || ![f.body isKindOfClass:[XTBlockNode class]])
+        return nil;
+    NSMutableDictionary<NSString*, NSNumber*>* params = [NSMutableDictionary dictionary];
+    NSMutableSet<NSString*>* ptrs = [NSMutableSet set];
+    NSMutableSet<NSString*>* ints = [NSMutableSet set];
+    NSUInteger np = 0;
+    for (XTParamNode* pk in f.parameters)
+        {
+        if (!pk.paramName)
+            return nil;
+        if (plNumericPtrType(pk.paramType))
+            [ptrs addObject:pk.paramName];
+        else if (plIntegralType(pk.paramType))
+            [ints addObject:pk.paramName];
+        else if (!plNumericType(pk.paramType))
+            return nil;
+        params[pk.paramName] = @(np);
+        np++;
+        }
+    if (ptrs.count == 0)
+        return nil;
+    NSMutableSet<NSString*>* locals = [NSMutableSet set];
+    NSMutableSet<NSNumber*>* pairs = [NSMutableSet set];
+    if (!ownIdxWalk(f.body, params, ptrs, ints, locals, pairs) || pairs.count == 0)
+        return nil;
+    NSMutableArray<NSNumber*>* out = [NSMutableArray array];
+    for (NSNumber* pk in [pairs.allObjects sortedArrayUsingSelector:@selector(compare:)])
+        {
+        [out addObject:@(pk.unsignedIntegerValue / 65536)];
+        [out addObject:@(pk.unsignedIntegerValue % 65536)];
+        }
+    return out;
+    }
+
+- (void)addOwnIndex:(NSString*)name pairs:(nullable NSArray<NSNumber*>*)pk
+    {
+    if (!name)
+        return;
+    if (!self.ownIdxFns)
+        self.ownIdxFns = [NSMutableDictionary dictionary];
+    NSArray<NSNumber*>* now = pk ?: @[];
+    NSArray<NSNumber*>* had = self.ownIdxFns[name];
+    if (had && ![had isEqualToArray:now])
+        now = @[];
+    self.ownIdxFns[name] = now;
+    }
+
+- (void)addImportedFnRet:(NSString*)name type:(nullable XTType*)type
+    {
+    if (!name || !plNumericType(type))
+        return;
+    if (self.blkState[@"fnRet"][name] || self.blkState[@"topFnRet"][name])
+        return;
+    if (!self.blkState[@"topFnRet"])
+        self.blkState[@"topFnRet"] = [NSMutableDictionary dictionary];
+    self.blkState[@"topFnRet"][name] = type;
+    }
+
+// Whether the call argument at the walk's token i is exempt from the
+// pointer-arg rule (#1774): a bare outer pointer to numbers, passed to a
+// function of the unit or of an xc library that writes through that argument
+// only at the element of an index argument, which is the loop's own variable
+// (bare, or cast to a 32- or 64-bit integer). The lowering places those
+// accesses as the block's own (dependenceIn:). Mirrored in the port.
+- (BOOL)parAutoOwnIndexArg:(NSUInteger)i var:(NSString*)var declared:(NSSet<NSString*>*)declared
+    {
+    NSArray* at = self.plCalls[@(i)];
+    if (!at || !var)
+        return NO;
+    XTCallExprNode* call = at[0];
+    NSUInteger p = [at[1] unsignedIntegerValue];
+    NSString* fn = call.calleeName;
+    if (!fn || [declared containsObject:fn] || [self blkLookup:fn depth:NULL])
+        return NO;
+    NSArray<NSNumber*>* pk = self.ownIdxFns[fn];
+    NSArray<XTASTNode*>* args = call.arguments;
+    if (!pk || p >= args.count)
+        return NO;
+    // The argument: an outer pointer to numbers, by its bare name. (A global
+    // array passes the address of its aggregate, which is not the callee's
+    // pointer type: the lowering could not place it.)
+    XTASTNode* a = args[p];
+    if (![a isKindOfClass:[XTIdentifierNode class]])
+        return NO;
+    NSString* an = ((XTIdentifierNode*)a).identName;
+    if ([declared containsObject:an])
+        return NO;
+    NSDictionary* info = [self blkLookup:an depth:NULL];
+    XTType* t = info[@"type"];
+    if (![t isKindOfClass:[XTType class]])
+        t = info ? nil : self.blkState[@"topVars"][an];
+    if (![t isKindOfClass:[XTType class]])
+        t = nil;
+    if (!plNumericPtrType(t))
+        return NO;
+    for (NSUInteger q = 0; q + 1 < pk.count; q += 2)
+        {
+        if (pk[q].unsignedIntegerValue != p)
+            continue;
+        NSUInteger kx = pk[q + 1].unsignedIntegerValue;
+        if (kx >= args.count)
+            return NO;
+        XTASTNode* x = args[kx];
+        if ([x isKindOfClass:[XTCastExprNode class]])
+            {
+            XTType* ct = ((XTCastExprNode*)x).castType;
+            if (![ct isKindOfClass:[XTPointerType class]] &&
+                (ct.kind == XTTypeKindU32 || ct.kind == XTTypeKindI32 || ct.kind == XTTypeKindU64 || ct.kind == XTTypeKindI64))
+                x = ((XTCastExprNode*)x).operand;
+            }
+        if (![x isKindOfClass:[XTIdentifierNode class]] || ![((XTIdentifierNode*)x).identName isEqualToString:var])
+            return NO;
+        }
+    // At least one pair for the argument, each at the loop's variable.
+    for (NSUInteger q = 0; q + 1 < pk.count; q += 2)
+        if (pk[q].unsignedIntegerValue == p)
+            return YES;
+    return NO;
+    }
+
 // The body of the loop whose header ends at token pe, for the recogniser on
 // the tokens its walk rebuilt (XTParser+ParLift.m):
 // the body's tokens, its names and their uses, its reductions, and the
@@ -4976,6 +5274,10 @@ static BOOL parAutoTypeUnknown(XTType* _Nullable t, NSUInteger strip)
         // item at once. An element's value is no pointer. Mirrored in the port.
         NSString* argRoots = self.plArgs[@(i)];
         NSString* passed = argRoots ? [self parAutoPointerArg:argRoots declared:declared] : nil;
+        // …but not an outer pointer an own-index writer writes only at the
+        // element of the loop's own variable (#1774). Mirrored in the port.
+        if (passed && [self parAutoOwnIndexArg:i var:var declared:declared])
+            passed = nil;
         if (passed)
             {
             NSString* why = [NSString stringWithFormat:@"its body passes '%@' to a call, which may write through it", passed];

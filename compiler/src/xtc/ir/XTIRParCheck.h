@@ -42,6 +42,20 @@ NS_ASSUME_NONNULL_BEGIN
 /// arguments' values alone (#1589), by name, for a library's interface. As
 /// the port's libPureFns.
 + (NSSet<NSString*>*)pureFunctionsIn:(XTIRModule*)module;
+/// Own-index writers (#1774), set by the driver before the lowering: an
+/// imported function's symbol -> the marker its library defines while the
+/// function writes through its pointer arguments only at the element its
+/// index argument names, and symbol -> those pairs (pointer argument, index
+/// argument), flat. nil for none. A lifted loop may call such a function; its
+/// accesses are then placed as the block's own, the block keeps the CPU, and
+/// the module refers to the marker at load. Mirrored in the port
+/// (Lower.setOwnIdxImports).
++ (void)setOwnIdxImports:(nullable NSDictionary<NSString*, NSString*>*)markers
+                    sums:(nullable NSDictionary<NSString*, NSArray<NSNumber*>*>*)sums;
+/// After checkModule: the module's own-index writers that are not pure
+/// (#1774), by name, each with its pairs, for a library's interface. As the
+/// port's libOwnIdxFns.
++ (NSDictionary<NSString*, NSArray<NSNumber*>*>*)ownIndexFunctionsIn:(XTIRModule*)module;
 
 // NO when a block broke a rule; each such block has an error in `diag`.
 + (BOOL)checkModule:(XTIRModule*)module

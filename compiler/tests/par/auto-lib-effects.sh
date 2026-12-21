@@ -4,8 +4,9 @@
 # values alone, no memory touched. --par-style=auto then lifts a loop that
 # calls one (P1 a function, P2 a static method) as it would a visible callee,
 # and the block keeps the CPU (the library's code has no GPU version). A
-# callee that writes through its argument (W1), writes a global (G1) or reads
-# through its argument (R1) keeps its loop serial, as before.
+# callee that writes through its argument only at the element the loop owns
+# (W1, put(a, i, v) writing a[i]) is lifted too (#1774). A callee that writes a
+# global (G1) or reads through its argument (R1) keeps its loop serial.
 #
 # The library defines __xcc_pure_<lib>_<symbol> for each pure one, and a
 # program whose block relied on it refers to it at load: FxLib rebuilt with
@@ -29,14 +30,14 @@ L="$W/lib"; mkdir -p "$L"
 "$XC" -H . -O2 -Wpar-auto -L "$L" -o "$W/use" "$D/use.xc" > "$W/w" 2>&1 \
     || { echo "FAIL auto-lib-effects: the program does not build: $(head -c 300 "$W/w")"; exit 1; }
 line() { grep -n "// $1\$" "$D/use.xc" | cut -d: -f1; }
-for v in P1 P2; do
+for v in P1 P2 W1; do
     ln=$(line $v)
     grep -q "use.xc:$ln:[0-9]*:.*became a 'par' block" "$W/w" \
         || { echo "FAIL auto-lib-effects: $v (line $ln) is not lifted:"; grep "use.xc:$ln:" "$W/w" | sed 's/^.*warning: /    /'; fail=1; }
     grep -q "use.xc:$ln:[0-9]*:.*runs on the CPU only (--par-style), because it calls '.*' from a library" "$W/w" \
         || { echo "FAIL auto-lib-effects: $v (line $ln) does not keep the CPU"; fail=1; }
 done
-for v in W1 G1 R1; do
+for v in G1 R1; do
     ln=$(line $v)
     grep -q "use.xc:$ln:[0-9]*:.*runs serially" "$W/w" \
         || { echo "FAIL auto-lib-effects: $v (line $ln) is not kept serial:"; grep "use.xc:$ln:" "$W/w" | sed 's/^.*warning: /    /'; fail=1; }

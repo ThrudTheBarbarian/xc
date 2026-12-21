@@ -36,6 +36,10 @@
 // each of those, which a client that relied on it refers to.
 Map* gIfacePure;
 Array* gIfacePureWritten;
+// Its own-index writers (#1774), by symbol, each with its pairs (pointer
+// argument, index argument), flat, and those the interface wrote as such.
+Map* gIfaceOwnIdx;
+Array* gIfaceOwnIdxWritten;
 
 class IfaceWrite
 {
@@ -47,6 +51,35 @@ class IfaceWrite
     static Array* pureWritten(void)
     {
         return gIfacePureWritten;
+    }
+    static void setOwnIdx(Map* m)
+    {
+        gIfaceOwnIdx = m;
+        gIfaceOwnIdxWritten = new Array();
+    }
+    static Array* ownIdxWritten(void)
+    {
+        return gIfaceOwnIdxWritten;
+    }
+    // `"writes": [[p, k], ...]` for a function or static method that writes
+    // through its pointer argument p only at the element its index argument
+    // k names (#1774), in order, only when set; a pure one says "pure" alone.
+    static void writes(String* out, String* sym)
+    {
+        if (gIfaceOwnIdx == (Map*)0 || sym == (String*)0)
+            return;
+        if (gIfacePure != (Map*)0 && gIfacePure.get((Hashable*)sym) != (Object*)0)
+            return;
+        Array* pk = (Array*)gIfaceOwnIdx.get((Hashable*)sym);
+        if (pk == (Array*)0 || pk.count() < (u32)2)
+            return;
+        out.appendCString("\"writes\": [");
+        for (u32 i = (u32)0; i + (u32)1 < pk.count(); i = i + (u32)2) {
+            if (i > (u32)0) out.appendCString(", ");
+            out.appendFormat("[%u, %u]", ((Number*)pk.get(i)).asU32(), ((Number*)pk.get(i + (u32)1)).asU32());
+        }
+        out.appendCString("], ");
+        gIfaceOwnIdxWritten.add((Object*)String.withString(sym));
     }
     // `"effects": "pure"` for a function or static method whose result
     // depends on its arguments' values alone (#1589), only when set: other
@@ -402,6 +435,10 @@ class IfaceWrite
         // A static method whose result depends on its arguments alone (#1589).
         if (m.hasFlag((u32)NF_STATIC))
             IfaceWrite.effects(out, sym);
+        // …or writes through a pointer argument at its own index (#1774):
+        // one with no hidden argument, so its pairs count the declared ones.
+        if (m.hasFlag((u32)NF_STATIC) && !m.hasFlag((u32)NF_THROWS) && !m.hasFlag((u32)NF_VARARGS) && !m.hasFlag((u32)NF_BYVALUE))
+            IfaceWrite.writes(out, sym);
         // `:operator(pattern)`, as "<shape> <names…>", so a client of a library
         // class resolves its operators as the library itself does. Written only
         // when set.
@@ -859,6 +896,7 @@ class IfaceWrite
         // The standard library's copies carry no effect summaries (#1589):
         // those describe the library's own functions, which its clients call.
         gIfacePure = (Map*)0;
+        gIfaceOwnIdx = (Map*)0;
         Map* classesOf = new Map();
         Map* protosOf = new Map();
         Array* keys = new Array();
@@ -1108,6 +1146,8 @@ class IfaceWrite
             if (d.hasFlag((u32)NF_THROWS))
                 IfaceWrite.kb(out, "throws", true, true);
             IfaceWrite.effects(out, IfaceWrite.nm(d.sym() != (String*)0 ? d.sym() : d.name()));
+            if (!d.hasFlag((u32)NF_THROWS) && !d.hasFlag((u32)NF_VARARGS) && !d.hasFlag((u32)NF_BYVALUE))
+                IfaceWrite.writes(out, IfaceWrite.nm(d.sym() != (String*)0 ? d.sym() : d.name()));
             IfaceWrite.kb(out, "varargs", d.hasFlag((u32)NF_VARARGS), true);
             IfaceWrite.params(out, d);
             IfaceWrite.returnsList(out, d);
