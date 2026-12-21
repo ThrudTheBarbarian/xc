@@ -698,6 +698,11 @@ class Par
         {
         }
 
+    // A time-step loop's chain ends where the loop exits (#862).
+    static void chainEnd(void)
+        {
+        }
+
     static bool kept(u32 n)
         {
         return true;
@@ -829,6 +834,12 @@ class Par
     // is another block, and the host does nothing between them. Nothing uses
     // it yet; the GPU runtimes will run such a block without waiting for it.
     static void chainNext(void)
+        {
+        }
+
+    // A time-step loop whose last block is a link (#862) has exited: the
+    // chain ends here. Nothing uses it yet.
+    static void chainEnd(void)
         {
         }
 

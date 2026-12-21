@@ -80,6 +80,12 @@ class Parser
     u32     _parAutoCounter; // lifted loops so far
     bool    _parNoFuse;      // -fno-par-fuse: adjacent par blocks stay apart (#147)
     bool    _parNoChain;     // -fno-par-chain: adjacent par blocks are not a chain (#862)
+    // A `for` loop whose body may close a chain round to its first block
+    // (#862): a Map each, innermost last (depth, allPar, back). As the
+    // reference's parStepFrames.
+    Array*  _parStepFrames;
+    u32     _parBlockDepth;  // how many braced blocks the parser is inside
+    Token*  _parStmtTok;     // the `par` token of the last par block parsed
     u32     _fnTok;          // where the function or method being parsed opens its body (#147)
     bool    _ctBody;         // parsing a :constantTime function's body: nothing is lifted to a par block (#1040)
     String* _parAutoFused;   // a lifted loop fused with the loops after it: the block's name (#147)
@@ -8548,17 +8554,24 @@ class Parser
         Node* b = mk((u16)nkBlock);
         openBlock();
         blkPushScope();                              // blocks (task #26)
+        _parBlockDepth = _parBlockDepth + (u32)1;
         // !_fatal mirrors the original's hasFatalError guard: after a parse
         // error the statement loop stops consuming, so an error file's dump
         // truncates at the same statement in both compilers (task #36).
         while ((_pwPending || (!closeBlockAhead() && !check(tokEOF))) && !_fatal) {
             u32 before = _pos;
             bool made = _pwPending;
-            if (_scanSplice != (Map*)0 && !made && check(tokIdentifier) && scSplice(b)) continue;
+            if (_scanSplice != (Map*)0 && !made && check(tokIdentifier) && scSplice(b)) {
+                parStepNote(false);
+                continue;
+            }
+            Token* first = cur();
             Node* s = parseListStatement();
+            parStepNote(_parStmtTok == first);
             if (s != 0) b.add(s);
             if (_pos == before && !made) advance();
         }
+        _parBlockDepth = _parBlockDepth - (u32)1;
         blkPopScope();                               // blocks (task #26)
         closeBlock();
         return b;
@@ -13464,10 +13477,13 @@ class Parser
 
     Node* parsePar(void)
     {
+        Token* parTok = cur();
         Map* a = parParts();
         if (a == (Map*)0) return (Node*)0;
-        if (a.get((Hashable*)String.withCString("scanned")) != (Object*)0)
+        if (a.get((Hashable*)String.withCString("scanned")) != (Object*)0) {
+            _parStmtTok = parTok;
             return (Node*)a.get((Hashable*)String.withCString("node"));
+        }
         // Not fused, a block followed at once by another is a chain (#862).
         if (_parNoFuse && !_parNoChain && a.get((Hashable*)String.withCString("nofuse")) == (Object*)0
             && parNextIsBlock())
@@ -13487,7 +13503,122 @@ class Parser
                 a.set((Hashable*)String.withCString("frame"), (Object*)frame);
             }
         }
-        return parBuild(a);
+        parStepLink(a);
+        Node* built = parBuild(a);
+        _parStmtTok = parTok;
+        return built;
+    }
+
+    // ── a time-step loop's chain round to its first block (#862) ──
+    // In `for (...) { par A; par B; }`, B is a link of a chain whose next
+    // block is the next iteration's A, when nothing between them touches the
+    // arrays: the body holds only par blocks, and the loop's condition and
+    // step (a range loop's end bound) are pure scalar expressions. The loop's
+    // exit then ends the chain (Par.chainEnd after it). As the reference.
+
+    // Whether e reads or writes no memory but named scalars: names, literals,
+    // arithmetic and comparisons, casts, and assignment, increment or
+    // decrement of a name. No subscript, call, member, dereference or
+    // operator of a class's own.
+    static bool parChainBinOp(String* op)
+    {
+        u8* ops[20] = {"+", "-", "*", "/", "%", "&", "|", "^", "<<", ">>", "<:", ":>", "&&", "||",
+                       "==", "!=", "<", ">", "<=", ">="};
+        for (u32 i = 0; i < (u32)20; i++)
+            if (Parser._same(op, ops[i])) return true;
+        return false;
+    }
+
+    bool parChainPure(Node* e)
+    {
+        if (e == (Node*)0) return true;
+        u16 k = e.kind();
+        if (k == (u16)nkIdent || k == (u16)nkInt || k == (u16)nkFloat || k == (u16)nkChar || k == (u16)nkBool)
+            return true;
+        if (k == (u16)nkBinary)
+            return e.kidCount() == (u32)2 && e.alt() == (Node*)0 && Parser.parChainBinOp(e.op())
+                && parChainPure(e.kid((u32)0)) && parChainPure(e.kid((u32)1));
+        if (k == (u16)nkUnary) {
+            bool ok = Parser._same(e.op(), "-") || Parser._same(e.op(), "~") || Parser._same(e.op(), "!")
+                   || Parser._same(e.op(), "++") || Parser._same(e.op(), "--");
+            return ok && e.kidCount() == (u32)1 && e.alt() == (Node*)0 && parChainPure(e.kid((u32)0));
+        }
+        if (k == (u16)nkPostfix)
+            return e.kidCount() > (u32)0 && e.kid((u32)0).kind() == (u16)nkIdent;
+        if (k == (u16)nkAssign)
+            return e.kidCount() == (u32)2 && e.kid((u32)0).kind() == (u16)nkIdent && parChainPure(e.kid((u32)1));
+        if (k == (u16)nkCast)
+            return e.kidCount() > (u32)0 && parChainPure(e.kid(e.kidCount() - (u32)1));
+        return false;
+    }
+
+    // A loop about to parse its body: a frame for it when its body is braced
+    // and its header pure (above), else null.
+    Map* parStepPush(bool eligible)
+    {
+        if (!eligible || _parNoChain || !check(tokLBrace)) return (Map*)0;
+        if (_parStepFrames == (Array*)0) _parStepFrames = new Array();
+        Map* f = new Map();
+        f.set((Hashable*)String.withCString("depth"), (Object*)Number.with(_parBlockDepth + (u32)1));
+        f.set((Hashable*)String.withCString("allPar"), (Object*)Number.with((u32)1));
+        _parStepFrames.add((Object*)f);
+        return f;
+    }
+
+    // The loop parsed: its frame goes, and a loop whose last block became a
+    // link is followed by Par.chainEnd(), which ends the chain where the
+    // loop exits.
+    Node* parStepPop(Map* f, Node* loop, Token* at)
+    {
+        if (f == (Map*)0) return loop;
+        _parStepFrames.removeLast();
+        if (f.get((Hashable*)String.withCString("back")) == (Object*)0) return loop;
+        Token* savedMkAt = _mkAt;
+        _mkAt = at;
+        Node* end = mkNamed((u16)nkMethodCall, String.withCString("chainEnd"));
+        end.add(parIdent(String.withCString("Par")));
+        end.setNum((i64)0);
+        Node* b = mk((u16)nkBlock);
+        b.add(loop);
+        b.add(parStmt(end));
+        _mkAt = savedMkAt;
+        return b;
+    }
+
+    Map* parStepTop(void)
+    {
+        if (_parStepFrames == (Array*)0 || _parStepFrames.count() == (u32)0) return (Map*)0;
+        return (Map*)_parStepFrames.get(_parStepFrames.count() - (u32)1);
+    }
+
+    // A statement of a block parsed: in a step loop's body, one that is not
+    // a par block means the body is not only blocks.
+    void parStepNote(bool wasPar)
+    {
+        Map* f = parStepTop();
+        if (f != (Map*)0 && !wasPar
+            && ((Number*)f.get((Hashable*)String.withCString("depth"))).asU32() == _parBlockDepth)
+            f.set((Hashable*)String.withCString("allPar"), (Object*)Number.with((u32)0));
+    }
+
+    // A block about to be built: the step loop's last block, every statement
+    // before it a block, is a link round to the loop's first.
+    void parStepLink(Map* a)
+    {
+        Map* f = parStepTop();
+        if (f == (Map*)0 || _parNoChain || a.get((Hashable*)String.withCString("chain")) != (Object*)0
+            || a.get((Hashable*)String.withCString("nofuse")) != (Object*)0) return;
+        Node* p = (Node*)a.get((Hashable*)String.withCString("p"));
+        if (p != (Node*)0 && p.kidCount() > (u32)0) return;
+        if (((Number*)f.get((Hashable*)String.withCString("depth"))).asU32() != _parBlockDepth
+            || ((Number*)f.get((Hashable*)String.withCString("allPar"))).asU32() == (u32)0 || !closeBlockAhead()) return;
+        a.set((Hashable*)String.withCString("chain"), (Object*)Number.with((u32)1));
+        f.set((Hashable*)String.withCString("back"), (Object*)Number.with((u32)1));
+        Token* at = (Token*)a.get((Hashable*)String.withCString("parAt"));
+        String* w = String.withCString("the 'par' block '");
+        w.append(parFuseLabel(p, at));
+        w.appendCString("' and the loop's next iteration run as a chain: nothing between them touches their arrays");
+        warnAt(String.withCString("par-auto"), w, at);
     }
 
     // Builds the block parParts read (or a fused run of them).
@@ -17472,6 +17603,8 @@ class Parser
                 u32 savedGoal = _goalNow;
                 _goalNow = rangeGoal;
                 bool braced = check(tokLBrace);
+                // The end bound is read each iteration (#862, parStepPush).
+                Map* stepFrame = parStepPush(parChainPure(endExpr));
                 Node* body = parseBlockOrStatement();
                 _goalNow = savedGoal;
                 blkPopScope();
@@ -17512,7 +17645,7 @@ class Parser
                 if (stepBad) n.addSrc(SRC_STEPBAD);
                 if (parAutoDescends(inAt)) n.addSrc(SRC_DESC);
                 if (typed && !stepped && !annotated && braced) n.addSrc(SRC_SCANFORM);
-                return n;
+                return parStepPop(stepFrame, n, forTok);
             }
 
             Node* n = mk((u16)nkForIn);
@@ -17563,9 +17696,12 @@ class Parser
         loopAnnotationFlags(n, annots, goal);
         u32 savedGoal = _goalNow;
         _goalNow = goal;
+        // The condition and step run between iterations (#862, parStepPush).
+        Map* stepFrame = parStepPush(parChainPure(condMark.kidCount() > (u32)0 ? condMark.kid((u32)0) : (Node*)0)
+                                     && parChainPure(stepMark.kidCount() > (u32)0 ? stepMark.kid((u32)0) : (Node*)0));
         n.add(parseBlockOrStatement());
         _goalNow = savedGoal;
-        return n;
+        return parStepPop(stepFrame, n, forTok);
     }
 
     // `for (...) : unroll` — the optional loop annotations. The reference

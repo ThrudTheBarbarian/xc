@@ -54,6 +54,15 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic) BOOL parNoFuse;
 // -fno-par-chain: adjacent par blocks are not run as a chain (#862).
 @property(nonatomic) BOOL parNoChain;
+// A `for` loop whose body may close a chain round to its first block (#862):
+// one frame each, innermost last (depth: the body's block depth; allPar: no
+// other statement in the body so far; back: its last block was made a link).
+@property(nonatomic, strong, nullable) NSMutableArray<NSMutableDictionary*>* parStepFrames;
+// How many braced blocks the parser is inside, and the `par` token of the
+// last par block parsed (parStepFrames): a statement was a block when that
+// is its first token.
+@property(nonatomic) NSUInteger parBlockDepth;
+@property(nonatomic, strong, nullable) XTToken* parStmtTok;
 // --par-style's device for a par block with no :device (1 cpu, 2 gpu), or 0.
 @property(nonatomic) NSInteger parDeviceDefault;
 // The files --par-style=auto leaves alone: the standard library's and the

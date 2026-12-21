@@ -3429,18 +3429,25 @@ static inline BOOL XTIsPointerSigil(XTTokenType t)
     XTSourceLocation* loc = [self currentLocation];
     [self advance];      // consume { or ((
     [self blkPushScope]; // task #26
+    self.parBlockDepth++;
     NSMutableArray<XTASTNode*>* stmts = [NSMutableArray array];
 
     while ((self.pwPending || (![self checkBlockClose] && ![self check:XTTokenEOF])) && !_diagnostics.hasFatalError)
         {
         if (self.scanSplice && !self.pwPending && [self check:XTTokenIdentifier] && [self scSplice:stmts])
+            {
+            [self parStepNote:NO];
             continue;
+            }
+        XTToken* first = [self currentToken];
         XTASTNode* stmt = [self parseListStatement];
+        [self parStepNote:self.parStmtTok == first];
         if (stmt)
             [stmts addObject:stmt];
         }
 
     [self expectBlockClose];
+    self.parBlockDepth--;
     [self blkPopScope]; // task #26
     return [[XTBlockNode alloc] initWithStatements:stmts location:loc];
     }
@@ -7754,11 +7761,15 @@ static NSString* scCombine(NSString* op, NSString* r, NSString* v)
 
 - (nullable XTASTNode*)parsePar
     {
+    XTToken* parTok = [self currentToken];
     NSMutableDictionary* a = [self parParts];
     if (!a)
         return nil;
     if (a[@"scanned"])
+        {
+        self.parStmtTok = parTok;
         return a[@"node"];
+        }
     // Not fused, a block followed at once by another is a chain (#862).
     if (self.parNoFuse && !self.parNoChain && !a[@"nofuse"] && [self parNextIsBlock])
         a[@"chain"] = @YES;
@@ -7779,7 +7790,108 @@ static NSString* scCombine(NSString* op, NSString* r, NSString* v)
             a[@"frame"] = frame;
             }
         }
-    return [self parBuild:a];
+    [self parStepLink:a];
+    XTASTNode* built = [self parBuild:a];
+    self.parStmtTok = parTok;
+    return built;
+    }
+
+// ── a time-step loop's chain round to its first block (#862) ──
+// In `for (...) { par A; par B; }`, B is a link of a chain whose next block
+// is the next iteration's A, when nothing between them touches the arrays:
+// the body holds only par blocks, and the loop's condition and step (a range
+// loop's end bound) are pure scalar expressions. The loop's exit then ends
+// the chain (Par.chainEnd after it). As the port.
+
+// Whether e reads or writes no memory but named scalars: names, literals,
+// arithmetic and comparisons, casts, and assignment, increment or decrement
+// of a name. No subscript, call, member, dereference or operator of a
+// class's own.
+- (BOOL)parChainPure:(nullable XTASTNode*)e
+    {
+    if (!e)
+        return YES;
+    if ([e isKindOfClass:[XTIdentifierNode class]] || [e isKindOfClass:[XTLiteralIntNode class]] ||
+        [e isKindOfClass:[XTLiteralFloatNode class]] || [e isKindOfClass:[XTLiteralCharNode class]] ||
+        [e isKindOfClass:[XTLiteralBoolNode class]])
+        return YES;
+    if ([e isKindOfClass:[XTBinaryExprNode class]])
+        {
+        XTBinaryExprNode* b = (XTBinaryExprNode*)e;
+        return b.op != XTBinaryOpUser && !b.twoReadings && [self parChainPure:b.left] && [self parChainPure:b.right];
+        }
+    if ([e isKindOfClass:[XTUnaryExprNode class]])
+        {
+        XTUnaryExprNode* u = (XTUnaryExprNode*)e;
+        BOOL ok = u.op == XTUnaryOpNeg || u.op == XTUnaryOpBitNot || u.op == XTUnaryOpLogNot ||
+                  u.op == XTUnaryOpPreInc || u.op == XTUnaryOpPreDec;
+        return ok && !u.twoReadings && [self parChainPure:u.operand];
+        }
+    if ([e isKindOfClass:[XTPostfixExprNode class]])
+        return [((XTPostfixExprNode*)e).operand isKindOfClass:[XTIdentifierNode class]];
+    if ([e isKindOfClass:[XTAssignExprNode class]])
+        {
+        XTAssignExprNode* s = (XTAssignExprNode*)e;
+        return [s.lhs isKindOfClass:[XTIdentifierNode class]] && [self parChainPure:s.rhs];
+        }
+    if ([e isKindOfClass:[XTCastExprNode class]])
+        return [self parChainPure:((XTCastExprNode*)e).operand];
+    return NO;
+    }
+
+// A loop about to parse its body: a frame for it when its body is braced and
+// its header pure (above), else nil.
+- (nullable NSMutableDictionary*)parStepPush:(BOOL)eligible
+    {
+    if (!eligible || self.parNoChain || ![self checkBlockOpen])
+        return nil;
+    if (!self.parStepFrames)
+        self.parStepFrames = [NSMutableArray array];
+    NSMutableDictionary* f = [@{ @"depth" : @(self.parBlockDepth + 1), @"allPar" : @YES } mutableCopy];
+    [self.parStepFrames addObject:f];
+    return f;
+    }
+
+// The loop parsed: its frame goes, and a loop whose last block became a link
+// is followed by Par.chainEnd(), which ends the chain where the loop exits.
+- (XTASTNode*)parStepPop:(nullable NSMutableDictionary*)f loop:(XTASTNode*)loop at:(XTSourceLocation*)loc
+    {
+    if (!f)
+        return loop;
+    [self.parStepFrames removeLastObject];
+    if (!f[@"back"])
+        return loop;
+    XTASTNode* end = [[XTMethodCallExprNode alloc] initWithReceiver:[[XTIdentifierNode alloc] initWithName:@"Par" location:loc]
+                                                         methodName:@"chainEnd"
+                                                          arguments:@[]
+                                                           location:loc];
+    XTASTNode* stmt = [[XTExpressionStatementNode alloc] initWithExpression:end location:loc];
+    return [[XTBlockNode alloc] initWithStatements:@[ loop, stmt ] location:loc];
+    }
+
+// A statement of a block parsed: in a step loop's body, one that is not a
+// par block means the body is not only blocks.
+- (void)parStepNote:(BOOL)wasPar
+    {
+    NSMutableDictionary* f = self.parStepFrames.lastObject;
+    if (f && !wasPar && [f[@"depth"] unsignedIntegerValue] == self.parBlockDepth)
+        f[@"allPar"] = @NO;
+    }
+
+// A block about to be built: the step loop's last block, every statement
+// before it a block, is a link round to the loop's first.
+- (void)parStepLink:(NSMutableDictionary*)a
+    {
+    NSMutableDictionary* f = self.parStepFrames.lastObject;
+    if (!f || self.parNoChain || a[@"chain"] || a[@"nofuse"] || [a[@"reductions"] count] > 0)
+        return;
+    if ([f[@"depth"] unsignedIntegerValue] != self.parBlockDepth || ![f[@"allPar"] boolValue] || ![self checkBlockClose])
+        return;
+    a[@"chain"] = @YES;
+    f[@"back"] = @YES;
+    [_diagnostics emitWarning:[NSString stringWithFormat:@"the 'par' block '%@' and the loop's next iteration run as a chain: nothing between them touches their arrays", [self parFuseLabel:a]]
+                     category:XTWarnParAuto
+                           at:a[@"loc"]];
     }
 
 // Builds the block parParts read (or a fused run of them).
@@ -8696,6 +8808,8 @@ static XTForCStyleNode* _Nullable parFuseLoop(XTBlockNode* body)
             NSUInteger savedGoal = self.goalNow;
             self.goalNow = rangeGoal;
             BOOL braced = [self checkBlockOpen];
+            // The end bound is read each iteration (#862, parStepPush).
+            NSMutableDictionary* stepFrame = [self parStepPush:[self parChainPure:endExpr]];
             XTASTNode* body = braced ? [self parseBlock] : [self parseStatement];
             self.goalNow = savedGoal;
             [self blkPopScope];
@@ -8826,7 +8940,7 @@ static XTForCStyleNode* _Nullable parFuseLoop(XTBlockNode* body)
                 rangeNode.srcFacts |= XTSrcDesc;
             if (loopType && !stepped && !annotated && braced)
                 rangeNode.srcFacts |= XTSrcScanForm;
-            return rangeNode;
+            return [self parStepPop:stepFrame loop:rangeNode at:loc];
             }
 
         [self expect:XTTokenRParen];
@@ -8885,6 +8999,8 @@ static XTForCStyleNode* _Nullable parFuseLoop(XTBlockNode* body)
 
     NSUInteger savedGoal = self.goalNow;
     self.goalNow = goal;
+    // The condition and step run between iterations (#862, parStepPush).
+    NSMutableDictionary* stepFrame = [self parStepPush:[self parChainPure:cond] && [self parChainPure:incr]];
     XTASTNode* body = [self checkBlockOpen] ? [self parseBlock] : [self parseStatement];
     self.goalNow = savedGoal;
     [self blkPopScope];
@@ -8893,7 +9009,7 @@ static XTForCStyleNode* _Nullable parFuseLoop(XTBlockNode* body)
     node.forceUnroll = (annots & 1) != 0;
     node.goal = goal;
     node.srcFacts |= [self parAutoLoopFacts:annots];
-    return node;
+    return [self parStepPop:stepFrame loop:node at:loc];
     }
 
 /****************************************************************************\
