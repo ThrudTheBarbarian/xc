@@ -53,6 +53,9 @@
     // Identifier nodes already reported as undefined (typed u8 only so the
     // passes after have a type): checkIntToClass stays quiet about them.
     NSHashTable<XTASTNode*>* _undefinedIdents;
+    // `X* y;` / `X* y = …;` as a statement: X, which is a type if anything
+    // (#1787). As the port's _declLikeType.
+    XTASTNode* _declLikeType;
     }
 @property(nonatomic, readwrite) XTScope* globalScope;
 @property(nonatomic, readwrite) NSUInteger totalVirtualSlots;

@@ -2232,6 +2232,16 @@ static void XTCheckF4Unary(XTDiagnosticEngine* diags, XTUnaryExprNode* node)
 \****************************************************************************/
 - (void)visitExprStatement:(XTExpressionStatementNode*)node
     {
+    // A statement that reads as a declaration of an undeclared type, `X* y;`
+    // or `X* y = …;`, parses as a product of two names: an undefined X is
+    // then reported as an unknown type, since that is what was meant
+    // (#1787). As the port's declLikeType.
+    XTASTNode* e = node.expression;
+    if ([e isKindOfClass:[XTAssignExprNode class]] && ((XTAssignExprNode*)e).assignOp == XTAssignOpAssign)
+        e = ((XTAssignExprNode*)e).lhs;
+    XTBinaryExprNode* b = [e isKindOfClass:[XTBinaryExprNode class]] ? (XTBinaryExprNode*)e : nil;
+    _declLikeType = (b && b.op == XTBinaryOpMul && [b.left isKindOfClass:[XTIdentifierNode class]]
+                     && [b.right isKindOfClass:[XTIdentifierNode class]]) ? b.left : nil;
     [self analyzeNode:node.expression];
     }
 

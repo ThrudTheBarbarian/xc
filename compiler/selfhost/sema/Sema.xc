@@ -87,6 +87,7 @@ class Sema
                               // the one position a range survives the parser
     Array* _errors;           // of String@
     Array* _undefinedIdents;  // of Node*: names already reported undefined
+    Node* _declLikeType;      // `X* y;` / `X* y = …;` as a statement: X, which is a type if anything (#1787)
     bool _returnFlow;         // checkPackFlow is checking a return (#1530)
     // Tensor expressions (tensorExprBinary and the rest): the nodes that made
     // trees, their trees, whether a larger tree took each in; the kernels the
@@ -3795,11 +3796,28 @@ class Sema
         return s != 0 ? s : label;
         }
 
+    // A statement that reads as a declaration of an undeclared type: `X* y;`
+    // or `X* y = …;` parses as a product of two names. Its X, which an
+    // undefined-identifier error then calls an unknown type, since that is
+    // what was meant (#1787).
+    static Node* declLikeType(Node* e)
+        {
+        if (e != 0 && e.kind() == (u16)nkAssign && e.op() != 0 && e.op().equals(String.withCString("=")) && e.kidCount() > (u32)0)
+            e = e.kid((u32)0);
+        if (e == 0 || e.kind() != (u16)nkBinary || e.op() == 0 || !e.op().equals(String.withCString("*")) || e.kidCount() < (u32)2)
+            return (Node*)0;
+        if (e.kid((u32)0).kind() != (u16)nkIdent || e.kid((u32)1).kind() != (u16)nkIdent)
+            return (Node*)0;
+        return e.kid((u32)0);
+        }
+
     void typeStmt(Node* n)
         {
         if (n == 0)
             return;
         u16 k = n.kind();
+        if (k == (u16)nkExprStatement)
+            _declLikeType = n.kidCount() > (u32)0 ? Sema.declLikeType(n.kid((u32)0)) : (Node*)0;
         if (k == (u16)nkDelete)
             {
             // `delete` / `retain` / `release` on a CLASS instance: ARC already
@@ -4480,7 +4498,7 @@ class Sema
                 n.setTy(String.withCString("u8"));
                 return;
                 }
-            String* um = String.withCString("Undefined identifier '");
+            String* um = String.withCString(n == _declLikeType ? "Unknown type '" : "Undefined identifier '");
             um.append(n.name());
             um.appendCString("'");
             _errorAt(um, n);

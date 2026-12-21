@@ -1264,6 +1264,18 @@ class Parser
         }
     }
 
+    // A collection's type argument (`Array<T>`, `Map<K, V>`). A bare name
+    // that is no type is an error here, as before `*` (#1787): it compiled in
+    // silence, so `Array<Gadgte>` lost the element checking a source build
+    // gives. Its spelling is kept, as the reference's parseType does.
+    String* parseTypeArgSpelling(void)
+    {
+        if (check((u16)tokIdentifier) && _typedefs.get((Hashable*)cur().value()) == 0 && !isTypeName(cur().value())
+            && (checkAt((u32)1, (u16)tokGreater) || checkAt((u32)1, (u16)tokComma) || checkAt((u32)1, (u16)tokShiftRight)))
+            _errorAtTok(String.withFormat("Unknown type '%s'", cur().value().cString()), cur());
+        return parseTypeSpelling();
+    }
+
     bool isTypeName(String* w)
     {
         if (w == 0) return false;
@@ -5568,10 +5580,10 @@ class Parser
                 // `Map<K, V>`. Both ride in the SPELLING, comma and all, and
                 // Node.keyOf / Node.elemOf split it back out — depth-aware, so
                 // a nested `Map<String, Array<i32>>` keeps its inner comma.
-                String* elem = parseTypeSpelling();
+                String* elem = parseTypeArgSpelling();
                 u32 nargs = (u32)1;
                 while (match((u16)tokComma)) {
-                    String* more = parseTypeSpelling();
+                    String* more = parseTypeArgSpelling();
                     elem.appendByte((u8)',');
                     elem.append(more);
                     nargs = nargs + (u32)1;

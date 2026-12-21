@@ -5108,7 +5108,7 @@ static NSInteger XTFmtWrapperIndex(BOOL isVarArgs, NSArray<XTParamNode*>* params
         }
     else
         {
-        [self.diagnostics emitError:[NSString stringWithFormat:@"Undefined identifier '%@'", node.identName]
+        [self.diagnostics emitError:[NSString stringWithFormat:node == self->_declLikeType ? @"Unknown type '%@'" : @"Undefined identifier '%@'", node.identName]
                                  at:node.location];
         node.resolvedType = [XTType u8Type];
         [self->_undefinedIdents addObject:node];
