@@ -5308,6 +5308,10 @@ class Parser
                 src.appendCString("}\n");
             }
         }
+        // After an error that ends the parse, nothing: the reference parses
+        // this text against the unit's diagnostics, which already hold a
+        // fatal error, and so adds no declaration (#1788).
+        if (_fatal) return;
         Lexer* lx = Lexer.with(src, String.withCString("<protocol-companions>"));
         Parser* sub = Parser.with(lx.tokenise());
         Node* prog = sub.parse();
