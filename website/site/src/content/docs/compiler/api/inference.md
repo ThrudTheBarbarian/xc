@@ -313,6 +313,13 @@ Each multiply and add is rounded on its own in both orders. On an M4 Max, a
 bf16 weight of 17408 × 5120 times one row takes about 1.5 ms by default and
 about 1 ms with `speed`. [Qwen35](/compiler/api/qwen35/) uses `speed`.
 
+The product is a [par block](/compiler/language/par/), so the CPU's threads
+or a GPU run it as par decides, on every target with a GPU runtime. In a
+browser (wasm32) the CPU's share runs on the calling thread, and WebGPU runs
+an `f32` weight in k order as the skinny kernel and the other weights and
+the 64-lane order one element per work item, with the same bits in both
+orders.
+
 ### l2Norm
 ```c
 static tensor<f32, 2> l2Norm(tensor<f32, 2> x, f32 eps)

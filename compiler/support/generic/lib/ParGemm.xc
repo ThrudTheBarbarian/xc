@@ -31,6 +31,10 @@
 // read every library file so), it brings it itself. An undeclared ParChunk*
 // used to read as void* (#1755).
 #import "Par.xc"
+#if ARCH_wasm32
+// WebGPU's skinny kernel for ParMatVecChunk's ` mm=` word (#1363).
+#import "ParGemmGpu.xc"
+#endif
 // A product of at most this many rows is skinny, on the CPU and on a GPU
 // (ParGemmGpu.xc defines it too; whichever comes first).
 #ifndef PAR_SKINNY_ROWS
@@ -39,8 +43,10 @@
 
 // A matrix kernel's signature (the comment at the top).
 typedef bool ParGemmKernel(pointer a, pointer b, pointer c, u64 mn, u32 kk, u32 lda, u32 ldb, u32 ldc);
+#if !ARCH_wasm32
 pointer malloc(u64 n);
 void free(pointer p);
+#endif
 pointer memcpy(pointer dst, pointer src, u64 n);
 #if OS_macos && ARCH_arm64
 i32 sysctlbyname(u8* name, pointer oldp, u64* oldlenp, pointer newp, u64 newlen);
@@ -79,6 +85,28 @@ i32 close(i32 fd);
 
 class ParGemm : ParChunk
     {
+    // Scratch memory (packed panels, copies): the C allocator where there
+    // is one, the program's own heap on wasm32, which has no malloc to
+    // import (#1363).
+    static pointer _alloc(u64 n)
+        {
+#if ARCH_wasm32
+        return (pointer)new u8[n > (u64)0 ? n : (u64)1];
+#else
+        return malloc(n);
+#endif
+        }
+
+    static void _release(pointer p)
+        {
+#if ARCH_wasm32
+        if (p != (pointer)0)
+            delete (u8*)p;
+#else
+        free(p);
+#endif
+        }
+
     pointer _k;
     pointer _a;
     pointer _b;
@@ -323,7 +351,7 @@ class ParGemm : ParChunk
         if (_pack && _kk > (u32)0)
             {
             if (_pk == (pointer)0)
-                _pk = malloc((u64)_kk * (u64)ParGemm.stride(_tn, _esz) * e);
+                _pk = ParGemm._alloc((u64)_kk * (u64)ParGemm.stride(_tn, _esz) * e);
             if (_pk != (pointer)0)
                 {
                 if (_ptj != tj)
@@ -344,7 +372,7 @@ class ParGemm : ParChunk
     void unpack(void)
         {
         if (_pk != (pointer)0)
-            free(_pk);
+            ParGemm._release(_pk);
         _pk = (pointer)0;
         _ptj = (u32)4294967295;
         }
@@ -506,7 +534,7 @@ class ParGemm : ParChunk
         g._n = n;
         g._kk = kk;
         // x's rows, contiguous (m x k elements at most 8 rows): one copy.
-        g._x = malloc((u64)(m * (kk > (i64)0 ? kk : (i64)1)) * (u64)esz);
+        g._x = ParGemm._alloc((u64)(m * (kk > (i64)0 ? kk : (i64)1)) * (u64)esz);
         if (g._x == (pointer)0)
             return false;
         for (i64 i = (i64)0; i < m; i = i + (i64)1)
@@ -599,7 +627,7 @@ class ParGemm : ParChunk
         g._m = m;
         g._n = n;
         g._kk = kk;
-        g._x = malloc((u64)(m * (kk > (i64)0 ? kk : (i64)1)) * (u64)4);
+        g._x = ParGemm._alloc((u64)(m * (kk > (i64)0 ? kk : (i64)1)) * (u64)4);
         if (g._x == (pointer)0)
             return;
         for (i64 i = (i64)0; i < m; i = i + (i64)1)
@@ -767,7 +795,7 @@ class ParGemm : ParChunk
         pointer ta = (pointer)0;
         if (v[5] != (i64)1 && kk > (i64)0)
             {
-            ta = malloc((u64)(rows * kk) * e);
+            ta = ParGemm._alloc((u64)(rows * kk) * e);
             if (ta == (pointer)0)
                 return false;
             ParGemm.gather(ta, a, e, v[3] + r0 * v[4], v[4], v[5], rows, kk);
@@ -779,11 +807,11 @@ class ParGemm : ParChunk
         pointer tb = (pointer)0;
         if (v[8] != (i64)1 && kk > (i64)0)
             {
-            tb = malloc((u64)(kk * w) * e);
+            tb = ParGemm._alloc((u64)(kk * w) * e);
             if (tb == (pointer)0)
                 {
                 if (ta != (pointer)0)
-                    free(ta);
+                    ParGemm._release(ta);
                 return false;
                 }
             ParGemm.gather(tb, b, e, v[6], v[7], v[8], kk, w);
@@ -795,13 +823,13 @@ class ParGemm : ParChunk
         pointer tc = (pointer)0;
         if (v[11] != (i64)1)
             {
-            tc = malloc((u64)(rows * w) * e);
+            tc = ParGemm._alloc((u64)(rows * w) * e);
             if (tc == (pointer)0)
                 {
                 if (ta != (pointer)0)
-                    free(ta);
+                    ParGemm._release(ta);
                 if (tb != (pointer)0)
-                    free(tb);
+                    ParGemm._release(tb);
                 return false;
                 }
             pc = tc;
@@ -853,12 +881,12 @@ class ParGemm : ParChunk
                 else
                     *(u32*)((u8*)c + to) = *(u32*)((u8*)tc + at);
                 }
-            free(tc);
+            ParGemm._release(tc);
             }
         if (ta != (pointer)0)
-            free(ta);
+            ParGemm._release(ta);
         if (tb != (pointer)0)
-            free(tb);
+            ParGemm._release(tb);
         return true;
         }
 #endif
@@ -951,7 +979,7 @@ class ParSkinny : ParChunk
     static pointer kernelX(pointer x, i64 m, i64 kk)
         {
         i64 mp = ParSkinny.kernelLanes(m);
-        pointer xk = malloc((u64)(mp * (kk > (i64)0 ? kk : (i64)1)) * (u64)4);
+        pointer xk = ParGemm._alloc((u64)(mp * (kk > (i64)0 ? kk : (i64)1)) * (u64)4);
         if (xk == (pointer)0)
             return xk;
         f32* xs = (f32*)x;
@@ -964,10 +992,10 @@ class ParSkinny : ParChunk
 
     void release(void)
         {
-        free(_x);
+        ParGemm._release(_x);
         _x = (pointer)0;
         if (_xk != (pointer)0)
-            free(_xk);
+            ParGemm._release(_xk);
         _xk = (pointer)0;
         }
 
@@ -1057,10 +1085,10 @@ class ParSkinny : ParChunk
         {
         i64 n = (i64)80;
         i64 kk = (i64)13;
-        pointer x = malloc((u64)(8 * kk) * (u64)4);
-        pointer w = malloc((u64)(n * kk) * (u64)4);
-        pointer c0 = malloc((u64)(8 * n) * (u64)4);
-        pointer c1 = malloc((u64)(8 * n) * (u64)4);
+        pointer x = ParGemm._alloc((u64)(8 * kk) * (u64)4);
+        pointer w = ParGemm._alloc((u64)(n * kk) * (u64)4);
+        pointer c0 = ParGemm._alloc((u64)(8 * n) * (u64)4);
+        pointer c1 = ParGemm._alloc((u64)(8 * n) * (u64)4);
         if (x == (pointer)0 || w == (pointer)0 || c0 == (pointer)0 || c1 == (pointer)0)
             return false;
         u32 r = (u32)2463534242;
@@ -1091,7 +1119,7 @@ class ParSkinny : ParChunk
                 g._m = m;
                 g._n = n;
                 g._kk = kk;
-                g._x = malloc((u64)(m * kk) * (u64)4);
+                g._x = ParGemm._alloc((u64)(m * kk) * (u64)4);
                 if (g._x == (pointer)0)
                     return false;
                 memcpy(g._x, x, (u64)(m * kk) * (u64)4);
@@ -1119,10 +1147,10 @@ class ParSkinny : ParChunk
                 if (((u32*)c0)[i] != ((u32*)c1)[i])
                     ok = false;
             }
-        free(x);
-        free(w);
-        free(c0);
-        free(c1);
+        ParGemm._release(x);
+        ParGemm._release(w);
+        ParGemm._release(c0);
+        ParGemm._release(c1);
         return ok && did;
         }
 
@@ -1131,10 +1159,10 @@ class ParSkinny : ParChunk
         i64 n = (i64)21;
         i64 kk = (i64)13;
         u64 es = wt == (u32)0 ? (u64)4 : (u64)2;
-        pointer x = malloc((u64)(8 * kk) * (u64)4);
-        pointer w = malloc((u64)(n * kk) * es);
-        pointer c0 = malloc((u64)(8 * n) * (u64)4);
-        pointer c1 = malloc((u64)(8 * n) * (u64)4);
+        pointer x = ParGemm._alloc((u64)(8 * kk) * (u64)4);
+        pointer w = ParGemm._alloc((u64)(n * kk) * es);
+        pointer c0 = ParGemm._alloc((u64)(8 * n) * (u64)4);
+        pointer c1 = ParGemm._alloc((u64)(8 * n) * (u64)4);
         if (x == (pointer)0 || w == (pointer)0 || c0 == (pointer)0 || c1 == (pointer)0)
             return false;
         // Values of mixed sign and exponent, so a sum in another order or
@@ -1173,7 +1201,7 @@ class ParSkinny : ParChunk
                 g._m = m;
                 g._n = n;
                 g._kk = kk;
-                g._x = malloc((u64)(m * kk) * (u64)4);
+                g._x = ParGemm._alloc((u64)(m * kk) * (u64)4);
                 if (g._x == (pointer)0)
                     return false;
                 memcpy(g._x, x, (u64)(m * kk) * (u64)4);
@@ -1200,10 +1228,10 @@ class ParSkinny : ParChunk
                 if (((u32*)c0)[i] != ((u32*)c1)[i])
                     ok = false;
             }
-        free(x);
-        free(w);
-        free(c0);
-        free(c1);
+        ParGemm._release(x);
+        ParGemm._release(w);
+        ParGemm._release(c0);
+        ParGemm._release(c1);
         return ok;
         }
 
@@ -1676,11 +1704,13 @@ class ParSkinny : ParChunk
 // On the CPU it is ParGemm.skinnyW. On a GPU its header's ` mm=` word (with
 // ,bt= for a 16-bit weight) is ParGemmGpu's skinny kernel's description, so
 // for at most PAR_SKINNY_ROWS rows the runtime runs that kernel (Metal,
-// CUDA); each section's kernel after its header (MSL, PTX) is the plain
-// per-element fallback, which a GPU without the skinny kernel compiled in
-// runs. Vulkan's section (SPIR-V, after the text ones) is there where its
-// runtime is. WebGPU has none: wasm32's Par has no ParGemm, so decode there
-// runs as plain loops (Inference).
+// CUDA, WebGPU); each section's kernel after its header (MSL, PTX, WGSL) is
+// the plain per-element fallback, which a GPU without the skinny kernel
+// compiled in, or without one for this weight or order, runs. Vulkan's
+// section (SPIR-V, after the text ones) is there where its runtime is. On
+// wasm32 only Inference imports this file (Par does not: a page's `par`
+// blocks need none of it), and the first product installs WebGPU's matrix
+// kernels (ParWebGpuTiles, #1363).
 // Each element is the
 // k-ordered chain from +0.0 with its multiply and add each rounded, as
 // skinnyW's accuracy order; a run in skinnyW's speed order (64 lanes) has no
@@ -1813,6 +1843,9 @@ class ParMatVecChunk : ParChunk
         {
         if (_m > (i64)PAR_SKINNY_ROWS || _wt > (u32)2)
             return "";
+#if ARCH_wasm32
+        ParWebGpuTiles.install();
+#endif
         bool lanes = (_how & (u32)1) != (u32)0;
         u32 slot = _wt + (lanes ? (u32)3 : (u32)0);
         if (gParMatVecSrc[slot] != (u8*)0)
@@ -1870,6 +1903,9 @@ class ParMatVecChunk : ParChunk
         String* p = String.withCString("// xcpar ptx");
         p.append(hd);
         p.append(ParMatVecChunk.ptxKernel(_wt, lanes, on, ok, oyx, ojw, oyc, ojc));
+        String* g = String.withCString("// xcpar wgsl");
+        g.append(hd);
+        g.append(ParMatVecChunk.wgslKernel(_wt, lanes, on, ok, oyx, ojw, oyc, ojc));
         // Vulkan's section, where its runtime is: the header line in the
         // 32-bit span form (wg=256), then the module's words. Its module
         // writer (ParMMSpirv) is in a unit that may have a matrix product
@@ -1890,8 +1926,10 @@ class ParMatVecChunk : ParChunk
         // SPIR-V's words after its header's NUL, from the next boundary.
         u32 ms = s.byteLength();
         u32 ps = p.byteLength();
+        u32 gs = g.byteLength();
         u32 at = (ms + (u32)4) & ~(u32)3;
-        u32 vat = (at + ps + (u32)4) & ~(u32)3;
+        u32 gat = (at + ps + (u32)4) & ~(u32)3;
+        u32 vat = (gat + gs + (u32)4) & ~(u32)3;
         u32 total = vat;
         u32 wat = vat;
         if (v != (String*)0)
@@ -1908,6 +1946,9 @@ class ParMatVecChunk : ParChunk
         u8* pb = p.cString();
         for (u32 i = (u32)0; i < ps; i = i + (u32)1)
             src[at + i] = pb[i];
+        u8* gb = g.cString();
+        for (u32 i = (u32)0; i < gs; i = i + (u32)1)
+            src[gat + i] = gb[i];
         if (v != (String*)0)
             {
             u8* vb = v.cString();
@@ -1919,6 +1960,65 @@ class ParMatVecChunk : ParChunk
             }
         gParMatVecSrc[slot] = src;
         return gParMatVecSrc[slot];
+        }
+
+    // The WGSL fallback kernel (WebGPU, #1363): each item's element as the
+    // MSL one, in workgroups of 64 in rows of 65535 (the loader's dispatch).
+    // A 16-bit weight is read a u32 word at a time and widened exactly in
+    // integer operations (an f16 subnormal too). Each product and running sum
+    // passes through an XOR with z, a 0 the compiler cannot see is 0, so a
+    // browser can neither fuse nor regroup them (ParGemmGpu's tiles do the
+    // same). The arguments are the block object's words (each i64's low one:
+    // wasm32's sizes fit 32 bits).
+    static String* wgslKernel(u32 wt, bool lanes, u64 on, u64 ok, u64 oyx, u64 ojw, u64 oyc, u64 ojc)
+        {
+        String* s = String.withCString("\n@group(0) @binding(0) var<storage, read> args: array<u32>;\n"
+                                       "@group(0) @binding(1) var<storage, read> span: array<vec2<u32>, 3>;\n"
+                                       "@group(0) @binding(2) var<storage, read_write> xs: array<f32>;\n");
+        s.appendFormat("@group(0) @binding(3) var<storage, read_write> w: array<%s>;\n"
+                       "@group(0) @binding(4) var<storage, read_write> c: array<f32>;\n",
+                       wt == (u32)0 ? "f32" : "u32");
+        if (wt == (u32)0)
+            s.appendCString("fn wv(e: u32) -> f32 { return w[e]; }\n");
+        else
+            s.appendCString("fn wh(e: u32) -> u32 { return (w[e >> 1u] >> ((e & 1u) * 16u)) & 0xffffu; }\n");
+        if (wt == (u32)1)
+            s.appendCString("fn wv(e: u32) -> f32 { return bitcast<f32>(wh(e) << 16u); }\n");
+        if (wt == (u32)2)
+            s.appendCString("fn wv(e: u32) -> f32 {\n  let h = wh(e);\n  let sg = (h & 0x8000u) << 16u;\n"
+                            "  let ex = (h >> 10u) & 0x1fu;\n  var m = h & 0x3ffu;\n"
+                            "  if (ex == 0x1fu) { return bitcast<f32>(sg | 0x7f800000u | (m << 13u)); }\n"
+                            "  if (ex != 0u) { return bitcast<f32>(sg | ((ex + 112u) << 23u) | (m << 13u)); }\n"
+                            "  if (m == 0u) { return bitcast<f32>(sg); }\n  var eb = 113u;\n"
+                            "  loop { if ((m & 0x400u) != 0u) { break; } m = m << 1u; eb = eb - 1u; }\n"
+                            "  return bitcast<f32>(sg | (eb << 23u) | ((m & 0x3ffu) << 13u));\n}\n");
+        s.appendCString("@compute @workgroup_size(64)\n"
+                        "fn main(@builtin(global_invocation_id) gid: vec3<u32>) {\n");
+        s.appendFormat("  let n = args[%luu];\n  let kk = args[%luu];\n  let yx = args[%luu];\n  let jw = args[%luu];\n"
+                       "  let yc = args[%luu];\n  let jc = args[%luu];\n",
+                       on / (u64)4, ok / (u64)4, oyx / (u64)4, ojw / (u64)4, oyc / (u64)4, ojc / (u64)4);
+        s.appendCString("  let z = select(0u, 1u, kk == 4294967295u);\n"
+                        "  let tid = gid.x + gid.y * 4194240u;\n  let per = span[2].x;\n"
+                        "  if (per == 0u || tid >= (span[1].x - span[0].x + per - 1u) / per) { return; }\n"
+                        "  let lo = span[0].x + tid * per;\n  let hi = min(lo + per, span[1].x);\n"
+                        "  for (var i = lo; i < hi; i = i + 1u) {\n"
+                        "    let y = i / n;\n    let x = i % n;\n    var s = 0.0f;\n");
+        if (lanes)
+            s.appendCString("    let kb = kk - kk % 64u;\n"
+                            "    for (var l = 0u; l < 64u; l = l + 1u) {\n      var a = 0.0f;\n"
+                            "      for (var k = l; k < kb; k = k + 64u) {\n"
+                            "        let p = bitcast<f32>(bitcast<u32>(xs[yx * y + k] * wv(jw * x + k)) ^ z);\n"
+                            "        a = bitcast<f32>(bitcast<u32>(a + p) ^ z);\n      }\n"
+                            "      if (kb + l < kk) {\n        let k = kb + l;\n"
+                            "        let p = bitcast<f32>(bitcast<u32>(xs[yx * y + k] * wv(jw * x + k)) ^ z);\n"
+                            "        a = bitcast<f32>(bitcast<u32>(a + p) ^ z);\n      }\n"
+                            "      s = bitcast<f32>(bitcast<u32>(s + a) ^ z);\n    }\n");
+        else
+            s.appendCString("    for (var k = 0u; k < kk; k = k + 1u) {\n"
+                            "      let p = bitcast<f32>(bitcast<u32>(xs[yx * y + k] * wv(jw * x + k)) ^ z);\n"
+                            "      s = bitcast<f32>(bitcast<u32>(s + p) ^ z);\n    }\n");
+        s.appendCString("    c[yc * y + jc * x] = s;\n  }\n}\n");
+        return s;
         }
 
     // The PTX fallback kernel (the generated ABI, the arguments and span by

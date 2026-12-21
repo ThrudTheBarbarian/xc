@@ -45,6 +45,9 @@
 // parser's look, then a second parse), and for libRuntime, which holds it
 // for every program. A par program without one does not compile it.
 #import "ParDevice.xc"
+#if ARCH_wasm32
+#import "ParWebGpu.xc"   // ParWebGpuMM, which ParWebGpuTiles (at the end) extends
+#endif
 
 // The scalars of the header word, in its order.
 // 0 W, 1 H, 2 K, 3 oA, 4 yA, 5 kA, 6 oB, 7 kB, 8 xB, 9 oC, 10 yC, 11 xC
@@ -2533,3 +2536,30 @@ class ParGemmGpu
                            ind, buf, d._bk * d.bm(), d.ks() * q, d.bm(), q);
         }
     }
+
+#if ARCH_wasm32
+// WebGPU's matrix kernels (ParWebGpu's gParWebGpuMM): the tiles, or the
+// skinny kernel for few rows, over the block's own bindings in workgroups of
+// 256.
+class ParWebGpuTiles : ParWebGpuMM
+    {
+    static void install(void)
+        {
+        if (gParWebGpuMM == (ParWebGpuMM*)0)
+            gParWebGpuMM = new ParWebGpuTiles();
+        }
+
+    u8* kernel(ParChunk* proto, u8* src, ParLayout* l, u8* obj, i64 lo, i64 hi, u32* groups)
+        {
+        ParMMDesc* mm = ParGemmGpu.descOf(src);
+        if (mm == (ParMMDesc*)0 || !ParGemmGpu.fits(mm, l, obj, lo, hi, (u32)4, (u32)4))
+            return (u8*)0;
+        u8* w = ParGemmGpu.kernel(mm, "wgsl", l);
+        if (w == (u8*)0)
+            return (u8*)0;
+        *groups = mm._gx * mm._gy;
+        ParGemmGpu.report(proto, mm);
+        return w;
+        }
+    }
+#endif
