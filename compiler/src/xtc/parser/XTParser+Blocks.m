@@ -1067,8 +1067,7 @@ static NSString* blkMangleFragment(XTType* ty)
     {
     NSUInteger counter = [self.blkState[@"counter"] unsignedIntegerValue];
     self.blkState[@"counter"] = @(counter + 1);
-    NSString* implName = [NSString stringWithFormat:@"BlkImpl$%lu",
-                                                    (unsigned long)counter];
+    NSString* implName = [self generatedName:@"BlkImpl$" at:loc par:NO];
     if (!self.blkState[@"implBase"])
         self.blkState[@"implBase"] = [NSMutableDictionary dictionary];
     self.blkState[@"implBase"][implName] = baseName;
@@ -2082,7 +2081,7 @@ static BOOL XTParMayBeMatMul(XTBlockNode* body)
     // ── the class ──
     NSUInteger counter = [self.blkState[@"parCounter"] unsignedIntegerValue];
     self.blkState[@"parCounter"] = @(counter + 1);
-    NSString* implName = [NSString stringWithFormat:@"ParImpl$%lu", (unsigned long)counter];
+    NSString* implName = [self generatedName:@"ParImpl$" at:loc par:YES];
     XTType* implMarker = [[XTType alloc] initWithKind:XTTypeKindClass displayName:implName];
     [self.typeTable registerType:implMarker forName:implName];
     XTType* implPtr = [XTPointerType pointerToType:implMarker];
@@ -2751,8 +2750,10 @@ static BOOL XTParMayBeMatMul(XTBlockNode* body)
         // …then each reduction as `<field>=<op>;` (bug 645), so the kernel can
         // combine them on the device: field 0 is the object header, 1 and 2
         // lo and hi, then the captures, then the reductions in order.
-        NSMutableString* tagText = [NSMutableString stringWithFormat:frame[@"fast"] ? @"__XC_PAR_FAST_%lu__" : @"__XC_PAR_MSL_%lu__",
-                                                                    (unsigned long)counter];
+        // The block's own name past `ParImpl$`, its file's tag and number
+        // (#1795): what the lowering reads the tag back by. As the port.
+        NSMutableString* tagText = [NSMutableString stringWithFormat:frame[@"fast"] ? @"__XC_PAR_FAST_%@__" : @"__XC_PAR_MSL_%@__",
+                                                                    [implName substringFromIndex:8]];
         // …and `auto;` for a block --par-style=auto made from a plain loop: par-check
         // then demotes it to a serial run where it would have refused a
         // written one.

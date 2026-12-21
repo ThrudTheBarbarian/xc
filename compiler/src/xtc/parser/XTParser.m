@@ -39,6 +39,66 @@ static NSArray<NSNumber*>* _Nullable ownIdxOfBody(XTFunctionDeclNode* f);
     return self;
     }
 
+/****************************************************************************\
+|* Each source file's tag: 48 bits of the FNV-1a hash of its own tokens after
+|* preprocessing (so -D and #if count), as hex, by file. A generated class (a
+|* block literal's BlkImpl, a par block's ParImpl) was numbered within its
+|* unit, so two units each had a BlkImpl$0 and a link kept one of the two
+|* (#1795). Its name now carries its file's tag and its number within that
+|* file, so it is the same in every unit that compiles the file (a standard-
+|* library file compiled into a program and into the libRuntime whose state
+|* it binds to) and differs between files. As the port.
+\****************************************************************************/
+// `settings`, when not nil, is hashed after each file's tokens: the settings
+// that shape a par block's class (fusion, lifting, the device, the goal), so
+// one file built two ways does not give two different classes one name.
++ (NSDictionary<NSString*, NSString*>*)fileTagsOf:(NSArray<XTToken*>*)tokens settings:(nullable NSString*)settings
+    {
+    NSMutableDictionary<NSString*, NSNumber*>* hashes = [NSMutableDictionary dictionary];
+    for (XTToken* t in tokens)
+        {
+        NSString* key = t.location.filename ?: @"";
+        NSNumber* hn = hashes[key];
+        uint64_t h = hn ? hn.unsignedLongLongValue : 0xCBF29CE484222325ULL;
+        // Every byte, a NUL in a literal's value included, as the port's
+        // String has them.
+        NSData* d = [t.value dataUsingEncoding:NSUTF8StringEncoding];
+        const uint8_t* v = d.bytes;
+        for (NSUInteger k = 0; k < d.length; k++)
+            h = (h ^ v[k]) * 0x100000001B3ULL;
+        h = h * 0x100000001B3ULL;   // the separator, a zero byte
+        hashes[key] = @(h);
+        }
+    NSMutableDictionary<NSString*, NSString*>* tags = [NSMutableDictionary dictionary];
+    // A letter first (as the outliner's `$m…`): `$` and a hex digit read as a
+    // number in IR text, where a name is wanted. As the port.
+    NSData* sd = [settings dataUsingEncoding:NSUTF8StringEncoding];
+    for (NSString* key in hashes)
+        {
+        uint64_t h = hashes[key].unsignedLongLongValue;
+        const uint8_t* sv = sd.bytes;
+        for (NSUInteger k = 0; k < sd.length; k++)
+            h = (h ^ sv[k]) * 0x100000001B3ULL;
+        tags[key] = [NSString stringWithFormat:@"u%012llx", (unsigned long long)(h & 0xFFFFFFFFFFFFULL)];
+        }
+    return tags;
+    }
+
+// `<base><file tag>$<n>`, n counting the file's own classes of that base
+// (#1795). `loc` is the construct's, which names its file; `par` takes the
+// tag with the par settings. As the port.
+- (NSString*)generatedName:(NSString*)base at:(nullable XTSourceLocation*)loc par:(BOOL)par
+    {
+    NSString* file = loc.filename ?: @"";
+    NSString* tag = (par ? self.fileParTags : self.fileTags)[file] ?: @"u000000000000";
+    if (!self.genNext)
+        self.genNext = [NSMutableDictionary dictionary];
+    NSString* key = [base stringByAppendingString:file];
+    NSUInteger n = [self.genNext[key] unsignedIntegerValue];
+    self.genNext[key] = @(n + 1);
+    return [NSString stringWithFormat:@"%@%@$%lu", base, tag, (unsigned long)n];
+    }
+
 #pragma mark - Token Access
 
 /****************************************************************************\
@@ -307,6 +367,12 @@ static inline BOOL XTIsPointerSigil(XTTokenType t)
     // `replaceFields:` / `replaceMembers:`, so any AST node that
     // captured the placeholder picks up the real layout once the
     // body has been parsed.
+    self.fileTags = [XTParser fileTagsOf:self.tokens settings:nil];
+    self.fileParTags = [XTParser fileTagsOf:self.tokens
+                                   settings:[NSString stringWithFormat:@"|auto=%lld|dev=%lld|nofuse=%lld|web=%lld|goal=%lld",
+                                                                       (long long)(self.parAuto ? 1 : 0), (long long)self.parDeviceDefault,
+                                                                       (long long)(self.parNoFuse ? 1 : 0), (long long)(self.webModules ? 1 : 0),
+                                                                       (long long)self.goalDefault]];
     [self fusePackSuffixes];
     [self fuseTensorTypes];
     [self rewriteProtocolStaticReceivers];
@@ -4513,6 +4579,7 @@ static void parAutoMoveTail(NSMutableArray* _Nullable a, NSUInteger from, NSUInt
     m[@"wants"] = @(_parAutoWantsRuntime);
     m[@"blk"] = self.blkState[@"counter"] ?: @0;
     m[@"par"] = self.blkState[@"parCounter"] ?: @0;
+    m[@"gen"] = self.genNext ? [self.genNext mutableCopy] : [NSMutableDictionary dictionary];
     m[@"seq"] = @(self.scanSeq);
     m[@"auto"] = self.blkState[@"parAutoCounter"] ?: @0;
     m[@"labels"] = @(self.parAutoLabelLog.count);
@@ -4543,6 +4610,7 @@ static void parAutoMoveTail(NSMutableArray* _Nullable a, NSUInteger from, NSUInt
     _parAutoWantsRuntime = [m[@"wants"] boolValue];
     self.blkState[@"counter"] = m[@"blk"];
     self.blkState[@"parCounter"] = m[@"par"];
+    self.genNext = [m[@"gen"] mutableCopy];
     self.scanSeq = [m[@"seq"] unsignedIntegerValue];
     self.blkState[@"parAutoCounter"] = m[@"auto"];
     NSUInteger labels = [m[@"labels"] unsignedIntegerValue];

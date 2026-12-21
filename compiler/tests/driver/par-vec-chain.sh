@@ -29,6 +29,8 @@ for s in r x; do
     c=$REF; [ $s = x ] && c=$XC
     "$c" -q -O2 -A arm64 -S -o "$W/$s.s" "$F" > "$W/e" 2>&1 \
         || { echo "FAIL par-vec-chain: $(basename "$c") does not compile it: $(head -c 200 "$W/e")"; fail=1; }
+    # A generated class's name carries its unit's tag (#1795): read with it left out.
+    perl -pi -e 's/(BlkImpl|ParImpl)\$u[0-9a-f]{12}\$/$1\$/g' "$W/$s.s"
 done
 [ $fail = 0 ] && { cmp -s "$W/r.s" "$W/x.s" || { echo "FAIL par-vec-chain: the two compilers' assembly differs"; fail=1; }; }
 fn() { awk -v f="_ParImpl\$$1\$run:" '$0 == f {p=1; next} p && /^_ParImpl\$[0-9]+\$[a-zA-Z]+:/ {exit} p' "$W/x.s"; }
@@ -68,6 +70,7 @@ for s in r x; do
     c=$REF; [ $s = x ] && c=$XC
     "$c" -q -O2 -A arm64 -S -o "$W/$s.s" "$F" > "$W/e" 2>&1 \
         || { echo "FAIL par-vec-chain: $(basename "$c") does not compile the sums: $(head -c 200 "$W/e")"; fail=1; }
+    perl -pi -e 's/(BlkImpl|ParImpl)\$u[0-9a-f]{12}\$/$1\$/g' "$W/$s.s"
 done
 [ $fail = 0 ] && { cmp -s "$W/r.s" "$W/x.s" || { echo "FAIL par-vec-chain: the two compilers' assembly for the sums differs"; fail=1; }; }
 if [ $fail = 0 ]; then

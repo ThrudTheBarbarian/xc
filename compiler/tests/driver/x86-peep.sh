@@ -33,7 +33,8 @@ if [ -f "$SRC" ]; then
         echo "FAIL: the two compilers' code differs"; fail=1
     fi
     S="$W/$(basename "$XC").s"
-    awk '$0 == "ParImpl$0$run$avx2:" {p=1; next} p && /^[A-Za-z_][A-Za-z0-9_$]*:$/ {p=0} p' "$S" > "$W/body.s"
+    # A generated class's name carries its unit's tag (#1795): read with it left out.
+    sed -E 's/(BlkImpl|ParImpl)\$u[0-9a-f]{12}\$/\1$/g' "$S" | awk '$0 == "ParImpl$0$run$avx2:" {p=1; next} p && /^[A-Za-z_][A-Za-z0-9_$]*:$/ {p=0} p' > "$W/body.s"
     [ -s "$W/body.s" ] || { echo "FAIL: perlin's block has no avx2 clone"; fail=1; }
     # (A scalar load then `addss`/`mulss d, b` is no longer merged into
     # `vaddss d, b, [m]`: the three-operand form takes memory only as its

@@ -705,9 +705,17 @@ class ParMMScan
                     i64 n = parConstOperand(f, (IROperand*)c.ops().get((u32)1));
                     if (n < (i64)0)
                         continue;
-                    String* cls = String.withCString("ParImpl$");
-                    cls.append(String.withI64(n));
-                    bool keep = _parSerial == (Set*)0 || !_parSerial.contains((Hashable*)cls);
+                    // Block n's class, `ParImpl$<unit tag>$<n>` (#1795): kept
+                    // unless it is one par-check made serial.
+                    String* tail = String.withFormat("$%lld", n);
+                    bool keep = true;
+                    Array* sv = _parSerial == (Set*)0 ? new Array() : _parSerial.allObjects();
+                    for (u32 si = (u32)0; si < sv.count(); si = si + (u32)1) {
+                        String* sn = (String*)sv.get(si);
+                        if (sn.hasPrefix(String.withCString("ParImpl$")) && !sn.hasPrefix(String.withCString("ParImpl$o"))
+                            && sn.hasSuffix(tail))
+                            keep = false;
+                    }
                     IRInsn* k = IRInsn.with(String.withCString("Const"));
                     k.add(IROperand.immI(keep ? (i64)1 : (i64)0, String.withCString("Bool")));
                     k.setRes(c.res());

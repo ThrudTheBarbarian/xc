@@ -181,6 +181,9 @@ class Parser
     Map*    _blkClassIvarAt; // class -> ivar name -> [its member's first token, its name's, the name] (blkLaterIvarType)
     String* _blkCurClass;   // the class being parsed, or 0
     u32     _blkCounter;
+    Map*    _fileTags;       // file id -> its tag, in each generated class's name (#1795)
+    Map*    _fileParTags;    // …and with the par settings, in a par block's (ParImpl)
+    Map*    _genNext;        // "<base><file id>" -> the next generated class's number in that file
     String* _lastBlkName;
     // The `#package` in force, for bodyless declarations. 0 = default.
     String* _currentPackage;   // side channel: declared name from the type header
@@ -242,6 +245,7 @@ class Parser
         _blkClassIvarAt = new Map();
         _blkCurClass = (String*)0;
         _blkCounter = (u32)0;
+        _genNext = new Map();
         _lastBlkName = (String*)0;
         _currentPackage = (String*)0;
         _lastBlkBase = (String*)0;
@@ -1202,8 +1206,7 @@ class Parser
     {
         u32 counter = _blkCounter;
         _blkCounter = _blkCounter + (u32)1;
-        String* implName = String.withCString("BlkImpl$");
-        implName.append(String.withU32(counter));
+        String* implName = generatedName("BlkImpl$", at != (Token*)0 ? at : cur(), false);
         _typeNames.add((Hashable*)String.withString(implName));
         _blkImplBase.set((Hashable*)String.withString(implName), (Object*)baseName);
 
@@ -1474,6 +1477,75 @@ class Parser
         p._tokens = tokens;
         p.prescanTypeNames();
         return p;
+    }
+
+    // Each source file's tag: 48 bits of the FNV-1a hash of its own tokens
+    // after preprocessing (so -D and #if count), as hex, by file id. A
+    // generated class (a block literal's BlkImpl, a par block's ParImpl) was
+    // numbered within its unit, so two units each had a BlkImpl$0 and a link
+    // kept one of the two (#1795). Its name now carries its file's tag and its
+    // number within that file, so it is the same in every unit that compiles
+    // the file (a standard-library file compiled into a program and into the
+    // libRuntime whose state it binds to) and differs between files.
+    // `settings`, when not null, is hashed after each file's tokens: the
+    // settings that shape a par block's class (fusion, lifting, the device,
+    // the goal), so one file built two ways does not give two different
+    // classes one name.
+    static Map* fileTagsOf(Array* tokens, String* settings)
+    {
+        Map* hashes = new Map();
+        for (u32 i = (u32)0; tokens != (Array*)0 && i < tokens.count(); i = i + (u32)1) {
+            Token* t = (Token*)tokens.get(i);
+            Number* key = Number.withU32(t.fileId());
+            Number* hn = (Number*)hashes.get((Hashable*)key);
+            u64 h = hn != (Number*)0 ? hn.asU64() : (u64)$CBF29CE484222325;
+            String* v = t.value();
+            for (u32 k = (u32)0; v != (String*)0 && k < v.byteLength(); k = k + (u32)1)
+                h = (h ^ (u64)v.byteAt(k)) * (u64)$100000001B3;
+            h = h * (u64)$100000001B3;          // the separator, a zero byte
+            hashes.set((Hashable*)key, (Object*)Number.withU64(h));
+        }
+        Map* tags = new Map();
+        Array* keys = hashes.allKeys();
+        for (u32 i = (u32)0; i < keys.count(); i = i + (u32)1) {
+            Number* key = (Number*)keys.get(i);
+            u64 h = ((Number*)hashes.get((Hashable*)key)).asU64();
+            for (u32 k = (u32)0; settings != (String*)0 && k < settings.byteLength(); k = k + (u32)1)
+                h = (h ^ (u64)settings.byteAt(k)) * (u64)$100000001B3;
+            // A letter first (as the outliner's `$m…`): `$` and a hex digit
+            // read as a number in IR text, where a name is wanted.
+            tags.set((Hashable*)key, (Object*)String.withFormat("u%012llx", h & (u64)$FFFFFFFFFFFF));
+        }
+        return tags;
+    }
+
+    // `<base><file tag>$<n>`, n counting the file's own classes of that base
+    // (#1795). `at` is a token of the construct, which names its file; `par`
+    // takes the tag with the par settings.
+    String* generatedName(u8* base, Token* at, bool par)
+    {
+        u32 fid = at != (Token*)0 ? at.fileId() : (u32)0;
+        Map* tags = par ? _fileParTags : _fileTags;
+        String* tag = tags != (Map*)0 ? (String*)tags.get((Hashable*)Number.withU32(fid)) : (String*)0;
+        String* key = String.withCString(base);
+        key.append(String.withU32(fid));
+        Number* nn = (Number*)_genNext.get((Hashable*)key);
+        u32 n = nn != (Number*)0 ? nn.asU32() : (u32)0;
+        _genNext.set((Hashable*)key, (Object*)Number.withU32(n + (u32)1));
+        String* s = String.withCString(base);
+        s.append(tag != (String*)0 ? tag : String.withCString("u000000000000"));
+        s.appendByte((u8)'$');
+        s.append(String.withU32(n));
+        return s;
+    }
+
+    static Map* copyMap(Map* m)
+    {
+        Map* c = new Map();
+        Array* keys = m.allKeys();
+        for (u32 i = (u32)0; i < keys.count(); i = i + (u32)1)
+            c.set((Hashable*)keys.get(i), m.get((Hashable*)keys.get(i)));
+        return c;
     }
 
     // Every type NAME the unit declares, collected before parsing starts —
@@ -1950,6 +2022,11 @@ class Parser
     // ── Program ──────────────────────────────────────────────────
     Node* parse(void)
     {
+        _fileTags = Parser.fileTagsOf(_tokens, (String*)0);
+        _fileParTags = Parser.fileTagsOf(_tokens, String.withFormat("|auto=%lld|dev=%lld|nofuse=%lld|web=%lld|goal=%lld",
+                                                                    (i64)(_parAuto ? 1 : 0), (i64)_parDeviceDefault,
+                                                                    (i64)(_parNoFuse ? 1 : 0), (i64)(_webModules ? 1 : 0),
+                                                                    (i64)_goalDefault));
         fusePackSuffixes();
         fuseTensorTypes();
         rewriteProtocolStaticReceivers();
@@ -8909,6 +8986,7 @@ class Parser
         Parser.parAutoMarkSet(m, "wants", (Object*)Number.withU32(_parAutoWantsRuntime ? 1 : 0));
         Parser.parAutoMarkSet(m, "blk", (Object*)Number.withU32(_blkCounter));
         Parser.parAutoMarkSet(m, "par", (Object*)Number.withU32(_parCounter));
+        Parser.parAutoMarkSet(m, "gen", (Object*)Parser.copyMap(_genNext));
         Parser.parAutoMarkSet(m, "seq", (Object*)Number.withU32(_scanSeq));
         Parser.parAutoMarkSet(m, "auto", (Object*)Number.withU32(_parAutoCounter));
         Parser.parAutoMarkSet(m, "labels", (Object*)Number.withU32(_parAutoLabelLog != (Array*)0 ? _parAutoLabelLog.count() : 0));
@@ -8941,6 +9019,7 @@ class Parser
         _parAutoWantsRuntime = Parser.parAutoMarkN(m, "wants") != 0;
         _blkCounter = Parser.parAutoMarkN(m, "blk");
         _parCounter = Parser.parAutoMarkN(m, "par");
+        _genNext = Parser.copyMap((Map*)pfwGet(m, "gen"));
         _scanSeq = Parser.parAutoMarkN(m, "seq");
         _parAutoCounter = Parser.parAutoMarkN(m, "auto");
         u32 labels = Parser.parAutoMarkN(m, "labels");
@@ -15403,8 +15482,7 @@ class Parser
 
         u32 counter = _parCounter;
         _parCounter = _parCounter + (u32)1;
-        String* implName = String.withCString("ParImpl$");
-        implName.append(String.withU32(counter));
+        String* implName = generatedName("ParImpl$", _parTok != (Token*)0 ? _parTok : cur(), true);
         _typeNames.add((Hashable*)String.withString(implName));
         String* implPtr = String.withString(implName); implPtr.appendByte((u8)'*');
 
@@ -16069,7 +16147,9 @@ class Parser
             m.setOp(String.withCString("u8*"));
             Node* b = mk((u16)nkBlock);
             String* tag = String.withCString(frame.get((Hashable*)String.withCString("fast")) != 0 ? "__XC_PAR_FAST_" : "__XC_PAR_MSL_");
-            tag.append(String.withU32(counter));
+            // The block's own name past `ParImpl$`, its file's tag and number
+            // (#1795): what the lowering reads the tag back by.
+            tag.append(implName.substringFromByte((u32)8));
             tag.appendCString("__");
             // …then each reduction as `<field>=<op>;` (bug 645), so the kernel
             // can combine them on the device: field 0 is the object header, 1

@@ -21,6 +21,14 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic) XTDiagnosticEngine* diagnostics;
 @property(nonatomic) NSUInteger pos;
 @property(nonatomic) NSMutableSet<NSString*>* protocolNames;
+// Each file's tag, and the next number of each generated class base in each
+// file, for a generated class's name (#1795): see +fileTagsOf:. As the port's
+// _fileTags and _genNext.
+@property(nonatomic, copy) NSDictionary<NSString*, NSString*>* fileTags;
+@property(nonatomic, copy) NSDictionary<NSString*, NSString*>* fileParTags;
+@property(nonatomic, strong, nullable) NSMutableDictionary<NSString*, NSNumber*>* genNext;
++ (NSDictionary<NSString*, NSString*>*)fileTagsOf:(NSArray<XTToken*>*)tokens settings:(nullable NSString*)settings;
+- (NSString*)generatedName:(NSString*)base at:(nullable XTSourceLocation*)loc par:(BOOL)par;
 // The names `class X;` forward-declares in this unit, and what else the unit
 // declares a name as ("struct" / "enum" / "protocol"), for a forward class
 // declaration that disagrees (#1755).

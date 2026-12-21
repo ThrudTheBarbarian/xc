@@ -20,7 +20,8 @@ REF=${REF:-bin/$PLAT/xcc}
 W=$(mktemp -d); trap 'rm -rf "${W:?}"' EXIT
 fail=0
 fused() { grep -cE '\bf(madd|msub|nmadd|nmsub|mla|mls)\b' "$1"; }
-body() { awk -v f="$2:" '$0 == f {p=1; next} p && /^_[A-Za-z]/ {exit} p' "$1" > "$1.fn"; echo "$1.fn"; }
+# A generated class's name carries its unit's tag (#1795): read with it left out.
+body() { sed -E 's/(BlkImpl|ParImpl)\$u[0-9a-f]{12}\$/\1$/g' "$1" | awk -v f="$2:" '$0 == f {p=1; next} p && /^_[A-Za-z]/ {exit} p' > "$1.fn"; echo "$1.fn"; }
 # case NAME WANT(speed|accuracy) FILEHEAD FLAGS LOOPCODE [FN]
 # FN: the function to read, _g by default; _ParImpl$0$run for the program's
 # first block (the runtime's own blocks follow the program's).

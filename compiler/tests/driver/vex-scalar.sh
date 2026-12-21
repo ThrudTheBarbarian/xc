@@ -21,8 +21,9 @@ for c in "$REF" "$XC"; do
     "$c" -q --par-style=cpu -A x86_64 -O2 -H . -S -o "$W/$(basename "$c").s" "$SRC" || { echo "FAIL $c: no assembly"; fail=1; }
 done
 S="$W/$(basename "$XC").s"
-fnbody() { awk -v f="$1" '$0 == f":" {p=1; next} p && /^[A-Za-z_][A-Za-z0-9_$]*:$/ {p=0} p' "$S"; }
-grep -q '^ParImpl\$0\$run\$avx2:$' "$S" || { echo "FAIL: perlin's block has no avx2 clone"; fail=1; }
+# A generated class's name carries its unit's tag (#1795): read with it left out.
+fnbody() { sed -E 's/(BlkImpl|ParImpl)\$u[0-9a-f]{12}\$/\1$/g' "$S" | awk -v f="$1" '$0 == f":" {p=1; next} p && /^[A-Za-z_][A-Za-z0-9_$]*:$/ {p=0} p'; }
+sed -E 's/(BlkImpl|ParImpl)\$u[0-9a-f]{12}\$/\1$/g' "$S" | grep -q '^ParImpl\$0\$run\$avx2:$' || { echo "FAIL: perlin's block has no avx2 clone"; fail=1; }
 base=$(fnbody 'ParImpl$0$run$base' | grep -c movaps)
 avx=$(fnbody 'ParImpl$0$run$avx2' | grep -c movaps)
 [ "$avx" -lt "$base" ] || { echo "FAIL: the avx2 clone has $avx movaps, the base $base"; fail=1; }

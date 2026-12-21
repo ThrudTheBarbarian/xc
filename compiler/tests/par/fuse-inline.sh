@@ -30,10 +30,19 @@ diff "$W/r" tests/par/fuse-inline.expected > "$W/d" || { echo "FAIL fuse-inline:
 "$XC" -q -O2 -H . -fno-par-fuse -Wpar-auto -o "$W/n" "$F" > "$W/nw" 2>&1 || { echo "FAIL fuse-inline: no -fno-par-fuse build"; exit 1; }
 grep -q "run as one block" "$W/nw" && { echo "FAIL fuse-inline: -fno-par-fuse fused blocks"; fail=1; }
 # XC_PAR_FUSE_INLINE=0 leaves these pairs apart and keeps the rest: the same
-# code as -fno-par-fuse here, where no blocks are side by side.
+# code as -fno-par-fuse here, where no blocks are side by side. A par block's
+# name carries the par settings (#1795), which differ, so the names' tags are
+# left out of the comparison, in the code and in the data (a run of .byte
+# lines is read as the text it spells first).
+untag() {
+    perl -ne 'if (/^\s*\.byte\s+((?:0x[0-9a-fA-F]+|\d+)(?:\s*,\s*(?:0x[0-9a-fA-F]+|\d+))*)\s*$/) {
+                  $b .= join "", map { chr(/^0x/i ? hex $_ : $_) } split /\s*,\s*/, $1; next }
+              if (length $b) { print ".bytes $b\n"; $b = "" } print;
+              END { print ".bytes $b\n" if length $b }' "$1" | sed -E 's/u[0-9a-f]{12}\$/T$/g'
+}
 XC_PAR_FUSE_INLINE=0 "$XC" -q -O2 -H . -S -o "$W/e.s" "$F" > /dev/null 2>&1 \
     && "$XC" -q -O2 -H . -fno-par-fuse -S -o "$W/n.s" "$F" > /dev/null 2>&1 \
-    && cmp -s "$W/e.s" "$W/n.s" || { echo "FAIL fuse-inline: XC_PAR_FUSE_INLINE=0 did not leave the pairs apart"; fail=1; }
+    && cmp -s <(untag "$W/e.s") <(untag "$W/n.s") || { echo "FAIL fuse-inline: XC_PAR_FUSE_INLINE=0 did not leave the pairs apart"; fail=1; }
 for m in cpu gpu; do
     for b in f n; do
         got=$( (cd "$W" && XC_PAR=$m "./$b") 2>/dev/null)

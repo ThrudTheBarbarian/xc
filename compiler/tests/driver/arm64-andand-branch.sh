@@ -18,6 +18,8 @@ for c in xcc xcc-xc; do
         s="$W/$c.$t.s"
         bin/osx/$c -q -H . -O3 -fno-bounds-check -A $t -S -o "$s" ../benchmark/par/mandelbrot.xc \
             || { echo "FAIL andand-branch: $c -A $t does not build"; rc=1; continue; }
+        # A generated class's name carries its unit's tag (#1795): read with it left out.
+        perl -pi -e 's/(BlkImpl|ParImpl)\$u[0-9a-f]{12}\$/$1\$/g' "$s"
         # The vector escape loop: from its head to its exit block.
         body=$(awk '/^LParImpl\$0\$run_bb_4_header_esc:$/{on=1} /^LParImpl\$0\$run_bb_4_exit_esc:$/{on=0} on' "$s")
         if [ -z "$body" ]; then

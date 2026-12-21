@@ -82,14 +82,17 @@ for a in $targets; do
             "$c" -q -A "$a" -H . $L -I "$W" -c "$W/$s.xc" -o "$d/$s.o" > "$d/err" 2>&1 \
                 || { bad "$a $n: -c $s.xc: $(head -c 200 "$d/err")"; continue 2; }
         done
+        # A path of its own per order: a signed Mach-O rebuilt at the path it
+        # last ran from can be killed at launch (the kernel's code-signing
+        # cache), printing nothing.
         for order in "tent init" "init tent"; do
             set -- $order
-            if "$c" -q -A "$a" -H . $L "$d/$1.o" "$d/$2.o" -o "$d/t$ext" > "$d/err" 2>&1; then
+            if "$c" -q -A "$a" -H . $L "$d/$1.o" "$d/$2.o" -o "$d/t-$1-$2$ext" > "$d/err" 2>&1; then
                 if [ "$a" = arm9 ]; then
                     # A program linked from arm9 objects cannot print yet (#687):
                     # read the image instead — `g` is the initialised definition.
-                    addr=$($NM -D "$d/t$ext" 2>/dev/null | awk '$3 == "g" { print $1 }')
-                    out=$(python3 - "$d/t$ext" "$addr" <<'PY'
+                    addr=$($NM -D "$d/t-$1-$2$ext" 2>/dev/null | awk '$3 == "g" { print $1 }')
+                    out=$(python3 - "$d/t-$1-$2$ext" "$addr" <<'PY'
 import struct, sys
 b = open(sys.argv[1], 'rb').read()
 va = int(sys.argv[2] or '0', 16)
@@ -106,7 +109,7 @@ PY
                     [ "$out" = "5" ] && ok || bad "$a $n [$order]: g holds '$out' in the image, not the initialiser 5"
                     continue
                 fi
-                out=$(runit "$a" "$d/t$ext")
+                out=$(runit "$a" "$d/t-$1-$2$ext")
                 [ "$out" = "g=5" ] && ok || bad "$a $n [$order]: a tentative definition beat the initialised one (got '$out', want g=5)"
             else
                 bad "$a $n [$order]: link: $(head -c 200 "$d/err")"
@@ -115,8 +118,8 @@ PY
         for order in "dupA dupB" "dupB dupA"; do
             [ "$a" = arm9 ] && continue    # needs printf in an object link (#687)
             set -- $order
-            if "$c" -q -A "$a" -H . $L "$d/$1.o" "$d/$2.o" -o "$d/u$ext" > "$d/err" 2>&1; then
-                out=$(runit "$a" "$d/u$ext")
+            if "$c" -q -A "$a" -H . $L "$d/$1.o" "$d/$2.o" -o "$d/u-$1-$2$ext" > "$d/err" 2>&1; then
+                out=$(runit "$a" "$d/u-$1-$2$ext")
                 [ "$out" = "8 11" ] && ok || bad "$a $n [$order]: one source in two objects (got '$out', want '8 11')"
             else
                 bad "$a $n [$order]: one source in two objects did not link: $(head -c 200 "$d/err")"

@@ -253,7 +253,13 @@ static void parResolveKept(XTIRModule* module, NSSet<NSString*>* serial)
                 int64_t n = parConstOperand(c.operands[1], defs);
                 if (n < 0)
                     continue;
-                BOOL keep = ![serial containsObject:[NSString stringWithFormat:@"ParImpl$%lld", n]];
+                // Block n's class, `ParImpl$<unit tag>$<n>` (#1795): kept
+                // unless it is one par-check made serial. As the port.
+                NSString* tail = [NSString stringWithFormat:@"$%lld", n];
+                BOOL keep = YES;
+                for (NSString* sn in serial)
+                    if ([sn hasPrefix:@"ParImpl$"] && ![sn hasPrefix:@"ParImpl$o"] && [sn hasSuffix:tail])
+                        keep = NO;
                 XTIRInsn* k = [[XTIRInsn alloc] initWithOpcode:XTIROpConst
                                                         result:c.result
                                                       operands:@[ [XTIROperand immIWithType:[XTIRType boolType] value:keep ? 1 : 0] ]

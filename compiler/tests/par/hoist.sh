@@ -44,6 +44,8 @@ XC
 # host cannot see).
 ARCH=$( [ "$(uname -s)" = Darwin ] && echo arm64 || echo android )
 "$XC" -q -H . -O2 -A $ARCH -S -o "$W/hoist.s" "$W/hoist.xc" >"$W/build" 2>&1 || { echo "FAIL hoist: build"; head -3 "$W/build"; exit 1; }
+# A generated class's name carries its unit's tag (#1795): read with it left out.
+perl -pi -e 's/(BlkImpl|ParImpl)\$u[0-9a-f]{12}\$/$1\$/g' "$W/hoist.s"
 # run() from its first loop label to its return.
 # (Mach-O spells the symbol _ParImpl$0$run, ELF spells it without the underscore.)
 awk '/^_?ParImpl\$0\$run:/{on=1} on && /_bb_1_for_header:/{loop=1} on && loop{print} on && /^[[:space:]]*ret$/{exit}' "$W/hoist.s" > "$W/loop.s"
