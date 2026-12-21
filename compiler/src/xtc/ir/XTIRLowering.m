@@ -8849,6 +8849,11 @@ static XTIROpcode binaryOpcodeFor(XTBinaryOp op, XTType* resolvedType, BOOL* isC
                                                                            [XTIROperand useWithValueId:asP.valueId],
                                                                            [XTIROperand useWithValueId:nullP.valueId] ]
                                                                  dbgLoc:nil]];
+                // Ownership follows the cast, as for a class downcast: a +1
+                // operand (`(P@ ?)make()`) is the cast's value now, so the
+                // store adopts it and the full-expression sweep does not also
+                // release it.
+                [self retargetOwnedTempFrom:src to:sel];
                 return sel;
                 }
             // Plain `(P@)obj`: trap on a miss (matches the class-downcast contract).
@@ -8861,6 +8866,7 @@ static XTIROpcode binaryOpcodeFor(XTBinaryOp op, XTType* resolvedType, BOOL* isC
             self.currentBlock = trap;
             [self emitTerminator:XTIROpUnreachable operands:@[]];
             self.currentBlock = cont;
+            [self retargetOwnedTempFrom:src to:asP];
             return asP;
             }
         // Helper absent (non-itable backend reached here unexpectedly): fall
