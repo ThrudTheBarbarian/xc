@@ -764,6 +764,9 @@ int main(int argc, const char* argv[])
             if (XTInterfaceAbiId.length && pureRow)
                 for (NSString* ps in [XTInterfaceSerializer pureWritten])
                     XTAddPureMarker(mod, [NSString stringWithFormat:@"__xcc_pure_%@_%@", XTInterfaceAbiId, ps]);
+            // The standard library's copies (bindable, below) carry no effect
+            // summaries: those describe the library's own functions.
+            [XTInterfaceSerializer setPure:nil];
             }
 
         NSString* irText = [XTIRPrinter stringFromModule:mod];

@@ -856,6 +856,9 @@ class IfaceWrite
     {
         if (files == (Set*)0 || files.count() == (u32)0 || !json.hasPrefix(String.withCString("{")))
             return json;
+        // The standard library's copies carry no effect summaries (#1589):
+        // those describe the library's own functions, which its clients call.
+        gIfacePure = (Map*)0;
         Map* classesOf = new Map();
         Map* protosOf = new Map();
         Array* keys = new Array();
