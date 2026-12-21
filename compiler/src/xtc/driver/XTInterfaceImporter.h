@@ -92,6 +92,11 @@ NS_ASSUME_NONNULL_BEGIN
 /// it exports every one it lists (#1635); empty otherwise.
 + (NSDictionary<NSString*, NSString*>*)globalTypesFromJSON:(NSString*)json;
 
+/// The load-time check of each class a library exports (#1784): name ->
+/// `__xcc_class_layout_<name>_<hash>`, the FNV-1a 64-bit hash of the class's
+/// layout as its interface record gives it. As the port's classLayoutSymbols.
++ (NSDictionary<NSString*, NSString*>*)classLayoutSymbolsFromRoot:(nullable NSDictionary*)root;
+
 @end
 
 NS_ASSUME_NONNULL_END

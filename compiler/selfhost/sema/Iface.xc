@@ -484,6 +484,7 @@ class JsonVal
     Set* _globals;
     Set* _declaredGlobals;   // globals declared to the unit (#1635)
     Map* _globalTypes;       // …and the type the library gives each
+    Map* _classStamps;       // class name -> its layout check symbol (#1784)
     // The interface's text, for the tensor class names it uses (the front
     // end's tensorNamesInText).
     String* _text;
@@ -521,6 +522,7 @@ class JsonVal
         _globals = new Set();
         _declaredGlobals = new Set();
         _globalTypes = new Map();
+        _classStamps = new Map();
         _blocks = new Array();
         }
 
@@ -694,10 +696,99 @@ class JsonVal
         {
         return _declaredGlobals;
         }
+    // The layout check symbol of each class the library exports (#1784).
+    Map* classStamps(void)
+        {
+        return _classStamps;
+        }
     // The type the library gives one of them, as its interface spells it.
     String* globalType(String* name)
         {
         return (String*)_globalTypes.get((Hashable*)name);
+        }
+
+    // The load-time check of each class a library exports (#1784): name ->
+    // `__xcc_class_layout_<name>_<hash>`, the hash (FNV-1a, 64 bits) of the
+    // class's layout as its interface record gives it (classLayoutSig). The
+    // library defines each; a client refers to the one of each class its
+    // source names, so a newer build of the library that changed a class's
+    // layout is refused at load. Computed from the interface on both sides,
+    // so the two cannot disagree. As the reference.
+    static Map* classLayoutSymbols(JsonVal* root)
+        {
+        Map* out = new Map();
+        JsonVal* cs = root == (JsonVal*)0 ? (JsonVal*)0 : root.member((u8*)"classes");
+        if (cs == (JsonVal*)0)
+            return out;
+        Map* byName = new Map();
+        for (u32 i = (u32)0; i < cs.count(); i = i + (u32)1)
+            {
+            String* n = cs.at(i).memberStr((u8*)"name");
+            if (n != (String*)0 && n.byteLength() > (u32)0)
+                byName.set((Hashable*)n, (Object*)cs.at(i));
+            }
+        JsonVal* slots = root.member((u8*)"methodSlots");
+        for (u32 i = (u32)0; i < cs.count(); i = i + (u32)1)
+            {
+            String* n = cs.at(i).memberStr((u8*)"name");
+            if (n == (String*)0 || n.byteLength() == (u32)0)
+                continue;
+            String* sig = IfaceImport.classLayoutSig(cs.at(i), byName, slots, (u32)0);
+            u64 h = (u64)14695981039346656037;
+            for (u32 k = (u32)0; k < sig.byteLength(); k = k + (u32)1)
+                h = (h ^ (u64)sig.byteAt(k)) * (u64)1099511628211;
+            out.set((Hashable*)n, (Object*)String.withFormat("__xcc_class_layout_%s_%016llx", n.cString(), h));
+            }
+        return out;
+        }
+
+    // A class's layout, as text: its name and parent; its fields, name and
+    // type, in order; its methods, static or not, with their parameter and
+    // result types, in order, which with the parent's fix its method slots;
+    // and, when the parent is a class of the same library, the parent's
+    // layout. Not the slot numbers the interface lists: an interface written
+    // on its own (--emit-iface) lists fewer than one an object writes, for
+    // the same class. As the reference.
+    static String* classLayoutSig(JsonVal* c, Map* byName, JsonVal* slots, u32 depth)
+        {
+        String* n = c.memberStr((u8*)"name");
+        String* parent = c.memberStr((u8*)"parent");
+        String* out = String.withFormat("%s(%s){", n.cString(), parent == (String*)0 ? "" : parent.cString());
+        JsonVal* iv = c.member((u8*)"ivars");
+        for (u32 i = (u32)0; iv != (JsonVal*)0 && i < iv.count(); i = i + (u32)1)
+            {
+            String* ivn = iv.at(i).memberStr((u8*)"name");
+            String* ivt = iv.at(i).memberStr((u8*)"type");
+            out.appendFormat("%s:%s;", ivn == (String*)0 ? "" : ivn.cString(), ivt == (String*)0 ? "" : ivt.cString());
+            }
+        out.appendCString("}[");
+        JsonVal* ms = c.member((u8*)"methods");
+        for (u32 i = (u32)0; ms != (JsonVal*)0 && i < ms.count(); i = i + (u32)1)
+            {
+            JsonVal* m = ms.at(i);
+            String* mn = m.memberStr((u8*)"name");
+            out.appendFormat("%s%s(", m.memberBool((u8*)"static") ? "static " : "", mn == (String*)0 ? "" : mn.cString());
+            JsonVal* ps = m.member((u8*)"params");
+            for (u32 j = (u32)0; ps != (JsonVal*)0 && j < ps.count(); j = j + (u32)1)
+                {
+                String* pt = ps.at(j).memberStr((u8*)"type");
+                out.appendFormat("%s%s", j > (u32)0 ? "," : "", pt == (String*)0 ? "" : pt.cString());
+                }
+            out.appendCString(")");
+            JsonVal* rs = m.member((u8*)"returns");
+            for (u32 j = (u32)0; rs != (JsonVal*)0 && j < rs.count(); j = j + (u32)1)
+                if (rs.at(j).kind() == (u8)3)
+                    out.appendFormat("%s%s", j > (u32)0 ? "," : "", rs.at(j).asStr().cString());
+            out.appendCString(";");
+            }
+        out.appendCString("]");
+        JsonVal* pc = parent == (String*)0 ? (JsonVal*)0 : (JsonVal*)byName.get((Hashable*)parent);
+        if (pc != (JsonVal*)0 && depth < (u32)64)
+            {
+            out.appendCString("^");
+            out.append(IfaceImport.classLayoutSig(pc, byName, slots, depth + (u32)1));
+            }
+        return out;
         }
 
     // The load-time check of a public global (#1635): the symbol a library
@@ -1540,6 +1631,7 @@ class JsonVal
         im._text = text;
         im._source = path.lastPathComponent();
         im._hidden = IfaceImport.hiddenStd(root);
+        im._classStamps = IfaceImport.classLayoutSymbols(root);
         IfaceImport.noteHidden(root, im._hidden, im._source);
         // Types first: a class field, a method signature or a function may name
         // an imported struct, enum or alias, and every one of them must exist

@@ -32,6 +32,14 @@ Everything since 1.1.
   now "Unknown type 'Gadgte'". Declare a class whose declaration is
   elsewhere with `class Gadget;`, or an opaque handle with `struct S;`.
 
+- **A library whose class changed layout is refused at load** (#1784). A
+  program built against one build of a library reached its classes through
+  that build's layout: a newer build with a field or a method added to a
+  class still loaded, and the program read the wrong fields and called the
+  wrong methods. Each class a library exports now has a layout check,
+  `__xcc_class_layout_<name>_<hash>`, which a program that names the class
+  refers to; such a program is refused when it loads a library whose class
+  changed. Rebuild a program against the library it loads.
 - **A `static` global is private to its module** (#1635). It is no longer
   exported from a library or an object, and a library's interface leaves it
   out. A global another module reads must not be `static`.

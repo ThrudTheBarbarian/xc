@@ -1258,4 +1258,61 @@ static void noteOwnIdx(id e, NSMutableDictionary<NSString*, NSArray<NSNumber*>*>
     return out;
     }
 
+// A class's layout, as text: its name and parent; its fields, name and type,
+// in order; its methods, static or not, with their parameter and result types,
+// in order, which with the parent's fix its method slots; and, when the parent
+// is a class of the same library, the parent's layout. Not the slot numbers
+// the interface lists: an interface written on its own (--emit-iface) lists
+// fewer than one an object writes, for the same class. As the port's
+// classLayoutSig.
+static NSString* classLayoutSig(NSDictionary* c, NSDictionary* byName, NSDictionary* slots, unsigned depth)
+    {
+    NSString* n = [c[@"name"] isKindOfClass:[NSString class]] ? c[@"name"] : @"";
+    NSString* parent = [c[@"parent"] isKindOfClass:[NSString class]] ? c[@"parent"] : @"";
+    NSMutableString* out = [NSMutableString stringWithFormat:@"%@(%@){", n, parent];
+    for (NSDictionary* iv in (c[@"ivars"] ?: @[]))
+        [out appendFormat:@"%@:%@;", iv[@"name"] ?: @"", iv[@"type"] ?: @""];
+    [out appendString:@"}["];
+    for (NSDictionary* m in (c[@"methods"] ?: @[]))
+        {
+        [out appendFormat:@"%@%@(", [m[@"static"] boolValue] ? @"static " : @"", m[@"name"] ?: @""];
+        NSArray* ps = m[@"params"] ?: @[];
+        for (NSUInteger j = 0; j < ps.count; j++)
+            [out appendFormat:@"%@%@", j ? @"," : @"", ps[j][@"type"] ?: @""];
+        [out appendString:@")"];
+        NSArray* rs = m[@"returns"] ?: @[];
+        for (NSUInteger j = 0; j < rs.count; j++)
+            if ([rs[j] isKindOfClass:[NSString class]])
+                [out appendFormat:@"%@%@", j ? @"," : @"", rs[j]];
+        [out appendString:@";"];
+        }
+    [out appendString:@"]"];
+    NSDictionary* pc = parent.length ? byName[parent] : nil;
+    if (pc && depth < 64)
+        [out appendFormat:@"^%@", classLayoutSig(pc, byName, slots, depth + 1)];
+    return out;
+    }
+
++ (NSDictionary<NSString*, NSString*>*)classLayoutSymbolsFromRoot:(NSDictionary*)root
+    {
+    NSMutableDictionary<NSString*, NSString*>* out = [NSMutableDictionary dictionary];
+    NSArray* cs = [root isKindOfClass:[NSDictionary class]] ? root[@"classes"] : nil;
+    NSMutableDictionary* byName = [NSMutableDictionary dictionary];
+    for (NSDictionary* c in cs)
+        if ([c[@"name"] length])
+            byName[c[@"name"]] = c;
+    for (NSDictionary* c in cs)
+        {
+        NSString* n = c[@"name"];
+        if (!n.length)
+            continue;
+        const char* sig = classLayoutSig(c, byName, root[@"methodSlots"], 0).UTF8String;
+        uint64_t h = 14695981039346656037ull;
+        for (; *sig; sig++)
+            h = (h ^ (uint8_t)*sig) * 1099511628211ull;
+        out[n] = [NSString stringWithFormat:@"__xcc_class_layout_%@_%016llx", n, (unsigned long long)h];
+        }
+    return out;
+    }
+
 @end

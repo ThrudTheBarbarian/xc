@@ -738,7 +738,8 @@ static NSArray<NSString*>* stdOwnNames(NSArray<NSString*>* imports, NSSet<NSStri
         // their import-table slots (#1635): the program's own matching
         // `extern` stands for one. As the port.
         else if (!vtab && sym.isExternalGlobal && _options.useWin64Backend
-                 && ([_libGlobals containsObject:sym.name] || [sym.name hasPrefix:@"__xcc_global_abi_"]))
+                 && ([_libGlobals containsObject:sym.name] || [sym.name hasPrefix:@"__xcc_global_abi_"]
+                     || [sym.name hasPrefix:@"__xcc_class_layout_"]))
             {
             NSMutableDictionary* a = [sym.attributes mutableCopy] ?: [NSMutableDictionary dictionary];
             a[@"dllimport"] = @YES;
@@ -765,6 +766,36 @@ static NSArray<NSString*>* stdOwnNames(NSArray<NSString*>* imports, NSSet<NSStri
             NSString* stamp = [XTInterfaceImporter globalAbiSymbol:v.varName
                                                               type:[XTInterfaceSerializer globalTypeSpelling:v]];
             XTIRSymbol* st = [XTIRSymbol dataGlobalWithName:stamp
+                                                       type:[XTIRType u8Type]
+                                                   volatile:NO
+                                                    escapes:YES
+                                                  taskLocal:NO];
+            uint8_t one = 1;
+            st.initialBytes = [NSData dataWithBytes:&one length:1];
+            st.attributes = @{@"cloaked" : @NO, @"banked" : @NO, @"exported" : @YES};
+            [mod addSymbol:st];
+            }
+        // Each exported class's layout check (#1784): a byte under the name
+        // classLayoutSymbolsFromRoot gives it from this library's interface,
+        // which a client that names the class refers to. As the port, which
+        // reads the interface it writes after the lowering.
+        NSString* json = [XTInterfaceSerializer jsonForProgram:ast
+                                                 protocolSlots:self.protocolSlots
+                                                   methodSlots:self.virtualMethodSlots
+                                                      cImports:self.cLibraryImports
+                                                  excludeFiles:self.preludeFiles
+                                                    classTable:self.classTableSymbol
+                                                   stdlibFiles:self.stdlibFiles
+                                                      stdState:nil
+                                                     stdHashes:nil
+                                                       defines:nil];
+        NSDictionary* root = json ? [NSJSONSerialization JSONObjectWithData:[json dataUsingEncoding:NSUTF8StringEncoding]
+                                                                    options:0
+                                                                      error:NULL] : nil;
+        NSDictionary<NSString*, NSString*>* stamps = [XTInterfaceImporter classLayoutSymbolsFromRoot:root];
+        for (NSString* cn in [stamps.allKeys sortedArrayUsingSelector:@selector(compare:)])
+            {
+            XTIRSymbol* st = [XTIRSymbol dataGlobalWithName:stamps[cn]
                                                        type:[XTIRType u8Type]
                                                    volatile:NO
                                                     escapes:YES
@@ -1445,6 +1476,7 @@ static NSString* libraryAbiId(NSString* output)
         if (t.type == XTTokenIdentifier && t.value)
             [named addObject:t.value];
     NSMutableSet<NSString*>* done = [NSMutableSet set];
+    NSMutableSet<NSString*>* doneClasses = [NSMutableSet set];
     NSMutableArray<XTASTNode*>* added = [NSMutableArray array];
     for (NSUInteger li = 0; li < libJsons.count && li < libPaths.count; li++)
         {
@@ -1453,15 +1485,31 @@ static NSString* libraryAbiId(NSString* output)
         if ([stem hasPrefix:@"lib"])
             stem = [stem substringFromIndex:3];
         stem = stem.stringByDeletingPathExtension;
+        // Each library global it names (#1635), then each library class (#1784).
+        NSMutableArray<NSArray<NSString*>*>* refs = [NSMutableArray array];
         for (NSString* g in [types.allKeys sortedArrayUsingSelector:@selector(compare:)])
+            if ([named containsObject:g] && ![done containsObject:g])
+                {
+                [done addObject:g];
+                [refs addObject:@[ [XTInterfaceImporter globalAbiSymbol:g type:types[g]],
+                                   [@"__xcc_gabi_ref_" stringByAppendingString:g] ]];
+                }
+        NSDictionary* root = [NSJSONSerialization JSONObjectWithData:[libJsons[li] dataUsingEncoding:NSUTF8StringEncoding]
+                                                             options:0
+                                                               error:NULL];
+        NSDictionary<NSString*, NSString*>* stamps = [XTInterfaceImporter classLayoutSymbolsFromRoot:root];
+        for (NSString* c in [stamps.allKeys sortedArrayUsingSelector:@selector(compare:)])
+            if ([named containsObject:c] && ![doneClasses containsObject:c])
+                {
+                [doneClasses addObject:c];
+                [refs addObject:@[ stamps[c], [@"__xcc_clay_ref_" stringByAppendingString:c] ]];
+                }
+        for (NSArray<NSString*>* r in refs)
             {
-            if (![named containsObject:g] || [done containsObject:g])
-                continue;
-            [done addObject:g];
-            NSString* sym = [XTInterfaceImporter globalAbiSymbol:g type:types[g]];
-            NSString* src = [NSString stringWithFormat:@"extern u8 %@;\nstatic pointer __xcc_gabi_ref_%@ = (pointer)&%@;\n",
-                                                       sym, g, sym];
-            XTLexer* lexer = [[XTLexer alloc] initWithSource:src filename:@"<global-abi>" diagnostics:_diagnostics];
+            NSString* sym = r[0];
+            NSString* src = [NSString stringWithFormat:@"extern u8 %@;\nstatic pointer %@ = (pointer)&%@;\n",
+                                                       sym, r[1], sym];
+            XTLexer* lexer = [[XTLexer alloc] initWithSource:src filename:@"<library-abi>" diagnostics:_diagnostics];
             XTParser* parser = [[XTParser alloc] initWithTokens:[lexer tokenise] typeTable:tt diagnostics:_diagnostics];
             parser.defaultPointerPlacement = arm64 ? XTPointerPlacementMain : XTPointerPlacementHeap;
             XTProgramNode* synth = [parser parse];
@@ -3421,6 +3469,11 @@ static NSString* libraryAbiId(NSString* output)
     // Instructions an optimisation pass makes later carry no location of their
     // own; they must not take the last statement's.
     [XTIRDbgLoc setCurrent:nil];
+    // The interface's slots and C imports, final now the lowering is done:
+    // the load-time checks below read this module's interface (#1784).
+    _cLibraryImports = cImportNames;
+    _protocolSlots = sema.protocolMethodSlotsForExport;
+    _virtualMethodSlots = sema.virtualSlotByLabel;
     if (mod && !_diagnostics.hasFatalError &&
         ![self shareStdlibStateIn:mod program:ast libPaths:xtcLibPaths libJsons:xtcLibJsons libraryBuild:_options.emitLib])
         return nil;
@@ -3454,9 +3507,6 @@ static NSString* libraryAbiId(NSString* output)
     [_diagnostics printAll];
 
     _analyzedProgram = ast; // expose for --emit-lib interface serialisation
-    _cLibraryImports = cImportNames;
-    _protocolSlots = sema.protocolMethodSlotsForExport;
-    _virtualMethodSlots = sema.virtualSlotByLabel;
     return mod;
     }
 @end

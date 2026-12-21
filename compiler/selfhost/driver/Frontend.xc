@@ -2010,7 +2010,8 @@ class FeOptions
                     sym.setAttr(String.withCString("exported"), true);
                 else if (!vtab && sym.isExtern() && o.target().equals(String.withCString("win64"))
                          && (libGlobals.contains((Hashable*)sym.name())
-                             || sym.name().hasPrefix(String.withCString("__xcc_global_abi_"))))
+                             || sym.name().hasPrefix(String.withCString("__xcc_global_abi_"))
+                             || sym.name().hasPrefix(String.withCString("__xcc_class_layout_"))))
                     sym.setAttr(String.withCString("dllimport"), true);
                 }
             // Each public global's load-time check (#1635): a byte the
@@ -2119,6 +2120,7 @@ class FeOptions
             if (o.abiId() != (String*)0)
                 j = IfaceWrite.withAbi(j, o.abiId());
             o.setIfaceJson(j);
+            Frontend.addClassLayoutStamps(mod, o, j);
             Array* pw = IfaceWrite.pureWritten();
             for (u32 k = (u32)0; pw != (Array*)0 && o.abiId() != (String*)0 && k < pw.count(); k = k + (u32)1)
                 Frontend.addPureMarker(mod, Frontend.pureMarker(o.abiId(), (String*)pw.get(k)));
@@ -2128,6 +2130,31 @@ class FeOptions
             }
 
         return mod;
+        }
+
+    // Each exported class's layout check (#1784): a byte under the name
+    // IfaceImport.classLayoutSymbols gives it from the interface `j`, which a
+    // client that names the class refers to. Every module with an interface
+    // defines them, an object (-c) too.
+    static void addClassLayoutStamps(IRModule* mod, FeOptions* o, String* j)
+        {
+        String* lcpu = layoutRow(o).cpu();
+        if (mod != (IRModule*)0
+            && (lcpu.equals(String.withCString("arm64")) || lcpu.equals(String.withCString("x86_64"))
+                || lcpu.equals(String.withCString("wasm32"))))
+            {
+            Map* stamps = IfaceImport.classLayoutSymbols(JsonParser.parse(j));
+            Array* cn = stamps.allKeys().sorted();
+            for (u32 k = (u32)0; k < cn.count(); k = k + (u32)1)
+                {
+                IRSymbol* st = IRSymbol.dataGlobal((String*)stamps.get((Hashable*)cn.get(k)), String.withCString("U8"));
+                Array* one = new Array();
+                one.add((Object*)Number.with((u32)1));
+                st.setBytes(one);
+                st.setAttr(String.withCString("exported"), true);
+                mod.addSym(st);
+                }
+            }
         }
 
     // The marker a library defines while its function or method `sym` is pure
@@ -2760,14 +2787,16 @@ String* libraryAbiId(String* output)
     return id.byteLength() > (u32)0 ? id : (String*)0;
 }
 
-// A client's half of a public global's load-time check (#1635): for each
-// library global the unit's source names (an identifier token), an `extern`
-// of the symbol the
-// library defines for it (IfaceImport.globalAbiSymbol, from the type the
-// interface gives it) and a static reference to it, so the loader binds it
-// and refuses a library whose global changed type. Only the globals the unit
-// names: a change to another breaks nothing. The targets injectClassAbi
-// serves; on wasm32 the reference is an import from the library's package.
+// A client's half of the load-time checks of a library's globals (#1635)
+// and classes (#1784): for each library global or class the unit's source
+// names (an identifier token), an `extern` of the symbol the library defines
+// for it (IfaceImport.globalAbiSymbol, from the type the interface gives the
+// global; IfaceImport.classLayoutSymbols, from the class's record) and a
+// static reference to it, so the loader binds it and refuses a library whose
+// global changed type or whose class changed layout. Only what the unit
+// names: a change to anything else breaks nothing. The targets
+// injectClassAbi serves; on wasm32 the reference is an import from the
+// library's package.
 void injectGlobalAbi(Node* program, FeOptions* o, Array* ifaces, Array* tokens)
 {
     String* cpu = layoutRow(o).cpu();
@@ -2782,6 +2811,7 @@ void injectGlobalAbi(Node* program, FeOptions* o, Array* ifaces, Array* tokens)
             named.add((Hashable*)t.value());
         }
     Set* done = new Set();
+    Set* doneClasses = new Set();
     for (u32 i = (u32)0; i < ifaces.count(); i = i + (u32)1)
         {
         IfaceImport* im = (IfaceImport*)ifaces.get(i);
@@ -2792,22 +2822,40 @@ void injectGlobalAbi(Node* program, FeOptions* o, Array* ifaces, Array* tokens)
             if (!named.contains((Hashable*)g) || done.contains((Hashable*)g))
                 continue;
             done.add((Hashable*)g);
-            String* sym = IfaceImport.globalAbiSymbol(g, im.globalType(g));
-            String* src = String.withFormat("extern u8 %s;\nstatic pointer __xcc_gabi_ref_%s = (pointer)&%s;\n",
-                                            sym.cString(), g.cString(), sym.cString());
-            Lexer* lex = Lexer.with(src, String.withCString("<global-abi>"));
-            Parser* parser = Parser.with(lex.tokenise());
-            Node* synth = parser.parse();
-            for (u32 k = (u32)0; synth != (Node*)0 && k < synth.kidCount(); k = k + (u32)1)
-                {
-                Node* n = synth.kid(k);
-                // SYNTH: the compiler's, not part of the module's interface.
-                n.addFlag((u32)NF_SYNTH);
-                if (n.hasFlag((u32)NF_EXTERN) && im.pkg() != (String*)0)
-                    n.setPkg(im.pkg());
-                program.add(n);
-                }
+            injectStampRef(program, im, IfaceImport.globalAbiSymbol(g, im.globalType(g)),
+                           String.withFormat("__xcc_gabi_ref_%s", g.cString()));
             }
+        // …and each library class it names (#1784): the class's layout check.
+        Array* cs = im.classStamps().allKeys().sorted();
+        for (u32 j = (u32)0; j < cs.count(); j = j + (u32)1)
+            {
+            String* c = (String*)cs.get(j);
+            if (!named.contains((Hashable*)c) || doneClasses.contains((Hashable*)c))
+                continue;
+            doneClasses.add((Hashable*)c);
+            injectStampRef(program, im, (String*)im.classStamps().get((Hashable*)c),
+                           String.withFormat("__xcc_clay_ref_%s", c.cString()));
+            }
+        }
+}
+
+// `extern u8 <sym>;` and a static reference to it, the compiler's own, in the
+// library's package on wasm32.
+void injectStampRef(Node* program, IfaceImport* im, String* sym, String* ref)
+{
+    String* src = String.withFormat("extern u8 %s;\nstatic pointer %s = (pointer)&%s;\n",
+                                    sym.cString(), ref.cString(), sym.cString());
+    Lexer* lex = Lexer.with(src, String.withCString("<library-abi>"));
+    Parser* parser = Parser.with(lex.tokenise());
+    Node* synth = parser.parse();
+    for (u32 k = (u32)0; synth != (Node*)0 && k < synth.kidCount(); k = k + (u32)1)
+        {
+        Node* n = synth.kid(k);
+        // SYNTH: the compiler's, not part of the module's interface.
+        n.addFlag((u32)NF_SYNTH);
+        if (n.hasFlag((u32)NF_EXTERN) && im.pkg() != (String*)0)
+            n.setPkg(im.pkg());
+        program.add(n);
         }
 }
 

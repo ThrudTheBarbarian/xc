@@ -57,6 +57,15 @@ for each other.
 A library whose interface names no layout was built by an older xcc, and a program that
 imports it is refused when it is built: rebuild the library with the same compiler.
 
+Each class is checked too. A library defines a symbol for every class it exports,
+`__xcc_class_layout_<name>_<hash>`, where the hash covers the class's fields (names and
+types, in order), its methods in order with their parameter and result types, which fix
+its method slots, and its parent chain within the library. A program refers to the symbol of each library class
+it names: one it creates, subclasses, or reaches the fields or methods of. When a newer
+build of the library changes such a class, the loader refuses the program, naming the
+symbol, instead of letting it reach the class through the old layout. A change to a class
+the program does not use breaks nothing.
+
 ## What crosses the boundary
 
 A library can export:
