@@ -204,15 +204,23 @@ def table_c(results):
     return "\n".join(lines)
 
 
+def own_home(xcc):
+    """-H for a compiler: an installed one (/opt/xcc) knows its own; one in a
+    source tree (<tree>/compiler/bin/<os>/xcc-xc) gets that tree's compiler
+    directory. Not this checkout's: --compare's old compiler took this tree's
+    runtime with it, and measured the new runtime twice."""
+    if xcc.startswith("/opt/xcc/"):
+        return []
+    return ["-H", os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(xcc))))]
+
+
 def build(name, arch, out, xcc=None):
     """Build a benchmark with xcc (--compare's old compiler), else --xcc's,
     else the shipped one."""
     if xcc:
-        home = [] if xcc.startswith("/opt/xcc/") else ["-H", os.path.join(common.REPO, "compiler")]
-        cmd = [xcc] + home + ["-O3"] + common.bench_flags(xcc)
+        cmd = [xcc] + own_home(xcc) + ["-O3"] + common.bench_flags(xcc)
     elif XCC:
-        home = [] if XCC.startswith("/opt/xcc/") else ["-H", os.path.join(common.REPO, "compiler")]
-        cmd = [XCC] + home + ["-O3"] + common.bench_flags(XCC)
+        cmd = [XCC] + own_home(XCC) + ["-O3"] + common.bench_flags(XCC)
     else:
         cmd = [common.xcc_path()] + common.xcc_home_args() + ["-O3"] + common.bench_flags()
     if arch:

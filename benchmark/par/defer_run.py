@@ -5,7 +5,7 @@ block, then a read: what deferring costs with nothing to hide), chain (two
 dependent blocks, then a read), overlap (one block, host work, then a read) and
 indep (two independent blocks).
 
-  defer_run.py [--machines mac,linuxgpu,linux,pi] [--sizes 1048576,16777216]
+  defer_run.py [--machines mac,linuxgpu,linux,pi,windows] [--sizes 1048576,16777216]
                [--compare OLD_XCC] [--xcc NEW_XCC]
 
 Without --compare, each pattern runs with XC_PAR_DEFER=0 and =1 alternately on
@@ -42,6 +42,7 @@ MACHINES = {
                                                    "vulkan": {"XC_PAR": "gpu", "XC_PAR_GPU": "vulkan"}}),
     "linux": ("XTC_LINUX_HOST", "x86_64", {"vulkan": {"XC_PAR": "gpu"}}),
     "pi": ("XTC_LINUX_ARM64_HOST", "arm64-linux", {"vulkan": {"XC_PAR": "gpu"}}),
+    "windows": ("XTC_WIN_GPU_HOST", "win64", {"vulkan": {"XC_PAR": "gpu", "XC_PAR_GPU": "vulkan"}}),
 }
 
 
@@ -52,6 +53,15 @@ def run_here(cmd, env):
     e.update(env)
     r = subprocess.run(cmd.split(), capture_output=True, text=True, env=e)
     return parrun.parse(r.stdout)
+
+
+def run_windows(host, cmd, env):
+    """run.py's run_windows, for a command with arguments: the program's path
+    quoted, its arguments after it."""
+    exe, _, args = cmd.partition(" ")
+    sets = "".join("$env:%s='%s'; " % kv for kv in env.items())
+    r = subprocess.run(["ssh", host, "%s& '%s' %s" % (sets, exe, args)], capture_output=True, text=True)
+    return parrun.parse(r.stdout.replace("\r", ""))
 
 
 def args_runner(runner, binary, pattern, n, rounds):
@@ -91,9 +101,17 @@ def main():
         builds = {}
         for which, xcc in (("new", None),) + ((("old", old_xcc),) if old_xcc else ()):
             exe = os.path.join(work, "defer.%s.%s" % (m, which))
+            if arch == "win64":
+                exe += ".exe"
+                parrun.build("defer", arch, exe, xcc)
+                subprocess.run(["scp", "-q", exe, "%s:defer-%s.exe" % (host, which)], check=True)
+                builds[which] = ".\\defer-%s.exe" % which
+                continue
             parrun.build("defer", arch, exe, xcc)
             builds[which] = parrun.stage(host, exe, "defer", which, xcc or common.xcc_path()) if host else exe
-        runner = run_here if not host else (lambda b, e, h=host: parrun.run_linux(h, b, e))
+        runner = (run_here if not host else
+                  (lambda b, e, h=host: run_windows(h, b, e)) if arch == "win64" else
+                  (lambda b, e, h=host: parrun.run_linux(h, b, e)))
         for dev, denv in devices.items():
             for n in sizes:
                 rounds = 10 if n <= (1 << 21) else 3
