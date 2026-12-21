@@ -65,6 +65,10 @@ Everything since 1.1.
   object count, the nesting depth and each collection. A class written for
   such input adopts the new `SecureCodable` protocol. `decodeI8`, `decodeU8`,
   `decodeI16` and `decodeU16` (and their `encode…` partners) are new too.
+- **`Process.run`: start another program and wait for it** (#1792). It
+  takes the program's name or path and its arguments, and returns its exit
+  status, 128 + the signal that ended it, or -1 when it could not be
+  started. macOS and Linux.
 
 ## Version 1.1 — C in the browser, constant-time code, pointers into arrays of instances, and a checked library ABI
 
