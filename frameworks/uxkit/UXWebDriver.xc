@@ -35,6 +35,8 @@
 #import "UXHTMLView.xc"    // a sandboxed <iframe> on the page shows it
 #import "UXPrint.xc"       // printing, through a frame of the same kind
 #import "UXSpellCheck.xc"  // the on-device web spell checker (#1523)
+#import "Bundle.xc"       // the spelling dictionary fetched and cached by Foundation (#1769)
+#import "Data.xc"
 #import "NotificationCenter.xc"
 #import "Array.xc"
 
@@ -138,7 +140,9 @@ i32 gWebDark;
 bool gWebMotionKnown; // the page has reported prefers-reduced-motion (ring type 41): gWebMotion is it
 i32 gWebMotion;
 i32 gWebSpellConfigured; // UXSpelling.setWebDictionary asked for a dictionary
-i32 gWebSpellState;      // 0 loading, 1 ready, -1 failed (ring 45 from the page)
+i32 gWebSpellState;      // 0 loading, 1 ready, -1 failed
+Data* gWebSpellData;     // the dictionary bytes once loaded (owned until the next request)
+i32 gWebSpellSeq;        // ignores a superseded request's answer
 
 class UXWebDriver : Object<UXViewDriver>
     {
@@ -1958,12 +1962,42 @@ class UXWebDriver : Object<UXViewDriver>
         // own checker is off and the worker's word list takes over (#1523)
         return gWebSpellConfigured != (i32)0 ? (i32)0 : (i32)1;
         }
-    // On-device web spelling (#1523): the page fetches and caches the dictionary; the worker checks.
+    // On-device web spelling (#1523): Foundation's Bundle fetches and caches the dictionary (the
+    // browser's IndexedDB on wasm32); the worker checks it.  The version is carried as a URL fragment
+    // so a new dictionary has its own cache entry while the request path is unchanged.
     void spellWebStart(u8* lang, u8* url, u8* version)
         {
         gWebSpellConfigured = (i32)1;
         gWebSpellState = (i32)0;
-        ux_spell_web_start(lang, url, version);
+        gWebSpellData = (Data*)0;
+        UXSpellCheck.webStateChanged();
+        gWebSpellSeq = gWebSpellSeq + (i32)1;
+        i32 seq = gWebSpellSeq;
+        String* name = String.withCString(lang);
+        String* ext = String.withCString("txt");
+        String* src = String.withCString(url);
+        if (version != (u8*)0 && version[0] != (u8)0)
+            {
+            src = src.appending(String.withCString("#")).appending(String.withCString(version));
+            }
+        Bundle.main().dataForResourceWithSourceUrl(name, ext, src, block void(u32 status, Data* data) {
+            if (seq != gWebSpellSeq)
+                {
+                return;
+                }
+            if (status == (u32)200 && data != (Data*)0)
+                {
+                gWebSpellData = data;
+                gWebSpellState = (i32)1;
+                }
+            else
+                {
+                gWebSpellData = (Data*)0;
+                gWebSpellState = (i32)-1;
+                }
+            UXSpellCheck.webStateChanged();
+            NotificationCenter.shared().post(String.withCString((u8*)"UXSpellAvailabilityDidChange"), (Object*)0);
+            });
         }
     i32 spellWebConfigured(void)
         {
@@ -1975,11 +2009,25 @@ class UXWebDriver : Object<UXViewDriver>
         }
     i32 spellWebSize(void)
         {
-        return ux_spell_web_size();
+        return gWebSpellData == (Data*)0 ? (i32)0 : (i32)gWebSpellData.length();
         }
     i32 spellWebRead(u8* out, i32 cap)
         {
-        return ux_spell_web_read(out, cap);
+        if (gWebSpellData == (Data*)0 || out == (u8*)0 || cap <= (i32)0)
+            {
+            return (i32)-1;
+            }
+        u8* b = gWebSpellData.bytes();
+        i32 n = (i32)gWebSpellData.length();
+        if (n > cap)
+            {
+            n = cap;
+            }
+        for (i32 i = (i32)0; i < n; i = i + (i32)1)
+            {
+            out[i] = b[i];
+            }
+        return n;
         }
     i32 textViewSetSpellMarks(i32 handle, i32 node, i32* ranges, i32 n)
         {
@@ -2805,12 +2853,34 @@ class UXWebDriver : Object<UXViewDriver>
             uxMenuWillOpen(r[1]);
             ev.kind = (u8)UXEventNone;
             }
-        else if (t == (i32)45)
+        else if (t == (i32)46)
             {
-            // the page's spelling dictionary loaded (a = 1 ready, -1 failed): the menu items enable
-            gWebSpellState = r[1];
-            UXSpellCheck.webStateChanged();
-            NotificationCenter.shared().post(String.withCString((u8*)"UXSpellAvailabilityDidChange"), (Object*)0);
+            // Foundation Bundle's worker answer: id, kind (0 cache, 1 fetch), token, status/found,
+            // size.  Pull the bytes from the page and hand them to the waiting Bundle completion.
+            i32 id = r[1];
+            i32 kind = r[2];
+            u32 tok = (u32)r[3];
+            u32 status = (u32)r[4];
+            i32 size = r[5];
+            u8* buf = (u8*)0;
+            if (size > (i32)0 && size <= (i32)64000000)
+                {
+                buf = new u8[(u32)size];
+                if (ux_web_bundle_take(id, &buf[0], size) != size)
+                    {
+                    delete buf;
+                    buf = (u8*)0;
+                    size = (i32)0;
+                    }
+                }
+            if (kind == (i32)0)
+                {
+                _xt_bundle_cache_done(tok, status != (u32)0 ? (u32)1 : (u32)0, buf, (u32)size);
+                }
+            else
+                {
+                _xt_browser_dispatch(tok, status, buf, (u32)size);
+                }
             ev.kind = (u8)UXEventNone;
             }
         else if (t == (i32)41)

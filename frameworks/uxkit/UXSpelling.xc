@@ -48,9 +48,10 @@ class UXSpelling : Object
         return UXTextView.spellingAllowed();
         }
     // The web's on-device checker (#1523): ask for a word list at url (UTF-8, one word per line or
-    // whitespace separated; '#' comments).  The page fetches and caches it (version replaces a cached
-    // copy); checking runs in the worker, and nothing about the text leaves the device.  It becomes
-    // available once the dictionary is loaded.  Where the backend has no such checker, nothing happens.
+    // whitespace separated; '#' comments).  Foundation's Bundle fetches and caches it (IndexedDB on
+    // the web; version gives it its own cached copy).  Checking runs in the worker, and nothing
+    // about the text leaves the device.  It becomes available once the dictionary is loaded.  Where
+    // the backend has no such checker, nothing happens.
     static void setWebDictionary(u8* lang, u8* url, u8* version)
         {
         UXSpellCheck.setWebDictionary(lang, url, version);

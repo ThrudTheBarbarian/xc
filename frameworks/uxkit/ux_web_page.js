@@ -622,66 +622,55 @@
     if (typeof Notification === 'undefined') return ring(25, 3);
     Notification.requestPermission().then((p) => ring(25, permOf(p)), () => ring(25, 2));
   };
-  // ON-DEVICE SPELLING (#1523): the dictionary a word-list URL names, fetched from the app's origin
-  // (or the configured URL) and cached in IndexedDB with its version.  No text is sent anywhere; the
-  // worker checks against these words.
-  const spell = { lang: '', url: '', version: '', state: 0, text: null, bytes: null };
-  const spellDb = () => new Promise((resolve, reject) => {
+  // Foundation Bundle's fetch/cache in the worker run loop: the page does the async IndexedDB
+  // lookup and fetch, keeps the answer under the worker's id, and wakes it with ring type 46 (id,
+  // kind 0 cache / 1 fetch, token, status/found, size).  The worker then pulls the bytes with
+  // xccRequest('uxBundleTake'), synchronously from `bundleAnswers`, into its own buffer.
+  const bundleAnswers = new Map();
+  const bundleDb = () => new Promise((resolve, reject) => {
     let rq;
-    try { rq = indexedDB.open('uxkit-spelling', 1); } catch (e) { reject(e); return; }
-    rq.onupgradeneeded = () => { const d = rq.result; if (!d.objectStoreNames.contains('dict')) d.createObjectStore('dict'); };
+    try { rq = indexedDB.open('xcc-cache', 1); } catch (e) { reject(e); return; }
+    rq.onupgradeneeded = () => {
+      const d = rq.result;
+      if (!d.objectStoreNames.contains('resources')) d.createObjectStore('resources');
+    };
     rq.onsuccess = () => resolve(rq.result);
     rq.onerror = () => reject(rq.error);
   });
-  const spellStart = (q) => {
-    spell.lang = q.lang || ''; spell.url = q.url || ''; spell.version = q.version || '';
-    spell.state = 0; spell.text = null; spell.bytes = null;
-    const key = spell.lang;
-    (async () => {
-      try {
-        if (!spell.url) throw new Error('no dictionary URL');
-        let rec = null;
-        if (typeof indexedDB !== 'undefined') {
-          try {
-            const db = await spellDb();
-            rec = await new Promise((res, rej) => {
-              const rq = db.transaction('dict', 'readonly').objectStore('dict').get(key);
-              rq.onsuccess = () => res(rq.result || null); rq.onerror = () => rej(rq.error);
-            });
-            if (rec && rec.version !== spell.version) rec = null;
-          } catch (e) { rec = null; }
-        }
-        if (!rec) {
-          const resp = await fetch(spell.url, { cache: 'no-store' });
-          if (!resp.ok) throw new Error('HTTP ' + resp.status);
-          rec = { version: spell.version, text: await resp.text() };
-          if (typeof indexedDB !== 'undefined') {
-            try {
-              const db = await spellDb();
-              await new Promise((res, rej) => {
-                const tx = db.transaction('dict', 'readwrite'); tx.objectStore('dict').put(rec, key);
-                tx.oncomplete = () => res(); tx.onerror = () => rej(tx.error);
-              });
-            } catch (e) { /* cache best-effort */ }
-          }
-        }
-        spell.text = rec.text; spell.bytes = enc.encode(spell.text); spell.state = 1; ring(45, 1);
-      } catch (e) { spell.state = -1; ring(45, -1); }
-    })();
-    return 1;
+  const bundleCacheGet = (q) => {
+    const done = (v) => {
+      const b = v ? new Uint8Array(v) : null;
+      bundleAnswers.set(q.id, b);
+      ring(46, q.id, 0, q.tok, b ? 1 : 0, b ? b.length : 0);
+    };
+    if (typeof indexedDB === 'undefined') { done(null); return; }
+    bundleDb().then((d) => new Promise((res, rej) => {
+      const rq = d.transaction('resources', 'readonly').objectStore('resources').get(q.key);
+      rq.onsuccess = () => res(rq.result || null); rq.onerror = () => rej(rq.error);
+    })).then(done, () => done(null));
   };
-  const spelling = (q) => {
-    if (!q) return -1;
-    if (q.op === 'start') return spellStart(q);
-    if (q.op === 'status') return spell.state;
-    if (q.op === 'size') return spell.bytes ? spell.bytes.length : 0;
-    if (q.op === 'read') {
-      if (!spell.bytes) return -1;
-      const n = Math.min(spell.bytes.length, q.sab.byteLength);
-      new Uint8Array(q.sab).set(spell.bytes.subarray(0, n));
-      return n;
-    }
-    return -1;
+  const bundleCachePut = (q) => {
+    if (typeof indexedDB === 'undefined') return;
+    bundleDb().then((d) => new Promise((res, rej) => {
+      const tx = d.transaction('resources', 'readwrite');
+      tx.objectStore('resources').put(q.bytes, q.key);
+      tx.oncomplete = () => res(); tx.onerror = () => rej(tx.error);
+    })).catch(() => {});
+  };
+  const bundleFetchDo = (q) => {
+    fetch(q.url).then(async (r) => {
+      const b = new Uint8Array(await r.arrayBuffer());
+      bundleAnswers.set(q.id, b);
+      ring(46, q.id, 1, q.tok, r.status, b.length);
+    }).catch(() => ring(46, q.id, 1, q.tok, 0, 0));
+  };
+  const bundleTake = (q) => {
+    const b = bundleAnswers.get(q.id);
+    if (!b) return -1;
+    const n = Math.min(b.length, q.sab.byteLength);
+    new Uint8Array(q.sab).set(b.subarray(0, n));
+    bundleAnswers.delete(q.id);
+    return n;
   };
   // the worker's pulls of a picked file: its name, its size, its bytes (into the request's buffer)
   const prevReq = globalThis.xccOnRequest;
@@ -694,7 +683,6 @@
       return enc.length;
     }
     if (req && req.kind === 'uxTv') return textView(req.payload);
-    if (req && req.kind === 'uxSpell') return spelling(req.payload);
     if (req && req.kind === 'uxClipTest') return clipTest(req.payload);
     if (req && req.kind === 'uxField') return fieldAnswer(req.payload);
     if (req && req.kind === 'uxHtml') return htmlView(req.payload);
@@ -707,6 +695,7 @@
       picked.delete(req.payload.token);
       return f.bytes.length;
     }
+    if (req && req.kind === 'uxBundleTake') return bundleTake(req.payload);
     return prevReq ? prevReq(req) : 0;
   };
 
@@ -1873,8 +1862,7 @@
   const clipSetText = (t) => { clipText = String(t); };
   globalThis.uxPage = { notify, camera, notifyAsk, menu: build, menuState: state, fullscreen, close, openTitle: show, onPick: null,
                         popup, closePopup, onPopupPick: null, alert, onAlert: null, download, openFile, pickColor,
-                        textView, htmlView, acc, announce, tips, tipAt, clipOn: clipSetOn, clipText: clipSetText, clipTest,
-                        spelling };
+                        textView, htmlView, acc, announce, tips, tipAt, clipOn: clipSetOn, clipText: clipSetText, clipTest };
   // The worker's posts (the loader forwards them here).
   const prev = globalThis.xccOnMessage;
   globalThis.xccOnMessage = (p) => {
@@ -1919,6 +1907,9 @@
     else if (p && p.uxMenu !== undefined) build(p.uxMenu);
     else if (p && p.uxMenuState) state(p.uxMenuState);
     else if (p && p.uxFullscreen !== undefined) fullscreen(p.uxFullscreen);
+    else if (p && p.uxBundleCacheGet) bundleCacheGet(p.uxBundleCacheGet);
+    else if (p && p.uxBundleCachePut) bundleCachePut(p.uxBundleCachePut);
+    else if (p && p.uxBundleFetch) bundleFetchDo(p.uxBundleFetch);
     else if (prev) prev(p);
   };
 })();

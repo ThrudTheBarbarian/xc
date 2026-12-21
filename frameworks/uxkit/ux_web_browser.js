@@ -128,11 +128,6 @@
     if (globalThis.uxPage && globalThis.uxPage.textView) return globalThis.uxPage.textView(q);
     return -1;
   };
-  const spellAsk = (q) => {
-    if (globalThis.xccRequest && globalThis.xccPost) return globalThis.xccRequest('uxSpell', q);
-    if (globalThis.uxPage && globalThis.uxPage.spelling) return globalThis.uxPage.spelling(q);
-    return -1;
-  };
   // the page's <input> over a text field, asked for its selection and edits (ux_web_page.js 'uxField')
   const fieldAsk = (q) => {
     if (globalThis.xccRequest && globalThis.xccPost) return globalThis.xccRequest('uxField', q);
@@ -679,16 +674,6 @@
       const m = I32(), ranges = [];
       for (let i = 0; i < n * 2; i++) ranges.push(m[(p >>> 2) + i]);
       return tvAsk({ op: 'spellmarks', id: win * 4096 + node, ranges });
-    },
-    ux_spell_web_start: (lp, up, vp) => spellAsk({ op: 'start', lang: cstr(lp), url: cstr(up), version: cstr(vp) }),
-    ux_spell_web_status: () => spellAsk({ op: 'status' }),
-    ux_spell_web_size: () => spellAsk({ op: 'size' }),
-    ux_spell_web_read: (bp, cap) => {
-      const sab = tvBuf(Math.max(cap, 1));
-      const n = spellAsk({ op: 'read', sab });
-      if (n < 0) return -1;
-      U8().set(new Uint8Array(sab).subarray(0, n), bp >>> 0);
-      return n;
     },
     // the app's spelling policy, for the page's own fields: 1 accepts the browser's checker (UXSpelling)
     ux_spell_policy: (open) => tvAsk({ op: 'spellPolicy', open }),
@@ -1286,5 +1271,34 @@
     return 1;
   };
 
-  globalThis.xccImports = Object.assign(globalThis.xccImports || {}, { env });
+  // Foundation Bundle's fetch/cache in the worker run loop: the worker is blocked in the ring while
+  // the app runs, so the page (which has an event loop) does the IndexedDB lookup and fetch, and
+  // answers through the ring as type 46 (id, kind 0 cache / 1 fetch, token, status/found, size);
+  // the driver then pulls the bytes from the page with ux_web_bundle_take.  A plain page keeps the
+  // loader's own Promise-based browser package, which runs there.
+  env.ux_web_bundle_take = (id, out, cap) => {
+    if (!globalThis.xccRequest) return -1;
+    const sab = new SharedArrayBuffer(Math.max(cap, 1));
+    const n = globalThis.xccRequest('uxBundleTake', { id, sab });
+    if (n < 0) return -1;
+    U8().set(new Uint8Array(sab).subarray(0, n), out >>> 0);
+    return n;
+  };
+  const xccImp = globalThis.xccImports = Object.assign(globalThis.xccImports || {}, { env });
+  if (typeof importScripts === 'function') {
+    const btake = (p, n) => new TextDecoder().decode(U8().subarray(p >>> 0, (p >>> 0) + n));
+    let bundleSeq = 0;
+    xccImp.browser = Object.assign(xccImp.browser || {}, {
+      _b_cache_get: (tok, kp, kn) => {
+        globalThis.xccPost({ uxBundleCacheGet: { id: ++bundleSeq, tok, key: btake(kp, kn) } });
+      },
+      _b_cache_put: (kp, kn, p, n) => {
+        globalThis.xccPost({ uxBundleCachePut: { key: btake(kp, kn),
+                                                  bytes: U8().slice(p >>> 0, (p >>> 0) + n) } });
+      },
+      _b_fetch: (tok, url, n) => {
+        globalThis.xccPost({ uxBundleFetch: { id: ++bundleSeq, tok, url: btake(url, n) } });
+      },
+    });
+  }
 })();

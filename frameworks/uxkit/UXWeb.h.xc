@@ -52,6 +52,7 @@ extern void ux_menu_set(u8* json, i32 len);
 extern i32 ux_field_overlay_show(i32 win, i32 token, i32 x, i32 y, i32 w, i32 h, u8* text, i32 secure, i32 cap);
 extern void ux_field_overlay_hide(i32 token);
 extern void ux_web_download(u8* name, u8* mime, u8* bytes, i32 n); // UXWorkspace.openFile: the browser downloads the bytes as name
+extern i32 ux_web_bundle_take(i32 id, u8* out, i32 cap); // Foundation Bundle worker bridge: the page's bytes for request id
 extern void ux_field_set_placeholder(i32 token, u8* text); // the field's placeholder on the page's <input> ("" none)
 // That <input>'s selection in code points, set, and typed over: 1 when the page's input for this token
 // answered, 0 when there is none (the toolkit keeps the field's selection then).
@@ -90,12 +91,7 @@ extern i32 ux_tv_set_editable(i32 win, i32 node, i32 on);
 extern i32 ux_tv_set_embedded(i32 win, i32 node, i32 on);
 extern i32 ux_tv_set_spelling(i32 win, i32 node, i32 flags);
 extern i32 ux_tv_spelling(i32 win, i32 node);
-// On-device web spelling (#1523): the page's dictionary cache (ux_web_page.js), and the editor's
-// misspelled-range highlight.
-extern void ux_spell_web_start(u8* lang, u8* url, u8* version);
-extern i32 ux_spell_web_status(void);
-extern i32 ux_spell_web_size(void);
-extern i32 ux_spell_web_read(u8* out, i32 cap);
+// On-device web spelling (#1523): the editor's misspelled-range highlight.
 extern i32 ux_tv_set_spell_marks(i32 win, i32 node, i32* ranges, i32 n);
 extern i32 ux_spell_policy(i32 open);
 // A shortcut being recorded (1): the page's menus take no key press as a shortcut until 0.

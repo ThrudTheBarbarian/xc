@@ -1,8 +1,8 @@
 // UXSpellCheck.xc — the local word list and checking behind the web spell checker (#1523): a word
-// list loaded over the page's own origin (and cached there), checked in the wasm worker so no text
-// leaves the device.  The dictionary is a plain UTF-8 word list, one word per line or whitespace
-// separated, '#' starting a comment; the page may fetch it compressed (HTTP content-encoding), and
-// caches the decoded text beside its version.
+// list fetched and cached through Foundation's Bundle (IndexedDB on the web), then checked in the
+// wasm worker so no text leaves the device.  The dictionary is a plain UTF-8 word list, one word
+// per line or whitespace separated, '#' starting a comment; the HTTP layer may deliver it compressed
+// (content-encoding), and Bundle keeps the decoded bytes.
 #import "Array.xc"
 #import "Map.xc"
 #import "String.xc"
@@ -223,14 +223,14 @@ class UXWordList : Object
         }
     }
 
-// The web's dictionary, in the worker: fetched and cached by the page, checked here.  Nothing about
-// the text is sent anywhere; only the dictionary URL is fetched.
+// The web's dictionary, in the worker: fetched and cached by Foundation's Bundle, checked here.
+// Nothing about the text is sent anywhere; only the dictionary URL is fetched.
 UXWordList* gUXSpellWords;
 
 class UXSpellCheck
     {
 
-    // Ask the page to load lang's dictionary from url (version replaces a cached copy).
+    // Ask Bundle to load lang's dictionary from url (version gives it its own cached copy).
     static void setWebDictionary(u8* lang, u8* url, u8* version)
         {
         gUXSpellWords = (UXWordList*)0;

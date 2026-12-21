@@ -44,7 +44,7 @@ known to run on the device: macOS, Windows and iOS.
   `spellcheck="false"` on its editors and on the fields it shows, whatever the
   app asks, `setOnDeviceOnly(false)` included. The web also has an on-device
   checker of its own: call [`setWebDictionary`](#setwebdictionary) with a word
-  list; the page fetches and caches it, the worker checks against it, and the
+  list; Foundation's `Bundle` fetches and caches it, the worker checks against it, and the
   misspelled words are underlined on the page, with no text sent anywhere. It
   becomes available once the dictionary has loaded.
 - **Android:** the checker is whichever spell-checker service the user has
@@ -125,10 +125,11 @@ changes the setting itself, or when the target changes.
 static void setWebDictionary(u8* lang, u8* url, u8* version)
 ```
 
-The web's on-device dictionary: ask the page for `lang`'s word list at `url`
-(UTF-8, one word per line or whitespace separated, `#` comments). The page
-fetches it, or takes the cached copy when `version` matches, and caches it in
-IndexedDB; the worker checks against it and the page underlines the misspelled
+The web's on-device dictionary: ask for `lang`'s word list at `url`
+(UTF-8, one word per line or whitespace separated, `#` comments). Foundation's
+`Bundle.dataForResourceWithSourceUrl` fetches it, or takes the cached copy when
+`version` matches (cached in IndexedDB on the web); the worker checks against
+it and the page underlines the misspelled
 words. Only the dictionary URL is fetched: no text is sent anywhere. The
 `UXSpellAvailabilityDidChange` notification is posted once it is ready (or
 failed), and the menu's toggles follow it. Where the backend has no such

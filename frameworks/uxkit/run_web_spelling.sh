@@ -1,6 +1,7 @@
 #!/bin/sh
-# run_web_spelling.sh -- the web-spelling gate (#1523): the page fetches and caches a word list, the
-# wasm worker checks text against it, and the editor shows the misspelled range with a CSS highlight.
+# run_web_spelling.sh -- the web-spelling gate (#1523): Foundation Bundle fetches and caches a word
+# list (IndexedDB in the browser), the wasm worker checks text against it, and the editor shows the
+# misspelled range with a CSS highlight.
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
 . "$here/tools/procs.sh"; CHR=
