@@ -69,6 +69,42 @@ The configuration's sizes are fields of the model: `hidden`, `layerCount`,
 `keyHeads`, `valueHeads`, `keyDim`, `valueDim`, `convWidth`, `eps`, `theta`
 and `capacity`.
 
+### withWeights
+```c
+static Qwen35* withWeights(String* config, Map<String, Tensor>* weights, u64 capacity) throws
+```
+The model from the text of its `config.json` and its weights already loaded
+(each shard's [Tensor.load](/compiler/api/tensor/#load), merged into one
+map): `load` without the files. It throws as `load` does.
+
+### loadResources
+```c
+static void loadResources(Bundle* b, String* baseUrl, u64 capacity, block done void(Qwen35*, String*))
+```
+The same files as resources of the [Bundle](/compiler/api/bundle/) `b`:
+`config.json`, then `model.safetensors.index.json` and each shard it names
+(or `model.safetensors` when the index is not found). Each is the bundle's
+installed resource when there is one, else its cached copy, else fetched
+from `baseUrl` + `/` + the file's name and kept in the cache
+([dataForResourceWithSourceUrl](/compiler/api/bundle/#dataforresourcewithsourceurl)). `done` gets the
+model and null, or null and why it could not be loaded. In a browser, where
+a page has no files, this is how a model is loaded; it works the same on
+every target.
+
+It answers as a fetch does: natively on the fetch's thread, so the program
+waits for it; in a browser from the page's event loop after `main` has
+returned (or between `main`'s operations; see
+[RunLoop on wasm32](/compiler/api/runloop/#on-wasm32)), where a `par` block,
+decoding included, can run on WebGPU.
+
+```c
+Qwen35.loadResources(Bundle.main(), String.withCString("https://example.org/qwen"), 4096,
+    block void(Qwen35* m, String* err) {
+        if (m == 0) { Stdio.printf("%s\n", err.cString()); return; }
+        u64 next = Inference.argmax(m.step(42));
+        });
+```
+
 ### What it reads
 
 - `config.json`, or its `text_config` in a multimodal checkpoint

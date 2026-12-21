@@ -71,6 +71,12 @@
 // every element is aligned. wasm32, the Atari ST and the armv7 target read
 // the file into storages of their own (files up to 2 GB there).
 //
+// load(bytes, name) and loadGGUF(bytes, name) take a file's bytes already in
+// memory, as a Bundle resource answers them (on wasm32, where a page has no
+// files, the way to load weights): every target borrows from them as from a
+// mapping, under the same alignment rule, and the bytes stay while a tensor
+// uses them.
+//
 // A loaded tensor is in no par registry, so a par block or tensor
 // expression reading it runs on the CPU; copy() it for a GPU.
 //
@@ -380,6 +386,7 @@ class _TensorFile
     u64 fileSize;  // the file's size in bytes
     i32 handle;    // the open file when it is read, else -1
     u64 at;        // where the next read starts
+    Data* data;    // the bytes base points into when they came as a Data, else null
 
     void init(void)
         {
@@ -387,6 +394,19 @@ class _TensorFile
         fileSize = 0;
         handle = -1;
         at = 0;
+        data = (Data*)0;
+        }
+
+    // A file's bytes already in memory (a Bundle resource, a download): read
+    // where they lie, as a mapping is, the tensors borrowing from them while
+    // they are kept.
+    static _TensorFile* withData(Data* d)
+        {
+        _TensorFile* f = new _TensorFile();
+        f.data = d;
+        f.base = d.bytes();
+        f.fileSize = (u64)d.length();
+        return f;
         }
 
     // The file at `path`, mapped or opened; a TensorError when it cannot be.
@@ -516,7 +536,7 @@ class _TensorFile
     void dealloc(void)
         {
         finish();
-        if (base == (u8*)0)
+        if (base == (u8*)0 || data != (Data*)0)
             return;
 #if OS_windows
         UnmapViewOfFile((pointer)base);
@@ -1851,7 +1871,19 @@ class Tensor
     // starts with the bytes "GGUF"), by name, in the order of their data.
     static Map<String, Tensor>* load(String* path) throws
         {
-        _TensorFile* f = _TensorFile.opened(path);
+        return Tensor._loadFile(_TensorFile.opened(path), path);
+        }
+
+    // The same from a file's bytes already in memory (a Bundle resource, a
+    // download): the tensors borrow from `bytes`, which they keep. `name`
+    // names the file in an error's message.
+    static Map<String, Tensor>* load(Data* bytes, String* name) throws
+        {
+        return Tensor._loadFile(_TensorFile.withData(bytes), name);
+        }
+
+    static Map<String, Tensor>* _loadFile(_TensorFile* f, String* path) throws
+        {
         u64 len = f.fileSize;
         if (len < 8)
             {
@@ -2114,9 +2146,10 @@ class Tensor
             u64 at = start + e.begin;
             u64 size = bits >= 8 ? bits / 8 : 1;
 #if OS_windows || OS_unix
-            bool borrow = f.base != (u8*)0 && at >= 64 && at % size == 0;
+            bool borrow = f.base != (u8*)0 && at >= 64 && (u64)(pointer)(f.base + at) % size == 0;
 #else
-            bool borrow = false;
+            // Elsewhere only a file's bytes in memory (a Data) are borrowed from.
+            bool borrow = f.data != (Data*)0 && at >= 64 && (u64)(pointer)(f.base + at) % size == 0;
 #endif
             if (borrow)
                 t._storage = TensorStorage.borrow(f.base + at, e.count, bits, (pointer)f);
@@ -2150,7 +2183,17 @@ class Tensor
     // metadata, typed.
     static GGUFFile* loadGGUF(String* path) throws
         {
-        _TensorFile* f = _TensorFile.openedAs(path, true);
+        return Tensor._loadGGUFFile(_TensorFile.openedAs(path, true), path);
+        }
+
+    // The same from a file's bytes already in memory, as load(bytes, name).
+    static GGUFFile* loadGGUF(Data* bytes, String* name) throws
+        {
+        return Tensor._loadGGUFFile(_TensorFile.withData(bytes), name);
+        }
+
+    static GGUFFile* _loadGGUFFile(_TensorFile* f, String* path) throws
+        {
         u8 lb[8];
         if (f.fileSize < 8 || !f.read(0, &lb[0], 8) || lb[0] != 'G' || lb[1] != 'G' || lb[2] != 'U' || lb[3] != 'F')
             throw new TensorError(Tensor._ggufMessage(path, String.withCString("not a GGUF file: it does not start with \"GGUF\"")));
@@ -3954,9 +3997,10 @@ class _GGUFReader
             t._spell = _tensor_dtype_spell(e.code);
             }
 #if OS_windows || OS_unix
-        bool borrow = f.base != (u8*)0 && pos >= 64 && pos % size1 == 0;
+        bool borrow = f.base != (u8*)0 && pos >= 64 && (u64)(pointer)(f.base + pos) % size1 == 0;
 #else
-        bool borrow = false;
+        // Elsewhere only a file's bytes in memory (a Data) are borrowed from.
+        bool borrow = f.data != (Data*)0 && pos >= 64 && (u64)(pointer)(f.base + pos) % size1 == 0;
 #endif
         if (borrow)
             t._storage = TensorStorage.borrow(f.base + pos, n, bits, (pointer)f);

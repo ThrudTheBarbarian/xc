@@ -75,6 +75,16 @@ of them; empty when the file has none). Throws a
 [`TensorError`](#tensorerror) for a file that cannot be read or is not a valid
 file of its kind. The file is checked whole before any tensor is made.
 
+```c
+static Map<String, Tensor>* load(Data* bytes, String* name) throws
+```
+The same from a file's bytes already in memory: a
+[Bundle](/compiler/api/bundle/) resource, or a download. `name` names the
+file in an error's message. The tensors use the bytes where they lie, as
+they use a mapped file (an element at an address that is not a multiple of
+its size is copied), and keep `bytes` while any of them is alive. In a
+browser, where a page has no files, this is how weights are loaded.
+
 ### save
 ```c
 static void save(Map<String, Tensor>* tensors, String* path) throws
@@ -366,6 +376,11 @@ static GGUFFile* loadGGUF(String* path) throws
 static GGUFFile* loadGGUF(u8* path) throws
 ```
 The GGUF file at `path`: its tensors, as `load` gives them, and its metadata.
+
+```c
+static GGUFFile* loadGGUF(Data* bytes, String* name) throws
+```
+The same from a file's bytes already in memory, as `load(bytes, name)`.
 
 ```c
 try

@@ -49,6 +49,11 @@
 // in the files as bf16 and are widened to f32 element by element as each
 // product reads them (Inference.linear); the norms, the convolution weights
 // and the decay parameters are copied to f32. Everything is computed in f32.
+//
+// withWeights() takes config.json's text and weights already loaded, and
+// loadResources() fetches the same files as Bundle resources (installed,
+// cached, else fetched from a base URL and kept): the way a page loads a
+// model, as a page has no files.
 // Vision weights and the multi-token prediction head are not read.
 //
 // step(token) runs one position through every layer and returns the logits
@@ -59,6 +64,7 @@
 #import "Tensor.xc"
 #import "JSON.xc"
 #import "Files.xc"
+#import "Bundle.xc"
 
 // One decoder layer: its weights, and the state it carries between
 // positions (the KV cache, or the convolution's inputs and the recurrent
@@ -116,6 +122,7 @@ class Qwen35
     u64 _position;
     Array* _layers;
     Map<String, Tensor>* _w;
+    Map* _cfg;          // config.json's (text) configuration, while loading
     String* _prefix;
     tensor<bf16, 2> _embed;
     tensor<bf16, 2> _lmHead;
@@ -235,6 +242,89 @@ class Qwen35
         String* cfgText = Files.readText(dir.appendingPathComponent(String.withCString("config.json")));
         if (cfgText == (String*)0)
             Qwen35._fail(dir, String.withCString("config.json cannot be read"));
+        Qwen35* m = Qwen35._configured(dir, cfgText, capacity);
+
+        // The shards: every file the index names, or the one file.
+        m._w = new Map();
+        String* idxText = Files.readText(dir.appendingPathComponent(String.withCString("model.safetensors.index.json")));
+        if (idxText != (String*)0)
+            {
+            Array* files = Qwen35._shards(dir, idxText);
+            for (u64 i = 0; i < files.count(); i++)
+                Qwen35._merge(m._w, Tensor.load(dir.appendingPathComponent((String*)files.get(i))));
+            }
+        else
+            m._w = Tensor.load(dir.appendingPathComponent(String.withCString("model.safetensors")));
+        m._finish(dir);
+        return m;
+        }
+
+    // A model from the text of its config.json and its weights already
+    // loaded (Tensor.load of each shard, merged into one map): load() without
+    // the files, for weights that came another way.
+    static Qwen35* withWeights(String* config, Map<String, Tensor>* weights, u64 capacity) throws
+        {
+        String* where = String.withCString("(the weights given)");
+        Qwen35* m = Qwen35._configured(where, config, capacity);
+        m._w = weights;
+        m._finish(where);
+        return m;
+        }
+
+    // The same checkpoint as Bundle resources: config.json, then
+    // model.safetensors.index.json and the shards it names (or
+    // model.safetensors), each the bundle's installed resource, else its
+    // cached copy, else fetched from baseUrl + "/" + its file name and kept
+    // (Bundle.dataForResourceWithSourceUrl). The way to load a model in a
+    // browser, where a page has no files; the same on every target. `done`
+    // gets the model and null, or null and why not: where the answers come
+    // (a fetch answers when its transport does), so the program waits for it
+    // as it waits for a fetch.
+    static void loadResources(Bundle* b, String* baseUrl, u64 capacity, block done void(Qwen35*, String*))
+        {
+        _Qwen35Fetch* f = new _Qwen35Fetch();
+        f.bundle = b;
+        f.base = baseUrl;
+        f.capacity = capacity;
+        f.done = done;
+        f.weights = new Map();
+        f.fetch(String.withCString("config.json"), (u32)0);
+        }
+
+    // The shard files an index's weight_map names, each once, in order.
+    static Array* _shards(String* where, String* idxText) throws
+        {
+        Map* wm = (Map*)Qwen35._get((Map*)JSON.parse(idxText), "weight_map");
+        if (wm == (Map*)0)
+            Qwen35._fail(where, String.withCString("model.safetensors.index.json has no weight_map"));
+        Map* seen = new Map();
+        Array* files = new Array();
+        Array* vals = wm.allValues();
+        for (u64 i = 0; i < vals.count(); i++)
+            {
+            String* f = (String*)vals.get(i);
+            if (seen.get(f) != (Object*)0)
+                continue;
+            seen.set(f, f);
+            files.add(f);
+            }
+        return files;
+        }
+
+    static void _merge(Map<String, Tensor>* into, Map<String, Tensor>* part)
+        {
+        Array* ks = part.allKeys();
+        for (u64 j = 0; j < ks.count(); j++)
+            {
+            String* k = (String*)ks.get(j);
+            into.set(k, part.get(k));
+            }
+        }
+
+    // config.json's text read into a model's sizes (its text_config when the
+    // checkpoint is the multimodal one); the weights come after.
+    static Qwen35* _configured(String* dir, String* cfgText, u64 capacity) throws
+        {
         Map* cfg = (Map*)JSON.parse(cfgText);
         Object* tc = Qwen35._get(cfg, "text_config");
         if (tc != (Object*)0)
@@ -265,40 +355,17 @@ class Qwen35
         m.capacity = capacity;
         if (m.kvHeads == 0 || m.heads % m.kvHeads != 0 || m.keyHeads == 0 || m.valueHeads % m.keyHeads != 0 || m.convWidth == 0)
             Qwen35._fail(dir, String.withCString("config.json's head counts do not divide"));
-
-        // The shards: every file the index names, or the one file.
-        m._w = new Map();
-        Object* idx = (Object*)0;
-        String* idxText = Files.readText(dir.appendingPathComponent(String.withCString("model.safetensors.index.json")));
-        if (idxText != (String*)0)
-            {
-            Map* wm = (Map*)Qwen35._get((Map*)JSON.parse(idxText), "weight_map");
-            if (wm == (Map*)0)
-                Qwen35._fail(dir, String.withCString("model.safetensors.index.json has no weight_map"));
-            Map* seen = new Map();
-            Array* vals = wm.allValues();
-            for (u64 i = 0; i < vals.count(); i++)
-                {
-                String* f = (String*)vals.get(i);
-                if (seen.get(f) != (Object*)0)
-                    continue;
-                seen.set(f, f);
-                Map<String, Tensor>* part = Tensor.load(dir.appendingPathComponent(f));
-                Array* ks = part.allKeys();
-                for (u64 j = 0; j < ks.count(); j++)
-                    {
-                    String* k = (String*)ks.get(j);
-                    m._w.set(k, part.get(k));
-                    }
-                }
-            }
-        else
-            m._w = Tensor.load(dir.appendingPathComponent(String.withCString("model.safetensors")));
-        m._prefix = String.withCString("model.language_model.");
-        if (m._w.get(String.withCString("model.language_model.embed_tokens.weight")) == (Tensor*)0)
-            m._prefix = String.withCString("model.");
-        m._read(dir, cfg);
+        m._cfg = cfg;
         return m;
+        }
+
+    // The weights in _w: the prefix they use, then every layer's.
+    void _finish(String* dir) throws
+        {
+        _prefix = String.withCString("model.language_model.");
+        if (_w.get(String.withCString("model.language_model.embed_tokens.weight")) == (Tensor*)0)
+            _prefix = String.withCString("model.");
+        _read(dir, _cfg);
         }
 
     void _read(String* dir, Map* cfg) throws
@@ -462,5 +529,107 @@ class Qwen35
         _position++;
         tensor<f32, 2> logits = Inference.linear(Inference.rmsNorm(h, _norm, eps), _lmHead, true);
         return logits[0, ..];
+        }
+    }
+
+// ═══════════════════════════════════════════════════════════════════════════
+// _Qwen35Fetch — Qwen35.loadResources's files, one after another: config.json
+// (stage 0), the index (1), then each shard (2 on). Each answer starts the
+// next request; the last builds the model and calls `done`.
+// ═══════════════════════════════════════════════════════════════════════════
+
+class _Qwen35Fetch
+    {
+    Bundle* bundle;
+    String* base;
+    u64 capacity;
+    block done void(Qwen35*, String*);
+    String* config;
+    Array* files;
+    Map<String, Tensor>* weights;
+
+    // The resource for `file` (name.ext): installed, cached, or fetched.
+    void fetch(String* file, u32 stage)
+        {
+        u32 dot = (u32)0;
+        u32 n = file.byteLength();
+        u8* c = file.cString();
+        for (u32 i = (u32)0; i < n; i = i + (u32)1)
+            if (c[i] == (u8)'.')
+                dot = i;
+        String* name = String.withBytes(c, dot);
+        String* ext = String.withBytes(c + dot + (u32)1, n - dot - (u32)1);
+        String* url = base.appending(String.withCString("/")).appending(file);
+        _Qwen35Fetch* f = self;
+        bundle.dataForResourceWithSourceUrl(name, ext, url, block void(u32 status, Data* d) {
+            f.answered(file, stage, status, d);
+            });
+        }
+
+    void fail(String* file, String* what)
+        {
+        String* m = String.withCString("qwen35: ");
+        m.append(base);
+        m.appendCString("/");
+        m.append(file);
+        m.appendCString(": ");
+        m.append(what);
+        done((Qwen35*)0, m);
+        }
+
+    void answered(String* file, u32 stage, u32 status, Data* d)
+        {
+        // The index alone may be missing: the checkpoint is then one file.
+        if (stage == (u32)1 && status == (u32)404)
+            {
+            files = new Array();
+            files.add(String.withCString("model.safetensors"));
+            fetch((String*)files.get(0), (u32)2);
+            return;
+            }
+        if (status != (u32)200 || d == (Data*)0)
+            {
+            String* w = status == (u32)0 ? String.withCString("cannot be fetched")
+                                         : String.withFormat("cannot be fetched (HTTP %u)", status);
+            fail(file, w);
+            return;
+            }
+        try
+            {
+            if (stage == (u32)0)
+                {
+                config = String.withBytes(d.bytes(), d.length());
+                fetch(String.withCString("model.safetensors.index.json"), (u32)1);
+                return;
+                }
+            if (stage == (u32)1)
+                {
+                files = Qwen35._shards(base, String.withBytes(d.bytes(), d.length()));
+                if (files.count() == 0)
+                    {
+                    fail(file, String.withCString("the weight_map names no file"));
+                    return;
+                    }
+                fetch((String*)files.get(0), (u32)2);
+                return;
+                }
+            Qwen35._merge(weights, Tensor.load(d, file));
+            u64 next = (u64)(stage - (u32)1);
+            if (next < files.count())
+                {
+                fetch((String*)files.get(next), stage + (u32)1);
+                return;
+                }
+            Qwen35* m = Qwen35.withWeights(config, weights, capacity);
+            done(m, (String*)0);
+            }
+        catch (TensorError e)
+            {
+            done((Qwen35*)0, e.message());
+            }
+        catch (JSONError e)
+            {
+            fail(file, e.message());
+            }
         }
     }
