@@ -742,7 +742,11 @@ int main(int argc, const char* argv[])
         // for each function it says is pure (#1589), in its module. As the
         // port, which adds them after writing the interface.
         BOOL wantIface = (opts.emitLib || opts.compileOnly || opts.emitIface) && driver.analyzedProgram;
-        BOOL pureLib = opts.emitLib && XTInterfaceAbiId.length;
+        // Only where clients honour them (arm64 and x86-64, whose loaders
+        // check the markers); a wasm32 library writes no summary.
+        NSString* pureCpu = [driver.options effectiveTarget].cpu;
+        BOOL pureRow = [pureCpu isEqualToString:@"arm64"] || [pureCpu isEqualToString:@"x86_64"];
+        BOOL pureLib = opts.emitLib && XTInterfaceAbiId.length && pureRow;
         [XTInterfaceSerializer setPure:(pureLib ? [XTIRParCheck pureFunctionsIn:mod] : nil)];
         NSString* json = nil;
         if (wantIface)
@@ -757,7 +761,7 @@ int main(int argc, const char* argv[])
                                                 stdState:(opts.emitLib ? driver.stdStateHash : nil)
                                                stdHashes:(opts.emitLib ? driver.stdStateHashes : nil)
                                                  defines:(opts.emitLib ? driver.ownDefines : nil)];
-            if (XTInterfaceAbiId.length)
+            if (XTInterfaceAbiId.length && pureRow)
                 for (NSString* ps in [XTInterfaceSerializer pureWritten])
                     XTAddPureMarker(mod, [NSString stringWithFormat:@"__xcc_pure_%@_%@", XTInterfaceAbiId, ps]);
             }

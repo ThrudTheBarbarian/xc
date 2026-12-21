@@ -2029,7 +2029,11 @@ class FeOptions
         // client that sees no body takes it from here. As the reference.
         // A library's functions whose results depend on their arguments alone
         // (#1589): its interface says so, and it defines a marker for each.
-        IfaceWrite.setPure(o.emitIface() && o.emitLib() && o.abiId() != (String*)0 ? lower.pureFns() : (Map*)0);
+        // Only where clients honour them (arm64 and x86-64, whose loaders
+        // check the markers); a wasm32 library writes no summary.
+        String* pureCpu = layoutRow(o).cpu();
+        bool pureRow = pureCpu.equals(String.withCString("arm64")) || pureCpu.equals(String.withCString("x86_64"));
+        IfaceWrite.setPure(o.emitIface() && o.emitLib() && o.abiId() != (String*)0 && pureRow ? lower.pureFns() : (Map*)0);
         if (o.emitIface())
             {
             String* j = IfaceWrite.jsonWithState(program, sema.vtable(), pp.ambientFiles(), cImports,
