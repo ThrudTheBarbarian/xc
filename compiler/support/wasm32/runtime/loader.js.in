@@ -232,7 +232,7 @@
     globalThis.xccWorkerData = boot.workerData;
     if (boot.env) globalThis.xccEnv = boot.env;
     if (boot.workerScript) importScripts(boot.workerScript); // may set xccImports HERE
-    self.onmessage = (m) => { if (m.data && m.data.xccAsyncReady !== undefined) asyncDrain(); };
+    self.onmessage = (m) => { if (m.data && m.data.xccAsyncReady !== undefined) asyncDrain(false); };
   }
   let line = [];
   // Output is UTF-8: decoded as such (one byte a character turned é into
@@ -564,9 +564,21 @@
     globalThis.xccPost = (payload) => self.postMessage({ xccMsg: payload });
     // The page's finished jobs, taken in order: each one's size, then its
     // header and bytes into a SharedArrayBuffer made here (dropped after), and
-    // its completion called as the job's own would have been.
+    // its completion called as the job's own would have been. Taken inside a
+    // ring wait (nested: main's own stack, below a JS frame), a completion is
+    // called at once, with the GPU's gate down, since nothing there can
+    // suspend (a par block in it runs on the CPU); from the worker's event
+    // loop, it is an entry like any other (enterModule, #1811).
     let asyncTaken = 0, asyncBusy = false;
-    asyncDrain = () => {
+    const asyncDeliver = (nested, prep) => {
+      if (!nested) { enterModule(prep); return; }
+      const e = XCC.instance.exports;
+      const g = gpuInMain;
+      gpuInMain = false;
+      try { const [f, a] = prep(e); e[f](...a); }
+      finally { gpuInMain = g; }
+    };
+    asyncDrain = (nested) => {
       if (asyncBusy || !XCC.instance) return;
       asyncBusy = true;
       try {
@@ -577,31 +589,34 @@
           if (reqBlock({ kind: "xccAsyncTake", sab }) !== 0) break;
           asyncTaken++;
           const h = new Int32Array(sab, 0, 4);
-          const e = XCC.instance.exports;
-          if (h[0] === 1) {
-            if (!h[3]) { e._xt_browser_dispatch(h[1], h[2], 0, 0); continue; }
-            const p = e._xt_browser_alloc(n);
-            new Uint8Array(XCC.memory.buffer).set(new Uint8Array(sab, 16, n), p);
-            e._xt_browser_dispatch(h[1], h[2], p, n);
-          } else if (h[0] === 2) {
-            if (!h[3]) { e._xt_bundle_cache_done(h[1], 0, 0, 0); continue; }
-            const p = n ? e._xt_browser_alloc(n) : 0;
-            if (n) new Uint8Array(XCC.memory.buffer).set(new Uint8Array(sab, 16, n), p);
-            e._xt_bundle_cache_done(h[1], 1, p, n);
-          }
+          const kind = h[0], tok = h[1], st = h[2], have = h[3];
+          if (kind === 1)
+            asyncDeliver(nested, (e) => {
+              if (!have) return ["_xt_browser_dispatch", [tok, st, 0, 0]];
+              const p = e._xt_browser_alloc(n);
+              new Uint8Array(XCC.memory.buffer).set(new Uint8Array(sab, 16, n), p);
+              return ["_xt_browser_dispatch", [tok, st, p, n]];
+            });
+          else if (kind === 2)
+            asyncDeliver(nested, (e) => {
+              if (!have) return ["_xt_bundle_cache_done", [tok, 0, 0, 0]];
+              const p = n ? e._xt_browser_alloc(n) : 0;
+              if (n) new Uint8Array(XCC.memory.buffer).set(new Uint8Array(sab, 16, n), p);
+              return ["_xt_bundle_cache_done", [tok, 1, p, n]];
+            });
         }
       } finally { asyncBusy = false; }
     };
     Object.assign(base, {
       _xt_ring_wait: (timeoutMs) => {
-        asyncDrain();
+        asyncDrain(true);
         const w = Atomics.load(ri, 0);
         if (Atomics.load(ri, 1) < w) return 1;
         const r = Atomics.wait(ri, 0, w, timeoutMs < 0 ? Infinity : timeoutMs);
         return r === "timed-out" ? 0 : 1;
       },
       _xt_ring_read: (ptr) => {
-        asyncDrain();
+        asyncDrain(true);
         const r = Atomics.load(ri, 1);
         if (r >= Atomics.load(ri, 0)) return -1;
         const cap = (ri.length - 8) >> 3;
@@ -626,6 +641,61 @@
     },
   });
   const imports = Object.assign({}, extra, { env });
+  // Entering the module from the event loop (#1811): a fetch's or the cache's
+  // answer, a timer, a WebSocket or network event, a plugin's answer. Where
+  // main runs under WebAssembly.promising (the module uses the GPU or waits
+  // on files), each entry runs under promising too, so a par block in a
+  // callback reaches the GPU, and one at a time: one module has one shadow
+  // stack. An entry that comes while main is suspended (a GPU run or a file
+  // wait, mid-operation) is held until main reaches an entry point (below:
+  // the end of a par block, RunLoop.runPending), so a main that never
+  // returns gets its callbacks between its operations, never inside one;
+  // whatever is still held runs when main returns. After that, each entry
+  // runs after the one before.
+  // prep(e) does the entry's own JS (copying bytes in) and gives the
+  // export's name and arguments. Without promising, the export is called at
+  // once, as before.
+  let entryChain = null;                 // the last entry, once main is under promising
+  let mainRunning = false;               // main under promising and not yet returned
+  const entryHeld = [];                  // entries that came while main was suspended
+  const entryWrapped = new Map();        // export name -> its promising wrapper
+  let inEntry = false;                   // an entry (not main) is running
+  const runEntry = async (prep) => {
+    const e = XCC.instance.exports;
+    const [n, a] = prep(e);
+    let f = entryWrapped.get(n);
+    if (!f) { f = WebAssembly.promising(e[n]); entryWrapped.set(n, f); }
+    gpuInMain = true;
+    inEntry = true;
+    try { await f(...a); }
+    catch (err) { if (err !== wasiExit) setTimeout(() => { throw err; }); }
+    finally { gpuInMain = false; inEntry = false; }
+  };
+  const runHeld = async () => {
+    while (entryHeld.length) await runEntry(entryHeld.shift());
+  };
+  const enterModule = (prep) => {
+    if (!entryChain) { const e = XCC.instance.exports; const [n, a] = prep(e); e[n](...a); return; }
+    if (mainRunning) { entryHeld.push(prep); return; }
+    entryChain = entryChain.then(() => runEntry(prep));
+  };
+  // The entry point (_b_entry_point): where the program has finished what it
+  // was doing and may take the held entries, before it goes on: the end of
+  // the outermost par block, and RunLoop.runPending. Not at a GPU or file
+  // wait's end: main is then still inside its statement (a par block's run
+  // goes on after the GPU's). Only in a promising frame that is not itself
+  // waiting (gpuInMain), and in main only: an entry ends anyway, and the
+  // ones held run after it. The program asks _b_entry_waiting (a plain
+  // import) first, and calls this suspending one only when it answers 1: a
+  // suspending import called outside a promising frame is an error even when
+  // it would answer at once (a page's own event handler that runs a block).
+  const entryWaiting = () => gpuInMain && !inEntry && entryHeld.length ? 1 : 0;
+  const entryPoint = () => {
+    if (!entryWaiting()) return 0;
+    gpuInMain = false;
+    const n = entryHeld.length;
+    return runHeld().then(() => { gpuInMain = true; inEntry = false; return n; });
+  };
   // A C program's C library (#1092) calls the host as WASI preview 1
   // (wasi_snapshot_preview1). Standard output shares xc's buffer, so the two
   // interleave in order; standard error goes to the host's error stream;
@@ -782,6 +852,8 @@
   const timers = {};
   let netWatch = null;
   imports.browser = Object.assign({
+    _b_entry_waiting: entryWaiting,
+    _b_entry_point: typeof WebAssembly.Suspending === "function" ? new WebAssembly.Suspending(entryPoint) : () => 0,
     _b_fetch(tok, url, n) {
       if (asyncProxy) {                  // relative to the worker's URL, as fetch() here would be
         self.postMessage({ xccAsync: { op: 1, tok, url: new URL(bstr(url, n), self.location.href).href } });
@@ -792,12 +864,13 @@
         .then(() => fetch(u))
         .then(r => r.arrayBuffer().then(buf => {
           const b = new Uint8Array(buf);
-          const e = XCC.instance.exports;
-          const p = e._xt_browser_alloc(b.length);
-          bmem().set(b, p);              // re-derive: alloc may grow memory
-          e._xt_browser_dispatch(tok, r.status, p, b.length);
+          enterModule((e) => {
+            const p = e._xt_browser_alloc(b.length);
+            bmem().set(b, p);            // re-derive: alloc may grow memory
+            return ["_xt_browser_dispatch", [tok, r.status, p, b.length]];
+          });
         }))
-        .catch(() => XCC.instance.exports._xt_browser_dispatch(tok, 0, 0, 0));
+        .catch(() => enterModule(() => ["_xt_browser_dispatch", [tok, 0, 0, 0]]));
     },
     // Bundle's cache (Bundle.xc, #1764): IndexedDB in a browser (database
     // xcc-cache, store resources, keyed <id>/<entry>), and under Node files
@@ -808,13 +881,12 @@
     _b_cache_get(tok, kp, kn) {
       const k = bstr(kp, kn);
       if (asyncProxy) { self.postMessage({ xccAsync: { op: 2, tok, key: k } }); return; }
-      const done = (b) => {
-        const e = XCC.instance.exports;
-        if (!b) { e._xt_bundle_cache_done(tok, 0, 0, 0); return; }
+      const done = (b) => enterModule((e) => {
+        if (!b) return ["_xt_bundle_cache_done", [tok, 0, 0, 0]];
         const p = b.length ? e._xt_browser_alloc(b.length) : 0;
         if (b.length) bmem().set(b, p);
-        e._xt_bundle_cache_done(tok, 1, p, b.length);
-      };
+        return ["_xt_bundle_cache_done", [tok, 1, p, b.length]];
+      });
       Promise.resolve().then(() => bcache.get(k)).then(done, () => done(null));
     },
     _b_cache_put(kp, kn, p, n) {
@@ -828,12 +900,11 @@
     // program sends before the socket opens waits here until it does.
     _b_ws_open(tok, url, n) {
       const u = bstr(url, n);
-      const give = (kind, code, bytes) => {
-        const e = XCC.instance.exports;
+      const give = (kind, code, bytes) => enterModule((e) => {
         let p = 0;
         if (bytes && bytes.length) { p = e._xt_browser_alloc(bytes.length); bmem().set(bytes, p); }
-        e._xt_ws_event(tok, kind, code, p, bytes ? bytes.length : 0);
-      };
+        return ["_xt_ws_event", [tok, kind, code, p, bytes ? bytes.length : 0]];
+      });
       let ws;
       try { ws = new WebSocket(u); } catch (err) { queueMicrotask(() => give(4, 1006, null)); return; }
       ws.binaryType = "arraybuffer";
@@ -880,9 +951,9 @@
         const online = typeof nav.onLine === "boolean" ? nav.onLine : true;
         const t = c && c.type;
         const ifs = !online ? 0 : t === "wifi" ? 1 : t === "cellular" ? 2 : t === "ethernet" ? 4 : 8;
-        const e = XCC.instance.exports;
-        e._xt_net_event(online ? 1 : 0, online && t === "cellular" ? 1 : 0,
-                        online && c && c.saveData ? 1 : 0, ifs, first);
+        const f = first;
+        enterModule(() => ["_xt_net_event", [online ? 1 : 0, online && t === "cellular" ? 1 : 0,
+                                             online && c && c.saveData ? 1 : 0, ifs, f]]);
         first = 0;
       };
       netWatch = () => { if (netWatch) send(); };
@@ -895,7 +966,7 @@
     _b_timer_start(tok, ms, repeat) {
       const fire = () => {
         if (!repeat) delete timers[tok];
-        XCC.instance.exports._xt_timer_fire(tok);
+        enterModule(() => ["_xt_timer_fire", [tok]]);
       };
       timers[tok] = { repeat, id: repeat ? setInterval(fire, ms) : setTimeout(fire, ms) };
     },
@@ -1145,12 +1216,14 @@
     }
     return 1;
   };
-  // Only main runs under WebAssembly.promising, so only main can suspend. A
-  // `par` block run from anywhere else (a page's event handler, a timer,
-  // a RunLoop callback) gets 0 at once and runs on the CPU (#1178): an
-  // import that suspended there had no promising frame to suspend, and the
-  // page never finished. The flag is down while a run is suspended too, so a
-  // handler that runs meanwhile does not try to suspend a second time.
+  // Main and the entries from the event loop (enterModule: a fetch's answer,
+  // a timer, a RunLoop callback) run under WebAssembly.promising, one at a
+  // time, so a `par` block in any of them can suspend for the GPU (#1811).
+  // Anything else (a page's own event handler calling an export) gets 0 at
+  // once and runs on the CPU (#1178): an import that suspended there had no
+  // promising frame to suspend, and the page never finished. The flag is
+  // down while a run is suspended too, so code that runs meanwhile does not
+  // try to suspend a second time.
   let gpuInMain = false;
   const gpuGate = (f) => (...a) => {
     if (!gpuInMain) return 0;
@@ -1968,13 +2041,12 @@
     },
     _xt_plugin_cache_get: (tok, up, un) => {
       const u = cdecode(mem8().subarray(up, up + un));
-      const ex = XCC.instance.exports;
-      cacheGet(u).catch(() => null).then((b) => {
-        if (!b) { ex._xt_plugin_cached(tok, 0, 0); return; }
+      cacheGet(u).catch(() => null).then((b) => enterModule((ex) => {
+        if (!b) return ["_xt_plugin_cached", [tok, 0, 0]];
         const q = ex._xt_browser_alloc(b.length);
         mem8().set(b, q);
-        ex._xt_plugin_cached(tok, q, b.length);
-      });
+        return ["_xt_plugin_cached", [tok, q, b.length]];
+      }));
     },
     _xt_plugin_trust_len: () => new TextEncoder().encode(trustRead()).length,
     _xt_plugin_trust_copy: (dst) => mem8().set(new TextEncoder().encode(trustRead()), dst),
@@ -1995,13 +2067,12 @@
     // just hashed), compiled and instantiated, then _xt_plugin_ready.
     _xt_plugin_instantiate: (tok, p, n) => {
       const code = new Uint8Array(XCC.memory.buffer).slice(p, p + n);
-      const ex = XCC.instance.exports;
-      const answer = (h, why) => {
-        if (!why) { ex._xt_plugin_ready(tok, h, 0, 0); return; }
+      const answer = (h, why) => enterModule((ex) => {
+        if (!why) return ["_xt_plugin_ready", [tok, h, 0, 0]];
         const b = new TextEncoder().encode(why), q = ex._xt_browser_alloc(b.length);
         mem8().set(b, q);
-        ex._xt_plugin_ready(tok, 0, q, b.length);
-      };
+        return ["_xt_plugin_ready", [tok, 0, q, b.length]];
+      });
       (async () => {
         const mod = await WebAssembly.compile(code);
         const P = { inst: null };
@@ -2286,8 +2357,15 @@
   try {
     if (usesGpu || usesFsWait) {
       gpuInMain = true;
-      try { rc = await WebAssembly.promising(instance.exports.main)(argc, argvArr); }
-      finally { gpuInMain = false; }
+      mainRunning = true;
+      entryChain = Promise.resolve();
+      const run = WebAssembly.promising(instance.exports.main)(argc, argvArr);
+      try { rc = await run; }
+      finally {
+        gpuInMain = false;
+        mainRunning = false;
+        entryChain = entryChain.then(runHeld);      // anything held at the end (#1811)
+      }
     } else {
       rc = instance.exports.main(argc, argvArr);
     }

@@ -860,6 +860,12 @@ class Par
             }
         Par._runOwned(proto, lo, hi);
         _xt_atomic_store_i32((pointer)&gParActive, (i32)0);
+#if ARCH_wasm32
+        // The block is done: answers held while it waited on the GPU run
+        // now, before the program goes on (#1811).
+        if (_b_entry_waiting() != (u32)0)
+            _b_entry_point();
+#endif
 #else
         Par._runOwned(proto, lo, hi);
 #endif

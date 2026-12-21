@@ -47,6 +47,11 @@
 #package browser
 extern void _b_timer_start(u32 token, u32 ms, u32 repeat);
 extern void _b_timer_cancel(u32 token);
+// The loader's entry point (#1811): the answers that came while main was
+// waiting on the GPU or a file, run now; how many. Called only when
+// _b_entry_waiting says some wait, from where they may run.
+extern u32 _b_entry_waiting(void);
+extern u32 _b_entry_point(void);
 
 // Microseconds on the monotonic clock, as the native file has it.
 i64 _runloop_now_us(void)
@@ -136,10 +141,16 @@ class RunLoop
         return;
         }
 
-    // Nothing is queued on this side to run; the host runs each block.
+    // Nothing is queued on this side to run; the host runs each block. Where
+    // main runs under JSPI (it uses the GPU or waits on files), the answers
+    // that came while it waited are held until it reaches a point like this
+    // one (or the end of a par block), and run here (#1811): a main that
+    // never returns calls this to take them. Answers how many ran.
     u32 runPending(void)
         {
-        return (u32)0;
+        if (_b_entry_waiting() == (u32)0)
+            return (u32)0;
+        return _b_entry_point();
         }
 
     // Cancel every timer and posted block still waiting.

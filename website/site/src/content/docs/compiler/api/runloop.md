@@ -61,12 +61,26 @@ event loop once the code running now returns, the way `Url.fetch` and
 `WebSocket` deliver. The surface is the same, so code that schedules work
 needs no `#if`. What differs:
 
-- [`run`](#run) and [`runPending`](#runpending) return at once. Write the
-  program so that nothing it needs runs after `run()`.
+- [`run`](#run) returns at once. Write the program so that nothing it needs
+  runs after `run()`.
+- [`runPending`](#runpending) returns at once, except in a program whose
+  `main` waits on the GPU or on files (below): there it runs the blocks
+  held while `main` waited, and answers how many.
 - [`stop`](#stop) cancels every timer and posted block still waiting, which
   lets Node exit.
 - [`setWakeHook`](#setwakehook) does nothing: the host's event loop is the
   only one.
+
+Each block runs on its own, one after another, never two at once. In a
+program whose `main` uses a [par block](/compiler/language/par/) that may
+run on WebGPU, or waits on files, `main` runs suspended at times (while the
+GPU or a file call works), and the event loop goes on meanwhile. A block
+(a timer, a posted block, a `Url.fetch` or `WebSocket` answer) that comes
+then is held, never run in the middle of what `main` is doing. It runs
+when `main` reaches the end of a par block or calls `runPending`, before
+`main` goes on, or when `main` returns. So a `main` that never returns gets
+its blocks between its operations. The blocks run as `main` does, so a par
+block in one can run on WebGPU too.
 
 The timers use [`MonotonicClock`](/compiler/api/monotonicclock/)'s monotonic clock,
 `performance.now()` here.

@@ -193,3 +193,9 @@ class ParWebGpu
         return true;
         }
     }
+
+// The loader's entry point (#1811), last in the file: its package is the
+// loader's `browser` one. Par.run calls it at the end of the outermost block.
+#package browser
+extern u32 _b_entry_waiting(void);
+extern u32 _b_entry_point(void);
