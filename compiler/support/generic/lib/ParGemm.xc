@@ -1713,8 +1713,8 @@ class ParSkinny : ParChunk
 // kernels (ParWebGpuTiles, #1363).
 // Each element is the
 // k-ordered chain from +0.0 with its multiply and add each rounded, as
-// skinnyW's accuracy order; a run in skinnyW's speed order (64 lanes) has no
-// GPU form yet and stays on the CPU. Its own ivars after lo and hi, in
+// skinnyW's accuracy order, or skinnyW's speed order (64 lanes, ,lanes on
+// the header), which the runtimes run as ParGemmGpu's lanes kernel. Its own ivars after lo and hi, in
 // binding order: the three arrays (0 x, 1 the weight, 2 out), then the
 // scalars the header names.
 // ═════════════════════════════════════════════════════════════════════════════

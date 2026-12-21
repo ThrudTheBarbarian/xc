@@ -1567,12 +1567,17 @@ class ParGemmGpu
         // a skinny product with B contiguous along k).
         if (d._lanes)
             {
-            if (d._esz != (u32)4 || d._sgx > (u32)65535 || (kind[0] != (u8)'m' && kind[0] != (u8)'p'))
+            bool wg = kind[0] == (u8)'w';
+            if (d._esz != (u32)4 || (kind[0] != (u8)'m' && kind[0] != (u8)'p' && !wg))
+                return (u8*)0;
+            // WebGPU's loader numbers its workgroups in rows of 65535.
+            if (d._sgx > (wg ? (u32)65535 * (u32)65535 : (u32)65535))
                 return (u8*)0;
             if (!d._lnTried)
                 {
                 d._lnTried = true;
-                d._lnKernel = (kind[0] == (u8)'m' ? ParGemmGpu.mslLanes(d, l) : ParGemmGpu.ptxLanes(d, l)).copyCString();
+                d._lnKernel = (kind[0] == (u8)'m' ? ParGemmGpu.mslLanes(d, l)
+                               : wg ? ParGemmGpu.wgslLanes(d, l) : ParGemmGpu.ptxLanes(d, l)).copyCString();
                 if (ParDevice.tracing())
                     Log.info("par: the lanes matrix kernel (%s):\n%s", kind, d._lnKernel);
                 }
@@ -2474,27 +2479,7 @@ class ParGemmGpu
         {
         u32 R = (u32)PAR_SKINNY_ROWS;
         String* s = header(d._src);
-        s.appendCString("\n@group(0) @binding(0) var<storage, read> args: array<u32>;\n"
-                        "@group(0) @binding(1) var<storage, read> span: array<vec2<u32>, 3>;\n");
-        for (u32 i = (u32)0; i < l.nbuf; i = i + (u32)1)
-            s.appendFormat("@group(0) @binding(%u) var<storage, read_write> b%u: array<%s>;\n", i + (u32)2, i,
-                           i == d._ib && !d.plainB() ? "u32" : "f32");
-        // B's element e: an f32, or a 16-bit one read a u32 word at a time and
-        // widened exactly in integer operations (an f16 subnormal too).
-        if (d.plainB())
-            s.appendFormat("fn bv(e: u32) -> f32 { return b%d[e]; }\n", d._ib);
-        else
-            s.appendFormat("fn bh(e: u32) -> u32 { return (b%d[e >> 1u] >> ((e & 1u) * 16u)) & 0xffffu; }\n", d._ib);
-        if (d._bt == (u32)1)
-            s.appendCString("fn bv(e: u32) -> f32 { return bitcast<f32>(bh(e) << 16u); }\n");
-        if (d._bt == (u32)2)
-            s.appendCString("fn bv(e: u32) -> f32 {\n  let h = bh(e);\n  let sg = (h & 0x8000u) << 16u;\n"
-                            "  let ex = (h >> 10u) & 0x1fu;\n  var m = h & 0x3ffu;\n"
-                            "  if (ex == 0x1fu) { return bitcast<f32>(sg | 0x7f800000u | (m << 13u)); }\n"
-                            "  if (ex != 0u) { return bitcast<f32>(sg | ((ex + 112u) << 23u) | (m << 13u)); }\n"
-                            "  if (m == 0u) { return bitcast<f32>(sg); }\n  var eb = 113u;\n"
-                            "  loop { if ((m & 0x400u) != 0u) { break; } m = m << 1u; eb = eb - 1u; }\n"
-                            "  return bitcast<f32>(sg | (eb << 23u) | ((m & 0x3ffu) << 13u));\n}\n");
+        ParGemmGpu.wgslBuffers(s, d, l);
         s.appendCString("@compute @workgroup_size(256)\n"
                         "fn main(@builtin(local_invocation_index) tid: u32, @builtin(workgroup_id) wid: vec3<u32>) {\n");
         u8* names[12];
@@ -2532,6 +2517,84 @@ class ParGemmGpu
         for (u32 y = (u32)0; y < R; y = y + (u32)1)
             s.appendFormat("  if (%uu < rows) { b%d[oC + (r0 + %uu) * yC + x * xC] = c%u; }\n", y, d._ic, y, y);
         s.appendCString("}\n");
+        return s;
+        }
+
+    // The bindings of a WGSL matrix kernel, and bv(e), B's element e as f32:
+    // an f32, or a 16-bit one read a u32 word at a time and widened exactly
+    // in integer operations (an f16 subnormal, infinity or NaN too).
+    static void wgslBuffers(String* s, ParMMDesc* d, ParLayout* l)
+        {
+        s.appendCString("\n@group(0) @binding(0) var<storage, read> args: array<u32>;\n"
+                        "@group(0) @binding(1) var<storage, read> span: array<vec2<u32>, 3>;\n");
+        for (u32 i = (u32)0; i < l.nbuf; i = i + (u32)1)
+            s.appendFormat("@group(0) @binding(%u) var<storage, read_write> b%u: array<%s>;\n", i + (u32)2, i,
+                           i == d._ib && !d.plainB() ? "u32" : "f32");
+        // B's element e: an f32, or a 16-bit one read a u32 word at a time and
+        // widened exactly in integer operations (an f16 subnormal too).
+        if (d.plainB())
+            s.appendFormat("fn bv(e: u32) -> f32 { return b%d[e]; }\n", d._ib);
+        else
+            s.appendFormat("fn bh(e: u32) -> u32 { return (b%d[e >> 1u] >> ((e & 1u) * 16u)) & 0xffffu; }\n", d._ib);
+        if (d._bt == (u32)1)
+            s.appendCString("fn bv(e: u32) -> f32 { return bitcast<f32>(bh(e) << 16u); }\n");
+        if (d._bt == (u32)2)
+            s.appendCString("fn bv(e: u32) -> f32 {\n  let h = bh(e);\n  let sg = (h & 0x8000u) << 16u;\n"
+                            "  let ex = (h >> 10u) & 0x1fu;\n  var m = h & 0x3ffu;\n"
+                            "  if (ex == 0x1fu) { return bitcast<f32>(sg | 0x7f800000u | (m << 13u)); }\n"
+                            "  if (ex != 0u) { return bitcast<f32>(sg | ((ex + 112u) << 23u) | (m << 13u)); }\n"
+                            "  if (m == 0u) { return bitcast<f32>(sg); }\n  var eb = 113u;\n"
+                            "  loop { if ((m & 0x400u) != 0u) { break; } m = m << 1u; eb = eb - 1u; }\n"
+                            "  return bitcast<f32>(sg | (eb << 23u) | ((m & 0x3ffu) << 13u));\n}\n");
+        }
+
+    // The lanes form in WGSL (WebGPU), as mslLanes: skinnyW's speed order for
+    // B contiguous along k. A workgroup of 256 is 4 columns of 64 lanes; lane
+    // l sums, for each of up to PAR_SKINNY_ROWS rows, the products whose k is
+    // l modulo 64 below kb (the last whole 64), then the product at kb + l
+    // where that is below K; the partials go to workgroup memory, and lane y
+    // adds row y's 64 in lane order from +0.0. Every product and sum passes
+    // through an XOR with z, a 0 the compiler cannot see is 0, so a browser
+    // can neither fuse nor regroup them. A row past `rows` reads the last
+    // real row and is not stored; a column past W reads the last. The
+    // workgroups come in rows of 65535 (the loader), numbered as the tiles'.
+    // Nothing returns before the barrier.
+    static String* wgslLanes(ParMMDesc* d, ParLayout* l)
+        {
+        u32 R = (u32)PAR_SKINNY_ROWS;
+        String* s = header(d._src);
+        ParGemmGpu.wgslBuffers(s, d, l);
+        s.appendFormat("var<workgroup> part: array<f32, %u>;\n", (u32)4 * R * (u32)64);
+        s.appendCString("@compute @workgroup_size(256)\n"
+                        "fn main(@builtin(local_invocation_index) tid: u32, @builtin(workgroup_id) wid: vec3<u32>) {\n");
+        u8* names[12];
+        names[0] = "W"; names[1] = "H"; names[2] = "K"; names[3] = "oA"; names[4] = "yA"; names[5] = "kA";
+        names[6] = "oB"; names[7] = "kB"; names[8] = "xB"; names[9] = "oC"; names[10] = "yC"; names[11] = "xC";
+        for (u32 i = (u32)0; i < (u32)12; i = i + (u32)1)
+            if (i != (u32)1)
+                s.appendFormat("  let %s = %@;\n", names[i], wgslScalar(d, i));
+        s.appendCString("  let z = select(0u, 1u, K == 4294967295u);\n"
+                        "  let r0 = span[0].x / W;\n  let rows = span[1].x / W - r0;\n  let rl = rows - 1u;\n"
+                        "  let c = tid / 64u;\n  let ln = tid % 64u;\n"
+                        "  let x = (wid.x + wid.y * 65535u) * 4u + c;\n  let bx = oB + min(x, W - 1u) * xB;\n"
+                        "  let kb = K - K % 64u;\n");
+        for (u32 y = (u32)0; y < R; y = y + (u32)1)
+            s.appendFormat("  let a%u = oA + (r0 + min(%uu, rl)) * yA;\n  var s%u = 0.0f;\n", y, y, y);
+        s.appendCString("  for (var j = 0u; j < kb; j = j + 64u) {\n    let k = j + ln;\n    let b = bv(bx + k);\n");
+        for (u32 y = (u32)0; y < R; y = y + (u32)1)
+            s.appendFormat("    { let p = bitcast<f32>(bitcast<u32>(b%d[a%u + k * kA] * b) ^ z); s%u = bitcast<f32>(bitcast<u32>(s%u + p) ^ z); }\n",
+                           d._ia, y, y, y);
+        s.appendCString("  }\n  if (kb + ln < K) {\n    let k = kb + ln;\n    let b = bv(bx + k);\n");
+        for (u32 y = (u32)0; y < R; y = y + (u32)1)
+            s.appendFormat("    { let p = bitcast<f32>(bitcast<u32>(b%d[a%u + k * kA] * b) ^ z); s%u = bitcast<f32>(bitcast<u32>(s%u + p) ^ z); }\n",
+                           d._ia, y, y, y);
+        s.appendCString("  }\n");
+        for (u32 y = (u32)0; y < R; y = y + (u32)1)
+            s.appendFormat("  part[(c * %uu + %uu) * 64u + ln] = s%u;\n", R, y, y);
+        s.appendFormat("  workgroupBarrier();\n"
+                       "  if (ln < rows && x < W) {\n    var t = 0.0f;\n"
+                       "    for (var i = 0u; i < 64u; i = i + 1u) { t = bitcast<f32>(bitcast<u32>(t + part[(c * %uu + ln) * 64u + i]) ^ z); }\n"
+                       "    b%d[oC + (r0 + ln) * yC + x * xC] = t;\n  }\n}\n", R, d._ic);
         return s;
         }
 
