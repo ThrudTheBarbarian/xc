@@ -2545,8 +2545,8 @@ class ParWebGpuTiles : ParWebGpuMM
     {
     static void install(void)
         {
-        if (gParWebGpuMM == (ParWebGpuMM*)0)
-            gParWebGpuMM = new ParWebGpuTiles();
+        if (gParWebGpuMM == (Object*)0)
+            gParWebGpuMM = (Object*)new ParWebGpuTiles();
         }
 
     u8* kernel(ParChunk* proto, u8* src, ParLayout* l, u8* obj, i64 lo, i64 hi, u32* groups)

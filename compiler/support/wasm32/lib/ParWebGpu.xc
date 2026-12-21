@@ -29,7 +29,6 @@ class ParWebGpuMM : Object
         }
     }
 
-ParWebGpuMM* gParWebGpuMM;
 
 // The tiled matrix kernel, only in a unit that may have a matrix product
 // (the driver's PAR_MATMUL) and in libRuntime.
@@ -91,9 +90,9 @@ class ParWebGpu
 #if PAR_MATMUL
         ParWebGpuTiles.install();
 #endif
-        if (gParWebGpuMM != (ParWebGpuMM*)0)
+        if (gParWebGpuMM != (Object*)0)
             {
-            u8* w = gParWebGpuMM.kernel(proto, src, l, obj, lo, hi, &mmGroups);
+            u8* w = ((ParWebGpuMM*)gParWebGpuMM).kernel(proto, src, l, obj, lo, hi, &mmGroups);
             if (w != (u8*)0)
                 {
                 ksrc = w;
