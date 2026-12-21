@@ -1868,6 +1868,22 @@ class FeOptions
             stdExport = stdStateNames(program, ownFiles);
             stdExport.add((Hashable*)String.withCString("__xtc_inflight_err"));
             bindFiles = ownFiles;
+            // …and the state of the standard-library files it PROVIDES
+            // (Deflate.xc, say): another library built on its own may provide
+            // the same file, and the process should hold one copy of its class
+            // tables, statics and singletons (#1696). Exported and shared as
+            // the files above are, on Mach-O: the targets that share it so far.
+            TargetRow* lr = o.targetRow();
+            bool machoLib = lr != (TargetRow*)0 && lr.cpu().equals(String.withCString("arm64"))
+                            && (lr.os().equals(String.withCString("macos")) || lr.os().equals(String.withCString("ios")));
+            Array* pvp = machoLib ? pp.providedPaths() : new Array();
+            Set* provFiles = new Set();
+            for (u32 k = (u32)0; k < pvp.count(); k = k + (u32)1)
+                if (!boundFiles.contains((Hashable*)pvp.get(k)))
+                    provFiles.add((Hashable*)pvp.get(k));
+            Array* ps = stdStateNames(program, provFiles).allObjects();
+            for (u32 k = (u32)0; k < ps.count(); k = k + (u32)1)
+                stdExport.add((Hashable*)ps.get(k));
             }
         // Where each definition came from, for the link's clash check (#663).
         if (o.emitIface())
@@ -2051,7 +2067,15 @@ class FeOptions
                         sym.setAttr(String.withCString("dllimport"), true);
                     }
                 else if (stdExport.contains((Hashable*)sym.name()))
+                    {
                     sym.setAttr(String.withCString("exported"), true);
+                    // Shared with every other library that carries it: on
+                    // Mach-O a weak definition, used through the GOT, so dyld
+                    // binds every image's uses to one copy (#1696).
+                    if (kr != (TargetRow*)0 && kr.cpu().equals(String.withCString("arm64"))
+                        && (kr.os().equals(String.withCString("macos")) || kr.os().equals(String.withCString("ios"))))
+                        sym.setAttr(String.withCString("interpose"), true);
+                    }
                 else if (o.emitLib() && !vtab && !sym.isExtern() && publicGlobals.contains((Hashable*)sym.name()))
                     sym.setAttr(String.withCString("exported"), true);
                 else if (!vtab && sym.isExtern() && o.target().equals(String.withCString("win64"))

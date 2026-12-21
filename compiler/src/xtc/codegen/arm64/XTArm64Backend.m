@@ -7793,6 +7793,11 @@ static void xtMagicS(int64_t dIn, int W, int64_t *Mout, int *sout) {
                 // address comes from its GOT slot: over 4 GB (the lowering lets
                 // one through only where the target does this), or 1 GiB or more
                 // on the ELF targets. As the port's symbolIsLarge.
+                // A library's standard-library state another library may carry
+                // too (#1696): used through its GOT slot, which dyld points at
+                // the copy that wins. As the port's symbolIsExternal.
+                if (!external && [sym.attributes[@"interpose"] boolValue])
+                    external = YES;
                 if (!external && sym.kind == XTIRSymbolKindDataGlobal && sym.globalType.kind == XTIRTypeKindAgg
                     && (sym.globalType.layout.size64 > 0xFFFFFFFFull
                         || (sArm64Aapcs64Abi && sym.globalType.layout.size64 >= 0x40000000ull)))
@@ -11695,8 +11700,11 @@ static BOOL sArm64LseAtomics = YES;  // Apple Silicon is ARMv8.5; Android's floo
                 [out appendFormat:@"    .space %u\n", (1u << ip2) - 8u];
             [out appendString:@"    .long 0x58544F4E\n    .long 0x40000000\n"];
             // A `static` global is the module's own: no `.globl` (#1635).
-            if (![sym.attributes[@"local"] boolValue])
+            if (![sym.attributes[@"local"] boolValue]) {
+                if ([sym.attributes[@"interpose"] boolValue])
+                    [out appendFormat:@"    .weak_definition _%@\n", sym.name];
                 [out appendFormat:@"    .globl _%@\n", sym.name];
+            }
             [out appendFormat:@"_%@:\n", sym.name];
             [out appendFormat:@"    .space %u\n", (unsigned)size];
             continue;
@@ -11755,8 +11763,11 @@ static BOOL sArm64LseAtomics = YES;  // Apple Silicon is ARMv8.5; Android's floo
             // every `-c` object unusable in a mixed clang link, the exact
             // interop surface `-c` exists for.
             [out appendFormat:@"    .p2align %u\n", p2];
-            if (![sym.attributes[@"local"] boolValue])
+            if (![sym.attributes[@"local"] boolValue]) {
+                if ([sym.attributes[@"interpose"] boolValue])
+                    [out appendFormat:@"    .weak_definition _%@\n", sym.name];
                 [out appendFormat:@"    .globl _%@\n", sym.name];
+            }
             [out appendFormat:@"_%@:\n", sym.name];
             const uint8_t *p = bytes.bytes;
             NSUInteger len = bytes.length;
@@ -11780,6 +11791,12 @@ static BOOL sArm64LseAtomics = YES;  // Apple Silicon is ARMv8.5; Android's floo
             // `.globl` too, which is what puts it in a dylib's exports.
             if ([sym.attributes[@"exported"] boolValue])
                 [out appendFormat:@"    .globl _%@\n", sym.name];
+            // A library's standard-library state another library may carry
+            // too (#1696): a weak definition, so dyld binds every image's uses
+            // to one copy. As the port's weakDefLine.
+            if ([sym.attributes[@"interpose"] boolValue])
+                [out appendFormat:@"    .weak_definition _%@\n", sym.name];
+
             // Over 4 GB the 32-bit width wrapped: the layout's whole size, on
             // the 8-byte alignment the cap gives any large array (#646). As the port.
             unsigned long long csize = size;
@@ -11848,6 +11865,8 @@ static BOOL sArm64LseAtomics = YES;  // Apple Silicon is ARMv8.5; Android's floo
             vtblRun = YES;
         }
         [out appendFormat:@"    .globl _%@\n", sym.name];
+        if ([sym.attributes[@"interpose"] boolValue])
+            [out appendFormat:@"    .weak_definition _%@\n", sym.name];
         [out appendFormat:@"    .p2align 3\n_%@:\n", sym.name];
         NSArray<NSString *> *entries = sym.vtableEntryNames;
         if (entries.count == 0) {

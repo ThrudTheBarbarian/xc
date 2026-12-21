@@ -689,6 +689,20 @@ static NSArray<NSString*>* stdOwnNames(NSArray<NSString*>* imports, NSSet<NSStri
             }
         exportNames = [stdStateNamesIn(ast, own) setByAddingObject:@"__xtc_inflight_err"];
         _bindableFiles = [own copy];
+        // …and the state of the standard-library files it PROVIDES: another
+        // library built on its own may provide the same file, and the process
+        // should hold one copy (#1696). As the port.
+        NSMutableSet<NSString*>* provFiles = [NSMutableSet set];
+        // On Mach-O: the targets that share it so far. As the port.
+        BOOL machoLib = [_options.effectiveTarget.cpu isEqualToString:@"arm64"]
+                        && ([_options.effectiveTarget.os isEqualToString:@"macos"] || [_options.effectiveTarget.os isEqualToString:@"ios"]);
+        for (NSString* n in machoLib ? _providedFiles : @[])
+            {
+            NSString* p = stdlibPathOf(n, dirs);
+            if (p && ![bound containsObject:p])
+                [provFiles addObject:p];
+            }
+        exportNames = [exportNames setByAddingObjectsFromSet:stdStateNamesIn(ast, provFiles)];
         }
     // A library exports its public globals (#1635), the ones its interface
     // records: a zero-initialised one too, which is otherwise a common symbol
@@ -734,6 +748,14 @@ static NSArray<NSString*>* stdOwnNames(NSArray<NSString*>* imports, NSSet<NSStri
             {
             NSMutableDictionary* a = [sym.attributes mutableCopy] ?: [NSMutableDictionary dictionary];
             a[@"exported"] = @YES;
+            // Shared with every other library that carries it: on Mach-O a
+            // weak definition, used through the GOT, so dyld binds every
+            // image's uses to one copy (#1696). As the port. Only that
+            // state: a public global of the library's own stays its own.
+            if ([exportNames containsObject:sym.name]
+                && [_options.effectiveTarget.cpu isEqualToString:@"arm64"]
+                && ([_options.effectiveTarget.os isEqualToString:@"macos"] || [_options.effectiveTarget.os isEqualToString:@"ios"]))
+                a[@"interpose"] = @YES;
             sym.attributes = a;
             }
         // …and a unit reaches a library's public globals on win64 through

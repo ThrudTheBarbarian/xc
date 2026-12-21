@@ -63,6 +63,7 @@ typedef NS_ENUM(int, XAArm64FixupKind) {
 @property (nonatomic, readonly) NSUInteger dataAlignment;
 @property (nonatomic, readonly) NSSet<NSString *> *dataSymbols;     // names living in `data`
 @property (nonatomic, readonly) NSSet<NSString *> *globalSymbols;   // names under `.globl` — the object's exports
+@property (nonatomic, readonly) NSSet<NSString *> *weakDefinitionSymbols;   // names under `.weak_definition` (#1696)
 // `.comm` COMMON (tentative) symbols: name → @[size, log2align]. External,
 // undefined-with-size — no storage in this object; the linker merges them.
 @property (nonatomic, readonly) NSDictionary<NSString *, NSArray<NSNumber *> *> *commonSymbols;

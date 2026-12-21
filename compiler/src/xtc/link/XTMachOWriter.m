@@ -2529,6 +2529,15 @@ static NSMutableDictionary<NSString*, NSDictionary*>* sTbdCache = nil;
     return out;
     }
 
+// A library's standard-library state another library may carry too
+// (#1696; its `.weak_definition` names): set before dylibFromText:. As the
+// port's setInterposed.
+static NSSet<NSString*>* sInterposed;
++ (void)setInterposed:(nullable NSSet<NSString*>*)names
+{
+    sInterposed = names;
+}
+
 + (NSData*)dylibFromText:(NSData*)textIn
              installName:(NSString*)installName
                  exports:(NSSet<NSString*>*)exports
@@ -2597,6 +2606,11 @@ static NSMutableDictionary<NSString*, NSDictionary*>* sTbdCache = nil;
     // executable path) ──
     NSMutableArray<NSString*>* imports = [NSMutableArray array];
     NSMutableDictionary<NSString*, NSNumber*>* importIndex = [NSMutableDictionary dictionary];
+    // Defined here, and used as the image's own: not interposed (#1696). An
+    // interposed name (sInterposed) is still defined and exported, but used as
+    // an import, bound FLAT, so dyld finds the first copy in load order. As
+    // the port's ownDef.
+    BOOL (^own)(NSString*) = ^BOOL(NSString* n) { return symbols[n] != nil && ![sInterposed containsObject:n]; };
     for (XAArm64Fixup* f in fixups)
         {
         // A call (Branch26 → stub), a POINTER SLOT (Pointer64 → in-place bind),
@@ -2607,7 +2621,7 @@ static NSMutableDictionary<NSString*, NSDictionary*>* sTbdCache = nil;
         // and the library crashed on first use (mbedtls ctr_drbg_seed).
         if (f.kind != XAArm64FixupBranch26 && f.kind != XAArm64FixupPointer64 && f.kind != XAArm64FixupGotPage21 && f.kind != XAArm64FixupGotPageOff12)
             continue;
-        if (symbols[f.symbol])
+        if (own(f.symbol))
             continue;
         if (!importIndex[f.symbol])
             {
@@ -2628,7 +2642,10 @@ static NSMutableDictionary<NSString*, NSDictionary*>* sTbdCache = nil;
     for (NSString* sym in imports)
         {
         uint8_t ord = 0xFE;
-        for (NSUInteger di = 0; di < dylibs.count; di++)
+        // Interposed state (#1696) binds FLAT whatever a dependency exports:
+        // dyld then takes the first image in load order that defines it. As
+        // the port's ordinalFor.
+        for (NSUInteger di = 0; ![sInterposed containsObject:sym] && di < dylibs.count; di++)
             if ([dylibs[di][@"symbols"] containsObject:sym])
                 {
                 ord = (uint8_t)(2 + di);
@@ -2693,7 +2710,7 @@ static NSMutableDictionary<NSString*, NSDictionary*>* sTbdCache = nil;
     };
     for (XAArm64Fixup* f in fixups)
         {
-        if (f.kind == XAArm64FixupBranch26 && !symbols[f.symbol])
+        if (f.kind == XAArm64FixupBranch26 && !own(f.symbol))
             {
             NSUInteger idx = importIndex[f.symbol].unsignedIntegerValue;
             uint64_t stubAddr = stubsAddr + idx * STUB_SZ;
@@ -2701,7 +2718,7 @@ static NSMutableDictionary<NSString*, NSDictionary*>* sTbdCache = nil;
             if (xtmBranchFits((int64_t)stubAddr - (int64_t)(textAddr + f.offset), f.symbol))
                 wrw(f.offset, (rdw(f.offset) & 0xFC000000u) | ((uint32_t)rel & 0x03FFFFFFu));
             }
-        else if (f.kind == XAArm64FixupBranch26 && symbols[f.symbol])
+        else if (f.kind == XAArm64FixupBranch26 && own(f.symbol))
             {
             // A call to a symbol DEFINED in this image. The executable writer has
             // always had this case; the dylib writer did not, because a dylib was
@@ -2715,7 +2732,7 @@ static NSMutableDictionary<NSString*, NSDictionary*>* sTbdCache = nil;
             if (xtmBranchFits((int64_t)symAddr(f.symbol) + f.addend - (int64_t)(textAddr + f.offset), f.symbol))
                 wrw(f.offset, (rdw(f.offset) & 0xFC000000u) | ((uint32_t)rel & 0x03FFFFFFu));
             }
-        else if (f.kind == XAArm64FixupPage21 && symbols[f.symbol])
+        else if (f.kind == XAArm64FixupPage21 && own(f.symbol))
             {
             // `+ f.addend` on this and PAGEOFF12 below, as the executable does:
             // a relocation from a merged object carries one, and a single
@@ -2726,7 +2743,7 @@ static NSMutableDictionary<NSString*, NSDictionary*>* sTbdCache = nil;
             uint32_t w = rdw(f.offset) & ~((3u << 29) | (0x7FFFFu << 5));
             wrw(f.offset, w | ((uint32_t)(imm & 3) << 29) | ((uint32_t)((imm >> 2) & 0x7FFFF) << 5));
             }
-        else if (f.kind == XAArm64FixupPageOff12 && symbols[f.symbol])
+        else if (f.kind == XAArm64FixupPageOff12 && own(f.symbol))
             {
             uint32_t imm12 = (uint32_t)(((symAddr(f.symbol) + (uint64_t)f.addend) & 0xFFF) >> f.scale);
             if (xtmLo12Aligned(symAddr(f.symbol) + (uint64_t)f.addend, (uint32_t)f.scale, f.symbol))
@@ -2736,7 +2753,7 @@ static NSMutableDictionary<NSString*, NSDictionary*>* sTbdCache = nil;
         // symbol itself, as ld64 does: the adrp takes its page and the load
         // becomes an add. It was left as assembled, so the load read a word of
         // the code page as the address. As the port's writer.
-        else if (f.kind == XAArm64FixupGotPage21 && symbols[f.symbol])
+        else if (f.kind == XAArm64FixupGotPage21 && own(f.symbol))
             {
             uint64_t s = symAddr(f.symbol) + (uint64_t)f.addend;
             int64_t d = (int64_t)((s & ~0xFFFull) - ((textAddr + f.offset) & ~0xFFFull));
@@ -2745,13 +2762,13 @@ static NSMutableDictionary<NSString*, NSDictionary*>* sTbdCache = nil;
             wrw(f.offset, w | ((uint32_t)(imm & 3) << 29) | ((uint32_t)((imm >> 2) & 0x7FFFF) << 5));
             }
         // `ldr Xt, [Xn, #off]` becomes `add Xt, Xn, #pageoff(sym)`.
-        else if (f.kind == XAArm64FixupGotPageOff12 && symbols[f.symbol])
+        else if (f.kind == XAArm64FixupGotPageOff12 && own(f.symbol))
             {
             uint64_t s = symAddr(f.symbol) + (uint64_t)f.addend;
             wrw(f.offset, 0x91000000u | ((uint32_t)(s & 0xFFF) << 10) | (rdw(f.offset) & 0x3FFu));
             }
         // adrp <sym>@GOTPAGE
-        else if (f.kind == XAArm64FixupGotPage21 && !symbols[f.symbol])
+        else if (f.kind == XAArm64FixupGotPage21 && !own(f.symbol))
             {
             uint64_t slot = gotAddr + importIndex[f.symbol].unsignedIntegerValue * GOT_SZ;
             int64_t d = (int64_t)((slot & ~0xFFFull) - ((textAddr + f.offset) & ~0xFFFull));
@@ -2760,7 +2777,7 @@ static NSMutableDictionary<NSString*, NSDictionary*>* sTbdCache = nil;
             wrw(f.offset, w | ((uint32_t)(imm & 3) << 29) | ((uint32_t)((imm >> 2) & 0x7FFFF) << 5));
             }
         // ldr <sym>@GOTPAGEOFF
-        else if (f.kind == XAArm64FixupGotPageOff12 && !symbols[f.symbol])
+        else if (f.kind == XAArm64FixupGotPageOff12 && !own(f.symbol))
             {
             uint64_t slot = gotAddr + importIndex[f.symbol].unsignedIntegerValue * GOT_SZ;
             wrw(f.offset, (rdw(f.offset) & ~(0xFFFu << 10)) | ((uint32_t)((slot & 0xFFF) >> 3) << 10));
@@ -2773,7 +2790,7 @@ static NSMutableDictionary<NSString*, NSDictionary*>* sTbdCache = nil;
         {
         if (f.kind != XAArm64FixupPointer64)
             continue;
-        if (!symbols[f.symbol])
+        if (!own(f.symbol))
             {
             if (importIndex[f.symbol])
                 [dataBinds addObject:f]; // finding #7
@@ -2907,8 +2924,14 @@ static NSMutableDictionary<NSString*, NSDictionary*>* sTbdCache = nil;
         emitDef(nm);
     for (NSString* nm in externs)
         emitDef(nm);
+    // An interposed name (#1696) is defined here: no undefined entry of its
+    // own, and its GOT slot's indirect entry names the definition. As the port.
+    NSUInteger nundef = 0;
     for (NSUInteger ii = 0; ii < nimp; ii++)
         {
+        if ([sInterposed containsObject:imports[ii]])
+            continue;
+        nundef++;
         uint32_t strx = (uint32_t)strtab.length;
         const char* c = imports[ii].UTF8String;
         [strtab appendBytes:c length:strlen(c) + 1];
@@ -2919,10 +2942,24 @@ static NSMutableDictionary<NSString*, NSDictionary*>* sTbdCache = nil;
         put8(nlist, importOrdinal[ii].unsignedCharValue); // n_desc: library ordinal (0xFE: flat)
         put64(nlist, 0);
         }
-    uint32_t nloc = (uint32_t)locals.count, nexp = (uint32_t)externs.count, nsyms = (uint32_t)(defNames.count + imports.count);
+    uint32_t nloc = (uint32_t)locals.count, nexp = (uint32_t)externs.count, nsyms = (uint32_t)(defNames.count + nundef);
     NSMutableData* indirect = [NSMutableData data];
+    uint32_t undefAt = 0;
     for (NSUInteger i = 0; i < nimp; i++)
-        put32(indirect, nloc + nexp + (uint32_t)i);
+        {
+        if ([sInterposed containsObject:imports[i]])
+            {
+            NSUInteger at = [locals indexOfObject:imports[i]];
+            if (at == NSNotFound)
+                {
+                at = [externs indexOfObject:imports[i]];
+                at = at == NSNotFound ? 0 : nloc + at;
+                }
+            put32(indirect, (uint32_t)at);
+            continue;
+            }
+        put32(indirect, nloc + nexp + undefAt++);
+        }
 
     // export trie: every exported name at its image-relative (base-0) address
     NSMutableArray<NSString*>* expNames = [NSMutableArray array];
@@ -3266,7 +3303,7 @@ static NSMutableDictionary<NSString*, NSDictionary*>* sTbdCache = nil;
     put32(out, nloc);
     put32(out, nexp); // iextdefsym,nextdefsym
     put32(out, nloc + nexp);
-    put32(out, (uint32_t)nimp); // iundefsym,nundefsym
+    put32(out, (uint32_t)nundef); // iundefsym,nundefsym
     put32(out, 0);
     put32(out, 0); // toc
     put32(out, 0);

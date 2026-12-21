@@ -18,6 +18,13 @@ static NSUInteger sUnderPointer = 0;
 // (#1674), for every interface read after.
 static NSSet<NSString*>* sRequestedStd = nil;
 static NSMutableSet<NSString*>* sHiddenFiles;   // the standard-library files a library hides from this pass (#1823)
+// The standard-library files a library imported before this one provides
+// (#1810). As the port's _providedBefore.
+static NSMutableSet<NSString*>* sProvidedBefore = nil;
+// …as each library first saw it, by its interface text: the passes that read
+// a library (its notes, its slots, its declarations) each ask, and must all
+// get its own answer. As the port's _beforeByIface.
+static NSMutableDictionary<NSString*, NSSet<NSString*>*>* sBeforeByIface = nil;
 
 @implementation XTInterfaceImporter
 
@@ -629,7 +636,7 @@ static void notePure(id e, NSMutableArray<NSString*>* out)
     NSDictionary* root = jd ? [NSJSONSerialization JSONObjectWithData:jd options:0 error:NULL] : nil;
     if (![root isKindOfClass:[NSDictionary class]])
         return @[];
-    NSSet<NSString*>* hidden = [self hiddenStdIn:root];
+    NSSet<NSString*>* hidden = [self hiddenStdIn:root key:json];
     NSMutableArray<NSString*>* out = [NSMutableArray array];
     // The records the reader turns into declarations, in its order: classes,
     // categories and protocols (their methods), functions, block signatures.
@@ -702,7 +709,7 @@ static void noteOwnIdx(id e, NSMutableDictionary<NSString*, NSArray<NSNumber*>*>
     NSDictionary* root = jd ? [NSJSONSerialization JSONObjectWithData:jd options:0 error:NULL] : nil;
     if (![root isKindOfClass:[NSDictionary class]])
         return @{};
-    NSSet<NSString*>* hidden = [self hiddenStdIn:root];
+    NSSet<NSString*>* hidden = [self hiddenStdIn:root key:json];
     NSMutableDictionary<NSString*, NSArray<NSNumber*>*>* out = [NSMutableDictionary dictionary];
     // The records the reader turns into declarations, as pureSymbolsFromJSON.
     for (NSString* key in @[ @"classes", @"categories", @"protocols" ])
@@ -730,7 +737,7 @@ static void noteOwnIdx(id e, NSMutableDictionary<NSString*, NSArray<NSNumber*>*>
     NSDictionary* root = jd ? [NSJSONSerialization JSONObjectWithData:jd options:0 error:NULL] : nil;
     if (![root isKindOfClass:[NSDictionary class]])
         return @{};
-    NSSet<NSString*>* hidden = [self hiddenStdIn:root];
+    NSSet<NSString*>* hidden = [self hiddenStdIn:root key:json];
     NSMutableDictionary<NSString*, NSArray<NSNumber*>*>* named = [NSMutableDictionary dictionary];
     NSMutableDictionary<NSString*, NSNumber*>* one = [NSMutableDictionary dictionary];
     for (id f in [self shown:root[@"functions"] key:@"name" hidden:hidden])
@@ -775,6 +782,9 @@ static void noteOwnIdx(id e, NSMutableDictionary<NSString*, NSArray<NSNumber*>*>
     {
     sRequestedStd = [files copy];
     sHiddenFiles = [NSMutableSet set];
+    // A new unit: no library imported yet (#1810).
+    sProvidedBefore = [NSMutableSet set];
+    sBeforeByIface = [NSMutableDictionary dictionary];
     }
 
 // The identifiers in the types a record names: its `parent`, `type` and
@@ -838,7 +848,7 @@ static void noteOwnIdx(id e, NSMutableDictionary<NSString*, NSArray<NSNumber*>*>
 // imports that file, or a declaration it sees names it, as a superclass,
 // protocol, field, parameter, result or typedef target, followed to a
 // fixpoint. As the port's hiddenStd.
-+ (NSSet<NSString*>*)hiddenStdIn:(NSDictionary*)root
++ (NSSet<NSString*>*)hiddenStdIn:(NSDictionary*)root key:(NSString*)key
     {
     NSDictionary* sd = [root[@"stdDecls"] isKindOfClass:[NSDictionary class]] ? root[@"stdDecls"] : nil;
     NSMutableSet<NSString*>* hidden = [NSMutableSet set];
@@ -846,7 +856,10 @@ static void noteOwnIdx(id e, NSMutableDictionary<NSString*, NSArray<NSNumber*>*>
         if ([sd[n] isKindOfClass:[NSString class]] && ![sRequestedStd containsObject:sd[n]])
             [hidden addObject:n];
     if (!hidden.count)
+        {
+        [self hideProvidedBefore:sd key:key into:hidden];
         return hidden;
+        }
     NSMutableSet<NSString*>* shown = [NSMutableSet set];
     NSMutableDictionary<NSString*, NSMutableArray*>* byName = [NSMutableDictionary dictionary];
     NSMutableArray* work = [NSMutableArray array];
@@ -886,7 +899,37 @@ static void noteOwnIdx(id e, NSMutableDictionary<NSString*, NSArray<NSNumber*>*>
             }
         }
     [hidden minusSet:shown];
+    [self hideProvidedBefore:sd key:key into:hidden];
     return hidden;
+    }
+
+// A declaration of a standard-library file a library imported EARLIER
+// provides too stays hidden, whatever names it: that library's is the one the
+// unit sees, as its copy is the one the process uses (#1696). Two libraries
+// both declaring it were two definitions of one class (#1810). Then this
+// library's provided files join the set. As the port.
++ (void)hideProvidedBefore:(nullable NSDictionary*)sd key:(NSString*)key into:(NSMutableSet<NSString*>*)hidden
+    {
+    if (!sd)
+        return;
+    if (!sProvidedBefore)
+        sProvidedBefore = [NSMutableSet set];
+    if (!sBeforeByIface)
+        sBeforeByIface = [NSMutableDictionary dictionary];
+    // A library is asked by each pass that reads it; the set it is compared
+    // with is the one it first saw. As the port.
+    NSSet<NSString*>* before = sBeforeByIface[key];
+    if (!before)
+        {
+        before = [sProvidedBefore copy];
+        sBeforeByIface[key] = before;
+        for (NSString* n in sd)
+            if ([sd[n] isKindOfClass:[NSString class]])
+                [sProvidedBefore addObject:sd[n]];
+        }
+    for (NSString* n in sd)
+        if ([sd[n] isKindOfClass:[NSString class]] && [before containsObject:sd[n]])
+            [hidden addObject:n];
     }
 
 // The records of `list` this unit sees.
@@ -923,7 +966,7 @@ static void noteOwnIdx(id e, NSMutableDictionary<NSString*, NSArray<NSNumber*>*>
     NSDictionary* root = jd ? [NSJSONSerialization JSONObjectWithData:jd options:0 error:NULL] : nil;
     if (![root isKindOfClass:[NSDictionary class]])
         return;
-    NSSet<NSString*>* hidden = [self hiddenStdIn:root];
+    NSSet<NSString*>* hidden = [self hiddenStdIn:root key:json];
     if (!hidden.count)
         return;
     NSDictionary* sd = [root[@"stdDecls"] isKindOfClass:[NSDictionary class]] ? root[@"stdDecls"] : @{};
@@ -953,7 +996,7 @@ static void noteOwnIdx(id e, NSMutableDictionary<NSString*, NSArray<NSNumber*>*>
         return @{};
     // Not a hidden class's or protocol's (#1674): a class of the unit's own of
     // that name numbers its own slots.
-    NSSet<NSString*>* hidden = [self hiddenStdIn:root];
+    NSSet<NSString*>* hidden = [self hiddenStdIn:root key:json];
     NSDictionary* methodSlots = root[@"methodSlots"] ?: @{};
     NSDictionary* protocolSlots = root[@"protocolSlots"] ?: @{};
     if (hidden.count)
@@ -993,7 +1036,7 @@ static void noteOwnIdx(id e, NSMutableDictionary<NSString*, NSArray<NSNumber*>*>
         return @[];
 
     // What the library keeps to itself is not declared here (#1674).
-    NSSet<NSString*>* hidden = [self hiddenStdIn:root];
+    NSSet<NSString*>* hidden = [self hiddenStdIn:root key:json];
     NSArray* jClasses = [self shown:root[@"classes"] key:@"name" hidden:hidden];
     NSArray* jProtocols = [self shown:root[@"protocols"] key:@"name" hidden:hidden];
     NSArray* jEnums = [self shown:root[@"enums"] key:@"name" hidden:hidden];

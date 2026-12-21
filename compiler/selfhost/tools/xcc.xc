@@ -8911,6 +8911,8 @@ void emitModule(DriverOptions* d, IRModule* mod)
             // them: a program linked from objects keeps the runtime its own
             // and names no such path, and the library still loads (#620).
             m.setRpaths(arm64Rpaths(d, d.fe().neededLibs()));
+            // The standard-library state another library may carry too (#1696).
+            m.setInterposed(as.weakDefs());
             m.dylib(as.textBytes(), instName, exports, iface,
                     as.symbols(), dataBytes, as.dataSyms(), fixups, miLen, objcSects, bssLen);
             checkPageImports(m);

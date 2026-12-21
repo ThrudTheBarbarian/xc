@@ -820,6 +820,14 @@ class IfFrame
         }
 
     // The runtime members this unit took in, sorted: the interface's `provides`.
+    // …each under every spelling it was read by (the one `#line` carries,
+    // which its declarations have, among them), as spellingsOf gives a kept
+    // file's (#1696).
+    Array* providedPaths(void)
+        {
+        return _runtimeFiles.allObjects();
+        }
+
     Array* providedFiles(void)
         {
         Array* out = new Array();

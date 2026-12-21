@@ -134,6 +134,10 @@ NS_ASSUME_NONNULL_BEGIN
 // client's `#import <Foo>` binds against them); and, when `iface` is non-nil, a
 // custom `__XTC,__iface` section carrying the module-interface JSON that the
 // importer reads back. Ad-hoc signed like the executable. Loads at base 0.
+// A library's standard-library state another library may carry too
+// (#1696; its `.weak_definition` names), set before dylibFromText:: used as
+// imports bound FLAT, so dyld finds the first copy in load order.
++ (void)setInterposed:(nullable NSSet<NSString*>*)names;
 + (NSData*)dylibFromText:(NSData*)text
              installName:(NSString*)installName
                  exports:(NSSet<NSString*>*)exports

@@ -501,6 +501,8 @@ class JsonVal
     // The standard-library files the unit imports that a library provides
     // (Preprocessor.requestedProvided), for every interface read after.
     static Set* _requestedStd;
+    static Set* _providedBefore;   // the standard-library files a library imported before this one provides (#1810)
+    static Map* _beforeByIface;    // …as each library first saw it, by its interface text
     // Each hidden declaration's name -> "<file>\t<library>", from every
     // interface read, for the hint an error naming it gets (#1674).
     static Map* _hiddenHints;
@@ -1396,6 +1398,9 @@ class JsonVal
         {
         _requestedStd = s;
         _hiddenFiles = new Set();
+        // A new unit: no library imported yet (#1810).
+        _providedBefore = new Set();
+        _beforeByIface = new Map();
         }
 
     // What a library's interface keeps from this unit (#1674): each
@@ -1403,7 +1408,7 @@ class JsonVal
     // the unit imports that file, or a declaration it sees names it, as a
     // superclass, protocol, field, parameter, result or typedef target,
     // followed to a fixpoint. The same rule as the reference.
-    static Set* hiddenStd(JsonVal* root)
+    static Set* hiddenStd(JsonVal* root, String* key)
         {
         Set* hidden = new Set();
         JsonVal* sd = root.member((u8*)"stdDecls");
@@ -1416,7 +1421,10 @@ class JsonVal
                 hidden.add((Hashable*)(String*)sd._keys.get(i));
             }
         if (hidden.count() == (u32)0)
+            {
+            IfaceImport.hideProvidedBefore(root, key, hidden);
             return hidden;
+            }
         Set* shown = new Set();
         Map* byName = new Map();   // hidden name -> Array@ of its records (and categories on it)
         Array* work = new Array();
@@ -1471,7 +1479,47 @@ class JsonVal
         for (u32 i = (u32)0; i < all.count(); i = i + (u32)1)
             if (!shown.contains((Hashable*)all.get(i)))
                 out.add((Hashable*)all.get(i));
+        IfaceImport.hideProvidedBefore(root, key, out);
         return out;
+        }
+
+    // A declaration of a standard-library file a library imported EARLIER
+    // provides too stays hidden, whatever names it: that library's is the
+    // one the unit sees, as its copy is the one the process uses (#1696). Two
+    // libraries both declaring it were two definitions of one class (#1810).
+    // Then this library's provided files join the set.
+    // A library is asked by each pass that reads it; the set it is compared
+    // with is the one it first saw, kept by its interface text.
+    static void hideProvidedBefore(JsonVal* root, String* key, Set* out)
+        {
+        JsonVal* sd = root.member((u8*)"stdDecls");
+        if (sd == (JsonVal*)0 || sd.kind() != (u8)5)
+            return;
+        if (_providedBefore == (Set*)0)
+            _providedBefore = new Set();
+        if (_beforeByIface == (Map*)0)
+            _beforeByIface = new Map();
+        Set* before = (Set*)_beforeByIface.get((Hashable*)key);
+        if (before == (Set*)0)
+            {
+            before = new Set();
+            Array* pb = _providedBefore.allObjects();
+            for (u32 i = (u32)0; i < pb.count(); i = i + (u32)1)
+                before.add((Hashable*)pb.get(i));
+            _beforeByIface.set((Hashable*)key, (Object*)before);
+            for (u32 i = (u32)0; i < sd._keys.count(); i = i + (u32)1)
+                {
+                JsonVal* f = (JsonVal*)sd._items.get(i);
+                if (f.kind() == (u8)3)
+                    _providedBefore.add((Hashable*)f.asStr());
+                }
+            }
+        for (u32 i = (u32)0; i < sd._keys.count(); i = i + (u32)1)
+            {
+            JsonVal* f = (JsonVal*)sd._items.get(i);
+            if (f.kind() == (u8)3 && before.contains((Hashable*)f.asStr()))
+                out.add((Hashable*)(String*)sd._keys.get(i));
+            }
         }
 
     // The identifiers in the types a record names: its `parent`, `type` and
@@ -1692,7 +1740,7 @@ class JsonVal
         IfaceImport* im = new IfaceImport();
         im._text = text;
         im._source = path.lastPathComponent();
-        im._hidden = IfaceImport.hiddenStd(root);
+        im._hidden = IfaceImport.hiddenStd(root, text);
         im._classStamps = IfaceImport.classLayoutSymbols(root);
         im._classParents = IfaceImport.classParentNames(root);
         IfaceImport.noteHidden(root, im._hidden, im._source);

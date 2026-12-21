@@ -204,6 +204,7 @@ static int condCode(NSString *cc) {
     NSMutableData *_data;
     NSMutableSet<NSString *> *_dataSymbolNames;
     NSMutableSet<NSString *> *_globalNames;
+    NSMutableSet<NSString *> *_weakDefNames;   // `.weak_definition` names (#1696)
     // Bug 066: the __DATA,__mod_init_func pointer array, kept SEPARATE from
     // `_data` rather than folded into it. The writer describes it with its own
     // S_MOD_INIT_FUNC_POINTERS section — which is the whole mechanism: the same
@@ -229,6 +230,7 @@ static int condCode(NSString *cc) {
 - (NSData *)data { return _data ?: [NSData data]; }
 - (NSSet<NSString *> *)dataSymbols { return _dataSymbolNames ?: [NSSet set]; }
 - (NSSet<NSString *> *)globalSymbols { return _globalNames ?: [NSSet set]; }
+- (NSSet<NSString *> *)weakDefinitionSymbols { return _weakDefNames ?: [NSSet set]; }
 - (NSDictionary<NSString *, NSArray<NSNumber *> *> *)commonSymbols { return _commonSymbols ?: @{}; }
 - (NSData *)modInitData { return _modInit ?: [NSData data]; }
 
@@ -2273,6 +2275,15 @@ static NSString *elfCommToMacho(NSString *l) {
                     [sc scanInt:&colNo];
                     [dwarf addRowAtOffset:textAddr file:(uint32_t)fileNo line:(uint32_t)lineNo column:(uint32_t)colNo];
                 }
+                continue;
+            }
+            // A library's standard-library state another library may carry
+            // too (#1696): the dylib writer binds its uses to the copy dyld
+            // finds first. As the port.
+            if([l hasPrefix:@".weak_definition"]) {
+                NSString *wn=[[l substringFromIndex:16] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
+                if(!_weakDefNames) _weakDefNames=[NSMutableSet set];
+                if(wn.length) [_weakDefNames addObject:wn];
                 continue;
             }
             if([l hasPrefix:@".globl"]) {

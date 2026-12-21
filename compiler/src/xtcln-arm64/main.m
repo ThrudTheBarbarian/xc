@@ -1033,6 +1033,8 @@ int main(int argc, const char *argv[]) {
             NSMutableSet<NSString *> *exports = [NSMutableSet set];
             for (NSString *s in wanted)
                 if (msyms[s]) [exports addObject:s];
+            // The standard-library state another library may carry too (#1696).
+            [XTMachOWriter setInterposed:as.weakDefinitionSymbols];
             NSData *dylib = [XTMachOWriter dylibFromText:text installName:installName
                                 exports:exports iface:iface symbols:msyms
                                 data:mdata dataSymbols:mdataSyms fixups:mfix

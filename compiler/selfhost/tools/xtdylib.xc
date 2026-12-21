@@ -146,6 +146,8 @@ void main(void)
     MachO* m = new MachO();
     if (platform != 0)
         m.setApplePlatform(platform);
+    // The standard-library state another library may carry too (#1696).
+    m.setInterposed(a.weakDefs());
     m.dylib(a.textBytes(), installName, exports, iface, a.symbols(),
             dataBytes, a.dataSyms(), fixups, miLen, objcSects, bssLen);
 

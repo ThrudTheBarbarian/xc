@@ -311,6 +311,7 @@ class Arm64Asm
     u32 _dataAlign;           // the largest alignment anything in it asked for
     Array*  _dataSyms;      // String@, names that live in __data
     Array*  _globals;       // `.globl` names, in order
+    Set*    _weakDefs;      // `.weak_definition` names: state another library may carry too (#1696)
     Map*    _commonSyms;    // `.comm` COMMON: name -> [size, log2align] (bug 169)
     Array*  _largeCommons;  // commons over 4 GB an ELF image keeps out of its data: [name, size u64, align] (#646)
     SectionBytes* _textBytes; // the __text image
@@ -414,6 +415,7 @@ class Arm64Asm
     SectionBytes* textBytes(void) { return _textBytes; }
     Array*  dataSyms(void)   { return _dataSyms; }
     Array*  globals(void)    { return _globals; }     // names under .globl — the object's exports
+    Set*    weakDefs(void)   { return _weakDefs; }    // names under .weak_definition (#1696)
     Map*    commonSyms(void) { return _commonSyms; }  // `.comm` commons: name -> [size, log2align]
     Array*  largeCommons(void) { return _largeCommons; }
     bool    failed(void)     { return _failed; }
@@ -3914,6 +3916,15 @@ class Arm64Asm
                     bool isFile = l.hasPrefix(String.withCString(".file"));
                     dwarf = DwarfWriter.directive(dwarf, l, isFile ? (u32)5 : (u32)4, isFile,
                                                   section == (u32)0, textAddr);
+                    continue;
+                }
+                // A library's standard-library state another library may
+                // carry too (#1696): the dylib writer binds its uses to the
+                // copy dyld finds first.
+                if (l.hasPrefix(String.withCString(".weak_definition"))) {
+                    String* wn = l.substringFromByte((u32)16).trimmed();
+                    if (_weakDefs == (Set*)0) _weakDefs = new Set();
+                    if (wn.byteLength() > (u32)0) _weakDefs.add((Hashable*)wn);
                     continue;
                 }
                 if (l.hasPrefix(String.withCString(".globl"))) {

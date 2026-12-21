@@ -4760,7 +4760,10 @@ class Arm64
                 _out.appendCString("    .long 0x58544F4E\n    .long 0x40000000\n");
                 // A `static` global is the module's own: no `.globl` (#1635).
                 if (!sym.attr(String.withCString("local")))
+                    {
+                    weakDefLine(sym);
                     _out.appendFormat("    .globl _%s\n", sym.name().cString());
+                    }
                 _out.appendFormat("_%s:\n", sym.name().cString());
                 _out.appendFormat("    .space %lu\n", size);
                 continue;
@@ -4783,7 +4786,10 @@ class Arm64
                 // reference's xtArm64GlobalP2Align for why size decides it.
                 _out.appendFormat("    .p2align %lu\n", p2);
                 if (!sym.attr(String.withCString("local")))
+                    {
+                    weakDefLine(sym);
                     _out.appendFormat("    .globl _%s\n", sym.name().cString());
+                    }
                 _out.appendFormat("_%s:\n", sym.name().cString());
                 IRSymbol.appendHexList(_out, bytes, "    .byte 0x", "\n");
                 _out.appendByte((u8)10);
@@ -4804,6 +4810,7 @@ class Arm64
                 // `.globl` too, which is what puts it in a dylib's exports.
                 if (sym.attr(String.withCString("exported")))
                     _out.appendFormat("    .globl _%s\n", sym.name().cString());
+                weakDefLine(sym);
                 // Over 4 GB the 32-bit width wrapped: the layout's whole size,
                 // on the 8-byte alignment the cap gives any large array (#646).
                 u64 csize = (u64)size;
@@ -4960,6 +4967,7 @@ class Arm64
                 run = true;
             }
             _out.appendFormat("    .globl _%s\n", sym.name().cString());
+            weakDefLine(sym);
             _out.appendFormat("    .p2align 3\n_%s:\n", sym.name().cString());
             Array* e = sym.slots();
             if (e == (Array*)0 || e.count() == (u32)0) {
@@ -9451,11 +9459,22 @@ class Arm64
         return l != (IRLayout*)0 && l.size64() >= (u64)$40000000;
     }
 
+    // A library's standard-library state another library may carry too
+    // (#1696): a weak definition, so dyld binds every image's uses to one copy.
+    void weakDefLine(IRSymbol* sym)
+    {
+        if (sym.attr(String.withCString("interpose")))
+            _out.appendFormat("    .weak_definition _%s\n", sym.name().cString());
+    }
+
     bool symbolIsExternal(String* name)
     {
         IRSymbol* sym = symbolNamed(name);
         if (sym == (IRSymbol*)0) return true;
         if (sym.isExtern()) return true;
+        // …and such state is used through its GOT slot, which dyld points at
+        // the copy that wins (#1696).
+        if (sym.attr(String.withCString("interpose"))) return true;
         if (!sym.isFunc()) return false;
         // A function symbol is external exactly when no function of that name
         // is DEFINED in this module; a local one keeps the direct adrp/add.

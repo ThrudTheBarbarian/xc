@@ -696,6 +696,11 @@ class MachOSha256
     // live — or, in a dylib, binds by flat lookup ($FE).
     u32 ordinalFor(String* sym)
         {
+        // Interposed state (#1696) binds FLAT whatever a dependency exports:
+        // dyld then takes the first image in load order that defines it, the
+        // copy the program binds to, and not a dependency's own copy.
+        if (_interposed != (Set*)0 && _interposed.contains((Hashable*)sym))
+            return (u32)$FE;
         for (u32 i = (u32)0; i < _deps.count(); i = i + (u32)1)
             if (((MachODep*)_deps.get(i)).exports(sym))
                 return (u32)2 + i;
@@ -1664,6 +1669,7 @@ class MachOSha256
             && _pageGot != (Map*)0 && _pageGot.get((Hashable*)f.symbol()) != (Object*)0;
         }
     Array* _dataBinds; // Arm64Fixup@ — undefined-symbol __data slots (finding #7)
+    Set* _interposed;  // a library's standard-library state another library may carry too (#1696)
     // Bug 069 / 138: the ObjC metadata sections carved out of the data blob
     // by the linker's repartition (MachOObjcRange@, FINAL blob coordinates).
     // Each gets its own section header inside __DATA, name and flags carried
@@ -2110,6 +2116,21 @@ class MachOSha256
         buildImage(txt, dat, symbols, dataSyms, rebaseOffs, L);
         }
 
+    // A library's standard-library state another library may carry too
+    // (#1696; its `.weak_definition` names). The library still defines and
+    // exports it, but uses it as an import: its code through a GOT slot, a
+    // pointer in its data bound in place, each bound FLAT, so dyld finds the
+    // first copy in load order and every library carrying it uses that one.
+    void setInterposed(Set* names) { _interposed = names; }
+
+    // Defined here, and used as the image's own: not interposed (#1696).
+    bool ownDef(Map* symbols, String* name)
+        {
+        if (symbols.get((Hashable*)name) == (Object*)0)
+            return false;
+        return _interposed == (Set*)0 || !_interposed.contains((Hashable*)name);
+        }
+
     // ── The DYLIB ────────────────────────────────────────────────────────
     //
     // The same image as an executable with four differences that matter, and
@@ -2173,7 +2194,7 @@ class MachOSha256
                       || pageImport(f);
             if (!wants || dsoFixup(f, symbols))
                 continue;
-            if (symbols.get((Hashable*)f.symbol()) != (Object*)0)
+            if (ownDef(symbols, f.symbol()))
                 continue;
             if (_importIndex.get((Hashable*)f.symbol()) != (Object*)0)
                 continue;
@@ -2217,7 +2238,7 @@ class MachOSha256
         for (u32 i = (u32)0; i < fixups.count(); i = i + (u32)1)
             {
             Arm64Fixup* f = (Arm64Fixup*)fixups.get(i);
-            bool defined = symbols.get((Hashable*)f.symbol()) != (Object*)0;
+            bool defined = ownDef(symbols, f.symbol());
             u32 site = textOffset + f.offset();
             if (dsoFixup(f, symbols))
                 {
@@ -2318,7 +2339,7 @@ class MachOSha256
             if (f.kind() != (u32)FIXUP_POINTER64)
                 continue;
             bool dso = dsoFixup(f, symbols);
-            if (symbols.get((Hashable*)f.symbol()) == (Object*)0 && !dso)
+            if (!ownDef(symbols, f.symbol()) && !dso)
                 {
                 if (_importIndex.get((Hashable*)f.symbol()) != (Object*)0)
                     _dataBinds.add((Object*)f);
@@ -2374,7 +2395,13 @@ class MachOSha256
 
         u32 nloc = locals.count();
         u32 nexp = externs.count();
-        u32 nsyms = defNames.count() + nimp;
+        // An interposed import (#1696) has its definition's entry, not an
+        // undefined one of its own.
+        u32 nundef = nimp;
+        for (u32 i = (u32)0; _interposed != (Set*)0 && i < _imports.count(); i = i + (u32)1)
+            if (_interposed.contains((Hashable*)_imports.get(i)))
+                nundef = nundef - (u32)1;
+        u32 nsyms = defNames.count() + nundef;
 
         u32 rebaseOff = linkeditOff;
         u32 bindOff = rebaseOff + rebase.length();
@@ -2685,7 +2712,7 @@ class MachOSha256
         put32(nloc);
         put32(nexp);
         put32(nloc + nexp);
-        put32(nimp);
+        put32(nundef);
         put32((u32)0);
         put32((u32)0);
         put32((u32)0);
@@ -2780,8 +2807,14 @@ class MachOSha256
                 u32Into(nlist, (u32)0); // base 0
                 }
             }
+        // An interposed name (#1696) is defined here: no undefined entry of
+        // its own, and its GOT slot's indirect entry names the definition, as
+        // a slot for a weak definition the image carries does.
+        u32 nundef = (u32)0;
         for (u32 i = (u32)0; i < _imports.count(); i = i + (u32)1)
             {
+            if (_interposed != (Set*)0 && _interposed.contains((Hashable*)_imports.get(i)))
+                continue;
             u32 strx = strtab.length();
             strInto(strtab, (String*)_imports.get(i));
             u32Into(nlist, strx);
@@ -2791,10 +2824,27 @@ class MachOSha256
             nlist.appendByte((u8)(ordinalFor((String*)_imports.get(i)))); // $FE: DYNAMIC_LOOKUP
             u32Into(nlist, (u32)0);
             u32Into(nlist, (u32)0);
+            nundef = nundef + (u32)1;
             }
         u32 ndef = locals.count() + externs.count();
+        u32 undefAt = (u32)0;
         for (u32 i = (u32)0; i < _imports.count(); i = i + (u32)1)
-            u32Into(indirect, ndef + i);
+            {
+            String* nm = (String*)_imports.get(i);
+            if (_interposed != (Set*)0 && _interposed.contains((Hashable*)nm))
+                {
+                u32 at = (u32)0;
+                bool found = false;
+                for (u32 k = (u32)0; !found && k < locals.count(); k = k + (u32)1)
+                    if (((String*)locals.get(k)).equals(nm)) { at = k; found = true; }
+                for (u32 k = (u32)0; !found && k < externs.count(); k = k + (u32)1)
+                    if (((String*)externs.get(k)).equals(nm)) { at = locals.count() + k; found = true; }
+                u32Into(indirect, at);
+                continue;
+                }
+            u32Into(indirect, ndef + undefAt);
+            undefAt = undefAt + (u32)1;
+            }
         }
 
     static u32 rdw(SectionBytes* b, u32 o)
