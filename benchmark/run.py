@@ -216,9 +216,20 @@ def xcc_path():
     sys.exit("run.py: no xcc to measure (make install, or make production)")
 
 
+def home_for(xcc):
+    """-H for a compiler: an installed one (/opt/xcc) finds its own library;
+    one in a source tree (<tree>/compiler/bin/<os>/xcc-xc) gets that tree's
+    compiler directory. Not this checkout's: a compiler from another tree then
+    built against this tree's runtime (a --compare measured the new runtime
+    twice where the runtime is linked into the program)."""
+    if xcc.startswith("/opt/xcc/"):
+        return []
+    return ["-H", os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(xcc))))]
+
+
 def xcc_home_args():
-    """An installed xcc finds its own library; a build-tree one needs -H."""
-    return [] if xcc_path().startswith("/opt/xcc/") else ["-H", os.path.join(REPO, "compiler")]
+    """-H for the compiler being measured (home_for)."""
+    return home_for(xcc_path())
 
 
 _NO_CHECKS = {}

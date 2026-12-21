@@ -97,7 +97,7 @@ def main():
     os.makedirs(work, exist_ok=True)
     if a.xcc:
         xp = os.path.abspath(a.xcc)
-        xcc = [xp] + ([] if xp.startswith("/opt/xcc/") else ["-H", os.path.join(common.REPO, "compiler")]) \
+        xcc = [xp] + common.home_for(xp) \
             + common.bench_flags(xp)
     else:
         xcc = [common.xcc_path()] + common.xcc_home_args() + common.bench_flags()

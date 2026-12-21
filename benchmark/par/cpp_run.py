@@ -27,7 +27,6 @@ sys.path.insert(0, os.path.dirname(HERE))
 import run as common  # noqa: E402
 
 CPPDIR = os.path.join(HERE, "cpp")
-COMPILER = os.path.join(os.path.dirname(os.path.dirname(HERE)), "compiler")
 
 
 def build(cmd):
@@ -64,9 +63,9 @@ def main():
         ref = os.path.join(work, n + ".clang")
         build(["clang++", "-O3"] + std + (["-fexperimental-library"] if par else []) + ["-o", ref, src])
         one = os.path.join(work, n + ".xcc1")
-        build([xcc, "-q", "-O3", "--par-style=cpu", "-H", COMPILER] + std + ["-o", one, src])
+        build([xcc, "-q", "-O3", "--par-style=cpu"] + common.home_for(xcc) + std + ["-o", one, src])
         lifted = os.path.join(work, n + ".xcc")
-        build([xcc, "-q", "-O3", "-H", COMPILER] + std + ["-o", lifted, src])
+        build([xcc, "-q", "-O3"] + common.home_for(xcc) + std + ["-o", lifted, src])
         builds = [("clang++", ref, {}), ("xcc one thread", one, {}),
                   ("xcc lifted, CPU", lifted, {"XC_PAR": "cpu"}), ("xcc lifted, GPU", lifted, {"XC_PAR": "gpu"})]
         times = {b[0]: [] for b in builds}

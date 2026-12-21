@@ -105,7 +105,7 @@ def build_c_mac(name, work):
     if r.returncode != 0:
         sys.exit("par/run.py: c/%s.c: clang does not build it:\n%s" % (name, r.stderr))
     if XCC:
-        cmd = [XCC, "-H", os.path.join(common.REPO, "compiler")]
+        cmd = [XCC] + common.home_for(XCC)
     else:
         cmd = [common.xcc_path()] + common.xcc_home_args()
     r = subprocess.run(cmd + ["-q", "-O3", "--par-style=auto", "-o", xc, src], capture_output=True, text=True)
@@ -204,23 +204,13 @@ def table_c(results):
     return "\n".join(lines)
 
 
-def own_home(xcc):
-    """-H for a compiler: an installed one (/opt/xcc) knows its own; one in a
-    source tree (<tree>/compiler/bin/<os>/xcc-xc) gets that tree's compiler
-    directory. Not this checkout's: --compare's old compiler took this tree's
-    runtime with it, and measured the new runtime twice."""
-    if xcc.startswith("/opt/xcc/"):
-        return []
-    return ["-H", os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(xcc))))]
-
-
 def build(name, arch, out, xcc=None):
     """Build a benchmark with xcc (--compare's old compiler), else --xcc's,
     else the shipped one."""
     if xcc:
-        cmd = [xcc] + own_home(xcc) + ["-O3"] + common.bench_flags(xcc)
+        cmd = [xcc] + common.home_for(xcc) + ["-O3"] + common.bench_flags(xcc)
     elif XCC:
-        cmd = [XCC] + own_home(XCC) + ["-O3"] + common.bench_flags(XCC)
+        cmd = [XCC] + common.home_for(XCC) + ["-O3"] + common.bench_flags(XCC)
     else:
         cmd = [common.xcc_path()] + common.xcc_home_args() + ["-O3"] + common.bench_flags()
     if arch:
