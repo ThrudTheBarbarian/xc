@@ -2067,9 +2067,10 @@
     // just hashed), compiled and instantiated, then _xt_plugin_ready.
     _xt_plugin_instantiate: (tok, p, n) => {
       const code = new Uint8Array(XCC.memory.buffer).slice(p, p + n);
-      const answer = (h, why) => enterModule((ex) => {
+      const ex = XCC.instance.exports;   // the host's exports a plugin imports (below)
+      const answer = (h, why) => enterModule((e) => {
         if (!why) return ["_xt_plugin_ready", [tok, h, 0, 0]];
-        const b = new TextEncoder().encode(why), q = ex._xt_browser_alloc(b.length);
+        const b = new TextEncoder().encode(why), q = e._xt_browser_alloc(b.length);
         mem8().set(b, q);
         return ["_xt_plugin_ready", [tok, 0, q, b.length]];
       });
