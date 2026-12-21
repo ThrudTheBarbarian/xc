@@ -670,7 +670,13 @@ static NSArray<NSNumber*>* _Nullable ownIdxOf(id e)
             return nil;
         for (id x in (NSArray*)pr)
             {
-            if (![x isKindOfClass:[NSNumber class]] || x == (id)kCFBooleanTrue || x == (id)kCFBooleanFalse)
+            // A JSON boolean is no index. Foundation reads one as a number of
+            // type char, GNUstep as unsigned char (its integers are int or
+            // long long), so a char-typed number is a boolean on either.
+            if (![x isKindOfClass:[NSNumber class]])
+                return nil;
+            const char* xt = [(NSNumber*)x objCType];
+            if (xt[0] == 'c' || xt[0] == 'C' || xt[0] == 'B')
                 return nil;
             long long v = [x longLongValue];
             if (v < 0 || v > 1000)
