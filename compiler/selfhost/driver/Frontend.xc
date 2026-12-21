@@ -1026,6 +1026,10 @@ class FeOptions
         // Their pure functions and methods (#1589): symbol -> the marker the
         // library defines for it. Only where a loader checks the markers.
         Map* pureImports = new Map();
+        // Their own-index writers (#1774): symbol -> the marker, and symbol
+        // -> the pairs (pointer argument, index argument), flat.
+        Map* ownIdxImports = new Map();
+        Map* ownIdxSums = new Map();
         String* pcpu = layoutRow(o).cpu();
         bool pureTarget = pcpu.equals(String.withCString("arm64")) || pcpu.equals(String.withCString("x86_64"));
         // The tensor classes an imported interface names: each module writes
@@ -1131,6 +1135,13 @@ class FeOptions
                             {
                             String* ps = (String*)im.pureSyms().get(q);
                             pureImports.set((Hashable*)ps, (Object*)Frontend.pureMarker(im.abi(), ps));
+                            }
+                        Array* oks = im.ownIdx().allKeys();
+                        for (u32 q = (u32)0; pureTarget && im.abi() != (String*)0 && q < oks.count(); q = q + (u32)1)
+                            {
+                            String* os = (String*)oks.get(q);
+                            ownIdxImports.set((Hashable*)os, (Object*)Frontend.ownIdxMarker(im.abi(), os));
+                            ownIdxSums.set((Hashable*)os, im.ownIdx().get((Hashable*)os));
                             }
                         }
                     }
@@ -1246,11 +1257,19 @@ class FeOptions
                 // to make their base classes.
                 for (u32 j = (u32)0; j < im.blocks().count(); j = j + (u32)1)
                     parser.addImportedBlockBase((Node*)im.blocks().get(j));
+                // An xc library's own-index writers, by name, for the parse's
+                // lifting (#1774); every other imported function is none.
+                bool ownLib = pureTarget && im.abi() != (String*)0 && !mp.hasSuffix(String.withCString(".xtc.iface"));
                 for (u32 j = (u32)0; j < im.decls().count(); j = j + (u32)1)
                     {
                     Node* fd = (Node*)im.decls().get(j);
                     if (fd.kind() == (u16)nkFunctionDecl)
+                        {
                         parser.addImportedBlockFnRet(fd.name(), fd.op());
+                        parser.addOwnIndex(fd.name(), ownLib ? (Array*)im.ownIdxNamed().get((Hashable*)fd.name()) : (Array*)0);
+                        if (ownLib && im.summarisedNamed(fd.name()))
+                            parser.addImportedFnRet(fd.name(), fd.op());
+                        }
                     }
                 importedIfaces.add((Object*)im);
                 adoptedSlots.add((Object*)im);
@@ -1876,6 +1895,8 @@ class FeOptions
         lower.setBoundsCheck(o.boundsCheck());
         lower.setClosedWorld(o.closedWorld());
         lower.setPureImports(pureImports.count() > (u32)0 ? pureImports : (Map*)0, o.input());
+        lower.setOwnIdxImports(ownIdxImports.count() > (u32)0 ? ownIdxImports : (Map*)0,
+                               ownIdxImports.count() > (u32)0 ? ownIdxSums : (Map*)0);
         lower.setParFields(!o.warningSuppressed(String.withCString("par-fields")));
         // An executable of xc alone (the driver's word) that imports no
         // library but xcc's runtime: main tells the par runtime so (#15).
@@ -2054,6 +2075,9 @@ class FeOptions
         String* pureCpu = layoutRow(o).cpu();
         bool pureRow = pureCpu.equals(String.withCString("arm64")) || pureCpu.equals(String.withCString("x86_64"));
         IfaceWrite.setPure(o.emitIface() && o.emitLib() && o.abiId() != (String*)0 && pureRow ? lower.pureFns() : (Map*)0);
+        // …and those that write through a pointer argument only at the
+        // element an index argument names (#1774), on the same terms.
+        IfaceWrite.setOwnIdx(o.emitIface() && o.emitLib() && o.abiId() != (String*)0 && pureRow ? lower.ownIdxFns() : (Map*)0);
         if (o.emitIface())
             {
             String* j = IfaceWrite.jsonWithState(program, sema.vtable(), pp.ambientFiles(), cImports,
@@ -2098,6 +2122,9 @@ class FeOptions
             Array* pw = IfaceWrite.pureWritten();
             for (u32 k = (u32)0; pw != (Array*)0 && o.abiId() != (String*)0 && k < pw.count(); k = k + (u32)1)
                 Frontend.addPureMarker(mod, Frontend.pureMarker(o.abiId(), (String*)pw.get(k)));
+            Array* ow = IfaceWrite.ownIdxWritten();
+            for (u32 k = (u32)0; ow != (Array*)0 && o.abiId() != (String*)0 && k < ow.count(); k = k + (u32)1)
+                Frontend.addPureMarker(mod, Frontend.ownIdxMarker(o.abiId(), (String*)ow.get(k)));
             }
 
         return mod;
@@ -2108,6 +2135,18 @@ class FeOptions
     static String* pureMarker(String* abi, String* sym)
         {
         String* m = String.withCString("__xcc_pure_");
+        m.append(abi);
+        m.appendCString("_");
+        m.append(sym);
+        return m;
+        }
+
+    // The marker a library defines while its function or method `sym` is an
+    // own-index writer with the pairs its interface gives (#1774), and a
+    // client that relied on it refers to.
+    static String* ownIdxMarker(String* abi, String* sym)
+        {
+        String* m = String.withCString("__xcc_ownidx_");
         m.append(abi);
         m.appendCString("_");
         m.append(sym);

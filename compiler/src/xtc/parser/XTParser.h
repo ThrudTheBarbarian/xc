@@ -108,6 +108,16 @@ NS_ASSUME_NONNULL_BEGIN
 /// that return a block (#1622), for this parse (XTParser+Blocks).
 - (void)addImportedBlockBases:(NSDictionary<NSString*, NSArray*>*)bases
                     fnReturns:(NSDictionary<NSString*, XTType*>*)fnReturns;
+/// A function's own-index summary (#1774): the pairs (pointer parameter,
+/// index parameter), flat, by which it writes or reads through a pointer only
+/// at the element the index names; nil for none. An imported function's, or
+/// one of the unit's own as its body is parsed. A second function of the name
+/// with other pairs leaves the name with none. Mirrored in the port.
+- (void)addOwnIndex:(NSString*)name pairs:(nullable NSArray<NSNumber*>*)pairs;
+/// An imported function's numeric result (#1774), for one an xc library's
+/// interface says is pure or an own-index writer: an argument computed from
+/// its call (`put(a, i, mix(i))`) passes no pointer. Mirrored in the port.
+- (void)addImportedFnRet:(NSString*)name type:(nullable XTType*)type;
 
 /****************************************************************************\
 |* Protocol names declared outside the tokens this parser reads, so a bare

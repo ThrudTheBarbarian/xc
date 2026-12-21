@@ -650,6 +650,107 @@ static void notePure(id e, NSMutableArray<NSString*>* out)
     return out;
     }
 
+// An entry's own-index summary (#1774), `"writes": [[p, k], ...]`: the
+// pairs, flat, or nil for none or a malformed one. A pure entry has none. As
+// the port's IfaceImport.ownIdxOf.
+static NSArray<NSNumber*>* _Nullable ownIdxOf(id e)
+    {
+    if (![e isKindOfClass:[NSDictionary class]])
+        return nil;
+    id w = e[@"writes"];
+    if (![w isKindOfClass:[NSArray class]] || [w count] == 0)
+        return nil;
+    id ef = e[@"effects"];
+    if ([ef isKindOfClass:[NSString class]] && [ef isEqualToString:@"pure"])
+        return nil;
+    NSMutableArray<NSNumber*>* out = [NSMutableArray array];
+    for (id pr in (NSArray*)w)
+        {
+        if (![pr isKindOfClass:[NSArray class]] || [pr count] != 2)
+            return nil;
+        for (id x in (NSArray*)pr)
+            {
+            if (![x isKindOfClass:[NSNumber class]] || x == (id)kCFBooleanTrue || x == (id)kCFBooleanFalse)
+                return nil;
+            long long v = [x longLongValue];
+            if (v < 0 || v > 1000)
+                return nil;
+            [out addObject:@((unsigned)v)];
+            }
+        }
+    return out;
+    }
+
+static void noteOwnIdx(id e, NSMutableDictionary<NSString*, NSArray<NSNumber*>*>* out)
+    {
+    NSArray<NSNumber*>* pk = ownIdxOf(e);
+    id sym = pk ? e[@"symbol"] : nil;
+    if (pk && [sym isKindOfClass:[NSString class]] && [sym length] > 0)
+        out[sym] = pk;
+    }
+
++ (NSDictionary<NSString*, NSArray<NSNumber*>*>*)ownIndexSymbolsFromJSON:(NSString*)json
+    {
+    NSData* jd = [json dataUsingEncoding:NSUTF8StringEncoding];
+    NSDictionary* root = jd ? [NSJSONSerialization JSONObjectWithData:jd options:0 error:NULL] : nil;
+    if (![root isKindOfClass:[NSDictionary class]])
+        return @{};
+    NSSet<NSString*>* hidden = [self hiddenStdIn:root];
+    NSMutableDictionary<NSString*, NSArray<NSNumber*>*>* out = [NSMutableDictionary dictionary];
+    // The records the reader turns into declarations, as pureSymbolsFromJSON.
+    for (NSString* key in @[ @"classes", @"categories", @"protocols" ])
+        for (NSDictionary* c in [self shown:root[key] key:([key isEqualToString:@"categories"] ? @"host" : @"name") hidden:hidden])
+            {
+            id ms = [c isKindOfClass:[NSDictionary class]] ? c[@"methods"] : nil;
+            if ([ms isKindOfClass:[NSArray class]])
+                for (id m in (NSArray*)ms)
+                    noteOwnIdx(m, out);
+            }
+    for (id f in [self shown:root[@"functions"] key:@"name" hidden:hidden])
+        noteOwnIdx(f, out);
+    id bs = root[@"blocks"];
+    if ([bs isKindOfClass:[NSArray class]])
+        for (id b in (NSArray*)bs)
+            if ([b isKindOfClass:[NSDictionary class]] && [b[@"name"] isKindOfClass:[NSString class]] && [b[@"name"] hasPrefix:@"Blk$"])
+                noteOwnIdx(b, out);
+    return out;
+    }
+
++ (NSDictionary<NSString*, NSArray<NSNumber*>*>*)ownIndexNamedFromJSON:(NSString*)json
+                                                            summarised:(NSMutableSet<NSString*>*)summarised
+    {
+    NSData* jd = [json dataUsingEncoding:NSUTF8StringEncoding];
+    NSDictionary* root = jd ? [NSJSONSerialization JSONObjectWithData:jd options:0 error:NULL] : nil;
+    if (![root isKindOfClass:[NSDictionary class]])
+        return @{};
+    NSSet<NSString*>* hidden = [self hiddenStdIn:root];
+    NSMutableDictionary<NSString*, NSArray<NSNumber*>*>* named = [NSMutableDictionary dictionary];
+    NSMutableDictionary<NSString*, NSNumber*>* one = [NSMutableDictionary dictionary];
+    for (id f in [self shown:root[@"functions"] key:@"name" hidden:hidden])
+        {
+        if (![f isKindOfClass:[NSDictionary class]])
+            continue;
+        id name = f[@"name"];
+        if (![name isKindOfClass:[NSString class]] || [name length] == 0)
+            continue;
+        NSArray<NSNumber*>* pk = ownIdxOf(f);
+        id ef = f[@"effects"];
+        BOOL sum = pk || ([ef isKindOfClass:[NSString class]] && [ef isEqualToString:@"pure"]);
+        BOOL two = one[name] != nil;
+        one[name] = @(sum && !two);
+        if (!pk)
+            pk = @[];
+        NSArray<NSNumber*>* had = named[name];
+        if (had && ![had isEqualToArray:pk])
+            pk = @[];
+        named[name] = pk;
+        }
+    for (NSString* name in one)
+        if (one[name].boolValue)
+            [summarised addObject:name];
+    return named;
+    }
+
 + (NSSet<NSString*>*)globalNamesFromJSON:(NSString*)json
     {
     NSData* jd = [json dataUsingEncoding:NSUTF8StringEncoding];

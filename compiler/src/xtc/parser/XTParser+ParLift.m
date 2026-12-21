@@ -268,10 +268,13 @@ static NSString* plArgRoots(XTASTNode* _Nullable e)
     }
 
 // A call's arguments, comma-separated, each recorded at its first token with
-// the variables it may pass a pointer from (plArgs).
-- (void)plArgList:(nullable NSArray<XTASTNode*>*)es
+// the variables it may pass a pointer from (plArgs), and for a named
+// function's call with the call and the argument's position (plCalls, #1774).
+- (void)plArgList:(nullable NSArray<XTASTNode*>*)es call:(nullable XTCallExprNode*)call
     {
+    BOOL named = call && !call.calleeExpr && call.calleeName.length > 0;
     BOOL first = YES;
+    NSUInteger at = 0;
     for (XTASTNode* e in es)
         {
         if (!first)
@@ -280,6 +283,9 @@ static NSString* plArgRoots(XTASTNode* _Nullable e)
         NSString* roots = plArgRoots(e);
         if (roots.length)
             self.plArgs[@(self.plToks.count)] = roots;
+        if (roots.length && named)
+            self.plCalls[@(self.plToks.count)] = @[ call, @(at) ];
+        at++;
         [self plExpr:e];
         }
     }
@@ -499,7 +505,7 @@ static NSString* plAddrRoot(XTASTNode* _Nullable e)
         else
             [self plName:c.calleeName synth:NO];
         [self plTok:XTTokenLParen value:@"("];
-        [self plArgList:c.arguments];
+        [self plArgList:c.arguments call:c];
         if (c.forwardsVarargs)
             {
             if (c.arguments.count)
@@ -528,7 +534,7 @@ static NSString* plAddrRoot(XTASTNode* _Nullable e)
                 [self plTok:XTTokenIdentifier value:m.methodName];
             }
         [self plTok:XTTokenLParen value:@"("];
-        [self plArgList:m.arguments];
+        [self plArgList:m.arguments call:nil];
         if (m.forwardsVarargs)
             {
             if (m.arguments.count)
@@ -614,7 +620,7 @@ static NSString* plAddrRoot(XTASTNode* _Nullable e)
         else
             {
             [self plTok:XTTokenLParen value:@"("];
-            [self plArgList:n.arguments];
+            [self plArgList:n.arguments call:nil];
             [self plTok:XTTokenRParen value:@")"];
             }
         return;
@@ -674,7 +680,7 @@ static NSString* plAddrRoot(XTASTNode* _Nullable e)
         if (d.constructorArgs)
             {
             [self plTok:XTTokenLParen value:@"("];
-            [self plArgList:d.constructorArgs];
+            [self plArgList:d.constructorArgs call:nil];
             [self plTok:XTTokenRParen value:@")"];
             }
         else if (d.initialiser)
@@ -1259,6 +1265,7 @@ static BOOL plStepOk(XTASTNode* _Nullable st, NSString* var)
     self.plDecls = [NSMutableDictionary dictionary];
     self.plAddrs = [NSMutableDictionary dictionary];
     self.plArgs = [NSMutableDictionary dictionary];
+    self.plCalls = [NSMutableDictionary dictionary];
     self.plLits = 0;
     self.plSkipWhileIf = NO;
     }
@@ -1303,6 +1310,7 @@ static BOOL plStepOk(XTASTNode* _Nullable st, NSString* var)
     self.plDecls = nil;
     self.plAddrs = nil;
     self.plArgs = nil;
+    self.plCalls = nil;
     }
 
 // The recogniser's verdict on `loop`, a `for` as parsed (the loop as
@@ -1346,6 +1354,7 @@ static BOOL plStepOk(XTASTNode* _Nullable st, NSString* var)
     NSDictionary* decls = self.plDecls;
     NSDictionary* addrs = self.plAddrs;
     NSDictionary* args = self.plArgs;
+    NSDictionary* calls = self.plCalls;
     self.plToks = nil;
     NSString* var = nil;
     NSUInteger bndFrom = 0, bndTo = 0;
@@ -1415,6 +1424,7 @@ static BOOL plStepOk(XTASTNode* _Nullable st, NSString* var)
     self.plDecls = [decls mutableCopy];
     self.plAddrs = [addrs mutableCopy];
     self.plArgs = [args mutableCopy];
+    self.plCalls = [calls mutableCopy];
     self.parAutoWhy = nil;
     self.parAutoGridCap = 3;
     self.parScanAcc = nil;

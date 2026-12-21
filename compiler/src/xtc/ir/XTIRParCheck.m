@@ -2237,12 +2237,32 @@ static NSDictionary<NSString*, XTIRFunction*>* gParFns = nil;
     gPureTag = [tag copy];
     }
 
-// The first pure library function (#1589) f or a function it calls here
-// calls, or nil. As the port's parLibraryCall.
+// Own-index writers (#1774): an imported function's symbol -> the marker its
+// library defines while the function writes through its pointer arguments
+// only at the element its index argument names, and the pairs (pointer
+// argument, index argument) it does so for, flat. The pairs this module's
+// functions have (empty: none), as asked; the pure functions and string
+// constants that summary asks about; and whether the block being checked is
+// one the compiler lifted by itself. Mirrored in the port.
+static NSDictionary<NSString*, NSString*>* gOwnIdxImports = nil;
+static NSDictionary<NSString*, NSArray<NSNumber*>*>* gOwnIdxSums = nil;
+static NSMutableDictionary<NSString*, NSArray<NSNumber*>*>* gOwnIdxMemo = nil;
+static NSMutableDictionary<NSString*, NSNumber*>* gOwnIdxPure = nil;
+static NSMutableSet<NSString*>* gOwnIdxLits = nil;
+static BOOL gParDepAuto = NO;
+
++ (void)setOwnIdxImports:(NSDictionary<NSString*, NSString*>*)markers sums:(NSDictionary<NSString*, NSArray<NSNumber*>*>*)sums
+    {
+    gOwnIdxImports = markers.count ? [markers copy] : nil;
+    gOwnIdxSums = markers.count ? [sums copy] : nil;
+    }
+
+// The first pure library function (#1589) or own-index writer (#1774) f or
+// a function it calls here calls, or nil. As the port's parLibraryCall.
 static NSString* _Nullable parLibraryCall(XTIRModule* module, NSDictionary<NSString*, XTIRFunction*>* fns, XTIRFunction* f,
                                           NSMutableSet<NSString*>* seen)
     {
-    if (!gPureImports || [seen containsObject:f.name])
+    if ((!gPureImports && !gOwnIdxImports) || [seen containsObject:f.name])
         return nil;
     [seen addObject:f.name];
     for (XTIRBlock* bb in f.blocks)
@@ -2257,6 +2277,8 @@ static NSString* _Nullable parLibraryCall(XTIRModule* module, NSDictionary<NSStr
             if (!name)
                 continue;
             if (gPureImports[name])
+                return name;
+            if (gOwnIdxImports[name])
                 return name;
             XTIRFunction* callee = fns[name];
             if (callee)
@@ -2460,6 +2482,321 @@ static BOOL libPureFn(XTIRModule* module, NSString* name, NSUInteger depth, NSMu
     for (XTIRFunction* f in module.functions)
         if (libPureFn(module, f.name, 0, memo, lits))
             [out addObject:f.name];
+    return out;
+    }
+
+// The parameter a value is (#1774), by its index, or -1: the parameter, a
+// widening or copy of one, or a load of a slot that holds one. As the port's
+// parParamOf.
+static int64_t parParamOf(XTIROperand* o, NSDictionary<NSNumber*, NSNumber*>* pidx, NSDictionary<NSNumber*, XTIRInsn*>* def,
+                          NSDictionary<NSNumber*, NSNumber*>* slotParam, NSUInteger depth)
+    {
+    if (depth > 16 || o.kind != XTIROperandKindUse)
+        return -1;
+    NSNumber* q = pidx[@(o.valueId)];
+    if (q)
+        return (int64_t)q.unsignedIntValue;
+    XTIRInsn* d = def[@(o.valueId)];
+    if (!d || d.operands.count == 0)
+        return -1;
+    if (d.opcode == XTIROpZExt || d.opcode == XTIROpSExt || d.opcode == XTIROpCopy)
+        return parParamOf(d.operands[0], pidx, def, slotParam, depth + 1);
+    if (d.opcode != XTIROpLoad && d.opcode != XTIROpLoadVolatile)
+        return -1;
+    XTIROperand* a = d.operands[0];
+    XTIRInsn* ad = a.kind == XTIROperandKindUse ? def[@(a.valueId)] : nil;
+    if (!ad || ad.opcode != XTIROpAddrOf || ad.operands[0].kind != XTIROperandKindUse)
+        return -1;
+    NSNumber* sp = slotParam[@(ad.operands[0].valueId)];
+    return sp ? sp.longLongValue : -1;
+    }
+
+// Whether an address is an AddrOf of the slot named. As the port's parSlotIs.
+static BOOL parSlotIs(XTIROperand* a, NSNumber* skey, NSDictionary<NSNumber*, XTIRInsn*>* def)
+    {
+    if (a.kind != XTIROperandKindUse)
+        return NO;
+    XTIRInsn* ad = def[@(a.valueId)];
+    if (!ad || ad.opcode != XTIROpAddrOf || ad.operands.count == 0)
+        return NO;
+    XTIROperand* s = ad.operands[0];
+    return s.kind == XTIROperandKindUse && s.valueId == skey.unsignedIntValue;
+    }
+
+static BOOL parMemAccess(XTIRInsn* n)
+    {
+    return n.opcode == XTIROpLoad || n.opcode == XTIROpLoadVolatile || n.opcode == XTIROpStore || n.opcode == XTIROpStoreVolatile;
+    }
+
+// The pairs (p, k), flat and in order, for which the function named is an
+// own-index writer (#1774), or nil: every access through a pointer parameter
+// p is a read or write of p[k], k an integer parameter (through a widening or
+// a copy, and through the slots a -g build spills parameters to: a local
+// whose first access in the entry block stores the parameter, and every store
+// the parameter again); p goes nowhere else (not stored, passed, compared or
+// offset). Otherwise the function is as libPureFn asks: no other memory
+// touched, and no call but to a pure function, a maths intrinsic or a trap.
+// A pointer parameter on no pair is not dereferenced at all. A cut (a Trunc)
+// of k is no k: (u8)k names the same element for k and k + 256. As the
+// port's parOwnIdxOf.
+static NSArray<NSNumber*>* _Nullable parOwnIdxOf(XTIRModule* module, NSString* name)
+    {
+    XTIRFunction* g = gParFns[name];
+    if (!g || g.blocks.count == 0 || g.paramTypes.count < 2)
+        return nil;
+    NSUInteger np = g.paramTypes.count - 1;
+    if (np > 1000 || g.paramTypes[np].kind != XTIRTypeKindMemory)
+        return nil;
+    if (!gOwnIdxPure)
+        {
+        gOwnIdxPure = [NSMutableDictionary dictionary];
+        gOwnIdxLits = [NSMutableSet set];
+        for (XTIRSymbol* s in module.symbols)
+            if (s.kind == XTIRSymbolKindStringLit && s.name)
+                [gOwnIdxLits addObject:s.name];
+        }
+    // Parameter q is value q.
+    NSMutableDictionary<NSNumber*, NSNumber*>* pidx = [NSMutableDictionary dictionary];
+    for (NSUInteger q = 0; q < np; q++)
+        pidx[@(q)] = @(q);
+    BOOL (^isPtrParam)(int64_t) = ^BOOL(int64_t v) {
+      return v >= 0 && g.paramTypes[(NSUInteger)v].kind == XTIRTypeKindPtr;
+    };
+    NSMutableDictionary<NSNumber*, XTIRInsn*>* def = [NSMutableDictionary dictionary];
+    NSMutableArray<XTIRInsn*>* all = [NSMutableArray array];
+    NSMutableArray<XTIRInsn*>* terms = [NSMutableArray array];
+    for (XTIRBlock* bb in g.blocks)
+        {
+        [all addObjectsFromArray:bb.phiNodes];
+        [all addObjectsFromArray:bb.instructions];
+        if (bb.terminator)
+            [terms addObject:bb.terminator];
+        }
+    // Each value's uses: [instruction, operand index], flat.
+    NSMutableDictionary<NSNumber*, NSMutableArray*>* uses = [NSMutableDictionary dictionary];
+    NSUInteger nAll = all.count;
+    [all addObjectsFromArray:terms];
+    for (XTIRInsn* n in all)
+        {
+        if (n.result)
+            def[@(n.result.valueId)] = n;
+        for (NSUInteger k = 0; k < n.operands.count; k++)
+            {
+            XTIROperand* o = n.operands[k];
+            if (o.kind != XTIROperandKindUse)
+                continue;
+            NSMutableArray* us = uses[@(o.valueId)];
+            if (!us)
+                {
+                us = [NSMutableArray array];
+                uses[@(o.valueId)] = us;
+                }
+            [us addObject:n];
+            [us addObject:@(k)];
+            }
+        }
+    // The locals whose address is taken (the -g slots): an address used only
+    // to load or store through.
+    NSMutableArray<NSNumber*>* sk = [NSMutableArray array];
+    NSMutableSet<NSNumber*>* slots = [NSMutableSet set];
+    for (XTIRInsn* n in all)
+        {
+        if (n.opcode != XTIROpAddrOf || n.operands.count == 0 || n.operands[0].kind != XTIROperandKindUse)
+            continue;
+        NSNumber* skey = @(n.operands[0].valueId);
+        if (def[skey] || pidx[skey] || !n.result)
+            return nil;
+        NSArray* us = uses[@(n.result.valueId)];
+        for (NSUInteger u = 0; u < us.count; u += 2)
+            if (!parMemAccess(us[u]) || [us[u + 1] unsignedIntegerValue] != 0)
+                return nil;
+        if (![slots containsObject:skey])
+            {
+            [slots addObject:skey];
+            [sk addObject:skey];
+            }
+        }
+    // The slots that hold a parameter wherever they are read.
+    NSMutableDictionary<NSNumber*, NSNumber*>* slotParam = [NSMutableDictionary dictionary];
+    XTIRBlock* entry = g.blocks[0];
+    for (NSUInteger pass = 0; pass < 4; pass++)
+        for (NSNumber* skey in sk)
+            {
+            int64_t held = -1;
+            BOOL one = YES;
+            BOOL firstStore = NO;
+            BOOL seenEntry = NO;
+            for (XTIRInsn* n in entry.instructions)
+                {
+                BOOL isSt = n.opcode == XTIROpStore || n.opcode == XTIROpStoreVolatile;
+                if (!isSt && n.opcode != XTIROpLoad && n.opcode != XTIROpLoadVolatile)
+                    continue;
+                if (n.operands.count == 0 || !parSlotIs(n.operands[0], skey, def))
+                    continue;
+                firstStore = isSt;
+                seenEntry = YES;
+                break;
+                }
+            for (XTIRInsn* n in all)
+                {
+                if ((n.opcode != XTIROpStore && n.opcode != XTIROpStoreVolatile) || n.operands.count < 2 ||
+                    !parSlotIs(n.operands[0], skey, def))
+                    continue;
+                int64_t v = parParamOf(n.operands[1], pidx, def, slotParam, 0);
+                if (v < 0 || (held >= 0 && held != v))
+                    one = NO;
+                held = v;
+                }
+            if (one && held >= 0 && seenEntry && firstStore)
+                slotParam[skey] = @(held);
+            }
+    // Every instruction, against the rules above.
+    NSMutableDictionary<NSNumber*, NSNumber*>* eaOf = [NSMutableDictionary dictionary]; // address -> p * 65536 + k
+    NSMutableSet<NSNumber*>* pairs = [NSMutableSet set];                               // p * 65536 + k
+    for (NSUInteger i = 0; i < all.count; i++)
+        {
+        BOOL term = i >= nAll;
+        XTIRInsn* n = all[i];
+        XTIROpcode oc = n.opcode;
+        if (!term && oc == XTIROpElementAddr && n.operands.count == 2 && n.result)
+            {
+            int64_t bp = parParamOf(n.operands[0], pidx, def, slotParam, 0);
+            if (isPtrParam(bp))
+                {
+                int64_t kp = parParamOf(n.operands[1], pidx, def, slotParam, 0);
+                if (kp < 0 || !XTIRTypeKindIsInteger(g.paramTypes[(NSUInteger)kp].kind))
+                    return nil;
+                // Used only as the address a load or store goes through.
+                NSArray* us = uses[@(n.result.valueId)];
+                for (NSUInteger u = 0; u < us.count; u += 2)
+                    if (!parMemAccess(us[u]) || [us[u + 1] unsignedIntegerValue] != 0)
+                        return nil;
+                eaOf[@(n.result.valueId)] = @(bp * 65536 + kp);
+                continue;
+                }
+            }
+        BOOL isLd = !term && (oc == XTIROpLoad || oc == XTIROpLoadVolatile);
+        BOOL isSt = !term && (oc == XTIROpStore || oc == XTIROpStoreVolatile);
+        if (isLd || isSt)
+            {
+            if (n.operands.count < (isSt ? 2u : 1u))
+                return nil;
+            XTIROperand* a0 = n.operands[0];
+            NSNumber* at = a0.kind == XTIROperandKindUse ? eaOf[@(a0.valueId)] : nil;
+            NSNumber* slot = nil;
+            if (!at)
+                {
+                XTIRInsn* ad = a0.kind == XTIROperandKindUse ? def[@(a0.valueId)] : nil;
+                if (!ad || ad.opcode != XTIROpAddrOf || ad.operands[0].kind != XTIROperandKindUse)
+                    return nil;
+                slot = @(ad.operands[0].valueId);
+                }
+            else
+                [pairs addObject:at];
+            // What a store writes: a pointer parameter only into a slot that
+            // holds it; an element's address nowhere.
+            for (NSUInteger k = 1; k < n.operands.count; k++)
+                {
+                XTIROperand* o = n.operands[k];
+                if (o.kind != XTIROperandKindUse)
+                    continue;
+                if (eaOf[@(o.valueId)])
+                    return nil;
+                int64_t vp = parParamOf(o, pidx, def, slotParam, 0);
+                if (isPtrParam(vp))
+                    {
+                    NSNumber* sp = slot ? slotParam[slot] : nil;
+                    if (!isSt || k != 1 || !sp || sp.longLongValue != vp)
+                        return nil;
+                    }
+                }
+            continue;
+            }
+        // Anything else may not take a pointer parameter or an element's
+        // address, but through a widening or a copy, whose result is checked
+        // where it is used.
+        BOOL pass = !term && (oc == XTIROpZExt || oc == XTIROpSExt || oc == XTIROpCopy);
+        for (NSUInteger k = 0; !pass && k < n.operands.count; k++)
+            {
+            XTIROperand* o = n.operands[k];
+            if (o.kind != XTIROperandKindUse)
+                continue;
+            if (eaOf[@(o.valueId)])
+                return nil;
+            if (isPtrParam(parParamOf(o, pidx, def, slotParam, 0)))
+                return nil;
+            }
+        if (pass && n.operands.count > 0)
+            {
+            XTIROperand* o = n.operands[0];
+            if (o.kind == XTIROperandKindUse && eaOf[@(o.valueId)])
+                return nil;
+            continue;
+            }
+        if (term || oc == XTIROpPhi)
+            continue;
+        XTIROperand* c = n.operands.count > 0 ? n.operands[0] : nil;
+        if (oc == XTIROpCall)
+            {
+            if (!c || c.kind != XTIROperandKindSym)
+                return nil;
+            NSString* cn = [module symbolForId:c.symbolId].name;
+            if (!cn || (!XTIRRuntimeIsTrap(cn) && !isMathIntrinsic(cn) && !libPureFn(module, cn, 1, gOwnIdxPure, gOwnIdxLits)))
+                return nil;
+            continue;
+            }
+        if (oc == XTIROpAddrOf)
+            {
+            if (c && c.kind == XTIROperandKindUse)
+                continue; // a slot, checked above
+            BOOL lit = c && c.kind == XTIROperandKindSym && [gOwnIdxLits containsObject:[module symbolForId:c.symbolId].name ?: @""];
+            if (!lit && (!n.result || uses[@(n.result.valueId)]))
+                return nil;
+            continue;
+            }
+        if (!parPureOpcode(oc))
+            return nil;
+        }
+    if (pairs.count == 0)
+        return nil;
+    NSMutableArray<NSNumber*>* out = [NSMutableArray array];
+    for (NSNumber* pk in [pairs.allObjects sortedArrayUsingSelector:@selector(compare:)])
+        {
+        [out addObject:@(pk.longLongValue / 65536)];
+        [out addObject:@(pk.longLongValue % 65536)];
+        }
+    return out;
+    }
+
+// The own-index summary of the program's function named (#1774), as
+// parOwnIdxOf finds it, asked once; nil for none. As the port's parOwnIdx.
+static NSArray<NSNumber*>* _Nullable parOwnIdx(XTIRModule* module, NSString* name)
+    {
+    if (!gOwnIdxMemo)
+        gOwnIdxMemo = [NSMutableDictionary dictionary];
+    NSArray<NSNumber*>* had = gOwnIdxMemo[name];
+    if (!had)
+        {
+        had = parOwnIdxOf(module, name) ?: @[];
+        gOwnIdxMemo[name] = had;
+        }
+    return had.count ? had : nil;
+    }
+
++ (NSDictionary<NSString*, NSArray<NSNumber*>*>*)ownIndexFunctionsIn:(XTIRModule*)module
+    {
+    NSMutableDictionary<NSString*, NSArray<NSNumber*>*>* out = [NSMutableDictionary dictionary];
+    if (!gParFns)
+        return out;
+    NSSet<NSString*>* pure = [self pureFunctionsIn:module];
+    for (XTIRFunction* f in module.functions)
+        {
+        if ([pure containsObject:f.name])
+            continue;
+        NSArray<NSNumber*>* s = parOwnIdx(module, f.name);
+        if (s)
+            out[f.name] = s;
+        }
     return out;
     }
 
@@ -3732,6 +4069,9 @@ static void narrowSubstAll(XTIRFunction* g, XTIRValueId from, XTIRValueId to)
         c.fnByName[f.name] = f;
     gParFns = [c.fnByName copy];
     gPureUsed = nil;
+    gOwnIdxMemo = nil;
+    gOwnIdxPure = nil;
+    gOwnIdxLits = nil;
 
     BOOL ok = YES;
     gParGuards = [NSMutableDictionary dictionary];
@@ -3799,7 +4139,9 @@ static void narrowSubstAll(XTIRFunction* g, XTIRValueId from, XTIRValueId to)
             NSString* scatter = nil;
             NSMutableArray<NSString*>* guards = [NSMutableArray array];
             c.freshTensors = decl.parFreshTensors;
+            gParDepAuto = isAuto;
             NSString* dep = [c dependenceIn:f ivarNames:[c ivarNamesOf:decl in:classDecls] scatter:&scatter guards:guards];
+            gParDepAuto = NO;
             if (!dep && gParF4Pair >= 0)
                 gParPairs[cls] = @(gParF4Pair);
             // A loop the compiler lifted by itself is a block only when its
@@ -6228,69 +6570,103 @@ static BOOL parIsValue(XTIROperand* op, XTIRValueId v, NSDictionary<NSNumber*, X
             {
             BOOL isStore = (i.opcode == XTIROpStore || i.opcode == XTIROpStoreVolatile);
             BOOL isLoad = (i.opcode == XTIROpLoad || i.opcode == XTIROpLoadVolatile);
-            if ((!isStore && !isLoad) || !i.operands.count || i.operands[0].kind != XTIROperandKindUse)
-                continue;
-            XTIRInsn* ea = def[@(i.operands[0].valueId)];
-            if (ea.opcode != XTIROpElementAddr || ea.operands.count < 2)
-                continue;
-            NSString* buf = [self depBufferOf:ea.operands[0] self:selfId ivars:ivars defs:def depth:0];
-            if (!buf || [arrBufs containsObject:buf])
-                continue;
-            XTIRValue* f4i = XTIRF4ElementIndex(ea);
-            XTIROperand* idxOp = f4i ? [XTIROperand useWithValueId:f4i.valueId] : ea.operands[1];
-            XTParIndex x = [self indexOf:idxOp iv:iv defs:def depth:0];
-            if (!x.affine)
-                x = [self gridIndexOf:idxOp iv:iv self:selfId ivars:ivars defs:def];
-            // A buffer every access of which stays in the item's row of K
-            // elements (#16): each access counts as the row's start.
-            NSNumber* rowK = f4i ? nil : rowsOf[buf];
-            if (rowK)
-                x = (XTParIndex){ YES, rowK.longLongValue, 0 };
-            // An f4 write: two elements share each byte, so the chunks must
-            // start on one parity of k * i + c (k odd); one every item writes
-            // (k 0) or an index from data cannot be kept apart.
-            if (f4i && isStore && !f4Why)
+            // A call to an own-index writer (#1774), in a loop the compiler
+            // lifted by itself: for each pointer argument it writes through at
+            // the element its index argument names, a write and a read of that
+            // element, checked as the block's own would be. Mirrored in the port.
+            NSArray<NSNumber*>* sum = nil;
+            if (gParDepAuto && XTIROpcodeCallsOut(i.opcode))
                 {
-                if (!x.affine || x.k == 0)
-                    f4Why = [NSString stringWithFormat:@"writes the f4 array '%@' at an index that is not k * i + c, "
-                                                       @"so two work items could write the two halves of one byte",
-                                                       shownName(buf)];
-                else if (x.k % 2 != 0)
+                sum = [self ownIdxCall:i in:f self:selfId ivars:ivars defs:def arrBufs:arrBufs rows:rowsOf scatter:scatter];
+                if (!sum)
+                    continue;
+                }
+            else if ((!isStore && !isLoad) || !i.operands.count)
+                continue;
+            NSUInteger nAcc = sum ? sum.count : 1;
+            for (NSUInteger ai = 0; ai < nAcc; ai++)
+                {
+                XTIROperand* baseOp = nil;
+                XTIROperand* rawIdx = nil;
+                XTIRInsn* ea = nil;
+                if (sum)
                     {
-                    NSInteger p = (NSInteger)(((x.c % 2) + 2) % 2);
-                    if (gParF4Pair >= 0 && gParF4Pair != p)
-                        f4Why = @"writes f4 arrays at offsets of both parities (as a[i] and a[i + 1]), so no split of "
-                                @"its items keeps each byte on one thread";
-                    gParF4Pair = p;
+                    // The pairs (p, k), flat: a write at an even ai, a read at
+                    // the odd one after it.
+                    NSUInteger pk = ai - ai % 2;
+                    isStore = ai % 2 == 0;
+                    baseOp = i.operands[sum[pk].unsignedIntegerValue + 1];
+                    rawIdx = i.operands[sum[pk + 1].unsignedIntegerValue + 1];
                     }
+                else
+                    {
+                    if (i.operands[0].kind != XTIROperandKindUse)
+                        continue;
+                    ea = def[@(i.operands[0].valueId)];
+                    if (ea.opcode != XTIROpElementAddr || ea.operands.count < 2)
+                        continue;
+                    baseOp = ea.operands[0];
+                    rawIdx = ea.operands[1];
+                    }
+                NSString* buf = [self depBufferOf:baseOp self:selfId ivars:ivars defs:def depth:0];
+                if (!buf || [arrBufs containsObject:buf])
+                    continue;
+                XTIRValue* f4i = ea ? XTIRF4ElementIndex(ea) : nil;
+                XTIROperand* idxOp = f4i ? [XTIROperand useWithValueId:f4i.valueId] : rawIdx;
+                XTParIndex x = [self indexOf:idxOp iv:iv defs:def depth:0];
+                if (!x.affine)
+                    x = [self gridIndexOf:idxOp iv:iv self:selfId ivars:ivars defs:def];
+                // A buffer every access of which stays in the item's row of K
+                // elements (#16): each access counts as the row's start.
+                NSNumber* rowK = f4i ? nil : rowsOf[buf];
+                if (rowK)
+                    x = (XTParIndex){ YES, rowK.longLongValue, 0 };
+                // An f4 write: two elements share each byte, so the chunks must
+                // start on one parity of k * i + c (k odd); one every item writes
+                // (k 0) or an index from data cannot be kept apart.
+                if (f4i && isStore && !f4Why)
+                    {
+                    if (!x.affine || x.k == 0)
+                        f4Why = [NSString stringWithFormat:@"writes the f4 array '%@' at an index that is not k * i + c, "
+                                                           @"so two work items could write the two halves of one byte",
+                                                           shownName(buf)];
+                    else if (x.k % 2 != 0)
+                        {
+                        NSInteger p = (NSInteger)(((x.c % 2) + 2) % 2);
+                        if (gParF4Pair >= 0 && gParF4Pair != p)
+                            f4Why = @"writes f4 arrays at offsets of both parities (as a[i] and a[i + 1]), so no split of "
+                                    @"its items keeps each byte on one thread";
+                        gParF4Pair = p;
+                        }
+                    }
+                NSValue* xv = [NSValue valueWithBytes:&x objCType:@encode(XTParIndex)];
+                XTParSym sx = { NO, 0, 0, -1, 0 };
+                if (guards)
+                    sx = x.affine ? (XTParSym){ YES, x.k, x.c, -1, 0 }
+                                  : [self symIndexOf:idxOp iv:iv self:selfId defs:def depth:0];
+                // …and in a grid, the point's flat index plus captured integers.
+                if (guards && !sx.affine)
+                    sx = [self gridSymIndexOf:idxOp iv:iv self:selfId ivars:ivars defs:def];
+                NSValue* sv = [NSValue valueWithBytes:&sx objCType:@encode(XTParSym)];
+                // A symbolic write with stride k != 0 is no scatter: items write
+                // distinct elements, and the guard settles it against the reads.
+                BOOL symStrided = sx.affine && sx.k != 0;
+                // §4: a write the shapes above do not cover (a scatter, or every
+                // item writing one element) is legal but unprovable: a warning,
+                // the first one per block.
+                if (isStore && !*scatter && !symStrided && (!x.affine || x.k == 0))
+                    *scatter = x.affine
+                                   ? [NSString stringWithFormat:@"'%@%@' from every work item", shownName(buf), shownIndex(x)]
+                                   : [NSString stringWithFormat:@"'%@' at an index computed from data", shownName(buf)];
+                if (isStore)
+                    {
+                    if (!writes[buf])
+                        writes[buf] = [NSMutableArray array];
+                    [writes[buf] addObject:@[ xv, sv ]];
+                    }
+                else
+                    [reads addObject:@[ buf, xv, sv ]];
                 }
-            NSValue* xv = [NSValue valueWithBytes:&x objCType:@encode(XTParIndex)];
-            XTParSym sx = { NO, 0, 0, -1, 0 };
-            if (guards)
-                sx = x.affine ? (XTParSym){ YES, x.k, x.c, -1, 0 }
-                              : [self symIndexOf:idxOp iv:iv self:selfId defs:def depth:0];
-            // …and in a grid, the point's flat index plus captured integers.
-            if (guards && !sx.affine)
-                sx = [self gridSymIndexOf:idxOp iv:iv self:selfId ivars:ivars defs:def];
-            NSValue* sv = [NSValue valueWithBytes:&sx objCType:@encode(XTParSym)];
-            // A symbolic write with stride k != 0 is no scatter: items write
-            // distinct elements, and the guard settles it against the reads.
-            BOOL symStrided = sx.affine && sx.k != 0;
-            // §4: a write the shapes above do not cover (a scatter, or every
-            // item writing one element) is legal but unprovable: a warning,
-            // the first one per block.
-            if (isStore && !*scatter && !symStrided && (!x.affine || x.k == 0))
-                *scatter = x.affine
-                               ? [NSString stringWithFormat:@"'%@%@' from every work item", shownName(buf), shownIndex(x)]
-                               : [NSString stringWithFormat:@"'%@' at an index computed from data", shownName(buf)];
-            if (isStore)
-                {
-                if (!writes[buf])
-                    writes[buf] = [NSMutableArray array];
-                [writes[buf] addObject:@[ xv, sv ]];
-                }
-            else
-                [reads addObject:@[ buf, xv, sv ]];
             }
         }
     if (f4Why)
@@ -6337,6 +6713,133 @@ static BOOL parIsValue(XTIROperand* op, XTIRValueId v, NSDictionary<NSNumber*, X
                                           name, shownIndex(rx), name, shownIndex(wx)];
         }
     return nil;
+    }
+
+// The pairs (p, k), flat, by which the call `ci` writes and reads its pointer
+// argument p at the element its index argument k names (#1774), when the
+// callee is an own-index writer, of the program or of a library, and each
+// such argument is a buffer this check can place: the buffer itself, of the
+// callee's own pointer type. Else nil. A writer whose buffer cannot be
+// placed, or a function of the program that is no such writer and is passed a
+// buffer of numbers, makes the block a scatter, so a lifted loop stays a
+// loop. As the port's parOwnIdxCall.
+- (nullable NSArray<NSNumber*>*)ownIdxCall:(XTIRInsn*)ci
+                                         in:(XTIRFunction*)f
+                                       self:(XTIRValueId)selfId
+                                      ivars:(NSArray<NSString*>*)ivars
+                                       defs:(NSDictionary<NSNumber*, XTIRInsn*>*)def
+                                    arrBufs:(NSSet<NSString*>*)arrBufs
+                                       rows:(NSDictionary<NSString*, NSNumber*>*)rowsOf
+                                    scatter:(NSString* _Nullable* _Nonnull)scatter
+    {
+    if ((ci.opcode != XTIROpCall && ci.opcode != XTIROpCallBanked && ci.opcode != XTIROpCallCloaked) || ci.operands.count < 2)
+        return nil;
+    XTIROperand* c = ci.operands[0];
+    if (c.kind != XTIROperandKindSym)
+        return nil;
+    NSString* name = [self.module symbolForId:c.symbolId].name;
+    if (!name)
+        return nil;
+    NSUInteger nArgs = ci.operands.count - 2; // less the callee and the memory
+    XTIRFunction* g = gParFns[name];
+    NSArray<NSNumber*>* sum = nil;
+    if (g)
+        sum = parOwnIdx(self.module, name);
+    else if (gOwnIdxImports && gOwnIdxSums && gOwnIdxImports[name])
+        sum = gOwnIdxSums[name];
+    if (!sum)
+        {
+        // A free function of the program that is no own-index writer, passed
+        // a buffer of numbers, may write it from every item: the parser
+        // lifted the loop on its own summary of the callee, which this one
+        // does not confirm, or saw the buffer only through a pointer the body
+        // declared (`u32* q = a; f(q, 0)`).
+        if (!g || g.blocks.count == 0 || [name rangeOfString:@"$"].location != NSNotFound)
+            return nil;
+        for (NSUInteger j = 0; j < nArgs; j++)
+            {
+            XTIROperand* o = ci.operands[j + 1];
+            if (o.kind != XTIROperandKindUse)
+                continue;
+            XTIRType* t = [f valueForId:o.valueId].type;
+            if (t.kind != XTIRTypeKindPtr)
+                continue;
+            XTIRType* pt = t.pointeeType;
+            if (!pt || (!XTIRTypeKindIsInteger(pt.kind) && pt.kind != XTIRTypeKindF32 && pt.kind != XTIRTypeKindF64))
+                continue;
+            NSString* buf = [self depBufferOf:o self:selfId ivars:ivars defs:def depth:0];
+            if (!buf)
+                continue;
+            if (!*scatter)
+                *scatter = [NSString stringWithFormat:@"'%@' through '%@'", shownName(buf), shownName(name)];
+            return nil;
+            }
+        return nil;
+        }
+    NSString* bad = nil;
+    BOOL placed = YES;
+    for (NSUInteger q = 0; placed && q + 1 < sum.count; q += 2)
+        {
+        NSUInteger p = sum[q].unsignedIntegerValue;
+        NSUInteger k = sum[q + 1].unsignedIntegerValue;
+        if (p >= nArgs || k >= nArgs)
+            {
+            placed = NO;
+            continue;
+            }
+        XTIROperand* bo = ci.operands[p + 1];
+        if (bo.kind != XTIROperandKindUse)
+            {
+            placed = NO;
+            continue;
+            }
+        // The buffer itself, not a cast of it: the callee's elements are the
+        // buffer's.
+        XTIRInsn* d = def[@(bo.valueId)];
+        if (d && d.opcode == XTIROpBitcast)
+            placed = NO;
+        XTIRType* bt = [f valueForId:bo.valueId].type;
+        if (g && (p >= g.paramTypes.count || !bt || ![g.paramTypes[p] isEqual:bt]))
+            placed = NO;
+        NSString* buf = [self depBufferOf:bo self:selfId ivars:ivars defs:def depth:0];
+        if (!buf)
+            {
+            placed = NO;
+            continue;
+            }
+        if (!placed || [arrBufs containsObject:buf] || rowsOf[buf] || [self f4Buffer:buf in:f self:selfId ivars:ivars defs:def])
+            {
+            placed = NO;
+            bad = buf;
+            }
+        }
+    if (placed)
+        return sum;
+    if (!*scatter)
+        *scatter = bad ? [NSString stringWithFormat:@"'%@' through '%@'", shownName(bad), shownName(name)]
+                       : [NSString stringWithFormat:@"through a pointer passed to '%@'", shownName(name)];
+    return nil;
+    }
+
+// Whether f reaches the buffer named as an f4 array (two elements to a
+// byte), whose elements a callee's own-index summary does not describe. As
+// the port's parF4Buffer.
+- (BOOL)f4Buffer:(NSString*)buf
+              in:(XTIRFunction*)f
+            self:(XTIRValueId)selfId
+           ivars:(NSArray<NSString*>*)ivars
+            defs:(NSDictionary<NSNumber*, XTIRInsn*>*)def
+    {
+    for (XTIRBlock* bb in f.blocks)
+        for (XTIRInsn* ip in bb.instructions)
+            {
+            if (ip.opcode != XTIROpElementAddr || ip.operands.count < 2 || !XTIRF4ElementIndex(ip))
+                continue;
+            NSString* fb = [self depBufferOf:ip.operands[0] self:selfId ivars:ivars defs:def depth:0];
+            if (fb && [fb isEqualToString:buf])
+                return YES;
+            }
+    return NO;
     }
 
 // Whether the call `ci` may write through its argument `j`: a function of
@@ -6649,6 +7152,12 @@ static BOOL parIsValue(XTIROperand* op, XTIRValueId v, NSDictionary<NSNumber*, X
                         // keeps the CPU (parLibraryCall), and the program refers
                         // to the library's marker for it (parPureRefs).
                         NSString* mk = gPureImports[name];
+                        // A library's own-index writer (#1774): it writes
+                        // through a pointer argument only at the element its
+                        // index argument names, which dependenceIn: places as
+                        // the block's own accesses. Its marker likewise.
+                        if (!mk && gOwnIdxImports)
+                            mk = gOwnIdxImports[name];
                         if (mk)
                             {
                             if (!gPureUsed)

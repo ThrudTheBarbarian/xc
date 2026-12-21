@@ -584,7 +584,9 @@ class ParMMScan
                 _parScatter = (String*)0;
                 _parGuardList = new Array();
                 _parFreshNow = Node.parFresh(cls);
+                _parDepAuto = isAuto;
                 String* dep = parDependence(f, parIvarNames(cls));
+                _parDepAuto = false;
                 if (dep == (String*)0 && _parF4Pair >= (i32)0)
                     _parPairs.set((Hashable*)cls, (Object*)Number.with((u32)_parF4Pair));
                 // A loop the compiler lifted by itself is a block only when its
@@ -4499,97 +4501,130 @@ class ParMMScan
                 u16 oc = ip.opc();
                 bool isStore = oc == opStore || oc == opStoreVolatile;
                 bool isLoad = oc == opLoad || oc == opLoadVolatile;
-                if ((!isStore && !isLoad) || ip.ops().count() == (u32)0)
-                    continue;
-                IROperand* a0 = (IROperand*)ip.ops().get((u32)0);
-                if (a0.kind() != (u8)OPK_USE)
-                    continue;
-                IRInsn* ea = (IRInsn*)def.get((Hashable*)String.withU32(a0.val().seq()));
-                if (ea == (IRInsn*)0 || !ea.isOp(opElementAddr) || ea.ops().count() < 2)
-                    continue;
-                String* buf = parDepBufferOf((IROperand*)ea.ops().get((u32)0), selfVal, ivars, def, (u32)0);
-                if (buf == (String*)0 || arrBufs.contains((Hashable*)buf))
-                    continue;
-                IRValue* f4i = f4IndexOf(ea.res());
-                IROperand* idxOp = f4i != (IRValue*)0 ? IROperand.useVal(f4i) : (IROperand*)ea.ops().get((u32)1);
-                ParIdx* px = parIndex(idxOp, iv, def, (u32)0);
-                if (!px.affine)
-                    px = parGridIndex(idxOp, iv, selfVal, ivars, def);
-                // A buffer every access of which stays in the item's row of K
-                // elements (#16): each access counts as the row's start.
-                Number* rowK = f4i == (IRValue*)0 ? (Number*)rowsOf.get((Hashable*)buf) : (Number*)0;
-                if (rowK != (Number*)0)
-                    px = ParIdx.of(true, rowK.asI64(), (i64)0);
-                bool af = px.affine; i64 k = px.k; i64 c = px.c;
-                // An f4 write: two elements share each byte, so the chunks
-                // must start on one parity of k * i + c (k odd); one every item
-                // writes (k 0) or an index from data cannot be kept apart.
-                if (f4i != (IRValue*)0 && isStore && f4Why == (String*)0)
+                // A call to an own-index writer (#1774), in a loop the compiler
+                // lifted by itself: for each pointer argument it writes through
+                // at the element its index argument names, a write and a read
+                // of that element, checked as the block's own would be.
+                Array* sum = (Array*)0;
+                if (_parDepAuto && Lower.parCallsOut(oc))
                     {
-                    if (!af || k == (i64)0)
-                        {
-                        f4Why = String.withCString("writes the f4 array '");
-                        f4Why.append(self.parShown(buf));
-                        f4Why.appendCString("' at an index that is not k * i + c, so two work items could write the two halves of one byte");
-                        }
-                    else if (k % (i64)2 != (i64)0)
-                        {
-                        i32 pr = (i32)(((c % (i64)2) + (i64)2) % (i64)2);
-                        if (_parF4Pair >= (i32)0 && _parF4Pair != pr)
-                            f4Why = String.withCString("writes f4 arrays at offsets of both parities (as a[i] and a[i + 1]), so no split of its items keeps each byte on one thread");
-                        _parF4Pair = pr;
-                        }
+                    sum = parOwnIdxCall(ip, f, selfVal, ivars, def, arrBufs, rowsOf);
+                    if (sum == (Array*)0)
+                        continue;
                     }
-                ParIdx* sx = ParIdx.of(false, (i64)0, (i64)0);
-                if (_parGuardList != (Array*)0)
-                    sx = af ? ParIdx.of(true, k, c) : parSymIndex(idxOp, iv, selfVal, def, (u32)0);
-                // …and in a grid, the point's flat index plus captured integers.
-                if (_parGuardList != (Array*)0 && !sx.affine)
-                    sx = parGridSym(idxOp, iv, selfVal, ivars, def);
-                // A symbolic write with stride k != 0 is no scatter (as the reference).
-                bool symStrided = sx.affine && sx.k != (i64)0;
-                String* form = String.withCString(af ? "1 " : "0 ");
-                form.append(String.withI64(af ? k : (i64)0));
-                form.appendCString(" ");
-                form.append(String.withI64(af ? c : (i64)0));
-                String* shown = parShownIndex(af, k, c);
-                // §4: a write the shapes above do not cover (a scatter, or
-                // every item writing one element) is legal but unprovable: a
-                // warning, the first one per block.
-                if (isStore && _parScatter == (String*)0 && !symStrided && (!af || k == (i64)0))
+                else if ((!isStore && !isLoad) || ip.ops().count() == (u32)0)
+                    continue;
+                u32 nAcc = sum != (Array*)0 ? sum.count() : (u32)1;
+                for (u32 ai = (u32)0; ai < nAcc; ai = ai + (u32)1)
                     {
-                    String* sc = String.withCString("'");
-                    sc.append(self.parShown(buf));
-                    if (af)
+                    IROperand* baseOp = (IROperand*)0;
+                    IROperand* rawIdx = (IROperand*)0;
+                    IRValue* eaRes = (IRValue*)0;
+                    if (sum != (Array*)0)
                         {
-                        sc.append(shown);
-                        sc.appendCString("' from every work item");
+                        // The pairs (p, k), flat: a write at an even ai, a read
+                        // at the odd one after it.
+                        u32 pk = ai - ai % (u32)2;
+                        isStore = ai % (u32)2 == (u32)0;
+                        baseOp = (IROperand*)ip.ops().get(((Number*)sum.get(pk)).asU32() + (u32)1);
+                        rawIdx = (IROperand*)ip.ops().get(((Number*)sum.get(pk + (u32)1)).asU32() + (u32)1);
                         }
                     else
-                        sc.appendCString("' at an index computed from data");
-                    _parScatter = sc;
-                    }
-                if (isStore)
-                    {
-                    Array* ws = (Array*)writes.get((Hashable*)buf);
-                    if (ws == (Array*)0)
                         {
-                        ws = new Array();
-                        writes.set((Hashable*)buf, (Object*)ws);
-                        wShown.set((Hashable*)buf, (Object*)shown);
-                        wSym.set((Hashable*)buf, (Object*)new Array());
+                        IROperand* a0 = (IROperand*)ip.ops().get((u32)0);
+                        if (a0.kind() != (u8)OPK_USE)
+                            continue;
+                        IRInsn* ea = (IRInsn*)def.get((Hashable*)String.withU32(a0.val().seq()));
+                        if (ea == (IRInsn*)0 || !ea.isOp(opElementAddr) || ea.ops().count() < 2)
+                            continue;
+                        baseOp = (IROperand*)ea.ops().get((u32)0);
+                        rawIdx = (IROperand*)ea.ops().get((u32)1);
+                        eaRes = ea.res();
                         }
-                    ws.add((Object*)form);
-                    ((Array*)wSym.get((Hashable*)buf)).add((Object*)sx);
-                    }
-                else
-                    {
-                    Array* r = new Array();
-                    r.add((Object*)buf);
-                    r.add((Object*)form);
-                    r.add((Object*)shown);
-                    r.add((Object*)sx);
-                    reads.add((Object*)r);
+                    String* buf = parDepBufferOf(baseOp, selfVal, ivars, def, (u32)0);
+                    if (buf == (String*)0 || arrBufs.contains((Hashable*)buf))
+                        continue;
+                    IRValue* f4i = f4IndexOf(eaRes);
+                    IROperand* idxOp = f4i != (IRValue*)0 ? IROperand.useVal(f4i) : rawIdx;
+                    ParIdx* px = parIndex(idxOp, iv, def, (u32)0);
+                    if (!px.affine)
+                        px = parGridIndex(idxOp, iv, selfVal, ivars, def);
+                    // A buffer every access of which stays in the item's row of K
+                    // elements (#16): each access counts as the row's start.
+                    Number* rowK = f4i == (IRValue*)0 ? (Number*)rowsOf.get((Hashable*)buf) : (Number*)0;
+                    if (rowK != (Number*)0)
+                        px = ParIdx.of(true, rowK.asI64(), (i64)0);
+                    bool af = px.affine; i64 k = px.k; i64 c = px.c;
+                    // An f4 write: two elements share each byte, so the chunks
+                    // must start on one parity of k * i + c (k odd); one every item
+                    // writes (k 0) or an index from data cannot be kept apart.
+                    if (f4i != (IRValue*)0 && isStore && f4Why == (String*)0)
+                        {
+                        if (!af || k == (i64)0)
+                            {
+                            f4Why = String.withCString("writes the f4 array '");
+                            f4Why.append(self.parShown(buf));
+                            f4Why.appendCString("' at an index that is not k * i + c, so two work items could write the two halves of one byte");
+                            }
+                        else if (k % (i64)2 != (i64)0)
+                            {
+                            i32 pr = (i32)(((c % (i64)2) + (i64)2) % (i64)2);
+                            if (_parF4Pair >= (i32)0 && _parF4Pair != pr)
+                                f4Why = String.withCString("writes f4 arrays at offsets of both parities (as a[i] and a[i + 1]), so no split of its items keeps each byte on one thread");
+                            _parF4Pair = pr;
+                            }
+                        }
+                    ParIdx* sx = ParIdx.of(false, (i64)0, (i64)0);
+                    if (_parGuardList != (Array*)0)
+                        sx = af ? ParIdx.of(true, k, c) : parSymIndex(idxOp, iv, selfVal, def, (u32)0);
+                    // …and in a grid, the point's flat index plus captured integers.
+                    if (_parGuardList != (Array*)0 && !sx.affine)
+                        sx = parGridSym(idxOp, iv, selfVal, ivars, def);
+                    // A symbolic write with stride k != 0 is no scatter (as the reference).
+                    bool symStrided = sx.affine && sx.k != (i64)0;
+                    String* form = String.withCString(af ? "1 " : "0 ");
+                    form.append(String.withI64(af ? k : (i64)0));
+                    form.appendCString(" ");
+                    form.append(String.withI64(af ? c : (i64)0));
+                    String* shown = parShownIndex(af, k, c);
+                    // §4: a write the shapes above do not cover (a scatter, or
+                    // every item writing one element) is legal but unprovable: a
+                    // warning, the first one per block.
+                    if (isStore && _parScatter == (String*)0 && !symStrided && (!af || k == (i64)0))
+                        {
+                        String* sc = String.withCString("'");
+                        sc.append(self.parShown(buf));
+                        if (af)
+                            {
+                            sc.append(shown);
+                            sc.appendCString("' from every work item");
+                            }
+                        else
+                            sc.appendCString("' at an index computed from data");
+                        _parScatter = sc;
+                        }
+                    if (isStore)
+                        {
+                        Array* ws = (Array*)writes.get((Hashable*)buf);
+                        if (ws == (Array*)0)
+                            {
+                            ws = new Array();
+                            writes.set((Hashable*)buf, (Object*)ws);
+                            wShown.set((Hashable*)buf, (Object*)shown);
+                            wSym.set((Hashable*)buf, (Object*)new Array());
+                            }
+                        ws.add((Object*)form);
+                        ((Array*)wSym.get((Hashable*)buf)).add((Object*)sx);
+                        }
+                    else
+                        {
+                        Array* r = new Array();
+                        r.add((Object*)buf);
+                        r.add((Object*)form);
+                        r.add((Object*)shown);
+                        r.add((Object*)sx);
+                        reads.add((Object*)r);
+                        }
                     }
                 }
             }
@@ -4644,6 +4679,473 @@ class ParMMScan
             return out;
             }
         return (String*)0;
+        }
+
+    // The pairs (p, k), flat, by which the call `ci` writes and reads its
+    // pointer argument p at the element its index argument k names (#1774),
+    // when the callee is an own-index writer, of the program or of a
+    // library, and each such argument is a buffer this check can place: the
+    // buffer itself, of the callee's own pointer type. Else 0. A writer whose
+    // buffer cannot be placed, or a function of the program that is no such
+    // writer and is passed a buffer of numbers, makes the block a scatter, so
+    // a lifted loop stays a loop.
+    final Array* parOwnIdxCall(IRInsn* ci, IRFunc* f, IRValue* selfVal, Array* ivars, Map* def, Set* arrBufs, Map* rowsOf)
+        {
+        if ((!ci.isOp(opCall) && !ci.isOp(opCallBanked) && !ci.isOp(opCallCloaked)) || ci.ops().count() < (u32)2)
+            return (Array*)0;
+        IROperand* c = (IROperand*)ci.ops().get((u32)0);
+        if (c.kind() != (u8)OPK_SYM)
+            return (Array*)0;
+        String* name = c.name();
+        u32 nArgs = ci.ops().count() - (u32)2;   // less the callee and the memory
+        IRFunc* g = (IRFunc*)_parFns.get((Hashable*)name);
+        Array* sum = (Array*)0;
+        if (g != (IRFunc*)0)
+            sum = parOwnIdx(name);
+        else if (_ownIdxImports != (Map*)0 && _ownIdxSums != (Map*)0 && _ownIdxImports.get((Hashable*)name) != (Object*)0)
+            sum = (Array*)_ownIdxSums.get((Hashable*)name);
+        if (sum == (Array*)0)
+            {
+            // A free function of the program that is no own-index writer,
+            // passed a buffer of numbers, may write it from every item: the
+            // parser lifted the loop on its own summary of the callee, which
+            // this one does not confirm, or saw the buffer only through a
+            // pointer the body declared (`u32* q = a; f(q, 0)`).
+            if (g == (IRFunc*)0 || g.blocks().count() == (u32)0 || name.indexOfByte('$') != String.notFound())
+                return (Array*)0;
+            for (u32 j = (u32)0; j < nArgs; j = j + (u32)1)
+                {
+                IROperand* o = (IROperand*)ci.ops().get(j + (u32)1);
+                if (o.kind() != (u8)OPK_USE || o.val() == (IRValue*)0 || !IRType.isPtr(o.val().ty()))
+                    continue;
+                IRType* pt = IRType.of(o.val().ty());
+                if (pt == (IRType*)0 || pt.sub() == (String*)0 || (!IRType.isInt(pt.sub()) && !IRType.isFloat(pt.sub())))
+                    continue;
+                String* buf = parDepBufferOf(o, selfVal, ivars, def, (u32)0);
+                if (buf == (String*)0)
+                    continue;
+                if (_parScatter == (String*)0)
+                    {
+                    String* sc = String.withCString("'");
+                    sc.append(self.parShown(buf));
+                    sc.appendCString("' through '");
+                    sc.append(self.parShown(name));
+                    sc.appendCString("'");
+                    _parScatter = sc;
+                    }
+                return (Array*)0;
+                }
+            return (Array*)0;
+            }
+        String* bad = (String*)0;
+        bool placed = true;
+        for (u32 q = (u32)0; placed && q + (u32)1 < sum.count(); q = q + (u32)2)
+            {
+            u32 p = ((Number*)sum.get(q)).asU32();
+            u32 k = ((Number*)sum.get(q + (u32)1)).asU32();
+            if (p >= nArgs || k >= nArgs)
+                {
+                placed = false;
+                continue;
+                }
+            IROperand* bo = (IROperand*)ci.ops().get(p + (u32)1);
+            if (bo.kind() != (u8)OPK_USE || bo.val() == (IRValue*)0)
+                {
+                placed = false;
+                continue;
+                }
+            // The buffer itself, not a cast of it: the callee's elements are
+            // the buffer's.
+            IRInsn* d = (IRInsn*)def.get((Hashable*)String.withU32(bo.val().seq()));
+            if (d != (IRInsn*)0 && d.isOp(opBitcast))
+                placed = false;
+            if (g != (IRFunc*)0 && (p >= g.params().count() || !((IRValue*)g.params().get(p)).ty().equals(bo.val().ty())))
+                placed = false;
+            String* buf = parDepBufferOf(bo, selfVal, ivars, def, (u32)0);
+            if (buf == (String*)0)
+                {
+                placed = false;
+                continue;
+                }
+            if (!placed || arrBufs.contains((Hashable*)buf) || rowsOf.get((Hashable*)buf) != (Object*)0 || parF4Buffer(f, buf, selfVal, ivars, def))
+                {
+                placed = false;
+                bad = buf;
+                }
+            }
+        if (placed)
+            return sum;
+        if (_parScatter == (String*)0)
+            {
+            String* sc = String.withCString("");
+            if (bad != (String*)0)
+                {
+                sc.appendCString("'");
+                sc.append(self.parShown(bad));
+                sc.appendCString("' through '");
+                }
+            else
+                sc.appendCString("through a pointer passed to '");
+            sc.append(self.parShown(name));
+            sc.appendCString("'");
+            _parScatter = sc;
+            }
+        return (Array*)0;
+        }
+
+    // Whether f reaches the buffer named as an f4 array (two elements to a
+    // byte), whose elements a callee's own-index summary does not describe.
+    final bool parF4Buffer(IRFunc* f, String* buf, IRValue* selfVal, Array* ivars, Map* def)
+        {
+        for (u32 b = (u32)0; b < f.blocks().count(); b = b + (u32)1)
+            {
+            IRBlock* bb = (IRBlock*)f.blocks().get(b);
+            for (u32 i = (u32)0; i < bb.insns().count(); i = i + (u32)1)
+                {
+                IRInsn* ip = (IRInsn*)bb.insns().get(i);
+                if (!ip.isOp(opElementAddr) || ip.ops().count() < (u32)2 || f4IndexOf(ip.res()) == (IRValue*)0)
+                    continue;
+                String* fb = parDepBufferOf((IROperand*)ip.ops().get((u32)0), selfVal, ivars, def, (u32)0);
+                if (fb != (String*)0 && fb.equals(buf))
+                    return true;
+                }
+            }
+        return false;
+        }
+
+    // The own-index summary of the program's function named (#1774), as
+    // parOwnIdxOf finds it, asked once; 0 for none.
+    final Array* parOwnIdx(String* name)
+        {
+        if (_ownIdxMemo == (Map*)0)
+            _ownIdxMemo = new Map();
+        Array* had = (Array*)_ownIdxMemo.get((Hashable*)name);
+        if (had == (Array*)0)
+            {
+            had = parOwnIdxOf(name);
+            if (had == (Array*)0)
+                had = new Array();
+            _ownIdxMemo.set((Hashable*)name, (Object*)had);
+            }
+        return had.count() > (u32)0 ? had : (Array*)0;
+        }
+
+    // The pairs (p, k), flat and in order, for which the function named is an
+    // own-index writer (#1774), or 0: every access through a pointer
+    // parameter p is a read or write of p[k], k an integer parameter (through
+    // a widening or a copy, and through the slots a -g build spills
+    // parameters to: a local whose first access in the entry block stores
+    // the parameter, and every store the parameter again); p goes nowhere
+    // else (not stored, passed, compared or offset). Otherwise the function
+    // is as libPureFn asks: no other memory touched, and no call but to a
+    // pure function, a maths intrinsic or a trap. A pointer parameter on no
+    // pair is not dereferenced at all. A cut (a Trunc) of k is no k: (u8)k
+    // names the same element for k and k + 256.
+    final Array* parOwnIdxOf(String* name)
+        {
+        IRFunc* g = (IRFunc*)_parFns.get((Hashable*)name);
+        if (g == (IRFunc*)0 || g.blocks().count() == (u32)0 || g.params().count() < (u32)2)
+            return (Array*)0;
+        u32 np = g.params().count() - (u32)1;
+        if (np > (u32)1000 || !((IRValue*)g.params().get(np)).ty().equals(String.withCString("Mem")))
+            return (Array*)0;
+        if (_ownIdxPure == (Map*)0)
+            {
+            _ownIdxPure = new Map();
+            _ownIdxLits = new Map();
+            for (u32 i = (u32)0; i < _m.syms().count(); i = i + (u32)1)
+                {
+                IRSymbol* s = (IRSymbol*)_m.syms().get(i);
+                if (s.kind() == (u8)SYM_STRINGLIT)
+                    _ownIdxLits.set((Hashable*)s.name(), (Object*)s);
+                }
+            }
+        Map* pidx = new Map();
+        for (u32 q = (u32)0; q < np; q = q + (u32)1)
+            pidx.set((Hashable*)String.withU32(((IRValue*)g.params().get(q)).seq()), (Object*)Number.withU32(q));
+        Map* def = new Map();
+        Array* all = new Array();
+        Array* terms = new Array();
+        for (u32 b = (u32)0; b < g.blocks().count(); b = b + (u32)1)
+            {
+            IRBlock* bb = (IRBlock*)g.blocks().get(b);
+            all.addAll(bb.phis());
+            all.addAll(bb.insns());
+            if (bb.term() != (IRInsn*)0)
+                terms.add((Object*)bb.term());
+            }
+        // Each value's uses: [instruction, operand index], flat.
+        Map* uses = new Map();
+        u32 nAll = all.count();
+        all.addAll(terms);
+        for (u32 i = (u32)0; i < all.count(); i = i + (u32)1)
+            {
+            IRInsn* n = (IRInsn*)all.get(i);
+            if (n.res() != (IRValue*)0)
+                def.set((Hashable*)String.withU32(n.res().seq()), (Object*)n);
+            for (u32 k = (u32)0; k < n.ops().count(); k = k + (u32)1)
+                {
+                IROperand* o = (IROperand*)n.ops().get(k);
+                if (o.kind() != (u8)OPK_USE || o.val() == (IRValue*)0)
+                    continue;
+                String* key = String.withU32(o.val().seq());
+                Array* us = (Array*)uses.get((Hashable*)key);
+                if (us == (Array*)0)
+                    {
+                    us = new Array();
+                    uses.set((Hashable*)key, (Object*)us);
+                    }
+                us.add((Object*)n);
+                us.add((Object*)Number.withU32(k));
+                }
+            }
+        // The locals whose address is taken (the -g slots): an address used
+        // only to load or store through.
+        Map* slots = new Map();   // slot -> its first access in the entry block is a store
+        for (u32 i = (u32)0; i < all.count(); i = i + (u32)1)
+            {
+            IRInsn* n = (IRInsn*)all.get(i);
+            if (!n.isOp(opAddrOf) || n.ops().count() == (u32)0 || ((IROperand*)n.ops().get((u32)0)).kind() != (u8)OPK_USE)
+                continue;
+            IRValue* sv = ((IROperand*)n.ops().get((u32)0)).val();
+            if (sv == (IRValue*)0)
+                return (Array*)0;
+            String* skey = String.withU32(sv.seq());
+            if (def.get((Hashable*)skey) != (Object*)0 || pidx.get((Hashable*)skey) != (Object*)0 || n.res() == (IRValue*)0)
+                return (Array*)0;
+            Array* us = (Array*)uses.get((Hashable*)String.withU32(n.res().seq()));
+            for (u32 u = (u32)0; us != (Array*)0 && u < us.count(); u = u + (u32)2)
+                {
+                IRInsn* ui = (IRInsn*)us.get(u);
+                bool mem = ui.isOp(opLoad) || ui.isOp(opLoadVolatile) || ui.isOp(opStore) || ui.isOp(opStoreVolatile);
+                if (!mem || ((Number*)us.get(u + (u32)1)).asU32() != (u32)0)
+                    return (Array*)0;
+                }
+            slots.set((Hashable*)skey, (Object*)skey);
+            }
+        // The slots that hold a parameter wherever they are read.
+        Map* slotParam = new Map();
+        IRBlock* entry = (IRBlock*)g.blocks().get((u32)0);
+        Array* sk = slots.allKeys();
+        for (u32 pass = (u32)0; pass < (u32)4; pass = pass + (u32)1)
+            for (u32 s = (u32)0; s < sk.count(); s = s + (u32)1)
+                {
+                String* skey = (String*)sk.get(s);
+                i64 held = (i64)-1;
+                bool one = true;
+                bool firstStore = false;
+                bool seenEntry = false;
+                for (u32 i = (u32)0; i < entry.insns().count(); i = i + (u32)1)
+                    {
+                    IRInsn* n = (IRInsn*)entry.insns().get(i);
+                    bool isSt = n.isOp(opStore) || n.isOp(opStoreVolatile);
+                    if (!isSt && !n.isOp(opLoad) && !n.isOp(opLoadVolatile))
+                        continue;
+                    if (n.ops().count() == (u32)0 || !Lower.parSlotIs((IROperand*)n.ops().get((u32)0), skey, def))
+                        continue;
+                    firstStore = isSt;
+                    seenEntry = true;
+                    break;
+                    }
+                for (u32 i = (u32)0; i < all.count(); i = i + (u32)1)
+                    {
+                    IRInsn* n = (IRInsn*)all.get(i);
+                    if ((!n.isOp(opStore) && !n.isOp(opStoreVolatile)) || n.ops().count() < (u32)2
+                        || !Lower.parSlotIs((IROperand*)n.ops().get((u32)0), skey, def))
+                        continue;
+                    i64 v = parParamOf((IROperand*)n.ops().get((u32)1), pidx, def, slotParam, (u32)0);
+                    if (v < (i64)0 || (held >= (i64)0 && held != v))
+                        one = false;
+                    held = v;
+                    }
+                if (one && held >= (i64)0 && seenEntry && firstStore)
+                    slotParam.set((Hashable*)skey, (Object*)Number.withI64(held));
+                }
+        // Every instruction, against the rules above.
+        Map* eaOf = new Map();    // an own-index element's address -> p * 65536 + k
+        Map* pairs = new Map();   // p * 65536 + k, as ten digits -> [p, k]
+        for (u32 i = (u32)0; i < all.count(); i = i + (u32)1)
+            {
+            bool term = i >= nAll;
+            IRInsn* n = (IRInsn*)all.get(i);
+            u16 oc = n.opc();
+            if (!term && oc == opElementAddr && n.ops().count() == (u32)2 && n.res() != (IRValue*)0)
+                {
+                i64 bp = parParamOf((IROperand*)n.ops().get((u32)0), pidx, def, slotParam, (u32)0);
+                if (bp >= (i64)0 && IRType.isPtr(((IRValue*)g.params().get((u32)bp)).ty()))
+                    {
+                    i64 kp = parParamOf((IROperand*)n.ops().get((u32)1), pidx, def, slotParam, (u32)0);
+                    if (kp < (i64)0 || !IRType.isInt(((IRValue*)g.params().get((u32)kp)).ty()))
+                        return (Array*)0;
+                    // Used only as the address a load or store goes through.
+                    Array* us = (Array*)uses.get((Hashable*)String.withU32(n.res().seq()));
+                    for (u32 u = (u32)0; us != (Array*)0 && u < us.count(); u = u + (u32)2)
+                        {
+                        IRInsn* ui = (IRInsn*)us.get(u);
+                        bool mem = ui.isOp(opLoad) || ui.isOp(opLoadVolatile) || ui.isOp(opStore) || ui.isOp(opStoreVolatile);
+                        if (!mem || ((Number*)us.get(u + (u32)1)).asU32() != (u32)0)
+                            return (Array*)0;
+                        }
+                    eaOf.set((Hashable*)String.withU32(n.res().seq()), (Object*)Number.withI64(bp * (i64)65536 + kp));
+                    continue;
+                    }
+                }
+            bool isLd = !term && (oc == opLoad || oc == opLoadVolatile);
+            bool isSt = !term && (oc == opStore || oc == opStoreVolatile);
+            if (isLd || isSt)
+                {
+                if (n.ops().count() < (u32)(isSt ? 2 : 1))
+                    return (Array*)0;
+                IROperand* a0 = (IROperand*)n.ops().get((u32)0);
+                Number* at = a0.kind() == (u8)OPK_USE && a0.val() != (IRValue*)0 ? (Number*)eaOf.get((Hashable*)String.withU32(a0.val().seq())) : (Number*)0;
+                String* slot = (String*)0;
+                if (at == (Number*)0)
+                    {
+                    IRInsn* ad = a0.kind() == (u8)OPK_USE && a0.val() != (IRValue*)0 ? (IRInsn*)def.get((Hashable*)String.withU32(a0.val().seq())) : (IRInsn*)0;
+                    if (ad == (IRInsn*)0 || !ad.isOp(opAddrOf) || ((IROperand*)ad.ops().get((u32)0)).kind() != (u8)OPK_USE)
+                        return (Array*)0;
+                    slot = String.withU32(((IROperand*)ad.ops().get((u32)0)).val().seq());
+                    }
+                else
+                    {
+                    i64 pk = at.asI64();
+                    // Ten digits, so the keys sort as the pairs do.
+                    String* key = String.withU32((u32)1000000000 + (u32)pk);
+                    Array* pr = new Array();
+                    pr.add((Object*)Number.withU32((u32)(pk / (i64)65536)));
+                    pr.add((Object*)Number.withU32((u32)(pk % (i64)65536)));
+                    pairs.set((Hashable*)key, (Object*)pr);
+                    }
+                // What a store writes: a pointer parameter only into a slot
+                // that holds it; an element's address nowhere.
+                for (u32 k = (u32)1; k < n.ops().count(); k = k + (u32)1)
+                    {
+                    IROperand* o = (IROperand*)n.ops().get(k);
+                    if (o.kind() != (u8)OPK_USE || o.val() == (IRValue*)0)
+                        continue;
+                    if (eaOf.get((Hashable*)String.withU32(o.val().seq())) != (Object*)0)
+                        return (Array*)0;
+                    i64 vp = parParamOf(o, pidx, def, slotParam, (u32)0);
+                    if (vp >= (i64)0 && IRType.isPtr(((IRValue*)g.params().get((u32)vp)).ty()))
+                        {
+                        Number* sp = slot != (String*)0 ? (Number*)slotParam.get((Hashable*)slot) : (Number*)0;
+                        if (!isSt || k != (u32)1 || sp == (Number*)0 || sp.asI64() != vp)
+                            return (Array*)0;
+                        }
+                    }
+                continue;
+                }
+            // Anything else may not take a pointer parameter or an element's
+            // address, but through a widening or a copy, whose result is
+            // checked where it is used.
+            bool pass = !term && (oc == opZExt || oc == opSExt || oc == opCopy);
+            for (u32 k = (u32)0; !pass && k < n.ops().count(); k = k + (u32)1)
+                {
+                IROperand* o = (IROperand*)n.ops().get(k);
+                if (o.kind() != (u8)OPK_USE || o.val() == (IRValue*)0)
+                    continue;
+                if (eaOf.get((Hashable*)String.withU32(o.val().seq())) != (Object*)0)
+                    return (Array*)0;
+                i64 vp = parParamOf(o, pidx, def, slotParam, (u32)0);
+                if (vp >= (i64)0 && IRType.isPtr(((IRValue*)g.params().get((u32)vp)).ty()))
+                    return (Array*)0;
+                }
+            if (pass && n.ops().count() > (u32)0)
+                {
+                IROperand* o = (IROperand*)n.ops().get((u32)0);
+                if (o.kind() == (u8)OPK_USE && o.val() != (IRValue*)0 && eaOf.get((Hashable*)String.withU32(o.val().seq())) != (Object*)0)
+                    return (Array*)0;
+                continue;
+                }
+            if (term || oc == opPhi)
+                continue;
+            IROperand* c = n.ops().count() > (u32)0 ? (IROperand*)n.ops().get((u32)0) : (IROperand*)0;
+            if (oc == opCall)
+                {
+                if (c == (IROperand*)0 || c.kind() != (u8)OPK_SYM)
+                    return (Array*)0;
+                if (!IRRuntime.isTrap(c.name()) && !parMathIntrinsic(c.name())
+                    && !libPureFn(c.name(), (u32)1, _ownIdxPure, _ownIdxLits))
+                    return (Array*)0;
+                continue;
+                }
+            if (oc == opAddrOf)
+                {
+                if (c != (IROperand*)0 && c.kind() == (u8)OPK_USE)
+                    continue;   // a slot, checked above
+                bool lit = c != (IROperand*)0 && c.kind() == (u8)OPK_SYM && _ownIdxLits.get((Hashable*)c.name()) != (Object*)0;
+                if (!lit && (n.res() == (IRValue*)0 || uses.get((Hashable*)String.withU32(n.res().seq())) != (Object*)0))
+                    return (Array*)0;
+                continue;
+                }
+            if (!IROp.has(oc, OPF_PURE))
+                return (Array*)0;
+            }
+        if (pairs.count() == (u32)0)
+            return (Array*)0;
+        Array* keys = pairs.allKeys();
+        keys.sort();
+        Array* out = new Array();
+        for (u32 i = (u32)0; i < keys.count(); i = i + (u32)1)
+            out.addAll((Array*)pairs.get((Hashable*)keys.get(i)));
+        return out;
+        }
+
+    // The parameter a value is (#1774), by its index, or -1: the parameter,
+    // a widening or copy of one, or a load of a slot that holds one.
+    static i64 parParamOf(IROperand* o, Map* pidx, Map* def, Map* slotParam, u32 depth)
+        {
+        if (depth > (u32)16 || o.kind() != (u8)OPK_USE || o.val() == (IRValue*)0)
+            return (i64)-1;
+        String* key = String.withU32(o.val().seq());
+        Number* q = (Number*)pidx.get((Hashable*)key);
+        if (q != (Number*)0)
+            return (i64)q.asU32();
+        IRInsn* d = (IRInsn*)def.get((Hashable*)key);
+        if (d == (IRInsn*)0 || d.ops().count() == (u32)0)
+            return (i64)-1;
+        if (d.isOp(opZExt) || d.isOp(opSExt) || d.isOp(opCopy))
+            return Lower.parParamOf((IROperand*)d.ops().get((u32)0), pidx, def, slotParam, depth + (u32)1);
+        if (!d.isOp(opLoad) && !d.isOp(opLoadVolatile))
+            return (i64)-1;
+        IROperand* a = (IROperand*)d.ops().get((u32)0);
+        IRInsn* ad = a.kind() == (u8)OPK_USE && a.val() != (IRValue*)0 ? (IRInsn*)def.get((Hashable*)String.withU32(a.val().seq())) : (IRInsn*)0;
+        if (ad == (IRInsn*)0 || !ad.isOp(opAddrOf) || ((IROperand*)ad.ops().get((u32)0)).kind() != (u8)OPK_USE)
+            return (i64)-1;
+        Number* sp = (Number*)slotParam.get((Hashable*)String.withU32(((IROperand*)ad.ops().get((u32)0)).val().seq()));
+        return sp != (Number*)0 ? sp.asI64() : (i64)-1;
+        }
+
+    // Whether an address is an AddrOf of the slot named.
+    static bool parSlotIs(IROperand* a, String* skey, Map* def)
+        {
+        if (a.kind() != (u8)OPK_USE || a.val() == (IRValue*)0)
+            return false;
+        IRInsn* ad = (IRInsn*)def.get((Hashable*)String.withU32(a.val().seq()));
+        if (ad == (IRInsn*)0 || !ad.isOp(opAddrOf) || ad.ops().count() == (u32)0)
+            return false;
+        IROperand* s = (IROperand*)ad.ops().get((u32)0);
+        return s.kind() == (u8)OPK_USE && s.val() != (IRValue*)0 && String.withU32(s.val().seq()).equals(skey);
+        }
+
+    // The module's own-index writers (#1774) that are not pure, by name, each
+    // with its pairs: what a library's interface says of them.
+    final Map* libOwnIdxFns(void)
+        {
+        Map* out = new Map();
+        if (_parFns == (Map*)0)
+            return out;
+        Map* pure = libPureFns();
+        for (u32 i = (u32)0; i < _m.funcs().count(); i = i + (u32)1)
+            {
+            IRFunc* f = (IRFunc*)_m.funcs().get(i);
+            if (pure.get((Hashable*)f.name()) != (Object*)0)
+                continue;
+            Array* s = parOwnIdx(f.name());
+            if (s != (Array*)0)
+                out.set((Hashable*)f.name(), (Object*)s);
+            }
+        return out;
         }
 
     // Whether the call `ci` may write through its argument `j`: a function
@@ -6704,11 +7206,11 @@ class ParMMScan
         return (String*)0;
         }
 
-    // The first pure library function (#1589) f or a function it calls here
-    // calls, or 0.
+    // The first pure library function (#1589) or own-index writer (#1774) f
+    // or a function it calls here calls, or 0.
     final String* parLibraryCall(IRFunc* f, Map* seen)
         {
-        if (_pureImports == (Map*)0 || seen.get((Hashable*)f.name()) != (Object*)0)
+        if ((_pureImports == (Map*)0 && _ownIdxImports == (Map*)0) || seen.get((Hashable*)f.name()) != (Object*)0)
             return (String*)0;
         seen.set((Hashable*)f.name(), (Object*)f);
         for (u32 b = (u32)0; b < f.blocks().count(); b = b + (u32)1)
@@ -6722,7 +7224,9 @@ class ParMMScan
                 IROperand* c = (IROperand*)n.ops().get((u32)0);
                 if (c.kind() != (u8)OPK_SYM)
                     continue;
-                if (_pureImports.get((Hashable*)c.name()) != (Object*)0)
+                if (_pureImports != (Map*)0 && _pureImports.get((Hashable*)c.name()) != (Object*)0)
+                    return c.name();
+                if (_ownIdxImports != (Map*)0 && _ownIdxImports.get((Hashable*)c.name()) != (Object*)0)
                     return c.name();
                 IRFunc* callee = (IRFunc*)_parFns.get((Hashable*)c.name());
                 if (callee != (IRFunc*)0)
@@ -7018,6 +7522,12 @@ class ParMMScan
                         // keeps the CPU (parLibraryCall), and the program refers
                         // to the library's marker for it (parPureRefs).
                         String* mk = _pureImports != (Map*)0 ? (String*)_pureImports.get((Hashable*)name) : (String*)0;
+                        // A library's own-index writer (#1774): it writes
+                        // through a pointer argument only at the element its
+                        // index argument names, which parDependence places as
+                        // the block's own accesses. Its marker likewise.
+                        if (mk == (String*)0 && _ownIdxImports != (Map*)0)
+                            mk = (String*)_ownIdxImports.get((Hashable*)name);
                         if (mk != (String*)0)
                             {
                             if (_pureUsed == (Map*)0)

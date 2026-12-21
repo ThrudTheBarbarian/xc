@@ -748,6 +748,9 @@ int main(int argc, const char* argv[])
         BOOL pureRow = [pureCpu isEqualToString:@"arm64"] || [pureCpu isEqualToString:@"x86_64"];
         BOOL pureLib = opts.emitLib && XTInterfaceAbiId.length && pureRow;
         [XTInterfaceSerializer setPure:(pureLib ? [XTIRParCheck pureFunctionsIn:mod] : nil)];
+        // …and those that write through a pointer argument only at the
+        // element an index argument names (#1774), on the same terms.
+        [XTInterfaceSerializer setOwnIdx:(pureLib ? [XTIRParCheck ownIndexFunctionsIn:mod] : nil)];
         NSString* json = nil;
         if (wantIface)
             {
@@ -764,9 +767,13 @@ int main(int argc, const char* argv[])
             if (XTInterfaceAbiId.length && pureRow)
                 for (NSString* ps in [XTInterfaceSerializer pureWritten])
                     XTAddPureMarker(mod, [NSString stringWithFormat:@"__xcc_pure_%@_%@", XTInterfaceAbiId, ps]);
+            if (XTInterfaceAbiId.length && pureRow)
+                for (NSString* os in [XTInterfaceSerializer ownIdxWritten])
+                    XTAddPureMarker(mod, [NSString stringWithFormat:@"__xcc_ownidx_%@_%@", XTInterfaceAbiId, os]);
             // The standard library's copies (bindable, below) carry no effect
             // summaries: those describe the library's own functions.
             [XTInterfaceSerializer setPure:nil];
+            [XTInterfaceSerializer setOwnIdx:nil];
             }
 
         NSString* irText = [XTIRPrinter stringFromModule:mod];

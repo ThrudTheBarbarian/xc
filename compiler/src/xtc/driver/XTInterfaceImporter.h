@@ -51,6 +51,16 @@ NS_ASSUME_NONNULL_BEGIN
 // interface without one (an older library) says nothing, and a call to it
 // keeps a par block serial, as before. As the port's IfaceImport.pureSyms.
 + (NSArray<NSString*>*)pureSymbolsFromJSON:(NSString*)json;
+// Its own-index writers (#1774: `"writes": [[p, k], ...]`), symbol -> the
+// pairs (pointer argument, index argument), flat, from the records this unit
+// sees. As the port's IfaceImport.ownIdx.
++ (NSDictionary<NSString*, NSArray<NSNumber*>*>*)ownIndexSymbolsFromJSON:(NSString*)json;
+// The same by a free function's name, for the parse: the pairs, or an empty
+// list for a name with none (or two functions of the name that disagree).
+// `summarised` gains each name whose one function is pure or such a writer.
+// As the port's IfaceImport.ownIdxNamed and summarisedNamed.
++ (NSDictionary<NSString*, NSArray<NSNumber*>*>*)ownIndexNamedFromJSON:(NSString*)json
+                                                            summarised:(NSMutableSet<NSString*>*)summarised;
 
 /// The names of the globals the module defines (its `globals` section). They
 /// are not imported as declarations; a client's own `extern` of one resolves

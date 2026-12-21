@@ -104,6 +104,12 @@ NS_ASSUME_NONNULL_BEGIN
 // variables it may pass a pointer from, comma-separated, each marked with
 // what it reads through (plArgRoots).
 @property(nonatomic, strong, nullable) NSMutableDictionary<NSNumber*, NSString*>* plArgs;
+// …and -> [the call (a named function's), the argument's position] (#1774).
+@property(nonatomic, strong, nullable) NSMutableDictionary<NSNumber*, NSArray*>* plCalls;
+// Own-index writers (#1774): a function's name -> the pairs (pointer
+// parameter, index parameter), flat; an empty list for a function that is
+// none (or two of the name that disagree).
+@property(nonatomic, strong, nullable) NSMutableDictionary<NSString*, NSArray<NSNumber*>*>* ownIdxFns;
 @property(nonatomic, strong, nullable) XTSourceLocation* plLoc;
 @property(nonatomic) BOOL plStream;
 @property(nonatomic, strong, nullable) NSMapTable* plSites;
