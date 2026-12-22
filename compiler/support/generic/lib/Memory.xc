@@ -138,6 +138,26 @@ class Memory
     {
         return (u8*)Memory._secretNew(n, (u64)1);
     }
+
+    // Whether p, a heap array, is a secret one: its element-dealloc slot (at
+    // the target's own place in the header) holds one of the wipes. Its
+    // owner keeps a buffer secret through growth and copies with this.
+    static bool isSecretArray(pointer p)
+    {
+        if (p == (pointer)0)
+            return false;
+#if ARCH_arm64 || ARCH_x86_64
+        pointer d = *(pointer*)((u8*)p - 24);   // [stride][count][dealloc][weak][magic][rc]
+#elif ARCH_wasm32
+        pointer d = *(pointer*)((u8*)p - 20);   // [magic][stride][count][dealloc]... 40 bytes
+#elif ARCH_armv7
+        pointer d = *(pointer*)((u8*)p - 12);   // the 24-byte header
+#else
+        pointer d = *(pointer*)((u8*)p - 10);   // m68k: [count][stride][dealloc][weak][rc]
+#endif
+        return d == (pointer)&_xtSecretWipe1 || d == (pointer)&_xtSecretWipe2 || d == (pointer)&_xtSecretWipe4
+            || d == (pointer)&_xtSecretWipe8 || d == (pointer)&_xtSecretWipe16;
+    }
 #endif
 
     static bool equal(pointer a, pointer b, u64 n) : constantTime

@@ -63,6 +63,9 @@
 #import "Copying.xc"
 #import "Hashable.xc"
 #import "Array.xc"
+#if !ARCH_6502
+#import "Memory.xc"
+#endif
 
 // Free a String's byte buffer. `new u8[N]` comes from the same allocator as any
 // object — a heap header with refcount 1 and no destructor — so releasing it to
@@ -93,6 +96,60 @@ class String<Comparable, Hashable, Copying>
         _bytes = (u8*)0;
         _length = (u32)0;
         _capacity = (u32)0;
+        }
+
+    // `secret:` (#1605): a String is secret when its buffer is a secret array
+    // (Memory.isSecretArray), which is wiped when it is freed. _secretMark
+    // moves its bytes into one, wiping the buffer they leave; it is called
+    // when a String is stored into a `secret:` variable. Growing a secret
+    // String keeps it secret, and its substrings and copies are secret too.
+    // Static, so the class's vtable and layout are unchanged.
+    static void _secretMark(String* s)
+        {
+#if !ARCH_6502
+        if (s == 0 || Memory.isSecretArray((pointer)s._bytes))
+            return;
+        u8* fresh = Memory.secretBytes((u64)(s._capacity + (u32)1));
+        u8* old = s._bytes;
+        for (u32 i = (u32)0; i < s._length; i = i + (u32)1)
+            fresh[i] = old[i];
+        fresh[s._length] = (u8)0;
+        s._bytes = fresh;
+        if (old != (u8*)0)
+            {
+            Memory.wipe((pointer)old, (u64)s._length);
+            _string_bytes_free(old);
+            }
+#endif
+        }
+
+    // Whether s's bytes are secret (#1605).
+    static bool _isSecret(String* s)
+        {
+#if !ARCH_6502
+        return s != 0 && Memory.isSecretArray((pointer)s._bytes);
+#else
+        return false;
+#endif
+        }
+
+    // A secret String of the n bytes at src, copied straight into secret
+    // storage (#1605).
+    static String* _secretWithBytes(u8* src, u32 n)
+        {
+        String* s = new String();
+#if !ARCH_6502
+        u8* buf = Memory.secretBytes((u64)(n + (u32)1));
+#else
+        u8* buf = new u8[n + (u32)1];
+#endif
+        for (u32 i = (u32)0; i < n; i = i + (u32)1)
+            buf[i] = src[i];
+        buf[n] = (u8)0;
+        s._bytes = buf;
+        s._length = n;
+        s._capacity = n;
+        return s;
         }
 
     // Build from a null-terminated source pointer (string literal,
@@ -190,6 +247,11 @@ class String<Comparable, Hashable, Copying>
             return false;
         u8* a = _bytes;
         u8* b = other._bytes;
+        // A secret on either side is compared in constant time (#1605).
+#if !ARCH_6502
+        if (Memory.isSecretArray((pointer)a) || Memory.isSecretArray((pointer)b))
+            return Memory.equal((pointer)a, (pointer)b, (u64)_length);
+#endif
         for (u32 i = (u32)0; i < _length; i++)
             {
             if (a[i] != b[i])
@@ -479,8 +541,14 @@ class String<Comparable, Hashable, Copying>
             cap = next;
             }
 
-        u8* fresh = new u8[cap + (u32)1];
         u8* old = _bytes;
+        // A secret buffer grows into a secret one (#1605); the old one is
+        // wiped when it is freed below.
+#if !ARCH_6502
+        u8* fresh = Memory.isSecretArray((pointer)old) ? Memory.secretBytes((u64)(cap + (u32)1)) : new u8[cap + (u32)1];
+#else
+        u8* fresh = new u8[cap + (u32)1];
+#endif
         // The length read once: a byte store could be to the field, as far
         // as the optimiser knows, and then the loop's bound is not known
         // before it (which a checked build needs to run it unchecked).
@@ -871,6 +939,8 @@ class String<Comparable, Hashable, Copying>
         {
         if (from >= _length)
             return String.withCString("");
+        if (String._isSecret(self))
+            return String._secretWithBytes(_bytesAt(from), _length - from);   // secret (#1605)
         return String.withBytes(_bytesAt(from), _length - from);
         }
 
@@ -880,6 +950,8 @@ class String<Comparable, Hashable, Copying>
             return String.withCString("");
         u32 avail = _length - from;
         u32 n = (len < avail) ? len : avail;
+        if (String._isSecret(self))
+            return String._secretWithBytes(_bytesAt(from), n);   // secret (#1605)
         return String.withBytes(_bytesAt(from), n);
         }
 
@@ -1544,6 +1616,8 @@ class String<Comparable, Hashable, Copying>
     // same as deep here — a String owns only its byte buffer.
     String* copy(void)
         {
+        if (String._isSecret(self))
+            return String._secretWithBytes(_bytes, _length);   // a secret copy is secret (#1605)
         return String.withString(self);
         }
 
