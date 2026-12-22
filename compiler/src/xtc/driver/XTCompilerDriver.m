@@ -2368,7 +2368,7 @@ static NSString* libraryAbiId(NSString* output)
     // A secret's wipes call Memory.wipe (#1605): imported once the parse finds
     // one (see after the parse). As the port.
     if (_secretImport)
-        pp.autoImport = pp.autoImport.length ? [pp.autoImport stringByAppendingString:@";Memory.xc"] : @"Memory.xc";
+        pp.autoImport = pp.autoImport.length ? [pp.autoImport stringByAppendingString:@";Memory.xc;Data.xc"] : @"Memory.xc;Data.xc";
     // The kernels of tensor expressions run on TensorPar.xc (and Par.xc).
     if (_tensorKernels.count)
         pp.autoImport = [pp.autoImport stringByAppendingString:@";TensorPar.xc"];

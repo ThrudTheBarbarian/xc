@@ -619,3 +619,22 @@ class Data<Comparable, Hashable, Copying>
         return Data.withData(self);
         }
     }
+
+// A secret local whose static type has no _secretMark (Object*, a protocol,
+// a class without one) holding a Data or a String (#1605): the store calls
+// this, which finds which it is at run time, by checked casts, and moves its
+// bytes into secret storage. The classes with a hook are a closed set, so no
+// class needs a vtable slot for it; a class of a program's own declares its
+// sensitive fields `secret:` instead.
+void _xtSecretMarkObject(Object* o)
+    {
+    Data* d = (Data* ?)o;
+    if (d != 0)
+        {
+        Data._secretMark(d);
+        return;
+        }
+    String* s = (String* ?)o;
+    if (s != 0)
+        String._secretMark(s);
+    }

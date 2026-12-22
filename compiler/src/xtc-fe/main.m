@@ -621,7 +621,7 @@ again:;
         if (withTensor)
             [imports addObject:@"TensorStorage.xc"];
         if (withSecret)
-            [imports addObject:@"Memory.xc"];
+            [imports addObjectsFromArray:@[ @"Memory.xc", @"Data.xc" ]];
         if (withTensor && kernels.count)
             [imports addObject:@"TensorPar.xc"];
         pp.autoImport = [imports componentsJoinedByString:@";"];
