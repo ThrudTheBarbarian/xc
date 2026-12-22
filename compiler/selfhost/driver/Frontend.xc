@@ -1960,12 +1960,29 @@ class FeOptions
         // …and a unit reaches a library's public globals on win64 through
         // their import-table slots, as the library's bound standard-library
         // state (#1635): the program's own matching `extern` stands for one.
+        // An object's (-c) interface is no DLL's (#1784): its globals and its
+        // checks are linked with the program, so they have no import-table
+        // slot and are reached directly.
         Set* libGlobals = new Set();
+        Set* objNames = new Set();
         for (u32 k = (u32)0; k < importedIfaces.count(); k = k + (u32)1)
             {
-            Array* dg = ((IfaceImport*)importedIfaces.get(k)).declaredGlobals().allObjects();
+            IfaceImport* gi = (IfaceImport*)importedIfaces.get(k);
+            bool fromObj = gi.source() != (String*)0 && gi.source().hasSuffix(String.withCString(".xtc.iface"));
+            Array* dg = gi.declaredGlobals().allObjects();
             for (u32 q = (u32)0; q < dg.count(); q = q + (u32)1)
-                libGlobals.add((Hashable*)dg.get(q));
+                {
+                String* g = (String*)dg.get(q);
+                libGlobals.add((Hashable*)g);
+                if (fromObj)
+                    {
+                    objNames.add((Hashable*)g);
+                    objNames.add((Hashable*)IfaceImport.globalAbiSymbol(g, gi.globalType(g)));
+                    }
+                }
+            Array* cs = gi.classStamps().allValues();
+            for (u32 q = (u32)0; fromObj && q < cs.count(); q = q + (u32)1)
+                objNames.add((Hashable*)cs.get(q));
             }
         Set* publicGlobals = new Set();
         if (o.emitIface())
@@ -2009,6 +2026,7 @@ class FeOptions
                 else if (o.emitLib() && !vtab && !sym.isExtern() && publicGlobals.contains((Hashable*)sym.name()))
                     sym.setAttr(String.withCString("exported"), true);
                 else if (!vtab && sym.isExtern() && o.target().equals(String.withCString("win64"))
+                         && !objNames.contains((Hashable*)sym.name())
                          && (libGlobals.contains((Hashable*)sym.name())
                              || sym.name().hasPrefix(String.withCString("__xcc_global_abi_"))
                              || sym.name().hasPrefix(String.withCString("__xcc_class_layout_"))))

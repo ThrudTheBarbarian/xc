@@ -61,6 +61,7 @@
     NSArray<NSString*>* _stdlibDirs;   // the preprocessor's standard-library directories
     NSMutableSet<NSString*>* _noDebugInfoWarned;   // libraries already warned about, once across a --par-style=auto restart
     NSSet<NSString*>* _libGlobals;     // the imported libraries' public globals (#1635): dllimport on win64
+    NSMutableSet<NSString*>* _objImportNames; // an object's (-c) globals and checks: linked, so never dllimport (#1784)
     BOOL _classNamesUsed;              // sema found a call to Object.className()/newInstanceOfClass(): the class-name table is on
     BOOL _atFmtUsed;                   // sema found a printf-family format holding `%@`: HAS_ATFMT is 1
     NSUInteger _packRoutines;          // sema found a small float: its routine files (1 FloatPack, 2 FloatPackKinds)
@@ -738,6 +739,7 @@ static NSArray<NSString*>* stdOwnNames(NSArray<NSString*>* imports, NSSet<NSStri
         // their import-table slots (#1635): the program's own matching
         // `extern` stands for one. As the port.
         else if (!vtab && sym.isExternalGlobal && _options.useWin64Backend
+                 && ![_objImportNames containsObject:sym.name]
                  && ([_libGlobals containsObject:sym.name] || [sym.name hasPrefix:@"__xcc_global_abi_"]
                      || [sym.name hasPrefix:@"__xcc_class_layout_"]))
             {
@@ -2581,6 +2583,7 @@ static NSString* libraryAbiId(NSString* output)
     NSMutableDictionary<NSString*, XTVariableDeclNode*>* importedGlobals = [NSMutableDictionary dictionary];
     NSMutableDictionary<NSString*, NSString*>* importedGlobalLib = [NSMutableDictionary dictionary];
     _libGlobals = nil;
+    _objImportNames = [NSMutableSet set];
     // The tensor classes an imported interface names: each module writes its
     // own (a library's interface does not carry them), so the client writes
     // them too, and they are classes before the interface is read.
@@ -2612,6 +2615,22 @@ static NSString* libraryAbiId(NSString* output)
         [libFnDecls addObject:fns];
         }
         [XTInterfaceImporter noteHiddenFromJSON:json library:xtcLibPaths[li].lastPathComponent];
+        // An object's (-c) interface is no DLL's (#1784): its globals and its
+        // checks are linked with the program, so they have no import-table
+        // slot and are reached directly. As the port.
+        if ([xtcLibPaths[li] hasSuffix:@".xtc.iface"])
+            {
+            NSDictionary<NSString*, NSString*>* gtypes = [XTInterfaceImporter globalTypesFromJSON:json];
+            for (NSString* g in gtypes)
+                {
+                [_objImportNames addObject:g];
+                [_objImportNames addObject:[XTInterfaceImporter globalAbiSymbol:g type:gtypes[g]]];
+                }
+            NSDictionary* oroot = [NSJSONSerialization JSONObjectWithData:[json dataUsingEncoding:NSUTF8StringEncoding]
+                                                                  options:0
+                                                                    error:NULL];
+            [_objImportNames addObjectsFromArray:[XTInterfaceImporter classLayoutSymbolsFromRoot:oroot].allValues];
+            }
         // …and which library declared each class, which a redefinition of it
         // names (#1697). As the port.
         for (XTASTNode* d in libDecls)
