@@ -7165,6 +7165,43 @@ String* cxxMingwStdlib(String* tgt)
 // language's own compiler), with the line's -I, -D, -U, -O, -g and its
 // language's -std=, into a plain object: no xcc half, so no runtime of its
 // own and no lifted loops (#1555). Returns whether it compiled.
+// A C++ file compiled whole (compileCWhole) for an ELF target: an object
+// that registers the program's frame tables at load time, as the C path's
+// objects do (CPath.registerFrames). The link gathers every object's table
+// under __xc_eh_frame_start; without this, a program whose only C++ file is
+// compiled whole (the runtime carried by an xc or C object, #1841) registered
+// none, and its first throw found no handler. The flag is the C path's
+// common symbol, so the tables are registered once whatever objects carry
+// it. 0 when the file needs none, or the object could not be made.
+String* cWholeFrameRegistration(DriverOptions* d, LanguageRow* lr, u32 k)
+{
+    if (lr == (LanguageRow*)0 || !lr.ehFrames() || d.targetRow() == (TargetRow*)0
+        || !d.targetRow().exeFormat().hasPrefix(String.withCString("elf")))
+        return (String*)0;
+    String* tf = cPathTargetFlags(d, false);
+    if (tf == (String*)0) return (String*)0;
+    String* src = External.tempPath(String.withFormat("xcc-ehreg%u.c", k).cString());
+    String* obj = External.tempPath(String.withFormat("xcc-ehreg%u.o", k).cString());
+    Files.writeText(src, String.withCString(
+        "extern char __xc_eh_frame_start[];\n"
+        "void __register_frame(void*);\n"
+        "__attribute__((common)) char __xc_eh_registered;\n"
+        "__attribute__((constructor)) static void xc_ehreg(void)\n"
+        "{\n"
+        "    if (__xc_eh_registered) return;\n"
+        "    __xc_eh_registered = 1;\n"
+        "    __register_frame(__xc_eh_frame_start);\n"
+        "}\n"));
+    String* cmd = String.withString(CPath.clang());
+    cmd.append(tf);
+    cmd.appendFormat(" -O2 -fno-asynchronous-unwind-tables -c -o %s %s", CPath.quoted(obj).cString(), CPath.quoted(src).cString());
+    if (!CPath.shell(cmd)) {
+        Stdio.printf("xcc: error: %s could not compile the frame registration for a C++ file\n", CPath.clang().cString());
+        return (String*)0;
+    }
+    return obj;
+}
+
 bool compileCWhole(DriverOptions* d, LanguageRow* lr, String* src, String* obj, Array* flags)
 {
     bool cxx = !lr.name().equals(String.withCString("c"));
@@ -7325,6 +7362,8 @@ i32 multiSourceBuild(DriverOptions* d)
         if (carrier != (String*)0 && !src.equals(carrier) && Languages.forFile(src) != (LanguageRow*)0) {
             if (!compileCWhole(d, Languages.forFile(src), src, obj, flags)) return (i32)1;
             mine.add((Object*)obj);
+            String* reg = cWholeFrameRegistration(d, Languages.forFile(src), k);
+            if (reg != (String*)0) mine.add((Object*)reg);
             continue;
         }
         Array* argv = new Array();
