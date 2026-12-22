@@ -343,6 +343,8 @@ A branch the author wrote stays a branch: `if (secret)` in a
 in the final code, `-Wct-audit` lists each conditional branch and each
 memory access at a computed index in every `:constantTime` function, one
 line each, on every target (see [Warnings](/compiler/usage/cli/#warnings)).
+[Cryptographic support](/compiler/language/crypto/) puts this together with
+the rest of what xc gives code that handles secrets.
 
 ```c
 // All ones when a == b, else 0: no branch on either value.

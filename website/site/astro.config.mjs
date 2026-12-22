@@ -40,6 +40,7 @@ const SIDEBAR = [
 						{ label: 'Blocks', slug: 'compiler/language/blocks' },
 						{ label: 'Errors (throws / try / catch)', slug: 'compiler/language/errors' },
 						{ label: 'Heap, ARC & weak refs', slug: 'compiler/language/memory' },
+						{ label: 'Cryptographic support', slug: 'compiler/language/crypto' },
 						{ label: 'Collections & strings', slug: 'compiler/language/collections' },
 						{ label: 'Tensors', slug: 'compiler/language/tensors' },
 						{ label: 'Threading', slug: 'compiler/language/threading' },
