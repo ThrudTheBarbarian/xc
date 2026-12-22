@@ -1316,8 +1316,27 @@ static BOOL plStepOk(XTASTNode* _Nullable st, NSString* var)
 // The recogniser's verdict on `loop`, a `for` as parsed (the loop as
 // written, or the `for` a counted `while` became): lift, rule, form, reds,
 // grid, scan and goal, as parAutoFor reads them from the scan, and small.
-- (NSDictionary*)plRecogniseFor:(nullable XTASTNode*)loop at:(XTSourceLocation*)loc
+// The loop parStepPop put in a block with Par.chainEnd() after it: the
+// recogniser reads the loop itself. As the port.
+static XTASTNode* parChainLoopOf(XTASTNode* n)
     {
+    if (![n isKindOfClass:[XTBlockNode class]] || ((XTBlockNode*)n).statements.count != 2)
+        return n;
+    XTASTNode* s = ((XTBlockNode*)n).statements[1];
+    if (![s isKindOfClass:[XTExpressionStatementNode class]])
+        return n;
+    XTASTNode* e = ((XTExpressionStatementNode*)s).expression;
+    if (![e isKindOfClass:[XTMethodCallExprNode class]] || ![((XTMethodCallExprNode*)e).methodName isEqualToString:@"chainEnd"])
+        return n;
+    XTASTNode* r = ((XTMethodCallExprNode*)e).receiver;
+    if (![r isKindOfClass:[XTIdentifierNode class]] || ![((XTIdentifierNode*)r).identName isEqualToString:@"Par"])
+        return n;
+    return ((XTBlockNode*)n).statements[0];
+    }
+
+- (NSDictionary*)plRecogniseFor:(nullable XTASTNode*)loop0 at:(XTSourceLocation*)loc
+    {
+    XTASTNode* loop = parChainLoopOf(loop0);
     NSMutableDictionary* v = [NSMutableDictionary dictionary];
     v[@"lift"] = @NO;
     v[@"form"] = @"for";

@@ -11559,8 +11559,23 @@ class Parser
     // written, or the `for` a counted `while` became): lift, rule, form,
     // reds, grid, scan, goal and small, and for a loop it lifts what
     // parAutoFor builds the block from.
-    Map* plRecogniseFor(Node* loop, Token* at)
+    // The loop parStepPop put in a block with Par.chainEnd() after it: the
+    // recogniser reads the loop itself. As the reference.
+    static Node* parChainLoopOf(Node* n)
     {
+        if (n == (Node*)0 || n.kind() != nkBlock || n.kidCount() != (u32)2) return n;
+        Node* s = n.kid((u32)1);
+        if (s == (Node*)0 || s.kind() != nkExprStatement || s.kidCount() != (u32)1) return n;
+        Node* e = s.kid((u32)0);
+        if (e == (Node*)0 || e.kind() != nkMethodCall || !Parser._same(e.name(), "chainEnd") || e.kidCount() != (u32)1) return n;
+        Node* r = e.kid((u32)0);
+        if (r == (Node*)0 || r.kind() != nkIdent || !Parser._same(r.name(), "Par")) return n;
+        return n.kid((u32)0);
+    }
+
+    Map* plRecogniseFor(Node* loop0, Token* at)
+    {
+        Node* loop = Parser.parChainLoopOf(loop0);
         Map* v = new Map();
         Parser.plSet(v, "lift", String.withCString("0"));
         Parser.plSet(v, "form", String.withCString("for"));
