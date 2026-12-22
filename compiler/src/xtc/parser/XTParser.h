@@ -37,6 +37,9 @@ NS_ASSUME_NONNULL_BEGIN
 /// driver parses the unit again with PAR_MATMUL 1, so the GPU runtimes bring
 /// in their tiled matrix kernel (ParGemmGpu.xc). Mirrored in the port.
 @property(nonatomic) BOOL parMatMulSeen;
+// A `secret:` declaration was parsed (#1605): its wipes call Memory.wipe, so
+// the driver imports Memory.xc and parses again.
+@property(nonatomic) BOOL secretSeen;
 /// XC_PAR_AUTO_TRACE: a line for each loop --par-style=auto looks at, which the
 /// driver prints once the parse is final (parAutoTraceLine). Mirrored in the port.
 @property(nonatomic) BOOL parAutoTraceOn;

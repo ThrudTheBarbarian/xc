@@ -95,6 +95,7 @@ class Parser
     bool    _parAutoWantsRuntime; // --par-style=auto found a loop to wrap, but Par.xc was not imported
     bool    _parRuntimeHidden;    // a library keeps declarations of Par.xc to itself (#1823)
     bool    _parMatMulSeen;       // a grid block may be a matrix product (parMayBeMatMul)
+    bool    _secretSeen;          // a `secret:` declaration was parsed (#1605)
     u32 _tensorFileId;     // the file id of the `<tensor>` source (inTensorSource)
     bool _tensorFileSet;
     // Tensor types (fuseTensorTypes): the class names the unit uses, in order;
@@ -2189,6 +2190,9 @@ class Parser
         return isTypeName(String.withCString("ParChunk")) && !_parRuntimeHidden;
         }
     bool parMatMulSeen(void) { return _parMatMulSeen; }
+    // A secret's wipes call Memory.wipe: the driver imports Memory.xc and
+    // parses again (#1605). As the reference.
+    bool secretSeen(void) { return _secretSeen; }
     // XC_PAR_AUTO_TRACE: one line for each loop --par-style=auto looks at,
     // which the front end prints once the parse is final (parAutoTraceLine).
     bool    _parAutoTraceOn;
@@ -6390,7 +6394,10 @@ class Parser
             // marker, not a placement.
             else if (Parser._same(q, "outlet")) sawOutlet = true;
             // `secret:` qualifies the declaration, as `outlet` does.
-            else if (Parser._same(q, "secret")) sawSecret = true;
+            else if (Parser._same(q, "secret")) {
+                sawSecret = true;
+                _secretSeen = true;
+            }
             else if (!Parser._same(q, "main")) placement = q;
             match((u16)tokColon);
         }

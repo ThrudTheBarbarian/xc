@@ -85,6 +85,7 @@ class FeOptions
     bool _parAutoImport; // --par-style=auto wraps a loop in a program without Par.xc: import it
     bool _parAutoDemoted; // …and par-check then demoted every block it made: the unit is parsed once more without the runtime (#1709)
     bool _tensorImport;  // the unit uses a tensor type: TensorStorage.xc is imported
+    bool _secretImport;  // the unit declares a secret: Memory.xc is imported (#1605)
     bool _classArenaImport; // m68k: the unit takes `&arr[i]`, so ClassArena.xc is imported (#636)
     bool _parMatmul;     // a grid block may be a matrix product: PAR_MATMUL is 1
     Array* _tensorKernels; // the kernels of its tensor expressions (signatures), sema's ask
@@ -189,6 +190,7 @@ class FeOptions
         _parAutoImport = false;
         _parAutoDemoted = false;
         _tensorImport = false;
+        _secretImport = false;
         _classArenaImport = false;
         _parMatmul = false;
         _tensorKernels = (Array*)0;
@@ -660,6 +662,14 @@ class FeOptions
     void setTensorImport(bool b)
         {
         _tensorImport = b;
+        }
+    bool secretImport(void)
+        {
+        return _secretImport;
+        }
+    void setSecretImport(bool b)
+        {
+        _secretImport = b;
         }
     bool classArenaImport(void)
         {
@@ -1314,6 +1324,14 @@ class FeOptions
             && parser.errors().count() == (u32)0)
             {
             o.setTensorImport(true);
+            return Frontend.lowerUnit(o);
+            }
+        // A secret: Memory.xc, for the wipes (#1605). A unit without one is
+        // unchanged. As the reference.
+        if (parser.secretSeen() && !o.secretImport() && program != (Node*)0
+            && parser.errors().count() == (u32)0)
+            {
+            o.setSecretImport(true);
             return Frontend.lowerUnit(o);
             }
         // A PARSE ERROR MUST FAIL THE BUILD. The parser collected these all
@@ -4209,6 +4227,10 @@ Preprocessor* buildPP(FeOptions* o)
     // one (see after the parse).
     if (o.tensorImport())
         pp.addAutoImport(String.withCString("TensorStorage.xc"));
+    // A secret's wipes call Memory.wipe (#1605): imported once the parse finds
+    // one. As the reference.
+    if (o.secretImport())
+        pp.addAutoImport(String.withCString("Memory.xc"));
     // The kernels of tensor expressions run on TensorPar.xc (and Par.xc).
     if (o.tensorKernels() != (Array*)0 && o.tensorKernels().count() > 0)
         pp.addAutoImport(String.withCString("TensorPar.xc"));

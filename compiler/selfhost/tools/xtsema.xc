@@ -108,6 +108,8 @@ void main(void)
     // A tensor type: read again with TensorStorage.xc imported, as the
     // oracle reads it.
     bool withTensor = false;
+    // A secret (#1605): Memory.xc imported and read again, as the oracle does.
+    bool withSecret = false;
     // The kernels of its tensor expressions, written by the parse, as the
     // oracle does.
     Array* kernels = (Array*)0;
@@ -123,6 +125,8 @@ void main(void)
             pp2.setTailImport(Preprocessor.packTailImport(packR));
             if (withTensor)
                 pp2.setAutoImport(String.withCString("TensorStorage.xc"));
+            if (withSecret)
+                pp2.addAutoImport(String.withCString("Memory.xc"));
             if (withTensor && kernels != (Array*)0)
                 pp2.addAutoImport(String.withCString("TensorPar.xc"));
             pp = pp2;
@@ -172,6 +176,11 @@ void main(void)
         if (!raw && !withTensor && parser.tensorNames().count() > (u32)0)
             {
             withTensor = true;
+            continue;
+            }
+        if (!raw && !withSecret && parser.secretSeen())
+            {
+            withSecret = true;
             continue;
             }
 

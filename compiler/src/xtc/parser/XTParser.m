@@ -3219,6 +3219,7 @@ static inline BOOL XTIsPointerSigil(XTTokenType t)
             else if ([kw isEqualToString:@"secret"])
                 {
                 isSecret = YES;
+                self.secretSeen = YES;
                 }
             [self advance]; // qualifier
             if ([self currentToken].type == XTTokenColon)

@@ -181,6 +181,13 @@
 // since that scope was pushed. On scope pop, we emit a Release for each
 // name (in reverse declaration order — LIFO).
 @property(nonatomic) NSMutableArray<NSMutableArray<NSString*>*>* arcScopeStack;
+// `secret:` locals and parameters (#1605), per scope frame: keyed by the frame
+// array itself (identity), each a list of [name, declared type]. Every exit
+// from the frame wipes them after its releases (emitSecretWipesForFrame:).
+@property(nonatomic, nullable) NSMapTable<NSMutableArray<NSString*>*, NSMutableArray<NSArray*>*>* secretFrames;
+// The secret parameters of the function being lowered: the pre-scan pins
+// them, and the body's first scope enrols them.
+@property(nonatomic, nullable) NSMutableArray<NSArray*>* pendingSecretParams;
 // goto/label: target-name → its IR block, and → its scope-nesting depth. Reset
 // per function. (A C-porting aid; goto is undocumented as a language feature.)
 @property(nonatomic) NSMutableDictionary<NSString*, XTIRBlock*>* labelBlocks;
@@ -17200,6 +17207,12 @@ static void asmClobberWarn(XTDiagnosticEngine* diag, NSString* text, XTAsmBlockN
             [self.pendingStrongParams removeAllObjects];
             [self.pendingValueParams removeAllObjects];
             }
+        if (self.pendingSecretParams.count && self.arcScopeStack.count == 1)
+            {
+            for (NSArray* e in self.pendingSecretParams)
+                [self noteSecretLocal:e[0] type:e[1]];
+            [self.pendingSecretParams removeAllObjects];
+            }
         }
     for (XTASTNode* s in node.statements)
         {
@@ -17393,6 +17406,63 @@ static void asmClobberWarn(XTDiagnosticEngine* diag, NSString* text, XTAsmBlockN
         }
     }
 
+// `secret:` (#1605): a local or parameter declared in the current scope frame
+// is wiped on every exit from it. Its slot is pinned (the pre-scan counts it
+// address-taken), so the wipe clears the variable's only home; copies in
+// registers or spills made before that point are not reached.
+- (void)noteSecretLocal:(NSString*)name type:(nullable XTType*)type
+    {
+    NSMutableArray<NSString*>* frame = self.arcScopeStack.lastObject;
+    if (!frame || !name.length || !type)
+        return;
+    if (!self.secretFrames)
+        self.secretFrames = [NSMapTable mapTableWithKeyOptions:NSPointerFunctionsStrongMemory | NSPointerFunctionsObjectPointerPersonality
+                                                  valueOptions:NSPointerFunctionsStrongMemory];
+    NSMutableArray<NSArray*>* list = [self.secretFrames objectForKey:frame];
+    if (!list)
+        {
+        list = [NSMutableArray array];
+        [self.secretFrames setObject:list forKey:frame];
+        }
+    for (NSArray* e in list)
+        if ([e[0] isEqualToString:name])
+            return;
+    [list addObject:@[ name, type ]];
+    }
+
+// The wipes of one frame's secrets, last-declared first: Memory.wipe(&x,
+// sizeof x), a `:constantTime` function the optimiser neither inlines into
+// ordinary code nor removes. Run after the frame's releases (a secret object
+// pointer is released through its slot first) and before its names unshadow.
+- (void)emitSecretWipesForFrame:(nullable NSMutableArray<NSString*>*)frame
+    {
+    if (!frame || !self.secretFrames)
+        return;
+    NSMutableArray<NSArray*>* list = [self.secretFrames objectForKey:frame];
+    for (NSInteger i = (NSInteger)list.count - 1; i >= 0; i--)
+        {
+        NSString* name = list[(NSUInteger)i][0];
+        XTType* ty = list[(NSUInteger)i][1];
+        XTIRPinnedLocal* pl = self.pinnedLocals[name];
+        if (!pl || ty.byteWidth == 0)
+            continue;
+        XTIRType* ptrTy = nil;
+        XTIRValue* addr = [self pinnedAddr:pl name:name outType:&ptrTy];
+        if (!addr)
+            continue;
+        XTIRType* u64 = [self irTypeForASTType:[XTType u64Type] at:nil];
+        XTIRValue* n = [self allocateValueOfType:u64 atSite:self.currentBlock];
+        [self.currentBlock appendInstruction:[[XTIRInsn alloc] initWithOpcode:XTIROpConst
+                                                                       result:n
+                                                                     operands:@[ [XTIROperand immIWithType:u64 value:ty.byteWidth] ]
+                                                                       dbgLoc:nil]];
+        [self emitCall:[self runtimeHelperSymbolNamed:@"Memory$wipe"]
+              callConv:[XTIRCallConv standard]
+             argValues:@[ addr, n ]
+            resultType:nil];
+        }
+    }
+
 // Emit the ARC teardown for ONE scope frame, innermost-last (LIFO), without
 // popping it. Factored out of popArcScopeEmittingReleases so the non-local exits
 // — `break` and `continue` — can run exactly the same teardown for the scopes
@@ -17442,6 +17512,7 @@ static void asmClobberWarn(XTDiagnosticEngine* diag, NSString* text, XTAsmBlockN
                 [self emitRelease:v];
             }
         }
+    [self emitSecretWipesForFrame:top];
     }
 
 - (void)popArcScopeEmittingReleases:(BOOL)emitReleases
@@ -18112,6 +18183,7 @@ typedef NS_ENUM(NSInteger, XTStructARCMode) {
                     continue;
                 [self emitRelease:v];
                 }
+            [self emitSecretWipesForFrame:frame];
             [self unshadowScopeAtIndex:(NSUInteger)si];
             }
         }
@@ -18996,6 +19068,10 @@ typedef NS_ENUM(NSInteger, XTStructARCMode) {
     // enrols itself once its slot is written (bug 584).
     if (node.varName)
         [self.strongPinnedLocals removeObjectForKey:node.varName];
+    // `secret:` (#1605): wiped on every exit from this scope. A static local
+    // lives for the program and is not.
+    if (node.isSecret && node.varName && !node.isGlobal && !node.isStatic)
+        [self noteSecretLocal:node.varName type:node.declaredType];
     // Enrol a weak local in the scope it is DECLARED in — see
     // noteWeakPinnedLocal:. Doing it where it is ASSIGNED enrolled a local
     // declared in an outer scope into an inner one, so its side-table entry was
@@ -19819,6 +19895,7 @@ typedef NS_ENUM(NSInteger, XTStructARCMode) {
                     continue;
                 [self emitRelease:v];
                 }
+            [self emitSecretWipesForFrame:frame];
             [self unshadowScopeAtIndex:(NSUInteger)si];
             }
         [self restoreBindingTables:bindings];
@@ -21494,6 +21571,14 @@ static void xtCollectAsmIdentifiers(NSString* line, NSMutableSet<NSString*>* out
         {
         XTVariableDeclNode* vd = (XTVariableDeclNode*)node;
         [self collectAddressTakenIn:vd.initialiser into:out];
+        // `secret:` (#1605): the variable lives in its frame slot, so the wipe
+        // at its scope's exits clears its only home, and its address reaches
+        // Memory.wipe as an `&` would.
+        if (vd.isSecret && vd.varName && !vd.isGlobal && !vd.isStatic)
+            {
+            [out addObject:vd.varName];
+            [self.preScanAmpTakenNames addObject:vd.varName];
+            }
         break;
         }
     case XTASTNodeKindUnaryExpr:
@@ -21804,6 +21889,12 @@ static void xtCollectAsmIdentifiers(NSString* line, NSMutableSet<NSString*>* out
     self.preScanVarargCursorNames = [NSMutableSet set];
     self.preScanAssignedNames = [NSMutableSet set];
     [self collectAddressTakenIn:body into:addressed];
+    // Secret parameters (#1605) get their own slot as `&`-taken ones do.
+    for (NSArray* e in self.pendingSecretParams)
+        {
+        [addressed addObject:e[0]];
+        [self.preScanAmpTakenNames addObject:e[0]];
+        }
     // A function with a `goto` pins EVERY local, so a jump is a plain branch
     // with no SSA reconstruction across the (possibly irreducible) edge — every
     // read/write already goes through the slot. Also record each label's scope
@@ -23676,6 +23767,7 @@ static void xtCollectAsmIdentifiers(NSString* line, NSMutableSet<NSString*>* out
     self.bitcastSource = [NSMutableDictionary dictionary];
     self.condDepth = 0;
     self.arcScopeStack = [NSMutableArray array];
+    self.secretFrames = nil;
     self.loopStack = [NSMutableArray array];
     self.pinnedLocals = [NSMutableDictionary dictionary];
     self.pinnedParamInit = [NSMutableDictionary dictionary];
@@ -23781,6 +23873,15 @@ static void xtCollectAsmIdentifiers(NSString* line, NSMutableSet<NSString*>* out
     // locals are routed through Load/Store on the pinned slot
     // (handled at the use sites; pinning here just sets up the
     // book-keeping).
+    // `secret:` parameters (#1605): pinned by the pre-scan, wiped at every
+    // exit from the body's first scope.
+    self.pendingSecretParams = [NSMutableArray array];
+    for (NSString* pn in paramNames)
+        {
+        XTParamNode* pnode = self.currentParamNodes[pn];
+        if (pnode.isSecret && pnode.paramType)
+            [self.pendingSecretParams addObject:@[ pn, pnode.paramType ]];
+        }
     [self preScanAddressTakenLocalsIn:body fn:fn];
 
     self.currentBlock = fn.entryBlock;
@@ -24144,6 +24245,7 @@ static void xtCollectAsmIdentifiers(NSString* line, NSMutableSet<NSString*>* out
     self.currentSelf = nil;
     self.strongLocals = nil;
     self.arcScopeStack = nil;
+    self.secretFrames = nil;
     self.loopStack = nil;
     self.pinnedLocals = nil;
     self.pinnedLocalsByType = nil;

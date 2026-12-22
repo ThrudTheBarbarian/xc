@@ -569,6 +569,7 @@ static int XTDumpSema(int argc, const char* argv[])
     // at the end, as a compile reads it (sema's packRoutines).
     NSUInteger packRoutines = 0;
     BOOL withTensor = NO;
+    BOOL withSecret = NO;   // a secret (#1605): Memory.xc imported, as a compile does
     NSArray<NSString*>* kernels = nil;
 again:;
     XTDiagnosticEngine* diag = [[XTDiagnosticEngine alloc] init];
@@ -577,8 +578,17 @@ again:;
     XTDumpApplyPrelude(pp, includes);
     if (packRoutines)
         pp.tailImport = [XTPreprocessor packTailImport:packRoutines];
-    if (withTensor)
-        pp.autoImport = kernels.count ? @"TensorStorage.xc;TensorPar.xc" : @"TensorStorage.xc";
+    if (withTensor || withSecret)
+        {
+        NSMutableArray<NSString*>* imports = [NSMutableArray array];
+        if (withTensor)
+            [imports addObject:@"TensorStorage.xc"];
+        if (withSecret)
+            [imports addObject:@"Memory.xc"];
+        if (withTensor && kernels.count)
+            [imports addObject:@"TensorPar.xc"];
+        pp.autoImport = [imports componentsJoinedByString:@";"];
+        }
     for (NSString* d in defines)
         {
         NSRange eq = [d rangeOfString:@"="];
@@ -611,6 +621,11 @@ again:;
     if (program && !withTensor && parser.tensorNames.count)
         {
         withTensor = YES;
+        goto again;
+        }
+    if (program && !withSecret && parser.secretSeen)
+        {
+        withSecret = YES;
         goto again;
         }
     if (!program)

@@ -619,6 +619,11 @@ class ClassInfo
     IRValue* _self;           // …and its receiver
     IRValue* _retainedSelf;   // …and the retain to undo at every exit, if any
     Array* _arcScopes;        // Array@ per scope of the strong names it owns
+    // `secret:` locals and parameters per scope (#1605), parallel to
+    // _arcScopes: each an Array@ of [name, type spelling] pairs, wiped on
+    // every exit from the scope after its releases (emitSecretWipes).
+    Array* _secretScopes;
+    Array* _secretParams;     // the function's secret parameters, for the pre-scan and its first scope
     Array* _tryHandlers;      // the enclosing `catch` blocks, innermost last
     Array* _tryArcDepths;     // the scope depth each enclosing `try` opened at (#873)
     u32 _caughtSeq;           // names the errors catch arms hold (#876)
@@ -1058,6 +1063,8 @@ class ClassInfo
         _valTempDepth = new Array();
         _valTempCls = new Array();
         _arcScopes = new Array();
+        _secretScopes = new Array();
+        _secretParams = new Array();
         _deferScopes = new Array();
         _strongLocals = new NameList();
         _synthDealloc = new NameList();
@@ -11949,6 +11956,11 @@ class ClassInfo
             else
                 _strongStruct.remove((Hashable*)n.name());
             }
+        // `secret:` (#1605): wiped on every exit from this scope. A static
+        // local lives for the program and is not. As the reference.
+        if (n.hasSrc((u32)SRC_SECRET) && n.name() != (String*)0 && !n.hasFlag((u32)NF_GLOBAL)
+            && !n.hasFlag((u32)NF_STATIC))
+            noteSecret(n.name(), n.op());
         // A name declared more than once in a function has one slot per
         // declaration. Reaching a declaration moves the name onto the next of
         // them; every mention after it means that one.
@@ -17366,6 +17378,7 @@ class ClassInfo
     void pushArcScope(void)
         {
         _arcScopes.add((Object*)new Array());
+        _secretScopes.add((Object*)new Array());
         _deferScopes.add((Object*)new Array());
         _shadowScopes.add((Object*)new Array());
         }
@@ -18394,6 +18407,7 @@ class ClassInfo
             Array* frame = (Array*)_arcScopes.get(si - (u32)1);
             for (u32 i = frame.count(); i > (u32)0; i = i - (u32)1)
                 tearDownLocal((String*)frame.get(i - (u32)1));
+            emitSecretWipes(si - (u32)1);
             unshadowScope(si - (u32)1);
             }
         restoreBindings(bindings);
@@ -18571,6 +18585,61 @@ class ClassInfo
         Array* frame = (Array*)_arcScopes.get(_arcScopes.count() - (u32)1);
         for (u32 i = frame.count(); i > (u32)0; i = i - (u32)1)
             tearDownLocal((String*)frame.get(i - (u32)1));
+        emitSecretWipes(_arcScopes.count() - (u32)1);
+        }
+
+    // `secret:` (#1605): a local or parameter declared in the current scope is
+    // wiped on every exit from it. Its slot is pinned (the pre-scan counts it
+    // address-taken), so the wipe clears the variable's only home; copies in
+    // registers or spills made before that point are not reached. As the
+    // reference's noteSecretLocal:type:.
+    void noteSecret(String* name, String* ty)
+        {
+        if (_secretScopes.count() == (u32)0 || name == 0 || ty == 0)
+            return;
+        Array* list = (Array*)_secretScopes.get(_secretScopes.count() - (u32)1);
+        for (u32 i = (u32)0; i < list.count(); i = i + (u32)1)
+            if (((String*)((Array*)list.get(i)).get(0)).equals(name))
+                return;
+        Array* e = new Array();
+        e.add((Object*)name);
+        e.add((Object*)ty);
+        list.add((Object*)e);
+        }
+
+    // The wipes of scope si's secrets, last-declared first: Memory.wipe(&x,
+    // sizeof x), a `:constantTime` function the optimiser neither inlines
+    // into ordinary code nor removes. After the scope's releases (a secret
+    // object pointer is released through its slot first), before its names
+    // unshadow. As the reference's emitSecretWipesForFrame:.
+    void emitSecretWipes(u32 si)
+        {
+        if (si >= _secretScopes.count())
+            return;
+        Array* list = (Array*)_secretScopes.get(si);
+        for (u32 i = list.count(); i > (u32)0; i = i - (u32)1)
+            {
+            Array* e = (Array*)list.get(i - (u32)1);
+            String* name = (String*)e.get(0);
+            u32 w = sizeOf((String*)e.get(1));
+            IRPinned* p = pinOf(name);
+            if (p == 0 || w == (u32)0)
+                continue;
+            IRValue* addr = pinAddrNamed(p, name);
+            Array* co = new Array();
+            co.add((Object*)IROperand.immI((i32)w, String.withCString("U64")));
+            IRValue* n = emit(String.withCString("Const"), String.withCString("U64"), co);
+            IRInsn* c = IRInsn.with(String.withCString("Call"));
+            c.add(IROperand.sym(runtimeHelper(String.withCString("Memory$wipe"))));
+            c.add(IROperand.useVal(addr));
+            c.add(IROperand.useVal(n));
+            c.add(IROperand.useVal(_mem));
+            IRValue* nm = new IRValue(String.withCString("Mem"));
+            c.setMemRes(nm);
+            c.setCc(String.withCString("CallConv::Standard"));
+            _blk.add(c);
+            _mem = nm;
+            }
         }
 
     // A strong local RELEASES what it owns. An auto-zeroing one owns nothing —
@@ -18669,6 +18738,7 @@ class ClassInfo
             Array* frame = (Array*)_arcScopes.get(si - (u32)1);
             for (u32 i = frame.count(); i > (u32)0; i = i - (u32)1)
                 tearDownLocal((String*)frame.get(i - (u32)1));
+            emitSecretWipes(si - (u32)1);
             unshadowScope(si - (u32)1);
             }
         return saved;
@@ -18747,6 +18817,8 @@ class ClassInfo
         for (u32 i = (u32)0; i < frame.count(); i = i + (u32)1)
             _strongLocals.remove((String*)frame.get(i));
         _arcScopes.removeAt(_arcScopes.count() - (u32)1);
+        if (_secretScopes.count() > (u32)0)
+            _secretScopes.removeAt(_secretScopes.count() - (u32)1);
         if (_deferScopes.count() > (u32)0)
             _deferScopes.removeAt(_deferScopes.count() - (u32)1);
         if (_shadowScopes.count() > (u32)0)
@@ -20000,6 +20072,34 @@ class ClassInfo
             registerLocalTypes(n.kid(i));
         }
 
+    // The `secret:` parameters of the declaration about to be lowered
+    // (#1605): pinned by the pre-scan, wiped at every exit from its first
+    // scope. As the reference.
+    void collectSecretParams(Node* decl)
+        {
+        _secretParams = new Array();
+        for (u32 i = (u32)0; i < decl.kidCount(); i = i + (u32)1)
+            {
+            Node* p = decl.kid(i);
+            if (p.kind() != (u16)nkParam || !p.hasSrc((u32)SRC_SECRET) || p.name() == (String*)0 || p.op() == (String*)0)
+                continue;
+            Array* e = new Array();
+            e.add((Object*)p.name());
+            e.add((Object*)p.op());
+            _secretParams.add((Object*)e);
+            }
+        }
+
+    void noteSecretParams(void)
+        {
+        for (u32 i = (u32)0; i < _secretParams.count(); i = i + (u32)1)
+            {
+            Array* e = (Array*)_secretParams.get(i);
+            noteSecret((String*)e.get(0), (String*)e.get(1));
+            }
+        _secretParams = new Array();
+        }
+
     void preScanPinned(Node* body)
         {
         _ampTaken = new NameList();
@@ -20016,6 +20116,13 @@ class ClassInfo
 
         Array* addressed = new Array();
         collectAddressTaken(body, addressed);
+        // Secret parameters (#1605) get their own slot as `&`-taken ones do.
+        for (u32 si = (u32)0; si < _secretParams.count(); si = si + (u32)1)
+            {
+            String* sn = (String*)((Array*)_secretParams.get(si)).get(0);
+            addUnique(addressed, sn);
+            _ampTaken.add(sn);
+            }
         // Function-local statics live in a module global, not a frame slot, so
         // they must not be pinned even when address-taken (bug 174).
         Array* staticNames = new Array();
@@ -20540,6 +20647,15 @@ class ClassInfo
             {
             _vaCursors.add(n.kid((u32)0).name());
             }
+        // `secret:` (#1605): the variable lives in its frame slot, so the
+        // wipe at its scope's exits clears its only home, and its address
+        // reaches Memory.wipe as an `&` would. As the reference.
+        if (k == (u16)nkVariableDecl && n.hasSrc((u32)SRC_SECRET) && n.name() != (String*)0
+            && !n.hasFlag((u32)NF_GLOBAL) && !n.hasFlag((u32)NF_STATIC))
+            {
+            addUnique(out, n.name());
+            _ampTaken.add(n.name());
+            }
         if (preScanNested(k) || k == (u16)nkBlock || k == (u16)nkIf || k == (u16)nkWhile || k == (u16)nkForCStyle || k == (u16)nkReturn || k == (u16)nkExprStatement || k == (u16)nkVariableDecl || k == (u16)nkUnary || k == (u16)nkPostfix || k == (u16)nkBinary || k == (u16)nkAssign || k == (u16)nkCall || k == (u16)nkMethodCall || k == (u16)nkSubscript || k == (u16)nkMember || k == (u16)nkCast || k == (u16)nkTernary || k == (u16)nkMarkerInit || k == (u16)nkMarkerCond || k == (u16)nkMarkerStep)
             {
             for (u32 i = (u32)0; i < n.kidCount(); i = i + (u32)1)
@@ -21039,12 +21155,14 @@ class ClassInfo
             }
         _mem = new IRValue(String.withCString("Mem"));
         _fn.addParam(_mem);
+        collectSecretParams(m);
         preScanPinned(body);
         if (_failed)
             return;
         _blk = new IRBlock(String.withCString("bb_entry"));
         _fn.addBlock(_blk);
         pushArcScope();
+        noteSecretParams();
         emitPinnedParamCopies();
         if (isName(m.name(), "dealloc") && !m.hasFlag((u32)NF_STATIC))
             copyShellGuard(info);
@@ -21334,6 +21452,7 @@ class ClassInfo
         _strongArray = new Map();
         _strongStruct = new Map();
         _arcScopes = new Array();
+        _secretScopes = new Array();
         _gotoLabelBlocks = new Map();
         _gotoLabelDepths = new Map();
         _deferScopes = new Array();
@@ -21492,6 +21611,7 @@ class ClassInfo
         // Which locals get frame slots is settled before any block is lowered —
         // it changes how every mention of those names lowers, and the slots'
         // offsets belong to the whole function.
+        collectSecretParams(d);
         preScanPinned(body);
         if (_failed)
             return;
@@ -21502,6 +21622,7 @@ class ClassInfo
             _fn.addBlock(_blk);
             }
         pushArcScope();
+        noteSecretParams();
         emitPinnedParamCopies();
         // A program the driver links of xc alone, that uses par: main's first
         // act tells the par runtime, which then learns per block whether to

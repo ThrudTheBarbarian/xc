@@ -52,6 +52,7 @@
     BOOL _parAutoImport;               // --par-style=auto wraps a loop in a program without Par.xc: import it
     BOOL _parAutoDemoted;              // …and par-check then demoted every block it made: parsed once more without the runtime (#1709)
     BOOL _tensorImport;                // the unit uses a tensor type: TensorStorage.xc is imported
+    BOOL _secretImport;                // the unit declares a secret: Memory.xc is imported (#1605)
     BOOL _tookPendingRuntime;          // win64: an imported xc library made it take libRuntime (#1642)
     BOOL _classArenaImport;            // m68k: the unit takes `&arr[i]`, so ClassArena.xc is imported (#636)
     BOOL _parMatmul;                   // a grid block may be a matrix product: PAR_MATMUL is 1
@@ -2058,6 +2059,7 @@ static NSString* libraryAbiId(NSString* output)
     _atFmtUsed = NO;
     _packRoutines = 0;
     _tensorImport = NO;
+    _secretImport = NO;
     _classArenaImport = NO;
     _tensorKernels = nil;
     _parMatmul = NO;
@@ -2179,6 +2181,10 @@ static NSString* libraryAbiId(NSString* output)
     // finds one (see after the parse).
     if (_tensorImport)
         pp.autoImport = pp.autoImport.length ? [pp.autoImport stringByAppendingString:@";TensorStorage.xc"] : @"TensorStorage.xc";
+    // A secret's wipes call Memory.wipe (#1605): imported once the parse finds
+    // one (see after the parse). As the port.
+    if (_secretImport)
+        pp.autoImport = pp.autoImport.length ? [pp.autoImport stringByAppendingString:@";Memory.xc"] : @"Memory.xc";
     // The kernels of tensor expressions run on TensorPar.xc (and Par.xc).
     if (_tensorKernels.count)
         pp.autoImport = [pp.autoImport stringByAppendingString:@";TensorPar.xc"];
@@ -2799,6 +2805,13 @@ static NSString* libraryAbiId(NSString* output)
     if (parser.tensorNames.count && !_tensorImport && ast && !_diagnostics.hasFatalError)
         {
         _tensorImport = YES;
+        [_diagnostics truncateToCount:diagMark];
+        return [self frontendPassForFile:inputFile];
+        }
+    // A secret: Memory.xc, for the wipes. A unit without one is unchanged.
+    if (parser.secretSeen && !_secretImport && ast && !_diagnostics.hasFatalError)
+        {
+        _secretImport = YES;
         [_diagnostics truncateToCount:diagMark];
         return [self frontendPassForFile:inputFile];
         }

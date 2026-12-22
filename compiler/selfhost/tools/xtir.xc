@@ -129,6 +129,8 @@ void main(void)
     Set* fwdClasses = (Set*)0;      // `class X;` (#1755), for sema and the lowering
     // A tensor type: TensorStorage.xc imported and read again, as the driver does.
     bool withTensor = false;
+    // A secret (#1605): Memory.xc imported and read again, as the driver does.
+    bool withSecret = false;
     // The kernels of its tensor expressions, written by the parse, as the
     // driver does.
     Array* kernels = (Array*)0;
@@ -155,6 +157,8 @@ void main(void)
             pp.setTailImport(Preprocessor.packTailImport(packR));
         if (!raw && withTensor)
             pp.setAutoImport(String.withCString("TensorStorage.xc"));
+        if (!raw && withSecret)
+            pp.addAutoImport(String.withCString("Memory.xc"));
         if (!raw && withTensor && kernels != (Array*)0)
             pp.addAutoImport(String.withCString("TensorPar.xc"));
 
@@ -199,6 +203,11 @@ void main(void)
         if (!raw && !withTensor && parser.tensorNames().count() > (u32)0)
             {
             withTensor = true;
+            continue;
+            }
+        if (!raw && !withSecret && parser.secretSeen())
+            {
+            withSecret = true;
             continue;
             }
         // uxkit/026: the oracle for this harness is `xcc-fe`, and xcc-fe
