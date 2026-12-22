@@ -1308,8 +1308,37 @@ static NSString* classLayoutSig(NSDictionary* c, NSDictionary* byName, NSDiction
 
 + (NSDictionary<NSString*, NSString*>*)classLayoutSymbolsFromRoot:(NSDictionary*)root
     {
-    NSMutableDictionary<NSString*, NSString*>* out = [NSMutableDictionary dictionary];
     NSArray* cs = [root isKindOfClass:[NSDictionary class]] ? root[@"classes"] : nil;
+    return [self classLayoutSymbolsOf:([cs isKindOfClass:[NSArray class]] ? cs : @[])];
+    }
+
+// libRuntime's layout checks (#1784, #1782): its own classes' and those of
+// the standard-library files it carries (its interface's `bindable`
+// records), which a C or C++ object compiled for libRuntimeSupport refers to
+// in a program that takes libRuntime. As the port's runtimeLayoutSymbols.
++ (NSDictionary<NSString*, NSString*>*)runtimeLayoutSymbolsFromRoot:(NSDictionary*)root
+    {
+    if (![root isKindOfClass:[NSDictionary class]])
+        return @{};
+    NSMutableArray* all = [NSMutableArray array];
+    if ([root[@"classes"] isKindOfClass:[NSArray class]])
+        [all addObjectsFromArray:root[@"classes"]];
+    NSDictionary* bd = [root[@"bindable"] isKindOfClass:[NSDictionary class]] ? root[@"bindable"] : nil;
+    for (NSString* f in [bd.allKeys sortedArrayUsingSelector:@selector(compare:)])
+        {
+        NSDictionary* e = bd[f];
+        if ([e isKindOfClass:[NSDictionary class]] && [e[@"classes"] isKindOfClass:[NSArray class]])
+            [all addObjectsFromArray:e[@"classes"]];
+        }
+    return [self classLayoutSymbolsOf:all];
+    }
+
+// Each class's layout check, by name, for the class records `cs` (a parent
+// among them is part of its layout; of two records of one name, the later
+// counts). As the port's classLayoutSymbolsOf.
++ (NSDictionary<NSString*, NSString*>*)classLayoutSymbolsOf:(NSArray*)cs
+    {
+    NSMutableDictionary<NSString*, NSString*>* out = [NSMutableDictionary dictionary];
     NSMutableDictionary* byName = [NSMutableDictionary dictionary];
     for (NSDictionary* c in cs)
         if ([c[@"name"] length])
@@ -1319,7 +1348,7 @@ static NSString* classLayoutSig(NSDictionary* c, NSDictionary* byName, NSDiction
         NSString* n = c[@"name"];
         if (!n.length)
             continue;
-        const char* sig = classLayoutSig(c, byName, root[@"methodSlots"], 0).UTF8String;
+        const char* sig = classLayoutSig(c, byName, nil, 0).UTF8String;
         uint64_t h = 14695981039346656037ull;
         for (; *sig; sig++)
             h = (h ^ (uint8_t)*sig) * 1099511628211ull;

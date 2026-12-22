@@ -99,6 +99,11 @@ NS_ASSUME_NONNULL_BEGIN
 /// `__xcc_class_layout_<name>_<hash>`, the FNV-1a 64-bit hash of the class's
 /// layout as its interface record gives it. As the port's classLayoutSymbols.
 + (NSDictionary<NSString*, NSString*>*)classLayoutSymbolsFromRoot:(nullable NSDictionary*)root;
+/// libRuntime's: those and its interface's `bindable` classes' (#1782). As
+/// the port's runtimeLayoutSymbols.
++ (NSDictionary<NSString*, NSString*>*)runtimeLayoutSymbolsFromRoot:(nullable NSDictionary*)root;
+/// The checks for a list of class records. As the port's classLayoutSymbolsOf.
++ (NSDictionary<NSString*, NSString*>*)classLayoutSymbolsOf:(NSArray*)cs;
 
 @end
 

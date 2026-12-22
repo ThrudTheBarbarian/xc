@@ -795,7 +795,21 @@ static NSArray<NSString*>* stdOwnNames(NSArray<NSString*>* imports, NSSet<NSStri
         NSDictionary* root = json ? [NSJSONSerialization JSONObjectWithData:[json dataUsingEncoding:NSUTF8StringEncoding]
                                                                     options:0
                                                                       error:NULL] : nil;
-        NSDictionary<NSString*, NSString*>* stamps = [XTInterfaceImporter classLayoutSymbolsFromRoot:root];
+        // libRuntime also defines those of the classes it carries (its
+        // interface's `bindable` records), which a C or C++ object compiled
+        // for libRuntimeSupport refers to (#1782). As the port.
+        BOOL libRuntime = _options.runtimeMembersFile.length && ![XTInterfaceAbiId isEqualToString:@"RuntimeSupport"];
+        if (libRuntime && json.length && _bindableFiles.count)
+            {
+            NSString* bj = [XTInterfaceSerializer json:json withBindable:_bindableFiles program:ast];
+            NSDictionary* broot = bj ? [NSJSONSerialization JSONObjectWithData:[bj dataUsingEncoding:NSUTF8StringEncoding]
+                                                                       options:0
+                                                                         error:NULL] : nil;
+            if (broot)
+                root = broot;
+            }
+        NSDictionary<NSString*, NSString*>* stamps = libRuntime ? [XTInterfaceImporter runtimeLayoutSymbolsFromRoot:root]
+                                                                : [XTInterfaceImporter classLayoutSymbolsFromRoot:root];
         for (NSString* cn in [stamps.allKeys sortedArrayUsingSelector:@selector(compare:)])
             {
             XTIRSymbol* st = [XTIRSymbol dataGlobalWithName:stamps[cn]

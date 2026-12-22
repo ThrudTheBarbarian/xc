@@ -724,24 +724,54 @@ class JsonVal
     // so the two cannot disagree. As the reference.
     static Map* classLayoutSymbols(JsonVal* root)
         {
-        Map* out = new Map();
+        Array* all = new Array();
         JsonVal* cs = root == (JsonVal*)0 ? (JsonVal*)0 : root.member((u8*)"classes");
-        if (cs == (JsonVal*)0)
-            return out;
+        for (u32 i = (u32)0; cs != (JsonVal*)0 && i < cs.count(); i = i + (u32)1)
+            all.add((Object*)cs.at(i));
+        return IfaceImport.classLayoutSymbolsOf(all);
+        }
+
+    // The layout checks libRuntime defines (#1784, #1782): its own classes'
+    // and those of the standard-library files it carries (its interface's
+    // `bindable` records). It is built from the files libRuntimeSupport is
+    // and serves a C or C++ object compiled for libRuntimeSupport in a
+    // program that takes libRuntime, so it defines the checks such an object
+    // refers to: the same names, from the same records.
+    static Map* runtimeLayoutSymbols(JsonVal* root)
+        {
+        Array* all = new Array();
+        JsonVal* cs = root == (JsonVal*)0 ? (JsonVal*)0 : root.member((u8*)"classes");
+        for (u32 i = (u32)0; cs != (JsonVal*)0 && i < cs.count(); i = i + (u32)1)
+            all.add((Object*)cs.at(i));
+        JsonVal* bd = root == (JsonVal*)0 ? (JsonVal*)0 : root.member((u8*)"bindable");
+        for (u32 f = (u32)0; bd != (JsonVal*)0 && f < bd.count(); f = f + (u32)1)
+            {
+            JsonVal* bc = bd.at(f).member((u8*)"classes");
+            for (u32 i = (u32)0; bc != (JsonVal*)0 && i < bc.count(); i = i + (u32)1)
+                all.add((Object*)bc.at(i));
+            }
+        return IfaceImport.classLayoutSymbolsOf(all);
+        }
+
+    // Each class's layout check, by name, for the class records `cs` (a
+    // parent among them is part of its layout; of two records of one name,
+    // the later counts).
+    static Map* classLayoutSymbolsOf(Array* cs)
+        {
+        Map* out = new Map();
         Map* byName = new Map();
         for (u32 i = (u32)0; i < cs.count(); i = i + (u32)1)
             {
-            String* n = cs.at(i).memberStr((u8*)"name");
+            String* n = ((JsonVal*)cs.get(i)).memberStr((u8*)"name");
             if (n != (String*)0 && n.byteLength() > (u32)0)
-                byName.set((Hashable*)n, (Object*)cs.at(i));
+                byName.set((Hashable*)n, cs.get(i));
             }
-        JsonVal* slots = root.member((u8*)"methodSlots");
         for (u32 i = (u32)0; i < cs.count(); i = i + (u32)1)
             {
-            String* n = cs.at(i).memberStr((u8*)"name");
+            String* n = ((JsonVal*)cs.get(i)).memberStr((u8*)"name");
             if (n == (String*)0 || n.byteLength() == (u32)0)
                 continue;
-            String* sig = IfaceImport.classLayoutSig(cs.at(i), byName, slots, (u32)0);
+            String* sig = IfaceImport.classLayoutSig((JsonVal*)cs.get(i), byName, (JsonVal*)0, (u32)0);
             u64 h = (u64)14695981039346656037;
             for (u32 k = (u32)0; k < sig.byteLength(); k = k + (u32)1)
                 h = (h ^ (u64)sig.byteAt(k)) * (u64)1099511628211;

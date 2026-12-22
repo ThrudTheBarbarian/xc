@@ -2190,7 +2190,11 @@ class FeOptions
             && (lcpu.equals(String.withCString("arm64")) || lcpu.equals(String.withCString("x86_64"))
                 || lcpu.equals(String.withCString("wasm32"))))
             {
-            Map* stamps = IfaceImport.classLayoutSymbols(JsonParser.parse(j));
+            // libRuntime also defines those of the classes it carries, which a
+            // C or C++ object compiled for libRuntimeSupport refers to (#1782).
+            bool libRuntime = o.runtimeMembers() != (Array*)0 && !o.runtimeAllStd();
+            JsonVal* root = JsonParser.parse(j);
+            Map* stamps = libRuntime ? IfaceImport.runtimeLayoutSymbols(root) : IfaceImport.classLayoutSymbols(root);
             Array* cn = stamps.allKeys().sorted();
             for (u32 k = (u32)0; k < cn.count(); k = k + (u32)1)
                 {
