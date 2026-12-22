@@ -80,6 +80,7 @@ class X86_64
         _simdNames = new Array();
         _canary = false;
         _canaryN = (u32)0;
+        _scrubN = (u32)0;
         _fiN = (u32)0;
         }
 
@@ -679,6 +680,7 @@ class X86_64
     Map* _slot;
     u32 _frame;
     bool _canary;      // this frame keeps a stack canary at [rbp-8]
+    u32 _scrubN;       // the next frame scrub's loop label number (#1605)
     u32 _canaryN;      // the module's canary-check labels, numbered from 1
     u32 _fiN;          // the module's float-to-int fix-up labels, numbered from 1
     Homing* _homing;
@@ -8423,6 +8425,38 @@ class X86_64
         emitEpilogue();
         }
 
+    // Zero the whole frame, [rsp, rsp + frame), before the epilogue lets it go
+    // (#1605). Up to 1 KB as straight-line stores; past that, a loop whose
+    // trip count is the frame's size. A frame whose size SEH settles later
+    // (finishSeh) takes the loop, to the size it puts in. As the reference's
+    // emitFrameScrub:fn:out:.
+    void emitFrameScrub(void)
+        {
+        if (!(_fn.constantTime() || _fn.scrubFrame()))
+            return;
+        String* nm = safeSym(_fn.name());
+        if (_seh)
+            {
+            _scrubN = _scrubN + (u32)1;
+            _out.appendFormat("\tmov\tr11, rsp\n\tlea\tr10, [rsp+@@XC_SEH_TOTAL@@]\n.L%s_scrub_%lu:\n\tmov\tqword ptr [r11], 0\n"
+                              "\tadd\tr11, 8\n\tcmp\tr11, r10\n\tjb\t.L%s_scrub_%lu\n",
+                              nm.cString(), _scrubN, nm.cString(), _scrubN);
+            return;
+            }
+        if (_frame == (u32)0)
+            return;
+        if (_frame <= (u32)1024)
+            {
+            for (u32 o = (u32)0; o < _frame; o = o + (u32)8)
+                _out.appendFormat("\tmov\tqword ptr [rsp+%lu], 0\n", o);
+            return;
+            }
+        _scrubN = _scrubN + (u32)1;
+        _out.appendFormat("\tmov\tr11, rsp\n\tlea\tr10, [rsp+%lu]\n.L%s_scrub_%lu:\n\tmov\tqword ptr [r11], 0\n"
+                          "\tadd\tr11, 8\n\tcmp\tr11, r10\n\tjb\t.L%s_scrub_%lu\n",
+                          _frame, nm.cString(), _scrubN, nm.cString(), _scrubN);
+        }
+
     void emitEpilogue(void)
         {
         // The canary first: r11 and the flags are all it touches, so the
@@ -8436,6 +8470,7 @@ class X86_64
                               nm.cString(), _canaryN, nm.cString(), _canaryN);
             }
         emitHomeRestore();
+        emitFrameScrub();
         if (_seh)
             _out.appendCString("\tadd\trsp, @@XC_SEH_TOTAL@@\n");
         else if (_frame != (u32)0)

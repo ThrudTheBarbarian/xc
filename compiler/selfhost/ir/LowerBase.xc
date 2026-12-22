@@ -18615,6 +18615,9 @@ class ClassInfo
         e.add((Object*)name);
         e.add((Object*)ty);
         list.add((Object*)e);
+        // Its function's frame is zeroed before each return (part 2b). As
+        // the reference.
+        _fn.setScrubFrame(true);
         }
 
     // The wipes of scope si's secrets, last-declared first: Memory.wipe(&x,

@@ -470,6 +470,11 @@
         // constant-time because of a callee.
         if (callee.constantTime() && !caller.constantTime())
             return (IRFunc*)0;
+        // A function holding a secret (#1605) goes inline only into one whose
+        // frame is scrubbed too, so its secrets never land in a frame that is
+        // not. As the reference.
+        if (callee.scrubFrame() && !(caller.scrubFrame() || caller.constantTime()))
+            return (IRFunc*)0;
         // A subscript check inlines only after bounds-elide, and then nothing else.
         bool isCheck = IRRuntime.inlinesWithChecks(c.name());
         if (isCheck != _inlineChecks)

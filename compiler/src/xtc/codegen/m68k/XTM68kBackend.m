@@ -151,6 +151,35 @@ static void m68kEmitStackOverflowAt(NSMutableString* out, NSUInteger reserve)
     gStackCheck = on;
     }
 
+// The frame bytes the function being emitted zeroes before each return
+// (#1605: it holds a secret, or is `:constantTime`), else 0; and the scrub
+// loops' label numbers, per module.
+static int gM68kScrubBytes = 0;
+static int gM68kScrubN = 0;
+
+// Zero the whole frame, [a6 - N, a6), before `unlk` lets it go (#1605), after
+// the home registers are back. Up to 1 KB as straight-line clears, so a
+// `:constantTime` function gains no branch; past that a loop on a0, which
+// holds no result. As the port.
++ (void)emitFrameScrubInto:(NSMutableString*)out
+    {
+    if (gM68kScrubBytes <= 0)
+        return;
+    if (gM68kScrubBytes <= 1024)
+        {
+        for (int o = 4; o <= gM68kScrubBytes; o += 4)
+            [out appendFormat:@"\tclr.l\t-%d(a6)\n", o];
+        if (gM68kScrubBytes & 2) // a frame of 4n + 2 bytes: its lowest word
+            [out appendFormat:@"\tclr.w\t-%d(a6)\n", gM68kScrubBytes];
+        return;
+        }
+    gM68kScrubN++;
+    [out appendFormat:@"\tlea\t-%d(a6),a0\n", gM68kScrubBytes];
+    if (gM68kScrubBytes & 2)
+        [out appendString:@"\tclr.w\t(a0)+\n"];
+    [out appendFormat:@".Lscr%d:\n\tclr.l\t(a0)+\n\tcmpa.l\ta6,a0\n\tbcs.s\t.Lscr%d\n", gM68kScrubN, gM68kScrubN];
+    }
+
 + (NSString*)assemblyFromModule:(XTIRModule*)mod
     {
     return [self assemblyFromModule:mod cpu:68000 hardFloat:NO pic:NO];
@@ -200,6 +229,7 @@ static NSString* m68kSym(NSString* name)
                             pic:(BOOL)pic
     {
     gLabelSeq = 0;
+    gM68kScrubN = 0;
     gHardFloat = hardFloat;
     // ClassArena.xc is in only for a program that takes `&arr[i]` of a heap
     // array of instances (#636): only then do retain and release test for the
@@ -1827,6 +1857,7 @@ static NSString* m68kSym(NSString* name)
         [out appendFormat:@".Lsk%d:\n", lbl];
         }
     [out appendFormat:@"\tlink\ta6,#-%d\n", frameSize];
+    gM68kScrubBytes = (fn.constantTime || fn.scrubFrame) ? frameSize : 0;
     for (NSString* r in gHomeSaves) // persist clobbered callee-saved homes
         [out appendFormat:@"\tmove.l\t%@,%@(a6)\n", r, gHomeSaveOff[r]];
     for (NSString* r in gPtrARegSaves) // save pointer-IV address regs (callee-saved)
@@ -4452,6 +4483,7 @@ static NSString* m68kRefusePredicate(int p, NSString* dflt)
             [out appendFormat:@"\tmove.l\t%@(a6),%@\n", gHomeSaveOff[r], r];
         for (NSString* r in gPtrARegSaves) // restore pointer-IV address regs
             [out appendFormat:@"\tmove.l\t%@(a6),%@\n", gPtrARegSaveOff[r], r];
+        [self emitFrameScrubInto:out];
         [out appendString:@"\tunlk\ta6\n\trts\n"];
         break;
         }

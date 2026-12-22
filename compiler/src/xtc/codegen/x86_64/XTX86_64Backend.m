@@ -115,6 +115,7 @@ static BOOL sCanary = NO;
 static BOOL sNeedMulHiIdx = NO; // VMulHi's AVX-512 merge used its lane-order constant
 static NSString* sCanaryFn = nil;
 static NSUInteger sCanaryN = 0;
+static NSUInteger sScrubN = 0;     // the frame scrubs' loop labels (#1605)
 static NSUInteger sFiN = 0;     // the module's float-to-int fix-up labels, numbered from 1
 
 // When the current function returns a >8-byte aggregate, Win64 passes a HIDDEN
@@ -2907,6 +2908,7 @@ static NSInteger sX86ThreadSafeARCOverride = -1;
 + (NSString*)assemblyFromModule:(XTIRModule*)mod
     {
     sCanaryN = 0;
+    sScrubN = 0;
     sFiN = 0;
     // Atomic reference counts (the security review, 2026-10-21): on when the
     // module spawns a thread, has no main (a library or plugin, whose caller
@@ -5105,6 +5107,7 @@ static void vecSlotMove(XTIRFunction* fn, XTIRValueId vid, NSString* reg, BOOL l
             {
             [self emitCanaryCheck:out];
             [self emitHomeRestore:out];
+            [self emitFrameScrub:frame fn:fn out:out];
             if (frame)
                 [out appendFormat:@"\tadd\trsp, %lu\n", (unsigned long)frame];
             [out appendString:@"\tpop\trbp\n\tret\n"];
@@ -5142,6 +5145,30 @@ static void vecSlotMove(XTIRFunction* fn, XTIRValueId vid, NSString* reg, BOOL l
                 return YES;
             }
     return NO;
+    }
+
+// Zero the whole frame, [rsp, rsp + frame), before the epilogue lets it go
+// (#1605): a function holding a secret, or a `:constantTime` one, leaves
+// nothing it spilled or stored behind. After the home registers are back, so
+// their save slots go too. Up to 1 KB as straight-line stores (no branch in a
+// `:constantTime` function); past that a loop whose trip count is the frame's
+// size. r10 and r11 are scratch in both conventions and carry no result. As
+// the port.
++ (void)emitFrameScrub:(NSUInteger)frame fn:(XTIRFunction*)fn out:(NSMutableString*)out
+    {
+    if (frame == 0 || !(fn.constantTime || fn.scrubFrame))
+        return;
+    if (frame <= 1024)
+        {
+        for (NSUInteger o = 0; o < frame; o += 8)
+            [out appendFormat:@"\tmov\tqword ptr [rsp+%lu], 0\n", (unsigned long)o];
+        return;
+        }
+    sScrubN++;
+    NSString* nm = [self safeSym:fn.name];
+    [out appendFormat:@"\tmov\tr11, rsp\n\tlea\tr10, [rsp+%lu]\n.L%@_scrub_%lu:\n\tmov\tqword ptr [r11], 0\n"
+                      @"\tadd\tr11, 8\n\tcmp\tr11, r10\n\tjb\t.L%@_scrub_%lu\n",
+                      (unsigned long)frame, nm, (unsigned long)sScrubN, nm, (unsigned long)sScrubN];
     }
 
 + (void)emitHomeRestore:(NSMutableString*)out
@@ -9426,6 +9453,7 @@ static BOOL xtConstThrough(XTIRValueId v, XTIRInsn* (^defOf)(XTIRValueId), int d
             }
         [self emitCanaryCheck:out];
         [self emitHomeRestore:out];
+        [self emitFrameScrub:frame fn:fn out:out];
         if (frame)
             [out appendFormat:@"\tadd\trsp, %lu\n", (unsigned long)frame];
         [out appendString:@"\tpop\trbp\n\tret\n"];
@@ -9538,6 +9566,7 @@ static BOOL xtConstThrough(XTIRValueId v, XTIRInsn* (^defOf)(XTIRValueId), int d
     default:
         [self emitCanaryCheck:out];
         [self emitHomeRestore:out];
+        [self emitFrameScrub:frame fn:fn out:out];
         if (frame)
             [out appendFormat:@"\tadd\trsp, %lu\n", (unsigned long)frame];
         [out appendString:@"\tpop\trbp\n\tret\n"];

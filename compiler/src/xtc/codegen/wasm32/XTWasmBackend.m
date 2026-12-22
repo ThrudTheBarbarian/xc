@@ -3379,6 +3379,11 @@ static const char *kSimdUnregHook =
 
 + (void)emitFramePopInto:(NSMutableString *)out ctx:(XTWasmFnCtx *)ctx {
     if (!ctx.frameSize) return;
+    // A function holding a secret, or a `:constantTime` one, zeroes its shadow
+    // frame before popping it (#1605): one memory.fill, no branch; a result
+    // already on the stack is left alone. As the port.
+    if (ctx.fn.constantTime || ctx.fn.scrubFrame)
+        [out appendFormat:@"    local.get $fp\n    i32.const 0\n    i32.const %u\n    memory.fill\n", ctx.frameSize];
     [out appendFormat:@"    local.get $fp\n    i32.const %u\n    i32.add\n"
                       @"    global.set $__sp\n", ctx.frameSize];
 }

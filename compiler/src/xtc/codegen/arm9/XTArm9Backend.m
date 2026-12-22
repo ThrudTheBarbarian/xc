@@ -3370,9 +3370,38 @@ typedef NS_ENUM(NSUInteger, XTArm9PhiKind) {
 // Frame teardown + return. A native-va_list variadic function pushed {r0-r3} at
 // entry (the AAPCS va_list save area), so it drops those 16 bytes and returns via
 // lr; every other function pops pc directly.
+// The function being emitted, when its frame is zeroed before each return
+// (#1605: it holds a secret, or is `:constantTime`), else nil; and the scrub
+// loops' label numbers, per module.
+static NSString* sArm9ScrubFn = nil;
+static NSUInteger sArm9ScrubN = 0;
+
+// Zero the whole frame, [sp, sp + frame), before it is let go (#1605). The
+// callee-saved registers sit above it and are popped as usual. Up to 1 KB as
+// straight-line stores, so a `:constantTime` function gains no branch; past
+// that a loop whose trip count is the frame's size. r0/r1 hold the result, so
+// the scrub uses r3 (zero), r12 and lr (reloaded by the pop). As the port.
++ (void)emitFrameScrub:(NSUInteger)frame out:(NSMutableString*)out
+    {
+    if (!sArm9ScrubFn || frame == 0)
+        return;
+    [out appendString:@"\tmov\tr3, #0\n"];
+    if (frame <= 1024)
+        {
+        for (NSUInteger o = 0; o < frame; o += 4)
+            [out appendFormat:@"\tstr\tr3, [sp, #%lu]\n", (unsigned long)o];
+        return;
+        }
+    sArm9ScrubN++;
+    [self emitAlu:@"add" dst:@"lr" lhs:@"sp" imm:frame scratch:@"r12" out:out];
+    [out appendFormat:@"\tmov\tr12, sp\n.L_%@_scrub_%lu:\n\tstr\tr3, [r12], #4\n\tcmp\tr12, lr\n\tblo\t.L_%@_scrub_%lu\n",
+                      sArm9ScrubFn, (unsigned long)sArm9ScrubN, sArm9ScrubFn, (unsigned long)sArm9ScrubN];
+    }
+
 + (void)emitFrameReturnNativeVa:(BOOL)nativeVa frame:(NSUInteger)frame
                             out:(NSMutableString*)out
     {
+    [self emitFrameScrub:frame out:out];
     if (frame)
         [self emitAlu:@"add" dst:@"sp" lhs:@"sp" imm:frame scratch:@"r12" out:out];
     if (nativeVa)
@@ -3383,6 +3412,7 @@ typedef NS_ENUM(NSUInteger, XTArm9PhiKind) {
 
 + (void)emitFunction:(XTIRFunction*)fn module:(XTIRModule*)mod into:(NSMutableString*)out
     {
+    sArm9ScrubFn = (fn.constantTime || fn.scrubFrame) ? fn.name : nil;
     NSString* label = fn.name; // ELF ARM: bare symbol names (no leading underscore)
     [out appendFormat:@"\t.global\t%@\n\t.type\t%@, %%function\n", label, label];
     // PIC: hide internal symbols so their references stay non-preemptible
@@ -4203,6 +4233,7 @@ static NSInteger sArm9ThreadSafeARCOverride = -1;
 
 + (NSString*)assemblyFromModule:(XTIRModule*)mod
     {
+    sArm9ScrubN = 0;
     // Atomic reference counts, as x86-64's (the security review, #303): on
     // when the module spawns a thread, has no main (a library or plugin, whose
     // caller may have threads), or loads a plugin. The port's arcAtomic.

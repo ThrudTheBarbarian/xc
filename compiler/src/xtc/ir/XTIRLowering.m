@@ -17437,6 +17437,8 @@ static void asmClobberWarn(XTDiagnosticEngine* diag, NSString* text, XTAsmBlockN
         if ([e[0] isEqualToString:name])
             return;
     [list addObject:@[ name, type ]];
+    // Its function's frame is zeroed before each return (part 2b).
+    self.currentFunction.scrubFrame = YES;
     }
 
 // The wipes of one frame's secrets, last-declared first: Memory.wipe(&x,

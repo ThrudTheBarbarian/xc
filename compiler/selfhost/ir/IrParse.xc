@@ -827,6 +827,7 @@ class IrParser
         inlineLine();
         abiLine();
         timingLine();
+        scrubLine();
         collectDefs(_li, end);
         while (!_failed && _li < end)
             blockOrInsn();
@@ -1087,6 +1088,28 @@ class IrParser
             }
         if (expectWord("constant"))
             _fn.setConstantTime(true);
+        nextLine();
+        }
+
+    // `scrub: frame` — a function holding a `secret:` (#1605), whose back end
+    // zeroes its frame before each return. A bare `scrub:` is a block of that
+    // name, as with `timing:`.
+    void scrubLine(void)
+        {
+        u32 save = _ci;
+        if (!expectWord("scrub"))
+            {
+            _ci = save;
+            return;
+            }
+        expectChar((u8)':');
+        if (atEnd())
+            {
+            _ci = save;
+            return;
+            }
+        if (expectWord("frame"))
+            _fn.setScrubFrame(true);
         nextLine();
         }
 

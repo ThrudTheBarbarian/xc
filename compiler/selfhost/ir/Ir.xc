@@ -1539,6 +1539,7 @@ class IRType
     bool _noInline;    // never inlined (C's noinline), printed `inline: never`
     bool _sretParam;   // the first parameter is the hidden result pointer (C's sret), printed `abi: sret`
     bool _constantTime; // `:constantTime` (#1040): the passes keep its timing, printed `timing: constant`
+    bool _scrubFrame;   // holds a `secret:` (#1605): the back end zeroes the frame before each return, printed `scrub: frame`
     // A par block's kernel (PARK_BLOCK: the run of the class the parser made
     // of a block; PARK_OUTLINED: the run the IR outliner made of a loop), set
     // where it is made and printed as `par: kernel` / `par: outlined`. The
@@ -1569,6 +1570,7 @@ class IRType
         _noInline = false;
         _sretParam = false;
         _constantTime = false;
+        _scrubFrame = false;
         _parKernel = (u8)PARK_NONE;
         _ret = String.withCString("Void");
         _pinnedSize = (u32)0;
@@ -1590,6 +1592,8 @@ class IRType
     void setSretParam(bool b)          { _sretParam = b; }
     bool constantTime(void)            { return _constantTime; }
     void setConstantTime(bool b)       { _constantTime = b; }
+    bool scrubFrame(void)              { return _scrubFrame; }
+    void setScrubFrame(bool b)         { _scrubFrame = b; }
     bool hasDbg(void)                  { return _dbg; }
     u32 dbgFile(void)                  { return _dbgFile; }
     u32 dbgLine(void)                  { return _dbgLine; }
@@ -2116,6 +2120,9 @@ class IRType
         // `timing: constant`, after `abi:`: a `:constantTime` function (#1040).
         if (_constantTime)
             out.appendCString("    timing: constant\n");
+        // `scrub: frame`, after `timing:`: a function holding a secret (#1605).
+        if (_scrubFrame)
+            out.appendCString("    scrub: frame\n");
 
         Map* preds = predsAll();
         for (u32 b = (u32)0; b < _blocks.count(); b = b + (u32)1)

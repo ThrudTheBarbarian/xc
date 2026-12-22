@@ -51,6 +51,7 @@ class M68k
     void init(void)
         {
         _out = new String();
+        _scrubN = (i32)0;
         _missing = new Array();
         _failed = false;
         _cpu = (u32)68000;
@@ -445,6 +446,7 @@ class M68k
     // same way.
     Map* _slot; // value -> signed a6 displacement
     i32 _frameSize;
+    i32 _scrubN;        // the frame scrubs' loop label numbers (#1605)
     Homing* _homing;
     Array* _homeSaves; // callee-saved d-regs used, in pool order
     Map* _homeSaveOff; // reg name -> a6 displacement
@@ -1480,7 +1482,30 @@ class M68k
             _out.appendFormat("\tmove.l\t%ld(a6),%s\n",
                               ((Number*)_ptrARegSaveOff.get((Hashable*)r)).asI32(), r.cString());
             }
+        emitFrameScrub();
         _out.appendCString("\tunlk\ta6\n\trts\n");
+        }
+
+    // Zero the whole frame, [a6 - N, a6), before `unlk` lets it go (#1605): a
+    // function holding a secret, or a `:constantTime` one. As the reference's
+    // emitFrameScrubInto:.
+    void emitFrameScrub(void)
+        {
+        if (!(_fn.constantTime() || _fn.scrubFrame()) || _frameSize <= (i32)0)
+            return;
+        if (_frameSize <= (i32)1024)
+            {
+            for (i32 o = (i32)4; o <= _frameSize; o = o + (i32)4)
+                _out.appendFormat("\tclr.l\t-%ld(a6)\n", o);
+            if ((_frameSize & (i32)2) != (i32)0)   // a frame of 4n + 2 bytes: its lowest word
+                _out.appendFormat("\tclr.w\t-%ld(a6)\n", _frameSize);
+            return;
+            }
+        _scrubN = _scrubN + (i32)1;
+        _out.appendFormat("\tlea\t-%ld(a6),a0\n", _frameSize);
+        if ((_frameSize & (i32)2) != (i32)0)
+            _out.appendCString("\tclr.w\t(a0)+\n");
+        _out.appendFormat(".Lscr%ld:\n\tclr.l\t(a0)+\n\tcmpa.l\ta6,a0\n\tbcs.s\t.Lscr%ld\n", _scrubN, _scrubN);
         }
 
     // The caller's sret buffer arrives as the implicit trailing argument, just

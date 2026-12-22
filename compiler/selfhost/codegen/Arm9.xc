@@ -58,6 +58,7 @@ class Arm9
     String* _out;
     Map* _slot;          // value id -> byte offset in the frame
     u32 _frame;          // the frame size the prologue subtracts
+    u32 _scrubN;         // the frame scrubs' loop label numbers (#1605)
     bool _sret;          // this function returns via a hidden pointer…
     u32 _sretSlot;       // …saved here on entry
     u32 _lastStackBytes; // classifyArgs' outgoing-stack total
@@ -76,6 +77,7 @@ class Arm9
         {
         _emitLib = false;
         _arcOverride = (i32)-1;
+        _scrubN = (u32)0;
         }
 
     void setThreadSafeArcOverride(i32 mode)
@@ -3560,8 +3562,30 @@ class Arm9
     // ── Terminators ──────────────────────────────────────────────────────
     // A native-va_list function pushed {r0-r3} on entry, so it drops those 16
     // bytes and returns through lr; every other function pops pc directly.
+    // Zero the whole frame, [sp, sp + frame), before it is let go (#1605): a
+    // function holding a secret, or a `:constantTime` one. As the reference's
+    // emitFrameScrub:out:.
+    void emitFrameScrub(void)
+        {
+        if (!(_fn.constantTime() || _fn.scrubFrame()) || _frame == (u32)0)
+            return;
+        _out.appendCString("\tmov\tr3, #0\n");
+        if (_frame <= (u32)1024)
+            {
+            for (u32 o = (u32)0; o < _frame; o = o + (u32)4)
+                _out.appendFormat("\tstr\tr3, [sp, #%lu]\n", o);
+            return;
+            }
+        _scrubN = _scrubN + (u32)1;
+        emitAlu(String.withCString("add"), String.withCString("lr"), String.withCString("sp"), _frame,
+                String.withCString("r12"));
+        _out.appendFormat("\tmov\tr12, sp\n.L_%s_scrub_%lu:\n\tstr\tr3, [r12], #4\n\tcmp\tr12, lr\n\tblo\t.L_%s_scrub_%lu\n",
+                          _fn.name().cString(), _scrubN, _fn.name().cString(), _scrubN);
+        }
+
     void emitFrameReturn(void)
         {
+        emitFrameScrub();
         if (_frame > (u32)0)
             emitAlu(String.withCString("add"), String.withCString("sp"),
                     String.withCString("sp"), _frame,

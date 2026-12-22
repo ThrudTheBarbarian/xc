@@ -4002,6 +4002,11 @@ class Wasm32
     void emitFramePop(WasmFnCtx* ctx, String* out)
     {
         if (ctx._frameSize == (u32)0) return;
+        // A function holding a secret, or a `:constantTime` one, zeroes its
+        // shadow frame before popping it (#1605). As the reference.
+        if (ctx._fn.constantTime() || ctx._fn.scrubFrame())
+            out.appendFormat("    local.get $fp\n    i32.const 0\n    i32.const %lu\n    memory.fill\n",
+                             ctx._frameSize);
         out.appendFormat("    local.get $fp\n    i32.const %lu\n    i32.add\n",
                          ctx._frameSize);
         out.appendCString("    global.set $__sp\n");

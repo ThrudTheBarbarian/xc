@@ -273,6 +273,11 @@ static NSSet<NSValue*>* XTIRCyclicBlocks(XTIRFunction* fn)
     // rule 5). As the port.
     if (callee.constantTime && !caller.constantTime)
         return nil;
+    // A function holding a secret (#1605) goes inline only into one whose
+    // frame is scrubbed too, so its secrets never land in a frame that is not.
+    // As the port.
+    if (callee.scrubFrame && !(caller.scrubFrame || caller.constantTime))
+        return nil;
     // A subscript check inlines only after bounds-elide, and then nothing else.
     BOOL isCheck = XTIRRuntimeInlinesWithChecks(sym.name);
     if (isCheck != self.checksOnly)

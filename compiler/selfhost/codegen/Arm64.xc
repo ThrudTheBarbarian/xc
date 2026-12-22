@@ -185,6 +185,8 @@ class Arm64
         _canaryN = (u32)0;
         _ditOff = (u32)0;
         _ditN = (u32)0;
+        _scrubFrame = false;
+        _scrubN = (u32)0;
         _maxOutStack = (u32)0;
         _aapcs64Abi = false;      // Darwin's deviations unless told otherwise
         _lseAtomics = true;       // Apple Silicon always has them
@@ -1935,6 +1937,8 @@ class Arm64
     u32 _canaryN;       // the next check's label number
     u32 _ditOff;        // a `:constantTime` function's saved PSTATE.DIT slot, or 0 (#1040)
     u32 _ditN;          // the next DIT guard's label number
+    bool _scrubFrame;   // the frame is zeroed before each return (#1605)
+    u32 _scrubN;        // the next frame scrub's loop label number
     String* _fnName;    // the function being emitted, for its labels
 
     // The frame byte range a taken address could reach; [lo, hi). Outside it, a
@@ -9281,6 +9285,27 @@ class Arm64
         return m;
     }
 
+    // Zero the whole frame, [sp, sp + frame), before the epilogue lets it go
+    // (#1605). Up to 1 KB as straight-line stores, so a `:constantTime`
+    // function gains no branch; past that, a loop whose trip count is the
+    // frame's size. As the reference's emitFrameScrubCtx:.
+    void emitFrameScrub(void)
+    {
+        u32 n = _frame;
+        _out.appendCString("    mov x16, sp\n");
+        if (n <= (u32)1024) {
+            for (u32 o = (u32)0; o < n; o = o + (u32)16)
+                _out.appendCString("    stp xzr, xzr, [x16], #16\n");
+            return;
+        }
+        _scrubN = _scrubN + (u32)1;
+        emitSpAddr(n, String.withCString("x17"));
+        _out.appendFormat("L%s_scrub_%lu:\n", _fnName.cString(), _scrubN);
+        _out.appendCString("    stp xzr, xzr, [x16], #16\n");
+        _out.appendCString("    cmp x16, x17\n");
+        _out.appendFormat("    b.lo L%s_scrub_%lu\n", _fnName.cString(), _scrubN);
+    }
+
     void emitSpAddr(u32 off, String* reg)
     {
         if (off <= (u32)4095) {
@@ -11160,7 +11185,19 @@ class Arm64
             _out.appendFormat("L%s_dit_%lu:\n", _fnName.cString(), _ditN);
         }
         emitCalleeSaves(true);
-        if (_maxOutStack == (u32)0) {
+        if (_scrubFrame) {
+            // The frame zeroed before it is let go (#1605): x29/x30 read back
+            // first; the result is in x0/x1/d0 and the scrub uses x16/x17. As
+            // the reference.
+            if (_maxOutStack <= (u32)504) {
+                _out.appendFormat("    ldp x29, x30, [sp, #%lu]\n", _maxOutStack);
+            } else {
+                _out.appendFormat("    add x9, sp, #%lu\n", _maxOutStack);
+                _out.appendCString("    ldp x29, x30, [x9]\n");
+            }
+            emitFrameScrub();
+            emitSpAdjust(_frame, false);
+        } else if (_maxOutStack == (u32)0) {
             if (_frame <= (u32)504) {
                 _out.appendFormat("    ldp x29, x30, [sp], #%lu\n", _frame);
             } else {
@@ -13491,6 +13528,9 @@ class Arm64
         // A `:constantTime` function saves the caller's PSTATE.DIT here and
         // runs with DIT set (#1040, rule 6).
         _ditOff = (u32)0;
+        // A function holding a secret, or a `:constantTime` one, zeroes its
+        // frame before each return (#1605).
+        _scrubFrame = fn.constantTime() || fn.scrubFrame();
         if (fn.constantTime())
             {
             cur = (cur + (u32)7) & ~(u32)7;

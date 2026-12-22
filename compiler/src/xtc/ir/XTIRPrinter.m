@@ -836,6 +836,9 @@ static NSString* dbgSuffix(XTIRInsn* insn)
     // `timing: constant`, after `abi:`: a `:constantTime` function (#1040).
     if (fn.constantTime)
         [out appendString:@"    timing: constant\n"];
+    // `scrub: frame`, after `timing:`: a function holding a secret (#1605).
+    if (fn.scrubFrame)
+        [out appendString:@"    scrub: frame\n"];
 
     // Blocks.
     for (XTIRBlock* block in fn.blocks)

@@ -33,6 +33,7 @@
 // The module's stack-canary check labels, numbered from 1 (reset per module).
 static NSUInteger sArm64CanaryN = 0;
 static NSUInteger sArm64DitN = 0;     // the DIT guards' label numbers (#1040)
+static NSUInteger sArm64ScrubN = 0;   // the frame scrubs' loop labels (#1605)
 // Loop heads aligned to 2^n bytes, 0 none: the target row's loop-align (5 on
 // Apple's cores), from --loop-align.
 static NSUInteger sArm64LoopAlign = 0;
@@ -4171,6 +4172,26 @@ static BOOL arm64LogicalImm(uint64_t v, int width) {
 // Emit `add <reg>, sp, #<off>` safely. The add immediate is 12-bit (0-4095,
 // optionally <<12), so a slot high in a big frame needs the offset materialised
 // into the (scratch) reg first. Used for every frame-slot address computation.
+// Zero the whole frame, [sp, sp + frameSize), before the epilogue lets it go
+// (#1605). Up to 1 KB as straight-line stores, so a `:constantTime` function
+// gains no branch; past that, a loop whose trip count is the frame's size, a
+// constant. x16 walks the frame and x17 holds its end. As the port.
++ (void)emitFrameScrubCtx:(XTArm64FnCtx *)ctx {
+    NSUInteger n = ctx.frameSize;
+    [ctx.out appendString:@"    mov x16, sp\n"];
+    if (n <= 1024) {
+        for (NSUInteger o = 0; o < n; o += 16)
+            [ctx.out appendString:@"    stp xzr, xzr, [x16], #16\n"];
+        return;
+    }
+    sArm64ScrubN++;
+    [self emitSpAddr:n into:@"x17" ctx:ctx];
+    [ctx.out appendFormat:@"L%@_scrub_%lu:\n", ctx.fn.name, (unsigned long)sArm64ScrubN];
+    [ctx.out appendString:@"    stp xzr, xzr, [x16], #16\n"];
+    [ctx.out appendString:@"    cmp x16, x17\n"];
+    [ctx.out appendFormat:@"    b.lo L%@_scrub_%lu\n", ctx.fn.name, (unsigned long)sArm64ScrubN];
+}
+
 + (void)emitSpAddr:(NSUInteger)off into:(NSString *)reg ctx:(XTArm64FnCtx *)ctx {
     if (off <= 4095) {
         [ctx.out appendFormat:@"    add %@, sp, #%lu\n", reg, (unsigned long)off];
@@ -7579,7 +7600,21 @@ static void xtMagicS(int64_t dIn, int W, int64_t *Mout, int *sout) {
             // registers) and BEFORE the frame teardown.
             [self emitCalleeSaves:ctx.savedRegs base:ctx.saveAreaOffset
                             toBuf:ctx.out restore:YES];
-            if (ctx.maxOutStack == 0) {
+            if (ctx.fn.constantTime || ctx.fn.scrubFrame) {
+                // The frame zeroed before it is let go (#1605): a function
+                // holding a secret, or a `:constantTime` one, leaves nothing it
+                // spilled or stored behind. x29/x30 are read back first; the
+                // result is already in x0/x1/d0 and the scrub uses x16/x17.
+                if (ctx.maxOutStack <= 504) {
+                    [ctx.out appendFormat:@"    ldp x29, x30, [sp, #%lu]\n",
+                     (unsigned long)ctx.maxOutStack];
+                } else {
+                    [ctx.out appendFormat:@"    add x9, sp, #%lu\n", (unsigned long)ctx.maxOutStack];
+                    [ctx.out appendString:@"    ldp x29, x30, [x9]\n"];
+                }
+                [self emitFrameScrubCtx:ctx];
+                [self emitSpAdjust:(NSInteger)ctx.frameSize ctx:ctx];
+            } else if (ctx.maxOutStack == 0) {
                 if (ctx.frameSize <= 504) {
                     [ctx.out appendFormat:@"    ldp x29, x30, [sp], #%lu\n",
                      (unsigned long)ctx.frameSize];
@@ -11444,6 +11479,7 @@ static BOOL sArm64LseAtomics = YES;  // Apple Silicon is ARMv8.5; Android's floo
 
 + (NSString *)assemblyFromModule:(XTIRModule *)mod {
     sArm64CanaryN = 0;
+    sArm64ScrubN = 0;
     // Resolve thread-safe ARC HERE rather than in xtcg's main, because the
     // backend has two callers: the xtcg-arm64 process and the corpus sweep,
     // which lowers and codegens in-process. A decision made in only one of them

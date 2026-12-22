@@ -122,6 +122,10 @@ typedef NS_ENUM(uint8_t, XTIRParKernelKind) {
 @property(nonatomic) BOOL sretParam;
 /// `:constantTime` (#1040): the passes keep its timing, printed `timing: constant`.
 @property(nonatomic) BOOL constantTime;
+/// A function holding a `secret:` local or parameter (#1605): its back end
+/// zeroes the frame before each return, as for a constantTime one. Printed
+/// `scrub: frame`.
+@property(nonatomic) BOOL scrubFrame;
 // -g: where the function begins (its body's opening brace), the line its
 // prologue is attributed to.
 @property(nonatomic, strong, nullable) XTIRDbgLoc* dbgLoc;

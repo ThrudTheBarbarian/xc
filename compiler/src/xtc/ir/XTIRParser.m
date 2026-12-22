@@ -2241,7 +2241,8 @@ static NSUInteger gPendingVa;
         // abi: sret — its first parameter is the hidden result pointer. A bare
         // `inline:` / `abi:` with nothing after it is a block of that name (the
         // inliner names one `inline`), not one of these lines.
-        if (([kw isEqualToString:@"inline"] || [kw isEqualToString:@"abi"] || [kw isEqualToString:@"timing"])
+        if (([kw isEqualToString:@"inline"] || [kw isEqualToString:@"abi"] || [kw isEqualToString:@"timing"] ||
+             [kw isEqualToString:@"scrub"])
             && [self tok:tokens at:1].kind == XTIRTokColon && [self tok:tokens at:2].kind == XTIRTokWord)
             {
             NSString* what = [self tok:tokens at:2].text;
@@ -2251,6 +2252,8 @@ static NSUInteger gPendingVa;
                 state.currentFunction.sretParam = YES;
             else if ([kw isEqualToString:@"timing"] && [what isEqualToString:@"constant"])
                 state.currentFunction.constantTime = YES; // #1040
+            else if ([kw isEqualToString:@"scrub"] && [what isEqualToString:@"frame"])
+                state.currentFunction.scrubFrame = YES; // #1605
             return YES;
             }
         // frame: { pinned: [(%loc:T @off), ...], size: N }
