@@ -1927,7 +1927,7 @@ static BOOL XTParMayBeMatMul(XTBlockNode* body)
                                  at:loc];
         return nil;
         }
-    if (![self.typeTable typeForName:@"ParChunk"])
+    if (![self parRuntimeInScope])
         {
         [self.diagnostics emitError:@"a 'par' block needs its runtime: #import \"Par.xc\"" at:loc];
         return nil;

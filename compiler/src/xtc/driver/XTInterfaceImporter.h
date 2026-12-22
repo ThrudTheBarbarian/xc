@@ -30,6 +30,9 @@ NS_ASSUME_NONNULL_BEGIN
 // The standard-library files a library provides that the unit imports: an
 // interface read after shows their declarations alone of those files' (#1674).
 + (void)setRequestedStdFiles:(nullable NSSet<NSString*>*)files;
+// A library this pass imports keeps declarations of standard-library file
+// `file` to itself (#1823).
++ (BOOL)hidesStdFile:(NSString*)file;
 
 /****************************************************************************\
 |* The C libraries an imported xtc library depends on for its types (`#import

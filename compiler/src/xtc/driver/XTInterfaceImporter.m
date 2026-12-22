@@ -17,6 +17,7 @@ static NSUInteger sUnderPointer = 0;
 // The standard-library files a library provides that the unit imports
 // (#1674), for every interface read after.
 static NSSet<NSString*>* sRequestedStd = nil;
+static NSMutableSet<NSString*>* sHiddenFiles;   // the standard-library files a library hides from this pass (#1823)
 
 @implementation XTInterfaceImporter
 
@@ -773,6 +774,7 @@ static void noteOwnIdx(id e, NSMutableDictionary<NSString*, NSArray<NSNumber*>*>
 + (void)setRequestedStdFiles:(NSSet<NSString*>*)files
     {
     sRequestedStd = [files copy];
+    sHiddenFiles = [NSMutableSet set];
     }
 
 // The identifiers in the types a record names: its `parent`, `type` and
@@ -930,7 +932,17 @@ static void noteOwnIdx(id e, NSMutableDictionary<NSString*, NSArray<NSNumber*>*>
     // across libraries the first one read keeps it.
     for (NSString* n in [sd.allKeys sortedArrayUsingSelector:@selector(compare:)])
         if ([hidden containsObject:n] && [sd[n] isKindOfClass:[NSString class]])
+            {
+            [sHiddenFiles addObject:sd[n]];
             [XTDiagnosticEngine noteHiddenName:n file:sd[n] library:lib];
+            }
+    }
+
+// A library this pass imports keeps declarations of standard-library file
+// `file` to itself (#1823).
++ (BOOL)hidesStdFile:(NSString*)file
+    {
+    return [sHiddenFiles containsObject:file];
     }
 
 + (NSDictionary*)slotsFromJSON:(NSString*)json

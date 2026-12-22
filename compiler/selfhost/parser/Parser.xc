@@ -93,6 +93,7 @@ class Parser
     Array*  _parAutoFuseSaid; // what -Wpar-auto says of them: [message, token]…, said once the block is built
     Map*    _parAutoLabels;  // a lifted loop's file:line -> how many had it
     bool    _parAutoWantsRuntime; // --par-style=auto found a loop to wrap, but Par.xc was not imported
+    bool    _parRuntimeHidden;    // a library keeps declarations of Par.xc to itself (#1823)
     bool    _parMatMulSeen;       // a grid block may be a matrix product (parMayBeMatMul)
     u32 _tensorFileId;     // the file id of the `<tensor>` source (inTensorSource)
     bool _tensorFileSet;
@@ -2178,6 +2179,15 @@ class Parser
     void setParAuto(bool b) { _parAuto = b; }
     // The front end then parses again with the runtime imported.
     bool parAutoWantsRuntime(void) { return _parAutoWantsRuntime; }
+    void setParRuntimeHidden(bool b) { _parRuntimeHidden = b; }
+    // The par runtime is in scope: its classes are declared, and no library
+    // keeps any of Par.xc to itself. A library's interface shows the classes
+    // its API names (a method taking a ParChunk*) and hides the rest, Par
+    // among them, until the unit imports Par.xc (#1823).
+    bool parRuntimeInScope(void)
+        {
+        return isTypeName(String.withCString("ParChunk")) && !_parRuntimeHidden;
+        }
     bool parMatMulSeen(void) { return _parMatMulSeen; }
     // XC_PAR_AUTO_TRACE: one line for each loop --par-style=auto looks at,
     // which the front end prints once the parse is final (parAutoTraceLine).
@@ -9232,7 +9242,7 @@ class Parser
         String* form = fromWhile ? String.withCString("while") : (String*)pfwGet(v, "form");
         // Without the par runtime the loop stays a loop, and the front end is
         // told: it parses again with Par.xc imported (--par-style=auto imports it).
-        bool haveRuntime = isTypeName(String.withCString("ParChunk"));
+        bool haveRuntime = parRuntimeInScope();
         if (lift && !haveRuntime)
             _parAutoWantsRuntime = true;
         if (!lift || !haveRuntime) {
@@ -16018,7 +16028,7 @@ class Parser
             _errorAt(String.withFormat("a '%s' block's body is one ascending loop: par { for (T i in a..b) { ... } }", label.cString()), parKeywordNode());
             return (Node*)0;
         }
-        if (!isTypeName(String.withCString("ParChunk"))) {
+        if (!parRuntimeInScope()) {
             _errorAt(String.withCString("a 'par' block needs its runtime: #import \"Par.xc\""), parKeywordNode());
             return (Node*)0;
         }

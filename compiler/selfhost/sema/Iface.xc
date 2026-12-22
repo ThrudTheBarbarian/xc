@@ -503,6 +503,7 @@ class JsonVal
     // Each hidden declaration's name -> "<file>\t<library>", from every
     // interface read, for the hint an error naming it gets (#1674).
     static Map* _hiddenHints;
+    static Set* _hiddenFiles;     // of String@: the standard-library files whose declarations a library hides from this pass (#1823)
 
     void init(void)
         {
@@ -1343,6 +1344,7 @@ class JsonVal
     static void setRequestedStd(Set* s)
         {
         _requestedStd = s;
+        _hiddenFiles = new Set();
         }
 
     // What a library's interface keeps from this unit (#1674): each
@@ -1502,6 +1504,13 @@ class JsonVal
     // Records where each of an interface's hidden declarations lives, for
     // hintFor: the file, by `stdDecls`, and the library, by its file's name
     // without the extension. The first library read keeps a name.
+    // A library this pass imports keeps declarations of standard-library
+    // file `file` to itself (#1823).
+    static bool hidesFile(String* file)
+        {
+        return _hiddenFiles != (Set*)0 && _hiddenFiles.contains((Hashable*)file);
+        }
+
     static void noteHidden(JsonVal* root, Set* hidden, String* source)
         {
         if (hidden.count() == (u32)0)
@@ -1514,6 +1523,8 @@ class JsonVal
             {
             String* n = (String*)sd._keys.get(i);
             JsonVal* f = (JsonVal*)sd._items.get(i);
+            if (f.kind() == (u8)3 && hidden.contains((Hashable*)n) && _hiddenFiles != (Set*)0)
+                _hiddenFiles.add((Hashable*)String.withString(f.asStr()));
             if (f.kind() != (u8)3 || !hidden.contains((Hashable*)n) || _hiddenHints.get((Hashable*)n) != (Object*)0)
                 continue;
             String* v = String.withString(f.asStr());

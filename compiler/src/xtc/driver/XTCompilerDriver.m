@@ -2761,6 +2761,7 @@ static NSString* libraryAbiId(NSString* output)
     parser.parDeviceDefault = _options.parDeviceDefault;
     parser.parNoFuse = _options.noParFuse;
     parser.parNoChain = _options.noParChain;
+    parser.parRuntimeHidden = [XTInterfaceImporter hidesStdFile:@"Par.xc"];
     // XC_PAR_AUTO_TRACE=1: a line on stderr for each loop --par-style=auto
     // looks at, what it decided and why. Mirrored in the port.
     const char* trace = getenv("XC_PAR_AUTO_TRACE");

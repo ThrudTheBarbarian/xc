@@ -385,6 +385,7 @@ NSString* _Nullable parMinMaxKey(XTASTNode* _Nullable node);
 // `T name[]` without an initialiser that sizes it is a pointer (#1557).
 - (BOOL)emptyBracketsArePointer;
 
+- (BOOL)parRuntimeInScope;
 @end
 
 #pragma clang diagnostic pop

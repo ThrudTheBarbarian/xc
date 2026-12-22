@@ -30,6 +30,9 @@ NS_ASSUME_NONNULL_BEGIN
 /// --par-style=auto found a loop to wrap, but Par.xc was not imported: the driver
 /// parses the unit again with the runtime imported.
 @property(nonatomic, readonly) BOOL parAutoWantsRuntime;
+// A library keeps declarations of Par.xc to itself (#1823): the runtime is
+// not in scope until the unit imports Par.xc.
+@property(nonatomic) BOOL parRuntimeHidden;
 /// A `par` block over a grid might be a matrix product (parMayBeMatMul): the
 /// driver parses the unit again with PAR_MATMUL 1, so the GPU runtimes bring
 /// in their tiled matrix kernel (ParGemmGpu.xc). Mirrored in the port.

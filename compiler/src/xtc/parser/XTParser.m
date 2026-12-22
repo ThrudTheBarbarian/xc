@@ -142,6 +142,15 @@ static NSArray<NSNumber*>* _Nullable ownIdxOfBody(XTFunctionDeclNode* f);
 |* @param type  The token type to check against.
 |* @return  YES if the current token matches.
 \****************************************************************************/
+// The par runtime is in scope: its classes are declared, and no library keeps
+// any of Par.xc to itself. A library's interface shows the classes its API
+// names (a method taking a ParChunk*) and hides the rest, Par among them,
+// until the unit imports Par.xc (#1823).
+- (BOOL)parRuntimeInScope
+{
+    return [self.typeTable typeForName:@"ParChunk"] != nil && !self.parRuntimeHidden;
+}
+
 - (BOOL)check:(XTTokenType)type
     {
     return [self currentToken].type == type;
@@ -6603,7 +6612,7 @@ static int64_t parAutoConst(XTASTNode* e)
     NSString* form = fromWhile ? @"while" : v[@"form"];
     // Without the par runtime the loop stays a loop, and the driver is told:
     // it parses again with Par.xc imported (--par-style=auto imports it).
-    BOOL haveRuntime = [self.typeTable typeForName:@"ParChunk"] != nil;
+    BOOL haveRuntime = [self parRuntimeInScope];
     if (lift && !haveRuntime)
         _parAutoWantsRuntime = YES;
     if (!lift || !haveRuntime)

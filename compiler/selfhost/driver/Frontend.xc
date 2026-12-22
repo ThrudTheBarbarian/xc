@@ -1289,6 +1289,7 @@ class FeOptions
         parser.setImportedTensorNames(ifaceTensors);
         parser.setTensorKernels(o.tensorKernels());
 
+        parser.setParRuntimeHidden(IfaceImport.hidesFile(String.withCString("Par.xc")));
         Node* program = parser.parse();
         // --par-style=auto found a loop to make a block of in a program that did not
         // import the par runtime: import it, and start again. Only then, so a
