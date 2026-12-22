@@ -61,6 +61,9 @@
 #import "Copying.xc"
 #import "Comparable.xc"
 #import "Hashable.xc"
+#if !ARCH_6502
+#import "Memory.xc"
+#endif
 
 // Free a Data's byte buffer. `new u8[N]` comes from the same allocator as any
 // object — a heap header with refcount 1 and no destructor — so releasing it to
@@ -84,6 +87,60 @@ class Data<Comparable, Hashable, Copying>
         _bytes = (u8*)0;
         _length = (u32)0;
         _capacity = (u32)0;
+        }
+
+    // `secret:` (#1605): a Data is secret when its buffer is a secret array
+    // (Memory.isSecretArray), which is wiped when it is freed. _secretMark
+    // moves a Data's bytes into one, wiping the buffer they leave; it is
+    // called when a Data is stored into a `secret:` variable. Growing a
+    // secret Data keeps it secret, and its slices and copies are secret too.
+    static void _secretMark(Data* d)
+        {
+#if !ARCH_6502
+        if (d == 0 || Memory.isSecretArray((pointer)d._bytes))
+            return;
+        u32 cap = d._capacity > (u32)0 ? d._capacity : (u32)1;
+        u8* fresh = Memory.secretBytes((u64)cap);
+        u8* old = d._bytes;
+        for (u32 i = (u32)0; i < d._length; i = i + (u32)1)
+            fresh[i] = old[i];
+        d._bytes = fresh;
+        d._capacity = cap;
+        if (old != (u8*)0)
+            {
+            Memory.wipe((pointer)old, (u64)d._length);
+            _data_bytes_free(old);
+            }
+#endif
+        }
+
+    // Whether d's bytes are secret (#1605). Static, so the class's vtable and
+    // layout are unchanged.
+    static bool _isSecret(Data* d)
+        {
+#if !ARCH_6502
+        return d != 0 && Memory.isSecretArray((pointer)d._bytes);
+#else
+        return false;
+#endif
+        }
+
+    // A secret Data holding len bytes from src, copied straight into secret
+    // storage (#1605).
+    static Data* _secretWithBytes(u8* src, u32 len)
+        {
+        Data* d = new Data();
+#if !ARCH_6502
+        u8* buf = Memory.secretBytes((u64)(len > (u32)0 ? len : (u32)1));
+#else
+        u8* buf = new u8[len];
+#endif
+        for (u32 i = (u32)0; i < len; i++)
+            buf[i] = src[i];
+        d._bytes = buf;
+        d._length = len;
+        d._capacity = len > (u32)0 ? len : (u32)1;
+        return d;
         }
 
     // Build from a source pointer + length, copying the bytes into
@@ -203,8 +260,14 @@ class Data<Comparable, Hashable, Copying>
             cap = next;
             }
 
-        u8* fresh = new u8[cap];
         u8* old = _bytes;
+        // A secret buffer grows into a secret one (#1605); the old one is
+        // wiped when it is freed below.
+#if !ARCH_6502
+        u8* fresh = Memory.isSecretArray((pointer)old) ? Memory.secretBytes((u64)cap) : new u8[cap];
+#else
+        u8* fresh = new u8[cap];
+#endif
         for (u32 i = (u32)0; i < _length; i = i + (u32)1)
             fresh[i] = old[i];
         _bytes = fresh;
@@ -394,6 +457,8 @@ class Data<Comparable, Hashable, Copying>
         u32 avail = _length - from;
         u32 n = (len < avail) ? len : avail;
         u8* b = _bytes;
+        if (Data._isSecret(self))
+            return Data._secretWithBytes(&b[from], n);   // a secret slice is secret (#1605)
         return Data.withBytes(&b[from], n);
         }
 
@@ -467,6 +532,12 @@ class Data<Comparable, Hashable, Copying>
             return false;
         u8* a = _bytes;
         u8* b = other._bytes;
+        // A secret on either side is compared in constant time (#1605): the
+        // time says nothing about where the first difference is.
+#if !ARCH_6502
+        if (Memory.isSecretArray((pointer)a) || Memory.isSecretArray((pointer)b))
+            return Memory.equal((pointer)a, (pointer)b, (u64)_length);
+#endif
         for (u32 i = (u32)0; i < _length; i++)
             {
             if (a[i] != b[i])
@@ -543,6 +614,8 @@ class Data<Comparable, Hashable, Copying>
     // buffer, so this duplicates it rather than sharing.
     Data* copy(void)
         {
+        if (Data._isSecret(self))
+            return Data._secretWithBytes(_bytes, _length);   // a secret copy is secret (#1605)
         return Data.withData(self);
         }
     }

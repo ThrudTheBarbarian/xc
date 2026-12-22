@@ -7576,6 +7576,10 @@ class ClassInfo
                 refOp(String.withCString("Release"), oldSlot);
                 }
             storeThrough(dstAddr, pv);
+            // An object assigned to a secret local moves into secret storage
+            // (#1605). As the reference.
+            if (isSecretName(lhs.name()))
+                emitSecretMark(pv, lhs.ty());
             // `b = a;` between structs is the same wholesale copy as
             // `S b = a;` — link words included, destination linked to nothing.
             relinkWeakSlotsAfterCopy(dstAddr, pty);
@@ -12291,6 +12295,9 @@ class ClassInfo
              && rhsIsBorrowed(ini) && isAnyClassPointer(ini.ty()))
                 refOp(String.withCString("Retain"), pv);
             storeThrough(a, pv);
+            // A secret local's object moves into secret storage (#1605).
+            if (n.hasSrc((u32)SRC_SECRET) && ini.kind() != (u16)nkBlock)
+                emitSecretMark(pv, n.op());
             // `S c = a;` of a struct that owns class references gives c a
             // second reference to each, as `c = a` does: retained here, since
             // c's scope exit releases them (#757). A struct a call made
@@ -18643,6 +18650,40 @@ class ClassInfo
     // address-taken), so the wipe clears the variable's only home; copies in
     // registers or spills made before that point are not reached. As the
     // reference's noteSecretLocal:type:.
+    // A value stored into a `secret:` local of class-pointer type (#1605):
+    // its class's static `_secretMark`, the first along the parents that has
+    // one, is called on it. As the reference's emitSecretMarkFor:astType:.
+    void emitSecretMark(IRValue* v, String* ty)
+        {
+        if (v == 0 || ty == 0 || ty.byteLength() < (u32)2 || ty.byteAt(ty.byteLength() - (u32)1) != (u8)'*')
+            return;
+        ClassInfo* first = classResolving(ty.substringBytes((u32)0, ty.byteLength() - (u32)1));
+        for (ClassInfo* ci = first; ci != 0; ci = ci.parent())
+            {
+            String* sn = String.withString(ci.name());
+            sn.appendCString("$_secretMark");
+            if (symbolNamed(sn) == (IRSymbol*)0)
+                continue;
+            IRValue* arg = v;
+            if (ci != first)
+                {
+                Array* bo = new Array();
+                bo.add((Object*)IROperand.useVal(v));
+                arg = emit(String.withCString("Bitcast"), ci.selfPtr(), bo);
+                }
+            IRInsn* c = IRInsn.with(String.withCString("Call"));
+            c.add(IROperand.sym(sn));
+            c.add(IROperand.useVal(arg));
+            c.add(IROperand.useVal(_mem));
+            IRValue* nm = new IRValue(String.withCString("Mem"));
+            c.setMemRes(nm);
+            c.setCc(String.withCString("CallConv::Standard"));
+            _blk.add(c);
+            _mem = nm;
+            return;
+            }
+        }
+
     // Whether `name` is a `secret:` local or parameter in scope now (#1605).
     // As the reference's isSecretLocalNamed:.
     bool isSecretName(String* name)
