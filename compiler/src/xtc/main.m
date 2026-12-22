@@ -13,6 +13,7 @@
 #  define getpid _getpid
 #else
 #  include <unistd.h>
+#  include <signal.h>
 #endif
 #import "XTCommandLineOptions.h"
 #import "XTApkWriter.h"
@@ -78,6 +79,40 @@ static void xtcRemoveTempDir(void) {
     [[NSFileManager defaultManager] removeItemAtPath:xtcTempDirPath error:NULL];
 }
 
+// The child tool running now (xcc-fe, a code generator, the linker), or 0.
+static volatile pid_t xtcChildPid = 0;
+
+// A signal that ends the process skips atexit, so a run stopped by Ctrl-C, a
+// job's timeout or a gate's kill left its directory behind (a compile of the
+// compiler leaves 300 MB there). On SIGINT, SIGTERM and SIGHUP the running
+// child is stopped too, the directory goes, and the signal is raised again
+// with its default action, so the exit status still says how the run ended.
+// The handler is a dispatch source's, so it runs as ordinary code, not inside
+// the signal. A signal ignored when we started (nohup) stays ignored.
+#if !defined(_WIN32)
+static void xtcCleanOnSignals(void) {
+    static const int sigs[] = { SIGINT, SIGTERM, SIGHUP };
+    static dispatch_source_t srcs[3];
+    for (int i = 0; i < 3; i++) {
+        int sig = sigs[i];
+        if (signal(sig, SIG_IGN) == SIG_IGN)
+            continue;
+        dispatch_source_t src = dispatch_source_create(DISPATCH_SOURCE_TYPE_SIGNAL, (uintptr_t)sig, 0,
+                                                       dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_HIGH, 0));
+        dispatch_source_set_event_handler(src, ^{
+            pid_t child = xtcChildPid;
+            if (child > 0)
+                kill(child, sig);
+            xtcRemoveTempDir();
+            signal(sig, SIG_DFL);
+            raise(sig);
+        });
+        dispatch_resume(src);
+        srcs[i] = src;
+    }
+}
+#endif
+
 // Where scratch directories go: $TMPDIR when it is set, as the port's
 // External.tempDir has it, else the system's. NSTemporaryDirectory alone
 // ignores $TMPDIR on macOS (it answers the per-user directory), so a test
@@ -105,6 +140,9 @@ static NSString *xtcTempDir(void) {
         dir = t;
         xtcTempDirPath = t;
         atexit(xtcRemoveTempDir);
+#if !defined(_WIN32)
+        xtcCleanOnSignals();
+#endif
     });
     return dir;
 }
@@ -215,7 +253,9 @@ static int runChildIn(NSString *exe, NSArray<NSString *> *args,
         return -1;
     }
     [t launch];
+    xtcChildPid = t.processIdentifier;
     [t waitUntilExit];
+    xtcChildPid = 0;
     return t.terminationStatus;
 }
 
