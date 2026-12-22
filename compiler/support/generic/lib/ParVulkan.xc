@@ -958,7 +958,7 @@ class ParVulkan
             ParDevice.residentMoved(ki, j);
         if (kj != (pointer)0)
             ParDevice.residentMoved(kj, i);
-        if (ParDevice.reporting())
+        if (ParDevice.reporting() && (ki != (pointer)0 || kj != (pointer)0))
             Log.info("par: a block kept on the GPU moves from binding %u to %u", j, i);
         }
 
@@ -2158,11 +2158,31 @@ class ParVulkan
             devs[i] = (u64)0;
             dmems[i] = (u64)0;
             }
+        // The length each array is held at: its run's extent, or (#862) the
+        // whole array for an output the run writes from its start but not to
+        // its end (b[0 .. N - 1), a stencil's boundary) when it may stay on
+        // the card. Kept whole, the slot holds all of it: the part past the
+        // run's writes is the device's copy of the host's, sent up below
+        // unless the slot already holds the array (kept from an earlier run,
+        // so the host has not touched it since: a host access fetches it).
+        i64 keepLen[49];
+        for (u32 i = (u32)0; i < l.nbuf && i < (u32)48; i = i + (u32)1)
+            {
+            keepLen[i] = l.bufLen[i];
+            pointer h = *(pointer*)(obj + l.bufOff[i]);
+            if (_discrete && l.bufOut[i] != (i64)0 && l.bufIn[i] == (i64)0 && h != (pointer)0
+                && ParDevice.simdBase(h) == h && ParDevice.residentFor(proto, hi - lo))
+                {
+                i64 span = Par.spanOf(h, (i64)1, true);
+                if (span > l.bufLen[i] && keepable(h, span))
+                    keepLen[i] = span;
+                }
+            }
         sizes[0] = l.size;
         u32 b = (u32)1;
         for (u32 i = (u32)0; i < l.nbuf; i = i + (u32)1)
             {
-            sizes[b] = l.bufLen[i];
+            sizes[b] = keepLen[i];
             b = b + (u32)1;
             }
         for (u32 i = (u32)0; i < l.nglob; i = i + (u32)1)
@@ -2208,7 +2228,7 @@ class ParVulkan
                 {
                 pointer want = *(pointer*)(obj + l.bufOff[i - (u32)1]);
                 if (want == (pointer)0 || ParDevice.residentIn(gParVkOwner, i) == want
-                    || ParDevice.residentBytes(want) != l.bufLen[i - (u32)1])
+                    || ParDevice.residentBytes(want) != keepLen[i - (u32)1])
                     continue;
                 for (u32 j = (u32)1; j < (u32)49; j = j + (u32)1)
                     if (j != i && ParDevice.residentIn(gParVkOwner, j) == want)
@@ -2221,7 +2241,7 @@ class ParVulkan
             for (u32 i = (u32)0; i < nb; i = i + (u32)1)
                 {
                 pointer want = i >= (u32)1 && i <= l.nbuf ? *(pointer*)(obj + l.bufOff[i - (u32)1]) : (pointer)0;
-                i64 wlen = want != (pointer)0 ? l.bufLen[i - (u32)1] : (i64)0;
+                i64 wlen = want != (pointer)0 ? keepLen[i - (u32)1] : (i64)0;
                 pointer kept = ParDevice.residentIn(gParVkOwner, i);
                 if (kept != (pointer)0 && (kept != want || ParDevice.residentBytes(kept) != wlen))
                     ParDevice.fetchResident(kept, false);
@@ -2232,6 +2252,71 @@ class ParVulkan
                 if (want != (pointer)0 && ParDevice.residentIn(gParVkOwner, i) == want)
                     ParDevice.residentTouch(want);
                 }
+        // Clean device copies (#862): a slot holding an input the host has
+        // not written since it went up (its generation unchanged; the host's
+        // first write since faults and moves it) is a copy of the host's that
+        // costs nothing to keep or to drop. One this run binds that is in
+        // another slot comes to its own; one in a slot this run binds to
+        // something else moves to a slot no binding of this run uses, instead
+        // of being overwritten. Two blocks run in turn bound each other's
+        // arrays at the same slots, so an input neither wrote was sent up
+        // again every run (a chain's, 64 MB a block at 16M elements).
+        if (_discrete)
+            {
+            for (u32 i = (u32)1; i < nb && i <= l.nbuf; i = i + (u32)1)
+                {
+                pointer h = *(pointer*)(obj + l.bufOff[i - (u32)1]);
+                i64 len = l.bufLen[i - (u32)1];
+                if (l.bufIn[i - (u32)1] == (i64)0 || h == (pointer)0 || len < (i64)65536)
+                    continue;
+                i64 gen = ParDevice.generation(h);
+                if (gen == (i64)-1 || (gParVkUpHost[i] == h && gParVkUpLen[i] == len && gParVkUpGen[i] == gen))
+                    continue;
+                for (u32 j = (u32)1; j < (u32)49; j = j + (u32)1)
+                    if (j != i && gParVkUpHost[j] == h && gParVkUpLen[j] == len && gParVkUpGen[j] == gen
+                        && (gParVkOwner == (Object*)0 || ParDevice.residentIn(gParVkOwner, j) == (pointer)0))
+                        {
+                        ParVulkan.swapSlots(i, j);
+                        if (ParDevice.reporting())
+                            Log.info("par: a clean copy on the GPU moves from binding %u to %u", j, i);
+                        break;
+                        }
+                }
+            for (u32 i = (u32)1; i < nb; i = i + (u32)1)
+                {
+                pointer x = gParVkUpHost[i];
+                pointer want = i <= l.nbuf ? *(pointer*)(obj + l.bufOff[i - (u32)1]) : (pointer)0;
+                if (x == (pointer)0 || x == want || gParVkUpGen[i] == (i64)-1 || gParVkUpGen[i] != ParDevice.generation(x)
+                    || (gParVkOwner != (Object*)0 && ParDevice.residentIn(gParVkOwner, i) != (pointer)0))
+                    continue;
+                // The spare slot it goes to: one holding no copy worth keeping
+                // (none, or one the host has written since), best one whose
+                // buffers already hold what this run binds at i, so this slot
+                // takes them and nothing is allocated; else an empty one.
+                u32 to = (u32)49;
+                u32 empty = (u32)49;
+                for (u32 j = nb; j < (u32)49 && to == (u32)49; j = j + (u32)1)
+                    {
+                    if (gParVkOwner != (Object*)0 && ParDevice.residentIn(gParVkOwner, j) != (pointer)0)
+                        continue;
+                    pointer y = gParVkUpHost[j];
+                    if (y != (pointer)0 && gParVkUpGen[j] != (i64)-1 && gParVkUpGen[j] == ParDevice.generation(y))
+                        continue;
+                    if (gParVkCap[j] >= sizes[i])
+                        to = j;
+                    else if (empty == (u32)49)
+                        empty = j;
+                    }
+                if (to == (u32)49)
+                    to = empty;
+                if (to < (u32)49)
+                    {
+                    ParVulkan.swapSlots(i, to);
+                    if (ParDevice.reporting())
+                        Log.info("par: a clean copy on the GPU set aside from binding %u to %u", i, to);
+                    }
+                }
+            }
         bool ok = true;
         for (u32 i = (u32)0; i < nb && ok; i = i + (u32)1)
             {
@@ -2294,11 +2379,13 @@ class ParVulkan
         bool send[49];
         bool back[49];
         bool keep[49];      // kept on the device after the run (#1444)
+        i64 upOff[49];      // where a slot's copy up starts (a kept-whole output sends only its tail)
         for (u32 i = (u32)0; i < nb; i = i + (u32)1)
             {
             send[i] = true;
             back[i] = true;
             keep[i] = false;
+            upOff[i] = (i64)0;
             }
         if (ok)
             {
@@ -2340,6 +2427,14 @@ class ParVulkan
                         if (ParDevice.reporting())
                             Log.info("par: %ld bytes already on the GPU, unchanged since", len);
                         }
+                    else if (whole && isBuf && keepLen[i] > len)
+                        {
+                        // Held whole (above): the part past the run's writes
+                        // goes up from the host, the rest the kernel writes.
+                        i64 from = len & (i64)-4;
+                        memcpy((pointer)((u64)maps[b] + (u64)from), (pointer)((u64)h + (u64)from), (u64)(keepLen[i] - from));
+                        upOff[b] = from;
+                        }
                     else if (whole)
                         send[b] = !_discrete;
                     if (send[b] && !whole)
@@ -2367,7 +2462,7 @@ class ParVulkan
                     u32 kb = (u32)1 + i;
                     pointer h = *(pointer*)(obj + l.bufOff[i]);
                     if (l.bufIn[i] == (i64)0 && (pointer)maps[kb] != h && ParDevice.simdBase(h) == h
-                        && keepable(h, l.bufLen[i]) && ParDevice.residentFor(proto, hi - lo))
+                        && keepable(h, keepLen[i]) && ParDevice.residentFor(proto, hi - lo))
                         {
                         keep[kb] = true;
                         back[kb] = false;
@@ -2496,9 +2591,9 @@ class ParVulkan
                         {
                         if (!send[i])
                             continue;
-                        _vk64(&cr[0], (u32)0, (u64)0);
-                        _vk64(&cr[0], (u32)8, (u64)0);
-                        _vk64(&cr[0], (u32)16, (u64)sizes[i]);
+                        _vk64(&cr[0], (u32)0, (u64)upOff[i]);
+                        _vk64(&cr[0], (u32)8, (u64)upOff[i]);
+                        _vk64(&cr[0], (u32)16, (u64)(sizes[i] - upOff[i]));
                         _copy(cb, bufs[i], devs[i], (u32)1, (pointer)&cr[0]);
                         }
                     _vk32(&mb[0], (u32)16, (u32)0x1000);
