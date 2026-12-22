@@ -73,6 +73,21 @@ i32 xadd(i32 v);
 i32 csum(i32 n);
 i32 main(void) { Stdio.printf("%d %d\n", csum(20), xadd(1)); return 0; }
 XC
+# A C file first and no xc file: without a shared runtime the C file's xcc
+# half carries it and the C++ file is compiled whole, and its throw must
+# still find its handler (#1841: its frame table was never registered).
+cat > "$W/f.cpp" <<'CPP'
+#include <cstdio>
+extern "C" int csum(int);
+static int check(int v) { if (v < 0) throw v; return v; }
+int main()
+{
+    int r = 0;
+    try { check(-3); } catch (int e) { r = e; }
+    std::printf("%d %d\n", csum(10), r);
+    return 0;
+}
+CPP
 # line <label> <target> <home> <runner> <want> <sources...>: built for the
 # target against the home, run by the runner (none: built only).
 line() {
@@ -88,11 +103,6 @@ line() {
     fi
     [ "$run" = none ] && return
     out=$($run "$d" 2>&1 | tr -d '\r')
-    # x86-64 Linux with the runtime in the objects: a C++ throw finds no
-    # handler (#1841). Said, not failed, until that is fixed.
-    if [ "$label" = x86_64-without ] && [ "$out" != "$want" ] && echo "$out" | grep -q "terminate called"; then
-        echo "KNOWN $label: a C++ throw aborts (#1841)"; return
-    fi
     [ "$out" = "$want" ] || { echo "FAIL $label: printed '$out'"; fail=1; }
 }
 run_native() { ( cd "$1" && LD_LIBRARY_PATH=. ./prog ); }
@@ -116,12 +126,14 @@ for state in without with; do
         line "host-$state" $host "$h" run_native "$want" "$W/a.cpp" "$W/b.c" "$W/c.xc"
         line "host-two-c-main-$state" $host "$h" run_native "190 42 21" "$W/m.c" "$W/b.c" "$W/c.xc" "$W/d.xc"
         line "host-two-xc-main-$state" $host "$h" run_native "190 42" "$W/c.xc" "$W/e.xc" "$W/b.c"
+        line "host-c-first-$state" $host "$h" run_native "45 -3" "$W/b.c" "$W/f.cpp"
     fi
     if [ "$host" != x86_64 ]; then
         HOST=${XTC_X86_HOST:-${XTC_LINUX_HOST:-}}
         if [ -n "$HOST" ] && ssh -o ConnectTimeout=8 -o BatchMode=yes "$HOST" true 2>/dev/null; then
             if [ $state = with ]; then h=$(homefor x86_64); X86LIB=$(rowlib x86_64); else h=$(homewithout x86_64); X86LIB=; fi
             line "x86_64-$state" x86_64 "$h" run_x86 "$want" "$W/a.cpp" "$W/b.c" "$W/c.xc"
+            line "x86_64-c-first-$state" x86_64 "$h" run_x86 "45 -3" "$W/b.c" "$W/f.cpp"
         else
             [ $state = without ] && echo "mixed-cxx-main: no x86-64 host reachable, x86_64 skipped"
         fi
