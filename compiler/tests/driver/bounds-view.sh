@@ -44,11 +44,14 @@ fail=0
 for XC in ${XC:-bin/$PLAT/xcc-xc bin/$PLAT/xcc}; do
     [ -x "$XC" ] || continue
     for m in -fbounds-check -fbounds-check=light; do
-        "$XC" -q -O2 $m -H . -o "$W/a" "$W/u8view.xc" > "$W/o" 2>&1 || { echo "FAIL $XC $m: u8view does not build"; head -3 "$W/o"; fail=1; continue; }
-        got=$("$W/a" 2>&1 < /dev/null); rc=$?
+        # A program of its own per compiler and mode: a signed Mach-O rebuilt
+        # at a path that has run can be killed at launch (status 137).
+        t="$W/$(basename "$XC")${m#-fbounds-check}"
+        "$XC" -q -O2 $m -H . -o "$t-a" "$W/u8view.xc" > "$W/o" 2>&1 || { echo "FAIL $XC $m: u8view does not build"; head -3 "$W/o"; fail=1; continue; }
+        got=$("$t-a" 2>&1 < /dev/null); rc=$?
         [ $rc = 0 ] && [ "$got" = "ok 0" ] || { echo "FAIL $XC $m: a u8 view of a u64 block (status $rc): $(echo "$got" | head -3 | tr '\n' ' ')"; fail=1; }
-        "$XC" -q -O2 $m -H . -o "$W/b" "$W/u64view.xc" > "$W/o" 2>&1 || { echo "FAIL $XC $m: u64view does not build"; head -3 "$W/o"; fail=1; continue; }
-        "$W/b" > "$W/r" 2>&1 < /dev/null; rc=$?
+        "$XC" -q -O2 $m -H . -o "$t-b" "$W/u64view.xc" > "$W/o" 2>&1 || { echo "FAIL $XC $m: u64view does not build"; head -3 "$W/o"; fail=1; continue; }
+        "$t-b" > "$W/r" 2>&1 < /dev/null; rc=$?
         if [ $rc != 134 ] || ! grep -q 'out-of-bounds' "$W/r" || [ "$(head -1 "$W/r")" != "two words: 144680345676153346" ] || grep -q '^after' "$W/r"; then
             echo "FAIL $XC $m: a u64 view of a 20-byte block (status $rc): $(head -3 "$W/r" | tr '\n' ' ')"; fail=1
         fi
