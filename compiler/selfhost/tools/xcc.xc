@@ -918,6 +918,50 @@ bool programIsPureXc(DriverOptions* d)
 // library (Mach-O: an LC_RPATH to its directory). A program that imports
 // none of them is as before; with no library built, the runtime's files are
 // compiled in as source.
+// Whether a link keeps the runtime its own rather than importing this
+// target's shared libRuntime: the decision resolveRuntimeLib makes, and the
+// one a several-source build asks of the object link it ends in
+// (linkSharesRuntime), so the two cannot disagree (#1838). `objectLink`: the
+// link takes xcc objects.
+bool runtimeKeptOwn(DriverOptions* d, bool objectLink)
+{
+    // XCC_NO_RUNTIME_LIB=1 as --no-runtime-lib: the build of the tools an
+    // archive ships, which must not name this tree's libRuntime.
+    if (Platform.env(String.withCString("XCC_NO_RUNTIME_LIB")).equals(String.withCString("1"))) return true;
+    if (d.noRuntimeLib() || d.caps().staticLink() || d.targetRow() == (TargetRow*)0) return true;
+    // An android image the NDK links (--no-self-host) keeps the runtime its own:
+    // lld cannot read the DT_NEEDED entries of an ELF image xcc wrote, which has
+    // no .dynsym section header to name its string table (#1642).
+    if (isAndroid(d) && d.caps().noSelfHost()) return true;
+    // An image that links an xcc object or archive (-Wl,x.o, -Xlinker liby.a,
+    // $XTC_LDFLAGS) keeps the runtime its own, as before: an xcc -c object
+    // reads the canary guard and the runtime's data directly, which the
+    // rewrite of the program's text cannot reach. One that names none of the
+    // runtime's symbols (a C or Objective-C shim) does not decide it: a
+    // library that kept its own runtime for such a shim gave its clients a
+    // second span table, and their par blocks ran serially (#453). As the
+    // reference.
+    Array* li = d.linkInputs();
+    for (u32 i = (u32)0; li != (Array*)0 && i < li.count(); i = i + (u32)1) {
+        String* t = (String*)li.get(i);
+        if ((t.hasSuffix(String.withCString(".o")) || t.hasSuffix(String.withCString(".a"))) && namesRuntime(t)) return true;
+    }
+    // An xc file's x86-64 -c object is compiled without it: it carries the
+    // classes it uses and reads the guard directly, so the dynamic and the
+    // -static object link can both take it. Such an object link keeps the
+    // runtime its own; a C or C++ object's xcc half reads the guard through
+    // the GOT, compiled for the library, and its link takes it. An -flto link
+    // compiles the program again and takes it as a build from source does.
+    if (isX86_64(d) && d.compileOnly() && d.fe().input() != (String*)0
+        && Languages.forFile(d.fe().input()) == (LanguageRow*)0 && !gXcSharedRuntime) return true;
+    if (!d.lto() && isX86_64(d) && objectsReadGuardDirectly(d)) return true;
+    // A win64 object link (-flto too) keeps the runtime its own: an xcc -c
+    // object reads the guard and the runtime's data directly, and the link
+    // records no DLL dependency for its objects yet.
+    if (isWin64(d) && objectLink) return true;
+    return false;
+}
+
 void resolveRuntimeLib(DriverOptions* d)
 {
     String* root = supportRoot(d.fe());
@@ -944,40 +988,7 @@ void resolveRuntimeLib(DriverOptions* d)
         }
         return;
     }
-    // XCC_NO_RUNTIME_LIB=1 as --no-runtime-lib: the build of the tools an
-    // archive ships, which must not name this tree's libRuntime.
-    if (Platform.env(String.withCString("XCC_NO_RUNTIME_LIB")).equals(String.withCString("1"))) return;
-    if (d.noRuntimeLib() || d.caps().staticLink() || d.targetRow() == (TargetRow*)0) return;
-    // An android image the NDK links (--no-self-host) keeps the runtime its own:
-    // lld cannot read the DT_NEEDED entries of an ELF image xcc wrote, which has
-    // no .dynsym section header to name its string table (#1642).
-    if (isAndroid(d) && d.caps().noSelfHost()) return;
-    // An image that links an xcc object or archive (-Wl,x.o, -Xlinker liby.a,
-    // $XTC_LDFLAGS) keeps the runtime its own, as before: an xcc -c object
-    // reads the canary guard and the runtime's data directly, which the
-    // rewrite of the program's text cannot reach. One that names none of the
-    // runtime's symbols (a C or Objective-C shim) does not decide it: a
-    // library that kept its own runtime for such a shim gave its clients a
-    // second span table, and their par blocks ran serially (#453). As the
-    // reference.
-    Array* li = d.linkInputs();
-    for (u32 i = (u32)0; li != (Array*)0 && i < li.count(); i = i + (u32)1) {
-        String* t = (String*)li.get(i);
-        if ((t.hasSuffix(String.withCString(".o")) || t.hasSuffix(String.withCString(".a"))) && namesRuntime(t)) return;
-    }
-    // An xc file's x86-64 -c object is compiled without it: it carries the
-    // classes it uses and reads the guard directly, so the dynamic and the
-    // -static object link can both take it. Such an object link keeps the
-    // runtime its own; a C or C++ object's xcc half reads the guard through
-    // the GOT, compiled for the library, and its link takes it. An -flto link
-    // compiles the program again and takes it as a build from source does.
-    if (isX86_64(d) && d.compileOnly() && d.fe().input() != (String*)0
-        && Languages.forFile(d.fe().input()) == (LanguageRow*)0 && !gXcSharedRuntime) return;
-    if (!d.lto() && isX86_64(d) && objectsReadGuardDirectly(d)) return;
-    // A win64 object link (-flto too) keeps the runtime its own: an xcc -c
-    // object reads the guard and the runtime's data directly, and the link
-    // records no DLL dependency for its objects yet.
-    if (isWin64(d) && d.objectInputs().count() > (u32)0) return;
+    if (runtimeKeptOwn(d, d.objectInputs().count() > (u32)0)) return;
     // A C or C++ program takes it too (2026-11-14): its xc half's objects
     // then share one runtime, so a program of several C/C++ objects has one.
     String* dir = String.withString(root);
@@ -7218,15 +7229,17 @@ i32 wasmMultiSourceBuild(DriverOptions* d, Array* srcs, Array* flags, String* ou
     return External.run(argv);
 }
 
-// Whether this program's link takes a shared libRuntime: the checks
-// resolveRuntimeLib makes, without what it sets. Without one, each object a
-// several-source build makes from xc or from a C or C++ file's xcc half
-// carries a runtime of its own, pruned to what it uses, and their class
-// tables differ under the same names (#1555).
+// Whether the object link a several-source build ends in takes a shared
+// libRuntime: runtimeKeptOwn's answer for an object link, as resolveRuntimeLib
+// gives it at that link, and the library there. Without one, each object the
+// build makes from xc or from a C or C++ file's xcc half carries a runtime of
+// its own, pruned to what it uses, and their class tables differ under the
+// same names (#1555). A win64 object link keeps the runtime its own whether
+// or not this tree has a libRuntime.dll; asking whether the file exists left
+// the class-name root to a DLL that link never imports (#1838).
 bool linkSharesRuntime(DriverOptions* d)
 {
-    if (Platform.env(String.withCString("XCC_NO_RUNTIME_LIB")).equals(String.withCString("1"))) return false;
-    if (d.noRuntimeLib() || d.caps().staticLink() || d.targetRow() == (TargetRow*)0) return false;
+    if (runtimeKeptOwn(d, true)) return false;
     String* root = supportRoot(d.fe());
     if (root == (String*)0) return false;
     Array* exts = d.targetRow().libExts();
@@ -7586,7 +7599,8 @@ void xccMain(void)
         d.fe().setLibraryBuild(true);
     // Without a shared libRuntime nothing else defines the class-name root
     // (`_xtc_class_new`) the object's runtime calls, so the one xc file of a
-    // line with C or C++ files defines it, wherever `main` is.
+    // line with C or C++ files defines it, wherever `main` is. Asked of the
+    // object link the line ends in, as that link decides it (#1838).
     if (gXcClosedWorld && d.compileOnly() && !linkSharesRuntime(d))
         d.fe().setClassRoot(true);
     // …or, of a line with several xc files, the one that carries the runtime
