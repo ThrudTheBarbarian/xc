@@ -28,10 +28,10 @@
 // directory named `generic` has to mean "works everywhere" or it means nothing,
 // and a reader picking a class out of it should not have to check.
 //
-// There is deliberately no stub in generic/lib. A missing-class error naming
-// the file is a better outcome than a class that exists, compiles, and does
-// nothing — the caller wanted a bulk fill, and silence would be the one
-// response that cannot be right.
+// generic/lib has a Memory.xc of its own with the two methods every target
+// has, wipe and equal (#1605); this file shadows it on xt6502, so it carries
+// them too, at the end. The fill primitives stay xt6502-only: a missing-method
+// error is a better outcome elsewhere than a bulk fill that does nothing.
 //
 // Static class. Two API entry points:
 //
@@ -507,5 +507,25 @@ class Memory
         _mm_done:
         }
         return;
+        }
+
+    // wipe and equal, as generic/lib/Memory.xc has them (#1605): a wipe whose
+    // stores the optimiser keeps, and a comparison whose time depends on the
+    // length alone. Both `:constantTime`.
+    static void wipe(pointer p, u64 n) : constantTime
+        {
+        u8* b = (u8*)p;
+        for (u64 i = (u64)0; i < n; i = i + (u64)1)
+            b[i] = (u8)0;
+        }
+
+    static bool equal(pointer a, pointer b, u64 n) : constantTime
+        {
+        u8* x = (u8*)a;
+        u8* y = (u8*)b;
+        u8 diff = (u8)0;
+        for (u64 i = (u64)0; i < n; i = i + (u64)1)
+            diff = diff | (x[i] ^ y[i]);
+        return diff == (u8)0;
         }
     }

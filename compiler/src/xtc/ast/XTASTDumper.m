@@ -466,10 +466,12 @@ static NSString* semaAnnotation(XTASTNode* node)
             [rets appendString:typeName(t)];
             }
         // The operator pattern prints only when written, so other dumps are unchanged.
-        [self line:[NSString stringWithFormat:@"FunctionDecl name=%@ ret=%@ varargs=%d throws=%d%@",
+        // `secretResult` prints only when set (#1605), so other dumps are unchanged.
+        [self line:[NSString stringWithFormat:@"FunctionDecl name=%@ ret=%@ varargs=%d throws=%d%@%@",
                                               esc(n.funcName), rets.length ? rets : @"-", n.isVarArgs ? 1 : 0,
                                               n.throwsError ? 1 : 0,
-                                              operatorField(n.operatorShape, n.operatorOperands, n.operatorPrecedence)]
+                                              operatorField(n.operatorShape, n.operatorOperands, n.operatorPrecedence),
+                                              n.isSecretResult ? @" secretResult=1" : @""]
               into:out
             indent:ind];
         [self emitChildren:n.parameters into:out indent:ind + 1];
@@ -479,8 +481,8 @@ static NSString* semaAnnotation(XTASTNode* node)
     case XTASTNodeKindParam:
         {
         XTParamNode* n = (XTParamNode*)node;
-        [self line:[NSString stringWithFormat:@"Param name=%@ type=%@",
-                                              esc(n.paramName), typeName(n.paramType)]
+        [self line:[NSString stringWithFormat:@"Param name=%@ type=%@%@",
+                                              esc(n.paramName), typeName(n.paramType), n.isSecret ? @" secret=1" : @""]
               into:out
             indent:ind];
         break;
@@ -489,10 +491,10 @@ static NSString* semaAnnotation(XTASTNode* node)
         {
         XTVariableDeclNode* n = (XTVariableDeclNode*)node;
         [self line:[NSString stringWithFormat:
-                                 @"VariableDecl name=%@ type=%@ static=%d global=%d extern=%d volatile=%d register=%d",
+                                 @"VariableDecl name=%@ type=%@ static=%d global=%d extern=%d volatile=%d register=%d%@",
                                  esc(n.varName), typeName(n.declaredType), n.isStatic ? 1 : 0,
                                  n.isGlobal ? 1 : 0, n.isExternalGlobal ? 1 : 0, n.isVolatile ? 1 : 0,
-                                 n.isRegister ? 1 : 0]
+                                 n.isRegister ? 1 : 0, n.isSecret ? @" secret=1" : @""]
               into:out
             indent:ind];
         [self emit:n.initialiser into:out indent:ind + 1];
@@ -587,7 +589,8 @@ static NSString* semaAnnotation(XTASTNode* node)
                                  n.isFinal ? 1 : 0,
                                  [(n.sinceVersion.length
                                        ? [NSString stringWithFormat:@" since=%@", n.sinceVersion]
-                                       : @"") stringByAppendingString:operatorField(n.operatorShape, n.operatorOperands, n.operatorPrecedence)]]
+                                       : @"") stringByAppendingString:[operatorField(n.operatorShape, n.operatorOperands, n.operatorPrecedence)
+                                                                          stringByAppendingString:n.isSecretResult ? @" secretResult=1" : @""]]]
               into:out
             indent:ind];
         [self emitChildren:n.parameters into:out indent:ind + 1];
