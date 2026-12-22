@@ -141,6 +141,30 @@ Data* tag = key.subdata(0, 16);        // secret as well
 
 Not on xt6502, which has no secret arrays.
 
+This works whatever the variable's type: a `Data` or `String` stored into a
+`secret:` local or field typed `Object*`, or as one of their protocols, is
+found at run time and moved all the same.
+
+### Secret fields
+
+`Data` and `String`, the library classes that hold bytes, are moved into
+secret storage automatically. A class of your own protects what it holds by
+declaring those fields `secret:`:
+
+```c
+class Credentials
+{
+    secret: u8 salt[16];
+    secret: Data* passwordHash;
+    String* userName;
+}
+```
+
+A `secret:` field is wiped when its object is freed, by the class's dealloc,
+after the fields it owns are released. An object stored into a secret field
+(`passwordHash = h`, or `c.passwordHash = h`) is moved into secret storage as
+it would be in a secret local.
+
 ## Random bytes
 
 `SecureRandom` takes bytes from the operating system's random source, never

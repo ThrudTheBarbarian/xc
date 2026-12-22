@@ -7225,6 +7225,10 @@ class ClassInfo
             // after its receiver has died.
             if (isBoundSig(stripQual(ft)) && !isWidenedFn(n.kid((u32)1)))
                 registerBoundPair(fa, mv, ft);
+            // An object stored into a secret ivar moves into secret storage
+            // (#1605). As the reference.
+            if (ci != 0 && isSecretIvarIn(ci, lhs.name()))
+                emitSecretMark(mv, lhs.ty());
             return mv;
             }
         // `a[i] op= x` / `@p op= x` — compound-assign through an ADDRESS. As
@@ -7535,6 +7539,10 @@ class ClassInfo
             // Re-pointing one drops the old entry first.
             if (isBoundSig(stripQual(ity)) && !isWidenedFn(n.kid((u32)1)))
                 registerBoundPair(fa, iv, ity);
+            // An object stored into a secret ivar moves into secret storage
+            // (#1605). As the reference.
+            if (isSecretIvarIn(_curClass, lhs.name()))
+                emitSecretMark(iv, ity);
             return iv;
             }
         // A pinned local is written through its slot: the value never becomes
@@ -18579,6 +18587,34 @@ class ClassInfo
             IRValue* fa = fieldAddr(_self, slot, ptrTo(irType(ty)));
             refOp(String.withCString("Release"), loadThrough(fa, ty));
             }
+        // `secret:` ivars (#1605): wiped after the releases, in field-index
+        // order. An instance held by value is left to its own class. As the
+        // reference.
+        for (u32 i = (u32)0; i < names.count(); i = i + (u32)1)
+            {
+            String* nm = (String*)names.get(i);
+            if (!secretIvar(_curClass.decl(), nm))
+                continue;
+            String* ty = (String*)_curClass.ivarType().get((Hashable*)nm);
+            u32 w = sizeOf(ty);
+            if (ty == 0 || w == (u32)0 || valueIvarClass(ty) != 0)
+                continue;
+            u32 slot = ((Number*)_curClass.ivarIndex().get((Hashable*)nm)).asU32();
+            IRValue* fa = fieldAddr(_self, slot, ptrTo(irType(ty)));
+            Array* co = new Array();
+            co.add((Object*)IROperand.immI((i32)w, String.withCString("U64")));
+            IRValue* n = emit(String.withCString("Const"), String.withCString("U64"), co);
+            IRInsn* c = IRInsn.with(String.withCString("Call"));
+            c.add(IROperand.sym(runtimeHelper(String.withCString("Memory$wipe"))));
+            c.add(IROperand.useVal(fa));
+            c.add(IROperand.useVal(n));
+            c.add(IROperand.useVal(_mem));
+            IRValue* nmem = new IRValue(String.withCString("Mem"));
+            c.setMemRes(nmem);
+            c.setCc(String.withCString("CallConv::Standard"));
+            _blk.add(c);
+            _mem = nmem;
+            }
         // The SUPER-CHAIN, after this class's own teardown: child before
         // parent. The ancestor's dealloc releases its own ivars and chains
         // further up, so the whole hierarchy comes apart exactly once — and
@@ -18657,6 +18693,8 @@ class ClassInfo
         {
         if (v == 0 || ty == 0 || ty.byteLength() < (u32)2 || ty.byteAt(ty.byteLength() - (u32)1) != (u8)'*')
             return;
+        if (!isAnyClassPointer(ty))
+            return;
         ClassInfo* first = classResolving(ty.substringBytes((u32)0, ty.byteLength() - (u32)1));
         for (ClassInfo* ci = first; ci != 0; ci = ci.parent())
             {
@@ -18681,6 +18719,21 @@ class ClassInfo
             _blk.add(c);
             _mem = nm;
             return;
+            }
+        // No hook on the way: the object may still be a Data or a String
+        // behind Object*, a protocol or another class, so the run-time check
+        // decides. As the reference.
+        if (isAnyClassPointer(ty))
+            {
+            IRInsn* c = IRInsn.with(String.withCString("Call"));
+            c.add(IROperand.sym(runtimeHelper(String.withCString("_xtSecretMarkObject"))));
+            c.add(IROperand.useVal(v));
+            c.add(IROperand.useVal(_mem));
+            IRValue* nm = new IRValue(String.withCString("Mem"));
+            c.setMemRes(nm);
+            c.setCc(String.withCString("CallConv::Standard"));
+            _blk.add(c);
+            _mem = nm;
             }
         }
 
@@ -19929,6 +19982,12 @@ class ClassInfo
             Node* iv = cls.kid(i);
             if (iv.kind() != (u16)nkVariableDecl || iv.hasFlag((u32)NF_STATIC))
                 continue;
+            // A `secret:` ivar is wiped by the dealloc (#1605).
+            if (iv.hasSrc((u32)SRC_SECRET))
+                {
+                ownsStrong = true;
+                break;
+                }
             if (isClassPointer(iv.op()) || isClassPtrArray(iv.op()))
                 {
                 ownsStrong = true;
@@ -19997,6 +20056,28 @@ class ClassInfo
         // every dealloc's exit path emits anyway — writing it here as well
         // released each ivar twice.
         finishFunction();
+        }
+
+    // Whether `name` is a `secret:` ivar of ci or one of its parents (#1605).
+    // As the reference's isSecretIvar:inClass:.
+    bool isSecretIvarIn(ClassInfo* ci, String* name)
+        {
+        for (ClassInfo* c = ci; c != 0 && name != 0; c = c.parent())
+            if (c.decl() != (Node*)0 && secretIvar(c.decl(), name))
+                return true;
+        return false;
+        }
+
+    // Whether cls declares `name` as a `secret:`, non-static ivar (#1605).
+    bool secretIvar(Node* cls, String* name)
+        {
+        for (u32 i = (u32)0; i < cls.kidCount(); i = i + (u32)1)
+            {
+            Node* iv = cls.kid(i);
+            if (iv.kind() == (u16)nkVariableDecl && iv.name().equals(name))
+                return iv.hasSrc((u32)SRC_SECRET) && !iv.hasFlag((u32)NF_STATIC);
+            }
+        return false;
         }
 
     bool declaresIvar(Node* cls, String* name)
