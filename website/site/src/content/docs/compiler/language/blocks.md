@@ -137,6 +137,21 @@ pointer q = dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0);
 dispatch_async(q, block void(void) { Stdio.printf("on a queue thread\n"); });
 ```
 
+On macOS, `#import "XPC.xc"` does the same for XPC, the system's messages
+between processes: a connection's event handler and a reply handler are xc
+blocks. iOS has no XPC services of a program's own, so XPC.xc is refused
+there.
+
+```c
+#import "XPC.xc"
+
+xpc_connection_set_event_handler(c, block void(pointer event) {
+    if (xpc_get_type(event) == XPC_TYPE_DICTIONARY)
+        Stdio.printf("a = %lld\n", xpc_dictionary_get_int64(event, "a"));
+});
+xpc_connection_activate(c);
+```
+
 The rest of this section is for declaring such a C function yourself.
 
 Apple's C APIs (Dispatch, XPC, Security and others) take blocks in the

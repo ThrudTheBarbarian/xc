@@ -46,6 +46,10 @@ Everything since 1.1.
 
 ### Added
 
+- **`XPC.xc`: XPC on macOS** (#1792). Generated from the system's
+  `<xpc/xpc.h>`, as `Dispatch.xc` is, so connections, messages, endpoints and
+  their constants are declared as the header has them, and every handler is
+  an xc block.
 - **`cblock`: xc blocks for C APIs that take blocks** (#1792). A C function
   declared with a parameter such as `cblock work void(void)` takes an
   ordinary xc block, and xcc passes it in the Blocks ABI that Dispatch, XPC
