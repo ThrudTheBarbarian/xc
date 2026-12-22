@@ -120,6 +120,27 @@ delete key;                            // the 32 bytes are zeroed first
 Arrays of 1-, 2-, 4-, 8- and 16-byte numbers are secret arrays; an array of
 anything else made this way is an ordinary one.
 
+### Secret Data and String
+
+A `Data` or `String` stored into a `secret:` local, by its initialiser or by
+an assignment, moves its bytes into a secret array and wipes the buffer they
+leave. From then on:
+
+- growing it (appending) keeps its bytes secret, and the buffer it outgrows
+  is wiped;
+- its slices and copies (`subdata`, `substringBytes`, `copy`) are secret too,
+  so taking an unmarked copy of a secret is never silent;
+- comparing it with `equals` takes the same time wherever the first
+  difference is;
+- when it is freed, its bytes are wiped.
+
+```c
+secret: Data* key = KeyStore.load(String.withCString("relay-key"));
+Data* tag = key.subdata(0, 16);        // secret as well
+```
+
+Not on xt6502, which has no secret arrays.
+
 ## Random bytes
 
 `SecureRandom` takes bytes from the operating system's random source, never
