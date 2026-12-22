@@ -7846,6 +7846,10 @@ static XTIROpcode binaryOpcodeFor(XTBinaryOp op, XTType* resolvedType, BOOL* isC
                 [self emitRelease:oldVal];
                 }
             [self emitStore:addr value:rhsVal];
+            // An object assigned to a secret local moves into secret storage
+            // (#1605).
+            if ([self isSecretLocalNamed:lhs.identName])
+                [self emitSecretMarkFor:rhsVal astType:node.lhs.resolvedType];
             // `b = a;` between structs is the same wholesale copy as `S b = a;`
             // — link words included, destination linked to nothing.
             [self relinkWeakSlotsAfterCopyAt:addr astType:node.lhs.resolvedType];
@@ -17476,6 +17480,35 @@ static void asmClobberWarn(XTDiagnosticEngine* diag, NSString* text, XTAsmBlockN
     self.currentFunction.scrubFrame = YES;
     }
 
+// A value stored into a `secret:` local of class-pointer type (#1605): its
+// class's static `_secretMark`, the first along the parents that has one, is
+// called on it, so the object moves what it holds into secret storage (Data
+// and String do). Nothing when no class on the way has one. As the port.
+- (void)emitSecretMarkFor:(nullable XTIRValue*)v astType:(nullable XTType*)t
+    {
+    if (!v || ![t isKindOfClass:[XTPointerType class]])
+        return;
+    XTType* pointee = ((XTPointerType*)t).pointeeType;
+    if (!pointee || pointee.kind != XTTypeKindClass)
+        return;
+    XTIRClassInfo* first = [self classInfoResolvingName:pointee.displayName];
+    for (XTIRClassInfo* ci = first; ci != nil; ci = ci.parent)
+        {
+        XTIRSymbol* sym = [self.module symbolForName:[ci.className stringByAppendingString:@"$_secretMark"]];
+        if (!sym)
+            continue;
+        XTIRValue* arg = v;
+        if (ci != first)
+            arg = [self emitInsnOpcode:XTIROpBitcast result:ci.selfPtrType
+                              operands:@[ [XTIROperand useWithValueId:v.valueId] ]];
+        [self emitCall:[self.module.symbols indexOfObjectIdenticalTo:sym]
+              callConv:[XTIRCallConv standard]
+             argValues:@[ arg ]
+            resultType:nil];
+        return;
+        }
+    }
+
 // Whether `name` is a `secret:` local or parameter in scope now, innermost
 // binding first (#1605).
 - (BOOL)isSecretLocalNamed:(nullable NSString*)name
@@ -19666,6 +19699,9 @@ typedef NS_ENUM(NSInteger, XTStructARCMode) {
             && [self astTypeIsAnyClassPointer:node.initialiser.resolvedType])
             [self emitRetain:initVal];
         [self emitStore:addr value:initVal];
+        // A secret local's object moves into secret storage (#1605).
+        if (node.isSecret && node.initialiser && !byteListInit)
+            [self emitSecretMarkFor:initVal astType:node.declaredType];
         // `S c = a;` of a struct that owns class references gives c a second
         // reference to each, as `c = a` does: retained here, since c's scope
         // exit releases them (#757). A struct a call made arrives owned.
