@@ -14,6 +14,9 @@
 #else
 #  include <unistd.h>
 #  include <signal.h>
+#  include <errno.h>
+#  include <string.h>
+#  include <sys/wait.h>
 #endif
 #import "XTCommandLineOptions.h"
 #import "XTApkWriter.h"
@@ -87,28 +90,45 @@ static volatile pid_t xtcChildPid = 0;
 // compiler leaves 300 MB there). On SIGINT, SIGTERM and SIGHUP the running
 // child is stopped too, the directory goes, and the signal is raised again
 // with its default action, so the exit status still says how the run ended.
-// The handler is a dispatch source's, so it runs as ordinary code, not inside
-// the signal. A signal ignored when we started (nohup) stays ignored.
+// The handler makes only async-signal-safe calls (kill, fork, execv, waitpid,
+// signal, raise): the removal is `rm -rf` in a child, on a path made before
+// any signal could come. A signal ignored when we started (nohup) stays
+// ignored.
 #if !defined(_WIN32)
-static void xtcCleanOnSignals(void) {
+static char xtcTempDirC[4096];
+static void xtcOnSignal(int sig) {
+    pid_t child = xtcChildPid;
+    if (child > 0)
+        kill(child, sig);
+    if (xtcTempDirC[0] && !xtcKeepTempDir) {
+        pid_t rm = fork();
+        if (rm == 0) {
+            char *const argv[] = { "rm", "-rf", xtcTempDirC, NULL };
+            execv("/bin/rm", argv);
+            _exit(127);
+        }
+        if (rm > 0) {
+            int st;
+            while (waitpid(rm, &st, 0) < 0 && errno == EINTR) {}
+        }
+    }
+    signal(sig, SIG_DFL);
+    raise(sig);
+}
+static void xtcCleanOnSignals(NSString *dir) {
+    const char *d = dir.fileSystemRepresentation;
+    if (!d || strlen(d) >= sizeof xtcTempDirC)
+        return;
+    strcpy(xtcTempDirC, d);
     static const int sigs[] = { SIGINT, SIGTERM, SIGHUP };
-    static dispatch_source_t srcs[3];
     for (int i = 0; i < 3; i++) {
-        int sig = sigs[i];
-        if (signal(sig, SIG_IGN) == SIG_IGN)
+        struct sigaction old, sa;
+        if (sigaction(sigs[i], NULL, &old) == 0 && old.sa_handler == SIG_IGN)
             continue;
-        dispatch_source_t src = dispatch_source_create(DISPATCH_SOURCE_TYPE_SIGNAL, (uintptr_t)sig, 0,
-                                                       dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_HIGH, 0));
-        dispatch_source_set_event_handler(src, ^{
-            pid_t child = xtcChildPid;
-            if (child > 0)
-                kill(child, sig);
-            xtcRemoveTempDir();
-            signal(sig, SIG_DFL);
-            raise(sig);
-        });
-        dispatch_resume(src);
-        srcs[i] = src;
+        memset(&sa, 0, sizeof sa);
+        sa.sa_handler = xtcOnSignal;
+        sigemptyset(&sa.sa_mask);
+        sigaction(sigs[i], &sa, NULL);
     }
 }
 #endif
@@ -141,7 +161,7 @@ static NSString *xtcTempDir(void) {
         xtcTempDirPath = t;
         atexit(xtcRemoveTempDir);
 #if !defined(_WIN32)
-        xtcCleanOnSignals();
+        xtcCleanOnSignals(t);
 #endif
     });
     return dir;
