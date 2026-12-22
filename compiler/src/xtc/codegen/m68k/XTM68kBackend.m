@@ -4350,7 +4350,11 @@ static NSString* m68kRefusePredicate(int p, NSString* dflt)
         // the stride with the m68k-native instance size (the same fix the
         // per-class `_xtc_new_<T>` path below applies). deallocPtr/count pass
         // through. Push reverse (deallocPtr, size, count) → count at 4(sp).
-        if (sym && [sym.name isEqualToString:@"_xtc_alloc"] && argc == 3 && insn.result.type.pointeeType)
+        // Only for the compiler's own instance allocation, whose result is a
+        // class instance (an aggregate): a library's call of the runtime
+        // (Memory._secretNew, #1605) passes the stride it means. As the port.
+        if (sym && [sym.name isEqualToString:@"_xtc_alloc"] && argc == 3 && insn.result.type.pointeeType &&
+            insn.result.type.pointeeType.kind == XTIRTypeKindAgg)
             {
             NSUInteger sz = [self m68kFieldWidth:insn.result.type.pointeeType];
             [self loadOperand:insn.operands[3] intoReg:@"d0" slots:slots into:out];

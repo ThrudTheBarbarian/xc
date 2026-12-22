@@ -52,9 +52,6 @@ pointer _xtc_alloc(u32 count, u32 stride, pointer dealloc);
 #endif
 
 typedef void xtSecretWipe_t(pointer p);
-#if ARCH_m68k
-typedef pointer xtAlloc_t(u32 count, u32 stride, pointer dealloc);
-#endif
 
 // The element wipes: each zeroes one element of its size. `:constantTime`, so
 // the stores stay.
@@ -112,12 +109,6 @@ class Memory
             w = &_xtSecretWipe16;
 #if ARCH_arm64 || ARCH_x86_64
         return _xtc_alloc(count, stride, (pointer)w);
-#elif ARCH_m68k
-        // Through a pointer: the m68k back end rewrites a direct call of
-        // _xtc_alloc to pass its result type's size as the stride (for the
-        // compiler's own `new`), which is 1 for this `pointer` result.
-        xtAlloc_t* a = &_xtc_alloc;
-        return a((u32)count, (u32)stride, (pointer)w);
 #else
         return _xtc_alloc((u32)count, (u32)stride, (pointer)w);
 #endif

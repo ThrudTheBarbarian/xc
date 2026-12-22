@@ -1316,7 +1316,12 @@ class M68k
         // pointers, which is too small here: a single `new T` would
         // under-allocate and the initialiser's wider field stores would run
         // into the next heap object. Override it with the m68k-native size.
-        if (name.equals(String.withCString("_xtc_alloc")) && argc == (u32)3 && resPte != (String*)0)
+        // Only for the compiler's own instance allocation, whose result is a
+        // class instance (an aggregate): a library's call of the runtime
+        // (Memory._secretNew, #1605) passes the stride it means. As the
+        // reference.
+        if (name.equals(String.withCString("_xtc_alloc")) && argc == (u32)3 && resPte != (String*)0
+            && resPte.hasPrefix(String.withCString("Agg(")))
             {
             loadOperand((IROperand*)n.ops().get((u32)3), String.withCString("d0"));
             _out.appendCString("\tmove.l\td0,-(sp)\n"); // deallocPtr
