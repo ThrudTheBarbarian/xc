@@ -103,6 +103,23 @@ whose frame is cleared.
 Copies made in registers are cleared only as far as the frame is: a value
 still in a register after the function returns is not reached.
 
+### Secret arrays
+
+`new` into a `secret:` local makes a secret array, and so does
+`Memory.secretBytes(n)`. A secret array is wiped when it is freed (by
+`delete`, or by the class that owns it), whichever way the program frees it,
+on every target but xt6502:
+
+```c
+secret: u8* key = new u8[32];
+loadKey(key);
+useKey(key);
+delete key;                            // the 32 bytes are zeroed first
+```
+
+Arrays of 1-, 2-, 4-, 8- and 16-byte numbers are secret arrays; an array of
+anything else made this way is an ordinary one.
+
 ## Random bytes
 
 `SecureRandom` takes bytes from the operating system's random source, never

@@ -598,6 +598,8 @@ class ClassInfo
     // in a `simd:` pointer, so lowerNewNonClass picks the page-aligned helper
     // (`_xtc_new_simd_<T>`, par-blocks.md); consumed by that lowering.
     bool _newSimd;
+    bool _newSecret;        // a `new T[N]` landing in a `secret:` local (#1605)
+    bool _newSecretNow;     // …taken by lowerNew for lowerNewNonClass
     // `a[i] op= x` / `@p op= x`: the left side whose address the store forms,
     // and that address once formed. The read of the same left side inside the
     // synthesised `lhs op rhs` loads through it instead of forming it again,
@@ -7094,6 +7096,10 @@ class ClassInfo
         if (isName(n.op(), "=") && n.kidCount() > (u32)1 && n.kid((u32)1).kind() == (u16)nkNew
             && lhs.ty() != 0 && Overload._isSimd(lhs.ty()))
             _newSimd = true;
+        // `p = new T[N]` into a `secret:` local (#1605): a secret array.
+        if (isName(n.op(), "=") && n.kidCount() > (u32)1 && n.kid((u32)1).kind() == (u16)nkNew
+            && lhs.kind() == (u16)nkIdent && isSecretName(lhs.name()))
+            _newSecret = true;
         // A PROPERTY write is a method call, and the value it stores is the
         // one handed to the setter — not whatever the setter chose to keep.
         if (n.setter() != 0 && lhs.kind() == (u16)nkMember)
@@ -12046,6 +12052,9 @@ class ClassInfo
             // pointer, so the new is lowered through the aligned helper.
             if (n.ty() != 0 && Overload._isSimd(n.ty()))
                 _newSimd = true;
+            // `secret: T* p = new T[N]` (#1605): a secret array.
+            if (n.hasSrc((u32)SRC_SECRET) && !n.hasFlag((u32)NF_GLOBAL) && !n.hasFlag((u32)NF_STATIC))
+                _newSecret = true;
             if (ne.kidCount() > (u32)ne.num())
                 {
                 _constOk = true;
@@ -14839,6 +14848,8 @@ class ClassInfo
     // together crossed it.
     IRValue* lowerNewNonClass(Node* n, bool hasCount)
         {
+        bool secretNew = _newSecretNow;      // before the count lowers (#1605)
+        _newSecretNow = false;
         // Not a class: a PRIMITIVE array (`new u8[N]`) or a STRUCT one
         // (`new Point[N]`). Both go to a per-type helper rather than the
         // generic allocator, but the two helpers have different SHAPES and
@@ -14913,13 +14924,36 @@ class ClassInfo
             if (lid < _m.layouts().count())
                 sv = wordConst(((IRLayout*)_m.layouts().get(lid)).size());
             }
+        // A primitive array into a `secret:` local (#1605): a secret array,
+        // whose element-dealloc slot wipes it when it is freed. Not on xt6502,
+        // nor for an f4 array. As the reference.
+        bool secretArr = secretNew && hasCount && sv == 0 && !f4Arr && isPrimElemName(nm) && _ptrW >= (u32)4
+                         && n.ty() != 0 && Types.isPointer(n.ty());
+        IRValue* c64 = cv;
+        IRValue* sw = (IRValue*)0;
+        if (secretArr)
+            {
+            if (!IRType.is(cv.ty(), tyU64))
+                {
+                Array* zo = new Array();
+                zo.add((Object*)IROperand.useVal(cv));
+                c64 = emit(String.withCString("ZExt"), String.withCString("U64"), zo);
+                }
+            sw = constOfIr((i64)sizeOf(nm), String.withCString("U64"));
+            helper = String.withCString("Memory$_secretNew");
+            }
         IRInsn* c = IRInsn.with(String.withCString("Call"));
         c.add(IROperand.sym(runtimeHelper(helper)));
         // The two-argument struct form passes BOTH, even for a scalar
         // `new Point()` where the source wrote no count — the stub needs a
         // count of 1 and the stride, and a lone stride would land in the
         // count register. Only the primitive form may omit the count.
-        if (sv != 0)
+        if (secretArr)
+            {
+            c.add(IROperand.useVal(c64));
+            c.add(IROperand.useVal(sw));
+            }
+        else if (sv != 0)
             {
             c.add(IROperand.useVal(cv));
             c.add(IROperand.useVal(sv));
@@ -14965,6 +14999,9 @@ class ClassInfo
 
     IRValue* lowerNew(Node* n)
         {
+        // Into a `secret:` local (#1605)? Taken now. As the reference.
+        _newSecretNow = _newSecret;
+        _newSecret = false;
         // `new T[N]` carries its COUNT as the only child and no argument
         // count; `new T(a, b)` carries arguments and says how many. The two
         // forms cannot both appear, so which is present tells them apart.
@@ -18603,6 +18640,22 @@ class ClassInfo
     // address-taken), so the wipe clears the variable's only home; copies in
     // registers or spills made before that point are not reached. As the
     // reference's noteSecretLocal:type:.
+    // Whether `name` is a `secret:` local or parameter in scope now (#1605).
+    // As the reference's isSecretLocalNamed:.
+    bool isSecretName(String* name)
+        {
+        if (name == 0)
+            return false;
+        for (u32 si = _secretScopes.count(); si > (u32)0; si = si - (u32)1)
+            {
+            Array* list = (Array*)_secretScopes.get(si - (u32)1);
+            for (u32 i = (u32)0; i < list.count(); i = i + (u32)1)
+                if (((String*)((Array*)list.get(i)).get(0)).equals(name))
+                    return true;
+            }
+        return false;
+        }
+
     void noteSecret(String* name, String* ty)
         {
         if (_secretScopes.count() == (u32)0 || name == 0 || ty == 0)

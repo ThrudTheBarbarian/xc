@@ -303,6 +303,9 @@
 // in a `simd:` pointer, so lowerNewExpr picks the page-aligned helper
 // (`_xtc_new_simd_<T>`, par-blocks.md); consumed by that lowering.
 @property(nonatomic) BOOL newSimd;
+// A `new T[N]` landing in a `secret:` local (#1605): lowered as a secret array
+// (Memory._secretNew), whose freeing wipes it. Taken at the top of lowerNewExpr:.
+@property(nonatomic) BOOL newSecret;
 // `a[i] op= x` / `@p op= x`: the left side whose address the store forms, and
 // that address once formed. The read of the same left side inside the
 // desugared `lhs op rhs` loads through it instead of forming it again, so the
@@ -7316,6 +7319,11 @@ static XTIROpcode binaryOpcodeFor(XTBinaryOp op, XTType* resolvedType, BOOL* isC
         node.lhs.resolvedType && [node.lhs.resolvedType isKindOfClass:[XTPointerType class]] &&
         ((XTPointerType*)node.lhs.resolvedType).isSimd)
         self.newSimd = YES;
+    // `p = new T[N]` into a `secret:` local (#1605): a secret array.
+    if (node.assignOp == XTAssignOpAssign && node.rhs && [node.rhs isKindOfClass:[XTNewExprNode class]] &&
+        [node.lhs isKindOfClass:[XTIdentifierNode class]] &&
+        [self isSecretLocalNamed:((XTIdentifierNode*)node.lhs).identName])
+        self.newSecret = YES;
     if (node.assignOp != XTAssignOpAssign)
         {
         // Compound assignment (`lhs op= rhs`): rewrite to the plain form
@@ -12487,6 +12495,9 @@ static NSString* _Nullable primElemNameForType(XTType* t)
 
 - (nullable XTIRValue*)lowerNewExpr:(XTNewExprNode*)node
     {
+    // Into a `secret:` local (#1605)? Taken now, before the count lowers.
+    BOOL secretNew = self.newSecret;
+    self.newSecret = NO;
     // Class allocations route through a per-class runtime helper
     // `_xtc_new_<Class>` that allocates, sets the vtable slot, and
     // invokes the resolved init. The IR-SPEC §14 leaves the precise
@@ -12676,12 +12687,30 @@ static NSString* _Nullable primElemNameForType(XTType* t)
             {
             allocArgs = node.countExpr ? @[ countVal ] : @[];
             }
+        // A primitive array into a `secret:` local (#1605): a secret array,
+        // whose element-dealloc slot wipes it when it is freed. Not on xt6502
+        // (its own allocator), nor for an f4 array. As the port.
+        BOOL secretArr = secretNew && node.countExpr && !structStride && !f4Arr &&
+                         XTIRIsPrimitiveElemName(elemName) && [XTPointerType heapPointerWidth] >= 4 &&
+                         [node.resolvedType isKindOfClass:[XTPointerType class]];
+        if (secretArr)
+            {
+            XTIRType* u64 = [XTIRType u64Type];
+            XTIRValue* c64 = countVal;
+            if (c64.type.kind != XTIRTypeKindU64)
+                c64 = [self emitInsnOpcode:XTIROpZExt result:u64
+                                  operands:@[ [XTIROperand useWithValueId:countVal.valueId] ]];
+            XTIRValue* sw = [self constOfIR:((XTPointerType*)node.resolvedType).pointeeType.byteWidth type:u64];
+            allocArgs = @[ c64, sw ];
+            }
         // A `new T[N]` landing in a `simd:` pointer takes the page-aligned
         // helper (par-blocks.md) — on the 64-bit targets, whose runtimes define
         // `_xtc_new_simd_<T>` (the arm64 stub, rt.c, rt-freestanding.c); a
         // narrow target has no GPU to feed and keeps the plain one. Primitive
         // elements only: an aggregate takes the struct helper's shape.
-        if (self.newSimd && XTIRIsPrimitiveElemName(elemName) && [XTPointerType heapPointerWidth] == 8)
+        if (secretArr)
+            helperName = @"Memory$_secretNew";
+        else if (self.newSimd && XTIRIsPrimitiveElemName(elemName) && [XTPointerType heapPointerWidth] == 8)
             helperName = [NSString stringWithFormat:@"_xtc_new_simd_%@", elemName];
         else
             helperName = [NSString stringWithFormat:@"_xtc_new_%@", elemName];
@@ -17441,6 +17470,19 @@ static void asmClobberWarn(XTDiagnosticEngine* diag, NSString* text, XTAsmBlockN
     self.currentFunction.scrubFrame = YES;
     }
 
+// Whether `name` is a `secret:` local or parameter in scope now, innermost
+// binding first (#1605).
+- (BOOL)isSecretLocalNamed:(nullable NSString*)name
+    {
+    if (!name.length || !self.secretFrames)
+        return NO;
+    for (NSInteger i = (NSInteger)self.arcScopeStack.count - 1; i >= 0; i--)
+        for (NSArray* e in [self.secretFrames objectForKey:self.arcScopeStack[(NSUInteger)i]])
+            if ([e[0] isEqualToString:name])
+                return YES;
+    return NO;
+    }
+
 // The wipes of one frame's secrets, last-declared first: Memory.wipe(&x,
 // sizeof x), a `:constantTime` function the optimiser neither inlines into
 // ordinary code nor removes. Run after the frame's releases (a secret object
@@ -19056,6 +19098,10 @@ typedef NS_ENUM(NSInteger, XTStructARCMode) {
         node.declaredType && [node.declaredType isKindOfClass:[XTPointerType class]] &&
         ((XTPointerType*)node.declaredType).isSimd)
         self.newSimd = YES;
+    // `secret: T* p = new T[N]` (#1605): a secret array (consumed there).
+    if (node.initialiser && [node.initialiser isKindOfClass:[XTNewExprNode class]] && node.isSecret &&
+        !node.isGlobal && !node.isStatic)
+        self.newSecret = YES;
     // A declaration REBINDS its name. If an outer scope already bound it,
     // save that binding first so the scope exit can restore it (finding #16).
     // The outer binding's ownership is saved, not this one's: a `double d`

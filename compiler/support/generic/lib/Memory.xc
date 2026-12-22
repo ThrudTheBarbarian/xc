@@ -36,6 +36,53 @@
 //
 // xt6502 has its own Memory.xc (support/xt6502/lib), which carries the same
 // two methods beside its 6502 fill primitives.
+//
+// Secret arrays (#1605): a number array whose element-dealloc slot holds a
+// wipe for its element size. Every runtime calls that slot on each element
+// before it frees the block, so freeing a secret array wipes it, through the
+// ordinary release path. `new` into a `secret:` local allocates one
+// (Memory._secretNew), and Memory.secretBytes gives one to library code.
+
+// The runtime's array allocator: its count and stride are the target's
+// `unsigned long` (64-bit on the hosts, 32 elsewhere).
+#if ARCH_arm64 || ARCH_x86_64
+pointer _xtc_alloc(u64 count, u64 stride, pointer dealloc);
+#elif ARCH_arm9 || ARCH_m68k || ARCH_wasm32
+pointer _xtc_alloc(u32 count, u32 stride, pointer dealloc);
+#endif
+
+typedef void xtSecretWipe_t(pointer p);
+#if ARCH_m68k
+typedef pointer xtAlloc_t(u32 count, u32 stride, pointer dealloc);
+#endif
+
+// The element wipes: each zeroes one element of its size. `:constantTime`, so
+// the stores stay.
+void _xtSecretWipe1(pointer p) : constantTime
+{
+    ((u8*)p)[0] = (u8)0;
+}
+
+void _xtSecretWipe2(pointer p) : constantTime
+{
+    ((u16*)p)[0] = (u16)0;
+}
+
+void _xtSecretWipe4(pointer p) : constantTime
+{
+    ((u32*)p)[0] = (u32)0;
+}
+
+void _xtSecretWipe8(pointer p) : constantTime
+{
+    ((u64*)p)[0] = (u64)0;
+}
+
+void _xtSecretWipe16(pointer p) : constantTime
+{
+    ((u64*)p)[0] = (u64)0;
+    ((u64*)p)[1] = (u64)0;
+}
 
 class Memory
 {
@@ -45,6 +92,43 @@ class Memory
         for (u64 i = (u64)0; i < n; i = i + (u64)1)
             b[i] = (u8)0;
     }
+
+#if ARCH_arm64 || ARCH_x86_64 || ARCH_arm9 || ARCH_m68k || ARCH_wasm32
+    // A secret array of count elements of stride bytes each, zeroed: freed,
+    // it is wiped. Element sizes of 1, 2, 4, 8 and 16 bytes have a wipe; any
+    // other size gets a plain array (0 is never returned for that reason).
+    static pointer _secretNew(u64 count, u64 stride)
+    {
+        xtSecretWipe_t* w = (xtSecretWipe_t*)0;
+        if (stride == (u64)1)
+            w = &_xtSecretWipe1;
+        else if (stride == (u64)2)
+            w = &_xtSecretWipe2;
+        else if (stride == (u64)4)
+            w = &_xtSecretWipe4;
+        else if (stride == (u64)8)
+            w = &_xtSecretWipe8;
+        else if (stride == (u64)16)
+            w = &_xtSecretWipe16;
+#if ARCH_arm64 || ARCH_x86_64
+        return _xtc_alloc(count, stride, (pointer)w);
+#elif ARCH_m68k
+        // Through a pointer: the m68k back end rewrites a direct call of
+        // _xtc_alloc to pass its result type's size as the stride (for the
+        // compiler's own `new`), which is 1 for this `pointer` result.
+        xtAlloc_t* a = &_xtc_alloc;
+        return a((u32)count, (u32)stride, (pointer)w);
+#else
+        return _xtc_alloc((u32)count, (u32)stride, (pointer)w);
+#endif
+    }
+
+    // n bytes of secret storage, zeroed, wiped when the last reference goes.
+    static u8* secretBytes(u64 n)
+    {
+        return (u8*)Memory._secretNew(n, (u64)1);
+    }
+#endif
 
     static bool equal(pointer a, pointer b, u64 n) : constantTime
     {
