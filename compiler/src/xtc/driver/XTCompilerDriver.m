@@ -1903,9 +1903,16 @@ static NSString* libraryAbiId(NSString* output)
         return ast;
     NSMutableArray<XTEnumMemberNode*>* members = [NSMutableArray array];
     NSMutableSet<NSString*>* seen = [NSMutableSet set];
-    // A name the source itself declares must win over an imported constant.
+    // A name the source itself declares must win over an imported constant:
+    // an enumerator, and a function or global too (arm9's libc has VISIT's
+    // `leaf` beside a program's `u32 leaf(u32)`). As the port, which injects
+    // no libc declaration the program shadows.
     for (XTASTNode* d in ast.declarations)
         {
+        if ([d isKindOfClass:[XTFunctionDeclNode class]] && ((XTFunctionDeclNode*)d).funcName)
+            [seen addObject:((XTFunctionDeclNode*)d).funcName];
+        else if ([d isKindOfClass:[XTVariableDeclNode class]] && ((XTVariableDeclNode*)d).varName)
+            [seen addObject:((XTVariableDeclNode*)d).varName];
         if (![d isKindOfClass:[XTEnumDeclNode class]])
             continue;
         for (XTEnumMemberNode* m in ((XTEnumDeclNode*)d).members)

@@ -1,4 +1,5 @@
 //xtc-flags: target=arm64
+//xtc-na: arm9 — WebSocket runs on Http, which needs a hosted target with sockets
 // websocket_deliver.xc — WebSocket.deliverOn: the client's messages arrive as
 // callbacks on the main run loop, in order, with null last once the server
 // closes. The server sends three texts and closes.

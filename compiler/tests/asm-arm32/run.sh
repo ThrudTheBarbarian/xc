@@ -26,13 +26,26 @@
 # can split the sweep (the hand-written encodings run in shard 0 only). The
 # fixtures of a shard run ASM32_JOBS at a time (default: half the CPUs); nearly
 # all the time is the compile to arm9.
+#
+# The fixtures are compiled by both drivers, bin/<plat>/xcc-xc and
+# bin/<plat>/xcc (XC= names others, space-separated), and each one's code is
+# compared. Every fixture that applies to arm9 must compile in each (#1829):
+# one that
+# does not apply says so with `//xtc-na: arm9 — <why>` (tests/corpus/
+# fixture-applies.sh has the rules), and any other that fails to compile fails
+# the section, by name. It used to count as a skip, and the section failed
+# only when none compiled, so a change that broke a whole family of programs
+# for arm9 passed.
 XC_PLAT=${XC_PLAT:-$( [ "$(uname -s)" = Darwin ] && echo osx || echo linux )}
 _root=$(git -C "$(dirname "$0")" rev-parse --show-toplevel 2>/dev/null)
 [ -f "$_root/tools/build-env.sh" ] && . "$_root/tools/build-env.sh"
 set -u
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"; cd "$ROOT"
-XCC="bin/$XC_PLAT/xcc"; LN="bin/$XC_PLAT/xcc-ln-arm9"
-[ -x "$XCC" ] || { XCC="bin/linux/xcc"; LN="bin/linux/xcc-ln-arm9"; }
+XCS="${XC:-bin/$XC_PLAT/xcc-xc bin/$XC_PLAT/xcc}"; LN="bin/$XC_PLAT/xcc-ln-arm9"
+[ -x "$LN" ] || LN="bin/linux/xcc-ln-arm9"
+for x in $XCS; do
+    [ -x "$x" ] || { echo "!!! $x is not built — build it, or set XC="; exit 1; }
+done
 SR="${XTC_ARM9_SYSROOT:-}"
 LIMIT="${1:-0}"
 SI=${SHARD_I:-0}; SN=${SHARD_N:-1}
@@ -71,32 +84,43 @@ if [ "$SI" -eq 0 ]; then
 fi
 
 echo "--- every fixture, as the back end actually emits it ---"
-# One fixture: compiles it for arm9 and compares; prints its result word
-# (SKIP when it does not compile for arm9) after any detail lines.
+. tests/corpus/fixture-applies.sh
+# One fixture: compiles it for arm9 with each driver and compares; prints a
+# result word per driver (NA once when it does not apply to arm9, CFAIL when
+# it does and does not compile) after any detail lines.
 one() {
-    local src=$1 td t
+    local src=$1 td t s x label
+    fixture_applies arm9 "$src" || { echo NA; return; }
     td=$(mktemp -d "$W/t.XXXXXX"); t="$td/t.s"
-    if ! "$XCC" -q -A arm9 -L "$SR" -S -o "$t" "$src" 2>/dev/null; then rm -rf "$td"; echo SKIP; return; fi
-    cmp_one "$t" "$(basename "$src" .xc)" -mfloat-abi=softfp
-    case $? in
-        0) echo PASS ;;
-        1) echo DIFF ;;
-        2) echo ORACLE ;;                 # the ORACLE could not assemble it
-        3) echo UNSUP ;;                  # outside our subset — a gap, not a pass
-    esac
+    s=$(fixture_source "$src" "$td")
+    for x in $XCS; do
+        label="$(basename "$src" .xc) ($(basename "$x"))"
+        if ! "$x" -q -A arm9 -L "$SR" $(fixture_flags "$src") -S -o "$t" "$s" 2>"$td/err"; then
+            echo "  CFAIL $label: $(sed 's/\x1b\[[0-9;]*m//g' "$td/err" | grep -m1 'error' | cut -c1-200)"
+            echo CFAIL; continue
+        fi
+        cmp_one "$t" "$label" -mfloat-abi=softfp
+        case $? in
+            0) echo PASS ;;
+            1) echo DIFF ;;
+            2) echo ORACLE ;;             # the ORACLE could not assemble it
+            3) echo UNSUP ;;              # outside our subset — a gap, not a pass
+        esac
+    done
     rm -rf "$td"
 }
-export -f one cmp_one
-export XCC SR LN W
+export -f one cmp_one fixture_applies fixture_flags fixture_source
+export XCS SR LN W
 ls tests/fixtures/*.xc | awk -v i="$SI" -v n="$SN" 'NR % n == i' \
     | { if [ "$LIMIT" != 0 ]; then head -n "$LIMIT"; else cat; fi; } \
     | xargs -P "$JOBS" -n 1 bash -c 'one "$0"' > "$W/results"
-grep -v -E '^(PASS|DIFF|ORACLE|UNSUP|SKIP)$' "$W/results"
+grep -v -E '^(PASS|DIFF|ORACLE|UNSUP|NA|CFAIL)$' "$W/results"
 p=$(grep -c '^PASS$' "$W/results"); d=$(grep -c '^DIFF$' "$W/results")
 u=$(grep -c '^UNSUP$' "$W/results"); o=$(grep -c '^ORACLE$' "$W/results")
+c=$(grep -c '^CFAIL$' "$W/results"); na=$(grep -c '^NA$' "$W/results")
 n=$((p + d + u + o))
-[ "$d" -gt 0 ] || [ "$u" -gt 0 ] && fail=1
-echo "    identical=$p differs=$d unsupported=$u oracle-failed=$o"
+[ "$d" -gt 0 ] || [ "$u" -gt 0 ] || [ "$c" -gt 0 ] && fail=1
+echo "    identical=$p differs=$d unsupported=$u oracle-failed=$o compile-failed=$c not-applicable=$na"
 # Zero fixtures compiled is not a pass: without an arm9 sysroot (XTC_ARM9_SYSROOT
 # or -L, the loader build with libc.so) the standard library does not compile,
 # every `-S` fails, and this half used to compare nothing and still report

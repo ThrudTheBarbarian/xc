@@ -1,4 +1,5 @@
 //xtc-flags: target=arm64
+//xtc-na: arm9 — WebSocket runs on Http, which needs a hosted target with sockets
 // websocket_loopback.xc — a WebSocket server and a client in one process: the
 // handshake (path and headers seen by the server), a text message echoed, a
 // binary one long enough for the 64-bit length form, a ping (answered

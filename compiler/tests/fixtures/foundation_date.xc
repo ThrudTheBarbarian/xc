@@ -1,4 +1,4 @@
-//xtc-na: xt6502 m68k xtos — no wall clock on those targets
+//xtc-na: xt6502 m68k xtos arm9 — no wall clock on those targets
 // foundation_date.xc — Date: the wall clock as i64 seconds and nanoseconds since
 // 1970, civil dates in UTC (both ways, before 1970 and after 2038), weekdays,
 // arithmetic and order, RFC 3339 and RFC 5322 out and in (offsets, fractions,

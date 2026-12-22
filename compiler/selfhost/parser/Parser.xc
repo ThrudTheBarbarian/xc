@@ -1386,6 +1386,16 @@ class Parser
         return isTypeKeywordToken(t2.type()) || isTypeName(t2.value());
     }
 
+    // In a `callback`/`block` header, whether the identifier here is the
+    // declared name even though it also names a type: a type follows it, so
+    // it cannot be the return type, which a '(' follows. `callback entry
+    // void(void)` where the target's libc declares `struct entry`.
+    bool hdrNameBeforeType(void)
+    {
+        Token* t1 = peek((u32)1);
+        return isTypeKeywordToken(t1.type()) || (t1.type() == (u16)tokIdentifier && isTypeName(t1.value()));
+    }
+
     // `callback [name] RET ( params )` -> the interned `$bound_<signature>`
     // spelling, which is EXACTLY what `sig^` produces. The two spellings are
     // one type; the original proves it by interning on the same name, and this
@@ -1399,8 +1409,8 @@ class Parser
         advance();                                  // consume `callback`
         _lastBlkName = (String*)0;
         String* declName = (String*)0;
-        if (check((u16)tokIdentifier) && !isTypeName(cur().value())
-            && !isTypeKeywordToken(cur().type())) {
+        if (check((u16)tokIdentifier) && !isTypeKeywordToken(cur().type())
+            && (!isTypeName(cur().value()) || hdrNameBeforeType())) {
             declName = cur().value();
             advance();
         }
@@ -1492,8 +1502,8 @@ class Parser
 
         // Held locally: the nested parseTypeSpelling calls clear the stash.
         String* declName = (String*)0;
-        if (check((u16)tokIdentifier) && !isTypeName(cur().value())
-            && !isTypeKeywordToken(curType())) {
+        if (check((u16)tokIdentifier) && !isTypeKeywordToken(curType())
+            && (!isTypeName(cur().value()) || hdrNameBeforeType())) {
             declName = advance().value();
         }
         // `block t[2] u32(u32 n)` — an ARRAY of blocks, held until the element

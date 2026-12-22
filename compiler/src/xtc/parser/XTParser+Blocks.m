@@ -883,7 +883,12 @@ static NSString* blkMangleFragment(XTType* ty)
     // would lose the name to our own recursion.
     NSString* declName = nil;
     XTToken* maybeName = [self currentToken];
-    if (maybeName.type == XTTokenIdentifier && ![self.typeTable isTypeName:maybeName.value] && !maybeName.isTypeKeyword)
+    // A name that also names a type is still the name when a type follows it
+    // (`callback entry void(void)`, the target's libc declaring `struct
+    // entry`): the return type is followed by '('. As the port.
+    XTToken* afterName = [self peekToken:1];
+    BOOL typeFollows = afterName.isTypeKeyword || (afterName.type == XTTokenIdentifier && [self.typeTable isTypeName:afterName.value]);
+    if (maybeName.type == XTTokenIdentifier && !maybeName.isTypeKeyword && (![self.typeTable isTypeName:maybeName.value] || typeFollows))
         {
         declName = maybeName.value;
         [self advance];

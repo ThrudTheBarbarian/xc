@@ -1,4 +1,5 @@
 //xtc-flags: target=arm64
+//xtc-na: arm9 — WebSocket runs on Http, which needs a hosted target with sockets
 // websocket_utf8.xc — a text frame whose payload is not UTF-8 fails the
 // connection with 1007 (RFC 6455 §8.1), on the side that receives it; the
 // sender's next receive sees the close. Binary frames carry anything.

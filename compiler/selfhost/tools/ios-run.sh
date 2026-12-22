@@ -29,7 +29,7 @@ WORK=${TMPDIR:-/tmp}/iosrun.$$
 mkdir -p "$WORK"; trap 'rm -rf "$WORK"' EXIT
 
 pass=0; fail=0; nobuild=0
-declare -a FAILED
+declare -a FAILED NOBUILT
 # The platform LAYER (iOS.md stage 4): support/ios/lib's prelude must be the
 # one both drivers find, agree on byte for byte, and answer "ios-sim" from.
 printf '#use Stdio\ni32 main(void) { printf("%%s\\n", Ios.platform().cString()); return 0; }\n' > "$WORK/iosplat.xc"
@@ -73,7 +73,7 @@ for f in $(ls tests/fixtures/*.xc | sort); do
     case "$na" in *arm64*|*ios*) continue;; esac
     rm -f "$WORK/a.bin"
     if ! "$XCC" -A ios-sim -H . -q -o "$WORK/a.bin" "$f" >/dev/null 2>&1 || [ ! -s "$WORK/a.bin" ]; then
-        nobuild=$((nobuild+1)); continue
+        nobuild=$((nobuild+1)); NOBUILT+=("$b"); continue
     fi
     xcrun simctl spawn "$UDID" "$WORK/a.bin" > "$WORK/out" 2>/dev/null
     if cmp -s "$WORK/out" "$exp"; then pass=$((pass+1))
@@ -81,5 +81,9 @@ for f in $(ls tests/fixtures/*.xc | sort); do
 done
 echo "--- ios-run: pass=$pass fail=$fail not-built=$nobuild ---"
 if [ "$fail" -gt 0 ]; then echo "--- wrong output (first 20):"; printf '  %s\n' "${FAILED[@]}" | head -20; fi
-echo "not-built are fixtures xcc-xc could not link for ios-sim: not run, and NOT passes."
-exit $([ "$fail" -eq 0 ] && echo 0 || echo 1)
+# A fixture that applies here and does not build fails the run (#1829): it
+# used to be reported and passed, so a library change that stopped programs
+# building for iOS (#1828) went unseen. One that does not apply says so with
+# `//xtc-na: ios — <why>`.
+if [ "$nobuild" -gt 0 ]; then echo "--- not built for ios-sim (first 20):"; printf '  %s\n' "${NOBUILT[@]}" | head -20; fi
+exit $([ "$fail" -eq 0 ] && [ "$nobuild" -eq 0 ] && echo 0 || echo 1)
