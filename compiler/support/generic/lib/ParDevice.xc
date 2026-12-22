@@ -614,6 +614,9 @@ u32 _xt_thread_self_id(void);
 void _xt_thread_yield(void);
 void abort(void);
 #endif
+#if ARCH_wasm32
+u32 _xt_thread_self_id(void);           // the loader's (the module's __tid)
+#endif
 // A device that can keep a block resident (ParCuda): it copies the block in
 // its slot back into host, whose pages are still no-access (a DMA into pinned
 // pages is not stopped by their protection, and no other thread sees the
@@ -1874,16 +1877,27 @@ class ParDevice
     // the GPU however it got there: auto, a setting or XC_PAR=gpu), or the
     // way it is timing next; else the back end's default (dflt: CUDA and
     // Metal defer, Vulkan waits). Never while auto measures the block.
+    // This thread, for a chain's mark: its id where the runtime has one,
+    // else 0 (a target whose blocks all run on one thread).
+    static u32 chainThread(void)
+        {
+#if ARCH_arm64 || ARCH_x86_64 || OS_windows || ARCH_wasm32
+        return _xt_thread_self_id();
+#else
+        return (u32)0;
+#endif
+        }
+
     // Par.chainNext (#862): this thread's next run is a link.
     static void chainNext(void)
         {
-        gParChainTid = _xt_thread_self_id() + (u32)1;
+        gParChainTid = ParDevice.chainThread() + (u32)1;
         }
 
     // Par.run: whether this run is a link, and whether it is in a chain.
     static void chainTake(void)
         {
-        bool mine = gParChainTid == _xt_thread_self_id() + (u32)1;
+        bool mine = gParChainTid == ParDevice.chainThread() + (u32)1;
         gParChainTid = (u32)0;
         gParRunLink = mine;
         gParRunInChain = mine || gParChainOpen;
