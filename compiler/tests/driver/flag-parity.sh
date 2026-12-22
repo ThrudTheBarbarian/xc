@@ -753,6 +753,12 @@ cover -Wct-audit
 same "par blocks fused (-A arm64 -O2)"       -q -A arm64 -O2 -o @OUT@ $ROOT/tests/fixtures/par_fuse.xc
 same "-fno-par-fuse (-A arm64 -O2)"          -q -A arm64 -O2 -fno-par-fuse -o @OUT@ $ROOT/tests/fixtures/par_fuse.xc
 cover -fno-par-fuse
+# Blocks that run apart with nothing between them, and a time-step loop's
+# last block, are a chain (#862); -fno-par-chain leaves them apart. Both
+# drivers build the same program either way.
+same "par chains (-A arm64 -O2)"               -q -A arm64 -O2 -o @OUT@ $ROOT/tests/fixtures/par_chain_loop.xc
+same "-fno-par-chain (-A arm64 -O2)"           -q -A arm64 -O2 -fno-par-chain -o @OUT@ $ROOT/tests/fixtures/par_chain_loop.xc
+cover -fno-par-chain
 same "an undefined C symbol is a link error (580)" $A -o @OUT@ nothere.xc
 xcconly "  ...naming it (580)" 1 "undefined symbol 'nothere'" $A -o @OUT@ nothere.xc
 xcconly "--link-libs (-A arm64, refused)" 1 "applies to -A wasm32" -q -A arm64 --link-libs -o @OUT@ ret.xc
