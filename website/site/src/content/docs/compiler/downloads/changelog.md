@@ -46,6 +46,16 @@ Everything since 1.1.
 
 ### Added
 
+- **`IPC` between processes on macOS** (#1792). A worker can be its own
+  program: `IPC.install` makes it a per-user launchd job, the system starts it
+  with the first call, and calls reach it over XPC. Each side's requirement is
+  checked by XPC against the other's code signature before any message is
+  read. By default that is the same team ID, or, for a client that is not
+  team-signed, exactly the worker it installed. A connection begins with a
+  hello that compares the two versions, and a worker that crashes in a call
+  fails that call with `interrupted` and is started again by the next. New:
+  `IPCRequirement.cdhash`, `IPCAgent`, `IPC.install` and `IPC.uninstall`. See
+  [IPC](/compiler/api/ipc/#a-worker-of-its-own-on-macos).
 - **`XPC.xc`: XPC on macOS** (#1792). Generated from the system's
   `<xpc/xpc.h>`, as `Dispatch.xc` is, so connections, messages, endpoints and
   their constants are declared as the header has them, and every handler is

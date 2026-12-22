@@ -47,11 +47,17 @@
 //
 // ── Transports ──────────────────────────────────────────────────────────────
 //
-// This version has the in-process transport: a worker served in this process
-// and its clients, through the whole encode, decode and dispatch path. The
-// worker's calls run on a serial queue of their own; replies to asynchronous
-// calls are delivered on the main run loop. The platform transports (XPC on
-// macOS, Unix sockets on Linux, named pipes on Windows) come next.
+// A worker served in this process is reached in the process, through the
+// whole encode, decode and dispatch path. Otherwise `connect` goes to the
+// platform: on macOS the worker is a launchd Mach service reached over XPC
+// (IPCXPC.xc), which a program installs with IPC.install. Unix sockets on
+// Linux and named pipes on Windows come next.
+//
+// Either way the worker's calls run on a serial queue of their own, and
+// replies to asynchronous calls are delivered on the main run loop. Between
+// processes each message is the record of §4.3 (a header, then the Coder
+// archive), and a connection starts with the hello: each side's protocol
+// name, version and method signatures.
 
 #if ARCH_6502 || ARCH_m68k
 #error "IPC: no threads on this target"
@@ -168,6 +174,9 @@ class IPCRequirement
     static IPCRequirement* executableHash(String* h)     { return IPCRequirement.make("executableHash", h); }
     static IPCRequirement* publisher(String* keyId)      { return IPCRequirement.make("publisher", keyId); }
     static IPCRequirement* sameOrigin(void)              { return IPCRequirement.make("sameOrigin", (String*)0); }
+    // macOS: exactly the code whose code directory hash is `hex` (40 hex
+    // digits, as `codesign -dvvv` prints after CDHash=).
+    static IPCRequirement* cdhash(String* hex)           { return IPCRequirement.make("cdhash", hex); }
 
     IPCRequirement* and(IPCRequirement* other)
         {
@@ -231,6 +240,181 @@ class IPCInterface
     static void secure(SecureCodable* x)
         {
         }
+    }
+
+// ── The hello: what each side serves or expects (ipc.md §6) ────────────────
+
+class IPCHello <SecureCodable>
+    {
+    String* name;
+    u32 major;
+    u32 minor;
+    String* hashes;     // each method's signature hash, by index, comma-separated
+
+    static IPCHello* of(IPCInterface* i)
+        {
+        IPCHello* h = new IPCHello();
+        h.name = i.name;
+        h.major = i.major;
+        h.minor = i.minor;
+        h.hashes = new String();
+        for (u32 k = (u32)0; k < i.hashes.count(); k++)
+            {
+            if (k > (u32)0)
+                h.hashes.appendByte((u8)',');
+            h.hashes.append((String*)i.hashes.get(k));
+            }
+        return h;
+        }
+
+    Array* hashList(void)
+        {
+        Array* a = new Array();
+        u32 n = hashes.byteLength();
+        u32 from = (u32)0;
+        for (u32 k = (u32)0; k <= n; k++)
+            if (k == n || hashes.byteAt(k) == (u8)',')
+                {
+                if (k > from)
+                    a.add((Object*)hashes.substringBytes(from, k - from));
+                from = k + (u32)1;
+                }
+        return a;
+        }
+
+    void encodeWithCoder(Coder* c)
+        {
+        c.encodeObject(name, "name");
+        c.encodeU32(major, "major");
+        c.encodeU32(minor, "minor");
+        c.encodeObject(hashes, "hashes");
+        }
+
+    void initWithCoder(Coder* c)
+        {
+        name = (String* ?)c.decodeObjectOfClass("name", "String");
+        major = c.decodeU32("major");
+        minor = c.decodeU32("minor");
+        hashes = (String* ?)c.decodeObjectOfClass("hashes", "String");
+        if (name == (String*)0)
+            name = String.withCString("");
+        if (hashes == (String*)0)
+            hashes = String.withCString("");
+        }
+    }
+
+// ── The message between processes (ipc.md §4.3) ─────────────────────────────
+//
+//     u32 magic 'xIPC'   u16 wire version (1)   u16 kind
+//     u64 call id        u32 method index       u32 payload bytes
+//     u32 descriptor count                       (then the payload)
+//
+// Little-endian, written byte by byte.
+
+class IPCMessage
+    {
+    u16 kind;
+    u64 callId;
+    u32 method;
+    Data* payload;
+
+    static u16 hello(void)    { return (u16)1; }
+    static u16 helloAck(void) { return (u16)2; }
+    static u16 call(void)     { return (u16)3; }
+    static u16 reply(void)    { return (u16)4; }
+    static u16 error(void)    { return (u16)5; }
+    static u16 cancel(void)   { return (u16)6; }
+    static u16 goodbye(void)  { return (u16)7; }
+
+    static u32 headerBytes(void) { return (u32)28; }
+
+    static IPCMessage* make(u16 kind, u64 callId, u32 method, Data* payload)
+        {
+        IPCMessage* m = new IPCMessage();
+        m.kind = kind;
+        m.callId = callId;
+        m.method = method;
+        m.payload = payload;
+        return m;
+        }
+
+    static void _put(u8* b, u32 at, u64 v, u32 n)
+        {
+        for (u32 i = (u32)0; i < n; i++)
+            b[at + i] = (u8)((v >> ((u64)8 * (u64)i)) & (u64)$FF);
+        }
+
+    static u64 _get(u8* b, u32 at, u32 n)
+        {
+        u64 v = (u64)0;
+        for (u32 i = (u32)0; i < n; i++)
+            v = v | ((u64)b[at + i] << ((u64)8 * (u64)i));
+        return v;
+        }
+
+    Data* encode(void)
+        {
+        u32 n = payload == (Data*)0 ? (u32)0 : payload.length();
+        Data* d = Data.withLength(IPCMessage.headerBytes() + n);
+        u8* b = d.bytes();
+        b[0] = (u8)'x'; b[1] = (u8)'I'; b[2] = (u8)'P'; b[3] = (u8)'C';
+        IPCMessage._put(b, (u32)4, (u64)1, (u32)2);
+        IPCMessage._put(b, (u32)6, (u64)kind, (u32)2);
+        IPCMessage._put(b, (u32)8, callId, (u32)8);
+        IPCMessage._put(b, (u32)16, (u64)method, (u32)4);
+        IPCMessage._put(b, (u32)20, (u64)n, (u32)4);
+        IPCMessage._put(b, (u32)24, (u64)0, (u32)4);
+        u8* src = n == (u32)0 ? (u8*)0 : payload.bytes();
+        for (u32 i = (u32)0; i < n; i++)
+            b[IPCMessage.headerBytes() + i] = src[i];
+        return d;
+        }
+
+    // One message, or 0 with the reason: anything malformed is refused whole.
+    static IPCMessage* decode(u8* b, u64 len, IPCError** why)
+        {
+        if (b == (u8*)0 || len < (u64)IPCMessage.headerBytes()
+            || b[0] != (u8)'x' || b[1] != (u8)'I' || b[2] != (u8)'P' || b[3] != (u8)'C')
+            {
+            *why = IPCError.withC(IPCError.decodeFailed(), "IPC: not an IPC message");
+            return (IPCMessage*)0;
+            }
+        if (IPCMessage._get(b, (u32)4, (u32)2) != (u64)1)
+            {
+            *why = IPCError.withC(IPCError.versionMismatch(), "IPC: the peer speaks another wire version");
+            return (IPCMessage*)0;
+            }
+        u64 n = IPCMessage._get(b, (u32)20, (u32)4);
+        if (n != len - (u64)IPCMessage.headerBytes() || IPCMessage._get(b, (u32)24, (u32)4) != (u64)0)
+            {
+            *why = IPCError.withC(IPCError.decodeFailed(), "IPC: a message whose length or descriptors do not match");
+            return (IPCMessage*)0;
+            }
+        IPCMessage* m = new IPCMessage();
+        m.kind = (u16)IPCMessage._get(b, (u32)6, (u32)2);
+        m.callId = IPCMessage._get(b, (u32)8, (u32)8);
+        m.method = (u32)IPCMessage._get(b, (u32)16, (u32)4);
+        m.payload = Data.withBytes(b + IPCMessage.headerBytes(), (u32)n);
+        return m;
+        }
+    }
+
+// An archived IPCError, decoded strictly; a decode failure as itself.
+IPCError* _ipc_errorFrom(Data* d)
+    {
+    Set* allowed = new Set();
+    allowed.add((Hashable*)String.withCString("IPCError"));
+    try
+        {
+        IPCError* e = (IPCError* ?)Coder.unarchiveStrict(d, allowed, (CoderLimits*)0);
+        if (e != (IPCError*)0)
+            return e;
+        }
+    catch (CoderError ce)
+        {
+        return IPCError.with(IPCError.decodeFailed(), ce.message());
+        }
+    return IPCError.withC(IPCError.decodeFailed(), "IPC: an error record that is not one");
     }
 
 // ── A call in flight ────────────────────────────────────────────────────────
@@ -337,10 +521,14 @@ class IPCTimer
 
 // ── The implementation's side of one call ───────────────────────────────────
 
+// The transport gives each call a replier whose `_out` carries the answer
+// back: to the waiting connection in process, as a reply message between
+// processes. A call sent without a reply block has `_wantsReply` false, and
+// nothing goes back for it.
 class IPCReplier
     {
-    IPCConnection* _conn;
-    IPCPending* _call;
+    block _out void(Data* payload, Error* e);
+    bool _wantsReply;
     bool _sent;
 
     // The implementation answered; `record` is the generated reply record.
@@ -349,7 +537,8 @@ class IPCReplier
         if (_sent)
             return;
         _sent = true;
-        _conn._replied(_call, Coder.archive(record, (u8)0), (Error*)0);
+        if (_wantsReply)
+            _out(Coder.archive(record, (u8)0), (Error*)0);
         }
 
     // The call failed before the implementation could answer.
@@ -358,17 +547,18 @@ class IPCReplier
         if (_sent)
             return;
         _sent = true;
-        _conn._replied(_call, (Data*)0, (Error*)e);
+        if (_wantsReply)
+            _out((Data*)0, (Error*)e);
         }
 
     // An implementation that dropped its reply block without calling it.
     void dealloc(void)
         {
-        if (!_sent && _call != (IPCPending*)0 && _call.hasDone)
+        if (!_sent && _wantsReply)
             {
             _sent = true;
-            _conn._replied(_call, (Data*)0, (Error*)IPCError.withC(IPCError.noReply(),
-                           "IPC: the worker dropped the reply without answering"));
+            _out((Data*)0, (Error*)IPCError.withC(IPCError.noReply(),
+                 "IPC: the worker dropped the reply without answering"));
             }
         }
     }
@@ -383,20 +573,56 @@ class IPCService
     OperationQueue* queue;  // the worker's calls run here, one at a time
     }
 
+// How a connection's messages travel. `send` carries one message of `kind`
+// (a call, or the hello) whose answer reaches `p` through c._replied.
+class IPCTransport
+    {
+    void send(IPCConnection* c, IPCPending* p, u16 kind, Data* payload)
+        {
+        c._replied(p, (Data*)0, (Error*)IPCError.withC(IPCError.invalidated(), "IPC: no transport"));
+        }
+
+    void close(void)
+        {
+        }
+    }
+
+// A worker served in this process: the call is dispatched on the worker's
+// queue and its replier answers the connection directly.
+class IPCLocalTransport : IPCTransport
+    {
+    IPCService* _svc;
+
+    void send(IPCConnection* c, IPCPending* p, u16 kind, Data* payload)
+        {
+        IPCReplier* r = new IPCReplier();
+        r._wantsReply = p.hasDone;
+        r._out = block void(Data* d, Error* e) { c._replied(p, d, e); };
+        IPCService* svc = _svc;
+        u32 m = p.method;
+        svc.queue.addBlock(block void(void) {
+            IPCDispatch_t^ d = svc.iface.dispatch;
+            if (d)
+                d(svc.impl, m, payload, r);
+        });
+        }
+    }
+
 class IPCConnection
     {
     IPCInterface* _iface;
-    IPCService* _svc;
+    IPCTransport* _transport;
     Mutex* _lock;
     bool _invalid;
     IPCError* _why;     // why it is invalid
+    u32 _peerMajor;
     u32 _peerMinor;
     Array* _peerHashes;
     block _onInvalidated void(void);
     bool _hasOnInvalidated;
     u32 _defaultTimeout;
 
-    u32 peerMajor(void) { return _svc.iface.major; }
+    u32 peerMajor(void) { return _peerMajor; }
     u32 peerMinor(void) { return _peerMinor; }
 
     void setDefaultTimeout(u32 ms)
@@ -416,9 +642,85 @@ class IPCConnection
         _lock.lock();
         bool was = _invalid;
         _invalid = true;
+        IPCTransport* t = _transport;
         _lock.unlock();
+        if (!was && t != (IPCTransport*)0)
+            t.close();
         if (!was && _hasOnInvalidated)
             RunLoop.main().post(_onInvalidated);
+        }
+
+    // Finished, with the reason every later call fails with.
+    void _fail(IPCError* why)
+        {
+        _lock.lock();
+        if (_why == (IPCError*)0)
+            _why = why;
+        _lock.unlock();
+        invalidate();
+        }
+
+    // The worker's hello: its protocol, version and method signatures.
+    void _accept(IPCHello* h)
+        {
+        if (!h.name.equals(_iface.name) || h.major != _iface.major)
+            {
+            String* m = String.withCString("IPC: the worker has ");
+            m.append(h.name);
+            m.appendFormat(" %lu.%lu; this program uses ", h.major, h.minor);
+            m.append(_iface.name);
+            m.appendFormat(" %lu.x", _iface.major);
+            _fail(IPCError.with(IPCError.versionMismatch(), m));
+            return;
+            }
+        _lock.lock();
+        _peerMajor = h.major;
+        _peerMinor = h.minor;
+        _peerHashes = h.hashList();
+        _lock.unlock();
+        }
+
+    // Send the hello and wait for the worker's, at most the default timeout.
+    void _handshake(void)
+        {
+        IPCPending* p = new IPCPending();
+        p.hasDone = true;
+        p.wake = Sem.withCount((i32)0);
+        IPCTimer* t = IPCTimer.shared();
+        t.add(p, _defaultTimeout);
+        _transport.send(self, p, IPCMessage.hello(), Coder.archive((Object*)IPCHello.of(_iface), (u8)0));
+        p.wake.wait();
+        t.remove(p);
+        _lock.lock();
+        if (!p.finished)
+            {
+            p.finished = true;
+            p.error = (Error*)IPCError.withC(IPCError.timedOut(), "IPC: the worker did not answer the hello");
+            }
+        _lock.unlock();
+        if (p.error != (Error*)0)
+            {
+            _fail(IPCError.from(p.error));
+            return;
+            }
+        Set* allowed = new Set();
+        allowed.add((Hashable*)String.withCString("IPCHello"));
+        IPCHello* h = (IPCHello*)0;
+        try
+            {
+            h = (IPCHello* ?)Coder.unarchiveStrict(p.result, allowed, (CoderLimits*)0);
+            }
+        catch (CoderError e)
+            {
+            _fail(IPCError.with(IPCError.decodeFailed(), e.message()));
+            return;
+            }
+        if (h == (IPCHello*)0)
+            {
+            _fail(IPCError.withC(IPCError.decodeFailed(), "IPC: the worker's hello is not one"));
+            return;
+            }
+        _accept(h);
         }
 
     // Whether method `m` can be called on this worker: an error if not.
@@ -431,7 +733,7 @@ class IPCConnection
             {
             String* s = String.withCString("IPC: the worker's ");
             s.append(_iface.name);
-            s.appendFormat(" is %lu.%lu and has no '", _svc.iface.major, _peerMinor);
+            s.appendFormat(" is %lu.%lu and has no '", _peerMajor, _peerMinor);
             s.append((String*)_iface.methods.get(m));
             s.appendCString("'");
             return IPCError.with(IPCError.unsupportedMethod(), s);
@@ -456,17 +758,7 @@ class IPCConnection
             _replied(p, (Data*)0, (Error*)bad);
             return;
             }
-        Data* payload = Coder.archive(args, (u8)0);
-        IPCReplier* r = new IPCReplier();
-        r._conn = self;
-        r._call = p;
-        IPCService* svc = _svc;
-        u32 m = p.method;
-        svc.queue.addBlock(block void(void) {
-            IPCDispatch_t^ d = svc.iface.dispatch;
-            if (d)
-                d(svc.impl, m, payload, r);
-        });
+        _transport.send(self, p, IPCMessage.call(), Coder.archive(args, (u8)0));
         }
 
     void _replied(IPCPending* p, Data* payload, Error* e)
@@ -584,6 +876,37 @@ class IPCProxy
         }
     }
 
+// ── Installing a worker ─────────────────────────────────────────────────────
+//
+//     IPCAgent* a = IPCAgent.make(String.withCString("org.example.vault"),
+//                                 String.withCString("/Applications/Vault.app/Contents/MacOS/vaultd"));
+//     IPC.install(a);          // throws an IPCError; replaces an earlier install
+//     IPC.uninstall(a.name);
+//
+// The worker runs on demand: the platform starts it with the first message
+// for its name, and it calls IPC.serve with that name. macOS: a per-user
+// launchd job (~/Library/LaunchAgents/<name>.plist, `launchctl bootstrap
+// gui/<uid>`), and the worker's code directory hash is recorded, so a client
+// that is not team-signed can require exactly that worker (ipc.md §5.1).
+class IPCAgent
+    {
+    String* name;
+    String* executable;     // an absolute path
+    Array* arguments;       // String, after the executable's own name
+    bool restartOnCrash;
+
+    static IPCAgent* make(String* name, String* executable)
+        {
+        IPCAgent* a = new IPCAgent();
+        a.name = name;
+        a.executable = executable;
+        a.arguments = new Array();
+        return a;
+        }
+    }
+
+class IPCXPC;
+
 // ── Serving and connecting ──────────────────────────────────────────────────
 
 class IPC
@@ -605,6 +928,16 @@ class IPC
         s.impl = impl;
         s.queue = OperationQueue.serial();
         IPC._registry().set((Hashable*)name, (Object*)s);
+#if OS_macos
+        IPCXPC.serve(s, clients);
+#endif
+        }
+
+    // A program served by the platform (a launchd service on macOS) answers
+    // the hello with this.
+    static Data* _helloRecord(IPCInterface* iface)
+        {
+        return Coder.archive((Object*)IPCHello.of(iface), (u8)0);
         }
 
     // A proxy for the worker serving `name`: cast it to the protocol. It is
@@ -617,38 +950,62 @@ class IPC
         c._iface = iface;
         c._lock = new Mutex();
         c._defaultTimeout = (u32)30000;
+        c._peerMajor = iface.major;
         c._peerHashes = new Array();
+        c._transport = new IPCTransport();
         IPCService* s = (IPCService* ?)IPC._registry().get((Hashable*)name);
-        if (s == (IPCService*)0)
+        if (s != (IPCService*)0)
             {
-            c._invalid = true;
-            String* m = String.withCString("IPC: nothing serves '");
-            m.append(name);
-            m.appendCString("'");
-            c._why = IPCError.with(IPCError.notInstalled(), m);
-            s = new IPCService();
-            s.iface = iface;
-            }
-        else if (!s.iface.name.equals(iface.name) || s.iface.major != iface.major)
-            {
-            c._invalid = true;
-            String* m = String.withCString("IPC: the worker has ");
-            m.append(s.iface.name);
-            m.appendFormat(" %lu.%lu; this program uses ", s.iface.major, s.iface.minor);
-            m.append(iface.name);
-            m.appendFormat(" %lu.x", iface.major);
-            c._why = IPCError.with(IPCError.versionMismatch(), m);
+            IPCLocalTransport* t = new IPCLocalTransport();
+            t._svc = s;
+            c._transport = (IPCTransport*)t;
+            c._accept(IPCHello.of(s.iface));
             }
         else
             {
-            c._peerMinor = s.iface.minor;
-            c._peerHashes = s.iface.hashes;
+#if OS_macos
+            IPCXPC.connect(c, name, worker);
+#else
+            c._fail(IPC._nothingServes(name));
+#endif
             }
-        c._svc = s;
         IPCMakeProxy_t^ mk = iface.makeProxy;
         if (!mk)
             return (Object*)0;
         return (Object*)mk(c);
+        }
+
+    // Install `a` for this user; an earlier install of the same name is
+    // replaced. Throws an IPCError with the reason.
+    static void install(IPCAgent* a) throws
+        {
+#if OS_macos
+        IPCError* e = IPCXPC.install(a);
+        if (e != (IPCError*)0)
+            throw e;
+#else
+        throw IPCError.withC(IPCError.notInstalled(), "IPC.install: installing a worker is not implemented on this platform yet");
+#endif
+        }
+
+    // Stop and remove what IPC.install wrote for `name`.
+    static void uninstall(String* name) throws
+        {
+#if OS_macos
+        IPCError* e = IPCXPC.uninstall(name);
+        if (e != (IPCError*)0)
+            throw e;
+#else
+        throw IPCError.withC(IPCError.notInstalled(), "IPC.uninstall: installing a worker is not implemented on this platform yet");
+#endif
+        }
+
+    static IPCError* _nothingServes(String* name)
+        {
+        String* m = String.withCString("IPC: nothing serves '");
+        m.append(name);
+        m.appendCString("'");
+        return IPCError.with(IPCError.notInstalled(), m);
         }
 
     // The connection behind a proxy, for its events and settings.
@@ -658,3 +1015,7 @@ class IPC
         return p == (IPCProxy*)0 ? (IPCConnection*)0 : p._conn;
         }
     }
+
+#if OS_macos
+#import "IPCXPC.xc"
+#endif

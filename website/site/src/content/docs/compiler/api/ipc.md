@@ -13,11 +13,12 @@ about the format.
 #import "IPC.xc"
 ```
 
-This version carries calls between a worker and its clients in one process,
-through the whole encode, decode and dispatch path. Transports between
-processes, with each side's identity checked by the platform, come next: XPC
-on macOS first. A program written against this page keeps working when they
-arrive.
+A worker served in the same process is called in the process, through the
+whole encode, decode and dispatch path. On macOS a worker can also be its own
+program: [installed](#install) as a launchd job, started by the system with
+the first call, and reached over XPC, with each side's identity checked by the
+system before any message is read. Linux and Windows come next. A program
+written against this page keeps working when they arrive.
 
 ## Overview
 
@@ -108,6 +109,61 @@ of each method.
 - A method whose signature changed without a major version bump fails with
   `signatureMismatch`.
 
+## A worker of its own on macOS
+
+The worker is a program that serves its protocol and then runs its main
+[`RunLoop`](/compiler/api/runloop/):
+
+```c
+i32 main(void)
+    {
+    Vault.serve(String.withCString("org.example.vault"), new VaultImpl(), nil);
+    RunLoop.main().run();
+    return 0;
+    }
+```
+
+The application installs it once, then connects as usual:
+
+```c
+IPCAgent* a = IPCAgent.make(String.withCString("org.example.vault"),
+                            String.withCString("/Applications/Vault.app/Contents/MacOS/vaultd"));
+IPC.install(a);                                          // throws an IPCError
+auto v = Vault.connect(String.withCString("org.example.vault"), nil);
+```
+
+- `IPC.install` writes a per-user launchd job
+  (`~/Library/LaunchAgents/<name>.plist`) and loads it. The system starts the
+  worker with the first message for its name; `a.arguments` are passed to it,
+  and `a.restartOnCrash` restarts it if it crashes. Installing again replaces
+  the earlier install. `IPC.uninstall(name)` stops it and removes what
+  `install` wrote.
+- `connect` waits for the worker's answer to its first message, which carries
+  the worker's protocol version, at most the connection's default timeout.
+- A worker that crashes during a call fails that call with `interrupted`. The
+  next call starts it again.
+- A program that serves a name but was not started by the system for it
+  serves only in its own process.
+
+### Identity
+
+XPC checks each side's requirement against the other process's code
+signature before the first message is delivered. The library states what it
+expects and never reads a path to decide.
+
+| Side | Default (`nil`) |
+|---|---|
+| the client, of the worker | the same team ID as the client's own signature; a client that is not team-signed requires exactly the worker that `IPC.install` installed (its code directory hash, recorded at install) |
+| the worker, of its clients | the same team ID as the worker's own signature; a worker that is not team-signed admits only processes of the same user |
+
+`team`, `signingIdentity`, `entitlement` and `cdhash` are checked by XPC, and
+`sameUser` from the peer's user ID. A requirement macOS cannot check, such as
+`installedAt`, is an error at `connect` or `serve`, never ignored. The checks
+need macOS 12; on macOS 11 a connection that needs one fails with the reason.
+
+A worker updated in place has a new code directory hash, so a client that is
+not team-signed refuses it until it is installed again.
+
 ## IPCError
 
 `code()` is one of:
@@ -146,11 +202,24 @@ Serve `impl`, an implementation of the protocol `iface` describes, under `name`.
 
 ### IPCRequirement
 What one side requires of the other: `none()`, `sameUser()`, `team(id)`,
-`signingIdentity(id)`, `entitlement(name)`, `authenticode(subject)`,
-`signingCertificate(sha256)`, `installedAt(path)`, `executableHash(sha256)`,
-`publisher(keyId)`, `sameOrigin()`, combined with `and` and `or`. `nil` means
-the platform's default. The transports between processes check them; in one
-process both sides are the same program.
+`signingIdentity(id)`, `entitlement(name)`, `cdhash(hex)`,
+`authenticode(subject)`, `signingCertificate(sha256)`, `installedAt(path)`,
+`executableHash(sha256)`, `publisher(keyId)`, `sameOrigin()`, combined with
+`and` and `or`. `nil` means the platform's default ([macOS](#identity)). The
+transports between processes check them; in one process both sides are the
+same program.
+
+`cdhash(hex)` is macOS's: exactly the code whose code directory hash is the 40
+hex digits `codesign -dvvv` prints after `CDHash=`.
+
+### install
+```c
+static void install(IPCAgent* a) throws
+static void uninstall(String* name) throws
+```
+Install a worker for this user, or remove it (macOS; elsewhere they throw
+`notInstalled`). `IPCAgent.make(name, executable)` takes an absolute path to a
+signed executable; xcc signs what it links.
 
 ### connection
 ```c

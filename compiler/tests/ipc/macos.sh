@@ -1,0 +1,88 @@
+#!/bin/bash
+# macos.sh — IPC between two processes on macOS: a worker installed as a
+# per-user launchd job, started by launchd on demand and reached over XPC,
+# and a client calling it (private:docs/Design/ipc.md §11, phase 4).
+#
+#   M1  calls: blocking, one-way, asynchronous; the worker's own error; the
+#       default requirement (this client is signed ad hoc, so it is the
+#       worker's code directory hash that IPC.install recorded)
+#   M2  an explicit cdhash requirement: the worker's, then a wrong one
+#   M3  a newer client than the worker: unsupportedMethod, signatureMismatch
+#   M4  a different major version: versionMismatch
+#   M5  the worker crashes in a call: interrupted; launchd starts it again
+#   M6  a malformed message: decodeFailed, and the worker carries on
+#   M7  the worker's executable swapped for other code: authenticationFailed
+#   M8  a name nothing serves
+#
+# Needs an arm64 macOS login session (launchctl's gui domain). XC is the
+# compiler (default bin/osx/xcc), run from compiler/.
+set -u
+cd "$(dirname "$0")/../.." || exit 1
+XC=${XC:-bin/osx/xcc}
+case "$(uname -s)" in Darwin) ;; *) echo "== ipc-macos: skipped (macOS only) =="; exit 0 ;; esac
+launchctl print "gui/$(id -u)" >/dev/null 2>&1 || { echo "== ipc-macos: skipped (no gui session for launchctl) =="; exit 0; }
+
+work=$(mktemp -d /tmp/xc-ipc.XXXXXX)
+name="org.compile-xc.test.ipc$$"
+cleanup() {
+    [ -x "$work/client" ] && "$work/client" uninstall "$name" >/dev/null 2>&1
+    rm -rf "$work"
+}
+trap cleanup EXIT
+
+fail=0
+for p in worker client; do
+    "$XC" -q -o "$work/$p" "tests/ipc/$p.xc" || { echo "== ipc-macos: $p does not build =="; exit 1; }
+done
+# other code at the worker's path, for M7
+"$XC" -q -D SWAPPED -o "$work/worker.swapped" tests/ipc/worker.xc || exit 1
+
+run() {     # run <timeout seconds> <client args...>
+    local t=$1; shift
+    perl -e 'alarm shift; exec @ARGV' "$t" "$work/client" "$@" 2>&1
+}
+expect() {  # expect <case> <expected> <actual>
+    if [ "$2" = "$3" ]; then echo "$1 ok"; else
+        echo "$1 FAILED"; echo "  expected:"; printf '%s\n' "$2" | sed 's/^/    /'
+        echo "  got:"; printf '%s\n' "$3" | sed 's/^/    /'; fail=1; fi
+}
+hash() { codesign -dvvv "$1" 2>&1 | sed -n 's/^CDHash=//p'; }
+
+expect install "installed" "$(run 30 install "$name" "$work/worker")"
+
+expect M1 "add 42 (none)
+echo hello! (none)
+echo error: nothing to echo
+notes 2
+async add 42 (none)
+peer 1.2" "$(run 60 calls "$name")"
+
+expect M2 "cdhash: add 3 (none)" "$(run 30 cdhash "$name" "$(hash "$work/worker")")"
+expect M2 "cdhash: add 0 (IPC: the worker does not meet the requirement)" \
+       "$(run 30 cdhash "$name" 0123456789abcdef0123456789abcdef01234567)"
+
+expect M4 "major: IPC: the worker has Calc 1.2; this program uses Calc 2.x" "$(run 30 major "$name")"
+
+expect M5 "crash: IPC: the worker exited or crashed during the call
+after: add 7 (none), new process yes" "$(run 60 crash "$name")"
+
+expect M6 "raw: IPC: not an IPC message
+raw: then add 17 (none)" "$(run 30 raw "$name")"
+
+# M3: the worker as an older 1.1
+expect install "installed" "$(run 30 install "$name" "$work/worker" old)"
+expect M3 "older: IPC: the worker's Calc is 1.1 and has no 'notes'
+older: IPC: 'echo' has a different signature in the worker
+older: add 11; peer 1.1" "$(run 30 older "$name")"
+expect install "installed" "$(run 30 install "$name" "$work/worker")"
+
+# M7: other code where the installed worker was; the recorded hash refuses it
+launchctl kill SIGKILL "gui/$(id -u)/$name" >/dev/null 2>&1
+mv "$work/worker.swapped" "$work/worker"     # a new file, as an update would write
+expect M7 "add 0 (IPC: the worker does not meet the requirement)" "$(run 60 calls "$name" | head -1)"
+
+expect uninstall "uninstalled" "$(run 30 uninstall "$name")"
+expect M8 "none: IPC: nothing serves '$name'
+none: IPC: nothing serves '$name'" "$(run 30 none "$name")"
+
+[ $fail = 0 ] && echo "== ipc-macos: OK ==" || { echo "== ipc-macos: FAILED =="; exit 1; }

@@ -1,0 +1,723 @@
+// xcc runtime library.
+//
+// Copyright (C) 2026 ThrudTheBarbarian@compile-xc.org
+//
+// This file is part of the xcc runtime library: the code that is combined
+// with a program when xcc compiles it. It is free software; you can
+// redistribute it and/or modify it under the terms of the GNU General Public
+// License as published by the Free Software Foundation, either version 3 of
+// the License, or (at your option) any later version.
+//
+// Under Section 7 of GPL version 3, you are granted additional permissions
+// described in the GCC Runtime Library Exception, version 3.1, as published
+// by the Free Software Foundation -- see COPYING.RUNTIME in this directory's
+// parent.
+//
+// The effect of that exception is the point: a program compiled by xcc
+// contains parts of this file, and the exception is what leaves that program
+// under whatever licence its author chooses, including a proprietary one.
+//
+// This file is distributed in the hope that it will be useful, but WITHOUT
+// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+// FITNESS FOR A PARTICULAR PURPOSE.
+
+// IPCXPC.xc — IPC's macOS transport: XPC (private:docs/Design/ipc.md §5.2, §7).
+//
+// The worker is a launchd Mach service: IPC.install writes its launchd job,
+// launchd starts it with the first message for its name, and its IPC.serve
+// listens there. Every message is an XPC dictionary whose "x" is one IPC
+// message (IPC.xc's IPCMessage); XPC pairs a call with its reply.
+//
+// Identity is checked by XPC itself. Each side states a code-signing
+// requirement on the connection before it is resumed, and XPC enforces it
+// against the peer's audit token before any message is delivered: the
+// library never reads the peer's identity from a path. The call that sets
+// it arrived in macOS 12; it is looked up at run time, so a program that
+// uses IPC still starts on macOS 11, and its connections that need a check
+// fail there with the reason.
+//
+// IPC.xc imports this file on macOS; nothing else should.
+
+#import "XPC.xc"
+#import "Process.xc"
+#import "Files.xc"
+
+pointer dlopen(u8* path, i32 mode);
+pointer dlsym(pointer handle, u8* name);
+u32 geteuid(void);
+i32 unlink(u8* path);
+
+typedef i32 IPCXPCSetReq_t(pointer conn, u8* requirement);
+typedef i32 IPCXPCSelf_t(u32 flags, pointer* code);
+typedef i32 IPCXPCStatic_t(pointer url, u32 flags, pointer* code);
+typedef i32 IPCXPCInfo_t(pointer code, u32 flags, pointer* info);
+typedef pointer IPCXPCURL_t(pointer alloc, u8* path, i64 length, u8 isDirectory);
+typedef pointer IPCXPCGet_t(pointer dict, pointer key);
+typedef i64 IPCXPCLen_t(pointer data);
+typedef u8* IPCXPCBytes_t(pointer data);
+typedef u8 IPCXPCCStr_t(pointer s, u8* buf, i64 size, u32 encoding);
+typedef void IPCXPCRelease_t(pointer cf);
+
+// What one side requires of the other, as XPC checks it: a requirement in
+// macOS's code-signing requirement language ("" for none), and whether the
+// peer must also run as this user (checked from its audit token's euid).
+class IPCXPCReq
+    {
+    String* text;
+    bool sameUser;
+    String* bad;        // the kind macOS cannot check, if any
+
+    static IPCXPCReq* make(String* text, bool sameUser)
+        {
+        IPCXPCReq* q = new IPCXPCReq();
+        q.text = text;
+        q.sameUser = sameUser;
+        return q;
+        }
+
+    static IPCXPCReq* refuse(String* why)
+        {
+        IPCXPCReq* q = IPCXPCReq.make(String.withCString(""), false);
+        q.bad = why;
+        return q;
+        }
+    }
+
+// The client's end of one connection to a worker.
+class IPCXPCTransport : IPCTransport
+    {
+    pointer _conn;
+    IPCConnection* _owner;
+    String* _name;
+    bool _helloDone;    // until then a dead connection means nothing serves the name
+    bool _stale;        // the worker went away: the next call says hello again
+    bool _probe;        // no requirement could be formed: only find out whether the name is served
+
+    static IPCXPCTransport* open(IPCConnection* c, String* name, String* req, bool probe)
+        {
+        IPCXPCTransport* t = new IPCXPCTransport();
+        t._owner = c;
+        t._name = name;
+        t._probe = probe;
+        t._conn = xpc_connection_create_mach_service(name.cString(), (pointer)0, (u64)0);
+        IPCXPCSetReq_t* setReq = IPCXPC._setReq();
+        if (req.byteLength() > (u32)0)
+            setReq(t._conn, req.cString());
+        xpc_connection_set_event_handler(t._conn, block void(pointer ev) {
+            t._event(ev);
+        });
+        xpc_connection_resume(t._conn);
+        return t;
+        }
+
+    void _event(pointer ev)
+        {
+        if (xpc_get_type(ev) != XPC_TYPE_ERROR)
+            return;                             // a worker does not send unasked
+        if (ev == XPC_ERROR_CONNECTION_INTERRUPTED)
+            {
+            _stale = true;
+            return;
+            }
+        if (!_helloDone)
+            return;                             // the hello's own reply says why
+        _owner._fail(IPCXPC.error(ev, _name, true));
+        }
+
+    void send(IPCConnection* c, IPCPending* p, u16 kind, Data* payload)
+        {
+        if (kind == IPCMessage.call() && _stale)
+            {
+            _stale = false;
+            _rehello(c, p, payload, (u32)3);
+            return;
+            }
+        _message(c, kind, p.method, payload, p.hasDone, block void(Data* d, Error* e) {
+            c._replied(p, d, e);
+        });
+        }
+
+    // The worker went away: say hello to the one launchd starts next, then
+    // send the call. The hello changes nothing in the worker, so one that
+    // meets the last moments of the old connection is sent again; the call
+    // itself never is.
+    void _rehello(IPCConnection* c, IPCPending* p, Data* payload, u32 tries)
+        {
+        IPCXPCTransport* t = self;
+        Data* hello = IPC._helloRecord(c._iface);
+        t._message(c, IPCMessage.hello(), (u32)0, hello, true, block void(Data* d, Error* e) {
+            IPCError* ie = (IPCError* ?)(Object*)e;
+            if (ie != (IPCError*)0 && ie.code() == IPCError.interrupted() && tries > (u32)1)
+                {
+                t._rehello(c, p, payload, tries - (u32)1);
+                return;
+                }
+            if (e != (Error*)0)
+                {
+                c._replied(p, (Data*)0, e);
+                return;
+                }
+            IPCHello* h = IPCXPC.helloFrom(d);
+            if (h == (IPCHello*)0)
+                {
+                c._replied(p, (Data*)0, (Error*)IPCError.withC(IPCError.decodeFailed(), "IPC: the worker's hello is not one"));
+                return;
+                }
+            c._accept(h);
+            IPCError* bad = c._check(p.method);
+            if (bad != (IPCError*)0)
+                {
+                c._replied(p, (Data*)0, (Error*)bad);
+                return;
+                }
+            t._message(c, IPCMessage.call(), p.method, payload, p.hasDone, block void(Data* d2, Error* e2) {
+                c._replied(p, d2, e2);
+            });
+        });
+        }
+
+    // One message; `done` gets the reply's payload or the reason there is none.
+    void _message(IPCConnection* c, u16 kind, u32 method, Data* payload, bool wantsReply, block done void(Data* d, Error* e))
+        {
+        Data* framed = IPCMessage.make(kind, (u64)0, method, payload).encode();
+        pointer msg = xpc_dictionary_create((u8**)0, (pointer)0, (u64)0);
+        xpc_dictionary_set_data(msg, "x", (pointer)framed.bytes(), (u64)framed.length());
+        if (!wantsReply)
+            {
+            xpc_connection_send_message(_conn, msg);
+            xpc_release(msg);
+            return;
+            }
+        IPCXPCTransport* t = self;
+        bool hello = kind == IPCMessage.hello();
+        xpc_connection_send_message_with_reply(_conn, msg, (pointer)0, block void(pointer reply) {
+            if (xpc_get_type(reply) == XPC_TYPE_ERROR)
+                {
+                // before the caller hears of it, so its next call says hello
+                // first: the connection's own event can come later
+                if (reply == XPC_ERROR_CONNECTION_INTERRUPTED)
+                    t._stale = true;
+                done((Data*)0, (Error*)IPCXPC.error(reply, t._name, t._helloDone || !hello));
+                return;
+                }
+            if (t._probe)
+                {
+                done((Data*)0, (Error*)IPCError.with(IPCError.authenticationFailed(), IPCXPC.noDefault(t._name)));
+                return;
+                }
+            u64 n = (u64)0;
+            u8* b = (u8*)xpc_dictionary_get_data(reply, "x", &n);
+            IPCError* why = (IPCError*)0;
+            IPCMessage* m = IPCMessage.decode(b, n, &why);
+            if (m == (IPCMessage*)0)
+                {
+                done((Data*)0, (Error*)why);
+                return;
+                }
+            if (m.kind == IPCMessage.error())
+                {
+                done((Data*)0, (Error*)_ipc_errorFrom(m.payload));
+                return;
+                }
+            if (m.kind != (hello ? IPCMessage.helloAck() : IPCMessage.reply()))
+                {
+                done((Data*)0, (Error*)IPCError.withC(IPCError.decodeFailed(), "IPC: the worker answered with the wrong kind of message"));
+                return;
+                }
+            done(m.payload, (Error*)0);
+        });
+        xpc_release(msg);
+        }
+
+    void close(void)
+        {
+        xpc_connection_cancel(_conn);
+        }
+    }
+
+class IPCXPC
+    {
+    static pointer _sec;
+    static pointer _cf;
+
+    // xpc_connection_set_peer_code_signing_requirement, or 0 before macOS 12.
+    static IPCXPCSetReq_t* _setReq(void)
+        {
+        return (IPCXPCSetReq_t*)dlsym((pointer)(i64)-2, "xpc_connection_set_peer_code_signing_requirement");
+        }
+
+    static pointer _secFn(u8* name)
+        {
+        if (_sec == (pointer)0)
+            _sec = dlopen("/System/Library/Frameworks/Security.framework/Security", (i32)2);
+        return _sec == (pointer)0 ? (pointer)0 : dlsym(_sec, name);
+        }
+
+    static pointer _cfFn(u8* name)
+        {
+        if (_cf == (pointer)0)
+            _cf = dlopen("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation", (i32)2);
+        return _cf == (pointer)0 ? (pointer)0 : dlsym(_cf, name);
+        }
+
+    // A value from a code object's signing information: the team ID (as
+    // text) or the code directory hash (as hex); 0 when it has none.
+    static String* _info(pointer code, u8* keyName, bool hex)
+        {
+        IPCXPCInfo_t* info = (IPCXPCInfo_t*)IPCXPC._secFn("SecCodeCopySigningInformation");
+        pointer* key = (pointer*)IPCXPC._secFn(keyName);
+        IPCXPCGet_t* get = (IPCXPCGet_t*)IPCXPC._cfFn("CFDictionaryGetValue");
+        IPCXPCRelease_t* rel = (IPCXPCRelease_t*)IPCXPC._cfFn("CFRelease");
+        if (info == (IPCXPCInfo_t*)0 || key == (pointer*)0 || get == (IPCXPCGet_t*)0 || rel == (IPCXPCRelease_t*)0)
+            return (String*)0;
+        pointer dict = (pointer)0;
+        if (info(code, (u32)2, &dict) != (i32)0 || dict == (pointer)0)       // kSecCSSigningInformation
+            return (String*)0;
+        pointer v = get(dict, *key);
+        String* out = (String*)0;
+        if (v != (pointer)0 && hex)
+            {
+            IPCXPCLen_t* len = (IPCXPCLen_t*)IPCXPC._cfFn("CFDataGetLength");
+            IPCXPCBytes_t* bytes = (IPCXPCBytes_t*)IPCXPC._cfFn("CFDataGetBytePtr");
+            if (len != (IPCXPCLen_t*)0 && bytes != (IPCXPCBytes_t*)0)
+                {
+                out = new String();
+                u8* b = bytes(v);
+                i64 n = len(v);
+                for (i64 i = (i64)0; i < n; i++)
+                    out.appendFormat("%02x", (u32)b[i]);
+                }
+            }
+        else if (v != (pointer)0)
+            {
+            IPCXPCCStr_t* cstr = (IPCXPCCStr_t*)IPCXPC._cfFn("CFStringGetCString");
+            u8[128] buf;
+            if (cstr != (IPCXPCCStr_t*)0 && cstr(v, &buf[0], (i64)128, (u32)$08000100) != (u8)0)   // UTF-8
+                out = String.withCString(&buf[0]);
+            }
+        rel(dict);
+        return out;
+        }
+
+    // This program's team ID, or 0 when it is not team-signed (ad hoc).
+    static String* teamOfSelf(void)
+        {
+        IPCXPCSelf_t* copySelf = (IPCXPCSelf_t*)IPCXPC._secFn("SecCodeCopySelf");
+        IPCXPCRelease_t* rel = (IPCXPCRelease_t*)IPCXPC._cfFn("CFRelease");
+        if (copySelf == (IPCXPCSelf_t*)0 || rel == (IPCXPCRelease_t*)0)
+            return (String*)0;
+        pointer code = (pointer)0;
+        if (copySelf((u32)0, &code) != (i32)0 || code == (pointer)0)
+            return (String*)0;
+        String* t = IPCXPC._info(code, "kSecCodeInfoTeamIdentifier", false);
+        rel(code);
+        return t;
+        }
+
+    // The code directory hash of the executable at `path`, or 0.
+    static String* cdhashOf(String* path)
+        {
+        IPCXPCURL_t* url = (IPCXPCURL_t*)IPCXPC._cfFn("CFURLCreateFromFileSystemRepresentation");
+        IPCXPCStatic_t* make = (IPCXPCStatic_t*)IPCXPC._secFn("SecStaticCodeCreateWithPath");
+        IPCXPCRelease_t* rel = (IPCXPCRelease_t*)IPCXPC._cfFn("CFRelease");
+        if (url == (IPCXPCURL_t*)0 || make == (IPCXPCStatic_t*)0 || rel == (IPCXPCRelease_t*)0)
+            return (String*)0;
+        pointer u = url((pointer)0, path.cString(), (i64)path.byteLength(), (u8)0);
+        if (u == (pointer)0)
+            return (String*)0;
+        pointer code = (pointer)0;
+        i32 st = make(u, (u32)0, &code);
+        rel(u);
+        if (st != (i32)0 || code == (pointer)0)
+            return (String*)0;
+        String* h = IPCXPC._info(code, "kSecCodeInfoUnique", true);
+        rel(code);
+        return h;
+        }
+
+    // Where IPC.install keeps the worker's code directory hash.
+    static String* _recordPath(String* name)
+        {
+        String* d = Platform.home();
+        d.appendCString("/Library/Application Support/xc-ipc");
+        return d;
+        }
+
+    static String* _plistPath(String* name)
+        {
+        String* p = Platform.home();
+        p.appendCString("/Library/LaunchAgents/");
+        p.append(name);
+        p.appendCString(".plist");
+        return p;
+        }
+
+    static String* recordedCdhash(String* name)
+        {
+        String* p = IPCXPC._recordPath(name);
+        p.appendByte((u8)'/');
+        p.append(name);
+        p.appendCString(".cdhash");
+        String* t = Files.readText(p);
+        if (t == (String*)0)
+            return (String*)0;
+        while (t.byteLength() > (u32)0 && t.byteAt(t.byteLength() - (u32)1) <= (u8)' ')
+            t = t.substringBytes((u32)0, t.byteLength() - (u32)1);
+        return t.byteLength() == (u32)40 ? t : (String*)0;
+        }
+
+    static String* noDefault(String* name)
+        {
+        return String.withFormat("IPC: no requirement for the worker of '%s': this program is not team-signed and IPC.install recorded no code directory hash for it; state one", name.cString());
+        }
+
+    // A value that may go inside the requirement language's quotes.
+    static bool _plain(String* v)
+        {
+        if (v == (String*)0 || v.byteLength() == (u32)0)
+            return false;
+        for (u32 i = (u32)0; i < v.byteLength(); i++)
+            {
+            u8 c = v.byteAt(i);
+            if (c == (u8)'"' || c == (u8)'\\' || c < (u8)' ')
+                return false;
+            }
+        return true;
+        }
+
+    // `r` in macOS's requirement language (ipc.md §5.2).
+    static IPCXPCReq* requirement(IPCRequirement* r)
+        {
+        String* k = r.kind();
+        String* v = r.value();
+        if (k.equals(String.withCString("none")))
+            return IPCXPCReq.make(String.withCString(""), false);
+        if (k.equals(String.withCString("sameUser")))
+            return IPCXPCReq.make(String.withCString(""), true);
+        if (k.equals(String.withCString("team")) || k.equals(String.withCString("signingIdentity"))
+            || k.equals(String.withCString("entitlement")) || k.equals(String.withCString("cdhash")))
+            {
+            if (!IPCXPC._plain(v))
+                return IPCXPCReq.refuse(String.withFormat("IPC: a '%s' requirement whose value is empty or has a quote, backslash or control character", k.cString()));
+            if (k.equals(String.withCString("team")))
+                return IPCXPCReq.make(String.withFormat("anchor apple generic and certificate leaf[subject.OU] = \"%s\"", v.cString()), false);
+            if (k.equals(String.withCString("signingIdentity")))
+                return IPCXPCReq.make(String.withFormat("identifier \"%s\"", v.cString()), false);
+            if (k.equals(String.withCString("entitlement")))
+                return IPCXPCReq.make(String.withFormat("entitlement[\"%s\"] exists", v.cString()), false);
+            if (v.byteLength() != (u32)40)
+                return IPCXPCReq.refuse(String.withCString("IPC: a cdhash requirement is 40 hex digits"));
+            return IPCXPCReq.make(String.withFormat("cdhash H\"%s\"", v.cString()), false);
+            }
+        if (k.equals(String.withCString("and")) || k.equals(String.withCString("or")))
+            {
+            IPCXPCReq* a = IPCXPC.requirement(r._a);
+            if (a.bad != (String*)0) return a;
+            IPCXPCReq* b = IPCXPC.requirement(r._b);
+            if (b.bad != (String*)0) return b;
+            bool isOr = k.equals(String.withCString("or"));
+            if (isOr && (a.sameUser || b.sameUser))
+                return IPCXPCReq.refuse(String.withCString("IPC: sameUser() cannot be one side of an or() on macOS"));
+            if (isOr && (a.text.byteLength() == (u32)0 || b.text.byteLength() == (u32)0))
+                return IPCXPCReq.make(String.withCString(""), false);         // none() or anything
+            String* t = a.text.byteLength() == (u32)0 ? b.text
+                      : b.text.byteLength() == (u32)0 ? a.text
+                      : String.withFormat("(%s) %s (%s)", a.text.cString(), k.cString(), b.text.cString());
+            return IPCXPCReq.make(t, a.sameUser || b.sameUser);
+            }
+        return IPCXPCReq.refuse(String.withFormat("IPC: a '%s' requirement cannot be checked on macOS", k.cString()));
+        }
+
+    // What a client requires of the worker when it states nothing (ipc.md
+    // §5.1): the same team as its own signature, or, when it is not
+    // team-signed, the worker's code directory hash IPC.install recorded.
+    // 0 when neither exists.
+    static IPCXPCReq* workerDefault(String* name)
+        {
+        String* team = IPCXPC.teamOfSelf();
+        if (team != (String*)0 && team.byteLength() > (u32)0)
+            return IPCXPC.requirement(IPCRequirement.team(team));
+        String* h = IPCXPC.recordedCdhash(name);
+        if (h != (String*)0)
+            return IPCXPC.requirement(IPCRequirement.cdhash(h));
+        return (IPCXPCReq*)0;
+        }
+
+    // What a worker requires of its clients when it states nothing: the same
+    // team as its own signature, or, when it is not team-signed, the same user.
+    static IPCXPCReq* clientsDefault(void)
+        {
+        String* team = IPCXPC.teamOfSelf();
+        if (team != (String*)0 && team.byteLength() > (u32)0)
+            return IPCXPC.requirement(IPCRequirement.team(team));
+        return IPCXPCReq.make(String.withCString(""), true);
+        }
+
+    // An XPC error as an IPCError. `connected`: the hello has been answered,
+    // so a dead connection is no longer "nothing serves this name".
+    static IPCError* error(pointer e, String* name, bool connected)
+        {
+        if (e == XPC_ERROR_CONNECTION_INTERRUPTED)
+            return IPCError.withC(IPCError.interrupted(), "IPC: the worker exited or crashed during the call");
+        if (e == XPC_ERROR_PEER_CODE_SIGNING_REQUIREMENT)
+            return IPCError.withC(IPCError.authenticationFailed(), "IPC: the worker does not meet the requirement");
+        if (!connected)
+            return IPC._nothingServes(name);
+        return IPCError.withC(IPCError.invalidated(), "IPC: the connection is invalidated");
+        }
+
+    static IPCHello* helloFrom(Data* d)
+        {
+        Set* allowed = new Set();
+        allowed.add((Hashable*)String.withCString("IPCHello"));
+        try
+            {
+            return (IPCHello* ?)Coder.unarchiveStrict(d, allowed, (CoderLimits*)0);
+            }
+        catch (CoderError e)
+            {
+            }
+        return (IPCHello*)0;
+        }
+
+    // ── The client ──────────────────────────────────────────────────────────
+
+    static void connect(IPCConnection* c, String* name, IPCRequirement* worker)
+        {
+        IPCXPCReq* q = worker != (IPCRequirement*)0 ? IPCXPC.requirement(worker) : IPCXPC.workerDefault(name);
+        if (q != (IPCXPCReq*)0 && q.bad != (String*)0)
+            {
+            c._fail(IPCError.with(IPCError.authenticationFailed(), q.bad));
+            return;
+            }
+        if (q != (IPCXPCReq*)0 && q.text.byteLength() > (u32)0 && IPCXPC._setReq() == (IPCXPCSetReq_t*)0)
+            {
+            c._fail(IPCError.withC(IPCError.authenticationFailed(), "IPC: checking the worker's identity needs macOS 12 or later"));
+            return;
+            }
+        // With no requirement the hello still goes out, so a name nothing
+        // serves says so; its answer is never read.
+        IPCXPCTransport* t = IPCXPCTransport.open(c, name, q == (IPCXPCReq*)0 ? String.withCString("") : q.text,
+                                                  q == (IPCXPCReq*)0);
+        c._transport = (IPCTransport*)t;
+        c._handshake();
+        t._helloDone = true;
+        if (c._invalid)
+            return;
+        if (q.sameUser && xpc_connection_get_euid(t._conn) != geteuid())
+            c._fail(IPCError.withC(IPCError.authenticationFailed(), "IPC: the worker runs as another user"));
+        }
+
+    // ── The worker ──────────────────────────────────────────────────────────
+
+    // Listen for `s` when launchd started this program as that service; a
+    // program serving in its own process only does nothing more here.
+    static void serve(IPCService* s, IPCRequirement* clients)
+        {
+        if (!Platform.env(String.withCString("XPC_SERVICE_NAME")).equals(s.name))
+            return;
+        IPCXPCReq* q = clients != (IPCRequirement*)0 ? IPCXPC.requirement(clients) : IPCXPC.clientsDefault();
+        if (q.bad != (String*)0)
+            {
+            Stdio.error(String.withFormat("IPC.serve('%s'): %s; serving no one\n", s.name.cString(), q.bad.cString()));
+            return;
+            }
+        IPCXPCSetReq_t* setReq = IPCXPC._setReq();
+        if (q.text.byteLength() > (u32)0 && setReq == (IPCXPCSetReq_t*)0)
+            {
+            Stdio.error(String.withFormat("IPC.serve('%s'): checking clients needs macOS 12 or later; serving no one\n", s.name.cString()));
+            return;
+            }
+        pointer l = xpc_connection_create_mach_service(s.name.cString(), (pointer)0, (u64)XPC_CONNECTION_MACH_SERVICE_LISTENER);
+        String* req = q.text;
+        bool user = q.sameUser;
+        xpc_connection_set_event_handler(l, block void(pointer peer) {
+            if (xpc_get_type(peer) != XPC_TYPE_CONNECTION)
+                return;
+            if (user && xpc_connection_get_euid(peer) != geteuid())
+                {
+                xpc_connection_cancel(peer);
+                return;
+                }
+            if (req.byteLength() > (u32)0)
+                setReq(peer, req.cString());
+            xpc_connection_set_event_handler(peer, block void(pointer msg) {
+                IPCXPC._received(s, peer, msg);
+            });
+            xpc_connection_resume(peer);
+        });
+        xpc_connection_resume(l);
+        }
+
+    // One message from a client.
+    static void _received(IPCService* s, pointer peer, pointer msg)
+        {
+        if (xpc_get_type(msg) != XPC_TYPE_DICTIONARY)
+            return;                             // the client went away
+        pointer reply = xpc_dictionary_create_reply(msg);
+        u64 n = (u64)0;
+        u8* b = (u8*)xpc_dictionary_get_data(msg, "x", &n);
+        IPCError* why = (IPCError*)0;
+        IPCMessage* m = IPCMessage.decode(b, n, &why);
+        if (m != (IPCMessage*)0 && m.kind == IPCMessage.hello())
+            {
+            IPCXPC._answer(peer, reply, IPCMessage.helloAck(), IPC._helloRecord(s.iface));
+            return;
+            }
+        if (m != (IPCMessage*)0 && m.kind != IPCMessage.call())
+            why = IPCError.withC(IPCError.decodeFailed(), "IPC: a client sent a message that is not a call");
+        if (m == (IPCMessage*)0 || why != (IPCError*)0)
+            {
+            IPCXPC._answer(peer, reply, IPCMessage.error(), Coder.archive((Object*)why, (u8)0));
+            return;
+            }
+        IPCReplier* r = new IPCReplier();
+        r._wantsReply = reply != (pointer)0;
+        r._out = block void(Data* d, Error* e) {
+            if (e != (Error*)0)
+                IPCXPC._answer(peer, reply, IPCMessage.error(), Coder.archive((Object*)IPCError.from(e), (u8)0));
+            else
+                IPCXPC._answer(peer, reply, IPCMessage.reply(), d);
+        };
+        u32 method = m.method;
+        Data* payload = m.payload;
+        s.queue.addBlock(block void(void) {
+            IPCDispatch_t^ d = s.iface.dispatch;
+            if (d)
+                d(s.impl, method, payload, r);
+        });
+        }
+
+    // Send the reply a call asked for; nothing when it asked for none.
+    static void _answer(pointer peer, pointer reply, u16 kind, Data* payload)
+        {
+        if (reply == (pointer)0)
+            return;
+        Data* framed = IPCMessage.make(kind, (u64)0, (u32)0, payload).encode();
+        xpc_dictionary_set_data(reply, "x", (pointer)framed.bytes(), (u64)framed.length());
+        xpc_connection_send_message(peer, reply);
+        xpc_release(reply);
+        }
+
+    // ── Install ─────────────────────────────────────────────────────────────
+
+    static bool _nameOK(String* n)
+        {
+        if (n == (String*)0 || n.byteLength() == (u32)0 || n.byteLength() > (u32)200)
+            return false;
+        for (u32 i = (u32)0; i < n.byteLength(); i++)
+            {
+            u8 c = n.byteAt(i);
+            bool ok = (c >= (u8)'a' && c <= (u8)'z') || (c >= (u8)'A' && c <= (u8)'Z')
+                   || (c >= (u8)'0' && c <= (u8)'9') || c == (u8)'.' || c == (u8)'-' || c == (u8)'_';
+            if (!ok)
+                return false;
+            }
+        return true;
+        }
+
+    static String* _xml(String* v)
+        {
+        String* o = new String();
+        for (u32 i = (u32)0; i < v.byteLength(); i++)
+            {
+            u8 c = v.byteAt(i);
+            if (c == (u8)'&') o.appendCString("&amp;");
+            else if (c == (u8)'<') o.appendCString("&lt;");
+            else if (c == (u8)'>') o.appendCString("&gt;");
+            else o.appendByte(c);
+            }
+        return o;
+        }
+
+    static String* _domain(void)
+        {
+        return String.withFormat("gui/%lu", geteuid());
+        }
+
+    static i32 _launchctl(string verb, String* a, String* b)
+        {
+        Array* args = new Array();
+        args.add((Object*)String.withCString(verb));
+        args.add((Object*)a);
+        if (b != (String*)0)
+            args.add((Object*)b);
+        return Process.run(String.withCString("/bin/launchctl"), args);
+        }
+
+    static IPCError* install(IPCAgent* a)
+        {
+        if (!IPCXPC._nameOK(a.name))
+            return IPCError.withC(IPCError.notInstalled(), "IPC.install: a name is letters, digits, '.', '-' and '_'");
+        if (a.executable == (String*)0 || !a.executable.hasPrefix(String.withCString("/")) || !Files.exists(a.executable))
+            return IPCError.withC(IPCError.notInstalled(), "IPC.install: the executable must be an absolute path to an existing file");
+        String* h = IPCXPC.cdhashOf(a.executable);
+        if (h == (String*)0 || h.byteLength() != (u32)40)
+            return IPCError.with(IPCError.notInstalled(),
+                String.withFormat("IPC.install: %s has no code signature (xcc signs what it links; codesign -s - signs others)", a.executable.cString()));
+        String* x = String.withCString("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+            "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n"
+            "<plist version=\"1.0\">\n<dict>\n\t<key>Label</key>\n\t<string>");
+        x.append(a.name);
+        x.appendCString("</string>\n\t<key>ProgramArguments</key>\n\t<array>\n\t\t<string>");
+        x.append(IPCXPC._xml(a.executable));
+        x.appendCString("</string>\n");
+        for (u32 i = (u32)0; i < a.arguments.count(); i++)
+            {
+            x.appendCString("\t\t<string>");
+            x.append(IPCXPC._xml((String*)a.arguments.get(i)));
+            x.appendCString("</string>\n");
+            }
+        x.appendCString("\t</array>\n\t<key>MachServices</key>\n\t<dict>\n\t\t<key>");
+        x.append(a.name);
+        x.appendCString("</key>\n\t\t<true/>\n\t</dict>\n");
+        if (a.restartOnCrash)
+            x.appendCString("\t<key>KeepAlive</key>\n\t<dict>\n\t\t<key>Crashed</key>\n\t\t<true/>\n\t</dict>\n");
+        x.appendCString("</dict>\n</plist>\n");
+
+        String* plist = IPCXPC._plistPath(a.name);
+        String* dir = Platform.home();
+        dir.appendCString("/Library/LaunchAgents");
+        Files.createDirectory(dir);
+        String* svc = String.withFormat("%s/%s", IPCXPC._domain().cString(), a.name.cString());
+        if (Files.exists(plist))
+            IPCXPC._launchctl("bootout", svc, (String*)0);
+        if (!Files.writeText(plist, x))
+            return IPCError.with(IPCError.notInstalled(), String.withFormat("IPC.install: cannot write %s", plist.cString()));
+        String* rec = IPCXPC._recordPath(a.name);
+        Files.createDirectory(rec);
+        rec.appendByte((u8)'/');
+        rec.append(a.name);
+        rec.appendCString(".cdhash");
+        if (!Files.writeText(rec, String.withFormat("%s\n", h.cString())))
+            return IPCError.with(IPCError.notInstalled(), String.withFormat("IPC.install: cannot write %s", rec.cString()));
+        // A bootout finishes in the background: try the bootstrap for a while.
+        i32 rc = (i32)0;
+        for (u32 tries = (u32)0; tries < (u32)20; tries++)
+            {
+            rc = IPCXPC._launchctl("bootstrap", IPCXPC._domain(), plist);
+            if (rc == (i32)0)
+                return (IPCError*)0;
+            Thread.sleepMs((u32)250);
+            }
+        return IPCError.with(IPCError.notInstalled(), String.withFormat("IPC.install: launchctl bootstrap %s %s failed (status %d)",
+                             IPCXPC._domain().cString(), plist.cString(), rc));
+        }
+
+    static IPCError* uninstall(String* name)
+        {
+        if (!IPCXPC._nameOK(name))
+            return IPCError.withC(IPCError.notInstalled(), "IPC.uninstall: a name is letters, digits, '.', '-' and '_'");
+        String* plist = IPCXPC._plistPath(name);
+        if (!Files.exists(plist))
+            return IPCError.with(IPCError.notInstalled(), String.withFormat("IPC.uninstall: '%s' is not installed", name.cString()));
+        IPCXPC._launchctl("bootout", String.withFormat("%s/%s", IPCXPC._domain().cString(), name.cString()), (String*)0);
+        unlink(plist.cString());
+        String* rec = IPCXPC._recordPath(name);
+        rec.appendByte((u8)'/');
+        rec.append(name);
+        rec.appendCString(".cdhash");
+        unlink(rec.cString());
+        return (IPCError*)0;
+        }
+    }
