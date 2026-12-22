@@ -676,6 +676,7 @@ u32 gParChainTid;                      // the thread whose next run is a link, +
 bool gParRunLink;                      // the run under way is a link
 bool gParRunInChain;                   // ...or follows one
 bool gParChainOpen;                    // the last run was a link
+u32 gParChainEpoch;                    // which chain this is: a new chain's first link moves it
 bool gParResTouched[64];       // the host touched the block's resident output since its last run
 
 // Deferred GPU completion (#1322): a GPU run whose every array the GPU shares
@@ -1899,6 +1900,8 @@ class ParDevice
         {
         bool mine = gParChainTid == ParDevice.chainThread() + (u32)1;
         gParChainTid = (u32)0;
+        if (mine && !gParChainOpen)
+            gParChainEpoch = gParChainEpoch + (u32)1;
         gParRunLink = mine;
         gParRunInChain = mine || gParChainOpen;
         gParChainOpen = mine;
@@ -1918,6 +1921,13 @@ class ParDevice
     static bool runInChain(void)
         {
         return gParRunInChain;
+        }
+
+    // The chain the run under way belongs to (runInChain): a WebGPU binding
+    // synced in the same chain is still current on the device.
+    static u32 chainEpoch(void)
+        {
+        return gParChainEpoch;
         }
 
     static bool deferWanted(ParChunk* proto, bool dflt)

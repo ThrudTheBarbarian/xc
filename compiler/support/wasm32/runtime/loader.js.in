@@ -1157,6 +1157,19 @@
     mem8().set(b.subarray(0, k), buf);
     return k;
   };
+  // The buffers chains' runs keep, by array ("address:length"), with the
+  // chain that last synced each (#862): at most 16, the least recently used
+  // destroyed first.
+  const gpuHeld = new Map();
+  let gpuHeldTick = 0;
+  const gpuHeldTrim = () => {
+    while (gpuHeld.size > 16) {
+      let old = null, at = Infinity;
+      for (const [k, v] of gpuHeld) if (v.at < at) { at = v.at; old = k; }
+      gpuHeld.get(old).b.destroy();
+      gpuHeld.delete(old);
+    }
+  };
   const gpuRun = async (src, n, desc, nb, groups) => {
     const dev = await gpuOpen();
     if (!dev) return 0;
@@ -1202,15 +1215,48 @@
     }
     if (!k) return -1;
     const dv = new DataView(XCC.memory.buffer);
-    const bufs = [], back = [];
+    const bufs = [], back = [], used = new Set();
     for (let i = 0; i < nb; i++) {
       const ptr = dv.getUint32(desc + 12 * i, true), len = dv.getUint32(desc + 12 * i + 4, true);
-      const wb = dv.getUint32(desc + 12 * i + 8, true);
+      const flags = dv.getUint32(desc + 12 * i + 8, true);
+      const wb = flags & 1;
       const size = Math.max(4, (len + 3) & ~3);   // whole words: narrow arrays are read a word at a time
-      const b = gpuBuf(gpuBufs, i, size, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST);
-      const tmp = new Uint8Array(size);
-      tmp.set(mem8().subarray(ptr, ptr + len));
-      dev.queue.writeBuffer(b, 0, tmp);
+      // A run in a chain (#862, flag 2, the chain's number above bit 8): the
+      // array's own buffer, kept from an earlier run; synced in this chain,
+      // it is current and nothing goes up. Bound once a run (two bindings of
+      // one array keep their own buffers).
+      const key = ptr + ":" + len;
+      const chain = (flags & 2) !== 0 && !used.has(key);
+      let b, fresh = true;
+      if (chain) {
+        used.add(key);
+        const epoch = flags >>> 8;
+        let h = gpuHeld.get(key);
+        if (h && h.epoch === epoch) fresh = false;
+        else {
+          if (!h) {
+            h = { b: dev.createBuffer({ size, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST }),
+                  ptr, len };
+            gpuHeld.set(key, h);
+            gpuHeldTrim();
+          }
+          h.epoch = epoch;
+        }
+        // Another buffer held for bytes this run binds (the same array at
+        // another length, or a pointer into it) no longer holds them for
+        // certain: this run may write them. It goes up again when next used
+        // (the host's copy is current: every result comes back).
+        for (const [k2, o] of gpuHeld)
+          if (o !== h && o.ptr < ptr + len && ptr < o.ptr + o.len) o.epoch = -1;
+        h.at = ++gpuHeldTick;
+        b = h.b;
+      } else
+        b = gpuBuf(gpuBufs, i, size, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST);
+      if (fresh) {
+        const tmp = new Uint8Array(size);
+        tmp.set(mem8().subarray(ptr, ptr + len));
+        dev.queue.writeBuffer(b, 0, tmp);
+      }
       bufs.push({ b, size });
       if (wb) back.push({ b, r: gpuBuf(gpuReads, i, size, GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST),
                           ptr, len, size });

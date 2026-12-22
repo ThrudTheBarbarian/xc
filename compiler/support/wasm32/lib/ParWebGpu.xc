@@ -116,12 +116,20 @@ class ParWebGpu
         desc[3] = (u32)(pointer)&span[0];
         desc[4] = (u32)24;
         desc[5] = (u32)0;
+        // A run in a chain (#862): each array's binding says so, with the
+        // chain's number. The loader keeps a buffer for each array a chain's
+        // run synced (sent up, or read back), and a later run of the same
+        // chain binds it without sending it again: the compiler saw that the
+        // program touches none of the chain's arrays between its blocks.
+        // Every result still comes back at once, so a page's script that
+        // reads an array while a later block runs sees it current.
+        u32 chainBits = ParDevice.runInChain() ? (u32)2 | (ParDevice.chainEpoch() << (u32)8) : (u32)0;
         u32 b = (u32)2;
         for (u32 i = (u32)0; i < l.nbuf; i = i + (u32)1)
             {
             desc[b * (u32)3] = (u32)*(pointer*)(obj + l.bufOff[i]);
             desc[b * (u32)3 + (u32)1] = (u32)l.bufLen[i];
-            desc[b * (u32)3 + (u32)2] = (u32)1;
+            desc[b * (u32)3 + (u32)2] = (u32)1 | chainBits;
             b = b + (u32)1;
             }
         for (u32 i = (u32)0; i < l.nglob; i = i + (u32)1)
