@@ -95,12 +95,14 @@ static volatile pid_t xtcChildPid = 0;
 // any signal could come. A signal ignored when we started (nohup) stays
 // ignored.
 #if !defined(_WIN32)
+static NSString *xtcTempRoot(void);
 static char xtcTempDirC[4096];
+static volatile sig_atomic_t xtcTempDirSafe = 0;   // xtcTempDirC is ours to remove
 static void xtcOnSignal(int sig) {
     pid_t child = xtcChildPid;
     if (child > 0)
         kill(child, sig);
-    if (xtcTempDirC[0] && !xtcKeepTempDir) {
+    if (xtcTempDirSafe && !xtcKeepTempDir) {
         pid_t rm = fork();
         if (rm == 0) {
             char *const argv[] = { "rm", "-rf", xtcTempDirC, NULL };
@@ -116,10 +118,22 @@ static void xtcOnSignal(int sig) {
     raise(sig);
 }
 static void xtcCleanOnSignals(NSString *dir) {
+    // The handler removes only this run's own directory: an `xtc-…` entry
+    // directly under the temporary root, checked here, once, so the handler
+    // reads a flag and never a bare, empty or other path.
     const char *d = dir.fileSystemRepresentation;
-    if (!d || strlen(d) >= sizeof xtcTempDirC)
-        return;
-    strcpy(xtcTempDirC, d);
+    NSString *leaf = dir.lastPathComponent;
+    NSString *parent = dir.stringByDeletingLastPathComponent;
+    NSString *root = xtcTempRoot();
+    while (root.length > 1 && [root hasSuffix:@"/"])
+        root = [root substringToIndex:root.length - 1];
+    BOOL ours = d && strlen(d) > 1 && strlen(d) < sizeof xtcTempDirC
+        && [leaf hasPrefix:@"xtc-"] && leaf.length > 4
+        && parent.length > 1 && [parent isEqualToString:root];
+    if (ours) {
+        strcpy(xtcTempDirC, d);
+        xtcTempDirSafe = 1;
+    }
     static const int sigs[] = { SIGINT, SIGTERM, SIGHUP };
     for (int i = 0; i < 3; i++) {
         struct sigaction old, sa;
