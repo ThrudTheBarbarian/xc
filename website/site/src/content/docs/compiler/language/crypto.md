@@ -14,6 +14,7 @@ its standard library, and this page brings them together.
 | Running time independent of secrets | [`:constantTime`](#constant-time-functions) functions | all |
 | Clearing a buffer the optimiser cannot skip | [`Memory.wipe`](#wiping-and-comparing-memory) | all |
 | Comparing MACs and tokens without an early exit | [`Memory.equal`](#wiping-and-comparing-memory) | all |
+| Secrets cleared when their scope ends, frame included | [`secret:`](#secret-storage) | all (frame: all but xt6502) |
 | Keys and nonces | [`SecureRandom`](#random-bytes) | macOS, iOS, Linux, Android, Windows, the web |
 | A secret kept by the operating system | [`KeyStore`](#keys-the-operating-system-keeps) | macOS, Windows, Linux |
 
@@ -64,6 +65,43 @@ Memory.wipe(&key[0], 32);
 ```
 
 Both are on every target. See [Memory](/compiler/api/memory/).
+
+## Secret storage
+
+`secret:` before a declaration's type marks a variable whose contents are
+secret: a local, a parameter, a field, a global or a function's result.
+
+```c
+u32 deriveTag(secret: u8* key, u32 n)
+{
+    secret: u8 block[64];
+    ...
+}
+```
+
+A secret local or parameter is wiped when its scope ends, however it ends:
+falling off the end of a block, `return` (after the result has been read),
+`break`, `continue` or a throw. The variable is kept in memory, so the wipe
+clears its only home, and the wipe is a call the optimiser neither removes
+nor inlines away. A static local lives as long as the program and is not
+wiped.
+
+A function that holds a secret also zeroes its whole stack frame before it
+returns, so values it computed from the secret in ordinary locals, and copies
+the compiler spilled to the stack, do not outlive the call. A `:constantTime`
+function does the same. Frames up to 1 KB are cleared with straight-line
+stores, so a constant-time function gains no branch from it. To keep this
+true, a function that holds a secret is inlined only into another function
+whose frame is cleared.
+
+| Target | Wiped on scope exit | Frame zeroed on return |
+|---|---|---|
+| arm64, x86-64, win64, arm9, m68k | yes | yes |
+| wasm32 | yes | the shadow frame in linear memory (the engine's own registers are out of reach) |
+| xt6502 | yes | no: its locals live in zero page, not in a frame |
+
+Copies made in registers are cleared only as far as the frame is: a value
+still in a register after the function returns is not reached.
 
 ## Random bytes
 
