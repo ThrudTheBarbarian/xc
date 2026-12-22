@@ -47,7 +47,7 @@
 // `unsigned long` (64-bit on the hosts, 32 elsewhere).
 #if ARCH_arm64 || ARCH_x86_64
 pointer _xtc_alloc(u64 count, u64 stride, pointer dealloc);
-#elif ARCH_arm9 || ARCH_m68k || ARCH_wasm32
+#elif ARCH_armv7 || ARCH_m68k || ARCH_wasm32
 pointer _xtc_alloc(u32 count, u32 stride, pointer dealloc);
 #endif
 
@@ -90,7 +90,7 @@ class Memory
             b[i] = (u8)0;
     }
 
-#if ARCH_arm64 || ARCH_x86_64 || ARCH_arm9 || ARCH_m68k || ARCH_wasm32
+#if ARCH_arm64 || ARCH_x86_64 || ARCH_armv7 || ARCH_m68k || ARCH_wasm32
     // A secret array of count elements of stride bytes each, zeroed: freed,
     // it is wiped. Element sizes of 1, 2, 4, 8 and 16 bytes have a wipe; any
     // other size gets a plain array (0 is never returned for that reason).
