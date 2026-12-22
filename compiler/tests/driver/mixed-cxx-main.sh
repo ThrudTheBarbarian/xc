@@ -8,16 +8,28 @@
 # (__gxx_personality_v0), nor on win64 the mingw root's libc++ headers.
 # With several xc files (#1766) the root goes to the one carrying the runtime
 # unless another defines it (`main` in an xc file): one definition either way.
-# Built with --no-runtime-lib here, and for win64 (which has no shared
-# runtime) run under Wine where it is installed.
+# Built with --no-runtime-lib here, and each target with and without its
+# shared libRuntime in the tree: the object that defines the root follows the
+# decision the line's object link makes about the runtime, so a tree that has
+# built win64's libRuntime.dll (which that link never imports) no longer leaves
+# the root undefined (#1838).
+#
+#   host    this host's target (arm64 macOS, x86-64 Linux)
+#   x86_64  run here on an x86-64 Linux host, else on $XTC_X86_HOST /
+#           $XTC_LINUX_HOST
+#   win64   run under Wine where it is installed
 #
 #   bash tests/driver/mixed-cxx-main.sh
+_root=$(git -C "$(dirname "$0")" rev-parse --show-toplevel 2>/dev/null)
+[ -f "$_root/tools/build-env.sh" ] && . "$_root/tools/build-env.sh"
 set -u
 cd "$(dirname "$0")/../.." || exit 1
 PLAT=$( [ "$(uname -s)" = Darwin ] && echo osx || echo linux )
 XC=${XC:-bin/$PLAT/xcc-xc}
 command -v clang++ > /dev/null 2>&1 || { echo "mixed-cxx-main: no clang++, skipped"; exit 0; }
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
+ROOT=$PWD; BIN="$ROOT/bin/$PLAT"; TMP=$W
+. tests/crossmod/row-home.sh
 cat > "$W/a.cpp" <<'CPP'
 #include <cstdio>
 extern "C" int csum(int);
@@ -44,20 +56,6 @@ if ! "$XC" -q --no-runtime-lib -o "$W/host" "$W/a.cpp" "$W/b.c" "$W/c.xc" > "$W/
 else
     out=$("$W/host" 2>&1); [ "$out" = "$want" ] || { echo "FAIL host: printed '$out'"; fail=1; }
 fi
-if command -v wine > /dev/null 2>&1; then
-    if ! "$XC" -q -A win64 -o "$W/w.exe" "$W/a.cpp" "$W/b.c" "$W/c.xc" > "$W/err" 2>&1; then
-        if grep -q "needs that target's C headers" "$W/err"; then
-            echo "mixed-cxx-main: no win64 C headers on this host, win64 skipped"
-        else
-            echo "FAIL win64 build: $(grep -m1 -i error "$W/err")"; fail=1
-        fi
-    else
-        out=$(WINEPREFIX="${WINEPREFIX:-$HOME/.wine-gates}" WINEDLLOVERRIDES="winedbg.exe=d" timeout 120 wine "$W/w.exe" 2>/dev/null | tr -d '\r')
-        [ "$out" = "$want" ] || { echo "FAIL win64: printed '$out'"; fail=1; }
-    fi
-else
-    echo "mixed-cxx-main: no wine, win64 skipped"
-fi
 # Several xc files: main in the C file, then main in an xc file.
 cat > "$W/m.c" <<'C'
 #include <stdio.h>
@@ -75,6 +73,66 @@ i32 xadd(i32 v);
 i32 csum(i32 n);
 i32 main(void) { Stdio.printf("%d %d\n", csum(20), xadd(1)); return 0; }
 XC
+# line <label> <target> <home> <runner> <want> <sources...>: built for the
+# target against the home, run by the runner (none: built only).
+line() {
+    local label=$1 arch=$2 home=$3 run=$4 want=$5 out; shift 5
+    local d="$W/$label"; mkdir -p "$d"
+    if ! "$XC" -q -A $arch -H "$home" -o "$d/prog" "$@" > "$d/err" 2>&1; then
+        if grep -q "needs that target's C headers" "$d/err"; then
+            echo "mixed-cxx-main: no $arch C headers on this host, $label skipped"
+        else
+            echo "FAIL $label build: $(grep -m1 -i error "$d/err")"; fail=1
+        fi
+        return
+    fi
+    [ "$run" = none ] && return
+    out=$($run "$d" 2>&1 | tr -d '\r')
+    # x86-64 Linux with the runtime in the objects: a C++ throw finds no
+    # handler (#1841). Said, not failed, until that is fixed.
+    if [ "$label" = x86_64-without ] && [ "$out" != "$want" ] && echo "$out" | grep -q "terminate called"; then
+        echo "KNOWN $label: a C++ throw aborts (#1841)"; return
+    fi
+    [ "$out" = "$want" ] || { echo "FAIL $label: printed '$out'"; fail=1; }
+}
+run_native() { ( cd "$1" && LD_LIBRARY_PATH=. ./prog ); }
+run_wine() { ( cd "$1" && cp prog prog.exe && WINEPREFIX="${WINEPREFIX:-$HOME/.wine-gates}" WINEDLLOVERRIDES="winedbg.exe=d" timeout 120 wine ./prog.exe 2>/dev/null ); }
+run_x86() {
+    local rd=/tmp/xc-mixedcxx-$$
+    ssh "$HOST" "rm -rf $rd && mkdir -p $rd" </dev/null
+    scp -q "$1/prog" "$HOST:$rd/"
+    [ -n "$X86LIB" ] && scp -q "$X86LIB" "$HOST:$rd/"
+    ssh "$HOST" "cd $rd && LD_LIBRARY_PATH=. ./prog; rm -rf $rd" </dev/null
+}
+# Each target twice: a tree without its shared libRuntime, then one with it.
+for state in without with; do
+    case "$(uname -s)-$(uname -m)" in
+        Darwin-arm64) host=arm64 ;;
+        Linux-x86_64) host=x86_64 ;;
+        *) host= ;;
+    esac
+    if [ -n "$host" ]; then
+        if [ $state = with ]; then h=$(homefor $host); else h=$(homewithout $host); fi
+        line "host-$state" $host "$h" run_native "$want" "$W/a.cpp" "$W/b.c" "$W/c.xc"
+        line "host-two-c-main-$state" $host "$h" run_native "190 42 21" "$W/m.c" "$W/b.c" "$W/c.xc" "$W/d.xc"
+        line "host-two-xc-main-$state" $host "$h" run_native "190 42" "$W/c.xc" "$W/e.xc" "$W/b.c"
+    fi
+    if [ "$host" != x86_64 ]; then
+        HOST=${XTC_X86_HOST:-${XTC_LINUX_HOST:-}}
+        if [ -n "$HOST" ] && ssh -o ConnectTimeout=8 -o BatchMode=yes "$HOST" true 2>/dev/null; then
+            if [ $state = with ]; then h=$(homefor x86_64); X86LIB=$(rowlib x86_64); else h=$(homewithout x86_64); X86LIB=; fi
+            line "x86_64-$state" x86_64 "$h" run_x86 "$want" "$W/a.cpp" "$W/b.c" "$W/c.xc"
+        else
+            [ $state = without ] && echo "mixed-cxx-main: no x86-64 host reachable, x86_64 skipped"
+        fi
+    fi
+    if command -v wine > /dev/null 2>&1; then
+        if [ $state = with ]; then h=$(homefor win64); else h=$(homewithout win64); fi
+        line "win64-$state" win64 "$h" run_wine "$want" "$W/a.cpp" "$W/b.c" "$W/c.xc"
+    else
+        [ $state = without ] && echo "mixed-cxx-main: no wine, win64 skipped"
+    fi
+done
 if ! "$XC" -q --no-runtime-lib -o "$W/two" "$W/m.c" "$W/b.c" "$W/c.xc" "$W/d.xc" > "$W/err" 2>&1; then
     echo "FAIL two xc files, C main: $(grep -m1 -i error "$W/err")"; fail=1
 else

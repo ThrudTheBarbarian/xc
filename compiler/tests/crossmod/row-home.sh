@@ -54,6 +54,27 @@ homefor() {
     echo "$home"
 }
 
+# homewithout <arch>: a home whose support/ is the tree's (by symlink) but
+# without the row's libRuntime: the tree before that row's runtime is built,
+# so a test can cover both states whatever this tree holds (#1838).
+homewithout() {
+    local re row home e
+    re=$(_row_of "$1")
+    [ -n "$re" ] || { echo "$ROOT"; return; }
+    row=${re% *}
+    home="$TMP/bare-$row"
+    if [ ! -d "$home/support" ]; then
+        mkdir -p "$home/support/runtime-lib"
+        for e in "$ROOT"/support/*; do
+            [ "$(basename "$e")" = runtime-lib ] || ln -sfn "$e" "$home/support/$(basename "$e")"
+        done
+        for e in "$ROOT"/support/runtime-lib/*; do
+            [ -e "$e" ] && [ "$(basename "$e")" != "$row" ] && ln -sfn "$e" "$home/support/runtime-lib/$(basename "$e")"
+        done
+    fi
+    echo "$home"
+}
+
 # rowlib <arch>: the row's libRuntime that a program homefor built links, to
 # copy beside it on the host that runs it; nothing for a target without one.
 rowlib() {
