@@ -2951,6 +2951,20 @@ bool injectClassAbi(Node* program, FeOptions* o, Array* libs, Array* ids)
             src.append(gen);
             src.appendCString("; }\n");
             o.setAbiId(own);
+            // libRuntime (--emit-runtime) is built from the same files as
+            // libRuntimeSupport and exports every class it does, with fewer
+            // in its interface: it serves a C or C++ object compiled for
+            // libRuntimeSupport too, in a program that takes libRuntime for
+            // its xc objects or libraries (one runtime per process, #1782).
+            if (o.runtimeMembers() != (Array*)0 && !o.runtimeAllStd()
+                && !own.equals(String.withCString("RuntimeSupport")))
+                {
+                src.appendCString("i32 __xcc_class_abi_");
+                src.append(gen);
+                src.appendCString("_RuntimeSupport(void) { return (i32)");
+                src.append(gen);
+                src.appendCString("; }\n");
+                }
             }
         }
     Map* seen = new Map();

@@ -827,20 +827,66 @@ bool linksXcLibrary(DriverOptions* d)
         } else if (t.hasSuffix(String.withCString(".dylib")) || t.hasSuffix(String.withCString(".dll")) || isSharedLib(t)) {
             cands.add((Object*)t);
         }
-        for (u32 k = (u32)0; k < cands.count(); k = k + (u32)1) {
-            String* f = (String*)cands.get(k);
-            if (!Files.exists(f)) continue;
-            Data* data = Files.readData(f);
-            if (data != (Data*)0 && String.withBytes(data.bytes(), data.length()).contains(String.withCString("libRuntime.")))
-                return true;
-        }
+        for (u32 k = (u32)0; k < cands.count(); k = k + (u32)1)
+            if (isXcLibraryFile((String*)cands.get(k))) return true;
     }
     return false;
 }
 
+// Whether the shared library at f is an xc library: one that depends on
+// libRuntime (names it). The runtime libraries themselves are not.
+bool isXcLibraryFile(String* f)
+{
+    String* b = f.lastPathComponent();
+    if (b.hasPrefix(String.withCString("libRuntime.")) || b.hasPrefix(String.withCString("libRuntimeSupport.")))
+        return false;
+    if (!Files.exists(f)) return false;
+    Data* data = Files.readData(f);
+    return data != (Data*)0 && String.withBytes(data.bytes(), data.length()).contains(String.withCString("libRuntime."));
+}
+
 // Whether a linked object took libRuntimeSupport, not libRuntime (#278):
-// set while the objects' .deplibs are read (objectLinkDeps).
+// set while the objects' .deplibs or LC_LINKER_OPTION are read
+// (addObjectDepLibs, addObjectLinkerOptions).
 bool gObjWantRuntimeSupport; // …and it is libRuntimeSupport (#278)
+// …and whether one asked for libRuntime itself (an xc object compiled with
+// --shared-runtime, or an older C or C++ object): the link then takes
+// libRuntime, which C and C++ objects compiled for libRuntimeSupport link
+// against as well (#1782).
+bool gObjWantPlainRuntime;
+
+// Whether an object of this link imported an xc library (its .xtc.needs
+// sidecar names one), which loads libRuntime: the program then takes
+// libRuntime too, so the process has one object runtime (#1782).
+bool objectsNeedXcLibrary(DriverOptions* d)
+{
+    Array* on = objectNeeds(d.objectInputs());
+    for (u32 i = (u32)0; i < on.count(); i = i + (u32)1) {
+        String* t = (String*)on.get(i);
+        if (!t.hasPrefix(String.withCString("framework:")) && isXcLibraryFile(t)) return true;
+    }
+    return false;
+}
+
+// Whether an object link for this target takes the shared runtime library
+// its objects ask for and carries no runtime of its own: arm64 macOS
+// (linkObjectsArm64) and Linux (linkObjectsArm64Elf, linkX86_64Glibc).
+// android's and win64's keep a runtime of their own, so a C or C++ object for
+// them keeps its standard library too (#1782).
+bool objectLinkSharesRuntime(DriverOptions* d)
+{
+    TargetRow* r = d.targetRow();
+    return r != (TargetRow*)0 && (r.os().equals(String.withCString("macos")) || r.os().equals(String.withCString("linux")));
+}
+
+// Whether an object link takes libRuntimeSupport rather than libRuntime:
+// its objects asked for it (C and C++ objects), none asked for libRuntime
+// itself, and no xc library it links or its objects import loads libRuntime.
+// Either way the program loads one of the two, never both (#1782).
+bool objectLinkTakesSupport(DriverOptions* d)
+{
+    return gObjWantRuntimeSupport && !gObjWantPlainRuntime && !linksXcLibrary(d) && !objectsNeedXcLibrary(d);
+}
 
 // Whether this build links an executable or a library of xc alone (#15): an
 // xc source, built and linked in this one invocation, with no C or C++ input,
@@ -949,16 +995,20 @@ void resolveRuntimeLib(DriverOptions* d)
     dir.appendCString("/runtime-lib/");
     dir.append(d.targetRow().name());
     Array* exts = d.targetRow().libExts();
-    // A linked C or C++ program (an LLVM-IR language) takes libRuntimeSupport
-    // when the target has one (#278): the runtime and the standard library it
-    // uses, so the program compiles only its own code and its lifted loops.
-    // Its stub is then read with no platform prelude. An object (-c) keeps
-    // libRuntime, as any other object of the program may, and so does a
-    // program that links an xc library (linksXcLibrary).
-    // …or an object link whose C or C++ objects took it (their .deplibs).
-    bool support = !d.compileOnly() && !linksXcLibrary(d)
-                   && ((d.fe().input() != (String*)0 && Languages.forFile(d.fe().input()) != (LanguageRow*)0)
-                       || gObjWantRuntimeSupport);
+    // A C or C++ program or object (an LLVM-IR language) takes
+    // libRuntimeSupport when the target has one (#278): the runtime and the
+    // standard library it uses, so it compiles only its own code and its
+    // lifted loops. Its stub is then read with no platform prelude. An object
+    // (-c) takes it too where the object link shares it (#1782), rather than
+    // carrying its own copy of the standard library; a program linking it
+    // with objects or xc libraries that take libRuntime takes that library
+    // instead, which has the same code. A program that links an xc library
+    // keeps libRuntime (linksXcLibrary). An object link takes
+    // libRuntimeSupport when its objects asked for it (objectLinkTakesSupport).
+    bool cInput = d.fe().input() != (String*)0 && Languages.forFile(d.fe().input()) != (LanguageRow*)0;
+    bool support = !linksXcLibrary(d)
+                   && ((cInput && (!d.compileOnly() || objectLinkSharesRuntime(d)))
+                       || (!d.compileOnly() && objectLinkTakesSupport(d)));
     // win64 (#1642, B): a library always takes libRuntime.dll, a program
     // only when it links an xc library, so one that links none stays a
     // standalone .exe. A program that names one on the command line takes it
@@ -5803,8 +5853,9 @@ void linkObjectsArm64Elf(DriverOptions* d)
         driverExit((i32)1); return;
     }
     // The libraries the objects imported (their .xtc.needs sidecars) are
-    // needed as an #import <X> in one source would make them.
-    Array* needs = objectNeeds(d.objectInputs());
+    // needed as an #import <X> in one source would make them, with the one
+    // runtime library the link took.
+    Array* needs = withOneRuntimeLib(objectNeeds(d.objectInputs()), gObjWantRuntime ? d.fe().runtimeLibFile() : (String*)0);
     // So is each shared library a -l names (C++'s -l:libstdc++.so.6).
     for (u32 i = (u32)0; i < d.linkInputs().count(); i = i + (u32)1) {
         String* t = (String*)d.linkInputs().get(i);
@@ -5921,6 +5972,7 @@ bool addObjectDepLibs(DriverOptions* d)
                 if (gOwnRuntimeOnly) continue;
                 wantRt = true; gObjWantRuntime = true;
                 if (nm.equals(String.withCString("RuntimeSupport"))) gObjWantRuntimeSupport = true;
+                else gObjWantPlainRuntime = true;
                 continue;
             }
             String* li = String.withCString("-l").appending(nm);
@@ -5931,7 +5983,49 @@ bool addObjectDepLibs(DriverOptions* d)
         }
     }
     if (wantRt && d.fe().runtimeLibFile() == (String*)0) resolveRuntimeLib(d);
+    // The one the objects asked for, libRuntime or libRuntimeSupport
+    // (objectLinkTakesSupport): resolveRuntimeLib took libRuntime for the
+    // link before the objects were read.
+    else if (wantRt && (d.fe().input() == (String*)0 || Languages.forFile(d.fe().input()) == (LanguageRow*)0))
+        retakeRuntimeLib(d, objectLinkTakesSupport(d));
     return any;
+}
+
+// The runtime library this link took (resolveRuntimeLib), swapped for its
+// twin in the same directory: libRuntimeSupport when support, else
+// libRuntime. The two have the same code; a program loads one (#1782).
+void retakeRuntimeLib(DriverOptions* d, bool support)
+{
+    String* f = d.fe().runtimeLibFile();
+    if (f == (String*)0) return;
+    String* b = f.lastPathComponent();
+    bool isSupport = b.hasPrefix(String.withCString("libRuntimeSupport."));
+    if (isSupport == support) return;
+    String* ext = b.substringFromByte(b.indexOfByte((u8)'.'));
+    String* twin = f.deletingLastPathComponent().appending(String.withCString(support ? "/libRuntimeSupport" : "/libRuntime")).appending(ext);
+    if (!Files.exists(twin)) return;
+    Array* nl = d.fe().neededLibs();
+    for (u32 i = (u32)0; nl != (Array*)0 && i < nl.count(); i = i + (u32)1)
+        if (((String*)nl.get(i)).equals(f)) nl.set(i, (Object*)twin);
+    d.fe().setRuntimeLibFile(twin);
+}
+
+// The libraries an object link's objects need (objectNeeds) with one runtime
+// library: their sidecars may name libRuntime and libRuntimeSupport both
+// (an xc object and a C one), and the program loads only the one its link
+// took, chosen (#1782). As they are when chosen is 0.
+Array* withOneRuntimeLib(Array* needs, String* chosen)
+{
+    if (chosen == (String*)0) return needs;
+    String* cb = chosen.lastPathComponent();
+    Array* out = new Array();
+    for (u32 i = (u32)0; i < needs.count(); i = i + (u32)1) {
+        String* b = ((String*)needs.get(i)).lastPathComponent();
+        bool rt = b.hasPrefix(String.withCString("libRuntime.")) || b.hasPrefix(String.withCString("libRuntimeSupport."));
+        if (rt && !b.equals(cb)) continue;
+        out.add(needs.get(i));
+    }
+    return out;
 }
 
 // The LC_LINKER_OPTION groups an arm64 macOS C/C++ object carries: `-framework X`
@@ -5993,6 +6087,7 @@ String* gObjRuntimeLib;
 // (on macOS the SDK's stub of it, or its static library), once each.
 void addObjectLinkerOptions(DriverOptions* d)
 {
+    String* rname = (String*)0;
     for (u32 i = (u32)0; i < d.objectInputs().count(); i = i + (u32)1) {
         String* op = (String*)d.objectInputs().get(i);
         if (!op.hasSuffix(String.withCString(".o"))) continue;
@@ -6009,23 +6104,11 @@ void addObjectLinkerOptions(DriverOptions* d)
             } else if (g.count() == (u32)1 && (((String*)g.get((u32)0)).equals(String.withCString("-lRuntime"))
                                                || ((String*)g.get((u32)0)).equals(String.withCString("-lRuntimeSupport")))) {
                 // xcc's shared runtime (the objects' xc halves took it): this
-                // target's libRuntime, or the libRuntimeSupport a C or C++
-                // program's took (#278), imported, its directory a runpath.
-                String* rname = ((String*)g.get((u32)0)).substringFromByte((u32)2);
-                String* root = supportRoot(d.fe());
-                if (gOwnRuntimeOnly || root == (String*)0 || d.targetRow() == (TargetRow*)0) continue;
-                Array* exts = d.targetRow().libExts();
-                for (u32 e = (u32)0; exts != (Array*)0 && e < exts.count(); e = e + (u32)1) {
-                    String* lp = String.withFormat("%s/runtime-lib/%s/lib%s.%s", root.cString(),
-                                                   d.targetRow().name().cString(), rname.cString(), ((String*)exts.get(e)).cString());
-                    if (!Files.exists(lp)) continue;
-                    if (lp.byteAt((u32)0) != (u8)'/') {
-                        IRDbg.setWorkingDirectory(Frontend.workingDirectory());
-                        lp = IRDbg.canonicalPath(String.withFormat("%s/%s", Frontend.workingDirectory().cString(), lp.cString()));
-                    }
-                    gObjRuntimeLib = lp;
-                    break;
-                }
+                // target's libRuntime, or the libRuntimeSupport C and C++
+                // objects take (#278), chosen once every object is read.
+                if (((String*)g.get((u32)0)).equals(String.withCString("-lRuntime"))) gObjWantPlainRuntime = true;
+                else gObjWantRuntimeSupport = true;
+                rname = String.withCString("Runtime");
             } else if (g.count() == (u32)1 && ((String*)g.get((u32)0)).hasPrefix(String.withCString("-l"))) {
                 String* nm = ((String*)g.get((u32)0)).substringFromByte((u32)2);
                 String* sdk = appleSdkRoot(d);
@@ -6039,6 +6122,26 @@ void addObjectLinkerOptions(DriverOptions* d)
                 if (!have) d.linkInputs().add((Object*)lib);
             }
         }
+    }
+    // One of the two, imported, its directory a runpath: libRuntimeSupport
+    // when the objects that asked took it and nothing takes libRuntime
+    // (objectLinkTakesSupport), else libRuntime, which C and C++ objects
+    // compiled for libRuntimeSupport link against too (#1782).
+    if (rname == (String*)0) return;
+    if (objectLinkTakesSupport(d)) rname = String.withCString("RuntimeSupport");
+    String* root = supportRoot(d.fe());
+    if (gOwnRuntimeOnly || root == (String*)0 || d.targetRow() == (TargetRow*)0) return;
+    Array* exts = d.targetRow().libExts();
+    for (u32 e = (u32)0; exts != (Array*)0 && e < exts.count(); e = e + (u32)1) {
+        String* lp = String.withFormat("%s/runtime-lib/%s/lib%s.%s", root.cString(),
+                                       d.targetRow().name().cString(), rname.cString(), ((String*)exts.get(e)).cString());
+        if (!Files.exists(lp)) continue;
+        if (lp.byteAt((u32)0) != (u8)'/') {
+            IRDbg.setWorkingDirectory(Frontend.workingDirectory());
+            lp = IRDbg.canonicalPath(String.withFormat("%s/%s", Frontend.workingDirectory().cString(), lp.cString()));
+        }
+        gObjRuntimeLib = lp;
+        break;
     }
 }
 
@@ -6087,7 +6190,7 @@ void linkObjectsArm64(DriverOptions* d)
 
     // What the objects `#import <Lib>`ed (their .xtc.needs sidecars), then
     // the libraries and frameworks named on the line — one rule (arm64LinkDeps).
-    Array* objNeeds = objectNeeds(d.objectInputs());
+    Array* objNeeds = withOneRuntimeLib(objectNeeds(d.objectInputs()), gObjRuntimeLib);
     if (gObjRuntimeLib != (String*)0) {
         if (objNeeds == (Array*)0) objNeeds = new Array();
         // Once: the object's sidecar may name it already, spelled otherwise.
@@ -6976,8 +7079,9 @@ void linkObjects(DriverOptions* d)
     if (isX86_64(d) && !d.caps().staticLink()) {
         // The libraries the objects imported (their .xtc.needs sidecars) are
         // needed as an #import <X> in one source would make them (#620), as
-        // the arm64 Linux object link has it.
-        Array* needs = objectNeeds(d.objectInputs());
+        // the arm64 Linux object link has it, with the one runtime library
+        // the link took.
+        Array* needs = withOneRuntimeLib(objectNeeds(d.objectInputs()), gObjWantRuntime ? d.fe().runtimeLibFile() : (String*)0);
         for (u32 i = (u32)0; i < needs.count(); i = i + (u32)1) {
             bool have = false;
             for (u32 k = (u32)0; k < d.fe().neededLibs().count(); k = k + (u32)1)
@@ -7720,8 +7824,17 @@ void xccMain(void)
         Languages.setWholeProgram(!gCSplitRelocatable && !d.keepAsm() && !d.compileOnly());
         // …and with no loop lifted, the par runtime the C path lowered goes
         // (#278): the program keeps libc's allocator and none of the runtime.
-        optSetDropBase(!gCSplitRelocatable && !d.keepAsm() && !d.compileOnly());
-        cPathSetDropBase(!gCSplitRelocatable && !d.keepAsm() && !d.compileOnly());
+        // So does an object (-c) that takes a shared runtime library its link
+        // shares (#1782): another object's lifted loop finds the runtime
+        // there. One without (win64, android, -static, --no-runtime-lib)
+        // keeps it, as the program may have no other copy.
+        bool sharedObject = gCSplitRelocatable && d.fe().runtimeLibFile() != (String*)0 && objectLinkSharesRuntime(d);
+        bool dropBase = !d.keepAsm() && (!d.compileOnly() || sharedObject);
+        optSetDropBase(dropBase);
+        cPathSetDropBase(dropBase);
+        // Such an object whose loops are lifted keeps of the stub only what
+        // it reaches, its initialisers and its heap: the library has the rest.
+        optSetDropBaseLifted(sharedObject);
         // The class-name root stays for an object or archive the command line
         // joins (bug 605), not for the language's own libraries (libc++'s
         // archive), which addLanguageLibs adds below.

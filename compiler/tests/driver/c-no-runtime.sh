@@ -3,9 +3,9 @@
 # the outliner lifts none of carries none of the par runtime the C path lowers
 # for the blocks (#278): no ParFnChunk, no Foundation classes, no heap
 # (_xc_malloc), and it gives clang's answer. A program whose loop is lifted
-# still has them, and its loop runs as a block. -c keeps the runtime: another
-# object of the program may lift a loop, so the object records libRuntime as a
-# need, and objects built with -c link into a program whose loops run as blocks.
+# still has them, and its loop runs as a block. So with -c (#1782): an object
+# that lifts no loop defines none of the runtime either, and objects built
+# with -c, one lifting a loop, link into a program whose loops run as blocks.
 #
 # Skipped where there is no clang. Self-hosted compiler only.
 #
@@ -95,15 +95,25 @@ check lift "$W/lift.c" clang 1
 runs=$(XC_PAR=cpu XC_PAR_REPORT=1 "$W/lift" 2>&1 | grep -c 'lift.c:[0-9]*: [0-9]* items on')
 [ "$runs" -gt 0 ] && echo "  ok: lift.c's loops ran as blocks ($runs)" \
     || { echo "  FAIL: lift.c's loops never ran as blocks"; fail=1; }
-# -c: the object keeps the runtime (another object may lift a loop). What a
-# later link goes by is the object's recorded need, <obj>.xtc.needs, which
-# must name the row's libRuntime. Symbols in the object prove nothing: the
-# destructors of the runtime's classes used to be copied into it, and those
-# copies were never called.
+# -c: an object that lifts no loop defines none of the runtime (#1782): a
+# loop another object lifts finds it in the shared runtime library the
+# program takes. (Where the host target has none, the object keeps it.)
+case "$(uname -s)-$(uname -m)" in
+    Darwin-arm64) ROW=arm64-macos; EXT=dylib ;;
+    Linux-x86_64) ROW=x86_64-linux; EXT=so ;;
+    Linux-aarch64) ROW=arm64-linux; EXT=so ;;
+    *) ROW=none; EXT=none ;;
+esac
 if "$XC" -q -O2 -H . -c -o "$W/hello.o" "$W/hello.c" > "$W/o.b" 2>&1; then
-    grep -q 'libRuntime' "$W/hello.xtc.needs" 2>/dev/null \
-        && echo "  ok: -c records the runtime in hello.xtc.needs" \
-        || { echo "  FAIL: -c dropped the runtime (hello.xtc.needs: '$(tr '\n' ' ' < "$W/hello.xtc.needs" 2>/dev/null)')"; fail=1; }
+    k=$(nm "$W/hello.o" 2>/dev/null | grep -E ' [TtDdSsBb] ' | grep -cE "$RT")
+    if [ ! -f "support/runtime-lib/$ROW/libRuntime.$EXT" ]; then
+        echo "  ok: -c of hello.c builds (no shared runtime library here to leave the runtime to)"
+    elif [ "$k" = 0 ]; then
+        echo "  ok: -c of hello.c defines none of the runtime"
+    else
+        echo "  FAIL: -c of hello.c lifts no loop but defines $k runtime symbol(s), e.g.:"
+        nm "$W/hello.o" | grep -E ' [TtDdSsBb] ' | grep -E "$RT" | head -3 | sed 's/^/    /'; fail=1
+    fi
 else
     echo "  FAIL: -c of hello.c does not build"; head -5 "$W/o.b"; fail=1
 fi

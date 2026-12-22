@@ -3,8 +3,10 @@
 # libRuntimeSupport (#278): the par runtime and the standard library it uses,
 # prebuilt, so the program defines none of the Foundation classes (no String$,
 # Array$, Number$ code of its own), loads that one runtime library and not
-# libRuntime as well, and gives clang's answer. Skipped where there is no
-# clang or the host target has no libRuntimeSupport built.
+# libRuntime as well, and gives clang's answer. So does a C object (-c,
+# #1782), whose program loads one runtime library linked with C objects or
+# with an xc one. Skipped where there is no clang or the host target has no
+# libRuntimeSupport built.
 #
 #   bash tests/driver/c-runtime-support.sh
 set -u
@@ -66,6 +68,48 @@ fi
 # Its loops still run as blocks.
 "$XC" -q -O2 -H . -Wpar-auto -o "$W/lift2" "$W/lift.c" > "$W/w" 2>&1
 grep -q "became a 'par' block" "$W/w" && echo "  ok: lift's loops are lifted" || { echo "  FAIL: lift's loops were not lifted"; head -3 "$W/w"; fail=1; }
+# -c (#1782): an object takes it too. It defines its own code and its lifted
+# loops, none of the Foundation classes; C objects linked alone load
+# libRuntimeSupport, and with an xc object (which takes libRuntime) libRuntime
+# alone, which serves both: one object runtime either way.
+sed 's/^int main(void)$/double work(void)/; s/^    printf.*$/    return t;/; /^    return 0;$/d' "$W/lift.c" > "$W/work.c"
+printf '#include <stdio.h>\ndouble work(void);\nint main(void)\n{\n    printf("%%.1f\\n", work());\n    return 0;\n}\n' > "$W/callmain.c"
+cat > "$W/xmain.xc" <<'XC'
+#import "Stdio.xc"
+f64 work(void);
+i32 main(void)
+    {
+    Stdio.printf("%.1f\n", work());
+    return 0;
+    }
+XC
+loads() { if [ "$PLAT" = osx ]; then otool -L "$1" | tail -n +2; else readelf -d "$1" | grep NEEDED; fi; }
+if "$XC" -q -O2 -H . -c -o "$W/work.o" "$W/work.c" > "$W/ob" 2>&1 \
+   && "$XC" -q -O2 -H . -c -o "$W/callmain.o" "$W/callmain.c" >> "$W/ob" 2>&1 \
+   && "$XC" -q -O2 -H . -c -o "$W/xmain.o" "$W/xmain.xc" >> "$W/ob" 2>&1; then
+    wo=$(nm "$W/work.o" 2>/dev/null | grep -E ' [Tt] ' | grep -cE ' _?(String|Array|Number|Map)\$')
+    [ "$wo" = 0 ] && echo "  ok: work.o defines no Foundation code" || { echo "  FAIL: work.o defines $wo Foundation function(s)"; fail=1; }
+    if "$XC" -q -O2 -H . -o "$W/cobj" "$W/callmain.o" "$W/work.o" > "$W/lb" 2>&1; then
+        g=$(XC_PAR=cpu "$W/cobj" 2>&1)
+        [ "$g" = "$want" ] && echo "  ok: the C objects' program gives clang's answer" || { echo "  FAIL: the C objects' program gives '$g'"; fail=1; }
+        cl=$(loads "$W/cobj")
+        { echo "$cl" | grep -q "libRuntimeSupport\.$EXT" && ! echo "$cl" | grep -q "libRuntime\.$EXT"; } \
+            && echo "  ok: the C objects' program loads libRuntimeSupport alone" || { echo "  FAIL: the C objects' program loads: $(echo $cl)"; fail=1; }
+    else
+        echo "  FAIL: the C objects do not link"; head -3 "$W/lb"; fail=1
+    fi
+    if "$XC" -q -O2 -H . -o "$W/xobj" "$W/xmain.o" "$W/work.o" > "$W/lb" 2>&1; then
+        g=$(XC_PAR=cpu "$W/xobj" 2>&1)
+        [ "$g" = "$want" ] && echo "  ok: xmain.o with work.o gives clang's answer" || { echo "  FAIL: xmain.o with work.o gives '$g'"; fail=1; }
+        xl=$(loads "$W/xobj")
+        { echo "$xl" | grep -q "libRuntime\.$EXT" && ! echo "$xl" | grep -q "libRuntimeSupport\.$EXT"; } \
+            && echo "  ok: xmain.o with work.o loads libRuntime alone" || { echo "  FAIL: xmain.o with work.o loads: $(echo $xl)"; fail=1; }
+    else
+        echo "  FAIL: xmain.o and work.o do not link"; head -3 "$W/lb"; fail=1
+    fi
+else
+    echo "  FAIL: the objects do not compile"; head -3 "$W/ob"; fail=1
+fi
 # A C program that links an xc library (which itself links libRuntime) keeps
 # libRuntime and does not load libRuntimeSupport: one object runtime.
 mkdir -p "$W/lib"
@@ -98,6 +142,18 @@ if "$XC" -q -O2 -H . --emit-lib -o "$W/lib/libAdder.$EXT" "$W/Adder.xc" > "$W/lb
         || echo "  ok: use (links an xc library) keeps libRuntime alone"
     ug=$(DYLD_LIBRARY_PATH="$W/lib" LD_LIBRARY_PATH="$W/lib" "$W/use" 2>&1)
     [ "$ug" = "44 999999000000.0" ] && echo "  ok: use gives its answer" || { echo "  FAIL: use gives '$ug'"; fail=1; }
+    # …and as an object (#1782), compiled for libRuntimeSupport: the link
+    # takes libRuntime alone, which serves it too.
+    if "$XC" -q -O2 -H . -c -o "$W/use.o" "$W/use.c" > "$W/ub" 2>&1 \
+       && "$XC" -q -O2 -H . -L "$W/lib" -lAdder -o "$W/useo" "$W/use.o" >> "$W/ub" 2>&1; then
+        if [ "$PLAT" = osx ]; then ol=$(otool -L "$W/useo" | tail -n +2); else ol=$(readelf -d "$W/useo" | grep NEEDED); fi
+        { echo "$ol" | grep -q "libRuntime\.$EXT" && ! echo "$ol" | grep -q "libRuntimeSupport"; } \
+            && echo "  ok: use.o (links an xc library) loads libRuntime alone" || { echo "  FAIL: use.o (links an xc library) loads: $(echo $ol)"; fail=1; }
+        og=$(DYLD_LIBRARY_PATH="$W/lib" LD_LIBRARY_PATH="$W/lib" "$W/useo" 2>&1)
+        [ "$og" = "44 999999000000.0" ] && echo "  ok: use.o gives its answer" || { echo "  FAIL: use.o gives '$og'"; fail=1; }
+    else
+        echo "  FAIL: use.c as an object does not build or link with the xc library"; head -3 "$W/ub"; fail=1
+    fi
 else
     echo "  FAIL: the xc library or its C client does not build"; head -3 "$W/lb" "$W/ub"; fail=1
 fi
