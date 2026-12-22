@@ -3259,7 +3259,7 @@ static NSInteger sX86ThreadSafeARCOverride = -1;
                 [data appendFormat:@"__xtc_gihdr_%@:\n\t.long\t0x58544F4E\n\t.long\t0x40000000\n", sym.name];
                 // A `static` global is the module's own: no `.globl` (#1635).
                 if (![sym.attributes[@"local"] boolValue])
-                    [data appendFormat:@"\t.globl\t%@\n", [self safeSym:sym.name]];
+                    [data appendFormat:@"%@\t.globl\t%@\n", (!sWin64 && [sym.attributes[@"interpose"] boolValue] ? [NSString stringWithFormat:@"\t.weak\t%@\n", [self safeSym:sym.name]] : @""), [self safeSym:sym.name]];
                 [data appendFormat:@"%@:\n\t.zero\t%lu\n", [self safeSym:sym.name], (unsigned long)sz];
                 continue;
                 }
@@ -3326,7 +3326,7 @@ static NSInteger sX86ThreadSafeARCOverride = -1;
                 // when bound (`dllimport`). A `static` global is the module's
                 // own (#1635).
                 if (![sym.attributes[@"local"] boolValue])
-                    [data appendFormat:@"\t.globl\t%@\n", [self safeSym:sym.name]];
+                    [data appendFormat:@"%@\t.globl\t%@\n", (!sWin64 && [sym.attributes[@"interpose"] boolValue] ? [NSString stringWithFormat:@"\t.weak\t%@\n", [self safeSym:sym.name]] : @""), [self safeSym:sym.name]];
                 if (page)
                     [data appendString:@"\t.p2align\t14\n"];
                 // An array of 256 bytes or more starts on a cache line, so a
@@ -3381,7 +3381,7 @@ static NSInteger sX86ThreadSafeARCOverride = -1;
                     // A library's standard-library state (`exported`) is named
                     // by `.globl` too, which is what puts it in a .so's exports.
                     if ([sym.attributes[@"exported"] boolValue])
-                        [bss appendFormat:@"\t.globl\t%@\n", [self safeSym:sym.name]];
+                        [bss appendFormat:@"%@\t.globl\t%@\n", (!sWin64 && [sym.attributes[@"interpose"] boolValue] ? [NSString stringWithFormat:@"\t.weak\t%@\n", [self safeSym:sym.name]] : @""), [self safeSym:sym.name]];
                     [bss appendFormat:@"\t.comm\t%@, %lu, %lu\n",
                                       [self safeSym:sym.name], (unsigned long)sz, (unsigned long)al];
                     }
@@ -3400,6 +3400,9 @@ static NSInteger sX86ThreadSafeARCOverride = -1;
         // compares vtable addresses). The AddrOf reference resolves to the one table.
         if (sym.isExternalGlobal)
             continue;
+        // `.weak` before a definition every library carrying it shares (#1696).
+        // As the port's weakLine.
+        [vtbl appendString:(!sWin64 && [sym.attributes[@"interpose"] boolValue] ? [NSString stringWithFormat:@"\t.weak\t%@\n", [self safeSym:sym.name]] : @"")];
         [vtbl appendFormat:@"\t.globl\t%@\n\t.p2align 2\n%@:\n", [self safeSym:sym.name], [self safeSym:sym.name]];
         NSArray<NSString*>* entries = sym.vtableEntryNames;
         if (entries.count == 0)
@@ -5761,7 +5764,9 @@ static BOOL xtConstThrough(XTIRValueId v, XTIRInsn* (^defOf)(XTIRValueId), int d
             // method of a class imported from another library (Base$dealloc
             // for `new Base[N]`) — is imported too. A static link relaxes the
             // GOT load back to the lea when the image defines the symbol.
-            BOOL imported = sym.isExternalGlobal;
+            // …and a definition every image carrying it shares (#1696): through
+            // the GOT too, so the loader's choice is the one used. As the port.
+            BOOL imported = sym.isExternalGlobal || [sym.attributes[@"interpose"] boolValue];
             if (!imported && sym.kind == XTIRSymbolKindFunction)
                 {
                 imported = YES;

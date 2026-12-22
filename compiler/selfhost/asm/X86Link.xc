@@ -142,6 +142,8 @@ class X86Link
             }
         Elf64* e = new Elf64();
         e.setLargeTail(a.largeCommons());
+        // The definitions every image carrying them shares (#1696).
+        e.setInterposed(a.weakDefs());
         if (objs.count() == (u32)0 && ars.count() == (u32)0)
             {
             if (_glibc)

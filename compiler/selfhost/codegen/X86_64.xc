@@ -8027,7 +8027,7 @@ class X86_64
         if (o.kind() == (u8)OPK_SYM)
             {
             String* nm = safeSym(o.name());
-            if ((symbolIsExtern(o.name()) || functionIsImported(o.name()) || symbolIsLarge(o.name())) && !_win64)
+            if ((symbolIsExtern(o.name()) || symbolIsInterposed(o.name()) || functionIsImported(o.name()) || symbolIsLarge(o.name())) && !_win64)
                 {
                 // Imported from another shared object — an imported class's
                 // vtable, say, or a function with no body here (another
@@ -8123,6 +8123,16 @@ class X86_64
             return false;
         IRLayout* l = layoutOf(s.globalTy());
         return !_win64 && l != (IRLayout*)0 && l.size64() >= (u64)$40000000;
+        }
+
+    // Shared with the other images that carry it (#1696): reached through the
+    // GOT, as an import is, so the loader's choice of definition is the one used.
+    bool symbolIsInterposed(String* name)
+        {
+        if (_m == (IRModule*)0)
+            return false;
+        IRSymbol* s = symNamed(name);
+        return s != (IRSymbol*)0 && s.attr(String.withCString("interpose"));
         }
 
     bool symbolIsExtern(String* name)
@@ -11623,7 +11633,10 @@ class X86_64
             data.appendFormat("__xtc_gihdr_%s:\n\t.long\t0x58544F4E\n\t.long\t0x40000000\n", sym.name().cString());
             // A `static` global is the module's own: no `.globl` (#1635).
             if (!sym.attr(String.withCString("local")))
+                {
+                weakLine(sym, data);
                 data.appendFormat("\t.globl\t%s\n", safeSym(sym.name()).cString());
+                }
             data.appendFormat("%s:\n\t.zero\t%lu\n", safeSym(sym.name()).cString(), isz);
             return;
             }
@@ -11647,7 +11660,10 @@ class X86_64
             // a client imports it only when bound (`dllimport`). As the
             // reference. A `static` global is the module's own (#1635).
             if (!sym.attr(String.withCString("local")))
+                {
+                weakLine(sym, data);
                 data.appendFormat("\t.globl\t%s\n", safeSym(sym.name()).cString());
+                }
             // The image ends with the last element its initialiser gives; the
             // rest of the slot is one zero fill (#1509).
             // A scalar's image is already its whole width.
@@ -11703,9 +11719,22 @@ class X86_64
             // A library's standard-library state (`exported`) is named by
             // `.globl` too, which is what puts it in a .so's exports.
             if (sym.attr(String.withCString("exported")))
+                {
+                weakLine(sym, bss);
                 bss.appendFormat("\t.globl\t%s\n", safeSym(sym.name()).cString());
+                }
             bss.appendFormat("\t.comm\t%s, %llu, %lu\n", safeSym(sym.name()).cString(), sz, al);
             }
+        }
+
+    // `.weak` before a definition every library carrying it shares (#1696): a
+    // library's copy of a standard-library file's state, which the loader
+    // binds every image's uses of to one definition. The library reaches it
+    // through its GOT and names it in data by a symbolic relocation.
+    void weakLine(IRSymbol* sym, String* out)
+        {
+        if (!_win64 && sym.attr(String.withCString("interpose")))
+            out.appendFormat("\t.weak\t%s\n", safeSym(sym.name()).cString());
         }
 
     // One 8-byte pointer per slot — host pointers are 8 bytes here.
@@ -11722,6 +11751,7 @@ class X86_64
             if (sym.isExtern())
                 continue;
             String* nm = safeSym(sym.name());
+            weakLine(sym, vtbl);
             vtbl.appendFormat("\t.globl\t%s\n\t.p2align 2\n%s:\n", nm.cString(), nm.cString());
             Array* e = sym.slots();
             if (e == (Array*)0 || e.count() == (u32)0)

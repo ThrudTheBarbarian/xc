@@ -749,13 +749,17 @@ class FeOptions
         }
 
     // The targets whose images share the state of the standard-library files
-    // they carry (#1696): arm64 macOS and iOS, and win64, target by target.
+    // they carry (#1696): Mach-O (arm64 macOS, iOS) and x86-64 Linux ELF,
+    // whose loaders bind every image's uses of a symbol to one definition, and
+    // win64, whose plugin hosts and plugins bind to libRuntime.dll's copy.
     static bool sharesStdState(TargetRow* r)
         {
-        if (r != (TargetRow*)0 && r.cpu().equals(String.withCString("x86_64")) && r.os().equals(String.withCString("windows")))
-            return true;
-        return r != (TargetRow*)0 && r.cpu().equals(String.withCString("arm64"))
-            && (r.os().equals(String.withCString("macos")) || r.os().equals(String.withCString("ios")));
+        if (r == (TargetRow*)0)
+            return false;
+        if (r.cpu().equals(String.withCString("arm64")))
+            return r.os().equals(String.withCString("macos")) || r.os().equals(String.withCString("ios"));
+        return r.cpu().equals(String.withCString("x86_64"))
+            && (r.os().equals(String.withCString("linux")) || r.os().equals(String.withCString("windows")));
         }
 
     // Whether every library the program imported is xcc's runtime itself
@@ -1874,11 +1878,8 @@ class FeOptions
             // (Deflate.xc, say): another library built on its own may provide
             // the same file, and the process should hold one copy of its class
             // tables, statics and singletons (#1696). Exported and shared as
-            // the files above are, on Mach-O: the targets that share it so far.
-            TargetRow* lr = o.targetRow();
-            bool machoLib = lr != (TargetRow*)0 && lr.cpu().equals(String.withCString("arm64"))
-                            && (lr.os().equals(String.withCString("macos")) || lr.os().equals(String.withCString("ios")));
-            Array* pvp = machoLib ? pp.providedPaths() : new Array();
+            // the files above are, on the targets that share it so far.
+            Array* pvp = Frontend.sharesStdState(o.targetRow()) ? pp.providedPaths() : new Array();
             Set* provFiles = new Set();
             for (u32 k = (u32)0; k < pvp.count(); k = k + (u32)1)
                 if (!boundFiles.contains((Hashable*)pvp.get(k)))
@@ -2087,11 +2088,10 @@ class FeOptions
                 else if (stdExport.contains((Hashable*)sym.name()))
                     {
                     sym.setAttr(String.withCString("exported"), true);
-                    // Shared with every other library that carries it: on
-                    // Mach-O a weak definition, used through the GOT, so dyld
-                    // binds every image's uses to one copy (#1696).
-                    if (kr != (TargetRow*)0 && kr.cpu().equals(String.withCString("arm64"))
-                        && (kr.os().equals(String.withCString("macos")) || kr.os().equals(String.withCString("ios"))))
+                    // Shared with every other library that carries it: a weak
+                    // definition, used through the GOT, so the loader binds
+                    // every image's uses to one copy (#1696).
+                    if (Frontend.sharesStdState(kr))
                         sym.setAttr(String.withCString("interpose"), true);
                     }
                 else if (o.emitLib() && !vtab && !sym.isExtern() && publicGlobals.contains((Hashable*)sym.name()))

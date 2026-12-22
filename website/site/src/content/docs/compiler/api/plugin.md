@@ -121,6 +121,23 @@ spice needs Fence 2.1; this program provides 2.0
 spice 1.2 has no build for linux-x86_64; it has macos-arm64, wasm32
 ```
 
+### Shared standard-library state
+
+On arm64 macOS and iOS, x86-64 Linux and win64, a program that imports `Plugin.xc`
+and the plugins it loads share the state of the standard-library files
+libRuntime carries: their class tables, statics and singletons are
+libRuntime's. An object a plugin makes from those classes passes a cast in the
+program and in the program's other plugins. This holds when the plugin was
+built against the program's libRuntime. Otherwise the plugin runs its plain
+build, with its own copy of everything
+([Bundle](/compiler/api/bundle/#signed-bundles)).
+
+A file libRuntime does not carry (`NotificationCenter.xc`, say) is not
+shared: the program and each plugin keep their own copy of its state.
+
+A plugin built by an earlier xcc keeps its own copy of this state, and
+still loads and runs in a program whose libRuntime is that xcc's.
+
 ### On the web
 
 A web plugin is a WebAssembly module with **its own memory**: it cannot read or
@@ -191,7 +208,7 @@ static Plugin* load(String* path, PluginConsent_t* consent)
 The same, returning the plugin at once. Native targets only; on the web it
 refuses, because fetching cannot block there.
 
-On arm64 macOS and win64 a load takes the bundle's build that shares this program's
+On arm64 macOS, x86-64 Linux and win64 a load takes the bundle's build that shares this program's
 standard-library state when the plugin was built against this program's
 libRuntime, and its plain build otherwise ([Bundle](/compiler/api/bundle/#signed-bundles)).
 

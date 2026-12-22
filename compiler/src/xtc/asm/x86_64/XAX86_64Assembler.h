@@ -67,6 +67,8 @@ typedef NS_ENUM(int, XAX86FixupKind) {
 // Names carried by a `.globl` directive — what a shared object exports. Local
 // labels (block labels, string literals) are defined but never global.
 @property(nonatomic, readonly) NSSet<NSString*>* globalSymbols;
+// The names under `.weak` (#1696): definitions every image carrying them shares.
+@property(nonatomic, readonly) NSSet<NSString*>* weakDefinitionSymbols;
 // `.comm` COMMON (tentative-definition) symbols: name -> @[size, byteAlign].
 // A single-unit image materialises them with -demoteCommonsToLocalData; a `-c`
 // object hands them to the ELF writer as SHN_COMMON so they merge across units.

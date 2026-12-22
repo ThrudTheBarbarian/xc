@@ -42,13 +42,15 @@
 #import "XTInterfaceSerializer.h"
 
 // The targets whose images share the state of the standard-library files they
-// carry (#1696): arm64 macOS and iOS, and win64. As the port's
-// Frontend.sharesStdState.
+// carry (#1696): Mach-O (arm64 macOS, iOS), x86-64 Linux ELF and win64. As the
+// port's Frontend.sharesStdState.
 static BOOL XTSharesStdState(XTTarget* t)
     {
-    if (t && [t.cpu isEqualToString:@"x86_64"] && [t.os isEqualToString:@"windows"])
-        return YES;
-    return t && [t.cpu isEqualToString:@"arm64"] && ([t.os isEqualToString:@"macos"] || [t.os isEqualToString:@"ios"]);
+    if (!t)
+        return NO;
+    if ([t.cpu isEqualToString:@"arm64"])
+        return [t.os isEqualToString:@"macos"] || [t.os isEqualToString:@"ios"];
+    return [t.cpu isEqualToString:@"x86_64"] && ([t.os isEqualToString:@"linux"] || [t.os isEqualToString:@"windows"]);
     }
 
 @implementation XTCompilerDriver
@@ -700,10 +702,8 @@ static NSArray<NSString*>* stdOwnNames(NSArray<NSString*>* imports, NSSet<NSStri
         // library built on its own may provide the same file, and the process
         // should hold one copy (#1696). As the port.
         NSMutableSet<NSString*>* provFiles = [NSMutableSet set];
-        // On Mach-O: the targets that share it so far. As the port.
-        BOOL machoLib = [_options.effectiveTarget.cpu isEqualToString:@"arm64"]
-                        && ([_options.effectiveTarget.os isEqualToString:@"macos"] || [_options.effectiveTarget.os isEqualToString:@"ios"]);
-        for (NSString* n in machoLib ? _providedFiles : @[])
+        // On the targets that share it so far. As the port.
+        for (NSString* n in XTSharesStdState(_options.effectiveTarget) ? _providedFiles : @[])
             {
             NSString* p = stdlibPathOf(n, dirs);
             if (p && ![bound containsObject:p])
@@ -769,9 +769,7 @@ static NSArray<NSString*>* stdOwnNames(NSArray<NSString*>* imports, NSSet<NSStri
             // weak definition, used through the GOT, so dyld binds every
             // image's uses to one copy (#1696). As the port. Only that
             // state: a public global of the library's own stays its own.
-            if ([exportNames containsObject:sym.name]
-                && [_options.effectiveTarget.cpu isEqualToString:@"arm64"]
-                && ([_options.effectiveTarget.os isEqualToString:@"macos"] || [_options.effectiveTarget.os isEqualToString:@"ios"]))
+            if ([exportNames containsObject:sym.name] && XTSharesStdState(_options.effectiveTarget))
                 a[@"interpose"] = @YES;
             sym.attributes = a;
             }

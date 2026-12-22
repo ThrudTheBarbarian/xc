@@ -413,6 +413,7 @@ static BOOL namesHighZmm(NSString *s) {
     NSMutableData *_data;
     NSMutableSet<NSString *> *_dataSymbolNames;
     NSMutableSet<NSString *> *_globalNames;
+    NSMutableSet<NSString *> *_weakDefs;   // `.weak` definitions (#1696)
     // `.comm` COMMON (tentative) symbols: name -> @[size, byteAlign]. A global
     // `.comm` is external-undefined-with-size, so the LINKER gives ONE
     // zero-filled slot every unit binds to (C tentative-definition merge) —
@@ -425,6 +426,7 @@ static BOOL namesHighZmm(NSString *s) {
 - (NSData *)data { return _data ?: [NSData data]; }
 - (NSSet<NSString *> *)dataSymbols { return _dataSymbolNames ?: [NSSet set]; }
 - (NSSet<NSString *> *)globalSymbols { return _globalNames ?: [NSSet set]; }
+- (NSSet<NSString *> *)weakDefinitionSymbols { return _weakDefs ?: [NSSet set]; }
 - (NSDictionary<NSString *, NSArray<NSNumber *> *> *)commonSymbols { return _commonSymbols ?: @{}; }
 
 // A single-unit IMAGE (executable) has no link stage, so its COMMON (`.comm`)
@@ -1964,6 +1966,7 @@ static BOOL isPlainIntLiteral(NSString *s) {
     _data = [NSMutableData data];
     _dataSymbolNames = [NSMutableSet set];
     _globalNames = [NSMutableSet set];
+    _weakDefs = [NSMutableSet set];
     _commonSymbols = [NSMutableDictionary dictionary];
     _zeroStart = UINT64_MAX;
     self.zeroSymbolsM = [NSMutableSet set];
@@ -2056,6 +2059,13 @@ static BOOL isPlainIntLiteral(NSString *s) {
             if ([d isEqualToString:@".section"]) {
                 if ([rest hasPrefix:@".debug"]) { skipping = YES; continue; }
                 section = [rest hasPrefix:@".text"] ? 0 : ([rest hasPrefix:@".bss"] ? 2 : 1); continue;
+            }
+            // `.weak` on a definition: one the loader shares with every other
+            // image that defines it (#1696). As the port.
+            if ([d isEqualToString:@".weak"]) {
+                if (!_weakDefs) _weakDefs = [NSMutableSet set];
+                for (NSString *n in splitDirectiveOps(rest)) [_weakDefs addObject:n];
+                continue;
             }
             if ([d isEqualToString:@".globl"] || [d isEqualToString:@".global"]) {
                 // Carries no bytes, but names what a shared object exports.

@@ -1409,6 +1409,17 @@ static uint64_t sTailExtent;
                   dataSymbols:dataSymbols];
     }
 
+// The definitions every image carrying them shares (#1696): `.weak` ones, a
+// library's copy of a standard-library file's state. Each is exported and
+// reached as an import is: a GOT slot the loader fills by symbol (GLOB_DAT)
+// and, in data, R_X86_64_64, both against the export's own dynamic symbol.
+// As the port's Elf64.setInterposed.
+static NSSet<NSString*>* sElfInterposed;
++ (void)setInterposed:(nullable NSSet<NSString*>*)names
+    {
+    sElfInterposed = [names copy];
+    }
+
 + (nullable NSData*)sharedObjectFromText:(NSData*)textIn
                                     data:(NSData*)dataIn
                                  symbols:(NSDictionary<NSString*, NSNumber*>*)symbolsIn
@@ -1496,8 +1507,30 @@ static uint64_t sTailExtent;
     NSMutableSet<NSString*>* dataImports = [NSMutableSet set];
     NSMutableArray<NSString*>* wordCand = [NSMutableArray array];
     NSMutableSet<NSString*>* wordCandSet = [NSMutableSet set];
+    BOOL (^interposedDef)(NSString*) = ^BOOL(NSString* n) {
+      return [sElfInterposed containsObject:n] && symbols[n] && ![absSymbols containsObject:n];
+    };
+    NSMutableArray<NSString*>* interpGot = [NSMutableArray array];
+    NSMutableDictionary<NSString*, NSNumber*>* interpGotIdx = [NSMutableDictionary dictionary];
     for (XAX86_64Fixup* f in fixups)
         {
+        if (interposedDef(f.symbol))
+            {
+            BOOL g = (f.kind == XAX86FixupGotLoad || f.kind == XAX86FixupGotRef);
+            if (g && !interpGotIdx[f.symbol])
+                {
+                interpGotIdx[f.symbol] = @(interpGot.count);
+                [interpGot addObject:f.symbol];
+                }
+            else if (!g && f.kind != XAX86FixupAbs64)
+                {
+                if (error)
+                    *error = elfErr(@"a definition every image shares is reached without a GOT load "
+                                    @"(it would bind to this image's copy): %@", f.symbol);
+                return nil;
+                }
+            continue;
+            }
         if (symbols[f.symbol] || largeOff[f.symbol])
             continue;
         BOOL isGot = (f.kind == XAX86FixupGotLoad || f.kind == XAX86FixupGotRef);
@@ -1546,6 +1579,17 @@ static uint64_t sTailExtent;
         if (symbols[n] && (isExec || !([n isEqualToString:@"__xt_ctors_start"]
                                        || [n isEqualToString:@"__xt_ctors_end"])))
             [exports addObject:n];
+    // An interposed definition is relocated against its export.
+    NSMutableDictionary<NSString*, NSNumber*>* exportIdx = [NSMutableDictionary dictionary];
+    for (NSUInteger i = 0; i < exports.count; i++)
+        exportIdx[exports[i]] = @(i);
+    for (XAX86_64Fixup* f in fixups)
+        if (interposedDef(f.symbol) && !exportIdx[f.symbol])
+            {
+            if (error)
+                *error = elfErr(@"a definition every image shares is not exported: %@", f.symbol);
+            return nil;
+            }
 
     // ── 3. sizes, then addresses ──
     // Nothing here depends on an address, so the whole layout can be fixed before
@@ -1626,13 +1670,15 @@ static uint64_t sTailExtent;
     for (XAX86_64Fixup* f in fixups)
         {
         BOOL largeGot = (f.kind == XAX86FixupGotLoad || f.kind == XAX86FixupGotRef) && largeOff[f.symbol];
+        if (interposedDef(f.symbol))
+            continue;
         if ((largeGot || needsLocalGot(f)) && !localGotIdx[f.symbol])
             {
             localGotIdx[f.symbol] = @(localGot.count);
             [localGot addObject:f.symbol];
             }
         }
-    NSUInteger ngot = imports.count + absGot.count + localGot.count;
+    NSUInteger ngot = imports.count + absGot.count + localGot.count + interpGot.count;
 
     NSUInteger nThunk = imports.count;
     NSUInteger thunkOff = text.length; // thunks are appended to __text
@@ -1695,7 +1741,7 @@ static uint64_t sTailExtent;
     for (XAX86_64Fixup* f in fixups)
         if (f.kind == XAX86FixupAbs64 && !(symbols[f.symbol] && [absSymbols containsObject:f.symbol]))
             [absFixups addObject:f];
-    NSUInteger nRela = absFixups.count + imports.count + localGot.count;
+    NSUInteger nRela = absFixups.count + imports.count + localGot.count + interpGot.count;
 
     // A library needs R, RX, RW, DYNAMIC, GNU_STACK. An executable adds PT_PHDR
     // and PT_INTERP — and PT_PHDR is not optional: ld.so locates the main
@@ -1833,7 +1879,11 @@ static uint64_t sTailExtent;
         // reference to one we define reads its local slot. A GOT reference to
         // an IMPORT instead keeps the load: its displacement points at the
         // loader-filled GOT slot (target, above), so it must NOT be relaxed.
-        if (isGot && isAbsSym)
+        if (isGot && interposedDef(f.symbol))
+            // The loader fills its slot: never relaxed to `lea`.
+            target = gotOff + (imports.count + absGot.count + localGot.count
+                               + interpGotIdx[f.symbol].unsignedIntegerValue) * 8;
+        else if (isGot && isAbsSym)
             target = gotOff + (imports.count + absGotIdx[f.symbol].unsignedIntegerValue) * 8;
         else if (needsLocalGot(f))
             target = gotOff + (imports.count + absGot.count + localGotIdx[f.symbol].unsignedIntegerValue) * 8;
@@ -2001,6 +2051,13 @@ static uint64_t sTailExtent;
             put64v(out, (uint64_t)f.addend);
             continue;
             }
+        if (interposedDef(f.symbol))
+            {
+            put64v(out, dataAddr + f.offset);
+            put64v(out, ((1 + exportIdx[f.symbol].unsignedLongLongValue) << 32) | R_X86_64_64);
+            put64v(out, (uint64_t)f.addend);
+            continue;
+            }
         uint64_t target = ([dataSymbols containsObject:f.symbol] ? dataAddr : textAddr) + off.unsignedLongLongValue + (uint64_t)f.addend;
         put64v(out, dataAddr + f.offset);
         put64v(out, R_X86_64_RELATIVE);
@@ -2026,6 +2083,14 @@ static uint64_t sTailExtent;
         put64v(out, R_X86_64_RELATIVE);
         put64v(out, localAddr(localGot[i]));
         }
+    // R_X86_64_GLOB_DAT for the interposed definitions' slots, against their
+    // exports (#1696). As the port.
+    for (NSUInteger i = 0; i < interpGot.count; i++)
+        {
+        put64v(out, gotOff + (imports.count + absGot.count + localGot.count + i) * 8);
+        put64v(out, ((1 + exportIdx[interpGot[i]].unsignedLongLongValue) << 32) | R_X86_64_GLOB_DAT);
+        put64v(out, 0);
+        }
 
     while (out.length < textOff)
         put8v(out, 0);
@@ -2038,6 +2103,8 @@ static uint64_t sTailExtent;
         put64v(out, symbols[n].unsignedLongLongValue); // the value; no relocation
     for (NSString* n in localGot)
         put64v(out, localAddr(n));
+    for (NSUInteger i = 0; i < interpGot.count; i++)
+        put64v(out, 0); // filled by ld.so
 
     while (out.length < dynOff)
         put8v(out, 0);

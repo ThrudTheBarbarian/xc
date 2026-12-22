@@ -402,6 +402,7 @@ class X86Mn
     Map* _symbols;      // name -> offset within its own section
     Array* _dataSyms;   // String@
     Array* _globalSyms; // String@
+    Set* _weakDefs;     // String@: `.weak` definitions every image carrying them shares (#1696)
     Map* _commonSyms;   // `.comm` COMMON: name -> [size, byteAlign] (bug 36 x-obj)
     Array* _largeCommons; // commons over 2 GB an image keeps out of its data: [name, size u64, align] (#646)
     SectionBytes* _bss; // `.bss`, appended after all the data once the pass is done (bug 642)
@@ -434,6 +435,7 @@ class X86Mn
         _symbols = new Map();
         _dataSyms = new Array();
         _globalSyms = new Array();
+        _weakDefs = new Set();
         _commonSyms = new Map();
         _largeCommons = new Array();
         _seh = new Array();
@@ -511,6 +513,10 @@ class X86Mn
     Array* globalSyms(void)
         {
         return _globalSyms;
+        }
+    Set* weakDefs(void)
+        {
+        return _weakDefs;
         }
     Map* commonSyms(void)
         {
@@ -4084,6 +4090,16 @@ class X86Mn
                 }
             return rest.hasPrefix(String.withCString(".text")) ? (u32)0
                  : (rest.hasPrefix(String.withCString(".bss")) ? (u32)2 : (u32)1);
+            }
+        // `.weak` on a definition: one the loader shares with every other image
+        // that defines it (#1696). The writer reaches it through the GOT and
+        // names it in data by a symbolic relocation.
+        if (d.equals(String.withCString(".weak")))
+            {
+            Array* ws = splitDirectiveOps(rest);
+            for (u32 i = (u32)0; i < ws.count(); i = i + (u32)1)
+                _weakDefs.add((Hashable*)ws.get(i));
+            return section;
             }
         if (d.equals(String.withCString(".globl")) || d.equals(String.withCString(".global")))
             {

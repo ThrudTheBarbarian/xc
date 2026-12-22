@@ -66,6 +66,10 @@ NS_ASSUME_NONNULL_BEGIN
 // with an entry point and a PT_INTERP naming the loader. Pass `entrySymbol` to
 // get one (a PIE), or nil for a plain library. This is how a self-hosted program
 // links against a self-hosted .so — DT_NEEDED plus the same GOT thunks.
+// The definitions every image carrying them shares (#1696): `.weak` ones, set
+// before a shared object is written. As the port's Elf64.setInterposed.
++ (void)setInterposed:(nullable NSSet<NSString*>*)names;
+
 + (nullable NSData*)sharedObjectFromText:(NSData*)text
                                     data:(NSData*)data
                                  symbols:(NSDictionary<NSString*, NSNumber*>*)symbols

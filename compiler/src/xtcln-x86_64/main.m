@@ -1186,6 +1186,8 @@ int main(int argc, const char* argv[])
         for (NSArray* lc in gLargeCommons)
             [msyms removeObjectForKey:lc[0]];
         [XTElfWriter setLargeTail:gLargeCommons];
+        // The definitions every image carrying them shares (#1696). As the port.
+        [XTElfWriter setInterposed:as.weakDefinitionSymbols];
         NSData* elf = (shared || pie)
                           ? [XTElfWriter sharedObjectFromText:text
                                                          data:mdata

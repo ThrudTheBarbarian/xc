@@ -757,6 +757,23 @@ class ElfSharedInfo
     // bounds, and weak undefineds that resolved to absolute zero. They only
     // arise on the dynamic-EXECUTABLE path, where foreign objects are merged;
     // a library link passes none and the output is unchanged.
+    // The definitions every image carrying them shares (#1696): `.weak` ones,
+    // a library's copy of a standard-library file's state. Each is exported
+    // and reached as an import is: through a GOT slot the loader fills by
+    // symbol (GLOB_DAT) and, in data, by R_X86_64_64, both against the
+    // export's own dynamic symbol. The loader resolves them to the first
+    // definition in its search order, so every image uses one copy.
+    Set* _interposed;
+    void setInterposed(Set* s)
+        {
+        _interposed = s;
+        }
+    bool interposedDef(Map* symbols, Map* absSet, String* n)
+        {
+        return _interposed != (Set*)0 && _interposed.contains((Hashable*)n)
+            && symbols.get((Hashable*)n) != (Object*)0 && !Elf64.inSet(absSet, n);
+        }
+
     void sharedObject(Data* textIn, SectionBytes* dataIn, Map* symbols, Array* dataSyms,
                       Array* exportsIn, Array* fixups, String* soname,
                       Array* needed, String* entry, String* runpath, Array* iface,
@@ -796,11 +813,31 @@ class ElfSharedInfo
         Map* dataImportsSet = new Map();
         Array* wordCand = new Array();
         Map* wordCandSet = new Map();
+        Array* interpGot = new Array();   // interposed definitions GOT-loaded, first-seen order
+        Map* interpGotSet = new Map();
         for (u32 i = (u32)0; i < fixups.count(); i = i + (u32)1)
             {
             X86Fixup* f = (X86Fixup*)fixups.get(i);
             if (f.kind() == (u32)X86FIX_TPOFF32)
                 continue; // a constant (setTls), no symbol
+            if (interposedDef(symbols, absSet, f.symbol()))
+                {
+                bool g = f.kind() == (u32)X86FIX_GOTLOAD || f.kind() == (u32)X86FIX_GOTREF;
+                if (g && !Elf64.inSet(interpGotSet, f.symbol()))
+                    {
+                    interpGot.add((Object*)f.symbol());
+                    interpGotSet.set((Hashable*)f.symbol(), (Object*)Number.withU32((u32)1));
+                    }
+                else if (!g && f.kind() != (u32)X86FIX_ABS64)
+                    {
+                    failWith(String.withCString(
+                                 "a definition every image shares is reached without a GOT load "
+                                 "(it would bind to this image's copy):"),
+                             f.symbol());
+                    return;
+                    }
+                continue;
+                }
             if (symbols.get((Hashable*)f.symbol()) != (Object*)0 || isLarge(f.symbol()))
                 continue;
             bool isGot = f.kind() == (u32)X86FIX_GOTLOAD || f.kind() == (u32)X86FIX_GOTREF;
@@ -937,6 +974,8 @@ class ElfSharedInfo
             {
             X86Fixup* fx = (X86Fixup*)fixups.get(i);
             bool largeGot = (fx.kind() == (u32)X86FIX_GOTLOAD || fx.kind() == (u32)X86FIX_GOTREF) && isLarge(fx.symbol());
+            if (interposedDef(symbols, absSet, fx.symbol()))
+                continue;
             if (!largeGot && !Elf64.needsLocalGotSlot(fx, symbols, absSet, text))
                 continue;
             if (!Elf64.inSet(localGotSet, fx.symbol()))
@@ -945,12 +984,25 @@ class ElfSharedInfo
                 localGotSet.set((Hashable*)fx.symbol(), (Object*)Number.withU32((u32)1));
                 }
             }
-        u32 ngot = imports.count() + absGot.count() + localGot.count();
+        u32 ngot = imports.count() + absGot.count() + localGot.count() + interpGot.count();
         // Positions by name, for the fixups below (#335).
         NameIndex* importsAt = NameIndex.of(imports);
         NameIndex* absGotAt = NameIndex.of(absGot);
         NameIndex* localGotAt = NameIndex.of(localGot);
         NameIndex* wordImportsAt = NameIndex.of(wordImports);
+        NameIndex* interpGotAt = NameIndex.of(interpGot);
+        NameIndex* exportsAt = NameIndex.of(exports);
+        // An interposed definition is relocated against its export.
+        for (u32 i = (u32)0; _interposed != (Set*)0 && i < fixups.count(); i = i + (u32)1)
+            {
+            X86Fixup* f = (X86Fixup*)fixups.get(i);
+            if (f.kind() != (u32)X86FIX_TPOFF32 && interposedDef(symbols, absSet, f.symbol())
+                && !Elf64.inSet(exportsSet, f.symbol()))
+                {
+                failWith(String.withCString("a definition every image shares is not exported:"), f.symbol());
+                return;
+                }
+            }
 
         u32 thunkOff = text.length(); // thunks are appended to .text
         u32 nsym = (u32)1 + exports.count() + imports.count() + wordImports.count();
@@ -1002,7 +1054,7 @@ class ElfSharedInfo
                 continue;
             absFixups.add((Object*)f);
             }
-        u32 nRela = absFixups.count() + imports.count() + localGot.count();
+        u32 nRela = absFixups.count() + imports.count() + localGot.count() + interpGot.count();
 
         // The class tables' run (#34) adds one more.
         Array* vt = Elf64.vtblRun(symbols);
@@ -1122,7 +1174,13 @@ class ElfSharedInfo
             // define reads its local slot. One to an IMPORT keeps the load,
             // because its displacement must point at the loader-filled slot.
             bool isAbsSym = off != (Object*)0 && absSyms != (Array*)0 && Elf64.inSet(absSet, f.symbol());
-            if (isGot && isAbsSym)
+            if (isGot && interposedDef(symbols, absSet, f.symbol()))
+                {
+                // The loader fills its slot: never relaxed to `lea`.
+                target = gotOff + (imports.count() + absGot.count() + localGot.count()
+                                   + interpGotAt.at(f.symbol())) * (u32)8;
+                }
+            else if (isGot && isAbsSym)
                 {
                 target = gotOff + (imports.count() + absGotAt.at(f.symbol())) * (u32)8;
                 }
@@ -1268,6 +1326,15 @@ class ElfSharedInfo
                 p32(f.addend() < 0 ? (u32)$FFFFFFFF : (u32)0);
                 continue;
                 }
+            if (interposedDef(symbols, absSet, f.symbol()))
+                {
+                p64(dataAddr + f.offset());
+                p32((u32)R_X86_64_64);
+                p32((u32)1 + exportsAt.at(f.symbol()));
+                p32((u32)f.addend());
+                p32(f.addend() < 0 ? (u32)$FFFFFFFF : (u32)0);
+                continue;
+                }
             u32 target = (Elf64.inSet(dataSet, f.symbol()) ? dataAddr : textAddr) + ((Number*)symbols.get((Hashable*)f.symbol())).asU32() + (u32)f.addend();
             p64(dataAddr + f.offset());
             p64((u32)R_X86_64_RELATIVE);
@@ -1295,6 +1362,15 @@ class ElfSharedInfo
             else
                 p64(Elf64.localAddr(symbols, dataSet, lg, textAddr, dataAddr));
             }
+        // R_X86_64_GLOB_DAT for the interposed definitions' slots, against
+        // their exports (#1696).
+        for (u32 i = (u32)0; i < interpGot.count(); i = i + (u32)1)
+            {
+            p64(gotOff + (imports.count() + absGot.count() + localGot.count() + i) * (u32)8);
+            p32((u32)R_X86_64_GLOB_DAT);
+            p32((u32)1 + exportsAt.at((String*)interpGot.get(i)));
+            p64((u32)0);
+            }
 
         padTo(textOff);
         _out.append(text);
@@ -1314,6 +1390,8 @@ class ElfSharedInfo
             else
                 p64(Elf64.localAddr(symbols, dataSet, lg, textAddr, dataAddr));
             }
+        for (u32 i = (u32)0; i < interpGot.count(); i = i + (u32)1)
+            p64((u32)0);
 
         padTo(dynOff);
         for (u32 i = (u32)0; i < neededOff.count(); i = i + (u32)1)
