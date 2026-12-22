@@ -1573,6 +1573,13 @@ class Par
         return ParMetal.identity();
 #endif
         }
+#else
+    // No GPU runtime on this target (arm9, iOS): no GPU, as ParDevice's
+    // hardware key reads it.
+    static String* gpuIdentity(void)
+        {
+        return String.withCString("");
+        }
 #endif
 
     // The hardware the block's last run used, as its runtimes name it: "cpu",
