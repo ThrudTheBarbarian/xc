@@ -578,6 +578,22 @@
       try { const [f, a] = prep(e); e[f](...a); }
       finally { gpuInMain = g; }
     };
+    // The entries held while main was suspended (#1811) run when main waits
+    // for events in the ring: that is a point between its operations. Nested
+    // in main's stack, below a JS frame, they run at once with the GPU's
+    // gate down (nothing there can suspend). Left for an entry point, a
+    // worker's main, which waits here and nowhere else, never ran them: a
+    // fetch answered while it waited on a file stayed held.
+    const runHeldNested = () => {
+      while (mainRunning && entryHeld.length) {
+        const prep = entryHeld.shift();
+        const e = XCC.instance.exports;
+        const g = gpuInMain;
+        gpuInMain = false;
+        try { const [f, a] = prep(e); e[f](...a); }
+        finally { gpuInMain = g; }
+      }
+    };
     asyncDrain = (nested) => {
       if (asyncBusy || !XCC.instance) return;
       asyncBusy = true;
@@ -609,6 +625,7 @@
     };
     Object.assign(base, {
       _xt_ring_wait: (timeoutMs) => {
+        runHeldNested();
         asyncDrain(true);
         const w = Atomics.load(ri, 0);
         if (Atomics.load(ri, 1) < w) return 1;
@@ -616,6 +633,7 @@
         return r === "timed-out" ? 0 : 1;
       },
       _xt_ring_read: (ptr) => {
+        runHeldNested();
         asyncDrain(true);
         const r = Atomics.load(ri, 1);
         if (r >= Atomics.load(ri, 0)) return -1;
