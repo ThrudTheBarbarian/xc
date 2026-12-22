@@ -60,8 +60,10 @@ imports it is refused when it is built: rebuild the library with the same compil
 Each class is checked too. A library defines a symbol for every class it exports,
 `__xcc_class_layout_<name>_<hash>`, where the hash covers the class's fields (names and
 types, in order), its methods in order with their parameter and result types, which fix
-its method slots, and its parent chain within the library. A program refers to the symbol of each library class
-it names: one it creates, subclasses, or reaches the fields or methods of. When a newer
+its method slots, and its parent's name, so a class has one check wherever it is read from.
+A program refers to the symbol of each library class it names (one it creates, subclasses,
+or reaches the fields or methods of) and of each of that class's ancestors, in whichever
+library defines them, since a parent's layout fixes where its subclasses' fields go. When a newer
 build of the library changes such a class, the loader refuses the program, naming the
 symbol, instead of letting it reach the class through the old layout. A change to a class
 the program does not use breaks nothing.

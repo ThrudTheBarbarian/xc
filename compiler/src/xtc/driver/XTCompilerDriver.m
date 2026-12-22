@@ -1479,6 +1479,31 @@ static NSString* libraryAbiId(NSString* output)
     for (XTToken* t in tokens)
         if (t.type == XTTokenIdentifier && t.value)
             [named addObject:t.value];
+    // The classes it names, and each one's ancestors, through every
+    // interface: a class's check covers its own record, and its parent's
+    // covers the parent's (classLayoutSig). As the port.
+    NSMutableDictionary<NSString*, NSString*>* parents = [NSMutableDictionary dictionary];
+    for (NSString* j in libJsons)
+        {
+        NSDictionary* r = [NSJSONSerialization JSONObjectWithData:[j dataUsingEncoding:NSUTF8StringEncoding] options:0 error:NULL];
+        NSArray* cs = [r isKindOfClass:[NSDictionary class]] ? r[@"classes"] : nil;
+        for (NSDictionary* c in ([cs isKindOfClass:[NSArray class]] ? cs : @[]))
+            if ([c[@"name"] isKindOfClass:[NSString class]] && [c[@"name"] length]
+                && [c[@"parent"] isKindOfClass:[NSString class]] && [c[@"parent"] length] && !parents[c[@"name"]])
+                parents[c[@"name"]] = c[@"parent"];
+        }
+    NSMutableSet<NSString*>* classes = [NSMutableSet set];
+    NSMutableArray<NSString*>* todo = [named.allObjects mutableCopy];
+    while (todo.count)
+        {
+        NSString* c = todo.lastObject;
+        [todo removeLastObject];
+        if ([classes containsObject:c])
+            continue;
+        [classes addObject:c];
+        if (parents[c] && ![classes containsObject:parents[c]])
+            [todo addObject:parents[c]];
+        }
     NSMutableSet<NSString*>* done = [NSMutableSet set];
     NSMutableSet<NSString*>* doneClasses = [NSMutableSet set];
     NSMutableArray<XTASTNode*>* added = [NSMutableArray array];
@@ -1503,7 +1528,7 @@ static NSString* libraryAbiId(NSString* output)
                                                                error:NULL];
         NSDictionary<NSString*, NSString*>* stamps = [XTInterfaceImporter classLayoutSymbolsFromRoot:root];
         for (NSString* c in [stamps.allKeys sortedArrayUsingSelector:@selector(compare:)])
-            if ([named containsObject:c] && ![doneClasses containsObject:c])
+            if ([classes containsObject:c] && ![doneClasses containsObject:c])
                 {
                 [doneClasses addObject:c];
                 [refs addObject:@[ stamps[c], [@"__xcc_clay_ref_" stringByAppendingString:c] ]];

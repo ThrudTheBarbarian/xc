@@ -485,6 +485,7 @@ class JsonVal
     Set* _declaredGlobals;   // globals declared to the unit (#1635)
     Map* _globalTypes;       // …and the type the library gives each
     Map* _classStamps;       // class name -> its layout check symbol (#1784)
+    Map* _classParents;      // class name -> its parent's name, when it has one
     // The interface's text, for the tensor class names it uses (the front
     // end's tensorNamesInText).
     String* _text;
@@ -524,6 +525,7 @@ class JsonVal
         _declaredGlobals = new Set();
         _globalTypes = new Map();
         _classStamps = new Map();
+        _classParents = new Map();
         _blocks = new Array();
         }
 
@@ -702,6 +704,11 @@ class JsonVal
         {
         return _classStamps;
         }
+    // Each class's parent, by name, as the interface's records give it.
+    Map* classParents(void)
+        {
+        return _classParents;
+        }
     // The type the library gives one of them, as its interface spells it.
     String* globalType(String* name)
         {
@@ -743,13 +750,33 @@ class JsonVal
         return out;
         }
 
-    // A class's layout, as text: its name and parent; its fields, name and
-    // type, in order; its methods, static or not, with their parameter and
-    // result types, in order, which with the parent's fix its method slots;
-    // and, when the parent is a class of the same library, the parent's
-    // layout. Not the slot numbers the interface lists: an interface written
-    // on its own (--emit-iface) lists fewer than one an object writes, for
-    // the same class. As the reference.
+    // Each class's parent's name, for the classes of the interface `root`
+    // that have one.
+    static Map* classParentNames(JsonVal* root)
+        {
+        Map* out = new Map();
+        JsonVal* cs = root == (JsonVal*)0 ? (JsonVal*)0 : root.member((u8*)"classes");
+        for (u32 i = (u32)0; cs != (JsonVal*)0 && i < cs.count(); i = i + (u32)1)
+            {
+            String* n = cs.at(i).memberStr((u8*)"name");
+            String* p = cs.at(i).memberStr((u8*)"parent");
+            if (n != (String*)0 && n.byteLength() > (u32)0 && p != (String*)0 && p.byteLength() > (u32)0)
+                out.set((Hashable*)n, (Object*)p);
+            }
+        return out;
+        }
+
+    // A class's layout, as text, from its own record alone: its name and
+    // its parent's name; its fields, name and type, in order; its methods,
+    // static or not, with their parameter and result types, in order, which
+    // with the parent's fix its method slots. Not the parent's layout: the
+    // parent's record is in some interfaces and not others, and one class
+    // has one check, whichever interface or object it is read from. A client
+    // refers to the check of each ancestor of a class it names too
+    // (injectGlobalAbi), so a changed parent is still refused. Not the slot
+    // numbers the interface lists: an interface written on its own
+    // (--emit-iface) lists fewer than one an object writes, for the same
+    // class. `byName`, `slots` and `depth` are unused. As the reference.
     static String* classLayoutSig(JsonVal* c, Map* byName, JsonVal* slots, u32 depth)
         {
         String* n = c.memberStr((u8*)"name");
@@ -783,12 +810,6 @@ class JsonVal
             out.appendCString(";");
             }
         out.appendCString("]");
-        JsonVal* pc = parent == (String*)0 ? (JsonVal*)0 : (JsonVal*)byName.get((Hashable*)parent);
-        if (pc != (JsonVal*)0 && depth < (u32)64)
-            {
-            out.appendCString("^");
-            out.append(IfaceImport.classLayoutSig(pc, byName, slots, depth + (u32)1));
-            }
         return out;
         }
 
@@ -1643,6 +1664,7 @@ class JsonVal
         im._source = path.lastPathComponent();
         im._hidden = IfaceImport.hiddenStd(root);
         im._classStamps = IfaceImport.classLayoutSymbols(root);
+        im._classParents = IfaceImport.classParentNames(root);
         IfaceImport.noteHidden(root, im._hidden, im._source);
         // Types first: a class field, a method signature or a function may name
         // an imported struct, enum or alias, and every one of them must exist

@@ -2857,6 +2857,28 @@ void injectGlobalAbi(Node* program, FeOptions* o, Array* ifaces, Array* tokens)
         if (t.type() == (u16)tokIdentifier)
             named.add((Hashable*)t.value());
         }
+    // The classes it names, and each one's ancestors, through every
+    // interface: a class's check covers its own record, and its parent's
+    // covers the parent's (IfaceImport.classLayoutSig).
+    Set* classes = new Set();
+    Array* todo = named.allObjects();
+    while (todo.count() > (u32)0)
+        {
+        String* c = (String*)todo.get(todo.count() - (u32)1);
+        todo.removeLast();
+        if (classes.contains((Hashable*)c))
+            continue;
+        classes.add((Hashable*)c);
+        for (u32 i = (u32)0; i < ifaces.count(); i = i + (u32)1)
+            {
+            String* p = (String*)((IfaceImport*)ifaces.get(i)).classParents().get((Hashable*)c);
+            if (p == (String*)0)
+                continue;
+            if (!classes.contains((Hashable*)p))
+                todo.add((Object*)p);
+            break;
+            }
+        }
     Set* done = new Set();
     Set* doneClasses = new Set();
     for (u32 i = (u32)0; i < ifaces.count(); i = i + (u32)1)
@@ -2872,12 +2894,13 @@ void injectGlobalAbi(Node* program, FeOptions* o, Array* ifaces, Array* tokens)
             injectStampRef(program, im, IfaceImport.globalAbiSymbol(g, im.globalType(g)),
                            String.withFormat("__xcc_gabi_ref_%s", g.cString()));
             }
-        // …and each library class it names (#1784): the class's layout check.
+        // …and each library class it names, or an ancestor of one (#1784):
+        // the class's layout check.
         Array* cs = im.classStamps().allKeys().sorted();
         for (u32 j = (u32)0; j < cs.count(); j = j + (u32)1)
             {
             String* c = (String*)cs.get(j);
-            if (!named.contains((Hashable*)c) || doneClasses.contains((Hashable*)c))
+            if (!classes.contains((Hashable*)c) || doneClasses.contains((Hashable*)c))
                 continue;
             doneClasses.add((Hashable*)c);
             injectStampRef(program, im, (String*)im.classStamps().get((Hashable*)c),

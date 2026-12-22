@@ -1270,12 +1270,16 @@ static void noteOwnIdx(id e, NSMutableDictionary<NSString*, NSArray<NSNumber*>*>
     return out;
     }
 
-// A class's layout, as text: its name and parent; its fields, name and type,
-// in order; its methods, static or not, with their parameter and result types,
-// in order, which with the parent's fix its method slots; and, when the parent
-// is a class of the same library, the parent's layout. Not the slot numbers
-// the interface lists: an interface written on its own (--emit-iface) lists
-// fewer than one an object writes, for the same class. As the port's
+// A class's layout, as text, from its own record alone: its name and its
+// parent's name; its fields, name and type, in order; its methods, static or
+// not, with their parameter and result types, in order, which with the
+// parent's fix its method slots. Not the parent's layout: the parent's record
+// is in some interfaces and not others, and one class has one check, whichever
+// interface or object it is read from. A client refers to the check of each
+// ancestor of a class it names too (injectGlobalAbi), so a changed parent is
+// still refused. Not the slot numbers the interface lists: an interface
+// written on its own (--emit-iface) lists fewer than one an object writes, for
+// the same class. `byName`, `slots` and `depth` are unused. As the port's
 // classLayoutSig.
 static NSString* classLayoutSig(NSDictionary* c, NSDictionary* byName, NSDictionary* slots, unsigned depth)
     {
@@ -1299,9 +1303,6 @@ static NSString* classLayoutSig(NSDictionary* c, NSDictionary* byName, NSDiction
         [out appendString:@";"];
         }
     [out appendString:@"]"];
-    NSDictionary* pc = parent.length ? byName[parent] : nil;
-    if (pc && depth < 64)
-        [out appendFormat:@"^%@", classLayoutSig(pc, byName, slots, depth + 1)];
     return out;
     }
 
