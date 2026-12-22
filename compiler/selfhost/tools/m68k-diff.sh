@@ -32,11 +32,10 @@ BIN=bin/$XC_PLAT
 # static-init-guard pass over already-hoisted IR and destroys the hoist blocks,
 # reporting a divergence neither back end has.
 #
-# -O0 deliberately keeps the legacy shape (pre-opt IR, -O0 oracle) so this
-# change cannot move the existing baseline. Note that bug 065 found exactly that
-# shape on arm64 was comparing the two back ends on DIFFERENT IR and agreeing by
-# coincidence; whether the same is true here is a question for the -O3
-# remediation pass, not something to silently alter while adding a harness.
+# -O0 is fed the same way, the reference's post-pipeline IR, as on arm64 (bug
+# 065): the -O0 pipeline still runs mandatory lowerings the port's harness
+# binary does not, so pre-pipeline IR compared the two back ends on different
+# input (an xc variadic's VaStart, unlowered, gave the old va_list prologue).
 LEVEL=${1:-0}
 PATTERN=${2:-}
 # The first argument is now the LEVEL, not the pattern. Someone who types the
@@ -77,12 +76,15 @@ for f in $FILES; do
     if ! "$BIN/xcc-cg-68k" "-O$LEVEL" -q -o "$WORK/a.s" "$WORK/a.ir" >/dev/null 2>&1; then
         oracle=$((oracle+1)); continue
     fi
-    IN="$WORK/a.ir"
-    if [ "$LEVEL" != 0 ]; then
-        "$BIN/xcc-cg-68k" "-O$LEVEL" --dump-opt-ir -q "$WORK/a.ir" > "$WORK/opt.ir" 2>/dev/null \
-            || { oracle=$((oracle+1)); continue; }
-        IN="$WORK/opt.ir"
-    fi
+    # The port is fed the reference's POST-pipeline IR at EVERY level, -O0
+    # included, as arm64-diff.sh is (bug 065). At -O0 the pipeline still runs
+    # its mandatory lowerings (vaarg-expand turns an xc variadic's VaStart into
+    # reads of its pack pointer), which the port's harness binary does not run
+    # itself; fed the pre-pipeline IR it compiled the old va_list prologue the
+    # drivers no longer emit, and every file importing Stdio differed.
+    "$BIN/xcc-cg-68k" "-O$LEVEL" --dump-opt-ir -q "$WORK/a.ir" > "$WORK/opt.ir" 2>/dev/null \
+        || { oracle=$((oracle+1)); continue; }
+    IN="$WORK/opt.ir"
     "$WORK/xtcg68" "$IN" -o "$WORK/b.s" >/dev/null 2>&1
     rc=$?
     if [ $rc -eq 3 ]; then unsup=$((unsup+1)); continue; fi
