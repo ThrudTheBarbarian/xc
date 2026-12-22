@@ -5,7 +5,7 @@
 // after the chain. Each round prints what the host sees; the values are the
 // same however the blocks run.
 //
-//xtc-na: xt6502 — no par runtime on this target (no ParDevice)
+//xtc-na: xt6502, m68k — no par runtime on xt6502 (no ParDevice); on m68k its arrays (12 MB) are larger than the machine's memory
 #import "Stdio.xc"
 #import "Par.xc"
 
