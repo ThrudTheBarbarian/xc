@@ -81,7 +81,8 @@ value, a block that takes a block, a function returning a block) is left out
 with a note on stderr naming it, never mistranslated.
 
 `bindings/gen-dispatch.sh` makes `compiler/support/generic/lib/Dispatch.xc`
-this way from the macOS SDK. `tests/header/run.sh` checks the output for a
+and `bindings/gen-xpc.sh` makes `compiler/support/generic/lib/XPC.xc` (macOS
+only) this way from the macOS SDK. `tests/header/run.sh` checks the output for a
 header that covers each case.
 
 ## Status

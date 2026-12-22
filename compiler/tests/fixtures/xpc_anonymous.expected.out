@@ -1,0 +1,3 @@
+sum 42, hello sync
+sum 100, hello async
+cancelled
