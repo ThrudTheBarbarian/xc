@@ -429,7 +429,7 @@ NS_ASSUME_NONNULL_BEGIN
     if (!at || nameAt >= self.tokens.count || self.tokens[nameAt] != at[2])
         return nil;
     NSUInteger saved = self.pos;
-    BOOL outlet = self.lastTypeIsOutlet, wb = self.lastTypeIsBlockWb;
+    BOOL outlet = self.lastTypeIsOutlet, wb = self.lastTypeIsBlockWb, secret = self.lastTypeIsSecret;
     NSString* blockName = self.lastBlockDeclName;
     NSString* blockBase = self.lastBlockBaseName;
     NSArray<XTParamNode*>* blockParams = self.lastBlockParams;
@@ -470,6 +470,7 @@ NS_ASSUME_NONNULL_BEGIN
         }
     self.pos = saved;
     self.lastTypeIsOutlet = outlet;
+    self.lastTypeIsSecret = secret;
     self.lastTypeIsBlockWb = wb;
     self.lastBlockDeclName = blockName;
     self.lastBlockBaseName = blockBase;

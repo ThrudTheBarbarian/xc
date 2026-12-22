@@ -395,6 +395,8 @@ class AstDump
                              AstDump.flag(n, (u32)NF_VARARGS), AstDump.flag(n, (u32)NF_THROWS));
             // The operator pattern prints only when written.
             AstDump.operatorField(n, out);
+            // `secretResult` prints only when set (#1605).
+            if (n.hasSrc((u32)SRC_SECRET)) out.appendCString(" secretResult=1");
             out.appendCString("\n");
             AstDump.emitKids(n, out, depth + (u32)1, (u32)0);
             return;
@@ -411,6 +413,7 @@ class AstDump
             if (n.since() != (String*)0 && n.since().byteLength() > (u32)0)
                 out.appendFormat(" since=%s", n.since().cString());
             AstDump.operatorField(n, out);
+            if (n.hasSrc((u32)SRC_SECRET)) out.appendCString(" secretResult=1");
             out.appendCString("\n");
             AstDump.emitKids(n, out, depth + (u32)1, (u32)0);
             return;
@@ -418,18 +421,20 @@ class AstDump
         if (k == (u16)nkParam)
             {
             AstDump.indent(out, depth);
-            out.appendFormat("Param name=%s type=%s\n",
-                             AstDump.escField(n.name()).cString(), AstDump.tyField(n.op()).cString());
+            out.appendFormat("Param name=%s type=%s%s\n",
+                             AstDump.escField(n.name()).cString(), AstDump.tyField(n.op()).cString(),
+                             n.hasSrc((u32)SRC_SECRET) ? " secret=1" : "");
             return;
             }
         if (k == (u16)nkVariableDecl)
             {
             AstDump.indent(out, depth);
-            out.appendFormat("VariableDecl name=%s type=%s static=%lu global=%lu extern=%lu volatile=%lu register=%lu\n",
+            out.appendFormat("VariableDecl name=%s type=%s static=%lu global=%lu extern=%lu volatile=%lu register=%lu%s\n",
                              AstDump.escField(n.name()).cString(), AstDump.tyField(n.op()).cString(),
                              AstDump.flag(n, (u32)NF_STATIC), AstDump.flag(n, (u32)NF_GLOBAL),
                              AstDump.flag(n, (u32)NF_EXTERN), AstDump.flag(n, (u32)NF_VOLATILE),
-                             AstDump.flag(n, (u32)NF_REGISTER));
+                             AstDump.flag(n, (u32)NF_REGISTER),
+                             n.hasSrc((u32)SRC_SECRET) ? " secret=1" : "");   // only when set (#1605)
             AstDump.emitKids(n, out, depth + (u32)1, (u32)0);
             return;
             }

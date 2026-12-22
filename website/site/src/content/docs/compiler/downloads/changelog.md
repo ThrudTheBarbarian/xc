@@ -97,6 +97,11 @@ Everything since 1.1.
   takes the program's name or path and its arguments, and returns its exit
   status, 128 + the signal that ended it, or -1 when it could not be
   started. macOS and Linux.
+- **`Memory.wipe` and `Memory.equal` on every target** (#1605).
+  `Memory.wipe(p, n)` zeroes `n` bytes with stores the optimiser keeps, for a
+  key or password about to be freed; `Memory.equal(a, b, n)` compares in a
+  time that depends on `n` alone, for MACs and tokens. `Memory` was an
+  xt6502-only class; its bulk fill and copy primitives still are.
 
 ## Version 1.1 — C in the browser, constant-time code, pointers into arrays of instances, and a checked library ABI
 

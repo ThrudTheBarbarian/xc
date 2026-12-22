@@ -1490,6 +1490,7 @@ static inline BOOL XTIsPointerSigil(XTTokenType t)
                 method.needsOS = fn.needsOS;
                 method.throwsError = fn.throwsError;
                 method.isAction = fn.isAction;
+                method.isSecretResult = fn.isSecretResult;
                 method.isConstantTime = fn.isConstantTime;
                 method.isFinal = isFinalMethod;
                 method.sinceVersion = sinceVersion;
@@ -1764,6 +1765,7 @@ static inline BOOL XTIsPointerSigil(XTTokenType t)
             // a raise as a direct call does (#1045). The port's parseMember
             // sets it.
             m.throwsError = fn.throwsError;
+            m.isSecretResult = fn.isSecretResult;
             m.operatorShape = fn.operatorShape;
             m.operatorOperands = fn.operatorOperands;
             m.operatorFault = fn.operatorFault;
@@ -1972,6 +1974,9 @@ static inline BOOL XTIsPointerSigil(XTTokenType t)
         }
 
     NSArray<XTType*>* types = [self parseTypeList];
+    // `secret:` (#1605) on a single result or variable type; a list of
+    // several results has none.
+    BOOL declIsSecret = types.count == 1 && self.lastTypeIsSecret;
     if (types.count == 0)
         {
         // Skip until semicolon or block to recover
@@ -2044,6 +2049,8 @@ static inline BOOL XTIsPointerSigil(XTTokenType t)
             }
         {
         XTASTNode* fd = [self parseFunctionDeclWithReturnTypes:types name:nameTok.value location:loc];
+        if ([fd isKindOfClass:[XTFunctionDeclNode class]])
+            ((XTFunctionDeclNode*)fd).isSecretResult = declIsSecret;
         // A top-level function's own-index summary (#1774), for a lifted
         // loop that calls it: from its body, or none for one without.
         // Mirrored in the port.
@@ -2098,6 +2105,7 @@ static inline BOOL XTIsPointerSigil(XTTokenType t)
                                                                  initialiser:firstInit
                                                                     location:loc];
     firstDecl.isGlobal = topLevel || isGlobal;
+    firstDecl.isSecret = declIsSecret;
     firstDecl.isStatic = isStatic;
     firstDecl.isVolatile = isVolatile;
     firstDecl.isRegister = isRegister;
@@ -2121,6 +2129,7 @@ static inline BOOL XTIsPointerSigil(XTTokenType t)
                                                                     initialiser:nextInit
                                                                        location:nextName.location];
         nextDecl.isGlobal = topLevel || isGlobal;
+        nextDecl.isSecret = declIsSecret;
         nextDecl.isStatic = isStatic;
         nextDecl.isVolatile = isVolatile;
         nextDecl.isRegister = isRegister;
@@ -2215,6 +2224,7 @@ static inline BOOL XTIsPointerSigil(XTTokenType t)
             if ([self cblkAhead])           // cblock (c-blocks.md)
                 [self cblkRewriteAt:params.count];
             XTType* paramType = [self parseType];
+            BOOL paramIsSecret = self.lastTypeIsSecret;
             XTToken* paramName = nil;
             // task #26
             if (self.lastBlockDeclName.length)
@@ -2241,6 +2251,7 @@ static inline BOOL XTIsPointerSigil(XTTokenType t)
                 XTParamNode* p = [[XTParamNode alloc] initWithType:paramType
                                                               name:paramName.value
                                                           location:paramName.location];
+                p.isSecret = paramIsSecret;
                 [params addObject:p];
                 }
             if (![self match:XTTokenComma])
@@ -2855,7 +2866,7 @@ static inline BOOL XTIsPointerSigil(XTTokenType t)
     return [kw isEqualToString:@"main"] || [kw isEqualToString:@"shadow"] ||
            [kw isEqualToString:@"banked"] || [kw isEqualToString:@"raw"] ||
            [kw isEqualToString:@"weak"] || [kw isEqualToString:@"outlet"] ||
-           [kw isEqualToString:@"simd"];
+           [kw isEqualToString:@"simd"] || [kw isEqualToString:@"secret"];
     }
 
 // Forward-scan (no advance): does the current position begin a run of qualifier
@@ -3080,6 +3091,10 @@ static inline BOOL XTIsPointerSigil(XTTokenType t)
     // header (e.g. a named literal) must not leak into this type's caller —
     // the header re-stamps it on the way out when this IS a block type.
     self.lastBlockDeclName = nil;
+    // `secret:` (#1605) belongs to the outermost type read: a nested one (a
+    // generic argument) clears it here, and the outer one sets it on its way
+    // out.
+    _lastTypeIsSecret = NO;
         // `weak: callback …` / `weak: block …`. Rejected — a stored callback
         // ALWAYS auto-zeroes, so the qualifier is implied and there is no other
         // behaviour to ask for (§9A.6) — but rejected with a message that SAYS so.
@@ -3149,6 +3164,7 @@ static inline BOOL XTIsPointerSigil(XTTokenType t)
     BOOL isWeak = NO;
     BOOL isOutlet = NO;
     BOOL isSimd = NO;
+    BOOL isSecret = NO;
     // Consume a run of qualifiers, colons optional and order-free
     // (`weak outlet T@`, `weak:outlet:T@`, `banked weak T@`, …). The
     // forward-scan guards against eating a bare identifier that only looks
@@ -3190,6 +3206,10 @@ static inline BOOL XTIsPointerSigil(XTTokenType t)
             else if ([kw isEqualToString:@"simd"])
                 {
                 isSimd = YES;
+                }
+            else if ([kw isEqualToString:@"secret"])
+                {
+                isSecret = YES;
                 }
             [self advance]; // qualifier
             if ([self currentToken].type == XTTokenColon)
@@ -3396,6 +3416,7 @@ static inline BOOL XTIsPointerSigil(XTTokenType t)
         {
         [self advance];
         [self advance];
+        _lastTypeIsSecret = isSecret;
         return [XTPointerType pointerToType:base
                                   placement:XTPointerPlacementMain
                                      isWeak:NO
@@ -3414,6 +3435,7 @@ static inline BOOL XTIsPointerSigil(XTTokenType t)
         base = [XTArrayType arrayOfType:base count:count];
         }
 
+    _lastTypeIsSecret = isSecret;
     return base;
     }
 
@@ -3784,6 +3806,7 @@ static inline BOOL XTIsPointerSigil(XTTokenType t)
     self.lastTypeIsBlockWb = NO;
     XTType* varType = [self parseType];
     BOOL fieldIsOutlet = self.lastTypeIsOutlet; // captured before any nested parse stomps it
+    BOOL declIsSecret = self.lastTypeIsSecret;
     // v2 (task #29): the write-back qualifier marks the BINDING only.
     BOOL declIsBlockWb = self.lastTypeIsBlockWb;
     self.lastTypeIsBlockWb = NO;
@@ -3908,6 +3931,7 @@ static inline BOOL XTIsPointerSigil(XTTokenType t)
     firstDecl.isStatic = isStatic;
     firstDecl.isGlobal = isGlobal;
     firstDecl.isOutlet = fieldIsOutlet;
+    firstDecl.isSecret = declIsSecret;
     firstDecl.constructorArgs = firstCtorArgs;
     [decls addObject:firstDecl];
     [self blkBind:firstDecl.varName type:firstDecl.declaredType]; // task #26
@@ -3936,6 +3960,7 @@ static inline BOOL XTIsPointerSigil(XTTokenType t)
         nextDecl.isStatic = isStatic;
         nextDecl.isGlobal = isGlobal;
         nextDecl.isOutlet = fieldIsOutlet;
+        nextDecl.isSecret = declIsSecret;
         [decls addObject:nextDecl];
         [self blkBind:nextDecl.varName type:nextDecl.declaredType]; // task #26
         }
@@ -4656,6 +4681,7 @@ static void parAutoMoveTail(NSMutableArray* _Nullable a, NSUInteger from, NSUInt
     if (self.lastBlockRet) m[@"lastRet"] = self.lastBlockRet;
     m[@"lastWb"] = @(self.lastTypeIsBlockWb);
     m[@"outlet"] = @(self.lastTypeIsOutlet);
+    m[@"secret"] = @(self.lastTypeIsSecret);
     m[@"vararg"] = @(self.sawVarargForward);
     return m;
     }
@@ -4697,6 +4723,7 @@ static void parAutoMoveTail(NSMutableArray* _Nullable a, NSUInteger from, NSUInt
     self.lastBlockRet = m[@"lastRet"];
     self.lastTypeIsBlockWb = [m[@"lastWb"] boolValue];
     self.lastTypeIsOutlet = [m[@"outlet"] boolValue];
+    self.lastTypeIsSecret = [m[@"secret"] boolValue];
     self.sawVarargForward = [m[@"vararg"] boolValue];
     }
 

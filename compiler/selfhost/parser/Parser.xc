@@ -201,6 +201,10 @@ class Parser
     // uxkit/026: the `outlet` qualifier leaves no mark on the type spelling, so
     // the declarator parser reads it off here (the original's _lastTypeIsOutlet).
     bool    _lastTypeIsOutlet;
+    // `secret:` (#1605) on the type parseTypeSpelling just read (the
+    // original's lastTypeIsSecret): each declaration site reads it straight
+    // after its type.
+    bool    _lastTypeIsSecret;
     Set*    _blkWbImpls;    // impl classes carrying write-back captures
     // Operators a class defines with a shape of its own ("Operators a class
     // defines" below): the table, shape -> level * 2 + (1 when it groups from
@@ -486,6 +490,7 @@ class Parser
         if (nameAt >= _tokens.count() || _tokens.get(nameAt) != where.get(2)) return (String*)0;
         u32 saved = _pos;
         bool outlet = _lastTypeIsOutlet;
+        bool secret = _lastTypeIsSecret;
         bool wb = _lastBlkWb;
         String* blkName = _lastBlkName;
         String* blkBase = _lastBlkBase;
@@ -515,6 +520,7 @@ class Parser
         t = memberTypeSuffix(t);
         _pos = saved;
         _lastTypeIsOutlet = outlet;
+        _lastTypeIsSecret = secret;
         _lastBlkWb = wb;
         _lastBlkName = blkName;
         _lastBlkBase = blkBase;
@@ -6223,7 +6229,7 @@ class Parser
         return Parser._same(w, "main") || Parser._same(w, "shadow")
             || Parser._same(w, "banked") || Parser._same(w, "raw")
             || Parser._same(w, "weak") || Parser._same(w, "outlet")
-            || Parser._same(w, "simd");
+            || Parser._same(w, "simd") || Parser._same(w, "secret");
     }
 
     // Does the current position begin a type? Used to tell a declaration from
@@ -6314,6 +6320,10 @@ class Parser
     String* parseTypeSpelling(void)
     {
         _lastBlkName = (String*)0;                   // no stale stash (task #26)
+        // `secret:` (#1605) belongs to the outermost type read: a nested one
+        // (a type argument) clears it here, the outer one sets it on its way
+        // out. As the reference.
+        _lastTypeIsSecret = false;
         if (blkWbAhead()) {                          // v2 (task #29)
             advance(); advance();
             String* inner = parseTypeSpelling();
@@ -6350,6 +6360,7 @@ class Parser
         bool sawWeak = false;
         bool sawOutlet = false;
         bool sawSimd = false;
+        bool sawSecret = false;
         String* placement = (String*)0;
         _lastTypeIsOutlet = false;
 
@@ -6368,6 +6379,8 @@ class Parser
             // display name only carries a non-default one. `outlet` is a
             // marker, not a placement.
             else if (Parser._same(q, "outlet")) sawOutlet = true;
+            // `secret:` qualifies the declaration, as `outlet` does.
+            else if (Parser._same(q, "secret")) sawSecret = true;
             else if (!Parser._same(q, "main")) placement = q;
             match((u16)tokColon);
         }
@@ -6501,6 +6514,7 @@ class Parser
         // that builds the ivar node reads it off this side-channel, exactly as
         // the original's `_lastTypeIsOutlet` does.
         _lastTypeIsOutlet = sawOutlet;
+        _lastTypeIsSecret = sawSecret;
         return out;
     }
 
@@ -7063,13 +7077,18 @@ class Parser
         // `u16 x, y;`). The reference reads members with the free-function
         // path, which always took the list.
         String* ty = parseTypeSpelling();
+        bool typeList = false;
         while (check((u16)tokComma) && (isTypeKeywordToken(peek((u32)1).type())
                                         || (peek((u32)1).type() == (u16)tokIdentifier
                                             && isTypeName(peek((u32)1).value())))) {
             advance();
             ty.appendByte((u8)',');
             ty.append(parseTypeSpelling());
+            typeList = true;
         }
+        // `secret:` (#1605) on a single result or ivar type; a list of several
+        // results has none. As the reference.
+        bool memberSecret = !typeList && _lastTypeIsSecret;
         // A method may be NAMED `release` / `retain` / `delete`: the class's own
         // override of the reference-op it will be called through. The lexer
         // hands those back as keywords, so they are accepted here by hand.
@@ -7089,6 +7108,7 @@ class Parser
             Node* m = mkNamed((u16)nkMethodDecl, name);
             m.setOp(ty);
             m.setFlags(flags);
+            if (memberSecret) m.addSrc((u32)SRC_SECRET);
             m.setStmtPos(memberTok.fileId(), memberTok.line(), memberTok.col());
             if (sinceVersion != (String*)0) m.setSince(sinceVersion);
             parseParamList(m);
@@ -7127,6 +7147,7 @@ class Parser
         Node* v = mkNamed((u16)nkVariableDecl, name);
         v.setOp(memberTypeSuffix(ty));
         v.setFlags(ivarFlags);
+        if (memberSecret) v.addSrc((u32)SRC_SECRET);
         v.setStmtPos(memberTok.fileId(), memberTok.line(), memberTok.col());
         blkBind(name, v.op(), _lastBlkParams);       // class scope (task #26)
         // Marked as the class's own, so a par body's `self.<name>` can be
@@ -7146,6 +7167,7 @@ class Parser
             Node* extra = mkNamed((u16)nkVariableDecl, more.value());
             extra.setOp(memberTypeSuffix(ty));
             extra.setFlags(ivarFlags);
+            if (memberSecret) extra.addSrc((u32)SRC_SECRET);
             // Bound and marked like the first: `u32 a, b;` made only `a`
             // visible to the capture analysis, so a bare `b` in a par body
             // was refused here and captured by the reference.
@@ -7201,6 +7223,7 @@ class Parser
             if (owner.kind() == (u16)nkFunctionDecl && cblkAhead()) cblkRewrite(pidx);
             pidx = pidx + (u32)1;
             String* ty = parseTypeSpelling();
+            bool paramSecret = _lastTypeIsSecret;    // `secret:` (#1605)
             String* pname = String.withCString("-");
             if (_lastBlkName != 0) {                 // blocks (task #26)
                 pname = _lastBlkName;
@@ -7222,6 +7245,7 @@ class Parser
             }
             Node* p = mkNamed((u16)nkParam, pname);
             p.setOp(ty);
+            if (paramSecret) p.addSrc((u32)SRC_SECRET);
             owner.add(p);
             if (!match((u16)tokComma)) break;
         }
@@ -8401,11 +8425,13 @@ class Parser
         // written bare (`i32, i32 mr(void)`, functions.md). The reference's
         // words; this one parsed it, undocumented (2026-10-24).
         String* ty = (String*)0;
+        bool declSecret = false;                     // `secret:` (#1605)
         if (check((u16)tokLParen) && looksLikeReturnTypeList()) {
             _error(String.withCString("Expected type in declaration"));
             return (Node*)0;
         } else {
             ty = parseTypeSpelling();
+            declSecret = _lastTypeIsSecret;
             // `i32, i32 mr(i32 x)` — a bare comma-separated return-type list.
             // A comma HERE, before any declarator name, can only be that: a
             // variable list (`u16 x, y;`) puts its comma after the name.
@@ -8415,6 +8441,7 @@ class Parser
                 advance();
                 ty.appendByte((u8)',');
                 ty.append(parseTypeSpelling());
+                declSecret = false;                  // a list of results has none
             }
         }
         // A free function may be NAMED `delete` / `retain` / `release` too —
@@ -8442,6 +8469,7 @@ class Parser
             Node* f = mkNamed((u16)nkFunctionDecl, name);
             f.setOp(ty);
             f.setFlags(flags);
+            if (declSecret) f.addSrc((u32)SRC_SECRET);
             f.setStmtPos(declTok.fileId(), declTok.line(), declTok.col());
             _blkFnRet.set((Hashable*)String.withString(name), (Object*)ty);
             parseParamList(f);
@@ -8505,6 +8533,7 @@ class Parser
         // A variable at FILE SCOPE is global by definition — the `global`
         // keyword only adds cross-module visibility on top.
         v.setFlags(flags | (u32)NF_GLOBAL);
+        if (declSecret) v.addSrc((u32)SRC_SECRET);
         if (match((u16)tokAssign)) {
             v.add(stringInitForArray(vty, parseInitialiser()));
             // §6: `extern` + initialiser = exported DEFINITION. The original
@@ -9488,6 +9517,7 @@ class Parser
         Parser.parAutoMarkSet(m, "lastRet", (Object*)_lastBlkRet);
         Parser.parAutoMarkSet(m, "lastWb", (Object*)Number.withU32(_lastBlkWb ? 1 : 0));
         Parser.parAutoMarkSet(m, "outlet", (Object*)Number.withU32(_lastTypeIsOutlet ? 1 : 0));
+        Parser.parAutoMarkSet(m, "secret", (Object*)Number.withU32(_lastTypeIsSecret ? 1 : 0));
         Parser.parAutoMarkSet(m, "vararg", (Object*)Number.withU32(_sawVarargForward ? 1 : 0));
         return m;
     }
@@ -9527,6 +9557,7 @@ class Parser
         _lastBlkRet = (String*)pfwGet(m, "lastRet");
         _lastBlkWb = Parser.parAutoMarkN(m, "lastWb") != 0;
         _lastTypeIsOutlet = Parser.parAutoMarkN(m, "outlet") != 0;
+        _lastTypeIsSecret = Parser.parAutoMarkN(m, "secret") != 0;
         _sawVarargForward = Parser.parAutoMarkN(m, "vararg") != 0;
     }
 
@@ -17311,6 +17342,7 @@ class Parser
         }
         _lastBlkWb = false;
         String* ty = parseTypeSpelling();
+        bool declIsSecret = _lastTypeIsSecret;       // `secret:` (#1605)
         bool declIsBlkWb = _lastBlkWb;               // v2 (task #29)
         _lastBlkWb = false;
         if (declIsBlkWb
@@ -17357,6 +17389,7 @@ class Parser
             }
             v.setOp(vty);
             v.setFlags(flags);
+            if (declIsSecret) v.addSrc((u32)SRC_SECRET);
             // Gated on the NAME stash, exactly as the original gates on
             // blockDeclName: the BASE stash survives across unrelated
             // declarations (nothing clears it on a scalar parseTypeSpelling),

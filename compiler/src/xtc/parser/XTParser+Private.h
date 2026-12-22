@@ -46,6 +46,9 @@ NS_ASSUME_NONNULL_BEGIN
 // parser reads it immediately after its parseType call. Side-channel (not baked
 // into the type) because `outlet` is field metadata, not a type distinction.
 @property(nonatomic) BOOL lastTypeIsOutlet;
+// `secret:` (#1605) on the type parseType just read: a declaration property,
+// not part of the type, read by each declaration site straight after its type.
+@property(nonatomic) BOOL lastTypeIsSecret;
 // Blocks (task #26): side-channel from blkParseTypeHeader to the
 // declaration / parameter / literal sites, same pattern as lastTypeIsOutlet.
 @property(nonatomic, copy, nullable) NSString* lastBlockDeclName;

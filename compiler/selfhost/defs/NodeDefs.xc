@@ -107,3 +107,6 @@
 #define SRC_U64 $2000
 // A float literal written with the `f` suffix: an f32 in every context.
 #define SRC_SINGLE $4000
+// `secret:` (#1605) on a declaration: a variable, field or parameter, or (on a
+// function or method) its result.
+#define SRC_SECRET $8000

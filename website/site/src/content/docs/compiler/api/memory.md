@@ -1,12 +1,14 @@
 ---
 title: Memory
-description: "Bulk fill, clear, copy and overlap-safe move, using self-modifying 6502 inner loops for page-aligned bulk work. xt6502 only."
+description: "Wiping and constant-time comparison of secret bytes on every target; on xt6502 also bulk fill, clear, copy and overlap-safe move."
 ---
 
-`Memory` is a static class of bulk byte primitives: fill, clear, copy, and an
-overlap-safe move. All four methods are **`static`** and take **raw `u16`
-addresses** rather than typed pointers. Take the address of the first element
-and cast:
+`Memory` is a static class of byte primitives. On every target it has two
+methods for secret data: [wipe](#wipe), a zeroing the optimiser never removes,
+and [equal](#equal), a comparison whose time does not depend on the bytes. On
+xt6502 it also has four bulk primitives: fill, clear, copy, and an overlap-safe
+move. These are **`static`** and take **raw `u16` addresses** rather than typed
+pointers. Take the address of the first element and cast:
 
 ```c
 #import <Memory.xc>
@@ -17,27 +19,57 @@ Memory.memclr((u16)&screen[0], 960);
 
 ## Overview
 
-`Memory` lives in `support/xt6502/lib/` and is **xt6502 only**. Its method
-bodies are inline 6502 assembly whose bulk paths patch the high byte of their own
-`LDA`/`STA` instructions once per page (self-modifying code), which is where the
-speed comes from. There is no stub in `generic/lib`: on other targets you get a
-missing-class error naming the file, rather than a class that compiles and does
-nothing.
+`wipe` and `equal` are in `Memory` on every target. The bulk primitives are in
+xt6502's own `Memory` (`support/xt6502/lib/`), whose method bodies are inline
+6502 assembly; their bulk paths patch the high byte of their own `LDA`/`STA`
+instructions once per page (self-modifying code), which is where the speed
+comes from.
 
 :::note[Availability]
-`Memory` exists only in the **xt6502** support tree. A program that calls one of
-its methods on any other backend fails at assembly time (the inline 6502
-mnemonics are unrecognised there). Unlike [`Sort`](/compiler/api/sort/) and
-[`Assert`](/compiler/api/assert/), it is **not** a cross-platform generic class.
+`memset`, `memclr`, `memcpy` and `memmove` exist only on **xt6502**. Called on
+any other target they are a missing-method error. `wipe` and `equal` exist
+everywhere.
 :::
 
 ## Topics
 
-**Bulk operations** · [memset](#memset) · [memclr](#memclr) · [memcpy](#memcpy) · [memmove](#memmove)
+**Secret data** · [wipe](#wipe) · [equal](#equal)
+
+**Bulk operations (xt6502)** · [memset](#memset) · [memclr](#memclr) · [memcpy](#memcpy) · [memmove](#memmove)
 
 ---
 
-## Bulk operations
+## Secret data
+
+### wipe
+```c
+static void wipe(pointer p, u64 n)
+```
+Sets `n` bytes starting at `p` to zero. The optimiser keeps every one of these
+stores, even when nothing reads the bytes again, as it would not for an
+ordinary loop that zeroes a buffer about to be freed. Use it for a key, a
+token or a password in a buffer before the buffer is released or reused:
+
+```c
+u8 key[32];
+loadKey(&key[0]);
+useKey(&key[0]);
+Memory.wipe(&key[0], 32);
+```
+
+### equal
+```c
+static bool equal(pointer a, pointer b, u64 n)
+```
+Whether the `n` bytes at `a` and at `b` are the same. It reads every byte of
+both and never branches on what it reads, so the time it takes depends on `n`
+alone and says nothing about where the first difference is. Use it to check a
+MAC, a token or a password hash, where an early-exit comparison would let a
+caller find the right value a byte at a time by timing the answers.
+
+---
+
+## Bulk operations (xt6502)
 
 All four return immediately when `len == 0`.
 

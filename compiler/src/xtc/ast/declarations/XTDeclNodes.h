@@ -32,6 +32,7 @@ NS_ASSUME_NONNULL_BEGIN
 @interface XTParamNode : XTASTNode
 @property(nonatomic, readonly) XTType* paramType;
 @property(nonatomic, readonly) NSString* paramName;
+@property(nonatomic) BOOL isSecret; // `secret:` (#1605)
 /****************************************************************************\
 |* Create a parameter node with an explicit type and name.
 |* @param type      The declared type of the parameter.
@@ -159,6 +160,7 @@ typedef NS_ENUM(NSInteger, XTStackConvention) {
 @property(nonatomic) BOOL isAction;
 /// `:constantTime` (#1040): the optimiser and back ends keep its timing.
 @property(nonatomic) BOOL isConstantTime;
+@property(nonatomic) BOOL isSecretResult; // `secret:` on the result type (#1605)
 /****************************************************************************\
 |* `:operator(pattern)`: the operator this method implements, as a shape with
 |* `_` for each operand (`_+_`, `-_`), and the operand names in pattern order
@@ -270,6 +272,7 @@ typedef NS_ENUM(NSInteger, XTPlacement) {
 @property(nonatomic) BOOL isRegister; // force ZP allocation
 @property(nonatomic) BOOL isStatic;   // persists across scope exits
 @property(nonatomic) BOOL isOutlet;   // `outlet` qualifier — designable-surface field (XG nibs)
+@property(nonatomic) BOOL isSecret; // `secret:` (#1605)
 /****************************************************************************\
 |* `extern u16 gCounter;` — the global is DEFINED IN ANOTHER MODULE. Reserve no
 |* storage; emit a reference and let the linker resolve it.
@@ -485,6 +488,7 @@ typedef NS_ENUM(NSInteger, XTPlacement) {
 @property(nonatomic) BOOL needsOS;
 @property(nonatomic) BOOL isAction; // `:action` — XG-NIB designable target/action method
 @property(nonatomic) BOOL isConstantTime; // `:constantTime` (#1040)
+@property(nonatomic) BOOL isSecretResult; // `secret:` on the result type (#1605)
 /****************************************************************************\
 |* `:operator(pattern)`: the operator this method implements, as a shape with
 |* `_` for each operand (`_+_`, `-_`), and the operand names in pattern order
