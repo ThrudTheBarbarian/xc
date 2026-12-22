@@ -4355,7 +4355,10 @@ Preprocessor* buildPP(FeOptions* o)
     // A secret's wipes call Memory.wipe (#1605): imported once the parse finds
     // one. As the reference.
     if (o.secretImport())
+        {
         pp.addAutoImport(String.withCString("Memory.xc"));
+        pp.addAutoImport(String.withCString("Data.xc"));     // _xtSecretMarkObject
+        }
     // The kernels of tensor expressions run on TensorPar.xc (and Par.xc).
     if (o.tensorKernels() != (Array*)0 && o.tensorKernels().count() > 0)
         pp.addAutoImport(String.withCString("TensorPar.xc"));

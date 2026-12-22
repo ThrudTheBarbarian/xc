@@ -158,7 +158,10 @@ void main(void)
         if (!raw && withTensor)
             pp.setAutoImport(String.withCString("TensorStorage.xc"));
         if (!raw && withSecret)
+            {
             pp.addAutoImport(String.withCString("Memory.xc"));
+            pp.addAutoImport(String.withCString("Data.xc"));
+            }
         if (!raw && withTensor && kernels != (Array*)0)
             pp.addAutoImport(String.withCString("TensorPar.xc"));
 

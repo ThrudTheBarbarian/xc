@@ -94,6 +94,8 @@
 // rest, so an inherited strong ivar is freed exactly once — by the
 // ancestor that declares it.
 @property(nonatomic) NSSet<NSString*>* ownIvarNames;
+// The class's own `secret:` ivars (#1605): its dealloc wipes them.
+@property(nonatomic, nullable) NSSet<NSString*>* secretIvarNames;
 // §4.2 category chain. `catSlot` maps a method name to its CHAIN slot (0-based,
 // numbered per extended class, independent of the vtable's slot space);
 // `catChainHost` names the extended class, whose `<Host>$cat` table is the
@@ -7424,9 +7426,18 @@ static XTIROpcode binaryOpcodeFor(XTBinaryOp op, XTType* resolvedType, BOOL* isC
     // class-pointer fields apply ARC release-old / retain-new.
     if (node.lhs.nodeKind == XTASTNodeKindMemberAccess)
         {
-        return [self lowerMemberAssign:(XTMemberAccessNode*)node.lhs
-                                   rhs:node.rhs
-                              location:node.location];
+        XTMemberAccessNode* ml = (XTMemberAccessNode*)node.lhs;
+        XTIRValue* stored = [self lowerMemberAssign:ml rhs:node.rhs location:node.location];
+        // An object stored into a secret ivar moves into secret storage
+        // (#1605).
+        XTType* bt = ml.base.resolvedType;
+        if (stored && [self astTypeIsAnyClassPointer:bt])
+            {
+            XTIRClassInfo* bci = [self classInfoResolvingName:((XTPointerType*)bt).pointeeType.displayName];
+            if (bci && [self isSecretIvar:ml.memberName inClass:bci])
+                [self emitSecretMarkFor:stored astType:node.lhs.resolvedType];
+            }
+        return stored;
         }
     // Subscript LHS: `arr[i] = expr`. Compute the slot address
     // via ElementAddr, lower the RHS, coerce, emit Store. Same
@@ -7879,9 +7890,14 @@ static XTIROpcode binaryOpcodeFor(XTBinaryOp op, XTType* resolvedType, BOOL* isC
             {
             if (ci.ivarFieldIndex[lhs.identName])
                 {
-                return [self lowerIvarStoreNamed:lhs.identName
-                                             rhs:node.rhs
-                                        location:node.location];
+                XTIRValue* stored = [self lowerIvarStoreNamed:lhs.identName
+                                                          rhs:node.rhs
+                                                     location:node.location];
+                // An object stored into a secret ivar moves into secret
+                // storage (#1605).
+                if (stored && [self isSecretIvar:lhs.identName inClass:self.currentClassInfo])
+                    [self emitSecretMarkFor:stored astType:ci.ivarASTType[lhs.identName]];
+                return stored;
                 }
             }
         }
@@ -17507,6 +17523,22 @@ static void asmClobberWarn(XTDiagnosticEngine* diag, NSString* text, XTAsmBlockN
             resultType:nil];
         return;
         }
+    // No hook on the way: the object may still be a Data or a String behind
+    // Object*, a protocol or another class, so the run-time check decides.
+    if ([self astTypeIsAnyClassPointer:t])
+        [self emitCall:[self runtimeHelperSymbolNamed:@"_xtSecretMarkObject"]
+              callConv:[XTIRCallConv standard]
+             argValues:@[ v ]
+            resultType:nil];
+    }
+
+// Whether `name` is a `secret:` ivar of ci or one of its parents (#1605).
+- (BOOL)isSecretIvar:(nullable NSString*)name inClass:(nullable XTIRClassInfo*)ci
+    {
+    for (XTIRClassInfo* c = ci; c != nil && name; c = c.parent)
+        if ([c.secretIvarNames containsObject:name])
+            return YES;
+    return NO;
     }
 
 // Whether `name` is a `secret:` local or parameter in scope now, innermost
@@ -18431,6 +18463,29 @@ typedef NS_ENUM(NSInteger, XTStructARCMode) {
             }
         }
 
+    // `secret:` ivars (#1605): wiped after the releases, in field-index order,
+    // so a secret object pointer is released through its slot first. An
+    // instance held by value is left to its own class. As the port.
+    for (NSString* ivarName in names)
+        {
+        if (![ci.secretIvarNames containsObject:ivarName])
+            continue;
+        XTType* ivarAST = ci.ivarASTType[ivarName];
+        if (!ivarAST || ivarAST.byteWidth == 0 || [self valueIvarClassFor:ivarAST])
+            continue;
+        XTIRType* fieldIRType = [self irTypeForASTType:ivarAST at:nil];
+        if (!fieldIRType)
+            continue;
+        XTIRValue* fa = [self emitFieldAddr:self.currentSelf
+                                 fieldIndex:ci.ivarFieldIndex[ivarName].unsignedIntegerValue
+                                 resultType:[XTIRType ptrToType:fieldIRType window:XTIRWindowUnbanked]];
+        XTIRType* u64 = [XTIRType u64Type];
+        XTIRValue* n = [self constOfIR:ivarAST.byteWidth type:u64];
+        [self emitCall:[self runtimeHelperSymbolNamed:@"Memory$wipe"]
+              callConv:[XTIRCallConv standard]
+             argValues:@[ fa, n ]
+            resultType:nil];
+        }
     // Super-chain: after this class's own teardown, run the nearest
     // ancestor's `dealloc` (child-before-parent order, witnessed by T5).
     // Skipped when the user body already calls super.dealloc() explicitly
@@ -24730,13 +24785,17 @@ static void xtCollectAsmIdentifiers(NSString* line, NSMutableSet<NSString*>* out
     // teardown releases only OWN strong ivars and leaves the rest to the
     // super-chain.
     NSMutableSet<NSString*>* own = [NSMutableSet set];
+    NSMutableSet<NSString*>* secretOwn = [NSMutableSet set];
     for (XTVariableDeclNode* ivar in cls.ivars)
         {
         if (ivar.isStatic)
             continue; // no instance slot, nothing to tear down
         [own addObject:ivar.varName];
+        if (ivar.isSecret)
+            [secretOwn addObject:ivar.varName];
         }
     info.ownIvarNames = own;
+    info.secretIvarNames = secretOwn;
     // Tail-round the instance size to the class's alignment (max slot
     // alignment, capped) so `new T[N]` / `delete obj[]` stride correctly.
     // Cap 1 → instAlign 1 → no rounding, the historical layout.
@@ -25284,6 +25343,12 @@ static void xtCollectAsmIdentifiers(NSString* line, NSMutableSet<NSString*>* out
             {
             if (ivar.isStatic)
                 continue; // class-level storage outlives instances
+            // A `secret:` ivar is wiped by the dealloc (#1605).
+            if (ivar.isSecret)
+                {
+                hasStrongOwnIvar = YES;
+                break;
+                }
             if ([self astTypeIsClassPointer:ivar.declaredType] || [self astTypeIsClassPtrArray:ivar.declaredType])
                 {
                 hasStrongOwnIvar = YES;

@@ -126,7 +126,10 @@ void main(void)
             if (withTensor)
                 pp2.setAutoImport(String.withCString("TensorStorage.xc"));
             if (withSecret)
+                {
                 pp2.addAutoImport(String.withCString("Memory.xc"));
+                pp2.addAutoImport(String.withCString("Data.xc"));
+                }
             if (withTensor && kernels != (Array*)0)
                 pp2.addAutoImport(String.withCString("TensorPar.xc"));
             pp = pp2;
