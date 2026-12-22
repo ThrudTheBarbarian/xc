@@ -141,9 +141,10 @@ void optSetOutlineFloatSum(bool b) { gOptOutlineFloatSum = b; }
 void optSetOutlinePrecise(bool b) { gOptOutlinePrecise = b; }
 void optSetPromoteScalars(bool b) { gOptPromoteScalars = b; }
 void optSetParKernelHook(ParKernelHook* h) { gParKernelHook = h; }
-// A whole program (not -c, not -S): when the outliner lifts no loop, the
-// stub module's runtime is removed (Opt.dropBase, #278). An object keeps it,
-// for another object of the program may need the runtime or its heap.
+// A whole program (not -S), or an object (-c) that takes a shared runtime
+// library: when the outliner lifts no loop, the stub module's runtime is
+// removed (Opt.dropBase, #278, #1782). An object without one keeps it, for
+// another object of the program may need the runtime or its heap.
 bool gOptDropBase;
 void optSetDropBase(bool b) { gOptDropBase = b; }
 bool optDropBase(void) { return gOptDropBase; }
@@ -152,6 +153,16 @@ bool optDropBase(void) { return gOptDropBase; }
 bool gOptDropBaseClassRoot;
 void optSetDropBaseClassRoot(bool b) { gOptDropBaseClassRoot = b; }
 bool optDropBaseClassRoot(void) { return gOptDropBaseClassRoot; }
+// An object (-c) that takes a shared runtime library: when the outliner does
+// lift a loop, what the stub brought that nothing of the object's reaches goes
+// too (#1782), keeping the stub's load-time initialisers and its C entry
+// points (the heap the link redirects malloc to). The library has the rest;
+// a class the object kept as source (Url.xc, which the library's interface
+// cannot carry) numbered by the library's slots would differ from an xc
+// object's own copy of it, which the link refuses (#1559).
+bool gOptDropBaseLifted;
+void optSetDropBaseLifted(bool b) { gOptDropBaseLifted = b; }
+bool optDropBaseLifted(void) { return gOptDropBaseLifted; }
 
 // A sentinel count from lrcCountLiveOut: a value OTHER than the accumulator
 // escapes the outer loop, so the collapse is unsafe. Distinct from 0, which

@@ -1120,7 +1120,11 @@
             // No block made: the runtime the C path lowered for the blocks
             // goes, so the program compiles its own code alone (#278).
             if (_ppMade.count() == (u32)0 && optDropBase() && m.baseNames() != (Map*)0)
-                self.dropBase(m);
+                self.dropBase(m, false);
+            // Blocks made, in an object that takes a shared runtime library:
+            // what the stub brought and nothing reaches goes too (#1782).
+            else if (_ppMade.count() > (u32)0 && optDropBaseLifted() && m.baseNames() != (Map*)0)
+                self.dropBase(m, true);
             if (_ppMade.count() > (u32)0 && optParKernelHook() != (ParKernelHook*)0)
                 optParKernelHook().print(m, _ppMade);
             // XC_PAR_OUTLINE_TRACE=ir: the functions the outliner made or cut.
@@ -1677,8 +1681,12 @@
     // the stub brought (IRModule.markBase) that the program's own functions
     // and initialisers do not reach is removed: function bodies, vtables,
     // data, strings and initialisers. Runtime helper declarations and
-    // imports stay; they emit nothing.
-    final void dropBase(IRModule* m)
+    // imports stay; they emit nothing. With lifted set, blocks were made (an
+    // object that takes a shared runtime library, optDropBaseLifted): the
+    // stub's load-time initialisers and its C entry points (`extern`, as
+    // CAlloc's heap, which the link redirects the allocator to) are roots as
+    // well.
+    final void dropBase(IRModule* m, bool lifted)
         {
         Map* base = m.baseNames();
         // The functions with handlers, held out while the passes run
@@ -1714,6 +1722,25 @@
             }
         if (optDropBaseClassRoot())
             dropBaseMark(m, reach, work, String.withCString("_xtc_class_new"));
+        if (lifted)
+            {
+            for (u32 i = (u32)0; i < m.modinits().count(); i = i + (u32)1)
+                dropBaseMark(m, reach, work, (String*)m.modinits().get(i));
+            // The blocks' classes: what their vtables' slots name stays.
+            for (u32 i = (u32)0; i < m.syms().count(); i = i + (u32)1)
+                {
+                IRSymbol* vs = (IRSymbol*)m.syms().get(i);
+                if (vs.kind() == (u8)SYM_VTABLE && vs.name() != (String*)0 && base.get((Hashable*)vs.name()) == (Object*)0)
+                    dropBaseMark(m, reach, work, vs.name());
+                }
+            for (u32 i = (u32)0; i < all.count(); i = i + (u32)1)
+                {
+                String* n = ((IRFunc*)all.get(i)).name();
+                IRSymbol* fs = n != (String*)0 ? m.symNamed(n) : (IRSymbol*)0;
+                if (fs != (IRSymbol*)0 && (fs.cabi() || fs.attr(String.withCString("exported"))))
+                    dropBaseMark(m, reach, work, n);
+                }
+            }
         while (work.count() > (u32)0)
             {
             String* name = (String*)work.get(work.count() - (u32)1);
@@ -1762,7 +1789,8 @@
         m.modinits().removeAll();
         m.modinits().addAll(keptInits);
         if (ppEnvSet("XC_PAR_OUTLINE_TRACE"))
-            Stdio.error(String.withFormat("xcc: par outline: no block made; the runtime dropped: %u of %u functions, %u of %u symbols, %u of %u initialisers kept\n",
+            Stdio.error(String.withFormat(lifted ? "xcc: par outline: what the runtime stub brought and nothing reaches dropped: %u of %u functions, %u of %u symbols, %u of %u initialisers kept\n"
+                                                 : "xcc: par outline: no block made; the runtime dropped: %u of %u functions, %u of %u symbols, %u of %u initialisers kept\n",
                                           m.funcs().count(), before, m.syms().count(), symsBefore,
                                           m.modinits().count(), initsBefore));
         }

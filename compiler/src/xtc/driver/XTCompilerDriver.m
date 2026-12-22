@@ -1552,6 +1552,13 @@ static NSString* libraryAbiId(NSString* output)
             {
             [src appendFormat:@"i32 __xcc_class_abi_%u_%@(void) { return (i32)%u; }\n", gen, own, gen];
             XTInterfaceAbiId = own;
+            // libRuntime (--emit-runtime) is built from the same files as
+            // libRuntimeSupport and exports every class it does, with fewer
+            // in its interface: it serves a C or C++ object compiled for
+            // libRuntimeSupport too, in a program that takes libRuntime for
+            // its xc objects or libraries (one runtime per process, #1782).
+            if (_options.runtimeMembersFile.length && ![own isEqualToString:@"RuntimeSupport"])
+                [src appendFormat:@"i32 __xcc_class_abi_%u_RuntimeSupport(void) { return (i32)%u; }\n", gen, gen];
             }
         }
     NSMutableSet<NSString*>* seen = [NSMutableSet set];

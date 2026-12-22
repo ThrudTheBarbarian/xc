@@ -182,8 +182,10 @@ void cPathSetElf(bool b) { gCPathElf = b; }
 bool gCPathHeap;
 void cPathSetHeap(bool b) { gCPathHeap = b; }
 // Whether this build drops the runtime stub when no loop is lifted: a linked
-// program, not an object (-c), an assembly listing or a relocatable split
-// part, which another object's lifted loop may still need (#278).
+// program, or an object (-c) that takes a shared runtime library, where
+// another object's lifted loop finds the runtime (#1782); not an assembly
+// listing, nor an object without such a library, whose runtime another
+// object's lifted loop may still need (#278).
 bool gCPathDropBase;
 void cPathSetDropBase(bool b) { gCPathDropBase = b; }
 // The heap's names for the allocator (malloc -> _xc_malloc, ...), or 0: set
