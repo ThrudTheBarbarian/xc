@@ -127,6 +127,12 @@ Everything since 1.1.
   key or password about to be freed; `Memory.equal(a, b, n)` compares in a
   time that depends on `n` alone, for MACs and tokens. `Memory` was an
   xt6502-only class; its bulk fill and copy primitives still are.
+- **`par` blocks that follow one another run as a chain** (#862). Blocks with
+  nothing between them that touches their arrays, a time-step loop's blocks
+  among them, keep their arrays on the GPU from one block to the next, under
+  CUDA, Vulkan and WebGPU. `auto` places a chain as one unit, by its first
+  block, timing the whole chain on each device, so a chain that loses as a
+  whole runs on the CPU. `-fno-par-chain` turns chains off.
 
 ## Version 1.1 — C in the browser, constant-time code, pointers into arrays of instances, and a checked library ABI
 

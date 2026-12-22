@@ -871,7 +871,12 @@ class Par
         ParDevice.chainTake();
 #endif
         if (hi <= lo)
+            {
+#if !(ARCH_6502 || ARCH_m68k)
+            ParDevice.chainAfter();
+#endif
             return;
+            }
 #if !(ARCH_6502 || ARCH_m68k)
         if (_xt_atomic_cas_i32((pointer)&gParActive, (i32)0, (i32)1) == (i32)0)
             {
@@ -889,6 +894,7 @@ class Par
             return;
             }
         Par._runOwned(proto, lo, hi);
+        ParDevice.chainAfter();
         _xt_atomic_store_i32((pointer)&gParActive, (i32)0);
 #if ARCH_wasm32
         // The block is done: answers held while it waited on the GPU run
@@ -1476,7 +1482,17 @@ class Par
 
     static void dispatchOne(ParChunk* proto, i64 lo, i64 hi)
         {
-        i32 choice = ParDevice.choose(proto, hi - lo);
+        // A chain is placed as one unit, by its first block (#862).
+        i32 role = ParDevice.chainRole(proto);
+        i32 choice = (i32)0;
+        if (role == (i32)2)
+            choice = ParDevice.chainFollow(proto, hi - lo);
+        else
+            {
+            choice = ParDevice.choose(proto, hi - lo);
+            if (role == (i32)1)
+                ParDevice.chainLead(proto, choice);
+            }
 #if !ARCH_wasm32
         if (choice >= (i32)3)
             {
@@ -1500,7 +1516,7 @@ class Par
             // faster; XC_PAR_GPU=cuda|vulkan picks one. If the one tried
             // cannot run the block, the other may.
             // Why one interface refused is said only if neither runs it.
-            i32 api = ParDevice.gpuApi(proto);
+            i32 api = ParDevice.chainApi(proto, role);
             ParDevice.holdReasons();
             if (api == (i32)1)
                 {

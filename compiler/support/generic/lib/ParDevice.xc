@@ -677,6 +677,26 @@ bool gParRunLink;                      // the run under way is a link
 bool gParRunInChain;                   // ...or follows one
 bool gParChainOpen;                    // the last run was a link
 u32 gParChainEpoch;                    // which chain this is: a new chain's first link moves it
+// auto places a chain as one unit, by its first block (the head): the
+// blocks after it run where it runs, through the same interface, and are not
+// measured on their own. A unit is the head's run and the runs after it up
+// to the head's next run or the chain's end; while auto measures the head,
+// the head's own time is held back (gParChainHeld) and the unit's whole time
+// goes in its place, so a chain that loses overall runs on the CPU.
+bool gParChainFirst;                   // the run under way is a new chain's first
+i32 gParChainHead = (i32)-1;           // the head's slot in the chain open now
+ParChunk* gParChainProto;              // the head's block, for the unit's report
+i32 gParChainDev;                      // the device the head chose for this unit
+i32 gParChainApi;                      // ...and the GPU interface it tried first
+i64 gParChainT0;                       // when the unit began
+bool gParChainMeasuring;               // auto was measuring the head this unit
+u32 gParChainHeld;                     // the head's report held: 0 none, 1 the CPU, 2 a GPU
+ParLayout* gParChainHeldL;
+i64 gParChainHeldTook;
+i64 gParChainHeldGpu;
+i32 gParChainHeldApi;
+bool gParChainHeldTrips;
+bool gParChainClosing;                 // the held report is being made now
 bool gParResTouched[64];       // the host touched the block's resident output since its last run
 
 // Deferred GPU completion (#1322): a GPU run whose every array the GPU shares
@@ -1900,7 +1920,8 @@ class ParDevice
         {
         bool mine = gParChainTid == ParDevice.chainThread() + (u32)1;
         gParChainTid = (u32)0;
-        if (mine && !gParChainOpen)
+        gParChainFirst = mine && !gParChainOpen;
+        if (gParChainFirst)
             gParChainEpoch = gParChainEpoch + (u32)1;
         gParRunLink = mine;
         gParRunInChain = mine || gParChainOpen;
@@ -1911,6 +1932,143 @@ class ParDevice
     static void chainEnd(void)
         {
         gParChainOpen = false;
+        chainClose();
+        }
+
+    // After a run (Par.run): the chain ended with it, so its last unit does.
+    static void chainAfter(void)
+        {
+        gParChainFirst = false;
+        if (!gParChainOpen)
+            chainClose();
+        }
+
+    // A run's part in auto's placing of a chain (dispatchOne): 0 none, 1
+    // the head (a new chain's first run, or the head again: the unit before
+    // ends), 2 a block that follows the head.
+    static i32 chainRole(ParChunk* proto)
+        {
+        if (!gParRunInChain)
+            return (i32)0;
+        i32 i = (i32)slot(proto.parName());
+        if (gParChainFirst || gParChainHead < (i32)0)
+            {
+            gParChainFirst = false;
+            chainClose();
+            gParChainHead = i;
+            return (i32)1;
+            }
+        if (i == gParChainHead)
+            {
+            chainClose();
+            return (i32)1;
+            }
+        return (i32)2;
+        }
+
+    // The head chose dev: a unit begins.
+    static void chainLead(ParChunk* proto, i32 dev)
+        {
+        gParChainProto = proto;
+        gParChainDev = dev;
+        gParChainApi = (i32)0;
+        gParChainMeasuring = gParMeasuring[(u32)gParChainHead];
+        gParChainHeld = (u32)0;
+        gParChainT0 = nowUs();
+        }
+
+#if PAR_CUDA
+    // The interface the head's GPU run tried first: a follower tries it too.
+    static i32 chainApi(ParChunk* proto, i32 role)
+        {
+        if (role == (i32)2 && gParChainApi != (i32)0)
+            return gParChainApi;
+        i32 api = gpuApi(proto);
+        if (role == (i32)1)
+            gParChainApi = api;
+        return api;
+        }
+#endif
+
+    // A follower's device: the head's, with none of auto's measuring of its
+    // own (the parts of choose a run needs: its slot, kernel variant and item
+    // count). The tile queue's sets place each block themselves: a follower
+    // of such a head chooses as a block of its own does.
+    static i32 chainFollow(ParChunk* proto, i64 n)
+        {
+        if (gParChainDev >= (i32)3)
+            return choose(proto, n);
+        u32 i = slot(proto.parName());
+        gParRunSlot = (i32)i;
+        readVariant(i, proto);
+        mode();
+        if (n >= (i64)0)
+            gParLastN[i] = n;
+        gParMeasuring[i] = false;
+        gParBounded[i] = false;
+        // A head timed on one thread: its unit is too.
+        gParOneNow[i] = gParChainDev == (i32)1 && gParChainMeasuring && gParOneNow[(u32)gParChainHead];
+        if (reporting() && gParChainMeasuring)
+            Log.info("par: %s: follows %s, the first block of its chain, onto the %s", gParBlock[i], gParBlock[(u32)gParChainHead],
+                     gParChainDev == (i32)1 ? "CPU" : "GPU");
+        return gParChainDev;
+        }
+
+    // The head's report, held while auto measures it in a chain: true when
+    // held (ranOnCpu, ranOnGpu), for chainClose to make with the unit's time.
+    static bool chainHold(u32 bi, u32 kind, ParLayout* l, i64 took, i64 gpuUs)
+        {
+        if (gParChainClosing || !gParChainMeasuring || gParChainHeld != (u32)0 || (i32)bi != gParChainHead)
+            return false;
+        gParChainHeld = kind;
+        gParChainHeldL = l;
+        gParChainHeldTook = took;
+        gParChainHeldGpu = gpuUs;
+#if PAR_CUDA
+        gParChainHeldApi = gParRanApi;
+#endif
+        gParChainHeldTrips = gParLastTrips;
+        return true;
+        }
+
+    // The unit ends: the head's held report is made with the unit's whole
+    // time, its own run and every run after it.
+    static void chainClose(void)
+        {
+        u32 kind = gParChainHeld;
+        gParChainHeld = (u32)0;
+        gParChainMeasuring = false;
+        if (kind == (u32)0)
+            {
+            if (!gParChainOpen)
+                gParChainHead = (i32)-1;
+            return;
+            }
+        i64 total = nowUs() - gParChainT0;
+        if (total < gParChainHeldTook)
+            total = gParChainHeldTook;
+        if (reporting())
+            Log.info("par: %s: auto times the chain it leads: %ld us on the %s (the block alone %ld us)",
+                     gParBlock[(u32)gParChainHead], total, kind == (u32)1 ? "CPU" : "GPU", gParChainHeldTook);
+#if PAR_CUDA
+        i32 api = gParRanApi;
+        gParRanApi = gParChainHeldApi;
+#endif
+        bool trips = gParLastTrips;
+        gParLastTrips = gParChainHeldTrips;
+        gParChainClosing = true;
+        if (kind == (u32)1)
+            ranOnCpu(gParChainProto, total);
+        else
+            ranOnGpu(gParChainProto, gParChainHeldL, total,
+                     gParChainHeldGpu >= (i64)0 ? gParChainHeldGpu + total - gParChainHeldTook : (i64)-1);
+        gParChainClosing = false;
+#if PAR_CUDA
+        gParRanApi = api;
+#endif
+        gParLastTrips = trips;
+        if (!gParChainOpen)
+            gParChainHead = (i32)-1;
         }
 
     static bool runIsLink(void)
@@ -2788,8 +2946,10 @@ class ParDevice
         // its threads and on one. Learned as "the CPU" straight away, such a
         // block ran on every thread for good, a short one too, where one
         // thread is many times faster (20000 adds: one thread 6 us, the
-        // lanes 100; #527).
-        if (gParGpuUs[i] < (i64)0 && gParGpuDiscrete)
+        // lanes 100; #527). Not the first block of a chain (#862): its
+        // arrays stay on the card between the chain's runs, so it is timed
+        // with the rest of the chain there.
+        if (gParGpuUs[i] < (i64)0 && gParGpuDiscrete && !gParRunInChain)
             {
             ParLayout* l = layout(proto, src, (i64)0, n);
             if (l != (ParLayout*)0 && !computeBound(l))
@@ -2894,6 +3054,8 @@ class ParDevice
     static void ranOnCpu(ParChunk* proto, i64 us)
         {
         u32 i = slot(proto.parName());
+        if (chainHold(i, (u32)1, (ParLayout*)0, us, (i64)-1))
+            return;
         noteRun(i, proto);
         noteCpuRate(i, proto, gParLastN[i], us);
         if (gParMeasuring[i] && gParRecheck[i] == (u32)1)
@@ -3767,6 +3929,8 @@ class ParDevice
     static void ranOnGpu(ParChunk* proto, ParLayout* l, i64 took, i64 gpuUs)
         {
         u32 bi = slot(proto.parName());
+        if (chainHold(bi, (u32)2, l, took, gpuUs))
+            return;
         noteRun(bi, proto);
         // The interface the block's period is kept under (#1692); a deferred
         // run's report comes from the drain, after later runs, and says so in

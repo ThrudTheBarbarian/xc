@@ -699,6 +699,18 @@ one-off costs, such as building the GPU version and starting threads, that
 later runs do not. Every one of these runs is a real run of the program's
 block.
 
+Blocks that run one after another with nothing between them that touches their
+arrays (a time-step loop whose body is two blocks, say) run as a chain: on a
+GPU, their arrays stay on the device from one block to the next. `auto` places
+a chain as one unit, by its first block. That block's runs are timed together
+with the runs of the blocks after it, up to its next run or the end of the
+chain, on each candidate, and the blocks after it run wherever it runs without
+being measured on their own. A chain that loses as a whole runs on the CPU,
+even if one of its blocks alone would win on the GPU. A chain's first block is
+timed on a GPU across a bus even when it does little work per item, since the
+chain's arrays do not cross the bus between its blocks. `-fno-par-chain`
+builds the program without chains, for comparison.
+
 Opening the GPU itself costs the most: about half a second for a CUDA card, a
 few tens of milliseconds for Metal or Vulkan. When a run will use a GPU,
 because `XC_PAR` asks for one or because `auto` has learned that a block runs
