@@ -72,6 +72,7 @@ i32 main(void)
             }
         }
     IPC.serve(name, i, (Object*)new CalcImpl(), nil);
+    IPC.limits(name).maxBytes = (u32)1048576;     // M12
     IPC.onClientGone(name, block void(IPCClient* c) { gGone = gGone + (i32)1; });
     RunLoop.main().run();
     return (i32)0;

@@ -130,6 +130,7 @@ Object* _coder_newInstance(String* name)
 class CoderError <Error>
     {
     String* _message;
+    bool _overLimit;
 
     void init(String* message)
         {
@@ -139,6 +140,20 @@ class CoderError <Error>
     String* message(void)
         {
         return _message;
+        }
+
+    // True when a strict decode stopped because the archive broke one of
+    // its CoderLimits, rather than because it was malformed.
+    bool isOverLimit(void)
+        {
+        return _overLimit;
+        }
+
+    static CoderError* overLimit(string message)
+        {
+        CoderError* e = new CoderError(String.withCString(message));
+        e._overLimit = true;
+        return e;
         }
     }
 
@@ -185,6 +200,7 @@ class Coder
     u8* _state;         // index -> 0 not started, 1 decoded or in progress
     _JSONNode* _rec;    // the entry being read
     String* _error;     // first problem found while decoding
+    bool _overLimit;    // ... and it was a CoderLimits limit
 
     // strict decoding (unarchiveStrict): input from another process
     bool _strict;
@@ -614,7 +630,7 @@ class Coder
         if (n >= (u32)2 && b[0] == (u8)$1F && b[1] == (u8)$8B)
             throw new CoderError(String.withCString("Coder: a strict decode does not take compressed input"));
         if (n > lim.maxBytes)
-            throw new CoderError(String.withCString("Coder: the archive is larger than the limit"));
+            throw CoderError.overLimit("Coder: the archive is larger than the limit");
         return Coder._unarchive(b, n, allowed != 0 ? allowed : new Set(), lim, context);
         }
 
@@ -653,7 +669,7 @@ class Coder
         if (allowed != 0)
             {
             if (count > lim.maxObjects)
-                throw new CoderError(String.withCString("Coder: the archive has more objects than the limit"));
+                throw CoderError.overLimit("Coder: the archive has more objects than the limit");
             c._strict = true;
             c._allowed = allowed;
             c._limits = lim;
@@ -671,7 +687,11 @@ class Coder
         if (c._error == 0)
             root = c._object(idx);
         if (c._error != 0)
-            throw new CoderError(c._error);
+            {
+            CoderError* ce = new CoderError(c._error);
+            ce._overLimit = c._overLimit;
+            throw ce;
+            }
         return root;
         }
 
@@ -733,6 +753,8 @@ class Coder
         {
         if (_strict && _depth >= _limits.maxDepth)
             {
+            if (_error == 0)
+                _overLimit = true;
             _fail("the archive nests deeper than the limit", (string)0, "");
             return (Object*)0;
             }
@@ -747,6 +769,8 @@ class Coder
         {
         if (_strict && n > _limits.maxElements)
             {
+            if (_error == 0)
+                _overLimit = true;
             _fail("a collection is larger than the limit", (string)0, "");
             return false;
             }

@@ -617,6 +617,7 @@ class IPCXPC
             }
         IPCReplier* r = new IPCReplier();
         r._wantsReply = reply != (pointer)0;
+        r._limits = s.limits;
         r._out = block void(Data* d, Error* e) {
             if (e != (Error*)0)
                 IPCXPC._answer(peer, reply, IPCMessage.error(), Coder.archive((Object*)IPCError.from(e), (u8)0));
@@ -624,7 +625,7 @@ class IPCXPC
                 IPCXPC._answer(peer, reply, IPCMessage.reply(), d);
         };
         u32 method = m.method;
-        Data* payload = IPCXPC._withRegions(m.payload, regions);
+        Data* payload = IPCPayload.limited(IPCXPC._withRegions(m.payload, regions), s.limits);
         s.queue.addBlock(block void(void) {
             IPCDispatch_t^ d = s.iface.dispatch;
             if (d)

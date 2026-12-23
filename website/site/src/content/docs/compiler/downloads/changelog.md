@@ -48,6 +48,12 @@ Everything since 1.1.
 
 ### Added
 
+- **`IPC` size limits** (#1792). Each side of an `IPC` connection keeps a
+  `CoderLimits`, `IPC.connection(proxy).limits()` in the client and
+  `IPC.limits(name)` in the worker. A call or reply over a limit fails with
+  `tooLarge`, and the connection carries on. One over the sender's own
+  `maxBytes` is not sent. `CoderError.isOverLimit()` tells a broken limit from
+  malformed input. See [IPC](/compiler/api/ipc/#limits).
 - **`IPC.status`** (#1792). `IPC.status(name)` says whether a worker is
   `notInstalled`, `installed`, `running`, or `needsApproval` (turned off by the
   user in Login Items, on macOS), and `IPC.openApprovalSettings()` opens the

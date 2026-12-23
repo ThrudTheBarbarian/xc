@@ -430,6 +430,7 @@ IPCError* _ipc_errorFrom(Data* d)
 class IPCPayload : Data
     {
     Array* buffers;
+    CoderLimits* limits;    // the receiver's, for the strict decode
 
     // `record` archived; each SharedBuffer in it is collected, in order.
     static Data* pack(Object* record)
@@ -453,6 +454,35 @@ class IPCPayload : Data
         d._capacity = (u32)0;
         p.buffers = bs;
         return p;
+        }
+
+    // `d` as received under `lim`: a payload that carries the limits its
+    // decode must keep to (a plain Data's bytes are taken, not copied).
+    static Data* limited(Data* d, CoderLimits* lim)
+        {
+        if (d == (Data*)0)
+            return d;
+        IPCPayload* p = (IPCPayload* ?)(Object*)d;
+        if (p == (IPCPayload*)0)
+            p = IPCPayload.with(d, (Array*)0);
+        p.limits = lim;
+        return (Data*)p;
+        }
+
+    // The limits `d` arrived under, or 0 for the defaults.
+    static CoderLimits* limitsOf(Data* d)
+        {
+        IPCPayload* p = (IPCPayload* ?)(Object*)d;
+        return p != (IPCPayload*)0 ? p.limits : (CoderLimits*)0;
+        }
+
+    // A payload larger than `lim` allows, as the error that refuses it.
+    static IPCError* tooLarge(Data* d, CoderLimits* lim, string what)
+        {
+        if (d == (Data*)0 || lim == (CoderLimits*)0 || d.length() <= lim.maxBytes)
+            return (IPCError*)0;
+        return IPCError.with(IPCError.tooLarge(), String.withFormat("IPC: %s is %u bytes, more than the limit of %u",
+                                                                    what, d.length(), lim.maxBytes));
         }
 
     // The buffers of `d`, a payload or not.
@@ -589,6 +619,7 @@ class IPCReplier
     block _out void(Data* payload, Error* e);
     bool _wantsReply;
     bool _sent;
+    CoderLimits* _limits;   // the service's: a larger reply is not sent
 
     // The implementation answered; `record` is the generated reply record.
     void send(Object* record)
@@ -596,8 +627,14 @@ class IPCReplier
         if (_sent)
             return;
         _sent = true;
-        if (_wantsReply)
-            _out(IPCPayload.pack(record), (Error*)0);
+        if (!_wantsReply)
+            return;
+        Data* d = IPCPayload.pack(record);
+        IPCError* big = IPCPayload.tooLarge(d, _limits, "the reply");
+        if (big != (IPCError*)0)
+            _out((Data*)0, (Error*)big);
+        else
+            _out(d, (Error*)0);
         }
 
     // The call failed before the implementation could answer.
@@ -659,6 +696,7 @@ class IPCService
     OperationQueue* queue;  // the worker's calls run here, one at a time
     block onGone void(IPCClient* c);
     bool hasOnGone;
+    CoderLimits* limits;    // what a call may bring, and a reply take
 
     // `c` went away: after every call of its already queued.
     void _gone(IPCClient* c)
@@ -702,12 +740,13 @@ class IPCLocalTransport : IPCTransport
 
     void send(IPCConnection* c, IPCPending* p, u16 kind, Data* payload)
         {
+        IPCService* svc = _svc;
         IPCReplier* r = new IPCReplier();
         r._wantsReply = p.hasDone;
+        r._limits = svc.limits;
         r._out = block void(Data* d, Error* e) { c._replied(p, IPCPayload.moved(d), e); };
-        IPCService* svc = _svc;
         u32 m = p.method;
-        payload = IPCPayload.moved(payload);
+        payload = IPCPayload.limited(IPCPayload.moved(payload), svc.limits);
         svc.queue.addBlock(block void(void) {
             IPCDispatch_t^ d = svc.iface.dispatch;
             if (d)
@@ -731,6 +770,7 @@ class IPCConnection
     block _onInterrupted void(void);
     bool _hasOnInterrupted;
     u32 _defaultTimeout;
+    CoderLimits* _limits;
 
     u32 peerMajor(void) { return _peerMajor; }
     u32 peerMinor(void) { return _peerMinor; }
@@ -738,6 +778,13 @@ class IPCConnection
     void setDefaultTimeout(u32 ms)
         {
         _defaultTimeout = ms;
+        }
+
+    // What a reply may bring, and a call take: change its fields to set them.
+    // A call larger than maxBytes fails with tooLarge before it is sent.
+    CoderLimits* limits(void)
+        {
+        return _limits;
         }
 
     // The worker exited or crashed (ipc.md §9): run on the main run loop,
@@ -883,7 +930,14 @@ class IPCConnection
             _replied(p, (Data*)0, (Error*)bad);
             return;
             }
-        _transport.send(self, p, IPCMessage.call(), IPCPayload.pack(args));
+        Data* d = IPCPayload.pack(args);
+        IPCError* big = IPCPayload.tooLarge(d, _limits, "the call");
+        if (big != (IPCError*)0)
+            {
+            _replied(p, (Data*)0, (Error*)big);
+            return;
+            }
+        _transport.send(self, p, IPCMessage.call(), d);
         }
 
     void _replied(IPCPending* p, Data* payload, Error* e)
@@ -895,7 +949,7 @@ class IPCConnection
             return;
             }
         p.finished = true;
-        p.result = payload;
+        p.result = IPCPayload.limited(payload, _limits);
         p.error = e;
         Sem* w = p.wake;
         _lock.unlock();
@@ -989,14 +1043,21 @@ class IPCProxy
             return (Object*)0;
         Set* allowed = new Set();
         allowed.add((Hashable*)String.withCString(recordClass));
+        CoderLimits* lim = IPCPayload.limitsOf(payload);
+        IPCError* big = IPCPayload.tooLarge(payload, lim, recordClass[0] == (u8)'_' ? "the call" : "the reply");
+        if (big != (IPCError*)0)
+            {
+            p.error = (Error*)big;
+            return (Object*)0;
+            }
         try
             {
-            return Coder.unarchiveStrictIn(payload, allowed, (CoderLimits*)0,
+            return Coder.unarchiveStrictIn(payload, allowed, lim,
                                            (Object*)IPCInbox.with(IPCPayload.of(payload)));
             }
         catch (CoderError e)
             {
-            p.error = (Error*)IPCError.with(IPCError.decodeFailed(), e.message());
+            p.error = (Error*)IPCError.with(e.isOverLimit() ? IPCError.tooLarge() : IPCError.decodeFailed(), e.message());
             }
         return (Object*)0;
         }
@@ -1070,10 +1131,20 @@ class IPC
         s.iface = iface;
         s.impl = impl;
         s.queue = OperationQueue.serial();
+        s.limits = new CoderLimits();
         IPC._registry().set((Hashable*)name, (Object*)s);
 #if OS_macos
         IPCXPC.serve(s, clients);
 #endif
+        }
+
+    // What a call to `name` may bring, and a reply take, in this worker:
+    // change its fields to set them (after IPC.serve). A larger call fails
+    // with tooLarge and the worker carries on; so does a larger reply.
+    static CoderLimits* limits(String* name)
+        {
+        IPCService* s = (IPCService* ?)IPC._registry().get((Hashable*)name);
+        return s == (IPCService*)0 ? (CoderLimits*)0 : s.limits;
         }
 
     // Run `f` on the worker's queue when a client of `name` goes away (its
@@ -1105,6 +1176,7 @@ class IPC
         c._iface = iface;
         c._lock = new Mutex();
         c._defaultTimeout = (u32)30000;
+        c._limits = new CoderLimits();
         c._peerMajor = iface.major;
         c._peerHashes = new Array();
         c._transport = new IPCTransport();

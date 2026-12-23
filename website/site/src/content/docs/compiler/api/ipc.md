@@ -216,7 +216,7 @@ not team-signed refuses it until it is installed again.
 | `unsupportedMethod()` | the worker's version has no such method |
 | `signatureMismatch()` | the method's signature differs in the worker |
 | `decodeFailed()` | a message did not decode strictly |
-| `tooLarge()` | a message was over a limit |
+| `tooLarge()` | a call or a reply was over a [limit](#limits); the connection stays usable |
 | `timedOut()` | a blocking call's time ran out |
 | `cancelled()` | the call was cancelled |
 | `noReply()` | the implementation dropped the reply block |
@@ -288,13 +288,33 @@ SharedBuffer* mutableCopy(void)
 A region of `n` bytes, page-aligned and zero-filled; empty when the system has
 no memory for it. `mutableCopy()` is `copy()`. See [SharedBuffer](#sharedbuffer).
 
+### limits
+```c
+CoderLimits* limits(void)                    // IPCConnection, in the client
+static CoderLimits* limits(String* name)     // IPC, in the worker, after serve
+```
+What a message may hold, as [`CoderLimits`](/compiler/api/coder/#coderlimits)
+(16 MiB, 100 000 objects, nesting 64, 1 000 000 items in a collection, by
+default). Set a field to change it. Each side holds its own:
+
+- a call larger than the client's `maxBytes` fails with `tooLarge` and is not
+  sent; its `SharedBuffer`s stay with the sender;
+- a reply over the client's limits fails its call with `tooLarge`;
+- a call over the worker's limits fails with `tooLarge`, and the
+  implementation never sees it;
+- a reply larger than the worker's `maxBytes` is not sent; the call fails with
+  `tooLarge`.
+
+The connection and the worker carry on. A `SharedBuffer`'s bytes travel beside
+the message, so they do not count towards `maxBytes`.
+
 ### connection
 ```c
 static IPCConnection* connection(Object* proxy)
 ```
 The connection behind a proxy: `setDefaultTimeout(ms)`,
 `onInvalidated(block)`, `onInterrupted(block)`, `invalidate()`, `peerMajor()`,
-`peerMinor()`.
+`peerMinor()`, `limits()`.
 
 `onInterrupted` runs on the main run loop when the worker exits or crashes,
 after the calls that were in flight have failed with `interrupted`. The
