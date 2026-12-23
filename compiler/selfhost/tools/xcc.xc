@@ -534,6 +534,32 @@ class DriverOptions
 // (-Wl,foo.o, -Xlinker libbar.a, a path in $XTC_LDFLAGS). Their code may call
 // the class-name root `_xtc_class_new`, which then has to survive dead-function
 // elimination although nothing in this module calls it (bug 605).
+
+i32 getpid(void);
+
+// Write a file the driver produces (an image, an object, a copied library) as
+// a NEW file: to a temporary beside it, then moved over it, as the reference's
+// atomic writes do. A Mach-O rewritten in place at a path that has run is
+// killed at launch on macOS (status 137), whose kernel keeps the old code
+// signature for it; a new file has none. A device (`-o /dev/stdout`) is
+// written in place.
+bool writeOutput(String* path, Data* data)
+{
+    if (path == (String*)0 || data == (Data*)0)
+        return false;
+    if (path.hasPrefix(String.withCString("/dev/")))
+        return Files.writeData(path, data);
+    String* tmp = String.withFormat("%s.xcc-%d", path.cString(), getpid());
+    if (!Files.writeData(tmp, data))
+        return false;
+    if (!Directory.move(tmp, path))
+        {
+        Directory._unlink(tmp);
+        return Files.writeData(path, data);
+        }
+    return true;
+}
+
 bool linkJoinsObjects(DriverOptions* d)
 {
     Array* li = d.linkInputs();
@@ -1367,7 +1393,7 @@ bool writeDebugKey(String* path)
             out.appendByte((u8)((n >> (i * (u32)8)) & (u32)$FF));
         out.append(v);
     }
-    return Files.writeData(path, out);
+    return writeOutput(path, out);
 }
 
 // A `-Xlinker <path>` or `-l<name>` argument, as a readable file.
@@ -2407,7 +2433,7 @@ void packageApk(DriverOptions* d, String* name, String* soname, Data* soBytes)
         Stdio.printf("xcc: error: apk signing failed\n");
         driverExit((i32)1); return;
     }
-    if (!Files.writeData(out, signedApk)) {
+    if (!writeOutput(out, signedApk)) {
         Stdio.printf("xcc: error: cannot write '%s'\n", out.cString());
         driverExit((i32)1); return;
     }
@@ -2779,7 +2805,7 @@ void emitWasm(DriverOptions* d, IRModule* mod)
         if (iface != (String*)0 && iface.byteLength() > (u32)0)
             appendWasmCustomSection(lmod, String.withCString("xtc.iface"), iface);
         String* wpath = String.withString(lbase); wpath.appendCString(".wasm");
-        if (!Files.writeData(wpath, lmod)) {
+        if (!writeOutput(wpath, lmod)) {
             Stdio.printf("xcc: error: cannot write '%s'\n", wpath.cString());
             driverExit((i32)1); return;
         }
@@ -2835,7 +2861,7 @@ void emitWasm(DriverOptions* d, IRModule* mod)
     }
     String* wasmPath = String.withString(base);
     wasmPath.appendCString(".wasm");
-    if (!Files.writeData(wasmPath, module)) {
+    if (!writeOutput(wasmPath, module)) {
         Stdio.printf("xcc: error: cannot write '%s'\n", wasmPath.cString());
         driverExit((i32)1); return;
     }
@@ -3517,7 +3543,7 @@ void emitWin64(DriverOptions* d, IRModule* mod)
             Stdio.printf("xcc: %s\n", pw.failed() ? pw.why().cString() : "object write failed");
             driverExit((i32)1); return;
         }
-        if (!Files.writeData(d.fe().output(), od)) {
+        if (!writeOutput(d.fe().output(), od)) {
             Stdio.printf("xcc: error: cannot write '%s'\n", d.fe().output().cString());
             driverExit((i32)1); return;
         }
@@ -3785,7 +3811,7 @@ void linkWin64(DriverOptions* d, String* prog)
         driverExit((i32)1); return;
     }
     Data* out = pe.bytes();
-    if (!Files.writeData(d.fe().output(), out)) {
+    if (!writeOutput(d.fe().output(), out)) {
         Stdio.printf("xcc: error: cannot write '%s'\n", d.fe().output().cString());
         driverExit((i32)1); return;
     }
@@ -3807,7 +3833,7 @@ bool besideImage(DriverOptions* d, String* dll)
     }
     Data* have = Files.readData(to);
     if (have != (Data*)0 && have.equals(want)) return true;
-    if (!Files.writeData(to, want)) {
+    if (!writeOutput(to, want)) {
         Stdio.printf("xcc: error: cannot write '%s' beside '%s', which needs it\n", to.cString(),
                      d.fe().output().cString());
         return false;
@@ -4005,7 +4031,7 @@ void emitX86_64(DriverOptions* d, IRModule* mod)
             Stdio.printf("xcc: %s\n", w.failed() ? w.why().cString() : "object write failed");
             driverExit((i32)1); return;
         }
-        if (!Files.writeData(d.fe().output(), img)) {
+        if (!writeOutput(d.fe().output(), img)) {
             Stdio.printf("xcc: error: cannot write '%s'\n", d.fe().output().cString());
             driverExit((i32)1); return;
         }
@@ -4304,7 +4330,7 @@ void linkX86_64Glibc(DriverOptions* d, String* prog)
         Stdio.printf("xcc: %s\n", ln.why().cString());
         driverExit((i32)1); return;
     }
-    if (!Files.writeData(d.fe().output(), img)) {
+    if (!writeOutput(d.fe().output(), img)) {
         Stdio.printf("xcc: error: cannot write '%s'\n", d.fe().output().cString());
         driverExit((i32)1); return;
     }
@@ -4556,7 +4582,7 @@ void linkX86_64(DriverOptions* d, String* prog)
         Stdio.printf("xcc: %s\n", ln.why().cString());
         driverExit((i32)1); return;
     }
-    if (!Files.writeData(d.fe().output(), img)) {
+    if (!writeOutput(d.fe().output(), img)) {
         Stdio.printf("xcc: error: cannot write '%s'\n", d.fe().output().cString());
         driverExit((i32)1); return;
     }
@@ -4741,7 +4767,7 @@ void emitArm9(DriverOptions* d, IRModule* mod)
             Stdio.printf("xcc: error: arm9 object write failed\n");
             driverExit((i32)1); return;
         }
-        if (!Files.writeData(d.fe().output(), img)) {
+        if (!writeOutput(d.fe().output(), img)) {
             Stdio.printf("xcc: error: cannot write '%s'\n", d.fe().output().cString());
             driverExit((i32)1); return;
         }
@@ -4869,7 +4895,7 @@ void emitArm9(DriverOptions* d, IRModule* mod)
         Stdio.printf("xcc: %s\n", w.failed() ? w.why().cString() : "arm9 link failed");
         driverExit((i32)1); return;
     }
-    if (!Files.writeData(d.fe().output(), img)) {
+    if (!writeOutput(d.fe().output(), img)) {
         Stdio.printf("xcc: error: cannot write '%s'\n", d.fe().output().cString());
         driverExit((i32)1); return;
     }
@@ -4970,7 +4996,7 @@ void linkObjectsArm9(DriverOptions* d)
         driverExit((i32)1); return;
     }
     Data* out = img;
-    if (!Files.writeData(d.fe().output(), out)) {
+    if (!writeOutput(d.fe().output(), out)) {
         Stdio.printf("xcc: error: cannot write '%s'\n", d.fe().output().cString());
         driverExit((i32)1); return;
     }
@@ -5245,7 +5271,7 @@ void emitM68k(DriverOptions* d, IRModule* mod)
         Stdio.printf("xcc: assembly failed: %s\n", as.why().cString());
         driverExit((i32)1); return;
     }
-    if (!Files.writeData(d.fe().output(), as.image())) {
+    if (!writeOutput(d.fe().output(), as.image())) {
         Stdio.printf("xcc: error: cannot write '%s'\n", d.fe().output().cString());
         driverExit((i32)1); return;
     }
@@ -5419,7 +5445,7 @@ void emitXt6502(DriverOptions* d, IRModule* mod)
         Stdio.printf("xcc: error: cannot write '%s'\n", d.fe().output().cString());
         driverExit((i32)1); return;
     }
-    if (!Files.writeData(d.fe().output(), img)) {
+    if (!writeOutput(d.fe().output(), img)) {
         Stdio.printf("xcc: error: cannot write '%s'\n", d.fe().output().cString());
         driverExit((i32)1);
     }
@@ -5892,7 +5918,7 @@ void linkObjectsArm64Elf(DriverOptions* d)
         driverExit((i32)1); return;
     }
     Data* od = w.bytes();
-    if (!Files.writeData(d.fe().output(), od)) {
+    if (!writeOutput(d.fe().output(), od)) {
         Stdio.printf("xcc: error: cannot write '%s'\n", d.fe().output().cString());
         driverExit((i32)1); return;
     }
@@ -6211,7 +6237,7 @@ void linkObjectsArm64(DriverOptions* d)
     checkSystemImports(d, m);
     Data* out = m.bytes();
     checkMachOImageEnd(out);
-    if (!Files.writeData(d.fe().output(), out)) {
+    if (!writeOutput(d.fe().output(), out)) {
         Stdio.printf("xcc: error: cannot write '%s'\n", d.fe().output().cString());
         driverExit((i32)1); return;
     }
@@ -6408,7 +6434,7 @@ void signIfRequested(DriverOptions* d, String* outPath)
     CodeSign* cs = new CodeSign();
     Data* img = cs.resign(md, outPath.lastPathComponent(), id, ent, (Data*)0, (Data*)0, String.withCString("20260101000000Z"));
     if (img == (Data*)0) { Stdio.printf("xcc: error: --sign: %s\n", cs.why().cString()); driverExit((i32)1); return; }
-    if (!Files.writeData(outPath, img)) { Stdio.printf("xcc: error: cannot write '%s'\n", outPath.cString()); driverExit((i32)1); return; }
+    if (!writeOutput(outPath, img)) { Stdio.printf("xcc: error: cannot write '%s'\n", outPath.cString()); driverExit((i32)1); return; }
     Files.setExecutable(outPath);
     if (!d.quiet()) Stdio.printf("xcc: developer-signed -> '%s'\n", outPath.cString());
 }
@@ -6566,7 +6592,7 @@ void emitAppBundle(DriverOptions* d, String* exePath)
     Data* plist = Plist.xml(info);
     String* plistPath = top.appendingPathComponent(String.withCString("Info.plist"));
     String* pkgInfoPath = top.appendingPathComponent(String.withCString("PkgInfo"));
-    if (!Files.writeData(plistPath, plist) || !Files.writeText(pkgInfoPath, String.withCString("APPL????"))) {
+    if (!writeOutput(plistPath, plist) || !Files.writeText(pkgInfoPath, String.withCString("APPL????"))) {
         Stdio.printf("xcc: error: cannot write the bundle '%s'\n", app.cString()); driverExit((i32)1); return;
     }
     // --provisioning-profile (#1185): embedded.mobileprovision at an iOS
@@ -6580,7 +6606,7 @@ void emitAppBundle(DriverOptions* d, String* exePath)
             Stdio.printf("xcc: error: --provisioning-profile: cannot read '%s'\n", d.caps().provisioningProfile().cString());
             driverExit((i32)1); return;
         }
-        if (!Files.writeData(top.appendingPathComponent(profName), prof)) {
+        if (!writeOutput(top.appendingPathComponent(profName), prof)) {
             Stdio.printf("xcc: error: cannot write the bundle '%s'\n", app.cString()); driverExit((i32)1); return;
         }
     }
@@ -6615,7 +6641,7 @@ void emitAppBundle(DriverOptions* d, String* exePath)
         if (img == (Data*)0) { Stdio.printf("xcc: error: --sign: %s\n", cs.why().cString()); driverExit((i32)1); return; }
         exe = img;
     }
-    if (!Files.writeData(exeOut, exe)) {
+    if (!writeOutput(exeOut, exe)) {
         Stdio.printf("xcc: error: cannot write '%s'\n", exeOut.cString()); driverExit((i32)1); return;
     }
     Files.setExecutable(exeOut);
@@ -6775,7 +6801,7 @@ void cSplitLink(DriverOptions* d)
     String* keepPrefix = Platform.env(String.withCString("XC_C_KEEP"));
     if (keepPrefix.byteLength() > (u32)0) {
         Data* xd = Files.readData(xo);
-        if (xd != (Data*)0) Files.writeData(keepPrefix.appending(String.withCString(".x.o")), xd);
+        if (xd != (Data*)0) writeOutput(keepPrefix.appending(String.withCString(".x.o")), xd);
     }
     if (gCSplitRelocatable && gCSplitPair) {
         // win64's two objects, side by side (--c-pair).
@@ -6785,7 +6811,7 @@ void cSplitLink(DriverOptions* d)
         rest.appendCString(".rest.o");
         Data* xd = Files.readData(xo);
         Data* rd = Files.readData(cRestObject());
-        if (xd == (Data*)0 || rd == (Data*)0 || !Files.writeData(out, xd) || !Files.writeData(rest, rd)) {
+        if (xd == (Data*)0 || rd == (Data*)0 || !writeOutput(out, xd) || !writeOutput(rest, rd)) {
             Stdio.printf("xcc: error: cannot write '%s' and '%s'\n", out.cString(), rest.cString());
             driverExit((i32)1); return;
         }
@@ -8576,7 +8602,7 @@ void emitModule(DriverOptions* d, IRModule* mod)
                          eo.why() == (String*)0 ? "?" : eo.why().cString());
             driverExit((i32)1); return;
         }
-        if (!Files.writeData(d.fe().output(), od)) {
+        if (!writeOutput(d.fe().output(), od)) {
             Stdio.printf("xcc: error: cannot write '%s'\n", d.fe().output().cString());
             driverExit((i32)1); return;
         }
@@ -8619,7 +8645,7 @@ void emitModule(DriverOptions* d, IRModule* mod)
             Stdio.printf("xcc: error: arm64 object write failed\n");
             driverExit((i32)1); return;
         }
-        if (!Files.writeData(d.fe().output(), od)) {
+        if (!writeOutput(d.fe().output(), od)) {
             Stdio.printf("xcc: error: cannot write '%s'\n", d.fe().output().cString());
             driverExit((i32)1); return;
         }
@@ -8935,7 +8961,7 @@ void emitModule(DriverOptions* d, IRModule* mod)
         checkMachOImageEnd(image);
     }
 
-    if (!Files.writeData(d.fe().output(), image)) {
+    if (!writeOutput(d.fe().output(), image)) {
         Stdio.printf("xcc: error: cannot write '%s'\n", d.fe().output().cString());
         driverExit((i32)1); return;
     }
@@ -9109,7 +9135,7 @@ void ndkLink(DriverOptions* d, Arm64Asm* as, String* out, String* soname)
         driverExit((i32)1); return;
     }
     String* obj = External.tempPath("xtc-android.o");
-    if (!Files.writeData(obj, od)) {
+    if (!writeOutput(obj, od)) {
         Stdio.printf("xcc: error: cannot write '%s'\n", obj.cString());
         driverExit((i32)1); return;
     }
