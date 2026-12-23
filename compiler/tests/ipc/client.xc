@@ -4,7 +4,8 @@
 //     client calls <name>                    client cdhash <name> <hex>
 //     client crash <name>                    client major <name>
 //     client older <name>                    client raw <name>
-//     client shm <name>
+//     client shm <name>                      client events <name>
+//     client gonecount <name>
 #import "Foundation.xc"
 #import "IPC.xc"
 #import "XPC.xc"
@@ -156,6 +157,42 @@ i32 main(void)
         auto r3 = c.makeWait((u64)300000, (u8)5, (u32)0);
         Stdio.printf("shm: reply buffer %lu bytes, ends %u %u, read-only %s (%s)\n", r3.b.length(),
                      (u32)r3.b.bytes()[0], (u32)r3.b.bytes()[r3.b.length() - (u64)1], r3.b.isReadOnly() ? "yes" : "no", msg(r3.error));
+        return (i32)0;
+        }
+    if (mode.equals(String.withCString("gonecount")))
+        {
+        // run after a client that made a call and exited; the worker hears
+        // of that in its own time, so ask until it has, up to 30 s
+        auto c = Calc.connect(name, nil);
+        auto r = c.goneWait((u32)0);
+        u32 waited = (u32)0;
+        while (r.error == nil && r.n < (i32)1 && waited < (u32)30000)
+            {
+            Thread.sleepMs((u32)250);
+            waited = waited + (u32)250;
+            r = c.goneWait((u32)0);
+            }
+        Stdio.printf("gone: the worker saw a client go: %s (%s)\n", r.n >= (i32)1 ? "yes" : "no, not within 30 s", msg(r.error));
+        return (i32)0;
+        }
+    if (mode.equals(String.withCString("events")))
+        {
+        auto c = Calc.connect(name, nil);
+        IPCConnection* conn = IPC.connection((Object*)c);
+        conn.onInterrupted(block void(void) {
+            Stdio.printf("events: interrupted\n");
+            RunLoop.main().stop();
+        });
+        auto r0 = c.addWait((i32)1, (i32)1, (u32)0);
+        Calc* cc = c;
+        cc.crash(block void(bool ok, Error* e) { Stdio.printf("events: crash call: %s\n", msg(e)); });
+        RunLoop.main().after((u32)30000, block void(void) {
+            Stdio.printf("events: no onInterrupted within 30 s\n");
+            RunLoop.main().stop();
+        });
+        RunLoop.main().run();
+        auto r1 = c.addWait((i32)2, (i32)3, (u32)0);
+        Stdio.printf("events: then add %d (%s)\n", r1.sum, msg(r1.error));
         return (i32)0;
         }
     if (mode.equals(String.withCString("raw")))

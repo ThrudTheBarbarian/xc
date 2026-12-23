@@ -17,6 +17,8 @@
 #       sender; a sender that kept a writable alias of the region and writes
 #       through it after the send does not change the worker's bytes; a
 #       buffer in a reply
+#   M10 events: the worker's onClientGone after a client exits; a client's
+#       onInterrupted when the worker crashes, after the failed call
 #
 # Needs an arm64 macOS login session (launchctl's gui domain). XC is the
 # compiler (default bin/osx/xcc), run from compiler/.
@@ -47,7 +49,17 @@ run() {     # run <timeout seconds> <client args...>
 }
 expect() {  # expect <case> <expected> <actual>
     if [ "$2" = "$3" ]; then echo "$1 ok"; else
-        echo "$1 FAILED"; echo "  expected:"; printf '%s\n' "$2" | sed 's/^/    /'
+        # the first line that differs, on the FAILED line itself, so a log
+        # that keeps only that line still says why
+        local e g n=1
+        while :; do
+            e=$(printf '%s\n' "$2" | sed -n "${n}p"); g=$(printf '%s\n' "$3" | sed -n "${n}p")
+            [ "$e" != "$g" ] && break
+            [ -z "$e$g" ] && break
+            n=$((n+1))
+        done
+        echo "$1 FAILED: line $n: expected \"$e\", got \"${g:-(nothing)}\""
+        echo "  expected:"; printf '%s\n' "$2" | sed 's/^/    /'
         echo "  got:"; printf '%s\n' "$3" | sed 's/^/    /'; fail=1; fi
 }
 hash() { codesign -dvvv "$1" 2>&1 | sed -n 's/^CDHash=//p'; }
@@ -76,6 +88,12 @@ raw: then add 17 (none)" "$(run 30 raw "$name")"
 expect M9 "shm: sum right, 67108864 bytes, read-only in the worker: yes (none); sender's now 0 bytes
 shm: alias made; kept 1048576 bytes; after the sender wrote through it the worker sees 1 and 1
 shm: reply buffer 300000 bytes, ends 5 5, read-only yes (none)" "$(run 60 shm "$name")"
+
+run 30 calls "$name" >/dev/null
+expect M10 "gone: the worker saw a client go: yes (none)" "$(run 30 gonecount "$name")"
+expect M10 "events: crash call: IPC: the worker exited or crashed during the call
+events: interrupted
+events: then add 5 (none)" "$(run 60 events "$name")"
 
 # M3: the worker as an older 1.1
 expect install "installed" "$(run 30 install "$name" "$work/worker" old)"

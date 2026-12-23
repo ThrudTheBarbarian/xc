@@ -624,12 +624,50 @@ class IPCReplier
 
 // ── A connection ────────────────────────────────────────────────────────────
 
+u64 _ipc_lastClient;
+
+// A client connected to a worker (ipc.md §9): what onClientGone reports.
+class IPCClient
+    {
+    u64 _id;
+    i32 _pid;
+    u32 _euid;
+
+    // A number for this connection, unique in the worker while it runs.
+    u64 id(void)  { return _id; }
+    // The client's process; 0 for a client in this process.
+    i32 pid(void) { return _pid; }
+    // The client's user ID (0 in this process: not asked).
+    u32 euid(void) { return _euid; }
+
+    static IPCClient* make(i32 pid, u32 euid)
+        {
+        IPCClient* c = new IPCClient();
+        _ipc_lastClient = _ipc_lastClient + (u64)1;
+        c._id = _ipc_lastClient;
+        c._pid = pid;
+        c._euid = euid;
+        return c;
+        }
+    }
+
 class IPCService
     {
     String* name;
     IPCInterface* iface;
     Object* impl;
     OperationQueue* queue;  // the worker's calls run here, one at a time
+    block onGone void(IPCClient* c);
+    bool hasOnGone;
+
+    // `c` went away: after every call of its already queued.
+    void _gone(IPCClient* c)
+        {
+        if (!hasOnGone)
+            return;
+        block f void(IPCClient* c) = onGone;
+        queue.addBlock(block void(void) { f(c); });
+        }
     }
 
 // How a connection's messages travel. `send` carries one message of `kind`
@@ -651,6 +689,16 @@ class IPCTransport
 class IPCLocalTransport : IPCTransport
     {
     IPCService* _svc;
+    IPCClient* _client;
+    bool _closed;
+
+    void close(void)
+        {
+        if (_closed)
+            return;
+        _closed = true;
+        _svc._gone(_client);
+        }
 
     void send(IPCConnection* c, IPCPending* p, u16 kind, Data* payload)
         {
@@ -680,6 +728,8 @@ class IPCConnection
     Array* _peerHashes;
     block _onInvalidated void(void);
     bool _hasOnInvalidated;
+    block _onInterrupted void(void);
+    bool _hasOnInterrupted;
     u32 _defaultTimeout;
 
     u32 peerMajor(void) { return _peerMajor; }
@@ -688,6 +738,21 @@ class IPCConnection
     void setDefaultTimeout(u32 ms)
         {
         _defaultTimeout = ms;
+        }
+
+    // The worker exited or crashed (ipc.md §9): run on the main run loop,
+    // after the calls that were in flight have failed with `interrupted`.
+    // The connection stays usable; the next call reaches a new worker.
+    void onInterrupted(block f void(void))
+        {
+        _onInterrupted = f;
+        _hasOnInterrupted = true;
+        }
+
+    void _interrupted(void)
+        {
+        if (_hasOnInterrupted && !_invalid)
+            RunLoop.main().post(_onInterrupted);
         }
 
     void onInvalidated(block f void(void))
@@ -994,6 +1059,18 @@ class IPC
 #endif
         }
 
+    // Run `f` on the worker's queue when a client of `name` goes away (its
+    // connection closed, its process exited), after any of its calls still
+    // queued. Call it after IPC.serve.
+    static void onClientGone(String* name, block f void(IPCClient* c))
+        {
+        IPCService* s = (IPCService* ?)IPC._registry().get((Hashable*)name);
+        if (s == (IPCService*)0)
+            return;
+        s.onGone = f;
+        s.hasOnGone = true;
+        }
+
     // A program served by the platform (a launchd service on macOS) answers
     // the hello with this.
     static Data* _helloRecord(IPCInterface* iface)
@@ -1019,6 +1096,7 @@ class IPC
             {
             IPCLocalTransport* t = new IPCLocalTransport();
             t._svc = s;
+            t._client = IPCClient.make((i32)0, (u32)0);
             c._transport = (IPCTransport*)t;
             c._accept(IPCHello.of(s.iface));
             }
