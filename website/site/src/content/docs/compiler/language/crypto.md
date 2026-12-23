@@ -120,6 +120,24 @@ delete key;                            // the 32 bytes are zeroed first
 Arrays of 1-, 2-, 4-, 8- and 16-byte numbers are secret arrays; an array of
 anything else made this way is an ordinary one.
 
+### Out of swap and core dumps
+
+On the systems that allow it, the pages a secret array sits on are locked in
+memory, so they are never written to swap, and kept out of core dumps:
+
+| System | Kept out of swap | Kept out of core dumps |
+|---|---|---|
+| Linux, Android | yes (`mlock`) | yes (`MADV_DONTDUMP`) |
+| macOS, iOS | yes (`mlock`) | no: the system cannot leave pages out of a core dump, which macOS does not write by default |
+| Windows | yes (`VirtualLock`) | no |
+| wasm32, arm9, m68k, xt6502 | no swap of their own | no core dumps |
+
+A page that several small secret arrays share stays locked until the last of
+them is freed. The system limits how much a program may lock (on Linux,
+`ulimit -l`, often 8 MB). Past it, a secret array is still wiped when it is
+freed, but is not locked, and the program says so once on its error output.
+`XC_SECRET_QUIET=1` keeps it quiet.
+
 ### Secret Data and String
 
 A `Data` or `String` stored into a `secret:` local, by its initialiser or by

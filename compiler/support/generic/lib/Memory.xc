@@ -56,32 +56,245 @@ void _xtc_dealloc_set(pointer p, pointer fn);
 
 typedef void xtSecretWipe_t(pointer p);
 
+// The arena (#1605): on the hosts, a secret array's pages are locked in
+// memory (kept out of swap) and, on Linux and Android, left out of core
+// dumps. A page two secret blocks share is counted, and unlocked when the
+// last of them goes. Locking may be refused (RLIMIT_MEMLOCK on Linux and
+// macOS, the working set on Windows): the block is still wiped when freed,
+// and the program says so once (XC_SECRET_QUIET=1 keeps it quiet).
+#if ARCH_arm64 || ARCH_x86_64
+i32 _xt_atomic_cas_i32(pointer slot, i32 expected, i32 desired);
+void _xt_atomic_store_i32(pointer slot, i32 v);
+u8* _xt_getenv(u8* name);
+#if OS_windows
+i32 VirtualLock(pointer addr, u64 len);
+i32 VirtualUnlock(pointer addr, u64 len);
+#else
+i32 mlock(pointer addr, u64 len);
+i32 munlock(pointer addr, u64 len);
+i32 getpagesize(void);
+i32 write(i32 fd, u8* buf, i32 len);     // as Stdio declares it
+#if !OS_macos && !OS_ios
+i32 madvise(pointer addr, u64 len, i32 advice);
+#endif
+#endif
+
+#define XT_SEC_BLOCKS 512
+#define XT_SEC_PAGES 1024
+i32 gXtSecLock;                         // a spinlock over the tables
+u32 gXtSecLive;                         // blocks recorded now
+pointer gXtSecBlk[XT_SEC_BLOCKS];       // a secret block's payload, or 0
+u64 gXtSecLen[XT_SEC_BLOCKS];           // …its length in bytes
+u64 gXtSecPg[XT_SEC_PAGES];             // a page some secret block is on, + 1
+u32 gXtSecPgN[XT_SEC_PAGES];            // …how many
+bool gXtSecSaid;                        // the refusal has been reported
+
+u64 _xtSecPage(void)
+{
+#if OS_windows
+    return (u64)4096;
+#else
+    return (u64)getpagesize();
+#endif
+}
+
+void _xtSecTake(void)
+{
+    while (_xt_atomic_cas_i32((pointer)&gXtSecLock, (i32)0, (i32)1) == (i32)0)
+    {
+    }
+}
+
+void _xtSecGive(void)
+{
+    _xt_atomic_store_i32((pointer)&gXtSecLock, (i32)0);
+}
+
+void _xtSecRefused(void)
+{
+    if (gXtSecSaid)
+        return;
+    gXtSecSaid = true;
+    u8* q = _xt_getenv("XC_SECRET_QUIET");
+    if (q != (u8*)0 && q[0] != (u8)0)
+        return;
+#if !OS_windows
+    u8* m = "xcc: some secret storage could not be locked in memory; it is still wiped when freed\n";
+    i32 n = (i32)0;
+    while (m[n] != (u8)0)
+        n = n + (i32)1;
+    write((i32)2, m, n);
+#endif
+}
+
+// Count page pg in (by +1) or out (by -1); true when it is the first in or
+// the last out, so the caller locks or unlocks it.
+bool _xtSecPageCount(u64 pg, i32 by)
+{
+    u32 h = (u32)((pg >> (u64)12) % (u64)XT_SEC_PAGES);
+    for (u32 i = (u32)0; i < (u32)XT_SEC_PAGES; i = i + (u32)1)
+    {
+        u32 k = (h + i) % (u32)XT_SEC_PAGES;
+        if (gXtSecPg[k] == pg + (u64)1)
+        {
+            if (by > (i32)0)
+            {
+                gXtSecPgN[k] = gXtSecPgN[k] + (u32)1;
+                return false;
+            }
+            gXtSecPgN[k] = gXtSecPgN[k] - (u32)1;
+            if (gXtSecPgN[k] != (u32)0)
+                return false;
+            gXtSecPg[k] = (u64)1;           // a tombstone: the probe goes on past it
+            return true;
+        }
+        if (gXtSecPg[k] == (u64)0)
+        {
+            if (by < (i32)0)
+                return false;
+            gXtSecPg[k] = pg + (u64)1;
+            gXtSecPgN[k] = (u32)1;
+            return true;
+        }
+    }
+    return false;                           // full: the page goes unlocked
+}
+
+bool _xtSecLockPage(u64 pg, u64 size)
+{
+#if OS_windows
+    return VirtualLock((pointer)pg, size) != (i32)0;
+#else
+    bool ok = mlock((pointer)pg, size) == (i32)0;
+#if !OS_macos && !OS_ios
+    madvise((pointer)pg, size, (i32)16);    // MADV_DONTDUMP
+#endif
+    return ok;
+#endif
+}
+
+void _xtSecUnlockPage(u64 pg, u64 size)
+{
+#if OS_windows
+    VirtualUnlock((pointer)pg, size);
+#else
+#if !OS_macos && !OS_ios
+    madvise((pointer)pg, size, (i32)17);    // MADV_DODUMP
+#endif
+    munlock((pointer)pg, size);
+#endif
+}
+
+// A secret block just allocated: record it and lock its pages.
+void _xtSecRegister(pointer p, u64 len)
+{
+    if (p == (pointer)0 || len == (u64)0)
+        return;
+    u64 size = _xtSecPage();
+    u64 first = (u64)p & ~(size - (u64)1);
+    u64 last = ((u64)p + len - (u64)1) & ~(size - (u64)1);
+    bool refused = false;
+    _xtSecTake();
+    u32 h = (u32)(((u64)p >> (u64)4) % (u64)XT_SEC_BLOCKS);
+    bool placed = false;
+    for (u32 i = (u32)0; i < (u32)XT_SEC_BLOCKS && !placed; i = i + (u32)1)
+    {
+        u32 k = (h + i) % (u32)XT_SEC_BLOCKS;
+        if (gXtSecBlk[k] == (pointer)0)
+        {
+            gXtSecBlk[k] = p;
+            gXtSecLen[k] = len;
+            placed = true;
+        }
+    }
+    if (placed)
+    {
+        gXtSecLive = gXtSecLive + (u32)1;
+        for (u64 pg = first; pg <= last; pg = pg + size)
+            if (_xtSecPageCount(pg, (i32)1) && !_xtSecLockPage(pg, size))
+                refused = true;
+    }
+    _xtSecGive();
+    if (refused || !placed)
+        _xtSecRefused();
+}
+
+// Element p of a secret array is being freed: when it is a recorded block's
+// first, the whole block is wiped now and its pages unlocked as their
+// counts reach zero. Any other element is not in the table.
+void _xtSecRelease(pointer p)
+{
+    if (gXtSecLive == (u32)0)
+        return;
+    u64 size = _xtSecPage();
+    _xtSecTake();
+    u32 h = (u32)(((u64)p >> (u64)4) % (u64)XT_SEC_BLOCKS);
+    for (u32 i = (u32)0; i < (u32)XT_SEC_BLOCKS; i = i + (u32)1)
+    {
+        u32 k = (h + i) % (u32)XT_SEC_BLOCKS;
+        if (gXtSecBlk[k] == p)
+        {
+            u64 len = gXtSecLen[k];
+            u8* b = (u8*)p;
+            for (u64 j = (u64)0; j < len; j = j + (u64)1)
+                b[j] = (u8)0;
+            gXtSecBlk[k] = (pointer)0;
+            gXtSecLive = gXtSecLive - (u32)1;
+            u64 first = (u64)p & ~(size - (u64)1);
+            u64 last = ((u64)p + len - (u64)1) & ~(size - (u64)1);
+            for (u64 pg = first; pg <= last; pg = pg + size)
+                if (_xtSecPageCount(pg, (i32)-1))
+                    _xtSecUnlockPage(pg, size);
+            break;
+        }
+        if (gXtSecBlk[k] == (pointer)0)
+            break;
+    }
+    _xtSecGive();
+}
+#endif
+
 // The element wipes: each zeroes one element of its size. `:constantTime`, so
 // the stores stay.
 void _xtSecretWipe1(pointer p) : constantTime
 {
     ((u8*)p)[0] = (u8)0;
+#if ARCH_arm64 || ARCH_x86_64
+    _xtSecRelease(p);
+#endif
 }
 
 void _xtSecretWipe2(pointer p) : constantTime
 {
     ((u16*)p)[0] = (u16)0;
+#if ARCH_arm64 || ARCH_x86_64
+    _xtSecRelease(p);
+#endif
 }
 
 void _xtSecretWipe4(pointer p) : constantTime
 {
     ((u32*)p)[0] = (u32)0;
+#if ARCH_arm64 || ARCH_x86_64
+    _xtSecRelease(p);
+#endif
 }
 
 void _xtSecretWipe8(pointer p) : constantTime
 {
     ((u64*)p)[0] = (u64)0;
+#if ARCH_arm64 || ARCH_x86_64
+    _xtSecRelease(p);
+#endif
 }
 
 void _xtSecretWipe16(pointer p) : constantTime
 {
     ((u64*)p)[0] = (u64)0;
     ((u64*)p)[1] = (u64)0;
+#if ARCH_arm64 || ARCH_x86_64
+    _xtSecRelease(p);
+#endif
 }
 
 class Memory
@@ -129,7 +342,12 @@ class Memory
         else
             p = (pointer)new u8[count * stride];
         if (w != (xtSecretWipe_t*)0 && p != (pointer)0)
+            {
             _xtc_dealloc_set(p, (pointer)w);
+#if ARCH_arm64 || ARCH_x86_64
+            _xtSecRegister(p, count * stride);
+#endif
+            }
         return p;
     }
 
