@@ -1,4 +1,4 @@
-//xtc-na: x86_64, win64, wasm32, arm9, m68k, xt6502, arm64-linux — XPC is macOS's
+//xtc-na: x86_64, win64, wasm32, arm9, m68k, xt6502, arm64-linux, ios — XPC is macOS's (iOS has no listeners)
 // xpc_anonymous.xc — XPC through the declarations generated from the SDK's
 // header (XPC.xc, by c2xc --header). An anonymous listener in this process,
 // a connection to it through its endpoint, and messages both ways: a reply

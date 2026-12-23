@@ -1,4 +1,4 @@
-//xtc-na: xt6502, m68k, wasm32 — the in-process transport needs threads
+//xtc-na: xt6502, m68k, wasm32, arm9 — the in-process transport needs threads and a monotonic clock (RunLoop)
 // ipc_inprocess.xc — an :ipc protocol through the in-process transport
 // (private:docs/Design/ipc.md): the generated proxy, records and dispatcher,
 // asynchronous and blocking calls, every reply exactly once.
