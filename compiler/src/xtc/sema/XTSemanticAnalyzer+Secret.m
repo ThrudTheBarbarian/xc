@@ -23,7 +23,11 @@
 |*     result is not. The local is tainted all the same;
 |*   * outside a `:constantTime` function, a secret condition (if, while,
 |*     for, ?:, switch), array index or divisor is a -Wsecret-timing warning:
-|*     its timing can reveal the secret.
+|*     its timing can reveal the secret;
+|*   * a par block that holds a secret (a capture given a secret value, or a
+|*     `secret:` local in its body) is marked parHoldsSecret: it has no GPU
+|*     form (XTIRParCheck), and `:device(gpu)`, `gpus` or `all` on it is an
+|*     error.
 |*
 |* Taint is monotonic and follows the walk order (a loop is walked once).
 |* The self-hosted compiler has the same pass (Sema.xc, checkSecrets), and the
@@ -41,6 +45,8 @@
 @property(nonatomic) NSMutableDictionary<NSString*, NSString*>* parents; // class -> parent
 @property(nonatomic) NSMutableSet<NSString*>* globals;                   // secret globals
 @property(nonatomic) NSMutableSet<NSString*>* captures;                  // par block / block literal classes
+@property(nonatomic) NSMutableDictionary<NSString*, XTClassDeclNode*>* parBlocks; // name -> its par block class
+@property(nonatomic) NSMutableArray<XTClassDeclNode*>* parOrder;                // the par block classes, in order
 @property(nonatomic) NSMutableArray<NSMutableDictionary<NSString*, NSNumber*>*>* scopes;
 @property(nonatomic) NSMutableDictionary<NSString*, NSArray<NSNumber*>*>* params; // mangled -> secret per param
 @property(nonatomic, nullable) NSString* currentClass;
@@ -104,6 +110,11 @@ static NSArray<NSNumber*>* XTSecParamFlags(NSArray<XTParamNode*>* ps)
                 self.parents[c.className] = c.parentName;
             if (c.isParBlock || [c.className hasPrefix:@"BlkImpl$"])
                 [self.captures addObject:c.className];
+            if (c.isParBlock)
+                {
+                self.parBlocks[c.className] = c;
+                [self.parOrder addObject:c];
+                }
             for (XTVariableDeclNode* iv in c.ivars)
                 if (iv.isSecret && iv.varName)
                     [self.fields addObject:[NSString stringWithFormat:@"%@.%@", c.className, iv.varName]];
@@ -427,6 +438,8 @@ static BOOL XTSecIsFormatterName(NSString* n)
         BOOL s = [self isSecret:v.initialiser];
         for (XTASTNode* a in v.constructorArgs)
             s = s || [self isSecret:a];
+        if (v.isSecret && self.currentClass && self.parBlocks[self.currentClass])
+            self.parBlocks[self.currentClass].parHoldsSecret = YES;
         if (s && !v.isSecret && v.initialiser && XTSecIsValue(v.initialiser.resolvedType))
             [self warnCopyOf:v.initialiser into:[NSString stringWithFormat:@"'%@'", v.varName]];
         [self define:v.varName state:v.isSecret ? XTSecDeclared : s ? XTSecTainted : XTSecPlain];
@@ -564,6 +577,13 @@ static BOOL XTSecIsFormatterName(NSString* n)
         XTAssignExprNode* a = (XTAssignExprNode*)n;
         if ([self isSecret:a.rhs])
             {
+            // A par block's capture given a secret: the block holds one.
+            if ([a.lhs isKindOfClass:[XTMemberAccessNode class]])
+                {
+                NSString* pc = XTSecClassOf(((XTMemberAccessNode*)a.lhs).base.resolvedType);
+                if (pc && self.parBlocks[pc])
+                    self.parBlocks[pc].parHoldsSecret = YES;
+                }
             // A local already tainted was warned about when it was.
             BOOL already = NO;
             if ([a.lhs isKindOfClass:[XTIdentifierNode class]])
@@ -638,6 +658,25 @@ constantTime:(BOOL)constantTime
             self.currentClass = nil;
             }
         }
+    // A block that holds a secret runs on the CPU: a device it names is refused.
+    for (XTClassDeclNode* c in self.parOrder)
+        {
+        if (!c.parHoldsSecret)
+            continue;
+        for (XTMethodDeclNode* m in c.methods)
+            {
+            if (![m.methodName isEqualToString:@"defaultDevice"] || ![m.body isKindOfClass:[XTBlockNode class]])
+                continue;
+            XTASTNode* st = ((XTBlockNode*)m.body).statements.firstObject;
+            XTASTNode* v = [st isKindOfClass:[XTReturnNode class]] ? ((XTReturnNode*)st).values.firstObject : nil;
+            if ([v isKindOfClass:[XTLiteralIntNode class]] && ((XTLiteralIntNode*)v).intValue >= 2)
+                [self.analyzer.diagnostics
+                    emitError:@"this 'par' block holds a secret, which is never copied to a device, so it runs "
+                              @"on the CPU: ':device(gpu)', ':device(gpus)' and ':device(all)' cannot be kept; "
+                              @"write ':device(cpu)'"
+                           at:c.location];
+            }
+        }
     }
 
 @end
@@ -654,6 +693,8 @@ constantTime:(BOOL)constantTime
     c.globals = [NSMutableSet set];
     c.params = [NSMutableDictionary dictionary];
     c.captures = [NSMutableSet set];
+    c.parBlocks = [NSMutableDictionary dictionary];
+    c.parOrder = [NSMutableArray array];
     c.scopes = [NSMutableArray array];
     [c run:program];
     }

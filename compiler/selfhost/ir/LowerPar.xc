@@ -7197,6 +7197,15 @@ class ParMMScan
                 lostWhy.appendCString("' from a library, whose code has no GPU version");
                 }
             }
+        // A block that holds a secret (#1605) has no GPU form: a secret is
+        // never copied to a device. An array reduction's forms too. As the
+        // reference.
+        if (lostWhy == (String*)0 && !serialBlock)
+            {
+            Node* sd = (Node*)_classDecls.get((Hashable*)fcls);
+            if (sd != (Node*)0 && sd.hasSrc((u32)SRC_SECRET))
+                lostWhy = String.withCString("it holds a secret, and a secret is never copied to a device");
+            }
         bool noForms = serialBlock || lostWhy != (String*)0;
         _mWhy = lostWhy;
         String* mslText = _parMetal && !noForms ? parMslK(f, kfUse, kmod) : (String*)0;

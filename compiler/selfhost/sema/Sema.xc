@@ -47,6 +47,8 @@ class Sema
     Map* _secParents;   // class -> its parent
     Map* _secGlobals;   // name -> "1", the secret globals
     Map* _secCaptures;  // name -> "1", the par block and block literal classes
+    Map* _secPars;      // name -> its par block class
+    Array* _secParOrder; // the par block classes, in order
     Array* _secScopes;  // of Map (name -> "2" declared secret, "1" tainted, "0" neither); innermost last
     String* _secClass;  // the class whose methods are walked, or 0
     Map* _secParams;    // mangled name -> one '1' or '0' per parameter, secret or not
@@ -185,6 +187,8 @@ class Sema
         _secParents = new Map();
         _secGlobals = new Map();
         _secCaptures = new Map();
+        _secPars = new Map();
+        _secParOrder = new Array();
         _secScopes = new Array();
         _secClass = (String*)0;
         _secParams = new Map();
@@ -11682,6 +11686,11 @@ class Sema
                     _secParents.set((Hashable*)d.name(), (Object*)d.op());
                 if (d.hasFlag((u32)NF_PARBLOCK) || d.name().hasPrefix(String.withCString("BlkImpl$")))
                     _secCaptures.set((Hashable*)d.name(), (Object*)String.withCString("1"));
+                if (d.hasFlag((u32)NF_PARBLOCK))
+                    {
+                    _secPars.set((Hashable*)d.name(), (Object*)d);
+                    _secParOrder.add((Object*)d);
+                    }
                 for (u32 j = (u32)0; j < d.kidCount(); j = j + (u32)1)
                     {
                     Node* m = d.kid(j);
@@ -12031,6 +12040,9 @@ class Sema
             for (u32 i = (u32)0; i < n.kidCount(); i = i + (u32)1)
                 s = s || secExpr(n.kid(i));
             bool declared = n.hasSrc((u32)SRC_SECRET);
+            // A secret: local in a par block's body: the block holds a secret.
+            if (declared && _secClass != 0 && _secPars.get((Hashable*)_secClass) != 0)
+                ((Node*)_secPars.get((Hashable*)_secClass)).addSrc((u32)SRC_SECRET);
             if (s && !declared && n.kidCount() > (u32)0 && secIsValue(n.kid((u32)0).ty()))
                 secWarnCopy(n.kid((u32)0), secQuoted(n.name()));
             secDefine(n.name(), declared ? (u32)2 : s ? (u32)1 : (u32)0);
@@ -12118,6 +12130,14 @@ class Sema
                 {
                 if (n.kidCount() > (u32)1 && secExpr(n.kid((u32)1)))
                     {
+                    // A par block's capture given a secret: the block holds one.
+                    Node* lt = n.kid((u32)0);
+                    if (lt.kind() == (u16)nkMember && lt.kidCount() > (u32)0)
+                        {
+                        String* pc = secClassOf(lt.kid((u32)0).ty());
+                        if (pc != 0 && _secPars.get((Hashable*)pc) != 0)
+                            ((Node*)_secPars.get((Hashable*)pc)).addSrc((u32)SRC_SECRET);
+                        }
                     // A local already tainted was warned about when it was.
                     bool already = false;
                     if (n.kid((u32)0).kind() == (u16)nkIdent && n.kid((u32)0).name() != 0)
@@ -12198,6 +12218,29 @@ class Sema
                     if (d.kid(j).kind() == (u16)nkMethodDecl)
                         secBody(d.kid(j));
                 _secClass = (String*)0;
+                }
+            }
+        // A block that holds a secret runs on the CPU: a device it names is
+        // refused. As the reference.
+        for (u32 i = (u32)0; i < _secParOrder.count(); i = i + (u32)1)
+            {
+            Node* c = (Node*)_secParOrder.get(i);
+            if (!c.hasSrc((u32)SRC_SECRET))
+                continue;
+            for (u32 j = (u32)0; j < c.kidCount(); j = j + (u32)1)
+                {
+                Node* m = c.kid(j);
+                if (m.kind() != (u16)nkMethodDecl || m.name() == 0 || !_isOp(m.name(), "defaultDevice"))
+                    continue;
+                Node* body = (Node*)0;
+                for (u32 q = (u32)0; q < m.kidCount(); q = q + (u32)1)
+                    if (m.kid(q).kind() == (u16)nkBlock)
+                        body = m.kid(q);
+                if (body == 0 || body.kidCount() == (u32)0 || body.kid((u32)0).kind() != (u16)nkReturn || body.kid((u32)0).kidCount() == (u32)0)
+                    continue;
+                Node* v = body.kid((u32)0).kid((u32)0);
+                if (v.kind() == (u16)nkInt && v.num() >= (i64)2)
+                    _errorAt(String.withCString("this 'par' block holds a secret, which is never copied to a device, so it runs on the CPU: ':device(gpu)', ':device(gpus)' and ':device(all)' cannot be kept; write ':device(cpu)'"), c);
                 }
             }
         }

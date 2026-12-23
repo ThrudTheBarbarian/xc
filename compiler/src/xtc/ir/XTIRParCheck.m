@@ -4224,7 +4224,16 @@ static void narrowSubstAll(XTIRFunction* g, XTIRValueId from, XTIRValueId to)
         if (libCall)
             mslWhy = ptxWhy = wgslWhy = spvWhy = [NSString stringWithFormat:@"it calls '%@' from a library, whose code has "
                                                                             @"no GPU version", shownName(libCall)];
-        BOOL noForms = serialBlock || lost || f4Pass || tensorPass || transc || libCall;
+        // A block that holds a secret (#1605) has no GPU form: a secret is
+        // never copied to a device. An array reduction's forms too. Mirrored
+        // in the port.
+        NSString* secretWhy = !serialBlock && !lost && !f4Pass && !tensorPass && !transc && !libCall &&
+                                      classDecls[fcls].parHoldsSecret
+                                  ? @"it holds a secret, and a secret is never copied to a device"
+                                  : nil;
+        if (secretWhy)
+            mslWhy = ptxWhy = wgslWhy = spvWhy = secretWhy;
+        BOOL noForms = serialBlock || lost || f4Pass || tensorPass || transc || libCall || secretWhy;
         NSString* msl = gEmitsMetal && !noForms ? metalOf(&mslWhy) : nil;
         NSString* ptx = gEmitsPTX && !noForms ? ptxOf(&ptxWhy) : nil;
         NSString* wgsl = gEmitsWGSL && !noForms ? wgslOf(&wgslWhy) : nil;

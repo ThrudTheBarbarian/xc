@@ -252,6 +252,25 @@ such branches and checks, or without the branch (a mask instead of an `if`).
 A value that is public, such as a length, is written with
 `declassify(...)`; `-Wno-secret-timing` turns the warning off.
 
+### Secrets in par blocks
+
+A secret is never copied to a GPU or to a remote worker. A
+[`par`](/compiler/language/par/) block that holds one, because it reads or
+writes a secret array or value, or declares a `secret:` local, runs on the
+CPU only, wherever `auto`, `XC_PAR` or your settings would otherwise send it.
+The compiler says so with a `-Wpar-gpu` warning:
+
+```c
+par mix              // warning: this 'par' block runs on the CPU only,
+{                    // because it holds a secret
+    for (u32 i in 0..n)
+        out[i] = key[i] ^ pad[i];
+}
+```
+
+A block that holds a secret and names a GPU, `:device(gpu)`, `:device(gpus)`
+or `:device(all)`, is an error; write `:device(cpu)`, or nothing.
+
 ## Random bytes
 
 `SecureRandom` takes bytes from the operating system's random source, never

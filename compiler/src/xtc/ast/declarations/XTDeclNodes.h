@@ -644,6 +644,10 @@ typedef NS_ENUM(NSInteger, XTPlacement) {
 |* class of the program's own called ParImpl is never taken for one.
 \****************************************************************************/
 @property(nonatomic) BOOL isParBlock;
+// A par block that holds a secret (#1605): a capture given a secret value,
+// or a `secret:` local in its body. It has no GPU form (XTIRParCheck); set by
+// sema's secret check. As the port's SRC_SECRET on the class.
+@property(nonatomic) BOOL parHoldsSecret;
 // A par block's class: the fields holding tensors the enclosing function made
 // fresh (`T t = new tensor<…>(…)`, never assigned again, address never
 // taken), each its own storage (XTParser+Tensors.m, the par check).
