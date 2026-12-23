@@ -15,3 +15,11 @@
 #define OP_IMM 3
 #define XK_SIZE 99
 #define XTMM_SIZE 98 // an AMX tile register (tmm0-7), at a size no other operand has
+// Mnemonic numbers past X86Mnemonic (#154). Not enum members: an enum's
+// members are u8 constants to a compiler before #1874's fix, and the compiler
+// that builds this assembler may be such a one, so these are plain numbers.
+#define X86MN_VPMOVSXBD 300
+#define X86MN_VPMOVZXBD 301
+#define X86MN_PUNPCKHBW 302
+#define X86MN_PUNPCKLWD 303
+#define X86MN_PUNPCKHWD 304

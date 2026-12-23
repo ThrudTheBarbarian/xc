@@ -276,7 +276,7 @@ enum X86Mnemonic = {
     x86Vpslld, x86Vpsllq, x86Vpsllw, x86Vpsrad, x86Vpsraw, x86Vpsrld,
     x86Vpsrlq, x86Vpsrlw, x86Vshufps, x86Vsqrtpd, x86Vsqrtps, x86Vucomisd,
     x86Vucomiss, x86Vzeroupper, x86Xadd, x86Xchg, x86Xgetbv, x86Xor,
-    x86Xorpd, x86Xorps, x86Vpmovsxbd, x86Vpmovzxbd, x86Punpckhbw, x86Punpcklwd, x86Punpckhwd
+    x86Xorpd, x86Xorps
 };
 
 class X86Mn
@@ -378,8 +378,8 @@ class X86Mn
         X86Mn.def(x86Vucomiss, "vucomiss"); X86Mn.def(x86Vzeroupper, "vzeroupper"); X86Mn.def(x86Xadd, "xadd");
         X86Mn.def(x86Xchg, "xchg"); X86Mn.def(x86Xgetbv, "xgetbv"); X86Mn.def(x86Xor, "xor");
         X86Mn.def(x86Xorpd, "xorpd"); X86Mn.def(x86Xorps, "xorps");
-        X86Mn.def(x86Vpmovsxbd, "vpmovsxbd"); X86Mn.def(x86Vpmovzxbd, "vpmovzxbd");
-        X86Mn.def(x86Punpckhbw, "punpckhbw"); X86Mn.def(x86Punpcklwd, "punpcklwd"); X86Mn.def(x86Punpckhwd, "punpckhwd");
+        X86Mn.def((u16)X86MN_VPMOVSXBD, "vpmovsxbd"); X86Mn.def((u16)X86MN_VPMOVZXBD, "vpmovzxbd");
+        X86Mn.def((u16)X86MN_PUNPCKHBW, "punpckhbw"); X86Mn.def((u16)X86MN_PUNPCKLWD, "punpcklwd"); X86Mn.def((u16)X86MN_PUNPCKHWD, "punpckhwd");
         }
 
     // The number of a mnemonic, or x86Unknown for one no encoder tests.
@@ -3010,8 +3010,8 @@ class X86Mn
         else if (mc == x86Vpmovzxwd) { pp = 1; map = 2; ld = $33; }
         // i8/u8 lanes sign/zero-extended to dwords (the int8 matmul kernels,
         // #154): VEX.256.66.0F38 21 / 31.
-        else if (mc == x86Vpmovsxbd) { pp = 1; map = 2; ld = $21; }
-        else if (mc == x86Vpmovzxbd) { pp = 1; map = 2; ld = $31; }
+        else if (mc == (u16)X86MN_VPMOVSXBD) { pp = 1; map = 2; ld = $21; }
+        else if (mc == (u16)X86MN_VPMOVZXBD) { pp = 1; map = 2; ld = $31; }
         // The scalar compares, and the scalar moves to or from memory (a
         // register-to-register vmovss takes three operands, encVex128): what an
         // AVX function's scalar float code uses. As the reference.
@@ -3565,11 +3565,11 @@ class X86Mn
             return (u32)$6660;
         // The rest of the byte and word interleaves: the 4x16-byte transpose
         // that lays B out in k quads for vpdpbusd (#154).
-        if (mc == x86Punpckhbw)
+        if (mc == (u16)X86MN_PUNPCKHBW)
             return (u32)$6668;
-        if (mc == x86Punpcklwd)
+        if (mc == (u16)X86MN_PUNPCKLWD)
             return (u32)$6661;
-        if (mc == x86Punpckhwd)
+        if (mc == (u16)X86MN_PUNPCKHWD)
             return (u32)$6669;
         // The i16 multiply a widening product lowers to (vectorize_dot,
         // vectorize_widen_tail).
