@@ -245,7 +245,9 @@ static NSData *wrapBlob(uint32_t magic, NSData *body) {
     uint32_t codeLimit = csDataoff;                         // sig starts here
     if (codeLimit == 0 || codeLimit > flen) FAIL(@"bad code-signature offset");
     uint32_t nCodeSlots = (codeLimit + CS_PAGE - 1) / CS_PAGE;
-    NSString *teamId = teamIdFromCert(leafCertDer);        // nil for a self-signed cert
+    BOOL adhoc = leafCertDer == nil;                        // no identity: an ad hoc signature
+    uint32_t cdFlags = adhoc ? 0x2 : 0;                     // CS_ADHOC
+    NSString *teamId = adhoc ? nil : teamIdFromCert(leafCertDer);  // nil for a self-signed cert
 
     // ── special-slot blobs (requirements always; entitlements if given) ──
     NSData *reqBlob = wrapBlob(CSMAGIC_REQUIREMENTS,
@@ -272,7 +274,8 @@ static NSData *wrapBlob(uint32_t magic, NSData *body) {
 
     // ── size the signature: build a placeholder CMS to learn its exact length ──
     NSData *zeroHash = [NSMutableData dataWithLength:32];
-    NSData *cmsProbe = [XTCms signedDataForCodeDirectorySha256:zeroHash
+    NSData *cmsProbe = adhoc ? [NSData data]
+                             : [XTCms signedDataForCodeDirectorySha256:zeroHash
                              signerCertDer:leafCertDer chainDer:chainDer
                              keyModulus:modulus keyPrivateExponent:privateExponent
                              signingTime:signingTime];
@@ -283,7 +286,7 @@ static NSData *wrapBlob(uint32_t magic, NSData *body) {
     NSData *zeroCodeHashes = [NSMutableData dataWithLength:nCodeSlots * 32];
     NSData *cdProbe = [self codeDirectoryForIdentifier:identifier codeLimit:codeLimit
                             nCodeSlots:nCodeSlots execSegLimit:textFilesize
-                            special:specialHashes codeHashes:zeroCodeHashes flags:0 teamId:teamId];
+                            special:specialHashes codeHashes:zeroCodeHashes flags:cdFlags teamId:teamId];
 
     NSMutableArray<NSDictionary *> *probeList = [NSMutableArray array];
     [probeList addObject:@{@"slot": @(CSSLOT_CODEDIRECTORY), @"data": cdProbe}];
@@ -318,9 +321,10 @@ static NSData *wrapBlob(uint32_t magic, NSData *body) {
     // ── real CD, real CMS over its hash, final SuperBlob ──
     NSData *cd = [self codeDirectoryForIdentifier:identifier codeLimit:codeLimit
                        nCodeSlots:nCodeSlots execSegLimit:textFilesize
-                       special:specialHashes codeHashes:codeHashes flags:0 teamId:teamId];
+                       special:specialHashes codeHashes:codeHashes flags:cdFlags teamId:teamId];
     NSData *cdHash = [XTCrypto sha256:cd];
-    NSData *cms = [XTCms signedDataForCodeDirectorySha256:cdHash
+    NSData *cms = adhoc ? [NSData data]
+                        : [XTCms signedDataForCodeDirectorySha256:cdHash
                         signerCertDer:leafCertDer chainDer:chainDer
                         keyModulus:modulus keyPrivateExponent:privateExponent
                         signingTime:signingTime];
@@ -346,6 +350,41 @@ static NSData *wrapBlob(uint32_t magic, NSData *body) {
     // No trailing pad: the file ends at the signature (148).
     return out;
     #undef FAIL
+}
+
+static uint32_t be32at(const uint8_t *b, NSUInteger o) {
+    return ((uint32_t)b[o] << 24) | ((uint32_t)b[o + 1] << 16) | ((uint32_t)b[o + 2] << 8) | (uint32_t)b[o + 3];
+}
+
++ (nullable NSData*)cdhashOfMachO:(NSData*)machO {
+    const uint8_t *b = machO.bytes;
+    NSUInteger flen = machO.length;
+    if (flen < 32 || rd32le(b) != 0xFEEDFACF) return nil;
+    uint32_t ncmds = rd32le(b + 16);
+    NSUInteger p = 32;
+    for (uint32_t i = 0; i < ncmds && p + 16 <= flen; i++) {
+        uint32_t cmd = rd32le(b + p), csize = rd32le(b + p + 4);
+        if (csize < 8) return nil;
+        if (cmd == 0x1d) {
+            uint32_t off = rd32le(b + p + 8);
+            if ((NSUInteger)off + 12 > flen || be32at(b, off) != 0xfade0cc0) return nil;
+            uint32_t count = be32at(b, off + 8);
+            for (uint32_t k = 0; k < count; k++) {
+                NSUInteger e = (NSUInteger)off + 12 + (NSUInteger)k * 8;
+                if (e + 8 > flen) return nil;
+                if (be32at(b, e) != 0) continue;
+                NSUInteger at = (NSUInteger)off + be32at(b, e + 4);
+                if (at + 8 > flen || be32at(b, at) != 0xfade0c02) return nil;
+                uint32_t len = be32at(b, at + 4);
+                if (at + len > flen) return nil;
+                NSData *h = [XTCrypto sha256:[machO subdataWithRange:NSMakeRange(at, len)]];
+                return [h subdataWithRange:NSMakeRange(0, 20)];
+            }
+            return nil;
+        }
+        p += csize;
+    }
+    return nil;
 }
 
 @end

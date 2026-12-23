@@ -7,6 +7,7 @@
 //
 
 #import "XTCodeResources.h"
+#import "XTCodeSign.h"
 #import "XTCrypto.h"
 
 @implementation XTCodeResources
@@ -95,6 +96,15 @@ static NSDictionary* macRules2(void)
                                      macOS:(BOOL)mac
                                      error:(NSString* _Nullable* _Nullable)err
     {
+    return [self codeResourcesForBundle:bundleDir resources:resources nested:@[] macOS:mac error:err];
+    }
+
++ (nullable NSData*)codeResourcesForBundle:(NSString*)bundleDir
+                                 resources:(NSArray<NSString*>*)resources
+                                    nested:(NSArray<NSString*>*)nested
+                                     macOS:(BOOL)mac
+                                     error:(NSString* _Nullable* _Nullable)err
+    {
     NSMutableDictionary* files = [NSMutableDictionary dictionary];
     NSMutableDictionary* files2 = [NSMutableDictionary dictionary];
 
@@ -112,6 +122,23 @@ static NSDictionary* macRules2(void)
             files[rel] = [XTCrypto sha1:data]; // v1: SHA-1 (every file; on macOS Resources/ only)
         if (!omittedFromFiles2(rel))
             files2[rel] = @{@"hash2" : [XTCrypto sha256:data]}; // v2: SHA-256
+        }
+    for (NSString* rel in nested)
+        {
+        NSString* path = [bundleDir stringByAppendingPathComponent:rel];
+        NSData* data = [NSData dataWithContentsOfFile:path];
+        NSData* h = data ? [XTCodeSign cdhashOfMachO:data] : nil;
+        if (!h)
+            {
+            if (err)
+                *err = [NSString stringWithFormat:@"cannot read the code signature of '%@'", path];
+            return nil;
+            }
+        NSMutableString* hex = [NSMutableString string];
+        const uint8_t* hb = h.bytes;
+        for (NSUInteger i = 0; i < h.length; i++)
+            [hex appendFormat:@"%02x", hb[i]];
+        files2[rel] = @{@"cdhash" : h, @"requirement" : [NSString stringWithFormat:@"cdhash H\"%@\"", hex]};
         }
 
     NSDictionary* top = @{

@@ -29,14 +29,23 @@
 void usage(void)
     {
     Stdio.error(String.withCString(
-        "usage: xcc-sign --identity <identity.pem> [--entitlements <ent.plist>]\n"
+        "usage: xcc-sign (--identity <identity.pem> | --adhoc) [--entitlements <ent.plist>]\n"
         "                [--identifier <id>] [--info-plist <p>] [--code-resources <p>] <macho> [<out>]\n"
-        "       xcc-sign --seal-resources <app.dir> [--macos] --resource <rel>...\n"
+        "       xcc-sign --seal-resources <app.dir> [--macos] --resource <rel>... [--nested <rel>...]\n"
         "       xcc-sign --export-identity <name> -o <identity.pem>\n"
         "                [--keychain <path>] [--profile <mobileprovision>]  (macOS)\n"
         "       xcc-sign --fetch-identity -o <identity.pem> --passphrase <p>\n"
         "                --asc-issuer <id> --asc-key-id <kid> --asc-key <AuthKey.p8>\n"
         "                [--profile-name <substr>]   (Route 1: App Store Connect)\n"));
+    }
+
+// Lower-case hex.
+String* hexOf(Data* d)
+    {
+    String* o = new String();
+    for (u32 i = (u32)0; i < d.length(); i = i + (u32)1)
+        o.appendFormat("%02x", (u32)d.byteAt(i));
+    return o;
     }
 
 // `xcc-sign: <a><b><c>` on stderr.
@@ -93,6 +102,8 @@ void main(void)
     String* infoPlistPath = (String*)0;
     String* codeResourcesPath = (String*)0;
     Array* sealResources = new Array();
+    Array* sealNested = new Array();
+    bool adhoc = false;
     bool fetch = false;
     bool listCerts = false;
     u32 argc = Process.argumentCount();
@@ -146,6 +157,13 @@ void main(void)
             }
         else if (more && a.equals(String.withCString("--resource")))
             sealResources.add((Object*)v);
+        else if (more && a.equals(String.withCString("--nested")))
+            sealNested.add((Object*)v);       // signed code in the bundle, by its cdhash
+        else if (a.equals(String.withCString("--adhoc")))
+            {
+            adhoc = true;                     // no identity: an ad hoc signature
+            continue;
+            }
         else if (more && a.equals(String.withCString("--info-plist")))
             infoPlistPath = v;
         else if (more && a.equals(String.withCString("--code-resources")))
@@ -200,7 +218,23 @@ void main(void)
                 }
             contents.add((Object*)Bytes.fromData(d));
             }
-        String* cr = CodeRes.buildFor(sealResources, contents, sealMac);
+        Array* cdhashes = new Array();
+        Array* reqs = new Array();
+        for (u32 i = (u32)0; i < sealNested.count(); i = i + (u32)1)
+            {
+            String* p = joinPath(sealBundle, (String*)sealNested.get(i));
+            Data* d = Files.readData(p);
+            Data* h = d == (Data*)0 ? (Data*)0 : CodeSign.cdhashOf(Bytes.fromData(d));
+            if (h == (Data*)0)
+                {
+                say("cannot read the code signature of '", p, "'");
+                Process.exit((i32)1);
+                return;
+                }
+            cdhashes.add((Object*)h);
+            reqs.add((Object*)String.withFormat("cdhash H\"%s\"", hexOf(h).cString()));
+            }
+        String* cr = CodeRes.buildNested(sealResources, contents, sealMac, sealNested, cdhashes, reqs);
         String* csDir = joinPath(sealBundle, String.withCString("_CodeSignature"));
         Files.createDirectory(csDir);
         String* crPath = joinPath(csDir, String.withCString("CodeResources"));
@@ -291,7 +325,7 @@ void main(void)
 #endif
         }
 
-    if (identityPath == (String*)0 || inPath == (String*)0)
+    if ((identityPath == (String*)0 && !adhoc) || (identityPath != (String*)0 && adhoc) || inPath == (String*)0)
         {
         usage();
         Process.exit((i32)2);
@@ -301,19 +335,23 @@ void main(void)
         outPath = inPath;
     if (identifier == (String*)0)
         identifier = inPath.lastPathComponent();
-    String* pem = Files.readText(identityPath);
-    if (pem == (String*)0)
+    Identity* id = (Identity*)0;
+    if (!adhoc)
         {
-        say("cannot read identity '", identityPath, "'");
-        Process.exit((i32)1);
-        return;
-        }
-    Identity* id = Identity.fromPEM(pem, passphrase);
-    if (id.why() != (String*)0)
-        {
-        say("", id.why(), "");
-        Process.exit((i32)1);
-        return;
+        String* pem = Files.readText(identityPath);
+        if (pem == (String*)0)
+            {
+            say("cannot read identity '", identityPath, "'");
+            Process.exit((i32)1);
+            return;
+            }
+        id = Identity.fromPEM(pem, passphrase);
+        if (id.why() != (String*)0)
+            {
+            say("", id.why(), "");
+            Process.exit((i32)1);
+            return;
+            }
         }
     Data* md = Files.readData(inPath);
     if (md == (Data*)0)
@@ -322,7 +360,7 @@ void main(void)
         Process.exit((i32)1);
         return;
         }
-    Data* ent = id.entitlements();
+    Data* ent = id == (Identity*)0 ? (Data*)0 : id.entitlements();
     if (entPath != (String*)0)
         {
         Data* ed = Files.readData(entPath);

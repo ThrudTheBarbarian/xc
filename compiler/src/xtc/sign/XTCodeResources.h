@@ -34,6 +34,14 @@ NS_ASSUME_NONNULL_BEGIN
 + (nullable NSData*)codeResourcesForBundle:(NSString*)bundleDir
                                  resources:(NSArray<NSString*>*)resources
                                      error:(NSString* _Nullable* _Nullable)err;
+// The same with nested code (macOS: executables in Contents/MacOS/ beside the
+// main one), each sealed in files2 by its code directory hash and the
+// requirement `cdhash H"…"`, and left out of v1's files.
++ (nullable NSData*)codeResourcesForBundle:(NSString*)bundleDir
+                                 resources:(NSArray<NSString*>*)resources
+                                    nested:(NSArray<NSString*>*)nested
+                                     macOS:(BOOL)mac
+                                     error:(NSString* _Nullable* _Nullable)err;
 
 @end
 

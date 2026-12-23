@@ -1079,29 +1079,62 @@ class Bytes
     // are the ones codesign writes for a Mac app, verbatim (an ad-hoc
     // `codesign -s -` of a bundle with no resources, captured as the golden).
     // An empty dict is written `<dict/>`, as CoreFoundation does.
+    // Text for a plist <string>: &, < and > as entities.
+    static String* xmlText(String* v)
+        {
+        String* o = new String();
+        for (u32 i = (u32)0; i < v.byteLength(); i = i + (u32)1)
+            {
+            u8 c = v.byteAt(i);
+            if (c == (u8)'&') o.appendCString("&amp;");
+            else if (c == (u8)'<') o.appendCString("&lt;");
+            else if (c == (u8)'>') o.appendCString("&gt;");
+            else o.appendByte(c);
+            }
+        return o;
+        }
+
     static bool inMacFiles(String* n)
         {
         return n.hasPrefix(String.withCString("Resources/")) || n.equals(String.withCString("version.plist"));
         }
     static String* buildFor(Array* names, Array* contents, bool mac)
         {
-        Array* idx = CodeRes.sortedIndex(names);
+        return CodeRes.buildNested(names, contents, mac, new Array(), new Array(), new Array());
+        }
+
+    // buildFor with nested code (macOS: an executable in Contents/MacOS/
+    // beside the main one): each is recorded in files2 by its code directory
+    // hash (20 bytes) and a requirement, as codesign records nested code,
+    // and is left out of v1's files.
+    static String* buildNested(Array* names, Array* contents, bool mac, Array* nestedNames, Array* nestedCdhashes, Array* nestedReqs)
+        {
+        u32 plain = names.count();
+        Array* all = new Array();
+        for (u32 i = (u32)0; i < plain; i = i + (u32)1)
+            all.add(names.get(i));
+        for (u32 i = (u32)0; i < nestedNames.count(); i = i + (u32)1)
+            all.add(nestedNames.get(i));
+        Array* idx = CodeRes.sortedIndex(all);
         String* out = String.withCString("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n<dict>\n");
         u32 n1 = (u32)0;
         u32 n2 = (u32)0;
         for (u32 t = (u32)0; t < idx.count(); t = t + (u32)1)
             {
-            String* nm = (String*)names.get(((Number*)idx.get(t)).asU32());
-            if (!mac || CodeRes.inMacFiles(nm))
+            u32 i = ((Number*)idx.get(t)).asU32();
+            String* nm = (String*)all.get(i);
+            if (i < plain && (!mac || CodeRes.inMacFiles(nm)))
                 n1 = n1 + (u32)1;
-            if (!CodeRes.omit2(nm))
+            if (i >= plain || !CodeRes.omit2(nm))
                 n2 = n2 + (u32)1;
             }
         out.appendCString(n1 == (u32)0 ? "\t<key>files</key>\n\t<dict/>\n" : "\t<key>files</key>\n\t<dict>\n");
         for (u32 t = (u32)0; t < idx.count(); t = t + (u32)1)
             {
             u32 i = ((Number*)idx.get(t)).asU32();
-            String* nm = (String*)names.get(i);
+            if (i >= plain)
+                continue;
+            String* nm = (String*)all.get(i);
             if (mac && !CodeRes.inMacFiles(nm))
                 continue;
             Data* by = (Data*)contents.get(i);
@@ -1118,7 +1151,19 @@ class Bytes
         for (u32 t = (u32)0; t < idx.count(); t = t + (u32)1)
             {
             u32 i = ((Number*)idx.get(t)).asU32();
-            String* nm = (String*)names.get(i);
+            String* nm = (String*)all.get(i);
+            if (i >= plain)
+                {
+                u32 j = i - plain;
+                out.appendCString("\t\t<key>");
+                out.append(nm);
+                out.appendCString("</key>\n\t\t<dict>\n\t\t\t<key>cdhash</key>\n\t\t\t<data>\n\t\t\t");
+                out.append(Pem.base64Encode((Data*)nestedCdhashes.get(j)));
+                out.appendCString("\n\t\t\t</data>\n\t\t\t<key>requirement</key>\n\t\t\t<string>");
+                out.append(CodeRes.xmlText((String*)nestedReqs.get(j)));
+                out.appendCString("</string>\n\t\t</dict>\n");
+                continue;
+                }
             if (CodeRes.omit2(nm))
                 continue;
             Data* by = (Data*)contents.get(i);
@@ -1664,6 +1709,14 @@ class Bytes
     static Data* codeDirectory(String* ident, u32 codeLimit, u32 nCodeSlots, u32 execSegLimit,
                                 Array* specialSlots, Array* specialHashes, Data* codeHashes, String* teamId)
         {
+        return CodeSign.codeDirectoryFlags(ident, codeLimit, nCodeSlots, execSegLimit, specialSlots, specialHashes,
+                                           codeHashes, teamId, (u32)0);
+        }
+
+    // The same with the directory's flags: $2 (CS_ADHOC) for an ad hoc signature.
+    static Data* codeDirectoryFlags(String* ident, u32 codeLimit, u32 nCodeSlots, u32 execSegLimit,
+                                    Array* specialSlots, Array* specialHashes, Data* codeHashes, String* teamId, u32 flags)
+        {
         u32 hashSize = (u32)32;
         u32 idLen = ident.byteLength();
         u32 teamLen = teamId == (String*)0 ? (u32)0 : teamId.byteLength();
@@ -1685,7 +1738,7 @@ class Bytes
         Bytes.put32be(cd, (u32)$fade0c02);
         Bytes.put32be(cd, cdLength);
         Bytes.put32be(cd, (u32)$20400);
-        Bytes.put32be(cd, (u32)0); // flags
+        Bytes.put32be(cd, flags);
         Bytes.put32be(cd, hashOffset);
         Bytes.put32be(cd, identOffset);
         Bytes.put32be(cd, nSpecial);
@@ -1748,6 +1801,55 @@ class Bytes
             apkAppend(sb, (Data*)datas.get(i));
         return sb;
         }
+    // A signed Mach-O's code directory hash: the first 20 bytes of the
+    // SHA-256 of its CodeDirectory blob (slot 0), or 0 if it has none.
+    static Data* cdhashOf(Data* macho)
+        {
+        u32 flen = macho.length();
+        if (flen < (u32)32 || Bytes.rd32le(macho, (u32)0) != (u32)$FEEDFACF)
+            return (Data*)0;
+        u32 ncmds = Bytes.rd32le(macho, (u32)16);
+        u32 p = (u32)32;
+        for (u32 i = (u32)0; i < ncmds && p + (u32)16 <= flen; i = i + (u32)1)
+            {
+            u32 cmd = Bytes.rd32le(macho, p);
+            u32 csize = Bytes.rd32le(macho, p + (u32)4);
+            if (csize < (u32)8)
+                return (Data*)0;
+            if (cmd == (u32)$1d)
+                {
+                u32 off = Bytes.rd32le(macho, p + (u32)8);
+                if (off + (u32)12 > flen || CodeSign.be32(macho, off) != (u32)$fade0cc0)
+                    return (Data*)0;
+                u32 count = CodeSign.be32(macho, off + (u32)8);
+                for (u32 k = (u32)0; k < count; k = k + (u32)1)
+                    {
+                    u32 e = off + (u32)12 + k * (u32)8;
+                    if (e + (u32)8 > flen)
+                        return (Data*)0;
+                    if (CodeSign.be32(macho, e) != (u32)0)
+                        continue;
+                    u32 at = off + CodeSign.be32(macho, e + (u32)4);
+                    if (at + (u32)8 > flen || CodeSign.be32(macho, at) != (u32)$fade0c02)
+                        return (Data*)0;
+                    u32 len = CodeSign.be32(macho, at + (u32)4);
+                    if (at + len > flen)
+                        return (Data*)0;
+                    return Bytes.slice(Bytes.sha256(Bytes.slice(macho, at, len)), (u32)0, (u32)20);
+                    }
+                return (Data*)0;
+                }
+            p = p + csize;
+            }
+        return (Data*)0;
+        }
+
+    static u32 be32(Data* a, u32 o)
+        {
+        return (Bytes.at(a, o) << (u32)24) | (Bytes.at(a, o + (u32)1) << (u32)16)
+             | (Bytes.at(a, o + (u32)2) << (u32)8) | Bytes.at(a, o + (u32)3);
+        }
+
     static u32 roundUp(u32 v, u32 a)
         {
         return (v + a - (u32)1) & ~(a - (u32)1);
@@ -1806,7 +1908,11 @@ class Bytes
         if (codeLimit == (u32)0 || codeLimit > flen)
             return fail("bad code-signature offset");
         u32 nCodeSlots = (codeLimit + (u32)4095) / (u32)4096;
-        String* teamId = DerReader.teamId(id.leaf());
+        // No identity: an ad hoc signature (flags CS_ADHOC, no team, an empty
+        // CMS blob), which still binds Info.plist and the seal when given.
+        bool adhoc = id == (Identity*)0;
+        u32 cdFlags = adhoc ? (u32)2 : (u32)0;
+        String* teamId = adhoc ? (String*)0 : DerReader.teamId(id.leaf());
         Data* reqBody = new Data();
         Bytes.put32be(reqBody, (u32)0);
         Data* reqBlob = CodeSign.wrapBlob((u32)$fade0c01, reqBody);
@@ -1848,12 +1954,13 @@ class Bytes
             specialHashes.add((Object*)Bytes.sha256(codeResources));
             }
         // size the signature with a placeholder CMS and CD
-        Data* cmsProbe = Cms.signedData(Bytes.of((u32)32, (u32)0), id.leaf(), id.chain(), id.modulus(), id.privateExponent(), signingTime);
+        Data* cmsProbe = adhoc ? new Data()
+                               : Cms.signedData(Bytes.of((u32)32, (u32)0), id.leaf(), id.chain(), id.modulus(), id.privateExponent(), signingTime);
         if (cmsProbe == (Data*)0)
             return fail("CMS build failed (bad cert/key?)");
         Data* cmsProbeBlob = CodeSign.wrapBlob((u32)$fade0b01, cmsProbe);
-        Data* cdProbe = CodeSign.codeDirectory(identifier, codeLimit, nCodeSlots, textFilesize, specialSlots, specialHashes,
-                                                Bytes.of(nCodeSlots * (u32)32, (u32)0), teamId);
+        Data* cdProbe = CodeSign.codeDirectoryFlags(identifier, codeLimit, nCodeSlots, textFilesize, specialSlots, specialHashes,
+                                                    Bytes.of(nCodeSlots * (u32)32, (u32)0), teamId, cdFlags);
         Array* slots = new Array();
         Array* datas = new Array();
         slots.add((Object*)Number.withU32((u32)0));
@@ -1894,8 +2001,10 @@ class Bytes
             h.updateData(work, off, len);
             h.finaliseInto(codeHashes);
             }
-        Data* cd = CodeSign.codeDirectory(identifier, codeLimit, nCodeSlots, textFilesize, specialSlots, specialHashes, codeHashes, teamId);
-        Data* cms = Cms.signedData(Bytes.sha256(cd), id.leaf(), id.chain(), id.modulus(), id.privateExponent(), signingTime);
+        Data* cd = CodeSign.codeDirectoryFlags(identifier, codeLimit, nCodeSlots, textFilesize, specialSlots, specialHashes,
+                                               codeHashes, teamId, cdFlags);
+        Data* cms = adhoc ? new Data()
+                          : Cms.signedData(Bytes.sha256(cd), id.leaf(), id.chain(), id.modulus(), id.privateExponent(), signingTime);
         if (cms == (Data*)0)
             return fail("CMS build failed");
         datas.set((u32)0, (Object*)cd);

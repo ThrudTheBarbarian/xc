@@ -31,9 +31,9 @@
 static void usage(void)
     {
     fprintf(stderr,
-            "usage: xcc-sign --identity <identity.pem> [--entitlements <ent.plist>]\n"
+            "usage: xcc-sign (--identity <identity.pem> | --adhoc) [--entitlements <ent.plist>]\n"
             "                [--identifier <id>] [--info-plist <p>] [--code-resources <p>] <macho> [<out>]\n"
-            "       xcc-sign --seal-resources <app.dir> [--macos] --resource <rel>...\n"
+            "       xcc-sign --seal-resources <app.dir> [--macos] --resource <rel>... [--nested <rel>...]\n"
             "       xcc-sign --export-identity <name> -o <identity.pem>\n"
             "                [--keychain <path>] [--profile <mobileprovision>]  (macOS)\n"
             "       xcc-sign --fetch-identity -o <identity.pem> --passphrase <p>\n"
@@ -131,6 +131,8 @@ int main(int argc, const char* argv[])
         BOOL sealMac = NO;
         NSString *infoPlistPath = nil, *codeResourcesPath = nil;
         NSMutableArray<NSString*>* sealResources = [NSMutableArray array];
+        NSMutableArray<NSString*>* sealNested = [NSMutableArray array];
+        BOOL adhoc = NO;
         BOOL fetch = NO, listCerts = NO;
         for (int i = 1; i < argc; i++)
             {
@@ -169,6 +171,10 @@ int main(int argc, const char* argv[])
                 sealBundle = @(argv[++i]);
             else if ([a isEqualToString:@"--resource"] && i + 1 < argc)
                 [sealResources addObject:@(argv[++i])];
+            else if ([a isEqualToString:@"--nested"] && i + 1 < argc)
+                [sealNested addObject:@(argv[++i])];   // signed code in the bundle, by its cdhash
+            else if ([a isEqualToString:@"--adhoc"])
+                adhoc = YES;                           // no identity: an ad hoc signature
             else if ([a isEqualToString:@"--macos"])
                 sealMac = YES; // a macOS bundle's Contents/ (#1185)
             else if ([a isEqualToString:@"--info-plist"] && i + 1 < argc)
@@ -208,6 +214,7 @@ int main(int argc, const char* argv[])
             NSString* err = nil;
             NSData* cr = [XTCodeResources codeResourcesForBundle:sealBundle
                                                        resources:sealResources
+                                                          nested:sealNested
                                                            macOS:sealMac
                                                            error:&err];
             if (!cr)
@@ -324,7 +331,7 @@ int main(int argc, const char* argv[])
             fprintf(stderr, "xcc-sign: exported identity -> '%s'\n", oPath.UTF8String);
             return 0;
             }
-        if (!identityPath || !inPath)
+        if ((!identityPath && !adhoc) || (identityPath && adhoc) || !inPath)
             {
             usage();
             return 2;
@@ -334,18 +341,22 @@ int main(int argc, const char* argv[])
         if (!identifier)
             identifier = inPath.lastPathComponent;
 
-        NSData* pem = [NSData dataWithContentsOfFile:identityPath];
-        if (!pem)
-            {
-            fprintf(stderr, "xcc-sign: cannot read identity '%s'\n", identityPath.UTF8String);
-            return 1;
-            }
         NSString* err = nil;
-        XTIdentity* identity = [XTIdentity identityFromPEM:pem passphrase:passphrase error:&err];
-        if (!identity)
+        XTIdentity* identity = nil;
+        if (!adhoc)
             {
-            fprintf(stderr, "xcc-sign: %s\n", err.UTF8String);
-            return 1;
+            NSData* pem = [NSData dataWithContentsOfFile:identityPath];
+            if (!pem)
+                {
+                fprintf(stderr, "xcc-sign: cannot read identity '%s'\n", identityPath.UTF8String);
+                return 1;
+                }
+            identity = [XTIdentity identityFromPEM:pem passphrase:passphrase error:&err];
+            if (!identity)
+                {
+                fprintf(stderr, "xcc-sign: %s\n", err.UTF8String);
+                return 1;
+                }
             }
 
         NSData* macho = [NSData dataWithContentsOfFile:inPath];

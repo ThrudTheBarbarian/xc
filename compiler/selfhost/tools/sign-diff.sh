@@ -120,6 +120,72 @@ else
     skipped=$((skipped+1))
 fi
 
+# ── a macOS app with nested code, sealed and signed ad hoc ──
+# A helper executable in Contents/MacOS/ beside the main one and a plist in
+# Contents/Library/LaunchAgents/: --seal-resources --nested records the helper
+# by its code directory hash, and --adhoc signs the main executable over
+# Info.plist and the seal. Both signers must agree byte for byte, and
+# codesign --verify --deep --strict must accept the app.
+if [ "$(uname -s)" = Darwin ] && "$BIN/xcc" -q -o "$WORK/mmain" tests/fixtures/hello.xc >/dev/null 2>&1 \
+   && "$BIN/xcc" -q -o "$WORK/mhelp" tests/fixtures/hello.xc >/dev/null 2>&1; then
+    for side in ref port; do
+        c="$WORK/${side}m.app/Contents"; rm -rf "$WORK/${side}m.app"
+        mkdir -p "$c/MacOS" "$c/Library/LaunchAgents"
+        cp "$WORK/mmain" "$c/MacOS/main"; cp "$WORK/mhelp" "$c/MacOS/helper"
+        printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' \
+            '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">' \
+            '<plist version="1.0"><dict><key>CFBundleExecutable</key><string>main</string>' \
+            '<key>CFBundleIdentifier</key><string>org.compile-xc.nested</string>' \
+            '<key>CFBundlePackageType</key><string>APPL</string></dict></plist>' > "$c/Info.plist"
+        printf 'APPL????' > "$c/PkgInfo"
+        printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' \
+            '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">' \
+            '<plist version="1.0"><dict><key>Label</key><string>org.compile-xc.nested.helper</string>' \
+            '<key>BundleProgram</key><string>Contents/MacOS/helper</string></dict></plist>' \
+            > "$c/Library/LaunchAgents/org.compile-xc.nested.helper.plist"
+        SIGNER="$BIN/xcc-sign"; [ "$side" = port ] && SIGNER="$WORK/xtsign"
+        "$SIGNER" --seal-resources "$c" --macos --resource Info.plist --resource PkgInfo \
+            --resource Library/LaunchAgents/org.compile-xc.nested.helper.plist --nested MacOS/helper >/dev/null 2>&1
+        "$SIGNER" --adhoc --identifier org.compile-xc.nested --info-plist "$c/Info.plist" \
+            --code-resources "$c/_CodeSignature/CodeResources" "$c/MacOS/main" >/dev/null 2>&1
+    done
+    if cmp -s "$WORK/refm.app/Contents/_CodeSignature/CodeResources" "$WORK/portm.app/Contents/_CodeSignature/CodeResources"; then
+        pass=$((pass+1)); else fail=$((fail+1)); FAILED+=("nested CodeResources ref!=port"); fi
+    if cmp -s "$WORK/refm.app/Contents/MacOS/main" "$WORK/portm.app/Contents/MacOS/main"; then
+        pass=$((pass+1)); else fail=$((fail+1)); FAILED+=("nested ad hoc main ref!=port"); fi
+    if codesign --verify --deep --strict "$WORK/portm.app" > "$WORK/v.txt" 2>&1; then
+        pass=$((pass+1)); else fail=$((fail+1)); FAILED+=("nested app: codesign --verify --deep --strict: $(head -c 200 "$WORK/v.txt")"); fi
+    # The same with a developer identity (the self-signed one): the helper is
+    # signed with it first, then sealed by its new hash, then the main
+    # executable. codesign must read it; trust is not checked (a self-signed
+    # certificate has none).
+    for side in ref port; do
+        c="$WORK/${side}m.app/Contents"; SIGNER="$BIN/xcc-sign"; [ "$side" = port ] && SIGNER="$WORK/xtsign"
+        cp "$WORK/mmain" "$c/MacOS/main"; cp "$WORK/mhelp" "$c/MacOS/helper"
+        "$SIGNER" --identity "$WORK/self.pem" --identifier org.compile-xc.nested.helper "$c/MacOS/helper" >/dev/null 2>&1
+        "$SIGNER" --seal-resources "$c" --macos --resource Info.plist --resource PkgInfo \
+            --resource Library/LaunchAgents/org.compile-xc.nested.helper.plist --nested MacOS/helper >/dev/null 2>&1
+        "$SIGNER" --identity "$WORK/self.pem" --identifier org.compile-xc.nested --info-plist "$c/Info.plist" \
+            --code-resources "$c/_CodeSignature/CodeResources" "$c/MacOS/main" >/dev/null 2>&1
+    done
+    if cmp -s "$WORK/refm.app/Contents/_CodeSignature/CodeResources" "$WORK/portm.app/Contents/_CodeSignature/CodeResources" \
+       && cmp -s "$WORK/refm.app/Contents/MacOS/main" "$WORK/portm.app/Contents/MacOS/main" \
+       && cmp -s "$WORK/refm.app/Contents/MacOS/helper" "$WORK/portm.app/Contents/MacOS/helper"; then
+        pass=$((pass+1)); else fail=$((fail+1)); FAILED+=("nested developer-signed app ref!=port"); fi
+    # codesign --verify judges the certificate as well: with this self-signed
+    # one it refuses any binary on policy grounds, the helper alone included,
+    # so the app must be refused for the same reason and no other.
+    cp "$WORK/mhelp" "$WORK/alone"
+    "$WORK/xtsign" --identity "$WORK/self.pem" --identifier org.compile-xc.alone "$WORK/alone" >/dev/null 2>&1
+    codesign --verify --strict "$WORK/alone" > "$WORK/va.txt" 2>&1
+    codesign --verify --deep --strict "$WORK/portm.app" > "$WORK/vd.txt" 2>&1
+    why_alone=$(sed -n 's/^[^:]*: //p' "$WORK/va.txt" | head -1); why_app=$(sed -n 's/^[^:]*: //p' "$WORK/vd.txt" | head -1)
+    if [ -n "$why_alone" ] && [ "$why_alone" = "$why_app" ]; then
+        pass=$((pass+1)); else fail=$((fail+1)); FAILED+=("nested developer-signed app: codesign says \"$why_app\", a lone binary \"$why_alone\""); fi
+else
+    skipped=$((skipped+1))
+fi
+
 # ── the option and error surface, message for message ──
 # Each case runs through both signers; stdout, stderr and the exit code must
 # match. Cases that need a capability the port was built without are skipped.

@@ -89,6 +89,13 @@ Everything since 1.1.
   fails that call with `interrupted` and is started again by the next. New:
   `IPCRequirement.cdhash`, `IPCAgent`, `IPC.install` and `IPC.uninstall`. See
   [IPC](/compiler/api/ipc/#a-worker-of-its-own-on-macos).
+- **`xcc-sign` seals nested code and signs ad hoc** (#1792). `--seal-resources
+  … --nested <rel>` records another signed executable in the bundle (a helper
+  in `Contents/MacOS/`) by its code directory hash, as `codesign` records
+  nested code, and `--adhoc` re-signs an executable ad hoc over the bundle's
+  `Info.plist` and seal, with no identity. An app sealed this way passes
+  `codesign --verify --deep --strict`, and the system loads a service plist
+  from it.
 - **`XPC.xc`: XPC on macOS** (#1792). Generated from the system's
   `<xpc/xpc.h>`, as `Dispatch.xc` is, so connections, messages, endpoints and
   their constants are declared as the header has them, and every handler is
