@@ -12,6 +12,8 @@
 //   I7  nothing serving the name; a major version the worker does not have
 //   I8  a method an older worker lacks fails with unsupportedMethod; one
 //       whose signature changed without a major bump, signatureMismatch
+//   I9  IPC.status: a service this process serves is running; an unknown
+//       name is notInstalled
 #import "Foundation.xc"
 #import "IPC.xc"
 
@@ -133,5 +135,8 @@ i32 main(void)
     Calc_addReply* r11 = o.addWait((i32)3, (i32)4, (u32)0);
     Stdio.printf("I8 %s\nI8 %s\nI8 add %ld; peer %ld.%ld\n", msg(r9.error), msg(r10.error), r11.sum,
                  o.peerVersionMajor(), o.peerVersionMinor());
+    // I9
+    Stdio.printf("I9 %s, %s\n", IPCStatus.name(IPC.status(String.withCString("org.example.calc"))).cString(),
+                 IPCStatus.name(IPC.status(String.withCString("org.example.none"))).cString());
     return (i32)0;
     }
