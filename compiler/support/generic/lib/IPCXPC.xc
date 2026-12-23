@@ -92,6 +92,10 @@ class IPCXPCTransport : IPCTransport
     bool _helloDone;    // until then a dead connection means nothing serves the name
     bool _stale;        // the worker went away: the next call says hello again
     bool _probe;        // no requirement could be formed: only find out whether the name is served
+    // Calls sent and not yet answered, and an interruption waiting for them
+    // to fail first; under the connection's lock.
+    u32 _inflight;
+    bool _interruptWaits;
 
     static IPCXPCTransport* open(IPCConnection* c, String* name, String* req, bool probe)
         {
@@ -117,6 +121,16 @@ class IPCXPCTransport : IPCTransport
         if (ev == XPC_ERROR_CONNECTION_INTERRUPTED)
             {
             _stale = true;
+            if (_helloDone)
+                {
+                _owner._lock.lock();
+                bool now = _inflight == (u32)0;
+                if (!now)
+                    _interruptWaits = true;
+                _owner._lock.unlock();
+                if (now)
+                    _owner._interrupted();
+                }
             return;
             }
         if (!_helloDone)
@@ -192,6 +206,9 @@ class IPCXPCTransport : IPCTransport
             }
         IPCXPCTransport* t = self;
         bool hello = kind == IPCMessage.hello();
+        _owner._lock.lock();
+        _inflight = _inflight + (u32)1;
+        _owner._lock.unlock();
         xpc_connection_send_message_with_reply(_conn, msg, (pointer)0, block void(pointer reply) {
             if (xpc_get_type(reply) == XPC_TYPE_ERROR)
                 {
@@ -199,9 +216,23 @@ class IPCXPCTransport : IPCTransport
                 // first: the connection's own event can come later
                 if (reply == XPC_ERROR_CONNECTION_INTERRUPTED)
                     t._stale = true;
+                // The failed reply goes out while the call still counts as in
+                // flight, so an interruption seen meanwhile waits for it and
+                // onInterrupted always comes after.
                 done((Data*)0, (Error*)IPCXPC.error(reply, t._name, t._helloDone || !hello));
+                t._owner._lock.lock();
+                t._inflight = t._inflight - (u32)1;
+                bool fire = t._interruptWaits && t._inflight == (u32)0;
+                if (fire)
+                    t._interruptWaits = false;
+                t._owner._lock.unlock();
+                if (fire)
+                    t._owner._interrupted();
                 return;
                 }
+            t._owner._lock.lock();
+            t._inflight = t._inflight - (u32)1;
+            t._owner._lock.unlock();
             if (t._probe)
                 {
                 done((Data*)0, (Error*)IPCError.with(IPCError.authenticationFailed(), IPCXPC.noDefault(t._name)));
@@ -544,7 +575,13 @@ class IPCXPC
                 }
             if (req.byteLength() > (u32)0)
                 setReq(peer, req.cString());
+            IPCClient* who = IPCClient.make(xpc_connection_get_pid(peer), xpc_connection_get_euid(peer));
             xpc_connection_set_event_handler(peer, block void(pointer msg) {
+                if (msg == XPC_ERROR_CONNECTION_INVALID)
+                    {
+                    s._gone(who);
+                    return;
+                    }
                 IPCXPC._received(s, peer, msg);
             });
             xpc_connection_resume(peer);

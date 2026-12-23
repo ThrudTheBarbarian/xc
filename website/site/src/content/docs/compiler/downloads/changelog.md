@@ -48,6 +48,12 @@ Everything since 1.1.
 
 ### Added
 
+- **`IPC` connection events** (#1792). A client's
+  `IPC.connection(proxy).onInterrupted(block)` runs when the worker exits or
+  crashes, after the calls in flight have failed. A worker's
+  `IPC.onClientGone(name, block)` runs when a client goes away, with an
+  `IPCClient` (its `id()`, `pid()` and `euid()`). See
+  [IPC](/compiler/api/ipc/#onclientgone).
 - **`SharedBuffer`: large data through `IPC` in shared memory** (#1792). A
   `SharedBuffer` may be an argument or a reply value of an `:ipc` method. Its
   region goes beside the message: sending empties the sender's buffer, and the
