@@ -180,6 +180,8 @@ auto v = Vault.connect(String.withCString("org.example.vault"), nil);
   the worker's protocol version, at most the connection's default timeout.
 - A worker that crashes during a call fails that call with `interrupted`. The
   next call starts it again.
+- `IPC.exitWhenIdle(seconds)`, called in the worker, lets it exit once no
+  client has been connected for that long; the next client starts it again.
 - A program that serves a name but was not started by the system for it
   serves only in its own process.
 
@@ -287,6 +289,16 @@ SharedBuffer* mutableCopy(void)
 ```
 A region of `n` bytes, page-aligned and zero-filled; empty when the system has
 no memory for it. `mutableCopy()` is `copy()`. See [SharedBuffer](#sharedbuffer).
+
+### exitWhenIdle
+```c
+static void exitWhenIdle(u32 seconds)
+```
+In a worker the system started on demand: exit once no client has been
+connected, and no call or `onClientGone` block has been left to run, for
+`seconds`. The next client's first message starts it again. 0, the default,
+never exits. A program that serves only in its own process never exits for
+this.
 
 ### limits
 ```c

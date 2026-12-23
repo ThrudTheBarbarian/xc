@@ -27,6 +27,8 @@
 #   M12 limits over XPC: a call larger than the worker's limit fails with
 #       tooLarge and the worker carries on; one larger than the client's own
 #       limit is not sent
+#   M13 IPC.exitWhenIdle: the worker stays while a client is connected,
+#       exits once none is, and the next client starts it again
 #
 # Needs an arm64 macOS login session (launchctl's gui domain). XC is the
 # compiler (default bin/osx/xcc), run from compiler/.
@@ -117,6 +119,13 @@ expect install "installed" "$(run 30 install "$name" "$work/worker" old)"
 expect M3 "older: IPC: the worker's Calc is 1.1 and has no 'notes'
 older: IPC: 'echo' has a different signature in the worker
 older: add 11; peer 1.1" "$(run 30 older "$name")"
+expect install "installed" "$(run 30 install "$name" "$work/worker")"
+
+# M13: the worker exits when idle
+expect install "installed" "$(run 30 install "$name" "$work/worker" idle)"
+expect M13 "idle: kept while a client is connected: yes (none)
+idle: after the client left: installed
+idle: started again: yes (none)" "$(run 90 idle "$name")"
 expect install "installed" "$(run 30 install "$name" "$work/worker")"
 
 # M7: other code where the installed worker was; the recorded hash refuses it

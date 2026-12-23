@@ -6,7 +6,7 @@
 //     client older <name>                    client raw <name>
 //     client shm <name>                      client events <name>
 //     client gonecount <name>                client status <name>
-//     client limits <name>
+//     client limits <name>                   client idle <name>
 #import "Foundation.xc"
 #import "IPC.xc"
 #import "XPC.xc"
@@ -60,6 +60,34 @@ i32 main(void)
     if (mode.equals(String.withCString("status")))
         {
         Stdio.printf("status %s\n", IPCStatus.name(IPC.status(name)).cString());
+        return (i32)0;
+        }
+    if (mode.equals(String.withCString("idle")))
+        {
+        auto c = Calc.connect(name, nil);
+        auto p1 = c.pidWait((u32)0);
+        Thread.sleepMs((u32)3500);
+        auto p2 = c.pidWait((u32)0);
+        Stdio.printf("idle: kept while a client is connected: %s (%s)\n", p1.pid == p2.pid ? "yes" : "no", msg(p2.error));
+        IPC.connection(c).invalidate();
+        // The worker's limit is 2 s; wait for it to go, up to 30 s.
+        i32 st = IPC.status(name);
+        u32 waited = (u32)0;
+        while (st == IPCStatus.running() && waited < (u32)30000)
+            {
+            Thread.sleepMs((u32)250);
+            waited = waited + (u32)250;
+            st = IPC.status(name);
+            }
+        if (st == IPCStatus.running())
+            Stdio.printf("idle: after the client left: still running after 30 s (pid %d)\n", p1.pid);
+        else if (waited < (u32)1500)
+            Stdio.printf("idle: after the client left: %s too soon, after %u ms\n", IPCStatus.name(st).cString(), waited);
+        else
+            Stdio.printf("idle: after the client left: %s\n", IPCStatus.name(st).cString());
+        auto c2 = Calc.connect(name, nil);
+        auto p3 = c2.pidWait((u32)0);
+        Stdio.printf("idle: started again: %s (%s)\n", p3.pid != p1.pid && p3.pid > (i32)0 ? "yes" : "no", msg(p3.error));
         return (i32)0;
         }
     if (mode.equals(String.withCString("limits")))

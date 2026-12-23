@@ -1110,6 +1110,7 @@ class IPCStatus
     }
 
 class IPCXPC;
+class IPCIdle;
 
 // ── Serving and connecting ──────────────────────────────────────────────────
 
@@ -1135,6 +1136,17 @@ class IPC
         IPC._registry().set((Hashable*)name, (Object*)s);
 #if OS_macos
         IPCXPC.serve(s, clients);
+#endif
+        }
+
+    // A worker the system started on demand exits once no client has been
+    // connected, and no call or event has been left to run, for `seconds`;
+    // its next client starts it again. 0 (the default) never exits. A
+    // program that serves only in its own process never exits for this.
+    static void exitWhenIdle(u32 seconds)
+        {
+#if OS_macos
+        IPCIdle.shared().setLimit(seconds);
 #endif
         }
 

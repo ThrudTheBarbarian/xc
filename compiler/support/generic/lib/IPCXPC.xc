@@ -46,6 +46,7 @@ pointer dlopen(u8* path, i32 mode);
 pointer dlsym(pointer handle, u8* name);
 u32 geteuid(void);
 i32 unlink(u8* path);
+IPCIdle* _ipcx_idle;
 pointer popen(u8* cmd, u8* mode);
 i32 pclose(pointer f);
 u64 fread(u8* p, u64 size, u64 n, pointer f);
@@ -269,6 +270,81 @@ class IPCXPCTransport : IPCTransport
     void close(void)
         {
         xpc_connection_cancel(_conn);
+        }
+    }
+
+// When a worker the system started exits for IPC.exitWhenIdle: no client
+// connected and nothing queued for `limit` ms, measured on the monotonic
+// clock. Its thread wakes every 100 ms, which macOS may stretch to seconds
+// for an idle background job; the clock, not the wake-ups, decides. The
+// thread starts once both a limit is set and the worker serves.
+class IPCIdle
+    {
+    Mutex* _lock;
+    u32 _limitMs;       // 0: never
+    i64 _busyAt;        // ns: the last moment it had a client or work
+    i32 _clients;
+    i32 _pending;       // calls and events queued or running
+    bool _serving;
+    bool _started;
+
+    static IPCIdle* shared(void)
+        {
+        if (_ipcx_idle == (IPCIdle*)0)
+            {
+            IPCIdle* i = new IPCIdle();
+            i._lock = new Mutex();
+            i._busyAt = MonotonicClock.monotonicNanos();
+            _ipcx_idle = i;
+            }
+        return _ipcx_idle;
+        }
+
+    void setLimit(u32 seconds)
+        {
+        _lock.lock();
+        _limitMs = seconds * (u32)1000;
+        _busyAt = MonotonicClock.monotonicNanos();
+        _start();
+        _lock.unlock();
+        }
+
+    void serving(void)
+        {
+        _lock.lock();
+        _serving = true;
+        _start();
+        _lock.unlock();
+        }
+
+    void _start(void)
+        {
+        if (_started || !_serving || _limitMs == (u32)0)
+            return;
+        _started = true;
+        Thread* th = Thread.spawn(&self.run);
+        th.detach();
+        }
+
+    // Each under the lock, and each a moment of activity.
+    void clientIn(void)  { _lock.lock(); _clients = _clients + (i32)1; _busyAt = MonotonicClock.monotonicNanos(); _lock.unlock(); }
+    void clientOut(void) { _lock.lock(); _clients = _clients - (i32)1; _busyAt = MonotonicClock.monotonicNanos(); _lock.unlock(); }
+    void enter(void)     { _lock.lock(); _pending = _pending + (i32)1; _busyAt = MonotonicClock.monotonicNanos(); _lock.unlock(); }
+    void leave(void)     { _lock.lock(); _pending = _pending - (i32)1; _busyAt = MonotonicClock.monotonicNanos(); _lock.unlock(); }
+
+    void run(void)
+        {
+        while (true)
+            {
+            Thread.sleepMs((u32)100);
+            _lock.lock();
+            i64 now = MonotonicClock.monotonicNanos();
+            if (_limitMs == (u32)0 || _clients > (i32)0 || _pending > (i32)0)
+                _busyAt = now;
+            else if (now - _busyAt >= (i64)_limitMs * (i64)1000000)
+                Process.exit((i32)0);        // under the lock: no client is let in meanwhile
+            _lock.unlock();
+            }
         }
     }
 
@@ -579,10 +655,15 @@ class IPCXPC
             if (req.byteLength() > (u32)0)
                 setReq(peer, req.cString());
             IPCClient* who = IPCClient.make(xpc_connection_get_pid(peer), xpc_connection_get_euid(peer));
+            IPCIdle* idle = IPCIdle.shared();
+            idle.clientIn();
             xpc_connection_set_event_handler(peer, block void(pointer msg) {
                 if (msg == XPC_ERROR_CONNECTION_INVALID)
                     {
+                    idle.enter();
                     s._gone(who);
+                    s.queue.addBlock(block void(void) { idle.leave(); });
+                    idle.clientOut();
                     return;
                     }
                 IPCXPC._received(s, peer, msg);
@@ -590,6 +671,7 @@ class IPCXPC
             xpc_connection_resume(peer);
         });
         xpc_connection_resume(l);
+        IPCIdle.shared().serving();
         }
 
     // One message from a client.
@@ -626,10 +708,13 @@ class IPCXPC
         };
         u32 method = m.method;
         Data* payload = IPCPayload.limited(IPCXPC._withRegions(m.payload, regions), s.limits);
+        IPCIdle* idle = IPCIdle.shared();
+        idle.enter();
         s.queue.addBlock(block void(void) {
             IPCDispatch_t^ d = s.iface.dispatch;
             if (d)
                 d(s.impl, method, payload, r);
+            idle.leave();
         });
         }
 

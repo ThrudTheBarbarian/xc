@@ -48,6 +48,9 @@ Everything since 1.1.
 
 ### Added
 
+- **`IPC.exitWhenIdle`** (#1792). A worker the system starts on demand can
+  exit once it has had no client for a given time; the next client starts it
+  again. See [IPC](/compiler/api/ipc/#exitwhenidle).
 - **`IPC` size limits** (#1792). Each side of an `IPC` connection keeps a
   `CoderLimits`, `IPC.connection(proxy).limits()` in the client and
   `IPC.limits(name)` in the worker. A call or reply over a limit fails with

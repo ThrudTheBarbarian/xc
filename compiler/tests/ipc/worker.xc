@@ -1,10 +1,10 @@
 // worker.xc — the worker tests/ipc/macos.sh installs as a launchd job.
 //
-//     worker <name> [old]
+//     worker <name> [old|idle]
 //
 // launchd starts it with the first message for <name>. With "old" it serves
 // Calc as an earlier 1.1 would have: only `add`, and an `echo` whose
-// signature was different.
+// signature was different. With "idle" it exits after 2 s with no client.
 #import "Foundation.xc"
 #import "IPC.xc"
 #import "calc.xc"
@@ -73,6 +73,8 @@ i32 main(void)
         }
     IPC.serve(name, i, (Object*)new CalcImpl(), nil);
     IPC.limits(name).maxBytes = (u32)1048576;     // M12
+    if (Process.argument((u32)2).equals(String.withCString("idle")))
+        IPC.exitWhenIdle((u32)2);                   // M13
     IPC.onClientGone(name, block void(IPCClient* c) { gGone = gGone + (i32)1; });
     RunLoop.main().run();
     return (i32)0;
