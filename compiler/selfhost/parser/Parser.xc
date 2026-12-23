@@ -18335,8 +18335,10 @@ class Parser
             i16 prec = precOf(opType);
 
             if (opType == (u16)tokQuestion && prec >= minPrec) {
-                advance();
+                // Placed at its `?`, as a binary operator is at its operator
+                // (and as the reference places it): made before the advance.
                 Node* t = mk((u16)nkTernary);
+                advance();
                 Node* thenE = parseExpression();
                 expect((u16)tokColon);
                 Node* elseE = parseExprMinPrec(prec);

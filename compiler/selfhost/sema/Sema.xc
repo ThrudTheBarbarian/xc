@@ -11878,11 +11878,7 @@ class Sema
         String* m = String.withCString("a secret value is copied into ");
         m.append(what);
         m.appendCString(", which is not secret; declare it secret: or write declassify(...) around the value");
-        // A ?: is reported at its condition, as the reference does.
-        Node* at = secAsWritten(value);
-        while (at.kind() == (u16)nkTernary && at.kidCount() > (u32)0)
-            at = secAsWritten(at.kid((u32)0));
-        _warnAt(String.withCString("secret-copy"), m, at);
+        _warnAt(String.withCString("secret-copy"), m, secAsWritten(value));
         }
 
     String* secQuoted(String* name)

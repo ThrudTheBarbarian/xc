@@ -297,9 +297,6 @@ static BOOL XTSecIsValue(XTType* _Nullable t)
 
 - (void)warnCopyOf:(XTASTNode*)value into:(NSString*)what
     {
-    // A ?: is reported at its condition, the one place both readings agree on.
-    while ([value isKindOfClass:[XTTernaryExprNode class]] && ((XTTernaryExprNode*)value).condition)
-        value = ((XTTernaryExprNode*)value).condition;
     [self.analyzer.diagnostics
         emitWarning:[NSString stringWithFormat:@"a secret value is copied into %@, which is not secret; "
                                                @"declare it secret: or write declassify(...) around the value",
