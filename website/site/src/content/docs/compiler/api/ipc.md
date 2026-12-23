@@ -160,18 +160,29 @@ i32 main(void)
 The application installs it once, then connects as usual:
 
 ```c
-IPCAgent* a = IPCAgent.make(String.withCString("org.example.vault"),
-                            String.withCString("/Applications/Vault.app/Contents/MacOS/vaultd"));
+IPCService* a = IPCService.make(String.withCString("org.example.vault"),
+                                String.withCString("/Applications/Vault.app/Contents/MacOS/vaultd"));
 IPC.install(a);                                          // throws an IPCError
 auto v = Vault.connect(String.withCString("org.example.vault"), nil);
 ```
 
-- `IPC.install` writes a per-user launchd job
-  (`~/Library/LaunchAgents/<name>.plist`) and loads it. The system starts the
-  worker with the first message for its name; `a.arguments` are passed to it,
-  and `a.restartOnCrash` restarts it if it crashes. Installing again replaces
-  the earlier install. `IPC.uninstall(name)` stops it and removes what
-  `install` wrote.
+- In an app that carries the service's plist (on macOS 13 and later),
+  `IPC.install` registers it with the system's `SMAppService`: the plist
+  is in `Contents/Library/LaunchAgents/<name>.plist`, naming the worker
+  inside the app (`BundleProgram`) and the service's name (`MachServices`).
+  The app must be signed as a whole, with the worker and the plist sealed
+  in it (`codesign -s - --deep App.app`, or with a developer identity): the
+  system reads no plist from an app that is not.
+  A service of the whole machine, `a.scope(IPCScope.system())`, is in
+  `Contents/Library/LaunchDaemons/` and needs the administrator's approval
+  in Login Items: until then it is `needsApproval`. A system service is
+  installed only this way.
+- Otherwise `IPC.install` writes a per-user launchd job
+  (`~/Library/LaunchAgents/<name>.plist`) and loads it; `a.arguments` are
+  passed to the worker, and `a.restartOnCrash` restarts it if it crashes.
+- Either way the system starts the worker with the first message for its
+  name. Installing again replaces the earlier install. `IPC.uninstall(name)`
+  stops it and removes what `install` wrote, or unregisters it.
 - `IPC.status(name)` says whether it is installed and running, and
   `needsApproval` when the user has turned it off in System Settings > General
   > Login Items; `IPC.openApprovalSettings()` opens that page. Installing
@@ -267,12 +278,15 @@ SHA-256 of the key); on macOS one requirement may name one key.
 
 ### install
 ```c
-static void install(IPCAgent* a) throws
+static void install(IPCService* a) throws
 static void uninstall(String* name) throws
 ```
-Install a worker for this user, or remove it (macOS; elsewhere they throw
-`notInstalled`). `IPCAgent.make(name, executable)` takes an absolute path to a
-signed executable; xcc signs what it links.
+Install a worker, or remove it (macOS; elsewhere they throw `notInstalled`).
+`IPCService.make(name, executable)` takes an absolute path to a signed
+executable (xcc signs what it links); in an app that carries the service's
+plist, the plist names the worker instead. `scope(IPCScope.user())`, the
+default, or `scope(IPCScope.system())` says whose service it is; both return
+the service, so they chain.
 
 ### status
 ```c

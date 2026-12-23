@@ -1,6 +1,7 @@
 // client.xc — tests/ipc/macos.sh's client, one case per run:
 //
-//     client install <name> <worker> [old]   client uninstall <name>
+//     client install <name> <worker> [args]  client uninstall <name>
+//     client sysinstall <name> <worker>      (the system scope)
 //     client calls <name>                    client cdhash <name> <hex>
 //     client crash <name>                    client major <name>
 //     client older <name>                    client raw <name>
@@ -36,10 +37,26 @@ i32 main(void)
     String* name = Process.argument((u32)2);
     if (mode.equals(String.withCString("install")))
         {
-        IPCAgent* a = IPCAgent.make(name, Process.argument((u32)3));
+        IPCService* a = IPCService.make(name, Process.argument((u32)3));
         a.arguments.add((Object*)name);
         for (u32 k = (u32)4; k < Process.argumentCount(); k++)
             a.arguments.add((Object*)Process.argument(k));
+        try
+            {
+            IPC.install(a);
+            Stdio.printf("installed\n");
+            }
+        catch (IPCError e)
+            {
+            Stdio.printf("install: %s\n", msg((Error*)e));
+            return (i32)1;
+            }
+        return (i32)0;
+        }
+    if (mode.equals(String.withCString("sysinstall")))
+        {
+        IPCService* a = IPCService.make(name, Process.argument((u32)3)).scope(IPCScope.system());
+        a.arguments.add((Object*)name);
         try
             {
             IPC.install(a);

@@ -51,6 +51,7 @@ IPCIdle* _ipcx_idle;
 i32 proc_pidpath(i32 pid, u8* buf, u32 size);
 u8* mkdtemp(u8* template);
 i32 rmdir(u8* path);
+i32 getpid(void);
 pointer popen(u8* cmd, u8* mode);
 i32 pclose(pointer f);
 u64 fread(u8* p, u64 size, u64 n, pointer f);
@@ -285,6 +286,89 @@ class IPCXPCTransport : IPCTransport
     void close(void)
         {
         xpc_connection_cancel(_conn);
+        }
+    }
+
+typedef pointer IPCObjcName_t(u8* name);
+typedef pointer IPCSMMsg0_t(pointer obj, pointer sel);
+typedef pointer IPCSMMsgP_t(pointer obj, pointer sel, pointer a);
+typedef u8 IPCSMMsgErr_t(pointer obj, pointer sel, pointer* err);
+typedef i64 IPCSMMsgI_t(pointer obj, pointer sel);
+typedef u8* IPCSMMsgStr_t(pointer obj, pointer sel);
+
+// SMAppService (macOS 13 and later), looked up when first used (dlopen,
+// dlsym) so a program using IPC still starts on 11 and 12.
+class IPCSM
+    {
+    static pointer _send;
+    static IPCObjcName_t* _cls;
+    static IPCObjcName_t* _sel;
+    static pointer _class;
+
+    static bool start(void)
+        {
+        if (_class != (pointer)0)
+            return true;
+        if (dlopen("/System/Library/Frameworks/ServiceManagement.framework/ServiceManagement", (i32)2) == (pointer)0)
+            return false;
+        pointer any = (pointer)((i64)0 - (i64)2);       // RTLD_DEFAULT
+        _cls = (IPCObjcName_t*)dlsym(any, "objc_getClass");
+        _sel = (IPCObjcName_t*)dlsym(any, "sel_registerName");
+        _send = dlsym(any, "objc_msgSend");
+        if (_cls == (IPCObjcName_t*)0 || _sel == (IPCObjcName_t*)0 || _send == (pointer)0)
+            return false;
+        _class = _cls("SMAppService");
+        return _class != (pointer)0;
+        }
+
+    static pointer _str(String* s)
+        {
+        return ((IPCSMMsgP_t*)_send)(_cls("NSString"), _sel("stringWithUTF8String:"), (pointer)s.cString());
+        }
+
+    // The service for the plist <name>.plist in the app's
+    // Contents/Library/LaunchAgents (or LaunchDaemons for `daemon`).
+    static pointer service(String* name, bool daemon)
+        {
+        string m = daemon ? "daemonServiceWithPlistName:" : "agentServiceWithPlistName:";
+        return ((IPCSMMsgP_t*)_send)(_class, _sel(m), IPCSM._str(String.withFormat("%s.plist", name.cString())));
+        }
+
+    static String* _why(pointer err)
+        {
+        if (err == (pointer)0)
+            return String.withCString("for no reason the system gave");
+        pointer d = ((IPCSMMsg0_t*)_send)(err, _sel("localizedDescription"));
+        u8* c = d == (pointer)0 ? (u8*)0 : ((IPCSMMsgStr_t*)_send)(d, _sel("UTF8String"));
+        return c == (u8*)0 ? String.withCString("for no reason the system gave") : String.withCString(c);
+        }
+
+    // 0, or why not.
+    static String* add(pointer svc)
+        {
+        pointer err = (pointer)0;
+        if (((IPCSMMsgErr_t*)_send)(svc, _sel("registerAndReturnError:"), &err) != (u8)0)
+            return (String*)0;
+        return IPCSM._why(err);
+        }
+
+    static String* remove(pointer svc)
+        {
+        pointer err = (pointer)0;
+        if (((IPCSMMsgErr_t*)_send)(svc, _sel("unregisterAndReturnError:"), &err) != (u8)0)
+            return (String*)0;
+        return IPCSM._why(err);
+        }
+
+    // SMAppServiceStatus: 0 notRegistered, 1 enabled, 2 requiresApproval, 3 notFound.
+    static i64 status(pointer svc)
+        {
+        return ((IPCSMMsgI_t*)_send)(svc, _sel("status"));
+        }
+
+    static void openSettings(void)
+        {
+        ((IPCSMMsg0_t*)_send)(_class, _sel("openSystemSettingsLoginItems"));
         }
     }
 
@@ -810,7 +894,7 @@ class IPCXPC
 
     // Listen for `s` when launchd started this program as that service; a
     // program serving in its own process only does nothing more here.
-    static void serve(IPCService* s, IPCRequirement* clients)
+    static void serve(IPCServed* s, IPCRequirement* clients)
         {
         if (!Platform.env(String.withCString("XPC_SERVICE_NAME")).equals(s.name))
             return;
@@ -879,7 +963,7 @@ class IPCXPC
         }
 
     // One message from a client.
-    static void _received(IPCService* s, pointer peer, pointer msg, IPCClient* who)
+    static void _received(IPCServed* s, pointer peer, pointer msg, IPCClient* who)
         {
         if (xpc_get_type(msg) != XPC_TYPE_DICTIONARY)
             return;                             // the client went away
@@ -1058,10 +1142,100 @@ class IPCXPC
         return Process.run(String.withCString("/bin/launchctl"), args);
         }
 
-    static IPCError* install(IPCAgent* a)
+    // The .app this program runs from, or 0.
+    static String* _app(void)
+        {
+        String* me = IPCXPC.pathOfPid(getpid());
+        if (me == (String*)0)
+            return (String*)0;
+        u32 at = me.byteIndexOf(String.withCString(".app/Contents/MacOS/"));
+        return at == String.notFound() ? (String*)0 : me.substringBytes((u32)0, at + (u32)4);
+        }
+
+    // The plist the app carries for `name` (from --app-service, or
+    // --app-daemon for `daemon`), or 0.
+    static String* _appPlist(String* app, String* name, bool daemon)
+        {
+        if (app == (String*)0)
+            return (String*)0;
+        String* p = String.withFormat("%s/Contents/Library/%s/%s.plist", app.cString(),
+                                      daemon ? "LaunchDaemons" : "LaunchAgents", name.cString());
+        return Files.exists(p) ? p : (String*)0;
+        }
+
+    // The worker a bundled plist names (BundleProgram, relative to the app).
+    static String* _bundleProgram(String* plist, String* app)
+        {
+        String* t = Files.readText(plist);
+        if (t == (String*)0)
+            return (String*)0;
+        u32 k = t.byteIndexOf(String.withCString("<key>BundleProgram</key>"));
+        if (k == String.notFound())
+            return (String*)0;
+        u32 a = t.byteIndexOf(String.withCString("<string>"), k);
+        u32 b = a == String.notFound() ? String.notFound() : t.byteIndexOf(String.withCString("</string>"), a);
+        if (b == String.notFound())
+            return (String*)0;
+        return String.withFormat("%s/%s", app.cString(), t.substringBytes(a + (u32)8, b - a - (u32)8).cString());
+        }
+
+    // What IPC.install keeps for `name`: the worker's code directory hash and path.
+    static IPCError* _record(String* name, String* exe, String* h)
+        {
+        String* dir = IPCXPC._recordPath(name);
+        Files.createDirectory(dir);
+        String* rec = String.withFormat("%s/%s.cdhash", dir.cString(), name.cString());
+        if (!Files.writeText(rec, String.withFormat("%s\n", h.cString())))
+            return IPCError.with(IPCError.notInstalled(), String.withFormat("IPC.install: cannot write %s", rec.cString()));
+        String* recp = String.withFormat("%s/%s.path", dir.cString(), name.cString());
+        if (!Files.writeText(recp, String.withFormat("%s\n", exe.cString())))
+            return IPCError.with(IPCError.notInstalled(), String.withFormat("IPC.install: cannot write %s", recp.cString()));
+        return (IPCError*)0;
+        }
+
+    static void _unrecord(String* name)
+        {
+        String* dir = IPCXPC._recordPath(name);
+        unlink(String.withFormat("%s/%s.cdhash", dir.cString(), name.cString()).cString());
+        unlink(String.withFormat("%s/%s.path", dir.cString(), name.cString()).cString());
+        }
+
+    // Through SMAppService, for a service whose plist the app carries.
+    static IPCError* _installBundled(IPCService* a, String* app, String* plist)
+        {
+        String* exe = IPCXPC._bundleProgram(plist, app);
+        String* h = exe == (String*)0 ? (String*)0 : IPCXPC.cdhashOf(exe);
+        if (h == (String*)0 || h.byteLength() != (u32)40)
+            return IPCError.with(IPCError.notInstalled(),
+                String.withFormat("IPC.install: %s names no signed BundleProgram", plist.cString()));
+        IPCError* e = IPCXPC._record(a.name, exe, h);
+        if (e != (IPCError*)0)
+            return e;
+        pointer svc = IPCSM.service(a.name, a.isSystem());
+        String* why = IPCSM.add(svc);
+        // A service that waits for the user's (or the administrator's)
+        // approval is refused for now but registered: IPC.status says
+        // needsApproval, and installing asks nothing more of anyone.
+        if (why != (String*)0 && IPCSM.status(svc) == (i64)2)
+            return (IPCError*)0;
+        if (why != (String*)0)
+            return IPCError.with(IPCError.notInstalled(), String.withFormat("IPC.install: the system did not register '%s': %s",
+                                                                           a.name.cString(), why.cString()));
+        return (IPCError*)0;
+        }
+
+    static IPCError* install(IPCService* a)
         {
         if (!IPCXPC._nameOK(a.name))
             return IPCError.withC(IPCError.notInstalled(), "IPC.install: a name is letters, digits, '.', '-' and '_'");
+        String* app = IPCXPC._app();
+        String* bundled = IPCXPC._appPlist(app, a.name, a.isSystem());
+        if (bundled != (String*)0 && IPCSM.start())
+            return IPCXPC._installBundled(a, app, bundled);
+        if (a.isSystem())
+            return IPCError.with(IPCError.notInstalled(), String.withFormat(
+                "IPC.install: a system service is installed from an app built with --app-daemon %s=<worker>, on macOS 13 or later",
+                a.name.cString()));
         if (a.executable == (String*)0 || !a.executable.hasPrefix(String.withCString("/")) || !Files.exists(a.executable))
             return IPCError.withC(IPCError.notInstalled(), "IPC.install: the executable must be an absolute path to an existing file");
         String* h = IPCXPC.cdhashOf(a.executable);
@@ -1097,19 +1271,9 @@ class IPCXPC
             IPCXPC._launchctl("bootout", svc, (String*)0);
         if (!Files.writeText(plist, x))
             return IPCError.with(IPCError.notInstalled(), String.withFormat("IPC.install: cannot write %s", plist.cString()));
-        String* rec = IPCXPC._recordPath(a.name);
-        Files.createDirectory(rec);
-        rec.appendByte((u8)'/');
-        rec.append(a.name);
-        rec.appendCString(".cdhash");
-        if (!Files.writeText(rec, String.withFormat("%s\n", h.cString())))
-            return IPCError.with(IPCError.notInstalled(), String.withFormat("IPC.install: cannot write %s", rec.cString()));
-        String* recp = IPCXPC._recordPath(a.name);
-        recp.appendByte((u8)'/');
-        recp.append(a.name);
-        recp.appendCString(".path");
-        if (!Files.writeText(recp, String.withFormat("%s\n", a.executable.cString())))
-            return IPCError.with(IPCError.notInstalled(), String.withFormat("IPC.install: cannot write %s", recp.cString()));
+        IPCError* re = IPCXPC._record(a.name, a.executable, h);
+        if (re != (IPCError*)0)
+            return re;
         // A bootout finishes in the background: try the bootstrap for a while.
         i32 rc = (i32)0;
         for (u32 tries = (u32)0; tries < (u32)20; tries++)
@@ -1127,21 +1291,29 @@ class IPCXPC
         {
         if (!IPCXPC._nameOK(name))
             return IPCError.withC(IPCError.notInstalled(), "IPC.uninstall: a name is letters, digits, '.', '-' and '_'");
+        String* app = IPCXPC._app();
+        for (u32 d = (u32)0; d < (u32)2; d++)
+            {
+            bool daemon = d == (u32)1;
+            if (IPCXPC._appPlist(app, name, daemon) == (String*)0 || !IPCSM.start())
+                continue;
+            pointer svc = IPCSM.service(name, daemon);
+            i64 st = IPCSM.status(svc);
+            if (st != (i64)1 && st != (i64)2)
+                continue;
+            String* why = IPCSM.remove(svc);
+            if (why != (String*)0)
+                return IPCError.with(IPCError.notInstalled(), String.withFormat("IPC.uninstall: the system did not unregister '%s': %s",
+                                                                               name.cString(), why.cString()));
+            IPCXPC._unrecord(name);
+            return (IPCError*)0;
+            }
         String* plist = IPCXPC._plistPath(name);
         if (!Files.exists(plist))
             return IPCError.with(IPCError.notInstalled(), String.withFormat("IPC.uninstall: '%s' is not installed", name.cString()));
         IPCXPC._launchctl("bootout", String.withFormat("%s/%s", IPCXPC._domain().cString(), name.cString()), (String*)0);
         unlink(plist.cString());
-        String* rec = IPCXPC._recordPath(name);
-        rec.appendByte((u8)'/');
-        rec.append(name);
-        rec.appendCString(".cdhash");
-        unlink(rec.cString());
-        String* recp = IPCXPC._recordPath(name);
-        recp.appendByte((u8)'/');
-        recp.append(name);
-        recp.appendCString(".path");
-        unlink(recp.cString());
+        IPCXPC._unrecord(name);
         return (IPCError*)0;
         }
 
@@ -1184,9 +1356,36 @@ class IPCXPC
     // needsApproval when the user has turned it off (launchd lists it as
     // disabled, which is what Login Items' switch does); running when launchd
     // has a process for it; else installed.
+    // Whether launchd has a process for `name` in `domain`.
+    static bool _hasProcess(String* domain, String* name)
+        {
+        i32 rc = (i32)0;
+        String* out = IPCXPC._output(String.withFormat("/bin/launchctl print %s/%s 2>/dev/null", domain.cString(), name.cString()), &rc);
+        if (out == (String*)0 || rc != (i32)0)
+            return false;
+        String* st = IPCXPC._field(out, "state");
+        return IPCXPC._field(out, "pid") != (String*)0 || (st != (String*)0 && st.equals(String.withCString("running")));
+        }
+
     static i32 status(String* name)
         {
-        if (name == (String*)0 || !IPCXPC._nameOK(name) || !Files.exists(IPCXPC._plistPath(name)))
+        if (name == (String*)0 || !IPCXPC._nameOK(name))
+            return IPCStatus.notInstalled();
+        // A service the app carries, as SMAppService sees it.
+        String* app = IPCXPC._app();
+        for (u32 d = (u32)0; d < (u32)2; d++)
+            {
+            bool daemon = d == (u32)1;
+            if (IPCXPC._appPlist(app, name, daemon) == (String*)0 || !IPCSM.start())
+                continue;
+            i64 st = IPCSM.status(IPCSM.service(name, daemon));
+            if (st == (i64)2)
+                return IPCStatus.needsApproval();
+            if (st == (i64)1)
+                return IPCXPC._hasProcess(daemon ? String.withCString("system") : IPCXPC._domain(), name)
+                       ? IPCStatus.running() : IPCStatus.installed();
+            }
+        if (!Files.exists(IPCXPC._plistPath(name)))
             return IPCStatus.notInstalled();
         i32 rc = (i32)0;
         String* dis = IPCXPC._output(String.withFormat("/bin/launchctl print-disabled %s 2>/dev/null", IPCXPC._domain().cString()), &rc);
@@ -1204,6 +1403,11 @@ class IPCXPC
 
     static bool openApprovalSettings(void)
         {
+        if (IPCSM.start())
+            {
+            IPCSM.openSettings();
+            return true;
+            }
         Array* args = new Array();
         args.add((Object*)String.withCString("x-apple.systempreferences:com.apple.LoginItems-Settings.extension"));
         return Process.run(String.withCString("/usr/bin/open"), args) == (i32)0;

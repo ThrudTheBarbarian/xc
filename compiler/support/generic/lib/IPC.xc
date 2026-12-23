@@ -522,7 +522,7 @@ class IPCPending
     }
 
 IPCTimer* _ipc_timer;       // made by the first connect
-Map* _ipc_services;         // name -> IPCService, in this process
+Map* _ipc_services;         // name -> IPCServed, in this process
 ThreadLocal* _ipc_peer;     // the IPCClient whose call this thread runs
 
 // The one thread that ends blocking waits at their deadlines. It sleeps on
@@ -691,7 +691,7 @@ class IPCClient
         }
     }
 
-class IPCService
+class IPCServed
     {
     String* name;
     IPCInterface* iface;
@@ -729,7 +729,7 @@ class IPCTransport
 // queue and its replier answers the connection directly.
 class IPCLocalTransport : IPCTransport
     {
-    IPCService* _svc;
+    IPCServed* _svc;
     IPCClient* _client;
     bool _closed;
 
@@ -743,7 +743,7 @@ class IPCLocalTransport : IPCTransport
 
     void send(IPCConnection* c, IPCPending* p, u16 kind, Data* payload)
         {
-        IPCService* svc = _svc;
+        IPCServed* svc = _svc;
         IPCReplier* r = new IPCReplier();
         r._wantsReply = p.hasDone;
         r._limits = svc.limits;
@@ -1069,31 +1069,57 @@ class IPCProxy
 
 // ── Installing a worker ─────────────────────────────────────────────────────
 //
-//     IPCAgent* a = IPCAgent.make(String.withCString("org.example.vault"),
-//                                 String.withCString("/Applications/Vault.app/Contents/MacOS/vaultd"));
+//     IPCService* a = IPCService.make(String.withCString("org.example.vault"),
+//                                     String.withCString("/Applications/Vault.app/Contents/MacOS/vaultd"));
 //     IPC.install(a);          // throws an IPCError; replaces an earlier install
 //     IPC.uninstall(a.name);
 //
 // The worker runs on demand: the platform starts it with the first message
-// for its name, and it calls IPC.serve with that name. macOS: a per-user
-// launchd job (~/Library/LaunchAgents/<name>.plist, `launchctl bootstrap
-// gui/<uid>`), and the worker's code directory hash is recorded, so a client
-// that is not team-signed can require exactly that worker (ipc.md §5.1).
-class IPCAgent
+// for its name, and it calls IPC.serve with that name. macOS 13 and later,
+// in an app built with --app-service (or --app-daemon for the system
+// scope): SMAppService registers the plist the app carries. Otherwise, per
+// user: a launchd job (~/Library/LaunchAgents/<name>.plist, `launchctl
+// bootstrap gui/<uid>`). Either way the worker's code directory hash is
+// recorded, so a client that is not team-signed can require exactly that
+// worker (ipc.md §5.1).
+
+// Whose a service is: this user's (the default), or the whole machine's,
+// which needs the administrator's approval.
+class IPCScope
+    {
+    bool _system;
+
+    static IPCScope* user(void)   { return new IPCScope(); }
+    static IPCScope* system(void) { IPCScope* s = new IPCScope(); s._system = true; return s; }
+    bool isSystem(void)           { return _system; }
+    }
+
+class IPCService
     {
     String* name;
-    String* executable;     // an absolute path
+    String* executable;     // an absolute path; in an app with the service's plist, the plist says
     Array* arguments;       // String, after the executable's own name
     bool restartOnCrash;
+    IPCScope* _scope;
 
-    static IPCAgent* make(String* name, String* executable)
+    static IPCService* make(String* name, String* executable)
         {
-        IPCAgent* a = new IPCAgent();
+        IPCService* a = new IPCService();
         a.name = name;
         a.executable = executable;
         a.arguments = new Array();
+        a._scope = IPCScope.user();
         return a;
         }
+
+    // This service with scope `s`; for chaining.
+    IPCService* scope(IPCScope* s)
+        {
+        _scope = s != (IPCScope*)0 ? s : IPCScope.user();
+        return self;
+        }
+
+    bool isSystem(void) { return _scope.isSystem(); }
     }
 
 // What IPC.status(name) says about a worker.
@@ -1131,7 +1157,7 @@ class IPC
     // `name`. `clients` is what a client must be (nil: the default, ipc.md §5.1).
     static void serve(String* name, IPCInterface* iface, Object* impl, IPCRequirement* clients)
         {
-        IPCService* s = new IPCService();
+        IPCServed* s = new IPCServed();
         s.name = name;
         s.iface = iface;
         s.impl = impl;
@@ -1161,8 +1187,8 @@ class IPC
     // with tooLarge and the worker carries on; so does a larger reply.
     static CoderLimits* limits(String* name)
         {
-        IPCService* s = (IPCService* ?)IPC._registry().get((Hashable*)name);
-        return s == (IPCService*)0 ? (CoderLimits*)0 : s.limits;
+        IPCServed* s = (IPCServed* ?)IPC._registry().get((Hashable*)name);
+        return s == (IPCServed*)0 ? (CoderLimits*)0 : s.limits;
         }
 
     // Run `f` on the worker's queue when a client of `name` goes away (its
@@ -1170,8 +1196,8 @@ class IPC
     // queued. Call it after IPC.serve.
     static void onClientGone(String* name, block f void(IPCClient* c))
         {
-        IPCService* s = (IPCService* ?)IPC._registry().get((Hashable*)name);
-        if (s == (IPCService*)0)
+        IPCServed* s = (IPCServed* ?)IPC._registry().get((Hashable*)name);
+        if (s == (IPCServed*)0)
             return;
         s.onGone = f;
         s.hasOnGone = true;
@@ -1198,8 +1224,8 @@ class IPC
         c._peerMajor = iface.major;
         c._peerHashes = new Array();
         c._transport = new IPCTransport();
-        IPCService* s = (IPCService* ?)IPC._registry().get((Hashable*)name);
-        if (s != (IPCService*)0)
+        IPCServed* s = (IPCServed* ?)IPC._registry().get((Hashable*)name);
+        if (s != (IPCServed*)0)
             {
             IPCLocalTransport* t = new IPCLocalTransport();
             t._svc = s;
@@ -1223,7 +1249,7 @@ class IPC
 
     // Install `a` for this user; an earlier install of the same name is
     // replaced. Throws an IPCError with the reason.
-    static void install(IPCAgent* a) throws
+    static void install(IPCService* a) throws
         {
 #if OS_macos
         IPCError* e = IPCXPC.install(a);

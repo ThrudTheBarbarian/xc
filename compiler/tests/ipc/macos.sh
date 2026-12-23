@@ -36,6 +36,12 @@
 #       key: a client in such a bundle, one outside any bundle, (a) one whose
 #       file is replaced by other signed code after it started, and (b) one
 #       that execs into a program outside the bundle after a call
+#   M16 SMAppService, from an app that carries its services' plists: a
+#       per-user service registers, runs on the first call and unregisters;
+#       a system service registers as needsApproval and unregisters; a
+#       system service from outside an app is refused with the reason
+#       (fixed names, so the system's list of background items keeps one
+#       entry each from this test)
 #
 # Needs an arm64 macOS login session (launchctl's gui domain). XC is the
 # compiler (default bin/osx/xcc), run from compiler/.
@@ -48,10 +54,15 @@ launchctl print "gui/$(id -u)" >/dev/null 2>&1 || { echo "== ipc-macos: skipped 
 work=$(mktemp -d /tmp/xc-ipc.XXXXXX)
 name="org.compile-xc.test.ipc$$"
 appr="org.compile-xc.test.ipc-approval"
+sm="org.compile-xc.test.ipc-app"
 cleanup() {
     [ -x "$work/client" ] && "$work/client" uninstall "$name" >/dev/null 2>&1
     launchctl enable "gui/$(id -u)/$appr" >/dev/null 2>&1
     [ -x "$work/client" ] && "$work/client" uninstall "$appr" >/dev/null 2>&1
+    if [ -x "$work/T.app/Contents/MacOS/client" ]; then
+        "$work/T.app/Contents/MacOS/client" uninstall "$sm" >/dev/null 2>&1
+        "$work/T.app/Contents/MacOS/client" uninstall "${sm}d" >/dev/null 2>&1
+    fi
     rm -rf "$work"
 }
 trap cleanup EXIT
@@ -183,5 +194,50 @@ expect M11 "status installed" "$(run 30 status "$appr")"
 expect uninstall "uninstalled" "$(run 30 uninstall "$appr")"
 expect M8 "none: IPC: nothing serves '$name'
 none: IPC: nothing serves '$name'" "$(run 30 none "$name")"
+
+# M16: SMAppService (macOS 13 and later)
+if [ "$(sw_vers -productVersion | cut -d. -f1)" -ge 13 ]; then
+    app="$work/T.app"
+    mkdir -p "$app/Contents/MacOS" "$app/Contents/Library/LaunchAgents" "$app/Contents/Library/LaunchDaemons"
+    cp "$work/client" "$work/worker" "$app/Contents/MacOS/"
+    printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' \
+        '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">' \
+        '<plist version="1.0"><dict><key>CFBundleIdentifier</key><string>org.compile-xc.test.ipcapp</string>' \
+        '<key>CFBundleExecutable</key><string>client</string><key>CFBundlePackageType</key><string>APPL</string></dict></plist>' \
+        > "$app/Contents/Info.plist"
+    for s in "$sm:LaunchAgents" "${sm}d:LaunchDaemons"; do
+        n=${s%%:*}; d=${s#*:}
+        printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' \
+            '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">' \
+            "<plist version=\"1.0\"><dict><key>Label</key><string>$n</string>" \
+            '<key>BundleProgram</key><string>Contents/MacOS/worker</string>' \
+            "<key>ProgramArguments</key><array><string>Contents/MacOS/worker</string><string>$n</string></array>" \
+            "<key>MachServices</key><dict><key>$n</key><true/></dict></dict></plist>" > "$app/Contents/Library/$d/$n.plist"
+    done
+    codesign -s - --force --deep "$app" >/dev/null 2>&1
+    ac=$app/Contents/MacOS/client
+    inapp() { perl -e 'alarm shift; exec @ARGV' "$1" "$ac" "${@:2}" 2>&1; }
+    expect M16 "status notInstalled
+installed" "$(inapp 30 status "$sm"; inapp 30 install "$sm" /unused)"
+    # The system may hold a per-user service for the user's approval (it
+    # does after the same item has been registered often); then the call
+    # cannot be made, and the run says so.
+    st=$(inapp 30 status "$sm")
+    if [ "$st" = "status needsApproval" ]; then
+        echo "M16 note: the system holds the per-user service for approval; its call is not checked this run"
+    else
+        expect M16 "status installed" "$st"
+        expect M16 "add 42 (none)
+status running" "$(inapp 60 calls "$sm" | head -1; inapp 30 status "$sm")"
+    fi
+    expect M16 "uninstalled
+status notInstalled" "$(inapp 30 uninstall "$sm"; inapp 30 status "$sm")"
+    expect M16 "installed
+status needsApproval
+uninstalled
+status notInstalled" "$(inapp 30 sysinstall "${sm}d" /unused; inapp 30 status "${sm}d"; inapp 30 uninstall "${sm}d"; inapp 30 status "${sm}d")"
+    expect M16 "install: IPC.install: a system service is installed from an app built with --app-daemon ${sm}d=<worker>, on macOS 13 or later" \
+           "$(run 30 sysinstall "${sm}d" /unused)"
+fi
 
 [ $fail = 0 ] && echo "== ipc-macos: OK ==" || { echo "== ipc-macos: FAILED =="; exit 1; }

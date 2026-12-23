@@ -48,6 +48,11 @@ Everything since 1.1.
 
 ### Added
 
+- **`IPC.install` through `SMAppService`** (#1792). On macOS 13 and later, an
+  app that carries a service's plist in `Contents/Library/LaunchAgents` (or
+  `LaunchDaemons`, for `scope(IPCScope.system())`) registers it with the
+  system; `IPC.status` reports what the system says, `needsApproval`
+  included. See [IPC](/compiler/api/ipc/#install).
 - **`IPCRequirement.publisher` on macOS** (#1792). A worker or a client can be
   required to be the code a signed bundle with a given key lists. A client a
   worker refuses now gets `authenticationFailed` with that reason at once,
@@ -92,7 +97,7 @@ Everything since 1.1.
   team-signed, exactly the worker it installed. A connection begins with a
   hello that compares the two versions, and a worker that crashes in a call
   fails that call with `interrupted` and is started again by the next. New:
-  `IPCRequirement.cdhash`, `IPCAgent`, `IPC.install` and `IPC.uninstall`. See
+  `IPCRequirement.cdhash`, `IPCService`, `IPC.install` and `IPC.uninstall`. See
   [IPC](/compiler/api/ipc/#a-worker-of-its-own-on-macos).
 - **`xcc-sign` seals nested code and signs ad hoc** (#1792). `--seal-resources
   … --nested <rel>` records another signed executable in the bundle (a helper
