@@ -15,7 +15,12 @@
 |*   * a secret argument to a formatter (a variadic printf, printfAt,
 |*     withFormat, appendFormat, error, warning or info, or a variadic
 |*     function or method that forwards its `...`) is an ERROR. appendFormat
-|*     on a secret receiver is allowed: the text stays secret.
+|*     on a secret receiver is allowed: the text stays secret;
+|*   * a secret NUMBER (an integer, enum, bool or float: a value, not a
+|*     reference) copied where it is not secret is a -Wsecret-copy warning:
+|*     into a local, field or global not declared `secret:`, an element of an
+|*     array that is not, a parameter that is not, or out of a function whose
+|*     result is not. The local is tainted all the same.
 |*
 |* Taint is monotonic and follows the walk order (a loop is walked once).
 |* The self-hosted compiler has the same pass (Sema.xc, checkSecrets), and the
@@ -33,8 +38,19 @@
 @property(nonatomic) NSMutableDictionary<NSString*, NSString*>* parents; // class -> parent
 @property(nonatomic) NSMutableSet<NSString*>* globals;                   // secret globals
 @property(nonatomic) NSMutableArray<NSMutableDictionary<NSString*, NSNumber*>*>* scopes;
+@property(nonatomic) NSMutableDictionary<NSString*, NSArray<NSNumber*>*>* params; // mangled -> secret per param
 @property(nonatomic, nullable) NSString* currentClass;
+@property(nonatomic, nullable) NSString* currentFunction; // its name, while its body is walked
+@property(nonatomic) BOOL currentSecretResult;
 @end
+
+// A scope's value for a name: declared `secret:`, tainted, or neither.
+enum
+    {
+    XTSecPlain = 0,
+    XTSecTainted = 1,
+    XTSecDeclared = 2,
+    };
 
 enum
     {
@@ -45,6 +61,14 @@ enum
 
 @implementation XTSecretCheck
 
+static NSArray<NSNumber*>* XTSecParamFlags(NSArray<XTParamNode*>* ps)
+    {
+    NSMutableArray* a = [NSMutableArray array];
+    for (XTParamNode* p in ps)
+        [a addObject:@(p.isSecret)];
+    return a;
+    }
+
 - (void)collect:(XTProgramNode*)program
     {
     for (XTASTNode* d in program.declarations)
@@ -53,9 +77,12 @@ enum
             {
             XTFunctionDeclNode* f = (XTFunctionDeclNode*)d;
             if (f.mangledName)
+                {
                 self.decls[f.mangledName] = @((f.isSecretResult ? XTSecDeclSecretResult : 0) |
                                               (f.isVarArgs ? XTSecDeclVarargs : 0) |
                                               (f.forwardsVarargs ? XTSecDeclForwards : 0));
+                self.params[f.mangledName] = XTSecParamFlags(f.parameters);
+                }
             }
         else if ([d isKindOfClass:[XTVariableDeclNode class]])
             {
@@ -75,18 +102,21 @@ enum
                     [self.fields addObject:[NSString stringWithFormat:@"%@.%@", c.className, iv.varName]];
             for (XTMethodDeclNode* m in c.methods)
                 if (m.mangledName)
+                    {
                     self.decls[m.mangledName] = @((m.isSecretResult ? XTSecDeclSecretResult : 0) |
                                                   (m.isVarArgs ? XTSecDeclVarargs : 0) |
                                                   (m.forwardsVarargs ? XTSecDeclForwards : 0));
+                    self.params[m.mangledName] = XTSecParamFlags(m.parameters);
+                    }
             }
         }
     }
 
 // ── Names ────────────────────────────────────────────────────────────────
-- (void)define:(NSString*)name secret:(BOOL)secret
+- (void)define:(NSString*)name state:(NSInteger)state
     {
     if (name && self.scopes.count > 0)
-        self.scopes.lastObject[name] = @(secret);
+        self.scopes.lastObject[name] = @(state);
     }
 
 - (nullable NSMutableDictionary*)scopeHolding:(NSString*)name
@@ -114,7 +144,7 @@ enum
     {
     NSMutableDictionary* sc = [self scopeHolding:name];
     if (sc)
-        return [sc[name] boolValue];
+        return [sc[name] integerValue] != XTSecPlain;
     if ([self fieldIsSecret:name inClass:self.currentClass])
         return YES;
     return [self.globals containsObject:name];
@@ -247,8 +277,67 @@ static NSString* _Nullable XTSecClassOf(XTType* _Nullable t)
         return;
     NSString* name = ((XTIdentifierNode*)target).identName;
     NSMutableDictionary* sc = [self scopeHolding:name];
-    if (sc)
-        sc[name] = @YES;
+    if (sc && [sc[name] integerValue] == XTSecPlain)
+        sc[name] = @(XTSecTainted);
+    }
+
+// ── -Wsecret-copy ────────────────────────────────────────────────────────
+// A number, not a reference: copying it copies the secret itself.
+static BOOL XTSecIsValue(XTType* _Nullable t)
+    {
+    return t && (t.isInteger || t.isFloating);
+    }
+
+- (void)warnCopyOf:(XTASTNode*)value into:(NSString*)what
+    {
+    [self.analyzer.diagnostics
+        emitWarning:[NSString stringWithFormat:@"a secret value is copied into %@, which is not secret; "
+                                               @"declare it secret: or write declassify(...) around the value",
+                                               what]
+           category:XTWarnSecretCopy
+                 at:value.location];
+    }
+
+// Is storing into `target` keeping a secret secret? A local or parameter
+// declared `secret:`, a secret field or global, a member of a secret value
+// or an element of a secret array is; anything else is not.
+- (BOOL)isSecretHome:(XTASTNode*)target
+    {
+    if ([target isKindOfClass:[XTIdentifierNode class]])
+        {
+        NSString* name = ((XTIdentifierNode*)target).identName;
+        NSMutableDictionary* sc = [self scopeHolding:name];
+        if (sc)
+            return [sc[name] integerValue] == XTSecDeclared;
+        return [self fieldIsSecret:name inClass:self.currentClass] || [self.globals containsObject:name];
+        }
+    if ([target isKindOfClass:[XTMemberAccessNode class]])
+        {
+        XTMemberAccessNode* m = (XTMemberAccessNode*)target;
+        return [self isSecretHome:m.base] ||
+               [self fieldIsSecret:m.memberName inClass:XTSecClassOf(m.base.resolvedType)];
+        }
+    if ([target isKindOfClass:[XTSubscriptExprNode class]])
+        return [self isSecretHome:((XTSubscriptExprNode*)target).base];
+    return YES;   // anything else is not a place this follows
+    }
+
+static NSString* XTSecDescribe(XTASTNode* target)
+    {
+    if ([target isKindOfClass:[XTIdentifierNode class]])
+        return [NSString stringWithFormat:@"'%@'", ((XTIdentifierNode*)target).identName];
+    if ([target isKindOfClass:[XTMemberAccessNode class]])
+        return [NSString stringWithFormat:@"field '%@'", ((XTMemberAccessNode*)target).memberName];
+    return @"an array element";
+    }
+
+- (void)checkArgs:(NSArray<XTASTNode*>*)args of:(NSString*)name mangled:(nullable NSString*)mangled
+    {
+    NSArray<NSNumber*>* ps = mangled ? self.params[mangled] : nil;
+    for (NSUInteger i = 0; i < args.count && i < ps.count; i++)
+        if (![ps[i] boolValue] && XTSecIsValue(args[i].resolvedType) && [self isSecret:args[i]])
+            [self warnCopyOf:args[i]
+                        into:[NSString stringWithFormat:@"argument %lu of '%@'", (unsigned long)(i + 1), name]];
     }
 
 static BOOL XTSecIsFormatterName(NSString* n)
@@ -310,10 +399,12 @@ static BOOL XTSecIsFormatterName(NSString* n)
         XTVariableDeclNode* v = (XTVariableDeclNode*)n;
         [self scan:v.initialiser];
         [self scanAll:v.constructorArgs];
-        BOOL s = v.isSecret || [self isSecret:v.initialiser];
+        BOOL s = [self isSecret:v.initialiser];
         for (XTASTNode* a in v.constructorArgs)
             s = s || [self isSecret:a];
-        [self define:v.varName secret:s];
+        if (s && !v.isSecret && v.initialiser && XTSecIsValue(v.initialiser.resolvedType))
+            [self warnCopyOf:v.initialiser into:[NSString stringWithFormat:@"'%@'", v.varName]];
+        [self define:v.varName state:v.isSecret ? XTSecDeclared : s ? XTSecTainted : XTSecPlain];
         return;
         }
     if ([n isKindOfClass:[XTExpressionStatementNode class]])
@@ -354,7 +445,7 @@ static BOOL XTSecIsFormatterName(NSString* n)
         NSString* var = [f.loopVar isKindOfClass:[XTVariableDeclNode class]] ? ((XTVariableDeclNode*)f.loopVar).varName
                         : [f.loopVar isKindOfClass:[XTIdentifierNode class]] ? ((XTIdentifierNode*)f.loopVar).identName
                                                                               : nil;
-        [self define:var secret:[self isSecret:f.collection]];
+        [self define:var state:[self isSecret:f.collection] ? XTSecTainted : XTSecPlain];
         [self scan:f.body];
         [self pop];
         return;
@@ -378,7 +469,7 @@ static BOOL XTSecIsFormatterName(NSString* n)
         for (XTCatchClause* c in t.catchClauses)
             {
             [self push];
-            [self define:c.varName secret:NO];
+            [self define:c.varName state:XTSecPlain];
             [self scan:c.block];
             [self pop];
             }
@@ -387,6 +478,10 @@ static BOOL XTSecIsFormatterName(NSString* n)
     if ([n isKindOfClass:[XTReturnNode class]])
         {
         [self scanAll:((XTReturnNode*)n).values];
+        if (!self.currentSecretResult && self.currentFunction)
+            for (XTASTNode* v in ((XTReturnNode*)n).values)
+                if (XTSecIsValue(v.resolvedType) && [self isSecret:v])
+                    [self warnCopyOf:v into:[NSString stringWithFormat:@"the result of '%@'", self.currentFunction]];
         return;
         }
     if ([n isKindOfClass:[XTDeferNode class]])
@@ -415,7 +510,8 @@ static BOOL XTSecIsFormatterName(NSString* n)
         for (XTASTNode* x in t.targets)
             {
             if ([x isKindOfClass:[XTVariableDeclNode class]])
-                [self define:((XTVariableDeclNode*)x).varName secret:s || ((XTVariableDeclNode*)x).isSecret];
+                [self define:((XTVariableDeclNode*)x).varName
+                       state:((XTVariableDeclNode*)x).isSecret ? XTSecDeclared : s ? XTSecTainted : XTSecPlain];
             else if (s)
                 [self taint:x];
             }
@@ -427,30 +523,42 @@ static BOOL XTSecIsFormatterName(NSString* n)
         {
         XTAssignExprNode* a = (XTAssignExprNode*)n;
         if ([self isSecret:a.rhs])
+            {
+            if (XTSecIsValue(a.rhs.resolvedType) && ![self isSecretHome:a.lhs])
+                [self warnCopyOf:a.rhs into:XTSecDescribe(a.lhs)];
             [self taint:a.lhs];
+            }
         }
     else if ([n isKindOfClass:[XTCallExprNode class]])
         {
         XTCallExprNode* c = (XTCallExprNode*)n;
         [self checkFormatter:c.calleeName mangled:c.resolvedMangledName args:c.arguments];
+        [self checkArgs:c.arguments of:c.calleeName mangled:c.resolvedMangledName];
         }
     else if ([n isKindOfClass:[XTMethodCallExprNode class]])
         {
         XTMethodCallExprNode* c = (XTMethodCallExprNode*)n;
         if (!([c.methodName isEqualToString:@"appendFormat"] && [self isSecret:c.receiver]))
             [self checkFormatter:c.methodName mangled:c.resolvedMangledName args:c.arguments];
+        [self checkArgs:c.arguments of:c.methodName mangled:c.resolvedMangledName];
         }
     }
 
-- (void)body:(nullable XTASTNode*)body params:(NSArray<XTParamNode*>*)params
+- (void)body:(nullable XTASTNode*)body
+      params:(NSArray<XTParamNode*>*)params
+        name:(NSString*)name
+secretResult:(BOOL)secretResult
     {
     if (!body)
         return;
+    self.currentFunction = name;
+    self.currentSecretResult = secretResult;
     [self push];
     for (XTParamNode* p in params)
-        [self define:p.paramName secret:p.isSecret];
+        [self define:p.paramName state:p.isSecret ? XTSecDeclared : XTSecPlain];
     [self scan:body];
     [self pop];
+    self.currentFunction = nil;
     }
 
 - (void)run:(XTProgramNode*)program
@@ -461,14 +569,15 @@ static BOOL XTSecIsFormatterName(NSString* n)
         if ([d isKindOfClass:[XTFunctionDeclNode class]])
             {
             self.currentClass = nil;
-            [self body:((XTFunctionDeclNode*)d).body params:((XTFunctionDeclNode*)d).parameters];
+            XTFunctionDeclNode* f = (XTFunctionDeclNode*)d;
+            [self body:f.body params:f.parameters name:f.funcName secretResult:f.isSecretResult];
             }
         else if ([d isKindOfClass:[XTClassDeclNode class]])
             {
             XTClassDeclNode* c = (XTClassDeclNode*)d;
             self.currentClass = c.className;
             for (XTMethodDeclNode* m in c.methods)
-                [self body:m.body params:m.parameters];
+                [self body:m.body params:m.parameters name:m.methodName secretResult:m.isSecretResult];
             self.currentClass = nil;
             }
         }
@@ -486,6 +595,7 @@ static BOOL XTSecIsFormatterName(NSString* n)
     c.fields = [NSMutableSet set];
     c.parents = [NSMutableDictionary dictionary];
     c.globals = [NSMutableSet set];
+    c.params = [NSMutableDictionary dictionary];
     c.scopes = [NSMutableArray array];
     [c run:program];
     }

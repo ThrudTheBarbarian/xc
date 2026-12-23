@@ -3204,6 +3204,8 @@ static NSUInteger sumParamBytes(NSArray<XTParamNode*>* params)
             continue;
         if (ivar.isStatic)
             continue; // class-level: no instance slot
+        if (ivar.isSecret)
+            continue; // a secret: field is never shown (#1605). As the port.
         if (!ivar.declaredType.isInteger)
             continue; // skip ptrs / aggs / floats
         [includedIvars addObject:ivar];

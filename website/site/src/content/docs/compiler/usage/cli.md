@@ -444,6 +444,7 @@ Suppress a category with `-Wno-<category>`. All are on by default except `par-au
 | `class-init` | a bad initialiser on a stack-allocated class |
 | `ct-division` | a `/` or `%` by a value that is not a constant in a [`:constantTime`](/compiler/language/functions/#constant-time) function: most CPUs take data-dependent time to divide |
 | `escape` | a stack address stored into a longer-lived slot (global, heap field, outer scope), which is likely to dangle |
+| `secret-copy` | a secret number copied where it is not secret: a local, field, global, array element or parameter not declared `secret:`, or the result of a function that is not (see [Cryptographic support](/compiler/language/crypto/#copies-that-leave-secret-storage)) |
 | `printf-format` | a `printf`-family format string whose arguments are the wrong kind (a `double` for `%d`) or the wrong count |
 | `unguarded-action` | an action used before it was tested since assignment |
 | `packed-align` | a `packed` struct field whose access may be misaligned on the target |

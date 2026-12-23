@@ -110,6 +110,10 @@ typedef NS_ENUM(NSInteger, XTWarningCategory) {
                              // structs read and write (#146). A report, off
                              // unless asked for, and not in the -Wno- list (as
                              // the port's)
+    XTWarnSecretCopy,        // -Wno-secret-copy — a secret number copied where
+                             // it is not secret: a plain local, field, global,
+                             // array element or parameter, or the result of a
+                             // function that is not `secret:` (#1605)
 };
 
 /****************************************************************************\

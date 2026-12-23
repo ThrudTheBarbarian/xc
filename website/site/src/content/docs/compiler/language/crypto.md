@@ -214,6 +214,25 @@ Stdio.printf("tag ok: %u\n", declassify(tagMatches));
 
 A cast does not declassify a value.
 
+### Copies that leave secret storage
+
+A secret number copied somewhere that is not secret is a warning,
+`-Wsecret-copy`: into a local, field or global not declared `secret:`, an
+element of an array that is not, a parameter that is not, or out of a
+function whose result is not.
+
+```c
+u32 b = key[0];           // warning: a secret value is copied into 'b'
+secret: u32 c = key[0];   // no warning: c is wiped when its scope ends
+```
+
+The warning is about numbers: integers, enums, `bool` and floats, the
+values that carry the secret itself. Passing a pointer or an object to a
+secret on is not a copy of what it points to, and is not warned about. A
+copy that is meant, such as a check result, is written with
+`declassify(...)`; `-Wno-secret-copy` turns the warning off.
+
+
 ## Random bytes
 
 `SecureRandom` takes bytes from the operating system's random source, never

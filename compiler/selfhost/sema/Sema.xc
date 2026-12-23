@@ -46,8 +46,11 @@ class Sema
     Map* _secFields;    // "Class.field" -> "1", the secret fields
     Map* _secParents;   // class -> its parent
     Map* _secGlobals;   // name -> "1", the secret globals
-    Array* _secScopes;  // of Map (name -> "1" secret / "0" not); innermost last
+    Array* _secScopes;  // of Map (name -> "2" declared secret, "1" tainted, "0" neither); innermost last
     String* _secClass;  // the class whose methods are walked, or 0
+    Map* _secParams;    // mangled name -> one '1' or '0' per parameter, secret or not
+    String* _secFunc;   // the function whose body is walked, or 0
+    bool _secFuncSecret; // its result is secret:
     Map* _fmtWrappers;  // function name or `Class.method` -> its format index (see fmtWrapperIndex)
     Map* _protocols;    // protocol name -> ProtocolDecl node
     Array* _classDecls; // EVERY class/protocol declaration node, duplicates
@@ -181,6 +184,9 @@ class Sema
         _secGlobals = new Map();
         _secScopes = new Array();
         _secClass = (String*)0;
+        _secParams = new Map();
+        _secFunc = (String*)0;
+        _secFuncSecret = false;
         _protocols = new Map();
         _classDecls = new Array();
         _functions = new Map();
@@ -11639,6 +11645,15 @@ class Sema
         return f;
         }
 
+    String* secParamFlags(Node* d)
+        {
+        String* f = String.withCString("");
+        for (u32 i = (u32)0; i < d.kidCount(); i = i + (u32)1)
+            if (d.kid(i).kind() == (u16)nkParam)
+                f.appendCString(d.kid(i).hasSrc((u32)SRC_SECRET) ? "1" : "0");
+        return f;
+        }
+
     void secCollect(Node* program)
         {
         for (u32 i = (u32)0; i < program.kidCount(); i = i + (u32)1)
@@ -11647,7 +11662,10 @@ class Sema
             if (d.kind() == (u16)nkFunctionDecl)
                 {
                 if (d.sym() != 0)
+                    {
                     _secDecls.set((Hashable*)d.sym(), (Object*)String.withU32(secDeclFlags(d)));
+                    _secParams.set((Hashable*)d.sym(), (Object*)secParamFlags(d));
+                    }
                 }
             else if (d.kind() == (u16)nkVariableDecl)
                 {
@@ -11669,18 +11687,22 @@ class Sema
                         _secFields.set((Hashable*)key, (Object*)String.withCString("1"));
                         }
                     else if (m.kind() == (u16)nkMethodDecl && m.sym() != 0)
+                        {
                         _secDecls.set((Hashable*)m.sym(), (Object*)String.withU32(secDeclFlags(m)));
+                        _secParams.set((Hashable*)m.sym(), (Object*)secParamFlags(m));
+                        }
                     }
                 }
             }
         }
 
-    void secDefine(String* name, bool secret)
+    // state: 2 declared secret:, 1 tainted, 0 neither.
+    void secDefine(String* name, u32 state)
         {
         if (name == 0 || _secScopes.count() == (u32)0)
             return;
         Map* top = (Map*)_secScopes.get(_secScopes.count() - (u32)1);
-        top.set((Hashable*)name, (Object*)String.withCString(secret ? "1" : "0"));
+        top.set((Hashable*)name, (Object*)String.withU32(state));
         }
 
     Map* secScopeHolding(String* name)
@@ -11718,7 +11740,7 @@ class Sema
             return false;
         Map* sc = secScopeHolding(name);
         if (sc != 0)
-            return _isOp((String*)sc.get((Hashable*)name), "1");
+            return !_isOp((String*)sc.get((Hashable*)name), "0");
         if (secFieldIn(name, _secClass))
             return true;
         return _secGlobals.get((Hashable*)name) != 0;
@@ -11820,8 +11842,99 @@ class Sema
         if (target == 0 || target.kind() != (u16)nkIdent || target.name() == 0)
             return;
         Map* sc = secScopeHolding(target.name());
-        if (sc != 0)
+        if (sc != 0 && _isOp((String*)sc.get((Hashable*)target.name()), "0"))
             sc.set((Hashable*)target.name(), (Object*)String.withCString("1"));
+        }
+
+    // ── -Wsecret-copy ──
+    // A number, not a reference: copying it copies the secret itself.
+    bool secIsValue(String* ty)
+        {
+        if (ty == 0)
+            return false;
+        String* t = ty;
+        u32 colon = t.lastIndexOfByte((u8)':');
+        if (colon != String.notFound())
+            t = t.substringBytes(colon + (u32)1, t.byteLength() - (colon + (u32)1));
+        return Types.isInteger(t) || Types.isFloating(t) || Types.isEnumName(t);
+        }
+
+    // The argument as written, past a conversion sema wrapped round it.
+    Node* secAsWritten(Node* a)
+        {
+        while (a.line() == (u32)0 && a.kidCount() > (u32)0)
+            a = a.kid((u32)0);
+        return a;
+        }
+
+    void secWarnCopy(Node* value, String* what)
+        {
+        String* m = String.withCString("a secret value is copied into ");
+        m.append(what);
+        m.appendCString(", which is not secret; declare it secret: or write declassify(...) around the value");
+        _warnAt(String.withCString("secret-copy"), m, secAsWritten(value));
+        }
+
+    String* secQuoted(String* name)
+        {
+        String* q = String.withCString("'");
+        q.append(name);
+        q.appendCString("'");
+        return q;
+        }
+
+    // Is storing into `target` keeping a secret secret? As the reference.
+    bool secIsHome(Node* t)
+        {
+        if (t == 0)
+            return true;
+        u16 kd = t.kind();
+        if (kd == (u16)nkIdent)
+            {
+            Map* sc = secScopeHolding(t.name());
+            if (sc != 0)
+                return _isOp((String*)sc.get((Hashable*)t.name()), "2");
+            return secFieldIn(t.name(), _secClass) || _secGlobals.get((Hashable*)t.name()) != 0;
+            }
+        if (kd == (u16)nkMember && t.kidCount() > (u32)0)
+            return secIsHome(t.kid((u32)0)) || secFieldIn(t.name(), secClassOf(t.kid((u32)0).ty()));
+        if (kd == (u16)nkSubscript && t.kidCount() > (u32)0)
+            return secIsHome(t.kid((u32)0));
+        return true;
+        }
+
+    String* secDescribe(Node* t)
+        {
+        if (t.kind() == (u16)nkIdent)
+            return secQuoted(t.name());
+        if (t.kind() == (u16)nkMember)
+            {
+            String* d = String.withCString("field ");
+            d.append(secQuoted(t.name()));
+            return d;
+            }
+        return String.withCString("an array element");
+        }
+
+    void secCheckArgs(Node* c, u32 first)
+        {
+        if (c.sym() == 0 || c.name() == 0)
+            return;
+        String* ps = (String*)_secParams.get((Hashable*)c.sym());
+        if (ps == 0)
+            return;
+        for (u32 i = (u32)0; i < (u32)c.num() && i < ps.byteLength() && first + i < c.kidCount(); i = i + (u32)1)
+            {
+            Node* a = c.kid(first + i);
+            if (ps.byteAt(i) == (u8)'0' && secIsValue(a.ty()) && secExpr(a))
+                {
+                String* w = String.withCString("argument ");
+                w.append(String.withU32(i + (u32)1));
+                w.appendCString(" of ");
+                w.append(secQuoted(c.name()));
+                secWarnCopy(a, w);
+                }
+            }
         }
 
     bool secIsFormatterName(String* n)
@@ -11890,10 +12003,13 @@ class Sema
         if (kd == (u16)nkVariableDecl)
             {
             secScanKids(n, (u32)0);
-            bool s = n.hasSrc((u32)SRC_SECRET);
+            bool s = false;
             for (u32 i = (u32)0; i < n.kidCount(); i = i + (u32)1)
                 s = s || secExpr(n.kid(i));
-            secDefine(n.name(), s);
+            bool declared = n.hasSrc((u32)SRC_SECRET);
+            if (s && !declared && n.kidCount() > (u32)0 && secIsValue(n.kid((u32)0).ty()))
+                secWarnCopy(n.kid((u32)0), secQuoted(n.name()));
+            secDefine(n.name(), declared ? (u32)2 : s ? (u32)1 : (u32)0);
             return;
             }
         if (kd == (u16)nkForCStyle)
@@ -11907,7 +12023,7 @@ class Sema
             {
             secScan(n.kid((u32)1));
             secPush();
-            secDefine(n.kid((u32)0).name(), secExpr(n.kid((u32)1)));
+            secDefine(n.kid((u32)0).name(), secExpr(n.kid((u32)1)) ? (u32)1 : (u32)0);
             secScan(n.kid((u32)2));
             secPop();
             return;
@@ -11922,7 +12038,7 @@ class Sema
         if (kd == (u16)nkCatch)
             {
             secPush();
-            secDefine(n.name(), false);
+            secDefine(n.name(), (u32)0);
             secScanKids(n, (u32)0);
             secPop();
             return;
@@ -11939,7 +12055,7 @@ class Sema
                 {
                 Node* x = n.kid(i);
                 if (x.kind() == (u16)nkVariableDecl)
-                    secDefine(x.name(), s || x.hasSrc((u32)SRC_SECRET));
+                    secDefine(x.name(), x.hasSrc((u32)SRC_SECRET) ? (u32)2 : s ? (u32)1 : (u32)0);
                 else if (s)
                     secTaint(x);
                 }
@@ -11956,15 +12072,36 @@ class Sema
             if (kd == (u16)nkAssign)
                 {
                 if (n.kidCount() > (u32)1 && secExpr(n.kid((u32)1)))
+                    {
+                    if (secIsValue(n.kid((u32)1).ty()) && !secIsHome(n.kid((u32)0)))
+                        secWarnCopy(n.kid((u32)1), secDescribe(n.kid((u32)0)));
                     secTaint(n.kid((u32)0));
+                    }
                 }
             else if (kd == (u16)nkCall)
+                {
                 secCheckFormatter(n, (u32)0);
+                secCheckArgs(n, (u32)0);
+                }
             else if (kd == (u16)nkMethodCall)
                 {
                 if (!(n.name() != 0 && _isOp(n.name(), "appendFormat") && n.kidCount() > (u32)0 && secExpr(n.kid((u32)0))))
                     secCheckFormatter(n, (u32)1);
+                secCheckArgs(n, (u32)1);
                 }
+            return;
+            }
+        if (kd == (u16)nkReturn)
+            {
+            secScanKids(n, (u32)0);
+            if (!_secFuncSecret && _secFunc != 0)
+                for (u32 i = (u32)0; i < n.kidCount(); i = i + (u32)1)
+                    if (secIsValue(n.kid(i).ty()) && secExpr(n.kid(i)))
+                        {
+                        String* w = String.withCString("the result of ");
+                        w.append(secQuoted(_secFunc));
+                        secWarnCopy(n.kid(i), w);
+                        }
             return;
             }
         // Any other statement: its parts, in order.
@@ -11979,12 +12116,15 @@ class Sema
                 body = d.kid(i);
         if (body == 0)
             return;
+        _secFunc = d.name();
+        _secFuncSecret = d.hasSrc((u32)SRC_SECRET);
         secPush();
         for (u32 i = (u32)0; i < d.kidCount(); i = i + (u32)1)
             if (d.kid(i).kind() == (u16)nkParam)
-                secDefine(d.kid(i).name(), d.kid(i).hasSrc((u32)SRC_SECRET));
+                secDefine(d.kid(i).name(), d.kid(i).hasSrc((u32)SRC_SECRET) ? (u32)2 : (u32)0);
         secScan(body);
         secPop();
+        _secFunc = (String*)0;
         }
 
     void checkSecrets(Node* program)
@@ -12081,6 +12221,9 @@ class Sema
                 if (iv.kind() != (u16)nkVariableDecl)
                     continue;
                 if (iv.hasFlag((u32)NF_STATIC))
+                    continue;
+                // A secret: field is never shown (#1605). As the reference.
+                if (iv.hasSrc((u32)SRC_SECRET))
                     continue;
                 // An enum is an integer type (an unsigned byte), as it is to
                 // the original's isInteger; leaving it out gave a class whose

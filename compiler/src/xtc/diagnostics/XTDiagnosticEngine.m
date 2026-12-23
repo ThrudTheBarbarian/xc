@@ -60,6 +60,8 @@ NSString* XTWarningCategoryName(XTWarningCategory cat)
         return @"asm-clobbers";
     case XTWarnParFields:
         return @"par-fields";
+    case XTWarnSecretCopy:
+        return @"secret-copy";
         }
     return @"";
     }
@@ -115,6 +117,8 @@ XTWarningCategory XTWarningCategoryFromName(NSString* name)
         return XTWarnCtDivision;
     if ([name isEqualToString:@"asm-clobbers"])
         return XTWarnAsmClobbers;
+    if ([name isEqualToString:@"secret-copy"])
+        return XTWarnSecretCopy;
     return XTWarnNone;
     }
 
@@ -149,7 +153,8 @@ NSArray<NSString*>* XTWarningCategoryAllNames(void)
         @"retain-cycle",
         @"value-copy",
         @"ct-division",
-        @"asm-clobbers"
+        @"asm-clobbers",
+        @"secret-copy"
     ];
     }
 

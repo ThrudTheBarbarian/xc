@@ -1,0 +1,8 @@
+10:17: 'plain'
+16:36: the result of 'leak'
+22:16: 'b'
+26:9: 'd'
+27:14: 'gPlain'
+30:17: an array element
+33:16: field 'plain'
+35:18: argument 1 of 'take'
