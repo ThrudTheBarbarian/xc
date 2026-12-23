@@ -5,7 +5,7 @@
 //     client crash <name>                    client major <name>
 //     client older <name>                    client raw <name>
 //     client shm <name>                      client events <name>
-//     client gonecount <name>
+//     client gonecount <name>                client status <name>
 #import "Foundation.xc"
 #import "IPC.xc"
 #import "XPC.xc"
@@ -54,6 +54,11 @@ i32 main(void)
             Stdio.printf("uninstall: %s\n", msg((Error*)e));
             return (i32)1;
             }
+        return (i32)0;
+        }
+    if (mode.equals(String.withCString("status")))
+        {
+        Stdio.printf("status %s\n", IPCStatus.name(IPC.status(name)).cString());
         return (i32)0;
         }
     if (mode.equals(String.withCString("calls")))
