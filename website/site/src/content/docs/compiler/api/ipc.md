@@ -272,4 +272,20 @@ no memory for it. `mutableCopy()` is `copy()`. See [SharedBuffer](#sharedbuffer)
 static IPCConnection* connection(Object* proxy)
 ```
 The connection behind a proxy: `setDefaultTimeout(ms)`,
-`onInvalidated(block)`, `invalidate()`, `peerMajor()`, `peerMinor()`.
+`onInvalidated(block)`, `onInterrupted(block)`, `invalidate()`, `peerMajor()`,
+`peerMinor()`.
+
+`onInterrupted` runs on the main run loop when the worker exits or crashes,
+after the calls that were in flight have failed with `interrupted`. The
+connection stays usable: the next call reaches a new worker. `onInvalidated`
+runs once the connection is finished.
+
+### onClientGone
+```c
+static void onClientGone(String* name, block f void(IPCClient* c))
+```
+In the worker: run `f` when a client of `name` goes away, because its
+connection closed or its process exited. It runs on the worker's queue, after
+any of that client's calls still queued. Call it after `serve`. An `IPCClient`
+has `id()` (unique in the worker while it runs), `pid()` (0 for a client in the
+same process) and `euid()`.
