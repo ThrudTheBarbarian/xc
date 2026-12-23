@@ -502,6 +502,31 @@ class Plugin : Object
                                  by != (String*)0 ? by.cString() : "(unknown)", abi.cString(), mine.cString());
         }
 
+    // A bundle's build that shares this program's libRuntime (#1696): its
+    // path, when the bundle was built against the very libRuntime the program
+    // has (the state recorded beside it equals XC_RUNTIME_STATE); 0 when it
+    // has none, or one built against another. The plain build, with its own
+    // copies, is then the one: a plugin is never refused for its runtime, nor
+    // run against state it was not built for.
+    static String* _sharedCodeFor(Map* m)
+        {
+#if defined(XC_RUNTIME_STATE)
+        Map* sh = (Map* ?)m.get((Hashable*)String.withCString("shared"));
+        String* plat = Plugin._platform();
+        String* st = sh == (Map*)0 ? (String*)0 : (String* ?)sh.get((Hashable*)plat);
+        if (st == (String*)0 || !st.equals(String.withCString(XC_RUNTIME_STATE)))
+            return (String*)0;
+        String* name = (String*)m.get((Hashable*)String.withCString("name"));
+        Map* files = (Map*)m.get((Hashable*)String.withCString("files"));
+        String* prefix = String.withFormat("Shared/%s/%s.", plat.cString(), name.cString());
+        Array* paths = files.allKeys();
+        for (u32 i = (u32)0; i < paths.count(); i = i + (u32)1)
+            if (((String*)paths.get(i)).hasPrefix(prefix))
+                return (String*)paths.get(i);
+#endif
+        return (String*)0;
+        }
+
     static String* _codeFor(Map* m, String** why)
         {
         String* name = (String*)m.get((Hashable*)String.withCString("name"));
@@ -733,11 +758,14 @@ class Plugin : Object
         Array* listed = files.allKeys();
         BundleSign._sort(listed);
         String* mine = String.withFormat("Exec/%s/", plat.cString());
+        // …and the build that shares this program's libRuntime, if it is the one.
+        String* sharedCode = Plugin._sharedCodeFor(m);
         u64 total = (u64)0;
         for (u32 i = (u32)0; i < listed.count(); i = i + (u32)1)
             {
             String* f = (String*)listed.get(i);
-            if (!f.hasPrefix(String.withCString("Resources/")) && !f.hasPrefix(mine))
+            if (!f.hasPrefix(String.withCString("Resources/")) && !f.hasPrefix(mine)
+                && (sharedCode == (String*)0 || !f.equals(sharedCode)))
                 continue;
             HttpResponse* fr = Http.get(Url.withString(String.withFormat("%s/%s", base.cString(), f.cString())));
             if (fr.status() != (u32)200)
@@ -804,6 +832,12 @@ class Plugin : Object
         err = Plugin._checkAbi(m);
         if (err != (String*)0)
             return Plugin._fail(err);
+        // The build that shares this program's libRuntime, when the bundle has
+        // one built against exactly it; else the plain one (#1696). The object
+        // ABI above is both builds'.
+        String* shared = Plugin._sharedCodeFor(m);
+        if (shared != (String*)0)
+            code = shared;
         err = Plugin._checkRequires(m);
         if (err != (String*)0)
             return Plugin._fail(err);

@@ -226,7 +226,7 @@ class BundleSign
         {
         return BundleSign.makeWith(dir, name, version, platform, codeFile, resourcesDir, seed, publisher, domain,
                                    provides, requires, (Map*)0, (Map*)0, (Data*)0, (Array*)0,
-                                   BundleSign.objectAbi(), (String*)0);
+                                   BundleSign.objectAbi(), (String*)0, (String*)0, (String*)0);
         }
 
     // The object ABI this code is built for: "2" with the 8-byte instance
@@ -258,12 +258,14 @@ class BundleSign
     static String* makeWith(String* dir, String* name, String* version, String* platform, String* codeFile,
                             String* resourcesDir, Data* seed, String* publisher, String* domain, Map* provides,
                             Map* requires, Map* readonly, Map* writeable, Data* previousSeed, Array* libs,
-                            String* abi, String* xccVersion)
+                            String* abi, String* xccVersion, String* sharedFile, String* sharedState)
         {
         Map* rotation = (Map*)0;
-        // Per platform: the code's object ABI and the xcc that built it.
+        // Per platform: the code's object ABI and the xcc that built it, and
+        // the state of the libRuntime its shared build binds (#1696).
         Map* abis = new Map();
         Map* xccs = new Map();
+        Map* shareds = new Map();
         if (!BundleRules.validName(name))
             return String.withFormat("'%s' is not a bundle name: letters, digits, '_' and '-'", name.cString());
         // seed 0: laid out UNSIGNED, for `xcc --sign-bundle` on the machine
@@ -308,6 +310,9 @@ class BundleSign
                         String* k = (String*)ks.get(i);
                         if (k.hasPrefix(String.withCString("Exec/")) && !k.hasPrefix(mine))
                             files.set((Hashable*)k, of.get((Hashable*)k));
+                        String* mineShared = String.withFormat("Shared/%s/", platform.cString());
+                        if (k.hasPrefix(String.withCString("Shared/")) && !k.hasPrefix(mineShared))
+                            files.set((Hashable*)k, of.get((Hashable*)k));
                         }
                     // What this run does not say, the last one did: the
                     // version and publisher carry over.
@@ -336,6 +341,7 @@ class BundleSign
                             platforms.add(op.get(i));
                     BundleSign._carry((Map* ?)old.get((Hashable*)String.withCString("abi")), abis, platform);
                     BundleSign._carry((Map* ?)old.get((Hashable*)String.withCString("xcc")), xccs, platform);
+                    BundleSign._carry((Map* ?)old.get((Hashable*)String.withCString("shared")), shareds, platform);
                     }
                 }
             catch (JSONError e)
@@ -373,6 +379,22 @@ class BundleSign
         if (!BundleSign._copy(codeFile, BundleSign._join(dir, rel)))
             return String.withFormat("cannot copy %s into the bundle", codeFile.cString());
         files.set((Hashable*)rel, (Object*)BundleSign._sha(BundleSign._join(dir, rel)));
+        // The build that shares libRuntime's state: Shared/<platform>/, where a
+        // loader that does not know it never looks (it loads Exec/'s alone).
+        // Any left from an earlier run goes first.
+        String* sharedDir = BundleSign._join(BundleSign._join(dir, String.withCString("Shared")), platform);
+        Directory.remove(BundleSign._join(sharedDir, String.withFormat("%s%s", name.cString(), ext.cString())));
+        if (sharedFile != (String*)0 && sharedState != (String*)0)
+            {
+            BundleSign._mkdirs(sharedDir);
+            String* srel = String.withFormat("Shared/%s/%s%s", platform.cString(), name.cString(), ext.cString());
+            if (!BundleSign._copy(sharedFile, BundleSign._join(dir, srel)))
+                return String.withFormat("cannot copy %s into the bundle", sharedFile.cString());
+            files.set((Hashable*)srel, (Object*)BundleSign._sha(BundleSign._join(dir, srel)));
+            shareds.set((Hashable*)platform, (Object*)sharedState);
+            }
+        else if (Files.exists(sharedDir) && Directory.list(sharedDir) != (Array*)0 && Directory.list(sharedDir).count() == (u32)0)
+            Directory.remove(sharedDir);
         for (u32 i = (u32)0; libs != (Array*)0 && i < libs.count(); i = i + (u32)1)
             {
             String* lib = (String*)libs.get(i);
@@ -421,7 +443,7 @@ class BundleSign
                 }
             }
         return BundleSign._emit(dir, name, version, files, platforms, props, provides, requires, publisher, domain, seed,
-                                previousSeed, rotation, abis, xccs);
+                                previousSeed, rotation, abis, xccs, shareds);
         }
 
     // The other platforms' entries of an old manifest's per-platform map.
@@ -438,7 +460,7 @@ class BundleSign
     // The manifest, keys sorted, then its signature (none when seed is 0).
     static String* _emit(String* dir, String* name, String* version, Map* files, Array* platforms, Map* props,
                          Map* provides, Map* requires, String* publisher, String* domain, Data* seed, Data* previousSeed,
-                         Map* rotation, Map* abis, Map* xccs)
+                         Map* rotation, Map* abis, Map* xccs, Map* shareds)
         {
         String* keyHex = seed == (Data*)0 ? String.withCString("")
                                           : BundleSign._hex(Ed25519.publicKey(seed.bytes()).bytes(), (u32)32);
@@ -515,6 +537,11 @@ class BundleSign
         m.append(BundleSign._object(pm));
         m.appendCString(",\n  \"requires\": ");
         m.append(BundleSign._object(requires));
+        if (shareds != (Map*)0 && shareds.count() > (u32)0)
+            {
+            m.appendCString(",\n  \"shared\": ");
+            m.append(BundleSign._object(shareds));
+            }
         m.appendCString(",\n  \"version\": ");
         m.append(BundleSign._quoted(version));
         if (xccs != (Map*)0 && xccs.count() > (u32)0)
@@ -635,7 +662,8 @@ class BundleSign
                                 (Map* ?)m.get((Hashable*)String.withCString("provides")),
                                 (Map* ?)m.get((Hashable*)String.withCString("requires")), publisher, domain, seed,
                                 previousSeed, rotation, (Map* ?)m.get((Hashable*)String.withCString("abi")),
-                                (Map* ?)m.get((Hashable*)String.withCString("xcc")));
+                                (Map* ?)m.get((Hashable*)String.withCString("xcc")),
+                                (Map* ?)m.get((Hashable*)String.withCString("shared")));
         }
 
     // Every check §4 steps 1-3 make before anything in the bundle is used:

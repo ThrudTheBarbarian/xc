@@ -284,6 +284,8 @@ class DriverOptions
     String*    _rotateFrom;       // --rotate-from <old key>: hand the bundle over to the new key
     Array*     _bundleLibs;       // --bundle-lib <file>: a library the code needs, shipped beside it
     bool       _noSign;           // --no-sign: lay the bundle out unsigned, for --sign-bundle elsewhere
+    bool       _bundlePlain;      // --bundle-plain: only the build with its own copies (#1696)
+    bool       _bundlePlainBuild; // --bundle-plain-build: makeBundle's run for the plain build
     String*    _signBundle;       // --sign-bundle <dir>: sign a bundle laid out elsewhere, and nothing else
     Map*       _bundleReadonly;   // --property k=v: the publisher's, final
     Map*       _bundleWriteable;  // --setting k=v: a default a user may change
@@ -949,12 +951,27 @@ bool programIsPureXc(DriverOptions* d)
 // one a several-source build asks of the object link it ends in
 // (linkSharesRuntime), so the two cannot disagree (#1838). `objectLink`: the
 // link takes xcc objects.
+// A plugin bundle on a target whose images share standard-library state holds
+// two builds of the plugin (#1696): one that shares libRuntime's state, which
+// a host whose libRuntime is the one it was built against takes, and a plain
+// one with its own copies of everything, its runtime included, which any other
+// host takes (Plugin.xc). This invocation makes the shared one; makeBundle
+// runs the driver again for the plain one (bundlePlainCopy). --bundle-plain
+// makes the plain one alone.
+bool bundlePlainBuild(DriverOptions* d)
+{
+    return d.bundleDir() != (String*)0 && (d._bundlePlain || d._bundlePlainBuild) && Frontend.sharesStdState(d.targetRow());
+}
+
 bool runtimeKeptOwn(DriverOptions* d, bool objectLink)
 {
     // XCC_NO_RUNTIME_LIB=1 as --no-runtime-lib: the build of the tools an
     // archive ships, which must not name this tree's libRuntime.
     if (Platform.env(String.withCString("XCC_NO_RUNTIME_LIB")).equals(String.withCString("1"))) return true;
     if (d.noRuntimeLib() || d.caps().staticLink() || d.targetRow() == (TargetRow*)0) return true;
+    // A plugin's plain build carries its own runtime: it loads into any host,
+    // whatever libRuntime that has (bundlePlainBuild, #1696).
+    if (bundlePlainBuild(d)) return true;
     // An android image the NDK links (--no-self-host) keeps the runtime its own:
     // lld cannot read the DT_NEEDED entries of an ELF image xcc wrote, which has
     // no .dynsym section header to name its string table (#1642).
@@ -1145,6 +1162,18 @@ String* ownRuntimeReason(DriverOptions* d)
     return String.withFormat("this xcc has no libRuntime for %s", d.targetRow().name().cString());
 }
 
+// A shared library xcc built: one with a runtime (not an archive, an import
+// library or a bare interface), other than libRuntime.
+bool isXcSharedLibrary(String* lib)
+{
+    String* base = lib.lastPathComponent();
+    String* lower = base.lowercased();
+    bool shared = lower.hasSuffix(String.withCString(".dylib")) || lower.hasSuffix(String.withCString(".so"))
+                  || lower.hasSuffix(String.withCString(".dll"));
+    return shared && !lib.hasPrefix(String.withCString("framework:")) && !base.hasPrefix(String.withCString("libRuntime"))
+        && IfaceImport.ifaceText(lib) != (String*)0;
+}
+
 // Refuses an image (a program or a library, not -c) that links an xc library
 // while the two would not share one runtime: this image has its own, or the
 // library does. False after the error is printed.
@@ -1159,13 +1188,7 @@ bool oneRuntimeWithLibraries(DriverOptions* d)
     for (u32 i = (u32)0; nl != (Array*)0 && i < nl.count(); i = i + (u32)1) {
         String* lib = (String*)nl.get(i);
         String* base = lib.lastPathComponent();
-        // A shared library xcc built: one with a runtime (not an archive, an
-        // import library or a bare interface).
-        String* lower = base.lowercased();
-        bool shared = lower.hasSuffix(String.withCString(".dylib")) || lower.hasSuffix(String.withCString(".so"))
-                      || lower.hasSuffix(String.withCString(".dll"));
-        if (!shared || lib.hasPrefix(String.withCString("framework:")) || base.hasPrefix(String.withCString("libRuntime"))
-            || IfaceImport.ifaceText(lib) == (String*)0)
+        if (!isXcSharedLibrary(lib))
             continue;
         if (d.fe().runtimeLibFile() == (String*)0) {
             Stdio.printf("xcc: error: %s is an xc library, and a program that links one must share its "
@@ -8270,6 +8293,45 @@ String* bundlePlatform(DriverOptions* d)
 #define XCC_VERSION "unversioned"
 #endif
 
+// Whether the plugin links an xc library (--bundle-lib, or one it imports):
+// it then shares that library's runtime, libRuntime, and has no plain build.
+bool bundleLinksXcLibrary(DriverOptions* d)
+{
+    Array* nl = d.fe().neededLibs();
+    for (u32 i = (u32)0; nl != (Array*)0 && i < nl.count(); i = i + (u32)1)
+        if (isXcSharedLibrary((String*)nl.get(i)))
+            return true;
+    return false;
+}
+
+// The plugin's plain build, with its own copies of everything (bundlePlainBuild):
+// this driver again, with the same arguments and --bundle-plain-build, to a
+// file of its own. The file, or 0 after the error is printed.
+String* bundlePlainCopy(DriverOptions* d, String* out)
+{
+    u32 dot = out.byteLength();
+    while (dot > (u32)0 && out.byteAt(dot - (u32)1) != (u8)'.' && out.byteAt(dot - (u32)1) != (u8)'/')
+        dot = dot - (u32)1;
+    String* ext = dot > (u32)0 && out.byteAt(dot - (u32)1) == (u8)'.' ? out.substringFromByte(dot - (u32)1) : new String();
+    String* tmp = External.tempPath(String.withFormat("xcc-bundle-plain%s", ext.cString()).cString());
+    Array* argv = new Array();
+    argv.add((Object*)Process.argument((u32)0));
+    u32 argc = Process.argumentCount();
+    for (u32 i = (u32)1; i < argc; i = i + (u32)1) {
+        String* a = Process.argument(i);
+        if (a.equals(String.withCString("-o"))) { i = i + (u32)1; continue; }
+        argv.add((Object*)a);
+    }
+    argv.add((Object*)String.withCString("--bundle-plain-build"));
+    argv.add((Object*)String.withCString("-o"));
+    argv.add((Object*)tmp);
+    if (External.run(argv) != (i32)0) {
+        Stdio.printf("xcc: error: --bundle: the plain build of %s, with its own copies, failed\n", out.cString());
+        driverExit((i32)1); return (String*)0;
+    }
+    return tmp;
+}
+
 // --bundle: the library just written goes into the signed bundle
 // (BundleSign.xc), with what the protocols say it provides and requires.
 void makeBundle(DriverOptions* d)
@@ -8278,6 +8340,28 @@ void makeBundle(DriverOptions* d)
     if (out == (String*)0) {
         Stdio.printf("xcc: error: --bundle needs -o <library>: the file that goes into the bundle\n");
         driverExit((i32)1); return;
+    }
+    // The plain build makeBundle asked for: written, nothing to lay out.
+    if (d._bundlePlainBuild)
+        return;
+    // This build shares libRuntime's state: it goes in Shared/, and the plain
+    // build in Exec/, unless the plugin links an xc library, which only a
+    // build that shares libRuntime can (it is then the one, in Exec/, as before).
+    String* code = out;
+    String* abi = bundleAbiOf(d);
+    String* sharedFile = (String*)0;
+    String* sharedState = (String*)0;
+    if (Frontend.sharesStdState(d.targetRow()) && d.fe().runtimeLibFile() != (String*)0 && !bundleLinksXcLibrary(d)) {
+        String* plain = bundlePlainCopy(d, out);
+        if (plain == (String*)0)
+            return;
+        String* st = IfaceImport.stdStateOf(d.fe().runtimeLibFile());
+        if (st != (String*)0 && st.byteLength() > (u32)0) {
+            code = plain;
+            abi = String.withCString(d.targetRow().compactObjects() ? "2" : "1");
+            sharedFile = out;
+            sharedState = st;
+        }
     }
     String* name = d._bundleName;
     if (name == (String*)0) {
@@ -8347,11 +8431,11 @@ void makeBundle(DriverOptions* d)
     }
     String* err = BundleSign.makeWith(d._bundleDir, name,
                                       d._bundleVersion,
-                                      bundlePlatform(d), out, d._bundleResources, seed,
+                                      bundlePlatform(d), code, d._bundleResources, seed,
                                       d._publisher, d._publisherDomain, provides, requires,
                                       d._bundleReadonly, d._bundleWriteable, previous, d._bundleLibs,
-                                      bundleAbiOf(d),
-                                      String.withCString(XCC_VERSION));
+                                      abi,
+                                      String.withCString(XCC_VERSION), sharedFile, sharedState);
     if (err != (String*)0) {
         Stdio.printf("xcc: error: --bundle: %s\n", err.cString());
         driverExit((i32)1); return;
@@ -10788,6 +10872,8 @@ enum DriverOptionId = {
     doptResources,
     doptTrust,
     doptNoSign,
+    doptBundlePlain,
+    doptBundlePlainBuild,
     doptSignBundle,
     doptBundleLib,
     doptRotateFrom,
@@ -10926,6 +11012,8 @@ Array* driverOptions(void)
     driverOption((u32)doptResources, (u32)doptkExactValue, "--resources", (u32)0);
     driverOption((u32)doptTrust, (u32)doptkExactValue, "--trust", (u32)0);
     driverOption((u32)doptNoSign, (u32)doptkExact, "--no-sign", (u32)0);
+    driverOption((u32)doptBundlePlain, (u32)doptkExact, "--bundle-plain", (u32)0);
+    driverOption((u32)doptBundlePlainBuild, (u32)doptkExact, "--bundle-plain-build", (u32)0);
     driverOption((u32)doptSignBundle, (u32)doptkExactValue, "--sign-bundle", (u32)0);
     driverOption((u32)doptBundleLib, (u32)doptkExactValue, "--bundle-lib", (u32)0);
     driverOption((u32)doptRotateFrom, (u32)doptkExactValue, "--rotate-from", (u32)0);
@@ -11290,10 +11378,11 @@ u32 applyOption(DriverOptions* d, u32 id, String* a, u32 i, u32 argc)
         d.setEmitLib(true);
         o.setEmitIface(true);
         o.setLibraryBuild(true);
-        // …and exports its standard-library state, as --emit-lib's, and takes
-        // libRuntime as an import, binding to the copy its host binds to (#1696).
+        // …and exports its standard-library state, as --emit-lib's, and (its
+        // build that shares the host's state) takes libRuntime as an import,
+        // binding to the copy its host binds to (#1696).
         o.setEmitLib(true);
-        o.setBundle(true);
+        o.setBundle(!d._bundlePlain && !d._bundlePlainBuild);
         return (u32)2;
     }
     // --property k=v / --setting k=v: the bundle's developer properties.
@@ -11343,6 +11432,13 @@ u32 applyOption(DriverOptions* d, u32 id, String* a, u32 i, u32 argc)
     }
     if (id == (u32)doptNoSign) {
         d._noSign = true; return (u32)1;
+    }
+    if (id == (u32)doptBundlePlain) {
+        d._bundlePlain = true; o.setBundle(false); o.setPrivateStd(true); return (u32)1;
+    }
+    // makeBundle's second build: the plugin again, with its own copies.
+    if (id == (u32)doptBundlePlainBuild) {
+        d._bundlePlainBuild = true; o.setBundle(false); o.setPrivateStd(true); return (u32)1;
     }
     if (id == (u32)doptSignBundle) {
         d._signBundle = Process.argument(i + (u32)1); return (u32)2;

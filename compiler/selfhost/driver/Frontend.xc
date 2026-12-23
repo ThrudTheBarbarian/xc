@@ -346,6 +346,17 @@ class FeOptions
         {
         return _bundle;
         }
+    // A plugin's plain build (--bundle-plain): its standard-library state is
+    // its own, exported to no one, so no other image's copy replaces it (#1696).
+    bool _privateStd;
+    bool privateStd(void)
+        {
+        return _privateStd;
+        }
+    void setPrivateStd(bool b)
+        {
+        _privateStd = b;
+        }
     void setBundle(bool b)
         {
         _bundle = b;
@@ -1903,6 +1914,11 @@ class FeOptions
             for (u32 k = (u32)0; k < ps.count(); k = k + (u32)1)
                 stdExport.add((Hashable*)ps.get(k));
             }
+        // A plugin's plain build keeps its state to itself: exported, it would
+        // be one weak definition among the host's and libRuntime's, and dyld
+        // would bind the plugin's uses to theirs.
+        if (o.privateStd())
+            stdExport = new Set();
         // Where each definition came from, for the link's clash check (#663).
         if (o.emitIface())
             o.setOriginsText(Origins.table(program));
@@ -4475,6 +4491,15 @@ Preprocessor* buildPP(FeOptions* o)
     // A -D on the command line comes LAST, so it wins over the target's own.
     for (u32 i = (u32)0; i < o.defs().count(); i = i + (u32)1)
         defineArg(pp, (String*)o.defs().get(i));
+    // Which libRuntime the image shares, by the state it carries: a plugin
+    // built against the same one shares it, any other runs on its own copies
+    // (Plugin.xc, #1696). On the targets that share state.
+    if (o.runtimeLibFile() != (String*)0 && Frontend.sharesStdState(o.targetRow()))
+        {
+        String* st = IfaceImport.stdStateOf(o.runtimeLibFile());
+        if (st != (String*)0 && st.byteLength() > (u32)0)
+            defineArg(pp, String.withFormat("XC_RUNTIME_STATE=\"%s\"", st.cString()));
+        }
     return pp;
     }
 

@@ -41,6 +41,14 @@
 #import "XTInterfaceImporter.h"
 #import "XTInterfaceSerializer.h"
 
+// The targets whose images share the state of the standard-library files they
+// carry (#1696): arm64 macOS and iOS so far. As the port's
+// Frontend.sharesStdState.
+static BOOL XTSharesStdState(XTTarget* t)
+    {
+    return t && [t.cpu isEqualToString:@"arm64"] && ([t.os isEqualToString:@"macos"] || [t.os isEqualToString:@"ios"]);
+    }
+
 @implementation XTCompilerDriver
     {
     NSUInteger _goalDirective;   // the unit's #goal, read after preprocessing
@@ -706,9 +714,8 @@ static NSArray<NSString*>* stdOwnNames(NSArray<NSString*>* imports, NSSet<NSStri
     // protocol (#1696). The state is marked after it.
     if (!mod)
         {
-        // On the targets that share state so far (arm64 macOS, iOS). As the port.
-        BOOL shares = [_options.effectiveTarget.cpu isEqualToString:@"arm64"]
-            && ([_options.effectiveTarget.os isEqualToString:@"macos"] || [_options.effectiveTarget.os isEqualToString:@"ios"]);
+        // On the targets that share state (XTSharesStdState). As the port.
+        BOOL shares = XTSharesStdState(_options.effectiveTarget);
         [XTIRLowering setSharedStatics:shares ? [boundStateNames setByAddingObjectsFromSet:exportNames] : nil];
         return YES;
         }
@@ -2078,6 +2085,17 @@ static NSString* libraryAbiId(NSString* output)
                           ^(NSString* k, NSString* v, BOOL* stop) {
                             [pp defineMacro:k value:v];
                           }];
+    // Which libRuntime the image shares, by the state it carries (#1696). As
+    // the port.
+    if (_options.runtimeLibFile.length && XTSharesStdState(_options.effectiveTarget))
+        {
+        NSString* json = [XTInterfaceImporter interfaceJSONFromLibrary:_options.runtimeLibFile];
+        NSDictionary* root = json.length ? [NSJSONSerialization JSONObjectWithData:[json dataUsingEncoding:NSUTF8StringEncoding]
+                                                                            options:0 error:NULL] : nil;
+        NSString* st = [root isKindOfClass:[NSDictionary class]] ? root[@"stdState"] : nil;
+        if ([st isKindOfClass:[NSString class]] && st.length)
+            [pp defineMacro:@"XC_RUNTIME_STATE" value:[NSString stringWithFormat:@"\"%@\"", st]];
+        }
     }
 
 // Run preprocess → lex → parse → sema → IR-lower → verify, returning the
@@ -2309,8 +2327,7 @@ static NSString* libraryAbiId(NSString* output)
         NSArray* offer = [pp providesOfLibrary:_options.runtimeLibFile] ?: @[];
         // A program that loads plugins takes libRuntime as an import at its
         // Plugin.xc, on the targets that share state (#1696). As the port.
-        if (!_options.emitLib && [_options.effectiveTarget.cpu isEqualToString:@"arm64"]
-            && ([_options.effectiveTarget.os isEqualToString:@"macos"] || [_options.effectiveTarget.os isEqualToString:@"ios"]))
+        if (!_options.emitLib && XTSharesStdState(_options.effectiveTarget))
             offer = [offer arrayByAddingObject:@"Plugin.xc"];
         pp.runtimeOffer = [NSSet setWithArray:offer];
         }

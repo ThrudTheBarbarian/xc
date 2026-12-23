@@ -135,6 +135,7 @@ spice/
     bundle.sig         the Ed25519 signature over bundle.json
     Exec/macos-arm64/spice.dylib
     Exec/linux-x86_64/spice.so
+    Shared/macos-arm64/spice.dylib   the build that shares the host's libRuntime (below)
     Resources/...
 ```
 
@@ -180,6 +181,19 @@ built with `--emit-lib`, say) is refused unless named with `--bundle-lib
 <file>`, which puts it beside the code in `Exec/<os>-<arch>/`, listed and
 signed like the rest. The loader loads those first, from the verified copy, so
 the system never goes looking for them elsewhere.
+
+**Sharing the host's state.** On arm64 macOS a bundle holds two builds of
+the plugin. The plain one, in `Exec/<os>-<arch>/`, carries its own copy of
+everything it uses, its runtime included, so any host loads it. The other, in
+`Shared/<os>-<arch>/`, takes the libRuntime of the xcc that built it and shares
+the standard library's state with the host: one class table, so an object made
+in the host passes a cast in the plugin and the other way round. The manifest
+records which libRuntime that build was made against (`"shared"`). A host
+whose libRuntime is that one loads the shared build; any other host, older or
+newer, loads the plain one. A plugin is never refused for its runtime, and
+never runs against state it was not built for. `--bundle-plain` lays out the
+plain build alone, for a smaller bundle when sharing is not needed. `--bundle`
+compiles the plugin twice unless it is given.
 
 With `-A wasm32` the entry is `Exec/wasm32/<name>.wasm`, a module with its
 own memory that a web page loads. [Plugin](/compiler/api/plugin/) loads a
