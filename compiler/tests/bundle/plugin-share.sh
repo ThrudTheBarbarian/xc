@@ -20,6 +20,7 @@
 # this tree's version is the older xcc's.
 #
 #   arm64   built and run here (macOS arm64 host)
+#   win64   built here, run under Wine
 #
 #     XC=bin/osx/xcc-xc bash tests/bundle/plugin-share.sh
 #   (OLDXCC=/opt/xcc/1.1/bin/xcc by default: the older compiler, if present)
@@ -114,6 +115,57 @@ if [ -x "$OLDXCC" ]; then
     [ $fail = $before ] && echo "PASS  a host built by $v loads new plugins, which keep their own copies"
 else
     echo "SKIP  older xcc: no $OLDXCC"
+fi
+
+# win64, under Wine: the same with DLLs. Each host runs beside the
+# libRuntime.dll of the xcc that built it.
+if command -v wine > /dev/null 2>&1; then
+    export WINEPREFIX="${WINEPREFIX:-$HOME/.wine-gates}" WINEDLLOVERRIDES="winedbg.exe=d"
+    wplugin() {
+        local d=$1 p=$2 cc=$3; shift 3
+        "$cc" $(home "$cc") "$@" -A win64 --bundle "$d/p$p" --bundle-key "$L/key" --bundle-version 1.0 \
+            --publisher Example -o "$d/p$p.dll" "$T/plugshare-$p.xc" > "$d/p$p.err" 2>&1 \
+            || { bad "win64 $(basename "$d"): plugin $p did not build"; sed 's/^/        /' "$d/p$p.err" | head -3; return 1; }
+    }
+    whost() {
+        local d=$1 cc=$2 rt
+        "$cc" -q $(home "$cc") -A win64 -o "$d/host.exe" "$T/plugshare-host.xc" 2> "$d/host.err" \
+            || { bad "win64 $(basename "$d"): the host did not build"; sed 's/^/        /' "$d/host.err" | head -3; return 1; }
+        if [ "$cc" = "$XC" ]; then rt=support/runtime-lib/x86_64-windows/libRuntime.dll
+        else rt="$(dirname "$(dirname "$cc")")/lib/xc/runtime-lib/x86_64-windows/libRuntime.dll"; fi
+        [ -f "$rt" ] && cp "$rt" "$d/"
+        return 0
+    }
+    wcheck() {
+        local got
+        got=$( cd "$L/$1" && XCC_PLUGIN_STORE="Z:$L/$1/store" perl -e 'alarm 120; exec @ARGV' \
+               wine ./host.exe "Z:$L/$1/pa" "Z:$L/$1/pb" 2>/dev/null | tr -d '\r' )
+        [ "$got" = "$2" ] || { bad "win64 $1:"; echo "$got" | sed 's/^/        /'; }
+    }
+    if [ ! -f support/runtime-lib/x86_64-windows/libRuntime.dll ]; then
+        echo "SKIP  win64: this tree has no win64 libRuntime"
+    else
+        before=$fail; d="$L/w-new"; mkdir -p "$d"
+        if wplugin "$d" a "$XC" && wplugin "$d" b "$XC" && whost "$d" "$XC"; then
+            wcheck w-new "$SHARED"
+            [ -f "$d/pa/Shared/windows-x86_64/plugshare-a.dll" ] || bad "win64 new: the bundle has no shared build"
+        fi
+        [ $fail = $before ] && echo "PASS  win64: a host and the plugins built against its libRuntime share its copy"
+        before=$fail; d="$L/w-plain"; mkdir -p "$d"
+        if wplugin "$d" a "$XC" --bundle-plain && wplugin "$d" b "$XC" --bundle-plain && whost "$d" "$XC"; then
+            wcheck w-plain "$OWN"
+        fi
+        [ $fail = $before ] && echo "PASS  win64: --bundle-plain plugins keep their own copies"
+        if [ -x "$OLDXCC" ]; then
+            before=$fail; d="$L/w-oldhost"; mkdir -p "$d"
+            if wplugin "$d" a "$XC" && wplugin "$d" b "$XC" && whost "$d" "$OLDXCC"; then
+                wcheck w-oldhost "$OWN"
+            fi
+            [ $fail = $before ] && echo "PASS  win64: a host built by $v loads new plugins, which keep their own copies"
+        fi
+    fi
+else
+    echo "SKIP  win64: no wine"
 fi
 
 [ $fail = 0 ] && echo "plugin-share: ok" || echo "plugin-share: $fail failed"

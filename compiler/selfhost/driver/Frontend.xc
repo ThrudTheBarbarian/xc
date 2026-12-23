@@ -749,9 +749,11 @@ class FeOptions
         }
 
     // The targets whose images share the state of the standard-library files
-    // they carry (#1696): arm64 macOS and iOS so far, target by target.
+    // they carry (#1696): arm64 macOS and iOS, and win64, target by target.
     static bool sharesStdState(TargetRow* r)
         {
+        if (r != (TargetRow*)0 && r.cpu().equals(String.withCString("x86_64")) && r.os().equals(String.withCString("windows")))
+            return true;
         return r != (TargetRow*)0 && r.cpu().equals(String.withCString("arm64"))
             && (r.os().equals(String.withCString("macos")) || r.os().equals(String.withCString("ios")));
         }

@@ -42,10 +42,12 @@
 #import "XTInterfaceSerializer.h"
 
 // The targets whose images share the state of the standard-library files they
-// carry (#1696): arm64 macOS and iOS so far. As the port's
+// carry (#1696): arm64 macOS and iOS, and win64. As the port's
 // Frontend.sharesStdState.
 static BOOL XTSharesStdState(XTTarget* t)
     {
+    if (t && [t.cpu isEqualToString:@"x86_64"] && [t.os isEqualToString:@"windows"])
+        return YES;
     return t && [t.cpu isEqualToString:@"arm64"] && ([t.os isEqualToString:@"macos"] || [t.os isEqualToString:@"ios"]);
     }
 

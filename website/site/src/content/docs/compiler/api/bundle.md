@@ -182,7 +182,7 @@ built with `--emit-lib`, say) is refused unless named with `--bundle-lib
 signed like the rest. The loader loads those first, from the verified copy, so
 the system never goes looking for them elsewhere.
 
-**Sharing the host's state.** On arm64 macOS a bundle holds two builds of
+**Sharing the host's state.** On arm64 macOS and win64 a bundle holds two builds of
 the plugin. The plain one, in `Exec/<os>-<arch>/`, carries its own copy of
 everything it uses, its runtime included, so any host loads it. The other, in
 `Shared/<os>-<arch>/`, takes the libRuntime of the xcc that built it and shares

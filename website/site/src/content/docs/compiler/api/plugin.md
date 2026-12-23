@@ -191,7 +191,7 @@ static Plugin* load(String* path, PluginConsent_t* consent)
 The same, returning the plugin at once. Native targets only; on the web it
 refuses, because fetching cannot block there.
 
-On arm64 macOS a load takes the bundle's build that shares this program's
+On arm64 macOS and win64 a load takes the bundle's build that shares this program's
 standard-library state when the plugin was built against this program's
 libRuntime, and its plain build otherwise ([Bundle](/compiler/api/bundle/#signed-bundles)).
 
