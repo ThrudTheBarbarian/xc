@@ -34,6 +34,9 @@ i32 main(void)
     bx.pin = c;
     u32 r = take(c, c);
     u8* alias = key;
+    u32 e = c > 2 ? 1 : 0;
+    e = e + c;
+    for (u32 i = 0; i < c; i++) d = d + 1;
     u32 shown = declassify(c);
     return (i32)(r + shown) & 0;
     }

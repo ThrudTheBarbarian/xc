@@ -37,6 +37,7 @@
 @property(nonatomic) NSMutableSet<NSString*>* fields;                    // "Class.field", secret
 @property(nonatomic) NSMutableDictionary<NSString*, NSString*>* parents; // class -> parent
 @property(nonatomic) NSMutableSet<NSString*>* globals;                   // secret globals
+@property(nonatomic) NSMutableSet<NSString*>* captures;                  // par block / block literal classes
 @property(nonatomic) NSMutableArray<NSMutableDictionary<NSString*, NSNumber*>*>* scopes;
 @property(nonatomic) NSMutableDictionary<NSString*, NSArray<NSNumber*>*>* params; // mangled -> secret per param
 @property(nonatomic, nullable) NSString* currentClass;
@@ -97,6 +98,8 @@ static NSArray<NSNumber*>* XTSecParamFlags(NSArray<XTParamNode*>* ps)
                 continue;
             if (c.parentName)
                 self.parents[c.className] = c.parentName;
+            if (c.isParBlock || [c.className hasPrefix:@"BlkImpl$"])
+                [self.captures addObject:c.className];
             for (XTVariableDeclNode* iv in c.ivars)
                 if (iv.isSecret && iv.varName)
                     [self.fields addObject:[NSString stringWithFormat:@"%@.%@", c.className, iv.varName]];
@@ -290,6 +293,9 @@ static BOOL XTSecIsValue(XTType* _Nullable t)
 
 - (void)warnCopyOf:(XTASTNode*)value into:(NSString*)what
     {
+    // A ?: is reported at its condition, the one place both readings agree on.
+    while ([value isKindOfClass:[XTTernaryExprNode class]] && ((XTTernaryExprNode*)value).condition)
+        value = ((XTTernaryExprNode*)value).condition;
     [self.analyzer.diagnostics
         emitWarning:[NSString stringWithFormat:@"a secret value is copied into %@, which is not secret; "
                                                @"declare it secret: or write declassify(...) around the value",
@@ -314,6 +320,10 @@ static BOOL XTSecIsValue(XTType* _Nullable t)
     if ([target isKindOfClass:[XTMemberAccessNode class]])
         {
         XTMemberAccessNode* m = (XTMemberAccessNode*)target;
+        NSString* cls = XTSecClassOf(m.base.resolvedType);
+        // A capture of a par block or a block literal: its own rule (part 4d/e).
+        if (cls && [self.captures containsObject:cls])
+            return YES;
         return [self isSecretHome:m.base] ||
                [self fieldIsSecret:m.memberName inClass:XTSecClassOf(m.base.resolvedType)];
         }
@@ -524,7 +534,14 @@ static BOOL XTSecIsFormatterName(NSString* n)
         XTAssignExprNode* a = (XTAssignExprNode*)n;
         if ([self isSecret:a.rhs])
             {
-            if (XTSecIsValue(a.rhs.resolvedType) && ![self isSecretHome:a.lhs])
+            // A local already tainted was warned about when it was.
+            BOOL already = NO;
+            if ([a.lhs isKindOfClass:[XTIdentifierNode class]])
+                {
+                NSMutableDictionary* sc = [self scopeHolding:((XTIdentifierNode*)a.lhs).identName];
+                already = sc && [sc[((XTIdentifierNode*)a.lhs).identName] integerValue] == XTSecTainted;
+                }
+            if (!already && XTSecIsValue(a.rhs.resolvedType) && ![self isSecretHome:a.lhs])
                 [self warnCopyOf:a.rhs into:XTSecDescribe(a.lhs)];
             [self taint:a.lhs];
             }
@@ -596,6 +613,7 @@ secretResult:(BOOL)secretResult
     c.parents = [NSMutableDictionary dictionary];
     c.globals = [NSMutableSet set];
     c.params = [NSMutableDictionary dictionary];
+    c.captures = [NSMutableSet set];
     c.scopes = [NSMutableArray array];
     [c run:program];
     }

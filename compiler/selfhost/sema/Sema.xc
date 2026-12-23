@@ -46,6 +46,7 @@ class Sema
     Map* _secFields;    // "Class.field" -> "1", the secret fields
     Map* _secParents;   // class -> its parent
     Map* _secGlobals;   // name -> "1", the secret globals
+    Map* _secCaptures;  // name -> "1", the par block and block literal classes
     Array* _secScopes;  // of Map (name -> "2" declared secret, "1" tainted, "0" neither); innermost last
     String* _secClass;  // the class whose methods are walked, or 0
     Map* _secParams;    // mangled name -> one '1' or '0' per parameter, secret or not
@@ -182,6 +183,7 @@ class Sema
         _secFields = new Map();
         _secParents = new Map();
         _secGlobals = new Map();
+        _secCaptures = new Map();
         _secScopes = new Array();
         _secClass = (String*)0;
         _secParams = new Map();
@@ -11676,6 +11678,8 @@ class Sema
                 {
                 if (d.op() != 0 && !_isOp(d.op(), "-") && d.op().byteLength() > (u32)0)
                     _secParents.set((Hashable*)d.name(), (Object*)d.op());
+                if (d.hasFlag((u32)NF_PARBLOCK) || d.name().hasPrefix(String.withCString("BlkImpl$")))
+                    _secCaptures.set((Hashable*)d.name(), (Object*)String.withCString("1"));
                 for (u32 j = (u32)0; j < d.kidCount(); j = j + (u32)1)
                     {
                     Node* m = d.kid(j);
@@ -11872,7 +11876,11 @@ class Sema
         String* m = String.withCString("a secret value is copied into ");
         m.append(what);
         m.appendCString(", which is not secret; declare it secret: or write declassify(...) around the value");
-        _warnAt(String.withCString("secret-copy"), m, secAsWritten(value));
+        // A ?: is reported at its condition, as the reference does.
+        Node* at = secAsWritten(value);
+        while (at.kind() == (u16)nkTernary && at.kidCount() > (u32)0)
+            at = secAsWritten(at.kid((u32)0));
+        _warnAt(String.withCString("secret-copy"), m, at);
         }
 
     String* secQuoted(String* name)
@@ -11895,6 +11903,13 @@ class Sema
             if (sc != 0)
                 return _isOp((String*)sc.get((Hashable*)t.name()), "2");
             return secFieldIn(t.name(), _secClass) || _secGlobals.get((Hashable*)t.name()) != 0;
+            }
+        if (kd == (u16)nkMember && t.kidCount() > (u32)0)
+            {
+            // A capture of a par block or a block literal: its own rule.
+            String* cls = secClassOf(t.kid((u32)0).ty());
+            if (cls != 0 && _secCaptures.get((Hashable*)cls) != 0)
+                return true;
             }
         if (kd == (u16)nkMember && t.kidCount() > (u32)0)
             return secIsHome(t.kid((u32)0)) || secFieldIn(t.name(), secClassOf(t.kid((u32)0).ty()));
@@ -12073,7 +12088,14 @@ class Sema
                 {
                 if (n.kidCount() > (u32)1 && secExpr(n.kid((u32)1)))
                     {
-                    if (secIsValue(n.kid((u32)1).ty()) && !secIsHome(n.kid((u32)0)))
+                    // A local already tainted was warned about when it was.
+                    bool already = false;
+                    if (n.kid((u32)0).kind() == (u16)nkIdent && n.kid((u32)0).name() != 0)
+                        {
+                        Map* sc = secScopeHolding(n.kid((u32)0).name());
+                        already = sc != 0 && _isOp((String*)sc.get((Hashable*)n.kid((u32)0).name()), "1");
+                        }
+                    if (!already && secIsValue(n.kid((u32)1).ty()) && !secIsHome(n.kid((u32)0)))
                         secWarnCopy(n.kid((u32)1), secDescribe(n.kid((u32)0)));
                     secTaint(n.kid((u32)0));
                     }
