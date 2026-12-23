@@ -628,6 +628,29 @@ class X86_64
                     }
                 _simdNames.add((Object*)nm);
                 }
+        // The bf16 kernels (#154), dispatched as the float ones are.
+        for (u32 t = (u32)0; t < (u32)4; t = t + (u32)1)
+            for (u32 fz = (u32)0; fz < (u32)2; fz = fz + (u32)1)
+                {
+                u8* tier = t == (u32)0 ? "auto" : (t == (u32)1 ? "base" : (t == (u32)2 ? "avx2" : "avx512"));
+                String* nm = String.withFormat("__xt_x86_gemm_bf16_%s%s", tier, fz == (u32)1 ? "_fast" : "");
+                if (!CgCommon.referencesSymbol(m, nm))
+                    continue;
+                if (t != (u32)0)
+                    {
+                    _out.append(x86GemmBf16Kernel(String.withCString(tier), nm));
+                    continue;
+                    }
+                _out.appendFormat("\t.text\n%s:\n\tjmp\tqword ptr [rip + __simd_%s]\n", nm.cString(), nm.cString());
+                for (u32 k = (u32)1; k < (u32)4; k = k + (u32)1)
+                    {
+                    u8* kt = k == (u32)1 ? "base" : (k == (u32)2 ? "avx2" : "avx512");
+                    String* body = String.withFormat("%s$%s", nm.cString(), kt);
+                    _out.append(x86GemmBf16Kernel(String.withCString(kt), body));
+                    _kernelBodies.add((Object*)body);
+                    }
+                _simdNames.add((Object*)nm);
+                }
         // The skinny product's kernels (#927), for ParSkinny: a stub, three
         // bodies (the base tier does no outputs: the loops do them all) and a
         // table row as a dispatched function has, but the stub's slot starts
@@ -4279,6 +4302,52 @@ class X86_64
     // one vfmadd231, the vector body's and the scalar tail's alike, still in k
     // order, so each element is clang's -mfma loop's bit for bit (a NaN in A
     // or B still returns 0, and the fused loop runs). The base tier ignores it.
+    // The bf16 matrix kernel (#154): C[i,j] = the f32 sum over k of A[i,k]
+    // times B[k,j], A's and B's elements bf16. Exact: a bf16 widens to f32 by
+    // a shift, each product is the loop's, and the sums are added in k order,
+    // multiply then add (never fused), so every tier gives the loop's answer;
+    // a NaN in A or B returns 0 (the loop runs) so its payload is the loop's.
+    // Checks and contract as x86GemmKernel's. 8 (avx2) or 16 (avx512)
+    // columns at a time, the rest (and the base tier) one at a time. The
+    // `_fast` name is this kernel until its AMX and VNNI-BF16 tiers.
+    String* x86GemmBf16Kernel(String* tier, String* sym)
+        {
+        bool v512 = tier.equals(String.withCString("avx512"));
+        bool vex = v512 || tier.equals(String.withCString("avx2"));
+        u8* R = v512 ? "zmm" : "ymm";
+        u8* W = v512 ? "ymmword" : "xmmword";
+        i32 vl = v512 ? (i32)16 : (i32)8;
+        String* LS = String.withCString(".Lxg_");
+        for (u32 i = (u32)0; i < sym.byteLength(); i = i + (u32)1)
+            LS.appendByte(sym.byteAt(i) == (u8)'$' ? (u8)'_' : sym.byteAt(i));
+        u8* l = LS.cString();
+        String* o = new String();
+        o.appendFormat("\t.text\n\t.p2align 4\n%s:\n", sym.cString());
+        o.appendCString("\tpush\trbx\n\tpush\trbp\n\tpush\tr12\n\tpush\tr13\n\tpush\tr14\n\tpush\tr15\n\tmov\tr12, rdi\n\tmov\tr13, rsi\n\tmov\tr14, rdx\n\tmov\tr15d, ecx\n\tmov\trbx, rcx\n\tshr\trbx, 32\n");
+        o.appendFormat("\tmov\tebp, r8d\n\tmov\tr10d, r9d\n\tmov\tr11d, [rsp+56]\n\tmov\tedi, [rsp+64]\n\ttest\tr15, r15\n\tjz\t%s_one\n\ttest\trbx, rbx\n\tjz\t%s_one\n\tcmp\trdi, rbx\n\tjb\t%s_zero\n\tlea\trcx, [r15-1]\n\timul\trcx, rdi\n", l, l, l);
+        o.appendFormat("\tadd\trcx, rbx\n\tlea\trdx, [rcx-1]\n\tshr\trdx, 32\n\tjnz\t%s_zero\n\tlea\trsi, [r14 + rcx*4]\n\ttest\trbp, rbp\n\tjz\t%s_go\n\tlea\trdx, [r15-1]\n\timul\trdx, r10\n\tadd\trdx, rbp\n\tlea\trax, [rdx-1]\n\tshr\trax, 32\n", l, l);
+        o.appendFormat("\tjnz\t%s_zero\n\tlea\trdx, [r12 + rdx*2]\n\tcmp\tr14, rdx\n\tjae\t%s_na\n\tcmp\tr12, rsi\n\tjb\t%s_zero\n%s_na:\n\tlea\trdx, [rbp-1]\n\timul\trdx, r11\n\tadd\trdx, rbx\n\tlea\trax, [rdx-1]\n\tshr\trax, 32\n", l, l, l, l);
+        o.appendFormat("\tjnz\t%s_zero\n\tlea\trdx, [r13 + rdx*2]\n\tcmp\tr14, rdx\n\tjae\t%s_nb\n\tcmp\tr13, rsi\n\tjb\t%s_zero\n%s_nb:\n\txor\tr8d, r8d\n%s_sa:\n\tmov\tr9, r8\n\timul\tr9, r10\n\tlea\tr9, [r12 + r9*2]\n", l, l, l, l, l);
+        o.appendFormat("\txor\tecx, ecx\n%s_sac:\n\tcmp\trcx, rbp\n\tjae\t%s_san\n\tmovzx\teax, word ptr [r9 + rcx*2]\n\tand\teax, 32767\n\tcmp\teax, 32640\n\tja\t%s_zero\n\tinc\trcx\n\tjmp\t%s_sac\n%s_san:\n\tinc\tr8\n", l, l, l, l, l);
+        o.appendFormat("\tcmp\tr8, r15\n\tjb\t%s_sa\n\txor\tr8d, r8d\n%s_sb:\n\tmov\tr9, r8\n\timul\tr9, r11\n\tlea\tr9, [r13 + r9*2]\n\txor\tecx, ecx\n%s_sbc:\n\tcmp\trcx, rbx\n\tjae\t%s_sbn\n\tmovzx\teax, word ptr [r9 + rcx*2]\n", l, l, l, l);
+        o.appendFormat("\tand\teax, 32767\n\tcmp\teax, 32640\n\tja\t%s_zero\n\tinc\trcx\n\tjmp\t%s_sbc\n%s_sbn:\n\tinc\tr8\n\tcmp\tr8, rbp\n\tjb\t%s_sb\n%s_go:\n\tshl\trdi, 2\n\tadd\tr10, r10\n", l, l, l, l, l);
+        o.appendFormat("\tadd\tr11, r11\n\tpush\tr15\n\txor\tr8d, r8d\n%s_i:\n\txor\tecx, ecx\n", l);
+        if (vex)
+            o.appendFormat("%s_jv:\n\tlea\trax, [rcx+%d]\n\tcmp\trax, rbx\n\tja\t%s_js\n\tvxorps\t%s0, %s0, %s0\n\txor\tedx, edx\n\tlea\tr9, [r13 + rcx*2]\n%s_kv:\n\tcmp\trdx, rbp\n\tjae\t%s_kve\n\tmovzx\tesi, word ptr [r12 + rdx*2]\n\tshl\tesi, 16\n", l, vl, l, R, R, R, l, l);
+        if (vex)
+            o.appendFormat("\tvmovd\txmm1, esi\n\tvbroadcastss\t%s1, xmm1\n\tvpmovzxwd\t%s2, %s ptr [r9]\n\tvpslld\t%s2, %s2, 16\n\tvmulps\t%s2, %s2, %s1\n\tvaddps\t%s0, %s0, %s2\n\tadd\tr9, r11\n\tinc\trdx\n\tjmp\t%s_kv\n%s_kve:\n\tvmovups\t%sword ptr [r14 + rcx*4], %s0\n\tmov\trcx, rax\n", R, R, W, R, R, R, R, R, R, R, R, l, l, R, R);
+        if (vex)
+            o.appendFormat("\tjmp\t%s_jv\n", l);
+        o.appendFormat("%s_js:\n\tcmp\trcx, rbx\n\tjae\t%s_jd\n\txorps\txmm0, xmm0\n\txor\tedx, edx\n\tlea\tr9, [r13 + rcx*2]\n%s_ks:\n\tcmp\trdx, rbp\n\tjae\t%s_kse\n\tmovzx\tesi, word ptr [r12 + rdx*2]\n\tshl\tesi, 16\n\tmovd\txmm1, esi\n", l, l, l, l);
+        o.appendFormat("\tmovzx\tesi, word ptr [r9]\n\tshl\tesi, 16\n\tmovd\txmm2, esi\n\tmulss\txmm1, xmm2\n\taddss\txmm0, xmm1\n\tadd\tr9, r11\n\tinc\trdx\n\tjmp\t%s_ks\n%s_kse:\n\tmovss\tdword ptr [r14 + rcx*4], xmm0\n\tinc\trcx\n\tjmp\t%s_js\n", l, l, l);
+        o.appendFormat("%s_jd:\n\tadd\tr12, r10\n\tadd\tr14, rdi\n\tinc\tr8\n\tcmp\tr8, [rsp]\n\tjb\t%s_i\n\tpop\tr15\n", l, l);
+        if (vex)
+            o.appendCString("\tvzeroupper\n");
+        o.appendFormat("%s_one:\n\tmov\teax, 1\n\tjmp\t%s_ret\n%s_zero:\n\txor\teax, eax\n%s_ret:\n\tpop\tr15\n\tpop\tr14\n\tpop\tr13\n\tpop\tr12\n\tpop\trbp\n\tpop\trbx\n", l, l, l, l);
+        o.appendCString("\tret\n");
+        return o;
+        }
+
     // The int8 matrix kernel (#154): C[i,j] = sum over k of A[i,k] * B[k,j],
     // A's and B's elements bytes (sa/sb: signed, else unsigned), C's i32, the
     // sum wrapping as the loop's does, so any order gives the loop's answer.

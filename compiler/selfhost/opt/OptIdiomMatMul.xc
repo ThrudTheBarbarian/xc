@@ -261,6 +261,28 @@
         return e;
         }
 
+    // A bf16 load widened to the f32 sum: `Call @_xt_fpk_unpack(h, 8, 7)` of
+    // a Load of U16 (the bf16 kernels, #154; before pack-native makes it a
+    // shift). 0: none.
+    final IRInsn* mmBf16Unpack(IROperand* o, Map* defOf)
+        {
+        IRInsn* c = mmDefWith(o, String.withCString("Call"), defOf);
+        if (c == 0 || c.res() == 0 || c.ops().count() != (u32)5 || !IRType.is(c.res().ty(), tyF32))
+            return (IRInsn*)0;
+        IROperand* f = (IROperand*)c.ops().get((u32)0);
+        if (f.kind() != (u8)OPK_SYM || f.name() == (String*)0 || !f.name().equals(String.withCString("_xt_fpk_unpack")))
+            return (IRInsn*)0;
+        i64 e = (i64)0;
+        i64 mb = (i64)0;
+        if (!self.constValue(defOf, (IROperand*)c.ops().get((u32)2), &e) || e != (i64)8
+            || !self.constValue(defOf, (IROperand*)c.ops().get((u32)3), &mb) || mb != (i64)7)
+            return (IRInsn*)0;
+        IRInsn* l = mmDefWith((IROperand*)c.ops().get((u32)1), String.withCString("Load"), defOf);
+        if (l == 0 || l.res() == 0 || !IRType.is(l.res().ty(), tyU16))
+            return (IRInsn*)0;
+        return c;
+        }
+
     // A use of `Const +0.0` of the given float type (or an ImmF of +0.0).
     final bool mmPlusZero(IROperand* o, Map* defOf, String* fty)
         {
@@ -676,9 +698,24 @@
                 }
             else if (!_profile.matMulInts() && isInt)
                 continue;
-            IRInsn* l0 = mmDefWith(cast0 != 0 ? (IROperand*)cast0.ops().get((u32)0) : (IROperand*)fmul.ops().get((u32)0),
+            // Both factors bf16 loads widened to the f32 sum: the bf16 kernel.
+            // The unpack's value is its operand 1 (0 is the callee).
+            bool halves = false;
+            if (!isInt && !f64 && _profile.matMulBf16())
+                {
+                IRInsn* u0 = mmBf16Unpack((IROperand*)fmul.ops().get((u32)0), defOf);
+                IRInsn* u1 = mmBf16Unpack((IROperand*)fmul.ops().get((u32)1), defOf);
+                if (u0 != (IRInsn*)0 && u1 != (IRInsn*)0)
+                    {
+                    cast0 = u0;
+                    cast1 = u1;
+                    halves = true;
+                    }
+                }
+            u32 srcAt = halves ? (u32)1 : (u32)0;
+            IRInsn* l0 = mmDefWith(cast0 != 0 ? (IROperand*)cast0.ops().get(srcAt) : (IROperand*)fmul.ops().get((u32)0),
                                    String.withCString("Load"), defOf);
-            IRInsn* l1 = mmDefWith(cast1 != 0 ? (IROperand*)cast1.ops().get((u32)0) : (IROperand*)fmul.ops().get((u32)1),
+            IRInsn* l1 = mmDefWith(cast1 != 0 ? (IROperand*)cast1.ops().get(srcAt) : (IROperand*)fmul.ops().get((u32)1),
                                    String.withCString("Load"), defOf);
             if (l0 == 0 || l1 == 0 || l0 == l1 || defBlk.get((Hashable*)l0.res()) != (Object*)Bk
                 || defBlk.get((Hashable*)l1.res()) != (Object*)Bk)
@@ -906,7 +943,9 @@
             _mxExit = Ei;
             _mmF64 = f64;
             _mmElem = String.withCString(f64 ? "f64" : "f32");
-            if (bytes)
+            if (halves)
+                _mmElem = String.withCString("bf16");
+            else if (bytes)
                 {
                 IRInsn* extA = loadA == l0 ? cast0 : cast1;
                 IRInsn* extB = loadA == l0 ? cast1 : cast0;
@@ -1091,7 +1130,7 @@
         // Under `:goal(speed)` (the i loop's header was lowered as one), the
         // target's kernel that may skip its exactness check. As the reference.
         // An integer kernel has no check to skip.
-        if (_mmElem.byteAt((u32)0) == (u8)'f' && _profile.matMulFastSuffix() != (String*)0 && fused)
+        if ((_mmElem.byteAt((u32)0) == (u8)'f' || _mmElem.byteAt((u32)0) == (u8)'b') && _profile.matMulFastSuffix() != (String*)0 && fused)
             name.append(_profile.matMulFastSuffix());
         bool have = false;
         for (u32 i = (u32)0; i < m.syms().count(); i = i + (u32)1)
@@ -1148,7 +1187,8 @@
             A = IROperand.useVal(mmEmit(String.withCString("ElementAddr"), _mxPtrTy, A, IROperand.useVal(offA)));
             IRValue* offC = mmEmit(String.withCString("Mul"), u32b, S, ldc);
             // C's elements are A's, except in an int8 nest: i32 sums of bytes.
-            String* cPtr = _mmElem.byteAt((u32)1) == (u8)'8' ? String.withCString("Ptr(I32, unbanked)") : _mxPtrTy;
+            String* cPtr = _mmElem.byteAt((u32)1) == (u8)'8' ? String.withCString("Ptr(I32, unbanked)")
+                         : (_mmElem.byteAt((u32)0) == (u8)'b' ? String.withCString("Ptr(F32, unbanked)") : _mxPtrTy);
             Cb = IROperand.useVal(mmEmit(String.withCString("ElementAddr"), cPtr, Cb, IROperand.useVal(offC)));
             }
         // A float nest from row 0 in a module that has the par runtime goes

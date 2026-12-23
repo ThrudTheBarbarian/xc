@@ -2719,6 +2719,43 @@ static NSString* xtX86SkinnyKernel(unsigned t, unsigned tier, NSString* sym) {
     return o;
 }
 
+// The bf16 matrix kernel (#154): exact (a bf16 widens to f32 by a shift; the
+// products are the loop's, added in k order, never fused); a NaN in A or B
+// returns 0. As the port, text for text.
+static NSString* xtX86GemmBf16Kernel(NSString* tier, NSString* sym) {
+    BOOL v512 = [tier isEqualToString:@"avx512"];
+    BOOL vex = v512 || [tier isEqualToString:@"avx2"];
+    NSString* R = v512 ? @"zmm" : @"ymm";
+    NSString* W = v512 ? @"ymmword" : @"xmmword";
+    int vl = v512 ? 16 : 8;
+    NSString* L = [@".Lxg_" stringByAppendingString:[sym stringByReplacingOccurrencesOfString:@"$" withString:@"_"]];
+    NSMutableString* o = [NSMutableString string];
+    [o appendFormat:@"\t.text\n\t.p2align 4\n%@:\n", sym];
+    [o appendString:@"\tpush\trbx\n\tpush\trbp\n\tpush\tr12\n\tpush\tr13\n\tpush\tr14\n\tpush\tr15\n\tmov\tr12, rdi\n\tmov\tr13, rsi\n\tmov\tr14, rdx\n\tmov\tr15d, ecx\n\tmov\trbx, rcx\n\tshr\trbx, 32\n"];
+    [o appendFormat:@"\tmov\tebp, r8d\n\tmov\tr10d, r9d\n\tmov\tr11d, [rsp+56]\n\tmov\tedi, [rsp+64]\n\ttest\tr15, r15\n\tjz\t%@_one\n\ttest\trbx, rbx\n\tjz\t%@_one\n\tcmp\trdi, rbx\n\tjb\t%@_zero\n\tlea\trcx, [r15-1]\n\timul\trcx, rdi\n", L, L, L];
+    [o appendFormat:@"\tadd\trcx, rbx\n\tlea\trdx, [rcx-1]\n\tshr\trdx, 32\n\tjnz\t%@_zero\n\tlea\trsi, [r14 + rcx*4]\n\ttest\trbp, rbp\n\tjz\t%@_go\n\tlea\trdx, [r15-1]\n\timul\trdx, r10\n\tadd\trdx, rbp\n\tlea\trax, [rdx-1]\n\tshr\trax, 32\n", L, L];
+    [o appendFormat:@"\tjnz\t%@_zero\n\tlea\trdx, [r12 + rdx*2]\n\tcmp\tr14, rdx\n\tjae\t%@_na\n\tcmp\tr12, rsi\n\tjb\t%@_zero\n%@_na:\n\tlea\trdx, [rbp-1]\n\timul\trdx, r11\n\tadd\trdx, rbx\n\tlea\trax, [rdx-1]\n\tshr\trax, 32\n", L, L, L, L];
+    [o appendFormat:@"\tjnz\t%@_zero\n\tlea\trdx, [r13 + rdx*2]\n\tcmp\tr14, rdx\n\tjae\t%@_nb\n\tcmp\tr13, rsi\n\tjb\t%@_zero\n%@_nb:\n\txor\tr8d, r8d\n%@_sa:\n\tmov\tr9, r8\n\timul\tr9, r10\n\tlea\tr9, [r12 + r9*2]\n", L, L, L, L, L];
+    [o appendFormat:@"\txor\tecx, ecx\n%@_sac:\n\tcmp\trcx, rbp\n\tjae\t%@_san\n\tmovzx\teax, word ptr [r9 + rcx*2]\n\tand\teax, 32767\n\tcmp\teax, 32640\n\tja\t%@_zero\n\tinc\trcx\n\tjmp\t%@_sac\n%@_san:\n\tinc\tr8\n", L, L, L, L, L];
+    [o appendFormat:@"\tcmp\tr8, r15\n\tjb\t%@_sa\n\txor\tr8d, r8d\n%@_sb:\n\tmov\tr9, r8\n\timul\tr9, r11\n\tlea\tr9, [r13 + r9*2]\n\txor\tecx, ecx\n%@_sbc:\n\tcmp\trcx, rbx\n\tjae\t%@_sbn\n\tmovzx\teax, word ptr [r9 + rcx*2]\n", L, L, L, L];
+    [o appendFormat:@"\tand\teax, 32767\n\tcmp\teax, 32640\n\tja\t%@_zero\n\tinc\trcx\n\tjmp\t%@_sbc\n%@_sbn:\n\tinc\tr8\n\tcmp\tr8, rbp\n\tjb\t%@_sb\n%@_go:\n\tshl\trdi, 2\n\tadd\tr10, r10\n", L, L, L, L, L];
+    [o appendFormat:@"\tadd\tr11, r11\n\tpush\tr15\n\txor\tr8d, r8d\n%@_i:\n\txor\tecx, ecx\n", L];
+    if (vex)
+        [o appendFormat:@"%@_jv:\n\tlea\trax, [rcx+%d]\n\tcmp\trax, rbx\n\tja\t%@_js\n\tvxorps\t%@0, %@0, %@0\n\txor\tedx, edx\n\tlea\tr9, [r13 + rcx*2]\n%@_kv:\n\tcmp\trdx, rbp\n\tjae\t%@_kve\n\tmovzx\tesi, word ptr [r12 + rdx*2]\n\tshl\tesi, 16\n", L, vl, L, R, R, R, L, L];
+    if (vex)
+        [o appendFormat:@"\tvmovd\txmm1, esi\n\tvbroadcastss\t%@1, xmm1\n\tvpmovzxwd\t%@2, %@ ptr [r9]\n\tvpslld\t%@2, %@2, 16\n\tvmulps\t%@2, %@2, %@1\n\tvaddps\t%@0, %@0, %@2\n\tadd\tr9, r11\n\tinc\trdx\n\tjmp\t%@_kv\n%@_kve:\n\tvmovups\t%@word ptr [r14 + rcx*4], %@0\n\tmov\trcx, rax\n", R, R, W, R, R, R, R, R, R, R, R, L, L, R, R];
+    if (vex)
+        [o appendFormat:@"\tjmp\t%@_jv\n", L];
+    [o appendFormat:@"%@_js:\n\tcmp\trcx, rbx\n\tjae\t%@_jd\n\txorps\txmm0, xmm0\n\txor\tedx, edx\n\tlea\tr9, [r13 + rcx*2]\n%@_ks:\n\tcmp\trdx, rbp\n\tjae\t%@_kse\n\tmovzx\tesi, word ptr [r12 + rdx*2]\n\tshl\tesi, 16\n\tmovd\txmm1, esi\n", L, L, L, L];
+    [o appendFormat:@"\tmovzx\tesi, word ptr [r9]\n\tshl\tesi, 16\n\tmovd\txmm2, esi\n\tmulss\txmm1, xmm2\n\taddss\txmm0, xmm1\n\tadd\tr9, r11\n\tinc\trdx\n\tjmp\t%@_ks\n%@_kse:\n\tmovss\tdword ptr [r14 + rcx*4], xmm0\n\tinc\trcx\n\tjmp\t%@_js\n", L, L, L];
+    [o appendFormat:@"%@_jd:\n\tadd\tr12, r10\n\tadd\tr14, rdi\n\tinc\tr8\n\tcmp\tr8, [rsp]\n\tjb\t%@_i\n\tpop\tr15\n", L, L];
+    if (vex)
+        [o appendString:@"\tvzeroupper\n"];
+    [o appendFormat:@"%@_one:\n\tmov\teax, 1\n\tjmp\t%@_ret\n%@_zero:\n\txor\teax, eax\n%@_ret:\n\tpop\tr15\n\tpop\tr14\n\tpop\tr13\n\tpop\tr12\n\tpop\trbp\n\tpop\trbx\n", L, L, L, L];
+    [o appendString:@"\tret\n"];
+    return o;
+}
+
 // The int8 matrix kernel (#154): C[i,j] = sum over k of A[i,k] * B[k,j], A's
 // and B's elements bytes (sa/sb: signed, else unsigned), C's i32, the sum
 // wrapping as the loop's does, so any order gives the loop's answer. The
@@ -3161,6 +3198,27 @@ static NSInteger sX86ThreadSafeARCOverride = -1;
                 {
                 NSString* body = [NSString stringWithFormat:@"%@$%@", nm, t];
                 [out appendString:xtX86Gemm8Kernel(sa, sb, t, body)];
+                [kernelBodies addObject:body];
+                }
+            [simdNames addObject:nm];
+            }
+    // The bf16 kernels (#154), dispatched as the float ones are. As the port.
+    for (NSString* tier in @[ @"auto", @"base", @"avx2", @"avx512" ])
+        for (NSString* fz in @[ @"", @"_fast" ])
+            {
+            NSString* nm = [NSString stringWithFormat:@"__xt_x86_gemm_bf16_%@%@", tier, fz];
+            if (![mod referencesSymbolNamed:nm])
+                continue;
+            if (![tier isEqualToString:@"auto"])
+                {
+                [out appendString:xtX86GemmBf16Kernel(tier, nm)];
+                continue;
+                }
+            [out appendFormat:@"\t.text\n%@:\n\tjmp\tqword ptr [rip + __simd_%@]\n", nm, nm];
+            for (NSString* t in @[ @"base", @"avx2", @"avx512" ])
+                {
+                NSString* body = [NSString stringWithFormat:@"%@$%@", nm, t];
+                [out appendString:xtX86GemmBf16Kernel(t, body)];
                 [kernelBodies addObject:body];
                 }
             [simdNames addObject:nm];

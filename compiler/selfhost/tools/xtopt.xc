@@ -201,6 +201,7 @@ void main(void)
         prof.setMatMul(String.withCString("__xt_x86_gemm_"), suffix);
         prof.setMatMulFastSuffix(String.withCString("_fast"));
         prof.setMatMulInt8(true);
+        prof.setMatMulBf16(true);
         }
     Opt* o = Opt.atLevel(level, prof);
     if (stopAfter != 0)

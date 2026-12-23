@@ -10478,6 +10478,7 @@ void applyOptFlags(DriverOptions* d, OptProfile* p)
         p.setMatMulFastSuffix(String.withCString("_fast"));
         // The int8 kernels: an i32 sum of i8/u8 products (#154).
         p.setMatMulInt8(true);
+        p.setMatMulBf16(true);
     }
 }
 

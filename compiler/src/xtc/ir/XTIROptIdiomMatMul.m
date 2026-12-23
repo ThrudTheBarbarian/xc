@@ -246,6 +246,26 @@ static XTIRInsn* byteExt(XTIROperand* o, XTIRTypeKind fk, XTMatMulDefs* d)
     return e;
     }
 
+// A bf16 load widened to the f32 sum: `Call @_xt_fpk_unpack(h, 8, 7)` of a
+// Load of U16 (the bf16 kernels, #154). nil: none. As the port.
+static XTIRInsn* bf16Unpack(XTIROperand* o, XTMatMulDefs* d, XTIRModule* mod)
+    {
+    XTIRInsn* c = defWith(o, XTIROpCall, d);
+    if (!c || !c.result || c.operands.count != 5 || c.result.type.kind != XTIRTypeKindF32)
+        return nil;
+    XTIROperand* f = c.operands[0];
+    if (f.kind != XTIROperandKindSym || f.symbolId >= mod.symbols.count
+        || ![mod.symbols[f.symbolId].name isEqualToString:@"_xt_fpk_unpack"])
+        return nil;
+    int64_t e = 0, m = 0;
+    if (!intConst(c.operands[2], d, &e) || e != 8 || !intConst(c.operands[3], d, &m) || m != 7)
+        return nil;
+    XTIRInsn* l = defWith(c.operands[1], XTIROpLoad, d);
+    if (!l || !l.result || l.result.type.kind != XTIRTypeKindU16)
+        return nil;
+    return c;
+    }
+
 // Phi incoming from block b (operands alternate block, value).
 static XTIROperand* incoming(XTIRInsn* phi, XTIRBlock* b)
     {
@@ -678,8 +698,23 @@ static XTIRInsn* slotAddr(XTIRFunction* fn, XTIROperand* o, XTMatMulDefs* d)
             }
         else if (!self.profile.matMulInts && isInt)
             continue;
-        XTIRInsn* l0 = defWith(cast0 ? cast0.operands[0] : fmul.operands[0], XTIROpLoad, d);
-        XTIRInsn* l1 = defWith(cast1 ? cast1.operands[0] : fmul.operands[1], XTIROpLoad, d);
+        // Both factors bf16 loads widened to the f32 sum: the bf16 kernel. The
+        // unpack's value is its operand 1 (0 is the callee).
+        BOOL halves = NO;
+        if (!isInt && fk == XTIRTypeKindF32 && self.profile.matMulBf16)
+            {
+            XTIRInsn* u0 = bf16Unpack(fmul.operands[0], d, self.curModule);
+            XTIRInsn* u1 = bf16Unpack(fmul.operands[1], d, self.curModule);
+            if (u0 && u1)
+                {
+                cast0 = u0;
+                cast1 = u1;
+                halves = YES;
+                }
+            }
+        NSUInteger srcAt = halves ? 1 : 0;
+        XTIRInsn* l0 = defWith(cast0 ? cast0.operands[srcAt] : fmul.operands[0], XTIROpLoad, d);
+        XTIRInsn* l1 = defWith(cast1 ? cast1.operands[srcAt] : fmul.operands[1], XTIROpLoad, d);
         if (!l0 || !l1 || l0 == l1 || d.defBlk[@(l0.result.valueId)] != Bk || d.defBlk[@(l1.result.valueId)] != Bk)
             continue;
         if ((cast0 && d.defBlk[@(cast0.result.valueId)] != Bk) || (cast1 && d.defBlk[@(cast1.result.valueId)] != Bk))
@@ -932,7 +967,9 @@ static XTIRInsn* slotAddr(XTIRFunction* fn, XTIROperand* o, XTMatMulDefs* d)
         c.f64 = (fk == XTIRTypeKindF64);
         c.elem = fk == XTIRTypeKindF64 ? @"f64" : fk == XTIRTypeKindF32 ? @"f32" : fk == XTIRTypeKindU32 ? @"u32"
                : fk == XTIRTypeKindI32 ? @"i32" : fk == XTIRTypeKindU64 ? @"u64" : @"i64";
-        if (bytes)
+        if (halves)
+            c.elem = @"bf16";
+        else if (bytes)
             {
             XTIRInsn* extA = loadA == l0 ? cast0 : cast1;
             XTIRInsn* extB = loadA == l0 ? cast1 : cast0;
@@ -1118,7 +1155,7 @@ static BOOL distinctObjects(NSUInteger ka, int64_t a, NSUInteger kb, int64_t b)
     // target's kernel that may skip its exactness check, where it has one:
     // arm64's skips the NaN check of C (only NaN payloads can differ). An
     // integer kernel has no check to skip.
-    BOOL isFloat = [c.elem hasPrefix:@"f"];
+    BOOL isFloat = [c.elem hasPrefix:@"f"] || [c.elem hasPrefix:@"b"];
     if (isFloat && self.profile.matMulFastSuffix && fused)
         name = [name stringByAppendingString:self.profile.matMulFastSuffix];
     XTIRSymbol* sym = [mod symbolForName:name];
@@ -1186,7 +1223,8 @@ static BOOL distinctObjects(NSUInteger ka, int64_t a, NSUInteger kb, int64_t b)
         XTIRValueId offC = [self value:u32 in:P fn:fn op:XTIROpMul operands:@[ S, ldc ]];
         // C's elements are A's, except in an int8 nest: i32 sums of bytes.
         XTIRType* cPtr = [c.elem characterAtIndex:1] == '8' ? [XTIRType ptrToType:[XTIRType i32Type] window:XTIRWindowUnbanked]
-                                                             : c.ptrType;
+                       : [c.elem hasPrefix:@"b"] ? [XTIRType ptrToType:[XTIRType f32Type] window:XTIRWindowUnbanked]
+                                                 : c.ptrType;
         Cb = [XTIROperand useWithValueId:[self value:cPtr in:P fn:fn op:XTIROpElementAddr
                                                operands:@[ Cb, [XTIROperand useWithValueId:offC] ]]];
         }
@@ -1196,7 +1234,7 @@ static BOOL distinctObjects(NSUInteger ka, int64_t a, NSUInteger kb, int64_t b)
     // that starts at a par tile's row is already one thread's share.
     // Its symbol is there when the program has the runtime: compiled in (and
     // kept by dead-function-elim for this pass) or in libRuntime.
-    XTIRSymbol* driver = (isFloat && !S) ? [mod symbolForName:@"ParGemm$drive"] : nil;
+    XTIRSymbol* driver = ([c.elem hasPrefix:@"f"] && !S) ? [mod symbolForName:@"ParGemm$drive"] : nil;
     NSArray<XTIROperand*>* args;
     if (driver)
         {

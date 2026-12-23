@@ -244,6 +244,7 @@ class OptProfile
     String* _matMulFastSuffix;  // appended under `:goal(speed)`: arm64 "_fast"
     bool _matMulInts;           // integer kernels too (prefix + "u32"/"i32"): arm64
     bool _matMulInt8;           // int8 kernels: i8/u8 products summed in i32 (prefix + "s8s8"…): x86-64 (#154)
+    bool _matMulBf16;           // bf16 kernels: bf16 products summed in f32 (prefix + "bf16"): x86-64 (#154)
     bool _matMulContract;       // a recognised float nest fuses, kernel or not: every arm64 row (#569)
     bool _loopRotate;      // top-tested loops become bottom-tested
     bool _loopRotateChain; // and loops whose test is a short-circuit chain
@@ -271,6 +272,7 @@ class OptProfile
         _matMulFastSuffix = (String*)0;
         _matMulInts = false;
         _matMulInt8 = false;
+        _matMulBf16 = false;
         _matMulContract = false;
         _inlineMax = (u32)64;
         _dceTrace = false;
@@ -346,6 +348,8 @@ class OptProfile
     void setMatMulInts(bool b) { _matMulInts = b; }
     bool matMulInt8(void) { return _matMulInt8; }
     void setMatMulInt8(bool b) { _matMulInt8 = b; }
+    bool matMulBf16(void) { return _matMulBf16; }
+    void setMatMulBf16(bool b) { _matMulBf16 = b; }
     bool matMulContract(void) { return _matMulContract; }
     void setMatMulContract(bool b) { _matMulContract = b; }
     bool inlineChecks(void) { return _inlineChecks; }
