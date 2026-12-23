@@ -48,6 +48,11 @@ Everything since 1.1.
 
 ### Added
 
+- **`IPCRequirement.publisher` on macOS** (#1792). A worker or a client can be
+  required to be the code a signed bundle with a given key lists. A client a
+  worker refuses now gets `authenticationFailed` with that reason at once,
+  rather than waiting for the hello to time out. See
+  [IPC](/compiler/api/ipc/#identity).
 - **`IPC.currentPeer`** (#1792). In the worker, inside an implementation's
   method, the `IPCClient` whose call it is (its `id()`, `pid()` and
   `euid()`). See [IPC](/compiler/api/ipc/#currentpeer).

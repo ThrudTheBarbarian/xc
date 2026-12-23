@@ -30,6 +30,12 @@
 #   M13 IPC.exitWhenIdle: the worker stays while a client is connected,
 #       exits once none is, and the next client starts it again
 #   M14 IPC.currentPeer over XPC: the worker sees the calling process and user
+#   M15 publisher(keyId): a worker in a bundle signed with the key, one
+#       signed with a key the first handed over to, and one signed with
+#       another key; a worker taking only clients signed with the
+#       key: a client in such a bundle, one outside any bundle, (a) one whose
+#       file is replaced by other signed code after it started, and (b) one
+#       that execs into a program outside the bundle after a call
 #
 # Needs an arm64 macOS login session (launchctl's gui domain). XC is the
 # compiler (default bin/osx/xcc), run from compiler/.
@@ -129,6 +135,37 @@ expect install "installed" "$(run 30 install "$name" "$work/worker" idle)"
 expect M13 "idle: kept while a client is connected: yes (none)
 idle: after the client left: installed
 idle: started again: yes (none)" "$(run 90 idle "$name")"
+expect install "installed" "$(run 30 install "$name" "$work/worker")"
+
+# M15: publisher(keyId)
+bx=Exec/macos-arm64
+k1=$(run 30 bundle "$work/wb" "$work/worker" wk "$work/key1"); chmod +x "$work/wb/$bx/wk"
+k2=$(run 30 bundle "$work/wb2" "$work/worker" wk "$work/key2")
+expect install "installed" "$(run 30 install "$name" "$work/wb/$bx/wk")"
+expect M15 "pubworker: add 9 (none)" "$(run 30 pubworker "$name" "$k1")"
+expect M15 "pubworker: add 0 (IPC: the worker is not the publisher's: $work/wb is signed with another publisher's key)" \
+       "$(run 30 pubworker "$name" "$k2")"
+run 30 bundle "$work/wb3" "$work/worker" wk "$work/key3" "$work/key1" >/dev/null; chmod +x "$work/wb3/$bx/wk"
+expect install "installed" "$(run 30 install "$name" "$work/wb3/$bx/wk")"
+expect M15 "pubworker: add 9 (none)" "$(run 30 pubworker "$name" "$k1")"
+expect install "installed" "$(run 30 install "$name" "$work/worker" pub "$k1")"
+run 30 bundle "$work/cb" "$work/client" cl "$work/key1" >/dev/null; chmod +x "$work/cb/$bx/cl"
+in_bundle() { perl -e 'alarm shift; exec @ARGV' "$1" "$work/cb/$bx/cl" "${@:2}" 2>&1; }
+expect M15 "later: add 2 (none)" "$(in_bundle 30 later "$name" 0)"
+expect M15 "later: add 0 (IPC: the worker refused this program: it does not meet the worker's requirement)" "$(run 30 later "$name" 0)"
+# (a): the client starts, says so, and waits; its file is replaced; then it connects
+mkdir -p "$work/sync"
+in_bundle 90 later "$name" "$work/sync" > "$work/a.out" &
+t=0; while [ ! -f "$work/sync/ready" ] && [ $t -lt 300 ]; do sleep 0.1; t=$((t+1)); done
+[ -f "$work/sync/ready" ] || echo "M15a note: the client did not start within 30 s"
+run 30 bundle "$work/cb2" "$work/worker" cl "$work/key1" >/dev/null; chmod +x "$work/cb2/$bx/cl"
+rm -rf "$work/cb"; mv "$work/cb2" "$work/cb"
+touch "$work/sync/go"
+wait
+expect M15a "later: add 0 (IPC: the worker refused this program: it does not meet the worker's requirement)" "$(cat "$work/a.out")"
+rm -rf "$work/cb"; run 30 bundle "$work/cb" "$work/client" cl "$work/key1" >/dev/null; chmod +x "$work/cb/$bx/cl"
+expect M15b "execs: before, add 4 (none)
+later: add 0 (IPC: the worker refused this program: it does not meet the worker's requirement)" "$(in_bundle 30 execs "$name" "$work/client")"
 expect install "installed" "$(run 30 install "$name" "$work/worker")"
 
 # M7: other code where the installed worker was; the recorded hash refuses it

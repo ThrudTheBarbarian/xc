@@ -671,6 +671,7 @@ class IPCClient
     u64 _id;
     i32 _pid;
     u32 _euid;
+    bool _refused;      // it failed the worker's requirement: never a client
 
     // A number for this connection, unique in the worker while it runs.
     u64 id(void)  { return _id; }

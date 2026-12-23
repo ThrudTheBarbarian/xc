@@ -198,7 +198,18 @@ expects and never reads a path to decide.
 
 `team`, `signingIdentity`, `entitlement` and `cdhash` are checked by XPC, and
 `sameUser` from the peer's user ID. A requirement macOS cannot check, such as
-`installedAt`, is an error at `connect` or `serve`, never ignored. The checks
+`installedAt`, is an error at `connect` or `serve`, never ignored. A client a
+worker refuses gets `authenticationFailed` ("the worker refused this
+program").
+
+`publisher(keyId)` admits code in a [signed bundle](/compiler/api/bundle/)
+whose key has that id (or was handed over from it), and only the file its
+manifest lists. The library finds a candidate (for the worker, the executable
+`IPC.install` installed; for a client, its process's executable), checks its
+bundle and its SHA-256, and requires that file's code directory hash. XPC
+then checks that hash against the running process. A process that is not the
+file checked, for example because its file was replaced after it started or
+because it ran other code under the same process ID, is refused. The checks
 need macOS 12; on macOS 11 a connection that needs one fails with the reason.
 
 A worker updated in place has a new code directory hash, so a client that is
@@ -250,7 +261,9 @@ transports between processes check them; in one process both sides are the
 same program.
 
 `cdhash(hex)` is macOS's: exactly the code whose code directory hash is the 40
-hex digits `codesign -dvvv` prints after `CDHash=`.
+hex digits `codesign -dvvv` prints after `CDHash=`. `publisher(keyId)` takes
+the 64 hex digits of a bundle key's id (the manifest's `publisher.keyId`, the
+SHA-256 of the key); on macOS one requirement may name one key.
 
 ### install
 ```c

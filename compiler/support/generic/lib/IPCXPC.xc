@@ -41,12 +41,16 @@
 #import "XPC.xc"
 #import "Process.xc"
 #import "Files.xc"
+#import "BundleSign.xc"
 
 pointer dlopen(u8* path, i32 mode);
 pointer dlsym(pointer handle, u8* name);
 u32 geteuid(void);
 i32 unlink(u8* path);
 IPCIdle* _ipcx_idle;
+i32 proc_pidpath(i32 pid, u8* buf, u32 size);
+u8* mkdtemp(u8* template);
+i32 rmdir(u8* path);
 pointer popen(u8* cmd, u8* mode);
 i32 pclose(pointer f);
 u64 fread(u8* p, u64 size, u64 n, pointer f);
@@ -70,6 +74,7 @@ class IPCXPCReq
     String* text;
     bool sameUser;
     String* bad;        // the kind macOS cannot check, if any
+    String* publisher;  // publisher(keyId)'s key id: `text` holds a mark for its cdhash
 
     static IPCXPCReq* make(String* text, bool sameUser)
         {
@@ -94,6 +99,7 @@ class IPCXPCTransport : IPCTransport
     IPCConnection* _owner;
     String* _name;
     bool _helloDone;    // until then a dead connection means nothing serves the name
+    bool _refused;      // the worker said this program fails its requirement
     bool _stale;        // the worker went away: the next call says hello again
     bool _probe;        // no requirement could be formed: only find out whether the name is served
     // Calls sent and not yet answered, and an interruption waiting for them
@@ -120,8 +126,13 @@ class IPCXPCTransport : IPCTransport
 
     void _event(pointer ev)
         {
+        if (xpc_get_type(ev) == XPC_TYPE_DICTIONARY && xpc_dictionary_get_bool(ev, "refused"))
+            {
+            _refused = true;                    // its only unasked message
+            return;
+            }
         if (xpc_get_type(ev) != XPC_TYPE_ERROR)
-            return;                             // a worker does not send unasked
+            return;
         if (ev == XPC_ERROR_CONNECTION_INTERRUPTED)
             {
             _stale = true;
@@ -223,7 +234,11 @@ class IPCXPCTransport : IPCTransport
                 // The failed reply goes out while the call still counts as in
                 // flight, so an interruption seen meanwhile waits for it and
                 // onInterrupted always comes after.
-                done((Data*)0, (Error*)IPCXPC.error(reply, t._name, t._helloDone || !hello));
+                if (t._refused)
+                    done((Data*)0, (Error*)IPCError.withC(IPCError.authenticationFailed(),
+                                                          "IPC: the worker refused this program: it does not meet the worker's requirement"));
+                else
+                    done((Data*)0, (Error*)IPCXPC.error(reply, t._name, t._helloDone || !hello));
                 t._owner._lock.lock();
                 t._inflight = t._inflight - (u32)1;
                 bool fire = t._interruptWaits && t._inflight == (u32)0;
@@ -522,12 +537,22 @@ class IPCXPC
                 return IPCXPCReq.refuse(String.withCString("IPC: a cdhash requirement is 40 hex digits"));
             return IPCXPCReq.make(String.withFormat("cdhash H\"%s\"", v.cString()), false);
             }
+        if (k.equals(String.withCString("publisher")))
+            {
+            if (!IPCXPC._plain(v) || v.byteLength() != (u32)64)
+                return IPCXPCReq.refuse(String.withCString("IPC: a publisher requirement is the key's id, 64 hex digits"));
+            IPCXPCReq* q = IPCXPCReq.make(IPCXPC._mark(), false);
+            q.publisher = v.lowercased();
+            return q;
+            }
         if (k.equals(String.withCString("and")) || k.equals(String.withCString("or")))
             {
             IPCXPCReq* a = IPCXPC.requirement(r._a);
             if (a.bad != (String*)0) return a;
             IPCXPCReq* b = IPCXPC.requirement(r._b);
             if (b.bad != (String*)0) return b;
+            if (a.publisher != (String*)0 && b.publisher != (String*)0 && !a.publisher.equals(b.publisher))
+                return IPCXPCReq.refuse(String.withCString("IPC: one requirement can name only one publisher key on macOS"));
             bool isOr = k.equals(String.withCString("or"));
             if (isOr && (a.sameUser || b.sameUser))
                 return IPCXPCReq.refuse(String.withCString("IPC: sameUser() cannot be one side of an or() on macOS"));
@@ -536,9 +561,157 @@ class IPCXPC
             String* t = a.text.byteLength() == (u32)0 ? b.text
                       : b.text.byteLength() == (u32)0 ? a.text
                       : String.withFormat("(%s) %s (%s)", a.text.cString(), k.cString(), b.text.cString());
-            return IPCXPCReq.make(t, a.sameUser || b.sameUser);
+            IPCXPCReq* q = IPCXPCReq.make(t, a.sameUser || b.sameUser);
+            q.publisher = a.publisher != (String*)0 ? a.publisher : b.publisher;
+            return q;
             }
         return IPCXPCReq.refuse(String.withFormat("IPC: a '%s' requirement cannot be checked on macOS", k.cString()));
+        }
+
+    // Where a publisher(keyId) requirement's cdhash goes in the text: a value
+    // may not hold a control character, so no value can look like it.
+    static String* _mark(void)
+        {
+        String* m = new String();
+        m.appendByte((u8)1);
+        m.appendCString("publisher");
+        m.appendByte((u8)1);
+        return m;
+        }
+
+    // `q`'s text for a peer whose executable is, as far as can be told,
+    // `candidate`. For publisher(keyId) the candidate is verified (ipc.md
+    // §5.2) and its cdhash required; XPC then checks that against the peer's
+    // audit token, so a candidate that is not the peer's code can only cause
+    // a refusal. A candidate that fails requires a cdhash nothing has.
+    static String* resolved(IPCXPCReq* q, String* candidate, String** why)
+        {
+        if (q.publisher == (String*)0)
+            return q.text;
+        String* h = IPCXPC.publisherCdhash(candidate, q.publisher, why);
+        if (h == (String*)0)
+            h = String.withCString("0000000000000000000000000000000000000000");
+        return q.text.replacing(IPCXPC._mark(), String.withFormat("cdhash H\"%s\"", h.cString()));
+        }
+
+    // The cdhash of the executable at `path` when it sits in a bundle signed
+    // with the key whose id is `keyId` (or one that key handed over to), and
+    // is the file the manifest lists; 0 with the reason otherwise. The hash
+    // and the cdhash are taken from the same bytes, read once.
+    static String* publisherCdhash(String* path, String* keyId, String** why)
+        {
+        if (path == (String*)0 || path.byteLength() == (u32)0)
+            {
+            *why = String.withCString("there is no executable to check");
+            return (String*)0;
+            }
+        String* exec = String.withCString("/Exec/");
+        u32 at = String.notFound();
+        u32 from = (u32)0;
+        while (true)
+            {
+            u32 i = path.byteIndexOf(exec, from);
+            if (i == String.notFound())
+                break;
+            at = i;
+            from = i + (u32)1;
+            }
+        if (at == String.notFound())
+            {
+            *why = String.withFormat("%s is not in a bundle's Exec/", path.cString());
+            return (String*)0;
+            }
+        String* dir = path.substringBytes((u32)0, at);
+        String* rel = path.substringFromByte(at + (u32)1);
+        Data* mb = Files.readData(String.withFormat("%s/bundle.json", dir.cString()));
+        String* st = Files.readText(String.withFormat("%s/bundle.sig", dir.cString()));
+        if (mb == (Data*)0 || st == (String*)0)
+            {
+            *why = String.withFormat("%s is not a signed bundle", dir.cString());
+            return (String*)0;
+            }
+        String* err = BundleSign.verifyManifest(mb, st);
+        if (err != (String*)0)
+            {
+            *why = err;
+            return (String*)0;
+            }
+        Map* m = (Map*)0;
+        try
+            {
+            m = (Map*)BundleRules.parseManifest(mb);
+            }
+        catch (JSONError e)
+            {
+            *why = e.message();
+            return (String*)0;
+            }
+        // The key's id from the key itself: the manifest's keyId field is
+        // only what its signer wrote. A rotation's previousKeyId was checked
+        // against its key, and the hand-over against its signature, above.
+        Map* pub = (Map*)m.get((Hashable*)String.withCString("publisher"));
+        Data* key = BundleSign._unhex((String*)pub.get((Hashable*)String.withCString("key")), (u32)32);
+        String* prev = (String* ?)pub.get((Hashable*)String.withCString("previousKeyId"));
+        if (!Sha256.hex(key.bytes(), (u32)32).equals(keyId) && (prev == (String*)0 || !prev.equals(keyId)))
+            {
+            *why = String.withFormat("%s is signed with another publisher's key", dir.cString());
+            return (String*)0;
+            }
+        Map* files = (Map*)m.get((Hashable*)String.withCString("files"));
+        String* want = (String* ?)files.get((Hashable*)rel);
+        if (want == (String*)0)
+            {
+            *why = String.withFormat("the bundle does not list %s", rel.cString());
+            return (String*)0;
+            }
+        Data* d = Files.readData(path);
+        if (d == (Data*)0 || !Sha256.hex(d.bytes(), d.length()).equals(want))
+            {
+            *why = String.withFormat("%s has changed since the bundle was signed", rel.cString());
+            return (String*)0;
+            }
+        String* tmp = Platform.env(String.withCString("TMPDIR"));
+        if (tmp == (String*)0 || tmp.byteLength() == (u32)0)
+            tmp = String.withCString("/tmp");
+        String* tdir = String.withFormat("%s/xc-ipc.XXXXXX", tmp.cString());
+        if (mkdtemp(tdir.cString()) == (u8*)0)
+            {
+            *why = String.withCString("no private directory to read the code signature in");
+            return (String*)0;
+            }
+        String* tf = String.withFormat("%s/code", tdir.cString());
+        String* h = Files.writeData(tf, d) ? IPCXPC.cdhashOf(tf) : (String*)0;
+        unlink(tf.cString());
+        rmdir(tdir.cString());
+        if (h == (String*)0)
+            *why = String.withFormat("%s has no code signature", rel.cString());
+        return h;
+        }
+
+    // The executable of process `pid` now: only a candidate, since the pid
+    // can be reused (see resolved()).
+    static String* pathOfPid(i32 pid)
+        {
+        u8[4096] buf;
+        i32 n = proc_pidpath(pid, &buf[0], (u32)4096);
+        if (n <= (i32)0)
+            return (String*)0;
+        return String.withBytes(&buf[0], (u32)n);
+        }
+
+    // The executable IPC.install installed for `name`, or 0.
+    static String* recordedPath(String* name)
+        {
+        String* p = IPCXPC._recordPath(name);
+        p.appendByte((u8)'/');
+        p.append(name);
+        p.appendCString(".path");
+        String* t = Files.readText(p);
+        if (t == (String*)0)
+            return (String*)0;
+        while (t.byteLength() > (u32)0 && t.byteAt(t.byteLength() - (u32)1) == (u8)10)
+            t = t.substringBytes((u32)0, t.byteLength() - (u32)1);
+        return t;
         }
 
     // What a client requires of the worker when it states nothing (ipc.md
@@ -603,6 +776,18 @@ class IPCXPC
             c._fail(IPCError.with(IPCError.authenticationFailed(), q.bad));
             return;
             }
+        if (q != (IPCXPCReq*)0 && q.publisher != (String*)0)
+            {
+            // The worker IPC.install installed is the candidate.
+            String* why = (String*)0;
+            String* text = IPCXPC.resolved(q, IPCXPC.recordedPath(name), &why);
+            if (why != (String*)0 && q.text.equals(IPCXPC._mark()))
+                {
+                c._fail(IPCError.with(IPCError.authenticationFailed(), String.withFormat("IPC: the worker is not the publisher's: %s", why.cString())));
+                return;
+                }
+            q = IPCXPCReq.make(text, q.sameUser);
+            }
         if (q != (IPCXPCReq*)0 && q.text.byteLength() > (u32)0 && IPCXPC._setReq() == (IPCXPCSetReq_t*)0)
             {
             c._fail(IPCError.withC(IPCError.authenticationFailed(), "IPC: checking the worker's identity needs macOS 12 or later"));
@@ -652,16 +837,35 @@ class IPCXPC
                 xpc_connection_cancel(peer);
                 return;
                 }
-            if (req.byteLength() > (u32)0)
-                setReq(peer, req.cString());
+            String* text = req;
+            String* why = (String*)0;
+            if (q.publisher != (String*)0)
+                text = IPCXPC.resolved(q, IPCXPC.pathOfPid(xpc_connection_get_pid(peer)), &why);
+            if (text.byteLength() > (u32)0)
+                setReq(peer, text.cString());
             IPCClient* who = IPCClient.make(xpc_connection_get_pid(peer), xpc_connection_get_euid(peer));
             IPCIdle* idle = IPCIdle.shared();
             idle.clientIn();
             xpc_connection_set_event_handler(peer, block void(pointer msg) {
+                if (msg == XPC_ERROR_PEER_CODE_SIGNING_REQUIREMENT)
+                    {
+                    // Its message was dropped unread. The client hears only
+                    // that it was refused; why goes to this worker's log.
+                    who._refused = true;
+                    Stdio.error(String.withFormat("IPC.serve('%s'): refused a client (pid %d): %s\n", s.name.cString(), who.pid(),
+                                                  why != (String*)0 ? why.cString() : "it does not meet the requirement"));
+                    pointer note = xpc_dictionary_create((u8**)0, (pointer)0, (u64)0);
+                    xpc_dictionary_set_bool(note, "refused", true);
+                    xpc_connection_send_message(peer, note);
+                    xpc_release(note);
+                    xpc_connection_cancel(peer);
+                    return;
+                    }
                 if (msg == XPC_ERROR_CONNECTION_INVALID)
                     {
                     idle.enter();
-                    s._gone(who);
+                    if (!who._refused)
+                        s._gone(who);
                     s.queue.addBlock(block void(void) { idle.leave(); });
                     idle.clientOut();
                     return;
@@ -900,6 +1104,12 @@ class IPCXPC
         rec.appendCString(".cdhash");
         if (!Files.writeText(rec, String.withFormat("%s\n", h.cString())))
             return IPCError.with(IPCError.notInstalled(), String.withFormat("IPC.install: cannot write %s", rec.cString()));
+        String* recp = IPCXPC._recordPath(a.name);
+        recp.appendByte((u8)'/');
+        recp.append(a.name);
+        recp.appendCString(".path");
+        if (!Files.writeText(recp, String.withFormat("%s\n", a.executable.cString())))
+            return IPCError.with(IPCError.notInstalled(), String.withFormat("IPC.install: cannot write %s", recp.cString()));
         // A bootout finishes in the background: try the bootstrap for a while.
         i32 rc = (i32)0;
         for (u32 tries = (u32)0; tries < (u32)20; tries++)
@@ -927,6 +1137,11 @@ class IPCXPC
         rec.append(name);
         rec.appendCString(".cdhash");
         unlink(rec.cString());
+        String* recp = IPCXPC._recordPath(name);
+        recp.appendByte((u8)'/');
+        recp.append(name);
+        recp.appendCString(".path");
+        unlink(recp.cString());
         return (IPCError*)0;
         }
 

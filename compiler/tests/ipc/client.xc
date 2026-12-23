@@ -8,13 +8,19 @@
 //     client gonecount <name>                client status <name>
 //     client limits <name>                   client idle <name>
 //     client caller <name>
+//     client bundle <dir> <exe> <bundle name> <key file> [previous key file]
+//                                            (prints the key's id)
+//     client pubworker <name> <key id>       client later <name> <0 | sync dir>
+//     client execs <name> <other program>
 #import "Foundation.xc"
 #import "IPC.xc"
 #import "XPC.xc"
 #import "calc.xc"
+#import "BundleSign.xc"
 
 extern u32 mach_task_self_;
 i32 getpid(void);
+i32 execv(u8* path, pointer argv);
 u32 geteuid(void);
 i32 mach_vm_remap(u32 task, u64* target, u64 size, u64 mask, i32 flags, u32 src, u64 addr, i32 copy,
                   i32* cur, i32* max, u32 inherit);
@@ -32,8 +38,8 @@ i32 main(void)
         {
         IPCAgent* a = IPCAgent.make(name, Process.argument((u32)3));
         a.arguments.add((Object*)name);
-        if (Process.argumentCount() > (u32)4)
-            a.arguments.add((Object*)Process.argument((u32)4));
+        for (u32 k = (u32)4; k < Process.argumentCount(); k++)
+            a.arguments.add((Object*)Process.argument(k));
         try
             {
             IPC.install(a);
@@ -64,6 +70,72 @@ i32 main(void)
         {
         Stdio.printf("status %s\n", IPCStatus.name(IPC.status(name)).cString());
         return (i32)0;
+        }
+    if (mode.equals(String.withCString("bundle")))
+        {
+        Data* seed = BundleSign.publisherKey(Process.argument((u32)5));
+        Data* prev = Process.argumentCount() > (u32)6 ? BundleSign.publisherKey(Process.argument((u32)6)) : (Data*)0;
+        String* err = BundleSign.makeWith(name, Process.argument((u32)4), String.withCString("1.0"), String.withCString("macos-arm64"),
+                                          Process.argument((u32)3), (String*)0, seed, String.withCString("Test"),
+                                          String.withCString("example.org"), (Map*)0, (Map*)0, (Map*)0, (Map*)0, prev,
+                                          (Array*)0, BundleSign.objectAbi(), (String*)0, (String*)0, (String*)0);
+        if (err != (String*)0)
+            {
+            Stdio.printf("bundle: %s\n", err.cString());
+            return (i32)1;
+            }
+        Stdio.printf("%s\n", Sha256.hex(Ed25519.publicKey(seed.bytes()).bytes(), (u32)32).cString());
+        return (i32)0;
+        }
+    if (mode.equals(String.withCString("pubworker")))
+        {
+        auto c = Calc.connect(name, IPCRequirement.publisher(Process.argument((u32)3)));
+        auto r = c.addWait((i32)4, (i32)5, (u32)0);
+        Stdio.printf("pubworker: add %ld (%s)\n", r.sum, msg(r.error));
+        return (i32)0;
+        }
+    if (mode.equals(String.withCString("later")))
+        {
+        // `later <name> <dir>`: say it is running (<dir>/ready), then wait
+        // for <dir>/go, up to 60 s; `later <name> 0` connects at once
+        String* dir = Process.argument((u32)3);
+        if (dir.hasPrefix(String.withCString("/")))
+            {
+            Files.writeText(String.withFormat("%s/ready", dir.cString()), String.withCString("1\n"));
+            String* go = String.withFormat("%s/go", dir.cString());
+            u32 waited = (u32)0;
+            while (!Files.exists(go) && waited < (u32)60000)
+                {
+                Thread.sleepMs((u32)100);
+                waited = waited + (u32)100;
+                }
+            if (!Files.exists(go))
+                {
+                Stdio.printf("later: %s never appeared\n", go.cString());
+                return (i32)1;
+                }
+            }
+        auto c = Calc.connect(name, nil);
+        auto r = c.addWait((i32)1, (i32)1, (u32)0);
+        Stdio.printf("later: add %ld (%s)\n", r.sum, msg(r.error));
+        return (i32)0;
+        }
+    if (mode.equals(String.withCString("execs")))
+        {
+        auto c = Calc.connect(name, nil);
+        auto r = c.addWait((i32)2, (i32)2, (u32)0);
+        Stdio.printf("execs: before, add %ld (%s)\n", r.sum, msg(r.error));
+        String* other = Process.argument((u32)3);
+        // the same process becomes `other`, which then connects afresh
+        pointer[5] av;
+        av[0] = (pointer)other.cString();
+        av[1] = (pointer)"later";
+        av[2] = (pointer)name.cString();
+        av[3] = (pointer)"0";
+        av[4] = (pointer)0;
+        execv(other.cString(), (pointer)&av[0]);
+        Stdio.printf("execs: exec failed\n");
+        return (i32)1;
         }
     if (mode.equals(String.withCString("caller")))
         {
