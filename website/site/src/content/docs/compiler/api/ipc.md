@@ -172,6 +172,10 @@ auto v = Vault.connect(String.withCString("org.example.vault"), nil);
   and `a.restartOnCrash` restarts it if it crashes. Installing again replaces
   the earlier install. `IPC.uninstall(name)` stops it and removes what
   `install` wrote.
+- `IPC.status(name)` says whether it is installed and running, and
+  `needsApproval` when the user has turned it off in System Settings > General
+  > Login Items; `IPC.openApprovalSettings()` opens that page. Installing
+  never asks the user anything.
 - `connect` waits for the worker's answer to its first message, which carries
   the worker's protocol version, at most the connection's default timeout.
 - A worker that crashes during a call fails that call with `interrupted`. The
@@ -254,6 +258,23 @@ static void uninstall(String* name) throws
 Install a worker for this user, or remove it (macOS; elsewhere they throw
 `notInstalled`). `IPCAgent.make(name, executable)` takes an absolute path to a
 signed executable; xcc signs what it links.
+
+### status
+```c
+static i32 status(String* name)
+static bool openApprovalSettings(void)
+```
+One of `IPCStatus`'s values; `IPCStatus.name(status)` spells it.
+
+| Status | Meaning |
+|---|---|
+| `notInstalled()` | nothing is installed for `name`, and this process does not serve it |
+| `installed()` | installed; the system starts the worker with the first message |
+| `running()` | the worker's process is running, or this process serves `name` |
+| `needsApproval()` | installed, but the user has turned it off; `openApprovalSettings()` opens the page where they can turn it on again |
+
+Elsewhere than macOS only a name served in this process is `running`;
+everything else is `notInstalled`, and `openApprovalSettings()` returns false.
 
 ### SharedBuffer
 ```c

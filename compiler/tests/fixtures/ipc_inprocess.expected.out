@@ -10,3 +10,4 @@ I7 IPC: the worker has Calc 1.2; this program uses Calc2 2.x
 I8 IPC: the worker's Calc is 1.1 and has no 'shift'
 I8 IPC: 'echo' has a different signature in the worker
 I8 add 7; peer 1.1
+I9 running, notInstalled

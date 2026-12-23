@@ -19,6 +19,11 @@
 #       buffer in a reply
 #   M10 events: the worker's onClientGone after a client exits; a client's
 #       onInterrupted when the worker crashes, after the failed call
+#   M11 IPC.status: notInstalled before the install and after the uninstall,
+#       installed until the first call starts the worker, then running;
+#       needsApproval while launchd has the job disabled (a second name,
+#       always the same one, so launchd's list of disabled jobs keeps a
+#       single entry from this test)
 #
 # Needs an arm64 macOS login session (launchctl's gui domain). XC is the
 # compiler (default bin/osx/xcc), run from compiler/.
@@ -30,8 +35,11 @@ launchctl print "gui/$(id -u)" >/dev/null 2>&1 || { echo "== ipc-macos: skipped 
 
 work=$(mktemp -d /tmp/xc-ipc.XXXXXX)
 name="org.compile-xc.test.ipc$$"
+appr="org.compile-xc.test.ipc-approval"
 cleanup() {
     [ -x "$work/client" ] && "$work/client" uninstall "$name" >/dev/null 2>&1
+    launchctl enable "gui/$(id -u)/$appr" >/dev/null 2>&1
+    [ -x "$work/client" ] && "$work/client" uninstall "$appr" >/dev/null 2>&1
     rm -rf "$work"
 }
 trap cleanup EXIT
@@ -64,7 +72,9 @@ expect() {  # expect <case> <expected> <actual>
 }
 hash() { codesign -dvvv "$1" 2>&1 | sed -n 's/^CDHash=//p'; }
 
+expect M11 "status notInstalled" "$(run 30 status "$name")"
 expect install "installed" "$(run 30 install "$name" "$work/worker")"
+expect M11 "status installed" "$(run 30 status "$name")"
 
 expect M1 "add 42 (none)
 echo hello! (none)
@@ -72,6 +82,7 @@ echo error: nothing to echo
 notes 2
 async add 42 (none)
 peer 1.3" "$(run 60 calls "$name")"
+expect M11 "status running" "$(run 30 status "$name")"
 
 expect M2 "cdhash: add 3 (none)" "$(run 30 cdhash "$name" "$(hash "$work/worker")")"
 expect M2 "cdhash: add 0 (IPC: the worker does not meet the requirement)" \
@@ -108,6 +119,13 @@ mv "$work/worker.swapped" "$work/worker"     # a new file, as an update would wr
 expect M7 "add 0 (IPC: the worker does not meet the requirement)" "$(run 60 calls "$name" | head -1)"
 
 expect uninstall "uninstalled" "$(run 30 uninstall "$name")"
+expect M11 "status notInstalled" "$(run 30 status "$name")"
+expect install "installed" "$(run 30 install "$appr" "$work/worker")"
+launchctl disable "gui/$(id -u)/$appr"
+expect M11 "status needsApproval" "$(run 30 status "$appr")"
+launchctl enable "gui/$(id -u)/$appr"
+expect M11 "status installed" "$(run 30 status "$appr")"
+expect uninstall "uninstalled" "$(run 30 uninstall "$appr")"
 expect M8 "none: IPC: nothing serves '$name'
 none: IPC: nothing serves '$name'" "$(run 30 none "$name")"
 
