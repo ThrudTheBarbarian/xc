@@ -6,6 +6,7 @@
 //     client older <name>                    client raw <name>
 //     client shm <name>                      client events <name>
 //     client gonecount <name>                client status <name>
+//     client limits <name>
 #import "Foundation.xc"
 #import "IPC.xc"
 #import "XPC.xc"
@@ -59,6 +60,21 @@ i32 main(void)
     if (mode.equals(String.withCString("status")))
         {
         Stdio.printf("status %s\n", IPCStatus.name(IPC.status(name)).cString());
+        return (i32)0;
+        }
+    if (mode.equals(String.withCString("limits")))
+        {
+        auto c = Calc.connect(name, nil);
+        String* s = new String();
+        for (u32 i = (u32)0; i < (u32)2000000; i++)
+            s.appendByte((u8)'a' + (u8)(i % (u32)26));
+        auto r1 = c.echoWait(s, (u32)0);
+        Stdio.printf("limits: worker's %s: %s\n", r1.error != nil && ((IPCError*)(Object*)r1.error).code() == IPCError.tooLarge() ? "tooLarge" : "-", msg(r1.error));
+        IPC.connection(c).limits().maxBytes = (u32)1000000;
+        auto r2 = c.echoWait(s, (u32)0);
+        Stdio.printf("limits: client's: %s\n", msg(r2.error));
+        auto r3 = c.addWait((i32)1, (i32)2, (u32)0);
+        Stdio.printf("limits: then add %ld (%s)\n", r3.sum, msg(r3.error));
         return (i32)0;
         }
     if (mode.equals(String.withCString("calls")))

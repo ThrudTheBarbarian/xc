@@ -11,3 +11,9 @@ I8 IPC: the worker's Calc is 1.1 and has no 'shift'
 I8 IPC: 'echo' has a different signature in the worker
 I8 add 7; peer 1.1
 I9 running, notInstalled
+I10 IPC: the call is 235 bytes, more than the limit of 50
+I10 IPC: the reply is 1150 bytes, more than the limit of 600
+I10 IPC: the call is 235 bytes, more than the limit of 50
+I10 IPC: the reply is 1150 bytes, more than the limit of 600
+I10 Coder: the archive nests deeper than the limit
+I10 then echo 1000 bytes (none)

@@ -14,6 +14,11 @@
 //       whose signature changed without a major bump, signatureMismatch
 //   I9  IPC.status: a service this process serves is running; an unknown
 //       name is notInstalled
+//   I10 limits, each failing the call with tooLarge and leaving the
+//       connection usable: a call larger than the client's limit is not
+//       sent; a reply larger than the client's limit; a call larger than the
+//       worker's; a reply larger than the worker's is not sent; a reply
+//       nested deeper than the client's limit
 #import "Foundation.xc"
 #import "IPC.xc"
 
@@ -74,6 +79,28 @@ class CalcImpl <Calc>
 string msg(Error* e)
     {
     return e == nil ? "none" : e.message().cString();
+    }
+
+// Echoes ten times over, for I10.
+class LongImpl : CalcImpl
+    {
+    void echo(String* s, block reply void(String* back, Error* e))
+        {
+        String* b = new String();
+        for (u32 i = (u32)0; i < (u32)10; i++)
+            b.append(s);
+        reply(b, nil);
+        }
+    }
+
+string big(Error* e)
+    {
+    if (e == nil)
+        return "none";
+    IPCError* ie = (IPCError* ?)(Object*)e;
+    if (ie == nil || ie.code() != IPCError.tooLarge())
+        return "not tooLarge";
+    return e.message().cString();
     }
 
 i32 main(void)
@@ -138,5 +165,29 @@ i32 main(void)
     // I9
     Stdio.printf("I9 %s, %s\n", IPCStatus.name(IPC.status(String.withCString("org.example.calc"))).cString(),
                  IPCStatus.name(IPC.status(String.withCString("org.example.none"))).cString());
+    // I10
+    String* lname = String.withCString("org.example.long");
+    Calc.serve(lname, new LongImpl(), nil);
+    auto lp = Calc.connect(lname, nil);
+    String* hundred = new String();
+    for (u32 i = (u32)0; i < (u32)100; i++)
+        hundred.appendByte((u8)'a' + (u8)(i % (u32)26));
+    CoderLimits* cl = IPC.connection(lp).limits();
+    CoderLimits* wl = IPC.limits(lname);
+    cl.maxBytes = (u32)50;
+    Stdio.printf("I10 %s\n", big(lp.echoWait(hundred, (u32)0).error));
+    cl.maxBytes = (u32)600;
+    Stdio.printf("I10 %s\n", big(lp.echoWait(hundred, (u32)0).error));
+    cl.maxBytes = (u32)16777216;
+    wl.maxBytes = (u32)50;
+    Stdio.printf("I10 %s\n", big(lp.echoWait(hundred, (u32)0).error));
+    wl.maxBytes = (u32)600;
+    Stdio.printf("I10 %s\n", big(lp.echoWait(hundred, (u32)0).error));
+    wl.maxBytes = (u32)16777216;
+    cl.maxDepth = (u32)1;
+    Stdio.printf("I10 %s\n", big(lp.shiftWait(p, (i32)1, calm, (u32)0).error));
+    cl.maxDepth = (u32)64;
+    Stdio.printf("I10 then echo %u bytes (%s)\n", lp.echoWait(hundred, (u32)0).back.byteLength(),
+                 msg(lp.echoWait(hundred, (u32)0).error));
     return (i32)0;
     }
