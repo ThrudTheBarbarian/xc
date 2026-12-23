@@ -32,12 +32,24 @@ class Types
     // string world needs the same answer for `StrEncoding` or the widening of
     // `enc == ENC_UTF8` flips: byteWidth 0 lost the equal-width tie to u8 and
     // 150 sema dumps said ty=u8 where the original says ty=StrEncoding.
+    // Each name maps to its members' type: u8, or u16/u32 for an enum whose
+    // values do not fit in a byte (#1874).
     static Map* _enumReg;
-    static void noteEnum(String* name)
+    static void noteEnum(String* name, String* base)
         {
         if (_enumReg == (Map*)0)
             _enumReg = new Map();
-        _enumReg.set((Hashable*)name, (Object*)name);
+        _enumReg.set((Hashable*)name, (Object*)base);
+        }
+    // An enum's members' type: the narrowest unsigned integer that holds its
+    // widest value.
+    static String* enumBaseOf(i64 hi)
+        {
+        if (hi > (i64)65535)
+            return String.withCString("u32");
+        if (hi > (i64)255)
+            return String.withCString("u16");
+        return String.withCString("u8");
         }
     static bool isEnumName(String* t)
         {
@@ -1110,7 +1122,7 @@ class Types
         if (Types._is(t, "u64"))
             return (u32)8;
         if (Types.isEnumName(t))
-            return (u32)1; // enum: one unsigned byte
+            return Types.byteWidth((String*)_enumReg.get((Hashable*)t)); // its members' type
         return (u32)0;     // named type: the class table knows
         }
 
@@ -1184,7 +1196,7 @@ class Types
                     return o;
                 return String.withCString("float");
                 }
-            if (Types._is(o, "u8") || Types._is(o, "i8") || Types._is(o, "bool") || Types.isEnumName(o))
+            if (Types._is(o, "u8") || Types._is(o, "i8") || Types._is(o, "bool") || (Types.isEnumName(o) && Types.byteWidth(o) == (u32)1))
                 {
                 if (!Types.packUnsigned(p) && Types.packMant(p) >= 7 && Types.packMaxFinite(p) >= 256.0)
                     return p;

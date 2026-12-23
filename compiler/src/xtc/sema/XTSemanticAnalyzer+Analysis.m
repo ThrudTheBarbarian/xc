@@ -292,10 +292,18 @@
             else
                 {
                 [self.registeredEnumNames addObject:en.enumName];
+                // The members are u8 constants, or, when a value does not fit
+                // in a byte, the narrowest of u16 and u32 that holds the
+                // widest (#1874: a member past 255 wrapped silently). As the
+                // port.
+                int64_t hi = 0;
+                for (XTEnumMemberNode* m in en.members)
+                    if (m.resolvedValue > hi) hi = m.resolvedValue;
+                XTType* base = hi > 65535 ? [XTType u32Type] : hi > 255 ? [XTType u16Type] : [XTType u8Type];
                 for (XTEnumMemberNode* m in en.members)
                     {
                     XTSymbol* sym = [[XTSymbol alloc] initWithName:m.memberName
-                                                              type:[XTType u8Type]];
+                                                              type:base];
                     sym.storageClass = XTStorageClassConst;
                     sym.constantValue = @(m.resolvedValue);
                     [self.globalScope defineSymbol:sym];

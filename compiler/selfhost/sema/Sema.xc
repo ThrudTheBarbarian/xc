@@ -12946,14 +12946,25 @@ class Sema
                 }
             else if (k == (u16)nkEnumDecl)
                 {
-                // An enum's members are u8 constants visible by bare name; the
-                // enum NAME registers with Types so widening knows its width.
-                Types.noteEnum(d.name());
+                // An enum's members are constants visible by bare name, u8 or,
+                // when a value does not fit in a byte, the narrowest of u16 and
+                // u32 that holds the widest (#1874: they were all u8, and a
+                // member past 255 wrapped silently). The enum NAME registers
+                // with Types so widening knows its width.
+                i64 hi = (i64)0;
+                for (u32 j = (u32)0; j < d.kidCount(); j = j + (u32)1)
+                    {
+                    Node* m = d.kid(j);
+                    if (m.kind() == (u16)nkEnumMember && m.num() > hi)
+                        hi = m.num();
+                    }
+                String* base = Types.enumBaseOf(hi);
+                Types.noteEnum(d.name(), base);
                 for (u32 j = (u32)0; j < d.kidCount(); j = j + (u32)1)
                     {
                     Node* m = d.kid(j);
                     if (m.kind() == (u16)nkEnumMember)
-                        _globals.set((Hashable*)m.name(), (Object*)String.withCString("u8"));
+                        _globals.set((Hashable*)m.name(), (Object*)base);
                     }
                 }
             else if (k == (u16)nkStructDecl)
