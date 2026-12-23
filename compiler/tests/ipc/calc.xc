@@ -13,4 +13,5 @@ protocol Calc :version(1.3) :ipc
     void peek(u64 at, block reply void(u32 v, Error* e));
     void make(u64 n, u8 v, block reply void(SharedBuffer* b, Error* e));
     void gone(block reply void(i32 n, Error* e));
+    void caller(block reply void(i32 pid, u32 euid, Error* e));
     }

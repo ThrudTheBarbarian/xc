@@ -29,6 +29,7 @@
 #       limit is not sent
 #   M13 IPC.exitWhenIdle: the worker stays while a client is connected,
 #       exits once none is, and the next client starts it again
+#   M14 IPC.currentPeer over XPC: the worker sees the calling process and user
 #
 # Needs an arm64 macOS login session (launchctl's gui domain). XC is the
 # compiler (default bin/osx/xcc), run from compiler/.
@@ -120,6 +121,8 @@ expect M3 "older: IPC: the worker's Calc is 1.1 and has no 'notes'
 older: IPC: 'echo' has a different signature in the worker
 older: add 11; peer 1.1" "$(run 30 older "$name")"
 expect install "installed" "$(run 30 install "$name" "$work/worker")"
+
+expect M14 "caller: the worker sees this process: yes, this user: yes (none)" "$(run 30 caller "$name")"
 
 # M13: the worker exits when idle
 expect install "installed" "$(run 30 install "$name" "$work/worker" idle)"

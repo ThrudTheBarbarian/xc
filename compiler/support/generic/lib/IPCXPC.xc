@@ -666,7 +666,7 @@ class IPCXPC
                     idle.clientOut();
                     return;
                     }
-                IPCXPC._received(s, peer, msg);
+                IPCXPC._received(s, peer, msg, who);
             });
             xpc_connection_resume(peer);
         });
@@ -675,7 +675,7 @@ class IPCXPC
         }
 
     // One message from a client.
-    static void _received(IPCService* s, pointer peer, pointer msg)
+    static void _received(IPCService* s, pointer peer, pointer msg, IPCClient* who)
         {
         if (xpc_get_type(msg) != XPC_TYPE_DICTIONARY)
             return;                             // the client went away
@@ -713,7 +713,7 @@ class IPCXPC
         s.queue.addBlock(block void(void) {
             IPCDispatch_t^ d = s.iface.dispatch;
             if (d)
-                d(s.impl, method, payload, r);
+                IPC._dispatch(d, s.impl, method, payload, r, who);
             idle.leave();
         });
         }

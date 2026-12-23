@@ -3,3 +3,4 @@ E3 before: 42 (none)
 E2 another client: yes
 E3 invalidated
 E3 after: IPC: the connection is invalidated
+E4 peer set: yes, same connection same peer: yes, another connection another: yes, onClientGone's: yes, outside a call: null

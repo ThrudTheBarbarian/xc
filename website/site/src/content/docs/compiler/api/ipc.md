@@ -290,6 +290,15 @@ SharedBuffer* mutableCopy(void)
 A region of `n` bytes, page-aligned and zero-filled; empty when the system has
 no memory for it. `mutableCopy()` is `copy()`. See [SharedBuffer](#sharedbuffer).
 
+### currentPeer
+```c
+static IPCClient* currentPeer(void)
+```
+In the worker, inside an implementation's method: the client whose call it
+is, the same `IPCClient` that [`onClientGone`](#onclientgone) later names. It is
+set from the start of the method until it returns, and is null outside a call;
+keep it in a variable to use it in a reply sent later.
+
 ### exitWhenIdle
 ```c
 static void exitWhenIdle(u32 seconds)

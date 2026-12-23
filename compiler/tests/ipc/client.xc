@@ -7,12 +7,15 @@
 //     client shm <name>                      client events <name>
 //     client gonecount <name>                client status <name>
 //     client limits <name>                   client idle <name>
+//     client caller <name>
 #import "Foundation.xc"
 #import "IPC.xc"
 #import "XPC.xc"
 #import "calc.xc"
 
 extern u32 mach_task_self_;
+i32 getpid(void);
+u32 geteuid(void);
 i32 mach_vm_remap(u32 task, u64* target, u64 size, u64 mask, i32 flags, u32 src, u64 addr, i32 copy,
                   i32* cur, i32* max, u32 inherit);
 
@@ -60,6 +63,14 @@ i32 main(void)
     if (mode.equals(String.withCString("status")))
         {
         Stdio.printf("status %s\n", IPCStatus.name(IPC.status(name)).cString());
+        return (i32)0;
+        }
+    if (mode.equals(String.withCString("caller")))
+        {
+        auto c = Calc.connect(name, nil);
+        auto r = c.callerWait((u32)0);
+        Stdio.printf("caller: the worker sees this process: %s, this user: %s (%s)\n",
+                     r.pid == getpid() ? "yes" : "no", r.euid == geteuid() ? "yes" : "no", msg(r.error));
         return (i32)0;
         }
     if (mode.equals(String.withCString("idle")))

@@ -68,6 +68,7 @@
 #import "Mutex.xc"
 #import "Sem.xc"
 #import "Thread.xc"
+#import "ThreadLocal.xc"
 #import "OperationQueue.xc"
 #import "RunLoop.xc"
 #import "SharedBuffer.xc"
@@ -522,6 +523,7 @@ class IPCPending
 
 IPCTimer* _ipc_timer;       // made by the first connect
 Map* _ipc_services;         // name -> IPCService, in this process
+ThreadLocal* _ipc_peer;     // the IPCClient whose call this thread runs
 
 // The one thread that ends blocking waits at their deadlines. It sleeps on
 // a semaphore while no wait has a deadline, and in short steps while one does.
@@ -747,10 +749,11 @@ class IPCLocalTransport : IPCTransport
         r._out = block void(Data* d, Error* e) { c._replied(p, IPCPayload.moved(d), e); };
         u32 m = p.method;
         payload = IPCPayload.limited(IPCPayload.moved(payload), svc.limits);
+        IPCClient* who = _client;
         svc.queue.addBlock(block void(void) {
             IPCDispatch_t^ d = svc.iface.dispatch;
             if (d)
-                d(svc.impl, m, payload, r);
+                IPC._dispatch(d, svc.impl, m, payload, r, who);
         });
         }
     }
@@ -1133,6 +1136,8 @@ class IPC
         s.impl = impl;
         s.queue = OperationQueue.serial();
         s.limits = new CoderLimits();
+        if (_ipc_peer == (ThreadLocal*)0)
+            _ipc_peer = new ThreadLocal();
         IPC._registry().set((Hashable*)name, (Object*)s);
 #if OS_macos
         IPCXPC.serve(s, clients);
@@ -1263,6 +1268,30 @@ class IPC
 #else
         return false;
 #endif
+        }
+
+    // The client whose call is running on this thread, in the worker: from
+    // the start of the implementation's method until it returns (keep it,
+    // to use it after). Null outside a call.
+    static IPCClient* currentPeer(void)
+        {
+        if (_ipc_peer == (ThreadLocal*)0)
+            return (IPCClient*)0;
+        pointer p = _ipc_peer.get();
+        if (p == (pointer)0)
+            return (IPCClient*)0;
+        return (IPCClient*)(Object*)p;
+        }
+
+    // Run one call with `who` as the current peer.
+    static void _dispatch(IPCDispatch_t^ d, Object* impl, u32 m, Data* payload, IPCReplier* r, IPCClient* who)
+        {
+        if (!d)
+            return;
+        pointer before = _ipc_peer.get();
+        _ipc_peer.set((pointer)who);
+        d(impl, m, payload, r);
+        _ipc_peer.set(before);
         }
 
     static IPCError* _nothingServes(String* name)

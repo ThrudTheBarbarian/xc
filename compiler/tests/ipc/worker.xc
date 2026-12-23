@@ -55,6 +55,11 @@ class CalcImpl <Calc>
         reply(b, nil);
         }
     void gone(block reply void(i32 n, Error* e)) { reply(gGone, nil); }
+    void caller(block reply void(i32 pid, u32 euid, Error* e))
+        {
+        IPCClient* c = IPC.currentPeer();
+        reply(c == nil ? (i32)-1 : c.pid(), c == nil ? (u32)0 : c.euid(), nil);
+        }
     }
 
 i32 main(void)

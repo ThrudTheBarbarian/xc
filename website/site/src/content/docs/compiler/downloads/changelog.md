@@ -48,6 +48,9 @@ Everything since 1.1.
 
 ### Added
 
+- **`IPC.currentPeer`** (#1792). In the worker, inside an implementation's
+  method, the `IPCClient` whose call it is (its `id()`, `pid()` and
+  `euid()`). See [IPC](/compiler/api/ipc/#currentpeer).
 - **`IPC.exitWhenIdle`** (#1792). A worker the system starts on demand can
   exit once it has had no client for a given time; the next client starts it
   again. See [IPC](/compiler/api/ipc/#exitwhenidle).

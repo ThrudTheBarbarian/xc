@@ -6,6 +6,9 @@
 //       after that client's calls, with a client in this process (pid 0)
 //   E2  each connection is a client of its own (distinct ids)
 //   E3  onInvalidated runs on the main run loop; a call afterwards fails
+//   E4  IPC.currentPeer in a call is the calling client: the same for one
+//       connection's calls, another for another connection, the one
+//       onClientGone later names; null outside a call
 #import "Foundation.xc"
 #import "IPC.xc"
 
@@ -19,10 +22,17 @@ i32 gPingsAtGone;
 i32 gPid;
 Array* gIds;
 Sem* gGone;
+u64 gPeer;
 
 class PingImpl <Ping>
     {
-    void ping(i32 n, block reply void(i32 back, Error* e)) { gPings = gPings + (i32)1; reply(n + (i32)1, nil); }
+    void ping(i32 n, block reply void(i32 back, Error* e))
+        {
+        gPings = gPings + (i32)1;
+        IPCClient* c = IPC.currentPeer();
+        gPeer = c == nil ? (u64)0 : c.id();
+        reply(n + (i32)1, nil);
+        }
     }
 
 string msg(Error* e)
@@ -66,5 +76,21 @@ i32 main(void)
     RunLoop.main().run();
     auto r2 = b.pingWait((i32)1, (u32)0);
     Stdio.printf("E3 after: %s\n", msg(r2.error));
+
+    // E4
+    auto c = Ping.connect(name, nil);
+    auto d = Ping.connect(name, nil);
+    c.pingWait((i32)1, (u32)0);
+    u64 c1 = gPeer;
+    d.pingWait((i32)1, (u32)0);
+    u64 d1 = gPeer;
+    c.pingWait((i32)1, (u32)0);
+    u64 c2 = gPeer;
+    IPC.connection((Object*)c).invalidate();
+    gGone.wait();
+    u64 goneId = ((Number*)gIds.get((u32)2)).asU64();
+    Stdio.printf("E4 peer set: %s, same connection same peer: %s, another connection another: %s, onClientGone's: %s, outside a call: %s\n",
+                 c1 != (u64)0 ? "yes" : "no", c1 == c2 ? "yes" : "no", c1 != d1 ? "yes" : "no",
+                 goneId == c1 ? "yes" : "no", IPC.currentPeer() == nil ? "null" : "set");
     return (i32)0;
     }
