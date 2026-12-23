@@ -1332,39 +1332,10 @@ class FeOptions
 
         parser.setParRuntimeHidden(IfaceImport.hidesFile(String.withCString("Par.xc")));
         Node* program = parser.parse();
-        // --par-style=auto found a loop to make a block of in a program that did not
-        // import the par runtime: import it, and start again. Only then, so a
-        // program with nothing to wrap does not pay for the runtime (3 s and
-        // 380 KB for a small one), and only where the target has it.
-        if (parser.parAutoWantsRuntime() && !o.parAutoImport() && !o.parAutoDemoted() && parRuntimeAvailable(o))
-            {
-            o.setParAutoImport(true);
+        // The parse found it needs something more (the par runtime, the matmul
+        // kernels, TensorStorage.xc, Memory.xc): start again with it.
+        if (wantsAnotherPass(parser, program, o))
             return Frontend.lowerUnit(o);
-            }
-        // A grid block that may be a matrix product: start again with
-        // PAR_MATMUL 1, so the GPU runtimes compile their tiled kernel in. A
-        // unit without one does not pay for it. As the reference.
-        if (parser.parMatMulSeen() && !o.parMatmul() && program != (Node*)0 && parser.errors().count() == (u32)0)
-            {
-            o.setParMatmul(true);
-            return Frontend.lowerUnit(o);
-            }
-        // A tensor type: its classes stand on TensorStorage.xc. Import it, and
-        // start again, so a unit without one is unchanged. As the reference.
-        if (parser.tensorNames().count() > (u32)0 && !o.tensorImport() && program != (Node*)0
-            && parser.errors().count() == (u32)0)
-            {
-            o.setTensorImport(true);
-            return Frontend.lowerUnit(o);
-            }
-        // A secret: Memory.xc, for the wipes (#1605). A unit without one is
-        // unchanged. As the reference.
-        if (parser.secretSeen() && !o.secretImport() && program != (Node*)0
-            && parser.errors().count() == (u32)0)
-            {
-            o.setSecretImport(true);
-            return Frontend.lowerUnit(o);
-            }
         // A PARSE ERROR MUST FAIL THE BUILD. The parser collected these all
         // along and nothing ever read them, so the shipped compiler took
         // `i32 x = ;`, said nothing, exited 0 and wrote a runnable binary —
@@ -3557,6 +3528,48 @@ void addLibDir(FeOptions* o, String* support, String* plat)
     }
 
 // The par runtime is in this target's standard library.
+// Whether the unit is parsed again with something more, which this sets on
+// `o`; every start-again after the parse comes through here (#1880). Only a
+// parse that SUCCEEDED starts again: the second pass's diagnostics replace
+// the first's, so a failed parse that started again lost its errors (a par
+// block without Par.xc built when the auto import found a loop). A new
+// start-again goes below the gate. As the reference (wantsAnotherPass:).
+bool wantsAnotherPass(Parser* parser, Node* program, FeOptions* o)
+{
+    if (program == (Node*)0 || parser.errors().count() != (u32)0)
+        return false;
+    // --par-style=auto found a loop to make a block of in a program that did
+    // not import the par runtime: import it. Only then, so a program with
+    // nothing to wrap does not pay for the runtime (3 s and 380 KB for a small
+    // one), and only where the target has it.
+    if (parser.parAutoWantsRuntime() && !o.parAutoImport() && !o.parAutoDemoted() && parRuntimeAvailable(o))
+    {
+        o.setParAutoImport(true);
+        return true;
+    }
+    // A grid block that may be a matrix product: PAR_MATMUL 1, so the GPU
+    // runtimes compile their tiled kernel in. A unit without one does not
+    // pay for it.
+    if (parser.parMatMulSeen() && !o.parMatmul())
+    {
+        o.setParMatmul(true);
+        return true;
+    }
+    // A tensor type: its classes stand on TensorStorage.xc.
+    if (parser.tensorNames().count() > (u32)0 && !o.tensorImport())
+    {
+        o.setTensorImport(true);
+        return true;
+    }
+    // A secret: Memory.xc, for the wipes (#1605).
+    if (parser.secretSeen() && !o.secretImport())
+    {
+        o.setSecretImport(true);
+        return true;
+    }
+    return false;
+}
+
 bool parRuntimeAvailable(FeOptions* o)
     {
     for (u32 i = (u32)0; i < o.stdlibs().count(); i = i + (u32)1)

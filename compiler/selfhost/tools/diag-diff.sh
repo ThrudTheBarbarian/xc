@@ -74,6 +74,25 @@ cat > "$WORK/syn/syn_missing_library.xc" <<'EOF'
 #import <NoSuchLibraryAnywhere>
 i32 main(void) { return 0; }
 EOF
+# A par block without its runtime, in a program --par-style=auto finds a
+# loop to lift in: the auto import started the unit again with Par.xc and the
+# second pass dropped the first's errors, so it built (#1880).
+cat > "$WORK/syn/syn_par_no_runtime_auto.xc" <<'EOF'
+#import "Stdio.xc"
+i32 main(void)
+    {
+    u32* a = new u32[256];
+    u32* out = new u32[256];
+    for (u32 i = 0; i < 256; i++) a[i] = i;
+    par twice
+    {
+        for (u32 i in 0..256)
+            out[i] = a[i] * 2;
+    }
+    Stdio.printf("%u\n", out[255]);
+    return 0;
+    }
+EOF
 
 pass=0; fail=0
 declare -a FAILED

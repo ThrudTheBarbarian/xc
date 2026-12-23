@@ -1012,6 +1012,48 @@ static NSString* cLibraryNameFromPath(NSString* path)
 // than failing every compile on a missing include.
 // The par runtime is in this target's standard library (the include dirs
 // the driver appended after the user's).
+/****************************************************************************\
+|* Whether the unit is parsed again with something more, which this sets;
+|* every start-again after the parse comes through here (#1880). Only a parse
+|* that succeeded starts again: a failed one that did lost its errors to the
+|* second pass (the port's auto import built a par block without Par.xc). A
+|* new start-again goes below the gate. As the port (wantsAnotherPass).
+\****************************************************************************/
+- (BOOL)wantsAnotherPass:(XTParser*)parser ast:(nullable XTProgramNode*)ast
+    {
+    if (!ast || _diagnostics.hasFatalError)
+        return NO;
+    // --par-style=auto found a loop to make a block of in a program that did
+    // not import the par runtime: import it. Only then, so a program with
+    // nothing to wrap does not pay for the runtime (3 s and 380 KB for a
+    // small one), and only where the target has it.
+    if (parser.parAutoWantsRuntime && !_parAutoImport && !_parAutoDemoted && [self parRuntimeAvailable])
+        {
+        _parAutoImport = YES;
+        return YES;
+        }
+    // A grid block that may be a matrix product: PAR_MATMUL 1, so the GPU
+    // runtimes compile their tiled kernel in.
+    if (parser.parMatMulSeen && !_parMatmul)
+        {
+        _parMatmul = YES;
+        return YES;
+        }
+    // A tensor type: its classes stand on TensorStorage.xc.
+    if (parser.tensorNames.count && !_tensorImport)
+        {
+        _tensorImport = YES;
+        return YES;
+        }
+    // A secret: Memory.xc, for the wipes (#1605).
+    if (parser.secretSeen && !_secretImport)
+        {
+        _secretImport = YES;
+        return YES;
+        }
+    return NO;
+    }
+
 - (BOOL)parRuntimeAvailable
     {
     NSFileManager* fm = [NSFileManager defaultManager];
@@ -2888,38 +2930,10 @@ static NSString* libraryAbiId(NSString* output)
                                          : XTPointerPlacementHeap;
     XTProgramNode* ast = nil;
     ast = [parser parse];
-    // --par-style=auto found a loop to make a block of in a program that did not
-    // import the par runtime: import it, and start again. Only then, so a
-    // program with nothing to wrap does not pay for the runtime (3 s and
-    // 380 KB for a small one), and only where the target has it.
-    if (parser.parAutoWantsRuntime && !_parAutoImport && !_parAutoDemoted && ast && !_diagnostics.hasFatalError &&
-        [self parRuntimeAvailable])
+    // The parse found it needs something more (the par runtime, the matmul
+    // kernels, TensorStorage.xc, Memory.xc): start again with it.
+    if ([self wantsAnotherPass:parser ast:ast])
         {
-        _parAutoImport = YES;
-        [_diagnostics truncateToCount:diagMark];
-        return [self frontendPassForFile:inputFile];
-        }
-    // A grid block that may be a matrix product: start again with PAR_MATMUL
-    // 1, so the GPU runtimes compile their tiled kernel in. A unit without one
-    // does not pay for it. Mirrored in the port.
-    if (parser.parMatMulSeen && !_parMatmul && ast && !_diagnostics.hasFatalError)
-        {
-        _parMatmul = YES;
-        [_diagnostics truncateToCount:diagMark];
-        return [self frontendPassForFile:inputFile];
-        }
-    // A tensor type: its classes stand on TensorStorage.xc. Import it, and
-    // start again, so a unit without one is unchanged.
-    if (parser.tensorNames.count && !_tensorImport && ast && !_diagnostics.hasFatalError)
-        {
-        _tensorImport = YES;
-        [_diagnostics truncateToCount:diagMark];
-        return [self frontendPassForFile:inputFile];
-        }
-    // A secret: Memory.xc, for the wipes. A unit without one is unchanged.
-    if (parser.secretSeen && !_secretImport && ast && !_diagnostics.hasFatalError)
-        {
-        _secretImport = YES;
         [_diagnostics truncateToCount:diagMark];
         return [self frontendPassForFile:inputFile];
         }
