@@ -10299,6 +10299,8 @@ void applyOptFlags(DriverOptions* d, OptProfile* p)
         // The fused entry (C's multiply-adds, :goal(speed)): vfmadd231 at the
         // AVX tiers, multiply then add at the base tier (#993).
         p.setMatMulFastSuffix(String.withCString("_fast"));
+        // The int8 kernels: an i32 sum of i8/u8 products (#154).
+        p.setMatMulInt8(true);
     }
 }
 

@@ -2719,6 +2719,61 @@ static NSString* xtX86SkinnyKernel(unsigned t, unsigned tier, NSString* sym) {
     return o;
 }
 
+// The int8 matrix kernel (#154): C[i,j] = sum over k of A[i,k] * B[k,j], A's
+// and B's elements bytes (sa/sb: signed, else unsigned), C's i32, the sum
+// wrapping as the loop's does, so any order gives the loop's answer. The
+// contract and the checks are xtX86GemmKernel's, with no NaN scan. Each row
+// of C: 8 (avx2) or 16 (avx512) columns at a time, A's byte broadcast and B's
+// row widened, multiplied and added; the other columns, and every one at the
+// base tier, one at a time. As the port, text for text.
+static NSString* xtX86Gemm8Kernel(BOOL sa, BOOL sb, NSString* tier, NSString* sym) {
+    BOOL v512 = [tier isEqualToString:@"avx512"], v256 = [tier isEqualToString:@"avx2"];
+    BOOL vex = v512 || v256;
+    NSString* R = v512 ? @"zmm" : @"ymm";
+    int vl = v512 ? 16 : 8;
+    NSString* L = [@".Lxg_" stringByAppendingString:[sym stringByReplacingOccurrencesOfString:@"$" withString:@"_"]];
+    NSString* xa = sa ? @"movsx" : @"movzx";
+    NSString* xb = sb ? @"movsx" : @"movzx";
+    NSMutableString* o = [NSMutableString string];
+    [o appendFormat:@"\t.text\n\t.p2align 4\n%@:\n", sym];
+    [o appendString:@"\tpush\trbx\n\tpush\trbp\n\tpush\tr12\n\tpush\tr13\n\tpush\tr14\n\tpush\tr15\n"];
+    [o appendString:@"\tmov\tr12, rdi\n\tmov\tr13, rsi\n\tmov\tr14, rdx\n\tmov\tr15d, ecx\n\tmov\trbx, rcx\n\tshr\trbx, 32\n"
+                     "\tmov\tebp, r8d\n\tmov\tr10d, r9d\n\tmov\tr11d, [rsp+56]\n\tmov\tedi, [rsp+64]\n"];
+    [o appendFormat:@"\ttest\tr15, r15\n\tjz\t%@_one\n\ttest\trbx, rbx\n\tjz\t%@_one\n", L, L];
+    [o appendFormat:@"\tcmp\trdi, rbx\n\tjb\t%@_zero\n", L];
+    [o appendString:@"\tlea\trcx, [r15-1]\n\timul\trcx, rdi\n\tadd\trcx, rbx\n\tlea\trdx, [rcx-1]\n\tshr\trdx, 32\n"];
+    [o appendFormat:@"\tjnz\t%@_zero\n\tlea\trsi, [r14 + rcx*4]\n\ttest\trbp, rbp\n\tjz\t%@_go\n", L, L];
+    [o appendString:@"\tlea\trdx, [r15-1]\n\timul\trdx, r10\n\tadd\trdx, rbp\n\tlea\trax, [rdx-1]\n\tshr\trax, 32\n"];
+    [o appendFormat:@"\tjnz\t%@_zero\n\tadd\trdx, r12\n\tcmp\tr14, rdx\n\tjae\t%@_na\n\tcmp\tr12, rsi\n\tjb\t%@_zero\n%@_na:\n", L, L, L, L];
+    [o appendString:@"\tlea\trdx, [rbp-1]\n\timul\trdx, r11\n\tadd\trdx, rbx\n\tlea\trax, [rdx-1]\n\tshr\trax, 32\n"];
+    [o appendFormat:@"\tjnz\t%@_zero\n\tadd\trdx, r13\n\tcmp\tr14, rdx\n\tjae\t%@_nb\n\tcmp\tr13, rsi\n\tjb\t%@_zero\n%@_nb:\n", L, L, L, L];
+    // r12 A's row, r14 C's row, r8 the row, M on the stack; rcx the column,
+    // rdx k, r9 B at (k, column)
+    [o appendFormat:@"%@_go:\n\tshl\trdi, 2\n\tpush\tr15\n\txor\tr8d, r8d\n%@_i:\n\txor\tecx, ecx\n", L, L];
+    if (vex)
+        {
+        [o appendFormat:@"%@_jv:\n\tlea\trax, [rcx+%d]\n\tcmp\trax, rbx\n\tja\t%@_js\n", L, vl, L];
+        [o appendString:v512 ? @"\tvpxord\tzmm0, zmm0, zmm0\n" : @"\tvpxor\tymm0, ymm0, ymm0\n"];
+        [o appendFormat:@"\txor\tedx, edx\n\tlea\tr9, [r13 + rcx]\n%@_kv:\n\tcmp\trdx, rbp\n\tjae\t%@_kve\n", L, L];
+        [o appendFormat:@"\t%@\tesi, byte ptr [r12 + rdx]\n\tvmovd\txmm1, esi\n\tvpbroadcastd\t%@1, xmm1\n", xa, R];
+        [o appendFormat:@"\tvpmov%@xbd\t%@2, %@ ptr [r9]\n", sb ? @"s" : @"z", R, v512 ? @"xmmword" : @"qword"];
+        [o appendFormat:@"\tvpmulld\t%@2, %@2, %@1\n\tvpaddd\t%@0, %@0, %@2\n", R, R, R, R, R, R];
+        [o appendFormat:@"\tadd\tr9, r11\n\tinc\trdx\n\tjmp\t%@_kv\n%@_kve:\n", L, L];
+        [o appendFormat:@"\t%@\t%@word ptr [r14 + rcx*4], %@0\n", v512 ? @"vmovdqu32" : @"vmovdqu", R, R];
+        [o appendFormat:@"\tmov\trcx, rax\n\tjmp\t%@_jv\n", L];
+        }
+    [o appendFormat:@"%@_js:\n\tcmp\trcx, rbx\n\tjae\t%@_jd\n\txor\teax, eax\n\txor\tedx, edx\n\tlea\tr9, [r13 + rcx]\n", L, L];
+    [o appendFormat:@"%@_ks:\n\tcmp\trdx, rbp\n\tjae\t%@_kse\n\t%@\tesi, byte ptr [r12 + rdx]\n\t%@\tr15d, byte ptr [r9]\n", L, L, xa, xb];
+    [o appendFormat:@"\timul\tesi, r15d\n\tadd\teax, esi\n\tadd\tr9, r11\n\tinc\trdx\n\tjmp\t%@_ks\n", L];
+    [o appendFormat:@"%@_kse:\n\tmov\t[r14 + rcx*4], eax\n\tinc\trcx\n\tjmp\t%@_js\n", L, L];
+    [o appendFormat:@"%@_jd:\n\tadd\tr12, r10\n\tadd\tr14, rdi\n\tinc\tr8\n\tcmp\tr8, [rsp]\n\tjb\t%@_i\n\tpop\tr15\n", L, L];
+    if (vex)
+        [o appendString:@"\tvzeroupper\n"];
+    [o appendFormat:@"%@_one:\n\tmov\teax, 1\n\tjmp\t%@_ret\n%@_zero:\n\txor\teax, eax\n%@_ret:\n", L, L, L, L];
+    [o appendString:@"\tpop\tr15\n\tpop\tr14\n\tpop\tr13\n\tpop\tr12\n\tpop\trbp\n\tpop\trbx\n\tret\n"];
+    return o;
+}
+
 static NSString* xtX86GemmKernel(BOOL f64, NSString* tier, NSString* sym, BOOL fusedAsked) {
     BOOL v512 = [tier isEqualToString:@"avx512"], v256 = [tier isEqualToString:@"avx2"];
     BOOL fused = fusedAsked && (v512 || v256);
@@ -2992,6 +3047,29 @@ static NSInteger sX86ThreadSafeARCOverride = -1;
                 {
                 NSString* body = [NSString stringWithFormat:@"%@$%@", nm, t];
                 [out appendString:xtX86GemmKernel(f64, t, body, fused)];
+                [kernelBodies addObject:body];
+                }
+            [simdNames addObject:nm];
+            }
+    // The int8 kernels (#154), one per signedness of A and B, dispatched as the
+    // float ones are; no fused form (an integer sum is exact). As the port.
+    for (unsigned e = 0; e < 4; e++)
+        for (NSString* tier in @[ @"auto", @"base", @"avx2", @"avx512" ])
+            {
+            BOOL sa = e < 2, sb = (e & 1) == 0;
+            NSString* nm = [NSString stringWithFormat:@"__xt_x86_gemm_%@%@_%@", sa ? @"s8" : @"u8", sb ? @"s8" : @"u8", tier];
+            if (![mod referencesSymbolNamed:nm])
+                continue;
+            if (![tier isEqualToString:@"auto"])
+                {
+                [out appendString:xtX86Gemm8Kernel(sa, sb, tier, nm)];
+                continue;
+                }
+            [out appendFormat:@"\t.text\n%@:\n\tjmp\tqword ptr [rip + __simd_%@]\n", nm, nm];
+            for (NSString* t in @[ @"base", @"avx2", @"avx512" ])
+                {
+                NSString* body = [NSString stringWithFormat:@"%@$%@", nm, t];
+                [out appendString:xtX86Gemm8Kernel(sa, sb, t, body)];
                 [kernelBodies addObject:body];
                 }
             [simdNames addObject:nm];

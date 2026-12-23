@@ -230,6 +230,22 @@ static XTIRInsn* sameWidthCast(XTIROperand* o, XTIRTypeKind fk, XTMatMulDefs* d)
     return (bc && defWith(bc.operands[0], XTIROpLoad, d)) ? bc : nil;
     }
 
+// A byte load widened to the i32 sum: SExt (i8) or ZExt (u8) of a Load of
+// that type (the int8 kernels, #154). nil: none. As the port.
+static XTIRInsn* byteExt(XTIROperand* o, XTIRTypeKind fk, XTMatMulDefs* d)
+    {
+    XTIRInsn* e = defWith(o, XTIROpSExt, d);
+    BOOL sx = e != nil;
+    if (!sx)
+        e = defWith(o, XTIROpZExt, d);
+    if (!e || !e.result || e.result.type.kind != fk || e.operands.count != 1)
+        return nil;
+    XTIRInsn* l = defWith(e.operands[0], XTIROpLoad, d);
+    if (!l || !l.result || l.result.type.kind != (sx ? XTIRTypeKindI8 : XTIRTypeKindU8))
+        return nil;
+    return e;
+    }
+
 // Phi incoming from block b (operands alternate block, value).
 static XTIROperand* incoming(XTIRInsn* phi, XTIRBlock* b)
     {
@@ -599,7 +615,11 @@ static XTIRInsn* slotAddr(XTIRFunction* fn, XTIROperand* o, XTMatMulDefs* d)
         BOOL isInt = (fk == XTIRTypeKindU32 || fk == XTIRTypeKindI32 || fk == XTIRTypeKindU64 || fk == XTIRTypeKindI64);
         if (fk != XTIRTypeKindF32 && fk != XTIRTypeKindF64 && !isInt)
             continue;
-        if (isInt && !self.profile.matMulInts)
+        // An i32 sum of i8/u8 products goes to the int8 kernel where the
+        // target has one (#154); other integer nests need the integer ones.
+        // As the port.
+        BOOL byteOk = self.profile.matMulInt8 && fk == XTIRTypeKindI32;
+        if (isInt && !self.profile.matMulInts && !byteOk)
             continue;
         int64_t zero;
         if (!incoming(sPhi, Pk) || !incoming(sPhi, Bk))
@@ -646,6 +666,18 @@ static XTIRInsn* slotAddr(XTIRFunction* fn, XTIROperand* o, XTMatMulDefs* d)
         // either way, so the nest is the kernel of the sum's type.
         XTIRInsn* cast0 = isInt ? sameWidthCast(fmul.operands[0], mk, d) : nil;
         XTIRInsn* cast1 = isInt ? sameWidthCast(fmul.operands[1], mk, d) : nil;
+        // Both factors byte loads widened to the i32 sum: the int8 kernel,
+        // named by each one's signedness (A's first).
+        XTIRInsn* ext0 = byteOk && !sumOut ? byteExt(fmul.operands[0], mk, d) : nil;
+        XTIRInsn* ext1 = byteOk && !sumOut ? byteExt(fmul.operands[1], mk, d) : nil;
+        BOOL bytes = ext0 && ext1;
+        if (bytes)
+            {
+            cast0 = ext0;
+            cast1 = ext1;
+            }
+        else if (!self.profile.matMulInts && isInt)
+            continue;
         XTIRInsn* l0 = defWith(cast0 ? cast0.operands[0] : fmul.operands[0], XTIROpLoad, d);
         XTIRInsn* l1 = defWith(cast1 ? cast1.operands[0] : fmul.operands[1], XTIROpLoad, d);
         if (!l0 || !l1 || l0 == l1 || d.defBlk[@(l0.result.valueId)] != Bk || d.defBlk[@(l1.result.valueId)] != Bk)
@@ -900,6 +932,13 @@ static XTIRInsn* slotAddr(XTIRFunction* fn, XTIROperand* o, XTMatMulDefs* d)
         c.f64 = (fk == XTIRTypeKindF64);
         c.elem = fk == XTIRTypeKindF64 ? @"f64" : fk == XTIRTypeKindF32 ? @"f32" : fk == XTIRTypeKindU32 ? @"u32"
                : fk == XTIRTypeKindI32 ? @"i32" : fk == XTIRTypeKindU64 ? @"u64" : @"i64";
+        if (bytes)
+            {
+            XTIRInsn* extA = loadA == l0 ? cast0 : cast1;
+            XTIRInsn* extB = loadA == l0 ? cast1 : cast0;
+            c.elem = [NSString stringWithFormat:@"%@%@", extA.opcode == XTIROpSExt ? @"s8" : @"u8",
+                                                         extB.opcode == XTIROpSExt ? @"s8" : @"u8"];
+            }
         c.M = M, c.N = N, c.K = K;
         c.lda = lda, c.ldb = ldb, c.ldc = ldc;
         c.A = Aop, c.B = Bop, c.C = Cop;
@@ -1145,7 +1184,10 @@ static BOOL distinctObjects(NSUInteger ka, int64_t a, NSUInteger kb, int64_t b)
         A = [XTIROperand useWithValueId:[self value:c.ptrType in:P fn:fn op:XTIROpElementAddr
                                               operands:@[ A, [XTIROperand useWithValueId:offA] ]]];
         XTIRValueId offC = [self value:u32 in:P fn:fn op:XTIROpMul operands:@[ S, ldc ]];
-        Cb = [XTIROperand useWithValueId:[self value:c.ptrType in:P fn:fn op:XTIROpElementAddr
+        // C's elements are A's, except in an int8 nest: i32 sums of bytes.
+        XTIRType* cPtr = [c.elem characterAtIndex:1] == '8' ? [XTIRType ptrToType:[XTIRType i32Type] window:XTIRWindowUnbanked]
+                                                             : c.ptrType;
+        Cb = [XTIROperand useWithValueId:[self value:cPtr in:P fn:fn op:XTIROpElementAddr
                                                operands:@[ Cb, [XTIROperand useWithValueId:offC] ]]];
         }
     // A float nest from row 0 in a module that has the par runtime goes

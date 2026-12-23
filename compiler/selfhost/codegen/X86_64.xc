@@ -602,6 +602,32 @@ class X86_64
                     }
                 _simdNames.add((Object*)nm);
                 }
+        // The int8 kernels (#154), one per signedness of A and B, dispatched as
+        // the float ones are; no fused form (an integer sum is exact).
+        for (u32 e = (u32)0; e < (u32)4; e = e + (u32)1)
+            for (u32 t = (u32)0; t < (u32)4; t = t + (u32)1)
+                {
+                bool sa = e < (u32)2;
+                bool sb = (e & (u32)1) == (u32)0;
+                u8* tier = t == (u32)0 ? "auto" : (t == (u32)1 ? "base" : (t == (u32)2 ? "avx2" : "avx512"));
+                String* nm = String.withFormat("__xt_x86_gemm_%s%s_%s", sa ? "s8" : "u8", sb ? "s8" : "u8", tier);
+                if (!CgCommon.referencesSymbol(m, nm))
+                    continue;
+                if (t != (u32)0)
+                    {
+                    _out.append(x86Gemm8Kernel(sa, sb, String.withCString(tier), nm));
+                    continue;
+                    }
+                _out.appendFormat("\t.text\n%s:\n\tjmp\tqword ptr [rip + __simd_%s]\n", nm.cString(), nm.cString());
+                for (u32 k = (u32)1; k < (u32)4; k = k + (u32)1)
+                    {
+                    u8* kt = k == (u32)1 ? "base" : (k == (u32)2 ? "avx2" : "avx512");
+                    String* body = String.withFormat("%s$%s", nm.cString(), kt);
+                    _out.append(x86Gemm8Kernel(sa, sb, String.withCString(kt), body));
+                    _kernelBodies.add((Object*)body);
+                    }
+                _simdNames.add((Object*)nm);
+                }
         // The skinny product's kernels (#927), for ParSkinny: a stub, three
         // bodies (the base tier does no outputs: the loops do them all) and a
         // table row as a dispatched function has, but the stub's slot starts
@@ -4253,6 +4279,74 @@ class X86_64
     // one vfmadd231, the vector body's and the scalar tail's alike, still in k
     // order, so each element is clang's -mfma loop's bit for bit (a NaN in A
     // or B still returns 0, and the fused loop runs). The base tier ignores it.
+    // The int8 matrix kernel (#154): C[i,j] = sum over k of A[i,k] * B[k,j],
+    // A's and B's elements bytes (sa/sb: signed, else unsigned), C's i32, the
+    // sum wrapping as the loop's does, so any order gives the loop's answer.
+    // The contract and the checks are x86GemmKernel's (1: done; 0: the loop
+    // runs, on an index that does not fit in 32 bits or C overlapping A or B),
+    // with no NaN scan. Each row of C: 8 (avx2) or 16 (avx512) columns at a
+    // time, A's byte broadcast and B's row widened (vpmov{s,z}xbd), multiplied
+    // and added; the other columns, and every one at the base tier, one at a
+    // time. The VNNI and AMX tiers come later.
+    String* x86Gemm8Kernel(bool sa, bool sb, String* tier, String* sym)
+        {
+        bool v512 = tier.equals(String.withCString("avx512"));
+        bool v256 = tier.equals(String.withCString("avx2"));
+        bool vex = v512 || v256;
+        u8* R = v512 ? "zmm" : "ymm";
+        i32 vl = v512 ? (i32)16 : (i32)8;
+        String* L = String.withCString(".Lxg_");
+        for (u32 i = (u32)0; i < sym.byteLength(); i = i + (u32)1)
+            L.appendByte(sym.byteAt(i) == (u8)'$' ? (u8)'_' : sym.byteAt(i));
+        u8* l = L.cString();
+        u8* xa = sa ? "movsx" : "movzx";
+        u8* xb = sb ? "movsx" : "movzx";
+        String* o = new String();
+        o.appendFormat("\t.text\n\t.p2align 4\n%s:\n", sym.cString());
+        o.appendCString("\tpush\trbx\n\tpush\trbp\n\tpush\tr12\n\tpush\tr13\n\tpush\tr14\n\tpush\tr15\n");
+        o.appendCString("\tmov\tr12, rdi\n\tmov\tr13, rsi\n\tmov\tr14, rdx\n\tmov\tr15d, ecx\n\tmov\trbx, rcx\n\tshr\trbx, 32\n"
+                        "\tmov\tebp, r8d\n\tmov\tr10d, r9d\n\tmov\tr11d, [rsp+56]\n\tmov\tedi, [rsp+64]\n");
+        o.appendFormat("\ttest\tr15, r15\n\tjz\t%s_one\n\ttest\trbx, rbx\n\tjz\t%s_one\n", l, l);
+        o.appendFormat("\tcmp\trdi, rbx\n\tjb\t%s_zero\n", l);
+        o.appendCString("\tlea\trcx, [r15-1]\n\timul\trcx, rdi\n\tadd\trcx, rbx\n\tlea\trdx, [rcx-1]\n\tshr\trdx, 32\n");
+        o.appendFormat("\tjnz\t%s_zero\n\tlea\trsi, [r14 + rcx*4]\n\ttest\trbp, rbp\n\tjz\t%s_go\n", l, l);
+        o.appendCString("\tlea\trdx, [r15-1]\n\timul\trdx, r10\n\tadd\trdx, rbp\n\tlea\trax, [rdx-1]\n\tshr\trax, 32\n");
+        o.appendFormat("\tjnz\t%s_zero\n\tadd\trdx, r12\n\tcmp\tr14, rdx\n\tjae\t%s_na\n\tcmp\tr12, rsi\n\tjb\t%s_zero\n%s_na:\n",
+                       l, l, l, l);
+        o.appendCString("\tlea\trdx, [rbp-1]\n\timul\trdx, r11\n\tadd\trdx, rbx\n\tlea\trax, [rdx-1]\n\tshr\trax, 32\n");
+        o.appendFormat("\tjnz\t%s_zero\n\tadd\trdx, r13\n\tcmp\tr14, rdx\n\tjae\t%s_nb\n\tcmp\tr13, rsi\n\tjb\t%s_zero\n%s_nb:\n",
+                       l, l, l, l);
+        // r12 A's row, r14 C's row (stepping by lda and ldc bytes), r8 the
+        // row, M on the stack; rcx the column, rdx k, r9 B at (k, column).
+        o.appendFormat("%s_go:\n\tshl\trdi, 2\n\tpush\tr15\n\txor\tr8d, r8d\n%s_i:\n\txor\tecx, ecx\n", l, l);
+        if (vex)
+            {
+            o.appendFormat("%s_jv:\n\tlea\trax, [rcx+%d]\n\tcmp\trax, rbx\n\tja\t%s_js\n", l, vl, l);
+            if (v512)
+                o.appendCString("\tvpxord\tzmm0, zmm0, zmm0\n");
+            else
+                o.appendCString("\tvpxor\tymm0, ymm0, ymm0\n");
+            o.appendFormat("\txor\tedx, edx\n\tlea\tr9, [r13 + rcx]\n%s_kv:\n\tcmp\trdx, rbp\n\tjae\t%s_kve\n", l, l);
+            o.appendFormat("\t%s\tesi, byte ptr [r12 + rdx]\n\tvmovd\txmm1, esi\n\tvpbroadcastd\t%s1, xmm1\n", xa, R);
+            o.appendFormat("\tvpmov%sxbd\t%s2, %s ptr [r9]\n", sb ? "s" : "z", R, v512 ? "xmmword" : "qword");
+            o.appendFormat("\tvpmulld\t%s2, %s2, %s1\n\tvpaddd\t%s0, %s0, %s2\n", R, R, R, R, R, R);
+            o.appendFormat("\tadd\tr9, r11\n\tinc\trdx\n\tjmp\t%s_kv\n%s_kve:\n", l, l);
+            o.appendFormat("\t%s\t%sword ptr [r14 + rcx*4], %s0\n", v512 ? "vmovdqu32" : "vmovdqu", R, R);
+            o.appendFormat("\tmov\trcx, rax\n\tjmp\t%s_jv\n", l);
+            }
+        o.appendFormat("%s_js:\n\tcmp\trcx, rbx\n\tjae\t%s_jd\n\txor\teax, eax\n\txor\tedx, edx\n\tlea\tr9, [r13 + rcx]\n", l, l);
+        o.appendFormat("%s_ks:\n\tcmp\trdx, rbp\n\tjae\t%s_kse\n\t%s\tesi, byte ptr [r12 + rdx]\n\t%s\tr15d, byte ptr [r9]\n",
+                       l, l, xa, xb);
+        o.appendFormat("\timul\tesi, r15d\n\tadd\teax, esi\n\tadd\tr9, r11\n\tinc\trdx\n\tjmp\t%s_ks\n", l);
+        o.appendFormat("%s_kse:\n\tmov\t[r14 + rcx*4], eax\n\tinc\trcx\n\tjmp\t%s_js\n", l, l);
+        o.appendFormat("%s_jd:\n\tadd\tr12, r10\n\tadd\tr14, rdi\n\tinc\tr8\n\tcmp\tr8, [rsp]\n\tjb\t%s_i\n\tpop\tr15\n", l, l);
+        if (vex)
+            o.appendCString("\tvzeroupper\n");
+        o.appendFormat("%s_one:\n\tmov\teax, 1\n\tjmp\t%s_ret\n%s_zero:\n\txor\teax, eax\n%s_ret:\n", l, l, l, l);
+        o.appendCString("\tpop\tr15\n\tpop\tr14\n\tpop\tr13\n\tpop\tr12\n\tpop\trbp\n\tpop\trbx\n\tret\n");
+        return o;
+        }
+
     String* x86GemmKernel(bool f64, String* tier, String* sym, bool fusedAsked)
         {
         bool v512 = tier.equals(String.withCString("avx512"));

@@ -224,6 +224,8 @@ int main(int argc, const char* argv[])
                 // The fused entry (C's multiply-adds, :goal(speed)): vfmadd231
                 // at the AVX tiers, multiply then add at the base tier (#993).
                 x86Profile.matMulFastSuffix = @"_fast";
+                // The int8 kernels: an i32 sum of i8/u8 products (#154).
+                x86Profile.matMulInt8 = YES;
                 }
             // Always run the pipeline (even -O0): the VaArgExpand pass lowers the
             // abstract VaStart/VaArg → __xtc_va_buf and runs unconditionally; the

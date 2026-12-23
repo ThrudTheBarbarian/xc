@@ -245,6 +245,22 @@
         return bc;
         }
 
+    // A byte load widened to the i32 sum: SExt (i8) or ZExt (u8) of a Load of
+    // that type (the int8 kernels, #154). 0: none.
+    final IRInsn* mmByteExt(IROperand* o, String* fty, Map* defOf)
+        {
+        IRInsn* e = mmDefWith(o, String.withCString("SExt"), defOf);
+        bool sx = e != (IRInsn*)0;
+        if (!sx)
+            e = mmDefWith(o, String.withCString("ZExt"), defOf);
+        if (e == 0 || e.res() == 0 || !e.res().ty().equals(fty) || e.ops().count() != (u32)1)
+            return (IRInsn*)0;
+        IRInsn* l = mmDefWith((IROperand*)e.ops().get((u32)0), String.withCString("Load"), defOf);
+        if (l == 0 || l.res() == 0 || !IRType.is(l.res().ty(), sx ? tyI8 : tyU8))
+            return (IRInsn*)0;
+        return e;
+        }
+
     // A use of `Const +0.0` of the given float type (or an ImmF of +0.0).
     final bool mmPlusZero(IROperand* o, Map* defOf, String* fty)
         {
@@ -594,7 +610,10 @@
                          || IRType.is(fty, tyU64) || IRType.is(fty, tyI64);
             if (!f64 && !isInt && !IRType.is(fty, tyF32))
                 continue;
-            if (isInt && !_profile.matMulInts())
+            // An i32 sum of i8/u8 products goes to the int8 kernel where the
+            // target has one (#154); other integer nests need the integer ones.
+            bool byteOk = _profile.matMulInt8() && IRType.is(fty, tyI32);
+            if (isInt && !_profile.matMulInts() && !byteOk)
                 continue;
             if (mmIncoming(sPhi, Pk) == 0 || mmIncoming(sPhi, Bk) == 0)
                 continue;
@@ -645,6 +664,18 @@
             // way, so the nest is the kernel of the sum's type.
             IRInsn* cast0 = isInt ? mmSameWidthCast((IROperand*)fmul.ops().get((u32)0), mty, defOf) : (IRInsn*)0;
             IRInsn* cast1 = isInt ? mmSameWidthCast((IROperand*)fmul.ops().get((u32)1), mty, defOf) : (IRInsn*)0;
+            // Both factors byte loads widened to the i32 sum: the int8 kernel,
+            // named by each one's signedness (A's first).
+            IRInsn* ext0 = byteOk && sumOut == (IRInsn*)0 ? mmByteExt((IROperand*)fmul.ops().get((u32)0), mty, defOf) : (IRInsn*)0;
+            IRInsn* ext1 = byteOk && sumOut == (IRInsn*)0 ? mmByteExt((IROperand*)fmul.ops().get((u32)1), mty, defOf) : (IRInsn*)0;
+            bool bytes = ext0 != (IRInsn*)0 && ext1 != (IRInsn*)0;
+            if (bytes)
+                {
+                cast0 = ext0;
+                cast1 = ext1;
+                }
+            else if (!_profile.matMulInts() && isInt)
+                continue;
             IRInsn* l0 = mmDefWith(cast0 != 0 ? (IROperand*)cast0.ops().get((u32)0) : (IROperand*)fmul.ops().get((u32)0),
                                    String.withCString("Load"), defOf);
             IRInsn* l1 = mmDefWith(cast1 != 0 ? (IROperand*)cast1.ops().get((u32)0) : (IROperand*)fmul.ops().get((u32)1),
@@ -875,7 +906,14 @@
             _mxExit = Ei;
             _mmF64 = f64;
             _mmElem = String.withCString(f64 ? "f64" : "f32");
-            if (IRType.is(fty, tyU32))
+            if (bytes)
+                {
+                IRInsn* extA = loadA == l0 ? cast0 : cast1;
+                IRInsn* extB = loadA == l0 ? cast1 : cast0;
+                _mmElem = String.withCString(extA.isOp(opSExt) ? "s8" : "u8");
+                _mmElem.appendCString(extB.isOp(opSExt) ? "s8" : "u8");
+                }
+            else if (IRType.is(fty, tyU32))
                 _mmElem = String.withCString("u32");
             else if (IRType.is(fty, tyI32))
                 _mmElem = String.withCString("i32");
@@ -1109,7 +1147,9 @@
             IRValue* offA = mmEmit(String.withCString("Mul"), u32b, S, lda);
             A = IROperand.useVal(mmEmit(String.withCString("ElementAddr"), _mxPtrTy, A, IROperand.useVal(offA)));
             IRValue* offC = mmEmit(String.withCString("Mul"), u32b, S, ldc);
-            Cb = IROperand.useVal(mmEmit(String.withCString("ElementAddr"), _mxPtrTy, Cb, IROperand.useVal(offC)));
+            // C's elements are A's, except in an int8 nest: i32 sums of bytes.
+            String* cPtr = _mmElem.byteAt((u32)1) == (u8)'8' ? String.withCString("Ptr(I32, unbanked)") : _mxPtrTy;
+            Cb = IROperand.useVal(mmEmit(String.withCString("ElementAddr"), cPtr, Cb, IROperand.useVal(offC)));
             }
         // A float nest from row 0 in a module that has the par runtime goes
         // through its matrix driver (ParGemm.xc), given the kernel's address:

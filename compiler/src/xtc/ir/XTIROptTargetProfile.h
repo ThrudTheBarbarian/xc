@@ -325,6 +325,9 @@ NS_ASSUME_NONNULL_BEGIN
 // The target has integer kernels too (prefix + "u32"/"i32" + suffix): arm64,
 // whose SME kernel packs the values to bytes or halves when they fit.
 @property(nonatomic) BOOL matMulInts;
+// The target has int8 kernels: an i32 sum of i8/u8 products (prefix +
+// "s8s8"/"s8u8"/"u8s8"/"u8u8" + suffix): x86-64 (#154).
+@property(nonatomic) BOOL matMulInt8;
 // A recognised float matrix-multiply nest fuses as the SME kernel does,
 // kernel or not (no SME row, -fno-matmul): every arm64 row (#569), so an arm64
 // answer does not depend on the OS, the flag or a par block. Not under an
