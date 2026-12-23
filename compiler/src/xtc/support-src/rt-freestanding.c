@@ -1325,23 +1325,58 @@ static uint64_t xt_arena_cap(void){
     const char* s=xt_env("XC_CLASS_ARENA_LIMIT");uint64_t v=0;
     if(s)for(;*s>='0'&&*s<='9';s++)v=v*10+(uint64_t)(*s-'0');
     return (v+XT_APAGE-1)&~(uint64_t)(XT_APAGE-1);}
+#ifndef XT_WIN64
+/* Linux: the range at XT_ARENA_LO, or where something else already has part
+   of it (an injected library, a sanitizer's shadow, a binary-instrumentation
+   tool's own mappings), its longest free stretch, found 16 MB at a time.
+   Every request is MAP_FIXED_NOREPLACE (0x100000): a taken address fails
+   (EEXIST) instead of being placed elsewhere, as a plain hint would be, and a
+   tool that refuses to let a hinted mapping overlap its own then has no cause
+   to stop the program. A kernel before 4.17 ignores the flag and treats the
+   address as a hint; a mapping that did not land where asked is undone and
+   counts as taken, so the result is the same. */
+#define XT_AGRAIN ((uint64_t)16<<20)
+static int xt_amap_at(uint64_t at, uint64_t n){
+    void* a=xt_asys_map((void*)at,n,0,0x104022);   /* PROT_NONE, PRIVATE|ANON|NORESERVE|FIXED_NOREPLACE */
+    if(a==(void*)at)return 1;
+    if(a!=(void*)-1)xt_asys_unmap(a,n);
+    return 0;}
+static int xt_linux_window(uint64_t* base, uint64_t* span){
+    if(xt_amap_at(XT_ARENA_LO,XT_ARENA_HI-XT_ARENA_LO)){*base=XT_ARENA_LO;*span=XT_ARENA_HI-XT_ARENA_LO;return 1;}
+    /* Probe each granule (and give it straight back), then take the longest
+       free stretch in one mapping. Start-up, under the runtime lock. */
+    uint64_t best=0,bestAt=0,run=0,runAt=0;
+    for(uint64_t at=XT_ARENA_LO;at<XT_ARENA_HI;at+=XT_AGRAIN){
+        if(xt_amap_at(at,XT_AGRAIN)){
+            xt_asys_unmap((void*)at,XT_AGRAIN);
+            if(!run)runAt=at;
+            run+=XT_AGRAIN;
+            if(run>best){best=run;bestAt=runAt;}}
+        else run=0;}
+    if(!best||!xt_amap_at(bestAt,best))return 0;
+    *base=bestAt;*span=best;return 1;}
+#endif
 static int xt_arena_reserve(void){
     if(xt_arena)return 1;
     uint64_t base=XT_ARENA_LO,span=XT_ARENA_HI-XT_ARENA_LO;
     uint64_t cap=xt_arena_cap();
+    void* a;
+#ifdef XT_WIN64
     if(cap&&cap<span)span=cap;
-    void* a=xt_asys_map((void*)base,span,0,0x4022);   /* PROT_NONE, PRIVATE|ANON|NORESERVE */
+    a=xt_asys_map((void*)base,span,0,0x4022);
     if(a!=(void*)base){
         if(a!=(void*)-1)xt_asys_unmap(a,span);
-#ifdef XT_WIN64
         if(!xt_win_window(XT_ARENA_LO,XT_ARENA_HI,&base,&span))return 0;
         if(cap&&cap<span)span=cap;
         a=xt_asys_map((void*)base,span,0,0);
         if(a!=(void*)base){if(a!=(void*)-1)xt_asys_unmap(a,span);return 0;}
-#else
-        return 0;
-#endif
         }
+#else
+    if(!xt_linux_window(&base,&span))return 0;
+    /* A cap gives back the stretch's end. */
+    if(cap&&cap<span){xt_asys_unmap((void*)(base+cap),span-cap);span=cap;}
+    a=(void*)base;
+#endif
     void* m=xt_asys_map(0,(span/XT_APAGE)*sizeof(uint32_t),3,0x22);
     if(m==(void*)-1){xt_asys_unmap(a,span);return 0;}
     /* The span and the map before the base: a lookup tests the base first. */

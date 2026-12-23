@@ -3415,68 +3415,184 @@ _xtc_arena_init:                        # @_xtc_arena_init
 	.type	xt_arena_reserve,@function
 xt_arena_reserve:                       # @xt_arena_reserve
 # %bb.0:
+	push	rbp
 	push	r15
 	push	r14
+	push	r13
+	push	r12
 	push	rbx
-	mov	ebx, 1
+	push	rax
+	mov	r14d, 1
 	cmp	qword ptr [rip + xt_arena], 0
-	jne	.LBB55_15
+	jne	.LBB55_32
 # %bb.1:
 	lea	rdi, [rip + .L.str]
 	call	getenv@PLT
-	xor	ebx, ebx
 	test	rax, rax
 	je	.LBB55_7
 # %bb.2:
-	movzx	edx, byte ptr [rax]
-	lea	ecx, [rdx - 48]
-	cmp	cl, 9
+	movzx	ecx, byte ptr [rax]
+	lea	edx, [rcx - 48]
+	cmp	dl, 9
 	ja	.LBB55_7
 # %bb.3:
 	inc	rax
-	xor	ecx, ecx
+	xor	ebx, ebx
 	.p2align	4, 0x90
 .LBB55_4:                               # =>This Inner Loop Header: Depth=1
-	lea	rcx, [rcx + 4*rcx]
-	add	dl, -48
-	movzx	edx, dl
-	lea	rcx, [rdx + 2*rcx]
-	movzx	edx, byte ptr [rax]
-	lea	esi, [rdx - 48]
+	lea	rdx, [rbx + 4*rbx]
+	add	cl, -48
+	movzx	ecx, cl
+	lea	rbx, [rcx + 2*rdx]
+	movzx	ecx, byte ptr [rax]
+	lea	edx, [rcx - 48]
 	inc	rax
-	cmp	sil, 10
+	cmp	dl, 10
 	jb	.LBB55_4
 # %bb.5:
-	add	rcx, 4095
-	and	rcx, -4096
+	add	rbx, 4095
+	and	rbx, -4096
 	jmp	.LBB55_8
 .LBB55_7:
-	xor	ecx, ecx
+	xor	ebx, ebx
 .LBB55_8:
-	lea	rax, [rcx - 1]
-	cmp	rax, 1610612735
-	mov	r14d, 1610612736
-	cmovb	r14, rcx
-	mov	r15, -1
+	mov	r15d, 1610612736
+	mov	r14, -1
 	mov	edi, 268435456
-	mov	ecx, 16418
-	mov	rsi, r14
+	mov	esi, 1610612736
+	mov	ecx, 1064994
 	xor	edx, edx
 	mov	r8, -1
 	xor	r9d, r9d
 	call	_sys_mmap@PLT
+	mov	r13, rax
 	cmp	rax, -4095
-	cmovae	rax, r15
-	cmp	rax, -1
-	je	.LBB55_15
+	cmovae	r13, r14
+	cmp	r13, 268435456
+	je	.LBB55_23
 # %bb.9:
-	cmp	rax, 268435456
-	jne	.LBB55_12
+	cmp	r13, -1
+	je	.LBB55_11
 # %bb.10:
-	mov	esi, r14d
-	shr	esi, 10
-	and	esi, 2097148
-	xor	ebx, ebx
+	mov	esi, 1610612736
+	mov	rdi, r13
+	call	_sys_munmap@PLT
+.LBB55_11:
+	mov	r13d, 268435456
+	xor	r14d, r14d
+	xor	r15d, r15d
+	mov	qword ptr [rsp], 0              # 8-byte Folded Spill
+	xor	r12d, r12d
+	jmp	.LBB55_14
+	.p2align	4, 0x90
+.LBB55_12:                              #   in Loop: Header=BB55_14 Depth=1
+	mov	esi, 16777216
+	mov	rdi, r13
+	call	_sys_munmap@PLT
+	test	r15, r15
+	cmove	r14, r13
+	add	r15, 16777216
+	cmp	r15, r12
+	cmova	r12, r15
+	mov	rax, qword ptr [rsp]            # 8-byte Reload
+	cmova	rax, r14
+	mov	qword ptr [rsp], rax            # 8-byte Spill
+.LBB55_13:                              #   in Loop: Header=BB55_14 Depth=1
+	lea	rax, [r13 + 16777216]
+	cmp	r13, 1862270976
+	mov	r13, rax
+	jae	.LBB55_18
+.LBB55_14:                              # =>This Inner Loop Header: Depth=1
+	mov	esi, 16777216
+	mov	ecx, 1064994
+	mov	rdi, r13
+	xor	edx, edx
+	mov	r8, -1
+	xor	r9d, r9d
+	call	_sys_mmap@PLT
+	mov	rbp, rax
+	cmp	rax, -4095
+	mov	rax, -1
+	cmovae	rbp, rax
+	cmp	rbp, r13
+	sete	al
+	cmp	rbp, -1
+	sete	cl
+	or	cl, al
+	jne	.LBB55_16
+# %bb.15:                               #   in Loop: Header=BB55_14 Depth=1
+	mov	esi, 16777216
+	mov	rdi, rbp
+	call	_sys_munmap@PLT
+.LBB55_16:                              #   in Loop: Header=BB55_14 Depth=1
+	cmp	rbp, r13
+	je	.LBB55_12
+# %bb.17:                               #   in Loop: Header=BB55_14 Depth=1
+	xor	r15d, r15d
+	jmp	.LBB55_13
+.LBB55_18:
+	mov	r14b, 1
+	mov	r13d, 268435456
+	test	r12, r12
+	je	.LBB55_24
+# %bb.19:
+	mov	ecx, 1064994
+	mov	r15, qword ptr [rsp]            # 8-byte Reload
+	mov	rdi, r15
+	mov	rsi, r12
+	xor	edx, edx
+	mov	r8, -1
+	xor	r9d, r9d
+	call	_sys_mmap@PLT
+	mov	rbp, rax
+	cmp	rax, -4095
+	mov	rax, -1
+	cmovae	rbp, rax
+	cmp	rbp, r15
+	sete	al
+	cmp	rbp, -1
+	sete	cl
+	or	cl, al
+	jne	.LBB55_21
+# %bb.20:
+	mov	rdi, rbp
+	mov	rsi, r12
+	call	_sys_munmap@PLT
+.LBB55_21:
+	cmp	rbp, r15
+	mov	rax, r15
+	mov	r15d, 1610612736
+	jne	.LBB55_25
+# %bb.22:
+	xor	r14d, r14d
+	mov	r13, rax
+	mov	r15, r12
+	jmp	.LBB55_25
+.LBB55_23:
+	xor	r14d, r14d
+	jmp	.LBB55_25
+.LBB55_24:
+	mov	r15d, 1610612736
+.LBB55_25:
+	test	r14b, r14b
+	mov	r14d, 0
+	jne	.LBB55_32
+# %bb.26:
+	test	rbx, rbx
+	je	.LBB55_29
+# %bb.27:
+	mov	rsi, r15
+	sub	rsi, rbx
+	jbe	.LBB55_29
+# %bb.28:
+	lea	rdi, [rbx + r13]
+	call	_sys_munmap@PLT
+	mov	r15, rbx
+.LBB55_29:
+	mov	rsi, r15
+	shr	rsi, 10
+	and	rsi, -4
+	xor	r14d, r14d
 	mov	edx, 3
 	mov	ecx, 34
 	xor	edi, edi
@@ -3484,26 +3600,26 @@ xt_arena_reserve:                       # @xt_arena_reserve
 	xor	r9d, r9d
 	call	_sys_mmap@PLT
 	cmp	rax, -4095
-	jb	.LBB55_14
-# %bb.11:
-	mov	edi, 268435456
-	jmp	.LBB55_13
-.LBB55_12:
-	mov	rdi, rax
-.LBB55_13:
-	mov	rsi, r14
+	jb	.LBB55_31
+# %bb.30:
+	mov	rdi, r13
+	mov	rsi, r15
 	call	_sys_munmap@PLT
-	jmp	.LBB55_15
-.LBB55_14:
-	mov	qword ptr [rip + xt_aspan], r14
+	jmp	.LBB55_32
+.LBB55_31:
+	mov	qword ptr [rip + xt_aspan], r15
 	mov	qword ptr [rip + xt_amap], rax
-	mov	qword ptr [rip + xt_arena], 268435456
-	mov	ebx, 1
-.LBB55_15:
-	mov	eax, ebx
+	mov	qword ptr [rip + xt_arena], r13
+	mov	r14d, 1
+.LBB55_32:
+	mov	eax, r14d
+	add	rsp, 8
 	pop	rbx
+	pop	r12
+	pop	r13
 	pop	r14
 	pop	r15
+	pop	rbp
 	ret
 .Lfunc_end55:
 	.size	xt_arena_reserve, .Lfunc_end55-xt_arena_reserve
