@@ -20,7 +20,10 @@
 |*     reference) copied where it is not secret is a -Wsecret-copy warning:
 |*     into a local, field or global not declared `secret:`, an element of an
 |*     array that is not, a parameter that is not, or out of a function whose
-|*     result is not. The local is tainted all the same.
+|*     result is not. The local is tainted all the same;
+|*   * outside a `:constantTime` function, a secret condition (if, while,
+|*     for, ?:, switch), array index or divisor is a -Wsecret-timing warning:
+|*     its timing can reveal the secret.
 |*
 |* Taint is monotonic and follows the walk order (a loop is walked once).
 |* The self-hosted compiler has the same pass (Sema.xc, checkSecrets), and the
@@ -43,6 +46,7 @@
 @property(nonatomic, nullable) NSString* currentClass;
 @property(nonatomic, nullable) NSString* currentFunction; // its name, while its body is walked
 @property(nonatomic) BOOL currentSecretResult;
+@property(nonatomic) BOOL currentConstantTime;
 @end
 
 // A scope's value for a name: declared `secret:`, tainted, or neither.
@@ -341,6 +345,20 @@ static NSString* XTSecDescribe(XTASTNode* target)
     return @"an array element";
     }
 
+// ── -Wsecret-timing ──────────────────────────────────────────────────────
+- (void)timing:(nullable XTASTNode*)e what:(NSString*)what
+    {
+    if (!e || self.currentConstantTime || ![self isSecret:e])
+        return;
+    [self.analyzer.diagnostics
+        emitWarning:[NSString stringWithFormat:@"a secret value %@, so its timing can reveal the secret; "
+                                               @"compute it without one, in a :constantTime function, "
+                                               @"or write declassify(...) around it if it is public",
+                                               what]
+           category:XTWarnSecretTiming
+                 at:e.location];
+    }
+
 - (void)checkArgs:(NSArray<XTASTNode*>*)args of:(NSString*)name mangled:(nullable NSString*)mangled
     {
     NSArray<NSNumber*>* ps = mangled ? self.params[mangled] : nil;
@@ -426,6 +444,7 @@ static BOOL XTSecIsFormatterName(NSString* n)
         {
         XTIfNode* i = (XTIfNode*)n;
         [self scan:i.condition];
+        [self timing:i.condition what:@"decides a branch"];
         [self scan:i.thenBlock];
         [self scan:i.elseBlock];
         return;
@@ -433,6 +452,7 @@ static BOOL XTSecIsFormatterName(NSString* n)
     if ([n isKindOfClass:[XTWhileNode class]])
         {
         [self scan:((XTWhileNode*)n).condition];
+        [self timing:((XTWhileNode*)n).condition what:@"decides a branch"];
         [self scan:((XTWhileNode*)n).body];
         return;
         }
@@ -442,6 +462,7 @@ static BOOL XTSecIsFormatterName(NSString* n)
         [self push];
         [self scan:f.loopInit];
         [self scan:f.condition];
+        [self timing:f.condition what:@"decides a branch"];
         [self scan:f.increment];
         [self scan:f.body];
         [self pop];
@@ -464,6 +485,7 @@ static BOOL XTSecIsFormatterName(NSString* n)
         {
         XTSwitchNode* s = (XTSwitchNode*)n;
         [self scan:s.subject];
+        [self timing:s.subject what:@"decides a branch"];
         for (XTSwitchCase* c in s.cases)
             {
             [self push];
@@ -529,6 +551,17 @@ static BOOL XTSecIsFormatterName(NSString* n)
         }
     // An expression: its operands first, then what it does.
     [self scanAll:[self operandsOf:n]];
+    if ([n isKindOfClass:[XTTernaryExprNode class]])
+        [self timing:((XTTernaryExprNode*)n).condition what:@"decides a branch"];
+    else if ([n isKindOfClass:[XTSubscriptExprNode class]])
+        {
+        [self timing:((XTSubscriptExprNode*)n).index what:@"is an array index"];
+        for (XTASTNode* x in ((XTSubscriptExprNode*)n).extraIndices)
+            [self timing:x what:@"is an array index"];
+        }
+    else if ([n isKindOfClass:[XTBinaryExprNode class]] &&
+             (((XTBinaryExprNode*)n).op == XTBinaryOpDiv || ((XTBinaryExprNode*)n).op == XTBinaryOpMod))
+        [self timing:((XTBinaryExprNode*)n).right what:@"is a divisor"];
     if ([n isKindOfClass:[XTAssignExprNode class]])
         {
         XTAssignExprNode* a = (XTAssignExprNode*)n;
@@ -565,11 +598,13 @@ static BOOL XTSecIsFormatterName(NSString* n)
       params:(NSArray<XTParamNode*>*)params
         name:(NSString*)name
 secretResult:(BOOL)secretResult
+constantTime:(BOOL)constantTime
     {
     if (!body)
         return;
     self.currentFunction = name;
     self.currentSecretResult = secretResult;
+    self.currentConstantTime = constantTime;
     [self push];
     for (XTParamNode* p in params)
         [self define:p.paramName state:p.isSecret ? XTSecDeclared : XTSecPlain];
@@ -587,14 +622,22 @@ secretResult:(BOOL)secretResult
             {
             self.currentClass = nil;
             XTFunctionDeclNode* f = (XTFunctionDeclNode*)d;
-            [self body:f.body params:f.parameters name:f.funcName secretResult:f.isSecretResult];
+            [self body:f.body
+                  params:f.parameters
+                    name:f.funcName
+            secretResult:f.isSecretResult
+            constantTime:f.isConstantTime];
             }
         else if ([d isKindOfClass:[XTClassDeclNode class]])
             {
             XTClassDeclNode* c = (XTClassDeclNode*)d;
             self.currentClass = c.className;
             for (XTMethodDeclNode* m in c.methods)
-                [self body:m.body params:m.parameters name:m.methodName secretResult:m.isSecretResult];
+                [self body:m.body
+                      params:m.parameters
+                        name:m.methodName
+                secretResult:m.isSecretResult
+                constantTime:m.isConstantTime];
             self.currentClass = nil;
             }
         }

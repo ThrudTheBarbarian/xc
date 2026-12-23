@@ -52,6 +52,7 @@ class Sema
     Map* _secParams;    // mangled name -> one '1' or '0' per parameter, secret or not
     String* _secFunc;   // the function whose body is walked, or 0
     bool _secFuncSecret; // its result is secret:
+    bool _secFuncCt;    // it is :constantTime
     Map* _fmtWrappers;  // function name or `Class.method` -> its format index (see fmtWrapperIndex)
     Map* _protocols;    // protocol name -> ProtocolDecl node
     Array* _classDecls; // EVERY class/protocol declaration node, duplicates
@@ -189,6 +190,7 @@ class Sema
         _secParams = new Map();
         _secFunc = (String*)0;
         _secFuncSecret = false;
+        _secFuncCt = false;
         _protocols = new Map();
         _classDecls = new Array();
         _functions = new Map();
@@ -11931,6 +11933,17 @@ class Sema
         return String.withCString("an array element");
         }
 
+    // ── -Wsecret-timing ──
+    void secTiming(Node* e, string what)
+        {
+        if (e == 0 || _secFuncCt || !secExpr(e))
+            return;
+        String* m = String.withCString("a secret value ");
+        m.appendCString(what);
+        m.appendCString(", so its timing can reveal the secret; compute it without one, in a :constantTime function, or write declassify(...) around it if it is public");
+        _warnAt(String.withCString("secret-timing"), m, secAsWritten(e));
+        }
+
     void secCheckArgs(Node* c, u32 first)
         {
         if (c.sym() == 0 || c.name() == 0)
@@ -12030,8 +12043,20 @@ class Sema
         if (kd == (u16)nkForCStyle)
             {
             secPush();
-            secScanKids(n, (u32)0);
+            for (u32 i = (u32)0; i < n.kidCount(); i = i + (u32)1)
+                {
+                secScan(n.kid(i));
+                if (n.kid(i).kind() == (u16)nkMarkerCond && n.kid(i).kidCount() > (u32)0)
+                    secTiming(n.kid(i).kid((u32)0), "decides a branch");
+                }
             secPop();
+            return;
+            }
+        if ((kd == (u16)nkIf || kd == (u16)nkWhile || kd == (u16)nkSwitch) && n.kidCount() > (u32)0)
+            {
+            secScan(n.kid((u32)0));
+            secTiming(n.kid((u32)0), "decides a branch");
+            secScanKids(n, (u32)1);
             return;
             }
         if (kd == (u16)nkForIn && n.kidCount() == (u32)3)
@@ -12084,6 +12109,15 @@ class Sema
             Array* ops = secOperands(n);
             for (u32 i = (u32)0; i < ops.count(); i = i + (u32)1)
                 secScan((Node*)ops.get(i));
+            if (kd == (u16)nkTernary && ops.count() > (u32)0)
+                secTiming((Node*)ops.get((u32)0), "decides a branch");
+            else if (kd == (u16)nkSubscript)
+                {
+                for (u32 i = (u32)1; i < ops.count(); i = i + (u32)1)
+                    secTiming((Node*)ops.get(i), "is an array index");
+                }
+            else if (kd == (u16)nkBinary && ops.count() > (u32)1 && n.op() != 0 && (_isOp(n.op(), "/") || _isOp(n.op(), "%")))
+                secTiming((Node*)ops.get((u32)1), "is a divisor");
             if (kd == (u16)nkAssign)
                 {
                 if (n.kidCount() > (u32)1 && secExpr(n.kid((u32)1)))
@@ -12140,6 +12174,7 @@ class Sema
             return;
         _secFunc = d.name();
         _secFuncSecret = d.hasSrc((u32)SRC_SECRET);
+        _secFuncCt = d.hasFlag((u32)NF_CONSTTIME);
         secPush();
         for (u32 i = (u32)0; i < d.kidCount(); i = i + (u32)1)
             if (d.kid(i).kind() == (u16)nkParam)

@@ -114,6 +114,10 @@ typedef NS_ENUM(NSInteger, XTWarningCategory) {
                              // it is not secret: a plain local, field, global,
                              // array element or parameter, or the result of a
                              // function that is not `secret:` (#1605)
+    XTWarnSecretTiming,      // -Wno-secret-timing — a branch, an index or a
+                             // divisor computed from a secret, outside a
+                             // `:constantTime` function: its timing can
+                             // reveal the secret (#1605)
 };
 
 /****************************************************************************\

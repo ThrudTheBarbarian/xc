@@ -62,6 +62,8 @@ NSString* XTWarningCategoryName(XTWarningCategory cat)
         return @"par-fields";
     case XTWarnSecretCopy:
         return @"secret-copy";
+    case XTWarnSecretTiming:
+        return @"secret-timing";
         }
     return @"";
     }
@@ -119,6 +121,8 @@ XTWarningCategory XTWarningCategoryFromName(NSString* name)
         return XTWarnAsmClobbers;
     if ([name isEqualToString:@"secret-copy"])
         return XTWarnSecretCopy;
+    if ([name isEqualToString:@"secret-timing"])
+        return XTWarnSecretTiming;
     return XTWarnNone;
     }
 
@@ -154,7 +158,8 @@ NSArray<NSString*>* XTWarningCategoryAllNames(void)
         @"value-copy",
         @"ct-division",
         @"asm-clobbers",
-        @"secret-copy"
+        @"secret-copy",
+        @"secret-timing"
     ];
     }
 

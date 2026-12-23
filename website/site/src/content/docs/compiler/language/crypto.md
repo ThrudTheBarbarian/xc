@@ -233,6 +233,25 @@ copy that is meant, such as a check result, is written with
 `declassify(...)`; `-Wno-secret-copy` turns the warning off.
 
 
+### Timing
+
+How long a branch, an array access or a division takes can depend on the
+values involved, and an attacker who can time the program learns something
+about them. Outside a [`:constantTime`](#constant-time-functions) function,
+a secret value that decides a branch (`if`, `while`, `for`, `?:`, `switch`),
+is used as an array index, or is a divisor is a warning, `-Wsecret-timing`:
+
+```c
+if (key[0] > 3)            // warning: a secret value decides a branch
+    ...
+u8 s = table[key[1]];      // warning: a secret value is an array index
+```
+
+Do the work in a `:constantTime` function, which the compiler keeps free of
+such branches and checks, or without the branch (a mask instead of an `if`).
+A value that is public, such as a length, is written with
+`declassify(...)`; `-Wno-secret-timing` turns the warning off.
+
 ## Random bytes
 
 `SecureRandom` takes bytes from the operating system's random source, never
