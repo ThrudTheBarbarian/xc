@@ -1305,6 +1305,20 @@ class X86Mn
         // put 0xF0 in front — AFTER any 0x66 operand-size prefix, because that
         // is the order clang writes and this assembler is held byte-identical
         // to clang.
+        // rep movsb / rep stosb: the block copy and fill (F3 A4 / F3 AA) the
+        // AMX int8 kernel packs its tiles with (#154).
+        if (mn.equals(String.withCString("rep")))
+            {
+            String* r = rest.trimmed().lowercased();
+            if (r.equals(String.withCString("movsb")) || r.equals(String.withCString("stosb")))
+                {
+                e8((u32)$F3);
+                e8(r.equals(String.withCString("movsb")) ? (u32)$A4 : (u32)$AA);
+                return _out;
+                }
+            failWith(String.withCString("no form of 'rep'"), r);
+            return (Array*)0;
+            }
         if (mc == x86Lock)
             {
             Array* inner = encodeInsn(rest.trimmed());

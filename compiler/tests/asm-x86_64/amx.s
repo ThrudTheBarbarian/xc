@@ -47,4 +47,6 @@ amx:
 	vpunpckhbw	xmm0, xmm1, xmm2
 	vpunpcklwd	xmm4, xmm5, xmm6
 	vpunpckhwd	xmm9, xmm10, xmm11
+	rep movsb
+	rep stosb
 	ret

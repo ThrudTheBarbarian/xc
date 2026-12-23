@@ -1,7 +1,8 @@
 //xtc-na: xt6502, m68k — 680 KB of operands and eight million multiply-adds in one case
 // matmul_int8.xc — matrix products of bytes summed in i32 (#154): the four
-// signedness pairs of A and B, a size whose columns are not a multiple of
-// the vector width (edges), extreme values (-128, 127, 0, 255) and a sum that
+// signedness pairs of A and B, sizes whose rows, columns and k are not
+// multiples of the vector width or of the AMX tier's blocks (edges), K = 0,
+// extreme values (-128, 127, 0, 255) and a sum that
 // wraps. Where the target has int8 kernels (x86-64) each nest calls one;
 // everywhere else the loop runs. The check is the same sum by hand in i64,
 // truncated to i32, which no kernel takes. (The nests count in u32, as the
@@ -99,8 +100,8 @@ i32 check(u8* what, u8* a, u8* b, i32* c, bool sa, bool sb, i32 M, i32 N, i32 K)
 
 i32 run(i32 M, i32 N, i32 K)
     {
-    u8* a = new u8[M * K];
-    u8* b = new u8[K * N];
+    u8* a = new u8[M * K + 1];
+    u8* b = new u8[K * N + 1];
     i32* c = new i32[M * N];
     for (i32 i = 0; i < M * K; i++) a[i] = nextByte();
     for (i32 i = 0; i < K * N; i++) b[i] = nextByte();
@@ -129,5 +130,9 @@ i32 main(void)
     bad = bad + run(16, 64, 40);
     // K large enough that u8 x u8 sums pass 2^31 and wrap.
     bad = bad + run(3, 17, 40000);
+    // Past 32 rows and columns and 1024 k (the AMX tier's blocks), with
+    // edges in each; and K = 0, where C is all zeros.
+    bad = bad + run(70, 75, 1100);
+    bad = bad + run(4, 20, 0);
     return bad == 0 ? 0 : 1;
     }

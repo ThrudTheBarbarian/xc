@@ -604,6 +604,16 @@ static BOOL namesHighZmm(NSString *s) {
     // has to shift by that one byte, or a `lock` on a rip-relative operand would
     // relocate one byte short — the kind of bug that only shows up under
     // contention on a global.
+    // rep movsb / rep stosb: the block copy and fill (F3 A4 / F3 AA) the
+    // AMX int8 kernel packs its tiles with (#154). As the port.
+    if ([mn isEqualToString:@"rep"]) {
+        NSString *r = [[rest stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]] lowercaseString];
+        NSMutableData *o = [NSMutableData data];
+        if ([r isEqualToString:@"movsb"]) { emit8(o, 0xF3); emit8(o, 0xA4); return o; }
+        if ([r isEqualToString:@"stosb"]) { emit8(o, 0xF3); emit8(o, 0xAA); return o; }
+        if (error) *error = xerr(@"x86-64: no form of 'rep %@'", r);
+        return nil;
+    }
     if ([mn isEqualToString:@"lock"]) {
         NSData *inner = [self encodeInsn:rest error:error];
         if (!inner) return nil;
