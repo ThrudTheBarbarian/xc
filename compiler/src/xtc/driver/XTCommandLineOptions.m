@@ -45,6 +45,7 @@
 @property(nonatomic, readwrite) BOOL emitApp;
 @property(nonatomic, readwrite, nullable) NSArray<NSString*>* plistMerges;
 @property(nonatomic, readwrite, nullable) NSArray<NSString*>* appServices;
+@property(nonatomic, readwrite, nullable) NSString* appOutputPath;
 @property(nonatomic, readwrite, nullable) NSArray<NSString*>* appDaemons;
 @property(nonatomic, readwrite, nullable) NSString* bundleId;
 @property(nonatomic, readwrite, nullable) NSString* provisioningProfile;
@@ -296,6 +297,12 @@
     return [_mutableLibraryPaths copy];
     }
 @synthesize explicitLibraryPathCount = _explicitLibraryPathCount;
+- (void)linkAppAt:(NSString*)exePath
+{
+    self.appOutputPath = self.outputPath ?: @"a.out";
+    self.outputPath = exePath;
+}
+
 - (void)addLibraryPath:(NSString*)dir
     {
     if (dir.length && ![_mutableLibraryPaths containsObject:dir])

@@ -21,6 +21,7 @@
 #import "Foundation.xc"
 #import "Files.xc"
 #import "Process.xc"
+#import "Directory.xc"
 
 i32 system(u8* cmd);
 i32 getpid(void);
@@ -31,6 +32,7 @@ u8* mkdtemp(u8* tmpl);
 // handler of ours would run after it.
 void driverExit(i32 code)
 {
+    External.removeLeftovers();
     if (!External.keepingScratch())
         External.cleanup();
     Process.exit(code);
@@ -107,6 +109,7 @@ class External
     // image's symbol table, so a name that changed per run would make every
     // build differ.
     static String* _scratch;
+    static Array* _leftovers;
     static bool _keepScratch;
     static void setKeepScratch(bool keep)
     {
@@ -115,6 +118,37 @@ class External
     static bool keepingScratch(void)
     {
         return _keepScratch;
+    }
+    // A path the run removes on its way out, -V or not: a bundle built beside
+    // its target, which a failed build must not leave there (#1884). Once the
+    // path has been moved into place, forgetLeftover drops it.
+    static void removeOnExit(String* path)
+    {
+        if (_leftovers == (Array*)0)
+            _leftovers = new Array();
+        _leftovers.add((Object*)path);
+    }
+    static void forgetLeftover(String* path)
+    {
+        if (_leftovers == (Array*)0)
+            return;
+        Array* keep = new Array();
+        for (u32 i = (u32)0; i < _leftovers.count(); i = i + (u32)1)
+            if (!((String*)_leftovers.get(i)).equals(path))
+                keep.add(_leftovers.get(i));
+        _leftovers = keep;
+    }
+    static void removeLeftovers(void)
+    {
+        if (_leftovers == (Array*)0)
+            return;
+        for (u32 i = (u32)0; i < _leftovers.count(); i = i + (u32)1)
+            {
+            String* p = (String*)_leftovers.get(i);
+            if (Files.exists(p))
+                Directory.remove(p);
+            }
+        _leftovers = (Array*)0;
     }
     static String* tempDir()
     {

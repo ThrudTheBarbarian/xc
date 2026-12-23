@@ -45,6 +45,11 @@ Everything since 1.1.
 - **A `static` global is private to its module** (#1635). It is no longer
   exported from a library or an object, and a library's interface leaves it
   out. A global another module reads must not be `static`.
+- **`--emit-app` replaces an existing bundle whole** (#1884). Building with
+  `-o X.app` when `X.app` already existed failed with `cannot write`. The
+  bundle is now built beside its target and swapped in at the end, so a
+  rebuild replaces it, a failed build leaves the old one as it was, and a
+  running copy of the old app keeps its files.
 
 ### Added
 

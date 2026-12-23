@@ -306,6 +306,7 @@ class DriverOptions
     String*    _irText;         // …one of which is the module's own IR
     bool       _emitApk;     // --emit-apk: package an installable APK
     bool       _emitApp;     // --emit-app: package a macOS / iOS .app bundle (#1182)
+    String*    _appOutput;   // --emit-app: where the bundle goes; the link writes to scratch (#1884)
     bool       _quiet;       // -q: errors only
     i32        _unroll;      // -Flu <n>, or -1 for the target's own cap
     String*    _signKey;     // --sign-key: the raw debug key both drivers share
@@ -379,6 +380,7 @@ class DriverOptions
         _signIdentity = (String*)0; _signEntitlements = (String*)0;
         _emitApk = false;
         _emitApp = false;
+        _appOutput = (String*)0;
         _quiet = false;
         _unroll = (i32)-1;
         _signKey = String.withCString("");
@@ -424,6 +426,7 @@ class DriverOptions
     Array* objectInputs(void) { return _objectInputs; }
     bool emitApk(void)   { return _emitApk; }
     bool emitApp(void)   { return _emitApp; }
+    String* appOutput(void) { return _appOutput; }
     bool quiet(void)     { return _quiet; }
     i32  unroll(void)    { return _unroll; }
     String* signKey(void) { return _signKey; }
@@ -442,6 +445,7 @@ class DriverOptions
     void setIrText(String* t) { _irText = t; }
     void setEmitApk(bool b)   { _emitApk = b; }
     void setEmitApp(bool b)   { _emitApp = b; }
+    void setAppOutput(String* p) { _appOutput = p; }
     void setQuiet(bool b)     { _quiet = b; }
     void setUnroll(i32 n)     { _unroll = n; }
     void setSignKey(String* p) { _signKey = p; }
@@ -6621,10 +6625,19 @@ String* appServicePlist(String* svc, String* worker, String* bundleId)
     return t;
 }
 
+// The bundle -o names: the path itself when it ends in .app, else with .app
+// added.
+String* appBundlePath(String* out)
+{
+    if (out.hasSuffix(String.withCString(".app"))) return out;
+    String* app = String.withString(out);
+    app.appendCString(".app");
+    return app;
+}
+
 void emitAppBundle(DriverOptions* d, String* exePath)
 {
-    String* app = exePath;
-    if (!app.hasSuffix(String.withCString(".app"))) { app = String.withString(exePath); app.appendCString(".app"); }
+    String* app = appBundlePath(d.appOutput() != (String*)0 ? d.appOutput() : exePath);
     String* name = app.lastPathComponent().deletingPathExtension();
     String* bundleId = d.caps().bundleId();
     if (bundleId == (String*)0) { bundleId = String.withCString("org.compile_xc."); bundleId.append(name); }
@@ -6712,21 +6725,16 @@ void emitAppBundle(DriverOptions* d, String* exePath)
             svcTexts.add((Object*)appServicePlist(svc, base, bundleId));
         }
     }
-    // The link wrote the executable where the bundle goes: replace it with
-    // the directory (an old bundle there is replaced too).
-    if (Files.exists(exePath) && !Directory.remove(exePath)) {
-        Stdio.printf("xcc: error: cannot replace '%s'\n", exePath.cString()); driverExit((i32)1); return;
-    }
-    if (Files.exists(app) && !Directory.remove(app)) {
-        Stdio.printf("xcc: error: cannot replace '%s'\n", app.cString()); driverExit((i32)1); return;
-    }
-    String* top = app;
-    String* exeDir = app;
+    // The link wrote the executable into the staging bundle beside the target
+    // (xccMain, #1884); the bundle is built there and swapped in at the end.
+    String* stage = String.withFormat("%s.xcc-%d", app.cString(), getpid());
+    String* top = stage;
+    String* exeDir = stage;
     if (!isIos(d)) {
-        top = app.appendingPathComponent(String.withCString("Contents"));
+        top = stage.appendingPathComponent(String.withCString("Contents"));
         exeDir = top.appendingPathComponent(String.withCString("MacOS"));
     }
-    Files.createDirectory(app);
+    Files.createDirectory(stage);
     Files.createDirectory(top);
     Files.createDirectory(exeDir);
     String* exeOut = exeDir.appendingPathComponent(name);
@@ -6793,6 +6801,20 @@ void emitAppBundle(DriverOptions* d, String* exePath)
         Stdio.printf("xcc: error: cannot write '%s'\n", exeOut.cString()); driverExit((i32)1); return;
     }
     Files.setExecutable(exeOut);
+    // Swap the finished bundle in: the old one (if any) is moved aside, the
+    // new one takes its name, and the old one goes. A failed move puts the old
+    // one back.
+    String* old = String.withFormat("%s.xcc-%d-old", app.cString(), getpid());
+    bool had = Files.exists(app);
+    if (had && !Directory.move(app, old)) {
+        Stdio.printf("xcc: error: cannot replace '%s'\n", app.cString()); driverExit((i32)1); return;
+    }
+    if (!Directory.move(stage, app)) {
+        if (had) Directory.move(old, app);
+        Stdio.printf("xcc: error: cannot replace '%s'\n", app.cString()); driverExit((i32)1); return;
+    }
+    External.forgetLeftover(stage);
+    if (had) Directory.remove(old);
     if (!d.quiet()) Stdio.printf("xcc: app bundle%s -> '%s'\n", d.signIdentity() != (String*)0 ? " (developer-signed)" : "", app.cString());
 }
 
@@ -7703,6 +7725,7 @@ i32 multiSourceBuild(DriverOptions* d)
 void main(void)
 {
     xccMain();
+    External.removeLeftovers();
     if (!External.keepingScratch())
         External.cleanup();
 }
@@ -7828,6 +7851,27 @@ void xccMain(void)
     // the wrong slots (#1555, #1559). --closed-world marks the object that a
     // closed-world devirtualisation keeping every slot would serve.
     checkCapabilities(d);
+    // --emit-app (#1884): the bundle is built beside its target, under a name
+    // of its own, and the link writes the executable straight into it;
+    // emitAppBundle then swaps it in whole. An existing bundle is replaced, a
+    // failed build leaves it as it was, and a running copy of the old one
+    // keeps its files.
+    if (d.emitApp()) {
+        String* out = d.fe().output() != (String*)0 ? d.fe().output() : String.withCString("a.out");
+        d.setAppOutput(out);
+        String* app = appBundlePath(out);
+        String* stage = String.withFormat("%s.xcc-%d", app.cString(), getpid());
+        if (Files.exists(stage)) Directory.remove(stage);
+        External.removeOnExit(stage);
+        String* exeDir = stage;
+        Files.createDirectory(stage);
+        if (!isIos(d)) {
+            Files.createDirectory(stage.appendingPathComponent(String.withCString("Contents")));
+            exeDir = stage.appendingPathComponent(String.withCString("Contents/MacOS"));
+            Files.createDirectory(exeDir);
+        }
+        d.fe().setOutput(exeDir.appendingPathComponent(app.lastPathComponent().deletingPathExtension()));
+    }
     // `--emit-lib` on a target with no library form is REFUSED, never run
     // down the executable path: a library that is silently not a library is
     // discovered by whatever tries to load it, a build step away

@@ -218,6 +218,22 @@ for XCC in $XCCS; do
     refused "a worker with the app's name" "has the app's own executable's name" -H "$ROOT" -q --emit-app --app-service a.b=Dup -o Dup.app hello.xc
     refused "a worker that is not an executable" "is not a signed Mach-O executable" -H "$ROOT" -q --emit-app --app-service a.b=notexe -o R.app hello.xc
     [ -d R.app ] || [ -d Dup.app ] && bad "a refused --app-service or --app-daemon left a bundle behind"
+    # ── a rebuild replaces the bundle whole (#1884) ──────────────────────
+    rm -rf Re.app
+    "$XCC" -H "$ROOT" -q --emit-app -o Re.app hello.xc > out.txt 2>&1 || bad "first build of Re.app: $(head -c 200 out.txt)"
+    printf 'stale\n' > Re.app/Contents/stale.txt
+    "$XCC" -H "$ROOT" -q --emit-app --app-service org.example.re=helper -o Re.app hello.xc > out.txt 2>&1 \
+        || bad "a rebuild into an existing Re.app: $(head -c 200 out.txt)"
+    [ -e Re.app/Contents/stale.txt ] && bad "the rebuild kept a file of the old Re.app"
+    [ -f Re.app/Contents/Library/LaunchAgents/org.example.re.plist ] || bad "the rebuilt Re.app has no service plist"
+    codesign --verify --deep --strict Re.app > cs.txt 2>&1 || bad "the rebuilt Re.app: $(head -c 200 cs.txt)"
+    before=$(shasum -a 256 Re.app/Contents/MacOS/Re Re.app/Contents/_CodeSignature/CodeResources)
+    refused "a refused rebuild" "is not a signed Mach-O executable" -H "$ROOT" -q --emit-app --app-service a.b=notexe -o Re.app hello.xc
+    [ "$(shasum -a 256 Re.app/Contents/MacOS/Re Re.app/Contents/_CodeSignature/CodeResources 2>&1)" = "$before" ] \
+        || bad "a refused rebuild changed the existing Re.app"
+    left=$(ls -d ./*.xcc-* 2>/dev/null)
+    [ -z "$left" ] || bad "a build left its staging bundle behind: $left"
+    rm -rf Re.app
     # ── Android takes the name and drops the reason ──────────────────────
     "$XCC" -H "$ROOT" -q -A android --emit-apk --uses-permission 'CAMERA=Reads the pairing code' \
         -o cam.apk hello.xc > out.txt 2>&1 || bad "android with a reason: $(head -c 300 out.txt)"

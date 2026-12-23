@@ -99,6 +99,10 @@ NS_ASSUME_NONNULL_BEGIN
 // service of the user, or of the machine, put in a macOS app.
 @property(nonatomic, readonly, nullable) NSArray<NSString*>* appServices;
 @property(nonatomic, readonly, nullable) NSArray<NSString*>* appDaemons;
+// --emit-app (#1884): the path -o named, once linkAppAt: has moved the link's
+// own output into the bundle being built beside it.
+@property(nonatomic, readonly, nullable) NSString* appOutputPath;
+- (void)linkAppAt:(NSString*)exePath;
 @property(nonatomic, readonly, nullable) NSString* bundleId;
 // --provisioning-profile <file> (#1185): embedded in an --emit-app bundle.
 @property(nonatomic, readonly, nullable) NSString* provisioningProfile;

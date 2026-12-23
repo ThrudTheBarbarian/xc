@@ -1533,11 +1533,27 @@ static BOOL machOHasCodeDirectory(NSData *d) {
     return NO;
 }
 
+// The bundle -o names: the path itself when it ends in .app, else with .app
+// added.
+static NSString *appBundlePath(NSString *out) {
+    return [out.pathExtension isEqualToString:@"app"] ? out : [out stringByAppendingString:@".app"];
+}
+
+// The bundle being built beside its target (#1884), removed on the way out
+// unless it was moved into place.
+static NSString *gAppStage;
+static void removeAppStage(void) {
+    if (gAppStage) [[NSFileManager defaultManager] removeItemAtPath:gAppStage error:NULL];
+}
+static NSString *appStagePath(NSString *app) {
+    return [NSString stringWithFormat:@"%@.xcc-%d", app, (int)getpid()];
+}
+
 static int emitAppBundle(XTCommandLineOptions *opts, const char *argv0, NSString *exePath) {
     NSFileManager *fm = [NSFileManager defaultManager];
     BOOL ios = opts.applePlatform != nil;
     BOOL sim = [opts.applePlatform isEqualToString:@"ios-sim"];
-    NSString *app = [exePath.pathExtension isEqualToString:@"app"] ? exePath : [exePath stringByAppendingString:@".app"];
+    NSString *app = appBundlePath(opts.appOutputPath ?: exePath);
     NSString *name = app.lastPathComponent.stringByDeletingPathExtension;
     NSString *bundleId = opts.bundleId ?: [@"org.compile_xc." stringByAppendingString:name];
     NSMutableDictionary *info = [@{
@@ -1625,10 +1641,11 @@ static int emitAppBundle(XTCommandLineOptions *opts, const char *argv0, NSString
             [plistTexts addObject:appServicePlist(svc, base, bundleId)];
         }
     }
-    [fm removeItemAtPath:exePath error:NULL];
-    [fm removeItemAtPath:app error:NULL];
-    NSString *top = ios ? app : [app stringByAppendingPathComponent:@"Contents"];
-    NSString *exeDir = ios ? app : [top stringByAppendingPathComponent:@"MacOS"];
+    // The link wrote the executable into the staging bundle beside the target
+    // (#1884); the bundle is built there and swapped in at the end.
+    NSString *stage = appStagePath(app);
+    NSString *top = ios ? stage : [stage stringByAppendingPathComponent:@"Contents"];
+    NSString *exeDir = ios ? stage : [top stringByAppendingPathComponent:@"MacOS"];
     [fm createDirectoryAtPath:exeDir withIntermediateDirectories:YES attributes:nil error:NULL];
     NSString *exeOut = [exeDir stringByAppendingPathComponent:name];
     NSString *plistPath = [top stringByAppendingPathComponent:@"Info.plist"];
@@ -1698,6 +1715,22 @@ static int emitAppBundle(XTCommandLineOptions *opts, const char *argv0, NSString
         rc = runChild(signTool, args);
         if (rc != 0) { fprintf(stderr, "xcc: error: xcc-sign failed (rc=%d)\n", rc); return rc; }
     }
+    // Swap the finished bundle in: the old one (if any) is moved aside, the
+    // new one takes its name, and the old one goes. A failed move puts the old
+    // one back.
+    NSString *old = [NSString stringWithFormat:@"%@.xcc-%d-old", app, (int)getpid()];
+    BOOL had = [fm fileExistsAtPath:app];
+    if (had && rename(app.fileSystemRepresentation, old.fileSystemRepresentation) != 0) {
+        fprintf(stderr, "xcc: error: cannot replace '%s'\n", app.UTF8String);
+        return 1;
+    }
+    if (rename(stage.fileSystemRepresentation, app.fileSystemRepresentation) != 0) {
+        if (had) rename(old.fileSystemRepresentation, app.fileSystemRepresentation);
+        fprintf(stderr, "xcc: error: cannot replace '%s'\n", app.UTF8String);
+        return 1;
+    }
+    gAppStage = nil;
+    if (had) [fm removeItemAtPath:old error:NULL];
     if (!opts.quiet)
         fprintf(stderr, "xcc: app bundle%s -> '%s'\n", opts.signIdentityPath ? " (developer-signed)" : "", app.UTF8String);
     return 0;
@@ -6446,6 +6479,22 @@ int main(int argc, const char *argv[]) {
                 fprintf(stderr, "xcc: error: --uses-permission packages a permission into an app and needs "
                                 "-A android --emit-apk or --emit-app\n");
                 return 1;
+            }
+            // --emit-app (#1884): the bundle is built beside its target, under a
+            // name of its own, and the link writes the executable straight into
+            // it; emitAppBundle then swaps it in whole. An existing bundle is
+            // replaced, a failed build leaves it as it was, and a running copy
+            // of the old one keeps its files.
+            if (opts.emitApp) {
+                NSString *app = appBundlePath(opts.outputPath ?: @"a.out");
+                NSString *stage = appStagePath(app);
+                NSFileManager *fm = [NSFileManager defaultManager];
+                [fm removeItemAtPath:stage error:NULL];
+                NSString *exeDir = opts.applePlatform ? stage : [stage stringByAppendingPathComponent:@"Contents/MacOS"];
+                [fm createDirectoryAtPath:exeDir withIntermediateDirectories:YES attributes:nil error:NULL];
+                gAppStage = stage;
+                atexit(removeAppStage);
+                [opts linkAppAt:[exeDir stringByAppendingPathComponent:app.lastPathComponent.stringByDeletingPathExtension]];
             }
         }
 
