@@ -1,5 +1,6 @@
-# amx.s — the AMX tile instructions and the AVX-512 VNNI and BF16 dot
-# products, for the int8 and bf16 matrix-multiply kernels (#154). Every
+# amx.s — the AMX tile instructions, the AVX-512 VNNI and BF16 dot products
+# and the byte-to-dword widening loads, for the int8 and bf16
+# matrix-multiply kernels (#154). Every
 # operand field takes a low and a high register (VEX.R/X/B, the tile in reg,
 # r/m and vvvv). For vocab-diff against the vendor assembler and asx86-diff
 # between our two.
@@ -33,4 +34,10 @@ amx:
 	vdpbf16ps	zmm0, zmm1, zmm2
 	vdpbf16ps	zmm20, zmm21, zmmword ptr [rdi+128]
 	vcvtne2ps2bf16	zmm0, zmm1, zmm2
+	vpmovsxbd	ymm1, qword ptr [rsi+rcx]
+	vpmovzxbd	ymm9, qword ptr [r10+8]
+	vpmovsxbd	ymm3, xmm4
+	vpmovsxbd	zmm2, xmmword ptr [rsi+rax]
+	vpmovzxbd	zmm17, xmmword ptr [r9+16]
+	vpmovzxbd	zmm5, xmm6
 	ret

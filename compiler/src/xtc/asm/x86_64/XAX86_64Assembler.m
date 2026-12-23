@@ -1221,7 +1221,7 @@ static BOOL namesHighZmm(NSString *s) {
                 @"vcvtps2pd":@[@12,@1,@0,@0,@0x5A,@32], @"vcvtpd2ps":@[@12,@1,@1,@1,@0x5A,@64],
                 @"vcvttpd2dq":@[@12,@1,@1,@1,@0xE6,@64], @"vcvtdq2pd":@[@12,@1,@2,@0,@0xE6,@32],
                 // widening loads (half-width source): the skinny kernels' bf16 and f16
-                @"vpmovzxwd":@[@3,@2,@1,@0,@0x33,@32], @"vcvtph2ps":@[@3,@2,@1,@0,@0x13,@32],
+                @"vpmovzxwd":@[@3,@2,@1,@0,@0x33,@32], @"vpmovsxbd":@[@3,@2,@1,@0,@0x21,@16], @"vpmovzxbd":@[@3,@2,@1,@0,@0x31,@16], @"vcvtph2ps":@[@3,@2,@1,@0,@0x13,@32],
                 };
             });
             // A shift whose count is an xmm register, not an immediate: form 11.
@@ -1386,7 +1386,7 @@ static BOOL namesHighZmm(NSString *s) {
                      // eight from an xmm into a ymm (VEX.256).
                      @"vcvtph2ps":@[@1,@2,@0x13,@0],
                      // u16 lanes zero-extended to dwords (P1): VEX.256.66.0F38 33.
-                     @"vpmovzxwd":@[@1,@2,@0x33,@0],
+                     @"vpmovzxwd":@[@1,@2,@0x33,@0], @"vpmovsxbd":@[@1,@2,@0x21,@0], @"vpmovzxbd":@[@1,@2,@0x31,@0],
                      // The scalar compares, and the scalar moves to or from
                      // memory (a register-to-register vmovss takes three
                      // operands, below): what an AVX function's scalar float

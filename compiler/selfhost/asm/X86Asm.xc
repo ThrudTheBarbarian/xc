@@ -276,7 +276,7 @@ enum X86Mnemonic = {
     x86Vpslld, x86Vpsllq, x86Vpsllw, x86Vpsrad, x86Vpsraw, x86Vpsrld,
     x86Vpsrlq, x86Vpsrlw, x86Vshufps, x86Vsqrtpd, x86Vsqrtps, x86Vucomisd,
     x86Vucomiss, x86Vzeroupper, x86Xadd, x86Xchg, x86Xgetbv, x86Xor,
-    x86Xorpd, x86Xorps
+    x86Xorpd, x86Xorps, x86Vpmovsxbd, x86Vpmovzxbd
 };
 
 class X86Mn
@@ -378,6 +378,7 @@ class X86Mn
         X86Mn.def(x86Vucomiss, "vucomiss"); X86Mn.def(x86Vzeroupper, "vzeroupper"); X86Mn.def(x86Xadd, "xadd");
         X86Mn.def(x86Xchg, "xchg"); X86Mn.def(x86Xgetbv, "xgetbv"); X86Mn.def(x86Xor, "xor");
         X86Mn.def(x86Xorpd, "xorpd"); X86Mn.def(x86Xorps, "xorps");
+        X86Mn.def(x86Vpmovsxbd, "vpmovsxbd"); X86Mn.def(x86Vpmovzxbd, "vpmovzxbd");
         }
 
     // The number of a mnemonic, or x86Unknown for one no encoder tests.
@@ -2577,6 +2578,8 @@ class X86Mn
         evAdd(m, String.withCString("vcvtdq2pd"), (u32)12, (u32)1, (u32)2, (u32)0, (u32)$E6, (u32)32);
         // widening loads (half-width source): the skinny kernels' bf16 and f16
         evAdd(m, String.withCString("vpmovzxwd"), (u32)3, (u32)2, (u32)1, (u32)0, (u32)$33, (u32)32);
+        evAdd(m, String.withCString("vpmovsxbd"), (u32)3, (u32)2, (u32)1, (u32)0, (u32)$21, (u32)16);
+        evAdd(m, String.withCString("vpmovzxbd"), (u32)3, (u32)2, (u32)1, (u32)0, (u32)$31, (u32)16);
         evAdd(m, String.withCString("vcvtph2ps"), (u32)3, (u32)2, (u32)1, (u32)0, (u32)$13, (u32)32);
         _evex = m;
         Map* x = new Map();
@@ -3004,6 +3007,10 @@ class X86Mn
         else if (mc == x86Vcvtph2ps) { pp = 1; map = 2; ld = $13; }
         // u16 lanes zero-extended to dwords (P1): VEX.256.66.0F38 33.
         else if (mc == x86Vpmovzxwd) { pp = 1; map = 2; ld = $33; }
+        // i8/u8 lanes sign/zero-extended to dwords (the int8 matmul kernels,
+        // #154): VEX.256.66.0F38 21 / 31.
+        else if (mc == x86Vpmovsxbd) { pp = 1; map = 2; ld = $21; }
+        else if (mc == x86Vpmovzxbd) { pp = 1; map = 2; ld = $31; }
         // The scalar compares, and the scalar moves to or from memory (a
         // register-to-register vmovss takes three operands, encVex128): what an
         // AVX function's scalar float code uses. As the reference.
