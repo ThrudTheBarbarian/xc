@@ -1,0 +1,4 @@
+bf16 speed 5x37x19: ok
+bf16 speed 16x64x40: ok
+bf16 speed 70x75x1101: ok
+bf16 speed 4x20x0: ok
