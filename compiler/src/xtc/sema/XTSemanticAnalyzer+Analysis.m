@@ -616,6 +616,7 @@
     [self computeStaticFrameEligibility];
     [self computeMaxCallDepths];
     [self inferCloakSafety:program];
+    [self checkSecrets:program];
     }
 
 /****************************************************************************\

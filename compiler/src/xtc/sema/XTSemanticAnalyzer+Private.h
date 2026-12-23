@@ -338,6 +338,8 @@
 - (void)scanCloakedBody:(XTASTNode*)node funcName:(NSString*)name;
 - (void)runEscapeAnalysisOnBody:(XTASTNode*)body;
 - (void)runGuardCheckOnBody:(XTASTNode*)body;
+// `secret:`'s compile-time rules (#1605), after the rest of sema (+Secret.m).
+- (void)checkSecrets:(XTProgramNode*)program;
 - (nullable NSString*)escOriginOfExpr:(nullable XTASTNode*)expr;
 - (nullable NSString*)escRootOfLvalue:(nullable XTASTNode*)expr;
 - (void)escWalkStmt:(nullable XTASTNode*)node;
