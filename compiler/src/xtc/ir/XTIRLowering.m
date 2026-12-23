@@ -13557,6 +13557,11 @@ static const NSUInteger kVarargSlotBytes = 8;
     NSString* mangled = node.resolvedMangledName;
     NSString* intrinsic = [mangled substringFromIndex:[@"__intrinsic_" length]];
 
+    // `declassify(e)` (#1605): e's value, unchanged; it only stops being
+    // secret to the compile-time checks. As the port.
+    if ([intrinsic isEqualToString:@"declassify"])
+        return node.arguments.count == 1 ? [self lowerExpression:node.arguments.firstObject] : nil;
+
     // Library-level ARC primitives: lower the pointer argument and emit
     // the same Retain / Release opcode the compiler inserts for typed
     // strong references. Container code calls these to refcount its

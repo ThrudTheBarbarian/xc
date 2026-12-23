@@ -183,6 +183,37 @@ after the fields it owns are released. An object stored into a secret field
 (`passwordHash = h`, or `c.passwordHash = h`) is moved into secret storage as
 it would be in a secret local.
 
+### Secrets are never formatted
+
+A secret, or any value computed from one, given to a formatter is a
+compile-time error: `Stdio.printf`, `printfAt`, `String.withFormat`,
+`appendFormat`, `Log.error`, `warning` and `info`, and a variadic function of
+your own that passes its `...` on to one of them.
+
+```c
+secret: u8* key = Memory.secretBytes((u64)32);
+u32 b = key[0];
+Stdio.printf("%u\n", b);   // error: a secret value is formatted
+```
+
+The compiler counts a value as secret when it reads a `secret:` variable,
+parameter, global or field, calls a function or method whose result is
+`secret:`, calls a method that returns a value on a secret object, or is
+computed from a secret, through arithmetic, a cast, a subscript or `?:`. A
+local that is given a secret value, as `b` is above, is treated as secret
+from then on, to the end of its scope. `appendFormat` on a secret string is
+allowed: the text it builds is secret too.
+
+`declassify(e)` is `e`'s value, no longer secret. It costs nothing at run
+time; it marks a value you mean to be seen, such as a length or a check
+result, so that formatting it is allowed:
+
+```c
+Stdio.printf("tag ok: %u\n", declassify(tagMatches));
+```
+
+A cast does not declassify a value.
+
 ## Random bytes
 
 `SecureRandom` takes bytes from the operating system's random source, never
