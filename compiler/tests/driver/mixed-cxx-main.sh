@@ -111,7 +111,12 @@ run_x86() {
     local rd=/tmp/xc-mixedcxx-$$
     ssh "$HOST" "rm -rf $rd && mkdir -p $rd" </dev/null
     scp -q "$1/prog" "$HOST:$rd/"
-    [ -n "$X86LIB" ] && scp -q "$X86LIB" "$HOST:$rd/"
+    # The row's libRuntime and, beside it, libRuntimeSupport, which a program
+    # with no xc file links instead (a C file first).
+    if [ -n "$X86LIB" ]; then
+        scp -q "$X86LIB" "$HOST:$rd/"
+        [ -f "$(dirname "$X86LIB")/libRuntimeSupport.so" ] && scp -q "$(dirname "$X86LIB")/libRuntimeSupport.so" "$HOST:$rd/"
+    fi
     ssh "$HOST" "cd $rd && LD_LIBRARY_PATH=. ./prog; rm -rf $rd" </dev/null
 }
 # Each target twice: a tree without its shared libRuntime, then one with it.
