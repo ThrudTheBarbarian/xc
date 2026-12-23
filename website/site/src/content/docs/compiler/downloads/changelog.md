@@ -106,6 +106,13 @@ Everything since 1.1.
   `Info.plist` and seal, with no identity. An app sealed this way passes
   `codesign --verify --deep --strict`, and the system loads a service plist
   from it.
+- **`--app-service` and `--app-daemon`** (#1792). With `--emit-app` on macOS,
+  `--app-service <name>=<worker>` puts the worker in `Contents/MacOS/` and a
+  launchd plist for the service `<name>` in `Contents/Library/LaunchAgents/`
+  (`--app-daemon`: `LaunchDaemons`, for the whole machine), and seals the
+  app with the worker as nested code, ad hoc unless `--sign` is given. Such an
+  app passes `codesign --verify --deep --strict`, which the system requires
+  before it reads the plists. See [the command line](/compiler/usage/cli/).
 - **`XPC.xc`: XPC on macOS** (#1792). Generated from the system's
   `<xpc/xpc.h>`, as `Dispatch.xc` is, so connections, messages, endpoints and
   their constants are declared as the header has them, and every handler is

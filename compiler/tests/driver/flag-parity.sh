@@ -838,6 +838,13 @@ same "--plist-merge (no --emit-app, refused)" -q --plist-merge modes.plist -o @O
 printf 'profile\n' > prof.bin
 same "--provisioning-profile"  -q -A ios-sim --emit-app --provisioning-profile prof.bin -o @OUT@.app ret.xc
 same "--provisioning-profile (no --emit-app, refused)" -q --provisioning-profile prof.bin -o @OUT@ ret.xc
+# #1792: --app-service / --app-daemon put a launchd service in a macOS app.
+cover --app-service --app-daemon
+"$REF" -q -o svchelper ret.xc > /dev/null 2>&1
+same "--app-service"        -q --emit-app --app-service org.example.s=svchelper -o @OUT@.app ret.xc
+same "--app-daemon"         -q --emit-app --app-daemon org.example.d=svchelper -o @OUT@.app ret.xc
+same "--app-service (no --emit-app, refused)" -q --app-service org.example.s=svchelper -o @OUT@ ret.xc
+same "--app-service (no worker, refused)" -q --emit-app --app-service org.example.s -o @OUT@.app ret.xc
 same "--uses-permission (app)" -q --emit-app --uses-permission CAMERA=Scans -o @OUT@.app ret.xc
 same "--uses-permission (app, no reason, refused)" -q --emit-app --uses-permission CAMERA -o @OUT@.app ret.xc
 same "--uses-permission (android, with a reason)" -q -A android --emit-apk --uses-permission CAMERA=Scans -o @OUT@.apk ret.xc

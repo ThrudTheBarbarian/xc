@@ -5,6 +5,10 @@
 # (arrays gain what they lack, dicts merge, other values replace), and the
 # refusals. The macOS app runs. Each compiler in XCCS is checked (default: the
 # two this tree builds). macOS hosts only: plutil and the SDKs are Apple's.
+# --app-service and --app-daemon (#1792) put a worker and its launchd plist
+# in the app, which is then sealed (ad hoc without --sign) with the worker as
+# nested code: the seal is the one codesign writes, the app passes codesign
+# --verify --deep --strict, and every xcc in $XCCS builds the same app.
 #
 #   bash tests/driver/emit-app.sh
 set -u
@@ -170,10 +174,59 @@ for XCC in $XCCS; do
         cmp -s "$cr" "${cr/Signed.app/Apple.app}" || bad "$case: the seal differs from codesign's: $(diff "$cr" "${cr/Signed.app/Apple.app}" | head -6 | tr '\n' ' ')"
         codesign --verify --deep --strict Apple.app > /dev/null 2>&1 || bad "$case: codesign --verify --deep fails on the re-signed copy"
     done
+    # ── --app-service / --app-daemon (#1792) ─────────────────────────────
+    rm -rf Svc.app SvcS.app SApple.app helper Dup Dup.app
+    "$XCC" -H "$ROOT" -q -o helper hello.xc > out.txt 2>&1 || bad "helper: $(head -c 200 out.txt)"
+    "$XCC" -H "$ROOT" -q --emit-app --bundle-id org.example.svc --app-service org.example.svc.worker=helper \
+        --app-daemon org.example.svc.daemon=helper -o Svc.app hello.xc > out.txt 2>&1 \
+        || bad "services build: $(head -c 300 out.txt)"
+    [ -x Svc.app/Contents/MacOS/helper ] || bad "no worker at Svc.app/Contents/MacOS/helper"
+    for sp in LaunchAgents/org.example.svc.worker LaunchDaemons/org.example.svc.daemon; do
+        P=Svc.app/Contents/Library/$sp.plist
+        plutil -lint "$P" > /dev/null 2>&1 || { bad "plutil -lint $P"; continue; }
+        want "$P" Label "${sp#*/}"
+        want "$P" BundleProgram Contents/MacOS/helper
+        want "$P" AssociatedBundleIdentifiers.0 org.example.svc
+        plutil -extract MachServices xml1 -o - "$P" 2>/dev/null | grep -q "<key>${sp#*/}</key>" \
+            || bad "$P: MachServices does not name ${sp#*/}"
+    done
+    codesign --verify --deep --strict Svc.app > cs.txt 2>&1 || bad "services: codesign --verify --deep --strict: $(head -c 300 cs.txt)"
+    codesign -dvvv Svc.app 2>&1 | grep -q "^Identifier=org.example.svc$" || bad "services: the app is not signed as org.example.svc"
+    cp -R Svc.app SApple.app
+    codesign -s - --force SApple.app > /dev/null 2>&1 || bad "services: codesign could not re-sign a copy"
+    cmp -s Svc.app/Contents/_CodeSignature/CodeResources SApple.app/Contents/_CodeSignature/CodeResources \
+        || bad "services: the seal differs from codesign's: $(diff Svc.app/Contents/_CodeSignature/CodeResources SApple.app/Contents/_CodeSignature/CodeResources | head -6 | tr '\n' ' ')"
+    rm -rf "svc-$X.app"; cp -R Svc.app "svc-$X.app"
+    # With --sign the worker is signed with the identity before it is sealed.
+    "$XCC" -H "$ROOT" -q --emit-app --sign self.pem --app-service org.example.svc.worker=helper \
+        -o SvcS.app hello.xc > out.txt 2>&1 || bad "services --sign: $(head -c 300 out.txt)"
+    codesign -dvvv SvcS.app/Contents/MacOS/helper > cs.txt 2>&1
+    # A self-signed identity is not trusted, so codesign names no authority:
+    # the CMS signature (where ad hoc has none) and no ad-hoc flag show it.
+    grep -q "^Identifier=helper$" cs.txt && grep -q "^Signature size=" cs.txt && ! grep -q "adhoc" cs.txt \
+        || bad "services --sign: the worker is not signed with the identity: $(head -c 300 cs.txt)"
+    grep -q "<key>MacOS/helper</key>" SvcS.app/Contents/_CodeSignature/CodeResources || bad "services --sign: the seal does not list the worker"
+    printf 'not an executable\n' > notexe
+    cp helper Dup
+    refused "--app-service without --emit-app" "need --emit-app for macOS" -H "$ROOT" -q --app-service a.b=helper -o R hello.xc
+    rm -rf R.app
+    refused "--app-service for iOS" "need --emit-app for macOS" -H "$ROOT" -q -A ios-sim --emit-app --app-service a.b=helper -o R.app hello.xc
+    refused "--app-service with no worker" "takes <name>=<worker>" -H "$ROOT" -q --emit-app --app-service a.b -o R.app hello.xc
+    refused "--app-service with a bad name" "takes <name>=<worker>" -H "$ROOT" -q --emit-app --app-service 'a b=helper' -o R.app hello.xc
+    refused "a service named twice" "is named twice" -H "$ROOT" -q --emit-app --app-service a.b=helper --app-daemon a.b=helper -o R.app hello.xc
+    rm -rf Dup.app
+    refused "a worker with the app's name" "has the app's own executable's name" -H "$ROOT" -q --emit-app --app-service a.b=Dup -o Dup.app hello.xc
+    refused "a worker that is not an executable" "is not a signed Mach-O executable" -H "$ROOT" -q --emit-app --app-service a.b=notexe -o R.app hello.xc
+    [ -d R.app ] || [ -d Dup.app ] && bad "a refused --app-service or --app-daemon left a bundle behind"
     # ── Android takes the name and drops the reason ──────────────────────
     "$XCC" -H "$ROOT" -q -A android --emit-apk --uses-permission 'CAMERA=Reads the pairing code' \
         -o cam.apk hello.xc > out.txt 2>&1 || bad "android with a reason: $(head -c 300 out.txt)"
     [ "$fail" = 0 ] && echo "emit-app: $X ok"
 done
+# The same app from each compiler (#1792).
+set -- svc-*.app
+if [ $# -ge 2 ]; then
+    diff -r "$1" "$2" > d.txt 2>&1 || { echo "FAIL: $1 and $2 differ: $(head -c 300 d.txt)"; fail=1; }
+fi
 [ "$fail" = 0 ] && echo "emit-app: ok" || echo "emit-app: FAILED"
 exit $fail

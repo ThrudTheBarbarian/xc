@@ -1486,6 +1486,53 @@ static void mergePlistDict(NSMutableDictionary *into, NSDictionary *from) {
 // bundle (`-o Name.app` or `-o Name` both give Name.app, executable Name:
 // Contents/MacOS/Name on macOS, at the top on iOS). With --sign (iOS) the
 // bundle is sealed and the executable signed over Info.plist and the seal.
+// A launchd service name: letters, digits, '.', '-' and '_'.
+static BOOL appServiceNameOK(NSString *n) {
+    if (n.length == 0 || n.length > 200) return NO;
+    for (NSUInteger i = 0; i < n.length; i++) {
+        unichar c = [n characterAtIndex:i];
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '-' || c == '_'))
+            return NO;
+    }
+    return YES;
+}
+
+// The launchd plist for service `svc`, run on demand from the app's
+// Contents/MacOS/<worker> for the first message to its Mach service.
+static NSString *appServicePlist(NSString *svc, NSString *worker, NSString *bundleId) {
+    return [NSString stringWithFormat:
+        @"<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+        "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n"
+        "<plist version=\"1.0\">\n<dict>\n\t<key>AssociatedBundleIdentifiers</key>\n\t<array>\n\t\t<string>%@</string>\n"
+        "\t</array>\n\t<key>BundleProgram</key>\n\t<string>Contents/MacOS/%@</string>\n\t<key>Label</key>\n\t<string>%@</string>\n"
+        "\t<key>MachServices</key>\n\t<dict>\n\t\t<key>%@</key>\n\t\t<true/>\n\t</dict>\n</dict>\n</plist>\n",
+        bundleId, worker, svc, svc];
+}
+
+// Whether a 64-bit Mach-O carries a code signature with a CodeDirectory.
+static BOOL machOHasCodeDirectory(NSData *d) {
+    const uint8_t *b = d.bytes;
+    NSUInteger n = d.length;
+    if (n < 32 || (b[0] | b[1] << 8 | b[2] << 16 | (uint32_t)b[3] << 24) != 0xFEEDFACF) return NO;
+    uint32_t ncmds = b[16] | b[17] << 8 | b[18] << 16 | (uint32_t)b[19] << 24;
+    NSUInteger p = 32;
+    for (uint32_t i = 0; i < ncmds && p + 16 <= n; i++) {
+        uint32_t cmd = b[p] | b[p + 1] << 8 | b[p + 2] << 16 | (uint32_t)b[p + 3] << 24;
+        uint32_t sz = b[p + 4] | b[p + 5] << 8 | b[p + 6] << 16 | (uint32_t)b[p + 7] << 24;
+        if (sz < 8) return NO;
+        if (cmd == 0x1d) {
+            uint32_t off = b[p + 8] | b[p + 9] << 8 | b[p + 10] << 16 | (uint32_t)b[p + 11] << 24;
+            if ((NSUInteger)off + 20 > n) return NO;
+            uint32_t magic = (uint32_t)b[off] << 24 | b[off + 1] << 16 | b[off + 2] << 8 | b[off + 3];
+            uint32_t count = (uint32_t)b[off + 8] << 24 | b[off + 9] << 16 | b[off + 10] << 8 | b[off + 11];
+            uint32_t slot0 = (uint32_t)b[off + 12] << 24 | b[off + 13] << 16 | b[off + 14] << 8 | b[off + 15];
+            return magic == 0xfade0cc0 && count > 0 && slot0 == 0;
+        }
+        p += sz;
+    }
+    return NO;
+}
+
 static int emitAppBundle(XTCommandLineOptions *opts, const char *argv0, NSString *exePath) {
     NSFileManager *fm = [NSFileManager defaultManager];
     BOOL ios = opts.applePlatform != nil;
@@ -1532,6 +1579,52 @@ static int emitAppBundle(XTCommandLineOptions *opts, const char *argv0, NSString
     }
     NSData *exe = [NSData dataWithContentsOfFile:exePath];
     if (!exe) { fprintf(stderr, "xcc: error: cannot read '%s'\n", exePath.UTF8String); return 1; }
+    // Service workers (--app-service, --app-daemon): checked before anything
+    // is written, so a refusal leaves no bundle behind. Each goes in
+    // Contents/MacOS/ with its launchd plist, sealed as nested code by its
+    // code directory hash; signed with the identity first when there is one.
+    NSMutableArray<NSString *> *svcNames = [NSMutableArray array], *nestedRels = [NSMutableArray array];
+    NSMutableArray<NSData *> *nestedData = [NSMutableArray array];
+    NSMutableArray<NSString *> *plistRels = [NSMutableArray array], *plistTexts = [NSMutableArray array];
+    NSString *signTool = nil;
+    if (opts.signIdentityPath || opts.appServices.count || opts.appDaemons.count) {
+        signTool = resolveSiblingTool(argv0, @"xcc-sign");
+        if (!signTool) { fprintf(stderr, "xcc: error: --sign needs xcc-sign (not found)\n"); return 1; }
+    }
+    for (int pass = 0; pass < 2; pass++) {
+        BOOL daemon = pass == 1;
+        NSArray<NSString *> *specs = daemon ? opts.appDaemons : opts.appServices;
+        const char *flag = daemon ? "--app-daemon" : "--app-service";
+        for (NSString *spec in specs) {
+            NSRange eq = [spec rangeOfString:@"="];
+            NSString *svc = eq.location == NSNotFound ? nil : [spec substringToIndex:eq.location];
+            NSString *worker = eq.location == NSNotFound ? nil : [spec substringFromIndex:eq.location + 1];
+            if (!svc || !appServiceNameOK(svc) || worker.length == 0) {
+                fprintf(stderr, "xcc: error: %s takes <name>=<worker>, the name letters, digits, '.', '-' and '_': '%s'\n", flag, spec.UTF8String);
+                return 1;
+            }
+            if ([svcNames containsObject:svc]) {
+                fprintf(stderr, "xcc: error: %s: the service '%s' is named twice\n", flag, svc.UTF8String);
+                return 1;
+            }
+            [svcNames addObject:svc];
+            NSString *base = worker.lastPathComponent;
+            NSString *rel = [@"MacOS/" stringByAppendingString:base];
+            if ([base isEqualToString:name]) {
+                fprintf(stderr, "xcc: error: %s: the worker '%s' has the app's own executable's name\n", flag, base.UTF8String);
+                return 1;
+            }
+            NSData *wd = [NSData dataWithContentsOfFile:worker];
+            if (!wd) { fprintf(stderr, "xcc: error: %s: cannot read '%s'\n", flag, worker.UTF8String); return 1; }
+            if (!machOHasCodeDirectory(wd)) {
+                fprintf(stderr, "xcc: error: %s: '%s' is not a signed Mach-O executable (xcc signs what it links)\n", flag, worker.UTF8String);
+                return 1;
+            }
+            if (![nestedRels containsObject:rel]) { [nestedRels addObject:rel]; [nestedData addObject:wd]; }
+            [plistRels addObject:[NSString stringWithFormat:@"Library/%@/%@.plist", daemon ? @"LaunchDaemons" : @"LaunchAgents", svc]];
+            [plistTexts addObject:appServicePlist(svc, base, bundleId)];
+        }
+    }
     [fm removeItemAtPath:exePath error:NULL];
     [fm removeItemAtPath:app error:NULL];
     NSString *top = ios ? app : [app stringByAppendingPathComponent:@"Contents"];
@@ -1564,22 +1657,45 @@ static int emitAppBundle(XTCommandLineOptions *opts, const char *argv0, NSString
             return 1;
         }
     }
-    if (opts.signIdentityPath) {
-        NSString *tool = resolveSiblingTool(argv0, @"xcc-sign");
-        if (!tool) { fprintf(stderr, "xcc: error: --sign needs xcc-sign (not found)\n"); return 1; }
-        // A macOS bundle is sealed from Contents/ with the Mac rule set.
-        NSMutableArray<NSString *> *seal = [@[@"--seal-resources", top, @"--resource", @"Info.plist", @"--resource", @"PkgInfo"] mutableCopy];
+    for (NSUInteger k = 0; k < nestedRels.count; k++) {
+        NSString *wout = [top stringByAppendingPathComponent:nestedRels[k]];
+        if (![nestedData[k] writeToFile:wout atomically:YES]) { fprintf(stderr, "xcc: error: cannot write '%s'\n", wout.UTF8String); return 1; }
+        [fm setAttributes:@{NSFilePosixPermissions: @0755} ofItemAtPath:wout error:NULL];
+        if (opts.signIdentityPath) {
+            int rc = runChild(signTool, @[@"--identity", opts.signIdentityPath, @"--identifier", nestedRels[k].lastPathComponent, wout]);
+            if (rc != 0) { fprintf(stderr, "xcc: error: xcc-sign failed (rc=%d)\n", rc); return rc; }
+        }
+    }
+    for (NSUInteger k = 0; k < plistRels.count; k++) {
+        [fm createDirectoryAtPath:[top stringByAppendingPathComponent:plistRels[k].stringByDeletingLastPathComponent]
+      withIntermediateDirectories:YES attributes:nil error:NULL];
+        if (![plistTexts[k] writeToFile:[top stringByAppendingPathComponent:plistRels[k]] atomically:YES
+                                encoding:NSUTF8StringEncoding error:NULL]) {
+            fprintf(stderr, "xcc: error: cannot write the bundle '%s'\n", app.UTF8String);
+            return 1;
+        }
+    }
+    if (opts.signIdentityPath || svcNames.count) {
+        // Seal, then sign the executable over the seal: with the identity, or
+        // ad hoc for an app that carries services (the system reads their
+        // plists only from a sealed app). A macOS bundle is sealed from
+        // Contents/ with the Mac rule set.
+        NSMutableArray<NSString*>* seal = [@[@"--seal-resources", top, @"--resource", @"Info.plist", @"--resource", @"PkgInfo"] mutableCopy];
         if (!ios) [seal addObject:@"--macos"];
         if (opts.provisioningProfile) [seal addObjectsFromArray:@[@"--resource", profName]];
-        int rc = runChild(tool, seal);
+        for (NSString *p in plistRels) [seal addObjectsFromArray:@[@"--resource", p]];
+        for (NSString *n in nestedRels) [seal addObjectsFromArray:@[@"--nested", n]];
+        int rc = runChild(signTool, seal);
         if (rc != 0) { fprintf(stderr, "xcc: error: xcc-sign failed (rc=%d)\n", rc); return rc; }
-        NSMutableArray<NSString *> *args = [@[@"--identity", opts.signIdentityPath, @"--identifier", bundleId,
-            @"--info-plist", plistPath,
-            @"--code-resources", [top stringByAppendingPathComponent:@"_CodeSignature/CodeResources"], exeOut] mutableCopy];
-        if (opts.signEntitlementsPath)
+        NSMutableArray<NSString *> *args = [NSMutableArray array];
+        if (opts.signIdentityPath) [args addObjectsFromArray:@[@"--identity", opts.signIdentityPath]];
+        else [args addObject:@"--adhoc"];
+        [args addObjectsFromArray:@[@"--identifier", bundleId, @"--info-plist", plistPath,
+            @"--code-resources", [top stringByAppendingPathComponent:@"_CodeSignature/CodeResources"], exeOut]];
+        if (opts.signEntitlementsPath && opts.signIdentityPath)
             [args insertObject:opts.signEntitlementsPath atIndex:2],
             [args insertObject:@"--entitlements" atIndex:2];
-        rc = runChild(tool, args);
+        rc = runChild(signTool, args);
         if (rc != 0) { fprintf(stderr, "xcc: error: xcc-sign failed (rc=%d)\n", rc); return rc; }
     }
     if (!opts.quiet)
@@ -6290,6 +6406,10 @@ int main(int argc, const char *argv[]) {
             }
             if (opts.plistMerges.count && !opts.emitApp) {
                 fprintf(stderr, "xcc: error: --plist-merge builds an app's Info.plist and needs --emit-app\n");
+                return 1;
+            }
+            if ((opts.appServices.count || opts.appDaemons.count) && (!opts.emitApp || opts.applePlatform)) {
+                fprintf(stderr, "xcc: error: --app-service and --app-daemon put a launchd service in a macOS app and need --emit-app for macOS\n");
                 return 1;
             }
             if (opts.bundleId && !opts.emitApp && !(opts.androidTarget && opts.emitApk)) {

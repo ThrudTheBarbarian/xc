@@ -95,6 +95,10 @@ NS_ASSUME_NONNULL_BEGIN
 // --bundle-id names it.
 @property(nonatomic, readonly) BOOL emitApp;
 @property(nonatomic, readonly, nullable) NSArray<NSString*>* plistMerges;
+// --app-service / --app-daemon <name>=<worker>, repeatable (#1792): a launchd
+// service of the user, or of the machine, put in a macOS app.
+@property(nonatomic, readonly, nullable) NSArray<NSString*>* appServices;
+@property(nonatomic, readonly, nullable) NSArray<NSString*>* appDaemons;
 @property(nonatomic, readonly, nullable) NSString* bundleId;
 // --provisioning-profile <file> (#1185): embedded in an --emit-app bundle.
 @property(nonatomic, readonly, nullable) NSString* provisioningProfile;

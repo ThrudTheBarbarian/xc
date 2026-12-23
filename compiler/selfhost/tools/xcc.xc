@@ -157,6 +157,8 @@ class CapOptions
     Array*  _manifestFrags; // --manifest-fragment <file>, repeatable (#1671)
     Array*  _usesPerms;     // --uses-permission <name>[=<reason>], repeatable (#1134, #1182)
     Array*  _plistMerges;   // --plist-merge <file>, repeatable (#1182)
+    Array*  _appServices;   // --app-service <name>=<worker>, repeatable (#1792)
+    Array*  _appDaemons;    // --app-daemon <name>=<worker>, repeatable (#1792)
     String* _provProfile;   // --provisioning-profile <file> (#1185)
     String* _bundleId;      // --bundle-id <id> (#1182)
     String* _withDex;      // --with-dex <path>
@@ -188,6 +190,8 @@ class CapOptions
         _manifestFrags = new Array();
         _usesPerms = new Array();
         _plistMerges = new Array();
+        _appServices = new Array();
+        _appDaemons = new Array();
         _provProfile = (String*)0;
         _bundleId = (String*)0;
         _withDex = (String*)0;
@@ -218,6 +222,8 @@ class CapOptions
     Array* manifestFrags(void) { return _manifestFrags; }
     Array* usesPerms(void) { return _usesPerms; }
     Array* plistMerges(void) { return _plistMerges; }
+    Array* appServices(void) { return _appServices; }
+    Array* appDaemons(void) { return _appDaemons; }
     String* provisioningProfile(void) { return _provProfile; }
     void setProvisioningProfile(String* p) { _provProfile = p; }
     String* bundleId(void)  { return _bundleId; }
@@ -6584,6 +6590,37 @@ PlistNode* appInfoPlist(DriverOptions* d, String* name, String* bundleId)
 // named Name: Contents/MacOS/Name on macOS, Name at the top on iOS. With
 // --sign (iOS) the bundle is sealed (_CodeSignature/CodeResources) and the
 // executable signed over its Info.plist and that seal.
+// A launchd service name: letters, digits, '.', '-' and '_'.
+bool appServiceName(String* n)
+{
+    if (n.byteLength() == (u32)0 || n.byteLength() > (u32)200) return false;
+    for (u32 i = (u32)0; i < n.byteLength(); i = i + (u32)1) {
+        u8 c = n.byteAt(i);
+        bool ok = (c >= (u8)'a' && c <= (u8)'z') || (c >= (u8)'A' && c <= (u8)'Z') || (c >= (u8)'0' && c <= (u8)'9')
+                  || c == (u8)'.' || c == (u8)'-' || c == (u8)'_';
+        if (!ok) return false;
+    }
+    return true;
+}
+
+// The launchd plist for service `svc`, run on demand from the app's
+// Contents/MacOS/<worker> for the first message to its Mach service.
+String* appServicePlist(String* svc, String* worker, String* bundleId)
+{
+    String* t = String.withCString("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+        "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n"
+        "<plist version=\"1.0\">\n<dict>\n\t<key>AssociatedBundleIdentifiers</key>\n\t<array>\n\t\t<string>");
+    t.append(bundleId);
+    t.appendCString("</string>\n\t</array>\n\t<key>BundleProgram</key>\n\t<string>Contents/MacOS/");
+    t.append(worker);
+    t.appendCString("</string>\n\t<key>Label</key>\n\t<string>");
+    t.append(svc);
+    t.appendCString("</string>\n\t<key>MachServices</key>\n\t<dict>\n\t\t<key>");
+    t.append(svc);
+    t.appendCString("</key>\n\t\t<true/>\n\t</dict>\n</dict>\n</plist>\n");
+    return t;
+}
+
 void emitAppBundle(DriverOptions* d, String* exePath)
 {
     String* app = exePath;
@@ -6594,6 +6631,87 @@ void emitAppBundle(DriverOptions* d, String* exePath)
     PlistNode* info = appInfoPlist(d, name, bundleId);
     Data* exe = Files.readData(exePath);
     if (exe == (Data*)0) { Stdio.printf("xcc: error: cannot read '%s'\n", exePath.cString()); driverExit((i32)1); return; }
+    // The identity, when the app is developer-signed; a service worker is
+    // signed with it too before it is sealed.
+    Identity* id = (Identity*)0;
+    Data* ent = (Data*)0;
+    if (d.signIdentity() != (String*)0) {
+        String* pem = Files.readText(d.signIdentity());
+        if (pem == (String*)0) { Stdio.printf("xcc: error: --sign: cannot read '%s'\n", d.signIdentity().cString()); driverExit((i32)1); return; }
+        String* pass = Platform.env(String.withCString("XCC_SIGN_PASSPHRASE"));
+        if (pass != 0 && pass.byteLength() == (u32)0) pass = (String*)0;
+        id = Identity.fromPEM(pem, pass);
+        if (id.why() != (String*)0) { Stdio.printf("xcc: error: --sign: %s\n", id.why().cString()); driverExit((i32)1); return; }
+        ent = id.entitlements();
+        if (d.signEntitlements() != (String*)0) {
+            Data* ed = Files.readData(d.signEntitlements());
+            if (ed == (Data*)0) { Stdio.printf("xcc: error: --sign-entitlements: cannot read '%s'\n", d.signEntitlements().cString()); driverExit((i32)1); return; }
+            ent = Bytes.fromData(ed);
+        }
+    }
+    // The service workers (--app-service, --app-daemon): checked, and signed
+    // with the identity, before anything is written, so a refusal leaves no
+    // bundle behind. They are sealed as nested code, by their code directory
+    // hashes.
+    Array* nestedNames = new Array();
+    Array* nestedHashes = new Array();
+    Array* nestedReqs = new Array();
+    Array* nestedImages = new Array();
+    Array* svcNames = new Array();
+    Array* svcPlists = new Array();
+    Array* svcTexts = new Array();
+    for (u32 pass = (u32)0; pass < (u32)2; pass = pass + (u32)1) {
+        bool daemon = pass == (u32)1;
+        Array* specs = daemon ? d.caps().appDaemons() : d.caps().appServices();
+        string flag = daemon ? "--app-daemon" : "--app-service";
+        for (u32 k = (u32)0; k < specs.count(); k = k + (u32)1) {
+            String* spec = (String*)specs.get(k);
+            u32 eq = spec.indexOfByte((u8)'=');
+            String* svc = eq == String.notFound() ? (String*)0 : spec.substringBytes((u32)0, eq);
+            String* worker = eq == String.notFound() ? (String*)0 : spec.substringFromByte(eq + (u32)1);
+            if (svc == (String*)0 || !appServiceName(svc) || worker.byteLength() == (u32)0) {
+                Stdio.printf("xcc: error: %s takes <name>=<worker>, the name letters, digits, '.', '-' and '_': '%s'\n", flag, spec.cString());
+                driverExit((i32)1); return;
+            }
+            for (u32 q = (u32)0; q < svcNames.count(); q = q + (u32)1)
+                if (((String*)svcNames.get(q)).equals(svc)) {
+                    Stdio.printf("xcc: error: %s: the service '%s' is named twice\n", flag, svc.cString());
+                    driverExit((i32)1); return;
+                }
+            svcNames.add((Object*)svc);
+            String* base = worker.lastPathComponent();
+            String* rel = String.withFormat("MacOS/%s", base.cString());
+            if (base.equals(name)) {
+                Stdio.printf("xcc: error: %s: the worker '%s' has the app's own executable's name\n", flag, base.cString());
+                driverExit((i32)1); return;
+            }
+            bool again = false;
+            for (u32 q = (u32)0; q < nestedNames.count(); q = q + (u32)1)
+                if (((String*)nestedNames.get(q)).equals(rel)) again = true;
+            Data* wd = Files.readData(worker);
+            if (wd == (Data*)0) { Stdio.printf("xcc: error: %s: cannot read '%s'\n", flag, worker.cString()); driverExit((i32)1); return; }
+            Data* wimg = Bytes.fromData(wd);
+            if (CodeSign.cdhashOf(wimg) == (Data*)0) {
+                Stdio.printf("xcc: error: %s: '%s' is not a signed Mach-O executable (xcc signs what it links)\n", flag, worker.cString());
+                driverExit((i32)1); return;
+            }
+            if (id != (Identity*)0) {
+                CodeSign* wcs = new CodeSign();
+                wimg = wcs.resign(wimg, base, id, (Data*)0, (Data*)0, (Data*)0, String.withCString("20260101000000Z"));
+                if (wimg == (Data*)0) { Stdio.printf("xcc: error: --sign: %s: %s\n", worker.cString(), wcs.why().cString()); driverExit((i32)1); return; }
+            }
+            Data* h = CodeSign.cdhashOf(wimg);
+            if (!again) {
+                String* hex = new String();
+                for (u32 b = (u32)0; b < h.length(); b = b + (u32)1) hex.appendFormat("%02x", (u32)h.byteAt(b));
+                nestedNames.add((Object*)rel); nestedHashes.add((Object*)h);
+                nestedReqs.add((Object*)String.withFormat("cdhash H\"%s\"", hex.cString()));
+                nestedImages.add((Object*)wimg);
+            }
+            svcPlists.add((Object*)String.withFormat("Library/%s/%s.plist", daemon ? "LaunchDaemons" : "LaunchAgents", svc.cString()));
+            svcTexts.add((Object*)appServicePlist(svc, base, bundleId));
+        }
+    }
     // The link wrote the executable where the bundle goes: replace it with
     // the directory (an old bundle there is replaced too).
     if (Files.exists(exePath) && !Directory.remove(exePath)) {
@@ -6633,31 +6751,38 @@ void emitAppBundle(DriverOptions* d, String* exePath)
             Stdio.printf("xcc: error: cannot write the bundle '%s'\n", app.cString()); driverExit((i32)1); return;
         }
     }
-    if (d.signIdentity() != (String*)0) {
-        // Seal the bundle's other files, then sign the executable over them.
-        // A macOS bundle is sealed from Contents/ with the Mac rule set.
-        Array* names = new Array();
-        Array* contents = new Array();
-        names.add((Object*)String.withCString("Info.plist")); contents.add((Object*)Bytes.fromData(plist));
-        names.add((Object*)String.withCString("PkgInfo"));    contents.add((Object*)Bytes.fromString(String.withCString("APPL????")));
-        if (prof != (Data*)0) { names.add((Object*)profName); contents.add((Object*)Bytes.fromData(prof)); }
-        String* cr = CodeRes.buildFor(names, contents, !isIos(d));
+    // The bundle's other files, sealed below, then the service workers and
+    // their plists.
+    Array* names = new Array();
+    Array* contents = new Array();
+    names.add((Object*)String.withCString("Info.plist")); contents.add((Object*)Bytes.fromData(plist));
+    names.add((Object*)String.withCString("PkgInfo"));    contents.add((Object*)Bytes.fromString(String.withCString("APPL????")));
+    if (prof != (Data*)0) { names.add((Object*)profName); contents.add((Object*)Bytes.fromData(prof)); }
+    for (u32 k = (u32)0; k < nestedNames.count(); k = k + (u32)1) {
+        String* wout = top.appendingPathComponent((String*)nestedNames.get(k));
+        if (!writeOutput(wout, Bytes.toData((Data*)nestedImages.get(k)))) { Stdio.printf("xcc: error: cannot write '%s'\n", wout.cString()); driverExit((i32)1); return; }
+        Files.setExecutable(wout);
+    }
+    for (u32 k = (u32)0; k < svcPlists.count(); k = k + (u32)1) {
+        String* prel = (String*)svcPlists.get(k);
+        String* ptext = (String*)svcTexts.get(k);
+        Files.createDirectory(top.appendingPathComponent(String.withCString("Library")));
+        Files.createDirectory(top.appendingPathComponent(prel.deletingLastPathComponent()));
+        if (!Files.writeText(top.appendingPathComponent(prel), ptext)) {
+            Stdio.printf("xcc: error: cannot write the bundle '%s'\n", app.cString()); driverExit((i32)1); return;
+        }
+        names.add((Object*)prel); contents.add((Object*)Bytes.fromString(ptext));
+    }
+    if (d.signIdentity() != (String*)0 || svcNames.count() > (u32)0) {
+        // Seal the bundle's other files, then sign the executable over them:
+        // with the identity, or ad hoc for an app that carries services (the
+        // system reads their plists only from a sealed app). A macOS bundle is
+        // sealed from Contents/ with the Mac rule set.
+        String* cr = CodeRes.buildNested(names, contents, !isIos(d), nestedNames, nestedHashes, nestedReqs);
         String* csDir = top.appendingPathComponent(String.withCString("_CodeSignature"));
         Files.createDirectory(csDir);
         if (!Files.writeText(csDir.appendingPathComponent(String.withCString("CodeResources")), cr)) {
             Stdio.printf("xcc: error: cannot write the bundle '%s'\n", app.cString()); driverExit((i32)1); return;
-        }
-        String* pem = Files.readText(d.signIdentity());
-        if (pem == (String*)0) { Stdio.printf("xcc: error: --sign: cannot read '%s'\n", d.signIdentity().cString()); driverExit((i32)1); return; }
-        String* pass = Platform.env(String.withCString("XCC_SIGN_PASSPHRASE"));
-        if (pass != 0 && pass.byteLength() == (u32)0) pass = (String*)0;
-        Identity* id = Identity.fromPEM(pem, pass);
-        if (id.why() != (String*)0) { Stdio.printf("xcc: error: --sign: %s\n", id.why().cString()); driverExit((i32)1); return; }
-        Data* ent = id.entitlements();
-        if (d.signEntitlements() != (String*)0) {
-            Data* ed = Files.readData(d.signEntitlements());
-            if (ed == (Data*)0) { Stdio.printf("xcc: error: --sign-entitlements: cannot read '%s'\n", d.signEntitlements().cString()); driverExit((i32)1); return; }
-            ent = Bytes.fromData(ed);
         }
         CodeSign* cs = new CodeSign();
         Data* img = cs.resign(exe, bundleId, id, ent, Bytes.fromData(plist), Bytes.fromString(cr), String.withCString("20260101000000Z"));
@@ -9869,6 +9994,14 @@ void capabilityUsage(void)
     Stdio.printf("  --plist-merge <file>       Merge an XML plist into Info.plist; repeatable.\n");
     Stdio.printf("                             Arrays gain the elements they lack, dicts merge,\n");
     Stdio.printf("                             other values replace the generated ones\n");
+    Stdio.printf("  --app-service <name>=<worker>\n");
+    Stdio.printf("                             (macOS) Put the worker in Contents/MacOS/ and a\n");
+    Stdio.printf("                             per-user launchd service <name> for it in\n");
+    Stdio.printf("                             Contents/Library/LaunchAgents/; repeatable. The app\n");
+    Stdio.printf("                             is sealed, ad hoc unless --sign\n");
+    Stdio.printf("  --app-daemon <name>=<worker>\n");
+    Stdio.printf("                             The same for a service of the whole machine, in\n");
+    Stdio.printf("                             Contents/Library/LaunchDaemons/\n");
 }
 
 // The warning categories, which must AGREE with the reference's
@@ -10620,6 +10753,12 @@ bool parseCapabilityFlag(DriverOptions* d, u32* ip, u32 argc)
     if (a.equals(String.withCString("--plist-merge")) && hasVal) {
         c.plistMerges().add((Object*)Process.argument(i + (u32)1)); *ip = i + (u32)2; return true;
     }
+    if (a.equals(String.withCString("--app-service")) && hasVal) {
+        c.appServices().add((Object*)Process.argument(i + (u32)1)); *ip = i + (u32)2; return true;
+    }
+    if (a.equals(String.withCString("--app-daemon")) && hasVal) {
+        c.appDaemons().add((Object*)Process.argument(i + (u32)1)); *ip = i + (u32)2; return true;
+    }
     if (a.equals(String.withCString("--bundle-id")) && hasVal) {
         c.setBundleId(Process.argument(i + (u32)1)); *ip = i + (u32)2; return true;
     }
@@ -10779,6 +10918,10 @@ void checkCapabilities(DriverOptions* d)
     }
     if (c.plistMerges().count() > (u32)0 && !d.emitApp()) {
         Stdio.printf("xcc: error: --plist-merge builds an app's Info.plist and needs --emit-app\n");
+        driverExit((i32)1); return;
+    }
+    if ((c.appServices().count() > (u32)0 || c.appDaemons().count() > (u32)0) && (!d.emitApp() || isIos(d))) {
+        Stdio.printf("xcc: error: --app-service and --app-daemon put a launchd service in a macOS app and need --emit-app for macOS\n");
         driverExit((i32)1); return;
     }
     if (c.bundleId() != (String*)0 && !d.emitApp() && !(isAndroid(d) && d.emitApk())) {

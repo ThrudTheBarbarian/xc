@@ -44,6 +44,8 @@
 @property(nonatomic, readwrite, nullable) NSArray<NSString*>* usesPermissions;
 @property(nonatomic, readwrite) BOOL emitApp;
 @property(nonatomic, readwrite, nullable) NSArray<NSString*>* plistMerges;
+@property(nonatomic, readwrite, nullable) NSArray<NSString*>* appServices;
+@property(nonatomic, readwrite, nullable) NSArray<NSString*>* appDaemons;
 @property(nonatomic, readwrite, nullable) NSString* bundleId;
 @property(nonatomic, readwrite, nullable) NSString* provisioningProfile;
 @property(nonatomic, readwrite) NSArray<NSString*>* neededSonames;
@@ -1190,6 +1192,16 @@ static NSString* sExecutablePath = nil;
             NSString* m = [NSString stringWithUTF8String:argv[++i]];
             opts.plistMerges = [(opts.plistMerges ?: @[]) arrayByAddingObject:m];
             }
+        else if ([arg isEqualToString:@"--app-service"] && i + 1 < argc)
+            {
+            NSString* m = [NSString stringWithUTF8String:argv[++i]];
+            opts.appServices = [(opts.appServices ?: @[]) arrayByAddingObject:m];
+            }
+        else if ([arg isEqualToString:@"--app-daemon"] && i + 1 < argc)
+            {
+            NSString* m = [NSString stringWithUTF8String:argv[++i]];
+            opts.appDaemons = [(opts.appDaemons ?: @[]) arrayByAddingObject:m];
+            }
         else if ([arg isEqualToString:@"--provisioning-profile"] && i + 1 < argc)
             {
             opts.provisioningProfile = [NSString stringWithUTF8String:argv[++i]];
@@ -2077,6 +2089,14 @@ static NSString* sExecutablePath = nil;
             "  --plist-merge <file>       (--emit-app) Merge an XML plist into Info.plist;\n"
             "                             repeatable. Arrays gain the elements they lack,\n"
             "                             dicts merge, other values replace the generated ones.\n"
+            "  --app-service <name>=<worker>\n"
+            "                             (--emit-app, macOS) Put the worker in Contents/MacOS/\n"
+            "                             and a per-user launchd service <name> for it in\n"
+            "                             Contents/Library/LaunchAgents/; repeatable. The app\n"
+            "                             is sealed, ad hoc unless --sign.\n"
+            "  --app-daemon <name>=<worker>\n"
+            "                             The same for a service of the whole machine, in\n"
+            "                             Contents/Library/LaunchDaemons/.\n"
             "  --emit-iface               Write the module INTERFACE (JSON: classes,\n"
             "                             members, vtable slots, and each class's\n"
             "                             `outlet` fields and `:action` methods) to\n"
