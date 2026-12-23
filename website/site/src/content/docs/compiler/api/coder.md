@@ -384,11 +384,14 @@ The CRC-32 of `n` bytes, as gzip and zip use it.
 ```c
 class CoderError <Error> {
     String* message(void);
+    bool isOverLimit(void);
 }
 ```
 What [`unarchive`](#unarchive), [`unarchiveJSON`](#unarchivejson) and
 [`gunzip`](#gunzip) throw. It conforms to [`Error`](/compiler/api/error/);
 `message` describes the problem, for example
-`Coder: unknown class 'Point'` or `gzip: CRC mismatch`.
+`Coder: unknown class 'Point'` or `gzip: CRC mismatch`. `isOverLimit()` is
+true when [`unarchiveStrict`](#unarchivestrict) stopped because the input
+broke one of its [`CoderLimits`](#coderlimits), not because it was malformed.
 
 [↑ Topics](#topics)

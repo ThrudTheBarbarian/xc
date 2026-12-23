@@ -24,6 +24,9 @@
 #       needsApproval while launchd has the job disabled (a second name,
 #       always the same one, so launchd's list of disabled jobs keeps a
 #       single entry from this test)
+#   M12 limits over XPC: a call larger than the worker's limit fails with
+#       tooLarge and the worker carries on; one larger than the client's own
+#       limit is not sent
 #
 # Needs an arm64 macOS login session (launchctl's gui domain). XC is the
 # compiler (default bin/osx/xcc), run from compiler/.
@@ -83,6 +86,9 @@ notes 2
 async add 42 (none)
 peer 1.3" "$(run 60 calls "$name")"
 expect M11 "status running" "$(run 30 status "$name")"
+expect M12 "limits: worker's tooLarge: IPC: the call is 2000135 bytes, more than the limit of 1048576
+limits: client's: IPC: the call is 2000135 bytes, more than the limit of 1000000
+limits: then add 3 (none)" "$(run 60 limits "$name")"
 
 expect M2 "cdhash: add 3 (none)" "$(run 30 cdhash "$name" "$(hash "$work/worker")")"
 expect M2 "cdhash: add 0 (IPC: the worker does not meet the requirement)" \
