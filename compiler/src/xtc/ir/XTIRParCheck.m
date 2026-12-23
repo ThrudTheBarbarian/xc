@@ -4032,6 +4032,11 @@ static void narrowSubstAll(XTIRFunction* g, XTIRValueId from, XTIRValueId to)
                     continue;
                 [hdr appendFormat:@" buf=%u:%lu:%u", fl[k].byteOffset, (unsigned long)(k - 3), e.byteWidth];
                 }
+            // …and their footprints, the words a printed form's header has
+            // (#1875): without them the overlap test cannot bound a buffer's
+            // span, so it answered "overlap" and every such block with two
+            // arrays, one written, ran on one thread. Mirrored in the port.
+            [hdr appendString:[fc footprintWordsIn:f ivarNames:[fc ivarNamesOf:classDecls[fcls] in:classDecls]]];
             // A tensor's matrix product: its arrays and strides, which the
             // CPU's tiles read (ParGemm.tensorRun) when no GPU form takes it.
             if (tensorKernel)

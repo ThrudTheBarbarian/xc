@@ -7081,6 +7081,11 @@ class ParMMScan
                 msl.appendCString(":");
                 msl.append(String.withU32(self.irWidth(e)));
                 }
+            // …and their footprints, the words a printed form's header has
+            // (#1875): without them the overlap test cannot bound a buffer's
+            // span, so every such block with two arrays, one written, ran on
+            // one thread. As the reference.
+            msl.append(parFootprintWords(f, parIvarNames(fcls)));
             // A tensor's matrix product: its arrays and strides, which the
             // CPU's tiles read (ParGemm.tensorRun) when no GPU form takes it.
             if (tensorKernel)
