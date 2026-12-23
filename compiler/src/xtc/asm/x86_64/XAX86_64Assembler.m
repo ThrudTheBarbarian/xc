@@ -997,7 +997,7 @@ static BOOL namesHighZmm(NSString *s) {
                   // matches instead of 64 (bug 223).
                   @"pcmpeqb":@[@0x66,@0x74], @"pcmpgtb":@[@0x66,@0x64],
                   @"pcmpeqw":@[@0x66,@0x75], @"pcmpgtw":@[@0x66,@0x65],
-                  @"pmaddwd":@[@0x66,@0xF5], @"punpcklbw":@[@0x66,@0x60],
+                  @"pmaddwd":@[@0x66,@0xF5], @"punpcklbw":@[@0x66,@0x60], @"punpckhbw":@[@0x66,@0x68], @"punpcklwd":@[@0x66,@0x61], @"punpckhwd":@[@0x66,@0x69],
                   // The i16 multiply the vectoriser emits for a widening
                   // product (vectorize_dot, vectorize_widen_tail).
                   @"pmullw":@[@0x66,@0xD5],

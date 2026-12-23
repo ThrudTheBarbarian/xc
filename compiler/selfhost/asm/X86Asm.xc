@@ -276,7 +276,7 @@ enum X86Mnemonic = {
     x86Vpslld, x86Vpsllq, x86Vpsllw, x86Vpsrad, x86Vpsraw, x86Vpsrld,
     x86Vpsrlq, x86Vpsrlw, x86Vshufps, x86Vsqrtpd, x86Vsqrtps, x86Vucomisd,
     x86Vucomiss, x86Vzeroupper, x86Xadd, x86Xchg, x86Xgetbv, x86Xor,
-    x86Xorpd, x86Xorps, x86Vpmovsxbd, x86Vpmovzxbd
+    x86Xorpd, x86Xorps, x86Vpmovsxbd, x86Vpmovzxbd, x86Punpckhbw, x86Punpcklwd, x86Punpckhwd
 };
 
 class X86Mn
@@ -379,6 +379,7 @@ class X86Mn
         X86Mn.def(x86Xchg, "xchg"); X86Mn.def(x86Xgetbv, "xgetbv"); X86Mn.def(x86Xor, "xor");
         X86Mn.def(x86Xorpd, "xorpd"); X86Mn.def(x86Xorps, "xorps");
         X86Mn.def(x86Vpmovsxbd, "vpmovsxbd"); X86Mn.def(x86Vpmovzxbd, "vpmovzxbd");
+        X86Mn.def(x86Punpckhbw, "punpckhbw"); X86Mn.def(x86Punpcklwd, "punpcklwd"); X86Mn.def(x86Punpckhwd, "punpckhwd");
         }
 
     // The number of a mnemonic, or x86Unknown for one no encoder tests.
@@ -3562,6 +3563,14 @@ class X86Mn
             return (u32)$66F5;
         if (mc == x86Punpcklbw)
             return (u32)$6660;
+        // The rest of the byte and word interleaves: the 4x16-byte transpose
+        // that lays B out in k quads for vpdpbusd (#154).
+        if (mc == x86Punpckhbw)
+            return (u32)$6668;
+        if (mc == x86Punpcklwd)
+            return (u32)$6661;
+        if (mc == x86Punpckhwd)
+            return (u32)$6669;
         // The i16 multiply a widening product lowers to (vectorize_dot,
         // vectorize_widen_tail).
         if (mc == x86Pmullw)
