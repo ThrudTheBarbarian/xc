@@ -48,6 +48,15 @@ Everything since 1.1.
 
 ### Added
 
+- **`SharedBuffer`: large data through `IPC` in shared memory** (#1792). A
+  `SharedBuffer` may be an argument or a reply value of an `:ipc` method. Its
+  region goes beside the message: sending empties the sender's buffer, and the
+  receiver's is read-only (`copy()` gives a writable one). In one process the
+  region moves and nothing is copied. Between processes on macOS the receiver
+  takes a copy-on-write snapshot of each region before reading it, so a sender
+  that kept another mapping cannot change the bytes afterwards. A page is then
+  copied only if the sender writes to it. In one process and on macOS so far.
+  See [IPC](/compiler/api/ipc/#sharedbuffer).
 - **`IPC` between processes on macOS** (#1792). A worker can be its own
   program: `IPC.install` makes it a per-user launchd job, the system starts it
   with the first call, and calls reach it over XPC. Each side's requirement is

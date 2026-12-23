@@ -1,0 +1,7 @@
+S1 writable before the send: yes
+S1 sum 131064401 (want 131064401) of 1048576 bytes, read-only in the worker: yes (none)
+S1 after the send: length 0, bytes null
+S2 got 100000 bytes, first 7 last 7, read-only: yes (none)
+S2 copy: writable yes, first 9; the received one still 7
+S3 lengths 5000 and 0, first read-only: yes (none)
+S4 Coder: a SharedBuffer 'desc' travels only in an IPC message

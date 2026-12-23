@@ -70,6 +70,7 @@
 #import "Thread.xc"
 #import "OperationQueue.xc"
 #import "RunLoop.xc"
+#import "SharedBuffer.xc"
 
 // ── Errors ──────────────────────────────────────────────────────────────────
 
@@ -317,6 +318,9 @@ class IPCMessage
     u64 callId;
     u32 method;
     Data* payload;
+    u32 descriptors;    // the regions beside the message (SharedBuffer)
+
+    static u32 maxDescriptors(void) { return (u32)64; }
 
     static u16 hello(void)    { return (u16)1; }
     static u16 helloAck(void) { return (u16)2; }
@@ -363,15 +367,17 @@ class IPCMessage
         IPCMessage._put(b, (u32)8, callId, (u32)8);
         IPCMessage._put(b, (u32)16, (u64)method, (u32)4);
         IPCMessage._put(b, (u32)20, (u64)n, (u32)4);
-        IPCMessage._put(b, (u32)24, (u64)0, (u32)4);
+        IPCMessage._put(b, (u32)24, (u64)descriptors, (u32)4);
         u8* src = n == (u32)0 ? (u8*)0 : payload.bytes();
         for (u32 i = (u32)0; i < n; i++)
             b[IPCMessage.headerBytes() + i] = src[i];
         return d;
         }
 
-    // One message, or 0 with the reason: anything malformed is refused whole.
-    static IPCMessage* decode(u8* b, u64 len, IPCError** why)
+    // One message, or 0 with the reason: anything malformed is refused whole,
+    // and so is one whose descriptor count is not the `arrived` regions that
+    // came with it.
+    static IPCMessage* decode(u8* b, u64 len, u32 arrived, IPCError** why)
         {
         if (b == (u8*)0 || len < (u64)IPCMessage.headerBytes()
             || b[0] != (u8)'x' || b[1] != (u8)'I' || b[2] != (u8)'P' || b[3] != (u8)'C')
@@ -385,7 +391,8 @@ class IPCMessage
             return (IPCMessage*)0;
             }
         u64 n = IPCMessage._get(b, (u32)20, (u32)4);
-        if (n != len - (u64)IPCMessage.headerBytes() || IPCMessage._get(b, (u32)24, (u32)4) != (u64)0)
+        if (n != len - (u64)IPCMessage.headerBytes() || IPCMessage._get(b, (u32)24, (u32)4) != (u64)arrived
+            || arrived > IPCMessage.maxDescriptors())
             {
             *why = IPCError.withC(IPCError.decodeFailed(), "IPC: a message whose length or descriptors do not match");
             return (IPCMessage*)0;
@@ -395,6 +402,7 @@ class IPCMessage
         m.callId = IPCMessage._get(b, (u32)8, (u32)8);
         m.method = (u32)IPCMessage._get(b, (u32)16, (u32)4);
         m.payload = Data.withBytes(b + IPCMessage.headerBytes(), (u32)n);
+        m.descriptors = arrived;
         return m;
         }
     }
@@ -415,6 +423,57 @@ IPCError* _ipc_errorFrom(Data* d)
         return IPCError.with(IPCError.decodeFailed(), ce.message());
         }
     return IPCError.withC(IPCError.decodeFailed(), "IPC: an error record that is not one");
+    }
+
+// A call's or a reply's archive, with the SharedBuffers its records name
+// (by index into `buffers`), which travel beside it.
+class IPCPayload : Data
+    {
+    Array* buffers;
+
+    // `record` archived; each SharedBuffer in it is collected, in order.
+    static Data* pack(Object* record)
+        {
+        IPCOutbox* box = new IPCOutbox();
+        Data* d = Coder.archiveIn(record, (Object*)box);
+        if (box.buffers.count() == (u32)0)
+            return d;
+        return (Data*)IPCPayload.with(d, box.buffers);
+        }
+
+    // `d`'s bytes, taken without a copy, with `bs` beside them.
+    static IPCPayload* with(Data* d, Array* bs)
+        {
+        IPCPayload* p = new IPCPayload();
+        p._bytes = d._bytes;
+        p._length = d._length;
+        p._capacity = d._capacity;
+        d._bytes = (u8*)0;
+        d._length = (u32)0;
+        d._capacity = (u32)0;
+        p.buffers = bs;
+        return p;
+        }
+
+    // The buffers of `d`, a payload or not.
+    static Array* of(Data* d)
+        {
+        IPCPayload* p = (IPCPayload* ?)(Object*)d;
+        return p != (IPCPayload*)0 ? p.buffers : (Array*)0;
+        }
+
+    // `d` handed to a receiver in this process: its buffers move, read-only.
+    static Data* moved(Data* d)
+        {
+        Array* bs = IPCPayload.of(d);
+        if (bs == (Array*)0)
+            return d;
+        Array* out = new Array();
+        for (u32 i = (u32)0; i < bs.count(); i++)
+            out.add((Object*)((SharedBuffer*)bs.get(i))._moved());
+        ((IPCPayload*)(Object*)d).buffers = out;
+        return d;
+        }
     }
 
 // ── A call in flight ────────────────────────────────────────────────────────
@@ -538,7 +597,7 @@ class IPCReplier
             return;
         _sent = true;
         if (_wantsReply)
-            _out(Coder.archive(record, (u8)0), (Error*)0);
+            _out(IPCPayload.pack(record), (Error*)0);
         }
 
     // The call failed before the implementation could answer.
@@ -597,9 +656,10 @@ class IPCLocalTransport : IPCTransport
         {
         IPCReplier* r = new IPCReplier();
         r._wantsReply = p.hasDone;
-        r._out = block void(Data* d, Error* e) { c._replied(p, d, e); };
+        r._out = block void(Data* d, Error* e) { c._replied(p, IPCPayload.moved(d), e); };
         IPCService* svc = _svc;
         u32 m = p.method;
+        payload = IPCPayload.moved(payload);
         svc.queue.addBlock(block void(void) {
             IPCDispatch_t^ d = svc.iface.dispatch;
             if (d)
@@ -758,7 +818,7 @@ class IPCConnection
             _replied(p, (Data*)0, (Error*)bad);
             return;
             }
-        _transport.send(self, p, IPCMessage.call(), Coder.archive(args, (u8)0));
+        _transport.send(self, p, IPCMessage.call(), IPCPayload.pack(args));
         }
 
     void _replied(IPCPending* p, Data* payload, Error* e)
@@ -866,7 +926,8 @@ class IPCProxy
         allowed.add((Hashable*)String.withCString(recordClass));
         try
             {
-            return Coder.unarchiveStrict(payload, allowed, (CoderLimits*)0);
+            return Coder.unarchiveStrictIn(payload, allowed, (CoderLimits*)0,
+                                           (Object*)IPCInbox.with(IPCPayload.of(payload)));
             }
         catch (CoderError e)
             {

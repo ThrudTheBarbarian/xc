@@ -4,10 +4,15 @@
 //     client calls <name>                    client cdhash <name> <hex>
 //     client crash <name>                    client major <name>
 //     client older <name>                    client raw <name>
+//     client shm <name>
 #import "Foundation.xc"
 #import "IPC.xc"
 #import "XPC.xc"
 #import "calc.xc"
+
+extern u32 mach_task_self_;
+i32 mach_vm_remap(u32 task, u64* target, u64 size, u64 mask, i32 flags, u32 src, u64 addr, i32 copy,
+                  i32* cur, i32* max, u32 inherit);
 
 string msg(Error* e)
     {
@@ -113,6 +118,46 @@ i32 main(void)
                      c.peerVersionMajor(), c.peerVersionMinor());
         return (i32)0;
         }
+    if (mode.equals(String.withCString("shm")))
+        {
+        auto c = Calc.connect(name, nil);
+        // a large buffer to the worker; the sender's is empty after
+        u64 n = (u64)64 * (u64)1048576;
+        SharedBuffer* b = SharedBuffer.withLength(n);
+        u64 want = (u64)0;
+        for (u64 i = (u64)0; i < n; i++)
+            {
+            b.bytes()[i] = (u8)(i % (u64)251);
+            want = want + (u64)(i % (u64)251);
+            }
+        auto r1 = c.digestWait(b, (u32)0);
+        Stdio.printf("shm: sum %s, %lu bytes, read-only in the worker: %s (%s); sender's now %lu bytes\n",
+                     r1.sum == want ? "right" : "WRONG", r1.len, r1.readOnly ? "yes" : "no", msg(r1.error), b.length());
+        // a sender that kept a writable alias of the region before sending
+        // it, and writes through it after: the worker's copy does not change
+        u64 m = (u64)1048576;
+        SharedBuffer* h = SharedBuffer.withLength(m);
+        h.bytes()[0] = (u8)1;
+        h.bytes()[m - (u64)1] = (u8)1;
+        u64 alias = (u64)0;
+        i32 cur = (i32)0;
+        i32 max = (i32)0;
+        i32 kr = mach_vm_remap(mach_task_self_, &alias, m, (u64)0, (i32)1, mach_task_self_, (u64)(pointer)h.bytes(), (i32)0,
+                               &cur, &max, (u32)2);
+        auto r2 = c.keepWait(h, (u32)0);
+        u8* a = (u8*)(pointer)alias;
+        a[0] = (u8)2;
+        a[m - (u64)1] = (u8)2;
+        auto p1 = c.peekWait((u64)0, (u32)0);
+        auto p2 = c.peekWait(m - (u64)1, (u32)0);
+        Stdio.printf("shm: alias %s; kept %lu bytes; after the sender wrote through it the worker sees %u and %u\n",
+                     kr == (i32)0 ? "made" : "refused", r2.len, p1.v, p2.v);
+        // a buffer in the reply
+        auto r3 = c.makeWait((u64)300000, (u8)5, (u32)0);
+        Stdio.printf("shm: reply buffer %lu bytes, ends %u %u, read-only %s (%s)\n", r3.b.length(),
+                     (u32)r3.b.bytes()[0], (u32)r3.b.bytes()[r3.b.length() - (u64)1], r3.b.isReadOnly() ? "yes" : "no", msg(r3.error));
+        return (i32)0;
+        }
     if (mode.equals(String.withCString("raw")))
         {
         // a message that is not an IPC message, straight through XPC
@@ -125,7 +170,7 @@ i32 main(void)
         u64 n = (u64)0;
         u8* b = (u8*)xpc_dictionary_get_data(r, "x", &n);
         IPCError* why = nil;
-        IPCMessage* im = IPCMessage.decode(b, n, &why);
+        IPCMessage* im = IPCMessage.decode(b, n, (u32)0, &why);
         if (im != nil && im.kind == IPCMessage.error())
             Stdio.printf("raw: %s\n", msg((Error*)_ipc_errorFrom(im.payload)));
         else

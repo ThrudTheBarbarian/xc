@@ -1128,7 +1128,8 @@ class Parser
     static bool ipcValueClass(String* c)
     {
         return Parser._same(c, "String") || Parser._same(c, "Number") || Parser._same(c, "Data")
-            || Parser._same(c, "Array") || Parser._same(c, "Map") || Parser._same(c, "Set") || Parser._same(c, "IPCError");
+            || Parser._same(c, "Array") || Parser._same(c, "Map") || Parser._same(c, "Set") || Parser._same(c, "IPCError")
+            || Parser._same(c, "SharedBuffer");
     }
 
     // `x = <decode>;` and `<encode>;` for one field.

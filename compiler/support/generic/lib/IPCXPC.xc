@@ -179,8 +179,10 @@ class IPCXPCTransport : IPCTransport
     // One message; `done` gets the reply's payload or the reason there is none.
     void _message(IPCConnection* c, u16 kind, u32 method, Data* payload, bool wantsReply, block done void(Data* d, Error* e))
         {
-        Data* framed = IPCMessage.make(kind, (u64)0, method, payload).encode();
         pointer msg = xpc_dictionary_create((u8**)0, (pointer)0, (u64)0);
+        IPCMessage* out = IPCMessage.make(kind, (u64)0, method, payload);
+        out.descriptors = IPCXPC._attach(msg, payload);
+        Data* framed = out.encode();
         xpc_dictionary_set_data(msg, "x", (pointer)framed.bytes(), (u64)framed.length());
         if (!wantsReply)
             {
@@ -208,7 +210,8 @@ class IPCXPCTransport : IPCTransport
             u64 n = (u64)0;
             u8* b = (u8*)xpc_dictionary_get_data(reply, "x", &n);
             IPCError* why = (IPCError*)0;
-            IPCMessage* m = IPCMessage.decode(b, n, &why);
+            Array* regions = IPCXPC._regions(reply, &why);
+            IPCMessage* m = regions == (Array*)0 ? (IPCMessage*)0 : IPCMessage.decode(b, n, regions.count(), &why);
             if (m == (IPCMessage*)0)
                 {
                 done((Data*)0, (Error*)why);
@@ -224,7 +227,7 @@ class IPCXPCTransport : IPCTransport
                 done((Data*)0, (Error*)IPCError.withC(IPCError.decodeFailed(), "IPC: the worker answered with the wrong kind of message"));
                 return;
                 }
-            done(m.payload, (Error*)0);
+            done(IPCXPC._withRegions(m.payload, regions), (Error*)0);
         });
         xpc_release(msg);
         }
@@ -558,7 +561,8 @@ class IPCXPC
         u64 n = (u64)0;
         u8* b = (u8*)xpc_dictionary_get_data(msg, "x", &n);
         IPCError* why = (IPCError*)0;
-        IPCMessage* m = IPCMessage.decode(b, n, &why);
+        Array* regions = IPCXPC._regions(msg, &why);
+        IPCMessage* m = regions == (Array*)0 ? (IPCMessage*)0 : IPCMessage.decode(b, n, regions.count(), &why);
         if (m != (IPCMessage*)0 && m.kind == IPCMessage.hello())
             {
             IPCXPC._answer(peer, reply, IPCMessage.helloAck(), IPC._helloRecord(s.iface));
@@ -580,7 +584,7 @@ class IPCXPC
                 IPCXPC._answer(peer, reply, IPCMessage.reply(), d);
         };
         u32 method = m.method;
-        Data* payload = m.payload;
+        Data* payload = IPCXPC._withRegions(m.payload, regions);
         s.queue.addBlock(block void(void) {
             IPCDispatch_t^ d = s.iface.dispatch;
             if (d)
@@ -593,10 +597,89 @@ class IPCXPC
         {
         if (reply == (pointer)0)
             return;
-        Data* framed = IPCMessage.make(kind, (u64)0, (u32)0, payload).encode();
+        IPCMessage* out = IPCMessage.make(kind, (u64)0, (u32)0, payload);
+        out.descriptors = IPCXPC._attach(reply, payload);
+        Data* framed = out.encode();
         xpc_dictionary_set_data(reply, "x", (pointer)framed.bytes(), (u64)framed.length());
         xpc_connection_send_message(peer, reply);
         xpc_release(reply);
+        }
+
+    // The SharedBuffers of `payload` beside the message `msg`, under "d", as
+    // XPC shared memory; how many. Each sender's buffer is emptied: the
+    // region belongs to the message now (an empty buffer goes as a null).
+    static u32 _attach(pointer msg, Data* payload)
+        {
+        Array* bs = IPCPayload.of(payload);
+        if (bs == (Array*)0 || bs.count() == (u32)0)
+            return (u32)0;
+        pointer arr = xpc_array_create_empty();
+        u32 n = (u32)0;
+        for (u32 i = (u32)0; i < bs.count(); i++)
+            {
+            SharedBuffer* sb = (SharedBuffer*)bs.get(i);
+            pointer v = sb._bytes == (u8*)0 ? xpc_null_create() : xpc_shmem_create((pointer)sb._bytes, sb._size);
+            if (v == (pointer)0)
+                continue;               // the count then disagrees, and the peer refuses the message
+            xpc_array_append_value(arr, v);
+            xpc_release(v);
+            sb._empty();
+            n = n + (u32)1;
+            }
+        xpc_dictionary_set_value(msg, "d", arr);
+        xpc_release(arr);
+        return n;
+        }
+
+    // The regions that came with `msg`, each a read-only snapshot taken
+    // before anything reads it (SharedBuffer._snapshot); 0 with the reason
+    // when one is not a region or there are too many.
+    static Array* _regions(pointer msg, IPCError** why)
+        {
+        Array* out = new Array();
+        pointer arr = xpc_dictionary_get_value(msg, "d");
+        if (arr == (pointer)0)
+            return out;
+        if (xpc_get_type(arr) != XPC_TYPE_ARRAY || xpc_array_get_count(arr) > (u64)IPCMessage.maxDescriptors())
+            {
+            *why = IPCError.withC(IPCError.decodeFailed(), "IPC: a message with more regions than allowed, or not a list of them");
+            return (Array*)0;
+            }
+        u64 n = xpc_array_get_count(arr);
+        for (u64 i = (u64)0; i < n; i++)
+            {
+            pointer v = xpc_array_get_value(arr, i);
+            if (xpc_get_type(v) == XPC_TYPE_NULL)
+                {
+                SharedBuffer* e = new SharedBuffer();
+                e._readOnly = true;
+                out.add((Object*)e);
+                continue;
+                }
+            if (xpc_get_type(v) != XPC_TYPE_SHMEM)
+                {
+                *why = IPCError.withC(IPCError.decodeFailed(), "IPC: a message carried something that is not a shared region");
+                return (Array*)0;
+                }
+            pointer at = (pointer)0;
+            u64 size = xpc_shmem_map(v, (pointer)&at);
+            SharedBuffer* sb = SharedBuffer._snapshot((u8*)at, size);
+            if (sb._bytes == (u8*)0)
+                {
+                *why = IPCError.withC(IPCError.decodeFailed(), "IPC: a shared region that could not be mapped");
+                return (Array*)0;
+                }
+            out.add((Object*)sb);
+            }
+        return out;
+        }
+
+    // `d` with the regions that came beside it.
+    static Data* _withRegions(Data* d, Array* regions)
+        {
+        if (regions == (Array*)0 || regions.count() == (u32)0 || d == (Data*)0)
+            return d;
+        return (Data*)IPCPayload.with(d, regions);
         }
 
     // ── Install ─────────────────────────────────────────────────────────────

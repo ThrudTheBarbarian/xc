@@ -70,6 +70,7 @@ error.
 Arguments and reply values may be:
 - the integer types, `float`, `double`, `bool` and enums;
 - `String`, `Number`, `Data`, and typed `Array`, `Map` and `Set`;
+- [`SharedBuffer`](#sharedbuffer), for large data;
 - a class that adopts [`SecureCodable`](/compiler/api/codable/#securecodable).
 
 Anything else is refused where the protocol is compiled: a raw pointer, a
@@ -108,6 +109,39 @@ of each method.
   client check first.
 - A method whose signature changed without a major version bump fails with
   `signatureMismatch`.
+
+## SharedBuffer
+
+A `SharedBuffer` carries large data from one process to the other in shared
+memory, beside the message rather than inside it:
+
+```c
+SharedBuffer* b = SharedBuffer.withLength(n);    // writable, zero-filled
+u8* p = b.bytes();                               // fill it
+v.digest(b, block void(String* d, Error* e) { ... });
+// b is now empty: bytes() is null and length() is 0
+```
+
+- **Sending transfers it.** The region goes with the message, and the
+  sender's buffer is empty afterwards. To keep the bytes, send a `copy()`.
+- **What arrives is read-only.** `isReadOnly()` is true, and writing to
+  `bytes()` faults. `copy()` gives a writable buffer that nobody else sees.
+- **Where a copy is made.**
+  - In one process, never: the region moves to the receiver.
+  - Between processes on macOS, the receiver takes a copy-on-write snapshot
+    of each region before anything reads it. A sender that kept another
+    mapping of the memory then cannot change what the receiver checked.
+    Taking the snapshot costs a few microseconds whatever the size. A page
+    is copied only if the sender writes to it later, and then only that
+    page, in the receiver.
+  - `copy()` always copies.
+- **Limits.** At most 64 buffers in one message. A buffer of length 0 arrives
+  empty.
+- **Only in IPC.** A SharedBuffer travels only in an IPC message: archived
+  with [`Coder`](/compiler/api/coder/) on its own, it does not decode.
+
+So far this is in one process and, on macOS, between processes; the other
+platforms follow with their transports.
 
 ## A worker of its own on macOS
 
@@ -220,6 +254,18 @@ static void uninstall(String* name) throws
 Install a worker for this user, or remove it (macOS; elsewhere they throw
 `notInstalled`). `IPCAgent.make(name, executable)` takes an absolute path to a
 signed executable; xcc signs what it links.
+
+### SharedBuffer
+```c
+static SharedBuffer* withLength(u64 n)
+u8* bytes(void)
+u64 length(void)
+bool isReadOnly(void)
+SharedBuffer* copy(void)
+SharedBuffer* mutableCopy(void)
+```
+A region of `n` bytes, page-aligned and zero-filled; empty when the system has
+no memory for it. `mutableCopy()` is `copy()`. See [SharedBuffer](#sharedbuffer).
 
 ### connection
 ```c

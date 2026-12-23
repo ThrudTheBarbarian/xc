@@ -13,6 +13,10 @@
 #   M6  a malformed message: decodeFailed, and the worker carries on
 #   M7  the worker's executable swapped for other code: authenticationFailed
 #   M8  a name nothing serves
+#   M9  SharedBuffer: 64 MB to the worker, read-only there and empty in the
+#       sender; a sender that kept a writable alias of the region and writes
+#       through it after the send does not change the worker's bytes; a
+#       buffer in a reply
 #
 # Needs an arm64 macOS login session (launchctl's gui domain). XC is the
 # compiler (default bin/osx/xcc), run from compiler/.
@@ -55,19 +59,23 @@ echo hello! (none)
 echo error: nothing to echo
 notes 2
 async add 42 (none)
-peer 1.2" "$(run 60 calls "$name")"
+peer 1.3" "$(run 60 calls "$name")"
 
 expect M2 "cdhash: add 3 (none)" "$(run 30 cdhash "$name" "$(hash "$work/worker")")"
 expect M2 "cdhash: add 0 (IPC: the worker does not meet the requirement)" \
        "$(run 30 cdhash "$name" 0123456789abcdef0123456789abcdef01234567)"
 
-expect M4 "major: IPC: the worker has Calc 1.2; this program uses Calc 2.x" "$(run 30 major "$name")"
+expect M4 "major: IPC: the worker has Calc 1.3; this program uses Calc 2.x" "$(run 30 major "$name")"
 
 expect M5 "crash: IPC: the worker exited or crashed during the call
 after: add 7 (none), new process yes" "$(run 60 crash "$name")"
 
 expect M6 "raw: IPC: not an IPC message
 raw: then add 17 (none)" "$(run 30 raw "$name")"
+
+expect M9 "shm: sum right, 67108864 bytes, read-only in the worker: yes (none); sender's now 0 bytes
+shm: alias made; kept 1048576 bytes; after the sender wrote through it the worker sees 1 and 1
+shm: reply buffer 300000 bytes, ends 5 5, read-only yes (none)" "$(run 60 shm "$name")"
 
 # M3: the worker as an older 1.1
 expect install "installed" "$(run 30 install "$name" "$work/worker" old)"

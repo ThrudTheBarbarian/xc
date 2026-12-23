@@ -12,6 +12,7 @@
 i32 getpid(void);
 
 i32 gNotes;
+SharedBuffer* gKept;
 
 class CalcImpl <Calc>
     {
@@ -35,6 +36,23 @@ class CalcImpl <Calc>
     void notes(block reply void(i32 n, Error* e)) { reply(gNotes, nil); }
     void crash(block reply void(bool ok, Error* e)) { Process.exit((i32)3); }
     void pid(block reply void(i32 pid, Error* e)) { reply(getpid(), nil); }
+    void digest(SharedBuffer* b, block reply void(u64 sum, u64 len, bool readOnly, Error* e))
+        {
+        u64 t = (u64)0;
+        u8* p = b.bytes();
+        for (u64 i = (u64)0; i < b.length(); i++)
+            t = t + (u64)p[i];
+        reply(t, b.length(), b.isReadOnly(), nil);
+        }
+    void keep(SharedBuffer* b, block reply void(u64 len, Error* e)) { gKept = b; reply(b.length(), nil); }
+    void peek(u64 at, block reply void(u32 v, Error* e)) { reply((u32)gKept.bytes()[at], nil); }
+    void make(u64 n, u8 v, block reply void(SharedBuffer* b, Error* e))
+        {
+        SharedBuffer* b = SharedBuffer.withLength(n);
+        for (u64 i = (u64)0; i < n; i++)
+            b.bytes()[i] = v;
+        reply(b, nil);
+        }
     }
 
 i32 main(void)

@@ -193,6 +193,12 @@ class Coder
     CoderLimits* _limits;
     u32 _depth;         // objects being decoded, one inside another
 
+    // What the archive travels in, for a class whose record refers to
+    // something beside the archive (IPC's SharedBuffer: the region goes with
+    // the message, and the record names it by index). Null for a plain
+    // archive.
+    Object* _context;
+
 
     void init(void)
         {
@@ -230,7 +236,27 @@ class Coder
 
     static String* archiveJSON(Object* root)
         {
+        return Coder._archiveJSON(root, (Object*)0);
+        }
+
+    // The archive of `root` as plain JSON, with `context` for the classes
+    // that ask for one (Coder.context()).
+    static Data* archiveIn(Object* root, Object* context)
+        {
+        return Data.withString(Coder._archiveJSON(root, context));
+        }
+
+    // What the archive being written or read travels in; null for a plain
+    // archive.
+    Object* context(void)
+        {
+        return _context;
+        }
+
+    static String* _archiveJSON(Object* root, Object* context)
+        {
         Coder* c = new Coder();
+        c._context = context;
         c._records = new Array();
         c._keep = new Array();
         c._records.add(String.withCString("\"$null\""));
@@ -574,6 +600,12 @@ class Coder
     // (String, Number, Data, Array, Set, Map) are always allowed.
     static Object* unarchiveStrict(Data* data, Set* allowed, CoderLimits* limits) throws
         {
+        return Coder.unarchiveStrictIn(data, allowed, limits, (Object*)0);
+        }
+
+    // A strict decode with `context` for the classes that ask for one.
+    static Object* unarchiveStrictIn(Data* data, Set* allowed, CoderLimits* limits, Object* context) throws
+        {
         if (data == 0)
             throw new CoderError(String.withCString("Coder: no data"));
         CoderLimits* lim = limits != 0 ? limits : new CoderLimits();
@@ -583,15 +615,15 @@ class Coder
             throw new CoderError(String.withCString("Coder: a strict decode does not take compressed input"));
         if (n > lim.maxBytes)
             throw new CoderError(String.withCString("Coder: the archive is larger than the limit"));
-        return Coder._unarchive(b, n, allowed != 0 ? allowed : new Set(), lim);
+        return Coder._unarchive(b, n, allowed != 0 ? allowed : new Set(), lim, context);
         }
 
     static Object* _unarchiveBytes(u8* p, u32 n) throws
         {
-        return Coder._unarchive(p, n, (Set*)0, (CoderLimits*)0);
+        return Coder._unarchive(p, n, (Set*)0, (CoderLimits*)0, (Object*)0);
         }
 
-    static Object* _unarchive(u8* p, u32 n, Set* allowed, CoderLimits* lim) throws
+    static Object* _unarchive(u8* p, u32 n, Set* allowed, CoderLimits* lim, Object* context) throws
         {
         _JSONReader* parser = new _JSONReader();
         _JSONNode* doc = parser.parse(p, n);
@@ -615,6 +647,7 @@ class Coder
 
         Coder* c = new Coder();
         c._decoding = true;
+        c._context = context;
         c._nodes = objects.items;
         u32 count = objects.items.count();
         if (allowed != 0)

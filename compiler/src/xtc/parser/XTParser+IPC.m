@@ -211,7 +211,7 @@
 
 + (BOOL)ipcValueClass:(NSString*)c
     {
-    return [@[ @"String", @"Number", @"Data", @"Array", @"Map", @"Set", @"IPCError" ] containsObject:c];
+    return [@[ @"String", @"Number", @"Data", @"Array", @"Map", @"Set", @"IPCError", @"SharedBuffer" ] containsObject:c];
     }
 
 - (NSString*)ipcEncode:(NSString*)t field:(NSString*)field key:(NSString*)key
