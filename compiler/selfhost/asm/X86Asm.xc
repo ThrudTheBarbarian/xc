@@ -710,6 +710,15 @@ class X86Mn
             _regSize = (u32)XK_SIZE;
             return v;
             }
+        // tmm0-7, the AMX tile registers, at a size no other operand has.
+        if (s.byteLength() == (u32)4 && s.hasPrefix(String.withCString("tmm")))
+            {
+            i32 v = smallNumber(s, (u32)3);
+            if (v < (i32)0 || v > (i32)7)
+                return (i32)-1;
+            _regSize = (u32)XTMM_SIZE;
+            return v;
+            }
         if (s.byteAt((u32)0) != (u8)'r')
             return (i32)-1;
         u32 end = s.byteLength();
@@ -1448,6 +1457,8 @@ class X86Mn
                 return _out;
                 }
             }
+        if (mc == x86Unknown && encAmx(mn, a, b))
+            return _failed ? (Array*)0 : _out;
         encGroupA(mn, mc, a, b);
         if (_hit || _failed)
             return _failed ? (Array*)0 : _out;
@@ -2456,6 +2467,12 @@ class X86Mn
         evAdd(m, String.withCString("vpmulld"), (u32)1, (u32)2, (u32)1, (u32)0, (u32)$40, (u32)64);
         evAdd(m, String.withCString("vpmullq"), (u32)1, (u32)2, (u32)1, (u32)1, (u32)$40, (u32)64);
         // Packed FMA: reg = the destination (the addend for 231, a factor for 213).
+        // VNNI and BF16 dot products (the int8 and bf16 matmul kernels, #154).
+        evAdd(m, String.withCString("vpdpbusd"), (u32)1, (u32)2, (u32)1, (u32)0, (u32)$50, (u32)64);
+        evAdd(m, String.withCString("vpdpbusds"), (u32)1, (u32)2, (u32)1, (u32)0, (u32)$51, (u32)64);
+        evAdd(m, String.withCString("vpdpwssd"), (u32)1, (u32)2, (u32)1, (u32)0, (u32)$52, (u32)64);
+        evAdd(m, String.withCString("vdpbf16ps"), (u32)1, (u32)2, (u32)2, (u32)0, (u32)$52, (u32)64);
+        evAdd(m, String.withCString("vcvtne2ps2bf16"), (u32)1, (u32)2, (u32)3, (u32)0, (u32)$72, (u32)64);
         evAdd(m, String.withCString("vfmadd231ps"), (u32)1, (u32)2, (u32)1, (u32)0, (u32)$B8, (u32)64);
         evAdd(m, String.withCString("vfmadd231pd"), (u32)1, (u32)2, (u32)1, (u32)1, (u32)$B8, (u32)64);
         evAdd(m, String.withCString("vfmsub231ps"), (u32)1, (u32)2, (u32)1, (u32)0, (u32)$BA, (u32)64);
@@ -2823,6 +2840,102 @@ class X86Mn
     // vzeroupper; two-operand moves and broadcasts; vextract{i,f}128 (the
     // source in reg, the destination in r/m); the immediate shifts (the
     // DESTINATION in vvvv, the source in r/m). As the reference encodes them.
+    // ── AMX: the tile registers tmm0-7 and their instructions ──
+    // Every one is VEX.128.W0 in the 0F38 map, as clang writes them:
+    //   ldtilecfg m / sttilecfg m      NP / 66  49 /0
+    //   tilerelease                    NP 49 C0
+    //   tilezero tmm                   F2 49, reg = the tile, r/m = 000
+    //   tileloadd(t1) tmm, [b + i]     F2 / 66  4B, reg = the tile; the
+    //                                  index register is the row stride, so
+    //                                  the address always takes a SIB byte
+    //   tilestored [b + i], tmm        F3 4B, the same the other way
+    //   tdpb{ss,su,us,uu}d d, s1, s2   F2 / F3 / 66 / NP  5E
+    //   tdpbf16ps d, s1, s2            F3 5C
+    // In the dot products reg = d, r/m = s1 and vvvv = s2.
+    // The mnemonics are looked up by name, not in X86Mnemonic: an enum's
+    // members are u8 constants and that one is full (x86Xorps is 254).
+    static u32 amxKind(String* mn)
+        {
+        if (mn.byteLength() < (u32)7 || (mn.byteAt((u32)0) != (u8)'t' && mn.byteAt((u32)2) != (u8)'t'))
+            return (u32)0;
+        if (mn.equals(String.withCString("ldtilecfg"))) return (u32)1;
+        if (mn.equals(String.withCString("sttilecfg"))) return (u32)2;
+        if (mn.equals(String.withCString("tilerelease"))) return (u32)3;
+        if (mn.equals(String.withCString("tilezero"))) return (u32)4;
+        if (mn.equals(String.withCString("tileloadd"))) return (u32)5;
+        if (mn.equals(String.withCString("tileloaddt1"))) return (u32)6;
+        if (mn.equals(String.withCString("tilestored"))) return (u32)7;
+        if (mn.equals(String.withCString("tdpbssd"))) return (u32)8;
+        if (mn.equals(String.withCString("tdpbsud"))) return (u32)9;
+        if (mn.equals(String.withCString("tdpbusd"))) return (u32)10;
+        if (mn.equals(String.withCString("tdpbuud"))) return (u32)11;
+        if (mn.equals(String.withCString("tdpbf16ps"))) return (u32)12;
+        return (u32)0;
+        }
+
+    bool encAmx(String* mn, XOperand* a, XOperand* b)
+        {
+        u32 k = amxKind(mn);
+        if (k == (u32)0)
+            return false;
+        u32 n = _ops.count();
+        XOperand* c = n > (u32)2 ? (XOperand*)_ops.get((u32)2) : (XOperand*)0;
+        _hit = true;
+        if (k == (u32)3 && n == (u32)0)
+            {
+            e8((u32)$C4); e8((u32)$E2); e8((u32)$78); e8((u32)$49); e8((u32)$C0);
+            return true;
+            }
+        if ((k == (u32)1 || k == (u32)2) && n == (u32)1 && a.kind() == (u32)OP_MEM)
+            {
+            vexMem((u32)0, a, (u32)$0F, k == (u32)2 ? (u32)1 : (u32)0);
+            e8((u32)$49);
+            eModRM((u32)0, a);
+            return true;
+            }
+        if (k == (u32)4 && n == (u32)1 && a.size() == (u32)XTMM_SIZE)
+            {
+            eVex(a.reg(), (i32)0, (i32)0, (u32)2, (u32)$0F, (u32)0, (u32)3);
+            e8((u32)$49);
+            e8((u32)$C0 | (a.reg() << (u32)3));
+            return true;
+            }
+        bool load = k == (u32)5 || k == (u32)6;
+        if ((load || k == (u32)7) && n == (u32)2)
+            {
+            XOperand* t = load ? a : b;
+            XOperand* m = load ? b : a;
+            if (t.size() == (u32)XTMM_SIZE && m.kind() == (u32)OP_MEM && m.index() >= (i32)0)
+                {
+                vexMem(t.reg(), m, (u32)$0F, k == (u32)5 ? (u32)3 : k == (u32)6 ? (u32)1 : (u32)2);
+                e8((u32)$4B);
+                eModRM(t.reg(), m);
+                return true;
+                }
+            }
+        if (n == (u32)3 && a.size() == (u32)XTMM_SIZE && b.size() == (u32)XTMM_SIZE && c.size() == (u32)XTMM_SIZE)
+            {
+            u32 pp = k == (u32)8 ? (u32)3 : k == (u32)9 || k == (u32)12 ? (u32)2 : k == (u32)10 ? (u32)1 : (u32)0;
+            eVex(a.reg(), (i32)0, (i32)0, (u32)2, (u32)15 - c.reg(), (u32)0, pp);
+            e8(k == (u32)12 ? (u32)$5C : (u32)$5E);
+            e8((u32)$C0 | (a.reg() << (u32)3) | b.reg());
+            return true;
+            }
+        _hit = false;
+        return false;
+        }
+
+    // A VEX.128.W0 0F38-map prefix for an instruction whose r/m is the given
+    // memory operand.
+    void vexMem(u32 reg, XOperand* m, u32 vvvv, u32 pp)
+        {
+        i32 bb = m.rmReg();
+        i32 xx = m.index();
+        if (bb < (i32)0) bb = (i32)0;
+        if (xx < (i32)0) xx = (i32)0;
+        eVex(reg, xx, bb, (u32)2, vvvv, (u32)0, pp);
+        }
+
     bool encAvx(String* mn, u16 mc, XOperand* a, XOperand* b)
         {
         if (mn.byteLength() < (u32)2 || mn.byteAt((u32)0) != (u8)'v')

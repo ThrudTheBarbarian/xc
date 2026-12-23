@@ -13,6 +13,7 @@
 // The size an opmask register (k0-k7) parses to: no real operand is this wide,
 // so it cannot be mistaken for a GPR or a vector register.
 #define XK_SIZE 99
+#define XTMM_SIZE 98   // an AMX tile register (tmm0-7)
 
 typedef struct {
     enum { OpNone, OpReg, OpImm, OpMem } kind;
@@ -86,6 +87,8 @@ static BOOL parseReg(NSString *s, int *num, int *size, BOOL *needRex) {
         for (int i=0;i<32;i++) m[[NSString stringWithFormat:@"zmm%d", i]] = @[@(i), @64, @0];
         // k0-k7, the AVX-512 opmask registers, at a size no other operand has.
         for (int i=0;i<8;i++) m[[NSString stringWithFormat:@"k%d", i]] = @[@(i), @(XK_SIZE), @0];
+        // tmm0-7, the AMX tile registers, at a size no other operand has.
+        for (int i=0;i<8;i++) m[[NSString stringWithFormat:@"tmm%d", i]] = @[@(i), @(XTMM_SIZE), @0];
         T = m;
     });
     NSArray<NSNumber *> *e = T[[s lowercaseString]];
@@ -1031,6 +1034,70 @@ static BOOL namesHighZmm(NSString *s) {
     // vzeroupper; two-operand moves and broadcasts (VEX.vvvv = 1111);
     // vextract{i,f}128 (the source in reg, the destination in r/m); and the
     // immediate shifts (the DESTINATION in vvvv, the source in r/m).
+    // ── AMX: the tile registers tmm0-7 and their instructions ──
+    // Every one is VEX.128.W0 in the 0F38 map, as clang writes them:
+    //   ldtilecfg m / sttilecfg m      NP / 66  49 /0
+    //   tilerelease                    NP 49 C0
+    //   tilezero tmm                   F2 49, reg = the tile, r/m = 000
+    //   tileloadd(t1) tmm, [b + i]     F2 / 66  4B, reg = the tile; the
+    //                                  index register is the row stride, so
+    //                                  the address always takes a SIB byte
+    //   tilestored [b + i], tmm        F3 4B, the same the other way
+    //   tdpb{ss,su,us,uu}d d, s1, s2   F2 / F3 / 66 / NP  5E
+    //   tdpbf16ps d, s1, s2            F3 5C
+    // In the dot products reg = d, r/m = s1 and vvvv = s2. As the port.
+    {
+        static NSDictionary<NSString *, NSNumber *> *amx;
+        static dispatch_once_t amxOnce;
+        dispatch_once(&amxOnce, ^{
+            amx = @{ @"ldtilecfg":@0, @"sttilecfg":@1, @"tilerelease":@2, @"tilezero":@3, @"tileloadd":@4,
+                     @"tileloaddt1":@5, @"tilestored":@6, @"tdpbssd":@7, @"tdpbsud":@8, @"tdpbusd":@9,
+                     @"tdpbuud":@10, @"tdpbf16ps":@11 };
+        });
+        NSNumber *amxN = amx[mn];
+        if (amxN) {
+            int k = amxN.intValue;
+            const XOperand *c = opCount > 2 ? &opv[2] : NULL;
+            // VEX.128.W0, map 0F38: C4 [RXB 00010] [0 vvvv 0 pp].
+            void (^vex)(int, int, int, int, int) = ^(int r, int x, int b, int vvvv, int pp) {
+                r = r < 0 ? 0 : r; x = x < 0 ? 0 : x; b = b < 0 ? 0 : b;
+                emit8(out, 0xC4);
+                emit8(out, (uint8_t)(((r & 8) ? 0 : 0x80) | ((x & 8) ? 0 : 0x40) | ((b & 8) ? 0 : 0x20) | 2));
+                emit8(out, (uint8_t)((vvvv << 3) | pp));
+            };
+            if (k == 2 && opCount == 0) {
+                emit8(out, 0xC4); emit8(out, 0xE2); emit8(out, 0x78); emit8(out, 0x49); emit8(out, 0xC0);
+                CLEANUP(); return out;
+            }
+            if ((k == 0 || k == 1) && opCount == 1 && a->kind == OpMem) {
+                vex(0, a->index, a->base, 0x0F, k == 1 ? 1 : 0);
+                emit8(out, 0x49); emitModRM(out, 0, a);
+                CLEANUP(); return out;
+            }
+            if (k == 3 && opCount == 1 && a->size == XTMM_SIZE) {
+                vex(a->reg, 0, 0, 0x0F, 3);
+                emit8(out, 0x49); emit8(out, (uint8_t)(0xC0 | (a->reg << 3)));
+                CLEANUP(); return out;
+            }
+            if ((k == 4 || k == 5 || k == 6) && opCount == 2) {
+                const XOperand *t = k == 6 ? b : a, *mo = k == 6 ? a : b;
+                if (t->size == XTMM_SIZE && mo->kind == OpMem && mo->index >= 0) {
+                    vex(t->reg, mo->index, mo->base, 0x0F, k == 4 ? 3 : k == 5 ? 1 : 2);
+                    emit8(out, 0x4B); emitModRM(out, t->reg, mo);
+                    CLEANUP(); return out;
+                }
+            }
+            if (k >= 7 && opCount == 3 && a->size == XTMM_SIZE && b->size == XTMM_SIZE && c->size == XTMM_SIZE) {
+                int pp = k == 7 ? 3 : (k == 8 || k == 11) ? 2 : k == 9 ? 1 : 0;
+                vex(a->reg, 0, 0, 15 - c->reg, pp);
+                emit8(out, k == 11 ? 0x5C : 0x5E);
+                emit8(out, (uint8_t)(0xC0 | (a->reg << 3) | b->reg));
+                CLEANUP(); return out;
+            }
+            if (error) *error = xerr(@"x86-64: '%@' with these operands has no AMX form", mn);
+            CLEANUP(); return nil;
+        }
+    }
     // ── EVEX.512: AVX-512 forms (F, DQ, BW, VL) ──
     //
     // Any instruction with a zmm operand. Each entry: @[form, map, pp, W,
@@ -1089,6 +1156,9 @@ static BOOL namesHighZmm(NSString *s) {
                 @"vpmulld":@[@1,@2,@1,@0,@0x40,@64], @"vpmullq":@[@1,@2,@1,@1,@0x40,@64],
                 // Packed FMA: reg = the destination (the addend for 231, a
                 // factor for 213), vvvv and r/m the other two.
+                @"vpdpbusd":@[@1,@2,@1,@0,@0x50,@64], @"vpdpbusds":@[@1,@2,@1,@0,@0x51,@64],
+                @"vpdpwssd":@[@1,@2,@1,@0,@0x52,@64], @"vdpbf16ps":@[@1,@2,@2,@0,@0x52,@64],
+                @"vcvtne2ps2bf16":@[@1,@2,@3,@0,@0x72,@64],
                 @"vfmadd231ps":@[@1,@2,@1,@0,@0xB8,@64], @"vfmadd231pd":@[@1,@2,@1,@1,@0xB8,@64],
                 @"vfmsub231ps":@[@1,@2,@1,@0,@0xBA,@64], @"vfmsub231pd":@[@1,@2,@1,@1,@0xBA,@64],
                 @"vfnmadd231ps":@[@1,@2,@1,@0,@0xBC,@64], @"vfnmadd231pd":@[@1,@2,@1,@1,@0xBC,@64],

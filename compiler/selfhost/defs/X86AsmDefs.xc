@@ -14,3 +14,4 @@
 #define OP_MEM 2
 #define OP_IMM 3
 #define XK_SIZE 99
+#define XTMM_SIZE 98 // an AMX tile register (tmm0-7), at a size no other operand has
