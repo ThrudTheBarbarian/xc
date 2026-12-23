@@ -9,7 +9,7 @@
 // reset() giving the same logits again, and a single-file text-only
 // checkpoint (prefix model., tied embeddings absent: lm_head present).
 // Files go in tmp/qwen35/ (ignored by git) and are overwritten on every run.
-//xtc-na: xt6502, m68k — a tensor value is wider than the 16 bytes xt6502 returns by value; on the ST the tiny model at -O0 runs past the simulator's two billion instructions
+//xtc-na: xt6502, m68k, arm9 — a tensor value is wider than the 16 bytes xt6502 returns by value; on the ST the tiny model at -O0 runs past the simulator's two billion instructions; arm9 has no network, and Qwen35 loads its weights through Bundle's URL fetch
 #import "Stdio.xc"
 #import "Qwen35.xc"
 

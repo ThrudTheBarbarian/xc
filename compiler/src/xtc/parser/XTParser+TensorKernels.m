@@ -793,8 +793,12 @@ static NSString* XTKMatmulSource(NSString* e, NSUInteger goal)
       return [NSString stringWithFormat:@"_xt_mxk_d((u32)rb[z%@], sd, %ld)", sfx, (long)dcode];
     };
     NSString* dtype = dmx ? @"mx" : de ?: @"";
-    // The value's type, from a walk of the tree.
-    XTKGen g = { tk, kind, elem, rank, start, 0, R, de ?: @"", 4, NO, @"", dread(@""), dtype };
+    // The value's type, from a walk of the tree. XTKGen's strings are
+    // unretained, so dread's result is held in a local for as long as the
+    // walk reads it (a temporary would be released when the initializer
+    // ends).
+    NSString* dr0 = dread(@"");
+    XTKGen g = { tk, kind, elem, rank, start, 0, R, de ?: @"", 4, NO, @"", dr0, dtype };
     NSString* vt = nil;
     (void)XTKExpr(&g, &vt);
     if (!de)
@@ -806,7 +810,8 @@ static NSString* XTKMatmulSource(NSString* e, NSUInteger goal)
     // integers, which f32 does not hold).
     NSString* VT = [@[ @"f64", @"i32", @"u32", @"i64", @"u64" ] containsObject:vt] && !dtile ? @"f64" : @"f32";
     NSString* (^value)(NSString*, NSString*) = ^NSString*(NSString* sfx, NSString* to) {
-      XTKGen gv = { tk, kind, elem, rank, start, 0, R, de, 4, NO, sfx, dread(sfx), dtype };
+      NSString* dr = dread(sfx);
+      XTKGen gv = { tk, kind, elem, rank, start, 0, R, de, 4, NO, sfx, dr, dtype };
       NSString* t = nil;
       NSString* v = XTKExpr(&gv, &t);
       return XTKAs(v, t, to);
