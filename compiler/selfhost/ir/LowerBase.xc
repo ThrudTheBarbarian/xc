@@ -7716,6 +7716,10 @@ class ClassInfo
         // call (below) can be the source of a tuple here.
         bool tupleWanted = _tupleWanted;
         _tupleWanted = false;
+        // `declassify(e)` (#1605): e's value, unchanged; it only stops being
+        // secret to the compile-time checks. As the reference.
+        if (n.sym() != 0 && n.sym().equals(String.withCString("__intrinsic_declassify")))
+            return n.kidCount() == (u32)1 ? lowerExpr(n.kid((u32)0)) : (IRValue*)0;
         if (n.sym() != 0 && n.sym().hasPrefix(String.withCString("__intrinsic_va_")))
             return lowerVaIntrinsic(n, n.sym());
         // `bank(type, idx)` is a raw pointer to byte 0 of a window in a given

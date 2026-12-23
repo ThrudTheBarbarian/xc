@@ -52,7 +52,8 @@ i32 main(void)
         else
             kept++;
     }
-    Stdio.printf("wipe: %u zeroed, %u kept, edges %u %u\n", zero, kept, (u32)buf[3], (u32)buf[12]);
+    Stdio.printf("wipe: %u zeroed, %u kept, edges %u %u\n", zero, kept, declassify((u32)buf[3]),
+                 declassify((u32)buf[12]));
 
     u8 a[8];
     u8 b[8];
@@ -73,6 +74,6 @@ i32 main(void)
     Vault* v = new Vault();
     v.fill(5);
     u32 secret = mix(gPin, v.sum());
-    Stdio.printf("mix %u\n", secret);
+    Stdio.printf("mix %u\n", declassify(secret));
     return 0;
 }

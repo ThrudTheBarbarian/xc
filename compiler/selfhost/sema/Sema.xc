@@ -41,6 +41,13 @@ class Sema
     Map* _importedFrom; // class name -> the library whose interface declared it (#1697), or null
     Set* _fwdClasses;   // names a `class X;` forward-declares in the unit (#1755), or null
     Map* _fwdFiles;     // forward-declared name -> the X.xc on the include path, if any (#1755)
+    // `secret:`'s compile-time rules (#1605): see checkSecrets.
+    Map* _secDecls;     // mangled name -> flags (1 secret result, 2 varargs, 4 forwards)
+    Map* _secFields;    // "Class.field" -> "1", the secret fields
+    Map* _secParents;   // class -> its parent
+    Map* _secGlobals;   // name -> "1", the secret globals
+    Array* _secScopes;  // of Map (name -> "1" secret / "0" not); innermost last
+    String* _secClass;  // the class whose methods are walked, or 0
     Map* _fmtWrappers;  // function name or `Class.method` -> its format index (see fmtWrapperIndex)
     Map* _protocols;    // protocol name -> ProtocolDecl node
     Array* _classDecls; // EVERY class/protocol declaration node, duplicates
@@ -168,6 +175,12 @@ class Sema
         {
         _classes = new Map();
         _fmtWrappers = new Map();
+        _secDecls = new Map();
+        _secFields = new Map();
+        _secParents = new Map();
+        _secGlobals = new Map();
+        _secScopes = new Array();
+        _secClass = (String*)0;
         _protocols = new Map();
         _classDecls = new Array();
         _functions = new Map();
@@ -1885,6 +1898,7 @@ class Sema
         typeProgram(program);
         checkCloaked();
         checkRetainCycles(program);
+        checkSecrets(program);
         }
 
     // ── retain cycles ───────────────────────────────────────────────────
@@ -8891,6 +8905,18 @@ class Sema
         // container takes ownership without inline asm.
         else if (_isOp(nm, "__arc_retain") || _isOp(nm, "__arc_release"))
             ty = String.withCString("void");
+        // `declassify(e)` (#1605): e's value, no longer secret; typed as its
+        // argument. As the reference.
+        else if (_isOp(nm, "declassify"))
+            {
+            if (n.kidCount() != (u32)1)
+                {
+                _errorAt(String.withCString("'declassify' takes exactly one argument, the value to declassify"), n);
+                ty = String.withCString("void");
+                }
+            else
+                ty = n.kid((u32)0).ty() != 0 ? n.kid((u32)0).ty() : String.withCString("void");
+            }
         // `bank(n, addr)` yields a RAW pointer — the bank byte is part of it,
         // so it is not an ordinary `u8@`.
         else if (_isOp(nm, "bank"))
@@ -11592,6 +11618,395 @@ class Sema
             i = i + (u32)1;
             }
         return i == s.byteLength();
+        }
+
+    // ── secret: (#1605, part 4) ─────────────────────────────────────────
+    // The compile-time rules, after the rest of sema, with scopes of their
+    // own. An expression is SECRET when it reads a `secret:` declaration
+    // (local, parameter, global, an object's field), calls a function or
+    // method whose result is `secret:`, calls a method that returns a value
+    // on a secret receiver, or is computed from a secret operand. A local
+    // given a secret value is tainted for the rest of its scope.
+    // `declassify(e)` is never secret. A secret argument to a formatter is
+    // an error. Taint is monotonic, in walk order. As the reference
+    // (XTSemanticAnalyzer+Secret.m), diagnostic for diagnostic.
+    u32 secDeclFlags(Node* d)
+        {
+        u32 f = (u32)0;
+        if (d.hasSrc((u32)SRC_SECRET)) f = f | (u32)1;
+        if (d.hasFlag((u32)NF_VARARGS)) f = f | (u32)2;
+        if (d.hasFlag((u32)NF_VAFWD)) f = f | (u32)4;
+        return f;
+        }
+
+    void secCollect(Node* program)
+        {
+        for (u32 i = (u32)0; i < program.kidCount(); i = i + (u32)1)
+            {
+            Node* d = program.kid(i);
+            if (d.kind() == (u16)nkFunctionDecl)
+                {
+                if (d.sym() != 0)
+                    _secDecls.set((Hashable*)d.sym(), (Object*)String.withU32(secDeclFlags(d)));
+                }
+            else if (d.kind() == (u16)nkVariableDecl)
+                {
+                if (d.hasSrc((u32)SRC_SECRET) && d.name() != 0)
+                    _secGlobals.set((Hashable*)d.name(), (Object*)String.withCString("1"));
+                }
+            else if (d.kind() == (u16)nkClassDecl && d.name() != 0)
+                {
+                if (d.op() != 0 && !_isOp(d.op(), "-") && d.op().byteLength() > (u32)0)
+                    _secParents.set((Hashable*)d.name(), (Object*)d.op());
+                for (u32 j = (u32)0; j < d.kidCount(); j = j + (u32)1)
+                    {
+                    Node* m = d.kid(j);
+                    if (m.kind() == (u16)nkVariableDecl && m.hasSrc((u32)SRC_SECRET) && m.name() != 0)
+                        {
+                        String* key = String.withString(d.name());
+                        key.appendCString(".");
+                        key.append(m.name());
+                        _secFields.set((Hashable*)key, (Object*)String.withCString("1"));
+                        }
+                    else if (m.kind() == (u16)nkMethodDecl && m.sym() != 0)
+                        _secDecls.set((Hashable*)m.sym(), (Object*)String.withU32(secDeclFlags(m)));
+                    }
+                }
+            }
+        }
+
+    void secDefine(String* name, bool secret)
+        {
+        if (name == 0 || _secScopes.count() == (u32)0)
+            return;
+        Map* top = (Map*)_secScopes.get(_secScopes.count() - (u32)1);
+        top.set((Hashable*)name, (Object*)String.withCString(secret ? "1" : "0"));
+        }
+
+    Map* secScopeHolding(String* name)
+        {
+        u32 i = _secScopes.count();
+        while (i > (u32)0)
+            {
+            i = i - (u32)1;
+            Map* sc = (Map*)_secScopes.get(i);
+            if (sc.get((Hashable*)name) != 0)
+                return sc;
+            }
+        return (Map*)0;
+        }
+
+    bool secFieldIn(String* field, String* cls)
+        {
+        u32 guard = (u32)0;
+        while (cls != 0 && guard < (u32)64)
+            {
+            guard = guard + (u32)1;
+            String* key = String.withString(cls);
+            key.appendCString(".");
+            key.append(field);
+            if (_secFields.get((Hashable*)key) != 0)
+                return true;
+            cls = (String*)_secParents.get((Hashable*)cls);
+            }
+        return false;
+        }
+
+    bool secName(String* name)
+        {
+        if (name == 0)
+            return false;
+        Map* sc = secScopeHolding(name);
+        if (sc != 0)
+            return _isOp((String*)sc.get((Hashable*)name), "1");
+        if (secFieldIn(name, _secClass))
+            return true;
+        return _secGlobals.get((Hashable*)name) != 0;
+        }
+
+    // The class an expression's value is an object (or a pointer to one) of.
+    String* secClassOf(String* ty)
+        {
+        if (ty == 0)
+            return (String*)0;
+        String* t = ty;
+        u32 colon = t.lastIndexOfByte((u8)':');
+        if (colon != String.notFound())
+            t = t.substringBytes(colon + (u32)1, t.byteLength() - (colon + (u32)1));
+        if (t.byteLength() > (u32)0)
+            {
+            u8 last = t.byteAt(t.byteLength() - (u32)1);
+            if (last == (u8)'*' || last == (u8)'@')
+                t = t.substringBytes((u32)0, t.byteLength() - (u32)1);
+            }
+        return t;
+        }
+
+    // The operands as written: an operator's rewrite is not one of them.
+    Array* secOperands(Node* e)
+        {
+        Array* k = new Array();
+        u16 kd = e.kind();
+        u32 shown = e.kidCount();
+        if (kd == (u16)nkCall || kd == (u16)nkMethodCall)
+            {
+            if ((u32)e.num() + (u32)1 < shown)
+                shown = (u32)e.num() + (u32)1;
+            }
+        else if (kd == (u16)nkMember)
+            {
+            if (shown > (u32)1)
+                shown = (u32)1;
+            }
+        else if (kd == (u16)nkAssign)
+            {
+            if (shown > (u32)2)
+                shown = (u32)2;
+            }
+        else if (e.hasFlag((u32)NF_OPCALL) && shown > (u32)0)
+            shown = shown - (u32)1;
+        for (u32 i = (u32)0; i < shown; i = i + (u32)1)
+            if (e.kid(i) != 0)
+                k.add((Object*)e.kid(i));
+        return k;
+        }
+
+    u32 secFlagsOf(String* sym)
+        {
+        if (sym == 0)
+            return (u32)0;
+        String* f = (String*)_secDecls.get((Hashable*)sym);
+        return (f == 0 || f.byteLength() == (u32)0) ? (u32)0 : (u32)(f.byteAt((u32)0) - (u8)'0');
+        }
+
+    bool secExpr(Node* e)
+        {
+        if (e == 0)
+            return false;
+        u16 kd = e.kind();
+        if (kd == (u16)nkIdent)
+            return secName(e.name());
+        if (kd == (u16)nkMember)
+            return (e.kidCount() > (u32)0 && secExpr(e.kid((u32)0))) ||
+                   (e.kidCount() > (u32)0 && secFieldIn(e.name(), secClassOf(e.kid((u32)0).ty())));
+        if (kd == (u16)nkCall)
+            {
+            if (e.sym() != 0 && _isOp(e.sym(), "__intrinsic_declassify"))
+                return false;
+            return (secFlagsOf(e.sym()) & (u32)1) != (u32)0;
+            }
+        if (kd == (u16)nkMethodCall)
+            {
+            if ((secFlagsOf(e.sym()) & (u32)1) != (u32)0)
+                return true;
+            return e.ty() != 0 && !_isOp(e.ty(), "void") && e.kidCount() > (u32)0 && secExpr(e.kid((u32)0));
+            }
+        if (kd == (u16)nkAssign)
+            return e.kidCount() > (u32)1 && secExpr(e.kid((u32)1));
+        if (kd == (u16)nkNew || kd == (u16)nkSizeof)
+            return false;
+        if (kd != (u16)nkBinary && kd != (u16)nkUnary && kd != (u16)nkPostfix && kd != (u16)nkCast &&
+            kd != (u16)nkTernary && kd != (u16)nkSubscript && kd != (u16)nkSlice && kd != (u16)nkRange)
+            return false;
+        Array* ops = secOperands(e);
+        for (u32 i = (u32)0; i < ops.count(); i = i + (u32)1)
+            if (secExpr((Node*)ops.get(i)))
+                return true;
+        return false;
+        }
+
+    void secTaint(Node* target)
+        {
+        if (target == 0 || target.kind() != (u16)nkIdent || target.name() == 0)
+            return;
+        Map* sc = secScopeHolding(target.name());
+        if (sc != 0)
+            sc.set((Hashable*)target.name(), (Object*)String.withCString("1"));
+        }
+
+    bool secIsFormatterName(String* n)
+        {
+        return _isOp(n, "printf") || _isOp(n, "printfAt") || _isOp(n, "withFormat") ||
+               _isOp(n, "appendFormat") || _isOp(n, "error") || _isOp(n, "warning") || _isOp(n, "info");
+        }
+
+    // `first` is the index of the first argument among the call's kids.
+    void secCheckFormatter(Node* c, u32 first)
+        {
+        if (c.name() == 0 || c.sym() == 0)
+            return;
+        u32 f = secFlagsOf(c.sym());
+        if ((f & (u32)2) == (u32)0 || !(secIsFormatterName(c.name()) || (f & (u32)4) != (u32)0))
+            return;
+        for (u32 i = (u32)0; i < (u32)c.num() && first + i < c.kidCount(); i = i + (u32)1)
+            {
+            Node* a = c.kid(first + i);
+            if (secExpr(a))
+                {
+                // A promotion the format check wrapped round the argument has
+                // no place of its own: report the argument as written.
+                while (a.line() == (u32)0 && a.kidCount() > (u32)0)
+                    a = a.kid((u32)0);
+                String* m = String.withCString("a secret value is formatted (argument ");
+                m.append(String.withU32(i + (u32)1));
+                m.appendCString(" of '");
+                m.append(c.name());
+                m.appendCString("'); write declassify(...) around it if it is meant to be seen");
+                _errorAt(m, a);
+                }
+            }
+        }
+
+    void secPush(void)
+        {
+        _secScopes.add((Object*)new Map());
+        }
+    void secPop(void)
+        {
+        if (_secScopes.count() > (u32)0)
+            _secScopes.removeLast();
+        }
+
+    void secScanKids(Node* n, u32 from)
+        {
+        for (u32 i = from; i < n.kidCount(); i = i + (u32)1)
+            secScan(n.kid(i));
+        }
+
+    void secScan(Node* n)
+        {
+        if (n == 0)
+            return;
+        u16 kd = n.kind();
+        if (kd == (u16)nkSizeof || kd == (u16)nkAsmBlock || kd == (u16)nkAsmLine)
+            return;
+        if (kd == (u16)nkBlock)
+            {
+            secPush();
+            secScanKids(n, (u32)0);
+            secPop();
+            return;
+            }
+        if (kd == (u16)nkVariableDecl)
+            {
+            secScanKids(n, (u32)0);
+            bool s = n.hasSrc((u32)SRC_SECRET);
+            for (u32 i = (u32)0; i < n.kidCount(); i = i + (u32)1)
+                s = s || secExpr(n.kid(i));
+            secDefine(n.name(), s);
+            return;
+            }
+        if (kd == (u16)nkForCStyle)
+            {
+            secPush();
+            secScanKids(n, (u32)0);
+            secPop();
+            return;
+            }
+        if (kd == (u16)nkForIn && n.kidCount() == (u32)3)
+            {
+            secScan(n.kid((u32)1));
+            secPush();
+            secDefine(n.kid((u32)0).name(), secExpr(n.kid((u32)1)));
+            secScan(n.kid((u32)2));
+            secPop();
+            return;
+            }
+        if (kd == (u16)nkCase)
+            {
+            secPush();
+            secScanKids(n, (u32)0);
+            secPop();
+            return;
+            }
+        if (kd == (u16)nkCatch)
+            {
+            secPush();
+            secDefine(n.name(), false);
+            secScanKids(n, (u32)0);
+            secPop();
+            return;
+            }
+        if (kd == (u16)nkTupleAssign && n.kidCount() > (u32)0)
+            {
+            u32 last = n.kidCount() - (u32)1;
+            for (u32 i = (u32)0; i < last; i = i + (u32)1)
+                if (n.kid(i).kind() != (u16)nkVariableDecl)
+                    secScan(n.kid(i));
+            secScan(n.kid(last));
+            bool s = secExpr(n.kid(last));
+            for (u32 i = (u32)0; i < last; i = i + (u32)1)
+                {
+                Node* x = n.kid(i);
+                if (x.kind() == (u16)nkVariableDecl)
+                    secDefine(x.name(), s || x.hasSrc((u32)SRC_SECRET));
+                else if (s)
+                    secTaint(x);
+                }
+            return;
+            }
+        if (kd == (u16)nkBinary || kd == (u16)nkUnary || kd == (u16)nkPostfix || kd == (u16)nkCast ||
+            kd == (u16)nkTernary || kd == (u16)nkSubscript || kd == (u16)nkSlice || kd == (u16)nkRange ||
+            kd == (u16)nkMember || kd == (u16)nkAssign || kd == (u16)nkCall || kd == (u16)nkMethodCall ||
+            kd == (u16)nkNew)
+            {
+            Array* ops = secOperands(n);
+            for (u32 i = (u32)0; i < ops.count(); i = i + (u32)1)
+                secScan((Node*)ops.get(i));
+            if (kd == (u16)nkAssign)
+                {
+                if (n.kidCount() > (u32)1 && secExpr(n.kid((u32)1)))
+                    secTaint(n.kid((u32)0));
+                }
+            else if (kd == (u16)nkCall)
+                secCheckFormatter(n, (u32)0);
+            else if (kd == (u16)nkMethodCall)
+                {
+                if (!(n.name() != 0 && _isOp(n.name(), "appendFormat") && n.kidCount() > (u32)0 && secExpr(n.kid((u32)0))))
+                    secCheckFormatter(n, (u32)1);
+                }
+            return;
+            }
+        // Any other statement: its parts, in order.
+        secScanKids(n, (u32)0);
+        }
+
+    void secBody(Node* d)
+        {
+        Node* body = (Node*)0;
+        for (u32 i = (u32)0; i < d.kidCount(); i = i + (u32)1)
+            if (d.kid(i).kind() == (u16)nkBlock)
+                body = d.kid(i);
+        if (body == 0)
+            return;
+        secPush();
+        for (u32 i = (u32)0; i < d.kidCount(); i = i + (u32)1)
+            if (d.kid(i).kind() == (u16)nkParam)
+                secDefine(d.kid(i).name(), d.kid(i).hasSrc((u32)SRC_SECRET));
+        secScan(body);
+        secPop();
+        }
+
+    void checkSecrets(Node* program)
+        {
+        secCollect(program);
+        for (u32 i = (u32)0; i < program.kidCount(); i = i + (u32)1)
+            {
+            Node* d = program.kid(i);
+            if (d.kind() == (u16)nkFunctionDecl)
+                {
+                _secClass = (String*)0;
+                secBody(d);
+                }
+            else if (d.kind() == (u16)nkClassDecl)
+                {
+                _secClass = d.name();
+                for (u32 j = (u32)0; j < d.kidCount(); j = j + (u32)1)
+                    if (d.kid(j).kind() == (u16)nkMethodDecl)
+                        secBody(d.kid(j));
+                _secClass = (String*)0;
+                }
+            }
         }
 
     // ── Scopes ──────────────────────────────────────────────────────────

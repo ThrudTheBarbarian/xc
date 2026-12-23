@@ -2448,6 +2448,21 @@ static NSInteger xtIntWidth(XTType* t)
     // type-erased `pointer` slots ARC can't see.
     if ([self resolveArcIntrinsic:node])
         return;
+    // `declassify(e)` (#1605): e's value, no longer secret. A builtin, typed
+    // as its argument; lowering emits the argument itself. As the port.
+    if ([node.calleeName isEqualToString:@"declassify"])
+        {
+        node.resolvedMangledName = @"__intrinsic_declassify";
+        if (node.arguments.count != 1)
+            {
+            [self.diagnostics emitError:@"'declassify' takes exactly one argument, the value to declassify"
+                                     at:node.location];
+            node.resolvedType = [XTType voidType];
+            return;
+            }
+        node.resolvedType = node.arguments.firstObject.resolvedType ?: [XTType voidType];
+        return;
+        }
     // Same shape for the `bank(BANK_TYPE, idx)` builtin: a name-
     // matched intrinsic that returns a 3-byte raw bank pointer.
     // Codegen handles the target-banking gate (it has the memory

@@ -27,7 +27,9 @@ for XC in $XCS; do
         sys=(); [ $t = arm9 ] && [ -n "$A9SR" ] && sys=(-L "$A9SR")
         "$XC" -q -O3 -A $t -H . ${sys[@]+"${sys[@]}"} -S -o "$out" $F > "$W/b" 2>&1 || { FAIL "$C $t: does not build"; head -3 "$W/b"; continue; }
         # bl (arm64, arm9), call (x86-64, win64, wasm32), jsr (m68k), JSR (xt6502).
-        n=$(grep -ciE '^[[:space:]]*(bl|call|jsr)[[:space:]]+[_$]*Memory\$wipe[[:space:]]*$' "$out")
+        # On xt6502 a call into another code bank loads the target's address
+        # for the trampoline instead: `LDA #<_Memory$wipe`, once per call.
+        n=$(grep -ciE '^[[:space:]]*((bl|call|jsr)[[:space:]]+[_$]*Memory\$wipe|LDA #<_Memory\$wipe)[[:space:]]*$' "$out")
         [ "$n" = 7 ] || FAIL "$C $t: $n calls of Memory.wipe at -O3, not 7"
     done
 done
