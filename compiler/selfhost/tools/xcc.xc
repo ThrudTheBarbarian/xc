@@ -11290,6 +11290,10 @@ u32 applyOption(DriverOptions* d, u32 id, String* a, u32 i, u32 argc)
         d.setEmitLib(true);
         o.setEmitIface(true);
         o.setLibraryBuild(true);
+        // …and exports its standard-library state, as --emit-lib's, and takes
+        // libRuntime as an import, binding to the copy its host binds to (#1696).
+        o.setEmitLib(true);
+        o.setBundle(true);
         return (u32)2;
     }
     // --property k=v / --setting k=v: the bundle's developer properties.

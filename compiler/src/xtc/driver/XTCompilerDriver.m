@@ -638,9 +638,6 @@ static NSArray<NSString*>* stdOwnNames(NSArray<NSString*>* imports, NSSet<NSStri
             return NO;
             }
         }
-    // Before lowering: the decision alone; the state is marked after it.
-    if (!mod)
-        return YES;
     NSSet<NSString*>* boundStateNames = bound.count ? stdStateNamesIn(ast, bound) : [NSSet set];
     // …and the error in flight (#1438): a throw in the library sets it, and
     // the client's call tests it after the call.
@@ -703,6 +700,17 @@ static NSArray<NSString*>* stdOwnNames(NSArray<NSString*>* imports, NSSet<NSStri
                 [provFiles addObject:p];
             }
         exportNames = [exportNames setByAddingObjectsFromSet:stdStateNamesIn(ast, provFiles)];
+        }
+    // Before lowering: the decision, and the state it shares with another
+    // image, whose static-init guards the lowering gives the threaded
+    // protocol (#1696). The state is marked after it.
+    if (!mod)
+        {
+        // On the targets that share state so far (arm64 macOS, iOS). As the port.
+        BOOL shares = [_options.effectiveTarget.cpu isEqualToString:@"arm64"]
+            && ([_options.effectiveTarget.os isEqualToString:@"macos"] || [_options.effectiveTarget.os isEqualToString:@"ios"]);
+        [XTIRLowering setSharedStatics:shares ? [boundStateNames setByAddingObjectsFromSet:exportNames] : nil];
+        return YES;
         }
     // A library exports its public globals (#1635), the ones its interface
     // records: a zero-initialised one too, which is otherwise a common symbol
@@ -2291,7 +2299,13 @@ static NSString* libraryAbiId(NSString* output)
     else if (_options.runtimeLibFile.length)
         {
         pp.libraryPaths = [pp.libraryPaths arrayByAddingObject:_options.runtimeLibFile.stringByDeletingLastPathComponent];
-        pp.runtimeOffer = [NSSet setWithArray:[pp providesOfLibrary:_options.runtimeLibFile]];
+        NSArray* offer = [pp providesOfLibrary:_options.runtimeLibFile] ?: @[];
+        // A program that loads plugins takes libRuntime as an import at its
+        // Plugin.xc, on the targets that share state (#1696). As the port.
+        if (!_options.emitLib && [_options.effectiveTarget.cpu isEqualToString:@"arm64"]
+            && ([_options.effectiveTarget.os isEqualToString:@"macos"] || [_options.effectiveTarget.os isEqualToString:@"ios"]))
+            offer = [offer arrayByAddingObject:@"Plugin.xc"];
+        pp.runtimeOffer = [NSSet setWithArray:offer];
         }
     // An xc library provides the standard-library files it carries beyond
     // those it takes from libRuntime or another library, as libRuntime its

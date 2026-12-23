@@ -686,6 +686,10 @@ static XTIRType* XTCPackCarrierType(void)
 // instruction stream. Ungated this would re-baseline every differential and tax
 // xt6502/m68k for a race those targets cannot have.
 static int sThreadSafeStatics = -1;
+// The state this unit shares with another image (#1696): its classes'
+// static-init guards take the threaded protocol, as the other images'. As the
+// port's setSharedStatics.
+static NSSet<NSString*>* sSharedStatics;
 static BOOL sPureProgram = NO;
 
 // Does this program declare the thread-spawn primitive? `Thread.xc` declares
@@ -828,6 +832,11 @@ static void setDbgLocFromNode(XTASTNode* node)
     [XTIRDbgLoc setCurrent:[[XTIRDbgLoc alloc] initWithFileId:file
                                                          line:(uint32_t)loc.line
                                                        column:(uint32_t)loc.column]];
+    }
+
++ (void)setSharedStatics:(nullable NSSet<NSString*>*)names
+    {
+    sSharedStatics = [names copy];
     }
 
 + (void)setThreadSafeStatics:(int)mode
@@ -25417,7 +25426,9 @@ static void xtCollectAsmIdentifiers(NSString* line, NSMutableSet<NSString*>* out
     // Threaded: the flag is tri-state and DONE is 2, so the fast path tests
     // `!= 2` — the same load / compare / branch, one immediate different.
     // 0 = untouched, 1 = an init is in flight, 2 = complete.
-    BOOL safeOnce = self.threadSafeStatics;
+    // …and always for a guard shared with another image (#1696). As the port.
+    BOOL safeOnce = self.threadSafeStatics
+                    || [sSharedStatics containsObject:[@"__sinit_" stringByAppendingString:recvCi.className]];
     int doneVal = safeOnce ? 2 : 0;
 
     // flagPtr = &__sinit_<C>; flagVal = *flagPtr; cond = (flagVal <cmp> doneVal)

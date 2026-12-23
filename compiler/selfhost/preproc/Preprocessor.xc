@@ -147,6 +147,7 @@ class IfFrame
     Set* _runtimeOffer;   // of String@ — what the target's prebuilt libRuntime provides, before it is taken
     bool _runtimeAllStd;  // building libRuntimeSupport (#278) or an xc library (#1695): every standard-library file is a member
     String* _runtimeName; // the prebuilt runtime library a program takes: Runtime, or RuntimeSupport
+    bool _takeRuntimeFirst; // a plugin bundle: import it before anything else (#1696)
     bool _runtimeTaken;   // …and whether this unit has imported it (at the first file it provides)
     callback _providesOf Array*(String* lib);
     // Each standard-library file's name within its directory -> both of its
@@ -781,6 +782,10 @@ class IfFrame
     // what it provides. It is imported where the unit first imports one of
     // those files — a par block's Par.xc, auto or written — and a unit that
     // never does neither reads its interface nor links it.
+    void setTakeRuntimeFirst(bool b)
+        {
+        _takeRuntimeFirst = b;
+        }
     void offerRuntime(Array* names)
         {
         for (u32 i = (u32)0; names != (Array*)0 && i < names.count(); i = i + (u32)1)
@@ -1098,6 +1103,19 @@ class IfFrame
         {
         Array* sp = (Array*)_stdSpellings.get((Hashable*)name);
         return sp == (Array*)0 ? new Array() : sp;
+        }
+    // …and of one this library build compiles as its own (#1695): every
+    // spelling of the file, read either way, so state bound to a library that
+    // carries it is matched however the unit read it (#1696).
+    Array* allSpellingsOf(String* name)
+        {
+        Array* out = new Array();
+        out.addAll(spellingsOf(name));
+        Array* keys = _runtimeNames.allKeys();
+        for (u32 i = (u32)0; i < keys.count(); i = i + (u32)1)
+            if (((String*)_runtimeNames.get((Hashable*)keys.get(i))).equals(name))
+                out.add(keys.get(i));
+        return out;
         }
     Array* stdlibDirs(void)
         {
@@ -1449,6 +1467,17 @@ class IfFrame
             _inPrelude = true;
             handleInclude(d, filename, (u32)0, output, true);
             _inPrelude = savedInPrelude;
+            output.appendFormat("#line 1 \"%s\"\n", filename.cString());
+            }
+        // A plugin bundle takes libRuntime first (#1696), at the head of the
+        // entry file, as a program takes it at the first file it provides.
+        if (_takeRuntimeFirst && !_runtimeTaken && _runtimeName != (String*)0 && _sourceDepth == (u32)1)
+            {
+            _runtimeTaken = true;
+            String* imp = String.withCString("import <");
+            imp.append(_runtimeName);
+            imp.appendCString(">");
+            handleInclude(imp, filename, (u32)0, output, true);
             output.appendFormat("#line 1 \"%s\"\n", filename.cString());
             }
         // The auto-import, once, at the head of the entry file (cleared first:

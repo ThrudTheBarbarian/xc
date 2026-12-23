@@ -70,6 +70,9 @@ NS_ASSUME_NONNULL_BEGIN
 |* before, so the corpus and the self-hosting differentials do not move.
 \****************************************************************************/
 + (void)setThreadSafeStatics:(int)mode;
+// The state this unit shares with another image (#1696): its classes'
+// static-init guards take the threaded protocol.
++ (void)setSharedStatics:(nullable NSSet<NSString*>*)names;
 // An executable of xc alone that imports no library but xcc's runtime (#15):
 // main's prologue calls Par.markPure when the program has it.
 + (void)setPureProgram:(BOOL)on;

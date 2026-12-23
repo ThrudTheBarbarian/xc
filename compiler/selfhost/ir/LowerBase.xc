@@ -492,6 +492,16 @@ class ClassInfo
     bool _largeData;  // x86-64 Linux: a global array may pass 4 GB (#646)
     bool _dbgPin;           // -g pins each plain local in a slot for the debugger; IR Propose's report keeps lines but not that
     bool _threadSafeStatics;
+    // The state this unit shares with another image (#1696): bound to a
+    // library's copy, or exported for others to bind to. A class whose
+    // static-init guard is among it takes the threaded protocol whatever this
+    // unit does with threads, as the other images do: the single-threaded one
+    // marks a run class 1, which the threaded one reads as "in flight".
+    Set* _sharedStatics;
+    void setSharedStatics(Set* s)
+        {
+        _sharedStatics = s;
+        }
     // Classes whose name function the driver generated (`_xtc_cname_<C>`,
     // runtime class names): class name -> itself. Their itable carries the
     // name pair (buildItable).
@@ -21261,7 +21271,9 @@ class ClassInfo
         // is tri-state and DONE is 2, so the fast path tests `!= 2` — the same
         // load / compare / branch, one immediate different. 0 = untouched,
         // 1 = an init is in flight, 2 = complete.
-        bool safeOnce = _threadSafeStatics;
+        String* flagName = String.withCString("__sinit_");
+        flagName.append(ci.name());
+        bool safeOnce = _threadSafeStatics || (_sharedStatics != (Set*)0 && _sharedStatics.contains((Hashable*)flagName));
         i32 doneVal = safeOnce ? (i32)2 : (i32)0;
 
         String* u8Ptr = ptrTo(String.withCString("U8"));

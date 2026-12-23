@@ -249,7 +249,7 @@ for lto in "" -flto; do
         esac
         [ -e "$d/objprog-$A.exe" ] && bad "win64: $A wrote a program it refused"
         # The library as each compiler recorded it for -L . (one keeps "./").
-        out=${out//.\/libOrLib/libOrLib}
+        out=${out//.\/lib/lib}
         [ -z "$first" ] && first=$out || [ "$out" = "$first" ] || bad "win64: the two compilers refuse a ${lto:-plain} object link in different words"
     done
 done

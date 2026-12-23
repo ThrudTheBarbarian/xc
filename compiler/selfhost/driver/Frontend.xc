@@ -340,6 +340,16 @@ class FeOptions
         {
         return _emitLib;
         }
+    // A plugin bundle (--bundle): a library a host loads at run time.
+    bool _bundle;
+    bool bundle(void)
+        {
+        return _bundle;
+        }
+    void setBundle(bool b)
+        {
+        _bundle = b;
+        }
     void setEmitLib(bool b)
         {
         _emitLib = b;
@@ -725,6 +735,14 @@ class FeOptions
     {
     void init(void)
         {
+        }
+
+    // The targets whose images share the state of the standard-library files
+    // they carry (#1696): arm64 macOS and iOS so far, target by target.
+    static bool sharesStdState(TargetRow* r)
+        {
+        return r != (TargetRow*)0 && r.cpu().equals(String.withCString("arm64"))
+            && (r.os().equals(String.withCString("macos")) || r.os().equals(String.withCString("ios")));
         }
 
     // Whether every library the program imported is xcc's runtime itself
@@ -1718,7 +1736,7 @@ class FeOptions
                 boundFiles.add((Hashable*)pf.get(k));
             for (u32 k = (u32)0; k < imps.count(); k = k + (u32)1)
                 {
-                Array* sp = pp.spellingsOf((String*)imps.get(k));
+                Array* sp = pp.allSpellingsOf((String*)imps.get(k));
                 for (u32 j = (u32)0; j < sp.count(); j = j + (u32)1)
                     boundFiles.add((Hashable*)sp.get(j));
                 }
@@ -1890,6 +1908,17 @@ class FeOptions
             o.setOriginsText(Origins.table(program));
 
         Lower* lower = Lower.make();
+        // The static-init guards shared with another image take the threaded
+        // protocol (#1696).
+        Set* shared = new Set();
+        Array* sb = stdBound.allObjects();
+        for (u32 k = (u32)0; k < sb.count(); k = k + (u32)1)
+            shared.add((Hashable*)sb.get(k));
+        Array* se = stdExport.allObjects();
+        for (u32 k = (u32)0; k < se.count(); k = k + (u32)1)
+            shared.add((Hashable*)se.get(k));
+        if (Frontend.sharesStdState(o.targetRow()))
+            lower.setSharedStatics(shared);
         // IR outlining (XC_PAR_PROPOSE=outline): the optimiser's blocks get
         // their kernels from this lowering's printers.
         // And for blocks fused once inlining makes them neighbours (#147),
@@ -4356,7 +4385,23 @@ Preprocessor* buildPP(FeOptions* o)
     else if (o.runtimeLibDir() != (String*)0)
         {
         pp.addLibraryPath(o.runtimeLibDir());
-        pp.offerRuntime(IfaceImport.providesOf(o.runtimeLibFile()));
+        Array* offer = IfaceImport.providesOf(o.runtimeLibFile());
+        // A program that loads plugins takes libRuntime as an import at its
+        // Plugin.xc, on the targets that share state (#1696): it adopts
+        // libRuntime's slots and binds its state to libRuntime's copy, as its
+        // plugins do (below). Every other unit binds to libRuntime only where
+        // it imports a file libRuntime provides, as before.
+        if (!o.emitLib() && Frontend.sharesStdState(o.targetRow()))
+            {
+            if (offer == (Array*)0)
+                offer = new Array();
+            offer.add((Object*)String.withCString("Plugin.xc"));
+            }
+        pp.offerRuntime(offer);
+        // …and a plugin (a bundle) takes it before anything else, so it binds
+        // to the copy its host binds to.
+        if (o.bundle() && Frontend.sharesStdState(o.targetRow()))
+            pp.setTakeRuntimeFirst(true);
         // `libRuntimeSupport.dylib` is imported as <RuntimeSupport>.
         String* base = o.runtimeLibFile().lastPathComponent();
         u32 dot = base.byteIndexOf(String.withCString("."));
