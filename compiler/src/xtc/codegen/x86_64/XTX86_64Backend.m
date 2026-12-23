@@ -2763,7 +2763,11 @@ static NSString* xtX86Gemm8Kernel(BOOL sa, BOOL sb, NSString* tier, NSString* sy
         [o appendFormat:@"\txor\tecx, ecx\n%@_pj:\n\txor\tesi, esi\n\txor\tedx, edx\n%@_pk:\n\tmov\trax, r8\n\tshl\trax, 6\n\tadd\trax, rdx\n\t%@\tr15d, byte ptr [rsp + rax]\n\tmov\trax, rdx\n\tshr\trax, 2\n\tshl\trax, 6\n", L, L, xa];
         [o appendFormat:@"\tpush\trcx\n\tshl\trcx, 2\n\tadd\trax, rcx\n\tpop\trcx\n\tmov\trdi, rdx\n\tand\trdi, 3\n\tadd\trax, rdi\n\t%@\teax, byte ptr [rsp + rax + 1024]\n\timul\teax, r15d\n\tadd\tesi, eax\n\tinc\trdx\n\tcmp\trdx, 64\n", xb];
         [o appendFormat:@"\tjb\t%@_pk\n\tmov\trax, r8\n\tshl\trax, 4\n\tadd\trax, rcx\n\tcmp\tesi, [rsp + rax*4 + 2048]\n\tjne\t%@_pf\n\tinc\trcx\n\tcmp\trcx, 16\n\tjb\t%@_pj\n\tinc\tr8\n\tcmp\tr8, 16\n\tjb\t%@_pi\n", L, L, L, L];
-        [o appendFormat:@"\tmov\tr9d, 3\n%@_pf:\n\tmov\trdi, [rsp+4072]\n\tadd\trsp, 4096\n%@_pw:\n\tmov\teax, r9d\n\tmov\tbyte ptr [rip + %@_vs], al\n%@_vk0:\n\tcmp\teax, 3\n\tje\t%@_an\n\tcmp\teax, 1\n\tje\t%@_vn\n", L, L, L, L, L, L];
+        [o appendFormat:@"\tmov\tr9d, 3\n%@_pf:\n\tmov\trdi, [rsp+4072]\n\tadd\trsp, 4096\n%@_pw:\n\tsub\trsp, 32\n\tmov\t[rsp], r9\n\tmov\t[rsp+8], r10\n\tmov\t[rsp+16], r11\n\tmov\t[rsp+24], rdi\n\tlea\trdi, [rip + %@_ek]\n\tcall\tgetenv\n", L, L, L];
+        [o appendFormat:@"\tmov\tr9, [rsp]\n\ttest\trax, rax\n\tjz\t%@_en\n\tcmp\tbyte ptr [rax], 118\n\tjne\t%@_e2\n\tcmp\tr9d, 2\n\tje\t%@_en\n\tmov\tr9d, 1\n\tjmp\t%@_en\n%@_e2:\n\tcmp\tbyte ptr [rax], 119\n\tjne\t%@_en\n", L, L, L, L, L, L];
+        [o appendFormat:@"\tmov\tr9d, 2\n%@_en:\n\tmov\t[rsp], r9\n\tlea\trdi, [rip + %@_nk]\n\tcall\tgetenv\n\ttest\trax, rax\n\tjz\t%@_nn\n\tmov\tr9, [rsp]\n\tlea\trsi, [rip + %@_n2]\n\tmov\tedx, 25\n\tcmp\tr9d, 1\n\tjne\t%@_nv\n", L, L, L, L, L];
+        [o appendFormat:@"\tlea\trsi, [rip + %@_n1]\n\tmov\tedx, 22\n%@_nv:\n\tcmp\tr9d, 3\n\tjne\t%@_nw\n\tlea\trsi, [rip + %@_n3]\n\tmov\tedx, 21\n%@_nw:\n\tmov\tedi, 2\n\tmov\teax, 1\n\tsyscall\n%@_nn:\n", L, L, L, L, L, L];
+        [o appendFormat:@"\tmov\tr9, [rsp]\n\tmov\tr10, [rsp+8]\n\tmov\tr11, [rsp+16]\n\tmov\trdi, [rsp+24]\n\tadd\trsp, 32\n\tmov\teax, r9d\n\tmov\tbyte ptr [rip + %@_vs], al\n%@_vk0:\n\tcmp\teax, 3\n\tje\t%@_an\n\tcmp\teax, 1\n\tje\t%@_vn\n", L, L, L, L];
         [o appendFormat:@"%@_w0:\n", L];
         }
     [o appendFormat:@"\txor\tr8d, r8d\n%@_i:\n\txor\tecx, ecx\n", L];
@@ -2857,7 +2861,7 @@ static NSString* xtX86Gemm8Kernel(BOOL sa, BOOL sb, NSString* tier, NSString* sy
     [o appendFormat:@"\tjmp\t%@_ai\n%@_aid:\n\tadd\tqword ptr [rsp+112], 1024\n\tjmp\t%@_ak\n%@_akd:\n\tadd\tqword ptr [rsp+104], 32\n\tjmp\t%@_aj\n%@_ajd:\n\ttilerelease\n\tmov\tqword ptr [rsp+40], 0\n\tmov\trax, [rsp+88]\n\tmov\t[rsp+48], rax\n", L, L, L, L, L, L];
     [o appendFormat:@"\tmov\trax, [rsp+96]\n\tmov\t[rsp+56], rax\n\tlea\trax, [rip + %@_ae1]\n\tmov\t[rsp+64], rax\n\tjmp\t%@_vg\n%@_ae1:\n\tmov\trax, [rsp+88]\n\tmov\t[rsp+40], rax\n\tmov\trax, [rsp+80]\n\tmov\t[rsp+48], rax\n\tmov\tqword ptr [rsp+56], 0\n\tlea\trax, [rip + %@_ae2]\n", L, L, L, L];
     [o appendFormat:@"\tmov\t[rsp+64], rax\n\tjmp\t%@_vg\n%@_ae2:\n\tadd\trsp, 69760\n\tjmp\t%@_fin\n", L, L, L];
-    [o appendFormat:@"\t.data\n%@_vs:\n\t.byte\t0\n\t.p2align 6\n%@_tc:\n\t.byte\t1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0\n\t.byte\t64, 0, 64, 0, 64, 0, 64, 0, 64, 0, 64, 0, 64, 0, 64, 0\n\t.byte\t0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0\n\t.byte\t16, 16, 16, 16, 16, 16, 16, 16, 0, 0, 0, 0, 0, 0, 0, 0\n\t.text\n", L, L];
+    [o appendFormat:@"\t.data\n%@_vs:\n\t.byte\t0\n\t.p2align 6\n%@_tc:\n\t.byte\t1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0\n\t.byte\t64, 0, 64, 0, 64, 0, 64, 0, 64, 0, 64, 0, 64, 0, 64, 0\n\t.byte\t0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0\n\t.byte\t16, 16, 16, 16, 16, 16, 16, 16, 0, 0, 0, 0, 0, 0, 0, 0\n%@_ek:\n\t.asciz\t\"XC_MATMUL_KERNEL\"\n%@_nk:\n\t.asciz\t\"XC_MATMUL_NOTE\"\n%@_n1:\n\t.ascii\t\"xc: int8 matmul: vnni\"\n\t.byte\t10\n%@_n2:\n\t.ascii\t\"xc: int8 matmul: widened\"\n\t.byte\t10\n%@_n3:\n\t.ascii\t\"xc: int8 matmul: amx\"\n\t.byte\t10\n\t.text\n", L, L, L, L, L, L, L];
     return o;
 }
 

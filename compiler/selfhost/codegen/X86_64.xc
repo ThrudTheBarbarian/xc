@@ -4335,7 +4335,11 @@ class X86_64
             o.appendFormat("\txor\tecx, ecx\n%s_pj:\n\txor\tesi, esi\n\txor\tedx, edx\n%s_pk:\n\tmov\trax, r8\n\tshl\trax, 6\n\tadd\trax, rdx\n\t%s\tr15d, byte ptr [rsp + rax]\n\tmov\trax, rdx\n\tshr\trax, 2\n\tshl\trax, 6\n", l, l, xa);
             o.appendFormat("\tpush\trcx\n\tshl\trcx, 2\n\tadd\trax, rcx\n\tpop\trcx\n\tmov\trdi, rdx\n\tand\trdi, 3\n\tadd\trax, rdi\n\t%s\teax, byte ptr [rsp + rax + 1024]\n\timul\teax, r15d\n\tadd\tesi, eax\n\tinc\trdx\n\tcmp\trdx, 64\n", xb);
             o.appendFormat("\tjb\t%s_pk\n\tmov\trax, r8\n\tshl\trax, 4\n\tadd\trax, rcx\n\tcmp\tesi, [rsp + rax*4 + 2048]\n\tjne\t%s_pf\n\tinc\trcx\n\tcmp\trcx, 16\n\tjb\t%s_pj\n\tinc\tr8\n\tcmp\tr8, 16\n\tjb\t%s_pi\n", l, l, l, l);
-            o.appendFormat("\tmov\tr9d, 3\n%s_pf:\n\tmov\trdi, [rsp+4072]\n\tadd\trsp, 4096\n%s_pw:\n\tmov\teax, r9d\n\tmov\tbyte ptr [rip + %s_vs], al\n%s_vk0:\n\tcmp\teax, 3\n\tje\t%s_an\n\tcmp\teax, 1\n\tje\t%s_vn\n", l, l, l, l, l, l);
+            o.appendFormat("\tmov\tr9d, 3\n%s_pf:\n\tmov\trdi, [rsp+4072]\n\tadd\trsp, 4096\n%s_pw:\n\tsub\trsp, 32\n\tmov\t[rsp], r9\n\tmov\t[rsp+8], r10\n\tmov\t[rsp+16], r11\n\tmov\t[rsp+24], rdi\n\tlea\trdi, [rip + %s_ek]\n\tcall\tgetenv\n", l, l, l);
+            o.appendFormat("\tmov\tr9, [rsp]\n\ttest\trax, rax\n\tjz\t%s_en\n\tcmp\tbyte ptr [rax], 118\n\tjne\t%s_e2\n\tcmp\tr9d, 2\n\tje\t%s_en\n\tmov\tr9d, 1\n\tjmp\t%s_en\n%s_e2:\n\tcmp\tbyte ptr [rax], 119\n\tjne\t%s_en\n", l, l, l, l, l, l);
+            o.appendFormat("\tmov\tr9d, 2\n%s_en:\n\tmov\t[rsp], r9\n\tlea\trdi, [rip + %s_nk]\n\tcall\tgetenv\n\ttest\trax, rax\n\tjz\t%s_nn\n\tmov\tr9, [rsp]\n\tlea\trsi, [rip + %s_n2]\n\tmov\tedx, 25\n\tcmp\tr9d, 1\n\tjne\t%s_nv\n", l, l, l, l, l);
+            o.appendFormat("\tlea\trsi, [rip + %s_n1]\n\tmov\tedx, 22\n%s_nv:\n\tcmp\tr9d, 3\n\tjne\t%s_nw\n\tlea\trsi, [rip + %s_n3]\n\tmov\tedx, 21\n%s_nw:\n\tmov\tedi, 2\n\tmov\teax, 1\n\tsyscall\n%s_nn:\n", l, l, l, l, l, l);
+            o.appendFormat("\tmov\tr9, [rsp]\n\tmov\tr10, [rsp+8]\n\tmov\tr11, [rsp+16]\n\tmov\trdi, [rsp+24]\n\tadd\trsp, 32\n\tmov\teax, r9d\n\tmov\tbyte ptr [rip + %s_vs], al\n%s_vk0:\n\tcmp\teax, 3\n\tje\t%s_an\n\tcmp\teax, 1\n\tje\t%s_vn\n", l, l, l, l);
             o.appendFormat("%s_w0:\n", l);
             }
         o.appendFormat("\txor\tr8d, r8d\n%s_i:\n\txor\tecx, ecx\n", l);
@@ -4443,7 +4447,7 @@ class X86_64
         o.appendFormat("\tjmp\t%s_ai\n%s_aid:\n\tadd\tqword ptr [rsp+112], 1024\n\tjmp\t%s_ak\n%s_akd:\n\tadd\tqword ptr [rsp+104], 32\n\tjmp\t%s_aj\n%s_ajd:\n\ttilerelease\n\tmov\tqword ptr [rsp+40], 0\n\tmov\trax, [rsp+88]\n\tmov\t[rsp+48], rax\n", l, l, l, l, l, l);
         o.appendFormat("\tmov\trax, [rsp+96]\n\tmov\t[rsp+56], rax\n\tlea\trax, [rip + %s_ae1]\n\tmov\t[rsp+64], rax\n\tjmp\t%s_vg\n%s_ae1:\n\tmov\trax, [rsp+88]\n\tmov\t[rsp+40], rax\n\tmov\trax, [rsp+80]\n\tmov\t[rsp+48], rax\n\tmov\tqword ptr [rsp+56], 0\n\tlea\trax, [rip + %s_ae2]\n", l, l, l, l);
         o.appendFormat("\tmov\t[rsp+64], rax\n\tjmp\t%s_vg\n%s_ae2:\n\tadd\trsp, 69760\n\tjmp\t%s_fin\n", l, l, l);
-        o.appendFormat("\t.data\n%s_vs:\n\t.byte\t0\n\t.p2align 6\n%s_tc:\n\t.byte\t1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0\n\t.byte\t64, 0, 64, 0, 64, 0, 64, 0, 64, 0, 64, 0, 64, 0, 64, 0\n\t.byte\t0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0\n\t.byte\t16, 16, 16, 16, 16, 16, 16, 16, 0, 0, 0, 0, 0, 0, 0, 0\n\t.text\n", l, l);
+        o.appendFormat("\t.data\n%s_vs:\n\t.byte\t0\n\t.p2align 6\n%s_tc:\n\t.byte\t1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0\n\t.byte\t64, 0, 64, 0, 64, 0, 64, 0, 64, 0, 64, 0, 64, 0, 64, 0\n\t.byte\t0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0\n\t.byte\t16, 16, 16, 16, 16, 16, 16, 16, 0, 0, 0, 0, 0, 0, 0, 0\n%s_ek:\n\t.asciz\t\"XC_MATMUL_KERNEL\"\n%s_nk:\n\t.asciz\t\"XC_MATMUL_NOTE\"\n%s_n1:\n\t.ascii\t\"xc: int8 matmul: vnni\"\n\t.byte\t10\n%s_n2:\n\t.ascii\t\"xc: int8 matmul: widened\"\n\t.byte\t10\n%s_n3:\n\t.ascii\t\"xc: int8 matmul: amx\"\n\t.byte\t10\n\t.text\n", l, l, l, l, l, l, l);
         return o;
         }
 
