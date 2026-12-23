@@ -1031,6 +1031,23 @@ class IPCAgent
         }
     }
 
+// What IPC.status(name) says about a worker.
+class IPCStatus
+    {
+    static i32 notInstalled(void)  { return (i32)0; }  // nothing installed, and nothing in this process serves it
+    static i32 installed(void)     { return (i32)1; }  // installed; it starts with the first connect
+    static i32 running(void)       { return (i32)2; }  // its process is running (or this process serves it)
+    static i32 needsApproval(void) { return (i32)3; }  // installed, but the user has turned it off
+
+    static String* name(i32 status)
+        {
+        if (status == IPCStatus.installed())     return String.withCString("installed");
+        if (status == IPCStatus.running())       return String.withCString("running");
+        if (status == IPCStatus.needsApproval()) return String.withCString("needsApproval");
+        return String.withCString("notInstalled");
+        }
+    }
+
 class IPCXPC;
 
 // ── Serving and connecting ──────────────────────────────────────────────────
@@ -1136,6 +1153,31 @@ class IPC
             throw e;
 #else
         throw IPCError.withC(IPCError.notInstalled(), "IPC.uninstall: installing a worker is not implemented on this platform yet");
+#endif
+        }
+
+    // Whether `name` is installed and running: one of IPCStatus's values.
+    // A service this process serves is running.
+    static i32 status(String* name)
+        {
+        if (name != (String*)0 && IPC._registry().get((Hashable*)name) != (Object*)0)
+            return IPCStatus.running();
+#if OS_macos
+        return IPCXPC.status(name);
+#else
+        return IPCStatus.notInstalled();
+#endif
+        }
+
+    // Open the settings where the user allows a worker that needsApproval
+    // (System Settings > General > Login Items on macOS). False when there is
+    // no such place here.
+    static bool openApprovalSettings(void)
+        {
+#if OS_macos
+        return IPCXPC.openApprovalSettings();
+#else
+        return false;
 #endif
         }
 

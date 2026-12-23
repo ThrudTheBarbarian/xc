@@ -46,6 +46,9 @@ pointer dlopen(u8* path, i32 mode);
 pointer dlsym(pointer handle, u8* name);
 u32 geteuid(void);
 i32 unlink(u8* path);
+pointer popen(u8* cmd, u8* mode);
+i32 pclose(pointer f);
+u64 fread(u8* p, u64 size, u64 n, pointer f);
 
 typedef i32 IPCXPCSetReq_t(pointer conn, u8* requirement);
 typedef i32 IPCXPCSelf_t(u32 flags, pointer* code);
@@ -839,5 +842,69 @@ class IPCXPC
         rec.appendCString(".cdhash");
         unlink(rec.cString());
         return (IPCError*)0;
+        }
+
+    // What a shell command writes on its standard output, and its status.
+    static String* _output(String* cmd, i32* status)
+        {
+        *status = (i32)-1;
+        pointer f = popen(cmd.cString(), "r");
+        if (f == (pointer)0)
+            return (String*)0;
+        String* s = new String();
+        u8[1024] buf;
+        u64 n = fread(&buf[0], (u64)1, (u64)1024, f);
+        while (n > (u64)0)
+            {
+            s.append(String.withBytes(&buf[0], (u32)n));
+            n = fread(&buf[0], (u64)1, (u64)1024, f);
+            }
+        i32 rc = pclose(f);
+        *status = (rc >> (i32)8) & (i32)$FF;
+        return s;
+        }
+
+    // The value of the first line `<tab>key = value` at the top level of
+    // launchctl print's output, or null.
+    static String* _field(String* out, string key)
+        {
+        String* want = String.withFormat("\n\t%s = ", key);
+        u32 at = out.byteIndexOf(want);
+        if (at == String.notFound())
+            return (String*)0;
+        u32 from = at + want.byteLength();
+        u32 to = from;
+        while (to < out.byteLength() && out.byteAt(to) != (u8)10)
+            to++;
+        return out.substringBytes(from, to - from);
+        }
+
+    // notInstalled when IPC.install wrote no launchd job for `name`;
+    // needsApproval when the user has turned it off (launchd lists it as
+    // disabled, which is what Login Items' switch does); running when launchd
+    // has a process for it; else installed.
+    static i32 status(String* name)
+        {
+        if (name == (String*)0 || !IPCXPC._nameOK(name) || !Files.exists(IPCXPC._plistPath(name)))
+            return IPCStatus.notInstalled();
+        i32 rc = (i32)0;
+        String* dis = IPCXPC._output(String.withFormat("/bin/launchctl print-disabled %s 2>/dev/null", IPCXPC._domain().cString()), &rc);
+        if (dis != (String*)0 && dis.contains(String.withFormat("\"%s\" => disabled", name.cString())))
+            return IPCStatus.needsApproval();
+        String* out = IPCXPC._output(String.withFormat("/bin/launchctl print %s/%s 2>/dev/null", IPCXPC._domain().cString(), name.cString()), &rc);
+        if (out == (String*)0 || rc != (i32)0)
+            return IPCStatus.installed();
+        String* st = IPCXPC._field(out, "state");
+        String* pid = IPCXPC._field(out, "pid");
+        if (pid != (String*)0 || (st != (String*)0 && st.equals(String.withCString("running"))))
+            return IPCStatus.running();
+        return IPCStatus.installed();
+        }
+
+    static bool openApprovalSettings(void)
+        {
+        Array* args = new Array();
+        args.add((Object*)String.withCString("x-apple.systempreferences:com.apple.LoginItems-Settings.extension"));
+        return Process.run(String.withCString("/usr/bin/open"), args) == (i32)0;
         }
     }

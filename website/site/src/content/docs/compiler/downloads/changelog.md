@@ -48,6 +48,10 @@ Everything since 1.1.
 
 ### Added
 
+- **`IPC.status`** (#1792). `IPC.status(name)` says whether a worker is
+  `notInstalled`, `installed`, `running`, or `needsApproval` (turned off by the
+  user in Login Items, on macOS), and `IPC.openApprovalSettings()` opens the
+  page where the user turns it on. See [IPC](/compiler/api/ipc/#status).
 - **`IPC` connection events** (#1792). A client's
   `IPC.connection(proxy).onInterrupted(block)` runs when the worker exits or
   crashes, after the calls in flight have failed. A worker's
