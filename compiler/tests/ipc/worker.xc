@@ -13,6 +13,7 @@ i32 getpid(void);
 
 i32 gNotes;
 SharedBuffer* gKept;
+i32 gGone;
 
 class CalcImpl <Calc>
     {
@@ -53,6 +54,7 @@ class CalcImpl <Calc>
             b.bytes()[i] = v;
         reply(b, nil);
         }
+    void gone(block reply void(i32 n, Error* e)) { reply(gGone, nil); }
     }
 
 i32 main(void)
@@ -70,6 +72,7 @@ i32 main(void)
             }
         }
     IPC.serve(name, i, (Object*)new CalcImpl(), nil);
+    IPC.onClientGone(name, block void(IPCClient* c) { gGone = gGone + (i32)1; });
     RunLoop.main().run();
     return (i32)0;
     }
