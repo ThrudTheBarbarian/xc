@@ -283,6 +283,7 @@ NS_ASSUME_NONNULL_BEGIN
 // -Wpar-auto: report what --par-style=auto wrapped and what it demoted (off by
 // default: the warnings are useful once, then noise).
 @property(nonatomic, readonly) BOOL warnParAuto;
+@property(nonatomic, readonly) BOOL warnParFields; // -Wpar-fields (#146)
 /// -Wct-audit (#1040, rule 7): list what each :constantTime function left.
 @property(nonatomic) BOOL warnCtAudit;
 // --migrate=<base>:<to> — compile as if the library were still <base>:

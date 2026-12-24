@@ -1902,6 +1902,149 @@ static BOOL pwOwnIndex(XTIROperand* o, XTIRValueId selfId, NSDictionary<NSNumber
     return uses > 0;
     }
 
+// -Wpar-fields (#146): the struct each module layout is (layout index ->
+// [struct name, field names...]), from the lowering; the module the word
+// rewrite runs in (its layout indices); and the report the rewrite of the
+// block just checked made (one line per array of structs), which
+// fillSourcesIn says and clears. As the port's parFieldReport and friends.
+static NSDictionary<NSNumber*, NSArray<NSString*>*>* gParStructNames;
+static XTIRModule* gParWordModule;
+static NSArray<NSString*>* gParFieldReport;
+
+// What one use of an address into an array of structs does with the
+// element: loads or stores the field at that offset, or (the element's own
+// address, or a field's address passed on) uses the element whole.
+static void pwNoteFieldUse(XTIRInsn* ip, NSUInteger k, BOOL root, NSString* key, uint32_t off, XTIRType* t,
+                           NSMutableDictionary* rd, NSMutableDictionary* wr, NSMutableSet* whole)
+    {
+    BOOL load = ip.opcode == XTIROpLoad;
+    BOOL store = ip.opcode == XTIROpStore && ip.operands.count >= 2;
+    if (root || k != 0 || (!load && !store))
+        {
+        [whole addObject:key];
+        return;
+        }
+    NSMutableDictionary* m = load ? rd : wr;
+    NSMutableDictionary* fm = m[key];
+    if (!fm)
+        {
+        fm = [NSMutableDictionary dictionary];
+        m[key] = fm;
+        }
+    fm[@(off)] = @[ @(off), t ];
+    }
+
+static NSArray<NSString*>* _Nullable pwStructNames(XTIRLayout* l)
+    {
+    if (!gParWordModule || !gParStructNames)
+        return nil;
+    NSUInteger ix = [gParWordModule.layoutTable indexOfObjectIdenticalTo:l];
+    return ix == NSNotFound ? nil : gParStructNames[@(ix)];
+    }
+
+// The name of the field at byte offset off of layout l (a nested one as
+// `outer.inner`), from the struct's declaration; else `+<offset>`.
+static NSString* pwFieldName(XTIRLayout* l, uint32_t off, unsigned depth)
+    {
+    NSArray<NSString*>* names = pwStructNames(l);
+    if (!names || names.count - 1 != l.fieldCount || depth > 8)
+        return [NSString stringWithFormat:@"+%u", off];
+    for (NSUInteger i = 0; i < l.fieldCount; i++)
+        {
+        uint32_t lo = l.fields[i].byteOffset;
+        uint32_t hi = i + 1 < l.fieldCount ? l.fields[i + 1].byteOffset : l.size;
+        if (off < lo || off >= hi)
+            continue;
+        NSMutableString* nm = [names[i + 1] mutableCopy];
+        XTIRType* ft = l.fields[i].type;
+        XTIRLayout* inner = ft.kind == XTIRTypeKindAgg ? ft.layout : nil;
+        if (inner && !inner.isArray)
+            [nm appendFormat:@".%@", pwFieldName(inner, off - lo, depth + 1)];
+        else if (inner || off != lo)
+            [nm appendFormat:@"+%u", off - lo];
+        return nm;
+        }
+    return [NSString stringWithFormat:@"+%u", off];
+    }
+
+static uint32_t pwStorageBytes(XTIRType* t)
+    {
+    if (t.kind == XTIRTypeKindPtr)
+        return 8;
+    if (t.kind == XTIRTypeKindAgg)
+        return 0;
+    return t.byteWidth;
+    }
+
+// A field list, `x, y`, in offset order, and the bytes those fields cover.
+static NSString* pwFieldList(XTIRLayout* l, NSDictionary<NSNumber*, NSArray*>* _Nullable fm, uint32_t* bytes)
+    {
+    NSMutableString* out = [NSMutableString string];
+    if (!fm)
+        return out;
+    NSArray<NSNumber*>* offs = [fm.allKeys sortedArrayUsingSelector:@selector(compare:)];
+    for (NSUInteger i = 0; i < offs.count; i++)
+        {
+        NSArray* e = fm[offs[i]];
+        if (i > 0)
+            [out appendString:@", "];
+        NSString* nm = pwFieldName(l, [e[0] unsignedIntValue], 0);
+        [out appendString:nm];
+        // An unnamed one (a C struct's) says its type.
+        if ([nm hasPrefix:@"+"])
+            [out appendFormat:@" %@", [XTIRPrinter stringFromType:e[1] module:gParWordModule]];
+        *bytes += pwStorageBytes(e[1]);
+        }
+    return out;
+    }
+
+// The report for one block, a line for each array of structs it uses. As
+// the port's parFieldReport, word for word.
+static NSArray<NSString*>* _Nullable pwFieldReport(NSArray<NSString*>* keys, NSDictionary<NSString*, XTIRType*>* sty,
+                                                   NSDictionary* rd, NSDictionary* wr, NSSet* whole)
+    {
+    NSMutableArray<NSString*>* out = [NSMutableArray array];
+    for (NSString* key in keys)
+        {
+        XTIRLayout* l = sty[key].kind == XTIRTypeKindAgg ? sty[key].layout : nil;
+        if (!l || l.size == 0)
+            continue;
+        NSString* sn = pwStructNames(l).firstObject;
+        NSString* arr = sn ? [NSString stringWithFormat:@"its array of %@ (%u bytes an element)", sn, l.size]
+                           : [NSString stringWithFormat:@"its array of %u-byte structs", l.size];
+        if ([whole containsObject:key])
+            {
+            [out addObject:[NSString stringWithFormat:@"uses whole elements of %@, so only the in-place copy applies", arr]];
+            continue;
+            }
+        NSDictionary* r = rd[key];
+        NSDictionary* w = wr[key];
+        NSMutableDictionary* used = [NSMutableDictionary dictionary];
+        if (r)
+            [used addEntriesFromDictionary:r];
+        if (w)
+            [used addEntriesFromDictionary:w];
+        uint32_t rb = 0, wb = 0, ub = 0;
+        NSString* rl = pwFieldList(l, r, &rb);
+        NSString* wl = pwFieldList(l, w, &wb);
+        pwFieldList(l, used, &ub);
+        NSMutableString* line = [NSMutableString string];
+        if (rl.length)
+            [line appendFormat:@"reads %@", rl];
+        if (wl.length)
+            [line appendFormat:@"%@%@", rl.length ? @" and writes " : @"writes ", wl];
+        [line appendFormat:@" of %@: %u of %u bytes an element; ", arr, ub, l.size];
+        if (ub * 2 <= l.size)
+            [line appendFormat:@"a copy of those fields alone would move %u bytes an element to the GPU and %u back, "
+                               @"where whole elements move %u and %u",
+                               rb, wb, l.size, wb > 0 ? l.size : 0];
+        else
+            [line appendString:@"it uses most of each element, so the in-place copy stays"];
+        [out addObject:line];
+        }
+    return out.count ? out : nil;
+    }
+
 NSString* _Nullable XTParWordStructs(XTIRFunction* f)
     {
     if (!f.paramTypes.count)
@@ -1965,6 +2108,12 @@ NSString* _Nullable XTParWordStructs(XTIRFunction* f)
     NSMutableDictionary<NSNumber*, NSNumber*>* cOff = [NSMutableDictionary dictionary];
     NSMutableDictionary<NSNumber*, XTIRType*>* cTy = [NSMutableDictionary dictionary];
     NSMutableDictionary<NSNumber*, NSNumber*>* cRoot = [NSMutableDictionary dictionary];
+    // -Wpar-fields (#146): the fields each array's element is read and
+    // written at (key -> byte offset -> [offset, type]), and the arrays an
+    // element is used whole in. As the port.
+    NSMutableDictionary* fuRead = [NSMutableDictionary dictionary];
+    NSMutableDictionary* fuWrite = [NSMutableDictionary dictionary];
+    NSMutableSet<NSString*>* fuWhole = [NSMutableSet set];
     for (int pass = 0; pass < 4; pass++)
         for (XTIRBlock* bb in f.blocks)
             for (XTIRInsn* ip in bb.instructions)
@@ -2025,7 +2174,10 @@ NSString* _Nullable XTParWordStructs(XTIRFunction* f)
                 if (bk)
                     {
                     if (!(k == 0 && resIn && ip.opcode == XTIROpElementAddr))
+                        {
                         [bad addObject:bk];
+                        [fuWhole addObject:bk];
+                        }
                     continue;
                     }
                 if (!ck)
@@ -2035,6 +2187,7 @@ NSString* _Nullable XTParWordStructs(XTIRFunction* f)
                 XTIRType* t = cTy[vk];
                 XTIRType* wt = XTParWordOf(sty[ck]);
                 BOOL root = [cRoot[vk] isEqualToNumber:vk];
+                pwNoteFieldUse(ip, k, root, ck, cOff[vk].unsignedIntValue, t, fuRead, fuWrite, fuWhole);
                 if (!root && pwSame(t, wt) && cOff[vk].unsignedIntValue % pwWidth(wt) == 0)
                     continue;
                 BOOL access = k == 0 && !root && (ip.opcode == XTIROpLoad || (ip.opcode == XTIROpStore && ip.operands.count >= 2));
@@ -2075,6 +2228,8 @@ NSString* _Nullable XTParWordStructs(XTIRFunction* f)
                 if (!(k == 0 && ip.opcode == XTIROpLoad && isBase))
                     [bad addObject:key];
                 }
+    if (!gParFieldReport)
+        gParFieldReport = pwFieldReport(keys, sty, fuRead, fuWrite, fuWhole);
     BOOL any = NO;
     for (NSString* key in keys)
         if (![bad containsObject:key])
@@ -2195,6 +2350,11 @@ static BOOL gEmitsPTX = NO;
 static BOOL gEmitsSPIRV = NO;
 static BOOL gEmitsWGSL = NO;
 static BOOL gParBoundsCheck = NO;
+
++ (void)setStructNames:(nullable NSDictionary<NSNumber*, NSArray<NSString*>*>*)names
+    {
+    gParStructNames = names;
+    }
 
 + (void)setEmitsMetal:(BOOL)on
     {
@@ -3680,9 +3840,13 @@ static void narrowSubstAll(XTIRFunction* g, XTIRValueId from, XTIRValueId to)
         XTIRFunction* kf = tblock ? ktfns[f.name] : kfns[f.name];
         // Its arrays of structs as arrays of words, in the copies the kernels
         // are printed from (XTParWordStructs).
+        gParFieldReport = nil;
+        gParWordModule = km;
         NSString* wordWhy = kf ? XTParWordStructs(kf) : nil;
+        gParWordModule = kvmod;
         if (kvfns[f.name])
             XTParWordStructs(kvfns[f.name]);
+        gParWordModule = nil;
         NSString* n = [f.name substringWithRange:NSMakeRange(8, f.name.length - 12)];
         NSData* plain = [[NSString stringWithFormat:@"__XC_PAR_MSL_%@__", n] dataUsingEncoding:NSUTF8StringEncoding];
         NSData* fastTag = [[NSString stringWithFormat:@"__XC_PAR_FAST_%@__", n] dataUsingEncoding:NSUTF8StringEncoding];
@@ -4047,6 +4211,19 @@ static void narrowSubstAll(XTIRFunction* g, XTIRValueId from, XTIRValueId to)
             [hdr appendString:@"\n"];
             kernel = [hdr dataUsingEncoding:NSUTF8StringEncoding];
             }
+        // -Wpar-fields (#146): on a target with a GPU, the fields of each
+        // array of structs the block uses (pwFieldReport). As the port.
+        if (gParFieldReport && (gEmitsMetal || gEmitsPTX || gEmitsSPIRV || gEmitsWGSL))
+            {
+            NSString* bn = [fcls substringFromIndex:8];
+            if (![self isScanBlock:module number:bn])
+                for (NSString* line in gParFieldReport)
+                    [diag emitWarning:[([self isAutoBlock:module number:bn] ? @"this loop (--par-style) " : @"this 'par' block ")
+                                          stringByAppendingString:line]
+                             category:XTWarnParFields
+                                   at:classDecls[fcls].location];
+            }
+        gParFieldReport = nil;
         for (XTIRSymbol* sym in module.symbols)
             {
             NSData* b = sym.stringBytes;

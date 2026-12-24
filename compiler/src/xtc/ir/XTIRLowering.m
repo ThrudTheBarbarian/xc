@@ -481,6 +481,9 @@
 // layout is added to the module's layout table on creation so the
 // printer / verifier can reference it by index.
 @property(nonatomic) NSMutableDictionary<NSString*, XTIRLayout*>* structLayouts;
+// Each struct layoutForStructType: built, by name: its field names for
+// -Wpar-fields (#146, XTIRParCheck setStructNames:).
+@property(nonatomic) NSMutableDictionary<NSString*, XTStructType*>* structTypesByName;
 
 // Module-level globals: name → symbol-id of the DataGlobal symbol
 // registered in self.module. Populated by the top-level VariableDecl
@@ -1294,6 +1297,9 @@ static NSString* XTDescribeNodeKind(XTASTNodeKind k)
                           at:nil];
     XTIRLayout* L = [[XTIRLayout alloc] initWithSize:0 alignment:1 fields:@[]];
     self.structLayouts[key] = L;
+    if (!self.structTypesByName)
+        self.structTypesByName = [NSMutableDictionary dictionary];
+    self.structTypesByName[key] = st;
 
     NSMutableArray<XTIRLayoutField*>* fields = [NSMutableArray array];
     uint32_t size = 0;
@@ -26238,6 +26244,22 @@ static void xtCollectAsmIdentifiers(NSString* line, NSMutableSet<NSString*>* out
     // `par` blocks must stay within the GPU subset on every target
     // (par-blocks.md §2): checked here, on the lowered kernels, so every
     // caller of the lowering gets the same answer.
+    // -Wpar-fields (#146) names a struct's fields: each struct's layout by
+    // its index in the module, with its name and field names.
+        {
+        NSMutableDictionary<NSNumber*, NSArray<NSString*>*>* names = [NSMutableDictionary dictionary];
+        [L.structLayouts enumerateKeysAndObjectsUsingBlock:^(NSString* name, XTIRLayout* lay, BOOL* stop) {
+            XTStructType* st = L.structTypesByName[name];
+            NSUInteger ix = [L.module.layoutTable indexOfObjectIdenticalTo:lay];
+            if (!st || ix == NSNotFound || [name hasPrefix:@"<anon-"])
+                return;
+            NSMutableArray<NSString*>* a = [NSMutableArray arrayWithObject:name];
+            for (XTStructField* sf in st.fields)
+                [a addObject:sf.fieldName];
+            names[@(ix)] = a;
+        }];
+        [XTIRParCheck setStructNames:names];
+        }
     if (![XTIRParCheck checkModule:L.module classDecls:L.classDeclsByName diagnostics:diag])
         return nil;
     return L.module;

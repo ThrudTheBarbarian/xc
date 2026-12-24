@@ -92,6 +92,7 @@
 @property(nonatomic, readwrite) NSInteger parDeviceDefault;
 @property(nonatomic, readwrite) NSUInteger goalDefault;
 @property(nonatomic, readwrite) BOOL warnParAuto;
+@property(nonatomic, readwrite) BOOL warnParFields;
 @property(nonatomic, readwrite, nullable) NSString* migrateVersions;
 @property(nonatomic, readwrite) BOOL emitIR;
 @property(nonatomic, readwrite) BOOL emitIROpt;
@@ -1380,6 +1381,12 @@ static NSString* sExecutablePath = nil;
             {
             opts.warnParAuto = YES;
             }
+        // -Wpar-fields (#146): the fields each block's arrays of structs use.
+        // As the port.
+        else if ([arg isEqualToString:@"-Wpar-fields"])
+            {
+            opts.warnParFields = YES;
+            }
         else if ([arg isEqualToString:@"-Wct-audit"])
             {
             opts.warnCtAudit = YES;
@@ -1954,6 +1961,9 @@ static NSString* sExecutablePath = nil;
             "                             as loops, and which loops run as SIMD lanes\n"
             "  -Wct-audit                 List each conditional branch and computed-index\n"
             "                             memory access left in a :constantTime function\n"
+            "  -Wpar-fields               For each array of structs a par block or lifted\n"
+            "                             loop uses: the fields it reads and writes, and\n"
+            "                             whether a GPU copy of only those would move less\n"
             "  -fmalloc=system|mimalloc   Host malloc behind the runtime (hosted\n"
             "                             targets only; mimalloc must link FIRST to\n"
             "                             override, so it is passed as an object)\n"

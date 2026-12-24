@@ -883,6 +883,9 @@ static NSArray<NSString*>* stdOwnNames(NSArray<NSString*>* imports, NSSet<NSStri
         // demoted is useful to see once, and noise in every build after.
         if (!options.warnParAuto)
             [_diagnostics suppressWarningCategory:XTWarnParAuto];
+        // par-fields too (-Wpar-fields, #146): a report, not a problem.
+        if (!options.warnParFields)
+            [_diagnostics suppressWarningCategory:XTWarnParFields];
         }
     return self;
     }

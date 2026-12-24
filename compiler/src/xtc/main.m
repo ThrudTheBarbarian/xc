@@ -5745,6 +5745,7 @@ static int dispatchIRPipeline(const char *argv0, XTCommandLineOptions *opts) {
     if (opts.goalDefault == 1)        [feArgs addObject:@"-fgoal=speed"];
     if (opts.goalDefault == 2)        [feArgs addObject:@"-fgoal=accuracy"];
     if (opts.warnParAuto)             [feArgs addObject:@"-Wpar-auto"];
+    if (opts.warnParFields)           [feArgs addObject:@"-Wpar-fields"];   // #146: the front end reports
     if (opts.migrateVersions.length)
         [feArgs addObject:[NSString stringWithFormat:@"--migrate=%@",
                            opts.migrateVersions]];

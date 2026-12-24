@@ -20,6 +20,9 @@ NS_ASSUME_NONNULL_BEGIN
 
 // Whether blocks also get their GPU source (§6), set by the driver: Metal for
 // an Apple arm64 target, PTX for win64. Elsewhere each block's gpuSource() is "".
+// -Wpar-fields (#146): the struct each module layout is, by layout index:
+// [struct name, its field names...]. Set by the lowering before checkModule:.
++ (void)setStructNames:(nullable NSDictionary<NSNumber*, NSArray<NSString*>*>*)names;
 + (void)setEmitsMetal:(BOOL)on;
 + (void)setEmitsPTX:(BOOL)on;
 + (void)setEmitsSPIRV:(BOOL)on;

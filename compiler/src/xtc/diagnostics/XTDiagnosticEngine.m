@@ -58,6 +58,8 @@ NSString* XTWarningCategoryName(XTWarningCategory cat)
         return @"ct-division";
     case XTWarnAsmClobbers:
         return @"asm-clobbers";
+    case XTWarnParFields:
+        return @"par-fields";
         }
     return @"";
     }

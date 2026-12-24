@@ -106,6 +106,10 @@ typedef NS_ENUM(NSInteger, XTWarningCategory) {
                              // value in a `:constantTime` function (#1040)
     XTWarnAsmClobbers,       // -Wno-asm-clobbers — an asm block with a clobbers
                              // list names a callee-saved register it omits (#834)
+    XTWarnParFields,         // -Wpar-fields — the fields each block's arrays of
+                             // structs read and write (#146). A report, off
+                             // unless asked for, and not in the -Wno- list (as
+                             // the port's)
 };
 
 /****************************************************************************\
