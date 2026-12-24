@@ -1064,8 +1064,7 @@ class ParSlice
                 }
             c._stage[j] = new u8[(u64)(c._end[j] * c._w[j] + (i64)8)];
             u8* a = *(u8**)(pointer)(host + c._srcOff[j]);
-            for (i64 e = c._first[j]; e < c._end[j]; e = e + (i64)1)
-                ParSlice.copy(c._stage[j] + e * c._w[j], a + e * c._elem[j] + c._off[j], c._w[j]);
+            copyField(c._stage[j], c._w[j], a + c._off[j], c._elem[j], c._first[j], c._end[j], c._w[j]);
             }
         ParDevice.setSliceRun(true);
         ParDevice.setSliceKeep(c._keep);
@@ -1137,8 +1136,7 @@ class ParSlice
         i64 w = gParSlW[i];
         i64 el = gParSlElem[i];
         i64 off = gParSlOff[i];
-        for (i64 e = (i64)0; e < gParSlCount[i]; e = e + (i64)1)
-            ParSlice.copy(a + e * el + off, st + e * w, w);
+        copyField(a + off, el, st, w, (i64)0, gParSlCount[i], w);
         }
 
     // The array has been written by its fields put back: its new generation,
@@ -1248,8 +1246,7 @@ class ParSlice
                 _xtc_simd_unpark(aos);
             u8* a = (u8*)aos;
             u8* st = gParSlStage[i];
-            for (i64 el = (i64)0; el < count; el = el + (i64)1)
-                ParSlice.copy(st + el * c._w[j], a + el * c._elem[j] + c._off[j], c._w[j]);
+            copyField(st, c._w[j], a + c._off[j], c._elem[j], (i64)0, count, c._w[j]);
             if (parked)
                 _xtc_simd_park(aos);
             give();
@@ -1276,45 +1273,19 @@ class ParSlice
         bool put[PAR_SLICE_T];
         for (u32 i = (u32)0; i < (u32)PAR_SLICE_T; i = i + (u32)1)
             put[i] = false;
+        // Every field written stays where the run left it, in its staging
+        // block, on the device where the run kept it there (CUDA, Vulkan)
+        // and on the host otherwise (a GPU that shares memory, or a run that
+        // copied back): its array is parked below, and put back only when
+        // the host or a run binding the array whole needs it (flushAos). So
+        // runs again with nothing between them move nothing back.
         bool kept = false;
         for (u32 j = (u32)0; j < c._n; j = j + (u32)1)
             {
             if ((c._rw[j] & (i64)2) == (i64)0)
                 continue;
-            u32 i = (u32)c._ent[j];
-            if (ParDevice.resident((pointer)gParSlStage[i]))
-                {
-                gParSlPend[i] = true;
-                kept = true;
-                continue;
-                }
-            pointer aos = gParSlAos[i];
-            if (ParDevice.sliceParked(aos))
-                {
-                // Parked for other fields still on the device: this one goes
-                // back past the park, which stays, and is current with the
-                // array as it was parked.
-                take();
-                _xtc_simd_unpark(aos);
-                scatterEnt(i);
-                _xtc_simd_park(aos);
-                give();
-                gParSlGen[i] = genOf(aos);
-                continue;
-                }
-            scatterEnt(i);
-            put[i] = true;
-            }
-        for (u32 j = (u32)0; j < c._n; j = j + (u32)1)
-            {
-            u32 i = (u32)c._ent[j];
-            if (put[i])
-                {
-                rewatch(gParSlAos[i], c._gen[j], &put[0]);
-                for (u32 q = (u32)0; q < (u32)PAR_SLICE_T; q = q + (u32)1)
-                    if (gParSlAos[q] == gParSlAos[i])
-                        put[q] = false;
-                }
+            gParSlPend[(u32)c._ent[j]] = true;
+            kept = true;
             }
         if (!kept)
             return;
@@ -1451,12 +1422,31 @@ class ParSlice
 #endif
         }
 
-    static void copy(u8* d, u8* s, i64 w)
+    // Elements [first, end) of a field: element e from s + e*ss to d + e*ds,
+    // w bytes each, one loop a width (a gather or a scatter moves a whole
+    // field at a time).
+    static void copyField(u8* d, i64 ds, u8* s, i64 ss, i64 first, i64 end, i64 w)
         {
-        if (w == (i64)8) *(i64*)(pointer)d = *(i64*)(pointer)s;
-        else if (w == (i64)4) *(u32*)(pointer)d = *(u32*)(pointer)s;
-        else if (w == (i64)2) *(u16*)(pointer)d = *(u16*)(pointer)s;
-        else d[0] = s[0];
+        if (w == (i64)4)
+            {
+            for (i64 e = first; e < end; e = e + (i64)1)
+                *(u32*)(pointer)(d + e * ds) = *(u32*)(pointer)(s + e * ss);
+            }
+        else if (w == (i64)8)
+            {
+            for (i64 e = first; e < end; e = e + (i64)1)
+                *(u64*)(pointer)(d + e * ds) = *(u64*)(pointer)(s + e * ss);
+            }
+        else if (w == (i64)2)
+            {
+            for (i64 e = first; e < end; e = e + (i64)1)
+                *(u16*)(pointer)(d + e * ds) = *(u16*)(pointer)(s + e * ss);
+            }
+        else
+            {
+            for (i64 e = first; e < end; e = e + (i64)1)
+                d[e * ds] = s[e * ss];
+            }
         }
 
     // After a run of c (a ParSliceChunk, else nothing to do): the fields
@@ -1500,8 +1490,7 @@ class ParSlice
             if (ran && (s._rw[j] & (i64)2) != (i64)0)
                 {
                 u8* a = *(u8**)(pointer)(host + s._srcOff[j]);
-                for (i64 e = s._first[j]; e < s._end[j]; e = e + (i64)1)
-                    ParSlice.copy(a + e * s._elem[j] + s._off[j], s._stage[j] + e * s._w[j], s._w[j]);
+                copyField(a + s._off[j], s._elem[j], s._stage[j], s._w[j], s._first[j], s._end[j], s._w[j]);
                 }
             delete s._stage[j];
             }
