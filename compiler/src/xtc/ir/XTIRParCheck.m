@@ -6295,6 +6295,10 @@ static int64_t parGuardFieldOf(XTIRFunction* f, XTIRBlock* bb, XTIROperand* vo, 
     NSMutableDictionary<NSString*, NSNumber*>* onceLo = [NSMutableDictionary dictionary];
     NSMutableDictionary<NSString*, NSNumber*>* onceHi = [NSMutableDictionary dictionary];
     NSMutableDictionary<NSString*, NSNumber*>* rowWhole = [NSMutableDictionary dictionary];
+    // An array of structs the GPU holds as words: its footprint, counted in
+    // elements, is that many words an element (#146 follow-up). Per buffer,
+    // the words an element, -1 where its accesses disagree. As the port.
+    NSMutableDictionary<NSString*, NSNumber*>* perElem = [NSMutableDictionary dictionary];
     for (XTIRBlock* b in f.blocks)
         {
         for (XTIRInsn* i in b.instructions)
@@ -6304,7 +6308,24 @@ static int64_t parGuardFieldOf(XTIRFunction* f, XTIRBlock* bb, XTIROperand* vo, 
             if ((!isStore && !isLoad) || !i.operands.count || i.operands[0].kind != XTIROperandKindUse)
                 continue;
             XTIRInsn* ea = def[@(i.operands[0].valueId)];
-            if (ea.opcode != XTIROpElementAddr || ea.operands.count < 2)
+            // A field (a nested one too) of an element of an array of
+            // structs: the element's address, counted in structs.
+            long long elWords = 1;
+            for (int d = 0; d < 4 && ea.opcode == XTIROpFieldAddr && ea.operands.count >= 1
+                            && ea.operands[0].kind == XTIROperandKindUse; d++)
+                {
+                XTIRInsn* up = def[@(ea.operands[0].valueId)];
+                XTIRType* st = up.result.type.kind == XTIRTypeKindPtr ? up.result.type.pointeeType : nil;
+                if (up.opcode == XTIROpElementAddr && st.kind == XTIRTypeKindAgg && !st.layout.isArray && XTParWordOf(st))
+                    {
+                    uint32_t ww = pwWidth(XTParWordOf(st));
+                    elWords = ww && st.layout.size % ww == 0 ? (long long)(st.layout.size / ww) : -1;
+                    ea = up;
+                    break;
+                    }
+                ea = up;
+                }
+            if (ea.opcode != XTIROpElementAddr || ea.operands.count < 2 || elWords < 0)
                 continue;
             // Element addresses of one type nested (a row of C's a[R][C],
             // then its element; a flattened struct's element, then its
@@ -6431,6 +6452,10 @@ static int64_t parGuardFieldOf(XTIRFunction* f, XTIRBlock* bb, XTIROperand* vo, 
                 capFld[buf] = @(gf);
             else if (capFld[buf].longLongValue != gf)
                 capFld[buf] = @(-1);
+            if (!perElem[buf])
+                perElem[buf] = @(elWords);
+            else if (perElem[buf].longLongValue != elWords)
+                perElem[buf] = @(-1);
             NSMutableArray<NSNumber*>* e = fp[buf];
             if (!e)
                 {
@@ -6455,6 +6480,21 @@ static int64_t parGuardFieldOf(XTIRFunction* f, XTIRBlock* bb, XTIROperand* vo, 
     for (NSString* buf in order)
         {
         NSArray<NSNumber*>* e = fp[buf];
+        long long pe = perElem[buf] ? perElem[buf].longLongValue : 1;
+        // Accesses that count the array in structs and in words both, or a
+        // struct that is not whole words: no footprint.
+        if (pe < 0)
+            continue;
+        if (pe > 1)
+            {
+            if (!e[3].boolValue)
+                continue;
+            NSUInteger sat = [ivars indexOfObject:buf];
+            if (sat != NSNotFound && sat >= 2)
+                [words appendFormat:@" fp=%lu:%lld:%lld:%lld", (unsigned long)(sat - 2), e[0].longLongValue * pe,
+                                    e[1].longLongValue * pe, (e[2].longLongValue + 1) * pe];
+            continue;
+            }
         if (!e[3].boolValue)
             {
             NSString* rw = [self rowWordIn:f buffer:buf ivars:ivars field:rowFld[buf].longLongValue];

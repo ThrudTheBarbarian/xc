@@ -2563,6 +2563,11 @@ class ParMMScan
             }
         Map* onceLo = new Map();
         Map* onceHi = new Map();
+        // An array of structs the GPU holds as words: its footprint, counted
+        // in elements, is that many words an element (#146 follow-up). Per
+        // buffer, the words an element, -1 where its accesses disagree. As the
+        // reference.
+        Map* perElem = new Map();
         for (u32 b = (u32)0; b < f.blocks().count(); b = b + (u32)1)
             {
             IRBlock* bb = (IRBlock*)f.blocks().get(b);
@@ -2578,7 +2583,26 @@ class ParMMScan
                 if (a0.kind() != (u8)OPK_USE)
                     continue;
                 IRInsn* ea = (IRInsn*)def.get((Hashable*)String.withU32(a0.val().seq()));
-                if (ea == (IRInsn*)0 || !ea.isOp(opElementAddr) || ea.ops().count() < 2)
+                // A field (a nested one too) of an element of an array of
+                // structs: the element's address, counted in structs.
+                i64 elWords = (i64)1;
+                for (u32 d = (u32)0; d < (u32)4 && ea != (IRInsn*)0 && ea.isOp(opFieldAddr) && ea.ops().count() >= (u32)1
+                                     && ((IROperand*)ea.ops().get((u32)0)).kind() == (u8)OPK_USE; d = d + (u32)1)
+                    {
+                    IRInsn* up = (IRInsn*)def.get((Hashable*)String.withU32(((IROperand*)ea.ops().get((u32)0)).val().seq()));
+                    String* st = up != (IRInsn*)0 && up.res() != (IRValue*)0 ? self.mslPointee(up.res().ty()) : (String*)0;
+                    IRLayout* sl = st != (String*)0 && IRType.isAgg(st) ? self.mslLayoutOf(st) : (IRLayout*)0;
+                    if (up != (IRInsn*)0 && up.isOp(opElementAddr) && sl != (IRLayout*)0 && !sl.isArray()
+                        && self.parWordOf(st) != (String*)0)
+                        {
+                        u32 ww = self.gpuBytes(self.parWordOf(st));
+                        elWords = ww != (u32)0 && sl.size() % ww == (u32)0 ? (i64)(sl.size() / ww) : (i64)0 - (i64)1;
+                        ea = up;
+                        break;
+                        }
+                    ea = up;
+                    }
+                if (ea == (IRInsn*)0 || !ea.isOp(opElementAddr) || ea.ops().count() < 2 || elWords < (i64)0)
                     continue;
                 // Element addresses of one type nested (a row of C's a[R][C],
                 // then its element; a flattened struct's element, then its
@@ -2722,6 +2746,11 @@ class ParMMScan
                     capFld.set((Hashable*)buf, (Object*)Number.withI64(gf));
                 else if (gk.asI64() != gf)
                     capFld.set((Hashable*)buf, (Object*)Number.withI64((i64)0 - (i64)1));
+                Number* pk = (Number*)perElem.get((Hashable*)buf);
+                if (pk == (Number*)0)
+                    perElem.set((Hashable*)buf, (Object*)Number.withI64(elWords));
+                else if (pk.asI64() != elWords)
+                    perElem.set((Hashable*)buf, (Object*)Number.withI64((i64)0 - (i64)1));
                 if (fpOk.get((Hashable*)buf) == (Object*)0)
                     {
                     order.add((Object*)buf);
@@ -2747,6 +2776,31 @@ class ParMMScan
         for (u32 i = (u32)0; i < order.count(); i = i + (u32)1)
             {
             String* buf = (String*)order.get(i);
+            Number* pn = (Number*)perElem.get((Hashable*)buf);
+            i64 pe = pn != (Number*)0 ? pn.asI64() : (i64)1;
+            // Accesses that count the array in structs and in words both, or
+            // a struct that is not whole words: no footprint. As the reference.
+            if (pe < (i64)0)
+                continue;
+            if (pe > (i64)1)
+                {
+                if (((Number*)fpOk.get((Hashable*)buf)).asI64() == (i64)0)
+                    continue;
+                u32 sat = (u32)0;
+                bool sfound = false;
+                for (u32 j = (u32)0; j < ivars.count() && !sfound; j = j + (u32)1)
+                    if (((String*)ivars.get(j)).equals(buf))
+                        { sat = j; sfound = true; }
+                if (sfound && sat >= (u32)2)
+                    {
+                    words.appendCString(" fp=");
+                    words.append(String.withU32(sat - (u32)2));
+                    words.appendCString(":"); words.append(String.withI64(((Number*)fpK.get((Hashable*)buf)).asI64() * pe));
+                    words.appendCString(":"); words.append(String.withI64(((Number*)fpLo.get((Hashable*)buf)).asI64() * pe));
+                    words.appendCString(":"); words.append(String.withI64((((Number*)fpHi.get((Hashable*)buf)).asI64() + (i64)1) * pe));
+                    }
+                continue;
+                }
             if (((Number*)fpOk.get((Hashable*)buf)).asI64() == (i64)0)
                 {
                 String* rw = parRowWord(f, buf, ivars, ((Number*)rowFld.get((Hashable*)buf)).asI64());
