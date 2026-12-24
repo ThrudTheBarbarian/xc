@@ -86,6 +86,10 @@ XTIRType* _Nullable XTParWordOf(XTIRType* _Nullable t);
 // arrays of those words, its fields read and written in words. The reason an
 // array was left as it was, when one is worth a warning, else nil.
 NSString* _Nullable XTParWordStructs(XTIRFunction* f);
+// The word rewrite with, given `slices`, the slice rewrite first (#146): the
+// sliced copy's arrays of structs used by fields alone, one buffer a field;
+// `slices` gets the header words (slice=... sliced).
+NSString* _Nullable XTParStructsRewrite(XTIRFunction* f, NSMutableString* _Nullable slices);
 
 // Is a call to this callee one of the maths a GPU has built in? Only when it
 // is spelled as one: Math's methods, the _xm_ helpers, or a C maths library

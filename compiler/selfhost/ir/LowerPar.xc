@@ -5747,6 +5747,8 @@ class ParMMScan
             }
         _kvMod = (IRModule*)0;
         _kvFns = new Map();
+        _kslMod = (IRModule*)0;
+        _kslFns = new Map();
         bool kvBig = kmod != (IRModule*)0 && _kvTrips >= (u32)2 && _kPrinted != (String*)0
             && _kPrinted.byteLength() > ((u32)64 << (u32)20);
         if (kvBig)
@@ -5791,6 +5793,7 @@ class ParMMScan
             IRFunc* kf = (IRFunc*)(tblock ? ktfns : kfns).get((Hashable*)f.name());
             IRModule* sm = _m;
             _mWordWhy = (String*)0;
+            _mStructsSeen = false;
             if (kf != (IRFunc*)0)
                 {
                 _m = km;
@@ -6081,6 +6084,68 @@ class ParMMScan
 
     final String* parWordStructs(IRFunc* f)
         {
+        return parStructsRewrite(f, (String*)0);
+        }
+
+    // Every use of `from` (an operand's value) becomes the operand `to`.
+    final void parReplaceUses(IRFunc* f, IRValue* from, IROperand* to)
+        {
+        for (u32 b = (u32)0; b < f.blocks().count(); b = b + (u32)1)
+            {
+            IRBlock* bb = (IRBlock*)f.blocks().get(b);
+            Array* all = new Array();
+            for (u32 i = (u32)0; i < bb.phis().count(); i = i + (u32)1) all.add(bb.phis().get(i));
+            for (u32 i = (u32)0; i < bb.insns().count(); i = i + (u32)1) all.add(bb.insns().get(i));
+            if (bb.term() != (IRInsn*)0) all.add((Object*)bb.term());
+            for (u32 i = (u32)0; i < all.count(); i = i + (u32)1)
+                {
+                IRInsn* ip = (IRInsn*)all.get(i);
+                for (u32 k = (u32)0; k < ip.ops().count(); k = k + (u32)1)
+                    {
+                    IROperand* o = (IROperand*)ip.ops().get(k);
+                    if (o.kind() == (u8)OPK_USE && o.val() == from)
+                        ip.ops().set(k, (Object*)to);
+                    }
+                }
+            }
+        }
+
+    // A decimal string's value.
+    final u32 parDecimal(String* s)
+        {
+        u32 v = (u32)0;
+        for (u32 i = (u32)0; i < s.byteLength() && s.byteAt(i) >= (u8)'0' && s.byteAt(i) <= (u8)'9'; i = i + (u32)1)
+            v = v * (u32)10 + (u32)(s.byteAt(i) - (u8)'0');
+        return v;
+        }
+
+    // A map's offset keys (decimal strings), ascending.
+    final Array* parSortedOffsets(Map* m)
+        {
+        Array* out = new Array();
+        Array* ks = m.allKeys();
+        for (u32 i = (u32)0; i < ks.count(); i = i + (u32)1)
+            {
+            String* k = (String*)ks.get(i);
+            u32 v = parDecimal(k);
+            u32 at = out.count();
+            for (u32 q = (u32)0; q < out.count(); q = q + (u32)1)
+                if (parDecimal((String*)out.get(q)) > v && at == out.count())
+                    at = q;
+            out.insert(at, (Object*)k);
+            }
+        return out;
+        }
+
+    // The word rewrite, and in the sliced copy (#146: `slices` given) the
+    // slice rewrite first: each captured array of structs the block uses by
+    // fields alone, at its items' own elements, in fewer bytes than an
+    // element, gets one pointer field per field it touches, appended to the
+    // block's object in this copy, and each access reads that field's slice at
+    // the element's index instead. `slices` gets the header words. As the
+    // reference (XTParStructsRewrite).
+    final String* parStructsRewrite(IRFunc* f, String* slices)
+        {
         if (f.params().count() == (u32)0)
             return (String*)0;
         IRValue* selfV = (IRValue*)f.params().get((u32)0);
@@ -6309,11 +6374,239 @@ class ParMMScan
             }
         if (_parFieldsOn && _mFieldReport == (Array*)0)
             _mFieldReport = parFieldReport(keys, sty, fuRead, fuWrite, fuWhole);
+        // Whether the block uses an array of structs (a line of the report
+        // each): only then is a sliced form worth trying (#146).
+        if (slices == (String*)0)
+            for (u32 q = (u32)0; q < keys.count(); q = q + (u32)1)
+                {
+                IRLayout* ql = self.mslLayoutOf((String*)sty.get((Hashable*)keys.get(q)));
+                if (ql != (IRLayout*)0 && ql.size() != (u32)0)
+                    _mStructsSeen = true;
+                }
+        // The slices (#146). As the reference.
+        Array* sliceOffs = new Array();     // the slice fields' offsets in the object
+        Array* sliceTys = new Array();      // and their types
+        String* objT0 = self.mslPointee(selfV.ty());
+        IRLayout* ol0 = objT0 != (String*)0 ? self.mslLayoutOf(objT0) : (IRLayout*)0;
+        if (slices != (String*)0 && ol0 != (IRLayout*)0)
+            {
+            u32 bufs = (u32)0;
+            for (u32 k = (u32)3; k < ol0.fieldCount(); k = k + (u32)1)
+                {
+                String* e = self.mslPointee(ol0.typeAt(k));
+                if (e != (String*)0 && !IRType.isAgg(e) && self.irWidth(e) != (u32)0)
+                    bufs = bufs + (u32)1;
+                }
+            u32 nextOff = (ol0.size() + (u32)7) & ~(u32)7;
+            Map* plan = new Map();          // key -> offset -> [field index, type, read, written]
+            for (u32 q = (u32)0; q < keys.count(); q = q + (u32)1)
+                {
+                String* key = (String*)keys.get(q);
+                if (key.byteAt((u32)0) != (u8)'b' || bad.get((Hashable*)key) != (Object*)0 || fuWhole.get((Hashable*)key) != (Object*)0)
+                    continue;
+                Map* rd = (Map*)fuRead.get((Hashable*)key);
+                Map* wr = (Map*)fuWrite.get((Hashable*)key);
+                Map* used = new Map();
+                bool ok = true;
+                for (u32 pass = (u32)0; pass < (u32)2; pass = pass + (u32)1)
+                    {
+                    Map* m = pass == (u32)0 ? rd : wr;
+                    if (m == (Map*)0)
+                        continue;
+                    Array* ks = m.allKeys();
+                    for (u32 i = (u32)0; i < ks.count(); i = i + (u32)1)
+                        {
+                        String* t = (String*)((Array*)m.get((Hashable*)ks.get(i))).get((u32)1);
+                        String* had = (String*)used.get((Hashable*)ks.get(i));
+                        if (!self.parLeaf(t) || (had != (String*)0 && !had.equals(t)))
+                            ok = false;
+                        used.set((Hashable*)ks.get(i), (Object*)t);
+                        }
+                    }
+                u32 ub = (u32)0;
+                Array* uk = used.allKeys();
+                for (u32 i = (u32)0; i < uk.count(); i = i + (u32)1)
+                    ub = ub + self.gpuBytes((String*)used.get((Hashable*)uk.get(i)));
+                IRLayout* sl = self.mslLayoutOf((String*)sty.get((Hashable*)key));
+                u32 size = sl != (IRLayout*)0 ? sl.size() : (u32)0;
+                if (!ok || used.count() == (u32)0 || ub >= size || bufs + used.count() > (u32)8)
+                    continue;
+                bufs = bufs + used.count();
+                Map* kp = new Map();
+                Array* offs = parSortedOffsets(used);
+                u32 srcK = parDecimal(key.substringBytes((u32)1, key.byteLength() - (u32)1));
+                for (u32 i = (u32)0; i < offs.count(); i = i + (u32)1)
+                    {
+                    String* ok2 = (String*)offs.get(i);
+                    String* t = (String*)used.get((Hashable*)ok2);
+                    u32 fi = ol0.fieldCount() + sliceOffs.count();
+                    Array* e = new Array();
+                    e.add((Object*)Number.with(fi));
+                    e.add((Object*)t);
+                    kp.set((Hashable*)ok2, (Object*)e);
+                    sliceOffs.add((Object*)Number.with(nextOff));
+                    sliceTys.add((Object*)parPtrRetyped(selfV.ty(), t));
+                    nextOff = nextOff + (u32)8;
+                    bool r = rd != (Map*)0 && rd.get((Hashable*)ok2) != (Object*)0;
+                    bool w = wr != (Map*)0 && wr.get((Hashable*)ok2) != (Object*)0;
+                    slices.append(String.withFormat(" slice=%u:%u:%u:%u:%u:%s", fi - (u32)3, srcK - (u32)3, size, parDecimal(ok2),
+                                                    self.gpuBytes(t), r && w ? "rw" : r ? "r" : "w"));
+                    }
+                plan.set((Hashable*)key, (Object*)kp);
+                }
+            if (plan.count() > (u32)0)
+                {
+                slices.appendCString(" sliced");
+                // Each base load of a sliced array: its slices' pointers loaded
+                // beside it, from the object's new fields.
+                Map* sliceOf = new Map();   // "<base seq>:<off>" -> the slice's pointer
+                for (u32 b = (u32)0; b < f.blocks().count(); b = b + (u32)1)
+                    {
+                    IRBlock* bb = (IRBlock*)f.blocks().get(b);
+                    u32 i = (u32)0;
+                    while (i < bb.insns().count())
+                        {
+                        IRInsn* ip = (IRInsn*)bb.insns().get(i);
+                        String* bk = ip.res() != (IRValue*)0 ? (String*)baseOf.get((Hashable*)String.withU32(ip.res().seq())) : (String*)0;
+                        Map* kp = bk != (String*)0 ? (Map*)plan.get((Hashable*)bk) : (Map*)0;
+                        if (kp == (Map*)0 || !ip.isOp(opLoad) || ip.ops().count() < (u32)2)
+                            {
+                            i = i + (u32)1;
+                            continue;
+                            }
+                        u32 at = i + (u32)1;
+                        Array* offs = parSortedOffsets(kp);
+                        for (u32 q = (u32)0; q < offs.count(); q = q + (u32)1)
+                            {
+                            Array* e = (Array*)kp.get((Hashable*)offs.get(q));
+                            String* pt = parPtrRetyped(selfV.ty(), (String*)e.get((u32)1));
+                            IRValue* fav = new IRValue(parPtrRetyped(selfV.ty(), pt));
+                            IRValue* spv = new IRValue(pt);
+                            IRInsn* fa = IRInsn.with(String.withCString("FieldAddr"));
+                            fa.add(IROperand.useVal(selfV));
+                            fa.add(IROperand.immI((i64)((Number*)e.get((u32)0)).asU32(), String.withCString("U32")));
+                            fa.setRes(fav);
+                            bb.insns().insert(at, (Object*)fa);
+                            at = at + (u32)1;
+                            IRInsn* ld = IRInsn.with(String.withCString("Load"));
+                            ld.add(IROperand.useVal(fav));
+                            ld.add(ip.ops().get((u32)1));
+                            ld.setRes(spv);
+                            bb.insns().insert(at, (Object*)ld);
+                            at = at + (u32)1;
+                            String* sk = String.withU32(ip.res().seq());
+                            sk.appendCString(":");
+                            sk.append((String*)offs.get(q));
+                            sliceOf.set((Hashable*)sk, (Object*)spv);
+                            }
+                        i = at;
+                        }
+                    }
+                // Each access through a sliced array's field: through its slice.
+                for (u32 b = (u32)0; b < f.blocks().count(); b = b + (u32)1)
+                    {
+                    IRBlock* bb = (IRBlock*)f.blocks().get(b);
+                    u32 i = (u32)0;
+                    while (i < bb.insns().count())
+                        {
+                        IRInsn* ip = (IRInsn*)bb.insns().get(i);
+                        if (!(ip.isOp(opLoad) || (ip.isOp(opStore) && ip.ops().count() >= (u32)2)))
+                            {
+                            i = i + (u32)1;
+                            continue;
+                            }
+                        IROperand* a = (IROperand*)ip.ops().get((u32)0);
+                        String* ak2 = a.kind() == (u8)OPK_USE && a.val() != (IRValue*)0 ? String.withU32(a.val().seq()) : (String*)0;
+                        String* lk2 = ak2 != (String*)0 ? (String*)cKey.get((Hashable*)ak2) : (String*)0;
+                        if (lk2 == (String*)0 || plan.get((Hashable*)lk2) == (Object*)0 || (IRValue*)cRoot.get((Hashable*)ak2) == a.val())
+                            {
+                            i = i + (u32)1;
+                            continue;
+                            }
+                        IRValue* rv = (IRValue*)cRoot.get((Hashable*)ak2);
+                        IRInsn* re = (IRInsn*)def.get((Hashable*)String.withU32(rv.seq()));
+                        IRValue* spv = (IRValue*)0;
+                        if (re != (IRInsn*)0 && re.ops().count() == (u32)2)
+                            {
+                            String* sk = String.withU32(((IROperand*)re.ops().get((u32)0)).val().seq());
+                            sk.appendCString(":");
+                            sk.append(String.withU32(((Number*)cOff.get((Hashable*)ak2)).asU32()));
+                            spv = (IRValue*)sliceOf.get((Hashable*)sk);
+                            }
+                        if (spv == (IRValue*)0)
+                            {
+                            i = i + (u32)1;
+                            continue;
+                            }
+                        IRValue* eav = new IRValue(spv.ty());
+                        IRInsn* ea = IRInsn.with(String.withCString("ElementAddr"));
+                        ea.add(IROperand.useVal(spv));
+                        ea.add(re.ops().get((u32)1));
+                        ea.setRes(eav);
+                        bb.insns().insert(i, (Object*)ea);
+                        i = i + (u32)1;
+                        ip.ops().set((u32)0, (Object*)IROperand.useVal(eav));
+                        i = i + (u32)1;
+                        }
+                    }
+                // What the sliced arrays' addresses were is dead now: dropped,
+                // a base load's memory token handed on to its users.
+                bool more = true;
+                while (more)
+                    {
+                    more = false;
+                    Map* usedIds = new Map();
+                    for (u32 b = (u32)0; b < f.blocks().count(); b = b + (u32)1)
+                        {
+                        IRBlock* bb = (IRBlock*)f.blocks().get(b);
+                        Array* all = new Array();
+                        for (u32 i = (u32)0; i < bb.phis().count(); i = i + (u32)1) all.add(bb.phis().get(i));
+                        for (u32 i = (u32)0; i < bb.insns().count(); i = i + (u32)1) all.add(bb.insns().get(i));
+                        if (bb.term() != (IRInsn*)0) all.add((Object*)bb.term());
+                        for (u32 i = (u32)0; i < all.count(); i = i + (u32)1)
+                            {
+                            IRInsn* ip = (IRInsn*)all.get(i);
+                            for (u32 k = (u32)0; k < ip.ops().count(); k = k + (u32)1)
+                                {
+                                IROperand* o = (IROperand*)ip.ops().get(k);
+                                if (o.kind() == (u8)OPK_USE && o.val() != (IRValue*)0)
+                                    usedIds.set((Hashable*)String.withU32(o.val().seq()), (Object*)o);
+                                }
+                            }
+                        }
+                    for (u32 b = (u32)0; b < f.blocks().count(); b = b + (u32)1)
+                        {
+                        IRBlock* bb = (IRBlock*)f.blocks().get(b);
+                        u32 i = bb.insns().count();
+                        while (i > (u32)0)
+                            {
+                            i = i - (u32)1;
+                            IRInsn* ip = (IRInsn*)bb.insns().get(i);
+                            if (ip.res() == (IRValue*)0)
+                                continue;
+                            String* rk2 = String.withU32(ip.res().seq());
+                            String* k2 = (String*)baseOf.get((Hashable*)rk2);
+                            if (k2 == (String*)0)
+                                k2 = (String*)cKey.get((Hashable*)rk2);
+                            if (k2 == (String*)0 || plan.get((Hashable*)k2) == (Object*)0 || usedIds.get((Hashable*)rk2) != (Object*)0)
+                                continue;
+                            if (ip.memRes() != (IRValue*)0 && ip.ops().count() >= (u32)2)
+                                parReplaceUses(f, ip.memRes(), (IROperand*)ip.ops().get((u32)1));
+                            bb.insns().removeAt(i);
+                            more = true;
+                            }
+                        }
+                    }
+                Array* pk = plan.allKeys();
+                for (u32 q = (u32)0; q < pk.count(); q = q + (u32)1)
+                    bad.set((Hashable*)pk.get(q), pk.get(q));   // the word rewrite leaves them be
+                }
+            }
         bool any = false;
         for (u32 q = (u32)0; q < keys.count(); q = q + (u32)1)
             if (bad.get((Hashable*)keys.get(q)) == (Object*)0)
                 any = true;
-        if (!any)
+        if (!any && sliceOffs.count() == (u32)0)
             return why;
         // The rewrite.
         Map* fieldRetyped = new Map();  // captured field k -> its new pointer type
@@ -6403,19 +6696,22 @@ class ParMMScan
                 }
             }
         // The object's layout, in this copy: each captured pointer's field
-        // points to words.
-        if (fieldRetyped.count() == (u32)0)
+        // points to words, and the slices' fields follow the others.
+        if (fieldRetyped.count() == (u32)0 && sliceOffs.count() == (u32)0)
             return why;
         String* objT = self.mslPointee(selfV.ty());
         IRLayout* ol = self.mslLayoutOf(objT);
         if (ol == (IRLayout*)0)
             return why;
-        IRLayout* nl = IRLayout.with(ol.size(), (u32)1);
+        u32 nsize = sliceOffs.count() > (u32)0 ? ((Number*)sliceOffs.get(sliceOffs.count() - (u32)1)).asU32() + (u32)8 : ol.size();
+        IRLayout* nl = IRLayout.with(nsize, (u32)1);
         for (u32 k = (u32)0; k < ol.fieldCount(); k = k + (u32)1)
             {
             String* nt = (String*)fieldRetyped.get((Hashable*)String.withI64((i64)k));
             nl.addField(ol.offsetAt(k), nt != (String*)0 ? nt : ol.typeAt(k));
             }
+        for (u32 k = (u32)0; k < sliceOffs.count(); k = k + (u32)1)
+            nl.addField(((Number*)sliceOffs.get(k)).asU32(), (String*)sliceTys.get(k));
         _m.layouts().add((Object*)nl);
         selfV.setTy(parPtrRetyped(selfV.ty(), String.withFormat("Agg(%u)", _m.layouts().count() - (u32)1)));
         return why;
@@ -6944,6 +7240,69 @@ class ParMMScan
             _mWhy = keepWhy;
             _parExtraMeta = meta;
             }
+        // The sliced form (#146): from the sliced copy, where the block's
+        // arrays of structs used by fields alone become one array a field;
+        // `slice=` words say which, and `sliced` keeps a runtime that knows no
+        // slicing from taking it. Not for an outlined block. As the reference.
+        String* smsl = (String*)0;
+        String* sptx = (String*)0;
+        String* swgsl = (String*)0;
+        Array* sspv = (Array*)0;
+        if (!noForms && !tensorK && _mFieldWhere == (String*)0 && _mStructsSeen && kmod != (IRModule*)0
+            && (mslText != (String*)0 || ptx != (String*)0 || wgsl != (String*)0 || spv != (Array*)0))
+            {
+            if (_kslMod == (IRModule*)0 && _kPrinted != (String*)0 && _kPrinted.byteLength() <= ((u32)64 << (u32)20))
+                {
+                _kslMod = parKernelModuleVT((u32)0, false);
+                if (_kslMod != (IRModule*)0)
+                    for (u32 q = (u32)0; q < _kslMod.funcs().count(); q = q + (u32)1)
+                        _kslFns.set((Hashable*)((IRFunc*)_kslMod.funcs().get(q)).name(), _kslMod.funcs().get(q));
+                }
+            IRFunc* kslf = (IRFunc*)_kslFns.get((Hashable*)f.name());
+            String* sw = new String();
+            IRModule* sm2 = _m;
+            if (kslf != (IRFunc*)0)
+                {
+                Array* keepReport = _mFieldReport;
+                bool keepSeen = _mStructsSeen;
+                _m = _kslMod;
+                parStructsRewrite(kslf, sw);
+                _m = sm2;
+                _mFieldReport = keepReport;
+                _mStructsSeen = keepSeen;
+                }
+            if (sw.hasSuffix(String.withCString(" sliced")))
+                {
+                Array* ivs0 = parIvarNames(fcls);
+                Array* ivs = new Array();
+                for (u32 q = (u32)0; ivs0 != (Array*)0 && q < ivs0.count(); q = q + (u32)1)
+                    ivs.add(ivs0.get(q));
+                _m = _kslMod;
+                IRValue* sSelf = kslf.params().count() > (u32)0 ? (IRValue*)kslf.params().get((u32)0) : (IRValue*)0;
+                String* sObj = sSelf != (IRValue*)0 ? self.mslPointee(sSelf.ty()) : (String*)0;
+                IRLayout* sLay = sObj != (String*)0 ? self.mslLayoutOf(sObj) : (IRLayout*)0;
+                u32 nf = sLay != (IRLayout*)0 ? sLay.fieldCount() : (u32)0;
+                while (ivs.count() + (u32)1 < nf)
+                    ivs.add((Object*)String.withFormat("$slice%u", ivs.count()));
+                String* smeta = parFootprintWords(kslf, ivs);
+                smeta.append(parCostWords(kslf));
+                smeta.append(sw);
+                String* meta2 = _parExtraMeta;
+                String* keepWhy2 = _mWhy;
+                _parExtraMeta = smeta;
+                if (mslText != (String*)0)
+                    smsl = self.parMsl(kslf);
+                if (ptx != (String*)0)
+                    sptx = self.parPtx(kslf);
+                if (wgsl != (String*)0)
+                    swgsl = self.parWgsl(kslf) ? _wgOut : (String*)0;
+                if (spv != (Array*)0)
+                    sspv = self.parSpirv(kslf) ? _sOut : (Array*)0;
+                _parExtraMeta = meta2;
+                _mWhy = keepWhy2;
+                _m = sm2;
+                }
+            }
         _mSubn = false;
         Array* all = new Array();
         if (serialBlock)
@@ -6954,10 +7313,11 @@ class ParMMScan
             }
         // The plain forms' text, then the variants', then the SPIR-V modules
         // in the same order (the reference explains).
-        for (u32 t = (u32)0; t < (u32)6; t = t + (u32)1)
+        for (u32 t = (u32)0; t < (u32)9; t = t + (u32)1)
             {
             String* text = t == (u32)0 ? mslText : t == (u32)1 ? ptx : t == (u32)2 ? wgsl
-                         : t == (u32)3 ? vmsl : t == (u32)4 ? vptx : vwgsl;
+                         : t == (u32)3 ? vmsl : t == (u32)4 ? vptx : t == (u32)5 ? vwgsl
+                         : t == (u32)6 ? smsl : t == (u32)7 ? sptx : swgsl;
             if (text == (String*)0 || text.byteLength() == (u32)0)
                 continue;
             while (all.count() % (u32)4 != (u32)0)
@@ -6966,9 +7326,9 @@ class ParMMScan
                 all.add((Object*)Number.withU8(text.byteAt(q)));
             all.add((Object*)Number.withU8((u8)0));
             }
-        for (u32 t = (u32)0; t < (u32)2; t = t + (u32)1)
+        for (u32 t = (u32)0; t < (u32)3; t = t + (u32)1)
             {
-            Array* mod = t == (u32)0 ? spv : vspv;
+            Array* mod = t == (u32)0 ? spv : t == (u32)1 ? vspv : sspv;
             if (mod == (Array*)0 || mod.count() == (u32)0)
                 continue;
             while (all.count() % (u32)4 != (u32)0)
