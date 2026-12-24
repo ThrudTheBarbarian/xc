@@ -4340,15 +4340,25 @@ class X86_64
         if (vex)
             o.appendFormat("\tlea\tr9, [r9 + rcx*2]\n\tlea\tr8, [rsp+64]\n%s_pk:\n\tcmp\trax, rdx\n\tjae\t%s_pkd\n\tvpmovzxwd\t%s2, %s ptr [r9]\n\tvpslld\t%s2, %s2, 16\n\tvmovups\t%sword ptr [r8], %s2\n\tadd\tr9, r11\n\tadd\tr8, %d\n\tinc\trax\n\tjmp\t%s_pk\n", l, l, R, W, R, R, R, R, vb, l);
         if (vex)
-            o.appendFormat("%s_pkd:\n\txor\tr8d, r8d\n\tmov\tr15, [rsp+8]\n\tlea\tr15, [r12 + r15*2]\n\tmov\trsi, [rsp]\n\tlea\trsi, [r14 + rsi*4]\n%s_vr:\n\tcmp\tr8, [rsp+16448]\n\tjae\t%s_vrd\n\tcmp\tqword ptr [rsp+8], 0\n\tjne\t%s_vl\n\tvxorps\t%s0, %s0, %s0\n", l, l, l, l, R, R, R);
+            o.appendFormat("%s_pkd:\n\tmov\t[rsp+24], rdi\n\txor\tr8d, r8d\n\tmov\tr15, [rsp+8]\n\tlea\tr15, [r12 + r15*2]\n\tmov\trsi, [rsp]\n\tlea\trsi, [r14 + rsi*4]\n%s_v4:\n\tlea\trax, [r8+4]\n\tcmp\trax, [rsp+16448]\n\tja\t%s_v1\n\tcmp\tqword ptr [rsp+8], 0\n", l, l, l);
         if (vex)
-            o.appendFormat("\tjmp\t%s_vz\n%s_vl:\n\tvmovups\t%s0, %sword ptr [rsi]\n%s_vz:\n\tlea\tr9, [rsp+64]\n\tmov\trdx, [rsp+8]\n\tmov\trax, r15\n%s_kv:\n\tcmp\trdx, [rsp+16]\n\tjae\t%s_kve\n\tmovzx\tecx, word ptr [rax]\n\tshl\tecx, 16\n", l, l, R, R, l, l, l);
+            o.appendFormat("\tjne\t%s_v4l\n\tvxorps\t%s0, %s0, %s0\n\tvxorps\t%s3, %s3, %s3\n\tvxorps\t%s4, %s4, %s4\n\tvxorps\t%s5, %s5, %s5\n\tjmp\t%s_v4z\n%s_v4l:\n\tmov\trcx, [rsp+24]\n\tvmovups\t%s0, %sword ptr [rsi]\n\tvmovups\t%s3, %sword ptr [rsi + rcx]\n\tlea\trax, [rsi + rcx*2]\n\tvmovups\t%s4, %sword ptr [rax]\n", l, R, R, R, R, R, R, R, R, R, R, R, R, l, l, R, R, R, R, R, R);
         if (vex)
-            o.appendFormat("\tvmovd\txmm1, ecx\n\tvbroadcastss\t%s1, xmm1\n\tvmulps\t%s2, %s1, %sword ptr [r9]\n\tvaddps\t%s0, %s0, %s2\n\tadd\tr9, %d\n\tadd\trax, 2\n\tinc\trdx\n\tjmp\t%s_kv\n%s_kve:\n\tvmovups\t%sword ptr [rsi], %s0\n\tadd\tr15, r10\n\tadd\trsi, rdi\n", R, R, R, R, R, R, R, vb, l, l, R, R);
+            o.appendFormat("\tvmovups\t%s5, %sword ptr [rax + rcx]\n%s_v4z:\n\tlea\tr9, [rsp+64]\n\tmov\trdx, [rsp+8]\n\tmov\trax, r15\n\tlea\trdi, [r15 + r10*2]\n%s_k4:\n\tcmp\trdx, [rsp+16]\n\tjae\t%s_k4e\n\tvmovups\t%s2, %sword ptr [r9]\n\tmovzx\tecx, word ptr [rax]\n\tshl\tecx, 16\n", R, R, l, l, l, R, R);
         if (vex)
-            o.appendFormat("\tinc\tr8\n\tjmp\t%s_vr\n%s_vrd:\n\tmov\trax, [rsp+16]\n\tmov\t[rsp+8], rax\n\tjmp\t%s_kb\n%s_kbd:\n\tadd\tqword ptr [rsp], %d\n\tjmp\t%s_jv\n%s_j0v:\n\tmov\trcx, [rsp]\n\tadd\trsp, 16448\n", l, l, l, l, vl, l, l);
+            o.appendFormat("\tvmovd\txmm1, ecx\n\tvbroadcastss\t%s1, xmm1\n\tvmulps\t%s1, %s1, %s2\n\tvaddps\t%s0, %s0, %s1\n\tmovzx\tecx, word ptr [rax + r10]\n\tshl\tecx, 16\n\tvmovd\txmm1, ecx\n\tvbroadcastss\t%s1, xmm1\n\tvmulps\t%s1, %s1, %s2\n\tvaddps\t%s3, %s3, %s1\n\tmovzx\tecx, word ptr [rdi]\n\tshl\tecx, 16\n", R, R, R, R, R, R, R, R, R, R, R, R, R, R);
         if (vex)
-            o.appendFormat("\tjmp\t%s_j1\n", l);
+            o.appendFormat("\tvmovd\txmm1, ecx\n\tvbroadcastss\t%s1, xmm1\n\tvmulps\t%s1, %s1, %s2\n\tvaddps\t%s4, %s4, %s1\n\tmovzx\tecx, word ptr [rdi + r10]\n\tshl\tecx, 16\n\tvmovd\txmm1, ecx\n\tvbroadcastss\t%s1, xmm1\n\tvmulps\t%s1, %s1, %s2\n\tvaddps\t%s5, %s5, %s1\n\tadd\tr9, %d\n\tadd\trax, 2\n", R, R, R, R, R, R, R, R, R, R, R, R, R, R, vb);
+        if (vex)
+            o.appendFormat("\tadd\trdi, 2\n\tinc\trdx\n\tjmp\t%s_k4\n%s_k4e:\n\tmov\trcx, [rsp+24]\n\tvmovups\t%sword ptr [rsi], %s0\n\tvmovups\t%sword ptr [rsi + rcx], %s3\n\tlea\trax, [rsi + rcx*2]\n\tvmovups\t%sword ptr [rax], %s4\n\tvmovups\t%sword ptr [rax + rcx], %s5\n\tlea\tr15, [r15 + r10*4]\n\tlea\trsi, [rsi + rcx*4]\n", l, l, R, R, R, R, R, R, R, R);
+        if (vex)
+            o.appendFormat("\tadd\tr8, 4\n\tjmp\t%s_v4\n%s_v1:\n\tmov\trdi, [rsp+24]\n%s_vr:\n\tcmp\tr8, [rsp+16448]\n\tjae\t%s_vrd\n\tcmp\tqword ptr [rsp+8], 0\n\tjne\t%s_vl\n\tvxorps\t%s0, %s0, %s0\n\tjmp\t%s_vz\n%s_vl:\n", l, l, l, l, l, R, R, R, l, l);
+        if (vex)
+            o.appendFormat("\tvmovups\t%s0, %sword ptr [rsi]\n%s_vz:\n\tlea\tr9, [rsp+64]\n\tmov\trdx, [rsp+8]\n\tmov\trax, r15\n%s_kv:\n\tcmp\trdx, [rsp+16]\n\tjae\t%s_kve\n\tmovzx\tecx, word ptr [rax]\n\tshl\tecx, 16\n\tvmovd\txmm1, ecx\n\tvbroadcastss\t%s1, xmm1\n", R, R, l, l, l, R);
+        if (vex)
+            o.appendFormat("\tvmulps\t%s2, %s1, %sword ptr [r9]\n\tvaddps\t%s0, %s0, %s2\n\tadd\tr9, %d\n\tadd\trax, 2\n\tinc\trdx\n\tjmp\t%s_kv\n%s_kve:\n\tvmovups\t%sword ptr [rsi], %s0\n\tadd\tr15, r10\n\tadd\trsi, rdi\n\tinc\tr8\n\tjmp\t%s_vr\n", R, R, R, R, R, R, vb, l, l, R, R, l);
+        if (vex)
+            o.appendFormat("%s_vrd:\n\tmov\trax, [rsp+16]\n\tmov\t[rsp+8], rax\n\tjmp\t%s_kb\n%s_kbd:\n\tadd\tqword ptr [rsp], %d\n\tjmp\t%s_jv\n%s_j0v:\n\tmov\trcx, [rsp]\n\tadd\trsp, 16448\n\tjmp\t%s_j1\n", l, l, l, vl, l, l, l);
         o.appendFormat("%s_jz:\n\txor\tecx, ecx\n%s_j1:\n\tpush\trcx\n\txor\tr8d, r8d\n%s_i:\n\tmov\trcx, [rsp]\n%s_js:\n\tcmp\trcx, rbx\n\tjae\t%s_jd\n\txorps\txmm0, xmm0\n\txor\tedx, edx\n", l, l, l, l, l);
         o.appendFormat("\tlea\tr9, [r13 + rcx*2]\n%s_ks:\n\tcmp\trdx, rbp\n\tjae\t%s_kse\n\tmovzx\tesi, word ptr [r12 + rdx*2]\n\tshl\tesi, 16\n\tmovd\txmm1, esi\n\tmovzx\tesi, word ptr [r9]\n\tshl\tesi, 16\n\tmovd\txmm2, esi\n\tmulss\txmm1, xmm2\n\taddss\txmm0, xmm1\n", l, l);
         o.appendFormat("\tadd\tr9, r11\n\tinc\trdx\n\tjmp\t%s_ks\n%s_kse:\n\tmovss\tdword ptr [r14 + rcx*4], xmm0\n\tinc\trcx\n\tjmp\t%s_js\n%s_jd:\n\tadd\tr12, r10\n\tadd\tr14, rdi\n\tinc\tr8\n\tcmp\tr8, [rsp+8]\n", l, l, l, l);
