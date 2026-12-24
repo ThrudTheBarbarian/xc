@@ -609,8 +609,8 @@ class ParFnChunkBase : ParFnChunk
 // the block's sliced sections alone, its object the block's widened by one
 // pointer a slice, pointing at a staging copy of that field. The fields read
 // are gathered into their slices before the run, those written scattered
-// back after it (ParSlice.done). For now XC_PAR_SLICE=1 asks for it, on one
-// device, a block in no chain; nothing of it is kept resident.
+// back after it (ParSlice.done). On one device, for a block in no chain;
+// nothing of it is kept resident yet.
 class ParSliceChunk : ParChunk
     {
     ParChunk* _p;
@@ -1018,8 +1018,7 @@ class ParSlice
         }
 
     // After a run of c (a ParSliceChunk, else nothing to do): the fields
-    // written scattered back into the block's arrays, and what the run wrote
-    // into the object (reductions) back into the block's.
+    // written scattered back into the block's arrays.
     static void done(ParChunk* c, ParChunk* proto, bool ran)
         {
         // Auto's timing: the plain form's, then the sliced form's, and the
@@ -1059,12 +1058,9 @@ class ParSlice
                 }
             delete s._stage[j];
             }
-        if (ran)
-            {
-            u8* b = s._obj.bytes();
-            for (i64 q = (i64)24; q < s._host; q = q + (i64)1)
-                host[q] = b[q];
-            }
+        // A run's reductions are folded into the block itself (ParLayout.fold
+        // merges into the chunk it copies from, the block), not the widened
+        // object: nothing to copy back from it.
         }
     }
 
