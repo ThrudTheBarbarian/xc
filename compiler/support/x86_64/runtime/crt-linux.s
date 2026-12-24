@@ -119,6 +119,17 @@ _start:
 	# OpenSSL registers a key-cleanup via atexit and it faulted at exit.
 	mov	[rax + 16], rax
 	mov	[rax + 24], rax
+	# tid (byte 48), as musl's __init_tp sets it (from set_tid_address; gettid
+	# gives the same number). musl's __tl_lock takes the thread-list lock
+	# only when the lock word is not already the caller's tid, so with the
+	# main thread's tid left 0 (the free lock's value too) it never took it:
+	# a C program's pthread_create linked each new thread into the list
+	# unlocked, racing a thread's exit unlinking itself, and about one run in
+	# five hundred crashed in pthread_exit. syscall keeps rdi, rsi and rdx.
+	mov	r8, rax
+	mov	eax, 186			# __NR_gettid
+	syscall
+	mov	dword ptr [r8 + 48], eax
 	# musl's thread state as its __init_tp and static __init_tls leave it, so
 	# a C program's pthread_create (musl's, from the pool) starts threads
 	# rather than answering ENOSYS (#613). can_do_threads (byte 0 of
