@@ -2893,24 +2893,33 @@ static NSString* xtX86Gemm8Kernel(BOOL sa, BOOL sb, NSString* tier, NSString* sy
         [o appendFormat:@"\tmov\tr9, [rsp]\n\tmov\tr10, [rsp+8]\n\tmov\tr11, [rsp+16]\n\tmov\trdi, [rsp+24]\n\tadd\trsp, 32\n\tmov\teax, r9d\n\tmov\tbyte ptr [rip + %@_vs], al\n%@_vk0:\n\tcmp\teax, 3\n\tje\t%@_an\n\tcmp\teax, 1\n\tje\t%@_vn\n", L, L, L, L];
         [o appendFormat:@"%@_w0:\n", L];
         }
-    // Columns outside, rows inside, as the port: each stripe of B is read
-    // for every row while it is in cache. The columns after the last stripe
-    // go row by row.
-    [o appendString:@"\txor\tecx, ecx\n"];
+    // B in packed stripes, as the port: each stripe, 256 k at a time, widened
+    // to i32 on the stack, every row of C run through it. The columns after
+    // the last stripe go row by row.
     if (vex)
         {
-        [o appendFormat:@"%@_jv:\n\tlea\trsi, [rcx+%d]\n\tcmp\trsi, rbx\n\tja\t%@_j0\n\txor\tr8d, r8d\n\tmov\tr15, r12\n\tmov\trax, r14\n"
-                        @"%@_wr:\n\tcmp\tr8, [rsp]\n\tjae\t%@_wrd\n", L, vl, L, L, L];
-        [o appendString:v512 ? @"\tvpxord\tzmm0, zmm0, zmm0\n" : @"\tvpxor\tymm0, ymm0, ymm0\n"];
-        [o appendFormat:@"\txor\tedx, edx\n\tlea\tr9, [r13 + rcx]\n%@_kv:\n\tcmp\trdx, rbp\n\tjae\t%@_kve\n", L, L];
-        [o appendFormat:@"\t%@\tesi, byte ptr [r15 + rdx]\n\tvmovd\txmm1, esi\n\tvpbroadcastd\t%@1, xmm1\n", xa, R];
-        [o appendFormat:@"\tvpmov%@xbd\t%@2, %@ ptr [r9]\n", sb ? @"s" : @"z", R, v512 ? @"xmmword" : @"qword"];
-        [o appendFormat:@"\tvpmulld\t%@2, %@2, %@1\n\tvpaddd\t%@0, %@0, %@2\n", R, R, R, R, R, R];
-        [o appendFormat:@"\tadd\tr9, r11\n\tinc\trdx\n\tjmp\t%@_kv\n%@_kve:\n", L, L];
-        [o appendFormat:@"\t%@\t%@word ptr [rax + rcx*4], %@0\n", v512 ? @"vmovdqu32" : @"vmovdqu", R, R];
-        [o appendFormat:@"\tadd\tr15, r10\n\tadd\trax, rdi\n\tinc\tr8\n\tjmp\t%@_wr\n%@_wrd:\n\tadd\trcx, %d\n\tjmp\t%@_jv\n", L, L, vl, L];
+        NSString* mv = v512 ? @"vmovdqu32" : @"vmovdqu";
+        int vb = vl * 4;
+        [o appendFormat:@"\ttest\trbp, rbp\n\tjz\t%@_jz\n\tsub\trsp, 16448\n\tmov\tqword ptr [rsp], 0\n%@_wj:\n\tmov\trcx, [rsp]\n"
+                        @"\tlea\trsi, [rcx+%d]\n\tcmp\trsi, rbx\n\tja\t%@_wj0\n\tmov\tqword ptr [rsp+8], 0\n", L, L, vl, L];
+        [o appendFormat:@"%@_wb:\n\tmov\trax, [rsp+8]\n\tcmp\trax, rbp\n\tjae\t%@_wbd\n\tlea\trdx, [rax+256]\n\tcmp\trdx, rbp\n\tjbe\t%@_wc\n"
+                        @"\tmov\trdx, rbp\n%@_wc:\n\tmov\t[rsp+16], rdx\n\tmov\trcx, [rsp]\n\tmov\tr9, rax\n\timul\tr9, r11\n\tadd\tr9, r13\n"
+                        @"\tadd\tr9, rcx\n\tlea\tr8, [rsp+64]\n", L, L, L, L];
+        [o appendFormat:@"%@_wp:\n\tcmp\trax, rdx\n\tjae\t%@_wpd\n\tvpmov%@xbd\t%@2, %@ ptr [r9]\n\t%@\t%@word ptr [r8], %@2\n"
+                        @"\tadd\tr9, r11\n\tadd\tr8, %d\n\tinc\trax\n\tjmp\t%@_wp\n", L, L, sb ? @"s" : @"z", R,
+                        v512 ? @"xmmword" : @"qword", mv, R, R, vb, L];
+        [o appendFormat:@"%@_wpd:\n\txor\tr8d, r8d\n\tmov\tr15, [rsp+8]\n\tadd\tr15, r12\n\tmov\trsi, [rsp]\n\tlea\trsi, [r14 + rsi*4]\n"
+                        @"%@_wr:\n\tcmp\tr8, [rsp+16448]\n\tjae\t%@_wrd\n\tcmp\tqword ptr [rsp+8], 0\n\tjne\t%@_wl\n", L, L, L, L];
+        [o appendFormat:@"\t%@\t%@0, %@0, %@0\n\tjmp\t%@_wz\n%@_wl:\n\t%@\t%@0, %@word ptr [rsi]\n", v512 ? @"vpxord" : @"vpxor", R, R, R, L, L, mv, R, R];
+        [o appendFormat:@"%@_wz:\n\tlea\tr9, [rsp+64]\n\tmov\trdx, [rsp+8]\n\tmov\trax, r15\n%@_wk:\n\tcmp\trdx, [rsp+16]\n\tjae\t%@_wke\n"
+                        @"\t%@\tecx, byte ptr [rax]\n\tvmovd\txmm1, ecx\n\tvpbroadcastd\t%@1, xmm1\n", L, L, L, xa, R];
+        [o appendFormat:@"\tvpmulld\t%@2, %@1, %@word ptr [r9]\n\tvpaddd\t%@0, %@0, %@2\n\tadd\tr9, %d\n\tinc\trax\n\tinc\trdx\n\tjmp\t%@_wk\n",
+                        R, R, R, R, R, R, vb, L];
+        [o appendFormat:@"%@_wke:\n\t%@\t%@word ptr [rsi], %@0\n\tadd\tr15, r10\n\tadd\trsi, rdi\n\tinc\tr8\n\tjmp\t%@_wr\n"
+                        @"%@_wrd:\n\tmov\trax, [rsp+16]\n\tmov\t[rsp+8], rax\n\tjmp\t%@_wb\n%@_wbd:\n\tadd\tqword ptr [rsp], %d\n\tjmp\t%@_wj\n"
+                        @"%@_wj0:\n\tmov\trcx, [rsp]\n\tadd\trsp, 16448\n\tjmp\t%@_j1\n", L, mv, R, R, L, L, L, L, vl, L, L, L];
         }
-    [o appendFormat:@"%@_j0:\n\tpush\trcx\n\txor\tr8d, r8d\n%@_i:\n\tmov\trcx, [rsp]\n", L, L];
+    [o appendFormat:@"%@_jz:\n\txor\tecx, ecx\n%@_j1:\n\tpush\trcx\n\txor\tr8d, r8d\n%@_i:\n\tmov\trcx, [rsp]\n", L, L, L];
     [o appendFormat:@"%@_js:\n\tcmp\trcx, rbx\n\tjae\t%@_jd\n\txor\teax, eax\n\txor\tedx, edx\n\tlea\tr9, [r13 + rcx]\n", L, L];
     [o appendFormat:@"%@_ks:\n\tcmp\trdx, rbp\n\tjae\t%@_kse\n\t%@\tesi, byte ptr [r12 + rdx]\n\t%@\tr15d, byte ptr [r9]\n", L, L, xa, xb];
     [o appendFormat:@"\timul\tesi, r15d\n\tadd\teax, esi\n\tadd\tr9, r11\n\tinc\trdx\n\tjmp\t%@_ks\n", L];
