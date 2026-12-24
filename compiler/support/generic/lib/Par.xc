@@ -983,13 +983,13 @@ class ParSlice
         // A run of the block still in flight may write what is gathered:
         // done first.
         ParDevice.deferDrain();
-        // Each slice's staging copy, the fields read gathered into it.
+        // Each slice's staging copy, its field gathered into it: a field
+        // only written too, since the kernel may write it for some items
+        // alone, and the whole slice goes back.
         u8* host = proto.objBytes();
         for (u32 j = (u32)0; j < n; j = j + (u32)1)
             {
             c._stage[j] = new u8[(u64)(c._end[j] * c._w[j] + (i64)8)];
-            if ((c._rw[j] & (i64)1) == (i64)0)
-                continue;
             u8* a = *(u8**)(pointer)(host + c._srcOff[j]);
             for (i64 e = c._first[j]; e < c._end[j]; e = e + (i64)1)
                 ParSlice.copy(c._stage[j] + e * c._w[j], a + e * c._elem[j] + c._off[j], c._w[j]);
@@ -1001,7 +1001,7 @@ class ParSlice
             i64 down = (i64)0;
             for (u32 j = (u32)0; j < n; j = j + (u32)1)
                 {
-                if ((c._rw[j] & (i64)1) != (i64)0) up = up + c._w[j];
+                up = up + c._w[j];
                 if ((c._rw[j] & (i64)2) != (i64)0) down = down + c._w[j];
                 }
             Log.info("par: %s: sliced: %ld bytes an element up, %ld back, of %ld", proto.parName(), up, down, c._elem[0]);
