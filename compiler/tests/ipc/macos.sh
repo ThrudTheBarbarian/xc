@@ -36,12 +36,12 @@
 #       key: a client in such a bundle, one outside any bundle, (a) one whose
 #       file is replaced by other signed code after it started, and (b) one
 #       that execs into a program outside the bundle after a call
-#   M16 SMAppService, from an app that carries its services' plists: a
-#       per-user service registers, runs on the first call and unregisters;
-#       a system service registers as needsApproval and unregisters; a
-#       system service from outside an app is refused with the reason
-#       (fixed names, so the system's list of background items keeps one
-#       entry each from this test)
+#   M16 SMAppService, from an app built with --emit-app --app-service
+#       and --app-daemon: a per-user service registers, runs on the first
+#       call and unregisters; a system service registers as needsApproval
+#       and unregisters; a system service from outside an app is refused
+#       with the reason (fixed names, so the system's list of background
+#       items keeps one entry each from this test)
 #
 # Needs an arm64 macOS login session (launchctl's gui domain). XC is the
 # compiler (default bin/osx/xcc), run from compiler/.
@@ -198,24 +198,10 @@ none: IPC: nothing serves '$name'" "$(run 30 none "$name")"
 # M16: SMAppService (macOS 13 and later)
 if [ "$(sw_vers -productVersion | cut -d. -f1)" -ge 13 ]; then
     app="$work/T.app"
-    mkdir -p "$app/Contents/MacOS" "$app/Contents/Library/LaunchAgents" "$app/Contents/Library/LaunchDaemons"
-    cp "$work/client" "$work/worker" "$app/Contents/MacOS/"
-    printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' \
-        '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">' \
-        '<plist version="1.0"><dict><key>CFBundleIdentifier</key><string>org.compile-xc.test.ipcapp</string>' \
-        '<key>CFBundleExecutable</key><string>client</string><key>CFBundlePackageType</key><string>APPL</string></dict></plist>' \
-        > "$app/Contents/Info.plist"
-    for s in "$sm:LaunchAgents" "${sm}d:LaunchDaemons"; do
-        n=${s%%:*}; d=${s#*:}
-        printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' \
-            '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">' \
-            "<plist version=\"1.0\"><dict><key>Label</key><string>$n</string>" \
-            '<key>BundleProgram</key><string>Contents/MacOS/worker</string>' \
-            "<key>ProgramArguments</key><array><string>Contents/MacOS/worker</string><string>$n</string></array>" \
-            "<key>MachServices</key><dict><key>$n</key><true/></dict></dict></plist>" > "$app/Contents/Library/$d/$n.plist"
-    done
-    codesign -s - --force --deep "$app" >/dev/null 2>&1
-    ac=$app/Contents/MacOS/client
+    "$XC" -q --emit-app --bundle-id org.compile-xc.test.ipcapp \
+        --app-service "$sm=$work/worker" --app-daemon "${sm}d=$work/worker" \
+        -o "$app" tests/ipc/client.xc || { echo "== ipc-macos: T.app does not build =="; exit 1; }
+    ac=$app/Contents/MacOS/T
     inapp() { perl -e 'alarm shift; exec @ARGV' "$1" "$ac" "${@:2}" 2>&1; }
     expect M16 "status notInstalled
 installed" "$(inapp 30 status "$sm"; inapp 30 install "$sm" /unused)"

@@ -1,8 +1,11 @@
 // worker.xc — the worker tests/ipc/macos.sh installs as a launchd job.
 //
 //     worker <name> [old|idle|pub <key id>]
+//     worker
 //
-// launchd starts it with the first message for <name>. With "old" it serves
+// launchd starts it with the first message for <name>. With no arguments,
+// as a service in an app built with --app-service, the name is the job's
+// label, which launchd passes in XPC_SERVICE_NAME. With "old" it serves
 // Calc as an earlier 1.1 would have: only `add`, and an `echo` whose
 // signature was different. With "idle" it exits after 2 s with no client.
 // With "pub" it serves only clients in a bundle signed with that key.
@@ -66,6 +69,8 @@ class CalcImpl <Calc>
 i32 main(void)
     {
     String* name = Process.argument((u32)1);
+    if (name.byteLength() == (u32)0)
+        name = Platform.env(String.withCString("XPC_SERVICE_NAME"));
     IPCInterface* i = Calc.ipc();
     if (Process.argument((u32)2).equals(String.withCString("old")))
         {

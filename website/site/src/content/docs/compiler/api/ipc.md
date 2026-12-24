@@ -177,6 +177,10 @@ auto v = Vault.connect(String.withCString("org.example.vault"), nil);
   `Contents/Library/LaunchDaemons/` and needs the administrator's approval
   in Login Items: until then it is `needsApproval`. A system service is
   installed only this way.
+  `xcc --emit-app --app-service org.example.vault=vaultd` builds such an
+  app, plist, worker and seal included (`--app-daemon` for a system service;
+  see [the command line](/compiler/usage/cli/)). launchd passes no
+  arguments to such a worker, and sets `XPC_SERVICE_NAME` to its name.
 - Otherwise `IPC.install` writes a per-user launchd job
   (`~/Library/LaunchAgents/<name>.plist`) and loads it; `a.arguments` are
   passed to the worker, and `a.restartOnCrash` restarts it if it crashes.
