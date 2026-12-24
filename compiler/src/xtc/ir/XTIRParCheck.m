@@ -2045,7 +2045,38 @@ static NSArray<NSString*>* _Nullable pwFieldReport(NSArray<NSString*>* keys, NSD
     return out.count ? out : nil;
     }
 
+// Every use of value `from` (an operand) becomes `to`.
+static void pwReplaceUses(XTIRFunction* f, XTIRValueId from, XTIROperand* to)
+    {
+    for (XTIRBlock* bb in f.blocks)
+        for (XTIRInsn* ip in pwAll(bb))
+            {
+            BOOL hit = NO;
+            for (XTIROperand* o in ip.operands)
+                if (o.kind == XTIROperandKindUse && o.valueId == from)
+                    hit = YES;
+            if (!hit)
+                continue;
+            NSMutableArray<XTIROperand*>* ops = [ip.operands mutableCopy];
+            for (NSUInteger k = 0; k < ops.count; k++)
+                if (ops[k].kind == XTIROperandKindUse && ops[k].valueId == from)
+                    ops[k] = to;
+            [ip replaceOperands:ops];
+            }
+    }
+
 NSString* _Nullable XTParWordStructs(XTIRFunction* f)
+    {
+    return XTParStructsRewrite(f, nil);
+    }
+
+// The word rewrite, and in the sliced copy (#146: `slices` given) the slice
+// rewrite first: each captured array of structs the block uses by fields
+// alone, at its items' own elements, in fewer bytes than an element, gets
+// one pointer field per field it touches, appended to the block's object in
+// this copy, and each access reads that field's slice at the element's index
+// instead. `slices` gets the header words. As the port's parSliceStructs.
+NSString* _Nullable XTParStructsRewrite(XTIRFunction* f, NSMutableString* _Nullable slices)
     {
     if (!f.paramTypes.count)
         return nil;
@@ -2230,11 +2261,149 @@ NSString* _Nullable XTParWordStructs(XTIRFunction* f)
                 }
     if (!gParFieldReport)
         gParFieldReport = pwFieldReport(keys, sty, fuRead, fuWrite, fuWhole);
+    // The slices (#146).
+    NSMutableArray<XTIRLayoutField*>* sliceFields = [NSMutableArray array];
+    if (slices)
+        {
+        XTIRType* selfT0 = f.paramTypes[0];
+        XTIRLayout* ol0 = selfT0.kind == XTIRTypeKindPtr && selfT0.pointeeType.kind == XTIRTypeKindAgg
+                              ? selfT0.pointeeType.layout : nil;
+        // The buffers the block has already: its captured pointers to numbers.
+        NSUInteger bufs = 0;
+        for (NSUInteger k = 3; ol0 && k < ol0.fieldCount; k++)
+            {
+            XTIRType* t = [ol0 fieldTypeAt:k];
+            if (t.kind == XTIRTypeKindPtr && t.pointeeType.kind != XTIRTypeKindAgg && t.pointeeType.byteWidth)
+                bufs++;
+            }
+        uint32_t nextOff = ol0 ? (ol0.size + 7) & ~7u : 0;
+        // key -> field offset -> [slice field index, type, read, written]
+        NSMutableDictionary<NSString*, NSMutableDictionary<NSNumber*, NSMutableArray*>*>* plan = [NSMutableDictionary dictionary];
+        for (NSString* key in keys)
+            {
+            if (!ol0 || ![key hasPrefix:@"b"] || [bad containsObject:key] || [fuWhole containsObject:key])
+                continue;
+            NSDictionary* rd = fuRead[key];
+            NSDictionary* wr = fuWrite[key];
+            NSMutableDictionary<NSNumber*, XTIRType*>* used = [NSMutableDictionary dictionary];
+            BOOL ok = YES;
+            for (NSDictionary* m in @[ rd ?: @{}, wr ?: @{} ])
+                for (NSNumber* off in m)
+                    {
+                    XTIRType* t = m[off][1];
+                    if (!pwLeaf(t) || (used[off] && !pwSame(used[off], t)))
+                        ok = NO;
+                    used[off] = t;
+                    }
+            uint32_t ub = 0;
+            for (NSNumber* off in used)
+                ub += pwWidth(used[off]);
+            uint32_t size = sty[key].layout.size;
+            if (!ok || !used.count || ub >= size || bufs + used.count > 8)
+                continue;
+            bufs += used.count;
+            NSMutableDictionary<NSNumber*, NSMutableArray*>* kp = [NSMutableDictionary dictionary];
+            for (NSNumber* off in [used.allKeys sortedArrayUsingSelector:@selector(compare:)])
+                {
+                XTIRType* t = used[off];
+                XTIRType* pt = pwPtr(selfT0, t);
+                kp[off] = [@[ @(ol0.fieldCount + sliceFields.count), t, @(rd[off] != nil), @(wr[off] != nil) ] mutableCopy];
+                [sliceFields addObject:[[XTIRLayoutField alloc] initWithOffset:nextOff type:pt]];
+                nextOff += 8;
+                [slices appendFormat:@" slice=%lu:%lld:%u:%u:%u:%@", (unsigned long)(ol0.fieldCount + sliceFields.count - 1 - 3),
+                                     [[key substringFromIndex:1] longLongValue] - 3, size, off.unsignedIntValue, pwWidth(t),
+                                     rd[off] && wr[off] ? @"rw" : rd[off] ? @"r" : @"w"];
+                }
+            plan[key] = kp;
+            }
+        if (plan.count)
+            {
+            [slices appendString:@" sliced"];
+            // Each base load of a sliced array: its slices' pointers loaded
+            // beside it, from the object's new fields.
+            NSMutableDictionary<NSString*, XTIRValue*>* sliceOf = [NSMutableDictionary dictionary];   // "<base id>:<off>"
+            for (XTIRBlock* bb in f.blocks)
+                for (NSUInteger i = 0; i < bb.instructions.count; i++)
+                    {
+                    XTIRInsn* ip = bb.instructions[i];
+                    NSString* bk = ip.result ? baseOf[@(ip.result.valueId)] : nil;
+                    if (!bk || !plan[bk] || ip.opcode != XTIROpLoad || ip.operands.count < 2)
+                        continue;
+                    NSUInteger at = i + 1;
+                    for (NSNumber* off in [plan[bk].allKeys sortedArrayUsingSelector:@selector(compare:)])
+                        {
+                        NSArray* e = plan[bk][off];
+                        XTIRType* pt = pwPtr(selfT0, e[1]);
+                        XTIRValue* fa = pwNew(f, pwPtr(selfT0, pt), bb);
+                        XTIRValue* sp = pwNew(f, pt, bb);
+                        [bb.instructions insertObject:pwOp(XTIROpFieldAddr, fa, @[ [XTIROperand useWithValueId:selfId],
+                                                                                    pwImm([e[0] longLongValue], [XTIRType u32Type]) ])
+                                              atIndex:at++];
+                        [bb.instructions insertObject:pwOp(XTIROpLoad, sp, @[ pwUse(fa), ip.operands[1] ]) atIndex:at++];
+                        sliceOf[[NSString stringWithFormat:@"%llu:%@", (unsigned long long)ip.result.valueId, off]] = sp;
+                        }
+                    i = at - 1;
+                    }
+            // Each access through a sliced array's field: through its slice.
+            for (XTIRBlock* bb in f.blocks)
+                for (NSUInteger i = 0; i < bb.instructions.count; i++)
+                    {
+                    XTIRInsn* ip = bb.instructions[i];
+                    if (!(ip.opcode == XTIROpLoad || (ip.opcode == XTIROpStore && ip.operands.count >= 2)))
+                        continue;
+                    XTIROperand* a = ip.operands[0];
+                    if (a.kind != XTIROperandKindUse)
+                        continue;
+                    NSString* lk = cKey[@(a.valueId)];
+                    if (!lk || !plan[lk] || [cRoot[@(a.valueId)] isEqualToNumber:@(a.valueId)])
+                        continue;
+                    XTIRInsn* re = def[cRoot[@(a.valueId)]];
+                    XTIRValue* sp = sliceOf[[NSString stringWithFormat:@"%llu:%@", (unsigned long long)re.operands[0].valueId,
+                                                                       cOff[@(a.valueId)]]];
+                    if (!re || re.operands.count != 2 || !sp)
+                        continue;
+                    XTIRValue* ea = pwNew(f, sp.type, bb);
+                    [bb.instructions insertObject:pwOp(XTIROpElementAddr, ea, @[ pwUse(sp), re.operands[1] ]) atIndex:i];
+                    i++;
+                    NSMutableArray<XTIROperand*>* ops = [ip.operands mutableCopy];
+                    ops[0] = pwUse(ea);
+                    [ip replaceOperands:ops];
+                    }
+            // What the sliced arrays' addresses were is dead now: dropped,
+            // a base load's memory token handed on to its users.
+            BOOL more = YES;
+            while (more)
+                {
+                more = NO;
+                NSMutableSet<NSNumber*>* usedIds = [NSMutableSet set];
+                for (XTIRBlock* bb in f.blocks)
+                    for (XTIRInsn* ip in pwAll(bb))
+                        for (XTIROperand* o in ip.operands)
+                            if (o.kind == XTIROperandKindUse)
+                                [usedIds addObject:@(o.valueId)];
+                for (XTIRBlock* bb in f.blocks)
+                    for (NSInteger i = (NSInteger)bb.instructions.count - 1; i >= 0; i--)
+                        {
+                        XTIRInsn* ip = bb.instructions[(NSUInteger)i];
+                        NSNumber* rk = ip.result ? @(ip.result.valueId) : nil;
+                        NSString* k = rk ? (baseOf[rk] ?: cKey[rk]) : nil;
+                        if (!k || !plan[k] || [usedIds containsObject:rk])
+                            continue;
+                        if (ip.memoryResult && ip.operands.count >= 2)
+                            pwReplaceUses(f, ip.memoryResult.valueId, ip.operands[1]);
+                        [bb.instructions removeObjectAtIndex:(NSUInteger)i];
+                        more = YES;
+                        }
+                }
+            for (NSString* k in plan)
+                [bad addObject:k];   // the word rewrite leaves them be
+            }
+        }
     BOOL any = NO;
     for (NSString* key in keys)
         if (![bad containsObject:key])
             any = YES;
-    if (!any)
+    if (!any && !sliceFields.count)
         return why;
     // The rewrite.
     NSMutableDictionary<NSNumber*, XTIRType*>* fieldRetyped = [NSMutableDictionary dictionary];
@@ -2325,8 +2494,8 @@ NSString* _Nullable XTParWordStructs(XTIRFunction* f)
             }
         }
     // The object's layout, in this copy: each captured pointer's field points
-    // to words.
-    if (!fieldRetyped.count)
+    // to words, and the slices' fields follow the others.
+    if (!fieldRetyped.count && !sliceFields.count)
         return why;
     XTIRType* selfT = f.paramTypes[0];
     XTIRLayout* ol = selfT.kind == XTIRTypeKindPtr && selfT.pointeeType.kind == XTIRTypeKindAgg ? selfT.pointeeType.layout : nil;
@@ -2336,7 +2505,9 @@ NSString* _Nullable XTParWordStructs(XTIRFunction* f)
     for (NSUInteger k = 0; k < ol.fieldCount; k++)
         [fields addObject:[[XTIRLayoutField alloc] initWithOffset:[ol fieldOffsetAt:k]
                                                              type:fieldRetyped[@(k)] ?: [ol fieldTypeAt:k]]];
-    XTIRLayout* nl = [[XTIRLayout alloc] initWithSize:ol.size alignment:1 fields:fields];
+    [fields addObjectsFromArray:sliceFields];
+    uint32_t nsize = sliceFields.count ? sliceFields.lastObject.byteOffset + 8 : ol.size;
+    XTIRLayout* nl = [[XTIRLayout alloc] initWithSize:nsize alignment:1 fields:fields];
     XTIRType* nt = pwPtr(selfT, [XTIRType aggWithLayout:nl]);
     [f setParamType:nt atIndex:0];
     pwRetyped(f, [f valueForId:selfId], nt);
@@ -3822,6 +3993,10 @@ static void narrowSubstAll(XTIRFunction* g, XTIRValueId from, XTIRValueId to)
     for (XTIRFunction* g in kvmod.functions)
         if ([vchanged containsObject:g.name])
             kvfns[g.name] = g;
+    // The sliced copy (#146): made when a block first uses an array of
+    // structs, its kernels each a third form (par-fields.md). As the port.
+    __block XTIRModule* kslmod = nil;
+    NSMutableDictionary<NSString*, XTIRFunction*>* kslfns = [NSMutableDictionary dictionary];
     // The blocks with tensors, from a copy of their own.
     XTIRModule* ktmod = kmod && tensorFields.count
                             ? [self kernelModuleFrom:module printed:&printedModule trips:0 changed:NULL tensor:YES] : nil;
@@ -3843,6 +4018,9 @@ static void narrowSubstAll(XTIRFunction* g, XTIRValueId from, XTIRValueId to)
         gParFieldReport = nil;
         gParWordModule = km;
         NSString* wordWhy = kf ? XTParWordStructs(kf) : nil;
+        // Whether the block uses an array of structs at all (the report has
+        // a line for each): only then is a sliced form worth trying.
+        BOOL fieldReportBefore = gParFieldReport != nil;
         gParWordModule = kvmod;
         if (kvfns[f.name])
             XTParWordStructs(kvfns[f.name]);
@@ -4071,6 +4249,52 @@ static void narrowSubstAll(XTIRFunction* g, XTIRValueId from, XTIRValueId to)
                 vspv = [XTIRParMSL spirvForKernel:kvf module:kvmod fast:fast redOps:redOps why:NULL];
             [XTIRParMSL setExtraMeta:meta];
             }
+        // The sliced form (#146): from the sliced copy, where the block's
+        // arrays of structs used by fields alone become one array a field.
+        // Its header words say which (slice=...), and `sliced` keeps a runtime
+        // that knows no slicing from taking it. Only where the plain form
+        // exists and no tensor is involved.
+        NSString *smsl = nil, *sptx = nil, *swgsl = nil;
+        NSData* sspv = nil;
+        if (!noForms && !tensorK && (msl || ptx || wgsl || spv) && fieldReportBefore && kmod)
+            {
+            if (!kslmod && printedModule.length <= (NSUInteger)64 << 20)
+                {
+                kslmod = [self kernelModuleFrom:module printed:&printedModule trips:0 changed:NULL tensor:NO];
+                for (XTIRFunction* g in kslmod.functions)
+                    kslfns[g.name] = g;
+                }
+            XTIRFunction* kslf = kslfns[f.name];
+            NSMutableString* sw = [NSMutableString string];
+            if (kslf)
+                {
+                NSArray<NSString*>* keepReport = gParFieldReport;
+                gParWordModule = kslmod;
+                XTParStructsRewrite(kslf, sw);
+                gParWordModule = nil;
+                gParFieldReport = keepReport;
+                }
+            if ([sw hasSuffix:@" sliced"])
+                {
+                NSMutableArray<NSString*>* ivs = [[fc ivarNamesOf:classDecls[fcls] in:classDecls] mutableCopy];
+                XTIRType* sT = kslf.paramTypes.count ? kslf.paramTypes[0] : nil;
+                NSUInteger nf = sT.kind == XTIRTypeKindPtr ? sT.pointeeType.layout.fieldCount : 0;
+                while (ivs.count + 1 < nf)
+                    [ivs addObject:[NSString stringWithFormat:@"$slice%lu", (unsigned long)ivs.count]];
+                NSString* smeta = [[[fc footprintWordsIn:kslf ivarNames:ivs] stringByAppendingString:[fc costWordsIn:kslf]]
+                                      stringByAppendingString:sw];
+                [XTIRParMSL setExtraMeta:smeta];
+                if (msl)
+                    smsl = [XTIRParMSL sourceForKernel:kslf module:kslmod fast:fast redOps:redOps why:NULL];
+                if (ptx)
+                    sptx = [XTIRParMSL ptxForKernel:kslf module:kslmod fast:fast redOps:redOps why:NULL];
+                if (wgsl)
+                    swgsl = [XTIRParMSL wgslForKernel:kslf module:kslmod fast:fast redOps:redOps why:NULL];
+                if (spv)
+                    sspv = [XTIRParMSL spirvForKernel:kslf module:kslmod fast:fast redOps:redOps why:NULL];
+                [XTIRParMSL setExtraMeta:meta];
+                }
+            }
         NSMutableData* all = [NSMutableData data];
         if (serialBlock)
             [all appendData:[@"// xcpar serial\n" dataUsingEncoding:NSUTF8StringEncoding]];
@@ -4078,7 +4302,8 @@ static void narrowSubstAll(XTIRFunction* g, XTIRValueId from, XTIRValueId to)
         // The plain forms' text, then the variants', then the SPIR-V modules
         // in the same order: a runtime that knows no variant stops at the first
         // module it finds, the plain one.
-        for (NSString* text in @[ msl ?: @"", ptx ?: @"", wgsl ?: @"", vmsl ?: @"", vptx ?: @"", vwgsl ?: @"" ])
+        for (NSString* text in @[ msl ?: @"", ptx ?: @"", wgsl ?: @"", vmsl ?: @"", vptx ?: @"", vwgsl ?: @"",
+                                  smsl ?: @"", sptx ?: @"", swgsl ?: @"" ])
             {
             if (!text.length)
                 continue;
@@ -4087,7 +4312,7 @@ static void narrowSubstAll(XTIRFunction* g, XTIRValueId from, XTIRValueId to)
             [all appendData:[text dataUsingEncoding:NSUTF8StringEncoding]];
             [all appendBytes:&zero length:1];
             }
-        for (NSData* mod in @[ spv ?: [NSData data], vspv ?: [NSData data] ])
+        for (NSData* mod in @[ spv ?: [NSData data], vspv ?: [NSData data], sspv ?: [NSData data] ])
             {
             if (!mod.length)
                 continue;

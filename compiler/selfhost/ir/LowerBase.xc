@@ -799,6 +799,9 @@ class ClassInfo
     String* _mMslWhy;   // the Metal form's reason it was not made, for the outliner's trace
     String* _mWordWhy;  // why parWordStructs left an array of structs as it was, or 0
     bool _parFieldsOn;       // -Wpar-fields (#146): report the fields each block's struct arrays use
+    bool _mStructsSeen;      // #146: the block just rewritten uses an array of structs
+    IRModule* _kslMod;       // #146: the sliced copy, made when a block first uses an array of structs
+    Map* _kslFns;            // and its functions by name
     Array* _mFieldReport;    // that report's lines for the block being filled, or 0
     String* _mFieldWhere;    // an outlined block's loop (file:line:col), where it is printed
     bool _pureProgram;  // main tells the par runtime the program is all xc (#15)
