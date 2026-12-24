@@ -1723,7 +1723,7 @@ class ParCuda
         // Kept on the GPU between runs (#15), an array has no copies for tiles
         // to overlap: the single-shot path, which keeps it. So does a run in a
         // chain (#862): its arrays stay on the card from block to block.
-        if (!tiled && tileable(l) && ParDevice.tilesWanted() && !ParDevice.runInChain())
+        if (!tiled && tileable(l) && ParDevice.tilesWanted() && !ParDevice.runInChain() && ParDevice.tilesFor(proto))
             {
             // It reads and writes the hosts itself, outside the slots: the
             // pending deferred runs (#1322) end first.

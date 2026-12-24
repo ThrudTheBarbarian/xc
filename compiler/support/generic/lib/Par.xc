@@ -1986,6 +1986,7 @@ class Par
             if (api == (i32)1)
                 {
                 ParDevice.useApi((i32)1);
+                ParDevice.tileRunStart(proto);
                 if (ParCuda.run(gp, gp.gpuSource(), lo, hi))
                     {
                     ParDevice.dropHeld();
@@ -2007,6 +2008,7 @@ class Par
             if (api == (i32)2 && !ParDevice.vulkanOnly())
                 {
                 ParDevice.useApi((i32)1);
+                ParDevice.tileRunStart(proto);
                 if (ParCuda.run(gp, gp.gpuSource(), lo, hi))
                     {
                     ParDevice.dropHeld();

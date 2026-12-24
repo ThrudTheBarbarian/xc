@@ -867,6 +867,77 @@ class ParDevice
     // Whether a GPU run may be cut into tiles (par-tiles-and-devices.md
     // step 2): XC_PAR_TILES=0 keeps every run single shot, for comparison.
     static i32 _tilesMode;   // 0 unread, 1 on, 2 off
+    // Whether this run of a block CUDA could cut into tiles is cut (#1895).
+    // Tiles overlap a run's copies with its kernel; a run in one shot keeps
+    // its unchanged inputs on the card, and its copy back, not waited for,
+    // overlaps the program's next work (#1322). Which is faster depends on
+    // the block, so auto measures each the way a loop sees it: the time from
+    // the start of one run to the start of the next, which holds what the
+    // run left for the next to wait on. Each way runs twice to settle (the
+    // first runs send what later ones keep), then two such times are taken
+    // and the smaller kept. Per block: [stage, one shot us, tiles us, mark,
+    // first time, runs waited]; runs 0-3 in one shot (times at 3 and 4),
+    // 4-7 in tiles (times at 7 and 8), then 9 one shot kept or 10 tiles
+    // kept. It starts once the defer choice is made (deferSettled), which
+    // changes what a one-shot run costs, or after 24 runs.
+    // XC_PAR_TILES=0 keeps every run whole.
+    static Map* _tileAuto;
+    static bool _tileThisRun;
+    // A CUDA run of a block starts (Par.dispatchOne): which way it goes.
+    static void tileRunStart(ParChunk* proto)
+        {
+        if (_tileAuto == (Map*)0)
+            _tileAuto = new Map();
+        String* key = String.withCString(proto.parName());
+        Array* a = (Array*)_tileAuto.get((Hashable*)key);
+        if (a == (Array*)0)
+            {
+            a = new Array();
+            for (u32 q = (u32)0; q < (u32)6; q = q + (u32)1)
+                a.add((Object*)Number.withI64((i64)0));
+            _tileAuto.set((Hashable*)key, (Object*)a);
+            }
+        i64 st = ((Number*)a.get((u32)0)).asI64();
+        if (st == (i64)0)
+            {
+            i64 waited = ((Number*)a.get((u32)5)).asI64();
+            if (!deferSettled(proto) && waited < (i64)24)
+                {
+                a.set((u32)5, (Object*)Number.withI64(waited + (i64)1));
+                _tileThisRun = false;
+                return;
+                }
+            }
+        i64 now = nowUs();
+        i64 since = now - ((Number*)a.get((u32)3)).asI64();
+        if (st == (i64)3 || st == (i64)7)
+            a.set((u32)4, (Object*)Number.withI64(since));
+        if (st == (i64)4 || st == (i64)8)
+            {
+            i64 first = ((Number*)a.get((u32)4)).asI64();
+            a.set(st == (i64)4 ? (u32)1 : (u32)2, (Object*)Number.withI64(since < first ? since : first));
+            }
+        if (st == (i64)2 || st == (i64)3 || st == (i64)6 || st == (i64)7)
+            a.set((u32)3, (Object*)Number.withI64(now));
+        if (st == (i64)8)
+            {
+            i64 one = ((Number*)a.get((u32)1)).asI64();
+            i64 til = ((Number*)a.get((u32)2)).asI64();
+            st = til < one ? (i64)10 : (i64)9;
+            a.set((u32)0, (Object*)Number.withI64(st));
+            if (reporting())
+                Log.info("par: %s: auto keeps %s (a run %ld us in one shot, %ld us in tiles)", proto.parName(),
+                         til < one ? "tiles" : "one shot", one, til);
+            }
+        else if (st < (i64)9)
+            a.set((u32)0, (Object*)Number.withI64(st + (i64)1));
+        _tileThisRun = (st >= (i64)4 && st <= (i64)7) || st == (i64)10;
+        }
+    static bool tilesFor(ParChunk* proto)
+        {
+        return _tileThisRun;
+        }
+
     static bool tilesWanted(void)
         {
         if (_tilesMode == (i32)0)
@@ -3657,6 +3728,17 @@ class ParDevice
     // exit, after deferGive.
     // A GPU run of proto starts (#1692): the period since its last one is
     // timed, as the way that run went.
+    // Whether the defer choice for this block's runs now is made (or there
+    // is none to make): a measurement of anything else waits for it, since
+    // it changes what a run costs (#1895).
+    static bool deferSettled(ParChunk* proto)
+        {
+        if (!deferOn())
+            return true;
+        u32 i = slot(proto.parName());
+        return gParDefKept[deferIndex(i, deferApi(), gParDefBand[i])] != (u32)0;
+        }
+
     static void deferTick(ParChunk* proto, i64 n)
         {
         u32 i = slot(proto.parName());
