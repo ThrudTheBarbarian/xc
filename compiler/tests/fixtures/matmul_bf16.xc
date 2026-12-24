@@ -1,4 +1,4 @@
-//xtc-na: xt6502 — a tensor-free bf16 product of 600 KB of operands is past the 6502's memory
+//xtc-na: xt6502, m68k — 600 KB of bf16 operands is past the 6502's memory, and the 70x75x1100 product (K past one 1024 block) in soft float on the 68000 runs past its simulator's instruction cap
 // matmul_bf16.xc — matrix products of bf16 values summed in f32 (#154): where
 // the target has bf16 kernels (x86-64) each nest calls one, and under the
 // default goal it must give the loop's answer bit for bit: products exact in

@@ -1,4 +1,4 @@
-//xtc-na: xt6502 — 600 KB of bf16 operands is past the 6502's memory
+//xtc-na: xt6502, m68k — 600 KB of bf16 operands is past the 6502's memory, and the 70x75x1101 product in soft float on the 68000 runs past its simulator's instruction cap
 // matmul_bf16_speed.xc — bf16 matrix products summed in f32 under
 // :goal(speed) (#154). Where the target has bf16 kernels (x86-64) the nest
 // calls the `_fast` one, which may take AMX or AVX512-BF16: they add a pair's
