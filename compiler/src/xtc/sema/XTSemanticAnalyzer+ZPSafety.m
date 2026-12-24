@@ -449,6 +449,34 @@ static void XTCheckF4Unary(XTDiagnosticEngine* diags, XTUnaryExprNode* node)
     if ([owner isEqualToString:@"Object"] &&
         ([m.methodName isEqualToString:@"className"] || [m.methodName isEqualToString:@"newInstanceOfClass"]))
         self.usesClassNames = YES;
+    // An int8 or bf16 product (#154) asks for its pair's kernel (`mm:s8s8` …
+    // `mm:bf16`): the owner's element and b's, or a's and b's for the form
+    // into the owner. As the port.
+    if ([m.methodName isEqualToString:@"matmul"] && owner)
+        {
+        NSString* (^cls)(XTType*) = ^NSString*(XTType* t) {
+            NSString* d = [t.displayName stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
+            while ([d hasSuffix:@"*"]) d = [[d substringToIndex:d.length - 1] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
+            return d;
+        };
+        NSString *pa = nil, *pb = nil;
+        if (m.parameters.count == 1) { pa = owner; pb = cls(m.parameters[0].paramType); }
+        else if (m.parameters.count == 2) { pa = cls(m.parameters[0].paramType); pb = cls(m.parameters[1].paramType); }
+        NSString* pair = nil;
+        if ([pa isEqualToString:@"__tensor_bf16_2"] && [pb isEqualToString:@"__tensor_bf16_2"])
+            pair = @"bf16";
+        else if (([pa isEqualToString:@"__tensor_i8_2"] || [pa isEqualToString:@"__tensor_u8_2"]) &&
+                 ([pb isEqualToString:@"__tensor_i8_2"] || [pb isEqualToString:@"__tensor_u8_2"]))
+            pair = [NSString stringWithFormat:@"%@%@", [pa isEqualToString:@"__tensor_i8_2"] ? @"s8" : @"u8",
+                                                       [pb isEqualToString:@"__tensor_i8_2"] ? @"s8" : @"u8"];
+        if (pair)
+            {
+            if (!self.tensorMatmuls)
+                self.tensorMatmuls = [NSMutableSet set];
+            [self.tensorMatmuls addObject:[@"mm:" stringByAppendingString:pair]];
+            return;
+            }
+        }
     if ([m.methodName isEqualToString:@"matmul"] &&
         ([owner isEqualToString:@"__tensor_f32_2"] || [owner isEqualToString:@"__tensor_f64_2"]))
         {

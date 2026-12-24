@@ -309,6 +309,48 @@ class Sema
         {
         if (_isOp(owner, "Object") && (_isOp(m.name(), "className") || _isOp(m.name(), "newInstanceOfClass")))
             _usesClassNames = true;
+        // An int8 or bf16 product (#154) asks for its pair's kernel
+        // (`mm:s8s8` … `mm:bf16`): the owner's element and b's, or a's and
+        // b's for the form into the owner.
+        if (_isOp(m.name(), "matmul"))
+            {
+            String* pa = (String*)0;
+            String* pb = (String*)0;
+            u32 np = (u32)0;
+            for (u32 i = (u32)0; i < m.kidCount(); i = i + (u32)1)
+                if (m.kid(i).kind() == (u16)nkParam)
+                    {
+                    np = np + (u32)1;
+                    if (np == (u32)1) pa = m.kid(i).op();
+                    else pb = m.kid(i).op();
+                    }
+            if (np == (u32)1) { pb = pa; pa = owner; }
+            String* pair = (String*)0;
+            if (pa != 0 && pb != 0)
+                {
+                if (_isOp(pa, "__tensor_bf16_2") && _isOp(pb, "__tensor_bf16_2"))
+                    pair = String.withCString("bf16");
+                else if ((_isOp(pa, "__tensor_i8_2") || _isOp(pa, "__tensor_u8_2"))
+                         && (_isOp(pb, "__tensor_i8_2") || _isOp(pb, "__tensor_u8_2")))
+                    {
+                    pair = String.withCString(_isOp(pa, "__tensor_i8_2") ? "s8" : "u8");
+                    pair.appendCString(_isOp(pb, "__tensor_i8_2") ? "s8" : "u8");
+                    }
+                }
+            if (pair != 0)
+                {
+                String* want = String.withFormat("mm:%s", pair.cString());
+                if (_tensorMatmuls == 0)
+                    _tensorMatmuls = new Array();
+                bool have = false;
+                for (u32 i = 0; i < _tensorMatmuls.count(); i = i + (u32)1)
+                    if (((String*)_tensorMatmuls.get(i)).equals(want))
+                        have = true;
+                if (!have)
+                    _tensorMatmuls.add((Object*)want);
+                return;
+                }
+            }
         if (_isOp(m.name(), "matmul") && (_isOp(owner, "__tensor_f32_2") || _isOp(owner, "__tensor_f64_2")))
             {
             String* want = String.withFormat("mm:%s", owner.substringBytes((u32)9, (u32)3).cString());

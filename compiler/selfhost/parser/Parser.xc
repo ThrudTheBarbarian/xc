@@ -3331,6 +3331,22 @@ class Parser
                 break;
             }
         }
+        // A matrix product of int8 or bf16 tensors has an i32 or f32 result
+        // (#154): a unit with tensor<i8|u8, 2> (tensor<bf16, 2>) and a call
+        // `x.matmul(…)` has tensor<i32, 2> (tensor<f32, 2>).
+        bool mmTok = false;
+        for (u32 i = (u32)0; i + (u32)2 < _tokens.count() && !mmTok; i = i + (u32)1) {
+            Token* t0 = (Token*)_tokens.get(i);
+            Token* t1 = (Token*)_tokens.get(i + (u32)1);
+            if (t0.type() == (u16)tokDot && t1.type() == (u16)tokIdentifier && Parser._same(t1.value(), "matmul")
+                && ((Token*)_tokens.get(i + (u32)2)).type() == (u16)tokLParen)
+                mmTok = true;
+        }
+        if (mmTok && (Parser.tkHas(names, "__tensor_i8_2") || Parser.tkHas(names, "__tensor_u8_2"))
+            && !Parser.tkHas(names, "__tensor_i32_2"))
+            names.add((Object*)String.withCString("__tensor_i32_2"));
+        if (mmTok && Parser.tkHas(names, "__tensor_bf16_2") && !Parser.tkHas(names, "__tensor_f32_2"))
+            names.add((Object*)String.withCString("__tensor_f32_2"));
         // transpose() and permute(…) move an mx tensor's blocked dimension
         // with its blocks: the classes blocked along the others join the unit.
         u32 mxViews = 0;
@@ -3379,6 +3395,8 @@ class Parser
                     mmCalled = true;
             }
             String* src = new String();
+            _mmNames = names;
+            _mmKernels = _tensorKernels;
             for (u32 k = (u32)0; k < names.count(); k = k + (u32)1) {
                 String* nm = (String*)names.get(k);
                 u32 mm = (u32)0;
@@ -3388,6 +3406,12 @@ class Parser
                     if (_tensorKernels != (Array*)0 && Parser.tkHas(_tensorKernels, want.cString()))
                         mm = (u32)2;
                 }
+                // int8 and bf16 products (#154): each method is real once
+                // sema has asked for its pair's kernel (tensorMatmulPairSource).
+                if (mmCalled && mm == (u32)0
+                    && (Parser._same(nm, "__tensor_i8_2") || Parser._same(nm, "__tensor_u8_2")
+                        || Parser._same(nm, "__tensor_i32_2") || Parser._same(nm, "__tensor_bf16_2")))
+                    mm = (u32)1;
                 if (nm.hasPrefix(String.withCString("__tensor_mx_"))) mm = _tensorMxViews;
                 String* c = Parser.tensorClassSourceWith(nm, _tensorPatterns, _tensorShapeRanks, _tensorBcastRanks, mm);
                 if (c != (String*)0) src.append(c);
@@ -3543,6 +3567,21 @@ class Parser
     // first, then its operands'.
     Array* tensorKernelClasses(String* sig)
     {
+        if (sig.hasPrefix(String.withCString("mm:")) && Parser.tkIsPair(Parser.tkAfter(sig, (u32)1))) {
+            // An int8 or bf16 product: its result's class, then its operands'.
+            String* p = Parser.tkAfter(sig, (u32)1);
+            Array* mp = new Array();
+            if (Parser._same(p, "bf16")) {
+                mp.add((Object*)String.withCString("__tensor_f32_2"));
+                mp.add((Object*)String.withCString("__tensor_bf16_2"));
+                return mp;
+            }
+            mp.add((Object*)String.withCString("__tensor_i32_2"));
+            mp.add((Object*)String.withCString(p.byteAt((u32)0) == (u8)'s' ? "__tensor_i8_2" : "__tensor_u8_2"));
+            String* cb = String.withCString(p.byteAt((u32)2) == (u8)'s' ? "__tensor_i8_2" : "__tensor_u8_2");
+            if (!Parser.tkHas(mp, cb.cString())) mp.add((Object*)cb);
+            return mp;
+        }
         if (sig.hasPrefix(String.withCString("mm:"))) {
             Array* mo = new Array();
             mo.add((Object*)Parser.tkClass(Parser.tkAfter(sig, (u32)1), (u32)2));
@@ -3754,6 +3793,48 @@ class Parser
         for (u32 k = 0; k < R; k = k + (u32)1)
             t.append(String.withFormat(", u64 %s%lu", p, k));
         return t;
+    }
+
+    // An int8 or bf16 pair's name (#154): s8s8, s8u8, u8s8, u8u8 or bf16.
+    static bool tkIsPair(String* p)
+    {
+        return Parser._same(p, "s8s8") || Parser._same(p, "s8u8") || Parser._same(p, "u8s8") || Parser._same(p, "u8u8")
+               || Parser._same(p, "bf16");
+    }
+
+    // The kernel of an int8 or bf16 matrix product (`mm:<pair>`, #154), as
+    // the reference's XTKMatmulPairSource: a nest counting in u32 over the
+    // storages, which idiom-matmul gives to the target's int8 or bf16 kernel
+    // where it has one, when the operands lie in rows (unit inner strides)
+    // and every index fits in 31 bits; the same sums with any strides
+    // otherwise. A bf16 product under :goal(speed) is the `_fast` kernel's.
+    static String* tkMatmulPairSource(String* pair, u32 goal)
+    {
+        bool bf = Parser._same(pair, "bf16");
+        string P = pair.cString();
+        string tc = bf ? "float" : "i32";
+        string ta = bf ? "bf16" : (pair.byteAt((u32)0) == (u8)'s' ? "i8" : "u8");
+        string tb = bf ? "bf16" : (pair.byteAt((u32)2) == (u8)'s' ? "i8" : "u8");
+        string cv = bf ? "float" : "i32";
+        string z = bf ? "0.0" : "0";
+        string g = (bf && goal == (u32)1) ? " :goal(speed)" : "";
+        String* s = new String();
+        s.appendFormat("void __tmm_%s(TensorStorage* sc, u64 oc, u64 yc, u64 xc, TensorStorage* sa, u64 oa, u64 ya, u64 ka, ", P);
+        s.appendCString("TensorStorage* sb, u64 ob, u64 kb, u64 xb, u64 m, u64 n, u64 kk)\n{\n");
+        s.appendFormat("if (m == 0 || n == 0)\nreturn;\n%s* c = (%s*)sc.data;\n%s* a = (%s*)sa.data;\n%s* b = (%s*)sb.data;\n",
+                       tc, tc, ta, ta, tb, tb);
+        s.appendCString("if (ka == 1 && xb == 1 && xc == 1 && m < 2147483647 && n < 2147483647 && kk < 2147483647\n"
+                        "    && oa + (m - 1) * ya + kk < 2147483647 && ob + (kk - 1) * kb + n < 2147483647\n"
+                        "    && oc + (m - 1) * yc + n < 2147483647)\n{\n");
+        s.appendFormat("%s* ap = a + oa;\n%s* bp = b + ob;\n%s* cp = c + oc;\n", ta, tb, tc);
+        s.appendCString("u32 m32 = (u32)m;\nu32 n32 = (u32)n;\nu32 k32 = (u32)kk;\nu32 lda = (u32)ya;\nu32 ldb = (u32)kb;\nu32 ldc = (u32)yc;\n");
+        s.appendFormat("for (u32 i = (u32)0; i < m32; i++)%s\nfor (u32 j = (u32)0; j < n32; j++)\n{\n%s s = %s;\n"
+                       "for (u32 k = (u32)0; k < k32; k++)\ns = s + (%s)ap[i * lda + k] * (%s)bp[k * ldb + j];\n"
+                       "cp[i * ldc + j] = s;\n}\nreturn;\n}\n", g, tc, z, cv, cv);
+        s.appendFormat("for (u64 i = 0; i < m; i++)%s\nfor (u64 j = 0; j < n; j++)\n{\n%s s = %s;\n"
+                       "for (u64 k = 0; k < kk; k++)\ns = s + (%s)a[oa + i * ya + k * ka] * (%s)b[ob + k * kb + j * xb];\n"
+                       "c[oc + i * yc + j * xc] = s;\n}\n}\n", g, tc, z, cv, cv);
+        return s;
     }
 
     // The kernel of tensor<E, 2>.matmul (`mm:<E>`), as the reference's
@@ -4368,6 +4449,8 @@ class Parser
     // (tensorChunkKernelSource).
     String* tensorKernelSource(String* sig)
     {
+        if (sig.hasPrefix(String.withCString("mm:")) && Parser.tkIsPair(Parser.tkAfter(sig, (u32)1)))
+            return Parser.tkMatmulPairSource(Parser.tkAfter(sig, (u32)1), _goalDefault);
         if (sig.hasPrefix(String.withCString("mm:")))
             return Parser.tkMatmulSource(Parser.tkAfter(sig, (u32)1), _goalDefault);
         if (sig.contains(String.withCString("mx$")))
@@ -5815,6 +5898,81 @@ class Parser
     // XTTensorMatmulSource (which explains): `real` once sema has asked for
     // the product's kernel, else methods of the same shape that compute
     // nothing.
+    // The int8 and bf16 matrix products (#154) of tensor<E, 2>, as the
+    // reference's tensorMatmulPairSource: tensor<i8|u8, 2>.matmul(b) into a
+    // new tensor<i32, 2> for each operand class the unit has, tensor<i32,
+    // 2>.matmul(a, b) for each pair, tensor<bf16, 2>.matmul(b) into a new
+    // tensor<f32, 2>, and tensor<f32, 2>.matmul(a, b) of bf16 operands. Each
+    // calls `__tmm_<pair>` once sema has asked for it (`mm:<pair>`), and is a
+    // placeholder before then.
+    static Array* _mmNames;
+    static Array* _mmKernels;
+    static String* tkPairName(string ea, string eb)
+    {
+        if (Parser._same(String.withCString(ea), "bf16")) return String.withCString("bf16");
+        String* p = String.withCString(Parser._same(String.withCString(ea), "i8") ? "s8" : "u8");
+        p.appendCString(Parser._same(String.withCString(eb), "i8") ? "s8" : "u8");
+        return p;
+    }
+    static bool tkReal(String* pair)
+    {
+        return _mmKernels != (Array*)0 && Parser.tkHas(_mmKernels, String.withFormat("mm:%s", pair.cString()).cString());
+    }
+    static String* tkPairNew(string N, string R, string eb, String* pair)
+    {
+        String* s = new String();
+        if (!Parser.tkReal(pair)) {
+            s.appendFormat("%s matmul(__tensor_%s_2 b)\n{\n%s c;\nreturn c;\n}\n", R, eb, R);
+            return s;
+        }
+        s.appendFormat("%s matmul(__tensor_%s_2 b)\n{\nif (_shape[1] != b._shape[0])\n", R, eb);
+        s.appendCString("_xt_tensor_fail_matmul(_shape[0], _shape[1], b._shape[0], b._shape[1]);\n");
+        s.appendFormat("%s c = %s_make(_shape[0], b._shape[1]);\n", R, R);
+        s.appendFormat("__tmm_%s(c._storage, 0, c._stride[0], 1, _storage, _offset, _stride[0], _stride[1], b._storage, b._offset, ", pair.cString());
+        s.appendCString("b._stride[0], b._stride[1], _shape[0], b._shape[1], _shape[1]);\nreturn c;\n}\n");
+        return s;
+    }
+    static String* tkPairInto(string ea, string eb, String* pair)
+    {
+        String* s = new String();
+        if (!Parser.tkReal(pair)) {
+            s.appendFormat("void matmul(__tensor_%s_2 a, __tensor_%s_2 b)\n{\n}\n", ea, eb);
+            return s;
+        }
+        s.appendFormat("void matmul(__tensor_%s_2 a, __tensor_%s_2 b)\n{\nif (a._shape[1] != b._shape[0])\n", ea, eb);
+        s.appendCString("_xt_tensor_fail_matmul(a._shape[0], a._shape[1], b._shape[0], b._shape[1]);\n");
+        s.appendCString("if (_shape[0] != a._shape[0] || _shape[1] != b._shape[1])\n");
+        s.appendCString("_xt_tensor_fail_matmul_into(_shape[0], _shape[1], a._shape[0], b._shape[1]);\n");
+        s.appendFormat("__tmm_%s(_storage, _offset, _stride[0], _stride[1], a._storage, a._offset, a._stride[0], a._stride[1], ", pair.cString());
+        s.appendCString("b._storage, b._offset, b._stride[0], b._stride[1], _shape[0], _shape[1], a._shape[1]);\n}\n");
+        return s;
+    }
+    static String* tensorMatmulPairSource(String* name, String* elem)
+    {
+        String* s = new String();
+        Array* nm = _mmNames;
+        if (nm == (Array*)0) return s;
+        string N = name.cString();
+        bool hasI8 = Parser.tkHas(nm, "__tensor_i8_2");
+        bool hasU8 = Parser.tkHas(nm, "__tensor_u8_2");
+        if (Parser._same(elem, "i8") || Parser._same(elem, "u8")) {
+            string ea = elem.cString();
+            if (hasI8) s.append(Parser.tkPairNew(N, "__tensor_i32_2", "i8", Parser.tkPairName(ea, "i8")));
+            if (hasU8) s.append(Parser.tkPairNew(N, "__tensor_i32_2", "u8", Parser.tkPairName(ea, "u8")));
+        }
+        else if (Parser._same(elem, "i32")) {
+            if (hasI8) s.append(Parser.tkPairInto("i8", "i8", Parser.tkPairName("i8", "i8")));
+            if (hasI8 && hasU8) s.append(Parser.tkPairInto("i8", "u8", Parser.tkPairName("i8", "u8")));
+            if (hasI8 && hasU8) s.append(Parser.tkPairInto("u8", "i8", Parser.tkPairName("u8", "i8")));
+            if (hasU8) s.append(Parser.tkPairInto("u8", "u8", Parser.tkPairName("u8", "u8")));
+        }
+        else if (Parser._same(elem, "bf16"))
+            s.append(Parser.tkPairNew(N, "__tensor_f32_2", "bf16", String.withCString("bf16")));
+        else if (Parser._same(elem, "f32") && Parser.tkHas(nm, "__tensor_bf16_2"))
+            s.append(Parser.tkPairInto("bf16", "bf16", String.withCString("bf16")));
+        return s;
+    }
+
     static String* tensorMatmulSource(String* name, String* elem, bool real)
     {
         string N = name.cString();
@@ -5918,6 +6076,8 @@ class Parser
         s.append(Parser.tensorViewSource(name, rank, bits, ae, count, patterns, shapeRanks, bcastRanks));
         if (matmul != (u32)0 && rank == (u32)2 && (Parser._same(elem, "f32") || Parser._same(elem, "f64")))
             s.append(Parser.tensorMatmulSource(name, elem, matmul == (u32)2));
+        if (matmul != (u32)0 && rank == (u32)2)
+            s.append(Parser.tensorMatmulPairSource(name, elem));
         s.appendCString("}\n");
         s.append(mk);
         return s;

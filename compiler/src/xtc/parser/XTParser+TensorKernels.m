@@ -111,6 +111,16 @@ static void XTKLeaves(NSArray<NSString*>* tk, NSMutableArray<NSString*>* kind, N
 
 + (NSArray<NSString*>*)tensorKernelClasses:(NSString*)sig
     {
+    if ([sig hasPrefix:@"mm:"] && XTKIsPair(XTKAfter(sig, 1)))
+        {
+        // An int8 or bf16 product: its result's class, then its operands'.
+        NSString* p = XTKAfter(sig, 1);
+        if ([p isEqualToString:@"bf16"])
+            return @[ @"__tensor_f32_2", @"__tensor_bf16_2" ];
+        NSString* ca = [p characterAtIndex:0] == 's' ? @"__tensor_i8_2" : @"__tensor_u8_2";
+        NSString* cb = [p characterAtIndex:2] == 's' ? @"__tensor_i8_2" : @"__tensor_u8_2";
+        return [ca isEqualToString:cb] ? @[ @"__tensor_i32_2", ca ] : @[ @"__tensor_i32_2", ca, cb ];
+        }
     if ([sig hasPrefix:@"mm:"])
         return @[ XTKClass(XTKAfter(sig, 1), 2) ];
     NSArray<NSString*>* tk = [sig componentsSeparatedByString:@" "];
@@ -693,6 +703,50 @@ static NSString* XTKExpr(XTKGen* g, NSString** type)
 |* function _xt_tmm_use_… registers). The block's name says its element type
 |* and goal. Mirrored in the port's parser, text for text.
 \****************************************************************************/
+/****************************************************************************\
+|* An int8 or bf16 pair's name (#154): s8s8, s8u8, u8s8, u8u8 or bf16.
+\****************************************************************************/
+static BOOL XTKIsPair(NSString* p)
+    {
+    return [@[ @"s8s8", @"s8u8", @"u8s8", @"u8u8", @"bf16" ] containsObject:p];
+    }
+
+/****************************************************************************\
+|* The kernel of an int8 or bf16 matrix product (`mm:<pair>`, #154): a nest
+|* counting in u32 over the storages, which idiom-matmul gives to the target's
+|* int8 or bf16 kernel where it has one, when the operands lie in rows (unit
+|* inner strides) and every index fits in 31 bits; the same sums with any
+|* strides otherwise. A bf16 product under :goal(speed) is the `_fast`
+|* kernel's. The port writes the same text.
+\****************************************************************************/
+static NSString* XTKMatmulPairSource(NSString* pair, NSUInteger goal)
+    {
+    BOOL bf = [pair isEqualToString:@"bf16"];
+    NSString* tc = bf ? @"float" : @"i32";
+    NSString* ta = bf ? @"bf16" : ([pair characterAtIndex:0] == 's' ? @"i8" : @"u8");
+    NSString* tb = bf ? @"bf16" : ([pair characterAtIndex:2] == 's' ? @"i8" : @"u8");
+    NSString* cv = bf ? @"float" : @"i32";
+    NSString* z = bf ? @"0.0" : @"0";
+    NSString* g = (bf && goal == 1) ? @" :goal(speed)" : @"";
+    NSMutableString* s = [NSMutableString string];
+    [s appendFormat:@"void __tmm_%@(TensorStorage* sc, u64 oc, u64 yc, u64 xc, TensorStorage* sa, u64 oa, u64 ya, u64 ka, ", pair];
+    [s appendString:@"TensorStorage* sb, u64 ob, u64 kb, u64 xb, u64 m, u64 n, u64 kk)\n{\n"];
+    [s appendFormat:@"if (m == 0 || n == 0)\nreturn;\n%@* c = (%@*)sc.data;\n%@* a = (%@*)sa.data;\n%@* b = (%@*)sb.data;\n",
+                    tc, tc, ta, ta, tb, tb];
+    [s appendString:@"if (ka == 1 && xb == 1 && xc == 1 && m < 2147483647 && n < 2147483647 && kk < 2147483647\n"
+                    @"    && oa + (m - 1) * ya + kk < 2147483647 && ob + (kk - 1) * kb + n < 2147483647\n"
+                    @"    && oc + (m - 1) * yc + n < 2147483647)\n{\n"];
+    [s appendFormat:@"%@* ap = a + oa;\n%@* bp = b + ob;\n%@* cp = c + oc;\n", ta, tb, tc];
+    [s appendString:@"u32 m32 = (u32)m;\nu32 n32 = (u32)n;\nu32 k32 = (u32)kk;\nu32 lda = (u32)ya;\nu32 ldb = (u32)kb;\nu32 ldc = (u32)yc;\n"];
+    [s appendFormat:@"for (u32 i = (u32)0; i < m32; i++)%@\nfor (u32 j = (u32)0; j < n32; j++)\n{\n%@ s = %@;\n"
+                    @"for (u32 k = (u32)0; k < k32; k++)\ns = s + (%@)ap[i * lda + k] * (%@)bp[k * ldb + j];\n"
+                    @"cp[i * ldc + j] = s;\n}\nreturn;\n}\n", g, tc, z, cv, cv];
+    [s appendFormat:@"for (u64 i = 0; i < m; i++)%@\nfor (u64 j = 0; j < n; j++)\n{\n%@ s = %@;\n"
+                    @"for (u64 k = 0; k < kk; k++)\ns = s + (%@)a[oa + i * ya + k * ka] * (%@)b[ob + k * kb + j * xb];\n"
+                    @"c[oc + i * yc + j * xc] = s;\n}\n}\n", g, tc, z, cv, cv];
+    return s;
+    }
+
 static NSString* XTKMatmulSource(NSString* e, NSUInteger goal)
     {
     BOOL speed = goal == 1;
@@ -1328,6 +1382,8 @@ static NSString* XTKMatmulSource(NSString* e, NSUInteger goal)
 \****************************************************************************/
 + (NSString*)tensorKernelSource:(NSString*)sig goal:(NSUInteger)goal
     {
+    if ([sig hasPrefix:@"mm:"] && XTKIsPair(XTKAfter(sig, 1)))
+        return XTKMatmulPairSource(XTKAfter(sig, 1), goal);
     if ([sig hasPrefix:@"mm:"])
         return XTKMatmulSource(XTKAfter(sig, 1), goal);
     if ([sig rangeOfString:@"mx$"].location != NSNotFound)

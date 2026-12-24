@@ -954,6 +954,19 @@ static NSString* XTTensorBridgeSource(NSArray<NSString*>* ofNames, NSArray<NSStr
                 [names addObject:@"__tensor_f32_2"];
             break;
             }
+    // A matrix product of int8 or bf16 tensors has an i32 or f32 result
+    // (#154): a unit with tensor<i8|u8, 2> (tensor<bf16, 2>) and a call
+    // `x.matmul(…)` has tensor<i32, 2> (tensor<f32, 2>). As the port.
+    BOOL mmTok = NO;
+    for (NSUInteger i = 0; i + 2 < t.count && !mmTok; i++)
+        if (t[i].type == XTTokenDot && t[i + 1].type == XTTokenIdentifier && [t[i + 1].value isEqualToString:@"matmul"] &&
+            t[i + 2].type == XTTokenLParen)
+            mmTok = YES;
+    if (mmTok && ([names containsObject:@"__tensor_i8_2"] || [names containsObject:@"__tensor_u8_2"]) &&
+        ![names containsObject:@"__tensor_i32_2"])
+        [names addObject:@"__tensor_i32_2"];
+    if (mmTok && [names containsObject:@"__tensor_bf16_2"] && ![names containsObject:@"__tensor_f32_2"])
+        [names addObject:@"__tensor_f32_2"];
     // transpose() and permute(…) move an mx tensor's blocked dimension with
     // its blocks: the classes blocked along the others join the unit.
     NSUInteger mxViews = 0;
@@ -1003,12 +1016,20 @@ static NSString* XTTensorBridgeSource(NSArray<NSString*>* ofNames, NSArray<NSStr
                 t[i + 2].type == XTTokenLParen)
                 mmCalled = YES;
         NSMutableString* src = [NSMutableString string];
+        gMmNames = names;
+        gMmKernels = self.tensorKernels;
         for (NSString* nm in names)
             {
             NSUInteger mm = 0;
             if (mmCalled && ([nm isEqualToString:@"__tensor_f32_2"] || [nm isEqualToString:@"__tensor_f64_2"]))
                 mm = [self.tensorKernels containsObject:[@"mm:" stringByAppendingString:[nm substringWithRange:NSMakeRange(9, 3)]]]
                          ? 2 : 1;
+            // int8 and bf16 products (#154): each method is real once sema
+            // has asked for its pair's kernel (XTTensorMatmulPairSource).
+            if (mmCalled && mm == 0 &&
+                ([nm isEqualToString:@"__tensor_i8_2"] || [nm isEqualToString:@"__tensor_u8_2"] ||
+                 [nm isEqualToString:@"__tensor_i32_2"] || [nm isEqualToString:@"__tensor_bf16_2"]))
+                mm = 1;
             if ([nm hasPrefix:@"__tensor_mx_"])
                 mm = mxViews;
             NSString* c = [XTParser tensorClassSource:nm patterns:patterns shapeRanks:shapeRanks bcastRanks:bcastRanks matmul:mm];
@@ -1269,6 +1290,76 @@ static NSString* XTTensorViewSource(NSString* name, NSInteger rank, NSUInteger b
 |* or one that repeats an element, takes the product through a new tensor.
 |* The port writes the same text.
 \****************************************************************************/
+/****************************************************************************\
+|* The int8 and bf16 matrix products (#154) of tensor<E, 2>: tensor<i8|u8,
+|* 2>.matmul(b) into a new tensor<i32, 2> for each operand class the unit has,
+|* tensor<i32, 2>.matmul(a, b) for each pair, tensor<bf16, 2>.matmul(b) into
+|* a new tensor<f32, 2>, and tensor<f32, 2>.matmul(a, b) of bf16 operands.
+|* Each calls `__tmm_<pair>` once sema has asked for it (`mm:<pair>`), and is
+|* a placeholder before then. The port writes the same text.
+\****************************************************************************/
+static NSArray<NSString*>* gMmNames;
+static id gMmKernels;
+static NSString* XTKPairName(NSString* ea, NSString* eb)
+    {
+    if ([ea isEqualToString:@"bf16"])
+        return @"bf16";
+    return [NSString stringWithFormat:@"%@%@", [ea isEqualToString:@"i8"] ? @"s8" : @"u8", [eb isEqualToString:@"i8"] ? @"s8" : @"u8"];
+    }
+static BOOL XTKPairReal(NSString* pair)
+    {
+    return gMmKernels && [gMmKernels containsObject:[@"mm:" stringByAppendingString:pair]];
+    }
+static NSString* XTKPairNew(NSString* R, NSString* eb, NSString* pair)
+    {
+    if (!XTKPairReal(pair))
+        return [NSString stringWithFormat:@"%@ matmul(__tensor_%@_2 b)\n{\n%@ c;\nreturn c;\n}\n", R, eb, R];
+    return [NSString stringWithFormat:@"%@ matmul(__tensor_%@_2 b)\n{\nif (_shape[1] != b._shape[0])\n"
+                                      @"_xt_tensor_fail_matmul(_shape[0], _shape[1], b._shape[0], b._shape[1]);\n"
+                                      @"%@ c = %@_make(_shape[0], b._shape[1]);\n"
+                                      @"__tmm_%@(c._storage, 0, c._stride[0], 1, _storage, _offset, _stride[0], _stride[1], b._storage, b._offset, "
+                                      @"b._stride[0], b._stride[1], _shape[0], b._shape[1], _shape[1]);\nreturn c;\n}\n",
+                                      R, eb, R, R, pair];
+    }
+static NSString* XTKPairInto(NSString* ea, NSString* eb, NSString* pair)
+    {
+    if (!XTKPairReal(pair))
+        return [NSString stringWithFormat:@"void matmul(__tensor_%@_2 a, __tensor_%@_2 b)\n{\n}\n", ea, eb];
+    return [NSString stringWithFormat:@"void matmul(__tensor_%@_2 a, __tensor_%@_2 b)\n{\nif (a._shape[1] != b._shape[0])\n"
+                                      @"_xt_tensor_fail_matmul(a._shape[0], a._shape[1], b._shape[0], b._shape[1]);\n"
+                                      @"if (_shape[0] != a._shape[0] || _shape[1] != b._shape[1])\n"
+                                      @"_xt_tensor_fail_matmul_into(_shape[0], _shape[1], a._shape[0], b._shape[1]);\n"
+                                      @"__tmm_%@(_storage, _offset, _stride[0], _stride[1], a._storage, a._offset, a._stride[0], a._stride[1], "
+                                      @"b._storage, b._offset, b._stride[0], b._stride[1], _shape[0], _shape[1], a._shape[1]);\n}\n",
+                                      ea, eb, pair];
+    }
+static NSString* XTTensorMatmulPairSource(NSString* name, NSString* elem)
+    {
+    NSMutableString* s = [NSMutableString string];
+    NSArray<NSString*>* nm = gMmNames;
+    if (!nm)
+        return s;
+    BOOL hasI8 = [nm containsObject:@"__tensor_i8_2"], hasU8 = [nm containsObject:@"__tensor_u8_2"];
+    if ([elem isEqualToString:@"i8"] || [elem isEqualToString:@"u8"])
+        {
+        if (hasI8) [s appendString:XTKPairNew(@"__tensor_i32_2", @"i8", XTKPairName(elem, @"i8"))];
+        if (hasU8) [s appendString:XTKPairNew(@"__tensor_i32_2", @"u8", XTKPairName(elem, @"u8"))];
+        }
+    else if ([elem isEqualToString:@"i32"])
+        {
+        if (hasI8) [s appendString:XTKPairInto(@"i8", @"i8", XTKPairName(@"i8", @"i8"))];
+        if (hasI8 && hasU8) [s appendString:XTKPairInto(@"i8", @"u8", XTKPairName(@"i8", @"u8"))];
+        if (hasI8 && hasU8) [s appendString:XTKPairInto(@"u8", @"i8", XTKPairName(@"u8", @"i8"))];
+        if (hasU8) [s appendString:XTKPairInto(@"u8", @"u8", XTKPairName(@"u8", @"u8"))];
+        }
+    else if ([elem isEqualToString:@"bf16"])
+        [s appendString:XTKPairNew(@"__tensor_f32_2", @"bf16", @"bf16")];
+    else if ([elem isEqualToString:@"f32"] && [nm containsObject:@"__tensor_bf16_2"])
+        [s appendString:XTKPairInto(@"bf16", @"bf16", @"bf16")];
+    (void)name;
+    return s;
+    }
+
 static NSString* XTTensorMatmulSource(NSString* name, NSString* elem, BOOL real)
     {
     NSMutableString* s = [NSMutableString string];
@@ -1974,6 +2065,8 @@ static NSString* XTTensorMxSource(NSString* name, NSString* elem, NSInteger rank
     [s appendString:XTTensorViewSource(name, rank, bits, f4 ? @"f4[]" : E, count, patterns, shapeRanks, bcastRanks)];
     if (matmul && rank == 2 && ([elem isEqualToString:@"f32"] || [elem isEqualToString:@"f64"]))
         [s appendString:XTTensorMatmulSource(name, elem, matmul == 2)];
+    if (matmul && rank == 2)
+        [s appendString:XTTensorMatmulPairSource(name, elem)];
     [s appendString:@"}\n"];
     [s appendString:mk];
     return s;
