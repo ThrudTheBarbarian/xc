@@ -66,6 +66,19 @@ void* _xtc_alloc(unsigned long count, unsigned long stride, void (*dealloc)(void
     return p + 24;
     }
 
+/* A heap array's element-dealloc slot, read and set (#1605): how a library
+   makes an array whose elements are wiped when it is freed (Memory.xc's
+   secret arrays), without reading the header itself. As rt.c's. */
+void* _xtc_dealloc_get(void* p)
+    {
+    return *(void**)((uint8_t*)p - 24 + 12);
+    }
+
+void _xtc_dealloc_set(void* p, void (*fn)(void*))
+    {
+    *(void (**)(void*))((uint8_t*)p - 24 + 12) = fn;
+    }
+
 /* The class-array arena (#636): `new C[n]` of a class comes from here, so a
    pointer to one of its elements finds the array and counts it. arm9 has no
    MMU to reserve address space with: the arena is a few slices of the heap,

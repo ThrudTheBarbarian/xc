@@ -583,6 +583,18 @@ void* _xtc_alloc(uint64_t count, uint64_t stride, void (*dealloc)(void*))
     *(XT_RC_T*)(p + XT_RC_OFF) = 1;
     return p + XT_HDR;
     }
+/* A heap array's element-dealloc slot, read and set (#1605): how a library
+   makes an array whose elements are wiped when it is freed (Memory.xc's
+   secret arrays), without reading the header itself, which a checked build
+   would take for an access outside the array. As rt.c's. */
+void* _xtc_dealloc_get(void* p)
+    {
+    return *(void**)((uint8_t*)p - XT_HDR + XT_DEALLOC_OFF);
+    }
+void _xtc_dealloc_set(void* p, void (*fn)(void*))
+    {
+    *(void (**)(void*))((uint8_t*)p - XT_HDR + XT_DEALLOC_OFF) = fn;
+    }
 /* A class instance (`new C`): an 8-byte header, the magic and the refcount
    at payload-8 and payload-4 as in an array's. One element by definition (no
    count or stride); its dealloc is vtable header word XT_VT_DEALLOC; the head

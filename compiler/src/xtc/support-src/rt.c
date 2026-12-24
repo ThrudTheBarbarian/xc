@@ -65,6 +65,13 @@ void *_xtc_alloc(unsigned long count,unsigned long stride,void(*dealloc)(void*))
     *(uint32_t*)(p+XT_MAGIC_OFF)=0x58544F42U;*(unsigned long*)(p+XT_STRIDE_OFF)=stride;
     *(unsigned long*)(p+XT_COUNT_OFF)=count;*(void(**)(void*))(p+XT_DEALLOC_OFF)=dealloc;
     *(void**)(p+XT_WEAKH_OFF)=0;*(XT_RC_T*)(p+XT_RC_OFF)=1;return p+XT_HDR;}
+/* A heap array's element-dealloc slot, read and set (#1605): how a library
+   makes an array whose elements are wiped when it is freed (Memory.xc's
+   secret arrays), without reading the header itself, which a checked build
+   would take for an access outside the array. An aligned or line block has
+   the same header before its payload. */
+void *_xtc_dealloc_get(void *p){return *(void**)((uint8_t*)p-XT_HDR+XT_DEALLOC_OFF);}
+void _xtc_dealloc_set(void *p,void(*fn)(void*)){*(void(**)(void*))((uint8_t*)p-XT_HDR+XT_DEALLOC_OFF)=fn;}
 /* A class instance (`new C`) has an 8-byte header: the magic and the
    refcount, at payload-8 and payload-4 as in an array's header. It is one
    element by definition, so it has no count or stride; its dealloc is the

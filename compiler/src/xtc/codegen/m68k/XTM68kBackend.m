@@ -1028,6 +1028,13 @@ static NSString* m68kSym(NSString* name)
                  // (#1582). As the port.
                  @"\tmove.l\t4(sp),a0\n\tmoveq\t#0,d0\n\tmove.w\t-14(a0),d0\n\tcmp.w\t#$FFFF,d0\n\tbne.s\t.xc_ret\n\tmove.l\t-18(a0),d0\n\tcmp.l\t#$FFFF,d0\n\tbhi.s\t.xc_big\n.xc_ret:\n\trts\n.xc_big:\n\tlea\t.xc_msg,a0\n\tmove.l\ta0,-(sp)\n\tmove.w\t#9,-(sp)\n\ttrap\t#1\n\taddq.l\t#6,sp\n\tmove.w\t#$FFD9,-(sp)\n\tmove.w\t#$4C,-(sp)\n\ttrap\t#1\n.xc_msg:\n\t.dc.b\t$78,$63,$63,$3A,$20,$2E,$6C,$65,$6E,$67,$74,$68\n\t.dc.b\t$3A,$20,$6D,$6F,$72,$65,$20,$74,$68,$61,$6E,$20\n\t.dc.b\t$36,$35,$35,$33,$35,$20,$65,$6C,$65,$6D,$65,$6E\n\t.dc.b\t$74,$73,$0D,$0A,$00\n\t.even\n\n"];
         }
+    // A heap array's element-dealloc slot (#1605), at obj-10 (the header
+    // grows at its front for a large count): read and set for a library,
+    // which does not read the header itself. As the port.
+    if ([out containsString:@"jsr\t_xtc_dealloc_get"])
+        [out appendString:@"\t.globl\t_xtc_dealloc_get\n_xtc_dealloc_get:\n\tmove.l\t4(sp),a0\n\tmove.l\t-10(a0),d0\n\trts\n\n"];
+    if ([out containsString:@"jsr\t_xtc_dealloc_set"])
+        [out appendString:@"\t.globl\t_xtc_dealloc_set\n_xtc_dealloc_set:\n\tmove.l\t4(sp),a0\n\tmove.l\t8(sp),-10(a0)\n\trts\n\n"];
     // Heap allocator + deallocator over GEMDOS Malloc/Mfree. 10-byte header:
     // [count:2][elemSize:2][dealloc:4][refcount:2]; obj=base+10 (refcount at
     // obj-2 matching Retain/Release, dealloc at obj-6, count at obj-10).

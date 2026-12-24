@@ -43,12 +43,15 @@
 // ordinary release path. `new` into a `secret:` local allocates one
 // (Memory._secretNew), and Memory.secretBytes gives one to library code.
 
-// The runtime's array allocator: its count and stride are the target's
-// `unsigned long` (64-bit on the hosts, 32 elsewhere).
-#if ARCH_arm64 || ARCH_x86_64
-pointer _xtc_alloc(u64 count, u64 stride, pointer dealloc);
-#elif ARCH_armv7 || ARCH_m68k || ARCH_wasm32
-pointer _xtc_alloc(u32 count, u32 stride, pointer dealloc);
+// A heap array's element-dealloc slot, read and set (every runtime has the
+// pair: the C runtimes, and the wasm32 and m68k back ends emit them): how a
+// secret array gets its wipe, with no read of the header here, which a
+// checked build would take for an access outside the array, and no
+// declaration of the runtime's allocator, which a program or framework may
+// declare its own way.
+#if ARCH_arm64 || ARCH_x86_64 || ARCH_armv7 || ARCH_m68k || ARCH_wasm32
+pointer _xtc_dealloc_get(pointer p);
+void _xtc_dealloc_set(pointer p, pointer fn);
 #endif
 
 typedef void xtSecretWipe_t(pointer p);
@@ -107,11 +110,27 @@ class Memory
             w = &_xtSecretWipe8;
         else if (stride == (u64)16)
             w = &_xtSecretWipe16;
-#if ARCH_arm64 || ARCH_x86_64
-        return _xtc_alloc(count, stride, (pointer)w);
-#else
-        return _xtc_alloc((u32)count, (u32)stride, (pointer)w);
-#endif
+        // An ordinary array of the element's width (a 16-byte element as two
+        // of 8), its element-dealloc slot then given the wipe.
+        pointer p = (pointer)0;
+        if (stride == (u64)1)
+            p = (pointer)new u8[count];
+        else if (stride == (u64)2)
+            p = (pointer)new u16[count];
+        else if (stride == (u64)4)
+            p = (pointer)new u32[count];
+        else if (stride == (u64)8)
+            p = (pointer)new u64[count];
+        else if (stride == (u64)16)
+            {
+            p = (pointer)new u64[count * (u64)2];
+            w = &_xtSecretWipe8;
+            }
+        else
+            p = (pointer)new u8[count * stride];
+        if (w != (xtSecretWipe_t*)0 && p != (pointer)0)
+            _xtc_dealloc_set(p, (pointer)w);
+        return p;
     }
 
     // n bytes of secret storage, zeroed, wiped when the last reference goes.

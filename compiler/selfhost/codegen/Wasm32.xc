@@ -1609,8 +1609,17 @@ class Wasm32
     void prescanRuntime(IRModule* mod)
     {
         bool needsCount = false;
+        bool needsDslot = false;   // _xtc_dealloc_get / _set (#1605)
         for (u32 i = (u32)0; i < mod.syms().count(); i = i + (u32)1) {
             IRSymbol* sym = (IRSymbol*)mod.syms().get(i);
+            // The dealloc slot's pair (#1605) is called as a declared function
+            // (Memory.xc), not a runtime helper the lowering names. As the
+            // reference.
+            if (sym.name().equals(String.withCString("_xtc_dealloc_get")) || sym.name().equals(String.withCString("_xtc_dealloc_set"))) {
+                _needsAlloc = true;
+                needsDslot = true;
+                continue;
+            }
             if (sym.kind() != (u8)SYM_RUNTIME) continue;
             if (sym.name().equals(String.withCString("_xtc_alloc"))) _needsAlloc = true;
             // An owner's set-up writes forward headers with plain stores
@@ -1651,6 +1660,7 @@ class Wasm32
             }
         }
         if (needsCount) addSuffix(String.withCString("__count__"));
+        if (needsDslot) addSuffix(String.withCString("__dslot__"));
         // The class-array arena (#636), where the program kept it (a program
         // with no array of instances lets it go): retain, release and weak
         // references of an element go to its array, and dealloc frees an
@@ -1687,13 +1697,14 @@ class Wasm32
             _needsSimd = true;  // a library's par block may size a pointer (#1544)
             _needsFwd = true;   // a library may make forward headers (#636)
             addSuffix(String.withCString("__count__"));
+            addSuffix(String.withCString("__dslot__"));
         }
         if (_emitLib) {
             // A library defines only its per-type allocator STUBS; the rest
             // of the runtime family resolves as env imports.
             for (u32 i = (u32)0; i < _newSuffixes.count(); i = i + (u32)1) {
                 String* suffix = (String*)_newSuffixes.get(i);
-                if (suffix.equals(String.withCString("__count__"))) continue;
+                if (suffix.equals(String.withCString("__count__")) || suffix.equals(String.withCString("__dslot__"))) continue;
                 String* n = String.withCString("_xtc_new_");
                 n.append(suffix);
                 defineFn(n);
@@ -1718,9 +1729,13 @@ class Wasm32
             }
             if (_needsSimd)
                 defineFn(String.withCString("_xtc_simd_span"));
+            if (hasSuffix(String.withCString("__dslot__"))) {
+                defineFn(String.withCString("_xtc_dealloc_get"));
+                defineFn(String.withCString("_xtc_dealloc_set"));
+            }
             for (u32 i = (u32)0; i < _newSuffixes.count(); i = i + (u32)1) {
                 String* suffix = (String*)_newSuffixes.get(i);
-                if (suffix.equals(String.withCString("__count__"))) continue;
+                if (suffix.equals(String.withCString("__count__")) || suffix.equals(String.withCString("__dslot__"))) continue;
                 String* n = String.withCString("_xtc_new_");
                 n.append(suffix);
                 defineFn(n);
@@ -2340,7 +2355,7 @@ class Wasm32
         Array* sfx = Wasm32.sorted(_newSuffixes);
         for (u32 i = (u32)0; i < sfx.count(); i = i + (u32)1) {
             String* suffix = (String*)sfx.get(i);
-            if (suffix.equals(String.withCString("__count__"))) continue;
+            if (suffix.equals(String.withCString("__count__")) || suffix.equals(String.withCString("__dslot__"))) continue;
             u32 w = Wasm32.newWidth(suffix);
             if (w != (u32)0) {
                 out.appendFormat(
@@ -5118,10 +5133,21 @@ class Wasm32
             "    local.get $p\n    i32.const 28\n    i32.sub\n    i32.load\n  )\n",
             rtExp(String.withCString("_xtc_count")).cString());
         }
+        // A heap array's element-dealloc slot (#1605), at payload-20: read
+        // and set for a library, which does not read the header itself. As
+        // the reference.
+        if (hasSuffix(String.withCString("__dslot__"))) {
+            out.appendFormat(
+            "  (func $_xtc_dealloc_get%s (param $p i32) (result i32)\n"
+            "    local.get $p\n    i32.const 20\n    i32.sub\n    i32.load\n  )\n"
+            "  (func $_xtc_dealloc_set%s (param $p i32) (param $f i32)\n"
+            "    local.get $p\n    i32.const 20\n    i32.sub\n    local.get $f\n    i32.store\n  )\n",
+            rtExp(String.withCString("_xtc_dealloc_get")).cString(), rtExp(String.withCString("_xtc_dealloc_set")).cString());
+        }
         Array* sfx = Wasm32.sorted(_newSuffixes);
         for (u32 i = (u32)0; i < sfx.count(); i = i + (u32)1) {
             String* suffix = (String*)sfx.get(i);
-            if (suffix.equals(String.withCString("__count__"))) continue;
+            if (suffix.equals(String.withCString("__count__")) || suffix.equals(String.withCString("__dslot__"))) continue;
             u32 w = Wasm32.newWidth(suffix);
             if (w != (u32)0) {
                 out.appendFormat(
