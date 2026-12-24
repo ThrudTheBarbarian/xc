@@ -437,6 +437,26 @@ of its word, so a block that writes one runs on the GPU only when it writes
 it at the work item's own element, `a[i]`; otherwise it runs on the CPU and
 the compiler says why.
 
+A block that uses only some fields of a captured array of structs can also
+run in a sliced form: each field it touches is an array of its own on the
+GPU, so only the fields it reads are copied there, and only the fields it
+writes come back. A block that reads `x` and `vx` of a 32-byte particle and
+writes `x` moves 8 bytes an element up and 4 back, where the plain form moves
+32 each way. A block has a sliced form when it uses no element whole, writes
+only its own elements, and touches fewer bytes than an element, with at most
+eight arrays in all. `-Wpar-fields` lists, for each block, the fields it uses
+and what a sliced copy would move.
+
+`auto` times the plain form and the sliced one on the first runs of a block
+and keeps the faster; `XC_PAR_SLICE=1` asks for the sliced form, `0` for the
+plain one, and `XC_PAR_REPORT` says which ran and what it moved. A block
+whose arrays stay on the GPU between runs keeps the plain form: after its
+first run it moves nothing, and a sliced run keeps nothing on the GPU yet.
+Nor does a block in a chain or a run split across devices take the sliced
+form yet. On Apple GPUs the plain form shares the CPU's memory and copies
+nothing, so the sliced form can only win there by the kernel itself touching
+fewer cache lines, and often does not.
+
 On Windows and Linux with an NVIDIA GPU, a block can reach it through CUDA or
 Vulkan. Both need only NVIDIA's driver; on Linux the program has to be linked
 dynamically (the default), since it loads the driver's `libcuda.so.1` and
