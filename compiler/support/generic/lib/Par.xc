@@ -603,6 +603,383 @@ class ParFnChunkBase : ParFnChunk
         }
     }
 
+// A block's sliced form (#146, par-fields.md): each field of an array of
+// structs the block uses by fields alone is an array of its own on the
+// device. This stands in for the block on one device's run: its source is
+// the block's sliced sections alone, its object the block's widened by one
+// pointer a slice, pointing at a staging copy of that field. The fields read
+// are gathered into their slices before the run, those written scattered
+// back after it (ParSlice.done). For now XC_PAR_SLICE=1 asks for it, on one
+// device, a block in no chain; nothing of it is kept resident.
+class ParSliceChunk : ParChunk
+    {
+    ParChunk* _p;
+    u8* _src;
+    Data* _obj;
+    i64 _host;          // the block's own object's bytes
+    u32 _n;
+    i64 _ivar[16];      // the slice's ivar (buf= numbering)
+    i64 _srcOff[16];    // its array's field in the object (byte offset)
+    i64 _elem[16];      // the struct's size
+    i64 _off[16];       // the field's offset in it
+    i64 _w[16];         // the field's width
+    i64 _rw[16];        // 1 read, 2 written, 3 both
+    i64 _boff[16];      // the slice's pointer in the widened object
+    i64 _first[16];     // the elements it covers over the run
+    i64 _end[16];
+    u8* _stage[16];
+
+    void run(void)
+        {
+        _p.run();
+        }
+    ParChunk* copyChunk(void)
+        {
+        return _p.copyChunk();
+        }
+    void merge(ParChunk* other)
+        {
+        _p.merge(other);
+        }
+    u8* gpuSource(void)
+        {
+        return _src;
+        }
+    i64 gpuLength(i32 k)
+        {
+        for (u32 j = (u32)0; j < _n; j = j + (u32)1)
+            if (_ivar[j] == (i64)k)
+                return _end[j] * _w[j];
+        return _p.gpuLength(k);
+        }
+    i32 defaultDevice(void)
+        {
+        return _p.defaultDevice();
+        }
+    bool runsOnce(void)
+        {
+        return _p.runsOnce();
+        }
+    u8* parName(void)
+        {
+        return _p.parName();
+        }
+    pointer gpuGlobal(u8* name)
+        {
+        return _p.gpuGlobal(name);
+        }
+    bool gpuWritesAll(u8* name)
+        {
+        return _p.gpuWritesAll(name);
+        }
+    bool gpuWritesAllOwn(i32 k)
+        {
+        for (u32 j = (u32)0; j < _n; j = j + (u32)1)
+            if (_ivar[j] == (i64)k)
+                return false;
+        return _p.gpuWritesAllOwn(k);
+        }
+    bool gpuReadsOnly(i32 k)
+        {
+        for (u32 j = (u32)0; j < _n; j = j + (u32)1)
+            if (_ivar[j] == (i64)k)
+                return _rw[j] == (i64)1;
+        return _p.gpuReadsOnly(k);
+        }
+    bool gpuReadsOnlyGlobal(u8* name)
+        {
+        return _p.gpuReadsOnlyGlobal(name);
+        }
+    i64 gpuGlobalBytes(u8* name)
+        {
+        return _p.gpuGlobalBytes(name);
+        }
+    bool rawPartials(void)
+        {
+        return _p.rawPartials();
+        }
+    bool runCpuSelf(i64 from, i64 to)
+        {
+        return _p.runCpuSelf(from, to);
+        }
+    // The widened object: the block's, lo and hi this run's, then a pointer a
+    // slice to its staging copy.
+    u8* objBytes(void)
+        {
+        u8* b = _obj.bytes();
+        u8* h = _p.objBytes();
+        for (i64 q = (i64)0; q < _host; q = q + (i64)1)
+            b[q] = h[q];
+        *(i64*)(pointer)(b + 8) = lo;
+        *(i64*)(pointer)(b + 16) = hi;
+        for (u32 j = (u32)0; j < _n; j = j + (u32)1)
+            *(pointer*)(pointer)(b + _boff[j]) = (pointer)_stage[j];
+        return b;
+        }
+    }
+
+class ParSlice
+    {
+    // Each block's sliced sections as a plain source, made once (a device
+    // knows a compiled kernel by its source's address): its source -> them.
+    static Map* _srcs;
+
+    // The value of `<word><n>` on header line s (or -1), the c'th such word.
+    static i64 wordNum(u8* s, u8* word, u32 c, u32 part)
+        {
+        u32 seen = (u32)0;
+        for (u32 h = (u32)0; s[h] != (u8)0 && s[h] != (u8)10; h = h + (u32)1)
+            {
+            if (s[h] != (u8)' ')
+                continue;
+            u32 k = (u32)0;
+            while (word[k] != (u8)0 && s[h + (u32)1 + k] == word[k])
+                k = k + (u32)1;
+            if (word[k] != (u8)0)
+                continue;
+            if (seen != c)
+                {
+                seen = seen + (u32)1;
+                continue;
+                }
+            u32 at = h + (u32)1 + k;
+            for (u32 p = (u32)0; p < part; p = p + (u32)1)
+                {
+                while (s[at] >= (u8)'0' && s[at] <= (u8)'9')
+                    at = at + (u32)1;
+                if (s[at] != (u8)':')
+                    return (i64)0 - (i64)1;
+                at = at + (u32)1;
+                }
+            if (s[at] == (u8)'r' || s[at] == (u8)'w')
+                return s[at] == (u8)'r' ? (s[at + (u32)1] == (u8)'w' ? (i64)3 : (i64)1) : (i64)2;
+            return ParDevice.num(s, &at);
+            }
+        return (i64)0 - (i64)1;
+        }
+
+    static bool hasWord(u8* s, u8* word)
+        {
+        return wordNum(s, word, (u32)0, (u32)0) != (i64)0 - (i64)1 || headerWord(s, word);
+        }
+    static bool headerWord(u8* s, u8* word)
+        {
+        for (u32 h = (u32)0; s[h] != (u8)0 && s[h] != (u8)10; h = h + (u32)1)
+            {
+            if (s[h] != (u8)' ')
+                continue;
+            u32 k = (u32)0;
+            while (word[k] != (u8)0 && s[h + (u32)1 + k] == word[k])
+                k = k + (u32)1;
+            if (word[k] == (u8)0 && (s[h + (u32)1 + k] == (u8)' ' || s[h + (u32)1 + k] == (u8)10 || s[h + (u32)1 + k] == (u8)0))
+                return true;
+            }
+        return false;
+        }
+
+    // The section after the one at s, or 0.
+    static u8* nextSection(u8* s)
+        {
+        if (wordNum(s, "spirv=", (u32)0, (u32)0) > (i64)0)
+            return ParDevice.nextSpirv(s);
+        u32 e = (u32)0;
+        while (s[e] != (u8)0)
+            e = e + (u32)1;
+        u8* n = s + ((e + (u32)4) & ~(u32)3);
+        return n[0] == (u8)'/' && n[1] == (u8)'/' ? n : (u8*)0;
+        }
+
+    // The bytes of the section at s (with its padding).
+    static u32 sectionBytes(u8* s)
+        {
+        u32 e = (u32)0;
+        while (s[e] != (u8)0)
+            e = e + (u32)1;
+        u32 b = (e + (u32)4) & ~(u32)3;
+        i64 words = wordNum(s, "spirv=", (u32)0, (u32)0);
+        if (words > (i64)0)
+            b = b + (u32)(words * (i64)4);
+        return b;
+        }
+
+    // The block's sliced sections, `sliced` blanked, as a source of their own.
+    static u8* slicedSource(u8* src)
+        {
+        if (_srcs == (Map*)0)
+            _srcs = new Map();
+        String* key = String.withU64((u64)(pointer)src);
+        Data* have = (Data*)_srcs.get((Hashable*)key);
+        if (have != (Data*)0)
+            return have.length() > (u32)0 ? have.bytes() : (u8*)0;
+        Data* out = new Data();
+        for (u8* s = src; s != (u8*)0 && s[0] == (u8)'/'; s = nextSection(s))
+            {
+            if (!headerWord(s, "sliced"))
+                continue;
+            u32 at = out.length();
+            u32 n = sectionBytes(s);
+            out.appendBytes(s, n);
+            u8* d = out.bytes() + at;
+            for (u32 h = (u32)0; d[h] != (u8)0 && d[h] != (u8)10; h = h + (u32)1)
+                if (d[h] == (u8)' ' && d[h + (u32)1] == (u8)'s' && d[h + (u32)2] == (u8)'l' && d[h + (u32)3] == (u8)'i'
+                    && d[h + (u32)4] == (u8)'c' && d[h + (u32)5] == (u8)'e' && d[h + (u32)6] == (u8)'d')
+                    for (u32 q = (u32)1; q <= (u32)6; q = q + (u32)1)
+                        d[h + q] = (u8)' ';
+            }
+        if (out.length() > (u32)0)
+            {
+            u8 z = (u8)0;
+            out.appendBytes(&z, (u32)1);
+            }
+        _srcs.set((Hashable*)key, (Object*)out);
+        return out.length() > (u32)0 ? out.bytes() : (u8*)0;
+        }
+
+    // The chunk a device runs for this block over [lo, hi): a ParSliceChunk
+    // where the block has a sliced form and XC_PAR_SLICE=1 asks for it,
+    // else the block itself.
+    static ParChunk* wrapFor(ParChunk* proto, i64 lo, i64 hi)
+        {
+        if (!Platform.env(String.withCString("XC_PAR_SLICE")).equals(String.withCString("1")) || hi <= lo)
+            return proto;
+        if (ParDevice.chainRole(proto) != (i32)0)
+            return proto;
+        u8* src = proto.gpuSource();
+        if (src == (u8*)0 || src[0] != (u8)'/')
+            return proto;
+        u8* ss = slicedSource(src);
+        if (ss == (u8*)0)
+            return proto;
+        ParSliceChunk* c = new ParSliceChunk();
+        c._p = proto;
+        c._src = ss;
+        c.lo = lo;
+        c.hi = hi;
+        c._host = wordNum(src, "size=", (u32)0, (u32)0);
+        i64 size = wordNum(ss, "size=", (u32)0, (u32)0);
+        if (c._host <= (i64)0 || size <= c._host)
+            return proto;
+        c._obj = Data.withLength((u32)size);
+        u32 n = (u32)0;
+        while (n < (u32)16 && wordNum(ss, "slice=", n, (u32)0) != (i64)0 - (i64)1)
+            {
+            i64 iv = wordNum(ss, "slice=", n, (u32)0);
+            i64 sv = wordNum(ss, "slice=", n, (u32)1);
+            c._ivar[n] = iv;
+            c._elem[n] = wordNum(ss, "slice=", n, (u32)2);
+            c._off[n] = wordNum(ss, "slice=", n, (u32)3);
+            c._w[n] = wordNum(ss, "slice=", n, (u32)4);
+            c._rw[n] = wordNum(ss, "slice=", n, (u32)5);
+            // The slice's pointer in the widened object, and its array's in
+            // the block's: their buf= words.
+            c._boff[n] = (i64)0 - (i64)1;
+            c._srcOff[n] = (i64)0 - (i64)1;
+            for (u32 q = (u32)0; q < (u32)32; q = q + (u32)1)
+                {
+                i64 bo = wordNum(ss, "buf=", q, (u32)0);
+                if (bo == (i64)0 - (i64)1)
+                    break;
+                if (wordNum(ss, "buf=", q, (u32)1) == iv)
+                    c._boff[n] = bo;
+                }
+            for (u32 q = (u32)0; q < (u32)32; q = q + (u32)1)
+                {
+                i64 bo = wordNum(src, "buf=", q, (u32)0);
+                if (bo == (i64)0 - (i64)1)
+                    break;
+                if (wordNum(src, "buf=", q, (u32)1) == sv)
+                    c._srcOff[n] = bo;
+                }
+            // The elements it covers: its footprint over the run.
+            i64 fk = (i64)0 - (i64)1;
+            i64 flo = (i64)0;
+            i64 fhi = (i64)0;
+            for (u32 q = (u32)0; q < (u32)32; q = q + (u32)1)
+                {
+                i64 fi = wordNum(ss, "fp=", q, (u32)0);
+                if (fi == (i64)0 - (i64)1)
+                    break;
+                if (fi == iv)
+                    {
+                    fk = wordNum(ss, "fp=", q, (u32)1);
+                    flo = wordNum(ss, "fp=", q, (u32)2);
+                    fhi = wordNum(ss, "fp=", q, (u32)3);
+                    }
+                }
+            if (fk < (i64)0 || c._boff[n] < (i64)0 || c._srcOff[n] < (i64)0 || c._w[n] <= (i64)0 || c._elem[n] <= (i64)0)
+                return proto;
+            c._first[n] = fk * lo + flo;
+            c._end[n] = fk * (hi - (i64)1) + fhi;
+            if (c._first[n] < (i64)0)
+                return proto;
+            n = n + (u32)1;
+            }
+        if (n == (u32)0)
+            return proto;
+        c._n = n;
+        // Each slice's staging copy, the fields read gathered into it.
+        u8* host = proto.objBytes();
+        for (u32 j = (u32)0; j < n; j = j + (u32)1)
+            {
+            c._stage[j] = new u8[(u64)(c._end[j] * c._w[j] + (i64)8)];
+            if ((c._rw[j] & (i64)1) == (i64)0)
+                continue;
+            u8* a = *(u8**)(pointer)(host + c._srcOff[j]);
+            for (i64 e = c._first[j]; e < c._end[j]; e = e + (i64)1)
+                ParSlice.copy(c._stage[j] + e * c._w[j], a + e * c._elem[j] + c._off[j], c._w[j]);
+            }
+        ParDevice.setSliceRun(true);
+        if (ParDevice.reporting())
+            {
+            i64 up = (i64)0;
+            i64 down = (i64)0;
+            for (u32 j = (u32)0; j < n; j = j + (u32)1)
+                {
+                if ((c._rw[j] & (i64)1) != (i64)0) up = up + c._w[j];
+                if ((c._rw[j] & (i64)2) != (i64)0) down = down + c._w[j];
+                }
+            Log.info("par: %s: sliced: %ld bytes an element up, %ld back, of %ld", proto.parName(), up, down, c._elem[0]);
+            }
+        return (ParChunk*)c;
+        }
+
+    static void copy(u8* d, u8* s, i64 w)
+        {
+        if (w == (i64)8) *(i64*)(pointer)d = *(i64*)(pointer)s;
+        else if (w == (i64)4) *(u32*)(pointer)d = *(u32*)(pointer)s;
+        else if (w == (i64)2) *(u16*)(pointer)d = *(u16*)(pointer)s;
+        else d[0] = s[0];
+        }
+
+    // After a run of c (a ParSliceChunk, else nothing to do): the fields
+    // written scattered back into the block's arrays, and what the run wrote
+    // into the object (reductions) back into the block's.
+    static void done(ParChunk* c, ParChunk* proto, bool ran)
+        {
+        if (c == proto)
+            return;
+        ParSliceChunk* s = (ParSliceChunk*)c;
+        ParDevice.setSliceRun(false);
+        u8* host = proto.objBytes();
+        for (u32 j = (u32)0; j < s._n; j = j + (u32)1)
+            {
+            if (ran && (s._rw[j] & (i64)2) != (i64)0)
+                {
+                u8* a = *(u8**)(pointer)(host + s._srcOff[j]);
+                for (i64 e = s._first[j]; e < s._end[j]; e = e + (i64)1)
+                    ParSlice.copy(a + e * s._elem[j] + s._off[j], s._stage[j] + e * s._w[j], s._w[j]);
+                }
+            delete s._stage[j];
+            }
+        if (ran)
+            {
+            u8* b = s._obj.bytes();
+            for (i64 q = (i64)24; q < s._host; q = q + (i64)1)
+                host[q] = b[q];
+            }
+        }
+    }
+
 #endif
 
 // When the warm-up began, and how long the GPU took to open (0 until it
@@ -1504,9 +1881,13 @@ class Par
         if (choice == (i32)2)
             {
             ParDevice.deferTick(proto, hi - lo);
+            // The block's sliced form, where asked for (#146): a stand-in
+            // the device runs, its slices scattered back after (ParSlice).
+            ParChunk* gp = ParSlice.wrapFor(proto, lo, hi);
 #if ARCH_wasm32
-            if (ParWebGpu.run(proto, proto.gpuSource(), lo, hi))
+            if (ParWebGpu.run(gp, gp.gpuSource(), lo, hi))
                 {
+                ParSlice.done(gp, proto, true);
                 ParDevice.ranAdd(proto, ParWebGpu.identity());
                 return;
                 }
@@ -1521,18 +1902,20 @@ class Par
             if (api == (i32)1)
                 {
                 ParDevice.useApi((i32)1);
-                if (ParCuda.run(proto, proto.gpuSource(), lo, hi))
+                if (ParCuda.run(gp, gp.gpuSource(), lo, hi))
                     {
                     ParDevice.dropHeld();
+                    ParSlice.done(gp, proto, true);
                     ParDevice.ranAdd(proto, ParCuda.identity());
                     return;
                     }
                 ParDevice.cannotRun(proto, (i32)1);
                 }
             ParDevice.useApi((i32)2);
-            if (ParVulkan.run(proto, proto.gpuSource(), lo, hi))
+            if (ParVulkan.run(gp, gp.gpuSource(), lo, hi))
                 {
                 ParDevice.dropHeld();
+                ParSlice.done(gp, proto, true);
                 ParDevice.ranAdd(proto, ParVulkan.identity());
                 return;
                 }
@@ -1540,9 +1923,10 @@ class Par
             if (api == (i32)2 && !ParDevice.vulkanOnly())
                 {
                 ParDevice.useApi((i32)1);
-                if (ParCuda.run(proto, proto.gpuSource(), lo, hi))
+                if (ParCuda.run(gp, gp.gpuSource(), lo, hi))
                     {
                     ParDevice.dropHeld();
+                    ParSlice.done(gp, proto, true);
                     ParDevice.ranAdd(proto, ParCuda.identity());
                     return;
                     }
@@ -1550,19 +1934,22 @@ class Par
                 }
             ParDevice.sayHeld();
 #elif ARCH_x86_64 || OS_linux || OS_android
-            if (ParVulkan.run(proto, proto.gpuSource(), lo, hi))
+            if (ParVulkan.run(gp, gp.gpuSource(), lo, hi))
                 {
+                ParSlice.done(gp, proto, true);
                 ParDevice.ranAdd(proto, ParVulkan.identity());
                 return;
                 }
 #else
-            if (ParMetal.run(proto, proto.gpuSource(), lo, hi))
+            if (ParMetal.run(gp, gp.gpuSource(), lo, hi))
                 {
+                ParSlice.done(gp, proto, true);
                 ParDevice.ranAdd(proto, ParMetal.identity());
                 return;
                 }
 #endif
             // No GPU took it: auto's measuring moves on to the CPU.
+            ParSlice.done(gp, proto, false);
             ParDevice.gpuDeclined(proto);
             }
         i64 t0 = ParDevice.nowUs();

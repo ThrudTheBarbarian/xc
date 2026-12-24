@@ -3251,6 +3251,9 @@ class ParDevice
     // outputs were touched on the host between runs.
     static bool residentFor(ParChunk* proto, i64 n)
         {
+        // A sliced run (#146) keeps nothing: its slices are the run's own.
+        if (gParSliceRun)
+            return false;
         i32 m = residentMode();
         // A chain's link keeps its outputs wherever residency is on (#862).
         if (gParRunLink && (m == (i32)1 || m == (i32)3) && !wouldMeasure(proto, n))
@@ -4280,6 +4283,13 @@ class ParDevice
         }
 
     static bool gParWantTrips;
+    // A block's sliced form is running (#146, ParSliceChunk): nothing of it
+    // is kept on the device (residentFor), its slices being the run's own.
+    static bool gParSliceRun;
+    static void setSliceRun(bool on)
+        {
+        gParSliceRun = on;
+        }
 
     // sectionOf for a device: the variant it runs best where the block has one.
     static u8* sectionFor(u8* src, u8* kind, bool native, String* dev)
