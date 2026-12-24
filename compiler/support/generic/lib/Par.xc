@@ -723,6 +723,62 @@ class ParSlice
     // Each block's sliced sections as a plain source, made once (a device
     // knows a compiled kernel by its source's address): its source -> them.
     static Map* _srcs;
+    // Auto's choice between a block's plain and sliced forms, per block:
+    // its name -> [stage, plain us, sliced us]. Stage 0 the plain form's
+    // first run (its arrays may stay on the device after it), 1 the plain
+    // form timed, 2 the sliced form timed, 3 plain kept, 4 sliced kept.
+    // A run's time is the whole of it, gather and scatter included.
+    static Map* _auto;
+    static i64 _t0;
+    static u32 _timing;       // 0 none, 1 this run times the plain form, 2 the sliced
+    static Array* _cur;       // the block's record, while a run is timed
+
+    // Which form auto runs the block in now: true the sliced one.
+    static bool autoSliced(ParChunk* proto, i64 n)
+        {
+        _timing = (u32)0;
+        _cur = (Array*)0;
+        // Where the plain form's arrays stay on the device between runs, it
+        // moves nothing after the first: a sliced run, which keeps nothing
+        // yet, could only lose. Not tried.
+        if (ParDevice.residentFor(proto, n))
+            return false;
+        if (_auto == (Map*)0)
+            _auto = new Map();
+        String* key = String.withCString(proto.parName());
+        Array* a = (Array*)_auto.get((Hashable*)key);
+        if (a == (Array*)0)
+            {
+            a = new Array();
+            a.add((Object*)Number.withI64((i64)0));
+            a.add((Object*)Number.withI64((i64)0));
+            a.add((Object*)Number.withI64((i64)0));
+            _auto.set((Hashable*)key, (Object*)a);
+            }
+        i64 st = ((Number*)a.get((u32)0)).asI64();
+        if (st == (i64)0)
+            {
+            a.set((u32)0, (Object*)Number.withI64((i64)1));
+            return false;
+            }
+        if (st == (i64)1)
+            {
+            // The plain run timed is waited for, as a sliced run is, with
+            // the runs before it done.
+            _timing = (u32)1;
+            _cur = a;
+            ParDevice.deferDrain();
+            ParDevice.setSliceRun(true);
+            return false;
+            }
+        if (st == (i64)2)
+            {
+            _timing = (u32)2;
+            _cur = a;
+            return true;
+            }
+        return st == (i64)4;
+        }
 
     // The value of `<word><n>` on header line s (or -1), the c'th such word.
     static i64 wordNum(u8* s, u8* word, u32 c, u32 part)
@@ -840,15 +896,22 @@ class ParSlice
     // else the block itself.
     static ParChunk* wrapFor(ParChunk* proto, i64 lo, i64 hi)
         {
-        if (!Platform.env(String.withCString("XC_PAR_SLICE")).equals(String.withCString("1")) || hi <= lo)
-            return proto;
-        if (ParDevice.chainRole(proto) != (i32)0)
+        _timing = (u32)0;
+        _t0 = ParDevice.nowUs();
+        if (hi <= lo || ParDevice.chainRole(proto) != (i32)0)
             return proto;
         u8* src = proto.gpuSource();
         if (src == (u8*)0 || src[0] != (u8)'/')
             return proto;
         u8* ss = slicedSource(src);
         if (ss == (u8*)0)
+            return proto;
+        // XC_PAR_SLICE=1 the sliced form, 0 the plain one; else auto times
+        // both and keeps the faster.
+        String* force = Platform.env(String.withCString("XC_PAR_SLICE"));
+        if (force.equals(String.withCString("0")))
+            return proto;
+        if (!force.equals(String.withCString("1")) && !autoSliced(proto, hi - lo))
             return proto;
         ParSliceChunk* c = new ParSliceChunk();
         c._p = proto;
@@ -917,6 +980,9 @@ class ParSlice
         if (n == (u32)0)
             return proto;
         c._n = n;
+        // A run of the block still in flight may write what is gathered:
+        // done first.
+        ParDevice.deferDrain();
         // Each slice's staging copy, the fields read gathered into it.
         u8* host = proto.objBytes();
         for (u32 j = (u32)0; j < n; j = j + (u32)1)
@@ -956,10 +1022,32 @@ class ParSlice
     // into the object (reductions) back into the block's.
     static void done(ParChunk* c, ParChunk* proto, bool ran)
         {
+        // Auto's timing: the plain form's, then the sliced form's, and the
+        // faster kept.
+        if (_timing != (u32)0 && _cur != (Array*)0 && ran)
+            {
+            i64 us = ParDevice.nowUs() - _t0;
+            if (_timing == (u32)1)
+                {
+                _cur.set((u32)1, (Object*)Number.withI64(us));
+                _cur.set((u32)0, (Object*)Number.withI64((i64)2));
+                }
+            else
+                {
+                i64 p = ((Number*)_cur.get((u32)1)).asI64();
+                _cur.set((u32)2, (Object*)Number.withI64(us));
+                _cur.set((u32)0, (Object*)Number.withI64(us < p ? (i64)4 : (i64)3));
+                if (ParDevice.reporting())
+                    Log.info("par: %s: auto keeps the %s form (plain %ld us, sliced %ld us)", proto.parName(),
+                             us < p ? "sliced" : "plain", p, us);
+                }
+            }
+        _timing = (u32)0;
+        _cur = (Array*)0;
+        ParDevice.setSliceRun(false);
         if (c == proto)
             return;
         ParSliceChunk* s = (ParSliceChunk*)c;
-        ParDevice.setSliceRun(false);
         u8* host = proto.objBytes();
         for (u32 j = (u32)0; j < s._n; j = j + (u32)1)
             {
