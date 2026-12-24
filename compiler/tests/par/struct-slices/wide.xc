@@ -36,6 +36,15 @@ i32 main(void)
         }
         // A host write between runs: the next run must gather it.
         ws[5].b = ws[5].b + (i32)r + 1;
+        // A field written for some items alone, and not read: the items
+        // skipped keep their value.
+        par condwrite
+        {
+            for (u32 i in 0..N)
+                if ((ws[i].a & 1) == 0)
+                    ws[i].h = ws[i].b + 1;
+        }
+        ws[3].h = ws[3].h + 2;
         }
     i64 sa = 0; i64 sf = 0; i64 se = 0; i64 sg = 0;
     for (u32 i = 0; i < N; i++)

@@ -439,8 +439,9 @@ the compiler says why.
 
 A block that uses only some fields of a captured array of structs can also
 run in a sliced form: each field it touches is an array of its own on the
-GPU, so only the fields it reads are copied there, and only the fields it
-writes come back. A block that reads `x` and `vx` of a 32-byte particle and
+GPU, so only the fields it uses are copied there (one it only writes as well,
+since it may write it for some elements alone), and only the fields it writes
+come back. A block that reads `x` and `vx` of a 32-byte particle and
 writes `x` moves 8 bytes an element up and 4 back, where the plain form moves
 32 each way. A block has a sliced form when it uses no element whole, writes
 only its own elements, and touches fewer bytes than an element, with at most
