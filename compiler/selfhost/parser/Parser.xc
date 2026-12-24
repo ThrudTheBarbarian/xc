@@ -5953,8 +5953,12 @@ class Parser
         Array* nm = _mmNames;
         if (nm == (Array*)0) return s;
         string N = name.cString();
-        bool hasI8 = Parser.tkHas(nm, "__tensor_i8_2");
-        bool hasU8 = Parser.tkHas(nm, "__tensor_u8_2");
+        // Only where the result's class is in the unit: a byte tensor that
+        // joined it for another reason (an mx tensor's scales) has none.
+        bool haveI32 = Parser.tkHas(nm, "__tensor_i32_2");
+        bool haveF32 = Parser.tkHas(nm, "__tensor_f32_2");
+        bool hasI8 = haveI32 && Parser.tkHas(nm, "__tensor_i8_2");
+        bool hasU8 = haveI32 && Parser.tkHas(nm, "__tensor_u8_2");
         if (Parser._same(elem, "i8") || Parser._same(elem, "u8")) {
             string ea = elem.cString();
             if (hasI8) s.append(Parser.tkPairNew(N, "__tensor_i32_2", "i8", Parser.tkPairName(ea, "i8")));
@@ -5966,7 +5970,7 @@ class Parser
             if (hasI8 && hasU8) s.append(Parser.tkPairInto("u8", "i8", Parser.tkPairName("u8", "i8")));
             if (hasU8) s.append(Parser.tkPairInto("u8", "u8", Parser.tkPairName("u8", "u8")));
         }
-        else if (Parser._same(elem, "bf16"))
+        else if (Parser._same(elem, "bf16") && haveF32)
             s.append(Parser.tkPairNew(N, "__tensor_f32_2", "bf16", String.withCString("bf16")));
         else if (Parser._same(elem, "f32") && Parser.tkHas(nm, "__tensor_bf16_2"))
             s.append(Parser.tkPairInto("bf16", "bf16", String.withCString("bf16")));

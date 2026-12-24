@@ -1339,7 +1339,10 @@ static NSString* XTTensorMatmulPairSource(NSString* name, NSString* elem)
     NSArray<NSString*>* nm = gMmNames;
     if (!nm)
         return s;
-    BOOL hasI8 = [nm containsObject:@"__tensor_i8_2"], hasU8 = [nm containsObject:@"__tensor_u8_2"];
+    // Only where the result's class is in the unit: a byte tensor that joined
+    // it for another reason (an mx tensor's scales) has none. As the port.
+    BOOL haveI32 = [nm containsObject:@"__tensor_i32_2"], haveF32 = [nm containsObject:@"__tensor_f32_2"];
+    BOOL hasI8 = haveI32 && [nm containsObject:@"__tensor_i8_2"], hasU8 = haveI32 && [nm containsObject:@"__tensor_u8_2"];
     if ([elem isEqualToString:@"i8"] || [elem isEqualToString:@"u8"])
         {
         if (hasI8) [s appendString:XTKPairNew(@"__tensor_i32_2", @"i8", XTKPairName(elem, @"i8"))];
@@ -1352,7 +1355,7 @@ static NSString* XTTensorMatmulPairSource(NSString* name, NSString* elem)
         if (hasI8 && hasU8) [s appendString:XTKPairInto(@"u8", @"i8", XTKPairName(@"u8", @"i8"))];
         if (hasU8) [s appendString:XTKPairInto(@"u8", @"u8", XTKPairName(@"u8", @"u8"))];
         }
-    else if ([elem isEqualToString:@"bf16"])
+    else if ([elem isEqualToString:@"bf16"] && haveF32)
         [s appendString:XTKPairNew(@"__tensor_f32_2", @"bf16", @"bf16")];
     else if ([elem isEqualToString:@"f32"] && [nm containsObject:@"__tensor_bf16_2"])
         [s appendString:XTKPairInto(@"bf16", @"bf16", @"bf16")];
