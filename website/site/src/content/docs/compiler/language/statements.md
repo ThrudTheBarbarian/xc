@@ -420,7 +420,12 @@ in for, on every arm64 machine whatever its matrix unit, the operating system
 or `-fno-matmul`: the SME unit's outer products on a Mac that has one, AMX on
 M1 to M3, NEON elsewhere. The fused answer can differ from the exact one in its
 last bits. At `-O0` and `-O1` the nest is not recognised and stays exact. On
-x86-64 the matrix kernels give the loop's own result under either goal.
+x86-64 the matrix kernels give the loop's own result under either goal, with
+one exception: under `speed`, a product of `bf16` values summed in `f32` may
+use Intel AMX or AVX512-BF16. Those units add the products of a pair (AMX:
+of a row) together before adding them to the sum, and flush subnormals to
+zero, so the last bits can differ from the loop's. A product of `int8`
+values summed in `i32` is exact on every unit.
 
 The exact kernel checks its result for NaNs and hands the multiply back to the
 loop if it finds one, so a NaN keeps an input NaN's bits as the loop would.

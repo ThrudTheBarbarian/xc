@@ -53,6 +53,19 @@ Everything since 1.1.
 
 ### Added
 
+- **Matrix kernels for `int8` and `bf16` on x86-64** (#154). At `-O2` a
+  matrix-multiply nest of `i8`/`u8` values summed in `i32`, or of `bf16`
+  values summed in `f32`, calls a kernel xcc emits, chosen when the program
+  starts: Intel AMX on Linux (after a self-test against the scalar answer),
+  else AVX-512 VNNI or AVX512-BF16, else AVX-512, AVX2 or scalar code. The
+  `int8` result is exact on every unit, and so is `bf16` under the default
+  goal; AMX and AVX512-BF16 serve `bf16` only under `:goal(speed)`. `int8`
+  and `bf16` tensors' `matmul` take the same kernels.
+  `XC_MATMUL_KERNEL` narrows the choice and `XC_MATMUL_NOTE` names it. On a
+  Xeon Platinum 8581C, one thread, 1024×1024: `int8` 500 to 1000 GOPS on
+  AMX, about 150 with VNNI, 37 on plain AVX-512 and 27 on AVX2; `bf16` 52
+  GFLOPS exact, 100 with AVX512-BF16 and about 300 on AMX.
+
 - **`IPC.install` through `SMAppService`** (#1792). On macOS 13 and later, an
   app that carries a service's plist in `Contents/Library/LaunchAgents` (or
   `LaunchDaemons`, for `scope(IPCScope.system())`) registers it with the
