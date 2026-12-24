@@ -2092,6 +2092,10 @@ class ParDevice
         {
         if (!deferOn())
             return false;
+        // A sliced run (#146) is waited for: its fields are scattered back as
+        // soon as it returns. So is the plain run auto times against it.
+        if (gParSliceRun)
+            return false;
         u32 i = slot(proto.parName());
         u32 api = deferApi();
         u32 k = deferIndex(i, api, gParDefBand[i]);
