@@ -609,10 +609,16 @@ class ParFnChunkBase : ParFnChunk
 // the block's sliced sections alone, its object the block's widened by one
 // pointer a slice, pointing at a staging copy of that field. The fields read
 // are gathered into their slices before the run, those written scattered
-// back after it (ParSlice.done). On one device, for a block in no chain;
-// nothing of it is kept resident yet.
+// back after it (ParSlice.done). On one device. Where the array of structs
+// is a page-aligned block on a host that parks pages, each field's staging
+// block is kept from run to run (ParSlice's table): gathered again only when
+// the array has changed, and a field written may stay on the device, the
+// array parked until it is put back (_keep).
 class ParSliceChunk : ParChunk
     {
+    bool _keep;         // the staging blocks are the table's, kept
+    i64 _ent[16];       // each slice's entry in the table
+    i64 _gen[16];       // its array's generation at this run's start
     ParChunk* _p;
     u8* _src;
     Data* _obj;
@@ -718,6 +724,43 @@ class ParSliceChunk : ParChunk
         }
     }
 
+// ParSlice's staging blocks kept from run to run (#146): one a field of an
+// array of structs (the array, the field's offset, the struct's size, the
+// field's width), all of the array's elements; the array's generation when
+// it was last gathered (-1 never); whether the device holds a newer copy,
+// the array parked until it is put back; when it was last used.
+#define PAR_SLICE_T 32
+pointer gParSlAos[PAR_SLICE_T];
+i64 gParSlOff[PAR_SLICE_T];
+i64 gParSlElem[PAR_SLICE_T];
+i64 gParSlW[PAR_SLICE_T];
+i64 gParSlCount[PAR_SLICE_T];
+i64 gParSlGen[PAR_SLICE_T];
+u8* gParSlStage[PAR_SLICE_T];
+bool gParSlPend[PAR_SLICE_T];
+u64 gParSlUse[PAR_SLICE_T];
+u64 gParSlClock;
+// Each parked array's generation when it was parked (its fields gathered
+// at it are current with it), by its place in ParDevice's list.
+pointer gParSlParkAos[16];
+i64 gParSlParkGen[16];
+i32 gParSlLock;
+Object* gParSlFlusher;
+// A block is freed: an array of structs whose fields are kept, or one of
+// the staging blocks.
+void parSliceFreed(pointer payload)
+{
+    ParSlice.freed(payload);
+}
+// The fault handler's (and a run's) way back into ParSlice.
+class ParSliceFlusher : ParSliceFlush
+    {
+    bool flush(pointer aos)
+        {
+        return ParSlice.flushAos(aos);
+        }
+    }
+
 class ParSlice
     {
     // Each block's sliced sections as a plain source, made once (a device
@@ -726,23 +769,18 @@ class ParSlice
     // Auto's choice between a block's plain and sliced forms, per block:
     // its name -> [stage, plain us, sliced us]. Stage 0 the plain form's
     // first run (its arrays may stay on the device after it), 1 the plain
-    // form timed, 2 the sliced form timed, 3 plain kept, 4 sliced kept.
-    // A run's time is the whole of it, gather and scatter included.
+    // form timed, 2 the sliced form's first run (its staging blocks made
+    // and gathered), 3 the sliced form timed, 4 plain kept, 5 sliced kept.
+    // So each form is timed after a run that leaves on the device what it
+    // keeps there. A run's time is the whole of it, gather and scatter
+    // included.
     static Map* _auto;
     static i64 _t0;
     static u32 _timing;       // 0 none, 1 this run times the plain form, 2 the sliced
     static Array* _cur;       // the block's record, while a run is timed
 
-    // Which form auto runs the block in now: true the sliced one.
-    static bool autoSliced(ParChunk* proto, i64 n)
+    static Array* autoRecord(ParChunk* proto)
         {
-        _timing = (u32)0;
-        _cur = (Array*)0;
-        // Where the plain form's arrays stay on the device between runs, it
-        // moves nothing after the first: a sliced run, which keeps nothing
-        // yet, could only lose. Not tried.
-        if (ParDevice.residentFor(proto, n))
-            return false;
         if (_auto == (Map*)0)
             _auto = new Map();
         String* key = String.withCString(proto.parName());
@@ -755,7 +793,19 @@ class ParSlice
             a.add((Object*)Number.withI64((i64)0));
             _auto.set((Hashable*)key, (Object*)a);
             }
+        return a;
+        }
+
+    // Which form auto runs the block in now: true the sliced one. In a
+    // chain (inChain), only the form already kept: nothing is timed there.
+    static bool autoSliced(ParChunk* proto, i64 n, bool inChain)
+        {
+        _timing = (u32)0;
+        _cur = (Array*)0;
+        Array* a = autoRecord(proto);
         i64 st = ((Number*)a.get((u32)0)).asI64();
+        if (inChain)
+            return st == (i64)5;
         if (st == (i64)0)
             {
             a.set((u32)0, (Object*)Number.withI64((i64)1));
@@ -764,20 +814,26 @@ class ParSlice
         if (st == (i64)1)
             {
             // The plain run timed is waited for, as a sliced run is, with
-            // the runs before it done.
+            // the runs before it done; it keeps on the device what it would.
             _timing = (u32)1;
             _cur = a;
             ParDevice.deferDrain();
             ParDevice.setSliceRun(true);
+            ParDevice.setSliceKeep(true);
             return false;
             }
         if (st == (i64)2)
+            {
+            a.set((u32)0, (Object*)Number.withI64((i64)3));
+            return true;
+            }
+        if (st == (i64)3)
             {
             _timing = (u32)2;
             _cur = a;
             return true;
             }
-        return st == (i64)4;
+        return st == (i64)5;
         }
 
     // The value of `<word><n>` on header line s (or -1), the c'th such word.
@@ -896,9 +952,19 @@ class ParSlice
     // else the block itself.
     static ParChunk* wrapFor(ParChunk* proto, i64 lo, i64 hi)
         {
+        ParChunk* c = wrapInner(proto, lo, hi);
+        // The plain form binds the array whole: its fields kept on the
+        // device are put back first.
+        if (c == proto)
+            flushFor(proto);
+        return c;
+        }
+
+    static ParChunk* wrapInner(ParChunk* proto, i64 lo, i64 hi)
+        {
         _timing = (u32)0;
         _t0 = ParDevice.nowUs();
-        if (hi <= lo || ParDevice.chainRole(proto) != (i32)0)
+        if (hi <= lo)
             return proto;
         u8* src = proto.gpuSource();
         if (src == (u8*)0 || src[0] != (u8)'/')
@@ -911,7 +977,7 @@ class ParSlice
         String* force = Platform.env(String.withCString("XC_PAR_SLICE"));
         if (force.equals(String.withCString("0")))
             return proto;
-        if (!force.equals(String.withCString("1")) && !autoSliced(proto, hi - lo))
+        if (!force.equals(String.withCString("1")) && !autoSliced(proto, hi - lo, ParDevice.chainRole(proto) != (i32)0))
             return proto;
         ParSliceChunk* c = new ParSliceChunk();
         c._p = proto;
@@ -985,16 +1051,24 @@ class ParSlice
         ParDevice.deferDrain();
         // Each slice's staging copy, its field gathered into it: a field
         // only written too, since the kernel may write it for some items
-        // alone, and the whole slice goes back.
+        // alone, and the whole slice goes back. Kept from run to run where
+        // the arrays allow it (stageKept), else made for this run alone.
         u8* host = proto.objBytes();
+        c._keep = keepable(c, host);
         for (u32 j = (u32)0; j < n; j = j + (u32)1)
             {
+            if (c._keep)
+                {
+                stageKept(c, j, *(pointer*)(pointer)(host + c._srcOff[j]));
+                continue;
+                }
             c._stage[j] = new u8[(u64)(c._end[j] * c._w[j] + (i64)8)];
             u8* a = *(u8**)(pointer)(host + c._srcOff[j]);
             for (i64 e = c._first[j]; e < c._end[j]; e = e + (i64)1)
                 ParSlice.copy(c._stage[j] + e * c._w[j], a + e * c._elem[j] + c._off[j], c._w[j]);
             }
         ParDevice.setSliceRun(true);
+        ParDevice.setSliceKeep(c._keep);
         if (ParDevice.reporting())
             {
             i64 up = (i64)0;
@@ -1007,6 +1081,374 @@ class ParSlice
             Log.info("par: %s: sliced: %ld bytes an element up, %ld back, of %ld", proto.parName(), up, down, c._elem[0]);
             }
         return (ParChunk*)c;
+        }
+
+    // ── staging blocks kept from run to run (#146, part 3) ──
+    // Whether c's staging blocks may be the table's: on a host that parks
+    // pages, every array it slices a page-aligned block it starts, of whole
+    // elements.
+    static bool keepable(ParSliceChunk* c, u8* host)
+        {
+#if ARCH_arm64 || ARCH_x86_64 || OS_windows
+        for (u32 j = (u32)0; j < c._n; j = j + (u32)1)
+            {
+            pointer a = *(pointer*)(pointer)(host + c._srcOff[j]);
+            if (a == (pointer)0 || ParDevice.simdBase(a) != a)
+                return false;
+            i64 span = Par.spanOf(a, (i64)1, true);
+            if (span <= (i64)0 || span % c._elem[j] != (i64)0)
+                return false;
+            }
+        return true;
+#else
+        return false;
+#endif
+        }
+
+    static void take(void)
+        {
+#if ARCH_arm64 || ARCH_x86_64 || OS_windows
+        while (_xt_atomic_cas_i32((pointer)&gParSlLock, (i32)0, (i32)1) == (i32)0)
+            _xt_thread_yield();
+#endif
+        }
+    static void give(void)
+        {
+#if ARCH_arm64 || ARCH_x86_64 || OS_windows
+        _xt_atomic_store_i32((pointer)&gParSlLock, (i32)0);
+#endif
+        }
+
+    // The array's generation for its kept fields: while parked for them, the
+    // one it was parked at (nothing on the host has written it since).
+    static i64 genOf(pointer aos)
+        {
+        for (u32 i = (u32)0; i < (u32)16; i = i + (u32)1)
+            if (gParSlParkAos[i] == aos)
+                return gParSlParkGen[i];
+        return ParDevice.generation(aos);
+        }
+
+    // Entry i's field put back into its array, every element.
+    static void scatterEnt(u32 i)
+        {
+        u8* a = (u8*)gParSlAos[i];
+        u8* st = gParSlStage[i];
+        i64 w = gParSlW[i];
+        i64 el = gParSlElem[i];
+        i64 off = gParSlOff[i];
+        for (i64 e = (i64)0; e < gParSlCount[i]; e = e + (i64)1)
+            ParSlice.copy(a + e * el + off, st + e * w, w);
+        }
+
+    // The array has been written by its fields put back: its new generation,
+    // which every field gathered at old (and each one put back) is current
+    // with, since nothing else of the array changed.
+    static void rewatch(pointer aos, i64 old, bool* put)
+        {
+        ParDevice.wrote(aos);
+        i64 g = ParDevice.generation(aos);
+        for (u32 i = (u32)0; i < (u32)PAR_SLICE_T; i = i + (u32)1)
+            if (gParSlAos[i] == aos && ((old >= (i64)0 && gParSlGen[i] == old) || put[i]))
+                gParSlGen[i] = g;
+        }
+
+    // The table's entry for a field of aos, made (or remade, the array's
+    // length having changed) where there is none: -1 where its staging
+    // block cannot be had.
+    static i64 entryFor(pointer aos, i64 off, i64 elem, i64 w, i64 count)
+        {
+#if ARCH_arm64 || ARCH_x86_64 || OS_windows
+        u32 at = (u32)PAR_SLICE_T;
+        for (u32 i = (u32)0; i < (u32)PAR_SLICE_T; i = i + (u32)1)
+            if (gParSlAos[i] == aos && gParSlOff[i] == off && gParSlElem[i] == elem && gParSlW[i] == w)
+                {
+                if (gParSlCount[i] == count)
+                    {
+                    gParSlClock = gParSlClock + (u64)1;
+                    gParSlUse[i] = gParSlClock;
+                    return (i64)i;
+                    }
+                releaseEnt(i);
+                at = i;
+                break;
+                }
+        if (at == (u32)PAR_SLICE_T)
+            for (u32 i = (u32)0; i < (u32)PAR_SLICE_T && at == (u32)PAR_SLICE_T; i = i + (u32)1)
+                if (gParSlAos[i] == (pointer)0)
+                    at = i;
+        if (at == (u32)PAR_SLICE_T)
+            {
+            // Full: the one used longest ago goes, its field put back first.
+            at = (u32)0;
+            for (u32 i = (u32)1; i < (u32)PAR_SLICE_T; i = i + (u32)1)
+                if (gParSlUse[i] < gParSlUse[at])
+                    at = i;
+            releaseEnt(at);
+            }
+        simd: u8* st = new u8[(u64)(count * w)];
+        if (st == (u8*)0)
+            return (i64)0 - (i64)1;
+        if (gParSlFlusher == (Object*)0)
+            {
+            ParSliceFlusher* f = new ParSliceFlusher();
+            gParSlFlusher = (Object*)f;
+            ParDevice.sliceFlusher(gParSlFlusher);
+            }
+        ParDevice.onFree(aos, &parSliceFreed);
+        gParSlAos[at] = aos;
+        gParSlOff[at] = off;
+        gParSlElem[at] = elem;
+        gParSlW[at] = w;
+        gParSlCount[at] = count;
+        gParSlGen[at] = (i64)0 - (i64)1;
+        gParSlStage[at] = st;
+        gParSlPend[at] = false;
+        gParSlClock = gParSlClock + (u64)1;
+        gParSlUse[at] = gParSlClock;
+        return (i64)at;
+#else
+        return (i64)0 - (i64)1;
+#endif
+        }
+
+    // Entry i goes: its field put back where the device holds it, its
+    // staging block freed.
+    static void releaseEnt(u32 i)
+        {
+        pointer aos = gParSlAos[i];
+        if (aos == (pointer)0)
+            return;
+        if (gParSlPend[i])
+            flushAos(aos);
+        u8* st = gParSlStage[i];
+        gParSlAos[i] = (pointer)0;
+        gParSlStage[i] = (u8*)0;
+        gParSlPend[i] = false;
+        ParDevice.dropResident((pointer)st);
+        delete st;
+        }
+
+    // Slice j of c in the table: its field gathered unless the staging block
+    // is current with the array (or the device holds a newer copy).
+    static void stageKept(ParSliceChunk* c, u32 j, pointer aos)
+        {
+#if ARCH_arm64 || ARCH_x86_64 || OS_windows
+        i64 count = Par.spanOf(aos, (i64)1, true) / c._elem[j];
+        i64 e = entryFor(aos, c._off[j], c._elem[j], c._w[j], count);
+        u32 i = (u32)e;
+        i64 g = genOf(aos);
+        if (!gParSlPend[i] && (g < (i64)0 || gParSlGen[i] != g))
+            {
+            // Parked for other fields kept on the device: those are not read
+            // here, and the array is parked again after.
+            take();
+            bool parked = ParDevice.sliceParked(aos);
+            if (parked)
+                _xtc_simd_unpark(aos);
+            u8* a = (u8*)aos;
+            u8* st = gParSlStage[i];
+            for (i64 el = (i64)0; el < count; el = el + (i64)1)
+                ParSlice.copy(st + el * c._w[j], a + el * c._elem[j] + c._off[j], c._w[j]);
+            if (parked)
+                _xtc_simd_park(aos);
+            give();
+            ParDevice.wrote((pointer)st);
+            gParSlGen[i] = g;
+            }
+        c._stage[j] = gParSlStage[i];
+        c._first[j] = (i64)0;
+        c._end[j] = count;
+        c._ent[j] = e;
+        c._gen[j] = g;
+#endif
+        }
+
+    // After a run of c whose staging blocks are the table's: each field
+    // written goes back into its array now where its staging block holds it,
+    // or stays on the device (kept there by the run) with the array parked
+    // until it is put back (flushAos).
+    static void keptDone(ParSliceChunk* c, bool ran)
+        {
+#if ARCH_arm64 || ARCH_x86_64 || OS_windows
+        if (!ran)
+            return;
+        bool put[PAR_SLICE_T];
+        for (u32 i = (u32)0; i < (u32)PAR_SLICE_T; i = i + (u32)1)
+            put[i] = false;
+        bool kept = false;
+        for (u32 j = (u32)0; j < c._n; j = j + (u32)1)
+            {
+            if ((c._rw[j] & (i64)2) == (i64)0)
+                continue;
+            u32 i = (u32)c._ent[j];
+            if (ParDevice.resident((pointer)gParSlStage[i]))
+                {
+                gParSlPend[i] = true;
+                kept = true;
+                continue;
+                }
+            pointer aos = gParSlAos[i];
+            if (ParDevice.sliceParked(aos))
+                {
+                // Parked for other fields still on the device: this one goes
+                // back past the park, which stays, and is current with the
+                // array as it was parked.
+                take();
+                _xtc_simd_unpark(aos);
+                scatterEnt(i);
+                _xtc_simd_park(aos);
+                give();
+                gParSlGen[i] = genOf(aos);
+                continue;
+                }
+            scatterEnt(i);
+            put[i] = true;
+            }
+        for (u32 j = (u32)0; j < c._n; j = j + (u32)1)
+            {
+            u32 i = (u32)c._ent[j];
+            if (put[i])
+                {
+                rewatch(gParSlAos[i], c._gen[j], &put[0]);
+                for (u32 q = (u32)0; q < (u32)PAR_SLICE_T; q = q + (u32)1)
+                    if (gParSlAos[q] == gParSlAos[i])
+                        put[q] = false;
+                }
+            }
+        if (!kept)
+            return;
+        // The arrays of the fields kept: parked, so the host's next touch
+        // (or a run binding one whole) has them put back first.
+        for (u32 j = (u32)0; j < c._n; j = j + (u32)1)
+            {
+            u32 i = (u32)c._ent[j];
+            pointer aos = gParSlAos[i];
+            if (!gParSlPend[i] || ParDevice.sliceParked(aos))
+                continue;
+            i64 g = ParDevice.generation(aos);
+            u32 slot = (u32)16;
+            for (u32 q = (u32)0; q < (u32)16 && slot == (u32)16; q = q + (u32)1)
+                if (gParSlParkAos[q] == (pointer)0)
+                    slot = q;
+            if (slot < (u32)16 && ParDevice.sliceMark(aos, true))
+                {
+                if (_xtc_simd_park(aos) != (i32)0)
+                    {
+                    gParSlParkAos[slot] = aos;
+                    gParSlParkGen[slot] = g;
+                    continue;
+                    }
+                ParDevice.sliceMark(aos, false);
+                }
+            // Not parked: its fields come back now.
+            for (u32 q = (u32)0; q < (u32)PAR_SLICE_T; q = q + (u32)1)
+                if (gParSlAos[q] == aos && gParSlPend[q])
+                    {
+                    ParDevice.fetchResident((pointer)gParSlStage[q], false);
+                    scatterEnt(q);
+                    gParSlPend[q] = false;
+                    put[q] = true;
+                    }
+            rewatch(aos, g, &put[0]);
+            }
+#endif
+        }
+
+    // Every field of aos the device holds is put back, and aos unparked:
+    // true (the access that faulted is retried).
+    static bool flushAos(pointer aos)
+        {
+#if ARCH_arm64 || ARCH_x86_64 || OS_windows
+        take();
+        if (!ParDevice.sliceParked(aos))
+            {
+            give();
+            return true;
+            }
+        bool put[PAR_SLICE_T];
+        for (u32 i = (u32)0; i < (u32)PAR_SLICE_T; i = i + (u32)1)
+            {
+            put[i] = false;
+            if (gParSlAos[i] == aos && gParSlPend[i])
+                ParDevice.fetchResident((pointer)gParSlStage[i], false);
+            }
+        _xtc_simd_unpark(aos);
+        ParDevice.sliceMark(aos, false);
+        i64 old = (i64)0 - (i64)1;
+        for (u32 q = (u32)0; q < (u32)16; q = q + (u32)1)
+            if (gParSlParkAos[q] == aos)
+                {
+                old = gParSlParkGen[q];
+                gParSlParkAos[q] = (pointer)0;
+                }
+        for (u32 i = (u32)0; i < (u32)PAR_SLICE_T; i = i + (u32)1)
+            if (gParSlAos[i] == aos && gParSlPend[i])
+                {
+                scatterEnt(i);
+                gParSlPend[i] = false;
+                put[i] = true;
+                }
+        rewatch(aos, old, &put[0]);
+        give();
+        if (ParDevice.reporting())
+            Log.info("par: the fields kept on the GPU are put back into their array");
+#endif
+        return true;
+        }
+
+    // A run of proto that binds its arrays whole (the plain form, the CPU,
+    // tiles, several devices): every array of it parked for kept fields has
+    // them put back first.
+    static void flushFor(ParChunk* proto)
+        {
+#if ARCH_arm64 || ARCH_x86_64 || OS_windows
+        if (!ParDevice.sliceAnyParked())
+            return;
+        u8* src = proto.gpuSource();
+        if (src == (u8*)0 || src[0] != (u8)'/')
+            return;
+        u8* host = proto.objBytes();
+        for (u32 q = (u32)0; q < (u32)32; q = q + (u32)1)
+            {
+            i64 bo = wordNum(src, "buf=", q, (u32)0);
+            if (bo == (i64)0 - (i64)1)
+                break;
+            pointer b = ParDevice.simdBase(*(pointer*)(pointer)(host + bo));
+            if (ParDevice.sliceParked(b))
+                flushAos(b);
+            }
+#endif
+        }
+
+    // A block is freed (ParDevice's free hook): an array whose fields are
+    // kept takes them with it, nothing put back.
+    static void freed(pointer payload)
+        {
+#if ARCH_arm64 || ARCH_x86_64 || OS_windows
+        if (payload == (pointer)0)
+            return;
+        bool any = false;
+        for (u32 i = (u32)0; i < (u32)PAR_SLICE_T; i = i + (u32)1)
+            if (gParSlAos[i] == payload)
+                any = true;
+        if (!any)
+            return;
+        if (ParDevice.sliceParked(payload))
+            {
+            _xtc_simd_unpark(payload);
+            ParDevice.sliceMark(payload, false);
+            for (u32 q = (u32)0; q < (u32)16; q = q + (u32)1)
+                if (gParSlParkAos[q] == payload)
+                    gParSlParkAos[q] = (pointer)0;
+            }
+        for (u32 i = (u32)0; i < (u32)PAR_SLICE_T; i = i + (u32)1)
+            if (gParSlAos[i] == payload)
+                {
+                gParSlPend[i] = false;
+                releaseEnt(i);
+                }
+#endif
         }
 
     static void copy(u8* d, u8* s, i64 w)
@@ -1035,7 +1477,7 @@ class ParSlice
                 {
                 i64 p = ((Number*)_cur.get((u32)1)).asI64();
                 _cur.set((u32)2, (Object*)Number.withI64(us));
-                _cur.set((u32)0, (Object*)Number.withI64(us < p ? (i64)4 : (i64)3));
+                _cur.set((u32)0, (Object*)Number.withI64(us < p ? (i64)5 : (i64)4));
                 if (ParDevice.reporting())
                     Log.info("par: %s: auto keeps the %s form (plain %ld us, sliced %ld us)", proto.parName(),
                              us < p ? "sliced" : "plain", p, us);
@@ -1048,6 +1490,11 @@ class ParSlice
             return;
         ParSliceChunk* s = (ParSliceChunk*)c;
         u8* host = proto.objBytes();
+        if (s._keep)
+            {
+            keptDone(s, ran);
+            return;
+            }
         for (u32 j = (u32)0; j < s._n; j = j + (u32)1)
             {
             if (ran && (s._rw[j] & (i64)2) != (i64)0)
@@ -1957,6 +2404,7 @@ class Par
 #if !ARCH_wasm32
         if (choice >= (i32)3)
             {
+            ParSlice.flushFor(proto);
             if (ParTiles.run(proto, proto.gpuSource(), lo, hi, choice))
                 return;
             choice = (i32)2;
@@ -2038,6 +2486,7 @@ class Par
             ParSlice.done(gp, proto, false);
             ParDevice.gpuDeclined(proto);
             }
+        ParSlice.flushFor(proto);
         i64 t0 = ParDevice.nowUs();
         gParRanOne = false;
         Par.runCpu(proto, lo, hi);

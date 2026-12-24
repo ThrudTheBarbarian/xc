@@ -631,6 +631,20 @@ class ParResidentOwner
         {
         }
     }
+// A block's sliced form (#146) keeps a written field on the device in a
+// staging block of its own, and parks the array of structs it came from
+// until that field is put back: a parked array's fault, or a run binding it
+// whole, has ParSlice (Par.xc) put back every field of it kept so.
+class ParSliceFlush
+    {
+    bool flush(pointer aos)
+        {
+        return false;
+        }
+    }
+#define PAR_SLICE_AOS 16
+pointer gParSliceAos[PAR_SLICE_AOS];   // the arrays of structs parked for kept fields
+Object* gParSliceFlusher;
 // The resident blocks, any device's: the host block, the device keeping it,
 // its slot there and its size.
 #define PAR_RES 64
@@ -742,7 +756,7 @@ i64 gParDevGenNext(void)
 // Vulkan imports it in place): each names what to drop when it goes, and the
 // one hook the header carries calls them all.
 typedef void parFreeHook_t(pointer payload);
-#define PAR_DEV_FREE_HOOKS 4
+#define PAR_DEV_FREE_HOOKS 6
 // A capture's length meaning "checked at the call site" (bufferOverlap).
 #define PAR_LEN_CHECKED_AT_CALL (0 - 2)
 parFreeHook_t* gParDevFreeHook[PAR_DEV_FREE_HOOKS];
@@ -3326,8 +3340,9 @@ class ParDevice
     // outputs were touched on the host between runs.
     static bool residentFor(ParChunk* proto, i64 n)
         {
-        // A sliced run (#146) keeps nothing: its slices are the run's own.
-        if (gParSliceRun)
+        // A sliced run (#146) keeps its slices only where they are kept from
+        // run to run (ParSlice's staging blocks), as any output is.
+        if (gParSliceRun && !gParSliceKeep)
             return false;
         i32 m = residentMode();
         // A chain's link keeps its outputs wherever residency is on (#862).
@@ -3839,6 +3854,15 @@ class ParDevice
         if (ParDevice.deferHolds(host))
             {
             ParDevice.deferDrain();
+            return true;
+            }
+        // An array of structs parked for its fields kept on a device (#146):
+        // they are put back, and the access retried.
+        if (sliceParked(host))
+            {
+            ParSliceFlush* f = (ParSliceFlush*)gParSliceFlusher;
+            if (f != (ParSliceFlush*)0)
+                f.flush(host);
             return true;
             }
         // A fault on a block no longer kept: the fault handler saw it parked,
@@ -4369,12 +4393,65 @@ class ParDevice
         }
 
     static bool gParWantTrips;
-    // A block's sliced form is running (#146, ParSliceChunk): nothing of it
-    // is kept on the device (residentFor), its slices being the run's own.
+    // A run auto times against a block's other form, or a block's sliced
+    // form, is under way (#146): it is waited for (deferWanted), and keeps
+    // what it binds on the device only where gParSliceKeep says so
+    // (residentFor): a sliced run whose slices are kept from run to run, or
+    // the plain run timed against one.
     static bool gParSliceRun;
+    static bool gParSliceKeep;
     static void setSliceRun(bool on)
         {
         gParSliceRun = on;
+        if (!on)
+            gParSliceKeep = false;
+        }
+    static void setSliceKeep(bool keep)
+        {
+        gParSliceKeep = keep;
+        }
+
+    // The arrays of structs parked for fields kept on a device (#146).
+    static bool sliceParked(pointer aos)
+        {
+        if (aos == (pointer)0)
+            return false;
+        for (u32 i = (u32)0; i < (u32)PAR_SLICE_AOS; i = i + (u32)1)
+            if (gParSliceAos[i] == aos)
+                return true;
+        return false;
+        }
+    static bool sliceAnyParked(void)
+        {
+        for (u32 i = (u32)0; i < (u32)PAR_SLICE_AOS; i = i + (u32)1)
+            if (gParSliceAos[i] != (pointer)0)
+                return true;
+        return false;
+        }
+    // Mark aos parked (it has been) or not: false when the list is full.
+    static bool sliceMark(pointer aos, bool on)
+        {
+        for (u32 i = (u32)0; i < (u32)PAR_SLICE_AOS; i = i + (u32)1)
+            if (gParSliceAos[i] == aos)
+                {
+                if (!on)
+                    gParSliceAos[i] = (pointer)0;
+                return true;
+                }
+        if (!on)
+            return true;
+        for (u32 i = (u32)0; i < (u32)PAR_SLICE_AOS; i = i + (u32)1)
+            if (gParSliceAos[i] == (pointer)0)
+                {
+                gParSliceAos[i] = aos;
+                return true;
+                }
+        return false;
+        }
+    static void sliceFlusher(Object* f)
+        {
+        gParSliceFlusher = f;
+        hookFetch();
         }
 
     // sectionOf for a device: the variant it runs best where the block has one.

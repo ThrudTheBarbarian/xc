@@ -448,13 +448,20 @@ only its own elements, and touches fewer bytes than an element, with at most
 eight arrays in all. `-Wpar-fields` lists, for each block, the fields it uses
 and what a sliced copy would move.
 
-`auto` times the plain form and the sliced one on the first runs of a block
-and keeps the faster; `XC_PAR_SLICE=1` asks for the sliced form, `0` for the
-plain one, and `XC_PAR_REPORT` says which ran and what it moved. A block
-whose arrays stay on the GPU between runs keeps the plain form: after its
-first run it moves nothing, and a sliced run keeps nothing on the GPU yet.
-Nor does a block in a chain or a run split across devices take the sliced
-form yet. On Apple GPUs the plain form shares the CPU's memory and copies
+`auto` times the plain form and the sliced one on the first runs of a block,
+each after a run of its own, and keeps the faster; `XC_PAR_SLICE=1` asks for
+the sliced form, `0` for the plain one, and `XC_PAR_REPORT` says which ran and
+what it moved. A sliced form's copies of an array of 64 KB and more (or a
+`simd:` one) are kept from run to run on macOS, Linux and Windows; a smaller
+array, and every array on WebGPU, is copied at each run. A kept field is
+copied to the GPU again only when the host has changed the array since, and
+where arrays stay on the GPU between runs (CUDA, Vulkan) a field the block
+writes stays there too, as the plain form's arrays do. The host's next
+access to the array, or a run that uses it whole, brings those fields back
+into it first. So a chain of blocks that use some fields each keeps those
+fields on the GPU from one block to the next; in a chain a block takes the
+form `auto` has already kept for it, and is not timed there. A run split
+across devices takes the plain form. On Apple GPUs the plain form shares the CPU's memory and copies
 nothing, so the sliced form can only win there by the kernel itself touching
 fewer cache lines, and often does not.
 
