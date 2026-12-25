@@ -6651,6 +6651,138 @@ String* appBundlePath(String* out)
     return app;
 }
 
+// The NUL-terminated string at `off` in a load command that ends at `end`.
+String* machoCmdString(Data* img, u32 off, u32 end)
+{
+    String* s = new String();
+    for (u32 k = off; k < end; k = k + (u32)1) {
+        u32 c = Bytes.at(img, k);
+        if (c == (u32)0) break;
+        s.appendByte((u8)c);
+    }
+    return s;
+}
+
+// A shipped image's run paths (#1919). An image xcc links records the
+// absolute directory of each library it takes from xcc's own install
+// (libRuntime, the 3p libraries) as an LC_RPATH, which is right for a program
+// run where it was built and wrong for anything shipped. For a 64-bit Mach-O
+// image `img` (read from `imgDir`): each library one of its `@rpath/` loads
+// finds through such a run path, first match as the loader takes it, is added
+// to `libNames`/`libPaths` (once by name), and those run paths become one
+// entry `entry`, where the first of them was; the others stay. The load
+// commands are rewritten in place (the replacement is never longer: an
+// install's directory is longer than any entry given here) and the image
+// returned, or 0 when it had no such run path (or, gBundleRpathWhy set,
+// when the entry did not fit). It must be signed again.
+String* gBundleRpathWhy; // why bundleOwnRpaths gave up, else 0
+Data* bundleOwnRpaths(Array* roots, Data* img, String* imgDir, String* entry, Array* libNames, Array* libPaths)
+{
+    u32 flen = img.length();
+    if (flen < (u32)32 || Bytes.rd32le(img, (u32)0) != (u32)$FEEDFACF) return (Data*)0;
+    u32 ncmds = Bytes.rd32le(img, (u32)16);
+    u32 sizeofcmds = Bytes.rd32le(img, (u32)20);
+    if ((u32)32 + sizeofcmds > flen) return (Data*)0;
+    Array* rpDirs = new Array();      // String@: each run path, resolved
+    Array* rpRaw = new Array();       // String@: …as written
+    Data* rpOwn = new Data();         // a byte per run path: 1 when under one of `roots`
+    Array* loads = new Array();       // String@: the names after `@rpath/`
+    u32 p = (u32)32;
+    bool any = false;
+    for (u32 i = (u32)0; i < ncmds; i = i + (u32)1) {
+        u32 cmd = Bytes.rd32le(img, p);
+        u32 csize = Bytes.rd32le(img, p + (u32)4);
+        if (csize < (u32)12 || p + csize > (u32)32 + sizeofcmds) return (Data*)0;
+        if (cmd == (u32)$8000001c) {
+            String* rp = machoCmdString(img, p + Bytes.rd32le(img, p + (u32)8), p + csize);
+            String* dir = (String*)0;
+            if (rp.hasPrefix(String.withCString("@loader_path"))) {
+                dir = String.withString(imgDir);
+                dir.append(rp.substringFromByte((u32)12));
+                dir = absoluteDir(dir);
+            } else if (rp.byteLength() > (u32)0 && rp.byteAt((u32)0) == (u8)'/') {
+                dir = rp;
+            }
+            bool own = false;
+            for (u32 k = (u32)0; dir != (String*)0 && k < roots.count(); k = k + (u32)1)
+                if (dirIsUnder(dir, (String*)roots.get(k))) own = true;
+            if (own) any = true;
+            rpDirs.add((Object*)(dir != (String*)0 ? dir : String.withCString("")));
+            rpRaw.add((Object*)rp);
+            rpOwn.appendByte(own ? (u8)1 : (u8)0);
+        } else if (cmd == (u32)$c || cmd == (u32)$80000018 || cmd == (u32)$8000001f || cmd == (u32)$20) {
+            String* nm = machoCmdString(img, p + Bytes.rd32le(img, p + (u32)8), p + csize);
+            if (nm.hasPrefix(String.withCString("@rpath/"))) loads.add((Object*)nm.substringFromByte((u32)7));
+        }
+        p = p + csize;
+    }
+    if (!any) return (Data*)0;
+    for (u32 j = (u32)0; j < loads.count(); j = j + (u32)1) {
+        String* nm = (String*)loads.get(j);
+        for (u32 k = (u32)0; k < rpDirs.count(); k = k + (u32)1) {
+            String* dk = (String*)rpDirs.get(k);
+            if (dk.byteLength() == (u32)0) continue;
+            String* f = dk.appendingPathComponent(nm);
+            if (!Files.exists(f)) continue;
+            if (Bytes.at(rpOwn, k) == (u32)1) {
+                bool have = false;
+                for (u32 q = (u32)0; q < libNames.count(); q = q + (u32)1)
+                    if (((String*)libNames.get(q)).equals(nm)) have = true;
+                if (!have) { libNames.add((Object*)nm); libPaths.add((Object*)f); }
+            }
+            break;
+        }
+    }
+    // The load commands again, the own run paths replaced.
+    Data* cmds = new Data();
+    u32 n = (u32)0;
+    u32 r = (u32)0;
+    bool placed = false;
+    for (u32 k = (u32)0; k < rpDirs.count(); k = k + (u32)1)
+        if (Bytes.at(rpOwn, k) == (u32)0 && ((String*)rpRaw.get(k)).equals(entry)) placed = true;
+    p = (u32)32;
+    for (u32 i = (u32)0; i < ncmds; i = i + (u32)1) {
+        u32 cmd = Bytes.rd32le(img, p);
+        u32 csize = Bytes.rd32le(img, p + (u32)4);
+        bool keep = true;
+        if (cmd == (u32)$8000001c) {
+            bool own = Bytes.at(rpOwn, r) == (u32)1;
+            r = r + (u32)1;
+            if (own) {
+                keep = false;
+                if (!placed) {
+                    placed = true;
+                    u32 sz = (u32)12 + entry.byteLength() + (u32)1;
+                    sz = (sz + (u32)7) & ~(u32)7;
+                    Data* c = new Data();
+                    for (u32 b = (u32)0; b < sz; b = b + (u32)1) Bytes.add(c, (u32)0);
+                    Bytes.wr32le(c, (u32)0, (u32)$8000001c);
+                    Bytes.wr32le(c, (u32)4, sz);
+                    Bytes.wr32le(c, (u32)8, (u32)12);
+                    for (u32 b = (u32)0; b < entry.byteLength(); b = b + (u32)1) Bytes.put(c, (u32)12 + b, (u32)entry.byteAt(b));
+                    for (u32 b = (u32)0; b < sz; b = b + (u32)1) Bytes.add(cmds, Bytes.at(c, b));
+                    n = n + (u32)1;
+                }
+            }
+        }
+        if (keep) {
+            for (u32 b = (u32)0; b < csize; b = b + (u32)1) Bytes.add(cmds, Bytes.at(img, p + b));
+            n = n + (u32)1;
+        }
+        p = p + csize;
+    }
+    if (cmds.length() > sizeofcmds) {
+        gBundleRpathWhy = String.withFormat("no room for the run path %s in its load commands", entry.cString());
+        return (Data*)0;
+    }
+    Data* out = Bytes.copy(img);
+    for (u32 b = (u32)0; b < sizeofcmds; b = b + (u32)1)
+        Bytes.put(out, (u32)32 + b, b < cmds.length() ? Bytes.at(cmds, b) : (u32)0);
+    Bytes.wr32le(out, (u32)16, n);
+    Bytes.wr32le(out, (u32)20, cmds.length());
+    return Bytes.equal(out, img) ? (Data*)0 : out;
+}
+
 void emitAppBundle(DriverOptions* d, String* exePath)
 {
     String* app = appBundlePath(d.appOutput() != (String*)0 ? d.appOutput() : exePath);
@@ -6660,6 +6792,19 @@ void emitAppBundle(DriverOptions* d, String* exePath)
     PlistNode* info = appInfoPlist(d, name, bundleId);
     Data* exe = Files.readData(exePath);
     if (exe == (Data*)0) { Stdio.printf("xcc: error: cannot read '%s'\n", exePath.cString()); driverExit((i32)1); return; }
+    // The libraries xcc's own install provides (#1919) go in the bundle's
+    // Frameworks/, found through the run paths the link recorded, and those
+    // run paths become one relative to the executable: an app then runs where
+    // no xcc is installed, and names no path of the machine that built it.
+    Array* ownRoots = compilerOwnRoots(d);
+    Array* libNames = new Array();
+    Array* libPaths = new Array();
+    gBundleRpathWhy = (String*)0;
+    Data* exeMoved = bundleOwnRpaths(ownRoots, exe, absoluteDir(exePath.deletingLastPathComponent()),
+                                     String.withCString(isIos(d) ? "@loader_path/Frameworks" : "@loader_path/../Frameworks"),
+                                     libNames, libPaths);
+    if (gBundleRpathWhy != (String*)0) { Stdio.printf("xcc: error: %s: %s\n", exePath.cString(), gBundleRpathWhy.cString()); driverExit((i32)1); return; }
+    if (exeMoved != (Data*)0) exe = exeMoved;
     // The identity, when the app is developer-signed; a service worker is
     // signed with it too before it is sealed.
     Identity* id = (Identity*)0;
@@ -6724,7 +6869,11 @@ void emitAppBundle(DriverOptions* d, String* exePath)
                 Stdio.printf("xcc: error: %s: '%s' is not a signed Mach-O executable (xcc signs what it links)\n", flag, worker.cString());
                 driverExit((i32)1); return;
             }
-            if (id != (Identity*)0) {
+            Data* wmoved = bundleOwnRpaths(ownRoots, wimg, absoluteDir(worker.deletingLastPathComponent()),
+                                           String.withCString("@loader_path/../Frameworks"), libNames, libPaths);
+            if (gBundleRpathWhy != (String*)0) { Stdio.printf("xcc: error: %s: %s\n", worker.cString(), gBundleRpathWhy.cString()); driverExit((i32)1); return; }
+            if (wmoved != (Data*)0) wimg = wmoved;
+            if (id != (Identity*)0 || wmoved != (Data*)0) {
                 CodeSign* wcs = new CodeSign();
                 wimg = wcs.resign(wimg, base, id, (Data*)0, (Data*)0, (Data*)0, String.withCString("20260101000000Z"));
                 if (wimg == (Data*)0) { Stdio.printf("xcc: error: --sign: %s: %s\n", worker.cString(), wcs.why().cString()); driverExit((i32)1); return; }
@@ -6740,6 +6889,35 @@ void emitAppBundle(DriverOptions* d, String* exePath)
             svcPlists.add((Object*)String.withFormat("Library/%s/%s.plist", daemon ? "LaunchDaemons" : "LaunchAgents", svc.cString()));
             svcTexts.add((Object*)appServicePlist(svc, base, bundleId));
         }
+    }
+    // The libraries found above, and any of xcc's they load in turn, in
+    // Frameworks/: their own run paths into the install become @loader_path,
+    // and they are sealed as nested code, signed with the identity first.
+    for (u32 k = (u32)0; k < libNames.count(); k = k + (u32)1) {
+        String* ln = (String*)libNames.get(k);
+        String* lp = (String*)libPaths.get(k);
+        Data* ld = Files.readData(lp);
+        if (ld == (Data*)0) { Stdio.printf("xcc: error: --emit-app: cannot read '%s'\n", lp.cString()); driverExit((i32)1); return; }
+        Data* limg = Bytes.fromData(ld);
+        Data* lmoved = bundleOwnRpaths(ownRoots, limg, absoluteDir(lp.deletingLastPathComponent()),
+                                       String.withCString("@loader_path"), libNames, libPaths);
+        if (gBundleRpathWhy != (String*)0) { Stdio.printf("xcc: error: %s: %s\n", lp.cString(), gBundleRpathWhy.cString()); driverExit((i32)1); return; }
+        if (lmoved != (Data*)0) limg = lmoved;
+        if (CodeSign.cdhashOf(limg) == (Data*)0) {
+            Stdio.printf("xcc: error: --emit-app: '%s' is not a signed Mach-O library\n", lp.cString());
+            driverExit((i32)1); return;
+        }
+        if (id != (Identity*)0 || lmoved != (Data*)0) {
+            CodeSign* lcs = new CodeSign();
+            limg = lcs.resign(limg, ln.deletingPathExtension(), id, (Data*)0, (Data*)0, (Data*)0, String.withCString("20260101000000Z"));
+            if (limg == (Data*)0) { Stdio.printf("xcc: error: --emit-app: %s: %s\n", lp.cString(), lcs.why().cString()); driverExit((i32)1); return; }
+        }
+        Data* h = CodeSign.cdhashOf(limg);
+        String* hex = new String();
+        for (u32 b = (u32)0; b < h.length(); b = b + (u32)1) hex.appendFormat("%02x", (u32)h.byteAt(b));
+        nestedNames.add((Object*)String.withFormat("Frameworks/%s", ln.cString())); nestedHashes.add((Object*)h);
+        nestedReqs.add((Object*)String.withFormat("cdhash H\"%s\"", hex.cString()));
+        nestedImages.add((Object*)limg);
     }
     // The link wrote the executable into the staging bundle beside the target
     // (xccMain, #1884); the bundle is built there and swapped in at the end.
@@ -6782,6 +6960,7 @@ void emitAppBundle(DriverOptions* d, String* exePath)
     names.add((Object*)String.withCString("Info.plist")); contents.add((Object*)Bytes.fromData(plist));
     names.add((Object*)String.withCString("PkgInfo"));    contents.add((Object*)Bytes.fromString(String.withCString("APPL????")));
     if (prof != (Data*)0) { names.add((Object*)profName); contents.add((Object*)Bytes.fromData(prof)); }
+    if (libNames.count() > (u32)0) Files.createDirectory(top.appendingPathComponent(String.withCString("Frameworks")));
     for (u32 k = (u32)0; k < nestedNames.count(); k = k + (u32)1) {
         String* wout = top.appendingPathComponent((String*)nestedNames.get(k));
         if (!writeOutput(wout, Bytes.toData((Data*)nestedImages.get(k)))) { Stdio.printf("xcc: error: cannot write '%s'\n", wout.cString()); driverExit((i32)1); return; }
@@ -6797,11 +6976,12 @@ void emitAppBundle(DriverOptions* d, String* exePath)
         }
         names.add((Object*)prel); contents.add((Object*)Bytes.fromString(ptext));
     }
-    if (d.signIdentity() != (String*)0 || svcNames.count() > (u32)0) {
+    if (d.signIdentity() != (String*)0 || svcNames.count() > (u32)0 || libNames.count() > (u32)0) {
         // Seal the bundle's other files, then sign the executable over them:
         // with the identity, or ad hoc for an app that carries services (the
-        // system reads their plists only from a sealed app). A macOS bundle is
-        // sealed from Contents/ with the Mac rule set.
+        // system reads their plists only from a sealed app) or libraries (#1919,
+        // nested code a strict check wants sealed). A macOS bundle is sealed
+        // from Contents/ with the Mac rule set.
         String* cr = CodeRes.buildNested(names, contents, !isIos(d), nestedNames, nestedHashes, nestedReqs);
         String* csDir = top.appendingPathComponent(String.withCString("_CodeSignature"));
         Files.createDirectory(csDir);
@@ -6811,6 +6991,11 @@ void emitAppBundle(DriverOptions* d, String* exePath)
         CodeSign* cs = new CodeSign();
         Data* img = cs.resign(exe, bundleId, id, ent, Bytes.fromData(plist), Bytes.fromString(cr), String.withCString("20260101000000Z"));
         if (img == (Data*)0) { Stdio.printf("xcc: error: --sign: %s\n", cs.why().cString()); driverExit((i32)1); return; }
+        exe = img;
+    } else if (exeMoved != (Data*)0) {
+        CodeSign* cs = new CodeSign();
+        Data* img = cs.resign(exe, bundleId, (Identity*)0, (Data*)0, (Data*)0, (Data*)0, String.withCString("20260101000000Z"));
+        if (img == (Data*)0) { Stdio.printf("xcc: error: --emit-app: %s\n", cs.why().cString()); driverExit((i32)1); return; }
         exe = img;
     }
     if (!writeOutput(exeOut, exe)) {

@@ -55,6 +55,14 @@ Everything since 1.1.
   bundle is now built beside its target and swapped in at the end, so a
   rebuild replaces it, a failed build leaves the old one as it was, and a
   running copy of the old app keeps its files.
+- **An `--emit-app` bundle carries the libraries xcc provides** (#1919). The
+  app's executable named the absolute path of the building xcc's runtime
+  library, and the bundle had no copy, so the app ran only where that xcc was
+  installed at the same path. `libRuntime` and any other library from xcc's
+  own install (its `3p` libraries) now go in the bundle's `Frameworks/`, and
+  the executable, its `--app-service`/`--app-daemon` workers and those
+  libraries look for them relative to themselves. An app carrying them is
+  sealed (ad hoc without `--sign`), with each library as nested code.
 
 ### Added
 

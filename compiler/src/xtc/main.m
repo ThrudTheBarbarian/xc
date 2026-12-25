@@ -1549,6 +1549,110 @@ static NSString *appStagePath(NSString *app) {
     return [NSString stringWithFormat:@"%@.xcc-%d", app, (int)getpid()];
 }
 
+static NSArray<NSString *> *compilerOwnRoots(const char *argv0, XTCommandLineOptions *opts);
+static NSString *absoluteDir(NSString *dir);
+static BOOL dirIsUnder(NSString *abs, NSString *root);
+
+static uint32_t rd32le(const uint8_t *b, NSUInteger o) {
+    return (uint32_t)b[o] | ((uint32_t)b[o+1] << 8) | ((uint32_t)b[o+2] << 16) | ((uint32_t)b[o+3] << 24);
+}
+static void wr32le(uint8_t *b, NSUInteger o, uint32_t v) {
+    b[o] = (uint8_t)v; b[o+1] = (uint8_t)(v >> 8); b[o+2] = (uint8_t)(v >> 16); b[o+3] = (uint8_t)(v >> 24);
+}
+static NSString *machoCmdString(const uint8_t *b, NSUInteger off, NSUInteger end) {
+    NSUInteger k = off;
+    while (k < end && b[k]) k++;
+    return [[NSString alloc] initWithBytes:b + off length:k - off encoding:NSUTF8StringEncoding] ?: @"";
+}
+
+// A shipped image's run paths (#1919): as the port's bundleOwnRpaths. Each
+// library one of `img`'s `@rpath/` loads finds through a run path under one
+// of xcc's own roots (first match, as the loader takes it) is added to
+// `libNames`/`libPaths`, and those run paths become one `entry` where the
+// first was. nil when nothing changed; nil with *why set when it did not fit.
+static NSData *bundleOwnRpaths(NSArray<NSString *> *roots, NSData *img, NSString *imgDir, NSString *entry,
+                               NSMutableArray<NSString *> *libNames, NSMutableArray<NSString *> *libPaths,
+                               NSString **why) {
+    const uint8_t *b = img.bytes;
+    NSUInteger flen = img.length;
+    if (flen < 32 || rd32le(b, 0) != 0xFEEDFACFu) return nil;
+    uint32_t ncmds = rd32le(b, 16), sizeofcmds = rd32le(b, 20);
+    if (32 + (NSUInteger)sizeofcmds > flen) return nil;
+    NSMutableArray<NSString *> *rpDirs = [NSMutableArray array], *rpRaw = [NSMutableArray array], *loads = [NSMutableArray array];
+    NSMutableArray<NSNumber *> *rpOwn = [NSMutableArray array];
+    BOOL any = NO;
+    NSUInteger p = 32;
+    for (uint32_t i = 0; i < ncmds; i++) {
+        uint32_t cmd = rd32le(b, p), csize = rd32le(b, p + 4);
+        if (csize < 12 || p + csize > 32 + (NSUInteger)sizeofcmds) return nil;
+        if (cmd == 0x8000001Cu) {
+            NSString *rp = machoCmdString(b, p + rd32le(b, p + 8), p + csize);
+            NSString *dir = nil;
+            if ([rp hasPrefix:@"@loader_path"]) dir = absoluteDir([imgDir stringByAppendingString:[rp substringFromIndex:12]]);
+            else if ([rp hasPrefix:@"/"]) dir = rp;
+            BOOL own = NO;
+            for (NSString *r in roots) if (dir && dirIsUnder(dir, r)) own = YES;
+            if (own) any = YES;
+            [rpDirs addObject:dir ?: @""]; [rpRaw addObject:rp]; [rpOwn addObject:@(own)];
+        } else if (cmd == 0xCu || cmd == 0x80000018u || cmd == 0x8000001Fu || cmd == 0x20u) {
+            NSString *nm = machoCmdString(b, p + rd32le(b, p + 8), p + csize);
+            if ([nm hasPrefix:@"@rpath/"]) [loads addObject:[nm substringFromIndex:7]];
+        }
+        p += csize;
+    }
+    if (!any) return nil;
+    for (NSString *nm in loads) {
+        for (NSUInteger k = 0; k < rpDirs.count; k++) {
+            if (!rpDirs[k].length) continue;
+            NSString *f = [rpDirs[k] stringByAppendingPathComponent:nm];
+            if (![[NSFileManager defaultManager] fileExistsAtPath:f]) continue;
+            if (rpOwn[k].boolValue && ![libNames containsObject:nm]) { [libNames addObject:nm]; [libPaths addObject:f]; }
+            break;
+        }
+    }
+    NSMutableData *cmds = [NSMutableData data];
+    uint32_t n = 0;
+    NSUInteger r = 0;
+    BOOL placed = NO;
+    for (NSUInteger k = 0; k < rpRaw.count; k++)
+        if (!rpOwn[k].boolValue && [rpRaw[k] isEqualToString:entry]) placed = YES;
+    p = 32;
+    for (uint32_t i = 0; i < ncmds; i++) {
+        uint32_t cmd = rd32le(b, p), csize = rd32le(b, p + 4);
+        BOOL keep = YES;
+        if (cmd == 0x8000001Cu) {
+            BOOL own = rpOwn[r++].boolValue;
+            if (own) {
+                keep = NO;
+                if (!placed) {
+                    placed = YES;
+                    const char *e = entry.UTF8String;
+                    uint32_t sz = (uint32_t)((12 + strlen(e) + 1 + 7) & ~(size_t)7);
+                    NSMutableData *c = [NSMutableData dataWithLength:sz];
+                    uint8_t *cb = c.mutableBytes;
+                    wr32le(cb, 0, 0x8000001Cu); wr32le(cb, 4, sz); wr32le(cb, 8, 12);
+                    memcpy(cb + 12, e, strlen(e));
+                    [cmds appendData:c];
+                    n++;
+                }
+            }
+        }
+        if (keep) { [cmds appendBytes:b + p length:csize]; n++; }
+        p += csize;
+    }
+    if (cmds.length > sizeofcmds) {
+        *why = [NSString stringWithFormat:@"no room for the run path %@ in its load commands", entry];
+        return nil;
+    }
+    NSMutableData *out = [img mutableCopy];
+    uint8_t *ob = out.mutableBytes;
+    memset(ob + 32, 0, sizeofcmds);
+    memcpy(ob + 32, cmds.bytes, cmds.length);
+    wr32le(ob, 16, n);
+    wr32le(ob, 20, (uint32_t)cmds.length);
+    return [out isEqualToData:img] ? nil : out;
+}
+
 static int emitAppBundle(XTCommandLineOptions *opts, const char *argv0, NSString *exePath) {
     NSFileManager *fm = [NSFileManager defaultManager];
     BOOL ios = opts.applePlatform != nil;
@@ -1595,15 +1699,26 @@ static int emitAppBundle(XTCommandLineOptions *opts, const char *argv0, NSString
     }
     NSData *exe = [NSData dataWithContentsOfFile:exePath];
     if (!exe) { fprintf(stderr, "xcc: error: cannot read '%s'\n", exePath.UTF8String); return 1; }
+    // The libraries xcc's own install provides (#1919) go in the bundle's
+    // Frameworks/, and the run paths that found them become one relative to
+    // the executable: as the port.
+    NSArray<NSString *> *ownRoots = compilerOwnRoots(argv0, opts);
+    NSMutableArray<NSString *> *libNames = [NSMutableArray array], *libPaths = [NSMutableArray array];
+    NSString *why = nil;
+    NSData *exeMoved = bundleOwnRpaths(ownRoots, exe, absoluteDir(exePath.stringByDeletingLastPathComponent),
+                                       ios ? @"@loader_path/Frameworks" : @"@loader_path/../Frameworks", libNames, libPaths, &why);
+    if (why) { fprintf(stderr, "xcc: error: %s: %s\n", exePath.UTF8String, why.UTF8String); return 1; }
+    if (exeMoved) exe = exeMoved;
     // Service workers (--app-service, --app-daemon): checked before anything
     // is written, so a refusal leaves no bundle behind. Each goes in
     // Contents/MacOS/ with its launchd plist, sealed as nested code by its
     // code directory hash; signed with the identity first when there is one.
     NSMutableArray<NSString *> *svcNames = [NSMutableArray array], *nestedRels = [NSMutableArray array];
     NSMutableArray<NSData *> *nestedData = [NSMutableArray array];
+    NSMutableArray<NSNumber *> *nestedMoved = [NSMutableArray array];   // signed again even without an identity
     NSMutableArray<NSString *> *plistRels = [NSMutableArray array], *plistTexts = [NSMutableArray array];
     NSString *signTool = nil;
-    if (opts.signIdentityPath || opts.appServices.count || opts.appDaemons.count) {
+    if (opts.signIdentityPath || opts.appServices.count || opts.appDaemons.count || exeMoved) {
         signTool = resolveSiblingTool(argv0, @"xcc-sign");
         if (!signTool) { fprintf(stderr, "xcc: error: --sign needs xcc-sign (not found)\n"); return 1; }
     }
@@ -1636,10 +1751,36 @@ static int emitAppBundle(XTCommandLineOptions *opts, const char *argv0, NSString
                 fprintf(stderr, "xcc: error: %s: '%s' is not a signed Mach-O executable (xcc signs what it links)\n", flag, worker.UTF8String);
                 return 1;
             }
-            if (![nestedRels containsObject:rel]) { [nestedRels addObject:rel]; [nestedData addObject:wd]; }
+            NSData *wmoved = bundleOwnRpaths(ownRoots, wd, absoluteDir(worker.stringByDeletingLastPathComponent),
+                                             @"@loader_path/../Frameworks", libNames, libPaths, &why);
+            if (why) { fprintf(stderr, "xcc: error: %s: %s\n", worker.UTF8String, why.UTF8String); return 1; }
+            if (![nestedRels containsObject:rel]) {
+                [nestedRels addObject:rel]; [nestedData addObject:wmoved ?: wd]; [nestedMoved addObject:@(wmoved != nil)];
+            }
             [plistRels addObject:[NSString stringWithFormat:@"Library/%@/%@.plist", daemon ? @"LaunchDaemons" : @"LaunchAgents", svc]];
             [plistTexts addObject:appServicePlist(svc, base, bundleId)];
         }
+    }
+    // The libraries found above, and any of xcc's they load in turn, in
+    // Frameworks/: their own run paths into the install become @loader_path;
+    // sealed as nested code, signed with the identity first.
+    for (NSUInteger k = 0; k < libNames.count; k++) {
+        NSData *ld = [NSData dataWithContentsOfFile:libPaths[k]];
+        if (!ld) { fprintf(stderr, "xcc: error: --emit-app: cannot read '%s'\n", libPaths[k].UTF8String); return 1; }
+        NSData *lmoved = bundleOwnRpaths(ownRoots, ld, absoluteDir(libPaths[k].stringByDeletingLastPathComponent),
+                                         @"@loader_path", libNames, libPaths, &why);
+        if (why) { fprintf(stderr, "xcc: error: %s: %s\n", libPaths[k].UTF8String, why.UTF8String); return 1; }
+        if (!machOHasCodeDirectory(lmoved ?: ld)) {
+            fprintf(stderr, "xcc: error: --emit-app: '%s' is not a signed Mach-O library\n", libPaths[k].UTF8String);
+            return 1;
+        }
+        [nestedRels addObject:[@"Frameworks/" stringByAppendingString:libNames[k]]];
+        [nestedData addObject:lmoved ?: ld];
+        [nestedMoved addObject:@(lmoved != nil)];
+    }
+    if (libNames.count && !signTool) {
+        signTool = resolveSiblingTool(argv0, @"xcc-sign");
+        if (!signTool) { fprintf(stderr, "xcc: error: --emit-app needs xcc-sign (not found)\n"); return 1; }
     }
     // The link wrote the executable into the staging bundle beside the target
     // (#1884); the bundle is built there and swapped in at the end.
@@ -1674,12 +1815,17 @@ static int emitAppBundle(XTCommandLineOptions *opts, const char *argv0, NSString
             return 1;
         }
     }
+    if (libNames.count)
+        [fm createDirectoryAtPath:[top stringByAppendingPathComponent:@"Frameworks"] withIntermediateDirectories:YES attributes:nil error:NULL];
     for (NSUInteger k = 0; k < nestedRels.count; k++) {
         NSString *wout = [top stringByAppendingPathComponent:nestedRels[k]];
         if (![nestedData[k] writeToFile:wout atomically:YES]) { fprintf(stderr, "xcc: error: cannot write '%s'\n", wout.UTF8String); return 1; }
         [fm setAttributes:@{NSFilePosixPermissions: @0755} ofItemAtPath:wout error:NULL];
-        if (opts.signIdentityPath) {
-            int rc = runChild(signTool, @[@"--identity", opts.signIdentityPath, @"--identifier", nestedRels[k].lastPathComponent, wout]);
+        NSString *nid = [nestedRels[k] hasPrefix:@"Frameworks/"] ? nestedRels[k].lastPathComponent.stringByDeletingPathExtension
+                                                                 : nestedRels[k].lastPathComponent;
+        if (opts.signIdentityPath || nestedMoved[k].boolValue) {
+            NSArray<NSString *> *who = opts.signIdentityPath ? @[@"--identity", opts.signIdentityPath] : @[@"--adhoc"];
+            int rc = runChild(signTool, [who arrayByAddingObjectsFromArray:@[@"--identifier", nid, wout]]);
             if (rc != 0) { fprintf(stderr, "xcc: error: xcc-sign failed (rc=%d)\n", rc); return rc; }
         }
     }
@@ -1692,11 +1838,12 @@ static int emitAppBundle(XTCommandLineOptions *opts, const char *argv0, NSString
             return 1;
         }
     }
-    if (opts.signIdentityPath || svcNames.count) {
+    if (opts.signIdentityPath || svcNames.count || libNames.count) {
         // Seal, then sign the executable over the seal: with the identity, or
         // ad hoc for an app that carries services (the system reads their
-        // plists only from a sealed app). A macOS bundle is sealed from
-        // Contents/ with the Mac rule set.
+        // plists only from a sealed app) or libraries (#1919, nested code a
+        // strict check wants sealed). A macOS bundle is sealed from Contents/
+        // with the Mac rule set.
         NSMutableArray<NSString*>* seal = [@[@"--seal-resources", top, @"--resource", @"Info.plist", @"--resource", @"PkgInfo"] mutableCopy];
         if (!ios) [seal addObject:@"--macos"];
         if (opts.provisioningProfile) [seal addObjectsFromArray:@[@"--resource", profName]];
@@ -1713,6 +1860,9 @@ static int emitAppBundle(XTCommandLineOptions *opts, const char *argv0, NSString
             [args insertObject:opts.signEntitlementsPath atIndex:2],
             [args insertObject:@"--entitlements" atIndex:2];
         rc = runChild(signTool, args);
+        if (rc != 0) { fprintf(stderr, "xcc: error: xcc-sign failed (rc=%d)\n", rc); return rc; }
+    } else if (exeMoved) {
+        int rc = runChild(signTool, @[@"--adhoc", @"--identifier", bundleId, exeOut]);
         if (rc != 0) { fprintf(stderr, "xcc: error: xcc-sign failed (rc=%d)\n", rc); return rc; }
     }
     // Swap the finished bundle in: the old one (if any) is moved aside, the

@@ -9,6 +9,8 @@
 # in the app, which is then sealed (ad hoc without --sign) with the worker as
 # nested code: the seal is the one codesign writes, the app passes codesign
 # --verify --deep --strict, and every xcc in $XCCS builds the same app.
+# The libraries xcc's own install provides go in Contents/Frameworks (#1919),
+# and the app runs with that install gone.
 #
 #   bash tests/driver/emit-app.sh
 set -u
@@ -137,7 +139,10 @@ for XCC in $XCCS; do
     # only that codesign reads the signature and that the seal is the one
     # codesign itself writes for the same bundle (an ad-hoc `codesign -s -` of
     # a copy rewrites _CodeSignature/CodeResources from the bundle's files and
-    # the platform's rules; ours must match it byte for byte).
+    # the platform's rules; ours must match it byte for byte). Built without
+    # libRuntime: codesign will not sign over nested code signed with a
+    # self-signed identity, which has no code-signing key usage. The services
+    # case below compares a seal with nested code.
     if [ ! -s self.pem ]; then
         "$XCC" -H "$ROOT" --par-style=cpu -q -O2 -o mkident "$ROOT/selfhost/tools/mkident.xc" \
             -I "$ROOT/selfhost/asm" -I "$ROOT/selfhost/defs" -I "$ROOT/selfhost/link" > out.txt 2>&1 \
@@ -147,7 +152,7 @@ for XCC in $XCCS; do
     for case in "ios-sim:" "ios-sim:prof" "macos:" "macos:prof"; do
         plat=${case%%:*}; withProf=${case#*:}
         rm -rf Signed.app Apple.app
-        args=(-H "$ROOT" -q --emit-app --sign self.pem -o Signed.app)
+        args=(-H "$ROOT" -q --no-runtime-lib --emit-app --sign self.pem -o Signed.app)
         [ "$plat" = ios-sim ] && args+=(-A ios-sim)
         [ -n "$withProf" ] && args+=(--provisioning-profile profile.bin)
         "$XCC" "${args[@]}" hello.xc > out.txt 2>&1 || { bad "$case --sign: $(head -c 300 out.txt)"; continue; }
@@ -206,6 +211,12 @@ for XCC in $XCCS; do
     grep -q "^Identifier=helper$" cs.txt && grep -q "^Signature size=" cs.txt && ! grep -q "adhoc" cs.txt \
         || bad "services --sign: the worker is not signed with the identity: $(head -c 300 cs.txt)"
     grep -q "<key>MacOS/helper</key>" SvcS.app/Contents/_CodeSignature/CodeResources || bad "services --sign: the seal does not list the worker"
+    # …and so is the libRuntime the bundle carries (#1919).
+    codesign -dvvv SvcS.app/Contents/Frameworks/libRuntime.dylib > cs.txt 2>&1
+    grep -q "^Identifier=libRuntime$" cs.txt && grep -q "^Signature size=" cs.txt && ! grep -q "adhoc" cs.txt \
+        || bad "services --sign: Frameworks/libRuntime.dylib is not signed with the identity: $(head -c 300 cs.txt)"
+    grep -q "<key>Frameworks/libRuntime.dylib</key>" SvcS.app/Contents/_CodeSignature/CodeResources \
+        || bad "services --sign: the seal does not list Frameworks/libRuntime.dylib"
     printf 'not an executable\n' > notexe
     cp helper Dup
     refused "--app-service without --emit-app" "need --emit-app for macOS" -H "$ROOT" -q --app-service a.b=helper -o R hello.xc
@@ -234,15 +245,43 @@ for XCC in $XCCS; do
     left=$(ls -d ./*.xcc-* 2>/dev/null)
     [ -z "$left" ] || bad "a build left its staging bundle behind: $left"
     rm -rf Re.app
+    # ── xcc's own libraries travel in the bundle (#1919) ────────────────
+    # Built against a copy of this tree's support directory, which is gone
+    # when the app runs: libRuntime comes from the bundle's Frameworks/, the
+    # app and its worker load it from there, and no run path names a
+    # directory of the machine that built them.
+    rm -rf Port.app home phelper
+    mkdir home && for e in "$ROOT"/*; do [ "$(basename "$e")" = support ] || ln -s "$e" home/; done
+    cp -R "$ROOT/support" home/support
+    "$XCC" -H "$W/home" -q -o phelper hello.xc > out.txt 2>&1 || bad "own libraries: worker: $(head -c 200 out.txt)"
+    "$XCC" -H "$W/home" -q --emit-app --bundle-id org.example.port --app-service org.example.port.worker=phelper \
+        -o Port.app hello.xc > out.txt 2>&1 || bad "own libraries: build: $(head -c 300 out.txt)"
+    [ -f Port.app/Contents/Frameworks/libRuntime.dylib ] || bad "own libraries: no Contents/Frameworks/libRuntime.dylib"
+    for img in MacOS/Port MacOS/phelper Frameworks/libRuntime.dylib; do
+        rp=$(otool -l "Port.app/Contents/$img" 2>/dev/null | sed -n '/cmd LC_RPATH/,/path /s/^ *path \([^ ]*\).*/\1/p' | tr '\n' ' ')
+        case " $rp" in *" /"*) bad "own libraries: $img keeps an absolute run path: $rp";; esac
+    done
+    otool -l Port.app/Contents/MacOS/Port | grep -q "path @loader_path/../Frameworks " || bad "own libraries: the app has no run path to Frameworks/"
+    grep -q "<key>Frameworks/libRuntime.dylib</key>" Port.app/Contents/_CodeSignature/CodeResources \
+        || bad "own libraries: the seal does not list Frameworks/libRuntime.dylib"
+    codesign --verify --deep --strict Port.app > cs.txt 2>&1 || bad "own libraries: codesign --verify --deep --strict: $(head -c 300 cs.txt)"
+    rm -rf home
+    out=$(Port.app/Contents/MacOS/Port 2>&1)
+    [ "$out" = "hello from the app" ] || bad "own libraries: with xcc's home gone the app printed '$out'"
+    out=$(Port.app/Contents/MacOS/phelper 2>&1)
+    [ "$out" = "hello from the app" ] || bad "own libraries: with xcc's home gone the worker printed '$out'"
+    rm -rf "port-$X.app"; cp -R Port.app "port-$X.app"
     # ── Android takes the name and drops the reason ──────────────────────
     "$XCC" -H "$ROOT" -q -A android --emit-apk --uses-permission 'CAMERA=Reads the pairing code' \
         -o cam.apk hello.xc > out.txt 2>&1 || bad "android with a reason: $(head -c 300 out.txt)"
     [ "$fail" = 0 ] && echo "emit-app: $X ok"
 done
-# The same app from each compiler (#1792).
-set -- svc-*.app
-if [ $# -ge 2 ]; then
-    diff -r "$1" "$2" > d.txt 2>&1 || { echo "FAIL: $1 and $2 differ: $(head -c 300 d.txt)"; fail=1; }
-fi
+# The same app from each compiler (#1792, #1919).
+for kind in svc port; do
+    set -- $kind-*.app
+    if [ $# -ge 2 ]; then
+        diff -r "$1" "$2" > d.txt 2>&1 || { echo "FAIL: $1 and $2 differ: $(head -c 300 d.txt)"; fail=1; }
+    fi
+done
 [ "$fail" = 0 ] && echo "emit-app: ok" || echo "emit-app: FAILED"
 exit $fail
