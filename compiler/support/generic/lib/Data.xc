@@ -64,6 +64,7 @@
 #if !ARCH_6502
 #import "Memory.xc"
 #endif
+#import "SizeLimit.xc"
 
 // Free a Data's byte buffer. `new u8[N]` comes from the same allocator as any
 // object — a heap header with refcount 1 and no destructor — so releasing it to
@@ -129,6 +130,8 @@ class Data<Comparable, Hashable, Copying>
     // storage (#1605).
     static Data* _secretWithBytes(u8* src, u32 len)
         {
+        if (len > Data._maxLength())
+            _xt_size_fail("Data.copy");
         Data* d = new Data();
 #if !ARCH_6502
         u8* buf = Memory.secretBytes((u64)(len > (u32)0 ? len : (u32)1));
@@ -147,6 +150,8 @@ class Data<Comparable, Hashable, Copying>
     // a fresh heap allocation.
     static Data* withBytes(u8* src, u32 len)
         {
+        if (len > Data._maxLength())
+            _xt_size_fail("Data.withBytes");
         Data* d = new Data();
         u8* buf = new u8[len];
         for (u32 i = (u32)0; i < len; i++)
@@ -170,6 +175,8 @@ class Data<Comparable, Hashable, Copying>
     // all reserve. Callers that want n zero bytes want `withLength`, below.
     static Data* withCapacity(u32 len)
         {
+        if (len > Data._maxLength())
+            _xt_size_fail("Data.withCapacity");
         Data* d = new Data();
         d._bytes = new u8[len];
         d._length = (u32)0;
@@ -181,6 +188,8 @@ class Data<Comparable, Hashable, Copying>
     // is the sized-buffer constructor; `withCapacity` is the empty one.
     static Data* withLength(u32 len)
         {
+        if (len > Data._maxLength())
+            _xt_size_fail("Data.withLength");
         Data* d = new Data();
         u8* buf = new u8[len];
         for (u32 i = (u32)0; i < len; i++)
@@ -242,23 +251,22 @@ class Data<Comparable, Hashable, Copying>
     // Geometric — 16, then doubling — and a request that already fits returns
     // without touching the heap. The old version allocated, copied and freed on
     // every single appended byte, making appendByte O(n) and a built blob O(n²).
+    //
+    // A length is at most the largest buffer (SizeLimit.xc). A request past
+    // it, or a sum of lengths that passes it, stops the program rather than
+    // wrapping (#1906).
+    static u32 _maxLength(void)
+        {
+        return _xt_size_maxBytes();
+        }
+
     void _reserve(u32 need)
         {
         if (_bytes != (u8*)0 && need <= _capacity)
             return;
 
         u32 cap = (_capacity == (u32)0) ? (u32)16 : _capacity;
-        while (cap < need)
-            {
-            u32 next = cap * (u32)2;
-            // width wrap — take need
-            if (next <= cap)
-                {
-                cap = need;
-                break;
-                }
-            cap = next;
-            }
+        cap = _xt_size_grow(cap, need, Data._maxLength(), "Data.reserve");
 
         u8* old = _bytes;
         // A secret buffer grows into a secret one (#1605); the old one is
@@ -289,7 +297,7 @@ class Data<Comparable, Hashable, Copying>
     // ── Mutation ─────────────────────────────────────────────────
     void appendByte(u8 b)
         {
-        _reserve(_length + (u32)1);
+        _reserve(_xt_size_add(_length, (u32)1, Data._maxLength(), "Data.appendByte"));
         u8* d = _bytes;
         d[_length] = b;
         _length = _length + (u32)1;
@@ -300,7 +308,7 @@ class Data<Comparable, Hashable, Copying>
         if (other == 0 || other.length() == (u32)0)
             return;
         u32 n = other.length();
-        _reserve(_length + n);
+        _reserve(_xt_size_add(_length, n, Data._maxLength(), "Data.append"));
         u8* d = _bytes;
         u8* s = other.bytes();
         for (u32 i = (u32)0; i < n; i = i + (u32)1)
@@ -312,7 +320,7 @@ class Data<Comparable, Hashable, Copying>
         {
         if (n == (u32)0)
             return;
-        _reserve(_length + n);
+        _reserve(_xt_size_add(_length, n, Data._maxLength(), "Data.appendBytes"));
         u8* d = _bytes;
         for (u32 i = (u32)0; i < n; i = i + (u32)1)
             d[_length + i] = src[i];
@@ -325,7 +333,7 @@ class Data<Comparable, Hashable, Copying>
         {
         if (n == (u32)0)
             return;
-        _reserve(_length + n);
+        _reserve(_xt_size_add(_length, n, Data._maxLength(), "Data.increaseLengthBy"));
         u8* d = _bytes;
         for (u32 i = (u32)0; i < n; i = i + (u32)1)
             d[_length + i] = (u8)0;

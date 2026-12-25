@@ -60,6 +60,7 @@
 #import "Comparable.xc"
 #import "Enumerable.xc"
 #import "Array.xc"
+#import "SizeLimit.xc"
 
 // File-scope helpers that retain / release a stored element pointer.
 // Mirrors Array.xc's `_array_arc_retain` / `_array_arc_release` shape.
@@ -157,6 +158,9 @@ class Map<Enumerable, Copying>
     // set() call (lazy initial allocation).
     void _growTo(u32 cap)
         {
+        u32 max = Map._maxCapacity();
+        if (cap > max)
+            _xt_size_fail("Map.withCapacity");
         u32 c = (u32)16;
         while (c < cap)
             c = c * (u32)2;
@@ -171,6 +175,15 @@ class Map<Enumerable, Copying>
         _slots = buf;
         _order = new u32[c];
         _capacity = c;
+        }
+
+    // The largest capacity: a power of two whose slot buffer (two pointers a
+    // slot) fits the largest buffer (SizeLimit.xc), and whose slot index
+    // (capacity * 2) fits a u32. Growing past it stops the program rather
+    // than wrapping the doubled capacity (#1906).
+    static u32 _maxCapacity(void)
+        {
+        return _xt_size_maxTable(_xt_size_maxCount((u32)sizeof(pointer)) / (u32)2);
         }
 
     // Geometric grow at α > 0.75 — the table doubles, every live
@@ -325,11 +338,15 @@ class Map<Enumerable, Copying>
         {
         if (_capacity == (u32)0)
             _growTo((u32)16);
-        // α > 0.75 trigger: 4*(count + 1) > 3*capacity.
-        u32 lhs = (_count + (u32)1) * (u32)4;
-        u32 rhs = _capacity * (u32)3;
-        if (lhs > rhs)
+        // α > 0.75 trigger: count + 1 > 3/4 of the capacity (a power of two
+        // from 16, so the quarter is exact). Not 4*(count + 1) > 3*capacity,
+        // which wraps for a large table.
+        if (_count + (u32)1 > _capacity - _capacity / (u32)4)
+            {
+            if (_capacity >= Map._maxCapacity())
+                _xt_size_fail("Map.set");
             _resize(_capacity * (u32)2);
+            }
         u32 slot = _findSlot(key);
         if (slot == $FFFF_FFFF)
             return; // shouldn't happen pre-resize

@@ -91,6 +91,7 @@
 #import "Enumerable.xc"
 #import "Copying.xc"
 #import "Comparable.xc"
+#import "SizeLimit.xc"
 
 // File-scope helpers that retain / release a stored element pointer.
 // Both forward to the `__arc_retain` / `__arc_release` language primitives
@@ -211,6 +212,8 @@ class Array<Enumerable, Copying>
     // resize copy.
     static Array* withCapacity(u16 cap)
         {
+        if (cap > Array._maxCount())
+            _xt_size_fail("Array.withCapacity");
         Array* a = new Array();
         if (cap > (u16)0)
             {
@@ -222,11 +225,23 @@ class Array<Enumerable, Copying>
 
     // Internal: ensure room for at least one more element. Doubles
     // capacity (starts at 8) and copies existing slots over.
+    //
+    // At most _maxCount() elements, the slots that fit the largest buffer
+    // (SizeLimit.xc); growing past it stops the program rather than wrapping
+    // the doubled capacity (#1906).
+    static u16 _maxCount(void)
+        {
+        return (u16)$7F80;     // _xt_size_maxBytes() on the 6502, 2-byte slots
+        }
+
     void _grow(void)
         {
+        u16 max = Array._maxCount();
+        if (_count >= max)
+            _xt_size_fail("Array.add");
         u16 newCap = (_capacity == (u16)0)
                          ? (u16)8
-                         : _capacity * (u16)2;
+                         : (_capacity > max / (u16)2 ? max : _capacity * (u16)2);
         pointer* fresh = new pointer[newCap];
         pointer* old = _slots;
         for (u16 i = (u16)0; i < _count; i++)

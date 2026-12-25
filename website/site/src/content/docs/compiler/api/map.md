@@ -54,6 +54,12 @@ This is the **32-bit** Map (`support/generic/lib`) for arm64, arm9, m68k and
 x86_64: counts/indices are `u32` and the hash is a `u32`. The 6502 build
 (`support/xt6502/lib`) has the **same API** with narrower types: `u16`
 counts/indices and a `u8` hash. Heap-capable targets only.
+
+A size that cannot be represented stops the program: a table that would grow past what one
+buffer can hold (what a `u32` can count on 64-bit targets, 2 GB on 32-bit
+ones, 64 KB less a little on the 6502) prints `xcc: <operation>: size too
+large` on the error stream and exits with status 70, as an
+[integer division by zero](/compiler/language/operators/) does.
 :::
 
 ## Conforms to

@@ -17,6 +17,9 @@ below. The reference for the other targets is
 [String (UTF-8)](/compiler/api/string/).
 :::
 
+A length that would grow past 65279 bytes stops the program with exit status
+70, as an [integer division by zero](/compiler/language/operators/) does.
+
 A heap-owned, NUL-terminated byte string. `charAt(i)` returns **the i-th
 byte**.
 

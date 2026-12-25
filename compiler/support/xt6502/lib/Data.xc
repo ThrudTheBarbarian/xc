@@ -80,6 +80,7 @@
 #import "Comparable.xc"
 #import "Hashable.xc"
 #import "Copying.xc"
+#import "SizeLimit.xc"
 
 // Free a Data's byte buffer. `new u8[N]` comes from the same allocator as any
 // object — a heap header with refcount 1 and no destructor — so releasing it to
@@ -131,6 +132,8 @@ class Data<Comparable, Hashable, Copying>
     // a fresh heap allocation.
     static Data* withBytes(u8* src, u16 len)
         {
+        if (len > Data._maxLength())
+            _xt_size_fail("Data.withBytes");
         Data* d = new Data();
         u8* buf = new u8[len];
         for (u16 i = (u16)0; i < len; i++)
@@ -154,6 +157,8 @@ class Data<Comparable, Hashable, Copying>
     // all reserve. Callers that want n zero bytes want `withLength`, below.
     static Data* withCapacity(u16 len)
         {
+        if (len > Data._maxLength())
+            _xt_size_fail("Data.withCapacity");
         Data* d = new Data();
         d._bytes = new u8[len];
         d._length = (u16)0;
@@ -165,6 +170,8 @@ class Data<Comparable, Hashable, Copying>
     // is the sized-buffer constructor; `withCapacity` is the empty one.
     static Data* withLength(u16 len)
         {
+        if (len > Data._maxLength())
+            _xt_size_fail("Data.withLength");
         Data* d = new Data();
         u8* buf = new u8[len];
         for (u16 i = (u16)0; i < len; i++)
@@ -233,10 +240,22 @@ class Data<Comparable, Hashable, Copying>
     //
     // Same curve as this build's String: double to 1 KB, then a kilobyte at a
     // time, because an xt heap block cannot span a bank (~12 KB).
+    //
+    // A length is at most _maxLength(), the largest buffer (SizeLimit.xc). A
+    // request past it, or a sum of lengths that passes it, stops the program
+    // rather than wrapping (#1906).
+    static u16 _maxLength(void)
+        {
+        return (u16)$FF00;     // _xt_size_maxBytes() on the 6502
+        }
+
     void _reserve(u16 need)
         {
         if (_bytes != (u8*)0 && need <= _capacity)
             return;
+        u16 max = Data._maxLength();
+        if (need > max)
+            _xt_size_fail("Data.reserve");
 
         u16 cap = (_capacity == (u16)0) ? (u16)16 : _capacity;
         while (cap < need)
@@ -251,6 +270,8 @@ class Data<Comparable, Hashable, Copying>
                 }
             cap = next;
             }
+        if (cap > max)
+            cap = max;
 
         u8* fresh = new u8[cap];
         u8* old = _bytes;
@@ -275,6 +296,8 @@ class Data<Comparable, Hashable, Copying>
     // ── Mutation ─────────────────────────────────────────────────
     void appendByte(u8 b)
         {
+        if (_length >= Data._maxLength())
+            _xt_size_fail("Data.appendByte");
         _reserve(_length + (u16)1);
         u8* d = _bytes;
         d[_length] = b;
@@ -286,6 +309,8 @@ class Data<Comparable, Hashable, Copying>
         if (other == 0 || other.length() == (u16)0)
             return;
         u16 n = other.length();
+        if (n > Data._maxLength() - _length)
+            _xt_size_fail("Data.append");
         _reserve(_length + n);
         u8* d = _bytes;
         u8* s = other.bytes();
@@ -298,6 +323,8 @@ class Data<Comparable, Hashable, Copying>
         {
         if (n == (u16)0)
             return;
+        if (n > Data._maxLength() - _length)
+            _xt_size_fail("Data.appendBytes");
         _reserve(_length + n);
         u8* d = _bytes;
         for (u16 i = (u16)0; i < n; i = i + (u16)1)
@@ -311,6 +338,8 @@ class Data<Comparable, Hashable, Copying>
         {
         if (n == (u16)0)
             return;
+        if (n > Data._maxLength() - _length)
+            _xt_size_fail("Data.increaseLengthBy");
         _reserve(_length + n);
         u8* d = _bytes;
         for (u16 i = (u16)0; i < n; i = i + (u16)1)

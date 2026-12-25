@@ -64,6 +64,7 @@
 #import "Copying.xc"
 #import "Enumerable.xc"
 #import "Comparable.xc"
+#import "SizeLimit.xc"
 
 // Retain / release a stored element. The slots are type-erased `pointer`
 // cells that ARC cannot see, so the refcount is driven manually through the
@@ -158,6 +159,8 @@ class Array<Enumerable, Copying>
     // Pre-size the backing store, skipping the geometric-resize copies.
     static Array* withCapacity(u32 cap)
         {
+        if (cap > Array._maxCount())
+            _xt_size_fail("Array.withCapacity");
         Array* a = new Array();
         if (cap > (u32)0)
             {
@@ -167,11 +170,21 @@ class Array<Enumerable, Copying>
         return a;
         }
 
+    // The most elements: as many slots as fit the largest buffer
+    // (SizeLimit.xc). Growing past it stops the program rather than wrapping
+    // the doubled capacity (#1906).
+    static u32 _maxCount(void)
+        {
+        return _xt_size_maxCount((u32)sizeof(pointer));
+        }
+
     // Room for at least one more element: double (from 8), copy across, and
     // reclaim the buffer we copied out of.
     void _grow(void)
         {
-        u32 newCap = (_capacity == (u32)0) ? (u32)8 : _capacity * (u32)2;
+        u32 max = Array._maxCount();
+        u32 need = _xt_size_add(_count, (u32)1, max, "Array.add");
+        u32 newCap = _xt_size_grow((_capacity == (u32)0) ? (u32)8 : _capacity, need, max, "Array.add");
         pointer* fresh = new pointer[newCap];
         pointer* old = _slots;
         for (u32 i = (u32)0; i < _count; i++)

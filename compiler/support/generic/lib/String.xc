@@ -66,6 +66,7 @@
 #if !ARCH_6502
 #import "Memory.xc"
 #endif
+#import "SizeLimit.xc"
 
 // Free a String's byte buffer. `new u8[N]` comes from the same allocator as any
 // object — a heap header with refcount 1 and no destructor — so releasing it to
@@ -137,11 +138,12 @@ class String<Comparable, Hashable, Copying>
     // storage (#1605).
     static String* _secretWithBytes(u8* src, u32 n)
         {
+        u32 total = _xt_size_add(n, (u32)1, _xt_size_maxBytes(), "String.copy");
         String* s = new String();
 #if !ARCH_6502
-        u8* buf = Memory.secretBytes((u64)(n + (u32)1));
+        u8* buf = Memory.secretBytes((u64)total);
 #else
-        u8* buf = new u8[n + (u32)1];
+        u8* buf = new u8[total];
 #endif
         for (u32 i = (u32)0; i < n; i = i + (u32)1)
             buf[i] = src[i];
@@ -357,7 +359,7 @@ class String<Comparable, Hashable, Copying>
     static String* withBytes(u8* src, u32 n)
         {
         String* s = new String();
-        u8* buf = new u8[n + (u32)1];
+        u8* buf = new u8[_xt_size_add(n, (u32)1, _xt_size_maxBytes(), "String.withBytes")];
         for (u32 i = (u32)0; i < n; i = i + (u32)1)
             buf[i] = src[i];
         buf[n] = (u8)0;
@@ -523,23 +525,22 @@ class String<Comparable, Hashable, Copying>
     //
     // `_capacity` counts usable bytes NOT counting the trailing NUL, so the
     // allocation is always capacity+1 and `_bytes[_length]` is always writable.
+    //
+    // A length is at most _maxLength(), one byte short of the largest buffer
+    // (SizeLimit.xc) for that NUL. A request past it, or a sum of lengths
+    // that passes it, stops the program rather than wrapping (#1906).
+    static u32 _maxLength(void)
+        {
+        return _xt_size_maxBytes() - (u32)1;
+        }
+
     void _reserve(u32 need)
         {
         if (_bytes != (u8*)0 && need <= _capacity)
             return;
 
         u32 cap = (_capacity == (u32)0) ? (u32)16 : _capacity;
-        while (cap < need)
-            {
-            u32 next = cap * (u32)2;
-            // width wrap — take need
-            if (next <= cap)
-                {
-                cap = need;
-                break;
-                }
-            cap = next;
-            }
+        cap = _xt_size_grow(cap, need, String._maxLength(), "String.reserve");
 
         u8* old = _bytes;
         // A secret buffer grows into a secret one (#1605); the old one is
@@ -582,7 +583,7 @@ class String<Comparable, Hashable, Copying>
         if (other == 0 || other.byteLength() == (u32)0)
             return;
         u32 n = other.byteLength();
-        _reserve(_length + n);
+        _reserve(_xt_size_add(_length, n, String._maxLength(), "String.append"));
         u8* dst = _bytes;
         u8* src = other.cString();
         u32 len = _length;
@@ -599,7 +600,7 @@ class String<Comparable, Hashable, Copying>
 
     since("0.4") void appendByte(u8 ch)
         {
-        _reserve(_length + (u32)1);
+        _reserve(_xt_size_add(_length, (u32)1, String._maxLength(), "String.appendByte"));
         u8* dst = _bytes;
         dst[_length] = ch;
         _length = _length + (u32)1;
@@ -618,7 +619,7 @@ class String<Comparable, Hashable, Copying>
         {
         if (n == (u32)0)
             return;
-        _reserve(_length + n);
+        _reserve(_xt_size_add(_length, n, String._maxLength(), "String.appendBytes"));
         u8* dst = _bytes;
         u32 len = _length;
         for (u32 i = (u32)0; i < n; i = i + (u32)1)
@@ -654,7 +655,7 @@ class String<Comparable, Hashable, Copying>
         if (remove > avail)
             remove = avail;
 
-        u32 newLen = _length - remove + srcLen;
+        u32 newLen = _xt_size_add(_length - remove, srcLen, String._maxLength(), "String.replace");
         _reserve(newLen);
         u8* b = _bytes;
 

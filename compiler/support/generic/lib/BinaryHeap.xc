@@ -41,6 +41,7 @@
 //
 // Heap-capable targets only.
 #import "Copying.xc"
+#import "SizeLimit.xc"
 
 void _bheap_release(pointer p)
     {
@@ -94,9 +95,15 @@ class BinaryHeap<Copying>
         _put(j, o, p);
         }
 
+    // Double (from 16), up to as many entries as fit the largest buffer
+    // (SizeLimit.xc); past that the program stops rather than wrapping the
+    // doubled capacity (#1906).
     void _grow(void)
         {
-        u32 cap = _capacity == (u32)0 ? (u32)16 : _capacity * (u32)2;
+        u32 e = (u32)sizeof(pointer) > (u32)4 ? (u32)sizeof(pointer) : (u32)4;
+        u32 max = _xt_size_maxCount(e);
+        u32 need = _xt_size_add(_count, (u32)1, max, "BinaryHeap.insert");
+        u32 cap = _xt_size_grow(_capacity == (u32)0 ? (u32)16 : _capacity, need, max, "BinaryHeap.insert");
         pointer* nb = new pointer[cap];
         i32* np = new i32[cap];
         for (u32 i = (u32)0; i < _count; i = i + (u32)1)

@@ -55,6 +55,7 @@
 #import "Comparable.xc"
 #import "Enumerable.xc"
 #import "Array.xc"
+#import "SizeLimit.xc"
 
 // File-scope helpers that retain / release a stored element pointer.
 // Mirrors Map.xc's `_map_arc_retain` / `_map_arc_release` shape — see the
@@ -123,8 +124,18 @@ class Set<Enumerable, Copying>
         return s;
         }
 
+    // The largest capacity: a power of two whose slot buffer fits the largest
+    // buffer (SizeLimit.xc). Growing past it stops the program rather than
+    // wrapping the doubled capacity (#1906).
+    static u32 _maxCapacity(void)
+        {
+        return _xt_size_maxTable(_xt_size_maxCount((u32)sizeof(pointer)));
+        }
+
     void _growTo(u32 cap)
         {
+        if (cap > Set._maxCapacity())
+            _xt_size_fail("Set.withCapacity");
         u32 c = (u32)16;
         while (c < cap)
             c = c * (u32)2;
@@ -244,10 +255,14 @@ class Set<Enumerable, Copying>
         {
         if (_capacity == (u32)0)
             _growTo((u32)16);
-        u32 lhs = (_count + (u32)1) * (u32)4;
-        u32 rhs = _capacity * (u32)3;
-        if (lhs > rhs)
+        // α > 0.75, as count + 1 > 3/4 of the power-of-two capacity, which
+        // does not wrap for a large table.
+        if (_count + (u32)1 > _capacity - _capacity / (u32)4)
+            {
+            if (_capacity >= Set._maxCapacity())
+                _xt_size_fail("Set.add");
             _resize(_capacity * (u32)2);
+            }
         u32 slot = _findSlot(elem);
         if (slot == $FFFF_FFFF)
             return; // shouldn't happen pre-resize

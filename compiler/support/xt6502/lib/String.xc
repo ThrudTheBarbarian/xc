@@ -82,6 +82,7 @@
 #import "Hashable.xc"
 #import "Copying.xc"
 #import "Array.xc"
+#import "SizeLimit.xc"
 
 // Free a String's byte buffer. `new u8[N]` comes from the same allocator as any
 // object — a heap header with refcount 1 and no destructor — so releasing it to
@@ -332,6 +333,8 @@ class String<Comparable, Hashable, Copying>
     // A String of `n` bytes taken from `src` — no NUL needed in the source.
     static String* withBytes(u8* src, u16 n)
         {
+        if (n > String._maxLength())
+            _xt_size_fail("String.withBytes");
         String* s = new String();
         u8* buf = new u8[n + (u16)1];
         for (u16 i = (u16)0; i < n; i = i + (u16)1)
@@ -500,10 +503,21 @@ class String<Comparable, Hashable, Copying>
     // heap block cannot span a bank (~12 KB ceiling), so doubling past 8 KB
     // would ask for 16 KB and fail an allocation that the exact-fit version
     // would have served — and 1 KB of slack is already a lot of RAM here.
+    // A length is at most _maxLength(), one byte short of the largest buffer
+    // (SizeLimit.xc) for the NUL. A request past it, or a sum of lengths that
+    // passes it, stops the program rather than wrapping (#1906).
+    static u16 _maxLength(void)
+        {
+        return (u16)$FEFF;     // _xt_size_maxBytes() on the 6502, less the NUL
+        }
+
     void _reserve(u16 need)
         {
         if (_bytes != (u8*)0 && need <= _capacity)
             return;
+        u16 max = String._maxLength();
+        if (need > max)
+            _xt_size_fail("String.reserve");
 
         u16 cap = (_capacity == (u16)0) ? (u16)16 : _capacity;
         while (cap < need)
@@ -518,6 +532,8 @@ class String<Comparable, Hashable, Copying>
                 }
             cap = next;
             }
+        if (cap > max)
+            cap = max;
 
         u8* fresh = new u8[cap + (u16)1];
         u8* old = _bytes;
@@ -550,6 +566,8 @@ class String<Comparable, Hashable, Copying>
         if (other == 0 || other.length() == (u16)0)
             return;
         u16 n = other.length();
+        if (n > String._maxLength() - _length)
+            _xt_size_fail("String.append");
         _reserve(_length + n);
         u8* dst = _bytes;
         u8* src = other.cString();
@@ -566,6 +584,8 @@ class String<Comparable, Hashable, Copying>
 
     void appendChar(u8 ch)
         {
+        if (_length >= String._maxLength())
+            _xt_size_fail("String.appendChar");
         _reserve(_length + (u16)1);
         u8* dst = _bytes;
         dst[_length] = ch;
@@ -585,6 +605,8 @@ class String<Comparable, Hashable, Copying>
         {
         if (n == (u16)0)
             return;
+        if (n > String._maxLength() - _length)
+            _xt_size_fail("String.appendBytes");
         _reserve(_length + n);
         u8* dst = _bytes;
         for (u16 i = (u16)0; i < n; i = i + (u16)1)
@@ -620,6 +642,8 @@ class String<Comparable, Hashable, Copying>
         if (remove > avail)
             remove = avail;
 
+        if (srcLen > String._maxLength() - (_length - remove))
+            _xt_size_fail("String.replace");
         u16 newLen = _length - remove + srcLen;
         _reserve(newLen);
         u8* b = _bytes;

@@ -40,6 +40,12 @@ Heap-capable targets only: the xt6502 `xt` layouts and every native backend
 so cannot build a `Data`. On the 32-bit generic build lengths and indices are
 `u32`. The xt6502 build narrows them to `u16`, and a narrower caller index
 widens at the call boundary, so portable source compiles against both.
+
+A size that cannot be represented stops the program: a length that would grow past what one
+buffer can hold (what a `u32` can count on 64-bit targets, 2 GB on 32-bit
+ones, 64 KB less a little on the 6502) prints `xcc: <operation>: size too
+large` on the error stream and exits with status 70, as an
+[integer division by zero](/compiler/language/operators/) does.
 :::
 
 ## Conforms to

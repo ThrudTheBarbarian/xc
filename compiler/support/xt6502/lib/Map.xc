@@ -79,6 +79,7 @@
 #import "Enumerable.xc"
 #import "Copying.xc"
 #import "Array.xc"
+#import "SizeLimit.xc"
 
 // File-scope helpers that retain / release a stored element pointer.
 // Mirrors Array.xc's `_array_arc_retain` / `_array_arc_release` shape.
@@ -213,8 +214,18 @@ class Map<Enumerable, Copying>
     // the slot buffer, zero-fill it (the (pointer)0 zero-bit pattern
     // marks every slot empty). Used by withCapacity and the first
     // set() call (lazy initial allocation).
+    // The largest capacity: a power of two whose buffers fit the largest
+    // buffer (SizeLimit.xc). Growing past it stops the program rather than
+    // wrapping the doubled capacity (#1906).
+    static u16 _maxCapacity(void)
+        {
+        return (u16)$2000;     // two 2-byte pointers a slot
+        }
+
     void _growTo(u16 cap)
         {
+        if (cap > Map._maxCapacity())
+            _xt_size_fail("Map.withCapacity");
         u16 c = (u16)16;
         while (c < cap)
             c = c * (u16)2;
@@ -374,10 +385,14 @@ class Map<Enumerable, Copying>
         if (_capacity == (u16)0)
             _growTo((u16)16);
         // α > 0.75 trigger: 4*(count + 1) > 3*capacity.
-        u16 lhs = (_count + (u16)1) * (u16)4;
-        u16 rhs = _capacity * (u16)3;
-        if (lhs > rhs)
+        // α > 0.75, as count + 1 > 3/4 of the power-of-two capacity, which
+        // does not wrap for a large table.
+        if (_count + (u16)1 > _capacity - _capacity / (u16)4)
+            {
+            if (_capacity >= Map._maxCapacity())
+                _xt_size_fail("Map.set");
             _resize(_capacity * (u16)2);
+            }
         u16 slot = _findSlot(key);
         if (slot == $FFFF)
             return; // shouldn't happen pre-resize

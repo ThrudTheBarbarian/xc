@@ -26,6 +26,12 @@ A `String` owns a growable byte buffer and keeps it NUL-terminated so
 [`Object`](/compiler/api/object/) and needs a real heap (`-falloc=heap`, the
 default on the `xt` 6502 layout and every native backend).
 
+A size that cannot be represented stops the program: a length that would grow past what one
+buffer can hold (what a `u32` can count on 64-bit targets, 2 GB on 32-bit
+ones, 64 KB less a little on the 6502) prints `xcc: <operation>: size too
+large` on the error stream and exits with status 70, as an
+[integer division by zero](/compiler/language/operators/) does.
+
 UTF-8 preserves code-point order under byte comparison, so the value methods
 ([`equals`](#equals), [`compare`](#compare), [`hash`](#hash)) need no
 character-aware variants: byte order is character order. Ordering is

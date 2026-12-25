@@ -66,6 +66,13 @@ Everything since 1.1.
   the executable, its `--app-service`/`--app-daemon` workers and those
   libraries look for them relative to themselves. An app carrying them is
   sealed (ad hoc without `--sign`), with each library as nested code.
+- **A String, Data, Array, Map, Set, Bag or BinaryHeap that would grow past
+  what it can hold stops the program** (#1906). A sum of two lengths, or a
+  doubled capacity, could wrap: too little was reserved and the copy after
+  it wrote past the buffer. It now prints `xcc: <operation>: size too large`
+  and exits with status 70, as an integer division by zero does. The limit is
+  what a `u32` can count on 64-bit targets, 2 GB per buffer on 32-bit ones,
+  and 64 KB less a little on the 6502.
 
 ### Added
 

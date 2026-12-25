@@ -43,6 +43,7 @@
 #import "Enumerable.xc"
 #import "Array.xc"
 #import "Copying.xc"
+#import "SizeLimit.xc"
 
 void _bag_arc_retain(pointer ptr)
     {
@@ -77,6 +78,15 @@ class Bag<Enumerable, Copying>
         _count = (u32)0;
         _capacity = (u32)0;
         _total = (i32)0;
+        }
+
+    // The largest capacity: a power of two whose slot and count buffers fit
+    // the largest buffer (SizeLimit.xc). Growing past it stops the program
+    // rather than wrapping the doubled capacity (#1906).
+    static u32 _maxCapacity(void)
+        {
+        u32 e = (u32)sizeof(pointer) > (u32)4 ? (u32)sizeof(pointer) : (u32)4;
+        return _xt_size_maxTable(_xt_size_maxCount(e));
         }
 
     void _growTo(u32 cap)
@@ -238,8 +248,14 @@ class Bag<Enumerable, Copying>
             return;
         if (_capacity == (u32)0)
             _growTo((u32)16);
-        if ((_count + (u32)1) * (u32)4 > _capacity * (u32)3)
+        // α > 0.75, as count + 1 > 3/4 of the power-of-two capacity, which
+        // does not wrap for a large table.
+        if (_count + (u32)1 > _capacity - _capacity / (u32)4)
+            {
+            if (_capacity >= Bag._maxCapacity())
+                _xt_size_fail("Bag.add");
             _resize(_capacity * (u32)2);
+            }
         u32 slot = _findSlot((Hashable*)o);
         if (slot == $FFFF_FFFF)
             return;

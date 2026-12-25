@@ -46,7 +46,12 @@ rather than by a 65535 ceiling. The 6502 build (`support/xt6502/lib`) has the
 **same API** with narrower types: `u16` indices and counts. A narrower caller
 index widens at the call boundary, so `for (u16 i = 0; i < a.count(); i++)`
 compiles and behaves the same on both. Heap-capable targets only.
-:::
+
+A size that cannot be represented stops the program: a count that would grow past what one
+buffer can hold (what a `u32` can count on 64-bit targets, 2 GB on 32-bit
+ones, 64 KB less a little on the 6502) prints `xcc: <operation>: size too
+large` on the error stream and exits with status 70, as an
+[integer division by zero](/compiler/language/operators/) does.:::
 
 ## Conforms to
 
