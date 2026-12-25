@@ -51,21 +51,53 @@ XC=${XC:-bin/osx/xcc}
 case "$(uname -s)" in Darwin) ;; *) echo "== ipc-macos: skipped (macOS only) =="; exit 0 ;; esac
 launchctl print "gui/$(id -u)" >/dev/null 2>&1 || { echo "== ipc-macos: skipped (no gui session for launchctl) =="; exit 0; }
 
+# One run at a time for this user: the approval and app service names are
+# fixed, so two runs at once would register the same launchd labels. The
+# lock is a flock on fd 9, which the kernel drops when this shell exits,
+# however it ends.
+lock="/tmp/xc-ipc-macos.$(id -u).lock"
+exec 9>>"$lock" || { echo "== ipc-macos: FAILED: cannot open $lock =="; exit 1; }
+# exit 0: locked; 1: another run holds it; 2: no lock could be taken at all
+lockfd() {
+    perl -e 'use Fcntl ":flock"; open(my $f, ">&=", 9) or exit 2; alarm $ARGV[0] if $ARGV[0];
+             exit 0 if flock($f, $ARGV[0] ? LOCK_EX : LOCK_EX|LOCK_NB);
+             exit(($!{EWOULDBLOCK} || $!{EINTR}) ? 1 : 2)' "$1"
+}
+lockfd 0; rc=$?
+if [ $rc = 1 ]; then
+    echo "ipc-macos: waiting for another run to finish"
+    lockfd 1800; rc=$?
+    [ $rc = 1 ] || [ $rc = 142 ] && { echo "== ipc-macos: FAILED: another run held $lock for 30 minutes =="; exit 1; }
+fi
+[ $rc = 0 ] || { echo "== ipc-macos: FAILED: cannot lock $lock (perl's flock, status $rc) =="; exit 1; }
+
+# What an earlier run that was killed left behind: its launchd jobs and
+# their plists. Nothing else uses these names, and no other run is active.
+uid=$(id -u)
+launchctl list 2>/dev/null | awk '{print $3}' | grep '^org\.compile-xc\.test\.ipc' | while read -r l; do
+    launchctl bootout "gui/$uid/$l" >/dev/null 2>&1
+done
+for f in "$HOME"/Library/LaunchAgents/org.compile-xc.test.ipc*.plist; do
+    [ -f "$f" ] && rm -f "$f"
+done
+
 work=$(mktemp -d /tmp/xc-ipc.XXXXXX)
-name="org.compile-xc.test.ipc$$"
+name="org.compile-xc.test.ipc$$-$RANDOM"
 appr="org.compile-xc.test.ipc-approval"
 sm="org.compile-xc.test.ipc-app"
 cleanup() {
     [ -x "$work/client" ] && "$work/client" uninstall "$name" >/dev/null 2>&1
     launchctl enable "gui/$(id -u)/$appr" >/dev/null 2>&1
     [ -x "$work/client" ] && "$work/client" uninstall "$appr" >/dev/null 2>&1
-    if [ -x "$work/T.app/Contents/MacOS/client" ]; then
-        "$work/T.app/Contents/MacOS/client" uninstall "$sm" >/dev/null 2>&1
-        "$work/T.app/Contents/MacOS/client" uninstall "${sm}d" >/dev/null 2>&1
+    if [ -x "$work/T.app/Contents/MacOS/T" ]; then
+        "$work/T.app/Contents/MacOS/T" uninstall "$sm" >/dev/null 2>&1
+        "$work/T.app/Contents/MacOS/T" uninstall "${sm}d" >/dev/null 2>&1
     fi
+    launchctl bootout "gui/$uid/$name" >/dev/null 2>&1
     rm -rf "$work"
 }
 trap cleanup EXIT
+trap 'exit 1' INT TERM HUP
 
 fail=0
 for p in worker client; do
