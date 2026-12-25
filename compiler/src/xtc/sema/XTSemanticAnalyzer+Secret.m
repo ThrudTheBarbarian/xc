@@ -24,6 +24,14 @@
 |*   * outside a `:constantTime` function, a secret condition (if, while,
 |*     for, ?:, switch), array index or divisor is a -Wsecret-timing warning:
 |*     its timing can reveal the secret;
+|*   * a secret passed to a C function (a declaration with no body that is no
+|*     xc library's, or one declared `extern`) where its parameter is not
+|*     `secret:` is a -Wsecret-copy warning whatever its type: C reads through
+|*     a pointer as freely as it copies a number, and wipes nothing; the same
+|*     for an argument in a C function's variadic tail (a formatter's is the
+|*     error above). `secret:` on a C function's result is a warning at its
+|*     declaration: the value is secret here, but C code made it and keeps
+|*     what copies it made;
 |*   * a par block that holds a secret (a capture given a secret value, or a
 |*     `secret:` local in its body) is marked parHoldsSecret: it has no GPU
 |*     form (XTIRParCheck), and `:device(gpu)`, `gpus` or `all` on it is an
@@ -68,6 +76,7 @@ enum
     XTSecDeclSecretResult = 1,
     XTSecDeclVarargs = 2,
     XTSecDeclForwards = 4,
+    XTSecDeclCCallee = 8,
     };
 
 @implementation XTSecretCheck
@@ -80,6 +89,16 @@ static NSArray<NSNumber*>* XTSecParamFlags(NSArray<XTParamNode*>* ps)
     return a;
     }
 
+// A C function: a declaration with no body that is no xc library's (one read
+// from an interface has its body in the library, unless it was declared
+// `extern` there), or one imported from C. As the port's secIsCCallee.
+static BOOL XTSecIsCCallee(XTFunctionDeclNode* f)
+    {
+    if (f.isCImport)
+        return YES;
+    return f.body == nil && (!f.isInterfaceImport || f.isExtern);
+    }
+
 - (void)collect:(XTProgramNode*)program
     {
     for (XTASTNode* d in program.declarations)
@@ -87,13 +106,23 @@ static NSArray<NSNumber*>* XTSecParamFlags(NSArray<XTParamNode*>* ps)
         if ([d isKindOfClass:[XTFunctionDeclNode class]])
             {
             XTFunctionDeclNode* f = (XTFunctionDeclNode*)d;
+            BOOL c = XTSecIsCCallee(f);
             if (f.mangledName)
                 {
                 self.decls[f.mangledName] = @((f.isSecretResult ? XTSecDeclSecretResult : 0) |
                                               (f.isVarArgs ? XTSecDeclVarargs : 0) |
-                                              (f.forwardsVarargs ? XTSecDeclForwards : 0));
+                                              (f.forwardsVarargs ? XTSecDeclForwards : 0) |
+                                              (c ? XTSecDeclCCallee : 0));
                 self.params[f.mangledName] = XTSecParamFlags(f.parameters);
                 }
+            if (c && f.isSecretResult && f.funcName)
+                [self.analyzer.diagnostics
+                    emitWarning:[NSString stringWithFormat:@"'%@' is a C function whose result is declared secret:; "
+                                                           @"it is secret here, but the C code that made it does not "
+                                                           @"wipe the copies it made",
+                                                           f.funcName]
+                       category:XTWarnSecretCopy
+                             at:f.location];
             }
         else if ([d isKindOfClass:[XTVariableDeclNode class]])
             {
@@ -367,9 +396,32 @@ static NSString* XTSecDescribe(XTASTNode* target)
                  at:e.location];
     }
 
+static BOOL XTSecIsFormatterName(NSString* n);
+
 - (void)checkArgs:(NSArray<XTASTNode*>*)args of:(NSString*)name mangled:(nullable NSString*)mangled
     {
     NSArray<NSNumber*>* ps = mangled ? self.params[mangled] : nil;
+    NSInteger f = mangled ? [self.decls[mangled] integerValue] : 0;
+    if (f & XTSecDeclCCallee)
+        {
+        // A C function: any secret where its parameter is not secret:, and
+        // any in its variadic tail but a formatter's (an error already).
+        BOOL fmt = (f & XTSecDeclVarargs) && (XTSecIsFormatterName(name) || (f & XTSecDeclForwards));
+        for (NSUInteger i = 0; i < args.count; i++)
+            {
+            BOOL tail = i >= ps.count;
+            if ((tail && (fmt || !(f & XTSecDeclVarargs))) || (!tail && [ps[i] boolValue]) || ![self isSecret:args[i]])
+                continue;
+            [self.analyzer.diagnostics
+                emitWarning:[NSString stringWithFormat:@"a secret value is passed to argument %lu of '%@', a C "
+                                                       @"function that does not take it as secret:; declare the "
+                                                       @"parameter secret: or write declassify(...) around the value",
+                                                       (unsigned long)(i + 1), name]
+                   category:XTWarnSecretCopy
+                         at:args[i].location];
+            }
+        return;
+        }
     for (NSUInteger i = 0; i < args.count && i < ps.count; i++)
         if (![ps[i] boolValue] && XTSecIsValue(args[i].resolvedType) && [self isSecret:args[i]])
             [self warnCopyOf:args[i]

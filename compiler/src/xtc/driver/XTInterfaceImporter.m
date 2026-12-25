@@ -534,7 +534,9 @@ static NSMutableDictionary<NSString*, NSSet<NSString*>*>* sBeforeByIface = nil;
     for (NSDictionary* p in (m[@"params"] ?: @[]))
         {
         XTType* pt = [self typeFromString:p[@"type"] tt:tt protos:protos];
-        [params addObject:[[XTParamNode alloc] initWithType:pt name:(p[@"name"] ?: @"")location:loc]];
+        XTParamNode* pn = [[XTParamNode alloc] initWithType:pt name:(p[@"name"] ?: @"")location:loc];
+        pn.isSecret = [p[@"secret"] boolValue];   // `secret:` (#1605)
+        [params addObject:pn];
         }
     XTMethodDeclNode* md =
         [[XTMethodDeclNode alloc] initWithName:(m[@"name"] ?: @"")
@@ -551,6 +553,7 @@ static NSMutableDictionary<NSString*, NSSet<NSString*>*>* sBeforeByIface = nil;
     // Returns its class by value: the library decided it from the body.
     md.byValueReturn = [m[@"byValue"] boolValue];
     md.throwsError = [m[@"throws"] boolValue];
+    md.isSecretResult = [m[@"secretResult"] boolValue];   // `secret:` (#1605)
     // §4.3b: a chain-dispatched method stays marked, so a client subclass
     // trying to override it is refused rather than silently mis-slotted.
     md.isChainMethod = [m[@"chain"] boolValue];
@@ -1192,9 +1195,9 @@ static BOOL sPluginUnit = NO;
         for (NSDictionary* pd in (f[@"params"] ?: @[]))
             {
             XTType* pt = [self typeFromString:pd[@"type"] tt:tt protos:protos];
-            [params addObject:[[XTParamNode alloc] initWithType:pt
-                                                           name:(pd[@"name"] ?: @"")
-                                                           location:loc]];
+            XTParamNode* pn = [[XTParamNode alloc] initWithType:pt name:(pd[@"name"] ?: @"") location:loc];
+            pn.isSecret = [pd[@"secret"] boolValue];   // `secret:` (#1605)
+            [params addObject:pn];
             }
         NSMutableArray<XTType*>* rets = [NSMutableArray array];
         for (NSString* r in (f[@"returns"] ?: @[]))
@@ -1213,6 +1216,7 @@ static BOOL sPluginUnit = NO;
         proto.isInterfaceImport = YES;
         proto.byValueReturn = [f[@"byValue"] boolValue];
         proto.throwsError = [f[@"throws"] boolValue];
+        proto.isSecretResult = [f[@"secretResult"] boolValue];   // `secret:` (#1605)
         [decls addObject:proto];
         }
     // The library's public globals (#1635): an external declaration of each,

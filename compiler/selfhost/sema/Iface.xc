@@ -1822,6 +1822,8 @@ class JsonVal
             md.addFlag((u32)NF_BYVALUE);
         if (m.memberBool((u8*)"throws"))
             md.addFlag((u32)NF_THROWS);
+        if (m.memberBool((u8*)"secretResult"))   // `secret:` (#1605)
+            md.addSrc((u32)SRC_SECRET);
         notePure(m);
         noteOwnIdx(m);
         // `:operator(pattern)`: "<shape> <names…>".
@@ -1843,6 +1845,8 @@ class JsonVal
                 Node* pd = Node.withName((u16)nkParam,
                                          (pn == 0 || pn.byteLength() == (u32)0) ? String.withCString("-") : pn);
                 pd.setOp(String.withString(p.memberStr((u8*)"type")));
+                if (p.memberBool((u8*)"secret"))   // `secret:` (#1605)
+                    pd.addSrc((u32)SRC_SECRET);
                 md.add(pd);
                 }
             }
@@ -2056,6 +2060,8 @@ class JsonVal
                 fd.addFlag((u32)NF_BYVALUE);
             if (f.memberBool((u8*)"throws"))
                 fd.addFlag((u32)NF_THROWS);
+            if (f.memberBool((u8*)"secretResult"))   // `secret:` (#1605)
+                fd.addSrc((u32)SRC_SECRET);
             notePure(f);
             noteOwnIdx(f);
             noteOwnIdxNamed(f);
@@ -2070,6 +2076,8 @@ class JsonVal
                     Node* pd = Node.withName((u16)nkParam,
                                              (pn == 0 || pn.byteLength() == (u32)0) ? String.withCString("-") : pn);
                     pd.setOp(String.withString(p.memberStr((u8*)"type")));
+                    if (p.memberBool((u8*)"secret"))   // `secret:` (#1605)
+                        pd.addSrc((u32)SRC_SECRET);
                     fd.add(pd);
                     }
                 }

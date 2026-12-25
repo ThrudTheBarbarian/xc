@@ -432,6 +432,9 @@ class IfaceWrite
         // `throws`: a client passes the hidden error slot and tests it (#1438).
         if (m.hasFlag((u32)NF_THROWS))
             IfaceWrite.kb(out, "throws", true, true);
+        // `secret:` on the result (#1605): a client's value is secret too.
+        if (m.hasSrc((u32)SRC_SECRET))
+            IfaceWrite.kb(out, "secretResult", true, true);
         // A static method whose result depends on its arguments alone (#1589).
         if (m.hasFlag((u32)NF_STATIC))
             IfaceWrite.effects(out, sym);
@@ -495,6 +498,10 @@ class IfaceWrite
             first = false;
             out.appendCString("{");
             IfaceWrite.kv(out, "name", IfaceWrite.nm(p.name()), true);
+            // `secret:` (#1605) only where set, so every other interface
+            // keeps its bytes. As the reference.
+            if (p.hasSrc((u32)SRC_SECRET))
+                IfaceWrite.kb(out, "secret", true, true);
             IfaceWrite.kv(out, "type", IfaceWrite.ty(p), false);
             out.appendCString("}");
         }
@@ -1172,6 +1179,8 @@ class IfaceWrite
             // `throws`: a client passes the hidden error slot and tests it (#1438).
             if (d.hasFlag((u32)NF_THROWS))
                 IfaceWrite.kb(out, "throws", true, true);
+            if (d.hasSrc((u32)SRC_SECRET))
+                IfaceWrite.kb(out, "secretResult", true, true);
             IfaceWrite.effects(out, IfaceWrite.nm(d.sym() != (String*)0 ? d.sym() : d.name()));
             if (!d.hasFlag((u32)NF_THROWS) && !d.hasFlag((u32)NF_VARARGS) && !d.hasFlag((u32)NF_BYVALUE))
                 IfaceWrite.writes(out, IfaceWrite.nm(d.sym() != (String*)0 ? d.sym() : d.name()));

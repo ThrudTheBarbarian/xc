@@ -11662,7 +11662,21 @@ class Sema
         if (d.hasSrc((u32)SRC_SECRET)) f = f | (u32)1;
         if (d.hasFlag((u32)NF_VARARGS)) f = f | (u32)2;
         if (d.hasFlag((u32)NF_VAFWD)) f = f | (u32)4;
+        if (d.kind() == (u16)nkFunctionDecl && secIsCCallee(d)) f = f | (u32)8;
         return f;
+        }
+
+    // A C function: a declaration with no body that is no xc library's (one
+    // read from an interface has its body in the library, unless it was
+    // declared `extern` there). As the reference's XTSecIsCCallee.
+    bool secIsCCallee(Node* d)
+        {
+        if (d.hasFlag((u32)NF_EXTERNAL) && !d.hasFlag((u32)NF_EXTERN))
+            return false;
+        for (u32 b = (u32)0; b < d.kidCount(); b = b + (u32)1)
+            if (d.kid(b).kind() == (u16)nkBlock)
+                return false;
+        return true;
         }
 
     String* secParamFlags(Node* d)
@@ -11685,6 +11699,12 @@ class Sema
                     {
                     _secDecls.set((Hashable*)d.sym(), (Object*)String.withU32(secDeclFlags(d)));
                     _secParams.set((Hashable*)d.sym(), (Object*)secParamFlags(d));
+                    }
+                if (secIsCCallee(d) && d.hasSrc((u32)SRC_SECRET) && d.name() != 0)
+                    {
+                    String* m = secQuoted(d.name());
+                    m.appendCString(" is a C function whose result is declared secret:; it is secret here, but the C code that made it does not wipe the copies it made");
+                    _warnAt(String.withCString("secret-copy"), m, d);
                     }
                 }
             else if (d.kind() == (u16)nkVariableDecl)
@@ -11825,7 +11845,11 @@ class Sema
         if (sym == 0)
             return (u32)0;
         String* f = (String*)_secDecls.get((Hashable*)sym);
-        return (f == 0 || f.byteLength() == (u32)0) ? (u32)0 : (u32)(f.byteAt((u32)0) - (u8)'0');
+        u32 v = (u32)0;
+        // Every digit: the C function bit (8) takes the flags past one.
+        for (u32 i = (u32)0; f != 0 && i < f.byteLength(); i = i + (u32)1)
+            v = v * (u32)10 + (u32)(f.byteAt(i) - (u8)'0');
+        return v;
         }
 
     bool secExpr(Node* e)
@@ -11968,6 +11992,28 @@ class Sema
         String* ps = (String*)_secParams.get((Hashable*)c.sym());
         if (ps == 0)
             return;
+        u32 f = secFlagsOf(c.sym());
+        if ((f & (u32)8) != (u32)0)
+            {
+            // A C function: any secret where its parameter is not secret:,
+            // and any in its variadic tail but a formatter's (an error
+            // already). As the reference.
+            bool fmt = (f & (u32)2) != (u32)0 && (secIsFormatterName(c.name()) || (f & (u32)4) != (u32)0);
+            for (u32 i = (u32)0; i < (u32)c.num() && first + i < c.kidCount(); i = i + (u32)1)
+                {
+                Node* a = c.kid(first + i);
+                bool tail = i >= ps.byteLength();
+                if ((tail && (fmt || (f & (u32)2) == (u32)0)) || (!tail && ps.byteAt(i) == (u8)'1') || !secExpr(a))
+                    continue;
+                String* m = String.withCString("a secret value is passed to argument ");
+                m.append(String.withU32(i + (u32)1));
+                m.appendCString(" of ");
+                m.append(secQuoted(c.name()));
+                m.appendCString(", a C function that does not take it as secret:; declare the parameter secret: or write declassify(...) around the value");
+                _warnAt(String.withCString("secret-copy"), m, secAsWritten(a));
+                }
+            return;
+            }
         for (u32 i = (u32)0; i < (u32)c.num() && i < ps.byteLength() && first + i < c.kidCount(); i = i + (u32)1)
             {
             Node* a = c.kid(first + i);

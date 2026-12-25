@@ -1,0 +1,4 @@
+6:1: 'draw' is a C function whose result is declared secret:; it is secret here, but the C code that made it does not wipe the copies it made
+14:14: a secret value is passed to argument 2 of 'write', a C function that does not take it as secret:; declare the parameter secret: or write declassify(...) around the value
+15:14: a secret value is passed to argument 2 of 'write', a C function that does not take it as secret:; declare the parameter secret: or write declassify(...) around the value
+16:13: a secret value is passed to argument 2 of 'sum4', a C function that does not take it as secret:; declare the parameter secret: or write declassify(...) around the value

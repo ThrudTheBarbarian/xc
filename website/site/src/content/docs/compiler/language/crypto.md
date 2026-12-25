@@ -232,6 +232,27 @@ secret on is not a copy of what it points to, and is not warned about. A
 copy that is meant, such as a check result, is written with
 `declassify(...)`; `-Wno-secret-copy` turns the warning off.
 
+A C function is the exception: C reads through a pointer as freely as it
+copies a number, and wipes nothing. So any secret passed to a C function (a
+declaration with no body) where its parameter is not `secret:`, pointer or
+number, is a `-Wsecret-copy` warning, as is a secret in a C function's `...`.
+Declaring the parameter `secret:` says the C code treats it as one, which is
+how a wrapper of a crypto library takes its keys:
+
+```c
+i32 seal(secret: u8* key, u32 n);   // the C code keeps the key secret
+i32 write(i32 fd, u8* buf, i32 len);
+
+seal(key, 32);                      // no warning
+write(1, key, 32);                  // warning: passed to a C function
+```
+
+`secret:` on a C function's result makes the value secret where it is used,
+and is a warning at the declaration: the C code that made the value does not
+wipe the copies it made. A library's interface carries `secret:` on its
+functions' and methods' parameters and results, so a program built against
+the library sees them as the library declared them.
+
 
 ### Timing
 

@@ -405,8 +405,13 @@ static void noteWrites(NSMutableDictionary *d, NSString *sym, NSMutableArray<NSS
 + (NSDictionary *)dictForMethod:(XTMethodDeclNode *)m inClass:(nullable NSString *)cls {
     NSMutableArray *params = [NSMutableArray array];
     for (XTParamNode *p in m.parameters) {
-        [params addObject:@{ @"name": p.paramName ?: @"",
-                             @"type": p.paramType.displayName ?: @"void" }];
+        // `secret:` (#1605) only where set, so every other interface keeps its bytes.
+        if (p.isSecret)
+            [params addObject:@{ @"name": p.paramName ?: @"", @"secret": @YES,
+                                 @"type": p.paramType.displayName ?: @"void" }];
+        else
+            [params addObject:@{ @"name": p.paramName ?: @"",
+                                 @"type": p.paramType.displayName ?: @"void" }];
     }
     NSMutableArray *rets = [NSMutableArray array];
     for (XTType *r in m.returnTypes) [rets addObject:r.displayName ?: @"void"];
@@ -434,6 +439,8 @@ static void noteWrites(NSMutableDictionary *d, NSString *sym, NSMutableArray<NSS
     if (m.byValueReturn) d[@"byValue"] = @YES;
     // `throws`: a client passes the hidden error slot and tests it (#1438).
     if (m.throwsError) d[@"throws"] = @YES;
+    // `secret:` on the result (#1605): a client's value is secret too.
+    if (m.isSecretResult) d[@"secretResult"] = @YES;
     // A static method whose result depends on its arguments alone (#1589).
     if (m.isStatic) noteEffects(d, symbol, gIfacePureMethods);
     // …or writes through a pointer argument at its own index (#1774): one
@@ -677,8 +684,12 @@ static void noteWrites(NSMutableDictionary *d, NSString *sym, NSMutableArray<NSS
             if ([f.funcName hasPrefix:@"__xcc_class_abi_"]) continue;
             NSMutableArray *params = [NSMutableArray array];
             for (XTParamNode *pn in f.parameters) {
-                [params addObject:@{ @"name": pn.paramName ?: @"",
-                                     @"type": pn.paramType.displayName ?: @"void" }];
+                if (pn.isSecret)
+                    [params addObject:@{ @"name": pn.paramName ?: @"", @"secret": @YES,
+                                         @"type": pn.paramType.displayName ?: @"void" }];
+                else
+                    [params addObject:@{ @"name": pn.paramName ?: @"",
+                                         @"type": pn.paramType.displayName ?: @"void" }];
             }
             NSMutableArray *rets = [NSMutableArray array];
             for (XTType *r in f.returnTypes) [rets addObject:r.displayName ?: @"void"];
@@ -702,6 +713,8 @@ static void noteWrites(NSMutableDictionary *d, NSString *sym, NSMutableArray<NSS
             // `throws`: a client passes the hidden error slot and tests it (#1438).
             if (f.throwsError)
                 fj[@"throws"] = @YES;
+            if (f.isSecretResult)
+                fj[@"secretResult"] = @YES;
             noteEffects(fj, fj[@"symbol"], gIfacePureFunctions);
             if (!f.throwsError && !f.isVarArgs && !f.byValueReturn)
                 noteWrites(fj, fj[@"symbol"], gIfaceOwnIdxFunctions);
