@@ -71,7 +71,8 @@ Arguments and reply values may be:
 - the integer types, `float`, `double`, `bool` and enums;
 - `String`, `Number`, `Data`, and typed `Array`, `Map` and `Set`;
 - [`SharedBuffer`](#sharedbuffer), for large data;
-- a class that adopts [`SecureCodable`](/compiler/api/codable/#securecodable).
+- a class that adopts [`SecureCodable`](/compiler/api/codable/#securecodable);
+- `secret: Data*`, for a [secret](#secrets).
 
 Anything else is refused where the protocol is compiled: a raw pointer, a
 struct, a callback, a return value, a static member, or a class that does not
@@ -108,7 +109,8 @@ of each method.
   `unsupportedMethod`. `peerVersionMajor()` and `peerVersionMinor()` let a
   client check first.
 - A method whose signature changed without a major version bump fails with
-  `signatureMismatch`.
+  `signatureMismatch`. Adding or removing `secret:` on a parameter or a reply
+  parameter changes the signature.
 
 ## SharedBuffer
 
@@ -142,6 +144,34 @@ v.digest(b, block void(String* d, Error* e) { ... });
 
 So far this is in one process and, on macOS, between processes; the other
 platforms follow with their transports.
+
+## Secrets
+
+A parameter or reply parameter declared `secret: Data*` carries a
+[secret](/compiler/language/crypto/#secret-storage):
+
+```c
+protocol Vault :version(1.0) :ipc
+    {
+    void open(secret: Data* sealed, block reply void(secret: Data* plain, Error* e));
+    }
+```
+
+- **What arrives is secret.** The worker's argument, and the caller's reply
+  value, is a secret `Data`, so the rules for secrets apply to it on the
+  other side too.
+- **The message is secret storage.** A message that carries a secret is
+  archived with [`Coder.archiveSecretIn`](/compiler/api/coder/#archivesecretin)
+  into secret storage, and wiped when the transport lets it go. A message
+  that arrives holding a secret is moved into secret storage as it arrives,
+  before it waits to be decoded, and is wiped once decoded.
+- **What cannot be wiped.** The operating system copies a message on its way:
+  between processes on macOS, XPC keeps its own copy of the bytes, and
+  sockets pass through kernel buffers. Neither can be wiped by the program.
+  For a large secret, or one that must never sit in such a copy, use a
+  `SharedBuffer`; `secret: SharedBuffer` is to come.
+- **Only `Data*`.** `secret:` on any other type is refused where the protocol
+  is compiled. Put a secret number or string in a `Data` first.
 
 ## A worker of its own on macOS
 

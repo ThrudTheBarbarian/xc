@@ -1,0 +1,2 @@
+param.xc:6:5: error: 'put': `secret:` on an :ipc parameter is for Data* (other secrets are not carried yet), not 'secret:u32'
+reply.xc:6:5: error: 'get': `secret:` on an :ipc reply parameter is for Data* (other secrets are not carried yet), not 'secret:String*'

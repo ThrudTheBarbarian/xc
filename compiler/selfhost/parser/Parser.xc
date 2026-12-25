@@ -1103,6 +1103,10 @@ class Parser
                         return (Array*)0;
                     }
                     if (ipcKind((String*)pr.get((u32)0)) == 0) {
+                        if (((String*)pr.get((u32)0)).hasPrefix(String.withCString("secret:")))
+                            _errorAtTok(String.withFormat("'%s': `secret:` on an :ipc reply parameter is for Data* (other secrets are not carried yet), not '%s'",
+                                                          name.cString(), ((String*)pr.get((u32)0)).cString()), at);
+                        else
                         _errorAtTok(String.withFormat("'%s': a reply parameter of an :ipc method must be a scalar, bool, an enum or a class pointer, not '%s'",
                                                       name.cString(), ((String*)pr.get((u32)0)).cString()), at);
                         return (Array*)0;
@@ -1114,6 +1118,10 @@ class Parser
             }
             Array* pr = ipcParam(ts);
             if (ipcKind((String*)pr.get((u32)0)) == 0) {
+                if (((String*)pr.get((u32)0)).hasPrefix(String.withCString("secret:")))
+                    _errorAtTok(String.withFormat("'%s': `secret:` on an :ipc parameter is for Data* (other secrets are not carried yet), not '%s'",
+                                                  name.cString(), ((String*)pr.get((u32)0)).cString()), at);
+                else
                 _errorAtTok(String.withFormat("'%s': a parameter of an :ipc method must be a scalar, bool, an enum or a class pointer, not '%s'",
                                               name.cString(), ((String*)pr.get((u32)0)).cString()), at);
                 return (Array*)0;
@@ -1144,6 +1152,12 @@ class Parser
         if (Parser._same(t, "bool")) return "Bool";
         if (Parser._same(t, "float")) return "Float";
         if (Parser._same(t, "double")) return "Double";
+        // `secret: Data*` (#1605): written with encodeSecret, read with
+        // decodeSecret. Other secrets are not carried yet. As the reference.
+        if (t.hasPrefix(String.withCString("secret:"))) {
+            String* rest = t.substringBytes((u32)7, t.byteLength() - (u32)7);
+            return Parser._same(rest, "Data*") ? "secret" : (string)0;
+        }
         String* k = (String*)_declKinds.get((Hashable*)t);
         if (k != 0 && Parser._same(k, "enum")) return "enum";
         u32 n = t.byteLength();
@@ -1189,7 +1203,9 @@ class Parser
     {
         string k = ipcKind(t);
         String* out = new String();
-        if (Parser._same(String.withCString(k), "class")) {
+        if (Parser._same(String.withCString(k), "secret")) {
+            out.appendFormat("__c.encodeSecret(%s, \"%s\");", field.cString(), key.cString());
+        } else if (Parser._same(String.withCString(k), "class")) {
             Array* cs = Parser.ipcClasses(t);
             if (!Parser.ipcValueClass((String*)cs.get((u32)0)))
                 out.appendFormat("IPCInterface.secure(%s); ", field.cString());
@@ -1206,7 +1222,9 @@ class Parser
     {
         string k = ipcKind(t);
         String* out = new String();
-        if (Parser._same(String.withCString(k), "class")) {
+        if (Parser._same(String.withCString(k), "secret")) {
+            out.appendFormat("%s = __c.decodeSecret(\"%s\");", field.cString(), key.cString());
+        } else if (Parser._same(String.withCString(k), "class")) {
             Array* cs = Parser.ipcClasses(t);
             if (cs.count() == (u32)1) {
                 out.appendFormat("%s = (%s ?)__c.decodeObjectOfClass(\"%s\", \"%s\");", field.cString(), t.cString(), key.cString(),
@@ -1229,7 +1247,7 @@ class Parser
     String* ipcZero(String* t)
     {
         string k = ipcKind(t);
-        if (Parser._same(String.withCString(k), "class")) return String.withCString("nil");
+        if (Parser._same(String.withCString(k), "class") || Parser._same(String.withCString(k), "secret")) return String.withCString("nil");
         if (Parser._same(String.withCString(k), "Bool")) return String.withCString("false");
         return String.withFormat("(%s)0", t.cString());
     }
@@ -1532,7 +1550,11 @@ class Parser
     {
         // A block or callback header is a type here too: a block that takes
         // a block, `block visit u32(block f u32(u32))` (#1622).
-        bool unknown = check((u16)tokIdentifier) && !isTypeName(cur().value()) && !blkAhead() && !cbAhead();
+        // A qualifier run (`secret: Data*`, an :ipc reply block's secret
+        // parameter, #1605) is read by parseTypeSpelling, as the reference
+        // reads it.
+        bool unknown = check((u16)tokIdentifier) && !isTypeName(cur().value()) && !blkAhead() && !cbAhead()
+                       && !isQualifierWord(cur().value());
         String* uname = unknown ? cur().value() : (String*)0;
         if (unknown)
             _error(String.withFormat("Unknown type '%s'", uname.cString()));

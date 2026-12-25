@@ -357,10 +357,41 @@ class IPCMessage
         return v;
         }
 
+    // Whether these bytes hold a secret record (#1605): the head of the
+    // record Coder.encodeSecret writes, in the archive's own syntax. Text
+    // inside a string has its quotes escaped (\"), so an argument that
+    // merely holds these characters does not match. Searched in place, so
+    // no copy is made to look.
+    static bool holdsSecret(u8* b, u32 n)
+        {
+#if !ARCH_6502
+        if (b == (u8*)0)
+            return false;
+        u8* pat = (u8*)"{\"$class\":\"Data\",\"$secret\":true,\"$base64\":\"";
+        u32 m = (u32)43;
+        for (u32 i = (u32)0; i + m <= n; i++)
+            {
+            u32 k = (u32)0;
+            while (k < m && b[i + k] == pat[k])
+                k = k + (u32)1;
+            if (k == m)
+                return true;
+            }
+#endif
+        return false;
+        }
+
+    // The message as bytes for a transport. A secret payload's frame is
+    // secret storage before the payload is copied in (#1605), so the bytes
+    // never sit in plain memory here.
     Data* encode(void)
         {
         u32 n = payload == (Data*)0 ? (u32)0 : payload.length();
         Data* d = Data.withLength(IPCMessage.headerBytes() + n);
+#if !ARCH_6502
+        if (payload != (Data*)0 && Data._isSecret(payload))
+            Data._secretMark(d);
+#endif
         u8* b = d.bytes();
         b[0] = (u8)'x'; b[1] = (u8)'I'; b[2] = (u8)'P'; b[3] = (u8)'C';
         IPCMessage._put(b, (u32)4, (u64)1, (u32)2);
@@ -402,7 +433,12 @@ class IPCMessage
         m.kind = (u16)IPCMessage._get(b, (u32)6, (u32)2);
         m.callId = IPCMessage._get(b, (u32)8, (u32)8);
         m.method = (u32)IPCMessage._get(b, (u32)16, (u32)4);
-        m.payload = Data.withBytes(b + IPCMessage.headerBytes(), (u32)n);
+        // A payload holding a secret goes straight into secret storage
+        // (#1605); what it arrived in is the transport's to wipe.
+        if (IPCMessage.holdsSecret(b + IPCMessage.headerBytes(), (u32)n))
+            m.payload = Data._secretWithBytes(b + IPCMessage.headerBytes(), (u32)n);
+        else
+            m.payload = Data.withBytes(b + IPCMessage.headerBytes(), (u32)n);
         m.descriptors = arrived;
         return m;
         }
@@ -437,7 +473,11 @@ class IPCPayload : Data
     static Data* pack(Object* record)
         {
         IPCOutbox* box = new IPCOutbox();
-        Data* d = Coder.archiveIn(record, (Object*)box);
+        // By a coder that may carry secrets (#1605): a `secret:` argument or
+        // reply parameter goes in, and a payload holding one is secret
+        // storage, wiped when the last holder (the transport, or the
+        // receiver in this process) lets it go. Without one, a plain archive.
+        Data* d = Coder.archiveSecretIn(record, (Object*)box);
         if (box.buffers.count() == (u32)0)
             return d;
         return (Data*)IPCPayload.with(d, box.buffers);
@@ -467,7 +507,20 @@ class IPCPayload : Data
         if (p == (IPCPayload*)0)
             p = IPCPayload.with(d, (Array*)0);
         p.limits = lim;
+        IPCPayload.secureIfSecret((Data*)p);
         return (Data*)p;
+        }
+
+    // A payload as it arrives (#1605): one that holds a secret record and is
+    // not yet in secret storage (a transport's own copy) is moved there
+    // before it waits in a queue for its decode, its plain bytes wiped; it is
+    // wiped again when the decode lets it go.
+    static void secureIfSecret(Data* d)
+        {
+#if !ARCH_6502
+        if (d != (Data*)0 && !Data._isSecret(d) && IPCMessage.holdsSecret(d.bytes(), d.length()))
+            Data._secretMark(d);
+#endif
         }
 
     // The limits `d` arrived under, or 0 for the defaults.
@@ -512,6 +565,10 @@ class IPCPayload : Data
 class IPCPending
     {
     u32 method;
+    // The call's payload holds a secret (#1605): a transport that keeps copies
+    // of its own (a send buffer, a receive buffer) wipes them once the send
+    // has returned or the payload is handed over. False unless set.
+    bool secret;
     block done void(Data* payload, Error* e);
     bool hasDone;
     bool finished;
@@ -935,6 +992,9 @@ class IPCConnection
             return;
             }
         Data* d = IPCPayload.pack(args);
+#if !ARCH_6502
+        p.secret = Data._isSecret(d);
+#endif
         IPCError* big = IPCPayload.tooLarge(d, _limits, "the call");
         if (big != (IPCError*)0)
             {

@@ -188,10 +188,17 @@ it would be in a secret local.
 A [`Coder`](/compiler/api/coder/#secrets) archive holds a secret only when a
 class writes it with `encodeSecret`, and only a coder that may carry secrets
 takes it: `Coder.archiveSecretIn`, which IPC uses for messages to the
-program's own processes. That archive is secret storage, wiped once sent.
+program's own processes. That archive is secret storage, wiped when freed.
 `Coder.archive`, which writes files, refuses a secret: it archives nothing,
 wipes what it had written, and returns null. To keep a secret in a file,
 encrypt it and archive the ciphertext. Decoding gives a secret `Data` back.
+
+### IPC
+
+An [`:ipc`](/compiler/api/ipc/#secrets) method's parameter or reply parameter
+declared `secret: Data*` arrives as a secret `Data`. The message carrying it
+is secret storage in both processes. The copies the operating system makes
+on the way (XPC's, the kernel's socket buffers) cannot be wiped.
 
 ### Secrets are never formatted
 
