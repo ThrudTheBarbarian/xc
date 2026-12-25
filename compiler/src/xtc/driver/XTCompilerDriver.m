@@ -515,8 +515,7 @@ static NSArray<NSString*>* stdOwnNames(NSArray<NSString*>* imports, NSSet<NSStri
         if (![p hasPrefix:@"framework:"])
             {
             NSString* json = [XTInterfaceImporter interfaceJSONFromLibrary:p];
-            NSDictionary* root = json.length ? [NSJSONSerialization JSONObjectWithData:[json dataUsingEncoding:NSUTF8StringEncoding]
-                                                                                options:0 error:NULL] : nil;
+            NSDictionary* root = json.length ? [XTInterfaceImporter rootFromJSON:json] : nil;
             NSString* st = [root isKindOfClass:[NSDictionary class]] ? root[@"stdState"] : nil;
             if ([st isKindOfClass:[NSString class]] && [st hasPrefix:@"@"] && st.length > 1)
                 {
@@ -574,9 +573,7 @@ static NSArray<NSString*>* stdOwnNames(NSArray<NSString*>* imports, NSSet<NSStri
     NSString* boundPkg = nil;   // wasm32: the library's package (`libX.wasm` -> X)
     for (NSUInteger i = 0; i < libJsons.count; i++)
         {
-        NSDictionary* root = [NSJSONSerialization JSONObjectWithData:[libJsons[i] dataUsingEncoding:NSUTF8StringEncoding]
-                                                             options:0
-                                                               error:NULL];
+        NSDictionary* root = [XTInterfaceImporter rootFromJSON:libJsons[i]];
         NSString* theirs = [root isKindOfClass:[NSDictionary class]] ? root[@"stdState"] : nil;
         if (![theirs isKindOfClass:[NSString class]])
             continue;
@@ -659,9 +656,7 @@ static NSArray<NSString*>* stdOwnNames(NSArray<NSString*>* imports, NSSet<NSStri
     NSMutableDictionary<NSString*, NSString*>* boundPkgOf = [NSMutableDictionary dictionary];
     for (NSUInteger i = 0; boundLib && i < libJsons.count; i++)
         {
-        NSDictionary* root = [NSJSONSerialization JSONObjectWithData:[libJsons[i] dataUsingEncoding:NSUTF8StringEncoding]
-                                                             options:0
-                                                               error:NULL];
+        NSDictionary* root = [XTInterfaceImporter rootFromJSON:libJsons[i]];
         NSString* theirs = [root isKindOfClass:[NSDictionary class]] ? root[@"stdState"] : nil;
         if (![theirs isKindOfClass:[NSString class]] || ![theirs hasPrefix:@"@"])
             continue;
@@ -714,9 +709,7 @@ static NSArray<NSString*>* stdOwnNames(NSArray<NSString*>* imports, NSSet<NSStri
     // bodies, refused, naming the difference. As the port.
     for (NSUInteger i = 0; !mod && boundPath && i < libJsons.count; i++)
         {
-        NSDictionary* root = [NSJSONSerialization JSONObjectWithData:[libJsons[i] dataUsingEncoding:NSUTF8StringEncoding]
-                                                             options:0
-                                                               error:NULL];
+        NSDictionary* root = [XTInterfaceImporter rootFromJSON:libJsons[i]];
         NSString* theirs = [root isKindOfClass:[NSDictionary class]] ? root[@"stdState"] : nil;
         if (![theirs isKindOfClass:[NSString class]] || [theirs hasPrefix:@"@"] || [libPaths[i] isEqualToString:boundPath])
             continue;
@@ -919,9 +912,7 @@ static NSArray<NSString*>* stdOwnNames(NSArray<NSString*>* imports, NSSet<NSStri
                                                       stdState:nil
                                                      stdHashes:nil
                                                        defines:nil];
-        NSDictionary* root = json ? [NSJSONSerialization JSONObjectWithData:[json dataUsingEncoding:NSUTF8StringEncoding]
-                                                                    options:0
-                                                                      error:NULL] : nil;
+        NSDictionary* root = json ? [XTInterfaceImporter rootFromJSON:json] : nil;
         // libRuntime also defines those of the classes it carries (its
         // interface's `bindable` records), which a C or C++ object compiled
         // for libRuntimeSupport refers to (#1782). As the port.
@@ -929,9 +920,7 @@ static NSArray<NSString*>* stdOwnNames(NSArray<NSString*>* imports, NSSet<NSStri
         if (libRuntime && json.length && _bindableFiles.count)
             {
             NSString* bj = [XTInterfaceSerializer json:json withBindable:_bindableFiles program:ast];
-            NSDictionary* broot = bj ? [NSJSONSerialization JSONObjectWithData:[bj dataUsingEncoding:NSUTF8StringEncoding]
-                                                                       options:0
-                                                                         error:NULL] : nil;
+            NSDictionary* broot = bj ? [XTInterfaceImporter rootFromJSON:bj] : nil;
             if (broot)
                 root = broot;
             }
@@ -1671,7 +1660,7 @@ static NSString* libraryAbiId(NSString* output)
     NSMutableDictionary<NSString*, NSString*>* parents = [NSMutableDictionary dictionary];
     for (NSString* j in libJsons)
         {
-        NSDictionary* r = [NSJSONSerialization JSONObjectWithData:[j dataUsingEncoding:NSUTF8StringEncoding] options:0 error:NULL];
+        NSDictionary* r = [XTInterfaceImporter rootFromJSON:j];
         NSArray* cs = [r isKindOfClass:[NSDictionary class]] ? r[@"classes"] : nil;
         for (NSDictionary* c in ([cs isKindOfClass:[NSArray class]] ? cs : @[]))
             if ([c[@"name"] isKindOfClass:[NSString class]] && [c[@"name"] length]
@@ -1709,9 +1698,7 @@ static NSString* libraryAbiId(NSString* output)
                 [refs addObject:@[ [XTInterfaceImporter globalAbiSymbol:g type:types[g]],
                                    [@"__xcc_gabi_ref_" stringByAppendingString:g] ]];
                 }
-        NSDictionary* root = [NSJSONSerialization JSONObjectWithData:[libJsons[li] dataUsingEncoding:NSUTF8StringEncoding]
-                                                             options:0
-                                                               error:NULL];
+        NSDictionary* root = [XTInterfaceImporter rootFromJSON:libJsons[li]];
         NSDictionary<NSString*, NSString*>* stamps = [XTInterfaceImporter classLayoutSymbolsFromRoot:root];
         for (NSString* c in [stamps.allKeys sortedArrayUsingSelector:@selector(compare:)])
             if ([classes containsObject:c] && ![doneClasses containsObject:c])
@@ -2225,8 +2212,7 @@ static NSString* libraryAbiId(NSString* output)
     if (_options.runtimeLibFile.length && XTSharesStdState(_options.effectiveTarget))
         {
         NSString* json = [XTInterfaceImporter interfaceJSONFromLibrary:_options.runtimeLibFile];
-        NSDictionary* root = json.length ? [NSJSONSerialization JSONObjectWithData:[json dataUsingEncoding:NSUTF8StringEncoding]
-                                                                            options:0 error:NULL] : nil;
+        NSDictionary* root = json.length ? [XTInterfaceImporter rootFromJSON:json] : nil;
         NSString* st = [root isKindOfClass:[NSDictionary class]] ? root[@"stdState"] : nil;
         // …with the hash of its files for plugin hosts and their plugins after
         // a `+` (#1853). As the port's IfaceImport.runtimeStateOf.
@@ -2740,10 +2726,7 @@ static NSString* libraryAbiId(NSString* output)
         // library, read as v1.
         if (json.length)
             {
-            NSDictionary* hdr = [NSJSONSerialization
-                JSONObjectWithData:[json dataUsingEncoding:NSUTF8StringEncoding]
-                           options:0
-                             error:NULL];
+            NSDictionary* hdr = [XTInterfaceImporter rootFromJSON:json];
             NSInteger v = [hdr[@"ifaceVersion"] integerValue]; // absent -> 0
             // v2 since the compact object header (a fourth vtable header
             // word, an 8-byte instance header), v3 since an xc variadic takes
@@ -2912,9 +2895,7 @@ static NSString* libraryAbiId(NSString* output)
         NSMutableArray<NSString*>* takenJsons = [NSMutableArray array];
         if (_takenStd[xtcLibPaths[li].lastPathComponent].count)
             {
-            NSDictionary* troot = [NSJSONSerialization JSONObjectWithData:[json dataUsingEncoding:NSUTF8StringEncoding]
-                                                                  options:0
-                                                                    error:NULL];
+            NSDictionary* troot = [XTInterfaceImporter rootFromJSON:json];
             NSDictionary* bd = [troot[@"bindableDecls"] isKindOfClass:[NSDictionary class]] ? troot[@"bindableDecls"] : nil;
             NSMutableArray<XTASTNode*>* all = [libDecls mutableCopy];
             for (NSString* n in _takenStd[xtcLibPaths[li].lastPathComponent])
@@ -2947,9 +2928,7 @@ static NSString* libraryAbiId(NSString* output)
                 [_objImportNames addObject:g];
                 [_objImportNames addObject:[XTInterfaceImporter globalAbiSymbol:g type:gtypes[g]]];
                 }
-            NSDictionary* oroot = [NSJSONSerialization JSONObjectWithData:[json dataUsingEncoding:NSUTF8StringEncoding]
-                                                                  options:0
-                                                                    error:NULL];
+            NSDictionary* oroot = [XTInterfaceImporter rootFromJSON:json];
             [_objImportNames addObjectsFromArray:[XTInterfaceImporter classLayoutSymbolsFromRoot:oroot].allValues];
             }
         // …and which library declared each class, which a redefinition of it
@@ -3612,8 +3591,7 @@ static NSString* libraryAbiId(NSString* output)
         if (_ownLibs && [_seenLibs containsObject:p] && ![_ownLibs containsObject:p])
             continue;
         NSString* json = [p hasPrefix:@"framework:"] ? nil : [XTInterfaceImporter interfaceJSONFromLibrary:p];
-        NSDictionary* root = json.length ? [NSJSONSerialization JSONObjectWithData:[json dataUsingEncoding:NSUTF8StringEncoding]
-                                                                            options:0 error:NULL] : nil;
+        NSDictionary* root = json.length ? [XTInterfaceImporter rootFromJSON:json] : nil;
         id v = [root isKindOfClass:[NSDictionary class]] ? root[@"pure"] : nil;
         if (!([v isKindOfClass:[NSNumber class]] && [v boolValue]))
             pure = NO;

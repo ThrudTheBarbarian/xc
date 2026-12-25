@@ -242,9 +242,7 @@ static inline BOOL xt_pp_isalpha(unichar c) { return c < 0x80 && isalpha(c); }
     NSString* json = [XTInterfaceImporter interfaceJSONFromLibrary:path];
     if (!json.length)
         return nil;
-    NSDictionary* root = [NSJSONSerialization JSONObjectWithData:[json dataUsingEncoding:NSUTF8StringEncoding]
-                                                         options:0
-                                                           error:NULL];
+    NSDictionary* root = [XTInterfaceImporter rootFromJSON:json];
     NSString* st = [root isKindOfClass:[NSDictionary class]] ? root[@"stdState"] : nil;
     return [st isKindOfClass:[NSString class]] ? st : nil;
     }
@@ -254,9 +252,7 @@ static inline BOOL xt_pp_isalpha(unichar c) { return c < 0x80 && isalpha(c); }
     NSString* json = [XTInterfaceImporter interfaceJSONFromLibrary:path];
     if (!json.length)
         return @[];
-    NSDictionary* root = [NSJSONSerialization JSONObjectWithData:[json dataUsingEncoding:NSUTF8StringEncoding]
-                                                         options:0
-                                                           error:NULL];
+    NSDictionary* root = [XTInterfaceImporter rootFromJSON:json];
     NSArray* a = [root isKindOfClass:[NSDictionary class]] ? root[@"provides"] : nil;
     return [a isKindOfClass:[NSArray class]] ? a : @[];
     }
@@ -1566,9 +1562,7 @@ static NSInteger digitsValue(NSString* s)
     NSString* json = [XTInterfaceImporter interfaceJSONFromLibrary:path];
     if (!json.length)
         return -1;
-    NSDictionary* hdr = [NSJSONSerialization JSONObjectWithData:[json dataUsingEncoding:NSUTF8StringEncoding]
-                                                        options:0
-                                                          error:NULL];
+    NSDictionary* hdr = [XTInterfaceImporter rootFromJSON:json];
     NSInteger v = [hdr isKindOfClass:[NSDictionary class]] ? [hdr[@"ifaceVersion"] integerValue] : 0;
     if (v != 3)
         return v < 1 ? 1 : v;
@@ -1596,9 +1590,7 @@ static NSInteger digitsValue(NSString* s)
     NSString* json = [XTInterfaceImporter interfaceJSONFromLibrary:path];
     if (!json.length)
         return @[];
-    NSDictionary* root = [NSJSONSerialization JSONObjectWithData:[json dataUsingEncoding:NSUTF8StringEncoding]
-                                                         options:0
-                                                           error:NULL];
+    NSDictionary* root = [XTInterfaceImporter rootFromJSON:json];
     NSArray* a = [root isKindOfClass:[NSDictionary class]] ? root[@"stdImports"] : nil;
     return [a isKindOfClass:[NSArray class]] ? a : @[];
     }
@@ -2391,9 +2383,7 @@ static NSInteger digitsValue(NSString* s)
     NSString* json = [XTInterfaceImporter interfaceJSONFromLibrary:path];
     if (!json.length)
         return @[];
-    NSDictionary* root = [NSJSONSerialization JSONObjectWithData:[json dataUsingEncoding:NSUTF8StringEncoding]
-                                                         options:0
-                                                           error:NULL];
+    NSDictionary* root = [XTInterfaceImporter rootFromJSON:json];
     NSArray* a = [root isKindOfClass:[NSDictionary class]] ? root[@"defines"] : nil;
     NSMutableArray* out = [([a isKindOfClass:[NSArray class]] ? a : @[]) mutableCopy];
     // …and those of the files the unit takes from it (#1762). As the port.

@@ -15,6 +15,8 @@ NS_ASSUME_NONNULL_BEGIN
 
 // The `.xtc.iface` JSON embedded in the ELF `.so` at `path`, or nil if the file
 // carries no such section (⇒ it's a C library, not an xtc module).
+// An interface's parsed root, kept by its text (a unit reads one a dozen times).
++ (nullable id)rootFromJSON:(nullable NSString*)json;
 + (nullable NSString*)interfaceJSONFromLibrary:(NSString*)path;
 
 // Reconstruct the declarations described by `json`: register class/protocol/enum

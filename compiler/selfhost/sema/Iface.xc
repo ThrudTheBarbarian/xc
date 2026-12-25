@@ -1237,7 +1237,39 @@ class JsonVal
         }
 
     // The interface JSON of a library file or a bare `.xtc.iface`, or null.
+    // Each library's interface text and parsed root, by path: a unit reads a
+    // library's interface a dozen times (its state, hashes, defines,
+    // declarations…). Kept for one pass over a unit (setRequestedStd clears
+    // them), since one xcc run may build a library and then import it.
+    static Map* _ifaceTexts;
+    static Map* _ifaceRoots;
     static String* ifaceText(String* path)
+        {
+        if (_ifaceTexts == (Map*)0)
+            _ifaceTexts = new Map();
+        String* had = (String*)_ifaceTexts.get((Hashable*)path);
+        if (had != (String*)0)
+            return had;
+        String* text = IfaceImport.ifaceTextRead(path);
+        if (text != (String*)0)
+            _ifaceTexts.set((Hashable*)path, (Object*)text);
+        return text;
+        }
+    // …parsed once: no reader changes it (stdRecordAbi edits a copy).
+    static JsonVal* ifaceRoot(String* path)
+        {
+        if (_ifaceRoots == (Map*)0)
+            _ifaceRoots = new Map();
+        JsonVal* had = (JsonVal*)_ifaceRoots.get((Hashable*)path);
+        if (had != (JsonVal*)0)
+            return had;
+        String* text = IfaceImport.ifaceText(path);
+        JsonVal* root = text == (String*)0 ? (JsonVal*)0 : JsonParser.parse(text);
+        if (root != (JsonVal*)0)
+            _ifaceRoots.set((Hashable*)path, (Object*)root);
+        return root;
+        }
+    static String* ifaceTextRead(String* path)
         {
         String* text = (String*)0;
         String* lower = path.lowercased();
@@ -1266,7 +1298,7 @@ class JsonVal
         String* text = IfaceImport.ifaceText(path);
         if (text == 0)
             return (i64)-1;
-        JsonVal* root = JsonParser.parse(text);
+        JsonVal* root = IfaceImport.ifaceRoot(path);
         if (root == 0 || root.kind() != (u8)5)
             return (i64)-1;
         JsonVal* ver = root.member((u8*)"ifaceVersion");
@@ -1287,7 +1319,7 @@ class JsonVal
         String* text = IfaceImport.ifaceText(path);
         if (text == 0)
             return out;
-        JsonVal* root = JsonParser.parse(text);
+        JsonVal* root = IfaceImport.ifaceRoot(path);
         JsonVal* a = root == (JsonVal*)0 ? (JsonVal*)0 : root.member("stdImports");
         for (u32 i = (u32)0; a != (JsonVal*)0 && i < a.count(); i = i + (u32)1)
             {
@@ -1307,7 +1339,7 @@ class JsonVal
         String* text = IfaceImport.ifaceText(path);
         if (text == 0)
             return (String*)0;
-        JsonVal* root = JsonParser.parse(text);
+        JsonVal* root = IfaceImport.ifaceRoot(path);
         String* ab = root == (JsonVal*)0 ? (String*)0 : root.memberStr((u8*)"abi");
         return ab != (String*)0 && ab.byteLength() > (u32)0 ? String.withString(ab) : (String*)0;
         }
@@ -1320,7 +1352,7 @@ class JsonVal
         String* text = IfaceImport.ifaceText(path);
         if (text == 0)
             return out;
-        JsonVal* root = JsonParser.parse(text);
+        JsonVal* root = IfaceImport.ifaceRoot(path);
         JsonVal* a = root == (JsonVal*)0 ? (JsonVal*)0 : root.member("provides");
         for (u32 i = (u32)0; a != (JsonVal*)0 && i < a.count(); i = i + (u32)1)
             {
@@ -1339,7 +1371,7 @@ class JsonVal
         String* text = IfaceImport.ifaceText(path);
         if (text == 0)
             return out;
-        JsonVal* root = JsonParser.parse(text);
+        JsonVal* root = IfaceImport.ifaceRoot(path);
         JsonVal* a = root == (JsonVal*)0 ? (JsonVal*)0 : root.member("defines");
         for (u32 i = (u32)0; a != (JsonVal*)0 && i < a.count(); i = i + (u32)1)
             {
@@ -1380,7 +1412,7 @@ class JsonVal
         String* text = IfaceImport.ifaceText(path);
         if (text == 0)
             return false;
-        JsonVal* root = JsonParser.parse(text);
+        JsonVal* root = IfaceImport.ifaceRoot(path);
         JsonVal* v = root == (JsonVal*)0 ? (JsonVal*)0 : root.member("pure");
         return v != (JsonVal*)0 && v.asBool();
         }
@@ -1392,7 +1424,7 @@ class JsonVal
         String* text = IfaceImport.ifaceText(path);
         if (text == 0)
             return (String*)0;
-        JsonVal* root = JsonParser.parse(text);
+        JsonVal* root = IfaceImport.ifaceRoot(path);
         JsonVal* v = root == (JsonVal*)0 ? (JsonVal*)0 : root.member("stdState");
         return v == (JsonVal*)0 ? (String*)0 : v.asStr();
         }
@@ -1406,7 +1438,7 @@ class JsonVal
         String* text = IfaceImport.ifaceText(path);
         if (text == 0)
             return (JsonVal*)0;
-        JsonVal* root = JsonParser.parse(text);
+        JsonVal* root = IfaceImport.ifaceRoot(path);
         return root == (JsonVal*)0 ? (JsonVal*)0 : root.member("bindable");
         }
 
@@ -1417,7 +1449,7 @@ class JsonVal
         String* text = IfaceImport.ifaceText(path);
         if (text == 0)
             return (JsonVal*)0;
-        JsonVal* root = JsonParser.parse(text);
+        JsonVal* root = IfaceImport.ifaceRoot(path);
         return root == (JsonVal*)0 ? (JsonVal*)0 : root.member("bindableDecls");
         }
 
@@ -1428,7 +1460,7 @@ class JsonVal
         String* text = IfaceImport.ifaceText(path);
         if (text == 0)
             return out;
-        JsonVal* root = JsonParser.parse(text);
+        JsonVal* root = IfaceImport.ifaceRoot(path);
         JsonVal* a = root == (JsonVal*)0 ? (JsonVal*)0 : root.member("pluginShared");
         for (u32 i = (u32)0; a != (JsonVal*)0 && i < a.count(); i = i + (u32)1)
             if (a.at(i).asStr() != (String*)0)
@@ -1445,7 +1477,7 @@ class JsonVal
         String* text = IfaceImport.ifaceText(path);
         if (st == (String*)0 || text == 0)
             return st;
-        JsonVal* root = JsonParser.parse(text);
+        JsonVal* root = IfaceImport.ifaceRoot(path);
         JsonVal* v = root == (JsonVal*)0 ? (JsonVal*)0 : root.member("pluginSharedState");
         if (v == (JsonVal*)0 || v.asStr() == (String*)0)
             return st;
@@ -1457,7 +1489,7 @@ class JsonVal
         String* text = IfaceImport.ifaceText(path);
         if (text == 0)
             return (JsonVal*)0;
-        JsonVal* root = JsonParser.parse(text);
+        JsonVal* root = IfaceImport.ifaceRoot(path);
         return root == (JsonVal*)0 ? (JsonVal*)0 : root.member("stdHashes");
         }
 
@@ -1470,6 +1502,8 @@ class JsonVal
     static void setRequestedStd(Set* s)
         {
         _requestedStd = s;
+        _ifaceTexts = new Map();
+        _ifaceRoots = new Map();
         _hiddenFiles = new Set();
         // A new unit: no library imported yet (#1810).
         _providedBefore = new Set();
@@ -1795,7 +1829,7 @@ class JsonVal
         String* text = IfaceImport.ifaceText(path);
         if (text == 0)
             return (IfaceImport*)0;
-        JsonVal* root = JsonParser.parse(text);
+        JsonVal* root = IfaceImport.ifaceRoot(path);
         if (root == 0 || root.kind() != (u8)5)
             return (IfaceImport*)0;
         // The interface format version: v2 since the compact object header

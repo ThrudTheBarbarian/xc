@@ -2311,6 +2311,11 @@ class FeOptions
                     // Not one a program compiles from source: it is never taken.
                     if (Preprocessor.keepAsSource(n))
                         continue;
+                    // …and only the standard library's files: not a C
+                    // interface the unit read as source (arm9's
+                    // selfhost-iface/c.xc, whose declarations stand for libc's).
+                    if (pp.stdNameOf(Preprocessor.canonPath(Preprocessor.absPath((String*)sp.get(k)))) == (String*)0)
+                        continue;
                     Set* one = (Set*)byName.get((Hashable*)n);
                     if (one == (Set*)0)
                         {

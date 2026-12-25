@@ -238,6 +238,26 @@ static NSMutableDictionary<NSString*, NSSet<NSString*>*>* sBeforeByIface = nil;
     return nil;
     }
 
+// An interface's parsed root, kept by its text: a unit reads a library's
+// interface a dozen times (its state, hashes, defines, declarations…), and
+// the same text always parses to the same immutable root. As the port's
+// ifaceRoot.
++ (nullable id)rootFromJSON:(nullable NSString*)json
+    {
+    static NSMutableDictionary<NSString*, id>* roots;
+    if (!json.length)
+        return nil;
+    if (!roots)
+        roots = [NSMutableDictionary dictionary];
+    id had = roots[json];
+    if (had)
+        return had == [NSNull null] ? nil : had;
+    NSData* jd = [json dataUsingEncoding:NSUTF8StringEncoding];
+    id root = jd ? [NSJSONSerialization JSONObjectWithData:jd options:0 error:NULL] : nil;
+    roots[[json copy]] = root ?: [NSNull null];
+    return root;
+    }
+
 + (nullable NSString*)interfaceJSONFromLibrary:(NSString*)path
     {
 
@@ -645,8 +665,7 @@ static NSMutableSet<NSString*>* sUnresolved = nil;
 
 + (NSArray<NSString*>*)cImportsFromJSON:(NSString*)json
     {
-    NSData* jd = [json dataUsingEncoding:NSUTF8StringEncoding];
-    NSDictionary* root = jd ? [NSJSONSerialization JSONObjectWithData:jd options:0 error:NULL] : nil;
+    NSDictionary* root = [XTInterfaceImporter rootFromJSON:json];
     if (![root isKindOfClass:[NSDictionary class]])
         return @[];
     NSArray* a = root[@"cImports"];
@@ -655,8 +674,7 @@ static NSMutableSet<NSString*>* sUnresolved = nil;
 
 + (nullable NSString*)classTableFromJSON:(NSString*)json
     {
-    NSData* jd = [json dataUsingEncoding:NSUTF8StringEncoding];
-    NSDictionary* root = jd ? [NSJSONSerialization JSONObjectWithData:jd options:0 error:NULL] : nil;
+    NSDictionary* root = [XTInterfaceImporter rootFromJSON:json];
     if (![root isKindOfClass:[NSDictionary class]])
         return nil;
     NSString* t = root[@"classTable"];
@@ -665,8 +683,7 @@ static NSMutableSet<NSString*>* sUnresolved = nil;
 
 + (nullable NSString*)abiFromJSON:(NSString*)json
     {
-    NSData* jd = [json dataUsingEncoding:NSUTF8StringEncoding];
-    NSDictionary* root = jd ? [NSJSONSerialization JSONObjectWithData:jd options:0 error:NULL] : nil;
+    NSDictionary* root = [XTInterfaceImporter rootFromJSON:json];
     if (![root isKindOfClass:[NSDictionary class]])
         return nil;
     NSString* t = root[@"abi"];
@@ -687,8 +704,7 @@ static void notePure(id e, NSMutableArray<NSString*>* out)
 
 + (NSArray<NSString*>*)pureSymbolsFromJSON:(NSString*)json
     {
-    NSData* jd = [json dataUsingEncoding:NSUTF8StringEncoding];
-    NSDictionary* root = jd ? [NSJSONSerialization JSONObjectWithData:jd options:0 error:NULL] : nil;
+    NSDictionary* root = [XTInterfaceImporter rootFromJSON:json];
     if (![root isKindOfClass:[NSDictionary class]])
         return @[];
     NSSet<NSString*>* hidden = [self hiddenStdIn:root key:json];
@@ -760,8 +776,7 @@ static void noteOwnIdx(id e, NSMutableDictionary<NSString*, NSArray<NSNumber*>*>
 
 + (NSDictionary<NSString*, NSArray<NSNumber*>*>*)ownIndexSymbolsFromJSON:(NSString*)json
     {
-    NSData* jd = [json dataUsingEncoding:NSUTF8StringEncoding];
-    NSDictionary* root = jd ? [NSJSONSerialization JSONObjectWithData:jd options:0 error:NULL] : nil;
+    NSDictionary* root = [XTInterfaceImporter rootFromJSON:json];
     if (![root isKindOfClass:[NSDictionary class]])
         return @{};
     NSSet<NSString*>* hidden = [self hiddenStdIn:root key:json];
@@ -788,8 +803,7 @@ static void noteOwnIdx(id e, NSMutableDictionary<NSString*, NSArray<NSNumber*>*>
 + (NSDictionary<NSString*, NSArray<NSNumber*>*>*)ownIndexNamedFromJSON:(NSString*)json
                                                             summarised:(NSMutableSet<NSString*>*)summarised
     {
-    NSData* jd = [json dataUsingEncoding:NSUTF8StringEncoding];
-    NSDictionary* root = jd ? [NSJSONSerialization JSONObjectWithData:jd options:0 error:NULL] : nil;
+    NSDictionary* root = [XTInterfaceImporter rootFromJSON:json];
     if (![root isKindOfClass:[NSDictionary class]])
         return @{};
     NSSet<NSString*>* hidden = [self hiddenStdIn:root key:json];
@@ -822,8 +836,7 @@ static void noteOwnIdx(id e, NSMutableDictionary<NSString*, NSArray<NSNumber*>*>
 
 + (NSSet<NSString*>*)globalNamesFromJSON:(NSString*)json
     {
-    NSData* jd = [json dataUsingEncoding:NSUTF8StringEncoding];
-    NSDictionary* root = jd ? [NSJSONSerialization JSONObjectWithData:jd options:0 error:NULL] : nil;
+    NSDictionary* root = [XTInterfaceImporter rootFromJSON:json];
     if (![root isKindOfClass:[NSDictionary class]])
         return [NSSet set];
     NSMutableSet<NSString*>* names = [NSMutableSet set];
@@ -1017,8 +1030,7 @@ static void noteOwnIdx(id e, NSMutableDictionary<NSString*, NSArray<NSNumber*>*>
 
 + (void)noteHiddenFromJSON:(NSString*)json library:(NSString*)library
     {
-    NSData* jd = [json dataUsingEncoding:NSUTF8StringEncoding];
-    NSDictionary* root = jd ? [NSJSONSerialization JSONObjectWithData:jd options:0 error:NULL] : nil;
+    NSDictionary* root = [XTInterfaceImporter rootFromJSON:json];
     if (![root isKindOfClass:[NSDictionary class]])
         return;
     NSSet<NSString*>* hidden = [self hiddenStdIn:root key:json];
@@ -1053,8 +1065,7 @@ static BOOL sPluginUnit = NO;
 
 + (NSDictionary*)slotsFromJSON:(NSString*)json
     {
-    NSData* jd = [json dataUsingEncoding:NSUTF8StringEncoding];
-    NSDictionary* root = jd ? [NSJSONSerialization JSONObjectWithData:jd options:0 error:NULL] : nil;
+    NSDictionary* root = [XTInterfaceImporter rootFromJSON:json];
     if (![root isKindOfClass:[NSDictionary class]])
         return @{};
     // Not a hidden class's or protocol's (#1674): a class of the unit's own of
@@ -1112,8 +1123,7 @@ static BOOL sPluginUnit = NO;
 + (NSArray<XTASTNode*>*)declarationsFromJSON:(NSString*)json
                                intoTypeTable:(XTTypeTable*)tt
     {
-    NSData* jd = [json dataUsingEncoding:NSUTF8StringEncoding];
-    NSDictionary* root = jd ? [NSJSONSerialization JSONObjectWithData:jd options:0 error:NULL] : nil;
+    NSDictionary* root = [XTInterfaceImporter rootFromJSON:json];
     if (![root isKindOfClass:[NSDictionary class]])
         return @[];
 
@@ -1384,9 +1394,7 @@ static BOOL sPluginUnit = NO;
 
 + (NSDictionary<NSString*, NSString*>*)globalTypesFromJSON:(NSString*)json
     {
-    NSDictionary* root = [NSJSONSerialization JSONObjectWithData:[json dataUsingEncoding:NSUTF8StringEncoding]
-                                                         options:0
-                                                           error:NULL];
+    NSDictionary* root = [XTInterfaceImporter rootFromJSON:json];
     NSMutableDictionary<NSString*, NSString*>* out = [NSMutableDictionary dictionary];
     if (![root isKindOfClass:[NSDictionary class]] || ![root[@"globalsExported"] boolValue])
         return out;
