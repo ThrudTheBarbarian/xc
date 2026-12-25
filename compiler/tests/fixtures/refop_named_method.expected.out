@@ -1,0 +1,6 @@
+A.release 7
+A.retain 70000
+A.delete 3, seen 3
+A.delete 4, seen 7
+A.release 9
+done

@@ -3900,6 +3900,18 @@ class Sema
                 {
                 typeExpr(n.kid(0));
                 String* t = n.kid(0).ty();
+                // A number is no heap pointer: the operation would read a
+                // count before it (#1902, as the reference refuses it).
+                if (t != 0 && !Types.isPointer(t) && (Types.isInteger(t) || Types.isFloating(t)
+                    || Types.isPack(t) || Types._is(t, "bool")))
+                    {
+                    String* w = String.withCString("`");
+                    w.append(n.op());
+                    w.appendCString("` operand must be a heap pointer, got ");
+                    w.append(t);
+                    _errorAt(w, n);
+                    return;
+                    }
                 String* cls = (t != 0 && Types.isPointer(t)) ? classNameOf(t) : (String*)0;
                 if (cls != 0 && _classes.get((Hashable*)cls) != 0)
                     {

@@ -3693,19 +3693,19 @@ static inline BOOL XTIsPointerSigil(XTTokenType t)
         return [self parseTry];
     case XTTokenDelete:
         {
-        if ([self looksLikeRefopFunctionCall])
+        if ([self looksLikeRefopFunctionCall] || [self refopIsOwnMethod])
             break;
         return [self parseRefOp:XTRefOpDelete];
         }
     case XTTokenRetain:
         {
-        if ([self looksLikeRefopFunctionCall])
+        if ([self looksLikeRefopFunctionCall] || [self refopIsOwnMethod])
             break;
         return [self parseRefOp:XTRefOpRetain];
         }
     case XTTokenRelease:
         {
-        if ([self looksLikeRefopFunctionCall])
+        if ([self looksLikeRefopFunctionCall] || [self refopIsOwnMethod])
             break;
         return [self parseRefOp:XTRefOpRelease];
         }

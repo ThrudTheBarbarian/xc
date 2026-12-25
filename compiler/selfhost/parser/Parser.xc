@@ -187,6 +187,7 @@ class Parser
     Map*    _blkClassIvars; // class -> Set of its own ivar names (capture error)
     Map*    _blkClassParent; // class -> parent class
     Map*    _blkClassMethods; // class -> Set of its method names (bare-call error)
+    Map*    _blkClassRefops;  // class -> Set of `delete`/`retain`/`release` it declares with one parameter (#1902)
     Map*    _blkClassIvarNames; // class -> Set of the ivar names its body declares (blkScanMethods)
     Map*    _blkClassIvarAt; // class -> ivar name -> [its member's first token, its name's, the name] (blkLaterIvarType)
     String* _blkCurClass;   // the class being parsed, or 0
@@ -256,6 +257,7 @@ class Parser
         _blkClassIvars = new Map();
         _blkClassParent = new Map();
         _blkClassMethods = new Map();
+        _blkClassRefops = new Map();
         _blkClassIvarNames = new Map();
         _blkClassIvarAt = new Map();
         _blkCurClass = (String*)0;
@@ -373,6 +375,45 @@ class Parser
         return false;
     }
 
+    // Whether the parameter list whose first token is i tokens ahead (just past
+    // its `(`) declares exactly one parameter: not empty, not `(void)`, and no
+    // comma at its own level.
+    bool blkOneParam(u32 i)
+    {
+        u16 t0 = peek(i).type();
+        if (t0 == (u16)tokRParen) return false;
+        if (t0 == (u16)tokVoid && peek(i + 1).type() == (u16)tokRParen) return false;
+        u32 depth = (u32)1;
+        while (true) {
+            u16 t = peek(i).type();
+            if (t == (u16)tokEOF || t == (u16)tokSemicolon || t == (u16)tokLBrace) return false;
+            if (t == (u16)tokLParen) depth = depth + (u32)1;
+            else if (t == (u16)tokRParen) {
+                depth = depth - (u32)1;
+                if (depth == (u32)0) return true;
+            } else if (t == (u16)tokComma && depth == (u32)1) return false;
+            i = i + (u32)1;
+        }
+        return false;
+    }
+
+    // `release(x);` in a class (or a subclass of one) that declares a method
+    // `release` of one parameter calls that method, as an unqualified call to
+    // any other method would; elsewhere it is the reference operation (#1902).
+    // Likewise `retain` and `delete`.
+    bool refopIsOwnMethod(void)
+    {
+        if (!checkAt((u32)1, (u16)tokLParen)) return false;
+        String* kw = cur().value();
+        String* cls = _blkCurClass;
+        for (u32 hop = (u32)0; cls != (String*)0 && hop <= _blkClassParent.count(); hop = hop + (u32)1) {
+            Set* ro = (Set*)_blkClassRefops.get((Hashable*)cls);
+            if (ro != (Set*)0 && ro.contains((Hashable*)kw)) return true;
+            cls = (String*)_blkClassParent.get((Hashable*)cls);
+        }
+        return false;
+    }
+
     // The method names of the class whose body starts at the current token
     // (just past its `{`), read from the tokens so a method declared after
     // the one being parsed counts too: at the body's own level, a name
@@ -447,6 +488,15 @@ class Parser
                            && prev != (u16)tokDot && prev != (u16)tokColon
                            && peek(i + 1).type() == (u16)tokLParen && !Parser._same(t.value(), "since")) {
                     own.add((Hashable*)String.withString(t.value()));
+                } else if (parens == 0 && !inInit && prev != (u16)tokDot && prev != (u16)tokColon
+                           && (ty == (u16)tokRelease || ty == (u16)tokRetain || ty == (u16)tokDelete)
+                           && peek(i + 1).type() == (u16)tokLParen && blkOneParam(i + 2)) {
+                    Set* ro = (Set*)_blkClassRefops.get((Hashable*)_blkCurClass);
+                    if (ro == (Set*)0) {
+                        ro = new Set();
+                        _blkClassRefops.set((Hashable*)String.withString(_blkCurClass), (Object*)ro);
+                    }
+                    ro.add((Hashable*)String.withString(t.value()));
                 }
                 if (parens == 0 && angles == 0 && !ivInit && ty == tokIdentifier
                     && prev != tokDot && prev != tokColon && prev != tokLess && !isTypeName(t.value())) {
@@ -17400,7 +17450,7 @@ class Parser
             // for an empty argument list or a TOP-LEVEL COMMA inside the
             // parens — so `release (Tracker@)0;` stays a statement, since a
             // cast has neither.
-            if (!looksLikeRefopCall()) {
+            if (!looksLikeRefopCall() && !refopIsOwnMethod()) {
                 // XTRefOp: delete = 0, retain = 1, release = 2 — the numbering
                 // the dump prints.
                 u16 kwType = curType();

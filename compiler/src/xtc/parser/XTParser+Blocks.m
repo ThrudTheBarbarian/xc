@@ -398,6 +398,18 @@ NS_ASSUME_NONNULL_BEGIN
             else if (parens == 0 && ty == XTTokenIdentifier && !inInit && prev != XTTokenDot && prev != XTTokenColon &&
                      [self peekToken:i + 1].type == XTTokenLParen && ![t.value isEqualToString:@"since"])
                 [own addObject:t.value];
+            else if (parens == 0 && !inInit && prev != XTTokenDot && prev != XTTokenColon &&
+                     (ty == XTTokenRelease || ty == XTTokenRetain || ty == XTTokenDelete) &&
+                     [self peekToken:i + 1].type == XTTokenLParen && [self blkOneParamAt:i + 2])
+                {
+                NSMutableDictionary* allRo = self.blkState[@"classRefops"];
+                if (!allRo)
+                    self.blkState[@"classRefops"] = allRo = [NSMutableDictionary dictionary];
+                NSMutableSet* ro = allRo[cls];
+                if (!ro)
+                    allRo[cls] = ro = [NSMutableSet set];
+                [ro addObject:t.value];
+                }
             if (parens == 0 && angles == 0 && !ivInit && ty == XTTokenIdentifier && prev != XTTokenDot &&
                 prev != XTTokenColon && prev != XTTokenLess && ![self.typeTable isTypeName:t.value])
                 {
@@ -412,6 +424,55 @@ NS_ASSUME_NONNULL_BEGIN
             }
         prev = ty;
         }
+    }
+
+// Whether the parameter list whose first token is i tokens ahead (just past its
+// `(`) declares exactly one parameter: not empty, not `(void)`, and no comma at
+// its own level.
+- (BOOL)blkOneParamAt:(NSUInteger)i
+    {
+    XTTokenType t0 = [self peekToken:i].type;
+    if (t0 == XTTokenRParen)
+        return NO;
+    if (t0 == XTTokenVoid && [self peekToken:i + 1].type == XTTokenRParen)
+        return NO;
+    NSUInteger depth = 1;
+    for (;; i++)
+        {
+        XTTokenType t = [self peekToken:i].type;
+        if (t == XTTokenEOF || t == XTTokenSemicolon || t == XTTokenLBrace)
+            return NO;
+        if (t == XTTokenLParen)
+            depth++;
+        else if (t == XTTokenRParen)
+            {
+            if (--depth == 0)
+                return YES;
+            }
+        else if (t == XTTokenComma && depth == 1)
+            return NO;
+        }
+    }
+
+// `release(x);` in a class (or a subclass of one) that declares a method
+// `release` of one parameter calls that method, as an unqualified call to any
+// other method would; elsewhere it is the reference operation (#1902).
+// Likewise `retain` and `delete`.
+- (BOOL)refopIsOwnMethod
+    {
+    if ([self peekToken:1].type != XTTokenLParen)
+        return NO;
+    NSString* kw = [self peekToken:0].value;
+    NSDictionary* all = self.blkState[@"classRefops"];
+    NSDictionary* parents = self.blkState[@"classParents"];
+    NSString* cls = self.blkState[@"curClass"];
+    for (NSUInteger hop = 0; cls && hop <= parents.count; hop++)
+        {
+        if ([all[cls] containsObject:kw])
+            return YES;
+        cls = parents[cls];
+        }
+    return NO;
     }
 
 // An ivar of the class being parsed that the parse has not reached yet: its

@@ -349,6 +349,8 @@ NSString* _Nullable parMinMaxKey(XTASTNode* _Nullable node);
 - (void)blkLeaveClass:(nullable NSString*)saved;
 - (void)blkAddIvarName:(NSString*)name;
 - (void)blkScanMethodNames;
+- (BOOL)blkOneParamAt:(NSUInteger)i;
+- (BOOL)refopIsOwnMethod;
 - (void)blkNoteBareCall:(NSString*)name at:(XTSourceLocation*)loc;
 - (void)blkBareCallCheck:(NSString*)name at:(XTSourceLocation*)loc;
 - (void)blkCaptureError:(NSUInteger)which name:(NSString*)name at:(XTSourceLocation*)loc;
