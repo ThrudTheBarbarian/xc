@@ -54,6 +54,7 @@
 #error "RunLoop: needs threads and a monotonic clock (arm64, android, x86_64 or win64)"
 #endif
 
+#import "Atomic.xc"
 #import "Thread.xc"
 #import "Mutex.xc"
 #import "Cond.xc"
@@ -99,6 +100,7 @@ class Timer
 
 // Created on first use and never released.
 RunLoop* _runloop_main = (RunLoop*)0;
+i32 _runloop_main_state;   // 0 none, 1 being made, 2 made
 
 class RunLoop
     {
@@ -125,12 +127,23 @@ class RunLoop
         }
 
     // The process's main run loop: the one a program runs on its main
-    // thread, and the usual place for workers to deliver to. The first call
-    // should not race another thread's first call.
+    // thread, and the usual place for workers to deliver to. Any thread may
+    // make the first call: a worker's reply can post to it while the main
+    // thread is on its way to run(), and both must get the same loop.
     static RunLoop* main(void)
         {
-        if (_runloop_main == (RunLoop*)0)
+        if (_xt_atomic_load_i32((pointer)&_runloop_main_state) == (i32)2)
+            return _runloop_main;
+        if (_xt_atomic_cas_i32((pointer)&_runloop_main_state, (i32)0, (i32)1) != (i32)0)
+            {
             _runloop_main = new RunLoop();
+            _xt_atomic_store_i32((pointer)&_runloop_main_state, (i32)2);
+            }
+        else
+            {
+            while (_xt_atomic_load_i32((pointer)&_runloop_main_state) != (i32)2)
+                Thread.yield();
+            }
         return _runloop_main;
         }
 

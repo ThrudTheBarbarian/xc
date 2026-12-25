@@ -45,6 +45,11 @@ Everything since 1.1.
 - **A `static` global is private to its module** (#1635). It is no longer
   exported from a library or an object, and a library's interface leaves it
   out. A global another module reads must not be `static`.
+- **`RunLoop.main()` is the same loop whichever thread asks first** (#1912).
+  When another thread made the first call at the same moment as the main
+  thread, each could get a loop of its own, and blocks posted to one were
+  never run by the other: an asynchronous IPC call's reply block, for
+  example, which left the program waiting in `run()`.
 - **`--emit-app` replaces an existing bundle whole** (#1884). Building with
   `-o X.app` when `X.app` already existed failed with `cannot write`. The
   bundle is now built beside its target and swapped in at the end, so a
