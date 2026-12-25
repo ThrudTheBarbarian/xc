@@ -224,6 +224,7 @@ class ParCpuJob : Object
     i32 _pair;          // the parity pieces start on (Par.pairsOf), or -1
     Array* _parts;      // ParChunk@, one per piece
     Array* _next;       // Atomic@ a group: its next piece, from its first
+    ParTrapSlot* _trap; // the lowest divide by zero its pieces met (#1923)
 
     i32 groupStart(i32 g)
         {
@@ -231,7 +232,7 @@ class ParCpuJob : Object
         }
 
     // Lane `me`'s group, then the others' from the next one round.
-    void work(i32 me)
+    void work(i32 me, ParTrapCtx* tc)
         {
         for (i32 d = (i32)0; d < _groups; d = d + (i32)1)
             {
@@ -246,6 +247,8 @@ class ParCpuJob : Object
                 ParChunk* c = (ParChunk*)_parts.get((u32)i);
                 c.lo = Par.cut(_lo, _n, (i64)i, (i64)_pieces, _pair);
                 c.hi = Par.cut(_lo, _n, (i64)(i + (i32)1), (i64)_pieces, _pair);
+                if (tc != (ParTrapCtx*)0)
+                    tc.lo = c.lo;
                 c.run();
                 }
             }
@@ -316,7 +319,11 @@ class ParCpuLane : Object
             if (_quit)
                 return;
             if (_job != (ParCpuJob*)0)
-                _job.work(_index);
+                {
+                ParTrapCtx* tc = ParTrap.enter(_job._trap, false, _done, (Object*)0);
+                _job.work(_index, tc);
+                ParTrap.leave(tc);
+                }
             else
                 {
                 _chunk.lo = _lo;
@@ -491,6 +498,7 @@ class ParCpuLanes
         for (i64 j = (i64)1; j < pieces; j = j + (i64)1)
             job._parts.add((Object*)proto.copyChunk());
         job._groups = k;
+        job._trap = ParTrap.slot(lo);
         job._next = new Array();
         for (i32 g = (i32)0; g < k; g = g + (i32)1)   // group 0's piece 0 is the block's own, run below
             job._next.add((Object*)Atomic.withValue(g == (i32)0 ? (i32)1 : job.groupStart(g)));
@@ -522,10 +530,17 @@ class ParCpuLanes
             }
 #endif
         // Piece 0 on the block itself, then whatever is left.
+        // The calling thread leads: a trap it meets past the first piece waits
+        // for the lanes, whose pieces below it may trap too (#1923).
+        ParLanesWaiter* lw = new ParLanesWaiter();
+        lw.lanes = ls;
+        lw.k = k;
+        ParTrapCtx* tc = ParTrap.enter(job._trap, true, (Atomic*)0, (Object*)lw);
         proto.lo = lo;
         proto.hi = Par.cut(lo, n, (i64)1, pieces, job._pair);
         proto.run();
-        job.work((i32)0);
+        job.work((i32)0, tc);
+        ParTrap.leave(tc);
         for (i32 j = (i32)1; j < k; j = j + (i32)1)
             {
             ParCpuLane* lane = (ParCpuLane*)ls.get((u32)(j - (i32)1));
@@ -540,9 +555,26 @@ class ParCpuLanes
 #endif
         gParLanesBusy = (u32)0;
         ParCpuLanes.lock().unlock();
+        ParTrap.check(job._trap);
         for (u32 j = (u32)1; j < job._parts.count(); j = j + (u32)1)
             proto.merge((ParChunk*)job._parts.get(j));
         return true;
+        }
+    }
+
+// The leader's wait for the lanes of a run, once it has met a trap (#1923).
+class ParLanesWaiter : ParTrapWaiter
+    {
+    Array* lanes;
+    i32 k;
+    void wait(void)
+        {
+        for (i32 j = (i32)1; j < k; j = j + (i32)1)
+            {
+            ParCpuLane* lane = (ParCpuLane*)lanes.get((u32)(j - (i32)1));
+            while (lane._done.load() == (i32)0)
+                Thread.yield();
+            }
         }
     }
 

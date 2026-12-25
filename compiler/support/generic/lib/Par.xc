@@ -20,6 +20,8 @@
 #endif
 #if !(ARCH_6502 || ARCH_m68k || ARCH_wasm32)
 #import "Thread.xc"
+#import "Mutex.xc"
+#import "Atomic.xc"
 #import "PlatformCore.xc"
 #endif
 // A GPU runtime: Metal on macOS (Apple silicon), Vulkan on Linux and Windows,
@@ -1567,6 +1569,200 @@ class ParWarmUp
     }
 #endif
 
+#if !(ARCH_6502 || ARCH_m68k || ARCH_wasm32)
+// A divide by zero in a block on the CPU's threads (#1923). Each lane runs its
+// pieces in order and stops at its first trap, so the trap of the lowest piece
+// that trapped is the one a serial run meets first; the block reports that one,
+// whatever the number of threads. The runtime's _xt_div_zero calls the hook
+// (ParTrap.trapped) first: on a thread that runs a piece it records the trap
+// and stops the thread; elsewhere it returns, and the runtime reports as ever.
+void _xtc_on_div_zero(pointer code, pointer recv);
+void _xt_div_zero(u8* site);
+#if !((ARCH_arm64 && !OS_ios) || ARCH_x86_64)
+i32 _xt_atomic_load_i32(pointer slot);
+#endif
+i32 gParTrapState;           // 0, 1 installing, 2 ready
+Array* gParTrapActive;       // ParTrapCtx@: each thread's part in a run under way
+Mutex* gParTrapLock;         // over both
+Object* gParTrapHook;        // the ParTrapHook the runtime calls
+
+// A chunk of a block on a thread of its own: it says when it has stopped.
+class ParTrapRunner : Object
+    {
+    ParChunk* chunk;
+    ParTrapSlot* slot;
+    Atomic* done;
+    void go(void)
+        {
+        ParTrapCtx* c = ParTrap.enter(slot, false, done, (Object*)0);
+        c.lo = chunk.lo;
+        chunk.run();
+        ParTrap.leave(c);
+        done.store((i32)1);
+        }
+    }
+
+// One run of a block over its range: the lowest trap its pieces met.
+class ParTrapSlot : Object
+    {
+    i64 blockLo;     // the range's first item: a trap there is the first a serial run meets
+    bool have;
+    i64 bestLo;      // the first item of the piece that trapped lowest
+    String* bestSite;
+    }
+
+// A thread's part in a run: the piece it runs, where it waits if it leads.
+class ParTrapCtx : Object
+    {
+    ParTrapSlot* slot;
+    i64 lo;              // the first item of the piece it runs now
+    bool leads;          // the thread that dispatched the block
+    Atomic* done;        // a lane's flag, set when it stops
+    Object* waiter;      // the leader's: waits for the others (ParTrapWaiter)
+    u32 tid;             // its thread (Thread.currentId)
+    }
+
+class ParTrapWaiter : Object
+    {
+    void wait(void)
+        {
+        }
+    }
+
+class ParTrapHook : Object
+    {
+    void trapped(u8* site)
+        {
+        ParTrap.trapped(site);
+        }
+    }
+
+class ParTrap
+    {
+    static void install(void)
+        {
+        if (_xt_atomic_load_i32((pointer)&gParTrapState) == (i32)2)
+            return;
+        if (_xt_atomic_cas_i32((pointer)&gParTrapState, (i32)0, (i32)1) != (i32)0)
+            {
+            gParTrapActive = new Array();
+            gParTrapLock = new Mutex();
+            ParTrapHook* h = new ParTrapHook();
+            gParTrapHook = (Object*)h;
+            callback cb void(u8* site) = &h.trapped;
+            _xtc_on_div_zero((pointer)cb.code, (pointer)cb.recv);
+            _xt_atomic_store_i32((pointer)&gParTrapState, (i32)2);
+            return;
+            }
+        while (_xt_atomic_load_i32((pointer)&gParTrapState) != (i32)2)
+            Thread.yield();
+        }
+
+    static ParTrapSlot* slot(i64 blockLo)
+        {
+        ParTrap.install();
+        ParTrapSlot* s = new ParTrapSlot();
+        s.blockLo = blockLo;
+        return s;
+        }
+
+    // This thread runs pieces of the run `s` from now on.
+    static ParTrapCtx* enter(ParTrapSlot* s, bool leads, Atomic* done, Object* waiter)
+        {
+        ParTrapCtx* c = new ParTrapCtx();
+        c.slot = s;
+        c.lo = s.blockLo;
+        c.leads = leads;
+        c.done = done;
+        c.waiter = waiter;
+        c.tid = Thread.currentId();
+        gParTrapLock.lock();
+        gParTrapActive.add((Object*)c);
+        gParTrapLock.unlock();
+        return c;
+        }
+    static void leave(ParTrapCtx* c)
+        {
+        gParTrapLock.lock();
+        for (u32 i = gParTrapActive.count(); i > (u32)0; i = i - (u32)1)
+            if ((ParTrapCtx*)gParTrapActive.get(i - (u32)1) == c)
+                {
+                gParTrapActive.removeAt(i - (u32)1);
+                break;
+                }
+        gParTrapLock.unlock();
+        }
+    // The innermost part this thread has in a run under way, or 0.
+    static ParTrapCtx* mine(void)
+        {
+        u32 me = Thread.currentId();
+        ParTrapCtx* found = (ParTrapCtx*)0;
+        gParTrapLock.lock();
+        for (u32 i = gParTrapActive.count(); i > (u32)0 && found == (ParTrapCtx*)0; i = i - (u32)1)
+            {
+            ParTrapCtx* c = (ParTrapCtx*)gParTrapActive.get(i - (u32)1);
+            if (c.tid == me)
+                found = c;
+            }
+        gParTrapLock.unlock();
+        return found;
+        }
+
+    static void trapped(u8* site)
+        {
+        if (_xt_atomic_load_i32((pointer)&gParTrapState) != (i32)2)
+            return;
+        ParTrapCtx* c = ParTrap.mine();
+        if (c == (ParTrapCtx*)0)
+            return;
+        ParTrapSlot* s = c.slot;
+        gParTrapLock.lock();
+        if (!s.have || c.lo < s.bestLo)
+            {
+            s.have = true;
+            s.bestLo = c.lo;
+            s.bestSite = String.withCString(site);
+            }
+        gParTrapLock.unlock();
+        if (c.leads)
+            {
+            // A piece below this one may still trap, unless this is the first.
+            if (c.lo != s.blockLo && c.waiter != (Object*)0)
+                ((ParTrapWaiter*)c.waiter).wait();
+            ParTrap.report(s);
+            }
+        // A lane: it is done, and stops here; the leader reports.
+        if (c.done != (Atomic*)0)
+            c.done.store((i32)1);
+        while (true)
+            Thread.sleepMs((u32)1000);
+        }
+
+    // The run's lowest trap, as the runtime reports one: it does not return.
+    static void report(ParTrapSlot* s)
+        {
+        // This thread's parts end, so the runtime's report does not come back here.
+        u32 me = Thread.currentId();
+        gParTrapLock.lock();
+        for (u32 i = gParTrapActive.count(); i > (u32)0; i = i - (u32)1)
+            if (((ParTrapCtx*)gParTrapActive.get(i - (u32)1)).tid == me)
+                gParTrapActive.removeAt(i - (u32)1);
+        String* site = s.bestSite;
+        gParTrapLock.unlock();
+        _xt_div_zero(site.cString());
+        }
+    // After the run: a trap a lane met is reported now.
+    static void check(ParTrapSlot* s)
+        {
+        gParTrapLock.lock();
+        bool have = s.have;
+        gParTrapLock.unlock();
+        if (have)
+            ParTrap.report(s);
+        }
+    }
+#endif
+
 #if ARCH_6502 || ARCH_m68k
 // The 6502 and the m68k have no threads and no devices: every block runs on
 // the calling thread, in one run over its range. This is all of Par there,
@@ -2647,18 +2843,35 @@ class Par
         // block costs k - 1 spawns and its reductions land in proto directly.
         Array* chunks = new Array();
         Array* threads = new Array();
+        Array* runners = new Array();
         i32 pair = Par.pairsOf(proto.gpuSource());
+        // A divide by zero in one of them: the lowest chunk's is reported (#1923).
+        ParTrapSlot* trap = ParTrap.slot(lo);
         for (i32 j = (i32)1; j < k; j = j + (i32)1)
             {
             ParChunk* c = proto.copyChunk();
             c.lo = Par.cut(lo, n, (i64)j, (i64)k, pair);
             c.hi = Par.cut(lo, n, (i64)(j + (i32)1), (i64)k, pair);
             chunks.add((Object*)c);
-            threads.add((Object*)Thread.spawn(&c.go));
+            ParTrapRunner* r = new ParTrapRunner();
+            r.chunk = c;
+            r.slot = trap;
+            r.done = Atomic.withValue((i32)0);
+            runners.add((Object*)r);
+            threads.add((Object*)Thread.spawn(&r.go));
             }
+        // This thread runs the first chunk: a trap there is the first a serial
+        // run meets, and is reported at once.
+        ParTrapCtx* tc = ParTrap.enter(trap, true, (Atomic*)0, (Object*)0);
         proto.lo = lo;
         proto.hi = Par.cut(lo, n, (i64)1, (i64)k, pair);
         proto.run();
+        ParTrap.leave(tc);
+        // A chunk that trapped has stopped without ending its thread.
+        for (u32 j = (u32)0; j < runners.count(); j = j + (u32)1)
+            while (((ParTrapRunner*)runners.get(j)).done.load() == (i32)0)
+                Thread.yield();
+        ParTrap.check(trap);
         for (u32 j = (u32)0; j < threads.count(); j = j + (u32)1)
             ((Thread*)threads.get(j)).join();
         for (u32 j = (u32)0; j < chunks.count(); j = j + (u32)1)

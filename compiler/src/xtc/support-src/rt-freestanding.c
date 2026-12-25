@@ -3205,8 +3205,16 @@ void _xt_exit(int32_t code);
 // reports it, re-entering here on the same thread, and the process ends
 // there). Any other thread that reports meanwhile, as the other lanes of a
 // par block on the CPU do, waits for the process to end. As rt.c.
+// The par runtime's hook (#1923): a lane of a CPU block that divides by zero
+// records its site there and stops, and the block reports the trap a serial
+// run meets first. It returns at once on a thread that runs no block.
+static void* xt_dz_hook_code;
+static void* xt_dz_hook_recv;
 void _xt_div_zero(const char* site)
     {
+    void* h = xt_dz_hook_code;
+    if (h)
+        ((void (*)(void*, const char*))h)(xt_dz_hook_recv, site);
     static uint32_t owner;
     uint32_t me = _xt_thread_self_id() + 1u, was = 0;
     if (!__atomic_compare_exchange_n(&owner, &was, me, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST) && was != me)
@@ -3255,4 +3263,12 @@ void _xtc_simd_unregister(void* p)
             _xtc_simd_free_hook(p, (unsigned long)s);
         }
     xt_simd_unreg((uint8_t*)p);
+    }
+
+// The divide-by-zero hook's setter (#1923), for the par runtime, which is xc.
+// At the end of the file, so adding it renumbers none of the code above.
+void _xtc_on_div_zero(void* code, void* recv)
+    {
+    xt_dz_hook_recv = recv;
+    xt_dz_hook_code = code;
     }

@@ -871,7 +871,11 @@ void _xt_simd_select(void **table, uint32_t n){
    block on the CPU do, waits for the process to end. */
 uint32_t _xt_thread_self_id(void);
 static uint32_t xt_dz_owner;
-void _xt_div_zero(const char *site){uint32_t me=_xt_thread_self_id()+1u,was=0;if(!__atomic_compare_exchange_n(&xt_dz_owner,&was,me,0,__ATOMIC_SEQ_CST,__ATOMIC_SEQ_CST)&&was!=me){for(;;)usleep(100000);}if(was==0)xt_exit_drain();fflush(NULL);fprintf(stderr,"xcc: %s: integer division by zero\n",site);_exit(70);}
+/* The par runtime's hook (#1923): a lane of a CPU block that divides by zero
+   records its site there and stops, and the block reports the trap a serial
+   run meets first. It returns at once on a thread that runs no block. */
+static void *xt_dz_hook_code,*xt_dz_hook_recv;
+void _xt_div_zero(const char *site){{void*h=xt_dz_hook_code;if(h)((void(*)(void*,const char*))h)(xt_dz_hook_recv,site);}uint32_t me=_xt_thread_self_id()+1u,was=0;if(!__atomic_compare_exchange_n(&xt_dz_owner,&was,me,0,__ATOMIC_SEQ_CST,__ATOMIC_SEQ_CST)&&was!=me){for(;;)usleep(100000);}if(was==0)xt_exit_drain();fflush(NULL);fprintf(stderr,"xcc: %s: integer division by zero\n",site);_exit(70);}
 
 /* The free hook's setter (see _xtc_simd_free_hook), for a runtime written in
    xc. At the end of the file, so adding it renumbers none of the code above. */
@@ -884,3 +888,7 @@ void _xtc_simd_set_free_hook(void (*f)(void *payload,unsigned long bytes)){_xtc_
 void _xtc_simd_unregister(void *p){if(!p)return;_xtc_simd_unwatch(p);
     if(_xtc_simd_free_hook){long s=_xtc_simd_span(p);if(s>0)_xtc_simd_free_hook(p,(unsigned long)s);}
     xt_simd_unreg((uint8_t*)p);}
+
+/* The divide-by-zero hook's setter (#1923), for the par runtime, which is xc.
+   At the end of the file, so adding it renumbers none of the code above. */
+void _xtc_on_div_zero(void *code,void *recv){xt_dz_hook_recv=recv;xt_dz_hook_code=code;}
