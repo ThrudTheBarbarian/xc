@@ -30,6 +30,10 @@ case "$(uname -s)-$(uname -m)" in
 esac
 L=$(mktemp -d /tmp/plugloop.XXXX)
 trap 'rm -rf "$L"' EXIT
+# The win64 and x86-64 Linux legs' libRuntime: this tree's, or one built for
+# the test when the tree holds only the host's row, as a gate tree does.
+ROOT=$PWD; BIN="$ROOT/bin/$PLAT"; TMP=$L
+. tests/crossmod/row-home.sh
 T=tests/bundle
 fail=0
 bad() { echo "FAIL  $*"; fail=$((fail+1)); }
@@ -116,13 +120,13 @@ fi
 xbuild() {  # <dir> <arch> <ext> <host xcc> [plugin flags]
     local d=$1 a=$2 e=$3 hc=$4 rt; shift 4
     mkdir -p "$d"
-    "$XC" -H . "$@" -A $a --bundle "$d/p" --bundle-key "$L/key" --bundle-version 1.0 --publisher Example \
+    "$XC" -H "$(homefor $a)" "$@" -A $a --bundle "$d/p" --bundle-key "$L/key" --bundle-version 1.0 --publisher Example \
         -o "$d/p.$e" "$T/plugloop-plugin.xc" > "$d/p.err" 2>&1 \
         || { bad "$a $(basename "$d"): the plugin did not build"; sed 's/^/        /' "$d/p.err" | head -3; return 1; }
-    local h=(); [ "$hc" = "$XC" ] && h=(-H .)
+    local h=(); [ "$hc" = "$XC" ] && h=(-H "$(homefor $a)")
     "$hc" -q "${h[@]}" -A $a -o "$d/host" "$T/plugloop-host.xc" 2> "$d/host.err" \
         || { bad "$a $(basename "$d"): the host did not build"; sed 's/^/        /' "$d/host.err" | head -3; return 1; }
-    if [ "$hc" = "$XC" ]; then rt=support/runtime-lib/$ROW
+    if [ "$hc" = "$XC" ]; then rt=$(dirname "$(rowlib $a)")
     else rt="$(dirname "$(dirname "$hc")")/lib/xc/runtime-lib/$ROW"; fi
     cp "$rt"/libRuntime*.$e "$d/" 2>/dev/null
     return 0
@@ -143,8 +147,8 @@ xcheck() {  # <dir> <runner> <want> <label>
 }
 xleg() {  # <arch> <ext> <runner> <where>
     local a=$1 e=$2 r=$3 w=$4 before
-    if [ ! -f "support/runtime-lib/$ROW/libRuntime.$e" ]; then
-        echo "SKIP  $a: this tree has no $ROW libRuntime"; return
+    if ! rowok $a; then
+        echo "SKIP  $a: this host cannot build the $ROW libRuntime"; return
     fi
     before=$fail
     xbuild "$L/$a-new" $a $e "$XC" && xcheck "$L/$a-new" $r "$SHARED" "$a new"

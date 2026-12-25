@@ -37,10 +37,15 @@ case "$(uname -s)-$(uname -m)" in
 esac
 L=$(mktemp -d /tmp/plugshare.XXXX)
 trap 'rm -rf "$L"' EXIT
+# The win64 and x86-64 Linux legs' libRuntime: this tree's, or one built for
+# the test when the tree holds only the host's row, as a gate tree does.
+ROOT=$PWD; BIN="$ROOT/bin/$PLAT"; TMP=$L
+. tests/crossmod/row-home.sh
 T=tests/bundle
 fail=0
 bad() { echo "FAIL  $*"; fail=$((fail+1)); }
 home() { [ "$1" = "$XC" ] && echo -H .; }
+homeA() { [ "$1" = "$XC" ] && echo -H "$(homefor "$2")"; }  # <xcc> <arch>
 v=$(basename "$(dirname "$(dirname "$OLDXCC")")")
 
 # plugin <dir> <a|b> <xcc> [flags]; host <dir> <xcc> [flags]
@@ -126,15 +131,15 @@ if command -v wine > /dev/null 2>&1; then
     export WINEPREFIX="${WINEPREFIX:-$HOME/.wine-gates}" WINEDLLOVERRIDES="winedbg.exe=d"
     wplugin() {
         local d=$1 p=$2 cc=$3; shift 3
-        "$cc" $(home "$cc") "$@" -A win64 --bundle "$d/p$p" --bundle-key "$L/key" --bundle-version 1.0 \
+        "$cc" $(homeA "$cc" win64) "$@" -A win64 --bundle "$d/p$p" --bundle-key "$L/key" --bundle-version 1.0 \
             --publisher Example -o "$d/p$p.dll" "$T/plugshare-$p.xc" > "$d/p$p.err" 2>&1 \
             || { bad "win64 $(basename "$d"): plugin $p did not build"; sed 's/^/        /' "$d/p$p.err" | head -3; return 1; }
     }
     whost() {
         local d=$1 cc=$2 rt
-        "$cc" -q $(home "$cc") -A win64 -o "$d/host.exe" "$T/plugshare-host.xc" 2> "$d/host.err" \
+        "$cc" -q $(homeA "$cc" win64) -A win64 -o "$d/host.exe" "$T/plugshare-host.xc" 2> "$d/host.err" \
             || { bad "win64 $(basename "$d"): the host did not build"; sed 's/^/        /' "$d/host.err" | head -3; return 1; }
-        if [ "$cc" = "$XC" ]; then rt=support/runtime-lib/x86_64-windows/libRuntime.dll
+        if [ "$cc" = "$XC" ]; then rt=$(rowlib win64)
         else rt="$(dirname "$(dirname "$cc")")/lib/xc/runtime-lib/x86_64-windows/libRuntime.dll"; fi
         [ -f "$rt" ] && cp "$rt" "$d/"
         return 0
@@ -145,8 +150,8 @@ if command -v wine > /dev/null 2>&1; then
                wine ./host.exe "Z:$L/$1/pa" "Z:$L/$1/pb" 2>/dev/null | tr -d '\r' )
         [ "$got" = "$2" ] || { bad "win64 $1:"; echo "$got" | sed 's/^/        /'; }
     }
-    if [ ! -f support/runtime-lib/x86_64-windows/libRuntime.dll ]; then
-        echo "SKIP  win64: this tree has no win64 libRuntime"
+    if ! rowok win64; then
+        echo "SKIP  win64: this host cannot build the win64 libRuntime"
     else
         before=$fail; d="$L/w-new"; mkdir -p "$d"
         if wplugin "$d" a "$XC" && wplugin "$d" b "$XC" && whost "$d" "$XC"; then
@@ -177,15 +182,15 @@ HOST=${XTC_X86_HOST:-${XTC_LINUX_HOST:-}}
 if [ -n "$HOST" ] && ssh -o BatchMode=yes -o ConnectTimeout=5 "$HOST" true </dev/null 2>/dev/null; then
     xplugin() {
         local d=$1 p=$2 cc=$3; shift 3
-        "$cc" $(home "$cc") "$@" -A x86_64 --bundle "$d/p$p" --bundle-key "$L/key" --bundle-version 1.0 \
+        "$cc" $(homeA "$cc" x86_64) "$@" -A x86_64 --bundle "$d/p$p" --bundle-key "$L/key" --bundle-version 1.0 \
             --publisher Example -o "$d/p$p.so" "$T/plugshare-$p.xc" > "$d/p$p.err" 2>&1 \
             || { bad "x86_64 $(basename "$d"): plugin $p did not build"; sed 's/^/        /' "$d/p$p.err" | head -3; return 1; }
     }
     xhost() {
         local d=$1 cc=$2 rt
-        "$cc" -q $(home "$cc") -A x86_64 -o "$d/host" "$T/plugshare-host.xc" 2> "$d/host.err" \
+        "$cc" -q $(homeA "$cc" x86_64) -A x86_64 -o "$d/host" "$T/plugshare-host.xc" 2> "$d/host.err" \
             || { bad "x86_64 $(basename "$d"): the host did not build"; sed 's/^/        /' "$d/host.err" | head -3; return 1; }
-        if [ "$cc" = "$XC" ]; then rt=support/runtime-lib/x86_64-linux
+        if [ "$cc" = "$XC" ]; then rt=$(dirname "$(rowlib x86_64)")
         else rt="$(dirname "$(dirname "$cc")")/lib/xc/runtime-lib/x86_64-linux"; fi
         cp "$rt"/libRuntime*.so "$d/" 2>/dev/null
         return 0
@@ -197,8 +202,8 @@ if [ -n "$HOST" ] && ssh -o BatchMode=yes -o ConnectTimeout=5 "$HOST" true </dev
         got=$(ssh "$HOST" "cd $rd && XCC_PLUGIN_STORE=$rd/store LD_LIBRARY_PATH=. ./host $rd/pa $rd/pb 2>&1; rm -rf $rd" </dev/null)
         [ "$got" = "$2" ] || { bad "x86_64 $1:"; echo "$got" | sed 's/^/        /'; }
     }
-    if [ ! -f support/runtime-lib/x86_64-linux/libRuntime.so ]; then
-        echo "SKIP  x86_64: this tree has no x86-64 Linux libRuntime"
+    if ! rowok x86_64; then
+        echo "SKIP  x86_64: this host cannot build the x86-64 Linux libRuntime"
     else
         before=$fail; d="$L/x-new"; mkdir -p "$d"
         if xplugin "$d" a "$XC" && xplugin "$d" b "$XC" && xhost "$d" "$XC"; then
