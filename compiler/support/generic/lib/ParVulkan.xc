@@ -2237,6 +2237,49 @@ class ParVulkan
                         break;
                         }
                 }
+        // Then a block kept in a slot this run binds to something else, and
+        // bound nowhere by this run, is set aside to a spare slot, its buffer
+        // with it, rather than copied back (#1909): a chain whose blocks bind
+        // two kept arrays at each other's places (the first's output where
+        // the second binds its input) fetched one and sent it again every
+        // round, and Vulkan's chain of two sliced blocks ran 3.7 times the
+        // plain form's time. The spare slot is chosen as a clean copy's is.
+        if (gParVkOwner != (Object*)0)
+            for (u32 i = (u32)1; i < nb; i = i + (u32)1)
+                {
+                pointer kept = ParDevice.residentIn(gParVkOwner, i);
+                pointer want = i <= l.nbuf ? *(pointer*)(obj + l.bufOff[i - (u32)1]) : (pointer)0;
+                if (kept == (pointer)0 || kept == want)
+                    continue;
+                bool bound = false;
+                for (u32 q = (u32)0; q < l.nbuf; q = q + (u32)1)
+                    if (*(pointer*)(obj + l.bufOff[q]) == kept)
+                        bound = true;
+                if (bound)
+                    continue;
+                u32 to = (u32)49;
+                u32 empty = (u32)49;
+                for (u32 j = nb; j < (u32)49 && to == (u32)49; j = j + (u32)1)
+                    {
+                    if (ParDevice.residentIn(gParVkOwner, j) != (pointer)0)
+                        continue;
+                    pointer y = gParVkUpHost[j];
+                    if (y != (pointer)0 && gParVkUpGen[j] != (i64)-1 && gParVkUpGen[j] == ParDevice.generation(y))
+                        continue;
+                    if (gParVkCap[j] >= sizes[i])
+                        to = j;
+                    else if (empty == (u32)49)
+                        empty = j;
+                    }
+                if (to == (u32)49)
+                    to = empty;
+                if (to < (u32)49)
+                    {
+                    ParVulkan.swapSlots(i, to);
+                    if (ParDevice.reporting())
+                        Log.info("par: a block kept on the GPU set aside from binding %u to %u", i, to);
+                    }
+                }
         if (gParVkOwner != (Object*)0)
             for (u32 i = (u32)0; i < nb; i = i + (u32)1)
                 {
