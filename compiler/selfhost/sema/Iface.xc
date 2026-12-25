@@ -689,7 +689,7 @@ class JsonVal
             if (!exported)
                 continue;
             Node* vd = Node.withName((u16)nkVariableDecl, nm);
-            vd.setOp(String.withString(g.memberStr((u8*)"type")));
+            vd.setOp(String.withString(IfaceImport.spellingOf(g)));
             vd.addFlag((u32)NF_EXTERN);
             vd.addFlag((u32)NF_EXTERNAL);
             _decls.add((Object*)vd);
@@ -1592,6 +1592,24 @@ class JsonVal
 
     // Each run of letters, digits and `_` in a type's spelling that does not
     // start with a digit.
+    // A record's type: its full spelling where the interface gives one
+    // (#1668), else the erased `type`. As the reference.
+    static String* spellingOf(JsonVal* r)
+        {
+        String* g = r.memberStr((u8*)"generic");
+        return g != (String*)0 ? g : r.memberStr((u8*)"type");
+        }
+
+    // A record's returns: `genericReturns` where given, one per return.
+    static JsonVal* returnsOf(JsonVal* r)
+        {
+        JsonVal* rets = r.member((u8*)"returns");
+        JsonVal* g = r.member((u8*)"genericReturns");
+        if (g != (JsonVal*)0 && rets != (JsonVal*)0 && g.kind() == (u8)4 && g.count() == rets.count())
+            return g;
+        return rets;
+        }
+
     static void identifiers(String* s, Array* out)
         {
         u32 n = s.byteLength();
@@ -1800,7 +1818,7 @@ class JsonVal
     Node* methodNode(JsonVal* m)
         {
         Node* md = Node.withName((u16)nkMethodDecl, m.memberStr((u8*)"name"));
-        JsonVal* rets = m.member((u8*)"returns");
+        JsonVal* rets = IfaceImport.returnsOf(m);
         String* rt = (rets != 0 && rets.count() > (u32)0)
                          ? rets.at((u32)0).asStr()
                          : String.withCString("void");
@@ -1844,7 +1862,7 @@ class JsonVal
                 String* pn = p.memberStr((u8*)"name");
                 Node* pd = Node.withName((u16)nkParam,
                                          (pn == 0 || pn.byteLength() == (u32)0) ? String.withCString("-") : pn);
-                pd.setOp(String.withString(p.memberStr((u8*)"type")));
+                pd.setOp(String.withString(IfaceImport.spellingOf(p)));
                 if (p.memberBool((u8*)"secret"))   // `secret:` (#1605)
                     pd.addSrc((u32)SRC_SECRET);
                 md.add(pd);
@@ -1894,7 +1912,7 @@ class JsonVal
                     {
                     JsonVal* v = ivs.at(j);
                     Node* vd = Node.withName((u16)nkVariableDecl, v.memberStr((u8*)"name"));
-                    vd.setOp(String.withString(v.memberStr((u8*)"type")));
+                    vd.setOp(String.withString(IfaceImport.spellingOf(v)));
                     vd.addFlag((u32)NF_EXTERNAL);
                     cd.add(vd);
                     }
@@ -2047,7 +2065,7 @@ class JsonVal
             if (hides(f, (u8*)"name"))
                 continue;
             Node* fd = Node.withName((u16)nkFunctionDecl, f.memberStr((u8*)"name"));
-            JsonVal* rets = f.member((u8*)"returns");
+            JsonVal* rets = IfaceImport.returnsOf(f);
             String* rt = (rets != 0 && rets.count() > (u32)0)
                              ? rets.at((u32)0).asStr()
                              : String.withCString("void");
@@ -2075,7 +2093,7 @@ class JsonVal
                     String* pn = p.memberStr((u8*)"name");
                     Node* pd = Node.withName((u16)nkParam,
                                              (pn == 0 || pn.byteLength() == (u32)0) ? String.withCString("-") : pn);
-                    pd.setOp(String.withString(p.memberStr((u8*)"type")));
+                    pd.setOp(String.withString(IfaceImport.spellingOf(p)));
                     if (p.memberBool((u8*)"secret"))   // `secret:` (#1605)
                         pd.addSrc((u32)SRC_SECRET);
                     fd.add(pd);

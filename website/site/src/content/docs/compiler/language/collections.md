@@ -21,6 +21,14 @@ every element type, so an instantiation adds no code. The element type is a
 static check, with no template expansion. On the 6502 a separate container per
 instantiation would not fit.
 
+A library's interface keeps the type arguments. A client of a library that
+declares `Array<String>* names(...)` gets `String*` elements with no cast, and
+the same errors for the wrong element, as a build from source. The exception is
+an element type that the library's interface does not name anywhere else, such
+as another library's class that appears only inside a type argument. The
+client sees that collection with its argument erased (`Array*`), so a client
+that does not import that other library still builds.
+
 ## Declaring and constructing
 
 The element type goes on the *declaration*. `new Array()` needs no type argument

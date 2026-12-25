@@ -181,7 +181,9 @@ static NSString* stdSourcesRefusal(NSString* lib, NSDictionary* root, NSArray<NS
 // A standard-library file's record as a library's `bindable` holds it
 // ({classes, protocols}), less what is not its ABI: the flags that say how a
 // module uses a class (`instantiated`, `dealloc`), as a client's use differs
-// from the library's, and the parameters' names. A copy, parsed back from
+// from the library's, the parameters' names, and the full spellings of typed
+// collections (#1668), erased at run time and pruned differently in a library's
+// interface and a client's own record. A copy, parsed back from
 // canonical JSON, so two records compare as their text does (#1762). As the
 // port's stdRecordAbi.
 static NSDictionary* stdRecordAbi(id rec)
@@ -199,13 +201,19 @@ static NSDictionary* stdRecordAbi(id rec)
             if (![c isKindOfClass:[NSMutableDictionary class]])
                 continue;
             [c removeObjectsForKeys:@[ @"instantiated", @"dealloc" ]];
+            NSArray* ivs = [c[@"ivars"] isKindOfClass:[NSArray class]] ? c[@"ivars"] : @[];
+            for (NSMutableDictionary* v in ivs)
+                if ([v isKindOfClass:[NSMutableDictionary class]])
+                    [v removeObjectForKey:@"generic"];
             NSArray* ms = [c[@"methods"] isKindOfClass:[NSArray class]] ? c[@"methods"] : @[];
             for (NSMutableDictionary* m in ms)
                 {
+                if ([m isKindOfClass:[NSMutableDictionary class]])
+                    [m removeObjectForKey:@"genericReturns"];
                 NSArray* ps = [m isKindOfClass:[NSDictionary class]] && [m[@"params"] isKindOfClass:[NSArray class]] ? m[@"params"] : @[];
                 for (NSMutableDictionary* p in ps)
                     if ([p isKindOfClass:[NSMutableDictionary class]])
-                        [p removeObjectForKey:@"name"];
+                        [p removeObjectsForKeys:@[ @"name", @"generic" ]];
                 }
             }
         }

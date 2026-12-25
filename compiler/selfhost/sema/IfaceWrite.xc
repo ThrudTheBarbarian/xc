@@ -371,6 +371,153 @@ class IfaceWrite
         return IfaceWrite.erased(t);
     }
 
+    // The full spelling of a typed collection (#1668), `Array<String>*`, as
+    // `generic` beside the erased `type`: null where nothing in it is one (an
+    // array of them has none, as in the reference). As the reference.
+    static String* fullTy(Node* n)
+    {
+        String* t = n == (Node*)0 ? (String*)0 : n.op();
+        if (t == (String*)0 || t.indexOfByte((u8)'<') == String.notFound()) return (String*)0;
+        if (t.byteLength() > (u32)0 && t.byteAt(t.byteLength() - (u32)1) == (u8)']') return (String*)0;
+        return t;
+    }
+
+    // ── Full spellings pruned (#1668) ────────────────────────────────────
+    // The names an interface already makes its clients resolve: those in
+    // every erased type it writes (`type`, `parent`, `target`, `sender`,
+    // `returns`, a class's `protocols`), and the types it declares (the
+    // `name` of each record in its top-level `classes`, `protocols`, `enums`,
+    // `structs`, `typedefs` and `blocks`). As the reference.
+    static void genericNamesIn(JsonVal* v, Set* out)
+    {
+        if (v == (JsonVal*)0) return;
+        if (v.kind() == (u8)4) {
+            for (u32 i = (u32)0; i < v.count(); i = i + (u32)1) IfaceWrite.genericNamesIn(v.at(i), out);
+            return;
+        }
+        if (v.kind() != (u8)5) return;
+        for (u32 i = (u32)0; i < v._keys.count(); i = i + (u32)1) {
+            String* k = (String*)v._keys.get(i);
+            JsonVal* e = (JsonVal*)v._items.get(i);
+            if (k.equals(String.withCString("type")) || k.equals(String.withCString("parent"))
+                || k.equals(String.withCString("target")) || k.equals(String.withCString("sender"))) {
+                if (e.kind() == (u8)3) IfaceWrite.identsInto(e.asStr(), out);
+            } else if (k.equals(String.withCString("returns")) || k.equals(String.withCString("protocols"))) {
+                for (u32 j = (u32)0; e.kind() == (u8)4 && j < e.count(); j = j + (u32)1) {
+                    if (e.at(j).kind() == (u8)3) IfaceWrite.identsInto(e.at(j).asStr(), out);
+                    else IfaceWrite.genericNamesIn(e.at(j), out);
+                }
+            } else if (!k.equals(String.withCString("generic")) && !k.equals(String.withCString("genericReturns"))) {
+                IfaceWrite.genericNamesIn(e, out);
+            }
+        }
+    }
+
+    static void identsInto(String* s, Set* out)
+    {
+        Array* ids = new Array();
+        IfaceImport.identifiers(s, ids);
+        for (u32 i = (u32)0; i < ids.count(); i = i + (u32)1) out.add((Hashable*)ids.get(i));
+    }
+
+    static bool genericKnown(String* s, Set* names)
+    {
+        Array* ids = new Array();
+        IfaceImport.identifiers(s, ids);
+        for (u32 i = (u32)0; i < ids.count(); i = i + (u32)1)
+            if (!names.contains((Hashable*)ids.get(i))) return false;
+        return true;
+    }
+
+    // Each full spelling kept only where every name in it is one of `names`;
+    // elsewhere the erased spelling stands.
+    static void genericPrune(JsonVal* v, Set* names)
+    {
+        if (v == (JsonVal*)0) return;
+        if (v.kind() == (u8)4) {
+            for (u32 i = (u32)0; i < v.count(); i = i + (u32)1) IfaceWrite.genericPrune(v.at(i), names);
+            return;
+        }
+        if (v.kind() != (u8)5) return;
+        JsonVal* g = v.member((u8*)"generic");
+        if (g != (JsonVal*)0 && (g.kind() != (u8)3 || !IfaceWrite.genericKnown(g.asStr(), names)))
+            v.removeMember((u8*)"generic");
+        JsonVal* gr = v.member((u8*)"genericReturns");
+        if (gr != (JsonVal*)0) {
+            JsonVal* rets = v.member((u8*)"returns");
+            bool differs = false;
+            if (gr.kind() == (u8)4 && rets != (JsonVal*)0 && rets.kind() == (u8)4 && rets.count() == gr.count()) {
+                for (u32 i = (u32)0; i < gr.count(); i = i + (u32)1) {
+                    JsonVal* x = gr.at(i);
+                    if (x.kind() != (u8)3 || !IfaceWrite.genericKnown(x.asStr(), names))
+                        gr._items.replaceAt(i, (Object*)rets.at(i));
+                    JsonVal* y = gr.at(i);
+                    if (y.kind() != (u8)3 || rets.at(i).kind() != (u8)3 || !y.asStr().equals(rets.at(i).asStr()))
+                        differs = true;
+                }
+            }
+            if (!differs) v.removeMember((u8*)"genericReturns");
+        }
+        for (u32 i = (u32)0; i < v._items.count(); i = i + (u32)1)
+            IfaceWrite.genericPrune((JsonVal*)v._items.get(i), names);
+    }
+
+    // The interface pruned to the names it already makes a client resolve, as
+    // canonical JSON (#1668). As the reference.
+    static String* genericPrunedCanonical(String* json)
+    {
+        JsonVal* root = JsonParser.parse(json);
+        if (root == (JsonVal*)0 || root.kind() != (u8)5) return JsonVal.canonical(json);
+        Set* names = new Set();
+        IfaceWrite.genericNamesIn(root, names);
+        u8* lists[6] = { "classes", "protocols", "enums", "structs", "typedefs", "blocks" };
+        for (u32 l = (u32)0; l < (u32)6; l = l + (u32)1) {
+            JsonVal* rs = root.member(lists[l]);
+            for (u32 i = (u32)0; rs != (JsonVal*)0 && rs.kind() == (u8)4 && i < rs.count(); i = i + (u32)1) {
+                String* n = rs.at(i).memberStr((u8*)"name");
+                if (n != (String*)0) names.add((Hashable*)n);
+            }
+        }
+        IfaceWrite.genericPrune(root, names);
+        String* out = new String();
+        root.write(out);
+        return out;
+    }
+
+    // `"generic": "<full>", ` where there is one.
+    static void genericKv(String* out, Node* n)
+    {
+        String* g = IfaceWrite.fullTy(n);
+        if (g != (String*)0)
+            IfaceWrite.kv(out, "generic", g, true);
+    }
+
+    // `"genericReturns": [...], ` beside `returns` (#1668): every return's
+    // full spelling, where one of them is a typed collection. Split as
+    // returnsList splits, and at `<` depth too. As the reference.
+    static void genericReturns(String* out, Node* d)
+    {
+        String* t = d == (Node*)0 ? (String*)0 : d.op();
+        if (t == (String*)0 || t.indexOfByte((u8)'<') == String.notFound()) return;
+        t = IfaceWrite.esc(t);
+        out.appendCString("\"genericReturns\": [");
+        u32 depth = (u32)0;
+        u32 start = (u32)0;
+        bool first = true;
+        for (u32 i = (u32)0; i <= t.byteLength(); i = i + (u32)1) {
+            bool end = (i == t.byteLength());
+            u8 c = end ? (u8)',' : t.byteAt(i);
+            if (!end && (c == (u8)'(' || c == (u8)'[' || c == (u8)'<')) depth = depth + (u32)1;
+            else if (!end && (c == (u8)')' || c == (u8)']' || c == (u8)'>') && depth > (u32)0) depth = depth - (u32)1;
+            if (c != (u8)',' || depth != (u32)0) continue;
+            if (!first) out.appendCString(", ");
+            first = false;
+            out.appendFormat("\"%s\"", t.substringBytes(start, i - start).cString());
+            start = i + (u32)1;
+        }
+        out.appendCString("], ");
+    }
+
     // A typed collection is ERASED: `Array<String>*` is an `Array*` at run
     // time and in every symbol, and the reference publishes the erased
     // spelling. The port published the generic one, so a client read a type
@@ -453,6 +600,7 @@ class IfaceWrite
         if (m.opShape() != (String*)0 && m.opPrec() != (String*)0 && m.opPrec().byteLength() > (u32)0
             && m.opPrec().byteAt((u32)0) != (u8)'?')
             IfaceWrite.kv(out, "precedence", m.opPrec(), true);
+        IfaceWrite.genericReturns(out, m);
         IfaceWrite.params(out, m);
         IfaceWrite.returnsList(out, m);
     }
@@ -502,6 +650,7 @@ class IfaceWrite
             // keeps its bytes. As the reference.
             if (p.hasSrc((u32)SRC_SECRET))
                 IfaceWrite.kb(out, "secret", true, true);
+            IfaceWrite.genericKv(out, p);
             IfaceWrite.kv(out, "type", IfaceWrite.ty(p), false);
             out.appendCString("}");
         }
@@ -687,6 +836,7 @@ class IfaceWrite
                 vf = false;
                 out.appendCString("{");
                 IfaceWrite.kv(out, "name", IfaceWrite.nm(v.name()), true);
+                IfaceWrite.genericKv(out, v);
                 IfaceWrite.kv(out, "type", IfaceWrite.ty(v), false);
                 out.appendCString("}");
             }
@@ -968,7 +1118,7 @@ class IfaceWrite
         }
         out.appendCString("},");
         out.append(json.substringFromByte((u32)1));
-        return JsonVal.canonical(out);
+        return IfaceWrite.genericPrunedCanonical(out);
     }
 
     // An xc library's interface: which of its declarations come from the
@@ -1185,6 +1335,7 @@ class IfaceWrite
             if (!d.hasFlag((u32)NF_THROWS) && !d.hasFlag((u32)NF_VARARGS) && !d.hasFlag((u32)NF_BYVALUE))
                 IfaceWrite.writes(out, IfaceWrite.nm(d.sym() != (String*)0 ? d.sym() : d.name()));
             IfaceWrite.kb(out, "varargs", d.hasFlag((u32)NF_VARARGS), true);
+            IfaceWrite.genericReturns(out, d);
             IfaceWrite.params(out, d);
             IfaceWrite.returnsList(out, d);
         }
@@ -1485,6 +1636,7 @@ class IfaceWrite
             gf = false;
             out.appendCString("{");
             IfaceWrite.kv(out, "name", IfaceWrite.nm(d.name()), true);
+            IfaceWrite.genericKv(out, d);
             IfaceWrite.kv(out, "type", IfaceWrite.ty(d), true);
             IfaceWrite.kv(out, "init", String.withCString(IfaceWrite.globalInit(d, program)), false);
             out.appendCString("}");
@@ -1561,6 +1713,6 @@ class IfaceWrite
         out.appendCString("\n");
         out.appendCString("}\n");
         IfaceWrite.indexNames((Node*)0);
-        return JsonVal.canonical(out);
+        return IfaceWrite.genericPrunedCanonical(out);
     }
 }

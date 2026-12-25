@@ -4026,7 +4026,9 @@ Map* stdFileHashes(Array* names, Array* dirs)
 // A standard-library file's record as a library's `bindable` holds it
 // ({classes, protocols}), less what is not its ABI: the flags that say how a
 // module uses a class (`instantiated`, `dealloc`), as a client's use differs
-// from the library's, and the parameters' names. For comparing (#1762).
+// from the library's, the parameters' names, and the full spellings of typed
+// collections (#1668), erased at run time and pruned differently in a
+// library's interface and a client's own record. For comparing (#1762).
 JsonVal* stdRecordAbi(JsonVal* rec)
     {
     u8* lists[2] = { "classes", "protocols" };
@@ -4037,12 +4039,19 @@ JsonVal* stdRecordAbi(JsonVal* rec)
             {
             cs.at(i).removeMember("instantiated");
             cs.at(i).removeMember("dealloc");
+            JsonVal* ivs = cs.at(i).member("ivars");
+            for (u32 k = (u32)0; ivs != (JsonVal*)0 && k < ivs.count(); k = k + (u32)1)
+                ivs.at(k).removeMember("generic");
             JsonVal* ms = cs.at(i).member("methods");
             for (u32 k = (u32)0; ms != (JsonVal*)0 && k < ms.count(); k = k + (u32)1)
                 {
+                ms.at(k).removeMember("genericReturns");
                 JsonVal* ps = ms.at(k).member("params");
                 for (u32 j = (u32)0; ps != (JsonVal*)0 && j < ps.count(); j = j + (u32)1)
+                    {
                     ps.at(j).removeMember("name");
+                    ps.at(j).removeMember("generic");
+                    }
                 }
             }
         }

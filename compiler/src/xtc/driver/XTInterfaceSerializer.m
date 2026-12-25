@@ -3,6 +3,7 @@
 #import "XTDeclNodes.h"
 #import "XTType.h"
 #import "XTArrayType.h"
+#import "XTPointerType.h"
 
 // The interface as CANONICAL JSON: no whitespace, object keys sorted by their
 // UTF-8 bytes, `/` unescaped, a control byte as `\n`, `\t`, `\r` or `\u00XX`.
@@ -78,6 +79,163 @@ static void appendCanonicalJSON(NSMutableString *out, id v) {
     }
 }
 
+// ── Typed collections (#1668) ──────────────────────────────────────────────
+// A type's spelling with its collections' arguments, `Array<String>*`,
+// `Map<String,Item>*`, `weak:Array<Item>*` (arguments as written, comma
+// without a space, as the port's types are spelled); nil when nothing in it
+// is a typed collection, so the erased `type` is all there is to say.
+static NSString *genericSpelling(XTType *t) {
+    if (!t) return nil;
+    if ([t isKindOfClass:[XTPointerType class]]) {
+        XTType *pe = ((XTPointerType *)t).pointeeType;
+        NSString *inner = genericSpelling(pe);
+        NSString *dn = t.displayName, *pdn = pe.displayName;
+        if (!inner || !dn.length || !pdn.length) return nil;
+        NSRange r = [dn rangeOfString:pdn options:NSBackwardsSearch];
+        if (r.location == NSNotFound) return nil;
+        return [dn stringByReplacingCharactersInRange:r withString:inner];
+    }
+    if (t.kind == XTTypeKindClass && t.collectionElementType && t.displayName.length) {
+        NSMutableString *out = [NSMutableString stringWithFormat:@"%@<", t.displayName];
+        if (t.collectionKeyType)
+            [out appendFormat:@"%@,", genericSpelling(t.collectionKeyType) ?: (t.collectionKeyType.displayName ?: @"")];
+        [out appendFormat:@"%@>", genericSpelling(t.collectionElementType) ?: (t.collectionElementType.displayName ?: @"")];
+        return out;
+    }
+    return nil;
+}
+
+// A parameter's record: name, `secret` where set (#1605), the erased type,
+// and the full spelling where it differs (#1668).
+static NSDictionary *paramRecord(XTParamNode *p) {
+    NSMutableDictionary *d = [@{ @"name": p.paramName ?: @"", @"type": p.paramType.displayName ?: @"void" } mutableCopy];
+    if (p.isSecret) d[@"secret"] = @YES;
+    NSString *g = genericSpelling(p.paramType);
+    if (g) d[@"generic"] = g;
+    return d;
+}
+
+// A field's or global's record, the same way.
+static NSDictionary *typedRecord(NSString *name, XTType *t, NSString *spelled) {
+    NSMutableDictionary *d = [@{ @"name": name ?: @"", @"type": spelled ?: @"void" } mutableCopy];
+    NSString *g = genericSpelling(t);
+    if (g) d[@"generic"] = g;
+    return d;
+}
+
+// `genericReturns` beside `returns`: every return's full spelling, written
+// only when one of them differs.
+static void noteGenericReturns(NSMutableDictionary *d, NSArray<XTType *> *rets) {
+    BOOL any = NO;
+    NSMutableArray *g = [NSMutableArray array];
+    for (XTType *r in rets) {
+        NSString *s = genericSpelling(r);
+        if (s) any = YES;
+        [g addObject:s ?: (r.displayName ?: @"void")];
+    }
+    if (any) d[@"genericReturns"] = g;
+}
+
+// The identifiers of a type's spelling: each run of letters, digits and `_`
+// not starting with a digit. As the port's IfaceImport.identifiers.
+static void genericIdents(NSString *s, NSMutableSet<NSString *> *out) {
+    NSUInteger n = s.length, i = 0;
+    while (i < n) {
+        unichar c = [s characterAtIndex:i];
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_')) { i++; continue; }
+        NSUInteger j = i;
+        while (j < n) {
+            unichar d = [s characterAtIndex:j];
+            if (!((d >= 'a' && d <= 'z') || (d >= 'A' && d <= 'Z') || (d >= '0' && d <= '9') || d == '_')) break;
+            j++;
+        }
+        [out addObject:[s substringWithRange:NSMakeRange(i, j - i)]];
+        i = j;
+    }
+}
+
+// The names an interface already makes its clients resolve: those in every
+// erased type it writes (`type`, `parent`, `target`, `sender`, `returns`, a
+// class's `protocols`), and the types it declares (the `name` of each record
+// in its top-level `classes`, `protocols`, `enums`, `structs`, `typedefs` and
+// `blocks`).
+static void genericNamesIn(id v, NSMutableSet<NSString *> *out) {
+    if ([v isKindOfClass:[NSArray class]]) {
+        for (id e in (NSArray *)v) genericNamesIn(e, out);
+        return;
+    }
+    if (![v isKindOfClass:[NSDictionary class]]) return;
+    NSDictionary *d = v;
+    for (NSString *k in d) {
+        id e = d[k];
+        if ([k isEqualToString:@"type"] || [k isEqualToString:@"parent"] || [k isEqualToString:@"target"]
+            || [k isEqualToString:@"sender"]) {
+            if ([e isKindOfClass:[NSString class]]) genericIdents(e, out);
+        } else if ([k isEqualToString:@"returns"] || [k isEqualToString:@"protocols"]) {
+            if ([e isKindOfClass:[NSArray class]])
+                for (id x in (NSArray *)e) {
+                    if ([x isKindOfClass:[NSString class]]) genericIdents(x, out);
+                    else genericNamesIn(x, out);
+                }
+        } else if (![k isEqualToString:@"generic"] && ![k isEqualToString:@"genericReturns"]) {
+            genericNamesIn(e, out);
+        }
+    }
+}
+
+static BOOL genericKnown(NSString *s, NSSet<NSString *> *names) {
+    NSMutableSet<NSString *> *ids = [NSMutableSet set];
+    genericIdents(s, ids);
+    return [ids isSubsetOfSet:names];
+}
+
+// A copy of `v` with each full spelling kept only where every name in it is
+// one of `names`; elsewhere the erased spelling stands.
+static id genericPruned(id v, NSSet<NSString *> *names) {
+    if ([v isKindOfClass:[NSArray class]]) {
+        NSMutableArray *out = [NSMutableArray array];
+        for (id e in (NSArray *)v) [out addObject:genericPruned(e, names)];
+        return out;
+    }
+    if (![v isKindOfClass:[NSDictionary class]]) return v;
+    NSDictionary *d = v;
+    NSMutableDictionary *out = [NSMutableDictionary dictionary];
+    for (NSString *k in d) {
+        id e = d[k];
+        if ([k isEqualToString:@"generic"]) {
+            if ([e isKindOfClass:[NSString class]] && genericKnown(e, names)) out[k] = e;
+        } else if ([k isEqualToString:@"genericReturns"]) {
+            NSArray *rets = [d[@"returns"] isKindOfClass:[NSArray class]] ? d[@"returns"] : nil;
+            if (![e isKindOfClass:[NSArray class]] || rets.count != ((NSArray *)e).count) continue;
+            NSMutableArray *g = [NSMutableArray array];
+            BOOL differs = NO;
+            for (NSUInteger i = 0; i < rets.count; i++) {
+                id x = ((NSArray *)e)[i];
+                id keep = ([x isKindOfClass:[NSString class]] && genericKnown(x, names)) ? x : rets[i];
+                if (![keep isEqual:rets[i]]) differs = YES;
+                [g addObject:keep];
+            }
+            if (differs) out[k] = g;
+        } else {
+            out[k] = genericPruned(e, names);
+        }
+    }
+    return out;
+}
+
+// The interface `root` with its full spellings pruned to the names it already
+// makes a client resolve (#1668): a client never meets a type name through a
+// collection's argument that it could not meet before.
+static NSDictionary *genericPrunedRoot(NSDictionary *root) {
+    NSMutableSet<NSString *> *names = [NSMutableSet set];
+    genericNamesIn(root, names);
+    for (NSString *list in @[ @"classes", @"protocols", @"enums", @"structs", @"typedefs", @"blocks" ])
+        for (id r in ([root[list] isKindOfClass:[NSArray class]] ? root[list] : @[]))
+            if ([r isKindOfClass:[NSDictionary class]] && [r[@"name"] isKindOfClass:[NSString class]])
+                [names addObject:r[@"name"]];
+    return genericPruned(root, names);
+}
+
 // Whether `text` names the block type `name*` (#1622): the name followed by
 // `*`, and not the tail of a longer name. A signature that takes a block
 // mangles it into its own name (`Blk$void$Blk$u32$u32$P`), which is no use of
@@ -149,8 +307,7 @@ static BOOL namesBlockType(NSString *text, NSString *name) {
         // phantom field into every importer's layout and shift every
         // ivar after it.
         if (v.isStatic) continue;
-        [ivars addObject:@{ @"name": v.varName ?: @"",
-                            @"type": v.declaredType.displayName ?: @"void" }];
+        [ivars addObject:typedRecord(v.varName, v.declaredType, v.declaredType.displayName)];
     }
     NSMutableArray *methods = [NSMutableArray array];
     for (XTMethodDeclNode *m in c.methods) [methods addObject:[self dictForMethod:m inClass:c.className]];
@@ -243,7 +400,7 @@ static BOOL namesBlockType(NSString *text, NSString *name) {
     if (!root) return json;
     root[@"bindable"] = perFile;
     NSMutableString *out = [NSMutableString string];
-    appendCanonicalJSON(out, root);
+    appendCanonicalJSON(out, genericPrunedRoot(root));
     return out;
 }
 
@@ -404,15 +561,9 @@ static void noteWrites(NSMutableDictionary *d, NSString *sym, NSMutableArray<NSS
 // symbol (they're reached through a conforming class's vtable slot).
 + (NSDictionary *)dictForMethod:(XTMethodDeclNode *)m inClass:(nullable NSString *)cls {
     NSMutableArray *params = [NSMutableArray array];
-    for (XTParamNode *p in m.parameters) {
-        // `secret:` (#1605) only where set, so every other interface keeps its bytes.
-        if (p.isSecret)
-            [params addObject:@{ @"name": p.paramName ?: @"", @"secret": @YES,
-                                 @"type": p.paramType.displayName ?: @"void" }];
-        else
-            [params addObject:@{ @"name": p.paramName ?: @"",
-                                 @"type": p.paramType.displayName ?: @"void" }];
-    }
+    // `secret:` (#1605) and a full spelling (#1668) only where set, so every
+    // other interface keeps its bytes.
+    for (XTParamNode *p in m.parameters) [params addObject:paramRecord(p)];
     NSMutableArray *rets = [NSMutableArray array];
     for (XTType *r in m.returnTypes) [rets addObject:r.displayName ?: @"void"];
     NSString *bare = m.mangledName.length ? m.mangledName : (m.methodName ?: @"");
@@ -426,6 +577,7 @@ static void noteWrites(NSMutableDictionary *d, NSString *sym, NSMutableArray<NSS
               @"symbol":   symbol,
               @"params":   params,
               @"returns":  rets } mutableCopy];
+    noteGenericReturns(d, m.returnTypes);
     // §4.3b: a chain-dispatched method must round-trip AS one, so an importer
     // can refuse a client-side override (the iface has no chain shape to give
     // it). Written only when set, keeping every other iface byte-stable.
@@ -683,14 +835,7 @@ static void noteWrites(NSMutableDictionary *d, NSString *sym, NSMutableArray<NSS
             // …and the class-layout symbol (#1572), the compiler's in every library.
             if ([f.funcName hasPrefix:@"__xcc_class_abi_"]) continue;
             NSMutableArray *params = [NSMutableArray array];
-            for (XTParamNode *pn in f.parameters) {
-                if (pn.isSecret)
-                    [params addObject:@{ @"name": pn.paramName ?: @"", @"secret": @YES,
-                                         @"type": pn.paramType.displayName ?: @"void" }];
-                else
-                    [params addObject:@{ @"name": pn.paramName ?: @"",
-                                         @"type": pn.paramType.displayName ?: @"void" }];
-            }
+            for (XTParamNode *pn in f.parameters) [params addObject:paramRecord(pn)];
             NSMutableArray *rets = [NSMutableArray array];
             for (XTType *r in f.returnTypes) [rets addObject:r.displayName ?: @"void"];
             NSMutableDictionary *fj = [@{ @"name":    f.funcName,
@@ -698,6 +843,7 @@ static void noteWrites(NSMutableDictionary *d, NSString *sym, NSMutableArray<NSS
                                           @"varargs": @(f.isVarArgs),
                                           @"params":  params,
                                           @"returns": rets } mutableCopy];
+            noteGenericReturns(fj, f.returnTypes);
             // An `extern` function passes a 16-bit float by C's convention, so
             // a client calls it that way (only said where it matters).
             BOOL takesPack = NO;
@@ -741,7 +887,9 @@ static void noteWrites(NSMutableDictionary *d, NSString *sym, NSMutableArray<NSS
             // in the library's data), or zero. As the port's globalInit.
             NSString *ginit = v.declaredType.kind == XTTypeKindClass ? @"instance"
                               : (v.initialiser ? @"data" : @"zero");
-            [globals addObject:@{ @"name": v.varName, @"type": gty, @"init": ginit }];
+            NSMutableDictionary *gj = [typedRecord(v.varName, v.declaredType, gty) mutableCopy];
+            gj[@"init"] = ginit;
+            [globals addObject:gj];
         } else if ([d isKindOfClass:[XTProtocolDeclNode class]]) {
             XTProtocolDeclNode *p = (XTProtocolDeclNode *)d;
             // Another library's protocol, imported: a client that wants it
@@ -947,7 +1095,7 @@ static void noteWrites(NSMutableDictionary *d, NSString *sym, NSMutableArray<NSS
         }
     }
     NSMutableString *out = [NSMutableString string];
-    appendCanonicalJSON(out, root);
+    appendCanonicalJSON(out, genericPrunedRoot(root));
     return out;
 }
 

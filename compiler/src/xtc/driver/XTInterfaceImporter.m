@@ -440,6 +440,43 @@ static NSMutableDictionary<NSString*, NSSet<NSString*>*>* sBeforeByIface = nil;
         c.protocolConstraint = s;
         return c;
         }
+    // A typed collection, `Array<String>` or `Map<String,Item>` (#1668): the
+    // class, annotated with its arguments on a clone, as the parser makes it
+    // for `C<T>`. Only a full spelling (`generic`, `genericReturns`) has one;
+    // the writer keeps those to names the interface already resolves.
+    if ([s hasSuffix:@">"])
+        {
+        NSRange lt = [s rangeOfString:@"<"];
+        if (lt.location != NSNotFound && lt.location > 0)
+            {
+            NSString* inner = [s substringWithRange:NSMakeRange(lt.location + 1, s.length - lt.location - 2)];
+            NSMutableArray<NSString*>* args = [NSMutableArray array];
+            NSUInteger depth = 0, from = 0;
+            for (NSUInteger i = 0; i <= inner.length; i++)
+                {
+                unichar c = i < inner.length ? [inner characterAtIndex:i] : ',';
+                if (c == '<' || c == '(' || c == '[')
+                    depth++;
+                else if ((c == '>' || c == ')' || c == ']') && depth > 0)
+                    depth--;
+                else if (c == ',' && depth == 0)
+                    {
+                    [args addObject:[inner substringWithRange:NSMakeRange(from, i - from)]];
+                    from = i + 1;
+                    }
+                }
+            XTType* base = [self typeFromString:[s substringToIndex:lt.location] tt:tt protos:protos];
+            if (base.kind == XTTypeKindClass && (args.count == 1 || args.count == 2))
+                {
+                XTType* annotated = [[XTType alloc] initWithKind:XTTypeKindClass displayName:base.displayName];
+                annotated.protocolConstraint = base.protocolConstraint;
+                annotated.collectionElementType = [self typeFromString:args.lastObject tt:tt protos:protos];
+                if (args.count == 2)
+                    annotated.collectionKeyType = [self typeFromString:args.firstObject tt:tt protos:protos];
+                return annotated;
+                }
+            }
+        }
     // A bare FUNCTION type — `u16()`, `void(u16,u8)`. `typedef u16 cb_t(void);` in a
     // library serialises its target as exactly this.
     if ([s hasSuffix:@")"] && [s rangeOfString:@"("].location != NSNotFound)
@@ -520,20 +557,35 @@ static NSMutableDictionary<NSString*, NSSet<NSString*>*>* sBeforeByIface = nil;
     return [XTType voidType];
     }
 
+// A record's type: its full spelling where the interface gives one (#1668),
+// else the erased `type`.
++ (NSString*)spellingOf:(NSDictionary*)r
+    {
+    return [r[@"generic"] isKindOfClass:[NSString class]] ? r[@"generic"] : r[@"type"];
+    }
+
+// A record's returns: `genericReturns` where given, one per return (#1668).
++ (NSArray*)returnsOf:(NSDictionary*)r
+    {
+    NSArray* rets = [r[@"returns"] isKindOfClass:[NSArray class]] ? r[@"returns"] : @[];
+    NSArray* g = r[@"genericReturns"];
+    return ([g isKindOfClass:[NSArray class]] && g.count == rets.count) ? g : rets;
+    }
+
 + (XTMethodDeclNode*)methodFrom:(NSDictionary*)m
                              tt:(XTTypeTable*)tt
                          protos:(NSSet<NSString*>*)protos
                        location:(XTSourceLocation*)loc
     {
     NSMutableArray<XTType*>* rets = [NSMutableArray array];
-    for (NSString* r in (m[@"returns"] ?: @[]))
+    for (NSString* r in [self returnsOf:m])
         [rets addObject:[self typeFromString:r tt:tt protos:protos]];
     if (rets.count == 0)
         [rets addObject:[XTType voidType]];
     NSMutableArray<XTParamNode*>* params = [NSMutableArray array];
     for (NSDictionary* p in (m[@"params"] ?: @[]))
         {
-        XTType* pt = [self typeFromString:p[@"type"] tt:tt protos:protos];
+        XTType* pt = [self typeFromString:[self spellingOf:p] tt:tt protos:protos];
         XTParamNode* pn = [[XTParamNode alloc] initWithType:pt name:(p[@"name"] ?: @"")location:loc];
         pn.isSecret = [p[@"secret"] boolValue];   // `secret:` (#1605)
         [params addObject:pn];
@@ -1194,13 +1246,13 @@ static BOOL sPluginUnit = NO;
         NSMutableArray<XTParamNode*>* params = [NSMutableArray array];
         for (NSDictionary* pd in (f[@"params"] ?: @[]))
             {
-            XTType* pt = [self typeFromString:pd[@"type"] tt:tt protos:protos];
+            XTType* pt = [self typeFromString:[self spellingOf:pd] tt:tt protos:protos];
             XTParamNode* pn = [[XTParamNode alloc] initWithType:pt name:(pd[@"name"] ?: @"") location:loc];
             pn.isSecret = [pd[@"secret"] boolValue];   // `secret:` (#1605)
             [params addObject:pn];
             }
         NSMutableArray<XTType*>* rets = [NSMutableArray array];
-        for (NSString* r in (f[@"returns"] ?: @[]))
+        for (NSString* r in [self returnsOf:f])
             [rets addObject:[self typeFromString:r tt:tt protos:protos]];
         if (rets.count == 0)
             [rets addObject:[XTType voidType]];
@@ -1231,7 +1283,7 @@ static BOOL sPluginUnit = NO;
                 continue;
             XTVariableDeclNode* vd =
                 [[XTVariableDeclNode alloc] initWithName:nm
-                                                    type:[self typeFromString:g[@"type"] tt:tt protos:protos]
+                                                    type:[self typeFromString:[self spellingOf:g] tt:tt protos:protos]
                                              initialiser:nil
                                                 location:loc];
             vd.isGlobal = YES;
@@ -1272,7 +1324,7 @@ static BOOL sPluginUnit = NO;
         NSMutableArray<XTVariableDeclNode*>* ivars = [NSMutableArray array];
         for (NSDictionary* v in (c[@"ivars"] ?: @[]))
             {
-            XTType* vt = [self typeFromString:v[@"type"] tt:tt protos:protos];
+            XTType* vt = [self typeFromString:[self spellingOf:v] tt:tt protos:protos];
             [ivars addObject:[[XTVariableDeclNode alloc] initWithName:(v[@"name"] ?: @"")
                                                                  type:vt
                                                           initialiser:nil
