@@ -2903,6 +2903,11 @@ static inline BOOL XTIsPointerSigil(XTTokenType t)
     if (!saw)
         return NO;
     XTToken* t = [self peekToken:i];
+    // A block or callback header is a type too (`secret: block f void(void)`,
+    // #1605), but `block:` is the write-back qualifier.
+    if (t.type == XTTokenIdentifier && ([t.value isEqualToString:@"block"] || [t.value isEqualToString:@"callback"]) &&
+        [self peekToken:i + 1].type != XTTokenColon)
+        return YES;
     return t.isTypeKeyword || t.type == XTTokenString ||
            [_typeTable isTypeName:t.value];
     }
@@ -3149,6 +3154,25 @@ static inline BOOL XTIsPointerSigil(XTTokenType t)
         XTType* inner = [self parseType];
         self.lastTypeIsBlockWb = YES;
         return inner;
+        }
+    // `secret:` before a block or callback header (#1605, part 4f): the
+    // binding (a parameter, local or field holding the block) is secret. The
+    // header reads its own types, which clear the mark, so it is set after.
+    if ([self currentToken].type == XTTokenIdentifier && [[self currentToken].value isEqualToString:@"secret"])
+        {
+        NSUInteger j = [self peekToken:1].type == XTTokenColon ? 2 : 1;
+        XTToken* h = [self peekToken:j];
+        if (h.type == XTTokenIdentifier && ([h.value isEqualToString:@"block"] || [h.value isEqualToString:@"callback"]) &&
+            [self peekToken:j + 1].type != XTTokenColon)
+            {
+            [self advance]; // `secret`
+            if ([self check:XTTokenColon])
+                [self advance]; // `:`
+            self.secretSeen = YES;
+            XTType* t = [self blkKeywordAhead] ? [self blkParseTypeHeader] : [self cbParseTypeHeader];
+            _lastTypeIsSecret = YES;
+            return t;
+            }
         }
     // Blocks (task #26): `block [name] RET(params)` is a TYPE — a pointer
     // to the per-signature base class. The declared name (if any) rides

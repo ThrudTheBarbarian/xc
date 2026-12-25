@@ -253,6 +253,23 @@ wipe the copies it made. A library's interface carries `secret:` on its
 functions' and methods' parameters and results, so a program built against
 the library sees them as the library declared them.
 
+A block that captures a secret is a secret value too. The captured copy is a
+secret field of the block, wiped when the block is freed, and the block warns
+as a secret number does: stored where it is not secret, or passed where the
+parameter is not `secret:`. Most functions that take a block keep it, often to
+run it later on another thread, and the warning says the secret goes with it.
+A block local or parameter can be declared `secret:`; a function that keeps
+the blocks it is given safe declares its block parameter `secret:`, and then
+takes one that holds a secret without a warning:
+
+```c
+void schedule(secret: block work void(void));
+
+secret: block w void(void) = block void(void) { use(key); };
+schedule(w);                        // no warning
+runLater(block void(void) { use(key); });   // warning: runLater's parameter is not secret:
+```
+
 
 ### Timing
 

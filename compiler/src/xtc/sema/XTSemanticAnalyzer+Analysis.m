@@ -3366,6 +3366,10 @@ static NSUInteger sumParamBytes(NSArray<XTParamNode*>* params)
             continue;
         if ([cls.className isEqualToString:@"String"])
             continue;
+        // A block literal's class shows no captures (#1605, part 4f): one may
+        // be a secret, which the secret pass marks only later. As the port.
+        if ([cls.className hasPrefix:@"BlkImpl$"])
+            continue;
         BOOL hasOwn = NO;
         for (XTMethodDeclNode* m in cls.methods)
             {

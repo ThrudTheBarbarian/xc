@@ -55,6 +55,7 @@
 @property(nonatomic) NSMutableSet<NSString*>* captures;                  // par block / block literal classes
 @property(nonatomic) NSMutableDictionary<NSString*, XTClassDeclNode*>* parBlocks; // name -> its par block class
 @property(nonatomic) NSMutableArray<XTClassDeclNode*>* parOrder;                // the par block classes, in order
+@property(nonatomic) NSMutableDictionary<NSString*, XTClassDeclNode*>* blkImpls;  // a block literal's class, by name
 @property(nonatomic) NSMutableArray<NSMutableDictionary<NSString*, NSNumber*>*>* scopes;
 @property(nonatomic) NSMutableDictionary<NSString*, NSArray<NSNumber*>*>* params; // mangled -> secret per param
 @property(nonatomic, nullable) NSString* currentClass;
@@ -139,6 +140,8 @@ static BOOL XTSecIsCCallee(XTFunctionDeclNode* f)
                 self.parents[c.className] = c.parentName;
             if (c.isParBlock || [c.className hasPrefix:@"BlkImpl$"])
                 [self.captures addObject:c.className];
+            if ([c.className hasPrefix:@"BlkImpl$"])
+                self.blkImpls[c.className] = c;
             if (c.isParBlock)
                 {
                 self.parBlocks[c.className] = c;
@@ -203,6 +206,15 @@ static NSString* _Nullable XTSecClassOf(XTType* _Nullable t)
     if ([t isKindOfClass:[XTPointerType class]])
         t = ((XTPointerType*)t).pointeeType;
     return t.kind == XTTypeKindClass ? t.displayName : nil;
+    }
+
+// A block literal's construction, `BlkImpl$N.mk(captures…)`: its class.
+- (nullable XTClassDeclNode*)blkImplOf:(XTMethodCallExprNode*)c
+    {
+    if (![c.methodName isEqualToString:@"mk"] || ![c.receiver isKindOfClass:[XTIdentifierNode class]])
+        return nil;
+    NSString* r = ((XTIdentifierNode*)c.receiver).identName;
+    return [r hasPrefix:@"BlkImpl$"] ? self.blkImpls[r] : nil;
     }
 
 // ── Expressions ──────────────────────────────────────────────────────────
@@ -303,6 +315,15 @@ static NSString* _Nullable XTSecClassOf(XTType* _Nullable t)
     if ([e isKindOfClass:[XTMethodCallExprNode class]])
         {
         XTMethodCallExprNode* c = (XTMethodCallExprNode*)e;
+        // A block literal (`BlkImpl$N.mk(captures…)`) is secret when it
+        // captures a secret value (part 4f).
+        if ([self blkImplOf:c])
+            {
+            for (XTASTNode* a in c.arguments)
+                if ([self isSecret:a])
+                    return YES;
+            return NO;
+            }
         if (c.resolvedMangledName && ([self.decls[c.resolvedMangledName] integerValue] & XTSecDeclSecretResult))
             return YES;
         return e.resolvedType && e.resolvedType.kind != XTTypeKindVoid && [self isSecret:c.receiver];
@@ -330,9 +351,13 @@ static NSString* _Nullable XTSecClassOf(XTType* _Nullable t)
 
 // ── -Wsecret-copy ────────────────────────────────────────────────────────
 // A number, not a reference: copying it copies the secret itself.
+static NSString* _Nullable XTSecClassOf(XTType* _Nullable t);
+
 static BOOL XTSecIsValue(XTType* _Nullable t)
     {
-    return t && (t.isInteger || t.isFloating);
+    // A block that holds a secret is one too (part 4f): passed on, it takes
+    // the secret with it.
+    return t && (t.isInteger || t.isFloating || [XTSecClassOf(t) hasPrefix:@"Blk$"]);
     }
 
 - (void)warnCopyOf:(XTASTNode*)value into:(NSString*)what
@@ -657,6 +682,26 @@ static BOOL XTSecIsFormatterName(NSString* n)
     else if ([n isKindOfClass:[XTMethodCallExprNode class]])
         {
         XTMethodCallExprNode* c = (XTMethodCallExprNode*)n;
+        // A block literal: each capture given a secret is a secret field of
+        // its class, wiped when the block is freed (part 4f). The literal's
+        // own construction is no copy to warn about.
+        XTClassDeclNode* blk = [self blkImplOf:c];
+        if (blk)
+            {
+            for (XTASTNode* a in c.arguments)
+                {
+                if (![a isKindOfClass:[XTIdentifierNode class]] || ![self isSecret:a])
+                    continue;
+                NSString* nm = ((XTIdentifierNode*)a).identName;
+                for (XTVariableDeclNode* iv in blk.ivars)
+                    if ([iv.varName isEqualToString:nm])
+                        {
+                        iv.isSecret = YES;
+                        [self.fields addObject:[NSString stringWithFormat:@"%@.%@", blk.className, nm]];
+                        }
+                }
+            return;
+            }
         if (!([c.methodName isEqualToString:@"appendFormat"] && [self isSecret:c.receiver]))
             [self checkFormatter:c.methodName mangled:c.resolvedMangledName args:c.arguments];
         [self checkArgs:c.arguments of:c.methodName mangled:c.resolvedMangledName];
@@ -747,6 +792,7 @@ constantTime:(BOOL)constantTime
     c.captures = [NSMutableSet set];
     c.parBlocks = [NSMutableDictionary dictionary];
     c.parOrder = [NSMutableArray array];
+    c.blkImpls = [NSMutableDictionary dictionary];
     c.scopes = [NSMutableArray array];
     [c run:program];
     }

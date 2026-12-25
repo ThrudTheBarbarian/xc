@@ -6606,6 +6606,23 @@ class Parser
                 if (check((u16)tokColon)) advance();          // `:`
             }
         }
+        // `secret:` before a block or callback header (#1605, part 4f): the
+        // binding is secret. The header reads its own types, which clear the
+        // mark, so it is set after. As the reference.
+        if (check((u16)tokIdentifier) && Parser._same(cur().value(), "secret")) {
+            u32 j = checkAt((u32)1, (u16)tokColon) ? (u32)2 : (u32)1;
+            Token* h = peek(j);
+            if (h.type() == (u16)tokIdentifier
+                && (Parser._same(h.value(), "block") || Parser._same(h.value(), "callback"))
+                && !checkAt(j + (u32)1, (u16)tokColon)) {
+                advance();                                    // `secret`
+                if (check((u16)tokColon)) advance();          // `:`
+                _secretSeen = true;
+                String* t = blkAhead() ? blkParseHeader() : cbParseHeader();
+                _lastTypeIsSecret = true;
+                return t;
+            }
+        }
         if (blkAhead()) return blkParseHeader();     // blocks (task #26)
         if (cbAhead())  return cbParseHeader();      // callback (0.5)
         String* out = String.withCString("");

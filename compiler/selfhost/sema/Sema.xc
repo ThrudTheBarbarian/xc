@@ -48,6 +48,7 @@ class Sema
     Map* _secGlobals;   // name -> "1", the secret globals
     Map* _secCaptures;  // name -> "1", the par block and block literal classes
     Map* _secPars;      // name -> its par block class
+    Map* _secBlks;      // name -> a block literal's class (BlkImpl$N)
     Array* _secParOrder; // the par block classes, in order
     Array* _secScopes;  // of Map (name -> "2" declared secret, "1" tainted, "0" neither); innermost last
     String* _secClass;  // the class whose methods are walked, or 0
@@ -188,6 +189,7 @@ class Sema
         _secGlobals = new Map();
         _secCaptures = new Map();
         _secPars = new Map();
+        _secBlks = new Map();
         _secParOrder = new Array();
         _secScopes = new Array();
         _secClass = (String*)0;
@@ -11718,6 +11720,8 @@ class Sema
                     _secParents.set((Hashable*)d.name(), (Object*)d.op());
                 if (d.hasFlag((u32)NF_PARBLOCK) || d.name().hasPrefix(String.withCString("BlkImpl$")))
                     _secCaptures.set((Hashable*)d.name(), (Object*)String.withCString("1"));
+                if (d.name().hasPrefix(String.withCString("BlkImpl$")))
+                    _secBlks.set((Hashable*)d.name(), (Object*)d);
                 if (d.hasFlag((u32)NF_PARBLOCK))
                     {
                     _secPars.set((Hashable*)d.name(), (Object*)d);
@@ -11870,6 +11874,14 @@ class Sema
             }
         if (kd == (u16)nkMethodCall)
             {
+            // A block literal is secret when it captures a secret value.
+            if (secBlkImplOf(e) != 0)
+                {
+                for (u32 i = (u32)1; i < e.kidCount(); i = i + (u32)1)
+                    if (secExpr(e.kid(i)))
+                        return true;
+                return false;
+                }
             if ((secFlagsOf(e.sym()) & (u32)1) != (u32)0)
                 return true;
             return e.ty() != 0 && !_isOp(e.ty(), "void") && e.kidCount() > (u32)0 && secExpr(e.kid((u32)0));
@@ -11907,7 +11919,20 @@ class Sema
         u32 colon = t.lastIndexOfByte((u8)':');
         if (colon != String.notFound())
             t = t.substringBytes(colon + (u32)1, t.byteLength() - (colon + (u32)1));
-        return Types.isInteger(t) || Types.isFloating(t) || Types.isEnumName(t);
+        // A block that holds a secret is one too (part 4f): passed on, it
+        // takes the secret with it. As the reference.
+        return Types.isInteger(t) || Types.isFloating(t) || Types.isEnumName(t) || t.hasPrefix(String.withCString("Blk$"));
+        }
+
+    // A block literal's construction, `BlkImpl$N.mk(captures…)`: its class.
+    Node* secBlkImplOf(Node* c)
+        {
+        if (c.kind() != (u16)nkMethodCall || c.name() == 0 || !_isOp(c.name(), "mk") || c.kidCount() == (u32)0)
+            return 0;
+        Node* r = c.kid((u32)0);
+        if (r.kind() != (u16)nkIdent || r.name() == 0 || !r.name().hasPrefix(String.withCString("BlkImpl$")))
+            return 0;
+        return (Node*)_secBlks.get((Hashable*)r.name());
         }
 
     // The argument as written, past a conversion sema wrapped round it.
@@ -12215,6 +12240,33 @@ class Sema
                 }
             else if (kd == (u16)nkMethodCall)
                 {
+                // A block literal: each capture given a secret is a secret
+                // field of its class, wiped when the block is freed; the
+                // construction itself is no copy to warn about. As the
+                // reference.
+                Node* blk = secBlkImplOf(n);
+                if (blk != 0)
+                    {
+                    for (u32 i = (u32)1; i < n.kidCount(); i = i + (u32)1)
+                        {
+                        Node* a = n.kid(i);
+                        if (a.kind() != (u16)nkIdent || a.name() == 0 || !secExpr(a))
+                            continue;
+                        for (u32 j = (u32)0; j < blk.kidCount(); j = j + (u32)1)
+                            {
+                            Node* iv = blk.kid(j);
+                            if (iv.kind() == (u16)nkVariableDecl && iv.name() != 0 && iv.name().equals(a.name()))
+                                {
+                                iv.addSrc((u32)SRC_SECRET);
+                                String* key = String.withString(blk.name());
+                                key.appendCString(".");
+                                key.append(a.name());
+                                _secFields.set((Hashable*)key, (Object*)String.withCString("1"));
+                                }
+                            }
+                        }
+                    return;
+                    }
                 if (!(n.name() != 0 && _isOp(n.name(), "appendFormat") && n.kidCount() > (u32)0 && secExpr(n.kid((u32)0))))
                     secCheckFormatter(n, (u32)1);
                 secCheckArgs(n, (u32)1);
@@ -12361,7 +12413,10 @@ class Sema
         for (u32 i = (u32)0; i < names.count(); i = i + (u32)1)
             {
             String* cn = (String*)names.get(i);
-            if (_isOp(cn, "Object") || _isOp(cn, "String"))
+            // A block literal's class shows no captures (#1605, part 4f): one
+            // may be a secret, which the pass marks only later. As the
+            // reference.
+            if (_isOp(cn, "Object") || _isOp(cn, "String") || cn.hasPrefix(String.withCString("BlkImpl$")))
                 continue;
             Node* cls = (Node*)_classes.get((Hashable*)cn);
             if (Vtable.zeroArgNamed(cls, "description") != 0)
