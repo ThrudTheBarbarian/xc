@@ -18,7 +18,6 @@
 cd "$(dirname "$0")/../.." || exit 1
 _root=$(git rev-parse --show-toplevel 2>/dev/null)
 [ -f "$_root/tools/build-env.sh" ] && . "$_root/tools/build-env.sh"
-[ -f "$_root/build.env" ] && . "$_root/build.env"
 XC="${XC:-bin/osx/xcc-xc}"
 case "$(uname -s)-$(uname -m)" in
     Darwin-arm64) ;;
