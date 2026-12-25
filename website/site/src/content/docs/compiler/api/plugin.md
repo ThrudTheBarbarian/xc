@@ -132,8 +132,16 @@ built against the program's libRuntime. Otherwise the plugin runs its plain
 build, with its own copy of everything
 ([Bundle](/compiler/api/bundle/#signed-bundles)).
 
-A file libRuntime does not carry (`NotificationCenter.xc`, say) is not
-shared: the program and each plugin keep their own copy of its state.
+That includes `NotificationCenter.shared()`, `RunLoop.main()` and
+`OperationQueue.main()`: libRuntime carries those files for plugin hosts and
+their plugins. A notification a plugin posts reaches the program's observers,
+and work a plugin posts to the main run loop or the main queue runs when the
+program runs its loop. Other programs keep their own copies of them, as before.
+A UXKit app keeps UXKit's own run loop and notification center for now, so its
+plugins do not share them yet.
+
+A file libRuntime does not carry is not shared: the program and each plugin
+keep their own copy of its state.
 
 A plugin built by an earlier xcc keeps its own copy of this state, and
 still loads and runs in a program whose libRuntime is that xcc's.

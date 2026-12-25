@@ -10,6 +10,9 @@ NS_ASSUME_NONNULL_BEGIN
 
 @interface XTParser : NSObject
 
+// The file that first named each block type's base class (#1853).
+- (NSDictionary<NSString*, NSString*>*)blockFirstFiles;
+
 /****************************************************************************\
 |* Default placement for unannotated `T@` pointers. Banked-heap targets
 |* (xt-heap, xe-heap) set this to Banked so `Box@ b = new Box()` lands

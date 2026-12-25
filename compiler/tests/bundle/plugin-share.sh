@@ -3,8 +3,8 @@
 # one copy of the state of the standard-library files they carry when they
 # were built against the same libRuntime, and keep their own copies otherwise
 # (#1696): never refused for their runtime, never run against state they were
-# not built for. (NotificationCenter is not shared yet: libRuntime does not
-# carry it, so each image keeps its own center until it does, #1853.)
+# not built for. That includes NotificationCenter.shared(), which libRuntime
+# carries for plugin hosts and their plugins (#1853).
 #
 # A plugin's bundle holds two builds of it: a plain one with its own copies of
 # everything, its runtime included, which any host loads, and one that takes
@@ -62,7 +62,7 @@ check() {
     got=$(run "$L/$1")
     [ "$got" = "$2" ] || { bad "$1:"; echo "$got" | sed 's/^/        /'; }
 }
-SHARED=$'casts 111 111\ncenters 00'   # all three on libRuntime's copy
+SHARED=$'casts 111 111\ncenters 11'   # all three on libRuntime's copy
 OWN=$'casts 000 000\ncenters 00'      # each on its own
 
 # casts: plugin a, plugin b of the host's object; a of b's; b of a's; the
@@ -107,7 +107,7 @@ if [ -x "$OLDXCC" ]; then
     # the others' casts, and theirs fail its; the new plugin shares the host's.
     before=$fail; d="$L/oldplugin"; mkdir -p "$d"
     if plugin "$d" a "$OLDXCC" && plugin "$d" b "$XC" && host "$d" "$XC"; then
-        check oldplugin $'casts 010 001\ncenters 00'
+        check oldplugin $'casts 010 001\ncenters 01'
     fi
     [ $fail = $before ] && echo "PASS  a plugin built by $v keeps its own copy and still runs in a new host"
     # A host built by the older xcc loads the new plugins' plain builds.

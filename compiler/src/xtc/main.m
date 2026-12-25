@@ -5851,6 +5851,9 @@ static int dispatchIRPipeline(const char *argv0, XTCommandLineOptions *opts) {
     if (opts.emitRuntime) {
         NSString *sr = resolveSupportRoot(argv0, opts);
         if (sr) [feArgs addObjectsFromArray:@[@"--runtime-members", [sr stringByAppendingPathComponent:@"generic/lib/Runtime.list"]]];
+        // …and the files it also carries for plugin hosts and their plugins
+        // (#1853); the front end takes them on the targets that share state.
+        if (sr) [feArgs addObjectsFromArray:@[@"--runtime-shared", [sr stringByAppendingPathComponent:@"generic/lib/RuntimeShared.list"]]];
     } else if (runtimeLibFile(argv0, opts)) {
         [feArgs addObjectsFromArray:@[@"--runtime-lib", runtimeLibFile(argv0, opts)]];
         // The program knows it shares the library, and which (a plugin built

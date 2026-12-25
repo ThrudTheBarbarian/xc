@@ -1,0 +1,15 @@
+# The standard-library files libRuntime also carries for plugin hosts and
+# their plugins (#1853), on the targets whose plugins share the host's state
+# (arm64 macOS and iOS, x86-64 Linux, win64). One name per line, as it appears
+# in an #import.
+#
+# Not members (Runtime.list): a program that imports one compiles it as
+# before, and a client that names libRuntime does not import them. A plugin
+# host (a program that imports Plugin.xc) and a plugin's shared build bind
+# each one they compile to libRuntime's copy, so the host and its plugins have
+# one NotificationCenter.shared(), one RunLoop.main() and one
+# OperationQueue.main(). The files these import that libRuntime does not
+# carry already come with them.
+NotificationCenter.xc
+RunLoop.xc
+OperationQueue.xc

@@ -30,6 +30,9 @@ NS_ASSUME_NONNULL_BEGIN
 // The standard-library files a library provides that the unit imports: an
 // interface read after shows their declarations alone of those files' (#1674).
 + (void)setRequestedStdFiles:(nullable NSSet<NSString*>*)files;
+// A plugin host (#1853): adopts the slots of libRuntime's classes for plugin
+// hosts and their plugins; any other unit numbers its own copies' slots.
++ (void)setPluginUnit:(BOOL)b;
 // A library this pass imports keeps declarations of standard-library file
 // `file` to itself (#1823).
 + (BOOL)hidesStdFile:(NSString*)file;

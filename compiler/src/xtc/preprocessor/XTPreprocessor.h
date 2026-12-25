@@ -98,6 +98,12 @@ NS_ASSUME_NONNULL_BEGIN
 |* driver asks for when sema finds the program uses a small float. nil = none.
 \****************************************************************************/
 @property(nonatomic, nullable) NSString* tailImport;
+/// Building libRuntime: the files it carries for plugin hosts and their
+/// plugins alone (#1853), imported after everything else, and the standard-
+/// library files they brought that it did not carry already (absolute path ->
+/// name, as stdlibFiles). As the port's setSharedTail / sharedImports.
+@property(nonatomic, copy, nullable) NSArray<NSString*>* sharedTail;
+@property(nonatomic, readonly, copy) NSDictionary<NSString*, NSString*>* sharedStdlibFiles;
 /// The tailImport for sema's packRoutines bits (1 FloatPack.xc, 2
 /// FloatPackKinds.xc).
 + (NSString*)packTailImport:(NSUInteger)routines;

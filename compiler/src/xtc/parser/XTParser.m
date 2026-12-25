@@ -112,6 +112,11 @@ static NSArray<NSNumber*>* _Nullable ownIdxOfBody(XTFunctionDeclNode* f);
     return _tokens.lastObject; // EOF
     }
 
+- (XTToken*)previousToken
+    {
+    return _pos > 0 && _pos - 1 < _tokens.count ? _tokens[_pos - 1] : [self currentToken];
+    }
+
 /****************************************************************************\
 |* Peek ahead by `offset` tokens from the current position without advancing.
 |* @param offset  Number of tokens to look ahead (0 = current token).

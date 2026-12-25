@@ -363,6 +363,9 @@ NSString* _Nullable parMinMaxKey(XTASTNode* _Nullable node);
 
 @interface XTParser (CrossCat)
 - (XTToken*)currentToken;
+// The token just consumed (the current one at the start). As the port's
+// `_tokens.get(_pos - 1)`.
+- (XTToken*)previousToken;
 - (XTToken*)peekToken:(NSUInteger)offset;
 - (XTToken*)advance;
 - (BOOL)check:(XTTokenType)type;

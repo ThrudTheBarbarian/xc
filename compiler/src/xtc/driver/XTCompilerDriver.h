@@ -47,6 +47,14 @@ NS_ASSUME_NONNULL_BEGIN
 // …and each of those files' own hash, by name (`stdHashes`), so a client built
 // from other sources can name the files that differ. nil unless --emit-lib.
 @property (nonatomic, readonly, nullable) NSDictionary<NSString *, NSString *> *stdStateHashes;
+// Building libRuntime: the files it carries for plugin hosts and their plugins
+// (#1853; absolute path -> name), and a hash of them. As the port's
+// sharedNames / sharedState.
+@property (nonatomic, readonly, copy, nullable) NSDictionary<NSString *, NSString *> *sharedStdlibFiles;
+@property (nonatomic, readonly, nullable) NSString *sharedStateHash;
+// …and the file that first named each block type's base class, so the block
+// types those files alone use are listed with them. As the port.
+@property (nonatomic, readonly, copy, nullable) NSDictionary<NSString *, NSString *> *blockFirstFiles;
 // The macros the unit's own files define (XTPreprocessor.ownDefines), which a
 // library's interface carries as `defines`.
 @property (nonatomic, readonly, nullable) NSArray<NSString *> *ownDefines;

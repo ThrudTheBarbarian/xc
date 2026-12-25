@@ -1039,6 +1039,22 @@ void resolveRuntimeLib(DriverOptions* d)
             d.fe().setRuntimeAllStd(true);
             d.fe().setNoPlatformPrelude(true);
         }
+        // …and, on a target whose plugin hosts and plugins share state, the
+        // files it carries for them alone (#1853).
+        if (!d.runtimeSupport() && Frontend.sharesStdState(d.targetRow())) {
+            String* sp = String.withString(root);
+            sp.appendCString("/generic/lib/RuntimeShared.list");
+            String* st = Files.readText(sp);
+            Array* shared = new Array();
+            Array* sl = st == (String*)0 ? new Array() : st.splitOnByte((u8)'\n');
+            for (u32 i = (u32)0; i < sl.count(); i = i + (u32)1) {
+                String* l = ((String*)sl.get(i)).trimmed();
+                if (l.byteLength() == (u32)0 || l.byteAt((u32)0) == (u8)'#') continue;
+                shared.add((Object*)l);
+            }
+            if (shared.count() > (u32)0)
+                d.fe().setRuntimeShared(shared);
+        }
         return;
     }
     if (runtimeKeptOwn(d, d.objectInputs().count() > (u32)0)) return;
@@ -8524,7 +8540,7 @@ void makeBundle(DriverOptions* d)
         String* plain = bundlePlainCopy(d, out);
         if (plain == (String*)0)
             return;
-        String* st = IfaceImport.stdStateOf(d.fe().runtimeLibFile());
+        String* st = IfaceImport.runtimeStateOf(d.fe().runtimeLibFile());
         if (st != (String*)0 && st.byteLength() > (u32)0) {
             code = plain;
             abi = String.withCString(d.targetRow().compactObjects() ? "2" : "1");

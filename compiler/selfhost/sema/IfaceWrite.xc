@@ -881,6 +881,33 @@ class IfaceWrite
         return JsonVal.canonical(out);
     }
 
+    // libRuntime's interface: the standard-library files it carries for plugin
+    // hosts and their plugins alone (#1853), and a hash of them
+    // (`pluginShared`, `pluginSharedState`). A client does not import them for
+    // naming libRuntime, and adopts their classes' slots only as a plugin host
+    // or a plugin; such a unit that compiles one binds it to libRuntime's copy
+    // where its hash (in `stdHashes`) is the client's.
+    static String* withPluginShared(String* json, Array* names, String* state, Array* classes)
+    {
+        if (names == (Array*)0 || names.count() == (u32)0 || state == (String*)0 || !json.hasPrefix(String.withCString("{")))
+            return json;
+        String* out = String.withCString("{\"pluginShared\": [");
+        for (u32 i = (u32)0; i < names.count(); i = i + (u32)1) {
+            if (i > (u32)0) out.appendCString(", ");
+            out.appendFormat("\"%s\"", IfaceWrite.esc((String*)names.get(i)).cString());
+        }
+        // …and the classes and protocols they declare, whose slots in
+        // `ambientSlots` and `protocolSlots` only such a client adopts.
+        out.appendCString("], \"pluginSharedClasses\": [");
+        for (u32 i = (u32)0; classes != (Array*)0 && i < classes.count(); i = i + (u32)1) {
+            if (i > (u32)0) out.appendCString(", ");
+            out.appendFormat("\"%s\"", IfaceWrite.esc((String*)classes.get(i)).cString());
+        }
+        out.appendFormat("], \"pluginSharedState\": \"%s\",", IfaceWrite.esc(state).cString());
+        out.append(json.substringFromByte((u32)1));
+        return JsonVal.canonical(out);
+    }
+
     // An xc library's interface: the standard-library files it compiles as its
     // own copies (the prelude, the kept-as-source ones), whose method bodies it
     // exports, each with the classes and the protocols it declares, as

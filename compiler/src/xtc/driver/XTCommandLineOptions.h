@@ -49,6 +49,9 @@ NS_ASSUME_NONNULL_BEGIN
 // --xc-* options included (#148). As the port.
 @property(nonatomic, readonly) BOOL noXcArgs;
 @property(nonatomic, readonly, copy, nullable) NSString* runtimeMembersFile;
+// --runtime-shared <file>: building libRuntime, the files it also carries for
+// plugin hosts and their plugins (RuntimeShared.list, #1853). As the port.
+@property(nonatomic, readonly, copy, nullable) NSString* runtimeSharedFile;
 @property(nonatomic, readonly, copy, nullable) NSString* runtimeLibFile;
 // --pending-runtime-lib (internal, win64, #1642): the libRuntime a program
 // takes only once it imports an xc library, so one that imports none stays a

@@ -205,6 +205,7 @@ NS_ASSUME_NONNULL_BEGIN
         st[@"frames"] = [NSMutableArray array];          // capture frames (nested literals)
         st[@"classes"] = [NSMutableArray array];         // synthesised XTClassDeclNode, emit order
         st[@"bases"] = [NSMutableDictionary dictionary]; // mangled → @[ret, params(XTParamNode)]
+        st[@"firstFile"] = [NSMutableDictionary dictionary]; // mangled → the file that first named it (#1853)
         st[@"counter"] = @(0);
         st[@"classIvars"] = [NSMutableDictionary dictionary];  // class → its own ivar names
         st[@"classParents"] = [NSMutableDictionary dictionary]; // class → parent class
@@ -229,6 +230,12 @@ NS_ASSUME_NONNULL_BEGIN
 - (NSMutableDictionary*)blkBases
     {
     return self.blkState[@"bases"];
+    }
+// The file that first named each block type's base class (#1853). As the
+// port's blkFirstFiles.
+- (NSDictionary<NSString*, NSString*>*)blockFirstFiles
+    {
+    return [self.blkState[@"firstFile"] copy];
     }
 /****************************************************************************\
 |* What the imported interfaces say of blocks (#1622), for the unit's own
@@ -983,6 +990,9 @@ static NSString* blkMangleFragment(XTType* ty)
     if (![self blkBases][mangled])
         {
         [self blkBases][(NSString*)mangled] = @[ ret, [params copy] ];
+        NSString* ff = [self previousToken].location.filename;
+        if (ff.length)
+            self.blkState[@"firstFile"][(NSString*)mangled] = ff;
         }
 
     self.lastBlockDeclName = declName;

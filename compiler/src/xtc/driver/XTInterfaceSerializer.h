@@ -115,6 +115,11 @@ extern NSString * _Nullable XTInterfaceAbiId;
 // of, sorted) added to an interface already written, canonical again. As the
 // port's IfaceWrite.withProvides.
 + (NSString*)json:(NSString*)json withProvides:(NSArray<NSString*>*)names;
+// libRuntime's files for plugin hosts and their plugins (#1853): left out of
+// `stdImports` while set, and written with their classes and hash.
++ (void)setSharedStdNames:(nullable NSSet<NSString*>*)names;
++ (NSString*)json:(NSString*)json withPluginShared:(NSArray<NSString*>*)names state:(NSString*)state
+          classes:(NSArray<NSString*>*)classes;
 // An xc library's interface: its bindable standard-library files' classes
 // (#1762). As the port's IfaceWrite.withBindable.
 + (NSString*)json:(NSString*)json withBindable:(NSSet<NSString*>*)files program:(XTProgramNode *)program;

@@ -176,6 +176,7 @@ class Parser
     Token*  _mkAt;
     Map*    _parTopVars;    // the program's globals so far: name -> type spelling
     Map*    _blkBases;      // mangled -> Map{"ret": spelling, "params": Array<Node nkParam>}
+    Map*    _blkFirstFile;  // mangled -> the file that first named it (#1853), or none
     Map*    _blkImplBase;   // impl name -> base name
     Map*    _blkFnRet;      // function name -> return spelling
     // Own-index writers (#1774): a function's name -> the pairs (pointer
@@ -248,6 +249,7 @@ class Parser
         _blkClasses = new Array();
         _parCounter = (u32)0;
         _blkBases   = new Map();
+        _blkFirstFile = new Map();
         _blkImplBase = new Map();
         _blkFnRet   = new Map();
         _ownIdxFns  = new Map();
@@ -1562,6 +1564,9 @@ class Parser
             sig.set((Hashable*)String.withCString("ret"), (Object*)ret);
             sig.set((Hashable*)String.withCString("params"), (Object*)params);
             _blkBases.set((Hashable*)String.withString(mangled), (Object*)sig);
+            Token* ft = _pos > (u32)0 ? (Token*)_tokens.get(_pos - (u32)1) : cur();
+            if (ft != (Token*)0 && ft.file() != (String*)0)
+                _blkFirstFile.set((Hashable*)String.withString(mangled), (Object*)String.withString(ft.file()));
         }
         _lastBlkName = declName;
         _lastBlkBase = mangled;
@@ -1602,6 +1607,14 @@ class Parser
         r.add(cast);
         b.add(r);
         return b;
+    }
+
+    // The file that first named each block type's base class (#1853): building
+    // libRuntime, one first named in a file it carries for plugin hosts and
+    // their plugins (read last) is theirs alone.
+    Map* blkFirstFiles(void)
+    {
+        return _blkFirstFile;
     }
 
     // Append the per-signature base classes (name order) and the impl

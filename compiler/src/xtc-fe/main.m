@@ -176,6 +176,43 @@ static NSDictionary<NSString*, NSString*>* XTStdDeclFiles(XTProgramNode* program
     return out;
 }
 
+// libRuntime's files for plugin hosts and their plugins (#1853): the classes
+// and protocols they declare, and the block types they alone use, sorted. As
+// the port's sharedClasses.
+static NSArray<NSString*>* XTSharedClasses(XTProgramNode* program, NSDictionary<NSString*, NSString*>* files,
+                                           NSDictionary<NSString*, NSString*>* blockFirst)
+{
+    NSMutableSet* out = [NSMutableSet set];
+    NSString* cwd = [[NSFileManager defaultManager] currentDirectoryPath];
+    // …and the block types they alone use: first named in one of them, which
+    // are read last.
+    for (NSString* b in blockFirst) {
+        NSString* fn = blockFirst[b];
+        NSString* abs = fn.isAbsolutePath ? fn : [cwd stringByAppendingPathComponent:fn];
+        if (files[fn] || files[abs] || files[[abs stringByStandardizingPath]]) [out addObject:b];
+    }
+    for (XTASTNode* d in program.declarations) {
+        NSString* name = nil;
+        if ([d isKindOfClass:[XTClassDeclNode class]]) {
+            XTClassDeclNode* c = (XTClassDeclNode*)d;
+            if (c.isExternal || c.isCategory) continue;
+            name = c.className;
+        } else if ([d isKindOfClass:[XTProtocolDeclNode class]]) {
+            if (((XTProtocolDeclNode*)d).isExternal) continue;
+            name = ((XTProtocolDeclNode*)d).protocolName;
+        }
+        NSString* fn = d.location.filename;
+        if (!name.length || !fn.length) continue;
+        NSString* f = files[fn];
+        if (!f) {
+            NSString* abs = fn.isAbsolutePath ? fn : [cwd stringByAppendingPathComponent:fn];
+            f = files[abs] ?: files[[abs stringByStandardizingPath]];
+        }
+        if (f) [out addObject:name];
+    }
+    return [out.allObjects sortedArrayUsingSelector:@selector(compare:)];
+}
+
 static NSString* XTEscapeTokenText(NSString* s)
     {
     // Escape per UTF-8 BYTE, not per unichar: the xtc lexer sees bytes, and a
@@ -769,6 +806,10 @@ int main(int argc, const char* argv[])
         NSString* json = nil;
         if (wantIface)
             {
+            // libRuntime: its files for plugin hosts and their plugins are not
+            // its stdImports (#1853).
+            [XTInterfaceSerializer setSharedStdNames:(opts.runtimeMembersFile.length && driver.sharedStdlibFiles.count
+                                                      ? [NSSet setWithArray:driver.sharedStdlibFiles.allValues] : nil)];
             json = [XTInterfaceSerializer jsonForProgram:driver.analyzedProgram
                                            protocolSlots:driver.protocolSlots
                                              methodSlots:driver.virtualMethodSlots
@@ -871,6 +912,14 @@ int main(int argc, const char* argv[])
                     if (member && ![pv containsObject:root])
                         [pv addObject:root];
                     json = [XTInterfaceSerializer json:json withProvides:pv];
+                    // …and its files for plugin hosts and their plugins, with
+                    // the classes they declare and their hash (#1853).
+                    if (json.length && driver.sharedStateHash.length)
+                        json = [XTInterfaceSerializer json:json
+                                         withPluginShared:[NSSet setWithArray:driver.sharedStdlibFiles.allValues].allObjects
+                                                    state:driver.sharedStateHash
+                                                  classes:XTSharedClasses(driver.analyzedProgram, driver.sharedStdlibFiles,
+                                                                          driver.blockFirstFiles)];
                     }
                 // A library of xc alone says so (#15): its clients stay all xc.
                 if (json.length && opts.emitLib && driver.pureResolved)

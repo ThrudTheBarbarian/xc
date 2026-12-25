@@ -579,6 +579,26 @@ static NSArray<NSString*>* stdOwnNames(NSArray<NSString*>* imports, NSSet<NSStri
             }
         break;
         }
+    // A plugin host bound to libRuntime binds, too, each of the files
+    // libRuntime carries for plugin hosts and their plugins that it compiles
+    // (#1853), where the file hashes as libRuntime's copy does; one that
+    // differs stays its own. As the port.
+    BOOL pluginUnit = XTSharesStdState(_options.effectiveTarget) && !_options.runtimeMembersFile.length
+                      && !_options.emitLib && [_stdlibFiles.allValues containsObject:@"Plugin.xc"];
+    NSArray* pshared = [boundRoot[@"pluginShared"] isKindOfClass:[NSArray class]] ? boundRoot[@"pluginShared"] : @[];
+    NSDictionary* phashes = [boundRoot[@"stdHashes"] isKindOfClass:[NSDictionary class]] ? boundRoot[@"stdHashes"] : @{};
+    for (NSString* n in (pluginUnit ? pshared : @[]))
+        {
+        if (![_stdlibFiles.allValues containsObject:n])
+            continue;
+        NSString* theirsH = [phashes[n] isKindOfClass:[NSString class]] ? phashes[n] : nil;
+        if (!theirsH || ![stdStateHashOf(@[n], dirs) isEqualToString:theirsH])
+            continue;
+        NSString* p = stdlibPathOf(n, dirs);
+        if (p)
+            [bound addObject:p];
+        [boundNames addObject:n];
+        }
     // A library whose base state is the bound library's (`@<owner>:<hash>`)
     // has state of its own besides: the standard-library files it was built
     // with beyond its owner's, which it exports. Bound to it as well, when the
@@ -666,7 +686,9 @@ static NSArray<NSString*>* stdOwnNames(NSArray<NSString*>* imports, NSSet<NSStri
                 [own addObject:p];
         for (NSString* p in _stdlibFiles)
             {
-            if (![_preludeFiles containsObject:p])
+            // libRuntime's files for plugin hosts and their plugins are hashed
+            // apart (#1853): its stdState is what its other clients match.
+            if (![_preludeFiles containsObject:p] && !_sharedStdlibFiles[p])
                 [names addObject:_stdlibFiles[p]];
             if (![bound containsObject:p])
                 [own addObject:p];
@@ -679,6 +701,17 @@ static NSArray<NSString*>* stdOwnNames(NSArray<NSString*>* imports, NSSet<NSStri
             {
             _stdStateHash = stdStateHashOf(names, dirs);
             _stdStateHashes = stdFileHashes(names, dirs);
+            // …and those files: their hash, and each one's in stdHashes. As
+            // the port.
+            if (_options.runtimeMembersFile.length && _sharedStdlibFiles.count)
+                {
+                NSArray<NSString*>* sh = [[NSSet setWithArray:_sharedStdlibFiles.allValues].allObjects
+                                          sortedArrayUsingSelector:@selector(compare:)];
+                _sharedStateHash = stdStateHashOf(sh, dirs);
+                NSMutableDictionary* all = [_stdStateHashes mutableCopy] ?: [NSMutableDictionary dictionary];
+                [all addEntriesFromDictionary:stdFileHashes(sh, dirs)];
+                _stdStateHashes = [all copy];
+                }
             }
         else
             {
@@ -2138,6 +2171,11 @@ static NSString* libraryAbiId(NSString* output)
         NSDictionary* root = json.length ? [NSJSONSerialization JSONObjectWithData:[json dataUsingEncoding:NSUTF8StringEncoding]
                                                                             options:0 error:NULL] : nil;
         NSString* st = [root isKindOfClass:[NSDictionary class]] ? root[@"stdState"] : nil;
+        // …with the hash of its files for plugin hosts and their plugins after
+        // a `+` (#1853). As the port's IfaceImport.runtimeStateOf.
+        NSString* pst = [root isKindOfClass:[NSDictionary class]] ? root[@"pluginSharedState"] : nil;
+        if ([st isKindOfClass:[NSString class]] && st.length && [pst isKindOfClass:[NSString class]] && pst.length)
+            st = [NSString stringWithFormat:@"%@+%@", st, pst];
         if ([st isKindOfClass:[NSString class]] && st.length)
             [pp defineMacro:@"XC_RUNTIME_STATE" value:[NSString stringWithFormat:@"\"%@\"", st]];
         }
@@ -2365,6 +2403,23 @@ static NSString* libraryAbiId(NSString* output)
                 [names addObject:l];
             }
         pp.runtimeMembers = names;
+        // …and, on a target whose plugin hosts and plugins share state, the
+        // files it carries for them alone (#1853). As the port.
+        if (_options.runtimeSharedFile.length && XTSharesStdState(_options.effectiveTarget))
+            {
+            NSString* sl = [NSString stringWithContentsOfFile:_options.runtimeSharedFile
+                                                     encoding:NSUTF8StringEncoding
+                                                        error:NULL];
+            NSMutableArray<NSString*>* shared = [NSMutableArray array];
+            for (NSString* raw in [sl componentsSeparatedByString:@"\n"])
+                {
+                NSString* l = [raw stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
+                if (l.length && ![l hasPrefix:@"#"])
+                    [shared addObject:l];
+                }
+            if (shared.count)
+                pp.sharedTail = shared;
+            }
         }
     else if (_options.runtimeLibFile.length)
         {
@@ -2436,6 +2491,12 @@ static NSString* libraryAbiId(NSString* output)
     _ownDefines = pp.ownDefines;
     _providedFiles = pp.providedFiles;
     _runtimeFileNames = [pp.runtimeFileNames copy];
+    _sharedStdlibFiles = [pp.sharedStdlibFiles copy] ?: @{};
+    // A plugin host, on a target that shares state, sees and binds the files
+    // libRuntime carries for plugin hosts and their plugins (#1853). As the
+    // port's pluginUnit (a plugin's build is the port's alone).
+    [XTInterfaceImporter setPluginUnit:XTSharesStdState(_options.effectiveTarget) && !_options.runtimeMembersFile.length
+                                       && !_options.emitLib && [_stdlibFiles.allValues containsObject:@"Plugin.xc"]];
     // The provided standard-library files this unit imports: a library's
     // interface shows their declarations alone of those files' (#1674).
     [XTInterfaceImporter setRequestedStdFiles:pp.requestedProvided];
@@ -2931,6 +2992,7 @@ static NSString* libraryAbiId(NSString* output)
                                          : XTPointerPlacementHeap;
     XTProgramNode* ast = nil;
     ast = [parser parse];
+    _blockFirstFiles = [parser blockFirstFiles];
     // The parse found it needs something more (the par runtime, the matmul
     // kernels, TensorStorage.xc, Memory.xc): start again with it.
     if ([self wantsAnotherPass:parser ast:ast])

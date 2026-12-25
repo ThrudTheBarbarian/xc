@@ -501,6 +501,7 @@ class JsonVal
     // The standard-library files the unit imports that a library provides
     // (Preprocessor.requestedProvided), for every interface read after.
     static Set* _requestedStd;
+    static bool _pluginUnit;      // a plugin host or a plugin (#1853): adopts the slots of libRuntime's classes for them
     static Set* _providedBefore;   // the standard-library files a library imported before this one provides (#1810)
     static Map* _beforeByIface;    // …as each library first saw it, by its interface text
     // Each hidden declaration's name -> "<file>\t<library>", from every
@@ -1383,6 +1384,37 @@ class JsonVal
         return root == (JsonVal*)0 ? (JsonVal*)0 : root.member("bindable");
         }
 
+    // libRuntime's files for plugin hosts and their plugins (#1853), or empty.
+    static Array* pluginSharedOf(String* path)
+        {
+        Array* out = new Array();
+        String* text = IfaceImport.ifaceText(path);
+        if (text == 0)
+            return out;
+        JsonVal* root = JsonParser.parse(text);
+        JsonVal* a = root == (JsonVal*)0 ? (JsonVal*)0 : root.member("pluginShared");
+        for (u32 i = (u32)0; a != (JsonVal*)0 && i < a.count(); i = i + (u32)1)
+            if (a.at(i).asStr() != (String*)0)
+                out.add((Object*)a.at(i).asStr());
+        return out;
+        }
+    // The state a library carries, as a plugin records it to be matched (#1870):
+    // its `stdState`, and the hash of its files for plugin hosts and their
+    // plugins after a `+` (#1853), so a libRuntime whose shared files differ is
+    // another one.
+    static String* runtimeStateOf(String* path)
+        {
+        String* st = IfaceImport.stdStateOf(path);
+        String* text = IfaceImport.ifaceText(path);
+        if (st == (String*)0 || text == 0)
+            return st;
+        JsonVal* root = JsonParser.parse(text);
+        JsonVal* v = root == (JsonVal*)0 ? (JsonVal*)0 : root.member("pluginSharedState");
+        if (v == (JsonVal*)0 || v.asStr() == (String*)0)
+            return st;
+        return String.withFormat("%s+%s", st.cString(), v.asStr().cString());
+        }
+
     static JsonVal* stdHashesOf(String* path)
         {
         String* text = IfaceImport.ifaceText(path);
@@ -1394,6 +1426,10 @@ class JsonVal
 
     // On a compact-objects target an interface must be v2 (the front end sets
     // this from the target row); elsewhere v1 is still the layout.
+    static void setPluginUnit(bool b)
+        {
+        _pluginUnit = b;
+        }
     static void setRequestedStd(Set* s)
         {
         _requestedStd = s;
@@ -2077,11 +2113,21 @@ class JsonVal
         // error. Nothing here can tell the difference between "no ambient
         // classes" and "written by an older compiler", and neither needs a
         // diagnosis: a client that adopts nothing is exactly where it was.
+        // libRuntime's classes for plugin hosts and their plugins (#1853): their
+        // slots are adopted by such a unit alone; any other numbers its own
+        // copies' slots, as before.
+        Array* forPlugins = new Array();
+        JsonVal* pc = _pluginUnit ? (JsonVal*)0 : root.member((u8*)"pluginSharedClasses");
+        for (u32 i = (u32)0; pc != (JsonVal*)0 && i < pc.count(); i = i + (u32)1)
+            if (pc.at(i).asStr() != (String*)0)
+                forPlugins.add((Object*)pc.at(i).asStr());
         JsonVal* as = root.member((u8*)"ambientSlots");
         if (as != 0 && as.kind() == (u8)5)
             {
             for (u32 i = (u32)0; i < as._keys.count(); i = i + (u32)1)
                 {
+                if (forPlugins.count() > (u32)0 && IfaceImport.slotOwner((String*)as._keys.get(i), forPlugins) != (String*)0)
+                    continue;
                 JsonVal* v = (JsonVal*)as._items.get(i);
                 _ambientSlots.set((Hashable*)(String*)as._keys.get(i),
                                   (Object*)Number.withU32((u32)v.asNum()));
@@ -2093,6 +2139,12 @@ class JsonVal
             for (u32 i = (u32)0; i < ps._keys.count(); i = i + (u32)1)
                 {
                 if (_hidden.contains((Hashable*)(String*)ps._keys.get(i)))
+                    continue;
+                bool forPlugin = false;
+                for (u32 q = (u32)0; q < forPlugins.count(); q = q + (u32)1)
+                    if (((String*)forPlugins.get(q)).equals((String*)ps._keys.get(i)))
+                        forPlugin = true;
+                if (forPlugin)
                     continue;
                 JsonVal* pv = (JsonVal*)ps._items.get(i);
                 Map* inner = new Map();

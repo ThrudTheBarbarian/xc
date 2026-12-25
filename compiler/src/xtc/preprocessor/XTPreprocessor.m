@@ -684,6 +684,25 @@ static inline BOOL xt_pp_isalpha(unichar c) { return c < 0x80 && isalpha(c); }
                             lineNumber:lines.count
                                 output:output];
         }
+    // …and, building libRuntime, the files it carries for plugin hosts and
+    // their plugins, after everything else, so the ones they bring are told
+    // from the rest. As the port.
+    if (_sourceDepth == 1 && self.sharedTail.count)
+        {
+        NSArray<NSString*>* sh = self.sharedTail;
+        self.sharedTail = nil;
+        NSSet<NSString*>* before = [NSSet setWithArray:_mutableStdlibFiles.allValues];
+        for (NSString* f in sh)
+            [self processDirective:[NSString stringWithFormat:@"#import \"%@\"", f]
+                          filename:filename
+                        lineNumber:lines.count
+                            output:output];
+        NSMutableDictionary<NSString*, NSString*>* brought = [NSMutableDictionary dictionary];
+        for (NSString* p in _mutableStdlibFiles)
+            if (![before containsObject:_mutableStdlibFiles[p]])
+                brought[p] = _mutableStdlibFiles[p];
+        _sharedStdlibFiles = [brought copy];
+        }
     _sourceDepth--;
     return output;
     }

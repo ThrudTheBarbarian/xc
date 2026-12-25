@@ -377,6 +377,17 @@ class FeOptions
         {
         _runtimeMembers = a;
         }
+    // Building libRuntime: the files it also carries for plugin hosts and their
+    // plugins (RuntimeShared.list, #1853), or 0.
+    Array* _runtimeShared;
+    Array* runtimeShared(void)
+        {
+        return _runtimeShared;
+        }
+    void setRuntimeShared(Array* a)
+        {
+        _runtimeShared = a;
+        }
     String* runtimeLibDir(void)
         {
         return _runtimeLibDir;
@@ -914,6 +925,16 @@ class FeOptions
                 return true;
         return false;
         }
+    // A plugin host (a program that imports Plugin.xc) or a plugin's build that
+    // shares libRuntime (--bundle), on a target that shares state: it sees, and
+    // binds to, the files libRuntime carries for plugin hosts and their plugins
+    // (#1853). Every other unit keeps its own copies of them.
+    static bool pluginUnit(FeOptions* o, Preprocessor* pp)
+        {
+        if (!Frontend.sharesStdState(o.targetRow()) || o.runtimeMembers() != (Array*)0)
+            return false;
+        return o.bundle() || (!o.emitLib() && Frontend.importsPlugin(pp));
+        }
     static IRModule* lowerUnit(FeOptions* o)
         {
         resolveIncludePaths(o);
@@ -946,6 +967,7 @@ class FeOptions
                   String.withCString(o.parMatmul() || o.runtimeMembers() != (Array*)0 ? "1" : "0"));
 
         String* source = pp.preprocessFile(o.input());
+        IfaceImport.setPluginUnit(Frontend.pluginUnit(o, pp));
         // A library the unit named provides standard-library files the unit
         // had read as source before it (`#import "Deflate.xc"` above `#import
         // <Lib>`): again, with them skipped from the first, so the unit has
@@ -1740,6 +1762,30 @@ class FeOptions
             boundPath = lp;
             break;
             }
+        // A plugin host or a plugin bound to libRuntime binds, too, each of the
+        // files libRuntime carries for them that it compiles (#1853), where
+        // the file hashes as libRuntime's copy does; one that differs stays its
+        // own, never bound to a layout it was not built with.
+        if (boundPath != (String*)0 && Frontend.pluginUnit(o, pp))
+            {
+            Array* ps = IfaceImport.pluginSharedOf(boundPath);
+            JsonVal* th = ps.count() > (u32)0 ? IfaceImport.stdHashesOf(boundPath) : (JsonVal*)0;
+            for (u32 k = (u32)0; th != (JsonVal*)0 && k < ps.count(); k = k + (u32)1)
+                {
+                String* nm = (String*)ps.get(k);
+                Array* sp = pp.allSpellingsOf(nm);
+                if (sp.count() == (u32)0)
+                    continue;
+                JsonVal* h = th.member(nm.cString());
+                Array* one = new Array();
+                one.add((Object*)nm);
+                if (h == (JsonVal*)0 || h.asStr() == (String*)0 || !h.asStr().equals(stdStateHashOf(one, sdirs)))
+                    continue;
+                for (u32 j = (u32)0; j < sp.count(); j = j + (u32)1)
+                    boundFiles.add((Hashable*)sp.get(j));
+                boundNames.add((Hashable*)nm);
+                }
+            }
         // A library whose base state is the bound library's (`@<owner>:<hash>`)
         // has state of its own besides: the standard-library files it was built
         // with beyond its owner's, which it exports. Bound to it as well, when
@@ -1826,6 +1872,8 @@ class FeOptions
         Set* bindFiles = (Set*)0;
         String* stdState = (String*)0;
         Map* stdHashes = (Map*)0;        // …and each of those files' hash, by name
+        Array* sharedNames = new Array(); // libRuntime: its files for plugin hosts and their plugins (#1853)
+        String* sharedState = (String*)0; // …and their hash
         if (o.emitLib())
             {
             Array* names = new Array();
@@ -1870,6 +1918,28 @@ class FeOptions
                 for (u32 j = (u32)0; j < sp.count(); j = j + (u32)1)
                     if (!boundFiles.contains((Hashable*)sp.get(j)))
                         ownFiles.add((Hashable*)sp.get(j));
+                }
+            // libRuntime's files for plugin hosts and their plugins (#1853):
+            // hashed apart from its stdState, which its other clients match as
+            // before, each one's hash in stdHashes, and their state exported
+            // with the rest.
+            if (o.runtimeMembers() != (Array*)0 && boundFiles.count() == (u32)0)
+                {
+                sharedNames = pp.sharedImports();
+                if (sharedNames.count() > (u32)0)
+                    {
+                    sharedState = stdStateHashOf(sharedNames, sdirs);
+                    Map* sh = stdFileHashes(sharedNames, sdirs);
+                    Array* shk = sh.allKeys();
+                    for (u32 k = (u32)0; stdHashes != (Map*)0 && k < shk.count(); k = k + (u32)1)
+                        stdHashes.set((Hashable*)shk.get(k), sh.get((Hashable*)shk.get(k)));
+                    for (u32 k = (u32)0; k < sharedNames.count(); k = k + (u32)1)
+                        {
+                        Array* sp = pp.spellingsOf((String*)sharedNames.get(k));
+                        for (u32 j = (u32)0; j < sp.count(); j = j + (u32)1)
+                            ownFiles.add((Hashable*)sp.get(j));
+                        }
+                    }
                 }
             stdExport = stdStateNames(program, ownFiles);
             stdExport.add((Hashable*)String.withCString("__xtc_inflight_err"));
@@ -2202,6 +2272,10 @@ class FeOptions
                     pv.sort();
                     }
                 j = IfaceWrite.withProvides(j, pv);
+                // …and its files for plugin hosts and their plugins, with the
+                // classes they declare, whose slots only such a unit adopts (#1853).
+                if (sharedState != (String*)0)
+                    j = IfaceWrite.withPluginShared(j, sharedNames, sharedState, sharedClasses(program, pp, parser.blkFirstFiles()));
                 }
             // A library of xc alone says so (#15): its clients stay all xc.
             if (o.emitLib() && o.pureProgram() && Frontend.onlyRuntimeLibs(o))
@@ -3892,6 +3966,30 @@ Map* stdDeclFiles(Node* program, Preprocessor* pp)
     return out;
 }
 
+// libRuntime's files for plugin hosts and their plugins (#1853): the classes
+// and protocols they declare, and the block types they alone use (`blkFirst`:
+// each block base class's first-naming file), sorted.
+Array* sharedClasses(Node* program, Preprocessor* pp, Map* blkFirst)
+{
+    Set* seen = new Set();
+    Array* bk = blkFirst == (Map*)0 ? new Array() : blkFirst.allKeys();
+    for (u32 i = (u32)0; i < bk.count(); i = i + (u32)1)
+        if (pp.sharedFileName((String*)blkFirst.get((Hashable*)bk.get(i))) != (String*)0)
+            seen.add((Hashable*)bk.get(i));
+    for (u32 i = (u32)0; program != (Node*)0 && i < program.kidCount(); i = i + (u32)1) {
+        Node* d = program.kid(i);
+        if (d == (Node*)0 || d.hasFlag((u32)NF_EXTERNAL) || d.name() == (String*)0) continue;
+        u16 k = d.kind();
+        if (k != (u16)nkClassDecl && k != (u16)nkProtocolDecl) continue;
+        if (k == (u16)nkClassDecl && d.category() != (String*)0) continue;
+        if (pp.sharedFileName(d.file()) != (String*)0)
+            seen.add((Hashable*)d.name());
+    }
+    Array* out = seen.allObjects();
+    out.sort();
+    return out;
+}
+
 // Each named standard-library file's hash alone (stdStateHashOf of one name),
 // which a library's interface records as `stdHashes`, so a client built from
 // other sources can name the files that differ.
@@ -4412,6 +4510,8 @@ Preprocessor* buildPP(FeOptions* o)
         {
         pp.setRuntimeMembers(o.runtimeMembers());
         pp.setRuntimeAllStd(o.runtimeAllStd());
+        if (o.runtimeShared() != (Array*)0 && !o.runtimeAllStd())
+            pp.setSharedTail(o.runtimeShared());
         }
     else if (o.runtimeLibDir() != (String*)0)
         {
@@ -4511,7 +4611,7 @@ Preprocessor* buildPP(FeOptions* o)
     // (Plugin.xc, #1696). On the targets that share state.
     if (o.runtimeLibFile() != (String*)0 && Frontend.sharesStdState(o.targetRow()))
         {
-        String* st = IfaceImport.stdStateOf(o.runtimeLibFile());
+        String* st = IfaceImport.runtimeStateOf(o.runtimeLibFile());
         if (st != (String*)0 && st.byteLength() > (u32)0)
             defineArg(pp, String.withFormat("XC_RUNTIME_STATE=\"%s\"", st.cString()));
         }

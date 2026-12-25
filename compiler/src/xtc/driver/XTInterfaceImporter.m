@@ -988,6 +988,14 @@ static void noteOwnIdx(id e, NSMutableDictionary<NSString*, NSArray<NSNumber*>*>
     return [sHiddenFiles containsObject:file];
     }
 
+// A plugin host (#1853): adopts the slots of libRuntime's classes for plugin
+// hosts and their plugins. As the port's IfaceImport.setPluginUnit.
+static BOOL sPluginUnit = NO;
++ (void)setPluginUnit:(BOOL)b
+    {
+    sPluginUnit = b;
+    }
+
 + (NSDictionary*)slotsFromJSON:(NSString*)json
     {
     NSData* jd = [json dataUsingEncoding:NSUTF8StringEncoding];
@@ -1019,12 +1027,31 @@ static void noteOwnIdx(id e, NSMutableDictionary<NSString*, NSArray<NSNumber*>*>
                 ps[k] = protocolSlots[k];
         protocolSlots = ps;
         }
+    // libRuntime's classes for plugin hosts and their plugins (#1853): their
+    // slots are adopted by such a unit alone; any other numbers its own
+    // copies' slots, as before. As the port.
+    NSDictionary* ambientSlots = root[@"ambientSlots"] ?: @{};
+    NSArray* forPlugins = sPluginUnit ? @[] : ([root[@"pluginSharedClasses"] isKindOfClass:[NSArray class]]
+                                               ? root[@"pluginSharedClasses"] : @[]);
+    if (forPlugins.count)
+        {
+        NSMutableDictionary* as = [NSMutableDictionary dictionary];
+        for (NSString* k in ambientSlots)
+            if (![self slotOwner:k classes:forPlugins])
+                as[k] = ambientSlots[k];
+        ambientSlots = as;
+        NSMutableDictionary* ps = [NSMutableDictionary dictionary];
+        for (NSString* k in protocolSlots)
+            if (![forPlugins containsObject:k])
+                ps[k] = protocolSlots[k];
+        protocolSlots = ps;
+        }
     return @{@"protocolSlots" : protocolSlots,
              @"methodSlots" : methodSlots,
              // The slots the library assumed for classes it does NOT export
              // — the ambient prelude ones. Absent in an interface written
              // before 091, which simply means no assumption to honour.
-             @"ambientSlots" : root[@"ambientSlots"] ?: @{}};
+             @"ambientSlots" : ambientSlots};
     }
 
 + (NSArray<XTASTNode*>*)declarationsFromJSON:(NSString*)json

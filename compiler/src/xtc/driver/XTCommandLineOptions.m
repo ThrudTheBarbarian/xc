@@ -32,6 +32,7 @@
 @property(nonatomic, readwrite) BOOL noRuntimeLib;
 @property(nonatomic, readwrite) BOOL noXcArgs;
 @property(nonatomic, readwrite, copy, nullable) NSString* runtimeMembersFile;
+@property(nonatomic, readwrite, copy, nullable) NSString* runtimeSharedFile;
 @property(nonatomic, readwrite, copy, nullable) NSString* runtimeLibFile;
 @property(nonatomic, readwrite, copy, nullable) NSString* pendingRuntimeLibFile;
 @property(nonatomic, readwrite, copy, nullable) NSString* classAbiId;
@@ -1126,6 +1127,10 @@ static NSString* sExecutablePath = nil;
         else if ([arg isEqualToString:@"-fno-xc-args"])
             {
             opts.noXcArgs = YES;
+            }
+        else if ([arg isEqualToString:@"--runtime-shared"] && i + 1 < argc)
+            {
+            opts.runtimeSharedFile = [NSString stringWithUTF8String:argv[++i]];
             }
         else if ([arg isEqualToString:@"--runtime-members"] && i + 1 < argc)
             {

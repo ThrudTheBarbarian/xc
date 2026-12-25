@@ -108,6 +108,8 @@ class IfFrame
     String* _prelude;        // the target's implicit platform header, if any
     String* _autoImport;     // a file imported ahead of the entry file's own text (--par-style=auto: Par.xc), or 0
     String* _tailImport;     // files imported at the end of the entry file, `;`-separated (the small floats' routines), or 0
+    Array* _sharedTail;      // building libRuntime: the files it carries for plugin hosts and their plugins (#1853), imported last, or 0
+    u32 _sharedFrom;         // …and where in _stdNames the files they brought begin (none before: the count)
     Array* _errors;
     // `#package <ns>` — the host import namespace in force for subsequent
     // BODYLESS declarations (wasm-target.md §6). A STATE directive: it holds
@@ -179,6 +181,8 @@ class IfFrame
         _inPrelude = false;
         _autoImport = (String*)0;
         _tailImport = (String*)0;
+        _sharedTail = (Array*)0;
+        _sharedFrom = (u32)$FFFFFFFF;
         _sourceDepth = (u32)0;
         _ifStack = new Array();
         _includePaths = new Array();
@@ -972,10 +976,41 @@ class IfFrame
     Array* stdImports(void)
         {
         Array* out = new Array();
-        for (u32 i = (u32)0; i < _stdNames.count(); i = i + (u32)1)
+        for (u32 i = (u32)0; i < _stdNames.count() && i < _sharedFrom; i = i + (u32)1)
             out.add(_stdNames.get(i));
         out.sort();
         return out;
+        }
+    // Building libRuntime: the files it carries for plugin hosts and their
+    // plugins alone (setSharedTail, #1853), and those they brought that it did
+    // not carry already. Not stdImports: a client that names libRuntime does
+    // not import them, and binds them only as a plugin host or a plugin does.
+    void setSharedTail(Array* names)
+        {
+        _sharedTail = names;
+        }
+    Array* sharedImports(void)
+        {
+        Array* out = new Array();
+        for (u32 i = _sharedFrom; i < _stdNames.count(); i = i + (u32)1)
+            out.add(_stdNames.get(i));
+        out.sort();
+        return out;
+        }
+    // The name of shared file `path` (one of sharedImports'), or 0.
+    String* sharedFileName(String* path)
+        {
+        if (path == (String*)0)
+            return (String*)0;
+        Array* sh = sharedImports();
+        for (u32 i = (u32)0; i < sh.count(); i = i + (u32)1)
+            {
+            Array* sp = spellingsOf((String*)sh.get(i));
+            for (u32 j = (u32)0; j < sp.count(); j = j + (u32)1)
+                if (((String*)sp.get(j)).equals(path))
+                    return (String*)sh.get(i);
+            }
+        return (String*)0;
         }
 
     // The files that imported library p (takeLib), or 0.
@@ -1565,6 +1600,22 @@ class IfFrame
                     continue;
                 String* d = String.withCString("import \"");
                 d.append(tn);
+                d.appendCString("\"");
+                handleInclude(d, filename, lines.count(), output, true);
+                }
+            }
+        // …and, building libRuntime, the files it carries for plugin hosts and
+        // their plugins, after everything else, so the ones they bring are told
+        // from the rest (sharedImports).
+        if (_sourceDepth == 1 && _sharedTail != (Array*)0)
+            {
+            Array* sh = _sharedTail;
+            _sharedTail = (Array*)0;
+            _sharedFrom = _stdNames.count();
+            for (u32 si = (u32)0; si < sh.count(); si = si + (u32)1)
+                {
+                String* d = String.withCString("import \"");
+                d.append((String*)sh.get(si));
                 d.appendCString("\"");
                 handleInclude(d, filename, lines.count(), output, true);
                 }

@@ -247,6 +247,34 @@ static BOOL namesBlockType(NSString *text, NSString *name) {
     return out;
 }
 
+// libRuntime: the files it carries for plugin hosts and their plugins
+// (#1853), left out of its `stdImports` (a client that names it does not
+// import them) and listed with their classes and their hash instead. As the
+// port's withPluginShared.
+static NSSet<NSString *> *sSharedStdNames = nil;
++ (void)setSharedStdNames:(nullable NSSet<NSString*>*)names
+{
+    sSharedStdNames = [names copy];
+}
+
++ (NSString*)json:(NSString*)json withPluginShared:(NSArray<NSString*>*)names state:(NSString*)state
+          classes:(NSArray<NSString*>*)classes
+{
+    if (!names.count || !state.length || !json.length)
+        return json;
+    NSMutableDictionary *root = [[NSJSONSerialization JSONObjectWithData:[json dataUsingEncoding:NSUTF8StringEncoding]
+                                                                  options:NSJSONReadingMutableContainers
+                                                                    error:NULL] mutableCopy];
+    if (![root isKindOfClass:[NSDictionary class]])
+        return json;
+    root[@"pluginShared"] = [names sortedArrayUsingSelector:@selector(compare:)];
+    root[@"pluginSharedClasses"] = [classes ?: @[] sortedArrayUsingSelector:@selector(compare:)];
+    root[@"pluginSharedState"] = state;
+    NSMutableString *out = [NSMutableString string];
+    appendCanonicalJSON(out, root);
+    return out;
+}
+
 + (NSString*)json:(NSString*)json withProvides:(NSArray<NSString*>*)names
 {
     if (!names.count || !json.length)
@@ -866,7 +894,8 @@ static void noteWrites(NSMutableDictionary *d, NSString *sym, NSMutableArray<NSS
     // exactly as before. A prelude file is ambient already and not listed.
     NSMutableSet<NSString *> *stdNames = [NSMutableSet set];
     for (NSString *path in stdlibFiles)
-        if (![excludeFiles containsObject:path]) [stdNames addObject:stdlibFiles[path]];
+        if (![excludeFiles containsObject:path] && ![sSharedStdNames containsObject:stdlibFiles[path]])
+            [stdNames addObject:stdlibFiles[path]];
     if (stdNames.count) {
         NSMutableDictionary *withStd = [root mutableCopy];
         withStd[@"stdImports"] = [stdNames.allObjects sortedArrayUsingSelector:@selector(compare:)];
