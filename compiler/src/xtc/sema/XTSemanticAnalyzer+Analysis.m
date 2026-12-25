@@ -1403,6 +1403,11 @@
         XTType* pb = b.parameters[i].paramType;
         if (pa.kind != pb.kind)
             return NO;
+        // A class, struct or enum by value compares by name too: tensor<i8, 2>
+        // and tensor<u8, 2> parameters belong to different overloads.
+        if ((pa.kind == XTTypeKindClass || pa.kind == XTTypeKindStruct || pa.kind == XTTypeKindEnum) &&
+            ![pa.displayName isEqualToString:pb.displayName])
+            return NO;
         // Class-pointer params compare by class name too.
         if ([pa isKindOfClass:[XTPointerType class]] &&
             [pb isKindOfClass:[XTPointerType class]])
