@@ -120,6 +120,7 @@ class FeOptions
     String* _pendingRuntimeDef;
     bool _runtimeAllStd;        // building libRuntimeSupport (#278)
     Array* _preProvided;        // std files a library provides, skipped from the start (#1695)
+    Map* _takenStd;             // …of which, taken from a library's copy, library file name -> Array@ of files (#1762)
     Array* _preCarried;         // …and those one carries as source, never this library's own
     bool _noPlatformPrelude;    // ...and a C program's stub that takes it
     // …and whether it is `-c` in particular: an object without `main` leaves
@@ -160,6 +161,7 @@ class FeOptions
         _pendingRuntimeDef = (String*)0;
         _runtimeAllStd = false;
         _preProvided = new Array();
+        _takenStd = new Map();
         _preCarried = new Array();
         _noPlatformPrelude = false;
         _emitLib = false;
@@ -439,6 +441,12 @@ class FeOptions
     Array* preProvided(void)
         {
         return _preProvided;
+        }
+    // …and of those, the files taken from a library's copy because this
+    // unit's declare otherwise: library file name -> the files (#1762).
+    Map* takenStd(void)
+        {
+        return _takenStd;
         }
     // …and those an imported library carries as source, which a library being
     // built takes as source too, not as its own.
@@ -953,6 +961,27 @@ class FeOptions
                 return true;
         return false;
         }
+    // The standard-library files `take` of the library `lib`, whose
+    // declarations differ from the library's copy (#1762): the unit again,
+    // each of them skipped from the start and its declarations taken from
+    // the library's `bindableDecls`, as a provided file's are.
+    static IRModule* takeStdAndRestart(FeOptions* o, String* lib, Array* take)
+        {
+        String* ln = lib.lastPathComponent();
+        Array* had = (Array*)o.takenStd().get((Hashable*)ln);
+        if (had == (Array*)0)
+            {
+            had = new Array();
+            o.takenStd().set((Hashable*)ln, (Object*)had);
+            }
+        for (u32 k = (u32)0; k < take.count(); k = k + (u32)1)
+            {
+            had.add(take.get(k));
+            o.preProvided().add(take.get(k));
+            }
+        return Frontend.lowerUnit(o);
+        }
+
     static IRModule* lowerUnit(FeOptions* o)
         {
         resolveIncludePaths(o);
@@ -1749,13 +1778,18 @@ class FeOptions
             // their classes agree, and refused where they do not (#1762).
             if (!stdStateHashOf(names, sdirs).equals(theirs))
                 {
-                String* why = stdBindOrRefuse(lp, names, sdirs, program, bindBodies);
+                Array* take = new Array();
+                String* why = stdBindOrRefuse(lp, names, sdirs, program, bindBodies, take, o);
                 if (why != (String*)0)
                     {
                     Stdio.error(why);
                     driverExit((i32)1);
                     return (IRModule*)0;
                     }
+                // Files whose declarations differ from the library's copy:
+                // again, each taken from the library as a provided file is.
+                if (take.count() > (u32)0)
+                    return Frontend.takeStdAndRestart(o, lp, take);
                 if (lp.hasSuffix(String.withCString(".wasm")) && lp.lastPathComponent().hasPrefix(String.withCString("lib")))
                     bindPkg = lp.lastPathComponent().substringBytes((u32)3, lp.lastPathComponent().byteLength() - (u32)8);
                 }
@@ -1827,13 +1861,16 @@ class FeOptions
                 continue;
             if (!stdStateHashOf(own, sdirs).equals(theirs.substringFromByte(colon)))
                 {
-                String* why = stdBindOrRefuse(lp, own, sdirs, program, bindBodies);
+                Array* take = new Array();
+                String* why = stdBindOrRefuse(lp, own, sdirs, program, bindBodies, take, o);
                 if (why != (String*)0)
                     {
                     Stdio.error(why);
                     driverExit((i32)1);
                     return (IRModule*)0;
                     }
+                if (take.count() > (u32)0)
+                    return Frontend.takeStdAndRestart(o, lp, take);
                 if (lp.hasSuffix(String.withCString(".wasm")) && lp.lastPathComponent().hasPrefix(String.withCString("lib")))
                     bindPkg = lp.lastPathComponent().substringBytes((u32)3, lp.lastPathComponent().byteLength() - (u32)8);
                 }
@@ -2262,7 +2299,32 @@ class FeOptions
                                                  o.classTable(), pp.stdImports(), stdState, stdHashes,
                                                  o.emitLib() ? pp.ownDefines() : (Array*)0);
             if (o.emitLib() && bindFiles != (Set*)0)
+                {
                 j = IfaceWrite.withBindable(j, program, bindFiles);
+                // …and all each of those files declares, for a client whose
+                // copy of one declares otherwise (#1762).
+                Map* byName = new Map();
+                Array* sp = bindFiles.allObjects();
+                for (u32 k = (u32)0; k < sp.count(); k = k + (u32)1)
+                    {
+                    String* n = ((String*)sp.get(k)).lastPathComponent();
+                    // Not one a program compiles from source: it is never taken.
+                    if (Preprocessor.keepAsSource(n))
+                        continue;
+                    Set* one = (Set*)byName.get((Hashable*)n);
+                    if (one == (Set*)0)
+                        {
+                        one = new Set();
+                        byName.set((Hashable*)n, (Object*)one);
+                        }
+                    one.add((Hashable*)sp.get(k));
+                    }
+                Map* defs = new Map();
+                Array* bn = byName.allKeys();
+                for (u32 k = (u32)0; k < bn.count(); k = k + (u32)1)
+                    defs.set((Hashable*)bn.get(k), (Object*)pp.definesIn((Set*)byName.get((Hashable*)bn.get(k))));
+                j = IfaceWrite.withBindableDecls(j, program, sema.vtable(), cImports, byName, defs);
+                }
             // libRuntime, and an xc library: the standard-library files it
             // provides.
             Array* pv = pp.providedFiles();
@@ -4176,15 +4238,25 @@ String* stdRecordDiff(JsonVal* mine, JsonVal* theirs, String* lib, String* mineN
 // `bindOut` (class name -> its record). Otherwise, or when the library records
 // no hashes or no bindable files (an older xcc built it), the refusal, naming
 // the file and what differs. 0 when every file binds (#1762).
-String* stdBindOrRefuse(String* lib, Array* names, Array* dirs, Node* program, Map* bindOut)
+// A file whose declarations differ goes in `takeOut` instead, when the library
+// records all it declares (`bindableDecls`): the unit then takes it from the
+// library, as a provided file. Refused still when the program must compile
+// the file from source (Preprocessor.keepAsSource: a GPU kernel inlines
+// ParSoftFloat.xc's bodies); and the files the unit already takes are skipped.
+String* stdBindOrRefuse(String* lib, Array* names, Array* dirs, Node* program, Map* bindOut,
+                        Array* takeOut, FeOptions* o)
     {
     JsonVal* hashes = IfaceImport.stdHashesOf(lib);
     JsonVal* bind = IfaceImport.bindableOf(lib);
     if (hashes == (JsonVal*)0 || bind == (JsonVal*)0)
         return stdSourcesRefusal(lib, names, dirs);
+    JsonVal* decls = IfaceImport.bindableDeclsOf(lib);
     String* ln = lib.lastPathComponent();
     Set* seen = new Set();
     Map* binds = new Map();
+    Array* taken = (Array*)o.takenStd().get((Hashable*)ln);
+    for (u32 k = (u32)0; taken != (Array*)0 && k < taken.count(); k = k + (u32)1)
+        seen.add((Hashable*)taken.get(k));
     for (u32 i = (u32)0; i < names.count(); i = i + (u32)1)
         {
         String* n = (String*)names.get(i);
@@ -4207,7 +4279,14 @@ String* stdBindOrRefuse(String* lib, Array* names, Array* dirs, Node* program, M
             JsonVal* mine = stdFileRecord(program, n);
             JsonVal* abi = stdRecordAbi(JsonParser.parse(stdJson(theirs)));
             if (!stdJson(mine).equals(stdJson(abi)))
+                {
                 why = stdRecordDiff(mine, abi, ln, String.withCString("this program"));
+                if (!Preprocessor.keepAsSource(n) && decls != (JsonVal*)0 && decls.member(n.cString()) != (JsonVal*)0)
+                    {
+                    takeOut.add((Object*)n);
+                    continue;
+                    }
+                }
             }
         if (why != (String*)0)
             return String.withFormat("xcc: error: %s was built from a different %s than this xcc's, and %s, "
@@ -4527,6 +4606,7 @@ Preprocessor* buildPP(FeOptions* o)
     // them: a library's interface shows their declarations alone of those
     // files' (#1674).
     IfaceImport.setRequestedStd(pp.requestedProvided());
+    IfaceImport.setTakenStd(o.takenStd());
     pp.setIfaceVersionReader(&ifaceUnreadableOf);
     pp.setDefinesReader(&definesOfLibrary);
     pp.setProvidesReader(&providesOfLibrary);

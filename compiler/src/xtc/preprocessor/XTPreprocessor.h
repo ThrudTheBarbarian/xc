@@ -164,6 +164,9 @@ NS_ASSUME_NONNULL_BEGIN
 // from the start on the pass that follows.
 @property(nonatomic, readonly) NSArray<NSString*>* lateCarried;
 - (void)preCarry:(NSArray<NSString*>*)names;
+// The standard-library files the unit takes from a library's copy (#1762):
+// library file name -> the files, whose #defines come with that library's.
+- (void)setTakenStd:(NSDictionary<NSString*, NSArray<NSString*>*>*)taken;
 // The members this unit took in, sorted: the interface's `provides`.
 - (NSArray<NSString*>*)providedFiles;
 // The standard-library files a library provides that this unit imports,
@@ -177,6 +180,7 @@ NS_ASSUME_NONNULL_BEGIN
 // The macros this unit's own files define, as `#define` text, sorted: a
 // library's interface carries them (`defines`).
 - (NSArray<NSString*>*)ownDefines;
+- (NSArray<NSArray<NSString*>*>*)definesWithFiles;
 
 /****************************************************************************\
 |* Resolved `.so` paths gathered from library-metadata `#import`s, in first-

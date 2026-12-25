@@ -39,6 +39,9 @@ Array* gIfacePureWritten;
 // Its own-index writers (#1774), by symbol, each with its pairs (pointer
 // argument, index argument), flat, and those the interface wrote as such.
 Map* gIfaceOwnIdx;
+// While withBindableDecls writes one standard-library file's declarations:
+// that file's spellings, and every other declaration is left out (#1762).
+Set* gIfaceOnly;
 Array* gIfaceOwnIdxWritten;
 
 class IfaceWrite
@@ -1017,6 +1020,9 @@ class IfaceWrite
         String* dn = d.name();
         if (dn != (String*)0 && dn.indexOfByte((u8)'$') != String.notFound())
             return true;
+        // Writing one standard-library file's declarations: all but its own.
+        if (gIfaceOnly != (Set*)0)
+            return !gIfaceOnly.contains((Hashable*)f);
         return prelude.contains((Hashable*)f);
     }
 
@@ -1119,6 +1125,78 @@ class IfaceWrite
         out.appendCString("},");
         out.append(json.substringFromByte((u32)1));
         return IfaceWrite.genericPrunedCanonical(out);
+    }
+
+    // An xc library's interface: each standard-library file `bindable` lists,
+    // with all it declares as an interface writes a module's own (classes,
+    // protocols, functions, structs, typedefs, enums, globals, the classes'
+    // slots) and its #defines (`bindableDecls`, file name -> those lists). A
+    // client built from a copy of the file whose declarations differ takes
+    // the file from here, as it takes a file a library provides, and calls
+    // the library's code over the library's layouts (#1762). `files` is file
+    // name -> its spellings, `defines` file name -> its macros.
+    static String* withBindableDecls(String* json, Node* program, Vtable* vt, Array* cImports,
+                                     Map* files, Map* defines)
+    {
+        if (files == (Map*)0 || files.count() == (u32)0 || !json.hasPrefix(String.withCString("{")))
+            return json;
+        gIfacePure = (Map*)0;
+        gIfaceOwnIdx = (Map*)0;
+        Array* names = files.allKeys();
+        names.sort();
+        // Not `categories`: a bindable file's classes are its own, and what a
+        // module adds to an imported class is not that file's.
+        u8* keys[11];
+        keys[0] = (u8*)"typedefs"; keys[1] = (u8*)"enums"; keys[2] = (u8*)"structs";
+        keys[3] = (u8*)"classes"; keys[4] = (u8*)"protocols"; keys[5] = (u8*)"functions";
+        keys[6] = (u8*)"globals"; keys[7] = (u8*)"globalsExported"; keys[8] = (u8*)"methodSlots";
+        keys[9] = (u8*)"protocolSlots"; keys[10] = (u8*)"blocks";
+        String* out = String.withCString("{\"bindableDecls\": {");
+        bool firstFile = true;
+        for (u32 i = (u32)0; i < names.count(); i = i + (u32)1) {
+            String* n = (String*)names.get(i);
+            gIfaceOnly = (Set*)files.get((Hashable*)n);
+            Array* defs = defines == (Map*)0 ? (Array*)0 : (Array*)defines.get((Hashable*)n);
+            String* one = IfaceWrite.jsonWithState(program, vt, new Set(), cImports, (String*)0, (Array*)0,
+                                                   (String*)0, (Map*)0, defs);
+            gIfaceOnly = (Set*)0;
+            JsonVal* r = JsonParser.parse(one);
+            if (r == (JsonVal*)0)
+                continue;
+            String* body = new String();
+            // A file that declares nothing has no entry.
+            bool any = defs != (Array*)0 && defs.count() > (u32)0;
+            for (u32 k = (u32)0; k < (u32)11; k = k + (u32)1) {
+                JsonVal* v = r.member(keys[k]);
+                if (v != (JsonVal*)0 && k != (u32)7 && v.count() > (u32)0) any = true;
+            }
+            if (!any)
+                continue;
+            for (u32 k = (u32)0; k < (u32)11; k = k + (u32)1) {
+                JsonVal* v = r.member(keys[k]);
+                if (v == (JsonVal*)0) continue;
+                if (body.byteLength() > (u32)0) body.appendCString(", ");
+                body.appendFormat("\"%s\": ", keys[k]);
+                v.write(body);
+            }
+            if (defs != (Array*)0 && defs.count() > (u32)0) {
+                if (body.byteLength() > (u32)0) body.appendCString(", ");
+                body.appendCString("\"defines\": [");
+                for (u32 k = (u32)0; k < defs.count(); k = k + (u32)1) {
+                    if (k > (u32)0) body.appendCString(", ");
+                    body.appendFormat("\"%s\"", IfaceWrite.esc((String*)defs.get(k)).cString());
+                }
+                body.appendCString("]");
+            }
+            if (!firstFile) out.appendCString(", ");
+            firstFile = false;
+            out.appendFormat("\"%s\": {", IfaceWrite.esc(n).cString());
+            out.append(body);
+            out.appendCString("}");
+        }
+        out.appendCString("},");
+        out.append(json.substringFromByte((u32)1));
+        return JsonVal.canonical(out);
     }
 
     // An xc library's interface: which of its declarations come from the

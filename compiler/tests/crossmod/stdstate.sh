@@ -20,8 +20,11 @@
 #   mismatch a library built from a standard library that differs in a file
 #            both sides compile (the prelude's Map.xc): by a comment or a
 #            method body, the client binds the library's copy of the file and
-#            runs (#1762); by a method's signature, it is refused, naming the
-#            method (arm64). In a file the library provides (Null.xc) the
+#            runs; by a method's signature, the client takes the file from the
+#            library, as a provided file, and runs on the library's Map
+#            (#1762). A file a program compiles from source (Url.xc) whose
+#            declarations differ is refused, naming the difference (arm64). In a
+#            file the library provides (Null.xc) the
 #            program uses the library's (#1695).
 #   par      the library built with Par.xc, so its state is bound to
 #            libRuntime's, and it provides the rest (arm64, #1649, #1695); and
@@ -105,35 +108,39 @@ case "$(uname -s)-$(uname -m)" in
         libmatrix arm64 libSsLib.dylib ssclient run_native "$WANT"
         # A library from other standard-library sources, in a file both sides
         # compile: the program binds the library's copy of that file where
-        # their declarations agree (#1762), so there is one copy and one
-        # singleton. A comment and a body edit link, run, and leave the program
-        # no Map body of its own; a signature edit is refused, saying which
-        # method, and nothing is written.
-        for kind in comment body signature; do
+        # their declarations agree, and takes the file from the library where
+        # they do not (#1762), so there is one copy and one singleton. A
+        # comment, a body and a signature edit link, run, and leave the
+        # program no Map body of its own. A method added to Url.xc, which a
+        # program compiles from source, is refused, saying where, and nothing
+        # is written.
+        for kind in comment body signature kept; do
             mkdir -p "$TMP/other-$kind"
             cp -R "$ROOT/support" "$TMP/other-$kind/support"
-            m="$TMP/other-$kind/support/generic/lib/Map.xc"
+            f=Map.xc; [ $kind = kept ] && f=Url.xc
+            m="$TMP/other-$kind/support/generic/lib/$f"
             case $kind in
                 comment)   printf '\n// a different standard library\n' >> "$m" ;;
                 body)      perl -0pi -e 's/return _count == \(u32\)0;/u32 n = _count;\n        return n == (u32)0;/' "$m" ;;
                 signature) perl -0pi -e 's/bool isEmpty\(void\)\n        \{\n        return _count == \(u32\)0;/u8 isEmpty(void)\n        {\n        return _count == (u32)0 ? (u8)1 : (u8)0;/' "$m" ;;
+                kept)      perl -0pi -e 's/    String\* query\(void\)\n/    u32 extra(void)\n        {\n        return (u32)1;\n        }\n    String* query(void)\n/' "$m" ;;
             esac
-            cmp -s "$m" "$ROOT/support/generic/lib/Map.xc" && { bad "arm64 $kind: the edit did not apply"; continue; }
+            cmp -s "$m" "$ROOT/support/generic/lib/$f" && { bad "arm64 $kind: the edit did not apply"; continue; }
             d="$TMP/arm64/mismatch-$kind"
             first=
             for L in xcc xcc-xc; do
                 buildlib arm64 "$L" "$d-$L" libSsLib.dylib "$TMP/other-$kind" || { bad "arm64 $kind: $L could not build the library"; continue; }
-                if [ $kind = signature ]; then
-                    buildapp arm64 "$L" "$d-$L" ssclient 2>"$d-$L/err" && bad "arm64 signature: $L linked a library whose Map differs"
-                    grep -qx "xcc: error: libSsLib.dylib was built from a different Map.xc than this xcc's, and Map.isEmpty's signature differs from libSsLib.dylib's, so a program cannot use it: rebuild it with this xcc" "$d-$L/err" \
-                        || { bad "arm64 signature: $L did not say why it refused:"; sed 's/^/        /' "$d-$L/err"; }
-                    [ -e "$d-$L/ssclient" ] && bad "arm64 signature: $L wrote a program it refused"
+                if [ $kind = kept ]; then
+                    buildapp arm64 "$L" "$d-$L" ssclient 2>"$d-$L/err" && bad "arm64 kept: $L linked a library whose Url.xc differs"
+                    grep -qx "xcc: error: libSsLib.dylib was built from a different Url.xc than this xcc's, and Url's methods differ from libSsLib.dylib's at Url.query, so a program cannot use it: rebuild it with this xcc" "$d-$L/err" \
+                        || { bad "arm64 kept: $L did not say why it refused:"; sed 's/^/        /' "$d-$L/err"; }
+                    [ -e "$d-$L/ssclient" ] && bad "arm64 kept: $L wrote a program it refused"
                     [ -z "$first" ] && first=$(cat "$d-$L/err") || [ "$(cat "$d-$L/err")" = "$first" ] \
-                        || bad "arm64 signature: the refusals differ between the compilers"
+                        || bad "arm64 kept: the refusals differ between the compilers"
                     continue
                 fi
                 buildapp arm64 "$L" "$d-$L" ssclient 2>"$d-$L/err" \
-                    || { bad "arm64 $kind: $L refused a library whose Map differs only in bodies"; sed 's/^/        /' "$d-$L/err"; continue; }
+                    || { bad "arm64 $kind: $L refused a library whose Map differs"; sed 's/^/        /' "$d-$L/err"; continue; }
                 got=$(run_native "$d-$L" ssclient)
                 [ "$got" = "$WANT" ] || { bad "arm64 $kind, $L:"; echo "$got" | sed 's/^/        /'; }
                 nm "$d-$L/ssclient" | grep -q ' [Tt] _Map\$' && bad "arm64 $kind: $L's program has Map bodies of its own"

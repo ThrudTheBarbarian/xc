@@ -501,6 +501,10 @@ class JsonVal
     // The standard-library files the unit imports that a library provides
     // (Preprocessor.requestedProvided), for every interface read after.
     static Set* _requestedStd;
+    // The standard-library files this unit takes from a library's copy, its
+    // declarations differing from the library's (#1762): library file name ->
+    // Array@ of file names. Each comes from that library's `bindableDecls`.
+    static Map* _takenStd;
     static bool _pluginUnit;      // a plugin host or a plugin (#1853): adopts the slots of libRuntime's classes for them
     static Set* _providedBefore;   // the standard-library files a library imported before this one provides (#1810)
     static Map* _beforeByIface;    // …as each library first saw it, by its interface text
@@ -1343,7 +1347,29 @@ class JsonVal
             if (d != (String*)0)
                 out.add((Object*)d);
             }
+        // …and those of the files the unit takes from it (#1762).
+        Array* tk = IfaceImport.takenFrom(path);
+        JsonVal* bd = tk.count() > (u32)0 && root != (JsonVal*)0 ? root.member("bindableDecls") : (JsonVal*)0;
+        for (u32 f = (u32)0; bd != (JsonVal*)0 && f < tk.count(); f = f + (u32)1)
+            {
+            JsonVal* one = bd.member(((String*)tk.get(f)).cString());
+            JsonVal* da = one == (JsonVal*)0 ? (JsonVal*)0 : one.member("defines");
+            for (u32 i = (u32)0; da != (JsonVal*)0 && i < da.count(); i = i + (u32)1)
+                if (da.at(i).asStr() != (String*)0)
+                    out.add((Object*)da.at(i).asStr());
+            }
         return out;
+        }
+
+    static void setTakenStd(Map* m)
+        {
+        _takenStd = m;
+        }
+    // The files the unit takes from the library at `path` (#1762), or none.
+    static Array* takenFrom(String* path)
+        {
+        Array* a = _takenStd == (Map*)0 ? (Array*)0 : (Array*)_takenStd.get((Hashable*)path.lastPathComponent());
+        return a == (Array*)0 ? new Array() : a;
         }
 
     // Whether a library says it was built of xc alone (`pure`, #15).
@@ -1382,6 +1408,17 @@ class JsonVal
             return (JsonVal*)0;
         JsonVal* root = JsonParser.parse(text);
         return root == (JsonVal*)0 ? (JsonVal*)0 : root.member("bindable");
+        }
+
+    // …and its `bindableDecls` (#1762): all each of those files declares; 0
+    // when it records none.
+    static JsonVal* bindableDeclsOf(String* path)
+        {
+        String* text = IfaceImport.ifaceText(path);
+        if (text == 0)
+            return (JsonVal*)0;
+        JsonVal* root = JsonParser.parse(text);
+        return root == (JsonVal*)0 ? (JsonVal*)0 : root.member("bindableDecls");
         }
 
     // libRuntime's files for plugin hosts and their plugins (#1853), or empty.
@@ -1811,6 +1848,25 @@ class JsonVal
         im.readGlobals(root.member((u8*)"globals"), root.memberBool((u8*)"globalsExported"));
         im.readBlocks(root.member((u8*)"blocks"));
         im.readSlots(root);
+        // The standard-library files the unit takes from this library: all
+        // each declares, from `bindableDecls`, as the library's own (#1762).
+        Array* tk = IfaceImport.takenFrom(path);
+        JsonVal* bd = tk.count() > (u32)0 ? root.member((u8*)"bindableDecls") : (JsonVal*)0;
+        for (u32 f = (u32)0; bd != (JsonVal*)0 && f < tk.count(); f = f + (u32)1)
+            {
+            JsonVal* one = bd.member(((String*)tk.get(f)).cString());
+            if (one == (JsonVal*)0)
+                continue;
+            im.readTypedefs(one.member((u8*)"typedefs"));
+            im.readEnums(one.member((u8*)"enums"));
+            im.readStructs(one.member((u8*)"structs"));
+            im.readClasses(one.member((u8*)"classes"));
+            im.readProtocols(one.member((u8*)"protocols"));
+            im.readFunctions(one.member((u8*)"functions"));
+            im.readGlobals(one.member((u8*)"globals"), one.memberBool((u8*)"globalsExported"));
+            im.readBlocks(one.member((u8*)"blocks"));
+            im.readSlots(one);
+            }
         return im;
         }
 

@@ -65,7 +65,10 @@ matrix() {  # <target> <lib extension, with its dot, or nothing> <exe suffix> <r
         local d="$TMP/$arch/lib-$L"; mkdir -p "$d"
         ( cd "$d" && "$BIN/$L" --emit-lib -A "$arch" -H "$(homefor "$arch")" -q -o "libLgLib$lx" "$T/lglib.xc" ) 2>"$d.err" \
             || { bad "$arch: $L could not build libLgLib"; sed 's/^/        /' "$d.err"; return; }
-        local iface; iface=$(strings "$d/libLgLib"* 2>/dev/null | grep -o '"globals":\[[^]]*\]' | head -1)
+        # Every `globals` list: the interface's own, and those of the standard-
+        # library files it records (`bindableDecls`, #1762), which sort ahead
+        # of it; only the library's own names these globals.
+        local iface; iface=$(strings "$d/libLgLib"* 2>/dev/null | grep -o '"globals":\[[^]]*\]')
         for g in '"name":"gCount","type":"u32"' '"name":"gSeed","type":"u32"' '"name":"gBig","type":"i64"' '"name":"gBox","type":"Box\*"'; do
             echo "$iface" | grep -q "$g" || bad "$arch: $L's libLgLib does not record $g"
         done

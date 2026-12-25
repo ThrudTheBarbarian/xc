@@ -888,8 +888,39 @@ int main(int argc, const char* argv[])
                 // An xc library: its bindable standard-library files' classes
                 // (#1762). As the port.
                 if (json.length && opts.emitLib && driver.bindableFiles.count)
+                    {
                     json = [XTInterfaceSerializer json:json withBindable:driver.bindableFiles
                                                program:driver.analyzedProgram];
+                    // …and all each of those files declares, for a client
+                    // whose copy of one declares otherwise (#1762). As the port.
+                    NSMutableDictionary<NSString*, NSMutableSet<NSString*>*>* byName = [NSMutableDictionary dictionary];
+                    for (NSString* p in driver.bindableFiles)
+                        {
+                        // Not one a program compiles from source: it is never taken.
+                        if ([XTPreprocessor keepAsSource:p.lastPathComponent])
+                            continue;
+                        if (!byName[p.lastPathComponent])
+                            byName[p.lastPathComponent] = [NSMutableSet set];
+                        [byName[p.lastPathComponent] addObject:p];
+                        }
+                    NSString* cwd = [[NSFileManager defaultManager] currentDirectoryPath];
+                    NSMutableDictionary<NSString*, NSArray<NSString*>*>* defs = [NSMutableDictionary dictionary];
+                    for (NSString* n in byName)
+                        {
+                        NSMutableArray<NSString*>* d = [NSMutableArray array];
+                        for (NSArray<NSString*>* fd in driver.definesWithFiles)
+                            {
+                            NSString* f = fd[0];
+                            NSString* abs = [(f.isAbsolutePath ? f : [cwd stringByAppendingPathComponent:f]) stringByStandardizingPath];
+                            if ([byName[n] containsObject:abs] || [byName[n] containsObject:f])
+                                [d addObject:fd[1]];
+                            }
+                        defs[n] = [d sortedArrayUsingSelector:@selector(compare:)];
+                        }
+                    json = [XTInterfaceSerializer json:json withBindableDecls:byName program:driver.analyzedProgram
+                                         protocolSlots:driver.protocolSlots methodSlots:driver.virtualMethodSlots
+                                              cImports:driver.cLibraryImports defines:defs];
+                    }
                 // An xc library: the standard-library files it provides (#1695).
                 if (json.length && !opts.runtimeMembersFile.length && driver.providedFiles.count)
                     json = [XTInterfaceSerializer json:json withProvides:driver.providedFiles];

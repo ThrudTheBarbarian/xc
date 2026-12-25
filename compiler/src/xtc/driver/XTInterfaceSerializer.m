@@ -367,6 +367,60 @@ static BOOL namesBlockType(NSString *text, NSString *name) {
     return @{ @"name": p.protocolName ?: @"", @"methods": methods };
 }
 
+// While json:withBindableDecls: writes one standard-library file's
+// declarations: that file's absolute paths, and every other declaration is
+// left out (#1762). As the port's gIfaceOnly.
+static NSSet<NSString*>* sOnlyFiles;
+
+// An xc library's interface: each standard-library file `bindable` lists, with
+// all it declares as an interface writes a module's own and its #defines
+// (`bindableDecls`, file name -> those lists). A client built from a copy of
+// the file whose declarations differ takes the file from here, as it takes a
+// file a library provides (#1762). `files` is file name -> its absolute
+// paths, `defines` file name -> its macros. As the port's withBindableDecls.
++ (NSString*)json:(NSString*)json withBindableDecls:(NSDictionary<NSString*, NSSet<NSString*>*>*)files
+          program:(XTProgramNode*)program protocolSlots:(NSDictionary*)protocolSlots
+      methodSlots:(NSDictionary*)methodSlots cImports:(NSArray<NSString*>*)cImports
+          defines:(NSDictionary<NSString*, NSArray<NSString*>*>*)defines {
+    if (!files.count || ![json hasPrefix:@"{"]) return json;
+    [self setPure:nil];
+    [self setOwnIdx:nil];
+    // Not `categories`: a bindable file's classes are its own, and what a
+    // module adds to an imported class is not that file's.
+    NSArray<NSString*>* keys = @[ @"typedefs", @"enums", @"structs", @"classes", @"protocols", @"functions",
+                                  @"globals", @"globalsExported", @"methodSlots", @"protocolSlots", @"blocks" ];
+    NSMutableDictionary* perFile = [NSMutableDictionary dictionary];
+    for (NSString* n in [files.allKeys sortedArrayUsingSelector:@selector(compare:)]) {
+        sOnlyFiles = files[n];
+        NSArray* defs = defines[n];
+        NSString* one = [self jsonForProgram:program protocolSlots:protocolSlots methodSlots:methodSlots
+                                    cImports:cImports excludeFiles:[NSSet set] classTable:nil stdlibFiles:nil
+                                    stdState:nil stdHashes:nil defines:defs];
+        sOnlyFiles = nil;
+        NSDictionary* r = one ? [NSJSONSerialization JSONObjectWithData:[one dataUsingEncoding:NSUTF8StringEncoding]
+                                                                options:0 error:NULL] : nil;
+        if (![r isKindOfClass:[NSDictionary class]]) continue;
+        // A file that declares nothing has no entry. As the port.
+        BOOL any = defs.count > 0;
+        for (NSString* k in keys)
+            if (![k isEqualToString:@"globalsExported"] && [r[k] respondsToSelector:@selector(count)] && [r[k] count] > 0)
+                any = YES;
+        if (!any) continue;
+        NSMutableDictionary* entry = [NSMutableDictionary dictionary];
+        for (NSString* k in keys)
+            if (r[k]) entry[k] = r[k];
+        if (defs.count) entry[@"defines"] = defs;
+        perFile[n] = entry;
+    }
+    NSMutableDictionary* root = [[NSJSONSerialization JSONObjectWithData:[json dataUsingEncoding:NSUTF8StringEncoding]
+                                                                 options:NSJSONReadingMutableContainers error:nil] mutableCopy];
+    if (!root) return json;
+    root[@"bindableDecls"] = perFile;
+    NSMutableString *out = [NSMutableString string];
+    appendCanonicalJSON(out, root);
+    return out;
+}
+
 // An xc library's interface: the standard-library files it compiles as its
 // own copies (the prelude, the kept-as-source ones), whose method bodies it
 // exports, each with the classes and the protocols it declares (`bindable`,
@@ -645,6 +699,13 @@ static void noteWrites(NSMutableDictionary *d, NSString *sym, NSMutableArray<NSS
         // writes its own, from the tensor types it names, so they are not
         // this module's to export.
         if ([d.location.filename isEqualToString:@"<tensor>"]) return YES;
+        // Writing one standard-library file's declarations: all but its own
+        // (#1762). As the port.
+        if (sOnlyFiles) {
+            NSString *df = d.location.filename;
+            NSString *abs = df.isAbsolutePath ? df : [cwd stringByAppendingPathComponent:df];
+            return ![sOnlyFiles containsObject:[abs stringByStandardizingPath]];
+        }
         if (excludeFiles.count && d.location.filename.length) {
             NSString *df = d.location.filename;
             NSString *abs = df.isAbsolutePath ? df

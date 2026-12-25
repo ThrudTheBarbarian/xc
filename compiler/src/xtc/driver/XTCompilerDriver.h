@@ -58,6 +58,10 @@ NS_ASSUME_NONNULL_BEGIN
 // The macros the unit's own files define (XTPreprocessor.ownDefines), which a
 // library's interface carries as `defines`.
 @property (nonatomic, readonly, nullable) NSArray<NSString *> *ownDefines;
+// Every macro the unit defines with its file, as pairs (XTPreprocessor
+// definesWithFiles): a library's `bindableDecls` takes each bindable file's
+// from these (#1762).
+@property (nonatomic, readonly, nullable) NSArray<NSArray<NSString *> *> *definesWithFiles;
 // Building libRuntime: the runtime files the unit took in (its `provides`).
 @property (nonatomic, readonly, nullable) NSArray<NSString *> *providedFiles;
 // A library build: the standard-library files it compiles as its own copies,

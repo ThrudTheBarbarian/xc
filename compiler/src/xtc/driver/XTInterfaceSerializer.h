@@ -123,6 +123,12 @@ extern NSString * _Nullable XTInterfaceAbiId;
 // An xc library's interface: its bindable standard-library files' classes
 // (#1762). As the port's IfaceWrite.withBindable.
 + (NSString*)json:(NSString*)json withBindable:(NSSet<NSString*>*)files program:(XTProgramNode *)program;
+// …and all each of those files declares, with its #defines (`bindableDecls`,
+// #1762). As the port's IfaceWrite.withBindableDecls.
++ (NSString*)json:(NSString*)json withBindableDecls:(NSDictionary<NSString*, NSSet<NSString*>*>*)files
+          program:(XTProgramNode*)program protocolSlots:(nullable NSDictionary*)protocolSlots
+      methodSlots:(nullable NSDictionary*)methodSlots cImports:(nullable NSArray<NSString*>*)cImports
+          defines:(NSDictionary<NSString*, NSArray<NSString*>*>*)defines;
 // A class's and a protocol's interface records, as `classes`, `protocols` and
 // `bindable` write them, and a JSON value written canonically: what a client
 // compares with a library's `bindable` (#1762).

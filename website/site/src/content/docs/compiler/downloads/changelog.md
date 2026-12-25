@@ -9,13 +9,16 @@ Everything since 1.1.
 
 ### Changed
 
-- **A library built from an edited standard library links when the edit is
-  only to method bodies** (#1762). A program used to be refused whenever a
-  standard-library file it shares with a library differed from its own. Now,
-  when the file declares the same classes, protocols and method signatures in
-  both, the program uses the library's copy of those classes. A difference in
-  the declarations is still refused, and the error names it, for example
-  `Map.isEmpty's signature differs from libSsLib.dylib's`.
+- **A library built from an edited standard library links** (#1762). A
+  program used to be refused whenever a standard-library file it shares with
+  a library differed from its own. Now, when the file declares the same
+  classes, protocols and method signatures in both, the program uses the
+  library's copy of those classes. When the declarations differ, the program
+  takes the file from the library, as it takes a file the library provides,
+  and compiles against the library's declarations of it. Only `Url.xc` and
+  `ParSoftFloat.xc`, which a program compiles from source, are still refused
+  when their declarations differ, and the error names the difference, for
+  example `Url's methods differ from libSsLib.dylib's at Url.query`.
 - **A library's own use of a standard-library class stays its own** (#1674).
   A program sees a class, function or type from a standard-library file its
   library uses only when the program imports that file itself, or reaches the

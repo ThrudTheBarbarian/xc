@@ -70,6 +70,8 @@ static BOOL XTSharesStdState(XTTarget* t)
     BOOL _classArenaImport;            // m68k: the unit takes `&arr[i]`, so ClassArena.xc is imported (#636)
     BOOL _parMatmul;                   // a grid block may be a matrix product: PAR_MATMUL is 1
     NSMutableArray<NSString*>* _preProvided;  // std files a library provides, skipped from the start (#1695)
+    NSMutableDictionary<NSString*, NSMutableArray<NSString*>*>* _takenStd;  // …of which, taken from a library's copy, library file name -> files (#1762)
+    BOOL _stdTakeRestart;                     // shareStdlibStateIn took some: the pass again
     NSMutableArray<NSString*>* _preCarried;   // …and those one carries as source, never this library's own
     NSArray<NSString*>* _tensorKernels;  // the kernels of its tensor expressions (signatures), sema's ask
     NSArray<NSString*>* _stdlibDirs;   // the preprocessor's standard-library directories
@@ -319,17 +321,26 @@ static NSString* stdRecordDiff(NSDictionary* mine, NSDictionary* theirs, NSStrin
 // but method bodies, and the library's classes of it go in `bindOut` (class
 // name -> its record). Otherwise the refusal; nil when every file binds
 // (#1762). As the port's stdBindOrRefuse.
+// …a file whose declarations differ goes in `takeOut` instead, when the
+// library records all it declares (`bindableDecls`): the unit then takes it
+// from the library, as a provided file. Refused still when the program must
+// compile the file from source (keepAsSource); and the files the unit already
+// takes (`taken`) are skipped. As the port.
 static NSString* stdBindOrRefuse(NSString* lib, NSDictionary* root, NSArray<NSString*>* names, NSArray<NSString*>* dirs,
-                                 XTProgramNode* ast, NSMutableDictionary* bindOut)
+                                 XTProgramNode* ast, NSMutableDictionary* bindOut, NSMutableArray<NSString*>* takeOut,
+                                 NSArray<NSString*>* taken)
     {
     NSDictionary* hashes = [root[@"stdHashes"] isKindOfClass:[NSDictionary class]] ? root[@"stdHashes"] : nil;
     NSDictionary* bind = [root[@"bindable"] isKindOfClass:[NSDictionary class]] ? root[@"bindable"] : nil;
     if (!hashes || !bind)
         return stdSourcesRefusal(lib, root, names, dirs);
+    NSDictionary* decls = [root[@"bindableDecls"] isKindOfClass:[NSDictionary class]] ? root[@"bindableDecls"] : nil;
     NSString* ln = lib.lastPathComponent;
     NSMutableDictionary* binds = [NSMutableDictionary dictionary];
     for (NSString* n in [NSOrderedSet orderedSetWithArray:names].array)
         {
+        if ([taken containsObject:n])
+            continue;
         NSString* h = hashes[n];
         if ([h isKindOfClass:[NSString class]] && [h isEqualToString:stdStateHashOf(@[ n ], dirs)])
             continue;
@@ -342,7 +353,14 @@ static NSString* stdBindOrRefuse(NSString* lib, NSDictionary* root, NSArray<NSSt
             NSDictionary* mine = stdFileRecord(ast, n);
             NSDictionary* abi = stdRecordAbi(theirs);
             if (![stdJson(mine) isEqualToString:stdJson(abi)])
+                {
                 why = stdRecordDiff(mine, abi, ln, @"this program");
+                if (![XTPreprocessor keepAsSource:n] && decls[n])
+                    {
+                    [takeOut addObject:n];
+                    continue;
+                    }
+                }
             }
         if (why)
             return [NSString stringWithFormat:@"xcc: error: %@ was built from a different %@ than this xcc's, and %@, "
@@ -514,6 +532,25 @@ static NSArray<NSString*>* stdOwnNames(NSArray<NSString*>* imports, NSSet<NSStri
     return out;
     }
 
+// The standard-library files `take` of the library `lib`, whose declarations
+// differ from the library's copy (#1762): each is skipped from the start of
+// the next pass and its declarations taken from the library's
+// `bindableDecls`, as a provided file's are. NO, with the restart asked for.
+// As the port's takeStdAndRestart.
+- (BOOL)takeStd:(NSArray<NSString*>*)take from:(NSString*)lib
+    {
+    if (!_takenStd)
+        _takenStd = [NSMutableDictionary dictionary];
+    if (!_takenStd[lib.lastPathComponent])
+        _takenStd[lib.lastPathComponent] = [NSMutableArray array];
+    if (!_preProvided)
+        _preProvided = [NSMutableArray array];
+    [_takenStd[lib.lastPathComponent] addObjectsFromArray:take];
+    [_preProvided addObjectsFromArray:take];
+    _stdTakeRestart = YES;
+    return NO;
+    }
+
 - (BOOL)shareStdlibStateIn:(nullable XTIRModule*)mod
                    program:(XTProgramNode*)ast
                   libPaths:(NSArray<NSString*>*)libPaths
@@ -558,12 +595,18 @@ static NSArray<NSString*>* stdOwnNames(NSArray<NSString*>* imports, NSSet<NSStri
         // once, before lowering (mod is nil then). As the port.
         if (![stdStateHashOf(names, dirs) isEqualToString:theirs] && !mod)
             {
-            NSString* why = stdBindOrRefuse(libPaths[i], root, names, dirs, ast, _stdBindRecs);
+            NSMutableArray<NSString*>* take = [NSMutableArray array];
+            NSString* why = stdBindOrRefuse(libPaths[i], root, names, dirs, ast, _stdBindRecs, take,
+                                            _takenStd[libPaths[i].lastPathComponent]);
             if (why)
                 {
                 fputs(why.UTF8String, stderr);
                 return NO;
                 }
+            // Files whose declarations differ from the library's copy: the
+            // pass again, each taken from the library as a provided file is.
+            if (take.count)
+                return [self takeStd:take from:libPaths[i]];
             if (_options.useWasm32Backend && [libPaths[i].lastPathComponent hasPrefix:@"lib"])
                 _stdBindPkg = [libPaths[i].lastPathComponent substringFromIndex:3].stringByDeletingPathExtension;
             }
@@ -631,12 +674,16 @@ static NSArray<NSString*>* stdOwnNames(NSArray<NSString*>* imports, NSSet<NSStri
             continue;
         if (![stdStateHashOf(own, dirs) isEqualToString:[theirs substringFromIndex:c.location + 1]] && !mod)
             {
-            NSString* why = stdBindOrRefuse(libPaths[i], root, own, dirs, ast, _stdBindRecs);
+            NSMutableArray<NSString*>* take = [NSMutableArray array];
+            NSString* why = stdBindOrRefuse(libPaths[i], root, own, dirs, ast, _stdBindRecs, take,
+                                            _takenStd[libPaths[i].lastPathComponent]);
             if (why)
                 {
                 fputs(why.UTF8String, stderr);
                 return NO;
                 }
+            if (take.count)
+                return [self takeStd:take from:libPaths[i]];
             if (_options.useWasm32Backend && [libPaths[i].lastPathComponent hasPrefix:@"lib"])
                 _stdBindPkg = [libPaths[i].lastPathComponent substringFromIndex:3].stringByDeletingPathExtension;
             }
@@ -2462,6 +2509,7 @@ static NSString* libraryAbiId(NSString* output)
     [pp defineMacro:@"PAR_MATMUL" value:(_parMatmul || _options.runtimeMembersFile.length) ? @"1" : @"0"];
 
     [pp preProvide:_preProvided];
+    [pp setTakenStd:_takenStd ?: @{}];
     [pp preCarry:_preCarried];
     NSString* expanded = nil;
     expanded = [pp preprocessSource:rawSource filename:inputFile];
@@ -2499,6 +2547,7 @@ static NSString* libraryAbiId(NSString* output)
     _stdlibFiles = pp.stdlibFiles;
     _stdlibDirs = pp.stdlibDirs;
     _ownDefines = pp.ownDefines;
+    _definesWithFiles = pp.definesWithFiles;
     _providedFiles = pp.providedFiles;
     _runtimeFileNames = [pp.runtimeFileNames copy];
     _sharedStdlibFiles = [pp.sharedStdlibFiles copy] ?: @{};
@@ -2857,6 +2906,28 @@ static NSString* libraryAbiId(NSString* output)
         NSArray<XTASTNode*>* libDecls =
             [XTInterfaceImporter declarationsFromJSON:json
                                         intoTypeTable:tt];
+        // The standard-library files the unit takes from this library: all
+        // each declares, from `bindableDecls`, as the library's own (#1762).
+        // As the port.
+        NSMutableArray<NSString*>* takenJsons = [NSMutableArray array];
+        if (_takenStd[xtcLibPaths[li].lastPathComponent].count)
+            {
+            NSDictionary* troot = [NSJSONSerialization JSONObjectWithData:[json dataUsingEncoding:NSUTF8StringEncoding]
+                                                                  options:0
+                                                                    error:NULL];
+            NSDictionary* bd = [troot[@"bindableDecls"] isKindOfClass:[NSDictionary class]] ? troot[@"bindableDecls"] : nil;
+            NSMutableArray<XTASTNode*>* all = [libDecls mutableCopy];
+            for (NSString* n in _takenStd[xtcLibPaths[li].lastPathComponent])
+                {
+                if (![bd[n] isKindOfClass:[NSDictionary class]])
+                    continue;
+                NSString* tj = [[NSString alloc] initWithData:[NSJSONSerialization dataWithJSONObject:bd[n] options:0 error:NULL]
+                                                     encoding:NSUTF8StringEncoding];
+                [takenJsons addObject:tj];
+                [all addObjectsFromArray:[XTInterfaceImporter declarationsFromJSON:tj intoTypeTable:tt]];
+                }
+            libDecls = all;
+            }
         {
         NSMutableArray<XTFunctionDeclNode*>* fns = [NSMutableArray array];
         for (XTASTNode* d in libDecls)
@@ -2955,6 +3026,15 @@ static NSString* libraryAbiId(NSString* output)
             }
         for (NSString* pn in (sl[@"protocolSlots"] ?: @{}))
             impProtoSlots[pn] = sl[@"protocolSlots"][pn];
+        // …and the slots of the files the unit takes from it (#1762), after
+        // the library's own, as the port reads them.
+        for (NSString* tj in takenJsons)
+            {
+            NSDictionary* tsl = [XTInterfaceImporter slotsFromJSON:tj];
+            [impMethodSlots addEntriesFromDictionary:(tsl[@"methodSlots"] ?: @{})];
+            for (NSString* pn in (tsl[@"protocolSlots"] ?: @{}))
+                impProtoSlots[pn] = tsl[@"protocolSlots"][pn];
+            }
         }
     XTParser* parser = [[XTParser alloc] initWithTokens:tokens
                                               typeTable:tt
@@ -3699,7 +3779,13 @@ static NSString* libraryAbiId(NSString* output)
     _stdBindPkg = nil;
     if (!_diagnostics.hasFatalError
         && ![self shareStdlibStateIn:nil program:ast libPaths:xtcLibPaths libJsons:xtcLibJsons libraryBuild:_options.emitLib])
-        return nil;
+        {
+        if (!_stdTakeRestart)
+            return nil;
+        _stdTakeRestart = NO;
+        [_diagnostics truncateToCount:diagMark];
+        return [self frontendPassForFile:inputFile];
+        }
     if (_stdBindRecs.count)
         bindStdClasses(ast, _stdBindRecs, _stdBindPkg);
     mod = [XTIRLowering lowerProgram:ast

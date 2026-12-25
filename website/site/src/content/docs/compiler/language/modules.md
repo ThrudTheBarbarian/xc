@@ -136,14 +136,25 @@ file's classes, code and state, as it does for a file the library provides. An e
 method's body, or a comment, changes nothing a program sees. Free functions in an edited
 standard file stay each image's own.
 
-When the declarations differ, the program's calls would not fit the library's code, so
-the build is refused, naming the file and the first difference:
+When the declarations differ, the program takes the file from the library as it takes a
+file the library provides. It compiles none of that file, and sees the library's
+declarations of it: its classes, protocols, functions, types and `#define`s, as the
+library was built with them. A change of signature, a new method or a field added to a
+class then links too, and the program runs on the library's code and layouts. A program
+that calls a method the library's copy does not have, or calls one with the old types,
+gets the error it would get compiling against that library's source.
+
+`ParSoftFloat.xc` and `Url.xc` are the exception: a program compiles them from source
+(a GPU kernel inlines `ParSoftFloat.xc`), so one whose declarations differ from the
+library's is refused, naming the file and the first difference:
 
 ```
-xcc: error: libSsLib.dylib was built from a different Map.xc than this xcc's, and Map.isEmpty's signature differs from libSsLib.dylib's, so a program cannot use it: rebuild it with this xcc
+xcc: error: libSsLib.dylib was built from a different Url.xc than this xcc's, and Url's methods differ from libSsLib.dylib's at Url.query, so a program cannot use it: rebuild it with this xcc
 ```
 
-Rebuild the library with the compiler that builds the program.
+Rebuild the library with the compiler that builds the program. A library built by an
+earlier xcc does not record the declarations, and a program whose declarations differ
+from it is refused as before.
 
 A program takes a class from the first library it imports that provides it. If it imports
 two libraries built independently that both use, say, `Deflate.xc`, each library still

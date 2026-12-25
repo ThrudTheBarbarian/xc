@@ -39,6 +39,7 @@ static inline BOOL xt_pp_isalpha(unichar c) { return c < 0x80 && isalpha(c); }
 @property(nonatomic) NSMutableSet<NSString*>* importedFiles;
 @property(nonatomic) NSMutableSet<NSString*>* mutablePreludeFiles;
 @property(nonatomic) BOOL inPrelude;
+@property(nonatomic, copy) NSDictionary<NSString*, NSArray<NSString*>*>* takenStd;   // #1762
 /****************************************************************************\
 |* The file each macro was #defined in (its #line spelling), for a library's
 |* interface to carry the macros its own files define (`defines`). A macro
@@ -2130,6 +2131,19 @@ static NSInteger digitsValue(NSString* s)
         {
         [_importedFiles addObject:absPath];
         }
+    // A prelude file a library provides (#1762: one whose declarations
+    // differ from the library's copy, which the client takes from the
+    // library's interface): skipped, as a provided import is. As the port.
+    if (onceOnly && _inPrelude)
+        for (NSString* dir in _stdlibDirs)
+            {
+            NSString* pre = [dir stringByAppendingString:@"/"];
+            if ([absPath hasPrefix:pre] && [_provided containsObject:[absPath substringFromIndex:pre.length]])
+                {
+                [self noteRequested:[absPath substringFromIndex:pre.length]];
+                return;
+                }
+            }
     if (_inPrelude)
         {
         [_mutablePreludeFiles addObject:absPath];
@@ -2317,6 +2331,36 @@ static NSInteger digitsValue(NSString* s)
 |* would. Not the standard library's or the prelude's, not -D's, and not
 |* those an imported library's interface defined.
 \****************************************************************************/
+/****************************************************************************\
+|* Every macro the unit defines with the file that defined it, as ownDefines
+|* writes it: pairs of @[file, text]. A library's `bindableDecls` takes each
+|* standard-library file's from these (#1762).
+\****************************************************************************/
+- (NSArray<NSArray<NSString*>*>*)definesWithFiles
+    {
+    NSMutableArray<NSArray<NSString*>*>* out = [NSMutableArray array];
+    for (NSString* name in _macros)
+        {
+        NSString* f = _macroFiles[name];
+        if (!f.length || [f isEqualToString:@"<iface>"])
+            continue;
+        [out addObject:@[ f, [self macroText:name] ]];
+        }
+    return out;
+    }
+
+// A macro as an interface's `defines` holds it: `NAME(params) body`.
+- (NSString*)macroText:(NSString*)name
+    {
+    XTMacroDefinition* d = _macros[name];
+    NSMutableString* t = [NSMutableString stringWithString:name];
+    if (d.parameters)
+        [t appendFormat:@"(%@)", [d.parameters componentsJoinedByString:@", "]];
+    if (d.body.length)
+        [t appendFormat:@" %@", d.body];
+    return t;
+    }
+
 - (NSArray<NSString*>*)ownDefines
     {
     NSMutableArray<NSString*>* out = [NSMutableArray array];
@@ -2351,7 +2395,18 @@ static NSInteger digitsValue(NSString* s)
                                                          options:0
                                                            error:NULL];
     NSArray* a = [root isKindOfClass:[NSDictionary class]] ? root[@"defines"] : nil;
-    return [a isKindOfClass:[NSArray class]] ? a : @[];
+    NSMutableArray* out = [([a isKindOfClass:[NSArray class]] ? a : @[]) mutableCopy];
+    // …and those of the files the unit takes from it (#1762). As the port.
+    NSDictionary* bd = [root isKindOfClass:[NSDictionary class]] && [root[@"bindableDecls"] isKindOfClass:[NSDictionary class]]
+                           ? root[@"bindableDecls"] : nil;
+    for (NSString* n in (bd ? _takenStd[path.lastPathComponent] : @[]))
+        {
+        NSArray* da = [bd[n] isKindOfClass:[NSDictionary class]] ? bd[n][@"defines"] : nil;
+        for (id d in ([da isKindOfClass:[NSArray class]] ? da : @[]))
+            if ([d isKindOfClass:[NSString class]])
+                [out addObject:d];
+        }
+    return out;
     }
 
 #pragma mark - Macro Expansion

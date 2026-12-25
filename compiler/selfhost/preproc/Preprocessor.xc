@@ -878,28 +878,54 @@ class IfFrame
             if (f == (String*)0 || f.byteLength() == (u32)0 || f.equals(String.withCString("<iface>"))
                 || (lib.contains((Hashable*)f) && !_runtimeFiles.contains((Hashable*)f)))
                 continue;
-            MacroDef* d = (MacroDef*)_macros.get((Hashable*)name);
-            String* t = String.withString(name);
-            if (d.params() != (Array*)0)
-                {
-                t.appendCString("(");
-                for (u32 k = (u32)0; k < d.params().count(); k = k + (u32)1)
-                    {
-                    if (k > (u32)0)
-                        t.appendCString(", ");
-                    t.append((String*)d.params().get(k));
-                    }
-                t.appendCString(")");
-                }
-            if (d.body() != (String*)0 && d.body().byteLength() > (u32)0)
-                {
-                t.appendCString(" ");
-                t.append(d.body());
-                }
-            out.add((Object*)t);
+            out.add((Object*)macroText(name));
             }
         out.sort();
         return out;
+        }
+
+    // The macros the files `files` (by spelling) define, as ownDefines writes
+    // them: a standard-library file's, for the library's `bindableDecls`, so a
+    // client that takes the file from the library has them too (#1762).
+    Array* definesIn(Set* files)
+        {
+        Array* out = new Array();
+        Array* names = _macros.allKeys();
+        for (u32 i = (u32)0; i < names.count(); i = i + (u32)1)
+            {
+            String* name = (String*)names.get(i);
+            String* f = (String*)_macroFiles.get((Hashable*)name);
+            if (f == (String*)0 || f.byteLength() == (u32)0 || f.equals(String.withCString("<iface>")))
+                continue;
+            if (files.contains((Hashable*)f) || files.contains((Hashable*)Preprocessor.canonPath(Preprocessor.absPath(f))))
+                out.add((Object*)macroText(name));
+            }
+        out.sort();
+        return out;
+        }
+
+    // A macro as an interface's `defines` holds it: `NAME(params) body`.
+    String* macroText(String* name)
+        {
+        MacroDef* d = (MacroDef*)_macros.get((Hashable*)name);
+        String* t = String.withString(name);
+        if (d.params() != (Array*)0)
+            {
+            t.appendCString("(");
+            for (u32 k = (u32)0; k < d.params().count(); k = k + (u32)1)
+                {
+                if (k > (u32)0)
+                    t.appendCString(", ");
+                t.append((String*)d.params().get(k));
+                }
+            t.appendCString(")");
+            }
+        if (d.body() != (String*)0 && d.body().byteLength() > (u32)0)
+            {
+            t.appendCString(" ");
+            t.append(d.body());
+            }
+        return t;
         }
 
     void addStdlibDir(String* d)
@@ -2713,6 +2739,15 @@ class IfFrame
             if (_imported.contains((Hashable*)key))
                 return;
             _imported.add((Hashable*)key);
+            // A prelude file a library provides (#1762: one whose declarations
+            // differ from the library's copy, which the client takes from the
+            // library's interface): skipped, as a provided import is.
+            String* ppn = _inPrelude ? stdNameOf(key) : (String*)0;
+            if (ppn != (String*)0 && _provided.contains((Hashable*)ppn))
+                {
+                noteRequested(ppn);
+                return;
+                }
             if (_inPrelude)
                 {
                 _preludeFiles.add((Hashable*)key);
