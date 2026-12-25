@@ -925,15 +925,33 @@ class FeOptions
                 return true;
         return false;
         }
-    // A plugin host (a program that imports Plugin.xc) or a plugin's build that
-    // shares libRuntime (--bundle), on a target that shares state: it sees, and
-    // binds to, the files libRuntime carries for plugin hosts and their plugins
-    // (#1853). Every other unit keeps its own copies of them.
+    // A plugin host (a program that imports Plugin.xc, its own or a library's:
+    // a UXKit app's is libUXKit's), a plugin's build that shares libRuntime
+    // (--bundle), or a library (--emit-lib) that compiles one of those files, on a target that
+    // shares state: it sees, and binds to, the files libRuntime carries for
+    // plugin hosts and their plugins (#1853). A library that provides one
+    // (libUXKit's RunLoop.xc) then keeps no copy of its own, so its clients,
+    // a plugin host among them, share libRuntime's with their plugins (#1908).
+    // Every other unit, and a plugin's plain build, keeps its own copies.
     static bool pluginUnit(FeOptions* o, Preprocessor* pp)
         {
-        if (!Frontend.sharesStdState(o.targetRow()) || o.runtimeMembers() != (Array*)0)
+        if (!Frontend.sharesStdState(o.targetRow()) || o.runtimeMembers() != (Array*)0 || o.privateStd())
             return false;
-        return o.bundle() || (!o.emitLib() && Frontend.importsPlugin(pp));
+        return o.bundle() || (o.emitLib() && Frontend.compilesPluginShared(o, pp)) || Frontend.importsPlugin(pp)
+            || pp.requestedProvided().contains((Hashable*)String.withCString("Plugin.xc"));
+        }
+    // Whether the unit compiles one of the files its libRuntime carries for
+    // plugin hosts and their plugins (libUXKit's RunLoop.xc): a library that
+    // does not is left as it was.
+    static bool compilesPluginShared(FeOptions* o, Preprocessor* pp)
+        {
+        if (o.runtimeLibFile() == (String*)0)
+            return false;
+        Array* ps = IfaceImport.pluginSharedOf(o.runtimeLibFile());
+        for (u32 i = (u32)0; i < ps.count(); i = i + (u32)1)
+            if (pp.allSpellingsOf((String*)ps.get(i)).count() > (u32)0)
+                return true;
+        return false;
         }
     static IRModule* lowerUnit(FeOptions* o)
         {

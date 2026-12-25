@@ -137,8 +137,8 @@ That includes `NotificationCenter.shared()`, `RunLoop.main()` and
 their plugins. A notification a plugin posts reaches the program's observers,
 and work a plugin posts to the main run loop or the main queue runs when the
 program runs its loop. Other programs keep their own copies of them, as before.
-A UXKit app keeps UXKit's own run loop and notification center for now, so its
-plugins do not share them yet.
+A UXKit app shares them too: UXKit's run loop and notification center are
+libRuntime's, so its UI loop runs the work its plugins post.
 
 A file libRuntime does not carry is not shared: the program and each plugin
 keep their own copy of its state.

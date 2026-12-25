@@ -56,6 +56,7 @@ static BOOL XTSharesStdState(XTTarget* t)
 @implementation XTCompilerDriver
     {
     NSUInteger _goalDirective;   // the unit's #goal, read after preprocessing
+    BOOL _pluginUnit;            // a plugin host or a library on a target that shares state (#1853, #1908)
     NSMutableDictionary* _stdBindRecs; // the classes bound to a library's copies, by name to its record (#1762)
     NSString* _stdBindPkg;              // wasm32: that library's package, or nil
     NSSet<NSString*>* _libraryFiles;   // the library's files, which --par-style=auto leaves alone
@@ -583,13 +584,14 @@ static NSArray<NSString*>* stdOwnNames(NSArray<NSString*>* imports, NSSet<NSStri
     // libRuntime carries for plugin hosts and their plugins that it compiles
     // (#1853), where the file hashes as libRuntime's copy does; one that
     // differs stays its own. As the port.
-    BOOL pluginUnit = XTSharesStdState(_options.effectiveTarget) && !_options.runtimeMembersFile.length
-                      && !_options.emitLib && [_stdlibFiles.allValues containsObject:@"Plugin.xc"];
+    BOOL pluginUnit = _pluginUnit;
     NSArray* pshared = [boundRoot[@"pluginShared"] isKindOfClass:[NSArray class]] ? boundRoot[@"pluginShared"] : @[];
     NSDictionary* phashes = [boundRoot[@"stdHashes"] isKindOfClass:[NSDictionary class]] ? boundRoot[@"stdHashes"] : @{};
     for (NSString* n in (pluginUnit ? pshared : @[]))
         {
-        if (![_stdlibFiles.allValues containsObject:n])
+        // Compiled here: imported, or one of the files a library being built
+        // provides (libUXKit's RunLoop.xc). As the port's allSpellingsOf.
+        if (![_stdlibFiles.allValues containsObject:n] && ![_runtimeFileNames.allValues containsObject:n])
             continue;
         NSString* theirsH = [phashes[n] isKindOfClass:[NSString class]] ? phashes[n] : nil;
         if (!theirsH || ![stdStateHashOf(@[n], dirs) isEqualToString:theirsH])
@@ -2492,11 +2494,31 @@ static NSString* libraryAbiId(NSString* output)
     _providedFiles = pp.providedFiles;
     _runtimeFileNames = [pp.runtimeFileNames copy];
     _sharedStdlibFiles = [pp.sharedStdlibFiles copy] ?: @{};
-    // A plugin host, on a target that shares state, sees and binds the files
-    // libRuntime carries for plugin hosts and their plugins (#1853). As the
-    // port's pluginUnit (a plugin's build is the port's alone).
-    [XTInterfaceImporter setPluginUnit:XTSharesStdState(_options.effectiveTarget) && !_options.runtimeMembersFile.length
-                                       && !_options.emitLib && [_stdlibFiles.allValues containsObject:@"Plugin.xc"]];
+    // A plugin host or a library, on a target that shares state, sees and
+    // binds the files libRuntime carries for plugin hosts and their plugins
+    // (#1853, #1908). As the port's pluginUnit (a plugin's build is the
+    // port's alone).
+    // …a library only when it compiles one of the files its libRuntime carries
+    // for plugin hosts and their plugins (libUXKit's RunLoop.xc). As the
+    // port's compilesPluginShared.
+    BOOL compilesShared = NO;
+    if (_options.emitLib && _options.runtimeLibFile.length)
+        {
+        NSString* rj = [XTInterfaceImporter interfaceJSONFromLibrary:_options.runtimeLibFile];
+        NSDictionary* rr = rj.length ? [NSJSONSerialization JSONObjectWithData:[rj dataUsingEncoding:NSUTF8StringEncoding]
+                                                                      options:0 error:NULL] : nil;
+        NSArray* ps = [rr isKindOfClass:[NSDictionary class]] && [rr[@"pluginShared"] isKindOfClass:[NSArray class]]
+                      ? rr[@"pluginShared"] : @[];
+        NSMutableSet* mine = [NSMutableSet setWithArray:_stdlibFiles.allValues];
+        [mine addObjectsFromArray:_runtimeFileNames.allValues];
+        for (NSString* n in ps)
+            if ([mine containsObject:n])
+                compilesShared = YES;
+        }
+    _pluginUnit = XTSharesStdState(_options.effectiveTarget) && !_options.runtimeMembersFile.length
+                  && (compilesShared || [_stdlibFiles.allValues containsObject:@"Plugin.xc"]
+                      || [pp.requestedProvided containsObject:@"Plugin.xc"]);
+    [XTInterfaceImporter setPluginUnit:_pluginUnit];
     // The provided standard-library files this unit imports: a library's
     // interface shows their declarations alone of those files' (#1674).
     [XTInterfaceImporter setRequestedStdFiles:pp.requestedProvided];
