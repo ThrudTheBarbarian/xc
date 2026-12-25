@@ -17422,6 +17422,11 @@ class ClassInfo
             // object formatted by `%@`.
             if (rhs.sym() != 0 && rhs.sym().hasPrefix(String.withCString("__intrinsic_va_")))
                 return true;
+            // `declassify(e)` (#1605) is e itself, borrowed or owned as e is.
+            // Counted owned, a strong local adopted a borrowed object without
+            // a retain and released it at scope exit. As the reference.
+            if (rhs.sym() != 0 && rhs.sym().equals(String.withCString("__intrinsic_declassify")) && rhs.kidCount() == (u32)1)
+                return rhsIsBorrowed(rhs.kid((u32)0));
             return !isClassPointer(rhs.ty());
             }
         if (k == (u16)nkMethodCall)

@@ -4626,6 +4626,9 @@ static NSString* XTDescribeNodeKind(XTASTNodeKind k)
     case XTASTNodeKindCallExpr:
         {
         XTCallExprNode* c = (XTCallExprNode*)rhs;
+        // `declassify(e)`: borrowed or owned as e is (#1605). As the port.
+        if ([c.resolvedMangledName isEqualToString:@"__intrinsic_declassify"] && c.arguments.count == 1)
+            return [self arcRhsIsBorrowed:c.arguments.firstObject];
         // A `^` call is +1 by convention (it is dynamic, so there is no name
         // to look up) — see the matching note in lowerExpression's CallExpr
         // dispatch. So the slot ADOPTS a bound-call result rather than
@@ -26070,6 +26073,13 @@ static void xtCollectAsmIdentifiers(NSString* line, NSMutableSet<NSString*>* out
     // one release too many for every object formatted by `%@`.
     if ([callNode isKindOfClass:[XTCallExprNode class]] &&
         [((XTCallExprNode*)callNode).resolvedMangledName hasPrefix:@"__intrinsic_va_"])
+        return NO;
+    // `declassify(e)` (#1605) is e itself, and no call of its own: what e's
+    // lowering owns (an owned call inside it) it registers itself. Counted
+    // owned here, a borrowed object handed through it was released at the
+    // end of the expression, and an owned one twice. As the port.
+    if ([callNode isKindOfClass:[XTCallExprNode class]] &&
+        [((XTCallExprNode*)callNode).resolvedMangledName isEqualToString:@"__intrinsic_declassify"])
         return NO;
     return [self astTypeIsClassPointer:callNode.resolvedType];
     }
