@@ -695,6 +695,9 @@ static int mergeMachOInputs(NSArray<NSString *> *objectFiles,
 // dylib under one belongs to the install, not to the program, so it is
 // recorded absolute even when the output sits above it.
 static NSMutableArray<NSString *> *gOwnRoots;
+// `-own-root-beside` (--portable-rpath, #1919): such a dylib is recorded as
+// beside the image, which @loader_path already covers.
+static BOOL gOwnRootBeside;
 
 static NSString *machoRpathEntry(NSString *dylib, NSString *outPath) {
     NSString *(^absDir)(NSString *) = ^NSString *(NSString *dir) {
@@ -709,7 +712,7 @@ static NSString *machoRpathEntry(NSString *dylib, NSString *outPath) {
     for (NSString *r in gOwnRoots) {
         NSString *ra = absDir(r);
         if ([abs isEqualToString:ra] || [abs hasPrefix:[ra hasSuffix:@"/"] ? ra : [ra stringByAppendingString:@"/"]])
-            return abs;
+            return gOwnRootBeside ? @"@loader_path" : abs;
     }
     NSString *pre = [od hasSuffix:@"/"] ? od : [od stringByAppendingString:@"/"];
     if ([abs hasPrefix:pre])
@@ -731,6 +734,7 @@ int main(int argc, const char *argv[]) {
                     [XTMachOWriter setApplePlatform:@(argv[++i])];
                     continue;
                 }
+                if (strcmp(argv[i], "-own-root-beside") == 0) { gOwnRootBeside = YES; continue; }
                 if (strcmp(argv[i], "-own-root") == 0 && i + 1 < argc) {
                     if (!gOwnRoots) gOwnRoots = [NSMutableArray array];
                     [gOwnRoots addObject:@(argv[++i])];

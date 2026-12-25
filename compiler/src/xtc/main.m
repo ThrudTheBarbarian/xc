@@ -2436,11 +2436,16 @@ static NSArray<NSString *> *compilerOwnRoots(const char *argv0, XTCommandLineOpt
 
 // …as `-own-root <dir>` arguments for the arm64 Mach-O linker, which records
 // the LC_RPATHs itself.
+// --portable-rpath (#1919): those libraries are recorded as beside the image.
 static NSArray<NSString *> *ownRootArgs(const char *argv0, XTCommandLineOptions *opts) {
     NSMutableArray<NSString *> *args = [NSMutableArray array];
     for (NSString *r in compilerOwnRoots(argv0, opts)) [args addObjectsFromArray:@[@"-own-root", r]];
+    if (opts.portableRpath) [args addObject:@"-own-root-beside"];
     return args;
 }
+
+// --portable-rpath, for libDirEntry (set from the options in main).
+static BOOL gPortableRpath;
 
 // Whether the directory `abs` is `root` or under it.
 static BOOL dirIsUnder(NSString *abs, NSString *root) {
@@ -2451,7 +2456,7 @@ static BOOL dirIsUnder(NSString *abs, NSString *root) {
 // How the directory of a library at `lib` is recorded in an image's search
 // path (#1746), `origin` naming the image's own directory ($ORIGIN, or
 // @loader_path): the output's own directory, `origin`; under one of the
-// compiler's own roots (`roots`), absolute; otherwise under the output's
+// compiler's own roots (`roots`), absolute (with --portable-rpath, `origin`); otherwise under the output's
 // directory, relative to the image; one the loader searches anyway, none
 // (""); anywhere else, absolute. As the port's libDirEntry.
 static NSString *libDirEntry(XTTarget *row, NSString *lib, NSString *outPath, NSString *origin,
@@ -2460,7 +2465,7 @@ static NSString *libDirEntry(XTTarget *row, NSString *lib, NSString *outPath, NS
     NSString *od = absoluteDir([(outPath.length ? outPath : @"a.out") stringByDeletingLastPathComponent]);
     if ([abs isEqualToString:od]) return origin;
     for (NSString *r in roots)
-        if (dirIsUnder(abs, r)) return abs;
+        if (dirIsUnder(abs, r)) return gPortableRpath ? origin : abs;
     NSString *pre = [od hasSuffix:@"/"] ? od : [od stringByAppendingString:@"/"];
     if ([abs hasPrefix:pre])
         return [NSString stringWithFormat:@"%@/%@", origin, [abs substringFromIndex:pre.length]];
@@ -6551,6 +6556,7 @@ int main(int argc, const char *argv[]) {
         XTCommandLineOptions *opts = [XTCommandLineOptions parseArgc:argc argv:argv];
         if (!opts) return 1;
         xtcKeepTempDir = opts.verbose;
+        gPortableRpath = opts.portableRpath;
 
         // --print-target: the row the command line names, and nothing else.
         // Without -A it is the host's default target, as the port reports it.

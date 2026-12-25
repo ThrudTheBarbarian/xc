@@ -66,6 +66,11 @@ Everything since 1.1.
 
 ### Added
 
+- **`--portable-rpath`** (#1919). A program built with it records no search
+  path into xcc's install: `libRuntime` and the `3p` libraries it loads are
+  looked for beside it only, as for a program shipped with them. A
+  `--bundle` plugin no longer records that path either: its shared build uses
+  the host's `libRuntime`, and it ships any other library with `--bundle-lib`.
 - **Matrix kernels for `int8` and `bf16` on x86-64** (#154). At `-O2` a
   matrix-multiply nest of `i8`/`u8` values summed in `i32`, or of `bf16`
   values summed in `f32`, calls a kernel xcc emits, chosen when the program

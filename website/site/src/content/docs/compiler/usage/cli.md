@@ -196,10 +196,14 @@ freed by one never cleared the other's weak references to it.
 A program finds the library beside itself first, then where the compiler
 that built it keeps it. **To run a program on another machine, copy
 `libRuntime` (or, for a C or C++ program, `libRuntimeSupport`) from the same
-compiler next to it**, or build it with `--no-runtime-lib`.
+compiler next to it**, or build it with `--no-runtime-lib`. Build it with
+`--portable-rpath` to leave the second place out, so the program names no
+directory of the machine that built it. An `--emit-app` bundle carries its
+copy and a `--bundle` plugin uses its host's, and neither names that directory.
 
 | Flag | Effect |
 |------|--------|
+| `--portable-rpath` | Record no search path into xcc's install: `libRuntime` and the `3p` libraries the program loads from it are looked for beside the program only (`@loader_path`, `$ORIGIN`), for a program shipped with them. Without it, the program also finds them where the compiler that built it keeps them. |
 | `--no-runtime-lib` | Compile the runtime into the program instead: one file that runs without `libRuntime`, larger, and slower to build when it uses `par`. `XCC_NO_RUNTIME_LIB=1` does the same. A `-static` link, and a link that brings object files or archives (`-Wl,x.o`), always do. Not for a program that links an xc library, which must share its runtime. |
 | `--shared-runtime` | With `-c` of an xc file: an object for a program linked with C or C++ objects, which shares their `libRuntime`. See [C++ programs](/compiler/usage/cpp-programs/#several-files). |
 | `--emit-runtime` | Build a target's `libRuntime` from its root file, `support/generic/lib/Par.xc`, as `make runtime-libs` does. |

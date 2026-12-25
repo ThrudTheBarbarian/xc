@@ -17,7 +17,8 @@
 #
 # For x86_64-linux and arm64-linux (readelf) and, on a Mac, arm64 macOS
 # (otool): `-L libs` with the output beside libs and elsewhere, a library
-# beside the program, and on the Linux rows a -l found only in the sysroot.
+# beside the program, and on the Linux rows a -l found only in the sysroot;
+# with --portable-rpath (#1919), only $ORIGIN or @loader_path.
 # Each is built by XC and by REF and compared byte for byte (not the sysroot
 # case, which only XC searches). On a Mac, the program and its library are
 # moved to another directory together and still run.
@@ -95,10 +96,16 @@ for t in $rows; do
         (cd "$D" && env XCC_3P="$D/3p" "$cc" -q -O2 ${A[@]+"${A[@]}"} -H "$H" -L 3p/acme -lfoo -o prog3p "$W/main.xc") >> "$D/err" 2>&1 \
             && check "$t ($drv) -L in a third-party root, output above it" "$($get "$D/prog3p")" "$O:$(lib "$D/3p/acme")" \
             || { [ -f "$D/prog3p" ] || { echo "FAIL $t ($drv): -L 3p/acme does not link: $(grep -m1 -i error "$D/err")"; fail=1; }; }
+        # --portable-rpath (#1919): the install's libraries, libRuntime and
+        # the third-party root's, are looked for beside the program, which
+        # the $ORIGIN or @loader_path entry covers; nothing else is recorded.
+        (cd "$D" && env XCC_3P="$D/3p" "$cc" -q -O2 ${A[@]+"${A[@]}"} -H "$H" --portable-rpath -L 3p/acme -lfoo -o progp "$W/main.xc") >> "$D/err" 2>&1 \
+            && check "$t ($drv) --portable-rpath" "$($get "$D/progp")" "$O" \
+            || { [ -f "$D/progp" ] || { echo "FAIL $t ($drv): --portable-rpath does not link: $(grep -m1 -i error "$D/err")"; fail=1; }; }
     done
     # Both drivers' images, byte for byte (the absolute entry names each one's
     # directory: compared with that name, of one length, made the same).
-    for f in prog out/prog here/prog prog3p libs/libfoo.$ext; do
+    for f in prog out/prog here/prog prog3p progp libs/libfoo.$ext; do
         a="$W/$t-1/$f"; b="$W/$t-2/$f"
         [ -f "$a" ] && [ -f "$b" ] || continue
         # A Mach-O image's signature hashes its pages: compared unsigned.
@@ -117,6 +124,12 @@ for t in $rows; do
         rm -rf "${W:?}/host-1/libs"
         got=$(cd / && "$M/prog" 2>&1)
         [ "$got" = 13 ] || { echo "FAIL host: the moved program printed '$got', want 13"; fail=1; }
+        # The --portable-rpath program, shipped with its libraries beside it.
+        P="$W/shipped"; mkdir -p "$P"
+        cp "$W/host-1/progp" "$W/host-1/3p/acme/libfoo.dylib" "$RTD/libRuntime.dylib" "$P/"
+        rm -rf "${W:?}/host-1/3p"
+        got=$(cd / && "$P/progp" 2>&1)
+        [ "$got" = 13 ] || { echo "FAIL host: the --portable-rpath program beside its libraries printed '$got', want 13"; fail=1; }
         continue
     fi
     # A -l found only in the cross sysroot's C library directory (XC alone

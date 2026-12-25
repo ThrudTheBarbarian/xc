@@ -276,6 +276,7 @@ class DriverOptions
     bool       _emitRuntime; // --emit-runtime: libRuntime itself (an --emit-lib build of Runtime.list's files)
     bool       _runtimeSupport; // --emit-runtime-support: libRuntimeSupport, the same with its standard library (#278)
     bool       _noRuntimeLib; // --no-runtime-lib: compile the runtime's files in, as source
+    bool       _portableRpath; // --portable-rpath: no search path into xcc's own install (#1919)
     bool       _noXcArgs;    // -fno-xc-args: the start code passes every argument through
     // --bundle <dir> (bundles-and-plugins.md §2): the library goes into a
     // signed bundle there; name, version, resources, key and publisher.
@@ -403,6 +404,7 @@ class DriverOptions
         _emitRuntime = false;
         _runtimeSupport = false;
         _noRuntimeLib = false;
+        _portableRpath = false;
         _noXcArgs = false;
         _rpathPending = false;
         _ldDirs = new Array();
@@ -494,6 +496,7 @@ class DriverOptions
     bool emitRuntime(void)          { return _emitRuntime; }
     bool runtimeSupport(void)       { return _runtimeSupport; }
     bool noRuntimeLib(void)         { return _noRuntimeLib; }
+    bool portableRpath(void)        { return _portableRpath; }
     bool noXcArgs(void)             { return _noXcArgs; }
     Array* ldDirs(void)             { return _ldDirs; }
     i32 inlineMax(void)             { return _inlineMax; }
@@ -2111,7 +2114,10 @@ String* elfRunpath(DriverOptions* d, TargetRow* row, Array* libs)
 //   - The output's own directory: `origin`.
 //   - Under one of the compiler's own roots (compilerOwnRoots): absolute. The
 //     library belongs to the install, not to the program, wherever the
-//     output sits.
+//     output sits. With --portable-rpath, and for a --bundle plugin, `origin`
+//     (#1919): the program ships with those libraries beside it, and a
+//     plugin binds to the host's libRuntime, which the host has loaded, and
+//     ships any other library in its bundle (--bundle-lib).
 //   - Otherwise at or under the output's own directory: relative to the
 //     image (`origin/<rel>`), so a program moved with its libraries runs and
 //     no build-machine path is in it.
@@ -2126,7 +2132,8 @@ String* libDirEntry(DriverOptions* d, String* lib, string origin)
     if (abs.equals(od)) return String.withCString(origin);
     Array* roots = compilerOwnRoots(d);
     for (u32 i = (u32)0; i < roots.count(); i = i + (u32)1)
-        if (dirIsUnder(abs, (String*)roots.get(i))) return abs;
+        if (dirIsUnder(abs, (String*)roots.get(i)))
+            return d.portableRpath() || d.bundleDir() != (String*)0 ? String.withCString(origin) : abs;
     String* pre = String.withString(od);
     if (!pre.hasSuffix(String.withCString("/"))) pre.appendCString("/");
     if (abs.hasPrefix(pre)) {
@@ -9918,6 +9925,9 @@ void usage(void)
     Stdio.printf("                             programs link\n");
     Stdio.printf("  --no-runtime-lib           Compile the runtime in as source, not linking the\n");
     Stdio.printf("                             target's prebuilt libRuntime\n");
+    Stdio.printf("  --portable-rpath           Record no search path into xcc's install: libRuntime\n");
+    Stdio.printf("                             and xcc's 3p libraries are looked for beside the\n");
+    Stdio.printf("                             program, which ships with them\n");
     Stdio.printf("  --shared-runtime           With -c of an xc file: an object for a program\n");
     Stdio.printf("                             linked with C or C++ objects, sharing their\n");
     Stdio.printf("                             libRuntime\n");
@@ -11275,6 +11285,7 @@ enum DriverOptionId = {
     doptEmitRuntime,
     doptEmitRuntimeSupport,
     doptNoRuntimeLib,
+    doptPortableRpath,
     doptNoXcArgs,
     doptEmitLib,
     doptLto,
@@ -11415,6 +11426,7 @@ Array* driverOptions(void)
     driverOption((u32)doptEmitRuntime, (u32)doptkExact, "--emit-runtime", (u32)0);
     driverOption((u32)doptEmitRuntimeSupport, (u32)doptkExact, "--emit-runtime-support", (u32)0);
     driverOption((u32)doptNoRuntimeLib, (u32)doptkExact, "--no-runtime-lib", (u32)0);
+    driverOption((u32)doptPortableRpath, (u32)doptkExact, "--portable-rpath", (u32)0);
     driverOption((u32)doptNoXcArgs, (u32)doptkExact, "-fno-xc-args", (u32)0);
     driverOption((u32)doptEmitLib, (u32)doptkExact, "--emit-lib", (u32)0);
     driverOption((u32)doptLto, (u32)doptkExact, "-flto", (u32)0);
@@ -11867,6 +11879,9 @@ u32 applyOption(DriverOptions* d, u32 id, String* a, u32 i, u32 argc)
         o.setEmitLib(true);
         return (u32)1;
     }
+    if (id == (u32)doptPortableRpath) {
+        d._portableRpath = true; return (u32)1;
+    }
     if (id == (u32)doptNoRuntimeLib) {
         d._noRuntimeLib = true; return (u32)1;
     }
@@ -12312,6 +12327,7 @@ String* driverStateDump(DriverOptions* d)
     stateDumpBool(out, "d._emitLib", d._emitLib);
     stateDumpBool(out, "d._emitRuntime", d._emitRuntime);
     stateDumpBool(out, "d._noRuntimeLib", d._noRuntimeLib);
+    stateDumpBool(out, "d._portableRpath", d._portableRpath);
     stateDumpBool(out, "d._noXcArgs", d._noXcArgs);
     stateDumpStr(out, "d._bundleDir", d._bundleDir);
     stateDumpStr(out, "d._bundleName", d._bundleName);

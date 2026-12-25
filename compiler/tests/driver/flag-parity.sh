@@ -232,6 +232,8 @@ same "--emit-lib (arm64)"   $A --emit-lib -o @OUT@.dylib ret.xc
 cover --emit-runtime --no-runtime-lib
 same "--emit-runtime (arm64)" $A --par-style=cpu --emit-runtime -o @OUT@.dylib "$ROOT/support/generic/lib/Par.xc"
 same "--no-runtime-lib"       $A --no-runtime-lib -o @OUT@ ret.xc
+cover --portable-rpath
+same "--portable-rpath"       $A --portable-rpath -o @OUT@ ret.xc
 cover --emit-apk
 same "--emit-apk"           -q -A android --emit-apk -o @OUT@.apk ret.xc
 cover --emit-ir --emit-ir-opt

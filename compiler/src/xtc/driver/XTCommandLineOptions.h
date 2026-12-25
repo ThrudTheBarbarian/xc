@@ -45,6 +45,8 @@ NS_ASSUME_NONNULL_BEGIN
 // offered it), as the dispatcher resolves them. As the port.
 @property(nonatomic, readonly) BOOL emitRuntime;
 @property(nonatomic, readonly) BOOL noRuntimeLib;
+// --portable-rpath (#1919): no search path into xcc's own install.
+@property(nonatomic, readonly) BOOL portableRpath;
 // -fno-xc-args: a program with a par block passes every argument through,
 // --xc-* options included (#148). As the port.
 @property(nonatomic, readonly) BOOL noXcArgs;

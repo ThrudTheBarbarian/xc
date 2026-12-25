@@ -86,6 +86,12 @@ if plugin "$d" a "$XC" && plugin "$d" b "$XC" && host "$d" "$XC"; then
     [ -n "$lib" ] && { dyld_info -fixups "$lib" 2>/dev/null | grep -q "libRuntime.*_$n\$" || bad "new: the shared build does not bind libRuntime's $n"; }
     plain=$(ls "$d"/pa/Exec/*/*.dylib 2>/dev/null | head -1)
     otool -L "$plain" 2>/dev/null | grep -q libRuntime && bad "new: the plain build needs libRuntime"
+    # Neither build names a directory of the build machine's xcc (#1919):
+    # the shared build binds to the host's libRuntime, already loaded.
+    for img in $lib $plain; do
+        otool -l "$img" | awk '/cmd LC_RPATH/ {r = 1; next} r && /path / {print $2; r = 0}' | grep -q '^/' \
+            && bad "new: $(basename "$(dirname "$(dirname "$img")")")/$(basename "$img") keeps an absolute run path"
+    done
     # …and keeps its state to itself: as a weak definition, dyld would bind
     # its uses to another image's copy.
     nm -m "$plain" 2>/dev/null | grep -q "weak external _$n\$" && bad "new: the plain build's $n is a weak definition"

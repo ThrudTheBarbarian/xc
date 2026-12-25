@@ -30,6 +30,7 @@
 @property(nonatomic, readwrite) BOOL emitLib;
 @property(nonatomic, readwrite) BOOL emitRuntime;
 @property(nonatomic, readwrite) BOOL noRuntimeLib;
+@property(nonatomic, readwrite) BOOL portableRpath;
 @property(nonatomic, readwrite) BOOL noXcArgs;
 @property(nonatomic, readwrite, copy, nullable) NSString* runtimeMembersFile;
 @property(nonatomic, readwrite, copy, nullable) NSString* runtimeSharedFile;
@@ -1124,6 +1125,10 @@ static NSString* sExecutablePath = nil;
             {
             opts.noRuntimeLib = YES;
             }
+        else if ([arg isEqualToString:@"--portable-rpath"])
+            {
+            opts.portableRpath = YES;
+            }
         else if ([arg isEqualToString:@"-fno-xc-args"])
             {
             opts.noXcArgs = YES;
@@ -2124,6 +2129,9 @@ static NSString* sExecutablePath = nil;
             "  --emit-runtime             Build the target's libRuntime from its root file\n"
             "  --no-runtime-lib           Compile the runtime in as source, not linking the\n"
             "                             target's prebuilt libRuntime\n"
+            "  --portable-rpath           Record no search path into xcc's install: libRuntime\n"
+            "                             and xcc's 3p libraries are looked for beside the\n"
+            "                             program, which ships with them\n"
             "                             On wasm32 it writes lib<Name>.wasm plus\n"
             "                             lib<Name>.json (dataSize/tableSize/deps); the\n"
             "                             loader needs BOTH before it can place the\n"
