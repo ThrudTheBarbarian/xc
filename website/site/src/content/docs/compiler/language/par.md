@@ -455,15 +455,28 @@ what it moved. A sliced form's copies of an array of 64 KB and more (or a
 `simd:` one) are kept from run to run on macOS, Linux and Windows; a smaller
 array, and every array on WebGPU, is copied at each run. A kept field is
 copied to the GPU again only when the host has changed the array since, and
-where arrays stay on the GPU between runs (CUDA, Vulkan) a field the block
-writes stays there too, as the plain form's arrays do. The host's next
-access to the array, or a run that uses it whole, brings those fields back
-into it first. So a chain of blocks that use some fields each keeps those
-fields on the GPU from one block to the next; in a chain a block takes the
+a field the block writes stays in its copy: on the GPU where arrays stay there
+between runs (CUDA, Vulkan), in memory the CPU and GPU share on Apple GPUs.
+The host's next access to the array, or a run that uses it whole, puts those
+fields back into it first. So runs again with nothing on the host between
+them move only what changed, and a chain of blocks that use some fields each
+keeps those fields from one block to the next; in a chain a block takes the
 form `auto` has already kept for it, and is not timed there. A run split
-across devices takes the plain form. On Apple GPUs the plain form shares the CPU's memory and copies
+across devices takes the plain form.
+
+`benchmark/par/fields_run.py` measures the two forms against each other. Over
+a million 64-byte particles on an RTX 5070, a block that writes one field from
+another takes a fifth of the plain form's time through CUDA (a quarter
+through Vulkan) with arrays kept on the GPU, and a thirtieth (an eleventh)
+with them copied back after each run; a chain of two such blocks takes under
+half through CUDA. A host read of the array after every run levels the two
+through CUDA, since each read brings back what the run kept, and the sliced
+form still wins through Vulkan, whose copies back are slower. Through Vulkan
+a chain whose blocks keep their fields at different bindings moves one back
+to the host between them, and loses to the plain form; `auto` keeps the plain
+form for a block it has only seen in a chain. On Apple GPUs the plain form shares the CPU's memory and copies
 nothing, so the sliced form can only win there by the kernel itself touching
-fewer cache lines, and often does not.
+fewer cache lines; `auto` measures, block by block, whether it does.
 
 On Windows and Linux with an NVIDIA GPU, a block can reach it through CUDA or
 Vulkan. Both need only NVIDIA's driver; on Linux the program has to be linked
