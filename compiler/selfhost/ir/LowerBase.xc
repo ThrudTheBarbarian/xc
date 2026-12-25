@@ -18766,7 +18766,14 @@ class ClassInfo
         {
         if (_secretScopes.count() == (u32)0 || name == 0 || ty == 0)
             return;
-        Array* list = (Array*)_secretScopes.get(_secretScopes.count() - (u32)1);
+        // The function's own scope (0) and its body block's (1) are one frame
+        // in the reference, which pushes none for the function: a secret
+        // declared in the body goes with the parameters, wiped after the
+        // releases of both, last-declared first.
+        u32 at = _secretScopes.count() - (u32)1;
+        if (at == (u32)1)
+            at = (u32)0;
+        Array* list = (Array*)_secretScopes.get(at);
         for (u32 i = (u32)0; i < list.count(); i = i + (u32)1)
             if (((String*)((Array*)list.get(i)).get(0)).equals(name))
                 return;
