@@ -1,0 +1,2 @@
+10:24: a secret value is passed to Coder's 'encodeObject', which archives it in the clear; write it with encodeSecret (Coder.archiveSecretIn), or declassify(...) it
+11:21: a secret value is passed to Coder's 'encodeU32', which archives it in the clear; write it with encodeSecret (Coder.archiveSecretIn), or declassify(...) it

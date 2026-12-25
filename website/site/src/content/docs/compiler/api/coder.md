@@ -149,15 +149,47 @@ Point* p = (Point* ?)Coder.unarchiveStrict(data, allowed, nil);
 A class written for such input adopts
 [`SecureCodable`](/compiler/api/codable/#securecodable).
 
+## Secrets
+
+An archive is ordinary memory, and an archive written to a file stays on disk,
+so a [`secret:`](/compiler/language/crypto/#secret-storage) value is not
+archived like other values. A class writes each secret field with
+[`encodeSecret`](#encodesecret) and reads it back with
+[`decodeSecret`](#decodesecret):
+
+```c
+void encodeWithCoder(Coder* c)
+{
+    c.encodeSecret(key, "key");
+}
+void initWithCoder(Coder* c)
+{
+    key = c.decodeSecret("key");
+}
+```
+
+- Only a coder that may carry secrets takes one:
+  [`archiveSecretIn`](#archivesecretin), which IPC uses for its messages. Its
+  archive is held in secret storage, wiped when it is freed, and IPC wipes a
+  message as soon as it has been sent.
+- [`archive`](#archive), [`archiveJSON`](#archivejson) and `archiveIn` refuse a
+  secret. Archiving an object that holds one with them archives nothing: what
+  was already written is wiped, an error is logged, and the call returns null.
+- To keep a secret in a file, encrypt it first and archive the ciphertext.
+- Decoding a secret field gives a secret `Data`, whichever decode method reads
+  it, and the plain text it was read from is wiped.
+- Giving a secret to any other `encode` method is a `-Wsecret-copy` warning:
+  those write their value in the clear.
+
 ## Topics
 
-**Archiving** · [archive](#archive) · [archiveJSON](#archivejson)
+**Archiving** · [archive](#archive) · [archiveJSON](#archivejson) · [archiveSecretIn](#archivesecretin) · [carriesSecrets](#carriessecrets)
 
 **Unarchiving** · [unarchive](#unarchive) · [unarchiveJSON](#unarchivejson) · [unarchiveStrict](#unarchivestrict) · [CoderLimits](#coderlimits)
 
-**Encoding** · [encodeObject](#encodeobject) · [encodeBool](#encodebool) · [encodeI32](#encodei32) · [encodeU32](#encodeu32) · [encodeI64](#encodei64) · [encodeU64](#encodeu64) · [encodeFloat](#encodefloat) · [encodeDouble](#encodedouble)
+**Encoding** · [encodeObject](#encodeobject) · [encodeSecret](#encodesecret) · [encodeBool](#encodebool) · [encodeI32](#encodei32) · [encodeU32](#encodeu32) · [encodeI64](#encodei64) · [encodeU64](#encodeu64) · [encodeFloat](#encodefloat) · [encodeDouble](#encodedouble)
 
-**Decoding** · [decodeObject](#decodeobject) · [decodeObjectOfClass](#decodeobjectofclass) · [decodeObjectOfClasses](#decodeobjectofclasses) · [decodeBool](#decodebool) · [decodeI32](#decodei32) · [decodeU32](#decodeu32) · [decodeI64](#decodei64) · [decodeU64](#decodeu64) · [decodeFloat](#decodefloat) · [decodeDouble](#decodedouble) · [containsKey](#containskey)
+**Decoding** · [decodeObject](#decodeobject) · [decodeSecret](#decodesecret) · [decodeObjectOfClass](#decodeobjectofclass) · [decodeObjectOfClasses](#decodeobjectofclasses) · [decodeBool](#decodebool) · [decodeI32](#decodei32) · [decodeU32](#decodeu32) · [decodeI64](#decodei64) · [decodeU64](#decodeu64) · [decodeFloat](#decodefloat) · [decodeDouble](#decodedouble) · [containsKey](#containskey)
 
 **gzip** · [gzip](#gzip) · [gunzip](#gunzip) · [crc32](#crc32)
 
@@ -180,6 +212,25 @@ level (1 fastest, 9 smallest; above 9 counts as 9).
 static String* archiveJSON(Object* root)
 ```
 The archive as a JSON [`String`](/compiler/api/string/).
+
+`archive` and `archiveJSON` return null when `root` holds a secret written with
+[`encodeSecret`](#encodesecret) (see [Secrets](#secrets)).
+
+### archiveSecretIn
+```c
+static Data* archiveSecretIn(Object* root, Object* context)
+```
+The archive of `root` as JSON, by a coder that may carry secrets, with
+`context` for the classes that ask for one. An archive holding a secret is
+secret storage, wiped when it is freed. For a message to one of the program's
+own processes (IPC), which is wiped once sent; not for a file.
+
+### carriesSecrets
+```c
+bool carriesSecrets(void)
+```
+Whether this coder takes a secret ([`archiveSecretIn`](#archivesecretin)'s
+does).
 
 ## Unarchiving
 
@@ -237,6 +288,14 @@ void encodeObject(Object* obj, string key)
 A reference to `obj`, which is archived too the first time it is seen. Null is
 allowed.
 
+### encodeSecret
+```c
+void encodeSecret(secret: Data* d, string key)
+```
+`d` as a secret: written into secret storage, and marked so that decoding it
+gives a secret `Data`. A coder that does not [carry secrets](#carriessecrets)
+writes nothing, and its archive returns null (see [Secrets](#secrets)).
+
 ### encodeBool
 ```c
 void encodeBool(bool v, string key)
@@ -288,6 +347,13 @@ The object stored under `key`. Downcast it: `(Point* ?)coder.decodeObject("next"
 Inside a cycle this can be an object whose own `initWithCoder` has not finished.
 In a [strict decode](#unarchivestrict) it is refused: use
 [`decodeObjectOfClass`](#decodeobjectofclass).
+
+### decodeSecret
+```c
+secret: Data* decodeSecret(string key)
+```
+The `Data` written under `key` with [`encodeSecret`](#encodesecret), in secret
+storage. Allowed in a [strict decode](#unarchivestrict).
 
 ### decodeObjectOfClass
 ```c

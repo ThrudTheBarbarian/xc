@@ -215,6 +215,14 @@ class Coder
     // archive.
     Object* _context;
 
+    // Secrets (#1605): whether this coder may carry them (archiveSecretIn),
+    // whether it has written one (the archive is then secret storage), and
+    // whether one was refused (a coder that may not: the archive is
+    // abandoned, wiped, and null is returned).
+    bool _carries;
+    bool _hasSecret;
+    bool _refused;
+
 
     void init(void)
         {
@@ -244,6 +252,8 @@ class Coder
     static Data* archive(Object* root, u8 compression)
         {
         String* json = Coder.archiveJSON(root);
+        if (json == (String*)0)
+            return (Data*)0;
         if (compression == (u8)0)
             return Data.withString(json);
         u8 level = (compression > (u8)9) ? (u8)9 : compression;
@@ -259,7 +269,31 @@ class Coder
     // that ask for one (Coder.context()).
     static Data* archiveIn(Object* root, Object* context)
         {
-        return Data.withString(Coder._archiveJSON(root, context));
+        String* json = Coder._archiveJSON(root, context);
+        return json != (String*)0 ? Data.withString(json) : (Data*)0;
+        }
+
+    // The archive of `root` as plain JSON, with `context`, by a coder that
+    // may carry secrets (#1605): a field written with encodeSecret goes into
+    // it, and an archive holding one is secret storage itself, wiped when it
+    // is freed. For IPC, whose messages are wiped once sent; a secret bound
+    // for a file is encrypted first and its ciphertext archived.
+    static Data* archiveSecretIn(Object* root, Object* context)
+        {
+        String* json = Coder._archive(root, context, true);
+        if (json == (String*)0)
+            return (Data*)0;
+#if !ARCH_6502
+        if (String._isSecret(json))
+            return Data._secretWithBytes(json.cString(), json.byteLength());
+#endif
+        return Data.withString(json);
+        }
+
+    // Whether this coder may carry a secret (encodeSecret).
+    bool carriesSecrets(void)
+        {
+        return _carries;
         }
 
     // What the archive being written or read travels in; null for a plain
@@ -271,14 +305,38 @@ class Coder
 
     static String* _archiveJSON(Object* root, Object* context)
         {
+        return Coder._archive(root, context, false);
+        }
+
+    static String* _archive(Object* root, Object* context, bool carries)
+        {
         Coder* c = new Coder();
         c._context = context;
+        c._carries = carries;
         c._records = new Array();
         c._keep = new Array();
         c._records.add(String.withCString("\"$null\""));
         c._keep.add((Object*)0);
         u32 top = c._ref(root);
-        String* out = String.withCString("{\"$archiver\":\"Coder\",\"$version\":1,\"$top\":{\"root\":{\"$ref\":");
+        // A secret refused: what was written so far (other fields of the same
+        // objects among it) is wiped, and there is no archive.
+        if (c._refused)
+            {
+            for (u32 i = (u32)0; i < c._records.count(); i++)
+                {
+                String* r = (String*)c._records.get(i);
+                if (r != (String*)0)
+                    Memory.wipe((pointer)r.cString(), (u64)r.byteLength());
+                }
+            Log.error("Coder: a secret cannot be archived by this coder; nothing was archived (archive it with Coder.archiveSecretIn, or encrypt it first)");
+            return (String*)0;
+            }
+        String* out = String.withCString("");
+#if !ARCH_6502
+        if (c._hasSecret)
+            out = String._secretWithBytes((u8*)"", (u32)0);
+#endif
+        out.appendCString("{\"$archiver\":\"Coder\",\"$version\":1,\"$top\":{\"root\":{\"$ref\":");
         out.append(String.withU32(top));
         out.appendCString("}},\"$objects\":[");
         u32 n = c._records.count();
@@ -301,6 +359,58 @@ class Coder
         _cur.appendCString("{\"$ref\":");
         _cur.append(String.withU32(idx));
         _cur.appendByte((u8)'}');
+        }
+
+    // `d` as a secret (#1605): its record is secret storage, marked so that
+    // any decode of it gives a secret Data. A coder that may not carry a
+    // secret (carriesSecrets) writes nothing, and its archive is abandoned.
+    void encodeSecret(secret: Data* d, string key)
+        {
+        if (!_field(key))
+            return;
+        // Whether there is one, and its length, are not the secret.
+        if (declassify(d) == (Data*)0)
+            {
+            _cur.appendCString("{\"$ref\":0}");
+            return;
+            }
+#if ARCH_6502
+        _refused = true;
+        _cur.appendCString("{\"$ref\":0}");
+#else
+        if (!_carries)
+            {
+            _refused = true;
+            _cur.appendCString("{\"$ref\":0}");
+            return;
+            }
+        u32 idx = _records.count();
+        _records.add((Object*)0);
+        _keep.add((Object*)d);
+        String* rec = String._secretWithBytes((u8*)"", (u32)0);
+        rec.appendCString("{\"$class\":\"Data\",\"$secret\":true,\"$base64\":\"");
+        Coder._appendBase64(rec, d.bytes(), declassify(d.length()));
+        rec.appendCString("\"}");
+        _records.set(idx, rec);
+        _hasSecret = true;
+        _cur.appendCString("{\"$ref\":");
+        _cur.append(String.withU32(idx));
+        _cur.appendByte((u8)'}');
+#endif
+        }
+
+    // A Data written with encodeSecret, as secret storage (#1605); a plain
+    // one under the key is moved into secret storage.
+    secret: Data* decodeSecret(string key)
+        {
+        // decodeObjectOfClass: a strict decode (another process's message)
+        // reads objects no other way.
+        Data* d = (Data* ?)decodeObjectOfClass(key, "Data");
+#if !ARCH_6502
+        if (d != (Data*)0 && !Data._isSecret(d))
+            Data._secretMark(d);
+#endif
+        return d;
         }
 
     void encodeBool(bool v, string key)
@@ -824,6 +934,19 @@ class Coder
                 return (Object*)0;
                 }
             Object* v = (Object*)bytes;
+#if !ARCH_6502
+            // Written by encodeSecret: a secret Data, the plain copies it was
+            // read from (the base64 text and the bytes decoded) wiped.
+            _JSONNode* sec = node.field("$secret", false);
+            if (sec != 0 && cls.isString("Data"))
+                {
+                Data* s = Data._secretWithBytes(bytes.bytes(), bytes.length());
+                Memory.wipe((pointer)bytes.bytes(), (u64)bytes.length());
+                Memory.wipe((pointer)b64.text.cString(), (u64)b64.text.byteLength());
+                _made.set(idx, (Object*)s);
+                return (Object*)s;
+                }
+#endif
             if (cls.isString("String"))
                 v = (Object*)bytes.stringValue();
             _made.set(idx, v);

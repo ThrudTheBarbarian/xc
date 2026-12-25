@@ -702,6 +702,23 @@ static BOOL XTSecIsFormatterName(NSString* n)
                 }
             return;
             }
+        // A Coder writes what its encode methods take in the clear; only
+        // encodeSecret keeps a secret secret (part 5). Any secret given to
+        // another, pointer or number, warns.
+        if ([XTSecClassOf(c.receiver.resolvedType) isEqualToString:@"Coder"] && [c.methodName hasPrefix:@"encode"] &&
+            ![c.methodName isEqualToString:@"encodeSecret"])
+            {
+            for (XTASTNode* a in c.arguments)
+                if ([self isSecret:a])
+                    [self.analyzer.diagnostics
+                        emitWarning:[NSString stringWithFormat:@"a secret value is passed to Coder's '%@', which "
+                                                               @"archives it in the clear; write it with encodeSecret "
+                                                               @"(Coder.archiveSecretIn), or declassify(...) it",
+                                                               c.methodName]
+                           category:XTWarnSecretCopy
+                                 at:a.location];
+            return;
+            }
         if (!([c.methodName isEqualToString:@"appendFormat"] && [self isSecret:c.receiver]))
             [self checkFormatter:c.methodName mangled:c.resolvedMangledName args:c.arguments];
         [self checkArgs:c.arguments of:c.methodName mangled:c.resolvedMangledName];

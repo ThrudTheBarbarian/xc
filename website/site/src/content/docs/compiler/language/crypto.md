@@ -183,6 +183,16 @@ after the fields it owns are released. An object stored into a secret field
 (`passwordHash = h`, or `c.passwordHash = h`) is moved into secret storage as
 it would be in a secret local.
 
+### Archives
+
+A [`Coder`](/compiler/api/coder/#secrets) archive holds a secret only when a
+class writes it with `encodeSecret`, and only a coder that may carry secrets
+takes it: `Coder.archiveSecretIn`, which IPC uses for messages to the
+program's own processes. That archive is secret storage, wiped once sent.
+`Coder.archive`, which writes files, refuses a secret: it archives nothing,
+wipes what it had written, and returns null. To keep a secret in a file,
+encrypt it and archive the ciphertext. Decoding gives a secret `Data` back.
+
 ### Secrets are never formatted
 
 A secret, or any value computed from one, given to a formatter is a

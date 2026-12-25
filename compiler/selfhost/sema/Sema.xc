@@ -12267,6 +12267,27 @@ class Sema
                         }
                     return;
                     }
+                // A Coder writes what its encode methods take in the clear;
+                // only encodeSecret keeps a secret secret (part 5). Any secret
+                // given to another, pointer or number, warns. As the
+                // reference.
+                if (n.kidCount() > (u32)0 && n.name() != 0 && n.name().hasPrefix(String.withCString("encode"))
+                    && !_isOp(n.name(), "encodeSecret"))
+                    {
+                    String* rc = secClassOf(n.kid((u32)0).ty());
+                    if (rc != 0 && _isOp(rc, "Coder"))
+                        {
+                        for (u32 i = (u32)0; i < (u32)n.num() && (u32)1 + i < n.kidCount(); i = i + (u32)1)
+                            if (secExpr(n.kid((u32)1 + i)))
+                                {
+                                String* m = String.withCString("a secret value is passed to Coder's ");
+                                m.append(secQuoted(n.name()));
+                                m.appendCString(", which archives it in the clear; write it with encodeSecret (Coder.archiveSecretIn), or declassify(...) it");
+                                _warnAt(String.withCString("secret-copy"), m, secAsWritten(n.kid((u32)1 + i)));
+                                }
+                        return;
+                        }
+                    }
                 if (!(n.name() != 0 && _isOp(n.name(), "appendFormat") && n.kidCount() > (u32)0 && secExpr(n.kid((u32)0))))
                     secCheckFormatter(n, (u32)1);
                 secCheckArgs(n, (u32)1);
