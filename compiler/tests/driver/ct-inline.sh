@@ -59,8 +59,13 @@ done
 # The IR attribute, as the front end prints it.
 if [ -x "bin/$PLAT/xcc-fe" ]; then
     "bin/$PLAT/xcc-fe" -m arm64 -H . "$W/ct.xc" -o "$W/ct.ir" > /dev/null 2>&1
-    n=$(grep -c "timing: constant" "$W/ct.ir" 2>/dev/null || echo 0)
-    [ "$n" = 2 ] || { echo "FAIL ct-inline: the IR has $n 'timing: constant' lines, want 2 (pickCt, ctCaller)"; fail=1; }
+    # The functions that carry it, by name: this file's must be exactly
+    # pickCt and ctCaller. The library's own (Memory's wipes and compare,
+    # which a program importing Stdio sees through Data and String) carry it
+    # too, rightly, and are not this test's.
+    got=$(awk '/^  function /{f=$2; sub(/\(.*/, "", f)} /timing: constant/{print f}' "$W/ct.ir" 2>/dev/null \
+        | grep -Ex 'pickCt|pickPlain|plainCaller|ctCaller' | sort | tr '\n' ' ')
+    [ "$got" = "ctCaller pickCt " ] || { echo "FAIL ct-inline: 'timing: constant' on '$got', want 'ctCaller pickCt '"; fail=1; }
 fi
 [ "$fail" = 0 ] && echo "ct-inline: ok"
 exit $fail
