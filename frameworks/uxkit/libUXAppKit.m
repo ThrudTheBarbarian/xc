@@ -2758,13 +2758,16 @@ int ux_ak_window_toolbar_visible(int handle)
     return [[g_win[handle] toolbar] isVisible] ? 1 : 0;
     }
 /* UXWindow.setPrivate: left out of screenshots and shared screens (NSWindowSharingNone), or in them as
- * any window (NSWindowSharingReadOnly, the default).  1: done. */
+ * any window (NSWindowSharingReadOnly, the default).  1: done.  A window that has been on screen while
+ * left out stays left out (macOS 15 keeps NSWindowSharingNone however it is set afterwards, shown or
+ * hidden): read back, so that case answers 0. */
 int ux_ak_window_set_private(int handle, int on)
     {
     if (handle <= 0 || handle >= UX_MAXW || !g_win[handle])
         return 0;
-    [g_win[handle] setSharingType:(on ? NSWindowSharingNone : NSWindowSharingReadOnly)];
-    return 1;
+    NSWindowSharingType want = on ? NSWindowSharingNone : NSWindowSharingReadOnly;
+    [g_win[handle] setSharingType:want];
+    return [g_win[handle] sharingType] == want ? 1 : 0;
     }
 /* For tests: 1 left out of pictures, 0 in them, -1 no window. */
 int ux_ak_window_test_private(int handle)

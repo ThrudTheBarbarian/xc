@@ -65,9 +65,13 @@ void main(void)
 
     i32 h = win.handle;
     ck((u8*)"...it is left out of pictures of the screen once open", ux_ak_window_test_private(h) == (i32)1);
-    win.setPrivate(false);
+    bool undone = win.setPrivate(false);
+    ck((u8*)"...setPrivate(false) answers false there", !undone);
     Stdio.printf("  (private %d; quiet %d, plain %d)\n", ux_ak_window_test_private(h), ux_ak_test_button_quiet(h, (i32)quiet.index), ux_ak_test_button_quiet(h, (i32)plain.index));
-    ck((u8*)"...and in them again when no longer private", ux_ak_window_test_private(h) == (i32)0);
+    // macOS keeps a window that was on screen while private out of pictures until it closes: the toolkit
+    // says so rather than claim it was undone
+    ck((u8*)"...made public again once shown: macOS keeps it private, and setPrivate says so",
+       ux_ak_window_test_private(h) == (i32)1 && win.isPrivate());
     ck((u8*)"a quiet button is borderless", ux_ak_test_button_quiet(h, (i32)quiet.index) == (i32)1);
     ck((u8*)"an ordinary one has its border", ux_ak_test_button_quiet(h, (i32)plain.index) == (i32)0);
     i32 x = (i32)0;

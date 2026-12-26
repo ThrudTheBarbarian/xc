@@ -1003,19 +1003,27 @@ class UXWindow : UXResponder
     // open (FLAG_SECURE); on iOS the window is covered while the app is not in front, which is when the
     // system takes its picture (a screenshot or a recording can't be refused there).  GTK and the web
     // have nothing for it.  Answers whether the platform does it; may be called before the window opens.
+    // On macOS a window that has been on screen while private stays private until it closes: making it
+    // public again then answers false, and isPrivate stays true.
     bool setPrivate(bool on)
         {
-        askedPrivate = on;
         callback f i32(i32 h, i32 o) = &gDriver.windowSetPrivate;
         if (!f)
             {
+            askedPrivate = on;
             return false;
             }
         if (handle == (i32)0)
             {
+            askedPrivate = on;
             return true; // applied when it opens
             }
-        return f(handle, on ? (i32)1 : (i32)0) != (i32)0;
+        bool done = f(handle, on ? (i32)1 : (i32)0) != (i32)0;
+        if (done)
+            {
+            askedPrivate = on;
+            }
+        return done; // false, still private: macOS keeps a window out of pictures once it was shown so
         }
     bool isPrivate(void)
         {
