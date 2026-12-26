@@ -9719,6 +9719,18 @@ static BOOL xtConstThrough(XTIRValueId v, XTIRInsn* (^defOf)(XTIRValueId), int d
                     continue;
                     }
                 }
+            // An aggregate (a struct a `?:` chose, #1979) is its whole size,
+            // slot to slot: through rax it was its first 8 bytes alone.
+            if ([self isAggPhiCopy:dests[i] src:srcs[i] slot:slot])
+                {
+                NSInteger ds = slot[@(dests[i].valueId)].integerValue, ss = slot[@(srcs[i].valueId)].integerValue;
+                if (ds != ss)
+                    {
+                    [out appendFormat:@"\tlea\trax, [rbp-%ld]\n", (long)ss];
+                    [self copyAgg:[self aggSize:dests[i].type.layout] ptr:@"rax" slot:ds toSlot:YES out:out];
+                    }
+                continue;
+                }
             // A 32- or 64-bit integer from one GPR home to another is one
             // move, not through eax (perlin's octave counter paid
             // `mov eax, edi; mov r15d, eax` on every back edge).
@@ -9737,16 +9749,40 @@ static BOOL xtConstThrough(XTIRValueId v, XTIRInsn* (^defOf)(XTIRValueId), int d
         }
     // Aliased: read EVERY source (push) before writing ANY dest (pop reverse).
     // push/pop are 64-bit and balanced, so branch-point rsp alignment is kept.
-    for (XTIROperand* s in srcs)
+    // An aggregate goes in 8-byte pieces (its slot is a multiple of 8).
+    for (NSUInteger i = 0; i < srcs.count; i++)
         {
-        [self load:s into:'a' fn:fn slot:slot out:out];
+        if ([self isAggPhiCopy:dests[i] src:srcs[i] slot:slot])
+            {
+            NSInteger ss = slot[@(srcs[i].valueId)].integerValue;
+            NSUInteger n = ([self aggSize:dests[i].type.layout] + 7) & ~(NSUInteger)7;
+            for (NSUInteger o = 0; o < n; o += 8)
+                [out appendFormat:@"\tpush\tqword ptr [rbp-%ld]\n", (long)(ss - (NSInteger)o)];
+            continue;
+            }
+        [self load:srcs[i] into:'a' fn:fn slot:slot out:out];
         [out appendString:@"\tpush\trax\n"];
         }
     for (NSInteger i = (NSInteger)dests.count - 1; i >= 0; i--)
         {
+        if ([self isAggPhiCopy:dests[i] src:srcs[i] slot:slot])
+            {
+            NSInteger ds = slot[@(dests[i].valueId)].integerValue;
+            NSUInteger n = ([self aggSize:dests[i].type.layout] + 7) & ~(NSUInteger)7;
+            for (NSInteger o = (NSInteger)n - 8; o >= 0; o -= 8)
+                [out appendFormat:@"\tpop\tqword ptr [rbp-%ld]\n", (long)(ds - o)];
+            continue;
+            }
         [out appendString:@"\tpop\trax\n"];
         [self store:'a' into:dests[i] slot:slot out:out];
         }
+    }
+
+// A phi copy of an aggregate held in frame slots on both sides (#1979).
++ (BOOL)isAggPhiCopy:(XTIRValue*)dst src:(XTIROperand*)src slot:(NSDictionary<NSNumber*, NSNumber*>*)slot
+    {
+    return dst.type && dst.type.kind == XTIRTypeKindAgg && dst.type.layout && src.kind == XTIROperandKindUse
+           && slot[@(dst.valueId)] && slot[@(src.valueId)];
     }
 
 + (void)emitTerminator:(XTIRInsn*)t fn:(XTIRFunction*)fn block:(XTIRBlock*)blk

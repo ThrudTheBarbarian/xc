@@ -9302,6 +9302,18 @@ class X86_64
                         continue;
                         }
                     }
+                // An aggregate (a struct a `?:` chose, #1979) is its whole
+                // size, slot to slot: through rax it was its first 8 bytes
+                // alone. As the reference.
+                if (isAggPhiCopy(fdv, src))
+                    {
+                    if (slotOf(fdv) != slotOf(src.val()))
+                        {
+                        _out.appendFormat("\tlea\trax, [rbp-%lu]\n", slotOf(src.val()));
+                        copyAgg(aggSize(layoutOf(fdv.ty())), String.withCString("rax"), slotOf(fdv), true);
+                        }
+                    continue;
+                    }
                 // A 32- or 64-bit integer from one GPR home to another is
                 // one move, not through eax (perlin's octave counter paid
                 // `mov eax, edi; mov r15d, eax` on every back edge).
@@ -9320,16 +9332,42 @@ class X86_64
             }
         // Aliased: read EVERY source before writing ANY dest. push/pop are
         // 64-bit and balanced, so the branch point's rsp alignment is kept.
+        // An aggregate goes in 8-byte pieces (its slot is a multiple of 8).
         for (u32 i = (u32)0; i < srcs.count(); i = i + (u32)1)
             {
-            load((IROperand*)srcs.get(i), (u8)'a');
+            IROperand* s0 = (IROperand*)srcs.get(i);
+            IRValue* d0 = (IRValue*)dests.get(i);
+            if (isAggPhiCopy(d0, s0))
+                {
+                u32 n = (aggSize(layoutOf(d0.ty())) + (u32)7) & ~(u32)7;
+                for (u32 o = (u32)0; o < n; o = o + (u32)8)
+                    _out.appendFormat("\tpush\tqword ptr [rbp-%lu]\n", slotOf(s0.val()) - o);
+                continue;
+                }
+            load(s0, (u8)'a');
             _out.appendCString("\tpush\trax\n");
             }
         for (u32 i = dests.count(); i > (u32)0; i = i - (u32)1)
             {
+            IRValue* d0 = (IRValue*)dests.get(i - (u32)1);
+            if (isAggPhiCopy(d0, (IROperand*)srcs.get(i - (u32)1)))
+                {
+                u32 n = (aggSize(layoutOf(d0.ty())) + (u32)7) & ~(u32)7;
+                for (u32 o = n; o > (u32)0; o = o - (u32)8)
+                    _out.appendFormat("\tpop\tqword ptr [rbp-%lu]\n", slotOf(d0) - (o - (u32)8));
+                continue;
+                }
             _out.appendCString("\tpop\trax\n");
-            store((u8)'a', (IRValue*)dests.get(i - (u32)1));
+            store((u8)'a', d0);
             }
+        }
+
+    // A phi copy of an aggregate held in frame slots on both sides (#1979).
+    // As the reference.
+    bool isAggPhiCopy(IRValue* dst, IROperand* src)
+        {
+        return isAggTy(dst.ty()) && layoutOf(dst.ty()) != (IRLayout*)0 && src.kind() == (u8)OPK_USE
+               && src.val() != (IRValue*)0 && hasSlot(dst) && hasSlot(src.val());
         }
 
     String* phiLocOf(IRValue* v)
