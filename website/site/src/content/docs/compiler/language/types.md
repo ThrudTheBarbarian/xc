@@ -535,6 +535,10 @@ may be larger than 4 GB:
   page-aligned. If they cannot be, start-up stops with
   `xc: cannot reserve N bytes for the global 'name'` and exit status 70. C code
   cannot declare such a global `extern` there.
+- On iOS the reservation is limited by the address space the system gives
+  the app, which varies by device: on a test iPhone 4 GiB worked and 8 GiB was
+  refused at start-up with that message. A heap array (`new T[n]`) meets the
+  same limit, but its size can be chosen at run time, to suit the device.
 
 A local array, a field, or a global with an initialiser keeps the 4 GB limit.
 
