@@ -176,6 +176,7 @@ void ux_and_make_field(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h, u8* buf
 void ux_and_make_textview(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h);
 void ux_and_textview_set_hooks(pointer changed, pointer selected, pointer undo);
 void ux_and_textview_set_edge_hook(pointer fn);
+void ux_and_textview_set_click_hook(pointer fn); // a tap in a read-only text view: its byte offset
 void ux_and_set_key_hook(pointer fn);
 void ux_and_view_took_focus(i32 handle);
 void ux_and_field_focus(i32 handle, i32 node);
@@ -717,6 +718,19 @@ void uxAndTextViewChanged(i32 handle, i32 node)
         gApp.displayIfNeeded();
         }
     }
+// A tap in a read-only native text view: a link there goes to the view's delegate.
+void uxAndTextViewClicked(i32 handle, i32 node, i32 byte)
+    {
+    UXTextView* tv = uxAndTextViewAt(handle, node);
+    if (tv != (UXTextView*)0)
+        {
+        tv.nativeClicked(byte);
+        }
+    if (gApp != (UXApplication*)0)
+        {
+        gApp.displayIfNeeded();
+        }
+    }
 void uxAndTextViewSelected(i32 handle, i32 node)
     {
     UXTextView* tv = uxAndTextViewAt(handle, node);
@@ -1016,6 +1030,7 @@ class UXAndroidDriver : Object<UXViewDriver>
             ux_and_textview_set_hooks((pointer)&uxAndTextViewChanged, (pointer)&uxAndTextViewSelected,
                                       (pointer)&uxAndTextViewUndo);
             ux_and_textview_set_edge_hook((pointer)&uxAndTextViewEdge);
+            ux_and_textview_set_click_hook((pointer)&uxAndTextViewClicked);
             ux_and_set_key_hook((pointer)&uxAndKey);
             ux_and_net_set_hook((pointer)&uxAndNetPath);
             NetworkMonitor.setSource(&uxAndNetSource); // a running monitor's source from now on

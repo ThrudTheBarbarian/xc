@@ -6900,6 +6900,95 @@ void ux_gtk_test_textview_edge_key(int handle, int node, int keyval)
             break;
         }
     }
+/* A click (press and release, nothing selected) in a text view the user cannot edit: the byte offset of
+ * the character under the press, for the toolkit's links (UXTextView.nativeClicked).  The press is seen
+ * by a click gesture in the capture phase, before the view's own gestures claim it; the release by a
+ * legacy controller, which no claim cancels.  A drag selects, and then nothing is reported. */
+typedef void (*ux_tv_click_fn)(int handle, int node, int byte);
+static ux_tv_click_fn gTvClicked;
+static int gTvPressChar[UXGTK_MAXW][UXGTK_MAXN];
+void ux_gtk_textview_set_click_hook(void* fn)
+    {
+    gTvClicked = (ux_tv_click_fn)fn;
+    }
+/* The character offset under (x, y) of the view, or -1 off the text (past a line's end, below the last
+ * line).  The character is get_iter_at_position's, as UXTextView.indexAtPoint's (ux_gtk_textview_index_at),
+ * without the trailing step: the cell the point is in. */
+static int tv_char_under(GtkTextView* tv, double x, double y)
+    {
+    int bx = 0, by = 0;
+    gtk_text_view_window_to_buffer_coords(tv, GTK_TEXT_WINDOW_WIDGET, (int)x, (int)y, &bx, &by);
+    GtkTextIter over;
+    if (!gtk_text_view_get_iter_at_location(tv, &over, bx, by))
+        return -1;
+    GtkTextIter it;
+    int trailing = 0;
+    gtk_text_view_get_iter_at_position(tv, &it, &trailing, bx, by);
+    if (gtk_text_iter_is_end(&it) || gtk_text_iter_ends_line(&it))
+        return -1;
+    return gtk_text_iter_get_offset(&it);
+    }
+static void tv_click_pressed(GtkGestureClick* g, int n, double x, double y, gpointer ud)
+    {
+    GtkTextView* tv = GTK_TEXT_VIEW(ud);
+    int h = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(tv), "ux-handle"));
+    int nd = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(tv), "ux-node"));
+    if (!UX_NODE_OK(h, nd))
+        return;
+    gTvPressChar[h][nd] = (n == 1 && gTvClicked && !gtk_text_view_get_editable(tv)) ? tv_char_under(tv, x, y) : -1;
+    }
+static void tv_click_released(GtkTextView* tv)
+    {
+    int h = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(tv), "ux-handle"));
+    int nd = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(tv), "ux-node"));
+    if (!UX_NODE_OK(h, nd))
+        return;
+    int ci = gTvPressChar[h][nd];
+    gTvPressChar[h][nd] = -1;
+    GtkTextBuffer* b = gtk_text_view_get_buffer(tv);
+    if (ci < 0 || !gTvClicked || gtk_text_view_get_editable(tv) || gtk_text_buffer_get_has_selection(b))
+        return;
+    char* t = tv_all(b);
+    int byte = tv_byte_of(t, ci);
+    g_free(t);
+    gTvClicked(h, nd, byte);
+    }
+static gboolean tv_click_event(GtkEventControllerLegacy* c, GdkEvent* ev, gpointer ud)
+    {
+    if (gdk_event_get_event_type(ev) == GDK_BUTTON_RELEASE && gdk_button_event_get_button(ev) == 1)
+        tv_click_released(GTK_TEXT_VIEW(ud));
+    return FALSE;
+    }
+/* For tests (GTK 4 cannot make pointer events): the press handler at the character at byte `byte`, then
+ * the release handler; a drag is the selection it makes, from that character 4 on.  1 if the view is there. */
+int ux_gtk_test_textview_click(int handle, int node, int byte, int drag)
+    {
+    if (!UX_NODE_OK(handle, node)) return 0;
+    GtkTextView* tv = tv_at(handle, node);
+    if (!tv)
+        return 0;
+    GtkTextBuffer* b = gtk_text_view_get_buffer(tv);
+    char* t = tv_all(b);
+    int ci = tv_char_of(t, byte);
+    g_free(t);
+    GtkTextIter it;
+    gtk_text_buffer_get_iter_at_offset(b, &it, ci);
+    GdkRectangle r;
+    gtk_text_view_get_iter_location(tv, &it, &r);
+    int wx = 0, wy = 0;
+    gtk_text_view_buffer_to_window_coords(tv, GTK_TEXT_WINDOW_WIDGET, r.x + (r.width > 1 ? r.width / 2 : 0), r.y + r.height / 2, &wx, &wy);
+    gTvPressChar[handle][node] = (gTvClicked && !gtk_text_view_get_editable(tv)) ? tv_char_under(tv, wx, wy) : -1;
+    if (drag)
+        {
+        GtkTextIter e;
+        gtk_text_buffer_get_iter_at_offset(b, &e, ci + 4);
+        gtk_text_buffer_select_range(b, &it, &e);
+        }
+    tv_click_released(tv);
+    if (drag)
+        gtk_text_buffer_place_cursor(b, &it);
+    return 1;
+    }
 void ux_gtk_make_textview(int handle, int node, int x, int y, int w, int h)
     {
     if (!UX_NODE_OK(handle, node)) return;
@@ -6923,6 +7012,15 @@ void ux_gtk_make_textview(int handle, int node, int x, int y, int w, int h)
     gtk_event_controller_set_propagation_phase(keys, GTK_PHASE_CAPTURE);
     g_signal_connect(keys, "key-pressed", G_CALLBACK(tv_key), tv);
     gtk_widget_add_controller(tw, keys);
+    GtkGesture* click = gtk_gesture_click_new();
+    gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(click), 1);
+    gtk_event_controller_set_propagation_phase(GTK_EVENT_CONTROLLER(click), GTK_PHASE_CAPTURE);
+    g_signal_connect(click, "pressed", G_CALLBACK(tv_click_pressed), tv);
+    gtk_widget_add_controller(tw, GTK_EVENT_CONTROLLER(click));
+    GtkEventController* rel = gtk_event_controller_legacy_new();
+    gtk_event_controller_set_propagation_phase(rel, GTK_PHASE_CAPTURE);
+    g_signal_connect(rel, "event", G_CALLBACK(tv_click_event), tv);
+    gtk_widget_add_controller(tw, rel);
     priv_hook(tw);
     gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(sw), tw);
     park(handle, node, sw, x, y, w, h);
@@ -6931,6 +7029,7 @@ void ux_gtk_make_textview(int handle, int node, int x, int y, int w, int h)
     gTvForcedW[handle][node] = 0;
     memset(gTvTyping[handle][node], 0, sizeof gTvTyping[handle][node]);
     gTvLastSel[handle][node][0] = gTvLastSel[handle][node][1] = 0;
+    gTvPressChar[handle][node] = -1;
     }
 void ux_gtk_textview_set_all(int handle, int node, const char* text, int nbytes, const int* runs, int nruns)
     {

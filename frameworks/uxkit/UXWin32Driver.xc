@@ -1743,6 +1743,9 @@ class W32TextView : Object
     bool lookMono;
     u8* placeholder; // shown, dimmed, while the text is empty (this object's own copy), or 0
     i32 phPaints;    // times the placeholder was painted (for tests)
+    i32 pressChar;   // a press in the read-only view: the UTF-16 index of the character under it, or -1
+    i32 pressX;
+    i32 pressY;
 
     static W32TextView* of(pointer h)
         {
@@ -1791,6 +1794,7 @@ class W32TextView : Object
             return (W32TextView*)0;
             }
         W32TextView* r = new W32TextView();
+        r.pressChar = (i32)-1;
         r.hwnd = c;
         r.tv = tv;
         r.handle = handle;
@@ -2592,6 +2596,63 @@ class W32TextView : Object
         free((pointer)w);
         return b;
         }
+    // The UTF-16 index of the character whose box holds (x, y) of the RichEdit, or -1 off the text
+    // (EM_CHARFROMPOS answers the nearest character, past a line's end too).
+    i32 charUnder(i32 x, i32 y)
+        {
+        POINT p;
+        p.x = x;
+        p.y = y;
+        i32 ci = (i32)SendMessageA(hwnd, (u32)$00D7, (pointer)0, (pointer)&p); // EM_CHARFROMPOS (POINTL*)
+        i32 total = (i32)SendMessageA(hwnd, (u32)$000E, (pointer)0, (pointer)0); // WM_GETTEXTLENGTH
+        if (ci < (i32)0 || ci >= total)
+            {
+            return (i32)-1;
+            }
+        POINT a;
+        a.x = (i32)0;
+        a.y = (i32)0;
+        SendMessageA(hwnd, (u32)$00D6, (pointer)&a, (pointer)(i64)ci); // EM_POSFROMCHAR
+        POINT b;
+        b.x = (i32)0;
+        b.y = (i32)0;
+        SendMessageA(hwnd, (u32)$00D6, (pointer)&b, (pointer)(i64)(ci + (i32)1));
+        i32 lh = defHeight > (i32)0 ? defHeight / (i32)15 + (i32)4 : (i32)18; // twips at 96 dpi, and leading
+        if (b.y != a.y || x < a.x || x >= b.x || y < a.y || y >= a.y + lh)
+            {
+            return (i32)-1;
+            }
+        return ci;
+        }
+    // The press was let go (WM_LBUTTONUP at x, y): with no drag and nothing selected, a click at the
+    // character under the press, told to the toolkit's view (a link there goes to its delegate).
+    void released(i32 x, i32 y)
+        {
+        i32 ci = pressChar;
+        pressChar = (i32)-1;
+        i32 dx = x - pressX;
+        i32 dy = y - pressY;
+        if (ci < (i32)0 || !readOnly || tv == (UXTextView*)0 || dx > (i32)3 || -dx > (i32)3 || dy > (i32)3 || -dy > (i32)3)
+            {
+            return;
+            }
+        i32 a = (i32)0;
+        i32 b = (i32)0;
+        self.selection(&a, &b);
+        if (a != b)
+            {
+            return;
+            }
+        i32 n = (i32)0;
+        u16* w = self.wide(&n);
+        i32 byte = W32TextView.u8At(w, n, ci);
+        free((pointer)w);
+        tv.nativeClicked(byte);
+        if (gApp != (UXApplication*)0)
+            {
+            gApp.displayIfNeeded();
+            }
+        }
     // Where a caret at byte offset index is drawn: its top-left and height in the RichEdit
     // (UXTextView.caretRectAt).  The height is the line's: the next line's top less this one's, or the
     // font's where there is no next line.
@@ -2731,7 +2792,28 @@ pointer w32RichProc(pointer hwnd, u32 msg, pointer wp, pointer lp)
             return (pointer)0;
             }
         }
+    // a press and its release in a read-only view: a click on a link (W32TextView.released)
+    if (msg == (u32)$0201) // WM_LBUTTONDOWN
+        {
+        W32TextView* pr = W32TextView.of(hwnd);
+        if (pr != (W32TextView*)0)
+            {
+            u32 lpw = (u32)(u64)lp;
+            pr.pressX = (i32)(i16)lpw;
+            pr.pressY = (i32)(i16)(lpw >> (u32)16);
+            pr.pressChar = pr.readOnly ? pr.charUnder(pr.pressX, pr.pressY) : (i32)-1;
+            }
+        }
     pointer res = CallWindowProcA(gW32RichProc, hwnd, msg, wp, lp);
+    if (msg == (u32)$0202) // WM_LBUTTONUP
+        {
+        W32TextView* rr = W32TextView.of(hwnd);
+        if (rr != (W32TextView*)0)
+            {
+            u32 lpw = (u32)(u64)lp;
+            rr.released((i32)(i16)lpw, (i32)(i16)(lpw >> (u32)16));
+            }
+        }
     if (msg == (u32)WM_PAINT)
         {
         W32TextView* r = W32TextView.of(hwnd);

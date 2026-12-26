@@ -5727,6 +5727,63 @@ static int ios_u8_of(NSString* s, NSUInteger i)
         i = cr.location;
     return (int)[[s substringToIndex:i] lengthOfBytesUsingEncoding:NSUTF8StringEncoding];
     }
+/* A tap in a text view the user cannot edit (UXTextView.nativeClicked): the byte offset of the character
+ * under it, for the toolkit's links.  A tap recognizer that leaves the view its touches: a drag or a long
+ * press (the view's own selection) is no tap. */
+typedef void (*ux_tv_click_fn)(int handle, int node, int byte);
+static ux_tv_click_fn gTvClicked = 0;
+void ux_ios_textview_set_click_hook(void* fn)
+    {
+    gTvClicked = (ux_tv_click_fn)fn;
+    }
+/* The character under point p of the view (its own coordinates), or -1 off the text. */
+static NSInteger ios_tv_char_at(UITextView* tv, CGPoint p)
+    {
+    NSLayoutManager* lm = tv.layoutManager;
+    NSTextContainer* tc = tv.textContainer;
+    CGPoint q = CGPointMake(p.x - tv.textContainerInset.left, p.y - tv.textContainerInset.top);
+    NSUInteger gi = [lm glyphIndexForPoint:q inTextContainer:tc];
+    if (gi >= [lm numberOfGlyphs])
+        return -1;
+    CGRect gr = [lm boundingRectForGlyphRange:NSMakeRange(gi, 1) inTextContainer:tc];
+    return CGRectContainsPoint(gr, q) ? (NSInteger)[lm characterIndexForGlyphAtIndex:gi] : -1;
+    }
+static void ios_tv_tapped_at(UITextView* tv, CGPoint p)
+    {
+    if (!gTvClicked || tv.editable)
+        return;
+    NSInteger ci = ios_tv_char_at(tv, p);
+    if (ci >= 0)
+        gTvClicked((int)(tv.tag / 4096), (int)(tv.tag % 4096), ios_u8_of(tv.textStorage.string, (NSUInteger)ci));
+    }
+@interface UXTvTap : NSObject <UIGestureRecognizerDelegate>
+@end
+@implementation UXTvTap
+- (void)tapped:(UITapGestureRecognizer*)g
+    {
+    if (g.state == UIGestureRecognizerStateEnded && [g.view isKindOfClass:[UITextView class]])
+        ios_tv_tapped_at((UITextView*)g.view, [g locationInView:g.view]);
+    }
+- (BOOL)gestureRecognizer:(UIGestureRecognizer*)a shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer*)b
+    {
+    return YES; // the view's own selection and scrolling go on as before
+    }
+@end
+static UXTvTap* gTvTap;
+/* For tests: the tap handler at the character at byte `byte` (the recognizer is the platform's; a drag
+ * never reaches it).  1 if the view is there. */
+int ux_ios_test_textview_tap(int handle, int node, int byte)
+    {
+    UITextView* tv = ios_tv(handle, node);
+    if (!tv)
+        return 0;
+    [tv layoutIfNeeded];
+    NSLayoutManager* lm = tv.layoutManager;
+    NSUInteger gi = [lm glyphIndexForCharacterAtIndex:ios_u16_of(tv.textStorage.string, byte)];
+    CGRect gr = [lm boundingRectForGlyphRange:NSMakeRange(gi, 1) inTextContainer:tv.textContainer];
+    ios_tv_tapped_at(tv, CGPointMake(CGRectGetMidX(gr) + tv.textContainerInset.left, CGRectGetMidY(gr) + tv.textContainerInset.top));
+    return 1;
+    }
 // More of a run's flags (UXTextView.xc): 64 strikethrough, the quote level in bits 8-10, 2048 a list item.
 #define UX_TV_STRIKE 64
 #define UX_TV_LIST 2048
@@ -5853,6 +5910,12 @@ void ux_ios_make_textview(int handle, int node, int x, int y, int w, int h)
     if (!gTvDelegate)
         gTvDelegate = [UXTvDelegate new];
     tv.delegate = gTvDelegate;
+    if (!gTvTap)
+        gTvTap = [UXTvTap new];
+    UITapGestureRecognizer* tap = [[UITapGestureRecognizer alloc] initWithTarget:gTvTap action:@selector(tapped:)];
+    tap.cancelsTouchesInView = NO;
+    tap.delegate = gTvTap;
+    [tv addGestureRecognizer:tap];
     [gWin[handle] addSubview:tv];
     gCtl[handle][node] = tv;
     gTv[handle][node] = tv;

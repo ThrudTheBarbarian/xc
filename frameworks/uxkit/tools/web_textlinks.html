@@ -1,0 +1,23 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>running</title>
+<canvas id="ux-canvas" width="400" height="160"></canvas>
+<script>
+  // run_web_textlinks.sh's page: the worker run loop, with a read-only UXTextView whose editor is a
+  // contenteditable here; the app clicks it through the page (ux_tv_test_click).  The output is POSTed back.
+  globalThis.xccConfig = { runLoop: 'worker', workerScript: 'ux_web_browser.js', canvas: '#ux-canvas' };
+  const out = [];
+  let reported = false;
+  const report = () => {
+    if (reported) return;
+    reported = true;
+    fetch('/result', { method: 'POST', body: out.join('\n') });
+  };
+  globalThis.xccOut = (s) => {
+    out.push(s);
+    if (/^(PASS|FAIL)/.test(s)) setTimeout(report, 300);
+  };
+  setTimeout(() => { out.push('FAIL: timed out'); report(); }, 15000);
+</script>
+<script src="ux_web_page.js"></script>
+<script src="test_web_textlinks.js"></script>

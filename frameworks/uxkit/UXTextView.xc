@@ -2245,11 +2245,28 @@ class UXTextView : UXView<UXFindable>
         {
         i32 at = pressAt;
         pressAt = (i32)-1;
-        if (self.isNative() || !readOnly || at < (i32)0 || delegate == (UXTextViewDelegate*)0)
+        if (!self.isNative())
+            {
+            self.clickedAt(at);
+            }
+        }
+    // The native view was clicked (pressed and let go, no drag) at byte i of the text, the backend
+    // reports it for a view the user cannot edit: a link there goes to the delegate, as in the drawn view.
+    void nativeClicked(i32 i)
+        {
+        if (self.isNative())
+            {
+            self.clickedAt(i);
+            }
+        }
+    // A click at byte i of a read-only view: the link there, if any, to the delegate.
+    void clickedAt(i32 i)
+        {
+        if (!readOnly || i < (i32)0 || delegate == (UXTextViewDelegate*)0)
             {
             return;
             }
-        String* url = self.linkAt(at);
+        String* url = self.linkAt(i);
         if (url == (String*)0)
             {
             return;

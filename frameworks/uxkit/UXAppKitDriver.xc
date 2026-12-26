@@ -159,6 +159,7 @@ i32 ux_ak_textview_spell_command(i32 handle, i32 node, i32 cmd);
 i32 ux_ak_test_textview_spell_marks(i32 handle, i32 node);
 void ux_ak_textview_set_hooks(pointer changed, pointer selected);
 void ux_ak_textview_set_edge_hook(pointer fn);
+void ux_ak_textview_set_click_hook(pointer fn); // a click in a read-only text view: its byte offset
 void ux_ak_make_htmlview(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h);
 void ux_ak_htmlview_warm(void);
 void ux_ak_htmlview_load(i32 handle, i32 node, u8 * html, i32 nbytes);
@@ -792,6 +793,19 @@ i32 xgAKTextViewEdge(i32 handle, i32 node, i32 edge)
         }
     return took;
     }
+// A click in a read-only native text view (no drag): a link there goes to the view's delegate.
+void xgAKTextViewClicked(i32 handle, i32 node, i32 byte)
+    {
+    UXTextView* tv = xgAKTextViewAt(handle, node);
+    if (tv != (UXTextView*)0)
+        {
+        tv.nativeClicked(byte);
+        }
+    if (gAKApp != (UXApplication*)0)
+        {
+        gAKApp.displayIfNeeded();
+        }
+    }
 void xgAKTextViewSelected(i32 handle, i32 node)
     {
     UXTextView* tv = xgAKTextViewAt(handle, node);
@@ -1278,6 +1292,7 @@ class UXAppKitDriver : Object<UXViewDriver>
         ux_ak_set_field_end_hooks((pointer)&xgAKFieldEnded);        // ...and any end of editing onEndEditing
         ux_ak_set_field_key_hooks((pointer)&xgAKFieldKey);          // ...and Up, Down, Escape, Backspace at the start
         ux_ak_textview_set_hooks((pointer)&xgAKTextViewChanged, (pointer)&xgAKTextViewSelected);
+        ux_ak_textview_set_click_hook((pointer)&xgAKTextViewClicked);
         ux_ak_textview_set_edge_hook((pointer)&xgAKTextViewEdge);
         ux_ak_htmlview_set_hooks((pointer)&xgAKHtmlResource, (pointer)&xgAKHtmlLink);
         ux_ak_set_scroll_content((pointer)&ux_scroll_draw); // a scroll doc view draws its subtree

@@ -560,5 +560,7 @@ protocol UXTextViewDelegate
 
 Told when the content changes, by the user or through the view's methods, and
 when the selection moves. `textViewLinkActivated` is told the address of a link
-clicked in a read-only view (`setEditable(false)`) that the toolkit draws; the
-link is not opened. A drag that starts on a link selects text instead.
+clicked (or tapped) in a read-only view (`setEditable(false)`), the platform's
+own text view or one the toolkit draws; the link is not opened. A drag that
+starts on a link selects text instead, and in an editable view a click only
+places the caret.

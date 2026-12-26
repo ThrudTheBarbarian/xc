@@ -9407,6 +9407,67 @@ static void ak_tv_draw(__unsafe_unretained id self, SEL _cmd, NSRect dirty)
     CGFloat pad = [[tv textContainer] lineFragmentPadding];
     [ph drawAtPoint:NSMakePoint(o.x + pad, o.y) withAttributes:a];
     }
+/* A click (press and release, no drag) in a text view the user cannot edit: the byte offset of the
+ * character under the press, for the toolkit's links (UXTextView.nativeClicked).  NSTextView follows
+ * the press inside mouseDown:, so after it a selection means a drag or a double click. */
+typedef void (*ux_tv_click_fn)(int handle, int node, int byte);
+static ux_tv_click_fn g_tv_clicked = 0;
+void ux_ak_textview_set_click_hook(void* fn)
+    {
+    g_tv_clicked = (ux_tv_click_fn)fn;
+    }
+static void ak_tv_mousedown(__unsafe_unretained id self, SEL _cmd, __unsafe_unretained NSEvent* ev)
+    {
+    NSTextView* tv = (NSTextView*)self;
+    NSInteger ci = -1;
+    if (g_tv_clicked && ![tv isEditable] && [ev clickCount] == 1 && [ev type] == NSEventTypeLeftMouseDown)
+        {
+        NSPoint p = [tv convertPoint:[ev locationInWindow] fromView:nil];
+        NSPoint o = [tv textContainerOrigin];
+        NSLayoutManager* lm = [tv layoutManager];
+        NSTextContainer* tc = [tv textContainer];
+        NSPoint q = NSMakePoint(p.x - o.x, p.y - o.y);
+        NSUInteger gi = [lm glyphIndexForPoint:q inTextContainer:tc];
+        NSRect gr = [lm boundingRectForGlyphRange:NSMakeRange(gi, 1) inTextContainer:tc];
+        if (gi < [lm numberOfGlyphs] && NSPointInRect(q, gr))
+            ci = (NSInteger)[lm characterIndexForGlyphAtIndex:gi];
+        }
+    void (*super_down)(id, SEL, NSEvent*) = (void (*)(id, SEL, NSEvent*))class_getMethodImplementation([NSTextView class], @selector(mouseDown:));
+    super_down(self, _cmd, ev);
+    if (ci >= 0 && g_tv_clicked && [tv selectedRange].length == 0)
+        {
+        int tag = ak_tv_tag(tv);
+        g_tv_clicked(AK_TAG_H(tag), AK_TAG_N(tag), ak_u8_of([[tv textStorage] string], (NSUInteger)ci));
+        }
+    }
+/* For tests: a press on the character at byte `byte` of a text view, let go there (drag 0) or after a
+ * move 80 points to the right (drag 1), through the view's own mouseDown: and its tracking.  1 if sent. */
+int ux_ak_test_textview_click(int handle, int node, int byte, int drag)
+    {
+    NSTextView* tv = ak_tv(handle, node);
+    NSWindow* w = [tv window];
+    if (!tv || !w)
+        return 0;
+    NSString* s = [[tv textStorage] string];
+    NSUInteger ci = ak_u16_of(s, byte);
+    NSLayoutManager* lm = [tv layoutManager];
+    NSUInteger gi = [lm glyphIndexForCharacterAtIndex:ci];
+    NSRect gr = [lm boundingRectForGlyphRange:NSMakeRange(gi, 1) inTextContainer:[tv textContainer]];
+    NSPoint o = [tv textContainerOrigin];
+    NSPoint p = [tv convertPoint:NSMakePoint(NSMidX(gr) + o.x, NSMidY(gr) + o.y) toView:nil];
+    NSPoint q = drag ? NSMakePoint(p.x + 80, p.y) : p;
+    NSInteger wn = [w windowNumber];
+    NSTimeInterval t = [[NSProcessInfo processInfo] systemUptime];
+    NSEvent* down = [NSEvent mouseEventWithType:NSEventTypeLeftMouseDown location:p modifierFlags:0 timestamp:t
+                                   windowNumber:wn context:nil eventNumber:0 clickCount:1 pressure:1];
+    if (drag)
+        [NSApp postEvent:[NSEvent mouseEventWithType:NSEventTypeLeftMouseDragged location:q modifierFlags:0 timestamp:t + 0.05
+                                         windowNumber:wn context:nil eventNumber:0 clickCount:1 pressure:1] atStart:NO];
+    [NSApp postEvent:[NSEvent mouseEventWithType:NSEventTypeLeftMouseUp location:q modifierFlags:0 timestamp:t + 0.1
+                                    windowNumber:wn context:nil eventNumber:0 clickCount:1 pressure:0] atStart:NO];
+    [tv mouseDown:down];
+    return 1;
+    }
 static Class ak_tv_class(void)
     {
     static Class c = 0;
@@ -9416,6 +9477,7 @@ static Class ak_tv_class(void)
     class_addMethod(c, sel_registerName("performKeyEquivalent:"), (IMP)ak_tv_key_equivalent, "c@:@");
     class_addMethod(c, sel_registerName("keyDown:"), (IMP)ak_tv_keydown, "v@:@");
     class_addMethod(c, sel_registerName("drawRect:"), (IMP)ak_tv_draw, "v@:{CGRect={CGPoint=dd}{CGSize=dd}}");
+    class_addMethod(c, sel_registerName("mouseDown:"), (IMP)ak_tv_mousedown, "v@:@");
     objc_registerClassPair(c);
     return c;
     }

@@ -202,6 +202,7 @@ void ux_ios_make_field(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h, u8* buf
 void ux_ios_make_textview(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h);
 void ux_ios_textview_set_hooks(pointer changed, pointer selected, pointer undo, pointer can);
 void ux_ios_textview_set_edge_hook(pointer fn);
+void ux_ios_textview_set_click_hook(pointer fn); // a tap in a read-only text view: its byte offset
 void ux_ios_set_key_hook(pointer fn);
 void ux_ios_view_took_focus(i32 handle);
 void ux_ios_field_focus(i32 handle, i32 node);
@@ -711,6 +712,19 @@ void uxIosTextViewSelected(i32 handle, i32 node)
         tv.nativeDidSelect();
         }
     }
+// A tap in a read-only native text view: a link there goes to the view's delegate.
+void uxIosTextViewClicked(i32 handle, i32 node, i32 byte)
+    {
+    UXTextView* tv = uxIosTextViewAt(handle, node);
+    if (tv != (UXTextView*)0)
+        {
+        tv.nativeClicked(byte);
+        }
+    if (gApp != (UXApplication*)0)
+        {
+        gApp.displayIfNeeded();
+        }
+    }
 void uxIosTextViewUndo(i32 handle, i32 node, i32 redo)
     {
     UXTextView* tv = uxIosTextViewAt(handle, node);
@@ -1007,6 +1021,7 @@ class UXIosDriver : Object<UXViewDriver>
             ux_ios_textview_set_hooks((pointer)&uxIosTextViewChanged, (pointer)&uxIosTextViewSelected,
                                       (pointer)&uxIosTextViewUndo, (pointer)&uxIosTextViewCan);
             ux_ios_textview_set_edge_hook((pointer)&uxIosTextViewEdge);
+            ux_ios_textview_set_click_hook((pointer)&uxIosTextViewClicked);
             ux_ios_set_key_hook((pointer)&uxIosKey);
             ux_ios_htmlview_set_hooks((pointer)&uxIosHtmlResource, (pointer)&uxIosHtmlLink);
             ux_ios_set_field_submit_hooks((pointer)&uxIosFieldSubmitted);

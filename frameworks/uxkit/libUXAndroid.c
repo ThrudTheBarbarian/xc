@@ -4746,13 +4746,18 @@ void ux_and_textview_set_edge_hook(void *fn) { gTvEdge = (ux_tv_edge_fn)fn; }
 static jclass gTextEditCls;
 static jmethodID gTvInit, gTvSetAll, gTvReplace, gTvBytes, gTvRuns, gTvSel, gTvSetSel, gTvTyping, gTvType, gTvFocus;
 static jmethodID gTvReadOnly, gTvHeight, gTvEditable, gTvKey, gTvPara, gTvFontName, gTvLook, gTvEmbedded, gTvFramed;
-static jmethodID gTvSpelling, gTvSpellState;
+static jmethodID gTvSpelling, gTvSpellState, gTvTestTap;
 static jobject gTv[UXA_MAXW][UXA_MAXN];
 void ux_and_textview_set_hooks(void *changed, void *selected, void *undo) {
     gTvChanged = (ux_tv_fn)changed;
     gTvSelected = (ux_tv_fn)selected;
     gTvUndo = (ux_tv_undo_fn)undo;
 }
+/* a tap in a read-only text view: the byte offset of the character under it (UXTextView.nativeClicked) */
+typedef void (*ux_tv_click_fn)(int handle, int node, int byte);
+static ux_tv_click_fn gTvClicked;
+void ux_and_textview_set_click_hook(void *fn) { gTvClicked = (ux_tv_click_fn)fn; }
+static void n_tv_clicked(JNIEnv *env, jclass c, jint id, jint b) { (void)env; (void)c; if (gTvClicked) gTvClicked(id / 4096, id % 4096, b); }
 static void n_tv_changed(JNIEnv *env, jclass c, jint id) { (void)env; (void)c; if (gTvChanged) gTvChanged(id / 4096, id % 4096); }
 static void n_tv_selected(JNIEnv *env, jclass c, jint id) { (void)env; (void)c; if (gTvSelected) gTvSelected(id / 4096, id % 4096); }
 static void n_tv_undo(JNIEnv *env, jclass c, jint id, jint redo) { (void)env; (void)c; if (gTvUndo) gTvUndo(id / 4096, id % 4096, redo); }
@@ -4763,6 +4768,7 @@ static void tvClassReady(JNIEnv *env) {
         { "nativeTvSelected", "(I)V", (void *)n_tv_selected },
         { "nativeTvUndo", "(II)V", (void *)n_tv_undo },
         { "nativeTvEdge", "(II)I", (void *)n_tv_edge },
+        { "nativeTvClicked", "(II)V", (void *)n_tv_clicked },
     };
     (*env)->RegisterNatives(env, gTextEditCls, nt, (jint)(sizeof nt / sizeof nt[0]));
     gTvInit = (*env)->GetMethodID(env, gTextEditCls, "<init>", "(Landroid/content/Context;I)V");
@@ -4784,6 +4790,7 @@ static void tvClassReady(JNIEnv *env) {
     gTvEditable = (*env)->GetMethodID(env, gTextEditCls, "testEditable", "()I");
     gTvPara = (*env)->GetMethodID(env, gTextEditCls, "testPara", "(I)I");
     gTvKey = (*env)->GetMethodID(env, gTextEditCls, "testKey", "(I)V");
+    gTvTestTap = (*env)->GetMethodID(env, gTextEditCls, "testTap", "(IZ)V");
     gTvFontName = (*env)->GetStaticMethodID(env, gTextEditCls, "setFontName", "(ILjava/lang/String;)V");
     gTvLook = (*env)->GetMethodID(env, gTextEditCls, "testLook", "(I[I)Ljava/lang/String;");
     check(env, "UXTextEdit");
@@ -4801,6 +4808,17 @@ static jintArray tvIntsOf(JNIEnv *env, const int *v, int n) {
     jintArray a = (*env)->NewIntArray(env, n);
     if (n > 0) (*env)->SetIntArrayRegion(env, a, 0, n, (const jint *)v);
     return a;
+}
+/* For tests: a tap at the character at byte `b` of a text view (drag: a move first), through its own
+ * touch handling.  1 if the view is there. */
+int ux_and_test_textview_tap(int handle, int node, int b, int drag) {
+    if (!UX_NODE_OK(handle, node)) return 0;
+    JNIEnv *env = envNow();
+    jobject ed = tvAt(handle, node);
+    if (!ed || !gTvTestTap) return 0;
+    (*env)->CallVoidMethod(env, ed, gTvTestTap, (jint)b, (jboolean)(drag != 0));
+    check(env, "textview_test_tap");
+    return 1;
 }
 void ux_and_make_textview(int handle, int node, int x, int y, int w, int h) {
     if (!UX_NODE_OK(handle, node)) return;

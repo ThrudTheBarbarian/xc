@@ -2875,6 +2875,16 @@ class UXWebDriver : Object<UXViewDriver>
                 }
             ev.kind = (u8)UXEventNone;
             }
+        else if (t == (i32)31)
+            {
+            // a click in a read-only text view's editor: a = window * 4096 + node, b = the byte under it
+            UXTextView* ctv = self.textViewWithId(r[1]);
+            if (ctv != (UXTextView*)0)
+                {
+                ctv.nativeClicked(r[2]);
+                }
+            ev.kind = (u8)UXEventNone;
+            }
         else if (t == (i32)30)
             {
             // a text view's caret tried to leave its text: a = window * 4096 + node, b = UX_TV_EDGE_*

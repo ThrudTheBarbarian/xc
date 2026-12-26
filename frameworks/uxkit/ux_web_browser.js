@@ -654,6 +654,7 @@
       return tvAsk({ op: 'findmarks', id: win * 4096 + node, ranges, current });
     },
     ux_tv_test_find_mark: (win, node, at) => tvAsk({ op: 'testFindMark', id: win * 4096 + node, at }),
+    ux_tv_test_click: (win, node, at, drag) => tvAsk({ op: 'testClick', id: win * 4096 + node, at, drag }),
     ux_tv_set_typing: (win, node, flags, colour, size) => tvAsk({ op: 'typing', id: win * 4096 + node, flags, colour, size }),
     ux_tv_focus: (win, node) => tvAsk({ op: 'focus', id: win * 4096 + node }),
     ux_tv_has_focus: (win, node) => tvAsk({ op: 'hasFocus', id: win * 4096 + node }),

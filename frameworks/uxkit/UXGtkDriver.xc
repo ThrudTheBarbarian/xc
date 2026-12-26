@@ -186,6 +186,7 @@ void ux_gtk_make_field(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h, u8* buf
 // The native text view (UXTextView): a GtkTextView in a GtkScrolledWindow.
 void ux_gtk_make_textview(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h);
 void ux_gtk_textview_set_hooks(pointer changed, pointer selected, pointer undo);
+void ux_gtk_textview_set_click_hook(pointer fn); // a click in a read-only text view: its byte offset
 void ux_gtk_textview_set_edge_hook(pointer fn);
 void ux_gtk_focus_drawn(i32 handle);
 void ux_gtk_field_focus(i32 handle, i32 node);
@@ -414,6 +415,19 @@ void uxGtkTextViewChanged(i32 handle, i32 node)
     if (tv != (UXTextView*)0)
         {
         tv.nativeDidChange();
+        }
+    if (gApp != (UXApplication*)0)
+        {
+        gApp.displayIfNeeded();
+        }
+    }
+// A click in a read-only native text view: a link there goes to the view's delegate.
+void uxGtkTextViewClicked(i32 handle, i32 node, i32 byte)
+    {
+    UXTextView* tv = uxGtkTextViewAt(handle, node);
+    if (tv != (UXTextView*)0)
+        {
+        tv.nativeClicked(byte);
         }
     if (gApp != (UXApplication*)0)
         {
@@ -1112,6 +1126,7 @@ class UXGtkDriver : Object<UXViewDriver>
             ux_gtk_set_field_key_hooks((pointer)&uxGtkFieldKey);
             ux_gtk_textview_set_hooks((pointer)&uxGtkTextViewChanged, (pointer)&uxGtkTextViewSelected,
                                       (pointer)&uxGtkTextViewUndo);
+            ux_gtk_textview_set_click_hook((pointer)&uxGtkTextViewClicked);
             ux_gtk_textview_set_edge_hook((pointer)&uxGtkTextViewEdge);
             ux_gtk_htmlview_set_hooks((pointer)&uxGtkHtmlResource, (pointer)&uxGtkHtmlLink);
             ux_gtk_set_mouse((pointer)&uxGtkDispatch);

@@ -2122,6 +2122,7 @@ class UXTextEdit extends EditText implements TextWatcher {
     private static native void nativeTvSelected(int id);
     private static native void nativeTvUndo(int id, int redo);
     private static native int nativeTvEdge(int id, int edge);
+    private static native void nativeTvClicked(int id, int byteOffset);
     static final java.nio.charset.Charset U8 = java.nio.charset.StandardCharsets.UTF_8;
     static final int SPAN = android.text.Spanned.SPAN_EXCLUSIVE_INCLUSIVE;
     final int id;
@@ -2521,6 +2522,67 @@ class UXTextEdit extends EditText implements TextWatcher {
     int spelling() { return (getInputType() & android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS) == 0 ? 1 : 0; }
     // the rigs': 1 with a background or a scroll bar, 0 with neither
     int testFramed() { return getBackground() != null || isVerticalScrollBarEnabled() ? 1 : 0; }
+    // A tap (no move past the touch slop, nothing selected after it) in a view the user cannot edit: the
+    // byte offset of the character under it, for the toolkit's links (UXTextView.nativeClicked).
+    float downX, downY;
+    int downChar = -1;
+    @Override public boolean onTouchEvent(android.view.MotionEvent e) {
+        int a = e.getActionMasked();
+        if (a == android.view.MotionEvent.ACTION_DOWN) {
+            downX = e.getX();
+            downY = e.getY();
+            downChar = getKeyListener() == null ? charUnder(e.getX(), e.getY()) : -1;
+        }
+        boolean r = super.onTouchEvent(e);
+        if (a == android.view.MotionEvent.ACTION_UP && downChar >= 0) {
+            int slop = android.view.ViewConfiguration.get(getContext()).getScaledTouchSlop();
+            if (Math.abs(e.getX() - downX) <= slop && Math.abs(e.getY() - downY) <= slop
+                && getSelectionStart() == getSelectionEnd())
+                nativeTvClicked(id, byteOf(getText().toString(), downChar));
+            downChar = -1;
+        } else if (a == android.view.MotionEvent.ACTION_CANCEL) {
+            downChar = -1;
+        }
+        return r;
+    }
+    // The char index under (x, y) of the view, or -1 off the text (past a line's end, below the last line).
+    int charUnder(float x, float y) {
+        android.text.Layout l = getLayout();
+        if (l == null) return -1;
+        int ly = (int)(y - getTotalPaddingTop() + getScrollY());
+        if (ly < 0 || ly >= l.getHeight()) return -1;
+        int line = l.getLineForVertical(ly);
+        float lx = x - getTotalPaddingLeft() + getScrollX();
+        if (lx < l.getLineLeft(line) || lx >= l.getLineRight(line)) return -1;
+        int off = l.getOffsetForHorizontal(line, lx); // the nearest boundary: the char is the one it starts or ends
+        if (off > l.getLineStart(line) && l.getPrimaryHorizontal(off) > lx) off--;
+        return off < getText().length() ? off : -1;
+    }
+    // the rigs': a tap at the char at byte b (drag: a move of 80 px to the right before the release), through
+    // the view's own touch handling
+    void testTap(int b, boolean drag) {
+        String s = getText().toString();
+        android.text.Layout l = getLayout();
+        if (l == null) return;
+        int c = charOf(s.getBytes(U8), b);
+        int line = l.getLineForOffset(c);
+        float x = (l.getPrimaryHorizontal(c) + l.getPrimaryHorizontal(Math.min(c + 1, l.getLineEnd(line)))) / 2
+                  + getTotalPaddingLeft() - getScrollX();
+        float y = (l.getLineTop(line) + l.getLineBottom(line)) / 2f + getTotalPaddingTop() - getScrollY();
+        long t = android.os.SystemClock.uptimeMillis();
+        android.view.MotionEvent d = android.view.MotionEvent.obtain(t, t, android.view.MotionEvent.ACTION_DOWN, x, y, 0);
+        onTouchEvent(d);
+        d.recycle();
+        float ux = drag ? x + 80 : x;
+        if (drag) {
+            android.view.MotionEvent m = android.view.MotionEvent.obtain(t, t + 50, android.view.MotionEvent.ACTION_MOVE, ux, y, 0);
+            onTouchEvent(m);
+            m.recycle();
+        }
+        android.view.MotionEvent u = android.view.MotionEvent.obtain(t, t + 100, android.view.MotionEvent.ACTION_UP, ux, y, 0);
+        onTouchEvent(u);
+        u.recycle();
+    }
     android.text.method.KeyListener savedKeys;
     void setReadOnly(boolean ro) {
         if (ro) {

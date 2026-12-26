@@ -1226,6 +1226,39 @@
     if (t.hl) { tvHl.delete(t.hl); t.hl = null; }
     if (r && !r.collapsed) { t.hl = r; tvHl.add(r); }
   };
+  // The byte offset of the character under client point (cx, cy) of the editor, or -1 off the text: the
+  // caret boundary there, and the character after it or before it, whichever's box holds the point.
+  const tvCharAt = (t, cx, cy) => {
+    let n = null, o = 0;
+    if (document.caretPositionFromPoint) { const cp = document.caretPositionFromPoint(cx, cy); if (cp) { n = cp.offsetNode; o = cp.offset; } }
+    else if (document.caretRangeFromPoint) { const cr = document.caretRangeFromPoint(cx, cy); if (cr) { n = cr.startContainer; o = cr.startOffset; } }
+    if (!n || !t.el.contains(n)) return -1;
+    const text = tvText(tvWalk(t.el)), i = tvIndexOf(t.el, n, o);
+    for (const c of [i, i - 1]) {
+      if (c < 0 || c >= text.length || text[c] === '\n') continue;
+      const [a, ao] = tvPosOf(t.el, c), [b, bo] = tvPosOf(t.el, c + 1), r = document.createRange();
+      try { r.setStart(a, ao); r.setEnd(b, bo); } catch (e) { continue; }
+      for (const rc of r.getClientRects())
+        if (cx >= rc.left && cx < rc.right && cy >= rc.top && cy < rc.bottom) return u8of(text, c);
+    }
+    return -1;
+  };
+  // A click (no drag, nothing selected after it) in an editor the user cannot edit: the character under
+  // it, to the worker (ring 31: a = window * 4096 + node, b = the byte offset), for the toolkit's links.
+  const tvClicks = (t, id) => {
+    let down = null;
+    t.el.addEventListener('pointerdown', (e) => {
+      down = e.button === 0 && t.el.contentEditable === 'false' ? { x: e.clientX, y: e.clientY, at: tvCharAt(t, e.clientX, e.clientY) } : null;
+    });
+    t.el.addEventListener('pointerup', (e) => {
+      const d = down;
+      down = null;
+      if (!d || d.at < 0 || Math.abs(e.clientX - d.x) > 4 || Math.abs(e.clientY - d.y) > 4) return;
+      const sel = document.getSelection();
+      if (sel && !sel.isCollapsed && t.el.contains(sel.anchorNode)) return;
+      tvPush(31, id, d.at);
+    });
+  };
   const tvMake = (q) => {
     if (tvs.has(q.id)) return;
     const el = document.createElement('div');
@@ -1238,6 +1271,7 @@
       color:#1c1b1f; outline:none; white-space:pre-wrap; overflow-wrap:break-word;`;
     const t = { el, typing: null, lastSel: [0, 0], quietSel: false, composing: false };
     tvs.set(q.id, t);
+    tvClicks(t, q.id);
     tvRender(el, '', []);
     el.addEventListener('compositionstart', () => { t.composing = true; });
     el.addEventListener('compositionend', () => { t.composing = false; tvPush(17, q.id); });
@@ -1382,6 +1416,20 @@
       return k;
     }
     if (q.op === 'sel') { const s = tvSel(t); const w = new Int32Array(q.sab); w[0] = s[0]; w[1] = s[1]; return 1; }
+    // For a test: a press on the character at byte q.at and its release there (q.drag: 80 px on, the text
+    // between selected as a drag would), through the editor's own pointer listeners
+    if (q.op === 'testClick') {
+      const text = tvText(tvWalk(t.el)), c = u16of(text, q.at), [a, ao] = tvPosOf(t.el, c), [b, bo] = tvPosOf(t.el, c + 1);
+      const r = document.createRange(); r.setStart(a, ao); r.setEnd(b, bo);
+      const rc = r.getClientRects()[0];
+      if (!rc) return 0;
+      const x = (rc.left + rc.right) / 2, y = (rc.top + rc.bottom) / 2, ux = q.drag ? x + 80 : x;
+      t.el.dispatchEvent(new PointerEvent('pointerdown', { clientX: x, clientY: y, button: 0, bubbles: true }));
+      if (q.drag) { const e = Math.min(c + 6, text.length), [p, po] = tvPosOf(t.el, e); const s2 = document.getSelection(); s2.setBaseAndExtent(a, ao, p, po); }
+      t.el.dispatchEvent(new PointerEvent('pointerup', { clientX: ux, clientY: y, button: 0, bubbles: true }));
+      if (q.drag) document.getSelection().collapse(a, ao);
+      return 1;
+    }
     if (q.op === 'setsel') { tvSetSel(t, q.start, q.len); return 1; }
     // Where a caret goes at a point of the editor (its own coordinates): the byte offset, -1 if not in it
     if (q.op === 'indexAt') {
