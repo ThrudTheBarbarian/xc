@@ -201,6 +201,8 @@ void ux_ios_view_took_focus(i32 handle);
 void ux_ios_field_focus(i32 handle, i32 node);
 void ux_ios_make_htmlview(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h);
 void ux_ios_htmlview_load(i32 handle, i32 node, u8 * html, i32 nbytes);
+i32 ux_ios_htmlview_ready(i32 handle, i32 node);
+void ux_ios_htmlview_text(i32 handle, i32 node, u8 * text, i32 nbytes);
 i32 ux_ios_htmlview_eval(i32 handle, i32 node, u8* expr, u8* out, i32 cap);
 void ux_ios_htmlview_set_hooks(pointer resource, pointer link);
 void ux_ios_print_set_hook(pointer done);
@@ -1731,6 +1733,13 @@ class UXIosDriver : Object<UXViewDriver>
         }
     void htmlViewLoad(i32 handle, i32 node, u8* html, i32 nbytes)
         {
+        if (ux_ios_htmlview_ready(handle, node) == (i32)0)
+            {
+            // without its content rule list a page could reach the network: its text instead
+            String* t = UXHTMLView.textInstead(html);
+            ux_ios_htmlview_text(handle, node, t.cString(), (i32)t.byteLength());
+            return;
+            }
         ux_ios_htmlview_load(handle, node, html, nbytes);
         }
     // The native UIToolbar makes its search bars itself.

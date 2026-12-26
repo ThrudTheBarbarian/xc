@@ -189,6 +189,8 @@ void ux_gtk_focus_drawn(i32 handle);
 void ux_gtk_field_focus(i32 handle, i32 node);
 void ux_gtk_make_htmlview(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h);
 void ux_gtk_htmlview_load(i32 handle, i32 node, u8 * html, i32 nbytes);
+i32 ux_gtk_htmlview_ready(i32 handle, i32 node);
+void ux_gtk_htmlview_text(i32 handle, i32 node, u8 * text, i32 nbytes);
 i32 ux_gtk_htmlview_eval(i32 handle, i32 node, u8* expr, u8* out, i32 cap);
 void ux_gtk_htmlview_set_hooks(pointer resource, pointer link);
 void ux_gtk_print_set_hook(pointer done);
@@ -1881,6 +1883,13 @@ class UXGtkDriver : Object<UXViewDriver>
         }
     void htmlViewLoad(i32 handle, i32 node, u8* html, i32 nbytes)
         {
+        if (ux_gtk_htmlview_ready(handle, node) == (i32)0)
+            {
+            // without its content filter a page could reach the network: its text instead
+            String* t = UXHTMLView.textInstead(html);
+            ux_gtk_htmlview_text(handle, node, t.cString(), (i32)t.byteLength());
+            return;
+            }
         ux_gtk_htmlview_load(handle, node, html, nbytes);
         }
     i32 htmlViewAvailable(void)

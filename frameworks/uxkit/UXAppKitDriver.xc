@@ -160,6 +160,8 @@ void ux_ak_textview_set_edge_hook(pointer fn);
 void ux_ak_make_htmlview(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h);
 void ux_ak_htmlview_warm(void);
 void ux_ak_htmlview_load(i32 handle, i32 node, u8 * html, i32 nbytes);
+i32 ux_ak_htmlview_ready(i32 handle, i32 node);
+void ux_ak_htmlview_text(i32 handle, i32 node, u8 * text, i32 nbytes);
 i32 ux_ak_htmlview_eval(i32 handle, i32 node, u8* expr, u8* out, i32 cap);
 void ux_ak_htmlview_set_hooks(pointer resource, pointer link);
 void ux_ak_print_set_hook(pointer done);
@@ -2290,6 +2292,13 @@ class UXAppKitDriver : Object<UXViewDriver>
         }
     void htmlViewLoad(i32 handle, i32 node, u8* html, i32 nbytes)
         {
+        if (ux_ak_htmlview_ready(handle, node) == (i32)0)
+            {
+            // without its content rule list a page could reach the network: its text instead
+            String* t = UXHTMLView.textInstead(html);
+            ux_ak_htmlview_text(handle, node, t.cString(), (i32)t.byteLength());
+            return;
+            }
         ux_ak_htmlview_load(handle, node, html, nbytes);
         }
     // A native NSToolbar (interactive) makes the toolbar's search fields itself.

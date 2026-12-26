@@ -52,8 +52,10 @@ class Parts : Object<UXHTMLViewDelegate>
     i32 asked;
     i32 links;
     bool rightLink;
+    bool clicked; // the last link was the one to the listener (…/clicked)
     void init(void)
         {
+        clicked = false;
         asked = (i32)0;
         links = (i32)0;
         rightLink = false;
@@ -71,6 +73,7 @@ class Parts : Object<UXHTMLViewDelegate>
         {
         links = links + (i32)1;
         rightLink = UXHTMLView.same(url, (u8*)"https://example.com/x?y=1");
+        clicked = has(url, (u8*)"clicked");
         Stdio.printf("  (link %s)\n", url);
         }
     }
@@ -139,6 +142,23 @@ class Delegate : Object<UXApplicationDelegate>
         ck(gParts.links == (i32)1, "a link to a place in the page does not reach the delegate");
         w2Eval(id, (u8*)"location.hash", &out[0], (i32)512);
         ck(has(&out[0], (u8*)"#top"), "a link to a place in the page scrolls to it");
+
+        // the two ways a page reached a server while every load was answered here: a browser connecting
+        // to a clicked link's server while the app was still being asked, and <link rel=preconnect>, which
+        // no policy stops.  The runner's listener must see no connection from this page either.
+        u8* lp = UXStr.append(UXStr.append(UXStr.append(UXStr.append(UXStr.append(UXStr.append(UXStr.append(
+            (u8*)"<html><head><link rel=\"preconnect\" href=\"", net), (u8*)"\"><link rel=\"dns-prefetch\" href=\""), net),
+            (u8*)"\"><LINK rel=\"prefetch\" href=\""), net), (u8*)"prefetch\"></head><body><p>Links</p><a id=\"net\" style=\"font-size:40px\" href=\""),
+            UXStr.append(net, (u8*)"clicked\">a link to the listener</a></body></html>"));
+        gHv.setHTML(lp);
+        w2Pump((i32)800);
+        w2Eval(id, (u8*)"String(document.querySelectorAll('link').length)", &out[0], (i32)512);
+        ck(has(&out[0], (u8*)"0"), "links: a page has no <link> left, in any case");
+        i32 linksBefore = gParts.links;
+        clickOn(id, (u8*)"net");
+        ck(gParts.links == linksBefore + (i32)1 && gParts.clicked, "links: a clicked link to a server goes to the delegate");
+        w2Eval(id, (u8*)"document.getElementById('net') ? 1 : 0", &out[0], (i32)512);
+        ck(UXHTMLView.same(&out[0], (u8*)"1"), "links: ...and is not followed");
 
         gHv.setHTML((u8*)"<p>Second</p>");
         w2Pump((i32)500);

@@ -1,7 +1,7 @@
-#!/bin/sh
-# run_appkit_htmlview.sh -- UXHTMLView on AppKit: the sandboxed WKWebView.  A local HTTP server
-# stands in for the network (on this Mac's address on the route to the GUI Mac); the page names it in an image, a style sheet, a frame and a refresh, and
-# the server's log must stay empty.
+# run_appkit_htmlview.sh -- UXHTMLView on AppKit: the sandboxed WKWebView.  A local listener
+# (tools/net_canary.py, on this Mac's address on the route to the GUI Mac) stands in for the network;
+# the page names it in an image, a style sheet, a frame, a refresh, a preconnect and a link that is
+# clicked, and it must see no connection at all.
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
 . "$here/tools/mac_run.sh" # ux_mac_run: here, or on UX_MAC_GUI_HOST
@@ -24,8 +24,7 @@ if [ -n "${UX_MAC_GUI_HOST:-}" ] && [ "$UX_MAC_GUI_HOST" != local ]; then
     addr=$(ipconfig getifaddr "$ifc" 2>/dev/null || echo 127.0.0.1)
 fi
 port=$(python3 -I -c 'import socket; s=socket.socket(); s.bind(("0.0.0.0", 0)); print(s.getsockname()[1])')
-mkdir "$work/www"
-( cd "$work/www" && exec python3 -I -m http.server "$port" --bind "$addr" ) >"$work/net.log" 2>&1 &
+python3 -I "$here/tools/net_canary.py" "$addr" "$port" >"$work/net.log" 2>&1 &
 srv=$!
 sleep 1
 
@@ -34,7 +33,7 @@ got=$(UX_HTML_NET=http://$addr:$port/ ux_mac_run -t 30 "$work/test_appkit_htmlvi
 printf '%s\n' "$got"
 fail=0
 printf '%s\n' "$got" | grep -q '^PASS' || fail=1
-if grep -q 'GET\|POST\|HEAD' "$work/net.log"; then
+if grep -q '^connect\|^request' "$work/net.log"; then
     echo "  FAIL the page reached the network:"; sed 's/^/    /' "$work/net.log"; fail=1
 else
     echo "  ok   nothing reached the network"

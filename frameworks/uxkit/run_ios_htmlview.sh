@@ -1,7 +1,8 @@
 #!/bin/sh
 # run_ios_htmlview.sh — the `ios-htmlview` gate: UXHTMLView as a sandboxed WKWebView in the simulator.
-# A local HTTP server (the simulator shares this Mac's loopback) stands in for the network; the page
-# names it in an image, a style sheet, a frame and a refresh, and its log must stay empty.
+# A local listener (tools/net_canary.py; the simulator shares this Mac's loopback) stands in for the
+# network; the page names it in an image, a style sheet, a frame, a refresh, a preconnect and a link
+# that is clicked, and it must see no connection at all.
 # Skips cleanly when the simulator toolchain is absent.
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
@@ -47,14 +48,13 @@ UDID=$(xcrun simctl list devices available | grep -m1 "iPhone 16 Pro (" | grep -
 ux_sim_boot "$UDID"
 xcrun simctl install "$UDID" "$APP"
 port=$(python3 -I -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
-mkdir "$work/www"
-( cd "$work/www" && exec python3 -I -m http.server "$port" --bind 127.0.0.1 ) >"$work/net.log" 2>&1 &
+python3 -I "$here/tools/net_canary.py" 127.0.0.1 "$port" >"$work/net.log" 2>&1 &
 srv=$!
 sleep 1
 out=$(SIMCTL_CHILD_UX_HTML_NET="http://127.0.0.1:$port/" xcrun simctl launch --console-pty "$UDID" com.compile-xc.ios-htmlview 2>&1 | tee /dev/stderr) || true
 fail=0
 echo "$out" | grep -q "^PASS" || fail=1
-if grep -q 'GET\|POST\|HEAD' "$work/net.log"; then
+if grep -q '^connect\|^request' "$work/net.log"; then
     echo "  FAIL the page reached the network:"; sed 's/^/    /' "$work/net.log"; fail=1
 else
     echo "  ok   nothing reached the network"

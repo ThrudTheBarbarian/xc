@@ -1,7 +1,7 @@
 #!/bin/sh
 # run_gtk_htmlview.sh — the `gtk-htmlview` gate: UXHTMLView as a sandboxed WebKitGTK view on a Linux
-# host under Xvfb.  A canary HTTP server on that host is named by the page in an image, a style sheet,
-# a frame and a refresh, and its log must stay empty.  Skips cleanly when the host is unreachable;
+# host under Xvfb.  A listener on that host (tools/net_canary.py) is named by the page in an image, a
+# style sheet, a frame, a refresh, a preconnect and a link that is clicked, and it must see no connection.  Skips cleanly when the host is unreachable;
 # the test itself says SKIP where WebKitGTK 6 is not installed.
 _root=$(git -C "$(dirname "$0")" rev-parse --show-toplevel 2>/dev/null)
 [ -f "$_root/tools/build-env.sh" ] && . "$_root/tools/build-env.sh"
@@ -19,18 +19,18 @@ sh "$here/tools/build_libuxgtk.sh" "$work/lib" --with-link-inputs >/dev/null
 rt=$(dirname "$("$xcc" --print-3p-dir 2>/dev/null)")/lib/xc/runtime-lib/x86_64-linux/libRuntime.so
 [ -f "$rt" ] || rt=
 rdir=$(ssh "$host" 'mktemp -d')
-scp -q "$work/gtk_html" "$work/lib/libUXGtk.so" $rt "$host:$rdir/"
+scp -q "$work/gtk_html" "$work/lib/libUXGtk.so" "$here/tools/net_canary.py" $rt "$host:$rdir/"
 
 # Its own session bus: over ssh the WebKit web process otherwise waits out D-Bus timeouts (some 40 s)
 # before the first page loads.  A desktop session has one.
 echo "== gtk-htmlview: running under Xvfb =="
-out=$(ssh "$host" "cd $rdir || exit 1; mkdir www;
+out=$(ssh "$host" "cd $rdir || exit 1;
     port=\$(python3 -I -c 'import socket; s=socket.socket(); s.bind((\"127.0.0.1\", 0)); print(s.getsockname()[1])');
-    (cd www && exec python3 -I -m http.server \$port --bind 127.0.0.1) >net.log 2>&1 &
+    python3 -I net_canary.py 127.0.0.1 \$port >net.log 2>&1 &
     srv=\$!; sleep 1;
     UX_HTML_NET=http://127.0.0.1:\$port/ GTK_A11Y=none LD_LIBRARY_PATH=$rdir timeout 60 dbus-run-session -- xvfb-run -a ./gtk_html 2>&1 | grep -v Warning;
     kill \$srv 2>/dev/null;
-    if grep -q 'GET\|POST\|HEAD' net.log; then echo '  FAIL the page reached the network:'; sed 's/^/    /' net.log; else echo '  ok   nothing reached the network'; fi") || true
+    if grep -q '^connect\|^request' net.log; then echo '  FAIL the page reached the network:'; sed 's/^/    /' net.log; else echo '  ok   nothing reached the network'; fi") || true
 ssh "$host" "rm -rf $rdir"
 echo "$out"
 echo "$out" | grep -q "^SKIP" && { echo "== gtk-htmlview: skipped =="; exit 0; }

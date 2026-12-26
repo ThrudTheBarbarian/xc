@@ -1,7 +1,8 @@
 // test_ios_htmlview.xc — UXHTMLView on iOS: the page's text for the drawn view, then the sandboxed
 // WKWebView: the page shows, its script does not run, a cid: image comes from the delegate, a link
 // the user clicks goes to the delegate and is not followed, and nothing the page names on the network
-// is fetched (run_ios_htmlview.sh serves UX_HTML_NET and checks its log stays empty).
+// is reached, a preconnect and a clicked link included, and without the content rule list the page
+// is shown as text (run_ios_htmlview.sh listens at UX_HTML_NET and checks no connection comes).
 #import <Stdio.xc>
 #import "UXIosDriver.xc"
 #import "UXApplication.xc"
@@ -15,6 +16,7 @@
 extern i32 ux_ios_htmlview_has_rules(void);
 extern i32 ux_ios_htmlview_eval(i32 handle, i32 node, u8* expr, u8* out, i32 cap);
 extern i32 ux_ios_htmlview_click_link(i32 handle, i32 node, u8* selector);
+extern void ux_ios_htmlview_test_rules_off(i32 off);
 extern u8* getenv(u8* name);
 extern void ux_ios_set_entry(pointer fn);
 extern void ux_ios_shell_run(void);
@@ -97,6 +99,7 @@ class Parts : Object<UXHTMLViewDelegate>
 UXWindow* gWin;
 UXHTMLView* gHv;
 Parts* gParts;
+u8* gNet;
 
 void finish(void)
     {
@@ -139,6 +142,33 @@ void nativeChecks(void)
         Stdio.printf("  (links %d, last %s)\n", parts.links, &parts.lastLink[0]);
         }
 
+    // the two ways a page reached a server while every load was blocked: WebKit connecting to a clicked
+    // link's server while the hook was still being asked, and <link rel=preconnect>, which no policy
+    // stops.  The runner's listener must see no connection from this page either.
+    u8* lp = UXStr.append(UXStr.append(UXStr.append(UXStr.append(UXStr.append(UXStr.append(UXStr.append(
+        (u8*)"<html><head><link rel=\"preconnect\" href=\"", gNet), (u8*)"\"><link rel=\"dns-prefetch\" href=\""), gNet),
+        (u8*)"\"><LINK rel=\"prefetch\" href=\""), gNet), (u8*)"prefetch\"></head><body><p>Links</p><a id=\"net\" href=\""),
+        UXStr.append(gNet, (u8*)"clicked\">a link to the listener</a></body></html>"));
+    hv.setHTML(lp);
+    ux_ios_htmlview_eval(h, n, (u8*)"String(document.querySelectorAll('link').length)", &out[0], (i32)512);
+    ck(streq(&out[0], (u8*)"0"), "links: a page has no <link> left, in any case");
+    i32 linksBefore = parts.links;
+    ux_ios_htmlview_click_link(h, n, (u8*)"#net");
+    ck(parts.links == linksBefore + (i32)1 && has(&parts.lastLink[0], (u8*)"clicked"), "links: a clicked link to a server goes to the delegate");
+    ux_ios_htmlview_eval(h, n, (u8*)"location.href", &out[0], (i32)512);
+    ck(streq(&out[0], (u8*)"about:blank"), "links: ...and is not followed");
+
+    // without the content rule list no page is shown: its text, under the app's note
+    ux_ios_htmlview_test_rules_off((i32)1);
+    UXHTMLView.setTextNote((u8*)"Shown as text.");
+    hv.setHTML((u8*)"<p>Plain <b>words</b></p><img src=\"cid:logo@test\">");
+    ux_ios_htmlview_eval(h, n, (u8*)"String(document.querySelectorAll('pre').length)+'|'+String(document.querySelectorAll('img,b').length)+'|'+document.body.innerText",
+                       &out[0], (i32)512);
+    ck(UXHTMLView.starts(&out[0], (u8*)"1|0|") && has(&out[0], (u8*)"Shown as text.") && has(&out[0], (u8*)"Plain words"),
+       "rules: without the list the page's text is shown, as text, under the note");
+    ux_ios_htmlview_test_rules_off((i32)0);
+    gUXHTMLTextNote = (String*)0;
+
     // a second page replaces the first
     hv.setHTML((u8*)"<p>Second</p>");
     ux_ios_htmlview_eval(h, n, (u8*)"document.body.innerText", &out[0], (i32)512);
@@ -163,6 +193,7 @@ void testBody(void)
         {
         net = (u8*)"http://127.0.0.1:9/";
         }
+    gNet = net;
 
     // ---- the page's text, for a backend with no web view ----
     gHv = new UXHTMLView();

@@ -1574,10 +1574,15 @@
     const base = doc.createElement('base');
     base.setAttribute('href', 'about:srcdoc');
     doc.head.insertBefore(base, doc.head.firstChild);
+    // Links in every form a click follows: <a> and <area> in HTML and SVG (href, or SVG's older
+    // xlink:href) and any MathML element with an href.
     h.links = [];
-    for (const a of doc.querySelectorAll('a[href], area[href]')) {
-      const href = a.getAttribute('href');
-      if (href.startsWith('#')) continue;
+    const XLINK = 'http://www.w3.org/1999/xlink', MATHML = 'http://www.w3.org/1998/Math/MathML';
+    for (const a of doc.querySelectorAll('a, area, [href]')) {
+      if (a.localName !== 'a' && a.localName !== 'area' && a.namespaceURI !== MATHML) continue;
+      const href = a.getAttribute('href') ?? a.getAttributeNS(XLINK, 'href');
+      if (href === null || href.startsWith('#')) continue;
+      a.removeAttributeNS(XLINK, 'href');
       a.setAttribute('href', '#ux-link-' + h.links.length);
       a.removeAttribute('target');
       h.links.push(href);

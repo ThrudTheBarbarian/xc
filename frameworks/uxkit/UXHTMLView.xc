@@ -20,6 +20,9 @@
 #import "Array.xc"
 #import "String.xc"
 #import "UXFind.xc"
+#import "UXHTMLText.xc"
+
+String* gUXHTMLTextNote; // the line over a page's text when the page itself may not be shown (setTextNote)
 
 // Set once the backend has been asked to warm its web view machinery (htmlViewWarm, #1571).
 bool gUXHTMLViewWarmed;
@@ -148,11 +151,52 @@ class UXHTMLView : UXView<UXFindable>
         return (u8*)"<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; img-src cid: data:; style-src 'unsafe-inline' cid: data:; font-src cid: data:; media-src cid: data:; form-action 'none'; base-uri 'none'\"><meta name=\"referrer\" content=\"no-referrer\">";
         }
 
+    // The page with every "<link" made a "<data-link", wherever it stands: <link rel=preconnect> connects
+    // to a server and no policy in the page stops it.  A tag's name can't be written another way.  A style
+    // sheet named by a <link> is lost with it, one the message carries too.  NUL-terminated.
+    static Data* withoutLinks(u8* h)
+        {
+        i32 n = UXHTMLView.lenOf(h);
+        Data* out = Data.withCapacity((u32)(n + (i32)1));
+        i32 from = (i32)0;
+        for (i32 i = (i32)0; i < n; i = i + (i32)1)
+            {
+            if (h[i] == (u8)'<' && UXHTMLView.startsNoCase(&h[i], (u8*)"<link"))
+                {
+                out.appendBytes(&h[from], (u32)(i - from));
+                out.appendBytes((u8*)"<data-", (u32)6);
+                from = i + (i32)1;
+                }
+            }
+        out.appendBytes(&h[from], (u32)(n - from));
+        out.appendByte((u8)0);
+        return out;
+        }
+
+    // For a backend whose web view can't be trusted with the page now (WebKit without its content rule
+    // list): the app's line, then the page's text.
+    static void setTextNote(u8* text)
+        {
+        gUXHTMLTextNote = String.withCString(text);
+        }
+    static String* textInstead(u8* html)
+        {
+        String* out = new String();
+        if (gUXHTMLTextNote != (String*)0)
+            {
+            out.append(gUXHTMLTextNote);
+            out.appendCString((u8*)"\n\n");
+            }
+        out.append(UXHTMLText.plainText(UXHTMLText.toAttributed(html)));
+        return out;
+        }
+
     // Show html (UTF-8).  The view keeps its own copy.
     void setHTML(u8* html)
         {
         self.warmOnce();
-        u8* src = html != (u8*)0 ? html : (u8*)"";
+        Data* clean = UXHTMLView.withoutLinks(html != (u8*)0 ? html : (u8*)"");
+        u8* src = clean.bytes();
         u8* pol = UXHTMLView.policy();
         Data* d = Data.withCapacity((u32)(UXHTMLView.lenOf(pol) + UXHTMLView.lenOf(src) + (i32)1));
         d.appendBytes(pol, (u32)UXHTMLView.lenOf(pol));

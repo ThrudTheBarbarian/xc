@@ -7295,8 +7295,12 @@ void ux_gtk_wake_posted(void)
  * down besides the page's own Content-Security-Policy: page script off (enable-javascript-markup; the
  * embedder's own evaluate still runs, for the tests), an ephemeral network session, a content filter
  * that blocks every load but cid: and data:, a decide-policy handler that lets only the page through
- * (a link the user clicks goes to the app instead), and every download cancelled.  cid: resources are
- * asked of the app through a URI scheme handler. */
+ * (a link the user clicks goes to the app instead), and every download cancelled.  And two for WebKit
+ * itself, which connects to a link's server while the policy is still being decided, whatever that then
+ * decides: a script of ours, in a world of its own, takes a click before a navigation begins
+ * (html_clicks), and the session's network goes to a proxy that cannot be there (html_nowhere).  No
+ * page is shown without the filter: its text instead (ux_gtk_htmlview_ready, ux_gtk_htmlview_text).
+ * cid: resources are asked of the app through a URI scheme handler. */
 typedef void (*ux_html_res_fn)(int handle, int node, const char* url, void* reply);
 typedef void (*ux_html_link_fn)(int handle, int node, const char* url);
 static ux_html_res_fn gHtmlResource;
@@ -7357,10 +7361,18 @@ static struct
     void (*eval)(void*, const char*, gssize, const char*, const char*, GCancellable*, GAsyncReadyCallback, gpointer);
     void* (*eval_finish)(void*, GAsyncResult*, GError**);
     char* (*jsc_to_string)(void*);
+    void* (*script_new_world)(const char*, int, int, const char*, const char* const*, const char* const*);
+    void (*ucm_add_script)(void*, void*);
+    gboolean (*ucm_register_handler)(void*, const char*, const char*);
+    void* (*proxy_new)(const char*, const char* const*);           /* optional: WebKitGTK 2.40 on */
+    void (*session_set_proxy)(void*, int, void*);
     } wk;
 static void* gHtmlFilter; /* WebKitUserContentFilter*, once compiled */
 static void* gHtmlSession;
-static int gHtmlFilterDone;
+static void* gHtmlFilterStore;
+static int gHtmlFilterPending; /* a compile was asked for and has not answered */
+static int gHtmlFilterAnswered;
+static int gHtmlRulesOff; /* for the tests: as if the filter never compiled (ux_gtk_htmlview_test_rules_off) */
 static int html_webkit(void)
     {
     if (wk.state)
@@ -7402,7 +7414,12 @@ static int html_webkit(void)
     WK(eval, "webkit_web_view_evaluate_javascript")
     WK(eval_finish, "webkit_web_view_evaluate_javascript_finish")
     WK(jsc_to_string, "jsc_value_to_string")
+    WK(script_new_world, "webkit_user_script_new_for_world")
+    WK(ucm_add_script, "webkit_user_content_manager_add_script")
+    WK(ucm_register_handler, "webkit_user_content_manager_register_script_message_handler")
 #undef WK
+    *(void**)&wk.proxy_new = dlsym(h, "webkit_network_proxy_settings_new");
+    *(void**)&wk.session_set_proxy = dlsym(h, "webkit_network_session_set_proxy_settings");
     wk.state = 1;
     return 1;
     }
@@ -7416,31 +7433,48 @@ static void html_wait(int* done, int ms)
     while (!*done && g_get_monotonic_time() < end)
         g_main_context_iteration(NULL, FALSE), g_usleep(2000);
     }
-static void html_filter_saved(GObject* store, GAsyncResult* res, gpointer done)
+static void html_filter_saved(GObject* store, GAsyncResult* res, gpointer data)
     {
+    (void)data;
     gHtmlFilter = wk.filter_store_save_finish(store, res, NULL);
-    *(int*)done = 1;
+    gHtmlFilterPending = 0;
+    gHtmlFilterAnswered = 1;
     }
 /* block everything, then let cid:, data: and the page itself through: one rule per scheme, since
- * WebKit's rule language has no disjunction */
+ * WebKit's rule language has no disjunction.  The filter, or NULL: then no page is shown and none is
+ * printed, for a page can connect without it (<link rel=preconnect>, which no policy in the page
+ * stops).  Asked for again with every page; a compile that failed is tried again. */
 static void* html_filter(void)
     {
-    if (gHtmlFilterDone)
+    static int most = 5000;
+    if (gHtmlRulesOff)
+        return NULL;
+    if (gHtmlFilter)
         return gHtmlFilter;
-    gHtmlFilterDone = 1;
+    if (gHtmlFilterPending)
+        {
+        html_wait(&gHtmlFilterAnswered, most);
+        return gHtmlFilter;
+        }
     static const char json[] =
         "[{\"trigger\":{\"url-filter\":\".*\"},\"action\":{\"type\":\"block\"}},"
         "{\"trigger\":{\"url-filter\":\"^cid:\"},\"action\":{\"type\":\"ignore-previous-rules\"}},"
         "{\"trigger\":{\"url-filter\":\"^data:\"},\"action\":{\"type\":\"ignore-previous-rules\"}},"
         "{\"trigger\":{\"url-filter\":\"^about:\"},\"action\":{\"type\":\"ignore-previous-rules\"}}]";
-    char* dir = g_build_filename(g_get_user_cache_dir(), "uxkit", "html-filter", NULL);
-    void* store = wk.filter_store_new(dir);
-    g_free(dir);
+    if (!gHtmlFilterStore)
+        {
+        char* dir = g_build_filename(g_get_user_cache_dir(), "uxkit", "html-filter", NULL);
+        gHtmlFilterStore = wk.filter_store_new(dir);
+        g_free(dir);
+        }
     GBytes* src = g_bytes_new_static(json, sizeof json - 1);
-    int done = 0;
-    wk.filter_store_save(store, "ux-html-sandbox", src, NULL, html_filter_saved, &done);
-    html_wait(&done, 5000);
+    gHtmlFilterPending = 1;
+    gHtmlFilterAnswered = 0;
+    wk.filter_store_save(gHtmlFilterStore, "ux-html-sandbox", src, NULL, html_filter_saved, NULL);
     g_bytes_unref(src);
+    html_wait(&gHtmlFilterAnswered, most);
+    if (!gHtmlFilter)
+        most = 500; /* the wait was had: the pages after this one don't stand still as long */
     return gHtmlFilter;
     }
 static void html_scheme(void* req, gpointer data)
@@ -7513,8 +7547,59 @@ static void html_download(void* session, void* download, gpointer data)
     (void)data;
     wk.download_cancel(download);
     }
+/* A click on a link, the middle or the right button and Return go to the app, and no navigation begins; a
+ * place in the page (#name) scrolls.  Of all other clicks only one that folds a <summary> does anything,
+ * nor does a form that is sent or an address dropped on the page.  The script is ours, in a world of its
+ * own: the page's script stays off and can't reach it.  (The same script as ux_wk_html.h's.) */
+static const char html_click_js[] =
+    "(function(){function f(e){var t=e.type,fold=false,p=e.composedPath();"
+    "if(t!=='submit'&&t!=='dragover'&&t!=='drop')for(var i=0;i<p.length;i++){var n=p[i];if(!n.getAttribute)continue;"
+    "if(n.localName==='summary')fold=t==='click';"
+    "var m=n.namespaceURI==='http://www.w3.org/1998/Math/MathML';if(!m&&n.localName!=='a'&&n.localName!=='area')continue;"
+    "var v=m?n.getAttribute('href'):n.href;if(v&&typeof v!=='string')v=v.animVal;if(!v)continue;"
+    "if(/^(about:blank)?(#|%23)/.test(v)){if(t!=='click')e.preventDefault();return;}"
+    "e.preventDefault();e.stopImmediatePropagation();"
+    "webkit.messageHandlers.uxLink.postMessage(String(v).slice(0,65536));return;}"
+    "if(t!=='contextmenu'&&!fold)e.preventDefault();}"
+    "['click','auxclick','contextmenu','submit','dragover','drop'].forEach(function(t){addEventListener(t,f,true);});})()";
+static void html_link_message(void* ucm, void* value, gpointer view)
+    {
+    (void)ucm;
+    char* u = wk.jsc_to_string(value);
+    /* whole, or not at all: a cut address is another address (the script cuts one far beyond any that opens) */
+    if (u && u[0] && strlen(u) <= 65536 && gHtmlLink)
+        gHtmlLink(hOf((GtkWidget*)view), nOf((GtkWidget*)view), u);
+    g_free(u);
+    }
+static void html_clicks(GtkWidget* v)
+    {
+    void* ucm = wk.get_ucm(v);
+    if (!wk.ucm_register_handler(ucm, "uxLink", "ux-html"))
+        return;
+    g_signal_connect(ucm, "script-message-received::uxLink", G_CALLBACK(html_link_message), v);
+    /* WEBKIT_USER_CONTENT_INJECT_ALL_FRAMES 0, WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START 0 */
+    void* script = wk.script_new_world(html_click_js, 0, 0, "ux-html", NULL, NULL);
+    wk.ucm_add_script(ucm, script);
+    }
+/* Every connection of the session goes to a proxy on this machine at port 0, where nothing can listen.
+ * Where WebKitGTK has no proxy settings (before 2.40) the click script and the filter are what is left.
+ * A test sets a port of its own (ux_gtk_htmlview_test_proxy, before the first view) and hears what comes. */
+static char gHtmlNowhere[64] = "http://localhost:0";
+void ux_gtk_htmlview_test_proxy(const char* port)
+    {
+    snprintf(gHtmlNowhere, sizeof gHtmlNowhere, "http://localhost:%s", port && port[0] ? port : "0");
+    }
+static void html_nowhere(void* session)
+    {
+    if (!wk.proxy_new || !wk.session_set_proxy)
+        return;
+    void* ps = wk.proxy_new(gHtmlNowhere, NULL);
+    if (ps)
+        wk.session_set_proxy(session, 2 /* WEBKIT_NETWORK_PROXY_MODE_CUSTOM */, ps);
+    }
 /* The sandboxed WebKitGTK view itself (the HTML view's, and a print job's): page script off, the content
- * filter, the policy guard, cid: through the scheme handler, an ephemeral session. */
+ * filter, the policy guard, the click script, cid: through the scheme handler, an ephemeral session whose
+ * network goes nowhere. */
 static GtkWidget* html_sandboxed(void)
     {
     if (!html_webkit())
@@ -7524,6 +7609,7 @@ static GtkWidget* html_sandboxed(void)
     if (!gHtmlSession)
         {
         gHtmlSession = wk.session_ephemeral();
+        html_nowhere(gHtmlSession);
         g_signal_connect(gHtmlSession, "download-started", G_CALLBACK(html_download), NULL);
         }
     GtkWidget* v = GTK_WIDGET(g_object_new(wk.view_type(), "network-session", gHtmlSession, NULL));
@@ -7540,7 +7626,11 @@ static GtkWidget* html_sandboxed(void)
         schemed = 1;
         }
     if (filter)
+        {
         wk.ucm_add_filter(wk.get_ucm(v), filter);
+        g_object_set_data(G_OBJECT(v), "ux-ruled", GINT_TO_POINTER(1));
+        }
+    html_clicks(v);
     g_signal_connect(v, "decide-policy", G_CALLBACK(html_decide), NULL);
     g_signal_connect(v, "load-changed", G_CALLBACK(html_load_changed), NULL);
     return v;
@@ -7637,7 +7727,7 @@ static GtkWindow* print_parent(void)
     }
 int ux_gtk_print_html(int job, const char* html, int nbytes, const char* title, const char* pdfPath)
     {
-    if (!print_webkit())
+    if (!print_webkit() || !html_filter()) /* nothing is printed without the filter */
         return 0;
     GtkWidget* v = html_sandboxed();
     if (!v)
@@ -7728,10 +7818,53 @@ int ux_gtk_print_image(int job, const unsigned char* rgba, int w, int h, const c
     g_object_unref(pic.tex);
     return pdfPath ? r == 1 : 1;
     }
+/* Whether the view may show a page: it has the filter, or gets it now.  Without it: ux_gtk_htmlview_text. */
+int ux_gtk_htmlview_ready(int handle, int node)
+    {
+    if (handle < 0 || handle >= UXGTK_MAXW || node < 0 || node >= UXGTK_MAXN || !gCtl[handle][node] || wk.state <= 0 || gHtmlRulesOff)
+        return 0;
+    GtkWidget* v = gCtl[handle][node];
+    if (!g_object_get_data(G_OBJECT(v), "ux-ruled") && html_filter())
+        {
+        wk.ucm_add_filter(wk.get_ucm(v), gHtmlFilter);
+        g_object_set_data(G_OBJECT(v), "ux-ruled", GINT_TO_POINTER(1));
+        }
+    return g_object_get_data(G_OBJECT(v), "ux-ruled") != NULL;
+    }
+/* For the tests: 1 makes every view behave as if the filter had not compiled, 0 undoes it. */
+void ux_gtk_htmlview_test_rules_off(int off)
+    {
+    gHtmlRulesOff = off != 0;
+    }
+/* Text, shown as it is: nothing in it is markup. */
+void ux_gtk_htmlview_text(int handle, int node, const char* text, int nbytes)
+    {
+    if (handle < 0 || handle >= UXGTK_MAXW || node < 0 || node >= UXGTK_MAXN || !gCtl[handle][node] || wk.state <= 0)
+        return;
+    GString* s = g_string_new("<meta name=color-scheme content=\"light dark\"><pre style=\"white-space:pre-wrap;font:14px system-ui,sans-serif\">");
+    for (int i = 0; text && i < nbytes; i++)
+        {
+        if (text[i] == '&')
+            g_string_append(s, "&amp;");
+        else if (text[i] == '<')
+            g_string_append(s, "&lt;");
+        else
+            g_string_append_c(s, text[i]);
+        }
+    g_string_append(s, "</pre>");
+    g_object_set_data(G_OBJECT(gCtl[handle][node]), "ux-loaded", GINT_TO_POINTER(0));
+    wk.load_html(gCtl[handle][node], s->str, "about:blank");
+    g_string_free(s, TRUE);
+    }
 void ux_gtk_htmlview_load(int handle, int node, const char* html, int nbytes)
     {
     if (handle < 0 || handle >= UXGTK_MAXW || node < 0 || node >= UXGTK_MAXN || !gCtl[handle][node] || wk.state <= 0)
         return;
+    if (!ux_gtk_htmlview_ready(handle, node))
+        {
+        ux_gtk_htmlview_text(handle, node, html, nbytes); /* the page's source, if the driver asks for the page all the same */
+        return;
+        }
     char* s = g_strndup(html ? html : "", (gsize)(nbytes > 0 ? nbytes : 0));
     g_object_set_data(G_OBJECT(gCtl[handle][node]), "ux-loaded", GINT_TO_POINTER(0));
     wk.load_html(gCtl[handle][node], s, "about:blank");

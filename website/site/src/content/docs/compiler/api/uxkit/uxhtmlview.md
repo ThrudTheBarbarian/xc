@@ -22,15 +22,18 @@ which decides what to do with it. A link to a place in the page itself
 The view puts a Content-Security-Policy at the top of every page
 (`default-src 'none'`, with images, styles, fonts and media allowed only from
 `cid:` and `data:`), so the backend's own lock-down is not the only defence.
+The policy does not cover `<link rel=preconnect>` and its kind, so the view
+renames every `<link>` element in the page (`<data-link>`). A style sheet named
+by a `<link>` is not applied.
 
 | Backend | View |
 |---|---|
-| macOS | `WKWebView`, with page JavaScript off, a non-persistent data store, a content rule list that blocks every load except `cid:` and `data:`, and a navigation delegate that cancels everything but the page itself. WebKit is loaded when the first view is made, so an application does not link it. |
-| iOS | `WKWebView`, locked down as on macOS. |
+| macOS | `WKWebView`, with page JavaScript off, a non-persistent data store, a content rule list that blocks every load except `cid:` and `data:`, and a navigation delegate that cancels everything but the page itself. WebKit connects to a link's server while the delegate is still being asked, so a script of the view's own, in a separate content world, hands a clicked link to the application before any navigation begins, and from macOS 14 the data store's connections go to a proxy that cannot be reached. Without the content rule list no page is shown: the page's text is shown instead (see [setTextNote](#settextnote)), and the list is asked for again with the next page. WebKit is loaded when the first view is made, so an application does not link it. |
+| iOS | `WKWebView`, locked down as on macOS (the proxy from iOS 17). |
 | Android | A `WebView` with JavaScript off, network loads blocked, no file or content access, no storage, no windows and no Safe Browsing lookups. The page's `cid:` parts go in as `data:` addresses, and every other request gets an empty response. |
-| GTK | WebKitGTK 6 (the GTK 4 build), opened when the first view is made, so an application does not link it. Page script is off, the network session is ephemeral, a content filter blocks every load but `cid:` and `data:`, a policy handler cancels every navigation but the page's own, and downloads are cancelled. Where WebKitGTK is not installed, the view draws its text. |
+| GTK | WebKitGTK 6 (the GTK 4 build), opened when the first view is made, so an application does not link it. Page script is off, the network session is ephemeral, a content filter blocks every load but `cid:` and `data:`, a policy handler cancels every navigation but the page's own, and downloads are cancelled. As on macOS, the view's own script hands a clicked link to the application before any navigation begins, the session's connections go to a proxy that cannot be reached (WebKitGTK 2.40 and later), and without the content filter the page's text is shown instead. Where WebKitGTK is not installed, the view draws its text. |
 | Windows | WebView2, from the Evergreen runtime that Windows 10 and 11 install, started without Microsoft's loader DLL. Page script, the default context menus, dev tools, host objects, web messages and script dialogs are off. Every request but `data:` gets an empty response, every navigation but the page's own is cancelled, and new windows are refused. The page's `cid:` parts go in as `data:` addresses, and a meta refresh is taken out first. Where the runtime is not installed, the view draws its text. |
-| Web | An `<iframe>` sandboxed without `allow-scripts`, `allow-forms`, `allow-popups` or `allow-top-navigation`. The page's `cid:` parts go in as `data:` addresses. A meta refresh and the page's own `<base>` are taken out before it is shown. |
+| Web | An `<iframe>` sandboxed without `allow-scripts`, `allow-forms`, `allow-popups` or `allow-top-navigation`. The page's `cid:` parts go in as `data:` addresses. A meta refresh and the page's own `<base>` are taken out before it is shown, and every link (HTML, SVG and MathML) becomes a place in the page, so a click never leaves it. |
 | GEM | Drawn by the view: the page's text alone, without its markup, script or style sheets. |
 
 ## Overview
@@ -65,7 +68,7 @@ highlighted.
 
 ## Topics
 
-[setHTML](#sethtml) · [text](#text) · [delegate](#delegate) · [UXHTMLResource](#uxhtmlresource)
+[setHTML](#sethtml) · [text](#text) · [setTextNote](#settextnote) · [delegate](#delegate) · [UXHTMLResource](#uxhtmlresource)
 
 ### setHTML
 
@@ -86,6 +89,16 @@ The page's text without its markup, as the drawn view shows it. Script and
 style bodies are dropped, the ends of paragraphs, divisions, list items, table
 rows and headings and each `<br>` are line breaks, and the common entities
 (`&amp;`, `&lt;`, `&gt;`, `&quot;`, `&#39;`, `&apos;` and `&nbsp;`) are decoded.
+
+### setTextNote
+
+```c
+static void setTextNote(u8* text)
+```
+
+A line shown above the page's text where a web view may not show the page
+itself (WebKit without its content rule list): for example, that the message
+is shown as plain text. Without a note, only the text is shown.
 
 ### delegate
 
