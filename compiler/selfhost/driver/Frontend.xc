@@ -4700,6 +4700,15 @@ Preprocessor* buildPP(FeOptions* o)
             offer.add((Object*)String.withCString("Plugin.xc"));
             }
         pp.offerRuntime(offer);
+        // The standard library from libRuntimeSupport (#566): FloatPack.xc
+        // stays source, as ParSoftFloat.xc does everywhere, so a par block on
+        // the GPU has its routines' bodies to print into the kernel.
+        if (o.foundationLib())
+            {
+            Array* src = new Array();
+            src.add((Object*)String.withCString("FloatPack.xc"));
+            pp.setSourceAlso(src);
+            }
         // …and a plugin (a bundle) takes it before anything else, so it binds
         // to the copy its host binds to.
         if (o.bundle() && Frontend.sharesStdState(o.targetRow()))
