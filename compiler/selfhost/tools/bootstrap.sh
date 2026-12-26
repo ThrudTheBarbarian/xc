@@ -46,7 +46,7 @@ trap 'rm -rf "$WORK"' EXIT
 case "$(uname -m)" in (arm64|aarch64) ARCH=arm64 ;; (*) ARCH=x86_64 ;; esac
 sha() { if command -v sha256sum >/dev/null; then sha256sum "$1"; else shasum -a 256 "$1"; fi; }
 
-INCS=(-I support/generic/lib -I support/$ARCH/lib -I support/xt6502/lib
+INCS=(-I support/generic/lib -I ../frameworks/crypto/lib -I support/$ARCH/lib -I support/xt6502/lib
       -I selfhost/lexer -I selfhost/codegen -I selfhost/asm -I selfhost/link -I selfhost/defs -I selfhost/preproc -I selfhost/parser
       -I selfhost/sema -I selfhost/defs -I selfhost/ir -I selfhost/opt)
 SRC=(selfhost/tools/xtfe.xc -I selfhost/driver -I selfhost/defs)

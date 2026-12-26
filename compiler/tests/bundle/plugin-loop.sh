@@ -91,6 +91,7 @@ fi
 before=$fail; d="$L/differs"; mkdir -p "$d"
 H="$L/home"; mkdir -p "$H"
 cp -R support "$H/support"
+mkdir -p "$H/support/crypto" && cp -R ../frameworks/crypto/lib "$H/support/crypto/lib"
 rm -rf "$H/support/runtime-lib"
 ln -s "$PWD/bin" "$H/bin"
 printf '\n// differs\n' >> "$H/support/generic/lib/RunLoop.xc"

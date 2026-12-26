@@ -3629,6 +3629,7 @@ void resolveIncludePaths(FeOptions* o)
         }
     }
     addLibDir(o, support, String.withCString("generic"));
+    addCryptoLibDir(o, support);
     // `#import <kernel32>` and friends. With a mingw sysroot present the
     // reference reads the real import libraries; without one — which is this
     // compiler's normal state, since the whole point is not to need a foreign
@@ -3676,6 +3677,29 @@ void addLibDir(FeOptions* o, String* support, String* plat)
     d.append(plat);
     d.appendCString("/lib");
     // Once: lower() runs again when --par-style=auto imports the runtime.
+    for (u32 i = (u32)0; i < o.incs().count(); i = i + (u32)1)
+        if (((String*)o.incs().get(i)).equals(d))
+            return;
+    if (Files.exists(d))
+        {
+        o.incs().add((Object*)d);
+        o.stdlibs().add((Object*)d);
+        }
+    }
+
+// The Crypto framework's files the standard library compiles in (#1794:
+// SHA-1, SHA-256, SHA-512, Ed25519, SecureRandom), after generic: an
+// install's <support>/crypto/lib, else frameworks/crypto/lib beside the
+// compiler in a source checkout.
+void addCryptoLibDir(FeOptions* o, String* support)
+    {
+    String* d = String.withCString(support.cString());
+    d.appendCString("/crypto/lib");
+    if (!Files.exists(d))
+        {
+        d = String.withCString(support.cString());
+        d.appendCString("/../../frameworks/crypto/lib");
+        }
     for (u32 i = (u32)0; i < o.incs().count(); i = i + (u32)1)
         if (((String*)o.incs().get(i)).equals(d))
             return;

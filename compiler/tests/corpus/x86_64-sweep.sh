@@ -24,7 +24,7 @@ _root=$(git -C "$(dirname "$0")" rev-parse --show-toplevel 2>/dev/null)
 set -u
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"; cd "$ROOT"
 XTC="${XTC:-bin/$XC_PLAT/xcc}"   # XTC=bin/$XC_PLAT/xcc-xc sweeps the compiler that ships
-INC=(-I support/x86_64/lib -I support/generic/lib)
+INC=(-I support/x86_64/lib -I support/generic/lib -I ../frameworks/crypto/lib)
 HOST="${XTC_X86_64_HOST:-${XTC_LINUX_HOST:-}}"
 OPT="${OPT:-3}"
 TIMEOUT="${TIMEOUT:-10}"

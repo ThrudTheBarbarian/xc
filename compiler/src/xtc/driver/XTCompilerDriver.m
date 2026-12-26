@@ -1018,6 +1018,15 @@ static NSArray<NSString*>* stdOwnNames(NSArray<NSString*>* imports, NSSet<NSStri
         NSString* genericLib = [support stringByAppendingPathComponent:@"generic/lib"];
         if ([fmgr fileExistsAtPath:genericLib])
             [paths addObject:genericLib];
+        // The Crypto framework's files the standard library compiles in
+        // (#1794: SHA-1, SHA-256, SHA-512, Ed25519, SecureRandom), after
+        // generic: an install's <support>/crypto/lib, else
+        // frameworks/crypto/lib beside the compiler in a source checkout.
+        NSString* cryptoLib = [support stringByAppendingString:@"/crypto/lib"];
+        if (![fmgr fileExistsAtPath:cryptoLib])
+            cryptoLib = [support stringByAppendingString:@"/../../frameworks/crypto/lib"];
+        if ([fmgr fileExistsAtPath:cryptoLib] && ![paths containsObject:cryptoLib])
+            [paths addObject:cryptoLib];
 
         // win64: `#import <kernel32/user32/gdi32>` normally resolves to the mingw
         // sysroot's import libraries, which ALSO makes the linker auto-link them.

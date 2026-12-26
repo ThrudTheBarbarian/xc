@@ -30,7 +30,7 @@ WORK=${TMPDIR:-/tmp}/irwide.$$
 mkdir -p "$WORK"
 trap 'rm -rf "$WORK"' EXIT
 
-INCS=(-I support/generic/lib -I support/$XC_HOST_ARCH/lib -I support/xt6502/lib
+INCS=(-I support/generic/lib -I ../frameworks/crypto/lib -I support/$XC_HOST_ARCH/lib -I support/xt6502/lib
       -I support/arm9/lib -I support/atarist/lib -I support/x86_64/lib
       -I support/win64/lib -I support/win64/selfhost-iface -I support/6502/lib
       -I selfhost/lexer -I selfhost/codegen -I selfhost/asm -I selfhost/link -I selfhost/defs -I selfhost/preproc -I selfhost/parser -I selfhost/sema
