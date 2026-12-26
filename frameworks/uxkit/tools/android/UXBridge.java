@@ -2018,6 +2018,56 @@ class UXMenuButton extends TextView implements View.OnClickListener,
 // rect, when it has a radius, and strokes its edge OVER the content.  Clipping to the outline would
 // not do: a software canvas (a snapshot, View.draw onto a Bitmap) ignores it, and a background is drawn
 // beneath the children, which would cover the edge.
+// A native control cut by the toolkit's clipping views (UXViewTree.setClipsOf; its clip bounds): a press
+// that starts in the part cut away is not the control's.  The whole gesture goes to what lies under that
+// point among the control's siblings (the window's or a scroll document's drawn view, or another control
+// whose clip holds it), as if the control ended at its clip.
+class UXClipTouch implements View.OnTouchListener {
+    private View target;
+    private boolean passing;
+    static final UXClipTouch shared = new UXClipTouch();
+    static void set(View v, boolean on) { v.setOnTouchListener(on ? shared : null); }
+    @Override public boolean onTouch(View v, android.view.MotionEvent e) {
+        if (e.getActionMasked() == android.view.MotionEvent.ACTION_DOWN) {
+            android.graphics.Rect c = v.getClipBounds();
+            passing = c != null && !c.contains((int) e.getX(), (int) e.getY());
+            target = passing ? under(v, e) : null;
+        }
+        if (!passing) return false;
+        if (target != null) {
+            int[] a = new int[2], b = new int[2];
+            v.getLocationOnScreen(a);
+            target.getLocationOnScreen(b);
+            android.view.MotionEvent m = android.view.MotionEvent.obtain(e);
+            m.offsetLocation(a[0] - b[0], a[1] - b[1]);
+            target.dispatchTouchEvent(m);
+            m.recycle();
+        }
+        int act = e.getActionMasked();
+        if (act == android.view.MotionEvent.ACTION_UP || act == android.view.MotionEvent.ACTION_CANCEL) { passing = false; target = null; }
+        return true;
+    }
+    // the topmost sibling under the press, other than v, whose own clip (if any) holds it
+    private static View under(View v, android.view.MotionEvent e) {
+        if (!(v.getParent() instanceof android.view.ViewGroup)) return null;
+        android.view.ViewGroup p = (android.view.ViewGroup) v.getParent();
+        int[] a = new int[2], b = new int[2];
+        v.getLocationOnScreen(a);
+        int sx = a[0] + (int) e.getX(), sy = a[1] + (int) e.getY();
+        for (int i = p.getChildCount() - 1; i >= 0; i--) {
+            View s = p.getChildAt(i);
+            if (s == v || s.getVisibility() != View.VISIBLE) continue;
+            s.getLocationOnScreen(b);
+            int x = sx - b[0], y = sy - b[1];
+            if (x < 0 || y < 0 || x >= s.getWidth() || y >= s.getHeight()) continue;
+            android.graphics.Rect c = s.getClipBounds();
+            if (c != null && !c.contains(x, y)) continue;
+            return s;
+        }
+        return null;
+    }
+}
+
 class UXScroller extends android.widget.ScrollView {
     float radius, edgeW = 1f;
     int edgeRGB = -1;

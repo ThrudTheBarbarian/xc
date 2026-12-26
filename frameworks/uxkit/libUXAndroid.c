@@ -3414,6 +3414,8 @@ void ux_and_set_control_hidden(int handle, int node, int on);
 /* The part of a control its clipping views leave (x, y, w, h in the control, toolkit units; on 0: all of
  * it): View.setClipBounds, so the rest is not drawn.  One cut away whole takes no touches. */
 static unsigned char gClipped[UXA_MAXW][UXA_MAXN], gClipAway[UXA_MAXW][UXA_MAXN];
+static jclass loadAppClass(JNIEnv *env, const char *name);
+static jclass gClipTouchCls;
 void ux_and_set_control_clip(int handle, int node, int x, int y, int w, int h, int on) {
     if (!UX_NODE_OK(handle, node) || !gCtl[handle][node] || (!on && !gClipped[handle][node])) return;
     JNIEnv *env = envNow();
@@ -3426,6 +3428,11 @@ void ux_and_set_control_clip(int handle, int node, int x, int y, int w, int h, i
                               PX(x), PX(y), PX(x + (w > 0 ? w : 0)), PX(y + (h > 0 ? h : 0)));
     }
     (*env)->CallVoidMethod(env, gCtl[handle][node], (*env)->GetMethodID(env, vC, "setClipBounds", "(Landroid/graphics/Rect;)V"), r);
+    /* a press in the part cut away goes to what is under it, not to the control (UXClipTouch) */
+    if (!gClipTouchCls) gClipTouchCls = loadAppClass(env, "UXClipTouch");
+    if (gClipTouchCls)
+        (*env)->CallStaticVoidMethod(env, gClipTouchCls, (*env)->GetStaticMethodID(env, gClipTouchCls, "set", "(Landroid/view/View;Z)V"),
+                                     gCtl[handle][node], (jboolean)(on != 0));
     int away = on && (w <= 0 || h <= 0);
     if (away != gClipAway[handle][node]) {
         gClipAway[handle][node] = (unsigned char)away;
@@ -3433,6 +3440,36 @@ void ux_and_set_control_clip(int handle, int node, int x, int y, int w, int h, i
     }
     if (r) (*env)->DeleteLocalRef(env, r);
     check(env, "set_control_clip");
+}
+/* For tests: a press and its release at (x, y) of a window's content (toolkit units), through the
+ * activity's root view as a finger's would come: what takes it is what the platform's touch dispatch
+ * (and UXClipTouch) gives it to. */
+void ux_and_test_tap_at(int handle, int x, int y) {
+    if (handle <= 0 || handle >= UXA_MAXW || !gWinV[handle] || !gRoot) return;
+    JNIEnv *env = envNow();
+    jclass vC = (*env)->FindClass(env, "android/view/View");
+    jmethodID loc = (*env)->GetMethodID(env, vC, "getLocationOnScreen", "([I)V");
+    jintArray a = (*env)->NewIntArray(env, 2), b = (*env)->NewIntArray(env, 2);
+    (*env)->CallVoidMethod(env, gWinV[handle], loc, a);
+    (*env)->CallVoidMethod(env, gRoot, loc, b);
+    jint wa[2], rb[2];
+    (*env)->GetIntArrayRegion(env, a, 0, 2, wa);
+    (*env)->GetIntArrayRegion(env, b, 0, 2, rb);
+    (*env)->DeleteLocalRef(env, a); (*env)->DeleteLocalRef(env, b);
+    float fx = (float)(wa[0] - rb[0] + PX(x)), fy = (float)(wa[1] - rb[1] + PX(y));
+    jclass meC = (*env)->FindClass(env, "android/view/MotionEvent");
+    jmethodID obtain = (*env)->GetStaticMethodID(env, meC, "obtain", "(JJIFFI)Landroid/view/MotionEvent;");
+    jmethodID recycle = (*env)->GetMethodID(env, meC, "recycle", "()V");
+    jclass sc = (*env)->FindClass(env, "android/os/SystemClock");
+    jlong t = (*env)->CallStaticLongMethod(env, sc, (*env)->GetStaticMethodID(env, sc, "uptimeMillis", "()J"));
+    jmethodID disp = (*env)->GetMethodID(env, vC, "dispatchTouchEvent", "(Landroid/view/MotionEvent;)Z");
+    for (int k = 0; k < 2; k++) {
+        jobject ev = (*env)->CallStaticObjectMethod(env, meC, obtain, t, t + k * 50, (jint)(k == 0 ? 0 /* DOWN */ : 1 /* UP */), fx, fy, (jint)0);
+        (*env)->CallBooleanMethod(env, gRoot, disp, ev);
+        (*env)->CallVoidMethod(env, ev, recycle);
+        (*env)->DeleteLocalRef(env, ev);
+    }
+    check(env, "test_press");
 }
 /* For tests: the clip's rectangle in pixels (w -1: none). */
 void ux_and_test_control_clip(int handle, int node, int *x, int *y, int *w, int *h) {

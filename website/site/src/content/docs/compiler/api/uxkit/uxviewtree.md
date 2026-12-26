@@ -181,14 +181,15 @@ that un-hiding the parent restores the previous state. Use the driver's
 void setClipsOf(u32 i, bool on)
 ```
 
-Object `i` cuts everything under it to its frame: what is drawn there, and the
-platform's own controls. A native control is cut to the meet of the clipping
-objects above it, up to the nearest native scroll view, which cuts and scrolls
-its own document. AppKit and iOS cut it with a layer mask and Android with
-`View.setClipBounds`; on iOS and Android one cut away whole takes no touches.
-GTK cannot cut a single widget, so there a control cut away whole is hidden and
-one cut in part shows whole. Scroll views, tables and fold views set it on the
-objects they need.
+Object `i` cuts everything under it to its frame: what is drawn there, what a
+press can reach, and the platform's own controls. A native control is cut to the
+meet of the clipping objects above it, up to the nearest native scroll view,
+which cuts and scrolls its own document. AppKit and iOS cut it with a layer mask
+and Android with `View.setClipBounds`. A press in the part cut away does not
+reach the control: it goes to what lies under it, as if the control ended at
+its clip. GTK cannot cut a single widget, so there a control cut away whole is
+hidden and one cut in part shows and takes presses whole. Scroll views, tables
+and fold views set it on the objects they need.
 
 ### enabledOf / setEnabledOf
 

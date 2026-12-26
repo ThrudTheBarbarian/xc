@@ -18,6 +18,8 @@ extern void ux_ios_test_call_later(pointer fn, i32 ms);
 extern i32 ux_ios_test_in_scroll_doc(i32 handle, i32 node, i32 scrollNode);
 extern void ux_ios_test_control_clip(i32 handle, i32 node, i32* x, i32* y, i32* w, i32* h);
 
+extern i32 ux_ios_test_hit(i32 handle, i32 x, i32 y);
+
 i32 gFails = 0;
 void ck(u8* what, bool ok)
     {
@@ -25,6 +27,15 @@ void ck(u8* what, bool ok)
     if (!ok)
         {
         gFails = gFails + (i32)1;
+        }
+    }
+
+class Presses : Object
+    {
+    i32 cut;
+    void onCut(UXControl* sender)
+        {
+        cut = cut + (i32)1;
         }
     }
 
@@ -50,6 +61,7 @@ UXButton* gDeep;
 UXButton* gCut;
 UXButton* gGone;
 Rows* gRows;
+Presses* gPresses;
 
 void checks(void)
     {
@@ -73,6 +85,15 @@ void checks(void)
     i32 hh = (i32)0;
     ux_ios_test_control_clip(h, (i32)gCut.index, &x, &y, &w, &hh);
     ck((u8*)"a button half out of its clipping panel is cut at the panel's edge", x == (i32)0 && y == (i32)0 && w == (i32)50 && hh == (i32)28);
+    // a press where the panel cuts the button away is not the button's; one on its visible part is
+    ck((u8*)"a press on the button's visible part reaches it", ux_ios_test_hit(h, (i32)90, (i32)130) == (i32)gCut.index);
+    ck((u8*)"a press on its part cut away does not reach it", ux_ios_test_hit(h, (i32)150, (i32)130) != (i32)gCut.index);
+    UXEvent* pe = new UXEvent();
+    pe.kind = (u8)UXEventMouseDown;
+    pe.x = (i16)150;
+    pe.y = (i16)130;
+    gWin.dispatchMouse(pe); // ...and what the drawn content does with it: the toolkit's hit test too
+    ck((u8*)"...nor does the toolkit give it to the button", gPresses.cut == (i32)0);
     ux_ios_test_control_clip(h, (i32)gGone.index, &x, &y, &w, &hh);
     ck((u8*)"one wholly outside it is cut away", w == (i32)0 || hh == (i32)0);
     ux_ios_test_control_clip(h, (i32)gDeep.index, &x, &y, &w, &hh);
@@ -110,6 +131,8 @@ void testBody(void)
     gWin.tree.setClipsOf(panel.index, true);
     gCut = new UXButton();
     gCut.setTitle((u8*)"Half");
+    gPresses = new Presses();
+    gCut.setAction(&gPresses.onCut);
     panel.addSubview(gCut, UXGeom.make((i16)50, (i16)6, (i16)100, (i16)28));
     gGone = new UXButton();
     gGone.setTitle((u8*)"Out");
