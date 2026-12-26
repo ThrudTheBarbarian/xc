@@ -277,6 +277,7 @@ class DriverOptions
     bool       _runtimeSupport; // --emit-runtime-support: libRuntimeSupport, the same with its standard library (#278)
     bool       _noRuntimeLib; // --no-runtime-lib: compile the runtime's files in, as source
     bool       _portableRpath; // --portable-rpath: no search path into xcc's own install (#1919)
+    bool       _foundationLib; // --foundation-lib: an xc program takes the standard library from libRuntimeSupport (#566)
     bool       _noXcArgs;    // -fno-xc-args: the start code passes every argument through
     // --bundle <dir> (bundles-and-plugins.md §2): the library goes into a
     // signed bundle there; name, version, resources, key and publisher.
@@ -405,6 +406,7 @@ class DriverOptions
         _runtimeSupport = false;
         _noRuntimeLib = false;
         _portableRpath = false;
+        _foundationLib = false;
         _noXcArgs = false;
         _rpathPending = false;
         _ldDirs = new Array();
@@ -497,6 +499,7 @@ class DriverOptions
     bool runtimeSupport(void)       { return _runtimeSupport; }
     bool noRuntimeLib(void)         { return _noRuntimeLib; }
     bool portableRpath(void)        { return _portableRpath; }
+    bool foundationLib(void)        { return _foundationLib; }
     bool noXcArgs(void)             { return _noXcArgs; }
     Array* ldDirs(void)             { return _ldDirs; }
     i32 inlineMax(void)             { return _inlineMax; }
@@ -1091,6 +1094,12 @@ void resolveRuntimeLib(DriverOptions* d)
     if (isWin64(d) && !d.emitLib() && d.compileOnly()) return;
     bool w64Pending = isWin64(d) && !d.emitLib() && !linksXcLibrary(d);
     if (w64Pending) support = false;
+    // An xc program with --foundation-lib takes it too (#566): the standard
+    // library from the prebuilt library, its sources skipped as provided.
+    bool xcFoundation = d.foundationLib() && !d.compileOnly() && !d.emitLib() && !linksXcLibrary(d)
+                        && d.fe().input() != (String*)0 && Languages.forFile(d.fe().input()) == (LanguageRow*)0;
+    if (xcFoundation && !w64Pending) support = true;
+    d.fe().setFoundationLib(xcFoundation && support);
     for (u32 pass = (u32)0; pass < (u32)2; pass = pass + (u32)1) {
     if (pass == (u32)0 && !support) continue;
     for (u32 i = (u32)0; exts != (Array*)0 && i < exts.count(); i = i + (u32)1) {
@@ -1120,7 +1129,7 @@ void resolveRuntimeLib(DriverOptions* d)
         if (w64Pending) { d.fe().setPendingRuntime(file, def); return; }
         d.fe().setRuntimeLibDir(abs);
         d.fe().setRuntimeLibFile(file);
-        if (pass == (u32)0)
+        if (pass == (u32)0 && !xcFoundation)
             d.fe().setNoPlatformPrelude(true);
         d.fe().defs().add((Object*)def);
         return;
@@ -11286,6 +11295,7 @@ enum DriverOptionId = {
     doptEmitRuntimeSupport,
     doptNoRuntimeLib,
     doptPortableRpath,
+    doptFoundationLib,
     doptNoXcArgs,
     doptEmitLib,
     doptLto,
@@ -11427,6 +11437,7 @@ Array* driverOptions(void)
     driverOption((u32)doptEmitRuntimeSupport, (u32)doptkExact, "--emit-runtime-support", (u32)0);
     driverOption((u32)doptNoRuntimeLib, (u32)doptkExact, "--no-runtime-lib", (u32)0);
     driverOption((u32)doptPortableRpath, (u32)doptkExact, "--portable-rpath", (u32)0);
+    driverOption((u32)doptFoundationLib, (u32)doptkExact, "--foundation-lib", (u32)0);
     driverOption((u32)doptNoXcArgs, (u32)doptkExact, "-fno-xc-args", (u32)0);
     driverOption((u32)doptEmitLib, (u32)doptkExact, "--emit-lib", (u32)0);
     driverOption((u32)doptLto, (u32)doptkExact, "-flto", (u32)0);
@@ -11882,6 +11893,9 @@ u32 applyOption(DriverOptions* d, u32 id, String* a, u32 i, u32 argc)
     if (id == (u32)doptPortableRpath) {
         d._portableRpath = true; return (u32)1;
     }
+    if (id == (u32)doptFoundationLib) {
+        d._foundationLib = true; return (u32)1;
+    }
     if (id == (u32)doptNoRuntimeLib) {
         d._noRuntimeLib = true; return (u32)1;
     }
@@ -12328,6 +12342,7 @@ String* driverStateDump(DriverOptions* d)
     stateDumpBool(out, "d._emitRuntime", d._emitRuntime);
     stateDumpBool(out, "d._noRuntimeLib", d._noRuntimeLib);
     stateDumpBool(out, "d._portableRpath", d._portableRpath);
+    stateDumpBool(out, "d._foundationLib", d._foundationLib);
     stateDumpBool(out, "d._noXcArgs", d._noXcArgs);
     stateDumpStr(out, "d._bundleDir", d._bundleDir);
     stateDumpStr(out, "d._bundleName", d._bundleName);

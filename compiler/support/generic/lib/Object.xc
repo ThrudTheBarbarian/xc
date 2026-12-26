@@ -86,6 +86,18 @@ Object* _xtc_class_new(String* name);
 #if ARCH_m68k
 String* _xtc_class_name(Object* o);
 #endif
+#if !ARCH_m68k
+// The class-name root of a program that takes the standard library from a
+// library (--foundation-lib, #566): newInstanceOfClass, running in that
+// library, asks the program's root first, so a class the program defines is
+// found. The program hands it over in a load-time constructor; null
+// otherwise. A callback, as a free function's address is widened to one.
+callback _xtc_class_root Object*(String* name);
+void _xtc_set_class_root(callback f Object*(String* name))
+    {
+    _xtc_class_root = f;
+    }
+#endif
 
 // Does the String `name` spell the C string `lit`? Used by the generated
 // `_xtc_cnew_<hash>` functions.
@@ -190,6 +202,10 @@ class Object<Hashable, Comparable, Codable>
         {
         if (name == (String*)0)
             return (Object*)0;
+#if !ARCH_m68k
+        if (_xtc_class_root)
+            return _xtc_class_root(name);
+#endif
         return _xtc_class_new(name);
         }
 
