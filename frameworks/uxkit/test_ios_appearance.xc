@@ -18,6 +18,7 @@ extern void ux_ios_quit(i32 rc);
 extern void ux_ios_test_watchdog(i32 ms, i32 rc);
 extern void ux_ios_test_call_later(pointer fn, i32 ms);
 extern void ux_ios_test_set_appearance(i32 mode);
+extern i32 ux_ios_test_window_ground(i32 handle);
 extern i32 ux_ios_appearance_is_dark(void);
 
 i32 gFails = 0;
@@ -47,6 +48,7 @@ void afterLight(void)
     {
     ck((u8*)"light: isDarkAppearance is false", !gApp.isDarkAppearance());
     ck((u8*)"...and the notification said dark: false", gW.heard == (i32)2 && !gW.lastDark);
+    ck((u8*)"...and the window's ground is light again, while open", ux_ios_test_window_ground(gWin.handle) > (i32)220);
     // the app's own choice (setAppearance): the window's style follows it
     gApp.setAppearance((i32)2);
     ux_ios_test_call_later((pointer)&afterSetDark, (i32)600);
@@ -65,6 +67,9 @@ void afterDark(void)
     {
     ck((u8*)"dark: the trait change brought the notification, with dark: true", gW.heard == (i32)1 && gW.lastDark);
     ck((u8*)"...and isDarkAppearance says so", gApp.isDarkAppearance());
+    i32 g = ux_ios_test_window_ground(gWin.handle);
+    Stdio.printf("  (the window's ground in dark: %d)\n", g);
+    ck((u8*)"a window's ground is dark in dark mode (the system's background)", g >= (i32)0 && g < (i32)40);
     ux_ios_test_set_appearance((i32)1);
     ux_ios_test_call_later((pointer)&afterLight, (i32)600);
     }

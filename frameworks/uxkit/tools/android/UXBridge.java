@@ -28,6 +28,32 @@ public class UXBridge implements View.OnClickListener, SeekBar.OnSeekBarChangeLi
         AdapterView.OnItemSelectedListener, TextWatcher, TextView.OnEditorActionListener,
         View.OnFocusChangeListener, DialogInterface.OnClickListener, DialogInterface.OnCancelListener,
         View.OnKeyListener {
+    // ---- the appearance: light or dark, as the configuration's night mode says ----
+    // A window's ground and the bridge's own views take their colours from here, and set them again
+    // when the mode changes while the app runs (the activity handles uiMode itself).
+    public static boolean night(Context c) {
+        return (c.getResources().getConfiguration().uiMode & 0x30) == 0x20; // UI_MODE_NIGHT_MASK, _YES
+    }
+    public static int pick(Context c, int light, int dark) { return night(c) ? dark : light; }
+    public static int ground(Context c) { return pick(c, 0xFFFFFFFF, 0xFF121212); }
+    // For tests: the colour a window's ground shows now (0 when it has none of these kinds).
+    public static int testGround(View win) {
+        android.graphics.drawable.Drawable b = win.getBackground();
+        if (b instanceof android.graphics.drawable.ColorDrawable) return ((android.graphics.drawable.ColorDrawable)b).getColor();
+        if (b instanceof android.graphics.drawable.GradientDrawable && android.os.Build.VERSION.SDK_INT >= 24) {
+            android.content.res.ColorStateList c = ((android.graphics.drawable.GradientDrawable)b).getColor();
+            return c != null ? c.getDefaultColor() : 0;
+        }
+        return 0;
+    }
+    // A window's ground again, after a change of mode: a sheet keeps its rounded corners.
+    public static void reground(View win) {
+        int g = ground(win.getContext());
+        android.graphics.drawable.Drawable b = win.getBackground();
+        if (b instanceof android.graphics.drawable.GradientDrawable) ((android.graphics.drawable.GradientDrawable)b).setColor(g);
+        else win.setBackgroundColor(g);
+    }
+
     private final int id;
     public UXBridge(int id) { this.id = id; }
     private static native void nativeFire(int id);
@@ -858,7 +884,7 @@ public class UXBridge implements View.OnClickListener, SeekBar.OnSeekBarChangeLi
         win.setTranslationY(ypx);
         float r = 12 * density;
         android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
-        bg.setColor(0xFFFFFFFF);
+        bg.setColor(UXBridge.ground(win.getContext()));
         bg.setCornerRadii(new float[] { r, r, r, r, 0, 0, 0, 0 });
         win.setBackground(bg);
         win.setClipToOutline(true);
@@ -879,7 +905,7 @@ public class UXBridge implements View.OnClickListener, SeekBar.OnSeekBarChangeLi
         }
         android.graphics.Bitmap b = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888);
         Canvas c = new Canvas(b);
-        c.drawColor(0xFFFFFFFF);
+        c.drawColor(UXBridge.ground(v.getContext()));
         c.translate(-x, -y);
         c.scale(1f / density, 1f / density);
         v.draw(c);
@@ -1390,15 +1416,26 @@ class UXTable extends android.widget.LinearLayout implements AdapterView.OnItemC
     static final int SL_ROW_H = 44;
     static final int INDENT = 16, ARROW = 24;
     static final int ROW_H = 32, HEAD_H = 28;
+    private int palette; // the mode the rows were made for: a change of mode makes them again
+    // A change of night mode while the app runs: the table's ground, its header and its rows take the
+    // other palette.
+    @Override protected void onConfigurationChanged(android.content.res.Configuration cfg) {
+        super.onConfigurationChanged(cfg);
+        palette++;
+        setBackgroundColor(UXBridge.ground(getContext()));
+        header.setBackgroundColor(UXBridge.pick(getContext(), 0xFFF0F0F2, 0xFF1C1C1E));
+        titles();
+        adapter.notifyDataSetChanged();
+    }
     public UXTable(Context c, int id, boolean multi, boolean outline) {
         super(c);
         this.id = id;
         this.outline = outline;
         this.dp = c.getResources().getDisplayMetrics().density;
         setOrientation(VERTICAL);
-        setBackgroundColor(0xFFFFFFFF);
+        setBackgroundColor(UXBridge.ground(c));
         header = new android.widget.LinearLayout(c);
-        header.setBackgroundColor(0xFFF0F0F2);
+        header.setBackgroundColor(UXBridge.pick(c, 0xFFF0F0F2, 0xFF1C1C1E));
         addView(header, new LayoutParams(LayoutParams.MATCH_PARENT, (int)(HEAD_H * dp)));
         list = new android.widget.ListView(c);
         list.setChoiceMode(multi ? android.widget.ListView.CHOICE_MODE_MULTIPLE
@@ -1466,7 +1503,7 @@ class UXTable extends android.widget.LinearLayout implements AdapterView.OnItemC
             if (t != null && !t.isEmpty()) any = true;
             TextView l = new TextView(getContext());
             l.setText(t == null ? "" : t);
-            l.setTextColor(0xFF6E6E73);
+            l.setTextColor(UXBridge.pick(getContext(), 0xFF6E6E73, 0xFF98989D));
             l.setTextSize(13);
             l.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
             l.setGravity(android.view.Gravity.CENTER_VERTICAL);
@@ -1484,18 +1521,20 @@ class UXTable extends android.widget.LinearLayout implements AdapterView.OnItemC
         if (own > 0) rowH = own;
         int kids = n + first + (sl ? 1 : 0); // a source-list row's last child is its badge
         android.widget.LinearLayout v = old instanceof android.widget.LinearLayout
-                && ((android.widget.LinearLayout)old).getChildCount() == kids ? (android.widget.LinearLayout)old : null;
+                && ((android.widget.LinearLayout)old).getChildCount() == kids
+                && Integer.valueOf(palette).equals(old.getTag()) ? (android.widget.LinearLayout)old : null; // a row of the other mode is made again
         if (v == null) {
             v = new android.widget.LinearLayout(getContext());
+            v.setTag(palette);
             v.setMinimumHeight((int)(rowH * dp));
             // the checked row shows as activated (ListView activates a choice-mode row's view)
             android.graphics.drawable.StateListDrawable bg = new android.graphics.drawable.StateListDrawable();
             bg.addState(new int[] { android.R.attr.state_activated },
-                        new android.graphics.drawable.ColorDrawable(0xFFD3E3FD));
+                        new android.graphics.drawable.ColorDrawable(UXBridge.pick(getContext(), 0xFFD3E3FD, 0xFF2B4A7A)));
             v.setBackground(bg);
             if (outline) {
                 TextView a = new TextView(getContext());
-                a.setTextColor(0xFF49454F);
+                a.setTextColor(UXBridge.pick(getContext(), 0xFF49454F, 0xFFCAC4D0));
                 a.setTextSize(18);
                 a.setGravity(android.view.Gravity.CENTER);
                 // the arrow takes its own tap (the row's click is selection); the row it belongs to
@@ -1507,7 +1546,7 @@ class UXTable extends android.widget.LinearLayout implements AdapterView.OnItemC
             }
             for (int c = 0; c < n; c++) {
                 TextView l = new UXCellText(getContext());
-                l.setTextColor(0xFF1C1B1F);
+                l.setTextColor(UXBridge.pick(getContext(), 0xFF1C1B1F, 0xFFE6E1E5));
                 l.setTextSize(15);
                 l.setSingleLine(true);
                 l.setGravity(android.view.Gravity.CENTER_VERTICAL);
@@ -1517,7 +1556,7 @@ class UXTable extends android.widget.LinearLayout implements AdapterView.OnItemC
             }
             if (sl) {
                 TextView b = new TextView(getContext());
-                b.setTextColor(0xFF6E6E73);
+                b.setTextColor(UXBridge.pick(getContext(), 0xFF6E6E73, 0xFF98989D));
                 b.setTextSize(15);
                 b.setGravity(android.view.Gravity.CENTER_VERTICAL | android.view.Gravity.END);
                 b.setPadding(0, 0, (int)(16 * dp), 0);
@@ -1529,7 +1568,7 @@ class UXTable extends android.widget.LinearLayout implements AdapterView.OnItemC
             TextView title = (TextView)v.getChildAt(first);
             title.setTextSize(group ? 13 : 17);
             title.setTypeface(group ? android.graphics.Typeface.DEFAULT_BOLD : android.graphics.Typeface.DEFAULT);
-            title.setTextColor(group ? 0xFF6E6E73 : 0xFF1C1B1F);
+            title.setTextColor(group ? UXBridge.pick(getContext(), 0xFF6E6E73, 0xFF98989D) : UXBridge.pick(getContext(), 0xFF1C1B1F, 0xFFE6E1E5));
             String icon = group ? null : nativeIcon(id, r);
             int res = icon == null || icon.isEmpty() ? 0 : getResources().getIdentifier(icon, "drawable", "android");
             if (res != 0) {
@@ -1543,7 +1582,7 @@ class UXTable extends android.widget.LinearLayout implements AdapterView.OnItemC
             }
             String badge = group ? null : nativeBadge(id, r);
             ((TextView)v.getChildAt(kids - 1)).setText(badge == null ? "" : badge);
-            setBackgroundColor(0xFFF2F2F7);
+            setBackgroundColor(UXBridge.pick(getContext(), 0xFFF2F2F7, 0xFF1C1C1E));
         }
         if (outline) {
             int disc = nativeDisclosure(id, r);

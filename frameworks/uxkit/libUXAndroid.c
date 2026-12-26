@@ -120,6 +120,25 @@ static int check(JNIEnv *env, const char *what) {
 /* windows: child FrameLayouts inside one root FrameLayout (content view) */
 static jobject gRoot;                     /* global ref */
 static jobject gWinV[UXA_MAXW];           /* global refs, per-window FrameLayout */
+int ux_and_appearance_is_dark(void);
+/* A window's ground: the light palette's white, or the dark one's, as the night mode says (the same
+   colours as the bridge's UXBridge.ground).  Set again when the mode changes (onConfigChanged). */
+static jint and_ground(void) { return ux_and_appearance_is_dark() ? (jint)0xFF121212 : (jint)0xFFFFFFFF; }
+static int apiLevel(void);
+/* The status bar's icons, dark on the light palette and light on the dark one (API 30+). */
+static void and_status_icons(JNIEnv *env) {
+    if (apiLevel() < 30 || !gActivity) return;
+    jclass aC = (*env)->GetObjectClass(env, gActivity);
+    jobject w = (*env)->CallObjectMethod(env, gActivity, (*env)->GetMethodID(env, aC, "getWindow", "()Landroid/view/Window;"));
+    jclass wC = (*env)->GetObjectClass(env, w);
+    jobject ic = (*env)->CallObjectMethod(env, w, (*env)->GetMethodID(env, wC, "getInsetsController", "()Landroid/view/WindowInsetsController;"));
+    if (ic) {
+        jclass icC = (*env)->GetObjectClass(env, ic);
+        (*env)->CallVoidMethod(env, ic, (*env)->GetMethodID(env, icC, "setSystemBarsAppearance", "(II)V"),
+                               (jint)(ux_and_appearance_is_dark() ? 0 : 8), (jint)8); /* APPEARANCE_LIGHT_STATUS_BARS */
+    }
+    check(env, "status bar icons");
+}
 static jobject gCtl[UXA_MAXW][UXA_MAXN];        /* global refs, per-node widget */
 static jobject gAccDraw[UXA_MAXW];        /* global refs, the window's draw view (its accessibility items; the camera view repaints it) */
 /* Native scroll containers (UXScrollView): a ScrollView over a FrameLayout document whose draw view
@@ -1626,26 +1645,16 @@ int ux_and_window_create(int x, int y, int w, int h) {
             (*env)->CallVoidMethod(env, ab, (*env)->GetMethodID(env, abC, "hide", "()V"));
         }
         check(env, "hide action bar");
-        /* UXKit's palette is light, so the status bar's icons must be dark (API 30+) */
-        if (apiLevel() >= 30) {
-            jmethodID getWin = (*env)->GetMethodID(env, aC, "getWindow", "()Landroid/view/Window;");
-            jobject w = (*env)->CallObjectMethod(env, gActivity, getWin);
-            jclass wC = (*env)->GetObjectClass(env, w);
-            jobject ic = (*env)->CallObjectMethod(env, w, (*env)->GetMethodID(env, wC, "getInsetsController", "()Landroid/view/WindowInsetsController;"));
-            if (ic) {
-                jclass icC = (*env)->GetObjectClass(env, ic);
-                (*env)->CallVoidMethod(env, ic, (*env)->GetMethodID(env, icC, "setSystemBarsAppearance", "(II)V"), 8, 8); /* APPEARANCE_LIGHT_STATUS_BARS */
-            }
-            check(env, "light status bar");
-        }
+        /* the status bar's icons: dark on the light palette, light on the dark one (API 30+) */
+        and_status_icons(env);
         gRootAttached = 1;
     }
     and_reset_slot(env, hh); /* nothing of a previous window in this slot reaches the new one */
     jobject win = (*env)->NewObject(env, gFrameCls, gFrameInit, gActivity);
-    /* a window is white, as on iOS (and as UXKit's light palette assumes): left transparent, the
-     * theme's grey showed through every view that does not fill itself */
+    /* a window has the system's ground, as on iOS: white, or dark in night mode (left transparent,
+     * the theme's grey showed through every view that does not fill itself) */
     (*env)->CallVoidMethod(env, win, (*env)->GetMethodID(env, gViewCls, "setBackgroundColor", "(I)V"),
-                           (jint)0xFFFFFFFF);
+                           and_ground());
     (*env)->CallVoidMethod(env, gRoot, gAddView, win, PX(w), PX(h));
     /* the menu button stays above every window */
     if (gMenuBtn) (*env)->CallVoidMethod(env, gMenuBtn, (*env)->GetMethodID(env, gViewCls, "bringToFront", "()V"));
@@ -2762,6 +2771,16 @@ int ux_and_test_label_size_dp(int handle, int node) {
     jfloat d = (*env)->GetFloatField(env, dm, (*env)->GetFieldID(env, (*env)->GetObjectClass(env, dm), "density", "F"));
     check(env, "test_label_size");
     return d > 0 ? (int)(px / d + 0.5f) : -1;
+}
+/* For tests: a window's ground now, as a luma 0..255 (-1 no window). */
+int ux_and_test_window_ground(int handle) {
+    if (handle <= 0 || handle >= UXA_MAXW || !gWinV[handle]) return -1;
+    JNIEnv *env = envNow();
+    jmethodID m = (*env)->GetStaticMethodID(env, gBridgeCls, "testGround", "(Landroid/view/View;)I");
+    jint c = m ? (*env)->CallStaticIntMethod(env, gBridgeCls, m, gWinV[handle]) : 0;
+    check(env, "test_window_ground");
+    int r = (c >> 16) & 255, g = (c >> 8) & 255, b = c & 255;
+    return (int)(0.299 * r + 0.587 * g + 0.114 * b + 0.5);
 }
 /* Read back for a gate: the most lines it shows (1 single-line), and its text size in sp. */
 int ux_and_label_max_lines(int handle, int node) {
@@ -4010,7 +4029,7 @@ void ux_and_render(int handle) {
      * (the renderInContext analogue).  Just-created views have no layout
      * pass behind them yet, so run one by hand before drawing. */
     jmethodID white = (*env)->GetMethodID(env, gCanvasCls, "drawColor", "(I)V");
-    (*env)->CallVoidMethod(env, canvas, white, (jint)0xFFFFFFFF);
+    (*env)->CallVoidMethod(env, canvas, white, and_ground());
     jmethodID measure = (*env)->GetMethodID(env, gViewCls, "measure", "(II)V");
     jmethodID layout  = (*env)->GetMethodID(env, gViewCls, "layout", "(IIII)V");
     jmethodID draw    = (*env)->GetMethodID(env, gViewCls, "draw", "(Landroid/graphics/Canvas;)V");
@@ -4218,7 +4237,7 @@ static void andRenderViewToShot(JNIEnv *env, jobject view) {
     gShotBmp = (*env)->NewGlobalRef(env, bmp);
     jobject canvas = (*env)->NewObject(env, gCanvasCls, gCanvasInitBmp, bmp);
     jmethodID white = (*env)->GetMethodID(env, gCanvasCls, "drawColor", "(I)V");
-    (*env)->CallVoidMethod(env, canvas, white, (jint)0xFFFFFFFF);
+    (*env)->CallVoidMethod(env, canvas, white, and_ground());
     jmethodID jump = (*env)->GetMethodID(env, gViewCls, "jumpDrawablesToCurrentState", "()V");
     (*env)->CallVoidMethod(env, view, jump);
     jmethodID draw = (*env)->GetMethodID(env, gViewCls, "draw", "(Landroid/graphics/Canvas;)V");
@@ -5778,6 +5797,16 @@ void ux_and_set_app_appearance(int mode) {
 }
 static void onConfigChanged(ANativeActivity *activity) {
     if (g_glueConfigChanged) g_glueConfigChanged(activity);
+    /* a change of night mode: every window's ground and the status bar's icons follow (the bridge's own
+       views follow in their onConfigurationChanged) */
+    if (gRootAttached) {
+        JNIEnv *env = envNow();
+        jmethodID rg = (*env)->GetStaticMethodID(env, gBridgeCls, "reground", "(Landroid/view/View;)V");
+        for (int i = 1; rg && i < UXA_MAXW; i++)
+            if (gWinV[i]) (*env)->CallStaticVoidMethod(env, gBridgeCls, rg, gWinV[i]);
+        and_status_icons(env);
+        check(env, "reground");
+    }
     /* a rotation (or any size change) reaches here, not a new activity, once the manifest lists it:
      * the windows follow the new screen */
     if (gRootAttached) {

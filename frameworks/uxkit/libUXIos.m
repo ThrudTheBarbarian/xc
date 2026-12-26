@@ -505,6 +505,17 @@ void ux_ios_set_app_appearance(int mode)
     {
     gWindow.overrideUserInterfaceStyle = mode == 2 ? UIUserInterfaceStyleDark : mode == 1 ? UIUserInterfaceStyleLight : UIUserInterfaceStyleUnspecified;
     }
+/* For tests: a window's ground as it shows now (its colour resolved in its own appearance), as a luma
+   0..255; -1 for no window. */
+int ux_ios_test_window_ground(int handle)
+    {
+    if (handle <= 0 || handle >= UXIOS_MAXW || !gWin[handle]) return -1;
+    UIView* v = gWin[handle];
+    UIColor* c = [v.backgroundColor resolvedColorWithTraitCollection:v.traitCollection];
+    CGFloat r = 0, g = 0, b = 0, a = 0;
+    if (![c getRed:&r green:&g blue:&b alpha:&a]) return -1;
+    return (int)((0.299 * r + 0.587 * g + 0.114 * b) * 255.0 + 0.5);
+    }
 /* For tests: the window's own style (0: the system's, 1: light, 2: dark); the system's is left alone. */
 void ux_ios_test_set_appearance(int mode)
     {
@@ -723,7 +734,7 @@ int ux_ios_window_create(int x, int y, int w, int h)
         }
     uxIosResetSlot(hh); // nothing of a previous window in this slot reaches the new one
     UIView* v = [[UXWinView alloc] initWithFrame:CGRectMake(x, y, w, h)];
-    v.backgroundColor = UIColor.whiteColor;
+    v.backgroundColor = UIColor.systemBackgroundColor; /* the system's ground: dark in dark mode, and it follows a change */
     UXDrawView* d = [[UXDrawView alloc] initWithFrame:v.bounds];
     d.handle = hh;
     d.opaque = NO;
@@ -1225,7 +1236,8 @@ int ux_ios_window_snapshot(int handle, int x, int y, int w, int h, uint32_t* out
         CGColorSpaceRelease(cs);
         if (ctx)
             {
-            UIColor* bg = v.window.backgroundColor ?: (v.backgroundColor ?: [UIColor whiteColor]);
+            UIColor* bg = v.window.backgroundColor ?: (v.backgroundColor ?: UIColor.systemBackgroundColor);
+            bg = [bg resolvedColorWithTraitCollection:v.traitCollection]; /* the picture in the mode the view shows */
             CGContextSetFillColorWithColor(ctx, bg.CGColor);
             CGContextFillRect(ctx, CGRectMake(0, 0, w, h));
             /* UIKit draws y-down: flip the bitmap context, then shift the region to its origin */
