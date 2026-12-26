@@ -1310,38 +1310,6 @@ class M68k
             }
         String* name = callee.name();
         u32 argc = n.ops().count() >= (u32)2 ? n.ops().count() - (u32)2 : (u32)0;
-        String* resPte = n.res() == (IRValue*)0 ? (String*)0 : pointeeOf(n.res().ty());
-
-        // The allocators take an element SIZE computed with the IR's 2-byte
-        // pointers, which is too small here: a single `new T` would
-        // under-allocate and the initialiser's wider field stores would run
-        // into the next heap object. Override it with the m68k-native size.
-        // Only for the compiler's own instance allocation, whose result is a
-        // class instance (an aggregate): a library's call of the runtime
-        // (Memory._secretNew, #1605) passes the stride it means. As the
-        // reference.
-        if (name.equals(String.withCString("_xtc_alloc")) && argc == (u32)3 && resPte != (String*)0
-            && resPte.hasPrefix(String.withCString("Agg(")))
-            {
-            loadOperand((IROperand*)n.ops().get((u32)3), String.withCString("d0"));
-            _out.appendCString("\tmove.l\td0,-(sp)\n"); // deallocPtr
-            _out.appendFormat("\tmove.l\t#%lu,-(sp)\n", fieldWidth(resPte));
-            loadOperand((IROperand*)n.ops().get((u32)1), String.withCString("d0"));
-            _out.appendCString("\tmove.l\td0,-(sp)\n"); // count
-            _out.appendFormat("\tjsr\t%s\n\tlea\t12(sp),sp\n", m68kSym(name).cString());
-            captureScalarResult(n);
-            return;
-            }
-        if (name.hasPrefix(String.withCString("_xtc_new_")) && argc == (u32)2 && resPte != (String*)0)
-            {
-            _out.appendFormat("\tmove.l\t#%lu,-(sp)\n", fieldWidth(resPte));
-            loadOperand((IROperand*)n.ops().get((u32)1), String.withCString("d0"));
-            _out.appendCString("\tmove.l\td0,-(sp)\n"); // count
-            _out.appendFormat("\tjsr\t%s\n\tlea\t8(sp),sp\n", m68kSym(name).cString());
-            captureScalarResult(n);
-            return;
-            }
-
         bool aggRet = n.res() != (IRValue*)0 && isAggTy(n.res().ty());
         u32 popBytes = pushSret(n);
         popBytes = popBytes + pushArgs(n, (u32)1, argc);

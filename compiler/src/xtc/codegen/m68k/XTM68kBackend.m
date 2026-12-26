@@ -4350,44 +4350,6 @@ static NSString* m68kRefusePredicate(int p, NSString* dflt)
                               ? [mod symbolForId:callee.symbolId]
                               : nil;
         NSUInteger argc = insn.operands.count >= 2 ? insn.operands.count - 2 : 0;
-        // _xtc_alloc(count, stride, deallocPtr): the IR's `stride` is the shared
-        // 2-byte-pointer (Atari) instance size — too small for m68k's 4-byte
-        // pointers, so a single `new T` would under-allocate and the init's
-        // wider field stores would overflow into the next heap object. Override
-        // the stride with the m68k-native instance size (the same fix the
-        // per-class `_xtc_new_<T>` path below applies). deallocPtr/count pass
-        // through. Push reverse (deallocPtr, size, count) → count at 4(sp).
-        // Only for the compiler's own instance allocation, whose result is a
-        // class instance (an aggregate): a library's call of the runtime
-        // (Memory._secretNew, #1605) passes the stride it means. As the port.
-        if (sym && [sym.name isEqualToString:@"_xtc_alloc"] && argc == 3 && insn.result.type.pointeeType &&
-            insn.result.type.pointeeType.kind == XTIRTypeKindAgg)
-            {
-            NSUInteger sz = [self m68kFieldWidth:insn.result.type.pointeeType];
-            [self loadOperand:insn.operands[3] intoReg:@"d0" slots:slots into:out];
-            [out appendString:@"\tmove.l\td0,-(sp)\n"];                      // deallocPtr
-            [out appendFormat:@"\tmove.l\t#%lu,-(sp)\n", (unsigned long)sz]; // native size
-            [self loadOperand:insn.operands[1] intoReg:@"d0" slots:slots into:out];
-            [out appendString:@"\tmove.l\td0,-(sp)\n"]; // count
-            [out appendFormat:@"\tjsr\t%@\n\tlea\t12(sp),sp\n", m68kSym(sym.name)];
-            if (insn.result && insn.result.type.kind != XTIRTypeKindMemory)
-                [self storeReg:@"d0" toResult:insn.result slots:slots into:out];
-            break;
-            }
-        // _xtc_new_<T>(count, size): the IR's `size` uses 2-byte pointers;
-        // override it with the m68k element size (4-byte pointers) — for
-        // class instances (Agg) and primitive/pointer arrays alike.
-        if (sym && [sym.name hasPrefix:@"_xtc_new_"] && argc == 2 && insn.result.type.pointeeType)
-            {
-            NSUInteger sz = [self m68kFieldWidth:insn.result.type.pointeeType];
-            [out appendFormat:@"\tmove.l\t#%lu,-(sp)\n", (unsigned long)sz]; // size
-            [self loadOperand:insn.operands[1] intoReg:@"d0" slots:slots into:out];
-            [out appendString:@"\tmove.l\td0,-(sp)\n"]; // count
-            [out appendFormat:@"\tjsr\t%@\n\tlea\t8(sp),sp\n", m68kSym(sym.name)];
-            if (insn.result && insn.result.type.kind != XTIRTypeKindMemory)
-                [self storeReg:@"d0" toResult:insn.result slots:slots into:out];
-            break;
-            }
         // Aggregate return value uses an sret buffer: pass the address of the
         // result's frame slot as a hidden trailing arg; the callee copies the
         // whole aggregate there (D0:D1 can't hold a struct > 8 bytes).
