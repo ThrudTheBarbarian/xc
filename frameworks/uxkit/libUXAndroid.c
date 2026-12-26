@@ -211,17 +211,21 @@ static void alertFinish(JNIEnv *env, int neutralIdx);   /* the modal alert, belo
 static void alertAuto(JNIEnv *env, int shot);
 #define UXA_ALERT_ID 0x7F7F
 static int gAlertCancelIdx;
+#define UXA_CHOICE_ID 0x7F7E                             /* UXChoiceSheet's dialog (below) */
+static void choiceAnswer(JNIEnv *env, int chosen, int closeIt);
 static void navUserBack(JNIEnv *env, int navId);       /* the navigation bar, below */
 #define UXA_NAV_ID_BASE 0x7E000                          /* a toolbar's Up: base + navId */
 static void n_fire(JNIEnv *env, jclass c, jint id) {
     (void)c;
     if (id == UXA_ALERT_ID) { alertFinish(env, gAlertCancelIdx); return; }   /* dialog cancelled */
+    if (id == UXA_CHOICE_ID) { choiceAnswer(env, -1, 0); return; }          /* back, a tap outside */
     if (id >= UXA_NAV_ID_BASE && id < UXA_NAV_ID_BASE + 0x1000) { navUserBack(env, id - UXA_NAV_ID_BASE); return; }
     (void)env;
     if (gFire) gFire(UXA_ID_H(id), UXA_ID_N(id));
 }
 static void n_value(JNIEnv *env, jclass c, jint id, jint value) {
     (void)c;
+    if (id == UXA_CHOICE_ID) { choiceAnswer(env, value >= 0 ? value : -1, 1); return; }   /* a row, or Cancel (-2) */
     if (id == UXA_ALERT_ID) {
         /* which: -1 positive, -2 negative, -3 neutral -> the neutral 1-based index */
         int idx = gAlertCancelIdx;
@@ -2781,6 +2785,128 @@ int ux_and_test_window_ground(int handle) {
     check(env, "test_window_ground");
     int r = (c >> 16) & 255, g = (c >> 8) & 255, b = c & 255;
     return (int)(0.299 * r + 0.587 * g + 0.114 * b + 0.5);
+}
+/* ── UXChoiceSheet: a list of choices at the foot of the screen (an AlertDialog with its rows, Cancel,
+ * gravity BOTTOM), not modal.  The title and the text head it in two lines; a destructive choice is in
+ * the error red; the selected one, when there is one, shows its radio ticked.  The answer goes to the
+ * toolkit through the hook (the choice, -1 Cancel / back / outside); ux_and_choice_dismiss closes it. */
+typedef void (*ux_choice_fn)(int chosen);
+static ux_choice_fn gChoiceHook;
+static jobject gChoiceDialog;
+static char gChoiceDesc[2048];
+void ux_and_set_choice_hook(void *fn) { gChoiceHook = (ux_choice_fn)fn; }
+static void choiceClose(JNIEnv *env) {
+    if (!gChoiceDialog) return;
+    jobject d = gChoiceDialog;
+    gChoiceDialog = NULL;
+    jclass dc = (*env)->FindClass(env, "android/app/Dialog");
+    (*env)->CallVoidMethod(env, d, (*env)->GetMethodID(env, dc, "dismiss", "()V"));
+    (*env)->DeleteGlobalRef(env, d);
+    check(env, "choice_close");
+}
+static void choiceAnswer(JNIEnv *env, int chosen, int closeIt) {
+    if (!gChoiceDialog) return;           /* answered already, or closed by the program */
+    if (closeIt) choiceClose(env);        /* a row of a single-choice list does not close it */
+    else { (*env)->DeleteGlobalRef(env, gChoiceDialog); gChoiceDialog = NULL; }
+    if (gChoiceHook) gChoiceHook(chosen);
+}
+int ux_and_choice_show(int handle, int x, int y, int w, int h, const char *title, const char *text,
+                       const char **titles, const int *flags, int n, const char *cancel) {
+    (void)handle; (void)x; (void)y; (void)w; (void)h;
+    JNIEnv *env = envNow();
+    if (!env || !gActivity) return 0;
+    choiceClose(env);
+    jclass bldCls = (*env)->FindClass(env, "android/app/AlertDialog$Builder");
+    jobject bld = (*env)->NewObject(env, bldCls, (*env)->GetMethodID(env, bldCls, "<init>", "(Landroid/content/Context;)V"), gActivity);
+    jobject br = (*env)->NewObject(env, gBridgeCls, gBridgeInit, UXA_CHOICE_ID);
+    /* the head: the title (bold) and the text, as a view of its own (a message would hide the rows) */
+    snprintf(gChoiceDesc, sizeof gChoiceDesc, "%s|%s", title ? title : "", text ? text : "");
+    if ((title && title[0]) || (text && text[0])) {
+        jclass tvc = (*env)->FindClass(env, "android/widget/TextView");
+        jobject tv = (*env)->NewObject(env, tvc, (*env)->GetMethodID(env, tvc, "<init>", "(Landroid/content/Context;)V"), gActivity);
+        char head[600];
+        snprintf(head, sizeof head, "%s%s%s", title ? title : "", (title && title[0] && text && text[0]) ? "\n" : "", text ? text : "");
+        jstring jh = (*env)->NewStringUTF(env, head);
+        (*env)->CallVoidMethod(env, tv, (*env)->GetMethodID(env, tvc, "setText", "(Ljava/lang/CharSequence;)V"), jh);
+        (*env)->CallVoidMethod(env, tv, (*env)->GetMethodID(env, tvc, "setMaxLines", "(I)V"), (jint)4);
+        jclass ttc = (*env)->FindClass(env, "android/text/TextUtils$TruncateAt");
+        jobject end = (*env)->GetStaticObjectField(env, ttc, (*env)->GetStaticFieldID(env, ttc, "END", "Landroid/text/TextUtils$TruncateAt;"));
+        (*env)->CallVoidMethod(env, tv, (*env)->GetMethodID(env, tvc, "setEllipsize", "(Landroid/text/TextUtils$TruncateAt;)V"), end);
+        jclass vc = (*env)->FindClass(env, "android/view/View");
+        (*env)->CallVoidMethod(env, tv, (*env)->GetMethodID(env, vc, "setPadding", "(IIII)V"), (jint)56, (jint)40, (jint)56, (jint)16);
+        (*env)->CallVoidMethod(env, tv, (*env)->GetMethodID(env, tvc, "setTextSize", "(IF)V"), (jint)1, (jfloat)15.0f);
+        (*env)->CallObjectMethod(env, bld, (*env)->GetMethodID(env, bldCls, "setCustomTitle", "(Landroid/view/View;)Landroid/app/AlertDialog$Builder;"), tv);
+    }
+    /* the rows: plain text (setText takes no markup), a destructive one in red */
+    jclass csc = (*env)->FindClass(env, "java/lang/CharSequence");
+    jobjectArray items = (*env)->NewObjectArray(env, n, csc, NULL);
+    jclass ssc = (*env)->FindClass(env, "android/text/SpannableString");
+    jmethodID ssInit = (*env)->GetMethodID(env, ssc, "<init>", "(Ljava/lang/CharSequence;)V");
+    jmethodID setSpan = (*env)->GetMethodID(env, ssc, "setSpan", "(Ljava/lang/Object;III)V");
+    jclass fcs = (*env)->FindClass(env, "android/text/style/ForegroundColorSpan");
+    jmethodID fcsInit = (*env)->GetMethodID(env, fcs, "<init>", "(I)V");
+    int selected = -1;
+    for (int i = 0; i < n; i++) {
+        const char *t = titles[i] ? titles[i] : "";
+        jstring js = (*env)->NewStringUTF(env, t);
+        jobject row = js;
+        if (flags[i] & 1) {
+            row = (*env)->NewObject(env, ssc, ssInit, js);
+            jobject span = (*env)->NewObject(env, fcs, fcsInit, (jint)0xFFB3261E); /* Material's error red */
+            (*env)->CallVoidMethod(env, row, setSpan, span, (jint)0, (jint)(*env)->GetStringLength(env, js), (jint)33);
+        }
+        if (flags[i] & 2) selected = i;
+        (*env)->SetObjectArrayElement(env, items, i, row);
+        size_t at = strlen(gChoiceDesc);
+        snprintf(gChoiceDesc + at, sizeof gChoiceDesc - at, "|%s%s%s", (flags[i] & 2) ? "*" : "", t, (flags[i] & 1) ? "!" : "");
+    }
+    jclass dil = (*env)->FindClass(env, "android/content/DialogInterface$OnClickListener");
+    (void)dil;
+    if (selected >= 0)
+        (*env)->CallObjectMethod(env, bld, (*env)->GetMethodID(env, bldCls, "setSingleChoiceItems",
+            "([Ljava/lang/CharSequence;ILandroid/content/DialogInterface$OnClickListener;)Landroid/app/AlertDialog$Builder;"), items, (jint)selected, br);
+    else
+        (*env)->CallObjectMethod(env, bld, (*env)->GetMethodID(env, bldCls, "setItems",
+            "([Ljava/lang/CharSequence;Landroid/content/DialogInterface$OnClickListener;)Landroid/app/AlertDialog$Builder;"), items, br);
+    const char *c = cancel && cancel[0] ? cancel : "Cancel";
+    jstring jc = (*env)->NewStringUTF(env, c);
+    (*env)->CallObjectMethod(env, bld, (*env)->GetMethodID(env, bldCls, "setNegativeButton",
+        "(Ljava/lang/CharSequence;Landroid/content/DialogInterface$OnClickListener;)Landroid/app/AlertDialog$Builder;"), jc, br);
+    (*env)->CallObjectMethod(env, bld, (*env)->GetMethodID(env, bldCls, "setOnCancelListener",
+        "(Landroid/content/DialogInterface$OnCancelListener;)Landroid/app/AlertDialog$Builder;"), br);
+    size_t at = strlen(gChoiceDesc);
+    snprintf(gChoiceDesc + at, sizeof gChoiceDesc - at, "|(%s)", c);
+    jobject dlg = (*env)->CallObjectMethod(env, bld, (*env)->GetMethodID(env, bldCls, "create", "()Landroid/app/AlertDialog;"));
+    jclass dc = (*env)->FindClass(env, "android/app/Dialog");
+    jobject win = (*env)->CallObjectMethod(env, dlg, (*env)->GetMethodID(env, dc, "getWindow", "()Landroid/view/Window;"));
+    if (win) {
+        jclass wc = (*env)->FindClass(env, "android/view/Window");
+        (*env)->CallVoidMethod(env, win, (*env)->GetMethodID(env, wc, "setGravity", "(I)V"), (jint)0x50 /* BOTTOM */);
+    }
+    (*env)->CallVoidMethod(env, dlg, (*env)->GetMethodID(env, dc, "show", "()V"));
+    if (!check(env, "choice_show")) return 0; /* check: 1 when no exception was raised */
+    gChoiceDialog = (*env)->NewGlobalRef(env, dlg);
+    return 1;
+}
+void ux_and_choice_dismiss(void) { JNIEnv *env = envNow(); if (env) choiceClose(env); }
+int ux_and_choice_is_up(void) { return gChoiceDialog ? 1 : 0; }
+/* For tests: what the sheet shows: "title|text|*selected|choice!|...|(cancel)" ("!" destructive). */
+const char *ux_and_test_choice_desc(void) { return gChoiceDialog ? gChoiceDesc : ""; }
+/* For tests: press row i (or Cancel at -1) of the shown sheet, as a tap on it does. */
+void ux_and_test_choice_press(int i) {
+    JNIEnv *env = envNow();
+    if (!env || !gChoiceDialog) return;
+    jclass dc = (*env)->FindClass(env, "android/app/AlertDialog");
+    if (i < 0) {
+        jobject b = (*env)->CallObjectMethod(env, gChoiceDialog, (*env)->GetMethodID(env, dc, "getButton", "(I)Landroid/widget/Button;"), (jint)-2);
+        jclass vc = (*env)->FindClass(env, "android/view/View");
+        if (b) (*env)->CallBooleanMethod(env, b, (*env)->GetMethodID(env, vc, "performClick", "()Z"));
+    } else {
+        jobject lv = (*env)->CallObjectMethod(env, gChoiceDialog, (*env)->GetMethodID(env, dc, "getListView", "()Landroid/widget/ListView;"));
+        jclass avc = (*env)->FindClass(env, "android/widget/AdapterView");
+        if (lv) (*env)->CallBooleanMethod(env, lv, (*env)->GetMethodID(env, avc, "performItemClick", "(Landroid/view/View;IJ)Z"), (jobject)NULL, (jint)i, (jlong)i);
+    }
+    check(env, "test_choice_press");
 }
 /* Read back for a gate: the most lines it shows (1 single-line), and its text size in sp. */
 int ux_and_label_max_lines(int handle, int node) {

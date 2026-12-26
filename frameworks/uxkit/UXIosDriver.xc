@@ -28,6 +28,7 @@
 #import "UXIosGraphics.xc"
 #import "UXEvent.xc"
 #import "UXControl.xc"
+#import "UXChoiceSheet.xc" // uxChoiceSheetPressed: the action sheet answers through it
 #import "UXSlider.xc"           // native UISlider overlay reads/writes this widget's value
 #import "UXStepper.xc"          // native UIStepper overlay
 #import "UXPopUpButton.xc"      // native UIButton+UIMenu pull-down
@@ -150,6 +151,10 @@ i32 ux_ios_quiet_button_natural_width(u8* text);
 void ux_ios_make_label(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h, u8* text);
 void ux_ios_set_label_style(i32 handle, i32 node, i32 wraps, i32 style); // UXLabel.setWraps / setTextStyle
 i32 ux_ios_label_text_size(i32 style);                                     // the size it draws a style in
+void ux_ios_set_choice_hook(pointer fn);                                   // UXChoiceSheet: the answer
+i32 ux_ios_choice_show(i32 handle, i32 x, i32 y, i32 w, i32 h, u8* title, u8* text, pointer titles, pointer flags, i32 n, u8* cancel);
+void ux_ios_choice_dismiss(void);
+i32 ux_ios_choice_is_up(void);
 void ux_ios_set_control_align(i32 handle, i32 node, i32 a);                // a label's / field's alignment
 void ux_ios_set_control_frame(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h);
 void ux_ios_set_control_enabled(i32 handle, i32 node, i32 on);
@@ -1015,6 +1020,7 @@ class UXIosDriver : Object<UXViewDriver>
             gIosGfx = new UXIosGraphics();
             gUXPixelsGone = &ux_ios_pixels_gone;
             ux_ios_set_control_fire((pointer)&uxIosFireControl);
+            ux_ios_set_choice_hook((pointer)&uxChoiceSheetPressed);
             ux_ios_appearance_watch((pointer)&uxAppearanceChanged); // light <-> dark
             ux_ios_motion_watch((pointer)&uxReducedMotionChanged);  // Reduce Motion on or off
             ux_ios_keyboard_watch((pointer)&uxKeyboardChanged);     // the on-screen keyboard: its height, room for it
@@ -1134,6 +1140,19 @@ class UXIosDriver : Object<UXViewDriver>
         }
 
     // the size the native label draws a text style in (UXLabel.textSize measures with it)
+    // UXChoiceSheet: the action sheet (a popover at the anchor on an iPad)
+    i32 choiceSheetShow(i32 handle, i32 x, i32 y, i32 w, i32 h, u8* title, u8* text, pointer titles, pointer flags, i32 n, u8* cancel)
+        {
+        return ux_ios_choice_show(handle, x, y, w, h, title, text, titles, flags, n, cancel);
+        }
+    void choiceSheetDismiss(void)
+        {
+        ux_ios_choice_dismiss();
+        }
+    i32 choiceSheetIsUp(void)
+        {
+        return ux_ios_choice_is_up();
+        }
     i32 labelTextSize(i32 style)
         {
         return ux_ios_label_text_size(style);

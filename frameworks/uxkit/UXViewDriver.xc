@@ -1480,6 +1480,15 @@ protocol UXViewDriver
     // backends.  Selection walks the §1 fallback chain, so an rsc file with only a
     // desktop layout still runs everywhere.
     i32 formFactorClass(void);
+    // The platform's own sheet of choices (UXChoiceSheet), where it has one (the phones): shown at the
+    // anchor rect (x, y, w, h) of window `handle`, with a title and a text (either ""), `n` choices
+    // (titles, flags: UX_SHEET_DESTRUCTIVE | UX_SHEET_SELECTED) and a cancel title.  Answers nonzero if it
+    // is shown; the person's answer comes back through uxChoiceSheetPressed (the choice, -1 Cancel).
+    // choiceSheetDismiss closes it without an answer; choiceSheetIsUp says whether it is still shown.
+    optional i32 choiceSheetShow(i32 handle, i32 x, i32 y, i32 w, i32 h, u8 * title, u8 * text, pointer titles, pointer flags,
+                                 i32 n, u8 * cancel);
+    optional void choiceSheetDismiss(void);
+    optional i32 choiceSheetIsUp(void);
     // The point size the platform's native label draws a text style in (UX_TEXT_*), so a wrapped label is
     // measured at the size it is drawn (UXLabel.textSize asks here first).  0, or not answered: the
     // toolkit's own sizes.

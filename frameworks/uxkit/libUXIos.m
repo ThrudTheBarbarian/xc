@@ -3690,6 +3690,67 @@ static int ios_sheet(int handle, const char** titles, const int* flags, int from
     return gIosMenuPick;
     }
 
+/* ── UXChoiceSheet: an action sheet (a popover at the anchor on a larger screen), not modal ──────────
+ * Flags per choice: 1 destructive, 2 the one shown ticked.  The answer goes to the toolkit through the
+ * hook (the choice, -1 Cancel); ux_ios_choice_dismiss closes it without one. */
+typedef void (*ux_choice_fn)(int chosen);
+static ux_choice_fn gIosChoiceHook;
+static UIAlertController* gIosChoice;
+static char gIosChoiceDesc[2048];
+void ux_ios_set_choice_hook(void* fn) { gIosChoiceHook = (ux_choice_fn)fn; }
+static void iosChoiceAnswer(int chosen)
+    {
+    gIosChoice = nil;
+    if (gIosChoiceHook)
+        gIosChoiceHook(chosen);
+    }
+int ux_ios_choice_show(int handle, int x, int y, int w, int h, const char* title, const char* text,
+                       const char** titles, const int* flags, int n, const char* cancel)
+    {
+    if (gIosChoice)
+        [gIosChoice dismissViewControllerAnimated:NO completion:nil];
+    NSString* t = title && title[0] ? [NSString stringWithUTF8String:title] : nil;
+    NSString* m = text && text[0] ? [NSString stringWithUTF8String:text] : nil;
+    UIAlertController* a = [UIAlertController alertControllerWithTitle:t message:m preferredStyle:UIAlertControllerStyleActionSheet];
+    snprintf(gIosChoiceDesc, sizeof gIosChoiceDesc, "%s|%s", title ? title : "", text ? text : "");
+    for (int i = 0; i < n; i++)
+        {
+        int idx = i;
+        NSString* label = [NSString stringWithUTF8String:titles[i] ? titles[i] : ""];
+        if (flags[i] & 2)
+            label = [[NSString stringWithUTF8String:"\xe2\x9c\x93 "] stringByAppendingString:label]; /* a tick */
+        UIAlertAction* act = [UIAlertAction actionWithTitle:label
+                                                      style:(flags[i] & 1) ? UIAlertActionStyleDestructive : UIAlertActionStyleDefault
+                                                    handler:^(UIAlertAction* x) { iosChoiceAnswer(idx); }];
+        [a addAction:act];
+        size_t at = strlen(gIosChoiceDesc);
+        snprintf(gIosChoiceDesc + at, sizeof gIosChoiceDesc - at, "|%s%s", [label UTF8String], (flags[i] & 1) ? "!" : "");
+        }
+    NSString* c = [NSString stringWithUTF8String:cancel && cancel[0] ? cancel : "Cancel"];
+    [a addAction:[UIAlertAction actionWithTitle:c style:UIAlertActionStyleCancel handler:^(UIAlertAction* x) { iosChoiceAnswer(-1); }]];
+    size_t at = strlen(gIosChoiceDesc);
+    snprintf(gIosChoiceDesc + at, sizeof gIosChoiceDesc - at, "|(%s)", [c UTF8String]);
+    UIView* src = (handle > 0 && handle < UXIOS_MAXW && gWin[handle]) ? gWin[handle] : gWindow.rootViewController.view;
+    a.popoverPresentationController.sourceView = src;
+    a.popoverPresentationController.sourceRect = CGRectMake(x, y, w > 0 ? w : 1, h > 0 ? h : 1);
+    UIViewController* top = gWindow.rootViewController;
+    while (top.presentedViewController && !top.presentedViewController.isBeingDismissed)
+        top = top.presentedViewController;
+    gIosChoice = a;
+    [top presentViewController:a animated:NO completion:nil];
+    return 1;
+    }
+void ux_ios_choice_dismiss(void)
+    {
+    UIAlertController* a = gIosChoice;
+    gIosChoice = nil;
+    if (a)
+        [a dismissViewControllerAnimated:NO completion:nil];
+    }
+int ux_ios_choice_is_up(void) { return gIosChoice != nil ? 1 : 0; }
+/* For tests: what the sheet shows: "title|text|choice|choice!|...|(cancel)" ("!" destructive). */
+const char* ux_ios_test_choice_desc(void) { return gIosChoice ? gIosChoiceDesc : ""; }
+
 // ── GL: OpenGL ES 3, rendered offscreen, painted in the window's own 2-D pass ────────────────
 // The one-surface model AppKit, Win32 and Android use.  Each GL view gets an EAGLContext (ES 3) and
 // a framebuffer object at the view's PIXEL size (its points times the screen scale) with depth and

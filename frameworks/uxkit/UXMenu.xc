@@ -486,6 +486,8 @@ bool uxMenuItemUsable(UXMenuItem* it, callback v bool(UXMenuItem* item))
     u8* role; // "windows" or "help" (see setRole); "" = none
     Array<UXMenuItem>* flatItems; // what the backend was last given (flatten): ordinals index it
     callback validator bool(UXMenuItem* item); // this context menu's own (setValidator); 0 = the bar's
+    // A pop-up whose pick comes later (popUpLater) closed with nothing picked; 0 = nobody asks.
+    callback dismissed void(UXMenu* menu);
 
     void init(void)
         {
@@ -494,6 +496,7 @@ bool uxMenuItemUsable(UXMenuItem* it, callback v bool(UXMenuItem* item))
         role = (u8*)"";
         flatItems = (Array<UXMenuItem>*)0;
         validator = (callback bool(UXMenuItem * item))0;
+        dismissed = (callback void(UXMenu * menu))0;
         }
 
     // A context menu's own answer for whether each item can be used, asked just before it is shown
@@ -800,6 +803,10 @@ bool uxMenuItemUsable(UXMenuItem* it, callback v bool(UXMenuItem* item))
         if (chosen != (UXMenuItem*)0 && !chosen.isSeparator && !chosen.endMark && chosen.sub == (UXMenu*)0 && chosen.enabled)
             {
             chosen.fire();
+            }
+        else if (dismissed)
+            {
+            dismissed(self);
             }
         }
     }

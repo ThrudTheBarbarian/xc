@@ -80,6 +80,7 @@ export default {
 			items: [
 				{ label: 'UXAlert', slug: 'compiler/api/uxkit/uxalert' },
 				{ label: 'UXApplication', slug: 'compiler/api/uxkit/uxapplication' },
+				{ label: 'UXChoiceSheet', slug: 'compiler/api/uxkit/uxchoicesheet' },
 				{ label: 'UXAccessibility', slug: 'compiler/api/uxkit/uxaccessibility' },
 				{ label: 'UXDragSession', slug: 'compiler/api/uxkit/uxdragsession' },
 				{ label: 'UXEvent', slug: 'compiler/api/uxkit/uxevent' },

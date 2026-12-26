@@ -332,20 +332,33 @@
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && open >= 0) { close(); e.stopPropagation(); } }, true);
 
   // THE POPUP LIST (UXPopUpButton): a list at the button, the current choice marked.  A pick goes
-  // into the ring as type 10 (a = the token the driver gave, b = the item); a click elsewhere or
-  // Escape closes it without one.
+  // into the ring as type 10 (a = the token the driver gave, b = the item); a click elsewhere,
+  // Escape or another popup closes it with b = -1, so a menu waiting for its pick (UXMenu.popUp, a
+  // UXChoiceSheet) hears that nothing was picked.
   let pop = null;
+  let popTok = null;
   const popupPicks = [];
   globalThis.uxPopupPicks = popupPicks;
-  const closePopup = () => { if (pop) { pop.remove(); pop = null; } };
+  const closePopup = (picked) => {
+    if (!pop) return;
+    pop.remove();
+    pop = null;
+    const t = popTok;
+    popTok = null;
+    if (picked !== true && t !== null && t !== undefined) {
+      if (globalThis.xccPushEvent) globalThis.xccPushEvent(10, t, -1);
+      else if (globalThis.uxPage.onPopupPick) globalThis.uxPage.onPopupPick(t, -1);
+    }
+  };
   const popup = (json) => {
     const o = typeof json === 'string' ? JSON.parse(json) : json;
-    closePopup();
+    closePopup(false);
     ensureStyle();
     const canvas = document.getElementById('ux-canvas') || document.getElementById('xcc-canvas') ||
                    document.querySelector('canvas');
     const r = canvas ? canvas.getBoundingClientRect() : { left: 0, top: 0 };
     pop = document.createElement('div');
+    popTok = o.token;
     pop.className = 'ux-menubar ux-popup';
     pop.setAttribute('role', 'listbox');
     pop.style.cssText = `position:absolute; display:block; padding:4px 0; border:1px solid #bdbdbd;
@@ -375,7 +388,7 @@
       if (fl & 2) { into.appendChild(el); return; }
       el.addEventListener('click', (e) => {
         e.stopPropagation();
-        closePopup();
+        closePopup(true);
         popupPicks.push([o.token, i]);
         if (globalThis.xccPushEvent) globalThis.xccPushEvent(10, o.token, i);
         else if (globalThis.uxPage.onPopupPick) globalThis.uxPage.onPopupPick(o.token, i);
@@ -384,9 +397,9 @@
     });
     document.body.appendChild(pop);
     // the click that opened it must not close it
-    setTimeout(() => document.addEventListener('click', closePopup, { once: true }), 0);
+    setTimeout(() => document.addEventListener('click', () => closePopup(false), { once: true }), 0);
   };
-  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && pop) { closePopup(); e.stopPropagation(); } }, true);
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && pop) { closePopup(false); e.stopPropagation(); } }, true);
 
   // THE MODAL ALERT (UXAlert, in the worker run loop): a dialog over a dimmed page.  The worker is
   // blocked on the ring until the answer: the 1-based button, as ring type 7.  Return presses the

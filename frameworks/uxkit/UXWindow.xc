@@ -21,6 +21,8 @@
 #define UX_WINDOW_HOLD 1
 #import "RunLoop.xc" // a long press on a touch backend: a timer on the main loop
 #endif
+// Posted by UXWindow.close before the window goes (the object is the window).
+#define UXWindowWillCloseNotification "UXWindowWillCloseNotification"
 #define UX_TOUCH_HOLD_SLOP 10 // how far a finger may wander and still be holding, in pixels
 
 // Posted (object = the UXWindow; userInfo "width" and "height", Numbers, the new content size) when
@@ -1278,6 +1280,8 @@ class UXWindow : UXResponder
             {
             return;
             }
+        // what belongs to the window hears first, while it is still there (a choice sheet at one of its views)
+        NotificationCenter.shared().post(String.withCString(UXWindowWillCloseNotification), (Object*)self);
         gDriver.windowDestroy(handle);
         handle = (i32)0;
         tree.winHandle = (i32)0; // the surface a GL view realized is gone with the window

@@ -29,6 +29,7 @@
 #import "UXAndroidGraphics.xc"
 #import "UXEvent.xc"
 #import "UXControl.xc"
+#import "UXChoiceSheet.xc" // uxChoiceSheetPressed: the choice dialog answers through it
 #import "UXSlider.xc"      // native SeekBar overlay reads/writes this widget's value
 #import "UXStepper.xc"     // composed -/+ Button pair (Android has no platform stepper)
 #import "UXSegmentedControl.xc" // composed of native ToggleButtons (nor a segmented control)
@@ -154,6 +155,10 @@ i32 ux_and_test_button_quiet(i32 handle, i32 node);
 void ux_and_make_label(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h, u8* text);
 void ux_and_set_label_style(i32 handle, i32 node, i32 wraps, i32 style); // UXLabel.setWraps / setTextStyle
 i32 ux_and_label_text_size(i32 style);                                     // the size it draws a style in
+void ux_and_set_choice_hook(pointer fn);                                   // UXChoiceSheet: the answer
+i32 ux_and_choice_show(i32 handle, i32 x, i32 y, i32 w, i32 h, u8* title, u8* text, pointer titles, pointer flags, i32 n, u8* cancel);
+void ux_and_choice_dismiss(void);
+i32 ux_and_choice_is_up(void);
 void ux_and_set_control_align(i32 handle, i32 node, i32 a);                // a label's / field's alignment
 void ux_and_set_control_text(i32 handle, i32 node, u8* text);  // a label's or button's text, as it is now
 i32 ux_and_test_control_text(i32 handle, i32 node, u8* out, i32 cap);
@@ -1025,6 +1030,7 @@ class UXAndroidDriver : Object<UXViewDriver>
             {
             gAndGfx = new UXAndroidGraphics();
             ux_and_set_control_fire((pointer)&uxAndFireControl);
+            ux_and_set_choice_hook((pointer)&uxChoiceSheetPressed);
             ux_and_appearance_watch((pointer)&uxAppearanceChanged); // night mode on and off
             ux_and_motion_watch((pointer)&uxReducedMotionChanged);  // asked again on resume
             ux_and_set_value_changed((pointer)&uxAndValueChanged);
@@ -1156,6 +1162,19 @@ class UXAndroidDriver : Object<UXViewDriver>
         }
 
     // the size the native label draws a text style in (UXLabel.textSize measures with it)
+    // UXChoiceSheet: a list at the foot of the screen (an AlertDialog with gravity BOTTOM)
+    i32 choiceSheetShow(i32 handle, i32 x, i32 y, i32 w, i32 h, u8* title, u8* text, pointer titles, pointer flags, i32 n, u8* cancel)
+        {
+        return ux_and_choice_show(handle, x, y, w, h, title, text, titles, flags, n, cancel);
+        }
+    void choiceSheetDismiss(void)
+        {
+        ux_and_choice_dismiss();
+        }
+    i32 choiceSheetIsUp(void)
+        {
+        return ux_and_choice_is_up();
+        }
     i32 labelTextSize(i32 style)
         {
         return ux_and_label_text_size(style);

@@ -1431,11 +1431,42 @@ i32 w32GetText(pointer hwnd, u8* out, i32 cap)
     return len;
     }
 // A menu item with a UTF-8 label (a menu is not a window, so AppendMenuA would use the code page).
+// A menu title as Windows shows it literally: an '&' would mark the next letter as its access key, so
+// each is doubled (a toolkit title is text, perhaps another person's, never a shortcut mark).
+u8* w32MenuLabel(u8* label)
+    {
+    i32 n = (i32)0;
+    i32 amps = (i32)0;
+    while (label[n] != (u8)0)
+        {
+        if (label[n] == (u8)'&')
+            {
+            amps = amps + (i32)1;
+            }
+        n = n + (i32)1;
+        }
+    u8* o = (u8*)malloc((u32)(n + amps + (i32)1));
+    i32 k = (i32)0;
+    for (i32 i = (i32)0; i < n; i = i + (i32)1)
+        {
+        o[k] = label[i];
+        k = k + (i32)1;
+        if (label[i] == (u8)'&')
+            {
+            o[k] = (u8)'&';
+            k = k + (i32)1;
+            }
+        }
+    o[k] = (u8)0;
+    return o;
+    }
 i32 w32AppendMenu(pointer menu, u32 flags, pointer idOrSubmenu, u8* label)
     {
     u16 b[256];
     i32 n = (i32)0;
-    u16* w = w32Wide(label, (i32)-1, &b[0], (i32)256, &n);
+    u8* lit = w32MenuLabel(label != (u8*)0 ? label : (u8*)"");
+    u16* w = w32Wide(lit, (i32)-1, &b[0], (i32)256, &n);
+    free((pointer)lit);
     i32 r = AppendMenuW(menu, flags, idOrSubmenu, (pointer)w);
     w32WideDone(w, &b[0]);
     return r;
