@@ -7,6 +7,8 @@ Short version:
   including for commercial and closed-source work.
 - **UXKit is LGPLv3.** Build a closed application on it if you like; if you
   change UXKit itself, share that.
+- **The Crypto framework is MIT.** Ship it in anything, open or closed, and
+  audit or reuse its code without conditions.
 
 The rest of this file says which terms apply to which files, and why.
 
@@ -57,6 +59,21 @@ it to be open source is a toolkit nobody adopts. Link UXKit into anything,
 including closed commercial software, with no obligation on your application.
 Modifications to UXKit itself stay free.
 
+## The Crypto framework — MIT
+
+`frameworks/crypto/`, xc's cryptography in one auditable library.
+
+See [frameworks/crypto/LICENSE](frameworks/crypto/LICENSE).
+
+MIT so that any program, open or closed, can ship it, and anyone can check
+the code an application runs and reuse it without conditions.
+
+Its test vectors keep their own terms: Project Wycheproof's are Apache-2.0
+(`frameworks/crypto/tests/vectors/wycheproof/LICENSE`), and those taken from
+RFCs are reproduced under the IETF Trust's provisions. They are test data and
+are not built into the library. `frameworks/crypto/tests/vectors/README.md`
+lists each file's source.
+
 ## Third-party code, under its own terms
 
 These components come from other projects and are not affected by the terms
@@ -80,4 +97,5 @@ Upstream: <https://github.com/eliben/pycparser>.
 ## Contributing
 
 Contributions are accepted under the licence of the file you are changing:
-GPLv3 for the compiler, LGPLv3 for UXKit. No copyright assignment is required.
+GPLv3 for the compiler, LGPLv3 for UXKit, MIT for the Crypto framework. No
+copyright assignment is required.

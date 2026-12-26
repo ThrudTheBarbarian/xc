@@ -1,0 +1,280 @@
+// SPDX-License-Identifier: MIT
+// Copyright (C) 2026 ThrudTheBarbarian@compile-xc.org
+// Part of the Crypto framework; see frameworks/crypto/LICENSE.
+
+// ct_timing.xc — timing-independence tests in the manner of dudect (Reparaz,
+// Balasch, Verbauwhede, "Dude, is my code constant time?", 2017).
+//
+// For each primitive, inputs of two classes, a fixed secret and random
+// secrets, are run in random order; each run is timed. After dropping the
+// slowest tenth of all runs (interrupts, migrations), Welch's t-test compares
+// the two classes' times. |t| above 10 says the time depends on the secret,
+// and fails; below 4.5 is what constant-time code shows. Between the two is
+// reported, not failed: noise on a busy machine reaches there.
+//
+// A control runs first: an early-exit comparison, which is not constant
+// time, must show |t| above 10. If the harness cannot see that leak on this
+// machine, it could not see the others either, and the run fails.
+//
+//     ct_timing [runs]        (default 20000 per primitive; X25519 runs a tenth)
+#import "Foundation.xc"
+#import "Stdio.xc"
+#import "MonotonicClock.xc"
+#import "Math.xc"
+#import "SecureRandom.xc"
+#import "ChaCha20.xc"
+#import "Poly1305.xc"
+#import "ChaChaPoly.xc"
+#import "X25519.xc"
+#import "Memory.xc"
+
+u32 gFails;
+
+// Sort a[0..n) ascending (shell sort: no recursion, no allocation).
+void sortI64(i64* a, u32 n)
+    {
+    u32 gap = 1;
+    while (gap < n / 3)
+        gap = gap * 3 + 1;
+    while (gap > 0)
+        {
+        for (u32 i = gap; i < n; i++)
+            {
+            i64 v = a[i];
+            u32 j = i;
+            while (j >= gap && a[j - gap] > v)
+                {
+                a[j] = a[j - gap];
+                j = j - gap;
+                }
+            a[j] = v;
+            }
+        gap = gap / 3;
+        }
+    }
+
+// Welch's t over the runs at or below the 90th percentile.
+f64 welch(i64* t, u8* cls, u32 n)
+    {
+    i64* s = new i64[n];
+    for (u32 i = 0; i < n; i++)
+        s[i] = t[i];
+    sortI64(s, n);
+    i64 cut = s[(n * 9) / 10];
+    delete s;
+    f64 m[2];
+    f64 q[2];
+    f64 c[2];
+    for (u32 k = 0; k < 2; k++)
+        {
+        m[k] = 0.0;
+        q[k] = 0.0;
+        c[k] = 0.0;
+        }
+    // Welford's running mean and variance, per class.
+    for (u32 i = 0; i < n; i++)
+        {
+        if (t[i] > cut)
+            continue;
+        u32 k = (u32)cls[i];
+        c[k] = c[k] + 1.0;
+        f64 x = (f64)t[i];
+        f64 d = x - m[k];
+        m[k] = m[k] + d / c[k];
+        q[k] = q[k] + d * (x - m[k]);
+        }
+    if (c[0] < 2.0 || c[1] < 2.0)
+        return 0.0;
+    f64 v0 = q[0] / (c[0] - 1.0);
+    f64 v1 = q[1] / (c[1] - 1.0);
+    f64 se = Math.sqrt(v0 / c[0] + v1 / c[1]);
+    if (se == 0.0)
+        return 0.0;
+    return (m[0] - m[1]) / se;
+    }
+
+void report(string what, f64 t)
+    {
+    f64 a = t < 0.0 ? -t : t;
+    string verdict = a > 10.0 ? "FAIL" : (a > 4.5 ? "noisy" : "ok");
+    Stdio.printf("  %-28s t = %7.2f  %s\n", what, t, verdict);
+    if (a > 10.0)
+        gFails = gFails + 1;
+    }
+
+// The run's class: 0 fixed, 1 random, chosen at random.
+void classes(u8* cls, u32 n)
+    {
+    SecureRandom.fill(cls, n);
+    for (u32 i = 0; i < n; i++)
+        cls[i] = cls[i] & 1;
+    }
+
+void chachaBlock(u32 n)
+    {
+    i64* t = new i64[n];
+    u8* cls = new u8[n];
+    classes(cls, n);
+    u8 key[32];
+    u8 nonce[12];
+    u8 out[64];
+    Memory.wipe((pointer)&nonce[0], 12);
+    for (u32 i = 0; i < n; i++)
+        {
+        if (cls[i] == 0)
+            Memory.wipe((pointer)&key[0], 32);
+        else
+            SecureRandom.fill(&key[0], 32);
+        i64 a = MonotonicClock.monotonicNanos();
+        for (u32 r = 0; r < 16; r++)
+            ChaCha20.block(&out[0], &key[0], r, &nonce[0]);
+        t[i] = MonotonicClock.monotonicNanos() - a;
+        }
+    report("ChaCha20 block (key)", welch(t, cls, n));
+    delete t;
+    delete cls;
+    }
+
+void poly1305(u32 n)
+    {
+    i64* t = new i64[n];
+    u8* cls = new u8[n];
+    classes(cls, n);
+    u8 key[32];
+    u8 msg[64];
+    u8 tag[16];
+    SecureRandom.fill(&msg[0], 64);
+    for (u32 i = 0; i < n; i++)
+        {
+        if (cls[i] == 0)
+            Memory.wipe((pointer)&key[0], 32);
+        else
+            SecureRandom.fill(&key[0], 32);
+        i64 a = MonotonicClock.monotonicNanos();
+        for (u32 r = 0; r < 8; r++)
+            Poly1305.mac(&tag[0], &key[0], &msg[0], 64);
+        t[i] = MonotonicClock.monotonicNanos() - a;
+        }
+    report("Poly1305 (key)", welch(t, cls, n));
+    delete t;
+    delete cls;
+    }
+
+// A forged tag wrong in its first byte against one wrong in its last: an
+// early-exit comparison would answer the first sooner.
+void tagCheck(u32 n)
+    {
+    i64* t = new i64[n];
+    u8* cls = new u8[n];
+    classes(cls, n);
+    SymmetricKey* k = SymmetricKey.generate(32);
+    Data* msg = Data.withLength(64);
+    Data* nonce = Data.withLength(12);
+    Data* box = ChaChaPoly.sealWithNonce(k, nonce, msg, (Data*)0);
+    u32 last = box.length() - 1;
+    u32 first = box.length() - 16;
+    for (u32 i = 0; i < n; i++)
+        {
+        Data* bad = Data.withData(box);
+        u32 at = cls[i] == 0 ? first : last;
+        bad.setByteAt(at, bad.byteAt(at) ^ 1);
+        i64 a = MonotonicClock.monotonicNanos();
+        for (u32 r = 0; r < 4; r++)
+            ChaChaPoly.openWithNonce(k, nonce, bad, (Data*)0);
+        t[i] = MonotonicClock.monotonicNanos() - a;
+        }
+    report("ChaChaPoly tag check", welch(t, cls, n));
+    delete t;
+    delete cls;
+    }
+
+// The control: compare 64 bytes, stopping at the first difference, against
+// a buffer that differs in its first byte (class 0) or not at all (class 1).
+bool leakyEqual(u8* a, u8* b, u32 n)
+    {
+    for (u32 i = 0; i < n; i++)
+        if (a[i] != b[i])
+            return false;
+    return true;
+    }
+
+f64 control(u32 n)
+    {
+    i64* t = new i64[n];
+    u8* cls = new u8[n];
+    classes(cls, n);
+    u8 a[64];
+    u8 b[64];
+    SecureRandom.fill(&a[0], 64);
+    u32 hits = 0;
+    for (u32 i = 0; i < n; i++)
+        {
+        for (u32 k = 0; k < 64; k++)
+            b[k] = a[k];
+        if (cls[i] == 0)
+            b[0] = b[0] ^ 1;
+        i64 s0 = MonotonicClock.monotonicNanos();
+        for (u32 r = 0; r < 64; r++)
+            if (leakyEqual(&a[0], &b[0], 64))
+                hits = hits + 1;
+        t[i] = MonotonicClock.monotonicNanos() - s0;
+        }
+    f64 tv = welch(t, cls, n);
+    delete t;
+    delete cls;
+    Stdio.printf("  %-28s t = %7.2f  (must exceed 10; %u)\n", "control: early-exit compare", tv, hits & 1);
+    return tv < 0.0 ? -tv : tv;
+    }
+
+void x25519(u32 n)
+    {
+    i64* t = new i64[n];
+    u8* cls = new u8[n];
+    classes(cls, n);
+    u8 scalar[32];
+    u8 point[32];
+    u8 out[32];
+    SecureRandom.fill(&point[0], 32);
+    for (u32 i = 0; i < n; i++)
+        {
+        if (cls[i] == 0)
+            Memory.wipe((pointer)&scalar[0], 32);
+        else
+            SecureRandom.fill(&scalar[0], 32);
+        i64 a = MonotonicClock.monotonicNanos();
+        X25519.scalarMult(&out[0], &scalar[0], &point[0]);
+        t[i] = MonotonicClock.monotonicNanos() - a;
+        }
+    report("X25519 (scalar)", welch(t, cls, n));
+    delete t;
+    delete cls;
+    }
+
+i32 main(i32 argc, u8** argv)
+    {
+    u32 n = 20000;
+    if (argc > 1)
+        {
+        n = 0;
+        for (u8* p = argv[1]; *p >= '0' && *p <= '9'; p++)
+            n = n * 10 + (u32)(*p - '0');
+        }
+    gFails = 0;
+    Stdio.printf("ct_timing: %u runs per primitive\n", n);
+    if (control(n) <= 10.0)
+        {
+        Stdio.printf("FAIL ct_timing: the control's leak was not seen, so the timings below would mean nothing\n");
+        return 1;
+        }
+    chachaBlock(n);
+    poly1305(n);
+    tagCheck(n);
+    x25519(n / 10);
+    if (gFails > 0)
+        {
+        Stdio.printf("FAIL ct_timing (%u)\n", gFails);
+        return 1;
+        }
+    Stdio.printf("PASS ct_timing\n");
+    return 0;
+    }
