@@ -1151,6 +1151,10 @@ class UXDoc : Object
         for (i32 k = (i32)0; c[k] >= (u8)48 && c[k] <= (u8)57; k = k + (i32)1)
             {
             v = v * (i32)10 + (i32)(c[k] - (u8)48);
+            if (v > (i32)UX_COORD_MAX)
+                {
+                return (i32)UX_COORD_MAX; // a size no view can have; more digits would wrap
+                }
             }
         return v;
         }

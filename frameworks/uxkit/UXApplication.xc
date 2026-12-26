@@ -768,16 +768,16 @@ class UXApplication : UXResponder
         i32 n = (i32)windows.count();
         for (i32 i = (i32)0; i < n; i = i + (i32)1)
             {
-            UXWindow* wi = (UXWindow* ?)windows.get((u16)i);
+            UXWindow* wi = (UXWindow* ?)windows.get((u32)i);
             if (wi != (UXWindow*)0 && wi.handle == w.handle)
                 {
-                windows.removeAt((u16)i);
+                windows.removeAt((u32)i);
                 break;
                 }
             }
         if (keyWindow == w)
             {
-            keyWindow = windows.count() > (u16)0 ? (UXWindow * ?) windows.get((u16)0) : (UXWindow*)0;
+            keyWindow = windows.count() > (u16)0 ? (UXWindow * ?) windows.get((u32)0) : (UXWindow*)0;
             }
         w.close(); // destroy the native window (handle -> 0)
         // last window closed -> quit, unless the app stays without windows (a Mac app's way)
@@ -789,7 +789,7 @@ class UXApplication : UXResponder
     // The first window on the screen (not hidden), or nil.
     UXWindow* firstVisibleWindow(void)
         {
-        for (u16 i = (u16)0; i < windows.count(); i = i + (u16)1)
+        for (u32 i = (u32)0; i < windows.count(); i = i + (u32)1)
             {
             UXWindow* wi = (UXWindow* ?)windows.get(i);
             if (wi != (UXWindow*)0 && wi.isVisible())
@@ -831,8 +831,8 @@ class UXApplication : UXResponder
         {
         while (pendingCloses.count() > (u16)0)
             {
-            UXWindow* w = (UXWindow* ?)pendingCloses.get((u16)0);
-            pendingCloses.removeAt((u16)0);
+            UXWindow* w = (UXWindow* ?)pendingCloses.get((u32)0);
+            pendingCloses.removeAt((u32)0);
             if (w != (UXWindow*)0 && w.isOpen())
                 {
                 self.closeWindow(w);

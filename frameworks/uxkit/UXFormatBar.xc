@@ -210,7 +210,7 @@ class UXFormatBar : UXView<UXDesignable>
         }
     static i32 indexIn(Array<String>* a, String* s)
         {
-        for (u16 i = (u16)0; a != (Array<String>*)0 && i < a.count(); i = i + (u16)1)
+        for (u32 i = (u32)0; a != (Array<String>*)0 && i < a.count(); i = i + (u32)1)
             {
             String* x = (String* ?)a.get(i);
             if (x != (String*)0 && x.equals(s))
@@ -267,7 +267,7 @@ class UXFormatBar : UXView<UXDesignable>
             {
             return (i32)0;
             }
-        UXFormatButton* last = (UXFormatButton* ?)buttons.get((u16)(buttons.count() - (u16)1));
+        UXFormatButton* last = (UXFormatButton* ?)buttons.get(buttons.count() - (u32)1);
         return last.x + last.w;
         }
     bool acceptsFirstResponder(void)
@@ -362,7 +362,7 @@ class UXFormatBar : UXView<UXDesignable>
     void build(void)
         {
         // the pop-ups shown until now leave the bar
-        for (u16 i = (u16)0; buttons != (Array<UXFormatButton>*)0 && i < buttons.count(); i = i + (u16)1)
+        for (u32 i = (u32)0; buttons != (Array<UXFormatButton>*)0 && i < buttons.count(); i = i + (u32)1)
             {
             UXFormatButton* ob = (UXFormatButton* ?)buttons.get(i);
             if (ob.popup != (UXPopUpButton*)0)
@@ -439,7 +439,7 @@ class UXFormatBar : UXView<UXDesignable>
         }
     i32 startOf(i32 x, i32 cmd)
         {
-        UXFormatButton* last = buttons.count() > (u16)0 ? (UXFormatButton* ?)buttons.get((u16)(buttons.count() - (u16)1)) : (UXFormatButton*)0;
+        UXFormatButton* last = buttons.count() > (u16)0 ? (UXFormatButton* ?)buttons.get(buttons.count() - (u32)1) : (UXFormatButton*)0;
         return last != (UXFormatButton*)0 && self.groupOf(last.command) != self.groupOf(cmd) ? x + (i32)UX_FMT_GAP : x;
         }
     // A pop-up's items: the heading levels, the font families, the sizes, the colours.
@@ -457,7 +457,7 @@ class UXFormatBar : UXView<UXDesignable>
             {
             pu.addItem((u8*)"Default", (i32)0);
             Array<String>* fs = self.fontFamilies();
-            for (u16 i = (u16)0; i < fs.count(); i = i + (u16)1)
+            for (u32 i = (u32)0; i < fs.count(); i = i + (u32)1)
                 {
                 String* f = (String* ?)fs.get(i);
                 pu.addItem(f.cString(), (i32)i + (i32)1);
@@ -517,7 +517,7 @@ class UXFormatBar : UXView<UXDesignable>
             }
         UXRect b = self.bounds();
         i32 h = (i32)b.h > (i32)0 ? (i32)b.h : (i32)UX_FMT_HEIGHT;
-        for (u16 i = (u16)0; i < buttons.count(); i = i + (u16)1)
+        for (u32 i = (u32)0; i < buttons.count(); i = i + (u32)1)
             {
             UXFormatButton* fb = (UXFormatButton* ?)buttons.get(i);
             if (fb.popup != (UXPopUpButton*)0 && fb.popup.superview == (UXView*)0)
@@ -623,7 +623,7 @@ class UXFormatBar : UXView<UXDesignable>
         }
     UXFormatButton* buttonFor(i32 cmd)
         {
-        for (u16 i = (u16)0; i < buttons.count(); i = i + (u16)1)
+        for (u32 i = (u32)0; i < buttons.count(); i = i + (u32)1)
             {
             UXFormatButton* b = (UXFormatButton* ?)buttons.get(i);
             if (b.command == cmd)
@@ -657,7 +657,7 @@ class UXFormatBar : UXView<UXDesignable>
         i32 hd = target != (UXTextView*)0 ? target.headingLevel() : (i32)0;
         i32 al = target != (UXTextView*)0 ? target.alignmentOfSelection() : (i32)UX_ALIGN_LEFT;
         refreshing = true;
-        for (u16 i = (u16)0; i < buttons.count(); i = i + (u16)1)
+        for (u32 i = (u32)0; i < buttons.count(); i = i + (u32)1)
             {
             UXFormatButton* b = (UXFormatButton* ?)buttons.get(i);
             b.enabled = has;
@@ -925,7 +925,7 @@ class UXFormatBar : UXView<UXDesignable>
         else if (pu == self.popupFor((i32)UX_FMT_CMD_FONT))
             {
             Array<String>* fs = self.fontFamilies();
-            self.chooseFont(tag > (i32)0 && tag <= (i32)fs.count() ? (String* ?)fs.get((u16)(tag - (i32)1)) : (String*)0);
+            self.chooseFont(tag > (i32)0 && tag <= (i32)fs.count() ? (String* ?)fs.get((u32)(tag - (i32)1)) : (String*)0);
             }
         else if (pu == self.popupFor((i32)UX_FMT_CMD_SIZE))
             {
@@ -954,7 +954,7 @@ class UXFormatBar : UXView<UXDesignable>
         }
     i32 buttonAt(i32 lx)
         {
-        for (u16 i = (u16)0; i < buttons.count(); i = i + (u16)1)
+        for (u32 i = (u32)0; i < buttons.count(); i = i + (u32)1)
             {
             UXFormatButton* b = (UXFormatButton* ?)buttons.get(i);
             if (b.popup == (UXPopUpButton*)0 && lx >= b.x && lx < b.x + b.w)
@@ -972,7 +972,7 @@ class UXFormatBar : UXView<UXDesignable>
             {
             return;
             }
-        UXFormatButton* b = (UXFormatButton* ?)buttons.get((u16)i);
+        UXFormatButton* b = (UXFormatButton* ?)buttons.get((u32)i);
         if (!b.enabled)
             {
             return;
@@ -997,14 +997,14 @@ class UXFormatBar : UXView<UXDesignable>
             {
             return; // released elsewhere: nothing
             }
-        self.perform(((UXFormatButton* ?)buttons.get((u16)was)).command);
+        self.perform(((UXFormatButton* ?)buttons.get((u32)was)).command);
         }
     // The button under the pointer is lit, as a toolbar's is.
     void mouseMoved(UXEvent* e)
         {
         UXRect abs = self.absoluteFrame();
         i32 i = self.buttonAt((i32)e.x - (i32)abs.x);
-        if (i >= (i32)0 && !((UXFormatButton* ?)buttons.get((u16)i)).enabled)
+        if (i >= (i32)0 && !((UXFormatButton* ?)buttons.get((u32)i)).enabled)
             {
             i = (i32)-1;
             }
@@ -1028,7 +1028,7 @@ class UXFormatBar : UXView<UXDesignable>
         {
         UXRect b = self.bounds();
         UXBarButton.drawBand(g, b);
-        for (u16 i = (u16)0; i < buttons.count(); i = i + (u16)1)
+        for (u32 i = (u32)0; i < buttons.count(); i = i + (u32)1)
             {
             UXFormatButton* fb = (UXFormatButton* ?)buttons.get(i);
             UXBarButton.drawFace(g, fb.x, fb.w, (i32)b.h, fb.popup == (UXPopUpButton*)0 && fb.on, fb.popup == (UXPopUpButton*)0 && (i32)i == pressed,
@@ -1112,7 +1112,7 @@ class UXFormatBar : UXView<UXDesignable>
     void accessibilityItems(Array* out)
         {
         UXRect a = self.absoluteFrame();
-        for (u16 i = (u16)0; i < buttons.count(); i = i + (u16)1)
+        for (u32 i = (u32)0; i < buttons.count(); i = i + (u32)1)
             {
             UXFormatButton* fb = (UXFormatButton* ?)buttons.get(i);
             if (fb.popup != (UXPopUpButton*)0)

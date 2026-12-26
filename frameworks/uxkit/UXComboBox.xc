@@ -62,7 +62,7 @@ class UXComboItem : Object
         return (i32)items.count();
         }
     u8* itemAt(i32 i)
-        { return ((UXComboItem* ?)items.get((u16)i)).s;
+        { return ((UXComboItem* ?)items.get((u32)i)).s;
         }
     void setText(u8* s)
         {

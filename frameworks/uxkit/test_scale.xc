@@ -78,7 +78,7 @@ class Probe : UXView
         i32 deepest = (i32)0;
         for (i32 i = (i32)0; i < (i32)LEVELS; i++)
             {
-            Probe* p = (Probe* ?)deep.get((u16)i);
+            Probe* p = (Probe* ?)deep.get((u32)i);
             if (p.draws > (u16)0)
                 {
                 deepest = i + (i32)1;
@@ -87,9 +87,9 @@ class Probe : UXView
         Stdio.printf("A. DEPTH  : deepest level that drew = %d of %d\n", (i16)deepest, (i16)LEVELS);
 
         // B/C. mark ONE sibling dirty
-        Probe* one = (Probe* ?)wide.get((u16)50);
+        Probe* one = (Probe* ?)wide.get((u32)50);
         for (i32 i = (i32)0; i < (i32)SIBS; i++)
-            { Probe* p = (Probe* ?)wide.get((u16)i);
+            { Probe* p = (Probe* ?)wide.get((u32)i);
             p.draws = (u16)0;
             }
         gUserDrawVisits = (u32)0;
@@ -99,7 +99,7 @@ class Probe : UXView
         i32 drew = (i32)0;
         for (i32 i = (i32)0; i < (i32)SIBS; i++)
             {
-            Probe* p = (Probe* ?)wide.get((u16)i);
+            Probe* p = (Probe* ?)wide.get((u32)i);
             if (p.draws > (u16)0)
                 {
                 drew = drew + (i32)1;

@@ -77,7 +77,7 @@ class KSTree : Object<UXOutlineDataSource>
     Object* childOfItem(UXOutlineView* o, Object* item, i32 i)
         {
         KSNode* n = item == (Object*)0 ? root : (KSNode* ?)item;
-        return n.kids.get((u16)i);
+        return n.kids.get((u32)i);
         }
     bool isExpandable(UXOutlineView* o, Object* item)
         { return ((KSNode* ?)item).kids.count() > (u16)0;
@@ -958,7 +958,7 @@ class KSTree : Object<UXOutlineDataSource>
     // Sync every control to the model, then repaint live (self-drawn drag path).
     void modelChanged(void)
         {
-        for (u16 i = (u16)0; i < sliders.count(); i = i + (u16)1)
+        for (u32 i = (u32)0; i < sliders.count(); i = i + (u32)1)
             {
             KSColorSlider* s = (KSColorSlider* ?)sliders.get(i);
             s.setValue(self.compValue(s.comp));
@@ -1422,7 +1422,7 @@ class KSTextBoard : UXView
         u8* para = paraStr.cString();
         i16 lh = (i16)(size + (i32)10); // room for a run set larger than the base size
         i16 y = (i16)KT_TOP;
-        for (u16 i = (u16)0; i < lines.count(); i = i + (u16)1)
+        for (u32 i = (u32)0; i < lines.count(); i = i + (u32)1)
             {
             // clip to the window
             if ((i32)y + (i32)lh > (i32)b.h)
@@ -1432,7 +1432,7 @@ class KSTextBoard : UXView
             Range* ln = (Range* ?)lines.get(i);
             bool isLast = UXTextLayout.isParagraphEnd(para, lines, i);
             Array<UXTextRun>* runs = UXTextLayout.layoutLineAttr(rich, ln, measure, size, align, isLast);
-            for (u16 r = (u16)0; r < runs.count(); r = r + (u16)1)
+            for (u32 r = (u32)0; r < runs.count(); r = r + (u32)1)
                 {
                 UXTextRun* run = (UXTextRun* ?)runs.get(r);
                 UXTextStyle* a = run.attr;
@@ -1649,7 +1649,7 @@ class KSVectorBoard : UXView
         // 1..5px, left to right.  A thin curve is the common case and the awkward one.
         for (i32 k = (i32)0; k < (i32)5; k = k + (i32)1)
             {
-            UXShapePath* t = (UXShapePath* ?)thins.get((u16)k);
+            UXShapePath* t = (UXShapePath* ?)thins.get((u32)k);
             UXPainter.strokePath(g, t, (i16)(k + (i32)1), (i32)1);
             }
         g.drawText((u8*)"1px", (i16)30, (i16)356, (i32)1, (i32)0);
@@ -1707,7 +1707,7 @@ class KSVectorBoard : UXView
             }
         }
     KSRecord* recordAt(i32 i)
-        { return (KSRecord* ?)ksRecs.get((u16)i);
+        { return (KSRecord* ?)ksRecs.get((u32)i);
         }
 
     // ---- building the predicate ----------------------------------------------

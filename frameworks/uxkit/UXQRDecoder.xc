@@ -332,7 +332,7 @@ class UXQRDecoder : Object
             return;
             }
         f64 m = (th + tv) / (f64)14;
-        for (u16 k = (u16)0; k < fs.count(); k = k + (u16)1)
+        for (u32 k = (u32)0; k < fs.count(); k = k + (u32)1)
             {
             UXQRFinder* f = (UXQRFinder* ?)fs.get(k);
             f64 dx = f.x - nx;
@@ -364,7 +364,7 @@ class UXQRDecoder : Object
         // trying every three stays cheap (220 at most).
         Array<UXQRFinder>* fs = new Array();
         i32 multi = (i32)0;
-        for (u16 k = (u16)0; k < all.count(); k = k + (u16)1)
+        for (u32 k = (u32)0; k < all.count(); k = k + (u32)1)
             {
             if (((UXQRFinder* ?)all.get(k)).count >= (i32)2)
                 {
@@ -373,17 +373,17 @@ class UXQRDecoder : Object
             }
         i32 minCount = multi >= (i32)3 ? (i32)2 : (i32)1;
         u8* taken = (u8*)malloc((u32)all.count() + (u32)1);
-        for (u16 k = (u16)0; k < all.count(); k = k + (u16)1)
+        for (u32 k = (u32)0; k < all.count(); k = k + (u32)1)
             {
             taken[k] = (u8)0;
             }
         while (fs.count() < (u16)12)
             {
             i32 best = (i32)-1;
-            for (u16 k = (u16)0; k < all.count(); k = k + (u16)1)
+            for (u32 k = (u32)0; k < all.count(); k = k + (u32)1)
                 {
                 UXQRFinder* f = (UXQRFinder* ?)all.get(k);
-                if (taken[k] == (u8)0 && f.count >= minCount && (best < (i32)0 || f.count > ((UXQRFinder* ?)all.get((u16)best)).count))
+                if (taken[k] == (u8)0 && f.count >= minCount && (best < (i32)0 || f.count > ((UXQRFinder* ?)all.get((u32)best)).count))
                     {
                     best = (i32)k;
                     }
@@ -393,7 +393,7 @@ class UXQRDecoder : Object
                 break;
                 }
             taken[best] = (u8)1;
-            fs.add(all.get((u16)best));
+            fs.add(all.get((u32)best));
             }
         free((pointer)taken);
         i32 n = (i32)fs.count();
@@ -404,9 +404,9 @@ class UXQRDecoder : Object
                 {
                 for (i32 c = b + (i32)1; c < n; c = c + (i32)1)
                     {
-                    UXQRFinder* fa = (UXQRFinder* ?)fs.get((u16)a);
-                    UXQRFinder* fb = (UXQRFinder* ?)fs.get((u16)b);
-                    UXQRFinder* fc = (UXQRFinder* ?)fs.get((u16)c);
+                    UXQRFinder* fa = (UXQRFinder* ?)fs.get((u32)a);
+                    UXQRFinder* fb = (UXQRFinder* ?)fs.get((u32)b);
+                    UXQRFinder* fc = (UXQRFinder* ?)fs.get((u32)c);
                     f64 mx = fa.module > fb.module ? fa.module : fb.module;
                     mx = fc.module > mx ? fc.module : mx;
                     f64 mn = fa.module < fb.module ? fa.module : fb.module;

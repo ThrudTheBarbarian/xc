@@ -44,7 +44,7 @@ class Lights : Object<UXTokenFieldDelegate>
     }
 UXTokenItem* item(UXTokenField* f, i32 k)
     {
-    return (UXTokenItem* ?)f.tokens.get((u16)k);
+    return (UXTokenItem* ?)f.tokens.get((u32)k);
     }
 u32* gPx;
 Lights* gLights; // the field holds its delegate weakly

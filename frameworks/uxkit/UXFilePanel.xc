@@ -328,7 +328,7 @@ class UXFileRow : Object
         return top;
         }
     UXFileRow* rowAt(i32 i)
-        { return (UXFileRow* ?)rows.get((u16)i);
+        { return (UXFileRow* ?)rows.get((u32)i);
         }
     void scrollBy(i32 d)
         {
@@ -433,7 +433,7 @@ class UXFileRow : Object
     Array<UXFileRow>* sortedCopy(Array<UXFileRow>* src)
         {
         Array<UXFileRow>* tmp = new Array();
-        for (u16 i = (u16)0; i < src.count(); i = i + (u16)1)
+        for (u32 i = (u32)0; i < src.count(); i = i + (u32)1)
             {
             tmp.add(src.get(i));
             }
@@ -441,7 +441,7 @@ class UXFileRow : Object
         while (tmp.count() > (u16)0)
             {
             u16 mi = (u16)0;
-            for (u16 j = (u16)1; j < tmp.count(); j = j + (u16)1)
+            for (u32 j = (u32)1; j < tmp.count(); j = j + (u32)1)
                 {
                 if (self.less((UXFileRow* ?)tmp.get(j), (UXFileRow* ?)tmp.get(mi)))
                     {
@@ -614,7 +614,7 @@ class UXFileRow : Object
         selected = (i32)-1;
         top = (i32)0;
         u8* mask = maskField != (UXTextField*)0 ? maskField.text() : (u8*)"*";
-        for (u16 i = (u16)0; i < allRows.count(); i = i + (u16)1)
+        for (u32 i = (u32)0; i < allRows.count(); i = i + (u32)1)
             {
             UXFileRow* r = (UXFileRow* ?)allRows.get(i);
             // hide dot-entries, but never ".."
@@ -641,7 +641,7 @@ class UXFileRow : Object
     // Free the malloc'd names of the current rows (called before a reload so they don't accumulate).
     void freeRows(void)
         {
-        for (u16 i = (u16)0; i < allRows.count(); i = i + (u16)1)
+        for (u32 i = (u32)0; i < allRows.count(); i = i + (u32)1)
             { free((pointer)((UXFileRow* ?)allRows.get(i)).name);
             }
         }
@@ -736,16 +736,16 @@ class UXFileRow : Object
             // Sorting by size: one pool, directories counting as size 0, so they land where 0 belongs
             // (top ascending, bottom descending) rather than being force-grouped first.
             Array<UXFileRow>* all = new Array();
-            for (u16 i = (u16)0; i < allDirs.count(); i = i + (u16)1)
+            for (u32 i = (u32)0; i < allDirs.count(); i = i + (u32)1)
                 {
                 all.add(allDirs.get(i));
                 }
-            for (u16 i = (u16)0; i < allFiles.count(); i = i + (u16)1)
+            for (u32 i = (u32)0; i < allFiles.count(); i = i + (u32)1)
                 {
                 all.add(allFiles.get(i));
                 }
             Array<UXFileRow>* s = self.sortedCopy(all);
-            for (u16 i = (u16)0; i < s.count(); i = i + (u16)1)
+            for (u32 i = (u32)0; i < s.count(); i = i + (u32)1)
                 {
                 allRows.add(s.get(i));
                 }
@@ -754,12 +754,12 @@ class UXFileRow : Object
             {
             // Sorting by name: folders grouped first, then files, each A->Z / Z->A.
             Array<UXFileRow>* sd = self.sortedCopy(allDirs);
-            for (u16 i = (u16)0; i < sd.count(); i = i + (u16)1)
+            for (u32 i = (u32)0; i < sd.count(); i = i + (u32)1)
                 {
                 allRows.add(sd.get(i));
                 }
             Array<UXFileRow>* sf = self.sortedCopy(allFiles);
-            for (u16 i = (u16)0; i < sf.count(); i = i + (u16)1)
+            for (u32 i = (u32)0; i < sf.count(); i = i + (u32)1)
                 {
                 allRows.add(sf.get(i));
                 }
@@ -810,7 +810,7 @@ class UXFileRow : Object
             {
             gFileRecents = new Array();
             }
-        for (u16 i = (u16)0; i < gFileRecents.count(); i = i + (u16)1)
+        for (u32 i = (u32)0; i < gFileRecents.count(); i = i + (u32)1)
             {
             if (self.streq(((UXFileRow* ?)gFileRecents.get(i)).name, path))
                 {
@@ -821,12 +821,12 @@ class UXFileRow : Object
         // Rebuild with the new entry first (Array has no insertAt): stash, clear, re-add.
         Array<UXFileRow>* keep = new Array();
         keep.add(UXFileRow.make(path, false, (u32)0));
-        for (u16 i = (u16)0; i < gFileRecents.count() && keep.count() < (u16)FP_RECMAX; i = i + (u16)1)
+        for (u32 i = (u32)0; i < gFileRecents.count() && keep.count() < (u32)FP_RECMAX; i = i + (u32)1)
             {
             keep.add(gFileRecents.get(i));
             }
         // evicted tail
-        for (u16 i = (u16)FP_RECMAX; i < gFileRecents.count(); i = i + (u16)1)
+        for (u32 i = (u32)FP_RECMAX; i < gFileRecents.count(); i = i + (u32)1)
             { free((pointer)((UXFileRow* ?)gFileRecents.get(i)).name);
             }
         gFileRecents = keep;
@@ -840,7 +840,7 @@ class UXFileRow : Object
         top = (i32)0;
         if (gFileRecents != (Array*)0)
             {
-            for (u16 i = (u16)0; i < gFileRecents.count(); i = i + (u16)1)
+            for (u32 i = (u32)0; i < gFileRecents.count(); i = i + (u32)1)
                 {
                 rows.add(gFileRecents.get(i));
                 }
@@ -993,7 +993,7 @@ class UXFileRow : Object
             selField.setText(defName);
             return;
             }
-        for (u16 i = (u16)0; i < allDirs.count(); i = i + (u16)1)
+        for (u32 i = (u32)0; i < allDirs.count(); i = i + (u32)1)
             {
             if (self.streq(((UXFileRow* ?)allDirs.get(i)).name, name))
                 {
@@ -1003,7 +1003,7 @@ class UXFileRow : Object
                 }
             }
         // every file, not only the ones the mask shows: a hidden one is replaced just the same
-        for (u16 i = (u16)0; i < allFiles.count(); i = i + (u16)1)
+        for (u32 i = (u32)0; i < allFiles.count(); i = i + (u32)1)
             {
             if (self.streq(((UXFileRow* ?)allFiles.get(i)).name, name))
                 {

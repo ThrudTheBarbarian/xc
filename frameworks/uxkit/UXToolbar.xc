@@ -1302,7 +1302,7 @@ class UXToolbarItem : Object
         return (i32)items.count();
         }
     UXToolbarItem* itemAt(i32 i)
-        { return (UXToolbarItem* ?)items.get((u16)i);
+        { return (UXToolbarItem* ?)items.get((u32)i);
         }
     i32 selection(void)
         {

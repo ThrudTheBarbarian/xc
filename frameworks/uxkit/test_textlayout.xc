@@ -31,7 +31,7 @@ bool lineIs(u8* text, Range* ln, u8* want)
     }
 void lineEq(u8* text, Array<Range>* lines, i32 idx, u8* want)
     {
-    if (idx < (i32)lines.count() && lineIs(text, (Range* ?)lines.get((u16)idx), want))
+    if (idx < (i32)lines.count() && lineIs(text, (Range* ?)lines.get((u32)idx), want))
         {
         Stdio.printf("  ok   line %d = \"%s\"\n", (i16)idx, want);
         }

@@ -124,12 +124,12 @@ void main(void)
     UXCollectionView* cv = new UXCollectionView();
     cv.addItem((Object*)0, put((u8*)"Photo"));
     scrub();
-    ck("UXCollectionView.addItem", ((UXCollectionItem* ?)cv.items.get((u16)0)).label, (u8*)"Photo");
+    ck("UXCollectionView.addItem", ((UXCollectionItem* ?)cv.items.get((u32)0)).label, (u8*)"Photo");
 
     UXColorList* cl = new UXColorList();
     cl.set(put((u8*)"Accent"), UXColor.rgb((u8)1, (u8)2, (u8)3));
     scrub();
-    ck("UXColorList.set: the name", ((UXColorEntry* ?)cl.entries.get((u16)0)).name, (u8*)"Accent");
+    ck("UXColorList.set: the name", ((UXColorEntry* ?)cl.entries.get((u32)0)).name, (u8*)"Accent");
 
     UXComboBox* cb = new UXComboBox();
     cb.addItem(put((u8*)"London"));
@@ -154,7 +154,7 @@ void main(void)
     fc.allowExtension(put((u8*)"eml"));
     fc.setPrompt(put2((u8*)"Attach"));
     scrub();
-    ck("UXFileChooser.allowExtension", ((UXFileEntry* ?)fc.extensions.get((u16)0)).name, (u8*)"eml");
+    ck("UXFileChooser.allowExtension", ((UXFileEntry* ?)fc.extensions.get((u32)0)).name, (u8*)"eml");
     ck("UXFileChooser.setPrompt", fc.promptString(), (u8*)"Attach");
     fc.setSaveName(put((u8*)"draft.eml"));
     scrub();
@@ -217,7 +217,7 @@ void main(void)
     tb.addColumn(put((u8*)"Subject"), (i16)200);
     UXSwipeAction* sw = UXSwipeAction.destructiveAction(put2((u8*)"Delete"), (i32)1);
     scrub();
-    ck("UXTableView.addColumn", ((UXTableColumn* ?)tb.columns.get((u16)0)).title, (u8*)"Subject");
+    ck("UXTableView.addColumn", ((UXTableColumn* ?)tb.columns.get((u32)0)).title, (u8*)"Subject");
     ck("UXSwipeAction.destructiveAction", sw.title, (u8*)"Delete");
 
     UXToolbar* tbar = new UXToolbar();

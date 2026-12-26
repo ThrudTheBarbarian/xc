@@ -1697,7 +1697,7 @@ String* uxW32FontName(i32 k)
         {
         return (String*)0;
         }
-    return (String* ?)gW32Fonts.get((u16)(k - (i32)1));
+    return (String* ?)gW32Fonts.get((u32)(k - (i32)1));
     }
 // The index of a RichEdit face (UTF-16, 32 units) in the table; 0 when it is none of them.
 i32 uxW32FontIndexOf(u16* face)
@@ -1706,7 +1706,7 @@ i32 uxW32FontIndexOf(u16* face)
         {
         return (i32)0;
         }
-    for (u16 i = (u16)0; i < gW32Fonts.count(); i = i + (u16)1)
+    for (u32 i = (u32)0; i < gW32Fonts.count(); i = i + (u32)1)
         {
         String* nm = (String* ?)gW32Fonts.get(i);
         if (nm == (String*)0)

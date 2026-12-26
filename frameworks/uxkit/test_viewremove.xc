@@ -78,8 +78,8 @@ void main(void)
     checkTrue("and clears its superview", b.superview == (UXView*)0);
 
     // The RIGHT one went, and the survivors kept their order.
-    checkTrue("the first survivor is still A", (UXView* ?)content.subviews.get((u16)0) == (UXView*)a);
-    checkTrue("the second is now C",           (UXView* ?)content.subviews.get((u16)1) == (UXView*)c);
+    checkTrue("the first survivor is still A", (UXView* ?)content.subviews.get((u32)0) == (UXView*)a);
+    checkTrue("the second is now C",           (UXView* ?)content.subviews.get((u32)1) == (UXView*)c);
 
     // Removing something already detached must be a no-op, not a corruption:
     // an editor tearing down a form will hit this.

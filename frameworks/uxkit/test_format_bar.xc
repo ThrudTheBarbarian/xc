@@ -287,7 +287,7 @@ void main(void)
        bar.preferredWidth() == (i32)(2 * UX_FMT_BUTTON), "the app's choice of buttons, and the width they take");
     Array* acc = new Array();
     bar.accessibilityItems(acc);
-    UXAccItem* a0 = (UXAccItem* ?)acc.get((u16)0);
+    UXAccItem* a0 = (UXAccItem* ?)acc.get((u32)0);
     ck(acc.count() == (u16)2 && a0.role == (i32)UX_ROLE_BUTTON && UXStr.same(a0.label, (u8*)"Bold") && a0.value != (u8*)0,
        "for a screen reader: each button named, and whether it is on");
     tv.readOnly = true;

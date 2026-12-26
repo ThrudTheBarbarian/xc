@@ -86,7 +86,7 @@ class UXCollectionItem : Object
         return (i32)items.count();
         }
     UXCollectionItem* itemAt(i32 i)
-        { return (UXCollectionItem* ?)items.get((u16)i);
+        { return (UXCollectionItem* ?)items.get((u32)i);
         }
     void setItemSize(i16 w, i16 h)
         {

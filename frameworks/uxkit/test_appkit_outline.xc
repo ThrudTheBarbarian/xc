@@ -54,7 +54,7 @@ class Node : Object
     Object* childOfItem(UXOutlineView* o, Object* item, i32 i)
         {
         Node* n = item == (Object*)0 ? root : (Node* ?)item;
-        return n.kids.get((u16)i);
+        return n.kids.get((u32)i);
         }
     bool isExpandable(UXOutlineView* o, Object* item)
         {

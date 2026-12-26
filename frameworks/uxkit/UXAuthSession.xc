@@ -134,7 +134,7 @@ class UXAuthSession : Object
             }
         if (gAuthRunning != (Array<UXAuthSession>*)0)
             {
-            for (u16 k = (u16)0; k < gAuthRunning.count(); k = k + (u16)1)
+            for (u32 k = (u32)0; k < gAuthRunning.count(); k = k + (u32)1)
                 {
                 if (gAuthRunning.get(k) == (Object*)self)
                     {

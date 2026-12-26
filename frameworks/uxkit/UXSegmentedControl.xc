@@ -121,7 +121,7 @@ class UXSegment : Object
         return (i32)segments.count();
         }
     UXSegment* segAt(i32 i)
-        { return (UXSegment* ?)segments.get((u16)i);
+        { return (UXSegment* ?)segments.get((u32)i);
         }
     u8* labelAt(i32 i)
         {
