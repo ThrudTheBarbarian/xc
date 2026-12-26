@@ -13,11 +13,14 @@ int pool_has(const void* p) { return (const unsigned char*)p >= pool && (const u
 void* malloc(size_t n)
     {
     n = (n + 15) & ~(size_t)15;
-    if (used + n + 16 > POOL)
+    /* Taken with one atomic add: the program has threads of its own (par's
+       lanes, and the thread that opens the GPU, whose driver allocates too),
+       and two that read `used` at once were given the same block. */
+    size_t at = __atomic_fetch_add(&used, n + 16, __ATOMIC_RELAXED);
+    if (at + n + 16 > POOL)
         return 0;
-    unsigned char* p = pool + used + 16;
+    unsigned char* p = pool + at + 16;
     *(size_t*)(p - 16) = n;
-    used += n + 16;
     return p;
     }
 void free(void* p) { (void)p; }
