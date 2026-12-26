@@ -36,6 +36,10 @@
 // Posted by the application when its icon is clicked while it runs (the Dock's, on macOS): userInfo
 // { "hasVisibleWindows": true/false }.  An app whose windows are all closed shows its main one again.
 #define UXApplicationShouldReopenNotification (u8*)"UXApplicationShouldReopen"
+// Posted by the application when the on-screen keyboard comes, goes or changes its height: its object is
+// the application, its userInfo { "height": the height it covers from the windows' foot, 0 when gone }.
+// UXWindow.keyboardHeight answers the same at any time.
+#define UXKeyboardDidChangeNotification (u8*)"UXKeyboardDidChange"
 
 // Diagnostics: how many objects the AES VISITED (called us for), vs how many we
 // actually drew.  The gap is the cost of the tree walk itself — GEM's draw_rec
@@ -140,6 +144,7 @@ class UXWindow : UXResponder
     i32 handle;
     UXViewTree* tree;
     UXView* contentView;
+    UXView* keyboardBar; // setKeyboardBar: at the content's foot, above the on-screen keyboard while it is up
     weak : UXResponder* firstResponder;
     // The button Return fires (an app-declared role, not a position — §5).  weak, for the
     // same reason action targets are: the window must not own a control in its own tree.
@@ -202,6 +207,7 @@ class UXWindow : UXResponder
         tree = new UXViewTree();
         tree.displayPass = &self.display; // a snapshot through the tree runs this window's pending pass
         contentView = (UXView*)0;
+        keyboardBar = (UXView*)0;
         firstResponder = (UXResponder*)0;
         defaultButton = (UXControl*)0;
         resizesContent = true;
@@ -598,6 +604,67 @@ class UXWindow : UXResponder
         {
         callback f bool(void) = &gDriver.toolbarInChrome;
         return f ? f() : false;
+        }
+
+    // A bar of the app's own (a row of formatting buttons while a message is written): kept at the foot of
+    // the content, across its width at the bar's own height, and raised onto the on-screen keyboard while
+    // one is up, so it sits on top of it.  Set it after the window is open; nil takes it away.  The bar
+    // stands over the content's foot: the app leaves room for it.  Where there is no on-screen keyboard
+    // it stays at the foot.
+    void setKeyboardBar(UXView* bar)
+        {
+        if (keyboardBar != (UXView*)0 && keyboardBar != bar)
+            {
+            keyboardBar.removeFromSuperview();
+            }
+        keyboardBar = bar;
+        if (bar == (UXView*)0)
+            {
+            callback hf void(i32 h) = &gDriver.setKeyboardBarHeight;
+            if (hf)
+                {
+                hf((i32)0);
+                }
+            }
+        self.placeKeyboardBar();
+        }
+    // How much of the window the on-screen keyboard covers from its foot, 0 while there is none (a phone's
+    // or a tablet's; UXKeyboardDidChangeNotification says when it changes).
+    i32 keyboardHeight(void)
+        {
+        return gUXKeyboardHeight;
+        }
+    // The keyboard bar at the foot of the content, or on the keyboard (the application calls it when the
+    // keyboard or the window's size changes).
+    void placeKeyboardBar(void)
+        {
+        if (keyboardBar == (UXView*)0 || contentView == (UXView*)0 || contentView.owner == (UXViewTree*)0)
+            {
+            return;
+            }
+        UXRect c = contentView.bounds();
+        i32 bh = (i32)keyboardBar.frame().h;
+        i32 y = (i32)c.h - bh - gUXKeyboardHeight;
+        y = y < (i32)0 ? (i32)0 : y;
+        UXRect at = UXGeom.make((i16)0, (i16)y, c.w, (i16)bh);
+        if (keyboardBar.superview != contentView)
+            {
+            if (keyboardBar.superview != (UXView*)0)
+                {
+                keyboardBar.removeFromSuperview();
+                }
+            contentView.addSubview(keyboardBar, at);
+            }
+        else
+            {
+            keyboardBar.setFrame(at);
+            }
+        contentView.setNeedsDisplay();
+        callback hf void(i32 h) = &gDriver.setKeyboardBarHeight;
+        if (hf)
+            {
+            hf(bh); // the room above the keyboard the backend's scroll views leave for it
+            }
         }
 
     void setContentSize(i16 w, i16 h)

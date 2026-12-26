@@ -115,6 +115,17 @@ chain to the scroll view). It is measured from where the finger went down.
 With a mouse, scrolling stays with the bar and the wheel, and a press on the
 scroll view's background climbs on as before.
 
+### Room for the on-screen keyboard
+
+On iOS and Android, while the on-screen keyboard is up, the outermost scroll
+view around the field or text view being typed in gets room at its foot for
+the keyboard and any keyboard bar
+([setKeyboardBar](/compiler/api/uxkit/uxwindow/#setkeyboardbar--keyboardheight)),
+so what lies under the keyboard can be scrolled to. The field, or a text view's
+caret line, is scrolled into view. The room goes with the keyboard. The window
+itself does not move for the keyboard, so a field the keyboard could cover
+belongs in a scroll view.
+
 ### setCornerRadius
 
 ```c

@@ -834,6 +834,11 @@
     el.dataset.spell = (f.secure & 1) ? '' : '1';
     uxSpellApply(el);
     if (f.secure & 2) uxQuiet(el, true);
+    if (f.secure & 8) { // a number (UXTextField.setDigits): the numeric keyboard, nothing corrected
+      el.inputMode = 'numeric';
+      for (const [k, v] of [['autocorrect', 'off'], ['autocapitalize', 'off'], ['autocomplete', 'off']]) el.setAttribute(k, v);
+      el.spellcheck = false;
+    }
     el.value = f.text;
     el.style.cssText = `position:absolute; z-index:900; box-sizing:border-box; margin:0;
       left:${r.left + window.scrollX + f.x}px; top:${r.top + window.scrollY + f.y}px;

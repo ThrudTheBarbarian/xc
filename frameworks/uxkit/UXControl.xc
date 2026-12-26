@@ -563,6 +563,7 @@ class UXControl : UXView
     u8* place;                                   // placeholder prompt shown while empty (every backend but GEM)
     bool secure;                                 // mask input as a password (AppKit/Win32; GEM shows plain text)
     bool sensitive;                              // shown, but kept from the platform's text services (setSensitive)
+    bool digits;                                 // a number to type: a phone shows its number pad (setDigits)
     callback onChange void(UXTextField* sender); // per-keystroke hook; never owns its receiver
     callback onSubmit void(UXTextField* sender); // Return; "the line is done"; never owns its receiver
     callback onEndEditing void(UXTextField* sender); // the focus left it, any way (a click elsewhere, Tab, Return)
@@ -581,6 +582,7 @@ class UXControl : UXView
         editor = (pointer)0; // the driver makes it in attachTo
         place = (u8*)0;
         secure = false;
+        digits = false;
         onChange = (callback void(UXTextField * sender))0;
         onSubmit = (callback void(UXTextField * sender))0;
         onEndEditing = (callback void(UXTextField * sender))0;
@@ -901,6 +903,15 @@ class UXControl : UXView
                 }
             }
         self.setNeedsDisplay();
+        }
+    // A number to type (a code, a long number): a phone or tablet shows its number pad for it and
+    // corrects nothing; the web's input asks for a numeric keyboard.  Nothing else is kept out: what is
+    // typed or pasted is the owner's to check.  Before or after the field is shown; ignored where there is
+    // no on-screen keyboard.
+    void setDigits(bool on)
+        {
+        digits = on;
+        self.setNeedsDisplay(); // the backend gives the native field its keyboard at the next display
         }
     // Empty the field and zero the text UXKit holds for it (the buffer), so nothing is left behind.
     void wipe(void)

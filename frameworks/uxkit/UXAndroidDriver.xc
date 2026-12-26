@@ -54,6 +54,8 @@ void ux_and_set_label_selectable(i32 handle, i32 node, i32 on);
 void ux_and_set_field_editable(i32 handle, i32 node, i32 on);
 void ux_and_set_field_placeholder(i32 handle, i32 node, u8* text);
 void ux_and_appearance_watch(pointer fn);
+void ux_and_keyboard_watch(pointer fn);
+void ux_and_set_keyboard_bar_height(i32 dp);
 void ux_and_motion_watch(pointer fn);  // asked again on resume and configuration change: fn() (uxReducedMotionChanged)
 i32 ux_and_reduced_motion(void);       // Settings.Global animator_duration_scale == 0
 void ux_and_set_app_appearance(i32 mode);
@@ -139,6 +141,7 @@ void ux_and_acc_control(i32 handle, i32 node, i32 role, u8* label, u8* hint, u8*
 void ux_and_acc_begin(i32 handle);
 void ux_and_acc_hide(i32 handle, i32 node);
 void ux_and_set_sensitive(i32 handle, i32 node, i32 on);
+void ux_and_set_keyboard(i32 handle, i32 node, i32 kind);
 void ux_and_acc_element(i32 handle, i32 x, i32 y, i32 w, i32 h, i32 role, u8* label, u8* hint, u8* value, u8* roleDesc);
 void ux_and_acc_end(i32 handle);
 void ux_and_acc_announce(i32 handle, u8* text);
@@ -963,6 +966,11 @@ class UXAndroidDriver : Object<UXViewDriver>
         {
         ux_and_set_app_appearance(mode);
         }
+    // the room the on-screen keyboard's scroll view leaves for a window's keyboard bar
+    void setKeyboardBarHeight(i32 height)
+        {
+        ux_and_set_keyboard_bar_height(height);
+        }
     bool boot(i32* screenW, i32* screenH)
         {
         if (gAndGfx == (UXAndroidGraphics*)0)
@@ -1007,6 +1015,10 @@ class UXAndroidDriver : Object<UXViewDriver>
             ux_and_set_menu_pick((pointer)&xgAndMenuPick);
             }
         bool ok = ux_and_boot(screenW, screenH) != (i32)0;
+        if (ok)
+            {
+            ux_and_keyboard_watch((pointer)&uxKeyboardChanged); // the on-screen keyboard: its height, room for it
+            }
         // the system's preferred languages, for UXStrings.preferredLanguages
         u8* langs = new u8[(u32)256];
         if (ux_and_languages(langs, (i32)256) > (i32)0)
@@ -2087,6 +2099,7 @@ class UXAndroidDriver : Object<UXViewDriver>
                 if (n.kind == (i32)UXKindField && sfld != (UXTextField*)0)
                     {
                     ux_and_set_sensitive(handle, i, sfld.sensitive ? (i32)1 : (i32)0);
+                    ux_and_set_keyboard(handle, i, sfld.digits ? (i32)1 : (i32)0);
                     }
                 // a label's or button's text as it is now: setTitle after the control was made reached
                 // only the toolkit's tree, so the screen (and a snapshot) kept the first text
@@ -2341,6 +2354,7 @@ class UXAndroidDriver : Object<UXViewDriver>
                     gAndCtlPeer[handle * (i32)1024 + i] = n.peer;
                     UXTextField* sf = (UXTextField* ?)(Object*)n.peer;
                     ux_and_set_sensitive(handle, i, sf != (UXTextField*)0 && sf.sensitive ? (i32)1 : (i32)0);
+                    ux_and_set_keyboard(handle, i, sf != (UXTextField*)0 && sf.digits ? (i32)1 : (i32)0);
                     if (sf != (UXTextField*)0)
                         {
                         ux_and_set_field_editable(handle, i, sf.nativeEditable());

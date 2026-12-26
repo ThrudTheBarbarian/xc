@@ -380,6 +380,25 @@ window, native controls included, with `hot` framed when it is not empty: the
 guide for a drag, such as a connection being drawn. `showLine` returns false
 where the backend cannot draw one, and the app then draws its own. On AppKit, and on GTK, Windows and the web.
 
+### setKeyboardBar / keyboardHeight
+
+```c
+void setKeyboardBar(UXView* bar)
+i32 keyboardHeight(void)
+#define UXKeyboardDidChangeNotification (u8*)"UXKeyboardDidChange"
+```
+
+`setKeyboardBar` keeps a view of the app's own, such as a row of formatting
+buttons, at the foot of the content, across its width at the bar's own height.
+While an on-screen keyboard is up (iOS, Android) the bar sits on top of it. Set
+it after the window is open; `nil` takes it away. The bar stands over the
+content's foot, so the app leaves room for it.
+
+`keyboardHeight` is how much of the window the on-screen keyboard covers from
+its foot, or 0 while there is none. The application posts
+`UXKeyboardDidChangeNotification` when the keyboard comes, goes or changes its
+height; its object is the application and its userInfo `{ "height": n }`.
+
 ### setContentSize
 
 ```c

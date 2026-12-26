@@ -40,6 +40,7 @@ public class UXBridge implements View.OnClickListener, SeekBar.OnSeekBarChangeLi
     private static native void nativeSearchText(int id, int tag, String s);
     private static native void nativeSearchSubmit(int id, int tag);
     private static native void nativeSheetDismiss(int handle);
+    private static native void nativeIme(int px);
 
     // buttons and toggles (a toggle's click reports its new state)
     @Override public void onClick(View v) {
@@ -114,6 +115,75 @@ public class UXBridge implements View.OnClickListener, SeekBar.OnSeekBarChangeLi
         sv.addView(doc, new android.widget.FrameLayout.LayoutParams(w, Math.max(docH, h)));
         return sv;
     }
+    // ---- the on-screen keyboard: how much it covers, and room for it -----------------------------------
+    // The window neither pans nor resizes for it (adjustNothing): the insets say how much of the window's
+    // foot the keyboard covers (API 30+), the toolkit is told (nativeIme, px), and the scroll view that holds
+    // the focused field (the outermost: a page) gets that much padding at its foot, the keyboard bar's height
+    // (imeBar, px) added, so what is under the keyboard can be scrolled to; the field is brought into view.
+    static int imeBar;
+    static int imeNow;
+    static android.widget.ScrollView imePage;
+    public static void watchIme(final android.app.Activity a) {
+        if (android.os.Build.VERSION.SDK_INT < 30) return;
+        a.getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING);
+        View decor = a.getWindow().getDecorView();
+        decor.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
+            @Override public android.view.WindowInsets onApplyWindowInsets(View v, android.view.WindowInsets ins) {
+                int ime = ins.getInsets(android.view.WindowInsets.Type.ime()).bottom;
+                int nav = ins.getInsets(android.view.WindowInsets.Type.navigationBars()).bottom;
+                imeNow = ime > nav ? ime - nav : 0; // over the window's foot, which already stops at the navigation bar
+                nativeIme(imeNow);
+                imeRoom(a);
+                return v.onApplyWindowInsets(ins);
+            }
+        });
+    }
+    public static void imeSetBar(android.app.Activity a, int px) { imeBar = px; imeRoom(a); }
+    static void imeRoom(android.app.Activity a) {
+        View f = a.getCurrentFocus();
+        android.widget.ScrollView page = null;
+        for (android.view.ViewParent p = f != null ? f.getParent() : null; p != null; p = p.getParent())
+            if (p instanceof UXScroller) page = (android.widget.ScrollView) p;
+        if (imePage != null && imePage != page) { imePage.setPadding(0, 0, 0, 0); }
+        imePage = page;
+        if (page == null) return;
+        int[] at = new int[2];
+        page.getLocationInWindow(at);
+        View root = a.getWindow().getDecorView();
+        int under = imeNow > 0 ? at[1] + page.getHeight() - (root.getHeight() - root.getPaddingBottom() - imeNow) : 0;
+        int nav = 0;
+        if (android.os.Build.VERSION.SDK_INT >= 30 && root.getRootWindowInsets() != null)
+            nav = root.getRootWindowInsets().getInsets(android.view.WindowInsets.Type.navigationBars()).bottom;
+        under = imeNow > 0 ? under + nav : 0;
+        page.setClipToPadding(false);
+        page.setPadding(0, 0, 0, under > 0 ? under + imeBar : 0);
+        if (under > 0 && f != null) {
+            // in the window: a control in the page is placed by translation, which the layout's own
+            // rectangles leave out
+            int[] fa = new int[2];
+            f.getLocationInWindow(fa);
+            int seen = at[1] + page.getHeight() - under - imeBar;
+            int past = fa[1] + f.getHeight() + 12 - seen;
+            if (past > 0) page.scrollBy(0, past);
+        }
+    }
+    // For tests: the focused view's top and end and the keyboard's top, in the window (px), the page's
+    // padding at its foot, and the display's density (x100), as "top end kbTop room density"; "" with no
+    // focused view.
+    public static String imeTest(android.app.Activity a) {
+        View f = a.getCurrentFocus();
+        if (f == null) return "";
+        int[] at = new int[2];
+        f.getLocationInWindow(at);
+        View root = a.getWindow().getDecorView();
+        int nav = 0;
+        if (android.os.Build.VERSION.SDK_INT >= 30 && root.getRootWindowInsets() != null)
+            nav = root.getRootWindowInsets().getInsets(android.view.WindowInsets.Type.navigationBars()).bottom;
+        int kbTop = root.getHeight() - nav - imeNow;
+        int dens = (int) (a.getResources().getDisplayMetrics().density * 100);
+        return at[1] + " " + (at[1] + f.getHeight()) + " " + kbTop + " " + (imePage != null ? imePage.getPaddingBottom() : 0) + " " + dens;
+    }
+
     // ---- accessibility: a native control's label, hint and role; announcements; read-backs for gates ----
     static String accLastSaid = "";
     static int accSaidCount = 0;

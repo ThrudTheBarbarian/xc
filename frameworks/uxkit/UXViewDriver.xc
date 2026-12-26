@@ -1350,6 +1350,9 @@ protocol UXViewDriver
     // Sensitive text (UXTextField/UXTextView.setSensitive): shown, but the platform does not spellcheck,
     // correct, complete, predict, learn from or offer writing tools for it, and keeps no undo of it.
     optional void fieldEditorSetSensitive(pointer ed, i32 on);
+    // How much room a window's keyboard bar (UXWindow.setKeyboardBar) takes above the on-screen keyboard,
+    // so the room the backend makes for the keyboard in a scroll view covers the bar too.
+    optional void setKeyboardBarHeight(i32 height);
     // A native field's selection (UXTextField.selectionStart and selectionLength), in code points of its
     // UTF-8 text: 1 with start and length filled in while the platform's field holds one, else 0 (UXKit
     // then keeps it).  Set: 1 when the platform's field took it.  Replace: type text over the selection
@@ -1495,6 +1498,25 @@ UXViewDriver* gDriver;
 // platform's own signal, and the application (UXApplication.appearanceChanged, which sets the hook)
 // asks the driver again and tells the app.
 callback gUXAppearanceHook void(void);
+// The on-screen keyboard (a phone's, a tablet's): how much of the app's windows it covers, from their
+// foot, in the toolkit's units; 0 while there is none.  A driver calls uxKeyboardChanged when it comes,
+// goes or changes its height, and the application (UXApplication.keyboardChanged, which sets the hook)
+// tells the windows (UXWindow.keyboardHeight, setKeyboardBar) and posts UXKeyboardDidChangeNotification.
+i32 gUXKeyboardHeight;
+callback gUXKeyboardHook void(i32 height);
+void uxKeyboardChanged(i32 height)
+    {
+    i32 h = height > (i32)0 ? height : (i32)0;
+    if (h == gUXKeyboardHeight)
+        {
+        return;
+        }
+    gUXKeyboardHeight = h;
+    if (gUXKeyboardHook)
+        {
+        gUXKeyboardHook(h);
+        }
+    }
 void uxAppearanceChanged(void)
     {
     if (gUXAppearanceHook)

@@ -144,6 +144,23 @@ class UXApplication : UXResponder
             }
         }
 
+    // The driver's word that the on-screen keyboard came, went or changed its height: every window places
+    // its keyboard bar, and the notification is posted.
+    void keyboardChanged(i32 height)
+        {
+        for (Object* o in windows)
+            {
+            UXWindow* w = (UXWindow* ?)o;
+            if (w != (UXWindow*)0)
+                {
+                w.placeKeyboardBar();
+                }
+            }
+        Map* info = new Map();
+        info.set(String.withCString((u8*)"height"), Number.with(height));
+        NotificationCenter.shared().post(String.withCString(UXKeyboardDidChangeNotification), (Object*)self, info);
+        }
+
     void init(void)
         {
         super.init();
@@ -165,6 +182,7 @@ class UXApplication : UXResponder
         gUXAppearanceHook = &self.appearanceChanged;
         gUXMotionHook = &uxReducedMotionRecheck;
         gUXReopenHook = &self.reopened;
+        gUXKeyboardHook = &self.keyboardChanged;
         gUXEditRoleFn = &self.editRole;
         gUXWindowRoleFn = &self.windowRole;
         gUXWindowRoleStateFn = &self.windowRoleState;
@@ -1143,6 +1161,7 @@ class UXApplication : UXResponder
                     {
                     w.layoutFor((i32)0, (i32)0, nw, nh);
                     }
+                w.placeKeyboardBar(); // at the new foot
                 // Notify observers, then the delegate, THEN reflow — so any layout either does lands in
                 // the one displayAll below (which reflows the tree + repositions native controls).
                 Map* size = new Map();

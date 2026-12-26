@@ -248,6 +248,122 @@ void ux_ios_appearance_watch(void* fn)
     {
     g_appearance_fn = (void (*)(void))fn;
     }
+/* The on-screen keyboard.  It lies over the window's foot: the neutral layer is told how much it covers
+ * (uxKeyboardChanged, for UXWindow.keyboardHeight and a keyboard bar), and the scroll view that holds the field
+ * being typed in (the outermost one: a page) gets that much room at its foot, the bar's height added, so what is
+ * under the keyboard can be scrolled to; the field, or a text view's caret line, is brought to where it shows.
+ * Gone with the keyboard. */
+static void (*g_kb_fn)(int) = NULL;
+static CGRect gKbFrame;                 /* on the screen; empty: no keyboard */
+static int gKbBar;                      /* the keyboard bar's height (ux_ios_set_keyboard_bar_height) */
+static __weak UIScrollView* gKbPage;    /* the one that was given room */
+static UIView* uxFirstResponder(UIView* v)
+    {
+    if (v.isFirstResponder)
+        return v;
+    for (UIView* s in v.subviews)
+        {
+        UIView* f = uxFirstResponder(s);
+        if (f)
+            return f;
+        }
+    return nil;
+    }
+/* How much of view v the keyboard covers from its foot, in v's points. */
+static CGFloat uxKbCovers(UIView* v)
+    {
+    if (!v || !gWindow || CGRectIsEmpty(gKbFrame))
+        return 0;
+    CGRect kb = [v convertRect:[gWindow convertRect:gKbFrame fromWindow:nil] fromView:gWindow];
+    CGFloat under = CGRectGetMaxY(v.bounds) - CGRectGetMinY(kb);
+    return under > 0 ? under : 0;
+    }
+static void uxKeyboardRoom(void)
+    {
+    UIView* f = gWindow && !CGRectIsEmpty(gKbFrame) ? uxFirstResponder(gWindow) : nil;
+    /* the toolkit's window the keyboard is over: the field's, else the safe-area container's */
+    UIView* win = nil;
+    for (UIView* v = f; v && !win; v = v.superview)
+        for (int h = 1; h < UXIOS_MAXW && !win; h++)
+            if (gWin[h] == v)
+                win = v;
+    if (g_kb_fn)
+        g_kb_fn((int)lround(uxKbCovers(win ? win : gSafeRoot)));
+    UIScrollView* page = nil;
+    for (UIView* v = f.superview; v; v = v.superview)
+        if ([v isMemberOfClass:UIScrollView.class])
+            page = (UIScrollView*)v; /* the outermost: a page (a UITextView is a scroll view too, of its own text) */
+    UIScrollView* was = gKbPage;
+    if (was && was != page)
+        was.contentInset = was.verticalScrollIndicatorInsets = UIEdgeInsetsZero;
+    gKbPage = page;
+    if (!page)
+        return;
+    CGFloat under = uxKbCovers(page);
+    UIEdgeInsets room = UIEdgeInsetsMake(0, 0, under > 0 ? under + gKbBar : 0, 0);
+    page.contentInset = page.verticalScrollIndicatorInsets = room;
+    if (under <= 0)
+        return;
+    CGRect at = f.bounds;
+    if ([f isKindOfClass:UITextView.class] && ((UITextView*)f).selectedTextRange)
+        at = [(UITextView*)f caretRectForPosition:((UITextView*)f).selectedTextRange.end];
+    if (CGRectIsNull(at) || CGRectIsInfinite(at))
+        return;
+    [page scrollRectToVisible:CGRectInset([page convertRect:at fromView:f], 0, -12) animated:NO];
+    }
+void ux_ios_keyboard_watch(void* fn)
+    {
+    static int on;
+    g_kb_fn = (void (*)(int))fn;
+    if (on)
+        return;
+    on = 1;
+    NSNotificationCenter* c = NSNotificationCenter.defaultCenter;
+    [c addObserverForName:UIKeyboardWillChangeFrameNotification object:nil queue:nil usingBlock:^(NSNotification* n) {
+        gKbFrame = [n.userInfo[UIKeyboardFrameEndUserInfoKey] CGRectValue];
+        uxKeyboardRoom();
+    }];
+    [c addObserverForName:UIKeyboardWillHideNotification object:nil queue:nil usingBlock:^(NSNotification* n) {
+        gKbFrame = CGRectZero;
+        uxKeyboardRoom();
+    }];
+    for (NSString* began in @[ UITextFieldTextDidBeginEditingNotification, UITextViewTextDidBeginEditingNotification ])
+        [c addObserverForName:began object:nil queue:nil usingBlock:^(NSNotification* n) { uxKeyboardRoom(); }];
+    }
+void ux_ios_set_keyboard_bar_height(int h)
+    {
+    gKbBar = h > 0 ? h : 0;
+    uxKeyboardRoom();
+    }
+/* For tests: the keyboard said to be `high` points tall over the screen's foot (0: gone).  out, in the
+ * coordinates of the toolkit window the field is in: the field that has the keyboard, its top and its end,
+ * the keyboard's top; then the bottom room its page was given and the keyboard bar's height.  1 when a field
+ * has it and (with a keyboard) it is in a page. */
+int ux_ios_test_keyboard(int high, int* out)
+    {
+    UIView* v = gWindow ? uxFirstResponder(gWindow) : nil;
+    if (!v)
+        return 0;
+    UIView* win = gSafeRoot;
+    for (UIView* u = v; u; u = u.superview)
+        for (int h = 1; h < UXIOS_MAXW; h++)
+            if (gWin[h] == u)
+                win = u;
+    CGRect s = gWindow.bounds;
+    CGRect kb = CGRectMake(0, s.size.height - high, s.size.width, high);
+    if (high > 0)
+        [NSNotificationCenter.defaultCenter postNotificationName:UIKeyboardWillChangeFrameNotification object:nil
+            userInfo:@{ UIKeyboardFrameEndUserInfoKey : [NSValue valueWithCGRect:[gWindow convertRect:kb toWindow:nil]] }];
+    else
+        [NSNotificationCenter.defaultCenter postNotificationName:UIKeyboardWillHideNotification object:nil];
+    CGRect r = [win convertRect:v.bounds fromView:v];
+    out[0] = (int)lround(CGRectGetMinY(r));
+    out[1] = (int)lround(CGRectGetMaxY(r));
+    out[2] = (int)lround(CGRectGetMinY([win convertRect:kb fromView:gWindow]));
+    out[3] = gKbPage ? (int)lround(gKbPage.contentInset.bottom) : 0;
+    out[4] = gKbBar;
+    return high <= 0 || gKbPage != nil;
+    }
 /* Reduce Motion (UXAccessibility.prefersReducedMotion): UIAccessibility's setting and its change
  * notification, which tells the neutral layer. */
 static void (*g_motion_fn)(void) = NULL;
@@ -5201,6 +5317,7 @@ static UXTvDelegate* gTvDelegate;
  * The keyboard's own learning has no switch an app can set for visible text: only secure entry stops
  * it, and that hides the text. */
 static unsigned char gSens[UXIOS_MAXW][UXIOS_MAXN];
+static unsigned char gKbdKind[UXIOS_MAXW][UXIOS_MAXN]; /* ux_ios_set_keyboard: 1 the number pad */
 static void ios_quiet(id<UITextInputTraits> t, BOOL on)
     {
     t.autocorrectionType = on ? UITextAutocorrectionTypeNo : UITextAutocorrectionTypeDefault;
@@ -5226,6 +5343,12 @@ void ux_ios_set_sensitive(int handle, int node, int on)
     if (![v conformsToProtocol:@protocol(UITextInputTraits)])
         return;
     ios_quiet((id<UITextInputTraits>)v, on != 0);
+    if (gKbdKind[handle][node] == 1)
+        {
+        /* a number pad corrects nothing, sensitive or not */
+        ((id<UITextInputTraits>)v).autocorrectionType = UITextAutocorrectionTypeNo;
+        ((id<UITextInputTraits>)v).spellCheckingType = UITextSpellCheckingTypeNo;
+        }
     if ([v isKindOfClass:[UITextView class]])
         {
         UITextView* tv = (UITextView*)v;
@@ -5240,6 +5363,33 @@ void ux_ios_set_sensitive(int handle, int node, int on)
         }
     if ([v isFirstResponder])
         [(UIResponder*)v reloadInputViews];   /* the keyboard takes the new traits now */
+    }
+/* The keyboard a field asks for (UXTextField.setDigits): 1 the number pad, with no correction or spell
+   checking; 0 the ordinary keyboard, its services as setSensitive left them.  A field being typed in takes
+   the new keyboard at once. */
+void ux_ios_set_keyboard(int handle, int node, int kind)
+    {
+    if (!UX_NODE_OK(handle, node) || gKbdKind[handle][node] == (unsigned char)kind)
+        return;
+    UIView* v = gTv[handle][node] ? (UIView*)gTv[handle][node] : gCtl[handle][node];
+    if (![v conformsToProtocol:@protocol(UITextInputTraits)])
+        return;
+    gKbdKind[handle][node] = (unsigned char)kind;
+    id<UITextInputTraits> t = (id<UITextInputTraits>)v;
+    t.keyboardType = kind == 1 ? UIKeyboardTypeNumberPad : UIKeyboardTypeDefault;
+    BOOL quiet = kind == 1 || gSens[handle][node] != 0;
+    t.autocorrectionType = quiet ? UITextAutocorrectionTypeNo : UITextAutocorrectionTypeDefault;
+    t.spellCheckingType = quiet ? UITextSpellCheckingTypeNo : UITextSpellCheckingTypeDefault;
+    if ([v isFirstResponder])
+        [(UIResponder*)v reloadInputViews];
+    }
+/* For tests: the keyboard type a field asks for (UIKeyboardType), -1 for no text input there. */
+int ux_ios_test_keyboard_type(int handle, int node)
+    {
+    if (!UX_NODE_OK(handle, node))
+        return -1;
+    UIView* v = gTv[handle][node] ? (UIView*)gTv[handle][node] : gCtl[handle][node];
+    return [v conformsToProtocol:@protocol(UITextInputTraits)] ? (int)((id<UITextInputTraits>)v).keyboardType : -1;
     }
 /* For tests: the services a text input has on, as bits -- 1 autocorrection, 2 spell checking,
  * 4 smart substitutions, 8 inline prediction, 16 writing tools -- 0 when all are off. */

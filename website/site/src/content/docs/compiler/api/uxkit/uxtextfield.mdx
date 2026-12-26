@@ -290,6 +290,19 @@ Masks input as a password. Set it **before** attach, because the native control
 type is chosen at realization. GEM's field editor has no password mode, so a GEM
 field shows the text.
 
+### setDigits
+
+```c
+void setDigits(bool on)
+```
+
+A number to type, such as a code or a long number. On iOS the field asks for
+the number pad, on Android for the phone keypad (`TYPE_CLASS_PHONE`, which also
+takes spaces and dashes), and on the web its input asks for a numeric keyboard
+(`inputmode=numeric`). Nothing is corrected or completed. It keeps nothing else
+out: what is typed or pasted is the owner's to check. It can be set before or
+after the field is shown. Where there is no on-screen keyboard it has no effect.
+
 ### setValidation
 
 ```c

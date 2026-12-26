@@ -1675,6 +1675,66 @@ void ux_and_window_make_sheet(int handle, int parent, int style) {
     (void)parent;
     if (handle > 0 && handle < UXA_MAXW) gSheetStyle[handle] = style + 1;
 }
+/* The on-screen keyboard (UXBridge.watchIme): how much of the window's foot it covers, px, to the toolkit in
+ * its units (uxKeyboardChanged); UXBridge gives the scroll view around the focused field room for it. */
+static void (*g_kb_fn)(int) = NULL;
+void ux_and_field_focus(int handle, int node);
+static void n_ime(JNIEnv *env, jclass c, jint px) {
+    (void)env; (void)c;
+    if (g_kb_fn) g_kb_fn((int)(px / gDensity + 0.5f));
+}
+void ux_and_keyboard_watch(void *fn) {
+    JNIEnv *env = envNow();
+    g_kb_fn = (void (*)(int))fn;
+    jmethodID m = (*env)->GetStaticMethodID(env, gBridgeCls, "watchIme", "(Landroid/app/Activity;)V");
+    if (m) (*env)->CallStaticVoidMethod(env, gBridgeCls, m, gActivity);
+    check(env, "keyboard_watch");
+}
+/* The room the keyboard's scroll view leaves above it for a window's keyboard bar (UXWindow.setKeyboardBar), dp. */
+void ux_and_set_keyboard_bar_height(int dp) {
+    JNIEnv *env = envNow();
+    jmethodID m = (*env)->GetStaticMethodID(env, gBridgeCls, "imeSetBar", "(Landroid/app/Activity;I)V");
+    if (m) (*env)->CallStaticVoidMethod(env, gBridgeCls, m, gActivity, (jint)(dp * gDensity + 0.5f));
+    check(env, "keyboard_bar");
+}
+/* Tests: show the on-screen keyboard for a field (it takes the focus first), and read where things are as
+ * "fieldTop fieldEnd keyboardTop pageRoom" in px in the window ("" without a focused view). */
+void ux_and_test_show_ime(int handle, int node) {
+    if (handle <= 0 || handle >= UXA_MAXW || node < 0 || node >= UXA_MAXN || !gCtl[handle][node]) return;
+    ux_and_field_focus(handle, node);
+    JNIEnv *env = envNow();
+    jclass ctxC = (*env)->FindClass(env, "android/content/Context");
+    jobject imm = (*env)->CallObjectMethod(env, gActivity, (*env)->GetMethodID(env, ctxC, "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;"),
+                                           (*env)->NewStringUTF(env, "input_method"));
+    jclass immC = (*env)->FindClass(env, "android/view/inputmethod/InputMethodManager");
+    if (imm) (*env)->CallBooleanMethod(env, imm, (*env)->GetMethodID(env, immC, "showSoftInput", "(Landroid/view/View;I)Z"), gCtl[handle][node], (jint)0);
+    check(env, "show_ime");
+}
+void ux_and_test_hide_ime(void) {
+    JNIEnv *env = envNow();
+    jclass ctxC = (*env)->FindClass(env, "android/content/Context");
+    jobject imm = (*env)->CallObjectMethod(env, gActivity, (*env)->GetMethodID(env, ctxC, "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;"),
+                                           (*env)->NewStringUTF(env, "input_method"));
+    jclass immC = (*env)->FindClass(env, "android/view/inputmethod/InputMethodManager");
+    jclass actC = (*env)->GetObjectClass(env, gActivity);
+    jobject win = (*env)->CallObjectMethod(env, gActivity, (*env)->GetMethodID(env, actC, "getWindow", "()Landroid/view/Window;"));
+    jobject decor = win ? (*env)->CallObjectMethod(env, win, (*env)->GetMethodID(env, (*env)->GetObjectClass(env, win), "getDecorView", "()Landroid/view/View;")) : NULL;
+    jobject tok = decor ? (*env)->CallObjectMethod(env, decor, (*env)->GetMethodID(env, gViewCls, "getWindowToken", "()Landroid/os/IBinder;")) : NULL;
+    if (imm && tok) (*env)->CallBooleanMethod(env, imm, (*env)->GetMethodID(env, immC, "hideSoftInputFromWindow", "(Landroid/os/IBinder;I)Z"), tok, (jint)0);
+    check(env, "hide_ime");
+}
+int ux_and_test_keyboard(char *out, int cap) {
+    if (cap > 0) out[0] = 0;
+    JNIEnv *env = envNow();
+    jmethodID m = (*env)->GetStaticMethodID(env, gBridgeCls, "imeTest", "(Landroid/app/Activity;)Ljava/lang/String;");
+    jstring js = m ? (jstring)(*env)->CallStaticObjectMethod(env, gBridgeCls, m, gActivity) : NULL;
+    if (!js) { check(env, "test_keyboard"); return 0; }
+    const char *c = (*env)->GetStringUTFChars(env, js, NULL);
+    snprintf(out, (size_t)cap, "%s", c ? c : "");
+    if (c) (*env)->ReleaseStringUTFChars(env, js, c);
+    check(env, "test_keyboard");
+    return out[0] != 0;
+}
 static void n_sheet_dismiss(JNIEnv *env, jclass c, jint handle) {
     (void)env; (void)c;
     if (gSheetFn && handle > 0 && handle < UXA_MAXW && gWinV[handle]) gSheetFn(handle, 1);
@@ -4866,6 +4926,10 @@ static int hidesText(jint t) {
 }
 static unsigned char gSensOn[UXA_MAXW][UXA_MAXN];
 static int gSensType[UXA_MAXW][UXA_MAXN];
+/* The keyboard a field asks for (ux_and_set_keyboard): 1 the number pad.  gKbdType: the input type to go
+ * back to without it. */
+static unsigned char gKbdKind[UXA_MAXW][UXA_MAXN];
+static int gKbdType[UXA_MAXW][UXA_MAXN];
 void ux_and_set_sensitive(int handle, int node, int on) {
     if (handle < 0 || handle >= UXA_MAXW || node < 0 || node >= UXA_MAXN || !gCtl[handle][node]) return;
     if ((gSensOn[handle][node] != 0) == (on != 0)) return;
@@ -4881,17 +4945,51 @@ void ux_and_set_sensitive(int handle, int node, int on) {
     jint t = (*env)->CallIntMethod(env, v, getT), o = (*env)->CallIntMethod(env, v, getO);
     if (on) {
         gSensType[handle][node] = t;
-        /* TYPE_CLASS_TEXT, keep MULTI_LINE; NO_SUGGESTIONS 0x80000; VARIATION_VISIBLE_PASSWORD 0x90 */
-        jint nt = hidesText(t) ? (t | 0x80000) : (0x1 | (t & 0x20000) | 0x80000 | 0x90);
+        /* TYPE_CLASS_TEXT, keep MULTI_LINE; NO_SUGGESTIONS 0x80000; VARIATION_VISIBLE_PASSWORD 0x90.  A number
+         * pad (ux_and_set_keyboard) keeps its type: it suggests nothing. */
+        jint nt = gKbdKind[handle][node] ? t : hidesText(t) ? (t | 0x80000) : (0x1 | (t & 0x20000) | 0x80000 | 0x90);
         (*env)->CallVoidMethod(env, v, setT, nt);
         (*env)->CallVoidMethod(env, v, setO, (jint)(o | 0x1000000 /* IME_FLAG_NO_PERSONALIZED_LEARNING */));
     } else {
-        (*env)->CallVoidMethod(env, v, setT, (jint)gSensType[handle][node]);
+        if (gKbdKind[handle][node])
+            gKbdType[handle][node] = gSensType[handle][node]; /* the number pad stays; this is what follows it */
+        else
+            (*env)->CallVoidMethod(env, v, setT, (jint)gSensType[handle][node]);
         (*env)->CallVoidMethod(env, v, setO, (jint)(o & ~0x1000000));
     }
     (*env)->CallVoidMethod(env, v, (*env)->GetMethodID(env, vC, "setImportantForAutofill", "(I)V"), (jint)(on ? 2 /* NO */ : 0 /* AUTO */));
     gSensOn[handle][node] = on ? 1 : 0;
     check(env, "set_sensitive");
+}
+/* The keyboard a field asks for (UXTextField.setDigits): 1 the number pad (TYPE_CLASS_PHONE, which takes
+ * the spaces and dashes a code may have; a password field's NUMBER_VARIATION_PASSWORD), 0 the input type it
+ * had.  A field being typed in takes it at once. */
+void ux_and_set_keyboard(int handle, int node, int kind) {
+    if (handle < 0 || handle >= UXA_MAXW || node < 0 || node >= UXA_MAXN || !gCtl[handle][node]) return;
+    if (gKbdKind[handle][node] == (unsigned char)kind) return;
+    JNIEnv *env = envNow();
+    jobject v = gCtl[handle][node];
+    jclass tvC = (*env)->FindClass(env, "android/widget/TextView");
+    if (!(*env)->IsInstanceOf(env, v, tvC)) return;
+    jmethodID getT = (*env)->GetMethodID(env, tvC, "getInputType", "()I");
+    jmethodID setT = (*env)->GetMethodID(env, tvC, "setInputType", "(I)V");
+    jint t = (*env)->CallIntMethod(env, v, getT);
+    if (kind == 1) {
+        gKbdType[handle][node] = t;
+        (*env)->CallVoidMethod(env, v, setT, (jint)(hidesText(t) ? (0x2 | 0x10) : 0x3));
+    } else {
+        (*env)->CallVoidMethod(env, v, setT, (jint)gKbdType[handle][node]);
+    }
+    gKbdKind[handle][node] = (unsigned char)kind;
+    check(env, "set_keyboard");
+}
+/* For tests: the field's input type (EditText.getInputType), -1 for none. */
+int ux_and_test_input_type(int handle, int node) {
+    if (handle < 0 || handle >= UXA_MAXW || node < 0 || node >= UXA_MAXN || !gCtl[handle][node]) return -1;
+    JNIEnv *env = envNow();
+    jclass tvC = (*env)->FindClass(env, "android/widget/TextView");
+    if (!(*env)->IsInstanceOf(env, gCtl[handle][node], tvC)) return -1;
+    return (int)(*env)->CallIntMethod(env, gCtl[handle][node], (*env)->GetMethodID(env, tvC, "getInputType", "()I"));
 }
 /* For tests: bits -- 1 suggestions on (no NO_SUGGESTIONS flag), 2 personalised learning on, 4 autofill
  * not excluded, 8 neither the visible-password variation nor one that hides the text -- 0 when all are
@@ -5278,6 +5376,7 @@ JNIEXPORT void ANativeActivity_onCreate(ANativeActivity *activity,
         { "nativeSearchText", "(IILjava/lang/String;)V", (void *)n_search_text },
         { "nativeSearchSubmit", "(II)V", (void *)n_search_submit },
         { "nativeSheetDismiss", "(I)V", (void *)n_sheet_dismiss },
+        { "nativeIme", "(I)V", (void *)n_ime },
         { "nativeNotifyAnswer", "(I)V", (void *)n_notify_answer },
         { "nativeNotifyOpened", "(Ljava/lang/String;)V", (void *)n_notify_opened },
         { "nativeNotifyAction", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V", (void *)n_notify_action },

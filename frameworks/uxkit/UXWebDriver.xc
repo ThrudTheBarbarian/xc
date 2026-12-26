@@ -1046,9 +1046,11 @@ class UXWebDriver : Object<UXViewDriver>
         self.structAbsFrame((pointer)t, obj, &ax, &ay, &aw, &ah);
         gWebFieldToken = gWebFieldToken + (i32)1;
         // secure: 1 masked, 2 sensitive (the page's input then takes no spellcheck, correction or completion),
-        // 4 its owner hears Up, Down, Escape and Backspace at the start (UXTextField.setOnKey)
+        // 4 its owner hears Up, Down, Escape and Backspace at the start (UXTextField.setOnKey),
+        // 8 a number: a numeric on-screen keyboard and no correction (UXTextField.setDigits)
         if (ux_field_overlay_show(t.win, gWebFieldToken, ax, ay, aw, ah, f.buf,
-                                  f.secure | (f.sensitive != (i32)0 ? (i32)2 : (i32)0) | (tf.wantsKeys() ? (i32)4 : (i32)0), f.cap) != (i32)0)
+                                  f.secure | (f.sensitive != (i32)0 ? (i32)2 : (i32)0) | (tf.wantsKeys() ? (i32)4 : (i32)0) |
+                                      (tf.digits ? (i32)8 : (i32)0), f.cap) != (i32)0)
             {
             gWebField = tf;
             gWebFieldEd = (pointer)f;

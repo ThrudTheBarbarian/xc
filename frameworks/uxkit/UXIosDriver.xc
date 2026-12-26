@@ -231,6 +231,7 @@ i32 ux_ios_textview_content_height(i32 handle, i32 node, i32 width);
 void ux_ios_textview_set_look(i32 handle, i32 node, i32 bg, i32 ink, i32 caret, i32 sel, i32 size, i32 mono);
 void ux_ios_update_field(i32 handle, i32 node);
 void ux_ios_set_sensitive(i32 handle, i32 node, i32 on);
+void ux_ios_set_keyboard(i32 handle, i32 node, i32 kind);
 void ux_ios_set_control_text(i32 handle, i32 node, u8* text);
 i32 ux_ios_control_natural_width(i32 kind, u8* text);
 void ux_ios_popup_add_item(i32 handle, i32 node, u8* title);
@@ -884,6 +885,8 @@ class UXIosFileSink : UXFileSink
     }
 
 void ux_ios_appearance_watch(pointer fn);
+void ux_ios_keyboard_watch(pointer fn);
+void ux_ios_set_keyboard_bar_height(i32 h);
 void ux_ios_motion_watch(pointer fn);  // Reduce Motion changed: fn() (uxReducedMotionChanged)
 i32 ux_ios_reduced_motion(void);       // UIAccessibilityIsReduceMotionEnabled
 void ux_ios_set_app_appearance(i32 mode);
@@ -951,6 +954,11 @@ class UXIosDriver : Object<UXViewDriver>
         {
         ux_ios_set_app_appearance(mode);
         }
+    // the room the on-screen keyboard's scroll view leaves for a window's keyboard bar
+    void setKeyboardBarHeight(i32 height)
+        {
+        ux_ios_set_keyboard_bar_height(height);
+        }
     bool boot(i32* screenW, i32* screenH)
         {
         gUXCommandModifier = (u16)UX_MOD_CMD; // an iPad keyboard's command key is Command
@@ -961,6 +969,7 @@ class UXIosDriver : Object<UXViewDriver>
             ux_ios_set_control_fire((pointer)&uxIosFireControl);
             ux_ios_appearance_watch((pointer)&uxAppearanceChanged); // light <-> dark
             ux_ios_motion_watch((pointer)&uxReducedMotionChanged);  // Reduce Motion on or off
+            ux_ios_keyboard_watch((pointer)&uxKeyboardChanged);     // the on-screen keyboard: its height, room for it
             ux_ios_set_value_changed((pointer)&uxIosValueChanged);
             ux_ios_set_field_hooks((pointer)&uxIosFieldChanged);
             ux_ios_textview_set_hooks((pointer)&uxIosTextViewChanged, (pointer)&uxIosTextViewSelected,
@@ -1964,6 +1973,7 @@ class UXIosDriver : Object<UXViewDriver>
         if (kind == (i32)UXKindField && sfld != (UXTextField*)0)
             {
             ux_ios_set_sensitive(handle, i, sfld.sensitive ? (i32)1 : (i32)0);
+            ux_ios_set_keyboard(handle, i, sfld.digits ? (i32)1 : (i32)0);
             ux_ios_set_field_editable(handle, i, sfld.nativeEditable()); // read-only, still selectable
             // the placeholder as it is now: setPlaceholder after the field was made (each call keeps
             // a fresh copy, so a different pointer is a different prompt)
@@ -2228,6 +2238,7 @@ class UXIosDriver : Object<UXViewDriver>
                     gIosCtlPeer[handle * (i32)1024 + i] = n.peer;
                     UXTextField* sf = (UXTextField* ?)(Object*)n.peer;
                     ux_ios_set_sensitive(handle, i, sf != (UXTextField*)0 && sf.sensitive ? (i32)1 : (i32)0);
+                    ux_ios_set_keyboard(handle, i, sf != (UXTextField*)0 && sf.digits ? (i32)1 : (i32)0);
                     if (sf != (UXTextField*)0)
                         {
                         ux_ios_set_field_editable(handle, i, sf.nativeEditable()); // read-only from the start
