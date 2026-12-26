@@ -99,7 +99,7 @@ class UXBreadcrumbSegment : Object
         return (i32)segments.count();
         }
     UXBreadcrumbSegment* segAt(i32 i)
-        { return (UXBreadcrumbSegment* ?)segments.get((u16)i);
+        { return (UXBreadcrumbSegment* ?)segments.get((u32)i);
         }
     u8* titleAt(i32 i)
         {

@@ -151,7 +151,7 @@ class TableRows : Object<UXTableDataSource, UXTableDelegate>
         check("...and told WHICH row", data.lastRow, (i32)2);
 
         // ---- 4. selection lives in the OBJECT ------------------------------
-        UXTableRow* r2 = (UXTableRow* ?)table.rows.get((u16)2);
+        UXTableRow* r2 = (UXTableRow* ?)table.rows.get((u32)2);
         bool sel = (((OBJECT*)win.tree.objects())[r2.index].ob_state & (u16)OS_SELECTED) != (u16)0;
         check("OS_SELECTED is set on the row OBJECT", sel ? (i32)1 : (i32)0, (i32)1);
 

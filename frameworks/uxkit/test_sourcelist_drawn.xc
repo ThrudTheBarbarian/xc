@@ -68,7 +68,7 @@ class Sidebar : Object<UXOutlineDataSource>
     Object* childOfItem(UXOutlineView* o, Object* item, i32 i)
         {
         Box* n = item == (Object*)0 ? root : (Box* ?)item;
-        return n.kids.get((u16)i);
+        return n.kids.get((u32)i);
         }
     bool isExpandable(UXOutlineView* o, Object* item)
         {
@@ -146,7 +146,7 @@ void main(void)
     ck(near(ux_ak_pixel(h, (i32)200, (i32)58), (i32)0xc2, (i32)0xc2, (i32)0xc8), "Sent's empty badge draws no pill");
 
     // a click on the group heading closes it and selects nothing
-    UXOutlineRow* r0 = (UXOutlineRow* ?)ov.rows.get((u16)0);
+    UXOutlineRow* r0 = (UXOutlineRow* ?)ov.rows.get((u32)0);
     UXEvent* e = new UXEvent();
     e.x = (i16)140;
     e.y = (i16)50;

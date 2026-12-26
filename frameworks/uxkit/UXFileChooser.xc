@@ -144,7 +144,7 @@ class UXFileEntry : Object
             return true;
             }
         String* ext = String.withCString(name).pathExtension();
-        for (u16 i = (u16)0; i < extensions.count(); i = i + (u16)1)
+        for (u32 i = (u32)0; i < extensions.count(); i = i + (u32)1)
             {
             if (UXFileChooser.ieq(((UXFileEntry* ?)extensions.get(i)).name, ext.cString()))
                 {
@@ -158,7 +158,7 @@ class UXFileEntry : Object
     Array<UXFileEntry>* visibleEntries(void)
         {
         Array<UXFileEntry>* out = new Array();
-        for (u16 i = (u16)0; i < entries.count(); i = i + (u16)1)
+        for (u32 i = (u32)0; i < entries.count(); i = i + (u32)1)
             {
             UXFileEntry* e = (UXFileEntry* ?)entries.get(i);
             if (e.isDir || self.acceptsFile(e.name))

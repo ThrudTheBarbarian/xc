@@ -1542,7 +1542,7 @@ class UXWindow : UXResponder
     static void keyOrder(UXView* v, Array* out)
         {
         out.add((Object*)v);
-        for (u16 i = (u16)0; i < v.subviews.count(); i = i + (u16)1)
+        for (u32 i = (u32)0; i < v.subviews.count(); i = i + (u32)1)
             {
             UXView* s = (UXView* ?)v.subviews.get(i);
             if (s != (UXView*)0)

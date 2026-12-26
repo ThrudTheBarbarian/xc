@@ -120,7 +120,7 @@ class Tree : Object<UXOutlineDataSource>
     Object* childOfItem(UXOutlineView* o, Object* item, i32 i)
         {
         Node* n = item == (Object*)0 ? root : (Node* ?)item;
-        return n.kids.get((u16)i);
+        return n.kids.get((u32)i);
         }
     bool isExpandable(UXOutlineView* o, Object* item)
         {
@@ -153,7 +153,7 @@ void afterOpen(void)
     tTap(gH, gN, (i32)2);
     UXOutlineNode* sel = gOut.nodeAt(gOut.selectedRow);
     ck((u8*)"the row tapped is that item in the model", gOut.selectedRow == (i32)2 && sel != (UXOutlineNode*)0
-       && sel.item == (Object*)gProjects.kids.get((u16)1));
+       && sel.item == (Object*)gProjects.kids.get((u32)1));
     gOut.setExpanded((Object*)gProjects, false);
     gOut.reloadData();
     gWin.displayAll();

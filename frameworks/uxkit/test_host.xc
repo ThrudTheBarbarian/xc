@@ -108,7 +108,32 @@ void main(void)
     ck("cat with sep", streq(UXStr.cat("a", (u8)124, "b"), "a|b"));
     ck("cat: empty lhs takes NO separator", streq(UXStr.cat("", (u8)124, "b"), "b"));
     ck("append", streq(UXStr.append("obj ", "9"), "obj 9"));
-    ck("len", UXStr.len("hello") == (u16)5);
+    ck("len", UXStr.len("hello") == (u32)5);
+
+    // Texts of 64 KB and more: lengths are not counted in 16 bits (65,535 bytes wrapped the size
+    // to 0 and 65,536 never ended).
+    u32 sizes[3];
+    sizes[0] = (u32)65535;
+    sizes[1] = (u32)65536;
+    sizes[2] = (u32)200000;
+    for (u32 j = (u32)0; j < (u32)3; j++)
+        {
+        u32 n = sizes[j];
+        u8* big = (u8*)malloc(n + (u32)1);
+        for (u32 i = (u32)0; i < n; i++)
+            {
+            big[i] = (u8)(97 + i % (u32)26);
+            }
+        big[n] = (u8)0;
+        ck("len of a long text", UXStr.len(big) == n);
+        u8* copy = UXStr.keep(big);
+        ck("keep a long text", UXStr.len(copy) == n && UXStr.same(copy, big));
+        u8* both = UXStr.cat(big, (u8)32, big);
+        ck("cat two long texts", UXStr.len(both) == n + n + (u32)1 && both[n] == (u8)32 && both[n + n] == big[n - (u32)1]);
+        UXStr.drop(both);
+        UXStr.drop(copy);
+        free((pointer)big);
+        }
 
     if (gFail == (i32)0)
         {

@@ -125,12 +125,12 @@ UXWindow* gWin;
 // a chip's centre, in the window's content
 i32 cx(i32 k)
     {
-    UXTokenItem* it = (UXTokenItem* ?)gTo.tokens.get((u16)k);
+    UXTokenItem* it = (UXTokenItem* ?)gTo.tokens.get((u32)k);
     return (i32)gTo.chips.absoluteFrame().x + (i32)it.x + (i32)it.w / (i32)2 - (i32)6;
     }
 i32 cy(i32 k)
     {
-    UXTokenItem* it = (UXTokenItem* ?)gTo.tokens.get((u16)k);
+    UXTokenItem* it = (UXTokenItem* ?)gTo.tokens.get((u32)k);
     return (i32)gTo.chips.absoluteFrame().y + (i32)it.y + (i32)UX_TOKEN_H / (i32)2;
     }
 

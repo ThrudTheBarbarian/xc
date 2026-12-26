@@ -51,7 +51,7 @@ class UXGradientStop : Object
         return (i32)stops.count();
         }
     UXGradientStop* stopAt(i32 i)
-        { return (UXGradientStop* ?)stops.get((u16)i);
+        { return (UXGradientStop* ?)stops.get((u32)i);
         }
 
     static UXGradient* twoColor(UXColor* a, UXColor* b)

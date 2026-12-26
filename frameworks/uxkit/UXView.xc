@@ -418,7 +418,7 @@ class UXView : UXResponder
             p.owner.removeChild(p.index, index);
             }
         pendingAttach = false;
-        for (u16 i = (u16)0; i < p.subviews.count(); i = i + (u16)1)
+        for (u32 i = (u32)0; i < p.subviews.count(); i = i + (u32)1)
             {
             if ((UXView* ?)p.subviews.get(i) == self)
                 {
@@ -445,10 +445,10 @@ class UXView : UXResponder
         while (subviews.count() > (u16)0)
             {
             u16 before = subviews.count();
-            ((UXView* ?)subviews.get((u16)0)).removeFromSuperview();
+            ((UXView* ?)subviews.get((u32)0)).removeFromSuperview();
             if (subviews.count() >= before)
                 {
-                subviews.removeAt((u16)0);
+                subviews.removeAt((u32)0);
                 }
             }
         self.setNeedsDisplay();
@@ -547,7 +547,7 @@ class UXView : UXResponder
             {
             self.drawRect(g, UXGeom.make((i16)0, (i16)0, (i16)vw, (i16)vh));
             }
-        for (u16 i = (u16)0; i < subviews.count(); i = i + (u16)1)
+        for (u32 i = (u32)0; i < subviews.count(); i = i + (u32)1)
             {
             UXView* s = (UXView* ?)subviews.get(i);
             if (s == (UXView*)0 || s.isHidden())

@@ -147,6 +147,7 @@ class UXDocView : UXView<UXTextViewDelegate, UXFindable>
     bool spelling;                 // its text blocks check spelling as the user types (setSpellChecking)
     bool grammar;                  // ...and grammar (setGrammarChecking)
     Array<UXView>* blockViews;     // one per block, in order
+    Array<UXView>* pastReach;      // blocks hidden because they would stand past UX_COORD_MAX
     weak : UXDocViewDelegate* delegate;
     // Given to each of its text views (UXTextView.formatObserver): a format bar following whichever
     // block the user is in (UXFormatBar.setDocument).
@@ -177,6 +178,7 @@ class UXDocView : UXView<UXTextViewDelegate, UXFindable>
         dropDrawn = false;
         super.init();
         blockViews = new Array();
+        pastReach = new Array();
         docFind = new UXFindState();
         findBlock = new Array();
         findInBlock = new Array();
@@ -195,6 +197,7 @@ class UXDocView : UXView<UXTextViewDelegate, UXFindable>
         {
         self.detachViews();
         blockViews = new Array();
+        pastReach = new Array();
         document = doc;
         editing = editable;
         selectedPart = (i32)-1;
@@ -431,6 +434,17 @@ class UXDocView : UXView<UXTextViewDelegate, UXFindable>
             UXDocBlock* b = document.blockAt(i);
             UXView* v = (UXView*)blockViews.get(i);
             UXRect sz = self.sizeOf(i, w, y);
+            if (y + (i32)sz.h > (i32)UX_COORD_MAX && v.superview == (UXView*)self)
+                {
+                // past the farthest a view can stand: hidden, not wrapped round over the blocks above
+                if (!pastReach.contains(v))
+                    {
+                    pastReach.add(v);
+                    v.setHidden(true);
+                    }
+                y = y + (i32)sz.h + (i32)UX_DOC_GAP;
+                continue;
+                }
             if (v.superview == (UXView*)0)
                 {
                 // not under a view yet: being added right now (its attachTo is what made this layout
@@ -445,6 +459,12 @@ class UXDocView : UXView<UXTextViewDelegate, UXFindable>
                 self.addSubview(v, UXGeom.make((i16)0, (i16)y, sz.w, sz.h));
                 v.setHidden(false); // a tab container may have hidden it; the flow shows every block
                 }
+            u32 pr = pastReach.indexOf(v);
+            if (pr != $FFFFFFFF)
+                {
+                pastReach.removeAt(pr); // in reach again (a wider layout)
+                v.setHidden(false);
+                }
             v.setFrame(UXGeom.make((i16)0, (i16)y, sz.w, sz.h));
             i32 bh = (i32)sz.h;
             if (b.kind == (i32)UX_DOC_PART && b.part.view == v && document.isContainer(i))
@@ -453,7 +473,7 @@ class UXDocView : UXView<UXTextViewDelegate, UXFindable>
                 if (ch > (i32)0 && ch != bh)
                     {
                     bh = ch;
-                    v.setFrame(UXGeom.make((i16)0, (i16)y, sz.w, (i16)bh));
+                    v.setFrame(UXGeom.make((i16)0, (i16)y, sz.w, UXGeom.coord((i64)bh)));
                     self.placeChildren(i, v, w); // at its own height now
                     }
                 }
@@ -467,7 +487,7 @@ class UXDocView : UXView<UXTextViewDelegate, UXFindable>
             {
             laidHeight = y;
             UXRect f = self.frame();
-            self.setFrame(UXGeom.make(f.x, f.y, f.w, (i16)y));
+            self.setFrame(UXGeom.make(f.x, f.y, f.w, UXGeom.coord((i64)y)));
             if (delegate != (UXDocViewDelegate*)0)
                 {
                 callback hf void(UXDocView* v, i32 height) = &delegate.docHeightDidChange;
@@ -533,7 +553,7 @@ class UXDocView : UXView<UXTextViewDelegate, UXFindable>
             // smaller than the view wants), as tall as it asked to be, else as its kind says at that
             // width, else its box's shape at that width
             bw = w;
-            bh = b.part.width > (i32)0 ? b.part.height * w / b.part.width : w * (i32)2 / (i32)3;
+            bh = b.part.width > (i32)0 ? (i32)UXGeom.coord((i64)b.part.height * (i64)w / (i64)b.part.width) : w * (i32)2 / (i32)3;
             UXPartKind* lk = b.part.kind();
             if (b.part.heightAsked)
                 {
@@ -555,11 +575,11 @@ class UXDocView : UXView<UXTextViewDelegate, UXFindable>
             if (ph <= (i32)0)
                 {
                 UXDocPicture* pic = (UXDocPicture* ?)v;
-                ph = pic != (UXDocPicture*)0 && pic.image != (UXImage*)0 && pic.image.w > (i32)0 ? pic.image.h * pw / pic.image.w : pw * (i32)2 / (i32)3;
+                ph = pic != (UXDocPicture*)0 && pic.image != (UXImage*)0 && pic.image.w > (i32)0 ? (i32)UXGeom.coord((i64)pic.image.h * (i64)pw / (i64)pic.image.w) : pw * (i32)2 / (i32)3;
                 }
             if (pw > w)
                 {
-                ph = ph * w / pw;
+                ph = (i32)UXGeom.coord((i64)ph * (i64)w / (i64)pw);
                 pw = w;
                 }
             bw = pw;
@@ -570,7 +590,7 @@ class UXDocView : UXView<UXTextViewDelegate, UXFindable>
                 bh = bh + (i32)UX_DOC_NOTE_H;
                 }
             }
-        return UXGeom.make((i16)0, (i16)0, (i16)bw, (i16)bh);
+        return UXGeom.make((i16)0, (i16)0, UXGeom.coord((i64)bw), UXGeom.coord((i64)bh));
         }
     i32 contentHeight(void)
         {

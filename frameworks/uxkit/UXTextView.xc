@@ -86,7 +86,7 @@ i32 uxTvFontIndex(String* name)
         {
         gUXTvFonts = new Array();
         }
-    for (u16 i = (u16)0; i < gUXTvFonts.count(); i = i + (u16)1)
+    for (u32 i = (u32)0; i < gUXTvFonts.count(); i = i + (u32)1)
         {
         String* f = (String* ?)gUXTvFonts.get(i);
         if (f != (String*)0 && f.equals(name))
@@ -116,7 +116,7 @@ void uxTvTellFonts(void)
         }
     while (gUXTvFontsTold < (i32)gUXTvFonts.count())
         {
-        String* nm = (String* ?)gUXTvFonts.get((u16)gUXTvFontsTold);
+        String* nm = (String* ?)gUXTvFonts.get((u32)gUXTvFontsTold);
         gUXTvFontsTold = gUXTvFontsTold + (i32)1;
         f(gUXTvFontsTold, nm.cString());
         }
@@ -127,7 +127,7 @@ String* uxTvFontName(i32 k)
         {
         return (String*)0;
         }
-    return (String* ?)gUXTvFonts.get((u16)(k - (i32)1));
+    return (String* ?)gUXTvFonts.get((u32)(k - (i32)1));
     }
 
 protocol UXTextViewDelegate
@@ -835,7 +835,7 @@ class UXTextView : UXView<UXFindable>
         // last paragraph first, so the earlier ones' offsets hold
         for (i32 j = (i32)starts.count() - (i32)1; j >= (i32)0; j = j - (i32)1)
             {
-            i32 ps = ((Number* ?)starts.get((u16)j)).value();
+            i32 ps = ((Number* ?)starts.get((u32)j)).value();
             String* cur = model.text();
             u8* cb = cur.cString();
             i32 cn = model.length();
@@ -1490,7 +1490,7 @@ class UXTextView : UXView<UXFindable>
             }
         Array<Range>* lines = self.drawnLines();
         i32 hgt = (i32)UX_TV_PAD * (i32)2;
-        for (u16 k = (u16)0; k < lines.count(); k = k + (u16)1)
+        for (u32 k = (u32)0; k < lines.count(); k = k + (u32)1)
             {
             hgt = hgt + self.lineHeightOf((Range* ?)lines.get(k));
             }
@@ -1752,19 +1752,19 @@ class UXTextView : UXView<UXFindable>
         }
 
     // The line byte i is on (a byte at a line's end belongs to it).
-    u16 lineOf(Array<Range>* lines, i32 i)
+    u32 lineOf(Array<Range>* lines, i32 i)
         {
-        u16 n = lines.count();
-        for (u16 k = (u16)0; k < n; k = k + (u16)1)
+        u32 n = lines.count();
+        for (u32 k = (u32)0; k < n; k = k + (u32)1)
             {
             Range* ln = (Range* ?)lines.get(k);
-            Range* nx = k + (u16)1 < n ? (Range* ?)lines.get(k + (u16)1) : (Range*)0;
+            Range* nx = k + (u32)1 < n ? (Range* ?)lines.get(k + (u32)1) : (Range*)0;
             if (nx == (Range*)0 || i < nx.loc)
                 {
                 return k;
                 }
             }
-        return n > (u16)0 ? n - (u16)1 : (u16)0;
+        return n > (u32)0 ? n - (u32)1 : (u32)0;
         }
 
     // Where a caret would go for point (x, y) of the view, in its own coordinates: the byte offset in
@@ -1812,8 +1812,8 @@ class UXTextView : UXView<UXFindable>
         UXRect b = self.bounds();
         i32 measure = (i32)b.w - (i32)UX_TV_PAD * (i32)2;
         i32 yy = (i32)UX_TV_PAD - scrollY;
-        u16 k = self.lineOf(lines, i);
-        for (u16 j = (u16)0; j < k && j < lines.count(); j = j + (u16)1)
+        u32 k = self.lineOf(lines, i);
+        for (u32 j = (u32)0; j < k && j < lines.count(); j = j + (u32)1)
             {
             yy = yy + self.lineHeightOf((Range* ?)lines.get(j));
             }
@@ -1837,11 +1837,11 @@ class UXTextView : UXView<UXFindable>
         UXRect b = self.bounds();
         i32 measure = (i32)b.w - (i32)UX_TV_PAD * (i32)2;
         i32 y = (i32)UX_TV_PAD - scrollY;
-        for (u16 k = (u16)0; k < lines.count(); k = k + (u16)1)
+        for (u32 k = (u32)0; k < lines.count(); k = k + (u32)1)
             {
             Range* ln = (Range* ?)lines.get(k);
             i32 lh = self.lineHeightOf(ln);
-            if (py < y + lh || k + (u16)1 == lines.count())
+            if (py < y + lh || k + (u32)1 == lines.count())
                 {
                 i32 best = ln.loc;
                 i32 bestD = (i32)1000000;
@@ -1958,10 +1958,10 @@ class UXTextView : UXView<UXFindable>
         {
         Array<Range>* lines = self.drawnLines();
         UXRect b = self.bounds();
-        u16 l = self.lineOf(lines, caret);
+        u32 l = self.lineOf(lines, caret);
         i32 top = (i32)0;
         i32 lh = self.size0() + (i32)5;
-        for (u16 k = (u16)0; k < lines.count(); k = k + (u16)1)
+        for (u32 k = (u32)0; k < lines.count(); k = k + (u32)1)
             {
             Range* ln = (Range* ?)lines.get(k);
             lh = self.lineHeightOf(ln);
@@ -2129,7 +2129,7 @@ class UXTextView : UXView<UXFindable>
             Array<Range>* lines = self.drawnLines();
             UXRect b = self.bounds();
             i32 measure = (i32)b.w - (i32)UX_TV_PAD * (i32)2;
-            u16 l = self.lineOf(lines, caret);
+            u32 l = self.lineOf(lines, caret);
             Range* cur = (Range* ?)lines.get(l);
             i32 x = self.xIn(cur, caret, measure);
             i32 target = scan == (i32)$48 ? (i32)l - (i32)1 : (i32)l + (i32)1;
@@ -2143,7 +2143,7 @@ class UXTextView : UXView<UXFindable>
                 self.moveTo(model.length(), shift);
                 return;
                 }
-            Range* ln = (Range* ?)lines.get((u16)target);
+            Range* ln = (Range* ?)lines.get((u32)target);
             i32 best = ln.loc;
             i32 bestD = (i32)1000000;
             for (i32 i = ln.loc; i <= ln.loc + ln.len; i = i == ln.loc + ln.len ? i + (i32)1 : self.nextChar(i))
@@ -2315,14 +2315,14 @@ class UXTextView : UXView<UXFindable>
         if (self.showsPlaceholder())
             {
             i32 psz = self.size0();
-            Range* first = lines.count() > (u16)0 ? (Range* ?)lines.get((u16)0) : (Range*)0;
+            Range* first = lines.count() > (u16)0 ? (Range* ?)lines.get((u32)0) : (Range*)0;
             i32 plh = first != (Range*)0 ? self.lineHeightOf(first) : psz + (i32)6;
             g.drawTextFontRGBA(placeholder, (i16)UX_TV_PAD, (i16)((i32)UX_TV_PAD - scrollY + plh - psz - (i32)3), baseMono ? (u8*)"monospace" : (u8*)"",
                                psz, (i32)UXWEIGHT_NORMAL, false, (i32)140, (i32)140, (i32)140, (i32)255);
             }
         i32 measure = (i32)b.w - (i32)UX_TV_PAD * (i32)2;
         i32 y = (i32)UX_TV_PAD - scrollY;
-        for (u16 k = (u16)0; k < lines.count(); k = k + (u16)1)
+        for (u32 k = (u32)0; k < lines.count(); k = k + (u32)1)
             {
             Range* ln = (Range* ?)lines.get(k);
             i32 lh = self.lineHeightOf(ln);

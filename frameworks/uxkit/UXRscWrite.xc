@@ -145,7 +145,7 @@ class UXRscWriter : Object
         i32 n = UXRscWriter.slen(s);
         for (i32 i = (i32)0; i < (i32)strs.count(); i = i + (i32)1)
             {
-            Data* d = (Data* ?)strs.get((u16)i);
+            Data* d = (Data* ?)strs.get((u32)i);
             if (d.length() != n)
                 {
                 continue;
@@ -203,7 +203,7 @@ class UXRscWriter : Object
             rootAt.add(mark);
             for (i32 i = (i32)0; i < (i32)fl.count(); i = i + (i32)1)
                 {
-                UXRscFlatNode* n = (UXRscFlatNode* ?)fl.get((u16)i);
+                UXRscFlatNode* n = (UXRscFlatNode* ?)fl.get((u32)i);
                 allObjs.add(n.obj);
                 allLinks.add(n);
                 nobs = nobs + (i32)1;
@@ -215,11 +215,11 @@ class UXRscWriter : Object
         // string, so anything interned afterwards would get no offset at all.
         for (i32 i = (i32)0; i < (i32)r.freeStrings.count(); i = i + (i32)1)
             {
-            self.intern(((Data* ?)r.freeStrings.get((u16)i)).bytes());
+            self.intern(((Data* ?)r.freeStrings.get((u32)i)).bytes());
             }
         for (i32 i = (i32)0; i < nobs; i = i + (i32)1)
             {
-            UXRscObject* o = (UXRscObject* ?)allObjs.get((u16)i);
+            UXRscObject* o = (UXRscObject* ?)allObjs.get((u32)i);
             if (o.hasStringSpec())
                 {
                 self.intern(o.text);
@@ -253,7 +253,7 @@ class UXRscWriter : Object
         i32 strbytes = (i32)0;
         for (i32 i = (i32)0; i < (i32)strs.count(); i = i + (i32)1)
             {
-            strbytes = strbytes + (i32)((Data* ?)strs.get((u16)i)).length() + (i32)1;
+            strbytes = strbytes + (i32)((Data* ?)strs.get((u32)i)).length() + (i32)1;
             }
         i32 imBase = strBase + strbytes;
         total = imBase; // no image data in this slice
@@ -289,7 +289,7 @@ class UXRscWriter : Object
         i32 cur = strBase;
         for (i32 i = (i32)0; i < (i32)strs.count(); i = i + (i32)1)
             {
-            Data* d = (Data* ?)strs.get((u16)i);
+            Data* d = (Data* ?)strs.get((u32)i);
             UXRscFlatNode* mark = new UXRscFlatNode();
             mark.next = cur;
             strOff.add(mark);
@@ -304,8 +304,8 @@ class UXRscWriter : Object
         // ---- objects -------------------------------------------------------
         for (i32 i = (i32)0; i < nobs; i = i + (i32)1)
             {
-            UXRscObject* o = (UXRscObject* ?)allObjs.get((u16)i);
-            UXRscFlatNode* fl = (UXRscFlatNode* ?)allLinks.get((u16)i);
+            UXRscObject* o = (UXRscObject* ?)allObjs.get((u32)i);
+            UXRscFlatNode* fl = (UXRscFlatNode* ?)allLinks.get((u32)i);
             i32 d = objBase + i * (i32)UXRW_SZ_OBJ;
             self.wr16(d + (i32)0, fl.next & (i32)$FFFF);
             self.wr16(d + (i32)2, fl.head & (i32)$FFFF);
@@ -325,7 +325,7 @@ class UXRscWriter : Object
         // ---- tedinfo -------------------------------------------------------
         for (i32 i = (i32)0; i < nted; i = i + (i32)1)
             {
-            UXRscTedinfo* ti = (UXRscTedinfo* ?)teds.get((u16)i);
+            UXRscTedinfo* ti = (UXRscTedinfo* ?)teds.get((u32)i);
             i32 d = tedBase + i * (i32)UXRW_SZ_TED;
             self.wr32(d + (i32)0, self.offOf(strOff, self.intern(ti.text)));
             self.wr32(d + (i32)4, self.offOf(strOff, self.intern(ti.tmplt)));
@@ -343,14 +343,14 @@ class UXRscWriter : Object
         // ---- free string table ---------------------------------------------
         for (i32 i = (i32)0; i < nstring; i = i + (i32)1)
             {
-            u8* s = ((Data* ?)r.freeStrings.get((u16)i)).bytes();
+            u8* s = ((Data* ?)r.freeStrings.get((u32)i)).bytes();
             self.wr32(frstr + i * (i32)4, self.offOf(strOff, self.intern(s)));
             }
 
         // ---- tree index: each root's absolute byte offset -------------------
         for (i32 t = (i32)0; t < ntree; t = t + (i32)1)
             {
-            i32 first = ((UXRscFlatNode* ?)rootAt.get((u16)t)).next;
+            i32 first = ((UXRscFlatNode* ?)rootAt.get((u32)t)).next;
             self.wr32(trindex + t * (i32)4, objBase + first * (i32)UXRW_SZ_OBJ);
             }
 
@@ -662,7 +662,7 @@ class UXRscWriter : Object
             {
             return (i32)0;
             }
-        return ((UXRscFlatNode* ?)strOff.get((u16)idx)).next;
+        return ((UXRscFlatNode* ?)strOff.get((u32)idx)).next;
         }
 
     // ob_spec, per type — the mirror of the reader's readSpec.
@@ -691,7 +691,7 @@ class UXRscWriter : Object
             {
             for (i32 i = (i32)0; i < (i32)teds.count(); i = i + (i32)1)
                 {
-                if ((UXRscTedinfo* ?)teds.get((u16)i) == o.ted)
+                if ((UXRscTedinfo* ?)teds.get((u32)i) == o.ted)
                     {
                     return tedBase + i * (i32)UXRW_SZ_TED;
                     }

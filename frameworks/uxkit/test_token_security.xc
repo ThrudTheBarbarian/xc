@@ -57,7 +57,7 @@ class States : Object<UXTokenFieldDelegate>
 States* gStates;
 UXTokenItem* item(UXTokenField* f, i32 k)
     {
-    return (UXTokenItem* ?)f.tokens.get((u16)k);
+    return (UXTokenItem* ?)f.tokens.get((u32)k);
     }
 bool dimGrey(u32 p)
     {
