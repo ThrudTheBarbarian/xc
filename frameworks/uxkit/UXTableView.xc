@@ -680,7 +680,7 @@ bool gUXCellRowEmphasized;
             {
             return (u8*)"";
             }
-        return ((UXTableColumn* ?)columns.get((u16)c)).title;
+        return ((UXTableColumn* ?)columns.get((u32)c)).title;
         }
     i16 columnWidth(i32 c)
         {
@@ -688,7 +688,7 @@ bool gUXCellRowEmphasized;
             {
             return (i16)80;
             }
-        return ((UXTableColumn* ?)columns.get((u16)c)).width;
+        return ((UXTableColumn* ?)columns.get((u32)c)).width;
         }
     // Let a row be dragged out of the table and dropped on one of the app's windows: the drop
     // hands the app the row's first column (UXApplication.setItemDropHandler).  Where the backend
@@ -909,7 +909,7 @@ bool gUXCellRowEmphasized;
             {
             return (UXSwipeAction*)0;
             }
-        return (UXSwipeAction* ?)a.get((u16)k);
+        return (UXSwipeAction* ?)a.get((u32)k);
         }
     // An action was chosen (by the native table's swipe, the drawn strip, or the app): the app hears it.
     void chooseSwipeAction(i32 row, bool leading, i32 k)
@@ -1165,7 +1165,7 @@ bool gUXCellRowEmphasized;
         i32 j = (i32)0;
         for (i32 k = (i32)0; k < nl; k = k + (i32)1)
             {
-            titles[j] = ((UXSwipeAction* ?)lead.get((u16)k)).title;
+            titles[j] = ((UXSwipeAction* ?)lead.get((u32)k)).title;
             flags[j] = (i32)0;
             j = j + (i32)1;
             }
@@ -1177,7 +1177,7 @@ bool gUXCellRowEmphasized;
             }
         for (i32 k = (i32)0; k < nt; k = k + (i32)1)
             {
-            titles[j] = ((UXSwipeAction* ?)trail.get((u16)k)).title;
+            titles[j] = ((UXSwipeAction* ?)trail.get((u32)k)).title;
             flags[j] = (i32)0;
             j = j + (i32)1;
             }
@@ -1459,7 +1459,7 @@ bool gUXCellRowEmphasized;
             {
             return (UXTableCell*)0;
             }
-        return (UXTableCell* ?)rv.subviews.get((u16)c);
+        return (UXTableCell* ?)rv.subviews.get((u32)c);
         }
     // Accessibility: a native table (nativeShown, set by the backend that made it) exposes its cells
     // itself, each read as its cell view's words (or its text): the window does not walk its rows.
@@ -1605,8 +1605,8 @@ bool gUXCellRowEmphasized;
         i16 cx = (i16)0;
         for (i32 c = (i32)0; c < ncols; c++)
             {
-            UXTableColumn* col = (UXTableColumn* ?)columns.get((u16)c);
-            UXTableCell* cell = (UXTableCell* ?)rv.subviews.get((u16)c);
+            UXTableColumn* col = (UXTableColumn* ?)columns.get((u32)c);
+            UXTableCell* cell = (UXTableCell* ?)rv.subviews.get((u32)c);
             // one column fills the table's visible width, whatever width it was added with
             i16 cw = ncols == (i32)1 && rv.frame().w > (i16)0 ? rv.frame().w : col.width;
             owner.setFrameOf(cell.index, UXGeom.make(cx, (i16)0, cw, (i16)self.rowHeightAt(r)));

@@ -65,7 +65,7 @@ class UXBackgroundRefresh : Object
             }
         if (gBgRefreshes != (Array<UXBackgroundRefresh>*)0)
             {
-            for (u16 k = (u16)0; k < gBgRefreshes.count(); k = k + (u16)1)
+            for (u32 k = (u32)0; k < gBgRefreshes.count(); k = k + (u32)1)
                 {
                 if (gBgRefreshes.get(k) == (Object*)self)
                     {

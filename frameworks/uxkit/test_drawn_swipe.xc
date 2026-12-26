@@ -117,7 +117,7 @@ void main(void)
     win.tree.finalise();
     table.reloadData();
     win.displayAll();
-    UXTableRow* r1 = (UXTableRow* ?)table.rows.get((u16)1);
+    UXTableRow* r1 = (UXTableRow* ?)table.rows.get((u32)1);
     UXRect ra = r1.absoluteFrame();
     i32 cy = (i32)ra.y + (i32)ra.h / (i32)2;
     UXEvent* e = new UXEvent();
@@ -143,7 +143,7 @@ void main(void)
     d.script2((i32)100, cy, (i32)100, cy);
     r1.mouseDown(e);
     ck(!table.swipeActionsShown() && gHits == (i32)1, "a press elsewhere puts them away, choosing nothing", gHits);
-    UXTableRow* r2 = (UXTableRow* ?)table.rows.get((u16)2);
+    UXTableRow* r2 = (UXTableRow* ?)table.rows.get((u32)2);
     UXRect rb = r2.absoluteFrame();
     i32 cy2 = (i32)rb.y + (i32)rb.h / (i32)2;
     d.script2((i32)200, cy2, (i32)100, cy2);

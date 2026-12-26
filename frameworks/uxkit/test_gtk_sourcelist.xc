@@ -68,7 +68,7 @@ class Sidebar : Object<UXOutlineDataSource>
     Object* childOfItem(UXOutlineView* o, Object* item, i32 i)
         {
         Box* n = item == (Object*)0 ? root : (Box* ?)item;
-        return n.kids.get((u16)i);
+        return n.kids.get((u32)i);
         }
     bool isExpandable(UXOutlineView* o, Object* item)
         {

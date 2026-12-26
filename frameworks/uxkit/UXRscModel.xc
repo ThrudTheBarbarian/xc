@@ -428,7 +428,7 @@ class UXRscColor : Object
         return (i32)children.count();
         }
     UXRscObject* childAt(i32 i)
-        { return (UXRscObject* ?)children.get((u16)i);
+        { return (UXRscObject* ?)children.get((u32)i);
         }
     void addChild(UXRscObject* c)
         {
@@ -912,7 +912,7 @@ class UXRscColor : Object
         return (i32)trees.count();
         }
     UXRscTree* treeAt(i32 i)
-        { return (UXRscTree* ?)trees.get((u16)i);
+        { return (UXRscTree* ?)trees.get((u32)i);
         }
     void addTree(UXRscTree* t)
         {
@@ -1477,7 +1477,7 @@ class UXRscColor : Object
             return out;
             }
         Array<UXRscObject>* order = t.allObjects();
-        for (u16 i = (u16)0; i < order.count(); i = i + (u16)1)
+        for (u32 i = (u32)0; i < order.count(); i = i + (u32)1)
             {
             UXRscFlatNode* n = new UXRscFlatNode();
             n.obj = (UXRscObject* ?)order.get(i);
@@ -1486,7 +1486,7 @@ class UXRscColor : Object
         // index of an object within the pre-order
         for (i32 i = (i32)0; i < (i32)out.count(); i = i + (i32)1)
             {
-            UXRscFlatNode* n = (UXRscFlatNode* ?)out.get((u16)i);
+            UXRscFlatNode* n = (UXRscFlatNode* ?)out.get((u32)i);
             UXRscObject* o = n.obj;
             i32 kids = o.childCount();
             if (kids > (i32)0)
@@ -1524,7 +1524,7 @@ class UXRscColor : Object
         // the last object in the tree carries LASTOB
         if (out.count() > (u16)0)
             {
-            UXRscFlatNode* last = (UXRscFlatNode* ?)out.get((u16)((i32)out.count() - (i32)1));
+            UXRscFlatNode* last = (UXRscFlatNode* ?)out.get((u32)((i32)out.count() - (i32)1));
             last.obj.flags = last.obj.flags | (i32)UXR_F_LASTOB;
             }
         return out;
@@ -1534,7 +1534,7 @@ class UXRscColor : Object
         {
         for (i32 i = (i32)0; i < (i32)flat.count(); i = i + (i32)1)
             {
-            if (((UXRscFlatNode* ?)flat.get((u16)i)).obj == o)
+            if (((UXRscFlatNode* ?)flat.get((u32)i)).obj == o)
                 {
                 return i;
                 }

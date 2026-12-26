@@ -2560,7 +2560,7 @@ class UXGtkDriver : Object<UXViewDriver>
                     i32 leader = (i32)-1;
                     if (rbn.group != (UXRadioGroup*)0 && rbn.group.buttons.count() > (u16)0)
                         {
-                        UXRadioButton* first = (UXRadioButton* ?)rbn.group.buttons.get((u16)0);
+                        UXRadioButton* first = (UXRadioButton* ?)rbn.group.buttons.get((u32)0);
                         if (first != (UXRadioButton*)0 && first != rbn && first.owner == rbn.owner)
                             {
                             leader = (i32)first.index;

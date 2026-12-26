@@ -20,8 +20,25 @@ struct UXPoint
     i16 h;
     }
 
+// The largest coordinate or size a view can have (its rectangle is i16).
+#define UX_COORD_MAX 32767
+
     class UXGeom
     {
+    // A coordinate worked out in a wider type, kept to what a UXRect holds rather than wrapped (a
+    // picture 65,420 high would otherwise be -116 high).
+    static i16 coord(i64 v)
+        {
+        if (v > (i64)UX_COORD_MAX)
+            {
+            return (i16)UX_COORD_MAX;
+            }
+        if (v < (i64)-UX_COORD_MAX)
+            {
+            return (i16)-UX_COORD_MAX;
+            }
+        return (i16)v;
+        }
     static UXRect make(i16 x, i16 y, i16 w, i16 h)
         {
         UXRect r;

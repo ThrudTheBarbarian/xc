@@ -418,7 +418,7 @@ class UXWebDriver : Object<UXViewDriver>
             {
             gWebNotifyIds = new Array();
             }
-        for (u16 k = (u16)0; k < gWebNotifyIds.count(); k = k + (u16)1)
+        for (u32 k = (u32)0; k < gWebNotifyIds.count(); k = k + (u32)1)
             {
             if (((String* ?)gWebNotifyIds.get(k)).equals(String.withCString(ident)))
                 {
@@ -2871,7 +2871,7 @@ class UXWebDriver : Object<UXViewDriver>
                 }
             else if (gWebNotifyIds != (Array<String>*)0 && r[1] >= (i32)0 && r[1] < (i32)gWebNotifyIds.count())
                 {
-                ux_notify_opened(((String* ?)gWebNotifyIds.get((u16)r[1])).cString());
+                ux_notify_opened(((String* ?)gWebNotifyIds.get((u32)r[1])).cString());
                 }
             ev.kind = (u8)UXEventNone;
             }

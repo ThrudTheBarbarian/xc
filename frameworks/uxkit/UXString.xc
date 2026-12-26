@@ -5,43 +5,70 @@
 #import "UXLibc.xc"
 #import "Data.xc"
 
+// The runtime's own: end the process now, and write one byte of a message.
+void _xt_exit(i32 code);
+void _putc(u8 c);
+
 class UXStr
     {
-    static u16 len(u8* s)
+    // A C string's length.  Counted in 32 bits: UI text (a pasted page, a message) passes 64 KB.
+    static u32 len(u8* s)
         {
-        u16 n = (u16)0;
+        u32 n = (u32)0;
         while (s[n] != (u8)0)
             {
-            n = n + (u16)1;
+            n = n + (u32)1;
             }
         return n;
         }
 
-    // a + sep + b   (sep = 0 for none; skipped if `a` is empty).  Fresh buffer.
+    // a + sep + b   (sep = 0 for none; skipped if `a` is empty).  Fresh buffer.  The size is summed
+    // in 64 bits; a result that would not fit 32 bits stops the program rather than wrap.
     static u8* cat(u8* a, u8 sep, u8* b)
         {
-        u16 la = UXStr.len(a);
-        u16 lb = UXStr.len(b);
-        u16 extra = (sep != (u8)0 && la > (u16)0) ? (u16)1 : (u16)0;
-        u8* o = (u8*)malloc((u32)(la + extra + lb + (u16)1));
-        u16 k = (u16)0;
-        for (u16 i = (u16)0; i < la; i++)
+        u32 la = UXStr.len(a);
+        u32 lb = UXStr.len(b);
+        u32 extra = (sep != (u8)0 && la > (u32)0) ? (u32)1 : (u32)0;
+        u64 total = (u64)la + (u64)extra + (u64)lb + (u64)1;
+        if (total > (u64)0xFFFFFFFF)
+            {
+            UXStr.tooLong();
+            }
+        u8* o = (u8*)malloc((u32)total);
+        if (o == (u8*)0)
+            {
+            UXStr.tooLong();
+            }
+        u32 k = (u32)0;
+        for (u32 i = (u32)0; i < la; i++)
             {
             o[k] = a[i];
-            k = k + (u16)1;
+            k = k + (u32)1;
             }
-        if (extra != (u16)0)
+        if (extra != (u32)0)
             {
             o[k] = sep;
-            k = k + (u16)1;
+            k = k + (u32)1;
             }
-        for (u16 i = (u16)0; i < lb; i++)
+        for (u32 i = (u32)0; i < lb; i++)
             {
             o[k] = b[i];
-            k = k + (u16)1;
+            k = k + (u32)1;
             }
         o[k] = (u8)0;
         return o;
+        }
+
+    // No memory for a string, or one longer than 4 GB: nothing a caller could do with a nil, so the
+    // program ends as the runtime's own allocation failures do.
+    static void tooLong()
+        {
+        u8* m = "UXStr: out of memory for a string\n";
+        for (u32 i = (u32)0; m[i] != (u8)0; i = i + (u32)1)
+            {
+            _putc(m[i]);
+            }
+        _xt_exit((i32)134);
         }
 
     static u8* append(u8* a, u8* b)

@@ -74,7 +74,7 @@ class UXTimer
     i32 activeCount(void)
         {
         i32 n = (i32)0;
-        for (u16 i = (u16)0; i < timers.count(); i = i + (u16)1)
+        for (u32 i = (u32)0; i < timers.count(); i = i + (u32)1)
             { if (((UXTimer* ?)timers.get(i)).valid)
                 {
                 n = n + (i32)1;
@@ -88,7 +88,7 @@ class UXTimer
     i32 tick(i32 nowMs)
         {
         i32 fires = (i32)0;
-        for (u16 i = (u16)0; i < timers.count(); i = i + (u16)1)
+        for (u32 i = (u32)0; i < timers.count(); i = i + (u32)1)
             {
             UXTimer* t = (UXTimer* ?)timers.get(i);
             while (t.valid && t.fireTime <= nowMs)
@@ -124,7 +124,7 @@ class UXTimer
     i32 nextFireTime(void)
         {
         i32 best = (i32)-1;
-        for (u16 i = (u16)0; i < timers.count(); i = i + (u16)1)
+        for (u32 i = (u32)0; i < timers.count(); i = i + (u32)1)
             {
             UXTimer* t = (UXTimer* ?)timers.get(i);
             if (t.valid && (best < (i32)0 || t.fireTime < best))
