@@ -246,6 +246,10 @@
 // raising call inside that `try` must branch to. Empty means a raising call
 // propagates instead (which is only legal in a `throws` function).
 @property(nonatomic) NSMutableArray<XTIRBlock*>* tryHandlerStack;
+// Per enclosing try (parallel to tryHandlerStack): the bindings at each edge
+// into its handler, and the block each leaves from (#1948).
+@property(nonatomic) NSMutableArray<NSMutableArray<NSDictionary<NSString*, XTIRValue*>*>*>* tryRaiseSnapStack;
+@property(nonatomic) NSMutableArray<NSMutableArray<XTIRBlock*>*>* tryRaiseBlockStack;
 @property(nonatomic) NSMutableArray<NSNumber*>* tryArcDepthStack; // each enclosing try's scope depth (#873)
 @property(nonatomic, nullable) XTIRValue* scopeReleaseExempt;    // a scope teardown leaves this value's count alone
 @property(nonatomic) NSUInteger caughtSeq;                          // names the errors catch arms hold (#876)
@@ -16583,6 +16587,7 @@ static void asmClobberWarn(XTDiagnosticEngine* diag, NSString* text, XTAsmBlockN
         if (![self unwindTryScopesExcept:nil])
             return;
         [self noteTryHandlerUsed:handler];
+        [self noteTryRaiseEdge];
         [self emitTerminator:XTIROpBranch operands:@[ [XTIROperand blockWithRef:handler] ]];
         }
     else if (self.currentFnThrows)
@@ -16642,6 +16647,7 @@ static void asmClobberWarn(XTDiagnosticEngine* diag, NSString* text, XTAsmBlockN
         if (![self unwindTryScopesExcept:err])
             return;
         [self noteTryHandlerUsed:handler];
+        [self noteTryRaiseEdge];
         [self emitTerminator:XTIROpBranch operands:@[ [XTIROperand blockWithRef:handler] ]];
         return;
         }
@@ -16706,6 +16712,16 @@ static void asmClobberWarn(XTDiagnosticEngine* diag, NSString* text, XTAsmBlockN
         }
     }
 
+// The bindings on an edge about to branch into the innermost try's handler,
+// for its merge (#1948). As the port's emitPropagate.
+- (void)noteTryRaiseEdge
+    {
+    if (!self.tryRaiseSnapStack.count)
+        return;
+    [self.tryRaiseSnapStack.lastObject addObject:[self snapshotLocals]];
+    [self.tryRaiseBlockStack.lastObject addObject:self.currentBlock];
+    }
+
 - (void)noteTryHandlerUsed:(XTIRBlock*)handler
     {
     if (!self.usedTryHandlers)
@@ -16753,12 +16769,23 @@ static void asmClobberWarn(XTDiagnosticEngine* diag, NSString* text, XTAsmBlockN
     NSMutableArray<XTIRLocalSnapshot*>* edgeSnaps = [NSMutableArray array];
     NSMutableArray<XTIRBlock*>* edgeBlocks = [NSMutableArray array];
 
+    NSMutableArray<XTIRLocalSnapshot*>* raiseSnaps = [NSMutableArray array];
+    NSMutableArray<XTIRBlock*>* raiseBlocks = [NSMutableArray array];
+    if (!self.tryRaiseSnapStack)
+        {
+        self.tryRaiseSnapStack = [NSMutableArray array];
+        self.tryRaiseBlockStack = [NSMutableArray array];
+        }
     [self.tryHandlerStack addObject:handler];
+    [self.tryRaiseSnapStack addObject:raiseSnaps];
+    [self.tryRaiseBlockStack addObject:raiseBlocks];
     if (!self.tryArcDepthStack)
         self.tryArcDepthStack = [NSMutableArray array];
     [self.tryArcDepthStack addObject:@(self.arcScopeStack.count)];
     [self lowerStatement:node.tryBlock];
     [self.tryHandlerStack removeLastObject];
+    [self.tryRaiseSnapStack removeLastObject];
+    [self.tryRaiseBlockStack removeLastObject];
     [self.tryArcDepthStack removeLastObject];
     if (self.aborted)
         return;
@@ -16788,6 +16815,11 @@ static void asmClobberWarn(XTDiagnosticEngine* diag, NSString* text, XTAsmBlockN
     [self.currentFunction.blocks addObject:handler];
     self.currentBlock = handler;
     self.memToken = memAtTry;
+    // The handler is reached from every raising call inside the guarded block,
+    // each an edge with the bindings it had then: a name the body assigned
+    // before the raise holds its new value here (#1948), merged as at the join.
+    // A name declared inside the block is not in scope. As the port.
+    [self mergeAtJoin:handler snapshots:raiseSnaps throughBlocks:raiseBlocks base:baseSnap];
 
     XTIRType* slotTy = [XTIRType ptrToType:[XTIRType voidType] window:XTIRWindowUnbanked];
     XTIRValue* slot = [self errChannelAddress];
@@ -16892,6 +16924,7 @@ static void asmClobberWarn(XTDiagnosticEngine* diag, NSString* text, XTAsmBlockN
         if (outer)
             {
             [self noteTryHandlerUsed:outer];
+            [self noteTryRaiseEdge];
             [self emitTerminator:XTIROpBranch operands:@[ [XTIROperand blockWithRef:outer] ]];
             }
         else if (self.currentFnThrows)
