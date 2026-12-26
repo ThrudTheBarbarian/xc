@@ -12,8 +12,7 @@
 // null dealloc descriptor is malloc-shaped (the payload arrives ZEROED, so
 // calloc is the same call), _xtc_dealloc on a descriptorless block is free,
 // and realloc learns the old block's usable length from the allocator's own
-// total-size header word (base+32 = payload-6; layout documented at the
-// emitter).  The refcount is 1 at birth and never touched — these blocks
+// header (ux_usable).  The refcount is 1 at birth and never touched — these blocks
 // travel as `pointer`, never through ARC.
 pointer _xtc_alloc(u32 count, u32 stride, u32 dealloc);
 void _xtc_dealloc(pointer p);
@@ -33,6 +32,14 @@ void free(pointer p)
         _xtc_dealloc(p);
         }
     }
+// How many bytes a block of malloc's holds.  The generated allocator (__xtc_hdr in the wasm32
+// back end) puts a 40-byte header before the payload and the block's total size in its word at
+// header+32, 8 bytes below the payload.  run_web_realloc.sh checks this against the compiler: the
+// offsets read before were an older layout's and copied about 64 KB whatever the block's size.
+u32 ux_usable(pointer p)
+    {
+    return ((u32*)((u8*)p - (u32)8))[0] - (u32)40;
+    }
 pointer realloc(pointer p, u32 n)
     {
     if (p == (pointer)0)
@@ -40,7 +47,7 @@ pointer realloc(pointer p, u32 n)
         return _xtc_alloc(n, (u32)1, (u32)0);
         }
     u8* base = (u8*)p;
-    u32 usable = ((u32*)(base - (u32)6))[0] - (u32)38;
+    u32 usable = ux_usable(p);
     pointer np = _xtc_alloc(n, (u32)1, (u32)0);
     u8* d = (u8*)np;
     u32 m = usable < n ? usable : n;
