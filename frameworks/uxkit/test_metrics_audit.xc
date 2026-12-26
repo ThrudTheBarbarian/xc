@@ -568,7 +568,7 @@ void buildViews(void)
     {
     while (gBack.subviews.count() > 0)
         {
-        ((UXView* ?)gBack.subviews.get((u16)0)).removeFromSuperview();
+        ((UXView* ?)gBack.subviews.get((u32)0)).removeFromSuperview();
         }
     for (i32 k = 0; k < NVIEWS; k = k + 1)
         {

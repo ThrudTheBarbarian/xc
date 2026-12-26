@@ -89,7 +89,7 @@ class UXKeyValueStore
             {
             gUXDomainStores = new Array();
             }
-        for (u16 i = (u16)0; i < gUXDomainStores.count(); i = i + (u16)1)
+        for (u32 i = (u32)0; i < gUXDomainStores.count(); i = i + (u32)1)
             {
             UXKeyValueStore* s = (UXKeyValueStore* ?)gUXDomainStores.get(i);
             if (UXKeyValueStore.streq(s.domain, d))
@@ -128,7 +128,7 @@ class UXKeyValueStore
 
     static UXKVEntry* find(Array<UXKVEntry>* where, u8* key)
         {
-        for (u16 i = (u16)0; i < where.count(); i = i + (u16)1)
+        for (u32 i = (u32)0; i < where.count(); i = i + (u32)1)
             {
             UXKVEntry* e = (UXKVEntry* ?)where.get(i);
             if (UXKeyValueStore.streq(e.key, key))
@@ -252,7 +252,7 @@ class UXKeyValueStore
             {
             gDriver.settingRemove(self.domainName(), key);
             }
-        for (u16 i = (u16)0; i < entries.count(); i = i + (u16)1)
+        for (u32 i = (u32)0; i < entries.count(); i = i + (u32)1)
             {
             if (UXKeyValueStore.streq(((UXKVEntry* ?)entries.get(i)).key, key))
                 {

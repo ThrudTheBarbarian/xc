@@ -505,7 +505,7 @@ class UXHTMLText : Object
             text.b[text.n] = (u8)0;
             }
         AttributedString* as = AttributedString.withString(text.asString());
-        for (u16 k = (u16)0; k < runs.count(); k = k + (u16)1)
+        for (u32 k = (u32)0; k < runs.count(); k = k + (u32)1)
             {
             UXHTMLRun* r = (UXHTMLRun* ?)runs.get(k);
             i32 a = r.start;
@@ -589,7 +589,7 @@ class UXHTMLText : Object
     static void addText(UXHTMLBuf* text, Array<UXHTMLRun>* runs, UXHTMLState* st, u8 c)
         {
         UXTextStyle* s = st.top();
-        UXHTMLRun* last = runs.count() > (u16)0 ? (UXHTMLRun* ?)runs.get((u16)(runs.count() - (u16)1)) : (UXHTMLRun*)0;
+        UXHTMLRun* last = runs.count() > (u16)0 ? (UXHTMLRun* ?)runs.get(runs.count() - (u32)1) : (UXHTMLRun*)0;
         if (last == (UXHTMLRun*)0 || last.end != text.n || !last.style.sameAs(s))
             {
             last = new UXHTMLRun();
@@ -795,11 +795,11 @@ class UXHTMLState : Object
         }
     UXTextStyle* top(void)
         {
-        return open.count() == (u16)0 ? base : ((UXHTMLOpen* ?)open.get((u16)(open.count() - (u16)1))).style;
+        return open.count() == (u16)0 ? base : ((UXHTMLOpen* ?)open.get(open.count() - (u32)1)).style;
         }
     bool pre(void)
         {
-        return open.count() > (u16)0 && ((UXHTMLOpen* ?)open.get((u16)(open.count() - (u16)1))).pre;
+        return open.count() > (u16)0 && ((UXHTMLOpen* ?)open.get(open.count() - (u32)1)).pre;
         }
     // A tag opens: the style in force with what it adds; its attributes are html[a..e).
     void push(u8* nm, u8* html, i32 a, i32 e)
@@ -903,7 +903,7 @@ class UXHTMLState : Object
         i32 k = (i32)open.count() - (i32)1;
         while (k >= (i32)0)
             {
-            UXHTMLOpen* o = (UXHTMLOpen* ?)open.get((u16)k);
+            UXHTMLOpen* o = (UXHTMLOpen* ?)open.get((u32)k);
             bool ol = UXHTMLText.same(&o.name[0], (u8*)"ol");
             if (ol || UXHTMLText.same(&o.name[0], (u8*)"ul"))
                 {
@@ -965,7 +965,7 @@ class UXHTMLState : Object
         i32 k = (i32)open.count() - (i32)1;
         while (k >= (i32)0)
             {
-            UXHTMLOpen* o = (UXHTMLOpen* ?)open.get((u16)k);
+            UXHTMLOpen* o = (UXHTMLOpen* ?)open.get((u32)k);
             if (UXHTMLText.same(&o.name[0], nm))
                 {
                 while ((i32)open.count() > k)

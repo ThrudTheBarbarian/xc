@@ -88,7 +88,7 @@ void main(void)
     UXEvent* e = new UXEvent();
     e.x = (i16)40;
     e.y = (i16)40;
-    UXTableRow* top = (UXTableRow* ?)table.rows.get((u16)0);
+    UXTableRow* top = (UXTableRow* ?)table.rows.get((u32)0);
     d.script2((i32)40, (i32)40, (i32)40, (i32)140);
     top.mouseDown(e);
     ck(gRefreshes == (i32)0 && !table.isRefreshing(), "a table with no refresh only selects", gRefreshes);

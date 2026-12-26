@@ -138,7 +138,7 @@ void tpAfterTo(void)
     ck(tpNativeFocus(gCompose, gTo.entry), "and its native field has the platform's keyboard");
     // a press on the first token selects the token: the keyboard goes to the chips
     UXRect tf = gTo.absoluteFrame();
-    UXTokenItem* it = (UXTokenItem* ?)gTo.tokens.get((u16)0);
+    UXTokenItem* it = (UXTokenItem* ?)gTo.tokens.get((u32)0);
     tpClick(gCompose, (i32)tf.x + (i32)it.x + (i32)10, (i32)tf.y + (i32)it.y + (i32)8);
     ck(gTo.selectedToken() == (i32)0, "a press on a token still selects it");
     ck(gCompose.firstResponder == (UXResponder*)gTo.chips, "and the keyboard is on the tokens");

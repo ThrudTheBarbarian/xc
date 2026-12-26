@@ -93,7 +93,7 @@ class Tree : Object<UXOutlineDataSource>
     Object* childOfItem(UXOutlineView* o, Object* item, i32 i)
         {
         if (item == (Object*)0) { return (Object*)inbox; }
-        return inbox.msgs.get((u16)i);
+        return inbox.msgs.get((u32)i);
         }
     bool isExpandable(UXOutlineView* o, Object* item) { return item == (Object*)inbox; }
     u8* valueForItem(UXOutlineView* o, Object* item, i32 col)
