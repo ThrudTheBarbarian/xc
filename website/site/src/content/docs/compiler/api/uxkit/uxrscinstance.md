@@ -36,7 +36,7 @@ has only a desktop layout reports the desktop.
 
 ## Topics
 
-[viewFor](#viewfor) · [viewForLogical](#viewforlogical) · [topObjectCount](#topobjectcount) · [topObjectAt](#topobjectat) · [topObject](#topobject)
+[viewFor](#viewfor) · [viewForLogical](#viewforlogical) · [topObjectCount](#topobjectcount) · [topObjectAt](#topobjectat) · [topObject](#topobject) · [relayout](#relayout) · [onLayout](#onlayout)
 
 ### viewFor
 
@@ -78,6 +78,27 @@ Object* topObject(i32 id)
 ```
 
 A top-level object by the id the document gives it, or null.
+
+### relayout
+
+```c
+void relayout(void)
+```
+
+Lays a JSON form out again by its rules, from its views as they are now: after
+code shows or hides a view or changes a label's text, the rest close up or make
+room. The root keeps its frame. A resize that changes the root's size calls it
+itself. A form without rules is left as it is.
+
+### onLayout
+
+```c
+callback onLayout void(UXRscInstance* form);
+```
+
+Called each time the form has been laid out again, by `relayout` or a resize
+of its root, with the new frames in place. A page that is as high as its form
+(a scrolled page on a phone) sets its height here.
 
 ## See also
 
