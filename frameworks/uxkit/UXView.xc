@@ -498,11 +498,11 @@ class UXView : UXResponder
                 }
             }
         UXImage* im = (UXImage*)0;
-        if (begin(w, h))
+        if (UXImage.sizeOK(w, h) && begin(w, h))
             {
             self.renderInto((i32)0, (i32)0, (i32)0, (i32)0, w, h);
             im = UXImage.make(w, h);
-            if (!end(im.px))
+            if (!end(im.px)) // sizeOK above: make has its memory or the process has none
                 {
                 im = (UXImage*)0;
                 }
@@ -571,6 +571,10 @@ class UXView : UXResponder
             return (UXImage*)0;
             }
         UXImage* im = UXImage.make(w, h);
+        if (im == (UXImage*)0)
+            {
+            return (UXImage*)0;
+            }
         owner.flush(); // the pending display pass first: the picture shows what the screen will
         if (gDriver.windowSnapshot(owner.winHandle, (i32)r.x, (i32)r.y, w, h, im.px) == (i32)0)
             {
@@ -1156,6 +1160,10 @@ class UXGLView : UXView
             return (UXImage*)0;
             }
         UXImage* im = UXImage.make(pw, ph);
+        if (im == (UXImage*)0)
+            {
+            return (UXImage*)0;
+            }
         if (gDriver.glReadFrame((pointer)self, im.px, pw, ph) == (i32)0)
             {
             return (UXImage*)0;

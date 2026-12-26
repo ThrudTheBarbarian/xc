@@ -681,6 +681,10 @@ class UXDiagramView : UXView
             }
         UXRect r = self.absoluteFrame();
         UXImage* im = UXImage.make((i32)r.w, (i32)r.h);
+        if (im == (UXImage*)0)
+            {
+            return (UXImage*)0;
+            }
         owner.flush(); // the pending display pass first: the picture shows what the screen will
         if (gDriver.windowSnapshot(owner.winHandle, (i32)r.x, (i32)r.y, (i32)r.w, (i32)r.h, im.px) == 0)
             {

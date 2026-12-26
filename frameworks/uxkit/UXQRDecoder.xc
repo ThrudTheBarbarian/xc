@@ -12,6 +12,7 @@
 #import "UXQRCode.xc"
 #import "UXLibc.xc"
 #import "Data.xc"
+#import "UXImage.xc" // sizeOK: the picture sizes UXKit accepts
 
 class UXQRFinder : Object
     {
@@ -30,10 +31,18 @@ class UXQRDecoder : Object
     // The payload of the first QR code found in a grey picture (w x h, one byte a pixel, 0 black), or 0.
     static Data* decodeGray(u8* gray, i32 w, i32 h)
         {
+        if (gray == (u8*)0 || !UXImage.sizeOK(w, h))
+            {
+            return (Data*)0;
+            }
         UXQRDecoder* d = new UXQRDecoder();
         d.w = w;
         d.h = h;
         d.bits = (u8*)malloc((u32)(w * h));
+        if (d.bits == (u8*)0)
+            {
+            return (Data*)0;
+            }
         d.threshold(gray);
         Data* r = d.find();
         if (r == (Data*)0)
@@ -51,7 +60,15 @@ class UXQRDecoder : Object
     // The same from RGBA pixels (4 bytes a pixel, as a canvas or a camera gives them).
     static Data* decodeRGBA(u8* rgba, i32 w, i32 h)
         {
+        if (rgba == (u8*)0 || !UXImage.sizeOK(w, h))
+            {
+            return (Data*)0;
+            }
         u8* g = (u8*)malloc((u32)(w * h));
+        if (g == (u8*)0)
+            {
+            return (Data*)0;
+            }
         for (i32 i = (i32)0; i < w * h; i = i + (i32)1)
             {
             i32 r = (i32)rgba[i * (i32)4];
@@ -1166,6 +1183,22 @@ class UXQRDecoder : Object
                 {
                 break;
                 }
+            // The bits the count says follow, which must be there: a count is not believed past the
+            // end of the data (and so the output, at most 3 bytes for every 10 bits, stays in out).
+            i32 need = (i32)8 * count;
+            if (mode == (i32)1)
+                {
+                need = (i32)10 * (count / (i32)3) + (count % (i32)3 == (i32)2 ? (i32)7 : (count % (i32)3 == (i32)1 ? (i32)4 : (i32)0));
+                }
+            else if (mode == (i32)2)
+                {
+                need = (i32)11 * (count / (i32)2) + (i32)6 * (count % (i32)2);
+                }
+            if (need > len * (i32)8 - at)
+                {
+                free((pointer)out);
+                return (Data*)0;
+                }
             if (mode == (i32)4)
                 {
                 for (i32 i = (i32)0; i < count; i = i + (i32)1)
@@ -1186,6 +1219,11 @@ class UXQRDecoder : Object
                 while (left >= (i32)3)
                     {
                     i32 v = UXQRDecoder.take(d, len, &at, (i32)10);
+                    if (v < (i32)0 || v > (i32)999)
+                        {
+                        free((pointer)out);
+                        return (Data*)0;
+                        }
                     out[on] = (u8)((i32)48 + v / (i32)100);
                     out[on + (i32)1] = (u8)((i32)48 + (v / (i32)10) % (i32)10);
                     out[on + (i32)2] = (u8)((i32)48 + v % (i32)10);
@@ -1195,13 +1233,24 @@ class UXQRDecoder : Object
                 if (left == (i32)2)
                     {
                     i32 v = UXQRDecoder.take(d, len, &at, (i32)7);
+                    if (v < (i32)0 || v > (i32)99)
+                        {
+                        free((pointer)out);
+                        return (Data*)0;
+                        }
                     out[on] = (u8)((i32)48 + v / (i32)10);
                     out[on + (i32)1] = (u8)((i32)48 + v % (i32)10);
                     on = on + (i32)2;
                     }
                 else if (left == (i32)1)
                     {
-                    out[on] = (u8)((i32)48 + UXQRDecoder.take(d, len, &at, (i32)4));
+                    i32 v = UXQRDecoder.take(d, len, &at, (i32)4);
+                    if (v < (i32)0 || v > (i32)9)
+                        {
+                        free((pointer)out);
+                        return (Data*)0;
+                        }
+                    out[on] = (u8)((i32)48 + v);
                     on = on + (i32)1;
                     }
                 }
@@ -1224,7 +1273,12 @@ class UXQRDecoder : Object
                 if (left == (i32)1)
                     {
                     i32 v = UXQRDecoder.take(d, len, &at, (i32)6);
-                    out[on] = alnum[v % (i32)45];
+                    if (v < (i32)0 || v >= (i32)45)
+                        {
+                        free((pointer)out);
+                        return (Data*)0;
+                        }
+                    out[on] = alnum[v];
                     on = on + (i32)1;
                     }
                 }

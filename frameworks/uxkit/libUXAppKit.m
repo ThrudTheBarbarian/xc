@@ -3202,7 +3202,8 @@ void ux_ak_fill(int x, int y, int w, int h, int r, int g, int b, int a)
 /* A bitmap region drawn into the current 2-D context: drawPixels.  The bitmap is wrapped in a
  * CGImage ONCE and kept, keyed by its address, size and layout -- the map's atlas is 28 MB and a
  * panel draws ~80 icons from it every frame, so wrapping it per call would be the whole cost.  The
- * CGImage reads the caller's memory directly (no copy).  A caller may draw new pixels from the same
+ * CGImage holds its own copy, made once per wrap, so the caller may free its buffer at any time (it
+ * says so first, through ux_ak_pixels_gone).  A caller may draw new pixels from the same
  * buffer (a camera preview), so each entry keeps a checksum of 64 sampled bytes and is wrapped again
  * when they differ, as the browser's cache does.  Eight entries, least recently made replaced: a
  * client draws from a few sheets, not many. */
@@ -3225,6 +3226,24 @@ static unsigned ak_pixels_sum(const unsigned char* p, size_t n)
         s = (s ^ p[n - 1]) * 16777619u;
     return s;
     }
+static void ak_pixels_free(void* info, const void* data, size_t size)
+    {
+    (void)info;
+    (void)size;
+    free((void*)data);
+    }
+/* A pixel buffer is about to be freed (gUXPixelsGone): its entries go, so a new buffer at the same
+ * address is wrapped afresh rather than matched by its sampled checksum. */
+void ux_ak_pixels_gone(const void* data)
+    {
+    for (int i = 0; i < AK_PIXCACHE; i++)
+        if (g_pixCache[i].img && g_pixCache[i].data == data)
+            {
+            CGImageRelease(g_pixCache[i].img);
+            g_pixCache[i].img = NULL;
+            g_pixCache[i].data = NULL;
+            }
+    }
 static CGImageRef ak_pixels_image(const void* data, int w, int h, int format)
     {
     unsigned sum = ak_pixels_sum((const unsigned char*)data, (size_t)w * h * 4);
@@ -3238,10 +3257,22 @@ static CGImageRef ak_pixels_image(const void* data, int w, int h, int format)
             CGImageRelease(g_pixCache[i].img);
             g_pixCache[i].img = NULL;
             }
+    /* The CGImage owns a copy of the pixels: Core Graphics may read them after the draw call
+     * returns, and the caller is free to change or free its buffer (UXImage.dealloc). */
+    size_t nbytes = (size_t)w * h * 4;
+    void* copy = malloc(nbytes);
+    if (!copy)
+        return NULL;
+    memcpy(copy, data, nbytes);
+    CGDataProviderRef dp = CGDataProviderCreateWithData(NULL, copy, nbytes, ak_pixels_free);
+    if (!dp)
+        {
+        free(copy);
+        return NULL;
+        }
     /* sRGB, the space a PNG and the browser's canvas are in: tagged "device RGB" the pixels are
      * converted through the display's profile and a pure red comes out (244,45,26). */
     CGColorSpaceRef cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-    CGDataProviderRef dp = CGDataProviderCreateWithData(NULL, data, (size_t)w * h * 4, NULL);
     /* Straight alpha in both layouts: R,G,B,A bytes, or 0xAARRGGBB words in native (little-endian)
      * order, which is B,G,R,A in memory. */
     CGBitmapInfo bi = format == 1 ? (kCGImageAlphaFirst | kCGBitmapByteOrder32Little)

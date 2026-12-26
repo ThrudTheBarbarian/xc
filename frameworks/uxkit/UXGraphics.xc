@@ -38,6 +38,11 @@
 #define UXPIX_RGBA 0   // bytes R,G,B,A -- a decoded PNG, the map's atlas
 #define UXPIX_ARGB32 1 // u32 words 0xAARRGGBB in native order -- a UXImage
 
+// Told before a pixel buffer drawPixels has drawn is freed (UXImage.dealloc), by a backend that keeps
+// what it made of a buffer keyed by the buffer's address: it lets those entries go, so a new buffer
+// that lands at the same address is not drawn as the old one.  Nil for a backend that keeps nothing.
+callback gUXPixelsGone void(u8* data);
+
 protocol UXGraphics
     {
     void fillRect(UXRect r, i32 pen);                         // a solid rectangle (VDI pen index)

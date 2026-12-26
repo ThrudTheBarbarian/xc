@@ -1227,6 +1227,7 @@ class UXAppKitDriver : Object<UXViewDriver>
         ux_ak_boot();
         gUXCommandModifier = (u16)UX_MOD_CMD; // Command is the Mac's command key, not Control
         gAKGfx = new UXCocoaGraphics();
+        gUXPixelsGone = &ux_ak_pixels_gone;
         ux_ak_set_table_hooks((pointer)&xgAKTableRows, (pointer)&xgAKTableCell, (pointer)&xgAKTableCols,
                               (pointer)&xgAKTableColTitle, (pointer)&xgAKTableColWidth,
                               (pointer)&xgAKTableMulti, (pointer)&xgAKTableSelectSet);

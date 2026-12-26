@@ -1254,6 +1254,10 @@ class UXDoc : Object
             return (UXImage*)0;
             }
         UXImage* im = UXImage.make((i32)r.w, (i32)r.h);
+        if (im == (UXImage*)0)
+            {
+            return (UXImage*)0;
+            }
         v.owner.flush(); // the pending display pass first: the picture shows what the screen will
         if (gDriver.windowSnapshot(v.owner.winHandle, (i32)r.x, (i32)r.y, (i32)r.w, (i32)r.h, im.px) == (i32)0)
             {

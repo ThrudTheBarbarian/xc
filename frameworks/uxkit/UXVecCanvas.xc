@@ -402,6 +402,10 @@ class UXVecCanvas : Object
     UXImage* toImage(void)
         {
         UXImage* im = UXImage.make(width, height);
+        if (im == (UXImage*)0)
+            {
+            return (UXImage*)0;
+            }
         u32 bg = background | 0xFF000000;
         for (i32 i = 0; i < width * height; i = i + 1)
             {

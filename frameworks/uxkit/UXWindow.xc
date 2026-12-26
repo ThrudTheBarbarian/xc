@@ -392,6 +392,10 @@ class UXWindow : UXResponder
             return (UXImage*)0;
             }
         UXImage* im = UXImage.make(x1 - x, y1 - y);
+        if (im == (UXImage*)0)
+            {
+            return (UXImage*)0;
+            }
         if (gDriver.windowSnapshot(handle, x, y, x1 - x, y1 - y, im.px) == (i32)0)
             {
             return (UXImage*)0;

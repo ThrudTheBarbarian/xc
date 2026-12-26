@@ -955,6 +955,7 @@ class UXIosDriver : Object<UXViewDriver>
         if (gIosGfx == (UXIosGraphics*)0)
             {
             gIosGfx = new UXIosGraphics();
+            gUXPixelsGone = &ux_ios_pixels_gone;
             ux_ios_set_control_fire((pointer)&uxIosFireControl);
             ux_ios_appearance_watch((pointer)&uxAppearanceChanged); // light <-> dark
             ux_ios_motion_watch((pointer)&uxReducedMotionChanged);  // Reduce Motion on or off

@@ -234,12 +234,21 @@ class UXBundleKind : Object<UXPartKind>
         }
     UXImage* partPreview(UXView* v, i32 w, i32 h)
         {
+        if (!UXImage.sizeOK(w, h))
+            {
+            return (UXImage*)0;
+            }
         Data* px = ((UXBundleView*)v).draw(w, h);
-        if (px == (Data*)0)
+        // the plugin's answer is believed only as far as its length goes
+        if (px == (Data*)0 || (u64)px.length() < (u64)w * (u64)h * (u64)4)
             {
             return (UXImage*)0;
             }
         UXImage* im = UXImage.make(w, h);
+        if (im == (UXImage*)0)
+            {
+            return (UXImage*)0;
+            }
         u8* b = px.bytes();
         for (i32 i = (i32)0; i < w * h; i = i + (i32)1)
             {

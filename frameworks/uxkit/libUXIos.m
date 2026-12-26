@@ -2501,6 +2501,24 @@ static unsigned ios_pixels_sum(const unsigned char* p, size_t n)
         s = (s ^ p[n - 1]) * 16777619u;
     return s;
     }
+static void ios_pixels_free(void* info, const void* data, size_t size)
+    {
+    (void)info;
+    (void)size;
+    free((void*)data);
+    }
+/* A pixel buffer is about to be freed (gUXPixelsGone): its entries go, so a new buffer at the same
+ * address is wrapped afresh rather than matched by its sampled checksum. */
+void ux_ios_pixels_gone(const void* data)
+    {
+    for (int i = 0; i < IOS_PIXCACHE; i++)
+        if (gPixCache[i].img && gPixCache[i].data == data)
+            {
+            CGImageRelease(gPixCache[i].img);
+            gPixCache[i].img = NULL;
+            gPixCache[i].data = NULL;
+            }
+    }
 static CGImageRef ios_pixels_image(const void* data, int w, int h, int format)
     {
     unsigned sum = ios_pixels_sum((const unsigned char*)data, (size_t)w * h * 4);
@@ -2513,8 +2531,20 @@ static CGImageRef ios_pixels_image(const void* data, int w, int h, int format)
             CGImageRelease(gPixCache[i].img); /* the same buffer with new pixels: wrapped again below */
             gPixCache[i].img = NULL;
             }
+    /* The CGImage owns a copy of the pixels: Core Graphics may read them after the draw call
+     * returns, and the caller is free to change or free its buffer (UXImage.dealloc). */
+    size_t nbytes = (size_t)w * h * 4;
+    void* copy = malloc(nbytes);
+    if (!copy)
+        return NULL;
+    memcpy(copy, data, nbytes);
+    CGDataProviderRef dp = CGDataProviderCreateWithData(NULL, copy, nbytes, ios_pixels_free);
+    if (!dp)
+        {
+        free(copy);
+        return NULL;
+        }
     CGColorSpaceRef cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-    CGDataProviderRef dp = CGDataProviderCreateWithData(NULL, data, (size_t)w * h * 4, NULL);
     CGBitmapInfo bi = format == 1 ? (kCGImageAlphaFirst | kCGBitmapByteOrder32Little)
                                   : (kCGImageAlphaLast | kCGBitmapByteOrderDefault);
     CGImageRef img = CGImageCreate(w, h, 8, 32, (size_t)w * 4, cs, bi, dp, NULL, true, kCGRenderingIntentDefault);

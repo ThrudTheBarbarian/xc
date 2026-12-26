@@ -97,6 +97,7 @@ class UXInflate
     u8* out;
     i32 outLen;
     i32 outCap;
+    i32 limit; // the most bytes the output may hold; 0 = up to 2^31 - 1
     bool err;
 
     // The decode tables.  `lens` is per symbol; the other four are the canonical code.
@@ -114,6 +115,7 @@ class UXInflate
         out = (u8*)0;
         outLen = (i32)0;
         outCap = (i32)0;
+        limit = (i32)0;
         err = false;
         counts = new i32[PNG_MAXBITS + 1];
         offs = new i32[PNG_MAXBITS + 2];
@@ -133,51 +135,66 @@ class UXInflate
         return out;
         }
 
-    // Make room for at least n more bytes, growing by doubling.
-    void ensure(i32 n)
+    void dealloc(void)
         {
-        if (outLen + n <= outCap)
+        free((pointer)out); // malloc'd by ensure
+        delete counts;
+        delete offs;
+        delete syms;
+        }
+
+    // Make room for n more bytes, growing by doubling.  More than the limit (or than an i32 can
+    // count) is an error, set here and seen by the caller in err: a stream that inflates past what
+    // its container said it holds is refused, not followed into the whole of memory.
+    bool ensure(i32 n)
+        {
+        i32 most = limit > (i32)0 ? limit : (i32)0x7FFFFFFF;
+        if (n < (i32)0 || n > most - outLen)
             {
-            return;
+            err = true;
+            return false;
             }
-        i32 c = outCap * (i32)2;
-        if (c < outLen + n)
+        if (n <= outCap - outLen)
             {
-            c = outLen + n;
+            return true;
+            }
+        i32 need = outLen + n;
+        i32 c = outCap > most / (i32)2 ? most : outCap * (i32)2;
+        if (c < need)
+            {
+            c = need;
             }
         if (c < (i32)65536)
             {
-            c = (i32)65536;
+            c = most < (i32)65536 ? most : (i32)65536;
             }
-        u8* p = new u8[(u32)c];
+        u8* p = (u8*)malloc((u32)c);
+        if (p == (u8*)0)
+            {
+            err = true;
+            return false;
+            }
         for (i32 i = (i32)0; i < outLen; i = i + (i32)1)
             {
             p[i] = out[i];
             }
+        free((pointer)out);
         out = p;
         outCap = c;
+        return true;
         }
-    // The decoded size, when the container knows it (PNG does, from IHDR): one allocation.
+    // The decoded size, when the container knows it (PNG does, from IHDR): one allocation, and
+    // the output may hold no more.
     void reserve(i32 n)
         {
+        limit = n;
         self.ensure(n);
         }
     void put(u8 b)
         {
-        if (outLen >= outCap)
+        if (outLen >= outCap && !self.ensure((i32)1))
             {
-            i32 n = outCap * (i32)2;
-            if (n < (i32)65536)
-                {
-                n = (i32)65536;
-                }
-            u8* p = new u8[(u32)n];
-            for (i32 i = (i32)0; i < outLen; i = i + (i32)1)
-                {
-                p[i] = out[i];
-                }
-            out = p;
-            outCap = n;
+            return;
             }
         out[outLen] = b;
         outLen = outLen + (i32)1;
@@ -300,7 +317,8 @@ class UXInflate
     // The two code-length alphabets, shared by the fixed and dynamic blocks.
     bool fixedTables(void)
         {
-        u8* l = new u8[PNG_MAXSYMS];
+        u8 lbuf[PNG_MAXSYMS];
+        u8* l = &lbuf[0];
         for (i32 i = (i32)0; i < (i32)144; i = i + (i32)1)
             {
             l[i] = (u8)8;
@@ -329,7 +347,8 @@ class UXInflate
         // The fixed distance code is 32 codes of 5 bits, per RFC 1951 -- all thirty-two,
         // including the two the symbol table leaves unused.  Building only thirty makes
         // the code incomplete, and an incomplete code is refused.
-        u8* d = new u8[32];
+        u8 dbuf[32];
+        u8* d = &dbuf[0];
         for (i32 i = (i32)0; i < (i32)32; i = i + (i32)1)
             {
             d[i] = (u8)5;
@@ -574,6 +593,10 @@ class UXInflate
                 else
                     {
                     self.put((u8)sym);
+                    if (err)
+                        {
+                        return false;
+                        }
                     }
                 }
             else if (sym == (i32)256)
@@ -603,7 +626,10 @@ class UXInflate
                     }
                 // Forward, a byte at a time, so an overlapping run (distance 1, length 258)
                 // repeats as it must.
-                self.ensure(len);
+                if (!self.ensure(len))
+                    {
+                    return false;
+                    }
                 i32 from = outLen - dist;
                 for (i32 i = (i32)0; i < len; i = i + (i32)1)
                     {
@@ -636,6 +662,10 @@ class UXInflate
                 return false;
                 }
             self.put((u8)b);
+            if (err)
+                {
+                return false;
+                }
             }
         return true;
         }
@@ -655,7 +685,8 @@ class UXInflate
         order[5]=(i32)7; order[6]=(i32)9; order[7]=(i32)6; order[8]=(i32)10; order[9]=(i32)5;
         order[10]=(i32)11; order[11]=(i32)4; order[12]=(i32)12; order[13]=(i32)3; order[14]=(i32)13;
         order[15]=(i32)2; order[16]=(i32)14; order[17]=(i32)1; order[18]=(i32)15;
-        u8* clens = new u8[19];
+        u8 cbuf[19];
+        u8* clens = &cbuf[0];
         for (i32 i = (i32)0; i < (i32)19; i = i + (i32)1)
             {
             clens[i] = (u8)0;
@@ -687,7 +718,8 @@ class UXInflate
             {
             litSyms[i] = syms[i];
             }
-        u8* lens = new u8[PNG_MAXLENS];
+        u8 lbuf[PNG_MAXLENS];
+        u8* lens = &lbuf[0];
         for (i32 i = (i32)0; i < PNG_MAXLENS; i = i + (i32)1)
             {
             lens[i] = (u8)0;
@@ -760,7 +792,8 @@ class UXInflate
             {
             return false;
             }
-        u8* dlens = new u8[30];
+        u8 dlbuf[30];
+        u8* dlens = &dlbuf[0];
         for (i32 d = (i32)0; d < (i32)30; d = d + (i32)1)
             {
             dlens[d] = (d < hdist) ? lens[hlit + d] : (u8)0;
@@ -850,6 +883,14 @@ class UXPng
     i32 palCount;
     u8* trns;      // 256, alpha per palette entry (type 3) or one grey/RGB triple
     i32 trnsLen;
+    u8* idat;      // the IDAT chunks' bytes together (collect), malloc'd
+
+    void dealloc(void)
+        {
+        delete palette;
+        delete trns;
+        free((pointer)idat);
+        }
 
     void init(void)
         {
@@ -866,6 +907,7 @@ class UXPng
         palCount = (i32)0;
         trns = new u8[256];
         trnsLen = (i32)0;
+        idat = (u8*)0;
         }
 
     static i32 be32(u8* p)
@@ -1170,6 +1212,10 @@ class UXPng
             return (UXImage*)0;
             }
         UXImage* im = UXImage.make(width, height);
+        if (im == (UXImage*)0)
+            {
+            return (UXImage*)0;
+            }
         u8* prev = (u8*)0;
         for (i32 y = (i32)0; y < height; y = y + (i32)1)
             {
@@ -1208,14 +1254,13 @@ class UXPng
     // a silent half-image is worse than a null.
     u8* collect(i32* outLen)
         {
-        u8* idat = (u8*)0;
         i32 idatLen = (i32)0;
         i32 idatCap = (i32)0;
         bool sawHeader = false;
         while (pos + (i32)12 <= len)
             {
             i32 clen = UXPng.be32(data + pos);
-            if (clen < (i32)0 || pos + (i32)12 + clen > len)
+            if (clen < (i32)0 || clen > len - pos - (i32)12) // compared without adding: no wrap
                 {
                 return (u8*)0;
                 }
@@ -1244,9 +1289,9 @@ class UXPng
                 i32 compression = (i32)body[10];
                 i32 filter = (i32)body[11];
                 i32 interlace = (i32)body[12];
-                if (width <= (i32)0 || height <= (i32)0)
+                if (!UXImage.sizeOK(width, height))
                     {
-                    return (u8*)0;
+                    return (u8*)0; // also what keeps rowBytes and the image's bytes in an i32
                     }
                 if (compression != (i32)0 || filter != (i32)0)
                     {
@@ -1294,18 +1339,24 @@ class UXPng
                 }
             else if (isIdat)
                 {
-                if (idatLen + clen > idatCap)
+                // the IDATs together are no longer than the file, so idatLen + clen fits an i32
+                if (clen > idatCap - idatLen)
                     {
                     i32 nc = idatCap == (i32)0 ? (i32)65536 : idatCap;
                     while (nc < idatLen + clen)
                         {
-                        nc = nc * (i32)2;
+                        nc = nc > (i32)0x3FFFFFFF ? idatLen + clen : nc * (i32)2;
                         }
-                    u8* np = new u8[(u32)nc];
+                    u8* np = (u8*)malloc((u32)nc);
+                    if (np == (u8*)0)
+                        {
+                        return (u8*)0;
+                        }
                     for (i32 i = (i32)0; i < idatLen; i = i + (i32)1)
                         {
                         np[i] = idat[i];
                         }
+                    free((pointer)idat);
                     idat = np;
                     idatCap = nc;
                     }

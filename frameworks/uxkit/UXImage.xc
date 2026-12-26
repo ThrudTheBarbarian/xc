@@ -7,6 +7,10 @@
 #import "Array.xc"
 #import "UXColor.xc"
 #import "UXGraphics.xc"
+#import "UXLibc.xc"
+
+#define UX_IMAGE_MAX_SIDE   32767
+#define UX_IMAGE_MAX_PIXELS 134217728
 
 class UXImage
     {
@@ -30,9 +34,22 @@ class UXImage
                             (i32)(v & (u32)255), (i32)((v >> (u32)24) & (u32)255));
         }
 
+    // The largest picture UXKit makes or decodes: 32,767 pixels a side (a UXRect's i16) and 2^27
+    // pixels in all (512 MB of 0xAARRGGBB).  Every decoder asks sizeOK before it multiplies the sides
+    // of a size a file gives, so a forged header cannot wrap the arithmetic or ask for more memory
+    // than this, and every pixel index (y * w + x) fits in an i32.
+    static bool sizeOK(i32 width, i32 height)
+        {
+        if (width < (i32)1 || height < (i32)1 || width > UX_IMAGE_MAX_SIDE || height > UX_IMAGE_MAX_SIDE)
+            {
+            return false;
+            }
+        return (u64)width * (u64)height <= (u64)UX_IMAGE_MAX_PIXELS;
+        }
+    // A width x height image of transparent black; a side below 1 counts as 1.  Nil when the size
+    // is over the limit (sizeOK) or the memory is not there.
     static UXImage* make(i32 width, i32 height)
         {
-        UXImage* im = new UXImage();
         if (width < (i32)1)
             {
             width = (i32)1;
@@ -41,10 +58,35 @@ class UXImage
             {
             height = (i32)1;
             }
+        if (!UXImage.sizeOK(width, height))
+            {
+            return (UXImage*)0;
+            }
+        u32* p = (u32*)calloc((u32)width * (u32)height, (u32)4); // under 2^27 pixels: sizeOK
+        if (p == (u32*)0)
+            {
+            return (UXImage*)0;
+            }
+        UXImage* im = new UXImage();
         im.w = width;
         im.h = height;
-        im.px = new u32[(u32)(width * height)];
+        im.px = p;
         return im;
+        }
+    // The pixels go with the image.  A backend that keeps a wrapped copy of a pixel buffer (keyed by
+    // its address, see drawIn) is told first, so a later buffer at the same address is not taken for
+    // this one.
+    void dealloc(void)
+        {
+        if (px != (u32*)0)
+            {
+            if (gUXPixelsGone)
+                {
+                gUXPixelsGone((u8*)px);
+                }
+            free((pointer)px);
+            px = (u32*)0;
+            }
         }
     // Draw a region of this image into a view's drawRect: `src` in this image's pixels, `dst` in the
     // view's coordinates, scaled, with an overall alpha.  Through UXGraphics.drawPixels, so a backend
@@ -134,6 +176,10 @@ class UXImage
     UXImage* subImage(i32 rx, i32 ry, i32 rw, i32 rh)
         {
         UXImage* out = UXImage.make(rw, rh);
+        if (out == (UXImage*)0)
+            {
+            return (UXImage*)0;
+            }
         for (i32 y = (i32)0; y < rh; y = y + (i32)1)
             {
             for (i32 x = (i32)0; x < rw; x = x + (i32)1)

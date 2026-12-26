@@ -91,15 +91,15 @@ class UXJpegHuff
         defined = false;
         }
     // counts[1..16] = how many codes of each length; vals in code order.
+    // A table whose counts do not add up to n, or that has more codes of a length than that many
+    // bits can make (over-subscribed), is refused before anything is filled: its codes would index
+    // past vals and fast.
     bool build(u8* counts, u8* symbols, i32 n)
         {
-        if (n > (i32)256)
+        defined = false;
+        if (n < (i32)0 || n > (i32)256)
             {
             return false;
-            }
-        for (i32 i = (i32)0; i < n; i = i + (i32)1)
-            {
-            vals[i] = symbols[i];
             }
         i32 code = (i32)0;
         i32 k = (i32)0;
@@ -110,8 +110,20 @@ class UXJpegHuff
             mincode[len] = code;
             code = code + c;
             k = k + c;
+            if (k > n || code > ((i32)1 << len))
+                {
+                return false;
+                }
             maxcode[len] = c > (i32)0 ? code - (i32)1 : (i32)-1;
             code = code << (i32)1;
+            }
+        if (k != n)
+            {
+            return false;
+            }
+        for (i32 i = (i32)0; i < n; i = i + (i32)1)
+            {
+            vals[i] = symbols[i];
             }
         for (i32 i = (i32)0; i < (i32)512; i = i + (i32)1)
             {
@@ -132,7 +144,7 @@ class UXJpegHuff
             }
         maxcode[17] = (i32)0x7FFFFFFF;
         defined = true;
-        return k == n;
+        return true;
         }
     }
 
@@ -147,10 +159,16 @@ class UXJpegComp
     i32 pred;     // DC prediction
     i32 bw;       // the plane's size in blocks (whole MCUs' worth)
     i32 bh;
-    u8* plane;    // bw*8 x bh*8 samples
+    u8* plane;    // bw*8 x bh*8 samples, malloc'd
+    bool scanned; // a sequential file codes each component in one scan
     void init(void)
         {
         plane = (u8*)0;
+        scanned = false;
+        }
+    void dealloc(void)
+        {
+        free((pointer)plane);
         }
     }
 
@@ -529,7 +547,8 @@ class UXJpeg
             i32 pq = (i32)data[p] >> (i32)4;
             i32 tq = (i32)data[p] & (i32)15;
             p = p + (i32)1;
-            if (tq > (i32)3)
+            // 64 entries of 1 or 2 bytes, all inside the segment
+            if (tq > (i32)3 || pq > (i32)1 || (i32)64 * (pq + (i32)1) > e - p)
                 {
                 return false;
                 }
@@ -582,14 +601,14 @@ class UXJpeg
         }
     bool readSOF(i32 p, i32 l)
         {
-        if (l < (i32)6 || (i32)data[p] != (i32)8)
+        if (frameSeen || l < (i32)6 || (i32)data[p] != (i32)8)
             {
-            return false; // 8-bit samples only
+            return false; // one frame, 8-bit samples only
             }
         height = self.u16at(p + (i32)1);
         width = self.u16at(p + (i32)3);
         ncomp = (i32)data[p + (i32)5];
-        if (width <= (i32)0 || height <= (i32)0 || (ncomp != (i32)1 && ncomp != (i32)3) || l < (i32)6 + ncomp * (i32)3)
+        if (!UXImage.sizeOK(width, height) || (ncomp != (i32)1 && ncomp != (i32)3) || l < (i32)6 + ncomp * (i32)3)
             {
             return false; // a height of 0 (set by DNL) and CMYK are refused
             }
@@ -616,7 +635,18 @@ class UXJpeg
             UXJpegComp* c = self.comp(i);
             c.bw = mcusX * c.h;
             c.bh = mcusY * c.v;
-            c.plane = new u8[(u32)(c.bw * c.bh * (i32)64)];
+            // sizeOK bounds the picture, and a plane is the picture padded to whole MCUs (at most 32
+            // samples a side), so this stays well inside an i32; counted in u64 all the same
+            u64 bytes = (u64)c.bw * (u64)c.bh * (u64)64;
+            if (bytes > (u64)0x7FFFFFFF)
+                {
+                return false;
+                }
+            c.plane = (u8*)calloc((u32)bytes, (u32)1);
+            if (c.plane == (u8*)0)
+                {
+                return false;
+                }
             }
         frameSeen = true;
         return true;
@@ -626,6 +656,10 @@ class UXJpeg
     bool readScan(i32 p, i32 l)
         {
         if (!frameSeen)
+            {
+            return false;
+            }
+        if (l < (i32)1)
             {
             return false;
             }
@@ -647,10 +681,13 @@ class UXJpeg
                     found = self.comp(k);
                     }
                 }
-            if (found == (UXJpegComp*)0 || (tables >> (i32)4) > (i32)3 || (tables & (i32)15) > (i32)3)
+            // A component coded a second time is refused: a sequential file has none, and a file
+            // that repeats its scans would have the whole picture decoded again for each.
+            if (found == (UXJpegComp*)0 || found.scanned || (tables >> (i32)4) > (i32)3 || (tables & (i32)15) > (i32)3)
                 {
                 return false;
                 }
+            found.scanned = true;
             found.td = tables >> (i32)4;
             found.ta = tables & (i32)15;
             found.pred = (i32)0;
@@ -797,6 +834,10 @@ class UXJpeg
                 }
             else if (m == (i32)0xDD)
                 {
+                if (body < (i32)2)
+                    {
+                    return false;
+                    }
                 restartInterval = self.u16at(p);
                 }
             else if (m == (i32)0xEE && body >= (i32)12 && (i32)data[p] == (i32)65 && (i32)data[p + (i32)1] == (i32)100)
@@ -873,7 +914,11 @@ class UXJpeg
             }
         i32 is = c.bw * (i32)8; // the input plane's stride
         i32 ow = dw * fh;
-        u8* out = new u8[(u32)(ow * dh * fv)];
+        u8* out = (u8*)malloc((u32)(ow * dh * fv)); // freed by image()
+        if (out == (u8*)0)
+            {
+            return (u8*)0; // replication, then: no worse than a decoder without fancy upsampling
+            }
         stride[0] = ow;
         for (i32 r = (i32)0; r < dh; r = r + (i32)1)
             {
@@ -935,6 +980,10 @@ class UXJpeg
     UXImage* image(void)
         {
         UXImage* im = UXImage.make(width, height);
+        if (im == (UXImage*)0)
+            {
+            return (UXImage*)0;
+            }
         UXJpegComp* c0 = self.comp((i32)0);
         UXJpegComp* c1 = self.comp((i32)1);
         UXJpegComp* c2 = self.comp((i32)2);
@@ -967,9 +1016,18 @@ class UXJpeg
         u8* up1 = ncomp == (i32)3 && lumaFull ? self.fancyPlane(c1, &st1) : (u8*)0;
         u8* up2 = ncomp == (i32)3 && lumaFull ? self.fancyPlane(c2, &st2) : (u8*)0;
         // each plane's source column for every output column, worked out once
-        i32* col0 = new i32[(u32)width];
-        i32* col1 = new i32[(u32)width];
-        i32* col2 = new i32[(u32)width];
+        i32* col0 = (i32*)malloc((u32)width * (u32)4);
+        i32* col1 = (i32*)malloc((u32)width * (u32)4);
+        i32* col2 = (i32*)malloc((u32)width * (u32)4);
+        if (col0 == (i32*)0 || col1 == (i32*)0 || col2 == (i32*)0)
+            {
+            free((pointer)col0);
+            free((pointer)col1);
+            free((pointer)col2);
+            free((pointer)up1);
+            free((pointer)up2);
+            return (UXImage*)0;
+            }
         for (i32 x = (i32)0; x < width; x = x + (i32)1)
             {
             col0[x] = s0 >= (i32)0 ? x >> s0 : x * c0.h / hmax;
@@ -1006,6 +1064,11 @@ class UXJpeg
                          ((u32)gJpegClampTab[g + (i32)256] << (u32)8) | (u32)gJpegClampTab[b + (i32)256];
                 }
             }
+        free((pointer)col0);
+        free((pointer)col1);
+        free((pointer)col2);
+        free((pointer)up1);
+        free((pointer)up2);
         return im;
         }
 

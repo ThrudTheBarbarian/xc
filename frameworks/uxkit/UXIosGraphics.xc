@@ -10,6 +10,7 @@
 // The shim's drawing ops (act on the CGContext set by the draw in flight).
 void ux_ios_circle(i32 cx, i32 cy, i32 r, i32 cr, i32 cg, i32 cb);
 void ux_ios_fill(i32 x, i32 y, i32 w, i32 h, i32 r, i32 g, i32 b, i32 a);
+void ux_ios_pixels_gone(u8* data); // forget what was made of a buffer about to be freed
 void ux_ios_draw_pixels(u8* data, i32 w, i32 h, i32 format, i32 sx, i32 sy, i32 sw, i32 sh,
                         i32 dx, i32 dy, i32 dw, i32 dh, i32 alpha); // a bitmap region, scaled
 void ux_ios_clear(i32 x, i32 y, i32 w, i32 h);

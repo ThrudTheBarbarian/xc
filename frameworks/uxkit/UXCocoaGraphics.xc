@@ -11,6 +11,7 @@
 // RGBA; alpha is the usual 0..255 straight value.
 void ux_ak_fill(i32 x, i32 y, i32 w, i32 h, i32 r, i32 g, i32 b, i32 a);
 void ux_ak_clear(i32 x, i32 y, i32 w, i32 h);
+void ux_ak_pixels_gone(u8* data); // forget what was made of a buffer about to be freed
 void ux_ak_draw_pixels(u8* data, i32 w, i32 h, i32 format, i32 sx, i32 sy, i32 sw, i32 sh,
                        i32 dx, i32 dy, i32 dw, i32 dh, i32 alpha); // a bitmap region, scaled // erase the rect to transparent (compositing Clear)
 void ux_ak_text(u8* s, i32 x, i32 y, i32 r, i32 g, i32 b, i32 a, i32 size);

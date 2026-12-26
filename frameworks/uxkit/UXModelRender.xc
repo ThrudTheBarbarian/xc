@@ -326,6 +326,10 @@ class UXModelRenderer
     static UXImage* renderWith(UXMesh* m, UXModelCamera* cam, UXModelStyle* st, UXAxes3D* ax, i32 w, i32 h)
         {
         UXImage* im = UXImage.make(w, h);
+        if (im == (UXImage*)0)
+            {
+            return (UXImage*)0;
+            }
         for (i32 i = (i32)0; i < w * h; i = i + (i32)1)
             {
             im.px[i] = st.background;
