@@ -52,9 +52,13 @@ for f in $FILES; do
     # which every real android image links in, so a function's absolute
     # adrp/ldr of it resolves inside the image. This link takes the one
     # unit alone: it gets the runtime's definition, as the image has it.
-    if grep -q '___xt_stack_guard' "$WORK/a.s" && ! grep -q '^___xt_stack_guard:' "$WORK/a.s"; then
-        printf '    .section __DATA,__data\n    .p2align 3\n    .globl ___xt_stack_guard\n___xt_stack_guard:\n    .quad 0\n' >> "$WORK/a.s"
-    fi
+    # …and so does the word that says whether the CPU has DIT, which
+    # `secret` code reads (as rt-android.s defines it).
+    for w in ___xt_stack_guard ___xt_has_dit; do
+        if grep -q "$w" "$WORK/a.s" && ! grep -q "^$w:" "$WORK/a.s"; then
+            printf '    .section __DATA,__data\n    .p2align 3\n    .globl %s\n%s:\n    .quad 0\n' "$w" "$w" >> "$WORK/a.s"
+        fi
+    done
     if ! "$BIN/xcc-ln-arm64" --android so libdiff.so - "$NEEDED" \
          "$WORK/a.s" "$WORK/a.so" >/dev/null 2>&1; then
         oracle=$((oracle+1)); continue

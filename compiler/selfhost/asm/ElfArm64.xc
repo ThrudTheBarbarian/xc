@@ -62,6 +62,13 @@ class ElfArm64
     u32 _dataAlign;    // the data's largest alignment, at least 16 (setDataAlign)
     Array* _largeTail;  // commons over 4 GB laid after all other data: [name, size u64, align] (#646)
     NameIndex* _largeAt; // their names -> index in _largeTail, or 0
+    // The definitions every image carrying them shares (#1696): a library's
+    // copy of a standard-library file's state (its `.weak_definition` names).
+    // Each is exported and reached as an import is: through a GOT slot the
+    // loader fills by symbol (GLOB_DAT) and, in data, by R_AARCH64_ABS64,
+    // both against its own export, so the loader binds every image's uses to
+    // the first definition in its search order. As x86-64's (Elf64.xc).
+    Set* _interposed;
 
     void init(void)
         {
@@ -83,6 +90,14 @@ class ElfArm64
     void setLargeTail(Array* t)
         {
         _largeTail = t;
+        }
+    void setInterposed(Set* names)
+        {
+        _interposed = names;
+        }
+    bool interposedDef(Map* symbols, String* nm)
+        {
+        return _interposed != (Set*)0 && _interposed.contains((Hashable*)nm) && symbols.get((Hashable*)nm) != (Object*)0;
         }
     bool isLarge(String* nm)
         {
@@ -980,6 +995,38 @@ class ElfArm64
         // In NAME order, as the reference writer sorts them: the caller's order
         // is whatever its set iterated in, and .dynsym must not depend on that.
         exports.sort();
+        NameIndex* exportsAt = NameIndex.of(exports);
+        // The interposed definitions loaded through the GOT, in first-seen
+        // order, each with a slot of its own after the large commons' (#1696).
+        // One reached any other way would bind to this image's copy.
+        Array* interpGot = new Array();
+        NameSet* interpGotSet = new NameSet();
+        for (u32 i = (u32)0; _interposed != (Set*)0 && i < fixups.count(); i = i + (u32)1)
+            {
+            Arm64Fixup* f = (Arm64Fixup*)fixups.get(i);
+            if (!interposedDef(symbols, f.symbol()))
+                continue;
+            if (!exportSet.has(f.symbol()))
+                {
+                failWith(String.withCString("a definition every image shares is not exported:"), f.symbol());
+                return;
+                }
+            bool g = f.kind() == (u32)FIXUP_GOTPAGE21 || f.kind() == (u32)FIXUP_GOTPAGEOFF12;
+            if (g)
+                {
+                if (interpGotSet.add(f.symbol()))
+                    interpGot.add((Object*)f.symbol());
+                }
+            else if (f.kind() != (u32)FIXUP_POINTER64)
+                {
+                failWith(String.withCString(
+                             "a definition every image shares is reached without a GOT load "
+                             "(it would bind to this image's copy):"),
+                         f.symbol());
+                return;
+                }
+            }
+        NameIndex* interpGotAt = NameIndex.of(interpGot);
 
         // ── 3. sizes, then addresses ─────────────────────────────────────
         SectionBytes* text = textIn.copy();
@@ -1021,7 +1068,7 @@ class ElfArm64
             if (f.kind() == (u32)FIXUP_POINTER64)
                 absFixups.add((Object*)f);
             }
-        u32 nRela = absFixups.count() + imports.count() + nLarge;
+        u32 nRela = absFixups.count() + imports.count() + nLarge + interpGot.count();
 
         Array* vt = ElfArm64.vtblRun(symbols);
         u32 nphdr = (isExec ? (u32)7 : (u32)5) + (vt != (Array*)0 ? (u32)1 : (u32)0) + (tlsP != (Array*)0 ? (u32)1 : (u32)0);
@@ -1040,7 +1087,7 @@ class ElfArm64
         // last and its trailing zeros can be left out of the file.
         u32 rwOff = roundUpTo(textOff + textLen, (u32)AELF_PAGE) + (u32)AELF_PAGE;
         u32 gotOff = rwOff;
-        u32 dynOff = gotOff + (imports.count() + nLarge) * (u32)8;
+        u32 dynOff = gotOff + (imports.count() + nLarge + interpGot.count()) * (u32)8;
         u32 dataAddr = roundUpTo(dynOff + nDyn * (u32)ADYN_SZ, headAlign);
         u32 rwEnd = dataAddr + data.length();
         // The large commons after everything else, in 64 bits (#646).
@@ -1089,7 +1136,11 @@ class ElfArm64
             Object* off = symbols.get((Hashable*)f.symbol());
             bool isGot = f.kind() == (u32)FIXUP_GOTPAGE21 || f.kind() == (u32)FIXUP_GOTPAGEOFF12;
             u32 target;
-            if (off != (Object*)0)
+            // An interposed definition's GOT slot, which the loader fills.
+            bool interp = isGot && interposedDef(symbols, f.symbol());
+            if (interp)
+                target = gotOff + (imports.count() + nLarge + interpGotAt.at(f.symbol())) * (u32)8;
+            else if (off != (Object*)0)
                 target = (dataSet.has(f.symbol()) ? dataAddr : textAddr) + ((Number*)off).asU32();
             else if (isGot && isLarge(f.symbol()))
                 target = gotOff + (imports.count() + _largeAt.at(f.symbol())) * (u32)8;
@@ -1111,7 +1162,7 @@ class ElfArm64
                 // Written with the link-time address; the RELATIVE relocation
                 // makes the loader add the load bias on top. A word naming an
                 // import is 0 until the loader writes S + A.
-                u32 v = off != (Object*)0 ? target : (u32)0;
+                u32 v = off != (Object*)0 && !interposedDef(symbols, f.symbol()) ? target : (u32)0;
                 for (u32 b = (u32)0; b < (u32)8; b = b + (u32)1)
                     data.setByteAt(f.offset() + b, (u8)(b < (u32)4
                                                          ? ((v >> ((u32)8 * b)) & (u32)$FF)
@@ -1158,7 +1209,7 @@ class ElfArm64
                 patchAdrp(text, f.offset(), target, site, f.symbol());
             else if (f.kind() == (u32)FIXUP_PAGEOFF12)
                 patchLo12(text, f.offset(), target, f.scale(), f.symbol());
-            else if (f.kind() == (u32)FIXUP_GOTPAGEOFF12 && off != (Object*)0)
+            else if (f.kind() == (u32)FIXUP_GOTPAGEOFF12 && off != (Object*)0 && !interp)
                 // A symbol this image defines has no slot: the pair is relaxed
                 // to the symbol itself, the ldr becoming `add Xt, Xn,
                 // #pageoff(sym)` (the adrp above already took the symbol's
@@ -1294,6 +1345,17 @@ class ElfArm64
                 p64w(((Number*)largeAddr.get(_largeAt.at(f.symbol()))).asU64() + (u64)(i64)f.addend());
                 continue;
                 }
+            // A word naming an interposed definition: ABS64 against its
+            // export, so it holds the copy the loader chose (#1696).
+            if (interposedDef(symbols, f.symbol()))
+                {
+                p64(dataAddr + f.offset());
+                p32((u32)257); // R_AARCH64_ABS64
+                p32((u32)1 + exportsAt.at(f.symbol()));
+                p32((u32)f.addend());
+                p32(f.addend() < 0 ? (u32)$FFFFFFFF : (u32)0);
+                continue;
+                }
             if (off == (Object*)0)
                 {
                 u32 wi = importsAt.at(f.symbol());
@@ -1328,6 +1390,15 @@ class ElfArm64
             p64((u32)1027);
             p64w(((Number*)largeAddr.get(k)).asU64());
             }
+        // R_AARCH64_GLOB_DAT: an interposed definition's slot, against its
+        // own export (#1696).
+        for (u32 k = (u32)0; k < interpGot.count(); k = k + (u32)1)
+            {
+            p64(gotOff + (imports.count() + nLarge + k) * (u32)8);
+            p32((u32)1025);
+            p32((u32)1 + exportsAt.at((String*)interpGot.get(k)));
+            p64((u32)0);
+            }
 
         padTo(textOff);
         text.appendRangeTo(_out, (u32)0, text.length());
@@ -1336,6 +1407,8 @@ class ElfArm64
             p64((u32)0); // loader fills
         for (u32 k = (u32)0; k < nLarge; k = k + (u32)1)
             p64w(((Number*)largeAddr.get(k)).asU64()); // the RELATIVE adds the base
+        for (u32 k = (u32)0; k < interpGot.count(); k = k + (u32)1)
+            p64((u32)0); // loader fills
 
         padTo(dynOff);
         for (u32 i = (u32)0; i < neededOff.count(); i = i + (u32)1)

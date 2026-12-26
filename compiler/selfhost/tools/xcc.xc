@@ -2323,6 +2323,7 @@ void emitApkPackage(DriverOptions* d, String* prog)
     ElfArm64* w = new ElfArm64();
     w.setDataAlign(a.dataAlign());
     w.setLargeTail(a.largeCommons());   // commons over 4 GB, after all other data (#646)
+    w.setInterposed(a.weakDefs());      // state every image carrying it shares (#1696)
     w.image(a.textBytes(), apkData, a.symbols(), a.dataSyms(),
             exports, apkFix, soname, needed, (String*)0, apkMi);
     if (w.failed()) {
@@ -5972,6 +5973,7 @@ void linkObjectsArm64Elf(DriverOptions* d)
     ElfArm64* w = new ElfArm64();
     w.setDataAlign(as.dataAlign());
     w.setLargeTail(as.largeCommons());   // commons over 4 GB, after all other data (#646)
+    w.setInterposed(as.weakDefs());      // state every image carrying it shares (#1696)
     w.setInterp(lrow.interp());
     w.setRunpath(elfRunpath(d, lrow, d.fe().neededLibs()));
     if (lrow.os().equals(String.withCString("linux")))
@@ -9277,6 +9279,7 @@ void emitModule(DriverOptions* d, IRModule* mod)
         ElfArm64* w = new ElfArm64();
         w.setDataAlign(as.dataAlign());
         w.setLargeTail(as.largeCommons());   // commons over 4 GB, after all other data (#646)
+        w.setInterposed(as.weakDefs());      // state every image carrying it shares (#1696)
         w.setInterp(lrow.interp());
         w.setRunpath(elfRunpath(d, lrow, d.fe().neededLibs()));
         if (!d.emitLib() && lrow.os().equals(String.withCString("linux")))

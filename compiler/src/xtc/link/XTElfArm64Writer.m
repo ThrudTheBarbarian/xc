@@ -54,6 +54,11 @@ static NSSet<NSString*>* sKnownImports = nil;
 static NSUInteger sDataAlign = 16;
 // Commons over 4 GB laid after all other data: @[name, size, align] (#646).
 static NSArray<NSArray*>* sLargeTail = nil;
+// The definitions every image carrying them shares (#1696): a library's copy of
+// a standard-library file's state. Each is exported and reached as an import
+// is, through a GOT slot (GLOB_DAT) and, in data, an ABS64, both against its own
+// export. As the port's ElfArm64 setInterposed.
+static NSSet<NSString*>* sInterposed = nil;
 
 static void put8v(NSMutableData* d, uint8_t v)
     {
@@ -228,6 +233,11 @@ static BOOL patchLo12(uint8_t* p, uint64_t off, uint64_t target, uint32_t scale,
 + (void)setKnownImports:(nullable NSSet<NSString*>*)names
     {
     sKnownImports = [names copy];
+    }
+
++ (void)setInterposed:(nullable NSSet<NSString*>*)names
+    {
+    sInterposed = [names copy];
     }
 
 + (void)setLargeTail:(nullable NSArray<NSArray*>*)tail
@@ -430,6 +440,41 @@ static BOOL patchLo12(uint8_t* p, uint64_t off, uint64_t target, uint32_t scale,
     for (NSString* n in [globalSymbols.allObjects sortedArrayUsingSelector:@selector(compare:)])
         if (symbols[n])
             [exports addObject:n];
+    NSMutableDictionary<NSString*, NSNumber*>* exportIdx = [NSMutableDictionary dictionary];
+    for (NSUInteger i = 0; i < exports.count; i++)
+        exportIdx[exports[i]] = @(i);
+    // The interposed definitions loaded through the GOT, in first-seen order,
+    // each with a slot of its own after the large commons' (#1696). One reached
+    // any other way would bind to this image's copy. As the port.
+    NSMutableArray<NSString*>* interpGot = [NSMutableArray array];
+    NSMutableDictionary<NSString*, NSNumber*>* interpIdx = [NSMutableDictionary dictionary];
+    for (XAArm64Fixup* f in fixups)
+        {
+        if (![sInterposed containsObject:f.symbol] || !symbols[f.symbol])
+            continue;
+        if (!exportIdx[f.symbol])
+            {
+            if (error)
+                *error = elfErr(@"a definition every image shares is not exported: %@", f.symbol);
+            return nil;
+            }
+        BOOL g = (f.kind == XAArm64FixupGotPage21 || f.kind == XAArm64FixupGotPageOff12);
+        if (g)
+            {
+            if (!interpIdx[f.symbol])
+                {
+                interpIdx[f.symbol] = @(interpGot.count);
+                [interpGot addObject:f.symbol];
+                }
+            }
+        else if (f.kind != XAArm64FixupPointer64)
+            {
+            if (error)
+                *error = elfErr(@"a definition every image shares is reached without a GOT load "
+                                @"(it would bind to this image's copy): %@", f.symbol);
+            return nil;
+            }
+        }
 
     // ── 3. sizes, then addresses ──────────────────────────────────────────
     NSMutableData* text = [textIn mutableCopy];
@@ -477,7 +522,7 @@ static BOOL patchLo12(uint8_t* p, uint64_t off, uint64_t target, uint32_t scale,
     for (XAArm64Fixup* f in fixups)
         if (f.kind == XAArm64FixupPointer64)
             [absFixups addObject:f];
-    NSUInteger nRela = absFixups.count + imports.count + nLarge;
+    NSUInteger nRela = absFixups.count + imports.count + nLarge + interpGot.count;
 
     uint64_t vtLo = 0, vtHi = 0;
     BOOL hasVtbl = vtblRun(symbols, &vtLo, &vtHi);
@@ -497,7 +542,7 @@ static BOOL patchLo12(uint8_t* p, uint64_t off, uint64_t target, uint32_t scale,
     // its trailing zeros can be omitted from the file.
     uint64_t rwOff = roundUpTo(textOff + textLen, ELF_PAGE) + ELF_PAGE;
     uint64_t gotOff = rwOff;
-    uint64_t dynOff = gotOff + (imports.count + nLarge) * 8;
+    uint64_t dynOff = gotOff + (imports.count + nLarge + interpGot.count) * 8;
     uint64_t dataAddr = roundUpTo(dynOff + nDyn * DYN_SZ, headAlign);
     uint64_t rwEnd = dataAddr + data.length;
     // The large commons after everything else (#646). As the port.
@@ -547,7 +592,11 @@ static BOOL patchLo12(uint8_t* p, uint64_t off, uint64_t target, uint32_t scale,
         NSNumber* off = symbols[f.symbol];
         BOOL isGot = (f.kind == XAArm64FixupGotPage21 || f.kind == XAArm64FixupGotPageOff12);
         uint64_t target;
-        if (off)
+        // An interposed definition's GOT slot, which the loader fills (#1696).
+        BOOL interp = isGot && off && [sInterposed containsObject:f.symbol];
+        if (interp)
+            target = gotOff + (imports.count + nLarge + interpIdx[f.symbol].unsignedIntegerValue) * 8;
+        else if (off)
             target = ([dataSymbols containsObject:f.symbol] ? dataAddr : textAddr) + off.unsignedLongLongValue;
         else if (isGot && largeIdx[f.symbol])
             target = gotOff + (imports.count + largeIdx[f.symbol].unsignedIntegerValue) * 8;
@@ -570,7 +619,7 @@ static BOOL patchLo12(uint8_t* p, uint64_t off, uint64_t target, uint32_t scale,
             // Written with the link-time address; the RELATIVE relocation makes
             // the loader add the load bias on top. A word naming an import is
             // 0 until the loader writes S + A.
-            uint64_t v = off ? target : 0;
+            uint64_t v = off && ![sInterposed containsObject:f.symbol] ? target : 0;
             for (int i = 0; i < 8; i++)
                 dp[f.offset + i] = (uint8_t)(v >> (8 * i));
             continue;
@@ -600,7 +649,8 @@ static BOOL patchLo12(uint8_t* p, uint64_t off, uint64_t target, uint32_t scale,
             // A symbol this image defines has no slot: the pair is relaxed to
             // the symbol itself, the ldr becoming `add Xt, Xn, #pageoff(sym)`
             // (the adrp above already took the symbol's page). As the port.
-            if (off)
+            // An interposed definition keeps its slot (#1696).
+            if (off && !interp)
                 {
                 uint32_t w = (uint32_t)tp[f.offset] | ((uint32_t)tp[f.offset + 1] << 8)
                              | ((uint32_t)tp[f.offset + 2] << 16) | ((uint32_t)tp[f.offset + 3] << 24);
@@ -753,6 +803,15 @@ static BOOL patchLo12(uint8_t* p, uint64_t off, uint64_t target, uint32_t scale,
     for (XAArm64Fixup* f in absFixups)
         {
         NSNumber* off = symbols[f.symbol];
+        // A word naming an interposed definition: ABS64 against its export, so
+        // it holds the copy the loader chose (#1696). As the port.
+        if (off && [sInterposed containsObject:f.symbol])
+            {
+            put64v(out, dataAddr + f.offset);
+            put64v(out, ((1 + exportIdx[f.symbol].unsignedLongLongValue) << 32) | R_AARCH64_ABS64);
+            put64v(out, (uint64_t)f.addend);
+            continue;
+            }
         if (!off && largeIdx[f.symbol])
             {
             put64v(out, dataAddr + f.offset);
@@ -790,6 +849,14 @@ static BOOL patchLo12(uint8_t* p, uint64_t off, uint64_t target, uint32_t scale,
         put64v(out, R_AARCH64_RELATIVE);
         put64v(out, largeAddr[k].unsignedLongLongValue);
         }
+    // R_AARCH64_GLOB_DAT: an interposed definition's slot, against its own
+    // export (#1696). As the port.
+    for (NSUInteger k = 0; k < interpGot.count; k++)
+        {
+        put64v(out, gotOff + (imports.count + nLarge + k) * 8);
+        put64v(out, ((1 + exportIdx[interpGot[k]].unsignedLongLongValue) << 32) | R_AARCH64_GLOB_DAT);
+        put64v(out, 0);
+        }
 
     while (out.length < textOff)
         put8v(out, 0);
@@ -800,6 +867,8 @@ static BOOL patchLo12(uint8_t* p, uint64_t off, uint64_t target, uint32_t scale,
         put64v(out, 0); // filled by the loader
     for (NSUInteger k = 0; k < nLarge; k++)
         put64v(out, largeAddr[k].unsignedLongLongValue); // the RELATIVE adds the base
+    for (NSUInteger k = 0; k < interpGot.count; k++)
+        put64v(out, 0); // filled by the loader (#1696)
 
     while (out.length < dynOff)
         put8v(out, 0);

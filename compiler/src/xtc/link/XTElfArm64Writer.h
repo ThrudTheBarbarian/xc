@@ -51,6 +51,9 @@ NS_ASSUME_NONNULL_BEGIN
 + (void)setDataAlignment:(NSUInteger)align;
 /// Commons over 4 GB, laid after all other data and reached through GOT slots (#646).
 + (void)setLargeTail:(nullable NSArray<NSArray*>*)tail;
+// The definitions every image carrying them shares (#1696): reached through
+// GOT slots and data words the loader binds by symbol to its first definition.
++ (void)setInterposed:(nullable NSSet<NSString*>*)names;
 // The symbols an executable may import (arm64 Linux: glibc's, from
 // glibc-imports.map, and those of the libraries it links); any other import is
 // an error naming it. Nil, the default, checks nothing (android).
