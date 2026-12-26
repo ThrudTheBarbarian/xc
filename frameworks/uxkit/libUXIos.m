@@ -797,6 +797,21 @@ int ux_ios_test_sheet(int handle, char* out, int cap)
     snprintf(out, (size_t)cap, "%d %s %d", gSheetStyle[handle], det.UTF8String, (int)gWin[handle].bounds.size.height);
     return 1;
     }
+/* Tests: let the phone finish what it has begun, then how many pages are presented over the app, and in
+ * *top the window in the topmost one (0: not a sheet of ours, or a closed one). */
+int ux_ios_test_sheets(int* top)
+    {
+    [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.8]];
+    int n = 0;
+    *top = 0;
+    for (UIViewController* c = gWindow.rootViewController.presentedViewController; c; c = c.presentedViewController)
+        {
+        n++;
+        int h = [c isKindOfClass:UXSheetController.class] ? ((UXSheetController*)c).handle : 0;
+        *top = h > 0 && h < UXIOS_MAXW && gSheetVC[h] == c ? h : 0;
+        }
+    return n;
+    }
 /* Tests: the user swiping the sheet away, as UIKit reports it after the gesture. */
 void ux_ios_test_sheet_swipe(int handle)
     {
@@ -886,6 +901,58 @@ static void uxIosPlaceOver(int handle, int tries, int overTop)
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 20 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
             uxIosPlaceOver(handle, tries + 1, 1);
         });
+    }
+/* A sheet goes.  UIKit's dismiss asked of a controller that has presented another takes the one on top
+ * away and leaves this one, empty: so the controller under it is asked, which takes this one and all
+ * above it, and what lay above and is still open is presented again.  The windows that stood over all
+ * of it stay over it.  A popover is not shown again (its anchor went with the page). */
+static void sheetGone(UIViewController* vc, int tries)
+    {
+    UIViewController* under = vc.presentingViewController;
+    if (!under || (vc.isBeingDismissed && !vc.presentedViewController))
+        return; /* never shown, or going already with nothing on it */
+    if (vc.isBeingPresented && tries < 40)
+        {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 50 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+            sheetGone(vc, tries + 1);
+        });
+        return;
+        }
+    if (!vc.presentedViewController)
+        {
+        [vc dismissViewControllerAnimated:NO completion:nil]; /* nothing on it: as before */
+        return;
+        }
+    NSMutableArray<UIViewController*>* over = [NSMutableArray new];
+    for (UIViewController* o = vc.presentedViewController; o; o = o.presentedViewController)
+        [over addObject:o];
+    /* the windows that stood over all of them stay over them */
+    int high[UXIOS_MAXW] = {0};
+    UIView* box = ((UIViewController*)over.lastObject).presentationController.containerView;
+    while (box && box.superview != gWindow)
+        box = box.superview;
+    for (int i = 1; box && i < UXIOS_MAXW; i++)
+        high[i] = gOver[i] && gOver[i].superview == gWindow
+                  && [gWindow.subviews indexOfObject:gOver[i]] > [gWindow.subviews indexOfObject:box];
+    NSData* above = [NSData dataWithBytes:high length:sizeof high];
+    [under dismissViewControllerAnimated:NO
+                              completion:^{
+                                  for (UIViewController* o in over)
+                                      {
+                                      if ([o isKindOfClass:UXSheetController.class])
+                                          sheetPresent((UXSheetController*)o, 0); /* if still open */
+                                      else if (!o.popoverPresentationController)
+                                          {
+                                          UIViewController* top = under;
+                                          while (top.presentedViewController && !top.presentedViewController.isBeingDismissed)
+                                              top = top.presentedViewController;
+                                          [top presentViewController:o animated:NO completion:nil];
+                                          }
+                                      }
+                                  for (int i = 1; i < UXIOS_MAXW; i++)
+                                      if (((const int*)above.bytes)[i] && gOver[i])
+                                          uxIosPlaceOver(i, 0, 1);
+                              }];
     }
 void ux_ios_window_open(int handle, int x, int y, int w, int h)
     {
@@ -1015,9 +1082,10 @@ void ux_ios_window_close(int handle)
         return;
     gPrivate[handle] = 0;
     navWindowClosed(handle);
-    if (gSheetVC[handle])
-        [gSheetVC[handle] dismissViewControllerAnimated:NO completion:nil];
-    gSheetVC[handle] = nil;
+    UIViewController* sheet = gSheetVC[handle];
+    gSheetVC[handle] = nil; /* first: sheetPresent then knows it is closed, and does not show it again */
+    if (sheet)
+        sheetGone(sheet, 0);
     gSheetStyle[handle] = 0;
     [v removeFromSuperview];
     [gOver[handle] removeFromSuperview];
