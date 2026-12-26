@@ -188,7 +188,7 @@ class UXTokenCompletions : UXView
         i32 ink = dark ? (i32)229 : (i32)30;
         g.fillRectRGB(b, bg, bg, bg + (dark ? (i32)2 : (i32)0));
         g.drawRectRGB(b, (i32)1, ln, ln, ln + (i32)5);
-        for (u16 k = (u16)0; k < items.count(); k = k + (u16)1)
+        for (u32 k = (u32)0; k < items.count(); k = k + (u32)1)
             {
             i32 y = (i32)k * (i32)UX_TOKEN_ROW;
             if (k == (u16)0)
@@ -288,7 +288,7 @@ class UXTokenField : UXView
             {
             return (u8*)0;
             }
-        return ((UXTokenItem* ?)tokens.get((u16)i)).value.cString();
+        return ((UXTokenItem* ?)tokens.get((u32)i)).value.cString();
         }
     void addToken(u8* value)
         {
@@ -389,7 +389,7 @@ class UXTokenField : UXView
             {
             return (u8*)0;
             }
-        return ((String* ?)list.items.get((u16)k)).cString();
+        return ((String* ?)list.items.get((u32)k)).cString();
         }
 
     // ---- typing ----------------------------------------------------------------------------
@@ -466,7 +466,7 @@ class UXTokenField : UXView
     // The token whose chip is at (x, y) in the chips' space, or -1; *onX: on its × (remove).
     i32 tokenAtPoint(i32 x, i32 y, bool* onX)
         {
-        for (u16 k = (u16)0; k < tokens.count(); k = k + (u16)1)
+        for (u32 k = (u32)0; k < tokens.count(); k = k + (u32)1)
             {
             UXTokenItem* it = (UXTokenItem* ?)tokens.get(k);
             if (x >= (i32)it.x && x < (i32)it.x + (i32)it.w && y >= (i32)it.y && y < (i32)it.y + (i32)UX_TOKEN_H)
@@ -652,7 +652,7 @@ class UXTokenField : UXView
             {
             return false;
             }
-        UXTokenItem* it = (UXTokenItem* ?)tokens.get((u16)selected);
+        UXTokenItem* it = (UXTokenItem* ?)tokens.get((u32)selected);
         UXRect ca = chips.absoluteFrame();
         return self.showTokenMenu(selected, (i32)ca.x + (i32)it.x + (i32)8, (i32)ca.y + (i32)it.y + (i32)UX_TOKEN_H / (i32)2);
         }
@@ -811,7 +811,7 @@ class UXTokenField : UXView
         i32 x = (i32)4;
         i32 y = (i32)2;
         i32 right = width - (i32)4;
-        for (u16 k = (u16)0; k < tokens.count(); k = k + (u16)1)
+        for (u32 k = (u32)0; k < tokens.count(); k = k + (u32)1)
             {
             UXTokenItem* it = (UXTokenItem* ?)tokens.get(k);
             i32 w = self.chipWidth(it);
@@ -873,7 +873,7 @@ class UXTokenField : UXView
     bool chipsStale(void)
         {
         i32 most = (i32)self.frame().w - (i32)8; // as layoutAt narrows a chip wider than the field
-        for (u16 k = (u16)0; k < tokens.count(); k = k + (u16)1)
+        for (u32 k = (u32)0; k < tokens.count(); k = k + (u32)1)
             {
             UXTokenItem* it = (UXTokenItem* ?)tokens.get(k);
             i32 w = self.chipWidth(it);
@@ -901,7 +901,7 @@ class UXTokenField : UXView
             g.drawTextFontRGBA(note.cString(), noteX, (i16)((i32)noteY + (i32)5), (u8*)"", (i32)UX_TOKEN_BADGE + (i32)1, (i32)UXWEIGHT_NORMAL,
                                true, nc, nc, nc + (i32)5, (i32)255);
             }
-        for (u16 k = (u16)0; k < tokens.count(); k = k + (u16)1)
+        for (u32 k = (u32)0; k < tokens.count(); k = k + (u32)1)
             {
             UXTokenItem* it = (UXTokenItem* ?)tokens.get(k);
             i32 st = self.styleOf(it);

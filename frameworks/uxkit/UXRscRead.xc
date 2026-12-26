@@ -261,7 +261,7 @@ class UXRscReader : Object
                 }
             self.attachChildren(flat, links, idx, idx, nobs);
             UXRscTree* tr = new UXRscTree();
-            tr.root = (UXRscObject* ?)flat.get((u16)idx);
+            tr.root = (UXRscObject* ?)flat.get((u32)idx);
             tr.name = (u8*)"";
             tr.kind = tr.root.type == (i32)UXR_T_BOX && self.looksLikeMenu(tr.root)
                           ? (i32)UXR_K_MENU
@@ -598,12 +598,12 @@ class UXRscReader : Object
     void attachChildren(Array<UXRscObject>* flat, Array<UXRscFlatNode>* links,
                         i32 base, i32 absIdx, i32 nobs)
         {
-        UXRscFlatNode* fl = (UXRscFlatNode* ?)links.get((u16)absIdx);
+        UXRscFlatNode* fl = (UXRscFlatNode* ?)links.get((u32)absIdx);
         if (fl.head < (i32)0)
             {
             return;
             }
-        UXRscObject* parent = (UXRscObject* ?)flat.get((u16)absIdx);
+        UXRscObject* parent = (UXRscObject* ?)flat.get((u32)absIdx);
         i32 c = fl.head;
         i32 guard = (i32)0;
         while (c >= (i32)0 && guard <= nobs)
@@ -613,14 +613,14 @@ class UXRscReader : Object
                 {
                 return;
                 }
-            parent.addChild((UXRscObject* ?)flat.get((u16)childAbs));
+            parent.addChild((UXRscObject* ?)flat.get((u32)childAbs));
             self.attachChildren(flat, links, base, childAbs, nobs);
             if (c == fl.tail)
                 {
                 c = (i32)-1;
                 }
             else
-                { c = ((UXRscFlatNode* ?)links.get((u16)childAbs)).next;
+                { c = ((UXRscFlatNode* ?)links.get((u32)childAbs)).next;
                 }
             guard = guard + (i32)1;
             }

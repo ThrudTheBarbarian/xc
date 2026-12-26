@@ -590,7 +590,7 @@ class UXTextLayout
         u8* text = textStr.cString();
         // Word/alignment placement first, on the text alone.
         Array<UXTextRun>* placed = UXTextLayout.layoutLineWidth(as, ln, measure, baseSize, align, isLast);
-        for (u16 r = (u16)0; r < placed.count(); r = r + (u16)1)
+        for (u32 r = (u32)0; r < placed.count(); r = r + (u32)1)
             {
             UXTextRun* pr = (UXTextRun* ?)placed.get(r);
             i32 end = pr.loc + pr.len;
