@@ -4743,7 +4743,15 @@ int ux_and_textview_has_focus(int handle, int node) {
  * with none takes these and reads back as plain.  A caret colour needs API 29 (setTextCursorDrawable). */
 /* Sensitive text (UXTextField/UXTextView.setSensitive): no suggestions, the visible-password variation
  * (the keyboard offers no completions and learns nothing, the text still shows), no personalised IME
- * learning, and out of autofill.  The input type it had is kept, for sensitive off. */
+ * learning, and out of autofill.  A field that hides its text (a secure field's password variation)
+ * keeps its input type and only gains NO_SUGGESTIONS: the visible variation would show the password.
+ * The input type it had is kept, for sensitive off. */
+static int hidesText(jint t) {
+    jint cls = t & 0xF, var = t & 0xFF0;
+    /* TYPE_CLASS_TEXT with VARIATION_PASSWORD 0x80 or VARIATION_WEB_PASSWORD 0xE0;
+     * TYPE_CLASS_NUMBER with NUMBER_VARIATION_PASSWORD 0x10 */
+    return (cls == 0x1 && (var == 0x80 || var == 0xE0)) || (cls == 0x2 && var == 0x10);
+}
 static unsigned char gSensOn[UXA_MAXW][UXA_MAXN];
 static int gSensType[UXA_MAXW][UXA_MAXN];
 void ux_and_set_sensitive(int handle, int node, int on) {
@@ -4762,7 +4770,7 @@ void ux_and_set_sensitive(int handle, int node, int on) {
     if (on) {
         gSensType[handle][node] = t;
         /* TYPE_CLASS_TEXT, keep MULTI_LINE; NO_SUGGESTIONS 0x80000; VARIATION_VISIBLE_PASSWORD 0x90 */
-        jint nt = 0x1 | (t & 0x20000) | 0x80000 | 0x90;
+        jint nt = hidesText(t) ? (t | 0x80000) : (0x1 | (t & 0x20000) | 0x80000 | 0x90);
         (*env)->CallVoidMethod(env, v, setT, nt);
         (*env)->CallVoidMethod(env, v, setO, (jint)(o | 0x1000000 /* IME_FLAG_NO_PERSONALIZED_LEARNING */));
     } else {
@@ -4774,7 +4782,8 @@ void ux_and_set_sensitive(int handle, int node, int on) {
     check(env, "set_sensitive");
 }
 /* For tests: bits -- 1 suggestions on (no NO_SUGGESTIONS flag), 2 personalised learning on, 4 autofill
- * not excluded, 8 not the visible-password variation -- 0 when all are off. */
+ * not excluded, 8 neither the visible-password variation nor one that hides the text -- 0 when all are
+ * off; 16 the text is hidden (a password variation). */
 int ux_and_test_input_services(int handle, int node) {
     if (handle < 0 || handle >= UXA_MAXW || node < 0 || node >= UXA_MAXN || !gCtl[handle][node]) return -1;
     JNIEnv *env = envNow();
@@ -4788,7 +4797,8 @@ int ux_and_test_input_services(int handle, int node) {
     if (!(t & 0x80000)) b |= 1;
     if (!(o & 0x1000000)) b |= 2;
     if (af != 2) b |= 4;
-    if ((t & 0xFF0) != 0x90) b |= 8;
+    if ((t & 0xFF0) != 0x90 && !hidesText(t)) b |= 8;
+    if (hidesText(t)) b |= 16;
     return b;
 }
 void ux_and_textview_set_look(int handle, int node, int bg, int ink, int caret, int sel, int size, int mono) {

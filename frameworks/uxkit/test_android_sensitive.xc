@@ -26,6 +26,7 @@ void ck(bool ok, u8* what)
 UXWindow* gWin;
 UXTextField* gPlain;
 UXTextField* gPhrase;
+UXTextField* gSecret;
 UXTextView* gNotes;
 UXTextView* gWords;
 void finish(void)
@@ -42,6 +43,8 @@ void check(void)
     Stdio.printf("  (services: plain field %d, sensitive field %d, plain text view %d, sensitive text view %d)\n", fp, fs, tp, ts);
     ck(fs == (i32)0 && fp > (i32)0, "a sensitive field has its text services off (a plain one keeps them)");
     ck(ts == (i32)0 && tp > (i32)0, "a sensitive text view has its text services off (a plain one keeps them)");
+    i32 sc = ux_and_test_input_services(h, (i32)gSecret.index);
+    ck(sc == (i32)16, "a secure field that is also sensitive keeps its password hidden, with its text services off");
     gWords.setSensitive(false);
     ck(ux_and_test_input_services(h, (i32)gWords.index) > (i32)0, "sensitive off puts them back");
     gWords.setSensitive(true);
@@ -81,6 +84,10 @@ void testBody(void)
     gPhrase = new UXTextField();
     c.addSubview(gPhrase, UXGeom.make((i16)20, (i16)130, (i16)300, (i16)36));
     gPhrase.setSensitive(true);
+    gSecret = new UXTextField();
+    gSecret.setSecure(true);
+    c.addSubview(gSecret, UXGeom.make((i16)340, (i16)130, (i16)300, (i16)36));
+    gSecret.setSensitive(true);
     gNotes = new UXTextView();
     c.addSubview(gNotes, UXGeom.make((i16)20, (i16)180, (i16)300, (i16)100));
     gWords = new UXTextView();
