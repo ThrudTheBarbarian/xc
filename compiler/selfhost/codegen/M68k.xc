@@ -4630,6 +4630,11 @@ class M68k
             _out.appendCString("\t.globl\t_xtc_dealloc_get\n_xtc_dealloc_get:\n\tmove.l\t4(sp),a0\n\tmove.l\t-10(a0),d0\n\trts\n\n");
         if (_out.byteIndexOf(String.withCString("\tjsr\t_xtc_dealloc_set")) != (u32)$FFFF_FFFF)
             _out.appendCString("\t.globl\t_xtc_dealloc_set\n_xtc_dealloc_set:\n\tmove.l\t4(sp),a0\n\tmove.l\t8(sp),-10(a0)\n\trts\n\n");
+        // A block's usable size (#1957): its count (u16 at obj-14; $FFFF means
+        // the whole count is the u32 at obj-18) times its element size (u16 at
+        // obj-12). As the reference.
+        if (_out.byteIndexOf(String.withCString("\tjsr\t_xtc_alloc_usable")) != (u32)$FFFF_FFFF)
+            _out.appendCString("\t.globl\t_xtc_alloc_usable\n_xtc_alloc_usable:\n\tmove.l\t4(sp),a0\n\tmoveq\t#0,d1\n\tmove.w\t-12(a0),d1\n\tmoveq\t#0,d0\n\tmove.w\t-14(a0),d0\n\tcmp.l\t#$FFFF,d0\n\tbne.s\t.xau_s\n\tmove.l\td2,-(sp)\n\tmove.l\t-18(a0),d0\n\tmove.l\td0,d2\n\tswap\td0\n\tmulu.w\td1,d0\n\tswap\td0\n\tclr.w\td0\n\tmulu.w\td1,d2\n\tadd.l\td2,d0\n\tmove.l\t(sp)+,d2\n\trts\n.xau_s:\n\tmulu.w\td1,d0\n\trts\n\n");
         // The allocator is referenced by the shims just emitted as well as by
         // the body, so this scan comes after them.
         if (_out.byteIndexOf(String.withCString("\tjsr\t_xtc_alloc\n")) != (u32)$FFFF_FFFF)

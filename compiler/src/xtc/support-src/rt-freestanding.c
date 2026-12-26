@@ -595,6 +595,13 @@ void _xtc_dealloc_set(void* p, void (*fn)(void*))
     {
     *(void (**)(void*))((uint8_t*)p - XT_HDR + XT_DEALLOC_OFF) = fn;
     }
+/* A block's usable size in bytes (#1957): its count times its element size.
+   As rt.c's. */
+uint64_t _xtc_alloc_usable(void* p)
+    {
+    uint8_t* h = (uint8_t*)p - XT_HDR;
+    return *(uint64_t*)(h + XT_COUNT_OFF) * *(uint64_t*)(h + XT_STRIDE_OFF);
+    }
 /* A class instance (`new C`): an 8-byte header, the magic and the refcount
    at payload-8 and payload-4 as in an array's. One element by definition (no
    count or stride); its dealloc is vtable header word XT_VT_DEALLOC; the head
