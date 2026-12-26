@@ -66,6 +66,8 @@ pointer DefWindowProcA(pointer hwnd, u32 msg, pointer wp, pointer lp);
 i32 ShowWindow(pointer hwnd, i32 cmd);
 i32 IsIconic(pointer hwnd); // minimised
 i32 IsZoomed(pointer hwnd); // maximised
+i32 SetWindowDisplayAffinity(pointer hwnd, u32 affinity); // UXWindow.setPrivate
+i32 GetWindowDisplayAffinity(pointer hwnd, u32* affinity);
 // Full screen (UXWindow.setFullScreen): the monitor the window is on, and its rectangle.
 pointer MonitorFromWindow(pointer hwnd, u32 flags);
 #define MONITOR_DEFAULTTONEAREST 2

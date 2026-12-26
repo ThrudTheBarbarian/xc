@@ -2730,6 +2730,22 @@ int ux_ak_window_toolbar_visible(int handle)
         return -1;
     return [[g_win[handle] toolbar] isVisible] ? 1 : 0;
     }
+/* UXWindow.setPrivate: left out of screenshots and shared screens (NSWindowSharingNone), or in them as
+ * any window (NSWindowSharingReadOnly, the default).  1: done. */
+int ux_ak_window_set_private(int handle, int on)
+    {
+    if (handle <= 0 || handle >= UX_MAXW || !g_win[handle])
+        return 0;
+    [g_win[handle] setSharingType:(on ? NSWindowSharingNone : NSWindowSharingReadOnly)];
+    return 1;
+    }
+/* For tests: 1 left out of pictures, 0 in them, -1 no window. */
+int ux_ak_window_test_private(int handle)
+    {
+    if (handle <= 0 || handle >= UX_MAXW || !g_win[handle])
+        return -1;
+    return [g_win[handle] sharingType] == NSWindowSharingNone ? 1 : 0;
+    }
 void ux_ak_window_front(int handle)
     {
     if (!g_interactive)
@@ -5837,6 +5853,57 @@ static BOOL ak_is_centred(NSView* v)
     {
     return [v isKindOfClass:[NSButton class]] || [v isKindOfClass:[NSSegmentedControl class]] ||
            [v isKindOfClass:[NSSlider class]];
+    }
+/* The part of a control its clipping views leave (x, y, w, h in the control; on 0: all of it): a layer
+ * mask on the layer-backed control, so the rest is not drawn.  One cut away whole is hidden from the
+ * pointer too (its hit test). */
+static unsigned char g_clipped[UX_MAXW][UX_MAXN];
+void ux_ak_set_control_clip(int handle, int node, int x, int y, int w, int h, int on)
+    {
+    if (!UX_NODE_OK(handle, node)) return;
+    NSView* v = g_ctl[handle][node];
+    if (!v || (!on && !g_clipped[handle][node]))
+        return;
+    g_clipped[handle][node] = on != 0;
+    if (!on)
+        {
+        v.layer.mask = nil;
+        return;
+        }
+    [v setWantsLayer:YES];
+    CALayer* m = v.layer.mask ?: [CALayer layer];
+    m.backgroundColor = [NSColor blackColor].CGColor;
+    /* the control's layer is not flipped: its y counts from the bottom */
+    CGFloat H = v.bounds.size.height;
+    m.frame = v.isFlipped ? CGRectMake(x, y, w > 0 ? w : 0, h > 0 ? h : 0)
+                          : CGRectMake(x, H - y - (h > 0 ? h : 0), w > 0 ? w : 0, h > 0 ? h : 0);
+    v.layer.mask = m;
+    }
+/* For tests: the mask's rectangle (w -1: none), in the layer's coordinates. */
+void ux_ak_test_control_clip(int handle, int node, int* x, int* y, int* w, int* h)
+    {
+    *x = *y = *h = 0;
+    *w = -1;
+    if (!UX_NODE_OK(handle, node) || !g_ctl[handle][node].layer.mask) return;
+    CGRect r = g_ctl[handle][node].layer.mask.frame;
+    *x = (int)r.origin.x; *y = (int)r.origin.y; *w = (int)r.size.width; *h = (int)r.size.height;
+    }
+/* UXButton.setQuiet: a borderless button, its words in the accent colour. */
+void ux_ak_button_set_quiet(int handle, int node, int on)
+    {
+    if (!UX_NODE_OK(handle, node) || ![g_ctl[handle][node] isKindOfClass:[NSButton class]])
+        return;
+    NSButton* b = (NSButton*)g_ctl[handle][node];
+    [b setBordered:(on ? NO : YES)];
+    if (@available(macOS 10.14, *))
+        [b setContentTintColor:(on ? [NSColor controlAccentColor] : nil)];
+    }
+/* For tests: 1 quiet (no border), 0 bordered, -1 no button. */
+int ux_ak_test_button_quiet(int handle, int node)
+    {
+    if (!UX_NODE_OK(handle, node) || ![g_ctl[handle][node] isKindOfClass:[NSButton class]])
+        return -1;
+    return [(NSButton*)g_ctl[handle][node] isBordered] ? 0 : 1;
     }
 void ux_ak_make_button(int handle, int node, int x, int y, int w, int h, const char* title)
     {

@@ -2893,11 +2893,25 @@ void ux_gtk_set_control_enabled(int handle, int node, int on)
     if (gCtl[handle][node])
         gtk_widget_set_sensitive(gCtl[handle][node], on != 0);
     }
+/* A control's own hidden state (the toolkit's), and whether its clipping views cut it away whole
+ * (ux_gtk_set_control_clip): shown only when neither. */
+static unsigned char gHiddenAsk[UXGTK_MAXW][UXGTK_MAXN], gClipAway[UXGTK_MAXW][UXGTK_MAXN];
 void ux_gtk_set_control_hidden(int handle, int node, int on)
     {
     if (!UX_NODE_OK(handle, node)) return;
+    gHiddenAsk[handle][node] = on != 0;
     if (gCtl[handle][node])
-        gtk_widget_set_visible(gCtl[handle][node], on == 0);
+        gtk_widget_set_visible(gCtl[handle][node], on == 0 && !gClipAway[handle][node]);
+    }
+/* The part of a control its clipping views leave (x, y, w, h in the control; on 0: all of it).  GTK cuts
+ * no single widget: one cut away whole is hidden, one cut in part stays whole. */
+void ux_gtk_set_control_clip(int handle, int node, int x, int y, int w, int h, int on)
+    {
+    if (!UX_NODE_OK(handle, node) || !gCtl[handle][node]) return;
+    int away = on && (w <= 0 || h <= 0);
+    if (away == gClipAway[handle][node]) return;
+    gClipAway[handle][node] = (unsigned char)away;
+    gtk_widget_set_visible(gCtl[handle][node], !gHiddenAsk[handle][node] && !away);
     }
 
 /* ── native scroll containers ─────────────────────────────────────────────── */
@@ -3083,6 +3097,16 @@ void ux_gtk_make_button(int handle, int node, int x, int y, int w, int h, const 
     GtkWidget* b = gtk_button_new_with_label(title);
     g_signal_connect(b, "clicked", G_CALLBACK(clicked_cb), NULL);
     park(handle, node, b, x, y, w, h);
+    }
+/* UXButton.setQuiet: GTK's flat button, its words alone until the pointer is over it. */
+void ux_gtk_button_set_quiet(int handle, int node, int on)
+    {
+    if (!UX_NODE_OK(handle, node) || !gCtl[handle][node] || !GTK_IS_BUTTON(gCtl[handle][node]))
+        return;
+    if (on)
+        gtk_widget_add_css_class(gCtl[handle][node], "flat");
+    else
+        gtk_widget_remove_css_class(gCtl[handle][node], "flat");
     }
 void ux_gtk_make_label(int handle, int node, int x, int y, int w, int h, const char* text)
     {

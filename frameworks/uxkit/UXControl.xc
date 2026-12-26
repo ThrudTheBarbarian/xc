@@ -144,9 +144,22 @@ class UXControl : UXView
     // themes a button in any other GEM app.
     class UXButton : UXControl
     {
+    bool quiet; // setQuiet: its words alone, in the accent colour
     UXKind kind(void)
         {
         return UXKindButton;
+        }
+    // A quiet button: its words alone in the accent colour, for one beside the main buttons (Not now,
+    // Skip).  iOS's plain button and Android's text button, at the width they want; a borderless button
+    // on macOS and GTK's flat one.  Windows, the web and GEM keep the ordinary button.  Set it before the
+    // window shows the button (the native control is made then).  Forms: "quiet": true.
+    void setQuiet(bool on)
+        {
+        quiet = on;
+        }
+    bool isQuiet(void)
+        {
+        return quiet;
         }
 
     void attachTo(UXViewTree* t, UXRect frame)

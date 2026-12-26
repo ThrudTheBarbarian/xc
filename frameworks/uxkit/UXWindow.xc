@@ -197,6 +197,7 @@ class UXWindow : UXResponder
     bool hiddenByApp;            // hide() ran and show() has not
     i32 askedState;              // minimize/zoom/restore: 0 normal, 1 minimised, 2 zoomed (for a backend without the hooks)
     bool askedFullScreen;        // setFullScreen's last ask (for a backend without the hooks)
+    bool askedPrivate;           // setPrivate: kept out of pictures of the screen
     i32 toolbarFreed;            // the height a hidden content toolbar gave the views below it (0: none given)
     bool toolbarRestored;        // a toolbar's saved visibility has been applied
 
@@ -242,6 +243,7 @@ class UXWindow : UXResponder
         tree.winHandle = handle; // so the tree can realize native objects on its own
         self.setTitle(title);
         gDriver.windowSetContent(handle, (pointer)&ux_window_draw, (pointer)self);
+        self.applyPrivate(); // asked for before the window opened: nothing shows before it holds
         gDriver.windowOpen(handle, (i32)f.x, (i32)f.y, (i32)f.w, (i32)f.h);
         tree.finalise();
         self.displayAll(); // first paint: everything
@@ -271,6 +273,7 @@ class UXWindow : UXResponder
             {
             mk(handle, parent.handle, style);
             }
+        self.applyPrivate(); // asked for before the window opened: nothing shows before it holds
         gDriver.windowOpen(handle, (i32)f.x, (i32)f.y, (i32)f.w, (i32)f.h);
         tree.finalise();
         self.displayAll();
@@ -307,6 +310,7 @@ class UXWindow : UXResponder
                 mk(handle, parent.handle, (i32)UX_SHEET_HALF);
                 }
             }
+        self.applyPrivate(); // asked for before the window opened: nothing shows before it holds
         gDriver.windowOpen(handle, (i32)f.x, (i32)f.y, (i32)f.w, (i32)f.h);
         tree.finalise();
         self.displayAll();
@@ -331,6 +335,7 @@ class UXWindow : UXResponder
             {
             mk(handle, owner != (UXWindow*)0 ? owner.handle : (i32)0);
             }
+        self.applyPrivate(); // asked for before the window opened: nothing shows before it holds
         gDriver.windowOpen(handle, (i32)f.x, (i32)f.y, (i32)f.w, (i32)f.h);
         tree.finalise();
         self.displayAll();
@@ -362,6 +367,7 @@ class UXWindow : UXResponder
         tree.winHandle = handle;
         self.setTitle(title);
         gDriver.windowSetContent(handle, (pointer)&ux_window_draw, (pointer)self);
+        self.applyPrivate(); // asked for before the window opened: nothing shows before it holds
         gDriver.windowOpen(handle, (i32)f.x, (i32)f.y, (i32)f.w, (i32)f.h);
         self.displayAll(); // first paint: everything
         }
@@ -989,6 +995,41 @@ class UXWindow : UXResponder
     // monitor on Windows, GTK's fullscreen, the page's full screen on the web (where a browser allows it
     // only from a click's or key's handler, as a menu item's is).  On iOS and Android, and anywhere
     // without full screen (canFullScreen), it only records the state, which isFullScreen reports.
+    // Keep the window out of pictures of the screen: screenshots, the system's pictures of recent apps,
+    // and screens that are shared or recorded (a page showing a recovery phrase or a key).  On macOS it is
+    // left out of screenshots and shared screens (NSWindow.sharingType); on Windows out of both
+    // (SetWindowDisplayAffinity, black where Windows is older than 10 version 2004); on Android the app
+    // takes no screenshots and shows nothing in recent apps or on a shared screen while such a window is
+    // open (FLAG_SECURE); on iOS the window is covered while the app is not in front, which is when the
+    // system takes its picture (a screenshot or a recording can't be refused there).  GTK and the web
+    // have nothing for it.  Answers whether the platform does it; may be called before the window opens.
+    bool setPrivate(bool on)
+        {
+        askedPrivate = on;
+        callback f i32(i32 h, i32 o) = &gDriver.windowSetPrivate;
+        if (!f)
+            {
+            return false;
+            }
+        if (handle == (i32)0)
+            {
+            return true; // applied when it opens
+            }
+        return f(handle, on ? (i32)1 : (i32)0) != (i32)0;
+        }
+    bool isPrivate(void)
+        {
+        return askedPrivate;
+        }
+    void applyPrivate(void)
+        {
+        callback f i32(i32 h, i32 o) = &gDriver.windowSetPrivate;
+        if (askedPrivate && f)
+            {
+            f(handle, (i32)1);
+            }
+        }
+
     void setFullScreen(bool on)
         {
         if (handle == (i32)0)

@@ -1802,9 +1802,47 @@ void ux_and_window_front(int handle) {
     jmethodID bringToFront = (*env)->GetMethodID(env, gViewCls, "bringToFront", "()V");
     (*env)->CallVoidMethod(env, gWinV[handle], bringToFront);
 }
+/* UXWindow.setPrivate: the activity is one Android window for all of ours, so FLAG_SECURE (no screenshots,
+ * nothing in recent apps or on a shared screen) is set while any of ours asks for it, cleared when the last
+ * one stops asking or closes. */
+static unsigned char gPrivate[UXA_MAXW];
+static void and_apply_secure(JNIEnv *env) {
+    int any = 0;
+    for (int h = 0; h < UXA_MAXW; h++) if (gPrivate[h]) any = 1;
+    if (!gActivity) return;
+    jclass ac = (*env)->GetObjectClass(env, gActivity);
+    jobject w = (*env)->CallObjectMethod(env, gActivity, (*env)->GetMethodID(env, ac, "getWindow", "()Landroid/view/Window;"));
+    if (w) {
+        jclass wc = (*env)->GetObjectClass(env, w);
+        (*env)->CallVoidMethod(env, w, (*env)->GetMethodID(env, wc, any ? "addFlags" : "clearFlags", "(I)V"), (jint)0x2000 /* FLAG_SECURE */);
+        (*env)->DeleteLocalRef(env, w);
+    }
+    check(env, "set_private");
+}
+int ux_and_window_set_private(int handle, int on) {
+    if (handle <= 0 || handle >= UXA_MAXW || !gWinV[handle]) return 0;
+    gPrivate[handle] = on ? 1 : 0;
+    and_apply_secure(envNow());
+    return 1;
+}
+/* For tests: whether the activity's window has FLAG_SECURE now. */
+int ux_and_test_window_secure(void) {
+    JNIEnv *env = envNow();
+    if (!gActivity) return -1;
+    jclass ac = (*env)->GetObjectClass(env, gActivity);
+    jobject w = (*env)->CallObjectMethod(env, gActivity, (*env)->GetMethodID(env, ac, "getWindow", "()Landroid/view/Window;"));
+    if (!w) return -1;
+    jclass wc = (*env)->GetObjectClass(env, w);
+    jobject lp = (*env)->CallObjectMethod(env, w, (*env)->GetMethodID(env, wc, "getAttributes", "()Landroid/view/WindowManager$LayoutParams;"));
+    jint fl = (*env)->GetIntField(env, lp, (*env)->GetFieldID(env, (*env)->GetObjectClass(env, lp), "flags", "I"));
+    (*env)->DeleteLocalRef(env, lp);
+    (*env)->DeleteLocalRef(env, w);
+    return (fl & 0x2000) ? 1 : 0;
+}
 void ux_and_window_close(int handle) {
     JNIEnv *env = envNow();
     if (!gWinV[handle]) return;
+    if (gPrivate[handle]) { gPrivate[handle] = 0; and_apply_secure(env); }
     if (gSheetScrim[handle]) {
         (*env)->CallVoidMethod(env, gRoot, gRemoveView, gSheetScrim[handle]);
         (*env)->DeleteGlobalRef(env, gSheetScrim[handle]);
@@ -1955,6 +1993,37 @@ void ux_and_make_button(int handle, int node, int x, int y, int w, int h, const 
     (*env)->CallVoidMethod(env, b, gSetOnClick, br);
     place(env, handle, node, b, x, y, w, h);
     check(env, "make_button");
+}
+/* UXButton.setQuiet: a text button (Material's borderless one): no background, its words in the theme's
+ * accent colour, as they are written (not capitals). */
+void ux_and_button_set_quiet(int handle, int node, int on) {
+    if (!UX_NODE_OK(handle, node) || !gCtl[handle][node] || !on) return;
+    JNIEnv *env = envNow();
+    jobject b = gCtl[handle][node];
+    jclass vC = (*env)->FindClass(env, "android/view/View");
+    jclass tvC = (*env)->FindClass(env, "android/widget/TextView");
+    (*env)->CallVoidMethod(env, b, (*env)->GetMethodID(env, vC, "setBackground", "(Landroid/graphics/drawable/Drawable;)V"), (jobject)NULL);
+    (*env)->CallVoidMethod(env, b, (*env)->GetMethodID(env, tvC, "setAllCaps", "(Z)V"), (jboolean)0);
+    jclass tvalC = (*env)->FindClass(env, "android/util/TypedValue");
+    jobject tv = (*env)->NewObject(env, tvalC, (*env)->GetMethodID(env, tvalC, "<init>", "()V"));
+    jclass ctxC = (*env)->FindClass(env, "android/content/Context");
+    jobject theme = (*env)->CallObjectMethod(env, gActivity, (*env)->GetMethodID(env, ctxC, "getTheme", "()Landroid/content/res/Resources$Theme;"));
+    jclass thC = (*env)->GetObjectClass(env, theme);
+    jboolean got = (*env)->CallBooleanMethod(env, theme, (*env)->GetMethodID(env, thC, "resolveAttribute", "(ILandroid/util/TypedValue;Z)Z"),
+                                             (jint)0x01010435 /* android.R.attr.colorAccent */, tv, (jboolean)1);
+    if (got) {
+        jint c = (*env)->GetIntField(env, tv, (*env)->GetFieldID(env, tvalC, "data", "I"));
+        (*env)->CallVoidMethod(env, b, (*env)->GetMethodID(env, tvC, "setTextColor", "(I)V"), c);
+    }
+    check(env, "button_set_quiet");
+}
+/* For tests: 1 a quiet button (no background), 0 a filled one, -1 no button. */
+int ux_and_test_button_quiet(int handle, int node) {
+    if (!UX_NODE_OK(handle, node) || !gCtl[handle][node]) return -1;
+    JNIEnv *env = envNow();
+    jclass vC = (*env)->FindClass(env, "android/view/View");
+    jobject bg = (*env)->CallObjectMethod(env, gCtl[handle][node], (*env)->GetMethodID(env, vC, "getBackground", "()Landroid/graphics/drawable/Drawable;"));
+    return bg ? 0 : 1;
 }
 /* ── the app's menus: UXMenuButton, an overflow button at the top right ── */
 void ux_and_set_menu_pick(void *fn) { gMenuPick = (menu_pick_fn)fn; }
@@ -3011,6 +3080,9 @@ void ux_and_reparent_to_scroll(int handle, int node, int scrollNode, int ax, int
     UXAndScrollRec *r = &gScroll[handle][scrollNode];
     (*env)->CallStaticVoidMethod(env, gBridgeCls, bridgeStatic(env, "scrollerAdopt", "(Landroid/view/View;Landroid/view/View;IIII)V"),
                                  gCtl[handle][scrollNode], gCtl[handle][node], PX(ax - r->docX), PX(ay - r->docY), PX(aw), PX(ah));
+    /* a list or a scroll view in the document scrolls itself first, then hands the rest to the page */
+    jclass vC = (*env)->FindClass(env, "android/view/View");
+    (*env)->CallVoidMethod(env, gCtl[handle][node], (*env)->GetMethodID(env, vC, "setNestedScrollingEnabled", "(Z)V"), (jboolean)1);
     check(env, "scroll adopt");
     gInDoc[handle][node] = (unsigned short)(scrollNode + 1);
 }
@@ -3339,6 +3411,43 @@ void ux_and_test_set_slider(int handle, int node, int val) {
 }
 void ux_and_set_control_frame(int handle, int node, int x, int y, int w, int h);
 void ux_and_set_control_hidden(int handle, int node, int on);
+/* The part of a control its clipping views leave (x, y, w, h in the control, toolkit units; on 0: all of
+ * it): View.setClipBounds, so the rest is not drawn.  One cut away whole takes no touches. */
+static unsigned char gClipped[UXA_MAXW][UXA_MAXN], gClipAway[UXA_MAXW][UXA_MAXN];
+void ux_and_set_control_clip(int handle, int node, int x, int y, int w, int h, int on) {
+    if (!UX_NODE_OK(handle, node) || !gCtl[handle][node] || (!on && !gClipped[handle][node])) return;
+    JNIEnv *env = envNow();
+    gClipped[handle][node] = on != 0;
+    jclass vC = (*env)->FindClass(env, "android/view/View");
+    jobject r = NULL;
+    if (on) {
+        jclass rC = (*env)->FindClass(env, "android/graphics/Rect");
+        r = (*env)->NewObject(env, rC, (*env)->GetMethodID(env, rC, "<init>", "(IIII)V"),
+                              PX(x), PX(y), PX(x + (w > 0 ? w : 0)), PX(y + (h > 0 ? h : 0)));
+    }
+    (*env)->CallVoidMethod(env, gCtl[handle][node], (*env)->GetMethodID(env, vC, "setClipBounds", "(Landroid/graphics/Rect;)V"), r);
+    int away = on && (w <= 0 || h <= 0);
+    if (away != gClipAway[handle][node]) {
+        gClipAway[handle][node] = (unsigned char)away;
+        (*env)->CallVoidMethod(env, gCtl[handle][node], (*env)->GetMethodID(env, vC, "setClickable", "(Z)V"), (jboolean)!away);
+    }
+    if (r) (*env)->DeleteLocalRef(env, r);
+    check(env, "set_control_clip");
+}
+/* For tests: the clip's rectangle in pixels (w -1: none). */
+void ux_and_test_control_clip(int handle, int node, int *x, int *y, int *w, int *h) {
+    *x = *y = *h = 0; *w = -1;
+    if (!UX_NODE_OK(handle, node) || !gCtl[handle][node]) return;
+    JNIEnv *env = envNow();
+    jclass vC = (*env)->FindClass(env, "android/view/View");
+    jobject r = (*env)->CallObjectMethod(env, gCtl[handle][node], (*env)->GetMethodID(env, vC, "getClipBounds", "()Landroid/graphics/Rect;"));
+    if (!r) return;
+    jclass rC = (*env)->GetObjectClass(env, r);
+    jint l = (*env)->GetIntField(env, r, (*env)->GetFieldID(env, rC, "left", "I")), t = (*env)->GetIntField(env, r, (*env)->GetFieldID(env, rC, "top", "I"));
+    jint rr = (*env)->GetIntField(env, r, (*env)->GetFieldID(env, rC, "right", "I")), b = (*env)->GetIntField(env, r, (*env)->GetFieldID(env, rC, "bottom", "I"));
+    *x = l; *y = t; *w = rr - l; *h = b - t;
+    (*env)->DeleteLocalRef(env, r);
+}
 void ux_and_make_shield(int handle, int node, int x, int y, int w, int h, int hidden) {
     JNIEnv *env = envNow();
     if (!gWinV[handle] || node < 0 || node >= UXA_MAXN) return;

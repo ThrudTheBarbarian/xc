@@ -64,7 +64,7 @@ surface) consumes nothing and fires nothing.
 
 ## Topics
 
-**Configuring** · [setTitle](#settitle) · [setAction](#setaction)
+**Configuring** · [setTitle](#settitle) · [setAction](#setaction) · [setQuiet](#setquiet--isquiet) · [isQuiet](#setquiet--isquiet)
 **Realization** · [kind](#kind) · [attachTo](#attachto)
 **Events** · [mouseDown](#mousedown) · [fire](#fire)
 
@@ -76,6 +76,19 @@ void setTitle(u8* s)
 
 The label the platform renders. The string is borrowed, not copied. Keep it
 alive for the button's lifetime (a literal, the common case, is always fine).
+
+### setQuiet / isQuiet
+
+```c
+void setQuiet(bool on)
+bool isQuiet(void)
+```
+
+A quiet button shows only its words, in the accent colour, for a button beside
+the main ones (Not now, Skip). On iOS it is the plain button and on Android the
+text button, each at the width it wants. On macOS it is borderless, and on GTK
+it is the flat button. Windows, the web and GEM keep the ordinary button. Set it
+before the window shows the button. A form sets it with `"quiet": true`.
 
 ### setAction
 

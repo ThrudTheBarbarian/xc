@@ -83,6 +83,8 @@ void ux_ak_window_set_fullscreen(i32 handle, i32 on);
 i32 ux_ak_window_fullscreen(i32 handle);
 i32 ux_ak_window_set_toolbar_visible(i32 handle, i32 on);
 i32 ux_ak_window_toolbar_visible(i32 handle);
+i32 ux_ak_window_set_private(i32 handle, i32 on);
+i32 ux_ak_window_test_private(i32 handle);
 i32 ux_ak_window_state(i32 handle);
 i32 ux_ak_open_panel(u8* prompt, u8* startDir, u8* out, i32 outCap);
 i32 ux_ak_save_panel(u8* prompt, u8* startDir, u8* defaultName, u8* out, i32 outCap);
@@ -254,6 +256,10 @@ i32 ux_ak_alert(i32 icon, u8* lines, u8* buttons, i32 defaultBtn);
 // Native controls (interactive): real NSButton/NSTextField subviews overlaying the shadow tree.
 i32 ux_ak_has_control(i32 handle, i32 node);
 void ux_ak_make_button(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h, u8* title);
+void ux_ak_set_control_clip(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h, i32 on);
+void ux_ak_button_set_quiet(i32 handle, i32 node, i32 on);
+i32 ux_ak_test_button_quiet(i32 handle, i32 node);
+void ux_ak_test_control_clip(i32 handle, i32 node, i32* x, i32* y, i32* w, i32* h);
 void ux_ak_make_check(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h, u8* title, i32 flags); // flags: bit0=checked, bit1=radio (8 args: bug 017)
 void ux_ak_set_control_check(i32 handle, i32 node, i32 on);
 void ux_ak_set_control_align(i32 handle, i32 node, i32 a); // label/field text alignment
@@ -1451,6 +1457,10 @@ class UXAppKitDriver : Object<UXViewDriver>
         {
         return ux_ak_window_toolbar_visible(handle);
         }
+    i32 windowSetPrivate(i32 handle, i32 on)
+        {
+        return ux_ak_window_set_private(handle, on);
+        }
     bool hasNativeFileOpen(void)
         {
         return true;
@@ -2443,6 +2453,66 @@ class UXAppKitDriver : Object<UXViewDriver>
         ax[0] = (i32)0;
         ay[0] = (i32)0;
         }
+    // Native controls are cut to the clipping views they are in (UXView.setClipsOf): the platform holds them
+    // in the window, or in a native scroll view's document, where no view of ours cuts them, so a button or a
+    // field in a clipping panel stood out past its edge.  The clip is the meet of the clipping views above
+    // the control, up to its nearest native scroll view (which cuts and scrolls its own document); a layer mask (the part outside it is not drawn).
+    void clipNatives(pointer tree, i32 handle)
+        {
+        AKTree* t = (AKTree*)tree;
+        for (i32 i = (i32)0; i < t.count; i = i + (i32)1)
+            {
+            if (ux_ak_has_control(handle, i) == (i32)0)
+                {
+                continue;
+                }
+            i32 ax = (i32)0;
+            i32 ay = (i32)0;
+            i32 aw = (i32)0;
+            i32 ah = (i32)0;
+            self.structAbsFrame(tree, i, &ax, &ay, &aw, &ah);
+            i32 x0 = ax;
+            i32 y0 = ay;
+            i32 x1 = ax + aw;
+            i32 y1 = ay + ah;
+            bool cut = false;
+            i32 anc = (i32)t.nodes[i].parent;
+            while (anc >= (i32)0)
+                {
+                i32 up = (i32)t.nodes[anc].parent;
+                if ((i32)t.nodes[anc].kind == (i32)UXKindScroll && ux_ak_has_control(handle, anc) != (i32)0)
+                    {
+                    break;
+                    }
+                if (up >= (i32)0 && (i32)t.nodes[up].kind == (i32)UXKindScroll && ux_ak_has_control(handle, up) != (i32)0)
+                    {
+                    break; // the native scroll view's own clip view: the platform scrolls what is under it
+                    }
+                if (t.nodes[anc].clips != (i16)0)
+                    {
+                    i32 cx = (i32)0;
+                    i32 cy = (i32)0;
+                    i32 cw = (i32)0;
+                    i32 ch = (i32)0;
+                    self.structAbsFrame(tree, anc, &cx, &cy, &cw, &ch);
+                    x0 = cx > x0 ? cx : x0;
+                    y0 = cy > y0 ? cy : y0;
+                    x1 = cx + cw < x1 ? cx + cw : x1;
+                    y1 = cy + ch < y1 ? cy + ch : y1;
+                    cut = true;
+                    }
+                anc = (i32)t.nodes[anc].parent;
+                }
+            if (!cut || (x0 <= ax && y0 <= ay && x1 >= ax + aw && y1 >= ay + ah))
+                {
+                ux_ak_set_control_clip(handle, i, (i32)0, (i32)0, (i32)0, (i32)0, (i32)0);
+                }
+            else
+                {
+                ux_ak_set_control_clip(handle, i, x0 - ax, y0 - ay, x1 > x0 ? x1 - x0 : (i32)0, y1 > y0 ? y1 - y0 : (i32)0, (i32)1);
+                }
+            }
+        }
     void structAbsFrame(pointer h, i32 i, i32* x, i32* y, i32* w, i32* ht)
         {
         AKNode* t = ((AKTree*)h).nodes;
@@ -3389,6 +3459,11 @@ class UXAppKitDriver : Object<UXViewDriver>
                         u8* title = t.nodes[i].spec != (pointer)0 ? (u8*)t.nodes[i].spec : (u8*)"";
                         ux_ak_make_button(handle, i, ax, ay, w, hh, title);
                         gAKCtlPeer[handle * (i32)4096 + i] = t.nodes[i].peer;
+                        UXButton* qb = (UXButton* ?)(Object*)t.nodes[i].peer;
+                        if (qb != (UXButton*)0 && qb.quiet)
+                            {
+                            ux_ak_button_set_quiet(handle, i, (i32)1);
+                            }
                         }
                     else if (k == (i32)UXKindField)
                         {
@@ -3515,6 +3590,7 @@ class UXAppKitDriver : Object<UXViewDriver>
                 anc = (i32)t.nodes[anc].parent;
                 }
             }
+        self.clipNatives(tree, handle); // after the moves into documents
         // Anything realized during THIS pass was added above the shield, so put
         // it back on top.  A shield that stops working the moment the next
         // widget appears is worse than none: it works while you are testing it.

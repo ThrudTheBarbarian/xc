@@ -59,7 +59,7 @@ closes as a backstop. From a control's action, prefer
 
 **Opening** · [open](#open) · [openWithTree](#openwithtree) · [openSheet](#opensheet) · [setOnSheetClose](#setonsheetclose--issheet) · [isSheet](#setonsheetclose--issheet) · [close](#close) · [isOpen](#isopen)
 **Hiding** · [setHidesOnClose](#sethidesonclose) · [onShouldClose](#onshouldclose) · [hide](#hide--show--isvisible) · [show](#hide--show--isvisible) · [isVisible](#hide--show--isvisible)
-**Chrome** · [setTitle](#settitle--setsubtitle--setmodified--setinfo--seticon) · [setSubtitle](#settitle--setsubtitle--setmodified--setinfo--seticon) · [setModified](#settitle--setsubtitle--setmodified--setinfo--seticon) · [setInfo](#settitle--setsubtitle--setmodified--setinfo--seticon) · [setIcon](#settitle--setsubtitle--setmodified--setinfo--seticon) · [orderFront](#orderfront) · [minimize](#minimize--zoom--restore) · [zoom](#minimize--zoom--restore) · [restore](#minimize--zoom--restore) · [isMinimized](#isminimized--iszoomed) · [isZoomed](#isminimized--iszoomed) · [setFullScreen](#setfullscreen--togglefullscreen--isfullscreen) · [toggleFullScreen](#setfullscreen--togglefullscreen--isfullscreen) · [isFullScreen](#setfullscreen--togglefullscreen--isfullscreen) · [canFullScreen](#canfullscreen) · [setToolbarVisible](#settoolbarvisible--istoolbarvisible) · [isToolbarVisible](#settoolbarvisible--istoolbarvisible) · [hasToolbar](#hastoolbar) · [setMinimumSize](#setminimumsize) · [toolbarInChrome](#toolbarinchrome) · [showLine](#showline--hideline) · [hideLine](#showline--hideline)
+**Chrome** · [setTitle](#settitle--setsubtitle--setmodified--setinfo--seticon) · [setSubtitle](#settitle--setsubtitle--setmodified--setinfo--seticon) · [setModified](#settitle--setsubtitle--setmodified--setinfo--seticon) · [setInfo](#settitle--setsubtitle--setmodified--setinfo--seticon) · [setIcon](#settitle--setsubtitle--setmodified--setinfo--seticon) · [orderFront](#orderfront) · [minimize](#minimize--zoom--restore) · [zoom](#minimize--zoom--restore) · [restore](#minimize--zoom--restore) · [isMinimized](#isminimized--iszoomed) · [isZoomed](#isminimized--iszoomed) · [setFullScreen](#setfullscreen--togglefullscreen--isfullscreen) · [toggleFullScreen](#setfullscreen--togglefullscreen--isfullscreen) · [isFullScreen](#setfullscreen--togglefullscreen--isfullscreen) · [canFullScreen](#canfullscreen) · [setPrivate](#setprivate--isprivate) · [isPrivate](#setprivate--isprivate) · [setToolbarVisible](#settoolbarvisible--istoolbarvisible) · [isToolbarVisible](#settoolbarvisible--istoolbarvisible) · [hasToolbar](#hastoolbar) · [setMinimumSize](#setminimumsize) · [toolbarInChrome](#toolbarinchrome) · [showLine](#showline--hideline) · [hideLine](#showline--hideline)
 **Scrolling** · [setContentSize](#setcontentsize) · [scrollTo](#scrollto--scrollx--scrolly) · [scrollX](#scrollto--scrollx--scrolly) · [scrollY](#scrollto--scrollx--scrolly)
 **Painting** · [display](#display) · [displayAll](#displayall) · [snapshot](#snapshot)
 **Drops** · [dragOver](#dragover--dragleft--dragdrop) · [dragLeft](#dragover--dragleft--dragdrop) · [dragDrop](#dragover--dragleft--dragdrop) · [dropTargetAt](#droptargetat)
@@ -307,6 +307,27 @@ The window takes the whole screen, or gives it back.
 The View menu's `"fullscreen"` role (Enter Full Screen / Exit Full Screen) on
 an item with no action of its own calls `toggleFullScreen` on the key window
 (see [`UXMenuItem.setRole`](/compiler/api/uxkit/uxmenuitem/#setrole)).
+
+### setPrivate / isPrivate
+
+```c
+bool setPrivate(bool on)
+bool isPrivate(void)
+```
+
+Keeps the window out of pictures of the screen: screenshots, the system's
+pictures of recent apps, and screens that are shared or recorded. Use it for a
+window that shows a secret, such as a recovery phrase or a key. It may be
+called before the window opens. `setPrivate` answers whether the platform
+does it; `isPrivate` answers what was asked.
+
+| backend | a private window is |
+| --- | --- |
+| AppKit | left out of screenshots and shared screens (`NSWindow.sharingType`) |
+| Win32 | left out of screenshots and shared or recorded screens (`SetWindowDisplayAffinity`); black in them before Windows 10 version 2004. Wine has no display affinity, and `setPrivate` answers false there |
+| Android | in no screenshot, in no picture in recent apps and on no shared screen while it is open (`FLAG_SECURE` on the activity) |
+| iOS | covered while the app is not in front, which is when the system takes its picture for recent apps. A screenshot or a recording can't be refused |
+| GTK, web, GEM | not possible: `setPrivate` answers false |
 
 ### canFullScreen
 

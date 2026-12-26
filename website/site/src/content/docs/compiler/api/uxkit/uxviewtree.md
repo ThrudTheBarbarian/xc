@@ -72,7 +72,7 @@ origin and every repaint would cover the whole window.
 
 ## Topics
 
-[append](#append) · [bind](#bind) · [adopt](#adopt) · [viewAt](#viewat) · [objects](#objects) · [addChild](#addchild--removechild) · [removeChild](#addchild--removechild) · [finalise](#finalise) · [markDirty](#markdirty) · [takeDirty](#takedirty) · [frameOf](#frameof--setframeof) · [setFrameOf](#frameof--setframeof) · [hiddenOf](#hiddenof--sethiddenof) · [setHiddenOf](#hiddenof--sethiddenof) · [enabledOf](#enabledof--setenabledof) · [setEnabledOf](#enabledof--setenabledof) · [selectedOf](#selectedof--setselectedof) · [setSelectedOf](#selectedof--setselectedof) · [setSpecOf](#setspecof) · [setPeerOf](#setpeerof) · [setAutoresizeOf](#setautoresizeof)
+[append](#append) · [bind](#bind) · [adopt](#adopt) · [viewAt](#viewat) · [objects](#objects) · [addChild](#addchild--removechild) · [removeChild](#addchild--removechild) · [finalise](#finalise) · [markDirty](#markdirty) · [takeDirty](#takedirty) · [frameOf](#frameof--setframeof) · [setFrameOf](#frameof--setframeof) · [hiddenOf](#hiddenof--sethiddenof) · [setHiddenOf](#hiddenof--sethiddenof) · [enabledOf](#enabledof--setenabledof) · [setEnabledOf](#enabledof--setenabledof) · [selectedOf](#selectedof--setselectedof) · [setSelectedOf](#selectedof--setselectedof) · [setSpecOf](#setspecof) · [setPeerOf](#setpeerof) · [setAutoresizeOf](#setautoresizeof) · [setClipsOf](#setclipsof)
 
 ### append
 
@@ -174,6 +174,21 @@ The object's **own** hidden flag. This differs from "is it on screen": hiding a
 container hides its children too, but the child's own flag is left unchanged so
 that un-hiding the parent restores the previous state. Use the driver's
 `effectiveHidden` for the inherited answer.
+
+### setClipsOf
+
+```c
+void setClipsOf(u32 i, bool on)
+```
+
+Object `i` cuts everything under it to its frame: what is drawn there, and the
+platform's own controls. A native control is cut to the meet of the clipping
+objects above it, up to the nearest native scroll view, which cuts and scrolls
+its own document. AppKit and iOS cut it with a layer mask and Android with
+`View.setClipBounds`; on iOS and Android one cut away whole takes no touches.
+GTK cannot cut a single widget, so there a control cut away whole is hidden and
+one cut in part shows whole. Scroll views, tables and fold views set it on the
+objects they need.
 
 ### enabledOf / setEnabledOf
 

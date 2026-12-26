@@ -2022,6 +2022,12 @@ class UXRsc
             if (text != (u8*)0 && text[0] != (u8)0 && kind == (i32)UXKindButton)
                 {
                 i32 pw = nw(kind, text);
+                UXButton* qb = (UXButton* ?)(Object*)v;
+                callback qw i32(u8* text) = &gDriver.quietButtonNaturalWidth;
+                if (qb != (UXButton*)0 && qb.quiet && qw)
+                    {
+                    pw = qw(text);
+                    }
                 if (pw > (i32)0)
                     {
                     *w = pw > minW ? pw : minW;
@@ -2241,6 +2247,12 @@ class UXRsc
             if (k.equals(String.withCString("secure")) && tf != (UXTextField*)0)
                 {
                 tf.setSecure(String.withCString(raw).equals(String.withCString("true")));
+                continue;
+                }
+            UXButton* qbtn = (UXButton* ?)(Object*)v;
+            if (k.equals(String.withCString("quiet")) && qbtn != (UXButton*)0)
+                {
+                qbtn.setQuiet(String.withCString(raw).equals(String.withCString("true")));
                 continue;
                 }
             if (k.equals(String.withCString("default")) && ctl != (UXControl*)0 && String.withCString(raw).equals(String.withCString("true")))

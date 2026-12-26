@@ -813,12 +813,73 @@ void ux_ios_window_front(int handle)
     if (gOver[handle])
         uxIosPlaceOver(handle, 0, 0); // in front of the other windows, still under a sheet presented since
     }
+/* UXWindow.setPrivate.  The system takes its picture of the app for recent apps after the app leaves the
+ * front, so while any window asks, every window the app has (a system sheet's too) gets a cover from
+ * willResignActive until didBecomeActive.  A screenshot or a recording can't be refused on iOS. */
+static unsigned char gPrivate[UXIOS_MAXW];
+static NSMutableArray* gPrivateCovers;
+static id gPrivateLeave, gPrivateBack;
+static int iosAnyPrivate(void)
+    {
+    for (int h = 0; h < UXIOS_MAXW; h++)
+        if (gPrivate[h])
+            return 1;
+    return 0;
+    }
+static void iosPrivateCover(int on)
+    {
+    if (!on)
+        {
+        for (UIView* c in gPrivateCovers)
+            [c removeFromSuperview];
+        gPrivateCovers = nil;
+        return;
+        }
+    if (gPrivateCovers || !iosAnyPrivate())
+        return;
+    gPrivateCovers = [NSMutableArray new];
+    NSMutableArray* wins = [NSMutableArray new];
+    for (UIScene* sc in [UIApplication sharedApplication].connectedScenes)
+        if ([sc isKindOfClass:[UIWindowScene class]])
+            [wins addObjectsFromArray:((UIWindowScene*)sc).windows];
+    for (UIWindow* w in wins)
+        {
+        UIView* c = [[UIView alloc] initWithFrame:w.bounds];
+        c.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        c.backgroundColor = [UIColor systemBackgroundColor];
+        [w addSubview:c]; // last: above what is presented in it
+        [gPrivateCovers addObject:c];
+        }
+    }
+int ux_ios_window_set_private(int handle, int on)
+    {
+    if (handle <= 0 || handle >= UXIOS_MAXW || !gWin[handle])
+        return 0;
+    gPrivate[handle] = on ? 1 : 0;
+    if (!gPrivateLeave)
+        {
+        NSNotificationCenter* nc = [NSNotificationCenter defaultCenter];
+        gPrivateLeave = [nc addObserverForName:UIApplicationWillResignActiveNotification object:nil queue:nil
+                                        usingBlock:^(NSNotification* n) { iosPrivateCover(1); }];
+        gPrivateBack = [nc addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:nil
+                                       usingBlock:^(NSNotification* n) { iosPrivateCover(0); }];
+        }
+    return 1;
+    }
+/* For tests: leaving 1 does what willResignActive does and answers how many covers there are; 0 what
+ * didBecomeActive does. */
+int ux_ios_test_private_cover(int leaving)
+    {
+    iosPrivateCover(leaving);
+    return (int)gPrivateCovers.count;
+    }
 static void navWindowClosed(int handle);
 void ux_ios_window_close(int handle)
     {
     UIView* v = gWin[handle];
     if (!v)
         return;
+    gPrivate[handle] = 0;
     navWindowClosed(handle);
     if (gSheetVC[handle])
         [gSheetVC[handle] dismissViewControllerAnimated:NO completion:nil];
@@ -1217,6 +1278,45 @@ int ux_ios_control_natural_width(int kind, const char* text)
     CGSize s = [b intrinsicContentSize];
     return (int)ceil(s.width) + 2;
     }
+/* UXButton.setQuiet: the plain configuration, the button's words in the tint (accent) colour with no fill;
+ * and the width a quiet button wants for its text. */
+void ux_ios_button_set_quiet(int handle, int node, int on)
+    {
+    if (!UX_NODE_OK(handle, node) || ![gCtl[handle][node] isKindOfClass:[UIButton class]])
+        return;
+    UIButton* b = (UIButton*)gCtl[handle][node];
+    if (@available(iOS 15.0, *))
+        {
+        NSString* t = b.configuration.title ?: [b titleForState:UIControlStateNormal];
+        UIButtonConfiguration* cfg = on ? [UIButtonConfiguration plainButtonConfiguration] : [UIButtonConfiguration filledButtonConfiguration];
+        cfg.title = t;
+        b.configuration = cfg;
+        }
+    }
+int ux_ios_quiet_button_natural_width(const char* text)
+    {
+    if (!text)
+        return 0;
+    UIButton* b = [UIButton buttonWithType:UIButtonTypeSystem];
+    if (@available(iOS 15.0, *))
+        {
+        UIButtonConfiguration* cfg = [UIButtonConfiguration plainButtonConfiguration];
+        cfg.title = [NSString stringWithUTF8String:text];
+        b.configuration = cfg;
+        }
+    [b setTitle:[NSString stringWithUTF8String:text] forState:UIControlStateNormal];
+    return (int)ceil([b intrinsicContentSize].width) + 2;
+    }
+/* For tests: 1 a quiet (plain) button, 0 a filled one, -1 no button. */
+int ux_ios_test_button_quiet(int handle, int node)
+    {
+    if (!UX_NODE_OK(handle, node) || ![gCtl[handle][node] isKindOfClass:[UIButton class]])
+        return -1;
+    UIButton* b = (UIButton*)gCtl[handle][node];
+    if (@available(iOS 15.0, *))
+        return [b.configuration.background isEqual:[UIButtonConfiguration plainButtonConfiguration].background] ? 1 : 0;
+    return 0;
+    }
 /* For tests: a native button's frame width, and whether its title fits it on one line (the frame at
  * least the button's intrinsic width): 1 fits, 0 wraps, -1 no button. */
 int ux_ios_test_button_fits(int handle, int node, int* width)
@@ -1421,6 +1521,42 @@ void ux_ios_set_control_hidden(int handle, int node, int on)
     {
     if (!UX_NODE_OK(handle, node)) return;
     gCtl[handle][node].hidden = on != 0;
+    }
+/* The part of a control its clipping views leave (x, y, w, h in the control; on 0: all of it): a layer
+ * mask, so the rest is not drawn.  One cut away whole takes no touches. */
+static unsigned char gClipped[UXIOS_MAXW][UXIOS_MAXN], gClipAway[UXIOS_MAXW][UXIOS_MAXN];
+void ux_ios_set_control_clip(int handle, int node, int x, int y, int w, int h, int on)
+    {
+    if (!UX_NODE_OK(handle, node)) return;
+    UIView* v = gCtl[handle][node];
+    if (!v || (!on && !gClipped[handle][node]))
+        return;
+    gClipped[handle][node] = on != 0;
+    if (!on)
+        {
+        v.layer.mask = nil;
+        if (gClipAway[handle][node])
+            v.userInteractionEnabled = YES;
+        gClipAway[handle][node] = 0;
+        return;
+        }
+    CALayer* m = v.layer.mask ?: [CALayer layer];
+    m.backgroundColor = [UIColor blackColor].CGColor;
+    m.frame = CGRectMake(x, y, w > 0 ? w : 0, h > 0 ? h : 0);
+    v.layer.mask = m;
+    int away = w <= 0 || h <= 0;
+    if (away != gClipAway[handle][node])
+        v.userInteractionEnabled = !away;
+    gClipAway[handle][node] = (unsigned char)away;
+    }
+/* For tests: the mask's rectangle (w -1: none). */
+void ux_ios_test_control_clip(int handle, int node, int* x, int* y, int* w, int* h)
+    {
+    *x = *y = *h = 0;
+    *w = -1;
+    if (!UX_NODE_OK(handle, node) || !gCtl[handle][node].layer.mask) return;
+    CGRect r = gCtl[handle][node].layer.mask.frame;
+    *x = (int)r.origin.x; *y = (int)r.origin.y; *w = (int)r.size.width; *h = (int)r.size.height;
     }
 
 // The iOS toggle idiom: a UISwitch with its label beside it, in one wrapper

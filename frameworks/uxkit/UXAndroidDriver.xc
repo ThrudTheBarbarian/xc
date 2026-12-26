@@ -130,6 +130,8 @@ void ux_and_window_set_content(i32 handle, pointer fn, pointer ud);
 void ux_and_window_open(i32 handle, i32 x, i32 y, i32 w, i32 h);
 void ux_and_window_front(i32 handle);
 void ux_and_window_close(i32 handle);
+i32 ux_and_window_set_private(i32 handle, i32 on);
+i32 ux_and_test_window_secure(void);
 void ux_and_window_invalidate(i32 handle);
 void ux_and_content_geometry(i32 handle, i32* w, i32* h);
 i32 ux_and_native_count(void);
@@ -146,6 +148,9 @@ void ux_and_acc_element(i32 handle, i32 x, i32 y, i32 w, i32 h, i32 role, u8* la
 void ux_and_acc_end(i32 handle);
 void ux_and_acc_announce(i32 handle, u8* text);
 void ux_and_make_button(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h, u8* title);
+void ux_and_set_control_clip(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h, i32 on);
+void ux_and_button_set_quiet(i32 handle, i32 node, i32 on);
+i32 ux_and_test_button_quiet(i32 handle, i32 node);
 void ux_and_make_label(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h, u8* text);
 void ux_and_set_label_style(i32 handle, i32 node, i32 wraps, i32 style); // UXLabel.setWraps / setTextStyle
 void ux_and_set_control_text(i32 handle, i32 node, u8* text);  // a label's or button's text, as it is now
@@ -1209,6 +1214,11 @@ class UXAndroidDriver : Object<UXViewDriver>
         {
         ux_and_window_close(handle);
         }
+    // UXWindow.setPrivate: FLAG_SECURE on the activity while any of the app's windows asks for it
+    i32 windowSetPrivate(i32 handle, i32 on)
+        {
+        return ux_and_window_set_private(handle, on);
+        }
     // Android windows have no chrome (action bars later)
     // Accessibility: a native widget's node takes its item; anything else is a virtual view of the
     // window's draw view.
@@ -1910,6 +1920,66 @@ class UXAndroidDriver : Object<UXViewDriver>
         ax[0] = (i32)0;
         ay[0] = (i32)0;
         }
+    // Native controls are cut to the clipping views they are in (UXView.setClipsOf): the platform holds them
+    // in the window, or in a native scroll view's document, where no view of ours cuts them, so a button or a
+    // field in a clipping panel stood out past its edge.  The clip is the meet of the clipping views above
+    // the control, up to its nearest native scroll view (which cuts and scrolls its own document); View.setClipBounds; a control cut away whole takes no touches.
+    void clipNatives(pointer tree, i32 handle)
+        {
+        ANTree* t = (ANTree*)tree;
+        for (i32 i = (i32)0; i < t.count; i = i + (i32)1)
+            {
+            if (ux_and_has_control(handle, i) == (i32)0)
+                {
+                continue;
+                }
+            i32 ax = (i32)0;
+            i32 ay = (i32)0;
+            i32 aw = (i32)0;
+            i32 ah = (i32)0;
+            self.structAbsFrame(tree, i, &ax, &ay, &aw, &ah);
+            i32 x0 = ax;
+            i32 y0 = ay;
+            i32 x1 = ax + aw;
+            i32 y1 = ay + ah;
+            bool cut = false;
+            i32 anc = (i32)t.nodes[i].parent;
+            while (anc >= (i32)0)
+                {
+                i32 up = (i32)t.nodes[anc].parent;
+                if ((i32)t.nodes[anc].kind == (i32)UXKindScroll && ux_and_has_control(handle, anc) != (i32)0)
+                    {
+                    break;
+                    }
+                if (up >= (i32)0 && (i32)t.nodes[up].kind == (i32)UXKindScroll && ux_and_has_control(handle, up) != (i32)0)
+                    {
+                    break; // the native scroll view's own clip view: the platform scrolls what is under it
+                    }
+                if (t.nodes[anc].clips != (i16)0)
+                    {
+                    i32 cx = (i32)0;
+                    i32 cy = (i32)0;
+                    i32 cw = (i32)0;
+                    i32 ch = (i32)0;
+                    self.structAbsFrame(tree, anc, &cx, &cy, &cw, &ch);
+                    x0 = cx > x0 ? cx : x0;
+                    y0 = cy > y0 ? cy : y0;
+                    x1 = cx + cw < x1 ? cx + cw : x1;
+                    y1 = cy + ch < y1 ? cy + ch : y1;
+                    cut = true;
+                    }
+                anc = (i32)t.nodes[anc].parent;
+                }
+            if (!cut || (x0 <= ax && y0 <= ay && x1 >= ax + aw && y1 >= ay + ah))
+                {
+                ux_and_set_control_clip(handle, i, (i32)0, (i32)0, (i32)0, (i32)0, (i32)0);
+                }
+            else
+                {
+                ux_and_set_control_clip(handle, i, x0 - ax, y0 - ay, x1 > x0 ? x1 - x0 : (i32)0, y1 > y0 ? y1 - y0 : (i32)0, (i32)1);
+                }
+            }
+        }
     void structAbsFrame(pointer h, i32 i, i32* x, i32* y, i32* w, i32* ht)
         {
         ANNode* t = ((ANTree*)h).nodes;
@@ -2192,6 +2262,11 @@ class UXAndroidDriver : Object<UXViewDriver>
                 u8* title = n.spec != (pointer)0 ? (u8*)n.spec : (u8*)"";
                 ux_and_make_button(handle, i, ax, ay, aw, ah, title);
                 gAndCtlPeer[handle * (i32)1024 + i] = n.peer;
+                UXButton* qb = (UXButton* ?)(Object*)n.peer;
+                if (qb != (UXButton*)0 && qb.quiet)
+                    {
+                    ux_and_button_set_quiet(handle, i, (i32)1);
+                    }
                 }
             else if (n.kind == (i32)UXKindHTMLView)
                 {
@@ -2381,11 +2456,12 @@ class UXAndroidDriver : Object<UXViewDriver>
                 }
             }
         // A native control inside a scroll view goes into that container's document, so it scrolls
-        // and clips with it.  A scroll, a table or a GL view owns its own surface and stays put.
+        // and clips with it; so do a table and a scroll view inside another one (they own their surface,
+        // but one left in the window stood still while the page scrolled by under it).  A GL view stays put.
         for (i32 i = (i32)0; i < t.count; i = i + (i32)1)
             {
             i32 kk = (i32)t.nodes[i].kind;
-            if (kk == (i32)UXKindScroll || kk == (i32)UXKindTable || kk == (i32)UXKindGLView || kk == (i32)UXKindShield || ux_and_has_control(handle, i) == (i32)0)
+            if (kk == (i32)UXKindGLView || kk == (i32)UXKindShield || ux_and_has_control(handle, i) == (i32)0)
                 {
                 continue;
                 }
@@ -2405,6 +2481,7 @@ class UXAndroidDriver : Object<UXViewDriver>
                 anc = (i32)t.nodes[anc].parent;
                 }
             }
+        self.clipNatives(tree, handle); // after the moves into documents
         ux_and_raise_shield(handle); // above anything this pass created
         }
 

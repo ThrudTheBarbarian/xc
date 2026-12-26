@@ -99,6 +99,8 @@ void ux_gtk_acc_element(i32 handle, i32 x, i32 y, i32 w, i32 h, i32 role, u8* la
 void ux_gtk_acc_end(i32 handle);
 void ux_gtk_acc_announce(i32 handle, u8* text);
 void ux_gtk_make_button(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h, u8* title);
+void ux_gtk_set_control_clip(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h, i32 on);
+void ux_gtk_button_set_quiet(i32 handle, i32 node, i32 on);
 // The native table (GtkColumnView), fed by the peer UXTableView through these hooks.
 void ux_gtk_set_table_hooks(pointer rows, pointer cell, pointer cols, pointer title, pointer width, pointer multi, pointer selset);
 void ux_gtk_make_table(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h, pointer peer);
@@ -2028,6 +2030,66 @@ class UXGtkDriver : Object<UXViewDriver>
         ax[0] = (i32)0;
         ay[0] = (i32)0;
         }
+    // Native controls are cut to the clipping views they are in (UXView.setClipsOf): the platform holds them
+    // in the window, or in a native scroll view's document, where no view of ours cuts them, so a button or a
+    // field in a clipping panel stood out past its edge.  The clip is the meet of the clipping views above
+    // the control, up to its nearest native scroll view (which cuts and scrolls its own document); GTK cuts no single widget, so one cut away whole is hidden, and one cut in part stays whole.
+    void clipNatives(pointer tree, i32 handle)
+        {
+        GKTree* t = (GKTree*)tree;
+        for (i32 i = (i32)0; i < t.count; i = i + (i32)1)
+            {
+            if (ux_gtk_has_control(handle, i) == (i32)0)
+                {
+                continue;
+                }
+            i32 ax = (i32)0;
+            i32 ay = (i32)0;
+            i32 aw = (i32)0;
+            i32 ah = (i32)0;
+            self.structAbsFrame(tree, i, &ax, &ay, &aw, &ah);
+            i32 x0 = ax;
+            i32 y0 = ay;
+            i32 x1 = ax + aw;
+            i32 y1 = ay + ah;
+            bool cut = false;
+            i32 anc = (i32)t.nodes[i].parent;
+            while (anc >= (i32)0)
+                {
+                i32 up = (i32)t.nodes[anc].parent;
+                if ((i32)t.nodes[anc].kind == (i32)UXKindScroll && ux_gtk_has_control(handle, anc) != (i32)0)
+                    {
+                    break;
+                    }
+                if (up >= (i32)0 && (i32)t.nodes[up].kind == (i32)UXKindScroll && ux_gtk_has_control(handle, up) != (i32)0)
+                    {
+                    break; // the native scroll view's own clip view: the platform scrolls what is under it
+                    }
+                if (t.nodes[anc].clips != (i16)0)
+                    {
+                    i32 cx = (i32)0;
+                    i32 cy = (i32)0;
+                    i32 cw = (i32)0;
+                    i32 ch = (i32)0;
+                    self.structAbsFrame(tree, anc, &cx, &cy, &cw, &ch);
+                    x0 = cx > x0 ? cx : x0;
+                    y0 = cy > y0 ? cy : y0;
+                    x1 = cx + cw < x1 ? cx + cw : x1;
+                    y1 = cy + ch < y1 ? cy + ch : y1;
+                    cut = true;
+                    }
+                anc = (i32)t.nodes[anc].parent;
+                }
+            if (!cut || (x0 <= ax && y0 <= ay && x1 >= ax + aw && y1 >= ay + ah))
+                {
+                ux_gtk_set_control_clip(handle, i, (i32)0, (i32)0, (i32)0, (i32)0, (i32)0);
+                }
+            else
+                {
+                ux_gtk_set_control_clip(handle, i, x0 - ax, y0 - ay, x1 > x0 ? x1 - x0 : (i32)0, y1 > y0 ? y1 - y0 : (i32)0, (i32)1);
+                }
+            }
+        }
     void structAbsFrame(pointer h, i32 i, i32* x, i32* y, i32* w, i32* ht)
         {
         GKNode* t = ((GKTree*)h).nodes;
@@ -2376,6 +2438,11 @@ class UXGtkDriver : Object<UXViewDriver>
                 u8* title = n.spec != (pointer)0 ? (u8*)n.spec : (u8*)"";
                 ux_gtk_make_button(handle, i, ax, ay, aw, ah, title);
                 gGtkCtlPeer[handle * (i32)4096 + i] = n.peer;
+                UXButton* qb = (UXButton* ?)(Object*)n.peer;
+                if (qb != (UXButton*)0 && qb.quiet)
+                    {
+                    ux_gtk_button_set_quiet(handle, i, (i32)1);
+                    }
                 }
             else if (n.kind == (i32)UXKindLabel && n.spec != (pointer)0)
                 {
@@ -2561,6 +2628,7 @@ class UXGtkDriver : Object<UXViewDriver>
                 anc = (i32)t.nodes[anc].parent;
                 }
             }
+        self.clipNatives(tree, handle); // after the moves into documents
         // Anything realized this pass went in above the shield; put it back on
         // top, or the shield works only until the next widget appears.
         if (ux_gtk_has_shield(handle) != (i32)0)

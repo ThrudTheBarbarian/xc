@@ -10989,4 +10989,38 @@ class UXWin32Driver : Object<UXViewDriver>
         {
         return gW32Hwnds[handle];
         }
+    // UXWindow.setPrivate: left out of screenshots and shared or recorded screens (WDA_EXCLUDEFROMCAPTURE,
+    // Windows 10 version 2004 on), else shown black in them (WDA_MONITOR, which older Windows has).
+    i32 windowSetPrivate(i32 handle, i32 on)
+        {
+        if (handle <= (i32)0 || handle >= (i32)64 || gW32Hwnds[handle] == (pointer)0)
+            {
+            return (i32)0;
+            }
+        pointer h = gW32Hwnds[handle];
+        if (on == (i32)0)
+            {
+            // WDA_NONE; a Windows without display affinity (or Wine, which does not have it) is there already
+            return SetWindowDisplayAffinity(h, (u32)0) != (i32)0 || self.windowTestPrivate(handle) == (i32)0 ? (i32)1 : (i32)0;
+            }
+        if (SetWindowDisplayAffinity(h, (u32)$11) != (i32)0) // WDA_EXCLUDEFROMCAPTURE
+            {
+            return (i32)1;
+            }
+        return SetWindowDisplayAffinity(h, (u32)1) != (i32)0 ? (i32)1 : (i32)0; // WDA_MONITOR
+        }
+    // For tests: the window's display affinity (0 none, 1 monitor, $11 excluded), -1 no window.
+    i32 windowTestPrivate(i32 handle)
+        {
+        if (handle <= (i32)0 || handle >= (i32)64 || gW32Hwnds[handle] == (pointer)0)
+            {
+            return (i32)-1;
+            }
+        u32 a = (u32)0;
+        if (GetWindowDisplayAffinity(gW32Hwnds[handle], &a) == (i32)0)
+            {
+            return (i32)-1;
+            }
+        return (i32)a;
+        }
     }

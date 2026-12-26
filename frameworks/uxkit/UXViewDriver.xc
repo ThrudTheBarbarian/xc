@@ -653,6 +653,11 @@ protocol UXViewDriver
     // in the content, which UXWindow hides itself).  Set returns 1 when it acted on a chrome toolbar.
     optional i32 windowSetToolbarVisible(i32 handle, i32 on);
     optional i32 windowToolbarVisible(i32 handle);
+    // Keep a window out of pictures of the screen (1) or let it be in them again (0): UXWindow.setPrivate.
+    // Answers 1 where the platform did it.  Optional: GTK and the web have nothing for it.  A backend that
+    // keeps a state for the whole app (Android's FLAG_SECURE, iOS's cover) drops a window's part in it
+    // when the window closes.
+    optional i32 windowSetPrivate(i32 handle, i32 on);
     // ---- offscreen drawing (UXView.renderAt) ----
     // Begin drawing into a bitmap of w x h pixels, transparent where the surface has an alpha, standing
     // in for the window's surface; false where the backend cannot (then nothing else is called).
@@ -699,6 +704,9 @@ protocol UXViewDriver
     // The width a native control of `kind` wants for `text`, as the platform draws it (its own font and
     // insets: iOS's filled button), or 0 to measure it the toolkit's way.
     optional i32 controlNaturalWidth(i32 kind, u8 * text);
+    // The same for a quiet button (UXButton.setQuiet), where the platform draws it narrower (iOS's plain
+    // button has no fill to pad).  Optional: controlNaturalWidth is asked instead.
+    optional i32 quietButtonNaturalWidth(u8 * text);
     // Printing (UXPrint): an HTML document (its policy first; cid: parts through UXPrint.resource) or a
     // picture (w x h RGBA), with the platform's print dialog, or saved to pdfPath (non-0) with none.  The
     // backend reports the end through UXPrint.finished.  false where it cannot print.
