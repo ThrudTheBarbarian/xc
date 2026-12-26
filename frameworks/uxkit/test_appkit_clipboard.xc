@@ -11,6 +11,27 @@
 void ux_ak_set_capture(i32 on);
 u8* ux_ak_clip_text(void);
 void ux_ak_test_pasteboard_set(u8* s);
+void ux_ak_test_pasteboard_html(u8* html, u8* text);
+void ux_ak_test_pasteboard_picture(i32 w, i32 h, u32* argb);
+i32 ux_ak_test_pasteboard_length(u8* uti);
+i32 gCkFails = 0;
+void ckOtherHTML(u8* html, u8* text)
+    {
+    ux_ak_test_pasteboard_html(html, text);
+    }
+void ckOtherPicture(i32 w, i32 h, u32* argb)
+    {
+    ux_ak_test_pasteboard_picture(w, h, argb); // a TIFF, as most Mac apps copy one
+    }
+i32 ckSystemLength(i32 kind)
+    {
+    return ux_ak_test_pasteboard_length(kind == (i32)UX_CLIP_TEXT ? (u8*)"public.utf8-plain-text" : (kind == (i32)UX_CLIP_HTML ? (u8*)"public.html" : (u8*)"public.png"));
+    }
+bool ckPictures(void)
+    {
+    return true;
+    }
+#import "clip_kinds_body.xc"
 
 i32 gFails = 0;
 void ck(bool ok, u8* what)
@@ -82,6 +103,10 @@ void main(void)
     back.setText(String.withCString((u8*)""));
     back.keyDown(keyMod((u16)'v', gUXCommandModifier));
     ck(same(back.text().cString(), (u8*)"the user's own copy"), "...and Command-V pastes the system's text");
+
+    clipKindsChecks(); // HTML and pictures, both ways
+    gFails = gFails + gCkFails;
+
     ux_ak_test_pasteboard_set(keep != (String*)0 ? keep.cString() : (u8*)"");
     Stdio.printf(gFails == (i32)0 ? "PASS: the clipboard (AppKit)\n" : "FAIL: %d check(s)\n", gFails);
     }

@@ -30,6 +30,8 @@
 #import "UXDate.xc" // localOffsetMinutes compares civil days
 #import "UXGdiGraphics.xc"
 #import "UXGeometry.xc"
+#import "UXPng.xc"       // the clipboard: a DIB or a PNG read back as pixels
+#import "UXPngEncode.xc" // ...and pixels as PNG
 #import "UXEvent.xc"
 #import "UXLibc.xc"
 #import "UXWin32Acc.xc" // accessibility: MSAA annotations, the client object, UIA announcements
@@ -5525,6 +5527,387 @@ class UXWin32Driver : Object<UXViewDriver>
     i32 clipboardChangeCount(void)
         {
         return (i32)GetClipboardSequenceNumber();
+        }
+    // ---- the clipboard's HTML and pictures (UXPasteboard.types, dataForType, setData) ------------------
+    // HTML is "HTML Format" (CF_HTML: a header of byte offsets, then the page); a picture is "PNG" where an
+    // app put one, else a CF_DIB/CF_DIBV5 made into PNG.  A write puts CF_UNICODETEXT, CF_HTML, "PNG" and a
+    // CF_DIB (for apps that take no PNG), in one go.
+    u32 w32HtmlFormat(void)
+        {
+        return RegisterClipboardFormatA((u8*)"HTML Format");
+        }
+    u32 w32PngFormat(void)
+        {
+        return RegisterClipboardFormatA((u8*)"PNG");
+        }
+    i32 clipboardKinds(void)
+        {
+        i32 k = (i32)0;
+        if (IsClipboardFormatAvailable((u32)CF_UNICODETEXT) != (i32)0)
+            {
+            k = k | (i32)UX_CLIP_TEXT;
+            }
+        if (IsClipboardFormatAvailable(self.w32HtmlFormat()) != (i32)0)
+            {
+            k = k | (i32)UX_CLIP_HTML;
+            }
+        if (IsClipboardFormatAvailable(self.w32PngFormat()) != (i32)0 || IsClipboardFormatAvailable((u32)CF_DIB) != (i32)0 ||
+            IsClipboardFormatAvailable((u32)CF_DIBV5) != (i32)0)
+            {
+            k = k | (i32)UX_CLIP_PNG;
+            }
+        return k;
+        }
+    // A format's bytes as they are, or nil.
+    Data* w32ClipBytes(u32 format)
+        {
+        if (IsClipboardFormatAvailable(format) == (i32)0 || OpenClipboard((pointer)0) == (i32)0)
+            {
+            return (Data*)0;
+            }
+        Data* d = (Data*)0;
+        pointer mem = GetClipboardData(format);
+        pointer p = mem != (pointer)0 ? GlobalLock(mem) : (pointer)0;
+        if (p != (pointer)0)
+            {
+            u64 n = GlobalSize(mem);
+            if (n < (u64)$7FFFFFFF)
+                {
+                d = Data.withBytes((u8*)p, (u32)n);
+                }
+            GlobalUnlock(mem);
+            }
+        CloseClipboard();
+        return d;
+        }
+    // CF_HTML's page: from StartHTML to EndHTML (the fragment where those are -1), as UTF-8.
+    static i32 w32HtmlOffset(u8* b, i32 n, u8* key)
+        {
+        i32 kl = UXStr.len(key) > (u32)0 ? (i32)UXStr.len(key) : (i32)0;
+        for (i32 i = (i32)0; i + kl < n && i < (i32)400; i = i + (i32)1)
+            {
+            i32 j = (i32)0;
+            while (j < kl && b[i + j] == key[j])
+                {
+                j = j + (i32)1;
+                }
+            if (j == kl)
+                {
+                i32 v = (i32)0;
+                i32 k = i + kl;
+                bool neg = k < n && b[k] == (u8)'-';
+                while (k < n && ((b[k] >= (u8)'0' && b[k] <= (u8)'9') || b[k] == (u8)'-'))
+                    {
+                    if (b[k] != (u8)'-')
+                        {
+                        v = v * (i32)10 + (i32)(b[k] - (u8)'0');
+                        }
+                    k = k + (i32)1;
+                    }
+                return neg ? (i32)-1 : v;
+                }
+            }
+        return (i32)-1;
+        }
+    static Data* w32HtmlOf(Data* cf)
+        {
+        u8* b = cf.bytes();
+        i32 n = (i32)cf.length();
+        while (n > (i32)0 && b[n - (i32)1] == (u8)0)
+            {
+            n = n - (i32)1; // the block may be longer than the text, padded with NULs
+            }
+        i32 s = UXWin32Driver.w32HtmlOffset(b, n, (u8*)"StartHTML:");
+        i32 e = UXWin32Driver.w32HtmlOffset(b, n, (u8*)"EndHTML:");
+        if (s < (i32)0 || e <= s)
+            {
+            s = UXWin32Driver.w32HtmlOffset(b, n, (u8*)"StartFragment:");
+            e = UXWin32Driver.w32HtmlOffset(b, n, (u8*)"EndFragment:");
+            }
+        if (s < (i32)0 || e <= s || e > n)
+            {
+            return (Data*)0;
+            }
+        return Data.withBytes(&b[s], (u32)(e - s));
+        }
+    // A DIB (BITMAPINFOHEADER and on: 24 or 32 bits a pixel, either way up) as a picture, or nil.
+    static UXImage* w32DibImage(Data* dib)
+        {
+        u8* b = dib.bytes();
+        i32 n = (i32)dib.length();
+        if (n < (i32)40)
+            {
+            return (UXImage*)0;
+            }
+        i32 hs = (i32)((u32)b[0] | ((u32)b[1] << (u32)8) | ((u32)b[2] << (u32)16) | ((u32)b[3] << (u32)24));
+        i32 w = (i32)((u32)b[4] | ((u32)b[5] << (u32)8) | ((u32)b[6] << (u32)16) | ((u32)b[7] << (u32)24));
+        i32 h = (i32)((u32)b[8] | ((u32)b[9] << (u32)8) | ((u32)b[10] << (u32)16) | ((u32)b[11] << (u32)24));
+        i32 bpp = (i32)((u32)b[14] | ((u32)b[15] << (u32)8));
+        i32 comp = (i32)((u32)b[16] | ((u32)b[17] << (u32)8));
+        bool up = h > (i32)0; // bottom row first
+        h = h < (i32)0 ? -h : h;
+        if ((bpp != (i32)24 && bpp != (i32)32) || (comp != (i32)0 && comp != (i32)3) || !UXImage.sizeOK(w, h) || hs < (i32)40 || hs > n)
+            {
+            return (UXImage*)0;
+            }
+        i32 off = hs + (comp == (i32)3 && hs == (i32)40 ? (i32)12 : (i32)0); // BI_BITFIELDS: three masks after it
+        i64 row = ((i64)w * (i64)bpp / (i64)8 + (i64)3) / (i64)4 * (i64)4;
+        if ((i64)off + row * (i64)h > (i64)n)
+            {
+            return (UXImage*)0;
+            }
+        UXImage* im = UXImage.make(w, h);
+        if (im == (UXImage*)0)
+            {
+            return im;
+            }
+        bool anyAlpha = false;
+        for (i32 y = (i32)0; y < h; y = y + (i32)1)
+            {
+            u8* r = &b[off + (i32)((i64)(up ? h - (i32)1 - y : y) * row)];
+            for (i32 x = (i32)0; x < w; x = x + (i32)1)
+                {
+                u8* q = &r[x * (bpp / (i32)8)];
+                u32 a = bpp == (i32)32 ? (u32)q[3] : (u32)255;
+                anyAlpha = anyAlpha || a != (u32)0;
+                im.px[y * w + x] = (a << (u32)24) | ((u32)q[2] << (u32)16) | ((u32)q[1] << (u32)8) | (u32)q[0];
+                }
+            }
+        if (!anyAlpha)
+            {
+            for (i32 i = (i32)0; i < w * h; i = i + (i32)1)
+                {
+                im.px[i] = im.px[i] | (u32)$FF000000; // a 32-bit DIB with no alpha written: opaque
+                }
+            }
+        return im;
+        }
+    Data* clipRead;
+    i32 clipReadKind;
+    u32 clipReadSeq;
+    i32 clipboardRead(i32 kind, u8* out, i32 cap)
+        {
+        u32 seq = GetClipboardSequenceNumber();
+        if (clipReadKind != kind || clipReadSeq != seq || clipRead == (Data*)0)
+            {
+            Data* d = (Data*)0;
+            if (kind == (i32)UX_CLIP_TEXT)
+                {
+                u8* t = self.clipboardText();
+                d = t != (u8*)0 ? UXStr.toData(t) : (Data*)0;
+                }
+            else if (kind == (i32)UX_CLIP_HTML)
+                {
+                Data* cf = self.w32ClipBytes(self.w32HtmlFormat());
+                d = cf != (Data*)0 ? UXWin32Driver.w32HtmlOf(cf) : (Data*)0;
+                }
+            else if (kind == (i32)UX_CLIP_PNG)
+                {
+                d = self.w32ClipBytes(self.w32PngFormat());
+                if (d == (Data*)0)
+                    {
+                    Data* dib = self.w32ClipBytes((u32)CF_DIBV5);
+                    if (dib == (Data*)0)
+                        {
+                        dib = self.w32ClipBytes((u32)CF_DIB);
+                        }
+                    UXImage* im = dib != (Data*)0 ? UXWin32Driver.w32DibImage(dib) : (UXImage*)0;
+                    d = im != (UXImage*)0 ? UXPngEncode.encode(im) : (Data*)0;
+                    }
+                }
+            clipRead = d;
+            clipReadKind = kind;
+            clipReadSeq = seq;
+            if (d == (Data*)0)
+                {
+                return (i32)-1;
+                }
+            }
+        i32 n = (i32)clipRead.length();
+        u8* src = clipRead.bytes();
+        for (i32 i = (i32)0; i < n && i < cap; i = i + (i32)1)
+            {
+            out[i] = src[i];
+            }
+        return n;
+        }
+    Data* clipOutText;
+    Data* clipOutHtml;
+    Data* clipOutPng;
+    bool clipWriting;
+    bool clipboardWriteBegin(void)
+        {
+        clipOutText = (Data*)0;
+        clipOutHtml = (Data*)0;
+        clipOutPng = (Data*)0;
+        clipWriting = true;
+        return true;
+        }
+    void clipboardWriteAdd(i32 kind, u8* bytes, i32 n)
+        {
+        Data* d = Data.withBytes(bytes, (u32)(n > (i32)0 ? n : (i32)0));
+        if (kind == (i32)UX_CLIP_TEXT)
+            {
+            clipOutText = d;
+            }
+        else if (kind == (i32)UX_CLIP_HTML)
+            {
+            clipOutHtml = d;
+            }
+        else if (kind == (i32)UX_CLIP_PNG)
+            {
+            clipOutPng = d;
+            }
+        }
+    // A moveable block holding these bytes (and n0 NULs after), for SetClipboardData.
+    static pointer w32Block(u8* b, i32 n, i32 n0)
+        {
+        pointer mem = GlobalAlloc((u32)GMEM_MOVEABLE, (u64)(n + n0));
+        if (mem == (pointer)0)
+            {
+            return mem;
+            }
+        u8* p = (u8*)GlobalLock(mem);
+        for (i32 i = (i32)0; i < n; i = i + (i32)1)
+            {
+            p[i] = b[i];
+            }
+        for (i32 i = (i32)0; i < n0; i = i + (i32)1)
+            {
+            p[n + i] = (u8)0;
+            }
+        GlobalUnlock(mem);
+        return mem;
+        }
+    // CF_HTML: the header with the page's byte offsets (ten digits each), then the page, its fragment
+    // being all of it.
+    static Data* w32CfHtml(Data* html)
+        {
+        u8* pre = (u8*)"<html><body>\r\n<!--StartFragment-->";
+        u8* post = (u8*)"<!--EndFragment-->\r\n</body></html>";
+        i32 head = (i32)105; // "Version:0.9\r\n" (13), then four "Name:dddddddddd\r\n" lines (22, 20, 26, 24)
+        i32 sh = head;
+        i32 sf = sh + (i32)UXStr.len(pre);
+        i32 ef = sf + (i32)html.length();
+        i32 eh = ef + (i32)UXStr.len(post);
+        Data* o = Data.withCapacity((u32)(eh + (i32)1));
+        UXWin32Driver.w32Line(o, (u8*)"Version:0.9", (i32)-1);
+        UXWin32Driver.w32Line(o, (u8*)"StartHTML:", sh);
+        UXWin32Driver.w32Line(o, (u8*)"EndHTML:", eh);
+        UXWin32Driver.w32Line(o, (u8*)"StartFragment:", sf);
+        UXWin32Driver.w32Line(o, (u8*)"EndFragment:", ef);
+        o.appendBytes(pre, UXStr.len(pre));
+        o.appendBytes(html.bytes(), html.length());
+        o.appendBytes(post, UXStr.len(post));
+        return o;
+        }
+    static void w32Line(Data* o, u8* name, i32 v)
+        {
+        o.appendBytes(name, UXStr.len(name));
+        if (v >= (i32)0)
+            {
+            u8 dg[10];
+            i32 x = v;
+            for (i32 i = (i32)9; i >= (i32)0; i = i - (i32)1)
+                {
+                dg[i] = (u8)((i32)'0' + x % (i32)10);
+                x = x / (i32)10;
+                }
+            o.appendBytes(&dg[0], (u32)10);
+            }
+        o.appendByte((u8)13);
+        o.appendByte((u8)10);
+        }
+    // A picture as a CF_DIB: 32 bits a pixel, bottom row first.
+    static Data* w32DibOf(UXImage* im)
+        {
+        i32 w = im.w;
+        i32 h = im.h;
+        Data* o = Data.withCapacity((u32)((i64)40 + (i64)w * (i64)h * (i64)4));
+        u8 hd[40];
+        for (i32 i = (i32)0; i < (i32)40; i = i + (i32)1)
+            {
+            hd[i] = (u8)0;
+            }
+        hd[0] = (u8)40;
+        u32 uw = (u32)w;
+        u32 uh = (u32)h;
+        for (i32 i = (i32)0; i < (i32)4; i = i + (i32)1)
+            {
+            hd[4 + i] = (u8)((uw >> (u32)(i * (i32)8)) & (u32)255);
+            hd[8 + i] = (u8)((uh >> (u32)(i * (i32)8)) & (u32)255);
+            }
+        hd[12] = (u8)1;
+        hd[14] = (u8)32;
+        o.appendBytes(&hd[0], (u32)40);
+        for (i32 y = h - (i32)1; y >= (i32)0; y = y - (i32)1)
+            {
+            for (i32 x = (i32)0; x < w; x = x + (i32)1)
+                {
+                u32 p = im.px[y * w + x];
+                o.appendByte((u8)(p & (u32)255));
+                o.appendByte((u8)((p >> (u32)8) & (u32)255));
+                o.appendByte((u8)((p >> (u32)16) & (u32)255));
+                o.appendByte((u8)((p >> (u32)24) & (u32)255));
+                }
+            }
+        return o;
+        }
+    bool clipboardWriteEnd(void)
+        {
+        if (!clipWriting)
+            {
+            return false;
+            }
+        clipWriting = false;
+        pointer owner = (pointer)0;
+        for (i32 i = (i32)1; i < gW32NextHandle && i < (i32)64; i = i + (i32)1)
+            {
+            if (gW32Hwnds[i] != (pointer)0)
+                {
+                owner = gW32Hwnds[i];
+                break;
+                }
+            }
+        if (owner == (pointer)0 || OpenClipboard(owner) == (i32)0)
+            {
+            return false;
+            }
+        EmptyClipboard();
+        bool ok = true;
+        if (clipOutText != (Data*)0)
+            {
+            u8* t = UXStr.cstr(clipOutText);
+            i32 n = MultiByteToWideChar((u32)CP_UTF8, (u32)0, (pointer)t, (i32)-1, (pointer)0, (i32)0);
+            pointer mem = n > (i32)0 ? GlobalAlloc((u32)GMEM_MOVEABLE, (u64)n * (u64)2) : (pointer)0;
+            if (mem != (pointer)0)
+                {
+                MultiByteToWideChar((u32)CP_UTF8, (u32)0, (pointer)t, (i32)-1, GlobalLock(mem), n);
+                GlobalUnlock(mem);
+                ok = SetClipboardData((u32)CF_UNICODETEXT, mem) != (pointer)0 && ok;
+                }
+            delete t;
+            }
+        if (clipOutHtml != (Data*)0)
+            {
+            Data* cf = UXWin32Driver.w32CfHtml(clipOutHtml);
+            ok = SetClipboardData(self.w32HtmlFormat(), UXWin32Driver.w32Block(cf.bytes(), (i32)cf.length(), (i32)1)) != (pointer)0 && ok;
+            }
+        if (clipOutPng != (Data*)0)
+            {
+            ok = SetClipboardData(self.w32PngFormat(), UXWin32Driver.w32Block(clipOutPng.bytes(), (i32)clipOutPng.length(), (i32)0)) != (pointer)0 && ok;
+            UXImage* im = UXPng.decode(clipOutPng.bytes(), (i32)clipOutPng.length());
+            if (im != (UXImage*)0)
+                {
+                Data* dib = UXWin32Driver.w32DibOf(im);
+                SetClipboardData((u32)CF_DIB, UXWin32Driver.w32Block(dib.bytes(), (i32)dib.length(), (i32)0));
+                }
+            }
+        CloseClipboard();
+        clipOutText = (Data*)0;
+        clipOutHtml = (Data*)0;
+        clipOutPng = (Data*)0;
+        return ok;
         }
     // a clipboard of the app's own (UXPasteboard.setGeneral): the fields' and text views' own cut, copy
     // and paste go through gW32PrivText while it is on (w32PrivClipMsg)

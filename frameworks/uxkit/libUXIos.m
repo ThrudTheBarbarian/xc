@@ -176,6 +176,112 @@ int ux_ios_clip_count(void)
     {
     return (int)[UIPasteboard generalPasteboard].changeCount;
     }
+
+/* The clipboard's other kinds (UXPasteboard.types, dataForType, setData): 1 plain text, 2 HTML (UTF-8),
+ * 4 a picture (PNG; any image UIPasteboard has is encoded as PNG).  A read is kept until the clipboard
+ * changes. */
+static NSData* g_clip_read = nil;
+static int g_clip_read_kind = 0;
+static NSInteger g_clip_read_count = -1;
+int ux_ios_clip_kinds(void)
+    {
+    UIPasteboard* pb = [UIPasteboard generalPasteboard];
+    int k = 0;
+    if (pb.hasStrings)
+        k |= 1;
+    if ([pb containsPasteboardTypes:@[ @"public.html" ]])
+        k |= 2;
+    if (pb.hasImages)
+        k |= 4;
+    return k;
+    }
+int ux_ios_clip_read(int kind, unsigned char* out, int cap)
+    {
+    UIPasteboard* pb = [UIPasteboard generalPasteboard];
+    NSInteger cc = pb.changeCount;
+    if (g_clip_read_kind != kind || g_clip_read_count != cc)
+        {
+        NSData* d = nil;
+        if (kind == 1)
+            d = [pb.string dataUsingEncoding:NSUTF8StringEncoding];
+        else if (kind == 2)
+            {
+            id v = [pb valueForPasteboardType:@"public.html"];
+            d = [v isKindOfClass:[NSString class]] ? [(NSString*)v dataUsingEncoding:NSUTF8StringEncoding]
+                : [v isKindOfClass:[NSData class]] ? (NSData*)v : [pb dataForPasteboardType:@"public.html"];
+            }
+        else if (kind == 4)
+            {
+            d = [pb dataForPasteboardType:@"public.png"];
+            if (!d && pb.image)
+                d = UIImagePNGRepresentation(pb.image);
+            }
+        g_clip_read = d;
+        g_clip_read_kind = kind;
+        g_clip_read_count = cc;
+        }
+    if (!g_clip_read)
+        return -1;
+    int n = (int)[g_clip_read length];
+    if (out && cap > 0 && n > 0)
+        memcpy(out, [g_clip_read bytes], (size_t)(n < cap ? n : cap));
+    return n;
+    }
+/* A write of several kinds at once: one pasteboard item offering each. */
+static NSMutableDictionary* g_clip_write = nil;
+int ux_ios_clip_write_begin(void)
+    {
+    g_clip_write = [NSMutableDictionary new];
+    return 1;
+    }
+void ux_ios_clip_write_add(int kind, const unsigned char* b, int n)
+    {
+    if (!g_clip_write || n < 0)
+        return;
+    NSData* d = [NSData dataWithBytes:b length:(NSUInteger)n];
+    if (kind == 1)
+        g_clip_write[@"public.utf8-plain-text"] = [[NSString alloc] initWithData:d encoding:NSUTF8StringEncoding] ?: @"";
+    else if (kind == 2)
+        g_clip_write[@"public.html"] = [[NSString alloc] initWithData:d encoding:NSUTF8StringEncoding] ?: @"";
+    else if (kind == 4)
+        g_clip_write[@"public.png"] = d;
+    }
+int ux_ios_clip_write_end(void)
+    {
+    if (!g_clip_write)
+        return 0;
+    [UIPasteboard generalPasteboard].items = @[ g_clip_write ];
+    g_clip_write = nil;
+    return 1;
+    }
+/* For tests, another app's copy: HTML with its text; a picture of w x h ARGB pixels as an image. */
+void ux_ios_test_pasteboard_html(const char* html, const char* text)
+    {
+    [UIPasteboard generalPasteboard].items = @[ @{ @"public.html" : [NSString stringWithUTF8String:html],
+                                                   @"public.utf8-plain-text" : [NSString stringWithUTF8String:text] } ];
+    }
+void ux_ios_test_pasteboard_picture(int w, int h, const unsigned int* argb)
+    {
+    CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+    CGContextRef c = CGBitmapContextCreate(NULL, (size_t)w, (size_t)h, 8, (size_t)w * 4, cs,
+                                           kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little);
+    memcpy(CGBitmapContextGetData(c), argb, (size_t)w * (size_t)h * 4);
+    CGImageRef im = CGBitmapContextCreateImage(c);
+    [UIPasteboard generalPasteboard].image = [UIImage imageWithCGImage:im];
+    CGImageRelease(im);
+    CGContextRelease(c);
+    CGColorSpaceRelease(cs);
+    }
+int ux_ios_test_pasteboard_length(const char* uti)
+    {
+    UIPasteboard* pb = [UIPasteboard generalPasteboard];
+    NSString* t = [NSString stringWithUTF8String:uti];
+    id v = [pb valueForPasteboardType:t];
+    if ([v isKindOfClass:[NSString class]])
+        return (int)[(NSString*)v lengthOfBytesUsingEncoding:NSUTF8StringEncoding];
+    NSData* d = [v isKindOfClass:[NSData class]] ? (NSData*)v : [pb dataForPasteboardType:t];
+    return d ? (int)[d length] : -1;
+    }
 /* A clipboard of the app's own (UXPasteboard.setGeneral with a private board): while it is on, the native
  * fields and text views cut, copy and paste through gPrivText -- their edit menu's actions and a hardware
  * keyboard's Command keys -- and UIPasteboard's general pasteboard is left alone.  A cut and a paste go in

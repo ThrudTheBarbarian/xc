@@ -1,0 +1,22 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>running</title>
+<canvas id="ux-canvas" width="340" height="180"></canvas>
+<script>
+  // run_web_clipboard.sh's page: the worker run loop; test_web_clipboard.xc's output is POSTed back.
+  globalThis.xccConfig = { runLoop: 'worker', workerScript: 'ux_web_browser.js', canvas: '#ux-canvas' };
+  const out = [];
+  let reported = false;
+  const report = () => {
+    if (reported) return;
+    reported = true;
+    fetch('/result', { method: 'POST', body: out.join('\n') });
+  };
+  globalThis.xccOut = (s) => {
+    out.push(s);
+    if (/^(PASS|FAIL)/.test(s)) setTimeout(report, 300);
+  };
+  setTimeout(() => { out.push('FAIL: timed out'); report(); }, 20000);
+</script>
+<script src="ux_web_page.js"></script>
+<script src="test_web_clipboard.js"></script>

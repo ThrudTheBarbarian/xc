@@ -89,6 +89,22 @@ void main(void)
     UXPasteboard.general().writeText((u8*)"clip");
     eq("general clipboard shared", UXPasteboard.general().text(), (u8*)"clip");
 
+    // bytes: a picture's payload, read back whole (zero bytes too), beside text and HTML
+    UXPasteboard* b = new UXPasteboard();
+    u8 raw[6];
+    raw[0] = (u8)137; raw[1] = (u8)80; raw[2] = (u8)0; raw[3] = (u8)78; raw[4] = (u8)0; raw[5] = (u8)71;
+    b.setData(Data.withBytes(&raw[0], (u32)6), (u8*)UX_PB_PNG);
+    b.writeText((u8*)"plain");
+    b.setData(UXStr.toData((u8*)"<b>rich</b>"), (u8*)UX_PB_HTML);
+    Data* back = b.dataForType((u8*)UX_PB_PNG);
+    check("a picture's bytes come back whole", back != (Data*)0 && back.length() == (u32)6 && back.bytes()[2] == (u8)0 && back.bytes()[5] == (u8)71 ? (i32)1 : (i32)0, (i32)1);
+    eq("HTML given as bytes reads as a string", b.stringForType((u8*)UX_PB_HTML), (u8*)"<b>rich</b>");
+    Data* tx = b.dataForType((u8*)UX_PB_TEXT);
+    check("text reads as bytes too", tx != (Data*)0 && tx.length() == (u32)5 ? (i32)1 : (i32)0, (i32)1);
+    Array<String>* ty = b.types();
+    check("types lists each type written", (i32)ty.count(), (i32)3);
+    check("a type not written has no data", b.dataForType((u8*)"public.tiff") == (Data*)0 ? (i32)1 : (i32)0, (i32)1);
+
     if (gFails == (i32)0)
         {
         Stdio.printf("PASS: UXPasteboard — typed payloads, change count, overwrite, preference, general clipboard.\n");

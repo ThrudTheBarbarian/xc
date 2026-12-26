@@ -845,6 +845,11 @@ i32 ux_gtk_appearance_is_dark(void);
 i32 ux_gtk_clip_set(u8* s);
 u8* ux_gtk_clip_text(void);
 i32 ux_gtk_clip_count(void);
+i32 ux_gtk_clip_kinds(void);           // the clipboard's kinds, UX_CLIP_* bits
+i32 ux_gtk_clip_read(i32 kind, u8* out, i32 cap);
+i32 ux_gtk_clip_write_begin(void);
+void ux_gtk_clip_write_add(i32 kind, u8* b, i32 n);
+i32 ux_gtk_clip_write_end(void);
 i32 ux_gtk_clip_private(i32 on);  // a store for the native widgets' cut, copy and paste (setGeneral)
 void ux_gtk_clip_private_set(u8* s);
 u8* ux_gtk_clip_private_text(void);
@@ -1040,6 +1045,27 @@ class UXGtkDriver : Object<UXViewDriver>
     i32 clipboardChangeCount(void)
         {
         return ux_gtk_clip_count();
+        }
+    // its HTML and pictures too (text/html; any image GDK reads, as PNG), and a copy of several kinds
+    i32 clipboardKinds(void)
+        {
+        return ux_gtk_clip_kinds();
+        }
+    i32 clipboardRead(i32 kind, u8* out, i32 cap)
+        {
+        return ux_gtk_clip_read(kind, out, cap);
+        }
+    bool clipboardWriteBegin(void)
+        {
+        return ux_gtk_clip_write_begin() != (i32)0;
+        }
+    void clipboardWriteAdd(i32 kind, u8* bytes, i32 n)
+        {
+        ux_gtk_clip_write_add(kind, bytes, n);
+        }
+    bool clipboardWriteEnd(void)
+        {
+        return ux_gtk_clip_write_end() != (i32)0;
         }
     // a clipboard of the app's own (UXPasteboard.setGeneral): the fields' and text views' own cut, copy
     // and paste go through the shim's store while it is on

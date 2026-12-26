@@ -109,6 +109,7 @@ i32 ux_web_notify_ask(void);
 i32 ux_web_camera_open(i32 facing); // UXCamera: getUserMedia on the page; ring type 27 says what follows
 i32 ux_web_camera_frame(u8* buf, i32 cap, i32* w, i32* h);
 i32 ux_web_languages(u8* buf, i32 cap); // navigator.languages, comma-separated; its length
+i32 ux_web_clip_items(u8* text, u8* html, u8* png, i32 npng); // a copy of several kinds, written by the page
 i32 ux_web_clip_set(u8* s);              // the page's navigator.clipboard.writeText (UXPasteboard.general)
 i32 ux_web_clip_private(i32 on);        // the page's inputs cut, copy and paste through a store of its own
 i32 ux_web_dark(void);                  // prefers-color-scheme: dark (1), as the page has it
@@ -156,6 +157,52 @@ class UXWebDriver : Object<UXViewDriver>
     bool clipboardSetText(u8* s)
         {
         return ux_web_clip_set(s) != (i32)0;
+        }
+    // a copy of several kinds (text, HTML, a PNG) reaches other apps as one ClipboardItem; nothing is read
+    Data* clipOutText;
+    Data* clipOutHtml;
+    Data* clipOutPng;
+    bool clipboardWriteBegin(void)
+        {
+        clipOutText = (Data*)0;
+        clipOutHtml = (Data*)0;
+        clipOutPng = (Data*)0;
+        return true;
+        }
+    void clipboardWriteAdd(i32 kind, u8* bytes, i32 n)
+        {
+        Data* d = Data.withBytes(bytes, (u32)(n > (i32)0 ? n : (i32)0));
+        if (kind == (i32)UX_CLIP_TEXT)
+            {
+            clipOutText = d;
+            }
+        else if (kind == (i32)UX_CLIP_HTML)
+            {
+            clipOutHtml = d;
+            }
+        else if (kind == (i32)UX_CLIP_PNG)
+            {
+            clipOutPng = d;
+            }
+        }
+    bool clipboardWriteEnd(void)
+        {
+        u8* t = clipOutText != (Data*)0 ? UXStr.cstr(clipOutText) : (u8*)0;
+        u8* h = clipOutHtml != (Data*)0 ? UXStr.cstr(clipOutHtml) : (u8*)0;
+        bool ok = ux_web_clip_items(t, h, clipOutPng != (Data*)0 ? clipOutPng.bytes() : (u8*)0,
+                                    clipOutPng != (Data*)0 ? (i32)clipOutPng.length() : (i32)0) != (i32)0;
+        if (t != (u8*)0)
+            {
+            delete t;
+            }
+        if (h != (u8*)0)
+            {
+            delete h;
+            }
+        clipOutText = (Data*)0;
+        clipOutHtml = (Data*)0;
+        clipOutPng = (Data*)0;
+        return ok;
         }
     // A clipboard of the app's own (UXPasteboard.setGeneral): the page's text inputs and text views cut,
     // copy and paste through a store of the page's while it is on.  What they copy comes back here (ring

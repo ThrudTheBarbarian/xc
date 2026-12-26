@@ -174,6 +174,10 @@ pointer GlobalAlloc(u32 flags, u64 bytes);
 pointer GlobalLock(pointer mem);
 i32 GlobalUnlock(pointer mem);
 #define CF_UNICODETEXT 13
+#define CF_DIB 8
+#define CF_DIBV5 17
+u64 GlobalSize(pointer mem);
+u32 RegisterClipboardFormatA(u8* name); // "HTML Format", "PNG": the formats other apps share by name
 #define GMEM_MOVEABLE 2
 pointer CreateWindowExW(u32 ex, pointer cls, pointer name, u32 style,
                         i32 x, i32 y, i32 w, i32 h, pointer par, pointer menu, pointer inst, pointer p);

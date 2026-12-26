@@ -2066,8 +2066,13 @@ class UXTextView : UXView<UXFindable>
                 {
                 if (selLen > (i32)0)
                     {
-                    String* piece = model.substring(Range.make(selStart, selLen)).text();
-                    UXPasteboard.general().writeText(piece.cString()); // the pasteboard keeps a copy
+                    AttributedString* part = model.substring(Range.make(selStart, selLen));
+                    String* piece = part.text();
+                    // its text, and beside it its styles as HTML, for an app (or a view of ours) that takes them
+                    UXPasteboard* pb = UXPasteboard.general();
+                    pb.clearContents();
+                    pb.writeText(piece.cString()); // the pasteboard keeps a copy
+                    pb.setString(UXHTMLText.fromAttributed(part, baseSize).cString(), (u8*)UX_PB_HTML);
                     if (letter == (i32)'x')
                         {
                         self.removeRange(selStart, selStart + selLen);
@@ -2077,6 +2082,25 @@ class UXTextView : UXView<UXFindable>
                 }
             if (letter == (i32)'v')
                 {
+                // HTML on the clipboard (a styled copy, ours or another app's): its text with its styles
+                u8* html = UXPasteboard.general().stringForType((u8*)UX_PB_HTML);
+                if (html != (u8*)0 && html[0] != (u8)0 && !readOnly)
+                    {
+                    AttributedString* as = UXHTMLText.toAttributed(html);
+                    if (as.length() > (i32)0)
+                        {
+                        self.snapshot();
+                        typingRun = false;
+                        model.replaceWithAttributed(Range.make(selStart, selLen), as);
+                        selStart = selStart + as.length();
+                        selLen = (i32)0;
+                        caret = selStart;
+                        anchor = selStart;
+                        self.scrollToCaret();
+                        self.fireChange();
+                        return;
+                        }
+                    }
                 u8* got = UXPasteboard.general().text();
                 if (got != (u8*)0 && got[0] != (u8)0)
                     {

@@ -5323,6 +5323,118 @@ const char *ux_and_clip_text(void) {
     return out;
 }
 int ux_and_clip_count(void) { return g_clip_count; }
+/* The clipboard's other kinds (UXPasteboard.types, dataForType, setData): 1 plain text, 2 HTML (a ClipData
+ * item's htmlText, as UTF-8).  Pictures are not carried: another app's is a content URI only its provider
+ * opens, and offering one needs a provider in the app (UXFileProvider) that the app may leave out. */
+static jobject clipItem0(JNIEnv *env, jobject cm, jobject *clipOut) {
+    jclass cmc = (*env)->GetObjectClass(env, cm);
+    jobject clip = (*env)->CallObjectMethod(env, cm, (*env)->GetMethodID(env, cmc, "getPrimaryClip", "()Landroid/content/ClipData;"));
+    (*env)->DeleteLocalRef(env, cmc);
+    *clipOut = clip;
+    if (!clip) return NULL;
+    jclass cd = (*env)->GetObjectClass(env, clip);
+    jint n = (*env)->CallIntMethod(env, clip, (*env)->GetMethodID(env, cd, "getItemCount", "()I"));
+    jobject item = n > 0 ? (*env)->CallObjectMethod(env, clip, (*env)->GetMethodID(env, cd, "getItemAt", "(I)Landroid/content/ClipData$Item;"), 0) : NULL;
+    (*env)->DeleteLocalRef(env, cd);
+    return item;
+}
+static char *g_clip_html = NULL;
+/* the first item's HTML, kept until the next call; NULL for none */
+static const char *clipHtml(void) {
+    JNIEnv *env = envNow();
+    jobject cm = clipManager(env);
+    if (!cm) return NULL;
+    jobject clip = NULL;
+    jobject item = clipItem0(env, cm, &clip);
+    const char *out = NULL;
+    if (item) {
+        jclass ic = (*env)->GetObjectClass(env, item);
+        jstring js = (jstring)(*env)->CallObjectMethod(env, item, (*env)->GetMethodID(env, ic, "getHtmlText", "()Ljava/lang/String;"));
+        const char *c = js ? (*env)->GetStringUTFChars(env, js, NULL) : NULL;
+        if (c) {
+            free(g_clip_html);
+            g_clip_html = strdup(c);
+            out = g_clip_html;
+            (*env)->ReleaseStringUTFChars(env, js, c);
+        }
+        if (js) (*env)->DeleteLocalRef(env, js);
+        (*env)->DeleteLocalRef(env, ic);
+        (*env)->DeleteLocalRef(env, item);
+    }
+    if (clip) (*env)->DeleteLocalRef(env, clip);
+    (*env)->DeleteLocalRef(env, cm);
+    check(env, "clip_html");
+    return out;
+}
+int ux_and_clip_kinds(void) {
+    int k = 0;
+    if (ux_and_clip_text()) k |= 1;
+    if (clipHtml()) k |= 2;
+    return k;
+}
+int ux_and_clip_read(int kind, unsigned char *out, int cap) {
+    const char *s = kind == 1 ? ux_and_clip_text() : kind == 2 ? clipHtml() : NULL;
+    if (!s) return -1;
+    int n = (int)strlen(s);
+    if (out && cap > 0 && n > 0) memcpy(out, s, (size_t)(n < cap ? n : cap));
+    return n;
+}
+static char *g_clip_w_text = NULL, *g_clip_w_html = NULL;
+static int g_clip_writing = 0;
+int ux_and_clip_write_begin(void) {
+    free(g_clip_w_text); free(g_clip_w_html);
+    g_clip_w_text = g_clip_w_html = NULL;
+    g_clip_writing = 1;
+    return 1;
+}
+void ux_and_clip_write_add(int kind, const unsigned char *b, int n) {
+    if (!g_clip_writing || n < 0 || (kind != 1 && kind != 2)) return;
+    char *c = malloc((size_t)n + 1);
+    memcpy(c, b, (size_t)n);
+    c[n] = 0;
+    if (kind == 1) { free(g_clip_w_text); g_clip_w_text = c; }
+    else { free(g_clip_w_html); g_clip_w_html = c; }
+}
+/* one ClipData: HTML with its text (newHtmlText), or the text alone */
+static int clipSetHtml(const char *text, const char *html) {
+    JNIEnv *env = envNow();
+    jobject cm = clipManager(env);
+    if (!cm) return 0;
+    jclass cd = (*env)->FindClass(env, "android/content/ClipData");
+    jstring label = (*env)->NewStringUTF(env, "text");
+    jstring jt = (*env)->NewStringUTF(env, text ? text : "");
+    jstring jh = html ? (*env)->NewStringUTF(env, html) : NULL;
+    jobject clip = jh
+        ? (*env)->CallStaticObjectMethod(env, cd, (*env)->GetStaticMethodID(env, cd, "newHtmlText",
+              "(Ljava/lang/CharSequence;Ljava/lang/CharSequence;Ljava/lang/String;)Landroid/content/ClipData;"), label, jt, jh)
+        : (*env)->CallStaticObjectMethod(env, cd, (*env)->GetStaticMethodID(env, cd, "newPlainText",
+              "(Ljava/lang/CharSequence;Ljava/lang/CharSequence;)Landroid/content/ClipData;"), label, jt);
+    jclass cmc = (*env)->GetObjectClass(env, cm);
+    if (clip) (*env)->CallVoidMethod(env, cm, (*env)->GetMethodID(env, cmc, "setPrimaryClip", "(Landroid/content/ClipData;)V"), clip);
+    free(g_clip_text);
+    g_clip_text = strdup(text ? text : "");
+    g_clip_count++;
+    (*env)->DeleteLocalRef(env, cmc);
+    if (clip) (*env)->DeleteLocalRef(env, clip);
+    if (jh) (*env)->DeleteLocalRef(env, jh);
+    (*env)->DeleteLocalRef(env, jt);
+    (*env)->DeleteLocalRef(env, label);
+    (*env)->DeleteLocalRef(env, cd);
+    (*env)->DeleteLocalRef(env, cm);
+    return check(env, "clip_set_html");
+}
+int ux_and_clip_write_end(void) {
+    if (!g_clip_writing) return 0;
+    g_clip_writing = 0;
+    if (!g_clip_w_text && !g_clip_w_html) return 1; /* a picture alone: not carried here */
+    return clipSetHtml(g_clip_w_text, g_clip_w_html);
+}
+/* For tests, another app's copy of a page; and the length of what the clipboard holds of a kind (-1 none). */
+void ux_and_test_clip_html(const char *html, const char *text) { clipSetHtml(text, html); }
+int ux_and_test_clip_length(int kind) {
+    const char *s = kind == 1 ? ux_and_clip_text() : kind == 2 ? clipHtml() : NULL;
+    return s ? (int)strlen(s) : -1;
+}
 /* ── the appearance (UXApplication.isDarkAppearance) ──────────────────────────
  * The activity's configuration: night mode (uiMode's UI_MODE_NIGHT_YES).  A change reaches
  * onConfigurationChanged when the manifest says the activity handles uiMode itself; the glue's own

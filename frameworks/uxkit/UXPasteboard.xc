@@ -4,8 +4,11 @@
 // UTI) so a copy can offer the same thing several ways and a paste picks the richest it understands.
 // A changeCount ticks on every write, the way NSPasteboard lets you notice someone else wrote.  The
 // general pasteboard is the clipboard; a fresh one is what a drag session carries.  Data is string-
-// typed for now (text, serialized/url payloads); raw bytes are a later addition.
+// typed (text, serialized/url payloads) or bytes (setData: a picture).  The general pasteboard reaches
+// the system clipboard's plain text, HTML and PNG pictures, where the driver does (types, dataForType).
 #import "Array.xc"
+#import "Data.xc"
+#import "String.xc"
 #import "UXString.xc" // UXStr.keep: the strings it is given are its own copies
 #import "UXViewDriver.xc" // the system clipboard, through the driver
 
@@ -13,6 +16,7 @@ class UXPasteboardEntry : Object
     {
     u8* ownType; // the copy of type this object keeps (freed with it)
     u8* ownData; // the copy of data this object keeps (freed with it)
+    Data* bytes; // a payload given as bytes (setData); nil for one given as a string
     void dealloc(void)
         {
         UXStr.drop(ownType);
@@ -24,8 +28,23 @@ class UXPasteboardEntry : Object
         {
         type = (u8*)"";
         data = (u8*)"";
+        bytes = (Data*)0;
+        }
+    // its payload as bytes: what setData gave, or the string's bytes
+    Data* payload(void)
+        {
+        if (bytes != (Data*)0)
+            {
+            return bytes;
+            }
+        return UXStr.toData(data);
         }
     }
+
+// The types the system clipboard has beyond private ones (UXPasteboard.types, dataForType).
+#define UX_PB_TEXT "public.utf8-plain-text"
+#define UX_PB_HTML "public.html"
+#define UX_PB_PNG "public.png"
 
     UXPasteboard* gUXGeneralPasteboard;
 
@@ -36,12 +55,20 @@ class UXPasteboard
     bool isGeneral; // the clipboard: its plain text is the system's, where the driver reaches it
     bool viaDriver; // a private board in the clipboard's place: its plain text is the driver's private
                     // store, which native text controls copy into and paste from too (setGeneral)
+    i32 ownedCount; // the general board: the system's change count just after its own last write
+    u8* readCopy;   // the general board: the last string read from the system clipboard (stringForType)
     void init(void)
         {
         entries = new Array();
         changeCount = (i32)0;
         isGeneral = false;
         viaDriver = false;
+        ownedCount = (i32)-1;
+        readCopy = (u8*)0;
+        }
+    void dealloc(void)
+        {
+        UXStr.drop(readCopy);
         }
 
     static UXPasteboard* general(void)
@@ -156,7 +183,7 @@ class UXPasteboard
 
     UXPasteboardEntry* entryForType(u8* type)
         {
-        for (u16 i = (u16)0; i < entries.count(); i = i + (u16)1)
+        for (u32 i = (u32)0; i < entries.count(); i = i + (u32)1)
             {
             UXPasteboardEntry* e = (UXPasteboardEntry* ?)entries.get(i);
             if (UXPasteboard.streq(e.type, type))
@@ -194,15 +221,284 @@ class UXPasteboard
                 p(s);
                 }
             }
-        // the general pasteboard's text goes to the system clipboard, for other apps
-        if (isGeneral && UXPasteboard.isPlainText(type) && gDriver != (UXViewDriver*)0)
+        e.bytes = (Data*)0;
+        self.publish(e);
+        }
+
+    // Write a payload as bytes (a picture, public.png; or text in any type).  The pasteboard keeps the
+    // Data.  Bumps the change count.  On the general pasteboard the system clipboard gets it too, beside
+    // the other types written since clearContents, where the driver carries that kind.
+    void setData(Data* d, u8* type)
+        {
+        if (d == (Data*)0 || type == (u8*)0)
+            {
+            return;
+            }
+        if (UXPasteboard.isPlainText(type) || UXPasteboard.streq(type, (u8*)UX_PB_HTML))
+            {
+            u8* s = UXStr.cstr(d); // text kept as text, so stringForType reads it
+            self.setString(s, type);
+            delete s;
+            return;
+            }
+        UXPasteboardEntry* e = self.entryForType(type);
+        if (e == (UXPasteboardEntry*)0)
+            {
+            e = new UXPasteboardEntry();
+            e.ownType = UXStr.keep(type);
+            e.type = e.ownType;
+            entries.add(e);
+            }
+        e.bytes = d;
+        changeCount = changeCount + (i32)1;
+        self.publish(e);
+        }
+
+    // The general pasteboard's write reaches the system clipboard: every type written since
+    // clearContents that the driver carries, in one write, so another app pastes the richest it takes.
+    // What this board held before another app wrote is left out.  A driver with only plain text gets
+    // the text.
+    void publish(UXPasteboardEntry* just)
+        {
+        if (!isGeneral || gDriver == (UXViewDriver*)0)
+            {
+            return;
+            }
+        callback cc i32(void) = &gDriver.clipboardChangeCount;
+        if (ownedCount >= (i32)0 && !self.stillOurs())
+            {
+            // someone else wrote since: what this board kept from before is not the clipboard's any more
+            for (u32 i = entries.count(); i > (u32)0; i = i - (u32)1)
+                {
+                if ((UXPasteboardEntry* ?)entries.get(i - (u32)1) != just)
+                    {
+                    entries.removeAt(i - (u32)1);
+                    }
+                }
+            }
+        callback wb bool(void) = &gDriver.clipboardWriteBegin;
+        if (wb)
+            {
+            if (wb())
+                {
+                callback wa void(i32 kind, u8* b, i32 n) = &gDriver.clipboardWriteAdd;
+                for (u32 i = (u32)0; i < entries.count(); i = i + (u32)1)
+                    {
+                    UXPasteboardEntry* e = (UXPasteboardEntry* ?)entries.get(i);
+                    i32 k = UXPasteboard.kindOf(e.type);
+                    if (k != (i32)0 && wa)
+                        {
+                        Data* d = e.payload();
+                        wa(k, d.bytes(), (i32)d.length());
+                        }
+                    }
+                callback we bool(void) = &gDriver.clipboardWriteEnd;
+                if (we)
+                    {
+                    we();
+                    }
+                }
+            }
+        else if (just != (UXPasteboardEntry*)0 && UXPasteboard.isPlainText(just.type))
             {
             callback f bool(u8* s) = &gDriver.clipboardSetText;
             if (f)
                 {
-                f(s);
+                f(just.data);
                 }
             }
+        ownedCount = (i32)-1;
+        if (cc)
+            {
+            ownedCount = cc();
+            }
+        }
+
+    // A Data's bytes as a C string from malloc (UXStr.drop frees it).
+    static u8* mallocCopy(Data* d)
+        {
+        u32 n = d.length();
+        u8* o = (u8*)malloc(n + (u32)1);
+        u8* b = d.bytes();
+        for (u32 i = (u32)0; i < n; i = i + (u32)1)
+            {
+            o[i] = b[i];
+            }
+        o[n] = (u8)0;
+        return o;
+        }
+    // The driver reads the system clipboard's kinds (where it does not, as in a browser, the general
+    // pasteboard's types and data are what this app wrote to it).
+    bool readsSystem(void)
+        {
+        if (gDriver == (UXViewDriver*)0)
+            {
+            return false;
+            }
+        callback rd i32(i32 kind, u8* out, i32 cap) = &gDriver.clipboardRead;
+        if (rd)
+            {
+            return true;
+            }
+        return false;
+        }
+    // The general board: nobody else wrote to the system clipboard since its own last write.
+    bool stillOurs(void)
+        {
+        if (gDriver == (UXViewDriver*)0)
+            {
+            return true;
+            }
+        callback cc i32(void) = &gDriver.clipboardChangeCount;
+        if (!cc)
+            {
+            return true;
+            }
+        return cc() == ownedCount;
+        }
+    // The system clipboard's kind for a type: UX_CLIP_*, or 0 for a type only this app knows.
+    static i32 kindOf(u8* type)
+        {
+        if (UXPasteboard.isPlainText(type))
+            {
+            return (i32)UX_CLIP_TEXT;
+            }
+        if (UXPasteboard.streq(type, (u8*)UX_PB_HTML))
+            {
+            return (i32)UX_CLIP_HTML;
+            }
+        if (UXPasteboard.streq(type, (u8*)UX_PB_PNG))
+            {
+            return (i32)UX_CLIP_PNG;
+            }
+        return (i32)0;
+        }
+
+    // What the system clipboard holds of a kind, as bytes, or nil (the general pasteboard, a driver
+    // that reads that kind).
+    Data* systemData(i32 kind)
+        {
+        if (gDriver == (UXViewDriver*)0)
+            {
+            return (Data*)0;
+            }
+        callback rd i32(i32 kind, u8* out, i32 cap) = &gDriver.clipboardRead;
+        if (!rd)
+            {
+            return (Data*)0;
+            }
+        i32 cap = (i32)4096;
+        for (i32 tries = (i32)0; tries < (i32)3; tries = tries + (i32)1)
+            {
+            u8* buf = new u8[cap];
+            i32 n = rd(kind, buf, cap);
+            if (n < (i32)0)
+                {
+                delete buf;
+                return (Data*)0;
+                }
+            if (n <= cap)
+                {
+                Data* d = Data.withBytes(buf, (u32)n);
+                delete buf;
+                return d;
+                }
+            delete buf;
+            cap = n; // it has more: once more with room for it all (it may change meanwhile)
+            }
+        return (Data*)0;
+        }
+    // The system clipboard's kinds now, as UX_CLIP_* bits (0 where the driver says nothing of them).
+    i32 systemKinds(void)
+        {
+        if (gDriver == (UXViewDriver*)0)
+            {
+            return (i32)0;
+            }
+        callback k i32(void) = &gDriver.clipboardKinds;
+        if (k)
+            {
+            return k();
+            }
+        callback f u8*(void) = &gDriver.clipboardText;
+        if (!f)
+            {
+            return (i32)0;
+            }
+        return f() != (u8*)0 ? (i32)UX_CLIP_TEXT : (i32)0;
+        }
+
+    // The types it holds, richest first where the system's are concerned: for the general pasteboard
+    // the system clipboard's (public.html, public.png, public.utf8-plain-text, as the driver reads
+    // them) and then this app's own types it wrote; for another pasteboard what was written to it.
+    Array<String>* types(void)
+        {
+        Array<String>* out = new Array();
+        if (isGeneral && self.readsSystem())
+            {
+            i32 k = self.systemKinds();
+            if ((k & (i32)UX_CLIP_HTML) != (i32)0)
+                {
+                out.add(String.withCString((u8*)UX_PB_HTML));
+                }
+            if ((k & (i32)UX_CLIP_PNG) != (i32)0)
+                {
+                out.add(String.withCString((u8*)UX_PB_PNG));
+                }
+            if ((k & (i32)UX_CLIP_TEXT) != (i32)0)
+                {
+                out.add(String.withCString((u8*)UX_PB_TEXT));
+                }
+            bool ours = self.stillOurs();
+            for (u32 i = (u32)0; ours && i < entries.count(); i = i + (u32)1)
+                {
+                UXPasteboardEntry* e = (UXPasteboardEntry* ?)entries.get(i);
+                if (UXPasteboard.kindOf(e.type) == (i32)0)
+                    {
+                    out.add(String.withCString(e.type)); // a type only this app knows, written since
+                    }
+                }
+            return out;
+            }
+        if (viaDriver && self.hasType((u8*)UX_PB_TEXT) && self.entryForType((u8*)UX_PB_TEXT) == (UXPasteboardEntry*)0)
+            {
+            out.add(String.withCString((u8*)UX_PB_TEXT)); // a native control's copy, in the driver's store
+            }
+        for (u32 i = (u32)0; i < entries.count(); i = i + (u32)1)
+            {
+            out.add(String.withCString(((UXPasteboardEntry* ?)entries.get(i)).type));
+            }
+        return out;
+        }
+
+    // A type's payload as bytes, or nil.  On the general pasteboard public.html and public.png come
+    // from the system clipboard (another app's copy too): HTML as UTF-8, a picture as PNG whatever the
+    // platform keeps it as.
+    Data* dataForType(u8* type)
+        {
+        if (type == (u8*)0)
+            {
+            return (Data*)0;
+            }
+        i32 k = UXPasteboard.kindOf(type);
+        if (k == (i32)UX_CLIP_TEXT || viaDriver)
+            {
+            if (UXPasteboard.isPlainText(type))
+                {
+                u8* t = self.stringForType(type);
+                return t != (u8*)0 ? UXStr.toData(t) : (Data*)0;
+                }
+            }
+        if (isGeneral && k != (i32)0 && gDriver != (UXViewDriver*)0)
+            {
+            callback rd i32(i32 kind, u8* out, i32 cap) = &gDriver.clipboardRead;
+            if (rd)
+                {
+                return self.systemData(k);
+                }
+            }
+        UXPasteboardEntry* e = self.entryForType(type);
+        return e != (UXPasteboardEntry*)0 ? e.payload() : (Data*)0;
         }
     // Convenience: the plain-text type.
     void writeText(u8* s)
@@ -230,6 +526,18 @@ class UXPasteboard
                 return f();
                 }
             }
+        // ...and its HTML, where the driver reads it: good until the next call
+        if (isGeneral && UXPasteboard.streq(type, (u8*)UX_PB_HTML) && gDriver != (UXViewDriver*)0)
+            {
+            callback rd i32(i32 kind, u8* out, i32 cap) = &gDriver.clipboardRead;
+            if (rd)
+                {
+                Data* d = self.systemData((i32)UX_CLIP_HTML);
+                UXStr.drop(readCopy);
+                readCopy = d != (Data*)0 ? UXPasteboard.mallocCopy(d) : (u8*)0;
+                return readCopy;
+                }
+            }
         UXPasteboardEntry* e = self.entryForType(type);
         return e == (UXPasteboardEntry*)0 ? (u8*)0 : e.data;
         }
@@ -255,14 +563,24 @@ class UXPasteboard
                 return f() != (u8*)0;
                 }
             }
+        i32 k = UXPasteboard.kindOf(type);
+        if (isGeneral && k != (i32)0 && gDriver != (UXViewDriver*)0)
+            {
+            callback kf i32(void) = &gDriver.clipboardKinds;
+            if (kf)
+                {
+                return (kf() & k) != (i32)0;
+                }
+            }
         return self.entryForType(type) != (UXPasteboardEntry*)0;
         }
+    // The types written to this pasteboard (types() for the system clipboard's as well).
     i32 typeCount(void)
         {
         return (i32)entries.count();
         }
     u8* typeAt(i32 i)
-        { return ((UXPasteboardEntry* ?)entries.get((u16)i)).type;
+        { return ((UXPasteboardEntry* ?)entries.get((u32)i)).type;
         }
 
     // A file's path as a file:// URL, the form a dropped file takes on a pasteboard (bytes that a URL

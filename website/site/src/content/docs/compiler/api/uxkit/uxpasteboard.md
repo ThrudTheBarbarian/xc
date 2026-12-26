@@ -37,12 +37,14 @@ A copy that wrote only its richest form would paste as nothing into a
 plain-text field. One that wrote only plain text would lose the formatting
 everywhere.
 
-Type names are UTIs: `"public.utf8-plain-text"`, `"public.file-url"`, or your
-application's own. Nothing validates them; the contract is an agreed string.
+Type names are UTIs: `"public.utf8-plain-text"`, `"public.html"`, `"public.png"`,
+`"public.file-url"`, or your application's own. Nothing validates them; the
+contract is an agreed string. `UX_PB_TEXT`, `UX_PB_HTML` and `UX_PB_PNG` name the
+first three.
 
 ## Topics
 
-[fileURLOf](#fileurlof--pathoffileurl) · [pathOfFileURL](#fileurlof--pathoffileurl) · [general](#general) · [setGeneral](#setgeneral) · [setString](#setstring) · [writeText](#writetext) · [stringForType](#stringfortype) · [text](#text) · [hasType](#hastype) · [preferredType](#preferredtype) · [typeCount](#typecount--typeat) · [typeAt](#typecount--typeat) · [clearContents](#clearcontents) · [entryForType](#entryfortype)
+[fileURLOf](#fileurlof--pathoffileurl) · [pathOfFileURL](#fileurlof--pathoffileurl) · [general](#general) · [setGeneral](#setgeneral) · [setString](#setstring) · [writeText](#writetext) · [setData](#setdata) · [stringForType](#stringfortype) · [text](#text) · [dataForType](#datafortype) · [types](#types) · [hasType](#hastype) · [preferredType](#preferredtype) · [typeCount](#typecount--typeat) · [typeAt](#typecount--typeat) · [clearContents](#clearcontents) · [entryForType](#entryfortype)
 
 ### fileURLOf / pathOfFileURL
 
@@ -65,6 +67,26 @@ static UXPasteboard* general(void)
 ```
 
 The shared clipboard, made on first use.
+
+It is the system clipboard. Its plain text is the system's on every backend
+that has a clipboard. Its HTML and pictures are too, where the backend reaches
+them:
+
+| Backend | Reads | Writes |
+|---|---|---|
+| macOS | text, `public.html`, `public.png` (a TIFF is converted) | text, HTML and PNG in one copy |
+| iOS | text, `public.html`, any image as PNG | text, HTML and PNG in one copy |
+| Windows | text, CF_HTML, a `PNG` format or a CF_DIB/CF_DIBV5 as PNG | text, CF_HTML, `PNG` and a CF_DIB in one copy |
+| GTK | text, `text/html` (UTF-16 converted), any image GDK reads as PNG | text, HTML and the picture in one copy |
+| Android | text, a clip's HTML text | text with HTML |
+| Web | nothing: a browser reads the clipboard only asynchronously | text, HTML and PNG as one `ClipboardItem` |
+
+Where a backend reads nothing of a kind, the general pasteboard answers with
+what the application wrote to it. A copy reaches the system clipboard as all
+the types written since `clearContents`, so another application pastes the
+richest it takes. A copy in a drawn [`UXTextView`](/compiler/api/uxkit/uxtextview/)
+writes its text and its styles as HTML, and a paste there takes HTML with its
+styles when the clipboard has it.
 
 **A drag does not use this.** A drag session carries its own fresh pasteboard,
 so dragging something never destroys what the user copied earlier. See
@@ -119,6 +141,17 @@ void writeText(u8* s)
 Shorthand for `setString(s, "public.utf8-plain-text")`. Almost everything can
 read this form, so write it alongside any richer one.
 
+### setData
+
+```c
+void setData(Data* d, u8* type)
+```
+
+Write a payload as bytes: a picture under `public.png`, say. Text and HTML given
+this way are kept as strings, so `stringForType` reads them. On the general
+pasteboard it reaches the system clipboard with the other types written since
+`clearContents`.
+
 ### stringForType
 
 ```c
@@ -135,6 +168,27 @@ u8* text(void)
 ```
 
 Shorthand for the plain-text payload.
+
+### dataForType
+
+```c
+Data* dataForType(u8* type)       // nil when absent
+```
+
+A payload as bytes. On the general pasteboard `public.html` (UTF-8) and
+`public.png` come from the system clipboard, another application's copy too,
+whatever form the platform keeps them in.
+
+### types
+
+```c
+Array<String>* types(void)
+```
+
+The types on offer, richest first where the system clipboard's are concerned:
+for the general pasteboard its `public.html`, `public.png` and plain text, then
+types of the application's own written since; for another pasteboard, what was
+written to it.
 
 ### hasType
 
@@ -163,8 +217,8 @@ i32 typeCount(void)
 u8* typeAt(i32 i)
 ```
 
-Enumerate what is on offer, for a paste-special menu or for debugging what a
-copy wrote.
+Enumerate the types written to this pasteboard, for a paste-special menu or for
+debugging what a copy wrote. `types` lists the system clipboard's as well.
 
 ### clearContents
 
@@ -212,11 +266,11 @@ drag pasteboard is separate: clipboard types=0  drag types=1
 The program is `website/site/examples/uxkit/pasteboard.xc`. The `doc-examples`
 gate compiles it, and the output above is what it prints.
 
-## Data is string-typed
+## A private board
 
-Payloads are strings: text, serialized forms, URLs. Raw bytes are not supported
-yet, so binary content needs an encoding you choose (and a type name that says
-so).
+A board put in the clipboard's place with `setGeneral` carries every type
+written to it. The native text controls' cut, copy and paste reach only its
+plain text.
 
 ## See also
 

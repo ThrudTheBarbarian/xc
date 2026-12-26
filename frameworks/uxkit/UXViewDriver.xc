@@ -73,6 +73,10 @@ enum UXKind = {UXKindBox = 0, UXKindView = 1, UXKindButton = 2, UXKindField = 3,
 // toolkit code in the resize loop; GEM/Win32 ignore it.  Default 0 = pinned top-left, fixed size.
 // Combine the edges a view stays glued to with the dimensions it may stretch.
 // Spelling in a native text view (textViewSetSpelling, textViewSpellCommand).
+// The system clipboard's kinds (clipboardKinds, clipboardRead, clipboardWriteAdd), as bits.
+#define UX_CLIP_TEXT 1  // plain text, UTF-8
+#define UX_CLIP_HTML 2  // HTML, UTF-8
+#define UX_CLIP_PNG 4   // a picture, as PNG
 #define UX_SPELL_TYPING 1     // misspelled words marked as the user types
 #define UX_SPELL_GRAMMAR 2    // ...and grammar, where the platform checks it
 #define UX_SPELL_CHECK_NOW 1  // command: mark every misspelling now
@@ -751,6 +755,18 @@ protocol UXViewDriver
     optional void clipboardPrivateSetText(u8 * s);
     optional u8* clipboardPrivateText(void);
     optional i32 clipboardPrivateChangeCount(void);
+    // The system clipboard's other kinds (UXPasteboard.types, dataForType, setData): UX_CLIP_TEXT,
+    // UX_CLIP_HTML and UX_CLIP_PNG.  clipboardKinds: the kinds it holds now, as bits.  clipboardRead: one
+    // kind's bytes into out (at most cap of them), answering how many it has (more than cap: ask again
+    // with room) or -1 for none; HTML is UTF-8 and a picture PNG, whatever the platform keeps.  A write
+    // of several kinds at once (one copy offering each): clipboardWriteBegin, clipboardWriteAdd per kind,
+    // then clipboardWriteEnd, which replaces what the clipboard held.  A backend without these has only
+    // plain text (clipboardSetText, clipboardText).
+    optional i32 clipboardKinds(void);
+    optional i32 clipboardRead(i32 kind, u8 * out, i32 cap);
+    optional bool clipboardWriteBegin(void);
+    optional void clipboardWriteAdd(i32 kind, u8 * bytes, i32 n);
+    optional bool clipboardWriteEnd(void);
     // The same, the window sliding to it where the platform animates a resize (AppKit).  Optional: without
     // it UXWindow.setFrameAnimated is setFrame.
     optional bool windowSetFrameAnimated(i32 handle, i32 x, i32 y, i32 w, i32 h);

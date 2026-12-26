@@ -1799,6 +1799,26 @@
   // come here (uxClipText).  A password is never copied, and an input that is read-only or a view that
   // is not editable is not changed.
   let clipOn = false, clipText = null;
+  const clipWriteItems = (it) => {
+    // one copy offering each kind, where the browser takes ClipboardItem; else the text alone
+    try {
+      if (globalThis.navigator && navigator.clipboard && navigator.clipboard.write && globalThis.ClipboardItem) {
+        const parts = {};
+        if (it.text !== undefined) parts['text/plain'] = new Blob([it.text], { type: 'text/plain' });
+        if (it.html !== undefined) parts['text/html'] = new Blob([it.html], { type: 'text/html' });
+        if (it.png) parts['image/png'] = new Blob([it.png], { type: 'image/png' });
+        navigator.clipboard.write([new ClipboardItem(parts)]).catch(() => {
+          if (it.text !== undefined) navigator.clipboard.writeText(it.text).catch(() => {});
+        });
+        return 1;
+      }
+      if (it.text !== undefined && globalThis.navigator && navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(it.text).catch(() => {});
+        return 1;
+      }
+    } catch (e) {}
+    return 0;
+  };
   const clipSent = [];
   globalThis.uxClipSent = clipSent; // what went to the worker, for a test to read
   const clipSend = (t) => {
@@ -1836,10 +1856,20 @@
   // For a test (ux_web_test_clip): the user's copy (op 0), cut (1) or paste (2) at the focused input or
   // text view, as a ClipboardEvent; what the browser itself does with one nothing took is played against
   // testSysClip, a stand-in for the browser's clipboard (which a page reads only asynchronously, and with
-  // leave).  Op 3 sets it, 4 reads it into the request's buffer (-1: empty).
+  // leave).  Op 3 sets it, 4 reads it into the request's buffer (-1: empty).  Ops 5 and 6 read the last
+  // copy of several kinds the worker sent (uxClipItems): its text and HTML, its picture's length.
   let testSysClip = null;
+  let testSysItems = null; // the last copy of several kinds the worker sent (ops 5 and 6 read it)
   const clipTest = (q) => {
     if (q.op === 3) { testSysClip = q.text; return 1; }
+    if (q.op === 5 || q.op === 6) {
+      // the last copy of several kinds: its text (5, then HTML after a NUL) or its picture's length (6)
+      if (!testSysItems) return -1;
+      if (q.op === 6) return testSysItems.png ? testSysItems.png.length : -1;
+      const enc = new TextEncoder().encode((testSysItems.text || '') + '\0' + (testSysItems.html || '')).slice(0, q.sab.byteLength);
+      new Uint8Array(q.sab).set(enc);
+      return enc.length;
+    }
     if (q.op === 4) {
       if (testSysClip === null) return -1;
       const enc = new TextEncoder().encode(testSysClip).slice(0, q.sab.byteLength);
@@ -1898,6 +1928,7 @@
     }
     else if (p && p.uxClipOn !== undefined) clipSetOn(p.uxClipOn);   // the clipboard the app's own, or not
     else if (p && p.uxClipText !== undefined) clipSetText(p.uxClipText); // the app wrote its own clipboard
+    else if (p && p.uxClipItems !== undefined) { testSysItems = p.uxClipItems; clipWriteItems(p.uxClipItems); } // a copy of several kinds
     else if (p && p.uxClip !== undefined) {      // the worker's copy: a worker has no clipboard, the page does
       try { if (navigator.clipboard) navigator.clipboard.writeText(String(p.uxClip)).catch(() => {}); } catch (e) {}
     }

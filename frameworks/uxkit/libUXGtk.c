@@ -263,6 +263,236 @@ int ux_gtk_clip_count(void)
     clip_board();
     return g_clip_count;
     }
+
+/* The clipboard's other kinds (UXPasteboard.types, dataForType, setData): 1 plain text, 2 HTML (text/html,
+ * as UTF-8: a UTF-16 one, as some browsers offer, is converted), 4 a picture (any image GDK reads, saved
+ * as PNG).  Reads turn the main context until they finish (two seconds at most), as the text's does, and
+ * are kept until the clipboard changes. */
+static GBytes* g_clip_bytes = NULL;
+static int g_clip_bdone = 0;
+static int g_clip_read_kind = 0;
+static int g_clip_read_count = -1;
+static GBytes* g_clip_read = NULL;
+static void clip_turn(int* done)
+    {
+    gint64 until = g_get_monotonic_time() + 2 * G_USEC_PER_SEC;
+    while (!*done && g_get_monotonic_time() < until)
+        g_main_context_iteration(NULL, FALSE);
+    }
+static void clip_splice_done(GObject* src, GAsyncResult* res, gpointer d)
+    {
+    GOutputStream* out = G_OUTPUT_STREAM(src);
+    if (g_output_stream_splice_finish(out, res, NULL) >= 0)
+        g_clip_bytes = g_memory_output_stream_steal_as_bytes(G_MEMORY_OUTPUT_STREAM(out));
+    g_object_unref(out);
+    g_clip_bdone = 1;
+    }
+static void clip_stream_done(GObject* src, GAsyncResult* res, gpointer d)
+    {
+    GInputStream* in = gdk_clipboard_read_finish(GDK_CLIPBOARD(src), res, NULL, NULL);
+    if (!in)
+        {
+        g_clip_bdone = 1;
+        return;
+        }
+    GOutputStream* out = g_memory_output_stream_new_resizable();
+    g_output_stream_splice_async(out, in, G_OUTPUT_STREAM_SPLICE_CLOSE_SOURCE | G_OUTPUT_STREAM_SPLICE_CLOSE_TARGET,
+                                 G_PRIORITY_DEFAULT, NULL, clip_splice_done, NULL);
+    g_object_unref(in);
+    }
+/* One MIME type's bytes, or NULL.  The caller owns the result. */
+static GBytes* clip_read_mime(const char* mime)
+    {
+    GdkClipboard* cb = clip_board();
+    if (!cb || !gdk_content_formats_contain_mime_type(gdk_clipboard_get_formats(cb), mime))
+        return NULL;
+    const char* mimes[] = { mime, NULL };
+    g_clip_bytes = NULL;
+    g_clip_bdone = 0;
+    gdk_clipboard_read_async(cb, mimes, G_PRIORITY_DEFAULT, NULL, clip_stream_done, NULL);
+    clip_turn(&g_clip_bdone);
+    GBytes* b = g_clip_bdone ? g_clip_bytes : NULL;
+    g_clip_bytes = NULL;
+    return b;
+    }
+static GdkTexture* g_clip_tex = NULL;
+static int g_clip_tdone = 0;
+static void clip_texture_done(GObject* src, GAsyncResult* res, gpointer d)
+    {
+    g_clip_tex = gdk_clipboard_read_texture_finish(GDK_CLIPBOARD(src), res, NULL);
+    g_clip_tdone = 1;
+    }
+static int clip_has_picture(GdkContentFormats* f)
+    {
+    return gdk_content_formats_contain_gtype(f, GDK_TYPE_TEXTURE) || gdk_content_formats_contain_mime_type(f, "image/png") ||
+           gdk_content_formats_contain_mime_type(f, "image/jpeg") || gdk_content_formats_contain_mime_type(f, "image/tiff") ||
+           gdk_content_formats_contain_mime_type(f, "image/bmp");
+    }
+int ux_gtk_clip_kinds(void)
+    {
+    GdkClipboard* cb = clip_board();
+    if (!cb)
+        return 0;
+    GdkContentFormats* f = gdk_clipboard_get_formats(cb);
+    int k = 0;
+    if (gdk_content_formats_contain_gtype(f, G_TYPE_STRING) || gdk_content_formats_contain_mime_type(f, "text/plain;charset=utf-8") ||
+        gdk_content_formats_contain_mime_type(f, "text/plain"))
+        k |= 1;
+    if (gdk_content_formats_contain_mime_type(f, "text/html"))
+        k |= 2;
+    if (clip_has_picture(f))
+        k |= 4;
+    return k;
+    }
+static GBytes* clip_read_kind(int kind)
+    {
+    if (kind == 1)
+        {
+        const char* t = ux_gtk_clip_text();
+        return t ? g_bytes_new(t, strlen(t)) : NULL;
+        }
+    if (kind == 2)
+        {
+        GBytes* b = clip_read_mime("text/html");
+        gsize n = 0;
+        const unsigned char* p = b ? g_bytes_get_data(b, &n) : NULL;
+        if (p && n >= 2 && ((p[0] == 0xFF && p[1] == 0xFE) || (p[0] == 0xFE && p[1] == 0xFF)))
+            {
+            gsize got = 0;
+            char* u = g_convert((const char*)p, (gssize)n, "UTF-8", "UTF-16", NULL, &got, NULL);
+            g_bytes_unref(b);
+            b = u ? g_bytes_new_take(u, got) : NULL;
+            }
+        return b;
+        }
+    if (kind == 4)
+        {
+        GdkClipboard* cb = clip_board();
+        if (!cb || !clip_has_picture(gdk_clipboard_get_formats(cb)))
+            return NULL;
+        g_clip_tex = NULL;
+        g_clip_tdone = 0;
+        gdk_clipboard_read_texture_async(cb, NULL, clip_texture_done, NULL);
+        clip_turn(&g_clip_tdone);
+        GdkTexture* t = g_clip_tdone ? g_clip_tex : NULL;
+        g_clip_tex = NULL;
+        if (!t)
+            return NULL;
+        GBytes* png = gdk_texture_save_to_png_bytes(t);
+        g_object_unref(t);
+        return png;
+        }
+    return NULL;
+    }
+int ux_gtk_clip_read(int kind, unsigned char* out, int cap)
+    {
+    int cc = ux_gtk_clip_count();
+    if (g_clip_read_kind != kind || g_clip_read_count != cc)
+        {
+        if (g_clip_read)
+            g_bytes_unref(g_clip_read);
+        g_clip_read = clip_read_kind(kind);
+        g_clip_read_kind = kind;
+        g_clip_read_count = cc;
+        }
+    if (!g_clip_read)
+        return -1;
+    gsize n = 0;
+    const void* p = g_bytes_get_data(g_clip_read, &n);
+    if (out && cap > 0 && n > 0)
+        memcpy(out, p, n < (gsize)cap ? n : (gsize)cap);
+    return (int)n;
+    }
+/* A write of several kinds at once: one content provider offering each (a picture as a texture, which GDK
+ * offers in every image format it writes, PNG among them). */
+static char* g_clip_w_text = NULL;
+static GBytes* g_clip_w_html = NULL;
+static GBytes* g_clip_w_png = NULL;
+static int g_clip_writing = 0;
+int ux_gtk_clip_write_begin(void)
+    {
+    free(g_clip_w_text);
+    g_clip_w_text = NULL;
+    if (g_clip_w_html)
+        g_bytes_unref(g_clip_w_html);
+    if (g_clip_w_png)
+        g_bytes_unref(g_clip_w_png);
+    g_clip_w_html = g_clip_w_png = NULL;
+    g_clip_writing = 1;
+    return 1;
+    }
+void ux_gtk_clip_write_add(int kind, const unsigned char* b, int n)
+    {
+    if (!g_clip_writing || n < 0)
+        return;
+    if (kind == 1)
+        {
+        free(g_clip_w_text);
+        g_clip_w_text = malloc((size_t)n + 1);
+        memcpy(g_clip_w_text, b, (size_t)n);
+        g_clip_w_text[n] = 0;
+        }
+    else if (kind == 2)
+        g_clip_w_html = g_bytes_new(b, (gsize)n);
+    else if (kind == 4)
+        g_clip_w_png = g_bytes_new(b, (gsize)n);
+    }
+int ux_gtk_clip_write_end(void)
+    {
+    GdkClipboard* cb = clip_board();
+    if (!g_clip_writing || !cb)
+        return 0;
+    g_clip_writing = 0;
+    GdkContentProvider* parts[3];
+    int np = 0;
+    if (g_clip_w_png)
+        {
+        GdkTexture* t = gdk_texture_new_from_bytes(g_clip_w_png, NULL);
+        if (t)
+            {
+            parts[np++] = gdk_content_provider_new_typed(GDK_TYPE_TEXTURE, t);
+            g_object_unref(t);
+            }
+        }
+    if (g_clip_w_html)
+        parts[np++] = gdk_content_provider_new_for_bytes("text/html", g_clip_w_html);
+    if (g_clip_w_text)
+        parts[np++] = gdk_content_provider_new_typed(G_TYPE_STRING, g_clip_w_text);
+    GdkContentProvider* all = gdk_content_provider_new_union(parts, (gsize)np);
+    int ok = gdk_clipboard_set_content(cb, all) ? 1 : 0;
+    g_object_unref(all);
+    return ok;
+    }
+/* For tests, another app's copy: HTML with its text; a picture of w x h ARGB pixels as a texture.  And the
+ * length of what the clipboard holds of a MIME type (-1 none). */
+void ux_gtk_test_clip_html(const char* html, const char* text)
+    {
+    GdkClipboard* cb = clip_board();
+    GdkContentProvider* parts[2];
+    GBytes* h = g_bytes_new(html, strlen(html));
+    parts[0] = gdk_content_provider_new_for_bytes("text/html", h);
+    parts[1] = gdk_content_provider_new_typed(G_TYPE_STRING, text);
+    GdkContentProvider* all = gdk_content_provider_new_union(parts, 2);
+    gdk_clipboard_set_content(cb, all);
+    g_object_unref(all);
+    g_bytes_unref(h);
+    }
+void ux_gtk_test_clip_picture(int w, int h, const unsigned int* argb)
+    {
+    GBytes* b = g_bytes_new(argb, (gsize)w * (gsize)h * 4);
+    GdkTexture* t = gdk_memory_texture_new(w, h, GDK_MEMORY_B8G8R8A8, b, (gsize)w * 4);
+    gdk_clipboard_set_texture(clip_board(), t);
+    g_object_unref(t);
+    g_bytes_unref(b);
+    }
+int ux_gtk_test_clip_length(const char* mime)
+    {
+    GBytes* b = clip_read_mime(mime);
+    int n = b ? (int)g_bytes_get_size(b) : -1;
+    if (b)
+        g_bytes_unref(b);
+    return n;
+    }
 /* A clipboard of the app's own (UXPasteboard.setGeneral with a private board): while g_priv_on, a field's
  * GtkText and a text view's GtkTextView cut, copy and paste through g_priv_text -- their copy-clipboard,
  * cut-clipboard and paste-clipboard signals, which their keys, their context menus' clipboard actions and

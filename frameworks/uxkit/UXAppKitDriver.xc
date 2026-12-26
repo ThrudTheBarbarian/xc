@@ -1153,6 +1153,11 @@ i32 ux_ak_window_set_frame_animated(i32 handle, i32 x, i32 y, i32 w, i32 h);
 i32 ux_ak_clip_set(u8* s);
 u8* ux_ak_clip_text(void);
 i32 ux_ak_clip_count(void);
+i32 ux_ak_clip_kinds(void);            // the clipboard's kinds, UX_CLIP_* bits
+i32 ux_ak_clip_read(i32 kind, u8* out, i32 cap);
+i32 ux_ak_clip_write_begin(void);
+void ux_ak_clip_write_add(i32 kind, u8* b, i32 n);
+i32 ux_ak_clip_write_end(void);
 i32 ux_ak_clip_private(i32 on);        // a private NSPasteboard for native text views' cut, copy, paste
 void ux_ak_clip_private_set(u8* s);
 u8* ux_ak_clip_private_text(void);
@@ -2588,6 +2593,27 @@ class UXAppKitDriver : Object<UXViewDriver>
     i32 clipboardChangeCount(void)
         {
         return ux_ak_clip_count();
+        }
+    // its HTML and pictures too (public.html; public.png, a TIFF converted), and a copy of several kinds
+    i32 clipboardKinds(void)
+        {
+        return ux_ak_clip_kinds();
+        }
+    i32 clipboardRead(i32 kind, u8* out, i32 cap)
+        {
+        return ux_ak_clip_read(kind, out, cap);
+        }
+    bool clipboardWriteBegin(void)
+        {
+        return ux_ak_clip_write_begin() != (i32)0;
+        }
+    void clipboardWriteAdd(i32 kind, u8* bytes, i32 n)
+        {
+        ux_ak_clip_write_add(kind, bytes, n);
+        }
+    bool clipboardWriteEnd(void)
+        {
+        return ux_ak_clip_write_end() != (i32)0;
         }
     // a clipboard of the app's own (UXPasteboard.setGeneral): every NSTextView (a field's editor too)
     // cuts, copies and pastes through a private NSPasteboard while it is on

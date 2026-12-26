@@ -9835,6 +9835,38 @@ int ux_ak_test_responder_action(int handle, const char* sel)
         return 0;
     return [NSApp sendAction:s to:r from:nil] ? 1 : 0;
     }
+/* For tests, another app's copy: HTML with its plain text; a picture of w x h ARGB pixels as a TIFF (as
+ * Preview and most apps copy one). */
+void ux_ak_test_pasteboard_html(const char* html, const char* text)
+    {
+    NSPasteboard* pb = [NSPasteboard generalPasteboard];
+    [pb clearContents];
+    [pb setString:ak_ns(html) forType:NSPasteboardTypeHTML];
+    [pb setString:ak_ns(text) forType:NSPasteboardTypeString];
+    }
+void ux_ak_test_pasteboard_picture(int w, int h, const unsigned int* argb)
+    {
+    NSBitmapImageRep* r = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:w pixelsHigh:h bitsPerSample:8
+                                                             samplesPerPixel:4 hasAlpha:YES isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace
+                                                                 bytesPerRow:w * 4 bitsPerPixel:32];
+    unsigned char* p = [r bitmapData];
+    for (int i = 0; i < w * h; i++)
+        {
+        p[i * 4] = (argb[i] >> 16) & 255;
+        p[i * 4 + 1] = (argb[i] >> 8) & 255;
+        p[i * 4 + 2] = argb[i] & 255;
+        p[i * 4 + 3] = (argb[i] >> 24) & 255;
+        }
+    NSPasteboard* pb = [NSPasteboard generalPasteboard];
+    [pb clearContents];
+    [pb setData:[r TIFFRepresentation] forType:NSPasteboardTypeTIFF];
+    }
+/* For tests: the length of what the general pasteboard holds as type (a UTI), -1 for none. */
+int ux_ak_test_pasteboard_length(const char* uti)
+    {
+    NSData* d = [[NSPasteboard generalPasteboard] dataForType:ak_ns(uti)];
+    return d ? (int)[d length] : -1;
+    }
 /* For tests: the general pasteboard's text set. */
 void ux_ak_test_pasteboard_set(const char* s)
     {
@@ -10566,6 +10598,83 @@ const char* ux_ak_clip_text(void)
 int ux_ak_clip_count(void)
     {
     return (int)[[NSPasteboard generalPasteboard] changeCount];
+    }
+
+/* The clipboard's other kinds (UXPasteboard.types, dataForType, setData): 1 plain text, 2 HTML (UTF-8),
+ * 4 a picture (PNG; a TIFF, as many apps copy one, is converted).  A read is kept until the clipboard
+ * changes, so asking again with room for it all costs nothing. */
+static NSData* g_clip_read = nil;
+static int g_clip_read_kind = 0;
+static NSInteger g_clip_read_count = -1;
+static NSData* ak_clip_png(NSPasteboard* pb)
+    {
+    NSData* d = [pb dataForType:NSPasteboardTypePNG];
+    if (d)
+        return d;
+    NSData* t = [pb dataForType:NSPasteboardTypeTIFF];
+    NSBitmapImageRep* r = t ? [NSBitmapImageRep imageRepWithData:t] : nil;
+    return r ? [r representationUsingType:NSBitmapImageFileTypePNG properties:@{}] : nil;
+    }
+int ux_ak_clip_kinds(void)
+    {
+    NSArray* t = [[NSPasteboard generalPasteboard] types];
+    int k = 0;
+    if ([t containsObject:NSPasteboardTypeString])
+        k |= 1;
+    if ([t containsObject:NSPasteboardTypeHTML])
+        k |= 2;
+    if ([t containsObject:NSPasteboardTypePNG] || [t containsObject:NSPasteboardTypeTIFF])
+        k |= 4;
+    return k;
+    }
+int ux_ak_clip_read(int kind, unsigned char* out, int cap)
+    {
+    NSPasteboard* pb = [NSPasteboard generalPasteboard];
+    NSInteger cc = [pb changeCount];
+    if (g_clip_read_kind != kind || g_clip_read_count != cc)
+        {
+        NSData* d = nil;
+        if (kind == 1)
+            d = [[pb stringForType:NSPasteboardTypeString] dataUsingEncoding:NSUTF8StringEncoding];
+        else if (kind == 2)
+            d = [[pb stringForType:NSPasteboardTypeHTML] dataUsingEncoding:NSUTF8StringEncoding];
+        else if (kind == 4)
+            d = ak_clip_png(pb);
+        g_clip_read = d;
+        g_clip_read_kind = kind;
+        g_clip_read_count = cc;
+        }
+    if (!g_clip_read)
+        return -1;
+    int n = (int)[g_clip_read length];
+    if (out && cap > 0 && n > 0)
+        memcpy(out, [g_clip_read bytes], (size_t)(n < cap ? n : cap));
+    return n;
+    }
+/* A write of several kinds at once: one pasteboard item offering each, so another app takes the richest. */
+static NSMutableDictionary* g_clip_write = nil;
+int ux_ak_clip_write_begin(void)
+    {
+    g_clip_write = [NSMutableDictionary new];
+    return 1;
+    }
+void ux_ak_clip_write_add(int kind, const unsigned char* b, int n)
+    {
+    NSString* type = kind == 1 ? NSPasteboardTypeString : kind == 2 ? NSPasteboardTypeHTML : kind == 4 ? NSPasteboardTypePNG : nil;
+    if (type && g_clip_write && n >= 0)
+        g_clip_write[type] = [NSData dataWithBytes:b length:(NSUInteger)n];
+    }
+int ux_ak_clip_write_end(void)
+    {
+    if (!g_clip_write)
+        return 0;
+    NSPasteboardItem* it = [[NSPasteboardItem alloc] init];
+    for (NSString* type in g_clip_write)
+        [it setData:g_clip_write[type] forType:type];
+    g_clip_write = nil;
+    NSPasteboard* pb = [NSPasteboard generalPasteboard];
+    [pb clearContents];
+    return [pb writeObjects:@[ it ]] ? 1 : 0;
     }
 
 /* A clipboard of the app's own (UXPasteboard.setGeneral with a private board): while it is on, every

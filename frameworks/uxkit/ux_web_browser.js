@@ -141,6 +141,26 @@
     if (globalThis.uxPage && globalThis.uxPage.htmlView) return globalThis.uxPage.htmlView(q);
     return -1;
   };
+  const clipWriteItems = (it) => {
+    // one copy offering each kind, where the browser takes ClipboardItem; else the text alone
+    try {
+      if (globalThis.navigator && navigator.clipboard && navigator.clipboard.write && globalThis.ClipboardItem) {
+        const parts = {};
+        if (it.text !== undefined) parts['text/plain'] = new Blob([it.text], { type: 'text/plain' });
+        if (it.html !== undefined) parts['text/html'] = new Blob([it.html], { type: 'text/html' });
+        if (it.png) parts['image/png'] = new Blob([it.png], { type: 'image/png' });
+        navigator.clipboard.write([new ClipboardItem(parts)]).catch(() => {
+          if (it.text !== undefined) navigator.clipboard.writeText(it.text).catch(() => {});
+        });
+        return 1;
+      }
+      if (it.text !== undefined && globalThis.navigator && navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(it.text).catch(() => {});
+        return 1;
+      }
+    } catch (e) {}
+    return 0;
+  };
   const cstr = (p) => {
     const m = U8(); let e = p >>> 0;
     while (m[e]) e++;
@@ -402,8 +422,20 @@
     // writes it).  The browser reads the clipboard only asynchronously, with leave, so a paste reads the
     // app's own pasteboard; a copy reaches other apps.  While the clipboard is the app's own
     // (ux_web_clip_private), the text goes to the page's store instead, for its inputs' paste.
+    // A copy of several kinds (UXPasteboard's types beside its text): text and HTML as UTF-8, a picture
+    // as PNG bytes.  Written by the page (a worker has no clipboard).  The browser reads the clipboard
+    // only asynchronously, so nothing comes back the other way: a paste reads the app's own pasteboard.
+    ux_web_clip_items: (tp, hp, pp, pn) => {
+      const it = {};
+      if (tp) it.text = ustr(tp);
+      if (hp) it.html = ustr(hp);
+      if (pp && pn > 0) it.png = U8().slice(pp >>> 0, (pp >>> 0) + pn);
+      (globalThis.uxClipItemsSent || (globalThis.uxClipItemsSent = [])).push(it); // for a test to read
+      if (globalThis.xccPost && globalThis.xccRequest) { globalThis.xccPost({ uxClipItems: it }); return 1; }
+      return clipWriteItems(it);
+    },
     ux_web_clip_set: (p) => {
-      const t = cstr(p);
+      const t = ustr(p); // UTF-8: cstr's latin1 sent every non-ASCII character as two or three
       if (clipPriv) {
         if (globalThis.xccPost && globalThis.xccRequest) globalThis.xccPost({ uxClipText: t });
         else if (globalThis.uxPage && globalThis.uxPage.clipText) globalThis.uxPage.clipText(t);
@@ -630,10 +662,10 @@
     ux_web_test_clip: (op, p, out, cap) => {
       const q = { op };
       if (op === 3) q.text = cstr(p);
-      if (op === 4) q.sab = tvBuf(Math.max(cap - 1, 1));
+      if (op === 4 || op === 5) q.sab = tvBuf(Math.max(cap - 1, 1));
       const n = (globalThis.xccRequest && globalThis.xccPost) ? globalThis.xccRequest('uxClipTest', q)
               : (globalThis.uxPage && globalThis.uxPage.clipTest) ? globalThis.uxPage.clipTest(q) : -1;
-      if (op === 4 && n >= 0) {
+      if ((op === 4 || op === 5) && n >= 0) {
         const m = U8();
         m.set(new Uint8Array(q.sab).slice(0, n), out >>> 0);
         m[(out >>> 0) + n] = 0;

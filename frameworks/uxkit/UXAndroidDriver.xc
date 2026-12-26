@@ -903,6 +903,11 @@ class UXAndroidFileSink : UXFileSink
 i32 ux_and_clip_set(u8* s);
 u8* ux_and_clip_text(void);
 i32 ux_and_clip_count(void);
+i32 ux_and_clip_kinds(void);       // the clipboard's kinds, UX_CLIP_* bits (text, HTML)
+i32 ux_and_clip_read(i32 kind, u8* out, i32 cap);
+i32 ux_and_clip_write_begin(void);
+void ux_and_clip_write_add(i32 kind, u8* b, i32 n);
+i32 ux_and_clip_write_end(void);
 i32 ux_and_clip_private(i32 on);  // the bridge's store for the fields' and text views' cut, copy, paste
 void ux_and_clip_private_set(u8* s);
 u8* ux_and_clip_private_text(void);
@@ -939,6 +944,27 @@ class UXAndroidDriver : Object<UXViewDriver>
     i32 clipboardChangeCount(void)
         {
         return ux_and_clip_count();
+        }
+    // its HTML too (a ClipData item's htmlText), and a copy of text with HTML; no pictures here
+    i32 clipboardKinds(void)
+        {
+        return ux_and_clip_kinds();
+        }
+    i32 clipboardRead(i32 kind, u8* out, i32 cap)
+        {
+        return ux_and_clip_read(kind, out, cap);
+        }
+    bool clipboardWriteBegin(void)
+        {
+        return ux_and_clip_write_begin() != (i32)0;
+        }
+    void clipboardWriteAdd(i32 kind, u8* bytes, i32 n)
+        {
+        ux_and_clip_write_add(kind, bytes, n);
+        }
+    bool clipboardWriteEnd(void)
+        {
+        return ux_and_clip_write_end() != (i32)0;
         }
     // a clipboard of the app's own (UXPasteboard.setGeneral): the fields' and text views' own Cut, Copy
     // and Paste go through the bridge's store while it is on
