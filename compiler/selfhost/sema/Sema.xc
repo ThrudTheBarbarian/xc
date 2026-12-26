@@ -1917,6 +1917,29 @@ class Sema
         checkCloaked();
         checkRetainCycles(program);
         checkSecrets(program);
+        markLibraryReceivers(program);
+        }
+
+    // A library (or an object): a client may hold a class it declares by
+    // value and call its methods on that instance, which has no header, so
+    // none of those methods may retain `self` on entry, whatever this unit's
+    // own calls showed (#1942). As the reference.
+    void markLibraryReceivers(Node* program)
+        {
+        if (!_vt._libraryBuild)
+            return;
+        for (u32 i = (u32)0; i < program.kidCount(); i = i + (u32)1)
+            {
+            Node* c = program.kid(i);
+            if (c == (Node*)0 || c.kind() != (u16)nkClassDecl || c.hasFlag((u32)NF_EXTERNAL))
+                continue;
+            for (u32 j = (u32)0; j < c.kidCount(); j = j + (u32)1)
+                {
+                Node* m = c.kid(j);
+                if (m != (Node*)0 && m.kind() == (u16)nkMethodDecl && !m.hasFlag((u32)NF_STATIC))
+                    m.setStackRecv();
+                }
+            }
         }
 
     // ── retain cycles ───────────────────────────────────────────────────

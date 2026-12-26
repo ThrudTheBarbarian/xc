@@ -617,6 +617,19 @@
     [self computeMaxCallDepths];
     [self inferCloakSafety:program];
     [self checkSecrets:program];
+    // A library (or an object): a client may hold a class it declares by
+    // value and call its methods on that instance, which has no header, so
+    // none of those methods may retain `self` on entry, whatever this unit's
+    // own calls showed (#1942). As the port.
+    if (self.libraryBuild)
+        for (XTASTNode* d in program.declarations)
+            {
+            if (![d isKindOfClass:[XTClassDeclNode class]] || ((XTClassDeclNode*)d).isExternal)
+                continue;
+            for (XTMethodDeclNode* m in ((XTClassDeclNode*)d).methods)
+                if (!m.isStatic)
+                    m.hasNonHeapReceiver = YES;
+            }
     }
 
 /****************************************************************************\

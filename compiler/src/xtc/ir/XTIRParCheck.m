@@ -4554,7 +4554,17 @@ static void narrowSubstAll(XTIRFunction* g, XTIRValueId from, XTIRValueId to)
         // A tensor expression's kernel that no GPU can run (it calls Math.tan,
         // which is outside the program) runs on the CPU, unannounced.
         if (why && [decl.parFreshTensors containsObject:@"*"])
+            {
+            // Its CPU threads still cut the work into chunks: a kernel writing
+            // f4 elements needs the parity its chunks start on, or two threads
+            // could write the halves of one byte.
+            NSString* scatter = nil;
+            NSMutableArray<NSString*>* guards = [NSMutableArray array];
+            c.freshTensors = decl.parFreshTensors;
+            if (![c dependenceIn:f ivarNames:[c ivarNamesOf:decl in:classDecls] scatter:&scatter guards:guards] && gParF4Pair >= 0)
+                gParPairs[cls] = @(gParF4Pair);
             continue;
+            }
         if (!why)
             {
             // §4: the work items must not touch each other's data.

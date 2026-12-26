@@ -577,7 +577,20 @@ class ParMMScan
             // CPU, unannounced. As the reference.
             Set* tfr = Node.parFresh(cls);
             if (why != (String*)0 && tfr != (Set*)0 && tfr.contains((Hashable*)String.withCString("*")))
+                {
+                // Its CPU threads still cut the work into chunks: a kernel
+                // writing f4 elements needs the parity its chunks start on,
+                // or two threads could write the halves of one byte (under
+                // --foundation-lib, where the FloatPack routines it calls are
+                // the library's and keep it off the GPU).
+                _parScatter = (String*)0;
+                _parGuardList = new Array();
+                _parFreshNow = tfr;
+                if (parDependence(f, parIvarNames(cls)) == (String*)0 && _parF4Pair >= (i32)0)
+                    _parPairs.set((Hashable*)cls, (Object*)Number.with((u32)_parF4Pair));
+                _parGuardList = (Array*)0;
                 continue;
+                }
             if (why == (String*)0)
                 {
                 // §4: the work items must not touch each other's data.

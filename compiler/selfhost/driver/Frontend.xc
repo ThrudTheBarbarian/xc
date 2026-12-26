@@ -86,6 +86,7 @@ class FeOptions
     bool _parAutoDemoted; // …and par-check then demoted every block it made: the unit is parsed once more without the runtime (#1709)
     bool _tensorImport;  // the unit uses a tensor type: TensorStorage.xc is imported
     bool _secretImport;  // the unit declares a secret: Memory.xc is imported (#1605)
+    bool _foundationLib; // --foundation-lib: an xc program takes the standard library from libRuntimeSupport (#566)
     bool _classArenaImport; // m68k: the unit takes `&arr[i]`, so ClassArena.xc is imported (#636)
     bool _parMatmul;     // a grid block may be a matrix product: PAR_MATMUL is 1
     Array* _tensorKernels; // the kernels of its tensor expressions (signatures), sema's ask
@@ -703,6 +704,14 @@ class FeOptions
         {
         _tensorImport = b;
         }
+    bool foundationLib(void)
+        {
+        return _foundationLib;
+        }
+    void setFoundationLib(bool b)
+        {
+        _foundationLib = b;
+        }
     bool secretImport(void)
         {
         return _secretImport;
@@ -1144,6 +1153,7 @@ class FeOptions
         // How many of the imports are XTC libraries (they carry an interface).
         // A C library read from DWARF does not count: nothing in it dispatches.
         u32 xtcImports = (u32)0;
+        u32 foundationImports = (u32)0;
         Array* xtcLibs = new Array();   // their paths, in import order (shareStdState)
         Array* abiLibs = new Array();   // the xc LIBRARIES among them (not bare interfaces) (#1572)
         Array* abiIds = new Array();    // …and each one's class-layout id, "" for none
@@ -1241,6 +1251,14 @@ class FeOptions
                 else
                     {
                     xtcImports = xtcImports + (u32)1;
+                    // The standard library taken from libRuntimeSupport
+                    // (--foundation-lib, #566) does not switch the class-name
+                    // table on: as from source, it is emitted only when the
+                    // program asks for class names (a call of its own, or
+                    // Coder.xc imported).
+                    if (o.foundationLib() && o.runtimeLibFile() != (String*)0
+                        && IRDbg.canonicalPath(mp).equals(IRDbg.canonicalPath(o.runtimeLibFile())))
+                        foundationImports = foundationImports + (u32)1;
                     xtcLibs.add((Object*)mp);
                     if (!mp.hasSuffix(String.withCString(".xtc.iface")))
                         {
@@ -1513,7 +1531,7 @@ class FeOptions
         // Runtime class names (className / newInstanceOfClass): the
         // per-module tables, before sema like the helpers above. True when a
         // call to either method would change them (see after sema).
-        bool namesSwitch = injectClassNames(program, o, importedIfaces, xtcImports);
+        bool namesSwitch = injectClassNames(program, o, importedIfaces, xtcImports - foundationImports);
         // The class-layout check between a library and its clients (#1572).
         if (!injectClassAbi(program, o, abiLibs, abiIds))
             {
@@ -1649,7 +1667,12 @@ class FeOptions
         // Object.newInstanceOfClass(), or a format holding `%@`. This pass was
         // built without them, so start again with them; the first pass's
         // diagnostics are dropped with it.
-        bool wantNames = namesSwitch && sema.usesClassNames() && !o.classNames();
+        // …or, with the standard library from libRuntimeSupport (#566), when
+        // the program imports Coder.xc: the library's Coder makes the
+        // program's classes by name, as the program's own copy would.
+        bool libCoder = o.foundationLib() && pp.requestedProvided() != (Set*)0
+                        && pp.requestedProvided().contains((Hashable*)String.withCString("Coder.xc"));
+        bool wantNames = namesSwitch && (sema.usesClassNames() || libCoder) && !o.classNames();
         bool wantAt = sema.usesAtFormat() && !o.atFormat();
         // A small float's operations call FloatPack's routines (and
         // FloatPackKinds' for a pack that is not ieee): imported at the end of
@@ -2293,6 +2316,17 @@ class FeOptions
         // …and those that write through a pointer argument only at the
         // element an index argument names (#1774), on the same terms.
         IfaceWrite.setOwnIdx(o.emitIface() && o.emitLib() && o.abiId() != (String*)0 && pureRow ? lower.ownIdxFns() : (Map*)0);
+        // libRuntimeSupport (#566): its provided files' C prototypes go into
+        // the interface too, for the files a client compiles itself.
+        Set* protoFiles = (Set*)0;
+        if (o.emitIface() && o.runtimeMembers() != (Array*)0 && o.runtimeAllStd())
+            {
+            protoFiles = new Set();
+            Array* pf = pp.providedFiles();
+            for (u32 k = (u32)0; k < pf.count(); k = k + (u32)1)
+                protoFiles.add((Hashable*)pf.get(k));
+            }
+        IfaceWrite.setProtoFiles(protoFiles);
         if (o.emitIface())
             {
             String* j = IfaceWrite.jsonWithState(program, sema.vtable(), pp.ambientFiles(), cImports,
@@ -2339,7 +2373,7 @@ class FeOptions
             // clients see only when they import the file or reach the
             // declaration through one they see (#1674).
             if (o.emitLib() && o.runtimeMembers() == (Array*)0 && pv.count() > (u32)0)
-                j = IfaceWrite.withStdDecls(j, stdDeclFiles(program, pp));
+                j = IfaceWrite.withStdDecls(j, stdDeclFiles(program, pp, true));
             if (o.runtimeMembers() != (Array*)0)
                 {
                 // …and the root file itself, which no #import named.
@@ -2357,6 +2391,11 @@ class FeOptions
                     pv.sort();
                     }
                 j = IfaceWrite.withProvides(j, pv);
+                // libRuntimeSupport, which provides the whole standard library
+                // (#566): which file made each declaration, so a program sees
+                // those of the files it imports, as from source (#1674).
+                if (o.runtimeAllStd())
+                    j = IfaceWrite.withStdDecls(j, stdDeclFiles(program, pp, false));
                 // …and its files for plugin hosts and their plugins, with the
                 // classes they declare, whose slots only such a unit adopts (#1853).
                 if (sharedState != (String*)0)
@@ -3250,7 +3289,10 @@ bool injectClassNames(Node* program, FeOptions* o, Array* ifaces, u32 xtcImports
         Node* d = program.kid(i);
         if (d.kind() == (u16)nkClassDecl)
             {
-            if (d.hasFlag((u32)NF_EXTERNAL) || d.isCategory() || !d.name().equals(String.withCString("Object")))
+            // Object from libRuntimeSupport's interface counts too (#566,
+            // --foundation-lib): the program's classes still need their names.
+            if ((d.hasFlag((u32)NF_EXTERNAL) && !o.foundationLib()) || d.isCategory()
+                || !d.name().equals(String.withCString("Object")))
                 continue;
             for (u32 j = (u32)0; j < d.kidCount(); j = j + (u32)1)
                 {
@@ -3418,6 +3460,11 @@ bool injectClassNames(Node* program, FeOptions* o, Array* ifaces, u32 xtcImports
             }
         src.appendCString("return (String*)0;\n}\n");
         }
+    // A program taking the standard library from libRuntimeSupport (#566):
+    // the library's newInstanceOfClass asks this root first, so its Coder
+    // finds the program's classes. A load-time constructor.
+    if (emit && o.foundationLib() && !m68k)
+        src.appendCString("void _xtc_class_root_init(void)\n{\n_xtc_set_class_root(&_xtc_class_new);\n}\n");
     bool switchable = !emit;
     if (src.byteLength() == (u32)0)
         return switchable;
@@ -3447,7 +3494,13 @@ bool injectClassNames(Node* program, FeOptions* o, Array* ifaces, u32 xtcImports
         }
     o.setClassTable(table);
     for (u32 i = (u32)0; i < synth.kidCount(); i = i + (u32)1)
-        program.add(synth.kid(i));
+        {
+        Node* d = synth.kid(i);
+        if (d.kind() == (u16)nkFunctionDecl && d.name() != (String*)0
+            && d.name().equals(String.withCString("_xtc_class_root_init")))
+            d.addFlag((u32)NF_MODINIT);
+        program.add(d);
+        }
     return switchable;
     }
 
@@ -4034,7 +4087,11 @@ String* stdStateHashOf(Array* names, Array* dirs)
 // name -> file (#1674): its classes, protocols, functions, structs, typedefs
 // and enums, by the file each was declared in. (Its globals are no client's
 // declarations.)
-Map* stdDeclFiles(Node* program, Preprocessor* pp)
+// libRuntimeSupport's (`withFunctions` false, #566) leaves its free
+// functions out: they stay in every client's scope, as the compiler calls
+// some of them itself (parRegisterGlobals, from a C program's stub too),
+// and a program's own functions do not clash with them as its classes do.
+Map* stdDeclFiles(Node* program, Preprocessor* pp, bool withFunctions)
 {
     Map* out = new Map();
     for (u32 i = (u32)0; program != (Node*)0 && i < program.kidCount(); i = i + (u32)1) {
@@ -4044,6 +4101,9 @@ Map* stdDeclFiles(Node* program, Preprocessor* pp)
         if (k != (u16)nkClassDecl && k != (u16)nkProtocolDecl && k != (u16)nkFunctionDecl
             && k != (u16)nkStructDecl && k != (u16)nkTypedefDecl && k != (u16)nkEnumDecl) continue;
         if (k == (u16)nkClassDecl && d.category() != (String*)0) continue;
+        // A C prototype (libRuntimeSupport's, #566) is declared by several
+        // files alike (memchr by Files.xc and Socket.xc): it stays in scope.
+        if (k == (u16)nkFunctionDecl && (!withFunctions || !IfaceWrite.hasBody(d))) continue;
         String* f = pp.runtimeFileName(d.file());
         if (f != (String*)0 && out.get((Hashable*)d.name()) == (Object*)0)
             out.set((Hashable*)d.name(), (Object*)f);
@@ -4644,6 +4704,15 @@ Preprocessor* buildPP(FeOptions* o)
             offer.add((Object*)String.withCString("Plugin.xc"));
             }
         pp.offerRuntime(offer);
+        // The standard library from libRuntimeSupport (#566): FloatPack.xc
+        // stays source, as ParSoftFloat.xc does everywhere, so a par block on
+        // the GPU has its routines' bodies to print into the kernel.
+        if (o.foundationLib())
+            {
+            Array* src = new Array();
+            src.add((Object*)String.withCString("FloatPack.xc"));
+            pp.setSourceAlso(src);
+            }
         // …and a plugin (a bundle) takes it before anything else, so it binds
         // to the copy its host binds to.
         if (o.bundle() && Frontend.sharesStdState(o.targetRow()))

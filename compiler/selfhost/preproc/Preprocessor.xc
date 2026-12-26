@@ -147,6 +147,7 @@ class IfFrame
     Set* _carried;        // of String@ — standard-library files an imported library carries as source (its stdImports)
     Array* _lateCarried;  // of String@ — …that this library had already taken as its own (#1695)
     Set* _runtimeOffer;   // of String@ — what the target's prebuilt libRuntime provides, before it is taken
+    Set* _sourceAlso;     // of String@ — provided files this unit reads as source all the same (#566)
     bool _runtimeAllStd;  // building libRuntimeSupport (#278) or an xc library (#1695): every standard-library file is a member
     String* _runtimeName; // the prebuilt runtime library a program takes: Runtime, or RuntimeSupport
     bool _takeRuntimeFirst; // a plugin bundle: import it before anything else (#1696)
@@ -206,6 +207,7 @@ class IfFrame
         _carried = new Set();
         _lateCarried = new Array();
         _runtimeOffer = new Set();
+        _sourceAlso = new Set();
         _runtimeAllStd = false;
         _runtimeName = String.withCString("Runtime");
         _runtimeTaken = false;
@@ -789,6 +791,15 @@ class IfFrame
     void setTakeRuntimeFirst(bool b)
         {
         _takeRuntimeFirst = b;
+        }
+    // Provided files this unit compiles from source all the same (#566): a
+    // program that takes the standard library from libRuntimeSupport keeps
+    // FloatPack.xc as source, because a GPU kernel needs its routines'
+    // bodies in the program.
+    void setSourceAlso(Array* names)
+        {
+        for (u32 i = (u32)0; names != (Array*)0 && i < names.count(); i = i + (u32)1)
+            _sourceAlso.add((Hashable*)names.get(i));
         }
     void offerRuntime(Array* names)
         {
@@ -2750,6 +2761,24 @@ class IfFrame
                 }
             if (_inPrelude)
                 {
+                // A prelude file the target's runtime library provides (the
+                // standard library from libRuntimeSupport, --foundation-lib,
+                // #566): the library instead, as below. libRuntime provides
+                // none of the prelude's files.
+                String* ppn = stdNameOf(key);
+                if (ppn != (String*)0 && !_runtimeTaken && _runtimeOffer.contains((Hashable*)ppn))
+                    {
+                    _runtimeTaken = true;
+                    String* imp = String.withCString("import <");
+                    imp.append(_runtimeName);
+                    imp.appendCString(">");
+                    handleInclude(imp, filename, line, output, true);
+                    }
+                if (ppn != (String*)0 && _provided.contains((Hashable*)ppn))
+                    {
+                    noteRequested(ppn);
+                    return;
+                    }
                 _preludeFiles.add((Hashable*)key);
                 // …and under the spelling that reaches `#line`, which is
                 // what an AST node carries. The consumer (IfaceWrite) then
@@ -2787,7 +2816,7 @@ class IfFrame
                         // Provided by an imported library (libRuntime, or an
                         // xc library, #1695): its declarations came with that
                         // library's interface.
-                        if (_provided.contains((Hashable*)nm))
+                        if (_provided.contains((Hashable*)nm) && !_sourceAlso.contains((Hashable*)nm))
                             {
                             noteRequested(nm);
                             return;
