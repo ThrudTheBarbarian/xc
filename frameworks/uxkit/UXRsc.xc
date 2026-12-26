@@ -2347,7 +2347,7 @@ i32 uxRscWrapHeight(UXRscLayoutItem* it, i32 w)
         {
         // a styled label: broken and spaced at its style's size, as the backends draw it
         i32 sz = UXRsc.labelTextSize(it.textStyle);
-        Array<Range>* sl = UXLabel.linesOf(it.text.cString(), w - (i32)6, sz, true);
+        Array<Range>* sl = UXLabel.linesOfWeight(it.text.cString(), w - (i32)6, sz, UXLabel.textWeight(it.textStyle), true);
         i32 sn = (i32)sl.count() > (i32)0 ? (i32)sl.count() : (i32)1;
         return sn * UXLabel.lineHeight(sz) + (i32)4;
         }

@@ -686,10 +686,6 @@ class UXRscLayout : Object
                 {
                 // a form grid with a field whose height follows the width: its rows at this width
                 size = self.gridAt(it, it.w, false);
-                if (hasF && !hasN)
-                    {
-                    pos = f - size;
-                    }
                 }
             else if (hf)
                 {
@@ -697,14 +693,20 @@ class UXRscLayout : Object
                 if (hh > (i32)0)
                     {
                     size = hh;
-                    if (hasF && !hasN)
-                        {
-                        pos = f - size;
-                        }
                     }
                 }
             }
         size = self.clamp(it, kMin, kMax, size);
+        // placed by its final size: one held at its far edge or centred, whose size the clamp or its text
+        // changed, stood by the size it had before (a least height put it below its foot rule)
+        if (hasF && !hasN && !fill)
+            {
+            pos = f - size;
+            }
+        else if (hasC)
+            {
+            pos = c - size / (i32)2;
+            }
         if (size < (i32)0)
             {
             self.fail(it, kSize, (u8*)"its edges cross: the far edge is before the near one", (String*)0);
