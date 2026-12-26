@@ -310,6 +310,18 @@ int xg_evnt_multi(int flags, void* mepbuf, int timeout_ms, int* out)
 int xg_drag_next(int* x, int* y)
     {
     int mx = 0, my = 0, mb = 0, ks = 0, key = 0, nc = 0;
+    // No button held now (a press the toolkit made, or one let go before the step): released.  The
+    // ROM's MU_BUTTON with bstate 0 fires at once then; the host server only reports a change, so ask
+    // for the state first (MU_TIMER, 0 ms: it returns at once with the pointer and buttons as they are).
+    evnt_multi(0x20, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, NULL, 0, 0, &mx, &my, &mb, &ks, &key, &nc);
+    if ((mb & 1) == 0)
+        {
+        if (x)
+            *x = mx;
+        if (y)
+            *y = my;
+        return 0;
+        }
     int r = evnt_multi(0x02 | 0x04, 1, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0,
                        NULL, 0, 0, &mx, &my, &mb, &ks, &key, &nc);
     if (x)
