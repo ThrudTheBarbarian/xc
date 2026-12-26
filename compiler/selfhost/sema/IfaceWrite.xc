@@ -43,9 +43,19 @@ Map* gIfaceOwnIdx;
 // that file's spellings, and every other declaration is left out (#1762).
 Set* gIfaceOnly;
 Array* gIfaceOwnIdxWritten;
+// The standard-library file names whose body-less C prototypes a runtime
+// library's interface carries too (#566, libRuntimeSupport): a program that
+// takes the library still compiles some standard-library files from source,
+// and those call the C functions a provided file declared. Null: none.
+Set* gIfaceProtoFiles;
 
 class IfaceWrite
 {
+    static void setProtoFiles(Set* files)
+    {
+        gIfaceProtoFiles = files;
+    }
+
     static void setPure(Map* pure)
     {
         gIfacePure = pure;
@@ -1375,13 +1385,22 @@ class IfaceWrite
             // both then has two declarations of `printf` from two libraries.
             // A C import is not spelled `extern` either — it simply has no
             // block — so the body test is what catches both shapes.
-            if (!IfaceWrite.hasBody(d)) continue;
+            // …except, in a runtime library, a C prototype of one of its
+            // provided files (#566): a client compiles the files that call it.
+            bool proto = !IfaceWrite.hasBody(d);
+            if (proto && (gIfaceProtoFiles == (Set*)0 || d.file() == (String*)0
+                          || !gIfaceProtoFiles.contains((Hashable*)d.file().lastPathComponent()))) continue;
             // Compiler-generated helpers (`_xtc_obj_conforms`, the XG-NIB
             // synthesis functions) are injected into EVERY module — per-module
             // implementation, not API. Exporting one makes a client see a
             // second declaration of the copy it already has.
             if (d.name() != (String*)0
-                && d.name().hasPrefix(String.withCString("_xtc_"))) continue;
+                && d.name().hasPrefix(String.withCString("_xtc_"))
+                // …but one a provided standard-library file defines (Object.xc's
+                // _xtc_class_is, which the class-name table calls) is the runtime
+                // library's to export (#566).
+                && !(gIfaceProtoFiles != (Set*)0 && d.file() != (String*)0
+                     && gIfaceProtoFiles.contains((Hashable*)d.file().lastPathComponent()))) continue;
             if (!first) out.appendCString(", ");
             first = false;
             out.appendCString("{");
@@ -1399,6 +1418,9 @@ class IfaceWrite
             // so a client calls it that way (only said where it matters).
             if (d.hasFlag((u32)NF_EXTERN) && IfaceWrite.takesPack(d))
                 IfaceWrite.kb(out, "extern", true, true);
+            // A C prototype of a provided file (#566): declared, not defined here.
+            if (proto)
+                IfaceWrite.kb(out, "proto", true, true);
             // A bare class return is a reference unless the body returns an
             // instance; the lowering decided which from the body, and a client
             // sees no body. Written only when set.
