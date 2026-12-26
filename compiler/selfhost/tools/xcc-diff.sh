@@ -37,7 +37,7 @@ PATTERN=${2:-}
 WORK=${TMPDIR:-/tmp}/xccdiff.$$
 mkdir -p "$WORK"; trap 'rm -rf "$WORK"' EXIT
 
-INCS=(-I support/generic/lib -I support/$XC_HOST_ARCH/lib)
+INCS=(-I support/generic/lib -I ../frameworks/crypto/lib -I support/$XC_HOST_ARCH/lib)
 SELF=(-I selfhost/lexer -I selfhost/defs -I selfhost/preproc -I selfhost/parser -I selfhost/sema
       -I selfhost/ir -I selfhost/defs -I selfhost/opt -I selfhost/codegen -I selfhost/asm
       -I selfhost/link -I selfhost/driver -I selfhost/defs)
@@ -76,7 +76,7 @@ for arch in ${XCC_DIFF_ARCHS:-arm64 android xt6502}; do
         # The 6502 oracle is spelled `-m xt`, not `-A xt6502`, and it resolves
         # its library against support/xt6502 rather than support/arm64.
         if [ "$arch" = xt6502 ]; then
-            REFSEL=(-m xt); PORTINC=(-I support/xt6502/lib -I support/generic/lib)
+            REFSEL=(-m xt); PORTINC=(-I support/xt6502/lib -I support/generic/lib -I ../frameworks/crypto/lib)
         else
             # The TARGET's library, as the reference driver picks it: android
             # shares arm64's. Handing every target the host's support tree made
@@ -86,7 +86,7 @@ for arch in ${XCC_DIFF_ARCHS:-arm64 android xt6502}; do
             # Platform first, then generic: the order the driver searches, so
             # a platform's own file (win64's SettingsStore.xc) wins as it does
             # for the reference.
-            REFSEL=(-A "$arch"); PORTINC=(-I "support/$la/lib" -I support/generic/lib)
+            REFSEL=(-A "$arch"); PORTINC=(-I "support/$la/lib" -I support/generic/lib -I ../frameworks/crypto/lib)
         fi
         if ! "$BIN/xcc" "${REFSEL[@]}" -H . -q "-O$LEVEL" ${EXTRA[@]+"${EXTRA[@]}"} -S -o "$WORK/ref.s" "$f" \
                 >/dev/null 2>&1 || [ ! -s "$WORK/ref.s" ]; then

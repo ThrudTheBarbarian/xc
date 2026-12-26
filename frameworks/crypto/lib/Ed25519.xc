@@ -1,25 +1,6 @@
-// xcc runtime library.
-//
+// SPDX-License-Identifier: MIT
 // Copyright (C) 2026 ThrudTheBarbarian@compile-xc.org
-//
-// This file is part of the xcc runtime library: the code that is combined
-// with a program when xcc compiles it. It is free software; you can
-// redistribute it and/or modify it under the terms of the GNU General Public
-// License as published by the Free Software Foundation, either version 3 of
-// the License, or (at your option) any later version.
-//
-// Under Section 7 of GPL version 3, you are granted additional permissions
-// described in the GCC Runtime Library Exception, version 3.1, as published
-// by the Free Software Foundation -- see COPYING.RUNTIME in this directory's
-// parent.
-//
-// The effect of that exception is the point: a program compiled by xcc
-// contains parts of this file, and the exception is what leaves that program
-// under whatever licence its author chooses, including a proprietary one.
-//
-// This file is distributed in the hope that it will be useful, but WITHOUT
-// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
-// FITNESS FOR A PARTICULAR PURPOSE.
+// Part of the Crypto framework; see frameworks/crypto/LICENSE.
 
 // Ed25519.xc — Ed25519 signatures (RFC 8032): a 32-byte private seed, a
 // 32-byte public key, a 64-byte signature over a message of any length.
@@ -33,10 +14,16 @@
 // 12): S must be below the group order L, the public key and R must be
 // canonical encodings (y below p) of points not of small order. The field and
 // group arithmetic follow TweetNaCl's (public domain): 16 limbs of 16 bits in
-// i64s, reduced mod 2^255 - 19. Not constant-time-hardened beyond that
-// arithmetic's own shape; signing keys belong to the developer's machine.
+// i64s, reduced mod 2^255 - 19.
+//
+// Signing and publicKey() take the seed as secret:: every step that touches
+// it, the expanded key or the nonce is :constantTime (the scalar
+// multiplication swaps with masks; the reductions have no data-dependent
+// branch), and the working copies are wiped before they return. Verification
+// handles only public values.
 #import "Foundation.xc"
 #import "Sha512.xc"
+#import "Memory.xc"
 
 i64 _ed_D[16] = { (i64)0x78a3, (i64)0x1359, (i64)0x4dca, (i64)0x75eb, (i64)0xd8ab, (i64)0x4141, (i64)0x0a4d, (i64)0x0070,
                   (i64)0xe898, (i64)0x7779, (i64)0x4079, (i64)0x8cc7, (i64)0xfe73, (i64)0x2b6f, (i64)0x6cee, (i64)0x5203 };
@@ -57,27 +44,27 @@ i64 _ed_L[32] = { (i64)0xed, (i64)0xd3, (i64)0xf5, (i64)0x5c, (i64)0x1a, (i64)0x
 class Ed25519
     {
     // ── the field, mod 2^255 - 19: an element is 16 i64 limbs ────────────
-    static void _set(i64* r, i64* a)
+    static void _set(secret: i64* r, secret: i64* a) : constantTime
         {
         for (u32 i = (u32)0; i < (u32)16; i = i + (u32)1)
             r[i] = a[i];
         }
-    static void _zero(i64* r)
+    static void _zero(secret: i64* r) : constantTime
         {
         for (u32 i = (u32)0; i < (u32)16; i = i + (u32)1)
             r[i] = (i64)0;
         }
-    static void _one(i64* r)
+    static void _one(secret: i64* r) : constantTime
         {
         Ed25519._zero(r);
         r[0] = (i64)1;
         }
-    static void _car(i64* o)
+    static void _car(secret: i64* o) : constantTime
         {
         for (u32 i = (u32)0; i < (u32)16; i = i + (u32)1)
             {
             o[i] = o[i] + ((i64)1 << (i64)16);
-            i64 c = o[i] >> (i64)16;
+            secret: i64 c = o[i] >> (i64)16;
             if (i < (u32)15)
                 o[i + (u32)1] = o[i + (u32)1] + c - (i64)1;
             else
@@ -86,20 +73,20 @@ class Ed25519
             }
         }
     // Swap p and q when b is 1, without a branch on b.
-    static void _sel(i64* p, i64* q, i64 b)
+    static void _sel(secret: i64* p, secret: i64* q, secret: i64 b) : constantTime
         {
-        i64 c = ~(b - (i64)1);
+        secret: i64 c = ~(b - (i64)1);
         for (u32 i = (u32)0; i < (u32)16; i = i + (u32)1)
             {
-            i64 t = c & (p[i] ^ q[i]);
+            secret: i64 t = c & (p[i] ^ q[i]);
             p[i] = p[i] ^ t;
             q[i] = q[i] ^ t;
             }
         }
-    static void _pack(u8* o, i64* n)
+    static void _pack(secret: u8* o, secret: i64* n) : constantTime
         {
-        i64 m[16];
-        i64 t[16];
+        secret: i64 m[16];
+        secret: i64 t[16];
         Ed25519._set(&t[0], n);
         Ed25519._car(&t[0]);
         Ed25519._car(&t[0]);
@@ -113,7 +100,7 @@ class Ed25519
                 m[i - (u32)1] = m[i - (u32)1] & (i64)0xffff;
                 }
             m[15] = t[15] - (i64)0x7fff - ((m[14] >> (i64)16) & (i64)1);
-            i64 b = (m[15] >> (i64)16) & (i64)1;
+            secret: i64 b = (m[15] >> (i64)16) & (i64)1;
             m[14] = m[14] & (i64)0xffff;
             Ed25519._sel(&t[0], &m[0], (i64)1 - b);
             }
@@ -134,9 +121,9 @@ class Ed25519
             diff = diff | (u32)(c[i] ^ d[i]);
         return diff != (u32)0;
         }
-    static i64 _par(i64* a)
+    static secret: i64 _par(secret: i64* a) : constantTime
         {
-        u8 d[32];
+        secret: u8 d[32];
         Ed25519._pack(&d[0], a);
         return (i64)(d[0] & (u8)1);
         }
@@ -146,19 +133,19 @@ class Ed25519
             o[i] = (i64)n[(u32)2 * i] + ((i64)n[(u32)2 * i + (u32)1] << (i64)8);
         o[15] = o[15] & (i64)0x7fff;
         }
-    static void _add(i64* o, i64* a, i64* b)
+    static void _add(secret: i64* o, secret: i64* a, secret: i64* b) : constantTime
         {
         for (u32 i = (u32)0; i < (u32)16; i = i + (u32)1)
             o[i] = a[i] + b[i];
         }
-    static void _sub(i64* o, i64* a, i64* b)
+    static void _sub(secret: i64* o, secret: i64* a, secret: i64* b) : constantTime
         {
         for (u32 i = (u32)0; i < (u32)16; i = i + (u32)1)
             o[i] = a[i] - b[i];
         }
-    static void _mul(i64* o, i64* a, i64* b)
+    static void _mul(secret: i64* o, secret: i64* a, secret: i64* b) : constantTime
         {
-        i64 t[31];
+        secret: i64 t[31];
         for (u32 i = (u32)0; i < (u32)31; i = i + (u32)1)
             t[i] = (i64)0;
         for (u32 i = (u32)0; i < (u32)16; i = i + (u32)1)
@@ -171,9 +158,9 @@ class Ed25519
         Ed25519._car(o);
         Ed25519._car(o);
         }
-    static void _inv(i64* o, i64* i)
+    static void _inv(secret: i64* o, secret: i64* i) : constantTime
         {
-        i64 c[16];
+        secret: i64 c[16];
         Ed25519._set(&c[0], i);
         for (i32 a = (i32)253; a >= (i32)0; a = a - (i32)1)
             {
@@ -197,17 +184,17 @@ class Ed25519
         }
 
     // ── the group: a point is four field elements (X, Y, Z, T), 64 limbs ──
-    static void _padd(i64* p, i64* q)
+    static void _padd(secret: i64* p, secret: i64* q) : constantTime
         {
-        i64 a[16];
-        i64 b[16];
-        i64 c[16];
-        i64 d[16];
+        secret: i64 a[16];
+        secret: i64 b[16];
+        secret: i64 c[16];
+        secret: i64 d[16];
         i64 t[16];
-        i64 e[16];
-        i64 f[16];
-        i64 g[16];
-        i64 h[16];
+        secret: i64 e[16];
+        secret: i64 f[16];
+        secret: i64 g[16];
+        secret: i64 h[16];
         Ed25519._sub(&a[0], p + (u32)16, p);
         Ed25519._sub(&t[0], q + (u32)16, q);
         Ed25519._mul(&a[0], &a[0], &t[0]);
@@ -227,23 +214,24 @@ class Ed25519
         Ed25519._mul(p + (u32)32, &g[0], &f[0]);
         Ed25519._mul(p + (u32)48, &e[0], &h[0]);
         }
-    static void _cswap(i64* p, i64* q, i64 b)
+    static void _cswap(secret: i64* p, secret: i64* q, secret: i64 b) : constantTime
         {
         for (u32 i = (u32)0; i < (u32)4; i = i + (u32)1)
             Ed25519._sel(p + i * (u32)16, q + i * (u32)16, b);
         }
-    static void _ppack(u8* r, i64* p)
+    static void _ppack(u8* r, secret: i64* p) : constantTime
         {
-        i64 tx[16];
-        i64 ty[16];
-        i64 zi[16];
+        secret: i64 tx[16];
+        secret: i64 ty[16];
+        secret: i64 zi[16];
         Ed25519._inv(&zi[0], p + (u32)32);
         Ed25519._mul(&tx[0], p, &zi[0]);
         Ed25519._mul(&ty[0], p + (u32)16, &zi[0]);
         Ed25519._pack(r, &ty[0]);
-        r[31] = r[31] ^ (u8)(Ed25519._par(&tx[0]) << (i64)7);
+        // The encoded point is public.
+        r[31] = r[31] ^ (u8)declassify(Ed25519._par(&tx[0]) << (i64)7);
         }
-    static void _identity(i64* p)
+    static void _identity(secret: i64* p) : constantTime
         {
         Ed25519._zero(p);
         Ed25519._one(p + (u32)16);
@@ -251,21 +239,21 @@ class Ed25519
         Ed25519._zero(p + (u32)48);
         }
     // p = s * q (s: 32 little-endian bytes); q is consumed.
-    static void _smul(i64* p, i64* q, u8* s)
+    static void _smul(secret: i64* p, secret: i64* q, secret: u8* s) : constantTime
         {
         Ed25519._identity(p);
         for (i32 i = (i32)255; i >= (i32)0; i = i - (i32)1)
             {
-            i64 b = (i64)((s[(u32)i / (u32)8] >> (u8)((u32)i & (u32)7)) & (u8)1);
+            secret: i64 b = (i64)((s[(u32)i / (u32)8] >> (u8)((u32)i & (u32)7)) & (u8)1);
             Ed25519._cswap(p, q, b);
             Ed25519._padd(q, p);
             Ed25519._padd(p, p);
             Ed25519._cswap(p, q, b);
             }
         }
-    static void _sbase(i64* p, u8* s)
+    static void _sbase(secret: i64* p, secret: u8* s) : constantTime
         {
-        i64 q[64];
+        secret: i64 q[64];
         Ed25519._set(&q[0], &_ed_X[0]);
         Ed25519._set(&q[16], &_ed_Y[0]);
         Ed25519._one(&q[32]);
@@ -274,11 +262,11 @@ class Ed25519
         }
 
     // ── scalars mod L ─────────────────────────────────────────────────────
-    static void _modL(u8* r, i64* x)
+    static void _modL(secret: u8* r, secret: i64* x) : constantTime
         {
         for (i32 i = (i32)63; i >= (i32)32; i = i - (i32)1)
             {
-            i64 carry = (i64)0;
+            secret: i64 carry = (i64)0;
             i32 j = i - (i32)32;
             while (j < i - (i32)12)
                 {
@@ -290,7 +278,7 @@ class Ed25519
             x[j] = x[j] + carry;
             x[i] = (i64)0;
             }
-        i64 carry = (i64)0;
+        secret: i64 carry = (i64)0;
         for (u32 j = (u32)0; j < (u32)32; j = j + (u32)1)
             {
             x[j] = x[j] + carry - (x[31] >> (i64)4) * _ed_L[j];
@@ -306,9 +294,9 @@ class Ed25519
             }
         }
     // A 64-byte hash reduced mod L, in place (into its first 32 bytes).
-    static void _reduce(u8* r)
+    static void _reduce(secret: u8* r) : constantTime
         {
-        i64 x[64];
+        secret: i64 x[64];
         for (u32 i = (u32)0; i < (u32)64; i = i + (u32)1)
             {
             x[i] = (i64)r[i];
@@ -375,7 +363,7 @@ class Ed25519
         Ed25519._mul(&chk[0], &chk[0], &den[0]);
         if (Ed25519._neq(&chk[0], &num[0]))
             return false;
-        if (Ed25519._par(r) == (i64)(p[31] >> (u8)7))
+        if (declassify(Ed25519._par(r)) == (i64)(p[31] >> (u8)7))
             Ed25519._sub(r, &zero[0], r);
         Ed25519._mul(r + (u32)48, r, r + (u32)16);
         return true;
@@ -397,7 +385,7 @@ class Ed25519
 
     // ── the API ───────────────────────────────────────────────────────────
     // The 64-byte expanded secret: SHA-512 of the seed, clamped.
-    static void _expand(u8* d, u8* seed)
+    static void _expand(secret: u8* d, secret: u8* seed) : constantTime
         {
         Sha512.into(d, seed, (u32)32);
         d[0] = d[0] & (u8)248;
@@ -406,30 +394,32 @@ class Ed25519
         }
 
     // The public key (32 bytes) of a 32-byte seed.
-    static Data* publicKey(u8* seed)
+    static Data* publicKey(secret: u8* seed)
         {
-        u8 d[64];
-        i64 p[64];
+        secret: u8 d[64];
+        secret: i64 p[64];
         Ed25519._expand(&d[0], seed);
         Ed25519._sbase(&p[0], &d[0]);
         Data* pk = Data.withLength((u32)32);
         Ed25519._ppack(pk.bytes(), &p[0]);
+        Memory.wipe((pointer)&d[0], (u64)64);
+        Memory.wipe((pointer)&p[0], (u64)512);
         return pk;
         }
 
     // The signature (64 bytes) of n bytes of msg with a 32-byte seed.
-    static Data* sign(u8* msg, u32 n, u8* seed)
+    static Data* sign(u8* msg, u32 n, secret: u8* seed)
         {
-        u8 d[64];
-        u8 r[64];
+        secret: u8 d[64];
+        secret: u8 r[64];
         u8 h[64];
-        i64 p[64];
-        i64 x[64];
+        secret: i64 p[64];
+        secret: i64 x[64];
         Ed25519._expand(&d[0], seed);
         Data* pk = Ed25519.publicKey(seed);
-        // r = H(prefix || M) mod L
-        Data* buf = Data.withLength(n + (u32)64);
-        u8* b = buf.bytes();
+        // r = H(prefix || M) mod L. The buffer holds the secret prefix until
+        // R || A overwrites it.
+        secret: u8* b = new u8[n + (u32)64];
         for (u32 i = (u32)0; i < (u32)32; i = i + (u32)1)
             b[(u32)32 + i] = d[(u32)32 + i];
         for (u32 i = (u32)0; i < n; i = i + (u32)1)
@@ -457,6 +447,12 @@ class Ed25519
             for (u32 j = (u32)0; j < (u32)32; j = j + (u32)1)
                 x[i + j] = x[i + j] + (i64)h[i] * (i64)d[j];
         Ed25519._modL(s + (u32)32, &x[0]);
+        Memory.wipe((pointer)&d[0], (u64)64);
+        Memory.wipe((pointer)&r[0], (u64)64);
+        Memory.wipe((pointer)&p[0], (u64)512);
+        Memory.wipe((pointer)&x[0], (u64)512);
+        Memory.wipe((pointer)b, (u64)(n + (u32)64));
+        delete b;
         return sig;
         }
 

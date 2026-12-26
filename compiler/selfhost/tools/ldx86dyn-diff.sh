@@ -20,14 +20,14 @@ PATTERN=${1:-}
 WORK=${TMPDIR:-/tmp}/ldx86dyn.$$
 mkdir -p "$WORK"; trap 'rm -rf "$WORK"' EXIT
 
-INCS=(-I support/generic/lib -I support/x86_64/lib)
+INCS=(-I support/generic/lib -I ../frameworks/crypto/lib -I support/x86_64/lib)
 SELF=(-I selfhost/lexer -I selfhost/defs -I selfhost/preproc -I selfhost/parser -I selfhost/sema
       -I selfhost/ir -I selfhost/defs -I selfhost/opt -I selfhost/codegen -I selfhost/asm
       -I selfhost/link -I selfhost/driver -I selfhost/defs)
 HOSTA=$( case "$(uname -m)" in (arm64|aarch64) echo arm64 ;; (*) echo x86_64 ;; esac )
 echo "building xcc.xc (the xtc driver)…"
 "${XC_TOOL_XCC:-$BIN/xcc}" --par-style=cpu -O2 -A $HOSTA -H . -o "$WORK/xccxc" selfhost/tools/xcc.xc \
-    -I support/generic/lib -I support/$HOSTA/lib "${SELF[@]}" > "$WORK/build.log" 2>&1
+    -I support/generic/lib -I ../frameworks/crypto/lib -I support/$HOSTA/lib "${SELF[@]}" > "$WORK/build.log" 2>&1
 if [ ! -x "$WORK/xccxc" ]; then
     echo "--- ldx86dyn-diff: BROKEN (the driver did not build)"
     sed 's/^/    /' "$WORK/build.log" | head -20

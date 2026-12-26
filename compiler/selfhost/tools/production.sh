@@ -89,12 +89,12 @@ if [ "${1:-}" = --one ]; then
     incs=$(tool_incs "$tool")
     b="$PWORK/boot.$tool.s"; p="$PWORK/prod.$tool.s"
     if ! "$BOOT/xcc" -O2 -A arm64 -H . -o "$b" "$src" \
-            -I support/generic/lib -I support/arm64/lib $incs \
+            -I support/generic/lib -I ../frameworks/crypto/lib -I support/arm64/lib $incs \
             > "$PWORK/$tool.boot.log" 2>&1; then
         echo "FAIL	$tool (bootstrap build failed)" > "$PWORK/res/$tool"; exit 0
     fi
     if ! "$PWORK/stage2" -O2 -A arm64 -H . -o "$p" "$src" \
-            -I support/generic/lib -I support/arm64/lib $incs \
+            -I support/generic/lib -I ../frameworks/crypto/lib -I support/arm64/lib $incs \
             > "$PWORK/$tool.prod.log" 2>&1; then
         echo "FAIL	$tool (PRODUCTION build failed)" > "$PWORK/res/$tool"; exit 0
     fi
@@ -111,7 +111,7 @@ WORK=$(mktemp -d "${TMPDIR:-/tmp}/production.XXXXXX")
 if [ "${KEEP:-0}" != 1 ]; then trap 'rm -rf "$WORK"' EXIT; fi
 
 SRC=selfhost/tools/xcc.xc
-INCS=(-I support/generic/lib -I support/arm64/lib
+INCS=(-I support/generic/lib -I ../frameworks/crypto/lib -I support/arm64/lib
       -I selfhost/lexer -I selfhost/defs -I selfhost/preproc -I selfhost/parser -I selfhost/sema
       -I selfhost/ir -I selfhost/defs -I selfhost/opt -I selfhost/codegen -I selfhost/asm
       -I selfhost/link -I selfhost/driver -I selfhost/defs)

@@ -4,7 +4,14 @@
 
 // Crypto.xc — the Crypto framework's umbrella. `--emit-lib` builds libCrypto
 // from this file, and `#use <Crypto>` in a program imports what it lists.
-// Built with -I src.
+// Built with -I src -I lib. lib/ holds the files the standard library also
+// compiles in (bundle signing, plugins, IPC, WebSocket); xcc finds them there
+// for the standard library's own imports.
+#import "Sha1.xc"
+#import "Sha256.xc"
+#import "Sha512.xc"
+#import "Ed25519.xc"
+#import "SecureRandom.xc"
 #import "ChaCha20.xc"
 #import "Poly1305.xc"
 #import "ChaChaPoly.xc"

@@ -15,7 +15,7 @@ fails=0
 
 build() {   # build NAME SRC [flags...]
     n=$1; s=$2; shift 2
-    if ! "$XCC" -I src -I tests "$@" -o "$B/$n" "$s" > "$B/$n.log" 2>&1; then
+    if ! "$XCC" -I src -I lib -I tests "$@" -o "$B/$n" "$s" > "$B/$n.log" 2>&1; then
         echo "FAIL $n: does not build"; sed 's/^/  /' "$B/$n.log" | head -40
         fails=$((fails + 1)); return 1
     fi
@@ -38,7 +38,7 @@ done
 
 # The framework as a library, and a program that links it with #use.
 case "$(uname -s)" in Darwin) ext=.dylib ;; *) ext=.so ;; esac
-if "$XCC" --emit-lib -I src -o "$B/libCrypto$ext" Crypto.xc > "$B/lib.log" 2>&1; then
+if "$XCC" --emit-lib -I src -I lib -o "$B/libCrypto$ext" Crypto.xc > "$B/lib.log" 2>&1; then
     if build client tests/client.xc -L "$B"; then
         out=$("$B/client") && [ "$out" = "client ok" ] && echo "PASS client" || { echo "FAIL client: $out"; fails=$((fails + 1)); }
     fi

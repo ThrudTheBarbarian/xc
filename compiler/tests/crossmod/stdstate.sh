@@ -117,6 +117,7 @@ case "$(uname -s)-$(uname -m)" in
         for kind in comment body signature kept; do
             mkdir -p "$TMP/other-$kind"
             cp -R "$ROOT/support" "$TMP/other-$kind/support"
+            mkdir -p "$TMP/other-$kind/support/crypto" && cp -R "$ROOT/../frameworks/crypto/lib" "$TMP/other-$kind/support/crypto/lib"
             f=Map.xc; [ $kind = kept ] && f=Url.xc
             m="$TMP/other-$kind/support/generic/lib/$f"
             case $kind in
@@ -153,6 +154,7 @@ case "$(uname -s)-$(uname -m)" in
         # none of it and uses the library's: linked, one singleton (#1695).
         mkdir -p "$TMP/other-null"
         cp -R "$ROOT/support" "$TMP/other-null/support"
+        mkdir -p "$TMP/other-null/support/crypto" && cp -R "$ROOT/../frameworks/crypto/lib" "$TMP/other-null/support/crypto/lib"
         printf '\n// a different standard library\n' >> "$TMP/other-null/support/generic/lib/Null.xc"
         for L in xcc xcc-xc; do
             d="$TMP/arm64/provided-$L"
@@ -203,6 +205,7 @@ case "$(uname -s)-$(uname -m)" in
             # when the program kept a copy.
             mkdir -p "$TMP/other-rl"
             cp -R "$ROOT/support" "$TMP/other-rl/support"
+            mkdir -p "$TMP/other-rl/support/crypto" && cp -R "$ROOT/../frameworks/crypto/lib" "$TMP/other-rl/support/crypto/lib"
             printf '\n// a different standard library\n' >> "$TMP/other-rl/support/generic/lib/RunLoop.xc"
             for L in xcc xcc-xc; do
                 d="$TMP/arm64/par-other-$L"; mkdir -p "$d"
