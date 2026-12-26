@@ -52,7 +52,7 @@ class UXColorList
 
     void set(u8* name, UXColor* color)
         {
-        for (u16 i = (u16)0; i < entries.count(); i = i + (u16)1)
+        for (u32 i = (u32)0; i < entries.count(); i = i + (u32)1)
             {
             UXColorEntry* e = (UXColorEntry* ?)entries.get(i);
             if (UXColorList.streq(e.name, name))
@@ -69,7 +69,7 @@ class UXColorList
         }
     bool has(u8* name)
         {
-        for (u16 i = (u16)0; i < entries.count(); i = i + (u16)1)
+        for (u32 i = (u32)0; i < entries.count(); i = i + (u32)1)
             {
             if (UXColorList.streq(((UXColorEntry* ?)entries.get(i)).name, name))
                 {
@@ -81,7 +81,7 @@ class UXColorList
     // Look up a colour by name; returns `fallback` (or black) if absent.
     UXColor* colorOr(u8* name, UXColor* fallback)
         {
-        for (u16 i = (u16)0; i < entries.count(); i = i + (u16)1)
+        for (u32 i = (u32)0; i < entries.count(); i = i + (u32)1)
             {
             UXColorEntry* e = (UXColorEntry* ?)entries.get(i);
             if (UXColorList.streq(e.name, name))

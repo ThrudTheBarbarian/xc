@@ -418,7 +418,7 @@ class UXWebDriver : Object<UXViewDriver>
             {
             gWebNotifyIds = new Array();
             }
-        for (u16 k = (u16)0; k < gWebNotifyIds.count(); k = k + (u16)1)
+        for (u32 k = (u32)0; k < gWebNotifyIds.count(); k = k + (u32)1)
             {
             if (((String* ?)gWebNotifyIds.get(k)).equals(String.withCString(ident)))
                 {
@@ -2236,7 +2236,7 @@ class UXWebDriver : Object<UXViewDriver>
             i32 bold = UXLabel.textWeight(st) >= (i32)UXWEIGHT_SEMIBOLD ? (i32)1 : (i32)0;
             u8* txt = (u8*)t.nodes[i].spec;
             i32 lsz = sz > (i32)0 ? sz : UXLabel.textSize((i32)UX_TEXT_BODY, device);
-            Array<Range>* lines = UXLabel.linesOf(txt, w - (i32)4, lsz, dl != (UXLabel*)0 && dl.wraps);
+            Array<Range>* lines = UXLabel.linesOfWeight(txt, w - (i32)4, lsz, UXLabel.textWeight(st), dl != (UXLabel*)0 && dl.wraps);
             i32 ly = ay + (i32)2;
             for (u32 li = (u32)0; li < lines.count(); li = li + (u32)1)
                 {
@@ -2871,7 +2871,7 @@ class UXWebDriver : Object<UXViewDriver>
                 }
             else if (gWebNotifyIds != (Array<String>*)0 && r[1] >= (i32)0 && r[1] < (i32)gWebNotifyIds.count())
                 {
-                ux_notify_opened(((String* ?)gWebNotifyIds.get((u16)r[1])).cString());
+                ux_notify_opened(((String* ?)gWebNotifyIds.get((u32)r[1])).cString());
                 }
             ev.kind = (u8)UXEventNone;
             }

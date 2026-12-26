@@ -156,6 +156,14 @@ void main(void)
     find(r8, (u8*)"t").heightForWidth = &wrapped;
     run(r8);
     ck(at(r8, (u8*)"t", (i32)20, (i32)0, (i32)60, (i32)72), "...narrow: four lines (30 characters at 8 a line)");
+    UXRscLayoutItem* r9 = tree((u8*)"[ { \"id\": \"t\", \"class\": \"UXLabel\", \"left\": 20, \"right\": 20, \"bottom\": 50, \"minHeight\": 40, \"wrap\": true } ]", (i32)300, (i32)400);
+    find(r9, (u8*)"t").heightForWidth = &wrapped;
+    run(r9);
+    ck(at(r9, (u8*)"t", (i32)20, (i32)310, (i32)260, (i32)40), "held at its foot with a least height above its text's: its foot stays on the rule");
+    UXRscLayoutItem* r10 = tree((u8*)"[ { \"id\": \"t\", \"class\": \"UXLabel\", \"left\": 20, \"right\": 20, \"centreY\": true, \"wrap\": true } ]", (i32)100, (i32)400);
+    find(r10, (u8*)"t").heightForWidth = &wrapped;
+    run(r10);
+    ck(at(r10, (u8*)"t", (i32)20, (i32)164, (i32)60, (i32)72), "centred, its height from its text: centred at that height");
 
     // a row stack, equal widths
     UXRscLayoutItem* st = new UXRscLayoutItem();

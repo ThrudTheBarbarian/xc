@@ -1697,7 +1697,7 @@ String* uxW32FontName(i32 k)
         {
         return (String*)0;
         }
-    return (String* ?)gW32Fonts.get((u16)(k - (i32)1));
+    return (String* ?)gW32Fonts.get((u32)(k - (i32)1));
     }
 // The index of a RichEdit face (UTF-16, 32 units) in the table; 0 when it is none of them.
 i32 uxW32FontIndexOf(u16* face)
@@ -1706,7 +1706,7 @@ i32 uxW32FontIndexOf(u16* face)
         {
         return (i32)0;
         }
-    for (u16 i = (u16)0; i < gW32Fonts.count(); i = i + (u16)1)
+    for (u32 i = (u32)0; i < gW32Fonts.count(); i = i + (u32)1)
         {
         String* nm = (String* ?)gW32Fonts.get(i);
         if (nm == (String*)0)
@@ -9839,7 +9839,7 @@ class UXWin32Driver : Object<UXViewDriver>
                 lineH = UXLabel.lineHeight(sz);
                 }
             u8* txt = (u8*)t.nodes[i].spec;
-            Array<Range>* lines = UXLabel.linesOf(txt, w - (i32)6, st == (i32)UX_TEXT_BODY ? (i32)W32_UI_PX : sz, dl != (UXLabel*)0 && dl.wraps);
+            Array<Range>* lines = UXLabel.linesOfWeight(txt, w - (i32)6, st == (i32)UX_TEXT_BODY ? (i32)W32_UI_PX : sz, UXLabel.textWeight(st), dl != (UXLabel*)0 && dl.wraps);
             i32 ly = ay + gW32LabelDY;
             for (u32 li = (u32)0; li < lines.count(); li = li + (u32)1)
                 {

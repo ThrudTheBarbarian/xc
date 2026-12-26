@@ -98,7 +98,7 @@ class UXBanner : UXView
         u8* s = text.cString();
         Array<Range>* lines = UXTextLayout.wrapFont(s, (i16)((i32)b.w - (i32)44), (i32)UX_BANNER_TEXT);
         i32 y = (i32)7;
-        for (u16 i = (u16)0; i < lines.count(); i = i + (u16)1)
+        for (u32 i = (u32)0; i < lines.count(); i = i + (u32)1)
             {
             Range* ln = (Range* ?)lines.get(i);
             u8* piece = (u8*)malloc((u32)ln.len + (u32)1);

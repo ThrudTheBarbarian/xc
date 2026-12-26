@@ -3142,11 +3142,12 @@ static UIFont* ios_weighted_font(const char* family, CGFloat pt, int weight, int
     else if (weight <= 700) w = UIFontWeightBold;
     else if (weight <= 800) w = UIFontWeightHeavy;
     else                    w = UIFontWeightBlack;
-    UIFontDescriptor* base = (family && family[0])
-        ? [UIFontDescriptor fontDescriptorWithName:[NSString stringWithUTF8String:family] size:pt]
-        : [UIFont systemFontOfSize:pt].fontDescriptor;
-    UIFontDescriptor* d = [base fontDescriptorByAddingAttributes:
-        @{UIFontDescriptorTraitsAttribute : @{UIFontWeightTrait : @(w)}}];
+    /* no family: the system font at that weight itself (a weight trait added to its descriptor is not
+       always honoured), so a label is measured in the face it is drawn in */
+    UIFontDescriptor* d = (family && family[0])
+        ? [[UIFontDescriptor fontDescriptorWithName:[NSString stringWithUTF8String:family] size:pt]
+              fontDescriptorByAddingAttributes:@{UIFontDescriptorTraitsAttribute : @{UIFontWeightTrait : @(w)}}]
+        : [UIFont systemFontOfSize:pt weight:w].fontDescriptor;
     if (italic)
         d = [d fontDescriptorWithSymbolicTraits:(d.symbolicTraits | UIFontDescriptorTraitItalic)];
     UIFont* f = [UIFont fontWithDescriptor:d size:pt];

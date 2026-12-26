@@ -115,8 +115,15 @@ class UXRscInstance : Object
                 {
                 root.setNeedsDisplay();
                 }
+            if (onLayout)
+                {
+                onLayout(self);
+                }
             }
         }
+    // Called each time the form has been laid out again (relayout, or a resize of its root): the frames
+    // are the new ones, so a page that is as high as its form (a phone's scrolled page) can follow it.
+    callback onLayout void(UXRscInstance* form);
     UXControl* defaultButton; // a JSON form's button with "default": true: the app gives it to its window
                               // (win.setDefaultButton(ni.defaultButton)), which presses it on Return
     UXRscDoc* doc;            // the document it came from, for relayout
@@ -125,6 +132,7 @@ class UXRscInstance : Object
     void init(void)
         {
         root = (UXView*)0;
+        onLayout = (callback void(UXRscInstance * form))0;
         viewTree = (UXViewTree*)0;
         tree = (UXRscTree*)0;
         objs = new Array();
@@ -2347,7 +2355,7 @@ i32 uxRscWrapHeight(UXRscLayoutItem* it, i32 w)
         {
         // a styled label: broken and spaced at its style's size, as the backends draw it
         i32 sz = UXRsc.labelTextSize(it.textStyle);
-        Array<Range>* sl = UXLabel.linesOf(it.text.cString(), w - (i32)6, sz, true);
+        Array<Range>* sl = UXLabel.linesOfWeight(it.text.cString(), w - (i32)6, sz, UXLabel.textWeight(it.textStyle), true);
         i32 sn = (i32)sl.count() > (i32)0 ? (i32)sl.count() : (i32)1;
         return sn * UXLabel.lineHeight(sz) + (i32)4;
         }

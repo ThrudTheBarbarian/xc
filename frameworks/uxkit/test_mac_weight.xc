@@ -199,6 +199,17 @@ void main(void)
               gMaxY >= (i32)248 + ascent && gMaxY <= (i32)249 + ascent);
     checkTrue("and nothing is inked above the top of the line", gMinY >= (i32)250);
 
+    // NO FAMILY: the system font, the face a label is drawn in.  A descriptor with only a weight trait
+    // gave Helvetica, never bold, so a headline measured as wide as body text and lost its last word.
+    i32 sys600 = gDriver.textWidthWeight((u8*)"Keep automatic messages out of your inbox", (u8*)"", (i32)17,
+                                         (i32)UXWEIGHT_SEMIBOLD, false);
+    i32 sys400 = gDriver.textWidthWeight((u8*)"Keep automatic messages out of your inbox", (u8*)"", (i32)17,
+                                         (i32)UXWEIGHT_NORMAL, false);
+    i32 plain = gDriver.textWidth((u8*)"Keep automatic messages out of your inbox", (i32)17);
+    Stdio.printf("  (no family at 17: weight 400 %d, 600 %d, textWidth %d)\n", sys400, sys600, plain);
+    checkTrue("no family: semibold measures wider than regular", sys600 > sys400);
+    checkTrue("no family at 400 is the face textWidth measures (the system font)", sys400 == plain);
+
     win.close();
     if (gFails == (i32)0)
         {

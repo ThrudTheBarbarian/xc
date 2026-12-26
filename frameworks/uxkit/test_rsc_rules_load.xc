@@ -10,6 +10,19 @@
 #import "UXRsc.xc"
 #import "UXDisclosure.xc"
 #import "UXRscJson.xc"
+
+// counts the form's onLayout calls (UXRscInstance.onLayout)
+class LayoutCount : Object
+    {
+    i32 n;
+    i32 stripH;
+    UXView* strip;
+    void laidOut(UXRscInstance* form)
+        {
+        n = n + (i32)1;
+        stripH = (i32)strip.frame().h;
+        }
+    }
 #import "UXRscWrite.xc"
 #import "UXTokenField.xc"
 
@@ -173,7 +186,11 @@ void main(void)
     Stdio.printf("  (hidden: strip %d,%d %dx%d hidden %d, subject y %d)\n", (i32)s0.x, (i32)s0.y, (i32)s0.w, (i32)s0.h, strip.isHidden() ? 1 : 0, (i32)j0.y);
     ck(strip.isHidden(), "the strip loads hidden");
     strip.setHidden(false);
+    LayoutCount* lc = new LayoutCount();
+    lc.strip = strip;
+    ci.onLayout = &lc.laidOut;
     ci.relayout();
+    ck(lc.n == (i32)1 && lc.stripH == (i32)46, "onLayout is called once, with the new frames in place");
     UXRect s1 = strip.frame();
     UXRect j1 = subj.frame();
     Stdio.printf("  (shown: strip %d,%d %dx%d hidden %d, subject y %d)\n", (i32)s1.x, (i32)s1.y, (i32)s1.w, (i32)s1.h, strip.isHidden() ? 1 : 0, (i32)j1.y);

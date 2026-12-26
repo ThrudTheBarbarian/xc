@@ -109,7 +109,7 @@ class UXPopUpItem : Object
         return (i32)items.count();
         }
     UXPopUpItem* itemAt(i32 i)
-        { return (UXPopUpItem* ?)items.get((u16)i);
+        { return (UXPopUpItem* ?)items.get((u32)i);
         }
     u8* titleAt(i32 i)
         {
