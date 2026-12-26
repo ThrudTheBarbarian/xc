@@ -45,6 +45,7 @@
 #import "UXFind.xc"
 #import "UXScrollView.xc"
 
+#define UX_DOC_HEIGHT_MOST 32000 // a document's height: below 32,767, with room for what stands over and under it
 #define UX_DOC_GAP 8 // between blocks
 
 // What a document view tells its app: the document changed (typing, a part edited), or its height did.
@@ -147,12 +148,16 @@ class UXDocView : UXView<UXTextViewDelegate, UXFindable>
     bool spelling;                 // its text blocks check spelling as the user types (setSpellChecking)
     bool grammar;                  // ...and grammar (setGrammarChecking)
     Array<UXView>* blockViews;     // one per block, in order
-    Array<UXView>* pastReach;      // blocks hidden because they would stand past UX_COORD_MAX
     weak : UXDocViewDelegate* delegate;
     // Given to each of its text views (UXTextView.formatObserver): a format bar following whichever
     // block the user is in (UXFormatBar.setDocument).
     callback textObserver void(UXTextView* tv);
     i32 laidHeight;
+    bool cutShort;        // more than fits: the document ends at UX_DOC_HEIGHT_MOST, and the rest isn't shown
+    Array<UXView>* past;  // the views hidden for that, shown again when there is room
+    i32 laying;     // layouts under way: a part that asks for a height as it is placed starts one inside another
+    bool layAgain;  // the one under way passed over a view, or another ran inside it
+    bool owed;      // the last one did: the next text block to become native lays out again
     i32 laidWidth;
     u32 focusText;     // the text block the user was last in (the caret's), for inserting at the caret
     i32 selectedPart;  // the block whose part is selected (a ring round it), or -1
@@ -178,7 +183,6 @@ class UXDocView : UXView<UXTextViewDelegate, UXFindable>
         dropDrawn = false;
         super.init();
         blockViews = new Array();
-        pastReach = new Array();
         docFind = new UXFindState();
         findBlock = new Array();
         findInBlock = new Array();
@@ -197,7 +201,6 @@ class UXDocView : UXView<UXTextViewDelegate, UXFindable>
         {
         self.detachViews();
         blockViews = new Array();
-        pastReach = new Array();
         document = doc;
         editing = editable;
         selectedPart = (i32)-1;
@@ -424,6 +427,19 @@ class UXDocView : UXView<UXTextViewDelegate, UXFindable>
         {
         i32 w = (i32)self.frame().w;
         laidWidth = w;
+        UXDoc* asked = document;
+        if (asked != (UXDoc*)0)
+            {
+            asked.holdStart();
+            }
+        layAgain = laying > (i32)0;
+        laying = laying + (i32)1;
+        for (u32 i = (u32)0; past != (Array<UXView>*)0 && i < past.count(); i = i + (u32)1)
+            {
+            past.get(i).setHidden(false);
+            }
+        past = new Array();
+        bool ended = false; // a block had no room: nothing is placed after it
         i32 y = (i32)0;
         for (u32 i = (u32)0; document != (UXDoc*)0 && i < blockViews.count(); i = i + (u32)1)
             {
@@ -434,38 +450,42 @@ class UXDocView : UXView<UXTextViewDelegate, UXFindable>
             UXDocBlock* b = document.blockAt(i);
             UXView* v = (UXView*)blockViews.get(i);
             UXRect sz = self.sizeOf(i, w, y);
-            if (y + (i32)sz.h > (i32)UX_COORD_MAX && v.superview == (UXView*)self)
-                {
-                // past the farthest a view can stand: hidden, not wrapped round over the blocks above
-                if (!pastReach.contains(v))
-                    {
-                    pastReach.add(v);
-                    v.setHidden(true);
-                    }
-                y = y + (i32)sz.h + (i32)UX_DOC_GAP;
-                continue;
-                }
             if (v.superview == (UXView*)0)
                 {
                 // not under a view yet: being added right now (its attachTo is what made this layout
                 // run), or not added at all.  Adding it here would give it a second node while the first
                 // addSubview still holds the old one, and link a node in twice; the next layout places it.
-                y = y + (i32)sz.h + (i32)UX_DOC_GAP;
+                layAgain = true;
+                y = ended ? y : y + (i32)sz.h + (i32)UX_DOC_GAP;
+                ended = ended || y > (i32)UX_DOC_HEIGHT_MOST;
                 continue;
                 }
             if (v.superview != (UXView*)self)
                 {
                 v.removeFromSuperview(); // out of a container it was in
-                self.addSubview(v, UXGeom.make((i16)0, (i16)y, sz.w, sz.h));
+                self.addSubview(v, UXGeom.make((i16)0, (i16)UXGeom.coord((i64)y), sz.w, sz.h));
                 v.setHidden(false); // a tab container may have hidden it; the flow shows every block
                 }
-            u32 pr = pastReach.indexOf(v);
-            if (pr != $FFFFFFFF)
+            // A view's rectangle is 16 bits: a block further down would stand over the ones before it.
+            // So the document has an end (UX_DOC_HEIGHT_MOST).  A text block is cut there; anything
+            // else is left out whole, as is everything after it.
+            i32 left = ended ? (i32)0 : (i32)UX_DOC_HEIGHT_MOST - y;
+            if ((i32)sz.h > left && b.kind == (i32)UX_DOC_TEXT && left >= (i32)20)
                 {
-                pastReach.removeAt(pr); // in reach again (a wider layout)
-                v.setHidden(false);
+                ended = true;
+                sz.h = (i16)left;
+                }
+            else if ((i32)sz.h > left)
+                {
+                ended = true;
+                self.leaveOut(v, y, w);
+                continue;
                 }
             v.setFrame(UXGeom.make((i16)0, (i16)y, sz.w, sz.h));
+            if (v.owner != (UXViewTree*)0)
+                {
+                v.owner.setClipsOf(v.index, true); // what is in a block stays inside it, as its drawing does
+                }
             i32 bh = (i32)sz.h;
             if (b.kind == (i32)UX_DOC_PART && b.part.view == v && document.isContainer(i))
                 {
@@ -473,21 +493,39 @@ class UXDocView : UXView<UXTextViewDelegate, UXFindable>
                 if (ch > (i32)0 && ch != bh)
                     {
                     bh = ch;
-                    v.setFrame(UXGeom.make((i16)0, (i16)y, sz.w, UXGeom.coord((i64)bh)));
+                    if (bh > left)
+                        {
+                        ended = true;
+                        self.leaveOut(v, y, w);
+                        continue;
+                        }
+                    v.setFrame(UXGeom.make((i16)0, (i16)y, sz.w, (i16)bh));
                     self.placeChildren(i, v, w); // at its own height now
                     }
                 }
             y = y + bh + (i32)UX_DOC_GAP;
             }
+        if (asked != (UXDoc*)0)
+            {
+            asked.holdEnd();
+            }
+        laying = laying - (i32)1;
+        if (laying > (i32)0)
+            {
+            layAgain = true; // the one this ran in goes on with what it measured before
+            }
+        owed = layAgain;
         if (y > (i32)0)
             {
             y = y - (i32)UX_DOC_GAP;
             }
-        if (y != laidHeight)
+        y = y > (i32)UX_DOC_HEIGHT_MOST ? (i32)UX_DOC_HEIGHT_MOST : y;
+        if (y != laidHeight || ended != cutShort)
             {
+            cutShort = ended;
             laidHeight = y;
             UXRect f = self.frame();
-            self.setFrame(UXGeom.make(f.x, f.y, f.w, UXGeom.coord((i64)y)));
+            self.setFrame(UXGeom.make(f.x, f.y, f.w, (i16)y));
             if (delegate != (UXDocViewDelegate*)0)
                 {
                 callback hf void(UXDocView* v, i32 height) = &delegate.docHeightDidChange;
@@ -498,6 +536,17 @@ class UXDocView : UXView<UXTextViewDelegate, UXFindable>
                 }
             }
         self.setNeedsDisplay();
+        }
+    // A block past the document's end: not shown, and no higher than nothing, at its end.
+    void leaveOut(UXView* v, i32 y, i32 w)
+        {
+        y = y > (i32)UX_DOC_HEIGHT_MOST ? (i32)UX_DOC_HEIGHT_MOST : y;
+        v.setFrame(UXGeom.make((i16)0, (i16)y, (i16)w, (i16)0));
+        if (!v.isHidden())
+            {
+            v.setHidden(true);
+            past.add(v);
+            }
         }
     // The container at block c (its live view cv) places the parts it holds: their views moved into
     // cv, each sized as it would be in the flow at width w, then handed to the kind.  Its height back
@@ -530,7 +579,8 @@ class UXDocView : UXView<UXTextViewDelegate, UXFindable>
         }
     // Block i's size at width w, as the flow lays it (y: where it would stand, for a text view's
     // measuring frame): a text block as tall as its text, a live part as it asked or its kind says,
-    // a picture to fit.
+    // a picture to fit.  Its heights come from the message, so they are worked out in 64 bits; one
+    // that is higher than a document may be is a point higher than that, whatever it says.
     UXRect sizeOf(u32 i, i32 w, i32 y)
         {
         UXDocBlock* b = document.blockAt(i);
@@ -834,6 +884,33 @@ class UXDocView : UXView<UXTextViewDelegate, UXFindable>
     // A text block's native view was made: lay out again with the platform's measure of its text.
     void textViewDidBecomeNative(UXTextView* tv)
         {
+        // ... once, when no text block after it is still to come: a document of n blocks was laid out
+        // n times, with every block of it each time.  And only if its height differs, or the last
+        // layout left something undone.
+        i32 i = document != (UXDoc*)0 && laidWidth == (i32)self.frame().w && tv.superview == (UXView*)self ? self.indexOfView((UXView*)tv) : (i32)-1;
+        if (i >= (i32)0 && (u32)i < document.count() && document.blockAt((u32)i).kind == (i32)UX_DOC_TEXT)
+            {
+            if (tv.isHidden())
+                {
+                return; // past the document's end: measured again if there is room for it
+                }
+            if (!owed)
+                {
+                owed = (i32)self.sizeOf((u32)i, laidWidth, (i32)tv.frame().y).h != (i32)tv.frame().h;
+                }
+            if (!owed)
+                {
+                return;
+                }
+            for (u32 k = (u32)i + (u32)1; k < blockViews.count(); k = k + (u32)1)
+                {
+                UXTextView* later = (UXTextView* ?)blockViews.get(k);
+                if (later != (UXTextView*)0 && !later.isNative() && !later.isHidden())
+                    {
+                    return; // that one lays out for both
+                    }
+                }
+            }
         self.relayout();
         }
     // A text block's caret tried to leave it: on to the block before (up, left, Backspace) or after it
