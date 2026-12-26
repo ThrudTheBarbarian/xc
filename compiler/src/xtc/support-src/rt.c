@@ -72,6 +72,10 @@ void *_xtc_alloc(unsigned long count,unsigned long stride,void(*dealloc)(void*))
    the same header before its payload. */
 void *_xtc_dealloc_get(void *p){return *(void**)((uint8_t*)p-XT_HDR+XT_DEALLOC_OFF);}
 void _xtc_dealloc_set(void *p,void(*fn)(void*)){*(void(**)(void*))((uint8_t*)p-XT_HDR+XT_DEALLOC_OFF)=fn;}
+/* A block's usable size in bytes (#1957): its count times its element size,
+   as _xtc_alloc made it, so code that grows a block itself (a realloc) never
+   reads the header. */
+size_t _xtc_alloc_usable(void *p){uint8_t *h=(uint8_t*)p-XT_HDR;return (size_t)*(unsigned long*)(h+XT_COUNT_OFF)*(size_t)*(unsigned long*)(h+XT_STRIDE_OFF);}
 /* A class instance (`new C`) has an 8-byte header: the magic and the
    refcount, at payload-8 and payload-4 as in an array's header. It is one
    element by definition, so it has no count or stride; its dealloc is the
