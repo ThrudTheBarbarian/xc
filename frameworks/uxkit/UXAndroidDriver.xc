@@ -903,7 +903,7 @@ class UXAndroidFileSink : UXFileSink
 i32 ux_and_clip_set(u8* s);
 u8* ux_and_clip_text(void);
 i32 ux_and_clip_count(void);
-i32 ux_and_clip_kinds(void);       // the clipboard's kinds, UX_CLIP_* bits (text, HTML)
+i32 ux_and_clip_kinds(void);       // the clipboard's kinds, UX_CLIP_* bits (text, HTML, a picture read only)
 i32 ux_and_clip_read(i32 kind, u8* out, i32 cap);
 i32 ux_and_clip_write_begin(void);
 void ux_and_clip_write_add(i32 kind, u8* b, i32 n);
@@ -945,7 +945,8 @@ class UXAndroidDriver : Object<UXViewDriver>
         {
         return ux_and_clip_count();
         }
-    // its HTML too (a ClipData item's htmlText), and a copy of text with HTML; no pictures here
+    // its HTML too (a ClipData item's htmlText) and a picture, read as PNG; a copy of text with HTML (a
+    // picture is not written here)
     i32 clipboardKinds(void)
         {
         return ux_and_clip_kinds();

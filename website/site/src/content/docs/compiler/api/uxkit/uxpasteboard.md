@@ -78,7 +78,7 @@ them:
 | iOS | text, `public.html`, any image as PNG | text, HTML and PNG in one copy |
 | Windows | text, CF_HTML, a `PNG` format or a CF_DIB/CF_DIBV5 as PNG | text, CF_HTML, `PNG` and a CF_DIB in one copy |
 | GTK | text, `text/html` (UTF-16 converted), any image GDK reads as PNG | text, HTML and the picture in one copy |
-| Android | text, a clip's HTML text | text with HTML |
+| Android | text, a clip's HTML text, a picture (the clip's image URI, read while the clip is current) as PNG | text with HTML; no pictures |
 | Web | nothing: a browser reads the clipboard only asynchronously | text, HTML and PNG as one `ClipboardItem` |
 
 Where a backend reads nothing of a kind, the general pasteboard answers with

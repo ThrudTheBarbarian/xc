@@ -5324,8 +5324,9 @@ const char *ux_and_clip_text(void) {
 }
 int ux_and_clip_count(void) { return g_clip_count; }
 /* The clipboard's other kinds (UXPasteboard.types, dataForType, setData): 1 plain text, 2 HTML (a ClipData
- * item's htmlText, as UTF-8).  Pictures are not carried: another app's is a content URI only its provider
- * opens, and offering one needs a provider in the app (UXFileProvider) that the app may leave out. */
+ * item's htmlText, as UTF-8), 4 a picture, read only: the clip's item URI opened through the
+ * ContentResolver while the clip is current, decoded with BitmapFactory and given as PNG.  A picture is
+ * not written: offering one would need a provider in the app (UXFileProvider) that the app may leave out. */
 static jobject clipItem0(JNIEnv *env, jobject cm, jobject *clipOut) {
     jclass cmc = (*env)->GetObjectClass(env, cm);
     jobject clip = (*env)->CallObjectMethod(env, cm, (*env)->GetMethodID(env, cmc, "getPrimaryClip", "()Landroid/content/ClipData;"));
@@ -5366,13 +5367,108 @@ static const char *clipHtml(void) {
     check(env, "clip_html");
     return out;
 }
+/* whether the primary clip offers a picture (its description has an image/ MIME type) */
+static int clipHasPicture(void) {
+    JNIEnv *env = envNow();
+    jobject cm = clipManager(env);
+    if (!cm) return 0;
+    jclass cmc = (*env)->GetObjectClass(env, cm);
+    jobject desc = (*env)->CallObjectMethod(env, cm, (*env)->GetMethodID(env, cmc, "getPrimaryClipDescription", "()Landroid/content/ClipDescription;"));
+    int has = 0;
+    if (desc && check(env, "clip desc")) {
+        jclass dc = (*env)->GetObjectClass(env, desc);
+        jstring any = (*env)->NewStringUTF(env, "image/*");
+        has = (*env)->CallBooleanMethod(env, desc, (*env)->GetMethodID(env, dc, "hasMimeType", "(Ljava/lang/String;)Z"), any) ? 1 : 0;
+        (*env)->DeleteLocalRef(env, any);
+        (*env)->DeleteLocalRef(env, dc);
+        (*env)->DeleteLocalRef(env, desc);
+    }
+    (*env)->DeleteLocalRef(env, cmc);
+    (*env)->DeleteLocalRef(env, cm);
+    check(env, "clip has picture");
+    return has;
+}
+/* the first item's picture as PNG, kept until the next call (its length in *n); NULL for none */
+static unsigned char *g_clip_png = NULL;
+static unsigned char *clipPicture(int *n) {
+    *n = 0;
+    if (!clipHasPicture()) return NULL;
+    JNIEnv *env = envNow();
+    jobject cm = clipManager(env);
+    if (!cm) return NULL;
+    jobject clip = NULL;
+    jobject item = clipItem0(env, cm, &clip);
+    unsigned char *out = NULL;
+    jobject uri = NULL, cr = NULL, in = NULL, bm = NULL, bos = NULL;
+    jbyteArray arr = NULL;
+    if (item) {
+        jclass ic = (*env)->GetObjectClass(env, item);
+        uri = (*env)->CallObjectMethod(env, item, (*env)->GetMethodID(env, ic, "getUri", "()Landroid/net/Uri;"));
+        (*env)->DeleteLocalRef(env, ic);
+    }
+    if (uri && check(env, "clip uri")) {
+        jclass ctx = (*env)->FindClass(env, "android/content/Context");
+        cr = (*env)->CallObjectMethod(env, gActivity, (*env)->GetMethodID(env, ctx, "getContentResolver", "()Landroid/content/ContentResolver;"));
+        (*env)->DeleteLocalRef(env, ctx);
+        jclass crc = cr ? (*env)->GetObjectClass(env, cr) : NULL;
+        in = crc ? (*env)->CallObjectMethod(env, cr, (*env)->GetMethodID(env, crc, "openInputStream", "(Landroid/net/Uri;)Ljava/io/InputStream;"), uri) : NULL;
+        if (crc) (*env)->DeleteLocalRef(env, crc);
+        if (!check(env, "clip open")) in = NULL; /* a provider that refuses (no grant any more) */
+    }
+    if (in) {
+        jclass bf = (*env)->FindClass(env, "android/graphics/BitmapFactory");
+        bm = (*env)->CallStaticObjectMethod(env, bf, (*env)->GetStaticMethodID(env, bf, "decodeStream",
+                 "(Ljava/io/InputStream;)Landroid/graphics/Bitmap;"), in);
+        (*env)->DeleteLocalRef(env, bf);
+        check(env, "clip decode");
+        jclass isc = (*env)->GetObjectClass(env, in);
+        (*env)->CallVoidMethod(env, in, (*env)->GetMethodID(env, isc, "close", "()V"));
+        (*env)->DeleteLocalRef(env, isc);
+        check(env, "clip close");
+    }
+    if (bm) {
+        jclass bosc = (*env)->FindClass(env, "java/io/ByteArrayOutputStream");
+        bos = (*env)->NewObject(env, bosc, (*env)->GetMethodID(env, bosc, "<init>", "()V"));
+        jclass fmt = (*env)->FindClass(env, "android/graphics/Bitmap$CompressFormat");
+        jobject png = (*env)->GetStaticObjectField(env, fmt, (*env)->GetStaticFieldID(env, fmt, "PNG", "Landroid/graphics/Bitmap$CompressFormat;"));
+        jclass bmc = (*env)->GetObjectClass(env, bm);
+        jboolean ok = (*env)->CallBooleanMethod(env, bm, (*env)->GetMethodID(env, bmc, "compress",
+                          "(Landroid/graphics/Bitmap$CompressFormat;ILjava/io/OutputStream;)Z"), png, 100, bos);
+        if (ok && check(env, "clip compress"))
+            arr = (jbyteArray)(*env)->CallObjectMethod(env, bos, (*env)->GetMethodID(env, bosc, "toByteArray", "()[B"));
+        (*env)->DeleteLocalRef(env, bmc);
+        (*env)->DeleteLocalRef(env, png);
+        (*env)->DeleteLocalRef(env, fmt);
+        (*env)->DeleteLocalRef(env, bosc);
+    }
+    if (arr && check(env, "clip bytes")) {
+        jsize len = (*env)->GetArrayLength(env, arr);
+        free(g_clip_png);
+        g_clip_png = malloc(len > 0 ? (size_t)len : 1);
+        (*env)->GetByteArrayRegion(env, arr, 0, len, (jbyte *)g_clip_png);
+        *n = (int)len;
+        out = g_clip_png;
+    }
+    jobject refs[] = { arr, bos, bm, in, cr, uri, item, clip, cm };
+    for (int i = 0; i < 9; i++) if (refs[i]) (*env)->DeleteLocalRef(env, refs[i]);
+    check(env, "clip picture");
+    return out;
+}
 int ux_and_clip_kinds(void) {
     int k = 0;
     if (ux_and_clip_text()) k |= 1;
     if (clipHtml()) k |= 2;
+    if (clipHasPicture()) k |= 4;
     return k;
 }
 int ux_and_clip_read(int kind, unsigned char *out, int cap) {
+    if (kind == 4) {
+        int n = 0;
+        unsigned char *p = clipPicture(&n);
+        if (!p) return -1;
+        if (out && cap > 0 && n > 0) memcpy(out, p, (size_t)(n < cap ? n : cap));
+        return n;
+    }
     const char *s = kind == 1 ? ux_and_clip_text() : kind == 2 ? clipHtml() : NULL;
     if (!s) return -1;
     int n = (int)strlen(s);
@@ -5431,7 +5527,74 @@ int ux_and_clip_write_end(void) {
 }
 /* For tests, another app's copy of a page; and the length of what the clipboard holds of a kind (-1 none). */
 void ux_and_test_clip_html(const char *html, const char *text) { clipSetHtml(text, html); }
+/* For tests, another app's copy of a picture: w x h ARGB pixels written as a PNG into MediaStore (an item the
+ * media provider holds, which an app may add without a permission from Android 10 on), and its content:
+ * URI put on the clipboard with an image MIME type, as a gallery's Copy does.  The item is deleted again by
+ * ux_and_test_clip_cleanup. */
+static jobject g_test_pic_uri = NULL; /* global ref */
+int ux_and_test_clip_picture(int w, int h, const unsigned int *argb) {
+    JNIEnv *env = envNow();
+    jobject cm = clipManager(env);
+    if (!cm || w <= 0 || h <= 0) return 0;
+    jclass bmc = (*env)->FindClass(env, "android/graphics/Bitmap");
+    jclass cfg = (*env)->FindClass(env, "android/graphics/Bitmap$Config");
+    jobject argb8 = (*env)->GetStaticObjectField(env, cfg, (*env)->GetStaticFieldID(env, cfg, "ARGB_8888", "Landroid/graphics/Bitmap$Config;"));
+    jintArray px = (*env)->NewIntArray(env, w * h);
+    (*env)->SetIntArrayRegion(env, px, 0, w * h, (const jint *)argb);
+    jobject bm = (*env)->CallStaticObjectMethod(env, bmc, (*env)->GetStaticMethodID(env, bmc, "createBitmap",
+                     "([IIILandroid/graphics/Bitmap$Config;)Landroid/graphics/Bitmap;"), px, w, h, argb8);
+    jclass ctx = (*env)->FindClass(env, "android/content/Context");
+    jobject cr = (*env)->CallObjectMethod(env, gActivity, (*env)->GetMethodID(env, ctx, "getContentResolver", "()Landroid/content/ContentResolver;"));
+    jclass crc = (*env)->GetObjectClass(env, cr);
+    jclass cvc = (*env)->FindClass(env, "android/content/ContentValues");
+    jobject cv = (*env)->NewObject(env, cvc, (*env)->GetMethodID(env, cvc, "<init>", "()V"));
+    jmethodID put = (*env)->GetMethodID(env, cvc, "put", "(Ljava/lang/String;Ljava/lang/String;)V");
+    (*env)->CallVoidMethod(env, cv, put, (*env)->NewStringUTF(env, "_display_name"), (*env)->NewStringUTF(env, "uxclip-test.png"));
+    (*env)->CallVoidMethod(env, cv, put, (*env)->NewStringUTF(env, "mime_type"), (*env)->NewStringUTF(env, "image/png"));
+    jclass media = (*env)->FindClass(env, "android/provider/MediaStore$Images$Media");
+    jobject where = (*env)->GetStaticObjectField(env, media, (*env)->GetStaticFieldID(env, media, "EXTERNAL_CONTENT_URI", "Landroid/net/Uri;"));
+    jobject uri = (*env)->CallObjectMethod(env, cr, (*env)->GetMethodID(env, crc, "insert",
+                      "(Landroid/net/Uri;Landroid/content/ContentValues;)Landroid/net/Uri;"), where, cv);
+    if (!check(env, "test clip insert") || !uri) return 0;
+    jobject os = (*env)->CallObjectMethod(env, cr, (*env)->GetMethodID(env, crc, "openOutputStream", "(Landroid/net/Uri;)Ljava/io/OutputStream;"), uri);
+    if (!check(env, "test clip output") || !os) return 0;
+    jclass fmt = (*env)->FindClass(env, "android/graphics/Bitmap$CompressFormat");
+    jobject png = (*env)->GetStaticObjectField(env, fmt, (*env)->GetStaticFieldID(env, fmt, "PNG", "Landroid/graphics/Bitmap$CompressFormat;"));
+    (*env)->CallBooleanMethod(env, bm, (*env)->GetMethodID(env, bmc, "compress", "(Landroid/graphics/Bitmap$CompressFormat;ILjava/io/OutputStream;)Z"), png, 100, os);
+    jclass osc = (*env)->GetObjectClass(env, os);
+    (*env)->CallVoidMethod(env, os, (*env)->GetMethodID(env, osc, "close", "()V"));
+    if (!check(env, "test clip write")) return 0;
+    if (g_test_pic_uri) (*env)->DeleteGlobalRef(env, g_test_pic_uri);
+    g_test_pic_uri = (*env)->NewGlobalRef(env, uri);
+    jclass dc = (*env)->FindClass(env, "android/content/ClipDescription");
+    jclass sc = (*env)->FindClass(env, "java/lang/String");
+    jobjectArray mimes = (*env)->NewObjectArray(env, 1, sc, (*env)->NewStringUTF(env, "image/png"));
+    jobject desc = (*env)->NewObject(env, dc, (*env)->GetMethodID(env, dc, "<init>", "(Ljava/lang/CharSequence;[Ljava/lang/String;)V"),
+                                     (*env)->NewStringUTF(env, "picture"), mimes);
+    jclass itc = (*env)->FindClass(env, "android/content/ClipData$Item");
+    jobject item = (*env)->NewObject(env, itc, (*env)->GetMethodID(env, itc, "<init>", "(Landroid/net/Uri;)V"), uri);
+    jclass cd = (*env)->FindClass(env, "android/content/ClipData");
+    jobject clip = (*env)->NewObject(env, cd, (*env)->GetMethodID(env, cd, "<init>", "(Landroid/content/ClipDescription;Landroid/content/ClipData$Item;)V"), desc, item);
+    jclass cmc = (*env)->GetObjectClass(env, cm);
+    (*env)->CallVoidMethod(env, cm, (*env)->GetMethodID(env, cmc, "setPrimaryClip", "(Landroid/content/ClipData;)V"), clip);
+    g_clip_count++;
+    return check(env, "test clip picture");
+}
+/* the MediaStore item the picture test added, deleted */
+void ux_and_test_clip_cleanup(void) {
+    JNIEnv *env = envNow();
+    if (!g_test_pic_uri || !gActivity) return;
+    jclass ctx = (*env)->FindClass(env, "android/content/Context");
+    jobject cr = (*env)->CallObjectMethod(env, gActivity, (*env)->GetMethodID(env, ctx, "getContentResolver", "()Landroid/content/ContentResolver;"));
+    jclass crc = (*env)->GetObjectClass(env, cr);
+    (*env)->CallIntMethod(env, cr, (*env)->GetMethodID(env, crc, "delete", "(Landroid/net/Uri;Ljava/lang/String;[Ljava/lang/String;)I"),
+                          g_test_pic_uri, NULL, NULL);
+    (*env)->DeleteGlobalRef(env, g_test_pic_uri);
+    g_test_pic_uri = NULL;
+    check(env, "test clip cleanup");
+}
 int ux_and_test_clip_length(int kind) {
+    if (kind == 4) { int n = 0; return clipPicture(&n) ? n : -1; }
     const char *s = kind == 1 ? ux_and_clip_text() : kind == 2 ? clipHtml() : NULL;
     return s ? (int)strlen(s) : -1;
 }

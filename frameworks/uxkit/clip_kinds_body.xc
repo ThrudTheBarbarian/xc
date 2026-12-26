@@ -2,7 +2,8 @@
 // checks on every backend that reads them.  The test that imports it defines, before the import, its
 // platform's ways to be another app: ckOtherHTML(html, text) copies a page, ckOtherPicture(w, h, argb)
 // copies a picture as that platform's apps do, ckSystemLength(kind) answers how many bytes the system
-// clipboard holds of a kind (UX_CLIP_*, -1 none), ckPictures() whether the backend carries pictures; and
+// clipboard holds of a kind (UX_CLIP_*, -1 none), ckPictures() whether the backend reads pictures and
+// ckWritesPictures() whether it writes them too; and
 // gCkFails counts the failures.
 #import "UXPasteboard.xc"
 #import "UXTextView.xc"
@@ -103,6 +104,10 @@ void clipKindsChecks(void)
     ckk(im != (UXImage*)0 && im.w == (i32)2 && im.h == (i32)2 && (im.px[0] & (u32)$FFFFFF) == (u32)$FF0000 &&
         (im.px[1] & (u32)$FFFFFF) == (u32)$00FF00 && (im.px[2] & (u32)$FFFFFF) == (u32)$0000FF,
         "...and reads back as a PNG with its pixels");
+    if (!ckWritesPictures())
+        {
+        return; // a picture is read here, not written
+        }
     // a picture of the app's own, for other apps
     UXImage* mine = UXImage.make((i32)3, (i32)1);
     mine.px[0] = (u32)$FF112233;

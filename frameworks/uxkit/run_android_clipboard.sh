@@ -34,6 +34,7 @@ echo "== android-clipboard: installing + launching =="
     "$ADB" install "$work/uxclipboard.apk" >/dev/null
 }
 "$ADB" logcat -c
+"$ADB" shell wm dismiss-keyguard >/dev/null 2>&1 || true # Android answers clipboard reads only for the focused window
 "$ADB" shell am start -S --activity-clear-task -n org.compile_xc.uxclipboard/android.app.NativeActivity >/dev/null 2>&1
 sleep 12
 out=$("$ADB" logcat -d -s xcapp uxkit)

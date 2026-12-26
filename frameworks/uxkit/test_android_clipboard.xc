@@ -1,6 +1,7 @@
 // test_android_clipboard.xc — UXPasteboard.general() and Android's ClipboardManager (run_android_clipboard.sh):
 // the text both ways; another app's page (a ClipData with htmlText) arrives as public.html; a drawn text
-// view's copy puts its text with its HTML there; no pictures are carried (clip_kinds_body.xc).
+// view's copy puts its text with its HTML there; another app's picture (a MediaStore item's content: URI)
+// arrives as PNG; a picture is not written (clip_kinds_body.xc).
 #import <Stdio.xc>
 #import "UXAndroidDriver.xc"
 #import "UXApplication.xc"
@@ -12,6 +13,8 @@ extern void ux_and_test_watchdog(i32 ms, i32 rc);
 extern void ux_and_test_call_later(pointer fn, i32 ms);
 extern void ux_and_test_clip_html(u8* html, u8* text);
 extern i32 ux_and_test_clip_length(i32 kind);
+extern i32 ux_and_test_clip_picture(i32 w, i32 h, u32* argb);
+extern void ux_and_test_clip_cleanup(void);
 i32 gCkFails = 0;
 void ckOtherHTML(u8* html, u8* text)
     {
@@ -19,12 +22,18 @@ void ckOtherHTML(u8* html, u8* text)
     }
 void ckOtherPicture(i32 w, i32 h, u32* argb)
     {
+    ux_and_test_clip_picture(w, h, argb); // a content: URI with an image type, as a gallery's Copy puts one
     }
 i32 ckSystemLength(i32 kind)
     {
     return ux_and_test_clip_length(kind);
     }
 bool ckPictures(void)
+    {
+    return true;
+    }
+// pictures are read here, not written: the body's write checks are skipped (ckWritesPictures)
+bool ckWritesPictures(void)
     {
     return false;
     }
@@ -40,6 +49,7 @@ void check(void)
     pb.writeText((u8*)"x9-Bridge-Password");
     ckk(ckSame(gDriver.clipboardText(), (u8*)"x9-Bridge-Password"), "writeText reaches the system clipboard");
     clipKindsChecks();
+    ux_and_test_clip_cleanup();
     Stdio.printf(gCkFails == (i32)0 ? "PASS: the clipboard (Android)\n" : "FAIL: %d check(s)\n", gCkFails);
     ux_and_test_call_later((pointer)&finish, (i32)300);
     }

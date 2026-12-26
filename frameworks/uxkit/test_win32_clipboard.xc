@@ -115,6 +115,10 @@ bool ckPictures(void)
     {
     return true;
     }
+bool ckWritesPictures(void)
+    {
+    return true;
+    }
 #import "clip_kinds_body.xc"
 i32 gFails = 0;
 void ck(bool ok, u8* what)
