@@ -38,6 +38,12 @@
 // runPending() return at once, and stop() cancels every timer and posted
 // block still waiting, which lets Node exit. The clock is MonotonicClock.xc's
 // (performance.now()).
+//
+// A worker whose code never returns to the host (a UI toolkit's loop that
+// blocks on its input ring) never lets the host's timers fire. Such a loop
+// calls runTimersHere() once: from then on the timers and posted blocks wait
+// on this side, the loop waits no longer than msUntilDue() and calls
+// runPending(), which runs those that are due.
 
 #import "Foundation.xc"
 #import "Map.xc"
@@ -62,6 +68,8 @@ i64 _runloop_now_us(void)
 // The timers the host holds, by token, until they finish or are cancelled.
 Map* _runloop_timers = (Map*)0;
 u32 _runloop_next = (u32)1;
+// runTimersHere was called: the timers wait here, not in the host
+bool _runloop_here = false;
 
 // A scheduled block. `cancel` stops it; a one-shot timer that has fired is
 // finished and cancelling it does nothing.
@@ -72,13 +80,16 @@ class Timer
     bool _repeat;
     bool _cancelled;
     bool _done;
+    i64 _dueMs;     // when it is due, on the monotonic clock
+    u32 _periodMs;  // a repeating timer's period
 
     void cancel(void)
         {
         if (_cancelled || _done)
             return;
         _cancelled = true;
-        _b_timer_cancel(_token);
+        if (!_runloop_here)
+            _b_timer_cancel(_token);
         _runloop_timers.remove((Hashable*)Number.with(_token));
         }
 
@@ -148,9 +159,92 @@ class RunLoop
     // never returns calls this to take them. Answers how many ran.
     u32 runPending(void)
         {
-        if (_b_entry_waiting() == (u32)0)
-            return (u32)0;
-        return _b_entry_point();
+        u32 ran = _b_entry_waiting() == (u32)0 ? (u32)0 : _b_entry_point();
+        if (_runloop_here)
+            ran = ran + _runDue();
+        return ran;
+        }
+
+    // From now on the caller's loop runs the timers and posted blocks: it waits
+    // no longer than msUntilDue() and calls runPending(). For a worker that
+    // never returns to the host (it blocks on its input), where the host's
+    // timers could not fire. The timers the host holds already move here.
+    void runTimersHere(void)
+        {
+        if (_runloop_here)
+            return;
+        _runloop_here = true;
+        Array* ts = _runloop_timers.allValues();
+        for (u32 i = (u32)0; i < ts.count(); i = i + (u32)1)
+            _b_timer_cancel(((Timer*)ts.get(i))._token);
+        }
+
+    // Milliseconds until the next timer or posted block is due: 0 for one due
+    // now, -1 for none (or while the host runs them).
+    i32 msUntilDue(void)
+        {
+        if (!_runloop_here)
+            return (i32)-1;
+        Array* ts = _runloop_timers.allValues();
+        i64 now = MonotonicClock.monotonicNanos() / (i64)1000000;
+        i64 next = (i64)-1;
+        for (u32 i = (u32)0; i < ts.count(); i = i + (u32)1)
+            {
+            Timer* t = (Timer*)ts.get(i);
+            if (!t._cancelled && (next < (i64)0 || t._dueMs < next))
+                next = t._dueMs;
+            }
+        if (next < (i64)0)
+            return (i32)-1;
+        if (next <= now)
+            return (i32)0;
+        i64 left = next - now;
+        return left > (i64)$7FFFFFFF ? (i32)$7FFFFFFF : (i32)left;
+        }
+
+    // The timers due now, in the order they fell due (posts in the order posted).
+    u32 _runDue(void)
+        {
+        i64 now = MonotonicClock.monotonicNanos() / (i64)1000000;
+        Array* ts = _runloop_timers.allValues();
+        Array* due = new Array();
+        for (u32 i = (u32)0; i < ts.count(); i = i + (u32)1)
+            {
+            Timer* t = (Timer*)ts.get(i);
+            if (t._cancelled || t._dueMs > now)
+                continue;
+            u32 at = due.count();
+            while (at > (u32)0)
+                {
+                Timer* o = (Timer*)due.get(at - (u32)1);
+                if (o._dueMs < t._dueMs || (o._dueMs == t._dueMs && o._token < t._token))
+                    break;
+                at = at - (u32)1;
+                }
+            due.insert(at, (Object*)t);
+            }
+        u32 ran = (u32)0;
+        for (u32 i = (u32)0; i < due.count(); i = i + (u32)1)
+            {
+            Timer* t = (Timer*)due.get(i);
+            if (t._cancelled || t._done)
+                continue; // cancelled by one that ran before it
+            if (t._repeat)
+                {
+                t._dueMs = t._dueMs + (i64)t._periodMs;
+                if (t._dueMs <= now)
+                    t._dueMs = now + (i64)t._periodMs; // late: the next one a period on, not a burst
+                }
+            else
+                {
+                t._done = true;
+                _runloop_timers.remove((Hashable*)Number.with(t._token));
+                }
+            block f void(void) = t._fire;
+            f();
+            ran = ran + (u32)1;
+            }
+        return ran;
         }
 
     // Cancel every timer and posted block still waiting.
@@ -168,8 +262,11 @@ class RunLoop
         t._token = _runloop_next;
         t._repeat = repeat;
         _runloop_next = _runloop_next + (u32)1;
+        t._periodMs = repeat && ms == (u32)0 ? (u32)1 : ms;
+        t._dueMs = MonotonicClock.monotonicNanos() / (i64)1000000 + (i64)ms;
         _runloop_timers.set((Hashable*)Number.with(t._token), (Object*)t);
-        _b_timer_start(t._token, ms, repeat ? (u32)1 : (u32)0);
+        if (!_runloop_here)
+            _b_timer_start(t._token, ms, repeat ? (u32)1 : (u32)0);
         return t;
         }
     }
