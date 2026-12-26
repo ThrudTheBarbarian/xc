@@ -786,6 +786,8 @@ class UXDoc : Object
     Array<UXDocMimePart>* dataParts; // document-level data parts, in the order they were set
     i32 baseSize;     // text at this size is written without a size (UXHTMLText.fromAttributed); 0: none
     String* cidHost;  // the part after "@" in new content ids
+    Array<Number>* heldNow; // while it is laid out: for each block -2 a container, -1 in the flow, else its container
+    u32 holding;
     void init(void)
         {
         blocks = new Array();
@@ -1466,6 +1468,10 @@ class UXDoc : Object
     // and has partChildren and partPlaceChildren, and its source names a list (perhaps empty).
     bool isContainer(u32 i)
         {
+        if (heldNow != (Array<Number>*)0 && i < heldNow.count())
+            {
+            return heldNow.get(i).asI32() == (i32)-2;
+            }
         return self.childIds(i) != (Array<String>*)0;
         }
     // The content ids the container at block i names (bare: no "cid:", no angle brackets), in its
@@ -1523,10 +1529,61 @@ class UXDoc : Object
             }
         return (i32)-1;
         }
+    // Between these two containerOf and isContainer answer from one look at every part: a layout asks
+    // for each block, and each answer read every container's source again.  The blocks stay as they are.
+    void holdStart(void)
+        {
+        holding = holding + (u32)1;
+        if (holding > (u32)1)
+            {
+            return;
+            }
+        Map* by = new Map(); // content id -> the first container that names it
+        Array<Number>* held = new Array();
+        for (u32 j = (u32)0; j < blocks.count(); j = j + (u32)1)
+            {
+            Array<String>* ids = self.childIds(j);
+            held.add(Number.withI32(ids != (Array<String>*)0 ? (i32)-2 : (i32)-1));
+            for (u32 n = (u32)0; ids != (Array<String>*)0 && n < ids.count(); n = n + (u32)1)
+                {
+                if (by.get((Hashable*)ids.get(n)) == (Object*)0)
+                    {
+                    by.set((Hashable*)ids.get(n), (Object*)Number.withI32((i32)j));
+                    }
+                }
+            }
+        for (u32 j = (u32)0; j < blocks.count(); j = j + (u32)1)
+            {
+            UXDocBlock* b = self.blockAt(j);
+            if (b.kind != (i32)UX_DOC_PART || b.part.cid == (String*)0 || held.get(j).asI32() == (i32)-2)
+                {
+                continue;
+                }
+            Number* c = (Number*)by.get((Hashable*)b.part.cid);
+            if (c != (Number*)0)
+                {
+                held.replaceAt(j, c);
+                }
+            }
+        heldNow = held;
+        }
+    void holdEnd(void)
+        {
+        holding = holding > (u32)0 ? holding - (u32)1 : (u32)0;
+        if (holding == (u32)0)
+            {
+            heldNow = (Array<Number>*)0;
+            }
+        }
     // The block of the container holding the part at block i, or -1: in the flow (a text block, an
     // image, a container, or a part no container names).
     i32 containerOf(u32 i)
         {
+        if (heldNow != (Array<Number>*)0 && i < heldNow.count())
+            {
+            i32 c = heldNow.get(i).asI32();
+            return c < (i32)0 ? (i32)-1 : c;
+            }
         if (i >= blocks.count() || self.blockAt(i).kind != (i32)UX_DOC_PART || self.blockAt(i).part.cid == (String*)0 || self.isContainer(i))
             {
             return (i32)-1;
