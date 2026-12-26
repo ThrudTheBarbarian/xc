@@ -158,9 +158,9 @@ from it is refused as before.
 
 A program takes a class from the first library it imports that provides it. If it imports
 two libraries built independently that both use, say, `Deflate.xc`, each library still
-has its own copy of the code inside it. On arm64 macOS and iOS, and on x86-64 Linux, the
-two share the file's state: its class tables, statics and singletons are the first
-library's, so an object made in one passes a cast in the other, and
+has its own copy of the code inside it. On arm64 macOS and iOS, x86-64 and arm64 Linux,
+and Android, the two share the file's state: its class tables, statics and singletons are
+the first library's, so an object made in one passes a cast in the other, and
 `NotificationCenter.shared()` is one object. A virtual call reaches the shared class's
 methods; a direct call, or a free function, runs the calling library's own code. On other
 targets each library keeps its own state, too. A program that loads plugins and its

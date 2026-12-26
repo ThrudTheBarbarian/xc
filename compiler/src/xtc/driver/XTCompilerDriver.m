@@ -42,14 +42,15 @@
 #import "XTInterfaceSerializer.h"
 
 // The targets whose images share the state of the standard-library files they
-// carry (#1696): Mach-O (arm64 macOS, iOS), x86-64 Linux ELF and win64. As the
-// port's Frontend.sharesStdState.
+// carry (#1696): Mach-O (arm64 macOS, iOS), ELF (x86-64 and arm64 Linux,
+// Android) and win64. As the port's Frontend.sharesStdState.
 static BOOL XTSharesStdState(XTTarget* t)
     {
     if (!t)
         return NO;
     if ([t.cpu isEqualToString:@"arm64"])
-        return [t.os isEqualToString:@"macos"] || [t.os isEqualToString:@"ios"];
+        return [t.os isEqualToString:@"macos"] || [t.os isEqualToString:@"ios"] || [t.os isEqualToString:@"linux"]
+               || [t.os isEqualToString:@"android"];
     return [t.cpu isEqualToString:@"x86_64"] && ([t.os isEqualToString:@"linux"] || [t.os isEqualToString:@"windows"]);
     }
 

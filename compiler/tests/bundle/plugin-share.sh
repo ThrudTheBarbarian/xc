@@ -22,6 +22,7 @@
 #   arm64   built and run here (macOS arm64 host)
 #   win64   built here, run under Wine
 #   x86_64  built here, run on $XTC_X86_HOST / $XTC_LINUX_HOST
+#   arm64-linux  built here, run on $XTC_LINUX_ARM64_HOST
 #
 #     XC=bin/osx/xcc-xc bash tests/bundle/plugin-share.sh
 #   (OLDXCC=/opt/xcc/1.1/bin/xcc by default: the older compiler, if present)
@@ -182,57 +183,62 @@ else
     echo "SKIP  win64: no wine"
 fi
 
-# x86-64 Linux, run on the x86 host: the same with shared objects. Each host
-# runs beside the libRuntime of the xcc that built it.
-HOST=${XTC_X86_HOST:-${XTC_LINUX_HOST:-}}
-if [ -n "$HOST" ] && ssh -o BatchMode=yes -o ConnectTimeout=5 "$HOST" true </dev/null 2>/dev/null; then
+# x86-64 and arm64 Linux, each run on a host of its own: the same with shared
+# objects. Each host runs beside the libRuntime of the xcc that built it.
+# linux_leg <arch> <runtime-lib row> <bundle platform> <ssh host>
+linux_leg() {
+    local A=$1 ROW=$2 PLAT=$3 H=$4
+    if [ -z "$H" ] || ! ssh -o BatchMode=yes -o ConnectTimeout=5 "$H" true </dev/null 2>/dev/null; then
+        echo "SKIP  $A: no $A host reachable — built nothing, ran nothing"
+        return
+    fi
     xplugin() {
         local d=$1 p=$2 cc=$3; shift 3
-        "$cc" $(homeA "$cc" x86_64) "$@" -A x86_64 --bundle "$d/p$p" --bundle-key "$L/key" --bundle-version 1.0 \
+        "$cc" $(homeA "$cc" $A) "$@" -A $A --bundle "$d/p$p" --bundle-key "$L/key" --bundle-version 1.0 \
             --publisher Example -o "$d/p$p.so" "$T/plugshare-$p.xc" > "$d/p$p.err" 2>&1 \
-            || { bad "x86_64 $(basename "$d"): plugin $p did not build"; sed 's/^/        /' "$d/p$p.err" | head -3; return 1; }
+            || { bad "$A $(basename "$d"): plugin $p did not build"; sed 's/^/        /' "$d/p$p.err" | head -3; return 1; }
     }
     xhost() {
         local d=$1 cc=$2 rt
-        "$cc" -q $(homeA "$cc" x86_64) -A x86_64 -o "$d/host" "$T/plugshare-host.xc" 2> "$d/host.err" \
-            || { bad "x86_64 $(basename "$d"): the host did not build"; sed 's/^/        /' "$d/host.err" | head -3; return 1; }
-        if [ "$cc" = "$XC" ]; then rt=$(dirname "$(rowlib x86_64)")
-        else rt="$(dirname "$(dirname "$cc")")/lib/xc/runtime-lib/x86_64-linux"; fi
+        "$cc" -q $(homeA "$cc" $A) -A $A -o "$d/host" "$T/plugshare-host.xc" 2> "$d/host.err" \
+            || { bad "$A $(basename "$d"): the host did not build"; sed 's/^/        /' "$d/host.err" | head -3; return 1; }
+        if [ "$cc" = "$XC" ]; then rt=$(dirname "$(rowlib $A)")
+        else rt="$(dirname "$(dirname "$cc")")/lib/xc/runtime-lib/$ROW"; fi
         cp "$rt"/libRuntime*.so "$d/" 2>/dev/null
         return 0
     }
     xcheck() {
         local got rd=/tmp/xc-plugshare-$$-$1
-        ssh "$HOST" "rm -rf $rd && mkdir -p $rd" </dev/null
-        scp -qr "$L/$1/pa" "$L/$1/pb" "$L/$1/host" "$L/$1"/libRuntime*.so "$HOST:$rd/" 2>/dev/null
-        got=$(ssh "$HOST" "cd $rd && XCC_PLUGIN_STORE=$rd/store LD_LIBRARY_PATH=. ./host $rd/pa $rd/pb 2>&1; rm -rf $rd" </dev/null)
-        [ "$got" = "$2" ] || { bad "x86_64 $1:"; echo "$got" | sed 's/^/        /'; }
+        ssh "$H" "rm -rf $rd && mkdir -p $rd" </dev/null
+        scp -qr "$L/$1/pa" "$L/$1/pb" "$L/$1/host" "$L/$1"/libRuntime*.so "$H:$rd/" 2>/dev/null
+        got=$(ssh "$H" "cd $rd && XCC_PLUGIN_STORE=$rd/store LD_LIBRARY_PATH=. ./host $rd/pa $rd/pb 2>&1; rm -rf $rd" </dev/null)
+        [ "$got" = "$2" ] || { bad "$A $1:"; echo "$got" | sed 's/^/        /'; }
     }
-    if ! rowok x86_64; then
-        echo "SKIP  x86_64: this host cannot build the x86-64 Linux libRuntime"
-    else
-        before=$fail; d="$L/x-new"; mkdir -p "$d"
-        if xplugin "$d" a "$XC" && xplugin "$d" b "$XC" && xhost "$d" "$XC"; then
-            xcheck x-new "$SHARED"
-            [ -f "$d/pa/Shared/linux-x86_64/plugshare-a.so" ] || bad "x86_64 new: the bundle has no shared build"
-        fi
-        [ $fail = $before ] && echo "PASS  x86_64: a host and the plugins built against its libRuntime share its copy (run on $HOST)"
-        before=$fail; d="$L/x-plain"; mkdir -p "$d"
-        if xplugin "$d" a "$XC" --bundle-plain && xplugin "$d" b "$XC" --bundle-plain && xhost "$d" "$XC"; then
-            xcheck x-plain "$OWN"
-        fi
-        [ $fail = $before ] && echo "PASS  x86_64: --bundle-plain plugins keep their own copies"
-        if [ -x "$OLDXCC" ]; then
-            before=$fail; d="$L/x-oldhost"; mkdir -p "$d"
-            if xplugin "$d" a "$XC" && xplugin "$d" b "$XC" && xhost "$d" "$OLDXCC"; then
-                xcheck x-oldhost "$OWN"
-            fi
-            [ $fail = $before ] && echo "PASS  x86_64: a host built by $v loads new plugins, which keep their own copies"
-        fi
+    if ! rowok $A; then
+        echo "SKIP  $A: this host cannot build the $ROW libRuntime"
+        return
     fi
-else
-    echo "SKIP  x86_64: no x86-64 host reachable — built nothing, ran nothing"
-fi
+    before=$fail; d="$L/$A-new"; mkdir -p "$d"
+    if xplugin "$d" a "$XC" && xplugin "$d" b "$XC" && xhost "$d" "$XC"; then
+        xcheck $A-new "$SHARED"
+        [ -f "$d/pa/Shared/$PLAT/plugshare-a.so" ] || bad "$A new: the bundle has no shared build"
+    fi
+    [ $fail = $before ] && echo "PASS  $A: a host and the plugins built against its libRuntime share its copy (run on $H)"
+    before=$fail; d="$L/$A-plain"; mkdir -p "$d"
+    if xplugin "$d" a "$XC" --bundle-plain && xplugin "$d" b "$XC" --bundle-plain && xhost "$d" "$XC"; then
+        xcheck $A-plain "$OWN"
+    fi
+    [ $fail = $before ] && echo "PASS  $A: --bundle-plain plugins keep their own copies"
+    if [ -x "$OLDXCC" ] && [ -d "$(dirname "$(dirname "$OLDXCC")")/lib/xc/runtime-lib/$ROW" ]; then
+        before=$fail; d="$L/$A-oldhost"; mkdir -p "$d"
+        if xplugin "$d" a "$XC" && xplugin "$d" b "$XC" && xhost "$d" "$OLDXCC"; then
+            xcheck $A-oldhost "$OWN"
+        fi
+        [ $fail = $before ] && echo "PASS  $A: a host built by $v loads new plugins, which keep their own copies"
+    fi
+}
+linux_leg x86_64 x86_64-linux linux-x86_64 "${XTC_X86_HOST:-${XTC_LINUX_HOST:-}}"
+linux_leg arm64-linux arm64-linux linux-arm64 "${XTC_LINUX_ARM64_HOST:-}"
 
 [ $fail = 0 ] && echo "plugin-share: ok" || echo "plugin-share: $fail failed"
 [ $fail = 0 ]
