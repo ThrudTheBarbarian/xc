@@ -317,9 +317,15 @@ class UXControl : UXView
     // The lines a drawn backend draws: the whole text as one, or broken at words to `width`.
     static Array<Range>* linesOf(u8* text, i32 width, i32 size, bool wrap)
         {
+        return UXLabel.linesOfWeight(text, width, size, (i32)UXWEIGHT_NORMAL, wrap);
+        }
+    // The same, measured at a weight (UXLabel.textWeight of the label's style): a headline is drawn
+    // semibold, wider than the regular face, and broken at the regular face's widths it lost its end.
+    static Array<Range>* linesOfWeight(u8* text, i32 width, i32 size, i32 weight, bool wrap)
+        {
         if (wrap && width > (i32)0)
             {
-            return UXTextLayout.wrapFont(text, (i16)width, size);
+            return UXTextLayout.wrapFontWeight(text, (i16)width, size, weight);
             }
         Array<Range>* one = new Array();
         Range* r = new Range();
