@@ -425,9 +425,12 @@ class ParMetal
         span[3] = l.nparts;
         pointer args = withBytes(_dev, sel("newBufferWithBytes:length:options:"), (pointer)obj, (u64)l.size, (u64)0);
         pointer spanB = withBytes(_dev, sel("newBufferWithBytes:length:options:"), (pointer)&span[0], (u64)32, (u64)0);
-        // The divide-by-zero flag word (header `dz=`): zeroed, bound last.
-        u32 flag0 = (u32)0;
-        pointer flagB = l.dz != (i64)0 ? withBytes(_dev, sel("newBufferWithBytes:length:options:"), (pointer)&flag0, (u64)4, (u64)0)
+        // The divide-by-zero flag words (header `dz=`), one a site: filled,
+        // bound last (#1926).
+        u32* flag0 = new u32[ParDevice.dzWords(l)];
+        ParDevice.dzFill(flag0, l);
+        pointer flagB = l.dz != (i64)0 ? withBytes(_dev, sel("newBufferWithBytes:length:options:"), (pointer)flag0,
+                                                   (u64)(ParDevice.dzWords(l) * (u32)4), (u64)0)
                                        : (pointer)0;
         pointer bufs[16];
         bool bufShared[16];
@@ -654,13 +657,13 @@ class ParMetal
             }
         send0(cb, sel("commit"));
         send0(cb, sel("waitUntilCompleted"));
-        // An item divided by zero: the program stops, as on the CPU.
+        // An item divided by zero: the program stops, as on the CPU, at the
+        // first a serial run meets.
         if (flagB != (pointer)0)
             {
-            u32 hit = *(u32*)send0(flagB, sel("contents"));
+            u32* hit = (u32*)send0(flagB, sel("contents"));
+            ParDevice.dzCheck(l, hit);
             send0(flagB, sel("release"));
-            if (hit != (u32)0)
-                ParDevice.divZero(l, hit);
             }
 
         // The arrays come back; each thread's partials fold in thread order.
@@ -1086,10 +1089,9 @@ class ParMetalDeferred : ParDeferred
             Log.error("par: the GPU run of %s failed", proto.parName());
         if (flagB != (pointer)0)
             {
-            u32 hit = *(u32*)send0(flagB, ParMetal.sel("contents"));
+            u32* hit = (u32*)send0(flagB, ParMetal.sel("contents"));
+            ParDevice.dzCheck(l, hit);
             send0(flagB, ParMetal.sel("release"));
-            if (hit != (u32)0)
-                ParDevice.divZero(l, hit);
             }
         for (u32 i = (u32)0; i < nbuf; i = i + (u32)1)
             send0(bufs[i], ParMetal.sel("release"));

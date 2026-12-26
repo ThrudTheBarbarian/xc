@@ -850,7 +850,12 @@ static char kWf, kWgHelpers, kWgHelperText, kWgWordBufs, kWgBufName;
                              ? self.dzSites[@(i.operands[1].valueId)] : nil;
         if (!code)
             return NO;
-        [self wgLine:[NSString stringWithFormat:@"xflag[0] = %@u;", code]];
+        // The thread's first lowers its site's word to the low 32 bits of its
+        // first item (#1926). As the port.
+        NSInteger k = [self dzIndexOf:i.operands[1].valueId];
+        if (k < 0)
+            return NO;
+        [self wgLine:[NSString stringWithFormat:@"if (!dzhit) { dzhit = true; atomicMin(&xflag[%ld], lo.x); }", (long)k]];
         return YES;
         }
     XTIRType* rt = i.result.type;
@@ -1987,7 +1992,8 @@ static NSString* wgArrFnW(NSString* w)
     if (self.usesDz)
         {
         [meta appendFormat:@" dz=%@", self.dzFile ?: @"?"];
-        [decls appendFormat:@"@group(0) @binding(%u) var<storage, read_write> xflag: array<u32>;\n", binding++];
+        [meta appendString:[self dzList]];
+        [decls appendFormat:@"@group(0) @binding(%u) var<storage, read_write> xflag: array<atomic<u32>>;\n", binding++];
         }
 
     // The kernel: the thread's lo and hi, the run loop, its partials.
@@ -2006,6 +2012,9 @@ static NSString* wgArrFnW(NSString* w)
     else
         [body appendString:@"  let tid = gid.x + gid.y * 4194240u;\n"];
     [body appendString:@"  let lo = xc_add64(span[0], xc_mul64(vec2<u32>(tid, 0u), span[2]));\n"];
+    // A thread's first divide by zero alone lowers a flag word (#1926).
+    if (self.usesDz)
+        [body appendString:@"  var dzhit = false;\n"];
     [body appendString:@"  let end = xc_add64(lo, span[2]);\n"];
     [body appendString:@"  let hi = select(span[1], end, xc_slt64(end, span[1]));\n"];
     [body appendString:@"  f1 = lo;\n  f2 = hi;\n"];

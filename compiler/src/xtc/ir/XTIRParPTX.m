@@ -1291,8 +1291,14 @@ static NSString* ptxNarrowFix(XTIRType* t, NSString* r)
                 NSString* code = (o.count > 1 && o[1].kind == XTIROperandKindUse) ? self.dzSites[@(o[1].valueId)] : nil;
                 if (!code)
                     return nil;
+                // The thread's first lowers its site's word to the low 32 bits
+                // of its first item (%dzk; %dzh: it has) (#1926). As the port.
+                NSInteger k = [self dzIndexOf:o[1].valueId];
+                if (k < 0)
+                    return nil;
                 return [NSString stringWithFormat:@"\tld.param.u64 %%dzp, [xflag];\n\tcvta.to.global.u64 %%dzp, %%dzp;\n"
-                                                  @"\tst.global.u32 [%%dzp], %@;\n", code];
+                                                  @"\t@!%%dzh atom.global.min.u32 %%dzr, [%%dzp+%ld], %%dzk;\n\tsetp.eq.u32 %%dzh, %%dzk, %%dzk;\n",
+                                                  (long)(k * 4)];
                 }
             BOOL isVoid = !rt || rt.kind == XTIRTypeKindMemory;
             NSMutableArray<NSString*>* args = [NSMutableArray array];
@@ -1722,6 +1728,7 @@ static NSString* ptxNarrowFix(XTIRType* t, NSString* r)
     if (self.usesDz)
         {
         [meta appendFormat:@" dz=%@", self.dzFile ?: @"?"];
+        [meta appendString:[self dzList]];
         [params addObject:@".param .u64 xflag"];
         }
     NSMutableString* out = [NSMutableString string];
@@ -1750,7 +1757,7 @@ static NSString* ptxNarrowFix(XTIRType* t, NSString* r)
                       @"\t.reg .b32 %gid, %k, %nt, %ct, %tx;\n\t.reg .f32 %fk;\n\t.reg .f64 %dk;\n\t.reg .pred %pz;\n"];
     [out appendString:[self ptxArrTgText:0]];
     if (self.usesDz)
-        [out appendString:@"\t.reg .b64 %dzp;\n"];
+        [out appendString:@"\t.reg .b64 %dzp;\n\t.reg .b32 %dzr, %dzk;\n\t.reg .pred %dzh;\n"];
     [out appendString:decls];
     [out appendString:byval ? @"\tmov.u64 %stp, st;\n"
                              : @"\tmov.u64 %stp, st;\n\tld.param.u64 %ga, [args];\n\tcvta.to.global.u64 %ga, %ga;\n"];
@@ -1776,6 +1783,9 @@ static NSString* ptxNarrowFix(XTIRType* t, NSString* r)
                           @"\tmad.lo.u32 %gid, %ct, %nt, %tx;\n\tcvt.u64.u32 %tid64, %gid;\n"
                           @"\tld.global.u64 %lo, [%gs];\n\tld.global.u64 %end, [%gs+8];\n\tld.global.u64 %per, [%gs+16];\n"
                           @"\tmad.lo.u64 %lo, %tid64, %per, %lo;\n\tadd.s64 %hi, %lo, %per;\n\tmin.s64 %hi, %hi, %end;\n"];
+    // No divide by zero yet in this thread (#1926). As the port.
+    if (self.usesDz)
+        [out appendString:@"\tcvt.u32.u64 %dzk, %lo;\n\tsetp.ne.u32 %dzh, %dzk, %dzk;\n"];
     [out appendFormat:@"\tst.local.u64 [%%stp+%u], %%lo;\n\tst.local.u64 [%%stp+%u], %%hi;\n", fl[1].byteOffset,
                       fl[2].byteOffset];
     [out appendString:[self ptxArrTgText:1]];

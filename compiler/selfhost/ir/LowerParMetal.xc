@@ -839,17 +839,16 @@
             // The static-init machinery: the host has run it.
             if (callee.equals(String.withCString("_xtc_sinit_run")) || callee.hasSuffix(String.withCString("$init")))
                 return String.withCString("");
-            // An integer divide by zero: raise the flag word; the host reports
-            // the error after the dispatch. Every writer stores the same 1.
+            // An integer divide by zero: the thread's first lowers its site's
+            // flag word to the thread's first item (its low 32 bits: a run
+            // split over dispatches restarts the thread index, not the item);
+            // the host names the site whose word holds the lowest, the first
+            // a serial run meets (#1926).
             if (callee.equals(String.withCString("_xt_div_zero")) && _mUsesDz && !_mHelper)
                 {
-                String* code = ip.ops().count() > (u32)1 && ((IROperand*)ip.ops().get((u32)1)).kind() == (u8)OPK_USE
-                                   ? (String*)_mDz.get((Hashable*)self.mslKey(((IROperand*)ip.ops().get((u32)1)).val())) : (String*)0;
-                if (code == (String*)0) return (String*)0;
-                String* st = String.withCString("*xflag = ");
-                st.append(code);
-                st.appendCString("u;");
-                return st;
+                i64 k = self.mslDzIndex(ip);
+                if (k < (i64)0) return (String*)0;
+                return String.withFormat("if (!dzhit) { dzhit = true; atomic_fetch_min_explicit((device atomic_uint*)xflag + %lld, uint(lo), memory_order_relaxed); }", k);
                 }
             // A float's bits and back (FloatPack.xc, ParSoftFloat.xc): Metal's
             // bit cast. As the reference.
@@ -1035,7 +1034,7 @@
         // The caller's state, back afterwards.
         Map* sDef = _mDef; Map* sSpace = _mSpace; Map* sBufOf = _mBufOf; Map* sOrd = _mOrd;
         Map* sBlk = _mBlk; Map* sBufs = _mBufs; Map* sReds = _mReds; IRLayout* sObj = _mObj;
-        bool sFailed = _mFailed; bool sHelper = _mHelper; Map* sParams = _mParams; Map* sSinit = _mSinit; Map* sDz = _mDz; bool sUsesDz = _mUsesDz; String* sDzFile = _mDzFile; String* sWhy = _mWhy;
+        bool sFailed = _mFailed; bool sHelper = _mHelper; Map* sParams = _mParams; Map* sSinit = _mSinit; Map* sDz = _mDz; Array* sDzSites = _mDzSites; Map* sDzIdx = _mDzIdx; bool sUsesDz = _mUsesDz; String* sDzFile = _mDzFile; String* sWhy = _mWhy;
         Map* sLocalOf = _mLocalOf; Map* sLocalIndex = _mLocalIndex; Array* sLocalDecls = _mLocalDecls; Array* sLocalBytes = _mLocalBytes; Array* sLocalElem = _mLocalElem;
         Array* sSucc = _sSucc; Array* sRpo = _sRpo; Array* sFwd = _sFwd; Map* sLoop = _sLoop; Map* sExit = _sExit;
         Array* sIpdom = _sIpdom; IRFunc* sFn = _sFn;
@@ -1043,7 +1042,7 @@
         _mHelperWhy = _mWhy;
         _mDef = sDef; _mSpace = sSpace; _mBufOf = sBufOf; _mOrd = sOrd;
         _mBlk = sBlk; _mBufs = sBufs; _mReds = sReds; _mObj = sObj;
-        _mFailed = sFailed; _mHelper = sHelper; _mParams = sParams; _mSinit = sSinit; _mDz = sDz; _mUsesDz = sUsesDz; _mDzFile = sDzFile; _mWhy = sWhy;
+        _mFailed = sFailed; _mHelper = sHelper; _mParams = sParams; _mSinit = sSinit; _mDz = sDz; _mDzSites = sDzSites; _mDzIdx = sDzIdx; _mUsesDz = sUsesDz; _mDzFile = sDzFile; _mWhy = sWhy;
         _mLocalOf = sLocalOf; _mLocalIndex = sLocalIndex; _mLocalDecls = sLocalDecls; _mLocalBytes = sLocalBytes; _mLocalElem = sLocalElem;
         _sSucc = sSucc; _sRpo = sRpo; _sFwd = sFwd; _sLoop = sLoop; _sExit = sExit; _sIpdom = sIpdom; _sFn = sFn;
         return out;
@@ -1051,7 +1050,7 @@
     final String* mslHelperText(IRFunc* g, String* name)
         {
         _mDef = new Map(); _mSpace = new Map(); _mBufOf = new Map(); _mOrd = new Map();
-        _mBlk = new Map(); _mBufs = new Map(); _mReds = new Map(); _mFailed = false; _mSinit = new Map(); _mDz = new Map(); _mUsesDz = false; _mDzFile = (String*)0; _mWhy = (String*)0; _mLocalOf = new Map(); _mLocalIndex = new Map(); _mLocalDecls = new Array(); _mLocalBytes = new Array(); _mLocalElem = new Array();
+        _mBlk = new Map(); _mBufs = new Map(); _mReds = new Map(); _mFailed = false; _mSinit = new Map(); _mDz = new Map(); _mDzSites = new Array(); _mDzIdx = new Map(); _mUsesDz = false; _mDzFile = (String*)0; _mWhy = (String*)0; _mLocalOf = new Map(); _mLocalIndex = new Map(); _mLocalDecls = new Array(); _mLocalBytes = new Array(); _mLocalElem = new Array();
         _mHelper = true;
         _mParams = new Map();
         if (!self.mslAnalyse(g)) return (String*)0;

@@ -162,6 +162,9 @@ cuEventDestroy_t* gCu_eventDestroy;
 // comes back on the stream after its kernel: one per pending run and one
 // more, taken in turn (PAR_DEFER_DEPTH pending at most).
 u32* gParCuDeferFlags;
+// The words a slot of it holds: a deferred kernel's divide-by-zero flags, one
+// a site (#1926).
+#define PAR_CU_DZ_WORDS 64
 u32 gParCuDeferFlagAt;
 cuMemFree_t* gCu_free;
 cuModuleGetFunction_t* gCu_getFunction;
@@ -1599,10 +1602,14 @@ class ParCuda
     static bool deferQueue(ParChunk* proto, ParLayout* l, pointer* outs, u64* outDev, i64* outLen, u32 n,
                            u64 dzDev, pointer ev0, i64 started)
         {
+        // The flag words come back into a ring of PAR_CU_DZ_WORDS-word slots;
+        // a kernel with more sites is not deferred (#1926).
+        if (dzDev != (u64)0 && ParDevice.dzWords(l) > (u32)PAR_CU_DZ_WORDS)
+            return false;
         if (dzDev != (u64)0 && gParCuDeferFlags == (u32*)0)
             {
             pointer f = (pointer)0;
-            if (_hostAlloc(&f, (u64)64, (u32)0) != (i32)0)
+            if (_hostAlloc(&f, (u64)((PAR_DEFER_DEPTH + 1) * PAR_CU_DZ_WORDS * 4), (u32)0) != (i32)0)
                 return false;
             gParCuDeferFlags = (u32*)f;
             }
@@ -1614,10 +1621,10 @@ class ParCuda
         u32* flag = (u32*)0;
         if (queued && dzDev != (u64)0)
             {
-            flag = &gParCuDeferFlags[gParCuDeferFlagAt];
+            flag = &gParCuDeferFlags[gParCuDeferFlagAt * (u32)PAR_CU_DZ_WORDS];
             gParCuDeferFlagAt = (gParCuDeferFlagAt + (u32)1) % (u32)(PAR_DEFER_DEPTH + 1);
-            *flag = (u32)0;
-            queued = _toHostAsync((pointer)flag, dzDev, (u64)4, (pointer)0) == (i32)0;
+            ParDevice.dzFill(flag, l);
+            queued = _toHostAsync((pointer)flag, dzDev, (u64)(ParDevice.dzWords(l) * (u32)4), (pointer)0) == (i32)0;
             }
         pointer ev1 = queued ? recordEvent() : (pointer)0;
         ParCudaDeferred* e = new ParCudaDeferred();
@@ -1853,12 +1860,13 @@ class ParCuda
             dev[nd] = upload(nd, arrWide[i], l.arrLen[i]);
             nd = nd + (u32)1;
             }
-        // The divide-by-zero flag word (header `dz=`): the last parameter,
-        // sent up clear.
-        u32 flag0 = (u32)0;
+        // The divide-by-zero flag words (header `dz=`), one a site: the last
+        // parameter, sent up filled (#1926).
+        u32* flag0 = new u32[ParDevice.dzWords(l)];
+        ParDevice.dzFill(flag0, l);
         if (l.dz != (i64)0)
             {
-            dev[nd] = upload(nd, (pointer)&flag0, (i64)4);
+            dev[nd] = upload(nd, (pointer)flag0, (i64)(ParDevice.dzWords(l) * (u32)4));
             nd = nd + (u32)1;
             }
         bool ok = tailOk;
@@ -2057,12 +2065,12 @@ class ParCuda
             // An item divided by zero: the program stops, as on the CPU.
             if (ok && l.dz != (i64)0)
                 {
-                u32 hit = (u32)0;
-                ok = _toHost((pointer)&hit, dev[at], (u64)4) == (i32)0;
+                u32* hit = new u32[ParDevice.dzWords(l)];
+                ok = _toHost((pointer)hit, dev[at], (u64)(ParDevice.dzWords(l) * (u32)4)) == (i32)0;
                 copies = copies + (u32)1;
                 at = at + (u32)1;
-                if (ok && hit != (u32)0)
-                    ParDevice.divZero(l, hit);
+                if (ok)
+                    ParDevice.dzCheck(l, hit);
                 }
             if (ok && copies == (u32)0)
                 ok = _sync() == (i32)0;
@@ -2867,8 +2875,8 @@ class ParCudaDeferred : ParDeferred
             Log.error("par: the GPU run of %s failed", proto.parName());
             return;
             }
-        if (flag != (u32*)0 && *flag != (u32)0)
-            ParDevice.divZero(l, *flag);
+        if (flag != (u32*)0)
+            ParDevice.dzCheck(l, flag);
         ParDevice.ranOnGpu(proto, l, gpuUs, gpuUs);
         }
     }

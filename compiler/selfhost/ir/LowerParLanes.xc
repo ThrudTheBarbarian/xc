@@ -231,7 +231,7 @@
     final String* parMsl(IRFunc* f)
         {
         _mDef = new Map(); _mSpace = new Map(); _mBufOf = new Map(); _mOrd = new Map();
-        _mBlk = new Map(); _mBufs = new Map(); _mReds = new Map(); _mFailed = false; _mSinit = new Map(); _mDz = new Map(); _mUsesDz = false; _mDzFile = (String*)0; _mWhy = (String*)0; _mLocalOf = new Map(); _mLocalIndex = new Map(); _mLocalDecls = new Array(); _mLocalBytes = new Array(); _mLocalElem = new Array();
+        _mBlk = new Map(); _mBufs = new Map(); _mReds = new Map(); _mFailed = false; _mSinit = new Map(); _mDz = new Map(); _mDzSites = new Array(); _mDzIdx = new Map(); _mUsesDz = false; _mDzFile = (String*)0; _mWhy = (String*)0; _mLocalOf = new Map(); _mLocalIndex = new Map(); _mLocalDecls = new Array(); _mLocalBytes = new Array(); _mLocalElem = new Array();
         _mHelper = false;
         _mVecW = (u32)0;
         _mParams = (Map*)0;
@@ -370,13 +370,15 @@
             mArrMerge.appendFormat("        if (w != %s) %s(device %s*)arr_%u + q, w, memory_order_relaxed);\n    }\n",
                                    idv.cString(), self.mslArrFnW(aw).cString(), at, k);
             }
-        // The divide-by-zero flag word: the last buffer, so no other slot
-        // moves. The host zeroes it, reads it after the dispatch, and stops
-        // the program when an item raised it.
+        // The divide-by-zero flag words, one a site: the last buffer, so no
+        // other slot moves. The host fills them with 0xFFFFFFFF, reads them
+        // after the dispatch, and stops the program when a thread lowered one
+        // (#1926: it names the site whose word holds the lowest thread).
         if (_mUsesDz)
             {
             meta.appendCString(" dz=");
             meta.append(_mDzFile != (String*)0 ? _mDzFile : String.withCString("?"));
+            meta.append(self.mslDzList());
             params.appendFormat(", device uint* xflag [[buffer(%u)]]", slot);
             slot = slot + (u32)1;
             }
@@ -413,6 +415,10 @@
         out.appendCString("    *(thread long*)(st + "); out.append(String.withU32(_mObj.offsetAt((u32)1))); out.appendCString(") = lo;\n");
         out.appendCString("    *(thread long*)(st + "); out.append(String.withU32(_mObj.offsetAt((u32)2))); out.appendCString(") = hi;\n");
         out.append(mArrInit);
+        // A thread's first divide by zero alone lowers a flag word: its range
+        // runs in item order, so that one is its range's first (#1926).
+        if (_mUsesDz)
+            out.appendCString("    bool dzhit = false;\n");
         if (laneBody != (String*)0)
             out.append(laneBody);
         else

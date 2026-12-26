@@ -565,7 +565,12 @@
             String* code = ip.ops().count() > (u32)1 && ((IROperand*)ip.ops().get((u32)1)).kind() == (u8)OPK_USE
                                ? (String*)_mDz.get((Hashable*)self.mslKey(((IROperand*)ip.ops().get((u32)1)).val())) : (String*)0;
             if (code == (String*)0) return false;
-            wgLine(String.withFormat("xflag[0] = %su;", code.cString()));
+            // The thread's first lowers its site's word to the low 32 bits of
+            // the thread's first item; the host names the site whose word
+            // holds the lowest (#1926).
+            i64 k = self.mslDzIndex(ip);
+            if (k < (i64)0) return false;
+            wgLine(String.withFormat("if (!dzhit) { dzhit = true; atomicMin(&xflag[%lld], lo.x); }", k));
             return true;
             }
         String* rt = ip.res() != (IRValue*)0 ? ip.res().ty() : (String*)0;
@@ -1395,7 +1400,7 @@
     final bool wgHelperBody(IRFunc* g, String* name)
         {
         _mDef = new Map(); _mSpace = new Map(); _mBufOf = new Map(); _mOrd = new Map();
-        _mBlk = new Map(); _mBufs = new Map(); _mReds = new Map(); _mFailed = false; _mSinit = new Map(); _mDz = new Map(); _mUsesDz = false; _mDzFile = (String*)0; _mWhy = (String*)0; _mLocalOf = new Map(); _mLocalIndex = new Map(); _mLocalDecls = new Array(); _mLocalBytes = new Array(); _mLocalElem = new Array();
+        _mBlk = new Map(); _mBufs = new Map(); _mReds = new Map(); _mFailed = false; _mSinit = new Map(); _mDz = new Map(); _mDzSites = new Array(); _mDzIdx = new Map(); _mUsesDz = false; _mDzFile = (String*)0; _mWhy = (String*)0; _mLocalOf = new Map(); _mLocalIndex = new Map(); _mLocalDecls = new Array(); _mLocalBytes = new Array(); _mLocalElem = new Array();
         _mHelper = true;
         _mParams = new Map();
         _mObj = (IRLayout*)0;
@@ -1476,7 +1481,7 @@
     final bool parWgsl(IRFunc* f)
         {
         _mDef = new Map(); _mSpace = new Map(); _mBufOf = new Map(); _mOrd = new Map();
-        _mBlk = new Map(); _mBufs = new Map(); _mReds = new Map(); _mFailed = false; _mSinit = new Map(); _mDz = new Map(); _mUsesDz = false; _mDzFile = (String*)0; _mWhy = (String*)0; _mLocalOf = new Map(); _mLocalIndex = new Map(); _mLocalDecls = new Array(); _mLocalBytes = new Array(); _mLocalElem = new Array();
+        _mBlk = new Map(); _mBufs = new Map(); _mReds = new Map(); _mFailed = false; _mSinit = new Map(); _mDz = new Map(); _mDzSites = new Array(); _mDzIdx = new Map(); _mUsesDz = false; _mDzFile = (String*)0; _mWhy = (String*)0; _mLocalOf = new Map(); _mLocalIndex = new Map(); _mLocalDecls = new Array(); _mLocalBytes = new Array(); _mLocalElem = new Array();
         _mHelper = false;
         _mParams = (Map*)0;
         _mGlobals = new Array();
@@ -1671,14 +1676,16 @@
                 }
             }
         bool anyTg = arrFill.byteLength() > (u32)0;
-        // The divide-by-zero flag word: the last binding, so no other moves.
-        // The host zeroes it, reads it after the dispatch, and stops the
-        // program when an item raised it. As the reference.
+        // The divide-by-zero flag words, one a site: the last binding, so no
+        // other moves. The host fills them with 0xFFFFFFFF, reads them after
+        // the dispatch, and stops the program when a thread lowered one
+        // (#1926). As the reference.
         if (_mUsesDz)
             {
             meta.appendCString(" dz=");
             meta.append(_mDzFile != (String*)0 ? _mDzFile : self.spvS("?"));
-            decls.append(String.withFormat("@group(0) @binding(%u) var<storage, read_write> xflag: array<u32>;\n", _wgBinding));
+            meta.append(self.mslDzList());
+            decls.append(String.withFormat("@group(0) @binding(%u) var<storage, read_write> xflag: array<atomic<u32>>;\n", _wgBinding));
             _wgBinding = _wgBinding + (u32)1;
             }
 
@@ -1694,6 +1701,9 @@
         else
             body.appendCString("  let tid = gid.x + gid.y * 4194240u;\n");
         body.appendCString("  let lo = xc_add64(span[0], xc_mul64(vec2<u32>(tid, 0u), span[2]));\n");
+        // A thread's first divide by zero alone lowers a flag word (#1926).
+        if (_mUsesDz)
+            body.appendCString("  var dzhit = false;\n");
         body.appendCString("  let end = xc_add64(lo, span[2]);\n");
         body.appendCString("  let hi = select(span[1], end, xc_slt64(end, span[1]));\n");
         body.appendCString("  f1 = lo;\n  f2 = hi;\n");

@@ -62,6 +62,10 @@ typedef NS_ENUM(uint8_t, XTParSpace) {
 // and the call becomes a store to the flag word, which the host reads after
 // the dispatch. usesDz says the kernel has one. As the port.
 @property(nonatomic, readonly) NSMutableDictionary<NSNumber*, NSString*>* dzSites;
+// The sites in the order they are met: site k's flag word is xflag[k] (#1926).
+@property(nonatomic, readonly) NSMutableArray<NSNumber*>* dzOrder;
+- (NSInteger)dzIndexOf:(XTIRValueId)v;
+- (NSString*)dzList;
 @property(nonatomic) BOOL usesDz;
 // The sites' file, for the header's `dz=<file>`: the block's own (a helper's
 // divide keeps the block on the CPU).

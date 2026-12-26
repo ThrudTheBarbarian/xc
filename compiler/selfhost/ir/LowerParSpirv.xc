@@ -816,10 +816,27 @@
             String* code = ip.ops().count() > (u32)1 && ((IROperand*)ip.ops().get((u32)1)).kind() == (u8)OPK_USE
                                ? (String*)_mDz.get((Hashable*)self.mslKey(((IROperand*)ip.ops().get((u32)1)).val())) : (String*)0;
             if (code == (String*)0) return false;
+            // The thread's first lowers its site's word to the low 32 bits of
+            // its first item: min with 0xFFFFFFFF once it has, which leaves
+            // the word as it is, so no branch is needed. The host names the
+            // site whose word holds the lowest (#1926).
+            i64 k = self.mslDzIndex(ip);
+            if (k < (i64)0 || _sDzHit == (u32)0) return false;
+            // One id at a time, in this order, as the reference makes them.
             SpvMod* dm = _sMod;
-            u32 at = spvEmitR((u32)SPV_ACCESSCHAIN, dm.ptrType((u32)SPV_ST_STORAGEBUFFER, dm.typeInt((u32)32)),
-                              spvA3(_sDzVar, dm.u32c((u32)0), dm.u32c((u32)0)));
-            spvEmit((u32)SPV_STORE, spvA2(at, dm.u32c(self.mslDzNum(code))));
+            u32 u32t = dm.typeInt((u32)32);
+            u32 boolT = dm.typeBool();
+            u32 had = spvEmitR((u32)SPV_LOAD, boolT, spvA1(_sDzHit));
+            u32 ones = dm.u32c((u32)0xFFFFFFFF);
+            u32 v = spvEmitR((u32)SPV_SELECT, u32t, spvA3(had, ones, _sDzTid));
+            u32 pt = dm.ptrType((u32)SPV_ST_STORAGEBUFFER, u32t);
+            u32 zero = dm.u32c((u32)0);
+            u32 kc = dm.u32c((u32)k);
+            u32 at = spvEmitR((u32)SPV_ACCESSCHAIN, pt, spvA3(_sDzVar, zero, kc));
+            u32 dev = dm.u32c((u32)1);
+            spvEmitR((u32)SPV_ATOMICUMIN, u32t, spvW((u32)4, at, dev, zero, v, (u32)0, (u32)0));
+            u32 yes = dm.constBool(true);
+            spvEmit((u32)SPV_STORE, spvA2(_sDzHit, yes));
             return true;
             }
         String* rt = ip.res() != (IRValue*)0 ? ip.res().ty() : (String*)0;
@@ -1843,7 +1860,7 @@
     final u32 spvHelperBody(IRFunc* g)
         {
         _mDef = new Map(); _mSpace = new Map(); _mBufOf = new Map(); _mOrd = new Map();
-        _mBlk = new Map(); _mBufs = new Map(); _mReds = new Map(); _mFailed = false; _mSinit = new Map(); _mDz = new Map(); _mUsesDz = false; _mDzFile = (String*)0; _mWhy = (String*)0; _mLocalOf = new Map(); _mLocalIndex = new Map(); _mLocalDecls = new Array(); _mLocalBytes = new Array(); _mLocalElem = new Array();
+        _mBlk = new Map(); _mBufs = new Map(); _mReds = new Map(); _mFailed = false; _mSinit = new Map(); _mDz = new Map(); _mDzSites = new Array(); _mDzIdx = new Map(); _mUsesDz = false; _mDzFile = (String*)0; _mWhy = (String*)0; _mLocalOf = new Map(); _mLocalIndex = new Map(); _mLocalDecls = new Array(); _mLocalBytes = new Array(); _mLocalElem = new Array();
         _mHelper = true;
         _mParams = new Map();
         _mObj = (IRLayout*)0;
@@ -2106,7 +2123,7 @@
     final bool parSpirvForm(IRFunc* f)
         {
         _mDef = new Map(); _mSpace = new Map(); _mBufOf = new Map(); _mOrd = new Map();
-        _mBlk = new Map(); _mBufs = new Map(); _mReds = new Map(); _mFailed = false; _mSinit = new Map(); _mDz = new Map(); _mUsesDz = false; _mDzFile = (String*)0; _mWhy = (String*)0; _mLocalOf = new Map(); _mLocalIndex = new Map(); _mLocalDecls = new Array(); _mLocalBytes = new Array(); _mLocalElem = new Array();
+        _mBlk = new Map(); _mBufs = new Map(); _mReds = new Map(); _mFailed = false; _mSinit = new Map(); _mDz = new Map(); _mDzSites = new Array(); _mDzIdx = new Map(); _mUsesDz = false; _mDzFile = (String*)0; _mWhy = (String*)0; _mLocalOf = new Map(); _mLocalIndex = new Map(); _mLocalDecls = new Array(); _mLocalBytes = new Array(); _mLocalElem = new Array();
         _mHelper = false;
         _mParams = (Map*)0;
         _mGlobals = new Array();
@@ -2454,6 +2471,7 @@
             iface.add((Object*)Number.withU32(_sDzVar));
             meta.appendCString(" dz=");
             meta.append(_mDzFile != (String*)0 ? _mDzFile : spvS("?"));
+            meta.append(self.mslDzList());
             }
 
         // The kernel function.
@@ -2479,6 +2497,18 @@
         u32 lo = spvEmitR((u32)SPV_IADD, i64t, spvA2(spanLo, spvEmitR((u32)SPV_IMUL, i64t, spvA2(tid, per))));
         u32 end = spvEmitR((u32)SPV_IADD, i64t, spvA2(lo, per));
         u32 hi = spvEmitR((u32)SPV_SELECT, i64t, spvA3(spvEmitR((u32)SPV_SLESSTHAN, m.typeBool(), spvA2(end, spanHi)), end, spanHi));
+        // No divide by zero yet in this thread; the low 32 bits of its first
+        // item are what it lowers a site's word to (#1926).
+        _sDzHit = (u32)0;
+        _sDzTid = (u32)0;
+        if (_mUsesDz)
+            {
+            u32 boolT = m.typeBool();
+            _sDzHit = spvLocalVar(boolT);
+            u32 no = m.constBool(false);
+            spvEmit((u32)SPV_STORE, spvA2(_sDzHit, no));
+            _sDzTid = _sSpan32 ? lo : spvEmitR((u32)SPV_UCONVERT, u32t, spvA1(lo));
+            }
         for (u32 k = (u32)0; k < memberTypes.count(); k = k + (u32)1)
             {
             u32 mt = ((Number*)memberTypes.get(k)).asU32();

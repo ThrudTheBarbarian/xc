@@ -412,6 +412,8 @@ static BOOL spvNarrowSigned(XTIRType* t)
 @property(nonatomic) NSMutableSet<NSNumber*>* byteBufs;                         // buffer variables of 8-bit integers
 @property(nonatomic) uint32_t localObj;            // the kernel's Function copy of the object
 @property(nonatomic) uint32_t dzVar;               // the divide-by-zero flag word (the last binding), or 0
+@property(nonatomic) uint32_t dzHit;               // …the thread's "has divided by zero" (a Function bool) (#1926)
+@property(nonatomic) uint32_t dzTid;               // …and its index, which it lowers its site's word to
 @property(nonatomic) uint32_t localObjType;
 @property(nonatomic) NSMutableDictionary<NSNumber*, NSNumber*>* bufVar;       // field / global index -> variable
 @property(nonatomic) BOOL span32;                                             // the 32-bit span form (no Int64)
@@ -424,7 +426,7 @@ static BOOL spvNarrowSigned(XTIRType* t)
 
 @implementation XTIRParMSL (SPIRVState)
 
-static char kSpv, kSf, kHelpers, kMember, kLocal, kLocalT, kDzVar, kBufVar, kNarrowShift, kWordBufs, kByteBufs, kSpan32, kNarrowVals, kFullCmps, kFullC;
+static char kSpv, kSf, kHelpers, kMember, kLocal, kLocalT, kDzVar, kDzHit, kDzTid, kBufVar, kNarrowShift, kWordBufs, kByteBufs, kSpan32, kNarrowVals, kFullCmps, kFullC;
 
 - (NSDictionary*)fullCmps { return objc_getAssociatedObject(self, &kFullCmps); }
 - (void)setFullCmps:(NSDictionary*)v { objc_setAssociatedObject(self, &kFullCmps, v, OBJC_ASSOCIATION_RETAIN); }
@@ -455,6 +457,10 @@ static char kSpv, kSf, kHelpers, kMember, kLocal, kLocalT, kDzVar, kBufVar, kNar
 - (void)setLocalObj:(uint32_t)v { objc_setAssociatedObject(self, &kLocal, @(v), OBJC_ASSOCIATION_RETAIN); }
 - (uint32_t)dzVar { return [objc_getAssociatedObject(self, &kDzVar) unsignedIntValue]; }
 - (void)setDzVar:(uint32_t)v { objc_setAssociatedObject(self, &kDzVar, @(v), OBJC_ASSOCIATION_RETAIN); }
+- (uint32_t)dzHit { return [objc_getAssociatedObject(self, &kDzHit) unsignedIntValue]; }
+- (void)setDzHit:(uint32_t)v { objc_setAssociatedObject(self, &kDzHit, @(v), OBJC_ASSOCIATION_RETAIN); }
+- (uint32_t)dzTid { return [objc_getAssociatedObject(self, &kDzTid) unsignedIntValue]; }
+- (void)setDzTid:(uint32_t)v { objc_setAssociatedObject(self, &kDzTid, @(v), OBJC_ASSOCIATION_RETAIN); }
 - (uint32_t)localObjType { return [objc_getAssociatedObject(self, &kLocalT) unsignedIntValue]; }
 - (void)setLocalObjType:(uint32_t)v { objc_setAssociatedObject(self, &kLocalT, @(v), OBJC_ASSOCIATION_RETAIN); }
 - (NSMutableDictionary*)bufVar { return objc_getAssociatedObject(self, &kBufVar); }
@@ -1286,9 +1292,26 @@ static char kSpv, kSf, kHelpers, kMember, kLocal, kLocalT, kDzVar, kBufVar, kNar
                              ? self.dzSites[@(i.operands[1].valueId)] : nil;
         if (!code)
             return NO;
-        uint32_t at = [self emit:SpvOpAccessChain type:[self.spv pointer:SpvStorageStorageBuffer to:[self.spv typeInt:32]]
-                            args:@[ @(self.dzVar), @([self.spv u32:0]), @([self.spv u32:0]) ]];
-        [self emit:SpvOpStore words:@[ @(at), @([self.spv u32:(uint32_t)code.longLongValue]) ]];
+        // The thread's first lowers its site's word to the thread's index: min
+        // with 0xFFFFFFFF once it has, which leaves the word as it is
+        // (#1926). One id at a time, in the port's order.
+        NSInteger k = [self dzIndexOf:i.operands[1].valueId];
+        if (k < 0 || !self.dzHit)
+            return NO;
+        XTSpvModule* dm = self.spv;
+        uint32_t u32t = [dm typeInt:32];
+        uint32_t boolT = [dm typeBool];
+        uint32_t had = [self emit:SpvOpLoad type:boolT args:@[ @(self.dzHit) ]];
+        uint32_t ones = [dm u32:0xFFFFFFFFu];
+        uint32_t v = [self emit:SpvOpSelect type:u32t args:@[ @(had), @(ones), @(self.dzTid) ]];
+        uint32_t pt = [dm pointer:SpvStorageStorageBuffer to:u32t];
+        uint32_t zero = [dm u32:0];
+        uint32_t kc = [dm u32:(uint32_t)k];
+        uint32_t at = [self emit:SpvOpAccessChain type:pt args:@[ @(self.dzVar), @(zero), @(kc) ]];
+        uint32_t dev = [dm u32:1];
+        [self emit:SpvOpAtomicUMin type:u32t args:@[ @(at), @(dev), @(zero), @(v) ]];
+        uint32_t yes = [dm constBool:YES];
+        [self emit:SpvOpStore words:@[ @(self.dzHit), @(yes) ]];
         return YES;
         }
     XTIRType* rt = i.result.type;
@@ -2969,6 +2992,7 @@ static BOOL spvArrTg(NSString* w)
         self.dzVar = [self spvBuffer:[m typeInt:32] stride:4 binding:binding++ readOnly:NO];
         [interface addObject:@(self.dzVar)];
         [meta appendFormat:@" dz=%@", self.dzFile ?: @"?"];
+        [meta appendString:[self dzList]];
         }
 
     // The kernel function.
@@ -3001,6 +3025,18 @@ static BOOL spvArrTg(NSString* w)
     uint32_t hi = [self emit:SpvOpSelect type:i64t
                         args:@[ @([self emit:SpvOpSLessThan type:[m typeBool] args:@[ @(end), @(spanHi) ]]), @(end),
                                 @(spanHi) ]];
+    // No divide by zero yet in this thread; the low 32 bits of its first item
+    // are what it lowers a site's word to (#1926). As the port.
+    self.dzHit = 0;
+    self.dzTid = 0;
+    if (self.usesDz)
+        {
+        uint32_t boolT = [m typeBool];
+        self.dzHit = [self localVar:boolT];
+        uint32_t no = [m constBool:NO];
+        [self emit:SpvOpStore words:@[ @(self.dzHit), @(no) ]];
+        self.dzTid = self.span32 ? lo : [self emit:SpvOpUConvert type:u32t args:@[ @(lo) ]];
+        }
     // Copy the fields in, then set lo and hi.
     for (NSUInteger k = 0; k < memberTypes.count; k++)
         {

@@ -240,12 +240,38 @@ static BOOL isTranscendental(NSString* callee)
 
 @synthesize sinitOf = _sinitOf;
 @synthesize dzSites = _dzSites;
+@synthesize dzOrder = _dzOrder;
 
 - (NSMutableDictionary<NSNumber*, NSString*>*)dzSites
     {
     if (!_dzSites)
         _dzSites = [NSMutableDictionary dictionary];
     return _dzSites;
+    }
+
+- (NSMutableArray<NSNumber*>*)dzOrder
+    {
+    if (!_dzOrder)
+        _dzOrder = [NSMutableArray array];
+    return _dzOrder;
+    }
+
+// A divide-by-zero call's site value: its k (its flag word), or -1 (#1926).
+// As the port's mslDzIndex.
+- (NSInteger)dzIndexOf:(XTIRValueId)v
+    {
+    NSUInteger k = [self.dzOrder indexOfObject:@(v)];
+    return k == NSNotFound ? -1 : (NSInteger)k;
+    }
+
+// The header's ` dzc=<c0>.<c1>…`: each site's code in site order (#1926). As
+// the port's mslDzList.
+- (NSString*)dzList
+    {
+    NSMutableString* out = [NSMutableString stringWithString:@" dzc="];
+    for (NSUInteger k = 0; k < self.dzOrder.count; k++)
+        [out appendFormat:@"%@%@", k ? @"." : @"", self.dzSites[self.dzOrder[k]]];
+    return out;
     }
 
 // A site's flag value: (line << 12) | column, the column capped at 4095, which
@@ -581,6 +607,9 @@ static BOOL isTranscendental(NSString* callee)
                     if (g.kind == XTIRSymbolKindStringLit && [self dzSiteOnly:r])
                         {
                         self.dzSites[@(r)] = [self dzCode:g.stringBytes ?: [NSData data]];
+                        // Site k, in the order the sites are met (#1926).
+                        if (![self.dzOrder containsObject:@(r)])
+                            [self.dzOrder addObject:@(r)];
                         self.space[@(r)] = @(XTParSpaceThread);
                         self.usesDz = YES;
                         break;
@@ -1780,7 +1809,11 @@ static NSString* intrinsicFor(NSString* callee)
                 {
                 NSString* code = (i.operands.count > 1 && i.operands[1].kind == XTIROperandKindUse)
                                      ? self.dzSites[@(i.operands[1].valueId)] : nil;
-                return code ? [NSString stringWithFormat:@"*xflag = %@u;", code] : nil;
+                // The thread's first lowers its site's flag word to the low
+                // 32 bits of its first item (#1926). As the port.
+                NSInteger k = (i.operands.count > 1 && i.operands[1].kind == XTIROperandKindUse)
+                                  ? [self dzIndexOf:i.operands[1].valueId] : -1;
+                return code && k >= 0 ? [NSString stringWithFormat:@"if (!dzhit) { dzhit = true; atomic_fetch_min_explicit((device atomic_uint*)xflag + %ld, uint(lo), memory_order_relaxed); }", (long)k] : nil;
                 }
             // A float's bits and back (FloatPack.xc, ParSoftFloat.xc): Metal's bit cast.
             BOOL toBits = [callee isEqualToString:@"_xt_fpk_bits"] || [callee isEqualToString:@"xcF32Bits"];
@@ -2363,6 +2396,7 @@ static NSString* intrinsicFor(NSString* callee)
     if (self.usesDz)
         {
         [meta appendFormat:@" dz=%@", self.dzFile ?: @"?"];
+        [meta appendString:[self dzList]];
         [params appendFormat:@", device uint* xflag [[buffer(%lu)]]", (unsigned long)slot++];
         }
     if (tgAny)
@@ -2404,6 +2438,10 @@ static NSString* intrinsicFor(NSString* callee)
     [out appendFormat:@"    *(thread long*)(st + %u) = lo;\n    *(thread long*)(st + %u) = hi;\n",
                       fl[1].byteOffset, fl[2].byteOffset];
     [out appendString:arrInit];
+    // A thread's first divide by zero alone lowers a flag word: its range runs
+    // in item order, so that one is its range's first (#1926). As the port.
+    if (self.usesDz)
+        [out appendString:@"    bool dzhit = false;\n"];
     if (laneBody)
         [out appendString:laneBody];
     else

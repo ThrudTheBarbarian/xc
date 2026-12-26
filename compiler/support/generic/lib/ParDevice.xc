@@ -345,14 +345,23 @@ class ParLayout : Object
     // buffers are still `nparts` long: every workgroup writes its own first.
     i64 devlast;
     // 1: the kernel's header says `dz=<file>`: it has an integer divide whose
-    // divisor can be zero, and its LAST buffer is a flag word, zeroed before
-    // the dispatch, that an item sets to (line << 12) | column when it divides
-    // by zero. The host reads it after the wait and stops the program with
+    // divisor can be zero, and its LAST buffer holds its flag words (dzc=
+    // below). The host reads them after the wait and stops the program with
     // the language's error (ParDevice.divZero), naming <file>, which stays in
-    // the header's text: dzName points into it, dzNameLen bytes.
+    // the header's text: dzName points into it, dzNameLen bytes. A kernel
+    // with no `dzc=` (an older xcc's) has one word, zeroed before the
+    // dispatch, that an item sets to (line << 12) | column.
     i64 dz;
     u8* dzName;
     i64 dzNameLen;
+    // …and `dzc=<c0>.<c1>…`: one flag word a site, filled with 0xFFFFFFFF;
+    // a thread's first divide by zero lowers its site's word to the low 32
+    // bits of the thread's first item (a thread runs its items in order), and
+    // the site whose word is lowest is named, with code c<k>: the first a
+    // serial run meets (#1926). dzCodes points into the header.
+    u8* dzCodes;
+    i64 dzCodesLen;
+    i64 dzN;
     // 1: the kernel's header says `goff`: its workgroups write their partials
     // from the slot the span's fourth word names, so a run can be split over
     // several dispatches, each told the groups the earlier ones took, and
@@ -4178,6 +4187,61 @@ class ParDevice
     // A kernel raised its divide-by-zero flag (header `dz=<file>`): the
     // program stops as it would on the CPU, through the runtime's own
     // _xt_div_zero, with the site rebuilt from the flag's (line << 12) | column.
+    // The divide-by-zero flag words of a kernel (#1926): one a site.
+    static u32 dzWords(ParLayout* l)
+        {
+        return l.dzN > (i64)0 ? (u32)l.dzN : (u32)1;
+        }
+    // …filled before the dispatch: no thread has lowered one.
+    static void dzFill(u32* w, ParLayout* l)
+        {
+        // A kernel with no `dzc=` (an older xcc's) stores the site's code in
+        // one word, zeroed before.
+        u32 v = l.dzN > (i64)0 ? (u32)0xFFFFFFFF : (u32)0;
+        for (u32 k = (u32)0; k < ParDevice.dzWords(l); k = k + (u32)1)
+            w[k] = v;
+        }
+    // …and read after it: the site whose word holds the lowest first item is
+    // the first divide by zero a serial run meets, and the program stops
+    // there.
+    // False when no thread divided by zero.
+    static bool dzCheck(ParLayout* l, u32* w)
+        {
+        if (l.dzN == (i64)0)
+            {
+            if (w[0] == (u32)0)
+                return false;
+            ParDevice.divZero(l, w[0]);
+            return true;
+            }
+        u32 best = (u32)0xFFFFFFFF;
+        u32 site = (u32)0xFFFFFFFF;
+        for (u32 k = (u32)0; k < ParDevice.dzWords(l); k = k + (u32)1)
+            if (w[k] != (u32)0xFFFFFFFF && (site == (u32)0xFFFFFFFF || w[k] < best))
+                {
+                best = w[k];
+                site = k;
+                }
+        if (site == (u32)0xFFFFFFFF)
+            return false;
+        // c<site>, counting the dots before it.
+        u32 code = (u32)0;
+        u32 seen = (u32)0;
+        for (i64 i = (i64)0; i < l.dzCodesLen; i = i + (i64)1)
+            {
+            u8 c = l.dzCodes[i];
+            if (c == (u8)'.')
+                {
+                seen = seen + (u32)1;
+                continue;
+                }
+            if (seen == site)
+                code = code * (u32)10 + (u32)(c - (u8)'0');
+            }
+        ParDevice.divZero(l, code);
+        return true;
+        }
+
     static void divZero(ParLayout* l, u32 code)
         {
         String* site = String.withCString("");
@@ -5376,6 +5440,23 @@ class ParDevice
                 while (src[at] != (u8)0 && src[at] != (u8)' ' && src[at] != (u8)'\n')
                     at = at + (u32)1;
                 l.dzNameLen = (i64)(at - st);
+                continue;
+                }
+            // dzc=<c0>.<c1>…: each divide-by-zero site's code, one flag word
+            // a site (#1926).
+            if (src[at] == (u8)'d' && src[at + (u32)1] == (u8)'z' && src[at + (u32)2] == (u8)'c' && src[at + (u32)3] == (u8)'=')
+                {
+                at = at + (u32)4;
+                l.dzCodes = &src[at];
+                u32 st = at;
+                l.dzN = (i64)1;
+                while (src[at] != (u8)0 && src[at] != (u8)' ' && src[at] != (u8)'\n')
+                    {
+                    if (src[at] == (u8)'.')
+                        l.dzN = l.dzN + (i64)1;
+                    at = at + (u32)1;
+                    }
+                l.dzCodesLen = (i64)(at - st);
                 continue;
                 }
             // devlast: and its last workgroup folds the workgroups' partials.

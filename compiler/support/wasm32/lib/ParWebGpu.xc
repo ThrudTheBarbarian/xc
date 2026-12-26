@@ -161,11 +161,13 @@ class ParWebGpu
             desc[b * (u32)3 + (u32)2] = (u32)1;
             b = b + (u32)1;
             }
-        u32 flag = (u32)0;
+        // The flag words, one a site, filled (#1926).
+        u32* flag = new u32[ParDevice.dzWords(l)];
+        ParDevice.dzFill(flag, l);
         if (dz)
             {
-            desc[b * (u32)3] = (u32)(pointer)&flag;
-            desc[b * (u32)3 + (u32)1] = (u32)4;
+            desc[b * (u32)3] = (u32)(pointer)flag;
+            desc[b * (u32)3 + (u32)1] = ParDevice.dzWords(l) * (u32)4;
             desc[b * (u32)3 + (u32)2] = (u32)1;
             b = b + (u32)1;
             }
@@ -178,8 +180,8 @@ class ParWebGpu
         i32 rc = _xc_gpu_run(ksrc, parWebGpuLen(ksrc), &desc[0], nb, groups);
         i64 gpuUs = ParDevice.nowUs() - gpuStart;
         // An item divided by zero: the program stops, as on the CPU.
-        if (rc == (i32)1 && flag != (u32)0)
-            ParDevice.divZero(l, flag);
+        if (rc == (i32)1 && dz)
+            ParDevice.dzCheck(l, flag);
         if (rc == (i32)1)
             l.fold(proto, &parts[0]);
         for (u32 i = (u32)0; i < l.nred; i = i + (u32)1)

@@ -479,9 +479,14 @@
             String* code = ip.ops().count() > (u32)1 && ((IROperand*)ip.ops().get((u32)1)).kind() == (u8)OPK_USE
                                ? (String*)_mDz.get((Hashable*)self.mslKey(((IROperand*)ip.ops().get((u32)1)).val())) : (String*)0;
             if (code == (String*)0) return (String*)0;
-            String* s = self.ptxS("\tld.param.u64 %dzp, [xflag];\n\tcvta.to.global.u64 %dzp, %dzp;\n\tst.global.u32 [%dzp], ");
-            s.append(code);
-            s.appendCString(";\n");
+            // The thread's first lowers its site's word to the low 32 bits of
+            // the thread's first item (%dzk; %dzh: it has); the host names the
+            // site whose word holds the lowest (#1926).
+            i64 k = self.mslDzIndex(ip);
+            if (k < (i64)0) return (String*)0;
+            String* s = self.ptxS("\tld.param.u64 %dzp, [xflag];\n\tcvta.to.global.u64 %dzp, %dzp;\n\t@!%dzh atom.global.min.u32 %dzr, [%dzp+");
+            s.append(String.withI64(k * (i64)4));
+            s.appendCString("], %dzk;\n\tsetp.eq.u32 %dzh, %dzk, %dzk;\n");
             return s;
             }
         bool isVoid = rt == (String*)0 || IRType.is(rt, tyMem);
@@ -1628,7 +1633,7 @@
     final String* ptxHelperText(IRFunc* g, String* name)
         {
         _mDef = new Map(); _mSpace = new Map(); _mBufOf = new Map(); _mOrd = new Map();
-        _mBlk = new Map(); _mBufs = new Map(); _mReds = new Map(); _mFailed = false; _mSinit = new Map(); _mDz = new Map(); _mUsesDz = false; _mDzFile = (String*)0; _mWhy = (String*)0; _mLocalOf = new Map(); _mLocalIndex = new Map(); _mLocalDecls = new Array(); _mLocalBytes = new Array(); _mLocalElem = new Array();
+        _mBlk = new Map(); _mBufs = new Map(); _mReds = new Map(); _mFailed = false; _mSinit = new Map(); _mDz = new Map(); _mDzSites = new Array(); _mDzIdx = new Map(); _mUsesDz = false; _mDzFile = (String*)0; _mWhy = (String*)0; _mLocalOf = new Map(); _mLocalIndex = new Map(); _mLocalDecls = new Array(); _mLocalBytes = new Array(); _mLocalElem = new Array();
         _mHelper = true;
         _mParams = new Map();
         _mObj = (IRLayout*)0;
@@ -1701,7 +1706,7 @@
     final String* parPtx(IRFunc* f)
         {
         _mDef = new Map(); _mSpace = new Map(); _mBufOf = new Map(); _mOrd = new Map();
-        _mBlk = new Map(); _mBufs = new Map(); _mReds = new Map(); _mFailed = false; _mSinit = new Map(); _mDz = new Map(); _mUsesDz = false; _mDzFile = (String*)0; _mWhy = (String*)0; _mLocalOf = new Map(); _mLocalIndex = new Map(); _mLocalDecls = new Array(); _mLocalBytes = new Array(); _mLocalElem = new Array();
+        _mBlk = new Map(); _mBufs = new Map(); _mReds = new Map(); _mFailed = false; _mSinit = new Map(); _mDz = new Map(); _mDzSites = new Array(); _mDzIdx = new Map(); _mUsesDz = false; _mDzFile = (String*)0; _mWhy = (String*)0; _mLocalOf = new Map(); _mLocalIndex = new Map(); _mLocalDecls = new Array(); _mLocalBytes = new Array(); _mLocalElem = new Array();
         _mHelper = false;
         _mParams = (Map*)0;
         _mGlobals = new Array();
@@ -1858,6 +1863,7 @@
             {
             meta.appendCString(" dz=");
             meta.append(_mDzFile != (String*)0 ? _mDzFile : self.ptxS("?"));
+            meta.append(self.mslDzList());
             params.appendCString(", .param .u64 xflag");
             }
         if (devred) meta.appendCString(" devred devlast");
@@ -1884,7 +1890,7 @@
         out.appendCString("\t.reg .b32 %gid, %k, %nt, %ct, %tx;\n\t.reg .f32 %fk;\n\t.reg .f64 %dk;\n\t.reg .pred %pz;\n");
         out.append(ptxArrTgText((u32)0));
         if (_mUsesDz)
-            out.appendCString("\t.reg .b64 %dzp;\n");
+            out.appendCString("\t.reg .b64 %dzp;\n\t.reg .b32 %dzr, %dzk;\n\t.reg .pred %dzh;\n");
         out.append(decls);
         if (byval)
             out.appendCString("\tmov.u64 %stp, st;\n");
@@ -1923,6 +1929,10 @@
             out.appendCString("\tld.global.u64 %lo, [%gs];\n\tld.global.u64 %end, [%gs+8];\n\tld.global.u64 %per, [%gs+16];\n");
             }
         out.appendCString("\tmad.lo.u64 %lo, %tid64, %per, %lo;\n\tadd.s64 %hi, %lo, %per;\n\tmin.s64 %hi, %hi, %end;\n");
+        // No divide by zero yet in this thread, whose first item is %dzk
+        // (#1926).
+        if (_mUsesDz)
+            out.appendCString("\tcvt.u32.u64 %dzk, %lo;\n\tsetp.ne.u32 %dzh, %dzk, %dzk;\n");
         out.appendCString("\tst.local.u64 [%stp+"); out.append(String.withU32(_mObj.offsetAt((u32)1))); out.appendCString("], %lo;\n");
         out.appendCString("\tst.local.u64 [%stp+"); out.append(String.withU32(_mObj.offsetAt((u32)2))); out.appendCString("], %hi;\n");
         out.append(ptxArrTgText((u32)1));

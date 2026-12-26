@@ -1786,7 +1786,7 @@ class ParVulkan
                 return false;
         if (l.dz != (i64)0)
             {
-            sizes[nb - (u32)1] = (i64)4;
+            sizes[nb - (u32)1] = (i64)(ParDevice.dzWords(l) * (u32)4);
             writes[nb - (u32)1] = true;
             }
         for (u32 i = (u32)0; i < nb; i = i + (u32)1)
@@ -1828,10 +1828,11 @@ class ParVulkan
             }
         if (!ok)
             return false;
-        // The bytes in: the object, the flag word clear, the arrays read.
+        // The bytes in: the object, the flag words filled (#1926), the
+        // arrays read.
         memcpy((pointer)maps[0], (pointer)obj, (u64)l.size);
         if (l.dz != (i64)0)
-            *(u32*)(pointer)maps[nb - (u32)1] = (u32)0;
+            ParDevice.dzFill((u32*)(pointer)maps[nb - (u32)1], l);
         // A block that lands whole needs only what the run does not write in
         // the frame: all of it for an array the run reads, the part past the
         // array for one it writes whole (#1692; usually nothing, and copying
@@ -2055,8 +2056,8 @@ class ParVulkan
             _xt_exit((i32)1);
             return;
             }
-        if (e.flag != (u32*)0 && *e.flag != (u32)0)
-            ParDevice.divZero(e.l, *e.flag);
+        if (e.flag != (u32*)0)
+            ParDevice.dzCheck(e.l, e.flag);
         devPerRan(e.slot, e.l, us);
         ParDevice.ranOnGpu(e.proto, e.l, us, us);
         }
@@ -2201,10 +2202,11 @@ class ParVulkan
             sizes[b] = l.arrLen[i];
             b = b + (u32)1;
             }
-        // The divide-by-zero flag word (header `dz=`): the last binding.
+        // The divide-by-zero flag words (header `dz=`), one a site: the last
+        // binding (#1926).
         if (l.dz != (i64)0)
             {
-            sizes[b] = (i64)4;
+            sizes[b] = (i64)(ParDevice.dzWords(l) * (u32)4);
             b = b + (u32)1;
             }
         // Whole 32-bit words: an array of 8- or 16-bit values is read and
@@ -2536,7 +2538,7 @@ class ParVulkan
             // (#1427).
             if (l.dz != (i64)0)
                 {
-                *(u32*)(pointer)maps[nb - (u32)1] = (u32)0;
+                ParDevice.dzFill((u32*)(pointer)maps[nb - (u32)1], l);
                 gParVkUpHost[nb - (u32)1] = (pointer)0;
                 }
             }
@@ -2714,8 +2716,8 @@ class ParVulkan
             }
 
         // An item divided by zero: the program stops, as on the CPU.
-        if (ok && l.dz != (i64)0 && *(u32*)(pointer)maps[nb - (u32)1] != (u32)0)
-            ParDevice.divZero(l, *(u32*)(pointer)maps[nb - (u32)1]);
+        if (ok && l.dz != (i64)0)
+            ParDevice.dzCheck(l, (u32*)(pointer)maps[nb - (u32)1]);
         // The arrays come back; each thread's partials fold in thread order.
         if (ok)
             {

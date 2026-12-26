@@ -876,6 +876,8 @@ class ClassInfo
     // prints nothing for it, and the call becomes a store to the flag word,
     // which the host reads after the dispatch. _mUsesDz says the kernel has one.
     Map* _mDz;
+    Array* _mDzSites;   // the sites' codes in site order: site k's word is flag[k] (#1926)
+    Map* _mDzIdx;       // a site's value -> its k
     bool _mUsesDz;
     String* _mDzFile;   // the sites' file: the block's own (a helper's divide keeps it on the CPU)
     // A work item's own array (`float a[64];` in the body, a pinned frame
@@ -943,6 +945,8 @@ class ClassInfo
     u32 _sLocalObj;
     Map* _sBufVar;    // "f<k>" for a captured array field, "g<i>" for a global -> variable (Number)
     u32 _sDzVar;      // the divide-by-zero flag word's variable (the last binding), or 0
+    u32 _sDzHit;      // …the thread's "has divided by zero" (a Function bool), and
+    u32 _sDzTid;      // …its index, which it lowers its site's word to (#1926)
     Array* _sOut;     // the last module's bytes (header, NUL, padding, words)
 
     // A narrow element of a word buffer: a pointer to its 32-bit word, and in

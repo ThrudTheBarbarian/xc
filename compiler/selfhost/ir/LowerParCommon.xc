@@ -243,6 +243,30 @@
 
     // A site's code (mslDzCode's decimal) as the number the binary printers
     // store.
+    // The header's ` dzc=<c0>.<c1>…`: each site's (line << 12) | column, in
+    // site order, so the host names the site whose flag word holds the lowest
+    // thread (#1926). Written after ` dz=<file>`.
+    final String* mslDzList(void)
+        {
+        String* out = String.withCString(" dzc=");
+        for (u32 k = (u32)0; k < _mDzSites.count(); k = k + (u32)1)
+            {
+            if (k > (u32)0)
+                out.appendByte((u8)'.');
+            out.append((String*)_mDzSites.get(k));
+            }
+        return out;
+        }
+
+    // A divide-by-zero call's site: its k (its flag word), or -1 (#1926).
+    final i64 mslDzIndex(IRInsn* ip)
+        {
+        if (ip.ops().count() <= (u32)1 || ((IROperand*)ip.ops().get((u32)1)).kind() != (u8)OPK_USE)
+            return (i64)-1;
+        Number* k = (Number*)_mDzIdx.get((Hashable*)mslKey(((IROperand*)ip.ops().get((u32)1)).val()));
+        return k == (Number*)0 ? (i64)-1 : (i64)k.asU32();
+        }
+
     final u32 mslDzNum(String* code)
         {
         u32 v = (u32)0;
@@ -421,6 +445,12 @@
                     if (gs != (IRSymbol*)0 && gs.kind() == (u8)SYM_STRINGLIT && r != (IRValue*)0 && mslDzSiteOnly(f, r))
                         {
                         _mDz.set((Hashable*)mslKey(r), (Object*)mslDzCode(gs.bytes()));
+                        // Site k, in the order the sites are met (#1926).
+                        if (_mDzIdx.get((Hashable*)mslKey(r)) == (Object*)0)
+                            {
+                            _mDzIdx.set((Hashable*)mslKey(r), (Object*)Number.with(_mDzSites.count()));
+                            _mDzSites.add(_mDz.get((Hashable*)mslKey(r)));
+                            }
                         _mSpace.set((Hashable*)mslKey(r), (Object*)String.withCString("thread"));
                         _mUsesDz = true;
                         continue;
