@@ -2750,6 +2750,24 @@ class IfFrame
                 }
             if (_inPrelude)
                 {
+                // A prelude file the target's runtime library provides (the
+                // standard library from libRuntimeSupport, --foundation-lib,
+                // #566): the library instead, as below. libRuntime provides
+                // none of the prelude's files.
+                String* ppn = stdNameOf(key);
+                if (ppn != (String*)0 && !_runtimeTaken && _runtimeOffer.contains((Hashable*)ppn))
+                    {
+                    _runtimeTaken = true;
+                    String* imp = String.withCString("import <");
+                    imp.append(_runtimeName);
+                    imp.appendCString(">");
+                    handleInclude(imp, filename, line, output, true);
+                    }
+                if (ppn != (String*)0 && _provided.contains((Hashable*)ppn))
+                    {
+                    noteRequested(ppn);
+                    return;
+                    }
                 _preludeFiles.add((Hashable*)key);
                 // …and under the spelling that reaches `#line`, which is
                 // what an AST node carries. The consumer (IfaceWrite) then
