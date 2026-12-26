@@ -9,6 +9,9 @@
 #   arm64   built and run here (macOS arm64 host)
 #   x86_64  run here on an x86-64 Linux host, else on $XTC_X86_HOST /
 #           $XTC_LINUX_HOST
+#   arm64-linux  run here on an arm64 Linux host, else on
+#           $XTC_LINUX_ARM64_HOST
+#   android run over adb when a device or emulator is up
 #
 #   bash tests/crossmod/std-share.sh
 XC_PLAT=${XC_PLAT:-$( [ "$(uname -s)" = Darwin ] && echo osx || echo linux )}
@@ -75,6 +78,12 @@ run_x86() {
     scp -q "$1/prog" "$1"/libLib*.so "$(rowlib x86_64)" "$HOST:$rd/"
     ssh "$HOST" "cd $rd && LD_LIBRARY_PATH=. ./prog; rm -rf $rd" </dev/null
 }
+run_a64() {
+    local rd=/tmp/xc-stdshare-a64-$$
+    ssh "$AHOST" "rm -rf $rd && mkdir -p $rd" </dev/null
+    scp -q "$1/prog" "$1"/libLib*.so "$(rowlib arm64-linux)" "$AHOST:$rd/"
+    ssh "$AHOST" "cd $rd && LD_LIBRARY_PATH=. ./prog; rm -rf $rd" </dev/null
+}
 
 before=$fail
 case "$(uname -s)-$(uname -m)" in
@@ -94,6 +103,34 @@ elif [ -n "$HOST" ] && ssh -o ConnectTimeout=8 -o BatchMode=yes "$HOST" true 2>/
     [ $fail = $before ] && echo "PASS  x86_64: two libraries share their standard-library state (run on $HOST)"
 else
     echo "SKIP  x86_64: no x86-64 host reachable — built nothing, ran nothing"
+fi
+
+before=$fail
+AHOST=${XTC_LINUX_ARM64_HOST:-}
+if [ "$(uname -s)-$(uname -m)" = Linux-aarch64 ]; then
+    matrix arm64-linux so run_native
+    [ $fail = $before ] && echo "PASS  arm64-linux: two libraries share their standard-library state"
+elif [ -n "$AHOST" ] && ssh -o ConnectTimeout=8 -o BatchMode=yes "$AHOST" true 2>/dev/null; then
+    matrix arm64-linux so run_a64
+    [ $fail = $before ] && echo "PASS  arm64-linux: two libraries share their standard-library state (run on $AHOST)"
+else
+    echo "SKIP  arm64-linux: no arm64 Linux host reachable — built nothing, ran nothing"
+fi
+
+before=$fail
+: "${ANDROID_HOME:=$HOME/Library/Android/sdk}"
+ADB="$ANDROID_HOME/platform-tools/adb"
+run_adb() {
+    local rd=/data/local/tmp/xc-stdshare-$$
+    "$ADB" shell "rm -rf $rd && mkdir -p $rd" </dev/null >/dev/null
+    "$ADB" push "$1/prog" "$1"/libLib*.so "$(rowlib android)" "$rd/" >/dev/null 2>&1
+    "$ADB" shell "cd $rd && LD_LIBRARY_PATH=. ./prog; rm -rf $rd" </dev/null 2>&1 | tr -d '\r'
+}
+if [ -x "$ADB" ] && "$ADB" get-state 2>/dev/null | grep -q device; then
+    matrix android so run_adb
+    [ $fail = $before ] && echo "PASS  android: two libraries share their standard-library state (over adb)"
+else
+    echo "SKIP  android: no device or emulator up — built nothing, ran nothing"
 fi
 
 [ $fail = 0 ] && echo "std-share: ok"
