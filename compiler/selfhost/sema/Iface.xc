@@ -2162,7 +2162,9 @@ class JsonVal
             fd.setOp(String.withString(rt));
             if (f.memberBool((u8*)"varargs"))
                 fd.addFlag((u32)NF_VARARGS);
-            if (f.memberBool((u8*)"extern"))
+            // …and a runtime library's C prototype (#566) is a C function, so
+            // a variadic one takes its tail as C does, not through a pack.
+            if (f.memberBool((u8*)"extern") || f.memberBool((u8*)"proto"))
                 fd.addFlag((u32)NF_EXTERN);
             if (f.memberBool((u8*)"byValue"))
                 fd.addFlag((u32)NF_BYVALUE);

@@ -1153,6 +1153,7 @@ class FeOptions
         // How many of the imports are XTC libraries (they carry an interface).
         // A C library read from DWARF does not count: nothing in it dispatches.
         u32 xtcImports = (u32)0;
+        u32 foundationImports = (u32)0;
         Array* xtcLibs = new Array();   // their paths, in import order (shareStdState)
         Array* abiLibs = new Array();   // the xc LIBRARIES among them (not bare interfaces) (#1572)
         Array* abiIds = new Array();    // …and each one's class-layout id, "" for none
@@ -1250,6 +1251,14 @@ class FeOptions
                 else
                     {
                     xtcImports = xtcImports + (u32)1;
+                    // The standard library taken from libRuntimeSupport
+                    // (--foundation-lib, #566) does not switch the class-name
+                    // table on: as from source, it is emitted only when the
+                    // program asks for class names (a call of its own, or
+                    // Coder.xc imported).
+                    if (o.foundationLib() && o.runtimeLibFile() != (String*)0
+                        && IRDbg.canonicalPath(mp).equals(IRDbg.canonicalPath(o.runtimeLibFile())))
+                        foundationImports = foundationImports + (u32)1;
                     xtcLibs.add((Object*)mp);
                     if (!mp.hasSuffix(String.withCString(".xtc.iface")))
                         {
@@ -1522,7 +1531,7 @@ class FeOptions
         // Runtime class names (className / newInstanceOfClass): the
         // per-module tables, before sema like the helpers above. True when a
         // call to either method would change them (see after sema).
-        bool namesSwitch = injectClassNames(program, o, importedIfaces, xtcImports);
+        bool namesSwitch = injectClassNames(program, o, importedIfaces, xtcImports - foundationImports);
         // The class-layout check between a library and its clients (#1572).
         if (!injectClassAbi(program, o, abiLibs, abiIds))
             {
@@ -1658,7 +1667,12 @@ class FeOptions
         // Object.newInstanceOfClass(), or a format holding `%@`. This pass was
         // built without them, so start again with them; the first pass's
         // diagnostics are dropped with it.
-        bool wantNames = namesSwitch && sema.usesClassNames() && !o.classNames();
+        // …or, with the standard library from libRuntimeSupport (#566), when
+        // the program imports Coder.xc: the library's Coder makes the
+        // program's classes by name, as the program's own copy would.
+        bool libCoder = o.foundationLib() && pp.requestedProvided() != (Set*)0
+                        && pp.requestedProvided().contains((Hashable*)String.withCString("Coder.xc"));
+        bool wantNames = namesSwitch && (sema.usesClassNames() || libCoder) && !o.classNames();
         bool wantAt = sema.usesAtFormat() && !o.atFormat();
         // A small float's operations call FloatPack's routines (and
         // FloatPackKinds' for a pack that is not ieee): imported at the end of
