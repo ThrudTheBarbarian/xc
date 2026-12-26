@@ -229,9 +229,10 @@ fi
 # in-process harness cuts at —/--/: too; without this the two sweeps score
 # different fixture sets, which is exactly what the parity claim rests on.
 naBackends() {
-    grep -hE '//[ ]*xtc-na:' "$1" | head -1 \
+    # every //xtc-na: line a fixture has, each cut at its separator, joined
+    grep -hE '//[ ]*xtc-na:' "$1" \
         | sed -e 's/.*xtc-na:[[:space:]]*//' -e 's/—.*//' -e 's/--.*//' -e 's/:.*//' \
-              -e 's/[[:space:]]//g'
+              -e 's/[[:space:]]//g' | paste -sd, -
 }
 
 NA=0; NOORACLE=0; UNSUP=0; LIST="$WORK/list"; : > "$LIST"

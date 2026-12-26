@@ -31,7 +31,8 @@ ONLY="${1:-}"   # optional: substring filter for a partial run
 applies() {
   local f="$1" na tgt
   case "$(basename "$f")" in gfx*) return 1;; esac
-  na="$(grep -hE '//[ ]*xtc-na:' "$f" | head -1)"
+  # every //xtc-na: line, whole: a reason that names the target counts too
+  na="$(grep -hE '//[ ]*xtc-na:' "$f")"
   [ -n "$na" ] && echo "$na" | grep -qE '\b(arm64|wasm32)\b' && return 1
   grep -qiE '//[ ]*xtc-flags:.*\bskip\b'   "$f" && return 1
   grep -qiE '//[ ]*xtc-flags:.*expect=sema' "$f" && return 1

@@ -46,7 +46,8 @@ one() {  # <fixture> -> one result line
     grep -qiE '//[ ]*xtc-flags:.*expect=sema' "$f" && return 0
     tgt=$(grep -hoE '//[ ]*xtc-flags:.*target=[A-Za-z0-9_]+' "$f" | head -1 | sed 's/.*target=//')
     case "$tgt" in ""|both|arm64|atarist|m68k) ;; *) return 0 ;; esac
-    na=$(grep -hE '//[ ]*xtc-na:' "$f" | head -1 | sed -e 's/.*xtc-na:[[:space:]]*//' -e 's/—.*//' -e 's/--.*//' -e 's/[[:space:]]//g')
+    # every //xtc-na: line, each cut at its dash, joined with commas
+    na=$(grep -hE '//[ ]*xtc-na:' "$f" | sed -e 's/.*xtc-na:[[:space:]]*//' -e 's/—.*//' -e 's/--.*//' -e 's/[[:space:]]//g' | paste -sd, -)
     printf ',%s,' "$na" | grep -qE ',(m68k|atarist|68k|68000|68030),' && return 0
     r="$b"
     for O in 0 2; do

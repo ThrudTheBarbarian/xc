@@ -7,8 +7,8 @@
 // stdlib's, so a win64 xcc built such a program without its main. macOS and
 // wasm32 compare the stored name; Linux, Android and XTOS are case-sensitive.
 //
-//xtc-na: xt6502 — a 6502 has no filesystem.
-//xtc-na: m68k — TOS names are case-insensitive by design (existsExact = exists).
+//xtc-na: xt6502, m68k — a 6502 has no filesystem; TOS names are
+// case-insensitive by design (existsExact = exists).
 #import "Stdio.xc"
 #import "Files.xc"
 

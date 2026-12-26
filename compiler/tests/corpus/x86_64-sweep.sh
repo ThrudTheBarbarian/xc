@@ -39,8 +39,8 @@ applies() {
   # The n/a targets are the list before the dash; after it is a comment, which
   # may name x86-64 without meaning it. A fixture n/a on arm64 alone still
   # applies here: the x86-64 fixtures are exactly those.
-  na="$(grep -hE '//[ ]*xtc-na:' "$f" | head -1)"
-  na="${na#*xtc-na:}"; na="${na%%—*}"
+  # every //xtc-na: line, each cut at its dash
+  na="$(grep -hE '//[ ]*xtc-na:' "$f" | sed -e 's/.*xtc-na://' -e 's/—.*//' | tr '\n' ' ')"
   [ -n "$na" ] && echo ",$na," | tr ' ' ',' | grep -qE ',(x86_64|x86-64),' && return 1
   grep -qiE '//[ ]*xtc-flags:.*\bskip\b'   "$f" && return 1
   grep -qiE '//[ ]*xtc-flags:.*expect=sema' "$f" && return 1

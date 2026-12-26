@@ -25,8 +25,8 @@ fixture_applies() {  # <target> <file>
     esac
     # The n/a targets are the list before the dash; after it is the reason,
     # which may name a target without meaning it.
-    na=$(grep -hE '^//[[:space:]]?xtc-na:' "$f" | head -1)
-    na=${na#*xtc-na:}; na=${na%%—*}
+    # A fixture may have several such lines: every one counts.
+    na=$(grep -hE '^//[[:space:]]?xtc-na:' "$f" | sed -e 's/.*xtc-na://' -e 's/—.*//' | tr '\n' ' ')
     [ -n "$na" ] && echo ",$na," | tr ' ' ',' | grep -qE ",($names)," && return 1
     grep -qiE '//[ ]*xtc-flags:.*\bskip\b' "$f" && return 1
     grep -qiE '//[ ]*xtc-flags:.*expect=' "$f" && return 1
