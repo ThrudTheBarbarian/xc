@@ -51,6 +51,16 @@ i32  lastMenuToken           // the token whose menu was shown last, or -1
 The value passed to `addToken` is copied. Each change, by the user or the
 application, is announced to the delegate's `tokensDidChange`.
 
+A chip whose style asks for a traffic light (`UX_TOKEN_LIGHTS`) draws it at
+its left. A subclass draws its own by overriding both of these: the room the
+light takes in the chip's width, and the light, given the chip's left and top.
+By default they are 8 points and the toolkit's small light.
+
+```c
+i32  lightRoom(void)
+void drawTokenLight(UXGraphics* g, i32 x, i32 y, i32 lit)
+```
+
 ## Chips: clicks, menus and keys
 
 A click on a chip selects it. With the delegate's `tokenActivated`, the click

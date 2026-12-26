@@ -766,6 +766,17 @@ class UXTokenField : UXView
             UXPainter.fillRoundRectRGB(g, UXGeom.make((i16)(x + (i32)1), (i16)(y + k * (i32)5), (i16)4, (i16)4), (i32)2, cr, cg, cb);
             }
         }
+    // The room a chip gives its traffic light, and the light itself at the chip's left and top: a
+    // subclass draws its own (a larger lamp, say) by overriding both.  By default UXTokenField.drawLight's
+    // small light, 8 points.
+    i32 lightRoom(void)
+        {
+        return (i32)8;
+        }
+    void drawTokenLight(UXGraphics* g, i32 x, i32 y, i32 lit)
+        {
+        UXTokenField.drawLight(g, x + (i32)6, y + (i32)4, lit);
+        }
     i32 chipWidth(UXTokenItem* it)
         {
         u8* lab = self.labelOf(it);
@@ -773,7 +784,7 @@ class UXTokenField : UXView
         i32 st = self.styleOf(it);
         if ((st & (i32)UX_TOKEN_LIGHTS) != (i32)0)
             {
-            w = w + (i32)8; // the traffic light and a gap
+            w = w + self.lightRoom(); // the traffic light and a gap
             }
         if ((st & ((i32)UX_TOKEN_SECURE | (i32)UX_TOKEN_OPEN_LOCK)) != (i32)0)
             {
@@ -945,8 +956,8 @@ class UXTokenField : UXView
             i32 x = (i32)r.x + (i32)8;
             if ((st & (i32)UX_TOKEN_LIGHTS) != (i32)0)
                 {
-                UXTokenField.drawLight(g, x - (i32)2, (i32)r.y + (i32)4, UXTokenField.lightOf(st));
-                x = x + (i32)8;
+                self.drawTokenLight(g, (i32)r.x, (i32)r.y, UXTokenField.lightOf(st));
+                x = x + self.lightRoom();
                 }
             if ((st & ((i32)UX_TOKEN_SECURE | (i32)UX_TOKEN_OPEN_LOCK)) != (i32)0)
                 {

@@ -87,6 +87,28 @@ class Contacts : Object<UXTokenFieldDelegate>
         }
     }
 // A delegate with none of the optional methods: every call to it is a null callback, skipped.
+// every token with a traffic light
+class Lit : Object<UXTokenFieldDelegate>
+    {
+    i32 styleForToken(UXTokenField* f, u8* value)
+        {
+        return (i32)UX_TOKEN_LIGHTS;
+        }
+    }
+// a field that draws its own, larger light
+class BigLight : UXTokenField
+    {
+    i32 drawn;
+    i32 lightRoom(void)
+        {
+        return (i32)20;
+        }
+    void drawTokenLight(UXGraphics* g, i32 x, i32 y, i32 lit)
+        {
+        drawn = drawn + (i32)1;
+        }
+    }
+
 class Bare : Object<UXTokenFieldDelegate>
     {
     }
@@ -338,5 +360,20 @@ void main(void)
     ux_ak_test_menu_pick((i32)1);
     ck(ux_ak_test_acc_part_action(win.handle, cx, cy, (i32)1) == (i32)1 && same(acts.did, (u8*)"remove") && acts.didToken == (i32)0,
        "...and its \"show menu\" shows the chip's menu", acts.didToken);
+    // an app's own traffic light: the room and the drawing are the subclass's
+    Lit* lit = new Lit();
+    UXTokenField* plainLit = new UXTokenField();
+    content.addSubview(plainLit, UXGeom.make((i16)10, (i16)150, (i16)300, (i16)30));
+    plainLit.setDelegate(lit);
+    plainLit.addToken((u8*)"dave@example.com");
+    BigLight* big = new BigLight();
+    content.addSubview(big, UXGeom.make((i16)10, (i16)190, (i16)300, (i16)30));
+    big.setDelegate(lit);
+    big.addToken((u8*)"dave@example.com");
+    win.displayAll();
+    UXTokenItem* pl = (UXTokenItem* ?)plainLit.tokens.get((u32)0);
+    UXTokenItem* bl = (UXTokenItem* ?)big.tokens.get((u32)0);
+    ck(big.chipWidth(bl) == plainLit.chipWidth(pl) + (i32)12, "a subclass's lightRoom widens the chip by what it adds", big.chipWidth(bl) - plainLit.chipWidth(pl));
+    ck(big.drawn > (i32)0, "...and its drawTokenLight draws the light", big.drawn);
     Stdio.printf(gFails == (i32)0 ? "PASS: token field\n" : "FAIL: %d check(s)\n", gFails);
     }
