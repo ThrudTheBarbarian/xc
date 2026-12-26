@@ -53,6 +53,13 @@
 pointer _xtc_dealloc_get(pointer p);
 void _xtc_dealloc_set(pointer p, pointer fn);
 #endif
+// A block's usable size in bytes (#1957), every runtime's: its count times its
+// element size, as the allocator made it. The width of a size_t.
+#if ARCH_arm64 || ARCH_x86_64
+u64 _xtc_alloc_usable(pointer p);
+#elif ARCH_armv7 || ARCH_m68k || ARCH_wasm32
+u32 _xtc_alloc_usable(pointer p);
+#endif
 
 typedef void xtSecretWipe_t(pointer p);
 
@@ -299,6 +306,18 @@ void _xtSecretWipe16(pointer p) : constantTime
 
 class Memory
 {
+    // The usable size in bytes of a block the runtime's allocator made (a
+    // `new T[n]`, or malloc through it): its count times its element size.
+    // For code that grows a block itself, such as a realloc (#1957).
+#if ARCH_arm64 || ARCH_x86_64 || ARCH_armv7 || ARCH_m68k || ARCH_wasm32
+    static u64 usableSize(pointer p)
+    {
+        if (p == (pointer)0)
+            return (u64)0;
+        return (u64)_xtc_alloc_usable(p);
+    }
+#endif
+
     static void wipe(pointer p, u64 n) : constantTime
     {
         u8* b = (u8*)p;

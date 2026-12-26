@@ -462,7 +462,8 @@ static NSString *watStringLit(NSData *bytes) {
     for (XTIRSymbol *sym in mod.symbols) {
         // The dealloc slot's pair (#1605) is called as a declared function
         // (Memory.xc), not a runtime helper the lowering names.
-        if ([sym.name isEqualToString:@"_xtc_dealloc_get"] || [sym.name isEqualToString:@"_xtc_dealloc_set"]) {
+        if ([sym.name isEqualToString:@"_xtc_dealloc_get"] || [sym.name isEqualToString:@"_xtc_dealloc_set"]
+            || [sym.name isEqualToString:@"_xtc_alloc_usable"]) {
             sNeedsAlloc = YES;
             needsDslot = YES;
             continue;
@@ -564,6 +565,7 @@ static NSString *watStringLit(NSData *bytes) {
         if ([sNewSuffixes containsObject:@"__dslot__"]) {
             [sDefinedFns addObject:@"_xtc_dealloc_get"];
             [sDefinedFns addObject:@"_xtc_dealloc_set"];
+            [sDefinedFns addObject:@"_xtc_alloc_usable"];
         }
         for (NSString *suffix in sNewSuffixes)
             if (![suffix isEqualToString:@"__count__"] && ![suffix isEqualToString:@"__dslot__"])
@@ -3222,8 +3224,13 @@ static const char *kSimdUnregHook =
         "  (func $_xtc_dealloc_get%@ (param $p i32) (result i32)\n"
         "    local.get $p\n    i32.const 20\n    i32.sub\n    i32.load\n  )\n"
         "  (func $_xtc_dealloc_set%@ (param $p i32) (param $f i32)\n"
-        "    local.get $p\n    i32.const 20\n    i32.sub\n    local.get $f\n    i32.store\n  )\n",
-        X(@"_xtc_dealloc_get"), X(@"_xtc_dealloc_set")];
+        "    local.get $p\n    i32.const 20\n    i32.sub\n    local.get $f\n    i32.store\n  )\n"
+        // …and the block's usable size (#1957): its count (payload-28) times
+        // its element size (payload-36), so a realloc never reads the header.
+        "  (func $_xtc_alloc_usable%@ (param $p i32) (result i32)\n"
+        "    local.get $p\n    i32.const 28\n    i32.sub\n    i32.load\n"
+        "    local.get $p\n    i32.const 36\n    i32.sub\n    i32.load\n    i32.mul\n  )\n",
+        X(@"_xtc_dealloc_get"), X(@"_xtc_dealloc_set"), X(@"_xtc_alloc_usable")];
     }
     for (NSString *suffix in
          [sNewSuffixes.allObjects sortedArrayUsingSelector:@selector(compare:)]) {

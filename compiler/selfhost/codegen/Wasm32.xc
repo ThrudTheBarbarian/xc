@@ -1615,7 +1615,8 @@ class Wasm32
             // The dealloc slot's pair (#1605) is called as a declared function
             // (Memory.xc), not a runtime helper the lowering names. As the
             // reference.
-            if (sym.name().equals(String.withCString("_xtc_dealloc_get")) || sym.name().equals(String.withCString("_xtc_dealloc_set"))) {
+            if (sym.name().equals(String.withCString("_xtc_dealloc_get")) || sym.name().equals(String.withCString("_xtc_dealloc_set"))
+                || sym.name().equals(String.withCString("_xtc_alloc_usable"))) {
                 _needsAlloc = true;
                 needsDslot = true;
                 continue;
@@ -1732,6 +1733,7 @@ class Wasm32
             if (hasSuffix(String.withCString("__dslot__"))) {
                 defineFn(String.withCString("_xtc_dealloc_get"));
                 defineFn(String.withCString("_xtc_dealloc_set"));
+                defineFn(String.withCString("_xtc_alloc_usable"));
             }
             for (u32 i = (u32)0; i < _newSuffixes.count(); i = i + (u32)1) {
                 String* suffix = (String*)_newSuffixes.get(i);
@@ -5141,8 +5143,14 @@ class Wasm32
             "  (func $_xtc_dealloc_get%s (param $p i32) (result i32)\n"
             "    local.get $p\n    i32.const 20\n    i32.sub\n    i32.load\n  )\n"
             "  (func $_xtc_dealloc_set%s (param $p i32) (param $f i32)\n"
-            "    local.get $p\n    i32.const 20\n    i32.sub\n    local.get $f\n    i32.store\n  )\n",
-            rtExp(String.withCString("_xtc_dealloc_get")).cString(), rtExp(String.withCString("_xtc_dealloc_set")).cString());
+            "    local.get $p\n    i32.const 20\n    i32.sub\n    local.get $f\n    i32.store\n  )\n"
+            // …and the block's usable size (#1957): its count (payload-28)
+            // times its element size (payload-36). As the reference.
+            "  (func $_xtc_alloc_usable%s (param $p i32) (result i32)\n"
+            "    local.get $p\n    i32.const 28\n    i32.sub\n    i32.load\n"
+            "    local.get $p\n    i32.const 36\n    i32.sub\n    i32.load\n    i32.mul\n  )\n",
+            rtExp(String.withCString("_xtc_dealloc_get")).cString(), rtExp(String.withCString("_xtc_dealloc_set")).cString(),
+            rtExp(String.withCString("_xtc_alloc_usable")).cString());
         }
         Array* sfx = Wasm32.sorted(_newSuffixes);
         for (u32 i = (u32)0; i < sfx.count(); i = i + (u32)1) {
