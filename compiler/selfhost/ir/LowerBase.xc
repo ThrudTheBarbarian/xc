@@ -637,6 +637,8 @@ class ClassInfo
     Array* _secretScopes;
     Array* _secretParams;     // the function's secret parameters, for the pre-scan and its first scope
     Array* _tryHandlers;      // the enclosing `catch` blocks, innermost last
+    Array* _tryRaiseSnaps;    // per enclosing try (parallel): Array@ of the bindings at each raising edge (#1948)
+    Array* _tryRaiseBlocks;   // …and the block each such edge leaves from
     Array* _tryArcDepths;     // the scope depth each enclosing `try` opened at (#873)
     u32 _caughtSeq;           // names the errors catch arms hold (#876)
     Array* _usedHandlers;     // …those something branched to (a try whose handler
@@ -10785,6 +10787,11 @@ class ClassInfo
                 return;
             restoreBindings(saved);
             IRBlock* h = (IRBlock*)_tryHandlers.get(_tryHandlers.count() - (u32)1);
+            // What each name holds on this edge, for the handler's merge
+            // (#1948): a local the body assigned before the raise keeps that
+            // value in the catch and after it.
+            ((Array*)_tryRaiseSnaps.get(_tryRaiseSnaps.count() - (u32)1)).add((Object*)snapshot());
+            ((Array*)_tryRaiseBlocks.get(_tryRaiseBlocks.count() - (u32)1)).add((Object*)_blk);
             bool seen = false;
             for (u32 i = (u32)0; i < _usedHandlers.count() && !seen; i = i + (u32)1)
                 seen = _usedHandlers.get(i) == (Object*)h;
@@ -10910,10 +10917,16 @@ class ClassInfo
         Array* edgeSnaps = new Array();
         Array* edgeBlocks = new Array();
 
+        Array* raiseSnaps = new Array();
+        Array* raiseBlocks = new Array();
         _tryHandlers.add((Object*)handler);
+        _tryRaiseSnaps.add((Object*)raiseSnaps);
+        _tryRaiseBlocks.add((Object*)raiseBlocks);
         _tryArcDepths.add((Object*)Number.with(_arcScopes.count()));
         lowerStmt(n.kid((u32)0));
         _tryHandlers.removeAt(_tryHandlers.count() - (u32)1);
+        _tryRaiseSnaps.removeAt(_tryRaiseSnaps.count() - (u32)1);
+        _tryRaiseBlocks.removeAt(_tryRaiseBlocks.count() - (u32)1);
         _tryArcDepths.removeAt(_tryArcDepths.count() - (u32)1);
         if (_failed)
             return;
@@ -10943,10 +10956,12 @@ class ClassInfo
         _fn.addBlock(handler);
         _blk = handler;
         _mem = memAtTry;
-        // The handler runs from the state BEFORE the guarded block: it is
-        // reachable from any raising call inside it, so nothing the body bound
-        // can be assumed.
+        // The handler is reached from every raising call inside the guarded
+        // block, each an edge with the bindings it had then: a name the body
+        // assigned before the raise holds its new value here (#1948), merged
+        // as at the join. A name declared inside the block is not in scope.
         restore(baseSnap);
+        mergeAtJoinN(handler, raiseSnaps, raiseBlocks, baseSnap);
         IRValue* slot = errChannelAddr();
         IRValue* errVal = loadThroughIr(slot, errSlotTy());
         Array* nops = new Array();
@@ -21670,6 +21685,8 @@ class ClassInfo
         _gotoLabelDepths = new Map();
         _deferScopes = new Array();
         _tryHandlers = new Array();
+        _tryRaiseSnaps = new Array();
+        _tryRaiseBlocks = new Array();
         _tryArcDepths = new Array();
         _usedHandlers = new Array();
         _fnThrows = false;

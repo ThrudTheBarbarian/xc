@@ -1,0 +1,7 @@
+T1 catch 2 after 2
+T2 1
+T3 catch 2 after 2 freed 1
+T3 all freed 2
+T4 outer catch 12 (code 2)
+T5 4
+T6 2
