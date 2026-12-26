@@ -273,25 +273,46 @@ class UXControl : UXView
             {
             return out;
             }
-        i32 n = len;
-        while (n > (i32)0)
+        // The longest start, cut between characters, that fits with "..." after: a binary search over
+        // the character starts (a text's width grows with it), so a long text costs a few measurements,
+        // not one per byte.
+        i32* starts = (i32*)malloc(((u32)len + (u32)1) * (u32)sizeof(i32));
+        i32 nc = (i32)0;
+        for (i32 i = (i32)0; i < len; i = i + (i32)1)
             {
-            n = n - (i32)1;
-            while (n > (i32)0 && (out[n] & (u8)$C0) == (u8)$80)
+            if ((text[i] & (u8)$C0) != (u8)$80)
                 {
-                n = n - (i32)1; // not inside a UTF-8 sequence
-                }
-            memcpy((pointer)out, (pointer)text, (u32)n);
-            out[n] = (u8)46;
-            out[n + (i32)1] = (u8)46;
-            out[n + (i32)2] = (u8)46;
-            out[n + (i32)3] = (u8)0;
-            if (gDriver.textWidth(out, size) <= width)
-                {
-                return out;
+                starts[nc] = i; // not inside a UTF-8 sequence
+                nc = nc + (i32)1;
                 }
             }
+        i32 lo = (i32)0;         // starts[lo]: fits (none at all, "...", is the least there is)
+        i32 hi = nc - (i32)1;    // the whole text did not fit; cut before its last character at most
+        starts[0] = (i32)0;
+        while (lo < hi)
+            {
+            i32 mid = lo + (hi - lo + (i32)1) / (i32)2;
+            UXLabel.cutAt(out, text, starts[mid]);
+            if (gDriver.textWidth(out, size) <= width)
+                {
+                lo = mid;
+                }
+            else
+                {
+                hi = mid - (i32)1;
+                }
+            }
+        UXLabel.cutAt(out, text, nc > (i32)0 ? starts[lo] : (i32)0);
+        free((pointer)starts);
         return out;
+        }
+    static void cutAt(u8* out, u8* text, i32 n)
+        {
+        memcpy((pointer)out, (pointer)text, (u32)n);
+        out[n] = (u8)46;
+        out[n + (i32)1] = (u8)46;
+        out[n + (i32)2] = (u8)46;
+        out[n + (i32)3] = (u8)0;
         }
     // The lines a drawn backend draws: the whole text as one, or broken at words to `width`.
     static Array<Range>* linesOf(u8* text, i32 width, i32 size, bool wrap)

@@ -76,5 +76,20 @@ void main(void)
        "...and the same styles");
     String* again = UXHTMLText.fromAttributed(back, (i32)13);
     ck(same(again.cString(), h.cString()), "...and writes the same HTML again");
+    // more than 65,535 changes of style in one paragraph: read to the end (a 16-bit index never
+    // ended), in time that grows with the length
+    u32 reps = (u32)35000;
+    u8* unit = (u8*)"<b>a</b>b";
+    u8* many = (u8*)malloc(reps * (u32)9 + (u32)1);
+    for (u32 i = (u32)0; i < reps * (u32)9; i++)
+        {
+        many[i] = unit[i % (u32)9];
+        }
+    many[reps * (u32)9] = (u8)0;
+    AttributedString* ma = UXHTMLText.toAttributed(many);
+    ck(ma.length() == (i32)(reps * (u32)2), "70,000 runs of alternating style are read whole");
+    ck(UXTextStyle.at(ma, (i32)(reps * (u32)2 - (u32)2)).bold && !UXTextStyle.at(ma, (i32)(reps * (u32)2 - (u32)1)).bold,
+       "...with the last run's style right");
+    free((pointer)many);
     Stdio.printf(gFails == (i32)0 ? "PASS: HTML text\n" : "FAIL: %d check(s)\n", gFails);
     }
