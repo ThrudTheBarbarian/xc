@@ -1551,6 +1551,10 @@ class UXWebDriver : Object<UXViewDriver>
         i32 ax = ox + (i32)t[i].x;
         i32 ay = oy + (i32)t[i].y;
         i32 inside = (px >= ax && px < ax + (i32)t[i].w && py >= ay && py < ay + (i32)t[i].h) ? (i32)1 : (i32)0;
+        if (inside == (i32)0 && t[i].clips != (i16)0)
+            {
+            return (i32)-1; // a clipping view cuts its subtree to its frame: nothing under it is hit outside it
+            }
         i32 best = inside != (i32)0 ? i : (i32)-1;
         i32 c = t[i].head;
         while (c >= (i32)0)

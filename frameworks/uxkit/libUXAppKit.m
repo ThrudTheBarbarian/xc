@@ -824,6 +824,32 @@ int ux_ak_test_menu_choose(const char* title)
         }
     return 0;
     }
+/* The window's content and a scroll document: a hit test that passes over a native control where its clip
+ * (ux_ak_set_control_clip, a layer mask named "uxclip") cuts the point away, so the press goes to what
+ * is under it (another control, or this view: the toolkit's drawing), as if the control ended at its clip.
+ * A layer mask does not change AppKit's own hit testing.  p is in the superview's coordinates. */
+static NSView* ak_clip_hitTest(NSView* self, SEL _cmd, NSPoint p)
+    {
+    if ([self isHidden])
+        return nil;
+    NSPoint here = [self convertPoint:p fromView:[self superview]];
+    if (!NSPointInRect(here, [self bounds]))
+        return nil;
+    for (NSView* sv in [[self subviews] reverseObjectEnumerator])
+        {
+        CALayer* m = [sv wantsLayer] ? sv.layer.mask : nil;
+        if (m && [m.name isEqualToString:@"uxclip"])
+            {
+            NSPoint q = [sv convertPoint:here fromView:self];
+            if (!NSPointInRect(q, NSRectFromCGRect(m.frame)))
+                continue;
+            }
+        NSView* h = [sv hitTest:here];
+        if (h)
+            return h;
+        }
+    return self;
+    }
 static Class ak_view_class(void)
     {
     if (g_drawViewClass)
@@ -847,6 +873,7 @@ static Class ak_view_class(void)
     class_addMethod(c, sel_registerName("performDragOperation:"), (IMP)ak_performDragOperation, "B@:@");
     class_addMethod(c, sel_registerName("draggingUpdated:"), (IMP)ak_draggingUpdated, "Q@:@");
     class_addMethod(c, sel_registerName("draggingExited:"), (IMP)ak_draggingExited, "v@:@");
+    class_addMethod(c, sel_registerName("hitTest:"), (IMP)ak_clip_hitTest, "@@:{CGPoint=dd}");
     objc_registerClassPair(c);
     g_drawViewClass = c;
     return c;
@@ -5872,6 +5899,7 @@ void ux_ak_set_control_clip(int handle, int node, int x, int y, int w, int h, in
         }
     [v setWantsLayer:YES];
     CALayer* m = v.layer.mask ?: [CALayer layer];
+    m.name = @"uxclip"; // the content's hit test passes over the part cut away (ak_clip_hitTest)
     m.backgroundColor = [NSColor blackColor].CGColor;
     /* the control's layer is not flipped: its y counts from the bottom */
     CGFloat H = v.bounds.size.height;
@@ -8162,6 +8190,7 @@ static Class ak_scrolldoc_class(void)
     if (c)
         return c;
     c = objc_allocateClassPair([NSView class], "UXScrollDoc", 0);
+    class_addMethod(c, sel_registerName("hitTest:"), (IMP)ak_clip_hitTest, "@@:{CGPoint=dd}");
     class_addMethod(c, sel_registerName("drawRect:"), (IMP)ak_scrolldoc_drawRect,
                     "v@:{CGRect={CGPoint=dd}{CGSize=dd}}");
     class_addMethod(c, sel_registerName("isFlipped"), (IMP)ak_isFlipped, "B@:");

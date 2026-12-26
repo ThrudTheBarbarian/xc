@@ -579,6 +579,34 @@ static int uxIosFreeHandle(void)
         }
     return 0;
     }
+/* A view's hit test that passes over a native control where its clip (ux_ios_set_control_clip, a mask
+ * named "uxclip") cuts the point away: the press goes to what is under it (the drawn content, or another
+ * control), as if the control ended at its clip.  A mask does not change UIKit's own hit testing. */
+static UIView* uxClipHit(UIView* me, CGPoint p, UIEvent* e)
+    {
+    if (me.hidden || !me.userInteractionEnabled || me.alpha < 0.01 || ![me pointInside:p withEvent:e])
+        return nil;
+    for (UIView* sv in me.subviews.reverseObjectEnumerator)
+        {
+        CGPoint q = [me convertPoint:p toView:sv];
+        CALayer* m = sv.layer.mask;
+        if (m && [m.name isEqualToString:@"uxclip"] && !CGRectContainsPoint(m.frame, q))
+            continue;
+        UIView* h = [sv hitTest:q withEvent:e];
+        if (h)
+            return h;
+        }
+    return me;
+    }
+/* A window's content: its controls and the drawn view, hit-tested through their clips. */
+@interface UXWinView : UIView
+@end
+@implementation UXWinView
+- (UIView*)hitTest:(CGPoint)p withEvent:(UIEvent*)e
+    {
+    return uxClipHit(self, p, e);
+    }
+@end
 int ux_ios_window_create(int x, int y, int w, int h)
     {
     int hh = uxIosFreeHandle();
@@ -588,7 +616,7 @@ int ux_ios_window_create(int x, int y, int w, int h)
         return 0;
         }
     uxIosResetSlot(hh); // nothing of a previous window in this slot reaches the new one
-    UIView* v = [[UIView alloc] initWithFrame:CGRectMake(x, y, w, h)];
+    UIView* v = [[UXWinView alloc] initWithFrame:CGRectMake(x, y, w, h)];
     v.backgroundColor = UIColor.whiteColor;
     UXDrawView* d = [[UXDrawView alloc] initWithFrame:v.bounds];
     d.handle = hh;
@@ -1541,6 +1569,7 @@ void ux_ios_set_control_clip(int handle, int node, int x, int y, int w, int h, i
         return;
         }
     CALayer* m = v.layer.mask ?: [CALayer layer];
+    m.name = @"uxclip"; // the hit test passes over the part cut away (uxClipHit)
     m.backgroundColor = [UIColor blackColor].CGColor;
     m.frame = CGRectMake(x, y, w > 0 ? w : 0, h > 0 ? h : 0);
     v.layer.mask = m;
@@ -1548,6 +1577,18 @@ void ux_ios_set_control_clip(int handle, int node, int x, int y, int w, int h, i
     if (away != gClipAway[handle][node])
         v.userInteractionEnabled = !away;
     gClipAway[handle][node] = (unsigned char)away;
+    }
+/* For tests: the node whose native control UIKit's hit test reaches at (x, y) of the window's content,
+ * -1 for none (the drawn content). */
+int ux_ios_test_hit(int handle, int x, int y)
+    {
+    if (handle <= 0 || handle >= UXIOS_MAXW || !gWin[handle]) return -1;
+    UIView* h = [gWin[handle] hitTest:CGPointMake(x, y) withEvent:nil];
+    for (; h && h != gWin[handle]; h = h.superview)
+        for (int n = 0; n < UXIOS_MAXN; n++)
+            if (gCtl[handle][n] == h)
+                return n;
+    return -1;
     }
 /* For tests: the mask's rectangle (w -1: none). */
 void ux_ios_test_control_clip(int handle, int node, int* x, int* y, int* w, int* h)
@@ -1786,6 +1827,10 @@ void ux_ios_seg_select(int handle, int node, int seg)
 @property(nonatomic) int node;
 @end
 @implementation UXScrollDocView
+- (UIView*)hitTest:(CGPoint)p withEvent:(UIEvent*)e
+    {
+    return uxClipHit(self, p, e);
+    }
 - (void)touchPhase:(int)phase touches:(NSSet<UITouch*>*)touches
     {
     UITouch* t = touches.anyObject;

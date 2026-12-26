@@ -6,7 +6,17 @@
 #import "UXWindow.xc"
 #import "UXControl.xc"
 
+extern i32 ux_ak_test_hit(i32 handle, i32 x, i32 y);
+
 i32 gFails = 0;
+class Presses : Object
+    {
+    i32 cut;
+    void onCut(UXControl* sender)
+        {
+        cut = cut + (i32)1;
+        }
+    }
 void ck(u8* what, bool ok)
     {
     Stdio.printf("  %s %s\n", ok ? (u8*)"ok  " : (u8*)"FAIL", what);
@@ -44,6 +54,8 @@ void main(void)
     win.tree.setClipsOf(panel.index, true);
     UXButton* cut = new UXButton();
     cut.setTitle((u8*)"Half");
+    Presses* presses = new Presses();
+    cut.setAction(&presses.onCut);
     panel.addSubview(cut, UXGeom.make((i16)50, (i16)6, (i16)100, (i16)28));
     UXButton* whole = new UXButton();
     whole.setTitle((u8*)"In");
@@ -65,6 +77,15 @@ void main(void)
     ux_ak_test_control_clip(h, (i32)cut.index, &x, &y, &w, &hh);
     Stdio.printf("  (the cut button's mask: %d,%d %dx%d)\n", x, y, w, hh);
     ck((u8*)"a button half out of its clipping panel is cut at the panel's edge", x == (i32)0 && w == (i32)50 && hh == (i32)28);
+    // a press where the panel cuts the button away is not the button's; one on its visible part is
+    ck((u8*)"a press on the button's visible part reaches it", ux_ak_test_hit(h, (i32)90, (i32)100) == (i32)cut.index);
+    ck((u8*)"a press on its part cut away does not reach it", ux_ak_test_hit(h, (i32)150, (i32)100) != (i32)cut.index);
+    UXEvent* pe = new UXEvent();
+    pe.kind = (u8)UXEventMouseDown;
+    pe.x = (i16)150;
+    pe.y = (i16)100;
+    win.dispatchMouse(pe); // ...and what the drawn content does with it: the toolkit's hit test too
+    ck((u8*)"...nor does the toolkit give it to the button", presses.cut == (i32)0);
     ux_ak_test_control_clip(h, (i32)whole.index, &x, &y, &w, &hh);
     ck((u8*)"one wholly inside it is not cut", w == (i32)-1);
     win.close();
