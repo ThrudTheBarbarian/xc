@@ -5898,7 +5898,9 @@ void ux_ak_set_control_clip(int handle, int node, int x, int y, int w, int h, in
         return;
         }
     [v setWantsLayer:YES];
-    CALayer* m = v.layer.mask ?: [CALayer layer];
+    /* by name: a class reference would make every program that links this shim link QuartzCore too
+       (AppKit has it loaded already) */
+    CALayer* m = v.layer.mask ?: [NSClassFromString(@"CALayer") layer];
     m.name = @"uxclip"; // the content's hit test passes over the part cut away (ak_clip_hitTest)
     m.backgroundColor = [NSColor blackColor].CGColor;
     /* the control's layer is not flipped: its y counts from the bottom */
