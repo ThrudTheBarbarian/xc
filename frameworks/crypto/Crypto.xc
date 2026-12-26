@@ -11,6 +11,8 @@
 #import "Field25519.xc"
 #import "X25519.xc"
 #import "Keys.xc"
+#import "Blake2b.xc"
+#import "Argon2.xc"
 
 // The framework's version: libCrypto's interface carries it, so a program can
 // check it with #if.

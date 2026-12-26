@@ -69,10 +69,11 @@ MIT so that any program, open or closed, can ship it, and anyone can check
 the code an application runs and reuse it without conditions.
 
 Its test vectors keep their own terms: Project Wycheproof's are Apache-2.0
-(`frameworks/crypto/tests/vectors/wycheproof/LICENSE`), and those taken from
-RFCs are reproduced under the IETF Trust's provisions. They are test data and
-are not built into the library. `frameworks/crypto/tests/vectors/README.md`
-lists each file's source.
+(`frameworks/crypto/tests/vectors/wycheproof/LICENSE`), the BLAKE2 authors' and the
+Argon2 reference implementation's are CC0 1.0 (the latter also Apache-2.0), and
+those taken from RFCs are reproduced under the IETF Trust's provisions. They
+are test data and are not built into the library.
+`frameworks/crypto/tests/vectors/README.md` lists each file's source.
 
 ## Third-party code, under its own terms
 
