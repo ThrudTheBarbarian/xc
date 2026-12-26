@@ -27,7 +27,7 @@ trap 'rm -rf "$TMP"' EXIT
 # Every platform's lib, not just arm64's: a fixture may import an Atari-only
 # System.xc or a win64 interface, and an unresolved import is now a hard error
 # on both sides rather than a quietly-empty tree.
-INCS=(-I support/generic/lib -I support/$XC_HOST_ARCH/lib -I support/xt6502/lib
+INCS=(-I support/generic/lib -I ../frameworks/crypto/lib -I support/$XC_HOST_ARCH/lib -I support/xt6502/lib
       -I support/arm9/lib -I support/atarist/lib -I support/x86_64/lib
       -I support/win64/lib -I support/win64/selfhost-iface -I support/6502/lib
       -I selfhost/lexer -I selfhost/opt -I selfhost/codegen -I selfhost/asm -I selfhost/link -I selfhost/driver -I selfhost/defs -I selfhost/preproc -I selfhost/parser

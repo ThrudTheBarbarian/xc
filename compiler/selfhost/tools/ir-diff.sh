@@ -27,7 +27,7 @@ WORK=${TMPDIR:-/tmp}/ir-diff.$$
 mkdir -p "$WORK"
 trap 'rm -rf "$WORK"' EXIT
 
-INCS=(-I support/generic/lib -I support/$XC_HOST_ARCH/lib)
+INCS=(-I support/generic/lib -I ../frameworks/crypto/lib -I support/$XC_HOST_ARCH/lib)
 
 echo "building xtir (xtc → native arm64)…"
 "${XC_TOOL_XCC:-$BIN/xcc}" --par-style=cpu -O2 -A $XC_HOST_ARCH -o "$WORK/xtir" selfhost/tools/xtir.xc \
@@ -49,7 +49,7 @@ for f in tests/ir-lowering/*.xc; do
     # oracle preludes (Platform.xc is on ITS paths) and the port cannot even
     # resolve the prelude, so every file diverges by the whole ambient
     # surface (task #36).
-    "$WORK/xtir" -D ARCH_6502=1 -I support/xt6502/lib -I support/generic/lib "$f" > "$WORK/port.ir" 2>/dev/null
+    "$WORK/xtir" -D ARCH_6502=1 -I support/xt6502/lib -I support/generic/lib -I ../frameworks/crypto/lib "$f" > "$WORK/port.ir" 2>/dev/null
     rc=$?
     if [ $rc -eq 3 ]; then unsup=$((unsup+1)); continue; fi
     if [ $rc -ne 0 ]; then fail=$((fail+1)); FAILED+=("$f (exit $rc)"); continue; fi

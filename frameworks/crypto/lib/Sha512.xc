@@ -1,33 +1,17 @@
-// xcc runtime library.
-//
+// SPDX-License-Identifier: MIT
 // Copyright (C) 2026 ThrudTheBarbarian@compile-xc.org
-//
-// This file is part of the xcc runtime library: the code that is combined
-// with a program when xcc compiles it. It is free software; you can
-// redistribute it and/or modify it under the terms of the GNU General Public
-// License as published by the Free Software Foundation, either version 3 of
-// the License, or (at your option) any later version.
-//
-// Under Section 7 of GPL version 3, you are granted additional permissions
-// described in the GCC Runtime Library Exception, version 3.1, as published
-// by the Free Software Foundation -- see COPYING.RUNTIME in this directory's
-// parent.
-//
-// The effect of that exception is the point: a program compiled by xcc
-// contains parts of this file, and the exception is what leaves that program
-// under whatever licence its author chooses, including a proprietary one.
-//
-// This file is distributed in the hope that it will be useful, but WITHOUT
-// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
-// FITNESS FOR A PARTICULAR PURPOSE.
+// Part of the Crypto framework; see frameworks/crypto/LICENSE.
 
 // Sha512.xc — SHA-512 (FIPS 180-4), the plain one-shot form.
 //
 //     Data* d = Sha512.of(bytes, n);          // 64 bytes
 //
 // What Ed25519 (Ed25519.xc) hashes with. Pure xc, the same on every hosted
-// target.
+// target. The input may be secret (an Ed25519 seed): every step is
+// :constantTime, and the working state is wiped before into() returns. The
+// length is public.
 #import "Foundation.xc"
+#import "Memory.xc"
 
 u64 _sha512K[80] = {
     (u64)0x428a2f98d728ae22, (u64)0x7137449123ef65cd, (u64)0xb5c0fbcfec4d3b2f, (u64)0xe9b5dba58189dbbc,
@@ -53,46 +37,46 @@ u64 _sha512K[80] = {
 
 class Sha512
     {
-    static u64 _rotr(u64 x, u64 n)
+    static secret: u64 _rotr(secret: u64 x, u64 n) : constantTime
         {
         return (x >> n) | (x << ((u64)64 - n));
         }
 
     // One 128-byte block into the state.
-    static void _block(u64* h, u8* p)
+    static void _block(secret: u64* h, secret: u8* p) : constantTime
         {
-        u64 w[80];
+        secret: u64 w[80];
         for (u32 i = (u32)0; i < (u32)16; i = i + (u32)1)
             {
-            u64 v = (u64)0;
+            secret: u64 v = (u64)0;
             for (u32 k = (u32)0; k < (u32)8; k = k + (u32)1)
                 v = (v << (u64)8) | (u64)p[i * (u32)8 + k];
             w[i] = v;
             }
         for (u32 i = (u32)16; i < (u32)80; i = i + (u32)1)
             {
-            u64 a = w[i - (u32)15];
-            u64 b = w[i - (u32)2];
-            u64 s0 = Sha512._rotr(a, (u64)1) ^ Sha512._rotr(a, (u64)8) ^ (a >> (u64)7);
-            u64 s1 = Sha512._rotr(b, (u64)19) ^ Sha512._rotr(b, (u64)61) ^ (b >> (u64)6);
+            secret: u64 a = w[i - (u32)15];
+            secret: u64 b = w[i - (u32)2];
+            secret: u64 s0 = Sha512._rotr(a, (u64)1) ^ Sha512._rotr(a, (u64)8) ^ (a >> (u64)7);
+            secret: u64 s1 = Sha512._rotr(b, (u64)19) ^ Sha512._rotr(b, (u64)61) ^ (b >> (u64)6);
             w[i] = w[i - (u32)16] + s0 + w[i - (u32)7] + s1;
             }
-        u64 a = h[0];
-        u64 b = h[1];
-        u64 c = h[2];
-        u64 d = h[3];
-        u64 e = h[4];
-        u64 f = h[5];
-        u64 g = h[6];
-        u64 hh = h[7];
+        secret: u64 a = h[0];
+        secret: u64 b = h[1];
+        secret: u64 c = h[2];
+        secret: u64 d = h[3];
+        secret: u64 e = h[4];
+        secret: u64 f = h[5];
+        secret: u64 g = h[6];
+        secret: u64 hh = h[7];
         for (u32 i = (u32)0; i < (u32)80; i = i + (u32)1)
             {
-            u64 s1 = Sha512._rotr(e, (u64)14) ^ Sha512._rotr(e, (u64)18) ^ Sha512._rotr(e, (u64)41);
-            u64 ch = (e & f) ^ (~e & g);
-            u64 t1 = hh + s1 + ch + _sha512K[i] + w[i];
-            u64 s0 = Sha512._rotr(a, (u64)28) ^ Sha512._rotr(a, (u64)34) ^ Sha512._rotr(a, (u64)39);
-            u64 mj = (a & b) ^ (a & c) ^ (b & c);
-            u64 t2 = s0 + mj;
+            secret: u64 s1 = Sha512._rotr(e, (u64)14) ^ Sha512._rotr(e, (u64)18) ^ Sha512._rotr(e, (u64)41);
+            secret: u64 ch = (e & f) ^ (~e & g);
+            secret: u64 t1 = hh + s1 + ch + _sha512K[i] + w[i];
+            secret: u64 s0 = Sha512._rotr(a, (u64)28) ^ Sha512._rotr(a, (u64)34) ^ Sha512._rotr(a, (u64)39);
+            secret: u64 mj = (a & b) ^ (a & c) ^ (b & c);
+            secret: u64 t2 = s0 + mj;
             hh = g;
             g = f;
             f = e;
@@ -110,12 +94,13 @@ class Sha512
         h[5] = h[5] + f;
         h[6] = h[6] + g;
         h[7] = h[7] + hh;
+        Memory.wipe((pointer)&w[0], (u64)640);
         }
 
     // The digest of n bytes into out (64 bytes).
-    static void into(u8* out, u8* p, u32 n)
+    static void into(secret: u8* out, secret: u8* p, u32 n) : constantTime
         {
-        u64 h[8];
+        secret: u64 h[8];
         h[0] = (u64)0x6a09e667f3bcc908;
         h[1] = (u64)0xbb67ae8584caa73b;
         h[2] = (u64)0x3c6ef372fe94f82b;
@@ -132,7 +117,7 @@ class Sha512
             }
         // The tail: what is left, a 1 bit, zeros, and the bit length in 16
         // big-endian bytes — one block, or two when the tail is 112 or more.
-        u8 tail[256];
+        secret: u8 tail[256];
         u32 rest = n - at;
         for (u32 i = (u32)0; i < (u32)256; i = i + (u32)1)
             tail[i] = (u8)0;
@@ -149,6 +134,8 @@ class Sha512
         for (u32 i = (u32)0; i < (u32)8; i = i + (u32)1)
             for (u32 k = (u32)0; k < (u32)8; k = k + (u32)1)
                 out[i * (u32)8 + k] = (u8)(h[i] >> ((u64)56 - (u64)k * (u64)8));
+        Memory.wipe((pointer)&h[0], (u64)64);
+        Memory.wipe((pointer)&tail[0], (u64)256);
         }
 
     // The digest of n bytes, as 64 bytes.

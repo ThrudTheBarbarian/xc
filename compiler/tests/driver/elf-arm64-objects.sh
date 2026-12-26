@@ -84,6 +84,7 @@ if [ $fail = 0 ] && [ ! -f support/runtime-lib/arm64-linux/libRuntime.so ]; then
     RTH="$W/home"
     mkdir -p "$RTH/support/runtime-lib/arm64-linux"
     for e in support/*; do [ "$(basename "$e")" = runtime-lib ] || ln -s "$PWD/$e" "$RTH/support/"; done
+    ln -s "$PWD/../frameworks/crypto" "$RTH/support/crypto"   # the standard library's crypto files (#1794)
     "$XC" -q -O2 -A arm64-linux -H . --par-style=cpu --emit-runtime support/generic/lib/Par.xc \
         -o "$RTH/support/runtime-lib/arm64-linux/libRuntime.so" > "$W/e" 2>&1 \
         || { echo "FAIL elf-arm64-objects: no arm64 Linux libRuntime: $(head -c 200 "$W/e")"; fail=1; }

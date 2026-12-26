@@ -36,6 +36,7 @@ trap 'rm -rf "$TMP"' EXIT
 H="$TMP/home"
 mkdir -p "$H"
 cp -R "$ROOT/support" "$H/support"
+mkdir -p "$H/support/crypto" && cp -R "$ROOT/../frameworks/crypto/lib" "$H/support/crypto/lib"
 cat >> "$H/support/generic/lib/Map.xc" <<'XC'
 
 // std-statics.sh: a class with a static ivar, in a file every image compiles.

@@ -42,7 +42,35 @@ V=${SPLIT_VERSION:-$(cat VERSION)}
 W=${SPLIT_DIR:-build/split-$ARCH}
 rm -rf "${W:?}"; mkdir -p "$W/if" "$W/obj"
 DIRS="selfhost/lexer selfhost/preproc selfhost/parser selfhost/sema selfhost/ir selfhost/opt selfhost/codegen selfhost/asm selfhost/link selfhost/driver selfhost/tools"
-SRC_I=(-I support/generic/lib -I "$LIB" -I selfhost/defs)
+SRC_I=(-I support/generic/lib -I ../frameworks/crypto/lib -I "$LIB" -I selfhost/defs)
+HOME_ARGS=(-H .)
+# The Crypto framework's files the standard library compiles in (#1794) are
+# in ../frameworks/crypto/lib, which xcc searches as part of the standard
+# library. A compiler from before that (CI's seed) does not: it would compile
+# them as the compiler's own files, put Sha256 in a module's interface, and
+# then refuse it as a redefinition where another file imports it again. For
+# such a compiler, build against a copy of the support tree (30 MB) whose
+# generic/lib holds those files too, so they are standard-library files for
+# it as well. (Links do not do: that compiler takes a linked file's two paths
+# for two files.)
+case "$W" in /*) WA=$W ;; *) WA=$PWD/$W ;; esac
+printf '#import "Sha256.xc"\n' > "$WA/crypto-probe.xc"
+if ! "$XCC" -q -A "$ARCH" -H . --emit-iface -o "$WA/crypto-probe.xtc.iface" "$WA/crypto-probe.xc" > "$WA/crypto-probe.log" 2>&1; then
+    OV=$WA/home/support
+    mkdir -p "$OV"
+    # Not runtime-lib: a libRuntime this tree's xcc built is bound by rules
+    # that compiler does not know. Without it the standard library is
+    # compiled in, as on a fresh checkout, which is where CI's seed runs.
+    for e in support/*; do
+        [ "${e#support/}" = runtime-lib ] || cp -R "$e" "$OV/" || exit 1
+    done
+    cp ../frameworks/crypto/lib/*.xc "$OV/generic/lib/" || exit 1
+    # The copy's library directories come from -H alone: named again on -I,
+    # that compiler takes them for the program's own.
+    SRC_I=(-I selfhost/defs)
+    HOME_ARGS=(-H "$WA/home")
+    echo "split-build: $XCC predates frameworks/crypto/lib; building against $WA/home"
+fi
 ALL_I=("${SRC_I[@]}"); for d in $DIRS; do ALL_I+=(-I "$d"); done
 # The compiler's sources: the import closure of the driver, less the library.
 FILES=$(python3 - "$DIRS" <<'PY'
@@ -76,7 +104,7 @@ step() { echo "[$(date +%H:%M:%S)] $*"; }
 step "interfaces: $n files, in dependency order"
 for f in $FILES; do
     b=$(basename "$f" .xc)
-    "$XCC" -q -A "$ARCH" -H . --par-style=cpu -D XCC_VERSION="\"$V\"" "${SRC_I[@]}" -L "$W/if" --emit-iface \
+    "$XCC" -q -A "$ARCH" "${HOME_ARGS[@]}" --par-style=cpu -D XCC_VERSION="\"$V\"" "${SRC_I[@]}" -L "$W/if" --emit-iface \
         -o "$W/if/$b.xtc.iface" "$f" > "$W/if/$b.log" 2>&1 || echo "FAIL iface $f"
 done
 step "objects"
@@ -87,7 +115,7 @@ BYSIZE=$(for f in $FILES; do wc -c "$f"; done | sort -rn | awk '{print $2}')
 echo "$BYSIZE" | xargs -P "$JOBS" -I{} sh -c '
     f="$1"; shift; b=$(basename "$f" .xc)
     "$@" -c -o "'"$W"'/obj/$b.o" "$f" > "'"$W"'/obj/$b.log" 2>&1 || echo "FAIL object $f"' _ {} \
-    "$XCC" -q -O2 -A "$ARCH" -H . --par-style=cpu -D XCC_VERSION="\"$V\"" "${SRC_I[@]}" -L "$W/if" ${EXTRA[@]+"${EXTRA[@]}"}
+    "$XCC" -q -O2 -A "$ARCH" "${HOME_ARGS[@]}" --par-style=cpu -D XCC_VERSION="\"$V\"" "${SRC_I[@]}" -L "$W/if" ${EXTRA[@]+"${EXTRA[@]}"}
 fail=$(grep -l -E 'error' "$W"/if/*.log "$W"/obj/*.log 2>/dev/null)
 if [ -n "$fail" ]; then echo "split-build: errors in:"; echo "$fail" | head -10; exit 1; fi
 step "link"
@@ -97,6 +125,6 @@ step "link"
 # link's layout follows the order, so a Pi (en_GB.UTF-8) and a Mac linked the
 # same objects into different bytes.
 OBJS=$(cd "$W/obj" && LC_ALL=C ls *.o | sed "s|^|$W/obj/|")
-"$XCC" -q -A "$ARCH" -H . ${EXTRA[@]+"${EXTRA[@]}"} -o "$OUT.new.$$" $OBJS || { echo "split-build: the link failed"; exit 1; }
+"$XCC" -q -A "$ARCH" "${HOME_ARGS[@]}" ${EXTRA[@]+"${EXTRA[@]}"} -o "$OUT.new.$$" $OBJS || { echo "split-build: the link failed"; exit 1; }
 mv -f "$OUT.new.$$" "$OUT"
 step "done: $OUT"

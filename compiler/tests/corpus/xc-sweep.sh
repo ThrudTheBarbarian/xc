@@ -107,7 +107,7 @@ if [ "${1:-}" = "--one" ]; then
         # own output is on stdout; the simulator's tracing goes to stderr, so
         # they must not be merged — doing so makes every fixture look like it
         # printed a bank-register banner.
-        if ! $XC_DRIVER_LAUNCH "$XCWORK/xcc-xc" -A xt6502 -H . -I support/xt6502/lib -I support/generic/lib \
+        if ! $XC_DRIVER_LAUNCH "$XCWORK/xcc-xc" -A xt6502 -H . -I support/xt6502/lib -I support/generic/lib -I ../frameworks/crypto/lib \
                 "-O$XCOPT" ${xflags[@]+"${xflags[@]}"} "$src" -o "$XCWORK/bin/$b.xex" > "$XCWORK/log/$b.build" 2>&1 \
            || [ ! -s "$XCWORK/bin/$b.xex" ]; then
             printf 'COMPILE\t%s\n' "$b" > "$XCWORK/res/$b"; exit 0
@@ -131,7 +131,7 @@ if [ "${1:-}" = "--one" ]; then
         # `//xtc-flags: --par-style=auto`: the one driver flag a fixture may ask for.
         aflags=()
         grep -m1 -qE '^//[ ]*xtc-flags:.*--par-style=auto' "$f" && aflags+=(--par-style=auto)
-        if ! $XC_DRIVER_LAUNCH "$XCWORK/xcc-xc" -A "$XC_ARM64_SCOPE" -H . -I support/arm64/lib -I support/generic/lib \
+        if ! $XC_DRIVER_LAUNCH "$XCWORK/xcc-xc" -A "$XC_ARM64_SCOPE" -H . -I support/arm64/lib -I support/generic/lib -I ../frameworks/crypto/lib \
                 "-O$XCOPT" ${aflags[@]+"${aflags[@]}"} "$src" -o "$XCWORK/bin/$b" > "$XCWORK/log/$b.build" 2>&1; then
             printf 'COMPILE\t%s\n' "$b" > "$XCWORK/res/$b"; exit 0
         fi
@@ -206,7 +206,7 @@ echo "building the xc driver (selfhost/tools/xcc.xc → $XC_DRIVER_ARCH)…"
 # define, so a mismatched pair fails at link with "undefined symbol '_putc'" —
 # a long way from the include that caused it.
 "$BOOT" -O2 -A "$XC_DRIVER_ARCH" -H . -o "$WORK/xcc-xc" selfhost/tools/xcc.xc \
-    -I support/generic/lib -I "$XC_DRIVER_LIB" \
+    -I support/generic/lib -I ../frameworks/crypto/lib -I "$XC_DRIVER_LIB" \
     -I selfhost/lexer -I selfhost/defs -I selfhost/preproc -I selfhost/parser -I selfhost/sema \
     -I selfhost/ir -I selfhost/defs -I selfhost/opt -I selfhost/codegen -I selfhost/asm \
     -I selfhost/link -I selfhost/defs -I selfhost/driver > "$WORK/build.log" 2>&1

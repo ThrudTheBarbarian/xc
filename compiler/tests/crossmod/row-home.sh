@@ -44,6 +44,9 @@ homefor() {
         for e in "$ROOT"/support/*; do
             [ "$(basename "$e")" = runtime-lib ] || ln -sfn "$e" "$home/support/$(basename "$e")"
         done
+        # The Crypto framework's files the standard library compiles in, where an
+        # install has them (#1794).
+        ln -sfn "$ROOT/../frameworks/crypto" "$home/support/crypto"
         for e in "$ROOT"/support/runtime-lib/*; do
             [ -e "$e" ] && ln -sfn "$e" "$home/support/runtime-lib/$(basename "$e")"
         done
@@ -68,6 +71,9 @@ homewithout() {
         for e in "$ROOT"/support/*; do
             [ "$(basename "$e")" = runtime-lib ] || ln -sfn "$e" "$home/support/$(basename "$e")"
         done
+        # The Crypto framework's files the standard library compiles in, where an
+        # install has them (#1794).
+        ln -sfn "$ROOT/../frameworks/crypto" "$home/support/crypto"
         for e in "$ROOT"/support/runtime-lib/*; do
             [ -e "$e" ] && [ "$(basename "$e")" != "$row" ] && ln -sfn "$e" "$home/support/runtime-lib/$(basename "$e")"
         done

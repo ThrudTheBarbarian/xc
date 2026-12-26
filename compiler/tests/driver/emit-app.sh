@@ -253,6 +253,7 @@ for XCC in $XCCS; do
     rm -rf Port.app home phelper
     mkdir home && for e in "$ROOT"/*; do [ "$(basename "$e")" = support ] || ln -s "$e" home/; done
     cp -R "$ROOT/support" home/support
+    mkdir -p home/support/crypto && cp -R "$ROOT/../frameworks/crypto/lib" home/support/crypto/lib
     "$XCC" -H "$W/home" -q -o phelper hello.xc > out.txt 2>&1 || bad "own libraries: worker: $(head -c 200 out.txt)"
     "$XCC" -H "$W/home" -q --emit-app --bundle-id org.example.port --app-service org.example.port.worker=phelper \
         -o Port.app hello.xc > out.txt 2>&1 || bad "own libraries: build: $(head -c 300 out.txt)"

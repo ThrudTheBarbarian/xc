@@ -21,7 +21,7 @@ set -u
 XC_PLAT=${XC_PLAT:-$( [ "$(uname -s)" = Darwin ] && echo osx || echo linux )}
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"; cd "$ROOT"
 XTC="bin/$XC_PLAT/xcc"
-INC=(-I support/wasm32/lib -I support/generic/lib)
+INC=(-I support/wasm32/lib -I support/generic/lib -I ../frameworks/crypto/lib)
 OPT="${OPT:-3}"
 TIMEOUT="${TIMEOUT:-10}"
 NODE="${NODE:-node}"

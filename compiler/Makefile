@@ -214,6 +214,11 @@ SIM68K_BIN = $(BIN_DIR)/xcc-sim-68k
 # Windows puts the binaries and libraries in the install root itself and the
 # support tree in <root>/xc, because there is no useful bin/lib split there.
 SUPPORT_SRCS   = $(shell find support -type f)
+# The Crypto framework's files the standard library compiles in (#1794): the
+# drivers search frameworks/crypto/lib in a checkout and <support>/crypto/lib
+# in an install, so install and dist put them there.
+CRYPTO_LIB      = ../frameworks/crypto/lib
+CRYPTO_LIB_SRCS = $(wildcard $(CRYPTO_LIB)/*.xc)
 
 ifneq (,$(filter MINGW% MSYS% CYGWIN%,$(UNAME_S)))
   PREFIX ?= C:/Program Files/xcc
@@ -254,7 +259,7 @@ WIN64_POOL_FILES  = lib/libmingwex.a lib/libmsvcrt.a clang-rt/libclang_rt.builti
 # Built here rather than by hand so `make install` cannot ship a stale one.
 XCC_XC_BIN = $(BIN_DIR)/xcc-xc
 XCC_XC_SRC = selfhost/tools/xcc.xc
-XCC_XC_INCS = -I support/generic/lib -I support/arm64/lib \
+XCC_XC_INCS = -I support/generic/lib -I support/arm64/lib -I $(CRYPTO_LIB) \
               -I selfhost/lexer -I selfhost/defs -I selfhost/preproc -I selfhost/parser \
               -I selfhost/sema -I selfhost/defs -I selfhost/ir -I selfhost/opt \
               -I selfhost/codegen -I selfhost/defs -I selfhost/asm -I selfhost/link \
@@ -273,7 +278,7 @@ XCC_XC_INCS = -I support/generic/lib -I support/arm64/lib \
 SPLIT_BUILD = selfhost/tools/split-build.sh
 SPLIT_JOBS ?= 8
 $(XCC_XC_BIN): $(XTC_BIN) $(XCC_XC_SRC) $(wildcard selfhost/*/*.xc) \
-               $(wildcard support/generic/lib/*.xc) $(wildcard support/arm64/lib/*.xc)
+               $(wildcard support/generic/lib/*.xc) $(CRYPTO_LIB_SRCS) $(wildcard support/arm64/lib/*.xc)
 	@echo "  xc   building the production compiler with the bootstrap one (split)"
 	@mkdir -p $(dir $@) build
 	@XCC=$(XTC_BIN) SPLIT_DIR=build/split-stage1 SPLIT_VERSION=$(VERSION) bash $(SPLIT_BUILD) $@ -A arm64 -j $(SPLIT_JOBS) > build/split-stage1.log 2>&1 \
@@ -305,7 +310,7 @@ endif
 runtime_ext = $(if $(findstring -macos,$(1))$(findstring -ios,$(1)),dylib,$(if $(findstring windows,$(1))$(findstring win64,$(1)),dll,so))
 RUNTIME_LIB_FILES = $(foreach r,$(RUNTIME_ROWS),support/runtime-lib/$(r)/libRuntime.$(call runtime_ext,$(r)) \
                       support/runtime-lib/$(r)/libRuntimeSupport.$(call runtime_ext,$(r)))
-RUNTIME_LIB_DEPS  = $(XCC_XC_BIN) $(filter-out support/runtime-lib/%,$(SUPPORT_SRCS))
+RUNTIME_LIB_DEPS  = $(XCC_XC_BIN) $(filter-out support/runtime-lib/%,$(SUPPORT_SRCS)) $(CRYPTO_LIB_SRCS)
 define RUNTIME_LIB_template
 support/runtime-lib/$(1)/libRuntime.$(2): $$(RUNTIME_LIB_DEPS)
 	@mkdir -p $$(@D)
@@ -361,7 +366,7 @@ $(XCC_XC2_BIN): $(XCC_XC_BIN)
 # the x86_64 runtime deliberately does not vend (it routes stdio through libc
 # instead), and the link fails with `undefined symbol '_putc'` — a message that
 # reads like a compiler gap and is not one.
-XCC_XC_TARGET_INCS = -I support/generic/lib -I support/$(1)/lib \
+XCC_XC_TARGET_INCS = -I support/generic/lib -I support/$(1)/lib -I $(CRYPTO_LIB) \
                      -I selfhost/lexer -I selfhost/defs -I selfhost/preproc -I selfhost/parser \
                      -I selfhost/sema -I selfhost/defs -I selfhost/ir -I selfhost/opt \
                      -I selfhost/codegen -I selfhost/defs -I selfhost/asm -I selfhost/link \
@@ -381,14 +386,14 @@ XCC_AS_XC_LINUX_BIN = bin/linux/xcc-as-xc
 XCC_AS_XC_WIN64_BIN = bin/win64/xcc-as-xc.exe
 
 $(XCC_XC_LINUX_BIN): $(XCC_XC2_BIN) $(XCC_XC_SRC) $(wildcard selfhost/*/*.xc) \
-                     $(wildcard support/generic/lib/*.xc) $(wildcard support/x86_64/lib/*.xc)
+                     $(wildcard support/generic/lib/*.xc) $(CRYPTO_LIB_SRCS) $(wildcard support/x86_64/lib/*.xc)
 	@echo "  xc   building the production compiler for x86_64 linux (split)"
 	@mkdir -p $(dir $@) build
 	@XCC=$(XCC_XC2_BIN) SPLIT_DIR=build/split-linux SPLIT_VERSION=$(VERSION) bash $(SPLIT_BUILD) $@ -A x86_64 -j $(SPLIT_JOBS) > build/split-linux.log 2>&1 \
 	    || { tail -15 build/split-linux.log; exit 1; }
 
 $(XCC_XC_WIN64_BIN): $(XCC_XC2_BIN) $(XCC_XC_SRC) $(wildcard selfhost/*/*.xc) \
-                     $(wildcard support/generic/lib/*.xc) $(wildcard support/win64/lib/*.xc)
+                     $(wildcard support/generic/lib/*.xc) $(CRYPTO_LIB_SRCS) $(wildcard support/win64/lib/*.xc)
 	@echo "  xc   building the production compiler for win64"
 	@mkdir -p $(dir $@) build
 	@# One unit: a split-built xcc.exe does not work yet (6502 code reaches
@@ -448,7 +453,7 @@ TLS_SRC        ?= ../frameworks/3p/tls
 MBEDTLS_PREFIX ?= /opt/homebrew/opt/mbedtls
 MBEDTLS_LIBS    = mbedtls mbedx509 mbedcrypto tfpsacrypto
 XCC_SIGN_XC_DEPS = $(XCC_XC2_BIN) selfhost/tools/xtsign.xc $(wildcard selfhost/link/*.xc) \
-                   $(wildcard support/generic/lib/*.xc)
+                   $(wildcard support/generic/lib/*.xc) $(CRYPTO_LIB_SRCS)
 XCC_SIGN_XC_INCS = -I selfhost/asm -I selfhost/defs -I selfhost/link
 ifeq ($(UNAME_S),Darwin)
   XCC_SIGN_XC_HOST = -DXT_HAVE_KEYCHAIN=1 -framework Security -framework CoreFoundation
@@ -478,7 +483,7 @@ endif
 XCD_BIN       = $(BIN_DIR)/xcd
 XCD_LINUX_BIN = bin/linux/xcd
 XCD_WIN64_BIN = bin/win64/xcd.exe
-XCD_DEPS = $(XCC_XC2_BIN) selfhost/tools/xcd.xc $(wildcard support/generic/lib/*.xc) \
+XCD_DEPS = $(XCC_XC2_BIN) selfhost/tools/xcd.xc $(wildcard support/generic/lib/*.xc) $(CRYPTO_LIB_SRCS) \
            $(wildcard support/arm64/lib/*.xc) $(wildcard support/win64/lib/*.xc)
 $(XCD_BIN): $(XCD_DEPS)
 	@echo "  xc   building xcd (the par worker daemon)"
@@ -532,7 +537,7 @@ $(XCC_SIGN_XC_WIN64_BIN): $(XCC_SIGN_XC_DEPS)
 # assembler in selfhost/asm, for each host. xccas-diff compares its command
 # line with the reference's, option by option.
 XCC_AS_XC_SRCS = selfhost/tools/xta6502.xc selfhost/asm/Xta.xc selfhost/asm/Xa6502.xc \
-                 selfhost/asm/XtaHost.xc $(wildcard support/generic/lib/*.xc)
+                 selfhost/asm/XtaHost.xc $(wildcard support/generic/lib/*.xc) $(CRYPTO_LIB_SRCS)
 XCC_AS_XC_BIN = $(BIN_DIR)/xcc-as-xc
 $(XCC_AS_XC_BIN): $(XCC_XC2_BIN) $(XCC_AS_XC_SRCS) $(wildcard support/arm64/lib/*.xc)
 	@echo "  xc   building the production assembler (stage 2)"
@@ -652,6 +657,11 @@ install: $(SHIP_OSX) $(RUNTIME_LIB_FILES)
 		dst="$(XCDIR)/$${src#support/}"; \
 		mkdir -p "$$(dirname "$$dst")"; \
 		if ! cmp -s $$src "$$dst" 2>/dev/null; then $(CP) $$src "$$dst"; n=$$((n+1)); fi; \
+	done; \
+	for src in $(CRYPTO_LIB_SRCS); do \
+		dst="$(XCDIR)/crypto/lib/$$(basename $$src)"; \
+		mkdir -p "$(XCDIR)/crypto/lib"; \
+		if ! cmp -s $$src "$$dst" 2>/dev/null; then $(CP) $$src "$$dst"; n=$$((n+1)); fi; \
 	done; echo "  xc   $$n file(s) updated"
 	@# libRuntime for each target built (make runtime-libs): to a new name,
 	@# then moved, since a Mach-O rewritten in place where it is loaded (or was,
@@ -685,6 +695,7 @@ install: $(SHIP_OSX) $(RUNTIME_LIB_FILES)
 		find "$(XCDIR)" -type f | while read dst; do \
 			rel=$${dst#$(XCDIR)/}; \
 			case "$$rel" in arm9-sysroot/*|x86_64-sysroot/*|win64-sysroot/*) continue;; esac; \
+			case "$$rel" in crypto/lib/*) [ -f "$(CRYPTO_LIB)/$${rel#crypto/lib/}" ] || { rm -f "$$dst"; echo "  prune $$rel"; }; continue;; esac; \
 			[ -f "support/$$rel" ] || { rm -f "$$dst"; echo "  prune $$rel"; }; \
 		done; \
 	fi
@@ -1598,6 +1609,9 @@ done
 @for src in $(SUPPORT_SRCS); do \
 	dst=$(DIST_STAGE)/xcc-$(1)-$(VERSION)/lib/xc/$${src#support/}; \
 	mkdir -p $$(dirname $$dst); $(CP) $$src $$dst; done
+@mkdir -p $(DIST_STAGE)/xcc-$(1)-$(VERSION)/lib/xc/crypto/lib
+@for src in $(CRYPTO_LIB_SRCS); do \
+	$(CP) $$src $(DIST_STAGE)/xcc-$(1)-$(VERSION)/lib/xc/crypto/lib/ || exit 1; done
 @# libRuntime for every target built (make runtime-libs), which every
 @# program an installed xcc builds links: an archive without it would build
 @# programs with the runtime compiled in, slowly, and say nothing.
@@ -1666,7 +1680,7 @@ SHIP_LINUXA64 = $(XCC_XC_LINUXA64_BIN) $(XCC_SIGN_XC_LINUXA64_BIN) $(XCC_AS_XC_L
 LINUXA64_ARCHIVE = $(DIST_DIR)/xcc-linux-arm64-$(VERSION).tar.bz2
 
 $(XCC_XC_LINUXA64_BIN): $(XCC_XC2_BIN) $(XCC_XC_SRC) $(wildcard selfhost/*/*.xc) \
-                        $(wildcard support/generic/lib/*.xc) $(wildcard support/arm64/lib/*.xc)
+                        $(wildcard support/generic/lib/*.xc) $(CRYPTO_LIB_SRCS) $(wildcard support/arm64/lib/*.xc)
 	@echo "  xc   building the production compiler for arm64 linux (split)"
 	@mkdir -p $(dir $@) build
 	@XCC=$(XCC_XC2_BIN) SPLIT_DIR=build/split-linux-arm64 SPLIT_VERSION=$(VERSION) bash $(SPLIT_BUILD) $@ -A arm64-linux -j $(SPLIT_JOBS) > build/split-linux-arm64.log 2>&1 \

@@ -27,7 +27,7 @@ W=$(mktemp -d); trap 'rm -rf "${W:?}"' EXIT
 A="$W/a"
 B="$W/build-copy-with-a-longer-path"
 H=$(pwd)
-INCS="-I $H/support/generic/lib -I $H/support/$ARCHLIB/lib -I selfhost/lexer -I selfhost/defs -I selfhost/preproc
+INCS="-I $H/support/generic/lib -I $H/../frameworks/crypto/lib -I $H/support/$ARCHLIB/lib -I selfhost/lexer -I selfhost/defs -I selfhost/preproc
       -I selfhost/parser -I selfhost/sema -I selfhost/ir -I selfhost/opt -I selfhost/codegen -I selfhost/asm
       -I selfhost/link -I selfhost/driver"
 t0=$(date +%s)
