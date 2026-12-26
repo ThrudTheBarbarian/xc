@@ -554,8 +554,11 @@ protocol UXTextViewDelegate
     {
     optional void textDidChange(UXTextView* tv);
     optional void selectionDidChange(UXTextView* tv);
+    optional void textViewLinkActivated(UXTextView* tv, String* url);
     }
 ```
 
 Told when the content changes, by the user or through the view's methods, and
-when the selection moves.
+when the selection moves. `textViewLinkActivated` is told the address of a link
+clicked in a read-only view (`setEditable(false)`) that the toolkit draws; the
+link is not opened. A drag that starts on a link selects text instead.

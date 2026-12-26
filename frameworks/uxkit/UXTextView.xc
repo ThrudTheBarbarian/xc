@@ -141,6 +141,9 @@ protocol UXTextViewDelegate
     // its last, LEFT at its start, RIGHT at its end), Backspace at its start or Delete at its end, with
     // nothing selected.  true if the delegate took it (a document moved to the block beside it).
     optional bool textViewEdge(UXTextView * tv, i32 edge);
+    // A link was clicked in a read-only drawn view (setEditable(false)): its URL.  Nothing is opened;
+    // what to do with it is the delegate's (UXHTMLView's drawn page hands it to its own delegate).
+    optional void textViewLinkActivated(UXTextView * tv, String * url);
     }
 
 #define UX_TV_EDGE_UP 1
@@ -210,6 +213,7 @@ class UXTextView : UXView<UXFindable>
     bool noTabs;     // Tab moves the keyboard on rather than typing a tab (setAcceptsTab(false))
     bool userSelecting; // true while the selection the delegate hears of is the user's, in the native view
     weak : UXTextViewDelegate* delegate;
+    i32 pressAt;     // the drawn view: the byte a press began at (a click on a link), -1 after a drag
     u8* placeholder;          // shown, dimmed, while the text is empty (the view's own copy), or 0
     weak : UXLabel* countLabel; // kept showing the count ("12 words"), or 0
     bool countsWords;           // what countLabel shows: words, else characters
@@ -249,6 +253,7 @@ class UXTextView : UXView<UXFindable>
         baseSize = (i32)0;
         baseMono = false;
         readOnly = false;
+        pressAt = (i32)-1;
         sharedUndo = false;
         wantsFocus = false;
         noTabs = false;
@@ -329,6 +334,7 @@ class UXTextView : UXView<UXFindable>
             }
         selStart = (i32)0;
         selLen = (i32)0;
+        caret = (i32)0; // the drawn caret too: past the end of a shorter text its drawing never ended
         if (!sharedUndo)
             {
             undoer.removeAllActions(); // a shared history is the document's: not this view's to clear
@@ -2190,7 +2196,9 @@ class UXTextView : UXView<UXFindable>
             return;
             }
         UXRect a = self.absoluteFrame();
-        self.moveTo(self.indexAt((i32)e.x - (i32)a.x, (i32)e.y - (i32)a.y), false);
+        pressAt = self.indexAt((i32)e.x - (i32)a.x, (i32)e.y - (i32)a.y);
+        self.moveTo(pressAt, false);
+        self.trackMouse(e); // the desktops follow the press here: mouseDragged selects, mouseUp a link
         }
 
     void mouseDragged(UXEvent* e)
@@ -2200,7 +2208,33 @@ class UXTextView : UXView<UXFindable>
             return;
             }
         UXRect a = self.absoluteFrame();
-        self.moveTo(self.indexAt((i32)e.x - (i32)a.x, (i32)e.y - (i32)a.y), true);
+        i32 at = self.indexAt((i32)e.x - (i32)a.x, (i32)e.y - (i32)a.y);
+        if (at != pressAt)
+            {
+            pressAt = (i32)-1; // a drag selects: not a click on a link
+            }
+        self.moveTo(at, true);
+        }
+
+    // A click (no drag) on a link in a read-only view: to the delegate.
+    void mouseUp(UXEvent* e)
+        {
+        i32 at = pressAt;
+        pressAt = (i32)-1;
+        if (self.isNative() || !readOnly || at < (i32)0 || delegate == (UXTextViewDelegate*)0)
+            {
+            return;
+            }
+        String* url = self.linkAt(at);
+        if (url == (String*)0)
+            {
+            return;
+            }
+        callback f void(UXTextView * tv, String * u) = &delegate.textViewLinkActivated;
+        if (f)
+            {
+            f(self, url);
+            }
         }
 
     void scrollWheel(UXEvent* e)

@@ -471,6 +471,14 @@ class UXTextLayout
     // so a run's neighbours have other styles, or other attributes UXKit does not draw).
     static i32 styleEnd(AttributedString* as, i32 i, i32 end)
         {
+        if (end > as.length())
+            {
+            end = as.length(); // past the text there are no runs: runRangeAt would send j back to the start
+            }
+        if (i >= end)
+            {
+            return i + (i32)1;
+            }
         UXTextStyle* a = UXTextStyle.at(as, i);
         i32 j = i;
         while (j < end)

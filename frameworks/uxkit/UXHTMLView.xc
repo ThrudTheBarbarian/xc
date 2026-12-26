@@ -21,6 +21,7 @@
 #import "String.xc"
 #import "UXFind.xc"
 #import "UXHTMLText.xc"
+#import "UXTextView.xc" // the page where there is no web view: a read-only text view of it
 
 String* gUXHTMLTextNote; // the line over a page's text when the page itself may not be shown (setTextNote)
 
@@ -70,12 +71,14 @@ protocol UXHTMLViewDelegate
     optional void htmlViewLinkActivated(UXHTMLView * v, u8 * url);
     }
 
-class UXHTMLView : UXView<UXFindable>
+class UXHTMLView : UXView<UXFindable, UXTextViewDelegate>
     {
     UXFindState* htmlFind; // a find (UXFindable): its count and current match; the marks live in the page
     weak : UXHTMLViewDelegate* delegate;
     Data* document; // the page as loaded: the policy, then the app's HTML (NUL-terminated)
     Data* plain;    // the page's text, for a backend with no web view (NUL-terminated)
+    Data* shown;    // the page as the app gave it, without its <link>s (NUL-terminated)
+    UXTextView* drawn; // no web view: the page's text and styles, wrapped, scrolled, its links clickable
     i32 nativeWin;
     i32 nativeNode;
 
@@ -85,6 +88,8 @@ class UXHTMLView : UXView<UXFindable>
         delegate = (UXHTMLViewDelegate*)0;
         document = (Data*)0;
         plain = (Data*)0;
+        shown = (Data*)0;
+        drawn = (UXTextView*)0;
         nativeWin = (i32)-1;
         nativeNode = (i32)-1;
         self.warmOnce();
@@ -133,6 +138,32 @@ class UXHTMLView : UXView<UXFindable>
         self.warmOnce();
         super.attachTo(t, frame);
         t.setPeerOf(index, (pointer)self);
+        self.showDrawn();
+        }
+
+    // Where the backend has no web view, the page goes into a read-only UXTextView filling the view:
+    // UXHTMLText's reading of it (paragraphs, styles, lists, links; nothing fetched or run), broken to
+    // the width, scrolled, selectable, and a click on a link goes to the delegate as a web view's does.
+    // Made once the view is in a tree (a child needs one).
+    void showDrawn(void)
+        {
+        if (self.kind() != UXKindView || owner == (UXViewTree*)0)
+            {
+            return;
+            }
+        if (drawn == (UXTextView*)0)
+            {
+            drawn = new UXTextView();
+            drawn.setEditable(false);
+            drawn.delegate = self;
+            self.addSubview(drawn, self.bounds());
+            drawn.setAutoresizeMask((i32)UX_FLEX_WIDTH | (i32)UX_FLEX_HEIGHT);
+            }
+        drawn.setHTMLText(shown != (Data*)0 ? shown.bytes() : (u8*)"");
+        }
+    void textViewLinkActivated(UXTextView* tv, String* url)
+        {
+        self.nativeLinkActivated(url.cString());
         }
 
     void setDelegate(UXHTMLViewDelegate* d)
@@ -204,7 +235,9 @@ class UXHTMLView : UXView<UXFindable>
         d.appendByte((u8)0);
         document = d;
         plain = UXHTMLView.textOf(src);
+        shown = clean;
         self.push();
+        self.showDrawn();
         self.setNeedsDisplay();
         }
 
@@ -558,11 +591,15 @@ class UXHTMLView : UXView<UXFindable>
             }
         }
 
-    // ---- the drawn view: the page's text alone -------------------------------------------------
+    // ---- the drawn view: the text view of the page (showDrawn), or before one is made the page's text
     void drawRect(UXGraphics* g, UXRect dirty)
         {
         UXRect b = self.bounds();
         g.fillRectRGB(b, (i32)255, (i32)255, (i32)255);
+        if (drawn != (UXTextView*)0)
+            {
+            return;
+            }
         u8* t = self.text();
         i32 y = (i32)UX_HTML_PAD + (i32)UX_HTML_SIZE;
         u8 line[512];
