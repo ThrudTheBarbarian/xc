@@ -84,8 +84,14 @@ Attaches the source, weakly (see above).
 void reloadData(void)
 ```
 
-Asks the source for everything again and rebuilds the rows. Call it after your
-data changes.
+Asks the source for everything again and fills the rows again. Call it after
+your data changes. The selection is cleared, and a press, row drag or swipe that
+began before the reload does nothing after it.
+
+The table keeps as many row objects as its viewport shows and a few more, not
+one per row, and fills them from the source as they come into view: the source
+is asked only for the rows that show, and a long list costs no more views than a
+short one.
 
 ### rowCount
 

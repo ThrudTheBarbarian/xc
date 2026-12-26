@@ -416,10 +416,11 @@ bool gUXCellRowEmphasized;
             }
         // A plain press selects this row (the anchor), then tracks a drag to sweep a range/selection
         // -- or, on a row that can be dragged out, a drag of the row to wherever it is let go.
-        table.selectRow(row);
-        if (table.rowDragText(row) != (u8*)0)
+        i32 r = row; // what the selection sets off may bring another row into this object
+        table.selectRow(r);
+        if (table.rowDragText(r) != (u8*)0)
             {
-            table.trackRowDrag(row, (i32)e.x, (i32)e.y);
+            table.trackRowDrag(r, (i32)e.x, (i32)e.y);
             return;
             }
         table.beginDragSelect();
@@ -428,13 +429,14 @@ bool gUXCellRowEmphasized;
     // context menu.
     void rightMouseDown(UXEvent* e)
         {
-        if (table != (UXTableView*)0 && table.rowDragText(row) != (u8*)0)
+        i32 r = row;
+        if (table != (UXTableView*)0 && table.rowDragText(r) != (u8*)0)
             {
-            table.selectRow(row);
-            table.trackRowDrag(row, (i32)e.x, (i32)e.y);
+            table.selectRow(r);
+            table.trackRowDrag(r, (i32)e.x, (i32)e.y);
             return;
             }
-        if (table != (UXTableView*)0 && table.showRowMenu(row, (i32)e.x, (i32)e.y))
+        if (table != (UXTableView*)0 && table.showRowMenu(r, (i32)e.x, (i32)e.y))
             {
             return;
             }
@@ -485,6 +487,8 @@ bool gUXCellRowEmphasized;
 
     // The drawn table's swipe actions: buttons in their colours over the end of the swiped row.
 #define UX_SWIPE_W 74
+#define UX_TABLE_ROWS 48       // row objects a table keeps, unless more show at once
+#define UX_TABLE_ROWS_MOST 512
     class UXSwipeStrip : UXView
     {
     weak : UXTableView* table;
@@ -494,7 +498,7 @@ bool gUXCellRowEmphasized;
     void drawRect(UXGraphics* g, UXRect dirty)
         {
         UXRect b = self.bounds();
-        for (u16 k = (u16)0; k < actions.count(); k = k + (u16)1)
+        for (u32 k = (u32)0; k < actions.count(); k = k + (u32)1)
             {
             UXSwipeAction* a = (UXSwipeAction* ?)actions.get(k);
             i32 x = (i32)k * (i32)UX_SWIPE_W;
@@ -545,7 +549,16 @@ bool gUXCellRowEmphasized;
     weak : outlet UXTableDelegate* delegate;
 
     Array<UXTableColumn>* columns; // UXTableColumn
-    Array<UXTableRow>* rows;       // UXTableRow, one per row currently materialised
+    // UXTableRow: as many as show and a few more, however long the list is.  Row r is in rows[r mod count]
+    // (rowView fills it when it holds another row).  A window's tree never gives a place back and has 16 bits
+    // for them, so a row object per row of data used it up: 2,000 messages, 4,000 places.
+    Array<UXTableRow>* rows;
+    IndexSet* picked;              // the selected rows: a row object only shows it
+    // Counts the reloads.  A press, a drag or a swipe that began before one meant a row by its number: after
+    // it that number may be another row's, so it ends without doing anything.
+    i32 reloads;
+    i32 swipeAsked;                // the count when a native list last asked for a row's swipe actions
+    i32 minRowH;                   // the lowest row's height, for how many can show
     UXTableHeader* header;         // the column-title strip (GEM/Win32-box path; native tables ignore it)
     UXScrollView* scroll;          // the scroller the table sits in: header pinned, rows in its document (GEM
                                    // path).  It owns clipping + the bar + wheel/arrows/thumb; the table the data.
@@ -581,7 +594,7 @@ bool gUXCellRowEmphasized;
     // MEASURE that instead of believing it — see test_table.
     i32 drawCount;
 
-    // How many row objects EXIST.  >= nrows: the surplus is hidden, not deleted.
+    // How many row objects EXIST.  The surplus over nrows is hidden, not deleted.
     i32 builtRows;
 
     void init(void)
@@ -591,6 +604,10 @@ bool gUXCellRowEmphasized;
         delegate = (UXTableDelegate*)0;
         columns = new Array();
         rows = new Array();
+        picked = new IndexSet();
+        reloads = (i32)0;
+        swipeAsked = (i32)0;
+        minRowH = (i32)0;
         header = (UXTableHeader*)0;
         scroll = (UXScrollView*)0;
         nativeReload = false;
@@ -639,6 +656,7 @@ bool gUXCellRowEmphasized;
         self.addSubview(scroll, UXGeom.make((i16)0, (i16)0, frame.w, frame.h));
         scroll.setAutoresizeMask((i32)UX_FLEX_WIDTH | (i32)UX_FLEX_HEIGHT);
         scroll.setLineHeight(rowHeight);
+        scroll.onMoved = &self.placeRows;
         }
 
     // ---- native-overlay bridge (a driver's NSTableView datasource reads these) -------
@@ -702,6 +720,7 @@ bool gUXCellRowEmphasized;
         UXTableRowDrag* d = new UXTableRowDrag();
         d.table = self;
         d.row = row;
+        d.reloads = reloads;
         uxBeginRowDrag((UXDragSource*)d);
         }
     // A row dragged out of the table as the toolkit draws it (the backends without a native table):
@@ -717,6 +736,7 @@ bool gUXCellRowEmphasized;
         UXTableRowDrag* d = new UXTableRowDrag();
         d.table = self;
         d.row = row;
+        d.reloads = reloads;
         i32 op = (i32)UX_DRAG_NONE;
         UXApplication.followItemDrag((UXDragSource*)d, (i32)UX_DRAG_COPY | (i32)UX_DRAG_MOVE, text, owner.winHandle,
                                      x0, y0, true, self.reportsDragStart(), &op);
@@ -773,18 +793,11 @@ bool gUXCellRowEmphasized;
         {
         rowHeight = h;
         rowHeightSet = true;
-        // rows already made keep their place at r * rowHeight: lay them out again at the new height
-        if (rows != (Array<UXTableRow>*)0 && owner != (UXViewTree*)0)
+        // rows already made are filled and laid out again at the new height
+        if (rows.count() > (u16)0 && owner != (UXViewTree*)0)
             {
-            for (u16 r = (u16)0; r < rows.count(); r = r + (u16)1)
-                {
-                UXTableRow* rv = (UXTableRow* ?)rows.get(r);
-                if (rv != (UXTableRow*)0)
-                    {
-                    UXRect f = rv.frame();
-                    owner.setFrameOf(rv.index, UXGeom.make(f.x, (i16)self.rowTop((i32)r), f.w, (i16)self.rowHeightAt((i32)r)));
-                    }
-                }
+            self.computeRowTops();
+            self.refillRows();
             }
         self.setNeedsDisplay();
         }
@@ -828,19 +841,11 @@ bool gUXCellRowEmphasized;
             {
             return false;
             }
-        return owner.selectedOf(((UXTableRow* ?)rows.get((u16)r)).index);
+        return picked.containsIndex(r);
         }
     i32 selectedCount(void)
         {
-        i32 n = (i32)0;
-        for (i32 r = (i32)0; r < nrows; r++)
-            {
-            if (self.isRowSelected(r))
-                {
-                n = n + (i32)1;
-                }
-            }
-        return n;
+        return (i32)picked.count();
         }
     // Fill out[0..max) with the selected row indices (ascending); return how many there are.
     i32 selectedRows(i32* out, i32 max)
@@ -920,6 +925,7 @@ bool gUXCellRowEmphasized;
     // destructive), and choosing one.
     i32 nativeSwipeCount(i32 row, i32 leading)
         {
+        swipeAsked = reloads;
         Array<UXSwipeAction>* a = self.swipeActions(row, leading != (i32)0);
         return a == (Array<UXSwipeAction>*)0 ? (i32)0 : (i32)a.count();
         }
@@ -940,7 +946,10 @@ bool gUXCellRowEmphasized;
         }
     void nativeSwipeChose(i32 row, i32 leading, i32 k)
         {
-        self.chooseSwipeAction(row, leading != (i32)0, k);
+        if (swipeAsked == reloads)
+            {
+            self.chooseSwipeAction(row, leading != (i32)0, k);
+            }
         }
     // ---- context menus ---------------------------------------------------------------------------------
     // The row's context menu, from the data source (menuForRow); 0 for none.  An outline asks its own.
@@ -1202,7 +1211,7 @@ bool gUXCellRowEmphasized;
             {
             return;
             }
-        UXTableRow* rv = (UXTableRow* ?)rows.get((u16)row);
+        UXTableRow* rv = self.rowView(row);
         if (rv == (UXTableRow*)0)
             {
             return;
@@ -1355,6 +1364,7 @@ bool gUXCellRowEmphasized;
     // Each row's top, from the heights (when they vary); recomputed on every reload.
     void computeRowTops(void)
         {
+        minRowH = (i32)rowHeight;
         if (!self.variableHeights())
             {
             return;
@@ -1373,7 +1383,9 @@ bool gUXCellRowEmphasized;
             {
             rowTops[r] = y;
             i32 h = self.heightFor(r);
-            y = y + (h > (i32)0 ? h : (i32)1);
+            h = h > (i32)0 ? h : (i32)1;
+            minRowH = r == (i32)0 || h < minRowH ? h : minRowH;
+            y = y + h;
             }
         rowTops[nrows] = y;
         }
@@ -1442,11 +1454,7 @@ bool gUXCellRowEmphasized;
     // ---- for a native table: which cells draw themselves, drawing one, a row's height ------------
     UXTableCell* shadowCell(i32 r, i32 c)
         {
-        if (r < (i32)0 || r >= nrows || r >= (i32)rows.count())
-            {
-            return (UXTableCell*)0;
-            }
-        UXTableRow* rv = (UXTableRow* ?)rows.get((u16)r);
+        UXTableRow* rv = self.rowView(r);
         if (rv == (UXTableRow*)0 || c < (i32)0 || c >= (i32)rv.subviews.count())
             {
             return (UXTableCell*)0;
@@ -1679,30 +1687,15 @@ bool gUXCellRowEmphasized;
     void reloadData(void)
         {
         nativeReload = true;
+        reloads = reloads + (i32)1;
         nrows = self.countRows();
         self.computeRowTops();
         self.ensureHeader();
-        self.ensureRows(nrows);
+        picked = new IndexSet();
+        self.refillRows();
 
-        for (i32 r = (i32)0; r < nrows; r++)
-            {
-            UXTableRow* rv = (UXTableRow* ?)rows.get((u16)r);
-            UXRect rf = rv.frame();
-            owner.setFrameOf(rv.index, UXGeom.make(rf.x, (i16)self.rowTop(r), rf.w, (i16)self.rowHeightAt(r)));
-            owner.setHiddenOf(rv.index, false); // shown
-            owner.setSelectedOf(rv.index, false);
-            self.configureRow(rv, r);
-            }
-
-        // Whatever is left over from a previous, longer list: hide it. The objects stay.
-        for (i32 r = nrows; r < builtRows; r++)
-            {
-            UXTableRow* rv = (UXTableRow* ?)rows.get((u16)r);
-            owner.setHiddenOf(rv.index, true);
-            }
-
-        // Tell the scroller how tall the document is (rows are laid out at fixed r*rowHeight in it);
-        // it clips + shows/hides its bar, and clamps any now-out-of-range scroll.
+        // Tell the scroller how tall the document is; it clips + shows/hides its bar, clamps any
+        // now-out-of-range scroll, and has the rows that show placed (placeRows).
         scroll.setLineHeight(rowHeight);
         scroll.setDocumentHeight(self.documentHeight());
 
@@ -1710,19 +1703,111 @@ bool gUXCellRowEmphasized;
         self.setNeedsDisplay();
         }
 
-    // Create row objects (and their cells) up to `want`, reusing everything already built.
+    // How many row objects the table needs: what its viewport can show, and some above and below.
+    i32 rowsWanted(void)
+        {
+        i32 h = minRowH > (i32)0 ? minRowH : (i32)16;
+        i32 show = scroll.viewportPx() / h + (i32)8;
+        i32 n = show < (i32)UX_TABLE_ROWS ? (i32)UX_TABLE_ROWS : (show > (i32)UX_TABLE_ROWS_MOST ? (i32)UX_TABLE_ROWS_MOST : show);
+        return n < nrows ? n : nrows;
+        }
+
+    // The object that shows row r, filled for it (0: no such row).
+    UXTableRow* rowView(i32 r)
+        {
+        if (r < (i32)0 || r >= nrows || scroll == (UXScrollView*)0)
+            {
+            return (UXTableRow*)0;
+            }
+        self.ensureRows(self.rowsWanted());
+        UXTableRow* rv = (UXTableRow* ?)rows.get((u32)(r % builtRows));
+        if (rv.row == r)
+            {
+            return rv;
+            }
+        if (swipeStrip != (UXSwipeStrip*)0 && swipeStrip.row == rv.row)
+            {
+            self.hideSwipeActions();
+            }
+        rv.row = r;
+        owner.setFrameOf(rv.index, UXGeom.make((i16)0, self.rowPlace(r), scroll.document().frame().w, (i16)self.rowHeightAt(r)));
+        owner.setHiddenOf(rv.index, false);
+        owner.setSelectedOf(rv.index, picked.containsIndex(r));
+        self.configureRow(rv, r);
+        return rv;
+        }
+
+    // Where row r is in the scroller's document.  A document drawn in parts holds only what shows; under a
+    // native table the rows are never drawn in place, so one past 16 bits may stay at the top.
+    i16 rowPlace(i32 r)
+        {
+        i32 y = self.rowTop(r) - (scroll.inParts() ? scroll.scrollPx() : (i32)0);
+        return y > (i32)-32000 && y < (i32)32000 ? (i16)y : (i16)0;
+        }
+
+    // What the rows show is out of date: fill the first ones now, the others when they are asked for.
+    void refillRows(void)
+        {
+        self.hideSwipeActions();
+        self.ensureRows(self.rowsWanted());
+        for (i32 i = (i32)0; i < builtRows; i++)
+            {
+            UXTableRow* rv = (UXTableRow* ?)rows.get((u32)i);
+            rv.row = (i32)-1;
+            owner.setHiddenOf(rv.index, true);
+            }
+        for (i32 r = (i32)0; r < builtRows && r < nrows; r++)
+            {
+            self.rowView(r);
+            }
+        self.placeRows();
+        }
+
+    // The rows of a table the toolkit draws: those in the viewport and a few around them, each at its
+    // place there; the others are hidden.
+    void placeRows(void)
+        {
+        if (scroll == (UXScrollView*)0 || !scroll.inParts() || builtRows == (i32)0 || nrows == (i32)0)
+            {
+            return;
+            }
+        i32 off = scroll.scrollPx();
+        i32 first = self.rowAtContentY(off) - (i32)2;
+        first = first < (i32)0 ? (i32)0 : first;
+        i32 last = first - (i32)1; // the last one placed
+        self.ensureRows(self.rowsWanted());
+        while (last + (i32)1 < nrows && last + (i32)1 < first + builtRows && self.rowTop(last + (i32)1) < off + scroll.viewportPx())
+            {
+            last = last + (i32)1;
+            UXTableRow* rv = self.rowView(last);
+            owner.setFrameOf(rv.index, UXGeom.make((i16)0, self.rowPlace(last), scroll.document().frame().w, (i16)self.rowHeightAt(last)));
+            owner.setHiddenOf(rv.index, false);
+            }
+        for (i32 i = (i32)0; i < builtRows; i++)
+            {
+            UXTableRow* rv = (UXTableRow* ?)rows.get((u32)i);
+            if (rv.row < first || rv.row > last)
+                {
+                owner.setHiddenOf(rv.index, true);
+                }
+            }
+        }
+
+    // Create row objects (and their cells) up to `want`, reusing everything already built.  More of them
+    // give each row another object: all are filled again.
     void ensureRows(i32 want)
         {
+        if (want <= builtRows)
+            {
+            return;
+            }
         i32 ncols = (i32)columns.count();
         UXView* docv = scroll.document();
-        for (i32 r = builtRows; r < want; r++)
+        for (i32 i = builtRows; i < want; i++)
             {
             UXTableRow* rv = self.newRow();
             rv.table = self;
-            rv.row = r;
-            // Rows live in the scroller's DOCUMENT at a fixed y; the scroller moves the whole document,
-            // so a row never moves relative to its neighbours and never paints over the pinned header.
-            docv.addSubview(rv, UXGeom.make((i16)0, (i16)self.rowTop(r), docv.frame().w, (i16)self.rowHeightAt(r)));
+            docv.addSubview(rv, UXGeom.make((i16)0, (i16)0, docv.frame().w, rowHeight));
 
             // A row clips its children: a cell whose text overruns its column is cut at the
             // column edge rather than scribbling over the next one — and, more importantly,
@@ -1736,9 +1821,12 @@ bool gUXCellRowEmphasized;
                 }
             rows.add(rv);
             }
-        if (want > builtRows)
+        builtRows = want;
+        for (i32 i = (i32)0; i < builtRows; i++)
             {
-            builtRows = want;
+            UXTableRow* rv = (UXTableRow* ?)rows.get((u32)i);
+            rv.row = (i32)-1;
+            owner.setHiddenOf(rv.index, true);
             }
         }
 
@@ -1774,18 +1862,33 @@ bool gUXCellRowEmphasized;
             return;
             }
         nativeSelDirty = true;
-        UXTableRow* rv = (UXTableRow* ?)rows.get((u16)r);
-        owner.setSelectedOf(rv.index, on);
-        rv.setNeedsDisplay();
+        if (on)
+            {
+            picked.addIndex(r);
+            }
+        else
+            {
+            picked.removeIndex(r);
+            }
+        UXTableRow* rv = builtRows > (i32)0 ? (UXTableRow* ?)rows.get((u32)(r % builtRows)) : (UXTableRow*)0;
+        if (rv != (UXTableRow*)0 && rv.row == r)
+            {
+            owner.setSelectedOf(rv.index, on);
+            rv.setNeedsDisplay();
+            }
         }
     // Clear every selected row (multi-select may have more than one).
     void deselectAllRows(void)
         {
-        for (i32 r = (i32)0; r < nrows; r++)
+        nativeSelDirty = nativeSelDirty || picked.count() > (u32)0;
+        picked = new IndexSet();
+        for (i32 i = (i32)0; i < builtRows; i++)
             {
-            if (self.isRowSelected(r))
+            UXTableRow* rv = (UXTableRow* ?)rows.get((u32)i);
+            if (owner.selectedOf(rv.index))
                 {
-                self.setRowSelected(r, false);
+                owner.setSelectedOf(rv.index, false);
+                rv.setNeedsDisplay();
                 }
             }
         }
@@ -1863,7 +1966,7 @@ bool gUXCellRowEmphasized;
             }
         // The document is MOVED by -scrollOffset, so its absolute y already encodes the scroll: a row's
         // content-y is just the pointer minus the document's top.
-        i32 contentY = (i32)wy - (i32)scroll.document().absoluteFrame().y;
+        i32 contentY = (i32)wy - (i32)scroll.document().absoluteFrame().y + (scroll.inParts() ? scroll.scrollPx() : (i32)0);
         i32 row = contentY >= (i32)0 ? self.rowAtContentY(contentY) : (i32)0;
         if (contentY < (i32)0)
             {
@@ -1898,8 +2001,13 @@ bool gUXCellRowEmphasized;
         i32 swipeDx = (i32)0;
         bool hadStrip = swipeStrip != (UXSwipeStrip*)0;
         self.hideSwipeActions();
+        i32 began = reloads;
         while (gDriver.trackDragStep(&x, &y) != (i32)0)
             {
+            if (reloads != began)
+                {
+                continue; // the rows are others now: followed to its end, and nothing more
+                }
             if (startX < (i32)0)
                 {
                 startX = x;
@@ -1935,12 +2043,17 @@ bool gUXCellRowEmphasized;
                     {
                     self.selectRow(row);
                     }
+                began = reloads; // a reload the selection itself brought about
                 }
             // The run loop is parked in trackDragStep, so repaint here to make the sweep LIVE.
             if (gApp != (UXApplication*)0)
                 {
                 gApp.displayIfNeeded();
                 }
+            }
+        if (reloads != began)
+            {
+            return;
             }
         if (pulled)
             {
@@ -1995,10 +2108,15 @@ class UXTableRowDrag : Object<UXDragSource>
     {
     UXTableView* table;
     i32 row;
+    i32 reloads;                   // the table's count when it began
+    bool gone(void)
+        {
+        return table == (UXTableView*)0 || table.reloads != reloads;
+        }
     Array<String>* dragTypes(void)
         {
         Array<String>* out = new Array();
-        if (table == (UXTableView*)0)
+        if (self.gone())
             {
             return out;
             }
@@ -2028,7 +2146,7 @@ class UXTableRowDrag : Object<UXDragSource>
         }
     u8* dragData(u8* type)
         {
-        if (table == (UXTableView*)0)
+        if (self.gone())
             {
             return (u8*)0;
             }

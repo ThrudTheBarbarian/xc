@@ -229,6 +229,9 @@ i16 ux_scroll_y(i32 off)
     i16 lineHeight;            // arrow/wheel step
     i32 docHeight;             // the document's content height
     i16 cornerRadius;          // a rounded panel's radius (0 = square)
+    // A document drawn in parts (a table's rows): it stays at the viewport's top and size, and its owner
+    // places what shows, whenever the offset or the size changed.  So no position in it passes 16 bits.
+    callback onMoved void(void);
     i32 borderRGB;             // a 1px edge colour as 0xRRGGBB, or -1 for none
     // Touch panning (touch backends): where the finger went down, and the offset then.
     bool panning;
@@ -248,6 +251,7 @@ i16 ux_scroll_y(i32 off)
         scrollOffset = (i32)0;
         sbWidth = (i16)14;
         headerH = (i16)0;
+        onMoved = (callback void(void))0;
         lineHeight = (i16)16;
         docHeight = (i32)0;
         cornerRadius = (i16)0;
@@ -439,7 +443,29 @@ i16 ux_scroll_y(i32 off)
         // Only shift the document where the TOOLKIT owns the offset.  A native container scrolls its
         // own document view, so shifting this one too would move the content twice.
         i16 docY = gDriver.scrollsNatively() ? (i16)0 : ux_scroll_y(scrollOffset);
+        if (self.inParts())
+            {
+            owner.setFrameOf(doc.index, UXGeom.make((i16)0, (i16)0, vw, clip.frame().h));
+            if (onMoved)
+                {
+                onMoved();
+                }
+            return;
+            }
         owner.setFrameOf(doc.index, UXGeom.make((i16)0, docY, vw, (i16)docHeight));
+        }
+    // Only where the toolkit owns the offset: a native container scrolls its own document.
+    bool inParts(void)
+        {
+        if (gDriver == (UXViewDriver*)0 || gDriver.scrollsNatively())
+            {
+            return false;
+            }
+        if (onMoved) // a callback is never an operand of && (wasm32 misreads one, #1123)
+            {
+            return true;
+            }
+        return false;
         }
 
     // ---- native bridge (win32/AppKit map to a real scroll container over this subtree) --------
@@ -494,7 +520,17 @@ i16 ux_scroll_y(i32 off)
             }
         else
             {
-            owner.setFrameOf(doc.index, UXGeom.make((i16)0, ux_scroll_y(off), doc.frame().w, (i16)docHeight));
+            if (self.inParts())
+                {
+                if (onMoved)
+                    {
+                    onMoved();
+                    }
+                }
+            else
+                {
+                owner.setFrameOf(doc.index, UXGeom.make((i16)0, ux_scroll_y(off), doc.frame().w, (i16)docHeight));
+                }
             clip.setNeedsDisplay();
             if (vbar != (UXScrollbar*)0)
                 {
