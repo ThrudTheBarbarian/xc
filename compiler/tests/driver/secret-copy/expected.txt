@@ -7,3 +7,4 @@
 33:16: field 'plain'
 35:18: argument 1 of 'take'
 37:19: 'e'
+39:5: the bound of a loop that runs in parallel

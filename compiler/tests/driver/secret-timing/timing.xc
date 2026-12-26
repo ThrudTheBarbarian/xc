@@ -28,8 +28,27 @@ u32 safe(secret: u32 k, u32 n) :constantTime
     {
     return k > 3 ? n : 0;
     }
+// A secret: result belongs to its own class's method: Door.open is not
+// Vault.open, and only Vault's decides its branch (#1937).
+class Vault
+    {
+    static secret: u32 open(void) { return 7; }
+    }
+class Door
+    {
+    static u32 open(void) { return 1; }
+    }
+u32 doors(void)
+    {
+    u32 r = 0;
+    if (Door.open() == 1)
+        r = 1;
+    if (Vault.open() == 7)
+        r = r + 2;
+    return r;
+    }
 i32 main(void)
     {
-    Stdio.printf("%u %u\n", pick(5, 2), safe(5, 2));
+    Stdio.printf("%u %u %u\n", pick(5, 2), safe(5, 2), doors());
     return 0;
     }

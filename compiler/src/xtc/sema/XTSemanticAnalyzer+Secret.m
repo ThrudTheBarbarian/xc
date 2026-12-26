@@ -48,7 +48,8 @@
 
 @interface XTSecretCheck : NSObject
 @property(nonatomic, weak) XTSemanticAnalyzer* analyzer;
-@property(nonatomic) NSMutableDictionary<NSString*, NSNumber*>* decls;   // mangled -> flags
+@property(nonatomic) NSMutableDictionary<NSString*, NSNumber*>* decls;   // function: mangled, method: "Class.mangled" -> flags
+@property(nonatomic) NSMutableSet<NSString*>* classNames;               // every class
 @property(nonatomic) NSMutableSet<NSString*>* fields;                    // "Class.field", secret
 @property(nonatomic) NSMutableDictionary<NSString*, NSString*>* parents; // class -> parent
 @property(nonatomic) NSMutableSet<NSString*>* globals;                   // secret globals
@@ -57,7 +58,7 @@
 @property(nonatomic) NSMutableArray<XTClassDeclNode*>* parOrder;                // the par block classes, in order
 @property(nonatomic) NSMutableDictionary<NSString*, XTClassDeclNode*>* blkImpls;  // a block literal's class, by name
 @property(nonatomic) NSMutableArray<NSMutableDictionary<NSString*, NSNumber*>*>* scopes;
-@property(nonatomic) NSMutableDictionary<NSString*, NSArray<NSNumber*>*>* params; // mangled -> secret per param
+@property(nonatomic) NSMutableDictionary<NSString*, NSArray<NSNumber*>*>* params; // as decls -> secret per param
 @property(nonatomic, nullable) NSString* currentClass;
 @property(nonatomic, nullable) NSString* currentFunction; // its name, while its body is walked
 @property(nonatomic) BOOL currentSecretResult;
@@ -136,6 +137,7 @@ static BOOL XTSecIsCCallee(XTFunctionDeclNode* f)
             XTClassDeclNode* c = (XTClassDeclNode*)d;
             if (!c.className)
                 continue;
+            [self.classNames addObject:c.className];
             if (c.parentName)
                 self.parents[c.className] = c.parentName;
             if (c.isParBlock || [c.className hasPrefix:@"BlkImpl$"])
@@ -150,13 +152,16 @@ static BOOL XTSecIsCCallee(XTFunctionDeclNode* f)
             for (XTVariableDeclNode* iv in c.ivars)
                 if (iv.isSecret && iv.varName)
                     [self.fields addObject:[NSString stringWithFormat:@"%@.%@", c.className, iv.varName]];
+            // A method under its class's name: two classes' methods of one
+            // name are different methods (#1937).
             for (XTMethodDeclNode* m in c.methods)
                 if (m.mangledName)
                     {
-                    self.decls[m.mangledName] = @((m.isSecretResult ? XTSecDeclSecretResult : 0) |
-                                                  (m.isVarArgs ? XTSecDeclVarargs : 0) |
-                                                  (m.forwardsVarargs ? XTSecDeclForwards : 0));
-                    self.params[m.mangledName] = XTSecParamFlags(m.parameters);
+                    NSString* key = [NSString stringWithFormat:@"%@.%@", c.className, m.mangledName];
+                    self.decls[key] = @((m.isSecretResult ? XTSecDeclSecretResult : 0) |
+                                        (m.isVarArgs ? XTSecDeclVarargs : 0) |
+                                        (m.forwardsVarargs ? XTSecDeclForwards : 0));
+                    self.params[key] = XTSecParamFlags(m.parameters);
                     }
             }
         }
@@ -188,6 +193,47 @@ static BOOL XTSecIsCCallee(XTFunctionDeclNode* f)
         cls = self.parents[cls];
         }
     return NO;
+    }
+
+static NSString* _Nullable XTSecClassOf(XTType* _Nullable t);
+
+// The key a method of cls (or of a class it inherits from) named `mangled`
+// is collected under, or nil.
+- (nullable NSString*)methodKey:(nullable NSString*)mangled inClass:(nullable NSString*)cls
+    {
+    NSUInteger guard = 0;
+    while (mangled && cls && guard++ < 64)
+        {
+        NSString* key = [NSString stringWithFormat:@"%@.%@", cls, mangled];
+        if (self.params[key])
+            return key;
+        cls = self.parents[cls];
+        }
+    return nil;
+    }
+
+// A function call's key: the function's, or, inside a class, the method it
+// calls on self.
+- (nullable NSString*)keyOfCall:(XTCallExprNode*)c
+    {
+    NSString* m = c.resolvedMangledName;
+    if (!m || self.params[m])
+        return m;
+    return [self methodKey:m inClass:self.currentClass];
+    }
+
+// A method call's key: the method of the class its receiver names (a static
+// call) or is an object of.
+- (nullable NSString*)keyOfMethodCall:(XTMethodCallExprNode*)c
+    {
+    NSString* cls = nil;
+    if ([c.receiver isKindOfClass:[XTIdentifierNode class]] &&
+        [self.classNames containsObject:((XTIdentifierNode*)c.receiver).identName] &&
+        ![self scopeHolding:((XTIdentifierNode*)c.receiver).identName])
+        cls = ((XTIdentifierNode*)c.receiver).identName;
+    else
+        cls = XTSecClassOf(c.receiver.resolvedType);
+    return [self methodKey:c.resolvedMangledName inClass:cls];
     }
 
 - (BOOL)nameIsSecret:(NSString*)name
@@ -310,7 +356,8 @@ static NSString* _Nullable XTSecClassOf(XTType* _Nullable t)
         XTCallExprNode* c = (XTCallExprNode*)e;
         if ([c.resolvedMangledName isEqualToString:@"__intrinsic_declassify"])
             return NO;
-        return c.resolvedMangledName && ([self.decls[c.resolvedMangledName] integerValue] & XTSecDeclSecretResult);
+        NSString* key = [self keyOfCall:c];
+        return key && ([self.decls[key] integerValue] & XTSecDeclSecretResult);
         }
     if ([e isKindOfClass:[XTMethodCallExprNode class]])
         {
@@ -324,7 +371,8 @@ static NSString* _Nullable XTSecClassOf(XTType* _Nullable t)
                     return YES;
             return NO;
             }
-        if (c.resolvedMangledName && ([self.decls[c.resolvedMangledName] integerValue] & XTSecDeclSecretResult))
+        NSString* key = [self keyOfMethodCall:c];
+        if (key && ([self.decls[key] integerValue] & XTSecDeclSecretResult))
             return YES;
         return e.resolvedType && e.resolvedType.kind != XTTypeKindVoid && [self isSecret:c.receiver];
         }
@@ -425,6 +473,16 @@ static BOOL XTSecIsFormatterName(NSString* n);
 
 - (void)checkArgs:(NSArray<XTASTNode*>*)args of:(NSString*)name mangled:(nullable NSString*)mangled
     {
+    [self checkArgs:args of:name mangled:mangled parLoop:NO];
+    }
+
+// parLoop: the call is Par.run(chunk, lo, hi), which a loop that runs in
+// parallel becomes; a secret there is the loop's bound.
+- (void)checkArgs:(NSArray<XTASTNode*>*)args
+               of:(NSString*)name
+          mangled:(nullable NSString*)mangled
+          parLoop:(BOOL)parLoop
+    {
     NSArray<NSNumber*>* ps = mangled ? self.params[mangled] : nil;
     NSInteger f = mangled ? [self.decls[mangled] integerValue] : 0;
     if (f & XTSecDeclCCallee)
@@ -449,8 +507,18 @@ static BOOL XTSecIsFormatterName(NSString* n);
         }
     for (NSUInteger i = 0; i < args.count && i < ps.count; i++)
         if (![ps[i] boolValue] && XTSecIsValue(args[i].resolvedType) && [self isSecret:args[i]])
-            [self warnCopyOf:args[i]
-                        into:[NSString stringWithFormat:@"argument %lu of '%@'", (unsigned long)(i + 1), name]];
+            {
+            if (parLoop)
+                [self.analyzer.diagnostics
+                    emitWarning:@"a secret value is copied into the bound of a loop that runs in parallel, which is "
+                                @"not secret; how its work is split can reveal the secret: write declassify(...) "
+                                @"around the bound if it is public"
+                       category:XTWarnSecretCopy
+                             at:args[i].location];
+            else
+                [self warnCopyOf:args[i]
+                            into:[NSString stringWithFormat:@"argument %lu of '%@'", (unsigned long)(i + 1), name]];
+            }
     }
 
 static BOOL XTSecIsFormatterName(NSString* n)
@@ -676,8 +744,9 @@ static BOOL XTSecIsFormatterName(NSString* n)
     else if ([n isKindOfClass:[XTCallExprNode class]])
         {
         XTCallExprNode* c = (XTCallExprNode*)n;
-        [self checkFormatter:c.calleeName mangled:c.resolvedMangledName args:c.arguments];
-        [self checkArgs:c.arguments of:c.calleeName mangled:c.resolvedMangledName];
+        NSString* key = [self keyOfCall:c];
+        [self checkFormatter:c.calleeName mangled:key args:c.arguments];
+        [self checkArgs:c.arguments of:c.calleeName mangled:key];
         }
     else if ([n isKindOfClass:[XTMethodCallExprNode class]])
         {
@@ -720,8 +789,10 @@ static BOOL XTSecIsFormatterName(NSString* n)
             return;
             }
         if (!([c.methodName isEqualToString:@"appendFormat"] && [self isSecret:c.receiver]))
-            [self checkFormatter:c.methodName mangled:c.resolvedMangledName args:c.arguments];
-        [self checkArgs:c.arguments of:c.methodName mangled:c.resolvedMangledName];
+            [self checkFormatter:c.methodName mangled:[self keyOfMethodCall:c] args:c.arguments];
+        BOOL parLoop = [c.methodName isEqualToString:@"run"] && [c.receiver isKindOfClass:[XTIdentifierNode class]] &&
+                       [((XTIdentifierNode*)c.receiver).identName isEqualToString:@"Par"];
+        [self checkArgs:c.arguments of:c.methodName mangled:[self keyOfMethodCall:c] parLoop:parLoop];
         }
     }
 
@@ -802,6 +873,7 @@ constantTime:(BOOL)constantTime
     XTSecretCheck* c = [[XTSecretCheck alloc] init];
     c.analyzer = self;
     c.decls = [NSMutableDictionary dictionary];
+    c.classNames = [NSMutableSet set];
     c.fields = [NSMutableSet set];
     c.parents = [NSMutableDictionary dictionary];
     c.globals = [NSMutableSet set];

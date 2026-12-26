@@ -4,7 +4,8 @@
 # exactly the warnings in expected.txt (line, column, where it went) — a
 # secret field into a plain one, a secret parameter returned from a function
 # whose result is not secret, a secret into a plain local, global, array
-# element, field and parameter — and none for the copies into secret homes
+# element, field and parameter, and the bound of a loop that runs in parallel
+# (named as that, not as the call it becomes) — and none for the copies into secret homes
 # beside them, the pointer alias, or the declassify(...)'d value; and with
 # -Wno-secret-copy, none at all.
 #

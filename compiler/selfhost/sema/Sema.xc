@@ -42,7 +42,8 @@ class Sema
     Set* _fwdClasses;   // names a `class X;` forward-declares in the unit (#1755), or null
     Map* _fwdFiles;     // forward-declared name -> the X.xc on the include path, if any (#1755)
     // `secret:`'s compile-time rules (#1605): see checkSecrets.
-    Map* _secDecls;     // mangled name -> flags (1 secret result, 2 varargs, 4 forwards)
+    Map* _secDecls;     // function: mangled name, method: "Class.mangled" -> flags (1 secret result, 2 varargs, 4 forwards)
+    Map* _secClassNames; // every class's name -> "1"
     Map* _secFields;    // "Class.field" -> "1", the secret fields
     Map* _secParents;   // class -> its parent
     Map* _secGlobals;   // name -> "1", the secret globals
@@ -52,7 +53,7 @@ class Sema
     Array* _secParOrder; // the par block classes, in order
     Array* _secScopes;  // of Map (name -> "2" declared secret, "1" tainted, "0" neither); innermost last
     String* _secClass;  // the class whose methods are walked, or 0
-    Map* _secParams;    // mangled name -> one '1' or '0' per parameter, secret or not
+    Map* _secParams;    // as _secDecls -> one '1' or '0' per parameter, secret or not
     String* _secFunc;   // the function whose body is walked, or 0
     bool _secFuncSecret; // its result is secret:
     bool _secFuncCt;    // it is :constantTime
@@ -184,6 +185,7 @@ class Sema
         _classes = new Map();
         _fmtWrappers = new Map();
         _secDecls = new Map();
+        _secClassNames = new Map();
         _secFields = new Map();
         _secParents = new Map();
         _secGlobals = new Map();
@@ -11716,6 +11718,7 @@ class Sema
                 }
             else if (d.kind() == (u16)nkClassDecl && d.name() != 0)
                 {
+                _secClassNames.set((Hashable*)d.name(), (Object*)String.withCString("1"));
                 if (d.op() != 0 && !_isOp(d.op(), "-") && d.op().byteLength() > (u32)0)
                     _secParents.set((Hashable*)d.name(), (Object*)d.op());
                 if (d.hasFlag((u32)NF_PARBLOCK) || d.name().hasPrefix(String.withCString("BlkImpl$")))
@@ -11739,8 +11742,13 @@ class Sema
                         }
                     else if (m.kind() == (u16)nkMethodDecl && m.sym() != 0)
                         {
-                        _secDecls.set((Hashable*)m.sym(), (Object*)String.withU32(secDeclFlags(m)));
-                        _secParams.set((Hashable*)m.sym(), (Object*)secParamFlags(m));
+                        // A method under its class's name: two classes' methods
+                        // of one name are different methods (#1937).
+                        String* key = String.withString(d.name());
+                        key.appendCString(".");
+                        key.append(m.sym());
+                        _secDecls.set((Hashable*)key, (Object*)String.withU32(secDeclFlags(m)));
+                        _secParams.set((Hashable*)key, (Object*)secParamFlags(m));
                         }
                     }
                 }
@@ -11844,6 +11852,49 @@ class Sema
         return k;
         }
 
+    // The key a method of cls (or of a class it inherits from) named sym is
+    // collected under, or 0.
+    String* secMethodKey(String* sym, String* cls)
+        {
+        u32 guard = (u32)0;
+        while (sym != 0 && cls != 0 && guard < (u32)64)
+            {
+            guard = guard + (u32)1;
+            String* key = String.withString(cls);
+            key.appendCString(".");
+            key.append(sym);
+            if (_secParams.get((Hashable*)key) != 0)
+                return key;
+            cls = (String*)_secParents.get((Hashable*)cls);
+            }
+        return (String*)0;
+        }
+
+    // A call's key: a function's own, or, inside a class, the method it calls
+    // on self; a method call's, the method of the class its receiver names (a
+    // static call) or is an object of.
+    String* secCallKey(Node* c)
+        {
+        if (c == 0 || c.sym() == 0)
+            return (String*)0;
+        if (c.kind() == (u16)nkMethodCall)
+            {
+            if (c.kidCount() == (u32)0)
+                return (String*)0;
+            Node* r = c.kid((u32)0);
+            String* cls = (String*)0;
+            if (r.kind() == (u16)nkIdent && r.name() != 0 && _secClassNames.get((Hashable*)r.name()) != 0
+                && secScopeHolding(r.name()) == 0)
+                cls = r.name();
+            else
+                cls = secClassOf(r.ty());
+            return secMethodKey(c.sym(), cls);
+            }
+        if (_secParams.get((Hashable*)c.sym()) != 0)
+            return c.sym();
+        return secMethodKey(c.sym(), _secClass);
+        }
+
     u32 secFlagsOf(String* sym)
         {
         if (sym == 0)
@@ -11870,7 +11921,7 @@ class Sema
             {
             if (e.sym() != 0 && _isOp(e.sym(), "__intrinsic_declassify"))
                 return false;
-            return (secFlagsOf(e.sym()) & (u32)1) != (u32)0;
+            return (secFlagsOf(secCallKey(e)) & (u32)1) != (u32)0;
             }
         if (kd == (u16)nkMethodCall)
             {
@@ -11882,7 +11933,7 @@ class Sema
                         return true;
                 return false;
                 }
-            if ((secFlagsOf(e.sym()) & (u32)1) != (u32)0)
+            if ((secFlagsOf(secCallKey(e)) & (u32)1) != (u32)0)
                 return true;
             return e.ty() != 0 && !_isOp(e.ty(), "void") && e.kidCount() > (u32)0 && secExpr(e.kid((u32)0));
             }
@@ -12014,10 +12065,11 @@ class Sema
         {
         if (c.sym() == 0 || c.name() == 0)
             return;
-        String* ps = (String*)_secParams.get((Hashable*)c.sym());
+        String* key = secCallKey(c);
+        String* ps = key != 0 ? (String*)_secParams.get((Hashable*)key) : (String*)0;
         if (ps == 0)
             return;
-        u32 f = secFlagsOf(c.sym());
+        u32 f = secFlagsOf(key);
         if ((f & (u32)8) != (u32)0)
             {
             // A C function: any secret where its parameter is not secret:,
@@ -12039,10 +12091,19 @@ class Sema
                 }
             return;
             }
+        bool parLoop = secIsParRun(c);
         for (u32 i = (u32)0; i < (u32)c.num() && i < ps.byteLength() && first + i < c.kidCount(); i = i + (u32)1)
             {
             Node* a = c.kid(first + i);
-            if (ps.byteAt(i) == (u8)'0' && secIsValue(a.ty()) && secExpr(a))
+            if (ps.byteAt(i) == (u8)'0' && secIsValue(a.ty()) && secExpr(a) && parLoop)
+                {
+                // The loop's own bound, not Par.run's argument: how the work
+                // is split and scheduled follows it.
+                _warnAt(String.withCString("secret-copy"),
+                        String.withCString("a secret value is copied into the bound of a loop that runs in parallel, which is not secret; how its work is split can reveal the secret: write declassify(...) around the bound if it is public"),
+                        secAsWritten(a));
+                }
+            else if (ps.byteAt(i) == (u8)'0' && secIsValue(a.ty()) && secExpr(a))
                 {
                 String* w = String.withCString("argument ");
                 w.append(String.withU32(i + (u32)1));
@@ -12051,6 +12112,13 @@ class Sema
                 secWarnCopy(a, w);
                 }
             }
+        }
+
+    // Par.run(chunk, lo, hi): the call a loop that runs in parallel becomes.
+    bool secIsParRun(Node* c)
+        {
+        return c.kind() == (u16)nkMethodCall && c.name() != 0 && _isOp(c.name(), "run") && c.kidCount() > (u32)0
+               && c.kid((u32)0).kind() == (u16)nkIdent && c.kid((u32)0).name() != 0 && _isOp(c.kid((u32)0).name(), "Par");
         }
 
     bool secIsFormatterName(String* n)
@@ -12064,7 +12132,7 @@ class Sema
         {
         if (c.name() == 0 || c.sym() == 0)
             return;
-        u32 f = secFlagsOf(c.sym());
+        u32 f = secFlagsOf(secCallKey(c));
         if ((f & (u32)2) == (u32)0 || !(secIsFormatterName(c.name()) || (f & (u32)4) != (u32)0))
             return;
         for (u32 i = (u32)0; i < (u32)c.num() && first + i < c.kidCount(); i = i + (u32)1)

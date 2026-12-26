@@ -4,7 +4,8 @@
 # (#1605): tests/driver/secret-timing/timing.xc must build with exactly the
 # warnings in expected.txt (line, column, what) — if, while, for, ?:, switch,
 # a subscript, / and % — and none for the public index, the declassify(...)'d
-# condition or the :constantTime function beside them; and with
+# condition or the :constantTime function beside them, nor for a method that
+# shares its name with one whose result is secret: (#1937); and with
 # -Wno-secret-timing, none at all.
 #
 #   bash tests/driver/secret-timing.sh
