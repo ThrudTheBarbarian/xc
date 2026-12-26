@@ -43,7 +43,7 @@ void tick(void)
         }
     gStep = (i32)1;
     ck(UXSpelling.isAvailable(), "dictionary loaded: the on-device checker is available");
-    ck(UXStr.len(UXSpelling.unavailableReason()) == (u16)0, "...with no reason to show");
+    ck(UXStr.len(UXSpelling.unavailableReason()) == (u32)0, "...with no reason to show");
     UXMenu* m = new UXMenu();
     UXSpelling* sc = UXSpelling.addSpellingItems(m, (UXView*)gTv);
     ck(sc.typingItem.enabled && sc.grammarItem.enabled, "the Spelling menu items are enabled");

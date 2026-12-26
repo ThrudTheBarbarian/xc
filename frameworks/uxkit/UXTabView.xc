@@ -65,7 +65,7 @@ class UXTab : Object
         return (i32)tabs.count();
         }
     UXTab* tabAt(i32 i)
-        { return (UXTab* ?)tabs.get((u16)i);
+        { return (UXTab* ?)tabs.get((u32)i);
         }
     u8* labelAt(i32 i)
         {

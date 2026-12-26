@@ -63,7 +63,7 @@ class Tree : Object<UXOutlineDataSource>
     Object* childOfItem(UXOutlineView* o, Object* item, i32 i)
         {
         Node* n = item == (Object*)0 ? root : (Node* ?)item;
-        return n.kids.get((u16)i);
+        return n.kids.get((u32)i);
         }
     bool isExpandable(UXOutlineView* o, Object* item)
         {
@@ -123,7 +123,7 @@ void main(void)
     ck((u8*)"...its rows re-flattened to the native order", out.countRows() == (i32)4);
     ux_gtk_test_table_user_select(h, n, (i32)2); // "rocks"
     UXOutlineNode* sel = out.nodeAt(out.selectedRow);
-    ck((u8*)"the row the user selects is that item in the model", out.selectedRow == (i32)2 && sel != (UXOutlineNode*)0 && sel.item == (Object*)projects.kids.get((u16)1));
+    ck((u8*)"the row the user selects is that item in the model", out.selectedRow == (i32)2 && sel != (UXOutlineNode*)0 && sel.item == (Object*)projects.kids.get((u32)1));
     ux_gtk_test_outline_expand(h, n, (i32)0, (i32)0); // and closes it again
     ck((u8*)"closing it hides the children again", ux_gtk_test_table_rows(h, n) == (i32)2 && !out.isExpanded((Object*)projects));
 

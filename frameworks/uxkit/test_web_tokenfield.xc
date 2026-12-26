@@ -144,7 +144,7 @@ class Acts : Object<UXTokenFieldDelegate>
 // A press, a secondary press and a key through the window, as the pointer and the keyboard send them
 void winPress(UXWindow* w, UXTokenField* f, i32 k)
     {
-    UXTokenItem* it = (UXTokenItem* ?)f.tokens.get((u16)k);
+    UXTokenItem* it = (UXTokenItem* ?)f.tokens.get((u32)k);
     UXRect a = f.chips.absoluteFrame();
     UXEvent* e = new UXEvent();
     e.kind = (u8)UXEventMouseDown;
@@ -155,7 +155,7 @@ void winPress(UXWindow* w, UXTokenField* f, i32 k)
     }
 void winRightPress(UXWindow* w, UXTokenField* f, i32 k)
     {
-    UXTokenItem* it = (UXTokenItem* ?)f.tokens.get((u16)k);
+    UXTokenItem* it = (UXTokenItem* ?)f.tokens.get((u32)k);
     UXRect a = f.chips.absoluteFrame();
     UXEvent* e = new UXEvent();
     e.kind = (u8)UXEventRightMouseDown;
@@ -224,13 +224,13 @@ void main(void)
        to.tokenCount());
 
     // the chips: labels, styles and the wrap
-    UXTokenItem* bob = (UXTokenItem* ?)to.tokens.get((u16)0);
-    UXTokenItem* alice = (UXTokenItem* ?)to.tokens.get((u16)1);
+    UXTokenItem* bob = (UXTokenItem* ?)to.tokens.get((u32)0);
+    UXTokenItem* alice = (UXTokenItem* ?)to.tokens.get((u32)1);
     ck(same(to.labelOf(alice), (u8*)"Alice Liddell") && same(to.labelOf(bob), (u8*)"bob@example.com"),
        "a token shows the delegate's label, else its value", (i32)0);
     ck(to.chipWidth(alice) > to.chipWidth(bob) - (i32)40 && to.styleOf(alice) == (i32)UX_TOKEN_SECURE, "...and its style (a lock)",
        to.styleOf(alice));
-    UXTokenItem* last = (UXTokenItem* ?)to.tokens.get((u16)3);
+    UXTokenItem* last = (UXTokenItem* ?)to.tokens.get((u32)3);
     ck((i32)last.y > (i32)bob.y, "four chips do not fit one line of 300: they wrap", (i32)last.y);
     UXRect tf = to.textField().frame();
     ck((i32)tf.y >= (i32)last.y && ((i32)tf.y > (i32)last.y || (i32)tf.x >= (i32)last.x + (i32)last.w), "the text field follows the last chip",
@@ -256,7 +256,7 @@ void main(void)
     to.removeAllTokens();
     type(to, (u8*)"xavier@example.org,");
     type(to, (u8*)"zz");
-    ck(to.tokenCount() == (i32)1 && same(to.tokenAt((i32)0), (u8*)"xavier@example.org") && same(to.labelOf((UXTokenItem* ?)to.tokens.get((u16)0)), (u8*)"xavier@example.org") &&
+    ck(to.tokenCount() == (i32)1 && same(to.tokenAt((i32)0), (u8*)"xavier@example.org") && same(to.labelOf((UXTokenItem* ?)to.tokens.get((u32)0)), (u8*)"xavier@example.org") &&
        !to.completionsShown(), "a delegate with no optional methods: the text as typed, the value as the label, no completions", to.tokenCount());
     win.displayAll();
     // ---- activating a token, and its context menu ----
