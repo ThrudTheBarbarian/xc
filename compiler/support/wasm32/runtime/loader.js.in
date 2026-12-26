@@ -111,8 +111,13 @@
     // else 256 MiB) is answered as a failure.
     const ASYNC_CAP = cfg.asyncCap || 256 * 1024 * 1024;
     const asyncDone = [];
+    const pageWs = {};                   // a worker's WebSockets by token (#1956)
     let pcache = null;
     const asyncPut = (r) => {
+      if (r.op === 4 && r.bytes && r.bytes.length > ASYNC_CAP) {   // a WebSocket message: the socket fails, 1009
+        console.error(`xcc: a WebSocket message of ${r.bytes.length} bytes is larger than the ${ASYNC_CAP} a worker is handed`);
+        r = { op: 4, tok: r.tok, status: 4, found: 1009, bytes: null };
+      }
       if (r.bytes && r.bytes.length > ASYNC_CAP) {
         console.error(`xcc: a ${r.op === 1 ? "fetched" : "cached"} resource of ${r.bytes.length} bytes is larger than the ${ASYNC_CAP} a worker is handed; answered as a failure`);
         r = { op: r.op, tok: r.tok, status: 0, found: 0, bytes: null };
@@ -133,6 +138,37 @@
                 () => asyncPut({ op: 2, tok: a.tok, status: 0, found: 0, bytes: null }));
       else if (a.op === 3)
         Promise.resolve().then(() => (pcache = pcache || idbCache()).put(a.key, a.bytes)).catch(() => {});
+      // A worker's WebSocket (#1956): the page owns the socket, since a worker
+      // blocked on the ring never runs its own event loop. Each event (1 text,
+      // 2 binary, 3 closed with its code and reason, 4 failed) goes back as an
+      // op 4 result, kind in status and code in found, drained by
+      // _xt_ring_wait into the module's _xt_ws_event.
+      else if (a.op === 4) {
+        const give = (kind, code, bytes) => asyncPut({ op: 4, tok: a.tok, status: kind, found: code, bytes });
+        let ws;
+        try { ws = new WebSocket(a.url); } catch (err) { give(4, 1006, null); return; }
+        ws.binaryType = "arraybuffer";
+        const c = { ws, q: [], opened: false };
+        pageWs[a.tok] = c;
+        ws.onopen = () => { c.opened = true; for (const m of c.q) ws.send(m); c.q.length = 0; };
+        ws.onmessage = (ev) => typeof ev.data === "string"
+          ? give(1, 0, new TextEncoder().encode(ev.data)) : give(2, 0, new Uint8Array(ev.data));
+        ws.onclose = (ev) => {
+          delete pageWs[a.tok];
+          give(c.opened ? 3 : 4, ev.code, new TextEncoder().encode(ev.reason || ""));
+        };
+      }
+      else if (a.op === 5) {
+        const c = pageWs[a.tok];
+        if (!c) return;
+        const m = a.text ? new TextDecoder().decode(a.bytes) : a.bytes;
+        if (c.ws.readyState === 1) c.ws.send(m); else c.q.push(m);
+      }
+      else if (a.op === 6) {
+        const c = pageWs[a.tok];
+        if (!c) return;
+        try { c.ws.close(a.code, a.reason); } catch (err) { c.ws.close(); }
+      }
     };
     const asyncReply = (q) => {
       if (q.kind === "xccAsyncNext")
@@ -613,6 +649,12 @@
               new Uint8Array(XCC.memory.buffer).set(new Uint8Array(sab, 16, n), p);
               return ["_xt_browser_dispatch", [tok, st, p, n]];
             });
+          else if (kind === 4)            // a WebSocket's event (#1956): its kind in st, its code in have
+            asyncDeliver(nested, (e) => {
+              const p = n ? e._xt_browser_alloc(n) : 0;
+              if (n) new Uint8Array(XCC.memory.buffer).set(new Uint8Array(sab, 16, n), p);
+              return ["_xt_ws_event", [tok, st, have, p, n]];
+            });
           else if (kind === 2)
             asyncDeliver(nested, (e) => {
               if (!have) return ["_xt_bundle_cache_done", [tok, 0, 0, 0]];
@@ -918,6 +960,13 @@
     // program sends before the socket opens waits here until it does.
     _b_ws_open(tok, url, n) {
       const u = bstr(url, n);
+      if (asyncProxy) {                  // the page opens it (#1956): a relative URL from the worker's, as ws:
+        const abs = new URL(u, self.location.href);
+        if (abs.protocol === "http:") abs.protocol = "ws:";
+        else if (abs.protocol === "https:") abs.protocol = "wss:";
+        self.postMessage({ xccAsync: { op: 4, tok, url: abs.href } });
+        return;
+      }
       const give = (kind, code, bytes) => enterModule((e) => {
         let p = 0;
         if (bytes && bytes.length) { p = e._xt_browser_alloc(bytes.length); bmem().set(bytes, p); }
@@ -937,6 +986,7 @@
       };
     },
     _b_ws_send(tok, text, p, n) {
+      if (asyncProxy) { self.postMessage({ xccAsync: { op: 5, tok, text, bytes: bmem().slice(p, p + n) } }); return; }
       const c = wsOpen[tok];
       if (!c) return;
       const b = bmem().slice(p, p + n);
@@ -944,6 +994,7 @@
       if (c.ws.readyState === 1) c.ws.send(m); else c.q.push(m);
     },
     _b_ws_close(tok, code, p, n) {
+      if (asyncProxy) { self.postMessage({ xccAsync: { op: 6, tok, code, reason: bstr(p, n) } }); return; }
       const c = wsOpen[tok];
       if (!c) return;
       try { c.ws.close(code, bstr(p, n)); } catch (err) { c.ws.close(); }
