@@ -1390,6 +1390,11 @@ class IfaceWrite
             bool proto = !IfaceWrite.hasBody(d);
             if (proto && (gIfaceProtoFiles == (Set*)0 || d.file() == (String*)0
                           || !gIfaceProtoFiles.contains((Hashable*)d.file().lastPathComponent()))) continue;
+            // …but not one of the compiler's own hooks, declared in a provided
+            // file and defined in each module (__xt_gpu_globals): declared in a
+            // client it would say the par runtime is the client's, and a C
+            // program's global arrays would go unregistered.
+            if (proto && d.name() != (String*)0 && d.name().hasPrefix(String.withCString("__"))) continue;
             // Compiler-generated helpers (`_xtc_obj_conforms`, the XG-NIB
             // synthesis functions) are injected into EVERY module — per-module
             // implementation, not API. Exporting one makes a client see a

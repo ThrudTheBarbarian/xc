@@ -2373,7 +2373,7 @@ class FeOptions
             // clients see only when they import the file or reach the
             // declaration through one they see (#1674).
             if (o.emitLib() && o.runtimeMembers() == (Array*)0 && pv.count() > (u32)0)
-                j = IfaceWrite.withStdDecls(j, stdDeclFiles(program, pp));
+                j = IfaceWrite.withStdDecls(j, stdDeclFiles(program, pp, true));
             if (o.runtimeMembers() != (Array*)0)
                 {
                 // …and the root file itself, which no #import named.
@@ -2395,7 +2395,7 @@ class FeOptions
                 // (#566): which file made each declaration, so a program sees
                 // those of the files it imports, as from source (#1674).
                 if (o.runtimeAllStd())
-                    j = IfaceWrite.withStdDecls(j, stdDeclFiles(program, pp));
+                    j = IfaceWrite.withStdDecls(j, stdDeclFiles(program, pp, false));
                 // …and its files for plugin hosts and their plugins, with the
                 // classes they declare, whose slots only such a unit adopts (#1853).
                 if (sharedState != (String*)0)
@@ -4087,7 +4087,11 @@ String* stdStateHashOf(Array* names, Array* dirs)
 // name -> file (#1674): its classes, protocols, functions, structs, typedefs
 // and enums, by the file each was declared in. (Its globals are no client's
 // declarations.)
-Map* stdDeclFiles(Node* program, Preprocessor* pp)
+// libRuntimeSupport's (`withFunctions` false, #566) leaves its free
+// functions out: they stay in every client's scope, as the compiler calls
+// some of them itself (parRegisterGlobals, from a C program's stub too),
+// and a program's own functions do not clash with them as its classes do.
+Map* stdDeclFiles(Node* program, Preprocessor* pp, bool withFunctions)
 {
     Map* out = new Map();
     for (u32 i = (u32)0; program != (Node*)0 && i < program.kidCount(); i = i + (u32)1) {
@@ -4099,7 +4103,7 @@ Map* stdDeclFiles(Node* program, Preprocessor* pp)
         if (k == (u16)nkClassDecl && d.category() != (String*)0) continue;
         // A C prototype (libRuntimeSupport's, #566) is declared by several
         // files alike (memchr by Files.xc and Socket.xc): it stays in scope.
-        if (k == (u16)nkFunctionDecl && !IfaceWrite.hasBody(d)) continue;
+        if (k == (u16)nkFunctionDecl && (!withFunctions || !IfaceWrite.hasBody(d))) continue;
         String* f = pp.runtimeFileName(d.file());
         if (f != (String*)0 && out.get((Hashable*)d.name()) == (Object*)0)
             out.set((Hashable*)d.name(), (Object*)f);
