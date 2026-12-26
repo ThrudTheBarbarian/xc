@@ -768,15 +768,19 @@ class FeOptions
         }
 
     // The targets whose images share the state of the standard-library files
-    // they carry (#1696): Mach-O (arm64 macOS, iOS) and x86-64 Linux ELF,
-    // whose loaders bind every image's uses of a symbol to one definition, and
+    // they carry (#1696): Mach-O (arm64 macOS, iOS) and ELF (x86-64 and arm64
+    // Linux, Android), whose loaders bind every image's uses of a symbol to
+    // one definition, and
     // win64, whose plugin hosts and plugins bind to libRuntime.dll's copy.
     static bool sharesStdState(TargetRow* r)
         {
         if (r == (TargetRow*)0)
             return false;
+        // arm64 Linux and Android: ELF, as x86-64 Linux, whose loaders bind
+        // every image's uses of a symbol to its first definition (#1696).
         if (r.cpu().equals(String.withCString("arm64")))
-            return r.os().equals(String.withCString("macos")) || r.os().equals(String.withCString("ios"));
+            return r.os().equals(String.withCString("macos")) || r.os().equals(String.withCString("ios"))
+                || r.os().equals(String.withCString("linux")) || r.os().equals(String.withCString("android"));
         return r.cpu().equals(String.withCString("x86_64"))
             && (r.os().equals(String.withCString("linux")) || r.os().equals(String.withCString("windows")));
         }

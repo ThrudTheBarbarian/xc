@@ -899,6 +899,7 @@ int main(int argc, const char *argv[]) {
             NSUInteger miLen = appendModInit(as, dataM, fixM, nil, nil);
             [XTElfArm64Writer setDataAlignment:as.dataAlignment];
             [XTElfArm64Writer setLargeTail:[as largeCommons]];   // over 4 GB, after all other data (#646)
+            [XTElfArm64Writer setInterposed:as.weakDefinitionSymbols];   // state every image carrying it shares (#1696)
             NSData *img = [XTElfArm64Writer sharedObjectFromText:text
                                                             data:dataM
                                                          symbols:as.symbols
