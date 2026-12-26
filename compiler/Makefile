@@ -314,7 +314,7 @@ support/runtime-lib/$(1)/libRuntime.$(2): $$(RUNTIME_LIB_DEPS)
 support/runtime-lib/$(1)/libRuntimeSupport.$(2): $$(RUNTIME_LIB_DEPS)
 	@mkdir -p $$(@D)
 	@echo "  xc   libRuntimeSupport for $(1)"
-	@$$(XCC_XC_BIN) -q -O2 -A $(1) -H . --par-style=cpu --emit-runtime-support support/generic/lib/Par.xc -o $$@
+	@$$(XCC_XC_BIN) -q -O2 -A $(1) -H . --par-style=cpu --emit-runtime-support support/generic/lib/StdlibRoot.xc -o $$@
 endef
 $(foreach r,$(RUNTIME_ROWS),$(eval $(call RUNTIME_LIB_template,$(r),$(call runtime_ext,$(r)))))
 .PHONY: runtime-libs
