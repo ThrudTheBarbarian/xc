@@ -138,7 +138,7 @@ void main(void)
     UXEvent* e = new UXEvent();
     e.x = (i16)40;
     e.y = (i16)40;
-    UXTableRow* pear = (UXTableRow* ?)table.rows.get((u16)1);
+    UXTableRow* pear = (UXTableRow* ?)table.rows.get((u32)1);
     d.script2((i32)60, (i32)60, (i32)300, (i32)150);
     pear.mouseDown(e);
     ck(gDropped[(i32)0] == (u8)0, "a table that does not drag its rows sweeps a selection instead", (i32)0);
@@ -153,7 +153,7 @@ void main(void)
     ck(gDropped[(i32)0] == (u8)0, "a press that does not move is a click, not a drag", (i32)0);
 
     gHovers = (i32)0;
-    UXTableRow* ownerRow = (UXTableRow* ?)outline.rows.get((u16)0);
+    UXTableRow* ownerRow = (UXTableRow* ?)outline.rows.get((u32)0);
     e.x = (i16)230;
     e.y = (i16)30;
     d.script2((i32)250, (i32)60, (i32)100, (i32)150);

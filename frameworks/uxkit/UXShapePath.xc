@@ -357,7 +357,7 @@ class UXPathElement : Object
         return p;
         }
     UXPathElement* elemAt(i32 i)
-        { return (UXPathElement* ?)elements.get((u16)i);
+        { return (UXPathElement* ?)elements.get((u32)i);
         }
 
     // ---- flattening -----------------------------------------------------------
@@ -1004,7 +1004,7 @@ class UXPathElement : Object
         {
         Array<UXEdge>* es = self.edges();
         bool inside = false;
-        for (u16 i = (u16)0; i < es.count(); i = i + (u16)1)
+        for (u32 i = (u32)0; i < es.count(); i = i + (u32)1)
             {
             UXEdge* e = (UXEdge* ?)es.get(i);
             i32 y0 = (i32)e.y0;

@@ -127,7 +127,7 @@ class UXNavigationController : UXView
         return (i32)stack.count();
         }
     UXNavItem* itemAt(i32 i)
-        { return (UXNavItem* ?)stack.get((u16)i);
+        { return (UXNavItem* ?)stack.get((u32)i);
         }
     u8* titleAt(i32 i)
         {
@@ -228,7 +228,7 @@ class UXNavigationController : UXView
             {
             top.content.setHidden(true);
             }
-        stack.removeAt((u16)(d - (i32)1));
+        stack.removeAt((u32)(d - (i32)1));
         self.notifyShow(self.topContent(), d - (i32)1); // the re-revealed form
         self.applyNav();
         return true;

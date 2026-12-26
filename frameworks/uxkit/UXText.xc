@@ -122,7 +122,7 @@ class UXStrItem : Object
         return out;
         }
     static u8* partAt(Array<UXStrItem>* parts, i32 i)
-        { return ((UXStrItem* ?)parts.get((u16)i)).s;
+        { return ((UXStrItem* ?)parts.get((u32)i)).s;
         }
 
     // ---- join ----------------------------------------------------------------

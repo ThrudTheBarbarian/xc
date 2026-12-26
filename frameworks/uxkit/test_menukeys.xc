@@ -15,11 +15,11 @@ void check(u8* what, i32 got, i32 want)
     {
     if (got == want)
         {
-        Stdio.printf("  ok   %s = %d\n", what, (i16)got);
+        Stdio.printf("  ok   %s = %d\n", what, got);
         }
     else
         {
-        Stdio.printf("  FAIL %s = %d (want %d)\n", what, (i16)got, (i16)want);
+        Stdio.printf("  FAIL %s = %d (want %d)\n", what, got, want);
         gFails = gFails + (i32)1;
         }
     }
@@ -90,6 +90,24 @@ void main(void)
     u8* pe = off.encoded();
     check("a disabled one keeps its marker", (i32)pe[0], (i32)2);
     checkStr("and its shortcut", &pe[1], (u8*)"Paste\tV");
+
+    // a title of 64 KB and more is encoded whole (its length was counted in 16 bits and never ended)
+    u32 tn = (u32)70000;
+    u8* longTitle = (u8*)malloc(tn + (u32)1);
+    for (u32 i = (u32)0; i < tn; i++)
+        {
+        longTitle[i] = (u8)(97 + i % (u32)26);
+        }
+    longTitle[tn] = (u8)0;
+    UXMenuItem* wide = edit.addItem(longTitle, &t.onNothing).setShortcut((u8)'L', false);
+    u8* we = wide.encoded();
+    u32 wn = (u32)0;
+    while (we[wn] != (u8)0)
+        {
+        wn = wn + (u32)1;
+        }
+    check("a 70,000-byte title is encoded whole, with its shortcut", (i32)wn, (i32)(tn + (u32)2));
+    check("...ending in its key", (i32)we[wn - (u32)1], (i32)'L');
 
     Stdio.printf("-- how a driver reads it\n");
     check("the key", (i32)UXMenuKey.key(redo.encoded()), (i32)'Z');

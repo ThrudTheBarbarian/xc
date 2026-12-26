@@ -35,7 +35,7 @@ class UXRichText : Object
             }
         Array<Range>* lines = UXTextLayout.wrapAttr(as, width > (i16)8 ? width : (i16)8, baseSize);
         i32 h = (i32)0;
-        for (u16 k = (u16)0; k < lines.count(); k = k + (u16)1)
+        for (u32 k = (u32)0; k < lines.count(); k = k + (u32)1)
             {
             h = h + UXRichText.lineHeight(as, (Range* ?)lines.get(k), baseSize);
             }
@@ -53,7 +53,7 @@ class UXRichText : Object
         u8* text = textStr.cString();
         Array<Range>* lines = UXTextLayout.wrapAttr(as, r.w > (i16)8 ? r.w : (i16)8, baseSize);
         i32 y = (i32)r.y;
-        for (u16 k = (u16)0; k < lines.count(); k = k + (u16)1)
+        for (u32 k = (u32)0; k < lines.count(); k = k + (u32)1)
             {
             Range* ln = (Range* ?)lines.get(k);
             i32 lh = UXRichText.lineHeight(as, ln, baseSize);

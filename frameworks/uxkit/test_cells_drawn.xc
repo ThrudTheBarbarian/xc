@@ -195,10 +195,10 @@ void main(void)
     ck(tv.rowHeightAt((i32)1) == (i32)30 && tv.documentHeight() == (i32)126, "  row 1 is 30 tall, the document 126");
     ck(tv.rowAtContentY((i32)47) == (i32)0 && tv.rowAtContentY((i32)48) == (i32)1 && tv.rowAtContentY((i32)100) == (i32)2,
        "the row under a point follows the heights");
-    UXTableRow* r1 = (UXTableRow* ?)tv.rows.get((u16)1);
+    UXTableRow* r1 = (UXTableRow* ?)tv.rows.get((u32)1);
     ck(r1.frame().y == (i16)48 && r1.frame().h == (i16)30, "row 1's view sits at 48, 30 tall");
-    UXTableCell* c0 = (UXTableCell* ?)r1.subviews.get((u16)0);
-    UXTableCell* c1 = (UXTableCell* ?)r1.subviews.get((u16)1);
+    UXTableCell* c0 = (UXTableCell* ?)r1.subviews.get((u32)0);
+    UXTableCell* c1 = (UXTableCell* ?)r1.subviews.get((u32)1);
     ck(c0.custom != (UXView*)0 && c0.custom.frame().h == (i16)30, "column 0 holds the data source's view, filling the cell");
     ck(c1.custom == (UXView*)0 && c1.rich != (AttributedString*)0, "column 1 holds the styled text");
     ck(ib.views == (i32)3, "one view per row was made");

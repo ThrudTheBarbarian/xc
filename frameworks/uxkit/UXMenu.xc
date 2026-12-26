@@ -355,71 +355,71 @@ class UXMenuItem : Object
             {
             return title;
             }
-        u16 n = (u16)0;
+        u32 n = (u32)0;
         while (title[n] != (u8)0)
             {
-            n = n + (u16)1;
+            n = n + (u32)1;
             }
         u8* b = (u8*)malloc((u32)n + (u32)16);
-        u16 at = (u16)0;
+        u32 at = (u32)0;
         if (!on || checked)
             {
             b[0] = checked ? (u8)1 : (u8)2; // MENU_CHECK / MENU_DISABLE
-            at = (u16)1;
+            at = (u32)1;
             }
-        for (u16 i = (u16)0; i < n; i++)
+        for (u32 i = (u32)0; i < n; i++)
             {
             b[at] = title[i];
-            at = at + (u16)1;
+            at = at + (u32)1;
             }
         // the shortcut: a tab, the Mac's markers and key, then any shortcut of its own elsewhere
         // (UXMenuKey reads it back)
         if (ek != (u8)0 || eos)
             {
             b[at] = (u8)9;
-            at = at + (u16)1;
+            at = at + (u32)1;
             if (ek != (u8)0)
                 {
                 at = self.putMarks(b, at, ekm, true);
                 b[at] = ek;
-                at = at + (u16)1;
+                at = at + (u32)1;
                 }
             if (eos)
                 {
                 b[at] = (u8)UX_MK_OTHER;
-                at = at + (u16)1;
+                at = at + (u32)1;
                 if (eok != (u8)0)
                     {
                     at = self.putMarks(b, at, eom, false);
                     b[at] = eok;
-                    at = at + (u16)1;
+                    at = at + (u32)1;
                     }
                 }
             }
         b[at] = (u8)0;
         return b;
         }
-    u16 putMarks(u8* b, u16 at, i32 mods, bool mac)
+    u32 putMarks(u8* b, u32 at, i32 mods, bool mac)
         {
         if (mac && (mods & (i32)UX_MOD_COMMAND) == (i32)0)
             {
             b[at] = (u8)'!';
-            at = at + (u16)1;
+            at = at + (u32)1;
             }
         if ((mods & (i32)UX_MOD_CONTROL) != (i32)0 || (!mac && (mods & (i32)UX_MOD_COMMAND) != (i32)0))
             {
             b[at] = (u8)'^';
-            at = at + (u16)1;
+            at = at + (u32)1;
             }
         if ((mods & (i32)UX_MOD_OPTION) != (i32)0)
             {
             b[at] = (u8)'~';
-            at = at + (u16)1;
+            at = at + (u32)1;
             }
         if ((mods & (i32)UX_MOD_SHIFT) != (i32)0)
             {
             b[at] = (u8)'+';
-            at = at + (u16)1;
+            at = at + (u32)1;
             }
         return at;
         }
@@ -960,8 +960,8 @@ void uxMenuPicked(i32 pick)
     // Hand the model to GEM and show the bar.  From here on the bar is GEM's problem.
     void install(i32 screenW)
         {
-        u16 n = menus.count();
-        if (n == (u16)0)
+        u32 n = menus.count();
+        if (n == (u32)0)
             {
             return;
             }
@@ -979,17 +979,17 @@ void uxMenuPicked(i32 pick)
             NotificationCenter.shared().addObserver((Object*)self, &self.shortcutsChanged,
                                                     String.withCString(UXShortcutsDidChangeNotification), (Object*)0);
             }
-        for (u16 i = (u16)0; i < n; i++)
+        for (u32 i = (u32)0; i < n; i++)
             {
             UXMenu* m = (UXMenu* ?)menus.get(i);
             m.assignPaths(m.title);
             Array<UXMenuItem>* flat = m.flatten(); // a submenu's entries in line, between its markers
-            u16 ni = flat.count();
+            u32 ni = flat.count();
             pointer strs = malloc((u32)ni * (u32)sizeof(pointer)); // char*[] — pointer-width, NOT 4
                                                                    // (a 4 here is a 2x heap overflow
                                                                    // on 64-bit: corrupts adjacent heap)
             u8** sv = (u8**)strs;
-            for (u16 j = (u16)0; j < ni; j++)
+            for (u32 j = (u32)0; j < ni; j++)
                 {
                 UXMenuItem* it = (UXMenuItem* ?)flat.get(j);
                 sv[j] = nested ? it.encoded() : it.encodedFlat();
@@ -1006,14 +1006,14 @@ void uxMenuPicked(i32 pick)
         callback role void(pointer menu, i32 titleOrd, i32 itemOrd, u8* role) = &gDriver.menuRole;
         if (role)
             {
-            for (u16 i = (u16)0; i < n; i++)
+            for (u32 i = (u32)0; i < n; i++)
                 {
                 UXMenu* m = (UXMenu* ?)menus.get(i);
                 if (m.role[0] != (u8)0 && role)
                     {
                     role(tree, (i32)i, (i32)-1, m.role);
                     }
-                for (u16 j = (u16)0; j < m.flatItems.count(); j++)
+                for (u32 j = (u32)0; j < m.flatItems.count(); j++)
                     {
                     UXMenuItem* it = (UXMenuItem* ?)m.flatItems.get(j);
                     if (it.role[0] != (u8)0 && !it.isSeparator && !it.endMark && role)
@@ -1089,7 +1089,7 @@ void uxMenuPicked(i32 pick)
             return;
             }
 
-        UXMenu* m = (UXMenu* ?)menus.get((u16)t);
+        UXMenu* m = (UXMenu* ?)menus.get((u32)t);
         UXMenuItem* it = m.flatAt(i);
         if (it == (UXMenuItem*)0 || it.isSeparator || it.endMark || it.sub != (UXMenu*)0)
             {
@@ -1126,11 +1126,11 @@ void uxMenuPicked(i32 pick)
             {
             return false; // a character typed with at most Shift is typing, never a shortcut
             }
-        for (u16 m = (u16)0; m < menus.count(); m++)
+        for (u32 m = (u32)0; m < menus.count(); m++)
             {
             UXMenu* mn = (UXMenu* ?)menus.get(m);
             Array<UXMenuItem>* flat = mn.flatItems != (Array<UXMenuItem>*)0 ? mn.flatItems : mn.flatten();
-            for (u16 i = (u16)0; i < flat.count(); i++)
+            for (u32 i = (u32)0; i < flat.count(); i++)
                 {
                 UXMenuItem* it = (UXMenuItem* ?)flat.get(i);
                 if (it.endMark || it.sub != (UXMenu*)0)
@@ -1172,14 +1172,14 @@ void uxMenuPicked(i32 pick)
             {
             return;
             }
-        for (u16 m = (u16)0; m < menus.count(); m++)
+        for (u32 m = (u32)0; m < menus.count(); m++)
             {
             UXMenu* mn = (UXMenu* ?)menus.get(m);
             if (mn.flatItems == (Array<UXMenuItem>*)0)
                 {
                 continue;
                 }
-            for (u16 i = (u16)0; i < mn.flatItems.count(); i++)
+            for (u32 i = (u32)0; i < mn.flatItems.count(); i++)
                 {
                 UXMenuItem* it = (UXMenuItem* ?)mn.flatItems.get(i);
                 // "hideOthers" hides the other apps, which only macOS can do: dimmed elsewhere, unless the

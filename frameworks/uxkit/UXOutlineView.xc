@@ -533,7 +533,7 @@ class UXOutlineNode : Object
     // same applyNativeSelection the list uses fires the delegate unchanged.  -1 if not visible.
     i32 rowForItem(pointer item)
         {
-        for (u16 i = (u16)0; i < nodes.count(); i = i + (u16)1)
+        for (u32 i = (u32)0; i < nodes.count(); i = i + (u32)1)
             {
             if ((pointer)((UXOutlineNode* ?)nodes.get(i)).item == item)
                 {
@@ -549,7 +549,7 @@ class UXOutlineNode : Object
             {
             return (UXOutlineNode*)0;
             }
-        return (UXOutlineNode* ?)nodes.get((u16)r);
+        return (UXOutlineNode* ?)nodes.get((u32)r);
         }
 
     i32 visibleCount(void)
@@ -561,7 +561,7 @@ class UXOutlineNode : Object
     // meaningless the moment anything above it opens or shuts.
     bool isExpanded(Object* item)
         {
-        for (u16 i = (u16)0; i < expandedItems.count(); i++)
+        for (u32 i = (u32)0; i < expandedItems.count(); i++)
             {
             if (expandedItems.get(i) == item)
                 {
@@ -573,7 +573,7 @@ class UXOutlineNode : Object
 
     void setExpanded(Object* item, bool open)
         {
-        for (u16 i = (u16)0; i < expandedItems.count(); i++)
+        for (u32 i = (u32)0; i < expandedItems.count(); i++)
             {
             if (expandedItems.get(i) == item)
                 {
@@ -650,7 +650,7 @@ class UXOutlineNode : Object
         i16 cx = (i16)0;
         for (i32 c = (i32)0; c < ncols; c++)
             {
-            UXTableColumn* col = (UXTableColumn* ?)columns.get((u16)c);
+            UXTableColumn* col = (UXTableColumn* ?)columns.get((u32)c);
             i16 ind = (i32)c == (i32)0
                           ? (i16)((i32)node.level * (i32)UX_INDENT + (i32)UX_TRI + (i32)4)
                           : (i16)0;
@@ -660,11 +660,11 @@ class UXOutlineNode : Object
                 bool grp = self.isGroupRow(r);
                 ind = (i16)((i32)node.level * (i32)UX_INDENT + (i32)UX_TRI + (i32)10 +
                             (!grp && self.rowIcon(r) != (u8*)0 ? (i32)UX_SL_ICON : (i32)0));
-                UXTableCell* gc = (UXTableCell* ?)rv.subviews.get((u16)c);
+                UXTableCell* gc = (UXTableCell* ?)rv.subviews.get((u32)c);
                 gc.style = grp ? (i32)UX_CELL_GROUP : (i32)UX_CELL_PLAIN;
                 }
 
-            UXTableCell* cell = (UXTableCell* ?)rv.subviews.get((u16)c);
+            UXTableCell* cell = (UXTableCell* ?)rv.subviews.get((u32)c);
             owner.setFrameOf(cell.index, UXGeom.make((i16)(cx + ind), (i16)0,
                                                      (i16)(col.width - ind), (i16)self.rowHeightAt(r)));
             cell.text = outlineSource.valueForItem(self, node.item, c); // custom-drawn cell (not spec)

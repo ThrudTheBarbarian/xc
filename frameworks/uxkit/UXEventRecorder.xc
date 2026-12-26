@@ -83,10 +83,10 @@ class UXRecordedEvent : Object
         return (i32)events.count();
         }
     UXEvent* eventAt(i32 i)
-        { return ((UXRecordedEvent* ?)events.get((u16)i)).event;
+        { return ((UXRecordedEvent* ?)events.get((u32)i)).event;
         }
     i32 timeAt(i32 i)
-        { return ((UXRecordedEvent* ?)events.get((u16)i)).timeMs;
+        { return ((UXRecordedEvent* ?)events.get((u32)i)).timeMs;
         }
     i32 durationMs(void)
         {
@@ -110,7 +110,7 @@ class UXRecordedEvent : Object
             return;
             }
         gInputReplay = true; // a replayed press must not grab the live pointer
-        for (u16 i = (u16)0; i < events.count(); i = i + (u16)1)
+        for (u32 i = (u32)0; i < events.count(); i = i + (u32)1)
             {
             sink(((UXRecordedEvent* ?)events.get(i)).event);
             }
@@ -125,7 +125,7 @@ class UXRecordedEvent : Object
             return;
             }
         gInputReplay = true;
-        for (u16 i = (u16)0; i < events.count(); i = i + (u16)1)
+        for (u32 i = (u32)0; i < events.count(); i = i + (u32)1)
             {
             UXRecordedEvent* r = (UXRecordedEvent* ?)events.get(i);
             if (r.timeMs >= fromMs && r.timeMs < toMs)
