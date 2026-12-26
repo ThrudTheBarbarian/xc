@@ -8136,24 +8136,17 @@ void ux_ak_set_scroll_content(void* fn)
     g_scroll_content = (void (*)(void*, int, int))fn;
     }
 
-#define UX_MAXSCROLLDOC 128
-static NSView* g_scrolldoc_view[UX_MAXSCROLLDOC];
-static void* g_scrolldoc_sv[UX_MAXSCROLLDOC];
-static int g_scrolldoc_n = 0;
+/* The scroll view a document view draws is kept with the document view itself: no table that fills up, and
+ * nothing that outlives its window. */
+static const char g_scrolldoc_sv = 0;
 
 static void ak_scrolldoc_drawRect(__unsafe_unretained id self, SEL _cmd, NSRect dirty)
     {
-    for (int i = 0; i < g_scrolldoc_n; i++)
+    void* sv = [(NSValue*)objc_getAssociatedObject(self, &g_scrolldoc_sv) pointerValue];
+    if (sv && g_scroll_content)
         {
-        if (g_scrolldoc_view[i] == (NSView*)self)
-            {
-            if (g_scroll_content)
-                {
-                NSRect b = [(NSView*)self bounds];
-                g_scroll_content(g_scrolldoc_sv[i], (int)b.size.width, (int)b.size.height);
-                }
-            return;
-            }
+        NSRect b = [(NSView*)self bounds];
+        g_scroll_content(sv, (int)b.size.width, (int)b.size.height);
         }
     }
 static Class ak_scrolldoc_class(void)
@@ -8183,12 +8176,7 @@ void ux_ak_make_scroll(int handle, int node, int x, int y, int w, int h, int con
     NSSize cs = [nsv contentSize];
     int dh = contentH > (int)cs.height ? contentH : (int)cs.height;
     NSView* doc = [[ak_scrolldoc_class() alloc] initWithFrame:NSMakeRect(0, 0, cs.width, dh)];
-    if (g_scrolldoc_n < UX_MAXSCROLLDOC)
-        {
-        g_scrolldoc_view[g_scrolldoc_n] = doc;
-        g_scrolldoc_sv[g_scrolldoc_n] = sv;
-        g_scrolldoc_n++;
-        }
+    objc_setAssociatedObject(doc, &g_scrolldoc_sv, [NSValue valueWithPointer:sv], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     [nsv setDocumentView:doc];
     [content addSubview:nsv];
     g_ctl[handle][node] = nsv;
