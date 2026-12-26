@@ -91,14 +91,14 @@ class UXViewTree
 
     // Adopt a structure somebody else owns — a tree straight out of a .rsc.  The raw handle
     // is opaque here; only the backend (and the GEM-specific rsc loader) knows its shape.
-    void adopt(pointer t, u16 n)
+    void adopt(pointer t, u32 n)
         {
         gDriver.structAdopt(structHandle, t, (i32)n);
         views = new Array();
         }
 
     // Bind a view to an object that already exists (the adopt path).
-    void bind(u16 i, Object* view)
+    void bind(u32 i, Object* view)
         {
         views.add(view);
         }
@@ -109,9 +109,9 @@ class UXViewTree
         {
         return gDriver.structObjects(structHandle);
         }
-    u16 length(void)
+    u32 length(void)
         {
-        return (u16)gDriver.structLength(structHandle);
+        return (u32)gDriver.structLength(structHandle);
         }
 
     // ---- damage -------------------------------------------------------------
@@ -137,15 +137,15 @@ class UXViewTree
         }
 
     // Append a view of the given neutral kind; the driver owns the slot.  Returns the index.
-    u16 append(i32 kind, UXRect f, Object* view)
+    u32 append(i32 kind, UXRect f, Object* view)
         {
         i32 i = gDriver.structAppend(structHandle, kind,
                                      (i32)f.x, (i32)f.y, (i32)f.w, (i32)f.h);
         views.add(view);
-        return (u16)i;
+        return (u32)i;
         }
 
-    Object* viewAt(u16 i)
+    Object* viewAt(u32 i)
         {
         if (i >= self.length())
             {
@@ -155,11 +155,11 @@ class UXViewTree
         }
 
     // ---- structure (the driver's; §6) ---------------------------------------
-    void addChild(u16 parent, u16 child)
+    void addChild(u32 parent, u32 child)
         {
         gDriver.structAddChild(structHandle, (i32)parent, (i32)child);
         }
-    void removeChild(u16 parent, u16 child)
+    void removeChild(u32 parent, u32 child)
         {
         gDriver.structRemoveChild(structHandle, (i32)parent, (i32)child);
         }
@@ -169,7 +169,7 @@ class UXViewTree
         }
 
     // ---- per-object geometry + state (delegated to the driver) --------------
-    UXRect frameOf(u16 i)
+    UXRect frameOf(u32 i)
         {
         i32 x = (i32)0;
         i32 y = (i32)0;
@@ -178,74 +178,74 @@ class UXViewTree
         gDriver.structFrame(structHandle, (i32)i, &x, &y, &w, &h);
         return UXGeom.make((i16)x, (i16)y, (i16)w, (i16)h);
         }
-    void setFrameOf(u16 i, UXRect f)
+    void setFrameOf(u32 i, UXRect f)
         {
         gDriver.structSetFrame(structHandle, (i32)i, (i32)f.x, (i32)f.y, (i32)f.w, (i32)f.h);
         }
-    bool hiddenOf(u16 i)
+    bool hiddenOf(u32 i)
         {
         return gDriver.structIsHidden(structHandle, (i32)i) != (i32)0;
         }
-    void setHiddenOf(u16 i, bool on)
+    void setHiddenOf(u32 i, bool on)
         {
         gDriver.structSetHidden(structHandle, (i32)i, on ? (i32)1 : (i32)0);
         }
-    bool enabledOf(u16 i)
+    bool enabledOf(u32 i)
         {
         return gDriver.structIsEnabled(structHandle, (i32)i) != (i32)0;
         }
-    void setEnabledOf(u16 i, bool on)
+    void setEnabledOf(u32 i, bool on)
         {
         gDriver.structSetEnabled(structHandle, (i32)i, on ? (i32)1 : (i32)0);
         }
-    bool selectedOf(u16 i)
+    bool selectedOf(u32 i)
         {
         return gDriver.structIsSelected(structHandle, (i32)i) != (i32)0;
         }
-    void setSelectedOf(u16 i, bool on)
+    void setSelectedOf(u32 i, bool on)
         {
         gDriver.structSetSelected(structHandle, (i32)i, on ? (i32)1 : (i32)0);
         }
-    void setClipsOf(u16 i, bool on)
+    void setClipsOf(u32 i, bool on)
         {
         gDriver.structSetClips(structHandle, (i32)i, on ? (i32)1 : (i32)0);
         }
     // A clipping node's subtree clip, rounded and inset (see UXViewDriver.structSetClipShape).
-    void setClipShapeOf(u16 i, i32 radius, i32 inset)
+    void setClipShapeOf(u32 i, i32 radius, i32 inset)
         {
         gDriver.structSetClipShape(structHandle, (i32)i, radius, inset);
         }
 
     // ---- control realization (delegated to the driver) ----------------------
-    void setSpecOf(u16 i, pointer spec)
+    void setSpecOf(u32 i, pointer spec)
         {
         gDriver.structSetSpec(structHandle, (i32)i, spec);
         }
-    void setPeerOf(u16 i, pointer peer)
+    void setPeerOf(u32 i, pointer peer)
         {
         gDriver.structSetPeer(structHandle, (i32)i, peer);
         }
-    void setAutoresizeOf(u16 i, i32 mask)
+    void setAutoresizeOf(u32 i, i32 mask)
         {
         gDriver.structSetAutoresize(structHandle, (i32)i, mask);
         }
-    void setSelectableOf(u16 i, bool on)
+    void setSelectableOf(u32 i, bool on)
         {
         gDriver.structSetSelectable(structHandle, (i32)i, on ? (i32)1 : (i32)0);
         }
-    void setEditableOf(u16 i, bool on)
+    void setEditableOf(u32 i, bool on)
         {
         gDriver.structSetEditable(structHandle, (i32)i, on ? (i32)1 : (i32)0);
         }
 
     // GEM's edit engine operates the field in place; index the object, carry the caret.
-    i32 editText(u16 i, i32 key, i32* caret, i32 mode)
+    i32 editText(u32 i, i32 key, i32* caret, i32 mode)
         {
         return gDriver.editText(gDriver.structObjects(structHandle), (i32)i, key, caret, mode);
         }
 
     // Absolute frame of an object — the driver walks the parent links and reports the rect.
-    UXRect absoluteFrame(u16 i)
+    UXRect absoluteFrame(u32 i)
         {
         i32 ax = (i32)0;
         i32 ay = (i32)0;

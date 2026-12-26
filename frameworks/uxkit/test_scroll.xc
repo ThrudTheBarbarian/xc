@@ -128,7 +128,7 @@ class Row : UXView
 
         // Row 5 lives at content y=100..119.  Scrolled by 100, it must now sit exactly
         // at the TOP of the work area.  (Index 6: 0 is the root, so row N is N+1.)
-        UXRect r5 = win.tree.absoluteFrame((u16)6);
+        UXRect r5 = win.tree.absoluteFrame((u32)6);
         Stdio.printf("row 5 (content y=100) is now at absolute y=%d\n", (i16)r5.y);
         check("row 5 sits at the top of the work area", (i32)r5.y, wy);
 

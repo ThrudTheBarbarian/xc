@@ -254,10 +254,10 @@ struct GKNode
     i16 selectable;
     i16 editable;
     pointer spec;
-    i16 next;
-    i16 head;
-    i16 tail;
-    i16 parent;
+    i32 next;
+    i32 head;
+    i32 tail;
+    i32 parent;
     pointer peer;
     } struct GKTree
     {
@@ -1604,10 +1604,10 @@ class UXGtkDriver : Object<UXViewDriver>
         n.selectable = (i16)0;
         n.editable = (i16)0;
         n.spec = (pointer)0;
-        n.next = (i16)-1;
-        n.head = (i16)-1;
-        n.tail = (i16)-1;
-        n.parent = (i16)-1;
+        n.next = (i32)-1;
+        n.head = (i32)-1;
+        n.tail = (i32)-1;
+        n.parent = (i32)-1;
         n.peer = (pointer)0;
         t.count = i + (i32)1;
         return i;
@@ -1615,43 +1615,43 @@ class UXGtkDriver : Object<UXViewDriver>
     void structAddChild(pointer h, i32 parent, i32 child)
         {
         GKNode* t = ((GKTree*)h).nodes;
-        t[child].parent = (i16)parent;
-        t[child].next = (i16)-1;
-        if (t[parent].head == (i16)-1)
+        t[child].parent = parent;
+        t[child].next = (i32)-1;
+        if (t[parent].head == (i32)-1)
             {
-            t[parent].head = (i16)child;
+            t[parent].head = child;
             }
         else
             {
-            t[t[parent].tail].next = (i16)child;
+            t[t[parent].tail].next = child;
             }
-        t[parent].tail = (i16)child;
+        t[parent].tail = child;
         }
     void structRemoveChild(pointer h, i32 parent, i32 child)
         {
         GKNode* t = ((GKTree*)h).nodes;
-        i16 c = t[parent].head;
-        if (c == (i16)child)
+        i32 c = t[parent].head;
+        if (c == child)
             {
             t[parent].head = t[child].next;
             }
         else
             {
-            while (c != (i16)-1 && t[c].next != (i16)child)
+            while (c != (i32)-1 && t[c].next != child)
                 {
                 c = t[c].next;
                 }
-            if (c != (i16)-1)
+            if (c != (i32)-1)
                 {
                 t[c].next = t[child].next;
                 }
             }
-        if (t[parent].tail == (i16)child)
+        if (t[parent].tail == child)
             {
             t[parent].tail = c;
             }
-        t[child].next = (i16)-1;
-        t[child].parent = (i16)-1;
+        t[child].next = (i32)-1;
+        t[child].parent = (i32)-1;
         self.pushHiddenSubtree(h, child); // it is off the tree; take it off screen
         }
     void structFinalise(pointer h)
@@ -1712,7 +1712,7 @@ class UXGtkDriver : Object<UXViewDriver>
                 {
                 return (i32)0;
                 }
-            if (t[cur].parent < (i16)0)
+            if (t[cur].parent < (i32)0)
                 {
                 return (i32)1;
                 }
@@ -2033,8 +2033,8 @@ class UXGtkDriver : Object<UXViewDriver>
         GKNode* t = ((GKTree*)h).nodes;
         i32 ax = (i32)t[i].x;
         i32 ay = (i32)t[i].y;
-        i16 p = t[i].parent;
-        while (p >= (i16)0)
+        i32 p = t[i].parent;
+        while (p >= (i32)0)
             {
             ax = ax + (i32)t[p].x;
             ay = ay + (i32)t[p].y;
@@ -2055,8 +2055,8 @@ class UXGtkDriver : Object<UXViewDriver>
         i32 ay = oy + (i32)t[i].y;
         i32 inside = (px >= ax && px < ax + (i32)t[i].w && py >= ay && py < ay + (i32)t[i].h) ? (i32)1 : (i32)0;
         i32 best = inside != (i32)0 ? i : (i32)-1;
-        i16 c = t[i].head;
-        while (c >= (i16)0)
+        i32 c = t[i].head;
+        while (c >= (i32)0)
             {
             i32 hc = self.hitOne(t, (i32)c, ax, ay, px, py);
             if (hc >= (i32)0)
@@ -2184,8 +2184,8 @@ class UXGtkDriver : Object<UXViewDriver>
 
     i32 isUnderTable(GKTree* t, i32 i)
         {
-        i16 p = t.nodes[i].parent;
-        while (p >= (i16)0)
+        i32 p = t.nodes[i].parent;
+        while (p >= (i32)0)
             {
             if ((i32)t.nodes[p].kind == (i32)UXKindTable)
                 {
@@ -2202,7 +2202,9 @@ class UXGtkDriver : Object<UXViewDriver>
         {
         GKTree* t = (GKTree*)tree;
         t.win = handle;
-        for (i32 i = (i32)0; i < t.count; i = i + (i32)1)
+        // a window's native controls have 4096 places (UX_MAXN in the shim, and the tables here are
+        // handle * 4096 + node): a view past them has no control, rather than one in the next window's places
+        for (i32 i = (i32)0; i < t.count && i < (i32)4096; i = i + (i32)1)
             {
             GKNode* n = &t.nodes[i];
             i32 ax = (i32)0;
@@ -2617,8 +2619,8 @@ class UXGtkDriver : Object<UXViewDriver>
             i32 ci = (i32)t.nodes[i].clipIn;
             ux_gtk_clip_round(cx + ci - gGtkDrawOX, cy + ci - gGtkDrawOY, cw - ci * (i32)2, chh - ci * (i32)2, (i32)t.nodes[i].clipR);
             }
-        i16 c = t.nodes[i].head;
-        while (c >= (i16)0)
+        i32 c = t.nodes[i].head;
+        while (c >= (i32)0)
             {
             self.drawOne(t, (i32)c);
             c = t.nodes[c].next;

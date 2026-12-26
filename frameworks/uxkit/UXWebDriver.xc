@@ -65,10 +65,10 @@ struct WebNode
     i16 selectable;
     i16 editable;
     pointer spec;
-    i16 next;
-    i16 head;
-    i16 tail;
-    i16 parent;
+    i32 next;
+    i32 head;
+    i32 tail;
+    i32 parent;
     pointer peer;
     } struct WebTree
     {
@@ -1389,10 +1389,10 @@ class UXWebDriver : Object<UXViewDriver>
         n.selectable = (i16)0;
         n.editable = (i16)0;
         n.spec = (pointer)0;
-        n.next = (i16)-1;
-        n.head = (i16)-1;
-        n.tail = (i16)-1;
-        n.parent = (i16)-1;
+        n.next = (i32)-1;
+        n.head = (i32)-1;
+        n.tail = (i32)-1;
+        n.parent = (i32)-1;
         n.peer = (pointer)0;
         t.count = i + (i32)1;
         return i;
@@ -1400,43 +1400,43 @@ class UXWebDriver : Object<UXViewDriver>
     void structAddChild(pointer h, i32 parent, i32 child)
         {
         WebNode* t = ((WebTree*)h).nodes;
-        t[child].parent = (i16)parent;
-        t[child].next = (i16)-1;
-        if (t[parent].head == (i16)-1)
+        t[child].parent = parent;
+        t[child].next = (i32)-1;
+        if (t[parent].head == (i32)-1)
             {
-            t[parent].head = (i16)child;
+            t[parent].head = child;
             }
         else
             {
-            t[t[parent].tail].next = (i16)child;
+            t[t[parent].tail].next = child;
             }
-        t[parent].tail = (i16)child;
+        t[parent].tail = child;
         }
     void structRemoveChild(pointer h, i32 parent, i32 child)
         {
         WebNode* t = ((WebTree*)h).nodes;
-        i16 c = t[parent].head;
-        if (c == (i16)child)
+        i32 c = t[parent].head;
+        if (c == child)
             {
             t[parent].head = t[child].next;
             }
         else
             {
-            while (c != (i16)-1 && t[c].next != (i16)child)
+            while (c != (i32)-1 && t[c].next != child)
                 {
                 c = t[c].next;
                 }
-            if (c != (i16)-1)
+            if (c != (i32)-1)
                 {
                 t[c].next = t[child].next;
                 }
             }
-        if (t[parent].tail == (i16)child)
+        if (t[parent].tail == child)
             {
             t[parent].tail = c;
             }
-        t[child].next = (i16)-1;
-        t[child].parent = (i16)-1;
+        t[child].next = (i32)-1;
+        t[child].parent = (i32)-1;
         }
     void structFinalise(pointer h)
         {
@@ -1526,8 +1526,8 @@ class UXWebDriver : Object<UXViewDriver>
         WebNode* t = ((WebTree*)h).nodes;
         i32 ax = (i32)t[i].x;
         i32 ay = (i32)t[i].y;
-        i16 p = t[i].parent;
-        while (p >= (i16)0)
+        i32 p = t[i].parent;
+        while (p >= (i32)0)
             {
             ax = ax + (i32)t[p].x;
             ay = ay + (i32)t[p].y;
@@ -1550,8 +1550,8 @@ class UXWebDriver : Object<UXViewDriver>
         i32 ay = oy + (i32)t[i].y;
         i32 inside = (px >= ax && px < ax + (i32)t[i].w && py >= ay && py < ay + (i32)t[i].h) ? (i32)1 : (i32)0;
         i32 best = inside != (i32)0 ? i : (i32)-1;
-        i16 c = t[i].head;
-        while (c >= (i16)0)
+        i32 c = t[i].head;
+        while (c >= (i32)0)
             {
             i32 hc = self.hitOne(t, (i32)c, ax, ay, px, py);
             if (hc >= (i32)0)
@@ -2206,8 +2206,8 @@ class UXWebDriver : Object<UXViewDriver>
             i32 ci = (i32)t.nodes[i].clipIn;
             ux_clip_round(ax + ci, ay + ci, w - ci * (i32)2, hh - ci * (i32)2, (i32)t.nodes[i].clipR);
             }
-        i16 c = t.nodes[i].head;
-        while (c >= (i16)0)
+        i32 c = t.nodes[i].head;
+        while (c >= (i32)0)
             {
             self.drawOne(t, (i32)c);
             c = t.nodes[c].next;

@@ -25,6 +25,14 @@
 #define UXIOS_MAXW 64
 /* The nodes of one window's tree a native control can be made for. */
 #define UXIOS_MAXN 1024
+/* A (window, node) pair that names a place in the tables: every entry point that takes one checks it first, so
+ * a view past a window's places (a long received page makes tens of thousands) reaches no other window's. */
+/* A control's tag: its window's handle above bit 20 and its node below.  8 bits for the node sent a press on
+ * view 256 + n to view n. */
+#define UXI_TAG(h, n) (((NSInteger)(h) << 20) | (NSInteger)(n))
+#define UXI_TAG_H(t) ((int)((t) >> 20))
+#define UXI_TAG_N(t) ((int)((t) & 0xFFFFF))
+#define UX_NODE_OK(h, n) ((h) >= 0 && (h) < UXIOS_MAXW && (n) >= 0 && (n) < UXIOS_MAXN)
 
 typedef void (*ux_entry_fn)(void);
 typedef void (*ux_content_fn)(int handle, int wx, int wy, int ww, int wh, void* ud);
@@ -362,7 +370,7 @@ static UXCtlTarget* gTarget;
 - (void)fired:(UIButton*)b
     {
     if (gFire)
-        gFire((int)(b.tag >> 8), (int)(b.tag & 0xFF)); // tag packs (handle, node)
+        gFire(UXI_TAG_H(b.tag), UXI_TAG_N(b.tag)); // tag packs (handle, node)
     }
 @end
 
@@ -893,18 +901,18 @@ static UXValueTarget* valueTarget(void)
         v = (int)lround(((UIStepper*)c).value);
     else if ([c isKindOfClass:UISegmentedControl.class])
         v = (int)((UISegmentedControl*)c).selectedSegmentIndex;
-    gValueChanged((int)(c.tag >> 8), (int)(c.tag & 0xFF), v);
+    gValueChanged(UXI_TAG_H(c.tag), UXI_TAG_N(c.tag), v);
     }
 /* a radio button tapped: it asks to be the selected one (1); the toolkit's group clears the others */
 - (void)tapped:(UIControl*)c
     {
     if (gValueChanged)
-        gValueChanged((int)(c.tag >> 8), (int)(c.tag & 0xFF), 1);
+        gValueChanged(UXI_TAG_H(c.tag), UXI_TAG_N(c.tag), 1);
     }
 @end
 static void wireValue(UIControl* c, int handle, int node)
     {
-    c.tag = (handle << 8) | node;
+    c.tag = UXI_TAG(handle, node);
     [c addTarget:valueTarget()
                   action:@selector(changed:)
         forControlEvents:UIControlEventValueChanged];
@@ -1062,8 +1070,18 @@ int ux_ios_test_acc_said(char* out, int cap)
     }
 
 // ── native controls (buttons + labels tonight; the rest follow the mac list) ─
+/* For a gate: tap node's native button as a person would, through its action and its tag.  0 when the node
+ * has no button. */
+int ux_ios_test_click(int handle, int node)
+    {
+    if (!UX_NODE_OK(handle, node) || ![gCtl[handle][node] isKindOfClass:[UIButton class]])
+        return 0;
+    [(UIButton*)gCtl[handle][node] sendActionsForControlEvents:UIControlEventTouchUpInside];
+    return 1;
+    }
 int ux_ios_has_control(int handle, int node)
     {
+    if (!UX_NODE_OK(handle, node)) return 0;
     return gCtl[handle][node] != nil;
     }
 /* The width a native control wants for its text, as UIKit draws it (UXRsc's natural sizes): a button is
@@ -1096,6 +1114,7 @@ int ux_ios_test_button_fits(int handle, int node, int* width)
     }
 void ux_ios_make_button(int handle, int node, int x, int y, int w, int h, const char* title)
     {
+    if (!UX_NODE_OK(handle, node)) return;
     UIButton* b = [UIButton buttonWithType:UIButtonTypeSystem];
     // The FILLED configuration: still entirely native, and it looks like a
     // button rather than bare tinted text (the system default since iOS 7,
@@ -1108,7 +1127,7 @@ void ux_ios_make_button(int handle, int node, int x, int y, int w, int h, const 
         }
     b.frame = CGRectMake(x, y, w, h);
     [b setTitle:[NSString stringWithUTF8String:title] forState:UIControlStateNormal];
-    b.tag = (handle << 8) | node;
+    b.tag = UXI_TAG(handle, node);
     if (!gTarget)
         gTarget = [UXCtlTarget new];
     [b addTarget:gTarget action:@selector(fired:) forControlEvents:UIControlEventTouchUpInside];
@@ -1178,6 +1197,7 @@ int ux_ios_test_label_copy(int handle, int node)
     }
 void ux_ios_make_label(int handle, int node, int x, int y, int w, int h, const char* text)
     {
+    if (!UX_NODE_OK(handle, node)) return;
     UILabel* l = [[UXCopyLabel alloc] initWithFrame:CGRectMake(x, y, w, h)];
     l.text = [NSString stringWithUTF8String:text];
     l.font = [UIFont systemFontOfSize:13];
@@ -1235,6 +1255,7 @@ int ux_ios_test_control_text(int handle, int node, char* out, int cap)
  * Set only when changed. */
 void ux_ios_set_label_style(int handle, int node, int wraps, int style)
     {
+    if (!UX_NODE_OK(handle, node)) return;
     UIView* v = gCtl[handle][node];
     if (![v isKindOfClass:[UILabel class]])
         return;
@@ -1254,16 +1275,19 @@ void ux_ios_set_label_style(int handle, int node, int wraps, int style)
     }
 int ux_ios_label_lines(int handle, int node)
     {
+    if (!UX_NODE_OK(handle, node)) return 0;
     UIView* v = gCtl[handle][node];
     return [v isKindOfClass:[UILabel class]] ? (int)((UILabel*)v).numberOfLines : -1;
     }
 int ux_ios_label_font_size(int handle, int node)
     {
+    if (!UX_NODE_OK(handle, node)) return 0;
     UIView* v = gCtl[handle][node];
     return [v isKindOfClass:[UILabel class]] ? (int)(((UILabel*)v).font.pointSize + 0.5) : -1;
     }
 void ux_ios_set_control_frame(int handle, int node, int x, int y, int w, int h)
     {
+    if (!UX_NODE_OK(handle, node)) return;
     int sn = gInDoc[handle][node] - 1;
     if (sn >= 0 && gScroll[handle][sn].doc)
         gCtl[handle][node].frame = CGRectMake(x - gScroll[handle][sn].docX, y - gScroll[handle][sn].docY, w, h);
@@ -1272,12 +1296,14 @@ void ux_ios_set_control_frame(int handle, int node, int x, int y, int w, int h)
     }
 void ux_ios_set_control_enabled(int handle, int node, int on)
     {
+    if (!UX_NODE_OK(handle, node)) return;
     UIView* c = gCtl[handle][node];
     if ([c isKindOfClass:UIControl.class])
         ((UIControl*)c).enabled = on != 0;
     }
 void ux_ios_set_control_hidden(int handle, int node, int on)
     {
+    if (!UX_NODE_OK(handle, node)) return;
     gCtl[handle][node].hidden = on != 0;
     }
 
@@ -1304,6 +1330,7 @@ void ux_ios_make_switch(int handle, int node, int x, int y, int w, int h,
     }
 void ux_ios_set_switch(int handle, int node, int on)
     {
+    if (!UX_NODE_OK(handle, node)) return;
     for (UIView* sub in gCtl[handle][node].subviews)
         if ([sub isKindOfClass:UISwitch.class])
             {
@@ -1338,6 +1365,7 @@ static int radioOn(UIButton* b)
     }
 void ux_ios_make_radio(int handle, int node, int x, int y, int w, int h, const char* title, int on)
     {
+    if (!UX_NODE_OK(handle, node)) return;
     UIButton* b = [UIButton buttonWithType:UIButtonTypeSystem];
     if (@available(iOS 15.0, *))
         {
@@ -1353,7 +1381,7 @@ void ux_ios_make_radio(int handle, int node, int x, int y, int w, int h, const c
     b.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeading;
     b.tintColor = nil;
     b.frame = CGRectMake(x, y, w, h);
-    b.tag = (handle << 8) | node;
+    b.tag = UXI_TAG(handle, node);
     radioLook(b, on);
     [b addTarget:valueTarget() action:@selector(tapped:) forControlEvents:UIControlEventTouchUpInside];
     [gWin[handle] addSubview:b];
@@ -1361,6 +1389,7 @@ void ux_ios_make_radio(int handle, int node, int x, int y, int w, int h, const c
     }
 void ux_ios_set_radio(int handle, int node, int on)
     {
+    if (!UX_NODE_OK(handle, node)) return;
     UIView* c = gCtl[handle][node];
     if ([c isKindOfClass:UIButton.class] && radioOn((UIButton*)c) != (on != 0))
         radioLook((UIButton*)c, on);
@@ -1368,6 +1397,7 @@ void ux_ios_set_radio(int handle, int node, int on)
 // Tests: whether a node is a native radio button, and whether it shows as selected (-1: not one)
 int ux_ios_test_radio_state(int handle, int node)
     {
+    if (!UX_NODE_OK(handle, node)) return 0;
     UIView* c = gCtl[handle][node];
     if (![c isKindOfClass:UIButton.class] || [(UIButton*)c actionsForTarget:valueTarget() forControlEvent:UIControlEventTouchUpInside].count == 0)
         return -1;
@@ -1377,6 +1407,7 @@ int ux_ios_test_radio_state(int handle, int node)
 // a progress view in permille, a segmented control's selected index (-9999: none)
 int ux_ios_test_native_value(int handle, int node)
     {
+    if (!UX_NODE_OK(handle, node)) return 0;
     UIView* c = gCtl[handle][node];
     for (UIView* sub in c.subviews)
         if ([sub isKindOfClass:UISwitch.class])
@@ -1405,6 +1436,7 @@ void ux_ios_make_slider(int handle, int node, int x, int y, int w, int h,
     }
 void ux_ios_set_slider_value(int handle, int node, int val)
     {
+    if (!UX_NODE_OK(handle, node)) return;
     UIView* c = gCtl[handle][node];
     if ([c isKindOfClass:UISlider.class])
         ((UISlider*)c).value = val;
@@ -1428,6 +1460,7 @@ void ux_ios_make_stepper(int handle, int node, int x, int y, int w, int h,
     }
 void ux_ios_set_stepper_value(int handle, int node, int val)
     {
+    if (!UX_NODE_OK(handle, node)) return;
     UIView* c = gCtl[handle][node];
     if ([c isKindOfClass:UIStepper.class])
         ((UIStepper*)c).value = val;
@@ -1435,6 +1468,7 @@ void ux_ios_set_stepper_value(int handle, int node, int val)
 
 void ux_ios_make_progress(int handle, int node, int x, int y, int w, int h, int mille)
     {
+    if (!UX_NODE_OK(handle, node)) return;
     UIProgressView* p = [[UIProgressView alloc]
         initWithProgressViewStyle:UIProgressViewStyleDefault];
     p.frame = CGRectMake(x, y + h / 2 - 2, w, 4);
@@ -1444,6 +1478,7 @@ void ux_ios_make_progress(int handle, int node, int x, int y, int w, int h, int 
     }
 void ux_ios_set_progress(int handle, int node, int mille, int indeterminate)
     {
+    if (!UX_NODE_OK(handle, node)) return;
     UIView* c = gCtl[handle][node];
     if ([c isKindOfClass:UIProgressView.class])
         ((UIProgressView*)c).progress = mille / 1000.0f;
@@ -1451,6 +1486,7 @@ void ux_ios_set_progress(int handle, int node, int mille, int indeterminate)
 
 void ux_ios_make_segmented(int handle, int node, int x, int y, int w, int h, int nseg)
     {
+    if (!UX_NODE_OK(handle, node)) return;
     UISegmentedControl* s = [[UISegmentedControl alloc] initWithItems:@[]];
     for (int i = 0; i < nseg; i++)
         [s insertSegmentWithTitle:@"" atIndex:i animated:NO];
@@ -1463,6 +1499,7 @@ void ux_ios_make_segmented(int handle, int node, int x, int y, int w, int h, int
 // number of segments (their labels and the selection follow from the driver).
 void ux_ios_seg_reset(int handle, int node, int nseg)
     {
+    if (!UX_NODE_OK(handle, node)) return;
     UIView* c = gCtl[handle][node];
     if (![c isKindOfClass:UISegmentedControl.class])
         return;
@@ -1473,6 +1510,7 @@ void ux_ios_seg_reset(int handle, int node, int nseg)
     }
 void ux_ios_seg_set_label(int handle, int node, int seg, const char* label)
     {
+    if (!UX_NODE_OK(handle, node)) return;
     UIView* c = gCtl[handle][node];
     if ([c isKindOfClass:UISegmentedControl.class])
         [(UISegmentedControl*)c setTitle:[NSString stringWithUTF8String:label]
@@ -1480,6 +1518,7 @@ void ux_ios_seg_set_label(int handle, int node, int seg, const char* label)
     }
 void ux_ios_seg_select(int handle, int node, int seg)
     {
+    if (!UX_NODE_OK(handle, node)) return;
     UIView* c = gCtl[handle][node];
     if ([c isKindOfClass:UISegmentedControl.class])
         ((UISegmentedControl*)c).selectedSegmentIndex = seg;
@@ -1558,6 +1597,7 @@ void ux_ios_make_scroll(int handle, int node, int x, int y, int w, int h, int co
     }
 void ux_ios_scroll_reload(int handle, int node, int w, int h, int contentH, int docX, int docY)
     {
+    if (!UX_NODE_OK(handle, node)) return;
     UXIosScrollRec* r = &gScroll[handle][node];
     UIScrollView* s = (UIScrollView*)gCtl[handle][node];
     if (!r->doc || ![s isKindOfClass:UIScrollView.class])
@@ -1570,6 +1610,7 @@ void ux_ios_scroll_reload(int handle, int node, int w, int h, int contentH, int 
     }
 void ux_ios_scroll_set(int handle, int node, int px)
     {
+    if (!UX_NODE_OK(handle, node)) return;
     UIScrollView* s = (UIScrollView*)gCtl[handle][node];
     if (![s isKindOfClass:UIScrollView.class])
         return;
@@ -1579,12 +1620,14 @@ void ux_ios_scroll_set(int handle, int node, int px)
     }
 int ux_ios_scroll_get(int handle, int node)
     {
+    if (!UX_NODE_OK(handle, node)) return 0;
     UIScrollView* s = (UIScrollView*)gCtl[handle][node];
     return [s isKindOfClass:UIScrollView.class] ? (int)lround(s.contentOffset.y) : 0;
     }
 /* A rounded panel: the scroll view's own layer, a radius and a 1px border, clipping its content. */
 void ux_ios_scroll_style(int handle, int node, int radius, int rgb)
     {
+    if (!UX_NODE_OK(handle, node)) return;
     UIScrollView* s = (UIScrollView*)gCtl[handle][node];
     if (![s isKindOfClass:UIScrollView.class])
         return;
@@ -1602,6 +1645,7 @@ void ux_ios_scroll_style(int handle, int node, int radius, int rgb)
 /* A native control inside a scroll view goes into its document, so it scrolls and clips with it. */
 void ux_ios_reparent_to_scroll(int handle, int node, int scrollNode, int ax, int ay)
     {
+    if (!UX_NODE_OK(handle, node)) return;
     UIView* c = gCtl[handle][node];
     UXIosScrollRec* r = &gScroll[handle][scrollNode];
     if (!c || !r->doc)
@@ -1616,15 +1660,18 @@ void ux_ios_reparent_to_scroll(int handle, int node, int scrollNode, int ax, int
  * a point of the window's content as it is on screen, entering where UIKit's touches do. */
 int ux_ios_test_scroll_native(int handle, int node)
     {
+    if (!UX_NODE_OK(handle, node)) return 0;
     return gScroll[handle][node].doc && [gCtl[handle][node] isKindOfClass:UIScrollView.class] ? 1 : 0;
     }
 int ux_ios_test_in_scroll_doc(int handle, int node, int scrollNode)
     {
+    if (!UX_NODE_OK(handle, node)) return 0;
     UIView* c = gCtl[handle][node];
     return c && gScroll[handle][scrollNode].doc && c.superview == (UIView*)gScroll[handle][scrollNode].doc ? 1 : 0;
     }
 void ux_ios_test_tap_doc(int handle, int node, int x, int y)
     {
+    if (!UX_NODE_OK(handle, node)) return;
     UXIosScrollRec* r = &gScroll[handle][node];
     if (!r->doc || !gTouch || !gContentUd[handle])
         return;
@@ -1655,6 +1702,7 @@ static UXBarTarget* gBarTarget;
 @end
 void ux_ios_make_toolbar(int handle, int node, int x, int y, int w, int h)
     {
+    if (!UX_NODE_OK(handle, node)) return;
     UIToolbar* t = [[UIToolbar alloc] initWithFrame:CGRectMake(x, y, w, h)];
     t.items = @[];
     [gWin[handle] addSubview:t];
@@ -1663,6 +1711,7 @@ void ux_ios_make_toolbar(int handle, int node, int x, int y, int w, int h)
 /* type: 0 an item, 1 a fixed space, 2 a flexible space, 3 a separator (UXTB_*) */
 void ux_ios_toolbar_add(int handle, int node, int type, const char* label, int tag)
     {
+    if (!UX_NODE_OK(handle, node)) return;
     UIView* c = gCtl[handle][node];
     if (![c isKindOfClass:UIToolbar.class])
         return;
@@ -1691,6 +1740,7 @@ void ux_ios_toolbar_add(int handle, int node, int type, const char* label, int t
 /* Grey out (on 0) or enable the bar item with this tag (UXToolbar.setItemEnabled). */
 void ux_ios_toolbar_set_enabled(int handle, int node, int tag, int on)
     {
+    if (!UX_NODE_OK(handle, node)) return;
     UIView* c = gCtl[handle][node];
     if (![c isKindOfClass:UIToolbar.class])
         return;
@@ -1701,6 +1751,7 @@ void ux_ios_toolbar_set_enabled(int handle, int node, int tag, int on)
 /* For tests: 1 if the bar item with this tag is enabled, 0 if greyed out, -1 if none. */
 int ux_ios_test_toolbar_item_enabled(int handle, int node, int tag)
     {
+    if (!UX_NODE_OK(handle, node)) return 0;
     UIView* c = gCtl[handle][node];
     if (![c isKindOfClass:UIToolbar.class])
         return -1;
@@ -1747,6 +1798,7 @@ static UXSearchTarget* gSearchTarget;
 @end
 void ux_ios_toolbar_add_search(int handle, int node, int tag, const char* prompt, int width)
     {
+    if (!UX_NODE_OK(handle, node)) return;
     UIView* c = gCtl[handle][node];
     if (![c isKindOfClass:UIToolbar.class])
         return;
@@ -1768,6 +1820,7 @@ void ux_ios_toolbar_add_search(int handle, int node, int tag, const char* prompt
     }
 void ux_ios_toolbar_search_set(int handle, int node, int tag, const char* text)
     {
+    if (!UX_NODE_OK(handle, node)) return;
     (void)node;
     UISearchBar* sb = gTbSearchBars[[NSString stringWithFormat:@"%d/%d", handle, tag]];
     sb.text = @(text ? text : "");
@@ -1775,6 +1828,7 @@ void ux_ios_toolbar_search_set(int handle, int node, int tag, const char* text)
 /* The keyboard in a toolbar search bar (the soft keyboard up), its text selected so typing replaces it. */
 int ux_ios_toolbar_search_focus(int handle, int node, int tag)
     {
+    if (!UX_NODE_OK(handle, node)) return 0;
     (void)node;
     UISearchBar* sb = gTbSearchBars[[NSString stringWithFormat:@"%d/%d", handle, tag]];
     if (!sb)
@@ -1798,6 +1852,7 @@ void ux_ios_test_toolbar_search_insert(int handle, int tag, const char* text)
     }
 int ux_ios_toolbar_search_has_focus(int handle, int node, int tag)
     {
+    if (!UX_NODE_OK(handle, node)) return 0;
     (void)node;
     UISearchBar* sb = gTbSearchBars[[NSString stringWithFormat:@"%d/%d", handle, tag]];
     if (!sb)
@@ -1834,11 +1889,13 @@ void ux_ios_test_toolbar_search_type(int handle, int tag, const char* text, int 
 /* tests: the toolbar's items, an item's title, and a tap on it as UIKit sends one */
 int ux_ios_test_toolbar_count(int handle, int node)
     {
+    if (!UX_NODE_OK(handle, node)) return 0;
     UIView* c = gCtl[handle][node];
     return [c isKindOfClass:UIToolbar.class] ? (int)((UIToolbar*)c).items.count : -1;
     }
 int ux_ios_test_toolbar_title_is(int handle, int node, int i, const char* want)
     {
+    if (!UX_NODE_OK(handle, node)) return 0;
     UIView* c = gCtl[handle][node];
     if (![c isKindOfClass:UIToolbar.class] || i < 0 || i >= (int)((UIToolbar*)c).items.count)
         return 0;
@@ -1847,6 +1904,7 @@ int ux_ios_test_toolbar_title_is(int handle, int node, int i, const char* want)
     }
 int ux_ios_test_toolbar_is_flexible(int handle, int node, int i)
     {
+    if (!UX_NODE_OK(handle, node)) return 0;
     UIView* c = gCtl[handle][node];
     if (![c isKindOfClass:UIToolbar.class] || i < 0 || i >= (int)((UIToolbar*)c).items.count)
         return 0;
@@ -1855,6 +1913,7 @@ int ux_ios_test_toolbar_is_flexible(int handle, int node, int i)
     }
 void ux_ios_test_toolbar_tap(int handle, int node, int i)
     {
+    if (!UX_NODE_OK(handle, node)) return;
     UIView* c = gCtl[handle][node];
     if (![c isKindOfClass:UIToolbar.class] || i < 0 || i >= (int)((UIToolbar*)c).items.count)
         return;
@@ -1931,7 +1990,7 @@ void ux_ios_set_field_key_hooks(void* fn)
     }
 - (BOOL)uxFieldKey:(int)k
     {
-    return gFieldKey && gFieldKey((int)(self.tag >> 8), (int)(self.tag & 0xFF), k) ? YES : NO;
+    return gFieldKey && gFieldKey(UXI_TAG_H(self.tag), UXI_TAG_N(self.tag), k) ? YES : NO;
     }
 - (void)deleteBackward
     {
@@ -1962,6 +2021,7 @@ void ux_ios_set_field_key_hooks(void* fn)
 // Backspace through deleteBackward); 1 when the owner took it.
 int ux_ios_test_field_key(int handle, int node, int k)
     {
+    if (!UX_NODE_OK(handle, node)) return 0;
     UIView* v = gCtl[handle][node];
     if (![v isKindOfClass:UXNativeField.class])
         return 0;
@@ -1986,7 +2046,7 @@ static int gFieldQuiet; // a replace in progress: its one change is announced af
     {
     if (gFieldQuiet)
         return;
-    int handle = (int)(tf.tag >> 8), node = (int)(tf.tag & 0xFF);
+    int handle = UXI_TAG_H(tf.tag), node = UXI_TAG_N(tf.tag);
     char* buf = gFieldBuf[handle * UXIOS_MAXN + node];
     int cap = gFieldCap[handle * UXIOS_MAXN + node];
     if (buf && cap > 0)
@@ -1999,19 +2059,19 @@ static int gFieldQuiet; // a replace in progress: its one change is announced af
     }
 - (void)began:(UITextField*)tf
     {
-    int handle = (int)(tf.tag >> 8), node = (int)(tf.tag & 0xFF);
+    int handle = UXI_TAG_H(tf.tag), node = UXI_TAG_N(tf.tag);
     if (gFieldBegan)
         gFieldBegan(handle, node);
     }
 - (void)ended:(UITextField*)tf
     {
-    int handle = (int)(tf.tag >> 8), node = (int)(tf.tag & 0xFF);
+    int handle = UXI_TAG_H(tf.tag), node = UXI_TAG_N(tf.tag);
     if (gFieldEnded)
         gFieldEnded(handle, node);
     }
 - (void)submitted:(UITextField*)tf
     {
-    int handle = (int)(tf.tag >> 8), node = (int)(tf.tag & 0xFF);
+    int handle = UXI_TAG_H(tf.tag), node = UXI_TAG_N(tf.tag);
     // The text is synced by the editing-changed path per keystroke; this is the Return alone.
     if (gFieldSubmit)
         gFieldSubmit(handle, node);
@@ -2052,6 +2112,7 @@ static NSInteger ios_field_u16_of(NSString* s, NSInteger cp)
     }
 int ux_ios_field_get_selection(int handle, int node, int* start, int* length)
     {
+    if (!UX_NODE_OK(handle, node)) return 0;
     UXNativeField* f = ios_field_editing(handle, node);
     UITextRange* r = f ? f.selectedTextRange : nil;
     if (!r)
@@ -2064,6 +2125,7 @@ int ux_ios_field_get_selection(int handle, int node, int* start, int* length)
     }
 int ux_ios_field_set_selection(int handle, int node, int start, int length)
     {
+    if (!UX_NODE_OK(handle, node)) return 0;
     UXNativeField* f = ios_field_editing(handle, node);
     if (!f)
         return 0;
@@ -2078,6 +2140,7 @@ int ux_ios_field_set_selection(int handle, int node, int start, int length)
 /* Typed over the selection through the field's own text input (undoable), its change announced once. */
 int ux_ios_field_replace_selection(int handle, int node, const char* text)
     {
+    if (!UX_NODE_OK(handle, node)) return 0;
     UXNativeField* f = ios_field_editing(handle, node);
     UITextRange* r = f ? f.selectedTextRange : nil;
     if (!r)
@@ -2091,6 +2154,7 @@ int ux_ios_field_replace_selection(int handle, int node, const char* text)
 /* For tests: the caret one character left, where the Left key puts it. */
 int ux_ios_test_field_left(int handle, int node)
     {
+    if (!UX_NODE_OK(handle, node)) return 0;
     UXNativeField* f = ios_field_editing(handle, node);
     UITextRange* r = f ? f.selectedTextRange : nil;
     if (!r)
@@ -2145,8 +2209,7 @@ static unsigned char gFieldReadOnly[UXIOS_MAXW * UXIOS_MAXN];
 @implementation UXFieldGuard
 - (BOOL)textField:(UITextField*)tf shouldChangeCharactersInRange:(NSRange)range replacementString:(NSString*)s
     {
-    int k = (int)tf.tag; /* (handle << 8) | node */
-    int h = k >> 8, n = k & 0xFF;
+    int h = UXI_TAG_H(tf.tag), n = UXI_TAG_N(tf.tag);
     return !(h > 0 && h < UXIOS_MAXW && n < UXIOS_MAXN && gFieldReadOnly[h * UXIOS_MAXN + n]);
     }
 @end
@@ -2197,7 +2260,7 @@ void ux_ios_make_field(int handle, int node, int x, int y, int w, int h,
     tf.secureTextEntry = secure != 0;
     if (buf)
         tf.text = [NSString stringWithUTF8String:buf];
-    tf.tag = (handle << 8) | node;
+    tf.tag = UXI_TAG(handle, node);
     gFieldBuf[handle * UXIOS_MAXN + node] = buf;
     gFieldCap[handle * UXIOS_MAXN + node] = cap;
     if (!gFieldTarget)
@@ -2276,6 +2339,7 @@ static void popupRebuild(UIButton* b, int handle, int node, int selected)
     }
 void ux_ios_make_popup(int handle, int node, int x, int y, int w, int h)
     {
+    if (!UX_NODE_OK(handle, node)) return;
     UIButton* b = [UIButton buttonWithType:UIButtonTypeSystem];
     if (@available(iOS 15.0, *))
         {
@@ -2290,7 +2354,7 @@ void ux_ios_make_popup(int handle, int node, int x, int y, int w, int h)
     b.titleLabel.numberOfLines = 1;
     b.titleLabel.lineBreakMode = NSLineBreakByTruncatingTail;
     b.frame = CGRectMake(x, y, w, h);
-    b.tag = (handle << 8) | node;
+    b.tag = UXI_TAG(handle, node);
     gPopupItems[handle * UXIOS_MAXN + node] = [NSMutableArray array];
     [gWin[handle] addSubview:b];
     gCtl[handle][node] = b;
@@ -2308,6 +2372,7 @@ void ux_ios_popup_clear(int handle, int node)
 /* A native field's placeholder: the grey prompt UITextField shows while its text is empty. */
 void ux_ios_set_field_placeholder(int handle, int node, const char* text)
     {
+    if (!UX_NODE_OK(handle, node)) return;
     UITextField* f = (UITextField*)gCtl[handle][node];
     if (!f || ![f isKindOfClass:UITextField.class])
         return;
@@ -2316,6 +2381,7 @@ void ux_ios_set_field_placeholder(int handle, int node, const char* text)
 /* For tests: the title a native popup shows ("" for none; -1: no popup at the node). */
 int ux_ios_test_popup_title(int handle, int node, char* out, int cap)
     {
+    if (!UX_NODE_OK(handle, node)) return 0;
     UIButton* b = (UIButton*)gCtl[handle][node];
     if (cap > 0)
         out[0] = 0;
@@ -2335,6 +2401,7 @@ int ux_ios_test_popup_title(int handle, int node, char* out, int cap)
 /* For tests: a native text field's placeholder ("" for none; -1: no field at the node). */
 int ux_ios_test_field_placeholder(int handle, int node, char* out, int cap)
     {
+    if (!UX_NODE_OK(handle, node)) return 0;
     UITextField* f = (UITextField*)gCtl[handle][node];
     if (cap > 0)
         out[0] = 0;
@@ -2352,6 +2419,7 @@ int ux_ios_test_popup_count(int handle, int node)
     }
 void ux_ios_popup_select(int handle, int node, int i)
     {
+    if (!UX_NODE_OK(handle, node)) return;
     popupRebuild((UIButton*)gCtl[handle][node], handle, node, i);
     }
 
@@ -4240,6 +4308,7 @@ static UIView* tblHeader(void* peer, CGFloat width)
     }
 void ux_ios_make_table(int handle, int node, int x, int y, int w, int h, void* peer, int outline)
     {
+    if (!UX_NODE_OK(handle, node)) return;
     UITableView* tv = [[UITableView alloc] initWithFrame:CGRectMake(x, y, w, h) style:UITableViewStylePlain];
     UXTableHost* host = [UXTableHost new];
     host.peer = peer;
@@ -4263,6 +4332,7 @@ void ux_ios_make_table(int handle, int node, int x, int y, int w, int h, void* p
    reports one; and VoiceOver's "Show menu" on that row's cell.  1 if the toolkit showed a menu. */
 int ux_ios_test_table_long_press(int handle, int node, int row)
     {
+    if (!UX_NODE_OK(handle, node)) return 0;
     UITableView* tv = (UITableView*)gCtl[handle][node];
     if (![tv isKindOfClass:UITableView.class])
         return 0;
@@ -4273,6 +4343,7 @@ int ux_ios_test_table_long_press(int handle, int node, int row)
     }
 int ux_ios_test_table_show_menu(int handle, int node, int row)
     {
+    if (!UX_NODE_OK(handle, node)) return 0;
     UITableView* tv = (UITableView*)gCtl[handle][node];
     if (![tv isKindOfClass:UITableView.class])
         return 0;
@@ -4284,11 +4355,13 @@ int ux_ios_test_table_show_menu(int handle, int node, int row)
 /* For tests: whether the native table lets several rows be selected (-1: none there). */
 int ux_ios_test_table_multi(int handle, int node)
     {
+    if (!UX_NODE_OK(handle, node)) return 0;
     UITableView* tv = (UITableView*)gCtl[handle][node];
     return [tv isKindOfClass:UITableView.class] ? (tv.allowsMultipleSelection ? 1 : 0) : -1;
     }
 void ux_ios_table_reload(int handle, int node)
     {
+    if (!UX_NODE_OK(handle, node)) return;
     UITableView* tv = (UITableView*)gCtl[handle][node];
     if ([tv isKindOfClass:UITableView.class])
         {
@@ -4314,6 +4387,7 @@ void ux_ios_table_reload(int handle, int node)
 /* Pull to refresh on a table: give it a UIRefreshControl (once), and start or stop its spinner. */
 void ux_ios_table_attach_refresh(int handle, int node)
     {
+    if (!UX_NODE_OK(handle, node)) return;
     UITableView* tv = (UITableView*)gCtl[handle][node];
     if (![tv isKindOfClass:UITableView.class] || tv.refreshControl)
         return;
@@ -4323,6 +4397,7 @@ void ux_ios_table_attach_refresh(int handle, int node)
     }
 void ux_ios_table_set_refreshing(int handle, int node, int on)
     {
+    if (!UX_NODE_OK(handle, node)) return;
     UITableView* tv = (UITableView*)gCtl[handle][node];
     if (![tv isKindOfClass:UITableView.class] || !tv.refreshControl)
         return;
@@ -4336,6 +4411,7 @@ void ux_ios_table_set_refreshing(int handle, int node, int on)
  * kth (from the edge), as a tap on it does. */
 int ux_ios_test_table_swipe(int handle, int node, int row, int leading, char* out, int cap)
     {
+    if (!UX_NODE_OK(handle, node)) return 0;
     if (cap > 0)
         out[0] = 0;
     UITableView* tv = (UITableView*)gCtl[handle][node];
@@ -4357,6 +4433,7 @@ int ux_ios_test_table_swipe(int handle, int node, int row, int leading, char* ou
     }
 void ux_ios_test_table_swipe_tap(int handle, int node, int row, int leading, int k)
     {
+    if (!UX_NODE_OK(handle, node)) return;
     UITableView* tv = (UITableView*)gCtl[handle][node];
     if (![tv isKindOfClass:UITableView.class])
         return;
@@ -4371,6 +4448,7 @@ void ux_ios_test_table_swipe_tap(int handle, int node, int row, int leading, int
  * the control's value change, as the gesture sends it. */
 int ux_ios_test_table_refresh_state(int handle, int node)
     {
+    if (!UX_NODE_OK(handle, node)) return 0;
     UITableView* tv = (UITableView*)gCtl[handle][node];
     if (![tv isKindOfClass:UITableView.class] || !tv.refreshControl)
         return -1;
@@ -4378,6 +4456,7 @@ int ux_ios_test_table_refresh_state(int handle, int node)
     }
 void ux_ios_test_table_pull(int handle, int node)
     {
+    if (!UX_NODE_OK(handle, node)) return;
     UITableView* tv = (UITableView*)gCtl[handle][node];
     if (![tv isKindOfClass:UITableView.class] || !tv.refreshControl)
         return;
@@ -4389,6 +4468,7 @@ void ux_ios_test_table_pull(int handle, int node)
 /* Scroll the native table at node the least that brings row into view. */
 void ux_ios_table_scroll_to(int handle, int node, int row)
     {
+    if (!UX_NODE_OK(handle, node)) return;
     UITableView* tv = (UITableView*)gCtl[handle][node];
     if (![tv isKindOfClass:UITableView.class] || row < 0 || row >= [tv numberOfRowsInSection:0])
         return;
@@ -4398,6 +4478,7 @@ void ux_ios_table_scroll_to(int handle, int node, int row)
 /* For tests: the rows the native table at node shows whole (first, last), or -1, -1. */
 void ux_ios_test_table_visible_rows(int handle, int node, int* first, int* last)
     {
+    if (!UX_NODE_OK(handle, node)) return;
     *first = -1;
     *last = -1;
     UITableView* tv = (UITableView*)gCtl[handle][node];
@@ -4419,6 +4500,7 @@ void ux_ios_test_table_visible_rows(int handle, int node, int* first, int* last)
     }
 void ux_ios_table_select(int handle, int node, int* rows, int n)
     {
+    if (!UX_NODE_OK(handle, node)) return;
     UITableView* tv = (UITableView*)gCtl[handle][node];
     if (![tv isKindOfClass:UITableView.class])
         return;
@@ -4435,11 +4517,13 @@ void ux_ios_table_select(int handle, int node, int* rows, int n)
  * and a USER's tap on a row (select, then the delegate, as UIKit does for a tap). */
 int ux_ios_test_table_rows(int handle, int node)
     {
+    if (!UX_NODE_OK(handle, node)) return 0;
     UITableView* tv = (UITableView*)gCtl[handle][node];
     return [tv isKindOfClass:UITableView.class] ? (int)[tv numberOfRowsInSection:0] : -1;
     }
 int ux_ios_test_table_selected(int handle, int node, int row)
     {
+    if (!UX_NODE_OK(handle, node)) return 0;
     UITableView* tv = (UITableView*)gCtl[handle][node];
     for (NSIndexPath* ip in tv.indexPathsForSelectedRows)
         if (ip.row == row)
@@ -4448,6 +4532,7 @@ int ux_ios_test_table_selected(int handle, int node, int row)
     }
 int ux_ios_test_table_cell_is(int handle, int node, int row, int col, const char* want)
     {
+    if (!UX_NODE_OK(handle, node)) return 0;
     UITableView* tv = (UITableView*)gCtl[handle][node];
     UITableViewCell* cell = [tv.dataSource tableView:tv cellForRowAtIndexPath:[NSIndexPath indexPathForRow:row inSection:0]];
     UILabel* l = (UILabel*)[cell.contentView viewWithTag:100 + col];
@@ -4457,6 +4542,7 @@ int ux_ios_test_table_cell_is(int handle, int node, int row, int col, const char
  * column's x), and a USER's tap on the chevron (the button's own action, as a touch sends it). */
 int ux_ios_test_table_chevron(int handle, int node, int row)
     {
+    if (!UX_NODE_OK(handle, node)) return 0;
     UITableView* tv = (UITableView*)gCtl[handle][node];
     UITableViewCell* cell = [tv.dataSource tableView:tv cellForRowAtIndexPath:[NSIndexPath indexPathForRow:row inSection:0]];
     UIButton* chev = (UIButton*)[cell.contentView viewWithTag:200];
@@ -4467,12 +4553,14 @@ int ux_ios_test_table_chevron(int handle, int node, int row)
     }
 int ux_ios_test_table_indent(int handle, int node, int row)
     {
+    if (!UX_NODE_OK(handle, node)) return 0;
     UITableView* tv = (UITableView*)gCtl[handle][node];
     UITableViewCell* cell = [tv.dataSource tableView:tv cellForRowAtIndexPath:[NSIndexPath indexPathForRow:row inSection:0]];
     return (int)[cell.contentView viewWithTag:100].frame.origin.x;
     }
 void ux_ios_test_table_disclose(int handle, int node, int row)
     {
+    if (!UX_NODE_OK(handle, node)) return;
     UITableView* tv = (UITableView*)gCtl[handle][node];
     [tv layoutIfNeeded];
     UITableViewCell* cell = [tv cellForRowAtIndexPath:[NSIndexPath indexPathForRow:row inSection:0]];
@@ -4480,6 +4568,7 @@ void ux_ios_test_table_disclose(int handle, int node, int row)
     }
 int ux_ios_test_table_shown(int handle, int node)
     {
+    if (!UX_NODE_OK(handle, node)) return 0;
     UITableView* tv = (UITableView*)gCtl[handle][node];
     if (![tv isKindOfClass:UITableView.class])
         return -1;
@@ -4490,6 +4579,7 @@ int ux_ios_test_table_shown(int handle, int node)
     }
 void ux_ios_test_table_tap(int handle, int node, int row)
     {
+    if (!UX_NODE_OK(handle, node)) return;
     UITableView* tv = (UITableView*)gCtl[handle][node];
     NSIndexPath* ip = [NSIndexPath indexPathForRow:row inSection:0];
     if (!tv.allowsMultipleSelection)
@@ -5332,6 +5422,7 @@ void ux_ios_make_textview(int handle, int node, int x, int y, int w, int h)
     }
 void ux_ios_textview_set_all(int handle, int node, const char* text, int nbytes, const int* runs, int nruns)
     {
+    if (!UX_NODE_OK(handle, node)) return;
     UITextView* tv = ios_tv(handle, node);
     if (!tv)
         return;
@@ -5371,6 +5462,7 @@ void ux_ios_textview_replace(int handle, int node, int start, int len, const cha
     }
 void ux_ios_textview_size(int handle, int node, int* nbytes, int* nruns)
     {
+    if (!UX_NODE_OK(handle, node)) return;
     UITextView* tv = ios_tv(handle, node);
     *nbytes = 0;
     *nruns = 0;
@@ -5385,6 +5477,7 @@ void ux_ios_textview_size(int handle, int node, int* nbytes, int* nruns)
     }
 int ux_ios_textview_read(int handle, int node, char* buf, int cap, int* runs, int maxRuns)
     {
+    if (!UX_NODE_OK(handle, node)) return 0;
     UITextView* tv = ios_tv(handle, node);
     if (!tv || cap <= 0)
         return 0;
@@ -5481,6 +5574,7 @@ int ux_ios_textview_read(int handle, int node, char* buf, int cap, int* runs, in
     }
 void ux_ios_textview_selection(int handle, int node, int* start, int* len)
     {
+    if (!UX_NODE_OK(handle, node)) return;
     UITextView* tv = ios_tv(handle, node);
     *start = 0;
     *len = 0;
@@ -5494,6 +5588,7 @@ void ux_ios_textview_selection(int handle, int node, int* start, int* len)
     }
 void ux_ios_textview_set_selection(int handle, int node, int start, int len)
     {
+    if (!UX_NODE_OK(handle, node)) return;
     UITextView* tv = ios_tv(handle, node);
     if (!tv)
         return;
@@ -5506,6 +5601,7 @@ void ux_ios_textview_set_selection(int handle, int node, int start, int len)
     }
 void ux_ios_textview_set_typing(int handle, int node, int flags, int colour, int size)
     {
+    if (!UX_NODE_OK(handle, node)) return;
     UITextView* tv = ios_tv(handle, node);
     if (tv)
         tv.typingAttributes = ios_tv_attrs(flags, colour, size, ios_look(tv));
@@ -5514,6 +5610,7 @@ void ux_ios_textview_set_typing(int handle, int node, int flags, int colour, int
 // else the selection's) is that tint.
 void ux_ios_textview_set_look(int handle, int node, int bg, int ink, int caret, int sel, int size, int mono)
     {
+    if (!UX_NODE_OK(handle, node)) return;
     UITextView* tv = ios_tv(handle, node);
     if (!tv)
         return;
@@ -5534,6 +5631,7 @@ void ux_ios_textview_set_look(int handle, int node, int bg, int ink, int caret, 
  * directly, so read-only does not refuse them. */
 void ux_ios_textview_set_placeholder(int handle, int node, const char* text)
     {
+    if (!UX_NODE_OK(handle, node)) return;
     UITextView* tv = ios_tv(handle, node);
     if (![tv isKindOfClass:[UXNativeTextView class]])
         return;
@@ -5557,6 +5655,7 @@ void ux_ios_textview_set_placeholder(int handle, int node, const char* text)
 /* For tests: a text view's placeholder into out; 1 while it shows (the text empty), else 0. */
 int ux_ios_test_textview_placeholder(int handle, int node, char* out, int cap)
     {
+    if (!UX_NODE_OK(handle, node)) return 0;
     UITextView* tv = ios_tv(handle, node);
     UILabel* l = [tv isKindOfClass:[UXNativeTextView class]] ? ((UXNativeTextView*)tv).uxPlaceholder : nil;
     if (cap > 0)
@@ -5567,6 +5666,7 @@ int ux_ios_test_textview_placeholder(int handle, int node, char* out, int cap)
  * text and scrolls it. */
 void ux_ios_textview_set_embedded(int handle, int node, int on)
     {
+    if (!UX_NODE_OK(handle, node)) return;
     UITextView* tv = ios_tv(handle, node);
     if (!tv)
         return;
@@ -5580,6 +5680,7 @@ void ux_ios_textview_set_embedded(int handle, int node, int on)
    grammar.  ux_ios_textview_spelling reads it back. */
 void ux_ios_textview_set_spelling(int handle, int node, int flags)
     {
+    if (!UX_NODE_OK(handle, node)) return;
     UITextView* tv = ios_tv(handle, node);
     if (!tv)
         return;
@@ -5593,6 +5694,7 @@ void ux_ios_textview_set_spelling(int handle, int node, int flags)
     }
 int ux_ios_textview_spelling(int handle, int node)
     {
+    if (!UX_NODE_OK(handle, node)) return 0;
     UITextView* tv = ios_tv(handle, node);
     if (!tv)
         return -1;
@@ -5601,6 +5703,7 @@ int ux_ios_textview_spelling(int handle, int node)
 /* For tests: whether the text view has a border or scrolls itself (1), or neither (0); -1 for none. */
 int ux_ios_test_textview_framed(int handle, int node)
     {
+    if (!UX_NODE_OK(handle, node)) return 0;
     UITextView* tv = ios_tv(handle, node);
     if (!tv)
         return -1;
@@ -5608,6 +5711,7 @@ int ux_ios_test_textview_framed(int handle, int node)
     }
 void ux_ios_textview_set_editable(int handle, int node, int on)
     {
+    if (!UX_NODE_OK(handle, node)) return;
     UITextView* tv = ios_tv(handle, node);
     if (tv)
         {
@@ -5617,6 +5721,7 @@ void ux_ios_textview_set_editable(int handle, int node, int on)
     }
 int ux_ios_textview_content_height(int handle, int node, int width)
     {
+    if (!UX_NODE_OK(handle, node)) return 0;
     UITextView* tv = ios_tv(handle, node);
     if (!tv)
         return 0;
@@ -5630,11 +5735,13 @@ int ux_ios_textview_content_height(int handle, int node, int width)
 /* For tests: 1 if the native view takes the user's edits, plus 2 if it selects; -1 for no view. */
 int ux_ios_test_textview_editable(int handle, int node)
     {
+    if (!UX_NODE_OK(handle, node)) return 0;
     UITextView* tv = ios_tv(handle, node);
     return tv ? (tv.editable ? 1 : 0) + (tv.selectable ? 2 : 0) : -1;
     }
 void ux_ios_textview_focus(int handle, int node)
     {
+    if (!UX_NODE_OK(handle, node)) return;
     UITextView* tv = ios_tv(handle, node);
     if (tv)
         [tv becomeFirstResponder];
@@ -5642,6 +5749,7 @@ void ux_ios_textview_focus(int handle, int node)
 /* Whether the native text view is first responder: 1 or 0 (-1 for no such view). */
 int ux_ios_textview_has_focus(int handle, int node)
     {
+    if (!UX_NODE_OK(handle, node)) return 0;
     UITextView* tv = ios_tv(handle, node);
     if (!tv)
         return -1;
@@ -5852,6 +5960,7 @@ int ux_ios_test_keyboard_holder(int handle)
  * a key the toolkit did not take goes on to the view as UIKit would move the caret or delete. */
 void ux_ios_test_textview_key(int handle, int node, int code)
     {
+    if (!UX_NODE_OK(handle, node)) return;
     UITextView* tv = ios_tv(handle, node);
     if (![tv isKindOfClass:[UXNativeTextView class]])
         return;
@@ -5873,6 +5982,7 @@ void ux_ios_test_textview_key(int handle, int node, int code)
 /* the rigs': text inserted at the selection as the keyboard inserts it (the view reports it) */
 void ux_ios_test_textview_type(int handle, int node, const char* text)
     {
+    if (!UX_NODE_OK(handle, node)) return;
     UITextView* tv = ios_tv(handle, node);
     if (!tv)
         return;
@@ -5886,6 +5996,7 @@ void ux_ios_test_textview_type(int handle, int node, const char* text)
 /* ...and the undo the system's gestures and keys reach: the text view's undo manager */
 int ux_ios_test_textview_undo(int handle, int node, int redo)
     {
+    if (!UX_NODE_OK(handle, node)) return 0;
     UITextView* tv = ios_tv(handle, node);
     NSUndoManager* um = tv.undoManager;
     if (!um)
@@ -5910,6 +6021,7 @@ static UXBarItem* ios_bar_item(int handle, int node, int tag)
     }
 void ux_ios_toolbar_symbol(int handle, int node, int tag, const char* sym)
     {
+    if (!UX_NODE_OK(handle, node)) return;
     UXBarItem* it = ios_bar_item(handle, node, tag);
     if (!it || !sym || !sym[0])
         return;
@@ -5919,6 +6031,7 @@ void ux_ios_toolbar_symbol(int handle, int node, int tag, const char* sym)
     }
 void ux_ios_toolbar_pixels(int handle, int node, int tag, const unsigned int* argb, int w, int h)
     {
+    if (!UX_NODE_OK(handle, node)) return;
     UXBarItem* it = ios_bar_item(handle, node, tag);
     if (!it || !argb || w <= 0 || h <= 0)
         return;
@@ -5940,6 +6053,7 @@ void ux_ios_toolbar_pixels(int handle, int node, int tag, const unsigned int* ar
 /* tests: whether the toolbar item with this tag shows a picture */
 int ux_ios_test_toolbar_has_image(int handle, int node, int tag)
     {
+    if (!UX_NODE_OK(handle, node)) return 0;
     UXBarItem* it = ios_bar_item(handle, node, tag);
     return it && it.image ? 1 : 0;
     }
@@ -6160,6 +6274,7 @@ int ux_ios_test_pdf_text(const char* path, char* out, int cap)
 /* Tests: a source-list row as "group selectable title|badge|image" (or "" for no table). */
 int ux_ios_test_sourcelist_row(int handle, int node, int row, char* out, int cap)
     {
+    if (!UX_NODE_OK(handle, node)) return 0;
     if (cap > 0)
         out[0] = 0;
     UITableView* tv = (UITableView*)gCtl[handle][node];
@@ -6181,6 +6296,7 @@ int ux_ios_test_sourcelist_row(int handle, int node, int row, char* out, int cap
    pixel at (x, y) of a self-drawn column, rendered on its own. */
 int ux_ios_test_table_cell(int handle, int node, int row, int col, char* out, int cap)
     {
+    if (!UX_NODE_OK(handle, node)) return 0;
     if (cap > 0)
         out[0] = 0;
     UITableView* tv = (UITableView*)gCtl[handle][node];
@@ -6197,6 +6313,7 @@ int ux_ios_test_table_cell(int handle, int node, int row, int col, char* out, in
     }
 int ux_ios_test_table_row_height(int handle, int node, int row)
     {
+    if (!UX_NODE_OK(handle, node)) return 0;
     UITableView* tv = (UITableView*)gCtl[handle][node];
     if (![tv isKindOfClass:UITableView.class])
         return -1;
@@ -6204,6 +6321,7 @@ int ux_ios_test_table_row_height(int handle, int node, int row)
     }
 int ux_ios_test_table_cell_pixel(int handle, int node, int row, int col, int x, int y)
     {
+    if (!UX_NODE_OK(handle, node)) return 0;
     UITableView* tv = (UITableView*)gCtl[handle][node];
     if (![tv isKindOfClass:UITableView.class])
         return -1;

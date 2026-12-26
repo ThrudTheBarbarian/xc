@@ -22,11 +22,11 @@
 // A view in tree t (at index) was hidden or disabled: the application tells the window that owns t, which
 // moves its keyboard on if the keyboard was in that view or under it (UXWindow.keyViewGone).  A hook,
 // because a view must not know what a window is (that import would be a cycle).
-callback gUXKeyViewGoneFn void(UXViewTree* t, u16 index);
+callback gUXKeyViewGoneFn void(UXViewTree* t, u32 index);
 // The keyboard on from the view in tree t at index to the next view that takes it (back, to the one before),
 // as Tab moves it: for a native view that has the platform's keyboard (a text view's Tab), which the
 // window may not know has it (UXWindow.moveFocusFrom).
-callback gUXMoveFocusFromFn void(UXViewTree* t, u16 index, bool forward);
+callback gUXMoveFocusFromFn void(UXViewTree* t, u32 index, bool forward);
 
 // ---- accessibility: what a screen reader is told about a view --------------------------------
 // A role says what a view is.  UX_ROLE_AUTO (0): what its kind says (a native button is a button,
@@ -129,7 +129,7 @@ bool gUXToolTipsUsed; // some view has asked for a tooltip: windows collect them
 class UXView : UXResponder
     {
     weak : UXViewTree* owner; // the tree we live in (it holds us, so weak)
-    u16 index;                // our slot in that tree
+    u32 index;                // our slot in that tree (32 bits: a received page can make more than 65,535 views)
     weak : UXView* superview;
     Array* subviews;    // strong: a view owns its children
     i32 autoresizeMask; // springs & struts (UX_ANCHOR_* | UX_FLEX_*); 0 = pinned top-left
@@ -157,7 +157,7 @@ class UXView : UXResponder
         {
         super.init();
         owner = (UXViewTree*)0;
-        index = (u16)0;
+        index = (u32)0;
         superview = (UXView*)0;
         subviews = new Array();
         autoresizeMask = (i32)0;
@@ -231,7 +231,7 @@ class UXView : UXResponder
 
     // Attach to an OBJECT that ALREADY exists — the .rsc path.  The resource
     // supplied the type, the frame, the flags and the state; we supply behaviour.
-    void adoptObject(UXViewTree* t, u16 i)
+    void adoptObject(UXViewTree* t, u32 i)
         {
         owner = t;
         index = i;
@@ -510,7 +510,7 @@ class UXView : UXResponder
         if (!attached)
             {
             owner = (UXViewTree*)0;
-            index = (u16)0;
+            index = (u32)0;
             }
         else if ((i32)was.w != w || (i32)was.h != h)
             {
@@ -1276,12 +1276,12 @@ UXRect ux_view_dirty(UXRect abs)
 i32 ux_surface_userdraw(pointer tree, i32 obj, pointer ud)
     {
     UXViewTree* vt = (UXViewTree*)ud;
-    UXView* v = (UXView* ?)vt.viewAt((u16)obj);
+    UXView* v = (UXView* ?)vt.viewAt((u32)obj);
     if (v == (UXView*)0)
         {
         return (i32)0;
         }
-    UXRect abs = vt.absoluteFrame((u16)obj);
+    UXRect abs = vt.absoluteFrame((u32)obj);
     UXGraphics* g = gDriver.beginViewDraw((i32)abs.x, (i32)abs.y, (i32)abs.w, (i32)abs.h);
     v.drawRect(g, ux_view_dirty(abs));
     gDriver.endViewDraw();
@@ -1294,7 +1294,7 @@ void ux_draw_node_surface(UXViewTree* vt, i32 node, i32 w, i32 h)
         {
         return;
         }
-    UXRect abs = vt.absoluteFrame((u16)node);
+    UXRect abs = vt.absoluteFrame((u32)node);
     gDriver.setDrawOffset((i32)abs.x, (i32)abs.y);
     gDriver.treeSetUserDraw((pointer)&ux_surface_userdraw, (pointer)vt);
     gDriver.treeDraw((pointer)vt.objects(), node, (i32)0, (i32)0, w, h);

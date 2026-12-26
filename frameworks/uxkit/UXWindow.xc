@@ -56,7 +56,7 @@ i32 ux_userdraw(pointer tree, i32 obj, pointer ud)
         }
 
     UXViewTree* vt = w.tree;
-    UXView* v = (UXView* ?)vt.viewAt((u16)obj);
+    UXView* v = (UXView* ?)vt.viewAt((u32)obj);
     if (v == (UXView*)0)
         {
         return (i32)0;
@@ -72,7 +72,7 @@ i32 ux_userdraw(pointer tree, i32 obj, pointer ud)
         return (i32)0;
         }
 
-    UXRect abs = vt.absoluteFrame((u16)obj);
+    UXRect abs = vt.absoluteFrame((u32)obj);
 
     // The VDI would clip our drawing anyway — but it cannot stop us DOING it.  A view
     // outside the damage rect is skipped before drawRect runs at all, which is the
@@ -346,7 +346,7 @@ class UXWindow : UXResponder
         tree = vt;
         tree.displayPass = &self.display;                 // as init does for its own tree
         resizesContent = false;                           // the resource decided its own size
-        contentView = (UXView* ?)vt.viewAt((u16)0);       // the resource's root
+        contentView = (UXView* ?)vt.viewAt((u32)0);       // the resource's root
         if (contentView != (UXView*)0)
             {
             contentView.setNextResponder(self);
@@ -433,7 +433,7 @@ class UXWindow : UXResponder
 
     // Find a view by its object index — how an app reaches a control the rsc made.
     // Rocks' symbolic export means this reads as views[MAIN_OK], not views[3].
-    UXView* viewAt(u16 i)
+    UXView* viewAt(u32 i)
         { return (UXView* ?)tree.viewAt(i);
         }
 
@@ -454,7 +454,7 @@ class UXWindow : UXResponder
     // non-scrolling window pays one syscall-free read and behaves exactly as before.
     void layoutFor(i32 wx, i32 wy, i32 ww, i32 wh)
         {
-        UXRect f = tree.frameOf((u16)0);
+        UXRect f = tree.frameOf((u32)0);
         i16 nx = (i16)(wx - gDriver.windowScrollX(handle));
         i16 ny = (i16)(wy - gDriver.windowScrollY(handle));
         i16 nw = f.w;
@@ -468,7 +468,7 @@ class UXWindow : UXResponder
             nw = (i16)ww;
             nh = contentH > (i16)0 ? contentH : (i16)wh;
             }
-        tree.setFrameOf((u16)0, UXGeom.make(nx, ny, nw, nh));
+        tree.setFrameOf((u32)0, UXGeom.make(nx, ny, nw, nh));
 
         // Springs & struts.  Where the neutral layer owns layout (GEM/Win32) this reflows everything.
         // On AppKit the native NSView masks already track the CONTROLS — but nothing tracks a
@@ -1318,7 +1318,7 @@ class UXWindow : UXResponder
         // the views in tree order: the content view's subviews, each followed by its own, as they are now
         // (a view removed from the window is not among them, though its slot in the tree's table stays)
         Array* order = new Array();
-        if (contentView != (UXView*)0 && (contentView.subviews.count() > (u16)0 || tree.length() <= (u16)1))
+        if (contentView != (UXView*)0 && (contentView.subviews.count() > (u16)0 || tree.length() <= (u32)1))
             {
             UXWindow.keyOrder(contentView, order);
             }
@@ -1326,7 +1326,7 @@ class UXWindow : UXResponder
             {
             // a tree from a resource, whose views are bound to its objects without superviews: its
             // objects' order, which is its tree order
-            for (u16 i = (u16)0; i < tree.length(); i = i + (u16)1)
+            for (u32 i = (u32)0; i < tree.length(); i = i + (u32)1)
                 {
                 Object* o = tree.viewAt(i);
                 if (o != (Object*)0)
@@ -1495,7 +1495,7 @@ class UXWindow : UXResponder
             {
             // the outermost scroll view between the hit and where this pass started
             UXView* outer = (UXView*)0;
-            UXView* v = (UXView* ?)tree.viewAt((u16)hit);
+            UXView* v = (UXView* ?)tree.viewAt((u32)hit);
             while (v != (UXView*)0 && (i32)v.index != start)
                 {
                 if (v.hitScrollDoc() >= (i32)0)
@@ -1519,7 +1519,7 @@ class UXWindow : UXResponder
                 continue;
                 }
             // treeHitTest measures from the start node's parent, as if that sat at the origin
-            UXView* dv = (UXView* ?)tree.viewAt((u16)outer.hitScrollDoc());
+            UXView* dv = (UXView* ?)tree.viewAt((u32)outer.hitScrollDoc());
             UXRect pa = dv != (UXView*)0 && dv.superview != (UXView*)0 ? dv.superview.absoluteFrame() : UXGeom.zero();
             i32 again = gDriver.treeHitTest(tree.objects(), outer.hitScrollDoc(), (i32)e.x - (i32)pa.x, (i32)e.y + off - (i32)pa.y);
             e.y = (i16)((i32)e.y + off);
@@ -1544,7 +1544,7 @@ class UXWindow : UXResponder
         e.x = (i16)x;
         e.y = (i16)y;
         i32 hit = self.hitScrolled(e);
-        UXView* v = hit >= (i32)0 ? (UXView* ?)tree.viewAt((u16)hit) : (UXView*)0;
+        UXView* v = hit >= (i32)0 ? (UXView* ?)tree.viewAt((u32)hit) : (UXView*)0;
         while (v != (UXView*)0)
             {
             UXRect af = v.absoluteFrame();
@@ -1686,7 +1686,7 @@ class UXWindow : UXResponder
             {
             return;
             }
-        Object* o = tree.viewAt((u16)hit);
+        Object* o = tree.viewAt((u32)hit);
         UXView* v = (UXView* ?)o;
         if (v == (UXView*)0)
             {
@@ -1798,7 +1798,7 @@ class UXWindow : UXResponder
             {
             return;
             }
-        UXView* v = (UXView* ?)tree.viewAt((u16)hit);
+        UXView* v = (UXView* ?)tree.viewAt((u32)hit);
         if (v == (UXView*)0)
             {
             return;
@@ -1813,7 +1813,7 @@ class UXWindow : UXResponder
             {
             return;
             }
-        UXView* v = (UXView* ?)tree.viewAt((u16)hit);
+        UXView* v = (UXView* ?)tree.viewAt((u32)hit);
         if (v != (UXView*)0)
             {
             v.magnify(e);
@@ -1824,7 +1824,7 @@ class UXWindow : UXResponder
     void dispatchMouseMoved(UXEvent* e)
         {
         i32 hit = self.hitScrolled(e);
-        UXView* v = hit >= (i32)0 ? (UXView* ?)tree.viewAt((u16)hit) : (UXView*)0;
+        UXView* v = hit >= (i32)0 ? (UXView* ?)tree.viewAt((u32)hit) : (UXView*)0;
         if (hoverView != (UXView*)0 && hoverView != v)
             {
             UXView* was = hoverView;
@@ -1859,7 +1859,7 @@ class UXWindow : UXResponder
             {
             return;
             }
-        UXView* v = (UXView* ?)tree.viewAt((u16)hit);
+        UXView* v = (UXView* ?)tree.viewAt((u32)hit);
         if (v == (UXView*)0)
             {
             return;

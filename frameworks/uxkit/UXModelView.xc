@@ -249,7 +249,7 @@ class UXModelView : UXGLView
             {
             v = v.superview;
             }
-        return (Object*)v == owner.viewAt((u16)0);
+        return (Object*)v == owner.viewAt((u32)0);
         }
     void changed(void)
         {

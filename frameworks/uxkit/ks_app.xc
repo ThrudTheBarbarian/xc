@@ -2902,7 +2902,7 @@ class KSVectorBoard : UXView
             {
             // The selection as an outcome — on Win32 the click that made it never reached the
             // toolkit, so this is what the recording holds.  realizeTree pushes it into the control.
-            UXTableView* tv = (UXTableView* ?)recWin.tree.viewAt((u16)e.a);
+            UXTableView* tv = (UXTableView* ?)recWin.tree.viewAt((u32)e.a);
             if (tv != (UXTableView*)0)
                 {
                 tv.deselectAllRows();
@@ -2924,7 +2924,7 @@ class KSVectorBoard : UXView
             {
             // Put the typed text back.  setText updates the buffer AND the native control on the next
             // realize (SetWindowTextA / ux_ak_update_field), which is what makes it visible.
-            UXTextField* tf = (UXTextField* ?)recWin.tree.viewAt((u16)e.a);
+            UXTextField* tf = (UXTextField* ?)recWin.tree.viewAt((u32)e.a);
             String* tp = (String* ?)e.data;
             if (tf != (UXTextField*)0 && tp != (String*)0)
                 {
@@ -2935,7 +2935,7 @@ class KSVectorBoard : UXView
             {
             // Put the view back where the recording left it.  The drag that scrolled it was modal
             // and unrecordable; this is its outcome, replayed directly onto the view it names.
-            UXScrollView* sv = (UXScrollView* ?)recWin.tree.viewAt((u16)e.a);
+            UXScrollView* sv = (UXScrollView* ?)recWin.tree.viewAt((u32)e.a);
             if (sv != (UXScrollView*)0)
                 {
                 sv.scrollTo((i16)e.b);

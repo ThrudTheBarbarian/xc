@@ -59,10 +59,10 @@ struct W32Node
     i16 selectable;
     i16 editable;
     pointer spec;
-    i16 next;
-    i16 head;
-    i16 tail;
-    i16 parent;
+    i32 next;
+    i32 head;
+    i32 tail;
+    i32 parent;
     pointer ctrl; // the native child HWND realizeTree created for this node (0 = none / custom-drawn)
     pointer peer; // the neutral widget (UXCheckbox/UXRadioButton), for reading toggle state
     } struct W32Tree
@@ -7330,10 +7330,10 @@ class UXWin32Driver : Object<UXViewDriver>
         n.selectable = (i16)0;
         n.editable = (i16)0;
         n.spec = (pointer)0;
-        n.next = (i16)-1;
-        n.head = (i16)-1;
-        n.tail = (i16)-1;
-        n.parent = (i16)-1;
+        n.next = (i32)-1;
+        n.head = (i32)-1;
+        n.tail = (i32)-1;
+        n.parent = (i32)-1;
         // EVERY field, explicitly: the first 16 nodes ride the calloc, but a
         // grown tree's tail is raw realloc memory — a garbage non-null ctrl
         // here made realizeTree MoveWindow a bogus handle instead of creating
@@ -7346,43 +7346,43 @@ class UXWin32Driver : Object<UXViewDriver>
     void structAddChild(pointer h, i32 parent, i32 child)
         {
         W32Node* t = ((W32Tree*)h).nodes;
-        t[child].parent = (i16)parent;
-        t[child].next = (i16)-1;
-        if (t[parent].head == (i16)-1)
+        t[child].parent = parent;
+        t[child].next = (i32)-1;
+        if (t[parent].head == (i32)-1)
             {
-            t[parent].head = (i16)child;
+            t[parent].head = child;
             }
         else
             {
-            t[t[parent].tail].next = (i16)child;
+            t[t[parent].tail].next = child;
             }
-        t[parent].tail = (i16)child;
+        t[parent].tail = child;
         }
     void structRemoveChild(pointer h, i32 parent, i32 child)
         {
         W32Node* t = ((W32Tree*)h).nodes;
-        i16 c = t[parent].head;
-        if (c == (i16)child)
+        i32 c = t[parent].head;
+        if (c == child)
             {
             t[parent].head = t[child].next;
             }
         else
             {
-            while (c != (i16)-1 && t[c].next != (i16)child)
+            while (c != (i32)-1 && t[c].next != child)
                 {
                 c = t[c].next;
                 }
-            if (c != (i16)-1)
+            if (c != (i32)-1)
                 {
                 t[c].next = t[child].next;
                 }
             }
-        if (t[parent].tail == (i16)child)
+        if (t[parent].tail == child)
             {
             t[parent].tail = c;
             }
-        t[child].next = (i16)-1;
-        t[child].parent = (i16)-1;
+        t[child].next = (i32)-1;
+        t[child].parent = (i32)-1;
         self.pushHiddenSubtree(h, child); // it is off the tree; take it off screen
         }
     // no OF_LASTOB needed
@@ -7576,7 +7576,7 @@ class UXWin32Driver : Object<UXViewDriver>
                 {
                 return (i32)0;
                 }
-            if (t[cur].parent < (i16)0)
+            if (t[cur].parent < (i32)0)
                 {
                 return (i32)1;
                 }
@@ -7753,8 +7753,8 @@ class UXWin32Driver : Object<UXViewDriver>
         W32Node* t = ((W32Tree*)h).nodes;
         i32 ax = (i32)t[i].x;
         i32 ay = (i32)t[i].y;
-        i16 p = t[i].parent;
-        while (p >= (i16)0)
+        i32 p = t[i].parent;
+        while (p >= (i32)0)
             {
             ax = ax + (i32)t[p].x;
             ay = ay + (i32)t[p].y;
@@ -7777,8 +7777,8 @@ class UXWin32Driver : Object<UXViewDriver>
         i32 ay = oy + (i32)t[i].y;
         i32 inside = (px >= ax && px < ax + (i32)t[i].w && py >= ay && py < ay + (i32)t[i].h) ? (i32)1 : (i32)0;
         i32 best = inside != (i32)0 ? i : (i32)-1; // this node, if hit
-        i16 c = t[i].head;                         // a child hit wins (deeper)
-        while (c >= (i16)0)
+        i32 c = t[i].head;                         // a child hit wins (deeper)
+        while (c >= (i32)0)
             {
             i32 hc = self.hitOne(t, (i32)c, ax, ay, px, py);
             if (hc >= (i32)0)
@@ -7808,8 +7808,8 @@ class UXWin32Driver : Object<UXViewDriver>
     // as its own native control — an overlapping UXScroll32 would cover the tree and steal its clicks.
     i32 isUnderTable(W32Tree* t, i32 i)
         {
-        i16 p = t.nodes[i].parent;
-        while (p >= (i16)0)
+        i32 p = t.nodes[i].parent;
+        while (p >= (i32)0)
             {
             if (t.nodes[p].kind == (i32)UXKindTable)
                 {
@@ -8331,7 +8331,7 @@ class UXWin32Driver : Object<UXViewDriver>
     // The browser has no cid:, so the page's parts go in as data: addresses first.
     void htmlViewLoad(i32 handle, i32 node, u8* html, i32 nbytes)
         {
-        if (handle <= (i32)0 || handle >= (i32)64 || gW32TreeOf[handle] == (pointer)0)
+        if (handle <= (i32)0 || handle >= (i32)64 || node < (i32)0 || node >= (i32)4096 || gW32TreeOf[handle] == (pointer)0)
             {
             return;
             }
@@ -8353,7 +8353,9 @@ class UXWin32Driver : Object<UXViewDriver>
             {
             gW32TreeOf[handle] = tree;
             }
-        for (i32 i = (i32)0; i < t.count; i = i + (i32)1)
+        // a window's native controls have 4096 places (the tables here are handle * 4096 + node): a view past
+        // them has no control, rather than one in the next window's places
+        for (i32 i = (i32)0; i < t.count && i < (i32)4096; i = i + (i32)1)
             {
             i32 k = t.nodes[i].kind;
             i32 ax = (i32)0;
@@ -9257,38 +9259,10 @@ class UXWin32Driver : Object<UXViewDriver>
         if ((k == (i32)UXKindView || k == (i32)UXKindShield || k == (i32)UXKindGLView || k == (i32)UXKindSurface) && gW32UserFn != (pointer)0)
             {
             // A view's drawing stays INSIDE ITS FRAME, as an NSView's does.
-            if (gW32SaveDC == (pointer)0)
-                {
-                pointer gdi = LoadLibraryA("gdi32.dll");
-                if (gdi != (pointer)0)
-                    {
-                    gW32SaveDC = GetProcAddress(gdi, (u8*)"SaveDC");
-                    gW32RestoreDC = GetProcAddress(gdi, (u8*)"RestoreDC");
-                    gW32IntersectClip = GetProcAddress(gdi, (u8*)"IntersectClipRect");
-                    }
-                }
-            i32 saved = (i32)0;
-            if (gW32SaveDC != (pointer)0 && gW32RestoreDC != (pointer)0 && gW32IntersectClip != (pointer)0 && gW32CurHdc != (pointer)0)
-                {
-                i32 vx = (i32)0;
-                i32 vy = (i32)0;
-                i32 vw = (i32)0;
-                i32 vh = (i32)0;
-                self.structAbsFrame((pointer)t, i, &vx, &vy, &vw, &vh);
-                vx = vx - gW32DrawOX;
-                vy = vy - gW32DrawOY;
-                W32SaveDCFn* sd = (W32SaveDCFn*)gW32SaveDC;
-                saved = sd(gW32CurHdc);
-                W32IntersectClipFn* ic = (W32IntersectClipFn*)gW32IntersectClip;
-                ic(gW32CurHdc, vx, vy, vx + vw, vy + vh);
-                }
+            i32 saved = self.clipToNode(t, i);
             UXUserDrawFn* f = (UXUserDrawFn*)gW32UserFn;
             f((pointer)t.nodes, i, gW32UserUd);
-            if (saved != (i32)0)
-                {
-                W32RestoreDCFn* rd = (W32RestoreDCFn*)gW32RestoreDC;
-                rd(gW32CurHdc, saved);
-                }
+            self.unclip(saved);
             }
         else if (k == (i32)UXKindButton && t.nodes[i].ctrl != (pointer)0)
             {
@@ -9429,11 +9403,52 @@ class UXWin32Driver : Object<UXViewDriver>
         }
     void drawChildren(W32Tree* t, i32 i)
         {
-        i16 c = t.nodes[i].head;
-        while (c >= (i16)0)
+        // A clipping view (setClipsOf) keeps its whole subtree inside its frame, as on the other platforms.
+        i32 saved = t.nodes[i].clips != (i16)0 ? self.clipToNode(t, i) : (i32)0;
+        i32 c = t.nodes[i].head;
+        while (c >= (i32)0)
             {
             self.drawOne(t, (i32)c);
             c = t.nodes[c].next;
+            }
+        self.unclip(saved);
+        }
+    // Narrow the paint in flight to node i's frame; the saved state for unclip (0: nothing to undo).
+    i32 clipToNode(W32Tree* t, i32 i)
+        {
+        if (gW32SaveDC == (pointer)0)
+            {
+            pointer gdi = LoadLibraryA("gdi32.dll");
+            if (gdi != (pointer)0)
+                {
+                gW32SaveDC = GetProcAddress(gdi, (u8*)"SaveDC");
+                gW32RestoreDC = GetProcAddress(gdi, (u8*)"RestoreDC");
+                gW32IntersectClip = GetProcAddress(gdi, (u8*)"IntersectClipRect");
+                }
+            }
+        if (gW32SaveDC == (pointer)0 || gW32RestoreDC == (pointer)0 || gW32IntersectClip == (pointer)0 || gW32CurHdc == (pointer)0)
+            {
+            return (i32)0;
+            }
+        i32 vx = (i32)0;
+        i32 vy = (i32)0;
+        i32 vw = (i32)0;
+        i32 vh = (i32)0;
+        self.structAbsFrame((pointer)t, i, &vx, &vy, &vw, &vh);
+        vx = vx - gW32DrawOX;
+        vy = vy - gW32DrawOY;
+        W32SaveDCFn* sd = (W32SaveDCFn*)gW32SaveDC;
+        i32 saved = sd(gW32CurHdc);
+        W32IntersectClipFn* ic = (W32IntersectClipFn*)gW32IntersectClip;
+        ic(gW32CurHdc, vx, vy, vx + vw, vy + vh);
+        return saved;
+        }
+    void unclip(i32 saved)
+        {
+        if (saved != (i32)0)
+            {
+            W32RestoreDCFn* rd = (W32RestoreDCFn*)gW32RestoreDC;
+            rd(gW32CurHdc, saved);
             }
         }
     void treeDraw(pointer tree, i32 start, i32 clx, i32 cly, i32 clw, i32 clh)

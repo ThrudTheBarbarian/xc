@@ -218,7 +218,7 @@ class UXRscGem
             // id; space 2 owner.
             Object* srcObj = (Object*)0;
             if (ss == (i32)0)
-                { srcObj = (Object* ?)vt.viewAt((u16)sb);
+                { srcObj = (Object* ?)vt.viewAt((u32)sb);
                 }
             else if (ss == (i32)1)
                 {
@@ -238,7 +238,7 @@ class UXRscGem
             // Resolve dst (ds,da,db) to an Object* the same way.
             Object* dstObj = (Object*)0;
             if (ds == (i32)0)
-                { dstObj = (Object* ?)vt.viewAt((u16)db);
+                { dstObj = (Object* ?)vt.viewAt((u32)db);
                 }
             else if (ds == (i32)1)
                 {

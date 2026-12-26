@@ -501,7 +501,7 @@ class UXApplication : UXResponder
 
     // A view was hidden or disabled (gUXKeyViewGoneFn): the window whose tree it is in moves its
     // keyboard on if the keyboard was there.
-    void keyViewGone(UXViewTree* t, u16 index)
+    void keyViewGone(UXViewTree* t, u32 index)
         {
         for (u32 i = (u32)0; i < windows.count(); i = i + (u32)1)
             {
@@ -515,7 +515,7 @@ class UXApplication : UXResponder
         }
 
     // The keyboard on from a view (a native text view's Tab), in the window whose tree it is in.
-    void moveFocusFrom(UXViewTree* t, u16 index, bool forward)
+    void moveFocusFrom(UXViewTree* t, u32 index, bool forward)
         {
         for (u32 i = (u32)0; i < windows.count(); i = i + (u32)1)
             {

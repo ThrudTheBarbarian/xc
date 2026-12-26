@@ -36,7 +36,7 @@ class Controller : Object<UXApplicationDelegate>
 
         // What did the resource actually give us?
         u16 buttons = (u16)0;
-        for (u16 i = (u16)0; i < vt.length(); i++)
+        for (u32 i = (u32)0; i < vt.length(); i++)
             {
             u16 ty = (u16)(((OBJECT*)vt.objects())[i].ob_type & (u16)$00FF);
             if (ty == (u16)G_BUTTON)
@@ -55,7 +55,7 @@ class Controller : Object<UXApplicationDelegate>
 
         // Wire behaviour onto a control the RESOURCE created.  The view already
         // exists — the rsc made it — we are only giving it something to do.
-        for (u16 i = (u16)0; i < vt.length(); i++)
+        for (u32 i = (u32)0; i < vt.length(); i++)
             {
             u16 ty = (u16)(((OBJECT*)vt.objects())[i].ob_type & (u16)$00FF);
             if (ty != (u16)G_BUTTON)
@@ -73,7 +73,7 @@ class Controller : Object<UXApplicationDelegate>
 
         // Click the first button, through the real path: objc_find -> view ->
         // responder chain -> target/action.
-        for (u16 i = (u16)0; i < vt.length(); i++)
+        for (u32 i = (u32)0; i < vt.length(); i++)
             {
             if ((u16)(((OBJECT*)vt.objects())[i].ob_type & (u16)$00FF) != (u16)G_BUTTON)
                 {

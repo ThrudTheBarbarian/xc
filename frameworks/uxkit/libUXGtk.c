@@ -38,6 +38,9 @@ static void uxgtk_size_request(GtkWidget* w, int width, int height)
 /* The nodes of one window's tree a native widget can be made for (a designer's window runs to
  * several hundred). */
 #define UXGTK_MAXN 4096
+/* A (window, node) pair that names a place in the tables: every entry point that takes one checks it first, so
+ * a view past a window's places (a long received page makes tens of thousands) reaches no other window's. */
+#define UX_NODE_OK(h, n) ((h) >= 0 && (h) < UXGTK_MAXW && (n) >= 0 && (n) < UXGTK_MAXN)
 
 typedef void (*ux_content_fn)(int handle, int wx, int wy, int ww, int wh, void* ud);
 typedef void (*ux_fire_fn)(int handle, int node);
@@ -1280,8 +1283,8 @@ static gboolean gl_render_cb(GtkGLArea* a, GdkGLContext* ctx, gpointer ud)
     {
     (void)ctx;
     int key = GPOINTER_TO_INT(ud);
-    int handle = key >> 8, node = key & 255;
-    GlClamp* c = (handle >= 0 && handle < UXGTK_MAXW) ? &gClamp[handle][node] : NULL;
+    int handle = key >> 16, node = key & 0xFFFF; /* (handle << 16) | node: node < UXGTK_MAXN */
+    GlClamp* c = UX_NODE_OK(handle, node) ? &gClamp[handle][node] : NULL;
     gl_getintfn gi = (gl_getintfn)gl_entry("glGetIntegerv");
     int bound = 0;
     if (gi)
@@ -1340,6 +1343,7 @@ int ux_gtk_gl_drawable(int handle, int node, int* pw, int* ph)
 /* The last frame, read out of our framebuffer (which keeps it), top row first, as 0xAARRGGBB. */
 int ux_gtk_gl_read(int handle, int node, unsigned* out, int pw, int ph)
     {
+    if (!UX_NODE_OK(handle, node)) return 0;
     if (!ux_gtk_gl_make_current(handle, node))
         return 0;
     GlClamp* c = &gClamp[handle][node];
@@ -1421,7 +1425,7 @@ void ux_gtk_make_gl(int handle, int node, int x, int y, int w, int h, int hidden
             gtk_gl_area_set_allowed_apis(GTK_GL_AREA(gl), GDK_GL_API_GLES);
             gtk_gl_area_set_required_version(GTK_GL_AREA(gl), 3, 0);
             }
-        g_signal_connect(gl, "render", G_CALLBACK(gl_render_cb), GINT_TO_POINTER((handle << 8) | node));
+        g_signal_connect(gl, "render", G_CALLBACK(gl_render_cb), GINT_TO_POINTER((handle << 16) | node));
         /* BELOW the cairo drawing area, so the toolkit's 2D lands over the map. */
         gtk_widget_insert_before(gl, GTK_WIDGET(gFix[handle]), gArea[handle]);
         gtk_fixed_move(gFix[handle], gl, x, y);
@@ -1587,6 +1591,7 @@ static void* gl_entry(const char* name)
  * allocation and not from anything the app could guess at. */
 void ux_gtk_gl_viewport(int handle, int node)
     {
+    if (!UX_NODE_OK(handle, node)) return;
     if (!ux_gtk_gl_make_current(handle, node))
         return;
     typedef void (*vpfn)(int, int, int, int);
@@ -2602,6 +2607,7 @@ static int nOf(GtkWidget* w)
 
 int ux_gtk_has_control(int handle, int node)
     {
+    if (!UX_NODE_OK(handle, node)) return 0;
     return gCtl[handle][node] != NULL;
     }
 
@@ -2870,6 +2876,7 @@ int ux_gtk_test_acc_said(char* out, int cap)
     }
 void ux_gtk_set_control_frame(int handle, int node, int x, int y, int w, int h)
     {
+    if (!UX_NODE_OK(handle, node)) return;
     GtkWidget* c = gCtl[handle][node];
     if (!c)
         return;
@@ -2882,11 +2889,13 @@ void ux_gtk_set_control_frame(int handle, int node, int x, int y, int w, int h)
     }
 void ux_gtk_set_control_enabled(int handle, int node, int on)
     {
+    if (!UX_NODE_OK(handle, node)) return;
     if (gCtl[handle][node])
         gtk_widget_set_sensitive(gCtl[handle][node], on != 0);
     }
 void ux_gtk_set_control_hidden(int handle, int node, int on)
     {
+    if (!UX_NODE_OK(handle, node)) return;
     if (gCtl[handle][node])
         gtk_widget_set_visible(gCtl[handle][node], on == 0);
     }
@@ -2931,6 +2940,7 @@ void ux_gtk_make_scroll(int handle, int node, int x, int y, int w, int h, int co
 /* the page changed (its height, its place): resize the document and repaint it */
 void ux_gtk_scroll_reload(int handle, int node, int w, int h, int contentH, int docX, int docY)
     {
+    if (!UX_NODE_OK(handle, node)) return;
     GtkScrollRec* r = &gScroll[handle][node];
     if (!r->area)
         return;
@@ -2941,6 +2951,7 @@ void ux_gtk_scroll_reload(int handle, int node, int w, int h, int contentH, int 
     }
 void ux_gtk_scroll_set(int handle, int node, int px)
     {
+    if (!UX_NODE_OK(handle, node)) return;
     GtkWidget* sw = gCtl[handle][node];
     if (!sw || !GTK_IS_SCROLLED_WINDOW(sw))
         return;
@@ -2950,6 +2961,7 @@ void ux_gtk_scroll_set(int handle, int node, int px)
     }
 int ux_gtk_scroll_get(int handle, int node)
     {
+    if (!UX_NODE_OK(handle, node)) return 0;
     GtkWidget* sw = gCtl[handle][node];
     if (!sw || !GTK_IS_SCROLLED_WINDOW(sw))
         return 0;
@@ -2960,6 +2972,7 @@ int ux_gtk_scroll_get(int handle, int node)
  * radius 0 and rgb < 0 drop both. */
 void ux_gtk_scroll_style(int handle, int node, int radius, int rgb)
     {
+    if (!UX_NODE_OK(handle, node)) return;
     GtkWidget* sw = gCtl[handle][node];
     if (!sw || !GTK_IS_SCROLLED_WINDOW(sw))
         return;
@@ -2984,6 +2997,7 @@ void ux_gtk_scroll_style(int handle, int node, int radius, int rgb)
 /* A native control inside a scroll view goes into its document, so it scrolls and clips with it. */
 void ux_gtk_reparent_to_scroll(int handle, int node, int scrollNode, int ax, int ay)
     {
+    if (!UX_NODE_OK(handle, node)) return;
     GtkWidget* c = gCtl[handle][node];
     GtkScrollRec* r = &gScroll[handle][scrollNode];
     if (!c || !r->doc)
@@ -3048,10 +3062,12 @@ void ux_gtk_test_click_at(int handle, int x, int y)
 /* Test: a scroll container's document (its drawing area), to read back what it painted. */
 int ux_gtk_test_scroll_native(int handle, int node)
     {
+    if (!UX_NODE_OK(handle, node)) return 0;
     return gScroll[handle][node].area && gCtl[handle][node] && GTK_IS_SCROLLED_WINDOW(gCtl[handle][node]) ? 1 : 0;
     }
 int ux_gtk_test_in_scroll_doc(int handle, int node, int scrollNode)
     {
+    if (!UX_NODE_OK(handle, node)) return 0;
     GtkWidget* c = gCtl[handle][node];
     return c && gScroll[handle][scrollNode].doc && gtk_widget_get_parent(c) == gScroll[handle][scrollNode].doc ? 1 : 0;
     }
@@ -3063,12 +3079,14 @@ static void clicked_cb(GtkButton* b, gpointer ud)
     }
 void ux_gtk_make_button(int handle, int node, int x, int y, int w, int h, const char* title)
     {
+    if (!UX_NODE_OK(handle, node)) return;
     GtkWidget* b = gtk_button_new_with_label(title);
     g_signal_connect(b, "clicked", G_CALLBACK(clicked_cb), NULL);
     park(handle, node, b, x, y, w, h);
     }
 void ux_gtk_make_label(int handle, int node, int x, int y, int w, int h, const char* text)
     {
+    if (!UX_NODE_OK(handle, node)) return;
     GtkWidget* l = gtk_label_new(text);
     gtk_label_set_xalign(GTK_LABEL(l), 0.0f);
     gtk_label_set_yalign(GTK_LABEL(l), 0.0f); /* the text at the top of its frame, as on every backend */
@@ -3120,6 +3138,7 @@ void ux_gtk_make_radio(int handle, int node, int x, int y, int w, int h, const c
  * signal and the group's exclusion run as for a person). */
 int ux_gtk_test_toggle(int handle, int node)
     {
+    if (!UX_NODE_OK(handle, node)) return 0;
     GtkWidget* c = gCtl[handle][node];
     if (!c || !GTK_IS_CHECK_BUTTON(c))
         return 0;
@@ -3133,17 +3152,20 @@ int ux_gtk_test_toggle(int handle, int node)
 /* For a gate: is the native control at (handle, node) sensitive (enabled), as GTK sees it? */
 int ux_gtk_test_sensitive(int handle, int node)
     {
+    if (!UX_NODE_OK(handle, node)) return 0;
     GtkWidget* c = gCtl[handle][node];
     return c ? (gtk_widget_is_sensitive(c) ? 1 : 0) : -1;
     }
 void ux_gtk_test_activate_toggle(int handle, int node)
     {
+    if (!UX_NODE_OK(handle, node)) return;
     GtkWidget* c = gCtl[handle][node];
     if (c && GTK_IS_CHECK_BUTTON(c))
         gtk_check_button_set_active(GTK_CHECK_BUTTON(c), TRUE);
     }
 void ux_gtk_set_check(int handle, int node, int on)
     {
+    if (!UX_NODE_OK(handle, node)) return;
     GtkWidget* c = gCtl[handle][node];
     gValueMute = 1;
     if (GTK_IS_CHECK_BUTTON(c) && gtk_check_button_get_active(GTK_CHECK_BUTTON(c)) != (on != 0))
@@ -3168,6 +3190,7 @@ void ux_gtk_make_slider(int handle, int node, int x, int y, int w, int h,
     }
 void ux_gtk_set_slider_value(int handle, int node, int val)
     {
+    if (!UX_NODE_OK(handle, node)) return;
     GtkWidget* c = gCtl[handle][node];
     gValueMute = 1;
     if (GTK_IS_RANGE(c) && (int)(gtk_range_get_value(GTK_RANGE(c)) + 0.5) != val)
@@ -3225,6 +3248,7 @@ void ux_gtk_make_stepper(int handle, int node, int x, int y, int w, int h,
     }
 void ux_gtk_set_stepper_value(int handle, int node, int val)
     {
+    if (!UX_NODE_OK(handle, node)) return;
     UXGtkStep* s = stepOf(gCtl[handle][node]);
     if (s)
         s->val = val;
@@ -3232,6 +3256,7 @@ void ux_gtk_set_stepper_value(int handle, int node, int val)
 
 void ux_gtk_make_progress(int handle, int node, int x, int y, int w, int h, int mille)
     {
+    if (!UX_NODE_OK(handle, node)) return;
     GtkWidget* p = gtk_progress_bar_new();
     gtk_progress_bar_set_fraction(GTK_PROGRESS_BAR(p), mille / 1000.0);
     /* the trough (Adwaita's is a 4px line) in the middle of the frame, not at its top */
@@ -3245,6 +3270,7 @@ void ux_gtk_make_progress(int handle, int node, int x, int y, int w, int h, int 
     }
 void ux_gtk_set_progress(int handle, int node, int mille, int indeterminate)
     {
+    if (!UX_NODE_OK(handle, node)) return;
     GtkWidget* c = gCtl[handle][node];
     if (GTK_IS_PROGRESS_BAR(c))
         gtk_progress_bar_set_fraction(GTK_PROGRESS_BAR(c), mille / 1000.0);
@@ -3289,6 +3315,7 @@ int ux_gtk_test_popup_count(int handle, int node)
     }
 void ux_gtk_popup_select(int handle, int node, int i)
     {
+    if (!UX_NODE_OK(handle, node)) return;
     GtkWidget* c = gCtl[handle][node];
     gValueMute = 1;
     if (GTK_IS_DROP_DOWN(c) && i >= 0 && (int)gtk_drop_down_get_selected(GTK_DROP_DOWN(c)) != i)
@@ -3327,6 +3354,7 @@ static void seg_fill(GtkWidget* box, int nseg)
     }
 void ux_gtk_make_segmented(int handle, int node, int x, int y, int w, int h, int nseg)
     {
+    if (!UX_NODE_OK(handle, node)) return;
     GtkWidget* box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
     gtk_widget_add_css_class(box, "linked");
     seg_fill(box, nseg);
@@ -3336,6 +3364,7 @@ void ux_gtk_make_segmented(int handle, int node, int x, int y, int w, int h, int
 // them (their labels and the selection follow from the driver).
 void ux_gtk_seg_reset(int handle, int node, int nseg)
     {
+    if (!UX_NODE_OK(handle, node)) return;
     GtkWidget* box = gCtl[handle][node];
     if (!box || !GTK_IS_BOX(box))
         return;
@@ -3356,12 +3385,14 @@ static GtkWidget* seg_nth(int handle, int node, int i)
     }
 void ux_gtk_seg_set_label(int handle, int node, int seg, const char* label)
     {
+    if (!UX_NODE_OK(handle, node)) return;
     GtkWidget* t = seg_nth(handle, node, seg);
     if (t)
         gtk_button_set_label(GTK_BUTTON(t), label);
     }
 void ux_gtk_seg_select(int handle, int node, int seg)
     {
+    if (!UX_NODE_OK(handle, node)) return;
     GtkWidget* t = seg_nth(handle, node, seg);
     gSegMute = 1; /* programmatic selection must not fire */
     if (t)
@@ -3372,6 +3403,7 @@ void ux_gtk_seg_select(int handle, int node, int seg)
  * a progress bar in permille, a drop-down's selection (-9999: none) */
 int ux_gtk_test_native_value(int handle, int node)
     {
+    if (!UX_NODE_OK(handle, node)) return 0;
     GtkWidget* c = gCtl[handle][node];
     if (GTK_IS_CHECK_BUTTON(c))
         return gtk_check_button_get_active(GTK_CHECK_BUTTON(c)) ? 1 : 0;
@@ -3388,6 +3420,7 @@ int ux_gtk_test_native_value(int handle, int node)
 /* the tests' segment tap: the real toggled path, exactly a user's click */
 void ux_gtk_test_seg_click(int handle, int node, int seg)
     {
+    if (!UX_NODE_OK(handle, node)) return;
     GtkWidget* t = seg_nth(handle, node, seg);
     if (t)
         gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(t), TRUE);
@@ -3492,6 +3525,7 @@ static GtkEditable* field_editable(int handle, int node)
     }
 int ux_gtk_field_get_selection(int handle, int node, int* start, int* length)
     {
+    if (!UX_NODE_OK(handle, node)) return 0;
     GtkEditable* e = field_editable(handle, node);
     if (!e)
         return 0;
@@ -3504,6 +3538,7 @@ int ux_gtk_field_get_selection(int handle, int node, int* start, int* length)
     }
 int ux_gtk_field_set_selection(int handle, int node, int start, int length)
     {
+    if (!UX_NODE_OK(handle, node)) return 0;
     GtkEditable* e = field_editable(handle, node);
     if (!e)
         return 0;
@@ -3517,6 +3552,7 @@ int ux_gtk_field_set_selection(int handle, int node, int start, int length)
  * handler is held for both and run once after. */
 int ux_gtk_field_replace_selection(int handle, int node, const char* text)
     {
+    if (!UX_NODE_OK(handle, node)) return 0;
     GtkEditable* e = field_editable(handle, node);
     if (!e)
         return 0;
@@ -3532,6 +3568,7 @@ int ux_gtk_field_replace_selection(int handle, int node, const char* text)
 /* For tests: the caret moved one character left, as the Left key moves it. */
 int ux_gtk_test_field_left(int handle, int node)
     {
+    if (!UX_NODE_OK(handle, node)) return 0;
     GtkEditable* e = field_editable(handle, node);
     if (!e)
         return 0;
@@ -3564,6 +3601,7 @@ void ux_gtk_make_field(int handle, int node, int x, int y, int w, int h,
  * changed, 2 when it already showed it. */
 int ux_gtk_field_set_text(int handle, int node, const char* text)
     {
+    if (!UX_NODE_OK(handle, node)) return 0;
     GtkEditable* e = field_editable(handle, node);
     if (!e)
         return 0;
@@ -4616,6 +4654,7 @@ static void tbl_columns(GtkWidget* cv, void* peer);
    the columns fit; more: they are clipped or scroll sideways), after pending layout. */
 int ux_gtk_test_table_overflow(int handle, int node)
     {
+    if (!UX_NODE_OK(handle, node)) return 0;
     GtkWidget* sw = (handle > 0 && node >= 0) ? gCtl[handle][node] : NULL;
     GtkWidget* cv = sw ? g_object_get_data(G_OBJECT(sw), "ux-view") : NULL;
     if (!cv)
@@ -4646,6 +4685,7 @@ int ux_gtk_test_table_overflow(int handle, int node)
 static GtkColumnView* tbl_view(int handle, int node);
 int ux_gtk_test_table_columns(int handle, int node)
     {
+    if (!UX_NODE_OK(handle, node)) return 0;
     GtkColumnView* cv = tbl_view(handle, node);
     return cv ? (int)g_list_model_get_n_items(gtk_column_view_get_columns(cv)) : -1;
     }
@@ -4683,11 +4723,13 @@ static void tbl_sync_multi(GtkColumnView* cv, void* peer)
 /* For tests: whether the native view lets several rows be selected (-1: none there). */
 int ux_gtk_test_table_multi(int handle, int node)
     {
+    if (!UX_NODE_OK(handle, node)) return 0;
     GtkColumnView* cv = tbl_view(handle, node);
     return cv ? (GTK_IS_MULTI_SELECTION(gtk_column_view_get_model(cv)) ? 1 : 0) : -1;
     }
 void ux_gtk_table_reload(int handle, int node)
     {
+    if (!UX_NODE_OK(handle, node)) return;
     GtkColumnView* cv = tbl_view(handle, node);
     if (!cv)
         return;
@@ -4756,6 +4798,7 @@ static void tbl_columns(GtkWidget* cv, void* peer)
     }
 void ux_gtk_make_table(int handle, int node, int x, int y, int w, int h, void* peer)
     {
+    if (!UX_NODE_OK(handle, node)) return;
     GListStore* store = g_list_store_new(GTK_TYPE_STRING_OBJECT);
     int multi = gTblMulti ? gTblMulti(peer) : 0;
     GtkSelectionModel* sel;
@@ -4786,6 +4829,7 @@ void ux_gtk_make_table(int handle, int node, int x, int y, int w, int h, void* p
 /* The app's selection, pushed into the view (muted: it is not the user's, so not echoed back). */
 void ux_gtk_table_select(int handle, int node, int* rows, int n)
     {
+    if (!UX_NODE_OK(handle, node)) return;
     GtkColumnView* cv = tbl_view(handle, node);
     if (!cv)
         return;
@@ -4799,16 +4843,19 @@ void ux_gtk_table_select(int handle, int node, int* rows, int n)
 /* Tests: the view's row count, a bound cell's text, and a USER's selection of a row. */
 int ux_gtk_test_table_rows(int handle, int node)
     {
+    if (!UX_NODE_OK(handle, node)) return 0;
     GtkColumnView* cv = tbl_view(handle, node);
     return cv ? (int)g_list_model_get_n_items(G_LIST_MODEL(gtk_column_view_get_model(cv))) : -1;
     }
 int ux_gtk_test_table_selected(int handle, int node, int row)
     {
+    if (!UX_NODE_OK(handle, node)) return 0;
     GtkColumnView* cv = tbl_view(handle, node);
     return cv ? gtk_selection_model_is_selected(gtk_column_view_get_model(cv), (guint)row) : -1;
     }
 void ux_gtk_test_table_user_select(int handle, int node, int row)
     {
+    if (!UX_NODE_OK(handle, node)) return;
     GtkColumnView* cv = tbl_view(handle, node);
     if (cv)
         gtk_selection_model_select_item(gtk_column_view_get_model(cv), (guint)row, TRUE); /* as a click does */
@@ -4816,6 +4863,7 @@ void ux_gtk_test_table_user_select(int handle, int node, int row)
 /* The text the view's cells show for (row, col): what the bind handler would put there. */
 int ux_gtk_test_table_cell_is(int handle, int node, int row, int col, const char* want)
     {
+    if (!UX_NODE_OK(handle, node)) return 0;
     GtkColumnView* cv = tbl_view(handle, node);
     void* peer = cv ? g_object_get_data(G_OBJECT(cv), "ux-peer") : NULL;
     const char* t = (peer && gTblCell) ? gTblCell(peer, row, col) : NULL;
@@ -4823,6 +4871,7 @@ int ux_gtk_test_table_cell_is(int handle, int node, int row, int col, const char
     }
 int ux_gtk_test_table_title_is(int handle, int node, int col, const char* want)
     {
+    if (!UX_NODE_OK(handle, node)) return 0;
     GtkColumnView* cv = tbl_view(handle, node);
     if (!cv)
         return 0;
@@ -5142,6 +5191,7 @@ static void ol_apply_expansion(GtkColumnView* cv, void* peer)
     }
 void ux_gtk_outline_reload(int handle, int node)
     {
+    if (!UX_NODE_OK(handle, node)) return;
     GtkColumnView* cv = tbl_view(handle, node);
     if (!cv)
         return;
@@ -5165,6 +5215,7 @@ void ux_gtk_outline_reload(int handle, int node)
     }
 void ux_gtk_make_outline(int handle, int node, int x, int y, int w, int h, void* peer)
     {
+    if (!UX_NODE_OK(handle, node)) return;
     GListStore* root = g_list_store_new(G_TYPE_OBJECT);
     GtkTreeListModel* tree = gtk_tree_list_model_new(G_LIST_MODEL(root), FALSE, FALSE, ol_create, peer, NULL);
     int multi = gTblMulti ? gTblMulti(peer) : 0;
@@ -5220,6 +5271,7 @@ void ux_gtk_make_outline(int handle, int node, int x, int y, int w, int h, void*
 /* Tests: a USER expanding or collapsing the row at a visible position (the expander's own call). */
 void ux_gtk_test_outline_expand(int handle, int node, int row, int on)
     {
+    if (!UX_NODE_OK(handle, node)) return;
     GtkColumnView* cv = tbl_view(handle, node);
     if (!cv)
         return;
@@ -5554,6 +5606,7 @@ int ux_gtk_pixel(int x, int y)
  * stand-in for event injection; it IS the button's fire path. */
 void ux_gtk_test_click(int handle, int node)
     {
+    if (!UX_NODE_OK(handle, node)) return;
     GtkWidget* c = gCtl[handle][node];
     if (GTK_IS_BUTTON(c))
         g_signal_emit_by_name(c, "clicked");
@@ -5563,12 +5616,13 @@ void ux_gtk_test_click(int handle, int node)
 static gboolean click_cb(gpointer u)
     {
     long v = (long)u;
-    ux_gtk_test_click((int)(v >> 8), (int)(v & 0xFF));
+    ux_gtk_test_click((int)(v >> 16), (int)(v & 0xFFFF));
     return G_SOURCE_REMOVE;
     }
 void ux_gtk_test_click_later(int handle, int node, int ms)
     {
-    g_timeout_add(ms, click_cb, (gpointer)(long)((handle << 8) | node));
+    if (!UX_NODE_OK(handle, node)) return;
+    g_timeout_add(ms, click_cb, (gpointer)(long)((handle << 16) | node));
     }
 static gboolean dog_cb(gpointer u)
     {
@@ -5601,6 +5655,7 @@ void ux_gtk_window_set_min_size(int handle, int w, int h)
 /* ── the item of an outline under a point ───────────────────────────────────── */
 void* ux_gtk_outline_item_at(int handle, int node, int x, int y)
     {
+    if (!UX_NODE_OK(handle, node)) return 0;
     if (handle < 0 || handle >= UXGTK_MAXW || !gFix[handle])
         return NULL;
     GtkColumnView* cv = tbl_view(handle, node);
@@ -5869,6 +5924,7 @@ int ux_gtk_test_hover_item(int handle, const char* text, int x, int y)
 /* For tests: what a drag of `item` out of the outline at `node` carries, into buf; 1 if it drags. */
 int ux_gtk_test_outline_drag(int handle, int node, void* item, char* buf, int n)
     {
+    if (!UX_NODE_OK(handle, node)) return 0;
     if (n > 0)
         buf[0] = 0;
     GtkColumnView* cv = (handle >= 0 && handle < UXGTK_MAXW) ? tbl_view(handle, node) : NULL;
@@ -5882,6 +5938,7 @@ int ux_gtk_test_outline_drag(int handle, int node, void* item, char* buf, int n)
 /* For tests: what a drag of `row` out of the table at `node` carries; 1 if the table drags rows. */
 int ux_gtk_test_row_drag(int handle, int node, int row, char* buf, int n)
     {
+    if (!UX_NODE_OK(handle, node)) return 0;
     if (n > 0)
         buf[0] = 0;
     GtkColumnView* cv = (handle >= 0 && handle < UXGTK_MAXW) ? tbl_view(handle, node) : NULL;
@@ -6561,6 +6618,7 @@ void ux_gtk_test_key_mods(int handle, int keyval, int mods)
  * take it), then, not taken, to the view's own binding for it (move-cursor, backspace, delete). */
 void ux_gtk_test_textview_edge_key(int handle, int node, int keyval)
     {
+    if (!UX_NODE_OK(handle, node)) return;
     GtkTextView* tv = tv_at(handle, node);
     if (!tv)
         return;
@@ -6590,6 +6648,7 @@ void ux_gtk_test_textview_edge_key(int handle, int node, int keyval)
     }
 void ux_gtk_make_textview(int handle, int node, int x, int y, int w, int h)
     {
+    if (!UX_NODE_OK(handle, node)) return;
     GtkWidget* sw = gtk_scrolled_window_new();
     gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(sw), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
     gtk_scrolled_window_set_has_frame(GTK_SCROLLED_WINDOW(sw), TRUE);
@@ -6621,6 +6680,7 @@ void ux_gtk_make_textview(int handle, int node, int x, int y, int w, int h)
     }
 void ux_gtk_textview_set_all(int handle, int node, const char* text, int nbytes, const int* runs, int nruns)
     {
+    if (!UX_NODE_OK(handle, node)) return;
     GtkTextView* tv = tv_at(handle, node);
     if (!tv)
         return;
@@ -6709,6 +6769,7 @@ static int tv_walk(GtkTextBuffer* b, char* buf, int cap, int* runs, int maxRuns,
     }
 void ux_gtk_textview_size(int handle, int node, int* nbytes, int* nruns)
     {
+    if (!UX_NODE_OK(handle, node)) return;
     GtkTextView* tv = tv_at(handle, node);
     *nbytes = 0;
     *nruns = 0;
@@ -6717,6 +6778,7 @@ void ux_gtk_textview_size(int handle, int node, int* nbytes, int* nruns)
     }
 int ux_gtk_textview_read(int handle, int node, char* buf, int cap, int* runs, int maxRuns)
     {
+    if (!UX_NODE_OK(handle, node)) return 0;
     GtkTextView* tv = tv_at(handle, node);
     if (!tv || cap <= 0)
         return 0;
@@ -6733,6 +6795,7 @@ static GtkWidget* tv_outer(GtkTextView* tv)
    indexAtPoint). */
 int ux_gtk_textview_index_at(int handle, int node, int x, int y)
     {
+    if (!UX_NODE_OK(handle, node)) return 0;
     GtkTextView* tv = tv_at(handle, node);
     if (!tv)
         return -1;
@@ -6754,6 +6817,7 @@ int ux_gtk_textview_index_at(int handle, int node, int x, int y)
 /* Where a caret at byte offset index is drawn: its top-left and height (UXTextView.caretRectAt). */
 int ux_gtk_textview_caret_rect(int handle, int node, int index, int* x, int* y, int* h)
     {
+    if (!UX_NODE_OK(handle, node)) return 0;
     GtkTextView* tv = tv_at(handle, node);
     if (!tv)
         return 0;
@@ -6776,6 +6840,7 @@ int ux_gtk_textview_caret_rect(int handle, int node, int index, int* x, int* y, 
     }
 void ux_gtk_textview_selection(int handle, int node, int* start, int* len)
     {
+    if (!UX_NODE_OK(handle, node)) return;
     GtkTextView* tv = tv_at(handle, node);
     *start = 0;
     *len = 0;
@@ -6793,6 +6858,7 @@ static GtkTextTag* tv_find_tag(GtkTextBuffer* b, const char* name, const char* c
     }
 void ux_gtk_textview_set_find_marks(int handle, int node, int* ranges, int n, int current)
     {
+    if (!UX_NODE_OK(handle, node)) return;
     GtkTextView* tv = tv_at(handle, node);
     if (!tv)
         return;
@@ -6818,6 +6884,7 @@ void ux_gtk_textview_set_find_marks(int handle, int node, int* ranges, int n, in
 // A find's mark at byte offset at, for a test: 2 the current match, 1 another, 0 none.
 int ux_gtk_test_textview_mark_at(int handle, int node, int at)
     {
+    if (!UX_NODE_OK(handle, node)) return 0;
     GtkTextView* tv = tv_at(handle, node);
     if (!tv)
         return 0;
@@ -6837,6 +6904,7 @@ int ux_gtk_test_textview_mark_at(int handle, int node, int at)
     }
 void ux_gtk_textview_set_selection(int handle, int node, int start, int len)
     {
+    if (!UX_NODE_OK(handle, node)) return;
     GtkTextView* tv = tv_at(handle, node);
     if (!tv)
         return;
@@ -6855,6 +6923,7 @@ void ux_gtk_textview_set_selection(int handle, int node, int start, int len)
     }
 void ux_gtk_textview_set_typing(int handle, int node, int flags, int colour, int size)
     {
+    if (!UX_NODE_OK(handle, node)) return;
     if (!tv_at(handle, node))
         return;
     gTvTyping[handle][node][0] = 1;
@@ -6878,6 +6947,7 @@ static void tv_ph_sync(GtkTextBuffer* b, gpointer ud)
     }
 void ux_gtk_textview_set_placeholder(int handle, int node, const char* text)
     {
+    if (!UX_NODE_OK(handle, node)) return;
     GtkTextView* tv = tv_at(handle, node);
     if (!tv)
         return;
@@ -6899,6 +6969,7 @@ void ux_gtk_textview_set_placeholder(int handle, int node, const char* text)
 /* For tests: a text view's placeholder into out; 1 while it shows (the text empty), else 0. */
 int ux_gtk_test_textview_placeholder(int handle, int node, char* out, int cap)
     {
+    if (!UX_NODE_OK(handle, node)) return 0;
     GtkTextView* tv = tv_at(handle, node);
     GtkWidget* label = tv ? g_object_get_data(G_OBJECT(tv), "ux-placeholder") : NULL;
     if (cap > 0)
@@ -6909,6 +6980,7 @@ int ux_gtk_test_textview_placeholder(int handle, int node, char* out, int cap)
  * whether the character is struck through and underlined, from its tags.  0 when there is no such view. */
 int ux_gtk_test_textview_para(int handle, int node, int b, int* left, int* indent, int* strike, int* under)
     {
+    if (!UX_NODE_OK(handle, node)) return 0;
     GtkTextView* tv = tv_at(handle, node);
     if (!tv)
         return 0;
@@ -6944,6 +7016,7 @@ int ux_gtk_test_textview_para(int handle, int node, int b, int* left, int* inden
  * its family ("" for the view's). */
 int ux_gtk_test_textview_look(int handle, int node, int b, int* v, char* fam, int cap)
     {
+    if (!UX_NODE_OK(handle, node)) return 0;
     GtkTextView* tv = tv_at(handle, node);
     if (!tv || cap <= 0)
         return 0;
@@ -7013,6 +7086,7 @@ int ux_gtk_test_textview_look(int handle, int node, int b, int* v, char* fam, in
     }
 void ux_gtk_textview_set_editable(int handle, int node, int on)
     {
+    if (!UX_NODE_OK(handle, node)) return;
     GtkTextView* tv = tv_at(handle, node);
     if (!tv)
         return;
@@ -7023,6 +7097,7 @@ void ux_gtk_textview_set_editable(int handle, int node, int on)
  * block reads as part of the page; the document sizes it to its text, so it never scrolls itself. */
 void ux_gtk_textview_set_embedded(int handle, int node, int on)
     {
+    if (!UX_NODE_OK(handle, node)) return;
     GtkTextView* tv = tv_at(handle, node);
     if (!tv)
         return;
@@ -7049,6 +7124,7 @@ void ux_gtk_textview_set_embedded(int handle, int node, int on)
 /* For tests: whether the text view has a frame or a scroll bar it may show (1), or neither (0); -1 for none. */
 int ux_gtk_test_textview_framed(int handle, int node)
     {
+    if (!UX_NODE_OK(handle, node)) return 0;
     GtkTextView* tv = tv_at(handle, node);
     if (!tv)
         return -1;
@@ -7062,6 +7138,7 @@ int ux_gtk_test_textview_framed(int handle, int node)
     }
 int ux_gtk_textview_content_height(int handle, int node, int width)
     {
+    if (!UX_NODE_OK(handle, node)) return 0;
     GtkTextView* tv = tv_at(handle, node);
     if (!tv)
         return 0;
@@ -7112,11 +7189,13 @@ int ux_gtk_textview_content_height(int handle, int node, int width)
 /* For tests: 1 editable, plus 2 when the caret shows. */
 int ux_gtk_test_textview_editable(int handle, int node)
     {
+    if (!UX_NODE_OK(handle, node)) return 0;
     GtkTextView* tv = tv_at(handle, node);
     return tv ? (gtk_text_view_get_editable(tv) ? 1 : 0) + (gtk_text_view_get_cursor_visible(tv) ? 2 : 0) : -1;
     }
 void ux_gtk_textview_focus(int handle, int node)
     {
+    if (!UX_NODE_OK(handle, node)) return;
     GtkTextView* tv = tv_at(handle, node);
     if (tv)
         gtk_widget_grab_focus(GTK_WIDGET(tv));
@@ -7124,6 +7203,7 @@ void ux_gtk_textview_focus(int handle, int node)
 /* Whether the native text view is its window's focus widget: 1 or 0 (-1 for no such view). */
 int ux_gtk_textview_has_focus(int handle, int node)
     {
+    if (!UX_NODE_OK(handle, node)) return 0;
     GtkTextView* tv = tv_at(handle, node);
     if (!tv)
         return -1;
@@ -7202,6 +7282,7 @@ int ux_gtk_test_input_services(int handle, int node)
     }
 void ux_gtk_textview_set_look(int handle, int node, int bg, int ink, int caret, int sel, int size, int mono)
     {
+    if (!UX_NODE_OK(handle, node)) return;
     GtkTextView* tv = tv_at(handle, node);
     if (!tv)
         return;
@@ -7250,6 +7331,7 @@ void ux_gtk_textview_set_look(int handle, int node, int bg, int ink, int caret, 
 /* the rigs': text typed at the cursor as the user types it (the view reports the change) */
 void ux_gtk_test_textview_type(int handle, int node, const char* text)
     {
+    if (!UX_NODE_OK(handle, node)) return;
     GtkTextView* tv = tv_at(handle, node);
     if (tv)
         gtk_text_buffer_insert_interactive_at_cursor(gtk_text_view_get_buffer(tv), text, -1, gtk_text_view_get_editable(tv));
@@ -7257,6 +7339,7 @@ void ux_gtk_test_textview_type(int handle, int node, const char* text)
 /* ...and an editing key: Control (and Shift) with key, through the view's own key handler */
 int ux_gtk_test_textview_key(int handle, int node, int key, int shift)
     {
+    if (!UX_NODE_OK(handle, node)) return 0;
     GtkTextView* tv = tv_at(handle, node);
     if (!tv)
         return 0;
@@ -7926,6 +8009,7 @@ int ux_gtk_htmlview_eval(int handle, int node, const char* expr, char* out, int 
  * treats as a link click), then let the result arrive. */
 int ux_gtk_htmlview_click_link(int handle, int node, const char* selector)
     {
+    if (!UX_NODE_OK(handle, node)) return 0;
     char js[512], out[16];
     snprintf(js, sizeof js, "(function(){var a=document.querySelector('%s');if(!a)return '0';a.click();return '1';})()",
              selector && selector[0] ? selector : "a");
@@ -7941,6 +8025,7 @@ int ux_gtk_htmlview_click_link(int handle, int node, const char* selector)
  * bound to that row's item (the view laid out first); selectable is the row widget's own flag. */
 int ux_gtk_test_sourcelist_row(int handle, int node, int row, char* out, int cap)
     {
+    if (!UX_NODE_OK(handle, node)) return 0;
     if (cap > 0)
         out[0] = 0;
     GtkColumnView* cv = tbl_view(handle, node);
@@ -8005,6 +8090,7 @@ static GtkWidget* tbl_bound_cell(GtkColumnView* cv, int row, int col)
     }
 int ux_gtk_test_table_cell(int handle, int node, int row, int col, char* out, int cap)
     {
+    if (!UX_NODE_OK(handle, node)) return 0;
     if (cap > 0)
         out[0] = 0;
     GtkColumnView* cv = tbl_view(handle, node);
@@ -8018,6 +8104,7 @@ int ux_gtk_test_table_cell(int handle, int node, int row, int col, char* out, in
     }
 int ux_gtk_test_table_row_height(int handle, int node, int row)
     {
+    if (!UX_NODE_OK(handle, node)) return 0;
     GtkColumnView* cv = tbl_view(handle, node);
     GtkWidget* box = cv ? tbl_bound_cell(cv, row, 0) : NULL;
     int w = 0, h = 0;
@@ -8027,6 +8114,7 @@ int ux_gtk_test_table_row_height(int handle, int node, int row)
     }
 int ux_gtk_test_table_cell_pixel(int handle, int node, int row, int col, int w, int h, int x, int y)
     {
+    if (!UX_NODE_OK(handle, node)) return 0;
     GtkColumnView* cv = tbl_view(handle, node);
     void* peer = cv ? g_object_get_data(G_OBJECT(cv), "ux-peer") : NULL;
     if (!peer || !gTblDrawCell)
@@ -8052,6 +8140,7 @@ int ux_gtk_test_table_cell_pixel(int handle, int node, int row, int col, int w, 
 /* For tests: a secondary click on row `row` of the outline at node (its first cell bound to that row). */
 int ux_gtk_test_outline_rclick(int handle, int node, int row)
     {
+    if (!UX_NODE_OK(handle, node)) return 0;
     GtkColumnView* cv = tbl_view(handle, node);
     if (!cv)
         return 0;
@@ -8074,6 +8163,7 @@ int ux_gtk_test_outline_rclick(int handle, int node, int row)
     }
 void ux_gtk_test_table_rclick(int handle, int node, int row)
     {
+    if (!UX_NODE_OK(handle, node)) return;
     GtkColumnView* cv = tbl_view(handle, node);
     GtkWidget* box = cv ? tbl_bound_cell(cv, row, 0) : NULL;
     if (box)

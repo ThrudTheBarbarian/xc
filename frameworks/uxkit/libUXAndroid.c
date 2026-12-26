@@ -43,6 +43,17 @@
 #define UXA_MAXW 16
 /* The nodes of one window's tree a native widget can be made for. */
 #define UXA_MAXN 1024
+/* A (window, node) pair that names a place in the tables: every entry point that takes one checks it first, so
+ * a view past a window's places (a long received page makes tens of thousands) reaches no other window's. */
+#define UX_NODE_OK(h, n) ((h) >= 0 && (h) < UXA_MAXW && (n) >= 0 && (n) < UXA_MAXN)
+/* A native view's id, which the bridge hands back with each event: its window's handle above bit 20 (the ids
+ * of the alert, the toolbar's Up and the like stay below 0x100000, where no window's are) and its node below.
+ * 8 bits for the node took a press on view 256 + n for one on view n. */
+#define UXA_ID(h, n) (((h) << 20) | (n))
+#define UXA_ID_H(id) ((id) >> 20)
+#define UXA_ID_N(id) ((id) & 0xFFFFF)
+#define UXA_STEP_UP 0x10000   /* the stepper's halves: above every node, below the handle */
+#define UXA_STEP_DOWN 0x20000
 
 typedef void (*ux_entry_fn)(void);
 typedef void (*ux_content_fn)(int handle, int wx, int wy, int ww, int wh, void *ud);
@@ -112,7 +123,7 @@ static jobject gWinV[UXA_MAXW];           /* global refs, per-window FrameLayout
 static jobject gCtl[UXA_MAXW][UXA_MAXN];        /* global refs, per-node widget */
 static jobject gAccDraw[UXA_MAXW];        /* global refs, the window's draw view (its accessibility items; the camera view repaints it) */
 /* Native scroll containers (UXScrollView): a ScrollView over a FrameLayout document whose draw view
- * (a UXDrawView with id (handle << 8) | node) paints the scroll view's document subtree.  docX/docY
+ * (a UXDrawView with id UXA_ID(handle, node)) paints the scroll view's document subtree.  docX/docY
  * are the document's place in the window's content, in dp (the toolkit's coordinates, unscrolled:
  * the ScrollView owns the offset). */
 typedef struct { jobject draw; void *sv; int docX, docY; } UXAndScrollRec;
@@ -188,7 +199,7 @@ static void n_fire(JNIEnv *env, jclass c, jint id) {
     if (id == UXA_ALERT_ID) { alertFinish(env, gAlertCancelIdx); return; }   /* dialog cancelled */
     if (id >= UXA_NAV_ID_BASE && id < UXA_NAV_ID_BASE + 0x1000) { navUserBack(env, id - UXA_NAV_ID_BASE); return; }
     (void)env;
-    if (gFire) gFire(id >> 8, id & 0xFF);
+    if (gFire) gFire(UXA_ID_H(id), UXA_ID_N(id));
 }
 static void n_value(JNIEnv *env, jclass c, jint id, jint value) {
     (void)c;
@@ -202,7 +213,7 @@ static void n_value(JNIEnv *env, jclass c, jint id, jint value) {
         return;
     }
     (void)env;
-    if (gValueChanged) gValueChanged(id >> 8, id & 0xFF, value);
+    if (gValueChanged) gValueChanged(UXA_ID_H(id), UXA_ID_N(id), value);
 }
 /* a toolbar search field: its edits and Return, by the toolbar's id and the item's tag */
 typedef void (*tb_search_fn)(int handle, int node, int tag, const char *text);
@@ -216,16 +227,16 @@ void ux_and_set_toolbar_search_hooks(void *changed, void *submitted) {
 static void n_search_text(JNIEnv *env, jclass c, jint id, jint tag, jstring s) {
     (void)c;
     const char *u = s ? (*env)->GetStringUTFChars(env, s, NULL) : NULL;
-    if (gTbSearchChanged) gTbSearchChanged(id >> 8, id & 0xFF, tag, u ? u : "");
+    if (gTbSearchChanged) gTbSearchChanged(UXA_ID_H(id), UXA_ID_N(id), tag, u ? u : "");
     if (u) (*env)->ReleaseStringUTFChars(env, s, u);
 }
 static void n_search_submit(JNIEnv *env, jclass c, jint id, jint tag) {
     (void)env; (void)c;
-    if (gTbSearchSubmitted) gTbSearchSubmitted(id >> 8, id & 0xFF, tag);
+    if (gTbSearchSubmitted) gTbSearchSubmitted(UXA_ID_H(id), UXA_ID_N(id), tag);
 }
 static void n_submit(JNIEnv *env, jclass c, jint id) {
     (void)env; (void)c;
-    if (gFieldSubmit) gFieldSubmit(id >> 8, id & 0xFF);
+    if (gFieldSubmit) gFieldSubmit(UXA_ID_H(id), UXA_ID_N(id));
 }
 /* Up, Down, Escape and Backspace at the start (the bridge's onKey), offered to the neutral field first
  * (UXTextField.setOnKey): nonzero when its owner took the key. */
@@ -234,23 +245,23 @@ static ux_field_key_fn gFieldKey;
 void ux_and_set_field_key_hooks(void *fn) { gFieldKey = (ux_field_key_fn)fn; }
 static jboolean n_key(JNIEnv *env, jclass c, jint id, jint key) {
     (void)env; (void)c;
-    return gFieldKey && gFieldKey(id >> 8, id & 0xFF, key) ? JNI_TRUE : JNI_FALSE;
+    return gFieldKey && gFieldKey(UXA_ID_H(id), UXA_ID_N(id), key) ? JNI_TRUE : JNI_FALSE;
 }
 static ux_fire_fn gFieldEnded;   /* the same field's editing ending, however (onFocusChange) */
 void ux_and_set_field_end_hooks(void *fn) { gFieldEnded = (ux_fire_fn)fn; }
 static void n_ended(JNIEnv *env, jclass c, jint id) {
     (void)env; (void)c;
-    if (gFieldEnded) gFieldEnded(id >> 8, id & 0xFF);
+    if (gFieldEnded) gFieldEnded(UXA_ID_H(id), UXA_ID_N(id));
 }
 static ux_fire_fn gFieldBegan;   /* the same field taking the focus (onFocusChange) */
 void ux_and_set_field_begin_hooks(void *fn) { gFieldBegan = (ux_fire_fn)fn; }
 static void n_began(JNIEnv *env, jclass c, jint id) {
     (void)env; (void)c;
-    if (gFieldBegan) gFieldBegan(id >> 8, id & 0xFF);
+    if (gFieldBegan) gFieldBegan(UXA_ID_H(id), UXA_ID_N(id));
 }
 static void n_text(JNIEnv *env, jclass c, jint id, jstring s) {
     (void)c;
-    int handle = id >> 8, node = id & 0xFF;
+    int handle = UXA_ID_H(id), node = UXA_ID_N(id);
     if (gFieldMute || handle < 0 || handle >= UXA_MAXW || node < 0 || node >= UXA_MAXN) return;
     char *buf = gFieldBuf[handle][node];
     if (!buf) return;
@@ -286,7 +297,7 @@ static void n_run(JNIEnv *env, jclass c, jint id) {
         return;
     }
     if (id & 0x100000) { void (*f)(void) = gLater[id & 0xF]; if (f) f(); return; } /* a test's step */
-    if (id & 0x10000) { ux_and_test_click((id >> 8) & 0xFF, id & 0xFF); return; }
+    if (id & 0x10000) { ux_and_test_click((id >> 10) & 0xF, id & 0x3FF); return; }
     if (id & 0x40000) { alertAuto(env, id & 1); return; }  /* the alert rig's auto-cancel */
     if (id & 0x20000) {                                    /* the loop gate's watchdog */
         LOG("watchdog fired");
@@ -301,7 +312,7 @@ static void queryInsets(JNIEnv *env);
 static void applyInsets(JNIEnv *env);
 /* the native table's data, from the peer UXTableView (UXTable's natives) */
 static void *tblPeer(jint id) {
-    int h = id >> 8, n = id & 0xFF;
+    int h = UXA_ID_H(id), n = UXA_ID_N(id);
     return (h > 0 && h < UXA_MAXW && n >= 0 && n < UXA_MAXN) ? gTblPeer[h][n] : NULL;
 }
 static jint n_tbl_rows(JNIEnv *env, jclass c, jint id) {
@@ -689,6 +700,7 @@ static void n_sw_chose(JNIEnv *env, jclass c, jint id, jint r, jint lead, jint k
 }
 /* Tests: a sideways drag on a row, the actions then showing ("a|b", "" for none), and a tap on one. */
 void ux_and_test_table_swipe(int handle, int node, int row, int dir) {
+    if (!UX_NODE_OK(handle, node)) return;
     jobject t = tableAt(handle, node);
     if (!t) return;
     JNIEnv *env = envNow();
@@ -696,6 +708,7 @@ void ux_and_test_table_swipe(int handle, int node, int row, int dir) {
     check(env, "testSwipe");
 }
 int ux_and_test_table_swipe_showing(int handle, int node, char *out, int cap) {
+    if (!UX_NODE_OK(handle, node)) return 0;
     if (cap > 0) out[0] = 0;
     jobject t = tableAt(handle, node);
     if (!t) return 0;
@@ -708,6 +721,7 @@ int ux_and_test_table_swipe_showing(int handle, int node, char *out, int cap) {
     return out[0] != 0;
 }
 void ux_and_test_table_swipe_tap(int handle, int node, int k) {
+    if (!UX_NODE_OK(handle, node)) return;
     jobject t = tableAt(handle, node);
     if (!t) return;
     JNIEnv *env = envNow();
@@ -777,6 +791,7 @@ void ux_and_menu_popup(int handle, const char **titles, const int *flags, int n,
 /* Tests: a long press on visible row `row`; the next menu answered at once with `pick` (-2: shown);
    the titles it would have shown ("a|-|b"). */
 int ux_and_test_table_long_press(int handle, int node, int row) {
+    if (!UX_NODE_OK(handle, node)) return 0;
     jobject t = tableAt(handle, node);
     if (!t) return 0;
     JNIEnv *env = envNow();
@@ -857,8 +872,8 @@ static void n_menu_pick(JNIEnv *env, jclass c, jint t, jint j) {
 }
 static void n_draw(JNIEnv *env, jclass c, jint id, jobject canvas, jint w, jint h) {
     (void)c;
-    int handle = id >> 8;
-    int node = id & 0xFF;
+    int handle = UXA_ID_H(id);
+    int node = UXA_ID_N(id);
     if (node > 0) { /* a scroll container's document: the scroll view's subtree, in dp */
         if (handle < 0 || handle >= UXA_MAXW || node >= UXA_MAXN || !gScroll[handle][node].sv || !gScrollContent) return;
         if (gCanvasScale)
@@ -886,10 +901,10 @@ static void n_draw(JNIEnv *env, jclass c, jint id, jobject canvas, jint w, jint 
  * 3 cancelled, in neutral units (dp).  MotionEvent actions: 0 DOWN, 1 UP, 2 MOVE, 3 CANCEL. */
 typedef void (*ux_touch_fn)(void *, int, int, int);
 static ux_touch_fn gTouch;
-/* The input shield: a UXDrawView (id (handle << 8) | UXA_SHIELD, which draws nothing) placed above
+/* The input shield: a UXDrawView (id UXA_ID(handle, UXA_SHIELD), which draws nothing) placed above
  * every control, so Android delivers a touch on a design surface to it -- and so to the toolkit, in
  * the window's content coordinates -- rather than to the control under it. */
-#define UXA_SHIELD 0xFF
+#define UXA_SHIELD 0xFFFF /* past every node (UXA_MAXN) */
 static int gShieldX[UXA_MAXW], gShieldY[UXA_MAXW], gShieldNode[UXA_MAXW];
 void ux_and_set_touch(void *fn) { gTouch = (ux_touch_fn)fn; }
 /* Hardware keys on the drawn content (a view the toolkit draws holds the keyboard): the toolkit's key
@@ -932,7 +947,7 @@ static jint n_draw_key(JNIEnv *env, jclass c, jint id, jint code, jint meta, jin
     (void)env; (void)c;
     int m = 0;
     int k = and_ux_key(code, meta, uni, &m);
-    return k && gKey ? gKey(id >> 8, k, m) : 0;
+    return k && gKey ? gKey(UXA_ID_H(id), k, m) : 0;
 }
 /* A view the toolkit draws took the keyboard: the window's drawn content takes the focus. */
 void ux_and_view_took_focus(int handle) {
@@ -961,11 +976,11 @@ void ux_and_test_press(int handle, int code) {
 }
 static void n_touch(JNIEnv *env, jclass c, jint id, jint action, jfloat x, jfloat y) {
     (void)c;
-    int handle = id >> 8;
+    int handle = UXA_ID_H(id);
     if (handle < 0 || handle >= UXA_MAXW || !gTouch || !gContentUd[handle]) return;
     int phase = action == 0 ? 0 : action == 2 ? 1 : action == 1 ? 2 : action == 3 ? 3 : -1;
     if (phase < 0) return;
-    int node = id & 0xFF, ox = 0, oy = 0;
+    int node = UXA_ID_N(id), ox = 0, oy = 0;
     if (node == UXA_SHIELD) { /* the input shield: its own place in the window */
         ox = gShieldX[handle];
         oy = gShieldY[handle];
@@ -1018,7 +1033,8 @@ void ux_and_wake_posted(void) {
 /* the loop gate's rig: clicks and a watchdog as REAL Handler timers, so
  * they arrive through the platform's own loop (n_run decodes the ids) */
 void ux_and_test_click_later(int handle, int node, int ms) {
-    postRunDelayed(envNow(), 0x10000 | (handle << 8) | node, ms);
+    if (!UX_NODE_OK(handle, node)) return;
+    postRunDelayed(envNow(), 0x10000 | (handle << 10) | node, ms); /* handle < 16, node < 1024 */
 }
 void ux_and_test_call_later(void *fn, int ms) {
     static int slot;
@@ -1069,6 +1085,7 @@ void ux_and_test_touch(int handle, int phase, int x, int y) {
 }
 /* Tests: does the native field at (handle, node) mask its text (a password transformation)? */
 int ux_and_test_field_masked(int handle, int node) {
+    if (!UX_NODE_OK(handle, node)) return 0;
     JNIEnv *env = envNow();
     jobject ed = gCtl[handle][node];
     if (!ed) return -1;
@@ -1636,8 +1653,8 @@ int ux_and_window_create(int x, int y, int w, int h) {
     (*env)->CallVoidMethod(env, win, gSetTransY, (jfloat)PX(y));
     gWinV[hh] = (*env)->NewGlobalRef(env, win);
     gWinW[hh] = w; gWinH[hh] = h;
-    /* the paint seam: a UXDrawView across the window (id = handle<<8) */
-    jobject area = (*env)->NewObject(env, gDrawCls, gDrawInit, gActivity, hh << 8);
+    /* the paint seam: a UXDrawView across the window (id UXA_ID(handle, 0)) */
+    jobject area = (*env)->NewObject(env, gDrawCls, gDrawInit, gActivity, UXA_ID(hh, 0));
     (*env)->CallVoidMethod(env, gWinV[hh], gAddView, area, PX(w), PX(h));
     gAccDraw[hh] = (*env)->NewGlobalRef(env, area);
     check(env, "window_create");
@@ -1862,6 +1879,7 @@ static void place(JNIEnv *env, int handle, int node, jobject v, int x, int y, in
     gCtl[handle][node] = (*env)->NewGlobalRef(env, v);
 }
 void ux_and_make_button(int handle, int node, int x, int y, int w, int h, const char *title) {
+    if (!UX_NODE_OK(handle, node)) return;
     JNIEnv *env = envNow();
     jobject b = (*env)->NewObject(env, gBtnCls, gBtnInit, gActivity);
     (*env)->CallVoidMethod(env, b, gBtnSetText, (*env)->NewStringUTF(env, title));
@@ -1873,7 +1891,7 @@ void ux_and_make_button(int handle, int node, int x, int y, int w, int h, const 
     (*env)->CallVoidMethod(env, b, minH, 0);
     (*env)->CallVoidMethod(env, b, minMH, 0);
     (*env)->CallVoidMethod(env, b, pad, 0, 0, 0, 0);
-    jobject br = (*env)->NewObject(env, gBridgeCls, gBridgeInit, (handle << 8) | node);
+    jobject br = (*env)->NewObject(env, gBridgeCls, gBridgeInit, UXA_ID(handle, node));
     (*env)->CallVoidMethod(env, b, gSetOnClick, br);
     place(env, handle, node, b, x, y, w, h);
     check(env, "make_button");
@@ -2033,7 +2051,7 @@ void ux_and_make_table(int handle, int node, int x, int y, int w, int h, void *p
     JNIEnv *env = envNow();
     gTblPeer[handle][node] = peer;
     jmethodID init = (*env)->GetMethodID(env, gTableCls, "<init>", "(Landroid/content/Context;IZZ)V");
-    jobject t = (*env)->NewObject(env, gTableCls, init, gActivity, (handle << 8) | node,
+    jobject t = (*env)->NewObject(env, gTableCls, init, gActivity, UXA_ID(handle, node),
                                   (jboolean)(gTblMulti && gTblMulti(peer) != 0), (jboolean)(outline != 0));
     if (!check(env, "make_table") || !t) return;
     place(env, handle, node, t, x, y, w, h);
@@ -2044,6 +2062,7 @@ static jobject tableAt(int handle, int node) {
 /* Pull to refresh on a table: turn the gesture on, start or stop the spinner; for the tests, its
  * state (-1 none, 1 idle, 2 spinning) and a pull. */
 void ux_and_table_attach_refresh(int handle, int node) {
+    if (!UX_NODE_OK(handle, node)) return;
     jobject t = tableAt(handle, node);
     if (!t) return;
     JNIEnv *env = envNow();
@@ -2051,6 +2070,7 @@ void ux_and_table_attach_refresh(int handle, int node) {
     check(env, "setRefreshEnabled");
 }
 void ux_and_table_set_refreshing(int handle, int node, int on) {
+    if (!UX_NODE_OK(handle, node)) return;
     jobject t = tableAt(handle, node);
     if (!t) return;
     JNIEnv *env = envNow();
@@ -2058,6 +2078,7 @@ void ux_and_table_set_refreshing(int handle, int node, int on) {
     check(env, "setRefreshing");
 }
 int ux_and_test_table_refresh_state(int handle, int node) {
+    if (!UX_NODE_OK(handle, node)) return 0;
     jobject t = tableAt(handle, node);
     if (!t) return -1;
     JNIEnv *env = envNow();
@@ -2065,6 +2086,7 @@ int ux_and_test_table_refresh_state(int handle, int node) {
     return check(env, "refreshState") ? r : -1;
 }
 void ux_and_test_table_pull(int handle, int node) {
+    if (!UX_NODE_OK(handle, node)) return;
     jobject t = tableAt(handle, node);
     if (!t) return;
     JNIEnv *env = envNow();
@@ -2078,6 +2100,7 @@ static jobject tableList(JNIEnv *env, jobject t) {
     return (*env)->GetObjectField(env, t, f);
 }
 void ux_and_table_reload(int handle, int node) {
+    if (!UX_NODE_OK(handle, node)) return;
     jobject t = tableAt(handle, node);
     if (!t) return;
     JNIEnv *env = envNow();
@@ -2098,6 +2121,7 @@ void ux_and_table_reload(int handle, int node) {
 }
 /* For tests: whether the native table lets several rows be selected (-1: none there). */
 int ux_and_test_table_multi(int handle, int node) {
+    if (!UX_NODE_OK(handle, node)) return 0;
     jobject t = tableAt(handle, node);
     if (!t) return -1;
     JNIEnv *env = envNow();
@@ -2111,6 +2135,7 @@ int ux_and_test_table_multi(int handle, int node) {
     return m == 2 ? 1 : 0;
 }
 void ux_and_table_scroll_to(int handle, int node, int row) {
+    if (!UX_NODE_OK(handle, node)) return;
     jobject t = tableAt(handle, node);
     if (!t) return;
     JNIEnv *env = envNow();
@@ -2120,6 +2145,7 @@ void ux_and_table_scroll_to(int handle, int node, int row) {
 /* tests: the rows shown whole (first, last); a key at the list as a hardware keyboard delivers it; the
    list's own checked row */
 void ux_and_test_table_visible_rows(int handle, int node, int *first, int *last) {
+    if (!UX_NODE_OK(handle, node)) return;
     *first = *last = -1;
     jobject t = tableAt(handle, node);
     if (!t) return;
@@ -2130,6 +2156,7 @@ void ux_and_test_table_visible_rows(int handle, int node, int *first, int *last)
     *last = (int)(v & 0xFFFF);
 }
 int ux_and_test_table_key(int handle, int node, int code, int meta) {
+    if (!UX_NODE_OK(handle, node)) return 0;
     jobject t = tableAt(handle, node);
     if (!t) return 0;
     JNIEnv *env = envNow();
@@ -2137,6 +2164,7 @@ int ux_and_test_table_key(int handle, int node, int code, int meta) {
     return check(env, "testTableKey") ? (int)r : 0;
 }
 int ux_and_test_table_checked(int handle, int node) {
+    if (!UX_NODE_OK(handle, node)) return 0;
     jobject t = tableAt(handle, node);
     if (!t) return -2;
     JNIEnv *env = envNow();
@@ -2144,6 +2172,7 @@ int ux_and_test_table_checked(int handle, int node) {
     return check(env, "testCheckedRow") ? (int)r : -2;
 }
 void ux_and_table_select(int handle, int node, int *rows, int n) {
+    if (!UX_NODE_OK(handle, node)) return;
     jobject t = tableAt(handle, node);
     if (!t) return;
     JNIEnv *env = envNow();
@@ -2155,18 +2184,21 @@ void ux_and_table_select(int handle, int node, int *rows, int n) {
 }
 /* tests: the list's row count, a row's checked state, a cell's text as its view shows it, a tap */
 int ux_and_test_table_rows(int handle, int node) {
+    if (!UX_NODE_OK(handle, node)) return 0;
     jobject t = tableAt(handle, node);
     if (!t) return -1;
     JNIEnv *env = envNow();
     return (*env)->CallIntMethod(env, t, (*env)->GetMethodID(env, gTableCls, "rowCount", "()I"));
 }
 int ux_and_test_table_selected(int handle, int node, int row) {
+    if (!UX_NODE_OK(handle, node)) return 0;
     jobject t = tableAt(handle, node);
     if (!t) return 0;
     JNIEnv *env = envNow();
     return (*env)->CallBooleanMethod(env, t, (*env)->GetMethodID(env, gTableCls, "isSelected", "(I)Z"), row) ? 1 : 0;
 }
 int ux_and_test_table_cell_is(int handle, int node, int row, int col, const char *want) {
+    if (!UX_NODE_OK(handle, node)) return 0;
     jobject t = tableAt(handle, node);
     if (!t) return 0;
     JNIEnv *env = envNow();
@@ -2179,12 +2211,14 @@ int ux_and_test_table_cell_is(int handle, int node, int row, int col, const char
     return ok;
 }
 int ux_and_test_table_shown(int handle, int node) {
+    if (!UX_NODE_OK(handle, node)) return 0;
     jobject t = tableAt(handle, node);
     if (!t) return -1;
     JNIEnv *env = envNow();
     return (*env)->CallIntMethod(env, t, (*env)->GetMethodID(env, gTableCls, "shownRows", "()I"));
 }
 void ux_and_test_table_row_at(int handle, int node, int row, int *x, int *y) {
+    if (!UX_NODE_OK(handle, node)) return;
     jobject t = tableAt(handle, node);
     *x = *y = -1;
     if (!t) return;
@@ -2195,6 +2229,7 @@ void ux_and_test_table_row_at(int handle, int node, int row, int *x, int *y) {
 }
 /* tests: an outline row's arrow (0 none, 1 closed, 2 open), its indent in dp, where its arrow is */
 int ux_and_test_table_chevron(int handle, int node, int row) {
+    if (!UX_NODE_OK(handle, node)) return 0;
     jobject t = tableAt(handle, node);
     if (!t) return -1;
     JNIEnv *env = envNow();
@@ -2205,12 +2240,14 @@ int ux_and_test_table_chevron(int handle, int node, int row) {
     return r;
 }
 int ux_and_test_table_indent(int handle, int node, int row) {
+    if (!UX_NODE_OK(handle, node)) return 0;
     jobject t = tableAt(handle, node);
     if (!t) return -1;
     JNIEnv *env = envNow();
     return (*env)->CallIntMethod(env, t, (*env)->GetMethodID(env, gTableCls, "indentDp", "(I)I"), row);
 }
 void ux_and_test_table_arrow_at(int handle, int node, int row, int *x, int *y) {
+    if (!UX_NODE_OK(handle, node)) return;
     jobject t = tableAt(handle, node);
     *x = *y = -1;
     if (!t) return;
@@ -2220,6 +2257,7 @@ void ux_and_test_table_arrow_at(int handle, int node, int row, int *x, int *y) {
     check(env, "table_arrow_at");
 }
 void ux_and_test_table_tap(int handle, int node, int row) {
+    if (!UX_NODE_OK(handle, node)) return;
     jobject t = tableAt(handle, node);
     if (!t) return;
     JNIEnv *env = envNow();
@@ -2228,6 +2266,7 @@ void ux_and_test_table_tap(int handle, int node, int row) {
 }
 static int gLabelStyleSet[UXA_MAXW][UXA_MAXN]; /* a label's style as last set, + 1 (0 = never): set only on a change */
 void ux_and_make_label(int handle, int node, int x, int y, int w, int h, const char *text) {
+    if (!UX_NODE_OK(handle, node)) return;
     JNIEnv *env = envNow();
     jobject l = (*env)->NewObject(env, gLabelCls, gLabelInit, gActivity);
     (*env)->CallVoidMethod(env, l, gLabelSetText, (*env)->NewStringUTF(env, text));
@@ -2465,6 +2504,7 @@ static jint and_u16_of(JNIEnv *env, jstring s, jint cp) {
     return r;
 }
 int ux_and_field_get_selection(int handle, int node, int *start, int *length) {
+    if (!UX_NODE_OK(handle, node)) return 0;
     JNIEnv *env = envNow();
     jobject v = and_field(env, handle, node);
     if (!v) return 0;
@@ -2480,6 +2520,7 @@ int ux_and_field_get_selection(int handle, int node, int *start, int *length) {
     return check(env, "field_get_selection") ? 1 : 0;
 }
 int ux_and_field_set_selection(int handle, int node, int start, int length) {
+    if (!UX_NODE_OK(handle, node)) return 0;
     JNIEnv *env = envNow();
     jobject v = and_field(env, handle, node);
     if (!v) return 0;
@@ -2492,6 +2533,7 @@ int ux_and_field_set_selection(int handle, int node, int start, int length) {
 /* Typed over the selection: Editable.replace, which the field's TextWatcher hears once (the buffer
  * synced and onChange fired there), and the caret after what went in. */
 int ux_and_field_replace_selection(int handle, int node, const char *text) {
+    if (!UX_NODE_OK(handle, node)) return 0;
     JNIEnv *env = envNow();
     jobject v = and_field(env, handle, node);
     if (!v) return 0;
@@ -2569,7 +2611,7 @@ int ux_and_label_text_sp(int handle, int node) {
     return (int)(px / gDensity + 0.5f);
 }
 static jobject bridge(JNIEnv *env, int handle, int node) {
-    return (*env)->NewObject(env, gBridgeCls, gBridgeInit, (handle << 8) | node);
+    return (*env)->NewObject(env, gBridgeCls, gBridgeInit, UXA_ID(handle, node));
 }
 void ux_and_make_checkbox(int handle, int node, int x, int y, int w, int h,
                           const char *title, int on) {
@@ -2597,6 +2639,7 @@ void ux_and_make_radio(int handle, int node, int x, int y, int w, int h,
 }
 /* shared by checkbox AND radio: pick the id by the instance's class */
 void ux_and_set_checkbox(int handle, int node, int on) {
+    if (!UX_NODE_OK(handle, node)) return;
     JNIEnv *env = envNow();
     jobject c = gCtl[handle][node];
     if (!c) return;
@@ -2615,11 +2658,13 @@ void ux_and_make_slider(int handle, int node, int x, int y, int w, int h,
     check(env, "make_slider");
 }
 void ux_and_set_slider_value(int handle, int node, int val) {
+    if (!UX_NODE_OK(handle, node)) return;
     JNIEnv *env = envNow();
     if (gCtl[handle][node])
         (*env)->CallVoidMethod(env, gCtl[handle][node], gSeekSetProgress, val);
 }
 void ux_and_make_progress(int handle, int node, int x, int y, int w, int h, int mille) {
+    if (!UX_NODE_OK(handle, node)) return;
     JNIEnv *env = envNow();
     /* android.R.attr.progressBarStyleHorizontal — a platform constant */
     jobject p = (*env)->NewObject(env, gProgCls, gProgInit, gActivity, NULL, 0x01010078);
@@ -2629,6 +2674,7 @@ void ux_and_make_progress(int handle, int node, int x, int y, int w, int h, int 
     check(env, "make_progress");
 }
 void ux_and_set_progress(int handle, int node, int mille, int indeterminate) {
+    if (!UX_NODE_OK(handle, node)) return;
     JNIEnv *env = envNow();
     jobject p = gCtl[handle][node];
     if (!p) return;
@@ -2636,6 +2682,7 @@ void ux_and_set_progress(int handle, int node, int mille, int indeterminate) {
     if (!indeterminate) (*env)->CallVoidMethod(env, p, gProgSetProgress, mille);
 }
 void ux_and_make_popup(int handle, int node, int x, int y, int w, int h) {
+    if (!UX_NODE_OK(handle, node)) return;
     JNIEnv *env = envNow();
     jobject sp = (*env)->NewObject(env, gSpinCls, gSpinInit, gActivity);
     /* android.R.layout.simple_spinner_item — a platform constant */
@@ -2647,23 +2694,27 @@ void ux_and_make_popup(int handle, int node, int x, int y, int w, int h) {
     check(env, "make_popup");
 }
 void ux_and_popup_add_item(int handle, int node, const char *title) {
+    if (!UX_NODE_OK(handle, node)) return;
     JNIEnv *env = envNow();
     if (gSpinAdapter[handle][node])
         (*env)->CallVoidMethod(env, gSpinAdapter[handle][node], gAdapterAdd,
                                (*env)->NewStringUTF(env, title));
 }
 void ux_and_popup_clear(int handle, int node) {
+    if (!UX_NODE_OK(handle, node)) return;
     JNIEnv *env = envNow();
     if (gSpinAdapter[handle][node])
         (*env)->CallVoidMethod(env, gSpinAdapter[handle][node], gAdapterClear);
 }
 /* For tests: a native popup's item count (-1: none at the node). */
 int ux_and_test_popup_count(int handle, int node) {
+    if (!UX_NODE_OK(handle, node)) return 0;
     JNIEnv *env = envNow();
     if (!gCtl[handle][node] || !gSpinAdapter[handle][node]) return -1;
     return (*env)->CallIntMethod(env, gSpinAdapter[handle][node], gAdapterCount);
 }
 void ux_and_popup_select(int handle, int node, int i) {
+    if (!UX_NODE_OK(handle, node)) return;
     JNIEnv *env = envNow();
     jobject sp = gCtl[handle][node];
     if (!sp) return;
@@ -2741,6 +2792,7 @@ int ux_and_test_focus(int handle, int node) {
 /* For tests: a key pressed and released at the field's own EditText (not wherever the focus is), as a
  * hardware keyboard's key reaches it; the selection's start after, in code points (-1 for no field). */
 int ux_and_test_field_key(int handle, int node, int code) {
+    if (!UX_NODE_OK(handle, node)) return 0;
     JNIEnv *env = envNow();
     jobject v = and_field(env, handle, node);
     if (!v) return -1;
@@ -2800,6 +2852,7 @@ int ux_and_field_set_text(int handle, int node, const char* text) {
     return 1;
 }
 void ux_and_update_field(int handle, int node) {
+    if (!UX_NODE_OK(handle, node)) return;
     JNIEnv *env = envNow();
     jobject ed = gCtl[handle][node];
     char *buf = gFieldBuf[handle][node];
@@ -2810,8 +2863,8 @@ void ux_and_update_field(int handle, int node) {
 }
 /* Android has no platform stepper; the Material idiom is a -/+ button pair.
  * Two REAL Buttons in a horizontal LinearLayout; each click reports through
- * the bridge with the direction folded into the id's spare node bits
- * (nodes stop at 63): node|0x40 = increment, node|0x80 = decrement.  The
+ * the bridge with the direction folded into the id above the node (UXA_STEP_UP,
+ * UXA_STEP_DOWN), which the driver takes off again (uxAndFireControl).  The
  * driver decodes and steps the peer — the value lives neutral-side, shown
  * by whatever field the app pairs the stepper with (the mac arrangement). */
 static jobject stepHalf(JNIEnv *env, const char *label, int id) {
@@ -2830,6 +2883,7 @@ static jobject stepHalf(JNIEnv *env, const char *label, int id) {
     return b;
 }
 void ux_and_make_stepper(int handle, int node, int x, int y, int w, int h) {
+    if (!UX_NODE_OK(handle, node)) return;
     JNIEnv *env = envNow();
     jmethodID linInit = (*env)->GetMethodID(env, gLinearCls, "<init>", "(Landroid/content/Context;)V");
     jmethodID setOrient = (*env)->GetMethodID(env, gLinearCls, "setOrientation", "(I)V");
@@ -2837,8 +2891,8 @@ void ux_and_make_stepper(int handle, int node, int x, int y, int w, int h) {
     jobject box = (*env)->NewObject(env, gLinearCls, linInit, gActivity);
     (*env)->CallVoidMethod(env, box, setOrient, 0);   /* horizontal */
     int half = PX(w) / 2;
-    (*env)->CallVoidMethod(env, box, addV, stepHalf(env, "\xe2\x88\x92", (handle << 8) | node | 0x80), half, PX(h));
-    (*env)->CallVoidMethod(env, box, addV, stepHalf(env, "+",              (handle << 8) | node | 0x40), half, PX(h));
+    (*env)->CallVoidMethod(env, box, addV, stepHalf(env, "\xe2\x88\x92", UXA_ID(handle, node | UXA_STEP_DOWN)), half, PX(h));
+    (*env)->CallVoidMethod(env, box, addV, stepHalf(env, "+",              UXA_ID(handle, node | UXA_STEP_UP)), half, PX(h));
     place(env, handle, node, box, x, y, w, h);
     check(env, "make_stepper");
 }
@@ -2850,7 +2904,7 @@ static jmethodID bridgeStatic(JNIEnv *env, const char *name, const char *sig) {
 void ux_and_make_scroll(int handle, int node, int x, int y, int w, int h, int contentH, void *sv, int docX, int docY) {
     JNIEnv *env = envNow();
     if (handle <= 0 || handle >= UXA_MAXW || node <= 0 || node >= UXA_MAXN || gCtl[handle][node] || !gWinV[handle]) return;
-    jobject draw = (*env)->NewObject(env, gDrawCls, gDrawInit, gActivity, (handle << 8) | node);
+    jobject draw = (*env)->NewObject(env, gDrawCls, gDrawInit, gActivity, UXA_ID(handle, node));
     jobject s = (*env)->CallStaticObjectMethod(env, gBridgeCls, bridgeStatic(env, "scroller",
                     "(Landroid/app/Activity;Landroid/view/View;III)Landroid/view/View;"), gActivity, draw, PX(w), PX(h), PX(contentH));
     if (!check(env, "make_scroll") || !s) return;
@@ -2928,16 +2982,18 @@ void ux_and_test_doc_screen(int handle, int node, int x, int y, int *sx, int *sy
 
 /* ── the toolbar: a real android.widget.Toolbar (UXBridge.toolbar) ── */
 void ux_and_make_toolbar(int handle, int node, int x, int y, int w, int h) {
+    if (!UX_NODE_OK(handle, node)) return;
     JNIEnv *env = envNow();
     jmethodID mk = (*env)->GetStaticMethodID(env, gBridgeCls, "toolbar", "(Landroid/app/Activity;I)Landroid/view/View;");
     if (!check(env, "toolbar method") || !mk) return;
-    jobject t = (*env)->CallStaticObjectMethod(env, gBridgeCls, mk, gActivity, (handle << 8) | node);
+    jobject t = (*env)->CallStaticObjectMethod(env, gBridgeCls, mk, gActivity, UXA_ID(handle, node));
     if (!check(env, "make_toolbar") || !t) return;
     place(env, handle, node, t, x, y, w, h);
     check(env, "place toolbar");
 }
 /* type: UXTB_ITEM (0) is added; spaces, flexible spaces and separators have no counterpart */
 void ux_and_toolbar_add(int handle, int node, int type, const char *label, int tag) {
+    if (!UX_NODE_OK(handle, node)) return;
     JNIEnv *env = envNow();
     if (!gCtl[handle][node] || type != 0) return;
     jmethodID m = (*env)->GetStaticMethodID(env, gBridgeCls, "toolbarAdd", "(Landroid/view/View;Ljava/lang/String;I)V");
@@ -2948,6 +3004,7 @@ void ux_and_toolbar_add(int handle, int node, int type, const char *label, int t
 }
 /* Grey out (on 0) or enable the toolbar item with this tag (UXToolbar.setItemEnabled). */
 void ux_and_toolbar_set_enabled(int handle, int node, int tag, int on) {
+    if (!UX_NODE_OK(handle, node)) return;
     JNIEnv *env = envNow();
     if (!gCtl[handle][node]) return;
     jmethodID m = (*env)->GetStaticMethodID(env, gBridgeCls, "toolbarSetEnabled", "(Landroid/view/View;IZ)V");
@@ -2956,6 +3013,7 @@ void ux_and_toolbar_set_enabled(int handle, int node, int tag, int on) {
 }
 /* For tests: 1 if the toolbar item with this tag is enabled, 0 if greyed out, -1 if none. */
 int ux_and_test_toolbar_item_enabled(int handle, int node, int tag) {
+    if (!UX_NODE_OK(handle, node)) return 0;
     JNIEnv *env = envNow();
     if (!gCtl[handle][node]) return -1;
     jmethodID m = (*env)->GetStaticMethodID(env, gBridgeCls, "toolbarIsEnabled", "(Landroid/view/View;I)I");
@@ -2965,52 +3023,58 @@ int ux_and_test_toolbar_item_enabled(int handle, int node, int tag) {
 }
 /* A search item: a SearchView in the toolbar's menu (the bridge's toolbarAddSearch). */
 void ux_and_toolbar_add_search(int handle, int node, int tag, const char *hint, int width) {
+    if (!UX_NODE_OK(handle, node)) return;
     JNIEnv *env = envNow();
     if (!gCtl[handle][node]) return;
     jmethodID m = (*env)->GetStaticMethodID(env, gBridgeCls, "toolbarAddSearch", "(Landroid/view/View;ILjava/lang/String;II)V");
     jstring s = (*env)->NewStringUTF(env, hint ? hint : "");
-    (*env)->CallStaticVoidMethod(env, gBridgeCls, m, gCtl[handle][node], (handle << 8) | node, s, tag, PX(width));
+    (*env)->CallStaticVoidMethod(env, gBridgeCls, m, gCtl[handle][node], UXA_ID(handle, node), s, tag, PX(width));
     (*env)->DeleteLocalRef(env, s);
     check(env, "toolbar add search");
 }
 void ux_and_toolbar_search_set(int handle, int node, int tag, const char *text) {
+    if (!UX_NODE_OK(handle, node)) return;
     JNIEnv *env = envNow();
     jmethodID m = (*env)->GetStaticMethodID(env, gBridgeCls, "toolbarSearchSet", "(IILjava/lang/String;)V");
     jstring s = (*env)->NewStringUTF(env, text ? text : "");
-    (*env)->CallStaticVoidMethod(env, gBridgeCls, m, (handle << 8) | node, tag, s);
+    (*env)->CallStaticVoidMethod(env, gBridgeCls, m, UXA_ID(handle, node), tag, s);
     (*env)->DeleteLocalRef(env, s);
     check(env, "toolbar search set");
 }
 /* The keyboard in a toolbar SearchView (opened if iconified), its query selected so typing replaces it. */
 int ux_and_toolbar_search_focus(int handle, int node, int tag) {
+    if (!UX_NODE_OK(handle, node)) return 0;
     JNIEnv *env = envNow();
     jmethodID m = (*env)->GetStaticMethodID(env, gBridgeCls, "toolbarSearchFocus", "(II)Z");
-    jboolean r = (*env)->CallStaticBooleanMethod(env, gBridgeCls, m, (handle << 8) | node, tag);
+    jboolean r = (*env)->CallStaticBooleanMethod(env, gBridgeCls, m, UXA_ID(handle, node), tag);
     if (!check(env, "toolbar search focus")) return 0;
     return r ? 1 : 0;
 }
 int ux_and_toolbar_search_has_focus(int handle, int node, int tag) {
+    if (!UX_NODE_OK(handle, node)) return 0;
     JNIEnv *env = envNow();
     jmethodID m = (*env)->GetStaticMethodID(env, gBridgeCls, "toolbarSearchHasFocus", "(II)Z");
-    jboolean r = (*env)->CallStaticBooleanMethod(env, gBridgeCls, m, (handle << 8) | node, tag);
+    jboolean r = (*env)->CallStaticBooleanMethod(env, gBridgeCls, m, UXA_ID(handle, node), tag);
     if (!check(env, "toolbar search has focus")) return 0;
     return r ? 1 : 0;
 }
 /* For the tests: text typed into the search field, replacing its selection as a key does. */
 void ux_and_test_toolbar_search_insert(int handle, int node, int tag, const char *text) {
+    if (!UX_NODE_OK(handle, node)) return;
     JNIEnv *env = envNow();
     jmethodID m = (*env)->GetStaticMethodID(env, gBridgeCls, "toolbarSearchInsert", "(IILjava/lang/String;)V");
     jstring s = (*env)->NewStringUTF(env, text ? text : "");
-    (*env)->CallStaticVoidMethod(env, gBridgeCls, m, (handle << 8) | node, tag, s);
+    (*env)->CallStaticVoidMethod(env, gBridgeCls, m, UXA_ID(handle, node), tag, s);
     (*env)->DeleteLocalRef(env, s);
     check(env, "toolbar search insert");
 }
 /* For the tests: a search field as "SearchView|hint|query", and the user typing or pressing Return. */
 int ux_and_test_toolbar_search(int handle, int node, int tag, char *out, int cap) {
+    if (!UX_NODE_OK(handle, node)) return 0;
     JNIEnv *env = envNow();
     if (cap > 0) out[0] = 0;
     jmethodID m = (*env)->GetStaticMethodID(env, gBridgeCls, "toolbarSearchInfo", "(II)Ljava/lang/String;");
-    jstring s = (jstring)(*env)->CallStaticObjectMethod(env, gBridgeCls, m, (handle << 8) | node, tag);
+    jstring s = (jstring)(*env)->CallStaticObjectMethod(env, gBridgeCls, m, UXA_ID(handle, node), tag);
     if (!check(env, "toolbar search info") || !s) return 0;
     const char *u = (*env)->GetStringUTFChars(env, s, NULL);
     snprintf(out, (size_t)cap, "%s", u ? u : "");
@@ -3018,10 +3082,11 @@ int ux_and_test_toolbar_search(int handle, int node, int tag, char *out, int cap
     return out[0] != 0;
 }
 void ux_and_test_toolbar_search_type(int handle, int node, int tag, const char *text, int submit) {
+    if (!UX_NODE_OK(handle, node)) return;
     JNIEnv *env = envNow();
     jmethodID m = (*env)->GetStaticMethodID(env, gBridgeCls, "toolbarSearchType", "(IILjava/lang/String;Z)V");
     jstring s = (*env)->NewStringUTF(env, text ? text : "");
-    (*env)->CallStaticVoidMethod(env, gBridgeCls, m, (handle << 8) | node, tag, s, (jboolean)(submit != 0));
+    (*env)->CallStaticVoidMethod(env, gBridgeCls, m, UXA_ID(handle, node), tag, s, (jboolean)(submit != 0));
     (*env)->DeleteLocalRef(env, s);
     check(env, "toolbar search type");
 }
@@ -3038,6 +3103,7 @@ static jobject andToolbarItem(JNIEnv *env, int handle, int node, int tag) {
     return (*env)->CallObjectMethod(env, menu, (*env)->GetMethodID(env, mC, "findItem", "(I)Landroid/view/MenuItem;"), tag);
 }
 void ux_and_toolbar_icon(int handle, int node, int tag, const char *drawable) {
+    if (!UX_NODE_OK(handle, node)) return;
     JNIEnv *env = envNow();
     if (!drawable || !drawable[0]) return;
     jobject it = andToolbarItem(env, handle, node, tag);
@@ -3050,6 +3116,7 @@ void ux_and_toolbar_icon(int handle, int node, int tag, const char *drawable) {
     check(env, "toolbar icon");
 }
 void ux_and_toolbar_pixels(int handle, int node, int tag, const unsigned int *argb, int w, int h) {
+    if (!UX_NODE_OK(handle, node)) return;
     JNIEnv *env = envNow();
     jobject it = andToolbarItem(env, handle, node, tag);
     if (!it || !argb || w <= 0 || h <= 0) return;
@@ -3074,6 +3141,7 @@ void ux_and_toolbar_pixels(int handle, int node, int tag, const unsigned int *ar
 }
 /* tests: whether the toolbar item with this tag shows a picture */
 int ux_and_test_toolbar_has_icon(int handle, int node, int tag) {
+    if (!UX_NODE_OK(handle, node)) return 0;
     JNIEnv *env = envNow();
     jobject it = andToolbarItem(env, handle, node, tag);
     if (!it) return 0;
@@ -3082,12 +3150,14 @@ int ux_and_test_toolbar_has_icon(int handle, int node, int tag) {
     return d ? 1 : 0;
 }
 int ux_and_test_toolbar_count(int handle, int node) {
+    if (!UX_NODE_OK(handle, node)) return 0;
     JNIEnv *env = envNow();
     if (!gCtl[handle][node]) return -1;
     jmethodID m = (*env)->GetStaticMethodID(env, gBridgeCls, "toolbarCount", "(Landroid/view/View;)I");
     return (*env)->CallStaticIntMethod(env, gBridgeCls, m, gCtl[handle][node]);
 }
 int ux_and_test_toolbar_title_is(int handle, int node, int i, const char *want) {
+    if (!UX_NODE_OK(handle, node)) return 0;
     JNIEnv *env = envNow();
     if (!gCtl[handle][node]) return 0;
     jmethodID m = (*env)->GetStaticMethodID(env, gBridgeCls, "toolbarTitle", "(Landroid/view/View;I)Ljava/lang/String;");
@@ -3100,10 +3170,11 @@ int ux_and_test_toolbar_title_is(int handle, int node, int i, const char *want) 
 
 /* ── the segmented control: native ToggleButtons in a row (UXBridge.segmented) ── */
 void ux_and_make_segmented(int handle, int node, int x, int y, int w, int h, int nseg, int multi) {
+    if (!UX_NODE_OK(handle, node)) return;
     JNIEnv *env = envNow();
     jmethodID mk = (*env)->GetStaticMethodID(env, gBridgeCls, "segmented", "(Landroid/app/Activity;IIIIZ)Landroid/view/View;");
     if (!check(env, "segmented method") || !mk) return;
-    jobject box = (*env)->CallStaticObjectMethod(env, gBridgeCls, mk, gActivity, (handle << 8) | node, nseg, PX(w), PX(h),
+    jobject box = (*env)->CallStaticObjectMethod(env, gBridgeCls, mk, gActivity, UXA_ID(handle, node), nseg, PX(w), PX(h),
                                                  (jboolean)(multi != 0));
     if (!check(env, "make_segmented") || !box) return;
     place(env, handle, node, box, x, y, w, h);
@@ -3112,6 +3183,7 @@ void ux_and_make_segmented(int handle, int node, int x, int y, int w, int h, int
 /* Segments added, removed or relabelled after the control was made: the control made again with nseg
  * segments, in place (their labels and the selection follow from the driver). */
 void ux_and_seg_reset(int handle, int node, int x, int y, int w, int h, int nseg, int multi) {
+    if (!UX_NODE_OK(handle, node)) return;
     JNIEnv *env = envNow();
     if (handle <= 0 || handle >= UXA_MAXW || !gCtl[handle][node] || !gWinV[handle]) return;
     (*env)->CallVoidMethod(env, gWinV[handle], gRemoveView, gCtl[handle][node]);
@@ -3121,6 +3193,7 @@ void ux_and_seg_reset(int handle, int node, int x, int y, int w, int h, int nseg
     ux_and_make_segmented(handle, node, x, y, w, h, nseg, multi);
 }
 void ux_and_seg_set_label(int handle, int node, int seg, const char *label) {
+    if (!UX_NODE_OK(handle, node)) return;
     JNIEnv *env = envNow();
     if (!gCtl[handle][node]) return;
     jmethodID m = (*env)->GetStaticMethodID(env, gBridgeCls, "segLabel", "(Landroid/view/View;ILjava/lang/String;)V");
@@ -3131,6 +3204,7 @@ void ux_and_seg_set_label(int handle, int node, int seg, const char *label) {
 }
 /* one segment's state, from the model */
 void ux_and_seg_set(int handle, int node, int seg, int on) {
+    if (!UX_NODE_OK(handle, node)) return;
     JNIEnv *env = envNow();
     if (!gCtl[handle][node]) return;
     jmethodID m = (*env)->GetStaticMethodID(env, gBridgeCls, "segSet", "(Landroid/view/View;IZ)V");
@@ -3139,6 +3213,7 @@ void ux_and_seg_set(int handle, int node, int seg, int on) {
 }
 /* tests: the native control's segments, checked segment, a label, and a segment's screen centre */
 int ux_and_test_seg_count(int handle, int node) {
+    if (!UX_NODE_OK(handle, node)) return 0;
     JNIEnv *env = envNow();
     if (!gCtl[handle][node]) return -1;
     jmethodID m = (*env)->GetStaticMethodID(env, gBridgeCls, "segCount", "(Landroid/view/View;)I");
@@ -3148,6 +3223,7 @@ int ux_and_test_seg_count(int handle, int node) {
  * progress, a Spinner's selected position (-9999: none).  A SeekBar is a ProgressBar, so it is
  * asked first only for clarity. */
 int ux_and_test_native_value(int handle, int node) {
+    if (!UX_NODE_OK(handle, node)) return 0;
     JNIEnv *env = envNow();
     jobject c = gCtl[handle][node];
     if (!c) return -9999;
@@ -3164,12 +3240,14 @@ int ux_and_test_native_value(int handle, int node) {
     return -9999;
 }
 int ux_and_test_seg_selected(int handle, int node) {
+    if (!UX_NODE_OK(handle, node)) return 0;
     JNIEnv *env = envNow();
     if (!gCtl[handle][node]) return -2;
     jmethodID m = (*env)->GetStaticMethodID(env, gBridgeCls, "segSelected", "(Landroid/view/View;)I");
     return (*env)->CallStaticIntMethod(env, gBridgeCls, m, gCtl[handle][node]);
 }
 int ux_and_test_seg_text_is(int handle, int node, int seg, const char *want) {
+    if (!UX_NODE_OK(handle, node)) return 0;
     JNIEnv *env = envNow();
     if (!gCtl[handle][node]) return 0;
     jmethodID m = (*env)->GetStaticMethodID(env, gBridgeCls, "segText", "(Landroid/view/View;I)Ljava/lang/String;");
@@ -3180,6 +3258,7 @@ int ux_and_test_seg_text_is(int handle, int node, int seg, const char *want) {
     return same;
 }
 void ux_and_test_seg_centre(int handle, int node, int seg, int *x, int *y) {
+    if (!UX_NODE_OK(handle, node)) return;
     JNIEnv *env = envNow();
     *x = *y = -1;
     if (!gCtl[handle][node]) return;
@@ -3194,6 +3273,7 @@ void ux_and_test_seg_centre(int handle, int node, int seg, int *x, int *y) {
 
 /* the rigs' value pokes: set natively AND report as the platform would */
 void ux_and_test_set_slider(int handle, int node, int val) {
+    if (!UX_NODE_OK(handle, node)) return;
     ux_and_set_slider_value(handle, node, val);
     if (gValueChanged) gValueChanged(handle, node, val);
 }
@@ -3203,7 +3283,7 @@ void ux_and_make_shield(int handle, int node, int x, int y, int w, int h, int hi
     JNIEnv *env = envNow();
     if (!gWinV[handle] || node < 0 || node >= UXA_MAXN) return;
     if (!gCtl[handle][node]) {
-        jobject v = (*env)->NewObject(env, gDrawCls, gDrawInit, gActivity, (handle << 8) | UXA_SHIELD);
+        jobject v = (*env)->NewObject(env, gDrawCls, gDrawInit, gActivity, UXA_ID(handle, UXA_SHIELD));
         place(env, handle, node, v, x, y, w, h);
         /* Above every control in Z, not only in child order: Android dispatches a touch to the
          * highest-Z child first, and a Material Button carries elevation, so a later sibling at Z 0
@@ -3236,6 +3316,7 @@ void ux_and_raise_shield(int handle) {
 }
 /* Test: the screen point at the centre of a node's native view (for an adb input tap) */
 void ux_and_test_node_centre(int handle, int node, int *x, int *y) {
+    if (!UX_NODE_OK(handle, node)) return;
     JNIEnv *env = envNow();
     *x = *y = -1;
     jobject c = gCtl[handle][node];
@@ -3249,6 +3330,7 @@ void ux_and_test_node_centre(int handle, int node, int *x, int *y) {
     (*env)->DeleteLocalRef(env, a);
 }
 void ux_and_set_control_frame(int handle, int node, int x, int y, int w, int h) {
+    if (!UX_NODE_OK(handle, node)) return;
     JNIEnv *env = envNow();
     jobject c = gCtl[handle][node];
     if (!c) return;
@@ -3293,16 +3375,19 @@ int ux_and_test_control_size(int handle, int node, int *w, int *h) {
     return 1;
 }
 void ux_and_set_control_enabled(int handle, int node, int on) {
+    if (!UX_NODE_OK(handle, node)) return;
     JNIEnv *env = envNow();
     if (gCtl[handle][node])
         (*env)->CallVoidMethod(env, gCtl[handle][node], gSetEnabled, (jboolean)(on != 0));
 }
 void ux_and_set_control_hidden(int handle, int node, int on) {
+    if (!UX_NODE_OK(handle, node)) return;
     JNIEnv *env = envNow();
     if (gCtl[handle][node])
         (*env)->CallVoidMethod(env, gCtl[handle][node], gSetVisibility, on ? 8 : 0); /* GONE/VISIBLE */
 }
 void ux_and_test_click(int handle, int node) {
+    if (!UX_NODE_OK(handle, node)) return;
     JNIEnv *env = envNow();
     if (gCtl[handle][node]) (*env)->CallBooleanMethod(env, gCtl[handle][node], gPerformClick);
 }
@@ -4379,6 +4464,7 @@ static jbyteArray htmlBytes(JNIEnv *env, const void *p, int n) {
     return a;
 }
 void ux_and_make_htmlview(int handle, int node, int x, int y, int w, int h) {
+    if (!UX_NODE_OK(handle, node)) return;
     JNIEnv *env = envNow();
     if (!gHtmlCls || !gHtmlInit) return;
     jobject v = (*env)->NewObject(env, gHtmlCls, gHtmlInit, gActivity, handle * 4096 + node);
@@ -4387,6 +4473,7 @@ void ux_and_make_htmlview(int handle, int node, int x, int y, int w, int h) {
     gHtml[handle][node] = gCtl[handle][node];
 }
 void ux_and_htmlview_begin(int handle, int node) {
+    if (!UX_NODE_OK(handle, node)) return;
     JNIEnv *env = envNow();
     jobject v = htmlAt(handle, node);
     if (!v) return;
@@ -4394,6 +4481,7 @@ void ux_and_htmlview_begin(int handle, int node) {
     check(env, "htmlview_begin");
 }
 void ux_and_htmlview_part(int handle, int node, const char *url, const unsigned char *bytes, int n, const char *mime) {
+    if (!UX_NODE_OK(handle, node)) return;
     JNIEnv *env = envNow();
     jobject v = htmlAt(handle, node);
     if (!v) return;
@@ -4405,6 +4493,7 @@ void ux_and_htmlview_part(int handle, int node, const char *url, const unsigned 
     check(env, "htmlview_part");
 }
 void ux_and_htmlview_load(int handle, int node, const char *html, int nbytes) {
+    if (!UX_NODE_OK(handle, node)) return;
     JNIEnv *env = envNow();
     jobject v = htmlAt(handle, node);
     if (!v) return;
@@ -4416,11 +4505,13 @@ void ux_and_htmlview_load(int handle, int node, const char *html, int nbytes) {
 /* For the tests: whether the page has loaded; the colour at (x, y) in the view's toolkit units; a real
  * tap there. */
 int ux_and_test_htmlview_loaded(int handle, int node) {
+    if (!UX_NODE_OK(handle, node)) return 0;
     JNIEnv *env = envNow();
     jobject v = htmlAt(handle, node);
     return v ? (*env)->CallIntMethod(env, v, gHtmlLoaded) : 0;
 }
 int ux_and_test_htmlview_pixel(int handle, int node, int x, int y) {
+    if (!UX_NODE_OK(handle, node)) return 0;
     JNIEnv *env = envNow();
     jobject v = htmlAt(handle, node);
     int c = v ? (*env)->CallIntMethod(env, v, gHtmlPixel, (jint)PX(x), (jint)PX(y)) : 0;
@@ -4428,6 +4519,7 @@ int ux_and_test_htmlview_pixel(int handle, int node, int x, int y) {
     return c;
 }
 void ux_and_test_htmlview_tap(int handle, int node, int x, int y) {
+    if (!UX_NODE_OK(handle, node)) return;
     JNIEnv *env = envNow();
     jobject v = htmlAt(handle, node);
     if (!v) return;
@@ -4505,6 +4597,7 @@ static jintArray tvIntsOf(JNIEnv *env, const int *v, int n) {
     return a;
 }
 void ux_and_make_textview(int handle, int node, int x, int y, int w, int h) {
+    if (!UX_NODE_OK(handle, node)) return;
     JNIEnv *env = envNow();
     if (!gTextEditCls || !gTvInit) return;
     jobject ed = (*env)->NewObject(env, gTextEditCls, gTvInit, gActivity, handle * 4096 + node);
@@ -4513,6 +4606,7 @@ void ux_and_make_textview(int handle, int node, int x, int y, int w, int h) {
     gTv[handle][node] = gCtl[handle][node];
 }
 void ux_and_textview_set_all(int handle, int node, const char *text, int nbytes, const int *runs, int nruns) {
+    if (!UX_NODE_OK(handle, node)) return;
     JNIEnv *env = envNow();
     jobject ed = tvAt(handle, node);
     if (!ed) return;
@@ -4529,6 +4623,7 @@ void ux_and_textview_replace(int handle, int node, int start, int len, const cha
     check(env, "textview_replace");
 }
 void ux_and_textview_size(int handle, int node, int *nbytes, int *nruns) {
+    if (!UX_NODE_OK(handle, node)) return;
     JNIEnv *env = envNow();
     jobject ed = tvAt(handle, node);
     *nbytes = 0;
@@ -4541,6 +4636,7 @@ void ux_and_textview_size(int handle, int node, int *nbytes, int *nruns) {
     check(env, "textview_size");
 }
 int ux_and_textview_read(int handle, int node, char *buf, int cap, int *runs, int maxRuns) {
+    if (!UX_NODE_OK(handle, node)) return 0;
     JNIEnv *env = envNow();
     jobject ed = tvAt(handle, node);
     if (!ed || cap <= 0) return 0;
@@ -4557,6 +4653,7 @@ int ux_and_textview_read(int handle, int node, char *buf, int cap, int *runs, in
     return k;
 }
 void ux_and_textview_selection(int handle, int node, int *start, int *len) {
+    if (!UX_NODE_OK(handle, node)) return;
     JNIEnv *env = envNow();
     jobject ed = tvAt(handle, node);
     *start = 0;
@@ -4570,6 +4667,7 @@ void ux_and_textview_selection(int handle, int node, int *start, int *len) {
     check(env, "textview_selection");
 }
 void ux_and_textview_set_selection(int handle, int node, int start, int len) {
+    if (!UX_NODE_OK(handle, node)) return;
     JNIEnv *env = envNow();
     jobject ed = tvAt(handle, node);
     if (!ed) return;
@@ -4577,6 +4675,7 @@ void ux_and_textview_set_selection(int handle, int node, int start, int len) {
     check(env, "textview_set_selection");
 }
 void ux_and_textview_set_typing(int handle, int node, int flags, int colour, int size) {
+    if (!UX_NODE_OK(handle, node)) return;
     JNIEnv *env = envNow();
     jobject ed = tvAt(handle, node);
     if (!ed) return;
@@ -4584,6 +4683,7 @@ void ux_and_textview_set_typing(int handle, int node, int flags, int colour, int
 }
 /* Editable or not (read-only still selects), and its laid-out text's height in toolkit units. */
 void ux_and_textview_set_editable(int handle, int node, int on) {
+    if (!UX_NODE_OK(handle, node)) return;
     JNIEnv *env = envNow();
     jobject ed = tvAt(handle, node);
     if (!ed || !gTvReadOnly) return;
@@ -4591,6 +4691,7 @@ void ux_and_textview_set_editable(int handle, int node, int on) {
     check(env, "textview_set_editable");
 }
 void ux_and_textview_set_embedded(int handle, int node, int on) {
+    if (!UX_NODE_OK(handle, node)) return;
     JNIEnv *env = envNow();
     jobject ed = tvAt(handle, node);
     if (!ed || !gTvEmbedded) return;
@@ -4598,6 +4699,7 @@ void ux_and_textview_set_embedded(int handle, int node, int on) {
     check(env, "textview_set_embedded");
 }
 void ux_and_textview_set_spelling(int handle, int node, int flags) {
+    if (!UX_NODE_OK(handle, node)) return;
     JNIEnv *env = envNow();
     jobject ed = tvAt(handle, node);
     if (!ed || !gTvSpelling) return;
@@ -4605,6 +4707,7 @@ void ux_and_textview_set_spelling(int handle, int node, int flags) {
     check(env, "textview_set_spelling");
 }
 int ux_and_textview_spelling(int handle, int node) {
+    if (!UX_NODE_OK(handle, node)) return 0;
     JNIEnv *env = envNow();
     jobject ed = tvAt(handle, node);
     if (!ed || !gTvSpellState) return -1;
@@ -4613,6 +4716,7 @@ int ux_and_textview_spelling(int handle, int node) {
     return r;
 }
 int ux_and_test_textview_framed(int handle, int node) {
+    if (!UX_NODE_OK(handle, node)) return 0;
     JNIEnv *env = envNow();
     jobject ed = tvAt(handle, node);
     if (!ed || !gTvFramed) return -1;
@@ -4621,6 +4725,7 @@ int ux_and_test_textview_framed(int handle, int node) {
     return r;
 }
 int ux_and_textview_content_height(int handle, int node, int width) {
+    if (!UX_NODE_OK(handle, node)) return 0;
     JNIEnv *env = envNow();
     jobject ed = tvAt(handle, node);
     if (!ed || !gTvHeight) return 0;
@@ -4642,6 +4747,7 @@ void ux_and_set_field_placeholder(int handle, int node, const char* text) {
 }
 /* A text view's placeholder: EditText's own hint, shown while its text is empty. */
 void ux_and_textview_set_placeholder(int handle, int node, const char* text) {
+    if (!UX_NODE_OK(handle, node)) return;
     JNIEnv *env = envNow();
     jobject ed = tvAt(handle, node);
     if (!ed) return;
@@ -4655,6 +4761,7 @@ void ux_and_textview_set_placeholder(int handle, int node, const char* text) {
 }
 /* For tests: the hint into out; 1 while it shows (a hint, and the text empty), else 0. */
 int ux_and_test_textview_placeholder(int handle, int node, char* out, int cap) {
+    if (!UX_NODE_OK(handle, node)) return 0;
     JNIEnv *env = envNow();
     jobject ed = tvAt(handle, node);
     if (cap > 0) out[0] = 0;
@@ -4684,6 +4791,7 @@ int ux_and_test_textview_placeholder(int handle, int node, char* out, int cap) {
 /* For tests: at byte b, the paragraph's first-line and later-line leading margins (dp), and whether the
  * character is struck through and underlined.  0 when there is no such view or byte. */
 int ux_and_test_textview_para(int handle, int node, int b, int* first, int* rest, int* strike, int* under) {
+    if (!UX_NODE_OK(handle, node)) return 0;
     JNIEnv *env = envNow();
     jobject ed = tvAt(handle, node);
     if (!ed || !gTvPara) return 0;
@@ -4707,6 +4815,7 @@ void ux_and_text_font_name(int index, const char *name) {
 /* For tests: how byte b shows -- v[0] size (dp), v[1] bold, v[2] highlight (0x01RRGGBB or 0), v[3] the
  * first-line margin (dp), v[4] the alignment -- and its font family into fam ("" for the view's). */
 int ux_and_test_textview_look(int handle, int node, int b, int *v, char *fam, int cap) {
+    if (!UX_NODE_OK(handle, node)) return 0;
     JNIEnv *env = envNow();
     jobject ed = tvAt(handle, node);
     if (!ed || !gTvLook || cap <= 0) return 0;
@@ -4723,17 +4832,20 @@ int ux_and_test_textview_look(int handle, int node, int b, int *v, char *fam, in
     return 1;
 }
 int ux_and_test_textview_editable(int handle, int node) {
+    if (!UX_NODE_OK(handle, node)) return 0;
     JNIEnv *env = envNow();
     jobject ed = tvAt(handle, node);
     return ed && gTvEditable ? (*env)->CallIntMethod(env, ed, gTvEditable) : -1;
 }
 void ux_and_textview_focus(int handle, int node) {
+    if (!UX_NODE_OK(handle, node)) return;
     JNIEnv *env = envNow();
     jobject ed = tvAt(handle, node);
     if (ed) (*env)->CallBooleanMethod(env, ed, gTvFocus);
 }
 /* Whether the native text view has the focus: 1 or 0 (-1 for no such view). */
 int ux_and_textview_has_focus(int handle, int node) {
+    if (!UX_NODE_OK(handle, node)) return 0;
     JNIEnv *env = envNow();
     jobject ed = tvAt(handle, node);
     if (!ed) return -1;
@@ -4802,6 +4914,7 @@ int ux_and_test_input_services(int handle, int node) {
     return b;
 }
 void ux_and_textview_set_look(int handle, int node, int bg, int ink, int caret, int sel, int size, int mono) {
+    if (!UX_NODE_OK(handle, node)) return;
     JNIEnv *env = envNow();
     jobject ed = tvAt(handle, node);
     if (!ed) return;
@@ -4833,6 +4946,7 @@ void ux_and_textview_set_look(int handle, int node, int bg, int ink, int caret, 
 /* For tests: a key as it reaches the view (an Android key code: an arrow or Delete as a hardware key, DEL
  * as the soft keyboard's Backspace). */
 void ux_and_test_textview_key(int handle, int node, int code) {
+    if (!UX_NODE_OK(handle, node)) return;
     JNIEnv *env = envNow();
     jobject ed = tvAt(handle, node);
     if (!ed || !gTvKey) return;
@@ -4840,6 +4954,7 @@ void ux_and_test_textview_key(int handle, int node, int code) {
     check(env, "test_textview_key");
 }
 void ux_and_test_textview_type(int handle, int node, const char *text) {
+    if (!UX_NODE_OK(handle, node)) return;
     JNIEnv *env = envNow();
     jobject ed = tvAt(handle, node);
     if (!ed) return;

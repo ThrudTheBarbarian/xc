@@ -139,7 +139,7 @@ class TableRows : Object<UXTableDataSource, UXTableDelegate>
         i32 hit = win.tree.hitTest((i16)(wx + (i32)10), (i16)cy);
         Stdio.printf("click inside row 2's first cell -> object %d\n", (i16)hit);
 
-        UXView* v = (UXView* ?)win.tree.viewAt((u16)hit);
+        UXView* v = (UXView* ?)win.tree.viewAt((u32)hit);
         UXEvent* e = new UXEvent();
         e.kind = (u8)UXEventMouseDown;
         e.x = (i16)(wx + (i32)10);

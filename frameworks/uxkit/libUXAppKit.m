@@ -45,6 +45,14 @@ static NSString* ak_ns(const char* s)
 /* The nodes of one window's tree a native control can be made for.  A designer's window (Rocks:
  * outline, canvas, inspector, library) runs to several hundred. */
 #define UX_MAXN 4096
+/* A (window, node) pair that names a place in the tables: every entry point that takes one checks it first, so
+ * a view past a window's places (a long received page makes tens of thousands) reaches no other window's. */
+/* A control's tag (a table view's identifier): its window's handle above bit 16 and its node below.  handle * 1000
+ * + node read node 1,000 and on as another window's. */
+#define AK_TAG(h, n) (((h) << 16) | (n))
+#define AK_TAG_H(t) ((t) >> 16)
+#define AK_TAG_N(t) ((t) & 0xFFFF)
+#define UX_NODE_OK(h, n) ((h) >= 0 && (h) < UX_MAXW && (n) >= 0 && (n) < UX_MAXN)
 
 typedef void (*ux_content_fn)(int handle, int wx, int wy, int ww, int wh, void* ud);
 typedef void (*ux_dispatch_fn)(int kind, int x, int y, int key);
@@ -4941,7 +4949,7 @@ static void ak_value_action(__unsafe_unretained id self, SEL _cmd, __unsafe_unre
     else
         v = (int)[(NSControl*)sender integerValue];
     if (g_value_changed)
-        g_value_changed(tag / 1000, tag % 1000, v);
+        g_value_changed(AK_TAG_H(tag), AK_TAG_N(tag), v);
     }
 static id ak_value_target(void)
     {
@@ -4966,7 +4974,7 @@ void ux_ak_make_slider(int handle, int node, int x, int y, int w, int h, int lo,
     [s setIntegerValue:val];
     [s setContinuous:YES]; // fire during the drag, not only on release
     ak_place_centred(s, x, y, w, h);
-    [s setTag:(handle * 1000 + node)];
+    [s setTag:(AK_TAG(handle, node))];
     [s setTarget:ak_value_target()];
     [s setAction:sel_registerName("xgVal:")];
     [content addSubview:s];
@@ -4990,7 +4998,7 @@ void ux_ak_make_popup(int handle, int node, int x, int y, int w, int h)
         return;
     NSPopUpButton* p = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(x, y, w, h) pullsDown:NO];
     ak_place_centred(p, x, y, w, h);
-    [p setTag:(handle * 1000 + node)];
+    [p setTag:(AK_TAG(handle, node))];
     [p setTarget:ak_value_target()];
     [p setAction:sel_registerName("xgVal:")];
     [content addSubview:p];
@@ -5044,7 +5052,7 @@ void ux_ak_make_stepper(int handle, int node, int x, int y, int w, int h, int lo
     [s setIncrement:step];
     [s setValueWraps:(wraps ? YES : NO)];
     [s setIntegerValue:val];
-    [s setTag:(handle * 1000 + node)];
+    [s setTag:(AK_TAG(handle, node))];
     [s setTarget:ak_value_target()];
     [s setAction:sel_registerName("xgVal:")];
     [content addSubview:s];
@@ -5069,7 +5077,7 @@ void ux_ak_make_segmented(int handle, int node, int x, int y, int w, int h, int 
     NSSegmentedControl* sc = [[NSSegmentedControl alloc] initWithFrame:NSMakeRect(x, y, w, h)];
     [sc setSegmentCount:nseg];
     ak_place_centred(sc, x, y, w, h);
-    [sc setTag:(handle * 1000 + node)];
+    [sc setTag:(AK_TAG(handle, node))];
     [sc setTarget:ak_value_target()];
     [sc setAction:sel_registerName("xgVal:")];
     [content addSubview:sc];
@@ -5161,7 +5169,7 @@ static void ak_button_action(__unsafe_unretained id self, SEL _cmd, __unsafe_unr
     // the action may open a modal, and running that nested in AppKit's sendAction: stack corrupts
     // window teardown (a UAF in _openWindows); at the top of the loop it behaves like a normal modal.
     int tag = (int)[(NSButton*)sender tag];
-    int handle = tag / 1000, node = tag % 1000;
+    int handle = AK_TAG_H(tag), node = AK_TAG_N(tag);
     dispatch_async(dispatch_get_main_queue(), ^{
       if (g_control_fire)
           g_control_fire(handle, node);
@@ -5423,6 +5431,15 @@ int ux_ak_has_control(int handle, int node)
     {
     return (node >= 0 && node < UX_MAXN && g_ctl[handle][node] != nil) ? 1 : 0;
     }
+/* For a gate: press node's native button as a person would, through its action and its tag (run the loop
+ * after, ux_ak_run_for: the action fires from the next turn).  0 when the node has no button. */
+int ux_ak_test_click(int handle, int node)
+    {
+    if (!UX_NODE_OK(handle, node) || ![g_ctl[handle][node] isKindOfClass:[NSButton class]])
+        return 0;
+    [(NSButton*)g_ctl[handle][node] performClick:nil];
+    return 1;
+    }
 // How many native subview controls exist for a window (g_ctl slots) — for verifying realization.
 int ux_ak_control_count(int handle)
     {
@@ -5473,7 +5490,7 @@ void ux_ak_set_field_begin_hooks(void* began)
     {
     BOOL ok = [super becomeFirstResponder];
     if (ok && g_field_began)
-        g_field_began((int)[self tag] / 1000, (int)[self tag] % 1000);
+        g_field_began(AK_TAG_H((int)[self tag]), AK_TAG_N((int)[self tag]));
     return ok;
     }
 @end
@@ -5484,7 +5501,7 @@ void ux_ak_set_field_begin_hooks(void* began)
     {
     BOOL ok = [super becomeFirstResponder];
     if (ok && g_field_began)
-        g_field_began((int)[self tag] / 1000, (int)[self tag] % 1000);
+        g_field_began(AK_TAG_H((int)[self tag]), AK_TAG_N((int)[self tag]));
     return ok;
     }
 @end
@@ -5518,7 +5535,7 @@ static BOOL ak_field_command(__unsafe_unretained id self, SEL _cmd, __unsafe_unr
     if (!k)
         return NO;
     int tag = (int)[c tag];
-    return g_field_key(tag / 1000, tag % 1000, k) ? YES : NO;
+    return g_field_key(AK_TAG_H(tag), AK_TAG_N(tag), k) ? YES : NO;
     }
 /* A field's selection in code points (UXTextField.selectionStart), while it is being edited: the field
  * editor's range counts UTF-16 units, so a surrogate pair is one code point.  0 when the field is not
@@ -5557,6 +5574,7 @@ static NSTextView* ak_field_editing(int handle, int node)
     }
 int ux_ak_field_get_selection(int handle, int node, int* start, int* length)
     {
+    if (!UX_NODE_OK(handle, node)) return 0;
     NSTextView* ed = ak_field_editing(handle, node);
     if (!ed)
         return 0;
@@ -5569,6 +5587,7 @@ int ux_ak_field_get_selection(int handle, int node, int* start, int* length)
     }
 int ux_ak_field_set_selection(int handle, int node, int start, int length)
     {
+    if (!UX_NODE_OK(handle, node)) return 0;
     NSTextView* ed = ak_field_editing(handle, node);
     if (!ed)
         return 0;
@@ -5580,6 +5599,7 @@ int ux_ak_field_set_selection(int handle, int node, int start, int length)
 /* Typed over the selection as the user types: undoable, and the field's one change notice follows. */
 int ux_ak_field_replace_selection(int handle, int node, const char* text)
     {
+    if (!UX_NODE_OK(handle, node)) return 0;
     NSTextView* ed = ak_field_editing(handle, node);
     if (!ed)
         return 0;
@@ -5614,6 +5634,7 @@ int ux_ak_field_set_text(int handle, int node, const char* text)
 /* For tests: the text the field's editor holds while the field is being edited (the text on screen). */
 int ux_ak_test_field_editor_text(int handle, int node, char* out, int cap)
     {
+    if (!UX_NODE_OK(handle, node)) return 0;
     if (cap > 0)
         out[0] = 0;
     NSTextView* ed = ak_field_editing(handle, node);
@@ -5626,6 +5647,7 @@ int ux_ak_test_field_editor_text(int handle, int node, char* out, int cap)
  * caret moving; 1 when the field is being edited. */
 int ux_ak_test_field_editor_command(int handle, int node, const char* sel)
     {
+    if (!UX_NODE_OK(handle, node)) return 0;
     NSTextView* ed = ak_field_editing(handle, node);
     if (!ed || !sel)
         return 0;
@@ -5649,7 +5671,7 @@ int ux_ak_test_field_command(int handle, int node, const char* sel)
 static void ak_field_changed(__unsafe_unretained id self, SEL _cmd, __unsafe_unretained id note)
     {
     NSTextField* tf = [(NSNotification*)note object];
-    int tag = (int)[tf tag], handle = tag / 1000, node = tag % 1000;
+    int tag = (int)[tf tag], handle = AK_TAG_H(tag), node = AK_TAG_N(tag);
     char* buf = g_field_buf[handle][node];
     int cap = g_field_cap[handle][node];
     if (!buf || cap <= 0)
@@ -5675,7 +5697,7 @@ static void ak_field_end_editing(__unsafe_unretained id self, SEL _cmd, __unsafe
     {
     NSNumber* mv = [(NSNotification*)note userInfo][@"NSTextMovement"];
     NSTextField* tf = [(NSNotification*)note object];
-    int tag = (int)[tf tag], handle = tag / 1000, node = tag % 1000;
+    int tag = (int)[tf tag], handle = AK_TAG_H(tag), node = AK_TAG_N(tag);
     if (mv && [mv integerValue] == NSTextMovementReturn && g_field_submit)
         g_field_submit(handle, node); // fire the neutral field's onSubmit
     if (g_field_ended)
@@ -5734,7 +5756,7 @@ void ux_ak_make_field(int handle, int node, int x, int y, int w, int h, char* bu
     [tf setSelectable:YES];
     [tf setBezeled:YES];
     [tf setBezelStyle:NSTextFieldSquareBezel];
-    [tf setTag:(handle * 1000 + node)];
+    [tf setTag:(AK_TAG(handle, node))];
     [tf setDelegate:ak_field_delegate()];
     [content addSubview:tf];
     g_ctl[handle][node] = tf;
@@ -5824,7 +5846,7 @@ void ux_ak_make_button(int handle, int node, int x, int y, int w, int h, const c
     NSButton* b = [[NSButton alloc] initWithFrame:NSMakeRect(x, y, w, h)];
     [b setTitle:ak_ns(title)];
     [b setBezelStyle:NSBezelStyleRounded]; // the standard rounded push button
-    [b setTag:(handle * 1000 + node)];     // so ak_button_action fires the right node
+    [b setTag:(AK_TAG(handle, node))];     // so ak_button_action fires the right node
     [b setTarget:ak_button_target()];
     [b setAction:sel_registerName("xgBtn:")];
     ak_place_centred(b, x, y, w, h); // native height, centred in the app's frame
@@ -5853,7 +5875,7 @@ void ux_ak_make_check(int handle, int node, int x, int y, int w, int h,
                           : [NSButton checkboxWithTitle:t target:tgt action:sel];
     ak_place_centred(b, x, y, w, h);
     [b setState:(checked ? NSControlStateValueOn : NSControlStateValueOff)];
-    [b setTag:(handle * 1000 + node)];
+    [b setTag:(AK_TAG(handle, node))];
     [content addSubview:b];
     g_ctl[handle][node] = b;
     }
@@ -7558,6 +7580,7 @@ static NSMutableDictionary *g_tb_build_labels, *g_tb_build_tags, *g_tb_build_ico
 
 void ux_ak_toolbar_begin(int handle, int node)
     {
+    if (!UX_NODE_OK(handle, node)) return;
     (void)handle;
     (void)node;
     g_tb_build_order = [NSMutableArray array];
@@ -7629,6 +7652,7 @@ int ux_ak_test_toolbar_selected(int handle, int* pref)
 /* A search item, while the toolbar is built: its prompt and its field's width. */
 void ux_ak_toolbar_add_search(int handle, int node, int tag, const char* prompt, int width)
     {
+    if (!UX_NODE_OK(handle, node)) return;
     (void)handle;
     (void)node;
     NSString* ident = [NSString stringWithFormat:@"xgtbs_%d", tag];
@@ -7640,6 +7664,7 @@ void ux_ak_toolbar_add_search(int handle, int node, int tag, const char* prompt,
 /* The app sets a search field's text (not reported back as an edit). */
 void ux_ak_toolbar_search_set(int handle, int node, int tag, const char* text)
     {
+    if (!UX_NODE_OK(handle, node)) return;
     (void)node;
     NSSearchField* sf = g_tb_search_fields[[NSString stringWithFormat:@"%d/%d", handle, tag]];
     [sf setStringValue:ak_ns(text ? text : "")];
@@ -7663,6 +7688,7 @@ void ux_ak_field_focus(int handle, int node)
  * responder; its text selected, so typing replaces it. */
 int ux_ak_toolbar_search_focus(int handle, int node, int tag)
     {
+    if (!UX_NODE_OK(handle, node)) return 0;
     (void)node;
     NSSearchField* sf = g_tb_search_fields[[NSString stringWithFormat:@"%d/%d", handle, tag]];
     if (!sf)
@@ -7683,6 +7709,7 @@ int ux_ak_toolbar_search_focus(int handle, int node, int tag)
     }
 int ux_ak_toolbar_search_has_focus(int handle, int node, int tag)
     {
+    if (!UX_NODE_OK(handle, node)) return 0;
     (void)node;
     NSSearchField* sf = g_tb_search_fields[[NSString stringWithFormat:@"%d/%d", handle, tag]];
     NSText* ed = sf ? [sf currentEditor] : nil;
@@ -7690,6 +7717,7 @@ int ux_ak_toolbar_search_has_focus(int handle, int node, int tag)
     }
 void ux_ak_toolbar_add(int handle, int node, int tag, const char* label, int type)
     {
+    if (!UX_NODE_OK(handle, node)) return;
     (void)handle;
     (void)node;
     NSString* ident;
@@ -7882,6 +7910,7 @@ void ux_ak_toolbar_pixels(int tag, const unsigned int* argb, int w, int h)
     }
 void ux_ak_toolbar_install(int handle, int node)
     {
+    if (!UX_NODE_OK(handle, node)) return;
     if (handle < 0 || handle >= UX_MAXW)
         return;
     NSWindow* win = g_win[handle];
@@ -8154,6 +8183,7 @@ static NSRect ak_doc_frame(NSScrollView* sv, NSView* content, int ax, int ay, in
 static int g_akReparentN = 0; // how many controls this pass has moved (ux_ak_reparent_count)
 void ux_ak_reparent_to_scroll(int handle, int node, int scrollNode, int ax, int ay, int aw, int ah, int setFrame)
     {
+    if (!UX_NODE_OK(handle, node)) return;
     NSView* ctl = g_ctl[handle][node];
     NSScrollView* sv = (NSScrollView*)g_ctl[handle][scrollNode];
     NSView* content = g_view[handle];
@@ -8607,6 +8637,7 @@ static NSTableView* ak_test_table(int handle, int node)
    the toolkit took it. */
 int ux_ak_test_table_menu_click(int handle, int node, int row)
     {
+    if (!UX_NODE_OK(handle, node)) return 0;
     NSTableView* tv = ak_test_table(handle, node);
     if (!tv || row < 0 || row >= [tv numberOfRows])
         return 0;
@@ -8621,6 +8652,7 @@ int ux_ak_test_table_menu_click(int handle, int node, int row)
 /* For tests: a key at the native table at node (keyCode, the character, NSEvent modifier flags). */
 void ux_ak_test_table_key(int handle, int node, int keyCode, int ch, int shift)
     {
+    if (!UX_NODE_OK(handle, node)) return;
     NSTableView* tv = ak_test_table(handle, node);
     if (!tv)
         return;
@@ -8634,6 +8666,7 @@ void ux_ak_test_table_key(int handle, int node, int keyCode, int ch, int shift)
 /* For tests: the accessibility "show menu" action on the native table at node. */
 int ux_ak_test_table_show_menu(int handle, int node)
     {
+    if (!UX_NODE_OK(handle, node)) return 0;
     NSTableView* tv = ak_test_table(handle, node);
     return tv && [tv accessibilityPerformShowMenu] ? 1 : 0;
     }
@@ -8729,6 +8762,7 @@ void* ux_ak_outline_item_at(int handle, int node, int x, int y)
  * disclosure do. */
 void ux_ak_test_outline_native_expand(int handle, int node, int row)
     {
+    if (!UX_NODE_OK(handle, node)) return;
     NSScrollView* sv = (NSScrollView*)g_ctl[handle][node];
     if (![sv isKindOfClass:[NSScrollView class]] || ![[sv documentView] isKindOfClass:[NSOutlineView class]])
         return;
@@ -8882,7 +8916,7 @@ static ak_tv_look g_tv_look[UX_MAXW][UX_MAXN];
 static ak_tv_look g_tv_look_none;
 static ak_tv_look* ak_look(NSTextView* tv)
     {
-    int tag = [[tv identifier] intValue], h = tag / 1000, n = tag % 1000;
+    int tag = [[tv identifier] intValue], h = AK_TAG_H(tag), n = AK_TAG_N(tag);
     return (tv && h >= 0 && h < UX_MAXW && n >= 0 && n < UX_MAXN) ? &g_tv_look[h][n] : &g_tv_look_none;
     }
 static NSColor* ak_rgb(int c)
@@ -8935,13 +8969,13 @@ static void ak_tv_did_change(__unsafe_unretained id self, SEL _cmd, __unsafe_unr
         [changed setNeedsDisplay:YES]; /* the placeholder comes or goes with the whole text, not one glyph */
     int tag = ak_tv_tag([(NSNotification*)note object]);
     if (!g_tv_quiet && g_tv_changed)
-        g_tv_changed(tag / 1000, tag % 1000);
+        g_tv_changed(AK_TAG_H(tag), AK_TAG_N(tag));
     }
 static void ak_tv_did_select(__unsafe_unretained id self, SEL _cmd, __unsafe_unretained id note)
     {
     int tag = ak_tv_tag([(NSNotification*)note object]);
     if (!g_tv_quiet && g_tv_selected)
-        g_tv_selected(tag / 1000, tag % 1000);
+        g_tv_selected(AK_TAG_H(tag), AK_TAG_N(tag));
     }
 /* The caret trying to leave the text: an arrow at the text's edge, Backspace at its start, Delete at its
  * end, with nothing selected.  The toolkit answers whether it took the move (a document moving to the
@@ -8982,7 +9016,7 @@ static BOOL ak_tv_do_command(__unsafe_unretained id self, SEL _cmd, __unsafe_unr
         int edge = cmd == @selector(insertTab:) ? 20 : cmd == @selector(insertBacktab:) ? 21
                  : (cmd == @selector(selectPreviousKeyView:) || (g_tv_key_mods & NSEventModifierFlagShift)) ? 16 : 15;
         int tg = ak_tv_tag(tv);
-        return g_tv_edge(tg / 1000, tg % 1000, edge) ? YES : NO;
+        return g_tv_edge(AK_TAG_H(tg), AK_TAG_N(tg), edge) ? YES : NO;
         }
     NSUInteger at = [tv selectedRange].location, n = [[tv textStorage] length];
     NSUInteger end = at + [tv selectedRange].length;
@@ -8999,7 +9033,7 @@ static BOOL ak_tv_do_command(__unsafe_unretained id self, SEL _cmd, __unsafe_unr
     if (edge)
         {
         int tg = ak_tv_tag(tv);
-        return g_tv_edge(tg / 1000, tg % 1000, edge) ? YES : NO;
+        return g_tv_edge(AK_TAG_H(tg), AK_TAG_N(tg), edge) ? YES : NO;
         }
     if ([tv selectedRange].length != 0)
         return NO;
@@ -9018,7 +9052,7 @@ static BOOL ak_tv_do_command(__unsafe_unretained id self, SEL _cmd, __unsafe_unr
     if (!edge)
         return NO;
     int tag = ak_tv_tag(tv);
-    return g_tv_edge(tag / 1000, tag % 1000, edge) ? YES : NO;
+    return g_tv_edge(AK_TAG_H(tag), AK_TAG_N(tag), edge) ? YES : NO;
     }
 /* A text view whose undo is the toolkit's (a document's shared history): its undo manager -- the one the
  * Edit menu and Command-Z reach through the first responder, and ask before enabling their items -- hands
@@ -9062,7 +9096,7 @@ static AKToolkitUndo* g_tv_undo[UX_MAXW][UX_MAXN];
 static id ak_tv_undo_manager(__unsafe_unretained id self, SEL _cmd, __unsafe_unretained id tvObj)
     {
     int tag = ak_tv_tag((NSTextView*)tvObj);
-    int h = tag / 1000, n = tag % 1000;
+    int h = AK_TAG_H(tag), n = AK_TAG_N(tag);
     if (h > 0 && h < UX_MAXW && n >= 0 && n < UX_MAXN && g_tv_undo[h][n])
         return g_tv_undo[h][n];
     return [[(NSTextView*)tvObj window] undoManager];
@@ -9242,7 +9276,7 @@ static BOOL ak_tv_key_equivalent(__unsafe_unretained id self, SEL _cmd, __unsafe
             shift ? [um redo] : [um undo];
             int tag = ak_tv_tag(tv); // an undo does not post textDidChange
             if (!g_tv_quiet && g_tv_changed)
-                g_tv_changed(tag / 1000, tag % 1000);
+                g_tv_changed(AK_TAG_H(tag), AK_TAG_N(tag));
             }
         return YES;
         }
@@ -9252,7 +9286,7 @@ static BOOL ak_tv_key_equivalent(__unsafe_unretained id self, SEL _cmd, __unsafe
         {
         int tag = ak_tv_tag(tv); // Command-B, -I, -U: the toolkit toggles the style over the selection
         int edge = [k isEqualToString:@"b"] ? 17 : [k isEqualToString:@"i"] ? 18 : 19;
-        return g_tv_edge(tag / 1000, tag % 1000, edge) ? YES : NO;
+        return g_tv_edge(AK_TAG_H(tag), AK_TAG_N(tag), edge) ? YES : NO;
         }
     if ([k isEqualToString:@"x"])
         [tv cut:nil];
@@ -9325,7 +9359,7 @@ void ux_ak_make_textview(int handle, int node, int x, int y, int w, int h)
     [[tv textContainer] replaceLayoutManager:[UXTvLayout new]];
     g_tv_look[handle][node] = g_tv_look_none;
     [tv setTypingAttributes:ak_tv_attrs(0, 0, 0, &g_tv_look_none)];
-    [tv setIdentifier:[NSString stringWithFormat:@"%d", handle * 1000 + node]];
+    [tv setIdentifier:[NSString stringWithFormat:@"%d", AK_TAG(handle, node)]];
     [tv setDelegate:ak_tv_delegate()];
     [sv setDocumentView:tv];
     [content addSubview:sv];
@@ -9335,6 +9369,7 @@ void ux_ak_make_textview(int handle, int node, int x, int y, int w, int h)
 // The whole content, replaced without an undo step (the app setting a document, not an edit).
 void ux_ak_textview_set_all(int handle, int node, const char* text, int nbytes, const int* runs, int nruns)
     {
+    if (!UX_NODE_OK(handle, node)) return;
     NSTextView* tv = ak_tv(handle, node);
     if (!tv)
         return;
@@ -9386,6 +9421,7 @@ void ux_ak_textview_replace(int handle, int node, int start, int len, const char
 // The content's size: its UTF-8 bytes and its style runs.
 void ux_ak_textview_size(int handle, int node, int* nbytes, int* nruns)
     {
+    if (!UX_NODE_OK(handle, node)) return;
     NSTextView* tv = ak_tv(handle, node);
     nbytes[0] = 0;
     nruns[0] = 0;
@@ -9401,6 +9437,7 @@ void ux_ak_textview_size(int handle, int node, int* nbytes, int* nruns)
 // The content into buf (cap bytes, NUL-terminated) and up to maxRuns runs; returns the runs written.
 int ux_ak_textview_read(int handle, int node, char* buf, int cap, int* runs, int maxRuns)
     {
+    if (!UX_NODE_OK(handle, node)) return 0;
     NSTextView* tv = ak_tv(handle, node);
     if (!tv || cap <= 0)
         return 0;
@@ -9480,6 +9517,7 @@ int ux_ak_textview_read(int handle, int node, char* buf, int cap, int* runs, int
     }
 void ux_ak_textview_selection(int handle, int node, int* start, int* len)
     {
+    if (!UX_NODE_OK(handle, node)) return;
     NSTextView* tv = ak_tv(handle, node);
     start[0] = 0;
     len[0] = 0;
@@ -9495,6 +9533,7 @@ void ux_ak_textview_selection(int handle, int node, int* start, int* len)
 // behind the text but never part of its storage, its undo or what is read back.  n 0 clears them.
 void ux_ak_textview_set_find_marks(int handle, int node, int* ranges, int n, int current)
     {
+    if (!UX_NODE_OK(handle, node)) return;
     NSTextView* tv = ak_tv(handle, node);
     if (!tv)
         return;
@@ -9516,6 +9555,7 @@ void ux_ak_textview_set_find_marks(int handle, int node, int* ranges, int n, int
 // The temporary background colour at byte offset at (a test reads a find's marks back): 0xRRGGBB, -1 none.
 int ux_ak_test_textview_mark_at(int handle, int node, int at)
     {
+    if (!UX_NODE_OK(handle, node)) return 0;
     NSTextView* tv = ak_tv(handle, node);
     if (!tv)
         return -1;
@@ -9531,6 +9571,7 @@ int ux_ak_test_textview_mark_at(int handle, int node, int at)
     }
 void ux_ak_textview_set_selection(int handle, int node, int start, int len)
     {
+    if (!UX_NODE_OK(handle, node)) return;
     NSTextView* tv = ak_tv(handle, node);
     if (!tv)
         return;
@@ -9544,6 +9585,7 @@ void ux_ak_textview_set_selection(int handle, int node, int start, int len)
 // what: 0 undo, 1 redo, 2 can undo?, 3 can redo?
 int ux_ak_textview_undo(int handle, int node, int what)
     {
+    if (!UX_NODE_OK(handle, node)) return 0;
     NSTextView* tv = ak_tv(handle, node);
     NSUndoManager* um = tv ? [tv undoManager] : nil;
     if (!um)
@@ -9561,6 +9603,7 @@ int ux_ak_textview_undo(int handle, int node, int what)
 // The style new typing gets (the run flags of the caret's position, as the toolkit decided them).
 void ux_ak_textview_set_typing(int handle, int node, int flags, int colour, int size)
     {
+    if (!UX_NODE_OK(handle, node)) return;
     NSTextView* tv = ak_tv(handle, node);
     if (tv)
         [tv setTypingAttributes:ak_tv_attrs(flags, colour, size, ak_look(tv))];
@@ -9583,6 +9626,7 @@ void ux_ak_set_field_sensitive(int handle, int node, int on)
     }
 void ux_ak_textview_sensitive(int handle, int node, int on)
     {
+    if (!UX_NODE_OK(handle, node)) return;
     NSTextView* tv = ak_tv(handle, node);
     if (tv)
         ak_text_quiet(tv, on != 0);
@@ -9812,6 +9856,7 @@ static NSPoint ak_tv_point_out(NSTextView* tv, NSPoint p)
 /* The byte offset a caret would take at a point of the text view (UXTextView.indexAtPoint). */
 int ux_ak_textview_index_at(int handle, int node, int x, int y)
     {
+    if (!UX_NODE_OK(handle, node)) return 0;
     NSTextView* tv = ak_tv(handle, node);
     if (!tv)
         return -1;
@@ -9825,6 +9870,7 @@ int ux_ak_textview_index_at(int handle, int node, int x, int y)
  * the toolkit's coordinates of the view. */
 int ux_ak_textview_caret_rect(int handle, int node, int index, int* x, int* y, int* h)
     {
+    if (!UX_NODE_OK(handle, node)) return 0;
     NSTextView* tv = ak_tv(handle, node);
     if (!tv)
         return 0;
@@ -9870,6 +9916,7 @@ int ux_ak_textview_caret_rect(int handle, int node, int index, int* x, int* y, i
  * text blocks leave files to the document). */
 int ux_ak_test_textview_takes_files(int handle, int node)
     {
+    if (!UX_NODE_OK(handle, node)) return 0;
     NSTextView* tv = ak_tv(handle, node);
     if (!tv)
         return -1;
@@ -9881,6 +9928,7 @@ int ux_ak_test_textview_takes_files(int handle, int node)
    is a separate setting and is left as the user has it. */
 void ux_ak_textview_set_spelling(int handle, int node, int flags)
     {
+    if (!UX_NODE_OK(handle, node)) return;
     NSTextView* tv = ak_tv(handle, node);
     if (!tv)
         return;
@@ -9897,6 +9945,7 @@ void ux_ak_textview_set_spelling(int handle, int node, int flags)
     }
 int ux_ak_textview_spelling(int handle, int node)
     {
+    if (!UX_NODE_OK(handle, node)) return 0;
     NSTextView* tv = ak_tv(handle, node);
     if (!tv)
         return -1;
@@ -9906,6 +9955,7 @@ int ux_ak_textview_spelling(int handle, int node)
    next misspelling after the selection (1 if one was found). */
 int ux_ak_textview_spell_command(int handle, int node, int cmd)
     {
+    if (!UX_NODE_OK(handle, node)) return 0;
     NSTextView* tv = ak_tv(handle, node);
     if (!tv)
         return -1;
@@ -9947,6 +9997,7 @@ int ux_ak_textview_spell_command(int handle, int node, int cmd)
    attribute); -1 for no such view. */
 int ux_ak_test_textview_spell_marks(int handle, int node)
     {
+    if (!UX_NODE_OK(handle, node)) return 0;
     NSTextView* tv = ak_tv(handle, node);
     if (!tv)
         return -1;
@@ -9966,6 +10017,7 @@ int ux_ak_test_textview_spell_marks(int handle, int node)
 /* For tests: whether the text view has a border or a scroller round it (1), or neither (0); -1 for none. */
 int ux_ak_test_textview_framed(int handle, int node)
     {
+    if (!UX_NODE_OK(handle, node)) return 0;
     NSTextView* tv = ak_tv(handle, node);
     if (!tv)
         return -1;
@@ -9977,6 +10029,7 @@ int ux_ak_test_textview_framed(int handle, int node)
 /* For tests: how far the text can scroll inside its own view, in points (0 when its frame holds it all). */
 int ux_ak_test_textview_scroll_range(int handle, int node)
     {
+    if (!UX_NODE_OK(handle, node)) return 0;
     NSTextView* tv = ak_tv(handle, node);
     NSScrollView* sv = tv ? [tv enclosingScrollView] : nil;
     if (!tv || !sv)
@@ -9988,6 +10041,7 @@ int ux_ak_test_textview_scroll_range(int handle, int node)
     }
 void ux_ak_textview_set_look(int handle, int node, int bg, int ink, int caret, int sel, int size, int mono)
     {
+    if (!UX_NODE_OK(handle, node)) return;
     NSTextView* tv = ak_tv(handle, node);
     if (!tv)
         return;
@@ -10027,6 +10081,7 @@ void ux_ak_textview_set_look(int handle, int node, int bg, int ink, int caret, i
  * width, the container's insets included. */
 void ux_ak_textview_set_placeholder(int handle, int node, const char* text)
     {
+    if (!UX_NODE_OK(handle, node)) return;
     NSTextView* tv = ak_tv(handle, node);
     if (!tv)
         return;
@@ -10067,6 +10122,7 @@ int ux_ak_test_field_placeholder(int handle, int node, char* out, int cap)
     }
 int ux_ak_test_textview_placeholder(int handle, int node, char* out, int cap)
     {
+    if (!UX_NODE_OK(handle, node)) return 0;
     NSTextView* tv = ak_tv(handle, node);
     NSString* ph = ak_tv_placeholder(tv);
     if (cap > 0)
@@ -10075,6 +10131,7 @@ int ux_ak_test_textview_placeholder(int handle, int node, char* out, int cap)
     }
 void ux_ak_textview_set_editable(int handle, int node, int on)
     {
+    if (!UX_NODE_OK(handle, node)) return;
     NSTextView* tv = ak_tv(handle, node);
     if (tv)
         {
@@ -10084,6 +10141,7 @@ void ux_ak_textview_set_editable(int handle, int node, int on)
     }
 int ux_ak_textview_content_height(int handle, int node, int width)
     {
+    if (!UX_NODE_OK(handle, node)) return 0;
     NSTextView* tv = ak_tv(handle, node);
     if (!tv || ![tv layoutManager] || ![tv textContainer])
         return 0;
@@ -10110,6 +10168,7 @@ int ux_ak_textview_content_height(int handle, int node, int width)
  * delegate first, as a key press does, then to the view if the delegate did not take it. */
 void ux_ak_test_textview_command(int handle, int node, const char* sel)
     {
+    if (!UX_NODE_OK(handle, node)) return;
     NSTextView* tv = ak_tv(handle, node);
     if (!tv)
         return;
@@ -10143,6 +10202,7 @@ void ux_ak_textview_set_native_undo(int handle, int node, int on)
  * if that manager says it can.  1 if it could. */
 int ux_ak_test_textview_menu_undo(int handle, int node, int redo)
     {
+    if (!UX_NODE_OK(handle, node)) return 0;
     NSTextView* tv = ak_tv(handle, node);
     NSUndoManager* um = tv ? [tv undoManager] : nil;
     if (!um)
@@ -10175,11 +10235,13 @@ void ux_ak_test_responder_key(int handle, int keyCode, int ch, int mods)
 /* For tests: whether the native view takes the user's edits. */
 int ux_ak_test_textview_editable(int handle, int node)
     {
+    if (!UX_NODE_OK(handle, node)) return 0;
     NSTextView* tv = ak_tv(handle, node);
     return tv ? ([tv isEditable] ? 1 : 0) + ([tv isSelectable] ? 2 : 0) : -1;
     }
 void ux_ak_textview_focus(int handle, int node)
     {
+    if (!UX_NODE_OK(handle, node)) return;
     NSTextView* tv = ak_tv(handle, node);
     if (tv)
         [[tv window] makeFirstResponder:tv];
@@ -10187,6 +10249,7 @@ void ux_ak_textview_focus(int handle, int node)
 /* Whether the native text view has the window's keyboard: 1 or 0 (-1 for no such view). */
 int ux_ak_textview_has_focus(int handle, int node)
     {
+    if (!UX_NODE_OK(handle, node)) return 0;
     NSTextView* tv = ak_tv(handle, node);
     if (!tv)
         return -1;
@@ -10196,6 +10259,7 @@ int ux_ak_textview_has_focus(int handle, int node)
  * change), and one turn of the run loop, which closes the undo group the edits so far are in. */
 void ux_ak_test_textview_type(int handle, int node, const char* text)
     {
+    if (!UX_NODE_OK(handle, node)) return;
     NSTextView* tv = ak_tv(handle, node);
     if (tv)
         [tv insertText:ak_ns(text) replacementRange:[tv selectedRange]];
@@ -10208,6 +10272,7 @@ void ux_ak_test_runloop(void)
  * key equivalent to the window's views before the menu bar.  1 if a view took it. */
 int ux_ak_test_textview_key(int handle, int node, int key, int shift)
     {
+    if (!UX_NODE_OK(handle, node)) return 0;
     NSTextView* tv = ak_tv(handle, node);
     if (!tv)
         return 0;
@@ -10225,6 +10290,7 @@ int ux_ak_test_textview_key(int handle, int node, int key, int shift)
  * whether the character is struck through and underlined.  0 when there is no such view or byte. */
 int ux_ak_test_textview_para(int handle, int node, int b, int* first, int* head, int* strike, int* under)
     {
+    if (!UX_NODE_OK(handle, node)) return 0;
     NSTextView* tv = ak_tv(handle, node);
     if (!tv)
         return 0;
@@ -10251,6 +10317,7 @@ int ux_ak_test_textview_para(int handle, int node, int b, int* first, int* head,
  * none), v[3] the first line's indent, v[4] the alignment (UX_ALIGN_*) -- and its font's family. */
 int ux_ak_test_textview_look(int handle, int node, int b, int* v, char* fam, int cap)
     {
+    if (!UX_NODE_OK(handle, node)) return 0;
     NSTextView* tv = ak_tv(handle, node);
     if (!tv || cap <= 0)
         return 0;
@@ -10937,6 +11004,7 @@ void ux_ak_test_toolbar_search_type(int handle, int tag, const char* text, int s
 // edge inward joined by "|", "!" before a destructive one; and choosing the kth, as a click on it does.
 int ux_ak_test_table_swipe(int handle, int node, int row, int leading, char* out, int cap)
     {
+    if (!UX_NODE_OK(handle, node)) return 0;
     if (cap > 0)
         out[0] = 0;
     NSScrollView* sv = (NSScrollView*)g_ctl[handle][node];
@@ -10958,6 +11026,7 @@ int ux_ak_test_table_swipe(int handle, int node, int row, int leading, char* out
     }
 void ux_ak_test_table_swipe_click(int handle, int node, int row, int leading, int k)
     {
+    if (!UX_NODE_OK(handle, node)) return;
     char tmp[256];
     int n = ux_ak_test_table_swipe(handle, node, row, leading, tmp, (int)sizeof tmp);
     if (k < 0 || k >= n || k >= (int)g_sw_last.count)
@@ -10972,6 +11041,7 @@ void ux_ak_test_table_swipe_click(int handle, int node, int row, int leading, in
 // a row's height, and the pixel at (x, y) of a cell's view drawn into a bitmap of its own.
 int ux_ak_test_table_cell(int handle, int node, int row, int col, char* out, int cap)
     {
+    if (!UX_NODE_OK(handle, node)) return 0;
     if (cap > 0)
         out[0] = 0;
     NSScrollView* sv = (NSScrollView*)g_ctl[handle][node];
@@ -10988,6 +11058,7 @@ int ux_ak_test_table_cell(int handle, int node, int row, int col, char* out, int
 /* A native column's width, -1 when there is no such column. */
 int ux_ak_test_table_col_width(int handle, int node, int col)
     {
+    if (!UX_NODE_OK(handle, node)) return 0;
     NSScrollView* sv = (NSScrollView*)g_ctl[handle][node];
     if (![sv isKindOfClass:[NSScrollView class]] || ![[sv documentView] isKindOfClass:[NSTableView class]])
         return -1;
@@ -10999,6 +11070,7 @@ int ux_ak_test_table_col_width(int handle, int node, int col)
 /* For tests: what a native table's cell is read as (its accessibility label), "" for none. */
 int ux_ak_test_table_cell_acc(int handle, int node, int row, int col, char* out, int cap)
     {
+    if (!UX_NODE_OK(handle, node)) return 0;
     if (cap > 0)
         out[0] = 0;
     NSScrollView* sv = (NSScrollView*)g_ctl[handle][node];
@@ -11013,6 +11085,7 @@ int ux_ak_test_table_cell_acc(int handle, int node, int row, int col, char* out,
     }
 int ux_ak_test_table_row_height(int handle, int node, int row)
     {
+    if (!UX_NODE_OK(handle, node)) return 0;
     NSScrollView* sv = (NSScrollView*)g_ctl[handle][node];
     if (![sv isKindOfClass:[NSScrollView class]])
         return -1;
@@ -11021,6 +11094,7 @@ int ux_ak_test_table_row_height(int handle, int node, int row)
     }
 int ux_ak_test_table_cell_pixel(int handle, int node, int row, int col, int x, int y)
     {
+    if (!UX_NODE_OK(handle, node)) return 0;
     NSScrollView* sv = (NSScrollView*)g_ctl[handle][node];
     if (![sv isKindOfClass:[NSScrollView class]])
         return -1;

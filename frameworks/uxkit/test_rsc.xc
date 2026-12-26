@@ -219,11 +219,11 @@ class Ctl : Object<UXApplicationDelegate>
         Controller* ctl = new Controller();
         UXViewTree* vt = UXRscGem.loadWiredMem((u8*)bytes, len, (i32)0, (UXDesignable*)ctl);
         Stdio.printf("loaded vt=%s\n", vt != (UXViewTree*)0 ? "ok" : "NULL");
-        Object* v1 = vt != (UXViewTree*)0 ? vt.viewAt((u16)1) : (Object*)0;
+        Object* v1 = vt != (UXViewTree*)0 ? vt.viewAt((u32)1) : (Object*)0;
         i32 outGauge = (ctl.gauge != (UXView*)0 && (Object*)ctl.gauge == v1) ? (i32)1 : (i32)0;
         i32 outHelper = (ctl.helper != (Helper*)0) ? (i32)1 : (i32)0; // top-level bound as a value
-        UXButton* ok = vt != (UXViewTree*)0 ? (UXButton * ?) vt.viewAt((u16)2) : (UXButton*)0;
-        UXButton* go = vt != (UXViewTree*)0 ? (UXButton * ?) vt.viewAt((u16)3) : (UXButton*)0;
+        UXButton* ok = vt != (UXViewTree*)0 ? (UXButton * ?) vt.viewAt((u32)2) : (UXButton*)0;
+        UXButton* go = vt != (UXViewTree*)0 ? (UXButton * ?) vt.viewAt((u32)3) : (UXButton*)0;
         // -> owner.onClick
         if (ok != (UXButton*)0)
             {
