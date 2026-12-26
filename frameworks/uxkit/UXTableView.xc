@@ -1691,6 +1691,13 @@ bool gUXCellRowEmphasized;
         nrows = self.countRows();
         self.computeRowTops();
         self.ensureHeader();
+        // A reload drops the selection: after it a row number may name another row.  A native list is
+        // told (it would keep the old number highlighted, over whatever row stands there now); the
+        // delegate is not, since the app asked for the reload.
+        if (picked.count() > (u32)0 || selectedRow >= (i32)0)
+            {
+            nativeSelDirty = true;
+            }
         picked = new IndexSet();
         self.refillRows();
 

@@ -123,7 +123,9 @@ class Controller : Object<UXApplicationDelegate>
         d.reloads = table.reloads;
         i32 asked = table.nativeSwipeCount((i32)7, (i32)0);
         data.count = (i32)100;
+        table.clearNativeSelectionPush();
         table.reloadData();
+        ck(table.nativeSelectionNeedsPush(), "a reload that drops a selection tells a native list (it would keep the old row highlighted)");
         ck(d.gone() && d.dragData((u8*)"text/plain") == (u8*)0, "a row drag that began before reloadData carries nothing after it");
         ck(table.swipeAsked != table.reloads, "...and a swipe asked for before it is not chosen after it");
         ck(table.rowCount() == (i32)100 && !table.isRowSelected((i32)5), "reloadData: the new count, no selection");
