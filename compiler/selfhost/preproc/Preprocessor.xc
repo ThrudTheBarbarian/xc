@@ -1258,6 +1258,40 @@ class IfFrame
             out.appendByte(c);
             i = i + (u32)1;
             }
+        // An absolute path's `..` takes away the component before it, as the
+        // private build's standardised keys do: support/../../frameworks/
+        // crypto/lib (the driver's spelling of the Crypto framework's files,
+        // #1794) and an -I of the same directory are one key. A relative
+        // path keeps its `..`.
+        if (out.byteLength() > (u32)0 && out.byteAt((u32)0) == (u8)'/' && out.contains(String.withCString("/..")))
+            {
+            Array* parts = new Array();
+            u32 at = (u32)1;
+            while (at <= out.byteLength())
+                {
+                u32 end = at;
+                while (end < out.byteLength() && out.byteAt(end) != (u8)'/')
+                    end = end + (u32)1;
+                String* part = out.substringBytes(at, end - at);
+                if (part.equals(String.withCString("..")))
+                    {
+                    if (parts.count() > (u32)0)
+                        parts.removeLast();
+                    }
+                else if (part.byteLength() > (u32)0)
+                    parts.add((Object*)part);
+                at = end + (u32)1;
+                }
+            String* r = String.withCString("");
+            for (u32 k = (u32)0; k < parts.count(); k = k + (u32)1)
+                {
+                r.appendByte((u8)'/');
+                r.append((String*)parts.get(k));
+                }
+            if (r.byteLength() == (u32)0)
+                r.appendByte((u8)'/');
+            return r;
+            }
         return out;
         }
 

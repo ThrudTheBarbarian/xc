@@ -39,7 +39,7 @@ echo "building xtcg65 (xtc → native arm64)…"
     2>&1 | grep -E "^[^ ].*error" && exit 1
 [ -x "$WORK/xtcg65" ] || { echo "--- wrap65-diff: BROKEN (xtcg65 did not build)"; exit 1; }
 
-RUN_INCS=(-I support/xt6502/lib -I support/generic/lib)
+RUN_INCS=(-I support/xt6502/lib -I support/generic/lib -I ../frameworks/crypto/lib)
 read -r -a CG_FLAGS <<< "${WRAP65_FLAGS:-}"
 [ ${#CG_FLAGS[@]} -gt 0 ] && echo "code-generator options on both sides: ${CG_FLAGS[*]}"
 

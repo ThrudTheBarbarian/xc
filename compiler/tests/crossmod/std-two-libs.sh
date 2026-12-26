@@ -26,6 +26,7 @@ WANT="1 2"
 MSG="xcc: error: libLibB.dylib and libLibA.dylib were built from different Map.xc, and Map.isEmpty's signature differs from libLibA.dylib's, so a program cannot link both: rebuild them with the same xcc"
 for kind in same body signature; do
     o="$TMP/other-$kind"; mkdir -p "$o"; cp -R "$ROOT/support" "$o/support"
+    mkdir -p "$o/support/crypto" && cp -R "$ROOT/../frameworks/crypto/lib" "$o/support/crypto/lib"
     m="$o/support/generic/lib/Map.xc"
     case $kind in
         body)      perl -0pi -e 's/return _count == \(u32\)0;/u32 n = _count;\n        return n == (u32)0;/' "$m" ;;

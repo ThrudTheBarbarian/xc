@@ -52,6 +52,7 @@ rt_home() {
     if [ ! -d "$RTH" ]; then
         mkdir -p "$RTH/support/runtime-lib"
         for e in support/*; do [ "$(basename "$e")" = runtime-lib ] || ln -s "$ROOT/$e" "$RTH/support/"; done
+        ln -s "$ROOT/../frameworks/crypto" "$RTH/support/crypto"   # the standard library's crypto files (#1794)
         for e in support/runtime-lib/*/; do
             ls "$e"libRuntime.* > /dev/null 2>&1 && ln -s "$ROOT/${e%/}" "$RTH/support/runtime-lib/"
         done

@@ -42,7 +42,7 @@ WORK=${TMPDIR:-/tmp}/irdbg.$$
 mkdir -p "$WORK"
 trap 'rm -rf "$WORK"' EXIT
 
-BUILD_INCS=(-I support/generic/lib -I support/$XC_HOST_ARCH/lib -I support/xt6502/lib
+BUILD_INCS=(-I support/generic/lib -I ../frameworks/crypto/lib -I support/$XC_HOST_ARCH/lib -I support/xt6502/lib
             -I selfhost/lexer -I selfhost/driver -I selfhost/codegen -I selfhost/asm -I selfhost/link -I selfhost/defs -I selfhost/preproc -I selfhost/parser
             -I selfhost/sema -I selfhost/defs -I selfhost/ir -I selfhost/opt)
 

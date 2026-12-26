@@ -37,7 +37,7 @@ for m in tests/selfhost-iface/mod-*.xc; do
         echo "BROKEN: module '$b' does not compile:"; cat "$WORK/$b.err"; exit 1; }
 done
 
-INCS=(-I support/$XC_HOST_ARCH/lib -I support/generic/lib)
+INCS=(-I support/$XC_HOST_ARCH/lib -I support/generic/lib -I ../frameworks/crypto/lib)
 pass=0; fail=0; FAILED=()
 for f in tests/selfhost-iface/use-*.xc; do
     b="$(basename "$f" .xc)"

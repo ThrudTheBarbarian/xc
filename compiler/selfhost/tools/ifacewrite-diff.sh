@@ -61,7 +61,7 @@ for k in sorted(set(a) | set(b)):
 sys.exit(1)
 PY
 
-INCS=(-I support/generic/lib -I support/arm64/lib
+INCS=(-I support/generic/lib -I ../frameworks/crypto/lib -I support/arm64/lib
       -I selfhost/lexer -I selfhost/defs -I selfhost/preproc -I selfhost/parser
       -I selfhost/sema -I selfhost/defs -I selfhost/ir -I selfhost/opt -I selfhost/codegen
       -I selfhost/asm -I selfhost/link -I selfhost/driver -I selfhost/defs)
