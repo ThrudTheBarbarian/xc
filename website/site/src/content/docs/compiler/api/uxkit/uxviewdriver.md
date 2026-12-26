@@ -477,7 +477,14 @@ bool settingSet(u8* domain, u8* key, u8* value)
 bool settingRemove(u8* domain, u8* key)
 i32 formFactorClass(void)
 i32 orientation(void)
+optional i32 labelTextSize(i32 style)
 ```
+
+`labelTextSize` is the point size the platform's native label draws a text
+style in (`UX_TEXT_*`). `UXLabel.textSize` asks it first, so a wrapped label is
+measured at the size it is drawn. iOS answers 28, 17, 17 and 12 for title,
+headline, body and caption; Android answers 22, 16, 14 and 12. Both draw those
+sizes fixed, not scaled by the system's text-size setting.
 
 `orientation` is the device's orientation now: `UX_ORIENT_PORTRAIT` or
 `UX_ORIENT_LANDSCAPE` on iOS and Android, and `UX_ORIENT_NONE` on the

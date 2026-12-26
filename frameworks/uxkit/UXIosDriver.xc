@@ -149,6 +149,8 @@ i32 ux_ios_test_button_quiet(i32 handle, i32 node);
 i32 ux_ios_quiet_button_natural_width(u8* text);
 void ux_ios_make_label(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h, u8* text);
 void ux_ios_set_label_style(i32 handle, i32 node, i32 wraps, i32 style); // UXLabel.setWraps / setTextStyle
+i32 ux_ios_label_text_size(i32 style);                                     // the size it draws a style in
+void ux_ios_set_control_align(i32 handle, i32 node, i32 a);                // a label's / field's alignment
 void ux_ios_set_control_frame(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h);
 void ux_ios_set_control_enabled(i32 handle, i32 node, i32 on);
 void ux_ios_set_control_hidden(i32 handle, i32 node, i32 on);
@@ -1131,6 +1133,11 @@ class UXIosDriver : Object<UXViewDriver>
         return ux_ios_gl_read(view, out, pw, ph);
         }
 
+    // the size the native label draws a text style in (UXLabel.textSize measures with it)
+    i32 labelTextSize(i32 style)
+        {
+        return ux_ios_label_text_size(style);
+        }
     i32 formFactorClass(void)
         {
         return ux_ios_form_factor();
@@ -2084,6 +2091,11 @@ class UXIosDriver : Object<UXViewDriver>
     void pushValue(i32 handle, i32 i, i32 kind, pointer peer)
         {
         UXLabel* lab = (UXLabel* ?)(Object*)peer;
+        UXControl* actl = (UXControl* ?)(Object*)peer;
+        if ((kind == (i32)UXKindLabel || kind == (i32)UXKindField) && actl != (UXControl*)0)
+            {
+            ux_ios_set_control_align(handle, i, actl.alignment()); // every display: an app may change it
+            }
         if (kind == (i32)UXKindLabel && lab != (UXLabel*)0)
             {
             ux_ios_set_label_style(handle, i, lab.wraps ? (i32)1 : (i32)0, lab.textStyle);
@@ -2332,6 +2344,7 @@ class UXIosDriver : Object<UXViewDriver>
                     {
                     ux_ios_set_label_style(handle, i, nl.wraps ? (i32)1 : (i32)0, nl.textStyle);
                     ux_ios_set_label_selectable(handle, i, nl.nativeSelectable()); // copyable from the start
+                    ux_ios_set_control_align(handle, i, nl.alignment());              // aligned from the start
                     }
                 }
             else if (n.kind == (i32)UXKindHTMLView)

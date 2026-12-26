@@ -1603,6 +1603,23 @@ int ux_ios_test_control_text(int handle, int node, char* out, int cap)
  * headline, 3 caption): as many lines as it needs, word-wrapped, or one cut with "..."; the system's
  * font for title, headline and caption (Dynamic Type's), and body as UXKit labels have always been.
  * Set only when changed. */
+/* The point size a label draws UX_TEXT_* in (0 body, 1 title, 2 headline, 3 caption): UIKit's Title 1,
+   Headline, Caption 1 and Body at the ordinary text size. */
+int ux_ios_label_text_size(int style)
+    {
+    return style == 1 ? 28 : style == 2 ? 17 : style == 3 ? 12 : 17;
+    }
+/* A label's text alignment (UX_ALIGN_*: 0 left, 1 right, 2 centre). */
+void ux_ios_set_control_align(int handle, int node, int a)
+    {
+    if (!UX_NODE_OK(handle, node)) return;
+    UIView* v = gCtl[handle][node];
+    NSTextAlignment na = a == 1 ? NSTextAlignmentRight : a == 2 ? NSTextAlignmentCenter : NSTextAlignmentLeft;
+    if ([v isKindOfClass:[UILabel class]] && ((UILabel*)v).textAlignment != na)
+        ((UILabel*)v).textAlignment = na;
+    else if ([v isKindOfClass:[UITextField class]] && ((UITextField*)v).textAlignment != na)
+        ((UITextField*)v).textAlignment = na;
+    }
 void ux_ios_set_label_style(int handle, int node, int wraps, int style)
     {
     if (!UX_NODE_OK(handle, node)) return;
@@ -1616,12 +1633,31 @@ void ux_ios_set_label_style(int handle, int node, int wraps, int style)
         l.numberOfLines = lines;
         l.lineBreakMode = wraps ? NSLineBreakByWordWrapping : NSLineBreakByTruncatingTail;
         }
-    UIFont* f = style == 1   ? [UIFont preferredFontForTextStyle:UIFontTextStyleTitle1]
-                : style == 2 ? [UIFont preferredFontForTextStyle:UIFontTextStyleHeadline]
-                : style == 3 ? [UIFont preferredFontForTextStyle:UIFontTextStyleCaption1]
-                             : [UIFont systemFontOfSize:13];
+    /* the sizes ux_ios_label_text_size answers, so a label is measured as it is drawn; fixed, not the
+       text-size setting's (a place measured for the ordinary size would cut a larger one) */
+    UIFont* f = style == 2 ? [UIFont systemFontOfSize:ux_ios_label_text_size(style) weight:UIFontWeightSemibold]
+                           : [UIFont systemFontOfSize:ux_ios_label_text_size(style)];
     if (![l.font isEqual:f])
         l.font = f;
+    }
+/* For tests: a label's alignment as UX_ALIGN_* (-1 not a label); the width a switch's title has. */
+int ux_ios_test_label_align(int handle, int node)
+    {
+    if (!UX_NODE_OK(handle, node)) return -1;
+    UIView* v = gCtl[handle][node];
+    if (![v isKindOfClass:[UILabel class]]) return -1;
+    NSTextAlignment a = ((UILabel*)v).textAlignment;
+    return a == NSTextAlignmentRight ? 1 : a == NSTextAlignmentCenter ? 2 : 0;
+    }
+int ux_ios_test_switch_title_width(int handle, int node)
+    {
+    if (!UX_NODE_OK(handle, node)) return -1;
+    UIView* wrap = gCtl[handle][node];
+    [wrap layoutIfNeeded];
+    for (UIView* sub in wrap.subviews)
+        if ([sub isKindOfClass:UILabel.class])
+            return (int)sub.frame.size.width;
+    return -1;
     }
 int ux_ios_label_lines(int handle, int node)
     {
@@ -1709,10 +1745,35 @@ void ux_ios_test_control_clip(int handle, int node, int* x, int* y, int* w, int*
 // The iOS toggle idiom: a UISwitch with its label beside it, in one wrapper
 // view (one gCtl slot per node, as everywhere).  The switch rides at the
 // LEFT so the layout matches the app-drawn checkbox it replaces.
+/* A switch with its title: the two laid out again whenever the frame changes (a checkbox made while
+   hidden is made 0 wide, and its title would otherwise never show). */
+@interface UXSwitchWrap : UIView
+@end
+@implementation UXSwitchWrap
+- (void)layoutSubviews
+    {
+    [super layoutSubviews];
+    CGSize b = self.bounds.size;
+    UIView* sw = nil;
+    UIView* l = nil;
+    for (UIView* sub in self.subviews)
+        {
+        if ([sub isKindOfClass:UISwitch.class])
+            sw = sub;
+        else if ([sub isKindOfClass:UILabel.class])
+            l = sub;
+        }
+    CGFloat sww = sw ? sw.frame.size.width : 0, swh = sw ? sw.frame.size.height : 0;
+    if (sw)
+        sw.frame = CGRectMake(0, (b.height - swh) / 2, sww, swh);
+    if (l)
+        l.frame = CGRectMake(sww + 8, 0, b.width - sww - 8 > 0 ? b.width - sww - 8 : 0, b.height);
+    }
+@end
 void ux_ios_make_switch(int handle, int node, int x, int y, int w, int h,
                         const char* title, int on)
     {
-    UIView* wrap = [[UIView alloc] initWithFrame:CGRectMake(x, y, w, h)];
+    UIView* wrap = [[UXSwitchWrap alloc] initWithFrame:CGRectMake(x, y, w, h)];
     UISwitch* sw = [UISwitch new];
     sw.on = on != 0;
     CGFloat sh = sw.frame.size.height;

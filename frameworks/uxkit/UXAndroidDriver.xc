@@ -153,6 +153,8 @@ void ux_and_button_set_quiet(i32 handle, i32 node, i32 on);
 i32 ux_and_test_button_quiet(i32 handle, i32 node);
 void ux_and_make_label(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h, u8* text);
 void ux_and_set_label_style(i32 handle, i32 node, i32 wraps, i32 style); // UXLabel.setWraps / setTextStyle
+i32 ux_and_label_text_size(i32 style);                                     // the size it draws a style in
+void ux_and_set_control_align(i32 handle, i32 node, i32 a);                // a label's / field's alignment
 void ux_and_set_control_text(i32 handle, i32 node, u8* text);  // a label's or button's text, as it is now
 i32 ux_and_test_control_text(i32 handle, i32 node, u8* out, i32 cap);
 void ux_and_make_checkbox(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h, u8* title, i32 on);
@@ -1153,6 +1155,11 @@ class UXAndroidDriver : Object<UXViewDriver>
         return ux_and_gl_read(view, out, pw, ph);
         }
 
+    // the size the native label draws a text style in (UXLabel.textSize measures with it)
+    i32 labelTextSize(i32 style)
+        {
+        return ux_and_label_text_size(style);
+        }
     i32 formFactorClass(void)
         {
         return ux_and_form_factor();
@@ -2195,6 +2202,11 @@ class UXAndroidDriver : Object<UXViewDriver>
                 ux_and_set_control_hidden(handle, i, self.effectiveHidden(tree, i));
                 ux_and_set_control_enabled(handle, i, (i32)n.enabled);
                 UXLabel* lab = (UXLabel* ?)(Object*)n.peer;
+                UXControl* actl = (UXControl* ?)(Object*)n.peer;
+                if ((n.kind == (i32)UXKindLabel || n.kind == (i32)UXKindField) && actl != (UXControl*)0)
+                    {
+                    ux_and_set_control_align(handle, i, actl.alignment()); // every display: an app may change it
+                    }
                 if (n.kind == (i32)UXKindLabel && lab != (UXLabel*)0)
                     {
                     ux_and_set_label_style(handle, i, lab.wraps ? (i32)1 : (i32)0, lab.textStyle);
@@ -2342,6 +2354,7 @@ class UXAndroidDriver : Object<UXViewDriver>
                     {
                     ux_and_set_label_style(handle, i, nl.wraps ? (i32)1 : (i32)0, nl.textStyle);
                     ux_and_set_label_selectable(handle, i, nl.nativeSelectable());
+                    ux_and_set_control_align(handle, i, nl.alignment()); // aligned from the start
                     }
                 }
             else if (n.kind == (i32)UXKindCheckbox)

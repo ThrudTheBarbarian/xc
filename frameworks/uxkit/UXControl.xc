@@ -239,6 +239,19 @@ class UXControl : UXView
     // sizes (as macOS's text styles), or the device's (as iOS's) on a tablet or phone.
     static i32 textSize(i32 style, bool device)
         {
+        // where the platform's native label draws its own sizes, those (measured as drawn)
+        if (gDriver != (UXViewDriver*)0)
+            {
+            callback f i32(i32 st) = &gDriver.labelTextSize;
+            if (f)
+                {
+                i32 sz = f(style);
+                if (sz > (i32)0)
+                    {
+                    return sz;
+                    }
+                }
+            }
         if (style == (i32)UX_TEXT_TITLE)
             {
             return device ? (i32)28 : (i32)22;

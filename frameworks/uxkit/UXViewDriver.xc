@@ -1480,6 +1480,10 @@ protocol UXViewDriver
     // backends.  Selection walks the §1 fallback chain, so an rsc file with only a
     // desktop layout still runs everywhere.
     i32 formFactorClass(void);
+    // The point size the platform's native label draws a text style in (UX_TEXT_*), so a wrapped label is
+    // measured at the size it is drawn (UXLabel.textSize asks here first).  0, or not answered: the
+    // toolkit's own sizes.
+    optional i32 labelTextSize(i32 style);
     // The device's orientation now: UX_ORIENT_PORTRAIT / _LANDSCAPE on a device form, UX_ORIENT_NONE
     // on the desktop (no orientation axis there).  Selects between a form's portrait and landscape
     // variants (UXRscV2.selectTreeOriented).

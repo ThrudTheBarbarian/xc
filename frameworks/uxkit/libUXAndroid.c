@@ -2701,6 +2701,25 @@ int ux_and_test_text_flags(int handle, int node) {
     check(env, "test_text_flags");
     return sel | ed;
 }
+/* The size a label draws UX_TEXT_* in (0 body, 1 title, 2 headline, 3 caption), in dp: fixed, so a
+   label is measured as it is drawn (UXLabel.textSize asks through labelTextSize), as on iOS. */
+int ux_and_label_text_size(int style) {
+    return style == 1 ? 22 : style == 2 ? 16 : style == 3 ? 12 : 14;
+}
+/* A label's or field's text alignment (UX_ALIGN_*: 0 left, 1 right, 2 centre), its vertical gravity kept. */
+void ux_and_set_control_align(int handle, int node, int a) {
+    if (handle < 0 || handle >= UXA_MAXW || node < 0 || node >= UXA_MAXN || !gCtl[handle][node]) return;
+    JNIEnv *env = envNow();
+    jobject v = gCtl[handle][node];
+    jclass tv = (*env)->FindClass(env, "android/widget/TextView");
+    if (!(*env)->IsInstanceOf(env, v, tv)) return;
+    jint g = (*env)->CallIntMethod(env, v, (*env)->GetMethodID(env, tv, "getGravity", "()I"));
+    jint h = a == 1 ? 0x05 /* RIGHT */ : a == 2 ? 0x01 /* CENTER_HORIZONTAL */ : 0x03 /* LEFT */;
+    jint ng = (g & ~0x00800007) | h; /* HORIZONTAL_GRAVITY_MASK with RELATIVE_LAYOUT_DIRECTION */
+    if (ng != g)
+        (*env)->CallVoidMethod(env, v, (*env)->GetMethodID(env, tv, "setGravity", "(I)V"), ng);
+    check(env, "set_control_align");
+}
 void ux_and_set_label_style(int handle, int node, int wraps, int style) {
     if (handle < 0 || handle >= UXA_MAXW || node < 0 || node >= UXA_MAXN || !gCtl[handle][node]) return;
     int want = ((wraps ? 1 : 0) << 4 | (style & 15)) + 1;
@@ -2716,11 +2735,33 @@ void ux_and_set_label_style(int handle, int node, int wraps, int style) {
         jobject end = (*env)->GetStaticObjectField(env, ta, (*env)->GetStaticFieldID(env, ta, "END", "Landroid/text/TextUtils$TruncateAt;"));
         (*env)->CallVoidMethod(env, l, (*env)->GetMethodID(env, tv, "setEllipsize", "(Landroid/text/TextUtils$TruncateAt;)V"), end);
     }
-    float sp = style == 1 ? 22.0f : style == 2 ? 16.0f : style == 3 ? 12.0f : 14.0f;
-    (*env)->CallVoidMethod(env, l, (*env)->GetMethodID(env, tv, "setTextSize", "(IF)V"), (jint)2 /* COMPLEX_UNIT_SP */, (jfloat)sp);
+    (*env)->CallVoidMethod(env, l, (*env)->GetMethodID(env, tv, "setTextSize", "(IF)V"), (jint)1 /* COMPLEX_UNIT_DIP */,
+                           (jfloat)ux_and_label_text_size(style));
     (*env)->CallVoidMethod(env, l, (*env)->GetMethodID(env, tv, "setTypeface", "(Landroid/graphics/Typeface;I)V"), (jobject)NULL,
                            (jint)(style == 2 ? 1 /* BOLD */ : 0));
     check(env, "set_label_style");
+}
+/* For tests: a label's horizontal alignment as UX_ALIGN_*, and its text size in dp. */
+int ux_and_test_label_align(int handle, int node) {
+    if (handle < 0 || handle >= UXA_MAXW || node < 0 || node >= UXA_MAXN || !gCtl[handle][node]) return -1;
+    JNIEnv *env = envNow();
+    jclass tv = (*env)->FindClass(env, "android/widget/TextView");
+    jint g = (*env)->CallIntMethod(env, gCtl[handle][node], (*env)->GetMethodID(env, tv, "getGravity", "()I")) & 0x07;
+    return g == 0x05 ? 1 : g == 0x01 ? 2 : 0;
+}
+int ux_and_test_label_size_dp(int handle, int node) {
+    if (handle < 0 || handle >= UXA_MAXW || node < 0 || node >= UXA_MAXN || !gCtl[handle][node]) return -1;
+    JNIEnv *env = envNow();
+    jobject v = gCtl[handle][node];
+    jclass tv = (*env)->FindClass(env, "android/widget/TextView");
+    jfloat px = (*env)->CallFloatMethod(env, v, (*env)->GetMethodID(env, tv, "getTextSize", "()F"));
+    jclass vc = (*env)->FindClass(env, "android/view/View");
+    jobject res = (*env)->CallObjectMethod(env, v, (*env)->GetMethodID(env, vc, "getResources", "()Landroid/content/res/Resources;"));
+    jclass rc = (*env)->GetObjectClass(env, res);
+    jobject dm = (*env)->CallObjectMethod(env, res, (*env)->GetMethodID(env, rc, "getDisplayMetrics", "()Landroid/util/DisplayMetrics;"));
+    jfloat d = (*env)->GetFloatField(env, dm, (*env)->GetFieldID(env, (*env)->GetObjectClass(env, dm), "density", "F"));
+    check(env, "test_label_size");
+    return d > 0 ? (int)(px / d + 0.5f) : -1;
 }
 /* Read back for a gate: the most lines it shows (1 single-line), and its text size in sp. */
 int ux_and_label_max_lines(int handle, int node) {
