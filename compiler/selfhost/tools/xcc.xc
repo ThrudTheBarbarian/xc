@@ -163,6 +163,7 @@ class CapOptions
     String* _bundleId;      // --bundle-id <id> (#1182)
     String* _withDex;      // --with-dex <path>
     bool    _noSelfHost;   // --no-self-host
+    bool    _schedule;     // --schedule: arm64 list scheduling (#1297, experimental)
     bool    _threadFlag;   // -f[no-]thread-safe-arc was given
     String* _simd;         // the vector level: 0 (default), "base", "avx2", "fp16", ...
     String* _simdFlag;     // the flag that chose it, for the target check
@@ -196,6 +197,7 @@ class CapOptions
         _bundleId = (String*)0;
         _withDex = (String*)0;
         _noSelfHost = false;
+        _schedule = false;
         _threadFlag = false;
         _simd = (String*)0;
         _simdFlag = (String*)0;
@@ -230,6 +232,7 @@ class CapOptions
     void setBundleId(String* b) { _bundleId = b; }
     String* withDex(void)   { return _withDex; }
     bool noSelfHost(void)   { return _noSelfHost; }
+    bool schedule(void)     { return _schedule; }
     bool threadFlag(void)   { return _threadFlag; }
     String* simd(void)      { return _simd; }
     String* simdFlag(void)  { return _simdFlag; }
@@ -258,6 +261,7 @@ class CapOptions
     void setLibName(String* n)   { _libName = n; }
     void setWithDex(String* p)   { _withDex = p; }
     void setNoSelfHost(bool b)   { _noSelfHost = b; }
+    void setSchedule(bool b)     { _schedule = b; }
     void setThreadFlag(bool b)   { _threadFlag = b; }
     void setSimd(String* level, String* flag) { _simd = level; _simdFlag = flag; _simdCpu = (String*)0; }
     void setSimdCpu(String* cpu) { _simdCpu = cpu; }
@@ -9005,6 +9009,7 @@ void emitModule(DriverOptions* d, IRModule* mod)
         be.setAapcs64Abi(d.targetRow().abi().equals(String.withCString("aapcs64")));
         be.setLseAtomics(d.targetRow().lseAtomics());
         be.setLoopAlign(d.targetRow().loopAlign());
+        be.setSchedule(d.caps().schedule());
         be.setMatMulSelect(d.targetRow().matmul() != (String*)0 && d.targetRow().matmul().equals(String.withCString("sme")));
         be.setThreadSafeArcOverride(d.fe().threadSafeArc());
         prog = be.assembly(mod);
@@ -11021,6 +11026,9 @@ bool parseCapabilityFlag(DriverOptions* d, u32* ip, u32 argc)
     }
     if (a.equals(String.withCString("--with-dex")) && hasVal) {
         c.setWithDex(Process.argument(i + (u32)1)); *ip = i + (u32)2; return true;
+    }
+    if (a.equals(String.withCString("--schedule"))) {
+        c.setSchedule(true); *ip = i + (u32)1; return true;
     }
     if (a.equals(String.withCString("--no-self-host"))) {
         c.setNoSelfHost(true); d.fe().setNoClassArena(true); *ip = i + (u32)1; return true;

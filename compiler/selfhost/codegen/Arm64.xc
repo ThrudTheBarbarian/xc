@@ -147,6 +147,7 @@ class Arm64
     // the NDK assembler refuses them and a device without them takes SIGILL.
     bool       _lseAtomics;
     u32        _loopAlign;      // loop heads on 2^n bytes, 0 none (the row's loop-align)
+    bool       _schedule;       // --schedule: list-schedule each straight run (#1297)
     bool       _matMulSelect;   // the row's matrix kernels choose at run time (arm64 macOS)
     IRFunc*   _fn;
     Array*    _innerBody;       // per block index: its innermost loop's body (indices), empty outside loops
@@ -196,6 +197,7 @@ class Arm64
     void setAapcs64Abi(bool on) { _aapcs64Abi = on; }
     void setLseAtomics(bool on) { _lseAtomics = on; }
     void setLoopAlign(u32 p2) { _loopAlign = p2; }
+    void setSchedule(bool b) { _schedule = b; }
     // The row's matrix kernels choose at run time (arm64 macOS: SME, AMX or
     // NEON): ___xt_mm_tiles answers through the selection in every object.
     void setMatMulSelect(bool b) { _matMulSelect = b; }
@@ -308,7 +310,10 @@ class Arm64
                     peepholeCopyPropLines(peepholeRedundantReloadsLines(peepholeSpillsLines(pl)))))));
             _parseMemo = (Map*)0;
             if (hasAsm) pl = restoreAsm(pl, asmBodies, emitted);
-            module.append(joinLines(tbzInRange(elideLeafFrame(expandStagedSlots(pl)))));
+            Array* fin = elideLeafFrame(expandStagedSlots(pl));
+            if (_schedule)
+                fin = scheduleRuns(fin);
+            module.append(joinLines(tbzInRange(fin)));
             _out = module;
         }
         emitHeapLargeInit(m);
@@ -7680,6 +7685,294 @@ class Arm64
         while (e < r.byteLength() && r.byteAt(e) != (u8)'.' && r.byteAt(e) != (u8)'[')
             e = e + (u32)1;
         return r.substringBytes((u32)1, e - (u32)1);
+    }
+
+    // ── List scheduling (#1297, --schedule) ──────────────────────────────────
+    // Each straight run of instructions between barriers is reordered by a
+    // list scheduler: an instruction may move up past another only when no
+    // register, flag or memory dependence ties them, and among those ready the
+    // one with the longest latency path to the run's end goes first. Ties keep
+    // the original order, so the output is the same on every run. Anything the
+    // pass does not know (a label, a directive, a branch or call, a NEON or
+    // atomic instruction, a comment) ends a run and stays where it is.
+    // Latencies are a big core's, roughly: a load 4, an FP multiply 3, an FP
+    // add 2, a fused multiply-add 4, an integer multiply 3, a divide 12.
+
+    static Map* _schedKind;
+    // 1 ALU, 2 ALU reading flags, 3 flags only (cmp), 4 ALU writing flags,
+    // 5 flags in and out (ccmp), 6 load, 7 store. 0: not schedulable.
+    static u8 schedKindOf(String* m)
+    {
+        if (_schedKind == (Map*)0)
+            {
+            _schedKind = new Map();
+            Array* g;
+            g = String.withCString("add sub and orr eor bic orn eon lsl lsr asr ror mov mvn neg movz movk movn mul madd msub smull umull smulh umulh udiv sdiv sxtw sxtb sxth uxtb uxth uxtw ubfx sbfx ubfiz sbfiz bfi bfxil extr clz rbit rev fadd fsub fmul fdiv fmadd fmsub fnmadd fnmsub fnmul fneg fabs fsqrt fmov fmin fmax fminnm fmaxnm fcvt fcvtzs fcvtzu scvtf ucvtf frintm frintp frintz frintn frinta adr adrp").splitOnByte((u8)' ');
+            for (u32 i = (u32)0; i < g.count(); i = i + (u32)1) _schedKind.set((Hashable*)g.get(i), (Object*)Number.with((u32)1));
+            g = String.withCString("csel csinc csinv csneg cset csetm cinc fcsel adc sbc").splitOnByte((u8)' ');
+            for (u32 i = (u32)0; i < g.count(); i = i + (u32)1) _schedKind.set((Hashable*)g.get(i), (Object*)Number.with((u32)2));
+            g = String.withCString("cmp cmn tst fcmp fcmpe").splitOnByte((u8)' ');
+            for (u32 i = (u32)0; i < g.count(); i = i + (u32)1) _schedKind.set((Hashable*)g.get(i), (Object*)Number.with((u32)3));
+            g = String.withCString("adds subs ands bics").splitOnByte((u8)' ');
+            for (u32 i = (u32)0; i < g.count(); i = i + (u32)1) _schedKind.set((Hashable*)g.get(i), (Object*)Number.with((u32)4));
+            g = String.withCString("ccmp ccmn fccmp").splitOnByte((u8)' ');
+            for (u32 i = (u32)0; i < g.count(); i = i + (u32)1) _schedKind.set((Hashable*)g.get(i), (Object*)Number.with((u32)5));
+            g = String.withCString("ldr ldrb ldrh ldrsb ldrsh ldrsw ldur ldurb ldurh ldursw ldp").splitOnByte((u8)' ');
+            for (u32 i = (u32)0; i < g.count(); i = i + (u32)1) _schedKind.set((Hashable*)g.get(i), (Object*)Number.with((u32)6));
+            g = String.withCString("str strb strh stur sturb sturh stp").splitOnByte((u8)' ');
+            for (u32 i = (u32)0; i < g.count(); i = i + (u32)1) _schedKind.set((Hashable*)g.get(i), (Object*)Number.with((u32)7));
+            }
+        Number* k = (Number*)_schedKind.get((Hashable*)m);
+        return k == (Number*)0 ? (u8)0 : (u8)k.asU32();
+    }
+
+    static u32 schedLatency(String* m, u8 kind)
+    {
+        if (kind == (u8)6) return (u32)4;
+        if (m.equals(String.withCString("fmadd")) || m.equals(String.withCString("fmsub"))
+         || m.equals(String.withCString("fnmadd")) || m.equals(String.withCString("fnmsub"))) return (u32)4;
+        if (m.equals(String.withCString("fmul")) || m.equals(String.withCString("fnmul"))
+         || m.equals(String.withCString("mul")) || m.equals(String.withCString("madd"))
+         || m.equals(String.withCString("msub")) || m.equals(String.withCString("smull"))
+         || m.equals(String.withCString("umull")) || m.equals(String.withCString("smulh"))
+         || m.equals(String.withCString("umulh"))) return (u32)3;
+        if (m.equals(String.withCString("udiv")) || m.equals(String.withCString("sdiv"))
+         || m.equals(String.withCString("fdiv")) || m.equals(String.withCString("fsqrt"))) return (u32)12;
+        if (m.hasPrefix(String.withCString("f")) || m.equals(String.withCString("scvtf"))
+         || m.equals(String.withCString("ucvtf"))) return (u32)2;
+        return (u32)1;
+    }
+
+    // The registers named in one operand: [x29, #16]! gives x29. A vector
+    // register with an arrangement or lane is ruled out by the caller (a
+    // NEON mnemonic is no schedulable kind). xzr/wzr name no register.
+    static void schedRegsOf(String* op, Array* out)
+    {
+        u32 n = op.byteLength();
+        u32 i = (u32)0;
+        while (i < n)
+            {
+            u8 c = op.byteAt(i);
+            bool start = c >= (u8)'a' && c <= (u8)'z' && (i == (u32)0 || !Arm64.schedWordByte(op.byteAt(i - (u32)1)));
+            if (!start) { i = i + (u32)1; continue; }
+            u32 e = i;
+            while (e < n && Arm64.schedWordByte(op.byteAt(e))) e = e + (u32)1;
+            String* w = op.substringBytes(i, e - i);
+            if (Arm64.schedIsReg(w))
+                out.add((Object*)w);
+            i = e;
+            }
+    }
+
+    static bool schedWordByte(u8 c)
+    {
+        return (c >= (u8)'a' && c <= (u8)'z') || (c >= (u8)'0' && c <= (u8)'9') || c == (u8)'_';
+    }
+
+    static bool schedIsReg(String* w)
+    {
+        if (w.equals(String.withCString("sp")) || w.equals(String.withCString("wsp")))
+            return true;
+        if (w.byteLength() < (u32)2 || w.byteLength() > (u32)3)
+            return false;
+        u8 c = w.byteAt((u32)0);
+        if (!(c == (u8)'x' || c == (u8)'w' || c == (u8)'s' || c == (u8)'d' || c == (u8)'h' || c == (u8)'b' || c == (u8)'q'))
+            return false;
+        for (u32 k = (u32)1; k < w.byteLength(); k = k + (u32)1)
+            if (w.byteAt(k) < (u8)'0' || w.byteAt(k) > (u8)'9')
+                return false;
+        return true;
+    }
+
+    static bool schedAnySame(Array* a, Array* b)
+    {
+        for (u32 i = (u32)0; i < a.count(); i = i + (u32)1)
+            for (u32 j = (u32)0; j < b.count(); j = j + (u32)1)
+                if (Arm64.sameArm64Reg((String*)a.get(i), (String*)b.get(j)))
+                    return true;
+        return false;
+    }
+
+    Array* scheduleRuns(Array* lines)
+    {
+        Array* out = new Array();
+        Array* run = new Array();
+        for (u32 i = (u32)0; i < lines.count(); i = i + (u32)1)
+            {
+            String* ln = (String*)lines.get(i);
+            Array* ops = parseAsmLine(ln);
+            String* m = takeMnem(ops);
+            bool ok = m != (String*)0 && schedKindOf(m) != (u8)0 && !ln.contains(String.withCString("//"));
+            // NEON forms of the shared mnemonics (`add v0.4s, ...`) and lane
+            // moves end a run too.
+            if (ok && (ln.contains(String.withCString(" v")) || ln.contains(String.withCString(",v"))))
+                ok = false;
+            // A page address and the instruction completing it stay side by
+            // side: the driver's stack-guard rewrite and the linker's checks
+            // read the pair as adjacent text (`adrp x16, sym@PAGE` then
+            // `ldr x16, [x16, sym@PAGEOFF]`).
+            if (ok && (ln.contains(String.withCString("@PAGE")) || ln.contains(String.withCString("@GOT"))
+                       || ln.contains(String.withCString(":lo12:")) || ln.contains(String.withCString(":got"))))
+                ok = false;
+            if (ok)
+                {
+                run.add((Object*)ln);
+                if (run.count() < (u32)200)
+                    continue;
+                }
+            if (run.count() > (u32)0)
+                {
+                Array* r = scheduleOneRun(run);
+                for (u32 k = (u32)0; k < r.count(); k = k + (u32)1)
+                    out.add(r.get(k));
+                run = new Array();
+                }
+            if (!ok)
+                out.add((Object*)ln);
+            }
+        if (run.count() > (u32)0)
+            {
+            Array* r = scheduleOneRun(run);
+            for (u32 k = (u32)0; k < r.count(); k = k + (u32)1)
+                out.add(r.get(k));
+            }
+        return out;
+    }
+
+    Array* scheduleOneRun(Array* run)
+    {
+        u32 n = run.count();
+        if (n < (u32)3)
+            return run;
+        // What each instruction writes and reads, its kind and latency.
+        Array* wr = new Array();
+        Array* rd = new Array();
+        Array* kind = new Array();
+        Array* lat = new Array();
+        for (u32 i = (u32)0; i < n; i = i + (u32)1)
+            {
+            String* ln = (String*)run.get(i);
+            Array* ops = parseAsmLine(ln);
+            String* m = takeMnem(ops);
+            u8 k = schedKindOf(m);
+            Array* w = new Array();
+            Array* r = new Array();
+            bool wb = ln.contains(String.withCString("!")) || (ln.contains(String.withCString("],")));
+            for (u32 o = (u32)0; o < ops.count(); o = o + (u32)1)
+                {
+                String* op = (String*)ops.get(o);
+                Array* regs = new Array();
+                schedRegsOf(op, regs);
+                bool mem = op.contains(String.withCString("["));
+                bool dest = !mem && ((o == (u32)0 && (k == (u8)1 || k == (u8)2 || k == (u8)4 || k == (u8)6))
+                                     || (o == (u32)1 && k == (u8)6 && m.equals(String.withCString("ldp"))));
+                for (u32 q = (u32)0; q < regs.count(); q = q + (u32)1)
+                    {
+                    if (dest) w.add(regs.get(q)); else r.add(regs.get(q));
+                    if (mem && wb && q == (u32)0) w.add(regs.get(q));
+                    }
+                }
+            wr.add((Object*)w);
+            rd.add((Object*)r);
+            kind.add((Object*)Number.with((u32)k));
+            lat.add((Object*)Number.with(schedLatency(m, k)));
+            }
+        // Edges: pred[j] holds i with the latency j must wait after i.
+        Array* predI = new Array();
+        Array* predL = new Array();
+        for (u32 j = (u32)0; j < n; j = j + (u32)1)
+            {
+            Array* pi = new Array();
+            Array* pl = new Array();
+            u8 kj = (u8)((Number*)kind.get(j)).asU32();
+            bool jFlagsW = kj == (u8)3 || kj == (u8)4 || kj == (u8)5;
+            bool jFlagsR = kj == (u8)2 || kj == (u8)5;
+            for (u32 i = (u32)0; i < j; i = i + (u32)1)
+                {
+                u8 ki = (u8)((Number*)kind.get(i)).asU32();
+                bool iFlagsW = ki == (u8)3 || ki == (u8)4 || ki == (u8)5;
+                bool iFlagsR = ki == (u8)2 || ki == (u8)5;
+                u32 li = ((Number*)lat.get(i)).asU32();
+                i64 need = (i64)-1;
+                if (schedAnySame((Array*)wr.get(i), (Array*)rd.get(j))) need = (i64)li;
+                if (need < (i64)1 && schedAnySame((Array*)wr.get(i), (Array*)wr.get(j))) need = (i64)1;
+                if (need < (i64)0 && schedAnySame((Array*)rd.get(i), (Array*)wr.get(j))) need = (i64)0;
+                if (iFlagsW && jFlagsR && need < (i64)1) need = (i64)1;
+                if ((iFlagsW && jFlagsW) || (iFlagsR && jFlagsW))
+                    if (need < (i64)0) need = (i64)0;
+                bool memI = ki == (u8)6 || ki == (u8)7;
+                bool memJ = kj == (u8)6 || kj == (u8)7;
+                if (memI && memJ && (ki == (u8)7 || kj == (u8)7) && need < (i64)1)
+                    need = ki == (u8)7 && kj == (u8)6 ? (i64)4 : (i64)1;
+                if (need >= (i64)0)
+                    {
+                    pi.add((Object*)Number.with(i));
+                    pl.add((Object*)Number.with((u32)need));
+                    }
+                }
+            predI.add((Object*)pi);
+            predL.add((Object*)pl);
+            }
+        // Height: the longest latency path from each instruction to the end.
+        Array* height = new Array();
+        for (u32 i = (u32)0; i < n; i = i + (u32)1)
+            height.add((Object*)Number.with(((Number*)lat.get(i)).asU32()));
+        u32 jj = n;
+        while (jj > (u32)0)
+            {
+            jj = jj - (u32)1;
+            u32 hj = ((Number*)height.get(jj)).asU32();
+            Array* pi = (Array*)predI.get(jj);
+            Array* pl = (Array*)predL.get(jj);
+            for (u32 e = (u32)0; e < pi.count(); e = e + (u32)1)
+                {
+                u32 i = ((Number*)pi.get(e)).asU32();
+                u32 cand = ((Number*)pl.get(e)).asU32() + hj;
+                if (cand > ((Number*)height.get(i)).asU32())
+                    height.set(i, (Object*)Number.with(cand));
+                }
+            }
+        // The schedule: one instruction a cycle, the ready one with the
+        // greatest height, the earliest in the run on a tie.
+        Array* doneAt = new Array();
+        for (u32 i = (u32)0; i < n; i = i + (u32)1)
+            doneAt.add((Object*)Number.with((u32)$FFFF_FFFF));
+        Array* out = new Array();
+        u32 cycle = (u32)0;
+        while (out.count() < n)
+            {
+            i64 best = (i64)-1;
+            u32 bestH = (u32)0;
+            for (u32 j = (u32)0; j < n; j = j + (u32)1)
+                {
+                if (((Number*)doneAt.get(j)).asU32() != (u32)$FFFF_FFFF)
+                    continue;
+                bool ready = true;
+                Array* pi = (Array*)predI.get(j);
+                Array* pl = (Array*)predL.get(j);
+                for (u32 e = (u32)0; e < pi.count() && ready; e = e + (u32)1)
+                    {
+                    u32 at = ((Number*)doneAt.get(((Number*)pi.get(e)).asU32())).asU32();
+                    if (at == (u32)$FFFF_FFFF || at + ((Number*)pl.get(e)).asU32() > cycle)
+                        ready = false;
+                    }
+                if (!ready)
+                    continue;
+                u32 h = ((Number*)height.get(j)).asU32();
+                if (best < (i64)0 || h > bestH)
+                    {
+                    best = (i64)j;
+                    bestH = h;
+                    }
+                }
+            if (best >= (i64)0)
+                {
+                doneAt.set((u32)best, (Object*)Number.with(cycle));
+                out.add(run.get((u32)best));
+                }
+            cycle = cycle + (u32)1;
+            }
+        return out;
     }
 
     static bool isBranchy(String* m)
