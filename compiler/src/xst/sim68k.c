@@ -1634,17 +1634,25 @@ static int step(void)
         int is_and = (top == 0xC);
         int reg = (op >> 9) & 7, opmode = (op >> 6) & 7;
         int mode = (op >> 3) & 7, ea_reg = op & 7;
-        /* EXG */
-        if (is_and && (opmode == 5 || opmode == 6) && mode == 0)
+        /* EXG: Dx,Dy (opmode 5, mode 0), Ax,Ay (opmode 5, mode 1) and Dx,Ay
+           (opmode 6, mode 1). Only the first was taken: the other two fell
+           through to AND, so `exg d0,a1` changed neither register (#1957). */
+        if (is_and && ((opmode == 5 && (mode == 0 || mode == 1)) || (opmode == 6 && mode == 1)))
             {
             int rx = reg, ry = ea_reg;
-            if (opmode == 5)
+            if (opmode == 5 && mode == 0)
                 {
                 uint32_t t = D[rx];
                 D[rx] = D[ry];
                 D[ry] = t;
                 }
-            else if (opmode == 6)
+            else if (opmode == 5)
+                {
+                uint32_t t = A[rx];
+                A[rx] = A[ry];
+                A[ry] = t;
+                }
+            else
                 {
                 uint32_t t = D[rx];
                 D[rx] = A[ry];
