@@ -221,7 +221,7 @@ class AttributedString : Object
                 break;
             run.attrs = attrs == 0 ? new Map() : attrs.copy();
             }
-        _merge();
+        _mergeAround(s, e);
         }
 
     bool _clip(Range* r, i32* s, i32* e)
@@ -258,7 +258,7 @@ class AttributedString : Object
                 run.attrs.set(key, set.get(key));
                 }
             }
-        _merge();
+        _mergeAround(s, e);
         }
 
     // Makes a run boundary at `at` (if inside the text and not one already).
@@ -283,6 +283,30 @@ class AttributedString : Object
             {
             _AttrRun* a = (_AttrRun*)_runs.get(k - (u32)1);
             _AttrRun* b = (_AttrRun*)_runs.get(k);
+            if (AttributedString._same(a.attrs, b.attrs))
+                {
+                a.len = a.len + b.len;
+                _runs.removeAt(k);
+                }
+            else
+                k++;
+            }
+        }
+
+    // Merges only across the run boundaries from s to e, the ones a change over [s, e) can have made
+    // mergeable; the runs elsewhere were merged already.  Setting attributes run after run (styled
+    // text built in order) then costs the runs touched, not every run each time.
+    void _mergeAround(i32 s, i32 e)
+        {
+        u32 k = _runIndexAt(s);
+        if (k == (u32)0)
+            k = (u32)1;
+        while (k < _runs.count())
+            {
+            _AttrRun* a = (_AttrRun*)_runs.get(k - (u32)1);
+            _AttrRun* b = (_AttrRun*)_runs.get(k);
+            if (b.loc > e)
+                break;
             if (AttributedString._same(a.attrs, b.attrs))
                 {
                 a.len = a.len + b.len;
