@@ -55,6 +55,10 @@ i32 getpid(void);
 pointer popen(u8* cmd, u8* mode);
 i32 pclose(pointer f);
 u64 fread(u8* p, u64 size, u64 n, pointer f);
+// launchctl with its error stream sent away (IPCXPC._launchctl).
+i32 posix_spawn_file_actions_init(pointer* fa);
+i32 posix_spawn_file_actions_addopen(pointer* fa, i32 fd, u8* path, i32 flags, u16 mode);
+i32 posix_spawn_file_actions_destroy(pointer* fa);
 
 typedef i32 IPCXPCSetReq_t(pointer conn, u8* requirement);
 typedef i32 IPCXPCSelf_t(u32 flags, pointer* code);
@@ -1132,14 +1136,44 @@ class IPCXPC
         return String.withFormat("gui/%lu", geteuid());
         }
 
-    static i32 _launchctl(string verb, String* a, String* b)
+    // launchctl <verb> <a> [<b>]: its exit status, or -1 when it could not
+    // be started. A quiet one sends launchctl's error stream to /dev/null,
+    // for a step that is retried or whose failure does not matter: what it
+    // prints there would otherwise land in the program's own error output,
+    // even when a later try succeeds.
+    static i32 _launchctl(string verb, String* a, String* b, bool quiet)
         {
-        Array* args = new Array();
-        args.add((Object*)String.withCString(verb));
-        args.add((Object*)a);
-        if (b != (String*)0)
-            args.add((Object*)b);
-        return Process.run(String.withCString("/bin/launchctl"), args);
+        if (!quiet)
+            {
+            Array* args = new Array();
+            args.add((Object*)String.withCString(verb));
+            args.add((Object*)a);
+            if (b != (String*)0)
+                args.add((Object*)b);
+            return Process.run(String.withCString("/bin/launchctl"), args);
+            }
+        pointer* argv = new pointer[5];
+        argv[0] = (pointer)"/bin/launchctl";
+        argv[1] = (pointer)verb;
+        argv[2] = (pointer)a.cString();
+        argv[3] = b == (String*)0 ? (pointer)0 : (pointer)b.cString();
+        argv[4] = (pointer)0;
+        pointer fa = (pointer)0;     // posix_spawn_file_actions_t: one pointer on macOS
+        posix_spawn_file_actions_init(&fa);
+        posix_spawn_file_actions_addopen(&fa, (i32)2, "/dev/null", (i32)1, (u16)0);   // O_WRONLY
+        i32 pid = (i32)0;
+        i32 rc = posix_spawnp(&pid, "/bin/launchctl", (pointer)&fa, (pointer)0, (pointer)argv, *_NSGetEnviron());
+        posix_spawn_file_actions_destroy(&fa);
+        delete argv;
+        if (rc != (i32)0)
+            return (i32)-1;
+        i32 status = (i32)0;
+        while (waitpid(pid, &status, (i32)0) < (i32)0)
+            {
+            }
+        if ((status & (i32)$7F) != (i32)0)
+            return (i32)128 + (status & (i32)$7F);
+        return (status >> (i32)8) & (i32)$FF;
         }
 
     // The .app this program runs from, or 0.
@@ -1268,17 +1302,20 @@ class IPCXPC
         Files.createDirectory(dir);
         String* svc = String.withFormat("%s/%s", IPCXPC._domain().cString(), a.name.cString());
         if (Files.exists(plist))
-            IPCXPC._launchctl("bootout", svc, (String*)0);
+            IPCXPC._launchctl("bootout", svc, (String*)0, true);
         if (!Files.writeText(plist, x))
             return IPCError.with(IPCError.notInstalled(), String.withFormat("IPC.install: cannot write %s", plist.cString()));
         IPCError* re = IPCXPC._record(a.name, a.executable, h);
         if (re != (IPCError*)0)
             return re;
-        // A bootout finishes in the background: try the bootstrap for a while.
+        // A bootout finishes in the background: try the bootstrap for a
+        // while. Until the last try launchctl is quiet, so a job still being
+        // taken down ("Bootstrap failed: 5") prints nothing when a later try
+        // loads it; a bootstrap that never succeeds says why once.
         i32 rc = (i32)0;
         for (u32 tries = (u32)0; tries < (u32)20; tries++)
             {
-            rc = IPCXPC._launchctl("bootstrap", IPCXPC._domain(), plist);
+            rc = IPCXPC._launchctl("bootstrap", IPCXPC._domain(), plist, tries < (u32)19);
             if (rc == (i32)0)
                 return (IPCError*)0;
             Thread.sleepMs((u32)250);
@@ -1311,7 +1348,7 @@ class IPCXPC
         String* plist = IPCXPC._plistPath(name);
         if (!Files.exists(plist))
             return IPCError.with(IPCError.notInstalled(), String.withFormat("IPC.uninstall: '%s' is not installed", name.cString()));
-        IPCXPC._launchctl("bootout", String.withFormat("%s/%s", IPCXPC._domain().cString(), name.cString()), (String*)0);
+        IPCXPC._launchctl("bootout", String.withFormat("%s/%s", IPCXPC._domain().cString(), name.cString()), (String*)0, false);
         unlink(plist.cString());
         IPCXPC._unrecord(name);
         return (IPCError*)0;
