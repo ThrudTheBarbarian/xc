@@ -79,6 +79,13 @@ void _xtc_dealloc_set(void* p, void (*fn)(void*))
     *(void (**)(void*))((uint8_t*)p - 24 + 12) = fn;
     }
 
+/* A block's usable size in bytes (#1957): its count times its element size.
+   As rt.c's. */
+unsigned long _xtc_alloc_usable(void* p)
+    {
+    return (unsigned long)*(uint32_t*)((uint8_t*)p - 24 + 8) * *(uint32_t*)((uint8_t*)p - 24 + 4);
+    }
+
 /* The class-array arena (#636): `new C[n]` of a class comes from here, so a
    pointer to one of its elements finds the array and counts it. arm9 has no
    MMU to reserve address space with: the arena is a few slices of the heap,
