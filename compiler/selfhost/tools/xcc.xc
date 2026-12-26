@@ -10035,6 +10035,9 @@ void usage(void)
     Stdio.printf("                             stdout with no -o, and stop\n");
     Stdio.printf("  --emit-lib                 Build a shared library, with its interface\n");
     Stdio.printf("                             embedded (arm64, x86_64, arm9, wasm32)\n");
+    Stdio.printf("  --emit-python              Build a shared library, as --emit-lib does, and a\n");
+    Stdio.printf("                             Python module beside it that calls its extern\n");
+    Stdio.printf("                             definitions through ctypes\n");
     Stdio.printf("  --emit-runtime             Build the target's libRuntime from its root file\n");
     Stdio.printf("  --emit-runtime-support     Build the target's libRuntimeSupport (the runtime\n");
     Stdio.printf("                             with its standard library), which C and C++\n");
@@ -11428,6 +11431,7 @@ enum DriverOptionId = {
     doptFoundationLib,
     doptNoXcArgs,
     doptEmitLib,
+    doptEmitPython,
     doptLto,
     doptSign,
     doptSignEntitlements,
@@ -11571,6 +11575,7 @@ Array* driverOptions(void)
     driverOption((u32)doptFoundationLib, (u32)doptkExact, "--foundation-lib", (u32)0);
     driverOption((u32)doptNoXcArgs, (u32)doptkExact, "-fno-xc-args", (u32)0);
     driverOption((u32)doptEmitLib, (u32)doptkExact, "--emit-lib", (u32)0);
+    driverOption((u32)doptEmitPython, (u32)doptkExact, "--emit-python", (u32)0);
     driverOption((u32)doptLto, (u32)doptkExact, "-flto", (u32)0);
     driverOption((u32)doptSign, (u32)doptkExactValue, "--sign", (u32)0);
     driverOption((u32)doptSignEntitlements, (u32)doptkExactValue, "--sign-entitlements", (u32)0);
@@ -12037,6 +12042,16 @@ u32 applyOption(DriverOptions* d, u32 id, String* a, u32 i, u32 argc)
     }
     if (id == (u32)doptNoXcArgs) {
         d._noXcArgs = true; return (u32)1;
+    }
+    // --emit-python (#774): the library, as --emit-lib builds it, and a
+    // ctypes module for its exported C-ABI definitions beside it.
+    if (id == (u32)doptEmitPython) {
+        d.setEmitLib(true);
+        o.setEmitIface(true);
+        o.setLibraryBuild(true);
+        o.setEmitLib(true);
+        o.setEmitPython(true);
+        return (u32)1;
     }
     if (id == (u32)doptEmitLib) {
         d.setEmitLib(true);

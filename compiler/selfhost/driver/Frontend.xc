@@ -90,6 +90,7 @@ class FeOptions
     bool _tensorImport;  // the unit uses a tensor type: TensorStorage.xc is imported
     bool _secretImport;  // the unit declares a secret: Memory.xc is imported (#1605)
     bool _foundationLib; // --foundation-lib: an xc program takes the standard library from libRuntimeSupport (#566)
+    bool _emitPython;    // --emit-python: the library and a ctypes module beside it (#774)
     bool _classArenaImport; // m68k: the unit takes `&arr[i]`, so ClassArena.xc is imported (#636)
     bool _parMatmul;     // a grid block may be a matrix product: PAR_MATMUL is 1
     Array* _tensorKernels; // the kernels of its tensor expressions (signatures), sema's ask
@@ -735,6 +736,14 @@ class FeOptions
     void setFoundationLib(bool b)
         {
         _foundationLib = b;
+        }
+    bool emitPython(void)
+        {
+        return _emitPython;
+        }
+    void setEmitPython(bool b)
+        {
+        _emitPython = b;
         }
     bool secretImport(void)
         {
@@ -1568,6 +1577,12 @@ class FeOptions
                 }
             }
 
+        // --emit-python (#774): a C-ABI shim for each exported function that
+        // throws, so Python gets a status and a message. Before sema, so the
+        // shims are analysed and exported like the program's own.
+        if (o.emitPython())
+            injectPythonShims(program);
+
         // #9 conformance downcast: on a backend that carries the conformance
         // itable, the `(P@ ?)obj` cast lowers to a call to a runtime helper that
         // walks obj → vtable → itable looking for the protocol's id. The driver
@@ -2393,6 +2408,8 @@ class FeOptions
                 protoFiles.add((Hashable*)pf.get(k));
             }
         IfaceWrite.setProtoFiles(protoFiles);
+        if (o.emitPython())
+            writePythonModule(program, o);
         if (o.emitIface())
             {
             String* j = IfaceWrite.jsonWithState(program, sema.vtable(), pp.ambientFiles(), cImports,
@@ -5016,3 +5033,183 @@ String* moduleNameOf(String* path)
         return base;
     return base.substringBytes((u32)0, dot);
     }
+
+
+// ── --emit-python (#774) ─────────────────────────────────────────────────
+// A library's exported C-ABI definitions (an `extern` function with a body)
+// as a Python module: ctypes over the library, no C compiler and no CPython
+// headers on the user's side. Integers, floats, bool and `string` (UTF-8)
+// cross; a function that throws is called through a shim that turns its
+// error into a status and a message, which Python raises as RuntimeError.
+
+// The ctypes type for an xc parameter or result type, or null when it does
+// not cross (an object, a struct by value, a callback, a raw pointer).
+String* pyCType(String* t)
+{
+    if (t == (String*)0) return (String*)0;
+    u8* names[12] = { "i8", "u8", "i16", "u16", "i32", "u32", "i64", "u64", "float", "double", "bool", "string" };
+    u8* ctys[12] = { "c_int8", "c_uint8", "c_int16", "c_uint16", "c_int32", "c_uint32", "c_int64", "c_uint64",
+                     "c_float", "c_double", "c_bool", "c_char_p" };
+    for (u32 i = (u32)0; i < (u32)12; i = i + (u32)1)
+        if (t.equals(String.withCString(names[i])))
+            return String.withCString(ctys[i]);
+    // `string` is u8* once sema has read it: a NUL-terminated UTF-8 string.
+    if (t.equals(String.withCString("u8*")))
+        return String.withCString("c_char_p");
+    return (String*)0;
+}
+
+// An exported definition Python can call: `extern`, a body, at file scope,
+// and every type crossing; `why` says what does not.
+bool pyBindable(Node* d, String** why)
+{
+    if (d.kind() != (u16)nkFunctionDecl || !d.hasFlag((u32)NF_EXTERN) || !IfaceWrite.hasBody(d) || d.name() == (String*)0)
+        return false;
+    if (d.name().hasPrefix(String.withCString("_")))
+        return false;
+    if (d.hasFlag((u32)NF_VARARGS))
+        {
+        *why = String.withCString("it takes a variable argument list");
+        return false;
+        }
+    String* r = d.op();
+    if (r != (String*)0 && !r.equals(String.withCString("void")) && pyCType(r) == (String*)0)
+        {
+        *why = String.withFormat("its result is a %s", r.cString());
+        return false;
+        }
+    for (u32 i = (u32)0; i < d.kidCount(); i = i + (u32)1)
+        {
+        Node* p = d.kid(i);
+        if (p.kind() != (u16)nkParam) continue;
+        if (pyCType(p.op()) == (String*)0)
+            {
+            *why = String.withFormat("its parameter '%s' is a %s", p.name() == (String*)0 ? "?" : p.name().cString(),
+                                     p.op() == (String*)0 ? "?" : p.op().cString());
+            return false;
+            }
+        }
+    return true;
+}
+
+// __xcpy_<name>(params…, <result>* r, u8* msg, u32 cap) -> 0, or 1 with the
+// error's message in msg, for each bindable definition that throws.
+void injectPythonShims(Node* program)
+{
+    String* src = new String();
+    for (u32 i = (u32)0; i < program.kidCount(); i = i + (u32)1)
+        {
+        Node* d = program.kid(i);
+        String* why = (String*)0;
+        if (!pyBindable(d, &why) || !d.hasFlag((u32)NF_THROWS)) continue;
+        bool hasRet = d.op() != (String*)0 && !d.op().equals(String.withCString("void"));
+        String* params = new String();
+        String* args = new String();
+        u32 k = (u32)0;
+        for (u32 j = (u32)0; j < d.kidCount(); j = j + (u32)1)
+            {
+            Node* p = d.kid(j);
+            if (p.kind() != (u16)nkParam) continue;
+            params.appendFormat("%s __a%u, ", p.op().cString(), k);
+            if (k > (u32)0) args.appendCString(", ");
+            args.appendFormat("__a%u", k);
+            k = k + (u32)1;
+            }
+        src.appendFormat("extern i32 __xcpy_%s(%s%s%su8* __msg, u32 __cap)\n{\n", d.name().cString(), params.cString(),
+                         hasRet ? d.op().cString() : "", hasRet ? "* __r, " : "");
+        src.appendFormat("try { %s%s(%s); }\n", hasRet ? "*__r = " : "", d.name().cString(), args.cString());
+        src.appendCString("catch (e) {\nError* er = (Error*)(Object*)e;\nString* m = er.message();\nu32 n = (u32)0;\n"
+                          "if (m != (String*)0) { u8* b = m.cString(); while (b[n] != (u8)0 && n + (u32)1 < __cap) { __msg[n] = b[n]; n = n + (u32)1; } }\n"
+                          "if (__cap > (u32)0) __msg[n] = (u8)0;\nreturn (i32)1;\n}\nreturn (i32)0;\n}\n");
+        }
+    if (src.byteLength() == (u32)0)
+        return;
+    Lexer* lex = Lexer.with(src, String.withCString("<python-shims>"));
+    Parser* parser = Parser.with(lex.tokenise());
+    parser.addTypeName(String.withCString("String"));
+    parser.addTypeName(String.withCString("Error"));
+    parser.addTypeName(String.withCString("Object"));
+    Node* synth = parser.parse();
+    if (synth == 0)
+        return;
+    for (u32 i = (u32)0; i < synth.kidCount(); i = i + (u32)1)
+        program.add(synth.kid(i));
+}
+
+// The module itself, beside the library: <name>.py for lib<name>.<ext>.
+// Each definition it cannot bind is said once, on stderr, and left out.
+void writePythonModule(Node* program, FeOptions* o)
+{
+    String* lib = o.output() == (String*)0 ? String.withCString("a.out") : o.output();
+    String* base = lib.lastPathComponent();
+    String* mod = String.withString(base);
+    u32 dot = mod.byteIndexOf(String.withCString("."));
+    if (dot != String.notFound()) mod = mod.substringBytes((u32)0, dot);
+    if (mod.hasPrefix(String.withCString("lib"))) mod = mod.substringFromByte((u32)3);
+    String* py = new String();
+    py.appendFormat("# %s.py: the xc library %s, through ctypes (xcc --emit-python).\n", mod.cString(), base.cString());
+    py.appendCString("# Generated: edit the xc source instead.\nimport ctypes, os\n\n");
+    py.appendFormat("_lib = ctypes.CDLL(os.path.join(os.path.dirname(os.path.abspath(__file__)), \"%s\"))\n\n", base.cString());
+    for (u32 i = (u32)0; i < program.kidCount(); i = i + (u32)1)
+        {
+        Node* d = program.kid(i);
+        String* why = (String*)0;
+        if (!pyBindable(d, &why))
+            {
+            if (why != (String*)0)
+                Stdio.error(String.withFormat("xcc: --emit-python: '%s' is left out of %s.py: %s\n", d.name().cString(), mod.cString(), why.cString()));
+            continue;
+            }
+        String* nm = d.name();
+        bool hasRet = d.op() != (String*)0 && !d.op().equals(String.withCString("void"));
+        bool str = hasRet && pyCType(d.op()).equals(String.withCString("c_char_p"));
+        String* argT = new String();
+        String* params = new String();
+        String* conv = new String();
+        u32 k = (u32)0;
+        for (u32 j = (u32)0; j < d.kidCount(); j = j + (u32)1)
+            {
+            Node* p = d.kid(j);
+            if (p.kind() != (u16)nkParam) continue;
+            String* ct = pyCType(p.op());
+            argT.appendFormat("ctypes.%s, ", ct.cString());
+            String* pn = p.name() != (String*)0 ? p.name() : String.withFormat("a%u", k);
+            if (k > (u32)0) params.appendCString(", ");
+            params.append(pn);
+            if (ct.equals(String.withCString("c_char_p")))
+                conv.appendFormat("%s.encode(\"utf-8\"), ", pn.cString());
+            else
+                conv.appendFormat("%s, ", pn.cString());
+            k = k + (u32)1;
+            }
+        if (d.hasFlag((u32)NF_THROWS))
+            {
+            py.appendFormat("_lib.__xcpy_%s.argtypes = [%s%sctypes.c_char_p, ctypes.c_uint32]\n", nm.cString(), argT.cString(),
+                            hasRet ? String.withFormat("ctypes.POINTER(ctypes.%s), ", pyCType(d.op()).cString()).cString() : "");
+            py.appendFormat("_lib.__xcpy_%s.restype = ctypes.c_int32\n", nm.cString());
+            py.appendFormat("def %s(%s):\n", nm.cString(), params.cString());
+            if (hasRet)
+                py.appendFormat("    r = ctypes.%s()\n", pyCType(d.op()).cString());
+            py.appendCString("    m = ctypes.create_string_buffer(1024)\n");
+            py.appendFormat("    if _lib.__xcpy_%s(%s%sm, 1024):\n", nm.cString(), conv.cString(), hasRet ? "ctypes.byref(r), " : "");
+            py.appendCString("        raise RuntimeError(m.value.decode(\"utf-8\", \"replace\"))\n");
+            if (hasRet)
+                py.appendCString(str ? "    return r.value.decode(\"utf-8\") if r.value is not None else None\n\n" : "    return r.value\n\n");
+            else
+                py.appendCString("    return None\n\n");
+            continue;
+            }
+        py.appendFormat("_lib.%s.argtypes = [%s]\n", nm.cString(), argT.cString());
+        py.appendFormat("_lib.%s.restype = %s\n", nm.cString(), hasRet ? String.withFormat("ctypes.%s", pyCType(d.op()).cString()).cString() : "None");
+        py.appendFormat("def %s(%s):\n", nm.cString(), params.cString());
+        if (str)
+            py.appendFormat("    r = _lib.%s(%s)\n    return r.decode(\"utf-8\") if r is not None else None\n\n", nm.cString(), conv.cString());
+        else
+            py.appendFormat("    return _lib.%s(%s)\n\n", nm.cString(), conv.cString());
+        }
+    String* dir = lib.deletingLastPathComponent();
+    String* path = dir.byteLength() > (u32)0 ? String.withFormat("%s/%s.py", dir.cString(), mod.cString())
+                                             : String.withFormat("%s.py", mod.cString());
+    if (!Files.writeText(path, py))
+        Stdio.error(String.withFormat("xcc: --emit-python: cannot write %s\n", path.cString()));
+}

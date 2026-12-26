@@ -114,6 +114,7 @@ linker or `clang`.
 | Flag | Effect |
 |------|--------|
 | `--emit-lib` | Emit a **shared library** instead of an executable, together with a sibling `.xtc.iface` describing the classes, protocols, structs and enums it exports. Implies `-fpic`. On `-A x86_64` the library links against glibc, as an executable does: each `-l` library it names becomes one of its dependencies, so a program that imports it loads them too, and it exports only its own API. A program that imports it links against glibc. |
+| `--emit-python` | Build a shared library, as `--emit-lib` does, and beside it a Python module of the same name (`libfoo.so` and `foo.py`) that loads it with `ctypes`: no C compiler or Python headers are needed. Each `extern` definition whose parameters and result are integers, floats, `bool` or `string` (UTF-8) becomes a Python function; one that `throws` raises `RuntimeError` with the error's message. A definition with any other type (an object, a struct by value, a callback) is left out, and the build says which and why. The call releases Python's global lock, so the function's `par` blocks use every core. |
 | `-L <path>` | Add a search path for `#import <Lib>`, which resolves to `lib<Lib>.so` and reads its interface (or, for a C library, its DWARF), and for `-l<name>`. Repeatable. The long form is `--library-path`. |
 
 ```bash

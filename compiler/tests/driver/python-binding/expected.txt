@@ -1,0 +1,9 @@
+add 42
+scale 3.0
+isEven True False
+length 6
+greet hello, Ada
+divide 42
+divide 0: divide by zero
+touch None
+count False
