@@ -26,6 +26,7 @@
 #import "UXCamera.xc"   // ux_camera_event: the page's frames and refusals
 #import "UXStrings.xc"  // gUXSystemLanguages: read at boot
 #import "UXWeb.h.xc"
+#import "RunLoop.xc"    // the worker never returns to the host, so its timers run from nextEvent
 #import "UXCanvasGraphics.xc"
 #import "UXGeometry.xc"
 #import "UXEvent.xc"
@@ -3030,8 +3031,24 @@ class UXWebDriver : Object<UXViewDriver>
         // ring primitive reads 0 as "no wait at all", so a plain 0 here would spin the worker at
         // 100% instead of parking it — which is the one thing the worker exists to avoid.  -1 is
         // the ring's "block indefinitely"; the neutral loop passes 0 when no frame clock is set.
-        // timed out: UXEventNone
-        if (_xt_ring_wait(timeoutMs > (i32)0 ? timeoutMs : (i32)-1) == (i32)0)
+        // The worker never goes back to the host's event loop, so the host's timers would never fire:
+        // RunLoop.main()'s timers and posted blocks wait here instead (once), run when due, and the wait
+        // is no longer than the next one.  What they draw is drawn by the caller's next pass.
+        RunLoop* rl = RunLoop.main();
+        rl.runTimersHere();
+        if (rl.msUntilDue() == (i32)0)
+            {
+            rl.runPending();
+            return; // UXEventNone: the caller repaints, then asks again
+            }
+        i32 due = rl.msUntilDue();
+        i32 wait = timeoutMs > (i32)0 ? timeoutMs : (i32)-1;
+        if (due > (i32)0 && (wait < (i32)0 || due < wait))
+            {
+            wait = due;
+            }
+        // timed out: UXEventNone (the timers then due run at the next call)
+        if (_xt_ring_wait(wait) == (i32)0)
             {
             return;
             }
