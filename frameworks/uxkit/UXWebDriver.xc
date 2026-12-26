@@ -2236,7 +2236,7 @@ class UXWebDriver : Object<UXViewDriver>
             i32 bold = UXLabel.textWeight(st) >= (i32)UXWEIGHT_SEMIBOLD ? (i32)1 : (i32)0;
             u8* txt = (u8*)t.nodes[i].spec;
             i32 lsz = sz > (i32)0 ? sz : UXLabel.textSize((i32)UX_TEXT_BODY, device);
-            Array<Range>* lines = UXLabel.linesOf(txt, w - (i32)4, lsz, dl != (UXLabel*)0 && dl.wraps);
+            Array<Range>* lines = UXLabel.linesOfWeight(txt, w - (i32)4, lsz, UXLabel.textWeight(st), dl != (UXLabel*)0 && dl.wraps);
             i32 ly = ay + (i32)2;
             for (u32 li = (u32)0; li < lines.count(); li = li + (u32)1)
                 {

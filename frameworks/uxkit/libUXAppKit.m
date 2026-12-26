@@ -3597,11 +3597,14 @@ static NSFont* ak_weighted_font(const char* family, CGFloat sz, int weight, int 
     else if (weight <= 700) w = 0.40;   /* bold */
     else if (weight <= 800) w = 0.56;   /* heavy */
     else                    w = 0.62;   /* black */
-    NSDictionary* traits = @{NSFontWeightTrait : @(w)};
-    NSDictionary* attrs = (family && *family)
-        ? @{NSFontFamilyAttribute : ak_ns(family), NSFontTraitsAttribute : traits}
-        : @{NSFontTraitsAttribute : traits};
-    NSFont* f = [NSFont fontWithDescriptor:[NSFontDescriptor fontDescriptorWithFontAttributes:attrs] size:sz];
+    // No family: the system font at that weight.  A descriptor with only a weight trait resolves to
+    // Helvetica, never bold, which is not the face the labels are drawn in (5 to 12 % narrower).
+    NSFont* f = nil;
+    if (family && *family)
+        {
+        NSDictionary* attrs = @{NSFontFamilyAttribute : ak_ns(family), NSFontTraitsAttribute : @{NSFontWeightTrait : @(w)}};
+        f = [NSFont fontWithDescriptor:[NSFontDescriptor fontDescriptorWithFontAttributes:attrs] size:sz];
+        }
     if (!f)
         f = [NSFont systemFontOfSize:sz weight:w];
     if (italic)

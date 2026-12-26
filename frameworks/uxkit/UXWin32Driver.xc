@@ -9839,7 +9839,7 @@ class UXWin32Driver : Object<UXViewDriver>
                 lineH = UXLabel.lineHeight(sz);
                 }
             u8* txt = (u8*)t.nodes[i].spec;
-            Array<Range>* lines = UXLabel.linesOf(txt, w - (i32)6, st == (i32)UX_TEXT_BODY ? (i32)W32_UI_PX : sz, dl != (UXLabel*)0 && dl.wraps);
+            Array<Range>* lines = UXLabel.linesOfWeight(txt, w - (i32)6, st == (i32)UX_TEXT_BODY ? (i32)W32_UI_PX : sz, UXLabel.textWeight(st), dl != (UXLabel*)0 && dl.wraps);
             i32 ly = ay + gW32LabelDY;
             for (u32 li = (u32)0; li < lines.count(); li = li + (u32)1)
                 {
