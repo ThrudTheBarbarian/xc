@@ -3326,10 +3326,30 @@ void _xtc_freed_check_on(void)
     xt_cf_on = 1;
     }
 void _xtc_check_live(void* o, const char* site, const char* cls);
+static long xt_cf_strlen(const char* s);
 /* Before a release: a freed object traps (released again), else the site is
    the one the next object to die is freed by. */
 void _xtc_freed_site(void* o, const char* site)
     {
+    /* A temporary's slot holds a poison word where nothing is pending (#2000):
+       0x00000BADF00DF00D, never set on this path; 0x00000DEADF00DF00D, already
+       released. */
+    uint64_t u = (uint64_t)o;
+    if (u == 0x00000BADF00DF00DULL || u == 0x00000DEADF00DF00DULL)
+        {
+        static const char a[] = "xcc: ";
+        static const char b[] = ": release of an object that was ";
+        static const char n[] = "never set on this path\n";
+        static const char r[] = "already released\n";
+        write(2, a, sizeof a - 1);
+        write(2, site, xt_cf_strlen(site));
+        write(2, b, sizeof b - 1);
+        if (u == 0x00000BADF00DF00DULL)
+            write(2, n, sizeof n - 1);
+        else
+            write(2, r, sizeof r - 1);
+        _xt_exit(70);
+        }
     if (xt_cf_on && o && XT_MAGIC_AT(o) == XT_MAGIC_FREED)
         _xtc_check_live(o, site, "object");
     xt_cf_rel = site;

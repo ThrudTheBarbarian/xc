@@ -348,6 +348,16 @@
 // untracked (conservative leak — a conditionally-produced temp must not
 // be released unconditionally in the join block).
 @property(nonatomic) NSMutableArray<XTIRValue*>* ownedTemps;
+// -fcheck-freed's temporary slots (#2000): each pending owned temporary is kept
+// in a frame slot of its own, which its releases read and then poison. The
+// slots are poisoned at entry, after the prologue's last instruction: the
+// block, the index and the memory token there. As the port's _cfSlot….
+@property(nonatomic, nullable) NSMutableDictionary<NSNumber*, XTIRPinnedLocal*>* cfSlot;
+@property(nonatomic, nullable) NSMutableArray<XTIRPinnedLocal*>* cfSlots;
+@property(nonatomic, nullable) XTIRBlock* cfEntryBlock;
+@property(nonatomic) NSUInteger cfEntryAt;
+@property(nonatomic, nullable) XTIRValue* cfEntryMem;
+@property(nonatomic, nullable) XTIRFunction* cfFunction;
 // The conditional-nesting depth at which each ownedTemps[i] was created. A
 // temp is only safe to release at end-of-full-expression if it was created
 // UNCONDITIONALLY relative to that point — i.e. at the same depth. A
@@ -2310,6 +2320,7 @@ static NSString* XTDescribeNodeKind(XTASTNodeKind k)
         NSNumber* arm = [self.tempArm objectForKey:src];
         if (arm)
             [self.tempArm setObject:arm forKey:result];
+        [self cfMoveSlotFrom:src to:result];
         }
     return result;
     }
@@ -4616,6 +4627,154 @@ static NSString* XTDescribeNodeKind(XTASTNodeKind k)
     if (!self.tempArm)
         self.tempArm = [NSMapTable strongToStrongObjectsMapTable];
     [self.tempArm setObject:@([self armAt:self.condDepth]) forKey:v];
+    [self cfKeepTemp:v];
+    }
+
+// -fcheck-freed (#2000): is a release here checked, so its object can be read
+// from the temporary's slot? A poison word released unchecked would be a
+// crash, not a report. As the port's cfReleaseChecked.
+- (BOOL)cfReleaseChecked
+    {
+    return sCheckFreed && self.currentBlock && !self.currentBlock.terminator && !sCfSynthDealloc &&
+           sCfStmtLoc.filename && ![sCfStmtLoc.filename hasPrefix:@"<"] &&
+           ![self.currentClassInfo.className hasPrefix:@"ParImpl$"];
+    }
+
+// The prologue's end: the slots this function makes are poisoned here.
+- (void)cfMarkEntry
+    {
+    if (!sCheckFreed || sCfSynthDealloc || [self.currentClassInfo.className hasPrefix:@"ParImpl$"] ||
+        self.uncheckedFunction || !self.currentBlock || self.currentBlock.terminator)
+        return;
+    self.cfEntryBlock = self.currentBlock;
+    self.cfFunction = self.currentFunction;
+    self.cfEntryAt = self.currentBlock.instructions.count;
+    self.cfEntryMem = self.memToken;
+    self.cfSlot = [NSMutableDictionary dictionary];
+    self.cfSlots = [NSMutableArray array];
+    }
+
+- (nullable XTIRValue*)cfSlotAddr:(XTIRPinnedLocal*)pl
+    {
+    return [self emitInsnOpcode:XTIROpAddrOf
+                         result:[XTIRType ptrToType:pl.type window:XTIRWindowUnbanked]
+                       operands:@[ [XTIROperand useWithValueId:pl.valueId] ]];
+    }
+
+// A new pending temporary: a slot of its own, holding it.
+- (void)cfKeepTemp:(XTIRValue*)v
+    {
+    if (!self.cfEntryBlock || self.cfFunction != self.currentFunction || !v || !self.currentBlock ||
+        self.currentBlock.terminator || v.type.kind != XTIRTypeKindPtr)
+        return;
+    XTIRFunction* fn = self.currentFunction;
+    XTIRValueId vid = [fn allocateValueId];
+    uint32_t off = fn.frameInfo.pinnedLocalSize;
+    XTIRType* u64 = [XTIRType u64Type];
+    XTIRPinnedLocal* pl = [[XTIRPinnedLocal alloc] initWithName:[NSString stringWithFormat:@"__cf%llu", (unsigned long long)vid]
+                                                           type:u64
+                                                     byteOffset:off
+                                                        valueId:vid];
+    XTIRValue* sv = [[XTIRValue alloc] initWithValueId:vid type:u64 defSite:[XTIRDefSite parameterDef]];
+    [fn registerValue:sv];
+    fn.frameInfo.pinnedLocals = [(fn.frameInfo.pinnedLocals ?: @[]) arrayByAddingObject:pl];
+    fn.frameInfo.pinnedLocalSize = off + 8;
+    [self.cfSlots addObject:pl];
+    self.cfSlot[@(v.valueId)] = pl;
+    XTIRValue* bits = [self emitInsnOpcode:XTIROpPtrToInt
+                                    result:u64
+                                  operands:@[ [XTIROperand useWithValueId:v.valueId] ]];
+    XTIRValue* a = [self cfSlotAddr:pl];
+    if (a && bits)
+        [self emitStore:a value:bits consumesOwnership:NO];
+    }
+
+// The temporary's slot gets a poison word: 0x00000BADF00DF00D, not set on this
+// path (or taken by something else); 0x00000DEADF00DF00D, released. No
+// allocation can return either.
+- (void)cfPoisonTemp:(nullable XTIRValue*)v word:(int64_t)word
+    {
+    if (!self.cfSlot || self.cfFunction != self.currentFunction || !v || !self.currentBlock ||
+        self.currentBlock.terminator)
+        return;
+    XTIRPinnedLocal* pl = self.cfSlot[@(v.valueId)];
+    if (!pl)
+        return;
+    XTIRValue* a = [self cfSlotAddr:pl];
+    if (a)
+        [self emitStore:a value:[self constOfIR:word type:[XTIRType u64Type]] consumesOwnership:NO];
+    }
+
+// An owned temporary's release. Under -fcheck-freed, what is released is what
+// its slot holds, so a release on a path that never made it, or after it was
+// released, hands the check a poison word and stops there. As the port.
+- (void)releaseOwned:(XTIRValue*)v
+    {
+    XTIRPinnedLocal* pl = (self.cfSlot && self.cfFunction == self.currentFunction && v) ? self.cfSlot[@(v.valueId)] : nil;
+    if (!pl || ![self cfReleaseChecked])
+        {
+        [self emitRelease:v];
+        [self cfPoisonTemp:v word:0x00000DEADF00DF00DLL];
+        return;
+        }
+    XTIRValue* a = [self cfSlotAddr:pl];
+    XTIRValue* bits = [self emitLoadRaw:a pointeeType:[XTIRType u64Type]];
+    XTIRValue* x = [self emitInsnOpcode:XTIROpIntToPtr
+                                 result:v.type
+                               operands:@[ [XTIROperand useWithValueId:bits.valueId] ]];
+    [self emitRelease:x];
+    [self cfPoisonTemp:v word:0x00000DEADF00DF00DLL];
+    }
+
+// The function's end: its slots are poisoned at entry, after the prologue. The
+// stores go in where the prologue ended, and what used the memory token there
+// uses the last store's instead. As the port's cfPoisonAtEntry.
+- (void)cfPoisonAtEntry
+    {
+    if (!self.cfEntryBlock || self.cfFunction != self.currentFunction || self.cfSlots.count == 0)
+        return;
+    XTIRBlock* keepBlk = self.currentBlock;
+    XTIRValue* keepMem = self.memToken;
+    XTIRBlock* tmp = [[XTIRBlock alloc] init];
+    self.currentBlock = tmp;
+    self.memToken = self.cfEntryMem;
+    XTIRValue* word = [self constOfIR:0x00000BADF00DF00DLL type:[XTIRType u64Type]];
+    for (XTIRPinnedLocal* pl in self.cfSlots)
+        {
+        XTIRValue* a = [self cfSlotAddr:pl];
+        if (a)
+            [self emitStore:a value:word consumesOwnership:NO];
+        }
+    XTIRValue* after = self.memToken;
+    self.currentBlock = keepBlk;
+    self.memToken = keepMem == self.cfEntryMem ? after : keepMem;
+    XTIRValueId from = self.cfEntryMem.valueId;
+    void (^renameIn)(XTIRInsn*) = ^(XTIRInsn* insn) {
+        NSMutableArray<XTIROperand*>* ops = nil;
+        for (NSUInteger k = 0; k < insn.operands.count; k++)
+            {
+            XTIROperand* o = insn.operands[k];
+            if (o.kind != XTIROperandKindUse || o.valueId != from)
+                continue;
+            if (!ops)
+                ops = [insn.operands mutableCopy];
+            ops[k] = [XTIROperand useWithValueId:after.valueId];
+            }
+        if (ops)
+            [insn replaceOperands:ops];
+    };
+    for (XTIRBlock* bb in self.currentFunction.blocks)
+        {
+        for (XTIRInsn* p in bb.phiNodes)
+            renameIn(p);
+        for (XTIRInsn* insn in bb.instructions)
+            renameIn(insn);
+        if (bb.terminator)
+            renameIn(bb.terminator);
+        }
+    NSArray<XTIRInsn*>* ins = [tmp.instructions copy];
+    for (NSUInteger i = 0; i < ins.count; i++)
+        [self.cfEntryBlock.instructions insertObject:ins[i] atIndex:self.cfEntryAt + i];
     }
 
 // A conditional arm starts at the current depth: a number of its own, so the
@@ -4662,6 +4821,7 @@ static NSString* XTDescribeNodeKind(XTASTNodeKind k)
         [self.ownedTempDepths removeObjectAtIndex:idx];
     if (idx < self.ownedTempBlocks.count)
         [self.ownedTempBlocks removeObjectAtIndex:idx];
+    [self cfPoisonTemp:v word:0x00000BADF00DF00DLL]; // taken: not pending on this path now
     }
 
 // ARC ownership follows a value through a no-op reinterpretation (a pointer
@@ -4682,6 +4842,14 @@ static NSString* XTDescribeNodeKind(XTASTNodeKind k)
     NSNumber* arm = [self.tempArm objectForKey:src];   // its arm with it (#2016)
     if (arm)
         [self.tempArm setObject:arm forKey:result];
+    [self cfMoveSlotFrom:src to:result];
+    }
+
+// -fcheck-freed: the slot follows the temporary onto its new value.
+- (void)cfMoveSlotFrom:(XTIRValue*)src to:(XTIRValue*)result
+    {
+    if (self.cfSlot && self.cfFunction == self.currentFunction && src && result && self.cfSlot[@(src.valueId)])
+        self.cfSlot[@(result.valueId)] = self.cfSlot[@(src.valueId)];
     }
 
 // The protocol method a call through a protocol receiver dispatches to, by
@@ -4852,7 +5020,7 @@ static NSString* XTDescribeNodeKind(XTASTNodeKind k)
                           : self.condDepth;
         if (d != depth)
             continue;
-        [self emitRelease:self.ownedTemps[(NSUInteger)i]];
+        [self releaseOwned:self.ownedTemps[(NSUInteger)i]];
         [self.ownedTemps removeObjectAtIndex:(NSUInteger)i];
         if ((NSUInteger)i < self.ownedTempDepths.count)
             [self.ownedTempDepths removeObjectAtIndex:(NSUInteger)i];
@@ -4910,7 +5078,7 @@ static NSString* XTDescribeNodeKind(XTASTNodeKind k)
                           : self.condDepth;
         if (d != depth || self.ownedTemps[(NSUInteger)i] == keep)
             continue;
-        [self emitRelease:self.ownedTemps[(NSUInteger)i]];
+        [self releaseOwned:self.ownedTemps[(NSUInteger)i]];
         [self.ownedTemps removeObjectAtIndex:(NSUInteger)i];
         if ((NSUInteger)i < self.ownedTempDepths.count)
             [self.ownedTempDepths removeObjectAtIndex:(NSUInteger)i];
@@ -4929,7 +5097,7 @@ static NSString* XTDescribeNodeKind(XTASTNodeKind k)
     while (self.ownedTemps.count > mark)
         {
         NSUInteger i = self.ownedTemps.count - 1;
-        [self emitRelease:self.ownedTemps[i]];
+        [self releaseOwned:self.ownedTemps[i]];
         [self.ownedTemps removeObjectAtIndex:i];
         if (i < self.ownedTempDepths.count)
             [self.ownedTempDepths removeObjectAtIndex:i];
@@ -4963,7 +5131,7 @@ static NSString* XTDescribeNodeKind(XTASTNodeKind k)
             id defBlk = (i < self.ownedTempBlocks.count) ? self.ownedTempBlocks[i] : nil;
             BOOL bornHere = (defBlk && defBlk != (id)[NSNull null] && defBlk == self.currentBlock);
             if (self.currentBlock == startBlock || d == self.condDepth || bornHere)
-                [self emitRelease:self.ownedTemps[i]];
+                [self releaseOwned:self.ownedTemps[i]];
             }
         }
     [self.ownedTemps removeAllObjects];
@@ -16856,7 +17024,7 @@ static void asmClobberWarn(XTDiagnosticEngine* diag, NSString* text, XTAsmBlockN
         // the way here (#2016).
         if (![self temp:v onPathAt:d])
             continue;
-        [self emitRelease:v];
+        [self releaseOwned:v];
         }
     }
 
@@ -24122,6 +24290,8 @@ static void xtCollectAsmIdentifiers(NSString* line, NSMutableSet<NSString*>* out
     self.uncheckedFunction = [fn.name isEqualToString:@"_xtc_obj_conforms"]
                              || [body.location.filename isEqualToString:@"<synth-description>"];
     sCfStmtLoc = nil; // -fcheck-freed: no statement of this function yet. As the port.
+    self.cfEntryBlock = nil; // -fcheck-freed: no temporary slots until the prologue marks its end
+    self.cfFunction = nil;
     self.locals = [NSMutableDictionary dictionary];
     self.strongLocals = [NSMutableSet set];
     self.strongArrayLocals = [NSMutableDictionary dictionary];
@@ -24301,6 +24471,7 @@ static void xtCollectAsmIdentifiers(NSString* line, NSMutableSet<NSString*>* out
     // A program the driver links of xc alone, that uses par: main's first act
     // tells the par runtime, which then learns per block whether to keep
     // outputs on a GPU between runs (#15). As the port.
+    [self cfMarkEntry]; // -fcheck-freed (#2000): temporary slots are poisoned from here. As the port.
     // A shell an implicit copy emptied is freed without its dealloc (#944).
     if (selfName && [fn.name hasSuffix:@"$dealloc"] && !self.staticSelfClassName)
         [self copyShellGuardFor:self.currentClassInfo];
@@ -24629,6 +24800,8 @@ static void xtCollectAsmIdentifiers(NSString* line, NSMutableSet<NSString*>* out
         [self emitTerminator:XTIROpUnreachable operands:@[]];
         }
 
+    [self cfPoisonAtEntry]; // -fcheck-freed (#2000). As the port.
+    self.cfEntryBlock = nil;
     self.currentFunction = nil;
     self.currentBlock = nil;
     self.locals = nil;

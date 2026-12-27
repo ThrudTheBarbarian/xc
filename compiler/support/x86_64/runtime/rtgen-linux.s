@@ -8796,23 +8796,75 @@ _xtc_freed_check_on:                    # @_xtc_freed_check_on
 	.type	_xtc_freed_site,@function
 _xtc_freed_site:                        # @_xtc_freed_site
 # %bb.0:
-	test	rdi, rdi
-	je	.LBB132_4
-# %bb.1:
-	test	byte ptr [rip + xt_cf_on], 1
-	je	.LBB132_4
-# %bb.2:
-	cmp	dword ptr [rdi - 8], 1481920324
-	jne	.LBB132_4
-# %bb.3:
+	push	r15
+	push	r14
 	push	rbx
-	lea	rdx, [rip + .L.str.1]
 	mov	rbx, rsi
-	call	_xtc_check_live
+	mov	r14, rdi
+	movabs	rax, 244838638153741
+	movabs	r15, 12841684693005
+	cmp	rdi, rax
+	je	.LBB132_2
+# %bb.1:
+	cmp	r14, r15
+	jne	.LBB132_10
+.LBB132_2:
+	lea	rsi, [rip + _xtc_freed_site.a]
+	mov	edx, 5
+	mov	edi, 2
+	call	write@PLT
+	xor	edx, edx
+	test	rbx, rbx
+	je	.LBB132_6
+	.p2align	4, 0x90
+.LBB132_4:                              # =>This Inner Loop Header: Depth=1
+	cmp	byte ptr [rbx + rdx], 0
+	je	.LBB132_6
+# %bb.5:                                #   in Loop: Header=BB132_4 Depth=1
+	inc	rdx
+	test	rbx, rbx
+	jne	.LBB132_4
+.LBB132_6:
+	mov	edi, 2
 	mov	rsi, rbx
+	call	write@PLT
+	lea	rsi, [rip + _xtc_freed_site.b]
+	mov	edx, 32
+	mov	edi, 2
+	call	write@PLT
+	cmp	r14, r15
+	je	.LBB132_7
+# %bb.8:
+	lea	rsi, [rip + _xtc_freed_site.r]
+	mov	edx, 17
+	jmp	.LBB132_9
+.LBB132_7:
+	lea	rsi, [rip + _xtc_freed_site.n]
+	mov	edx, 23
+.LBB132_9:
+	mov	edi, 2
+	call	write@PLT
+	mov	edi, 70
+	call	_xt_exit@PLT
+.LBB132_10:
+	test	r14, r14
+	je	.LBB132_14
+# %bb.11:
+	test	byte ptr [rip + xt_cf_on], 1
+	je	.LBB132_14
+# %bb.12:
+	cmp	dword ptr [r14 - 8], 1481920324
+	jne	.LBB132_14
+# %bb.13:
+	lea	rdx, [rip + .L.str.1]
+	mov	rdi, r14
+	mov	rsi, rbx
+	call	_xtc_check_live
+.LBB132_14:
+	mov	qword ptr [rip + xt_cf_rel], rbx
 	pop	rbx
-.LBB132_4:
-	mov	qword ptr [rip + xt_cf_rel], rsi
+	pop	r14
+	pop	r15
 	ret
 .Lfunc_end132:
 	.size	_xtc_freed_site, .Lfunc_end132-_xtc_freed_site
@@ -9386,7 +9438,32 @@ _xt_div_zero.tail:
 	.type	xt_cf_on,@object                # @xt_cf_on
 	.local	xt_cf_on
 	.comm	xt_cf_on,1,4
+	.type	_xtc_freed_site.a,@object       # @_xtc_freed_site.a
+	.section	.rodata,"a",@progbits
+_xtc_freed_site.a:
+	.asciz	"xcc: "
+	.size	_xtc_freed_site.a, 6
+
+	.type	_xtc_freed_site.b,@object       # @_xtc_freed_site.b
+	.p2align	4, 0x0
+_xtc_freed_site.b:
+	.asciz	": release of an object that was "
+	.size	_xtc_freed_site.b, 33
+
+	.type	_xtc_freed_site.n,@object       # @_xtc_freed_site.n
+	.p2align	4, 0x0
+_xtc_freed_site.n:
+	.asciz	"never set on this path\n"
+	.size	_xtc_freed_site.n, 24
+
+	.type	_xtc_freed_site.r,@object       # @_xtc_freed_site.r
+	.p2align	4, 0x0
+_xtc_freed_site.r:
+	.asciz	"already released\n"
+	.size	_xtc_freed_site.r, 18
+
 	.type	.L.str.1,@object                # @.str.1
+	.section	.rodata.str1.1,"aMS",@progbits,1
 .L.str.1:
 	.asciz	"object"
 	.size	.L.str.1, 7
@@ -9559,6 +9636,10 @@ xt_simd_pick.msg.7:
 	.addrsig_sym _xt_div_zero.owner
 	.addrsig_sym _xt_div_zero.head
 	.addrsig_sym _xt_div_zero.tail
+	.addrsig_sym _xtc_freed_site.a
+	.addrsig_sym _xtc_freed_site.b
+	.addrsig_sym _xtc_freed_site.n
+	.addrsig_sym _xtc_freed_site.r
 	.addrsig_sym _xtc_check_live.a
 	.addrsig_sym _xtc_check_live.b
 	.addrsig_sym _xtc_check_live.c

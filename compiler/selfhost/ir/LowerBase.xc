@@ -456,6 +456,17 @@ class ClassInfo
     // freed mark first, and main turns the runtime's quarantine on.
     bool _checkFreed;
     Node* _cfStmt;      // the statement being lowered: a retain's or release's site
+    // -fcheck-freed's temporary slots (#2000): each pending owned temporary is
+    // kept in a frame slot of its own, which its releases read and then
+    // poison. The slots are poisoned at entry, after the prologue's last
+    // instruction: the block, the index and the memory token there.
+    Map* _cfSlot;          // owned temp's value seq -> its slot (IRPinned)
+    Array* _cfSlots;       // every slot this function made, in order
+    IRBlock* _cfEntryBlk;  // 0: this function keeps no slots
+    IRFunc* _cfFn;         // the function they belong to (a trampoline made meanwhile has none)
+    bool _cfNoSlot;        // a temporary noted now gets no slot (a for-in element, released at once)
+    u32 _cfEntryAt;
+    IRValue* _cfEntryMem;
     bool _closedWorld;  // calls nothing overrides are direct (closedDirect, #1565)
     Map* _closedMemo;   // "<class>|<slot>" -> whether closedDirect holds
     // Library effect summaries (#1589): an imported function's symbol -> the
@@ -10548,7 +10559,13 @@ class ClassInfo
             Array* ea = new Array();
             ea.add((Object*)idx);
             _vtSite = coll;
+            // The element's +1 is released straight away (the loop variable is
+            // borrowed), so under -fcheck-freed it needs no slot: as the
+            // reference, which releases it without making it pending.
+            bool keepNoSlot = _cfNoSlot;
+            _cfNoSlot = true;
             IRValue* e = emitDispatch(recv, atSlot, ea, loopVar.ty());
+            _cfNoSlot = keepNoSlot;
             _locals.set((Hashable*)loopVar.name(), (Object*)e);
             _localTypes.set((Hashable*)loopVar.name(), (Object*)loopVar.ty());
             flushOwnedTemps();
@@ -10962,7 +10979,7 @@ class ClassInfo
             // run on the way here (#2016).
             if (!tempOnPath(v, d))
                 continue;
-            refOp(String.withCString("Release"), v);
+            releaseOwned(v);
             }
         }
 
@@ -11815,6 +11832,10 @@ class ClassInfo
                 // so releasing them here hands back a struct of dead pointers.
                 if (n.kid((u32)0).kind() == (u16)nkIdent && _strongStruct.get((Hashable*)n.kid((u32)0).name()) != 0)
                     _returnExemptStruct = n.kid((u32)0).name();
+                // -fcheck-freed: a returned temporary is taken by the caller,
+                // and its slot says so, as the reference's consume does (#2000).
+                if (isOwnedTemp(v))
+                    cfPoisonTemp(v, (i64)0x00000BADF00DF00D);
                 flushOwnedTemps();
                 releaseAlongExit();
                 _returnExemptStruct = (String*)0;
@@ -17088,6 +17109,122 @@ class ClassInfo
     // slot has to take its own. Scope exit releases what the scope owns, in
     // reverse order of acquisition.
 
+    // -fcheck-freed (#2000): is a release here checked, so its object can be
+    // read from the temporary's slot? A poison word released unchecked would
+    // be a crash, not a report.
+    bool cfReleaseChecked(void)
+        {
+        return _checkFreed && _blk != 0 && _blk.term() == (IRInsn*)0 && _cfStmt != 0 && _cfStmt.file() != 0
+            && !isSynthesisedSite(_cfStmt) && !inParBlock();
+        }
+
+    // The prologue's end: the slots this function makes are poisoned here.
+    void cfMarkEntry(void)
+        {
+        if (!_checkFreed || inParBlock() || _uncheckedFn || _blk == 0 || _blk.term() != (IRInsn*)0)
+            return;
+        _cfEntryBlk = _blk;
+        _cfFn = _fn;
+        _cfEntryAt = _blk.insns().count();
+        _cfEntryMem = _mem;
+        _cfSlot = new Map();
+        _cfSlots = new Array();
+        }
+
+    // A new pending temporary: a slot of its own, holding it.
+    void cfKeepTemp(IRValue* v)
+        {
+        if (_cfEntryBlk == 0 || _cfFn != _fn || _cfNoSlot || v == 0 || _blk == 0 || _blk.term() != (IRInsn*)0
+            || !isPtrIr(v.ty()))
+            return;
+        u32 off = _fn.pinnedSize();
+        IRPinned* p = IRPinned.with(new IRValue(String.withCString("U64")), String.withCString("U64"), off, false);
+        _fn.addPinned(p);
+        _fn.setPinnedSize(off + (u32)8);
+        _cfSlots.add((Object*)p);
+        _cfSlot.set((Hashable*)Number.withU32(v.seq()), (Object*)p);
+        Array* ops = new Array();
+        ops.add((Object*)IROperand.useVal(v));
+        IRValue* bits = emit(String.withCString("PtrToInt"), String.withCString("U64"), ops);
+        storeThrough(pinSlotAddr(p), bits, false);
+        }
+
+    // The temporary's slot gets a poison word: 0x00000BADF00DF00D, not set
+    // on this path (or taken by something else); 0x00000DEADF00DF00D,
+    // released. No allocation can return either.
+    void cfPoisonTemp(IRValue* v, i64 word)
+        {
+        if (_cfSlot == 0 || _cfFn != _fn || v == 0 || _blk == 0 || _blk.term() != (IRInsn*)0)
+            return;
+        Object* s = _cfSlot.get((Hashable*)Number.withU32(v.seq()));
+        if (s == 0)
+            return;
+        storeThrough(pinSlotAddr((IRPinned*)s), constOf(word, String.withCString("u64")), false);
+        }
+
+    // An owned temporary's release. Under -fcheck-freed, what is released is
+    // what its slot holds, so a release on a path that never made it, or
+    // after it was released, hands the check a poison word and stops there.
+    void releaseOwned(IRValue* v)
+        {
+        Object* s = _cfSlot != 0 && _cfFn == _fn && v != 0 ? _cfSlot.get((Hashable*)Number.withU32(v.seq())) : (Object*)0;
+        if (s == 0 || !cfReleaseChecked())
+            {
+            refOp(String.withCString("Release"), v);
+            cfPoisonTemp(v, (i64)0x00000DEADF00DF00D);
+            return;
+            }
+        IRValue* bits = loadThroughIr(pinSlotAddr((IRPinned*)s), String.withCString("U64"));
+        Array* ops = new Array();
+        ops.add((Object*)IROperand.useVal(bits));
+        IRValue* x = emit(String.withCString("IntToPtr"), v.ty(), ops);
+        refOp(String.withCString("Release"), x);
+        cfPoisonTemp(v, (i64)0x00000DEADF00DF00D);
+        }
+
+    // The function's end: its slots are poisoned at entry, after the
+    // prologue. The stores go in where the prologue ended, and what used the
+    // memory token there uses the last store's instead.
+    void cfPoisonAtEntry(void)
+        {
+        if (_cfEntryBlk == 0 || _cfFn != _fn || _cfSlots == 0 || _cfSlots.count() == (u32)0)
+            return;
+        IRBlock* keepBlk = _blk;
+        IRValue* keepMem = _mem;
+        IRBlock* tmp = new IRBlock(String.withCString("cf_entry"));
+        _blk = tmp;
+        _mem = _cfEntryMem;
+        IRValue* word = constOf((i64)0x00000BADF00DF00D, String.withCString("u64"));
+        for (u32 i = (u32)0; i < _cfSlots.count(); i = i + (u32)1)
+            storeThrough(pinSlotAddr((IRPinned*)_cfSlots.get(i)), word, false);
+        IRValue* after = _mem;
+        _blk = keepBlk;
+        _mem = keepMem == _cfEntryMem ? after : keepMem;
+        Array* ins = tmp.insns();
+        for (u32 b = (u32)0; b < _fn.blocks().count(); b = b + (u32)1)
+            {
+            IRBlock* q = (IRBlock*)_fn.blocks().get(b);
+            for (u32 i = (u32)0; i < q.phis().count(); i = i + (u32)1)
+                cfRenameMem((IRInsn*)q.phis().get(i), after);
+            for (u32 i = (u32)0; i < q.insns().count(); i = i + (u32)1)
+                cfRenameMem((IRInsn*)q.insns().get(i), after);
+            if (q.term() != (IRInsn*)0)
+                cfRenameMem(q.term(), after);
+            }
+        for (u32 i = (u32)0; i < ins.count(); i = i + (u32)1)
+            _cfEntryBlk.insns().insert(_cfEntryAt + i, ins.get(i));
+        }
+
+    void cfRenameMem(IRInsn* n, IRValue* to)
+        {
+        for (u32 k = (u32)0; k < n.ops().count(); k = k + (u32)1)
+            {
+            IROperand* o = (IROperand*)n.ops().get(k);
+            if (o.kind() == (u8)OPK_USE && o.val() == _cfEntryMem)
+                n.ops().set(k, (Object*)IROperand.useVal(to));
+            }
+        }
+
     void refOp(String* mnemonic, IRValue* p)
         {
         // -fcheck-freed (#2000): a retain of a freed object traps; a release
@@ -18441,6 +18578,7 @@ class ClassInfo
         if (_tempArm == 0)
             _tempArm = new Map();
         _tempArm.set((Hashable*)Number.with(v.seq()), (Object*)Number.with(armAt(_condDepth)));
+        cfKeepTemp(v);
         }
 
     // A conditional arm starts at the current depth: a number of its own, so
@@ -18483,6 +18621,7 @@ class ClassInfo
                 {
                 _ownedTemps.removeAt(i);
                 _ownedBlocks.removeAt(i);
+                cfPoisonTemp(v, (i64)0x00000BADF00DF00D);   // taken: not pending on this path now
                 return;
                 }
         }
@@ -18549,6 +18688,12 @@ class ClassInfo
                     if (a != 0)
                         _tempArm.set((Hashable*)Number.with(to.seq()), a);
                     }
+                if (_cfSlot != 0 && _cfFn == _fn && from != 0 && to != 0)
+                    {
+                    Object* s = _cfSlot.get((Hashable*)Number.withU32(from.seq()));
+                    if (s != 0)
+                        _cfSlot.set((Hashable*)Number.withU32(to.seq()), s);
+                    }
                 return;
                 }
         }
@@ -18578,7 +18723,7 @@ class ClassInfo
         while (_ownedTemps.count() > mark)
             {
             u32 i = _ownedTemps.count() - (u32)1;
-            refOp(String.withCString("Release"), (IRValue*)_ownedTemps.get(i));
+            releaseOwned((IRValue*)_ownedTemps.get(i));
             _ownedTemps.removeAt(i);
             if (_ownedBlocks != 0 && i < _ownedBlocks.count())
                 _ownedBlocks.removeAt(i);
@@ -18607,7 +18752,7 @@ class ClassInfo
         // LAST registered, first released — the original walks its pending list
         // backwards, and two temps in one arm come out in that order.
         for (u32 i = doomed.count(); i > (u32)0; i = i - (u32)1)
-            refOp(String.withCString("Release"), (IRValue*)doomed.get(i - (u32)1));
+            releaseOwned((IRValue*)doomed.get(i - (u32)1));
         _ownedTemps = keepT;
         _ownedBlocks = keepB;
         }
@@ -18669,7 +18814,7 @@ class ClassInfo
             doomed.add((Object*)v);
             }
         for (u32 i = doomed.count(); i > (u32)0; i = i - (u32)1)
-            refOp(String.withCString("Release"), (IRValue*)doomed.get(i - (u32)1));
+            releaseOwned((IRValue*)doomed.get(i - (u32)1));
         _ownedTemps = keepT;
         _ownedBlocks = keepB;
         }
@@ -18686,7 +18831,7 @@ class ClassInfo
                 continue;
             if (((Number*)_ownedBlocks.get(i)).asU32() != _condDepth)
                 continue;
-            refOp(String.withCString("Release"), v);
+            releaseOwned(v);
             }
         _ownedTemps = new Array();
         _ownedBlocks = new Array();
@@ -21596,6 +21741,7 @@ class ClassInfo
         pushArcScope();
         noteSecretParams();
         emitPinnedParamCopies();
+        cfMarkEntry();          // -fcheck-freed (#2000): temporary slots are poisoned from here
         if (isName(m.name(), "dealloc") && !m.hasFlag((u32)NF_STATIC))
             copyShellGuard(info);
         // A STATIC method's `self` is the class's own storage block, taken
@@ -21833,6 +21979,8 @@ class ClassInfo
         {
         _fn = new IRFunc();
         _fn.setName(name);
+        _cfEntryBlk = (IRBlock*)0;      // -fcheck-freed: no temporary slots until the prologue marks its end
+        _cfFn = (IRFunc*)0;
         // Every function starts with no pack pointer and no pack area of its
         // own (#1315); lowerFunction/lowerMethod give an xc variadic its pointer.
         _vaPtr = (IRValue*)0;
@@ -21973,6 +22121,8 @@ class ClassInfo
             _blk.setTerm(r);
             }
         popArcScope();
+        cfPoisonAtEntry();      // -fcheck-freed (#2000)
+        _cfEntryBlk = (IRBlock*)0;
         _m.addFunc(_fn);
         // A trampoline synthesised while this body was being lowered lands
         // after it, which is where the original puts it too.
@@ -22062,6 +22212,7 @@ class ClassInfo
         pushArcScope();
         noteSecretParams();
         emitPinnedParamCopies();
+        cfMarkEntry();          // -fcheck-freed (#2000): temporary slots are poisoned from here
         // A program the driver links of xc alone, that uses par: main's first
         // act tells the par runtime, which then learns per block whether to
         // keep outputs on a GPU between runs (#15).

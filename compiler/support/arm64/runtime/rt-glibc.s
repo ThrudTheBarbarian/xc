@@ -71,8 +71,8 @@ _xtc_alloc:                             // @_xtc_alloc
 	b	.Lrt_BB0_6
 .Lrt_BB0_5:
 	adrp	x8, :got:stderr
-	adrp	x1, .Lrt_.str.17
-	add	x1, x1, :lo12:.Lrt_.str.17
+	adrp	x1, .Lrt_.str.20
+	add	x1, x1, :lo12:.Lrt_.str.20
 .Lrt_BB0_6:
 	ldr	x8, [x8, :got_lo12:stderr]
 	ldr	x0, [x8]
@@ -137,8 +137,8 @@ _xtc_alloc_object:                      // @_xtc_alloc_object
 	ret
 .Lrt_BB4_3:
 	adrp	x8, :got:stderr
-	adrp	x1, .Lrt_.str.17
-	add	x1, x1, :lo12:.Lrt_.str.17
+	adrp	x1, .Lrt_.str.20
+	add	x1, x1, :lo12:.Lrt_.str.20
 	ldr	x8, [x8, :got_lo12:stderr]
 	mov	w2, #1                          // =0x1
 	mov	x3, x19
@@ -381,8 +381,8 @@ _xtc_alloc_aligned:                     // @_xtc_alloc_aligned
 	b	.Lrt_BB6_29
 .Lrt_BB6_28:
 	adrp	x8, :got:stderr
-	adrp	x1, .Lrt_.str.17
-	add	x1, x1, :lo12:.Lrt_.str.17
+	adrp	x1, .Lrt_.str.20
+	add	x1, x1, :lo12:.Lrt_.str.20
 .Lrt_BB6_29:
 	ldr	x8, [x8, :got_lo12:stderr]
 	ldr	x0, [x8]
@@ -434,8 +434,8 @@ _xtc_alloc_line:                        // @_xtc_alloc_line
 	b	.Lrt_BB7_6
 .Lrt_BB7_5:
 	adrp	x8, :got:stderr
-	adrp	x1, .Lrt_.str.17
-	add	x1, x1, :lo12:.Lrt_.str.17
+	adrp	x1, .Lrt_.str.20
+	add	x1, x1, :lo12:.Lrt_.str.20
 .Lrt_BB7_6:
 	ldr	x8, [x8, :got_lo12:stderr]
 	ldr	x0, [x8]
@@ -2665,8 +2665,8 @@ _xtc_alloc_classarray:                  // @_xtc_alloc_classarray
 	b.lo	.Lrt_BB55_9
 	b	.Lrt_BB55_27
 .Lrt_BB55_10:
-	adrp	x0, .Lrt_.str.18
-	add	x0, x0, :lo12:.Lrt_.str.18
+	adrp	x0, .Lrt_.str.21
+	add	x0, x0, :lo12:.Lrt_.str.21
 	bl	getenv
 	str	x21, [sp, #8]                   // 8-byte Folded Spill
 	cbz	x0, .Lrt_BB55_32
@@ -3029,8 +3029,8 @@ _xtc_alloc_classarray:                  // @_xtc_alloc_classarray
 	b	.Lrt_BB55_29
 .Lrt_BB55_78:
 	adrp	x8, :got:stderr
-	adrp	x1, .Lrt_.str.17
-	add	x1, x1, :lo12:.Lrt_.str.17
+	adrp	x1, .Lrt_.str.20
+	add	x1, x1, :lo12:.Lrt_.str.20
 	ldr	x8, [x8, :got_lo12:stderr]
 	mov	x2, x21
 	mov	x3, x19
@@ -3697,8 +3697,8 @@ _xtc_weak_register:                     // @_xtc_weak_register
 	b	.Lrt_BB61_15
 .Lrt_BB61_58:
 	adrp	x8, :got:stderr
-	adrp	x0, .Lrt_.str.19
-	add	x0, x0, :lo12:.Lrt_.str.19
+	adrp	x0, .Lrt_.str.22
+	add	x0, x0, :lo12:.Lrt_.str.22
 	ldr	x8, [x8, :got_lo12:stderr]
 	mov	w1, #37                         // =0x25
 	mov	w2, #1                          // =0x1
@@ -3805,8 +3805,8 @@ _xtc_pfp:                               // @_xtc_pfp
 	b.eq	.Lrt_BB66_7
 // %bb.1:
 	and	w8, w0, #0xff
-	adrp	x2, .Lrt_.str.20
-	add	x2, x2, :lo12:.Lrt_.str.20
+	adrp	x2, .Lrt_.str.23
+	add	x2, x2, :lo12:.Lrt_.str.23
 	mov	x0, sp
 	add	w3, w8, #1
 	mov	w1, #64                         // =0x40
@@ -3866,8 +3866,8 @@ _xtc_pdp:                               // @_xtc_pdp
 	b.eq	.Lrt_BB67_7
 // %bb.1:
 	and	w8, w0, #0xff
-	adrp	x2, .Lrt_.str.20
-	add	x2, x2, :lo12:.Lrt_.str.20
+	adrp	x2, .Lrt_.str.23
+	add	x2, x2, :lo12:.Lrt_.str.23
 	mov	x0, sp
 	add	w3, w8, #1
 	mov	w1, #64                         // =0x40
@@ -6304,29 +6304,64 @@ _xtc_freed_check_on:                    // @_xtc_freed_check_on
 	.type	_xtc_freed_site,@function
 _xtc_freed_site:                        // @_xtc_freed_site
 // %bb.0:
-	cbz	x0, .Lrt_BB178_4
+	stp	x30, x21, [sp, #-32]!           // 16-byte Folded Spill
+	mov	x8, #61453                      // =0xf00d
+	stp	x20, x19, [sp, #16]             // 16-byte Folded Spill
+	movk	x8, #61453, lsl #16
+	movk	x8, #57005, lsl #32
+	cmp	x0, x8
+	mov	x8, #61453                      // =0xf00d
+	movk	x8, #61453, lsl #16
+	movk	x8, #2989, lsl #32
+	b.eq	.Lrt_BB178_7
 // %bb.1:
+	cmp	x0, x8
+	b.eq	.Lrt_BB178_7
+// %bb.2:
+	cbz	x0, .Lrt_BB178_6
+// %bb.3:
 	adrp	x8, xt_cf_on
 	ldrb	w8, [x8, :lo12:xt_cf_on]
-	cbz	w8, .Lrt_BB178_4
-// %bb.2:
+	cbz	w8, .Lrt_BB178_6
+// %bb.4:
 	ldur	w8, [x0, #-8]
 	mov	w9, #20292                      // =0x4f44
 	movk	w9, #22612, lsl #16
 	cmp	w8, w9
-	b.ne	.Lrt_BB178_4
-// %bb.3:
-	stp	x30, x19, [sp, #-16]!           // 16-byte Folded Spill
-	adrp	x2, .Lrt_.str.14
-	add	x2, x2, :lo12:.Lrt_.str.14
+	b.ne	.Lrt_BB178_6
+// %bb.5:
+	adrp	x2, .Lrt_.str.17
+	add	x2, x2, :lo12:.Lrt_.str.17
 	mov	x19, x1
 	bl	_xtc_check_live
 	mov	x1, x19
-	ldp	x30, x19, [sp], #16             // 16-byte Folded Reload
-.Lrt_BB178_4:
+.Lrt_BB178_6:
+	ldp	x20, x19, [sp, #16]             // 16-byte Folded Reload
 	adrp	x8, xt_cf_rel
 	str	x1, [x8, :lo12:xt_cf_rel]
+	ldp	x30, x21, [sp], #32             // 16-byte Folded Reload
 	ret
+.Lrt_BB178_7:
+	mov	x20, x0
+	mov	x0, xzr
+	mov	x19, x1
+	mov	x21, x8
+	bl	fflush
+	adrp	x8, :got:stderr
+	cmp	x20, x21
+	adrp	x9, .Lrt_.str.15
+	add	x9, x9, :lo12:.Lrt_.str.15
+	ldr	x8, [x8, :got_lo12:stderr]
+	adrp	x1, .Lrt_.str.14
+	add	x1, x1, :lo12:.Lrt_.str.14
+	mov	x2, x19
+	ldr	x0, [x8]
+	adrp	x8, .Lrt_.str.16
+	add	x8, x8, :lo12:.Lrt_.str.16
+	csel	x3, x9, x8, eq
+	bl	fprintf
+	mov	w0, #70                         // =0x46
+	bl	_exit
 .Lrt_func_end178:
 	.size	_xtc_freed_site, .Lrt_func_end178-_xtc_freed_site
                                         // -- End function
@@ -6408,15 +6443,15 @@ _xtc_check_live:                        // @_xtc_check_live
 	cbnz	x19, .Lrt_BB179_18
 // %bb.17:
 	ldp	x2, x3, [sp]                    // 16-byte Folded Reload
-	adrp	x1, .Lrt_.str.16
-	add	x1, x1, :lo12:.Lrt_.str.16
+	adrp	x1, .Lrt_.str.19
+	add	x1, x1, :lo12:.Lrt_.str.19
 	bl	fprintf
 	mov	w0, #70                         // =0x46
 	bl	_exit
 .Lrt_BB179_18:
 	ldp	x2, x3, [sp]                    // 16-byte Folded Reload
-	adrp	x1, .Lrt_.str.15
-	add	x1, x1, :lo12:.Lrt_.str.15
+	adrp	x1, .Lrt_.str.18
+	add	x1, x1, :lo12:.Lrt_.str.18
 	mov	x4, x19
 	bl	fprintf
 	mov	w0, #70                         // =0x46
@@ -6646,8 +6681,8 @@ xt_wtab_put:                            // @xt_wtab_put
 	ret
 .Lrt_BB181_15:
 	adrp	x8, :got:stderr
-	adrp	x0, .Lrt_.str.19
-	add	x0, x0, :lo12:.Lrt_.str.19
+	adrp	x0, .Lrt_.str.22
+	add	x0, x0, :lo12:.Lrt_.str.22
 	ldr	x8, [x8, :got_lo12:stderr]
 	mov	w1, #37                         // =0x25
 	mov	w2, #1                          // =0x1
@@ -6847,8 +6882,23 @@ __xt_has_dit:
 	.comm	xt_cf_on,1,4
 	.type	.Lrt_.str.14,@object               // @.str.14
 .Lrt_.str.14:
+	.asciz	"xcc: %s: release of an object that was %s\n"
+	.size	.Lrt_.str.14, 43
+
+	.type	.Lrt_.str.15,@object               // @.str.15
+.Lrt_.str.15:
+	.asciz	"never set on this path"
+	.size	.Lrt_.str.15, 23
+
+	.type	.Lrt_.str.16,@object               // @.str.16
+.Lrt_.str.16:
+	.asciz	"already released"
+	.size	.Lrt_.str.16, 17
+
+	.type	.Lrt_.str.17,@object               // @.str.17
+.Lrt_.str.17:
 	.asciz	"object"
-	.size	.Lrt_.str.14, 7
+	.size	.Lrt_.str.17, 7
 
 	.type	xt_cf_rel,@object               // @xt_cf_rel
 	.local	xt_cf_rel
@@ -6868,20 +6918,20 @@ __xt_has_dit:
 	.type	xt_cf_where,@object             // @xt_cf_where
 	.local	xt_cf_where
 	.comm	xt_cf_where,524288,8
-	.type	.Lrt_.str.15,@object               // @.str.15
-.Lrt_.str.15:
+	.type	.Lrt_.str.18,@object               // @.str.18
+.Lrt_.str.18:
 	.asciz	"xcc: %s: use of a freed %s (freed by the release at %s)\n"
-	.size	.Lrt_.str.15, 57
+	.size	.Lrt_.str.18, 57
 
-	.type	.Lrt_.str.16,@object               // @.str.16
-.Lrt_.str.16:
+	.type	.Lrt_.str.19,@object               // @.str.19
+.Lrt_.str.19:
 	.asciz	"xcc: %s: use of a freed %s\n"
-	.size	.Lrt_.str.16, 28
+	.size	.Lrt_.str.19, 28
 
-	.type	.Lrt_.str.17,@object               // @.str.17
-.Lrt_.str.17:
+	.type	.Lrt_.str.20,@object               // @.str.20
+.Lrt_.str.20:
 	.asciz	"xcc: an allocation of %lu x %lu bytes overflows\n"
-	.size	.Lrt_.str.17, 49
+	.size	.Lrt_.str.20, 49
 
 	.type	xt_simd_n,@object               // @xt_simd_n
 	.local	xt_simd_n
@@ -6913,10 +6963,10 @@ __xt_has_dit:
 	.type	xt_aruns,@object                // @xt_aruns
 	.local	xt_aruns
 	.comm	xt_aruns,8,8
-	.type	.Lrt_.str.18,@object               // @.str.18
-.Lrt_.str.18:
+	.type	.Lrt_.str.21,@object               // @.str.21
+.Lrt_.str.21:
 	.asciz	"XC_CLASS_ARENA_LIMIT"
-	.size	.Lrt_.str.18, 21
+	.size	.Lrt_.str.21, 21
 
 	.type	xt_arena_reserve.xt_hints,@object // @xt_arena_reserve.xt_hints
 	.section	.rodata,"a",@progbits
@@ -6930,11 +6980,11 @@ xt_arena_reserve.xt_hints:
 	.type	xt_wcell_free,@object           // @xt_wcell_free
 	.local	xt_wcell_free
 	.comm	xt_wcell_free,8,8
-	.type	.Lrt_.str.19,@object               // @.str.19
+	.type	.Lrt_.str.22,@object               // @.str.22
 	.section	.rodata.str1.1,"aMS",@progbits,1
-.Lrt_.str.19:
+.Lrt_.str.22:
 	.asciz	"xcc: out of memory (weak references)\n"
-	.size	.Lrt_.str.19, 38
+	.size	.Lrt_.str.22, 38
 
 	.type	xt_wtab_used,@object            // @xt_wtab_used
 	.local	xt_wtab_used
@@ -6945,10 +6995,10 @@ xt_arena_reserve.xt_hints:
 	.type	xt_wtab,@object                 // @xt_wtab
 	.local	xt_wtab
 	.comm	xt_wtab,8,8
-	.type	.Lrt_.str.20,@object               // @.str.20
-.Lrt_.str.20:
+	.type	.Lrt_.str.23,@object               // @.str.23
+.Lrt_.str.23:
 	.asciz	"%.*f"
-	.size	.Lrt_.str.20, 5
+	.size	.Lrt_.str.23, 5
 
 	.type	xt_cf_lk,@object                // @xt_cf_lk
 	.local	xt_cf_lk

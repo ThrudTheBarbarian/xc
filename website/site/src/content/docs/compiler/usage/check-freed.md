@@ -35,6 +35,14 @@ Built without the flag, this program prints `1`, read from the freed object, and
 
 - **It keeps what it frees.** When an object's count reaches zero, its `dealloc` runs as usual, but the memory isn't given back yet. The payload is overwritten with a poison pattern and the header is marked freed. The object goes on a quarantine list, and only the oldest block on the list is really freed once the list is full. A later use therefore finds the freed object, not a new one that happens to sit at the same address.
 - **It checks every use.** Before a method call through an object, a field read or write through it, and each retain or release, the program checks the object's freed mark. A use of a freed object stops the program. The message names the object's class as the code that used it sees it, where it was used, and the statement whose release freed it. The exit status is 70, as for the program's other run-time errors.
+- **It keeps each temporary in a slot of its own.** An expression that makes an object it doesn't keep, such as a call's result passed straight on, releases it at the end of the statement, or earlier on a path that leaves the statement. In this build each such temporary is kept in a frame slot. The slot starts out holding a poison word and gets another once the temporary is released or taken by something else, so a release on a path that never made the temporary, or a second release, stops at once:
+
+  ```text
+  xcc: prog.xc:12: release of an object that was never set on this path
+  xcc: prog.xc:12: release of an object that was already released
+  ```
+
+  Either message means the compiler released something it shouldn't have: please report it, with the program.
 
 ## Using it
 

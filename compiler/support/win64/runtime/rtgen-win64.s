@@ -6759,25 +6759,106 @@ _xtc_freed_check_on:                    # @_xtc_freed_check_on
 	.p2align	4, 0x90
 _xtc_freed_site:                        # @_xtc_freed_site
 # %bb.0:
+	push	r14
 	push	rsi
-	sub	rsp, 32
-	test	rcx, rcx
-	je	.LBB136_4
-# %bb.1:
-	test	byte ptr [rip + xt_cf_on], 1
-	je	.LBB136_4
-# %bb.2:
-	cmp	dword ptr [rcx - 8], 1481920324
-	jne	.LBB136_4
-# %bb.3:
-	lea	r8, [rip + .L.str.1]
+	push	rdi
+	push	rbx
+	sub	rsp, 56
 	mov	rsi, rdx
-	call	_xtc_check_live
+	mov	rdi, rcx
+	movabs	rax, 244838638153741
+	movabs	r14, 12841684693005
+	cmp	rcx, rax
+	je	.LBB136_2
+# %bb.1:
+	cmp	rdi, r14
+	jne	.LBB136_10
+.LBB136_2:
+	mov	dword ptr [rsp + 52], 0
+	mov	ecx, -12
+	call	GetStdHandle
+	mov	qword ptr [rsp + 32], 0
+	lea	rdx, [rip + _xtc_freed_site.a]
+	lea	r9, [rsp + 52]
+	mov	rcx, rax
+	mov	r8d, 5
+	call	WriteFile
+	xor	ebx, ebx
+	test	rsi, rsi
+	je	.LBB136_6
+	.p2align	4, 0x90
+.LBB136_4:                              # =>This Inner Loop Header: Depth=1
+	cmp	byte ptr [rsi + rbx], 0
+	je	.LBB136_6
+# %bb.5:                                #   in Loop: Header=BB136_4 Depth=1
+	inc	rbx
+	test	rsi, rsi
+	jne	.LBB136_4
+.LBB136_6:
+	mov	dword ptr [rsp + 52], 0
+	mov	ecx, -12
+	call	GetStdHandle
+	mov	qword ptr [rsp + 32], 0
+	lea	r9, [rsp + 52]
+	mov	rcx, rax
 	mov	rdx, rsi
-.LBB136_4:
-	mov	qword ptr [rip + xt_cf_rel], rdx
-	add	rsp, 32
+	mov	r8d, ebx
+	call	WriteFile
+	mov	dword ptr [rsp + 52], 0
+	mov	ecx, -12
+	call	GetStdHandle
+	mov	qword ptr [rsp + 32], 0
+	lea	rdx, [rip + _xtc_freed_site.b]
+	lea	r9, [rsp + 52]
+	mov	rcx, rax
+	mov	r8d, 32
+	call	WriteFile
+	cmp	rdi, r14
+	je	.LBB136_7
+# %bb.8:
+	mov	dword ptr [rsp + 52], 0
+	mov	ecx, -12
+	call	GetStdHandle
+	mov	qword ptr [rsp + 32], 0
+	lea	rdx, [rip + _xtc_freed_site.r]
+	lea	r9, [rsp + 52]
+	mov	rcx, rax
+	mov	r8d, 17
+	jmp	.LBB136_9
+.LBB136_7:
+	mov	dword ptr [rsp + 52], 0
+	mov	ecx, -12
+	call	GetStdHandle
+	mov	qword ptr [rsp + 32], 0
+	lea	rdx, [rip + _xtc_freed_site.n]
+	lea	r9, [rsp + 52]
+	mov	rcx, rax
+	mov	r8d, 23
+.LBB136_9:
+	call	WriteFile
+	mov	ecx, 70
+	call	_xt_exit
+.LBB136_10:
+	test	rdi, rdi
+	je	.LBB136_14
+# %bb.11:
+	test	byte ptr [rip + xt_cf_on], 1
+	je	.LBB136_14
+# %bb.12:
+	cmp	dword ptr [rdi - 8], 1481920324
+	jne	.LBB136_14
+# %bb.13:
+	lea	r8, [rip + .L.str.1]
+	mov	rcx, rdi
+	mov	rdx, rsi
+	call	_xtc_check_live
+.LBB136_14:
+	mov	qword ptr [rip + xt_cf_rel], rsi
+	add	rsp, 56
+	pop	rbx
+	pop	rdi
 	pop	rsi
+	pop	r14
 	ret
                                         # -- End function
 	.def	_xtc_check_live;
@@ -7290,6 +7371,21 @@ _xt_div_zero.tail:
 
 	.lcomm	xt_cf_cap,8,8                   # @xt_cf_cap
 	.lcomm	xt_cf_on,1,4                    # @xt_cf_on
+_xtc_freed_site.a:                      # @_xtc_freed_site.a
+	.asciz	"xcc: "
+
+	.p2align	4, 0x0                          # @_xtc_freed_site.b
+_xtc_freed_site.b:
+	.asciz	": release of an object that was "
+
+	.p2align	4, 0x0                          # @_xtc_freed_site.n
+_xtc_freed_site.n:
+	.asciz	"never set on this path\n"
+
+	.p2align	4, 0x0                          # @_xtc_freed_site.r
+_xtc_freed_site.r:
+	.asciz	"already released\n"
+
 .L.str.1:                               # @.str.1
 	.asciz	"object"
 
@@ -7369,6 +7465,10 @@ xt_simd_pick.msg.7:
 	.addrsig_sym _xt_div_zero.owner
 	.addrsig_sym _xt_div_zero.head
 	.addrsig_sym _xt_div_zero.tail
+	.addrsig_sym _xtc_freed_site.a
+	.addrsig_sym _xtc_freed_site.b
+	.addrsig_sym _xtc_freed_site.n
+	.addrsig_sym _xtc_freed_site.r
 	.addrsig_sym _xtc_check_live.a
 	.addrsig_sym _xtc_check_live.b
 	.addrsig_sym _xtc_check_live.c
