@@ -1,0 +1,11 @@
+server got: ping
+client got: pong
+server: peer is this process 1, this user 1
+client: peer is this process 1, this user 1
+sent with a descriptor: 1
+received 1 byte(s) and 1 descriptor(s)
+read through it: through the pipe
+17 descriptors: 0
+path taken: 1
+nothing listening: 1
+too long: 1

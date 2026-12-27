@@ -1,10 +1,12 @@
 ---
 title: Socket
-description: "A TCP connection with the same calls on every hosted target: connect by name, write, and read what has arrived without blocking."
+description: "A TCP connection with the same calls on every hosted target: connect by name, write, and read what has arrived without blocking. Unix-domain sockets between processes on one machine."
 ---
 
 `Socket` is a TCP connection with the same calls on macOS, iOS, Android, Linux
-and Windows.
+and Windows. On Linux, Android and macOS it is also a
+[Unix-domain socket](#unix-domain-sockets) between processes on one machine,
+which can carry open descriptors and says which process is at the other end.
 
 ```c
 #import "Socket.xc"        // not in the Foundation umbrella: import it by name
@@ -46,6 +48,10 @@ arm64 (macOS, iOS, Android), x86_64 and win64 have TCP. On wasm32, arm9 and
 m68k the file compiles, so a program can import it everywhere, and
 [`connect`](#connect) and the listeners throw `no TCP sockets on this
 platform`. Not on xt6502.
+
+Unix-domain sockets are on Linux, Android and macOS. Elsewhere
+[`connectUnix`](#connectunix) and [`listenUnix`](#listenunix) throw `no
+Unix-domain sockets on this platform`.
 :::
 
 ## Topics
@@ -57,6 +63,8 @@ platform`. Not on xt6502.
 **Writing** · [write](#write) · [writeData](#writedata) · [writeString](#writestring)
 
 **Reading** · [waitReadable](#waitreadable) · [read](#read) · [readAvailable](#readavailable)
+
+**Unix-domain sockets** · [connectUnix](#connectunix) · [listenUnix](#listenunix) · [writeWithFds](#writewithfds) · [readWithFds](#readwithfds) · [peer](#peer) · [SocketPeer](#socketpeer)
 
 **Errors** · [SocketError](#socketerror)
 
@@ -179,6 +187,86 @@ when the connection is closed.
 
 [↑ Topics](#topics)
 
+## Unix-domain sockets
+
+```c
+Socket* l = Socket.listenUnix(String.withCString("/run/user/1000/demo.sock"));
+Socket* a = l.accept(-1);
+SocketPeer* who = a.peer();          // the process and user that connected
+```
+
+A stream socket at a path, between processes on this machine. The kernel says
+who the peer is ([`peer`](#peer)), and open descriptors can travel with the
+bytes ([`writeWithFds`](#writewithfds), [`readWithFds`](#readwithfds)). These
+sockets are close-on-exec, so a program they start does not inherit them.
+
+A listener's socket file is made 0600 after it is bound. The directory it is in
+decides who can reach it at all, so make that 0700 when only this user should.
+A socket file left by a listener that has gone makes [`listenUnix`](#listenunix)
+fail: remove it first (connecting to it fails when nobody listens).
+
+### connectUnix
+```c
+static Socket* connectUnix(String* path) throws
+```
+A connection to the socket at `path`. Throws a [`SocketError`](#socketerror):
+`cannot connect to the socket …` when nothing listens there, or `a Unix socket
+path is 1 to 107 bytes` (103 on macOS).
+
+### listenUnix
+```c
+static Socket* listenUnix(String* path) throws
+```
+A socket listening at `path`, its file made 0600; [`accept`](#accept) takes the
+connections. Throws `cannot listen on …` when a file is already there or its
+directory is missing.
+
+### writeWithFds
+```c
+bool writeWithFds(u8* p, u32 n, i32* fds, u32 nfds)
+```
+Sends every byte, the descriptors `fds[0 .. nfds)` going with the first ones
+(at most 16). The peer gets its own copies, and these stay open here. `n` must
+be at least 1. False when the connection has gone (it is then closed), for too
+many descriptors, or on a TCP connection.
+
+### readWithFds
+```c
+i32 readWithFds(u8* p, u32 cap, i32* fds, u32 maxFds, u32* nfds)
+```
+As [`read`](#read), also taking the descriptors that came with these bytes: up
+to `maxFds` of them into `fds` and their count into `nfds[0]` (any beyond
+`maxFds` are closed). They belong to this process and are close-on-exec: close
+them when done. A message whose descriptors did not all fit closes the
+connection and returns -1.
+
+### peer
+```c
+SocketPeer* peer(void)
+```
+Who is at the other end of a Unix-domain connection, from the kernel. Null for
+a TCP connection, a closed one, or where it cannot be asked.
+
+### SocketPeer
+```c
+class SocketPeer
+i32 pid(void)
+u32 uid(void)
+u32 gid(void)
+i32 pidfd(void)
+```
+The peer's process ID and effective user and group IDs, as the kernel recorded
+them when the connection was made.
+
+`pidfd` is a Linux pidfd for the peer's process, or -1 where there is none
+(macOS; Android and musl builds before Linux 6.5). On Linux 6.5 and later it
+comes from `SO_PEERPIDFD` and names the very process that connected. On older
+kernels it is opened by pid afterwards, and kept only while the connection is
+not hung up. A peer that had exited, its pid then reused, would show as gone.
+The pidfd belongs to the `SocketPeer` and is closed with it.
+
+[↑ Topics](#topics)
+
 ## Errors
 
 ### SocketError
@@ -187,6 +275,7 @@ class SocketError <Error>
 String* message(void)
 ```
 What [`connect`](#connect) throws: `cannot resolve the host '…'`,
-`cannot connect to host:port`, or `no TCP sockets on this platform`.
+`cannot connect to host:port`, or `no TCP sockets on this platform`; and what
+[`connectUnix`](#connectunix) and [`listenUnix`](#listenunix) throw.
 
 [↑ Topics](#topics)
