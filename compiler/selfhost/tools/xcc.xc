@@ -12282,6 +12282,13 @@ DriverOptions* parseDriverArgs(void)
     if (d.caps().rowStatic())
         d.caps().setStatic();
     d.caps().resolveDynamic(isX86_64(d));
+    // --par-devices=cpu with the runtime compiled into the program
+    // (--no-runtime-lib, XCC_NO_RUNTIME_LIB=1 or -static): that runtime is
+    // built without the GPU and remote back ends, so the program carries none
+    // of their code (#1995). As the reference.
+    if (o.parCpuOnly() && (d.noRuntimeLib() || d.caps().staticLink()
+                           || Platform.env(String.withCString("XCC_NO_RUNTIME_LIB")).equals(String.withCString("1"))))
+        o.defs().add((Object*)String.withCString("PAR_CPU_ONLY=1"));
 #if !OS_darwin
     // An Apple target from another host: the par runtime it would import
     // needs the SDK's frameworks (Metal, CoreFoundation), which this host has

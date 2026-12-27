@@ -1271,6 +1271,11 @@ happen. Build such a program with `--par-devices=cpu`:
 - A library built with `--emit-lib --par-devices=cpu` records it in its
   interface, and any program that links it takes the lock too, even one
   built without the option.
+- With the runtime compiled into the program (`--no-runtime-lib`,
+  `XCC_NO_RUNTIME_LIB=1` or `-static`), that runtime is built without the GPU
+  and remote back ends: the binary has none of their code, not only none
+  that runs. A program that shares `libRuntime` (the default, and always for
+  one that links an xc library) has the back ends present but locked out.
 
 ```sh
 xcc --par-devices=cpu -o vault vault.xc

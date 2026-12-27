@@ -5950,6 +5950,15 @@ static int dispatchIRPipeline(const char *argv0, XTCommandLineOptions *opts) {
     [opts.defines enumerateKeysAndObjectsUsingBlock:^(NSString *k, NSString *v, BOOL *s) {
         [feArgs addObject:[NSString stringWithFormat:@"-D%@=%@", k, v]];
     }];
+    // --par-devices=cpu with the runtime compiled into the program
+    // (--no-runtime-lib, XCC_NO_RUNTIME_LIB=1 or -static): that runtime is
+    // built without the GPU and remote back ends, so the program carries none
+    // of their code (#1995). As the port.
+    {
+    const char *nrl = getenv("XCC_NO_RUNTIME_LIB");
+    if (opts.parCpuOnly && (opts.noRuntimeLib || opts.staticLink || (nrl && !strcmp(nrl, "1"))))
+        [feArgs addObject:@"-DPAR_CPU_ONLY=1"];
+    }
     // Warning suppressions. Every -Wno- category is diagnosed by the FRONT END
     // (lexer / preprocessor / sema), so a flag the dispatcher keeps to itself
     // silences nothing: `xcc -Wno-comment` still printed the warning while

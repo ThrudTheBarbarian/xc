@@ -7,7 +7,9 @@
 // hold the block is skipped; if none can, the caller runs the block its old
 // way.
 #import "ParWorker.xc"
+#if !PAR_CPU_ONLY
 #import "ParRemote.xc"
+#endif
 #if !(ARCH_6502 || ARCH_m68k)
 #import "Thread.xc"
 #import "Files.xc"
@@ -38,7 +40,9 @@ class ParTrace
     static bool _read;
     // XC_PAR_TRACE=host:port: each run's records go to a listener (xcmon)
     // as the run ends, the header first, rather than to a file.
+#if !PAR_CPU_ONLY
     static Socket* _sock;
+#endif
     static u32 _sent;
     static bool _net;
     static bool on(void)
@@ -146,6 +150,18 @@ class ParTrace
             Files.writeData(_path, _buf);
             return;
             }
+        // --par-devices=cpu (#1995) opens no socket, a trace listener's
+        // included: tracing goes off, as for a listener that cannot be reached.
+#if PAR_CPU_ONLY
+        _path = (String*)0;
+        }
+#else
+        if (Par.cpuLocked())
+            {
+            Log.info("par: XC_PAR_TRACE: not sent to %s: the program was built with --par-devices=cpu", _path.cString());
+            _path = (String*)0;
+            return;
+            }
         // The listener gets what it has not had yet. One that cannot be
         // reached turns tracing off rather than slowing every run.
         if (_sock == (Socket*)0)
@@ -175,6 +191,7 @@ class ParTrace
             }
         _sent = _buf.length();
         }
+#endif
 
     // `host:port` (digits after the last colon, no slash) rather than a file.
     static bool isHostPort(String* p)
@@ -364,7 +381,9 @@ class ParTiles
             _workers.add((Object*)new ParCpuWorker());
             return;
             }
-#if OS_windows || (ARCH_x86_64 && LIBC_glibc && !OS_android)
+#if PAR_CPU_ONLY
+        // No GPU or remote back end compiled in (#1995).
+#elif OS_windows || (ARCH_x86_64 && LIBC_glibc && !OS_android)
         if (!ParDevice.vulkanOnly())
             ParCuda.addWorkers(_workers);
         ParVulkanWorker* vk = new ParVulkanWorker();
@@ -397,7 +416,9 @@ class ParTiles
 #endif
         // GPUs on other machines (ParRemote.xc), named by XC_PAR_REMOTE;
         // before the CPU pool, after the local devices.
+#if !PAR_CPU_ONLY
         ParRemote.addWorkers(_workers);
+#endif
         _workers.add((Object*)new ParCpuWorker());
         }
 
@@ -436,22 +457,24 @@ class ParTiles
             String* name = names.substringBytes(at, end - at);
             if (name.equals(String.withCString("cpu")))
                 cpu = true;
-#if OS_windows || (ARCH_x86_64 && LIBC_glibc && !OS_android)
+#if (OS_windows || (ARCH_x86_64 && LIBC_glibc && !OS_android)) && !PAR_CPU_ONLY
             else if (name.equals(String.withCString("cuda")))
                 ParCuda.addWorkers(_workers);
 #endif
-#if OS_macos
+#if OS_macos && !PAR_CPU_ONLY
             else if (name.equals(String.withCString("metal")))
                 _workers.add((Object*)new ParMetalWorker());
 #endif
-#if ARCH_x86_64 || OS_linux || OS_android
+#if (ARCH_x86_64 || OS_linux || OS_android) && !PAR_CPU_ONLY
             else if (name.equals(String.withCString("vulkan")))
                 _workers.add((Object*)new ParVulkanWorker());
 #endif
             // The daemons XC_PAR_REMOTE names (xcd): a run on other
             // machines' GPUs alone, as `remote` or beside local devices.
+#if !PAR_CPU_ONLY
             else if (name.equals(String.withCString("remote")))
                 ParRemote.addWorkers(_workers);
+#endif
             at = end + (u32)1;
             }
         if (cpu)
@@ -482,7 +505,9 @@ class ParTiles
     // The probe's pass: one worker alone, one tile size, set by probe()
     // around a run and cleared after it.
     static ParWorker* _probeWorker;
+#if !PAR_CPU_ONLY
     static EventQueue* _links;      // the remote workers' results links, waited on together
+#endif
     static i64 _probeTile;
 
     // XC_PAR_PROBE=1: the block's first run as a sweep. Every worker that
@@ -713,6 +738,7 @@ class ParTiles
 
     static void waitRemote(Array* ws, i64* inItems)
         {
+#if !PAR_CPU_ONLY
         for (u32 i = (u32)0; i < ws.count(); i = i + (u32)1)
             if (inItems[i] > (i64)0 && ((ParWorker*)ws.get(i)).waitFd() < (i64)0)
                 return;     // a local tile is out: keep asking
@@ -729,6 +755,7 @@ class ParTiles
         for (u32 i = (u32)0; i < ws.count(); i = i + (u32)1)
             if (inItems[i] > (i64)0)
                 _links.unwatch(((ParWorker*)ws.get(i)).waitFd());
+#endif
         }
 
     // A worker's place in the pool, for gParWorkerRate; 16 when it has none.

@@ -27,19 +27,26 @@
 // A GPU runtime: Metal on macOS (Apple silicon), Vulkan on Linux and Windows,
 // CUDA's driver on Windows and on Linux in a dynamically linked program
 // (NVIDIA). Each runs a block on the GPU when ParDevice chooses it.
-#if OS_macos
+// PAR_CPU_ONLY (--par-devices=cpu with the runtime compiled into the
+// program, #1995): no GPU or remote back end is compiled in at all.
+#if OS_macos && !PAR_CPU_ONLY
 #import "ParMetal.xc"
 #endif
-#if ARCH_x86_64 || OS_linux || OS_android
+#if (ARCH_x86_64 || OS_linux || OS_android) && !PAR_CPU_ONLY
 #import "ParVulkan.xc"
 #endif
-#if OS_windows || (ARCH_x86_64 && LIBC_glibc && !OS_android)
+#if (OS_windows || (ARCH_x86_64 && LIBC_glibc && !OS_android)) && !PAR_CPU_ONLY
 #import "ParCuda.xc"
+#endif
+#if PAR_CPU_ONLY && !(ARCH_6502 || ARCH_m68k || ARCH_wasm32)
+// ParVulkan and ParCuda bring it otherwise, and ParTiles' workers name its
+// types (ParLayout).
+#import "ParDevice.xc"
 #endif
 #if !(ARCH_6502 || ARCH_m68k || ARCH_wasm32)
 #import "ParTiles.xc"
 #endif
-#if ARCH_wasm32
+#if ARCH_wasm32 && !PAR_CPU_ONLY
 #import "ParWebGpu.xc"
 #endif
 // The tiled, threaded driver of a recognised matrix multiply (idiom-matmul):
@@ -1557,7 +1564,7 @@ class ParWarmUp
             Log.info("par: opened %s in the background (%ld us)", id.byteLength() > (u32)0 ? id.cString() : (u8*)"no GPU", took);
         if (id.byteLength() > (u32)0)
             gParWarmOpenUs = took;
-#if ARCH_arm64 && !OS_linux && !OS_android
+#if ARCH_arm64 && !OS_linux && !OS_android && !PAR_CPU_ONLY
         // The process's first dispatch, done here rather than in a block's
         // first run (#230).
         if (id.byteLength() > (u32)0)
@@ -2631,7 +2638,9 @@ class Par
             // The block's sliced form, where asked for (#146): a stand-in
             // the device runs, its slices scattered back after (ParSlice).
             ParChunk* gp = ParSlice.wrapFor(proto, lo, hi);
-#if ARCH_wasm32
+#if PAR_CPU_ONLY
+            // No GPU runtime in this program (#1995): straight to the CPU.
+#elif ARCH_wasm32
             if (ParWebGpu.run(gp, gp.gpuSource(), lo, hi))
                 {
                 ParSlice.done(gp, proto, true);
@@ -2712,7 +2721,7 @@ class Par
         }
 #endif
 
-#if (ARCH_arm64 && !OS_ios) || ARCH_x86_64 || ARCH_wasm32
+#if ((ARCH_arm64 && !OS_ios) || ARCH_x86_64 || ARCH_wasm32) && !PAR_CPU_ONLY
     // The GPU this program would run on, as its runtime names it ("" for none).
     static String* gpuIdentity(void)
         {
@@ -2733,8 +2742,8 @@ class Par
 #endif
         }
 #else
-    // No GPU runtime on this target (arm9, iOS): no GPU, as ParDevice's
-    // hardware key reads it.
+    // No GPU runtime on this target (arm9, iOS) or in this program
+    // (PAR_CPU_ONLY): no GPU, as ParDevice's hardware key reads it.
     static String* gpuIdentity(void)
         {
         return String.withCString("");
