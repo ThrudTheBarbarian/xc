@@ -313,6 +313,7 @@ class Socket
     i64 _fd;
     bool _open;
     bool _unix;     // a Unix-domain listener: what it accepts is close-on-exec
+    SocketPeer* _sender;    // who wrote what readCredited last read
 
     void init(void)
         {
@@ -874,8 +875,101 @@ class Socket
 #endif
         }
 
+    // Linux: have the kernel say who wrote what arrives on this connection
+    // (SO_PASSCRED, and SO_PASSPIDFD from Linux 6.5), for readCredited.
+    // Call it before the peer writes. peer() names whoever called listen,
+    // which for a socket that systemd made is systemd; this names the
+    // process that wrote the bytes.
+    void passCredentials(void)
+        {
+#if _SOCKET_UNIX_LINUX
+        if (!_open)
+            return;
+        i32 one = (i32)1;
+        setsockopt((i32)_fd, (i32)1, (i32)16, (u8*)&one, (u32)4);           // SO_PASSCRED
+        setsockopt((i32)_fd, (i32)1, (i32)76, (u8*)&one, (u32)4);           // SO_PASSPIDFD
+#endif
+        }
+
+    // As read, also noting who wrote the first of these bytes, as the kernel
+    // recorded it (Linux, after passCredentials): sender() says.
+    i32 readCredited(u8* p, u32 cap)
+        {
+        _sender = (SocketPeer*)0;
+#if !_SOCKET_UNIX_LINUX
+        return read(p, cap);
+#else
+        if (!_open)
+            return (i32)-1;
+        if (cap == (u32)0 || !waitReadable((i32)0))
+            return (i32)0;
+        u8 cbuf[80];
+        for (u32 i = (u32)0; i < (u32)80; i = i + (u32)1)
+            cbuf[i] = (u8)0;
+        _SocketIov iov;
+        iov.base = p;
+        iov.len = (u64)cap;
+        _SocketMsg m;
+        Socket._clearMsg(&m, &iov, &cbuf[0], (u32)80);
+        i64 got = recvmsg((i32)_fd, &m, (i32)0x40000000);                   // MSG_CMSG_CLOEXEC
+        if (got <= (i64)0)
+            {
+            close();
+            return (i32)-1;
+            }
+        SocketPeer* who = (SocketPeer*)0;
+        i32 pfd = (i32)-1;
+        u32 total = (u32)m.controllen;
+        u32 off = (u32)0;
+        while (off + (u32)16 <= total)
+            {
+            u64* L = (u64*)&cbuf[off];
+            u32 len = (u32)L[0];
+            if (len < (u32)16 || off + len > total)
+                break;
+            i32* hd = (i32*)&cbuf[off + (u32)8];
+            i32* cv = (i32*)&cbuf[off + (u32)16];
+            i32 level = hd[0];
+            i32 type = hd[1];
+            if (level == (i32)1 && type == (i32)2 && len >= (u32)28)          // SCM_CREDENTIALS
+                {
+                i32 cpid = cv[0];
+                i32 cuid = cv[1];
+                i32 cgid = cv[2];
+                who = new SocketPeer();
+                who._pid = cpid;
+                who._uid = (u32)cuid;
+                who._gid = (u32)cgid;
+                }
+            else if (level == (i32)1 && type == (i32)4 && len >= (u32)20)     // SCM_PIDFD
+                pfd = cv[0];
+            else if (level == (i32)1 && type == (i32)1)                       // SCM_RIGHTS, not asked for
+                {
+                for (u32 j = (u32)0; j < (len - (u32)16) / (u32)4; j = j + (u32)1)
+                    _socket_closeFd((i64)cv[j]);
+                }
+            off = off + ((len + (u32)7) & ~(u32)7);
+            }
+        if (who != (SocketPeer*)0)
+            who._pidfd = pfd;
+        else if (pfd >= (i32)0)
+            _socket_closeFd((i64)pfd);
+        _sender = who;
+        return (i32)got;
+#endif
+        }
+
+    // Who wrote what readCredited last read: their process, user and group,
+    // and a pidfd where the kernel sent one. Null when nothing came with
+    // those bytes, before any readCredited, and off Linux.
+    SocketPeer* sender(void)
+        {
+        return _sender;
+        }
+
     // Who is at the other end of a Unix-domain connection, from the kernel;
     // null for a TCP connection, a closed one, or where it cannot be asked.
+    // For a listener systemd made, that is systemd: see passCredentials.
     SocketPeer* peer(void)
         {
 #if !_SOCKET_UNIX

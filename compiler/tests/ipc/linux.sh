@@ -1,0 +1,132 @@
+#!/bin/bash
+# linux.sh — IPC between two processes on Linux, over a Unix-domain socket:
+# a worker started by this script (XC_IPC_SERVE names its service) and a
+# client that connects to it.
+#
+#   L1  calls: sync and async, a remote error, one-way notes, the hello's version
+#   L2  the worker sees the client's process and user (IPC.currentPeer)
+#   L3  executableHash: the worker's own SHA-256 is accepted, another refused
+#   L4  installedAt: a path the worker is not refuses it
+#   L5  a requirement Linux has not (team) refuses with the reason
+#   L6  onClientGone after a client exits
+#   L7  size limits: the worker's and the client's, and the connection carries on
+#   L8  a crash mid-call: the call fails, then onInterrupted, then nothing serves
+#   L9  an older worker: unsupported and changed methods, the rest still work
+#   L10 a worker that refuses the client: the client hears it was refused,
+#       the worker's log says why
+#   L11 exitWhenIdle: the worker exits once its client has gone
+#   L12 a worker started on demand for a socket another process listens on
+#       (systemd-socket-activate, as systemd does it): the client checks the
+#       process that answers, not the one that listened
+#
+# XC names the compiler (default bin/linux/xcc). XC_IPC_PREBUILT names a
+# directory holding worker and linux-client built elsewhere, for a host
+# without the compiler.
+set -u
+cd "$(dirname "$0")/../.." || exit 1
+XC=${XC:-bin/linux/xcc}
+PRE=${XC_IPC_PREBUILT:-}
+[ "$(uname -s)" = Linux ] || { echo "SKIP ipc-linux: not Linux"; exit 0; }
+[ -n "$PRE" ] || [ -x "$XC" ] || { echo "== ipc-linux: FAILED: $XC is not built =="; exit 1; }
+
+work=$(mktemp -d /tmp/xc-ipc-linux.XXXXXX)
+name="org.compile-xc.test.ipc$$-$RANDOM"
+wpid=""
+stopworker() {
+    [ -n "$wpid" ] && kill "$wpid" 2>/dev/null && wait "$wpid" 2>/dev/null
+    wpid=""
+}
+cleanup() {
+    stopworker
+    rm -f "${XDG_RUNTIME_DIR:-/tmp/xc-ipc-$(id -u)}/xc-ipc/$name.sock"
+    rm -rf "$work"
+}
+trap cleanup EXIT
+trap 'exit 1' INT TERM HUP
+
+# Starts the worker with these arguments and waits for its socket.
+startworker() {
+    stopworker
+    XC_IPC_SERVE="$name" "$work/worker" "$name" "$@" > "$work/w.log" 2>&1 &
+    wpid=$!
+    sock="${XDG_RUNTIME_DIR:-/tmp/xc-ipc-$(id -u)}/xc-ipc/$name.sock"
+    for i in $(seq 1 100); do [ -S "$sock" ] && return 0; sleep 0.05; done
+    echo "== ipc-linux: FAILED: the worker did not listen: $(head -c 300 "$work/w.log") =="; exit 1
+}
+run() {     # run <timeout seconds> <client args...>
+    local t=$1; shift
+    timeout "$t" "$work/client" "$@" 2>&1
+}
+fail=0
+expect() {  # expect <case> <expected> <actual>
+    if [ "$2" = "$3" ]; then echo "$1 ok"; else
+        local e g n=1
+        while IFS= read -r e && IFS= read -r g <&3; do [ "$e" = "$g" ] || break; n=$((n+1)); done < <(printf '%s\n' "$2") 3< <(printf '%s\n' "$3")
+        echo "$1 FAILED: line $n: expected \"$(printf '%s\n' "$2" | sed -n "${n}p")\", got \"$(printf '%s\n' "$3" | sed -n "${n}p")\""
+        echo "  expected:"; printf '%s\n' "$2" | sed 's/^/    /'
+        echo "  got:"; printf '%s\n' "$3" | sed 's/^/    /'
+        fail=1
+    fi
+}
+
+if [ -n "$PRE" ]; then
+    cp "$PRE/worker" "$work/worker" && cp "$PRE/linux-client" "$work/client" || { echo "== ipc-linux: no programs in $PRE =="; exit 1; }
+else
+    "$XC" -q -o "$work/worker" tests/ipc/worker.xc || { echo "== ipc-linux: worker does not build =="; exit 1; }
+    "$XC" -q -o "$work/client" tests/ipc/linux-client.xc || { echo "== ipc-linux: client does not build =="; exit 1; }
+fi
+
+startworker
+expect L1 "add 42 (none)
+echo hello! (none)
+echo error: nothing to echo
+notes 2
+async add 42 (none)
+peer 1.3" "$(run 30 calls "$name")"
+expect L2 "caller: the worker sees this process: yes, this user: yes (none)" "$(run 30 caller "$name")"
+h=$(sha256sum "$work/worker" | cut -d' ' -f1)
+expect L3 "hash: add 3 (none)" "$(run 30 hash "$name" "$h")"
+expect L3 "hash: add 0 (IPC: the worker fails the requirement: its executable's SHA-256 is $h, not 1111111111111111111111111111111111111111111111111111111111111111)" \
+    "$(run 30 hash "$name" 1111111111111111111111111111111111111111111111111111111111111111)"
+expect L4 "at: add 0 (IPC: the worker fails the requirement: it is not the program at /bin/sh)" "$(run 30 at "$name" /bin/sh)"
+expect L5 "none: IPC: the worker fails the requirement: IPCRequirement.team is not available on Linux" "$(run 30 none "$name")"
+expect L6 "gone: the worker saw a client go: yes (none)" "$(run 30 gonecount "$name")"
+expect L7 "limits: worker's tooLarge: IPC: the message is 2000135 bytes, more than the limit of 1048576
+limits: client's: IPC: the call is 2000135 bytes, more than the limit of 1000000
+limits: then add 3 (none)" "$(run 60 limits "$name")"
+expect L8 "events: crash call: IPC: the worker exited or crashed during the call
+events: interrupted
+events: then add (IPC: nothing serves '$name')" "$(run 60 events "$name")"
+wait "$wpid" 2>/dev/null; wpid=""
+
+startworker old
+expect L9 "older: IPC: the worker's Calc is 1.1 and has no 'notes'
+older: IPC: 'echo' has a different signature in the worker
+older: add 11; peer 1.1" "$(run 30 older "$name")"
+
+startworker deny
+expect L10 "refused: IPC: the worker refused this program: it does not meet the worker's requirement" "$(run 30 refused "$name")"
+if grep -q "refused a client (pid [0-9]*): its executable's SHA-256 is " "$work/w.log"; then echo "L10 ok"
+else echo "L10 FAILED: the worker's log does not say why: $(head -c 300 "$work/w.log")"; fail=1; fi
+
+startworker idle
+expect L11 "caller: the worker sees this process: yes, this user: yes (none)" "$(run 30 caller "$name")"
+gone=no
+for i in $(seq 1 120); do kill -0 "$wpid" 2>/dev/null || { gone=yes; break; }; sleep 0.25; done
+if [ $gone = yes ]; then echo "L11 ok"; wpid=""; else echo "L11 FAILED: the idle worker still runs 30 s after its client left"; fail=1; fi
+
+if command -v systemd-socket-activate > /dev/null 2>&1; then
+    stopworker
+    sock="${XDG_RUNTIME_DIR:-/tmp/xc-ipc-$(id -u)}/xc-ipc/$name.sock"
+    rm -f "$sock"
+    systemd-socket-activate -l "$sock" "$work/worker" "$name" > "$work/w.log" 2>&1 &
+    wpid=$!
+    for i in $(seq 1 100); do [ -S "$sock" ] && break; sleep 0.05; done
+    expect L12 "hash: add 3 (none)" "$(run 30 hash "$name" "$h")"
+    expect L12 "caller: the worker sees this process: yes, this user: yes (none)" "$(run 30 caller "$name")"
+else
+    echo "SKIP-IPC-LINUX L12: no systemd-socket-activate"
+fi
+
+if [ $fail = 0 ]; then echo "== ipc-linux: all passed =="; else echo "== ipc-linux: FAILED =="; fi
+exit $fail

@@ -85,6 +85,9 @@ i32 main(void)
     IPCRequirement* who = nil;
     if (Process.argument((u32)2).equals(String.withCString("pub")))
         who = IPCRequirement.publisher(Process.argument((u32)3));
+    // tests/ipc/linux.sh: a requirement no client meets
+    if (Process.argument((u32)2).equals(String.withCString("deny")))
+        who = IPCRequirement.executableHash(String.withCString("0000000000000000000000000000000000000000000000000000000000000000"));
     IPC.serve(name, i, (Object*)new CalcImpl(), who);
     IPC.limits(name).maxBytes = (u32)1048576;     // M12
     if (Process.argument((u32)2).equals(String.withCString("idle")))

@@ -135,6 +135,14 @@ Everything since 1.1.
   `peer()` gives the process and user at the other end as the kernel recorded
   them, with a pidfd on Linux. See
   [Socket](/compiler/api/socket/#unix-domain-sockets).
+- **IPC between processes on Linux** (#1792). A worker started by systemd
+  (socket activation) or with `XC_IPC_SERVE` naming its service listens on a
+  Unix-domain socket under `$XDG_RUNTIME_DIR/xc-ipc`, and `connect` reaches
+  it. Each side checks the other from what the kernel says about it:
+  `sameUser`, `executableHash` (the SHA-256 of the executable its process
+  maps) and `installedAt`, with and/or. A crash mid-call fails the call with
+  `interrupted`, and the size limits and `exitWhenIdle` work as on macOS.
+  See [IPC](/compiler/api/ipc/#a-worker-of-its-own-on-linux).
 - **`IPC` size limits** (#1792). Each side of an `IPC` connection keeps a
   `CoderLimits`, `IPC.connection(proxy).limits()` in the client and
   `IPC.limits(name)` in the worker. A call or reply over a limit fails with

@@ -64,7 +64,7 @@ Unix-domain sockets on this platform`.
 
 **Reading** · [waitReadable](#waitreadable) · [read](#read) · [readAvailable](#readavailable)
 
-**Unix-domain sockets** · [connectUnix](#connectunix) · [listenUnix](#listenunix) · [writeWithFds](#writewithfds) · [readWithFds](#readwithfds) · [peer](#peer) · [SocketPeer](#socketpeer)
+**Unix-domain sockets** · [connectUnix](#connectunix) · [listenUnix](#listenunix) · [writeWithFds](#writewithfds) · [readWithFds](#readwithfds) · [peer](#peer) · [passCredentials](#passcredentials) · [readCredited](#readcredited) · [SocketPeer](#socketpeer)
 
 **Errors** · [SocketError](#socketerror)
 
@@ -244,8 +244,30 @@ connection and returns -1.
 ```c
 SocketPeer* peer(void)
 ```
-Who is at the other end of a Unix-domain connection, from the kernel. Null for
-a TCP connection, a closed one, or where it cannot be asked.
+Who is at the other end of a Unix-domain connection, from the kernel: the
+process that connected, or for the connecting side the one that called
+`listen`. Null for a TCP connection, a closed one, or where it cannot be asked.
+
+### passCredentials
+```c
+void passCredentials(void)
+```
+Linux: has the kernel say who wrote what arrives on this connection
+(`SO_PASSCRED`, and `SO_PASSPIDFD` from Linux 6.5), for
+[`readCredited`](#readcredited). Call it before the peer writes.
+[`peer`](#peer) names the process that called `listen`, which for a socket
+systemd made is systemd; this names the process that wrote the bytes.
+
+### readCredited
+```c
+i32 readCredited(u8* p, u32 cap)
+SocketPeer* sender(void)
+```
+As [`read`](#read), also noting who wrote the first of these bytes, as the
+kernel recorded it (Linux, after [`passCredentials`](#passcredentials)).
+`sender()` then returns a [`SocketPeer`](#socketpeer) with their process, user
+and group, and a pidfd where the kernel sent one. It is null when nothing came
+with those bytes, before any `readCredited`, and off Linux.
 
 ### SocketPeer
 ```c

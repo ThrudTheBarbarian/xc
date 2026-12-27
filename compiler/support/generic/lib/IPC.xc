@@ -73,6 +73,18 @@
 #import "RunLoop.xc"
 #import "SharedBuffer.xc"
 
+// The platforms with a transport between processes: XPC on macOS
+// (IPCXPC.xc), a Unix-domain socket on Linux (IPCUnix.xc).
+#if OS_macos
+#elif OS_windows || OS_android || OS_ios
+#elif ARCH_x86_64 || OS_linux
+#define _IPC_UNIX 1
+#endif
+#if OS_macos || _IPC_UNIX
+#import "Process.xc"
+#import "MonotonicClock.xc"
+#endif
+
 // ── Errors ──────────────────────────────────────────────────────────────────
 
 class IPCError <Error, SecureCodable>
@@ -1200,9 +1212,90 @@ class IPCStatus
     }
 
 class IPCXPC;
+class IPCUnix;
 class IPCIdle;
 
 // ── Serving and connecting ──────────────────────────────────────────────────
+
+#if OS_macos || _IPC_UNIX
+IPCIdle* _ipc_idle;
+
+// When a worker the system started exits for IPC.exitWhenIdle: no client
+// connected and nothing queued for `limit` ms, measured on the monotonic
+// clock. Its thread wakes every 100 ms, which macOS may stretch to seconds
+// for an idle background job; the clock, not the wake-ups, decides. The
+// thread starts once both a limit is set and the worker serves. macOS and
+// Linux.
+class IPCIdle
+    {
+    Mutex* _lock;
+    u32 _limitMs;       // 0: never
+    i64 _busyAt;        // ns: the last moment it had a client or work
+    i32 _clients;
+    i32 _pending;       // calls and events queued or running
+    bool _serving;
+    bool _started;
+
+    static IPCIdle* shared(void)
+        {
+        if (_ipc_idle == (IPCIdle*)0)
+            {
+            IPCIdle* i = new IPCIdle();
+            i._lock = new Mutex();
+            i._busyAt = MonotonicClock.monotonicNanos();
+            _ipc_idle = i;
+            }
+        return _ipc_idle;
+        }
+
+    void setLimit(u32 seconds)
+        {
+        _lock.lock();
+        _limitMs = seconds * (u32)1000;
+        _busyAt = MonotonicClock.monotonicNanos();
+        _start();
+        _lock.unlock();
+        }
+
+    void serving(void)
+        {
+        _lock.lock();
+        _serving = true;
+        _start();
+        _lock.unlock();
+        }
+
+    void _start(void)
+        {
+        if (_started || !_serving || _limitMs == (u32)0)
+            return;
+        _started = true;
+        Thread* th = Thread.spawn(&self.run);
+        th.detach();
+        }
+
+    // Each under the lock, and each a moment of activity.
+    void clientIn(void)  { _lock.lock(); _clients = _clients + (i32)1; _busyAt = MonotonicClock.monotonicNanos(); _lock.unlock(); }
+    void clientOut(void) { _lock.lock(); _clients = _clients - (i32)1; _busyAt = MonotonicClock.monotonicNanos(); _lock.unlock(); }
+    void enter(void)     { _lock.lock(); _pending = _pending + (i32)1; _busyAt = MonotonicClock.monotonicNanos(); _lock.unlock(); }
+    void leave(void)     { _lock.lock(); _pending = _pending - (i32)1; _busyAt = MonotonicClock.monotonicNanos(); _lock.unlock(); }
+
+    void run(void)
+        {
+        while (true)
+            {
+            Thread.sleepMs((u32)100);
+            _lock.lock();
+            i64 now = MonotonicClock.monotonicNanos();
+            if (_limitMs == (u32)0 || _clients > (i32)0 || _pending > (i32)0)
+                _busyAt = now;
+            else if (now - _busyAt >= (i64)_limitMs * (i64)1000000)
+                Process.exit((i32)0);        // under the lock: no client is let in meanwhile
+            _lock.unlock();
+            }
+        }
+    }
+#endif
 
 class IPC
     {
@@ -1228,6 +1321,8 @@ class IPC
         IPC._registry().set((Hashable*)name, (Object*)s);
 #if OS_macos
         IPCXPC.serve(s, clients);
+#elif _IPC_UNIX
+        IPCUnix.serve(s, clients);
 #endif
         }
 
@@ -1237,7 +1332,7 @@ class IPC
     // program that serves only in its own process never exits for this.
     static void exitWhenIdle(u32 seconds)
         {
-#if OS_macos
+#if OS_macos || _IPC_UNIX
         IPCIdle.shared().setLimit(seconds);
 #endif
         }
@@ -1297,6 +1392,8 @@ class IPC
             {
 #if OS_macos
             IPCXPC.connect(c, name, worker);
+#elif _IPC_UNIX
+            IPCUnix.connect(c, name, worker);
 #else
             c._fail(IPC._nothingServes(name));
 #endif
@@ -1399,4 +1496,6 @@ class IPC
 
 #if OS_macos
 #import "IPCXPC.xc"
+#elif _IPC_UNIX
+#import "IPCUnix.xc"
 #endif

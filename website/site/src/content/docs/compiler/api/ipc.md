@@ -17,8 +17,11 @@ A worker served in the same process is called in the process, through the
 whole encode, decode and dispatch path. On macOS a worker can also be its own
 program: [installed](#install) as a launchd job, started by the system with
 the first call, and reached over XPC, with each side's identity checked by the
-system before any message is read. Linux and Windows come next. A program
-written against this page keeps working when they arrive.
+system before any message is read. On Linux a worker can be its own program
+too, reached over a [Unix-domain socket](#a-worker-of-its-own-on-linux), with
+each side's identity checked from what the kernel says about the other.
+Installing a Linux worker, and Windows, come next. A program written against
+this page keeps working when they arrive.
 
 ## Overview
 
@@ -260,6 +263,65 @@ need macOS 12; on macOS 11 a connection that needs one fails with the reason.
 A worker updated in place has a new code directory hash, so a client that is
 not team-signed refuses it until it is installed again.
 
+## A worker of its own on Linux
+
+The worker serves its protocol and runs its main [`RunLoop`](/compiler/api/runloop/),
+as on macOS. It listens at `$XDG_RUNTIME_DIR/xc-ipc/<name>.sock` (the
+directory made 0700, the socket 0600) when it was started for that name:
+
+- by systemd, which hands it the socket (`LISTEN_PID` and `LISTEN_FDS`; it
+  takes fd 3); or
+- by anything else that sets `XC_IPC_SERVE` to the name, such as a container's
+  entry point or a test.
+
+A program that serves a name without either serves only in its own process.
+A socket file nobody answers at, left by a worker that has gone, is replaced.
+
+```sh
+XC_IPC_SERVE=org.example.vault ./vaultd &
+```
+
+- Each message is one IPC message over the stream. A call that wants a reply
+  carries an id the reply repeats.
+- A worker that exits or crashes during a call fails that call with
+  `interrupted`, then the connection's `onInterrupted` runs. The next call
+  connects again. Until `IPC.install` arrives on Linux nothing starts the
+  worker again, so it fails with `notInstalled` while none is running.
+- A call or reply over a side's [limits](#limits) is read and dropped, and
+  fails with `tooLarge`; the connection carries on.
+- `IPC.exitWhenIdle(seconds)` works as on macOS.
+
+### Identity on Linux
+
+Each side checks the other from what the kernel says about it: its user, and
+its executable as its process maps it (`/proc/<pid>/exe`, opened once). The
+peer's pidfd makes sure the process is still the one the kernel named, so a
+reused process ID is not taken for it.
+
+- The worker checks a client when it accepts the connection: the kernel names
+  the process that connected ([`Socket.peer`](/compiler/api/socket/#peer)).
+- The client checks the worker from the credentials the kernel attaches to the
+  worker's first answer ([`Socket.passCredentials`](/compiler/api/socket/#passcredentials)),
+  before any call goes out. The process that listens is not always the worker:
+  systemd listens for a worker it starts on demand.
+
+| Requirement | Met when |
+|---|---|
+| `sameUser()` | the peer runs as this user |
+| `executableHash(sha256)` | the SHA-256 of the peer's executable is these 64 hex digits |
+| `installedAt(path)` | the peer's executable is the file at `path`, and `path` and every directory above it belong to root and nobody else can write them |
+| `none()`, `and`, `or` | as everywhere |
+
+| Side | Default (`nil`) |
+|---|---|
+| the client, of the worker | the executable `IPC.install` recorded (its SHA-256); with no record, a program of this user's |
+| the worker, of its clients | a program of this user's |
+
+A requirement Linux cannot check, such as `team` or `cdhash`, refuses the peer
+with the reason, never ignored. A client a worker refuses gets
+`authenticationFailed` ("the worker refused this program"), and the worker
+writes why on its error stream.
+
 ## IPCError
 
 `code()` is one of:
@@ -301,7 +363,8 @@ What one side requires of the other: `none()`, `sameUser()`, `team(id)`,
 `signingIdentity(id)`, `entitlement(name)`, `cdhash(hex)`,
 `authenticode(subject)`, `signingCertificate(sha256)`, `installedAt(path)`,
 `executableHash(sha256)`, `publisher(keyId)`, `sameOrigin()`, combined with
-`and` and `or`. `nil` means the platform's default ([macOS](#identity)). The
+`and` and `or`. `nil` means the platform's default ([macOS](#identity),
+[Linux](#identity-on-linux)). The
 transports between processes check them; in one process both sides are the
 same program.
 
@@ -336,8 +399,9 @@ One of `IPCStatus`'s values; `IPCStatus.name(status)` spells it.
 | `running()` | the worker's process is running, or this process serves `name` |
 | `needsApproval()` | installed, but the user has turned it off; `openApprovalSettings()` opens the page where they can turn it on again |
 
-Elsewhere than macOS only a name served in this process is `running`;
-everything else is `notInstalled`, and `openApprovalSettings()` returns false.
+Elsewhere than macOS, Linux included for now, only a name served in this
+process is `running`; everything else is `notInstalled`, and
+`openApprovalSettings()` returns false.
 
 ### SharedBuffer
 ```c
@@ -368,7 +432,8 @@ In a worker the system started on demand: exit once no client has been
 connected, and no call or `onClientGone` block has been left to run, for
 `seconds`. The next client's first message starts it again. 0, the default,
 never exits. A program that serves only in its own process never exits for
-this.
+this. macOS and Linux; on Linux nothing starts the worker again until
+`IPC.install` arrives there.
 
 ### limits
 ```c
