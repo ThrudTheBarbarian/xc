@@ -266,6 +266,15 @@ call and needs no marker. `final` is for `--emit-lib`, where the compiler does n
 program. There, every exported instance method is treated as an override root, because overrides
 may live in a client. `final` takes a method back out of the vtable.
 
+### Access levels and overriding
+
+A subclass doesn't see its parent's `private` members, so it can't override a `private` method:
+declaring one with the same signature is an error, and a `private` method takes no vtable slot. An
+override keeps its parent's [access level](/compiler/language/classes/#access-levels) or widens it
+to `public`; narrowing it (a `public` method overridden as `protected`) is an error, because a call
+through a parent-typed pointer would still reach it. A method that implements a protocol
+requirement must be `public`.
+
 ### Dispatch
 
 Calls through a protocol-typed pointer go through the receiver's vtable, as class inheritance

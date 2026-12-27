@@ -110,3 +110,12 @@
 // `secret:` (#1605) on a declaration: a variable, field or parameter, or (on a
 // function or method) its result.
 #define SRC_SECRET $8000
+
+// A class member's access level (#943), on Node._access. Unmarked members
+// read as public. A static field keeps its own rule at any level (its class
+// and subclasses); a level narrows it further.
+#define ACC_NONE 0
+#define ACC_PUBLIC 1
+#define ACC_INTERNAL 2
+#define ACC_PROTECTED 3
+#define ACC_PRIVATE 4

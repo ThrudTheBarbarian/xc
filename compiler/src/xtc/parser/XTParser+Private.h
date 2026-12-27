@@ -349,6 +349,9 @@ NSString* _Nullable parMinMaxKey(XTASTNode* _Nullable node);
 - (void)blkLeaveClass:(nullable NSString*)saved;
 - (void)blkAddIvarName:(NSString*)name;
 - (void)blkScanMethodNames;
+// public / internal / protected / private / readonly at the cursor (#943).
+- (NSInteger)memberAccessWord;
++ (NSString*)accessName:(NSUInteger)a;
 - (BOOL)blkOneParamAt:(NSUInteger)i;
 - (BOOL)refopIsOwnMethod;
 - (void)blkNoteBareCall:(NSString*)name at:(XTSourceLocation*)loc;

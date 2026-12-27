@@ -1460,8 +1460,32 @@ static inline BOOL XTIsPointerSigil(XTTokenType t)
         // else — so `u32 since;` stays a legal ivar.
         BOOL isStaticMethod = NO, isFinalMethod = NO;
         NSString* sinceVersion = nil;
+        NSUInteger access = XTAccessNone;
+        BOOL readonly = NO;
+        XTToken* roTok = nil;
         while (YES)
             {
+            // public / internal / protected / private / readonly (#943):
+            // contextual, like since(...), so `u32 private;` is still a
+            // field and the token numbering is unchanged.
+            NSInteger acc = [self memberAccessWord];
+            if (acc >= 0)
+                {
+                XTToken* at = [self currentToken];
+                [self advance];
+                if (acc == 0)
+                    {
+                    readonly = YES;
+                    roTok = at;
+                    continue;
+                    }
+                if (access != XTAccessNone)
+                    [_diagnostics emitError:[NSString stringWithFormat:@"a member takes one access level: '%@' and '%@'",
+                                                                       [XTParser accessName:access], at.value]
+                                         at:at.location];
+                access = (NSUInteger)acc;
+                continue;
+                }
             if ([self match:XTTokenStatic])
                 isStaticMethod = YES;
             else if ([self match:XTTokenFinal])
@@ -1508,6 +1532,10 @@ static inline BOOL XTIsPointerSigil(XTTokenType t)
                 method.isConstantTime = fn.isConstantTime;
                 method.isFinal = isFinalMethod;
                 method.sinceVersion = sinceVersion;
+                method.accessLevel = access;
+                if (readonly)
+                    [_diagnostics emitError:[NSString stringWithFormat:@"'readonly' is for fields: method '%@' is read-only already", fn.funcName]
+                                         at:roTok.location];
                 method.placement = fn.placement;
                 method.cloakedRegionId = fn.cloakedRegionId;
                 method.operatorShape = fn.operatorShape;
@@ -1528,6 +1556,8 @@ static inline BOOL XTIsPointerSigil(XTTokenType t)
             if ([decl isKindOfClass:[XTVariableDeclNode class]])
                 {
                 ((XTVariableDeclNode*)decl).isStatic = isStaticMethod;
+                ((XTVariableDeclNode*)decl).accessLevel = access;
+                ((XTVariableDeclNode*)decl).isReadonly = readonly;
                 [ivars addObject:(XTVariableDeclNode*)decl];
                 [self blkAddIvarName:((XTVariableDeclNode*)decl).varName];
                 [self blkMarkIvar:((XTVariableDeclNode*)decl).varName]; // parSelfIvar
@@ -1545,6 +1575,8 @@ static inline BOOL XTIsPointerSigil(XTTokenType t)
                     if ([inner isKindOfClass:[XTVariableDeclNode class]])
                         {
                         ((XTVariableDeclNode*)inner).isStatic = isStaticMethod;
+                        ((XTVariableDeclNode*)inner).accessLevel = access;
+                        ((XTVariableDeclNode*)inner).isReadonly = readonly;
                         [ivars addObject:(XTVariableDeclNode*)inner];
                         [self blkAddIvarName:((XTVariableDeclNode*)inner).varName];
                         [self blkMarkIvar:((XTVariableDeclNode*)inner).varName]; // parSelfIvar
@@ -1811,6 +1843,43 @@ static inline BOOL XTIsPointerSigil(XTTokenType t)
 |* (a type list followed by IDENT followed by '(')?  Does not consume tokens.
 |* @return  YES if the pattern matches a function declaration.
 \****************************************************************************/
+// The access word at the cursor (#943): XTAccess* for public / internal /
+// protected / private, 0 for readonly, -1 for none. Only when more of the
+// member follows: `u32 private;` or `private(...)` is a name. As the port.
+- (NSInteger)memberAccessWord
+    {
+    if (![self check:XTTokenIdentifier])
+        return -1;
+    XTTokenType nx = [self peekToken:1].type;
+    if (nx == XTTokenSemicolon || nx == XTTokenComma || nx == XTTokenLParen || nx == XTTokenAssign ||
+        nx == XTTokenLBracket || nx == XTTokenDot || nx == XTTokenLess)
+        return -1;
+    NSString* w = [self currentToken].value;
+    if ([w isEqualToString:@"public"])
+        return XTAccessPublic;
+    if ([w isEqualToString:@"internal"])
+        return XTAccessInternal;
+    if ([w isEqualToString:@"protected"])
+        return XTAccessProtected;
+    if ([w isEqualToString:@"private"])
+        return XTAccessPrivate;
+    if ([w isEqualToString:@"readonly"])
+        return 0;
+    return -1;
+    }
+
++ (NSString*)accessName:(NSUInteger)a
+    {
+    switch (a)
+        {
+    case XTAccessPublic: return @"public";
+    case XTAccessInternal: return @"internal";
+    case XTAccessProtected: return @"protected";
+    case XTAccessPrivate: return @"private";
+        }
+    return @"";
+    }
+
 - (BOOL)looksLikeFunctionDecl
     {
     // Scan forward: type-list IDENT ( -> function

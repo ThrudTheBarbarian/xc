@@ -2,6 +2,18 @@
 #import "XTType.h"
 #import "XTFunctionType.h"
 
+// A class member's access level (#943). Unmarked members read as public. A
+// static field keeps its own rule at any level (its class and subclasses); a
+// level narrows it further. The values match the port's ACC_*.
+enum
+    {
+    XTAccessNone = 0,
+    XTAccessPublic = 1,
+    XTAccessInternal = 2,
+    XTAccessProtected = 3,
+    XTAccessPrivate = 4,
+    };
+
 NS_ASSUME_NONNULL_BEGIN
 
 /****************************************************************************\
@@ -273,6 +285,13 @@ typedef NS_ENUM(NSInteger, XTPlacement) {
 @property(nonatomic) BOOL isStatic;   // persists across scope exits
 @property(nonatomic) BOOL isOutlet;   // `outlet` qualifier — designable-surface field (XG nibs)
 @property(nonatomic) BOOL isSecret; // `secret:` (#1605)
+// public / internal / protected / private on a field (XTAccess*, #943), and
+// `readonly`: written only inside its class.
+@property(nonatomic) NSUInteger accessLevel;
+@property(nonatomic) BOOL isReadonly;
+// Read from a library's interface: another module, for `internal` and
+// `private` (#943). A class's isExternal is lost once a category merges.
+@property(nonatomic) BOOL isImported;
 /****************************************************************************\
 |* `extern u16 gCounter;` — the global is DEFINED IN ANOTHER MODULE. Reserve no
 |* storage; emit a reference and let the linker resolve it.
@@ -453,6 +472,10 @@ typedef NS_ENUM(NSInteger, XTPlacement) {
 // members newer than <base> from OLD code so a repurposed name (charAt, 0.4)
 // fails loudly at every call site instead of silently changing meaning.
 @property(nonatomic, copy, nullable) NSString* sinceVersion;
+// public / internal / protected / private on a method (XTAccess*, #943).
+@property(nonatomic) NSUInteger accessLevel;
+// Read from a library's interface: another module (#943).
+@property(nonatomic) BOOL isImported;
 /****************************************************************************\
 |* `final` — no subclass may override this method (enforced).
 |*

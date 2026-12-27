@@ -125,6 +125,10 @@ class Sema
     bool _takesClassElemAddr; // the unit takes `&arr[i]` of a heap array of instances (#636)
     Node* _curMethod;         // the declaration whose body is being walked
     Node* _curClass;          // the class whose body is being walked, or 0
+    Map* _hiddenIvars;        // name -> [spelling, decl, owner]: inherited ivars the
+                              // method may not name (#943); a bare use reports
+    Map* _readonlyIvars;      // the same for inherited `readonly` ones: a bare write reports
+    Set* _accessSaid;         // "file:line:col:msg" of access errors already reported
     u32 _fnScopeAt;           // the index in _scopes of that callable's own scope
     String* _getterOwner;     // …and the same for a getter
     String* _setterOwner;     // where propertySetter found it — see the note there
@@ -1743,6 +1747,11 @@ class Sema
                         {
                         if (!req.hasFlag((u32)NF_OPTIONAL))
                             checkOpRequirement(req, pn, impl, implCls, cls);
+                        // A requirement is public by definition: anyone holding
+                        // the protocol calls it (#943).
+                        if (impl.access() != (u8)ACC_NONE && impl.access() != (u8)ACC_PUBLIC && !impl.hasFlag((u32)NF_EXTERNAL))
+                            _errorAt(String.withFormat("'%s.%s' implements protocol '%s' and must be public, not %s", implCls.name().cString(),
+                                                       impl.name().cString(), pn.cString(), Sema.accessWord(impl.access()).cString()), impl);
                         continue;
                         }
                     if (req.hasFlag((u32)NF_OPTIONAL))
@@ -1808,11 +1817,29 @@ class Sema
                     continue;
 
                 // (1) does this method override a `final` one in an ancestor?
+                bool accessSeen = false;
                 for (Node* a = parentOf(cls); a != 0; a = parentOf(a))
                     {
                     Node* am = Vtable.matching(a, m);
                     if (am == 0)
                         continue;
+                    // Against the nearest one it overrides (#943): a private
+                    // method is not seen, so not overridden; an override keeps
+                    // its parent's access or widens it to public, since a call
+                    // through a parent-typed pointer still reaches it.
+                    if (!accessSeen && !_isOp(m.name(), "init"))
+                        {
+                        accessSeen = true;
+                        u8 pa = am.access() == (u8)ACC_NONE ? (u8)ACC_PUBLIC : am.access();
+                        u8 ma = m.access() == (u8)ACC_NONE ? (u8)ACC_PUBLIC : m.access();
+                        if (pa == (u8)ACC_PRIVATE)
+                            _errorAt(String.withFormat("'%s' cannot override '%s.%s' — it is private", cls.name().cString(),
+                                                       a.name().cString(), am.name().cString()), m);
+                        else if (ma != pa && ma != (u8)ACC_PUBLIC)
+                            _errorAt(String.withFormat("'%s.%s' cannot narrow '%s.%s' from %s to %s", cls.name().cString(), m.name().cString(),
+                                                       a.name().cString(), am.name().cString(), Sema.accessWord(pa).cString(),
+                                                       Sema.accessWord(ma).cString()), m);
+                        }
                     if (!am.hasFlag((u32)NF_FINAL))
                         continue;
                     String* e = String.withCString("'");
@@ -2298,12 +2325,42 @@ class Sema
             }
         // INHERITED ivars are in scope too — a subclass's method reads its
         // parent's fields by bare name, static ones included.
+        // One the method may not name (a parent's private field, #943) is
+        // still bound, so a bare use is typed and reported by name rather
+        // than as undeclared; its spelling is its own object, which is how a
+        // use tells it from a local or parameter of the same name.
+        _hiddenIvars = (Map*)0;
+        _readonlyIvars = (Map*)0;
         for (Node* c = owner; c != 0; c = parentOf(c))
             {
             for (u32 i = (u32)0; i < c.kidCount(); i = i + (u32)1)
                 {
                 Node* iv = c.kid(i);
-                if (iv.kind() == (u16)nkVariableDecl)
+                if (iv.kind() != (u16)nkVariableDecl)
+                    continue;
+                if (c != owner && !memberAccessible(iv, c))
+                    {
+                    String* sp = String.withString(iv.op());
+                    define(iv.name(), sp);
+                    if (_hiddenIvars == 0) _hiddenIvars = new Map();
+                    Array* rec = new Array();
+                    rec.add((Object*)sp);
+                    rec.add((Object*)iv);
+                    rec.add((Object*)c);
+                    _hiddenIvars.set((Hashable*)iv.name(), (Object*)rec);
+                    }
+                else if (iv.isReadonly() && !readonlyWritable(iv, c))
+                    {
+                    String* sp = String.withString(iv.op());
+                    define(iv.name(), sp);
+                    if (_readonlyIvars == 0) _readonlyIvars = new Map();
+                    Array* rec = new Array();
+                    rec.add((Object*)sp);
+                    rec.add((Object*)iv);
+                    rec.add((Object*)c);
+                    _readonlyIvars.set((Hashable*)iv.name(), (Object*)rec);
+                    }
+                else
                     define(iv.name(), iv.op());
                 }
             if (orphan)
@@ -2427,6 +2484,8 @@ class Sema
         popScope();
         _curLabel = (String*)0;
         _curClass = (Node*)0;
+        _hiddenIvars = (Map*)0;
+        _readonlyIvars = (Map*)0;
         _getterOwner = (String*)0;
         _setterOwner = (String*)0;
         _curReturn = (String*)0;
@@ -4425,6 +4484,9 @@ class Sema
                     // The left side is being WRITTEN, so it is not a getter
                     // call — whatever typeMember stamped there comes off.
                     lv.setGetter((String*)0, (String*)0);
+                    Node* so = _setterOwner != 0 ? (Node*)_classes.get((Hashable*)_setterOwner) : (Node*)0;
+                    if (so != 0)
+                        checkAccess(setter, so, lv);     // a private setter (#943)
                     typeExpr(n.kid((u32)1));
                     n.setSetter(setter.sym(), _setterOwner);
                     n.setTy(firstReturn(setter.op()));
@@ -4453,6 +4515,7 @@ class Sema
                 if (memberIsIvar(lv))
                     lv.setGetter((String*)0, (String*)0);
                 }
+            checkReadonlyWrite(n.kid((u32)0), n);
             String* save = _expected;
             _expected = n.kid((u32)0).ty();
             typeExpr(n.kid((u32)1));
@@ -4561,6 +4624,12 @@ class Sema
             String* t = lookup(n.name());
             if (t != 0)
                 {
+                if (_hiddenIvars != 0)
+                    {
+                    Array* rec = (Array*)_hiddenIvars.get((Hashable*)n.name());
+                    if (rec != 0 && (String*)rec.get((u32)0) == t)
+                        checkAccess((Node*)rec.get((u32)1), (Node*)rec.get((u32)2), n);
+                    }
                 n.setTy(t);
                 return;
                 }
@@ -4664,6 +4733,8 @@ class Sema
                 _errorAt(String.withCString("'++' and '--' cannot step an element read through an index operator; use '+= 1' or '-= 1'"), n.kid(0));
             if (n.kidCount() > 0 && Types.isF4Ref(n.kid(0).ty()))
                 _errorAt(Sema.f4StepMessage(), n);
+            if (n.kidCount() > 0)
+                checkReadonlyWrite(n.kid(0), n);        // #943
             return;
             }
         if (k == (u16)nkTernary)
@@ -4762,6 +4833,9 @@ class Sema
                 Node* ini = initOverload(cls, n);
                 if (ini != 0)
                     {
+                    // A private or protected init restricts construction:
+                    // a factory or a singleton (#943).
+                    checkAccess(ini, memberOwner(cls, ini), n);
                     narrowLengthArgs(ini, n, (u32)0);
                     checkInstanceAsReferenceArgs(ini, n, n.name());
                     n.setSym(ini.sym());
@@ -8211,6 +8285,8 @@ class Sema
                 _errorAt(String.withCString("'++' and '--' cannot step an element read through an index operator; use '+= 1' or '-= 1'"), n);
             }
         checkF4Unary(n);
+        if (_isOp(op, "++") || _isOp(op, "--"))
+            checkReadonlyWrite(n.kid((u32)0), n);
         // Prefix `+` has no built-in meaning.
         if (_isOp(op, "+"))
             {
@@ -8277,6 +8353,9 @@ class Sema
                             Node* ownerCls = classDeclaringMethod(cls, mem.name());
                             if (ownerCls == 0)
                                 ownerCls = cls;
+                            // Checked where it is taken: the `^` may be called
+                            // anywhere after (#943).
+                            checkAccess(m, ownerCls, mem);
                             // A STATIC method has no receiver, so `&C.m` is not
                             // a pair at all — it is a plain function pointer,
                             // and it widens into a `^` like a free function
@@ -8482,6 +8561,12 @@ class Sema
                 Node* getter = zeroArgMethodNamed(c2, n.name());
                 if (getter != 0)
                     {
+                    // A getter the reader may not call is an access error,
+                    // never a fall back to the field (#943). Not on the
+                    // target of an assignment, which is written, not read
+                    // (the reference makes no getter of a left side).
+                    if (n != _opIndexTarget)
+                        checkAccess(getter, c2, n);
                     n.setTy(firstReturn(getter.op()));
                     n.setGetter(getter.sym(), c2.name());
                     return;
@@ -8497,9 +8582,14 @@ class Sema
                     // lowering has no way in from outside, and said so as
                     // "unsupported: member of a non-struct C". As the reference.
                     Node* fd = fieldDecl(c, n.name());
+                    // At any access level: a level narrows a static field
+                    // further (a private one is its class's alone), and
+                    // reaching one from outside is not lowered yet.
                     if (fd != 0 && fd.hasFlag((u32)NF_STATIC) && !classChainHas(_curClass, c))
                         _errorAt(String.withFormat("static field '%s' of '%s' is used outside its class; read and write it through a static method of %s",
                                                    n.name().cString(), c.name().cString(), c.name().cString()), n);
+                    else if (fd != 0)
+                        checkAccess(fd, c, n);
                     n.setTy(ft);
                     return;
                     }
@@ -8585,6 +8675,7 @@ class Sema
                 if (!checkArity(m, n, (u32)0, n.name()))
                     return;
                 checkMisfitArgs(m, n, (u32)0, n.name());
+                checkAccess(m, mOwner, n);           // an inherited private method (#943)
                 // A call yields its FIRST value, as an explicit receiver's
                 // does (below) and as the reference types it.
                 n.setTy(firstReturn(m.op()));
@@ -9474,6 +9565,7 @@ class Sema
                         n.setTy(String.withCString("u8"));
                         return;
                         }
+                    checkAccess(best, p, n);         // a parent's private method (#943)
                     n.setTy(best.op());
                     narrowLengthArgs(best, n, (u32)1);
                     n.setSym(best.sym());
@@ -9749,6 +9841,9 @@ class Sema
         if (!checkArity(m, n, (u32)1, mlbl))
             return;
         checkMisfitArgs(m, n, (u32)1, mlbl);
+        // Access is checked on the method overload resolution chose, as C++
+        // does: a private overload never silently hands the call to another.
+        checkAccess(m, owner2 != 0 ? owner2 : cls, n);
         if (owner2 != 0 && owner2 != cls)
             n.setCls(owner2.name());
         n.setTy(firstReturn(m.op()));
@@ -11114,6 +11209,138 @@ class Sema
         else
             _error(msg);
         return String.withCString("u8");
+        }
+
+    // ── Access levels (#943) ─────────────────────────────────────────────
+    // May the code being analysed name `m`, a member declared in `owner`?
+    // Unmarked and `public` members: anyone. `internal`: this module (the
+    // program, or the library being built), so not a member read from an
+    // interface. `protected`: `owner` and its subclasses, in any module.
+    // `private`: `owner`'s own body, its extensions and its categories in this
+    // module. A category's methods are walked as the host class's, so
+    // _curClass is the host there.
+    bool memberAccessible(Node* m, Node* owner)
+        {
+        u8 a = m.access();
+        if (a == (u8)ACC_NONE || a == (u8)ACC_PUBLIC)
+            return true;
+        bool here = !m.hasFlag((u32)NF_EXTERNAL);
+        if (a == (u8)ACC_INTERNAL)
+            return here;
+        if (_curClass == 0 || owner == 0)
+            return false;
+        if (a == (u8)ACC_PROTECTED)
+            return classChainHas(_curClass, owner);
+        return here && sameClassName(_curClass, owner);
+        }
+
+    // A `readonly` field is written only by its own class: the class body and,
+    // in its module, its extensions and categories (#943).
+    bool readonlyWritable(Node* fd, Node* owner)
+        {
+        return _curClass != 0 && !fd.hasFlag((u32)NF_EXTERNAL) && sameClassName(_curClass, owner);
+        }
+
+    // A store (or ++/--) into `lv`: refused when it names a readonly field
+    // from outside its class.
+    void checkReadonlyWrite(Node* lv, Node* at)
+        {
+        if (lv == 0)
+            return;
+        Node* fd = (Node*)0;
+        Node* owner = (Node*)0;
+        if (lv.kind() == (u16)nkMember && lv.kidCount() > (u32)0 && lv.kid((u32)0).ty() != 0)
+            {
+            Node* cls = (Node*)_classes.get((Hashable*)classNameOf(lv.kid((u32)0).ty()));
+            for (Node* c = cls; c != 0 && fd == 0; c = parentOf(c))
+                {
+                fd = fieldDecl(c, lv.name());
+                owner = c;
+                }
+            if (fd == 0)
+                return;
+            // Written, so the field is what is named, getter or not.
+            if (!checkAccess(fd, owner, lv))
+                return;
+            if (!fd.isReadonly() || readonlyWritable(fd, owner))
+                return;
+            }
+        else if (lv.kind() == (u16)nkIdent && _readonlyIvars != 0)
+            {
+            Array* rec = (Array*)_readonlyIvars.get((Hashable*)lv.name());
+            if (rec == 0 || lookup(lv.name()) != (String*)rec.get((u32)0))
+                return;
+            fd = (Node*)rec.get((u32)1);
+            owner = (Node*)rec.get((u32)2);
+            }
+        else
+            return;
+        // At the field named, as an access error is.
+        _errorAt(String.withFormat("'%s' is readonly: only '%s' writes it", fd.name().cString(), owner.name().cString()), lv);
+        }
+
+    // The class in `cls`'s chain whose body declares `m` (`cls` if none does).
+    Node* memberOwner(Node* cls, Node* m)
+        {
+        for (Node* c = cls; c != 0; c = parentOf(c))
+            for (u32 i = (u32)0; i < c.kidCount(); i = i + (u32)1)
+                if (c.kid(i) == m)
+                    return c;
+        return cls;
+        }
+
+    bool sameClassName(Node* a, Node* b)
+        {
+        return a == b || (a.name() != 0 && b.name() != 0 && a.name().equals(b.name()));
+        }
+
+    static String* accessWord(u8 a)
+        {
+        if (a == (u8)ACC_INTERNAL) return String.withCString("internal");
+        if (a == (u8)ACC_PROTECTED) return String.withCString("protected");
+        if (a == (u8)ACC_PRIVATE) return String.withCString("private");
+        return String.withCString("public");
+        }
+
+    // The access error for `m` (declared in `owner`) named at `at`, if the
+    // code being analysed may not name it. A field `_len` with a visible
+    // getter `len()` says so. Returns whether it was accessible.
+    bool checkAccess(Node* m, Node* owner, Node* at)
+        {
+        if (memberAccessible(m, owner))
+            return true;
+        String* nm = m.name();
+        String* on = owner.name();
+        String* msg = (String*)0;
+        u8 a = m.access();
+        if (a == (u8)ACC_PRIVATE)
+            msg = String.withFormat("'%s' is private to '%s'", nm.cString(), on.cString());
+        else if (a == (u8)ACC_PROTECTED)
+            msg = String.withFormat("'%s' is protected in '%s': only '%s' and its subclasses use it", nm.cString(), on.cString(), on.cString());
+        else
+            msg = String.withFormat("'%s' is internal to the module that defines '%s'", nm.cString(), on.cString());
+        if (m.kind() == (u16)nkVariableDecl && nm.hasPrefix(String.withCString("_")) && nm.byteLength() > (u32)1)
+            {
+            String* bare = nm.substringFromByte((u32)1);
+            for (Node* c = owner; c != 0; c = parentOf(c))
+                {
+                Node* g = zeroArgMethodNamed(c, bare);
+                if (g != 0 && memberAccessible(g, c))
+                    {
+                    msg.appendFormat("; use its getter '%s()'", bare.cString());
+                    break;
+                    }
+                }
+            }
+        // `&obj.m` types its member as a read first, then as a bound method:
+        // one error per place.
+        String* key = String.withFormat("%s:%u:%u:%s", at.file() != 0 ? at.file().cString() : "?", at.line(), at.col(), msg.cString());
+        if (_accessSaid == 0) _accessSaid = new Set();
+        if (_accessSaid.contains((Hashable*)key))
+            return false;
+        _accessSaid.add((Hashable*)key);
+        _errorAt(msg, at);
+        return false;
         }
 
     // The declaration of `field` in `owner`'s own body, or 0.

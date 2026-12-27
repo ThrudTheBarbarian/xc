@@ -248,7 +248,9 @@ class-protocols ::= '<' IDENT (',' IDENT)* '>'
 
 class-member    ::= member-modifier* ( field-decl ';' | method-decl )
 
-member-modifier ::= 'static' | 'final' | 'since' '(' STRING_LIT ')'
+member-modifier ::= 'public' | 'internal' | 'protected' | 'private'   // at most one
+                  | 'readonly'                                      // fields only
+                  | 'static' | 'final' | 'since' '(' STRING_LIT ')'
 
 field-decl      ::= type IDENT (',' IDENT)*
 

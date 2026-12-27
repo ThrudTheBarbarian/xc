@@ -516,6 +516,8 @@ NS_ASSUME_NONNULL_BEGIN
                 [self advance];
             [self advance];
             }
+        else if ([self memberAccessWord] >= 0)
+            [self advance]; // public … readonly (#943)
         else
             break;
         }

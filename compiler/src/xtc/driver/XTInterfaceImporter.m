@@ -28,6 +28,22 @@ static NSMutableDictionary<NSString*, NSSet<NSString*>*>* sBeforeByIface = nil;
 
 @implementation XTInterfaceImporter
 
+// A record's "access" (#943): an interface written before access levels has
+// none, and its members are public. As the port.
++ (NSUInteger)accessOf:(NSDictionary*)r
+    {
+    NSString* a = r[@"access"];
+    if (![a isKindOfClass:[NSString class]])
+        return XTAccessNone;
+    if ([a isEqualToString:@"internal"])
+        return XTAccessInternal;
+    if ([a isEqualToString:@"protected"])
+        return XTAccessProtected;
+    if ([a isEqualToString:@"private"])
+        return XTAccessPrivate;
+    return XTAccessNone;
+    }
+
 #pragma mark - ELF section extraction
 
 // Pull the bytes of a named section out of an ELF object (32- or 64-bit, the only
@@ -626,6 +642,8 @@ static NSMutableDictionary<NSString*, NSSet<NSString*>*>* sBeforeByIface = nil;
     md.byValueReturn = [m[@"byValue"] boolValue];
     md.throwsError = [m[@"throws"] boolValue];
     md.isSecretResult = [m[@"secretResult"] boolValue];   // `secret:` (#1605)
+    md.accessLevel = [XTInterfaceImporter accessOf:m];     // #943; none = public
+    md.isImported = YES;
     // §4.3b: a chain-dispatched method stays marked, so a client subclass
     // trying to override it is refused rather than silently mis-slotted.
     md.isChainMethod = [m[@"chain"] boolValue];
@@ -1335,10 +1353,14 @@ static BOOL sPluginUnit = NO;
         for (NSDictionary* v in (c[@"ivars"] ?: @[]))
             {
             XTType* vt = [self typeFromString:[self spellingOf:v] tt:tt protos:protos];
-            [ivars addObject:[[XTVariableDeclNode alloc] initWithName:(v[@"name"] ?: @"")
-                                                                 type:vt
-                                                          initialiser:nil
-                                                             location:loc]];
+            XTVariableDeclNode* vd = [[XTVariableDeclNode alloc] initWithName:(v[@"name"] ?: @"")
+                                                                         type:vt
+                                                                  initialiser:nil
+                                                                     location:loc];
+            vd.accessLevel = [XTInterfaceImporter accessOf:v]; // #943; none = public
+            vd.isReadonly = [v[@"readonly"] boolValue];
+            vd.isImported = YES;
+            [ivars addObject:vd];
             }
         NSMutableArray<XTMethodDeclNode*>* methods = [NSMutableArray array];
         for (NSDictionary* m in (c[@"methods"] ?: @[]))

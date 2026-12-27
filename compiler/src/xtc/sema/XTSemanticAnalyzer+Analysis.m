@@ -1845,10 +1845,30 @@
         for (XTMethodDeclNode* m in cls.methods)
             {
             // (1) does this method override a `final` one in an ancestor?
+            BOOL accessSeen = NO;
             for (XTClassDeclNode* a = cls.parentClass; a != nil; a = a.parentClass)
                 {
                 for (XTMethodDeclNode* am in a.methods)
                     {
+                    // Against the nearest one it overrides (#943): a private
+                    // method is not seen, so not overridden; an override keeps
+                    // its parent's access or widens it to public. As the port.
+                    if (!accessSeen && ![m.methodName isEqualToString:@"init"] && [self methodSignaturesMatch:am and:m])
+                        {
+                        accessSeen = YES;
+                        NSUInteger pa = am.accessLevel == XTAccessNone ? XTAccessPublic : am.accessLevel;
+                        NSUInteger ma = m.accessLevel == XTAccessNone ? XTAccessPublic : m.accessLevel;
+                        if (pa == XTAccessPrivate)
+                            [self.diagnostics emitError:[NSString stringWithFormat:@"'%@' cannot override '%@.%@' — it is private",
+                                                                                   cls.className, a.className, am.methodName]
+                                                     at:m.location ?: cls.location];
+                        else if (ma != pa && ma != XTAccessPublic)
+                            [self.diagnostics emitError:[NSString stringWithFormat:@"'%@.%@' cannot narrow '%@.%@' from %@ to %@",
+                                                                                   cls.className, m.methodName, a.className, am.methodName,
+                                                                                   [XTSemanticAnalyzer accessWord:pa],
+                                                                                   [XTSemanticAnalyzer accessWord:ma]]
+                                                     at:m.location ?: cls.location];
+                        }
                     if (!am.isFinal)
                         continue;
                     if (![self methodSignaturesMatch:am and:m])
@@ -1908,7 +1928,8 @@
             continue;
         if ([m.methodName isEqualToString:@"init"])
             continue;
-        if (m.isFinal)
+        // `private` (#943) as `final`: no subclass overrides it. As the port.
+        if (m.isFinal || m.accessLevel == XTAccessPrivate)
             continue;
         BOOL ovr = NO;
         for (XTClassDeclNode* a = cls.parentClass; a != nil && !ovr; a = a.parentClass)
@@ -1987,7 +2008,8 @@
                 // needs no slot and keeps its direct call. Enforced below: an
                 // override of a final method is an error, so this cannot
                 // silently devirtualise something a client really does override.
-                if (m.isFinal)
+                // `private` (#943) no subclass can override either.
+                if (m.isFinal || m.accessLevel == XTAccessPrivate)
                     continue;
                 NSString* key = m.mangledName ?: m.methodName;
                 [self.overriddenMethodLabels addObject:
@@ -2392,6 +2414,13 @@
                     continue;
                     }
                 [self checkOperatorRequirement:reqM protocol:pname impl:impl in:implCls class:cls];
+                // A requirement is public by definition: anyone holding the
+                // protocol calls it (#943). As the port.
+                if (impl.accessLevel != XTAccessNone && impl.accessLevel != XTAccessPublic && !impl.isImported)
+                    [self.diagnostics emitError:[NSString stringWithFormat:@"'%@.%@' implements protocol '%@' and must be public, not %@",
+                                                                           implCls.className, impl.methodName, pname,
+                                                                           [XTSemanticAnalyzer accessWord:impl.accessLevel]]
+                                             at:impl.location ?: cls.location];
                 NSNumber* slotNum = self.protocolMethodSlots[pname][reqM.methodName];
                 if (!slotNum)
                     continue;

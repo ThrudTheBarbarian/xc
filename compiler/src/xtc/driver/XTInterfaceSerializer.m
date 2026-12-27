@@ -253,6 +253,15 @@ static BOOL namesBlockType(NSString *text, NSString *name) {
     }
 }
 
+// "access": "internal" | "protected" | "private" (#943), only when the member
+// is not public, so an interface without marked members is unchanged and an
+// old one reads as public. As the port's IfaceWrite.accessKv.
+static void noteAccess(NSMutableDictionary *d, NSUInteger a) {
+    if (a == XTAccessInternal) d[@"access"] = @"internal";
+    else if (a == XTAccessProtected) d[@"access"] = @"protected";
+    else if (a == XTAccessPrivate) d[@"access"] = @"private";
+}
+
 @implementation XTInterfaceSerializer
 
 /****************************************************************************\
@@ -307,7 +316,13 @@ static BOOL namesBlockType(NSString *text, NSString *name) {
         // phantom field into every importer's layout and shift every
         // ivar after it.
         if (v.isStatic) continue;
-        [ivars addObject:typedRecord(v.varName, v.declaredType, v.declaredType.displayName)];
+        // A private or internal field stays in the record, at its offset,
+        // for the layout a client needs; its access says the client may not
+        // name it (#943). Both only when set. As the port.
+        NSMutableDictionary *iv = [typedRecord(v.varName, v.declaredType, v.declaredType.displayName) mutableCopy];
+        noteAccess(iv, v.accessLevel);
+        if (v.isReadonly) iv[@"readonly"] = @YES;
+        [ivars addObject:iv];
     }
     NSMutableArray *methods = [NSMutableArray array];
     for (XTMethodDeclNode *m in c.methods) [methods addObject:[self dictForMethod:m inClass:c.className]];
@@ -647,6 +662,9 @@ static void noteWrites(NSMutableDictionary *d, NSString *sym, NSMutableArray<NSS
     if (m.throwsError) d[@"throws"] = @YES;
     // `secret:` on the result (#1605): a client's value is secret too.
     if (m.isSecretResult) d[@"secretResult"] = @YES;
+    // Its access level (#943), when not public: a client refuses what it may
+    // not call. A record without the key is public.
+    noteAccess(d, m.accessLevel);
     // A static method whose result depends on its arguments alone (#1589).
     if (m.isStatic) noteEffects(d, symbol, gIfacePureMethods);
     // …or writes through a pointer argument at its own index (#1774): one

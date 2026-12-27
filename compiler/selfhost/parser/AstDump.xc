@@ -255,6 +255,18 @@ class AstDump
         }
 
     // ` operator=_+_ operands=self,o` for an operator method, else nothing.
+    // ` access=<level>` and ` readonly=1` on a member (#943), only when set,
+    // so dumps of unmarked members are unchanged.
+    static void accessField(Node* n, String* out)
+        {
+        u8 a = n.access();
+        if (a == (u8)ACC_PUBLIC) out.appendCString(" access=public");
+        else if (a == (u8)ACC_INTERNAL) out.appendCString(" access=internal");
+        else if (a == (u8)ACC_PROTECTED) out.appendCString(" access=protected");
+        else if (a == (u8)ACC_PRIVATE) out.appendCString(" access=private");
+        if (n.isReadonly()) out.appendCString(" readonly=1");
+        }
+
     static void operatorField(Node* n, String* out)
         {
         if (n.opShape() == 0)
@@ -414,6 +426,7 @@ class AstDump
                 out.appendFormat(" since=%s", n.since().cString());
             AstDump.operatorField(n, out);
             if (n.hasSrc((u32)SRC_SECRET)) out.appendCString(" secretResult=1");
+            AstDump.accessField(n, out);
             out.appendCString("\n");
             AstDump.emitKids(n, out, depth + (u32)1, (u32)0);
             return;
@@ -429,12 +442,14 @@ class AstDump
         if (k == (u16)nkVariableDecl)
             {
             AstDump.indent(out, depth);
-            out.appendFormat("VariableDecl name=%s type=%s static=%lu global=%lu extern=%lu volatile=%lu register=%lu%s\n",
+            out.appendFormat("VariableDecl name=%s type=%s static=%lu global=%lu extern=%lu volatile=%lu register=%lu%s",
                              AstDump.escField(n.name()).cString(), AstDump.tyField(n.op()).cString(),
                              AstDump.flag(n, (u32)NF_STATIC), AstDump.flag(n, (u32)NF_GLOBAL),
                              AstDump.flag(n, (u32)NF_EXTERN), AstDump.flag(n, (u32)NF_VOLATILE),
                              AstDump.flag(n, (u32)NF_REGISTER),
                              n.hasSrc((u32)SRC_SECRET) ? " secret=1" : "");   // only when set (#1605)
+            AstDump.accessField(n, out);
+            out.appendCString("\n");
             AstDump.emitKids(n, out, depth + (u32)1, (u32)0);
             return;
             }

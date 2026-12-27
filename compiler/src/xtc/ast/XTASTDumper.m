@@ -386,6 +386,15 @@ static NSString* semaAnnotation(XTASTNode* node)
     return a;
     }
 
+// ` access=<level>` and ` readonly=1` on a member (#943), only when set, so
+// dumps of unmarked members are unchanged. As the port.
+static NSString* accessField(NSUInteger a, BOOL ro)
+{
+    NSString* s = a == XTAccessPublic ? @" access=public" : a == XTAccessInternal ? @" access=internal"
+                : a == XTAccessProtected ? @" access=protected" : a == XTAccessPrivate ? @" access=private" : @"";
+    return ro ? [s stringByAppendingString:@" readonly=1"] : s;
+}
+
 @implementation XTASTDumper
 
 + (NSString*)dump:(XTASTNode*)node
@@ -494,7 +503,7 @@ static NSString* semaAnnotation(XTASTNode* node)
                                  @"VariableDecl name=%@ type=%@ static=%d global=%d extern=%d volatile=%d register=%d%@",
                                  esc(n.varName), typeName(n.declaredType), n.isStatic ? 1 : 0,
                                  n.isGlobal ? 1 : 0, n.isExternalGlobal ? 1 : 0, n.isVolatile ? 1 : 0,
-                                 n.isRegister ? 1 : 0, n.isSecret ? @" secret=1" : @""]
+                                 n.isRegister ? 1 : 0, [(n.isSecret ? @" secret=1" : @"") stringByAppendingString:accessField(n.accessLevel, n.isReadonly)]]
               into:out
             indent:ind];
         [self emit:n.initialiser into:out indent:ind + 1];
@@ -590,7 +599,7 @@ static NSString* semaAnnotation(XTASTNode* node)
                                  [(n.sinceVersion.length
                                        ? [NSString stringWithFormat:@" since=%@", n.sinceVersion]
                                        : @"") stringByAppendingString:[operatorField(n.operatorShape, n.operatorOperands, n.operatorPrecedence)
-                                                                          stringByAppendingString:n.isSecretResult ? @" secretResult=1" : @""]]]
+                                                                          stringByAppendingString:[(n.isSecretResult ? @" secretResult=1" : @"") stringByAppendingString:accessField(n.accessLevel, NO)]]]]
               into:out
             indent:ind];
         [self emitChildren:n.parameters into:out indent:ind + 1];

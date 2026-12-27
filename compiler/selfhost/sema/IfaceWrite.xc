@@ -369,6 +369,20 @@ class IfaceWrite
         return any;
     }
 
+    // "access": "internal" | "protected" | "private" (#943), only when the
+    // member is not public, so an interface without marked members is
+    // unchanged and an old one reads as public.
+    static void accessKv(String* out, Node* m)
+    {
+        u8 a = m.access();
+        if (a == (u8)ACC_INTERNAL)
+            IfaceWrite.kv(out, "access", String.withCString("internal"), true);
+        else if (a == (u8)ACC_PROTECTED)
+            IfaceWrite.kv(out, "access", String.withCString("protected"), true);
+        else if (a == (u8)ACC_PRIVATE)
+            IfaceWrite.kv(out, "access", String.withCString("private"), true);
+    }
+
     static void kb(String* out, string k, bool v, bool comma)
     {
         out.appendFormat("\"%s\": %s", k, v ? "true" : "false");
@@ -595,6 +609,9 @@ class IfaceWrite
         // `secret:` on the result (#1605): a client's value is secret too.
         if (m.hasSrc((u32)SRC_SECRET))
             IfaceWrite.kb(out, "secretResult", true, true);
+        // Its access level (#943), when not public: a client refuses what it
+        // may not call. A record without the key is public.
+        IfaceWrite.accessKv(out, m);
         // A static method whose result depends on its arguments alone (#1589).
         if (m.hasFlag((u32)NF_STATIC))
             IfaceWrite.effects(out, sym);
@@ -850,6 +867,12 @@ class IfaceWrite
                 out.appendCString("{");
                 IfaceWrite.kv(out, "name", IfaceWrite.nm(v.name()), true);
                 IfaceWrite.genericKv(out, v);
+                // A private or internal field stays in the record, at its
+                // offset, for the layout a client needs; its access says the
+                // client may not name it (#943). Both only when set.
+                IfaceWrite.accessKv(out, v);
+                if (v.isReadonly())
+                    IfaceWrite.kb(out, "readonly", true, true);
                 IfaceWrite.kv(out, "type", IfaceWrite.ty(v), false);
                 out.appendCString("}");
             }

@@ -560,7 +560,9 @@ class Parser
                 while (!check(tokRParen) && !check(tokEOF))
                     advance();
                 advance();
-            } else
+            } else if (memberAccessWord() != (u8)255)
+                advance();                      // public … readonly (#943)
+            else
                 break;
         }
         String* t = parseTypeSpelling();
@@ -7334,12 +7336,56 @@ class Parser
         list.add((Object*)e);
     }
 
+    // The access word at the cursor (#943): ACC_* for public / internal /
+    // protected / private, 0 for readonly, 255 for none. Only when more of
+    // the member follows: `u32 private;` or `private(...)` is a name.
+    u8 memberAccessWord(void)
+    {
+        if (!check((u16)tokIdentifier)) return (u8)255;
+        u16 nx = peek((u32)1).type();
+        if (nx == (u16)tokSemicolon || nx == (u16)tokComma || nx == (u16)tokLParen || nx == (u16)tokAssign
+            || nx == (u16)tokLBracket || nx == (u16)tokDot || nx == (u16)tokLess)
+            return (u8)255;
+        String* w = cur().value();
+        if (Parser._same(w, "public")) return (u8)ACC_PUBLIC;
+        if (Parser._same(w, "internal")) return (u8)ACC_INTERNAL;
+        if (Parser._same(w, "protected")) return (u8)ACC_PROTECTED;
+        if (Parser._same(w, "private")) return (u8)ACC_PRIVATE;
+        if (Parser._same(w, "readonly")) return (u8)0;
+        return (u8)255;
+    }
+    static String* accessName(u8 a)
+    {
+        if (a == (u8)ACC_PUBLIC) return String.withCString("public");
+        if (a == (u8)ACC_INTERNAL) return String.withCString("internal");
+        if (a == (u8)ACC_PROTECTED) return String.withCString("protected");
+        if (a == (u8)ACC_PRIVATE) return String.withCString("private");
+        return String.withCString("");
+    }
+
     // One class or protocol member: an ivar or a method.
     Node* parseMember(void)
     {
         u32 flags = (u32)0;
         String* sinceVersion = (String*)0;
+        u8 access = (u8)ACC_NONE;
+        bool readonly = false;
+        Token* roTok = (Token*)0;
         while (true) {
+            // public / internal / protected / private / readonly (#943):
+            // CONTEXTUAL, like since(...), so `u32 private;` is still a field
+            // and the two lexers' token numbering is unchanged. A modifier is
+            // followed by more of the member; a field of that name by ; , ( = [
+            u8 acc = memberAccessWord();
+            if (acc != (u8)255) {
+                Token* at = advance();
+                if (acc == (u8)0) { readonly = true; roTok = at; continue; }
+                if (access != (u8)ACC_NONE)
+                    _error(String.withFormat("a member takes one access level: '%s' and '%s'",
+                                             accessName(access).cString(), at.value().cString()));
+                access = acc;
+                continue;
+            }
             if (match((u16)tokStatic))   { flags = flags | (u32)NF_STATIC;   continue; }
             if (match((u16)tokOptional)) { flags = flags | (u32)NF_OPTIONAL; continue; }
             if (match((u16)tokFinal))    { flags = flags | (u32)NF_FINAL;    continue; }
@@ -7405,6 +7451,7 @@ class Parser
             if (memberSecret) m.addSrc((u32)SRC_SECRET);
             m.setStmtPos(memberTok.fileId(), memberTok.line(), memberTok.col());
             if (sinceVersion != (String*)0) m.setSince(sinceVersion);
+            m.setAccess(access);
             parseParamList(m);
             if (match((u16)tokThrows)) m.addFlag((u32)NF_THROWS);
             match((u16)tokColon);           // optional `:` before the body
@@ -7425,6 +7472,10 @@ class Parser
                 blkPopScope();
             }
             else                  match((u16)tokSemicolon);
+            // Said once the method is read whole, so the tree is the
+            // reference's (an error here stops the parse).
+            if (readonly)
+                _errorAtTok(String.withFormat("'readonly' is for fields: method '%s' is read-only already", name.cString()), roTok);
             return m;
         }
 
@@ -7443,6 +7494,8 @@ class Parser
         v.setFlags(ivarFlags);
         if (memberSecret) v.addSrc((u32)SRC_SECRET);
         v.setStmtPos(memberTok.fileId(), memberTok.line(), memberTok.col());
+        v.setAccess(access);
+        v.setReadonly(readonly);
         blkBind(name, v.op(), _lastBlkParams);       // class scope (task #26)
         // Marked as the class's own, so a par body's `self.<name>` can be
         // read as this binding (parSelfIvar). A local of the same name binds
@@ -7462,6 +7515,8 @@ class Parser
             extra.setOp(memberTypeSuffix(ty));
             extra.setFlags(ivarFlags);
             if (memberSecret) extra.addSrc((u32)SRC_SECRET);
+            extra.setAccess(access);
+            extra.setReadonly(readonly);
             // Bound and marked like the first: `u32 a, b;` made only `a`
             // visible to the capture analysis, so a bare `b` in a par body
             // was refused here and captured by the reference.

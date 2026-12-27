@@ -73,6 +73,18 @@
 @property(nonatomic, nullable) XTFunctionDeclNode* currentFunction;
 @property(nonatomic, nullable) XTMethodDeclNode* currentMethod;
 @property(nonatomic, nullable) XTClassDeclNode* currentClassNode;
+// Access levels (#943): errors already said ("file:line:col:msg"), and the
+// inherited ivars a method may not name / not write, by name ->
+// @[decl, owner], for its bare uses.
+@property(nonatomic, nullable) NSMutableSet<NSString*>* accessSaid;
+@property(nonatomic, nullable) NSMutableDictionary<NSString*, NSArray*>* hiddenIvars;
+@property(nonatomic, nullable) NSMutableDictionary<NSString*, NSArray*>* readonlyIvars;
+- (BOOL)member:(XTASTNode*)m accessibleIn:(nullable XTClassDeclNode*)owner;
+- (BOOL)checkAccess:(XTASTNode*)m owner:(nullable XTClassDeclNode*)owner at:(XTSourceLocation*)loc;
+- (BOOL)readonlyWritable:(XTVariableDeclNode*)fd owner:(XTClassDeclNode*)owner;
+- (nullable XTClassDeclNode*)ownerOf:(XTASTNode*)m from:(nullable XTClassDeclNode*)cls;
++ (NSString*)accessWord:(NSUInteger)a;
+- (void)checkFieldWrite:(XTASTNode*)lv;
 // --migrate=<base>:<to>: hide members whose since(...) is newer than <base>
 // from code that is not itself versioned past <base> and is outside the
 // declaring class — so a 0.3 program compiled under 0.4 fails LOUDLY at

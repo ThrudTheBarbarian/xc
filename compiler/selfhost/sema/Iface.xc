@@ -1905,6 +1905,22 @@ class JsonVal
         }
 
     // One method record -> an nkMethodDecl with param kids and NO body.
+    // A record's "access" (#943): an interface written before access levels
+    // has none, and its members are public.
+    static u8 accessOf(JsonVal* r)
+        {
+        String* a = r.memberStr((u8*)"access");
+        if (a == 0)
+            return (u8)ACC_NONE;
+        if (a.equals(String.withCString("internal")))
+            return (u8)ACC_INTERNAL;
+        if (a.equals(String.withCString("protected")))
+            return (u8)ACC_PROTECTED;
+        if (a.equals(String.withCString("private")))
+            return (u8)ACC_PRIVATE;
+        return (u8)ACC_NONE;
+        }
+
     Node* methodNode(JsonVal* m)
         {
         Node* md = Node.withName((u16)nkMethodDecl, m.memberStr((u8*)"name"));
@@ -1932,6 +1948,7 @@ class JsonVal
             md.addFlag((u32)NF_THROWS);
         if (m.memberBool((u8*)"secretResult"))   // `secret:` (#1605)
             md.addSrc((u32)SRC_SECRET);
+        md.setAccess(IfaceImport.accessOf(m));          // #943; none = public
         notePure(m);
         noteOwnIdx(m);
         // `:operator(pattern)`: "<shape> <names…>".
@@ -2004,6 +2021,8 @@ class JsonVal
                     Node* vd = Node.withName((u16)nkVariableDecl, v.memberStr((u8*)"name"));
                     vd.setOp(String.withString(IfaceImport.spellingOf(v)));
                     vd.addFlag((u32)NF_EXTERNAL);
+                    vd.setAccess(IfaceImport.accessOf(v));      // #943; none = public
+                    vd.setReadonly(v.memberBool((u8*)"readonly"));
                     cd.add(vd);
                     }
                 }

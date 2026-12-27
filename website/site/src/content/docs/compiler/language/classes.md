@@ -471,6 +471,54 @@ null and `if (action)` is false. This uses the same machinery as
 A callback compares as a pair, so two callbacks naming the same action are equal. This is how
 `removeAction(&f)` finds what `addAction(&f)` stored.
 
+## Access levels
+
+A class member can say who may use it. Put one of these words before the member, with its other modifiers:
+
+| level | who may use the member |
+|---|---|
+| `public` | everyone who can see the class |
+| `internal` | code in the same module: the program, or the library being built with `--emit-lib` |
+| `protected` | the class and its subclasses, in any module |
+| `private` | the class's own body, and its extensions and categories in the same module |
+
+A member without a level is `public`, so code written before access levels compiles unchanged. A `static` field keeps its own rule at any level: only its class and its subclasses use it, and other code reaches it through a static method. A level narrows it further: a `private static` field is its class's alone.
+
+```c
+class Buffer {
+    private u8* _bytes;
+    private u32 _len;
+    public readonly u32 writes;         // anyone reads it; only Buffer writes it
+    protected u32 grow;                 // for subclasses
+
+    public u32 len(void) { return _len; }
+    private void reserve(u32 n) { ... }
+    public void append(u8 b) { reserve(_len + 1); _bytes[_len] = b; _len++; writes++; }
+}
+
+void main(void) {
+    Buffer* b = new Buffer();
+    b.append(7);
+    u32 n = b.len();        // fine
+    u32 w = b.writes;       // fine: a plain field read
+    u32 x = b._len;         // error: '_len' is private to 'Buffer'; use its getter 'len()'
+    b.writes = 0;           // error: 'writes' is readonly: only 'Buffer' writes it
+}
+```
+
+- **`readonly`** goes on a field, with any level. Code that may see the field reads it as a plain field; only the field's own class writes it, including `++` and `--`. A subclass reads it but does not write it.
+- **Properties check access too.** If `obj.w` finds a getter `w()` the reader may not call, that's an error; the compiler doesn't fall back to reading the field. The same goes for a setter.
+- **Overloads.** The compiler picks an overload first, then checks the one it picked. A private overload never hands the call to a public one of the same name.
+- **Construction.** A `private` or `protected` `init` refuses `new X(...)` outside the class (or its subclasses), which makes factories and singletons: a `static` method of the class may still call `new`.
+- **Bound methods.** `&obj.method` is checked where it's taken. The callback may be called anywhere afterwards.
+- **Overriding.** A `private` method can't be overridden, and an override keeps its parent's level or widens it to `public`: a call through a parent-typed pointer still reaches it. See [Inheritance & protocols](/compiler/language/inheritance/).
+- **Protocols.** A method that implements a protocol requirement must be `public`.
+- **Libraries.** A library's interface records each member's level. A client is refused what it may not use, but `private` and `internal` fields stay in the layout, so a client can still subclass the class, hold it by value, and read its public fields. A library built before access levels has none recorded, and its members are `public`. See [Modules](/compiler/language/modules/).
+
+The words are contextual, as `since` is: `u32 private;` is still a field named `private`.
+
+Access is a check on names, not a security boundary. Copying a stack instance copies every field, private ones included, and a pointer cast to `u8*` still reaches every byte.
+
 ## What's next
 
 - [Inheritance & protocols](/compiler/language/inheritance/): single inheritance, virtual dispatch, downcasts, protocols.

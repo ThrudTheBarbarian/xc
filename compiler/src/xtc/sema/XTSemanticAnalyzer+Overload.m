@@ -3086,6 +3086,7 @@ static NSInteger xtIntWidth(XTType* t)
                     }
                 if (chosen)
                     {
+                    [self checkAccess:chosen owner:(ownerCls ?: self.currentClassNode) at:node.location]; // #943
                     [self checkThrowsEffectForMethod:chosen at:node.location];
                     NSString* key = chosen.mangledName ?: chosen.methodName;
                     // Stamp the OWNING CLASS, not just the mangled name. A
@@ -3923,6 +3924,7 @@ static NSInteger XTFmtWrapperIndex(BOOL isVarArgs, NSArray<XTParamNode*>* params
             node.resolvedType = [XTType u8Type];
             return;
             }
+        [self checkAccess:chosen owner:ownerCls at:node.location]; // a parent's private method (#943)
         [self narrowLengthArgsOfMethod:chosen arguments:node.arguments];
         node.resolvedMangledName = chosen.mangledName;
         node.resolvedClassName = ownerCls.className;
@@ -4524,6 +4526,10 @@ static NSInteger XTFmtWrapperIndex(BOOL isVarArgs, NSArray<XTParamNode*>* params
                 }
             if (chosen)
                 {
+                // Access is checked on the method overload resolution chose,
+                // as C++ does: a private overload never silently hands the
+                // call to another (#943). As the port.
+                [self checkAccess:chosen owner:(ownerCls ?: cls) at:node.location];
                 [self checkThrowsEffectForMethod:chosen at:node.location];
                 // PR3: when the call resolves to an inherited method,
                 // stamp the owning class on the AST so codegen builds
@@ -4881,6 +4887,158 @@ static NSInteger XTFmtWrapperIndex(BOOL isVarArgs, NSArray<XTParamNode*>* params
     return NO;
     }
 
+// ── Access levels (#943) ────────────────────────────────────────────────
+// May the code being analysed name `m`, a member declared in `owner`?
+// Unmarked and `public` members: anyone. `internal`: this module, so not a
+// member read from an interface. `protected`: `owner` and its subclasses, in
+// any module. `private`: `owner`'s own body, its extensions and categories in
+// this module. As the port's memberAccessible.
+- (BOOL)member:(XTASTNode*)m accessibleIn:(nullable XTClassDeclNode*)owner
+    {
+    NSUInteger a = XTAccessNone;
+    BOOL imported = NO;
+    if ([m isKindOfClass:[XTVariableDeclNode class]])
+        {
+        a = ((XTVariableDeclNode*)m).accessLevel;
+        imported = ((XTVariableDeclNode*)m).isImported;
+        }
+    else if ([m isKindOfClass:[XTMethodDeclNode class]])
+        {
+        a = ((XTMethodDeclNode*)m).accessLevel;
+        imported = ((XTMethodDeclNode*)m).isImported;
+        }
+    if (a == XTAccessNone || a == XTAccessPublic)
+        return YES;
+    if (a == XTAccessInternal)
+        return !imported;
+    XTClassDeclNode* cur = self.currentClassNode;
+    if (!cur || !owner)
+        return NO;
+    if (a == XTAccessProtected)
+        return [self classChain:cur includes:owner];
+    return !imported && (cur == owner || [cur.className isEqualToString:owner.className]);
+    }
+
++ (NSString*)accessWord:(NSUInteger)a
+    {
+    switch (a)
+        {
+    case XTAccessInternal: return @"internal";
+    case XTAccessProtected: return @"protected";
+    case XTAccessPrivate: return @"private";
+        }
+    return @"public";
+    }
+
+// The access error for `m` (declared in `owner`) named at `loc`, if the code
+// being analysed may not name it; once per place. A field `_len` with a
+// visible getter `len()` says so. As the port's checkAccess.
+- (BOOL)checkAccess:(XTASTNode*)m owner:(nullable XTClassDeclNode*)owner at:(XTSourceLocation*)loc
+    {
+    if ([self member:m accessibleIn:owner])
+        return YES;
+    BOOL isVar = [m isKindOfClass:[XTVariableDeclNode class]];
+    NSString* nm = isVar ? ((XTVariableDeclNode*)m).varName : ((XTMethodDeclNode*)m).methodName;
+    NSUInteger a = isVar ? ((XTVariableDeclNode*)m).accessLevel : ((XTMethodDeclNode*)m).accessLevel;
+    NSString* on = owner.className ?: @"?";
+    NSMutableString* msg;
+    if (a == XTAccessPrivate)
+        msg = [NSMutableString stringWithFormat:@"'%@' is private to '%@'", nm, on];
+    else if (a == XTAccessProtected)
+        msg = [NSMutableString stringWithFormat:@"'%@' is protected in '%@': only '%@' and its subclasses use it", nm, on, on];
+    else
+        msg = [NSMutableString stringWithFormat:@"'%@' is internal to the module that defines '%@'", nm, on];
+    if (isVar && [nm hasPrefix:@"_"] && nm.length > 1)
+        {
+        NSString* bare = [nm substringFromIndex:1];
+        for (XTClassDeclNode* c = owner; c != nil; c = c.parentClass)
+            {
+            XTMethodDeclNode* g = nil;
+            for (XTMethodDeclNode* mm in c.methods)
+                if ([mm.methodName isEqualToString:bare] && mm.parameters.count == 0 && !mm.isVarArgs && !mm.isStatic)
+                    {
+                    g = mm;
+                    break;
+                    }
+            if (g && [self member:g accessibleIn:c])
+                {
+                [msg appendFormat:@"; use its getter '%@()'", bare];
+                break;
+                }
+            }
+        }
+    NSString* key = [NSString stringWithFormat:@"%@:%lu:%lu:%@", loc.filename ?: @"?", (unsigned long)loc.line, (unsigned long)loc.column, msg];
+    if (!self.accessSaid)
+        self.accessSaid = [NSMutableSet set];
+    if ([self.accessSaid containsObject:key])
+        return NO;
+    [self.accessSaid addObject:key];
+    [self.diagnostics emitError:msg at:loc];
+    return NO;
+    }
+
+// A `readonly` field is written only by its own class: the class body and, in
+// its module, its extensions and categories (#943).
+- (BOOL)readonlyWritable:(XTVariableDeclNode*)fd owner:(XTClassDeclNode*)owner
+    {
+    XTClassDeclNode* cur = self.currentClassNode;
+    return cur && !fd.isImported && (cur == owner || [cur.className isEqualToString:owner.className]);
+    }
+
+// The class in `cls`'s chain whose body declares `m` (`cls` if none does).
+- (nullable XTClassDeclNode*)ownerOf:(XTASTNode*)m from:(nullable XTClassDeclNode*)cls
+    {
+    for (XTClassDeclNode* c = cls; c != nil; c = c.parentClass)
+        if ([c.methods containsObject:(id)m] || [c.ivars containsObject:(id)m])
+            return c;
+    return cls;
+    }
+
+// A store (or ++/--) into `lv`: refused when it names a field the code may
+// not name, or a readonly field from outside its class (#943). As the port's
+// checkReadonlyWrite.
+- (void)checkFieldWrite:(XTASTNode*)lv
+    {
+    XTVariableDeclNode* fd = nil;
+    XTClassDeclNode* owner = nil;
+    if ([lv isKindOfClass:[XTMemberAccessNode class]])
+        {
+        XTMemberAccessNode* ma = (XTMemberAccessNode*)lv;
+        XTType* bt = ma.base.resolvedType;
+        while (bt && [bt isKindOfClass:[XTPointerType class]])
+            bt = ((XTPointerType*)bt).pointeeType;
+        if (!bt || bt.kind != XTTypeKindClass)
+            return;
+        for (XTClassDeclNode* c = self.classesByName[bt.displayName]; c != nil && !fd; c = c.parentClass)
+            for (XTVariableDeclNode* iv in c.ivars)
+                if ([iv.varName isEqualToString:ma.memberName])
+                    {
+                    fd = iv;
+                    owner = c;
+                    break;
+                    }
+        if (!fd)
+            return;
+        if (![self checkAccess:fd owner:owner at:lv.location])
+            return;
+        if (!fd.isReadonly || [self readonlyWritable:fd owner:owner])
+            return;
+        }
+    else if ([lv isKindOfClass:[XTIdentifierNode class]] && self.readonlyIvars)
+        {
+        NSString* nm = ((XTIdentifierNode*)lv).identName;
+        NSArray* rec = self.readonlyIvars[nm];
+        if (!rec || [[self currentScope] lookupSymbol:nm] != rec[0])
+            return;
+        fd = rec[1];
+        owner = rec[2];
+        }
+    else
+        return;
+    [self.diagnostics emitError:[NSString stringWithFormat:@"'%@' is readonly: only '%@' writes it", fd.varName, owner.className]
+                             at:lv.location];
+    }
+
 - (void)visitMemberAccess:(XTMemberAccessNode*)node
     {
     [self analyzeNode:node.base];
@@ -4991,6 +5149,9 @@ static NSInteger XTFmtWrapperIndex(BOOL isVarArgs, NSArray<XTParamNode*>* params
                            ownerClassOut:&ownerCls];
             if (getter)
                 {
+                // A getter the reader may not call is an access error, never
+                // a fall back to the field (#943).
+                [self checkAccess:getter owner:self.classesByName[ownerCls] at:node.location];
                 node.resolvedGetterMethod = getter;
                 node.resolvedGetterClass = ownerCls;
                 node.resolvedType = getter.returnTypes.firstObject
@@ -5011,12 +5172,17 @@ static NSInteger XTFmtWrapperIndex(BOOL isVarArgs, NSArray<XTParamNode*>* params
                     // A static field is reached only from its own class: the
                     // lowering has no way in from outside, and said so as
                     // "unsupported: member of a non-struct C". As the port.
+                    // At any access level: a level narrows a static field
+                    // further, and reaching one from outside is not lowered
+                    // yet. As the port.
                     if (ivar.isStatic && ![self classChain:self.currentClassNode includes:c])
                         [self.diagnostics emitError:[NSString stringWithFormat:
                                                                   @"static field '%@' of '%@' is used outside its class; "
                                                                   @"read and write it through a static method of %@",
                                                                   ivar.varName, c.className, c.className]
                                                  at:node.location];
+                    else
+                        [self checkAccess:ivar owner:c at:node.location];
                     node.resolvedType = ivar.declaredType ?: [XTType u8Type];
                     return;
                     }
@@ -5096,6 +5262,10 @@ static NSInteger XTFmtWrapperIndex(BOOL isVarArgs, NSArray<XTParamNode*>* params
     XTSymbol* sym = [[self currentScope] lookupSymbol:node.identName];
     if (sym)
         {
+        // A bare use of an inherited ivar the class may not name (#943).
+        NSArray* hid = self.hiddenIvars[node.identName];
+        if (hid && hid[0] == sym)
+            [self checkAccess:hid[1] owner:hid[2] at:node.location];
         node.resolvedType = sym.symbolType;
         }
     else if ([node.identName isEqualToString:@"self"] && self.currentClassNode && self.currentMethod && !self.currentMethod.isStatic)
@@ -5759,6 +5929,10 @@ static NSInteger XTFmtWrapperIndex(BOOL isVarArgs, NSArray<XTParamNode*>* params
                         }
                     if (!tied)
                         {
+                        // A private or protected init restricts construction:
+                        // a factory or a singleton (#943).
+                        XTClassDeclNode* newCls = self.classesByName[node.className];
+                        [self checkAccess:chosen owner:[self ownerOf:chosen from:newCls] at:node.location];
                         [self narrowLengthArgsOfMethod:chosen arguments:node.arguments];
                         [self checkInstanceAsReferenceArgs:chosen newExpr:node];
                         }

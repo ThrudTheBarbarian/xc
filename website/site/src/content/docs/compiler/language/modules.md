@@ -83,6 +83,17 @@ A library can export:
 | **bound methods** (`callback`) | widened plain functions and bound `&obj.method` alike |
 | **blocks** | as parameters, results and fields, including a block that takes a block |
 | **C types from another library** | by reference, not by copy (see below) |
+| **access levels** | each member's `internal`, `protected` or `private` (see below) |
+
+### Access levels across a `.so`
+
+The interface records each class member's [access level](/compiler/language/classes/#access-levels).
+A client may use `public` members, and `protected` ones from a subclass of its own; it is refused
+`internal` and `private` ones by name. Those fields still appear in the interface with their
+offsets, because a client needs the whole layout to subclass the class, hold an instance by value
+or read its public fields. A `readonly` field reads as a plain field and is written only by the
+library's own class. A library built before access levels records none, and every member is
+`public`.
 
 ### Protocols across a `.so`
 

@@ -617,6 +617,12 @@ static void XTCheckF4Unary(XTDiagnosticEngine* diags, XTUnaryExprNode* node)
         {
         [chain insertObject:c atIndex:0];
         }
+    // An inherited ivar the class may not name (a parent's private field,
+    // #943) is still bound, so a bare use is typed and reported by name; so
+    // is one it may not write (`readonly`). The symbol object tells a use of
+    // it from a local or parameter of the same name. As the port.
+    self.hiddenIvars = nil;
+    self.readonlyIvars = nil;
     for (XTClassDeclNode* ancestor in chain)
         {
         for (XTVariableDeclNode* ivar in ancestor.ivars)
@@ -625,6 +631,18 @@ static void XTCheckF4Unary(XTDiagnosticEngine* diags, XTUnaryExprNode* node)
             XTSymbol* sym = [[XTSymbol alloc] initWithName:ivar.varName type:t];
             sym.storageClass = XTStorageClassHeap;
             [self defineSymbol:sym];
+            if (![self member:ivar accessibleIn:ancestor])
+                {
+                if (!self.hiddenIvars)
+                    self.hiddenIvars = [NSMutableDictionary dictionary];
+                self.hiddenIvars[ivar.varName] = @[ sym, ivar, ancestor ];
+                }
+            else if (ivar.isReadonly && ![self readonlyWritable:ivar owner:ancestor])
+                {
+                if (!self.readonlyIvars)
+                    self.readonlyIvars = [NSMutableDictionary dictionary];
+                self.readonlyIvars[ivar.varName] = @[ sym, ivar, ancestor ];
+                }
             }
         }
     for (XTVariableDeclNode* ivar in node.ivars)
@@ -2829,6 +2847,7 @@ static void XTCheckF4Unary(XTDiagnosticEngine* diags, XTUnaryExprNode* node)
                 functionWithReturnTypes:(sm.returnTypes ?: @[ [XTType voidType] ])
                              paramTypes:sptypes
                               isVarArgs:sm.isVarArgs];
+            [self checkAccess:sm owner:smCls at:ma.location]; // checked where taken (#943)
             ma.resolvedBoundMethod = sm;
             ma.resolvedBoundClass = smCls.className;
             ma.resolvedBoundSlot = nil; // statics never dispatch
@@ -2925,6 +2944,8 @@ static void XTCheckF4Unary(XTDiagnosticEngine* diags, XTUnaryExprNode* node)
                      paramTypes:ptypes
                       isVarArgs:m.isVarArgs];
 
+    // Checked where it is taken: the `^` may be called anywhere after (#943).
+    [self checkAccess:m owner:(self.classesByName[implClass] ?: nil) at:ma.location];
     ma.resolvedBoundMethod = m;
     ma.resolvedBoundClass = implClass;
     ma.resolvedBoundSlot = slot;
@@ -2991,6 +3012,8 @@ static void XTCheckF4Unary(XTDiagnosticEngine* diags, XTUnaryExprNode* node)
                                      at:node.location];
         }
     XTCheckF4Unary(self.diagnostics, node);
+    if (node.op == XTUnaryOpPreInc || node.op == XTUnaryOpPreDec)
+        [self checkFieldWrite:node.operand]; // #943
     switch (node.op)
         {
     case XTUnaryOpPlus:
@@ -3169,6 +3192,7 @@ static void XTCheckF4Unary(XTDiagnosticEngine* diags, XTUnaryExprNode* node)
                                  at:node.operand.location];
     if ([XTType isF4Ref:node.operand.resolvedType])
         [self.diagnostics emitError:XTF4StepMessage at:node.location];
+    [self checkFieldWrite:node.operand]; // #943
     }
 
 /****************************************************************************\
@@ -3406,6 +3430,7 @@ static void XTCheckF4Unary(XTDiagnosticEngine* diags, XTUnaryExprNode* node)
                               ownerClassOut:&setterOwner];
                 if (setter)
                     {
+                    [self checkAccess:setter owner:self.classesByName[setterOwner] at:ma.location]; // a private setter (#943)
                     node.resolvedSetterMethod = setter;
                     node.resolvedSetterName =
                         setter.mangledName ?: setter.methodName;
@@ -3416,6 +3441,9 @@ static void XTCheckF4Unary(XTDiagnosticEngine* diags, XTUnaryExprNode* node)
                 }
             }
         }
+    // No setter: a store into the field itself (#943).
+    if (!node.resolvedSetterMethod)
+        [self checkFieldWrite:node.lhs];
 
     // PR4: class-pointer assignment compatibility. RHS's class must
     // equal the LHS's class or be a (transitive) descendant of it.

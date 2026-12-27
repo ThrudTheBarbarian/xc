@@ -385,6 +385,8 @@ class Node
     Array* _slotSyms;    // slot -> the impl symbol this class puts there ("")
     u32 _vslots;         // the table's width (the program-wide total)
     String* _since;      // since("V") on a member: version that introduced it
+    u8 _access;          // public/internal/protected/private on a member (ACC_*, #943)
+    bool _readonly;      // `readonly` on a field: written only inside its class (#943)
     String* _opPat;      // `:operator(pattern)` on a method: "<shape> <names…>"
     String* _opPrec;     // `:precedence(...)` on a method: "=op", ">op" or "<op",
                          // ",right" after it; "? <what is wrong>"; 0 when absent
@@ -850,6 +852,22 @@ class Node
         {
         return _since;
         }
+    u8 access(void)
+        {
+        return _access;
+        }
+    void setAccess(u8 a)
+        {
+        _access = a;
+        }
+    bool isReadonly(void)
+        {
+        return _readonly;
+        }
+    void setReadonly(bool b)
+        {
+        _readonly = b;
+        }
     // `:operator(pattern)`: "_+_ self o" — the shape, `_` for each operand,
     // then the operand names in pattern order. 0 when not an operator.
     String* opPat(void)
@@ -1169,6 +1187,8 @@ class Node
         n._slotSyms = _slotSyms;
         n._vslots = _vslots;
         n._since = _since;
+        n._access = _access;
+        n._readonly = _readonly;
         n._category = _category;
         n._catHost = _catHost;
         n._usedByNew = _usedByNew;
@@ -1230,6 +1250,8 @@ class Node
         _slotSyms = o._slotSyms;
         _vslots = o._vslots;
         _since = o._since;
+        _access = o._access;
+        _readonly = o._readonly;
         _category = o._category;
         _catHost = o._catHost;
         _usedByNew = o._usedByNew;

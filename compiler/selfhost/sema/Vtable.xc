@@ -404,7 +404,9 @@ class Vtable
                         continue;
                     if (m.name() != 0 && m.name().equals(String.withCString("init")))
                         continue;
-                    if (m.hasFlag((u32)NF_FINAL))
+                    // `final`, or `private` (#943), which no subclass can
+                    // override: not an override root.
+                    if (m.hasFlag((u32)NF_FINAL) || m.access() == (u8)ACC_PRIVATE)
                         continue;
                     Vtable.addOnce(outLabels, seen, Vtable.label(cls.name(), m));
                     }
@@ -492,7 +494,8 @@ class Vtable
                 continue;
             if (m.name() != 0 && m.name().equals(String.withCString("init")))
                 continue;
-            if (m.hasFlag((u32)NF_FINAL))
+            // `private` (#943) as `final`: no subclass overrides it.
+            if (m.hasFlag((u32)NF_FINAL) || m.access() == (u8)ACC_PRIVATE)
                 continue;
             bool ovr = false;
             Node* a = p;
