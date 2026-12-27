@@ -167,6 +167,7 @@ class Arm64
     Map*      _bitTests;        // a fused ICmp of (x & 2^k) against 0 -> its And: tbz/tbnz (#22)
     Map*      _btAnds;          // those Ands, which are not emitted
     Map*      _fusedAnds;       // a short-circuit And's value -> its two comparisons
+    Map*      _fixedCvts;       // an FDiv emitted as `scvtf #k` -> the convert it reads (#1986)
     Map*      _fusedOrs;        // the same for a short-circuit Or
     u32       _frame;           // the frame size the prologue reserves
     u32       _maxOutStack;     // AAPCS64 outgoing-argument area, at the bottom
@@ -1812,6 +1813,7 @@ class Arm64
         allocateVectorRegisters(fn);
         collectDefs(fn);            // _defOf/_useCount/_maxOutStack; computeAddrFold reads defOf
         computeAddrFold(fn);        // liveness must see the folds, so this first
+        findFixedPointConverts(fn); // likewise: the fused convert's source is read at the divide
         buildSlots(fn);             // colouring runs liveness, so it runs AFTER the folds
         computeNoWrap(fn);          // needs defOf, which computeAddrFold built
         scanUses(fn);
@@ -3660,9 +3662,12 @@ class Arm64
         fuseMultiplyAdds(fn);
     }
 
-    // `(float)i / 2^k` is one fixed-point convert. The divisor const is NOT
-    // read by the fused form, so a multi-use one (const-hoisted across a loop)
-    // is fine; it is only dropped when every one of its uses fused.
+    // `(float)i / 2^k` is one fixed-point convert. Which divides fuse is
+    // decided before liveness (findFixedPointConverts), so the liveness pass
+    // can keep the convert's source alive to the divide; this records how
+    // each is emitted. The divisor const is NOT read by the fused form, so a
+    // multi-use one (const-hoisted across a loop) is fine; it is only dropped
+    // when every one of its uses fused.
     void fuseFixedPointConverts(IRFunc* fn)
     {
         Map* divFused = new Map();
@@ -3670,28 +3675,15 @@ class Arm64
             IRBlock* bb = (IRBlock*)fn.blocks().get(b);
             for (u32 i = (u32)0; i < bb.insns().count(); i = i + (u32)1) {
                 IRInsn* n = (IRInsn*)bb.insns().get(i);
-                if (!n.isOp(opFDiv)) continue;
-                if (n.res() == (IRValue*)0 || n.ops().count() < (u32)2) continue;
+                if (!n.isOp(opFDiv) || n.res() == (IRValue*)0 || !inMap(_fixedCvts, n.res())) continue;
+                IRInsn* cvt = (IRInsn*)_fixedCvts.get((Hashable*)n.res());
                 IROperand* o0 = (IROperand*)n.ops().get((u32)0);
                 IROperand* o1 = (IROperand*)n.ops().get((u32)1);
-                if (o0.kind() != (u8)OPK_USE || o1.kind() != (u8)OPK_USE) continue;
-                if (useCountOf(o0.val()) != (u32)1) continue;      // the convert single-use
-                Object* cd = _defOf.get((Hashable*)o0.val());
-                if (cd == (Object*)0) continue;
-                IRInsn* cvt = (IRInsn*)cd;
-                bool sgn = cvt.isOp(opSIToFp);
-                if (!sgn && !cvt.isOp(opUIToFp)) continue;
-                if (cvt.ops().count() < (u32)1) continue;
                 IROperand* src = (IROperand*)cvt.ops().get((u32)0);
-                if (src.kind() != (u8)OPK_USE) continue;
-                Object* dv = _defOf.get((Hashable*)o1.val());
-                u32 fbits = dv == (Object*)0 ? (u32)0 : pow2FbitsOfConst((IRInsn*)dv);
-                if (fbits < (u32)1) continue;
-                u32 maxb = IRType.is(n.res().ty(), tyF64) ? 64 : 32;
-                if (fbits > maxb) continue;
+                u32 fbits = pow2FbitsOfConst((IRInsn*)_defOf.get((Hashable*)o1.val()));
                 _fuseKind.set((Hashable*)n.res(), (Object*)String.withCString("scvtf"));
                 _fuseSrc.set((Hashable*)n.res(), (Object*)src);
-                _fuseSigned.set((Hashable*)n.res(), (Object*)Number.with(sgn ? (i32)1 : (i32)0));
+                _fuseSigned.set((Hashable*)n.res(), (Object*)Number.with(cvt.isOp(opSIToFp) ? (i32)1 : (i32)0));
                 _fuseBits.set((Hashable*)n.res(), (Object*)Number.withU32(fbits));
                 _fusedAway.set((Hashable*)o0.val(), (Object*)o0.val());   // the standalone convert
                 Object* c = divFused.get((Hashable*)o1.val());
@@ -3705,6 +3697,38 @@ class Arm64
             IRValue* v = (IRValue*)keys.get(i);
             if (((Number*)divFused.get((Hashable*)v)).asU32() == useCountOf(v))
                 _fusedAway.set((Hashable*)v, (Object*)v);
+        }
+    }
+
+    // The divides that become `scvtf #k`: an FDiv of a single-use SIToFp or
+    // UIToFp by a const 2^k, k in 1..32 (f32) or 1..64 (f64).
+    void findFixedPointConverts(IRFunc* fn)
+    {
+        _fixedCvts = new Map();
+        for (u32 b = (u32)0; b < fn.blocks().count(); b = b + (u32)1) {
+            IRBlock* bb = (IRBlock*)fn.blocks().get(b);
+            for (u32 i = (u32)0; i < bb.insns().count(); i = i + (u32)1) {
+                IRInsn* n = (IRInsn*)bb.insns().get(i);
+                if (!n.isOp(opFDiv)) continue;
+                if (n.res() == (IRValue*)0 || n.ops().count() < (u32)2) continue;
+                IROperand* o0 = (IROperand*)n.ops().get((u32)0);
+                IROperand* o1 = (IROperand*)n.ops().get((u32)1);
+                if (o0.kind() != (u8)OPK_USE || o1.kind() != (u8)OPK_USE) continue;
+                if (useCountOf(o0.val()) != (u32)1) continue;      // the convert single-use
+                Object* cd = _defOf.get((Hashable*)o0.val());
+                if (cd == (Object*)0) continue;
+                IRInsn* cvt = (IRInsn*)cd;
+                if (!cvt.isOp(opSIToFp) && !cvt.isOp(opUIToFp)) continue;
+                if (cvt.ops().count() < (u32)1) continue;
+                IROperand* src = (IROperand*)cvt.ops().get((u32)0);
+                if (src.kind() != (u8)OPK_USE) continue;
+                Object* dv = _defOf.get((Hashable*)o1.val());
+                u32 fbits = dv == (Object*)0 ? (u32)0 : pow2FbitsOfConst((IRInsn*)dv);
+                if (fbits < (u32)1) continue;
+                u32 maxb = IRType.is(n.res().ty(), tyF64) ? 64 : 32;
+                if (fbits > maxb) continue;
+                _fixedCvts.set((Hashable*)n.res(), (Object*)cvt);
+            }
         }
     }
 
@@ -12170,6 +12194,13 @@ class Arm64
         // would otherwise take an operand's register.
         if ((n.isOp(opCondBranch) || n.isOp(opSelect)) && inMap(_fusedCmps, p0.val()))
             noteOperands((IRInsn*)_fusedCmps.get((Hashable*)p0.val()), bi, pos);
+        // A divide emitted as a fixed-point convert (`scvtf #k`) reads the
+        // convert's integer source HERE, not where the elided convert was: the
+        // convert may be far before it, hoisted out of the loop the divide is
+        // in, and a value defined in between would take the source's register
+        // (#1986).
+        if (n.isOp(opFDiv) && n.res() != (IRValue*)0 && _fixedCvts != (Map*)0 && inMap(_fixedCvts, n.res()))
+            noteOperands((IRInsn*)_fixedCvts.get((Hashable*)n.res()), bi, pos);
         // A bit test reads the And's x at the branch (tbz/tbnz).
         if (n.isOp(opCondBranch) && _bitTests != (Map*)0 && inMap(_bitTests, p0.val()))
             noteOperands((IRInsn*)_bitTests.get((Hashable*)p0.val()), bi, pos);

@@ -135,6 +135,9 @@ static BOOL sArm64MatMulSelect = NO;  // the row's matrix kernels choose at run 
 // and both comparisons are never materialised; the branch emits each comparison
 // and jumps to the FALSE edge on its inverse.
 @property (nonatomic) NSMutableDictionary<NSNumber *, NSArray<XTIRInsn *> *> *fusedAnds;
+// An FDiv emitted as `scvtf #k` -> the convert it reads (#1986). Decided before
+// liveness, which keeps the convert's source alive to the divide.
+@property (nonatomic) NSMutableDictionary<NSNumber *, XTIRInsn *> *fixedCvts;
 // The same for `||`: the Or's result value -> its two comparisons, and the
 // branch jumps to the TRUE edge on each condition.
 @property (nonatomic) NSMutableDictionary<NSNumber *, NSArray<XTIRInsn *> *> *fusedOrs;
@@ -2688,6 +2691,14 @@ static NSString *armRegKey(NSString *r) {
                 XTIRInsn *icmp = ctx.defOf[@(insn.operands[0].valueId)];
                 if (icmp) for (XTIROperand *o in icmp.operands) recordUse(o);
             }
+            // A divide emitted as a fixed-point convert (`scvtf #k`) reads the
+            // convert's integer source *here*, not where the elided convert
+            // was: the convert may be far before it, hoisted out of the loop
+            // the divide is in, and a value defined in between would take the
+            // source's register (#1986).
+            if (insn.opcode == XTIROpFDiv && insn.result && ctx.fixedCvts[@(insn.result.valueId)]) {
+                for (XTIROperand *o in ctx.fixedCvts[@(insn.result.valueId)].operands) recordUse(o);
+            }
             // A bit test reads the And's x at the branch (tbz/tbnz).
             if (insn.opcode == XTIROpCondBranch && insn.operands.count >= 1 &&
                 insn.operands[0].kind == XTIROperandKindUse &&
@@ -4970,6 +4981,44 @@ static XTIROperand *icmpZeroTestValue(XTIRInsn *icmp, XTArm64FnCtx *ctx) {
     return e >= 1 ? e : 0;
 }
 
+// The divides that become `scvtf #k` (computeFusionsForCtx emits them): an
+// FDiv of a single-use SIToFp/UIToFp by a const 2^k, k in 1..32 (f32) or
+// 1..64 (f64). Decided before liveness so it can keep the convert's source
+// alive to the divide (#1986).
++ (void)findFixedPointConvertsForCtx:(XTArm64FnCtx *)ctx {
+    ctx.fixedCvts = [NSMutableDictionary dictionary];
+    XTIRFunction *fn = ctx.fn;
+    NSCountedSet<NSNumber *> *uses = [NSCountedSet set];
+    NSMutableDictionary<NSNumber *, XTIRInsn *> *defOf = [NSMutableDictionary dictionary];
+    for (XTIRBlock *bb in fn.blocks) {
+        NSMutableArray<XTIRInsn *> *all = [NSMutableArray array];
+        [all addObjectsFromArray:bb.phiNodes];
+        [all addObjectsFromArray:bb.instructions];
+        if (bb.terminator) [all addObject:bb.terminator];
+        for (XTIRInsn *insn in all) {
+            if (insn.result) defOf[@(insn.result.valueId)] = insn;
+            for (XTIROperand *o in insn.operands)
+                if (o.kind == XTIROperandKindUse) [uses addObject:@(o.valueId)];
+        }
+    }
+    for (XTIRBlock *bb in fn.blocks) {
+        for (XTIRInsn *insn in bb.instructions) {
+            if (insn.opcode != XTIROpFDiv || !insn.result || insn.operands.count < 2) continue;
+            XTIROperand *o0 = insn.operands[0], *o1 = insn.operands[1];
+            if (o0.kind != XTIROperandKindUse || o1.kind != XTIROperandKindUse) continue;
+            if ([uses countForObject:@(o0.valueId)] != 1) continue;   // convert single-use
+            XTIRInsn *cvt = defOf[@(o0.valueId)];
+            if (!cvt || (cvt.opcode != XTIROpSIToFp && cvt.opcode != XTIROpUIToFp)) continue;
+            if (cvt.operands.count < 1 || cvt.operands[0].kind != XTIROperandKindUse) continue;
+            int fbits = [self pow2FbitsOfConst:defOf[@(o1.valueId)]];
+            if (fbits < 1) continue;
+            int maxb = (insn.result.type.kind == XTIRTypeKindF64) ? 64 : 32;
+            if (fbits > maxb) continue;
+            ctx.fixedCvts[@(insn.result.valueId)] = cvt;
+        }
+    }
+}
+
 // Recognise op chains the backend can emit as a single fused instruction:
 //   • `FDiv(SIToFp(x), 2^k)`  → `scvtf Sd, Wn, #k`  (fixed-point convert; the
 //     int→float convert and the power-of-two divide collapse, bit-exact when
@@ -5004,20 +5053,15 @@ static XTIROperand *icmpZeroTestValue(XTIRInsn *icmp, XTArm64FnCtx *ctx) {
     // The divisor `scvtf #k` doesn't read — only the convert is consumed, so a
     // multi-use 2^k divisor (e.g. one const-hoisted across the loop) is fine.
     // Track how many of each divisor's uses fuse, to drop it only when dead.
+    // Which divides fuse was decided before liveness (fixedCvts).
     NSCountedSet<NSNumber *> *divFused = [NSCountedSet set];
     for (XTIRBlock *bb in fn.blocks) {
         for (XTIRInsn *insn in bb.instructions) {
-            if (insn.opcode != XTIROpFDiv || !insn.result || insn.operands.count < 2) continue;
+            if (insn.opcode != XTIROpFDiv || !insn.result) continue;
+            XTIRInsn *cvt = ctx.fixedCvts[@(insn.result.valueId)];
+            if (!cvt) continue;
             XTIROperand *o0 = insn.operands[0], *o1 = insn.operands[1];
-            if (o0.kind != XTIROperandKindUse || o1.kind != XTIROperandKindUse) continue;
-            if ([uses countForObject:@(o0.valueId)] != 1) continue;   // convert single-use
-            XTIRInsn *cvt = defOf[@(o0.valueId)];
-            if (!cvt || (cvt.opcode != XTIROpSIToFp && cvt.opcode != XTIROpUIToFp)) continue;
-            if (cvt.operands.count < 1 || cvt.operands[0].kind != XTIROperandKindUse) continue;
             int fbits = [self pow2FbitsOfConst:defOf[@(o1.valueId)]];
-            if (fbits < 1) continue;
-            int maxb = (insn.result.type.kind == XTIRTypeKindF64) ? 64 : 32;
-            if (fbits > maxb) continue;
             ctx.fuseAt[@(insn.result.valueId)] = @{
                 @"kind": @"scvtf",
                 @"src": cvt.operands[0],
@@ -11039,6 +11083,7 @@ static BOOL vecPhiInLive(XTIRFunction* fn, XTIRInsn* p, NSUInteger h, XTIRValueI
     // address still had to read it — the same hazard the register allocator hit,
     // one level down. computeAddrFold reads no slot state, so this order is free.
     [self computeAddrFoldForCtx:ctx];         // sets ctx.foldedAddr + foldInfo + defOf
+    [self findFixedPointConvertsForCtx:ctx];  // sets ctx.fixedCvts (liveness reads it)
     [self buildSlotTableForCtx:ctx];          // sets ctx.slotOffsets + frameSize
     [self computeNoWrapForCtx:ctx];           // sets ctx.noCanon (needs defOf)
     [self allocateRegistersForCtx:ctx];       // liveness sees folds (run after)
