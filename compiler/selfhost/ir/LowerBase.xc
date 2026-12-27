@@ -6863,9 +6863,8 @@ class ClassInfo
         // retaining, t was freed at scope exit, and the slot dangled. The
         // scalar global never had the hole because it gates on the TYPE.
         //
-        // Only a real fixed-size array qualifies. A global POINTER (a heap
-        // `new T[N]`, or a borrowed T**) keeps the plain store, as the local
-        // gate intends -- those elements are owned elsewhere.
+        // Only a real fixed-size array qualifies here; a store through a
+        // POINTER to class pointers is handled below.
         if (!strongElem && lhs.kind() == (u16)nkSubscript && lhs.kid((u32)0).kind() == (u16)nkIdent)
             {
             String* bn = lhs.kid((u32)0).name();
@@ -6890,6 +6889,13 @@ class ClassInfo
             // …and an array FIELD of a struct the teardown tracks, which owns
             // its elements as it owns a plain class-pointer field (#1658).
             else if (base.kind() == (u16)nkMember && isClassPtrArray(base.ty()) && structFieldBaseIsTracked(base))
+                strongElem = true;
+            // …and a slot reached through a POINTER to class pointers, `T**
+            // out; out[0] = x;`, the usual out-parameter (#2012). The slot
+            // is a strong reference, as `*out = x` already treats it: the new
+            // value retained unless it is a +1 producer, the old one released.
+            // A plain store handed back a local the callee released on return.
+            else if (base.ty() != (String*)0 && Types.isPointer(stripQual(base.ty())) && !isArrayLike(stripQual(base.ty())))
                 strongElem = true;
             }
         IRValue* oldElem = strongElem ? loadThrough(addr, lhs.ty()) : (IRValue*)0;

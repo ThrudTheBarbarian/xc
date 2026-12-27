@@ -7580,11 +7580,10 @@ static XTIROpcode binaryOpcodeFor(XTBinaryOp op, XTType* resolvedType, BOOL* isC
                 // scalar global path never had this hole because it gates on the
                 // TYPE (astTypeIsClassPointer) rather than on locals membership.
                 //
-                // Only a real fixed-size array qualifies (XTArrayType). A global
-                // POINTER — a heap `new T[N]` or a borrowed T** — keeps the plain
-                // store, exactly as the local gate intends: those elements are
-                // owned elsewhere. Unlike a local, nothing releases these slots at
-                // scope exit, which matches how a strong scalar global behaves.
+                // Only a real fixed-size array qualifies here (XTArrayType); a
+                // store through a POINTER to class pointers is handled below.
+                // Unlike a local, nothing releases these slots at scope exit,
+                // which matches how a strong scalar global behaves.
                 strongBase = YES;
                 }
             else if (!self.locals[bn] && !self.pinnedLocals[bn] && self.currentClassInfo && self.currentSelf
@@ -7616,6 +7615,16 @@ static XTIROpcode binaryOpcodeFor(XTBinaryOp op, XTType* resolvedType, BOOL* isC
         else if (sub.base.nodeKind == XTASTNodeKindMemberAccess && elemAST && [self astTypeIsClassPointer:elemAST]
                  && [self astTypeIsClassPtrArray:sub.base.resolvedType]
                  && [self structFieldBaseIsTrackedLocal:sub.base])
+            {
+            strongBase = YES;
+            }
+        // …and a slot reached through a POINTER to class pointers, `T** out;
+        // out[0] = x;`, the usual out-parameter (#2012). The slot is a strong
+        // reference, as `*out = x` already treats it: the new value retained
+        // unless it is a +1 producer, the old one released. A plain store
+        // handed back a local the callee released on return. As the port.
+        if (!strongBase && elemAST && [self astTypeIsClassPointer:elemAST]
+            && [sub.base.resolvedType isKindOfClass:[XTPointerType class]])
             {
             strongBase = YES;
             }
