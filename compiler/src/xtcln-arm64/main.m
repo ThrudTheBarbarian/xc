@@ -384,6 +384,12 @@ static void makeSelectorStubs(NSMutableData *mtext, NSMutableData *mdata,
     }
 }
 
+// The definitions every image carrying them shares (the assembler's weak
+// definitions, #1696): reached through the GOT so dyld binds every image's
+// uses to one copy, so the merge leaves their GOT loads as they are even
+// though the image defines them. As the port's MachOLink.setKeepGot.
+static NSSet<NSString *> *gKeepGot;
+
 static int mergeMachOInputs(NSArray<NSString *> *objectFiles,
                             NSArray<NSString *> *archives,
                             NSMutableData *mtext, NSMutableData *mdata,
@@ -675,6 +681,7 @@ static int mergeMachOInputs(NSArray<NSString *> *objectFiles,
         // stayed external keeps its GOT kind, so the writer gives it a real
         // __got slot + bind like any other import.
         for (XAArm64Fixup *gf in gotFixups) {
+            if ([gKeepGot containsObject:gf.symbol]) continue;   // shared state (#1696)
             if (!msyms[gf.symbol]) continue;                 // stays a data import
             if (gf.kind == XAArm64FixupGotPage21) { gf.kind = XAArm64FixupPage21; continue; }
             gf.kind = XAArm64FixupPageOff12; gf.scale = 0;   // and turn the ldr into an add
@@ -1011,6 +1018,7 @@ int main(int argc, const char *argv[]) {
             NSMutableData *dObjMi = [NSMutableData data];
             NSMutableArray<XAArm64Fixup *> *dObjMiFix = [NSMutableArray array];
             if (dObjs.count || dArchives.count) {
+                gKeepGot = as.weakDefinitionSymbols;
                 int mrc = mergeMachOInputs(dObjs, dArchives, mtext, mdata,
                                            msyms, mdataSyms, mfix, mObjc, gotFixups, dObjMi, dObjMiFix);
                 if (mrc) return mrc;
@@ -1202,6 +1210,7 @@ int main(int argc, const char *argv[]) {
         NSMutableData *objMi = [NSMutableData data];
         NSMutableArray<XAArm64Fixup *> *objMiFix = [NSMutableArray array];
         {
+            gKeepGot = as.weakDefinitionSymbols;
             int mrc = mergeMachOInputs(objectFiles, archives, mtext, mdata,
                                        msyms, mdataSyms, mfix, mObjc, gotFixups, objMi, objMiFix);
             if (mrc) return mrc;

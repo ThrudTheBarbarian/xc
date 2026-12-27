@@ -47,6 +47,7 @@ class ElfLinkArm64
     String* _why;
     u32 _rc;            // 0 merged; 1 error (reported in why)
     Array* _gotFixups;  // Arm64Fixup@ — GOT refs, relaxed after the pull settles
+    Set* _keepGot;      // names whose GOT loads stay: state every image shares (#1696)
     // The pulled objects' load-time constructors (their .init_array), in the
     // order the objects joined: pointer bytes (Number@) and their Pointer64
     // fixups, for the caller to put after the program's own (appendModInit),
@@ -176,6 +177,14 @@ class ElfLinkArm64
     // A C or C++ program's heap (CAlloc.xc, #326): the objects' undefined
     // allocator references bind to the heap's names, as on x86-64.
     Map* _redirect;
+    // The definitions every image carrying them shares (the assembler's
+    // weak definitions, #1696): reached through the GOT so the loader binds
+    // every image's uses to one copy, so their GOT loads are not relaxed
+    // even though this image defines them.
+    void setKeepGot(Set* names)
+        {
+        _keepGot = names;
+        }
     void setRedirect(Map* to)
         {
         _redirect = to;
@@ -610,6 +619,8 @@ class ElfLinkArm64
         for (u32 i = (u32)0; i < _gotFixups.count(); i = i + (u32)1)
             {
             Arm64Fixup* gf = (Arm64Fixup*)_gotFixups.get(i);
+            if (_keepGot != (Set*)0 && _keepGot.contains((Hashable*)gf.symbol()))
+                continue;
             if (msyms.get((Hashable*)gf.symbol()) == (Object*)0)
                 continue;
             if (gf.kind() == (u32)FIXUP_GOTPAGE21)

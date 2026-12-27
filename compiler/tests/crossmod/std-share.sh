@@ -4,7 +4,9 @@
 # (#1696): one class table, so an object made anywhere passes a cast anywhere;
 # one NotificationCenter.shared(); whichever order the program links them in.
 # A program that imports a file its two libraries both provide compiles
-# (#1810).
+# (#1810). Each target runs again with a C object merged into LibB
+# (-Wl,<obj>): the merge must leave the shared state's GOT loads as they are,
+# or that library binds them to its own copy.
 #
 #   arm64   built and run here (macOS arm64 host)
 #   x86_64  run here on an x86-64 Linux host, else on $XTC_X86_HOST /
@@ -54,20 +56,42 @@ i32 main(void)
 XC
 }
 WANT=$'casts 111 111\ncenters 11'
-matrix() {  # <target> <library extension> <runner>
-    local arch=$1 ext=$2 run=$3 C d got
+# A C object for <target>, in $TMP; nothing when clang cannot make one.
+CLANG=$(command -v /opt/homebrew/opt/llvm/bin/clang || command -v clang)
+cobj() {  # <target>
+    local t o="$TMP/cobj-$1.o"
+    case "$1" in
+        arm64) t=arm64-apple-macos11 ;;
+        x86_64) t=x86_64-linux-gnu ;;
+        arm64-linux|android) t=aarch64-linux-gnu ;;
+        *) return 0 ;;
+    esac
+    [ -f "$o" ] || { printf 'int c_twice(int a) { return a * 2; }\n' > "$TMP/cobj.c" \
+        && "$CLANG" --target=$t -ffreestanding -fPIC -O2 -c "$TMP/cobj.c" -o "$o" 2>/dev/null; } || return 0
+    echo "$o"
+}
+matrix() {  # <target> <library extension> <runner> [with a C object in LibB]
+    local arch=$1 ext=$2 run=$3 C d got ob="" tag=""
+    if [ -n "${4:-}" ]; then
+        ob=$(cobj $arch)
+        [ -n "$ob" ] || { echo "SKIP  $arch: no clang for its C object"; return; }
+        ob="-Wl,$ob"; tag=" (LibB with a C object)"
+    fi
     for C in xcc xcc-xc; do
         [ -x "$BIN/$C" ] || continue
+        # The other driver merges no ELF object (it refuses them, see
+        # tests/driver/elf-arm64-objects.sh): only macOS takes it there.
+        [ -n "$ob" ] && [ $C = xcc ] && [ $arch != arm64 ] && continue
         for order in "LibA LibB" "LibB LibA"; do
             set -- $order
-            d="$TMP/$arch-$C-$1$2"; mkdir -p "$d"
+            d="$TMP/$arch-$C-$1$2${4:+-obj}"; mkdir -p "$d"
             prog $1 $2 > "$d/prog.xc"
             ( cd "$d" && "$BIN/$C" -q -A $arch -H "$(homefor $arch)" --emit-lib -o libLibA.$ext "$TMP/LibA.xc" \
-              && "$BIN/$C" -q -A $arch -H "$(homefor $arch)" --emit-lib -o libLibB.$ext "$TMP/LibB.xc" \
+              && "$BIN/$C" -q -A $arch -H "$(homefor $arch)" --emit-lib -o libLibB.$ext "$TMP/LibB.xc" $ob \
               && "$BIN/$C" -q -A $arch -H "$(homefor $arch)" -L . -o prog prog.xc ) 2>"$d/err" \
-                || { bad "$arch $C, $1 then $2: build failed"; sed 's/^/        /' "$d/err" | head -4; continue; }
+                || { bad "$arch $C, $1 then $2$tag: build failed"; sed 's/^/        /' "$d/err" | head -4; continue; }
             got=$($run "$d")
-            [ "$got" = "$WANT" ] || { bad "$arch $C, $1 then $2:"; echo "$got" | sed 's/^/        /'; }
+            [ "$got" = "$WANT" ] || { bad "$arch $C, $1 then $2$tag:"; echo "$got" | sed 's/^/        /'; }
         done
     done
 }
@@ -89,6 +113,7 @@ before=$fail
 case "$(uname -s)-$(uname -m)" in
     Darwin-arm64)
         matrix arm64 dylib run_native
+        matrix arm64 dylib run_native obj
         [ $fail = $before ] && echo "PASS  arm64: two libraries share their standard-library state" ;;
     *)  echo "SKIP  arm64: needs a macOS arm64 host" ;;
 esac
@@ -97,9 +122,11 @@ before=$fail
 HOST=${XTC_X86_HOST:-${XTC_LINUX_HOST:-}}
 if [ "$(uname -s)-$(uname -m)" = Linux-x86_64 ]; then
     matrix x86_64 so run_native
+    matrix x86_64 so run_native obj
     [ $fail = $before ] && echo "PASS  x86_64: two libraries share their standard-library state"
 elif [ -n "$HOST" ] && ssh -o ConnectTimeout=8 -o BatchMode=yes "$HOST" true 2>/dev/null; then
     matrix x86_64 so run_x86
+    matrix x86_64 so run_x86 obj
     [ $fail = $before ] && echo "PASS  x86_64: two libraries share their standard-library state (run on $HOST)"
 else
     echo "SKIP  x86_64: no x86-64 host reachable — built nothing, ran nothing"
@@ -109,9 +136,11 @@ before=$fail
 AHOST=${XTC_LINUX_ARM64_HOST:-}
 if [ "$(uname -s)-$(uname -m)" = Linux-aarch64 ]; then
     matrix arm64-linux so run_native
+    matrix arm64-linux so run_native obj
     [ $fail = $before ] && echo "PASS  arm64-linux: two libraries share their standard-library state"
 elif [ -n "$AHOST" ] && ssh -o ConnectTimeout=8 -o BatchMode=yes "$AHOST" true 2>/dev/null; then
     matrix arm64-linux so run_a64
+    matrix arm64-linux so run_a64 obj
     [ $fail = $before ] && echo "PASS  arm64-linux: two libraries share their standard-library state (run on $AHOST)"
 else
     echo "SKIP  arm64-linux: no arm64 Linux host reachable — built nothing, ran nothing"
