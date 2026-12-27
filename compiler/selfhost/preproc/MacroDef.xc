@@ -10,6 +10,9 @@
 // requires a `()` at the call site. The distinction is carried by a separate
 // flag rather than by `params == 0`, because an empty Array@ and a null one are
 // easy to confuse and the difference changes what the expander does.
+//
+// Also part of libXcParser: GPLv3 with the GCC Runtime Library Exception,
+// version 3.1 (compiler/support/COPYING.RUNTIME). See LICENSING.md.
 
 #import "Foundation.xc"
 

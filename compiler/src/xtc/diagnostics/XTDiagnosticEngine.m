@@ -392,6 +392,10 @@ static NSMutableDictionary<NSString*, NSArray<NSString*>*>* gHiddenHints;
         NSArray<NSString*>* v = gHiddenHints[name];
         if (!v)
             return message;
+        // A file the library was built with as private (--private): no import
+        // reaches it. As the port.
+        if ([v[0] isEqualToString:@"<private>"])
+            return [NSString stringWithFormat:@"%@: %@ is private to %@", message, name, v[1]];
         return [NSString stringWithFormat:@"%@: %@ is in %@, which %@ uses privately; #import \"%@\" to use it here",
                                           message, name, v[0], v[1], v[0]];
         }

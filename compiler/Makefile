@@ -263,7 +263,7 @@ XCC_XC_INCS = -I $(CRYPTO_LIB) -I support/generic/lib -I support/arm64/lib \
               -I selfhost/lexer -I selfhost/defs -I selfhost/preproc -I selfhost/parser \
               -I selfhost/sema -I selfhost/defs -I selfhost/ir -I selfhost/opt \
               -I selfhost/codegen -I selfhost/defs -I selfhost/asm -I selfhost/link \
-              -I selfhost/driver -I selfhost/defs
+              -I selfhost/driver -I selfhost/xcparser -I selfhost/xcparser/internal -I selfhost/defs
 
 # The support libraries are SOURCES of this binary too — the compiler is an xc
 # program and compiles String.xc, Array.xc et al into itself. Without them here,
@@ -277,7 +277,7 @@ XCC_XC_INCS = -I $(CRYPTO_LIB) -I support/generic/lib -I support/arm64/lib \
 # make split-check builds stage 2 again as one unit and compares the two.
 SPLIT_BUILD = selfhost/tools/split-build.sh
 SPLIT_JOBS ?= 8
-$(XCC_XC_BIN): $(XTC_BIN) $(XCC_XC_SRC) $(wildcard selfhost/*/*.xc) \
+$(XCC_XC_BIN): $(XTC_BIN) $(XCC_XC_SRC) $(wildcard selfhost/*/*.xc) $(wildcard selfhost/xcparser/internal/*.xc) \
                $(wildcard support/generic/lib/*.xc) $(CRYPTO_LIB_SRCS) $(wildcard support/arm64/lib/*.xc)
 	@echo "  xc   building the production compiler with the bootstrap one (split)"
 	@mkdir -p $(dir $@) build
@@ -322,8 +322,27 @@ support/runtime-lib/$(1)/libRuntimeSupport.$(2): $$(RUNTIME_LIB_DEPS)
 	@$$(XCC_XC_BIN) -q -O2 -A $(1) -H . --par-style=cpu --emit-runtime-support support/generic/lib/StdlibRoot.xc -o $$@
 endef
 $(foreach r,$(RUNTIME_ROWS),$(eval $(call RUNTIME_LIB_template,$(r),$(call runtime_ext,$(r)))))
-.PHONY: runtime-libs
-runtime-libs: $(RUNTIME_LIB_FILES)
+# libXcParser (#1728): xcc's lexer, preprocessor and parser as a library for
+# tools written in xc, beside libRuntime, where `#import <XcParser>` finds it.
+# The front end's directories are --private, so a client sees only the Xc*
+# classes and may have a Node or a Token of its own. A library for users'
+# programs, as libtls is: it shares their libRuntime, so XCC_NO_RUNTIME_LIB
+# is cleared for it (a copy of its own left the program's arguments, among
+# the rest of the runtime's state, out of the library's reach).
+XCPARSER_DIRS  = selfhost/xcparser/internal selfhost/lexer selfhost/defs selfhost/preproc selfhost/parser selfhost/sema
+XCPARSER_FLAGS = $(foreach d,$(XCPARSER_DIRS),-I $(d) --private $(d))
+XCPARSER_SRCS  = selfhost/xcparser/XcParser.xc $(foreach d,$(XCPARSER_DIRS),$(wildcard $(d)/*.xc))
+XCPARSER_LIB_FILES = $(foreach r,$(RUNTIME_ROWS),support/runtime-lib/$(r)/libXcParser.$(call runtime_ext,$(r)))
+define XCPARSER_LIB_template
+support/runtime-lib/$(1)/libXcParser.$(2): $$(RUNTIME_LIB_DEPS) $$(XCPARSER_SRCS) support/runtime-lib/$(1)/libRuntime.$(2)
+	@mkdir -p $$(@D)
+	@echo "  xc   libXcParser for $(1)"
+	@XCC_NO_RUNTIME_LIB= $$(XCC_XC_BIN) -q -O2 -A $(1) -H . -L support/runtime-lib/$(1) $$(XCPARSER_FLAGS) --emit-lib selfhost/xcparser/XcParser.xc -o $$@
+endef
+$(foreach r,$(RUNTIME_ROWS),$(eval $(call XCPARSER_LIB_template,$(r),$(call runtime_ext,$(r)))))
+.PHONY: runtime-libs xcparser-libs
+runtime-libs: $(RUNTIME_LIB_FILES) $(XCPARSER_LIB_FILES)
+xcparser-libs: $(XCPARSER_LIB_FILES)
 
 # The one-unit build of stage 2, kept as a check on the split one. The two are
 # not the same FILE (each split object carries the library it uses), so each
@@ -370,7 +389,7 @@ XCC_XC_TARGET_INCS = -I $(CRYPTO_LIB) -I support/generic/lib -I support/$(1)/lib
                      -I selfhost/lexer -I selfhost/defs -I selfhost/preproc -I selfhost/parser \
                      -I selfhost/sema -I selfhost/defs -I selfhost/ir -I selfhost/opt \
                      -I selfhost/codegen -I selfhost/defs -I selfhost/asm -I selfhost/link \
-                     -I selfhost/driver -I selfhost/defs
+                     -I selfhost/driver -I selfhost/xcparser -I selfhost/xcparser/internal -I selfhost/defs
 
 XCC_XC_LINUX_BIN = bin/linux/xcc-xc
 XCC_XC_WIN64_BIN = bin/win64/xcc-xc.exe
@@ -385,14 +404,14 @@ XCC_SIGN_XC_WIN64_BIN = bin/win64/xcc-sign-xc.exe
 XCC_AS_XC_LINUX_BIN = bin/linux/xcc-as-xc
 XCC_AS_XC_WIN64_BIN = bin/win64/xcc-as-xc.exe
 
-$(XCC_XC_LINUX_BIN): $(XCC_XC2_BIN) $(XCC_XC_SRC) $(wildcard selfhost/*/*.xc) \
+$(XCC_XC_LINUX_BIN): $(XCC_XC2_BIN) $(XCC_XC_SRC) $(wildcard selfhost/*/*.xc) $(wildcard selfhost/xcparser/internal/*.xc) \
                      $(wildcard support/generic/lib/*.xc) $(CRYPTO_LIB_SRCS) $(wildcard support/x86_64/lib/*.xc)
 	@echo "  xc   building the production compiler for x86_64 linux (split)"
 	@mkdir -p $(dir $@) build
 	@XCC=$(XCC_XC2_BIN) SPLIT_DIR=build/split-linux SPLIT_VERSION=$(VERSION) bash $(SPLIT_BUILD) $@ -A x86_64 -j $(SPLIT_JOBS) > build/split-linux.log 2>&1 \
 	    || { tail -15 build/split-linux.log; exit 1; }
 
-$(XCC_XC_WIN64_BIN): $(XCC_XC2_BIN) $(XCC_XC_SRC) $(wildcard selfhost/*/*.xc) \
+$(XCC_XC_WIN64_BIN): $(XCC_XC2_BIN) $(XCC_XC_SRC) $(wildcard selfhost/*/*.xc) $(wildcard selfhost/xcparser/internal/*.xc) \
                      $(wildcard support/generic/lib/*.xc) $(CRYPTO_LIB_SRCS) $(wildcard support/win64/lib/*.xc)
 	@echo "  xc   building the production compiler for win64"
 	@mkdir -p $(dir $@) build
@@ -619,7 +638,7 @@ check-install: ; @sh tools/check-install.sh
 
 .PHONY: install uninstall
 
-install: $(SHIP_OSX) $(RUNTIME_LIB_FILES)
+install: $(SHIP_OSX) $(RUNTIME_LIB_FILES) $(XCPARSER_LIB_FILES)
 	@echo "installing -> $(PREFIX)"
 	@# The install's own third-party tree (empty until a library is installed):
 	@# `xcc --print-3p-dir` names it, and scripts install libraries there.
@@ -668,7 +687,7 @@ install: $(SHIP_OSX) $(RUNTIME_LIB_FILES)
 	@# and is cached) kills the next process with SIGKILL.
 	@for d in support/runtime-lib/*/; do [ -d "$$d" ] || continue; r=$$(basename $$d); \
 		mkdir -p "$(XCDIR)/runtime-lib/$$r"; \
-		for f in $$d/libRuntime.* $$d/libRuntimeSupport.*; do \
+		for f in $$d/libRuntime.* $$d/libRuntimeSupport.* $$d/libXcParser.*; do \
 			[ -f "$$f" ] || continue; \
 			b=$$(basename $$f); \
 			if ! cmp -s $$f "$(XCDIR)/runtime-lib/$$r/$$b" 2>/dev/null; then \
@@ -1621,7 +1640,8 @@ done
 @for r in $(RUNTIME_ROWS); do d=support/runtime-lib/$$r; \
 	mkdir -p $(DIST_STAGE)/xcc-$(1)-$(VERSION)/lib/xc/runtime-lib/$$r; \
 	$(CP) $$d/libRuntime.* $(DIST_STAGE)/xcc-$(1)-$(VERSION)/lib/xc/runtime-lib/$$r/ || exit 1; \
-	$(CP) $$d/libRuntimeSupport.* $(DIST_STAGE)/xcc-$(1)-$(VERSION)/lib/xc/runtime-lib/$$r/ || exit 1; done
+	$(CP) $$d/libRuntimeSupport.* $(DIST_STAGE)/xcc-$(1)-$(VERSION)/lib/xc/runtime-lib/$$r/ || exit 1; \
+	$(CP) $$d/libXcParser.* $(DIST_STAGE)/xcc-$(1)-$(VERSION)/lib/xc/runtime-lib/$$r/ || exit 1; done
 @# The GPLv3 text travels with the binaries. The runtime exception,
 @# lib/xc/COPYING.RUNTIME, is already there via SUPPORT_SRCS.
 @$(CP) ../COPYING $(DIST_STAGE)/xcc-$(1)-$(VERSION)/COPYING
@@ -1654,13 +1674,13 @@ else echo "dist: win64 mingw pool missing at $(WIN64_POOL)"; exit 1; fi
 @mkdir -p $(DIST_DIR)
 endef
 
-$(OSX_ARCHIVE): $(SHIP_OSX) $(RUNTIME_LIB_FILES)
+$(OSX_ARCHIVE): $(SHIP_OSX) $(RUNTIME_LIB_FILES) $(XCPARSER_LIB_FILES)
 	$(call STAGE_DIST,osx,,,$(SHIP_OSX),$(OBJC_BUILT_OSX))
 	@rm -f $@
 	tar -cjf $@ -C $(DIST_STAGE) xcc-osx-$(VERSION)
 	@echo "dist -> $@"
 
-$(LINUX_ARCHIVE): $(SHIP_LINUX) $(RUNTIME_LIB_FILES)
+$(LINUX_ARCHIVE): $(SHIP_LINUX) $(RUNTIME_LIB_FILES) $(XCPARSER_LIB_FILES)
 	$(call STAGE_DIST,linux,,/opt/homebrew/opt/llvm/bin/llvm-strip,$(SHIP_LINUX),$(LINUX_BINS))
 	@rm -f $@
 	tar -cjf $@ -C $(DIST_STAGE) xcc-linux-$(VERSION)
@@ -1679,7 +1699,7 @@ SHIP_LINUXA64 = $(XCC_XC_LINUXA64_BIN) $(XCC_SIGN_XC_LINUXA64_BIN) $(XCC_AS_XC_L
                 $(LINUXA64_SIM_BINS)
 LINUXA64_ARCHIVE = $(DIST_DIR)/xcc-linux-arm64-$(VERSION).tar.bz2
 
-$(XCC_XC_LINUXA64_BIN): $(XCC_XC2_BIN) $(XCC_XC_SRC) $(wildcard selfhost/*/*.xc) \
+$(XCC_XC_LINUXA64_BIN): $(XCC_XC2_BIN) $(XCC_XC_SRC) $(wildcard selfhost/*/*.xc) $(wildcard selfhost/xcparser/internal/*.xc) \
                         $(wildcard support/generic/lib/*.xc) $(CRYPTO_LIB_SRCS) $(wildcard support/arm64/lib/*.xc)
 	@echo "  xc   building the production compiler for arm64 linux (split)"
 	@mkdir -p $(dir $@) build
@@ -1716,13 +1736,13 @@ bin/linux-arm64/xcc-sim-68k: src/xst/sim68k.c VERSION $(XCC_XC2_BIN)
 	@$(XCC_XC2_BIN) -q -O2 --par-style=cpu -A arm64-linux -H . $(VERSION_DEF) -o $@ $< -Wno-unknown-escape-sequence 2>&1 | grep -v warning || true
 	@test -x $@
 
-$(LINUXA64_ARCHIVE): $(SHIP_LINUXA64) $(RUNTIME_LIB_FILES)
+$(LINUXA64_ARCHIVE): $(SHIP_LINUXA64) $(RUNTIME_LIB_FILES) $(XCPARSER_LIB_FILES)
 	$(call STAGE_DIST,linux-arm64,,/opt/homebrew/opt/llvm/bin/llvm-strip,$(SHIP_LINUXA64),)
 	@rm -f $@
 	tar -cjf $@ -C $(DIST_STAGE) xcc-linux-arm64-$(VERSION)
 	@echo "dist -> $@"
 
-$(WIN64_ARCHIVE): $(SHIP_WIN64) $(RUNTIME_LIB_FILES)
+$(WIN64_ARCHIVE): $(SHIP_WIN64) $(RUNTIME_LIB_FILES) $(XCPARSER_LIB_FILES)
 	$(call STAGE_DIST,win64,.exe,/opt/homebrew/opt/llvm/bin/llvm-strip,$(SHIP_WIN64),$(WIN64_BINS))
 	@rm -f $@
 	cd $(DIST_STAGE) && zip -qr $(abspath $@) xcc-win64-$(VERSION)

@@ -15,6 +15,9 @@
 // analyser filled in (Node.setTy / setSym / …). The splice is done by index
 // rather than by every case knowing about it, so the ~40 emit branches below
 // are byte-for-byte the parser dump they always were.
+//
+// Also part of libXcParser: GPLv3 with the GCC Runtime Library Exception,
+// version 3.1 (compiler/support/COPYING.RUNTIME). See LICENSING.md.
 
 #import "Foundation.xc"
 #import <Node>

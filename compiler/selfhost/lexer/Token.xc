@@ -18,6 +18,9 @@
 //     that here means porting the encoder, which is its own task. The token
 //     stream comparison does not depend on it — the oracle dumps the raw text
 //     for float literals too.
+//
+// Also part of libXcParser: GPLv3 with the GCC Runtime Library Exception,
+// version 3.1 (compiler/support/COPYING.RUNTIME). See LICENSING.md.
 
 #import "Foundation.xc"
 #import <TokenType>

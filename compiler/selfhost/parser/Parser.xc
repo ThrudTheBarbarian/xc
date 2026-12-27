@@ -29,6 +29,9 @@
 //   * placement qualifiers are recorded verbatim in the order written;
 //   * a `use` promotion, `#import` handling and library metadata are the
 //     preprocessor's business and never reach here.
+//
+// Also part of libXcParser: GPLv3 with the GCC Runtime Library Exception,
+// version 3.1 (compiler/support/COPYING.RUNTIME). See LICENSING.md.
 
 #import "Foundation.xc"
 #import <TokenType>

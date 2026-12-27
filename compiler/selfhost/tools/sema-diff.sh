@@ -34,7 +34,7 @@ trap 'rm -rf "$TMP"' EXIT
 INCS=(-I ../frameworks/crypto/lib -I support/generic/lib -I support/$XC_HOST_ARCH/lib -I support/xt6502/lib
       -I support/arm9/lib -I support/atarist/lib -I support/x86_64/lib
       -I support/win64/lib -I support/win64/selfhost-iface -I support/6502/lib
-      -I selfhost/lexer -I selfhost/codegen -I selfhost/asm -I selfhost/link -I selfhost/driver -I selfhost/defs -I selfhost/preproc -I selfhost/parser -I selfhost/sema
+      -I selfhost/lexer -I selfhost/codegen -I selfhost/asm -I selfhost/link -I selfhost/driver -I selfhost/xcparser -I selfhost/xcparser/internal -I selfhost/defs -I selfhost/preproc -I selfhost/parser -I selfhost/sema
       -I selfhost/ir -I selfhost/defs -I selfhost/opt)
 # Every compiler source directory is here: the sources import each other as
 # `#import <Name>` (one object per source file), which needs them all on the
@@ -48,7 +48,7 @@ if [ ! -x "$XTC" ] || [ ! -x "$FE" ]; then
 fi
 
 echo "building xtsema (xtc → native arm64)…"
-if ! "${XC_TOOL_XCC:-$XTC}" --par-style=cpu -H . -q -A $XC_HOST_ARCH -I selfhost/lexer -I selfhost/ir -I selfhost/opt -I selfhost/codegen -I selfhost/asm -I selfhost/link -I selfhost/driver -I selfhost/defs -I selfhost/preproc -I selfhost/parser -I selfhost/sema \
+if ! "${XC_TOOL_XCC:-$XTC}" --par-style=cpu -H . -q -A $XC_HOST_ARCH -I selfhost/lexer -I selfhost/ir -I selfhost/opt -I selfhost/codegen -I selfhost/asm -I selfhost/link -I selfhost/driver -I selfhost/xcparser -I selfhost/xcparser/internal -I selfhost/defs -I selfhost/preproc -I selfhost/parser -I selfhost/sema \
         selfhost/tools/xtsema.xc -o "$TMP/xtsema" 2>"$TMP/build.err"; then
     echo "sema-diff: xtsema failed to build" >&2
     cat "$TMP/build.err" >&2

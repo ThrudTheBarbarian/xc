@@ -18,6 +18,9 @@
 // callee names, type spellings; `op` covers operator spellings; `num` covers
 // literal integers and character codes; `flags` covers the boolean qualifiers
 // (static / varargs / throws / …), one bit each.
+//
+// Also part of libXcParser: GPLv3 with the GCC Runtime Library Exception,
+// version 3.1 (compiler/support/COPYING.RUNTIME). See LICENSING.md.
 
 #import "Foundation.xc"
 #import <FileTable>

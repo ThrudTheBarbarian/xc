@@ -24,6 +24,9 @@
 // digits go into a BigNat, the power of ten goes into another, the division is
 // done bit by bit, and the significand is carried out as integer bits rather
 // than as a double — see _convert.
+//
+// Also part of libXcParser: GPLv3 with the GCC Runtime Library Exception,
+// version 3.1 (compiler/support/COPYING.RUNTIME). See LICENSING.md.
 
 #import "Foundation.xc"
 #import <BigNat>

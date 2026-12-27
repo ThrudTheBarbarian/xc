@@ -15,6 +15,9 @@
 // obvious "widest wins": a pointer plus an integer stays a POINTER (collapsing
 // it to a scalar by byte width lost the pointee and mis-sized the deref), and
 // signedness is decided across BOTH operands before the width is applied.
+//
+// Also part of libXcParser: GPLv3 with the GCC Runtime Library Exception,
+// version 3.1 (compiler/support/COPYING.RUNTIME). See LICENSING.md.
 
 #import "Foundation.xc"
 #import <FloatEncoding>

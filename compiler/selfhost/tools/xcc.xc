@@ -10031,6 +10031,8 @@ void usage(void)
     Stdio.printf("  -a, --assemble-only        The same as -S\n");
     Stdio.printf("  --emit-asm-from-ir         The same as -S (an older name)\n");
     Stdio.printf("  -E, --preprocessed <path>  Also write the preprocessed source to <path>\n");
+    Stdio.printf("  --emit-ast                 Write the source file's syntax tree (JSON) to -o,\n");
+    Stdio.printf("                             or to stdout with no -o, and stop\n");
     Stdio.printf("  --emit-iface               Write the module interface (JSON) to -o, or to\n");
     Stdio.printf("                             stdout with no -o, and stop\n");
     Stdio.printf("  --emit-lib                 Build a shared library, with its interface\n");
@@ -10038,6 +10040,8 @@ void usage(void)
     Stdio.printf("  --emit-python              Build a shared library, as --emit-lib does, and a\n");
     Stdio.printf("                             Python module beside it that calls its extern\n");
     Stdio.printf("                             definitions through ctypes\n");
+    Stdio.printf("  --private <dir>            With --emit-lib: declarations in files under <dir>\n");
+    Stdio.printf("                             stay the library's own unless its API names them\n");
     Stdio.printf("  --emit-runtime             Build the target's libRuntime from its root file\n");
     Stdio.printf("  --emit-runtime-support     Build the target's libRuntimeSupport (the runtime\n");
     Stdio.printf("                             with its standard library), which C and C++\n");
@@ -11422,6 +11426,7 @@ enum DriverOptionId = {
     doptBundleLib,
     doptRotateFrom,
     doptBundleKey,
+    doptPrivate,
     doptPublisher,
     doptPublisherDomain,
     doptEmitRuntime,
@@ -11437,6 +11442,7 @@ enum DriverOptionId = {
     doptSignEntitlements,
     doptCompileOnly,
     doptEmitIface,
+    doptEmitAst,
     doptPreprocessed,
     doptEmitIR,
     doptEmitIROpt,
@@ -11566,6 +11572,7 @@ Array* driverOptions(void)
     driverOption((u32)doptBundleLib, (u32)doptkExactValue, "--bundle-lib", (u32)0);
     driverOption((u32)doptRotateFrom, (u32)doptkExactValue, "--rotate-from", (u32)0);
     driverOption((u32)doptBundleKey, (u32)doptkExactValue, "--bundle-key", (u32)0);
+    driverOption((u32)doptPrivate, (u32)doptkExactValue, "--private", (u32)0);
     driverOption((u32)doptPublisher, (u32)doptkExactValue, "--publisher", (u32)0);
     driverOption((u32)doptPublisherDomain, (u32)doptkExactValue, "--publisher-domain", (u32)0);
     driverOption((u32)doptEmitRuntime, (u32)doptkExact, "--emit-runtime", (u32)0);
@@ -11581,6 +11588,7 @@ Array* driverOptions(void)
     driverOption((u32)doptSignEntitlements, (u32)doptkExactValue, "--sign-entitlements", (u32)0);
     driverOption((u32)doptCompileOnly, (u32)doptkExact, "-c", (u32)0);
     driverOption((u32)doptEmitIface, (u32)doptkExact, "--emit-iface", (u32)0);
+    driverOption((u32)doptEmitAst, (u32)doptkExact, "--emit-ast", (u32)0);
     driverOption((u32)doptPreprocessed, (u32)doptkExactValue, "-E --preprocessed", (u32)0);
     driverOption((u32)doptEmitIR, (u32)doptkExact, "--emit-ir", (u32)0);
     driverOption((u32)doptEmitIROpt, (u32)doptkExact, "--emit-ir-opt", (u32)0);
@@ -12010,6 +12018,13 @@ u32 applyOption(DriverOptions* d, u32 id, String* a, u32 i, u32 argc)
     if (id == (u32)doptBundleKey) {
         d._bundleKey = Process.argument(i + (u32)1); return (u32)2;
     }
+    // --private <dir>: a library's declarations from files under <dir> are
+    // its own business, as the standard-library files it uses privately are
+    // (#1674): a client sees one only when the library's API names it.
+    if (id == (u32)doptPrivate) {
+        d.fe().privateDirs().add((Object*)Process.argument(i + (u32)1));
+        return (u32)2;
+    }
     if (id == (u32)doptPublisher) {
         d._publisher = Process.argument(i + (u32)1); return (u32)2;
     }
@@ -12090,6 +12105,8 @@ u32 applyOption(DriverOptions* d, u32 id, String* a, u32 i, u32 argc)
         o.setEmitIface(true);
         return (u32)1;
     }
+    // The root file's syntax tree as JSON (libXcParser's form), and stop.
+    if (id == (u32)doptEmitAst) { o.setEmitAst(true); return (u32)1; }
     // ── output modes and diagnostics ─────────────────────────────
     //
     // -E <path>: the preprocessed source, written as the compile goes on.

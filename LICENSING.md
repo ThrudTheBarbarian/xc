@@ -7,6 +7,8 @@ Short version:
   including for commercial and closed-source work.
 - **UXKit is LGPLv3.** Build a closed application on it if you like; if you
   change UXKit itself, share that.
+- **libXcParser, xcc's parser as a library, carries the same exception.**
+  Build a tool on it, open or closed; changes to the parser stay GPL.
 - **The Crypto framework is MIT.** Ship it in anything, open or closed, and
   audit or reuse its code without conditions.
 
@@ -45,6 +47,22 @@ if you want.** The exception is what keeps the compiler's GPL out of your work.
 
 It does not let you take the *library sources* into a proprietary project.
 Using them as the compiler links them is free; forking them is GPL.
+
+## libXcParser — the same exception
+
+libXcParser is xcc's own lexer, preprocessor and parser as a library, for tools
+written in xc. Its files are GPLv3 **plus the GCC Runtime Library Exception**, as
+the standard library is, and each says so at its top:
+
+- `compiler/selfhost/xcparser/` (the library's API and its internal helpers)
+- `compiler/selfhost/lexer/`, `compiler/selfhost/preproc/` and
+  `compiler/selfhost/parser/`
+- `compiler/selfhost/defs/TokenTypeDefs.xc`, `compiler/selfhost/defs/NodeDefs.xc`
+  and `compiler/selfhost/sema/Types.xc`
+
+So a program that links libXcParser is yours to license as you like, as a program
+xcc compiles is. Changes to those files, in the library or in the compiler, are
+under GPLv3.
 
 ## UXKit — LGPLv3
 

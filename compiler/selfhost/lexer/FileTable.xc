@@ -14,6 +14,9 @@
 //
 // Index 0 is "unknown", so a node nothing stamped degrades to no position
 // rather than to the first file that happened to be interned.
+//
+// Also part of libXcParser: GPLv3 with the GCC Runtime Library Exception,
+// version 3.1 (compiler/support/COPYING.RUNTIME). See LICENSING.md.
 #import "Foundation.xc"
 
 class FileTable

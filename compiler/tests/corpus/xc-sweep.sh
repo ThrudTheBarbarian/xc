@@ -209,7 +209,7 @@ echo "building the xc driver (selfhost/tools/xcc.xc → $XC_DRIVER_ARCH)…"
     -I ../frameworks/crypto/lib -I support/generic/lib -I "$XC_DRIVER_LIB" \
     -I selfhost/lexer -I selfhost/defs -I selfhost/preproc -I selfhost/parser -I selfhost/sema \
     -I selfhost/ir -I selfhost/defs -I selfhost/opt -I selfhost/codegen -I selfhost/asm \
-    -I selfhost/link -I selfhost/defs -I selfhost/driver > "$WORK/build.log" 2>&1
+    -I selfhost/link -I selfhost/defs -I selfhost/driver -I selfhost/xcparser -I selfhost/xcparser/internal > "$WORK/build.log" 2>&1
 fi
 if [ ! -x "$WORK/xcc-xc" ]; then
     echo "--- xc corpus sweep: BROKEN (the xc driver did not build)"

@@ -227,6 +227,8 @@ cover --emit-iface
 same "--emit-iface"         $A --emit-iface -o @OUT@.json hello.xc
 cover --emit-lib
 same "--emit-lib (arm64)"   $A --emit-lib -o @OUT@.dylib ret.xc
+cover --private
+same "--private (arm64)"    $A --emit-lib --private . -o @OUT@.dylib ret.xc
 # libRuntime (2026-11-03): the library itself, and a program that compiles
 # the runtime in rather than linking the tree's.
 cover --emit-runtime --no-runtime-lib

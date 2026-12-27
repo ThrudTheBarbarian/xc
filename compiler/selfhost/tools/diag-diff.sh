@@ -37,7 +37,7 @@ echo "building the xc driver (selfhost/tools/xcc.xc → native arm64)…"
     -I ../frameworks/crypto/lib -I support/generic/lib -I support/$XC_HOST_ARCH/lib \
     -I selfhost/lexer -I selfhost/defs -I selfhost/preproc -I selfhost/parser -I selfhost/sema \
     -I selfhost/ir -I selfhost/defs -I selfhost/opt -I selfhost/codegen -I selfhost/asm \
-    -I selfhost/link -I selfhost/driver -I selfhost/defs > "$WORK/build.log" 2>&1
+    -I selfhost/link -I selfhost/driver -I selfhost/xcparser -I selfhost/xcparser/internal -I selfhost/defs > "$WORK/build.log" 2>&1
 if [ ! -x "$WORK/xcc-xc" ]; then
     echo "--- diag-diff: BROKEN (the xc driver did not build)"
     sed 's/^/    /' "$WORK/build.log" | head -25

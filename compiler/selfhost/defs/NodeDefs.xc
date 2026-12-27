@@ -1,5 +1,8 @@
 // NodeDefs.xc — the constants of Node.xc.xc, apart from its code so a file
 // compiled against its interface (the split build) can still see them.
+//
+// Also part of libXcParser: GPLv3 with the GCC Runtime Library Exception,
+// version 3.1 (compiler/support/COPYING.RUNTIME). See LICENSING.md.
 #define NF_STATIC $0001
 #define NF_VARARGS $0002
 #define NF_THROWS $0004

@@ -19,6 +19,9 @@
 // no signs, no printing. `divBits` IS the division, and it is the restoring
 // binary kind: 60 rounds of compare / subtract / halve, which is fast enough at
 // a few hundred float literals per compile and short enough to read.
+//
+// Also part of libXcParser: GPLv3 with the GCC Runtime Library Exception,
+// version 3.1 (compiler/support/COPYING.RUNTIME). See LICENSING.md.
 
 #import "Foundation.xc"
 

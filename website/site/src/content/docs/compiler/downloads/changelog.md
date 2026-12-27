@@ -307,6 +307,23 @@ Everything since 1.1.
   CUDA, Vulkan and WebGPU. `auto` places a chain as one unit, by its first
   block, timing the whole chain on each device, so a chain that loses as a
   whole runs on the CPU. `-fno-par-chain` turns chains off.
+- **libXcParser** (#1728): xcc's own lexer, preprocessor and parser as a
+  library, for tools written in xc. `#import <XcParser>`, then
+  `XcParser.parse(text, fileName)` gives a tree of `XcNode`s with stable kind
+  names (`if`, `call`, `method-call`, …), named slots (`cond`, `then`, `body`)
+  and children, positions and diagnostics; `tokenize` gives the tokens and
+  `preprocess` works out `#define`s and `#if`s, taking each `#import`'s text
+  from the caller. It reads no file. It ships beside libRuntime for each
+  target, under the same runtime exception as the standard library, and a
+  program that imports it may have classes named `Node` or `Token` of its
+  own. See [XcParser](/compiler/api/xcparser/).
+- **`xcc --emit-ast`** (#1728) writes a source file's syntax tree as JSON, in
+  libXcParser's form, and stops.
+- **`--private <dir>`** (#1728), with `--emit-lib`: the declarations in a
+  library's files under `<dir>` stay out of its clients' scope unless its API
+  names them, as the standard-library files a library uses privately do. A
+  client may declare classes of the same names; naming the library's is
+  "Unknown type 'Token': Token is private to libPvLib".
 
 ## Version 1.1 — C in the browser, constant-time code, pointers into arrays of instances, and a checked library ABI
 

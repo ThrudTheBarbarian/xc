@@ -1,0 +1,77 @@
+own 7 9
+ok=1
+program @1:1
+  function name=f type=i32 @1:1
+    body: block @2:1
+      variable name=x type=i32[2] @3:5
+        init: array @3:17
+          int 1 @3:17
+          int 2 @3:20
+      if @4:5
+        cond: binary op=> @4:11
+          left: identifier name=a @4:9
+          right: int 1 @4:13
+        then: block @4:16
+          expression @4:18
+            value: assign op=+= @4:20
+              value: int 2 @4:23
+              target: identifier name=a @4:18
+        else: expression @4:33
+          value: postfix op=-- @4:36
+            operand: identifier name=a @4:33
+      for @5:5
+        cond: binary op=< @5:23
+          left: identifier name=i @5:21
+          right: int 2 @5:25
+        init: variable name=i type=i32 @5:14
+          init: int 0 @5:18
+        step: postfix op=++ @5:31
+          operand: identifier name=i @5:28
+        body: expression @5:33
+          value: assign op== @5:35
+            value: binary op=+ @5:39
+              left: identifier name=a @5:37
+              right: subscript @5:42
+                receiver: identifier name=x @5:41
+                index: identifier name=i @5:43
+            target: identifier name=a @5:33
+      variable name=s type=String* @6:5
+        init: method-call name=withCString @6:35
+          receiver: identifier name=String @6:17
+          string text=hi @6:36
+      expression @7:5
+        value: assign op== @7:7
+          value: nil @7:9
+          target: identifier name=s @7:5
+      return @8:5
+        value: ternary @8:20
+          cond: binary op=> @8:14
+            left: identifier name=b @8:12
+            right: float 1.5 @8:16
+          then: unary op=- @8:22
+            operand: identifier name=a @8:23
+          else: call name=f @8:27
+            identifier name=a @8:29
+            identifier name=b @8:32
+    parameter name=a type=i32 @1:11
+    parameter name=b type=double @1:18
+tok identifier 'x' @1:1
+tok = '=' @1:3
+tok int '3' @1:5
+tok + '+' @1:7
+tok float '4.5' @1:9
+tok ; ';' @1:12
+bad ok=0
+  error 1:26 Unexpected token ';' in expression
+  error 1:28 Expected ';' but found '}'
+pp ok=0
+  error 4:1 #import of 'Two.xc' needs an import resolver here
+pw ok=1 text:
+#line 1 "p.xc"
+#line 1 "Two.xc"
+#line 2 "Two.xc"
+i32 two(void) { return 2; }
+
+#line 2 "p.xc"
+i32 z = 2;
+

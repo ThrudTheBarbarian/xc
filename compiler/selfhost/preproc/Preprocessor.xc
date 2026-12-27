@@ -30,6 +30,9 @@
 //     runs with no library paths, so both sides agree.
 //   * the case-sensitive existence check needs a directory listing, so it uses
 //     the host primitive `_xt_file_exists_exact` (Files.existsExact).
+//
+// Also part of libXcParser: GPLv3 with the GCC Runtime Library Exception,
+// version 3.1 (compiler/support/COPYING.RUNTIME). See LICENSING.md.
 
 #import "Foundation.xc"
 #import "Files.xc"
@@ -135,6 +138,10 @@ class IfFrame
     Array* _pendingStd;   // of String@ — a newly named library's stdImports, to import
     bool _pendingRuntime; // …and the target's libRuntime first: the library's state is bound to it (#1649)
     callback _stdStateOf String*(String* lib);   // a library's `stdState`, or null
+    // Sandboxed (libXcParser's preprocess, #1728): no file is read. An import
+    // is the text `_resolver` gives for its name, or an error without one.
+    bool _sandboxed;
+    callback _resolver String*(String* name, String* from);
     // libRuntime (owner, 2026-11-03): the standard-library files the runtime
     // library is made of (support/generic/lib/Runtime.list). Building it, they
     // are this module's own, exported, not ambient; a client that imported a
@@ -200,6 +207,8 @@ class IfFrame
         _pendingStd = new Array();
         _pendingRuntime = false;
         _stdStateOf = (callback String*(String* lib))0;
+        _sandboxed = false;
+        _resolver = (callback String*(String* name, String* from))0;
         _stdImportsOf = (callback Array*(String* lib))0;
         _runtimeMembers = new Set();
         _runtimeFiles = new Set();
@@ -770,6 +779,14 @@ class IfFrame
         {
         for (u32 i = (u32)0; names != (Array*)0 && i < names.count(); i = i + (u32)1)
             _carried.add((Hashable*)names.get(i));
+        }
+
+    // No file access (#1728): an import goes to `r` (0: every import is an
+    // error). The compiler never sets it.
+    void setSandboxed(callback r String*(String* name, String* from))
+        {
+        _sandboxed = true;
+        _resolver = r;
         }
 
     void setStdStateReader(callback f String*(String* lib))
@@ -2523,6 +2540,33 @@ class IfFrame
         else
             {
             _error(Preprocessor.positioned(filename, line, String.withCString("Malformed #include/#import directive")));
+            return;
+            }
+
+        // Sandboxed: the resolver's text, or an error; no search, no file.
+        if (_sandboxed)
+            {
+            callback rs String*(String* name, String* from) = _resolver;
+            if (!rs)
+                {
+                _error(Preprocessor.positioned(filename, line,
+                       String.withFormat("#import of '%s' needs an import resolver here", target.cString())));
+                return;
+                }
+            String* key = String.withCString("<import>/");
+            key.append(target);
+            if (onceOnly && _imported.contains((Hashable*)key))
+                return;
+            String* text = rs(target, filename);
+            if (text == (String*)0)
+                {
+                _error(Preprocessor.positioned(filename, line,
+                       String.withFormat("Cannot find include file '%s'", target.cString())));
+                return;
+                }
+            if (onceOnly)
+                _imported.add((Hashable*)key);
+            output.append(preprocessSource(text, target));
             return;
             }
 

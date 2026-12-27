@@ -41,6 +41,7 @@
 @property(nonatomic, readwrite) BOOL emitIface;
 @property(nonatomic, readwrite) NSArray<NSString*>* withLibs;
 @property(nonatomic, readwrite, nullable) NSString* libName;
+@property(nonatomic, readwrite) NSArray<NSString*>* privateDirs;
 @property(nonatomic, readwrite, nullable) NSArray<NSString*>* manifestAttrs;
 @property(nonatomic, readwrite, nullable) NSArray<NSString*>* manifestFragments;
 @property(nonatomic, readwrite, nullable) NSArray<NSString*>* usesPermissions;
@@ -1168,6 +1169,15 @@ static NSString* sExecutablePath = nil;
             {
             opts.libName = [NSString stringWithUTF8String:argv[++i]];
             }
+        else if ([arg isEqualToString:@"--private"] && i + 1 < argc)
+            {
+            // As the port: absolute and standardized, so a file's own path
+            // compares by prefix.
+            NSString* d = [NSString stringWithUTF8String:argv[++i]];
+            if (!d.isAbsolutePath)
+                d = [[[NSFileManager defaultManager] currentDirectoryPath] stringByAppendingPathComponent:d];
+            opts.privateDirs = [(opts.privateDirs ?: @[]) arrayByAddingObject:d.stringByStandardizingPath];
+            }
         else if ([arg isEqualToString:@"--manifest-attr"] && i + 1 < argc)
             {
             // Repeatable: name=value for the APK manifest's <application>.
@@ -2165,6 +2175,8 @@ static NSString* sExecutablePath = nil;
             "                             exports, which is what `#import <Lib>`\n"
             "                             type-checks a client against. -fpic is\n"
             "                             implied.\n"
+            "  --private <dir>            With --emit-lib: declarations in files under <dir>\n"
+            "                             stay the library's own unless its API names them\n"
             "  --emit-runtime             Build the target's libRuntime from its root file\n"
             "  --no-runtime-lib           Compile the runtime in as source, not linking the\n"
             "                             target's prebuilt libRuntime\n"

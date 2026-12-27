@@ -29,6 +29,7 @@
 #import "NodeDefs.xc"
 #import <Parser>
 #import <AstDump>
+#import <XcParser>   // --emit-ast (#1728)
 #import <Mangle>
 #import <Iface>
 #import <IfaceWrite>
@@ -104,6 +105,7 @@ class FeOptions
     u32 _packRoutines;
     u32 _goalDefault;    // -fgoal=: the unit's default goal (0 built-in, 1 speed, 2 accuracy); a #goal overrides it
     bool _emitIface;   // compute the module interface (--emit-lib, -c, --emit-iface)
+    bool _emitAst;     // --emit-ast: the root file's tree as JSON, and stop (#1728)
     // …and, SEPARATELY, whether this is a LIBRARY build. The two used to be one
     // flag, so `--emit-iface` — which only asks what the source declares —
     // silently switched the slot numbering into library mode and reported a
@@ -125,6 +127,7 @@ class FeOptions
     String* _pendingRuntimeDef;
     bool _runtimeAllStd;        // building libRuntimeSupport (#278)
     Array* _preProvided;        // std files a library provides, skipped from the start (#1695)
+    Array* _privateDirs;        // --private: a library's files whose declarations its clients do not see (#1728)
     Map* _takenStd;             // …of which, taken from a library's copy, library file name -> Array@ of files (#1762)
     Array* _preCarried;         // …and those one carries as source, never this library's own
     bool _noPlatformPrelude;    // ...and a C program's stub that takes it
@@ -158,6 +161,7 @@ class FeOptions
         _callSites = new Map();
         _ppOut = (String*)0;
         _emitIface = false;
+        _emitAst = false;
         _libraryBuild = false;
         _runtimeMembers = (Array*)0;
         _runtimeLibDir = (String*)0;
@@ -166,6 +170,7 @@ class FeOptions
         _pendingRuntimeDef = (String*)0;
         _runtimeAllStd = false;
         _preProvided = new Array();
+        _privateDirs = new Array();
         _takenStd = new Map();
         _preCarried = new Array();
         _noPlatformPrelude = false;
@@ -334,6 +339,8 @@ class FeOptions
                 return true;
         return false;
         }
+    bool emitAst(void) { return _emitAst; }
+    void setEmitAst(bool b) { _emitAst = b; }
     bool emitIface(void)
         {
         return _emitIface;
@@ -451,6 +458,14 @@ class FeOptions
     Array* preProvided(void)
         {
         return _preProvided;
+        }
+    // --private <dir>, as given: a library's declarations from
+    // files under them are private, as those of the standard-library files it
+    // uses privately are (#1674): its interface lists them in `stdDecls` with
+    // the file `<private>`, which no client can import (#1728).
+    Array* privateDirs(void)
+        {
+        return _privateDirs;
         }
     // …and of those, the files taken from a library's copy because this
     // unit's declare otherwise: library file name -> the files (#1762).
@@ -1189,7 +1204,7 @@ class FeOptions
         // Loops become blocks only where a block has threads to run on: the
         // arm64, x86-64, win64 and wasm32 back ends (xt6502, the Atari and
         // arm9 run a block serially). As the reference.
-        parser.setParAuto(o.parAuto() && layoutRow(o).threads());
+        parser.setParAuto(o.parAuto() && layoutRow(o).threads() && !o.emitAst());
         parser.setParDeviceDefault(o.parDeviceDefault());
         parser.setParNoFuse(o.noParFuse());
         parser.setParNoChain(o.noParChain());
@@ -1498,6 +1513,32 @@ class FeOptions
         // kernels, TensorStorage.xc, Memory.xc): start again with it.
         if (wantsAnotherPass(parser, program, o))
             return Frontend.lowerUnit(o);
+        // --emit-ast: this parse, as libXcParser presents it, of the
+        // declarations from the root file, as JSON; then stop. The parser is
+        // the compile's own (with the types, typedefs and operators of every
+        // linked library), so the tree is the one a compile would see.
+        if (o.emitAst())
+            {
+            Array* dt = new Array();
+            dt.addAll(parser.errors());
+            dt.addAll(parser.warnings());
+            XcParse* xp = XcParse._from((Object*)program, dt);
+            String* js = xp.json(o.input());
+            String* out = o.output();
+            if (out != (String*)0 && !out.equals(String.withCString("-")))
+                {
+                if (!Files.writeText(out, js))
+                    {
+                    Stdio.printf("xcc: error: cannot write '%s'\n", out.cString());
+                    driverExit((i32)1);
+                    return (IRModule*)0;
+                    }
+                }
+            else
+                Stdio.printf("%s", js.cString());
+            driverExit(xp.ok() ? (i32)0 : (i32)1);
+            return (IRModule*)0;
+            }
         // A PARSE ERROR MUST FAIL THE BUILD. The parser collected these all
         // along and nothing ever read them, so the shipped compiler took
         // `i32 x = ;`, said nothing, exited 0 and wrote a runnable binary —
@@ -2459,8 +2500,8 @@ class FeOptions
             // …and which of its declarations those files made, which its
             // clients see only when they import the file or reach the
             // declaration through one they see (#1674).
-            if (o.emitLib() && o.runtimeMembers() == (Array*)0 && pv.count() > (u32)0)
-                j = IfaceWrite.withStdDecls(j, stdDeclFiles(program, pp, true));
+            if (o.emitLib() && o.runtimeMembers() == (Array*)0 && (pv.count() > (u32)0 || o.privateDirs().count() > (u32)0))
+                j = IfaceWrite.withStdDecls(j, stdDeclFiles(program, pp, true, o.privateDirs()));
             if (o.runtimeMembers() != (Array*)0)
                 {
                 // …and the root file itself, which no #import named.
@@ -2482,7 +2523,7 @@ class FeOptions
                 // (#566): which file made each declaration, so a program sees
                 // those of the files it imports, as from source (#1674).
                 if (o.runtimeAllStd())
-                    j = IfaceWrite.withStdDecls(j, stdDeclFiles(program, pp, false));
+                    j = IfaceWrite.withStdDecls(j, stdDeclFiles(program, pp, false, new Array()));
                 // …and its files for plugin hosts and their plugins, with the
                 // classes they declare, whose slots only such a unit adopts (#1853).
                 if (sharedState != (String*)0)
@@ -4208,7 +4249,9 @@ String* stdStateHashOf(Array* names, Array* dirs)
 // functions out: they stay in every client's scope, as the compiler calls
 // some of them itself (parRegisterGlobals, from a C program's stub too),
 // and a program's own functions do not clash with them as its classes do.
-Map* stdDeclFiles(Node* program, Preprocessor* pp, bool withFunctions)
+// `privateDirs` (--private, #1728): a declaration from a file under one is
+// the library's own too, `<private>`.
+Map* stdDeclFiles(Node* program, Preprocessor* pp, bool withFunctions, Array* privateDirs)
 {
     Map* out = new Map();
     for (u32 i = (u32)0; program != (Node*)0 && i < program.kidCount(); i = i + (u32)1) {
@@ -4222,6 +4265,18 @@ Map* stdDeclFiles(Node* program, Preprocessor* pp, bool withFunctions)
         // files alike (memchr by Files.xc and Socket.xc): it stays in scope.
         if (k == (u16)nkFunctionDecl && (!withFunctions || !IfaceWrite.hasBody(d))) continue;
         String* f = pp.runtimeFileName(d.file());
+        // …or from a file under a --private directory (#1728).
+        if (f == (String*)0 && privateDirs.count() > (u32)0 && d.file() != (String*)0)
+            {
+            String* abs = Preprocessor.canonPath(Preprocessor.absPath(d.file()));
+            for (u32 p = (u32)0; p < privateDirs.count() && f == (String*)0; p = p + (u32)1)
+                {
+                String* pre = Preprocessor.canonPath(Preprocessor.absPath((String*)privateDirs.get(p)));
+                pre.appendCString("/");
+                if (abs.hasPrefix(pre))
+                    f = String.withCString("<private>");
+                }
+            }
         if (f != (String*)0 && out.get((Hashable*)d.name()) == (Object*)0)
             out.set((Hashable*)d.name(), (Object*)f);
     }

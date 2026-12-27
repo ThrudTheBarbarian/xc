@@ -1801,6 +1801,16 @@ class JsonVal
             u32 tab = v.byteIndexOf(String.withCString("\t"));
             String* file = v.substringBytes((u32)0, tab);
             String* out = String.withString(msg);
+            // A file the library was built with as private (--private): no
+            // import reaches it.
+            if (file.equals(String.withCString("<private>")))
+                {
+                out.appendCString(": ");
+                out.append(name);
+                out.appendCString(" is private to ");
+                out.append(v.substringFromByte(tab + (u32)1));
+                return out;
+                }
             out.appendCString(": ");
             out.append(name);
             out.appendCString(" is in ");

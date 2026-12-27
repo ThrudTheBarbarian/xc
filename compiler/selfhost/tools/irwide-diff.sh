@@ -34,7 +34,7 @@ INCS=(-I ../frameworks/crypto/lib -I support/generic/lib -I support/$XC_HOST_ARC
       -I support/arm9/lib -I support/atarist/lib -I support/x86_64/lib
       -I support/win64/lib -I support/win64/selfhost-iface -I support/6502/lib
       -I selfhost/lexer -I selfhost/codegen -I selfhost/asm -I selfhost/link -I selfhost/defs -I selfhost/preproc -I selfhost/parser -I selfhost/sema
-      -I selfhost/ir -I selfhost/opt -I selfhost/driver -I selfhost/defs)
+      -I selfhost/ir -I selfhost/opt -I selfhost/driver -I selfhost/xcparser -I selfhost/xcparser/internal -I selfhost/defs)
 # Every compiler source directory is here: the sources import each other as
 # `#import <Name>` (one object per source file), which needs them all on the
 # path. selfhost/asm and selfhost/codegen once both had Arm64.xc, M68k.xc and

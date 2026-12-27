@@ -142,7 +142,8 @@ static NSString* XTOriginTable(XTProgramNode* program)
 // A library's own declarations from the standard-library files it provides,
 // name -> file (#1674): its classes, protocols, functions, structs, typedefs
 // and enums, by the file each was declared in. As the port's stdDeclFiles.
-static NSDictionary<NSString*, NSString*>* XTStdDeclFiles(XTProgramNode* program, NSDictionary<NSString*, NSString*>* files)
+static NSDictionary<NSString*, NSString*>* XTStdDeclFiles(XTProgramNode* program, NSDictionary<NSString*, NSString*>* files,
+                                                          NSArray<NSString*>* privateDirs)
 {
     NSMutableDictionary* out = [NSMutableDictionary dictionary];
     NSString* cwd = [[NSFileManager defaultManager] currentDirectoryPath];
@@ -170,6 +171,12 @@ static NSDictionary<NSString*, NSString*>* XTStdDeclFiles(XTProgramNode* program
         if (!f) {
             NSString* abs = fn.isAbsolutePath ? fn : [cwd stringByAppendingPathComponent:fn];
             f = files[abs] ?: files[[abs stringByStandardizingPath]];
+        }
+        // …or from a file under a --private directory (#1728). As the port.
+        if (!f && privateDirs.count) {
+            NSString* abs = [(fn.isAbsolutePath ? fn : [cwd stringByAppendingPathComponent:fn]) stringByStandardizingPath];
+            for (NSString* p in privateDirs)
+                if ([abs hasPrefix:[p stringByAppendingString:@"/"]]) { f = @"<private>"; break; }
         }
         if (f && !out[name]) out[name] = f;
     }
@@ -927,9 +934,11 @@ int main(int argc, const char* argv[])
                 // …and which of its declarations those files made, which its
                 // clients see only when they import the file or reach the
                 // declaration through one they see (#1674).
-                if (json.length && opts.emitLib && !opts.runtimeMembersFile.length && driver.providedFiles.count)
+                if (json.length && opts.emitLib && !opts.runtimeMembersFile.length
+                    && (driver.providedFiles.count || opts.privateDirs.count))
                     json = [XTInterfaceSerializer json:json
-                                         withStdDecls:XTStdDeclFiles(driver.analyzedProgram, driver.runtimeFileNames ?: @{})];
+                                         withStdDecls:XTStdDeclFiles(driver.analyzedProgram, driver.runtimeFileNames ?: @{},
+                                                                     opts.privateDirs ?: @[])];
                 // libRuntime: what it provides, its root file included.
                 if (json.length && opts.runtimeMembersFile.length)
                     {

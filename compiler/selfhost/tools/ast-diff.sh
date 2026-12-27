@@ -30,7 +30,7 @@ trap 'rm -rf "$TMP"' EXIT
 INCS=(-I ../frameworks/crypto/lib -I support/generic/lib -I support/$XC_HOST_ARCH/lib -I support/xt6502/lib
       -I support/arm9/lib -I support/atarist/lib -I support/x86_64/lib
       -I support/win64/lib -I support/win64/selfhost-iface -I support/6502/lib
-      -I selfhost/lexer -I selfhost/opt -I selfhost/codegen -I selfhost/asm -I selfhost/link -I selfhost/driver -I selfhost/defs -I selfhost/preproc -I selfhost/parser
+      -I selfhost/lexer -I selfhost/opt -I selfhost/codegen -I selfhost/asm -I selfhost/link -I selfhost/driver -I selfhost/xcparser -I selfhost/xcparser/internal -I selfhost/defs -I selfhost/preproc -I selfhost/parser
       -I selfhost/sema -I selfhost/defs -I selfhost/ir)
 
 if [ ! -x "$XTC" ] || [ ! -x "$FE" ]; then
@@ -39,7 +39,7 @@ if [ ! -x "$XTC" ] || [ ! -x "$FE" ]; then
 fi
 
 echo "building xtast (xtc → native arm64)…"
-if ! "${XC_TOOL_XCC:-$XTC}" --par-style=cpu -H . -q -A $XC_HOST_ARCH -I selfhost/lexer -I selfhost/opt -I selfhost/codegen -I selfhost/asm -I selfhost/link -I selfhost/driver -I selfhost/defs -I selfhost/preproc -I selfhost/parser -I selfhost/sema \
+if ! "${XC_TOOL_XCC:-$XTC}" --par-style=cpu -H . -q -A $XC_HOST_ARCH -I selfhost/lexer -I selfhost/opt -I selfhost/codegen -I selfhost/asm -I selfhost/link -I selfhost/driver -I selfhost/xcparser -I selfhost/xcparser/internal -I selfhost/defs -I selfhost/preproc -I selfhost/parser -I selfhost/sema \
         selfhost/tools/xtast.xc -o "$TMP/xtast" 2>"$TMP/build.err"; then
     echo "ast-diff: xtast failed to build" >&2
     cat "$TMP/build.err" >&2

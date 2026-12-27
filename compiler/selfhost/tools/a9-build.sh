@@ -33,7 +33,7 @@ trap 'rm -rf "$W"' EXIT
 INCS=(-I ../frameworks/crypto/lib -I support/generic/lib -I support/arm9/lib)
 
 echo "building the ported tools…"
-"${XC_TOOL_XCC:-$BIN/xcc}" --par-style=cpu -O2 -A $XC_HOST_ARCH -H . -o "$W/xtfe"  selfhost/tools/xtfe.xc -I selfhost/driver -I selfhost/defs \
+"${XC_TOOL_XCC:-$BIN/xcc}" --par-style=cpu -O2 -A $XC_HOST_ARCH -H . -o "$W/xtfe"  selfhost/tools/xtfe.xc -I selfhost/driver -I selfhost/xcparser -I selfhost/xcparser/internal -I selfhost/defs \
     -I ../frameworks/crypto/lib -I support/generic/lib -I support/$XC_HOST_ARCH/lib -I support/xt6502/lib \
     -I selfhost/lexer -I selfhost/link -I selfhost/defs -I selfhost/preproc -I selfhost/parser -I selfhost/sema \
     -I selfhost/ir -I selfhost/defs -I selfhost/opt >/dev/null

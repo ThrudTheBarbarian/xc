@@ -208,6 +208,26 @@ This is about the files a library makes its own. The classes of the files libRun
 carries, of the prelude, and of `ParSoftFloat.xc` and `Url.xc` are in every client's
 scope: they are libRuntime's, or compiled into the client.
 
+### A library's own private files
+
+`--private <dir>` (with `--emit-lib`) treats the library's own files under `<dir>` the
+same way: their declarations stay out of a client's scope unless the library's API names
+them. A library whose API is `PvCount`, built over a directory of helper classes,
+
+```bash
+xcc --emit-lib -I pvpriv --private pvpriv -o libPvLib.dylib pvlib.xc
+```
+
+leaves its client free to declare its own `Token` and `Node`; a client that names the
+library's is told:
+
+```
+error: Unknown type 'Token': Token is private to libPvLib
+```
+
+A method that names a private class in its signature makes the class visible, as above:
+keep helpers whose signatures name them under a private directory too.
+
 ## A library's `#define`s
 
 A library's interface carries the `#define`s its own files make, object-like and

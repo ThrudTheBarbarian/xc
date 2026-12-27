@@ -5987,6 +5987,8 @@ static int dispatchIRPipeline(const char *argv0, XTCommandLineOptions *opts) {
     // the back end turns them into line tables, so both processes are told.
     if (opts.debugInfo) [feArgs addObject:@"-g"];
     if (opts.emitLib) [feArgs addObject:@"--emit-lib"];  // L2: write the .xtc.iface sidecar
+    for (NSString* d in opts.privateDirs ?: @[])         // a library's private files (#1728)
+        [feArgs addObjectsFromArray:@[ @"--private", d ]];
     // The class-layout id (#1572) comes from the library's FINAL name; the
     // front end writes to a temporary file. As XTCompilerDriver's libraryAbiId.
     if (opts.emitLib && opts.outputPath.length)

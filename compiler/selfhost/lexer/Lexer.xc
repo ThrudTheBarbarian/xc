@@ -29,6 +29,9 @@
 //
 // Character classification is CharacterSet — the class added for exactly this,
 // since a tokeniser is mostly character-class tests.
+//
+// Also part of libXcParser: GPLv3 with the GCC Runtime Library Exception,
+// version 3.1 (compiler/support/COPYING.RUNTIME). See LICENSING.md.
 
 #import "Foundation.xc"
 #import "CharacterSet.xc"

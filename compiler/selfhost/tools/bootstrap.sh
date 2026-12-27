@@ -49,7 +49,7 @@ sha() { if command -v sha256sum >/dev/null; then sha256sum "$1"; else shasum -a 
 INCS=(-I ../frameworks/crypto/lib -I support/generic/lib -I support/$ARCH/lib -I support/xt6502/lib
       -I selfhost/lexer -I selfhost/codegen -I selfhost/asm -I selfhost/link -I selfhost/defs -I selfhost/preproc -I selfhost/parser
       -I selfhost/sema -I selfhost/defs -I selfhost/ir -I selfhost/opt)
-SRC=(selfhost/tools/xtfe.xc -I selfhost/driver -I selfhost/defs)
+SRC=(selfhost/tools/xtfe.xc -I selfhost/driver -I selfhost/xcparser -I selfhost/xcparser/internal -I selfhost/defs)
 
 # Build the front end with the toolchain in $1: the executable as $2 and the
 # assembly it came from as $2.s.

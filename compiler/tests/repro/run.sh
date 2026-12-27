@@ -29,7 +29,7 @@ B="$W/build-copy-with-a-longer-path"
 H=$(pwd)
 INCS="-I $H/../frameworks/crypto/lib -I $H/support/generic/lib -I $H/support/$ARCHLIB/lib -I selfhost/lexer -I selfhost/defs -I selfhost/preproc
       -I selfhost/parser -I selfhost/sema -I selfhost/ir -I selfhost/opt -I selfhost/codegen -I selfhost/asm
-      -I selfhost/link -I selfhost/driver"
+      -I selfhost/link -I selfhost/driver -I selfhost/xcparser -I selfhost/xcparser/internal"
 t0=$(date +%s)
 for D in "$A" "$B"; do
     mkdir -p "$D/tests" "$D/out"

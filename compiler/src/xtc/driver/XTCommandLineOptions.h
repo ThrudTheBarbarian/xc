@@ -87,6 +87,10 @@ NS_ASSUME_NONNULL_BEGIN
 // libraries the system loads. Defaults to the payload, which is right for a
 // single-lib package and wrong for the driver's.
 @property(nonatomic, readonly, nullable) NSString* libName;
+// --private <dir> (repeatable), absolute and standardized: a library's
+// declarations from files under them are private, as those of the standard-
+// library files it uses privately are (#1674, #1728).
+@property(nonatomic, readonly) NSArray<NSString*>* privateDirs;
 // --manifest-attr name=value (repeatable): an attribute for the APK manifest's
 // <application> (label, debuggable, enableOnBackInvokedCallback, …), checked
 // and written by XTApkWriter (bug 616).
