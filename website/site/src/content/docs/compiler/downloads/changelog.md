@@ -73,6 +73,12 @@ Everything since 1.1.
   and exits with status 70, as an integer division by zero does. The limit is
   what a `u32` can count on 64-bit targets, 2 GB per buffer on 32-bit ones,
   and 64 KB less a little on the 6502.
+- **A large program's compile holds less memory** (#1989). The IR a program
+  is lowered to was kept alive, every function of it, through code
+  generation and assembly beside the copy those stages use, because a loop's
+  blocks refer to one another. It is now freed once it has been copied, and
+  the copy once its assembly text is made, which took a program of about
+  1,500 files from 17.3 GB to 16.6 GB at its peak.
 
 ### Added
 

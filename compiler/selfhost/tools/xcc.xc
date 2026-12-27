@@ -4062,6 +4062,12 @@ void emitX86_64(DriverOptions* d, IRModule* mod)
             Stdio.printf("xcc: %s: unsupported: %s\n", d.fe().input().cString(), list.cString());
             driverExit((i32)3); return;
         }
+        // From here only the text is read: the module's IR, and what the
+        // optimiser and the back end kept of it, go before the assembler
+        // starts, which held them all at once (#1989).
+        be = (X86_64*)0;
+        prof = (Opt*)0;
+        mod.releaseBodies();
     }
     if (d.keepAsm()) {
         if (!writeAsmOut(d, prog)) {
@@ -8498,6 +8504,12 @@ void xccMain(void)
     }
     // What a C file's stub module brought (CPath) is not in the text.
     parsed.setBaseNames(mod.baseNames());
+    // The lowered module is not read again, and dropping it does not free
+    // it: a branch's operand holds the block it goes to, so a loop's blocks
+    // hold one another. Its bodies are emptied here, or a large program
+    // carried every one of them through code generation and assembly
+    // beside the module parsed from them (#1989).
+    mod.releaseBodies();
     mod = parsed;
     // Stashed for `-c`, which keeps the module's IR beside the object so a
     // later link can re-run the inliner across module boundaries — the thing
