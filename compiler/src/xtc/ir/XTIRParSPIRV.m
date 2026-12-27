@@ -1342,6 +1342,16 @@ static char kSpv, kSf, kHelpers, kMember, kLocal, kLocalT, kDzVar, kDzHit, kDzTi
         {
         if (isVoid || !args.count)
             return NO;
+        // GLSL.std.450's Sin, Cos, Exp, Log and Pow take 16- and 32-bit floats
+        // only: on an f64 the module is invalid, and a driver may crash
+        // compiling it (#1994). The block stays on the CPU. As the port.
+        if (rt.kind == XTIRTypeKindF64 &&
+            [@[ @"sin", @"cos", @"exp", @"ln", @"log", @"pow" ] containsObject:spvBareName(callee)])
+            {
+            [self because:[NSString stringWithFormat:@"it calls %@ on f64 values, which a Vulkan GPU has only for "
+                                                     @"16- and 32-bit floats", spvShownName(callee)]];
+            return NO;
+            }
         uint32_t g = [self glslFor:callee type:rt];
         // An accuracy block's square root: correctly rounded in integer
         // arithmetic (ParSoftFloat.xc).

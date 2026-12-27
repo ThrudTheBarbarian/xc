@@ -770,6 +770,14 @@
         return (u32)0;
         }
 
+    // A maths function GLSL.std.450 has at 16 and 32 bits only (#1994).
+    final bool spvNo64Maths(String* callee)
+        {
+        String* m = self.ptxMathName(callee);
+        return m.equals(spvS("sin")) || m.equals(spvS("cos")) || m.equals(spvS("exp")) || m.equals(spvS("ln")) ||
+               m.equals(spvS("log")) || m.equals(spvS("pow"));
+        }
+
     final bool spvIsMaths(String* callee)
         {
         String* m = self.ptxMathName(callee);
@@ -865,6 +873,17 @@
             {
             if (isVoid || args.count() == (u32)0)
                 return false;
+            // GLSL.std.450's Sin, Cos, Exp, Log and Pow take 16- and 32-bit
+            // floats only: on an f64 the module is invalid, and a driver may
+            // crash compiling it (#1994). The block stays on the CPU.
+            if (IRType.is(rt, tyF64) && spvNo64Maths(callee))
+                {
+                String* w = spvS("it calls ");
+                w.append(self.parShown(callee));
+                w.appendCString(" on f64 values, which a Vulkan GPU has only for 16- and 32-bit floats");
+                self.parBecause(w);
+                return false;
+                }
             u32 g = spvGlslFor(callee, rt);
             // An accuracy block's square root (the reference explains).
             if (g == 0 && !_mFast && IRType.is(rt, tyF32) && self.ptxMathName(callee).equals(spvS("sqrt")))
