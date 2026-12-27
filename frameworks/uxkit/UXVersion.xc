@@ -32,7 +32,8 @@
 // built its clients is an ABI break even if no UXKit source changed.  (Minor 1: the compiler
 // release that moved method offsets; a client built by the release before cannot use this library.
 // Minor 2: view coordinates are 32-bit -- UXRect, UXPoint, UXSize and every driver -- for content past
-// 32,767 points; documents in the rsc format keep 16-bit fields.)
+// 32,767 points; documents in the rsc format keep 16-bit fields.  UXApplicationDelegate gains
+// applicationShouldQuit at its end, which a client built before has no slot for.)
 //
 // The gate only holds for a client that REFERENCES the symbol, which is what ux_require (UXAbi.xc)
 // is for.  A client that never calls it records only the library's file name, and on most targets

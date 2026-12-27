@@ -910,6 +910,9 @@ protocol UXViewDriver
     // End the app with an exit code (UXApplication.quit), where the platform owns the process's end (iOS,
     // Android: the driver's loop never returns).  Without it quit stops the loop and run() returns rc.
     optional void appQuit(i32 rc);
+    // The answer to the platform's question whether the app may end, given later (UXApplication.replyToQuit
+    // after a UX_QUIT_LATER): AppKit's replyToApplicationShouldTerminate:, Win32's end of its session block.
+    optional void quitReply(bool ok);
 
     // A native search field in a native toolbar (UXToolbar.addSearchField): the driver makes it from
     // the item (nativeItemType UXTB_SEARCH, its placeholder and width), tells the toolbar where it
@@ -1563,6 +1566,25 @@ void uxAppearanceChanged(void)
         {
         gUXAppearanceHook();
         }
+    }
+// May the app quit?  The answers and reasons of UXApplicationDelegate.applicationShouldQuit.
+#define UX_QUIT_NOW 0
+#define UX_QUIT_CANCEL 1
+#define UX_QUIT_LATER 2
+#define UX_QUIT_REASON_USER 1        // the Dock, the app menu's Quit, Command-Q
+#define UX_QUIT_REASON_SESSION 2     // log out, restart, shut down
+#define UX_QUIT_REASON_LAST_WINDOW 3 // the user closed the last window, and that ends the app
+// The drivers' question when the platform asks whether the app may end (AppKit's
+// applicationShouldTerminate:, Win32's WM_QUERYENDSESSION): UX_QUIT_NOW, _CANCEL or _LATER; the
+// application (which sets the hook) asks its delegate.  No application: now.
+callback gUXQuitHook i32(i32 reason);
+i32 uxAskQuit(i32 reason)
+    {
+    if (gUXQuitHook)
+        {
+        return gUXQuitHook(reason);
+        }
+    return (i32)UX_QUIT_NOW;
     }
 // The app's icon clicked while it runs (the Dock's, on macOS): a driver calls uxAppReopened, and the
 // application (UXApplication.reopened, which sets the hook) tells the app.

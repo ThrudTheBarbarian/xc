@@ -23,6 +23,15 @@ protocol UXApplicationDelegate
     // tree and repainted).  width/height are the new content-area size.  OPTIONAL — most apps whose
     // layout is fixed ignore it; an app that anchors or reflows its own views implements it.
     optional void windowDidResize(UXApplication * app, UXWindow * win, i32 width, i32 height);
+    // May the app quit now?  Asked before the app is ended by the user (the Dock, the app menu's Quit,
+    // Command-Q), by the session ending (log out, restart, shut down) or by the user closing its last
+    // window where that ends the app (reason: UX_QUIT_REASON_*).  UX_QUIT_NOW lets it go, UX_QUIT_CANCEL
+    // keeps it running, UX_QUIT_LATER holds the answer until the app calls replyToQuit (an app with
+    // something unsaved tries once more, or says what would be lost).  OPTIONAL: without it the app
+    // quits as before.  Not asked on iOS, Android or GEM, where the system suspends an app or ends it
+    // without asking, nor on the web, where a page can't wait for the worker's answer.  (Kept last in
+    // the protocol: a method's place is its index for a client built against the library.)
+    optional i32 applicationShouldQuit(UXApplication * app, i32 reason);
     }
 
 // The type of that optional method, so it can be taken as a `callback` and tested.
@@ -50,6 +59,9 @@ class UXApplication : UXResponder
     bool driverCallsTurn;           // true: the driver's own source calls turnFn, the loop does not
     i32 busyCount;                  // beginBusy calls not yet ended
     bool quitsWithLastWindow;       // closing the last window ends the app (setQuitsWhenLastWindowCloses)
+    i32 quitPending;                // the UX_QUIT_REASON_* a UX_QUIT_LATER answer holds, or 0
+    UXWindow* quitWindow;           // the last window whose closing waits for replyToQuit
+    u8* quitReason;                 // what the platform shows while the answer waits (setQuitReason)
 
     // The running application (set when run() starts) and the driver.  A program built against the
     // installed library (#use <UXKit>) reaches them here: the globals the toolkit keeps them in are
@@ -165,6 +177,9 @@ class UXApplication : UXResponder
         {
         super.init();
         delegate = (UXApplicationDelegate*)0;
+        quitPending = (i32)0;
+        quitWindow = (UXWindow*)0;
+        quitReason = (u8*)0;
         windows = new Array();
         running = false;
         screenW = (i32)0;
@@ -182,6 +197,7 @@ class UXApplication : UXResponder
         gUXAppearanceHook = &self.appearanceChanged;
         gUXMotionHook = &uxReducedMotionRecheck;
         gUXReopenHook = &self.reopened;
+        gUXQuitHook = &self.askQuit;
         gUXKeyboardHook = &self.keyboardChanged;
         gUXEditRoleFn = &self.editRole;
         gUXWindowRoleFn = &self.windowRole;
@@ -786,6 +802,79 @@ class UXApplication : UXResponder
             self.stop();
             }
         }
+    // ---- may the app quit now? ------------------------------------------------------------------
+    // Asks the delegate (applicationShouldQuit), for the drivers and the close of the last window:
+    // UX_QUIT_NOW when there is no delegate method.  A UX_QUIT_LATER answer is held for replyToQuit.
+    i32 askQuit(i32 reason)
+        {
+        if (quitPending != (i32)0)
+            {
+            return (i32)UX_QUIT_LATER; // asked already, the answer still to come
+            }
+        i32 ans = (i32)UX_QUIT_NOW;
+        if (delegate != (UXApplicationDelegate*)0)
+            {
+            callback f i32(UXApplication * app, i32 why) = &delegate.applicationShouldQuit;
+            if (f)
+                {
+                ans = f(self, reason);
+                }
+            }
+        if (ans == (i32)UX_QUIT_LATER)
+            {
+            quitPending = reason;
+            }
+        return ans == (i32)UX_QUIT_CANCEL || ans == (i32)UX_QUIT_LATER ? ans : (i32)UX_QUIT_NOW;
+        }
+    // The answer to a UX_QUIT_LATER, from any later turn: true lets the app quit (or its last window
+    // close), false keeps it running.  Nothing when no answer is waiting.
+    void replyToQuit(bool ok)
+        {
+        i32 r = quitPending;
+        if (r == (i32)0)
+            {
+            return;
+            }
+        quitPending = (i32)0;
+        if (r == (i32)UX_QUIT_REASON_LAST_WINDOW)
+            {
+            UXWindow* w = quitWindow;
+            quitWindow = (UXWindow*)0;
+            if (ok && w != (UXWindow*)0 && w.isOpen())
+                {
+                self.closeWindow(w);
+                }
+            return;
+            }
+        callback f void(bool yes) = &gDriver.quitReply;
+        if (gDriver != (UXViewDriver*)0)
+            {
+            if (f)
+                {
+                f(ok);
+                return;
+                }
+            }
+        if (ok)
+            {
+            self.stop();
+            }
+        }
+    bool isQuitPending(void)
+        {
+        return quitPending != (i32)0;
+        }
+    // What the platform shows while a UX_QUIT_LATER answer waits, where it shows something (Windows
+    // lists the app as keeping the session from ending, with this text).  Copied.
+    void setQuitReason(u8* text)
+        {
+        UXStr.drop(quitReason);
+        quitReason = UXStr.keep(text);
+        }
+    u8* quitReasonText(void)
+        {
+        return quitReason != (u8*)0 ? quitReason : (u8*)"Saving your work";
+        }
     // The first window on the screen (not hidden), or nil.
     UXWindow* firstVisibleWindow(void)
         {
@@ -1119,7 +1208,17 @@ class UXApplication : UXResponder
                 {
                 if (w.userClose())
                     {
-                    self.closeWindow(w);
+                    // the last window, and closing it ends the app: may it?
+                    i32 ans = windows.count() == (u16)1 && quitsWithLastWindow ? self.askQuit((i32)UX_QUIT_REASON_LAST_WINDOW)
+                                                                               : (i32)UX_QUIT_NOW;
+                    if (ans == (i32)UX_QUIT_NOW)
+                        {
+                        self.closeWindow(w);
+                        }
+                    else if (ans == (i32)UX_QUIT_LATER && quitPending == (i32)UX_QUIT_REASON_LAST_WINDOW)
+                        {
+                        quitWindow = w;
+                        }
                     }
                 else if (!w.isVisible() && keyWindow == w)
                     {

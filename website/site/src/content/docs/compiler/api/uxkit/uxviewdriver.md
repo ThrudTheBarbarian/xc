@@ -390,6 +390,20 @@ AppKit wires its callbacks there and shows windows. `requestStop` is
 `UX_AUTOQUIT` for such a driver, and answering false leaves the neutral loop to
 keep the time. A driver under the neutral loop implements all four as no-ops.
 
+```c
+optional void quitReply(bool ok)
+```
+
+When the platform asks whether the app may end, the driver calls `uxAskQuit`
+with a `UX_QUIT_REASON_*`. That asks the delegate's
+[`applicationShouldQuit`](/compiler/api/uxkit/uxapplicationdelegate/#applicationshouldquit),
+and the driver gets back `UX_QUIT_NOW`, `UX_QUIT_CANCEL` or `UX_QUIT_LATER`.
+`quitReply` is the later answer, from
+[`UXApplication.replyToQuit`](/compiler/api/uxkit/uxapplication/#replytoquit):
+AppKit passes it to `replyToApplicationShouldTerminate:`, and Win32 lifts its
+shut-down block. A driver that never asks leaves it out, and a yes then stops
+the loop.
+
 ### Drawing
 
 ```c

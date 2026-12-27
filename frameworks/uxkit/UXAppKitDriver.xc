@@ -231,6 +231,9 @@ void ux_ak_motion_watch(pointer fn);   // the reduce-motion setting changed: fn(
 i32 ux_ak_reduced_motion(void);        // NSWorkspace's accessibilityDisplayShouldReduceMotion
 void ux_ak_set_app_appearance(i32 mode);
 void ux_ak_set_reopen_hook(pointer fn);
+void ux_ak_set_quit_hook(pointer fn);   // AppKit asks whether the app may end: uxAskQuit
+void ux_ak_quit_reply(i32 ok);          // ...and the later answer
+i32 ux_ak_test_should_terminate(i32 reason);
 // status items (UXStatusItem) and opening at login (UXLoginItem)
 void ux_ak_set_status_hook(pointer fn);
 i32 ux_ak_status_create();
@@ -1269,6 +1272,7 @@ class UXAppKitDriver : Object<UXViewDriver>
         ux_ak_appearance_watch((pointer)&uxAppearanceChanged); // light <-> dark: UXApplication.appearanceChanged
         ux_ak_motion_watch((pointer)&uxReducedMotionChanged);  // Reduce Motion on or off: UXAccessibility
         ux_ak_set_reopen_hook((pointer)&uxAppReopened);          // the Dock icon clicked
+        ux_ak_set_quit_hook((pointer)&uxAskQuit);                // Quit, or the session ending
         ux_ak_set_status_hook((pointer)&ux_status_clicked);      // a status item clicked
         ux_ak_set_focus_hook((pointer)&xgAKViewFocus);             // Tab onto a drawn view
         ux_ak_set_can_focus_hook((pointer)&xgAKViewCanFocus);      // ...only one that can take it now
@@ -4111,6 +4115,11 @@ class UXAppKitDriver : Object<UXViewDriver>
             {
             ux_ak_set_interactive((i32)1);
             }
+        }
+    // UXApplication.replyToQuit after a UX_QUIT_LATER: AppKit waits for it (NSTerminateLater).
+    void quitReply(bool ok)
+        {
+        ux_ak_quit_reply(ok ? (i32)1 : (i32)0);
         }
     void requestStop(void)
         {

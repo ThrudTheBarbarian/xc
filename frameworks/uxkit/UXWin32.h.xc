@@ -161,6 +161,10 @@ struct SHFILEINFOW
 // after MultiByteToWideChar(CP_UTF8).  The native controls are made with CreateWindowExW, so they are
 // Unicode windows and keep that text as it is; w32Create, w32SetText and w32GetText do the converting.
 #define CP_UTF8 65001
+// The session ending (log out, restart, shut down): every top-level window is asked first
+#define WM_QUERYENDSESSION $0011
+i32 ShutdownBlockReasonCreate(pointer hwnd, pointer why); // why: UTF-16, shown on the shut-down screen
+i32 ShutdownBlockReasonDestroy(pointer hwnd);
 i32 MultiByteToWideChar(u32 cp, u32 flags, pointer mb, i32 cb, pointer wc, i32 cch);
 // the clipboard (UXPasteboard.general): its Unicode text
 i32 OpenClipboard(pointer hwnd);

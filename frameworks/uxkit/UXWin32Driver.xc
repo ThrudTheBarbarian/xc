@@ -3531,8 +3531,44 @@ void w32AccOrigin(i32 handle, i32* dx, i32* dy)
     dx[0] = handle > (i32)0 && handle < (i32)64 ? gW32ScrollX[handle] : (i32)0;
     dy[0] = handle > (i32)0 && handle < (i32)64 ? gW32ScrollY[handle] : (i32)0;
     }
+// The session is ending: Windows asks every top-level window, so the app is asked once, through the
+// window with the lowest handle.  UX_QUIT_LATER keeps the session from ending with the app's reason on
+// the shut-down screen (the user may still end it there); replyToQuit then lifts the block, and a yes
+// ends the app.  The session does not go on by itself: Windows has no way to resume it.
+pointer gW32QuitBlock; // the window that holds the block, or 0
+pointer w32QueryEndSession(pointer hwnd)
+    {
+    pointer first = (pointer)0;
+    for (i32 i = (i32)1; i < (i32)64 && first == (pointer)0; i = i + (i32)1)
+        {
+        first = gW32Hwnds[i];
+        }
+    if (first != hwnd)
+        {
+        return (pointer)1;
+        }
+    i32 ans = uxAskQuit((i32)UX_QUIT_REASON_SESSION);
+    if (ans == (i32)UX_QUIT_NOW)
+        {
+        return (pointer)1;
+        }
+    if (ans == (i32)UX_QUIT_LATER && gW32QuitBlock == (pointer)0 && gApp != (UXApplication*)0)
+        {
+        u16 rb[256];
+        i32 rn = (i32)0;
+        u16* wr = w32Wide(gApp.quitReasonText(), (i32)-1, &rb[0], (i32)256, &rn);
+        ShutdownBlockReasonCreate(hwnd, (pointer)wr);
+        w32WideDone(wr, &rb[0]);
+        gW32QuitBlock = hwnd;
+        }
+    return (pointer)0;
+    }
 pointer UXWin32Proc(pointer hwnd, u32 msg, pointer wp, pointer lp)
     {
+    if (msg == (u32)WM_QUERYENDSESSION)
+        {
+        return w32QueryEndSession(hwnd);
+        }
     // WM_GETOBJECT: a screen reader asks for the window's client object -- one with the drawn views
     // as its elements, once the window has had an accessibility pass
     if (msg == (u32)$003D)
@@ -11463,6 +11499,35 @@ class UXWin32Driver : Object<UXViewDriver>
         }
     // The app's stop(): wake a loop blocked in GetMessageA, which then sees the app not running.  A
     // harmless message, not WM_QUIT, which would stay queued and end the next run at once.
+    // UXApplication.replyToQuit after a UX_QUIT_LATER: the session's block is lifted, and a yes ends the app.
+    void quitReply(bool ok)
+        {
+        if (gW32QuitBlock != (pointer)0)
+            {
+            ShutdownBlockReasonDestroy(gW32QuitBlock);
+            gW32QuitBlock = (pointer)0;
+            }
+        if (ok && gApp != (UXApplication*)0)
+            {
+            gApp.stop();
+            }
+        }
+    // For tests: the session ending, as Windows asks the app's first window (1: it may end).
+    i32 testQueryEndSession(void)
+        {
+        for (i32 i = (i32)1; i < (i32)64; i = i + (i32)1)
+            {
+            if (gW32Hwnds[i] != (pointer)0)
+                {
+                return (i32)(i64)SendMessageA(gW32Hwnds[i], (u32)WM_QUERYENDSESSION, (pointer)0, (pointer)0);
+                }
+            }
+        return (i32)-1;
+        }
+    bool testQuitBlocked(void)
+        {
+        return gW32QuitBlock != (pointer)0;
+        }
     void requestStop(void)
         {
         if (gW32PostedWin != (pointer)0)

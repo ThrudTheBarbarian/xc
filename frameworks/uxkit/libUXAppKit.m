@@ -2053,6 +2053,48 @@ static BOOL ak_shouldHandleReopen(__unsafe_unretained id self, SEL _cmd, __unsaf
         g_reopen_fn(visible ? 1 : 0);
     return YES;
     }
+/* May the app end?  AppKit asks before it quits the app for the user (the Dock, Quit, Command-Q) or
+ * for the session ending (log out, restart, shut down: the quit Apple event carries a 'why?'
+ * attribute then).  The toolkit asks the app's delegate (uxAskQuit: 0 now, 1 cancel, 2 later); a
+ * later answer is given by ux_ak_quit_reply.  No hook (a program that never set one): quit. */
+static int (*g_quitask_fn)(int reason) = NULL;
+void ux_ak_set_quit_hook(void* fn)
+    {
+    g_quitask_fn = (int (*)(int))fn;
+    }
+static int ak_quit_reason(void)
+    {
+    NSAppleEventDescriptor* ev = [[NSAppleEventManager sharedAppleEventManager] currentAppleEvent];
+    if (ev && [ev eventClass] == kCoreEventClass && [ev eventID] == kAEQuitApplication)
+        {
+        NSAppleEventDescriptor* why = [ev attributeDescriptorForKeyword:'why?'];
+        if (why && [why enumCodeValue] != 0)
+            return 2; /* UX_QUIT_REASON_SESSION */
+        }
+    return 1; /* UX_QUIT_REASON_USER */
+    }
+static int g_quitReasonForTest = 0; /* tests: the reason to report in place of the Apple event's */
+static NSUInteger ak_shouldTerminate(__unsafe_unretained id self, SEL _cmd, __unsafe_unretained id app)
+    {
+    if (!g_quitask_fn)
+        return NSTerminateNow;
+    int reason = g_quitReasonForTest ? g_quitReasonForTest : ak_quit_reason();
+    int ans = g_quitask_fn(reason);
+    return ans == 1 ? NSTerminateCancel : ans == 2 ? NSTerminateLater : NSTerminateNow;
+    }
+/* The answer to a NSTerminateLater (UXApplication.replyToQuit): yes ends the app, no keeps it. */
+void ux_ak_quit_reply(int ok)
+    {
+    [NSApp replyToApplicationShouldTerminate:ok ? YES : NO];
+    }
+/* For tests: AppKit's question, as it asks the delegate (0 now, 1 cancel, 2 later). */
+int ux_ak_test_should_terminate(int reason)
+    {
+    g_quitReasonForTest = reason;
+    NSUInteger r = ak_shouldTerminate(nil, NULL, NSApp);
+    g_quitReasonForTest = 0;
+    return r == NSTerminateCancel ? 1 : r == NSTerminateLater ? 2 : 0;
+    }
 /* For tests: the Dock icon clicked, as AppKit asks the delegate. */
 int ux_ak_test_reopen(int visible)
     {
@@ -2073,6 +2115,7 @@ static id ak_app_delegate(void)
     class_addMethod(c, sel_registerName("applicationShouldTerminateAfterLastWindowClosed:"),
                     (IMP)ak_shouldTerminateAfterLastWindow, "B@:@");
     class_addMethod(c, sel_registerName("applicationShouldHandleReopen:hasVisibleWindows:"), (IMP)ak_shouldHandleReopen, "B@:@B");
+    class_addMethod(c, sel_registerName("applicationShouldTerminate:"), (IMP)ak_shouldTerminate, "Q@:@");
     objc_registerClassPair(c);
     g_appDelegate = [[c alloc] init];
     return g_appDelegate;

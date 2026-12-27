@@ -92,7 +92,7 @@ and the repaint has happened. Implement it only if you lay out views by hand.
 **The running application** · [shared](#shared--currentdriver) · [currentDriver](#shared--currentdriver)
 **Configuring** · [setDriver](#setdriver) · [setHeadless](#setheadless) · [setDelegate](#setdelegate) · [setMenuBar](#setmenubar) · [setIcon](#seticon--seticonpixels) · [setIconPixels](#seticon--seticonpixels)
 **The loop** · [run](#run) · [stop](#stop) · [isRunning](#isrunning) · [pump](#pump)
-**Windows** · [addWindow](#addwindow) · [closeWindow](#closewindow) · [closeWindowLater](#closewindowlater) · [setQuitsWhenLastWindowCloses](#setquitswhenlastwindowcloses) · [controlTookFocus](#controltookfocus)
+**Windows** · [addWindow](#addwindow) · [closeWindow](#closewindow) · [closeWindowLater](#closewindowlater) · [setQuitsWhenLastWindowCloses](#setquitswhenlastwindowcloses) · [replyToQuit](#replytoquit) · [controlTookFocus](#controltookfocus)
 **Files dropped on a window** · [setFileDropHandler](#setfiledrophandler) · [deliverFileDrop](#deliverfiledrop) · [setItemDropHandler](#setitemdrophandler) · [deliverItemDrop](#deliveritemdrop) · [setItemHoverHandler](#setitemhoverhandler) · [deliverItemHover](#deliveritemhover) · [deliverFileHover](#deliverfilehover)
 **Screen** · [screenWidth](#screenwidth--screenheight) · [screenHeight](#screenwidth--screenheight)
 **Painting** · [displayIfNeeded](#displayifneeded)
@@ -365,6 +365,23 @@ platform. With `false`, the app goes on with no window open until it calls
 [`stop`](#stop), and opens a window again when
 `UXApplicationShouldReopenNotification` comes (see
 [Running with no window open](#overview)).
+
+### replyToQuit
+
+```c
+void replyToQuit(bool ok)
+bool isQuitPending(void)
+void setQuitReason(u8* text)
+```
+
+The answer to a `UX_QUIT_LATER` from the delegate's
+[`applicationShouldQuit`](/compiler/api/uxkit/uxapplicationdelegate/#applicationshouldquit).
+`true` lets the app quit, or lets its last window close. `false` keeps it
+running. Call it on the UI thread, from any later turn. It does nothing when no
+answer is waiting, and `isQuitPending` says whether one is.
+
+`setQuitReason` sets what the platform shows while the answer waits, where it
+shows anything. Windows shows it on the shut-down screen. The text is copied.
 
 ### closeWindowLater
 
