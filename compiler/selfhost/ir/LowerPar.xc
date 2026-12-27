@@ -1088,12 +1088,11 @@ class ParMMScan
                     continue;
                 if (o.name().hasPrefix(String.withCString("_xt_fpk_")))
                     return true;
-                for (u32 k = 0; k < _m.funcs().count(); k++)
-                    {
-                    IRFunc* g = (IRFunc*)_m.funcs().get(k);
-                    if (g.name().equals(o.name()) && parUsesFloatPack(g, seen))
+                // The functions of that name, in the module's order.
+                Array* gs = (Array*)parFuncsNamed().get((Hashable*)o.name());
+                for (u32 k = 0; gs != (Array*)0 && k < gs.count(); k++)
+                    if (parUsesFloatPack((IRFunc*)gs.get(k), seen))
                         return true;
-                    }
                 }
             }
         return false;
@@ -1148,12 +1147,10 @@ class ParMMScan
                         return true;
                     continue;
                     }
-                for (u32 k = 0; k < _m.funcs().count(); k++)
-                    {
-                    IRFunc* g = (IRFunc*)_m.funcs().get(k);
-                    if (g.name().equals(o.name()) && parPackKeepsSubnormals(g, seen))
+                Array* gs = (Array*)parFuncsNamed().get((Hashable*)o.name());
+                for (u32 k = 0; gs != (Array*)0 && k < gs.count(); k++)
+                    if (parPackKeepsSubnormals((IRFunc*)gs.get(k), seen))
                         return true;
-                    }
                 }
             }
         return false;
@@ -1245,12 +1242,9 @@ class ParMMScan
                         names.add((Object*)n);
                     continue;
                     }
-                for (u32 k = 0; k < _m.funcs().count(); k++)
-                    {
-                    IRFunc* g = (IRFunc*)_m.funcs().get(k);
-                    if (g.name().equals(nm))
-                        parPackNames(g, seen, names);
-                    }
+                Array* gs = (Array*)parFuncsNamed().get((Hashable*)nm);
+                for (u32 k = 0; gs != (Array*)0 && k < gs.count(); k++)
+                    parPackNames((IRFunc*)gs.get(k), seen, names);
                 }
             }
         }
@@ -3508,6 +3502,18 @@ class ParMMScan
         {
         visited.set((Hashable*)f.name(), (Object*)f.name());
         i64 backEdges = (i64)0;
+        // Each block's index, so a branch's target is found without a scan
+        // of the blocks (checked before it is trusted, as Arm64 does). A
+        // block listed twice counts at each place, so then the scan stays.
+        bool twice = false;
+        for (u32 b = (u32)0; b < f.blocks().count(); b = b + (u32)1)
+            {
+            IRBlock* bk = (IRBlock*)f.blocks().get(b);
+            u32 was = bk.bix();
+            if (was < b && (IRBlock*)f.blocks().get(was) == bk)
+                twice = true;
+            bk.setBix(b);
+            }
         for (u32 b = (u32)0; b < f.blocks().count(); b = b + (u32)1)
             {
             IRBlock* bb = (IRBlock*)f.blocks().get(b);
@@ -3521,10 +3527,11 @@ class ParMMScan
                     && ins.ops().count() > (u32)0 && ((IROperand*)ins.ops().get((u32)0)).kind() == (u8)OPK_SYM)
                     {
                     String* callee = ((IROperand*)ins.ops().get((u32)0)).name();
-                    IRFunc* target = (IRFunc*)0;
-                    for (u32 q = (u32)0; q < _m.funcs().count(); q = q + (u32)1)
-                        if (((IRFunc*)_m.funcs().get(q)).name().equals(callee))
-                            target = (IRFunc*)_m.funcs().get(q);
+                    // The last function of that name, as a scan of them all
+                    // found it (once per call, which made a large program's
+                    // blocks take hours).
+                    Array* gs = (Array*)parFuncsNamed().get((Hashable*)callee);
+                    IRFunc* target = gs != (Array*)0 && gs.count() > (u32)0 ? (IRFunc*)gs.get(gs.count() - (u32)1) : (IRFunc*)0;
                     // A small float's conversion counts as the call alone (the
                     // reference explains).
                     if (target != (IRFunc*)0 && visited.get((Hashable*)callee) == (Object*)0
@@ -3539,9 +3546,16 @@ class ParMMScan
                     IROperand* o = (IROperand*)t.ops().get(k);
                     if (o.kind() != (u8)OPK_BLOCK)
                         continue;
-                    for (u32 j = (u32)0; j < f.blocks().count(); j = j + (u32)1)
-                        if ((IRBlock*)f.blocks().get(j) == o.blk() && j <= b)
+                    u32 j = o.blk() != (IRBlock*)0 ? o.blk().bix() : (u32)$FFFFFFFF;
+                    if (!twice && j < f.blocks().count() && (IRBlock*)f.blocks().get(j) == o.blk())
+                        {
+                        if (j <= b)
                             backEdges = backEdges + (i64)1;
+                        }
+                    else
+                        for (j = (u32)0; j < f.blocks().count(); j = j + (u32)1)
+                            if ((IRBlock*)f.blocks().get(j) == o.blk() && j <= b)
+                                backEdges = backEdges + (i64)1;
                     }
             }
         if (backEdges >= (top ? (i64)2 : (i64)1))
