@@ -30,6 +30,9 @@ PRE=${XC_IPC_PREBUILT:-}
 [ -n "$PRE" ] || [ -x "$XC" ] || { echo "== ipc-linux: FAILED: $XC is not built =="; exit 1; }
 
 work=$(mktemp -d /tmp/xc-ipc-linux.XXXXXX)
+# Where a worker listens, as IPCUnix.socketDir says: $XDG_RUNTIME_DIR/xc-ipc,
+# else /tmp/xc-ipc-<uid> (a process cron started has no XDG_RUNTIME_DIR).
+if [ -n "${XDG_RUNTIME_DIR:-}" ]; then sockdir="$XDG_RUNTIME_DIR/xc-ipc"; else sockdir="/tmp/xc-ipc-$(id -u)"; fi
 name="org.compile-xc.test.ipc$$-$RANDOM"
 wpid=""
 stopworker() {
@@ -38,7 +41,7 @@ stopworker() {
 }
 cleanup() {
     stopworker
-    rm -f "${XDG_RUNTIME_DIR:-/tmp/xc-ipc-$(id -u)}/xc-ipc/$name.sock"
+    rm -f "$sockdir/$name.sock"
     rm -rf "$work"
 }
 trap cleanup EXIT
@@ -49,9 +52,10 @@ startworker() {
     stopworker
     XC_IPC_SERVE="$name" "$work/worker" "$name" "$@" > "$work/w.log" 2>&1 &
     wpid=$!
-    sock="${XDG_RUNTIME_DIR:-/tmp/xc-ipc-$(id -u)}/xc-ipc/$name.sock"
+    sock="$sockdir/$name.sock"
     for i in $(seq 1 100); do [ -S "$sock" ] && return 0; sleep 0.05; done
-    echo "== ipc-linux: FAILED: the worker did not listen: $(head -c 300 "$work/w.log") =="; exit 1
+    local alive=no; kill -0 "$wpid" 2>/dev/null && alive=yes
+    echo "== ipc-linux: FAILED: no socket at $sock after 5 s (worker running: $alive; its output: $(head -c 300 "$work/w.log")) =="; exit 1
 }
 run() {     # run <timeout seconds> <client args...>
     local t=$1; shift
@@ -117,7 +121,7 @@ if [ $gone = yes ]; then echo "L11 ok"; wpid=""; else echo "L11 FAILED: the idle
 
 if command -v systemd-socket-activate > /dev/null 2>&1; then
     stopworker
-    sock="${XDG_RUNTIME_DIR:-/tmp/xc-ipc-$(id -u)}/xc-ipc/$name.sock"
+    sock="$sockdir/$name.sock"
     rm -f "$sock"
     systemd-socket-activate -l "$sock" "$work/worker" "$name" > "$work/w.log" 2>&1 &
     wpid=$!
