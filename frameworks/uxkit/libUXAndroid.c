@@ -2824,11 +2824,16 @@ int ux_and_choice_show(int handle, int x, int y, int w, int h, const char *title
     if ((title && title[0]) || (text && text[0])) {
         jclass tvc = (*env)->FindClass(env, "android/widget/TextView");
         jobject tv = (*env)->NewObject(env, tvc, (*env)->GetMethodID(env, tvc, "<init>", "(Landroid/content/Context;)V"), gActivity);
-        char head[600];
-        snprintf(head, sizeof head, "%s%s%s", title ? title : "", (title && title[0] && text && text[0]) ? "\n" : "", text ? text : "");
+        /* the whole head, sized to it: a fixed buffer could cut a character in two (NewStringUTF then fails) */
+        size_t tl = title ? strlen(title) : 0, xl = text ? strlen(text) : 0;
+        char* head = (char*)malloc(tl + xl + 2);
+        if (!head) return 0;
+        snprintf(head, tl + xl + 2, "%s%s%s", title ? title : "", (tl && xl) ? "\n" : "", text ? text : "");
         jstring jh = (*env)->NewStringUTF(env, head);
+        free(head);
         (*env)->CallVoidMethod(env, tv, (*env)->GetMethodID(env, tvc, "setText", "(Ljava/lang/CharSequence;)V"), jh);
-        (*env)->CallVoidMethod(env, tv, (*env)->GetMethodID(env, tvc, "setMaxLines", "(I)V"), (jint)4);
+        /* two lines of title and the text (240 characters a line before it is cut) wrapped to the width */
+        (*env)->CallVoidMethod(env, tv, (*env)->GetMethodID(env, tvc, "setMaxLines", "(I)V"), (jint)12);
         jclass ttc = (*env)->FindClass(env, "android/text/TextUtils$TruncateAt");
         jobject end = (*env)->GetStaticObjectField(env, ttc, (*env)->GetStaticFieldID(env, ttc, "END", "Landroid/text/TextUtils$TruncateAt;"));
         (*env)->CallVoidMethod(env, tv, (*env)->GetMethodID(env, tvc, "setEllipsize", "(Landroid/text/TextUtils$TruncateAt;)V"), end);

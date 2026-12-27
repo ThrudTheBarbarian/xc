@@ -27,6 +27,7 @@
 
 #define UX_SHEET_GUARD_MS 330   // presses this soon after the sheet opens are not taken
 #define UX_SHEET_LINE 64        // characters a line keeps before it is cut with "..."
+#define UX_SHEET_TEXT 240       // the same for the text under the title: a warning keeps its words
 
 // What a choice is: its title and whether it destroys something (UX_SHEET_DESTRUCTIVE in the flags the
 // driver gets; UX_SHEET_SELECTED marks the one shown ticked).
@@ -45,6 +46,7 @@ class UXChoiceSheet : Object
     bool hasBlock;
     bool open;
     bool nativeShown;          // a driver's own sheet is up (choiceSheetShow)
+    bool menuClosed;           // a menu closed with this press (a menu goes with every press)
     i64 openedNs;              // when it opened, on the monotonic clock
     weak : UXView* anchor;
     bool observing;
@@ -62,6 +64,7 @@ class UXChoiceSheet : Object
         hasBlock = false;
         open = false;
         nativeShown = false;
+        menuClosed = false;
         openedNs = (i64)0;
         observing = false;
         guardMs = (i32)UX_SHEET_GUARD_MS;
@@ -71,7 +74,7 @@ class UXChoiceSheet : Object
         {
         UXChoiceSheet* s = new UXChoiceSheet();
         s.title = UXChoiceSheet.cut(title, (i32)2);
-        s.text = UXChoiceSheet.cut(text, (i32)2);
+        s.text = UXChoiceSheet.cutAt(text, (i32)2, (i32)UX_SHEET_TEXT);
         return s;
         }
     void addChoice(u8* t, bool isDestructive)
@@ -124,6 +127,12 @@ class UXChoiceSheet : Object
             {
             self.finish((i32)-1);
             }
+        // another sheet is up: the platform shows one, so that one is taken back and answered first
+        UXChoiceSheet* other = gUXChoiceShown;
+        if (other != (UXChoiceSheet*)0 && other != self)
+            {
+            other.dismiss();
+            }
         anchor = a;
         chosenBlock = b;
         hasBlock = true;
@@ -169,8 +178,9 @@ class UXChoiceSheet : Object
         if (byPerson && sinceMs < (i64)guardMs)
             {
             // too soon to be meant: the sheet stays (shown again where the platform closed its own)
-            if (nativeShown && !self.nativeStillUp())
+            if ((nativeShown && !self.nativeStillUp()) || menuClosed)
                 {
+                menuClosed = false;
                 self.present();
                 }
             return;
@@ -310,12 +320,19 @@ class UXChoiceSheet : Object
         callback pop i32(i32 handle, pointer ts, pointer fs, i32 cnt, i32 x, i32 y) = &gDriver.menuPopUp;
         if (pop && !picked && open)
             {
-            self.pressed((i32)-1, true); // closed with nothing picked (Escape, a click outside)
+            self.menuAnswered((i32)-1); // closed with nothing picked (Escape, a click outside)
             }
         }
     void menuDismissed(UXMenu* m)
         {
-        self.pressed((i32)-1, true);
+        self.menuAnswered((i32)-1);
+        }
+    // The menu is gone with this press: one that isn't taken (too soon) has to show it again.
+    void menuAnswered(i32 i)
+        {
+        menuClosed = true;
+        self.pressed(i, true);
+        menuClosed = false;
         }
     void presentAlert(void)
         {
@@ -351,7 +368,11 @@ class UXChoiceSheet : Object
     // characters dropped, a choice's newlines made spaces.  A new string.
     static u8* cut(u8* s, i32 lines)
         {
-        Data* out = Data.withCapacity((u32)UX_SHEET_LINE * (u32)2 + (u32)8);
+        return UXChoiceSheet.cutAt(s, lines, (i32)UX_SHEET_LINE);
+        }
+    static u8* cutAt(u8* s, i32 lines, i32 most)
+        {
+        Data* out = Data.withCapacity((u32)most * (u32)2 + (u32)8);
         if (s == (u8*)0)
             {
             out.appendByte((u8)0);
@@ -391,7 +412,7 @@ class UXChoiceSheet : Object
                 }
             if ((c & (u8)$C0) != (u8)$80)
                 {
-                if (col == (i32)UX_SHEET_LINE)
+                if (col == most)
                     {
                     cutHere = true;
                     break;
@@ -446,7 +467,7 @@ class UXChoiceItem : Object
         {
         if (sheet != (UXChoiceSheet*)0)
             {
-            sheet.pressed(index, true);
+            sheet.menuAnswered(index);
             }
         }
     }
