@@ -6485,7 +6485,8 @@ void ux_ios_textview_set_placeholder(int handle, int node, const char* text)
         ntv.uxPlaceholder = l;
         [ntv addSubview:l];
         }
-    ntv.uxPlaceholder.font = ntv.font ?: [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
+    /* no text style: a font with one hyphenates a long word at a line's end (an address, a link) */
+    ntv.uxPlaceholder.font = ntv.font ?: [UIFont systemFontOfSize:17];
     ntv.uxPlaceholder.text = text ? [NSString stringWithUTF8String:text] : @"";
     [ntv uxSyncPlaceholder];
     [ntv setNeedsLayout];
