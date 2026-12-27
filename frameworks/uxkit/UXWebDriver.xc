@@ -1549,6 +1549,58 @@ class UXWebDriver : Object<UXViewDriver>
         {
         ((WebTree*)h).nodes[i].peer = peer;
         }
+    // A peer's view taken out of the window for good: its editor or frame on the page goes, and the
+    // lists that kept the view let it go.  A GL view stays (its surface is keyed on the node and made
+    // with the tree), so its view is kept.
+    i32 structNodeGone(pointer h, i32 i)
+        {
+        WebTree* t = (WebTree*)h;
+        if (i < (i32)0 || i >= t.count || t.nodes[i].kind == (i32)UXKindGLView)
+            {
+            return (i32)0;
+            }
+        Object* peer = (Object*)t.nodes[i].peer;
+        UXTextView* tv = (UXTextView* ?)peer;
+        if (tv != (UXTextView*)0 && tv.isNative())
+            {
+            ux_tv_remove(tv.nativeWin, tv.nativeNode);
+            if (gWebTextViews != (Array*)0)
+                {
+                for (u32 k = gWebTextViews.count(); k > (u32)0; k = k - (u32)1)
+                    {
+                    if ((UXTextView* ?)gWebTextViews.get(k - (u32)1) == tv)
+                        {
+                        gWebTextViews.removeAt(k - (u32)1);
+                        }
+                    }
+                }
+            tv.nativeGone();
+            }
+        UXHTMLView* hv = (UXHTMLView* ?)peer;
+        if (hv != (UXHTMLView*)0 && hv.isNative())
+            {
+            ux_html_remove(hv.nativeWin, hv.nativeNode);
+            if (gWebHtmlViews != (Array*)0)
+                {
+                for (u32 k = gWebHtmlViews.count(); k > (u32)0; k = k - (u32)1)
+                    {
+                    if ((UXHTMLView* ?)gWebHtmlViews.get(k - (u32)1) == hv)
+                        {
+                        gWebHtmlViews.removeAt(k - (u32)1);
+                        }
+                    }
+                }
+            hv.nativeGone();
+            }
+        if (gWebField != (UXTextField*)0 && (Object*)gWebField == peer)
+            {
+            ux_field_overlay_hide(gWebFieldToken);
+            gWebField = (UXTextField*)0;
+            gWebFieldEd = (pointer)0;
+            }
+        t.nodes[i].peer = (pointer)0;
+        return (i32)1;
+        }
     // the neutral layer lays the web out
     void structSetAutoresize(pointer h, i32 i, i32 mask)
         {

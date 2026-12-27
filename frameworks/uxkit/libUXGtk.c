@@ -8602,3 +8602,51 @@ static void gtk_reset_slot(int handle)
         gSens[handle][n] = 0;
         }
     }
+
+/* A widget's descendants, and itself, forget the toolkit view they were given ("ux-peer"): a table's
+ * column view and its cells' drawing areas hold it raw, and GTK may unbind cells as the widget goes. */
+static void gtk_forget_peer(GtkWidget* w)
+    {
+    if (!w)
+        return;
+    if (g_object_get_data(G_OBJECT(w), "ux-peer"))
+        g_object_set_data(G_OBJECT(w), "ux-peer", NULL);
+    for (GtkWidget* c = gtk_widget_get_first_child(w); c; c = gtk_widget_get_next_sibling(c))
+        gtk_forget_peer(c);
+    }
+/* A node's view was taken out of its window for good (UXViewTree.unbind, through the driver's
+ * structNodeGone): its native control leaves its window, and every table here that names the node
+ * forgets it, so nothing reaches the toolkit's view through its old address. */
+void ux_gtk_node_gone(int handle, int n)
+    {
+    if (handle <= 0 || handle >= UXGTK_MAXW || n < 0 || n >= UXGTK_MAXN)
+        return;
+    GtkWidget* c = gCtl[handle][n];
+    gScroll[handle][n].sv = NULL;
+    if (c)
+        {
+        gtk_forget_peer(c);
+        GtkWidget* parent = gtk_widget_get_parent(c);
+        if (parent && GTK_IS_FIXED(parent))
+            gtk_fixed_remove(GTK_FIXED(parent), c);
+        else if (parent)
+            gtk_widget_unparent(c);
+        }
+    gCtl[handle][n] = NULL;
+    gScroll[handle][n] = (GtkScrollRec){0};
+    gInDoc[handle][n] = 0;
+    gLabelStyleSet[handle][n] = 0;
+    gTipCtl[handle][n] = 0;
+    gHiddenAsk[handle][n] = 0;
+    gClipAway[handle][n] = 0;
+    gTv[handle][n] = NULL;
+    memset(gTvTyping[handle][n], 0, sizeof gTvTyping[handle][n]);
+    gTvLastSel[handle][n][0] = gTvLastSel[handle][n][1] = 0;
+    gTvSwEdge[handle][n] = 0;
+    gTvForcedW[handle][n] = 0;
+    gTvToolkitUndo[handle][n] = 0;
+    gTvPressChar[handle][n] = 0;
+    g_free(gTvCss[handle][n]);
+    gTvCss[handle][n] = NULL;
+    gSens[handle][n] = 0;
+    }

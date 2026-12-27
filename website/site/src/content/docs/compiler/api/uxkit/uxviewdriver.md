@@ -493,6 +493,7 @@ i32 formFactorClass(void)
 i32 orientation(void)
 optional i32 labelTextSize(i32 style)
 optional i32 coordinateLimit(void)
+optional i32 structNodeGone(pointer h, i32 i)
 ```
 
 `labelTextSize` is the point size the platform's native label draws a text
@@ -505,6 +506,16 @@ sizes fixed, not scaled by the system's text-size setting.
 hold, where that is less than a `UXRect`'s 32 bits. GEM answers 32767, because
 its `OBJECT` is 16 bits, and it keeps every frame within that range; a document
 view ends below it.
+
+`structNodeGone` is called when a view that is its node's peer (a native
+control, text view, table or scroll view) is taken out of its window for good.
+The backend takes down the node's native widget and forgets the view in every
+table and callback that holds it. It does not realize the node again until a
+view is its peer once more (`structSetPeer`). It answers 1 when that is done,
+and the window lets the view go, so it is freed when nothing else holds it.
+Answering 0, or not answering, keeps the view for as long as the window lives.
+GEM, AppKit, iOS, Android, Win32, GTK and the web answer it. A GL view is kept
+on every backend, and so is an HTML view on Win32.
 
 `orientation` is the device's orientation now: `UX_ORIENT_PORTRAIT` or
 `UX_ORIENT_LANDSCAPE` on iOS and Android, and `UX_ORIENT_NONE` on the

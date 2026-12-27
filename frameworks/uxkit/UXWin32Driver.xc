@@ -67,6 +67,7 @@ struct W32Node
     i32 parent;
     pointer ctrl; // the native child HWND realizeTree created for this node (0 = none / custom-drawn)
     pointer peer; // the neutral widget (UXCheckbox/UXRadioButton), for reading toggle state
+    i32 gone;     // its view was taken out for good and its control destroyed (structNodeGone)
     } struct W32Tree
     {
     W32Node* nodes;
@@ -1317,6 +1318,21 @@ void w32ScrollerAdd(pointer hwnd, i32 winHandle)
     gW32ScrollerWin[gW32ScrollerN] = winHandle;
     gW32ScrollerN = gW32ScrollerN + (i32)1;
     }
+// Forget one container, destroyed with the view it stood for (structNodeGone).
+void w32ScrollerForget(pointer hwnd)
+    {
+    i32 w = (i32)0;
+    for (i32 i = (i32)0; i < gW32ScrollerN; i = i + (i32)1)
+        {
+        if (gW32Scrollers[i] != hwnd)
+            {
+            gW32Scrollers[w] = gW32Scrollers[i];
+            gW32ScrollerWin[w] = gW32ScrollerWin[i];
+            w = w + (i32)1;
+            }
+        }
+    gW32ScrollerN = w;
+    }
 // Forget a closed window's containers: DestroyWindow took the children with it, so leaving them
 // here would hand InvalidateRect a dangling HWND (and one Windows may have recycled).
 void w32ScrollerDropWindow(i32 winHandle)
@@ -1809,6 +1825,22 @@ class W32TextView : Object
                 }
             }
         return (W32TextView*)0;
+        }
+    // The record of a rich edit being destroyed (structNodeGone) goes, and with it its hold on the view.
+    static void forget(pointer h)
+        {
+        if (gW32TextViews == (Array*)0 || h == (pointer)0)
+            {
+            return;
+            }
+        for (u32 k = gW32TextViews.count(); k > (u32)0; k = k - (u32)1)
+            {
+            W32TextView* r = (W32TextView* ?)gW32TextViews.get(k - (u32)1);
+            if (r != (W32TextView*)0 && r.hwnd == h)
+                {
+                gW32TextViews.removeAt(k - (u32)1);
+                }
+            }
         }
     static W32TextView* make(i32 handle, i32 node, pointer parent, i32 x, i32 y, i32 w, i32 h, UXTextView* tv)
         {
@@ -7872,6 +7904,7 @@ class UXWin32Driver : Object<UXViewDriver>
         // the control, and node 17+ of any window lost its native widgets.
         n.ctrl = (pointer)0;
         n.peer = (pointer)0;
+        n.gone = (i32)0;
         t.count = i + (i32)1;
         return i;
         }
@@ -8207,6 +8240,69 @@ class UXWin32Driver : Object<UXViewDriver>
     void structSetPeer(pointer h, i32 i, pointer peer)
         {
         ((W32Tree*)h).nodes[i].peer = peer;
+        if (peer != (pointer)0)
+            {
+            ((W32Tree*)h).nodes[i].gone = (i32)0; // put back: realizeTree makes its control again
+            }
+        }
+    // A peer's view taken out of the window for good: its child window is destroyed (its user data, which
+    // holds the view, cleared first), and so are the controls inside it, which their nodes forget, so no
+    // message reaches the view.  The node is not realized again until a view is its peer once more.  An
+    // HTML view stays: its WebView2 controller has no way to be closed here yet, so its view is kept.
+    i32 structNodeGone(pointer h, i32 i)
+        {
+        W32Tree* t = (W32Tree*)h;
+        if (i < (i32)0 || i >= t.count || t.nodes[i].kind == (i32)UXKindGLView)
+            {
+            return (i32)0; // a GL view's surface is the shim's own, keyed on the view: it is kept
+            }
+        if (t.nodes[i].kind == (i32)UXKindHTMLView && t.nodes[i].ctrl != (pointer)0)
+            {
+            return (i32)0;
+            }
+        pointer c = t.nodes[i].ctrl;
+        if (c != (pointer)0)
+            {
+            // a control inside this one goes with it: its node must not keep the handle
+            for (i32 k = (i32)0; k < t.count; k = k + (i32)1)
+                {
+                pointer d = t.nodes[k].ctrl;
+                if (k != i && d != (pointer)0)
+                    {
+                    pointer up = GetParent(d);
+                    i32 guard = (i32)0;
+                    while (up != (pointer)0 && up != c && guard < (i32)64)
+                        {
+                        up = GetParent(up);
+                        guard = guard + (i32)1;
+                        }
+                    if (up == c)
+                        {
+                        SetWindowLongPtrA(d, (i32)GWLP_USERDATA, (pointer)0);
+                        w32ScrollerForget(d);
+                        W32TextView.forget(d);
+                        t.nodes[k].ctrl = (pointer)0;
+                        }
+                    }
+                }
+            SetWindowLongPtrA(c, (i32)GWLP_USERDATA, (pointer)0);
+            w32ScrollerForget(c);
+            W32TextView.forget(c);
+            DestroyWindow(c);
+            t.nodes[i].ctrl = (pointer)0;
+            }
+        for (i32 w = (i32)1; w < (i32)64; w = w + (i32)1)
+            {
+            if (gW32TreeOf[w] == h && i < (i32)4096)
+                {
+                gW32PopupSig[w * (i32)4096 + i] = (u32)0;
+                gW32SegSig[w * (i32)4096 + i] = (u32)0;
+                gW32ToolbarGen[w * (i32)4096 + i] = (i32)0;
+                }
+            }
+        t.nodes[i].peer = (pointer)0;
+        t.nodes[i].gone = (i32)1;
+        return (i32)1;
         }
     // Win32 driver draws fixed layouts
     void structSetAutoresize(pointer h, i32 i, i32 mask)
@@ -8893,6 +8989,10 @@ class UXWin32Driver : Object<UXViewDriver>
         // them has no control, rather than one in the next window's places
         for (i32 i = (i32)0; i < t.count && i < (i32)4096; i = i + (i32)1)
             {
+            if (t.nodes[i].gone != (i32)0)
+                {
+                continue; // taken out for good: its control is gone and stays gone
+                }
             i32 k = t.nodes[i].kind;
             i32 ax = (i32)0;
             i32 ay = (i32)0;

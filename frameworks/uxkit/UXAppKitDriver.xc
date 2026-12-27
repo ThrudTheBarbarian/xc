@@ -259,6 +259,7 @@ void ux_ak_menu_role(pointer bar, i32 titleOrd, i32 tag, u8* role);
 i32 ux_ak_alert(i32 icon, u8* lines, u8* buttons, i32 defaultBtn);
 // Native controls (interactive): real NSButton/NSTextField subviews overlaying the shadow tree.
 i32 ux_ak_has_control(i32 handle, i32 node);
+void ux_ak_node_gone(i32 handle, i32 node);
 void ux_ak_make_button(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h, u8* title);
 void ux_ak_set_control_clip(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h, i32 on);
 void ux_ak_button_set_quiet(i32 handle, i32 node, i32 on);
@@ -412,6 +413,7 @@ struct AKNode
     pointer spec;
     pointer peer; // the neutral widget (UXTableView / UXCheckbox / …), kept out of spec so a
                   // control's title (also in spec) survives — see structSetPeer
+    i32 gone;     // its view was taken out for good and its control taken down (structNodeGone)
     i32 next;
     i32 head;
     i32 tail;
@@ -1925,6 +1927,7 @@ class UXAppKitDriver : Object<UXViewDriver>
         n.parent = (i32)-1;
         n.peer = (pointer)0; // grown trees are raw realloc memory — garbage
                              // here becomes a fire-by-peer jump through junk
+        n.gone = (i32)0;
         t.count = i + (i32)1;
         return i;
         }
@@ -2206,6 +2209,45 @@ class UXAppKitDriver : Object<UXViewDriver>
     void structSetPeer(pointer h, i32 i, pointer peer)
         {
         ((AKTree*)h).nodes[i].peer = peer;
+        if (peer != (pointer)0)
+            {
+            ((AKTree*)h).nodes[i].gone = (i32)0; // put back: realizeTree makes its control again
+            }
+        }
+    // A peer's view taken out of the window for good: the shim takes its native control down and
+    // forgets it, and every table here keyed on the node lets the view's address go, so no callback
+    // reaches it.  The node is not realized again until a view is its peer once more.
+    i32 structNodeGone(pointer h, i32 i)
+        {
+        AKTree* t = (AKTree*)h;
+        if (i < (i32)0 || i >= t.count || t.nodes[i].kind == (i32)UXKindGLView)
+            {
+            return (i32)0; // a GL view's surface is the shim's own, keyed on the view: it is kept
+            }
+        i32 handle = t.win;
+        if (handle > (i32)0 && handle < (i32)64 && i < (i32)4096)
+            {
+            ux_ak_node_gone(handle, i);
+            i32 k = handle * (i32)4096 + i;
+            gAKCtlPeer[k] = (pointer)0;
+            gAKToolbarGen[k] = (i32)0;
+            gAKSegSig[k] = (u32)0;
+            gAKFieldPlace[k] = (pointer)0;
+            gAKPopupSig[k] = (u32)0;
+            }
+        UXTextView* tv = (UXTextView* ?)(Object*)t.nodes[i].peer;
+        if (tv != (UXTextView*)0)
+            {
+            tv.nativeGone();
+            }
+        UXHTMLView* hv = (UXHTMLView* ?)(Object*)t.nodes[i].peer;
+        if (hv != (UXHTMLView*)0)
+            {
+            hv.nativeGone();
+            }
+        t.nodes[i].peer = (pointer)0;
+        t.nodes[i].gone = (i32)1;
+        return (i32)1;
         }
     void structSetAutoresize(pointer h, i32 i, i32 mask)
         {
@@ -3002,6 +3044,10 @@ class UXAppKitDriver : Object<UXViewDriver>
         // handle * 4096 + node): a view past them has no control, rather than one in the next window's places
         for (i32 i = (i32)0; i < t.count && i < (i32)4096; i = i + (i32)1)
             {
+            if (t.nodes[i].gone != (i32)0)
+                {
+                continue; // taken out for good: its control is gone and stays gone
+                }
             i32 k = (i32)t.nodes[i].kind;
             // a drawn view that takes the keyboard joins AppKit's Tab loop through a focus proxy
             if (k == (i32)UXKindView && kw != (UXWindow*)0 && i < (i32)kw.tree.length())

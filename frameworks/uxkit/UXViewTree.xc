@@ -27,8 +27,10 @@ class UXViewTree
     pointer structHandle;
     Array* views;
     // Per node, 1 when its view gave itself to the driver as the node's peer (setPeerOf): a native
-    // widget, or the platform's own code, may call it through that raw pointer at any time, so the
-    // table keeps such a view even after it is taken out (unbind).  peeredCap bytes.
+    // widget, or the platform's own code, may call it through that raw pointer at any time, so when it
+    // is taken out (unbind) the driver must first take that widget down (structNodeGone); 2 once it
+    // has, until the view is put back (rebind gives the driver the peer again).  A driver that cannot
+    // leaves it 1, and the table keeps the view.  peeredCap bytes.
     u8* peered;
     u32 peeredCap;
     bool keepAll; // set if peered could not grow: unbind then keeps every view
@@ -162,20 +164,40 @@ class UXViewTree
     // A view taken out of the window for good (removeFromSuperview, not a move) is let go: its node
     // stays (an index is never reused), but the table no longer keeps the view alive, so it and what it
     // holds -- a picture's pixels above all -- are freed when nothing else holds it.  A view that is a
-    // node's peer is kept: the driver, and a native widget it made, hold it by a raw pointer.  viewAt answers 0
-    // for that node until the view is put back (rebind), which every caller already allows for.
+    // node's peer goes only once the driver has taken its native widget down and forgotten the raw
+    // pointer it held (structNodeGone); a driver that cannot keeps it.  viewAt answers 0 for that node
+    // until the view is put back (rebind), which every caller already allows for.
     void unbind(u32 i)
         {
-        if (i < views.count() && !keepAll && !(i < peeredCap && peered[i] != (u8)0))
+        if (i >= views.count() || keepAll)
             {
-            views.set(i, (Object*)0);
+            return;
             }
+        if (i < peeredCap && peered[i] == (u8)1)
+            {
+            callback gone i32(pointer h, i32 n) = &gDriver.structNodeGone;
+            i32 done = (i32)0;
+            if (gone)
+                {
+                done = gone(structHandle, (i32)i);
+                }
+            if (done != (i32)1)
+                {
+                return;
+                }
+            peered[i] = (u8)2;
+            }
+        views.set(i, (Object*)0);
         }
     void rebind(u32 i, Object* view)
         {
         if (i < views.count())
             {
             views.set(i, view);
+            if (i < peeredCap && peered[i] == (u8)2)
+                {
+                self.setPeerOf(i, (pointer)view); // its native widget was taken down: the driver makes it again
+                }
             }
         }
 

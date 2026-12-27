@@ -1503,6 +1503,12 @@ protocol UXViewDriver
     // on the desktop (no orientation axis there).  Selects between a form's portrait and landscape
     // variants (UXRscV2.selectTreeOriented).
     i32 orientation(void);
+    // A node's view was taken out of its window for good (UXViewTree.unbind) while it was the node's
+    // peer: the backend takes down the node's native widget, forgets the peer in every table and
+    // callback that holds it, and does not realize the node again until a view is its peer once more
+    // (structSetPeer).  1 when that is done, so the tree may let the view go; 0, or not answered, keeps
+    // the view alive (a native widget may still call it through its address).
+    optional i32 structNodeGone(pointer h, i32 i);
     }
 
 // The form-factor registry (UXNB-V2.md §1).  Values are the on-disk variant-class

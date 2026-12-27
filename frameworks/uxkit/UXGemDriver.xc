@@ -989,6 +989,17 @@ class UXGemDriver : Object<UXViewDriver>
         self.structSide(s, i);
         s.peers[i] = peer;
         }
+    // A peer's view taken out of the window for good: GEM draws every object itself and keeps the view
+    // nowhere but here, so forgetting it is all there is to do.
+    i32 structNodeGone(pointer h, i32 i)
+        {
+        UXGemTree* s = (UXGemTree*)h;
+        if (i >= (i32)0 && i < s.peerCap)
+            {
+            s.peers[i] = (pointer)0;
+            }
+        return (i32)1;
+        }
     // Copy each GEM-drawn control's state into its object before the AES draws it: a check box's
     // or radio button's selection, a slider's value (a SCROLLBAR, in permille), a popup's title, and
     // a scroll view's bar, which becomes a G_SCROLL (its position and page, its arrows).

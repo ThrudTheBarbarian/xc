@@ -86,6 +86,7 @@ void ux_gtk_content_geometry(i32 handle, i32* w, i32* h);
 i32 ux_gtk_window_snapshot(i32 handle, i32 x, i32 y, i32 w, i32 h, u32* out);
 i32 ux_gtk_native_count(void);
 i32 ux_gtk_has_control(i32 handle, i32 node);
+void ux_gtk_node_gone(i32 handle, i32 node);
 void ux_gtk_tips_begin(i32 handle);
 void ux_gtk_tip(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h, u8* text);
 u8* ux_gtk_test_tip_rects(i32 handle);
@@ -262,6 +263,7 @@ struct GKNode
     i32 tail;
     i32 parent;
     pointer peer;
+    i32 gone; // its view was taken out for good and its control taken down (structNodeGone)
     } struct GKTree
     {
     GKNode* nodes;
@@ -1652,6 +1654,7 @@ class UXGtkDriver : Object<UXViewDriver>
         n.tail = (i32)-1;
         n.parent = (i32)-1;
         n.peer = (pointer)0;
+        n.gone = (i32)0;
         t.count = i + (i32)1;
         return i;
         }
@@ -1853,6 +1856,45 @@ class UXGtkDriver : Object<UXViewDriver>
     void structSetPeer(pointer h, i32 i, pointer peer)
         {
         ((GKTree*)h).nodes[i].peer = peer;
+        if (peer != (pointer)0)
+            {
+            ((GKTree*)h).nodes[i].gone = (i32)0; // put back: realizeTree makes its control again
+            }
+        }
+    // A peer's view taken out of the window for good: the shim takes its native control out of the
+    // window and forgets it, and every table here keyed on the node lets the view's address go, so no
+    // callback reaches it.  The node is not realized again until a view is its peer once more.  A GL
+    // view stays (its area is the shim's own, keyed on the node), so its view is kept.
+    i32 structNodeGone(pointer h, i32 i)
+        {
+        GKTree* t = (GKTree*)h;
+        if (i < (i32)0 || i >= t.count || t.nodes[i].kind == (i32)UXKindGLView)
+            {
+            return (i32)0;
+            }
+        i32 handle = t.win;
+        if (handle > (i32)0 && handle < (i32)64 && i < (i32)4096)
+            {
+            ux_gtk_node_gone(handle, i);
+            i32 k = handle * (i32)4096 + i;
+            gGtkCtlPeer[k] = (pointer)0;
+            gGtkFieldPlace[k] = (pointer)0;
+            gGtkPopupSig[k] = (u32)0;
+            gGtkSegSig[k] = (u32)0;
+            }
+        UXTextView* tv = (UXTextView* ?)(Object*)t.nodes[i].peer;
+        if (tv != (UXTextView*)0)
+            {
+            tv.nativeGone();
+            }
+        UXHTMLView* hv = (UXHTMLView* ?)(Object*)t.nodes[i].peer;
+        if (hv != (UXHTMLView*)0)
+            {
+            hv.nativeGone();
+            }
+        t.nodes[i].peer = (pointer)0;
+        t.nodes[i].gone = (i32)1;
+        return (i32)1;
         }
     // UIKit autoresizing masks later
     void structSetAutoresize(pointer h, i32 i, i32 mask)
@@ -2314,6 +2356,10 @@ class UXGtkDriver : Object<UXViewDriver>
         for (i32 i = (i32)0; i < t.count && i < (i32)4096; i = i + (i32)1)
             {
             GKNode* n = &t.nodes[i];
+            if (n.gone != (i32)0)
+                {
+                continue; // taken out for good: its control is gone and stays gone
+                }
             i32 ax = (i32)0;
             i32 ay = (i32)0;
             i32 aw = (i32)0;

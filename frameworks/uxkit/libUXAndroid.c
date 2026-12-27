@@ -6212,3 +6212,46 @@ static void and_reset_slot(JNIEnv *env, int handle) {
         gSensType[handle][n] = 0;
     }
 }
+
+/* A node's view was taken out of its window for good (UXViewTree.unbind, through the driver's
+ * structNodeGone): its native widget leaves the view hierarchy, its global references go, and every
+ * table here that names the node forgets it, so nothing reaches the toolkit's view through its old
+ * address -- a table and a scroll view are held raw here, and their callbacks find them by the node. */
+void ux_and_node_gone(int handle, int n) {
+    if (handle <= 0 || handle >= UXA_MAXW || n < 0 || n >= UXA_MAXN) return;
+    JNIEnv *env = envNow();
+    gTblPeer[handle][n] = NULL;
+    gScroll[handle][n].sv = NULL;
+    jobject c = gCtl[handle][n];
+    if (c) {
+        jclass vc = (*env)->FindClass(env, "android/view/View");
+        jclass gc = (*env)->FindClass(env, "android/view/ViewGroup");
+        (*env)->CallVoidMethod(env, c, (*env)->GetMethodID(env, vc, "clearFocus", "()V"));
+        jobject parent = (*env)->CallObjectMethod(env, c, (*env)->GetMethodID(env, vc, "getParent", "()Landroid/view/ViewParent;"));
+        if (parent && (*env)->IsInstanceOf(env, parent, gc))
+            (*env)->CallVoidMethod(env, parent, (*env)->GetMethodID(env, gc, "removeView", "(Landroid/view/View;)V"), c);
+        if (parent) (*env)->DeleteLocalRef(env, parent);
+        (*env)->DeleteLocalRef(env, vc);
+        (*env)->DeleteLocalRef(env, gc);
+        (*env)->DeleteGlobalRef(env, c);
+        gCtl[handle][n] = NULL;
+    }
+    if (gScroll[handle][n].draw) (*env)->DeleteGlobalRef(env, gScroll[handle][n].draw);
+    gScroll[handle][n] = (UXAndScrollRec){0};
+    gInDoc[handle][n] = 0;
+    if (gSpinAdapter[handle][n]) { (*env)->DeleteGlobalRef(env, gSpinAdapter[handle][n]); gSpinAdapter[handle][n] = NULL; }
+    if (gFieldKeys[handle][n]) { (*env)->DeleteGlobalRef(env, gFieldKeys[handle][n]); gFieldKeys[handle][n] = NULL; }
+    gHtml[handle][n] = NULL; /* these two shared gCtl's reference, deleted with it */
+    gTv[handle][n] = NULL;
+    gFieldBuf[handle][n] = NULL; /* the toolkit's buffer, not ours */
+    gFieldCap[handle][n] = 0;
+    gLabelStyleSet[handle][n] = 0;
+    gTipCtl[handle][n] = 0;
+    gClipped[handle][n] = 0;
+    gClipAway[handle][n] = 0;
+    gSensOn[handle][n] = 0;
+    gSensType[handle][n] = 0;
+    gKbdKind[handle][n] = 0;
+    gKbdType[handle][n] = 0;
+    check(env, "node_gone");
+}

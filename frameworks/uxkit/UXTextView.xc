@@ -1520,6 +1520,12 @@ class UXTextView : UXView<UXFindable>
         self.setNeedsDisplay();
         }
 
+    // Its native view was taken down (UXViewDriver.structNodeGone): put back, it gets a new one.
+    void nativeGone(void)
+        {
+        nativeWin = (i32)-1;
+        nativeNode = (i32)-1;
+        }
     void nativeAttach(i32 handle, i32 node)
         {
         nativeWin = handle;

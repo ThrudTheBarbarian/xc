@@ -7753,3 +7753,54 @@ int ux_ios_test_control_tint(int handle, int node, char* out, int cap)
              c.window == gWindow);
     return 1;
     }
+
+/* A node's view was taken out of its window for good (UXViewTree.unbind, through the driver's
+ * structNodeGone): its native control goes, and every table here that names the node forgets it, so
+ * nothing reaches the toolkit's view through its old address -- a table's host and a scroll view's
+ * record hold it raw.  The control itself is let go on the next turn of the run loop, not now: this may
+ * run inside the control's own action or delegate call. */
+void ux_ios_node_gone(int handle, int n)
+    {
+    if (handle <= 0 || handle >= UXIOS_MAXW || n < 0 || n >= UXIOS_MAXN)
+        return;
+    UIView* c = gCtl[handle][n];
+    if (c)
+        {
+        if ([c isKindOfClass:[UITableView class]])
+            {
+            UITableView* tv = (UITableView*)c;
+            id host = tv.delegate;
+            tv.dataSource = nil;
+            tv.delegate = nil;
+            if ([host isKindOfClass:[UXTableHost class]])
+                {
+                ((UXTableHost*)host).peer = NULL;
+                [gTblHosts removeObject:host]; /* kept there for the table's life (its dataSource is weak) */
+                }
+            }
+        [c endEditing:YES];
+        [c removeFromSuperview];
+        UIView* keep = c;
+        UITextView* tvk = gTv[handle][n];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            (void)keep;
+            (void)tvk;
+        });
+        }
+    gCtl[handle][n] = nil;
+    gScroll[handle][n] = (UXIosScrollRec){0};
+    gInDoc[handle][n] = 0;
+    gAccHid[handle][n] = 0;
+    gClipped[handle][n] = 0;
+    gClipAway[handle][n] = 0;
+    gTv[handle][n] = nil;
+    gTvLen[handle][n] = 0;
+    gTvLook[handle][n] = (ios_tv_look){0};
+    gSens[handle][n] = 0;
+    gKbdKind[handle][n] = 0;
+    int k = handle * UXIOS_MAXN + n;
+    gFieldBuf[k] = NULL; // the toolkit's buffer, not ours: forgotten, never freed
+    gFieldCap[k] = 0;
+    gFieldReadOnly[k] = 0;
+    gPopupItems[k] = nil;
+    }

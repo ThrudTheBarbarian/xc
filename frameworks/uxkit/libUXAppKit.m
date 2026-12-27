@@ -12190,3 +12190,62 @@ int ux_ak_login_set(int on)
     BOOL ok = ((BOOL (*)(id, SEL, NSError**))objc_msgSend)(svc, sel_registerName(on ? "registerAndReturnError:" : "unregisterAndReturnError:"), &err);
     return ok ? 1 : 0;
     }
+
+/* A node's view was taken out of its window for good (UXViewTree.unbind, through the driver's
+ * structNodeGone): its native control goes, and every table here that names the node forgets it, so
+ * nothing reaches the toolkit's view through its old address -- a table's datasource holds it raw.  The
+ * control itself is let go on the next turn of the run loop, not now: this may run inside the control's
+ * own action or delegate call, which AppKit does not expect to outlive its receiver. */
+void ux_ak_node_gone(int handle, int n)
+    {
+    if (handle <= 0 || handle >= UX_MAXW || n < 0 || n >= UX_MAXN)
+        return;
+    if (g_tbl_src[handle][n])
+        g_tbl_src[handle][n].peer = NULL;
+    if (g_ol_src[handle][n])
+        g_ol_src[handle][n].peer = NULL;
+    NSView* c = g_ctl[handle][n];
+    if (c)
+        {
+        NSWindow* w = c.window;
+        NSResponder* fr = w.firstResponder;
+        if (w && [fr isKindOfClass:[NSView class]] && [(NSView*)fr isDescendantOf:c])
+            [w makeFirstResponder:nil];
+        if ([c isKindOfClass:[NSScrollView class]])
+            {
+            id doc = ((NSScrollView*)c).documentView;
+            if ([doc isKindOfClass:[NSTableView class]]) /* an outline view is one too */
+                {
+                ((NSTableView*)doc).dataSource = nil;
+                ((NSTableView*)doc).delegate = nil;
+                }
+            }
+        [c removeFromSuperview];
+        NSView* keep = c;
+        id src = g_tbl_src[handle][n] ? (id)g_tbl_src[handle][n] : (id)g_ol_src[handle][n];
+        NSTextView* tv = g_tv[handle][n];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            (void)keep;
+            (void)src;
+            (void)tv;
+        });
+        }
+    AKFocusProxy* p = g_proxy[handle][n];
+    if (p)
+        [p removeFromSuperview];
+    g_proxy[handle][n] = nil;
+    g_ctl[handle][n] = nil;
+    g_tbl_src[handle][n] = nil;
+    g_ol_src[handle][n] = nil;
+    g_tv[handle][n] = nil;
+    g_tv_undo[handle][n] = nil;
+    g_tv_embedded[handle][n] = 0;
+    memset(&g_tv_look[handle][n], 0, sizeof(g_tv_look[handle][n]));
+    g_field_buf[handle][n] = 0;
+    g_field_cap[handle][n] = 0;
+    g_accHid[handle][n] = 0;
+    g_clipped[handle][n] = 0;
+    g_ctlPushedSet[handle][n] = 0;
+    memset(g_ctlPushed[handle][n], 0, sizeof(g_ctlPushed[handle][n]));
+    g_tipCtl[handle][n] = 0;
+    }

@@ -138,6 +138,7 @@ void ux_and_window_invalidate(i32 handle);
 void ux_and_content_geometry(i32 handle, i32* w, i32* h);
 i32 ux_and_native_count(void);
 i32 ux_and_has_control(i32 handle, i32 node);
+void ux_and_node_gone(i32 handle, i32 node);
 void ux_and_tips_begin(i32 handle);
 void ux_and_tip(i32 handle, i32 node, u8* text);
 i32 ux_and_test_control_tip(i32 handle, i32 node, u8* out, i32 cap);
@@ -306,6 +307,7 @@ struct ANNode
     i32 tail;
     i32 parent;
     pointer peer;
+    i32 gone; // its view was taken out for good and its control taken down (structNodeGone)
     } struct ANTree
     {
     ANNode* nodes;
@@ -1609,6 +1611,7 @@ class UXAndroidDriver : Object<UXViewDriver>
         n.tail = (i32)-1;
         n.parent = (i32)-1;
         n.peer = (pointer)0;
+        n.gone = (i32)0;
         t.count = i + (i32)1;
         return i;
         }
@@ -1814,6 +1817,45 @@ class UXAndroidDriver : Object<UXViewDriver>
     void structSetPeer(pointer h, i32 i, pointer peer)
         {
         ((ANTree*)h).nodes[i].peer = peer;
+        if (peer != (pointer)0)
+            {
+            ((ANTree*)h).nodes[i].gone = (i32)0; // put back: realizeTree makes its control again
+            }
+        }
+    // A peer's view taken out of the window for good: the shim takes its native widget out of the view
+    // hierarchy and forgets it, and every table here keyed on the node lets the view's address go, so no
+    // callback reaches it.  The node is not realized again until a view is its peer once more.
+    i32 structNodeGone(pointer h, i32 i)
+        {
+        ANTree* t = (ANTree*)h;
+        if (i < (i32)0 || i >= t.count || t.nodes[i].kind == (i32)UXKindGLView)
+            {
+            return (i32)0; // a GL view's surface is the shim's own, keyed on the view: it is kept
+            }
+        i32 handle = t.win;
+        if (handle > (i32)0 && handle < (i32)64 && i < (i32)1024)
+            {
+            ux_and_node_gone(handle, i);
+            i32 k = handle * (i32)1024 + i;
+            gAndCtlPeer[k] = (pointer)0;
+            gAndFieldPlace[k] = (pointer)0;
+            gAndPopupShown[k] = (i32)0;
+            gAndPopupSig[k] = (u32)0;
+            gAndSegSig[k] = (u32)0;
+            }
+        UXTextView* tv = (UXTextView* ?)(Object*)t.nodes[i].peer;
+        if (tv != (UXTextView*)0)
+            {
+            tv.nativeGone();
+            }
+        UXHTMLView* hv = (UXHTMLView* ?)(Object*)t.nodes[i].peer;
+        if (hv != (UXHTMLView*)0)
+            {
+            hv.nativeGone();
+            }
+        t.nodes[i].peer = (pointer)0;
+        t.nodes[i].gone = (i32)1;
+        return (i32)1;
         }
     void structSetAutoresize(pointer h, i32 i, i32 mask)
         {
@@ -2136,6 +2178,10 @@ class UXAndroidDriver : Object<UXViewDriver>
         for (i32 i = (i32)0; i < t.count && i < (i32)1024; i = i + (i32)1)
             {
             ANNode* n = &t.nodes[i];
+            if (n.gone != (i32)0)
+                {
+                continue; // taken out for good: its control is gone and stays gone
+                }
             i32 ax = (i32)0;
             i32 ay = (i32)0;
             i32 aw = (i32)0;
