@@ -9013,8 +9013,10 @@ static XTForCStyleNode* _Nullable parFuseLoop(XTBlockNode* body)
                     }
                 else
                     {
+                    NSString* vn = loopVarName ? loopVarName.value : @"_";
                     [_diagnostics emitError:
-                                      @"for-in range loop variable needs an explicit type when bounds aren't u8 literals (e.g. `for (u16 i in 0..1000)`)"
+                                      [NSString stringWithFormat:@"the range loop's variable '%@' needs a type unless both ends are "
+                                                                 @"literals from 0 to 255: write for (u32 %@ in ...)", vn, vn]
                                          at:loc];
                     loopType = [_typeTable scalarTypeForKeyword:@"u16"] ?: [XTType u16Type];
                     }
