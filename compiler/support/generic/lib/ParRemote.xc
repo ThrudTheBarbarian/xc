@@ -1999,7 +1999,7 @@ class ParRemote
             return;
         if (v.byteLength() == (u32)0)
             {
-            if (Platform.env(String.withCString("XC_PAR")).equals(String.withCString("cpu"))
+            if (ParDevice.parEnv().equals(String.withCString("cpu"))
                 || Platform.env(String.withCString("XC_PAR_POOL")).byteLength() == (u32)0)
                 return;
             v = String.withCString("mdns");

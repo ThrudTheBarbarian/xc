@@ -706,6 +706,7 @@ static int sThreadSafeStatics = -1;
 // port's setSharedStatics.
 static NSSet<NSString*>* sSharedStatics;
 static BOOL sPureProgram = NO;
+static BOOL sParLockCpu = NO; // --par-devices=cpu: main locks the runtime to the CPU (#1995)
 
 // Does this program declare the thread-spawn primitive? `Thread.xc` declares
 // `pointer _xt_thread_create(pointer, pointer);` at FILE SCOPE, so the answer is
@@ -866,6 +867,10 @@ static void setDbgLocFromNode(XTASTNode* node)
 + (void)setPureProgram:(BOOL)on
     {
     sPureProgram = on;
+    }
++ (void)setParLockCpu:(BOOL)on
+    {
+    sParLockCpu = on;
     }
 + (int)threadSafeStatics
     {
@@ -24154,6 +24159,15 @@ static void xtCollectAsmIdentifiers(NSString* line, NSMutableSet<NSString*>* out
     // A shell an implicit copy emptied is freed without its dealloc (#944).
     if (selfName && [fn.name hasSuffix:@"$dealloc"] && !self.staticSelfClassName)
         [self copyShellGuardFor:self.currentClassInfo];
+    // --par-devices=cpu (#1995): before anything else the runtime is locked to
+    // the CPU's threads, which no setting can undo. As the port.
+    if (sParLockCpu && [fn.name isEqualToString:@"main"])
+        {
+        XTIRSymbol* lk = [self.module symbolForName:@"Par$lockCpu"];
+        if (lk)
+            [self emitCall:[self.module.symbols indexOfObjectIdenticalTo:lk]
+                  callConv:[XTIRCallConv standard] argValues:@[] resultType:nil];
+        }
     if (sPureProgram && [fn.name isEqualToString:@"main"])
         {
         XTIRSymbol* mp = [self.module symbolForName:@"Par$markPure"];

@@ -357,6 +357,13 @@ class ParTiles
     // "vulkan:<name>:<vendor>:<device>", a CUDA one "cuda:<name>".
     static void defaultWorkers(void)
         {
+        // --par-devices=cpu (#1995): the CPU pool alone, no GPU or remote
+        // worker made, so no driver library is loaded and no socket opened.
+        if (Par.cpuLocked())
+            {
+            _workers.add((Object*)new ParCpuWorker());
+            return;
+            }
 #if OS_windows || (ARCH_x86_64 && LIBC_glibc && !OS_android)
         if (!ParDevice.vulkanOnly())
             ParCuda.addWorkers(_workers);
@@ -414,6 +421,11 @@ class ParTiles
     // The named workers, GPUs before the CPU pool whatever the order given.
     static void makeWorkers(String* names)
         {
+        if (Par.cpuLocked())
+            {
+            _workers.add((Object*)new ParCpuWorker());
+            return;
+            }
         bool cpu = false;
         u32 at = (u32)0;
         while (at < names.byteLength())
