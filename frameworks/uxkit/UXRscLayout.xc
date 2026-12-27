@@ -1066,7 +1066,10 @@ class UXRscLayout : Object
                 l.w = lwn;
                 l.x = alignStart ? pad : pad + lw - lwn;
                 l.h = lh;
-                l.y = y + (rowH - lh) / (i32)2;
+                // "firstLine" on a field of several lines (a To field whose chips wrap): its label is centred
+                // on the field's first line, that many points high, not on the whole row
+                i32 first = UXRscLayout.num(UXRscLayout.rule(f, (u8*)"firstLine"));
+                l.y = y + ((first >= lh && first < rowH ? first : rowH) - lh) / (i32)2;
                 f.x = pad + lw + colGap;
                 f.w = fw;
                 f.h = fh;

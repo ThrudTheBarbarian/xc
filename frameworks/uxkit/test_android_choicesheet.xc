@@ -17,6 +17,7 @@ extern void ux_and_test_watchdog(i32 ms, i32 rc);
 extern void ux_and_test_call_later(pointer fn, i32 ms);
 extern u8* ux_and_test_choice_desc(void);
 extern void ux_and_test_choice_press(i32 i);
+extern i32 ux_and_test_choice_seen(void);
 extern i32 ux_and_choice_is_up(void);
 
 i32 gFails = 0;
@@ -54,6 +55,7 @@ void finish(void)
 void step4(void)
     {
     ck((u8*)"dismiss() answers -1, once, and the list goes", gC.calls == (i32)1 && gC.last == (i32)-1 && ux_and_choice_is_up() == (i32)0);
+    ck((u8*)"...and nothing stands on the screen", ux_and_test_choice_seen() == (i32)0);
     Stdio.printf(gFails == (i32)0 ? "PASS: UXChoiceSheet on Android\n" : "FAIL: %d check(s)\n", gFails);
     ux_and_test_call_later((pointer)&finish, (i32)300);
     }
@@ -86,6 +88,7 @@ void step0(void)
     {
     u8* d = ux_and_test_choice_desc();
     Stdio.printf("  (the list: %s)\n", d);
+    ck((u8*)"the list really stands on the screen", ux_and_test_choice_seen() == (i32)1);
     ck((u8*)"the list shows the title, the text, a destructive choice, a ticked one and Cancel",
        UXStr.same(d, (u8*)"Delete the draft?|It has not been sent.|Delete!|*Keep editing|Save as draft|(Not now)"));
     i64 since = (MonotonicClock.monotonicNanos() - gShownNs) / (i64)1000000;

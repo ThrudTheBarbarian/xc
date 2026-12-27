@@ -235,6 +235,33 @@ void main(void)
     run(g);
     ck(at(g, (u8*)"lName", (i32)60, (i32)14, (i32)40, (i32)16) && at(g, (u8*)"fName", (i32)112, (i32)10, (i32)278, (i32)24),
        "a grid row: the short label against the field, the field from the column's edge to the end, centred on the row");
+    // a field of three lines with "firstLine": its label beside the first line, not the middle
+    UXRscLayoutItem* g2 = new UXRscLayoutItem();
+    g2.cls = String.withCString("UXFormGrid");
+    g2.w = (i32)400;
+    g2.h = (i32)300;
+    try
+        {
+        g2.rules = (Map*)JSON.parse(String.withCString("{ \"spacing\": 8, \"columnGap\": 12, \"padding\": 10 }"));
+        }
+    catch (JSONError e)
+        {
+        }
+    UXRscLayoutItem* lTo = new UXRscLayoutItem();
+    lTo.id = String.withCString("lTo");
+    lTo.natW = (i32)30;
+    lTo.natH = (i32)16;
+    g2.children.add(lTo);
+    UXRscLayoutItem* fTo = new UXRscLayoutItem();
+    fTo.id = String.withCString("fTo");
+    fTo.natW = (i32)200;
+    fTo.natH = (i32)72;
+    g2.children.add(fTo);
+    run(g2);
+    ck((i32)lTo.y == (i32)38, "a label beside a field of three lines: centred on the row");
+    fTo.rules.set(String.withCString("firstLine"), (Object*)Number.withI32((i32)26));
+    run(g2);
+    ck((i32)lTo.y == (i32)15, "...with firstLine 26 on the field: centred on its first line");
     ck(at(g, (u8*)"lServer", (i32)10, (i32)46, (i32)90, (i32)16) && at(g, (u8*)"fServer", (i32)112, (i32)42, (i32)278, (i32)24),
        "...the widest label sets the column");
     ck(at(g, (u8*)"note", (i32)10, (i32)74, (i32)380, (i32)40), "a spanning row is full width");

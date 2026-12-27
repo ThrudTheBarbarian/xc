@@ -2895,6 +2895,16 @@ int ux_and_choice_show(int handle, int x, int y, int w, int h, const char *title
 }
 void ux_and_choice_dismiss(void) { JNIEnv *env = envNow(); if (env) choiceClose(env); }
 int ux_and_choice_is_up(void) { return gChoiceDialog ? 1 : 0; }
+/* For tests: whether a sheet of choices really stands on the screen (Dialog.isShowing), not only that we
+ * believe so; the counterpart of ux_ios_test_choice_seen. */
+int ux_and_test_choice_seen(void) {
+    if (!gChoiceDialog) return 0;
+    JNIEnv *env = envNow();
+    jclass dc = (*env)->FindClass(env, "android/app/Dialog");
+    jboolean up = (*env)->CallBooleanMethod(env, gChoiceDialog, (*env)->GetMethodID(env, dc, "isShowing", "()Z"));
+    check(env, "test_choice_seen");
+    return up ? 1 : 0;
+}
 /* For tests: what the sheet shows: "title|text|*selected|choice!|...|(cancel)" ("!" destructive). */
 const char *ux_and_test_choice_desc(void) { return gChoiceDialog ? gChoiceDesc : ""; }
 /* For tests: press row i (or Cancel at -1) of the shown sheet, as a tap on it does. */
