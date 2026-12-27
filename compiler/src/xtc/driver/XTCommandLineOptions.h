@@ -273,6 +273,8 @@ NS_ASSUME_NONNULL_BEGIN
 // PTX, SPIR-V, WGSL), not only its target's, so a worker on another machine
 // (xcd) finds the one its GPU takes.
 @property(nonatomic, readonly) BOOL parKernelsAll;
+// --par-devices=cpu (#1995): no GPU kernel; main locks the runtime to the CPU.
+@property(nonatomic, readonly) BOOL parCpuOnly;
 /****************************************************************************\
 |* `-fno-par-fuse`: adjacent par blocks are never fused into one (#147), for
 |* comparison.

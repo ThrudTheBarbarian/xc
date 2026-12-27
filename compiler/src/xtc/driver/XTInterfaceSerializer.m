@@ -545,6 +545,23 @@ static NSSet<NSString *> *sSharedStdNames = nil;
     return out;
 }
 
+// A library built with --par-devices=cpu (#1995): `"parDevices": "cpu"`, so a
+// program that links it takes the CPU lock too. As the port's withParCpu.
++ (NSString*)jsonWithParCpu:(NSString*)json
+{
+    if (!json.length)
+        return json;
+    NSMutableDictionary *root = [[NSJSONSerialization JSONObjectWithData:[json dataUsingEncoding:NSUTF8StringEncoding]
+                                                                  options:NSJSONReadingMutableContainers
+                                                                    error:NULL] mutableCopy];
+    if (![root isKindOfClass:[NSDictionary class]])
+        return json;
+    root[@"parDevices"] = @"cpu";
+    NSMutableString *out = [NSMutableString string];
+    appendCanonicalJSON(out, root);
+    return out;
+}
+
 + (NSString*)jsonWithPure:(NSString*)json
 {
     if (!json.length)

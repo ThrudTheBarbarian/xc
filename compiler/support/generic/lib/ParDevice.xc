@@ -1245,13 +1245,22 @@ class ParDevice
         return Settings.standard(name);
         }
 
+    // XC_PAR as this run sees it: `cpu` once --par-devices=cpu has taken the
+    // lock (#1995), whatever the environment or --xc-par= says.
+    static String* parEnv(void)
+        {
+        if (Par.cpuLocked())
+            return String.withCString("cpu");
+        return Platform.env(String.withCString("XC_PAR"));
+        }
+
     // The environment's no to a warm-up, which main reads without opening the
     // store: XC_PAR_WARMUP=0 or XC_PAR=cpu.
     static bool warmUpRefused(void)
         {
         if (Platform.env(String.withCString("XC_PAR_WARMUP")).equals(String.withCString("0")))
             return true;
-        return Platform.env(String.withCString("XC_PAR")).equals(String.withCString("cpu"));
+        return ParDevice.parEnv().equals(String.withCString("cpu"));
         }
 
     // Whether opening the GPU early, in the background, would pay (#230): the
@@ -1266,7 +1275,7 @@ class ParDevice
         {
         if (warmUpRefused())
             return false;
-        String* env = Platform.env(String.withCString("XC_PAR"));
+        String* env = ParDevice.parEnv();
         if (env.equals(String.withCString("gpu")) || env.equals(String.withCString("gpus")) || env.equals(String.withCString("all")))
             return true;
         if (st == (Settings*)0)
@@ -2876,7 +2885,7 @@ class ParDevice
         {
         if (_mode == (i32)0)
             {
-            String* v = Platform.env(String.withCString("XC_PAR"));
+            String* v = ParDevice.parEnv();
             _mode = v.equals(String.withCString("cpu")) ? (i32)1
                   : v.equals(String.withCString("gpu")) ? (i32)2
                   : v.equals(String.withCString("auto")) ? (i32)3

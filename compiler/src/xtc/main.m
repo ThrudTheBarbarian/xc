@@ -6043,6 +6043,7 @@ static int dispatchIRPipeline(const char *argv0, XTCommandLineOptions *opts) {
     if (opts.threadSafeARC == 1)      [feArgs addObject:@"-fthread-safe-arc"];
     else if (opts.threadSafeARC == 0) [feArgs addObject:@"-fno-thread-safe-arc"];
     if (opts.parKernelsAll)           [feArgs addObject:@"-fpar-kernels=all"];
+    if (opts.parCpuOnly)              [feArgs addObject:@"--par-devices=cpu"];
     if (opts.noParFuse)               [feArgs addObject:@"-fno-par-fuse"];
     if (opts.noParChain)              [feArgs addObject:@"-fno-par-chain"];
     // The style, spelled out: the front end's own default is auto.

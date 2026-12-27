@@ -76,6 +76,7 @@ NS_ASSUME_NONNULL_BEGIN
 // An executable of xc alone that imports no library but xcc's runtime (#15):
 // main's prologue calls Par.markPure when the program has it.
 + (void)setPureProgram:(BOOL)on;
++ (void)setParLockCpu:(BOOL)on;
 + (int)threadSafeStatics;
 
 // How C passes a _Float16 or __bf16 on the target (XTTarget.cPackCarrier):

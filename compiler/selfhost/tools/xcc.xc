@@ -10211,6 +10211,9 @@ void capabilityUsage(void)
     Stdio.printf("  -fpar-kernels=all          Every par block carries every GPU kernel form,\n");
     Stdio.printf("                             for workers on other machines (xcd); on by\n");
     Stdio.printf("                             itself where XC_PAR_REMOTE is set\n");
+    Stdio.printf("  --par-devices=cpu            Every par block on the CPU's threads only: no\n");
+    Stdio.printf("                             GPU kernel built, no GPU or remote back end\n");
+    Stdio.printf("                             used, whatever XC_PAR or XC_PAR_REMOTE says.\n");
     Stdio.printf("  --par-style=auto|threads|gpu|cpu\n");
     Stdio.printf("                             How plain loops run. auto (the default): a\n");
     Stdio.printf("                             for (i in a..b) loop becomes a par block where\n");
@@ -10933,6 +10936,18 @@ bool parseCapabilityFlag(DriverOptions* d, u32* ip, u32 argc)
     }
     if (a.equals(String.withCString("-fpar-kernels=all"))) {
         d.fe().setParKernelsAll(true);
+        *ip = i + (u32)1; return true;
+    }
+    // --par-devices=cpu (#1995): every par block for the CPU's threads only,
+    // with no GPU kernel built and the runtime locked to the CPU at start.
+    if (a.hasPrefix(String.withCString("--par-devices="))) {
+        String* v = a.substringFromByte((u32)14);
+        if (!v.equals(String.withCString("cpu"))) {
+            Stdio.printf("xcc: --par-devices= expects cpu, got '%s'\n", v.cString());
+            driverExit((i32)1);
+            return false;
+        }
+        d.fe().setParCpuOnly(true);
         *ip = i + (u32)1; return true;
     }
     if (a.hasPrefix(String.withCString("--par-style="))) {

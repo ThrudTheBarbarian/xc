@@ -80,6 +80,7 @@ class FeOptions
     i32 _threadSafeArc; // -f[no-]thread-safe-arc: 1 on, 0 off, -1 decide per module
     bool _noClassArena; // arm9 linked by gcc (--no-self-host): its generated runtime has no class-array arena (#636)
     bool _parKernelsAll; // -fpar-kernels=all: every GPU kernel form in every par block
+    bool _parCpuOnly;    // --par-devices=cpu: no GPU kernel, main locks the runtime to the CPU (#1995)
     bool _parAuto;       // --par-style auto|threads|gpu (the default auto): a plain range loop becomes a par block where its shape allows
     u32 _parDeviceDefault; // --par-style's device for a block with no :device: 1 the CPU, 2 the GPU, 0 the run's choice
     bool _parAutoImport; // --par-style=auto wraps a loop in a program without Par.xc: import it
@@ -652,6 +653,14 @@ class FeOptions
         {
         return _parKernelsAll;
         }
+    bool parCpuOnly(void)
+        {
+        return _parCpuOnly;
+        }
+    void setParCpuOnly(bool b)
+        {
+        _parCpuOnly = b;
+        }
     void setParKernelsAll(bool b)
         {
         _parKernelsAll = b;
@@ -821,6 +830,18 @@ class FeOptions
                 return false;
             }
         return true;
+        }
+
+    // Whether a library the program links was built with --par-devices=cpu
+    // (its interface says `"parDevices": "cpu"`): the program then takes the
+    // CPU lock too, so the library stays CPU-only in any client (#1995).
+    static bool cpuOnlyLib(FeOptions* o)
+        {
+        Array* nl = o.neededLibs();
+        for (u32 i = (u32)0; nl != (Array*)0 && i < nl.count(); i = i + (u32)1)
+            if (IfaceImport.parCpuOf((String*)nl.get(i)))
+                return true;
+        return false;
         }
 
     // Source in, IR module out. 0 on a failure that has already been reported.
@@ -2137,12 +2158,16 @@ class FeOptions
         // -fpar-kernels=all: every form, whatever the target, so a worker on
         // another machine (xcd, ParRemote.xc) finds the one its GPU takes.
         bool allK = o.parKernelsAll();
+        // --par-devices=cpu (#1995): no form at all, so every block is built
+        // for the CPU's threads, and main locks the runtime to them.
+        bool noK = o.parCpuOnly() || Frontend.cpuOnlyLib(o);
         // The row's kernel forms (the reference's driver says which).
         TargetRow* kr = o.targetRow();
-        lower.setParMetal(allK || (kr != (TargetRow*)0 && kr.hasParKernel("metal")));
-        lower.setParPTX(allK || (kr != (TargetRow*)0 && kr.hasParKernel("ptx")));
-        lower.setParSPIRV(allK || (kr != (TargetRow*)0 && kr.hasParKernel("spirv")));
-        lower.setParWGSL(allK || (kr != (TargetRow*)0 && kr.hasParKernel("wgsl")));
+        lower.setParMetal(!noK && (allK || (kr != (TargetRow*)0 && kr.hasParKernel("metal"))));
+        lower.setParPTX(!noK && (allK || (kr != (TargetRow*)0 && kr.hasParKernel("ptx"))));
+        lower.setParSPIRV(!noK && (allK || (kr != (TargetRow*)0 && kr.hasParKernel("spirv"))));
+        lower.setParWGSL(!noK && (allK || (kr != (TargetRow*)0 && kr.hasParKernel("wgsl"))));
+        lower.setParLockCpu(noK);
         // x86-64 and arm64 Linux, and Android (arm64 ELF, the same link), lay
         // a global over 4 GB after all other data; arm64 macOS and iOS reserve
         // it at start-up (#646).
@@ -2408,6 +2433,9 @@ class FeOptions
             // A library of xc alone says so (#15): its clients stay all xc.
             if (o.emitLib() && o.pureProgram() && Frontend.onlyRuntimeLibs(o))
                 j = IfaceWrite.withPure(j);
+            // …and one built CPU-only, so its clients lock too (#1995).
+            if (o.emitLib() && o.parCpuOnly())
+                j = IfaceWrite.withParCpu(j);
             if (o.abiId() != (String*)0)
                 j = IfaceWrite.withAbi(j, o.abiId());
             o.setIfaceJson(j);

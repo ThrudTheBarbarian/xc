@@ -3737,10 +3737,26 @@ static NSString* libraryAbiId(NSString* output)
     // WebGPU on wasm32. As the port.
     (void)androidBuild;
     NSArray<NSString*>* kinds = _options.effectiveTarget.parKernels;
-    [XTIRParCheck setEmitsMetal:(allK || [kinds containsObject:@"metal"])];
-    [XTIRParCheck setEmitsPTX:(allK || [kinds containsObject:@"ptx"])];
-    [XTIRParCheck setEmitsSPIRV:(allK || [kinds containsObject:@"spirv"])];
-    [XTIRParCheck setEmitsWGSL:(allK || [kinds containsObject:@"wgsl"])];
+    // --par-devices=cpu (#1995): no form at all, so every block is built for
+    // the CPU's threads, and main locks the runtime to them. As the port.
+    BOOL noK = _options.parCpuOnly;
+    // …or a library the program links was built so (its interface says
+    // `"parDevices": "cpu"`): the program takes the lock too. As the port.
+    for (NSString* p in _neededLibraryPaths)
+        {
+        if (noK || [p hasPrefix:@"framework:"])
+            continue;
+        NSString* lj = [XTInterfaceImporter interfaceJSONFromLibrary:p];
+        NSDictionary* lr = lj.length ? [XTInterfaceImporter rootFromJSON:lj] : nil;
+        id pd = [lr isKindOfClass:[NSDictionary class]] ? lr[@"parDevices"] : nil;
+        if ([pd isKindOfClass:[NSString class]] && [pd isEqualToString:@"cpu"])
+            noK = YES;
+        }
+    [XTIRParCheck setEmitsMetal:(!noK && (allK || [kinds containsObject:@"metal"]))];
+    [XTIRParCheck setEmitsPTX:(!noK && (allK || [kinds containsObject:@"ptx"]))];
+    [XTIRParCheck setEmitsSPIRV:(!noK && (allK || [kinds containsObject:@"spirv"]))];
+    [XTIRParCheck setEmitsWGSL:(!noK && (allK || [kinds containsObject:@"wgsl"]))];
+    [XTIRLowering setParLockCpu:noK];
     [XTIRParCheck setBoundsCheck:_options.boundsCheck];
     [XTIRParCheck setPureImports:(pureImports.count ? pureImports : nil) tag:inputFile];
     [XTIRParCheck setOwnIdxImports:(ownIdxImports.count ? ownIdxImports : nil) sums:(ownIdxImports.count ? ownIdxSums : nil)];

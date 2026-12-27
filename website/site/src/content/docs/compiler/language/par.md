@@ -1253,6 +1253,30 @@ does: `auto` measures and chooses the device, and `XC_PAR_REPORT=1` names
 each by the file and line of its loop (`prog.xc:4`), which is also the name
 [`Par.ranOn`](#which-hardware-ran-a-block) and `Par.device` take.
 
+### Keeping a program on the CPU: `--par-devices=cpu`
+
+Some programs must never send their data to a GPU or to another machine,
+whatever the environment of the person running them says: a program that
+holds keys or private mail, say, where an auditor needs to see that it can't
+happen. Build such a program with `--par-devices=cpu`:
+
+- Every `par` block, written or made from a loop by `--par-style`, is built for
+  the CPU's threads. No GPU kernel is generated or carried in the binary.
+- Before `main`'s first statement, the program locks the par runtime to the
+  CPU. From then on no GPU is opened, no GPU driver library is loaded and no
+  remote worker is contacted, whatever `XC_PAR`, `XC_PAR_REMOTE`,
+  `XC_PAR_POOL`, `--xc-par=` or a block's settings ask for. Nothing undoes the
+  lock. [`Par.ranOn`](#which-hardware-ran-a-block) reports `cpu` for every
+  block.
+- A library built with `--emit-lib --par-devices=cpu` records it in its
+  interface, and any program that links it takes the lock too, even one
+  built without the option.
+
+```sh
+xcc --par-devices=cpu -o vault vault.xc
+XC_PAR=gpu ./vault        # still runs every block on the CPU's threads
+```
+
 ### Across machines: `xcd`
 
  A GPU on another machine can be a worker on the same tile

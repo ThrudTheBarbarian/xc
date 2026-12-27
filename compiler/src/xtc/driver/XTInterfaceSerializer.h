@@ -141,6 +141,8 @@ extern NSString * _Nullable XTInterfaceAbiId;
 // A library built of xc alone (#15): `"pure": true` added to an interface
 // already written. As the port's IfaceWrite.withPure.
 + (NSString*)jsonWithPure:(NSString*)json;
+// A library built with --par-devices=cpu (#1995): `"parDevices": "cpu"`.
++ (NSString*)jsonWithParCpu:(NSString*)json;
 // …and a library's standard-library state hash, written as `stdState`, and
 // each of its files' own hash, by name, written as `stdHashes`.
 + (nullable NSString*)jsonForProgram:(XTProgramNode*)program

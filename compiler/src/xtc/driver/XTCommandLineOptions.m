@@ -91,6 +91,7 @@
 @property(nonatomic, readwrite) BOOL dceTrace;
 @property(nonatomic, readwrite) NSInteger threadSafeARC;
 @property(nonatomic, readwrite) BOOL parKernelsAll;
+@property(nonatomic, readwrite) BOOL parCpuOnly;
 @property(nonatomic, readwrite) BOOL noParFuse;
 @property(nonatomic, readwrite) BOOL noParChain;
 @property(nonatomic, readwrite) BOOL parAuto;
@@ -1372,6 +1373,18 @@ static NSString* sExecutablePath = nil;
             {
             opts.parKernelsAll = YES;
             }
+        // --par-devices=cpu (#1995): every par block for the CPU's threads
+        // only, no GPU kernel, the runtime locked to the CPU at start.
+        else if ([arg hasPrefix:@"--par-devices="])
+            {
+            NSString* v = [arg substringFromIndex:14];
+            if (![v isEqualToString:@"cpu"])
+                {
+                fprintf(stderr, "xcc: --par-devices= expects cpu, got '%s'\n", v.UTF8String);
+                exit(1);
+                }
+            opts.parCpuOnly = YES;
+            }
         else if ([arg isEqualToString:@"-fno-par-fuse"])
             {
             opts.noParFuse = YES;
@@ -1976,6 +1989,9 @@ static NSString* sExecutablePath = nil;
             "  -fpar-kernels=all          Every par block carries every GPU kernel\n"
             "                             form, for workers on other machines (xcd);\n"
             "                             on by itself where XC_PAR_REMOTE is set.\n"
+            "  --par-devices=cpu            Every par block on the CPU's threads only: no\n"
+            "                             GPU kernel built, no GPU or remote back end\n"
+            "                             used, whatever XC_PAR or XC_PAR_REMOTE says.\n"
             "  --par-style=auto|threads|gpu|cpu\n"
             "                             How plain loops run. auto (the default): a\n"
             "                             for (i in a..b) loop becomes a par block where\n"

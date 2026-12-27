@@ -1405,6 +1405,16 @@ class JsonVal
         }
 
     // Whether a library says it was built of xc alone (`pure`, #15).
+    // A library's `"parDevices": "cpu"` (#1995).
+    static bool parCpuOf(String* path)
+        {
+        if (path.hasPrefix(String.withCString("framework:")) || IfaceImport.ifaceText(path) == 0)
+            return false;
+        JsonVal* root = IfaceImport.ifaceRoot(path);
+        String* v = root == (JsonVal*)0 ? (String*)0 : root.memberStr((u8*)"parDevices");
+        return v != (String*)0 && v.equals(String.withCString("cpu"));
+        }
+
     static bool pureOf(String* path)
         {
         if (path.hasPrefix(String.withCString("framework:")))
