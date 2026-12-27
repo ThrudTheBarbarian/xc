@@ -9,6 +9,11 @@ Everything since 1.1.
 
 ### Changed
 
+- **A large program with `par` blocks compiles in minutes, not hours**
+  (#1988). Preparing each `par` block looked up every function its code calls
+  by scanning all the functions of the program, once per call. A program of
+  about 1,500 files that took more than 30 minutes now takes 7 minutes 21
+  seconds. The code xcc generates is unchanged.
 - **A library built from an edited standard library links** (#1762). A
   program used to be refused whenever a standard-library file it shares with
   a library differed from its own. Now, when the file declares the same
