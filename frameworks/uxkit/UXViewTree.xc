@@ -34,6 +34,17 @@ class UXViewTree
     u8* peered;
     u32 peeredCap;
     bool keepAll; // set if peered could not grow: unbind then keeps every view
+    // Places whose view was let go and then freed (UXView.dealloc), ready to be used again: a window
+    // that shows one document after another would otherwise grow by every view of each, and a phone
+    // makes native controls only for a window's first places.  A freed place cools for one display pass
+    // first (cooling), so an event already on its way for the old view finds no view rather than the
+    // new one; then append() takes it (spare) if the driver can make it a fresh node (structReuse).
+    u32* cooling;
+    u32 coolCount;
+    u32 coolCap;
+    u32* spare;
+    u32 spareCount;
+    u32 spareCap;
 
     // The union of every rect marked dirty since the last repaint, in ABSOLUTE
     // coordinates.  It lives HERE, not on UXWindow, so a view can mark itself dirty
@@ -65,6 +76,12 @@ class UXViewTree
         peered = (u8*)0;
         peeredCap = (u32)0;
         keepAll = false;
+        cooling = (u32*)0;
+        coolCount = (u32)0;
+        coolCap = (u32)0;
+        spare = (u32*)0;
+        spareCount = (u32)0;
+        spareCap = (u32)0;
         }
 
     void dealloc(void)
@@ -75,6 +92,14 @@ class UXViewTree
             free((pointer)peered);
             peered = (u8*)0;
             }
+        if (cooling != (u32*)0)
+            {
+            free((pointer)cooling);
+            }
+        if (spare != (u32*)0)
+            {
+            free((pointer)spare);
+            }
         }
 
     // Reconcile the backend's NATIVE objects with this tree: an AppKit driver creates and
@@ -84,9 +109,21 @@ class UXViewTree
     // A tree with no window yet has no backend objects to reconcile, so that is a no-op.
     void realize(void)
         {
+        self.passed();
         if (winHandle != (i32)0)
             {
             gDriver.realizeTree(winHandle, self.objects());
+            }
+        }
+
+    // A display pass: the places freed before it have cooled (see cooling), and may be used again.
+    // The window calls it on every pass, before the backend reconciles its native widgets.
+    void passed(void)
+        {
+        while (coolCount > (u32)0)
+            {
+            coolCount = coolCount - (u32)1;
+            spare = UXViewTree.push(spare, &spareCount, &spareCap, cooling[coolCount]);
             }
         }
 
@@ -155,6 +192,23 @@ class UXViewTree
     // Append a view of the given neutral kind; the driver owns the slot.  Returns the index.
     u32 append(i32 kind, UXRect f, Object* view)
         {
+        callback reuse i32(pointer h, i32 n, i32 k, i32 x, i32 y, i32 w, i32 ht) = &gDriver.structReuse;
+        while (spareCount > (u32)0 && reuse)
+            {
+            spareCount = spareCount - (u32)1;
+            u32 at = spare[spareCount];
+            if (at < views.count() && views.get(at) == (Object*)0
+                && reuse(structHandle, (i32)at, kind, (i32)f.x, (i32)f.y, (i32)f.w, (i32)f.h) == (i32)1)
+                {
+                views.set(at, view);
+                if (at < peeredCap)
+                    {
+                    peered[at] = (u8)0;
+                    }
+                return at;
+                }
+            // a place the driver keeps as it is (a GL view's surface) stays out of use
+            }
         i32 i = gDriver.structAppend(structHandle, kind,
                                      (i32)f.x, (i32)f.y, (i32)f.w, (i32)f.h);
         views.add(view);
@@ -162,7 +216,7 @@ class UXViewTree
         }
 
     // A view taken out of the window for good (removeFromSuperview, not a move) is let go: its node
-    // stays (an index is never reused), but the table no longer keeps the view alive, so it and what it
+    // stays (its place is used again only once the view is freed, see recycle), but the table no longer keeps the view alive, so it and what it
     // holds -- a picture's pixels above all -- are freed when nothing else holds it.  A view that is a
     // node's peer goes only once the driver has taken its native widget down and forgotten the raw
     // pointer it held (structNodeGone); a driver that cannot keeps it.  viewAt answers 0 for that node
@@ -188,6 +242,41 @@ class UXViewTree
             peered[i] = (u8)2;
             }
         views.set(i, (Object*)0);
+        }
+    // The view at place i is freed (UXView.dealloc, its node already unlinked from its parent and its
+    // children): the place cools for a display pass and is then used again.  Only a place the table
+    // had let go; a driver with no structReuse never gets one back.
+    void recycle(u32 i)
+        {
+        callback reuse i32(pointer h, i32 n, i32 k, i32 x, i32 y, i32 w, i32 ht) = &gDriver.structReuse;
+        if (!reuse || keepAll || i >= views.count() || views.get(i) != (Object*)0)
+            {
+            return;
+            }
+        if (i < peeredCap && peered[i] == (u8)1)
+            {
+            return; // the driver still holds its view's address: never given back
+            }
+        cooling = UXViewTree.push(cooling, &coolCount, &coolCap, i);
+        }
+    // One more u32 on a grown list (cap doubles); a list that cannot grow drops the value: that place
+    // is only not used again.
+    static u32* push(u32* list, u32* count, u32* cap, u32 v)
+        {
+        if (*count >= *cap)
+            {
+            u32 nc = *cap == (u32)0 ? (u32)64 : *cap * (u32)2;
+            u32* grown = (u32*)realloc((pointer)list, nc * (u32)4);
+            if (grown == (u32*)0)
+                {
+                return list;
+                }
+            list = grown;
+            *cap = nc;
+            }
+        list[*count] = v;
+        *count = *count + (u32)1;
+        return list;
         }
     void rebind(u32 i, Object* view)
         {

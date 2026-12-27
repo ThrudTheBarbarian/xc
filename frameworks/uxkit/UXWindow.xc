@@ -715,6 +715,7 @@ class UXWindow : UXResponder
         UXRect d = tree.takeDirty();
         damage = d;
         hasDamage = true;                            // ux_window_draw reads it back
+        tree.passed();                               // the places freed before this pass may be used again
         gDriver.realizeTree(handle, tree.objects()); // sync native control widgets (AppKit) — e.g.
                                                      // a setText from a menu action reaches the field
         self.syncAccessibility();
@@ -732,6 +733,7 @@ class UXWindow : UXResponder
             return; // closed: nothing to show (see display)
             }
         tree.takeDirty();                            // subsumed by a full repaint
+        tree.passed();                               // the places freed before this pass may be used again
         gDriver.realizeTree(handle, tree.objects()); // sync any native control widgets (AppKit)
         if (!toolbarRestored)
             {

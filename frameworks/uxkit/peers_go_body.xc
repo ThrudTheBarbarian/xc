@@ -95,7 +95,7 @@ class PeersTarget : Object
 
 // One box of native views (seven of them counted), shown and taken out.  Its views die with this call's
 // locals unless the window still keeps them.  Answers the button's node.
-u32 peersRound(UXWindow* win, UXView* content, PeersRows* rows, PeersTarget* t, bool keep, UXView** kept)
+u32 peersRound(UXWindow* win, UXView* content, PeersRows* rows, PeersTarget* t, bool keep, UXView** kept, bool stay)
     {
     UXView* box = new UXView();
     content.addSubview(box, UXGeom.make((i32)0, (i32)0, (i32)400, (i32)300));
@@ -129,6 +129,11 @@ u32 peersRound(UXWindow* win, UXView* content, PeersRows* rows, PeersTarget* t, 
         i32 c0 = peersClick(win.handle, (i32)node);
         peersRun();
         pck(c0 == (i32)0 || gPeersFired == (i32)1, "a press on a native button fires its action");
+        }
+    if (stay)
+        {
+        *kept = box;
+        return node;
         }
     box.removeFromSuperview();
     win.displayAll();
@@ -164,23 +169,26 @@ i32 peersGoBody(void)
     app.addWindow(win);
     win.displayAll();
 
-    // a box the app keeps (made first: iOS and Android make native controls for a window's first 1,024
-    // places only, AppKit's first 4,096, and a place is never used twice)
+    // a box the app keeps, made first (it holds its places while it is out of the window)
     UXView* none = (UXView*)0;
     UXView* kept = (UXView*)0;
-    u32 keptNode = peersRound(win, content, rows, t, true, &kept);
+    u32 keptNode = peersRound(win, content, rows, t, true, &kept, false);
     pck(gPeersGone == (i32)0, "a box the app keeps is not freed");
 
-    u32 firstNode = peersRound(win, content, rows, t, false, &none);
+    u32 firstNode = peersRound(win, content, rows, t, false, &none, false);
+    u32 placesAfterTwo = win.tree.length();
     for (i32 n = (i32)1; n < (i32)200; n = n + (i32)1)
         {
-        peersRound(win, content, rows, t, false, &none);
+        peersRound(win, content, rows, t, false, &none, false);
         }
     peersRun();
     Stdio.printf("  (%d of 1,400 native-backed views freed; the window's tree has %u nodes)\n", gPeersGone, win.tree.length());
     Stdio.printf("  (freed: %d text views, %d tables, %d buttons, %d check boxes, %d fields, %d scroll views)\n",
                  gPeersKind[0], gPeersKind[1], gPeersKind[2], gPeersKind[3], gPeersKind[4], gPeersKind[5]);
     pck(gPeersGone == (i32)1400, "every text view, table, button, check box, field and scroll view taken out is freed");
+    // a freed view's place is used again (after one display pass), so the tree stays about two boxes
+    // larger than what is on show, not 200
+    pck(win.tree.length() <= placesAfterTwo + (u32)20, "the places of freed views are used again: the tree does not grow");
     i32 still = peersNative(win.handle, (i32)firstNode);
     pck(still != (i32)1, "the first round's button has no native widget left");
 
@@ -198,6 +206,18 @@ i32 peersGoBody(void)
     i32 c2 = peersClick(win.handle, (i32)keptNode);
     peersRun();
     pck(c2 == (i32)0 || gPeersFired == firedBefore + (i32)1, "...and a press on it fires its action");
+
+    // a box made after all that lives in used-again places, and is native like the first
+    UXView* last = (UXView*)0;
+    u32 placesBefore = win.tree.length();
+    u32 lastNode = peersRound(win, content, rows, t, false, &last, true);
+    win.displayAll();
+    peersRun();
+    pck(lastNode < placesBefore && win.tree.length() == placesBefore, "a new box takes places used before");
+    pck(peersNative(win.handle, (i32)lastNode) != (i32)0, "...and has a native widget");
+    i32 c3 = peersClick(win.handle, (i32)lastNode);
+    peersRun();
+    pck(c3 == (i32)0 || gPeersFired == firedBefore + (i32)2, "...and a press on it fires its action");
     if (c == (i32)0 && c2 == (i32)0)
         {
         Stdio.printf("  (no native button press on %s)\n", (u8*)PEERS_BACKEND);

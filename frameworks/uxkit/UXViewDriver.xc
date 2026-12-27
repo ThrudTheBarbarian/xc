@@ -1509,6 +1509,12 @@ protocol UXViewDriver
     // (structSetPeer).  1 when that is done, so the tree may let the view go; 0, or not answered, keeps
     // the view alive (a native widget may still call it through its address).
     optional i32 structNodeGone(pointer h, i32 i);
+    // Use node i again, as a fresh node of `kind` at the given frame, as structAppend would make it: its
+    // view was freed (UXViewTree.recycle), and the tree has already taken it out of its parent and its
+    // children out of it.  The backend takes down whatever native widget it still has there (as
+    // structNodeGone does) and starts every field of the node again.  1 when done; 0, or not answered,
+    // and the tree appends a new node instead (a GL view's surface, kept on every backend, says 0).
+    optional i32 structReuse(pointer h, i32 i, i32 kind, i32 x, i32 y, i32 w, i32 ht);
     }
 
 // The form-factor registry (UXNB-V2.md §1).  Values are the on-disk variant-class

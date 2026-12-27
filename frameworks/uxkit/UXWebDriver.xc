@@ -1601,6 +1601,27 @@ class UXWebDriver : Object<UXViewDriver>
         t.nodes[i].peer = (pointer)0;
         return (i32)1;
         }
+    // Node i used again for a new view (UXViewTree.recycle gave it back once its view was freed): any
+    // native widget left there is taken down as structNodeGone does, and the node starts again as
+    // structAppend makes it.  The tree has already taken it out of its parent and its children out of
+    // it; a node still linked, or one structNodeGone keeps (a GL view's surface), is not used again.
+    i32 structReuse(pointer h, i32 i, i32 kind, i32 x, i32 y, i32 w, i32 ht)
+        {
+        WebTree* t = (WebTree*)h;
+        if (i < (i32)0 || i >= t.count || t.nodes[i].parent != (i32)-1 || t.nodes[i].head != (i32)-1)
+            {
+            return (i32)0;
+            }
+        if (self.structNodeGone(h, i) != (i32)1)
+            {
+            return (i32)0;
+            }
+        i32 count = t.count;
+        t.count = i; // structAppend makes the node at t.count
+        self.structAppend(h, kind, x, y, w, ht);
+        t.count = count;
+        return (i32)1;
+        }
     // the neutral layer lays the web out
     void structSetAutoresize(pointer h, i32 i, i32 mask)
         {

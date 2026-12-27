@@ -1000,6 +1000,33 @@ class UXGemDriver : Object<UXViewDriver>
             }
         return (i32)1;
         }
+    // Object i used again for a new view (UXViewTree.recycle gave it back once its view was freed): its
+    // peer, its own ob_spec and its label height go, and the object starts again as structAppend makes
+    // it.  The tree has already taken it out of its parent and its children out of it.  Not in a tree
+    // the driver does not own (a resource's).
+    i32 structReuse(pointer h, i32 i, i32 kind, i32 x, i32 y, i32 w, i32 ht)
+        {
+        UXGemTree* s = (UXGemTree*)h;
+        if (i < (i32)0 || i >= s.count || s.owns == (i32)0 || s.tree[i].ob_head != (i32)-1)
+            {
+            return (i32)0;
+            }
+        if (i < s.peerCap)
+            {
+            s.peers[i] = (pointer)0;
+            if (s.own[i] != (pointer)0)
+                {
+                free(s.own[i]);
+                s.own[i] = (pointer)0;
+                }
+            s.labelH[i] = (i32)-1;
+            }
+        i32 count = s.count;
+        s.count = i; // structAppend makes the object at s.count
+        self.structAppend(h, kind, x, y, w, ht);
+        s.count = count;
+        return (i32)1;
+        }
     // Copy each GEM-drawn control's state into its object before the AES draws it: a check box's
     // or radio button's selection, a slider's value (a SCROLLBAR, in permille), a popup's title, and
     // a scroll view's bar, which becomes a G_SCROLL (its position and page, its arrows).

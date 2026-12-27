@@ -494,6 +494,7 @@ i32 orientation(void)
 optional i32 labelTextSize(i32 style)
 optional i32 coordinateLimit(void)
 optional i32 structNodeGone(pointer h, i32 i)
+optional i32 structReuse(pointer h, i32 i, i32 kind, i32 x, i32 y, i32 w, i32 ht)
 ```
 
 `labelTextSize` is the point size the platform's native label draws a text
@@ -516,6 +517,18 @@ and the window lets the view go, so it is freed when nothing else holds it.
 Answering 0, or not answering, keeps the view for as long as the window lives.
 GEM, AppKit, iOS, Android, Win32, GTK and the web answer it. A GL view is kept
 on every backend, and so is an HTML view on Win32.
+
+`structReuse` uses node `i` again for a new view of `kind` at the given frame.
+The window offers a node once the view in it has been freed and one display
+pass has gone by, so an event already on its way for the old view finds no
+view rather than the new one. The node is already out of its parent, and its
+children out of it. The backend takes down any native widget still there, as
+`structNodeGone` does, and starts every field of the node again, as
+`structAppend` makes it. It answers 1 when that is done; 0, or not answering,
+and the window appends a new node instead. Without it, a window that shows one
+document after another grows by every view of each, and iOS and Android make
+native controls only for a window's first 1,024 nodes. GEM, AppKit, iOS,
+Android, Win32, GTK and the web answer it; a GL view's node is not used again.
 
 `orientation` is the device's orientation now: `UX_ORIENT_PORTRAIT` or
 `UX_ORIENT_LANDSCAPE` on iOS and Android, and `UX_ORIENT_NONE` on the

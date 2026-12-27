@@ -440,6 +440,27 @@ class UXView : UXResponder
             self.bindSubtree(false); // last: it may free this view
             }
         }
+    // Freed: its place in the tree is given back to be used again (UXViewTree.recycle).  Its node is
+    // already out of its parent's (removeFromSuperview, or the parent's own dealloc, which runs first),
+    // and its subviews' nodes are taken out of it here, since a subview the app still holds keeps its
+    // own place and must not stay under whatever comes to live in this one.  A tree being freed has
+    // already cleared `owner` (weak), so a window's teardown gives nothing back.
+    void dealloc(void)
+        {
+        if (owner == (UXViewTree*)0)
+            {
+            return;
+            }
+        for (u32 i = (u32)0; i < subviews.count(); i = i + (u32)1)
+            {
+            UXView* c = (UXView* ?)subviews.get(i);
+            if (c != (UXView*)0 && !c.pendingAttach && c.owner == owner)
+                {
+                owner.removeChild(index, c.index);
+                }
+            }
+        owner.recycle(index);
+        }
     // The tree's table holds this view and the views inside it (on), or lets them go (off: taken out of
     // the window, see UXViewTree.unbind).  A view taken out and kept by the app is held by the app; put
     // back in the same tree, it is held by the table again.  Subviews first, this view last, since
