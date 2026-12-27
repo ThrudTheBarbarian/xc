@@ -1,0 +1,21 @@
+a field, replaced in the callee: 1
+  freed 1
+  freed 2
+a field, through a static call: 3
+  freed 3
+  freed 9
+let go of two calls down: 4
+  freed 4
+handed on once more: 5
+  freed 5
+an element, cleared in the callee: 6
+  freed 6
+an element of a list: 7
+  freed 7
+a global, cleared in the callee: 8
+  freed 8
+a local cleared through its address: 10
+  freed 10
+its own holder let go of it: 1
+  freed 1
+live 0

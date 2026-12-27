@@ -7951,7 +7951,7 @@ class ClassInfo
             Array* args = new Array();
             for (u32 i = (u32)0; i < n.kidCount(); i = i + (u32)1)
                 {
-                IRValue* a = lowerExpr(n.kid(i));
+                IRValue* a = lowerArg(n.kid(i));
                 if (_failed)
                     return (IRValue*)0;
                 args.add((Object*)a);
@@ -8063,7 +8063,7 @@ class ClassInfo
         Array* cargs = new Array();
         for (u32 i = (u32)0; i < n.kidCount(); i = i + (u32)1)
             {
-            IRValue* a = lowerExpr(n.kid(i));
+            IRValue* a = lowerArg(n.kid(i));
             if (_failed)
                 return (IRValue*)0;
             String* want = paramTypeAt(decl, i);
@@ -8167,7 +8167,7 @@ class ClassInfo
         Array* iargs = new Array();
         for (u32 i = (u32)0; i < (u32)n.num(); i = i + (u32)1)
             {
-            IRValue* a = lowerExpr(n.kid(i));
+            IRValue* a = lowerArg(n.kid(i));
             if (_failed)
                 return (IRValue*)0;
             a = coerceIndirectArg(n, i, a);
@@ -8287,7 +8287,7 @@ class ClassInfo
         c.add(IROperand.useVal(recv));
         for (u32 i = (u32)0; i < (u32)n.num(); i = i + (u32)1)
             {
-            IRValue* a = lowerExpr(n.kid(i));
+            IRValue* a = lowerArg(n.kid(i));
             if (_failed)
                 return (IRValue*)0;
             a = coerceIndirectArg(n, i, a);
@@ -15231,7 +15231,7 @@ class ClassInfo
             {
             for (u32 i = (u32)0; i < n.kidCount(); i = i + (u32)1)
                 {
-                IRValue* a = lowerExpr(n.kid(i));
+                IRValue* a = lowerArg(n.kid(i));
                 if (_failed)
                     return (IRValue*)0;
                 ctorArgs.add((Object*)a);
@@ -16125,7 +16125,7 @@ class ClassInfo
             Array* pargs = new Array();
             for (u32 i = (u32)1; i < n.kidCount(); i = i + (u32)1)
                 {
-                IRValue* a = lowerExpr(n.kid(i));
+                IRValue* a = lowerArg(n.kid(i));
                 if (_failed)
                     return (IRValue*)0;
                 pargs.add((Object*)a);
@@ -16226,7 +16226,7 @@ class ClassInfo
         Array* args = new Array();
         for (u32 i = (u32)1; i < n.kidCount(); i = i + (u32)1)
             {
-            IRValue* a = lowerExpr(n.kid(i));
+            IRValue* a = lowerArg(n.kid(i));
             if (_failed)
                 return (IRValue*)0;
             args.add((Object*)a);
@@ -16358,7 +16358,7 @@ class ClassInfo
         Array* args = new Array();
         for (u32 i = (u32)0; i < n.kidCount(); i = i + (u32)1)
             {
-            IRValue* a = lowerExpr(n.kid(i));
+            IRValue* a = lowerArg(n.kid(i));
             if (_failed)
                 return (IRValue*)0;
             args.add((Object*)a);
@@ -16459,7 +16459,7 @@ class ClassInfo
         Array* args = new Array();
         for (u32 i = (u32)1; i < n.kidCount(); i = i + (u32)1)
             {
-            IRValue* a = lowerExpr(n.kid(i));
+            IRValue* a = lowerArg(n.kid(i));
             if (_failed)
                 return (IRValue*)0;
             args.add((Object*)a);
@@ -17719,6 +17719,49 @@ class ClassInfo
         {
         Node* oc = Node.opCallOf(n);
         return oc != 0 ? oc : n;
+        }
+
+    // A call's argument. One read straight from storage the
+    // callee can reach -- a field (named bare or through an object), a
+    // global, an array element, or a local whose address is taken -- is kept
+    // alive by the caller until the end of the statement (#2001): parameters
+    // are borrowed, so a callee that drops what the field held would free its
+    // own argument while still using it. A local, a parameter, `self` and a
+    // call's own result need nothing: the frame or the statement holds them.
+    // Nor does a receiver: a method retains `self` on entry.
+    IRValue* lowerArg(Node* a)
+        {
+        IRValue* v = lowerExpr(a);
+        if (_failed || v == (IRValue*)0 || a == (Node*)0 || a.ty() == (String*)0)
+            return v;
+        if (!isAnyClassPointer(a.ty()) || !argReadsSlot(a))
+            return v;
+        refOp(String.withCString("Retain"), v);
+        // Registered by the strong type: a weak field's read is kept alive
+        // the same way, and its release must not be skipped.
+        noteOwnedTemp(v, stripQual(a.ty()));
+        return v;
+        }
+
+    bool argReadsSlot(Node* a)
+        {
+        while (a != (Node*)0 && a.kind() == (u16)nkCast && a.kidCount() > (u32)0)
+            a = a.kid((u32)0);
+        if (a == (Node*)0)
+            return false;
+        u16 k = a.kind();
+        if (k == (u16)nkMember)
+            return true;
+        if (k == (u16)nkSubscript)
+            return !a.hasFlag((u32)NF_OPCALL);
+        if (k != (u16)nkIdent || a.name() == (String*)0 || isName(a.name(), "self"))
+            return false;
+        if (pinOf(a.name()) != (IRPinned*)0)
+            return true;
+        if (_locals.get((Hashable*)a.name()) != (Object*)0)
+            return false;
+        // A bare ivar, a static ivar or a global.
+        return true;
         }
 
     bool rhsIsBorrowed(Node* rhs)

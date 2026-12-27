@@ -4895,6 +4895,53 @@ static NSString* XTDescribeNodeKind(XTASTNodeKind k)
         }
     }
 
+// A call's argument. One read straight from storage the
+// callee can reach -- a field (named bare or through an object), a global, an
+// array element, or a local whose address is taken -- is kept alive by the
+// caller until the end of the statement (#2001): parameters are borrowed, so a
+// callee that drops what the field held would free its own argument while
+// still using it. A local, a parameter, `self` and a call's own result need
+// nothing: the frame or the statement holds them. Nor does a receiver: a
+// method retains `self` on entry.
+- (nullable XTIRValue*)lowerArgument:(XTASTNode*)a
+    {
+    return [self keepArgumentAlive:a value:[self lowerExpression:a]];
+    }
+
+- (nullable XTIRValue*)keepArgumentAlive:(XTASTNode*)a value:(nullable XTIRValue*)v
+    {
+    if (!v || !a || !a.resolvedType)
+        return v;
+    if (![self astTypeIsAnyClassPointer:a.resolvedType] || ![self argReadsSlot:a])
+        return v;
+    [self emitRetain:v];
+    [self registerOwnedTemp:v];
+    return v;
+    }
+
+- (BOOL)argReadsSlot:(XTASTNode*)a
+    {
+    while (a && a.nodeKind == XTASTNodeKindCastExpr)
+        a = ((XTCastExprNode*)a).operand;
+    if (!a)
+        return NO;
+    if (a.nodeKind == XTASTNodeKindMemberAccess)
+        return YES;
+    if (a.nodeKind == XTASTNodeKindSubscriptExpr)
+        return ((XTSubscriptExprNode*)a).operatorCall == nil;
+    if (a.nodeKind != XTASTNodeKindIdentifier)
+        return NO;
+    NSString* name = ((XTIdentifierNode*)a).identName;
+    if (!name || [name isEqualToString:@"self"])
+        return NO;
+    if (self.pinnedLocals[name])
+        return YES;
+    if (self.locals[name])
+        return NO;
+    // A bare ivar, a static ivar or a global.
+    return YES;
+    }
+
 // Does an RHS / initialiser expression yield a BORROWED (+0) class
 // pointer? Then the strong slot it binds must RETAIN it. id / member /
 // cast references and calls to non-returnsRetained functions (e.g.
@@ -12196,7 +12243,7 @@ static XTIROpcode binaryOpcodeFor(XTBinaryOp op, XTType* resolvedType, BOOL* isC
         NSMutableArray<XTIRValue*>* args = [NSMutableArray array];
         for (XTASTNode* a in node.arguments)
             {
-            XTIRValue* av = [self lowerExpression:a];
+            XTIRValue* av = [self lowerArgument:a];
             if (!av)
                 return nil;
             [args addObject:av];
@@ -12346,7 +12393,7 @@ static XTIROpcode binaryOpcodeFor(XTBinaryOp op, XTType* resolvedType, BOOL* isC
             NSMutableArray<XTIRValue*>* args = [NSMutableArray array];
             for (XTASTNode* a in node.arguments)
                 {
-                XTIRValue* av = [self lowerExpression:a];
+                XTIRValue* av = [self lowerArgument:a];
                 if (!av)
                     return nil;
                 [args addObject:av];
@@ -12454,7 +12501,7 @@ static XTIROpcode binaryOpcodeFor(XTBinaryOp op, XTType* resolvedType, BOOL* isC
     NSMutableArray<XTIRValue*>* args = [NSMutableArray array];
     for (XTASTNode* a in node.arguments)
         {
-        XTIRValue* av = [self lowerExpression:a];
+        XTIRValue* av = [self lowerArgument:a];
         if (!av)
             return nil;
         [args addObject:av];
@@ -12876,7 +12923,7 @@ static NSString* _Nullable primElemNameForType(XTType* t)
     NSMutableArray<XTIRValue*>* ctorArgs = [NSMutableArray array];
     for (XTASTNode* a in node.arguments)
         {
-        XTIRValue* av = [self lowerExpression:a];
+        XTIRValue* av = [self lowerArgument:a];
         if (!av)
             return nil;
         [ctorArgs addObject:av];
@@ -14180,7 +14227,7 @@ static const NSUInteger kVarargSlotBytes = 8;
         [bargs addObject:recv]; // implicit self
         for (NSUInteger k = 0; k < node.arguments.count; k++)
             {
-            XTIRValue* av = [self lowerExpression:node.arguments[k]];
+            XTIRValue* av = [self lowerArgument:node.arguments[k]];
             if (!av)
                 return nil;
             av = [self coerceIndirectArg:av ofCall:node at:k];
@@ -14217,7 +14264,7 @@ static const NSUInteger kVarargSlotBytes = 8;
         NSMutableArray<XTIRValue*>* iargs = [NSMutableArray array];
         for (NSUInteger k = 0; k < node.arguments.count; k++)
             {
-            XTIRValue* av = [self lowerExpression:node.arguments[k]];
+            XTIRValue* av = [self lowerArgument:node.arguments[k]];
             if (!av)
                 return nil;
             av = [self coerceIndirectArg:av ofCall:node at:k];
@@ -14295,7 +14342,7 @@ static const NSUInteger kVarargSlotBytes = 8;
                 }
             for (XTASTNode* a in node.arguments)
                 {
-                XTIRValue* av = [self lowerExpression:a];
+                XTIRValue* av = [self lowerArgument:a];
                 if (!av)
                     return nil;
                 [margs addObject:av];
@@ -14458,7 +14505,7 @@ static const NSUInteger kVarargSlotBytes = 8;
             NSMutableArray<XTIRValue*>* uargs = [NSMutableArray array];
             for (XTASTNode* a in node.arguments)
                 {
-                XTIRValue* av = [self lowerExpression:a];
+                XTIRValue* av = [self lowerArgument:a];
                 if (!av)
                     return nil;
                 [uargs addObject:av];
@@ -14550,7 +14597,7 @@ static const NSUInteger kVarargSlotBytes = 8;
     for (NSUInteger i = 0; i < node.arguments.count; i++)
         {
         XTASTNode* a = node.arguments[i];
-        XTIRValue* av = [self lowerExpression:a];
+        XTIRValue* av = [self lowerArgument:a];
         if (!av)
             return nil;
         // Coerce arg type to match callee's i-th param. (paramTypes
