@@ -39,6 +39,13 @@ Everything since 1.1.
   class name, or a class a library keeps to itself, went unnoticed. It is
   now "Unknown type 'Gadgte'". Declare a class whose declaration is
   elsewhere with `class Gadget;`, or an opaque handle with `struct S;`.
+- **A range loop without a type needs literal ends from 0 to 255** (#2018).
+  `for (i in 0..n)` with a variable `n` compiled without a word and gave `i`
+  one byte, so it counted to 255, wrapped and never ended. It is now "the
+  range loop's variable 'i' needs a type unless both ends are literals from 0
+  to 255: write for (u32 i in ...)", as the language documentation has always
+  said. A `step` that is not an integer literal, or is zero, is refused too
+  (it was misread, or never ended).
 
 - **A library whose class changed layout is refused at load** (#1784). A
   program built against one build of a library reached its classes through

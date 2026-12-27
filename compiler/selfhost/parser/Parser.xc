@@ -17970,12 +17970,34 @@ class Parser
                 if (stepped) {
                     advance();
                     stepBad = !check((u16)tokIntLiteral) || Parser._same(cur().value(), "0");
-                    bool negStep = match((u16)tokMinus);
-                    if (check((u16)tokIntLiteral)) {
-                        stepValue = (i32)advance().intValue();
-                        if (negStep) stepValue = (i32)0 - stepValue;
-                        stepExplicit = true;
+                    // An expression, as the reference reads it, which must be a
+                    // signed integer literal so the direction is known here; a
+                    // variable step was left unread ("Expected ')'"), and a zero
+                    // step was taken and never ended (#2018).
+                    Node* stepNode = parseExpression();
+                    bool ok = false;
+                    i64 sv = (i64)0;
+                    if (stepNode != (Node*)0 && stepNode.kind() == (u16)nkInt) {
+                        sv = stepNode.num();
+                        ok = true;
+                    } else if (stepNode != (Node*)0 && stepNode.kind() == (u16)nkUnary && stepNode.op() != (String*)0
+                               && Parser._same(stepNode.op(), "-") && stepNode.kidCount() == (u32)1
+                               && stepNode.kid((u32)0).kind() == (u16)nkInt) {
+                        sv = (i64)0 - stepNode.kid((u32)0).num();
+                        ok = true;
                     }
+                    if (!ok) {
+                        _errorAtTok(String.withCString("for-in range step must be a compile-time integer literal "
+                                                       "(e.g. `step 2`, `step -1`)"), forTok);
+                        sv = (i64)1;
+                    }
+                    if (sv == (i64)0) {
+                        _errorAtTok(String.withCString("for-in range step cannot be zero — the loop would never make progress"),
+                                    forTok);
+                        sv = (i64)1;
+                    }
+                    stepValue = (i32)sv;
+                    stepExplicit = true;
                 }
 
                 // Both bounds literal and start > end → descending, step -1.
@@ -17985,9 +18007,24 @@ class Parser
                     && collection.kind() == (u16)nkInt && endExpr.kind() == (u16)nkInt
                     && collection.num() > endExpr.num()) descending = true;
 
-                // An untyped loop variable defaults to u8 when both bounds are
-                // u8-valued literals — the same surface-level rule.
-                if (Parser._same(ty, "-")) ty = String.withCString("u8");
+                // An untyped loop variable is u8 when both bounds are literals
+                // from 0 to 255 and the step fits too. Anything else needs a
+                // type (#2018): it took u8 regardless, so `for (i in 0..n)`
+                // counted to 255, wrapped and never ended. Reported after the
+                // body, as the reference does; u16 meanwhile, as it recovers.
+                bool needType = false;
+                if (Parser._same(ty, "-"))
+                    {
+                    i32 mag = stepExplicit ? stepValue : (i32)1;
+                    if (mag < (i32)0) mag = (i32)0 - mag;
+                    bool lits = collection != 0 && endExpr != 0
+                                && collection.kind() == (u16)nkInt && endExpr.kind() == (u16)nkInt
+                                && collection.num() >= (i64)0 && collection.num() <= (i64)255
+                                && endExpr.num() >= (i64)0 && endExpr.num() <= (i64)255
+                                && mag <= (i32)255;
+                    needType = !lits;
+                    ty = String.withCString(needType ? "u16" : "u8");
+                    }
 
                 expect((u16)tokRParen);
                 bool annotated = check(tokColon);
@@ -18005,6 +18042,10 @@ class Parser
                 Node* body = parseBlockOrStatement();
                 _goalNow = savedGoal;
                 blkPopScope();
+                if (needType)
+                    _errorAtTok(String.withFormat("the range loop's variable '%s' needs a type unless both ends are "
+                                                  "literals from 0 to 255: write for (u32 %s in ...)",
+                                                  vname.cString(), vname.cString()), forTok);
 
                 Node* n = mk((u16)nkForCStyle);
                 Node* initMark = mk((u16)nkMarkerInit);
