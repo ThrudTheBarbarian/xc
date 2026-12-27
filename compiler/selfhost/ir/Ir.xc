@@ -1413,6 +1413,15 @@ class IRType
         {
         _bix = i;
         }
+    // Empties the block (#1989): a branch's operand holds the block it goes
+    // to, so a loop's blocks hold one another and are never freed while they
+    // keep their instructions. Only once nothing reads the block again.
+    void releaseContents(void)
+        {
+        _insns = new Array();
+        _phis = new Array();
+        _term = (IRInsn*)0;
+        }
     IRInsn* term(void)
         {
         return _term;
@@ -1637,6 +1646,17 @@ class IRType
     void addBlock(IRBlock* b)
         {
         _blocks.add((Object*)b);
+        }
+    // Frees the body (#1989): every block emptied, so their references to one
+    // another go, then the blocks and the values by id. The name, parameters
+    // and flags stay. Only once the back end has emitted the function and
+    // nothing reads its IR again.
+    void releaseBody(void)
+        {
+        for (u32 b = (u32)0; b < _blocks.count(); b = b + (u32)1)
+            ((IRBlock*)_blocks.get(b)).releaseContents();
+        _blocks = new Array();
+        _byId = new Array();
         }
     // if-conversion REMOVES a block, so the list is rewritten wholesale.
     void setBlocks(Array* bs)
@@ -3127,6 +3147,13 @@ class IRType
     Array* syms(void)
         {
         return _syms;
+        }
+    // Every function's body freed (IRFunc.releaseBody): the back end's text
+    // is all that is read from here on (#1989).
+    void releaseBodies(void)
+        {
+        for (u32 f = (u32)0; f < _funcs.count(); f = f + (u32)1)
+            ((IRFunc*)_funcs.get(f)).releaseBody();
         }
     Array* funcs(void)
         {
