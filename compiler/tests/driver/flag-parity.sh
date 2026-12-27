@@ -435,11 +435,13 @@ same "--fn-min-banked"      -q -A 6502 --fn-min-banked 50 -o @OUT@.xex ret.xc
 same "-flto (source build)" $A -flto -o @OUT@ ret.xc
 
 # ── code-generation and runtime options ─────────────────────────────────
-cover -fbounds-check -fno-bounds-check -fbounds-check= -fauto-cloak= -farc -Q --quit-style -S --xtc-stack -ss --stack-size
+cover -fbounds-check -fno-bounds-check -fbounds-check= -fauto-cloak= -farc -Q --quit-style -S --xtc-stack -ss --stack-size -fcheck-freed
 cover -fnew-ir --with-ir --self-host --migrate=
 same "-fbounds-check"       $A -fbounds-check -o @OUT@ ret.xc
 same "-fno-bounds-check"    $A -fno-bounds-check -o @OUT@ ret.xc
 same "-fbounds-check=light" $A -fbounds-check=light -o @OUT@ ret.xc
+same "-fcheck-freed (-A arm64)"          -q -A arm64 -fcheck-freed -o @OUT@ $ROOT/tests/driver/check-freed/fine.xc
+same "-fcheck-freed refused (-A m68k)"   -q -A m68k -fcheck-freed -o @OUT@ $ROOT/tests/driver/check-freed/fine.xc
 # The Atari ST takes both (#596); the 6502 refuses the full form, in one text.
 same "-fbounds-check (-A atarist)"       -q -A atarist -fbounds-check -o @OUT@.s ret.xc
 same "-fbounds-check=light (-A atarist)" -q -A atarist -fbounds-check=light -o @OUT@.s ret.xc

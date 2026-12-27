@@ -298,6 +298,7 @@ is reported and ignored.
 | `-flto` | Link-time optimisation: recompile the whole program from its IR as one module. |
 | `-fbounds-check` | Build with subscript bounds checking and a stack report on failure; see [Checked builds](#checked-builds). arm64, x86_64, win64 and the Atari ST, where every function also checks its frame against the stack. |
 | `-fbounds-check=light` | The same checks with a short report and no stack, and so a smaller cost; see [Checked builds](#checked-builds). |
+| `-fcheck-freed` | A test build that keeps what it frees, marked, and stops at the first use of a freed object with its class, where it was used and the release that freed it (exit status 70). arm64, x86-64 and win64. See [Catching use of a freed object](/compiler/usage/check-freed/). |
 | `-fno-bounds-check` | No subscript checks: the default. |
 | `--sign <identity.pem>` | Sign the output with a developer identity (iOS/macOS); pair with `--sign-entitlements <plist>`. With `--emit-app`, the bundle is sealed (`_CodeSignature/CodeResources`, in `Contents/` on macOS, with the rules `codesign` writes for the platform) and its executable signed over the seal and `Info.plist`. See also the standalone `xcc-sign`. |
 | `--emit-apk` | On `-A android`, package a signed `.apk`. `--sign-key <path>` names the signing key. |

@@ -714,6 +714,9 @@ static int sThreadSafeStatics = -1;
 static NSSet<NSString*>* sSharedStatics;
 static BOOL sPureProgram = NO;
 static BOOL sParLockCpu = NO; // --par-devices=cpu: main locks the runtime to the CPU (#1995)
+static BOOL sCheckFreed = NO;                // -fcheck-freed: every use of an object checked (#2000)
+static XTSourceLocation* sCfStmtLoc = nil;   // the statement being lowered: a retain's or release's site
+static BOOL sCfSynthDealloc = NO;            // lowering a synthesised $dealloc: no site of the user's
 
 // Does this program declare the thread-spawn primitive? `Thread.xc` declares
 // `pointer _xt_thread_create(pointer, pointer);` at FILE SCOPE, so the answer is
@@ -878,6 +881,10 @@ static void setDbgLocFromNode(XTASTNode* node)
 + (void)setParLockCpu:(BOOL)on
     {
     sParLockCpu = on;
+    }
++ (void)setCheckFreed:(BOOL)on
+    {
+    sCheckFreed = on;
     }
 + (int)threadSafeStatics
     {
@@ -4495,8 +4502,72 @@ static NSString* XTDescribeNodeKind(XTASTNodeKind k)
     return v;
     }
 
+// -fcheck-freed (#2000): `_xtc_check_live(obj, site, class)` before a use of
+// `obj` through `recv` (the receiver's node, whose type names the class).
+// `self` is not checked: the method it runs in was called on it. As the port.
+- (void)emitFreedCheck:(XTIRValue*)obj recv:(XTASTNode*)recv at:(XTASTNode*)at
+    {
+    // Nor in a par block's body (its ParImpl$ class's run): a GPU runs it, and
+    // calls nothing of the runtime's. As the port's inParBlock.
+    if (!sCheckFreed || !obj || !recv || !at || [at.location.filename hasPrefix:@"<"] ||
+        [self.currentClassInfo.className hasPrefix:@"ParImpl$"])
+        return;
+    if ([recv isKindOfClass:[XTIdentifierNode class]] && [((XTIdentifierNode*)recv).identName isEqualToString:@"self"])
+        return;
+    XTType* t = recv.resolvedType;
+    if ([t isKindOfClass:[XTPointerType class]])
+        t = ((XTPointerType*)t).pointeeType;
+    NSString* cls = t.displayName ?: @"";
+    NSRange lt = [cls rangeOfString:@"<"];
+    if (lt.location != NSNotFound)
+        cls = [cls substringToIndex:lt.location];
+    if (!cls.length)
+        cls = @"object";
+    XTSourceLocation* loc = at.location;
+    XTIRValue* sv = [self internCString:[NSString stringWithFormat:@"%@:%lu:%lu", loc.filename.lastPathComponent ?: @"?",
+                                                                 (unsigned long)loc.line, (unsigned long)loc.column]];
+    XTIRValue* cv = [self internCString:cls];
+    if (!sv || !cv)
+        return;
+    [self emitCall:[self runtimeHelperSymbolNamed:@"_xtc_check_live"]
+          callConv:[XTIRCallConv standard]
+         argValues:@[ obj, sv, cv ]
+        resultType:nil];
+    }
+
+// -fcheck-freed (#2000): a retain of a freed object traps; a release traps on
+// one too, and otherwise names itself as the release the object it frees, if
+// any, was freed by. The site is the statement's, file and line. As the port.
+- (void)emitFreedRefCheck:(XTIRValue*)pointer release:(BOOL)isRelease
+    {
+    // Not in code the compiler wrote itself (no statement, or a `<…>` file): it
+    // has no site to name. As the port.
+    if (!sCheckFreed || self.currentBlock.terminator || sCfSynthDealloc || !sCfStmtLoc.filename ||
+        [sCfStmtLoc.filename hasPrefix:@"<"] || [self.currentClassInfo.className hasPrefix:@"ParImpl$"])
+        return;
+    XTIRValue* sv = [self internCString:[NSString stringWithFormat:@"%@:%lu", sCfStmtLoc.filename.lastPathComponent ?: @"?",
+                                                                 (unsigned long)sCfStmtLoc.line]];
+    if (!sv)
+        return;
+    if (isRelease)
+        [self emitCall:[self runtimeHelperSymbolNamed:@"_xtc_freed_site"]
+              callConv:[XTIRCallConv standard]
+             argValues:@[ pointer, sv ]
+            resultType:nil];
+    else
+        {
+        XTIRValue* cv = [self internCString:@"object"];
+        if (cv)
+            [self emitCall:[self runtimeHelperSymbolNamed:@"_xtc_check_live"]
+                  callConv:[XTIRCallConv standard]
+                 argValues:@[ pointer, sv, cv ]
+                resultType:nil];
+        }
+    }
+
 - (void)emitRetain:(XTIRValue*)pointer
     {
+    [self emitFreedRefCheck:pointer release:NO];
     XTIRValue* newMem = [self allocateValueOfType:[XTIRType memoryType]
                                            atSite:self.currentBlock];
     XTIRInsn* insn = [[XTIRInsn alloc] initWithOpcode:XTIROpRetain
@@ -4511,6 +4582,7 @@ static NSString* XTDescribeNodeKind(XTASTNodeKind k)
 
 - (void)emitRelease:(XTIRValue*)pointer
     {
+    [self emitFreedRefCheck:pointer release:YES];
     XTIRValue* newMem = [self allocateValueOfType:[XTIRType memoryType]
                                            atSite:self.currentBlock];
     XTIRInsn* insn = [[XTIRInsn alloc] initWithOpcode:XTIROpRelease
@@ -6617,6 +6689,7 @@ static XTIROpcode binaryOpcodeFor(XTBinaryOp op, XTType* resolvedType, BOOL* isC
                 XTIRValue* basePtr = [self selfPointerForClassBase:m.base];
                 if (!basePtr)
                     return nil;
+                [self emitFreedCheck:basePtr recv:m.base at:m]; // -fcheck-freed (#2000)
                 XTIRType* fieldIR = [self irTypeForASTType:ivarAST at:node.location];
                 if (!fieldIR)
                     return nil;
@@ -6973,6 +7046,7 @@ static XTIROpcode binaryOpcodeFor(XTBinaryOp op, XTType* resolvedType, BOOL* isC
         XTIRValue* basePtr = [self selfPointerForClassBase:m.base];
         if (!basePtr)
             return nil;
+        [self emitFreedCheck:basePtr recv:m.base at:m]; // -fcheck-freed (#2000)
         XTIRType* fieldIR = [self irTypeForASTType:ivarAST at:loc];
         if (!fieldIR)
             return nil;
@@ -8303,6 +8377,7 @@ static XTIROpcode binaryOpcodeFor(XTBinaryOp op, XTType* resolvedType, BOOL* isC
     XTIRValue* basePtr = [self selfPointerForClassBase:base];
     if (!basePtr)
         return nil;
+    [self emitFreedCheck:basePtr recv:base at:lhs]; // -fcheck-freed (#2000)
     XTIRClassInfo* mvc = [self valueIvarClassFor:ivarAST];
     if (mvc)
         {
@@ -9743,11 +9818,12 @@ static XTIROpcode binaryOpcodeFor(XTBinaryOp op, XTType* resolvedType, BOOL* isC
 
     // The read half of `obj.n op= x` reaches the ivar through the receiver
     // its store formed.
-    XTIRValue* basePtr = (node == self.compoundLhs && self.compoundLhsAddr)
-                             ? [self takeCompoundLhsAddr]
-                             : [self selfPointerForClassBase:base];
+    BOOL cmpRead = node == self.compoundLhs && self.compoundLhsAddr;
+    XTIRValue* basePtr = cmpRead ? [self takeCompoundLhsAddr] : [self selfPointerForClassBase:base];
     if (!basePtr)
         return nil;
+    if (!cmpRead)
+        [self emitFreedCheck:basePtr recv:base at:node]; // -fcheck-freed (#2000)
     // An instance held by value is its address, as a stack instance is.
     XTIRClassInfo* vic = [self valueIvarClassFor:ivarAST];
     if (vic)
@@ -12098,6 +12174,7 @@ static XTIROpcode binaryOpcodeFor(XTBinaryOp op, XTType* resolvedType, BOOL* isC
             XTIRValue* recvVal = [self selfPointerForClassBase:receiver];
             if (!recvVal)
                 return nil;
+            [self emitFreedCheck:recvVal recv:receiver at:node]; // -fcheck-freed (#2000)
             NSMutableArray<XTIRValue*>* args = [NSMutableArray array];
             for (XTASTNode* a in node.arguments)
                 {
@@ -12194,6 +12271,7 @@ static XTIROpcode binaryOpcodeFor(XTBinaryOp op, XTType* resolvedType, BOOL* isC
         recvVal = [self selfPointerForClassBase:receiver];
         if (!recvVal)
             return nil;
+        [self emitFreedCheck:recvVal recv:receiver at:node]; // -fcheck-freed (#2000)
         }
     else
         {
@@ -13244,6 +13322,7 @@ static NSString* _Nullable primElemNameForType(XTType* t)
             XTIRValue* basePtr = [self selfPointerForClassBase:m.base];
             if (!basePtr)
                 return nil;
+            [self emitFreedCheck:basePtr recv:m.base at:m]; // -fcheck-freed (#2000)
             return [self emitFieldAddr:basePtr
                             fieldIndex:slot.unsignedIntegerValue
                             resultType:elemPtr];
@@ -14549,6 +14628,7 @@ static const NSUInteger kVarargSlotBytes = 8;
     {
     if (self.aborted)
         return;
+    sCfStmtLoc = node.location; // -fcheck-freed's site for a retain or release
     // Statement boundary: each full-expression statement (expr-stmt /
     // var-decl / return) flushes its own +1 owned temps at its end, so
     // ownedTemps is normally empty here. Anything left is a straggler from
@@ -24041,6 +24121,7 @@ static void xtCollectAsmIdentifiers(NSString* line, NSMutableSet<NSString*>* out
     // an array it sized itself. As the port's _uncheckedFn.
     self.uncheckedFunction = [fn.name isEqualToString:@"_xtc_obj_conforms"]
                              || [body.location.filename isEqualToString:@"<synth-description>"];
+    sCfStmtLoc = nil; // -fcheck-freed: no statement of this function yet. As the port.
     self.locals = [NSMutableDictionary dictionary];
     self.strongLocals = [NSMutableSet set];
     self.strongArrayLocals = [NSMutableDictionary dictionary];
@@ -24232,6 +24313,13 @@ static void xtCollectAsmIdentifiers(NSString* line, NSMutableSet<NSString*>* out
             [self emitCall:[self.module.symbols indexOfObjectIdenticalTo:lk]
                   callConv:[XTIRCallConv standard] argValues:@[] resultType:nil];
         }
+    // -fcheck-freed (#2000): before anything else, the runtime keeps and marks
+    // what it frees, so every check finds a freed object. As the port.
+    if (sCheckFreed && [fn.name isEqualToString:@"main"])
+        [self emitCall:[self runtimeHelperSymbolNamed:@"_xtc_freed_check_on"]
+              callConv:[XTIRCallConv standard]
+             argValues:@[]
+            resultType:nil];
     if (sPureProgram && [fn.name isEqualToString:@"main"])
         {
         XTIRSymbol* mp = [self.module symbolForName:@"Par$markPure"];
@@ -26051,10 +26139,12 @@ static void xtCollectAsmIdentifiers(NSString* line, NSMutableSet<NSString*>* out
             self.pendingRetainSelf = NO;
             self.currentParamASTTypes = nil;
             self.currentParamNodes = nil;
+            sCfSynthDealloc = YES; // its teardown has no statement of the user's (#2000)
             [self _lowerCallable:dsym.function
                       paramNames:@[ @"self" ]
                             body:emptyBody
                     preBoundSelf:@"self"];
+            sCfSynthDealloc = NO;
             }
         }
     [self restoreGlobalBindings:savedGlobals];

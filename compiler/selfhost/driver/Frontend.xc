@@ -68,6 +68,7 @@ class FeOptions
     Array* _libs; // -L dirs: `.xtc.iface` side files resolve here
     bool _verbose;
     bool _boundsCheck; // subscripts checked: -fbounds-check or -fbounds-check=light
+    bool _checkFreed;  // -fcheck-freed: freed objects kept and marked, every use checked (#2000)
     // The one xc file of a several-source line whose other files are C or
     // C++ (--closed-world): an object, its tables numbered per class with
     // every slot, but no other module can subclass its classes (#1565).
@@ -616,6 +617,14 @@ class FeOptions
     void setNoParChain(bool b)
         {
         _noParChain = b;
+        }
+    bool checkFreed(void)
+        {
+        return _checkFreed;
+        }
+    void setCheckFreed(bool b)
+        {
+        _checkFreed = b;
         }
     void setBoundsCheck(bool b)
         {
@@ -2130,6 +2139,7 @@ class FeOptions
         // once ride the same switch and a program that asks for one gets both.
         lower.setThreadSafeStatics(o.threadSafeArc());
         lower.setBoundsCheck(o.boundsCheck());
+        lower.setCheckFreed(o.checkFreed());
         lower.setClosedWorld(o.closedWorld());
         lower.setPureImports(pureImports.count() > (u32)0 ? pureImports : (Map*)0, o.input());
         lower.setOwnIdxImports(ownIdxImports.count() > (u32)0 ? ownIdxImports : (Map*)0,

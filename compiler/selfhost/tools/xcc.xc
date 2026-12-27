@@ -8170,6 +8170,16 @@ void xccMain(void)
                      "'%s' has no checked runtime\n", ccg.cString());
         driverExit((i32)1); return;
     }
+    // -fcheck-freed (#2000): the runtimes with an object's 8-byte header
+    // keep and mark what they free; every other target is refused rather
+    // than given a flag that quietly checks nothing. As the reference.
+    if (d.fe().checkFreed()
+        && !ccg.equals(String.withCString("arm64")) && !ccg.equals(String.withCString("x86_64"))
+        && !ccg.equals(String.withCString("win64"))) {
+        Stdio.printf("xcc: error: -fcheck-freed is implemented for arm64, x86_64 and win64 so far; not for '%s'\n",
+                     ccg.cString());
+        driverExit((i32)1); return;
+    }
     // --link-libs is a wasm32 app's mode; nothing else has one to switch on.
     if (d.linkLibs() && !isWasm(d)) {
         Stdio.printf("xcc: error: --link-libs applies to -A wasm32 (an app that links .wasm "
@@ -10042,6 +10052,10 @@ void usage(void)
     Stdio.printf("                             also prints a symbolised stack (arm64 macOS keeps\n");
     Stdio.printf("                             every frame for it)\n");
     Stdio.printf("  -fno-bounds-check          No subscript checks (the default)\n");
+    Stdio.printf("  -fcheck-freed              A test build: what is freed is kept and marked,\n");
+    Stdio.printf("                             and a use of a freed object stops the program,\n");
+    Stdio.printf("                             naming its class and where it was freed (arm64,\n");
+    Stdio.printf("                             x86-64, win64)\n");
     Stdio.printf("  -fno-xc-args               A program with a par block passes every argument\n");
     Stdio.printf("                             to main, --xc-* options included (by default\n");
     Stdio.printf("                             the start code takes them out and sets the\n");
@@ -11290,6 +11304,7 @@ enum DriverOptionId = {
     doptSignKey,
     doptBoundsCheck,
     doptBoundsCheckLight,
+    doptCheckFreed,
     doptStd,
     doptFpContract,
     doptNoBoundsCheck,
@@ -11432,6 +11447,7 @@ Array* driverOptions(void)
     driverOption((u32)doptSignKey, (u32)doptkExactValue, "--sign-key", (u32)0);
     driverOption((u32)doptBoundsCheck, (u32)doptkExact, "-fbounds-check", (u32)0);
     driverOption((u32)doptBoundsCheckLight, (u32)doptkExact, "-fbounds-check=light", (u32)0);
+    driverOption((u32)doptCheckFreed, (u32)doptkExact, "-fcheck-freed", (u32)0);
     driverOption((u32)doptStd, (u32)doptkPrefixLonger, "-std=", (u32)5);
     driverOption((u32)doptFpContract, (u32)doptkPrefix, "-ffp-contract=", (u32)0);
     driverOption((u32)doptNoBoundsCheck, (u32)doptkExact, "-fno-bounds-check", (u32)0);
@@ -11668,6 +11684,11 @@ u32 applyOption(DriverOptions* d, u32 id, String* a, u32 i, u32 argc)
     // and backtrace — a failure names the site and the bounds and stops.
     if (id == (u32)doptBoundsCheckLight) {
         o.setBoundsCheck(true); o.setBoundsReport(false); return (u32)1;
+    }
+    // -fcheck-freed (#2000): a test build that keeps what it frees and checks
+    // every use of an object against it.
+    if (id == (u32)doptCheckFreed) {
+        o.setCheckFreed(true); return (u32)1;
     }
     // -std=<standard>: for a C or C++ file, handed to clang (whose own
     // default is otherwise used; Apple's clang++ defaults to C++14).

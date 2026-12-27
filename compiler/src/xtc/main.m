@@ -5977,6 +5977,8 @@ static int dispatchIRPipeline(const char *argv0, XTCommandLineOptions *opts) {
     // resolve a default of its own.
     [feArgs addObject:!opts.boundsCheck ? @"-fno-bounds-check"
                       : opts.boundsReport ? @"-fbounds-check" : @"-fbounds-check=light"];
+    if (opts.checkFreed)
+        [feArgs addObject:@"-fcheck-freed"]; // #2000
     // -g: the LOWERING stamps source locations on instructions (front end), and
     // the back end turns them into line tables, so both processes are told.
     if (opts.debugInfo) [feArgs addObject:@"-g"];
