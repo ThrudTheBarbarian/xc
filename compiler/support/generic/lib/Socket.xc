@@ -20,7 +20,8 @@
 // This file is distributed in the hope that it will be useful, but WITHOUT
 // ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
 // FITNESS FOR A PARTICULAR PURPOSE.
-// Socket.xc — a TCP connection, the same calls on every hosted target.
+// Socket.xc — a TCP connection, the same calls on every hosted target; and a
+// Unix-domain one between processes on one machine (Linux, Android, macOS).
 // ===========================================================================
 //
 //     try
@@ -49,6 +50,11 @@
 // arm64 (macOS, iOS, Android), x86_64 and win64 have TCP. On wasm32, arm9 and
 // m68k this file compiles, so a program can import it everywhere, and
 // connect throws "no TCP sockets on this platform". Not on xt6502.
+//
+// Unix-domain sockets (connectUnix, listenUnix), descriptors sent with the
+// bytes (writeWithFds, readWithFds) and the peer's process and user (peer):
+// Linux, Android and macOS. Elsewhere connectUnix and listenUnix throw "no
+// Unix-domain sockets on this platform".
 
 #if ARCH_6502
 #error "Socket: not available on xt6502"
@@ -155,6 +161,45 @@ i32 accept(i32 fd, u8* addr, u32* len);
 i32 getsockname(i32 fd, u8* addr, u32* len);
 #endif
 
+// Unix-domain stream sockets (Socket.connectUnix / listenUnix), descriptors
+// passed with SCM_RIGHTS (writeWithFds / readWithFds) and the peer's
+// credentials (peer): Linux and Android in one layout, macOS in the BSD one.
+// iovec is the same everywhere; msghdr and cmsghdr differ in their length
+// fields' widths.
+#if OS_windows
+#elif ARCH_x86_64 || OS_linux || OS_android
+#define _SOCKET_UNIX 1
+#define _SOCKET_UNIX_LINUX 1
+#elif OS_macos
+#define _SOCKET_UNIX 1
+#endif
+#if _SOCKET_UNIX
+struct _SocketIov { u8* base; u64 len; }
+#if _SOCKET_UNIX_LINUX
+struct _SocketMsg { pointer name; u32 namelen; u32 _pad0; _SocketIov* iov; u64 iovlen; u8* control; u64 controllen; i32 flags; i32 _pad1; }
+struct _SocketCred { i32 pid; u32 uid; u32 gid; }
+#define _SOCKET_CMSG_HDR 16
+#define _SOCKET_CMSG_ALIGN 8
+#define _SOCKET_SOL_SOCKET 1
+#define _SOCKET_MSG_CTRUNC 0x8
+#define _SOCKET_SUN_PATH 108
+i32 pidfd_open(i32 pid, u32 flags);
+#else
+struct _SocketMsg { pointer name; u32 namelen; u32 _pad0; _SocketIov* iov; i32 iovlen; i32 _pad1; u8* control; u32 controllen; i32 flags; }
+#define _SOCKET_CMSG_HDR 12
+#define _SOCKET_CMSG_ALIGN 4
+#define _SOCKET_SOL_SOCKET 0xFFFF
+#define _SOCKET_MSG_CTRUNC 0x20
+#define _SOCKET_SUN_PATH 104
+i32 getpeereid(i32 fd, u32* uid, u32* gid);
+#endif
+// At most this many descriptors go with one message.
+#define _SOCKET_MAX_FDS 16
+i64 sendmsg(i32 fd, _SocketMsg* msg, i32 flags);
+i64 recvmsg(i32 fd, _SocketMsg* msg, i32 flags);
+i32 chmod(u8* path, u32 mode);
+#endif
+
 bool _socket_winsock_ready = false;
 
 // Winsock's start-up, once (true on the other hosts).
@@ -219,15 +264,59 @@ class SocketError <Error>
         }
     }
 
+// Who is at the other end of a Unix-domain connection (Socket.peer), as the
+// kernel recorded it when the connection was made.
+class SocketPeer
+    {
+    i32 _pid;
+    u32 _uid;
+    u32 _gid;
+    i32 _pidfd;
+
+    void init(void)
+        {
+        _pid = (i32)0;
+        _uid = (u32)0;
+        _gid = (u32)0;
+        _pidfd = (i32)-1;
+        }
+
+    // The peer's process ID.
+    i32 pid(void)  { return _pid; }
+    // The peer's effective user ID.
+    u32 uid(void)  { return _uid; }
+    // The peer's effective group ID.
+    u32 gid(void)  { return _gid; }
+
+    // Linux: a pidfd for the peer's process, -1 where there is none (macOS;
+    // Android and musl before Linux 6.5). From SO_PEERPIDFD on Linux 6.5 and
+    // later, which names the very process that connected. On older kernels
+    // it is opened by pid afterwards, and kept only while the connection is
+    // not hung up: a peer that had exited, its pid then reused, would show
+    // as gone. It belongs to this object and is closed with it.
+    i32 pidfd(void) { return _pidfd; }
+
+    void dealloc(void)
+        {
+#if _SOCKET_UNIX
+        if (_pidfd >= (i32)0)
+            _socket_closeFd((i64)_pidfd);
+#endif
+        _pidfd = (i32)-1;
+        }
+    }
+
 class Socket
     {
     i64 _fd;
     bool _open;
+    bool _unix;     // a Unix-domain listener: what it accepts is close-on-exec
 
     void init(void)
         {
         _fd = (i64)-1;
         _open = false;
+        _unix = false;
         }
 
     // A connection to host:port (a name or a numeric address, IPv4 or IPv6),
@@ -545,6 +634,10 @@ class Socket
         Socket* s = new Socket();
         s._fd = fd;
         s._open = true;
+#if _SOCKET_UNIX
+        if (_unix)
+            fcntl((i32)fd, (i32)2, (i32)1);                                 // F_SETFD, FD_CLOEXEC
+#endif
 #if !OS_windows && !OS_linux && !OS_android
         i32 one = (i32)1;
         setsockopt((i32)fd, (i32)0xFFFF, (i32)0x1022, (u8*)&one, (u32)4);  // SO_NOSIGPIPE
@@ -571,6 +664,351 @@ class Socket
             }
         return true;
         }
+
+    // ── Unix-domain sockets ──────────────────────────────────────────────
+    //
+    // A stream socket at a path, between processes on this machine: Linux,
+    // Android and macOS (elsewhere connectUnix and listenUnix throw). The
+    // kernel says who the peer is (peer), and descriptors can travel with
+    // the bytes (writeWithFds, readWithFds). These sockets are close-on-exec,
+    // so a program they start does not inherit them.
+    //
+    // A listener's socket file is made 0600 after bind; the directory it is
+    // in decides who can reach it at all, so make that 0700 when only this
+    // user should. A socket file left by a listener that has gone makes bind
+    // fail: remove it first (connecting to it fails when nobody listens).
+
+    // A connection to the Unix-domain socket at `path`. Throws a SocketError
+    // saying why when it cannot be made.
+    static Socket* connectUnix(String* path) throws
+        {
+#if !_SOCKET_UNIX
+        throw new SocketError(String.withCString("no Unix-domain sockets on this platform"));
+        return (Socket*)0;
+#else
+        u8 sa[112];
+        u32 len = Socket._unixAddr(path, &sa[0]);
+        if (len == (u32)0)
+            throw new SocketError(Socket._unixPathTooLong());
+        i32 h = Socket._unixSocketFd();
+        if (h < (i32)0)
+            throw new SocketError(String.withCString("cannot make a socket"));
+        if (!_socket_connectFd((i64)h, &sa[0], len))
+            {
+            _socket_closeFd((i64)h);
+            String* m = String.withCString("cannot connect to the socket ");
+            m.append(path);
+            throw new SocketError(m);
+            }
+        Socket* s = new Socket();
+        s._fd = (i64)h;
+        s._open = true;
+        return s;
+#endif
+        }
+
+    // A socket listening at `path`, its file made 0600. accept() takes the
+    // connections. Throws a SocketError saying why when it cannot be made.
+    static Socket* listenUnix(String* path) throws
+        {
+#if !_SOCKET_UNIX
+        throw new SocketError(String.withCString("no Unix-domain sockets on this platform"));
+        return (Socket*)0;
+#else
+        u8 sa[112];
+        u32 len = Socket._unixAddr(path, &sa[0]);
+        if (len == (u32)0)
+            throw new SocketError(Socket._unixPathTooLong());
+        i32 h = Socket._unixSocketFd();
+        if (h < (i32)0)
+            throw new SocketError(String.withCString("cannot make a socket"));
+        if (!_socket_bindListenFd((i64)h, &sa[0], len))
+            {
+            _socket_closeFd((i64)h);
+            String* m = String.withCString("cannot listen on ");
+            m.append(path);
+            m.appendCString(" (a file is there already, or its directory is missing)");
+            throw new SocketError(m);
+            }
+        chmod(path.cString(), (u32)0x180);                                 // 0600
+        Socket* s = new Socket();
+        s._fd = (i64)h;
+        s._open = true;
+        s._unix = true;
+        return s;
+#endif
+        }
+
+    // Sends every byte, the descriptors fds[0 .. nfds) going with the first
+    // ones (at most 16; the peer gets its own copies, and these stay open
+    // here). n must be at least 1. False when the connection has gone (it is
+    // then closed), or for too many descriptors, or on a TCP connection.
+    bool writeWithFds(u8* p, u32 n, i32* fds, u32 nfds)
+        {
+#if !_SOCKET_UNIX
+        return false;
+#else
+        if (!_open || n == (u32)0 || nfds > (u32)_SOCKET_MAX_FDS)
+            return false;
+        if (nfds == (u32)0)
+            return write(p, n);
+        u8 cbuf[80];
+        for (u32 i = (u32)0; i < (u32)80; i = i + (u32)1)
+            cbuf[i] = (u8)0;
+        u32 clen = (u32)_SOCKET_CMSG_HDR + (u32)4 * nfds;
+        u32 cspace = (clen + (u32)(_SOCKET_CMSG_ALIGN - 1)) & ~(u32)(_SOCKET_CMSG_ALIGN - 1);
+#if _SOCKET_UNIX_LINUX
+        u64* L = (u64*)&cbuf[0];
+        L[0] = (u64)clen;
+#else
+        u32* L = (u32*)&cbuf[0];
+        L[0] = clen;
+#endif
+        i32* hd = (i32*)&cbuf[_SOCKET_CMSG_HDR - 8];
+        hd[0] = (i32)_SOCKET_SOL_SOCKET;
+        hd[1] = (i32)1;                                                     // SCM_RIGHTS
+        i32* fd = (i32*)&cbuf[_SOCKET_CMSG_HDR];
+        for (u32 i = (u32)0; i < nfds; i = i + (u32)1)
+            fd[i] = fds[i];
+        _SocketIov iov;
+        iov.base = p;
+        iov.len = (u64)n;
+        _SocketMsg m;
+        Socket._clearMsg(&m, &iov, &cbuf[0], cspace);
+#if _SOCKET_UNIX_LINUX
+        i64 put = sendmsg((i32)_fd, &m, (i32)0x4000);                       // MSG_NOSIGNAL
+#else
+        i64 put = sendmsg((i32)_fd, &m, (i32)0);
+#endif
+        if (put <= (i64)0)
+            {
+            close();
+            return false;
+            }
+        if ((u64)put < (u64)n)
+            return write(p + (u32)put, n - (u32)put);
+        return true;
+#endif
+        }
+
+    // As read, also taking the descriptors that came with these bytes: up
+    // to maxFds of them into fds and their count into nfds[0] (any beyond
+    // maxFds are closed). They are this process's own, close-on-exec: close
+    // them when done. A message whose descriptors did not all fit in the
+    // kernel's buffer closes the connection and returns -1.
+    i32 readWithFds(u8* p, u32 cap, i32* fds, u32 maxFds, u32* nfds)
+        {
+        nfds[0] = (u32)0;
+#if !_SOCKET_UNIX
+        return (i32)-1;
+#else
+        if (!_open)
+            return (i32)-1;
+        if (cap == (u32)0 || !waitReadable((i32)0))
+            return (i32)0;
+        u8 cbuf[80];
+        for (u32 i = (u32)0; i < (u32)80; i = i + (u32)1)
+            cbuf[i] = (u8)0;
+        _SocketIov iov;
+        iov.base = p;
+        iov.len = (u64)cap;
+        _SocketMsg m;
+        Socket._clearMsg(&m, &iov, &cbuf[0], (u32)80);
+#if _SOCKET_UNIX_LINUX
+        i64 got = recvmsg((i32)_fd, &m, (i32)0x40000000);                   // MSG_CMSG_CLOEXEC
+#else
+        i64 got = recvmsg((i32)_fd, &m, (i32)0);
+#endif
+        if (got <= (i64)0)
+            {
+            close();
+            return (i32)-1;
+            }
+        u32 total = (u32)m.controllen;
+        u32 kept = (u32)0;
+        u32 off = (u32)0;
+        while (off + (u32)_SOCKET_CMSG_HDR <= total)
+            {
+#if _SOCKET_UNIX_LINUX
+            u64* L = (u64*)&cbuf[off];
+            u32 len = (u32)L[0];
+#else
+            u32* L = (u32*)&cbuf[off];
+            u32 len = L[0];
+#endif
+            if (len < (u32)_SOCKET_CMSG_HDR || off + len > total)
+                break;
+            i32* hd = (i32*)&cbuf[off + (u32)_SOCKET_CMSG_HDR - (u32)8];
+            if (hd[0] == (i32)_SOCKET_SOL_SOCKET && hd[1] == (i32)1)        // SCM_RIGHTS
+                {
+                i32* r = (i32*)&cbuf[off + (u32)_SOCKET_CMSG_HDR];
+                u32 k = (len - (u32)_SOCKET_CMSG_HDR) / (u32)4;
+                for (u32 j = (u32)0; j < k; j = j + (u32)1)
+                    {
+                    i32 f = r[j];
+#if !_SOCKET_UNIX_LINUX
+                    fcntl(f, (i32)2, (i32)1);                               // F_SETFD, FD_CLOEXEC
+#endif
+                    if (kept < maxFds)
+                        {
+                        fds[kept] = f;
+                        kept = kept + (u32)1;
+                        }
+                    else
+                        _socket_closeFd((i64)f);
+                    }
+                }
+            off = off + ((len + (u32)(_SOCKET_CMSG_ALIGN - 1)) & ~(u32)(_SOCKET_CMSG_ALIGN - 1));
+            }
+        if ((m.flags & (i32)_SOCKET_MSG_CTRUNC) != (i32)0)
+            {
+            for (u32 j = (u32)0; j < kept; j = j + (u32)1)
+                _socket_closeFd((i64)fds[j]);
+            close();
+            return (i32)-1;
+            }
+        nfds[0] = kept;
+        return (i32)got;
+#endif
+        }
+
+    // Who is at the other end of a Unix-domain connection, from the kernel;
+    // null for a TCP connection, a closed one, or where it cannot be asked.
+    SocketPeer* peer(void)
+        {
+#if !_SOCKET_UNIX
+        return (SocketPeer*)0;
+#else
+        if (!_open)
+            return (SocketPeer*)0;
+        SocketPeer* r = new SocketPeer();
+#if _SOCKET_UNIX_LINUX
+        _SocketCred c;
+        c.pid = (i32)0;
+        c.uid = (u32)0;
+        c.gid = (u32)0;
+        u32 cl = (u32)12;
+        if (getsockopt((i32)_fd, (i32)1, (i32)17, (u8*)&c, &cl) != (i32)0 || c.pid <= (i32)0)  // SO_PEERCRED
+            return (SocketPeer*)0;
+        r._pid = c.pid;
+        r._uid = c.uid;
+        r._gid = c.gid;
+        i32 pfd = (i32)-1;
+        u32 pl = (u32)4;
+        if (getsockopt((i32)_fd, (i32)1, (i32)77, (u8*)&pfd, &pl) != (i32)0)                   // SO_PEERPIDFD
+            pfd = (i32)-1;
+#if LIBC_glibc
+        if (pfd < (i32)0)
+            {
+            pfd = pidfd_open(c.pid, (u32)0);
+            if (pfd >= (i32)0 && Socket._hungUp((i32)_fd))
+                {
+                _socket_closeFd((i64)pfd);
+                pfd = (i32)-1;
+                }
+            }
+#endif
+        r._pidfd = pfd;
+#else
+        i32 pid = (i32)0;
+        u32 pl = (u32)4;
+        if (getsockopt((i32)_fd, (i32)0, (i32)2, (u8*)&pid, &pl) != (i32)0)                     // SOL_LOCAL, LOCAL_PEERPID
+            return (SocketPeer*)0;
+        u32 uid = (u32)0;
+        u32 gid = (u32)0;
+        if (getpeereid((i32)_fd, &uid, &gid) != (i32)0)
+            return (SocketPeer*)0;
+        r._pid = pid;
+        r._uid = uid;
+        r._gid = gid;
+#endif
+        return r;
+#endif
+        }
+
+#if _SOCKET_UNIX
+    // sockaddr_un for `path` into sa (112 bytes); its length, or 0 when the
+    // path is empty or too long.
+    static u32 _unixAddr(String* path, u8* sa)
+        {
+        if (path == 0)
+            return (u32)0;
+        u32 n = path.byteLength();
+        if (n == (u32)0 || n >= (u32)_SOCKET_SUN_PATH)
+            return (u32)0;
+        for (u32 i = (u32)0; i < (u32)112; i = i + (u32)1)
+            sa[i] = (u8)0;
+        u8* c = path.cString();
+        for (u32 i = (u32)0; i < n; i = i + (u32)1)
+            sa[(u32)2 + i] = c[i];
+        u32 len = (u32)2 + n + (u32)1;
+#if _SOCKET_UNIX_LINUX
+        sa[0] = (u8)1;                                                      // AF_UNIX, a 16-bit family
+#else
+        sa[0] = (u8)len;                                                    // sun_len, then the family
+        sa[1] = (u8)1;
+#endif
+        return len;
+        }
+
+    static String* _unixPathTooLong(void)
+        {
+        return String.withFormat("a Unix socket path is 1 to %d bytes", (i32)_SOCKET_SUN_PATH - (i32)1);
+        }
+
+    // A Unix-domain stream socket, close-on-exec (and, on macOS, without
+    // SIGPIPE); -1 when none can be made.
+    static i32 _unixSocketFd(void)
+        {
+#if _SOCKET_UNIX_LINUX
+        return socket((i32)1, (i32)1 | (i32)0x80000, (i32)0);              // AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC
+#else
+        i32 h = socket((i32)1, (i32)1, (i32)0);
+        if (h >= (i32)0)
+            {
+            fcntl(h, (i32)2, (i32)1);                                       // F_SETFD, FD_CLOEXEC
+            i32 one = (i32)1;
+            setsockopt(h, (i32)0xFFFF, (i32)0x1022, (u8*)&one, (u32)4);    // SO_NOSIGPIPE
+            }
+        return h;
+#endif
+        }
+
+    static void _clearMsg(_SocketMsg* m, _SocketIov* iov, u8* control, u32 controllen)
+        {
+        m.name = (pointer)0;
+        m.namelen = (u32)0;
+        m._pad0 = (u32)0;
+        m.iov = iov;
+        m.control = control;
+        m.flags = (i32)0;
+        m._pad1 = (i32)0;
+#if _SOCKET_UNIX_LINUX
+        m.iovlen = (u64)1;
+        m.controllen = (u64)controllen;
+#else
+        m.iovlen = (i32)1;
+        m.controllen = controllen;
+#endif
+        }
+
+#if _SOCKET_UNIX_LINUX
+    // Whether the peer has hung up (POLLRDHUP or POLLHUP), without waiting.
+    static bool _hungUp(i32 fd)
+        {
+        _SocketPoll p;
+        p.fd = fd;
+        p.events = (i16)0x2000;                                             // POLLRDHUP
+        p.revents = (i16)0;
+#if LIBC_glibc || LIBC_musl
+        i32 r = poll((pointer)&p, (u64)1, (i32)0);
+#else
+        i32 r = poll((pointer)&p, (u32)1, (i32)0);
+#endif
+        return r > (i32)0 && ((i32)p.revents & ((i32)0x2000 | (i32)0x0010)) != (i32)0;   // POLLRDHUP, POLLHUP
+        }
+#endif
+#endif
 
     // ── Writing ──────────────────────────────────────────────────────────
 

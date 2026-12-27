@@ -116,6 +116,12 @@ Everything since 1.1.
 - **`IPC.exitWhenIdle`** (#1792). A worker the system starts on demand can
   exit once it has had no client for a given time; the next client starts it
   again. See [IPC](/compiler/api/ipc/#exitwhenidle).
+- **Unix-domain sockets** (#1792). On Linux, Android and macOS,
+  `Socket.connectUnix` and `Socket.listenUnix` make a stream socket at a path.
+  `writeWithFds` and `readWithFds` send open descriptors with the bytes, and
+  `peer()` gives the process and user at the other end as the kernel recorded
+  them, with a pidfd on Linux. See
+  [Socket](/compiler/api/socket/#unix-domain-sockets).
 - **`IPC` size limits** (#1792). Each side of an `IPC` connection keeps a
   `CoderLimits`, `IPC.connection(proxy).limits()` in the client and
   `IPC.limits(name)` in the worker. A call or reply over a limit fails with
