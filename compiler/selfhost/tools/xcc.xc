@@ -5792,6 +5792,7 @@ Array* mergeLinkObjects(DriverOptions* d, SectionBytes* mtext, SectionBytes* mda
     if (objs.count() > (u32)0 || ars.count() > (u32)0) {
         MachOLink* ml = new MachOLink();
         if (gMachORedirect != (Map*)0) ml.setRedirect(gMachORedirect);
+        ml.setKeepGot(as.weakDefs());
         ml.merge(objs, ars, mtext, mdata, msyms, mdataSyms, mfix, mObjc);
         if (ml.rc() != (u32)0) {
             Stdio.printf("xcc: error: arm64 link: %s\n", ml.why() == 0 ? "?" : ml.why().cString());
@@ -5851,6 +5852,7 @@ void mergeElfLinkObjects(DriverOptions* d, SectionBytes* mtext, SectionBytes* md
     if (objs.count() > (u32)0 || ars.count() > (u32)0) {
         if (heap)
             el.setRedirect(redirect);
+        el.setKeepGot(as.weakDefs());
         el.merge(objs, ars, mtext, mdata, msyms, mdataSyms, mfix);
         as.noteDataAlign(el.dataAlign());
     }

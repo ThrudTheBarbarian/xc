@@ -20,6 +20,7 @@ class MachOLink
     String* _why;
     u32 _rc;           // 0 merged; 1 error (reported in why); 2 a reloc the in-house link cannot express
     Array* _gotFixups; // Arm64Fixup@ — GOT refs, resolved after the pull settles
+    Set* _keepGot;      // names whose GOT loads stay: state every image shares (#1696)
     Array* _tlvFixups; // Arm64Fixup@ — thread-local descriptor refs, resolved as the GOT's
     Map* _slots;       // symbol -> its pointer slot's name (a data GOT entry)
     Array* _slotOrder; // the symbols in _slots, in the order first asked for
@@ -47,6 +48,14 @@ class MachOLink
     // The objects given as files (not archive members) bind their undefined
     // references to these names instead: a C program's own allocator calls
     // (CAlloc.xc). 0 leaves every object as it is.
+    // The definitions every image carrying them shares (the assembler's
+    // weak definitions, #1696): reached through the GOT so the loader binds
+    // every image's uses to one copy, so their GOT loads are not relaxed
+    // even though this image defines them.
+    void setKeepGot(Set* names)
+        {
+        _keepGot = names;
+        }
     void setRedirect(Map* to)
         {
         _redirect = to;
@@ -666,6 +675,8 @@ class MachOLink
         for (u32 i = (u32)0; i < _gotFixups.count(); i = i + (u32)1)
             {
             Arm64Fixup* gf = (Arm64Fixup*)_gotFixups.get(i);
+            if (_keepGot != (Set*)0 && _keepGot.contains((Hashable*)gf.symbol()))
+                continue;
             if (msyms.get((Hashable*)gf.symbol()) == (Object*)0)
                 continue; // stays a data import
             if (gf.kind() == (u32)FIXUP_GOTPAGE21)
