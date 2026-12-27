@@ -43,15 +43,19 @@ class System
         }
 
     // ── exit: terminate program, returning `value` ──────────────────
+    //
+    // The status goes to $02FD/$02FE, and its low byte is left in A at the
+    // jump to DOSVEC, where main's return leaves it too: the simulator takes
+    // the status from A (#1984).
 
     static void exit(i16 value)
         {
         asm
         {
-            LDA value
-            STA $02FD
             LDA value+1
             STA $02FE
+            LDA value
+            STA $02FD
             JMP ($000A)
         }
         }
