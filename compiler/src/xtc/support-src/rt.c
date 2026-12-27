@@ -334,12 +334,14 @@ static void xt_btab_forget(uint8_t* o){
     for(uint64_t g=g0;g<=g1;g++){uint64_t e=a;__atomic_compare_exchange_n(&t[xt_btab_slot(g)],&e,0,0,__ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE);}}
 unsigned long _xtc_count(void *o){return *(unsigned long*)((uint8_t*)o-XT_HDR+XT_COUNT_OFF);}
 static uint8_t* xt_arena_owner(const void* p);static void xt_arena_free(void* blk);   /* the class-array arena (#636 3b), below */
+int xt_cf_keep(void *o);   /* -fcheck-freed (#2000), at the end of the file */
 void _xtc_dealloc(void *o){
     uint32_t m0=XT_MAGIC_AT(o);
     if(XT_IS_OBJ(m0)){
         if(m0==XT_MAGIC_OBJW)_xtc_weak_zero_for(o);
         void(*d)(void*)=(*(void(***)(void*))o)[XT_VT_DEALLOC];
         if(d){*(XT_RC_T*)((uint8_t*)o-XT_RC_BYTES)=XT_RC_DYING;d(o);}
+        if(xt_cf_keep(o))return;
         free((uint8_t*)o-XT_OBJ_HDR);return;}
     _xtc_weak_zero_for(o);xt_btab_forget((uint8_t*)o);uint8_t*base=(uint8_t*)o-XT_HDR;
     unsigned long stride=*(unsigned long*)(base+XT_STRIDE_OFF);
@@ -896,3 +898,67 @@ void _xtc_simd_unregister(void *p){if(!p)return;_xtc_simd_unwatch(p);
 /* The divide-by-zero hook's setter (#1923), for the par runtime, which is xc.
    At the end of the file, so adding it renumbers none of the code above. */
 void _xtc_on_div_zero(void *code,void *recv){xt_dz_hook_recv=recv;xt_dz_hook_code=code;}
+
+/* -fcheck-freed (#2000): a test build's main turns this on first. A freed
+   object (one with a vtable: the 8-byte header) is then kept rather than
+   given back, its payload poisoned and its header marked XTOD, on a bounded
+   list (XC_FREED_QUARANTINE megabytes, 64 by default) whose oldest block is
+   really freed when it is full. Every use the compiler checks calls
+   _xtc_check_live, which traps on such an object: the class, where it was
+   used, and the release that freed it (_xtc_freed_site, which the compiler
+   calls before each release in such a build, and which traps on a release of
+   a freed object). At the end of the file, so
+   adding it renumbers none of the code above. */
+#ifdef __APPLE__
+#include <malloc/malloc.h>
+#define XT_CF_USABLE(b) malloc_size(b)
+#else
+#include <malloc.h>
+#define XT_CF_USABLE(b) malloc_usable_size(b)
+#endif
+#define XT_MAGIC_FREED 0x58544F44U   /* "XTOD": not XT_IS_OBJ, so nothing treats it as live */
+#define XT_CF_SLOTS 65536u
+static int xt_cf_on;
+static size_t xt_cf_cap;
+static const char *xt_cf_rel;        /* the release about to run */
+static void *xt_cf_blk[XT_CF_SLOTS];
+static const char *xt_cf_where[XT_CF_SLOTS];
+static size_t xt_cf_len[XT_CF_SLOTS];
+static uint32_t xt_cf_at,xt_cf_lk;
+static size_t xt_cf_held;
+static void xt_cf_lock(void){while(__atomic_exchange_n(&xt_cf_lk,1u,__ATOMIC_ACQUIRE))usleep(1);}
+static void xt_cf_unlock(void){__atomic_store_n(&xt_cf_lk,0u,__ATOMIC_RELEASE);}
+void _xtc_freed_check_on(void){
+    const char *e=getenv("XC_FREED_QUARANTINE");unsigned long mb=e&&*e?strtoul(e,0,10):64;
+    xt_cf_cap=(size_t)(mb?mb:1)<<20;xt_cf_on=1;}
+void _xtc_check_live(void *o,const char *site,const char *cls);
+/* Before a release: a freed object traps (released again), else the site is
+   the one the next object to die is freed by. */
+void _xtc_freed_site(void *o,const char *site){
+    if(xt_cf_on&&o&&XT_MAGIC_AT(o)==XT_MAGIC_FREED)_xtc_check_live(o,site,"object");
+    xt_cf_rel=site;}
+int xt_cf_keep(void *o){
+    if(!xt_cf_on)return 0;
+    uint8_t *b=(uint8_t*)o-XT_OBJ_HDR;size_t n=XT_CF_USABLE(b);
+    if(n<=XT_OBJ_HDR||n>xt_cf_cap/4)return 0;
+    memset(o,0xA5,n-XT_OBJ_HDR);*(uint32_t*)b=XT_MAGIC_FREED;
+    void *out[8];int no=0;
+    xt_cf_lock();
+    uint32_t i=xt_cf_at++%XT_CF_SLOTS;
+    if(xt_cf_blk[i]){out[no++]=xt_cf_blk[i];xt_cf_held-=xt_cf_len[i];}
+    xt_cf_blk[i]=b;xt_cf_where[i]=xt_cf_rel;xt_cf_len[i]=n;xt_cf_held+=n;xt_cf_rel=0;
+    /* Over the cap: the oldest go (a few at a time; the next keep goes on). */
+    for(uint32_t k=1;xt_cf_held>xt_cf_cap&&no<8&&k<XT_CF_SLOTS;k++){
+        uint32_t j=(i+k)%XT_CF_SLOTS;
+        if(xt_cf_blk[j]){out[no++]=xt_cf_blk[j];xt_cf_held-=xt_cf_len[j];xt_cf_blk[j]=0;}}
+    xt_cf_unlock();
+    for(int k=0;k<no;k++)free(out[k]);
+    return 1;}
+void _xtc_check_live(void *o,const char *site,const char *cls){
+    if(!o||!xt_cf_on||XT_MAGIC_AT(o)!=XT_MAGIC_FREED)return;
+    uint8_t *b=(uint8_t*)o-XT_OBJ_HDR;const char *w=0;
+    xt_cf_lock();for(uint32_t i=0;i<XT_CF_SLOTS;i++)if(xt_cf_blk[i]==b){w=xt_cf_where[i];break;}xt_cf_unlock();
+    fflush(NULL);
+    if(w)fprintf(stderr,"xcc: %s: use of a freed %s (freed by the release at %s)\n",site,cls,w);
+    else fprintf(stderr,"xcc: %s: use of a freed %s\n",site,cls);
+    _exit(70);}

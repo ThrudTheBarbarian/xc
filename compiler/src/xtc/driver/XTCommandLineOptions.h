@@ -33,6 +33,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic, readwrite) BOOL boundsCheck;   // subscripts checked: -fbounds-check or -fbounds-check=light
 @property(nonatomic, readwrite) BOOL pureProgram;   // --pure-program: the driver links an executable of xc alone (#15)
 @property(nonatomic, readwrite) BOOL boundsReport;  // -fbounds-check: the debug build (frames kept, a backtrace)
+@property(nonatomic, readwrite) BOOL checkFreed;    // -fcheck-freed: freed objects kept and marked, every use checked (#2000)
 // -g: debug information (DWARF line tables, subprograms, call frames) in the
 // output, so a debugger can break on a line, step and backtrace.
 @property(nonatomic, readwrite) BOOL debugInfo;

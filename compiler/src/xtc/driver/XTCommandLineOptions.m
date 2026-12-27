@@ -1505,6 +1505,12 @@ static NSString* sExecutablePath = nil;
             opts->_boundsCheck = YES;
             opts->_boundsReport = NO;
             }
+        // -fcheck-freed (#2000): a test build that keeps what it frees and
+        // checks every use of an object against it. As the port.
+        else if ([arg isEqualToString:@"-fcheck-freed"])
+            {
+            opts.checkFreed = YES;
+            }
         else if ([arg isEqualToString:@"--pure-program"])
             {
             // The dispatcher links an executable of xc alone (#15): main
@@ -1919,6 +1925,19 @@ static NSString* sExecutablePath = nil;
             return nil;
             }
         }
+    // -fcheck-freed (#2000): the runtimes with an object's 8-byte header keep
+    // and mark what they free; every other target is refused rather than
+    // given a flag that quietly checks nothing. As the port.
+    if (opts.checkFreed)
+        {
+        NSString *ccg = opts.effectiveTarget.codegen ?: @"";
+        if (![ccg isEqualToString:@"arm64"] && ![ccg isEqualToString:@"x86_64"] && ![ccg isEqualToString:@"win64"])
+            {
+            fprintf(stderr, "xcc: error: -fcheck-freed is implemented for arm64, x86_64 and win64 so far; not for '%s'\n",
+                    ccg.UTF8String);
+            return nil;
+            }
+        }
 
 
     // A program built where a remote worker is named (XC_PAR_REMOTE in the
@@ -2030,6 +2049,10 @@ static NSString* sExecutablePath = nil;
             "                             also prints a symbolised stack (arm64 macOS keeps\n"
             "                             every frame for it)\n"
             "  -fno-bounds-check          No subscript checks (the default)\n"
+            "  -fcheck-freed              A test build: what is freed is kept and marked,\n"
+            "                             and a use of a freed object stops the program,\n"
+            "                             naming its class and where it was freed (arm64,\n"
+            "                             x86-64, win64)\n"
             "  -fno-xc-args               A program with a par block passes every argument\n"
             "                             to main, --xc-* options included\n"
             "  -Fli, --fn-leaf-inline <n> Max leaf-function size to inline\n"
