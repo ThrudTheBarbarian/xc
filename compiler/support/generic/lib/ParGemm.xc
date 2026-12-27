@@ -31,7 +31,7 @@
 // read every library file so), it brings it itself. An undeclared ParChunk*
 // used to read as void* (#1755).
 #import "Par.xc"
-#if ARCH_wasm32
+#if ARCH_wasm32 && !PAR_CPU_ONLY
 // WebGPU's skinny kernel for ParMatVecChunk's ` mm=` word (#1363).
 #import "ParGemmGpu.xc"
 #endif
@@ -708,6 +708,11 @@ class ParGemm : ParChunk
     // XC_PAR_MATMUL=0, leaves the block to run as it is.
     static bool tensorRun(ParChunk* proto, i64 lo, i64 hi)
         {
+#if PAR_CPU_ONLY
+        // The description rides on the GPU forms, which this program has none
+        // of (#1995): the block runs as written.
+        return false;
+#else
         if (_tt0 == (pointer)0 && _tt1 == (pointer)0 && _tt2 == (pointer)0 && _tt3 == (pointer)0)
             return false;
         pointer f = ParGemm.tensorTileOf(proto.parName());
@@ -739,6 +744,7 @@ class ParGemm : ParChunk
 #endif
         return ParGemm.tensorProduct(f, d._esz, a, b, c, &v[0], lo, hi,
                                      (ParDevice.oneThread(proto) ? (u32)1 : (u32)0) | (vec ? (u32)2 : (u32)0));
+#endif
         }
 
     // Elements of `esz` bytes: dst[i * w + j] = src[o + i * y + j * x] for
@@ -1841,9 +1847,12 @@ class ParMatVecChunk : ParChunk
     // no GPU form fits: more rows than the skinny kernels take.
     u8* gpuSource(void)
         {
+#if PAR_CPU_ONLY
+        return "";                      // no GPU form in this program (#1995)
+#else
         if (_m > (i64)PAR_SKINNY_ROWS || _wt > (u32)2)
             return "";
-#if ARCH_wasm32
+#if ARCH_wasm32 && !PAR_CPU_ONLY
         ParWebGpuTiles.install();
 #endif
         bool lanes = (_how & (u32)1) != (u32)0;
@@ -1960,8 +1969,10 @@ class ParMatVecChunk : ParChunk
             }
         gParMatVecSrc[slot] = src;
         return gParMatVecSrc[slot];
+#endif
         }
 
+#if !PAR_CPU_ONLY
     // The WGSL fallback kernel (WebGPU, #1363): each item's element as the
     // MSL one, in workgroups of 64 in rows of 65535 (the loader's dispatch).
     // A 16-bit weight is read a u32 word at a time and widened exactly in
@@ -2076,6 +2087,7 @@ class ParMatVecChunk : ParChunk
                         "add.u64 %ad, %pc, %t;\nst.global.f32 [%ad], %s;\nadd.u64 %i, %i, 1;\nbra ITEM;\nEND:\nret;\n}\n");
         return s;
         }
+#endif
     }
 
 class ParGemm (MatVec)

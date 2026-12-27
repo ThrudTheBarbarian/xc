@@ -7,6 +7,10 @@
 #            XC_PAR_REMOTE and --xc-par=gpu, it gives the right answer and,
 #            under strace where there is one, opens no GPU driver library and
 #            connects no socket
+#   inline   the same with --no-runtime-lib: the runtime compiled into the
+#            program has no GPU or remote back end, so none of the names a GPU
+#            driver or the remote client is found by is in the binary (the
+#            build without the option has them)
 #   lib      an --emit-lib library built with the option: its interface says
 #            "parDevices": "cpu"; a client built WITHOUT the option takes the
 #            lock from it and stays on the CPU the same way
@@ -55,8 +59,9 @@ i32 main(void)
 XC
 WANT=17180065792
 
-# A binary's embedded kernels: SPIR-V modules and PTX text.
-kernels() { LC_ALL=C grep -c -a -E 'spirv=[0-9]+|\.version [0-9]+\.[0-9]+' "$1"; }
+# A binary's embedded kernels: SPIR-V modules, PTX text and the runtime's own
+# kernel sections.
+kernels() { LC_ALL=C grep -c -a -E 'spirv=[0-9]+|\.version [0-9]+\.[0-9]+|// xcpar (msl|ptx|wgsl|spirv)' "$1"; }
 
 # The run, with every setting that would choose another device.
 run() {   # run <dir> <exe>
@@ -81,6 +86,23 @@ if "$XC" -q -O2 -A $ARCH -H . --par-devices=cpu -o "$W/p/prog" "$W/prog.xc" > "$
     fi
 else
     bad "does not build: $(head -3 "$W/p/b")"
+fi
+
+echo "== with the runtime compiled in (--no-runtime-lib): no GPU or remote code at all"
+# The names a GPU driver or the remote client is found by: the build
+# without --par-devices=cpu carries them, the build with it none.
+backends() { LC_ALL=C grep -c -a -E 'libvulkan|libcuda|nvcuda|MTLCreateSystemDefaultDevice|XC_PAR_REMOTE' "$1"; }
+mkdir -p "$W/s"
+if "$XC" -q -O2 -A $ARCH -H . --no-runtime-lib -o "$W/s/plain" "$W/prog.xc" > "$W/s/b0" 2>&1 \
+   && "$XC" -q -O2 -A $ARCH -H . --no-runtime-lib --par-devices=cpu -o "$W/s/prog" "$W/prog.xc" > "$W/s/b" 2>&1; then
+    [ "$(backends "$W/s/plain")" != 0 ] || bad "the plain --no-runtime-lib build has no back-end names to look for"
+    n=$(backends "$W/s/prog"); [ "$n" = 0 ] || bad "the program still carries $n back-end name(s)"
+    k=$(kernels "$W/s/prog"); [ "$k" = 0 ] || bad "the program carries $k GPU kernel marker(s)"
+    out=$(run "$W/s" prog); got=$(printf '%s\n' "$out" | tail -1)
+    [ "$got" = "$WANT" ] || bad "gives '$got', want $WANT"
+    printf '%s\n' "$out" | grep -qx 'on=cpu' || bad "the block did not run on the CPU: $(printf '%s' "$out" | grep '^on=')"
+else
+    bad "does not build: $(head -3 "$W/s/b0" "$W/s/b" 2>/dev/null)"
 fi
 
 echo "== a library built with --par-devices=cpu, and a client built without it"
