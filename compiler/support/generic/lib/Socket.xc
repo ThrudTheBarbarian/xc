@@ -183,7 +183,9 @@ struct _SocketCred { i32 pid; u32 uid; u32 gid; }
 #define _SOCKET_SOL_SOCKET 1
 #define _SOCKET_MSG_CTRUNC 0x8
 #define _SOCKET_SUN_PATH 108
-i32 pidfd_open(i32 pid, u32 flags);
+// pidfd_open by number (434 on x86-64 and arm64): not every C library a
+// program links has the function (a static link's, or an older glibc).
+i64 syscall(i64 number, ...);   // variadic, as C declares it
 #else
 struct _SocketMsg { pointer name; u32 namelen; u32 _pad0; _SocketIov* iov; i32 iovlen; i32 _pad1; u8* control; u32 controllen; i32 flags; }
 #define _SOCKET_CMSG_HDR 12
@@ -288,8 +290,8 @@ class SocketPeer
     // The peer's effective group ID.
     u32 gid(void)  { return _gid; }
 
-    // Linux: a pidfd for the peer's process, -1 where there is none (macOS;
-    // Android and musl before Linux 6.5). From SO_PEERPIDFD on Linux 6.5 and
+    // Linux: a pidfd for the peer's process, -1 where there is none (macOS,
+    // or a kernel before Linux 5.3). From SO_PEERPIDFD on Linux 6.5 and
     // later, which names the very process that connected. On older kernels
     // it is opened by pid afterwards, and kept only while the connection is
     // not hung up: a peer that had exited, its pid then reused, would show
@@ -897,17 +899,15 @@ class Socket
         u32 pl = (u32)4;
         if (getsockopt((i32)_fd, (i32)1, (i32)77, (u8*)&pfd, &pl) != (i32)0)                   // SO_PEERPIDFD
             pfd = (i32)-1;
-#if LIBC_glibc
         if (pfd < (i32)0)
             {
-            pfd = pidfd_open(c.pid, (u32)0);
+            pfd = (i32)syscall((i64)434, (i64)c.pid, (i64)0);             // pidfd_open
             if (pfd >= (i32)0 && Socket._hungUp((i32)_fd))
                 {
                 _socket_closeFd((i64)pfd);
                 pfd = (i32)-1;
                 }
             }
-#endif
         r._pidfd = pfd;
 #else
         i32 pid = (i32)0;

@@ -107,7 +107,7 @@ i32 SetThreadPriority(pointer thread, i32 priority);
 #elif OS_darwin
 i32 pthread_set_qos_class_self_np(u32 qos, i32 relative);
 #elif ARCH_x86_64 || OS_linux || OS_android
-i64 syscall(i64 number);
+i64 syscall(i64 number, ...);   // variadic, as C declares it (Socket.xc passes arguments)
 i32 setpriority(i32 which, u32 who, i32 prio);
 #endif
 
