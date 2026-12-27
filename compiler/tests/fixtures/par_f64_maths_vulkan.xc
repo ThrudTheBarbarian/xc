@@ -1,6 +1,6 @@
-//xtc-na: xt6502, m68k — every block runs serially on the calling thread there
-//xtc-flags: target=arm64
+//xtc-na: xt6502, m68k, arm64, wasm32 — no Vulkan form: xt6502 and m68k run every block on the calling thread; Metal and WebGPU have no f64, so the block is refused for that reason first
 //xtc-warn: because it calls Math.sin on f64 values, which a Vulkan GPU has only for 16- and 32-bit floats
+//xtc-warn: because it uses double, which Apple GPUs do not have
 // par_f64_maths_vulkan.xc — a `par` block that takes sin and cos of f64
 // values gets no Vulkan kernel (#1994): GLSL.std.450's Sin and Cos take 16-
 // and 32-bit floats only, so the module would be invalid and a driver may
