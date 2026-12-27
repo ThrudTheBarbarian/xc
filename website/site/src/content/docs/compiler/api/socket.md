@@ -259,7 +259,7 @@ The peer's process ID and effective user and group IDs, as the kernel recorded
 them when the connection was made.
 
 `pidfd` is a Linux pidfd for the peer's process, or -1 where there is none
-(macOS; Android and musl builds before Linux 6.5). On Linux 6.5 and later it
+(macOS, or a Linux kernel before 5.3). On Linux 6.5 and later it
 comes from `SO_PEERPIDFD` and names the very process that connected. On older
 kernels it is opened by pid afterwards, and kept only while the connection is
 not hung up. A peer that had exited, its pid then reused, would show as gone.
