@@ -2742,9 +2742,6 @@ class ClassInfo
         a = ownedArmEnd(a, ty, markA);
         _condDepth = _condDepth - (u32)1;
         IRBlock* thenExit = _blk;
-        IRInsn* b1 = IRInsn.with(String.withCString("Branch"));
-        b1.add(IROperand.block(joinB));
-        thenExit.setTerm(b1);
 
         _blk = elseB;
         _condDepth = _condDepth + (u32)1;
@@ -2806,6 +2803,12 @@ class ClassInfo
             _blk = save;
             }
 
+        // Both arms end here, after the retain above, as the reference ends
+        // them: under -fcheck-freed that retain is checked like any other,
+        // which a block already ended would not let it be (#2000).
+        IRInsn* b1 = IRInsn.with(String.withCString("Branch"));
+        b1.add(IROperand.block(joinB));
+        thenExit.setTerm(b1);
         IRInsn* b2 = IRInsn.with(String.withCString("Branch"));
         b2.add(IROperand.block(joinB));
         elseExit.setTerm(b2);
