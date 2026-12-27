@@ -1888,6 +1888,21 @@ class Par
     {
     static bool _cpuLock;      // --par-devices=cpu took the lock (#1995)
 
+    // --par-devices=cpu (#1995): main's first act (every target of this class, iOS too), before any global
+    // initialiser and any block. From then on every block runs on the CPU's
+    // threads: no GPU is opened, no driver library loaded and no remote
+    // worker reached, whatever XC_PAR, XC_PAR_REMOTE, --xc-par= or a block's
+    // own :device asks for. There is no way to undo it.
+    static void lockCpu(void)
+        {
+        _cpuLock = true;
+        }
+
+    static bool cpuLocked(void)
+        {
+        return _cpuLock;
+        }
+
     // Bring an array a GPU run kept on the device back to the host now
     // (XC_PAR_RESIDENT=1, #15): any host access does so by itself, but a
     // system call or a C library given the array (write(), memcpy inside
@@ -2551,21 +2566,6 @@ class Par
     static void markPure(void)
         {
         ParDevice.markPure();
-        }
-
-    // --par-devices=cpu (#1995): main's first act, before any global
-    // initialiser and any block. From then on every block runs on the CPU's
-    // threads: no GPU is opened, no driver library loaded and no remote
-    // worker reached, whatever XC_PAR, XC_PAR_REMOTE, --xc-par= or a block's
-    // own :device asks for. There is no way to undo it.
-    static void lockCpu(void)
-        {
-        _cpuLock = true;
-        }
-
-    static bool cpuLocked(void)
-        {
-        return _cpuLock;
         }
 
     // main's first act in a program that uses par (#230): when this run will
