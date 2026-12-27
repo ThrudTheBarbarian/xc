@@ -66,9 +66,9 @@ i32 mkdir(u8* path, u32 mode);
 u32 geteuid(void);
 i32 getpid(void);
 i32 unlink(u8* path);
-#if LIBC_glibc
-i32 pidfd_send_signal(i32 pidfd, i32 sig, pointer info, u32 flags);
-#endif
+// pidfd_send_signal (424) and pidfd_open (434) are made by number through
+// syscall (Socket.xc): not every C library a program links has the
+// functions (a static link's, or an older glibc).
 
 // What stat says of a file, in the two Linux layouts (x86-64, and the
 // generic one arm64 uses).
@@ -142,14 +142,12 @@ class IPCUnixPeer
         i32 fd = open(path.cString(), (i32)0x80000);            // O_RDONLY | O_CLOEXEC
         if (fd < (i32)0)
             return _exe;
-#if LIBC_glibc
         // Still the process that connected: a pidfd names it, not its pid.
-        if (peer.pidfd() >= (i32)0 && pidfd_send_signal(peer.pidfd(), (i32)0, (pointer)0, (u32)0) != (i32)0)
+        if (peer.pidfd() >= (i32)0 && syscall((i64)424, (i64)peer.pidfd(), (i64)0, (i64)0, (i64)0) != (i64)0)   // pidfd_send_signal
             {
             _socket_closeFd((i64)fd);
             return _exe;
             }
-#endif
         _exe = fd;
         return _exe;
         }
@@ -514,12 +512,11 @@ class IPCUnixTransport : IPCTransport
         {
         if (who == (SocketPeer*)0)
             return IPCError.withC(IPCError.authenticationFailed(), "IPC: the system does not say who the worker is");
-#if LIBC_glibc
         // No pidfd came with it (Linux before 6.5): one by pid, kept only
         // while the connection is up, as Socket.peer does.
         if (who._pidfd < (i32)0)
             {
-            i32 pfd = pidfd_open(who.pid(), (u32)0);
+            i32 pfd = (i32)syscall((i64)434, (i64)who.pid(), (i64)0);       // pidfd_open
             if (pfd >= (i32)0 && Socket._hungUp((i32)_sock._fd))
                 {
                 _socket_closeFd((i64)pfd);
@@ -527,7 +524,6 @@ class IPCUnixTransport : IPCTransport
                 }
             who._pidfd = pfd;
             }
-#endif
         String* why = IPCUnixPeer.of(who).why(_req);
         if (why == (String*)0)
             return (IPCError*)0;
