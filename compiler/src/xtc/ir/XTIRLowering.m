@@ -363,6 +363,13 @@
 // Incremented while lowering a ternary / short-circuit arm, so a `+1` temp born
 // on one arm is known to be conditional. Zero at statement level.
 @property(nonatomic) NSInteger condDepth;
+// The arm taken at each conditional depth on the path being lowered, by a
+// number each arm gets as it starts, and the arm each pending temporary was
+// made in: a raise releases only the temporaries made on its own path
+// (#2016). As the port.
+@property(nonatomic) NSMutableArray<NSNumber*>* armPath;
+@property(nonatomic) NSUInteger armSeq;
+@property(nonatomic) NSMapTable<XTIRValue*, NSNumber*>* tempArm;
 
 // Pinned-locals map: name → XTIRPinnedLocal. Populated by the
 // pre-scan in `_lowerCallable:` when the function body references
@@ -2292,6 +2299,10 @@ static NSString* XTDescribeNodeKind(XTASTNodeKind k)
         // travels with it rather than being lost.
         NSUInteger idx = [self.ownedTemps indexOfObjectIdenticalTo:src];
         self.ownedTemps[idx] = result;
+        // …and its arm with it (#2016).
+        NSNumber* arm = [self.tempArm objectForKey:src];
+        if (arm)
+            [self.tempArm setObject:arm forKey:result];
         }
     return result;
     }
@@ -4530,6 +4541,39 @@ static NSString* XTDescribeNodeKind(XTASTNodeKind k)
     [self.ownedTemps addObject:v];
     [self.ownedTempDepths addObject:@(self.condDepth)];
     [self.ownedTempBlocks addObject:self.currentBlock ?: (id)[NSNull null]];
+    if (!self.tempArm)
+        self.tempArm = [NSMapTable strongToStrongObjectsMapTable];
+    [self.tempArm setObject:@([self armAt:self.condDepth]) forKey:v];
+    }
+
+// A conditional arm starts at the current depth: a number of its own, so the
+// temporaries an earlier arm at this depth left pending are not on its path
+// (#2016). As the port.
+- (void)enterArm
+    {
+    if (!self.armPath)
+        self.armPath = [NSMutableArray array];
+    while ((NSInteger)self.armPath.count <= self.condDepth)
+        [self.armPath addObject:@0];
+    self.armSeq += 1;
+    self.armPath[(NSUInteger)self.condDepth] = @(self.armSeq);
+    }
+
+- (NSUInteger)armAt:(NSInteger)d
+    {
+    if (d <= 0 || d >= (NSInteger)self.armPath.count)
+        return 0;
+    return self.armPath[(NSUInteger)d].unsignedIntegerValue;
+    }
+
+// Whether pending temporary `v`, made at depth `d`, is on the path being
+// lowered: made at the top level, or in the arm still taken at its depth.
+- (BOOL)temp:(XTIRValue*)v onPathAt:(NSInteger)d
+    {
+    if (d <= 0 || !self.tempArm)
+        return YES;
+    NSNumber* a = [self.tempArm objectForKey:v];
+    return !a || a.unsignedIntegerValue == [self armAt:d];
     }
 
 // A strong binding (var-decl init, assignment to a strong slot) or a
@@ -4563,6 +4607,9 @@ static NSString* XTDescribeNodeKind(XTASTNodeKind k)
     if (idx == NSNotFound)
         return;
     self.ownedTemps[idx] = result;
+    NSNumber* arm = [self.tempArm objectForKey:src];   // its arm with it (#2016)
+    if (arm)
+        [self.tempArm setObject:arm forKey:result];
     }
 
 // The protocol method a call through a protocol receiver dispatches to, by
@@ -16716,6 +16763,10 @@ static void asmClobberWarn(XTDiagnosticEngine* diag, NSString* text, XTAsmBlockN
         NSInteger d = (i < self.ownedTempDepths.count) ? self.ownedTempDepths[i].integerValue : self.condDepth;
         if (d > self.condDepth)
             continue;
+        // …nor one an earlier arm at its depth made: that arm did not run on
+        // the way here (#2016).
+        if (![self temp:v onPathAt:d])
+            continue;
         [self emitRelease:v];
         }
     }
@@ -20784,6 +20835,7 @@ static NSString* XTIRTypeKindName(XTIRTypeKind k)
     // only — so bump condDepth; the end-of-full-expression sweep will not
     // release a temp born here (see flushOwnedTempsFrom).
     self.condDepth += 1;
+    [self enterArm];
     self.currentBlock = thenBlock;
     [self restoreLocals:entrySnap];
     NSUInteger thenMark = self.ownedTemps.count;
@@ -20811,7 +20863,8 @@ static NSString* XTIRTypeKindName(XTIRTypeKind k)
     // Retain INTO an arm's block — which has to happen before its terminator.
     // See the ownership block below (private:docs/bugs/081).
 
-    // ELSE arm.
+    // ELSE arm: an arm of its own at the same depth (#2016).
+    [self enterArm];
     self.currentBlock = elseBlock;
     [self restoreLocals:entrySnap];
     NSUInteger elseMark = self.ownedTemps.count;
@@ -21004,6 +21057,7 @@ static NSString* XTIRTypeKindName(XTIRTypeKind k)
     // conditional arm, so a `+1` temp born here is not live at the join; bump
     // condDepth for the same reason the ternary arms do.
     self.condDepth += 1;
+    [self enterArm];
     self.currentBlock = rhsBlock;
     [self restoreLocals:entrySnap];
     XTIRValue* rhs = [self lowerExpression:node.right];
@@ -23996,6 +24050,7 @@ static void xtCollectAsmIdentifiers(NSString* line, NSMutableSet<NSString*>* out
     // not reproduce it (#872-class).
     self.bitcastSource = [NSMutableDictionary dictionary];
     self.condDepth = 0;
+    self.tempArm = nil; // a function's temporaries are its own (#2016)
     self.arcScopeStack = [NSMutableArray array];
     self.secretFrames = nil;
     self.loopStack = [NSMutableArray array];

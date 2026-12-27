@@ -747,6 +747,13 @@ class ClassInfo
     // borrows for the duration of the call and the caller still owns it.
     Array* _ownedBlocks; // the conditional DEPTH each pending temp was created at
     u32 _condDepth;      // how many conditional arms we are inside
+    // The arm taken at each conditional depth on the path being lowered, by
+    // a number each arm gets as it starts, and the arm each pending temporary
+    // was made in (value seq -> arm): a raise releases only the temporaries
+    // made on its own path (#2016).
+    Array* _armPath;
+    u32 _armSeq;
+    Map* _tempArm;
 
     // A stack instance that owns references (its class or an ancestor has a
     // dealloc) is enrolled in its scope under a KEY, `name%Type` for a slot
@@ -2565,6 +2572,7 @@ class ClassInfo
 
         _blk = rhsB;
         _condDepth = _condDepth + (u32)1;
+        enterArm();
         IRValue* r = lowerExpr(n.kid((u32)1));
 
         _condDepth = _condDepth - (u32)1;
@@ -2652,6 +2660,7 @@ class ClassInfo
         String* ty = n.ty();
         _blk = thenB;
         _condDepth = _condDepth + (u32)1;
+        enterArm();
         u32 markA = _ownedTemps == 0 ? (u32)0 : _ownedTemps.count();
         IRValue* a = lowerExpr(n.kid((u32)1));
         if (_failed)
@@ -2670,6 +2679,7 @@ class ClassInfo
 
         _blk = elseB;
         _condDepth = _condDepth + (u32)1;
+        enterArm();
         u32 markB = _ownedTemps == 0 ? (u32)0 : _ownedTemps.count();
         IRValue* b = lowerExpr(n.kid((u32)2));
         if (_failed)
@@ -10860,7 +10870,12 @@ class ClassInfo
             IRValue* v = (IRValue*)_ownedTemps.get(i);
             if (isReturningValue(v))
                 continue;
-            if (((Number*)_ownedBlocks.get(i)).asU32() > _condDepth)
+            u32 d = ((Number*)_ownedBlocks.get(i)).asU32();
+            if (d > _condDepth)
+                continue;
+            // …nor one an earlier arm at its depth made: that arm did not
+            // run on the way here (#2016).
+            if (!tempOnPath(v, d))
                 continue;
             refOp(String.withCString("Release"), v);
             }
@@ -18308,6 +18323,39 @@ class ClassInfo
             }
         _ownedTemps.add((Object*)v);
         _ownedBlocks.add((Object*)Number.with(_condDepth));
+        if (_tempArm == 0)
+            _tempArm = new Map();
+        _tempArm.set((Hashable*)Number.with(v.seq()), (Object*)Number.with(armAt(_condDepth)));
+        }
+
+    // A conditional arm starts at the current depth: a number of its own, so
+    // the temporaries an earlier arm at this depth left pending are not on
+    // its path (#2016). As the reference.
+    void enterArm(void)
+        {
+        if (_armPath == 0)
+            _armPath = new Array();
+        while (_armPath.count() <= _condDepth)
+            _armPath.add((Object*)Number.with((u32)0));
+        _armSeq = _armSeq + (u32)1;
+        _armPath.set(_condDepth, (Object*)Number.with(_armSeq));
+        }
+
+    u32 armAt(u32 d)
+        {
+        if (d == (u32)0 || _armPath == 0 || d >= _armPath.count())
+            return (u32)0;
+        return ((Number*)_armPath.get(d)).asU32();
+        }
+
+    // Whether pending temporary `v`, made at depth `d`, is on the path being
+    // lowered: made at the top level, or in the arm still taken at its depth.
+    bool tempOnPath(IRValue* v, u32 d)
+        {
+        if (d == (u32)0 || _tempArm == 0)
+            return true;
+        Number* a = (Number*)_tempArm.get((Hashable*)Number.with(v.seq()));
+        return a == 0 || a.asU32() == armAt(d);
         }
 
     // Something took ownership: drop it from the pending set.
@@ -18379,6 +18427,13 @@ class ClassInfo
             if ((IRValue*)_ownedTemps.get(i) == from)
                 {
                 _ownedTemps.set(i, (Object*)to);
+                // …and its arm with it (#2016).
+                if (_tempArm != 0)
+                    {
+                    Object* a = _tempArm.get((Hashable*)Number.with(from.seq()));
+                    if (a != 0)
+                        _tempArm.set((Hashable*)Number.with(to.seq()), a);
+                    }
                 return;
                 }
         }
