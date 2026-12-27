@@ -26,6 +26,12 @@ class UXViewTree
     // strong refs that keep the views alive, O(1) both ways.
     pointer structHandle;
     Array* views;
+    // Per node, 1 when its view gave itself to the driver as the node's peer (setPeerOf): a native
+    // widget, or the platform's own code, may call it through that raw pointer at any time, so the
+    // table keeps such a view even after it is taken out (unbind).  peeredCap bytes.
+    u8* peered;
+    u32 peeredCap;
+    bool keepAll; // set if peered could not grow: unbind then keeps every view
 
     // The union of every rect marked dirty since the last repaint, in ABSOLUTE
     // coordinates.  It lives HERE, not on UXWindow, so a view can mark itself dirty
@@ -54,11 +60,19 @@ class UXViewTree
         structHandle = gDriver.structNew();
         views = new Array();
         winHandle = (i32)0;
+        peered = (u8*)0;
+        peeredCap = (u32)0;
+        keepAll = false;
         }
 
     void dealloc(void)
         {
         gDriver.structFree(structHandle);
+        if (peered != (u8*)0)
+            {
+            free((pointer)peered);
+            peered = (u8*)0;
+            }
         }
 
     // Reconcile the backend's NATIVE objects with this tree: an AppKit driver creates and
@@ -145,6 +159,26 @@ class UXViewTree
         return (u32)i;
         }
 
+    // A view taken out of the window for good (removeFromSuperview, not a move) is let go: its node
+    // stays (an index is never reused), but the table no longer keeps the view alive, so it and what it
+    // holds -- a picture's pixels above all -- are freed when nothing else holds it.  A view that is a
+    // node's peer is kept: the driver, and a native widget it made, hold it by a raw pointer.  viewAt answers 0
+    // for that node until the view is put back (rebind), which every caller already allows for.
+    void unbind(u32 i)
+        {
+        if (i < views.count() && !keepAll && !(i < peeredCap && peered[i] != (u8)0))
+            {
+            views.set(i, (Object*)0);
+            }
+        }
+    void rebind(u32 i, Object* view)
+        {
+        if (i < views.count())
+            {
+            views.set(i, view);
+            }
+        }
+
     Object* viewAt(u32 i)
         {
         if (i >= self.length())
@@ -223,6 +257,31 @@ class UXViewTree
         }
     void setPeerOf(u32 i, pointer peer)
         {
+        if (peer != (pointer)0 && i >= peeredCap)
+            {
+            u32 cap = peeredCap == (u32)0 ? (u32)64 : peeredCap;
+            while (cap <= i)
+                {
+                cap = cap * (u32)2;
+                }
+            u8* grown = (u8*)realloc((pointer)peered, cap);
+            if (grown == (u8*)0)
+                {
+                keepAll = true; // no room to remember it: let no view go
+                gDriver.structSetPeer(structHandle, (i32)i, peer);
+                return;
+                }
+            for (u32 k = peeredCap; k < cap; k = k + (u32)1)
+                {
+                grown[k] = (u8)0;
+                }
+            peered = grown;
+            peeredCap = cap;
+            }
+        if (i < peeredCap)
+            {
+            peered[i] = peer != (pointer)0 ? (u8)1 : (u8)0;
+            }
         gDriver.structSetPeer(structHandle, (i32)i, peer);
         }
     void setAutoresizeOf(u32 i, i32 mask)

@@ -251,6 +251,7 @@ class UXView : UXResponder
                 v.pendingAttach = false;
                 if (v.owner == owner)
                     {
+                    v.bindSubtree(true);
                     owner.setFrameOf(v.index, v.wantFrame); // moved here from elsewhere in this tree: its node comes along
                     }
                 else
@@ -383,6 +384,7 @@ class UXView : UXResponder
             }
         if (v.owner == owner && owner != (UXViewTree*)0)
             {
+            v.bindSubtree(true); // taken out before: the table holds it (and its subviews) again
             owner.addChild(index, v.index);
             owner.setFrameOf(v.index, f);
             owner.setHiddenOf(v.index, owner.hiddenOf(v.index)); // its native controls back on screen
@@ -432,6 +434,37 @@ class UXView : UXResponder
         if (owner != (UXViewTree*)0 && !moving && gUXKeyViewGoneFn)
             {
             gUXKeyViewGoneFn(owner, index); // the keyboard does not stay in a view taken out of the window
+            }
+        if (!moving)
+            {
+            self.bindSubtree(false); // last: it may free this view
+            }
+        }
+    // The tree's table holds this view and the views inside it (on), or lets them go (off: taken out of
+    // the window, see UXViewTree.unbind).  A view taken out and kept by the app is held by the app; put
+    // back in the same tree, it is held by the table again.  Subviews first, this view last, since
+    // letting it go may free it.
+    void bindSubtree(bool on)
+        {
+        if (owner == (UXViewTree*)0)
+            {
+            return;
+            }
+        for (u32 i = (u32)0; i < subviews.count(); i = i + (u32)1)
+            {
+            UXView* c = (UXView* ?)subviews.get(i);
+            if (c != (UXView*)0 && !c.pendingAttach && c.owner == owner)
+                {
+                c.bindSubtree(on);
+                }
+            }
+        if (on)
+            {
+            owner.rebind(index, self);
+            }
+        else
+            {
+            owner.unbind(index);
             }
         }
 
