@@ -299,32 +299,32 @@ class UXDatePicker : UXControl
         UXRect b = self.bounds();
         // a bordered field face with the ISO date — the up/down affordance at
         // the right edge marks it as steppable
-        g.fillRect(UXGeom.make((i16)0, (i16)0, b.w, b.h), (i32)0);
-        g.fillRect(UXGeom.make((i16)0, (i16)0, b.w, (i16)1), (i32)9);
-        g.fillRect(UXGeom.make((i16)0, (i16)(b.h - (i16)1), b.w, (i16)1), (i32)9);
-        g.fillRect(UXGeom.make((i16)0, (i16)0, (i16)1, b.h), (i32)9);
-        g.fillRect(UXGeom.make((i16)(b.w - (i16)1), (i16)0, (i16)1, b.h), (i32)9);
+        g.fillRect(UXGeom.make((i32)0, (i32)0, b.w, b.h), (i32)0);
+        g.fillRect(UXGeom.make((i32)0, (i32)0, b.w, (i32)1), (i32)9);
+        g.fillRect(UXGeom.make((i32)0, (i32)(b.h - (i32)1), b.w, (i32)1), (i32)9);
+        g.fillRect(UXGeom.make((i32)0, (i32)0, (i32)1, b.h), (i32)9);
+        g.fillRect(UXGeom.make((i32)(b.w - (i32)1), (i32)0, (i32)1, b.h), (i32)9);
         // the chosen field's box, behind its digits
         i32 hs = UXDatePicker.fieldStart(field);
         i32 hw = UXDatePicker.fieldChars(field) * (i32)UX_DP_CELL;
-        g.fillRectRGB(UXGeom.make((i16)(hs - (i32)1), (i16)2, (i16)(hw + (i32)2), (i16)(b.h - (i16)4)),
+        g.fillRectRGB(UXGeom.make((i32)(hs - (i32)1), (i32)2, (i32)(hw + (i32)2), (i32)(b.h - (i32)4)),
                       (i32)198, (i32)220, (i32)248);
-        i16 ty = (i16)((b.h - (i16)12) / (i16)2);
+        i32 ty = (i32)((b.h - (i32)12) / (i32)2);
         u8 ys[5];
         UXDatePicker.fourDigits(&ys[0], dateVal.year);
         u8 ms[3];
         UXDatePicker.twoDigits(&ms[0], dateVal.month);
         u8 ds[3];
         UXDatePicker.twoDigits(&ds[0], dateVal.day);
-        g.drawText(&ys[0], (i16)UX_DP_PAD, ty, (i32)1, (i32)0);
-        g.drawText((u8*)"-", (i16)(UX_DP_PAD + (i32)(4 * UX_DP_CELL)), ty, (i32)1, (i32)0);
-        g.drawText(&ms[0], (i16)(UX_DP_PAD + (i32)(5 * UX_DP_CELL)), ty, (i32)1, (i32)0);
-        g.drawText((u8*)"-", (i16)(UX_DP_PAD + (i32)(7 * UX_DP_CELL)), ty, (i32)1, (i32)0);
-        g.drawText(&ds[0], (i16)(UX_DP_PAD + (i32)(8 * UX_DP_CELL)), ty, (i32)1, (i32)0);
-        i16 ax = (i16)(b.w - (i16)16);
-        g.fillTriangle((i16)(ax + (i16)6), (i16)(b.h / (i16)2 - (i16)7),
-                       ax, (i16)(b.h / (i16)2 - (i16)2), (i16)(ax + (i16)12), (i16)(b.h / (i16)2 - (i16)2), (i32)1);
-        g.fillTriangle((i16)(ax + (i16)6), (i16)(b.h / (i16)2 + (i16)7),
-                       ax, (i16)(b.h / (i16)2 + (i16)2), (i16)(ax + (i16)12), (i16)(b.h / (i16)2 + (i16)2), (i32)1);
+        g.drawText(&ys[0], (i32)UX_DP_PAD, ty, (i32)1, (i32)0);
+        g.drawText((u8*)"-", (i32)(UX_DP_PAD + (i32)(4 * UX_DP_CELL)), ty, (i32)1, (i32)0);
+        g.drawText(&ms[0], (i32)(UX_DP_PAD + (i32)(5 * UX_DP_CELL)), ty, (i32)1, (i32)0);
+        g.drawText((u8*)"-", (i32)(UX_DP_PAD + (i32)(7 * UX_DP_CELL)), ty, (i32)1, (i32)0);
+        g.drawText(&ds[0], (i32)(UX_DP_PAD + (i32)(8 * UX_DP_CELL)), ty, (i32)1, (i32)0);
+        i32 ax = (i32)(b.w - (i32)16);
+        g.fillTriangle((i32)(ax + (i32)6), (i32)(b.h / (i32)2 - (i32)7),
+                       ax, (i32)(b.h / (i32)2 - (i32)2), (i32)(ax + (i32)12), (i32)(b.h / (i32)2 - (i32)2), (i32)1);
+        g.fillTriangle((i32)(ax + (i32)6), (i32)(b.h / (i32)2 + (i32)7),
+                       ax, (i32)(b.h / (i32)2 + (i32)2), (i32)(ax + (i32)12), (i32)(b.h / (i32)2 + (i32)2), (i32)1);
         }
     }

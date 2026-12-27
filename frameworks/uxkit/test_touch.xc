@@ -164,7 +164,7 @@ void touches(void)
     ck((u8*)"...even once the finger has left it", pad.lastX == (i32)260 && pad.lastY == (i32)400);
 
     // panning a scroll view: the press lands on a row, the drag moves the content
-    ck((u8*)"the scroll view starts at the top", sv.scrollOffset == (i16)0);
+    ck((u8*)"the scroll view starts at the top", sv.scrollOffset == (i32)0);
     touch(h, (i32)0, (i32)100, (i32)180);
     touch(h, (i32)1, (i32)100, (i32)120);
     touch(h, (i32)1, (i32)100, (i32)30);
@@ -187,11 +187,11 @@ void touches(void)
     Stdio.printf("  (from %d, back to %d)\n", up, sv.scrollPx());
     ck((u8*)"...and back down with it", sv.scrollPx() < up);
 #else
-    ck((u8*)"a drag pans the content by the finger's travel (150)", sv.scrollOffset == (i16)150);
+    ck((u8*)"a drag pans the content by the finger's travel (150)", sv.scrollOffset == (i32)150);
     touch(h, (i32)0, (i32)100, (i32)200);
     touch(h, (i32)1, (i32)100, (i32)260);
     touch(h, (i32)2, (i32)100, (i32)260);
-    ck((u8*)"...and back down (90)", sv.scrollOffset == (i16)90);
+    ck((u8*)"...and back down (90)", sv.scrollOffset == (i32)90);
 #endif
 
 #if TOUCH_ANDROID
@@ -227,21 +227,21 @@ void testBody(void)
     ck((u8*)"drags arrive as events here, not a modal loop", !gDriver.dragTrackingIsModal());
     UXView* content = new UXView();
     UXWindow* win = new UXWindow();
-    win.open((u8*)"touch", UXGeom.make((i16)0, (i16)0, (i16)sw, (i16)sh), content);
+    win.open((u8*)"touch", UXGeom.make((i32)0, (i32)0, (i32)sw, (i32)sh), content);
     UXApplication* app = new UXApplication();
     app.running = true; // the platform's loop is running it (a stopped app quits after a native event)
     gApp = app;
     app.addWindow(win);
     Pad* pad = new Pad();
-    content.addSubview(pad, UXGeom.make((i16)20, (i16)20, (i16)200, (i16)120));
+    content.addSubview(pad, UXGeom.make((i32)20, (i32)20, (i32)200, (i32)120));
     UXButton* b = new UXButton();
     b.setTitle((u8*)"Native");
     b.setAction(&onButton);
-    content.addSubview(b, UXGeom.make((i16)240, (i16)20, (i16)100, (i16)44));
+    content.addSubview(b, UXGeom.make((i32)240, (i32)20, (i32)100, (i32)44));
     UXScrollView* sv = new UXScrollView();
-    content.addSubview(sv, UXGeom.make((i16)20, (i16)160, (i16)300, (i16)200));
+    content.addSubview(sv, UXGeom.make((i32)20, (i32)160, (i32)300, (i32)200));
     Row* row = new Row(); // content inside the scroll view: takes the press, leaves the drag to the pan
-    sv.document().addSubview(row, UXGeom.make((i16)0, (i16)0, (i16)280, (i16)40));
+    sv.document().addSubview(row, UXGeom.make((i32)0, (i32)0, (i32)280, (i32)40));
     sv.setDocumentHeight((i32)1000);
     win.tree.finalise();
     win.displayAll();

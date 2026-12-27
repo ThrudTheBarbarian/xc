@@ -19,11 +19,11 @@ void check(u8* what, i32 got, i32 want)
     {
     if (got == want)
         {
-        Stdio.printf("  ok   %s = %d\n", what, (i16)got);
+        Stdio.printf("  ok   %s = %d\n", what, (i32)got);
         }
     else
         {
-        Stdio.printf("  FAIL %s = %d (want %d)\n", what, (i16)got, (i16)want);
+        Stdio.printf("  FAIL %s = %d (want %d)\n", what, (i32)got, (i32)want);
         gFails = gFails + (i32)1;
         }
     }
@@ -80,10 +80,10 @@ void main(void)
 
     gWin = new UXWindow();
     UXView* content = new UXView();
-    gWin.open((u8*)"ScrollDrive", UXGeom.make((i16)40, (i16)40, (i16)320, (i16)240), content);
+    gWin.open((u8*)"ScrollDrive", UXGeom.make((i32)40, (i32)40, (i32)320, (i32)240), content);
     gSv = new UXScrollView();
-    content.addSubview(gSv, UXGeom.make((i16)10, (i16)10, (i16)280, (i16)180));
-    gSv.setLineHeight((i16)20);
+    content.addSubview(gSv, UXGeom.make((i32)10, (i32)10, (i32)280, (i32)180));
+    gSv.setLineHeight((i32)20);
     gSv.setDocumentHeight((i32)1200); // far taller than the viewport
     gWin.tree.finalise();
     gWin.displayAll(); // realizeTree makes the native container
@@ -93,7 +93,7 @@ void main(void)
     check("starts at the top", nativePos(), (i32)0);
 
     // The point of the whole exercise: a scroll from CODE moves the real control.
-    gSv.scrollTo((i16)120);
+    gSv.scrollTo((i32)120);
     check("scrollTo moved the native container", nativePos(), (i32)120);
     check("...and scrollPx reports it", gSv.scrollPx(), (i32)120);
 
@@ -104,11 +104,11 @@ void main(void)
     check("scrollPx follows the control, not the model", gSv.scrollPx(), (i32)60);
 
     // Clamping is the container's, and it must not be possible to scroll into blank space.
-    gSv.scrollTo((i16)30000);
+    gSv.scrollTo((i32)30000);
     i32 atEnd = nativePos();
     checkTrue("a huge scroll clamps to the end", atEnd > (i32)0 && atEnd < (i32)1200);
     check("...and the toolkit agrees", gSv.scrollPx(), atEnd);
-    gSv.scrollTo((i16)0);
+    gSv.scrollTo((i32)0);
     check("back to the top", nativePos(), (i32)0);
 
     // scrollByLines/scrollPage go through the same path, so they must move it too.
@@ -122,9 +122,9 @@ void main(void)
     // to reach a different control (LVM_SCROLL / LVM_GETTOPINDEX).  Without this, "scroll a table to
     // a row" — the common case — stayed broken even once plain scroll views worked.
     gTable = new UXTableView();
-    content.addSubview(gTable, UXGeom.make((i16)10, (i16)10, (i16)280, (i16)120));
-    gTable.setRowHeight((i16)18);
-    gTable.addColumn((u8*)"Name", (i16)200);
+    content.addSubview(gTable, UXGeom.make((i32)10, (i32)10, (i32)280, (i32)120));
+    gTable.setRowHeight((i32)18);
+    gTable.addColumn((u8*)"Name", (i32)200);
     gSrc = new BigTable();
     gTable.setDataSource(gSrc);
     gTable.reloadData();
@@ -136,13 +136,13 @@ void main(void)
     if (tsv != (UXScrollView*)0)
         {
         check("table starts at the top", tsv.scrollPx(), (i32)0);
-        tsv.scrollTo((i16)180);
+        tsv.scrollTo((i32)180);
         i32 got = tsv.scrollPx();
         checkTrue("scrolling the table moved the native list", got > (i32)0);
         // Row-quantised: a list scrolls in whole rows, so the answer is the nearest row boundary at
         // or below the request — not the exact pixel.  Assert that relationship, not a magic number.
         checkTrue("...to a row boundary at or below the request", got <= (i32)180);
-        tsv.scrollTo((i16)0);
+        tsv.scrollTo((i32)0);
         check("table back to the top", tsv.scrollPx(), (i32)0);
         }
 

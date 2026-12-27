@@ -628,12 +628,12 @@ class UXRsc
             i32 isz = UXRsc.attrInt(doc, formId, logicalId, theme, (u8*)"itemSize", (i32)0);
             if (isz > (i32)0)
                 {
-                cv.setItemSize((i16)isz, (i16)isz);
+                cv.setItemSize((i32)isz, (i32)isz);
                 }
             i32 gap = UXRsc.attrInt(doc, formId, logicalId, theme, (u8*)"spacing", (i32)-1);
             if (gap >= (i32)0)
                 {
-                cv.setSpacing((i16)gap, (i16)gap);
+                cv.setSpacing((i32)gap, (i32)gap);
                 }
             UXRsc.eachPart(doc.attrIn(formId, logicalId, theme, (u8*)"items"), (pointer)cv, (i32)3);
             return;
@@ -644,7 +644,7 @@ class UXRsc
             i32 lh = UXRsc.attrInt(doc, formId, logicalId, theme, (u8*)"lineHeight", (i32)0);
             if (lh > (i32)0)
                 {
-                sc.setLineHeight((i16)lh);
+                sc.setLineHeight((i32)lh);
                 }
             return;
             }
@@ -655,7 +655,7 @@ class UXRsc
             i32 dp = UXRsc.attrInt(doc, formId, logicalId, theme, (u8*)"divider", (i32)0);
             if (dp > (i32)0)
                 {
-                sp.setDividerPos((i16)dp);
+                sp.setDividerPos((i32)dp);
                 }
             return;
             }
@@ -882,11 +882,11 @@ class UXRsc
                         }
                     }
                 part[i - start] = (u8)0;
-                i16 w = (i16)80;
+                i32 w = (i32)80;
                 if (colon >= (i32)0)
                     {
                     part[colon] = (u8)0;
-                    w = (i16)UXRsc.intFrom(part + colon + (i32)1, (i32)80);
+                    w = (i32)UXRsc.intFrom(part + colon + (i32)1, (i32)80);
                     }
                 t.addColumn(part, w);
                 n = n + (i32)1;
@@ -1050,7 +1050,7 @@ class UXRsc
             {
             rv = new UXView();
             }
-        UXRect rf = UXGeom.make((i16)0, (i16)0, (i16)t.root.w, (i16)t.root.h);
+        UXRect rf = UXGeom.make((i32)0, (i32)0, (i32)t.root.w, (i32)t.root.h);
         if (into != (UXView*)0)
             {
             into.addSubview(rv, rf);
@@ -1089,7 +1089,7 @@ class UXRsc
             UXRect ib = into.frame();
             if ((i32)ib.w > (i32)0 && (i32)ib.h > (i32)0)
                 {
-                rv.setFrame(UXGeom.make((i16)0, (i16)0, ib.w, ib.h));
+                rv.setFrame(UXGeom.make((i32)0, (i32)0, ib.w, ib.h));
                 if (doc.attrIn(formId, t.root.logicalId, ni.themeBit, (u8*)"autoresize") == (u8*)0)
                     {
                     rv.setAutoresizeMask((i32)(UX_ANCHOR_LEFT | UX_ANCHOR_RIGHT | UX_ANCHOR_TOP | UX_ANCHOR_BOTTOM | UX_FLEX_WIDTH |
@@ -1185,7 +1185,7 @@ class UXRsc
                       UXRscObject* o, UXView* parent, i32 dx, i32 dy)
         {
         UXView* v = UXRsc.viewFor(o, UXRsc.classFor(doc, ni.formId, treeIndex, o, UXRsc.indexIn(order, o)));
-        parent.addSubview(v, UXGeom.make((i16)(o.x - dx), (i16)(o.y - dy), (i16)o.w, (i16)o.h));
+        parent.addSubview(v, UXGeom.make((i32)(o.x - dx), (i32)(o.y - dy), (i32)o.w, (i32)o.h));
         i32 bit = (i32)UXRscConnection.themeBit(ni.klass, ni.orient);
         UXRsc.applyState(v, o);
         UXRsc.applyAttrs(v, doc, ni.formId, o.logicalId, bit);
@@ -1738,7 +1738,7 @@ class UXRsc
             {
             UXRscLayoutItem* it = (UXRscLayoutItem* ?)made.get(i);
             UXView* v = (UXView* ?)placed.get(i);
-            v.setFrame(UXGeom.make((i16)it.x, (i16)it.y, (i16)it.w, (i16)it.h));
+            v.setFrame(UXGeom.make((i32)it.x, (i32)it.y, (i32)it.w, (i32)it.h));
             v.setAutoresizeMask(UXRsc.maskFromRules(it.rules));
             }
         }
@@ -2359,7 +2359,7 @@ i32 uxRscWrapHeight(UXRscLayoutItem* it, i32 w)
         i32 sn = (i32)sl.count() > (i32)0 ? (i32)sl.count() : (i32)1;
         return sn * UXLabel.lineHeight(sz) + (i32)4;
         }
-    Array<Range>* lines = UXTextLayout.wrapFont(it.text.cString(), (i16)(w - (i32)6), (i32)13);
+    Array<Range>* lines = UXTextLayout.wrapFont(it.text.cString(), (i32)(w - (i32)6), (i32)13);
     i32 n = (i32)lines.count() > (i32)0 ? (i32)lines.count() : (i32)1;
     i32 lh = UXMetrics.stdHeightFor((i32)UXKindLabel, gDriver.formFactorClass()) + (i32)1;
     return n * lh;

@@ -7,11 +7,11 @@ void check(u8* what, i32 got, i32 want)
     {
     if (got == want)
         {
-        Stdio.printf("  ok   %s = %d\n", what, (i16)got);
+        Stdio.printf("  ok   %s = %d\n", what, (i32)got);
         }
     else
         {
-        Stdio.printf("  FAIL %s = %d (want %d)\n", what, (i16)got, (i16)want);
+        Stdio.printf("  FAIL %s = %d (want %d)\n", what, (i32)got, (i32)want);
         gFails = gFails + (i32)1;
         }
     }
@@ -24,11 +24,11 @@ void near(u8* what, i32 got, i32 want, i32 tol)
         }
     if (d <= tol)
         {
-        Stdio.printf("  ok   %s = %d (~%d)\n", what, (i16)got, (i16)want);
+        Stdio.printf("  ok   %s = %d (~%d)\n", what, (i32)got, (i32)want);
         }
     else
         {
-        Stdio.printf("  FAIL %s = %d (want ~%d)\n", what, (i16)got, (i16)want);
+        Stdio.printf("  FAIL %s = %d (want ~%d)\n", what, (i32)got, (i32)want);
         gFails = gFails + (i32)1;
         }
     }
@@ -81,6 +81,6 @@ void main(void)
         }
     else
         {
-        Stdio.printf("FAIL: %d check(s)\n", (i16)gFails);
+        Stdio.printf("FAIL: %d check(s)\n", (i32)gFails);
         }
     }

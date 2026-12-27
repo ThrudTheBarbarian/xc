@@ -95,8 +95,8 @@ UXEvent* scriptPress(i32 handle, i32 x, i32 y)
     UXEvent* e = new UXEvent();
     e.kind = (u8)UXEventMouseDown;
     e.handle = handle;
-    e.x = (i16)x;
-    e.y = (i16)y;
+    e.x = (i32)x;
+    e.y = (i32)y;
     e.buttons = (u16)UX_BUTTON_LEFT;
     return e;
     }
@@ -115,26 +115,26 @@ i32 scriptedDragChecks(UXApplication* app, bool stepEndsUnheld)
         }
     UXView* content = new UXView();
     UXWindow* win = new UXWindow();
-    win.open((u8*)"Scripted drags", UXGeom.make((i16)0, (i16)0, (i16)440, (i16)460), content);
+    win.open((u8*)"Scripted drags", UXGeom.make((i32)0, (i32)0, (i32)440, (i32)460), content);
     app.addWindow(win);
     ScriptProbe* probe = new ScriptProbe();
-    content.addSubview(probe, UXGeom.make((i16)20, (i16)20, (i16)200, (i16)100));
+    content.addSubview(probe, UXGeom.make((i32)20, (i32)20, (i32)200, (i32)100));
     UXToolbar* tb = new UXToolbar();
     ScriptTools* tools = new ScriptTools();
     tools.tb = tb;
     tb.setInline(true);
-    tb.allowItem((u8*)"sheet", (u8*)"Spreadsheet", (u8*)"table", (i32)0, (i16)0);
-    tb.allowItem((u8*)"chart", (u8*)"Chart", (u8*)"chart", (i32)7, (i16)0);
+    tb.allowItem((u8*)"sheet", (u8*)"Spreadsheet", (u8*)"table", (i32)0, (i32)0);
+    tb.allowItem((u8*)"chart", (u8*)"Chart", (u8*)"chart", (i32)7, (i32)0);
     tb.setDefaultItems((u8*)"sheet,chart,flex");
     tb.setAction(&tools.onTool);
-    content.addSubview(tb, UXGeom.make((i16)240, (i16)20, (i16)180, (i16)26));
+    content.addSubview(tb, UXGeom.make((i32)240, (i32)20, (i32)180, (i32)26));
     UXDocView* dv = new UXDocView();
-    content.addSubview(dv, UXGeom.make((i16)20, (i16)140, (i16)400, (i16)200));
+    content.addSubview(dv, UXGeom.make((i32)20, (i32)140, (i32)400, (i32)200));
     dv.setDoc(UXDoc.fromHTML((u8*)"<p>Dear team, the figures for the quarter are below.</p><p>Regards.</p>", (UXHTMLViewDelegate*)0), true);
     DropDocApp* da = new DropDocApp();
     dv.delegate = (UXDocViewDelegate*)da;
     ScriptPics* pics = new ScriptPics();
-    content.addSubview(pics, UXGeom.make((i16)20, (i16)360, (i16)400, (i16)60));
+    content.addSubview(pics, UXGeom.make((i32)20, (i32)360, (i32)400, (i32)60));
     win.tree.finalise();
     win.displayAll();
     dv.relayout();

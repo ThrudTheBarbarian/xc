@@ -46,7 +46,7 @@ void manyFill(UXWindow* win, UXView* row, u32 upTo)
     while (win.tree.length() < upTo)
         {
         UXView* v = new UXView();
-        row.addSubview(v, UXGeom.make((i16)(k % (u32)40), (i16)(k / (u32)40 % (u32)30), (i16)1, (i16)1));
+        row.addSubview(v, UXGeom.make((i32)(k % (u32)40), (i32)(k / (u32)40 % (u32)30), (i32)1, (i32)1));
         k = k + (u32)1;
         }
     }
@@ -61,42 +61,42 @@ i32 manyViewsBody(void)
     ManyTarget* t = new ManyTarget();
     UXWindow* win = new UXWindow();
     UXView* content = new UXView();
-    win.open((u8*)"Many", UXGeom.make((i16)40, (i16)40, (i16)400, (i16)300), content);
+    win.open((u8*)"Many", UXGeom.make((i32)40, (i32)40, (i32)400, (i32)300), content);
     app.addWindow(win);
 
     // native buttons past the 256th and the 1,000th place, where the controls' numbers ran out
     UXView* row0 = new UXView();
-    content.addSubview(row0, UXGeom.make((i16)0, (i16)0, (i16)400, (i16)300));
+    content.addSubview(row0, UXGeom.make((i32)0, (i32)0, (i32)400, (i32)300));
     manyFill(win, row0, (u32)300);
     UXButton* first = new UXButton();
     first.setTitle((u8*)"First");
     first.setAction(&t.onFirst);
-    content.addSubview(first, UXGeom.make((i16)10, (i16)200, (i16)80, (i16)24));
+    content.addSubview(first, UXGeom.make((i32)10, (i32)200, (i32)80, (i32)24));
     manyFill(win, row0, (u32)1010);
     UXButton* second = new UXButton();
     second.setTitle((u8*)"Second");
     second.setAction(&t.onSecond);
-    content.addSubview(second, UXGeom.make((i16)100, (i16)200, (i16)80, (i16)24));
+    content.addSubview(second, UXGeom.make((i32)100, (i32)200, (i32)80, (i32)24));
 
     // 70 rows of plain views, then a drawn checkbox after them all
     UXView* last = (UXView*)0;
     for (u32 r = (u32)0; r < (u32)70; r = r + (u32)1)
         {
         UXView* row = new UXView();
-        content.addSubview(row, UXGeom.make((i16)0, (i16)0, (i16)400, (i16)300));
+        content.addSubview(row, UXGeom.make((i32)0, (i32)0, (i32)400, (i32)300));
         for (u32 k = (u32)0; k < (u32)1000; k = k + (u32)1)
             {
             last = new UXView();
-            row.addSubview(last, UXGeom.make((i16)(k % (u32)40), (i16)(r % (u32)30), (i16)1, (i16)1));
+            row.addSubview(last, UXGeom.make((i32)(k % (u32)40), (i32)(r % (u32)30), (i32)1, (i32)1));
             }
         }
     UXCheckbox* late = new UXCheckbox();
     late.setTitle((u8*)"Late");
     late.setAction(&t.onLate);
-    content.addSubview(late, UXGeom.make((i16)200, (i16)150, (i16)120, (i16)16));
+    content.addSubview(late, UXGeom.make((i32)200, (i32)150, (i32)120, (i32)16));
     UXButton* past = new UXButton(); // past every table of native controls: drawn, or nothing, but no harm
     past.setTitle((u8*)"Past");
-    content.addSubview(past, UXGeom.make((i16)200, (i16)250, (i16)80, (i16)24));
+    content.addSubview(past, UXGeom.make((i32)200, (i32)250, (i32)80, (i32)24));
     win.displayAll();
 
     mck(first.index >= (u32)256 && second.index >= (u32)1000 && late.index > (u32)65536,
@@ -126,8 +126,8 @@ i32 manyViewsBody(void)
     // a press on the checkbox: the hit test walks the links down to it
     UXEvent* e = new UXEvent();
     e.kind = (u8)UXEventMouseDown;
-    e.x = (i16)205;
-    e.y = (i16)158;
+    e.x = (i32)205;
+    e.y = (i32)158;
     win.dispatchMouse(e);
     e.kind = (u8)UXEventMouseUp;
     win.dispatchMouseUp(e);

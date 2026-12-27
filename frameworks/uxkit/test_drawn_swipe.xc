@@ -88,8 +88,8 @@ void pressStrip(UXTableView* table, i32 k)
     {
     UXRect a = table.swipeStrip.absoluteFrame();
     UXEvent* e = new UXEvent();
-    e.x = (i16)((i32)a.x + k * (i32)UX_SWIPE_W + (i32)10);
-    e.y = (i16)((i32)a.y + (i32)5);
+    e.x = (i32)((i32)a.x + k * (i32)UX_SWIPE_W + (i32)10);
+    e.y = (i32)((i32)a.y + (i32)5);
     table.swipeStrip.mouseDown(e);
     }
 
@@ -107,13 +107,13 @@ void main(void)
     gSrc = new Src();
     UXView* content = new UXView();
     UXWindow* win = new UXWindow();
-    win.open((u8*)"Drawn", UXGeom.make((i16)0, (i16)0, (i16)300, (i16)200), content);
+    win.open((u8*)"Drawn", UXGeom.make((i32)0, (i32)0, (i32)300, (i32)200), content);
     app.addWindow(win);
     UXTableView* table = new UXTableView();
-    table.addColumn((u8*)"Subject", (i16)200);
+    table.addColumn((u8*)"Subject", (i32)200);
     table.setDataSource(gSrc);
     table.setOnSwipeAction(&gCtl.onSwipe);
-    content.addSubview(table, UXGeom.make((i16)10, (i16)10, (i16)260, (i16)160));
+    content.addSubview(table, UXGeom.make((i32)10, (i32)10, (i32)260, (i32)160));
     win.tree.finalise();
     table.reloadData();
     win.displayAll();
@@ -121,8 +121,8 @@ void main(void)
     UXRect ra = r1.absoluteFrame();
     i32 cy = (i32)ra.y + (i32)ra.h / (i32)2;
     UXEvent* e = new UXEvent();
-    e.x = (i16)200;
-    e.y = (i16)cy;
+    e.x = (i32)200;
+    e.y = (i32)cy;
     d.script2((i32)200, cy, (i32)180, cy);
     r1.mouseDown(e);
     ck(!table.swipeActionsShown(), "a short sideways drag shows nothing", (i32)0);
@@ -147,7 +147,7 @@ void main(void)
     UXRect rb = r2.absoluteFrame();
     i32 cy2 = (i32)rb.y + (i32)rb.h / (i32)2;
     d.script2((i32)200, cy2, (i32)100, cy2);
-    e.y = (i16)cy2;
+    e.y = (i32)cy2;
     r2.mouseDown(e);
     ck(!table.swipeActionsShown(), "a row with no actions shows none", (i32)0);
     Stdio.printf(gFails == (i32)0 ? "PASS: swipe actions on a drawn table\n" : "FAIL: %d check(s)\n", gFails);

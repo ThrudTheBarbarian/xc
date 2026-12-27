@@ -194,7 +194,7 @@ void testBody(void)
         }
     UXView* content = new UXView();
     gWin = new UXWindow();
-    gWin.open((u8*)"outline", UXGeom.make((i16)0, (i16)0, (i16)sw, (i16)sh), content);
+    gWin.open((u8*)"outline", UXGeom.make((i32)0, (i32)0, (i32)sw, (i32)sh), content);
     UXApplication* app = new UXApplication();
     app.running = true;
     gApp = app;
@@ -208,8 +208,8 @@ void testBody(void)
     root.kids.add(mknode((u8*)"Docs"));
     gTree.root = root;
     gOut = new UXOutlineView();
-    content.addSubview(gOut, UXGeom.make((i16)0, (i16)20, (i16)sw, (i16)300));
-    gOut.addColumn((u8*)"Name", (i16)200);
+    content.addSubview(gOut, UXGeom.make((i32)0, (i32)20, (i32)sw, (i32)300));
+    gOut.addColumn((u8*)"Name", (i32)200);
     gOut.setOutlineSource(gTree);
     gOut.reloadData();
     gWin.tree.finalise();

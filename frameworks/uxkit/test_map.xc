@@ -128,20 +128,20 @@ class ImgG : Object<UXGraphics>
     void drawTheme(u8* slice, UXRect r)
         {
         }
-    void drawText(u8* s, i16 x, i16 y, i32 pen, i32 size)
+    void drawText(u8* s, i32 x, i32 y, i32 pen, i32 size)
         {
         }
-    void drawTextRGBA(u8* s, i16 x, i16 y, i32 red, i32 green, i32 blue, i32 alpha, i32 size)
+    void drawTextRGBA(u8* s, i32 x, i32 y, i32 red, i32 green, i32 blue, i32 alpha, i32 size)
         {
         }
-    void drawTextFont(u8* s, i16 x, i16 y, i32 pen, u8* family, i32 size, bool bold, bool italic)
+    void drawTextFont(u8* s, i32 x, i32 y, i32 pen, u8* family, i32 size, bool bold, bool italic)
         {
         }
-    void drawTextFontRGBA(u8* s, i16 x, i16 y, u8* family, i32 size, i32 weight, bool italic, i32 red, i32 green,
+    void drawTextFontRGBA(u8* s, i32 x, i32 y, u8* family, i32 size, i32 weight, bool italic, i32 red, i32 green,
                           i32 blue, i32 alpha)
         {
         }
-    void fillTriangle(i16 x0, i16 y0, i16 x1, i16 y1, i16 x2, i16 y2, i32 pen)
+    void fillTriangle(i32 x0, i32 y0, i32 x1, i32 y1, i32 x2, i32 y2, i32 pen)
         {
         i16 xy[6];
         xy[0] = x0;
@@ -152,14 +152,14 @@ class ImgG : Object<UXGraphics>
         xy[5] = y2;
         self.fillPolygonRGBA(&xy[(i32)0], (i32)3, (i32)128, (i32)128, (i32)128, (i32)255);
         }
-    void fillCircle(i16 cx, i16 cy, i16 r, i32 pen)
+    void fillCircle(i32 cx, i32 cy, i32 r, i32 pen)
         {
         }
     bool hasThemeArt(void)
         {
         return false;
         }
-    void drawLine(i16 x0, i16 y0, i16 x1, i16 y1, i32 pen)
+    void drawLine(i32 x0, i32 y0, i32 x1, i32 y1, i32 pen)
         {
         }
     void fillPolygon(i16* xy, i32 n, i32 pen)

@@ -60,13 +60,13 @@ void main(void)
     gApp = app;
     UXView* content = new UXView();
     UXWindow* win = new UXWindow();
-    win.open((u8*)"Mail", UXGeom.make((i16)40, (i16)40, (i16)400, (i16)200), content);
+    win.open((u8*)"Mail", UXGeom.make((i32)40, (i32)40, (i32)400, (i32)200), content);
     app.addWindow(win);
     UXToolbar* tb = new UXToolbar();
-    content.addSubview(tb, UXGeom.make((i16)0, (i16)0, (i16)400, (i16)36));
-    tb.addItem((u8*)"compose", (u8*)"New", (i32)1, (i16)60);
+    content.addSubview(tb, UXGeom.make((i32)0, (i32)0, (i32)400, (i32)36));
+    tb.addItem((u8*)"compose", (u8*)"New", (i32)1, (i32)60);
     tb.addFlexibleSpace();
-    tb.addSearchField((u8*)"search", (u8*)"Search", (i32)7, (i16)180);
+    tb.addSearchField((u8*)"search", (u8*)"Search", (i32)7, (i32)180);
     Watch* w = new Watch();
     tb.setOnSearchChange(&w.changed);
     tb.setOnSearchSubmit(&w.submitted);
@@ -78,7 +78,7 @@ void main(void)
     ck(it.field != (UXTextField*)0 && UXIcon.same(it.field.place, (u8*)"Search"), "  with the placeholder");
     UXRect f = it.field.frame();
     Stdio.printf("  (field at %d,%d %dx%d; item at %d width %d)\n", (i32)f.x, (i32)f.y, (i32)f.w, (i32)f.h, (i32)it.x, (i32)it.w);
-    ck(f.x == it.x && f.w == (i16)180 && (i32)f.x + (i32)f.w == (i32)400 - (i32)8, "  placed over its item, at the right (after the flexible space)");
+    ck(f.x == it.x && f.w == (i32)180 && (i32)f.x + (i32)f.w == (i32)400 - (i32)8, "  placed over its item, at the right (after the flexible space)");
     tb.setSearchText((i32)7, (u8*)"invoice");
     ck(UXIcon.same(tb.searchText((i32)7), (u8*)"invoice"), "setSearchText / searchText round-trip");
     it.field.setText((u8*)"invoice march");
@@ -101,12 +101,12 @@ void main(void)
     ck(!tb.focusSearchField((i32)99), "no search field with that tag: false");
     // a toolbar too narrow for its fixed items (no flexible space to give): the field overflows, hidden
     UXToolbar* tb2 = new UXToolbar();
-    content.addSubview(tb2, UXGeom.make((i16)0, (i16)40, (i16)200, (i16)36));
-    tb2.addItem((u8*)"compose", (u8*)"New", (i32)1, (i16)60);
-    tb2.addSearchField((u8*)"search", (u8*)"Search", (i32)8, (i16)180);
-    tb2.placeSearchFields((i16)200);
+    content.addSubview(tb2, UXGeom.make((i32)0, (i32)40, (i32)200, (i32)36));
+    tb2.addItem((u8*)"compose", (u8*)"New", (i32)1, (i32)60);
+    tb2.addSearchField((u8*)"search", (u8*)"Search", (i32)8, (i32)180);
+    tb2.placeSearchFields((i32)200);
     UXToolbarItem* it2 = tb2.searchItem((i32)8);
     ck(!it2.visible && it2.field.isHidden(), "too narrow: the field overflows and is hidden");
-    ck(tb.itemAtLocalX((i16)300) == (i32)-1, "a click on the search item is not a button press");
+    ck(tb.itemAtLocalX((i32)300) == (i32)-1, "a click on the search item is not a button press");
     Stdio.printf(gFails == (i32)0 ? "PASS: toolbar search (hosted)\n" : "FAIL: %d check(s)\n", gFails);
     }

@@ -23,11 +23,11 @@ void check(u8* what, i32 got, i32 want)
     {
     if (got == want)
         {
-        Stdio.printf("  ok   %s = %d\n", what, (i16)got);
+        Stdio.printf("  ok   %s = %d\n", what, (i32)got);
         }
     else
         {
-        Stdio.printf("  FAIL %s = %d (want %d)\n", what, (i16)got, (i16)want);
+        Stdio.printf("  FAIL %s = %d (want %d)\n", what, (i32)got, (i32)want);
         gFails = gFails + (i32)1;
         }
     }
@@ -48,20 +48,20 @@ void main(void)
 
     UXView* content = new UXView();
     UXWindow* win = new UXWindow();
-    win.open((u8*)"inherit", UXGeom.make((i16)0, (i16)0, (i16)400, (i16)300), content);
+    win.open((u8*)"inherit", UXGeom.make((i32)0, (i32)0, (i32)400, (i32)300), content);
 
     // Two panes, each holding a NATIVE button — the shape UXTabView makes and
     // the shape an editor's form swap makes.
     UXView* paneA = new UXView();
     UXView* paneB = new UXView();
-    content.addSubview(paneA, UXGeom.make((i16)0, (i16)0, (i16)400, (i16)300));
-    content.addSubview(paneB, UXGeom.make((i16)0, (i16)0, (i16)400, (i16)300));
+    content.addSubview(paneA, UXGeom.make((i32)0, (i32)0, (i32)400, (i32)300));
+    content.addSubview(paneB, UXGeom.make((i32)0, (i32)0, (i32)400, (i32)300));
     UXButton* a = new UXButton();
     a.setTitle((u8*)"A");
     UXButton* b = new UXButton();
     b.setTitle((u8*)"B");
-    paneA.addSubview(a, UXGeom.make((i16)10, (i16)10, (i16)60, (i16)20));
-    paneB.addSubview(b, UXGeom.make((i16)10, (i16)10, (i16)60, (i16)20));
+    paneA.addSubview(a, UXGeom.make((i32)10, (i32)10, (i32)60, (i32)20));
+    paneB.addSubview(b, UXGeom.make((i32)10, (i32)10, (i32)60, (i32)20));
     win.tree.finalise();
     win.displayAll(); // realize: both buttons exist natively
 
@@ -98,6 +98,6 @@ void main(void)
         }
     else
         {
-        Stdio.printf("FAIL: %d check(s)\n", (i16)gFails);
+        Stdio.printf("FAIL: %d check(s)\n", (i32)gFails);
         }
     }

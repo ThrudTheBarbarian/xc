@@ -252,13 +252,13 @@ class UXVecCanvas : Object
         }
 
     // ---- the screen ----
-    static i16 px(i32 v)
+    static i32 px(i32 v)
         {
-        return (i16)((v + 8) >> 4);
+        return (i32)((v + 8) >> 4);
         }
     void draw(UXGraphics* g, i32 ox, i32 oy)
         {
-        g.fillRectRGB(UXGeom.make((i16)ox, (i16)oy, (i16)width, (i16)height), (i32)((background >> 16) & 255),
+        g.fillRectRGB(UXGeom.make((i32)ox, (i32)oy, (i32)width, (i32)height), (i32)((background >> 16) & 255),
                       (i32)((background >> 8) & 255), (i32)(background & 255));
         for (i32 i = 0; i < self.count(); i = i + 1)
             {
@@ -273,8 +273,8 @@ class UXVecCanvas : Object
                 i16* xy = (i16*)malloc((u32)n * (u32)4);
                 for (i32 k = 0; k < n; k = k + 1)
                     {
-                    xy[k * 2] = (i16)(ox + (i32)UXVecCanvas.px(s.pts.at(k * 2)));
-                    xy[k * 2 + 1] = (i16)(oy + (i32)UXVecCanvas.px(s.pts.at(k * 2 + 1)));
+                    xy[k * 2] = (i32)(ox + (i32)UXVecCanvas.px(s.pts.at(k * 2)));
+                    xy[k * 2 + 1] = (i32)(oy + (i32)UXVecCanvas.px(s.pts.at(k * 2 + 1)));
                     }
                 if (a >= 255)
                     {
@@ -291,7 +291,7 @@ class UXVecCanvas : Object
                 i32 w = gDriver != (UXViewDriver*)0 ? gDriver.textWidthStyled(s.text, (u8*)0, s.size, s.bold, false) * UXV
                                                      : UXVecCanvas.textWidth(s.text, s.size);
                 i32 left = s.anchor == 1 ? s.x - w / 2 : s.anchor == 2 ? s.x - w : s.x;
-                g.drawTextFontRGBA(s.text, (i16)(ox + (i32)UXVecCanvas.px(left)), (i16)(oy + (i32)UXVecCanvas.px(s.y)), (u8*)0, s.size,
+                g.drawTextFontRGBA(s.text, (i32)(ox + (i32)UXVecCanvas.px(left)), (i32)(oy + (i32)UXVecCanvas.px(s.y)), (u8*)0, s.size,
                                    s.bold ? 700 : 400, false, r, gg, b, a);
                 }
             }

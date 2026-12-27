@@ -47,10 +47,10 @@ class Controller : Object<UXApplicationDelegate>
         ok.setTitle((u8*)"OK");
         ok.setAction(&self.onOK);
 
-        win.open((u8*)"Focus", UXGeom.make((i16)60, (i16)60, (i16)240, (i16)120), content);
-        content.addSubview(f1, UXGeom.make((i16)10, (i16)10, (i16)120, (i16)20));
-        content.addSubview(f2, UXGeom.make((i16)10, (i16)40, (i16)120, (i16)20));
-        content.addSubview(ok, UXGeom.make((i16)10, (i16)70, (i16)56, (i16)18));
+        win.open((u8*)"Focus", UXGeom.make((i32)60, (i32)60, (i32)240, (i32)120), content);
+        content.addSubview(f1, UXGeom.make((i32)10, (i32)10, (i32)120, (i32)20));
+        content.addSubview(f2, UXGeom.make((i32)10, (i32)40, (i32)120, (i32)20));
+        content.addSubview(ok, UXGeom.make((i32)10, (i32)70, (i32)56, (i32)18));
         win.setDefaultButton(ok); // Return fires THIS, wherever focus is (§5)
         app.addWindow(win);
 

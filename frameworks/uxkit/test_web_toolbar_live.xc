@@ -121,26 +121,26 @@ void main(void)
     UXApplication* app = new UXApplication();
     gApp = app;
     UXWindow* win = new UXWindow();
-    win.open((u8*)"Toolbar", UXGeom.make((i16)0, (i16)0, (i16)640, (i16)320), new UXView());
+    win.open((u8*)"Toolbar", UXGeom.make((i32)0, (i32)0, (i32)640, (i32)320), new UXView());
     app.addWindow(win);
     Steps* st = new Steps();
     UXView* form = new UXView();
-    win.contentView.addSubview(form, UXGeom.make((i16)10, (i16)100, (i16)600, (i16)200));
+    win.contentView.addSubview(form, UXGeom.make((i32)10, (i32)100, (i32)600, (i32)200));
     UXView* row = new UXView();
-    form.addSubview(row, UXGeom.make((i16)8, (i16)72, (i16)400, (i16)26)); // the toolbar's top: canvas y 172
+    form.addSubview(row, UXGeom.make((i32)8, (i32)72, (i32)400, (i32)26)); // the toolbar's top: canvas y 172
     st.tb = new UXToolbar();
     st.tb.setInline(true);
-    st.tb.allowItem((u8*)"sheet", (u8*)"Spreadsheet", (u8*)"table", (i32)0, (i16)0);
-    st.tb.allowItem((u8*)"table", (u8*)"Table", (u8*)"table", (i32)3, (i16)0);
-    st.tb.allowItem((u8*)"chart", (u8*)"Chart", (u8*)"chart", (i32)7, (i16)0);
+    st.tb.allowItem((u8*)"sheet", (u8*)"Spreadsheet", (u8*)"table", (i32)0, (i32)0);
+    st.tb.allowItem((u8*)"table", (u8*)"Table", (u8*)"table", (i32)3, (i32)0);
+    st.tb.allowItem((u8*)"chart", (u8*)"Chart", (u8*)"chart", (i32)7, (i32)0);
     st.tb.setDefaultItems((u8*)"sheet,table,chart,flex");
     st.tb.setAction(&st.onTool);
-    row.addSubview(st.tb, UXGeom.make((i16)0, (i16)0, (i16)400, (i16)26));
+    row.addSubview(st.tb, UXGeom.make((i32)0, (i32)0, (i32)400, (i32)26));
     UXTextView* tv = new UXTextView();
-    form.addSubview(tv, UXGeom.make((i16)8, (i16)140, (i16)400, (i16)50));
+    form.addSubview(tv, UXGeom.make((i32)8, (i32)140, (i32)400, (i32)50));
     tv.setText((u8*)"hello world");
     st.fb = new CountingBar();
-    form.addSubview(st.fb, UXGeom.make((i16)8, (i16)104, (i16)590, (i16)UX_FMT_HEIGHT));
+    form.addSubview(st.fb, UXGeom.make((i32)8, (i32)104, (i32)590, (i32)UX_FMT_HEIGHT));
     st.fb.setTarget(tv);
     win.tree.finalise();
     win.displayAll();

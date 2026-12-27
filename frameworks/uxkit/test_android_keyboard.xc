@@ -131,24 +131,24 @@ void testBody(void)
     NotificationCenter.shared().addObserver((Object*)gHeardBy, &gHeardBy.keyboard, String.withCString(UXKeyboardDidChangeNotification), (Object*)0);
     UXView* c = new UXView();
     gWin = new UXWindow();
-    gWin.open((u8*)"Keyboard", UXGeom.make((i16)0, (i16)0, (i16)sw, (i16)sh), c);
+    gWin.open((u8*)"Keyboard", UXGeom.make((i32)0, (i32)0, (i32)sw, (i32)sh), c);
     app.addWindow(gWin);
     gSv = new UXScrollView();
-    c.addSubview(gSv, UXGeom.make((i16)0, (i16)0, (i16)sw, (i16)(sh - (i32)BAR_H)));
+    c.addSubview(gSv, UXGeom.make((i32)0, (i32)0, (i32)sw, (i32)(sh - (i32)BAR_H)));
     UXView* page = new UXView();
-    gSv.document().addSubview(page, UXGeom.make((i16)0, (i16)0, (i16)sw, (i16)(sh * (i32)2)));
+    gSv.document().addSubview(page, UXGeom.make((i32)0, (i32)0, (i32)sw, (i32)(sh * (i32)2)));
     gCode = new UXTextField();
     gCode.setDigits(true);
-    page.addSubview(gCode, UXGeom.make((i16)20, (i16)40, (i16)200, (i16)48));
+    page.addSubview(gCode, UXGeom.make((i32)20, (i32)40, (i32)200, (i32)48));
     gName = new UXTextField();
-    page.addSubview(gName, UXGeom.make((i16)20, (i16)100, (i16)200, (i16)48));
+    page.addSubview(gName, UXGeom.make((i32)20, (i32)100, (i32)200, (i32)48));
     gLow = new UXTextField();
-    page.addSubview(gLow, UXGeom.make((i16)20, (i16)(sh - (i32)BAR_H - (i32)80), (i16)200, (i16)48)); // under the keyboard
+    page.addSubview(gLow, UXGeom.make((i32)20, (i32)(sh - (i32)BAR_H - (i32)80), (i32)200, (i32)48)); // under the keyboard
     gSv.setDocumentHeight(sh * (i32)2);
     gWin.tree.finalise();
     gWin.displayAll();
     gBar = new UXView();
-    gBar.setFrame(UXGeom.make((i16)0, (i16)0, (i16)sw, (i16)BAR_H));
+    gBar.setFrame(UXGeom.make((i32)0, (i32)0, (i32)sw, (i32)BAR_H));
     gWin.setKeyboardBar(gBar);
     gWin.displayAll();
     ux_and_test_call_later((pointer)&check, (i32)800);

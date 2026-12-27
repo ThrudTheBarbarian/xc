@@ -28,7 +28,7 @@ class Canvas : UXView
     void drawRect(UXGraphics* g, UXRect dirty)
         {
         g.fillRect(dirty, (i32)8); // grey backdrop, full size
-        g.fillRect(UXGeom.make((i16)0, (i16)0, dirty.w, (i16)6), (i32)2);  // red accent spans the width
+        g.fillRect(UXGeom.make((i32)0, (i32)0, dirty.w, (i32)6), (i32)2);  // red accent spans the width
         }
     }
 
@@ -72,22 +72,22 @@ class ResizeWatcher : Object
         {
         Canvas* canvas = new Canvas();
         win = new UXWindow();
-        win.open((u8*)"UXKit — resize me", UXGeom.make((i16)120, (i16)120, (i16)420, (i16)300), canvas);
+        win.open((u8*)"UXKit — resize me", UXGeom.make((i32)120, (i32)120, (i32)420, (i32)300), canvas);
         a.addWindow(win);
 
         UXLabel* hint = new UXLabel();
         hint.setText((u8*)"Drag the window edge: the view reflows, the label ellipsizes, the button anchors.");
-        canvas.addSubview(hint, UXGeom.make((i16)16, (i16)20, (i16)390, (i16)16));
+        canvas.addSubview(hint, UXGeom.make((i32)16, (i32)20, (i32)390, (i32)16));
         hint.setAutoresizeMask((i32)UX_FLEX_WIDTH); // width tracks the window -> truncates live
 
         sizeLabel = new UXLabel();
         sizeLabel.setText(sizeStr((i32)420, (i32)300));
-        canvas.addSubview(sizeLabel, UXGeom.make((i16)16, (i16)44, (i16)200, (i16)16));
+        canvas.addSubview(sizeLabel, UXGeom.make((i32)16, (i32)44, (i32)200, (i32)16));
 
         corner = new UXButton();
         corner.setTitle((u8*)"Corner");
         corner.setAction(&self.onCorner);
-        canvas.addSubview(corner, UXGeom.make((i16)(420 - 106), (i16)(300 - 44), (i16)90, (i16)28));
+        canvas.addSubview(corner, UXGeom.make((i32)(420 - 106), (i32)(300 - 44), (i32)90, (i32)28));
         corner.setAutoresizeMask((i32)UX_ANCHOR_RIGHT | (i32)UX_ANCHOR_BOTTOM); // stays bottom-right, live
 
         // A separate object subscribes to the resize notification — no delegate wiring, no window ref.
@@ -106,7 +106,7 @@ class ResizeWatcher : Object
     void windowDidResize(UXApplication* a, UXWindow* w, i32 width, i32 height)
         {
         sizeLabel.setText(sizeStr(width, height));
-        Stdio.printf("resized to %d x %d\n", (i16)width, (i16)height);
+        Stdio.printf("resized to %d x %d\n", (i32)width, (i32)height);
         }
     } void main(void)
     {

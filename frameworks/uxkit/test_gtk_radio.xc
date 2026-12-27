@@ -43,7 +43,7 @@ void main(void)
     gApp = app;
     UXView* content = new UXView();
     UXWindow* win = new UXWindow();
-    win.open((u8*)"Radios", UXGeom.make((i16)80, (i16)80, (i16)220, (i16)160), content);
+    win.open((u8*)"Radios", UXGeom.make((i32)80, (i32)80, (i32)220, (i32)160), content);
     app.addWindow(win);
     Ctl* c = new Ctl();
     UXRadioGroup* grp = new UXRadioGroup();
@@ -55,10 +55,10 @@ void main(void)
     r1.setTitle((u8*)"Medium");
     r2.setTitle((u8*)"Large");
     lone.setTitle((u8*)"On its own");
-    content.addSubview(r0, UXGeom.make((i16)10, (i16)10, (i16)180, (i16)24));
-    content.addSubview(r1, UXGeom.make((i16)10, (i16)40, (i16)180, (i16)24));
-    content.addSubview(r2, UXGeom.make((i16)10, (i16)70, (i16)180, (i16)24));
-    content.addSubview(lone, UXGeom.make((i16)10, (i16)110, (i16)180, (i16)24));
+    content.addSubview(r0, UXGeom.make((i32)10, (i32)10, (i32)180, (i32)24));
+    content.addSubview(r1, UXGeom.make((i32)10, (i32)40, (i32)180, (i32)24));
+    content.addSubview(r2, UXGeom.make((i32)10, (i32)70, (i32)180, (i32)24));
+    content.addSubview(lone, UXGeom.make((i32)10, (i32)110, (i32)180, (i32)24));
     grp.add(r0);
     grp.add(r1);
     grp.add(r2);

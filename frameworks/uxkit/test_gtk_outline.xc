@@ -94,7 +94,7 @@ void main(void)
     gApp = app;
     UXView* content = new UXView();
     UXWindow* win = new UXWindow();
-    win.open((u8*)"outline", UXGeom.make((i16)0, (i16)0, (i16)320, (i16)220), content);
+    win.open((u8*)"outline", UXGeom.make((i32)0, (i32)0, (i32)320, (i32)220), content);
     app.addWindow(win);
 
     Tree* model = new Tree();
@@ -106,8 +106,8 @@ void main(void)
     root.kids.add(mknode((u8*)"Docs"));
     model.root = root;
     UXOutlineView* out = new UXOutlineView();
-    content.addSubview(out, UXGeom.make((i16)10, (i16)10, (i16)300, (i16)200));
-    out.addColumn((u8*)"Name", (i16)200);
+    content.addSubview(out, UXGeom.make((i32)10, (i32)10, (i32)300, (i32)200));
+    out.addColumn((u8*)"Name", (i32)200);
     out.setOutlineSource(model);
     out.reloadData();
     win.tree.finalise();
@@ -135,10 +135,10 @@ void main(void)
     ck((u8*)"an item the app opens shows its children after a reload", ux_gtk_test_table_rows(h, n) == (i32)4);
 
     // narrower than its first column, then wider: the column follows both ways (it kept its first width)
-    out.setFrame(UXGeom.make((i16)10, (i16)10, (i16)120, (i16)200));
+    out.setFrame(UXGeom.make((i32)10, (i32)10, (i32)120, (i32)200));
     win.displayAll();
     i32 over120 = ux_gtk_test_table_overflow(h, n);
-    out.setFrame(UXGeom.make((i16)10, (i16)10, (i16)320, (i16)200));
+    out.setFrame(UXGeom.make((i32)10, (i32)10, (i32)320, (i32)200));
     win.displayAll();
     i32 over320 = ux_gtk_test_table_overflow(h, n);
     Stdio.printf("  (overflow at 120: %d, at 320: %d)\n", over120, over320);

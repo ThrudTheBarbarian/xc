@@ -152,9 +152,9 @@ void main(void)
     UXTableView* tv = new UXTableView();
     gCtl.table = tv;
     UXWindow* win = new UXWindow();
-    win.open((u8*)"Inbox", UXGeom.make((i16)40, (i16)40, (i16)420, (i16)200), tv);
+    win.open((u8*)"Inbox", UXGeom.make((i32)40, (i32)40, (i32)420, (i32)200), tv);
     app.addWindow(win);
-    tv.addColumn((u8*)"", (i16)300);
+    tv.addColumn((u8*)"", (i32)300);
     tv.setShowsHeader(false);
     tv.setAllowsMultipleSelection(true);
     tv.setDataSource(gSrc);
@@ -202,11 +202,11 @@ void main(void)
     gSent = folder((u8*)"Sent");
     // the outline's source set before its window opens, as a native outline is filled when it is made
     UXOutlineView* ov = new UXOutlineView();
-    ov.addColumn((u8*)"", (i16)200);
+    ov.addColumn((u8*)"", (i32)200);
     ov.setOutlineSource(gTree);
     ov.setExpanded((Object*)gAccount, true);
     UXWindow* w2 = new UXWindow();
-    w2.open((u8*)"Folders", UXGeom.make((i16)480, (i16)40, (i16)240, (i16)200), ov);
+    w2.open((u8*)"Folders", UXGeom.make((i32)480, (i32)40, (i32)240, (i32)200), ov);
     app.addWindow(w2);
     ov.reloadData();
     w2.displayAll();
@@ -228,7 +228,7 @@ void main(void)
     Data* b = UXRscWriter.write(cj.doc);
     UXView* c3 = new UXView();
     UXWindow* w3 = new UXWindow();
-    w3.open((u8*)"Contacts", UXGeom.make((i16)40, (i16)300, (i16)200, (i16)200), c3);
+    w3.open((u8*)"Contacts", UXGeom.make((i32)40, (i32)300, (i32)200, (i32)200), c3);
     app.addWindow(w3);
     Owner* own = new Owner();
     UXRsc.loadDocAs(UXRscReader.read(b.bytes(), (i32)b.length()), (i32)0, (i32)UXR_V_DESKTOP, (i32)UXR_V_ORIENT_NONE, (UXDesignable*)own, c3);

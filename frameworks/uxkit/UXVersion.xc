@@ -30,7 +30,9 @@
 // client subclasses, anything that shifts an offset or a vtable slot -- including when the COMPILER
 // moves them: a library built by a compiler that lays out methods differently from the one that
 // built its clients is an ABI break even if no UXKit source changed.  (Minor 1: the compiler
-// release that moved method offsets; a client built by the release before cannot use this library.)
+// release that moved method offsets; a client built by the release before cannot use this library.
+// Minor 2: view coordinates are 32-bit -- UXRect, UXPoint, UXSize and every driver -- for content past
+// 32,767 points; documents in the rsc format keep 16-bit fields.)
 //
 // The gate only holds for a client that REFERENCES the symbol, which is what ux_require (UXAbi.xc)
 // is for.  A client that never calls it records only the library's file name, and on most targets
@@ -38,7 +40,7 @@
 // ux_require once at start-up in every program that loads libUXKit.
 
 #define UXK_MAJOR 1
-#define UXK_MINOR 1
+#define UXK_MINOR 2
 #define UXK_PATCH 0
 
 // Build the symbol name from the numbers. The two-level form is required: CAT2 pastes its

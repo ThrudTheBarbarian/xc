@@ -28,7 +28,7 @@ void main(void)
     app.setDriver((UXViewDriver*)d);
     gApp = app;
     UXWindow* mail = new UXWindow();
-    mail.open((u8*)"Inbox", UXGeom.make((i16)100, (i16)120, (i16)600, (i16)400), new UXView());
+    mail.open((u8*)"Inbox", UXGeom.make((i32)100, (i32)120, (i32)600, (i32)400), new UXView());
     app.addWindow(mail);
     mail.displayAll();
     i32 x = (i32)0;

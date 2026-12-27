@@ -65,14 +65,14 @@ class GreenView : UXView
             UXPopUpButton* charts = new UXPopUpButton();
             charts.addItem((u8*)"Chart", (i32)0);
             grid = new GreenGrid();
-            self.addSubview(where, UXGeom.make((i16)0, (i16)4, (i16)36, (i16)22));
-            self.addSubview(bar, UXGeom.make((i16)40, (i16)2, (i16)((i32)f.w - (i32)170), (i16)26));
-            self.addSubview(formats, UXGeom.make((i16)((i32)f.w - (i32)124), (i16)2, (i16)60, (i16)26));
-            self.addSubview(charts, UXGeom.make((i16)((i32)f.w - (i32)60), (i16)2, (i16)60, (i16)26));
-            self.addSubview(grid, UXGeom.make((i16)0, (i16)30, f.w, (i16)((i32)f.h - (i32)30)));
+            self.addSubview(where, UXGeom.make((i32)0, (i32)4, (i32)36, (i32)22));
+            self.addSubview(bar, UXGeom.make((i32)40, (i32)2, (i32)((i32)f.w - (i32)170), (i32)26));
+            self.addSubview(formats, UXGeom.make((i32)((i32)f.w - (i32)124), (i32)2, (i32)60, (i32)26));
+            self.addSubview(charts, UXGeom.make((i32)((i32)f.w - (i32)60), (i32)2, (i32)60, (i32)26));
+            self.addSubview(grid, UXGeom.make((i32)0, (i32)30, f.w, (i32)((i32)f.h - (i32)30)));
             return;
             }
-        grid.setFrame(UXGeom.make((i16)0, (i16)30, f.w, (i16)((i32)f.h - (i32)30)));
+        grid.setFrame(UXGeom.make((i32)0, (i32)30, f.w, (i32)((i32)f.h - (i32)30)));
         }
     }
 class GreenKind : Object<UXPartKind>
@@ -161,7 +161,7 @@ u32* pixels(UXWindow* win)
 // e3mail's refresh (ComposeController._followDoc): the document fitted to the scroll view's width
 void follow(UXScrollView* sv, UXDocView* dv)
     {
-    dv.setFrame(UXGeom.make((i16)4, (i16)4, (i16)((i32)sv.frame().w - (i32)24), dv.frame().h));
+    dv.setFrame(UXGeom.make((i32)4, (i32)4, (i32)((i32)sv.frame().w - (i32)24), dv.frame().h));
     dv.relayout();
     sv.setDocumentHeight((i32)dv.frame().h + (i32)8);
     }
@@ -174,20 +174,20 @@ class Ctl : Object<UXApplicationDelegate>
         UXView* content = new UXView();
         UXWindow* win = new UXWindow();
         a.addWindow(win);
-        win.open((u8*)"RingClip", UXGeom.make((i16)60, (i16)60, (i16)W, (i16)H), content);
+        win.open((u8*)"RingClip", UXGeom.make((i32)60, (i32)60, (i32)W, (i32)H), content);
         UXScrollView* sv = new UXScrollView();
-        content.addSubview(sv, UXGeom.make((i16)10, (i16)SV_Y, (i16)360, (i16)(SV_B - SV_Y)));
+        content.addSubview(sv, UXGeom.make((i32)10, (i32)SV_Y, (i32)360, (i32)(SV_B - SV_Y)));
         sv.setHidden(true); // shown once the message has a part
         UXButton* send = new UXButton();
         send.setTitle((u8*)"Send");
-        content.addSubview(send, UXGeom.make((i16)10, (i16)BTN_Y, (i16)360, (i16)60));
+        content.addSubview(send, UXGeom.make((i32)10, (i32)BTN_Y, (i32)360, (i32)60));
         win.tree.finalise();
         win.displayAll();
 
         // a part goes in: the scroll view is shown and the document view added to it
         sv.setHidden(false);
         UXDocView* dv = new UXDocView();
-        sv.document().addSubview(dv, UXGeom.make((i16)4, (i16)4, (i16)400, (i16)100));
+        sv.document().addSubview(dv, UXGeom.make((i32)4, (i32)4, (i32)400, (i32)100));
         dv.setDoc(UXDoc.fromHTML((u8*)"<p>e3test1 wrote:</p><p>A first paragraph of the reply, long enough to wrap onto a second line at this width, and a third.</p><p>A short line.</p><p>One more paragraph before the part, which wraps too, so the part sits low.</p>",
                                  (UXHTMLViewDelegate*)0), true);
         follow(sv, dv);

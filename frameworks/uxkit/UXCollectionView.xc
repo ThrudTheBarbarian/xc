@@ -22,18 +22,18 @@ class UXCollectionItem : Object
         }
     Object* obj;
     u8* label;
-    i16 x;
-    i16 y;
-    i16 w;
-    i16 h; // laid-out frame
+    i32 x;
+    i32 y;
+    i32 w;
+    i32 h; // laid-out frame
     void init(void)
         {
         obj = (Object*)0;
         label = (u8*)"";
-        x = (i16)0;
-        y = (i16)0;
-        w = (i16)0;
-        h = (i16)0;
+        x = (i32)0;
+        y = (i32)0;
+        w = (i32)0;
+        h = (i32)0;
         }
     }
 
@@ -41,11 +41,11 @@ class UXCollectionItem : Object
     {
     Array<UXCollectionItem>* items;
     IndexSet* selected;
-    i16 itemW;
-    i16 itemH;
-    i16 hGap;
-    i16 vGap;
-    i16 inset;
+    i32 itemW;
+    i32 itemH;
+    i32 hGap;
+    i32 vGap;
+    i32 inset;
     i32 layoutCols; // columns from the last layout (for hit-testing)
     i32 contentHeight;
 
@@ -54,11 +54,11 @@ class UXCollectionItem : Object
         super.init();
         items = new Array();
         selected = new IndexSet();
-        itemW = (i16)64;
-        itemH = (i16)64;
-        hGap = (i16)16;
-        vGap = (i16)16;
-        inset = (i16)12;
+        itemW = (i32)64;
+        itemH = (i32)64;
+        hGap = (i32)16;
+        vGap = (i32)16;
+        inset = (i32)12;
         layoutCols = (i32)1;
         contentHeight = (i32)0;
         }
@@ -88,30 +88,30 @@ class UXCollectionItem : Object
     UXCollectionItem* itemAt(i32 i)
         { return (UXCollectionItem* ?)items.get((u32)i);
         }
-    void setItemSize(i16 w, i16 h)
+    void setItemSize(i32 w, i32 h)
         {
         itemW = w;
         itemH = h;
         }
-    void setSpacing(i16 h, i16 v)
+    void setSpacing(i32 h, i32 v)
         {
         hGap = h;
         vGap = v;
         }
-    void setInset(i16 v)
+    void setInset(i32 v)
         {
         inset = v;
         }
 
     // ---- layout --------------------------------------------------------------
-    i32 columnsFor(i16 width)
+    i32 columnsFor(i32 width)
         {
         i32 usable = (i32)width - (i32)inset * (i32)2;
         i32 step = (i32)itemW + (i32)hGap;
         i32 cols = step > (i32)0 ? (usable + (i32)hGap) / step : (i32)1; // n*itemW + (n-1)*hGap <= usable
         return cols < (i32)1 ? (i32)1 : cols;
         }
-    void layout(i16 width)
+    void layout(i32 width)
         {
         i32 n = self.count();
         layoutCols = self.columnsFor(width);
@@ -127,22 +127,22 @@ class UXCollectionItem : Object
             i32 r = i / layoutCols;
             i32 c = i % layoutCols;
             UXCollectionItem* it = self.itemAt(i);
-            it.x = (i16)((i32)inset + c * stepX);
-            it.y = (i16)((i32)inset + r * stepY);
+            it.x = (i32)((i32)inset + c * stepX);
+            it.y = (i32)((i32)inset + r * stepY);
             it.w = itemW;
             it.h = itemH;
             }
         i32 rows = (n + layoutCols - (i32)1) / layoutCols;
         contentHeight = (i32)inset * (i32)2 + rows * stepY - (i32)vGap;
         }
-    i32 contentHeightFor(i16 width)
+    i32 contentHeightFor(i32 width)
         {
         self.layout(width);
         return contentHeight;
         }
 
     // index of the item whose laid-out box contains (x,y), else -1 (gaps included).
-    i32 itemAtPoint(i16 px, i16 py)
+    i32 itemAtPoint(i32 px, i32 py)
         {
         if (px < inset || py < inset)
             {
@@ -162,7 +162,7 @@ class UXCollectionItem : Object
             return (i32)-1;
             }
         UXCollectionItem* it = self.itemAt(idx);
-        if (px >= it.x && px < (i16)(it.x + it.w) && py >= it.y && py < (i16)(it.y + it.h))
+        if (px >= it.x && px < (i32)(it.x + it.w) && py >= it.y && py < (i32)(it.y + it.h))
             {
             return idx;
             }
@@ -215,8 +215,8 @@ class UXCollectionItem : Object
             return;
             }
         UXRect abs = self.absoluteFrame();
-        i16 lx = (i16)((i32)e.x - abs.x);
-        i16 ly = (i16)((i32)e.y - abs.y);
+        i32 lx = (i32)((i32)e.x - abs.x);
+        i32 ly = (i32)((i32)e.y - abs.y);
         i32 idx = self.itemAtPoint(lx, ly);
         if (idx >= (i32)0)
             {
@@ -258,16 +258,16 @@ class UXCollectionItem : Object
                 }
             // Icon stand-in: a WHITE tile with a grey border, so it reads as an icon card on ANY backdrop.
             // (A flat pen-8 grey square vanished on the Win32 dialog-face window, which is the same grey.)
-            i16 tx = (i16)(it.x + (i16)8);
-            i16 ty = it.y;
-            i16 tw = (i16)(it.w - (i16)16);
-            i16 th = (i16)(it.h - (i16)16);
+            i32 tx = (i32)(it.x + (i32)8);
+            i32 ty = it.y;
+            i32 tw = (i32)(it.w - (i32)16);
+            i32 th = (i32)(it.h - (i32)16);
             g.fillRect(UXGeom.make(tx, ty, tw, th), (i32)0);                          // white tile
-            g.fillRect(UXGeom.make(tx, ty, tw, (i16)1), (i32)9);                      // top edge
-            g.fillRect(UXGeom.make(tx, (i16)(ty + th - (i16)1), tw, (i16)1), (i32)9); // bottom edge
-            g.fillRect(UXGeom.make(tx, ty, (i16)1, th), (i32)9);                      // left edge
-            g.fillRect(UXGeom.make((i16)(tx + tw - (i16)1), ty, (i16)1, th), (i32)9); // right edge
-            g.drawText(it.label, it.x, (i16)(it.y + it.h - (i16)12), (i32)1, (i32)0);
+            g.fillRect(UXGeom.make(tx, ty, tw, (i32)1), (i32)9);                      // top edge
+            g.fillRect(UXGeom.make(tx, (i32)(ty + th - (i32)1), tw, (i32)1), (i32)9); // bottom edge
+            g.fillRect(UXGeom.make(tx, ty, (i32)1, th), (i32)9);                      // left edge
+            g.fillRect(UXGeom.make((i32)(tx + tw - (i32)1), ty, (i32)1, th), (i32)9); // right edge
+            g.drawText(it.label, it.x, (i32)(it.y + it.h - (i32)12), (i32)1, (i32)0);
             }
         }
     }

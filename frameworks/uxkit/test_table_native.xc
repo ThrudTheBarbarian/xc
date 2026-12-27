@@ -164,7 +164,7 @@ void testBody(void)
         }
     UXView* content = new UXView();
     UXWindow* win = new UXWindow();
-    win.open((u8*)"table", UXGeom.make((i16)0, (i16)0, (i16)sw, (i16)sh), content);
+    win.open((u8*)"table", UXGeom.make((i32)0, (i32)0, (i32)sw, (i32)sh), content);
     UXApplication* app = new UXApplication();
     app.running = true;
     gApp = app;
@@ -172,9 +172,9 @@ void testBody(void)
     TableRows* data = new TableRows();
     gData = data; // the table holds its data source weakly: keep it alive past this function
     UXTableView* table = new UXTableView();
-    content.addSubview(table, UXGeom.make((i16)0, (i16)20, (i16)sw, (i16)300));
-    table.addColumn((u8*)"Name", (i16)200);
-    table.addColumn((u8*)"Size", (i16)100);
+    content.addSubview(table, UXGeom.make((i32)0, (i32)20, (i32)sw, (i32)300));
+    table.addColumn((u8*)"Name", (i32)200);
+    table.addColumn((u8*)"Size", (i32)100);
     table.setDataSource(data);
     table.setDelegate(data);
     table.reloadData();

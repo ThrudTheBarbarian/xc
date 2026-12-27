@@ -15,10 +15,10 @@ UXFoldView* fold = new UXFoldView();
 fold.setTitle((u8*)"Source spreadsheet");
 fold.setPreview((u8*)"3 columns");
 fold.setContentHeight((i32)180);
-fold.content.addSubview(sheet, UXGeom.make((i16)0, (i16)0, (i16)320, (i16)180));
+fold.content.addSubview(sheet, UXGeom.make((i32)0, (i32)0, (i32)320, (i32)180));
 fold.onLayout = &self.onFoldHeight;   // reflow the parent or the scroll document
 fold.setAction(&self.onFoldChanged);  // fires after a user toggle
-parent.addSubview(fold, UXGeom.make((i16)0, (i16)0, (i16)320, (i16)208));
+parent.addSubview(fold, UXGeom.make((i32)0, (i32)0, (i32)320, (i32)208));
 ```
 
 Clicking the header (or Space, Return, Left/Right when it has the keyboard)

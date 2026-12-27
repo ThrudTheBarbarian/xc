@@ -107,7 +107,7 @@ class UXStack : UXView
             {
             return;
             }
-        self.addSubview(v, UXGeom.make((i16)0, (i16)0, (i16)w, (i16)h));
+        self.addSubview(v, UXGeom.make((i32)0, (i32)0, (i32)w, (i32)h));
         self.arrangeAt(v, w, h, at);
         }
     // Arrange a view that is already a subview (a loaded document's), asking for its present size.
@@ -281,7 +281,7 @@ class UXStack : UXView
                 {
                 continue;
                 }
-            v.setFrame(UXGeom.make((i16)fx[i], (i16)fy[i], (i16)fw[i], (i16)fh[i]));
+            v.setFrame(UXGeom.make((i32)fx[i], (i32)fy[i], (i32)fw[i], (i32)fh[i]));
             // a view that is not a stack moves its own subviews by their masks, as a resize would
             if ((UXStack* ?)(Object*)v == (UXStack*)0 && ((i32)old.w != fw[i] || (i32)old.h != fh[i]))
                 {

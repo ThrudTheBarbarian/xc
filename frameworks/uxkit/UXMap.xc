@@ -669,7 +669,7 @@ class UXMap : Object
         {
         width = w;
         height = h;
-        g.fillRectRGB(UXGeom.make((i16)0, (i16)0, (i16)w, (i16)h), (background >> (i32)16) & (i32)255,
+        g.fillRectRGB(UXGeom.make((i32)0, (i32)0, (i32)w, (i32)h), (background >> (i32)16) & (i32)255,
                       (background >> (i32)8) & (i32)255, background & (i32)255);
         self.drawTiles(g);
         for (u32 i = (u32)0; i < shapes.count(); i = i + (u32)1)
@@ -759,13 +759,13 @@ class UXMap : Object
         i32 cs1 = sx + ((x1 - dx) * sw + dw - (i32)1) / dw;
         i32 ct0 = sy + ((y0 - dy) * sh) / dh;
         i32 ct1 = sy + ((y1 - dy) * sh + dh - (i32)1) / dh;
-        img.drawIn(g, UXGeom.make((i16)cs0, (i16)ct0, (i16)(cs1 - cs0), (i16)(ct1 - ct0)),
-                   UXGeom.make((i16)x0, (i16)y0, (i16)(x1 - x0), (i16)(y1 - y0)), (i32)255);
+        img.drawIn(g, UXGeom.make((i32)cs0, (i32)ct0, (i32)(cs1 - cs0), (i32)(ct1 - ct0)),
+                   UXGeom.make((i32)x0, (i32)y0, (i32)(x1 - x0), (i32)(y1 - y0)), (i32)255);
         }
-    static i16 clampPt(double v)
+    static i32 clampPt(double v)
         {
         i32 i = UXMap.iround(v);
-        return (i16)(i > (i32)30000 ? (i32)30000 : (i < (i32)-30000 ? (i32)-30000 : i));
+        return (i32)(i > (i32)30000 ? (i32)30000 : (i < (i32)-30000 ? (i32)-30000 : i));
         }
     void drawShape(UXGraphics* g, UXMapShape* sh)
         {
@@ -779,8 +779,8 @@ class UXMap : Object
         for (i32 i = (i32)0; i < n; i = i + (i32)1)
             {
             UXMapPoint* q = (UXMapPoint* ?)sh.points.get((u32)i);
-            i16 x = UXMap.clampPt((q.wx - cx) * s + (double)width / 2.0);
-            i16 y = UXMap.clampPt((q.wy - cy) * s + (double)height / 2.0);
+            i32 x = UXMap.clampPt((q.wx - cx) * s + (double)width / 2.0);
+            i32 y = UXMap.clampPt((q.wy - cy) * s + (double)height / 2.0);
             if (i == (i32)0)
                 {
                 p.moveTo(x, y);
@@ -823,7 +823,7 @@ class UXMap : Object
             }
         if (m.label != (u8*)0 && m.label[0] != (u8)0)
             {
-            g.drawTextRGBA(m.label, (i16)(px + (i32)11), (i16)(py - (i32)22), (i32)20, (i32)20, (i32)20, (i32)255,
+            g.drawTextRGBA(m.label, (i32)(px + (i32)11), (i32)(py - (i32)22), (i32)20, (i32)20, (i32)20, (i32)255,
                            (i32)12);
             }
         }
@@ -831,12 +831,12 @@ class UXMap : Object
     static void drawPin(UXGraphics* g, i32 x, i32 y)
         {
         i16 xy[24];
-        xy[0] = (i16)x;
-        xy[1] = (i16)y;
-        xy[2] = (i16)(x - (i32)6);
-        xy[3] = (i16)(y - (i32)14);
-        xy[4] = (i16)(x + (i32)6);
-        xy[5] = (i16)(y - (i32)14);
+        xy[0] = (i32)x;
+        xy[1] = (i32)y;
+        xy[2] = (i32)(x - (i32)6);
+        xy[3] = (i32)(y - (i32)14);
+        xy[4] = (i32)(x + (i32)6);
+        xy[5] = (i32)(y - (i32)14);
         g.fillPolygonRGB(&xy[(i32)0], (i32)3, (i32)210, (i32)50, (i32)40);
         UXMap.disc(g, x, y - (i32)17, (i32)8, (i32)210, (i32)50, (i32)40);
         UXMap.disc(g, x, y - (i32)17, (i32)3, (i32)255, (i32)255, (i32)255);
@@ -852,8 +852,8 @@ class UXMap : Object
         for (i32 k = (i32)0; k < (i32)12; k = k + (i32)1)
             {
             i32 sn = c[(k + (i32)9) % (i32)12]; // sin(a) = cos(a - 90)
-            xy[k * (i32)2] = (i16)(x + (c[k] * r + (c[k] >= (i32)0 ? (i32)500 : (i32)-500)) / (i32)1000);
-            xy[k * (i32)2 + (i32)1] = (i16)(y + (sn * r + (sn >= (i32)0 ? (i32)500 : (i32)-500)) / (i32)1000);
+            xy[k * (i32)2] = (i32)(x + (c[k] * r + (c[k] >= (i32)0 ? (i32)500 : (i32)-500)) / (i32)1000);
+            xy[k * (i32)2 + (i32)1] = (i32)(y + (sn * r + (sn >= (i32)0 ? (i32)500 : (i32)-500)) / (i32)1000);
             }
         g.fillPolygonRGB(&xy[(i32)0], (i32)12, red, green, blue);
         }
@@ -870,9 +870,9 @@ class UXMap : Object
             }
         i32 tw = UXTextLayout.spanWidth(attribution, (i32)0, n, (i32)11);
         i32 bw = tw + (i32)8;
-        g.fillRectRGBA(UXGeom.make((i16)(width - bw), (i16)(height - (i32)16), (i16)bw, (i16)16), (i32)255, (i32)255,
+        g.fillRectRGBA(UXGeom.make((i32)(width - bw), (i32)(height - (i32)16), (i32)bw, (i32)16), (i32)255, (i32)255,
                        (i32)255, (i32)200);
-        g.drawTextRGBA(attribution, (i16)(width - bw + (i32)4), (i16)(height - (i32)14), (i32)40, (i32)40, (i32)40,
+        g.drawTextRGBA(attribution, (i32)(width - bw + (i32)4), (i32)(height - (i32)14), (i32)40, (i32)40, (i32)40,
                        (i32)255, (i32)11);
         }
 

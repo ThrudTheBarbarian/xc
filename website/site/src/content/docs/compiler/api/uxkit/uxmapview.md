@@ -14,7 +14,7 @@ map never opens a network connection. Its [`UXMap`](/compiler/api/uxkit/uxmap/),
 
 ```c
 UXMapView* mv = new UXMapView();
-content.addSubview(mv, UXGeom.make((i16)0, (i16)0, (i16)600, (i16)400));
+content.addSubview(mv, UXGeom.make((i32)0, (i32)0, (i32)600, (i32)400));
 mv.map.source = (UXMapTileSource*)myTiles;
 mv.map.setCenter(51.5074, -0.1278, 10.0);
 mv.map.addMarker((u8*)"office", 51.5074, -0.1278, (u8*)"Office");

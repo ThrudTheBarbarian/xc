@@ -75,8 +75,8 @@ void synth(UXWindow* w, i32 kind, i32 x, i32 y)
     {
     UXEvent* e = new UXEvent();
     e.kind = (u8)kind;
-    e.x = (i16)x;
-    e.y = (i16)y;
+    e.x = (i32)x;
+    e.y = (i32)y;
     e.handle = w.handle;
     if (kind == (i32)UXEventMouseDown)
         {
@@ -133,19 +133,19 @@ void main(void)
     app.setDriver((UXViewDriver*)d);
     gApp = app;
     UXWindow* win = new UXWindow();
-    win.open((u8*)"scroll", UXGeom.make((i16)60, (i16)60, (i16)300, (i16)240), new Back());
+    win.open((u8*)"scroll", UXGeom.make((i32)60, (i32)60, (i32)300, (i32)240), new Back());
     app.addWindow(win);
     UXScrollView* sv = new UXScrollView();
-    win.contentView.addSubview(sv, UXGeom.make((i16)20, (i16)20, (i16)200, (i16)150));
+    win.contentView.addSubview(sv, UXGeom.make((i32)20, (i32)20, (i32)200, (i32)150));
     Page* page = new Page();
-    sv.document().addSubview(page, UXGeom.make((i16)0, (i16)0, (i16)200, (i16)600));
+    sv.document().addSubview(page, UXGeom.make((i32)0, (i32)0, (i32)200, (i32)600));
     Marker* a = marker((i32)230, (i32)20, (i32)20);  // red, near the top
     Marker* b = marker((i32)20, (i32)90, (i32)220);  // blue, far down
-    page.addSubview(a, UXGeom.make((i16)0, (i16)40, (i16)180, (i16)30));
-    page.addSubview(b, UXGeom.make((i16)0, (i16)400, (i16)180, (i16)30));
+    page.addSubview(a, UXGeom.make((i32)0, (i32)40, (i32)180, (i32)30));
+    page.addSubview(b, UXGeom.make((i32)0, (i32)400, (i32)180, (i32)30));
     UXButton* btn = new UXButton();
     btn.setTitle((u8*)"Inside");
-    page.addSubview(btn, UXGeom.make((i16)20, (i16)480, (i16)100, (i16)28));
+    page.addSubview(btn, UXGeom.make((i32)20, (i32)480, (i32)100, (i32)28));
     sv.setDocumentHeight((i32)600);
     win.displayAll();
     ux_gtk_wait_allocated(win.handle);
@@ -160,7 +160,7 @@ void main(void)
     ux_gtk_test_click_at(h, (i32)100, (i32)75);
     ck((u8*)"a click on A reaches A", a.clicks == (i32)1 && b.clicks == (i32)0);
 
-    sv.scrollTo((i16)380);
+    sv.scrollTo((i32)380);
     win.displayAll();
     UXImage* shot = win.snapshot((UXRect*)0); // ...and a frame with the container scrolled
     Stdio.printf("  (scrolled to %d of %d)\n", sv.scrollPx(), sv.maxScroll());

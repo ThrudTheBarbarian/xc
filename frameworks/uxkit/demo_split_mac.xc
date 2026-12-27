@@ -25,7 +25,7 @@ class Pane : UXView
     void drawRect(UXGraphics* g, UXRect dirty)
         {
         g.fillRect(dirty, tint);
-        g.drawText(name, (i16)10, (i16)12, (i32)1, (i32)16);
+        g.drawText(name, (i32)10, (i32)12, (i32)1, (i32)16);
         }
     }
 
@@ -40,23 +40,23 @@ class Pane : UXView
         app = a;
         UXView* canvas = new UXView();
         win = new UXWindow();
-        win.open((u8*)"Split View", UXGeom.make((i16)90, (i16)70, (i16)340, (i16)220), canvas);
+        win.open((u8*)"Split View", UXGeom.make((i32)90, (i32)70, (i32)340, (i32)220), canvas);
         a.addWindow(win);
 
         split = new UXSplitView();
-        canvas.addSubview(split, UXGeom.make((i16)0, (i16)0, (i16)340, (i16)220));
+        canvas.addSubview(split, UXGeom.make((i32)0, (i32)0, (i32)340, (i32)220));
         split.setAutoresizeMask((i32)UX_FLEX_WIDTH | (i32)UX_FLEX_HEIGHT);
-        split.setDividerPos((i16)110);
+        split.setDividerPos((i32)110);
 
         Pane* left = new Pane();
         left.tint = (i32)8;
         left.name = (u8*)"Sidebar";
-        split.firstPane().addSubview(left, UXGeom.make((i16)0, (i16)0, (i16)110, (i16)220));
+        split.firstPane().addSubview(left, UXGeom.make((i32)0, (i32)0, (i32)110, (i32)220));
         left.setAutoresizeMask((i32)UX_FLEX_WIDTH | (i32)UX_FLEX_HEIGHT);
         Pane* right = new Pane();
         right.tint = (i32)0;
         right.name = (u8*)"Detail";
-        split.secondPane().addSubview(right, UXGeom.make((i16)0, (i16)0, (i16)230, (i16)220)); // fill pane1 (340 - dividerPos)
+        split.secondPane().addSubview(right, UXGeom.make((i32)0, (i32)0, (i32)230, (i32)220)); // fill pane1 (340 - dividerPos)
         right.setAutoresizeMask((i32)UX_FLEX_WIDTH | (i32)UX_FLEX_HEIGHT);
 
         win.tree.finalise();

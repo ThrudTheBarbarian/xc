@@ -31,15 +31,15 @@ void main(void)
     gApp = app;
     UXView* c = new UXView();
     UXWindow* w = new UXWindow();
-    w.open((u8*)"Placeholder", UXGeom.make((i16)0, (i16)0, (i16)340, (i16)120), c);
+    w.open((u8*)"Placeholder", UXGeom.make((i32)0, (i32)0, (i32)340, (i32)120), c);
     app.addWindow(w);
     UXTextField* fa = new UXTextField();
     fa.setPlaceholder((u8*)"Search Settings");
-    c.addSubview(fa, UXGeom.make((i16)10, (i16)10, (i16)240, (i16)22));
+    c.addSubview(fa, UXGeom.make((i32)10, (i32)10, (i32)240, (i32)22));
     UXTextField* fs = new UXTextField();
     fs.setSecure(true);
     fs.setPlaceholder((u8*)"Password");
-    c.addSubview(fs, UXGeom.make((i16)10, (i16)40, (i16)240, (i16)22));
+    c.addSubview(fs, UXGeom.make((i32)10, (i32)40, (i32)240, (i32)22));
     w.displayAll();
     settle(d, app);
 

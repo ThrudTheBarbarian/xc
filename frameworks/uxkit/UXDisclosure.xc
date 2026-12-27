@@ -84,16 +84,16 @@ class UXDisclosure : UXControl
         {
         UXRect b = self.bounds();
         i32 ink = self.isEnabled() ? (i32)1 : (i32)8;
-        i16 cy = (i16)((i32)b.h / (i32)2);
+        i32 cy = (i32)((i32)b.h / (i32)2);
         if (expanded)
             {
-            g.fillTriangle((i16)2, (i16)((i32)cy - (i32)3), (i16)12, (i16)((i32)cy - (i32)3), (i16)7, (i16)((i32)cy + (i32)3), ink);
+            g.fillTriangle((i32)2, (i32)((i32)cy - (i32)3), (i32)12, (i32)((i32)cy - (i32)3), (i32)7, (i32)((i32)cy + (i32)3), ink);
             }
         else
             {
-            g.fillTriangle((i16)4, (i16)((i32)cy - (i32)5), (i16)10, cy, (i16)4, (i16)((i32)cy + (i32)5), ink);
+            g.fillTriangle((i32)4, (i32)((i32)cy - (i32)5), (i32)10, cy, (i32)4, (i32)((i32)cy + (i32)5), ink);
             }
-        g.drawText(title, (i16)18, (i16)(((i32)b.h - (i32)12) / (i32)2), ink, (i32)0);
+        g.drawText(title, (i32)18, (i32)(((i32)b.h - (i32)12) / (i32)2), ink, (i32)0);
         }
 
     void mouseDown(UXEvent* e)

@@ -32,8 +32,8 @@ class Panel : Object<UXApplicationDelegate>
         UXRect r = v.absoluteFrame();
         UXEvent* e = new UXEvent();
         e.kind = (u8)UXEventMouseDown;
-        e.x = (i16)(r.x + r.w / (i16)2);
-        e.y = (i16)(r.y + r.h / (i16)2);
+        e.x = (i32)(r.x + r.w / (i32)2);
+        e.y = (i32)(r.y + r.h / (i32)2);
         win.dispatchMouse(e);
         }
 
@@ -55,12 +55,12 @@ class Panel : Object<UXApplicationDelegate>
 
         win = new UXWindow();
         a.addWindow(win);
-        win.open("Plan", UXGeom.make((i16)4, (i16)4, (i16)220, (i16)170), content);
-        content.addSubview(title, UXGeom.make((i16)10, (i16)8, (i16)120, (i16)16));
-        content.addSubview(agree, UXGeom.make((i16)10, (i16)32, (i16)120, (i16)16));
-        content.addSubview(basic, UXGeom.make((i16)10, (i16)56, (i16)90, (i16)16));
-        content.addSubview(pro, UXGeom.make((i16)10, (i16)76, (i16)90, (i16)16));
-        content.addSubview(apply, UXGeom.make((i16)10, (i16)104, (i16)64, (i16)20));
+        win.open("Plan", UXGeom.make((i32)4, (i32)4, (i32)220, (i32)170), content);
+        content.addSubview(title, UXGeom.make((i32)10, (i32)8, (i32)120, (i32)16));
+        content.addSubview(agree, UXGeom.make((i32)10, (i32)32, (i32)120, (i32)16));
+        content.addSubview(basic, UXGeom.make((i32)10, (i32)56, (i32)90, (i32)16));
+        content.addSubview(pro, UXGeom.make((i32)10, (i32)76, (i32)90, (i32)16));
+        content.addSubview(apply, UXGeom.make((i32)10, (i32)104, (i32)64, (i32)20));
         plan.add(basic);
         plan.add(pro);
         win.tree.finalise();

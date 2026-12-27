@@ -242,7 +242,7 @@ class UXSound
         for (i32 i = (i32)0; i < frames; i = i + (i32)1)
             {
             double v = mix[i] * 32767.0;
-            pcm[i] = (i16)(v > 32767.0 ? 32767.0 : (v < -32768.0 ? -32768.0 : v));
+            pcm[i] = (i32)(v > 32767.0 ? 32767.0 : (v < -32768.0 ? -32768.0 : v));
             }
         }
     // Play it now: rendered once, then handed to the driver, which copies it.  false where the

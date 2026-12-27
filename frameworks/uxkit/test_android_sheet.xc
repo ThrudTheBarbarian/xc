@@ -87,7 +87,7 @@ void halfChecks(void)
     UXView* form = new UXView();
     gFull = new UXWindow();
     gFull.setOnSheetClose(&gCtl.closed);
-    gFull.openSheet((u8*)"Settings", UXGeom.make((i16)0, (i16)0, (i16)300, (i16)300), form, gWin, (i32)UX_SHEET_FULL);
+    gFull.openSheet((u8*)"Settings", UXGeom.make((i32)0, (i32)0, (i32)300, (i32)300), form, gWin, (i32)UX_SHEET_FULL);
     gA.addWindow(gFull);
     ux_and_test_call_later((pointer)&fullChecks, (i32)1500);
     }
@@ -104,15 +104,15 @@ void testBody(void)
     gCtl = new Ctl();
     UXView* content = new UXView();
     gWin = new UXWindow();
-    gWin.open((u8*)"Inbox", UXGeom.make((i16)0, (i16)0, (i16)sw, (i16)sh), content);
+    gWin.open((u8*)"Inbox", UXGeom.make((i32)0, (i32)0, (i32)sw, (i32)sh), content);
     gA.addWindow(gWin);
     UXView* form = new UXView();
     gHalf = new UXWindow();
     gHalf.setOnSheetClose(&gCtl.closed);
-    gHalf.openSheet((u8*)"New Message", UXGeom.make((i16)0, (i16)0, (i16)300, (i16)300), form, gWin, (i32)UX_SHEET_HALF);
+    gHalf.openSheet((u8*)"New Message", UXGeom.make((i32)0, (i32)0, (i32)300, (i32)300), form, gWin, (i32)UX_SHEET_HALF);
     gA.addWindow(gHalf);
     UXTextField* subject = new UXTextField();
-    form.addSubview(subject, UXGeom.make((i16)20, (i16)20, (i16)300, (i16)32));
+    form.addSubview(subject, UXGeom.make((i32)20, (i32)20, (i32)300, (i32)32));
     gHalf.displayAll();
     ux_and_test_call_later((pointer)&halfChecks, (i32)1500);
     }

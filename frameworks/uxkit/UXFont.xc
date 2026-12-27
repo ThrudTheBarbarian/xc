@@ -14,18 +14,18 @@ class UXFont
         UXStr.drop(ownFamily);
         }
     u8* family;
-    i16 size;
+    i32 size;
     bool bold;
     bool italic;
     void init(void)
         {
         family = (u8*)"System";
-        size = (i16)12;
+        size = (i32)12;
         bold = false;
         italic = false;
         }
 
-    static UXFont* make(u8* family, i16 size)
+    static UXFont* make(u8* family, i32 size)
         {
         UXFont* f = new UXFont();
         f.ownFamily = UXStr.keep(family);
@@ -33,7 +33,7 @@ class UXFont
         f.size = size;
         return f;
         }
-    static UXFont* makeTraits(u8* family, i16 size, bool bold, bool italic)
+    static UXFont* makeTraits(u8* family, i32 size, bool bold, bool italic)
         {
         UXFont* f = UXFont.make(family, size);
         f.bold = bold;
@@ -45,7 +45,7 @@ class UXFont
         return UXFont.makeTraits(family, size, bold, italic);
         }
 
-    UXFont* withSize(i16 s)
+    UXFont* withSize(i32 s)
         {
         UXFont* f = self.dup();
         f.size = s;
@@ -89,10 +89,10 @@ class UXFont
         f.italic = !italic;
         return f;
         }
-    UXFont* scaledBy(i16 pct)
+    UXFont* scaledBy(i32 pct)
         {
         UXFont* f = self.dup();
-        f.size = (i16)((i32)size * (i32)pct / (i32)100);
+        f.size = (i32)((i32)size * (i32)pct / (i32)100);
         return f;
         }
 

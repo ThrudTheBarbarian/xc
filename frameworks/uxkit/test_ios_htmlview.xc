@@ -214,9 +214,9 @@ void testBody(void)
     UXView* content = new UXView();
     gWin = new UXWindow();
     UXWindow* win = gWin;
-    win.open((u8*)"HTML", UXGeom.make((i16)0, (i16)0, (i16)sw, (i16)sh), content);
+    win.open((u8*)"HTML", UXGeom.make((i32)0, (i32)0, (i32)sw, (i32)sh), content);
     app.addWindow(win);
-    content.addSubview(hv, UXGeom.make((i16)10, (i16)60, (i16)360, (i16)500));
+    content.addSubview(hv, UXGeom.make((i32)10, (i32)60, (i32)360, (i32)500));
     win.tree.finalise();
     win.displayAll();
     ux_ios_test_call_later((pointer)&nativeChecks, (i32)800);

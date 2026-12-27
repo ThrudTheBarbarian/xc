@@ -42,7 +42,7 @@ class ProbeView : UXView
     UXTextField* f = new UXTextField();
     f.setText("x");
     UXTableView* t = new UXTableView();
-    t.addColumn("A", (i16)80);
+    t.addColumn("A", (i32)80);
     UXOutlineView* o = new UXOutlineView();
     UXWindow* w = new UXWindow();
     w.setDefaultButton(b);

@@ -48,16 +48,16 @@ class Controller : Object<UXApplicationDelegate>
         win = new UXWindow();
         a.addWindow(win);
         // 0,0: one canvas IS the content area, so ring coordinates are window-local.
-        win.open((u8*)"web drag", UXGeom.make((i16)0, (i16)0, (i16)320, (i16)200), content);
+        win.open((u8*)"web drag", UXGeom.make((i32)0, (i32)0, (i32)320, (i32)200), content);
         slider = new CountSlider();
         slider.setRange((i32)0, (i32)100);
         slider.setValue((i32)0);
         slider.setAction(&self.onSlide);
-        content.addSubview(slider, UXGeom.make((i16)10, (i16)60, (i16)200, (i16)20));
+        content.addSubview(slider, UXGeom.make((i32)10, (i32)60, (i32)200, (i32)20));
         UXButton* b = new UXButton();
         b.setTitle((u8*)"Stop");
         b.setAction(&self.onStop);
-        content.addSubview(b, UXGeom.make((i16)40, (i16)120, (i16)80, (i16)24));
+        content.addSubview(b, UXGeom.make((i32)40, (i32)120, (i32)80, (i32)24));
         win.tree.finalise();
         win.displayAll();
         Stdio.printf("drag: window up, waiting on the ring\n");
@@ -95,5 +95,5 @@ class Controller : Object<UXApplicationDelegate>
     Stdio.printf(ok
                      ? "PASS: trackDragStep blocked on the ring, the value followed the drag, and the slider repainted live (%d draws)\n"
                      : "FAIL: value=%d fires=%d draws=%d\n",
-                 (i16)gFinal, (i16)gFires, (i16)gDraws);
+                 (i32)gFinal, (i32)gFires, (i32)gDraws);
     }

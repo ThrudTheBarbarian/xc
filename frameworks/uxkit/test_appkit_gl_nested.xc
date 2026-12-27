@@ -88,7 +88,7 @@ void checkBox(UXWindow* win, UXView* v, i32 scrolled, u8* what)
     // where the platform's own scroll view owns the offset, the toolkit's frames do not move with it
     if (gDriver.scrollsNatively())
         {
-        f.y = (i16)((i32)f.y - scrolled);
+        f.y = (i32)((i32)f.y - scrolled);
         }
     i32 x0 = (i32)f.x + (i32)3;
     i32 y0 = (i32)f.y + (i32)3;
@@ -120,7 +120,7 @@ void checkScrolled(UXWindow* win, UXView* v, i32 scrolled, u8* what)
     UXRect f = v.absoluteFrame();
     if (gDriver.scrollsNatively())
         {
-        f.y = (i16)((i32)f.y - scrolled);
+        f.y = (i32)((i32)f.y - scrolled);
         }
     i32 x0 = (i32)f.x + (i32)3;
     i32 x1 = (i32)f.x + (i32)f.w - (i32)4;
@@ -197,10 +197,10 @@ class Delegate : Object<UXApplicationDelegate>
         // a document at an offset, some text, then a model part inserted at the caret
         gDocWin = new UXWindow();
         UXView* canvas = new UXView();
-        gDocWin.open((u8*)"doc", UXGeom.make((i16)40, (i16)40, (i16)560, (i16)700), canvas);
+        gDocWin.open((u8*)"doc", UXGeom.make((i32)40, (i32)40, (i32)560, (i32)700), canvas);
         app.addWindow(gDocWin);
         gDv = new UXDocView();
-        canvas.addSubview(gDv, UXGeom.make((i16)30, (i16)40, (i16)480, (i16)600));
+        canvas.addSubview(gDv, UXGeom.make((i32)30, (i32)40, (i32)480, (i32)600));
         gDv.setDoc(UXDoc.fromHTML((u8*)"<p>Before the model, a line of text.</p><p>And a second paragraph above it.</p>", (UXHTMLViewDelegate*)0), true);
         gDocWin.tree.finalise();
         gDocWin.displayAll();
@@ -215,24 +215,24 @@ class Delegate : Object<UXApplicationDelegate>
         // and a model view at an offset in a plain window
         gPlainWin = new UXWindow();
         UXView* c2 = new UXView();
-        gPlainWin.open((u8*)"plain", UXGeom.make((i16)640, (i16)40, (i16)360, (i16)300), c2);
+        gPlainWin.open((u8*)"plain", UXGeom.make((i32)640, (i32)40, (i32)360, (i32)300), c2);
         app.addWindow(gPlainWin);
         gPlain = new UXModelView();
         gPlain.setBackgroundColour((u32)BG);
         gPlain.setMesh(UXMesh.box(0.0, 0.0, 0.0, 40.0, 12.5, 8.0, (u8*)"bracket.stl"));
-        c2.addSubview(gPlain, UXGeom.make((i16)50, (i16)60, (i16)240, (i16)180));
+        c2.addSubview(gPlain, UXGeom.make((i32)50, (i32)60, (i32)240, (i32)180));
         gPlainWin.displayAll();
         // a document in a scroll view, as a compose window has it: the part is drawn on the scroll
         // view's document surface, which has an origin of its own
         gScrollWin = new UXWindow();
         UXView* c3 = new UXView();
-        gScrollWin.open((u8*)"scrolled", UXGeom.make((i16)40, (i16)80, (i16)560, (i16)700), c3);
+        gScrollWin.open((u8*)"scrolled", UXGeom.make((i32)40, (i32)80, (i32)560, (i32)700), c3);
         app.addWindow(gScrollWin);
         gSv = new UXScrollView();
-        c3.addSubview(gSv, UXGeom.make((i16)17, (i16)150, (i16)500, (i16)500));
-        gSv.document().addSubview(new Strip(), UXGeom.make((i16)0, (i16)0, (i16)480, (i16)40));
+        c3.addSubview(gSv, UXGeom.make((i32)17, (i32)150, (i32)500, (i32)500));
+        gSv.document().addSubview(new Strip(), UXGeom.make((i32)0, (i32)0, (i32)480, (i32)40));
         gDv2 = new UXDocView();
-        gSv.document().addSubview(gDv2, UXGeom.make((i16)0, (i16)40, (i16)480, (i16)860));
+        gSv.document().addSubview(gDv2, UXGeom.make((i32)0, (i32)40, (i32)480, (i32)860));
         gSv.setDocumentHeight((i32)900);
         gDv2.setDoc(UXDoc.fromHTML((u8*)"<p>Compose: the text before the model.</p><p>A second line before it.</p>", (UXHTMLViewDelegate*)0), true);
         gScrollWin.tree.finalise();

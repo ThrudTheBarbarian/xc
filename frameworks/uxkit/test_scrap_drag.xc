@@ -189,7 +189,7 @@ void main(void)
 
     Stdio.printf("-- a document's insertion point and drop\n");
     UXDocView* dv = new UXDocView();
-    dv.setFrame(UXGeom.make((i16)0, (i16)0, (i16)400, (i16)600));
+    dv.setFrame(UXGeom.make((i32)0, (i32)0, (i32)400, (i32)600));
     UXDoc* d = new UXDoc();
     d.addText(AttributedString.withString(String.withCString((u8*)"First paragraph of the message.")));
     d.addText(AttributedString.withString(String.withCString((u8*)"Second one.")));

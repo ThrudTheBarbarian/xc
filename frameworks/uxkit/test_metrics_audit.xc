@@ -299,7 +299,7 @@ void build(i32 x, i32 y)
     UXView* back = new Backdrop();
     gBack = back;
     gWin = new UXWindow();
-    gWin.open((u8*)"metrics audit", UXGeom.make((i16)x, (i16)y, (i16)(LEFT + 4 * PITCHX), (i16)(TOP + ROWS * PITCHY)), back);
+    gWin.open((u8*)"metrics audit", UXGeom.make((i32)x, (i32)y, (i32)(LEFT + 4 * PITCHX), (i32)(TOP + ROWS * PITCHY)), back);
     if (gApp != (UXApplication*)0)
         {
         gApp.addWindow(gWin);
@@ -311,7 +311,7 @@ void build(i32 x, i32 y)
         {
         for (i32 c = 0; c < 2; c = c + 1)
             {
-            back.addSubview(makeKind(k), UXGeom.make((i16)frameX(k, c), (i16)frameY(k), (i16)COLW, (i16)heightOf(k, c)));
+            back.addSubview(makeKind(k), UXGeom.make((i32)frameX(k, c), (i32)frameY(k), (i32)COLW, (i32)heightOf(k, c)));
             }
         }
 #endif
@@ -519,7 +519,7 @@ UXView* makeView(i32 k)
     if (k == 3)
         {
         UXSplitView* sp = new UXSplitView();
-        sp.setDividerPos((i16)60);
+        sp.setDividerPos((i32)60);
         return sp;
         }
     if (k == 4)
@@ -544,7 +544,7 @@ UXView* makeView(i32 k)
     if (k == 7)
         {
         UXTableView* t = new UXTableView();
-        t.addColumn((u8*)"Name", (i16)120);
+        t.addColumn((u8*)"Name", (i32)120);
         gRows = new Rows();
         t.setDataSource(gRows);
         return t;
@@ -552,13 +552,13 @@ UXView* makeView(i32 k)
     if (k == 8)
         {
         UXOutlineView* o = new UXOutlineView();
-        o.addColumn((u8*)"Name", (i16)120);
+        o.addColumn((u8*)"Name", (i32)120);
         gTree = new Tree();
         o.setOutlineSource(gTree);
         return o;
         }
     UXCollectionView* cv = new UXCollectionView();
-    cv.setItemSize((i16)40, (i16)30);
+    cv.setItemSize((i32)40, (i32)30);
     cv.addItem((Object*)cv, (u8*)"A");
     cv.addItem((Object*)cv, (u8*)"B");
     return cv;
@@ -573,7 +573,7 @@ void buildViews(void)
     for (i32 k = 0; k < NVIEWS; k = k + 1)
         {
         UXView* v = makeView(k);
-        gBack.addSubview(v, UXGeom.make((i16)viewX(k), (i16)viewY(k), (i16)VIEWW, (i16)viewHeight(k)));
+        gBack.addSubview(v, UXGeom.make((i32)viewX(k), (i32)viewY(k), (i32)VIEWW, (i32)viewHeight(k)));
         if (k == 7 || k == 8)
             {
             ((UXTableView* ?)v).reloadData(); // the rows, once it is in the window

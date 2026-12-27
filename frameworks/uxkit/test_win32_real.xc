@@ -30,8 +30,8 @@ class Canvas : UXView
         }
     void drawRect(UXGraphics* g, UXRect dirty)
         {
-        g.fillRect(UXGeom.make((i16)10, (i16)10, (i16)50, (i16)30), (i32)8); // a themed-grey box
-        g.drawText((u8*)"UXKit on Win32", (i16)14, (i16)16, (i32)1, (i32)0);
+        g.fillRect(UXGeom.make((i32)10, (i32)10, (i32)50, (i32)30), (i32)8); // a themed-grey box
+        g.drawText((u8*)"UXKit on Win32", (i32)14, (i32)16, (i32)1, (i32)0);
         Stdio.printf("fill=10,10,50,30\n");
         }
     bool acceptsFirstResponder(void)
@@ -76,8 +76,8 @@ class Canvas : UXView
     UXButton* button = new UXButton();
     button.setTitle((u8*)"OK");
     button.setAction(&ctl.onButton);
-    win.open((u8*)"UXKit", UXGeom.make((i16)80, (i16)80, (i16)200, (i16)120), canvas);
-    canvas.addSubview(button, UXGeom.make((i16)8, (i16)70, (i16)56, (i16)18));
+    win.open((u8*)"UXKit", UXGeom.make((i32)80, (i32)80, (i32)200, (i32)120), canvas);
+    canvas.addSubview(button, UXGeom.make((i32)8, (i32)70, (i32)56, (i32)18));
     win.displayAll(); // repaint now the button is in the tree
     Stdio.printf("window=%d\n", gDriver.liveNativeCount());
 
@@ -86,11 +86,11 @@ class Canvas : UXView
     // the button, whose mouseDown fires the bound action.
     UXEvent* ev = new UXEvent();
     ev.kind = (u8)UXEventMouseDown;
-    ev.x = (i16)30;
-    ev.y = (i16)40;
+    ev.x = (i32)30;
+    ev.y = (i32)40;
     win.dispatchMouse(ev);
-    ev.x = (i16)30;
-    ev.y = (i16)76;
+    ev.x = (i32)30;
+    ev.y = (i32)76;
     win.dispatchMouse(ev);
 
     win.close();

@@ -42,7 +42,7 @@ void main(void)
     app.setDriver((UXViewDriver*)d);
     gApp = app;
     UXWindow* w = new UXWindow();
-    w.open((u8*)"Look", UXGeom.make((i16)40, (i16)40, (i16)200, (i16)100), new UXView());
+    w.open((u8*)"Look", UXGeom.make((i32)40, (i32)40, (i32)200, (i32)100), new UXView());
     app.addWindow(w);
     w.displayAll();
     Stdio.printf("  (the desktop's appearance: %s)\n", app.isDarkAppearance() ? (u8*)"dark" : (u8*)"light");

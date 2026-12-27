@@ -43,15 +43,15 @@ class Starter : Object<UXApplicationDelegate>
         UXView* body = new UXView();
         UXWindow* pop = new UXWindow();
         pop.setOnSheetClose(&self.closed);
-        pop.openPopover(UXGeom.make((i16)0, (i16)0, (i16)260, (i16)110), body, parent, anchor, (i32)UX_EDGE_BOTTOM);
+        pop.openPopover(UXGeom.make((i32)0, (i32)0, (i32)260, (i32)110), body, parent, anchor, (i32)UX_EDGE_BOTTOM);
         app.addWindow(pop);
         UXLabel* words = new UXLabel();
         words.setText((u8*)"Their key has arrived.");
-        body.addSubview(words, UXGeom.make((i16)12, (i16)12, (i16)236, (i16)20));
-        body.addSubview(new RedStrip(), UXGeom.make((i16)0, (i16)96, (i16)260, (i16)14));
+        body.addSubview(words, UXGeom.make((i32)12, (i32)12, (i32)236, (i32)20));
+        body.addSubview(new RedStrip(), UXGeom.make((i32)0, (i32)96, (i32)260, (i32)14));
         UXDisclosure* more = new UXDisclosure();
         more.setTitle((u8*)"Technical summary");
-        body.addSubview(more, UXGeom.make((i16)12, (i16)40, (i16)200, (i16)20));
+        body.addSubview(more, UXGeom.make((i32)12, (i32)40, (i32)200, (i32)20));
         pop.displayAll();
         return pop;
         }
@@ -59,11 +59,11 @@ class Starter : Object<UXApplicationDelegate>
         {
         UXView* content = new UXView();
         UXWindow* win = new UXWindow();
-        win.open((u8*)"Contact", UXGeom.make((i16)80, (i16)80, (i16)460, (i16)360), content);
+        win.open((u8*)"Contact", UXGeom.make((i32)80, (i32)80, (i32)460, (i32)360), content);
         app.addWindow(win);
         UXButton* line = new UXButton();
         line.setTitle((u8*)"Why?");
-        UXRect anchor = UXGeom.make((i16)40, (i16)60, (i16)80, (i16)28);
+        UXRect anchor = UXGeom.make((i32)40, (i32)60, (i32)80, (i32)28);
         content.addSubview(line, anchor);
         win.displayAll();
         UXWindow* pop = self.bubble(app, win, anchor);

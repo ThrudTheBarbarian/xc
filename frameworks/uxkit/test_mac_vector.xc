@@ -42,13 +42,13 @@ class SeamBoard : UXView
         if (curve == (UXShapePath*)0)
             {
             curve = new UXShapePath();
-            curve.moveTo((i16)40, (i16)150);
-            curve.curveTo((i16)70, (i16)60, (i16)110, (i16)60, (i16)140, (i16)150);
-            curve.curveTo((i16)170, (i16)240, (i16)210, (i16)240, (i16)240, (i16)150);
+            curve.moveTo((i32)40, (i32)150);
+            curve.curveTo((i32)70, (i32)60, (i32)110, (i32)60, (i32)140, (i32)150);
+            curve.curveTo((i32)170, (i32)240, (i32)210, (i32)240, (i32)240, (i32)150);
             curve.setStartCap((i32)UXCAP_ROUND);
             curve.setEndCap((i32)UXCAP_ROUND); // round BOTH ends: no arrowhead, no junctions
             }
-        UXPainter.strokePath(g, curve, (i16)16, UXPainter.rgb((i32)80, (i32)170, (i32)255));
+        UXPainter.strokePath(g, curve, (i32)16, UXPainter.rgb((i32)80, (i32)170, (i32)255));
         }
     }
 
@@ -59,9 +59,9 @@ class SeamBoard : UXView
         UXWindow* win = new UXWindow();
         UXView* content = new UXView();
         a.addWindow(win);
-        win.open((u8*)"Seam", UXGeom.make((i16)20, (i16)20, (i16)300, (i16)280), content);
+        win.open((u8*)"Seam", UXGeom.make((i32)20, (i32)20, (i32)300, (i32)280), content);
         SeamBoard* b = new SeamBoard();
-        content.addSubview(b, UXGeom.make((i16)0, (i16)0, (i16)300, (i16)280));
+        content.addSubview(b, UXGeom.make((i32)0, (i32)0, (i32)300, (i32)280));
         win.displayAll();
         if (ux_ak_dump_ppm((u8*)"ux_vec_check.ppm") == (i32)0)
             {

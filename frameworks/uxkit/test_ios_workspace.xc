@@ -38,7 +38,7 @@ void testBody(void)
     app.running = true;
     gApp = app;
     UXWindow* w = new UXWindow();
-    w.open((u8*)"Invitation", UXGeom.make((i16)0, (i16)0, (i16)gSw, (i16)gSh), new UXView());
+    w.open((u8*)"Invitation", UXGeom.make((i32)0, (i32)0, (i32)gSw, (i32)gSh), new UXView());
     app.addWindow(w);
     ux_ios_test_call_later((pointer)&openIt, (i32)500);
     }

@@ -100,7 +100,7 @@ void body(void)
 
     // a window that stays open throughout, so a slot is in use while the others turn over
     UXWindow* keep = new UXWindow();
-    keep.open((u8*)"Keep", UXGeom.make((i16)10, (i16)10, (i16)200, (i16)150), new UXView());
+    keep.open((u8*)"Keep", UXGeom.make((i32)10, (i32)10, (i32)200, (i32)150), new UXView());
     app.addWindow(keep);
 
     i32 opened = (i32)0;
@@ -109,7 +109,7 @@ void body(void)
         {
         UXView* c = new UXView();
         UXWindow* w = new UXWindow();
-        w.open((u8*)"Old", UXGeom.make((i16)40, (i16)40, (i16)(300 + i % 7), (i16)(200 + i % 5)), c);
+        w.open((u8*)"Old", UXGeom.make((i32)40, (i32)40, (i32)(300 + i % 7), (i32)(200 + i % 5)), c);
         app.addWindow(w);
         if (w.handle > (i32)0)
             {
@@ -120,7 +120,7 @@ void body(void)
         w.setModified(true);
         UXButton* b = new UXButton();
         b.setTitle((u8*)"Old");
-        c.addSubview(b, UXGeom.make((i16)20, (i16)20, (i16)120, (i16)28));
+        c.addSubview(b, UXGeom.make((i32)20, (i32)20, (i32)120, (i32)28));
         w.displayAll();
         app.closeWindow(w);
 #if OS_linux
@@ -132,12 +132,12 @@ void body(void)
 
     UXView* c2 = new UXView();
     UXWindow* last = new UXWindow();
-    last.open((u8*)"Last", UXGeom.make((i16)60, (i16)60, (i16)333, (i16)222), c2);
+    last.open((u8*)"Last", UXGeom.make((i32)60, (i32)60, (i32)333, (i32)222), c2);
     app.addWindow(last);
     UXLabel* label = new UXLabel();
     label.setText((u8*)"Fresh window");
-    c2.addSubview(label, UXGeom.make((i16)20, (i16)20, (i16)200, (i16)24));
-    c2.addSubview(new Ink(), UXGeom.make((i16)20, (i16)60, (i16)100, (i16)40));
+    c2.addSubview(label, UXGeom.make((i32)20, (i32)20, (i32)200, (i32)24));
+    c2.addSubview(new Ink(), UXGeom.make((i32)20, (i32)60, (i32)100, (i32)40));
     last.displayAll();
 #if OS_linux
     for (i32 k = (i32)0; k < (i32)5; k = k + (i32)1)

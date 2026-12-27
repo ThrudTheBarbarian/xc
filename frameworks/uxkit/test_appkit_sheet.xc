@@ -32,15 +32,15 @@ class Starter : Object<UXApplicationDelegate>
         {
         UXView* content = new UXView();
         UXWindow* win = new UXWindow();
-        win.open((u8*)"Mail", UXGeom.make((i16)80, (i16)80, (i16)600, (i16)400), content);
+        win.open((u8*)"Mail", UXGeom.make((i32)80, (i32)80, (i32)600, (i32)400), content);
         app.addWindow(win);
         UXView* form = new UXView();
         UXWindow* sheet = new UXWindow();
         sheet.setOnSheetClose(&self.sheetClosed);
-        sheet.openSheet((u8*)"New Message", UXGeom.make((i16)0, (i16)0, (i16)420, (i16)240), form, win, (i32)UX_SHEET_HALF);
+        sheet.openSheet((u8*)"New Message", UXGeom.make((i32)0, (i32)0, (i32)420, (i32)240), form, win, (i32)UX_SHEET_HALF);
         app.addWindow(sheet);
         UXTextField* subject = new UXTextField();
-        form.addSubview(subject, UXGeom.make((i16)20, (i16)20, (i16)300, (i16)24));
+        form.addSubview(subject, UXGeom.make((i32)20, (i32)20, (i32)300, (i32)24));
         sheet.displayAll();
         ck(sheet.isSheet() && !win.isSheet(), "openSheet makes a sheet");
         ck(ux_ak_test_window_sheet_parent(sheet.handle) == win.handle, "an AppKit sheet, attached to its parent");

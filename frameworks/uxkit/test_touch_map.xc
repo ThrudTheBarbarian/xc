@@ -232,7 +232,7 @@ void testBody(void)
 #endif
     UXView* content = new UXView();
     UXWindow* win = new UXWindow();
-    win.open((u8*)"map", UXGeom.make((i16)0, (i16)0, (i16)sw, (i16)sh), content);
+    win.open((u8*)"map", UXGeom.make((i32)0, (i32)0, (i32)sw, (i32)sh), content);
     UXApplication* app = new UXApplication();
     app.running = true;
     gApp = app;
@@ -240,7 +240,7 @@ void testBody(void)
     RunLoop.main().setWakeHook(block void(void) { gDriver.wakeForPosted(); }, true);
     app.addWindow(win);
     UXMapView* mv = new UXMapView();
-    content.addSubview(mv, UXGeom.make((i16)MV_X, (i16)MV_Y, (i16)256, (i16)256));
+    content.addSubview(mv, UXGeom.make((i32)MV_X, (i32)MV_Y, (i32)256, (i32)256));
     gH = new Hears();
     mv.delegate = (UXMapViewDelegate*)gH;
     mv.map.source = (UXMapTileSource*)new Solid();

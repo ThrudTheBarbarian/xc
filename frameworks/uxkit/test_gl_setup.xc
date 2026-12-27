@@ -32,8 +32,8 @@ class Setup : Object<UXApplicationDelegate>
         UXWindow* w = new UXWindow();
         UXView* root = new UXView();
         UXGLView* map = new UXGLView();
-        w.open((u8*)"setup", UXGeom.make((i16)0, (i16)0, (i16)640, (i16)400), root);
-        root.addSubview(map, UXGeom.make((i16)0, (i16)0, (i16)640, (i16)400));
+        w.open((u8*)"setup", UXGeom.make((i32)0, (i32)0, (i32)640, (i32)400), root);
+        root.addSubview(map, UXGeom.make((i32)0, (i32)0, (i32)640, (i32)400));
         app.addWindow(w);
         w.displayAll();
         ck((u8*)"makeGL at setup", map.makeGL());

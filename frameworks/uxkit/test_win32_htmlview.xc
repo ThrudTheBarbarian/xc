@@ -109,9 +109,9 @@ class Delegate : Object<UXApplicationDelegate>
         ck((i32)gHv.kind() == (i32)UXKindHTMLView, "the node is an HTML view");
         UXView* content = new UXView();
         UXWindow* win = new UXWindow();
-        win.open((u8*)"HTML", UXGeom.make((i16)60, (i16)60, (i16)500, (i16)420), content);
+        win.open((u8*)"HTML", UXGeom.make((i32)60, (i32)60, (i32)500, (i32)420), content);
         app.addWindow(win);
-        content.addSubview(gHv, UXGeom.make((i16)10, (i16)10, (i16)480, (i16)400));
+        content.addSubview(gHv, UXGeom.make((i32)10, (i32)10, (i32)480, (i32)400));
         win.tree.finalise();
         win.displayAll();
         pointer top = drv.windowNative(win.handle);

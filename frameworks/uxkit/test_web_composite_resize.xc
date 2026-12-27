@@ -14,7 +14,7 @@ void main(void)
     gApp = app;
     UXView* content = new UXView();
     UXWindow* win = new UXWindow();
-    win.open((u8*)"Resize", UXGeom.make((i16)0, (i16)0, (i16)620, (i16)400), content);
+    win.open((u8*)"Resize", UXGeom.make((i32)0, (i32)0, (i32)620, (i32)400), content);
     app.addWindow(win);
     runResizeChecks(win, content);
     Stdio.printf(gResizeFails == (i32)0 ? "PASS: composites follow their size (web)\n" : "FAIL: %d check(s)\n", gResizeFails);

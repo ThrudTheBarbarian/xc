@@ -167,9 +167,9 @@ void testBody(void)
     UXView* content = new UXView();
     gWin = new UXWindow();
     UXWindow* win = gWin;
-    win.open((u8*)"HTML", UXGeom.make((i16)0, (i16)0, (i16)sw, (i16)sh), content);
+    win.open((u8*)"HTML", UXGeom.make((i32)0, (i32)0, (i32)sw, (i32)sh), content);
     app.addWindow(win);
-    content.addSubview(gHv, UXGeom.make((i16)0, (i16)60, (i16)sw, (i16)(sh - (i16)80)));
+    content.addSubview(gHv, UXGeom.make((i32)0, (i32)60, (i32)sw, (i32)(sh - (i32)80)));
     win.tree.finalise();
     win.displayAll();
     ux_and_test_call_later((pointer)&nativeChecks, (i32)1500);

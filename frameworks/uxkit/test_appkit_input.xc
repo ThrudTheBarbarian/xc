@@ -107,10 +107,10 @@ class Controller : Object<UXApplicationDelegate>
         {
         UXView* content = new UXView();
         UXWindow* win = new UXWindow();
-        win.open((u8*)"Input", UXGeom.make((i16)80, (i16)80, (i16)240, (i16)160), content);
+        win.open((u8*)"Input", UXGeom.make((i32)80, (i32)80, (i32)240, (i32)160), content);
         app.addWindow(win);
         Recorder* r = new Recorder();
-        content.addSubview(r, UXGeom.make((i16)0, (i16)0, (i16)240, (i16)160));
+        content.addSubview(r, UXGeom.make((i32)0, (i32)0, (i32)240, (i32)160));
         win.tree.finalise();
         win.displayAll();
         i32 h = win.handle;

@@ -56,11 +56,11 @@ class Delegate : Object<UXApplicationDelegate>
         app = a;
         UXWindow* win = new UXWindow();
         UXView* content = new UXView();
-        win.open((u8*)"Find", UXGeom.make((i16)80, (i16)80, (i16)380, (i16)260), content);
+        win.open((u8*)"Find", UXGeom.make((i32)80, (i32)80, (i32)380, (i32)260), content);
         UXFindBar* bar = new UXFindBar();
-        content.addSubview(bar, UXGeom.make((i16)0, (i16)0, (i16)380, (i16)UX_BAR_HEIGHT));
+        content.addSubview(bar, UXGeom.make((i32)0, (i32)0, (i32)380, (i32)UX_BAR_HEIGHT));
         UXTextView* tv = new UXTextView();
-        content.addSubview(tv, UXGeom.make((i16)0, (i16)30, (i16)380, (i16)200));
+        content.addSubview(tv, UXGeom.make((i32)0, (i32)30, (i32)380, (i32)200));
         tv.setText(String.withCString((u8*)"one two one three One"));
         bar.attachTo((UXFindable*)tv);
         app.addWindow(win);

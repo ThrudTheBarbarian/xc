@@ -16,11 +16,11 @@ void check(u8* what, i32 got, i32 want)
     {
     if (got == want)
         {
-        Stdio.printf("  ok   %s = %d\n", what, (i16)got);
+        Stdio.printf("  ok   %s = %d\n", what, (i32)got);
         }
     else
         {
-        Stdio.printf("  FAIL %s = %d (want %d)\n", what, (i16)got, (i16)want);
+        Stdio.printf("  FAIL %s = %d (want %d)\n", what, (i32)got, (i32)want);
         gFails = gFails + (i32)1;
         }
     }
@@ -100,18 +100,18 @@ void main(void)
     gText = (u8*)"The quick brown fox jumps over the lazy dog. Pack my box with five dozen liquor jugs.";
 
     // THE invariant: no produced line is wider than the measure it was wrapped to.
-    Array<Range>* lines = UXTextLayout.wrapFont(gText, (i16)200, (i32)0);
+    Array<Range>* lines = UXTextLayout.wrapFont(gText, (i32)200, (i32)0);
     checkTrue("every line fits 200px", widestLine(lines, (i32)0) <= (i32)200);
     checkTrue("wrapped onto several lines", lines.count() > (u16)1);
     checkTrue("no line breaks mid-word", !breaksMidWord(lines));
 
     // A narrower measure must not produce fewer lines, and still must fit.
-    Array* narrow = UXTextLayout.wrapFont(gText, (i16)100, (i32)0);
+    Array* narrow = UXTextLayout.wrapFont(gText, (i32)100, (i32)0);
     checkTrue("100px wraps to at least as many lines as 200px", narrow.count() >= lines.count());
     checkTrue("every line fits 100px", widestLine(narrow, (i32)0) <= (i32)100);
 
     // A bigger font at the same measure needs at least as many lines.
-    Array* big = UXTextLayout.wrapFont(gText, (i16)200, (i32)24);
+    Array* big = UXTextLayout.wrapFont(gText, (i32)200, (i32)24);
     checkTrue("24pt needs at least as many lines as the default", big.count() >= lines.count());
     checkTrue("every 24pt line fits 200px", widestLine(big, (i32)24) <= (i32)200);
 
@@ -120,8 +120,8 @@ void main(void)
     // which characters they are.
     u8* mixed = (u8*)"iiiii iiiii iiiii iiiii WWWWW WWWWW WWWWW WWWWW";
     gText = mixed;
-    Array<Range>* measured = UXTextLayout.wrapFont(mixed, (i16)150, (i32)0);
-    Array<Range>* uniform = UXTextLayout.wrap(mixed, (i16)150, (i16)8);
+    Array<Range>* measured = UXTextLayout.wrapFont(mixed, (i32)150, (i32)0);
+    Array<Range>* uniform = UXTextLayout.wrap(mixed, (i32)150, (i32)8);
     bool differs = measured.count() != uniform.count();
     if (!differs)
         {
@@ -140,19 +140,19 @@ void main(void)
 
     // ---- alignment ------------------------------------------------------------------------
     gText = (u8*)"The quick brown fox jumps over the lazy dog. Pack my box with five dozen liquor jugs.";
-    Array<Range>* ls = UXTextLayout.wrapFont(gText, (i16)200, (i32)0);
+    Array<Range>* ls = UXTextLayout.wrapFont(gText, (i32)200, (i32)0);
     Range* first = (Range* ?)ls.get((u32)0);
     i32 fw = UXTextLayout.spanWidth(gText, first.loc, first.loc + first.len, (i32)0);
 
-    Array<UXTextRun>* rl = UXTextLayout.layoutLine(gText, first, (i16)200, (i32)0, (i32)UX_ALIGN_LEFT, false);
+    Array<UXTextRun>* rl = UXTextLayout.layoutLine(gText, first, (i32)200, (i32)0, (i32)UX_ALIGN_LEFT, false);
     check("left: one run at x=0", (i32)((UXTextRun* ?)rl.get((u32)0)).x, (i32)0);
-    Array<UXTextRun>* rc = UXTextLayout.layoutLine(gText, first, (i16)200, (i32)0, (i32)UX_ALIGN_CENTER, false);
+    Array<UXTextRun>* rc = UXTextLayout.layoutLine(gText, first, (i32)200, (i32)0, (i32)UX_ALIGN_CENTER, false);
     check("centre: half the slack", (i32)((UXTextRun* ?)rc.get((u32)0)).x, ((i32)200 - fw) / (i32)2);
-    Array<UXTextRun>* rr = UXTextLayout.layoutLine(gText, first, (i16)200, (i32)0, (i32)UX_ALIGN_RIGHT, false);
+    Array<UXTextRun>* rr = UXTextLayout.layoutLine(gText, first, (i32)200, (i32)0, (i32)UX_ALIGN_RIGHT, false);
     check("right: all the slack", (i32)((UXTextRun* ?)rr.get((u32)0)).x, (i32)200 - fw);
 
     // Justified: a run per word, starting flush left and ENDING exactly on the measure.
-    Array<UXTextRun>* rj = UXTextLayout.layoutLine(gText, first, (i16)200, (i32)0, (i32)UX_ALIGN_JUSTIFY, false);
+    Array<UXTextRun>* rj = UXTextLayout.layoutLine(gText, first, (i32)200, (i32)0, (i32)UX_ALIGN_JUSTIFY, false);
     checkTrue("justify: more runs than one", rj.count() > (u16)1);
     check("justify: first word at x=0", (i32)((UXTextRun* ?)rj.get((u32)0)).x, (i32)0);
     UXTextRun* last = (UXTextRun* ?)rj.get((u32)(rj.count() - (u16)1));
@@ -174,7 +174,7 @@ void main(void)
 
     // The last line of a paragraph sets FLUSH LEFT even when justified.
     Range* lastLine = (Range* ?)ls.get((u32)(ls.count() - (u16)1));
-    Array<UXTextRun>* rlast = UXTextLayout.layoutLine(gText, lastLine, (i16)200, (i32)0, (i32)UX_ALIGN_JUSTIFY, true);
+    Array<UXTextRun>* rlast = UXTextLayout.layoutLine(gText, lastLine, (i32)200, (i32)0, (i32)UX_ALIGN_JUSTIFY, true);
     check("justify: last line is one flush-left run", (i32)rlast.count(), (i32)1);
     check("justify: ...at x=0", (i32)((UXTextRun* ?)rlast.get((u32)0)).x, (i32)0);
     checkTrue("isParagraphEnd: true for the final line",
@@ -195,10 +195,10 @@ void main(void)
 
     // A styled range must not change the text, only its width — and the wrap must respect it.
     AttributedString* mix = AttributedString.withString(String.withCString(plain));
-    UXTextStyle.setSize(mix, (i16)28, (i32)4, (i32)5); // "quick" much bigger
+    UXTextStyle.setSize(mix, (i32)28, (i32)4, (i32)5); // "quick" much bigger
     i32 wMix = UXTextLayout.spanWidthAttr(mix, (i32)0, mix.length(), (i32)16);
     checkTrue("attributed: a larger run widens the span", wMix > wPlain);
-    Array<Range>* ml = UXTextLayout.wrapAttr(mix, (i16)200, (i32)16);
+    Array<Range>* ml = UXTextLayout.wrapAttr(mix, (i32)200, (i32)16);
     bool allFit = true;
     for (u32 i = (u32)0; i < ml.count(); i = i + (u32)1)
         {
@@ -213,7 +213,7 @@ void main(void)
     // Style runs and word placement compose: justified attributed text still ends on the measure,
     // and every piece carries the attributes of the characters it covers.
     Range* ml0 = (Range* ?)ml.get((u32)0);
-    Array<UXTextRun>* sruns = UXTextLayout.layoutLineAttr(mix, ml0, (i16)200, (i32)16, (i32)UX_ALIGN_JUSTIFY, false);
+    Array<UXTextRun>* sruns = UXTextLayout.layoutLineAttr(mix, ml0, (i32)200, (i32)16, (i32)UX_ALIGN_JUSTIFY, false);
     checkTrue("attributed: line splits into style runs", sruns.count() >= (u16)2);
     UXTextRun* sl = (UXTextRun* ?)sruns.get((u32)(sruns.count() - (u16)1));
     i32 sEnd = sl.x + UXTextLayout.spanWidthAttr(mix, sl.loc, sl.loc + sl.len, (i32)16);

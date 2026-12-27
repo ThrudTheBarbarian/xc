@@ -10,7 +10,7 @@ class Starter : Object<UXApplicationDelegate>
         {
         UXView* content = new UXView();
         UXWindow* win = new UXWindow();
-        win.open((u8*)"Quit", UXGeom.make((i16)80, (i16)80, (i16)200, (i16)100), content);
+        win.open((u8*)"Quit", UXGeom.make((i32)80, (i32)80, (i32)200, (i32)100), content);
         app.addWindow(win);
         app.quit((i32)7);
         return (i32)0;

@@ -75,19 +75,19 @@ void main(void)
     Ctl* c = new Ctl();
     UXView* content = new UXView();
     UXWindow* win = new UXWindow();
-    win.open((u8*)"Drawn", UXGeom.make((i16)0, (i16)0, (i16)300, (i16)200), content);
+    win.open((u8*)"Drawn", UXGeom.make((i32)0, (i32)0, (i32)300, (i32)200), content);
     app.addWindow(win);
     UXTableView* table = new UXTableView();
-    table.addColumn((u8*)"Subject", (i16)200);
+    table.addColumn((u8*)"Subject", (i32)200);
     Src* src = new Src(); // the table holds its source weakly
     table.setDataSource(src);
-    content.addSubview(table, UXGeom.make((i16)10, (i16)10, (i16)260, (i16)160));
+    content.addSubview(table, UXGeom.make((i32)10, (i32)10, (i32)260, (i32)160));
     win.tree.finalise();
     table.reloadData();
     win.displayAll();
     UXEvent* e = new UXEvent();
-    e.x = (i16)40;
-    e.y = (i16)40;
+    e.x = (i32)40;
+    e.y = (i32)40;
     UXTableRow* top = (UXTableRow* ?)table.rows.get((u32)0);
     d.script2((i32)40, (i32)40, (i32)40, (i32)140);
     top.mouseDown(e);

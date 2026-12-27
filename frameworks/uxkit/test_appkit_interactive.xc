@@ -43,7 +43,7 @@ class Canvas : UXView
         }
     void drawRect(UXGraphics* g, UXRect dirty)
         {
-        g.fillRect(UXGeom.make((i16)0, (i16)0, (i16)200, (i16)120), (i32)8);
+        g.fillRect(UXGeom.make((i32)0, (i32)0, (i32)200, (i32)120), (i32)8);
         }
     bool acceptsFirstResponder(void)
         {
@@ -63,12 +63,12 @@ class Canvas : UXView
         app = a;
         UXWindow* win = new UXWindow();
         Canvas* canvas = new Canvas();
-        win.open((u8*)"t", UXGeom.make((i16)60, (i16)60, (i16)200, (i16)120), canvas);
+        win.open((u8*)"t", UXGeom.make((i32)60, (i32)60, (i32)200, (i32)120), canvas);
         app.addWindow(win);
         UXButton* b = new UXButton();
         b.setTitle((u8*)"Quit");
         b.setAction(&self.onQuit);
-        canvas.addSubview(b, UXGeom.make((i16)20, (i16)40, (i16)80, (i16)26));
+        canvas.addSubview(b, UXGeom.make((i32)20, (i32)40, (i32)80, (i32)26));
         win.displayAll();
         gWinHandle = win.handle;
         // Ask for a turn.  Interactive AppKit answers true and arms its own timer, so the click

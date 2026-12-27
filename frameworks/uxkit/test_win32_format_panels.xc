@@ -32,7 +32,7 @@ class Controller : Object<UXApplicationDelegate>
         {
         UXWindow* win = new UXWindow();
         UXView* content = new UXView();
-        win.open((u8*)"Format", UXGeom.make((i16)60, (i16)60, (i16)420, (i16)260), content);
+        win.open((u8*)"Format", UXGeom.make((i32)60, (i32)60, (i32)420, (i32)260), content);
         app.addWindow(win);
         i32 fails = formatPanelsChecks(win, &ownedToolWindow);
         win.close();

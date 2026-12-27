@@ -84,7 +84,7 @@ void testBody(void)
     app.running = true;
     gApp = app;
     gWin = new UXWindow();
-    gWin.open((u8*)"rotate", UXGeom.make((i16)0, (i16)0, (i16)sw, (i16)sh), new UXView());
+    gWin.open((u8*)"rotate", UXGeom.make((i32)0, (i32)0, (i32)sw, (i32)sh), new UXView());
     app.addWindow(gWin);
     gWin.displayAll();
     Stdio.printf("  (start: %d x %d, %s)\n", sw, sh, app.isDarkAppearance() ? (u8*)"dark" : (u8*)"light");

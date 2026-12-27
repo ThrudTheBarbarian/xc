@@ -26,15 +26,15 @@ class UXBreadcrumbSegment : Object
         }
     u8* title;
     i32 tag; // app payload (e.g. a node id) reported back on click
-    i16 x;
-    i16 w;        // laid-out position within the widget
+    i32 x;
+    i32 w;        // laid-out position within the widget
     bool visible; // false when elided into the ellipsis
     void init(void)
         {
         title = (u8*)"";
         tag = (i32)0;
-        x = (i16)0;
-        w = (i16)0;
+        x = (i32)0;
+        w = (i32)0;
         visible = true;
         }
     }
@@ -47,30 +47,30 @@ class UXBreadcrumbSegment : Object
         UXStr.drop(ownSeparator);
         }
     Array<UXBreadcrumbSegment>* segments;
-    i16 charWidth; // per-character width estimate
-    i16 segPad;    // horizontal padding inside a segment
-    i16 sepWidth;  // width taken by the separator glyph + its spacing
+    i32 charWidth; // per-character width estimate
+    i32 segPad;    // horizontal padding inside a segment
+    i32 sepWidth;  // width taken by the separator glyph + its spacing
     u8* separator; // the glyph drawn between segments
     i32 selectedIndex;
     // elision state (set by layout)
     bool elided;
     bool showEllipsis;
-    i16 ellipsisX;
-    i16 ellipsisW;
+    i32 ellipsisX;
+    i32 ellipsisW;
 
     void init(void)
         {
         super.init();
         segments = new Array();
-        charWidth = (i16)7;
-        segPad = (i16)6;
-        sepWidth = (i16)14;
+        charWidth = (i32)7;
+        segPad = (i32)6;
+        sepWidth = (i32)14;
         separator = (u8*)">";
         selectedIndex = (i32)-1;
         elided = false;
         showEllipsis = false;
-        ellipsisX = (i16)0;
-        ellipsisW = (i16)0;
+        ellipsisX = (i32)0;
+        ellipsisW = (i32)0;
         }
     // app-drawn on every backend
     UXKind kind(void)
@@ -122,7 +122,7 @@ class UXBreadcrumbSegment : Object
         UXStr.drop(old);
         self.setNeedsDisplay();
         }
-    void setCharWidth(i16 w)
+    void setCharWidth(i32 w)
         {
         charWidth = w;
         self.setNeedsDisplay();
@@ -139,28 +139,28 @@ class UXBreadcrumbSegment : Object
         }
     // a string's width in the control font: measured by the backend once one is up, estimated
     // from charWidth without one (the layout tests run with no window)
-    i16 textW(u8* t)
+    i32 textW(u8* t)
         {
         if (gDriver != (UXViewDriver*)0)
             {
-            return (i16)gDriver.textWidth(t, (i32)0);
+            return (i32)gDriver.textWidth(t, (i32)0);
             }
-        return (i16)((i32)charWidth * UXBreadcrumb.slen(t));
+        return (i32)((i32)charWidth * UXBreadcrumb.slen(t));
         }
-    i16 naturalWidth(UXBreadcrumbSegment* s)
+    i32 naturalWidth(UXBreadcrumbSegment* s)
         {
-        return (i16)((i32)segPad * (i32)2 + (i32)self.textW(s.title));
+        return (i32)((i32)segPad * (i32)2 + (i32)self.textW(s.title));
         }
     // where a separator starts: centred between text that ends at `from` and text that starts at `to`
-    i16 sepX(i32 from, i32 to)
+    i32 sepX(i32 from, i32 to)
         {
-        return (i16)(from + (to - from - (i32)self.textW(separator)) / (i32)2);
+        return (i32)(from + (to - from - (i32)self.textW(separator)) / (i32)2);
         }
 
     // ---- layout --------------------------------------------------------------
     // Place segments within `width`.  If they all fit (or there are <=2), lay them left to right.
     // Otherwise keep the first + an ellipsis + as many TRAILING segments as fit.
-    void layout(i16 width)
+    void layout(i32 width)
         {
         showEllipsis = false;
         elided = false;
@@ -179,14 +179,14 @@ class UXBreadcrumbSegment : Object
         // everything fits
         if (total <= (i32)width || n <= (i32)2)
             {
-            i16 x = (i16)0;
+            i32 x = (i32)0;
             for (i32 i = (i32)0; i < n; i = i + (i32)1)
                 {
                 UXBreadcrumbSegment* s = self.segAt(i);
                 s.visible = true;
                 s.x = x;
                 s.w = self.naturalWidth(s);
-                x = (i16)(x + s.w + (i < n - (i32)1 ? sepWidth : (i16)0));
+                x = (i32)(x + s.w + (i < n - (i32)1 ? sepWidth : (i32)0));
                 }
             return;
             }
@@ -194,7 +194,7 @@ class UXBreadcrumbSegment : Object
         // elide the middle
         elided = true;
         showEllipsis = true;
-        i16 ellW = (i16)((i32)self.textW((u8*)"...") + (i32)segPad);
+        i32 ellW = (i32)((i32)self.textW((u8*)"...") + (i32)segPad);
         for (i32 i = (i32)1; i < n; i = i + (i32)1)
             {
             self.segAt(i).visible = false;
@@ -202,44 +202,44 @@ class UXBreadcrumbSegment : Object
 
         UXBreadcrumbSegment* first = self.segAt((i32)0);
         first.visible = true;
-        first.x = (i16)0;
+        first.x = (i32)0;
         first.w = self.naturalWidth(first);
-        ellipsisX = (i16)(first.w + sepWidth);
+        ellipsisX = (i32)(first.w + sepWidth);
         ellipsisW = ellW;
 
         // fit trailing segments from the end into the remaining width
-        i16 avail = (i16)((i32)width - first.w - (i32)sepWidth - ellW - (i32)sepWidth);
-        i16 acc = (i16)0;
+        i32 avail = (i32)((i32)width - first.w - (i32)sepWidth - ellW - (i32)sepWidth);
+        i32 acc = (i32)0;
         i32 j = n - (i32)1;
         while (j >= (i32)1)
             {
-            i16 need = (i16)((i32)self.naturalWidth(self.segAt(j)) + (j < n - (i32)1 ? (i32)sepWidth : (i32)0));
+            i32 need = (i32)((i32)self.naturalWidth(self.segAt(j)) + (j < n - (i32)1 ? (i32)sepWidth : (i32)0));
             if ((i32)acc + (i32)need > (i32)avail)
                 {
                 break;
                 }
-            acc = (i16)(acc + need);
+            acc = (i32)(acc + need);
             self.segAt(j).visible = true;
             j = j - (i32)1;
             }
         // place the visible trailing segments after the ellipsis, left to right
-        i16 x = (i16)(ellipsisX + ellW + sepWidth);
+        i32 x = (i32)(ellipsisX + ellW + sepWidth);
         for (i32 i = j + (i32)1; i < n; i = i + (i32)1)
             {
             UXBreadcrumbSegment* s = self.segAt(i);
             s.x = x;
             s.w = self.naturalWidth(s);
-            x = (i16)(x + s.w + (i < n - (i32)1 ? sepWidth : (i16)0));
+            x = (i32)(x + s.w + (i < n - (i32)1 ? sepWidth : (i32)0));
             }
         }
 
     // index of the visible segment whose laid-out box contains local x, else -1.
-    i32 segmentAtLocalX(i16 lx)
+    i32 segmentAtLocalX(i32 lx)
         {
         for (i32 i = (i32)0; i < self.count(); i = i + (i32)1)
             {
             UXBreadcrumbSegment* s = self.segAt(i);
-            if (s.visible && lx >= s.x && lx < (i16)(s.x + s.w))
+            if (s.visible && lx >= s.x && lx < (i32)(s.x + s.w))
                 {
                 return i;
                 }
@@ -255,7 +255,7 @@ class UXBreadcrumbSegment : Object
             return;
             }
         UXRect abs = self.absoluteFrame();
-        i16 lx = (i16)((i32)e.x - abs.x);
+        i32 lx = (i32)((i32)e.x - abs.x);
         i32 idx = self.segmentAtLocalX(lx);
         if (idx >= (i32)0)
             {
@@ -271,7 +271,7 @@ class UXBreadcrumbSegment : Object
         UXRect b = self.bounds();
         self.layout(b.w);
         i32 n = self.count();
-        i16 ty = (i16)((b.h - (i16)12) / (i16)2); // rough vertical centring for a 12px glyph
+        i32 ty = (i32)((b.h - (i32)12) / (i32)2); // rough vertical centring for a 12px glyph
         i32 last = n - (i32)1;
         for (i32 i = (i32)0; i < n; i = i + (i32)1)
             {
@@ -282,7 +282,7 @@ class UXBreadcrumbSegment : Object
                 }
             // the current (last) location draws darker; ancestors are a lighter "link" grey
             i32 ink = (i == last) ? (i32)1 : (i32)9;
-            g.drawText(s.title, (i16)(s.x + segPad), ty, ink, (i32)0);
+            g.drawText(s.title, (i32)(s.x + segPad), ty, ink, (i32)0);
             // a separator after this segment if something visible follows it
             if (i < last)
                 {
@@ -294,7 +294,7 @@ class UXBreadcrumbSegment : Object
                     i32 eEnd = ex + (i32)self.textW((u8*)"...");
                     i32 next = (i32)ellipsisX + (i32)ellipsisW + (i32)sepWidth + (i32)segPad;
                     g.drawText(separator, self.sepX(end, ex), ty, (i32)9, (i32)0);
-                    g.drawText((u8*)"...", (i16)ex, ty, (i32)9, (i32)0);
+                    g.drawText((u8*)"...", (i32)ex, ty, (i32)9, (i32)0);
                     g.drawText(separator, self.sepX(eEnd, next), ty, (i32)9, (i32)0);
                     }
                 else

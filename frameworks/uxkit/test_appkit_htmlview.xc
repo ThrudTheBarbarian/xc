@@ -123,8 +123,8 @@ void main(void)
     // ---- the native view ----
     UXView* content = new UXView();
     UXWindow* win = new UXWindow();
-    win.open((u8*)"HTML", UXGeom.make((i16)0, (i16)0, (i16)500, (i16)400), content);
-    content.addSubview(hv, UXGeom.make((i16)10, (i16)10, (i16)480, (i16)380));
+    win.open((u8*)"HTML", UXGeom.make((i32)0, (i32)0, (i32)500, (i32)400), content);
+    content.addSubview(hv, UXGeom.make((i32)10, (i32)10, (i32)480, (i32)380));
     win.tree.finalise();
     win.displayAll();
     ck(hv.isNative(), "native: the backend made a web view");

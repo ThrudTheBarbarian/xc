@@ -129,10 +129,10 @@ void main(void)
     Stdio.printf("-- the main window hides when closed\n");
     UXView* content = new UXView();
     UXWindow* main = new UXWindow();
-    main.open((u8*)"Mail", UXGeom.make((i16)60, (i16)60, (i16)400, (i16)300), content);
+    main.open((u8*)"Mail", UXGeom.make((i32)60, (i32)60, (i32)400, (i32)300), content);
     app.addWindow(main);
     UXTextField* field = new UXTextField();
-    content.addSubview(field, UXGeom.make((i16)20, (i16)20, (i16)200, (i16)24));
+    content.addSubview(field, UXGeom.make((i32)20, (i32)20, (i32)200, (i32)24));
     main.tree.finalise();
     main.displayAll();
     main.makeFirstResponder((UXResponder*)field);
@@ -171,7 +171,7 @@ void main(void)
 
     Stdio.printf("-- a window that asks first\n");
     UXWindow* other = new UXWindow();
-    other.open((u8*)"Compose", UXGeom.make((i16)120, (i16)120, (i16)300, (i16)200), new UXView());
+    other.open((u8*)"Compose", UXGeom.make((i32)120, (i32)120, (i32)300, (i32)200), new UXView());
     app.addWindow(other);
     Refuser* r = new Refuser();
     other.onShouldClose = &r.shouldClose;

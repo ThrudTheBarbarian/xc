@@ -32,7 +32,7 @@ class StateCell : UXView
         // a selected row's cell marks itself (a mail row's light text would go here)
         if (sel)
             {
-            g.fillRectRGB(UXGeom.make((i16)2, (i16)2, (i16)12, (i16)12), (i32)255, (i32)0, (i32)255);
+            g.fillRectRGB(UXGeom.make((i32)2, (i32)2, (i32)12, (i32)12), (i32)255, (i32)0, (i32)255);
             }
         }
     }
@@ -75,13 +75,13 @@ void main(void)
     gApp = app;
     UXView* c = new UXView();
     UXWindow* w = new UXWindow();
-    w.open((u8*)"Messages", UXGeom.make((i16)40, (i16)40, (i16)300, (i16)200), c);
+    w.open((u8*)"Messages", UXGeom.make((i32)40, (i32)40, (i32)300, (i32)200), c);
     app.addWindow(w);
     UXTableView* t = new UXTableView();
-    t.addColumn((u8*)"", (i16)280);
+    t.addColumn((u8*)"", (i32)280);
     gRows = new Rows();
     t.setDataSource(gRows);
-    c.addSubview(t, UXGeom.make((i16)10, (i16)10, (i16)280, (i16)180));
+    c.addSubview(t, UXGeom.make((i32)10, (i32)10, (i32)280, (i32)180));
     t.reloadData();
     w.displayAll();
     i32 h = w.handle;

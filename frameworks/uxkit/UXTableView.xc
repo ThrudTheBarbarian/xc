@@ -53,7 +53,7 @@ protocol UXTableDataSource
     i32 numberOfRows(UXTableView * t);
     u8* valueForCell(UXTableView * t, i32 row, i32 col);
     // A row's own height (rows that differ, as a mail list's do); without it every row is rowHeight.
-    optional i16 heightOfRow(UXTableView * t, i32 row);
+    optional i32 heightOfRow(UXTableView * t, i32 row);
     // A view for a cell, in place of its text: the view fills the cell and draws what the row shows
     // (several lines, glyphs, a dot).  reuse is the view the cell had for its last row, or 0 the first
     // time: give it back filled in for this row, or a new view.  On a native table the view draws into
@@ -168,14 +168,14 @@ class UXIconCellView : UXView
         i32 x = (i32)4;
         if (text != (u8*)0 && text[0] != (u8)0)
             {
-            i16 ty = (i16)(((i32)b.h - fh) / (i32)2);
+            i32 ty = (i32)(((i32)b.h - fh) / (i32)2);
             if (white)
                 {
-                g.drawTextRGBA(text, (i16)4, ty, (i32)255, (i32)255, (i32)255, (i32)255, fh);
+                g.drawTextRGBA(text, (i32)4, ty, (i32)255, (i32)255, (i32)255, (i32)255, fh);
                 }
             else
                 {
-                g.drawText(text, (i16)4, ty, (i32)1, fh);
+                g.drawText(text, (i32)4, ty, (i32)1, fh);
                 }
             i32 tw = gDriver != (UXViewDriver*)0 ? gDriver.textWidth(text, fh) : (i32)0;
             x = (i32)4 + tw + (i32)6;
@@ -190,8 +190,8 @@ class UXIconCellView : UXView
                 }
             if (ic.image != (UXImage*)0 && ic.image.w > (i32)0 && ic.image.h > (i32)0)
                 {
-                ic.image.drawIn(g, UXGeom.make((i16)0, (i16)0, (i16)ic.image.w, (i16)ic.image.h),
-                                UXGeom.make((i16)x, (i16)y, (i16)UX_CELL_ICON, (i16)UX_CELL_ICON), (i32)255);
+                ic.image.drawIn(g, UXGeom.make((i32)0, (i32)0, (i32)ic.image.w, (i32)ic.image.h),
+                                UXGeom.make((i32)x, (i32)y, (i32)UX_CELL_ICON, (i32)UX_CELL_ICON), (i32)255);
                 }
             else if (ic.name != (u8*)0)
                 {
@@ -252,11 +252,11 @@ class UXTableColumn : Object
         UXStr.drop(ownTitle);
         }
     u8* title;
-    i16 width;
+    i32 width;
     void init(void)
         {
         title = "";
-        width = (i16)80;
+        width = (i32)80;
         }
     }
 
@@ -290,7 +290,7 @@ class UXTableColumn : Object
             {
             if (v != (UXView*)0)
                 {
-                owner.setFrameOf(v.index, UXGeom.make((i16)0, (i16)0, self.frame().w, self.frame().h));
+                owner.setFrameOf(v.index, UXGeom.make((i32)0, (i32)0, self.frame().w, self.frame().h));
                 v.setNeedsDisplay();
                 }
             return;
@@ -302,7 +302,7 @@ class UXTableColumn : Object
         custom = v;
         if (v != (UXView*)0)
             {
-            self.addSubview(v, UXGeom.make((i16)0, (i16)0, self.frame().w, self.frame().h));
+            self.addSubview(v, UXGeom.make((i32)0, (i32)0, self.frame().w, self.frame().h));
             }
         }
     UXKind kind(void)
@@ -319,27 +319,27 @@ class UXTableColumn : Object
         if (rich != (AttributedString*)0)
             {
             UXRect b = self.bounds();
-            UXRichText.draw(g, rich, UXGeom.make((i16)4, (i16)2, (i16)(b.w - (i16)8), (i16)(b.h - (i16)4)), (i32)UX_CELL_TEXT, (i32)0);
+            UXRichText.draw(g, rich, UXGeom.make((i32)4, (i32)2, (i32)(b.w - (i32)8), (i32)(b.h - (i32)4)), (i32)UX_CELL_TEXT, (i32)0);
             return;
             }
         if (text == (u8*)0)
             {
             return;
             }
-        i16 fh = (i16)(self.bounds().h - (i16)6); // font scales with the row (a roomy cell)
+        i32 fh = (i32)(self.bounds().h - (i32)6); // font scales with the row (a roomy cell)
         // ...but never smaller than the AES's stock
-        if (fh < (i16)13)
+        if (fh < (i32)13)
             {
-            fh = (i16)13;
+            fh = (i32)13;
             }
         if (style == (i32)UX_CELL_GROUP)
             {
-            g.drawTextFontRGBA(text, (i16)4, (i16)((self.bounds().h - (i16)11) / (i16)2), (u8*)0, (i32)11, (i32)700, false,
+            g.drawTextFontRGBA(text, (i32)4, (i32)((self.bounds().h - (i32)11) / (i32)2), (u8*)0, (i32)11, (i32)700, false,
                                (i32)128, (i32)128, (i32)132, (i32)255);
             return;
             }
-        i16 ty = (i16)((self.bounds().h - fh) / (i16)2); // vertically centred in the row
-        g.drawText(text, (i16)4, ty, (i32)1, (i32)fh);
+        i32 ty = (i32)((self.bounds().h - fh) / (i32)2); // vertically centred in the row
+        g.drawText(text, (i32)4, ty, (i32)1, (i32)fh);
         }
     }
 
@@ -469,19 +469,19 @@ bool gUXCellRowEmphasized;
         g.fillRect(b, (i32)9); // darker grey: a header strip that
                                // reads as chrome, not the pen-8 window
         i32 ncol = table.numberOfColumns();
-        i16 cx = (i16)4;
-        i16 fh = (i16)(b.h - (i16)6);
-        if (fh < (i16)13)
+        i32 cx = (i32)4;
+        i32 fh = (i32)(b.h - (i32)6);
+        if (fh < (i32)13)
             {
-            fh = (i16)13;
+            fh = (i32)13;
             }
-        i16 ty = (i16)((b.h - fh) / (i16)2);
+        i32 ty = (i32)((b.h - fh) / (i32)2);
         for (i32 c = (i32)0; c < ncol; c = c + (i32)1)
             {
             g.drawText(table.columnTitle(c), cx, ty, (i32)1, (i32)fh); // black title, matches cells
-            cx = (i16)(cx + table.columnWidth(c));
+            cx = (i32)(cx + table.columnWidth(c));
             }
-        g.drawLine((i16)0, (i16)(b.h - (i16)1), b.w, (i16)(b.h - (i16)1), (i32)1); // rule under the header
+        g.drawLine((i32)0, (i32)(b.h - (i32)1), b.w, (i32)(b.h - (i32)1), (i32)1); // rule under the header
         }
     }
 
@@ -502,10 +502,10 @@ bool gUXCellRowEmphasized;
             {
             UXSwipeAction* a = (UXSwipeAction* ?)actions.get(k);
             i32 x = (i32)k * (i32)UX_SWIPE_W;
-            g.fillRectRGB(UXGeom.make((i16)x, (i16)0, (i16)UX_SWIPE_W, b.h), (a.rgb >> (i32)16) & (i32)255, (a.rgb >> (i32)8) & (i32)255,
+            g.fillRectRGB(UXGeom.make((i32)x, (i32)0, (i32)UX_SWIPE_W, b.h), (a.rgb >> (i32)16) & (i32)255, (a.rgb >> (i32)8) & (i32)255,
                           a.rgb & (i32)255);
             i32 tw = UXTextLayout.spanWidth(a.title, (i32)0, UXSwipeStrip.len(a.title), (i32)12);
-            g.drawTextFontRGBA(a.title, (i16)(x + ((i32)UX_SWIPE_W - tw) / (i32)2), (i16)((i32)b.h / (i32)2 - (i32)7), (u8*)"", (i32)12,
+            g.drawTextFontRGBA(a.title, (i32)(x + ((i32)UX_SWIPE_W - tw) / (i32)2), (i32)((i32)b.h / (i32)2 - (i32)7), (u8*)"", (i32)12,
                                (i32)UXWEIGHT_SEMIBOLD, false, (i32)255, (i32)255, (i32)255, (i32)255);
             }
         }
@@ -536,7 +536,7 @@ bool gUXCellRowEmphasized;
         {
         UXRect b = self.bounds();
         g.fillRectRGB(b, (i32)236, (i32)236, (i32)238);
-        g.drawTextFontRGBA((u8*)"Refreshing...", (i16)((i32)b.w / (i32)2 - (i32)36), (i16)((i32)b.h / (i32)2 - (i32)6), (u8*)"",
+        g.drawTextFontRGBA((u8*)"Refreshing...", (i32)((i32)b.w / (i32)2 - (i32)36), (i32)((i32)b.h / (i32)2 - (i32)6), (u8*)"",
                            (i32)12, (i32)UXWEIGHT_NORMAL, false, (i32)110, (i32)110, (i32)115, (i32)255);
         }
     }
@@ -564,10 +564,10 @@ bool gUXCellRowEmphasized;
                                    // path).  It owns clipping + the bar + wheel/arrows/thumb; the table the data.
     bool nativeReload;             // rows changed since the native control was last filled
     bool nativeSelDirty;           // the MODEL's selection moved (replay, app code): push it to the control
-    i16 headerH;                   // its height; rows start below it
+    i32 headerH;                   // its height; rows start below it
     bool showsHeader;              // false: no title strip (a source list)
     bool alternatingRows;          // stripes on every other row, where the platform draws them (AppKit)
-    i16 rowHeight;
+    i32 rowHeight;
     bool rowHeightSet; // the app chose it (setRowHeight): a native table takes it too
     i32 selectedRow;     // the anchor row: -1 = none, else the last row clicked (shift extends from it)
     i32 lastMenuRow;     // the row whose context menu was shown last (-1 none): for an item's action
@@ -612,10 +612,10 @@ bool gUXCellRowEmphasized;
         scroll = (UXScrollView*)0;
         nativeReload = false;
         nativeSelDirty = false;
-        headerH = (i16)20;
+        headerH = (i32)20;
         showsHeader = true;
         alternatingRows = true;
-        rowHeight = (i16)16;
+        rowHeight = (i32)16;
         selectedRow = (i32)-1;
         allowsMultiple = false;
         dragsRows = false;
@@ -653,7 +653,7 @@ bool gUXCellRowEmphasized;
         // The scroller fills the table and does all the scrolling (clip + bar + wheel/arrows/thumb).
         // On AppKit/win32 the native table overlays this whole subtree, so it only shows on GEM.
         scroll = new UXScrollView();
-        self.addSubview(scroll, UXGeom.make((i16)0, (i16)0, frame.w, frame.h));
+        self.addSubview(scroll, UXGeom.make((i32)0, (i32)0, frame.w, frame.h));
         scroll.setAutoresizeMask((i32)UX_FLEX_WIDTH | (i32)UX_FLEX_HEIGHT);
         scroll.setLineHeight(rowHeight);
         scroll.onMoved = &self.placeRows;
@@ -682,11 +682,11 @@ bool gUXCellRowEmphasized;
             }
         return ((UXTableColumn* ?)columns.get((u32)c)).title;
         }
-    i16 columnWidth(i32 c)
+    i32 columnWidth(i32 c)
         {
         if (c < (i32)0 || c >= (i32)columns.count())
             {
-            return (i16)80;
+            return (i32)80;
             }
         return ((UXTableColumn* ?)columns.get((u32)c)).width;
         }
@@ -789,7 +789,7 @@ bool gUXCellRowEmphasized;
         {
         delegate = d;
         }
-    void setRowHeight(i16 h)
+    void setRowHeight(i32 h)
         {
         rowHeight = h;
         rowHeightSet = true;
@@ -801,7 +801,7 @@ bool gUXCellRowEmphasized;
             }
         self.setNeedsDisplay();
         }
-    i16 rowHeightValue(void)
+    i32 rowHeightValue(void)
         {
         return rowHeight;
         }
@@ -865,7 +865,7 @@ bool gUXCellRowEmphasized;
         return n;
         }
 
-    void addColumn(u8* title, i16 width)
+    void addColumn(u8* title, i32 width)
         {
         UXTableColumn* c = new UXTableColumn();
         c.ownTitle = UXStr.keep(title);
@@ -878,9 +878,9 @@ bool gUXCellRowEmphasized;
     // How tall the table really is.  The window hands this to setContentSize, and the
     // AES turns it into a scrollbar.  (The table cannot reach the window itself — an
     // UXView -> UXWindow import would be a cycle — so the app wires the two together.)
-    i16 contentHeight(void)
+    i32 contentHeight(void)
         {
-        return (i16)self.documentHeight();
+        return (i32)self.documentHeight();
         }
 
     // ---- swipe actions ------------------------------------------------------------------------
@@ -1225,7 +1225,7 @@ bool gUXCellRowEmphasized;
         UXRect rf = rv.frame();
         i32 w = (i32)a.count() * (i32)UX_SWIPE_W;
         i32 x = leading ? (i32)0 : (i32)rf.w - w;
-        rv.addSubview(swipeStrip, UXGeom.make((i16)x, (i16)0, (i16)w, rf.h));
+        rv.addSubview(swipeStrip, UXGeom.make((i32)x, (i32)0, (i32)w, rf.h));
         swipeStrip.setNeedsDisplay();
         }
     void hideSwipeActions(void)
@@ -1288,7 +1288,7 @@ bool gUXCellRowEmphasized;
         if (on && refreshStrip == (UXRefreshStrip*)0)
             {
             refreshStrip = new UXRefreshStrip();
-            self.addSubview(refreshStrip, UXGeom.make((i16)0, (i16)0, self.frame().w, (i16)22));
+            self.addSubview(refreshStrip, UXGeom.make((i32)0, (i32)0, self.frame().w, (i32)22));
             }
         if (refreshStrip != (UXRefreshStrip*)0)
             {
@@ -1349,7 +1349,7 @@ bool gUXCellRowEmphasized;
             {
             return (i32)rowHeight;
             }
-        callback f i16(UXTableView * t, i32 row) = &dataSource.heightOfRow;
+        callback f i32(UXTableView * t, i32 row) = &dataSource.heightOfRow;
         return f ? (i32)f(self, r) : (i32)rowHeight;
         }
     bool variableHeights(void)
@@ -1358,7 +1358,7 @@ bool gUXCellRowEmphasized;
             {
             return false;
             }
-        callback f i16(UXTableView * t, i32 row) = &dataSource.heightOfRow;
+        callback f i32(UXTableView * t, i32 row) = &dataSource.heightOfRow;
         return f ? true : false;
         }
     // Each row's top, from the heights (when they vary); recomputed on every reload.
@@ -1516,10 +1516,10 @@ bool gUXCellRowEmphasized;
             UXRect f = cell.frame();
             if ((i32)f.w != w || (i32)f.h != h)
                 {
-                owner.setFrameOf(cell.index, UXGeom.make(f.x, f.y, (i16)w, (i16)h));
+                owner.setFrameOf(cell.index, UXGeom.make(f.x, f.y, (i32)w, (i32)h));
                 if (cell.custom != (UXView*)0)
                     {
-                    owner.setFrameOf(cell.custom.index, UXGeom.make((i16)0, (i16)0, (i16)w, (i16)h));
+                    owner.setFrameOf(cell.custom.index, UXGeom.make((i32)0, (i32)0, (i32)w, (i32)h));
                     }
                 }
             ux_draw_node_surface(owner, (i32)cell.index, w, h);
@@ -1602,17 +1602,17 @@ bool gUXCellRowEmphasized;
     void configureRow(UXTableRow* rv, i32 r)
         {
         i32 ncols = (i32)columns.count();
-        i16 cx = (i16)0;
+        i32 cx = (i32)0;
         for (i32 c = (i32)0; c < ncols; c++)
             {
             UXTableColumn* col = (UXTableColumn* ?)columns.get((u32)c);
             UXTableCell* cell = (UXTableCell* ?)rv.subviews.get((u32)c);
             // one column fills the table's visible width, whatever width it was added with
-            i16 cw = ncols == (i32)1 && rv.frame().w > (i16)0 ? rv.frame().w : col.width;
-            owner.setFrameOf(cell.index, UXGeom.make(cx, (i16)0, cw, (i16)self.rowHeightAt(r)));
+            i32 cw = ncols == (i32)1 && rv.frame().w > (i32)0 ? rv.frame().w : col.width;
+            owner.setFrameOf(cell.index, UXGeom.make(cx, (i32)0, cw, (i32)self.rowHeightAt(r)));
             cell.text = dataSource.valueForCell(self, r, c); // custom-drawn; NOT copied
             self.configureCellContent(cell, r, c);
-            cx = (i16)(cx + col.width);
+            cx = (i32)(cx + col.width);
             }
         }
 
@@ -1635,7 +1635,7 @@ bool gUXCellRowEmphasized;
         if (header != (UXTableHeader*)0)
             {
             header.setHidden(!on);
-            scroll.setHeaderView(header, on ? headerH : (i16)0);
+            scroll.setHeaderView(header, on ? headerH : (i32)0);
             }
         self.setNeedsDisplay();
         }
@@ -1664,11 +1664,11 @@ bool gUXCellRowEmphasized;
         header.table = self;
         // The header is the scroller's PINNED strip (it does not scroll with the rows).  It lives in the
         // table (not the document), spanning the width above the viewport.
-        self.addSubview(header, UXGeom.make((i16)0, (i16)0, self.frame().w, headerH));
+        self.addSubview(header, UXGeom.make((i32)0, (i32)0, self.frame().w, headerH));
         owner.setClipsOf(header.index, true);
         header.setAutoresizeMask((i32)UX_FLEX_WIDTH);
         header.setHidden(!showsHeader);
-        scroll.setHeaderView(header, showsHeader ? headerH : (i16)0);
+        scroll.setHeaderView(header, showsHeader ? headerH : (i32)0);
         }
 
     // A backend with a NATIVE list (Win32 SysListView32, AppKit NSTableView) fills it from this
@@ -1737,7 +1737,7 @@ bool gUXCellRowEmphasized;
             self.hideSwipeActions();
             }
         rv.row = r;
-        owner.setFrameOf(rv.index, UXGeom.make((i16)0, self.rowPlace(r), scroll.document().frame().w, (i16)self.rowHeightAt(r)));
+        owner.setFrameOf(rv.index, UXGeom.make((i32)0, self.rowPlace(r), scroll.document().frame().w, (i32)self.rowHeightAt(r)));
         owner.setHiddenOf(rv.index, false);
         owner.setSelectedOf(rv.index, picked.containsIndex(r));
         self.configureRow(rv, r);
@@ -1746,10 +1746,10 @@ bool gUXCellRowEmphasized;
 
     // Where row r is in the scroller's document.  A document drawn in parts holds only what shows; under a
     // native table the rows are never drawn in place, so one past 16 bits may stay at the top.
-    i16 rowPlace(i32 r)
+    i32 rowPlace(i32 r)
         {
         i32 y = self.rowTop(r) - (scroll.inParts() ? scroll.scrollPx() : (i32)0);
-        return y > (i32)-32000 && y < (i32)32000 ? (i16)y : (i16)0;
+        return y > (i32)-32000 && y < (i32)32000 ? (i32)y : (i32)0;
         }
 
     // What the rows show is out of date: fill the first ones now, the others when they are asked for.
@@ -1787,7 +1787,7 @@ bool gUXCellRowEmphasized;
             {
             last = last + (i32)1;
             UXTableRow* rv = self.rowView(last);
-            owner.setFrameOf(rv.index, UXGeom.make((i16)0, self.rowPlace(last), scroll.document().frame().w, (i16)self.rowHeightAt(last)));
+            owner.setFrameOf(rv.index, UXGeom.make((i32)0, self.rowPlace(last), scroll.document().frame().w, (i32)self.rowHeightAt(last)));
             owner.setHiddenOf(rv.index, false);
             }
         for (i32 i = (i32)0; i < builtRows; i++)
@@ -1814,7 +1814,7 @@ bool gUXCellRowEmphasized;
             {
             UXTableRow* rv = self.newRow();
             rv.table = self;
-            docv.addSubview(rv, UXGeom.make((i16)0, (i16)0, docv.frame().w, rowHeight));
+            docv.addSubview(rv, UXGeom.make((i32)0, (i32)0, docv.frame().w, rowHeight));
 
             // A row clips its children: a cell whose text overruns its column is cut at the
             // column edge rather than scribbling over the next one — and, more importantly,
@@ -1824,7 +1824,7 @@ bool gUXCellRowEmphasized;
             for (i32 c = (i32)0; c < ncols; c++)
                 {
                 UXTableCell* cell = self.newCell(c);
-                rv.addSubview(cell, UXGeom.make((i16)0, (i16)0, (i16)8, rowHeight));
+                rv.addSubview(cell, UXGeom.make((i32)0, (i32)0, (i32)8, rowHeight));
                 }
             rows.add(rv);
             }
@@ -1965,7 +1965,7 @@ bool gUXCellRowEmphasized;
 
     // Which row is under a window-local y (accounting for the header + scroll); clamped to the list so a
     // drag PAST the top/bottom pins to the first/last row rather than selecting nothing.
-    i32 rowAtWindowY(i16 wy)
+    i32 rowAtWindowY(i32 wy)
         {
         if (scroll == (UXScrollView*)0 || nrows <= (i32)0)
             {
@@ -2018,7 +2018,7 @@ bool gUXCellRowEmphasized;
             if (startX < (i32)0)
                 {
                 startX = x;
-                swipeRow = self.rowAtWindowY((i16)y);
+                swipeRow = self.rowAtWindowY((i32)y);
                 }
             swipeDx = x - startX;
             i32 sdy = startY >= (i32)0 ? y - startY : (i32)0;
@@ -2037,7 +2037,7 @@ bool gUXCellRowEmphasized;
                     pulled = true;
                     }
                 }
-            i32 row = self.rowAtWindowY((i16)y);
+            i32 row = self.rowAtWindowY((i32)y);
             if (row >= (i32)0)
                 {
                 // anchor..row contiguous

@@ -51,16 +51,16 @@ class Starter : Object<UXApplicationDelegate>
             }
         UXView* content = new UXView();
         UXWindow* win = new UXWindow();
-        win.open((u8*)"Mail", UXGeom.make((i16)80, (i16)80, (i16)720, (i16)360), content);
+        win.open((u8*)"Mail", UXGeom.make((i32)80, (i32)80, (i32)720, (i32)360), content);
         app.addWindow(win);
         tb = new UXToolbar();
-        content.addSubview(tb, UXGeom.make((i16)0, (i16)0, (i16)720, (i16)52));
-        tb.allowItem((u8*)"new", (u8*)"New", (u8*)"compose", (i32)1, (i16)48);
-        tb.allowItem((u8*)"reply", (u8*)"Reply", (u8*)"reply", (i32)2, (i16)48);
-        tb.allowItem((u8*)"delete", (u8*)"Delete", (u8*)"delete", (i32)3, (i16)48);
-        tb.allowItem((u8*)"flag", (u8*)"Flag", (u8*)"flag", (i32)4, (i16)48);
-        tb.allowItem((u8*)"print", (u8*)"Print", (u8*)"print", (i32)5, (i16)48);
-        tb.allowSearchField((u8*)"search", (u8*)"Search", (u8*)"Search", (i32)6, (i16)160);
+        content.addSubview(tb, UXGeom.make((i32)0, (i32)0, (i32)720, (i32)52));
+        tb.allowItem((u8*)"new", (u8*)"New", (u8*)"compose", (i32)1, (i32)48);
+        tb.allowItem((u8*)"reply", (u8*)"Reply", (u8*)"reply", (i32)2, (i32)48);
+        tb.allowItem((u8*)"delete", (u8*)"Delete", (u8*)"delete", (i32)3, (i32)48);
+        tb.allowItem((u8*)"flag", (u8*)"Flag", (u8*)"flag", (i32)4, (i32)48);
+        tb.allowItem((u8*)"print", (u8*)"Print", (u8*)"print", (i32)5, (i32)48);
+        tb.allowSearchField((u8*)"search", (u8*)"Search", (u8*)"Search", (i32)6, (i32)160);
         tb.setAutosaveStore(kv);
         tb.setAutosaveName((u8*)"test.main");
         tb.setDefaultItems((u8*)"new,reply,delete,flex,search");

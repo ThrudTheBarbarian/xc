@@ -73,7 +73,7 @@ class Controller : Object<UXApplicationDelegate>
         {
         UXWindow* win = new UXWindow();
         UXView* content = new UXView();
-        win.open((u8*)"Submenus", UXGeom.make((i16)80, (i16)80, (i16)300, (i16)200), content);
+        win.open((u8*)"Submenus", UXGeom.make((i32)80, (i32)80, (i32)300, (i32)200), content);
         app.addWindow(win);
         UXMenuBar* bar = new UXMenuBar();
         UXMenu* message = bar.addMenu((u8*)"Message");

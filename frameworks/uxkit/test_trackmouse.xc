@@ -111,7 +111,7 @@ void main(void)
     UXWindow* win = new UXWindow();
     Dragger* v = new Dragger();
     app.addWindow(win);
-    win.open((u8*)"Drag", UXGeom.make((i16)60, (i16)60, (i16)200, (i16)150), v);
+    win.open((u8*)"Drag", UXGeom.make((i32)60, (i32)60, (i32)200, (i32)150), v);
     win.tree.finalise();
     win.displayAll();
     gWin = win.handle;

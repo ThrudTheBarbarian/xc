@@ -159,10 +159,10 @@ void testBody(void)
     gApp = app;
     UXView* c = new UXView();
     UXWindow* w = new UXWindow();
-    w.open((u8*)"print", UXGeom.make((i16)0, (i16)0, (i16)sw, (i16)sh), c);
+    w.open((u8*)"print", UXGeom.make((i32)0, (i32)0, (i32)sw, (i32)sh), c);
     app.addWindow(w);
     gCard = new Card();
-    c.addSubview(gCard, UXGeom.make((i16)20, (i16)40, (i16)200, (i16)120));
+    c.addSubview(gCard, UXGeom.make((i32)20, (i32)40, (i32)200, (i32)120));
     w.displayAll();
     Files.createDirectory(String.withCString((u8*)"/data/data/org.compile_xc.uxprint/files"));
     gParts = new Parts();

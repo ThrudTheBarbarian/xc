@@ -157,8 +157,8 @@ class UXPainter
                 else if (c == (i32)1) { px = csx[c] + ux; py = csy[c] + uy; } // right -> bottom
                 else if (c == (i32)2) { px = csx[c] - uy; py = csy[c] + ux; } // bottom-> left
                 else                  { px = csx[c] - ux; py = csy[c] - uy; } // left  -> top
-                gUXPaintXY[n * (i32)2] = (i16)px;
-                gUXPaintXY[n * (i32)2 + (i32)1] = (i16)py;
+                gUXPaintXY[n * (i32)2] = (i32)px;
+                gUXPaintXY[n * (i32)2 + (i32)1] = (i32)py;
                 n = n + (i32)1;
                 }
             }
@@ -218,8 +218,8 @@ class UXPainter
         i32 m = n < (i32)128 ? n : (i32)128;
         for (i32 i = (i32)0; i < m; i = i + (i32)1)
             {
-            gUXPaintXY[i * (i32)2] = (i16)UXPainter.fxToPx(xy[i * (i32)2]);
-            gUXPaintXY[i * (i32)2 + (i32)1] = (i16)UXPainter.fxToPx(xy[i * (i32)2 + (i32)1]);
+            gUXPaintXY[i * (i32)2] = (i32)UXPainter.fxToPx(xy[i * (i32)2]);
+            gUXPaintXY[i * (i32)2 + (i32)1] = (i32)UXPainter.fxToPx(xy[i * (i32)2 + (i32)1]);
             }
         g.fillPolygonRGBA(&gUXPaintXY[(i32)0], m, r, gr, b, a);
         }
@@ -302,8 +302,8 @@ class UXPainter
                 {
                 continue;
                 }
-            gUXPaintXY[n * (i32)2] = (i16)UXPainter.fxToPx(x);
-            gUXPaintXY[n * (i32)2 + (i32)1] = (i16)UXPainter.fxToPx(gUXFlatFx[i * (i32)2 + (i32)1]);
+            gUXPaintXY[n * (i32)2] = (i32)UXPainter.fxToPx(x);
+            gUXPaintXY[n * (i32)2 + (i32)1] = (i32)UXPainter.fxToPx(gUXFlatFx[i * (i32)2 + (i32)1]);
             n = n + (i32)1;
             }
         return n;
@@ -340,14 +340,14 @@ class UXPainter
         i32 r = widthFx / (i32)2;
         i32 nx = UXPainter.divRound(-dy * r, len);
         i32 ny = UXPainter.divRound(dx * r, len);
-        gUXPaintXY[(i32)0] = (i16)UXPainter.fxToPx(x0 + nx);
-        gUXPaintXY[(i32)1] = (i16)UXPainter.fxToPx(y0 + ny);
-        gUXPaintXY[(i32)2] = (i16)UXPainter.fxToPx(x1 + nx);
-        gUXPaintXY[(i32)3] = (i16)UXPainter.fxToPx(y1 + ny);
-        gUXPaintXY[(i32)4] = (i16)UXPainter.fxToPx(x1 - nx);
-        gUXPaintXY[(i32)5] = (i16)UXPainter.fxToPx(y1 - ny);
-        gUXPaintXY[(i32)6] = (i16)UXPainter.fxToPx(x0 - nx);
-        gUXPaintXY[(i32)7] = (i16)UXPainter.fxToPx(y0 - ny);
+        gUXPaintXY[(i32)0] = (i32)UXPainter.fxToPx(x0 + nx);
+        gUXPaintXY[(i32)1] = (i32)UXPainter.fxToPx(y0 + ny);
+        gUXPaintXY[(i32)2] = (i32)UXPainter.fxToPx(x1 + nx);
+        gUXPaintXY[(i32)3] = (i32)UXPainter.fxToPx(y1 + ny);
+        gUXPaintXY[(i32)4] = (i32)UXPainter.fxToPx(x1 - nx);
+        gUXPaintXY[(i32)5] = (i32)UXPainter.fxToPx(y1 - ny);
+        gUXPaintXY[(i32)6] = (i32)UXPainter.fxToPx(x0 - nx);
+        gUXPaintXY[(i32)7] = (i32)UXPainter.fxToPx(y0 - ny);
         UXPainter.emit(g, (i32)4, colour);
         }
     static void strokeJoinFx(UXGraphics* g, i32 cx, i32 cy, i32 widthFx, i32 colour)
@@ -361,10 +361,10 @@ class UXPainter
         xgArcInit();
         for (i32 k = (i32)0; k < (i32)8; k = k + (i32)1)
             {
-            gUXPaintXY[k * (i32)2] = (i16)UXPainter.fxToPx(cx + UXPainter.divRound(gUXArcC[k] * r, (i32)256));
-            gUXPaintXY[k * (i32)2 + (i32)1] = (i16)UXPainter.fxToPx(cy + UXPainter.divRound(gUXArcS[k] * r, (i32)256));
-            gUXPaintXY[((i32)8 + k) * (i32)2] = (i16)UXPainter.fxToPx(cx - UXPainter.divRound(gUXArcC[k] * r, (i32)256));
-            gUXPaintXY[((i32)8 + k) * (i32)2 + (i32)1] = (i16)UXPainter.fxToPx(cy - UXPainter.divRound(gUXArcS[k] * r, (i32)256));
+            gUXPaintXY[k * (i32)2] = (i32)UXPainter.fxToPx(cx + UXPainter.divRound(gUXArcC[k] * r, (i32)256));
+            gUXPaintXY[k * (i32)2 + (i32)1] = (i32)UXPainter.fxToPx(cy + UXPainter.divRound(gUXArcS[k] * r, (i32)256));
+            gUXPaintXY[((i32)8 + k) * (i32)2] = (i32)UXPainter.fxToPx(cx - UXPainter.divRound(gUXArcC[k] * r, (i32)256));
+            gUXPaintXY[((i32)8 + k) * (i32)2 + (i32)1] = (i32)UXPainter.fxToPx(cy - UXPainter.divRound(gUXArcS[k] * r, (i32)256));
             }
         // The two halves were filled in interleaved order above; reorder into one ring.
         i16 tmp[32];
@@ -400,7 +400,7 @@ class UXPainter
             }
         }
 
-    static void strokeSegment(UXGraphics* g, i32 x0, i32 y0, i32 x1, i32 y1, i16 width, i32 colour)
+    static void strokeSegment(UXGraphics* g, i32 x0, i32 y0, i32 x1, i32 y1, i32 width, i32 colour)
         {
         i32 dx = x1 - x0;
         i32 dy = y1 - y0;
@@ -429,17 +429,17 @@ class UXPainter
         // at each vertex already overlaps both quads and covers the seam, so the overhang bought
         // nothing and cost the smoothness this whole slice is about.
         UXShapePath* q = new UXShapePath();
-        q.moveTo((i16)(x0 + nx), (i16)(y0 + ny));
-        q.lineTo((i16)(x1 + nx), (i16)(y1 + ny));
-        q.lineTo((i16)(x1 - nx), (i16)(y1 - ny));
-        q.lineTo((i16)(x0 - nx), (i16)(y0 - ny));
+        q.moveTo((i32)(x0 + nx), (i32)(y0 + ny));
+        q.lineTo((i32)(x1 + nx), (i32)(y1 + ny));
+        q.lineTo((i32)(x1 - nx), (i32)(y1 - ny));
+        q.lineTo((i32)(x0 - nx), (i32)(y0 - ny));
         q.close();
         UXPainter.fillShape(g, q, colour);
         }
     // A round join: a disc at an interior vertex, filling the wedge two quads leave open.  Round
     // because it is the only join that is correct at every angle without a miter limit, and because
     // it costs one polygon rather than a case analysis.
-    static void strokeJoin(UXGraphics* g, i32 cx, i32 cy, i16 width, i32 colour)
+    static void strokeJoin(UXGraphics* g, i32 cx, i32 cy, i32 width, i32 colour)
         {
         i32 r = (i32)width / (i32)2;
         // Only a ZERO-radius join can be skipped.  This used to skip r < 2 on the theory that at
@@ -464,11 +464,11 @@ class UXPainter
             i32 oy = UXPainter.divRound(gUXArcS[k] * r, (i32)256);
             if (k == (i32)0)
                 {
-                d.moveTo((i16)(cx + ox), (i16)(cy + oy));
+                d.moveTo((i32)(cx + ox), (i32)(cy + oy));
                 }
             else
                 {
-                d.lineTo((i16)(cx + ox), (i16)(cy + oy));
+                d.lineTo((i32)(cx + ox), (i32)(cy + oy));
                 }
             }
         // The arc table is a half turn; mirror it for the other half rather than carrying 16 entries.
@@ -476,7 +476,7 @@ class UXPainter
             {
             i32 ox = -UXPainter.divRound(gUXArcC[k] * r, (i32)256);
             i32 oy = -UXPainter.divRound(gUXArcS[k] * r, (i32)256);
-            d.lineTo((i16)(cx + ox), (i16)(cy + oy));
+            d.lineTo((i32)(cx + ox), (i32)(cy + oy));
             }
         d.close();
         UXPainter.fillShape(g, d, colour);
@@ -920,7 +920,7 @@ class UXPainter
                 }
             i32 x = cx + ((i32)e.x - cx) * num / den;
             i32 y = cy + ((i32)e.y - cy) * num / den;
-            out.add(e.type, (i16)x, (i16)y);
+            out.add(e.type, (i32)x, (i32)y);
             }
         return out;
         }

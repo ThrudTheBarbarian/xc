@@ -58,10 +58,10 @@ class MailRow : UXView
         g.fillRectRGB(b, (i32)255, (i32)255, (i32)255);
         if (unread)
             {
-            g.fillRectRGB(UXGeom.make((i16)6, (i16)10, (i16)8, (i16)8), (i32)0, (i32)122, (i32)255);
+            g.fillRectRGB(UXGeom.make((i32)6, (i32)10, (i32)8, (i32)8), (i32)0, (i32)122, (i32)255);
             }
-        g.drawTextFontRGBA(sender, (i16)22, (i16)4, (u8*)0, (i32)14, (i32)UXWEIGHT_BOLD, false, (i32)0, (i32)0, (i32)0, (i32)255);
-        g.drawTextFontRGBA(subject, (i16)22, (i16)24, (u8*)0, (i32)12, (i32)UXWEIGHT_NORMAL, false, (i32)90, (i32)90, (i32)90, (i32)255);
+        g.drawTextFontRGBA(sender, (i32)22, (i32)4, (u8*)0, (i32)14, (i32)UXWEIGHT_BOLD, false, (i32)0, (i32)0, (i32)0, (i32)255);
+        g.drawTextFontRGBA(subject, (i32)22, (i32)24, (u8*)0, (i32)12, (i32)UXWEIGHT_NORMAL, false, (i32)90, (i32)90, (i32)90, (i32)255);
         }
     }
 
@@ -76,9 +76,9 @@ class Inbox : Object<UXTableDataSource>
         {
         return (u8*)"plain";
         }
-    i16 heightOfRow(UXTableView* t, i32 row)
+    i32 heightOfRow(UXTableView* t, i32 row)
         {
-        return row == (i32)1 ? (i16)30 : (i16)48;
+        return row == (i32)1 ? (i32)30 : (i32)48;
         }
     UXView* viewForCell(UXTableView* t, i32 row, i32 col, UXView* reuse)
         {
@@ -201,20 +201,20 @@ void testBody(void)
     gTv = new UXTableView();
     UXView* content = new UXView();
     gWin = new UXWindow();
-    gWin.open((u8*)"Inbox", UXGeom.make((i16)0, (i16)0, (i16)sw, (i16)sh), content);
+    gWin.open((u8*)"Inbox", UXGeom.make((i32)0, (i32)0, (i32)sw, (i32)sh), content);
     app.addWindow(gWin);
-    content.addSubview(gTv, UXGeom.make((i16)0, (i16)60, (i16)sw, (i16)400));
-    gTv.addColumn((u8*)"", (i16)200);
-    gTv.addColumn((u8*)"", (i16)100);
-    gTv.addColumn((u8*)"", (i16)60);
+    content.addSubview(gTv, UXGeom.make((i32)0, (i32)60, (i32)sw, (i32)400));
+    gTv.addColumn((u8*)"", (i32)200);
+    gTv.addColumn((u8*)"", (i32)100);
+    gTv.addColumn((u8*)"", (i32)60);
     gTv.setShowsHeader(false);
     gTv.setDataSource(gIb);
     gTv.reloadData();
     gLamp = redSquare();
     gMarks = new Marks();
     gMt = new UXTableView();
-    content.addSubview(gMt, UXGeom.make((i16)0, (i16)470, (i16)300, (i16)100));
-    gMt.addColumn((u8*)"", (i16)300);
+    content.addSubview(gMt, UXGeom.make((i32)0, (i32)470, (i32)300, (i32)100));
+    gMt.addColumn((u8*)"", (i32)300);
     gMt.setShowsHeader(false);
     gMt.setDataSource(gMarks);
     gMt.reloadData();

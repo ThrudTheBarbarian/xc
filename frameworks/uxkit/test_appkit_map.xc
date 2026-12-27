@@ -75,8 +75,8 @@ bool like(u32 p, u32 want)
 UXEvent* ev(i32 x, i32 y)
     {
     UXEvent* e = new UXEvent();
-    e.x = (i16)x;
-    e.y = (i16)y;
+    e.x = (i32)x;
+    e.y = (i32)y;
     return e;
     }
 
@@ -93,10 +93,10 @@ void main(void)
     gApp = app;
     UXView* content = new UXView();
     UXWindow* win = new UXWindow();
-    win.open((u8*)"Map", UXGeom.make((i16)40, (i16)40, (i16)532, (i16)532), content);
+    win.open((u8*)"Map", UXGeom.make((i32)40, (i32)40, (i32)532, (i32)532), content);
     app.addWindow(win);
     UXMapView* mv = new UXMapView();
-    content.addSubview(mv, UXGeom.make((i16)10, (i16)10, (i16)512, (i16)512));
+    content.addSubview(mv, UXGeom.make((i32)10, (i32)10, (i32)512, (i32)512));
     Hears* h = new Hears();
     mv.delegate = (UXMapViewDelegate*)h;
     mv.map.source = (UXMapTileSource*)new Solid();

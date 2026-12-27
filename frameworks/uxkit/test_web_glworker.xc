@@ -74,11 +74,11 @@ void main(void)
     d.boot(&sw, &sh);
     UXView* canvas = new UXView();
     UXWindow* win = new UXWindow();
-    win.open((u8*)"gl", UXGeom.make((i16)0, (i16)0, (i16)240, (i16)160), canvas);
+    win.open((u8*)"gl", UXGeom.make((i32)0, (i32)0, (i32)240, (i32)160), canvas);
     MapView* map = new MapView();
-    canvas.addSubview(map, UXGeom.make((i16)0, (i16)0, (i16)240, (i16)160));
+    canvas.addSubview(map, UXGeom.make((i32)0, (i32)0, (i32)240, (i32)160));
     OverView* over = new OverView();
-    canvas.addSubview(over, UXGeom.make((i16)100, (i16)60, (i16)40, (i16)40)); // after the map: over it
+    canvas.addSubview(over, UXGeom.make((i32)100, (i32)60, (i32)40, (i32)40)); // after the map: over it
     win.displayAll();
     bool made = map.makeGL();
     Stdio.printf("gl made=%d kind=%d\n", made ? (i32)1 : (i32)0, map.glKind());

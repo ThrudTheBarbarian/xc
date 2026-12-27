@@ -21,15 +21,15 @@ class UXSegment : Object
     u8* label;
     i32 tag;
     bool selected;
-    i16 x;
-    i16 w;
+    i32 x;
+    i32 w;
     void init(void)
         {
         label = (u8*)"";
         tag = (i32)0;
         selected = false;
-        x = (i16)0;
-        w = (i16)0;
+        x = (i32)0;
+        w = (i32)0;
         }
     }
 
@@ -147,7 +147,7 @@ class UXSegment : Object
         return (i32)-1;
         }
 
-    void layout(i16 width)
+    void layout(i32 width)
         {
         i32 n = self.count();
         if (n == (i32)0)
@@ -158,16 +158,16 @@ class UXSegment : Object
         for (i32 i = (i32)0; i < n; i = i + (i32)1)
             {
             UXSegment* s = self.segAt(i);
-            s.x = (i16)(i * each);
-            s.w = (i16)(i == n - (i32)1 ? (i32)width - i * each : each); // last takes the remainder
+            s.x = (i32)(i * each);
+            s.w = (i32)(i == n - (i32)1 ? (i32)width - i * each : each); // last takes the remainder
             }
         }
-    i32 segmentAtLocalX(i16 lx)
+    i32 segmentAtLocalX(i32 lx)
         {
         for (i32 i = (i32)0; i < self.count(); i = i + (i32)1)
             {
             UXSegment* s = self.segAt(i);
-            if (lx >= s.x && lx < (i16)(s.x + s.w))
+            if (lx >= s.x && lx < (i32)(s.x + s.w))
                 {
                 return i;
                 }
@@ -204,8 +204,8 @@ class UXSegment : Object
             return;
             }
         UXRect abs = self.absoluteFrame();
-        self.layout((i16)abs.w);
-        i16 lx = (i16)((i32)e.x - abs.x);
+        self.layout((i32)abs.w);
+        i32 lx = (i32)((i32)e.x - abs.x);
         i32 idx = self.segmentAtLocalX(lx);
         if (idx >= (i32)0)
             {
@@ -219,25 +219,25 @@ class UXSegment : Object
         {
         UXRect b = self.bounds();
         self.layout(b.w);
-        i16 ty = (i16)((b.h - (i16)12) / (i16)2);
+        i32 ty = (i32)((b.h - (i32)12) / (i32)2);
         // No dedicated segmented slice in Aristo2, and a segmented control is ONE connected control (not a
         // row of separate buttons): draw a single button bezel across the whole width, hairline dividers
         // between the parts, and fill the picked part with the selection colour.  (GEM only; native
         // NSSegmentedControl / Win32 check-group toolbar elsewhere skip this drawRect.)
-        g.drawTheme((u8*)"button", UXGeom.make((i16)0, (i16)0, b.w, b.h));
+        g.drawTheme((u8*)"button", UXGeom.make((i32)0, (i32)0, b.w, b.h));
         for (i32 i = (i32)0; i < self.count(); i = i + (i32)1)
             {
             UXSegment* s = self.segAt(i);
             if (s.selected)
                 {
-                g.fillRect(UXGeom.make((i16)(s.x + (i16)1), (i16)3, (i16)(s.w - (i16)2), (i16)(b.h - (i16)6)), (i32)250);
+                g.fillRect(UXGeom.make((i32)(s.x + (i32)1), (i32)3, (i32)(s.w - (i32)2), (i32)(b.h - (i32)6)), (i32)250);
                 }
             // divider
             if (i > (i32)0)
                 {
-                g.fillRect(UXGeom.make(s.x, (i16)3, (i16)1, (i16)(b.h - (i16)6)), (i32)9);
+                g.fillRect(UXGeom.make(s.x, (i32)3, (i32)1, (i32)(b.h - (i32)6)), (i32)9);
                 }
-            g.drawText(s.label, (i16)(s.x + (i16)6), ty, (i32)1, (i32)0);
+            g.drawText(s.label, (i32)(s.x + (i32)6), ty, (i32)1, (i32)0);
             }
         }
     }

@@ -357,10 +357,10 @@ void testBody(void)
     UXParts.add((UXPartKind*)new SelFormKind());
     UXView* content = new UXView();
     gWin = new UXWindow();
-    gWin.open((u8*)"Doc", UXGeom.make((i16)0, (i16)0, (i16)sw, (i16)sh), content);
+    gWin.open((u8*)"Doc", UXGeom.make((i32)0, (i32)0, (i32)sw, (i32)sh), content);
     app.addWindow(gWin);
     gDv = new UXDocView();
-    content.addSubview(gDv, UXGeom.make((i16)10, (i16)60, (i16)340, (i16)100));
+    content.addSubview(gDv, UXGeom.make((i32)10, (i32)60, (i32)340, (i32)100));
     u8* html = (u8*)"<p>Dear Bob,</p><p>The figures follow.</p>"
                      "<img src=\"cid:n1.pic@x\" width=\"300\" height=\"120\" alt=\"Note\" data-e3-part=\"cid:n1@x\" data-e3-type=\"application/vnd.e3.note\">"
                      "<p>A part this app does not know:</p>"

@@ -90,8 +90,8 @@ void checks(void)
     ck((u8*)"a press on its part cut away does not reach it", ux_ios_test_hit(h, (i32)150, (i32)130) != (i32)gCut.index);
     UXEvent* pe = new UXEvent();
     pe.kind = (u8)UXEventMouseDown;
-    pe.x = (i16)150;
-    pe.y = (i16)130;
+    pe.x = (i32)150;
+    pe.y = (i32)130;
     gWin.dispatchMouse(pe); // ...and what the drawn content does with it: the toolkit's hit test too
     ck((u8*)"...nor does the toolkit give it to the button", gPresses.cut == (i32)0);
     ux_ios_test_control_clip(h, (i32)gGone.index, &x, &y, &w, &hh);
@@ -114,48 +114,48 @@ void testBody(void)
     gApp = app;
     UXView* content = new UXView();
     gWin = new UXWindow();
-    gWin.open((u8*)"views", UXGeom.make((i16)0, (i16)0, (i16)sw, (i16)sh), content);
+    gWin.open((u8*)"views", UXGeom.make((i32)0, (i32)0, (i32)sw, (i32)sh), content);
     app.addWindow(gWin);
 
     gQuiet = new UXButton();
     gQuiet.setTitle((u8*)"Not now");
     gQuiet.setQuiet(true);
-    content.addSubview(gQuiet, UXGeom.make((i16)20, (i16)60, (i16)120, (i16)36));
+    content.addSubview(gQuiet, UXGeom.make((i32)20, (i32)60, (i32)120, (i32)36));
     gPlain = new UXButton();
     gPlain.setTitle((u8*)"Go on");
-    content.addSubview(gPlain, UXGeom.make((i16)160, (i16)60, (i16)120, (i16)36));
+    content.addSubview(gPlain, UXGeom.make((i32)160, (i32)60, (i32)120, (i32)36));
 
     // a clipping panel 100 wide: one button half out of it, one wholly out
     UXView* panel = new UXView();
-    content.addSubview(panel, UXGeom.make((i16)20, (i16)110, (i16)100, (i16)40));
+    content.addSubview(panel, UXGeom.make((i32)20, (i32)110, (i32)100, (i32)40));
     gWin.tree.setClipsOf(panel.index, true);
     gCut = new UXButton();
     gCut.setTitle((u8*)"Half");
     gPresses = new Presses();
     gCut.setAction(&gPresses.onCut);
-    panel.addSubview(gCut, UXGeom.make((i16)50, (i16)6, (i16)100, (i16)28));
+    panel.addSubview(gCut, UXGeom.make((i32)50, (i32)6, (i32)100, (i32)28));
     gGone = new UXButton();
     gGone.setTitle((u8*)"Out");
-    panel.addSubview(gGone, UXGeom.make((i16)120, (i16)6, (i16)60, (i16)28));
+    panel.addSubview(gGone, UXGeom.make((i32)120, (i32)6, (i32)60, (i32)28));
 
     gOuter = new UXScrollView();
-    content.addSubview(gOuter, UXGeom.make((i16)20, (i16)170, (i16)280, (i16)200));
+    content.addSubview(gOuter, UXGeom.make((i32)20, (i32)170, (i32)280, (i32)200));
     UXView* page = new UXView();
-    gOuter.document().addSubview(page, UXGeom.make((i16)0, (i16)0, (i16)280, (i16)900));
+    gOuter.document().addSubview(page, UXGeom.make((i32)0, (i32)0, (i32)280, (i32)900));
     gTable = new UXTableView();
-    page.addSubview(gTable, UXGeom.make((i16)0, (i16)10, (i16)260, (i16)120));
-    gTable.addColumn((u8*)"Name", (i16)200);
+    page.addSubview(gTable, UXGeom.make((i32)0, (i32)10, (i32)260, (i32)120));
+    gTable.addColumn((u8*)"Name", (i32)200);
     gRows = new Rows();
     gTable.setDataSource(gRows);
     gTable.reloadData();
     gInner = new UXScrollView();
-    page.addSubview(gInner, UXGeom.make((i16)0, (i16)150, (i16)260, (i16)100));
+    page.addSubview(gInner, UXGeom.make((i32)0, (i32)150, (i32)260, (i32)100));
     UXView* innerPage = new UXView();
-    gInner.document().addSubview(innerPage, UXGeom.make((i16)0, (i16)0, (i16)260, (i16)300));
+    gInner.document().addSubview(innerPage, UXGeom.make((i32)0, (i32)0, (i32)260, (i32)300));
     gInner.setDocumentHeight((i32)300);
     gDeep = new UXButton();
     gDeep.setTitle((u8*)"Deep");
-    page.addSubview(gDeep, UXGeom.make((i16)20, (i16)700, (i16)100, (i16)28));
+    page.addSubview(gDeep, UXGeom.make((i32)20, (i32)700, (i32)100, (i32)28));
     gOuter.setDocumentHeight((i32)900);
 
     gWin.tree.finalise();

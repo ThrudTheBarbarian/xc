@@ -165,6 +165,6 @@ class UXMetrics : Object
         {
         i32 ff = gDriver.formFactorClass();
         i32 useW = w > (i32)0 ? w : UXMetrics.minWidthFor(kind, ff);
-        return UXGeom.make((i16)x, (i16)y, (i16)useW, (i16)UXMetrics.stdHeightFor(kind, ff));
+        return UXGeom.make((i32)x, (i32)y, (i32)useW, (i32)UXMetrics.stdHeightFor(kind, ff));
         }
     }

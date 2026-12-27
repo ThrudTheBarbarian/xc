@@ -52,10 +52,10 @@ class MailRow : UXView
         g.fillRectRGB(b, (i32)255, (i32)255, (i32)255);
         if (unread)
             {
-            g.fillRectRGB(UXGeom.make((i16)6, (i16)10, (i16)8, (i16)8), (i32)0, (i32)122, (i32)255);
+            g.fillRectRGB(UXGeom.make((i32)6, (i32)10, (i32)8, (i32)8), (i32)0, (i32)122, (i32)255);
             }
-        g.drawTextFontRGBA(sender, (i16)22, (i16)4, (u8*)0, (i32)14, (i32)UXWEIGHT_BOLD, false, (i32)0, (i32)0, (i32)0, (i32)255);
-        g.drawTextFontRGBA(subject, (i16)22, (i16)24, (u8*)0, (i32)12, (i32)UXWEIGHT_NORMAL, false, (i32)90, (i32)90, (i32)90, (i32)255);
+        g.drawTextFontRGBA(sender, (i32)22, (i32)4, (u8*)0, (i32)14, (i32)UXWEIGHT_BOLD, false, (i32)0, (i32)0, (i32)0, (i32)255);
+        g.drawTextFontRGBA(subject, (i32)22, (i32)24, (u8*)0, (i32)12, (i32)UXWEIGHT_NORMAL, false, (i32)90, (i32)90, (i32)90, (i32)255);
         }
     }
 
@@ -70,9 +70,9 @@ class Inbox : Object<UXTableDataSource>
         {
         return (u8*)"plain";
         }
-    i16 heightOfRow(UXTableView* t, i32 row)
+    i32 heightOfRow(UXTableView* t, i32 row)
         {
-        return row == (i32)1 ? (i16)30 : (i16)48;
+        return row == (i32)1 ? (i32)30 : (i32)48;
         }
     UXView* viewForCell(UXTableView* t, i32 row, i32 col, UXView* reuse)
         {
@@ -163,9 +163,9 @@ class Folders : Object<UXOutlineDataSource>
         {
         return (u8*)"x";
         }
-    i16 heightOfItem(UXOutlineView* o, Object* item)
+    i32 heightOfItem(UXOutlineView* o, Object* item)
         {
-        return item == root ? (i16)24 : (i16)40;
+        return item == root ? (i32)24 : (i32)40;
         }
     }
 
@@ -183,9 +183,9 @@ void main(void)
     Inbox* ib = new Inbox();
     UXTableView* tv = new UXTableView();
     UXWindow* win = new UXWindow();
-    win.open((u8*)"Inbox", UXGeom.make((i16)40, (i16)40, (i16)320, (i16)200), tv);
-    tv.addColumn((u8*)"", (i16)200);
-    tv.addColumn((u8*)"", (i16)120);
+    win.open((u8*)"Inbox", UXGeom.make((i32)40, (i32)40, (i32)320, (i32)200), tv);
+    tv.addColumn((u8*)"", (i32)200);
+    tv.addColumn((u8*)"", (i32)120);
     tv.setShowsHeader(false);
     tv.setDataSource(ib);
     tv.reloadData();
@@ -196,10 +196,10 @@ void main(void)
     ck(tv.rowAtContentY((i32)47) == (i32)0 && tv.rowAtContentY((i32)48) == (i32)1 && tv.rowAtContentY((i32)100) == (i32)2,
        "the row under a point follows the heights");
     UXTableRow* r1 = (UXTableRow* ?)tv.rows.get((u32)1);
-    ck(r1.frame().y == (i16)48 && r1.frame().h == (i16)30, "row 1's view sits at 48, 30 tall");
+    ck(r1.frame().y == (i32)48 && r1.frame().h == (i32)30, "row 1's view sits at 48, 30 tall");
     UXTableCell* c0 = (UXTableCell* ?)r1.subviews.get((u32)0);
     UXTableCell* c1 = (UXTableCell* ?)r1.subviews.get((u32)1);
-    ck(c0.custom != (UXView*)0 && c0.custom.frame().h == (i16)30, "column 0 holds the data source's view, filling the cell");
+    ck(c0.custom != (UXView*)0 && c0.custom.frame().h == (i32)30, "column 0 holds the data source's view, filling the cell");
     ck(c1.custom == (UXView*)0 && c1.rich != (AttributedString*)0, "column 1 holds the styled text");
     ck(ib.views == (i32)3, "one view per row was made");
     MailRow* keep = (MailRow* ?)c0.custom;
@@ -232,8 +232,8 @@ void main(void)
     Folders* fd = new Folders();
     UXOutlineView* ov = new UXOutlineView();
     UXWindow* w2 = new UXWindow();
-    w2.open((u8*)"Folders", UXGeom.make((i16)40, (i16)260, (i16)200, (i16)160), ov);
-    ov.addColumn((u8*)"", (i16)200);
+    w2.open((u8*)"Folders", UXGeom.make((i32)40, (i32)260, (i32)200, (i32)160), ov);
+    ov.addColumn((u8*)"", (i32)200);
     ov.setOutlineSource(fd);
     ov.setExpanded(fd.root, true);
     ov.reloadData();
@@ -244,8 +244,8 @@ void main(void)
     Marks* mk = new Marks();
     UXTableView* mt = new UXTableView();
     UXWindow* w3 = new UXWindow();
-    w3.open((u8*)"Marks", UXGeom.make((i16)40, (i16)300, (i16)320, (i16)120), mt);
-    mt.addColumn((u8*)"", (i16)300);
+    w3.open((u8*)"Marks", UXGeom.make((i32)40, (i32)300, (i32)320, (i32)120), mt);
+    mt.addColumn((u8*)"", (i32)300);
     mt.setShowsHeader(false);
     mt.setDataSource(mk);
     mt.reloadData();

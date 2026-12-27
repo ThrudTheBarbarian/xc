@@ -28,11 +28,11 @@ void check(u8* what, i32 got, i32 want)
     {
     if (got == want)
         {
-        Stdio.printf("  ok   %s = %d\n", what, (i16)got);
+        Stdio.printf("  ok   %s = %d\n", what, (i32)got);
         }
     else
         {
-        Stdio.printf("  FAIL %s = %d (want %d)\n", what, (i16)got, (i16)want);
+        Stdio.printf("  FAIL %s = %d (want %d)\n", what, (i32)got, (i32)want);
         gFails = gFails + (i32)1;
         }
     }
@@ -121,10 +121,10 @@ class Controller : Object<UXApplicationDelegate>
         out = new UXOutlineView();
         win = new UXWindow();
         a.addWindow(win);
-        win.open("Outline", UXGeom.make((i16)4, (i16)4, (i16)180, (i16)100), out);
+        win.open("Outline", UXGeom.make((i32)4, (i32)4, (i32)180, (i32)100), out);
 
-        out.setRowHeight((i16)16);
-        out.addColumn("Name", (i16)140);
+        out.setRowHeight((i32)16);
+        out.addColumn("Name", (i32)140);
         out.setOutlineSource(model);
 
         // ---- 1. collapsed: only the top level ------------------------------
@@ -166,7 +166,7 @@ class Controller : Object<UXApplicationDelegate>
             }
         i32 after = (i32)win.tree.length();
         Stdio.printf("20 expand/collapse cycles: the tree went from %d objects to %d\n",
-                     (i16)before, (i16)after);
+                     (i32)before, (i32)after);
         check("the row objects are REUSED, not rebuilt", after, before);
         check("...and the row list is back where it started", out.rowCount(), (i32)4);
 
@@ -174,7 +174,7 @@ class Controller : Object<UXApplicationDelegate>
         // both honour, so it is neither drawn nor clickable.
         i32 maxRows = (i32)out.builtRows;
         Stdio.printf("%d row objects exist; %d are in use, the rest are OF_HIDETREE\n",
-                     (i16)maxRows, (i16)out.rowCount());
+                     (i32)maxRows, (i32)out.rowCount());
         check("the pool grew to the DEEPEST list ever shown", maxRows, (i32)6);
 
         // ---- 6. it is still a table -----------------------------------------
@@ -198,7 +198,7 @@ class Controller : Object<UXApplicationDelegate>
             }
         else
             {
-            Stdio.printf("FAIL: %d check(s)\n", (i16)gFails);
+            Stdio.printf("FAIL: %d check(s)\n", (i32)gFails);
             }
         a.stop();
         return (i32)0;

@@ -74,7 +74,7 @@ void main(void)
     gApp = app;
     gTheApp = app;
     UXWindow* win = new UXWindow();
-    win.open((u8*)"Worker", UXGeom.make((i16)0, (i16)0, (i16)240, (i16)140), new UXView());
+    win.open((u8*)"Worker", UXGeom.make((i32)0, (i32)0, (i32)240, (i32)140), new UXView());
     app.addWindow(win);
     Ctl* c = new Ctl();
     UXMenuBar* bar = new UXMenuBar();
@@ -95,7 +95,7 @@ void main(void)
 
     // a text field with the keyboard: the page puts a real <input> over it
     UXTextField* field = new UXTextField();
-    win.contentView.addSubview(field, UXGeom.make((i16)10, (i16)40, (i16)200, (i16)24));
+    win.contentView.addSubview(field, UXGeom.make((i32)10, (i32)40, (i32)200, (i32)24));
     field.setOnChange(&onFieldChange);
     field.setOnSubmit(&onFieldSubmit);
     win.tree.finalise();

@@ -50,7 +50,7 @@ class Starter : Object<UXApplicationDelegate>
     i32 applicationDidStart(UXApplication* app)
         {
         gMain = new UXWindow();
-        gMain.open((u8*)"Mail", UXGeom.make((i16)60, (i16)60, (i16)600, (i16)400), new UXView());
+        gMain.open((u8*)"Mail", UXGeom.make((i32)60, (i32)60, (i32)600, (i32)400), new UXView());
         app.addWindow(gMain);
         gMain.displayAll();
         gSheet = new UXWindow();

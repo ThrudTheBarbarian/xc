@@ -28,7 +28,7 @@ void main(void)
     app.setDriver((UXViewDriver*)d);
     gApp = app;
     UXWindow* w = new UXWindow();
-    w.open((u8*)"Frame", UXGeom.make((i16)40, (i16)40, (i16)240, (i16)120), new UXView());
+    w.open((u8*)"Frame", UXGeom.make((i32)40, (i32)40, (i32)240, (i32)120), new UXView());
     app.addWindow(w);
     w.displayAll();
     i32 h = w.handle;
@@ -46,7 +46,7 @@ void main(void)
     app.setAppearance((i32)2);
     ck(ux_w32_test_dark_frame(h) == (i32)1, "setAppearance(2): the frame is dark");
     UXWindow* w2 = new UXWindow();
-    w2.open((u8*)"Second", UXGeom.make((i16)80, (i16)80, (i16)200, (i16)100), new UXView());
+    w2.open((u8*)"Second", UXGeom.make((i32)80, (i32)80, (i32)200, (i32)100), new UXView());
     app.addWindow(w2);
     w2.displayAll();
     ck(ux_w32_test_dark_frame(w2.handle) == (i32)1, "a window opened while the app is dark opens dark");

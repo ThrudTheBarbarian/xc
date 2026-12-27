@@ -30,10 +30,10 @@ class Watch : Object
         visible = v != (Number*)0 && v.asBool();
         }
     }
-UXWindow* open(UXApplication* app, u8* title, i32 x)
+UXWindow* openWin(UXApplication* app, u8* title, i32 x)
     {
     UXWindow* w = new UXWindow();
-    w.open(title, UXGeom.make((i16)x, (i16)40, (i16)200, (i16)120), new UXView());
+    w.open(title, UXGeom.make((i32)x, (i32)40, (i32)200, (i32)120), new UXView());
     app.addWindow(w);
     w.displayAll();
     return w;
@@ -58,9 +58,9 @@ void main(void)
     gApp = app;
     d.attachApp(app);
     app.running = true;
-    UXWindow* mainW = open(app, (u8*)"Inbox", (i32)40);
-    UXWindow* compose = open(app, (u8*)"New Message", (i32)300);
-    UXWindow* trust = open(app, (u8*)"Trust", (i32)560);
+    UXWindow* mainW = openWin(app, (u8*)"Inbox", (i32)40);
+    UXWindow* compose = openWin(app, (u8*)"New Message", (i32)300);
+    UXWindow* trust = openWin(app, (u8*)"Trust", (i32)560);
     ck(closeBox(compose), "the close box goes to the toolkit, not AppKit");
     ck(!compose.isOpen() && mainW.isOpen() && trust.isOpen(), "...which closes that window and no other");
     ck(app.isRunning(), "...and the app goes on (it quit on any close)");
@@ -72,7 +72,7 @@ void main(void)
     // a Mac app that stays with no window open, until Quit
     app.running = true;
     app.setQuitsWhenLastWindowCloses(false);
-    UXWindow* again = open(app, (u8*)"Inbox", (i32)40);
+    UXWindow* again = openWin(app, (u8*)"Inbox", (i32)40);
     closeBox(again);
     ck(!again.isOpen() && app.isRunning(), "setQuitsWhenLastWindowCloses(false): the last window closes, the app goes on");
     // the Dock icon clicked: the app hears it, and shows its window again

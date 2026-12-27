@@ -23,7 +23,7 @@ class Controller : Object<UXApplicationDelegate>
         UXView* content = new UXView();
         UXWindow* win = new UXWindow();
         a.addWindow(win);
-        win.open((u8*)"web alert", UXGeom.make((i16)0, (i16)0, (i16)320, (i16)200), content);
+        win.open((u8*)"web alert", UXGeom.make((i32)0, (i32)0, (i32)320, (i32)200), content);
         win.tree.finalise();
         win.displayAll();
 

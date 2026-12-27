@@ -13,8 +13,8 @@ description: "One line segment of a flattened path, the form that containment te
 
 ```c
 class UXEdge : Object {
-    i16 x0; i16 y0;
-    i16 x1; i16 y1;
+    i32 x0; i32 y0;
+    i32 x1; i32 y1;
 }
 ```
 
@@ -69,7 +69,7 @@ that purpose; nothing in the toolkit reads it.
 ### x0 / y0
 
 ```c
-i16 x0; i16 y0
+i32 x0; i32 y0
 ```
 
 The start point.
@@ -77,7 +77,7 @@ The start point.
 ### x1 / y1
 
 ```c
-i16 x1; i16 y1
+i32 x1; i32 y1
 ```
 
 The end point.

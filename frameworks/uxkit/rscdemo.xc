@@ -32,7 +32,7 @@ class Controller : Object<UXApplicationDelegate>
             a.stop();
             return (i32)1;
             }
-        Stdio.printf("loaded tree 0 from desktop.rsc: %d objects\n", (i16)vt.length());
+        Stdio.printf("loaded tree 0 from desktop.rsc: %d objects\n", (i32)vt.length());
 
         // What did the resource actually give us?
         u16 buttons = (u16)0;
@@ -45,12 +45,12 @@ class Controller : Object<UXApplicationDelegate>
                 }
             }
         Stdio.printf("  of which %d are G_BUTTONs — GEM themes every one of them\n",
-                     (i16)buttons);
+                     (i32)buttons);
 
         win = new UXWindow();
         a.addWindow(win);
         win.openWithTree("From Rocks",
-                         UXGeom.make((i16)4, (i16)4, (i16)(sw - (i32)8), (i16)(sh - (i32)8)),
+                         UXGeom.make((i32)4, (i32)4, (i32)(sw - (i32)8), (i32)(sh - (i32)8)),
                          vt);
 
         // Wire behaviour onto a control the RESOURCE created.  The view already
@@ -68,7 +68,7 @@ class Controller : Object<UXApplicationDelegate>
                 continue;
                 }
             b.setAction(&self.onButton); // bound method
-            Stdio.printf("  wired a button at object %d\n", (i16)i);
+            Stdio.printf("  wired a button at object %d\n", (i32)i);
             }
 
         // Click the first button, through the real path: objc_find -> view ->
@@ -83,8 +83,8 @@ class Controller : Object<UXApplicationDelegate>
             UXRect r = v.absoluteFrame();
             UXEvent* e = new UXEvent();
             e.kind = (u8)UXEventMouseDown;
-            e.x = (i16)(r.x + r.w / (i16)2);
-            e.y = (i16)(r.y + r.h / (i16)2);
+            e.x = (i32)(r.x + r.w / (i32)2);
+            e.y = (i32)(r.y + r.h / (i32)2);
             Stdio.printf("clicking the button at %d,%d\n", e.x, e.y);
             win.dispatchMouse(e);
             break;
@@ -98,7 +98,7 @@ class Controller : Object<UXApplicationDelegate>
         else
             {
             Stdio.printf("FAIL: objects=%d buttons=%d fired=%d\n",
-                         (i16)vt.length(), (i16)buttons, (i16)fired);
+                         (i32)vt.length(), (i32)buttons, (i32)fired);
             }
         a.stop();
         return (i32)0;

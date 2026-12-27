@@ -61,21 +61,21 @@ void testBody(void)
     gApp = app;
     UXView* root = new UXView();
     gWin = new UXWindow();
-    gWin.open((u8*)"bridge", UXGeom.make((i16)0, (i16)0, (i16)sw, (i16)sh), root);
+    gWin.open((u8*)"bridge", UXGeom.make((i32)0, (i32)0, (i32)sw, (i32)sh), root);
     app.addWindow(gWin);
     gPw = new UXLabel();
     gPw.setText((u8*)"x9-Bridge-Password");
-    root.addSubview(gPw, UXGeom.make((i16)20, (i16)100, (i16)300, (i16)24));
+    root.addSubview(gPw, UXGeom.make((i32)20, (i32)100, (i32)300, (i32)24));
     gField = new UXTextField();
     gField.setText((u8*)"imap.example.com");
-    root.addSubview(gField, UXGeom.make((i16)20, (i16)140, (i16)300, (i16)36));
+    root.addSubview(gField, UXGeom.make((i32)20, (i32)140, (i32)300, (i32)36));
     gEarly = new UXLabel();
     gEarly.setText((u8*)"early");
     gEarly.setSelectable(true);
-    root.addSubview(gEarly, UXGeom.make((i16)20, (i16)200, (i16)300, (i16)24));
+    root.addSubview(gEarly, UXGeom.make((i32)20, (i32)200, (i32)300, (i32)24));
     gEarlyField = new UXTextField();
     gEarlyField.setEditable(false);
-    root.addSubview(gEarlyField, UXGeom.make((i16)20, (i16)240, (i16)300, (i16)36));
+    root.addSubview(gEarlyField, UXGeom.make((i32)20, (i32)240, (i32)300, (i32)36));
     gWin.displayAll();
     ux_ios_test_call_later((pointer)&checks, (i32)600);
     }

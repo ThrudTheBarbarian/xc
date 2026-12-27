@@ -47,10 +47,10 @@ void main(void)
     gApp = app;
     UXView* c = new UXView();
     UXWindow* w = new UXWindow();
-    w.open((u8*)"Popup", UXGeom.make((i16)40, (i16)40, (i16)300, (i16)120), c);
+    w.open((u8*)"Popup", UXGeom.make((i32)40, (i32)40, (i32)300, (i32)120), c);
     app.addWindow(w);
     UXPopUpButton* p = new UXPopUpButton();
-    c.addSubview(p, UXGeom.make((i16)20, (i16)20, (i16)200, (i16)26));
+    c.addSubview(p, UXGeom.make((i32)20, (i32)20, (i32)200, (i32)26));
     w.displayAll(); // shown with no items
     i32 h = w.handle;
     Stdio.printf("  (at first: %d native items)\n", ux_ak_popup_item_count(h, (i32)p.index));

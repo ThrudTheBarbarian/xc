@@ -63,7 +63,7 @@ void main(void)
     app.setDriver((UXViewDriver*)d);
     gApp = app;
     UXWindow* win = new UXWindow();
-    win.open((u8*)"panels", UXGeom.make((i16)0, (i16)0, (i16)320, (i16)200), new UXView());
+    win.open((u8*)"panels", UXGeom.make((i32)0, (i32)0, (i32)320, (i32)200), new UXView());
     app.addWindow(win);
     ck((u8*)"GTK has all four native panels", d.hasNativeFileOpen() && d.hasNativeFileSave() && d.hasNativeColorPicker() && d.hasNativeFontPicker());
 

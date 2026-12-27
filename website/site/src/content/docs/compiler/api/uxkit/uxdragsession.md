@@ -194,7 +194,7 @@ if there is no pasteboard.
 ### setHotSpot
 
 ```c
-void setHotSpot(i16 x, i16 y)
+void setHotSpot(i32 x, i32 y)
 ```
 
 Where the pointer sits **within** the dragged image. A drag that began 12 pixels
@@ -209,7 +209,7 @@ Object*        source;      // who started it
 UXPasteboard*  pasteboard;  // what is being carried
 i32            allowedOps;  // the bitmask the source permits
 i32            operation;   // the last negotiated op, masked
-i16 hotX; i16 hotY;
+i32 hotX; i32 hotY;
 Array<String>* types;       // what the drag offers
 UXDragSource*  provider;    // where the data comes from on the drop (0: the pasteboard as given)
 i32 windowX; i32 windowY;   // the pointer in the window's content, as it shows on screen

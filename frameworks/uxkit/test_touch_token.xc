@@ -192,7 +192,7 @@ void testBody(void)
         }
     UXView* content = new UXView();
     UXWindow* win = new UXWindow();
-    win.open((u8*)"tokens", UXGeom.make((i16)0, (i16)0, (i16)sw, (i16)sh), content);
+    win.open((u8*)"tokens", UXGeom.make((i32)0, (i32)0, (i32)sw, (i32)sh), content);
     UXApplication* app = new UXApplication();
     app.running = true;
     gApp = app;
@@ -201,7 +201,7 @@ void testBody(void)
     RunLoop.main().setWakeHook(block void(void) { gDriver.wakeForPosted(); }, true);
     app.addWindow(win);
     UXTokenField* to = new UXTokenField();
-    content.addSubview(to, UXGeom.make((i16)20, (i16)80, (i16)330, (i16)80));
+    content.addSubview(to, UXGeom.make((i32)20, (i32)80, (i32)330, (i32)80));
     gActs = new Acts();
     gTo = to;
     to.setDelegate(gActs);

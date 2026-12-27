@@ -170,16 +170,16 @@ class UXComboItem : Object
         UXRect b = self.bounds();
         // a bordered field face; the drop-down affordance is a chevron in a
         // face-grey box at the right end (the popup's look, with an editable field)
-        g.fillRect(UXGeom.make((i16)0, (i16)0, b.w, b.h), (i32)0);
-        g.fillRect(UXGeom.make((i16)0, (i16)0, b.w, (i16)1), (i32)9);
-        g.fillRect(UXGeom.make((i16)0, (i16)(b.h - (i16)1), b.w, (i16)1), (i32)9);
-        g.fillRect(UXGeom.make((i16)0, (i16)0, (i16)1, b.h), (i32)9);
-        g.fillRect(UXGeom.make((i16)(b.w - (i16)1), (i16)0, (i16)1, b.h), (i32)9);
-        g.drawText(textVal, (i16)4, (i16)((b.h - (i16)12) / (i16)2), (i32)1, (i32)0);
-        i16 axx = (i16)(b.w - (i16)16);
-        g.fillRect(UXGeom.make(axx, (i16)1, (i16)15, (i16)(b.h - (i16)2)), (i32)8);
-        g.fillTriangle((i16)(axx + (i16)7), (i16)(b.h / (i16)2 + (i16)3),
-                       (i16)(axx + (i16)3), (i16)(b.h / (i16)2 - (i16)2),
-                       (i16)(axx + (i16)11), (i16)(b.h / (i16)2 - (i16)2), (i32)1);
+        g.fillRect(UXGeom.make((i32)0, (i32)0, b.w, b.h), (i32)0);
+        g.fillRect(UXGeom.make((i32)0, (i32)0, b.w, (i32)1), (i32)9);
+        g.fillRect(UXGeom.make((i32)0, (i32)(b.h - (i32)1), b.w, (i32)1), (i32)9);
+        g.fillRect(UXGeom.make((i32)0, (i32)0, (i32)1, b.h), (i32)9);
+        g.fillRect(UXGeom.make((i32)(b.w - (i32)1), (i32)0, (i32)1, b.h), (i32)9);
+        g.drawText(textVal, (i32)4, (i32)((b.h - (i32)12) / (i32)2), (i32)1, (i32)0);
+        i32 axx = (i32)(b.w - (i32)16);
+        g.fillRect(UXGeom.make(axx, (i32)1, (i32)15, (i32)(b.h - (i32)2)), (i32)8);
+        g.fillTriangle((i32)(axx + (i32)7), (i32)(b.h / (i32)2 + (i32)3),
+                       (i32)(axx + (i32)3), (i32)(b.h / (i32)2 - (i32)2),
+                       (i32)(axx + (i32)11), (i32)(b.h / (i32)2 - (i32)2), (i32)1);
         }
     }

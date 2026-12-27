@@ -22,11 +22,11 @@ void check(u8* what, i32 got, i32 want)
     {
     if (got == want)
         {
-        Stdio.printf("  ok   %s = %d\n", what, (i16)got);
+        Stdio.printf("  ok   %s = %d\n", what, (i32)got);
         }
     else
         {
-        Stdio.printf("  FAIL %s = %d (want %d)\n", what, (i16)got, (i16)want);
+        Stdio.printf("  FAIL %s = %d (want %d)\n", what, (i32)got, (i32)want);
         gFails = gFails + (i32)1;
         }
     }
@@ -59,7 +59,7 @@ void main(void)
 
     UXView* content = new UXView();
     UXWindow* win = new UXWindow();
-    win.open((u8*)"remove", UXGeom.make((i16)0, (i16)0, (i16)300, (i16)200), content);
+    win.open((u8*)"remove", UXGeom.make((i32)0, (i32)0, (i32)300, (i32)200), content);
 
     UXButton* a = new UXButton();
     a.setTitle((u8*)"A");
@@ -67,9 +67,9 @@ void main(void)
     b.setTitle((u8*)"B");
     UXButton* c = new UXButton();
     c.setTitle((u8*)"C");
-    content.addSubview(a, UXGeom.make((i16)10, (i16)10, (i16)60, (i16)20));
-    content.addSubview(b, UXGeom.make((i16)10, (i16)40, (i16)60, (i16)20));
-    content.addSubview(c, UXGeom.make((i16)10, (i16)70, (i16)60, (i16)20));
+    content.addSubview(a, UXGeom.make((i32)10, (i32)10, (i32)60, (i32)20));
+    content.addSubview(b, UXGeom.make((i32)10, (i32)40, (i32)60, (i32)20));
+    content.addSubview(c, UXGeom.make((i32)10, (i32)70, (i32)60, (i32)20));
     check("three subviews", (i32)content.subviews.count(), (i32)3);
 
     // THE BUG: this used to leave the count at 3.
@@ -95,12 +95,12 @@ void main(void)
     // The view is reusable afterwards — this is the swap an editor performs.
     UXButton* e = new UXButton();
     e.setTitle((u8*)"E");
-    content.addSubview(e, UXGeom.make((i16)10, (i16)10, (i16)60, (i16)20));
+    content.addSubview(e, UXGeom.make((i32)10, (i32)10, (i32)60, (i32)20));
     check("the emptied view accepts new children", (i32)content.subviews.count(), (i32)1);
 
     // And on an already-empty view it is simply harmless.
     UXView* empty = new UXView();
-    content.addSubview(empty, UXGeom.make((i16)100, (i16)10, (i16)40, (i16)40));
+    content.addSubview(empty, UXGeom.make((i32)100, (i32)10, (i32)40, (i32)40));
     empty.removeAllSubviews();
     check("removeAllSubviews on an empty view is a no-op", (i32)empty.subviews.count(), (i32)0);
 
@@ -111,10 +111,10 @@ void main(void)
     // Rebuilding a panel (an inspector re-rendering per selection) did it on
     // every click.
     UXView* host = new UXView();
-    content.addSubview(host, UXGeom.make((i16)200, (i16)150, (i16)180, (i16)100));
+    content.addSubview(host, UXGeom.make((i32)200, (i32)150, (i32)180, (i32)100));
     UXButton* gone = new UXButton();
     gone.setTitle((u8*)"gone");
-    host.addSubview(gone, UXGeom.make((i16)8, (i16)8, (i16)60, (i16)20));
+    host.addSubview(gone, UXGeom.make((i32)8, (i32)8, (i32)60, (i32)20));
     win.tree.finalise();
     win.displayAll();
     check("while attached it is visible",
@@ -140,6 +140,6 @@ void main(void)
         }
     else
         {
-        Stdio.printf("FAIL: %d check(s)\n", (i16)gFails);
+        Stdio.printf("FAIL: %d check(s)\n", (i32)gFails);
         }
     }

@@ -5,7 +5,7 @@
 // block-quote depth one level out and one level in.
 //
 //     UXFormatBar* bar = new UXFormatBar();
-//     content.addSubview(bar, UXGeom.make((i16)8, (i16)8, (i16)bar.preferredWidth(), (i16)UX_FMT_HEIGHT));
+//     content.addSubview(bar, UXGeom.make((i32)8, (i32)8, (i32)bar.preferredWidth(), (i32)UX_FMT_HEIGHT));
 //     bar.setTarget(textView);          // or bar.setDocument(docView): the block the user is in
 //     bar.delegate = (UXFormatBarDelegate*)self;   // asked for a link's address
 //
@@ -522,7 +522,7 @@ class UXFormatBar : UXView<UXDesignable>
             UXFormatButton* fb = (UXFormatButton* ?)buttons.get(i);
             if (fb.popup != (UXPopUpButton*)0 && fb.popup.superview == (UXView*)0)
                 {
-                self.addSubview(fb.popup, UXGeom.make((i16)fb.x, (i16)0, (i16)fb.w, (i16)h));
+                self.addSubview(fb.popup, UXGeom.make((i32)fb.x, (i32)0, (i32)fb.w, (i32)h));
                 }
             }
         }
@@ -1056,12 +1056,12 @@ class UXFormatBar : UXView<UXDesignable>
             i32 tw = gDriver != (UXViewDriver*)0 ? gDriver.textWidthStyled(fb.glyph, (u8*)"", size, bold, italic) : (i32)8;
             i32 tx = fb.x + (fb.w - tw) / (i32)2;
             i32 ty = ((i32)b.h - size) / (i32)2 - (i32)1;
-            g.drawTextFontRGBA(fb.glyph, (i16)tx, (i16)ty, (u8*)"", size, bold ? (i32)UXWEIGHT_BOLD : (i32)UXWEIGHT_NORMAL, italic,
+            g.drawTextFontRGBA(fb.glyph, (i32)tx, (i32)ty, (u8*)"", size, bold ? (i32)UXWEIGHT_BOLD : (i32)UXWEIGHT_NORMAL, italic,
                                (c >> (i32)16) & (i32)255, (c >> (i32)8) & (i32)255, c & (i32)255, (i32)255);
             if (fb.command == (i32)UX_FMT_CMD_UNDERLINE || fb.command == (i32)UX_FMT_CMD_STRIKE)
                 {
                 i32 ly = fb.command == (i32)UX_FMT_CMD_UNDERLINE ? ty + size + (i32)1 : ty + size / (i32)2 + (i32)1;
-                g.fillRectRGB(UXGeom.make((i16)tx, (i16)ly, (i16)tw, (i16)1), (c >> (i32)16) & (i32)255, (c >> (i32)8) & (i32)255, c & (i32)255);
+                g.fillRectRGB(UXGeom.make((i32)tx, (i32)ly, (i32)tw, (i32)1), (c >> (i32)16) & (i32)255, (c >> (i32)8) & (i32)255, c & (i32)255);
                 }
             }
         }
@@ -1094,7 +1094,7 @@ class UXFormatBar : UXView<UXDesignable>
                 {
                 x = x0 + (i32)14 - w;
                 }
-            g.fillRectRGB(UXGeom.make((i16)x, (i16)(y0 + k * (i32)4), (i16)w, (i16)2), r, gg, bl);
+            g.fillRectRGB(UXGeom.make((i32)x, (i32)(y0 + k * (i32)4), (i32)w, (i32)2), r, gg, bl);
             }
         if (indent)
             {
@@ -1103,7 +1103,7 @@ class UXFormatBar : UXView<UXDesignable>
             for (i32 k = (i32)0; k < (i32)3; k = k + (i32)1)
                 {
                 i32 ax = more ? x0 + k : x0 + (i32)2 - k;
-                g.fillRectRGB(UXGeom.make((i16)ax, (i16)(y0 + (i32)4 + k), (i16)1, (i16)(((i32)3 - k) * (i32)2 - (i32)1)), r, gg, bl);
+                g.fillRectRGB(UXGeom.make((i32)ax, (i32)(y0 + (i32)4 + k), (i32)1, (i32)(((i32)3 - k) * (i32)2 - (i32)1)), r, gg, bl);
                 }
             }
         }

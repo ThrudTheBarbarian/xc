@@ -104,7 +104,7 @@ How many rows the last reload found.
 ### addColumn
 
 ```c
-void addColumn(u8* title, i16 width)
+void addColumn(u8* title, i32 width)
 ```
 
 Appends a titled column of the given width. Call it before the first reload.
@@ -229,8 +229,8 @@ the table (the web, GEM).
 ```c
 i32  countRows(void)
 u8*  columnTitle(i32 c)
-i16  columnWidth(i32 c)
-i16  rowHeightValue(void)
+i32  columnWidth(i32 c)
+i32  rowHeightValue(void)
 ```
 
 The readers behind the setters. A driver uses them to build a native table from
@@ -377,7 +377,7 @@ it. `isRefreshing` is true from a pull or `beginRefreshing` until
 ### setRowHeight
 
 ```c
-void setRowHeight(i16 h)
+void setRowHeight(i32 h)
 ```
 
 The uniform row height. It is also the scroll view's natural line step.
@@ -385,7 +385,7 @@ The uniform row height. It is also the scroll view's natural line step.
 ### contentHeight
 
 ```c
-i16 contentHeight(void)
+i32 contentHeight(void)
 ```
 
 `rows × rowHeight`, the value passed to the scroll machinery.

@@ -89,13 +89,13 @@ void main(void)
     gApp = app;
     UXView* content = new UXView();
     UXWindow* win = new UXWindow();
-    win.open((u8*)"table", UXGeom.make((i16)0, (i16)0, (i16)320, (i16)200), content);
+    win.open((u8*)"table", UXGeom.make((i32)0, (i32)0, (i32)320, (i32)200), content);
     app.addWindow(win);
     TableRows* data = new TableRows();
     UXTableView* table = new UXTableView();
-    content.addSubview(table, UXGeom.make((i16)10, (i16)10, (i16)300, (i16)180));
-    table.addColumn((u8*)"Name", (i16)180);
-    table.addColumn((u8*)"Size", (i16)80);
+    content.addSubview(table, UXGeom.make((i32)10, (i32)10, (i32)300, (i32)180));
+    table.addColumn((u8*)"Name", (i32)180);
+    table.addColumn((u8*)"Size", (i32)80);
     table.setDataSource(data);
     table.setDelegate(data);
     table.reloadData();

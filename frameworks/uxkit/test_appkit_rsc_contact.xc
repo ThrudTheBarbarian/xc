@@ -89,7 +89,7 @@ void main(void)
     Data* b = UXRscWriter.write(c.doc);
     UXView* content = new UXView();
     UXWindow* win = new UXWindow();
-    win.open((u8*)"Security", UXGeom.make((i16)40, (i16)40, (i16)460, (i16)600), content);
+    win.open((u8*)"Security", UXGeom.make((i32)40, (i32)40, (i32)460, (i32)600), content);
     app.addWindow(win);
     UXRscInstance* ni = UXRsc.loadDocAs(UXRscReader.read(b.bytes(), (i32)b.length()), (i32)0, (i32)UXR_V_DESKTOP, (i32)UXR_V_ORIENT_NONE,
                                         (UXDesignable*)new Owner(), content);

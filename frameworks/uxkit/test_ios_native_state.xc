@@ -73,12 +73,12 @@ void testBody(void)
     // a window that held pop-ups, shown and closed first, so the next window reuses its handle
     UXView* c0 = new UXView();
     gOld = new UXWindow();
-    gOld.open((u8*)"Old", UXGeom.make((i16)0, (i16)0, (i16)gSw, (i16)gSh), c0);
+    gOld.open((u8*)"Old", UXGeom.make((i32)0, (i32)0, (i32)gSw, (i32)gSh), c0);
     app.addWindow(gOld);
     for (i32 k = (i32)0; k < (i32)6; k = k + (i32)1)
         {
         UXPopUpButton* p = new UXPopUpButton();
-        c0.addSubview(p, UXGeom.make((i16)20, (i16)(60 + k * 50), (i16)200, (i16)40));
+        c0.addSubview(p, UXGeom.make((i32)20, (i32)(60 + k * 50), (i32)200, (i32)40));
         fill(p);
         p.selectByTag((i32)0);
         }
@@ -94,24 +94,24 @@ void openSecond(void)
     UXView* c = new UXView();
     gWin = new UXWindow();
     gPopA = new UXPopUpButton();
-    c.addSubview(gPopA, UXGeom.make((i16)20, (i16)60, (i16)200, (i16)40));
+    c.addSubview(gPopA, UXGeom.make((i32)20, (i32)60, (i32)200, (i32)40));
     gPopB = new UXPopUpButton();
-    c.addSubview(gPopB, UXGeom.make((i16)20, (i16)110, (i16)200, (i16)40));
+    c.addSubview(gPopB, UXGeom.make((i32)20, (i32)110, (i32)200, (i32)40));
     gPopC = new UXPopUpButton();
-    c.addSubview(gPopC, UXGeom.make((i16)20, (i16)160, (i16)200, (i16)40));
+    c.addSubview(gPopC, UXGeom.make((i32)20, (i32)160, (i32)200, (i32)40));
     gField = new UXTextField();
-    c.addSubview(gField, UXGeom.make((i16)20, (i16)210, (i16)240, (i16)36));
+    c.addSubview(gField, UXGeom.make((i32)20, (i32)210, (i32)240, (i32)36));
     gSearch = new UXSearchField();
-    c.addSubview(gSearch, UXGeom.make((i16)20, (i16)260, (i16)240, (i16)36));
+    c.addSubview(gSearch, UXGeom.make((i32)20, (i32)260, (i32)240, (i32)36));
     gField2 = new UXTextField();
-    c.addSubview(gField2, UXGeom.make((i16)20, (i16)310, (i16)240, (i16)36));
+    c.addSubview(gField2, UXGeom.make((i32)20, (i32)310, (i32)240, (i32)36));
     fill(gPopA);
     gPopB.setHidden(true);
     gPopC.setHidden(true);
     fill(gPopC);
     gField.setPlaceholder((u8*)"Search Settings");
     gSearch.setPlaceholder((u8*)"Search Mail");
-    gWin.open((u8*)"Settings", UXGeom.make((i16)0, (i16)0, (i16)gSw, (i16)gSh), c);
+    gWin.open((u8*)"Settings", UXGeom.make((i32)0, (i32)0, (i32)gSw, (i32)gSh), c);
     gApp.addWindow(gWin);
     gWin.tree.finalise();
     gWin.displayAll();
@@ -208,7 +208,7 @@ void openRsc(void)
     gRsearch = (UXSearchField* ?)named(ni, (u8*)"searchField");
     gSort = (UXPopUpButton* ?)named(ni, (u8*)"sortBy");
     ck(gPick != (UXPopUpButton*)0 && gRsearch != (UXSearchField*)0, "the form has its picker and search field");
-    gRw.open((u8*)"Settings", UXGeom.make((i16)0, (i16)0, (i16)gSw, (i16)gSh), content);
+    gRw.open((u8*)"Settings", UXGeom.make((i32)0, (i32)0, (i32)gSw, (i32)gSh), content);
     gApp.addWindow(gRw);
     gRw.displayAll();
     Stdio.printf("  (rsc window handle %d; picker hidden %d)\n", gRw.handle, gPick.isHidden() ? 1 : 0);

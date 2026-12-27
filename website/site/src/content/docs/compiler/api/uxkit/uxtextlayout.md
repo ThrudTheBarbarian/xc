@@ -94,7 +94,7 @@ which line is last; a drawing seam cannot tell. For this reason
 ### wrap
 
 ```c
-static Array<Range>* wrap(u8* text, i16 width, i16 charWidth)
+static Array<Range>* wrap(u8* text, i32 width, i32 charWidth)
 ```
 
 Breaks to `width` pixels, assuming every character is `charWidth` wide.
@@ -102,7 +102,7 @@ Breaks to `width` pixels, assuming every character is `charWidth` wide.
 ### wrapFont
 
 ```c
-static Array<Range>* wrapFont(u8* text, i16 width, i32 size)
+static Array<Range>* wrapFont(u8* text, i32 width, i32 size)
 ```
 
 The same, measuring with the driver's real glyph metrics at point `size`.
@@ -110,7 +110,7 @@ The same, measuring with the driver's real glyph metrics at point `size`.
 ### wrapAttr
 
 ```c
-static Array<Range>* wrapAttr(AttributedString* as, i16 width, i32 baseSize)
+static Array<Range>* wrapAttr(AttributedString* as, i32 width, i32 baseSize)
 ```
 
 Wraps rich text, measuring **each run in its own font**. A bold word inside a
@@ -120,7 +120,7 @@ expects.
 ### lineCount
 
 ```c
-static i32 lineCount(u8* text, i16 width, i16 charWidth)
+static i32 lineCount(u8* text, i32 width, i32 charWidth)
 ```
 
 How many lines the text wraps to, without building the array. Use it to size a
@@ -129,7 +129,7 @@ view before laying it out.
 ### layoutLine
 
 ```c
-static Array<UXTextRun>* layoutLine(u8* text, Range* ln, i16 measure,
+static Array<UXTextRun>* layoutLine(u8* text, Range* ln, i32 measure,
                                     i32 size, i32 align, bool isLast)
 ```
 
@@ -165,7 +165,7 @@ The pixel width of a character span.
 ### charsThatFit
 
 ```c
-static i32 charsThatFit(u8* text, i32 start, i32 end, i32 size, i16 width)
+static i32 charsThatFit(u8* text, i32 start, i32 end, i32 size, i32 width)
 ```
 
 How many characters of a span fit in `width`. Both the hard mid-word break and

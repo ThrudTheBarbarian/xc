@@ -44,26 +44,26 @@ class Counted : UXView
         UXView* content = new UXView();
         win = new UXWindow();
         a.addWindow(win);
-        win.open("dirty", UXGeom.make((i16)2, (i16)2, (i16)(sw - (i32)4), (i16)(sh - (i32)4)), content);
+        win.open("dirty", UXGeom.make((i32)2, (i32)2, (i32)(sw - (i32)4), (i32)(sh - (i32)4)), content);
 
         top = new Counted();
         top.tag = (i32)0;
         bottom = new Counted();
         bottom.tag = (i32)1;
-        content.addSubview(top, UXGeom.make((i16)5, (i16)5, (i16)40, (i16)20));
-        content.addSubview(bottom, UXGeom.make((i16)5, (i16)60, (i16)40, (i16)20));
+        content.addSubview(top, UXGeom.make((i32)5, (i32)5, (i32)40, (i32)20));
+        content.addSubview(bottom, UXGeom.make((i32)5, (i32)60, (i32)40, (i32)20));
         win.tree.finalise();
         win.displayAll(); // first paint: BOTH must draw
 
         u16 t0 = top.draws;
         u16 b0 = bottom.draws;
         Stdio.printf("after full repaint : top=%d bottom=%d (both should have drawn)\n",
-                     (i16)t0, (i16)b0);
+                     (i32)t0, (i32)b0);
 
         // ---- now mark ONLY the top view dirty --------------------------------
         UXRect af = top.absoluteFrame();
         Stdio.printf("top.absoluteFrame() = %d,%d %dx%d  (index=%d)\n",
-                     af.x, af.y, af.w, af.h, (i16)top.index);
+                     af.x, af.y, af.w, af.h, (i32)top.index);
         top.setNeedsDisplay();
         UXRect d = win.tree.dirty;
         Stdio.printf("dirty rect = %d,%d %dx%d   (top's frame, NOT the window)\n",
@@ -73,10 +73,10 @@ class Counted : UXView
         u16 t1 = top.draws;
         u16 b1 = bottom.draws;
         Stdio.printf("after 1 view dirty : top=%d (+%d) bottom=%d (+%d)\n",
-                     (i16)t1, (i16)(t1 - t0), (i16)b1, (i16)(b1 - b0));
+                     (i32)t1, (i32)(t1 - t0), (i32)b1, (i32)(b1 - b0));
 
         bool onlyTop = (t1 > t0) && (b1 == b0);
-        bool tight = d.w < (i16)(sw / (i32)2) && d.h < (i16)(sh / (i32)2);
+        bool tight = d.w < (i32)(sw / (i32)2) && d.h < (i32)(sh / (i32)2);
 
         if (onlyTop && tight)
             {
@@ -86,7 +86,7 @@ class Counted : UXView
             }
         else
             {
-            Stdio.printf("FAIL: onlyTop=%d tight=%d\n", (i16)(onlyTop ? 1 : 0), (i16)(tight ? 1 : 0));
+            Stdio.printf("FAIL: onlyTop=%d tight=%d\n", (i32)(onlyTop ? 1 : 0), (i32)(tight ? 1 : 0));
             }
         a.stop();
         return (i32)0;

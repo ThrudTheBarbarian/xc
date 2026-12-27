@@ -39,7 +39,7 @@ class Canvas : UXView
         }
     void drawRect(UXGraphics* g, UXRect dirty)
         {
-        g.fillRect(UXGeom.make((i16)0, (i16)0, (i16)200, (i16)120), (i32)8);
+        g.fillRect(UXGeom.make((i32)0, (i32)0, (i32)200, (i32)120), (i32)8);
         }
     }
 
@@ -76,7 +76,7 @@ class Canvas : UXView
         app = a;
         UXWindow* win = new UXWindow();
         Canvas* canvas = new Canvas();
-        win.open((u8*)"shield", UXGeom.make((i16)60, (i16)60, (i16)200, (i16)120), canvas);
+        win.open((u8*)"shield", UXGeom.make((i32)60, (i32)60, (i32)200, (i32)120), canvas);
         app.addWindow(win);
 
         // A REAL native button, realized by the real backend -- the point of a
@@ -84,12 +84,12 @@ class Canvas : UXView
         UXButton* b = new UXButton();
         b.setTitle((u8*)"Quit");
         b.setAction(&self.onQuit);
-        canvas.addSubview(b, UXGeom.make((i16)20, (i16)40, (i16)80, (i16)26));
+        canvas.addSubview(b, UXGeom.make((i32)20, (i32)40, (i32)80, (i32)26));
 
         // ...with the shield over it.  Added last, and covering the whole area.
         Shield* s = new Shield();
         s.app = a;
-        canvas.addSubview(s, UXGeom.make((i16)0, (i16)0, (i16)200, (i16)120));
+        canvas.addSubview(s, UXGeom.make((i32)0, (i32)0, (i32)200, (i32)120));
 
         win.displayAll();
         ux_ak_post_click(win.handle, (i32)40, (i32)52); // squarely inside the button
@@ -130,7 +130,7 @@ class Canvas : UXView
         }
     else
         {
-        Stdio.printf("  FAIL the button fired anyway (%d)\n", (i16)gButtonFired);
+        Stdio.printf("  FAIL the button fired anyway (%d)\n", (i32)gButtonFired);
         fails = fails + (i32)1;
         }
     // Content-view coordinates, not shield-local ones: the toolkit hit-tests the
@@ -138,11 +138,11 @@ class Canvas : UXView
     // shield's origin and would select the wrong object.
     if (gShieldX == (i32)40 && gShieldY == (i32)52)
         {
-        Stdio.printf("  ok   in the content view's coordinates = %d,%d\n", (i16)gShieldX, (i16)gShieldY);
+        Stdio.printf("  ok   in the content view's coordinates = %d,%d\n", (i32)gShieldX, (i32)gShieldY);
         }
     else
         {
-        Stdio.printf("  FAIL coordinates %d,%d (want 40,52)\n", (i16)gShieldX, (i16)gShieldY);
+        Stdio.printf("  FAIL coordinates %d,%d (want 40,52)\n", (i32)gShieldX, (i32)gShieldY);
         fails = fails + (i32)1;
         }
 
@@ -152,6 +152,6 @@ class Canvas : UXView
         }
     else
         {
-        Stdio.printf("FAIL: %d check(s)\n", (i16)fails);
+        Stdio.printf("FAIL: %d check(s)\n", (i32)fails);
         }
     }

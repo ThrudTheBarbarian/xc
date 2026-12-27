@@ -15,9 +15,9 @@ description: "One command in a UXShapePath: a move, a line, a close, or a cubic 
 ```c
 class UXPathElement : Object {
     i32 type;                    // UXPE_MOVE / UXPE_LINE / UXPE_CLOSE / UXPE_CURVE
-    i16 x;   i16 y;              // the on-curve point
-    i16 c1x; i16 c1y;            // UXPE_CURVE only
-    i16 c2x; i16 c2y;
+    i32 x;   i32 y;              // the on-curve point
+    i32 c1x; i32 c1y;            // UXPE_CURVE only
+    i32 c2x; i32 c2y;
 }
 ```
 
@@ -55,10 +55,10 @@ p.curveTo(20, 10, 80, 10, 80, 50);         // P0 = 20,50 implicitly
 This is the usual path convention. Elements cannot be reordered or removed
 independently, because each one's meaning depends on the one before it.
 
-## Coordinates are `i16`
+## Coordinates are `i32`
 
-Whole pixels, with a range of ±32767. That is an authoring range, well past any
-window and any printed page at device resolution.
+Whole pixels in 32 bits, the range of a view's coordinates, well past any window
+and any printed page at device resolution.
 
 The precision *rendering* needs lives elsewhere: the flattener can emit
 1/16-pixel units, which the stroker works in and rounds once at the end. See
@@ -79,7 +79,7 @@ One of the four constants above.
 ### x / y
 
 ```c
-i16 x; i16 y
+i32 x; i32 y
 ```
 
 The on-curve point this element ends at. Unused by `UXPE_CLOSE`.
@@ -87,8 +87,8 @@ The on-curve point this element ends at. Unused by `UXPE_CLOSE`.
 ### c1x / c1y / c2x / c2y
 
 ```c
-i16 c1x; i16 c1y;    // first control point
-i16 c2x; i16 c2y;    // second
+i32 c1x; i32 c1y;    // first control point
+i32 c2x; i32 c2y;    // second
 ```
 
 Meaningful only for `UXPE_CURVE`. For other types they are zero: `init` clears

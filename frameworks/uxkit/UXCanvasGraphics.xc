@@ -142,29 +142,29 @@ class UXCanvasGraphics : Object<UXGraphics>
         {
         ux_draw_theme(slice, (i32)(origin.x + r.x), (i32)(origin.y + r.y), (i32)r.w, (i32)r.h);
         }
-    void drawText(u8* s, i16 x, i16 y, i32 pen, i32 size)
+    void drawText(u8* s, i32 x, i32 y, i32 pen, i32 size)
         {
         ux_draw_text(s, (i32)(origin.x + x), (i32)(origin.y + y), (u8*)"", size, (i32)0, (i32)0,
                      self.penR(pen), self.penG(pen), self.penB(pen), (i32)255);
         }
-    void drawTextRGBA(u8* s, i16 x, i16 y, i32 red, i32 green, i32 blue, i32 alpha, i32 size)
+    void drawTextRGBA(u8* s, i32 x, i32 y, i32 red, i32 green, i32 blue, i32 alpha, i32 size)
         {
         ux_draw_text(s, (i32)(origin.x + x), (i32)(origin.y + y), (u8*)"", size, (i32)0, (i32)0,
                      red, green, blue, alpha);
         }
-    void drawTextFont(u8* s, i16 x, i16 y, i32 pen, u8* family, i32 size, bool bold, bool italic)
+    void drawTextFont(u8* s, i32 x, i32 y, i32 pen, u8* family, i32 size, bool bold, bool italic)
         {
         ux_draw_text(s, (i32)(origin.x + x), (i32)(origin.y + y), family, size,
                      bold ? (i32)1 : (i32)0, italic ? (i32)1 : (i32)0,
                      self.penR(pen), self.penG(pen), self.penB(pen), (i32)255);
         }
-    void drawTextFontRGBA(u8* s, i16 x, i16 y, u8* family, i32 size, i32 weight, bool italic,
+    void drawTextFontRGBA(u8* s, i32 x, i32 y, u8* family, i32 size, i32 weight, bool italic,
                           i32 red, i32 green, i32 blue, i32 alpha)
         {
         ux_draw_text_weight(s, (i32)(origin.x + x), (i32)(origin.y + y), family, size, weight,
                             italic ? (i32)1 : (i32)0, red, green, blue, alpha);
         }
-    void fillTriangle(i16 x0, i16 y0, i16 x1, i16 y1, i16 x2, i16 y2, i32 pen)
+    void fillTriangle(i32 x0, i32 y0, i32 x1, i32 y1, i32 x2, i32 y2, i32 pen)
         {
         i16 xy[6];
         xy[0] = x0;
@@ -175,19 +175,19 @@ class UXCanvasGraphics : Object<UXGraphics>
         xy[5] = y2;
         self.fillPolygon(&xy[0], (i32)3, pen);
         }
-    void fillCircle(i16 cx, i16 cy, i16 r, i32 pen)
+    void fillCircle(i32 cx, i32 cy, i32 r, i32 pen)
         {
         ux_fill_circle((i32)(origin.x + cx), (i32)(origin.y + cy), (i32)r,
                        self.penR(pen), self.penG(pen), self.penB(pen));
         }
-    void drawLine(i16 x0, i16 y0, i16 x1, i16 y1, i32 pen)
+    void drawLine(i32 x0, i32 y0, i32 x1, i32 y1, i32 pen)
         {
         ux_draw_line((i32)(origin.x + x0), (i32)(origin.y + y0),
                      (i32)(origin.x + x1), (i32)(origin.y + y1),
                      self.penR(pen), self.penG(pen), self.penB(pen));
         }
     // The polygon points are shifted into absolute coordinates IN PLACE on a copy —
-    // the import reads i16 pairs straight out of linear memory, one crossing per shape.
+    // the import reads i32 pairs straight out of linear memory, one crossing per shape.
     void fillPolygon(i16* xy, i32 n, i32 pen)
         {
         self.polyRGBA(xy, n, self.penR(pen), self.penG(pen), self.penB(pen), (i32)255);
@@ -235,8 +235,8 @@ class UXCanvasGraphics : Object<UXGraphics>
         i16 abs[256];
         for (i32 i = (i32)0; i < n; i = i + (i32)1)
             {
-            abs[i * (i32)2] = (i16)(origin.x + xy[i * (i32)2]);
-            abs[i * (i32)2 + (i32)1] = (i16)(origin.y + xy[i * (i32)2 + (i32)1]);
+            abs[i * (i32)2] = (i32)(origin.x + xy[i * (i32)2]);
+            abs[i * (i32)2 + (i32)1] = (i32)(origin.y + xy[i * (i32)2 + (i32)1]);
             }
         ux_fill_poly(&abs[0], n, red, green, blue, alpha);
         }

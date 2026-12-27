@@ -74,25 +74,25 @@ void main(void)
     // a JSON form loaded into a window bigger than it was drawn
     UXView* c = new UXView();
     UXWindow* w = new UXWindow();
-    w.open((u8*)"Mail", UXGeom.make((i16)40, (i16)40, (i16)500, (i16)320), c);
+    w.open((u8*)"Mail", UXGeom.make((i32)40, (i32)40, (i32)500, (i32)320), c);
     app.addWindow(w);
     UXRscInstance* ni = load(c);
     w.displayAll();
     UXRect r = ni.root.frame();
     Stdio.printf("  (root %d x %d)\n", (i32)r.w, (i32)r.h);
-    ck(r.w == (i16)500 && r.h == (i16)320, "a JSON form takes its window's size");
+    ck(r.w == (i32)500 && r.h == (i32)320, "a JSON form takes its window's size");
     UXView* list = named(ni, (u8*)"list");
     UXView* go = named(ni, (u8*)"go");
-    ck(list.frame().w == (i16)380 && go.frame().x == (i16)200, "...and is laid out by its rules for it");
+    ck(list.frame().w == (i32)380 && go.frame().x == (i32)200, "...and is laid out by its rules for it");
     // the window resized: the springs give the root its size, and the rules lay the form out again
     w.setFrame((i32)40, (i32)40, (i32)700, (i32)400);
     r = ni.root.frame();
     UXRect gf = go.frame();
     Stdio.printf("  (after resizing to 700 x 400: root %d x %d, list %d wide, button at %d,%d)\n", (i32)r.w, (i32)r.h,
                  (i32)list.frame().w, (i32)gf.x, (i32)gf.y);
-    ck(r.w == (i16)700 && r.h == (i16)400, "resizing the window resizes the form");
-    ck(list.frame().w == (i16)580 && list.frame().h == (i16)360, "...a view pinned to both edges stretches");
-    ck(gf.x == (i16)300 && (i32)gf.y + (i32)gf.h == (i32)392, "...and a centred button is centred again (springs alone leave it)");
+    ck(r.w == (i32)700 && r.h == (i32)400, "resizing the window resizes the form");
+    ck(list.frame().w == (i32)580 && list.frame().h == (i32)360, "...a view pinned to both edges stretches");
+    ck(gf.x == (i32)300 && (i32)gf.y + (i32)gf.h == (i32)392, "...and a centred button is centred again (springs alone leave it)");
     i32 nx = (i32)0;
     i32 ny = (i32)0;
     i32 nw = (i32)0;
@@ -101,8 +101,8 @@ void main(void)
     Stdio.printf("  (native button at %d,%d, %d x %d)\n", nx, ny, nw, nh);
 
     // a filling form the app resizes itself, with no window resize (a split view's pane, say)
-    ni.root.setFrame(UXGeom.make((i16)0, (i16)0, (i16)300, (i16)400));
+    ni.root.setFrame(UXGeom.make((i32)0, (i32)0, (i32)300, (i32)400));
     ni.relayout();
-    ck(go.frame().x == (i16)100, "relayout() after the app sizes the root itself");
+    ck(go.frame().x == (i32)100, "relayout() after the app sizes the root itself");
     Stdio.printf(gFails == (i32)0 ? "PASS: a form that fills its window follows it (AppKit)\n" : "FAIL: %d check(s)\n", gFails);
     }

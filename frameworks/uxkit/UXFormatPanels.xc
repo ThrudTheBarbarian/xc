@@ -390,38 +390,38 @@ class UXFontPanel : Object<UXTableDataSource, UXTableDelegate>
         UXView* canvas = new UXView();
         win = new UXWindow();
         UXWindow* owner = gApp != (UXApplication*)0 ? gApp.keyWindow : (UXWindow*)0;
-        win.openUtility((u8*)"Fonts", UXGeom.make((i16)60, (i16)60, (i16)w, (i16)h), canvas, owner);
+        win.openUtility((u8*)"Fonts", UXGeom.make((i32)60, (i32)60, (i32)w, (i32)h), canvas, owner);
         win.setHidesOnClose(true);
         if (gApp != (UXApplication*)0)
             {
             gApp.addWindow(win);
             }
         list = new UXTableView();
-        list.addColumn((u8*)"Family", (i16)(w - (i32)24));
+        list.addColumn((u8*)"Family", (i32)(w - (i32)24));
         list.setDataSource((UXTableDataSource*)self);
         list.setDelegate((UXTableDelegate*)self);
-        canvas.addSubview(list, UXGeom.make((i16)8, (i16)8, (i16)(w - (i32)16), (i16)170));
+        canvas.addSubview(list, UXGeom.make((i32)8, (i32)8, (i32)(w - (i32)16), (i32)170));
         UXLabel* sl = new UXLabel();
         sl.setText((u8*)"Size");
-        canvas.addSubview(sl, UXGeom.make((i16)8, (i16)190, (i16)40, (i16)22));
+        canvas.addSubview(sl, UXGeom.make((i32)8, (i32)190, (i32)40, (i32)22));
         sizeField = new UXTextField();
         sizeField.setOnSubmit(&self.sizeSubmitted);
         sizeField.setOnEndEditing(&self.sizeSubmitted);
-        canvas.addSubview(sizeField, UXGeom.make((i16)52, (i16)188, (i16)60, (i16)24));
+        canvas.addSubview(sizeField, UXGeom.make((i32)52, (i32)188, (i32)60, (i32)24));
         boldBox = new UXCheckbox();
         boldBox.setTitle((u8*)"Bold");
         boldBox.setAction(&self.boxChanged);
-        canvas.addSubview(boldBox, UXGeom.make((i16)8, (i16)220, (i16)90, (i16)22));
+        canvas.addSubview(boldBox, UXGeom.make((i32)8, (i32)220, (i32)90, (i32)22));
         italicBox = new UXCheckbox();
         italicBox.setTitle((u8*)"Italic");
         italicBox.setAction(&self.boxChanged);
-        canvas.addSubview(italicBox, UXGeom.make((i16)100, (i16)220, (i16)90, (i16)22));
+        canvas.addSubview(italicBox, UXGeom.make((i32)100, (i32)220, (i32)90, (i32)22));
         underlineBox = new UXCheckbox();
         underlineBox.setTitle((u8*)"Underline");
         underlineBox.setAction(&self.boxChanged);
-        canvas.addSubview(underlineBox, UXGeom.make((i16)192, (i16)220, (i16)100, (i16)22));
+        canvas.addSubview(underlineBox, UXGeom.make((i32)192, (i32)220, (i32)100, (i32)22));
         preview = new UXFontPreview();
-        canvas.addSubview(preview, UXGeom.make((i16)8, (i16)252, (i16)(w - (i32)16), (i16)(h - (i32)260)));
+        canvas.addSubview(preview, UXGeom.make((i32)8, (i32)252, (i32)(w - (i32)16), (i32)(h - (i32)260)));
         list.reloadData();
         win.show();
         }
@@ -509,13 +509,13 @@ class UXFontPreview : UXView
     void drawRect(UXGraphics* g, UXRect dirty)
         {
         UXRect r = self.bounds();
-        g.fillRectRGB(UXGeom.make((i16)0, (i16)0, r.w, r.h), (i32)255, (i32)255, (i32)255);
+        g.fillRectRGB(UXGeom.make((i32)0, (i32)0, r.w, r.h), (i32)255, (i32)255, (i32)255);
         i32 sz = size > (i32)0 ? (size > (i32)40 ? (i32)40 : size) : (i32)13;
         u8* fam = family != (String*)0 ? family.cString() : (u8*)"";
-        g.drawTextFont((u8*)"The quick brown fox", (i16)6, (i16)6, (i32)1, fam, sz, bold, italic);
+        g.drawTextFont((u8*)"The quick brown fox", (i32)6, (i32)6, (i32)1, fam, sz, bold, italic);
         if (underline)
             {
-            g.fillRectRGB(UXGeom.make((i16)6, (i16)((i32)8 + sz), (i16)((i32)r.w - (i32)12), (i16)1), (i32)0, (i32)0, (i32)0);
+            g.fillRectRGB(UXGeom.make((i32)6, (i32)((i32)8 + sz), (i32)((i32)r.w - (i32)12), (i32)1), (i32)0, (i32)0, (i32)0);
             }
         }
     }
@@ -689,7 +689,7 @@ class UXColourPanel : Object
         UXView* canvas = new UXView();
         win = new UXWindow();
         UXWindow* owner = gApp != (UXApplication*)0 ? gApp.keyWindow : (UXWindow*)0;
-        win.openUtility((u8*)"Colours", UXGeom.make((i16)380, (i16)60, (i16)w, (i16)h), canvas, owner);
+        win.openUtility((u8*)"Colours", UXGeom.make((i32)380, (i32)60, (i32)w, (i32)h), canvas, owner);
         win.setHidesOnClose(true);
         if (gApp != (UXApplication*)0)
             {
@@ -697,14 +697,14 @@ class UXColourPanel : Object
             }
         picker = new UXColourPicker();
         picker.panel = self;
-        canvas.addSubview(picker, UXGeom.make((i16)8, (i16)8, (i16)(w - (i32)16), (i16)(h - (i32)52)));
+        canvas.addSubview(picker, UXGeom.make((i32)8, (i32)8, (i32)(w - (i32)16), (i32)(h - (i32)52)));
         UXLabel* hl = new UXLabel();
         hl.setText((u8*)"Hex");
-        canvas.addSubview(hl, UXGeom.make((i16)8, (i16)(h - (i32)36), (i16)36, (i16)22));
+        canvas.addSubview(hl, UXGeom.make((i32)8, (i32)(h - (i32)36), (i32)36, (i32)22));
         hexField = new UXTextField();
         hexField.setOnSubmit(&self.hexSubmitted);
         hexField.setOnEndEditing(&self.hexSubmitted);
-        canvas.addSubview(hexField, UXGeom.make((i16)48, (i16)(h - (i32)38), (i16)100, (i16)24));
+        canvas.addSubview(hexField, UXGeom.make((i32)48, (i32)(h - (i32)38), (i32)100, (i32)24));
         win.show();
         }
     void hexSubmitted(UXTextField* f)
@@ -812,21 +812,21 @@ class UXColourPicker : UXView
         {
         UXRect b = self.bounds();
         i32 top = (i32)UXCP_SW + (i32)8;
-        return UXGeom.make((i16)0, (i16)top, b.w, (i16)((i32)b.h - top - (i32)UXCP_HUEH - (i32)8));
+        return UXGeom.make((i32)0, (i32)top, b.w, (i32)((i32)b.h - top - (i32)UXCP_HUEH - (i32)8));
         }
     UXRect hueRect(void)
         {
         UXRect b = self.bounds();
-        return UXGeom.make((i16)0, (i16)((i32)b.h - (i32)UXCP_HUEH), b.w, (i16)UXCP_HUEH);
+        return UXGeom.make((i32)0, (i32)((i32)b.h - (i32)UXCP_HUEH), b.w, (i32)UXCP_HUEH);
         }
     void drawRect(UXGraphics* g, UXRect dirty)
         {
         UXRect b = self.bounds();
-        g.fillRectRGB(UXGeom.make((i16)0, (i16)0, b.w, b.h), (i32)236, (i32)236, (i32)236);
+        g.fillRectRGB(UXGeom.make((i32)0, (i32)0, b.w, b.h), (i32)236, (i32)236, (i32)236);
         for (i32 i = (i32)0; i < (i32)12; i = i + (i32)1)
             {
             i32 c = UXColourPicker.swatch(i);
-            g.fillRectRGB(UXGeom.make((i16)(i * ((i32)UXCP_SW + (i32)2)), (i16)0, (i16)UXCP_SW, (i16)UXCP_SW),
+            g.fillRectRGB(UXGeom.make((i32)(i * ((i32)UXCP_SW + (i32)2)), (i32)0, (i32)UXCP_SW, (i32)UXCP_SW),
                           (c >> 16) & (i32)$FF, (c >> 8) & (i32)$FF, c & (i32)$FF);
             }
         UXRect sq = self.squareRect();
@@ -836,22 +836,22 @@ class UXColourPicker : UXView
             for (i32 x = (i32)0; x < (i32)sq.w; x = x + step)
                 {
                 i32 c = UXColourPicker.hsvToRgb(hue >= (float)360.0 ? (float)0.0 : hue, (float)x / (float)sq.w, (float)1.0 - (float)y / (float)sq.h);
-                g.fillRectRGB(UXGeom.make((i16)x, (i16)((i32)sq.y + y), (i16)step, (i16)step), (c >> 16) & (i32)$FF, (c >> 8) & (i32)$FF, c & (i32)$FF);
+                g.fillRectRGB(UXGeom.make((i32)x, (i32)((i32)sq.y + y), (i32)step, (i32)step), (c >> 16) & (i32)$FF, (c >> 8) & (i32)$FF, c & (i32)$FF);
                 }
             }
         UXRect hr = self.hueRect();
         for (i32 x = (i32)0; x < (i32)hr.w; x = x + (i32)2)
             {
             i32 c = UXColourPicker.hsvToRgb((float)x * (float)359.0 / (float)hr.w, (float)1.0, (float)1.0);
-            g.fillRectRGB(UXGeom.make((i16)x, hr.y, (i16)2, hr.h), (c >> 16) & (i32)$FF, (c >> 8) & (i32)$FF, c & (i32)$FF);
+            g.fillRectRGB(UXGeom.make((i32)x, hr.y, (i32)2, hr.h), (c >> 16) & (i32)$FF, (c >> 8) & (i32)$FF, c & (i32)$FF);
             }
         // markers: the current saturation/brightness, and hue
         i32 mx = (i32)(sat * (float)sq.w);
         i32 my = (i32)sq.y + (i32)(((float)1.0 - val) * (float)sq.h);
-        g.fillRectRGB(UXGeom.make((i16)(mx - (i32)3), (i16)(my - (i32)3), (i16)7, (i16)7), (i32)255, (i32)255, (i32)255);
-        g.fillRectRGB(UXGeom.make((i16)(mx - (i32)2), (i16)(my - (i32)2), (i16)5, (i16)5), (i32)0, (i32)0, (i32)0);
+        g.fillRectRGB(UXGeom.make((i32)(mx - (i32)3), (i32)(my - (i32)3), (i32)7, (i32)7), (i32)255, (i32)255, (i32)255);
+        g.fillRectRGB(UXGeom.make((i32)(mx - (i32)2), (i32)(my - (i32)2), (i32)5, (i32)5), (i32)0, (i32)0, (i32)0);
         i32 hx = (i32)(hue * (float)hr.w / (float)360.0);
-        g.fillRectRGB(UXGeom.make((i16)(hx - (i32)1), hr.y, (i16)3, hr.h), (i32)0, (i32)0, (i32)0);
+        g.fillRectRGB(UXGeom.make((i32)(hx - (i32)1), hr.y, (i32)3, hr.h), (i32)0, (i32)0, (i32)0);
         }
     // Pick at a point in the view's own coordinates: a swatch, the square or the hue strip.
     void pickAt(i32 x, i32 y, bool start)

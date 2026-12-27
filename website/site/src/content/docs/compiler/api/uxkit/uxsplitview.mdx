@@ -60,7 +60,7 @@ The orientation.
 ### setDividerPos
 
 ```c
-void setDividerPos(i16 p)
+void setDividerPos(i32 p)
 ```
 
 Moves the seam programmatically (pane0's extent becomes `p`) and re-lays
@@ -70,7 +70,7 @@ values you set within the same limits.
 ### dividerPosition
 
 ```c
-i16 dividerPosition(void)
+i32 dividerPosition(void)
 ```
 
 Where the seam sits. An app saves this to restore a layout.

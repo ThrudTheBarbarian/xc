@@ -207,12 +207,12 @@ void body(void)
     gApp = app;
     UXView* content = new UXView();
     gWin = new UXWindow();
-    gWin.open((u8*)"Formula", UXGeom.make((i16)0, (i16)0, (i16)420, (i16)200), content);
+    gWin.open((u8*)"Formula", UXGeom.make((i32)0, (i32)0, (i32)420, (i32)200), content);
     app.addWindow(gWin);
     UXTextField* f = new UXTextField();
     UXTextField* next = new UXTextField();
-    content.addSubview(f, UXGeom.make((i16)10, (i16)10, (i16)300, (i16)24));
-    content.addSubview(next, UXGeom.make((i16)10, (i16)50, (i16)300, (i16)24));
+    content.addSubview(f, UXGeom.make((i32)10, (i32)10, (i32)300, (i32)24));
+    content.addSubview(next, UXGeom.make((i32)10, (i32)50, (i32)300, (i32)24));
     Owner* o = new Owner();
     f.setOnChange(&o.changed);
     f.setOnSubmit(&o.submitted);

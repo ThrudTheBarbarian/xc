@@ -894,7 +894,7 @@ void wa_setBool(pointer v, bool b)
     {
     wa_setEmpty(v);
     *(u16*)v = (u16)11; // VT_BOOL
-    *(i16*)((u8*)v + (i32)8) = b ? (i16)-1 : (i16)0;
+    *(i16*)((u8*)v + (i32)8) = b ? (i32)-1 : (i32)0;
     }
 // UIA's control type for an element's MSAA role
 i32 wa_uiaType(W32AccEl* e)

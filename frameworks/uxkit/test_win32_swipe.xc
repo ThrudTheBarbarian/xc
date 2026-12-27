@@ -91,9 +91,9 @@ class Delegate : Object<UXApplicationDelegate>
         ctl = new Ctl();
         UXTableView* tv = new UXTableView();
         UXWindow* win = new UXWindow();
-        win.open((u8*)"Inbox", UXGeom.make((i16)60, (i16)60, (i16)420, (i16)220), tv);
+        win.open((u8*)"Inbox", UXGeom.make((i32)60, (i32)60, (i32)420, (i32)220), tv);
         app.addWindow(win);
-        tv.addColumn((u8*)"", (i16)300);
+        tv.addColumn((u8*)"", (i32)300);
         tv.setShowsHeader(false);
         tv.setDataSource(src);
         tv.setOnSwipeAction(&ctl.onSwipe);

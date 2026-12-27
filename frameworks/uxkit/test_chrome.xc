@@ -40,7 +40,7 @@ class Controller : Object<UXApplicationDelegate>
         UXView* content = new UXView();
         win = new UXWindow();
         a.addWindow(win);
-        win.open("Rocks", UXGeom.make((i16)2, (i16)2, (i16)(sw - (i32)4), (i16)(sh - (i32)4)), content);
+        win.open("Rocks", UXGeom.make((i32)2, (i32)2, (i32)(sw - (i32)4), (i32)(sh - (i32)4)), content);
 
         // The window was opened via UXWindow.setTitle -> wind_set(WF_NAME, hi, lo).
         Stdio.printf("1. WF_NAME  after open: \"%s\"\n", self.readField(win.handle, (i32)WF_NAME));

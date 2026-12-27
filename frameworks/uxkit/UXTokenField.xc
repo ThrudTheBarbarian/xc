@@ -66,9 +66,9 @@ protocol UXTokenFieldDelegate
 class UXTokenItem : Object
     {
     String* value;
-    i16 x;
-    i16 y;
-    i16 w;
+    i32 x;
+    i32 y;
+    i32 w;
     }
 
 // The chips: drawn, and hit for a press (select, or remove on the ×).
@@ -193,11 +193,11 @@ class UXTokenCompletions : UXView
             i32 y = (i32)k * (i32)UX_TOKEN_ROW;
             if (k == (u16)0)
                 {
-                g.fillRectRGB(UXGeom.make((i16)1, (i16)(y + (i32)1), (i16)(b.w - (i16)2), (i16)(UX_TOKEN_ROW - 1)), dark ? (i32)38 : (i32)222,
+                g.fillRectRGB(UXGeom.make((i32)1, (i32)(y + (i32)1), (i32)(b.w - (i32)2), (i32)(UX_TOKEN_ROW - 1)), dark ? (i32)38 : (i32)222,
                               dark ? (i32)58 : (i32)233, dark ? (i32)92 : (i32)252);
                 }
             String* s = (String* ?)items.get(k);
-            g.drawTextFontRGBA(s.cString(), (i16)8, (i16)(y + (i32)4), (u8*)"", (i32)UX_TOKEN_TEXT, (i32)UXWEIGHT_NORMAL, false,
+            g.drawTextFontRGBA(s.cString(), (i32)8, (i32)(y + (i32)4), (u8*)"", (i32)UX_TOKEN_TEXT, (i32)UXWEIGHT_NORMAL, false,
                                ink, ink, ink + (i32)5 > (i32)255 ? (i32)255 : ink + (i32)5, (i32)255);
             }
         }
@@ -226,8 +226,8 @@ class UXTokenField : UXView
     i32 activatedAt;
     bool muted;   // while the field's text is set from here
     String* note; // a small label after the chips ("sent separately"), or 0
-    i16 noteX;
-    i16 noteY;
+    i32 noteX;
+    i32 noteY;
 
     void init(void)
         {
@@ -249,14 +249,14 @@ class UXTokenField : UXView
         entry.setOnKey(&self.entryKey);
         muted = false;
         note = (String*)0;
-        noteX = (i16)0;
-        noteY = (i16)0;
+        noteX = (i32)0;
+        noteY = (i32)0;
         }
     void attachTo(UXViewTree* t, UXRect frame)
         {
         super.attachTo(t, frame);
-        self.addSubview(chips, UXGeom.make((i16)0, (i16)0, frame.w, frame.h));
-        self.addSubview(entry, UXGeom.make((i16)4, (i16)2, (i16)((i32)frame.w - (i32)8), (i16)UX_TOKEN_H));
+        self.addSubview(chips, UXGeom.make((i32)0, (i32)0, frame.w, frame.h));
+        self.addSubview(entry, UXGeom.make((i32)4, (i32)2, (i32)((i32)frame.w - (i32)8), (i32)UX_TOKEN_H));
         self.relayout();
         }
 
@@ -742,7 +742,7 @@ class UXTokenField : UXView
         {
         bool dark = uxIsDarkAppearance();
         i32 hv = dark ? (i32)18 : (i32)64; // the housing: darker than a dark chip, so it still stands out
-        UXPainter.fillRoundRectRGB(g, UXGeom.make((i16)x, (i16)(y - (i32)1), (i16)6, (i16)16), (i32)2, hv, hv, hv + (i32)4);
+        UXPainter.fillRoundRectRGB(g, UXGeom.make((i32)x, (i32)(y - (i32)1), (i32)6, (i32)16), (i32)2, hv, hv, hv + (i32)4);
         for (i32 k = (i32)0; k < (i32)3; k = k + (i32)1)
             {
             i32 cr = (i32)201;
@@ -763,7 +763,7 @@ class UXTokenField : UXView
                     cr = dark ? (i32)52 : (i32)30; cg = dark ? (i32)199 : (i32)142; cb = dark ? (i32)89 : (i32)62; // #1E8E3E / #34C759
                     }
                 }
-            UXPainter.fillRoundRectRGB(g, UXGeom.make((i16)(x + (i32)1), (i16)(y + k * (i32)5), (i16)4, (i16)4), (i32)2, cr, cg, cb);
+            UXPainter.fillRoundRectRGB(g, UXGeom.make((i32)(x + (i32)1), (i32)(y + k * (i32)5), (i32)4, (i32)4), (i32)2, cr, cg, cb);
             }
         }
     // The room a chip gives its traffic light, and the light itself at the chip's left and top: a
@@ -837,9 +837,9 @@ class UXTokenField : UXView
                 }
             if (apply)
                 {
-                it.x = (i16)x;
-                it.y = (i16)y;
-                it.w = (i16)w;
+                it.x = (i32)x;
+                it.y = (i32)y;
+                it.w = (i32)w;
                 }
             x = x + w + (i32)4;
             }
@@ -853,8 +853,8 @@ class UXTokenField : UXView
                 }
             if (apply)
                 {
-                noteX = (i16)(x + (i32)2);
-                noteY = (i16)y;
+                noteX = (i32)(x + (i32)2);
+                noteY = (i32)y;
                 }
             x = x + nw;
             }
@@ -865,8 +865,8 @@ class UXTokenField : UXView
             }
         if (apply && entry.owner != (UXViewTree*)0)
             {
-            entry.setFrame(UXGeom.make((i16)x, (i16)y, (i16)(right - x), (i16)UX_TOKEN_H));
-            chips.setFrame(UXGeom.make((i16)0, (i16)0, b.w, b.h));
+            entry.setFrame(UXGeom.make((i32)x, (i32)y, (i32)(right - x), (i32)UX_TOKEN_H));
+            chips.setFrame(UXGeom.make((i32)0, (i32)0, b.w, b.h));
             chips.setNeedsDisplay();
             }
         return y + (i32)UX_TOKEN_H + (i32)2;
@@ -909,7 +909,7 @@ class UXTokenField : UXView
         if (note != (String*)0)
             {
             i32 nc = dark ? (i32)160 : (i32)120;
-            g.drawTextFontRGBA(note.cString(), noteX, (i16)((i32)noteY + (i32)5), (u8*)"", (i32)UX_TOKEN_BADGE + (i32)1, (i32)UXWEIGHT_NORMAL,
+            g.drawTextFontRGBA(note.cString(), noteX, (i32)((i32)noteY + (i32)5), (u8*)"", (i32)UX_TOKEN_BADGE + (i32)1, (i32)UXWEIGHT_NORMAL,
                                true, nc, nc, nc + (i32)5, (i32)255);
             }
         for (u32 k = (u32)0; k < tokens.count(); k = k + (u32)1)
@@ -934,19 +934,19 @@ class UXTokenField : UXView
                 tg = bad ? (i32)138 : (i32)196;
                 tb = bad ? (i32)128 : (i32)255;
                 }
-            UXRect r = UXGeom.make(it.x, it.y, it.w, (i16)UX_TOKEN_H);
+            UXRect r = UXGeom.make(it.x, it.y, it.w, (i32)UX_TOKEN_H);
             if ((st & (i32)UX_TOKEN_PROVISIONAL) != (i32)0 && !sel)
                 {
                 // provisional: no fill, a dashed outline
                 for (i32 dx = (i32)r.x + (i32)6; dx < (i32)r.x + (i32)r.w - (i32)6; dx = dx + (i32)6)
                     {
-                    g.fillRectRGB(UXGeom.make((i16)dx, r.y, (i16)3, (i16)1), tr, tg, tb);
-                    g.fillRectRGB(UXGeom.make((i16)dx, (i16)((i32)r.y + (i32)r.h - (i32)1), (i16)3, (i16)1), tr, tg, tb);
+                    g.fillRectRGB(UXGeom.make((i32)dx, r.y, (i32)3, (i32)1), tr, tg, tb);
+                    g.fillRectRGB(UXGeom.make((i32)dx, (i32)((i32)r.y + (i32)r.h - (i32)1), (i32)3, (i32)1), tr, tg, tb);
                     }
                 for (i32 dy = (i32)r.y + (i32)4; dy < (i32)r.y + (i32)r.h - (i32)4; dy = dy + (i32)6)
                     {
-                    g.fillRectRGB(UXGeom.make(r.x, (i16)dy, (i16)1, (i16)3), tr, tg, tb);
-                    g.fillRectRGB(UXGeom.make((i16)((i32)r.x + (i32)r.w - (i32)1), (i16)dy, (i16)1, (i16)3), tr, tg, tb);
+                    g.fillRectRGB(UXGeom.make(r.x, (i32)dy, (i32)1, (i32)3), tr, tg, tb);
+                    g.fillRectRGB(UXGeom.make((i32)((i32)r.x + (i32)r.w - (i32)1), (i32)dy, (i32)1, (i32)3), tr, tg, tb);
                     }
                 }
             else
@@ -968,48 +968,48 @@ class UXTokenField : UXView
                 if (open)
                     {
                     i32 sy = ly - (i32)3;
-                    g.fillRectRGB(UXGeom.make((i16)(x + (i32)7), (i16)sy, (i16)5, (i16)1), tr, tg, tb);       // the top
-                    g.fillRectRGB(UXGeom.make((i16)(x + (i32)6), (i16)(sy + (i32)1), (i16)1, (i16)6), tr, tg, tb); // into the body
-                    g.fillRectRGB(UXGeom.make((i16)(x + (i32)12), (i16)(sy + (i32)1), (i16)1, (i16)3), tr, tg, tb); // the free leg
+                    g.fillRectRGB(UXGeom.make((i32)(x + (i32)7), (i32)sy, (i32)5, (i32)1), tr, tg, tb);       // the top
+                    g.fillRectRGB(UXGeom.make((i32)(x + (i32)6), (i32)(sy + (i32)1), (i32)1, (i32)6), tr, tg, tb); // into the body
+                    g.fillRectRGB(UXGeom.make((i32)(x + (i32)12), (i32)(sy + (i32)1), (i32)1, (i32)3), tr, tg, tb); // the free leg
                     }
                 else
                     {
-                    g.fillRectRGB(UXGeom.make((i16)(x + (i32)2), (i16)ly, (i16)5, (i16)1), tr, tg, tb);
-                    g.fillRectRGB(UXGeom.make((i16)(x + (i32)1), (i16)(ly + (i32)1), (i16)1, (i16)4), tr, tg, tb);
-                    g.fillRectRGB(UXGeom.make((i16)(x + (i32)7), (i16)(ly + (i32)1), (i16)1, (i16)4), tr, tg, tb);
+                    g.fillRectRGB(UXGeom.make((i32)(x + (i32)2), (i32)ly, (i32)5, (i32)1), tr, tg, tb);
+                    g.fillRectRGB(UXGeom.make((i32)(x + (i32)1), (i32)(ly + (i32)1), (i32)1, (i32)4), tr, tg, tb);
+                    g.fillRectRGB(UXGeom.make((i32)(x + (i32)7), (i32)(ly + (i32)1), (i32)1, (i32)4), tr, tg, tb);
                     }
-                g.fillRectRGB(UXGeom.make((i16)x, (i16)(ly + (i32)4), (i16)9, (i16)7), tr, tg, tb);
+                g.fillRectRGB(UXGeom.make((i32)x, (i32)(ly + (i32)4), (i32)9, (i32)7), tr, tg, tb);
                 x = x + (i32)(open ? 15 : 12);
                 }
             if ((st & (i32)UX_TOKEN_HELD) != (i32)0)
                 {
                 // an envelope (its outline and flap), then a clock (a ring and two hands)
                 i32 ey = (i32)r.y + (i32)6;
-                g.drawRectRGB(UXGeom.make((i16)x, (i16)ey, (i16)10, (i16)8), (i32)1, tr, tg, tb);
+                g.drawRectRGB(UXGeom.make((i32)x, (i32)ey, (i32)10, (i32)8), (i32)1, tr, tg, tb);
                 for (i32 q = (i32)0; q < (i32)4; q = q + (i32)1)
                     {
-                    g.fillRectRGB(UXGeom.make((i16)(x + (i32)1 + q), (i16)(ey + (i32)1 + q), (i16)1, (i16)1), tr, tg, tb);
-                    g.fillRectRGB(UXGeom.make((i16)(x + (i32)8 - q), (i16)(ey + (i32)1 + q), (i16)1, (i16)1), tr, tg, tb);
+                    g.fillRectRGB(UXGeom.make((i32)(x + (i32)1 + q), (i32)(ey + (i32)1 + q), (i32)1, (i32)1), tr, tg, tb);
+                    g.fillRectRGB(UXGeom.make((i32)(x + (i32)8 - q), (i32)(ey + (i32)1 + q), (i32)1, (i32)1), tr, tg, tb);
                     }
                 i32 cx = x + (i32)14;
                 i32 cy = (i32)r.y + (i32)10;
-                g.drawRectRGB(UXGeom.make((i16)(cx - (i32)3), (i16)(cy - (i32)4), (i16)7, (i16)8), (i32)1, tr, tg, tb);
-                g.fillRectRGB(UXGeom.make((i16)cx, (i16)(cy - (i32)2), (i16)1, (i16)3), tr, tg, tb);
-                g.fillRectRGB(UXGeom.make((i16)cx, (i16)cy, (i16)2, (i16)1), tr, tg, tb);
+                g.drawRectRGB(UXGeom.make((i32)(cx - (i32)3), (i32)(cy - (i32)4), (i32)7, (i32)8), (i32)1, tr, tg, tb);
+                g.fillRectRGB(UXGeom.make((i32)cx, (i32)(cy - (i32)2), (i32)1, (i32)3), tr, tg, tb);
+                g.fillRectRGB(UXGeom.make((i32)cx, (i32)cy, (i32)2, (i32)1), tr, tg, tb);
                 x = x + (i32)20;
                 }
             u8* lab = self.labelOf(it);
-            g.drawTextFontRGBA(lab, (i16)x, (i16)((i32)r.y + (i32)4), (u8*)"", (i32)UX_TOKEN_TEXT, (i32)UXWEIGHT_NORMAL, false, tr, tg,
+            g.drawTextFontRGBA(lab, (i32)x, (i32)((i32)r.y + (i32)4), (u8*)"", (i32)UX_TOKEN_TEXT, (i32)UXWEIGHT_NORMAL, false, tr, tg,
                                tb, (i32)255);
             i32 lw = UXTextLayout.spanWidth(lab, (i32)0, UXTokenField.len(lab), (i32)UX_TOKEN_TEXT);
             if ((st & (i32)UX_TOKEN_STRUCK) != (i32)0)
                 {
-                g.fillRectRGB(UXGeom.make((i16)x, (i16)((i32)r.y + (i32)11), (i16)lw, (i16)1), tr, tg, tb);
+                g.fillRectRGB(UXGeom.make((i32)x, (i32)((i32)r.y + (i32)11), (i32)lw, (i32)1), tr, tg, tb);
                 }
             u8* bd = self.badgeOf(it);
             if (bd != (u8*)0)
                 {
-                g.drawTextFontRGBA(bd, (i16)(x + lw + (i32)5), (i16)((i32)r.y + (i32)6), (u8*)"", (i32)UX_TOKEN_BADGE, (i32)UXWEIGHT_NORMAL,
+                g.drawTextFontRGBA(bd, (i32)(x + lw + (i32)5), (i32)((i32)r.y + (i32)6), (u8*)"", (i32)UX_TOKEN_BADGE, (i32)UXWEIGHT_NORMAL,
                                    false, tr, tg, tb, (i32)170);
                 }
             // the remove button: an x
@@ -1017,8 +1017,8 @@ class UXTokenField : UXView
             i32 cy = (i32)r.y + (i32)7;
             for (i32 q = (i32)0; q < (i32)8; q = q + (i32)1)
                 {
-                g.fillRectRGB(UXGeom.make((i16)(cx + q), (i16)(cy + q), (i16)1, (i16)1), tr, tg, tb);
-                g.fillRectRGB(UXGeom.make((i16)(cx + (i32)7 - q), (i16)(cy + q), (i16)1, (i16)1), tr, tg, tb);
+                g.fillRectRGB(UXGeom.make((i32)(cx + q), (i32)(cy + q), (i32)1, (i32)1), tr, tg, tb);
+                g.fillRectRGB(UXGeom.make((i32)(cx + (i32)7 - q), (i32)(cy + q), (i32)1, (i32)1), tr, tg, tb);
                 }
             }
         }
@@ -1174,15 +1174,15 @@ class UXTokenField : UXView
             {
             list = new UXTokenCompletions();
             list.field = self;
-            top.addSubview(list, UXGeom.make((i16)0, (i16)0, (i16)10, (i16)10));
+            top.addSubview(list, UXGeom.make((i32)0, (i32)0, (i32)10, (i32)10));
             }
         list.items = got;
         UXRect ea = entry.absoluteFrame();
         UXRect ta = top.absoluteFrame();
         i32 n = (i32)got.count() < (i32)6 ? (i32)got.count() : (i32)6;
         i32 w = (i32)ea.w < (i32)200 ? (i32)200 : (i32)ea.w;
-        list.setFrame(UXGeom.make((i16)((i32)ea.x - (i32)ta.x), (i16)((i32)ea.y - (i32)ta.y + (i32)UX_TOKEN_H + (i32)2), (i16)w,
-                                  (i16)(n * (i32)UX_TOKEN_ROW + (i32)2)));
+        list.setFrame(UXGeom.make((i32)((i32)ea.x - (i32)ta.x), (i32)((i32)ea.y - (i32)ta.y + (i32)UX_TOKEN_H + (i32)2), (i32)w,
+                                  (i32)(n * (i32)UX_TOKEN_ROW + (i32)2)));
         list.setHidden(false);
         list.setNeedsDisplay();
         }

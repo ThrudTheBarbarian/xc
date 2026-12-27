@@ -74,11 +74,11 @@ void main(void)
     gCtl = new Ctl();
     UXView* content = new UXView();
     UXWindow* win = new UXWindow();
-    win.open((u8*)"Inbox", UXGeom.make((i16)0, (i16)0, (i16)440, (i16)240), content);
+    win.open((u8*)"Inbox", UXGeom.make((i32)0, (i32)0, (i32)440, (i32)240), content);
     app.addWindow(win);
     UXTableView* tv = new UXTableView();
-    content.addSubview(tv, UXGeom.make((i16)10, (i16)10, (i16)420, (i16)220));
-    tv.addColumn((u8*)"", (i16)300);
+    content.addSubview(tv, UXGeom.make((i32)10, (i32)10, (i32)420, (i32)220));
+    tv.addColumn((u8*)"", (i32)300);
     tv.setShowsHeader(false);
     tv.setDataSource(gSrc);
     tv.setOnSwipeAction(&gCtl.onSwipe);

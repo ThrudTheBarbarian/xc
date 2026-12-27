@@ -393,18 +393,18 @@ typedef i32 UXUserDrawFn(pointer tree, i32 obj, pointer ud);
 struct AKNode
     {
     i32 kind;
-    i16 x;
-    i16 y;
-    i16 w;
-    i16 h;
-    i16 hidden;
-    i16 selected;
-    i16 enabled;
-    i16 clips;
-    i16 clipR;     // a clipping node's corner radius (structSetClipShape)
-    i16 clipIn;    // ...and the inset of its clip from its frame
-    i16 selectable;
-    i16 editable;
+    i32 x;
+    i32 y;
+    i32 w;
+    i32 h;
+    i32 hidden;
+    i32 selected;
+    i32 enabled;
+    i32 clips;
+    i32 clipR;     // a clipping node's corner radius (structSetClipShape)
+    i32 clipIn;    // ...and the inset of its clip from its frame
+    i32 selectable;
+    i32 editable;
     i32 autoresize;
     pointer spec;
     pointer peer; // the neutral widget (UXTableView / UXCheckbox / …), kept out of spec so a
@@ -490,8 +490,8 @@ void xgAKDispatch(i32 kind, i32 x, i32 y, i32 key)
         }
     gAKEvent.init();
     gAKEvent.kind = (u8)kind;
-    gAKEvent.x = (i16)x;
-    gAKEvent.y = (i16)y;
+    gAKEvent.x = (i32)x;
+    gAKEvent.y = (i32)y;
     gAKEvent.key = (u16)key;
     // the modifier keys held, on every input event (a menu pick or a resize does not care)
     if (kind == (i32)UXEventMouseDown || kind == (i32)UXEventRightMouseDown || kind == (i32)UXEventOtherMouseDown ||
@@ -631,8 +631,8 @@ void xgAKFireControl(i32 handle, i32 node)
     // app's dispatch recorded NOTHING here.  A positioned event is also what makes it replayable:
     // replay goes back through the ordinary hit test to this same control.
     UXRect cf = ctl.absoluteFrame();
-    gAKClickEvent.x = (i16)((i32)cf.x + (i32)cf.w / (i32)2);
-    gAKClickEvent.y = (i16)((i32)cf.y + (i32)cf.h / (i32)2);
+    gAKClickEvent.x = (i32)((i32)cf.x + (i32)cf.w / (i32)2);
+    gAKClickEvent.y = (i32)((i32)cf.y + (i32)cf.h / (i32)2);
     gAKClickEvent.handle = handle;
     if (gEventTap != (callback void(UXEvent * e))0)
         {
@@ -1901,18 +1901,18 @@ class UXAppKitDriver : Object<UXViewDriver>
         i32 i = t.count;
         AKNode* n = &t.nodes[i];
         n.kind = kind;
-        n.x = (i16)x;
-        n.y = (i16)y;
-        n.w = (i16)w;
-        n.h = (i16)ht;
-        n.hidden = (i16)0;
-        n.selected = (i16)0;
-        n.enabled = (i16)1;
-        n.clips = (i16)0;
-        n.clipR = (i16)0;
-        n.clipIn = (i16)0;
-        n.selectable = (i16)0;
-        n.editable = (i16)0;
+        n.x = (i32)x;
+        n.y = (i32)y;
+        n.w = (i32)w;
+        n.h = (i32)ht;
+        n.hidden = (i32)0;
+        n.selected = (i32)0;
+        n.enabled = (i32)1;
+        n.clips = (i32)0;
+        n.clipR = (i32)0;
+        n.clipIn = (i32)0;
+        n.selectable = (i32)0;
+        n.editable = (i32)0;
         n.autoresize = (i32)0;
         n.spec = (pointer)0;
         n.next = (i32)-1;
@@ -1981,10 +1981,10 @@ class UXAppKitDriver : Object<UXViewDriver>
         {
         AKTree* t = (AKTree*)h;
         AKNode* n = &t.nodes[i];
-        n.x = (i16)x;
-        n.y = (i16)y;
-        n.w = (i16)w;
-        n.h = (i16)ht;
+        n.x = (i32)x;
+        n.y = (i32)y;
+        n.w = (i32)w;
+        n.h = (i32)ht;
         if (t.win > (i32)0 && n.autoresize == (i32)0 && ux_ak_has_control(t.win, i) != (i32)0)
             {
             i32 ax = (i32)0;
@@ -2027,7 +2027,7 @@ class UXAppKitDriver : Object<UXViewDriver>
     void structSetHidden(pointer h, i32 i, i32 on)
         {
         AKTree* t = (AKTree*)h;
-        t.nodes[i].hidden = (i16)on;
+        t.nodes[i].hidden = (i32)on;
         if (t.win > (i32)0)
             {
             self.pushHiddenSubtree(h, i);
@@ -2103,7 +2103,7 @@ class UXAppKitDriver : Object<UXViewDriver>
         i32 guard = (i32)0;
         while (cur >= (i32)0 && guard <= (i32)4096)
             {
-            if (t[cur].hidden != (i16)0)
+            if (t[cur].hidden != (i32)0)
                 {
                 return (i32)1;
                 }
@@ -2165,7 +2165,7 @@ class UXAppKitDriver : Object<UXViewDriver>
     void structSetEnabled(pointer h, i32 i, i32 on)
         {
         AKTree* t = (AKTree*)h;
-        t.nodes[i].enabled = (i16)on;
+        t.nodes[i].enabled = (i32)on;
         if (t.win > (i32)0 && ux_ak_has_control(t.win, i) != (i32)0)
             {
             ux_ak_set_control_enabled(t.win, i, on);
@@ -2177,7 +2177,7 @@ class UXAppKitDriver : Object<UXViewDriver>
         }
     void structSetSelected(pointer h, i32 i, i32 on)
         {
-        ((AKTree*)h).nodes[i].selected = (i16)on;
+        ((AKTree*)h).nodes[i].selected = (i32)on;
         }
     i32 structIsSelected(pointer h, i32 i)
         {
@@ -2185,12 +2185,12 @@ class UXAppKitDriver : Object<UXViewDriver>
         }
     void structSetClips(pointer h, i32 i, i32 on)
         {
-        ((AKTree*)h).nodes[i].clips = (i16)on;
+        ((AKTree*)h).nodes[i].clips = (i32)on;
         }
     void structSetClipShape(pointer h, i32 i, i32 radius, i32 inset)
         {
-        ((AKTree*)h).nodes[i].clipR = (i16)radius;
-        ((AKTree*)h).nodes[i].clipIn = (i16)inset;
+        ((AKTree*)h).nodes[i].clipR = (i32)radius;
+        ((AKTree*)h).nodes[i].clipIn = (i32)inset;
         }
     void structSetSpec(pointer h, i32 i, pointer spec)
         {
@@ -2461,11 +2461,11 @@ class UXAppKitDriver : Object<UXViewDriver>
         }
     void structSetSelectable(pointer h, i32 i, i32 on)
         {
-        ((AKTree*)h).nodes[i].selectable = (i16)on;
+        ((AKTree*)h).nodes[i].selectable = (i32)on;
         }
     void structSetEditable(pointer h, i32 i, i32 on)
         {
-        ((AKTree*)h).nodes[i].editable = (i16)on;
+        ((AKTree*)h).nodes[i].editable = (i32)on;
         }
 
     void treeOffset(pointer tree, i32 obj, i32* ax, i32* ay)
@@ -2508,7 +2508,7 @@ class UXAppKitDriver : Object<UXViewDriver>
                     {
                     break; // the native scroll view's own clip view: the platform scrolls what is under it
                     }
-                if (t.nodes[anc].clips != (i16)0)
+                if (t.nodes[anc].clips != (i32)0)
                     {
                     i32 cx = (i32)0;
                     i32 cy = (i32)0;
@@ -2554,14 +2554,14 @@ class UXAppKitDriver : Object<UXViewDriver>
     // Deepest visible node whose ABSOLUTE rect contains (px,py), or -1.
     i32 hitOne(AKNode* t, i32 i, i32 ox, i32 oy, i32 px, i32 py)
         {
-        if (i < (i32)0 || t[i].hidden != (i16)0)
+        if (i < (i32)0 || t[i].hidden != (i32)0)
             {
             return (i32)-1;
             }
         i32 ax = ox + (i32)t[i].x;
         i32 ay = oy + (i32)t[i].y;
         i32 inside = (px >= ax && px < ax + (i32)t[i].w && py >= ay && py < ay + (i32)t[i].h) ? (i32)1 : (i32)0;
-        if (inside == (i32)0 && t[i].clips != (i16)0)
+        if (inside == (i32)0 && t[i].clips != (i32)0)
             {
             return (i32)-1; // a clipping view cuts its subtree to its frame: nothing under it is hit outside it
             }
@@ -2676,7 +2676,7 @@ class UXAppKitDriver : Object<UXViewDriver>
     // layer and no second plane.  Headless keeps the plain inline draw.
     void drawOne(AKTree* t, i32 i)
         {
-        if (i >= (i32)0 && t.nodes[i].hidden == (i16)0 && (i32)t.nodes[i].kind == (i32)UXKindSurface && self.nativeUI() != (i32)0)
+        if (i >= (i32)0 && t.nodes[i].hidden == (i32)0 && (i32)t.nodes[i].kind == (i32)UXKindSurface && self.nativeUI() != (i32)0)
             {
             i32 ax = (i32)0;
             i32 ay = (i32)0;
@@ -2692,7 +2692,7 @@ class UXAppKitDriver : Object<UXViewDriver>
         }
     void drawNode(AKTree* t, i32 i)
         {
-        if (i < (i32)0 || t.nodes[i].hidden != (i16)0)
+        if (i < (i32)0 || t.nodes[i].hidden != (i32)0)
             {
             return;
             }
@@ -2803,7 +2803,7 @@ class UXAppKitDriver : Object<UXViewDriver>
                 ux_ak_fill(ax, ay, w, hh, (i32)192, (i32)192, (i32)192, (i32)255); // raised grey box
                 if (t.nodes[i].spec != (pointer)0)
                     {
-                    i32 c = t.nodes[i].enabled != (i16)0 ? (i32)0 : (i32)128; // black / grey if disabled
+                    i32 c = t.nodes[i].enabled != (i32)0 ? (i32)0 : (i32)128; // black / grey if disabled
                     ux_ak_text((u8*)t.nodes[i].spec, ax + (i32)6, ay + (i32)3, c, c, c, (i32)255, (i32)12);
                     }
                 }
@@ -2856,7 +2856,7 @@ class UXAppKitDriver : Object<UXViewDriver>
             }
         // A CLIPPING view (setClipsOf: a scroll view's viewport, a table's rows) keeps its whole
         // subtree inside its frame.
-        bool clips = t.nodes[i].clips != (i16)0;
+        bool clips = t.nodes[i].clips != (i32)0;
         if (clips)
             {
             i32 cx = (i32)0;
@@ -2898,7 +2898,7 @@ class UXAppKitDriver : Object<UXViewDriver>
     UXGraphics* offscreenBind(i32 x, i32 y, i32 w, i32 h, i32 cx, i32 cy, i32 cw, i32 ch)
         {
         ux_ak_offscreen_clip(cx, cy, cw, ch);
-        gAKOffGfx.bind(UXGeom.make((i16)x, (i16)y, (i16)w, (i16)h));
+        gAKOffGfx.bind(UXGeom.make((i32)x, (i32)y, (i32)w, (i32)h));
         return gAKOffGfx;
         }
     bool offscreenEnd(u32* out)
@@ -2907,7 +2907,7 @@ class UXAppKitDriver : Object<UXViewDriver>
         }
     UXGraphics* beginViewDraw(i32 ax, i32 ay, i32 aw, i32 ah)
         {
-        gAKGfx.bind(UXGeom.make((i16)(ax - gAKDrawOX), (i16)(ay - gAKDrawOY), (i16)aw, (i16)ah));
+        gAKGfx.bind(UXGeom.make((i32)(ax - gAKDrawOX), (i32)(ay - gAKDrawOY), (i32)aw, (i32)ah));
         return gAKGfx;
         }
     void setDrawOffset(i32 x, i32 y)
@@ -3566,11 +3566,11 @@ class UXAppKitDriver : Object<UXViewDriver>
             // relying on a second display pass to push it is timing, not design
             if (ux_ak_has_control(handle, i) != (i32)0)
                 {
-                if (t.nodes[i].enabled == (i16)0)
+                if (t.nodes[i].enabled == (i32)0)
                     {
                     ux_ak_set_control_enabled(handle, i, (i32)0);
                     }
-                if (t.nodes[i].hidden != (i16)0)
+                if (t.nodes[i].hidden != (i32)0)
                     {
                     ux_ak_set_control_hidden(handle, i, (i32)1);
                     }
@@ -3973,8 +3973,8 @@ class UXAppKitDriver : Object<UXViewDriver>
         i32 key = (i32)0;
         ux_ak_next_event(timeoutMs, &kind, &x, &y, &key);
         ev.kind = (u8)kind;
-        ev.x = (i16)x;
-        ev.y = (i16)y;
+        ev.x = (i32)x;
+        ev.y = (i32)y;
         ev.key = (u16)key;
         if (kind == (i32)UXEventMenuSelect)
             {

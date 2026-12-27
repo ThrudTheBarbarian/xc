@@ -51,7 +51,7 @@ void main(void)
     gApp = app;
     UXView* c = new UXView();
     UXWindow* w = new UXWindow();
-    w.open((u8*)"Clipboard", UXGeom.make((i16)0, (i16)0, (i16)340, (i16)180), c);
+    w.open((u8*)"Clipboard", UXGeom.make((i32)0, (i32)0, (i32)340, (i32)180), c);
     app.addWindow(w);
     WebClip* n = new WebClip();
     n.d = d;

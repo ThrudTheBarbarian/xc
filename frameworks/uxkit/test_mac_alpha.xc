@@ -31,28 +31,28 @@ class InkBoard : UXView
         {
         g.fillRectRGB(self.bounds(), (i32)255, (i32)255, (i32)255);
         // black at 1/2, at 1/4, and opaque: three greys the blend has to keep apart
-        g.fillRectRGBA(UXGeom.make((i16)10, (i16)10, (i16)80, (i16)40), (i32)0, (i32)0, (i32)0, (i32)128);
-        g.fillRectRGBA(UXGeom.make((i16)110, (i16)10, (i16)80, (i16)40), (i32)0, (i32)0, (i32)0, (i32)255);
-        g.fillRectRGBA(UXGeom.make((i16)10, (i16)60, (i16)80, (i16)40), (i32)0, (i32)0, (i32)0, (i32)64);
+        g.fillRectRGBA(UXGeom.make((i32)10, (i32)10, (i32)80, (i32)40), (i32)0, (i32)0, (i32)0, (i32)128);
+        g.fillRectRGBA(UXGeom.make((i32)110, (i32)10, (i32)80, (i32)40), (i32)0, (i32)0, (i32)0, (i32)255);
+        g.fillRectRGBA(UXGeom.make((i32)10, (i32)60, (i32)80, (i32)40), (i32)0, (i32)0, (i32)0, (i32)64);
         // a translucent FILLED POLYGON — the general primitive the ink's shapes are built from
         i16 tri[6];
-        tri[0] = (i16)150;
-        tri[1] = (i16)60;
-        tri[2] = (i16)190;
-        tri[3] = (i16)100;
-        tri[4] = (i16)110;
-        tri[5] = (i16)100;
+        tri[0] = (i32)150;
+        tri[1] = (i32)60;
+        tri[2] = (i32)190;
+        tri[3] = (i32)100;
+        tri[4] = (i32)110;
+        tri[5] = (i32)100;
         g.fillPolygonRGBA(&tri[0], (i32)3, (i32)200, (i32)0, (i32)0, (i32)128);
         // a translucent NATIVE STROKE — the path the map's ink takes (856 of 1805 calls are strokes)
         UXShapePath* line = new UXShapePath();
-        line.moveTo((i16)10, (i16)112);
-        line.lineTo((i16)190, (i16)112);
-        UXPainter.strokePath(g, line, (i16)8, UXPainter.rgba((i32)0, (i32)0, (i32)255, (i32)200));
+        line.moveTo((i32)10, (i32)112);
+        line.lineTo((i32)190, (i32)112);
+        UXPainter.strokePath(g, line, (i32)8, UXPainter.rgba((i32)0, (i32)0, (i32)255, (i32)200));
         // A CLEAR over an opaque fill: two identical black rectangles, one of them emptied afterwards.
         // A source-over fill at alpha 0 could not do this — it would leave the black in place.
-        g.fillRectRGBA(UXGeom.make((i16)10, (i16)130, (i16)60, (i16)24), (i32)0, (i32)0, (i32)0, (i32)255);
-        g.clearRect(UXGeom.make((i16)10, (i16)130, (i16)60, (i16)24));
-        g.fillRectRGBA(UXGeom.make((i16)90, (i16)130, (i16)60, (i16)24), (i32)0, (i32)0, (i32)0, (i32)255);
+        g.fillRectRGBA(UXGeom.make((i32)10, (i32)130, (i32)60, (i32)24), (i32)0, (i32)0, (i32)0, (i32)255);
+        g.clearRect(UXGeom.make((i32)10, (i32)130, (i32)60, (i32)24));
+        g.fillRectRGBA(UXGeom.make((i32)90, (i32)130, (i32)60, (i32)24), (i32)0, (i32)0, (i32)0, (i32)255);
         }
     }
 
@@ -95,7 +95,7 @@ void main(void)
         }
     UXWindow* win = new UXWindow();
     InkBoard* board = new InkBoard();
-    win.open((u8*)"Alpha", UXGeom.make((i16)80, (i16)80, (i16)200, (i16)170), board);
+    win.open((u8*)"Alpha", UXGeom.make((i32)80, (i32)80, (i32)200, (i32)170), board);
     win.displayAll();
     ux_ak_dump_ppm((u8*)"/tmp/ux_alpha_check.ppm"); // a frame to look at, not just numbers
 
@@ -140,6 +140,6 @@ void main(void)
         }
     else
         {
-        Stdio.printf("FAIL: %d check(s)\n", (i16)gFails);
+        Stdio.printf("FAIL: %d check(s)\n", (i32)gFails);
         }
     }

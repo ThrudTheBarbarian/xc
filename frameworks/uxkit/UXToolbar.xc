@@ -50,9 +50,9 @@ class UXToolbarItem : Object
     u8* icon;       // a UXIcon name, or "" for none
     UXImage* image; // the app's own picture, which wins over the icon
     i32 tag;
-    i16 natWidth; // natural (fixed) width
-    i16 x;
-    i16 w;        // laid-out
+    i32 natWidth; // natural (fixed) width
+    i32 x;
+    i32 w;        // laid-out
     bool visible; // false when it overflows
     u8* placeholder;    // a search field's prompt
     UXTextField* field; // a search field the toolbar hosts (where the backend has no native one)
@@ -68,9 +68,9 @@ class UXToolbarItem : Object
         icon = (u8*)"";
         image = (UXImage*)0;
         tag = (i32)0;
-        natWidth = (i16)48;
-        x = (i16)0;
-        w = (i16)0;
+        natWidth = (i32)48;
+        x = (i32)0;
+        w = (i32)0;
         visible = true;
         }
     }
@@ -78,9 +78,9 @@ class UXToolbarItem : Object
     class UXToolbar : UXControl
     {
     Array<UXToolbarItem>* items;
-    i16 inset;
-    i16 spacing;
-    i16 fixedSpaceWidth;
+    i32 inset;
+    i32 spacing;
+    i32 fixedSpaceWidth;
     i32 selectedIndex;
     i32 overflowCount; // how many items overflowed at the last layout
     callback onSearchChange void(UXToolbar* sender, i32 tag); // a search field's text changed
@@ -117,9 +117,9 @@ class UXToolbarItem : Object
         {
         super.init();
         items = new Array();
-        inset = (i16)8;
-        spacing = (i16)6;
-        fixedSpaceWidth = (i16)16;
+        inset = (i32)8;
+        spacing = (i32)6;
+        fixedSpaceWidth = (i32)16;
         selectedIndex = (i32)-1;
         overflowCount = (i32)0;
         onSearchChange = (callback void(UXToolbar * sender, i32 tag))0;
@@ -158,7 +158,7 @@ class UXToolbarItem : Object
     // (runCustomization, or the bar's context menu), and the arrangement is saved under the autosave
     // name and restored on launch.  "space", "flex" and "sep" are always allowed (a fixed gap, a
     // flexible gap, a separator).  An item's action is the toolbar's; clickedTag() says which.
-    void allowItem(u8* ident, u8* label, u8* icon, i32 tag, i16 width)
+    void allowItem(u8* ident, u8* label, u8* icon, i32 tag, i32 width)
         {
         UXToolbarItem* it = new UXToolbarItem();
         it.type = (i32)UXTB_ITEM;
@@ -172,7 +172,7 @@ class UXToolbarItem : Object
         it.natWidth = width;
         allowed.add(it);
         }
-    void allowSearchField(u8* ident, u8* label, u8* placeholder, i32 tag, i16 width)
+    void allowSearchField(u8* ident, u8* label, u8* placeholder, i32 tag, i32 width)
         {
         UXToolbarItem* it = new UXToolbarItem();
         it.type = (i32)UXTB_SEARCH;
@@ -418,7 +418,7 @@ class UXToolbarItem : Object
             }
         if (showsMore)
             {
-            self.addItem((u8*)"more", (u8*)"More…", (i32)UXTB_MORE_TAG, (i16)56);
+            self.addItem((u8*)"more", (u8*)"More…", (i32)UXTB_MORE_TAG, (i32)56);
             }
         generation = generation + (i32)1;
         self.ensureSearchFields();
@@ -606,8 +606,8 @@ class UXToolbarItem : Object
     void setInline(bool on)
         {
         inlineStyle = on;
-        inset = on ? (i16)0 : (i16)8;
-        spacing = on ? (i16)0 : (i16)6;
+        inset = on ? (i32)0 : (i32)8;
+        spacing = on ? (i32)0 : (i32)6;
         self.setNeedsDisplay();
         }
     bool isInline(void)
@@ -809,7 +809,7 @@ class UXToolbarItem : Object
             {
             UXToolbarItem* it = self.itemAt(i);
             u8* t = it.visible ? self.tipFor(it, false) : (u8*)0;
-            if (t != (u8*)0 && it.w > (i16)0)
+            if (t != (u8*)0 && it.w > (i32)0)
                 {
                 out.add(UXToolTipRegion.make((i32)it.x, (i32)0, (i32)it.w, (i32)b.h, t));
                 }
@@ -817,7 +817,7 @@ class UXToolbarItem : Object
         }
 
     // The width an item takes: the app's own, or for an inline bar the format bar's sizes.
-    i16 itemWidth(UXToolbarItem* it)
+    i32 itemWidth(UXToolbarItem* it)
         {
         if (!inlineStyle || it.type == (i32)UXTB_SEARCH || it.type == (i32)UXTB_SPACE)
             {
@@ -825,17 +825,17 @@ class UXToolbarItem : Object
             }
         if (it.type == (i32)UXTB_FLEX)
             {
-            return (i16)0;
+            return (i32)0;
             }
         if (it.type == (i32)UXTB_SEP)
             {
-            return (i16)UX_BAR_GAP;
+            return (i32)UX_BAR_GAP;
             }
         if (it.image != (UXImage*)0 || UXIcon.isKnown(it.icon))
             {
-            return (i16)UX_BAR_BUTTON;
+            return (i32)UX_BAR_BUTTON;
             }
-        return (i16)(UXToolbar.labelWidth(it.label) + (i32)16);
+        return (i32)(UXToolbar.labelWidth(it.label) + (i32)16);
         }
     static i32 labelWidth(u8* label)
         {
@@ -955,7 +955,7 @@ class UXToolbarItem : Object
         {
         return self.itemAt(i).placeholder;
         }
-    i16 nativeItemWidth(i32 i)
+    i32 nativeItemWidth(i32 i)
         {
         return self.itemAt(i).natWidth;
         }
@@ -1012,7 +1012,7 @@ class UXToolbarItem : Object
         }
 
     // ---- model ---------------------------------------------------------------
-    void addItem(u8* ident, u8* label, i32 tag, i16 width)
+    void addItem(u8* ident, u8* label, i32 tag, i32 width)
         {
         UXToolbarItem* it = new UXToolbarItem();
         it.type = (i32)UXTB_ITEM;
@@ -1054,7 +1054,7 @@ class UXToolbarItem : Object
     // A search field (NSSearchToolbarItem in shape): the platform's own search control in the
     // toolbar where there is one, else a text field the toolbar hosts.  Its text is searchText(tag);
     // setOnSearchChange hears each edit and setOnSearchSubmit hears Return.
-    void addSearchField(u8* ident, u8* placeholder, i32 tag, i16 width)
+    void addSearchField(u8* ident, u8* placeholder, i32 tag, i32 width)
         {
         UXToolbarItem* it = new UXToolbarItem();
         it.type = (i32)UXTB_SEARCH;
@@ -1219,7 +1219,7 @@ class UXToolbarItem : Object
                 f.setOnChange(&self.hostedChanged);
                 f.setOnSubmit(&self.hostedSubmitted);
                 it.field = f;
-                self.addSubview(f, UXGeom.make((i16)0, (i16)4, it.natWidth, (i16)22));
+                self.addSubview(f, UXGeom.make((i32)0, (i32)4, it.natWidth, (i32)22));
                 }
             }
         self.placeSearchFields(self.bounds().w);
@@ -1252,21 +1252,21 @@ class UXToolbarItem : Object
         return (i32)-1;
         }
     // The hosted fields follow the layout: placed over their items, hidden when they overflow.
-    void placeSearchFields(i16 width)
+    void placeSearchFields(i32 width)
         {
-        if (owner == (UXViewTree*)0 || width <= (i16)0)
+        if (owner == (UXViewTree*)0 || width <= (i32)0)
             {
             return;
             }
         self.layout(width);
-        i16 h = self.bounds().h;
+        i32 h = self.bounds().h;
         for (i32 i = (i32)0; i < self.count(); i = i + (i32)1)
             {
             UXToolbarItem* it = self.itemAt(i);
             if (it.field != (UXTextField*)0)
                 {
-                i16 fh = (i16)22;
-                owner.setFrameOf(it.field.index, UXGeom.make(it.x, (i16)(((i32)h - (i32)fh) / (i32)2), it.w, fh));
+                i32 fh = (i32)22;
+                owner.setFrameOf(it.field.index, UXGeom.make(it.x, (i32)(((i32)h - (i32)fh) / (i32)2), it.w, fh));
                 it.field.setHidden(!it.visible);
                 }
             }
@@ -1275,7 +1275,7 @@ class UXToolbarItem : Object
         {
         UXToolbarItem* it = new UXToolbarItem();
         it.type = (i32)UXTB_FLEX;
-        it.natWidth = (i16)0;
+        it.natWidth = (i32)0;
         items.add(it);
         }
     void addSpace(void)
@@ -1289,7 +1289,7 @@ class UXToolbarItem : Object
         {
         UXToolbarItem* it = new UXToolbarItem();
         it.type = (i32)UXTB_SEP;
-        it.natWidth = (i16)2;
+        it.natWidth = (i32)2;
         items.add(it);
         }
     void clear(void)
@@ -1314,7 +1314,7 @@ class UXToolbarItem : Object
         }
 
     // ---- layout --------------------------------------------------------------
-    void layout(i16 width)
+    void layout(i32 width)
         {
         i32 n = self.count();
         overflowCount = (i32)0;
@@ -1352,12 +1352,12 @@ class UXToolbarItem : Object
         i32 flexEach = flexCount > (i32)0 ? flexTotal / flexCount : (i32)0;
 
         // pass 2: place, marking anything that runs past the right edge as overflow
-        i16 x = inset;
+        i32 x = inset;
         i32 limit = (i32)width - (i32)inset;
         for (i32 i = (i32)0; i < n; i = i + (i32)1)
             {
             UXToolbarItem* it = self.itemAt(i);
-            i16 w = it.type == (i32)UXTB_FLEX ? (i16)flexEach : self.itemWidth(it);
+            i32 w = it.type == (i32)UXTB_FLEX ? (i32)flexEach : self.itemWidth(it);
             // no flex to absorb: it overflows
             if (flexCount == (i32)0 && (i32)x + (i32)w > limit)
                 {
@@ -1368,17 +1368,17 @@ class UXToolbarItem : Object
             it.visible = true;
             it.x = x;
             it.w = w;
-            x = (i16)(x + w + spacing);
+            x = (i32)(x + w + spacing);
             }
         }
 
     // index of the visible, clickable item (not a space/separator) at local x, else -1.
-    i32 itemAtLocalX(i16 lx)
+    i32 itemAtLocalX(i32 lx)
         {
         for (i32 i = (i32)0; i < self.count(); i = i + (i32)1)
             {
             UXToolbarItem* it = self.itemAt(i);
-            if (it.visible && it.type == (i32)UXTB_ITEM && lx >= it.x && lx < (i16)(it.x + it.w))
+            if (it.visible && it.type == (i32)UXTB_ITEM && lx >= it.x && lx < (i32)(it.x + it.w))
                 {
                 return i;
                 }
@@ -1394,7 +1394,7 @@ class UXToolbarItem : Object
             return;
             }
         UXRect abs = self.absoluteFrame();
-        i16 lx = (i16)((i32)e.x - abs.x);
+        i32 lx = (i32)((i32)e.x - abs.x);
         i32 idx = self.itemAtLocalX(lx);
         if (idx >= (i32)0)
             {
@@ -1434,7 +1434,7 @@ class UXToolbarItem : Object
         pressedIndex = (i32)-1;
         self.setNeedsDisplay();
         UXRect abs = self.absoluteFrame();
-        if (was < (i32)0 || self.itemAtLocalX((i16)((i32)e.x - (i32)abs.x)) != was || !self.itemUsable(self.itemAt(was)))
+        if (was < (i32)0 || self.itemAtLocalX((i32)((i32)e.x - (i32)abs.x)) != was || !self.itemUsable(self.itemAt(was)))
             {
             return; // released elsewhere (or the item was greyed out meanwhile): nothing
             }
@@ -1454,7 +1454,7 @@ class UXToolbarItem : Object
             return;
             }
         UXRect abs = self.absoluteFrame();
-        i32 i = self.isEnabled() ? self.itemAtLocalX((i16)((i32)e.x - (i32)abs.x)) : (i32)-1;
+        i32 i = self.isEnabled() ? self.itemAtLocalX((i32)((i32)e.x - (i32)abs.x)) : (i32)-1;
         if (i >= (i32)0 && !self.itemUsable(self.itemAt(i)))
             {
             i = (i32)-1; // a greyed-out item isn't lit
@@ -1533,8 +1533,8 @@ class UXToolbarItem : Object
             self.drawInline(g, b);
             return;
             }
-        g.fillRect(UXGeom.make((i16)0, (i16)0, b.w, b.h), (i32)8); // toolbar face
-        i16 midY = (i16)((b.h - (i16)12) / (i16)2);
+        g.fillRect(UXGeom.make((i32)0, (i32)0, b.w, b.h), (i32)8); // toolbar face
+        i32 midY = (i32)((b.h - (i32)12) / (i32)2);
         for (i32 i = (i32)0; i < self.count(); i = i + (i32)1)
             {
             UXToolbarItem* it = self.itemAt(i);
@@ -1544,29 +1544,29 @@ class UXToolbarItem : Object
                 }
             if (it.type == (i32)UXTB_SEP)
                 {
-                g.fillRect(UXGeom.make((i16)(it.x), (i16)4, (i16)1, (i16)(b.h - (i16)8)), (i32)9);
+                g.fillRect(UXGeom.make((i32)(it.x), (i32)4, (i32)1, (i32)(b.h - (i32)8)), (i32)9);
                 }
             else if (it.type == (i32)UXTB_ITEM)
                 {
                 // a raised face per item, so the fallback reads as buttons
-                g.fillRect(UXGeom.make(it.x, (i16)2, it.w, (i16)(b.h - (i16)4)),
+                g.fillRect(UXGeom.make(it.x, (i32)2, it.w, (i32)(b.h - (i32)4)),
                            i == selectedIndex ? (i32)250 : (i32)0);
-                g.fillRect(UXGeom.make(it.x, (i16)2, it.w, (i16)1), (i32)9);
-                g.fillRect(UXGeom.make(it.x, (i16)(b.h - (i16)3), it.w, (i16)1), (i32)9);
-                g.fillRect(UXGeom.make(it.x, (i16)2, (i16)1, (i16)(b.h - (i16)4)), (i32)9);
-                g.fillRect(UXGeom.make((i16)(it.x + it.w - (i16)1), (i16)2, (i16)1, (i16)(b.h - (i16)4)), (i32)9);
+                g.fillRect(UXGeom.make(it.x, (i32)2, it.w, (i32)1), (i32)9);
+                g.fillRect(UXGeom.make(it.x, (i32)(b.h - (i32)3), it.w, (i32)1), (i32)9);
+                g.fillRect(UXGeom.make(it.x, (i32)2, (i32)1, (i32)(b.h - (i32)4)), (i32)9);
+                g.fillRect(UXGeom.make((i32)(it.x + it.w - (i32)1), (i32)2, (i32)1, (i32)(b.h - (i32)4)), (i32)9);
                 // the picture: the app's image, else the UXIcon glyph, else none (a text button)
                 bool tall = (i32)b.h >= (i32)40;
                 bool hasPic = it.image != (UXImage*)0 || UXIcon.isKnown(it.icon);
                 bool usable = self.itemUsable(it);
                 i32 ink = usable ? (i32)1 : (i32)9; // a greyed-out item: grey ink
                 i32 lw = UXToolbar.tbSlen(it.label) * (i32)6;
-                i16 gx = tall ? (i16)(it.x + (i16)(((i32)it.w - (i32)16) / (i32)2)) : (i16)(it.x + (i16)6);
-                i16 gy = tall ? (i16)6 : (i16)(((i32)b.h - (i32)16) / (i32)2);
+                i32 gx = tall ? (i32)(it.x + (i32)(((i32)it.w - (i32)16) / (i32)2)) : (i32)(it.x + (i32)6);
+                i32 gy = tall ? (i32)6 : (i32)(((i32)b.h - (i32)16) / (i32)2);
                 if (it.image != (UXImage*)0)
                     {
-                    it.image.drawIn(g, UXGeom.make((i16)0, (i16)0, (i16)it.image.width(), (i16)it.image.height()),
-                                    UXGeom.make(gx, gy, (i16)16, (i16)16), usable ? (i32)255 : (i32)96);
+                    it.image.drawIn(g, UXGeom.make((i32)0, (i32)0, (i32)it.image.width(), (i32)it.image.height()),
+                                    UXGeom.make(gx, gy, (i32)16, (i32)16), usable ? (i32)255 : (i32)96);
                     }
                 else if (hasPic)
                     {
@@ -1575,22 +1575,22 @@ class UXToolbarItem : Object
                 if (tall && hasPic)
                     {
                     // icon above text: the label centred beneath
-                    i16 lx = (i16)(it.x + (i16)(((i32)it.w - lw) / (i32)2));
-                    if (lx < (i16)(it.x + (i16)2))
+                    i32 lx = (i32)(it.x + (i32)(((i32)it.w - lw) / (i32)2));
+                    if (lx < (i32)(it.x + (i32)2))
                         {
-                        lx = (i16)(it.x + (i16)2);
+                        lx = (i32)(it.x + (i32)2);
                         }
-                    g.drawText(it.label, lx, (i16)(b.h - (i16)16), ink, (i32)0);
+                    g.drawText(it.label, lx, (i32)(b.h - (i32)16), ink, (i32)0);
                     }
                 else if (tall)
                     {
                     // no picture: the label alone, centred in the button
-                    i16 lx = (i16)(it.x + (i16)(((i32)it.w - lw) / (i32)2));
-                    g.drawText(it.label, lx < (i16)(it.x + (i16)2) ? (i16)(it.x + (i16)2) : lx, midY, ink, (i32)0);
+                    i32 lx = (i32)(it.x + (i32)(((i32)it.w - lw) / (i32)2));
+                    g.drawText(it.label, lx < (i32)(it.x + (i32)2) ? (i32)(it.x + (i32)2) : lx, midY, ink, (i32)0);
                     }
                 else
                     {
-                    g.drawText(it.label, (i16)(it.x + (i16)(hasPic ? 26 : 6)), midY, ink, (i32)0);
+                    g.drawText(it.label, (i32)(it.x + (i32)(hasPic ? 26 : 6)), midY, ink, (i32)0);
                     }
                 }
             }
@@ -1626,14 +1626,14 @@ class UXToolbarItem : Object
             i32 gy = (h - (i32)16) / (i32)2;
             if (it.image != (UXImage*)0)
                 {
-                it.image.drawIn(g, UXGeom.make((i16)0, (i16)0, (i16)it.image.width(), (i16)it.image.height()),
-                                UXGeom.make((i16)gx, (i16)gy, (i16)16, (i16)16), usable ? (i32)255 : (i32)96);
+                it.image.drawIn(g, UXGeom.make((i32)0, (i32)0, (i32)it.image.width(), (i32)it.image.height()),
+                                UXGeom.make((i32)gx, (i32)gy, (i32)16, (i32)16), usable ? (i32)255 : (i32)96);
                 }
             else if (!UXIcon.drawRGB(g, it.icon, gx, gy, ink))
                 {
                 // no picture: the label, centred, in the format bar's type
                 i32 tx = (i32)it.x + ((i32)it.w - UXToolbar.labelWidth(it.label)) / (i32)2;
-                g.drawTextFontRGBA(it.label, (i16)tx, (i16)((h - (i32)13) / (i32)2 - (i32)1), (u8*)"", (i32)13, (i32)UXWEIGHT_NORMAL, false,
+                g.drawTextFontRGBA(it.label, (i32)tx, (i32)((h - (i32)13) / (i32)2 - (i32)1), (u8*)"", (i32)13, (i32)UXWEIGHT_NORMAL, false,
                                    (ink >> (i32)16) & (i32)255, (ink >> (i32)8) & (i32)255, ink & (i32)255, (i32)255);
                 }
             }
@@ -1694,8 +1694,8 @@ class UXToolbarSheetView : UXView
         {
         i32 c = i % (i32)UXTBS_COLS;
         i32 r = i / (i32)UXTBS_COLS;
-        return UXGeom.make((i16)((i32)UXTBS_PAD + c * (i32)UXTBS_CELLW), (i16)((i32)UXTBS_PAD + (i32)20 + r * (i32)UXTBS_CELLH),
-                           (i16)((i32)UXTBS_CELLW - (i32)4), (i16)((i32)UXTBS_CELLH - (i32)4));
+        return UXGeom.make((i32)((i32)UXTBS_PAD + c * (i32)UXTBS_CELLW), (i32)((i32)UXTBS_PAD + (i32)20 + r * (i32)UXTBS_CELLH),
+                           (i32)((i32)UXTBS_CELLW - (i32)4), (i32)((i32)UXTBS_CELLH - (i32)4));
         }
     static i32 identWidth(u8* id)
         {
@@ -1925,38 +1925,38 @@ class UXToolbarSheetView : UXView
     void drawCell(UXGraphics* g, UXRect r, u8* id, bool lit)
         {
         g.fillRect(r, lit ? (i32)250 : (i32)0);
-        g.fillRect(UXGeom.make(r.x, r.y, r.w, (i16)1), (i32)9);
-        g.fillRect(UXGeom.make(r.x, (i16)(r.y + r.h - (i16)1), r.w, (i16)1), (i32)9);
-        g.fillRect(UXGeom.make(r.x, r.y, (i16)1, r.h), (i32)9);
-        g.fillRect(UXGeom.make((i16)(r.x + r.w - (i16)1), r.y, (i16)1, r.h), (i32)9);
+        g.fillRect(UXGeom.make(r.x, r.y, r.w, (i32)1), (i32)9);
+        g.fillRect(UXGeom.make(r.x, (i32)(r.y + r.h - (i32)1), r.w, (i32)1), (i32)9);
+        g.fillRect(UXGeom.make(r.x, r.y, (i32)1, r.h), (i32)9);
+        g.fillRect(UXGeom.make((i32)(r.x + r.w - (i32)1), r.y, (i32)1, r.h), (i32)9);
         UXToolbarItem* it = bar.allowedItem(id);
         bool gapCell = it == (UXToolbarItem*)0;
         if (it != (UXToolbarItem*)0 && it.image != (UXImage*)0)
             {
-            it.image.drawIn(g, UXGeom.make((i16)0, (i16)0, (i16)it.image.width(), (i16)it.image.height()),
-                            UXGeom.make((i16)(r.x + (r.w - (i16)16) / (i16)2), (i16)(r.y + (i16)6), (i16)16, (i16)16), (i32)255);
+            it.image.drawIn(g, UXGeom.make((i32)0, (i32)0, (i32)it.image.width(), (i32)it.image.height()),
+                            UXGeom.make((i32)(r.x + (r.w - (i32)16) / (i32)2), (i32)(r.y + (i32)6), (i32)16, (i32)16), (i32)255);
             }
         else if (it != (UXToolbarItem*)0 && UXIcon.isKnown(it.icon))
             {
-            UXIcon.draw(g, it.icon, (i32)(r.x + (r.w - (i16)16) / (i16)2), (i32)(r.y + (i16)6), (i32)1);
+            UXIcon.draw(g, it.icon, (i32)(r.x + (r.w - (i32)16) / (i32)2), (i32)(r.y + (i32)6), (i32)1);
             }
-        if (r.w > (i16)UXTBS_GAPW)
+        if (r.w > (i32)UXTBS_GAPW)
             {
             u8* l = self.labelOf(id);
             i32 lw = UXToolbar.tbSlen(l) * (i32)6;
             i32 lx = (i32)r.x + ((i32)r.w - lw) / (i32)2;
-            g.drawText(l, (i16)(lx < (i32)r.x + (i32)2 ? (i32)r.x + (i32)2 : lx), (i16)(r.y + r.h - (i16)16), (i32)1, (i32)0);
+            g.drawText(l, (i32)(lx < (i32)r.x + (i32)2 ? (i32)r.x + (i32)2 : lx), (i32)(r.y + r.h - (i32)16), (i32)1, (i32)0);
             }
         else if (gapCell && UXStr.same(id, (u8*)"sep"))
             {
-            g.fillRect(UXGeom.make((i16)(r.x + r.w / (i16)2), (i16)(r.y + (i16)6), (i16)1, (i16)(r.h - (i16)12)), (i32)9);
+            g.fillRect(UXGeom.make((i32)(r.x + r.w / (i32)2), (i32)(r.y + (i32)6), (i32)1, (i32)(r.h - (i32)12)), (i32)9);
             }
         }
     void drawRect(UXGraphics* g, UXRect dirty)
         {
         UXRect b = self.bounds();
-        g.fillRect(UXGeom.make((i16)0, (i16)0, b.w, b.h), (i32)8);
-        g.drawText((u8*)"Drag items onto the toolbar, along it to move them, or off it to remove them.", (i16)UXTBS_PAD, (i16)UXTBS_PAD, (i32)1, (i32)0);
+        g.fillRect(UXGeom.make((i32)0, (i32)0, b.w, b.h), (i32)8);
+        g.drawText((u8*)"Drag items onto the toolbar, along it to move them, or off it to remove them.", (i32)UXTBS_PAD, (i32)UXTBS_PAD, (i32)1, (i32)0);
         for (i32 i = (i32)0; i < (i32)palette.count(); i = i + (i32)1)
             {
             UXRect r = self.cellRect(i);
@@ -1972,27 +1972,27 @@ class UXToolbarSheetView : UXView
                 }
             }
         i32 t = self.barTop();
-        g.drawText((u8*)"The toolbar:", (i16)UXTBS_PAD, (i16)(t - (i32)18), (i32)1, (i32)0);
-        g.fillRect(UXGeom.make((i16)UXTBS_PAD, (i16)t, (i16)((i32)b.w - (i32)2 * (i32)UXTBS_PAD), (i16)UXTBS_BARH), (i32)0);
+        g.drawText((u8*)"The toolbar:", (i32)UXTBS_PAD, (i32)(t - (i32)18), (i32)1, (i32)0);
+        g.fillRect(UXGeom.make((i32)UXTBS_PAD, (i32)t, (i32)((i32)b.w - (i32)2 * (i32)UXTBS_PAD), (i32)UXTBS_BARH), (i32)0);
         Array<String>* cur = self.current();
         for (i32 i = (i32)0; i < (i32)cur.count(); i = i + (i32)1)
             {
             u8* id = ((String*)cur.get((u32)i)).cString();
             i32 x = self.barItemX(cur, i);
-            self.drawCell(g, UXGeom.make((i16)x, (i16)(t + (i32)2), (i16)UXToolbarSheetView.identWidth(id), (i16)((i32)UXTBS_BARH - (i32)4)), id, i == dragFrom && dragIdent != (String*)0);
+            self.drawCell(g, UXGeom.make((i32)x, (i32)(t + (i32)2), (i32)UXToolbarSheetView.identWidth(id), (i32)((i32)UXTBS_BARH - (i32)4)), id, i == dragFrom && dragIdent != (String*)0);
             }
         if (dragIdent != (String*)0 && dropAt >= (i32)0)
             {
             // where it would land: a mark between items
             i32 mx = self.barItemX(cur, dropAt) - (i32)3;
-            g.fillRect(UXGeom.make((i16)mx, (i16)(t + (i32)2), (i16)2, (i16)((i32)UXTBS_BARH - (i32)4)), (i32)2);
+            g.fillRect(UXGeom.make((i32)mx, (i32)(t + (i32)2), (i32)2, (i32)((i32)UXTBS_BARH - (i32)4)), (i32)2);
             }
         if (dragIdent != (String*)0)
             {
             // the item under the pointer
             u8* id = dragIdent.cString();
             i32 w = UXToolbarSheetView.identWidth(id);
-            self.drawCell(g, UXGeom.make((i16)(dragX - w / (i32)2), (i16)(dragY - (i32)UXTBS_CELLH / (i32)2), (i16)w, (i16)((i32)UXTBS_CELLH - (i32)4)), id, true);
+            self.drawCell(g, UXGeom.make((i32)(dragX - w / (i32)2), (i32)(dragY - (i32)UXTBS_CELLH / (i32)2), (i32)w, (i32)((i32)UXTBS_CELLH - (i32)4)), id, true);
             }
         }
     }
@@ -2018,25 +2018,25 @@ class UXToolbarSheet : Object
         UXWindow* parent = t.window();
         if (parent != (UXWindow*)0)
             {
-            win.openSheet((u8*)"Customize Toolbar", UXGeom.make((i16)160, (i16)120, (i16)w, (i16)h), canvas, parent, (i32)UX_SHEET_FULL);
+            win.openSheet((u8*)"Customize Toolbar", UXGeom.make((i32)160, (i32)120, (i32)w, (i32)h), canvas, parent, (i32)UX_SHEET_FULL);
             }
         else
             {
-            win.open((u8*)"Customize Toolbar", UXGeom.make((i16)160, (i16)120, (i16)w, (i16)h), canvas);
+            win.open((u8*)"Customize Toolbar", UXGeom.make((i32)160, (i32)120, (i32)w, (i32)h), canvas);
             }
         if (gApp != (UXApplication*)0)
             {
             gApp.addWindow(win);
             }
-        canvas.addSubview(view, UXGeom.make((i16)0, (i16)0, (i16)w, (i16)(h - (i32)44)));
+        canvas.addSubview(view, UXGeom.make((i32)0, (i32)0, (i32)w, (i32)(h - (i32)44)));
         resetButton = new UXButton();
         resetButton.setTitle((u8*)"Reset to Defaults");
         resetButton.setAction(&self.onReset);
-        canvas.addSubview(resetButton, UXGeom.make((i16)UXTBS_PAD, (i16)(h - (i32)38), (i16)140, (i16)26));
+        canvas.addSubview(resetButton, UXGeom.make((i32)UXTBS_PAD, (i32)(h - (i32)38), (i32)140, (i32)26));
         doneButton = new UXButton();
         doneButton.setTitle((u8*)"Done");
         doneButton.setAction(&self.onDone);
-        canvas.addSubview(doneButton, UXGeom.make((i16)(w - (i32)UXTBS_PAD - (i32)90), (i16)(h - (i32)38), (i16)90, (i16)26));
+        canvas.addSubview(doneButton, UXGeom.make((i32)(w - (i32)UXTBS_PAD - (i32)90), (i32)(h - (i32)38), (i32)90, (i32)26));
         win.show();
         }
     void onReset(UXControl* c)

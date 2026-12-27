@@ -52,12 +52,12 @@ void testBody(void)
     gApp = app;
     gWin = new UXWindow();
     UXView* root = new UXView();
-    gWin.open((u8*)"compose", UXGeom.make((i16)0, (i16)0, (i16)sw, (i16)sh), root);
+    gWin.open((u8*)"compose", UXGeom.make((i32)0, (i32)0, (i32)sw, (i32)sh), root);
     app.addWindow(gWin);
     gTo = new UXTokenField();
-    root.addSubview(gTo, UXGeom.make((i16)20, (i16)80, (i16)((i32)sw - (i32)40), (i16)30));
+    root.addSubview(gTo, UXGeom.make((i32)20, (i32)80, (i32)((i32)sw - (i32)40), (i32)30));
     gSubject = new UXTextField();
-    root.addSubview(gSubject, UXGeom.make((i16)20, (i16)130, (i16)((i32)sw - (i32)40), (i16)30));
+    root.addSubview(gSubject, UXGeom.make((i32)20, (i32)130, (i32)((i32)sw - (i32)40), (i32)30));
     gWin.displayAll();
     ux_ios_test_call_later((pointer)&checks, (i32)800);
     }

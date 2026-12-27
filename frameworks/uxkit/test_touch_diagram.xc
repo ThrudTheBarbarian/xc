@@ -189,7 +189,7 @@ void testBody(void)
         }
     UXView* content = new UXView();
     UXWindow* win = new UXWindow();
-    win.open((u8*)"diagram", UXGeom.make((i16)0, (i16)0, (i16)sw, (i16)sh), content);
+    win.open((u8*)"diagram", UXGeom.make((i32)0, (i32)0, (i32)sw, (i32)sh), content);
     UXApplication* app = new UXApplication();
     app.running = true;
     gApp = app;
@@ -198,7 +198,7 @@ void testBody(void)
     app.addWindow(win);
     gHears = new Hears();
     gView = new UXDiagramView();
-    content.addSubview(gView, UXGeom.make((i16)DV_X, (i16)DV_Y, (i16)340, (i16)300));
+    content.addSubview(gView, UXGeom.make((i32)DV_X, (i32)DV_Y, (i32)340, (i32)300));
     gView.delegate = (UXDiagramViewDelegate*)gHears;
     UXDiagram* d = new UXDiagram();
     UXDiagramShape* kiln = d.addShape((u8*)"kiln", UX_DIAGRAM_RECT, 20, 20, 120, 70, (u8*)"Kiln");

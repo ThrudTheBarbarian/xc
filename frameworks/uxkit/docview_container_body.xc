@@ -113,7 +113,7 @@ class ContNestedView : UXView
             inner.g = g;
             inner.b = b;
             inner.setAutoresizeMask((i32)0);
-            self.addSubview(inner, UXGeom.make((i16)0, (i16)0, frame.w, frame.h));
+            self.addSubview(inner, UXGeom.make((i32)0, (i32)0, frame.w, frame.h));
             }
         }
     void setFrame(UXRect f)
@@ -121,7 +121,7 @@ class ContNestedView : UXView
         super.setFrame(f);
         if (inner != (ContSwatchView*)0)
             {
-            inner.setFrame(UXGeom.make((i16)0, (i16)0, f.w, f.h));
+            inner.setFrame(UXGeom.make((i32)0, (i32)0, f.w, f.h));
             }
         }
     }
@@ -188,7 +188,7 @@ class ContTabsView : UXView
             {
             bar = new UXSegmentedControl();
             bar.action = &self.tabChosen;
-            self.addSubview(bar, UXGeom.make((i16)0, (i16)0, frame.w, (i16)24));
+            self.addSubview(bar, UXGeom.make((i32)0, (i32)0, frame.w, (i32)24));
             }
         }
     void tabChosen(UXControl* sender)
@@ -280,7 +280,7 @@ class ContTabsKind : Object<UXPartKind>
             {
             UXView* c = children.get(k);
             UXRect f = c.frame();
-            c.setFrame(UXGeom.make((i16)0, (i16)CONT_BAR, (i16)width, f.h));
+            c.setFrame(UXGeom.make((i32)0, (i32)CONT_BAR, (i32)width, f.h));
             h = (i32)f.h > h ? (i32)f.h : h;
             }
         tv.show(tv.shown);
@@ -335,8 +335,8 @@ void contClick(UXApplication* app, UXWindow* win, UXView* v)
         {
         UXEvent* e = new UXEvent();
         e.kind = k == (i32)0 ? (u8)UXEventMouseDown : (u8)UXEventMouseUp;
-        e.x = (i16)((i32)f.x + (i32)f.w / (i32)2);
-        e.y = (i16)((i32)f.y + (i32)f.h / (i32)2);
+        e.x = (i32)((i32)f.x + (i32)f.w / (i32)2);
+        e.y = (i32)((i32)f.y + (i32)f.h / (i32)2);
         e.handle = win.handle;
         app.dispatchEvent(e);
         }
@@ -368,7 +368,7 @@ i32 containerChecks(UXApplication* app)
     UXParts.add((UXPartKind*)new ContTabsKind());
     UXView* content = new UXView();
     UXWindow* win = new UXWindow();
-    win.open((u8*)"Containers", UXGeom.make((i16)0, (i16)0, (i16)380, (i16)560), content);
+    win.open((u8*)"Containers", UXGeom.make((i32)0, (i32)0, (i32)380, (i32)560), content);
     app.addWindow(win);
     UXDoc* d = new UXDoc();
     d.addText(AttributedString.withString(String.withCString((u8*)"Before")));
@@ -383,7 +383,7 @@ i32 containerChecks(UXApplication* app)
     UXDocPart* t = d.insertPart((u8*)"application/vnd.test.tabs", (u32)1, (i32)340);
     t.source = contBytes(String.withFormat("tab %s\ntab %s\n", a.cid.cString(), bp.cid.cString()).cString());
     UXDocView* dv = new UXDocView();
-    content.addSubview(dv, UXGeom.make((i16)10, (i16)10, (i16)340, (i16)100));
+    content.addSubview(dv, UXGeom.make((i32)10, (i32)10, (i32)340, (i32)100));
     dv.setDoc(d, true);
     ContCount* cc = new ContCount();
     dv.delegate = (UXDocViewDelegate*)cc;

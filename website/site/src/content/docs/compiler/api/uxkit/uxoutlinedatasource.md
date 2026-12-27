@@ -23,7 +23,7 @@ protocol UXOutlineDataSource {
     optional u8*  badgeForItem(UXOutlineView* o, Object* item);
     optional bool isGroupItem(UXOutlineView* o, Object* item);
     optional u8*  iconForItem(UXOutlineView* o, Object* item);
-    optional i16 heightOfItem(UXOutlineView* o, Object* item);
+    optional i32 heightOfItem(UXOutlineView* o, Object* item);
     optional UXView* viewForItem(UXOutlineView* o, Object* item, i32 col, UXView* reuse);
     optional AttributedString* attributedValueForItem(UXOutlineView* o, Object* item, i32 col);
 }
@@ -136,7 +136,7 @@ icon.
 ### heightOfItem, viewForItem, attributedValueForItem
 
 ```c
-optional i16 heightOfItem(UXOutlineView* o, Object* item)
+optional i32 heightOfItem(UXOutlineView* o, Object* item)
 optional UXView* viewForItem(UXOutlineView* o, Object* item, i32 col, UXView* reuse)
 optional AttributedString* attributedValueForItem(UXOutlineView* o, Object* item, i32 col)
 ```

@@ -167,7 +167,7 @@ class UXQRScanner : UXView
                 sw = shownH * (i32)b.w / ((i32)b.h > (i32)0 ? (i32)b.h : (i32)1);
                 sx = (shownW - sw) / (i32)2;
                 }
-            g.drawPixels(shown, shownW, shownH, (i32)UXPIX_RGBA, UXGeom.make((i16)sx, (i16)sy, (i16)sw, (i16)sh), b, (i32)255);
+            g.drawPixels(shown, shownW, shownH, (i32)UXPIX_RGBA, UXGeom.make((i32)sx, (i32)sy, (i32)sw, (i32)sh), b, (i32)255);
             }
         // where to hold the code: four corner marks round a centred square
         i32 side = ((i32)b.w < (i32)b.h ? (i32)b.w : (i32)b.h) * (i32)2 / (i32)3;
@@ -181,8 +181,8 @@ class UXQRScanner : UXView
             i32 cy = (k & (i32)2) == (i32)0 ? y0 : y0 + side - t;
             i32 hx = (k & (i32)1) == (i32)0 ? x0 : x0 + side - arm;
             i32 vy = (k & (i32)2) == (i32)0 ? y0 : y0 + side - arm;
-            g.fillRectRGB(UXGeom.make((i16)hx, (i16)cy, (i16)arm, (i16)t), (i32)255, (i32)255, (i32)255);
-            g.fillRectRGB(UXGeom.make((i16)cx, (i16)vy, (i16)t, (i16)arm), (i32)255, (i32)255, (i32)255);
+            g.fillRectRGB(UXGeom.make((i32)hx, (i32)cy, (i32)arm, (i32)t), (i32)255, (i32)255, (i32)255);
+            g.fillRectRGB(UXGeom.make((i32)cx, (i32)vy, (i32)t, (i32)arm), (i32)255, (i32)255, (i32)255);
             }
         }
     }

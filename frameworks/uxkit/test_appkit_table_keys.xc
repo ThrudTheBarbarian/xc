@@ -129,9 +129,9 @@ void main(void)
     gTree = new Tree();
     KeyTable* tv = new KeyTable();
     UXWindow* win = new UXWindow();
-    win.open((u8*)"Inbox", UXGeom.make((i16)40, (i16)40, (i16)420, (i16)200), tv);
+    win.open((u8*)"Inbox", UXGeom.make((i32)40, (i32)40, (i32)420, (i32)200), tv);
     app.addWindow(win);
-    tv.addColumn((u8*)"", (i16)300);
+    tv.addColumn((u8*)"", (i32)300);
     tv.setShowsHeader(false);
     tv.setDataSource(gSrc);
     tv.setDelegate(gCtl);
@@ -200,11 +200,11 @@ void main(void)
     gInbox = folder((u8*)"Inbox");
     gSent = folder((u8*)"Sent");
     UXOutlineView* ov = new UXOutlineView();
-    ov.addColumn((u8*)"", (i16)200);
+    ov.addColumn((u8*)"", (i32)200);
     ov.setOutlineSource(gTree);
     ov.setExpanded((Object*)gAccount, true);
     UXWindow* w2 = new UXWindow();
-    w2.open((u8*)"Folders", UXGeom.make((i16)480, (i16)40, (i16)240, (i16)200), ov);
+    w2.open((u8*)"Folders", UXGeom.make((i32)480, (i32)40, (i32)240, (i32)200), ov);
     app.addWindow(w2);
     ov.reloadData();
     w2.displayAll();

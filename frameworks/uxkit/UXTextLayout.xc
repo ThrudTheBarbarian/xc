@@ -116,7 +116,7 @@ class UXTextLayout
     // How many characters of text[start..end) fit in `width` — for hard-breaking a word longer than
     // the measure.  Grows one character at a time: lines are short, and a proportional font gives no
     // closed form.  Always at least one, or an over-narrow measure would loop for ever.
-    static i32 charsThatFit(u8* text, i32 start, i32 end, i32 size, i16 width)
+    static i32 charsThatFit(u8* text, i32 start, i32 end, i32 size, i32 width)
         {
         i32 fit = (i32)0;
         for (i32 k = (i32)1; start + k <= end; k = k + (i32)1)
@@ -135,7 +135,7 @@ class UXTextLayout
     // new one; an over-long word hard-breaks; newlines always break.
     // wrapFont measured at a weight (UXWEIGHT_*): text drawn semibold or bold wraps where it would
     // overrun the width, not where the regular weight would.
-    static Array<Range>* wrapFontWeight(u8* text, i16 width, i32 size, i32 weight)
+    static Array<Range>* wrapFontWeight(u8* text, i32 width, i32 size, i32 weight)
         {
         i32 was = gTLWeight;
         gTLWeight = weight == (i32)UXWEIGHT_NORMAL ? (i32)0 : weight;
@@ -143,7 +143,7 @@ class UXTextLayout
         gTLWeight = was;
         return lines;
         }
-    static Array<Range>* wrapFont(u8* text, i16 width, i32 size)
+    static Array<Range>* wrapFont(u8* text, i32 width, i32 size)
         {
         Array<Range>* lines = new Array();
         i32 n = UXTextLayout.slen(text);
@@ -215,11 +215,11 @@ class UXTextLayout
     // the current line if the span from the line's start through the word still fits, else it starts a
     // new line (trailing/leading run-separating spaces are absorbed); a word wider than the line hard-
     // breaks; newlines always break (an empty line between two newlines is preserved).
-    static Array<Range>* wrap(u8* text, i16 width, i16 charWidth)
+    static Array<Range>* wrap(u8* text, i32 width, i32 charWidth)
         {
         Array<Range>* lines = new Array();
         i32 n = UXTextLayout.slen(text);
-        i32 maxChars = charWidth > (i16)0 ? (i32)width / (i32)charWidth : n;
+        i32 maxChars = charWidth > (i32)0 ? (i32)width / (i32)charWidth : n;
         if (maxChars < (i32)1)
             {
             maxChars = (i32)1;
@@ -318,7 +318,7 @@ class UXTextLayout
 
     // Lay ONE line out within `measure`, as runs to draw.  `isLast` marks the last line of the
     // paragraph (or the line before an explicit newline), which never stretches.
-    static Array<UXTextRun>* layoutLine(u8* text, Range* ln, i16 measure, i32 size, i32 align, bool isLast)
+    static Array<UXTextRun>* layoutLine(u8* text, Range* ln, i32 measure, i32 size, i32 align, bool isLast)
         {
         Array<UXTextRun>* runs = new Array();
         i32 start = ln.loc;
@@ -453,7 +453,7 @@ class UXTextLayout
                 gTLScratch[k] = text[i + k];
                 }
             gTLScratch[n] = (u8)0;
-            i32 sz = a.size > (i16)0 ? (i32)a.size : baseSize;
+            i32 sz = a.size > (i32)0 ? (i32)a.size : baseSize;
             if (gDriver == (UXViewDriver*)0)
                 {
                 total = total + n * (i32)8;
@@ -494,7 +494,7 @@ class UXTextLayout
         }
 
     // wrapFont for attributed text: identical greedy rule, measured per style.
-    static Array<Range>* wrapAttr(AttributedString* as, i16 width, i32 baseSize)
+    static Array<Range>* wrapAttr(AttributedString* as, i32 width, i32 baseSize)
         {
         Array<Range>* lines = new Array();
         String* textStr = as.text(); // held: text() is a String of its own, its bytes go with it
@@ -578,7 +578,7 @@ class UXTextLayout
     // attribute change (so each run draws in one font) and, when justified, at every word as well —
     // the two cuts compose: the x of a piece is where the alignment put its word plus how far into
     // that word the style change fell.
-    static Array<UXTextRun>* layoutLineAttr(AttributedString* as, Range* ln, i16 measure, i32 baseSize,
+    static Array<UXTextRun>* layoutLineAttr(AttributedString* as, Range* ln, i32 measure, i32 baseSize,
                                             i32 align, bool isLast)
         {
         Array<UXTextRun>* out = new Array();
@@ -610,7 +610,7 @@ class UXTextLayout
         }
 
     // The alignment solve for attributed text — layoutLine's shape, measuring per style.
-    static Array<UXTextRun>* layoutLineWidth(AttributedString* as, Range* ln, i16 measure, i32 baseSize,
+    static Array<UXTextRun>* layoutLineWidth(AttributedString* as, Range* ln, i32 measure, i32 baseSize,
                                              i32 align, bool isLast)
         {
         Array<UXTextRun>* runs = new Array();
@@ -697,7 +697,7 @@ class UXTextLayout
         }
 
     // Convenience: just the line count for a width.
-    static i32 lineCount(u8* text, i16 width, i16 charWidth)
+    static i32 lineCount(u8* text, i32 width, i32 charWidth)
         {
         return (i32)UXTextLayout.wrap(text, width, charWidth).count();
         }

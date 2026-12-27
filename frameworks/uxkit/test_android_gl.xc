@@ -84,15 +84,15 @@ void testBody(void)
     gDriver.boot(&sw, &sh);
     UXView* canvas = new UXView();
     UXWindow* win = new UXWindow();
-    win.open((u8*)"gl", UXGeom.make((i16)0, (i16)0, (i16)360, (i16)300), canvas);
+    win.open((u8*)"gl", UXGeom.make((i32)0, (i32)0, (i32)360, (i32)300), canvas);
     UXApplication* app = new UXApplication();
     app.running = true;
     gApp = app;
     app.addWindow(win);
     MapView* map = new MapView();
-    canvas.addSubview(map, UXGeom.make((i16)0, (i16)0, (i16)360, (i16)300));
+    canvas.addSubview(map, UXGeom.make((i32)0, (i32)0, (i32)360, (i32)300));
     OverView* over = new OverView();
-    canvas.addSubview(over, UXGeom.make((i16)100, (i16)100, (i16)50, (i16)50)); // AFTER the map: over it
+    canvas.addSubview(over, UXGeom.make((i32)100, (i32)100, (i32)50, (i32)50)); // AFTER the map: over it
     win.displayAll();
 
     ck(map.glKind() == (i32)UX_GL_GLES3, "the backend offers GLES 3");

@@ -59,7 +59,7 @@ class UXProgressBar : UXControl
         }
 
     // Width of the filled portion for a track of width trackW, from the progress fraction (per mille).
-    i32 filledWidth(i16 trackW)
+    i32 filledWidth(i32 trackW)
         {
         if (progress == (Progress*)0)
             {
@@ -74,17 +74,17 @@ class UXProgressBar : UXControl
         // The real Aristo2 progress bar (Cappuccino artwork): a rounded bezel trough, the blue "bar" fill
         // over the done portion, or the diagonally-striped fill when indeterminate.  (Native
         // NSProgressIndicator/progress32 on the other backends skip this drawRect.)
-        g.drawTheme((u8*)"progress", UXGeom.make((i16)0, (i16)0, b.w, b.h));
+        g.drawTheme((u8*)"progress", UXGeom.make((i32)0, (i32)0, b.w, b.h));
         if (self.isIndeterminate())
             {
-            g.drawTheme((u8*)"progress.indeterminate", UXGeom.make((i16)0, (i16)0, b.w, b.h));
+            g.drawTheme((u8*)"progress.indeterminate", UXGeom.make((i32)0, (i32)0, b.w, b.h));
             }
         else
             {
-            i16 fw = (i16)self.filledWidth(b.w);
-            if (fw > (i16)2)
+            i32 fw = (i32)self.filledWidth(b.w);
+            if (fw > (i32)2)
                 {
-                g.drawTheme((u8*)"progress.bar", UXGeom.make((i16)0, (i16)0, fw, b.h));
+                g.drawTheme((u8*)"progress.bar", UXGeom.make((i32)0, (i32)0, fw, b.h));
                 }
             }
         }

@@ -141,8 +141,8 @@ UXEvent* press(i32 vx, i32 vy, u8 kind)
     UXRect a = gView.absoluteFrame();
     UXEvent* e = new UXEvent();
     e.kind = kind;
-    e.x = (i16)((i32)a.x + vx);
-    e.y = (i16)((i32)a.y + vy);
+    e.x = (i32)((i32)a.x + vx);
+    e.y = (i32)((i32)a.y + vy);
     e.handle = gWin.handle;
     return e;
     }
@@ -152,10 +152,10 @@ void checks(void)
     gHears = new Hears();
     UXView* content = new UXView();
     gWin = new UXWindow();
-    gWin.open((u8*)"Diagram", UXGeom.make((i16)60, (i16)60, (i16)460, (i16)360), content);
+    gWin.open((u8*)"Diagram", UXGeom.make((i32)60, (i32)60, (i32)460, (i32)360), content);
     gApp.addWindow(gWin);
     gView = new UXDiagramView();
-    content.addSubview(gView, UXGeom.make((i16)10, (i16)10, (i16)420, (i16)320));
+    content.addSubview(gView, UXGeom.make((i32)10, (i32)10, (i32)420, (i32)320));
     gView.delegate = (UXDiagramViewDelegate*)gHears;
     UXDiagram* d = new UXDiagram();
     UXDiagramShape* kiln = d.addShape((u8*)"kiln", UX_DIAGRAM_RECT, 20, 20, 140, 70, (u8*)"Kiln");

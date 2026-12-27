@@ -14,7 +14,7 @@ safety-code sheet shows one for the other phone to scan.
 
 ```c
 UXQRView* qr = new UXQRView();
-content.addSubview(qr, UXGeom.make((i16)20, (i16)20, (i16)240, (i16)240));
+content.addSubview(qr, UXGeom.make((i32)20, (i32)20, (i32)240, (i32)240));
 qr.setText((u8*)"e3pair:v1:6Q2Z9A7B-KX4M-PL8R");
 ```
 

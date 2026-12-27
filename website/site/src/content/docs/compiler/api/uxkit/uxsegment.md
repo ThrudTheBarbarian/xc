@@ -17,7 +17,7 @@ class UXSegment : Object {
     u8*  label;
     i32  tag;         // your identity for it
     bool selected;
-    i16  x; i16 w;    // computed layout, within the control
+    i32  x; i32 w;    // computed layout, within the control
 }
 ```
 
@@ -90,7 +90,7 @@ bool selected
 ### x / w
 
 ```c
-i16 x; i16 w
+i32 x; i32 w
 ```
 
 Position and width within the control, in its coordinates. Recomputed on layout.

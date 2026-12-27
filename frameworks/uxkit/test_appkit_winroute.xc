@@ -57,7 +57,7 @@ class ClickView : UXView
         app.addWindow(w); // so dispatchEvent can find it by handle
         ClickView* v = new ClickView();
         v.which = which;
-        content.addSubview(v, UXGeom.make((i16)0, (i16)0, (i16)200, (i16)150));
+        content.addSubview(v, UXGeom.make((i32)0, (i32)0, (i32)200, (i32)150));
         w.tree.finalise();
         w.displayAll();
         if (which == (i32)2)
@@ -69,8 +69,8 @@ class ClickView : UXView
     i32 applicationDidStart(UXApplication* app)
         {
         Stdio.printf("start\n");
-        self.addClickWindow(app, (i32)1, UXGeom.make((i16)20, (i16)20, (i16)200, (i16)150));
-        self.addClickWindow(app, (i32)2, UXGeom.make((i16)260, (i16)20, (i16)200, (i16)150));
+        self.addClickWindow(app, (i32)1, UXGeom.make((i32)20, (i32)20, (i32)200, (i32)150));
+        self.addClickWindow(app, (i32)2, UXGeom.make((i32)260, (i32)20, (i32)200, (i32)150));
 
         // Simulate the OS delivering a click squarely inside window 2, then ask the loop to quit.  Both
         // go through the real NSApplication queue and the neutral loop pumps them via nextEvent.

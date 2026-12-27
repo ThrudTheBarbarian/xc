@@ -25,8 +25,8 @@ class Board : UXView
         UXPainter.fillSegmentFx(g, 55.0, 20.25, 85.0, 20.25, 3.0, (i32)0, (i32)0, (i32)0, (i32)255);
         // A native-stroked 3px diagonal with a fractional width.
         UXShapePath* p = new UXShapePath();
-        p.moveTo((i16)55, (i16)45);
-        p.lineTo((i16)85, (i16)60);
+        p.moveTo((i32)55, (i32)45);
+        p.lineTo((i32)85, (i32)60);
         p.setStartCap((i32)UXCAP_NONE);
         p.setEndCap((i32)UXCAP_NONE);
         UXPainter.strokePath(g, p, 3.0, UXPainter.rgb((i32)0, (i32)0, (i32)0));
@@ -63,7 +63,7 @@ class Delegate : Object<UXApplicationDelegate>
         {
         Board* board = new Board();
         UXWindow* win = new UXWindow();
-        win.open((u8*)"Vector", UXGeom.make((i16)40, (i16)40, (i16)140, (i16)90), board);
+        win.open((u8*)"Vector", UXGeom.make((i32)40, (i32)40, (i32)140, (i32)90), board);
         app.addWindow(win);
         win.displayAll();
         pointer hw = gW32Hwnds[win.handle];

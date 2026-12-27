@@ -101,7 +101,7 @@ class PostedDelegate : Object<UXApplicationDelegate>
         {
         gUiThread = Thread.currentId(); // on Android, main() runs on another thread
         UXWindow* win = new UXWindow();
-        win.open((u8*)"Posted", UXGeom.make((i16)80, (i16)80, (i16)200, (i16)120), new UXView());
+        win.open((u8*)"Posted", UXGeom.make((i32)80, (i32)80, (i32)200, (i32)120), new UXView());
         app.addWindow(win);
         RunLoop.main().after((u32)100, block void(void) { gTimerRan = Thread.currentId() == gUiThread; });
 #if OS_ios

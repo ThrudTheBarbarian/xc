@@ -40,8 +40,8 @@ void main(void)
     UXWindow* win = new UXWindow();
     UXView* canvas = new UXView();
     UXGLView* map = new UXGLView();
-    win.open((u8*)"glextern", UXGeom.make((i16)60, (i16)60, (i16)320, (i16)200), canvas);
-    canvas.addSubview(map, UXGeom.make((i16)0, (i16)0, (i16)320, (i16)200));
+    win.open((u8*)"glextern", UXGeom.make((i32)60, (i32)60, (i32)320, (i32)200), canvas);
+    canvas.addSubview(map, UXGeom.make((i32)0, (i32)0, (i32)320, (i32)200));
     win.displayAll();
     ux_gtk_wait_allocated(win.handle);
     ck(map.makeGL(), "a context was made");

@@ -30,10 +30,10 @@ class Card : UXView
     void drawRect(UXGraphics* g, UXRect dirty)
         {
         UXRect b = self.bounds();
-        g.fillRect(UXGeom.make((i16)2, (i16)2, (i16)(b.w - (i16)4), (i16)(b.h - (i16)4)),
+        g.fillRect(UXGeom.make((i32)2, (i32)2, (i32)(b.w - (i32)4), (i32)(b.h - (i32)4)),
                    (n & (i32)1) == (i32)0 ? (i32)0 : (i32)8); // alternate white / light grey
         u8* label = UXStr.append((u8*)"card ", UXStr.fromInt(n));
-        g.drawText(label, (i16)10, (i16)((b.h - (i16)16) / (i16)2), (i32)1, (i32)16);
+        g.drawText(label, (i32)10, (i32)((b.h - (i32)16) / (i32)2), (i32)1, (i32)16);
         }
     }
 
@@ -60,20 +60,20 @@ class Card : UXView
         app = a;
         SvCanvas* canvas = new SvCanvas();
         win = new UXWindow();
-        win.open((u8*)"Scroll View", UXGeom.make((i16)90, (i16)70, (i16)240, (i16)220), canvas);
+        win.open((u8*)"Scroll View", UXGeom.make((i32)90, (i32)70, (i32)240, (i32)220), canvas);
         a.addWindow(win);
 
         scroll = new UXScrollView();
-        canvas.addSubview(scroll, UXGeom.make((i16)10, (i16)10, (i16)220, (i16)200));
+        canvas.addSubview(scroll, UXGeom.make((i32)10, (i32)10, (i32)220, (i32)200));
         scroll.setAutoresizeMask((i32)UX_FLEX_WIDTH | (i32)UX_FLEX_HEIGHT);
-        scroll.setLineHeight((i16)SV_CARDH);
+        scroll.setLineHeight((i32)SV_CARDH);
 
         UXView* doc = scroll.document();
         for (i32 i = (i32)0; i < (i32)SV_CARDS; i = i + (i32)1)
             {
             Card* c = new Card();
             c.n = i;
-            doc.addSubview(c, UXGeom.make((i16)0, (i16)(i * (i32)SV_CARDH), (i16)218, (i16)SV_CARDH));
+            doc.addSubview(c, UXGeom.make((i32)0, (i32)(i * (i32)SV_CARDH), (i32)218, (i32)SV_CARDH));
             }
         scroll.setDocumentHeight((i32)SV_CARDS * (i32)SV_CARDH); // taller than the ~200px viewport -> bar
 

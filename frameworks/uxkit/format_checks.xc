@@ -92,7 +92,7 @@ class FormatChecks : Object
 
         // a bar on it: its pop-ups the platform's, following the selection
         UXFormatBar* bar = new UXFormatBar();
-        parent.addSubview(bar, UXGeom.make((i16)0, (i16)barY, (i16)bar.preferredWidth(), (i16)UX_FMT_HEIGHT));
+        parent.addSubview(bar, UXGeom.make((i32)0, (i32)barY, (i32)bar.preferredWidth(), (i32)UX_FMT_HEIGHT));
         bar.setTarget(tv);
         tv.setSelectedRange(Range.make((i32)8, (i32)2));
         bar.refresh();

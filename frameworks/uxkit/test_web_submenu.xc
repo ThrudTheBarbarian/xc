@@ -132,7 +132,7 @@ void main(void)
     bar.setItemEnabled(threeDays, false);
     bar.setItemEnabled(aWeek, false);
     UXWindow* win = new UXWindow();
-    win.open((u8*)"Submenus", UXGeom.make((i16)0, (i16)0, (i16)640, (i16)480), new UXView());
+    win.open((u8*)"Submenus", UXGeom.make((i32)0, (i32)0, (i32)640, (i32)480), new UXView());
     app.addWindow(win);
     st.win = win;
     st.ctx = new UXMenu();

@@ -180,13 +180,13 @@ class UXWindow : UXResponder
 
     // The content extent, as last reported to the AES.  0 = "never reported", which is
     // also "does not scroll" — the AES draws no bar and scroll_y stays 0.
-    i16 contentW;
-    i16 contentH;
+    i32 contentW;
+    i32 contentH;
 
     // The root's work-area size at the last layout, so springs & struts can compute the delta on the
     // backends where the NEUTRAL layer lays out (GEM/Win32).  0 = not laid out yet.
-    i16 prevW;
-    i16 prevH;
+    i32 prevW;
+    i32 prevH;
 
     // A sheet: the window it is on (weak: the parent owns its own life), its style, and who hears it close.
     weak : UXWindow* sheetParent;
@@ -222,10 +222,10 @@ class UXWindow : UXResponder
         dropView = (UXView*)0;
         damage = UXGeom.zero();
         hasDamage = false;
-        contentW = (i16)0;
-        contentH = (i16)0;
-        prevW = (i16)0;
-        prevH = (i16)0;
+        contentW = (i32)0;
+        contentH = (i32)0;
+        prevW = (i32)0;
+        prevH = (i32)0;
         }
 
     // The content view is the tree's ROOT object — a G_BOX, so GEM paints the
@@ -233,7 +233,7 @@ class UXWindow : UXResponder
     void open(u8* title, UXRect f, UXView* content)
         {
         contentView = content;
-        content.attachTo(tree, UXGeom.make((i16)0, (i16)0, f.w, f.h));
+        content.attachTo(tree, UXGeom.make((i32)0, (i32)0, f.w, f.h));
         content.setNextResponder(self); // the chain ends at the window
         // The size the content is laid out for.  The first draw reflows it if the window's work
         // area turns out different -- AppKit's grows by the toolbar it moves into the title bar --
@@ -262,7 +262,7 @@ class UXWindow : UXResponder
         sheetParent = parent;
         sheetStyle = style;
         contentView = content;
-        content.attachTo(tree, UXGeom.make((i16)0, (i16)0, f.w, f.h));
+        content.attachTo(tree, UXGeom.make((i32)0, (i32)0, f.w, f.h));
         content.setNextResponder(self);
         prevW = f.w;
         prevH = f.h;
@@ -292,7 +292,7 @@ class UXWindow : UXResponder
         sheetStyle = (i32)UX_SHEET_HALF;
         isPopover = true;
         contentView = content;
-        content.attachTo(tree, UXGeom.make((i16)0, (i16)0, f.w, f.h));
+        content.attachTo(tree, UXGeom.make((i32)0, (i32)0, f.w, f.h));
         content.setNextResponder(self);
         prevW = f.w;
         prevH = f.h;
@@ -324,7 +324,7 @@ class UXWindow : UXResponder
     void openUtility(u8* title, UXRect f, UXView* content, UXWindow* owner)
         {
         contentView = content;
-        content.attachTo(tree, UXGeom.make((i16)0, (i16)0, f.w, f.h));
+        content.attachTo(tree, UXGeom.make((i32)0, (i32)0, f.w, f.h));
         content.setNextResponder(self);
         prevW = f.w;
         prevH = f.h;
@@ -469,18 +469,18 @@ class UXWindow : UXResponder
     void layoutFor(i32 wx, i32 wy, i32 ww, i32 wh)
         {
         UXRect f = tree.frameOf((u32)0);
-        i16 nx = (i16)(wx - gDriver.windowScrollX(handle));
-        i16 ny = (i16)(wy - gDriver.windowScrollY(handle));
-        i16 nw = f.w;
-        i16 nh = f.h;
+        i32 nx = (i32)(wx - gDriver.windowScrollX(handle));
+        i32 ny = (i32)(wy - gDriver.windowScrollY(handle));
+        i32 nw = f.w;
+        i32 nh = f.h;
         if (resizesContent)
             {
             // Width always follows the work area — which the AES has ALREADY narrowed by
             // the bar's width, so the content reflows into the narrower span with no help
             // from us.  Height is the CONTENT's, not the window's: a tree squashed to the
             // visible height would have nothing to scroll to.
-            nw = (i16)ww;
-            nh = contentH > (i16)0 ? contentH : (i16)wh;
+            nw = (i32)ww;
+            nh = contentH > (i32)0 ? contentH : (i32)wh;
             }
         tree.setFrameOf((u32)0, UXGeom.make(nx, ny, nw, nh));
 
@@ -492,7 +492,7 @@ class UXWindow : UXResponder
         // so the two still never both write the same frame.
         if (contentView != (UXView*)0)
             {
-            if (prevW > (i16)0 && (nw != prevW || nh != prevH))
+            if (prevW > (i32)0 && (nw != prevW || nh != prevH))
                 {
                 contentView.resizeSubviews((i32)prevW, (i32)prevH, (i32)nw, (i32)nh);
                 }
@@ -537,7 +537,7 @@ class UXWindow : UXResponder
             x = px + (pw - w) / (i32)2;
             y = py + (ph > h ? (ph - h) / (i32)3 : (i32)0);
             }
-        self.open(title, UXGeom.make((i16)x, (i16)y, (i16)w, (i16)h), content);
+        self.open(title, UXGeom.make((i32)x, (i32)y, (i32)w, (i32)h), content);
         }
     // Move and resize the window: (x, y) its top-left on the screen, w x h its content, as open()
     // takes them.  The content is laid out again for the new size.  false where the platform places
@@ -654,7 +654,7 @@ class UXWindow : UXResponder
         i32 bh = (i32)keyboardBar.frame().h;
         i32 y = (i32)c.h - bh - gUXKeyboardHeight;
         y = y < (i32)0 ? (i32)0 : y;
-        UXRect at = UXGeom.make((i16)0, (i16)y, c.w, (i16)bh);
+        UXRect at = UXGeom.make((i32)0, (i32)y, c.w, (i32)bh);
         if (keyboardBar.superview != contentView)
             {
             if (keyboardBar.superview != (UXView*)0)
@@ -675,7 +675,7 @@ class UXWindow : UXResponder
             }
         }
 
-    void setContentSize(i16 w, i16 h)
+    void setContentSize(i32 w, i32 h)
         {
         if (w == contentW && h == contentH)
             {
@@ -686,18 +686,18 @@ class UXWindow : UXResponder
         gDriver.windowContentSize(handle, (i32)w, (i32)h);
         }
 
-    i16 scrollX(void)
+    i32 scrollX(void)
         {
-        return (i16)gDriver.windowScrollX(handle);
+        return (i32)gDriver.windowScrollX(handle);
         }
-    i16 scrollY(void)
+    i32 scrollY(void)
         {
-        return (i16)gDriver.windowScrollY(handle);
+        return (i32)gDriver.windowScrollY(handle);
         }
 
     // A REQUEST, not a command — the AES clamps it to [0, content - work] and the truth
     // is whatever scrollY() says afterwards, exactly as a rect is clamped (§11).
-    void scrollTo(i16 x, i16 y)
+    void scrollTo(i32 x, i32 y)
         {
         gDriver.windowSetScroll(handle, (i32)x, (i32)y);
         }
@@ -773,7 +773,7 @@ class UXWindow : UXResponder
         Array* out = new Array();
         if (contentView != (UXView*)0)
             {
-            self.tipCollect(contentView, out, UXGeom.make((i16)0, (i16)0, (i16)32767, (i16)32767), (i32)0);
+            self.tipCollect(contentView, out, UXGeom.make((i32)0, (i32)0, (i32)32767, (i32)32767), (i32)0);
             }
         return out;
         }
@@ -786,7 +786,7 @@ class UXWindow : UXResponder
             return;
             }
         UXRect f = v.absoluteFrame();
-        f.y = (i16)((i32)f.y - dy);
+        f.y = (i32)((i32)f.y - dy);
         UXRect c = UXGeom.intersection(clip, f);
         if (UXGeom.isEmpty(c))
             {
@@ -797,7 +797,7 @@ class UXWindow : UXResponder
         for (u32 i = (u32)0; i < mine.count(); i = i + (u32)1)
             {
             UXToolTipRegion* r = (UXToolTipRegion*)mine.get(i);
-            UXRect at = UXGeom.intersection(c, UXGeom.make((i16)((i32)f.x + r.x), (i16)((i32)f.y + r.y), (i16)r.w, (i16)r.h));
+            UXRect at = UXGeom.intersection(c, UXGeom.make((i32)((i32)f.x + r.x), (i32)((i32)f.y + r.y), (i32)r.w, (i32)r.h));
             if (!UXGeom.isEmpty(at) && r.text != (u8*)0 && r.text[0] != (u8)0)
                 {
                 UXToolTipRegion* w = UXToolTipRegion.make((i32)at.x, (i32)at.y, (i32)at.w, (i32)at.h, r.text);
@@ -1135,10 +1135,10 @@ class UXWindow : UXResponder
                         continue; // beside or above the toolbar
                         }
                     bool grows = (v.autoresizeMask & (i32)UX_FLEX_HEIGHT) != (i32)0;
-                    f.y = (i16)((i32)f.y + d);
+                    f.y = (i32)((i32)f.y + d);
                     if (grows)
                         {
-                        f.h = (i16)((i32)f.h - d);
+                        f.h = (i32)((i32)f.h - d);
                         }
                     v.setFrame(f);
                     }
@@ -1642,7 +1642,7 @@ class UXWindow : UXResponder
             UXView* dv = (UXView* ?)tree.viewAt((u32)outer.hitScrollDoc());
             UXRect pa = dv != (UXView*)0 && dv.superview != (UXView*)0 ? dv.superview.absoluteFrame() : UXGeom.zero();
             i32 again = gDriver.treeHitTest(tree.objects(), outer.hitScrollDoc(), (i32)e.x - (i32)pa.x, (i32)e.y + off - (i32)pa.y);
-            e.y = (i16)((i32)e.y + off);
+            e.y = (i32)((i32)e.y + off);
             start = outer.hitScrollDoc();
             if (again < (i32)0)
                 {
@@ -1661,8 +1661,8 @@ class UXWindow : UXResponder
         {
         op[0] = (i32)UX_DRAG_NONE;
         UXEvent* e = new UXEvent();
-        e.x = (i16)x;
-        e.y = (i16)y;
+        e.x = (i32)x;
+        e.y = (i32)y;
         i32 hit = self.hitScrolled(e);
         UXView* v = hit >= (i32)0 ? (UXView* ?)tree.viewAt((u32)hit) : (UXView*)0;
         while (v != (UXView*)0)
@@ -1871,8 +1871,8 @@ class UXWindow : UXResponder
         UXEvent* h = new UXEvent();
         h.kind = (u8)UXEventMouseDragged;
         h.handle = handle;
-        h.x = (i16)holdX;
-        h.y = (i16)holdY;
+        h.x = (i32)holdX;
+        h.y = (i32)holdY;
         mouseGrab.mouseHeld(h);
         }
 
@@ -1882,8 +1882,8 @@ class UXWindow : UXResponder
         {
         if (mouseGrab != (UXView*)0)
             {
-            e.x = (i16)((i32)e.x + grabDX);
-            e.y = (i16)((i32)e.y + grabDY);
+            e.x = (i32)((i32)e.x + grabDX);
+            e.y = (i32)((i32)e.y + grabDY);
             i32 dx = (i32)e.x - holdX;
             i32 dy = (i32)e.y - holdY;
             if (dx > (i32)UX_TOUCH_HOLD_SLOP || -dx > (i32)UX_TOUCH_HOLD_SLOP || dy > (i32)UX_TOUCH_HOLD_SLOP || -dy > (i32)UX_TOUCH_HOLD_SLOP)
@@ -1900,8 +1900,8 @@ class UXWindow : UXResponder
         holdSerial = holdSerial + (i32)1; // let go: no long press
         if (g != (UXView*)0)
             {
-            e.x = (i16)((i32)e.x + grabDX);
-            e.y = (i16)((i32)e.y + grabDY);
+            e.x = (i32)((i32)e.x + grabDX);
+            e.y = (i32)((i32)e.y + grabDY);
             g.mouseUp(e);
             }
         grabDX = (i32)0;

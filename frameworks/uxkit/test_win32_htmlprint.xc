@@ -131,7 +131,7 @@ void main(void)
     app.setDriver((UXViewDriver*)d);
     gApp = app;
     UXWindow* w = new UXWindow();
-    w.open((u8*)"Print", UXGeom.make((i16)40, (i16)40, (i16)320, (i16)240), new UXView());
+    w.open((u8*)"Print", UXGeom.make((i32)40, (i32)40, (i32)320, (i32)240), new UXView());
     app.addWindow(w);
     w.displayAll();
     u8* html = (u8*)"<html><body><h1>Quarterly report</h1><p>Figures attached.</p><img src=\"cid:logo@test\" width=\"40\"></body></html>";

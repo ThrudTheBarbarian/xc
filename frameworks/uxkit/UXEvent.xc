@@ -130,8 +130,8 @@ bool gInputReplay;
 class UXEvent
     {
     u8 kind;
-    i16 x;
-    i16 y;
+    i32 x;
+    i32 y;
     u16 buttons;
     u16 key;
     u16 modifiers;
@@ -145,8 +145,8 @@ class UXEvent
         {
         data = (Object*)0;
         kind = (u8)UXEventNone;
-        x = (i16)0;
-        y = (i16)0;
+        x = (i32)0;
+        y = (i32)0;
         buttons = (u16)0;
         key = (u16)0;
         modifiers = (u16)0;

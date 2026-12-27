@@ -26,8 +26,8 @@ class C : Object<UXApplicationDelegate>
         UXRect r = btn.absoluteFrame();
         UXEvent* e = new UXEvent();
         e.kind = (u8)UXEventMouseDown;
-        e.x = (i16)(r.x + r.w / (i16)2);
-        e.y = (i16)(r.y + r.h / (i16)2);
+        e.x = (i32)(r.x + r.w / (i32)2);
+        e.y = (i32)(r.y + r.h / (i32)2);
         win.dispatchMouse(e);
         }
     i32 applicationDidStart(UXApplication* a)
@@ -38,8 +38,8 @@ class C : Object<UXApplicationDelegate>
         btn = new UXButton();
         btn.setTitle("Go");
         btn.setAction(&self.onClick);
-        win.open("state", UXGeom.make((i16)4, (i16)4, (i16)180, (i16)70), content);
-        content.addSubview(btn, UXGeom.make((i16)10, (i16)10, (i16)60, (i16)20));
+        win.open("state", UXGeom.make((i32)4, (i32)4, (i32)180, (i32)70), content);
+        content.addSubview(btn, UXGeom.make((i32)10, (i32)10, (i32)60, (i32)20));
         win.tree.finalise();
         win.displayAll();
 

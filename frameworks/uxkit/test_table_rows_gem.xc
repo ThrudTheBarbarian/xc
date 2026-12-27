@@ -76,13 +76,13 @@ class Controller : Object<UXApplicationDelegate>
         UXView* content = new UXView();
         win = new UXWindow();
         a.addWindow(win);
-        win.open("Rows", UXGeom.make((i16)4, (i16)4, (i16)320, (i16)300), content);
+        win.open("Rows", UXGeom.make((i32)4, (i32)4, (i32)320, (i32)300), content);
         table = new UXTableView();
-        content.addSubview(table, UXGeom.make((i16)0, (i16)0, (i16)300, (i16)260));
+        content.addSubview(table, UXGeom.make((i32)0, (i32)0, (i32)300, (i32)260));
         data = new Rows();
         data.count = (i32)NROWS;
-        table.setRowHeight((i16)ROW_H);
-        table.addColumn("Name", (i16)200);
+        table.setRowHeight((i32)ROW_H);
+        table.addColumn("Name", (i32)200);
         table.setDataSource(data);
         table.reloadData();
         win.tree.finalise();
@@ -107,7 +107,7 @@ class Controller : Object<UXApplicationDelegate>
         ck(last != (UXTableRow*)0 && (i32)lf.y >= (i32)0 && (i32)lf.y + (i32)lf.h <= table.scroll.viewportPx() + (i32)ROW_H,
            "...placed in the viewport, though it is 400,000 points down");
         UXRect la = last != (UXTableRow*)0 ? last.absoluteFrame() : UXGeom.zero();
-        ck(last != (UXTableRow*)0 && table.rowAtWindowY((i16)((i32)la.y + (i32)ROW_H / (i32)2)) == (i32)NROWS - (i32)1, "a press on it is a press on row 19,999");
+        ck(last != (UXTableRow*)0 && table.rowAtWindowY((i32)((i32)la.y + (i32)ROW_H / (i32)2)) == (i32)NROWS - (i32)1, "a press on it is a press on row 19,999");
         ck(table.rows.count() <= (u32)UX_TABLE_ROWS_MOST, "...with no more row objects than before");
         ck(self.shownRow((i32)5) == (UXTableRow*)0 && table.isRowSelected((i32)5), "row 5 is out of sight and still selected");
 

@@ -60,9 +60,9 @@ class Controller : Object<UXApplicationDelegate>
         UXView* content = new UXView();
         win = new UXWindow();
         a.addWindow(win);
-        win.open("text", UXGeom.make((i16)2, (i16)2, (i16)(sw - (i32)4), (i16)(sh - (i32)4)), content);
+        win.open("text", UXGeom.make((i32)2, (i32)2, (i32)(sw - (i32)4), (i32)(sh - (i32)4)), content);
         tv = new UXTextView();
-        content.addSubview(tv, UXGeom.make((i16)8, (i16)8, (i16)240, (i16)100));
+        content.addSubview(tv, UXGeom.make((i32)8, (i32)8, (i32)240, (i32)100));
         win.tree.finalise();
         win.displayAll();
         ck((i32)tv.kind() == (i32)UXKindView, "GEM has no editor: the view is drawn");
@@ -70,8 +70,8 @@ class Controller : Object<UXApplicationDelegate>
         UXRect f = tv.absoluteFrame();
         UXEvent* click = new UXEvent();
         click.kind = (u8)UXEventMouseDown;
-        click.x = (i16)(f.x + (i16)10);
-        click.y = (i16)(f.y + (i16)10);
+        click.x = (i32)(f.x + (i32)10);
+        click.y = (i32)(f.y + (i32)10);
         win.dispatchMouse(click);
         ck(win.firstResponder == (UXResponder*)tv, "a click gives it the keyboard");
 

@@ -124,7 +124,7 @@ class UXStepper : UXControl
             return;
             }
         UXRect abs = self.absoluteFrame();
-        i16 ly = (i16)((i32)e.y - abs.y);
+        i32 ly = (i32)((i32)e.y - abs.y);
         if ((i32)ly < abs.h / (i32)2)
             {
             self.increment();
@@ -145,17 +145,17 @@ class UXStepper : UXControl
         // frame — the checkbox's fixed-sprite rule: stretching pixel art to
         // the frame blurs it and turns the narrow pair into a squat slab.
         // (Aristo2 on GEM/web; native NSStepper/up-down elsewhere skip this.)
-        i16 ax = (i16)(((i32)b.w - (i32)25) / (i32)2);
-        if (ax < (i16)0)
+        i32 ax = (i32)(((i32)b.w - (i32)25) / (i32)2);
+        if (ax < (i32)0)
             {
-            ax = (i16)0;
+            ax = (i32)0;
             }
-        i16 ay = (i16)(((i32)b.h - (i32)25) / (i32)2);
-        if (ay < (i16)0)
+        i32 ay = (i32)(((i32)b.h - (i32)25) / (i32)2);
+        if (ay < (i32)0)
             {
-            ay = (i16)0;
+            ay = (i32)0;
             }
-        g.drawTheme((u8*)"stepper.up", UXGeom.make(ax, ay, (i16)25, (i16)13));
-        g.drawTheme((u8*)"stepper.down", UXGeom.make(ax, (i16)(ay + (i16)13), (i16)25, (i16)12));
+        g.drawTheme((u8*)"stepper.up", UXGeom.make(ax, ay, (i32)25, (i32)13));
+        g.drawTheme((u8*)"stepper.down", UXGeom.make(ax, (i32)(ay + (i32)13), (i32)25, (i32)12));
         }
     }

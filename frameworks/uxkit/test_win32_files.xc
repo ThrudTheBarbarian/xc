@@ -127,7 +127,7 @@ void main(void)
     i32 sh = (i32)0;
     d.boot(&sw, &sh);
     UXWindow* win = new UXWindow();
-    win.open((u8*)"files", UXGeom.make((i16)40, (i16)40, (i16)320, (i16)200), new UXView());
+    win.open((u8*)"files", UXGeom.make((i32)40, (i32)40, (i32)320, (i32)200), new UXView());
     gW32TestDialogHook = (pointer)&userAtDialog;
     ck((u8*)"Win32 has native open and save panels", d.hasNativeFileOpen() && d.hasNativeFileSave());
 

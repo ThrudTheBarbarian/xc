@@ -217,8 +217,8 @@ class Delegate : Object<UXApplicationDelegate>
         UXWindow* win = new UXWindow();
         UXView* canvas = new UXView();
         UXModelView* mv = new UXModelView();
-        win.open((u8*)"model", UXGeom.make((i16)60, (i16)60, (i16)200, (i16)160), canvas);
-        canvas.addSubview(mv, UXGeom.make((i16)0, (i16)0, (i16)200, (i16)160));
+        win.open((u8*)"model", UXGeom.make((i32)60, (i32)60, (i32)200, (i32)160), canvas);
+        canvas.addSubview(mv, UXGeom.make((i32)0, (i32)0, (i32)200, (i32)160));
         app.addWindow(win);
         mv.setMesh(UXMesh.box(0.0, 0.0, 0.0, 40.0, 12.5, 8.0, (u8*)"bracket.stl"));
         win.displayAll();

@@ -85,10 +85,10 @@ i32 ux_userdraw(pointer tree, i32 obj, pointer ud)
     objc_offset(t, obj, &ax, &ay); // the AES gives us absolute coords
 
     i16 pxy[4];
-    pxy[0] = (i16)ax;
-    pxy[1] = (i16)ay;
-    pxy[2] = (i16)(ax + (i32)t[obj].ob_w - (i32)1);
-    pxy[3] = (i16)(ay + (i32)t[obj].ob_h - (i32)1);
+    pxy[0] = (i32)ax;
+    pxy[1] = (i32)ay;
+    pxy[2] = (i32)(ax + (i32)t[obj].ob_w - (i32)1);
+    pxy[3] = (i32)(ay + (i32)t[obj].ob_h - (i32)1);
 
     i32 h = aes_handle();
     vsf_color(h, (i32)INK_PEN);
@@ -111,8 +111,8 @@ i32 ux_userdraw(pointer tree, i32 obj, pointer ud)
 void ux_window_draw(i32 handle, i32 wx, i32 wy, i32 ww, i32 wh, pointer ud)
     {
     // place the tree at the work area, then let objc_draw do everything
-    gTree[0].ob_x = (i16)wx;
-    gTree[0].ob_y = (i16)wy;
+    gTree[0].ob_x = (i32)wx;
+    gTree[0].ob_y = (i32)wy;
     objc_draw((pointer)&gTree[0], (i32)0, (i32)8, wx, wy, ww, wh);
     }
 
@@ -158,7 +158,7 @@ void main(void)
     gVH = v_opnvwk((pointer)&bb);
     vdi_set_face(face);
 
-    Stdio.printf("sizeof(theme) = %d bytes (via DWARF)\n", (i16)sizeof(theme));
+    Stdio.printf("sizeof(theme) = %d bytes (via DWARF)\n", (i32)sizeof(theme));
     if (theme_load((pointer)&gTheme, "/System/themes/Aristo2/1x") != (i32)0)
         {
         Stdio.printf("theme load failed\n");
@@ -169,44 +169,44 @@ void main(void)
     appl_init();
     wind_set_desktop($20304080);
     Stdio.printf("GEM booted from xtc: %dx%d, vdi handle %d\n",
-                 (i16)fb.w, (i16)fb.h, (i16)gVH);
+                 (i32)fb.w, (i32)fb.h, (i32)gVH);
 
     // ---- the content tree ----------------------------------------------------
-    gTree[0].ob_next = (i16)-1;
-    gTree[0].ob_head = (i16)1;
-    gTree[0].ob_tail = (i16)2;
+    gTree[0].ob_next = (i32)-1;
+    gTree[0].ob_head = (i32)1;
+    gTree[0].ob_tail = (i32)2;
     gTree[0].ob_type = (u16)G_BOX;
     gTree[0].ob_flags = (u16)0;
     gTree[0].ob_state = (u16)0;
     gTree[0].ob_spec = (pointer)$00021100;
-    gTree[0].ob_x = (i16)0;
-    gTree[0].ob_y = (i16)0;
-    gTree[0].ob_w = (i16)(fb.w - (i32)20);
-    gTree[0].ob_h = (i16)(fb.h - (i32)30);
+    gTree[0].ob_x = (i32)0;
+    gTree[0].ob_y = (i32)0;
+    gTree[0].ob_w = (i32)(fb.w - (i32)20);
+    gTree[0].ob_h = (i32)(fb.h - (i32)30);
 
-    gTree[1].ob_next = (i16)2;
-    gTree[1].ob_head = (i16)-1;
-    gTree[1].ob_tail = (i16)-1;
+    gTree[1].ob_next = (i32)2;
+    gTree[1].ob_head = (i32)-1;
+    gTree[1].ob_tail = (i32)-1;
     gTree[1].ob_type = (u16)G_BUTTON;
     gTree[1].ob_flags = (u16)OF_SELECTABLE;
     gTree[1].ob_state = (u16)0;
     gTree[1].ob_spec = (pointer) "OK";
-    gTree[1].ob_x = (i16)(fb.w - (i32)90);
-    gTree[1].ob_y = (i16)(fb.h - (i32)60);
-    gTree[1].ob_w = (i16)60;
-    gTree[1].ob_h = (i16)20;
+    gTree[1].ob_x = (i32)(fb.w - (i32)90);
+    gTree[1].ob_y = (i32)(fb.h - (i32)60);
+    gTree[1].ob_w = (i32)60;
+    gTree[1].ob_h = (i32)20;
 
-    gTree[2].ob_next = (i16)0;
-    gTree[2].ob_head = (i16)-1;
-    gTree[2].ob_tail = (i16)-1;
+    gTree[2].ob_next = (i32)0;
+    gTree[2].ob_head = (i32)-1;
+    gTree[2].ob_tail = (i32)-1;
     gTree[2].ob_type = (u16)G_USERDEF;
     gTree[2].ob_flags = (u16)OF_LASTOB;
     gTree[2].ob_state = (u16)0;
     gTree[2].ob_spec = (pointer)0;
-    gTree[2].ob_x = (i16)8;
-    gTree[2].ob_y = (i16)8;
-    gTree[2].ob_w = (i16)60;
-    gTree[2].ob_h = (i16)30;
+    gTree[2].ob_x = (i32)8;
+    gTree[2].ob_y = (i32)8;
+    gTree[2].ob_w = (i32)60;
+    gTree[2].ob_h = (i32)30;
 
     // ---- register the seam and open a real window ----------------------------
     objc_set_userdraw((pointer)&ux_userdraw, (pointer)0);
@@ -222,15 +222,15 @@ void main(void)
     wind_redraw_win(win); // the new per-window damage path
 
     // ---- verify: did our drawRect actually paint, onto our own surface? ------
-    Stdio.printf("userdraw invoked %d time(s)   (the AES called our xtc code)\n", (i16)gDrawCalls);
+    Stdio.printf("userdraw invoked %d time(s)   (the AES called our xtc code)\n", (i32)gDrawCalls);
 
     i32 ax = (i32)0;
     i32 ay = (i32)0;
     objc_offset(&gTree[0], (i32)2, &ax, &ay);
     Stdio.printf("G_USERDEF is at %d,%d  (screen is %dx%d)\n",
-                 (i16)ax, (i16)ay, (i16)fb.w, (i16)fb.h);
+                 (i32)ax, (i32)ay, (i32)fb.w, (i32)fb.h);
     Stdio.printf("pen at that pixel, read back through our workstation = %d (want %d)\n",
-                 (i16)gInkIndex, (i16)INK_PEN);
+                 (i32)gInkIndex, (i32)INK_PEN);
 
     if (gDrawCalls > (u16)0 && gInkIndex == (i32)INK_PEN)
         {
@@ -240,6 +240,6 @@ void main(void)
         }
     else
         {
-        Stdio.printf("FAIL: draws=%d pen=%d\n", (i16)gDrawCalls, (i16)gInkIndex);
+        Stdio.printf("FAIL: draws=%d pen=%d\n", (i32)gDrawCalls, (i32)gInkIndex);
         }
     }

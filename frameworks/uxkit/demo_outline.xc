@@ -94,13 +94,13 @@ class Tree : Object<UXOutlineDataSource>
 
         OLCanvas* canvas = new OLCanvas();
         win = new UXWindow();
-        win.open((u8*)"Files", UXGeom.make((i16)90, (i16)70, (i16)300, (i16)240), canvas);
+        win.open((u8*)"Files", UXGeom.make((i32)90, (i32)70, (i32)300, (i32)240), canvas);
         a.addWindow(win);
 
         out = new UXOutlineView();
-        canvas.addSubview(out, UXGeom.make((i16)10, (i16)10, (i16)280, (i16)200));
-        out.setRowHeight((i16)22);
-        out.addColumn((u8*)"Name", (i16)278);
+        canvas.addSubview(out, UXGeom.make((i32)10, (i32)10, (i32)280, (i32)200));
+        out.setRowHeight((i32)22);
+        out.addColumn((u8*)"Name", (i32)278);
         out.setOutlineSource(model);
         out.reloadData();
         out.toggleRow((i32)0); // open Documents -> [Documents, report, notes, Drafts, Pictures, readme]

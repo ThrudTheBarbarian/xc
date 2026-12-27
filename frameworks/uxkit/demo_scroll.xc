@@ -83,25 +83,25 @@ class DsKit : Object<UXApplicationDelegate, UXTableDataSource>
         UXView* doc = new UXView();
         win = new UXWindow();
         // Open the window SHORTER than the content: 8 rows of a 30-row table are visible -> overflow.
-        win.open((u8*)"Files", UXGeom.make((i16)80, (i16)60, (i16)320, (i16)230), doc);
+        win.open((u8*)"Files", UXGeom.make((i32)80, (i32)60, (i32)320, (i32)230), doc);
         a.addWindow(win);
 
-        i16 contentH = (i16)((i32)DS_HDRH + (i32)DS_ROWS * (i32)DS_ROWH); // the table's full extent
+        i32 contentH = (i32)((i32)DS_HDRH + (i32)DS_ROWS * (i32)DS_ROWH); // the table's full extent
         table = new UXTableView();
         // Keep the total column width UNDER the work width (a vertical bar takes ~12px) so ONLY the
         // vertical bar appears — a content wider than the work area would add a horizontal bar too.
-        doc.addSubview(table, UXGeom.make((i16)0, (i16)0, (i16)284, contentH));
-        table.setRowHeight((i16)DS_ROWH);
-        table.addColumn((u8*)"Name", (i16)150);
-        table.addColumn((u8*)"Size", (i16)60);
-        table.addColumn((u8*)"Kind", (i16)74);
+        doc.addSubview(table, UXGeom.make((i32)0, (i32)0, (i32)284, contentH));
+        table.setRowHeight((i32)DS_ROWH);
+        table.addColumn((u8*)"Name", (i32)150);
+        table.addColumn((u8*)"Size", (i32)60);
+        table.addColumn((u8*)"Kind", (i32)74);
         table.setDataSource(self);
         table.reloadData();
 
         win.tree.finalise();
         // Tell the AES the real content height -> it draws the vertical bar + narrows the work area.
         // Width matches the columns, which fit the work area, so no horizontal bar.
-        win.setContentSize((i16)284, contentH);
+        win.setContentSize((i32)284, contentH);
         win.displayAll();
         a.pump((i32)150); // let gemd answer with the narrowed work area
 

@@ -54,7 +54,7 @@ class InkView : UXView
         {
         painted = painted + (i32)1;
         g.clearRect(self.bounds()); // the client's ink starts every frame like this
-        g.fillRectRGB(UXGeom.make((i16)0, (i16)0, (i16)120, (i16)48), (i32)230, (i32)20, (i32)20);
+        g.fillRectRGB(UXGeom.make((i32)0, (i32)0, (i32)120, (i32)48), (i32)230, (i32)20, (i32)20);
         }
     }
 
@@ -113,13 +113,13 @@ class Controller : Object<UXApplicationDelegate>
 
         UXView* canvas = new UXView();
         win = new UXWindow();
-        win.open((u8*)"UXKit 2-D over GL", UXGeom.make((i16)160, (i16)160, (i16)340, (i16)260), canvas);
+        win.open((u8*)"UXKit 2-D over GL", UXGeom.make((i32)160, (i32)160, (i32)340, (i32)260), canvas);
 
         map = new MapView();
-        canvas.addSubview(map, UXGeom.make((i16)20, (i16)20, (i16)300, (i16)180));
+        canvas.addSubview(map, UXGeom.make((i32)20, (i32)20, (i32)300, (i32)180));
         ink = new InkView();
         ink.setOwnSurface(true); // BEFORE it is attached: the choice becomes the view's kind
-        canvas.addSubview(ink, UXGeom.make((i16)60, (i16)60, (i16)200, (i16)100)); // bigger than its ink
+        canvas.addSubview(ink, UXGeom.make((i32)60, (i32)60, (i32)200, (i32)100)); // bigger than its ink
 
         win.displayAll();
         if (headless)

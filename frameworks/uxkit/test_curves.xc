@@ -14,11 +14,11 @@ void check(u8* what, i32 got, i32 want)
     {
     if (got == want)
         {
-        Stdio.printf("  ok   %s = %d\n", what, (i16)got);
+        Stdio.printf("  ok   %s = %d\n", what, (i32)got);
         }
     else
         {
-        Stdio.printf("  FAIL %s = %d (want %d)\n", what, (i16)got, (i16)want);
+        Stdio.printf("  FAIL %s = %d (want %d)\n", what, (i32)got, (i32)want);
         gFails = gFails + (i32)1;
         }
     }
@@ -88,8 +88,8 @@ void main(void)
 
     // ---- a cubic flattens into lines, on its anchors -------------------------------------------
     UXShapePath* c = new UXShapePath();
-    c.moveTo((i16)0, (i16)0);
-    c.curveTo((i16)0, (i16)100, (i16)100, (i16)100, (i16)100, (i16)0);
+    c.moveTo((i32)0, (i32)0);
+    c.curveTo((i32)0, (i32)100, (i32)100, (i32)100, (i32)100, (i32)0);
     checkTrue("a curve reports itself curved", c.hasCurves());
     check("stored as two elements, curve intact", c.elementCount(), (i32)2);
 
@@ -111,7 +111,7 @@ void main(void)
     for (i32 i = (i32)0; i < f.elementCount(); i = i + (i32)1)
         {
         UXPathElement* e = f.elemAt(i);
-        if (e.x < (i16)0 || e.x > (i16)100 || e.y < (i16)0 || e.y > (i16)100)
+        if (e.x < (i32)0 || e.x > (i32)100 || e.y < (i32)0 || e.y > (i32)100)
             {
             inHull = false;
             }
@@ -130,20 +130,20 @@ void main(void)
 
     // ---- a bigger curve gets MORE segments (adaptive, not fixed-step) --------------------------
     UXShapePath* big = new UXShapePath();
-    big.moveTo((i16)0, (i16)0);
-    big.curveTo((i16)0, (i16)1000, (i16)1000, (i16)1000, (i16)1000, (i16)0);
+    big.moveTo((i32)0, (i32)0);
+    big.curveTo((i32)0, (i32)1000, (i32)1000, (i32)1000, (i32)1000, (i32)0);
     checkTrue("a 10x bigger curve flattens to more segments",
               big.flattened().elementCount() > f.elementCount());
     // A straight "curve" — controls on the chord — must NOT be subdivided at all.
     UXShapePath* straight = new UXShapePath();
-    straight.moveTo((i16)0, (i16)0);
-    straight.curveTo((i16)30, (i16)0, (i16)60, (i16)0, (i16)90, (i16)0);
+    straight.moveTo((i32)0, (i32)0);
+    straight.curveTo((i32)30, (i32)0, (i32)60, (i32)0, (i32)90, (i32)0);
     check("a flat cubic collapses to a single line", straight.flattened().elementCount(), (i32)2);
 
     // ---- quadratics are elevated to the same cubic ----------------------------------------------
     UXShapePath* q = new UXShapePath();
-    q.moveTo((i16)0, (i16)0);
-    q.quadTo((i16)50, (i16)100, (i16)100, (i16)0);
+    q.moveTo((i32)0, (i32)0);
+    q.quadTo((i32)50, (i32)100, (i32)100, (i32)0);
     UXShapePath* qf = q.flattened();
     i32 qx = (i32)0;
     i32 qy = (i32)0;
@@ -157,11 +157,11 @@ void main(void)
 
     // ---- containment still works through a curve ------------------------------------------------
     UXShapePath* blob = new UXShapePath();
-    blob.moveTo((i16)0, (i16)0);
-    blob.curveTo((i16)0, (i16)80, (i16)100, (i16)80, (i16)100, (i16)0);
+    blob.moveTo((i32)0, (i32)0);
+    blob.curveTo((i32)0, (i32)80, (i32)100, (i32)80, (i32)100, (i32)0);
     blob.close();
-    checkTrue("a point under the arch is inside", blob.containsPoint((i16)50, (i16)20));
-    checkTrue("a point above the arch is outside", blob.containsPoint((i16)50, (i16)70) == false);
+    checkTrue("a point under the arch is inside", blob.containsPoint((i32)50, (i32)20));
+    checkTrue("a point above the arch is outside", blob.containsPoint((i32)50, (i32)70) == false);
 
     // The analytic tangents, directly.  An S-curve, deliberately ASYMMETRIC so the two ends give
     // genuinely different answers — a symmetric arch has both tangents parallel and would pass even
@@ -169,8 +169,8 @@ void main(void)
     // directions are: at the start, back to the left (p0 - c1); at the end, onward to the right
     // (p3 - c2).
     UXShapePath* tang = new UXShapePath();
-    tang.moveTo((i16)0, (i16)0);
-    tang.curveTo((i16)50, (i16)0, (i16)50, (i16)100, (i16)100, (i16)100);
+    tang.moveTo((i32)0, (i32)0);
+    tang.curveTo((i32)50, (i32)0, (i32)50, (i32)100, (i32)100, (i32)100);
     i32 tdx = (i32)0;
     i32 tdy = (i32)0;
     checkTrue("an end tangent exists", tang.capDirection(false, &tdx, &tdy));
@@ -181,13 +181,13 @@ void main(void)
     // ---- caps ------------------------------------------------------------------------------------
     // A 16px stroke, rounded where it starts and an arrowhead where it ends — the shape asked for.
     UXShapePath* stroke = new UXShapePath();
-    stroke.moveTo((i16)100, (i16)100);
-    stroke.curveTo((i16)100, (i16)0, (i16)300, (i16)0, (i16)300, (i16)100);
+    stroke.moveTo((i32)100, (i32)100);
+    stroke.curveTo((i32)100, (i32)0, (i32)300, (i32)0, (i32)300, (i32)100);
     stroke.setStartCap((i32)UXCAP_ROUND);
     stroke.setEndCap((i32)UXCAP_ARROW);
-    stroke.setCapWidth((i16)16);
+    stroke.setCapWidth((i32)16);
 
-    UXShapePath* head = stroke.capOutline(false, (i16)16);
+    UXShapePath* head = stroke.capOutline(false, (i32)16);
     check("the arrowhead is a triangle", head.elementCount(), (i32)4); // 3 points + close
     // It must point the way the curve was GOING — this curve arrives heading straight down (+y),
     // so the tip is below the endpoint and the base straddles it horizontally.
@@ -203,7 +203,7 @@ void main(void)
     i32 b2x = (i32)head.elemAt((i32)2).x;
     checkTrue("the base straddles the endpoint", (b1x - (i32)300) * (b2x - (i32)300) < (i32)0);
 
-    UXShapePath* cap = stroke.capOutline(true, (i16)16);
+    UXShapePath* cap = stroke.capOutline(true, (i32)16);
     // A FULL disc (16 points + close), not the half-disc a cap strictly is.  The half's flat edge
     // lands exactly on the end of the last stroke quad, and two antialiased polygons sharing an edge
     // leave a seam blended straight across the cap — visible on AppKit, invisible on GEM.  The far
@@ -253,9 +253,9 @@ void main(void)
 
     // No cap asked for, no geometry produced — the default must cost nothing.
     UXShapePath* plain = new UXShapePath();
-    plain.moveTo((i16)0, (i16)0);
-    plain.lineTo((i16)50, (i16)0);
-    check("UXCAP_NONE produces an empty shape", plain.capOutline(false, (i16)16).elementCount(), (i32)0);
+    plain.moveTo((i32)0, (i32)0);
+    plain.lineTo((i32)50, (i32)0);
+    check("UXCAP_NONE produces an empty shape", plain.capOutline(false, (i32)16).elementCount(), (i32)0);
 
     if (gFails == (i32)0)
         {
@@ -263,6 +263,6 @@ void main(void)
         }
     else
         {
-        Stdio.printf("FAIL: %d check(s)\n", (i16)gFails);
+        Stdio.printf("FAIL: %d check(s)\n", (i32)gFails);
         }
     }

@@ -88,7 +88,7 @@ void testBody(void)
     i32 sh = (i32)0;
     gDriver.boot(&sw, &sh);
     UXWindow* win = new UXWindow();
-    win.open((u8*)"savepanel", UXGeom.make((i16)0, (i16)0, (i16)sw, (i16)sh), new UXView());
+    win.open((u8*)"savepanel", UXGeom.make((i32)0, (i32)0, (i32)sw, (i32)sh), new UXView());
     UXApplication* app = new UXApplication();
     app.running = true;
     gApp = app;

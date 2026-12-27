@@ -41,7 +41,7 @@ class Delegate : Object<UXApplicationDelegate>
     i32 applicationDidStart(UXApplication* a)
         {
         UXWindow* w = new UXWindow();
-        w.open((u8*)"fallback", UXGeom.make((i16)80, (i16)80, (i16)320, (i16)200), new UXView());
+        w.open((u8*)"fallback", UXGeom.make((i32)80, (i32)80, (i32)320, (i32)200), new UXView());
         a.addWindow(w);
         a.everyTurn(&tick, (i32)16);
         ck((u8*)"a turn of every frame is paced by the display link", ux_ak_turn_paced_by_display() == (i32)1);

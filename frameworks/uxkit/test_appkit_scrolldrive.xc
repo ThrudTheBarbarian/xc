@@ -24,11 +24,11 @@ void check(u8* what, i32 got, i32 want)
     {
     if (got == want)
         {
-        Stdio.printf("  ok   %s = %d\n", what, (i16)got);
+        Stdio.printf("  ok   %s = %d\n", what, (i32)got);
         }
     else
         {
-        Stdio.printf("  FAIL %s = %d (want %d)\n", what, (i16)got, (i16)want);
+        Stdio.printf("  FAIL %s = %d (want %d)\n", what, (i32)got, (i32)want);
         gFails = gFails + (i32)1;
         }
     fflush((pointer)0);
@@ -54,24 +54,24 @@ class Ctl : Object<UXApplicationDelegate>
         UXWindow* win = new UXWindow();
         UXView* content = new UXView();
         a.addWindow(win);
-        win.open((u8*)"ScrollDrive", UXGeom.make((i16)40, (i16)40, (i16)320, (i16)240), content);
+        win.open((u8*)"ScrollDrive", UXGeom.make((i32)40, (i32)40, (i32)320, (i32)240), content);
         UXScrollView* sv = new UXScrollView();
-        content.addSubview(sv, UXGeom.make((i16)10, (i16)10, (i16)280, (i16)180));
-        sv.setLineHeight((i16)20);
+        content.addSubview(sv, UXGeom.make((i32)10, (i32)10, (i32)280, (i32)180));
+        sv.setLineHeight((i32)20);
         sv.setDocumentHeight((i32)1200); // far taller than the viewport
         win.displayAll();                // realize: a real NSScrollView
 
         checkTrue("this backend scrolls natively", gDriver.scrollsNatively());
         check("starts at the top", sv.scrollPx(), (i32)0);
 
-        sv.scrollTo((i16)120);
+        sv.scrollTo((i32)120);
         check("scrollTo moved the clip view", sv.scrollPx(), (i32)120);
 
         // Clamping is the scroll view's: it must not be possible to scroll past the document.
-        sv.scrollTo((i16)30000);
+        sv.scrollTo((i32)30000);
         i32 atEnd = sv.scrollPx();
         checkTrue("a huge scroll clamps to the end", atEnd > (i32)0 && atEnd < (i32)1200);
-        sv.scrollTo((i16)0);
+        sv.scrollTo((i32)0);
         check("back to the top", sv.scrollPx(), (i32)0);
 
         sv.scrollByLines((i32)3);

@@ -80,7 +80,7 @@ void main(void)
     Data* b = UXRscWriter.write(c.doc);
     UXView* content = new UXView();
     UXWindow* win = new UXWindow();
-    win.open((u8*)"Compose", UXGeom.make((i16)40, (i16)40, (i16)520, (i16)360), content);
+    win.open((u8*)"Compose", UXGeom.make((i32)40, (i32)40, (i32)520, (i32)360), content);
     app.addWindow(win);
     UXRscInstance* ni = UXRsc.loadDocAs(UXRscReader.read(b.bytes(), (i32)b.length()), (i32)0, (i32)UXR_V_DESKTOP, (i32)UXR_V_ORIENT_NONE,
                                         (UXDesignable*)new Owner(), content);
@@ -127,8 +127,8 @@ void main(void)
     ck(r > (i32)180 && g < (i32)90, "the snapshot shows the strip (red), not a native view over it");
     // wrapping at a weight: every line of semibold text, measured semibold, fits the width
     u8* warnText = (u8*)"dave@example.com will receive this unencrypted, and so will everything anyone in this conversation sends them.";
-    Array<Range>* sb = UXTextLayout.wrapFontWeight(warnText, (i16)300, (i32)13, (i32)UXWEIGHT_SEMIBOLD);
-    Array<Range>* rg = UXTextLayout.wrapFont(warnText, (i16)300, (i32)13);
+    Array<Range>* sb = UXTextLayout.wrapFontWeight(warnText, (i32)300, (i32)13, (i32)UXWEIGHT_SEMIBOLD);
+    Array<Range>* rg = UXTextLayout.wrapFont(warnText, (i32)300, (i32)13);
     bool fit = true;
     i32 widest = (i32)0;
     for (u32 i = (u32)0; i < sb.count(); i = i + (u32)1)

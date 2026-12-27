@@ -61,8 +61,8 @@ class Swatch : UXView
     void drawRect(UXGraphics* g, UXRect dirty)
         {
         g.fillRectRGB(self.bounds(), (i32)220, (i32)0, (i32)0);
-        g.fillRectRGB(UXGeom.make((i16)5, (i16)5, (i16)10, (i16)10), (i32)0, (i32)0, (i32)220);
-        g.drawTextRGBA((u8*)"Hi", (i16)24, (i16)6, (i32)0, (i32)0, (i32)0, (i32)255, (i32)14);
+        g.fillRectRGB(UXGeom.make((i32)5, (i32)5, (i32)10, (i32)10), (i32)0, (i32)0, (i32)220);
+        g.drawTextRGBA((u8*)"Hi", (i32)24, (i32)6, (i32)0, (i32)0, (i32)0, (i32)255, (i32)14);
         }
     }
 // a drawn child: yellow
@@ -157,14 +157,14 @@ void body(void)
     UXParts.add((UXPartKind*)new SwatchKind());
     UXView* content = new UXView();
     UXWindow* win = new UXWindow();
-    win.open((u8*)"Render", UXGeom.make((i16)0, (i16)0, (i16)460, (i16)300), content);
+    win.open((u8*)"Render", UXGeom.make((i32)0, (i32)0, (i32)460, (i32)300), content);
     app.addWindow(win);
 
     Stdio.printf("-- shown: as the window shows it\n");
     Swatch* shown = new Swatch();
-    content.addSubview(shown, UXGeom.make((i16)200, (i16)20, (i16)80, (i16)60));
+    content.addSubview(shown, UXGeom.make((i32)200, (i32)20, (i32)80, (i32)60));
     Chip* chip3 = new Chip();
-    shown.addSubview(chip3, UXGeom.make((i16)40, (i16)40, (i16)20, (i16)20));
+    shown.addSubview(chip3, UXGeom.make((i32)40, (i32)40, (i32)20, (i32)20));
     win.tree.finalise();
     win.displayAll();
     UXImage* d = shown.renderAt((i32)80, (i32)60);
@@ -206,9 +206,9 @@ void body(void)
 
     Stdio.printf("-- a hidden view, with a drawn child\n");
     Swatch* hid = new Swatch();
-    content.addSubview(hid, UXGeom.make((i16)10, (i16)10, (i16)80, (i16)60));
+    content.addSubview(hid, UXGeom.make((i32)10, (i32)10, (i32)80, (i32)60));
     Chip* chip = new Chip();
-    hid.addSubview(chip, UXGeom.make((i16)40, (i16)40, (i16)20, (i16)20));
+    hid.addSubview(chip, UXGeom.make((i32)40, (i32)40, (i32)20, (i32)20));
     hid.setHidden(true);
     win.tree.finalise();
     win.displayAll();
@@ -224,9 +224,9 @@ void body(void)
 
     Stdio.printf("-- half out of the window\n");
     Swatch* edge = new Swatch();
-    content.addSubview(edge, UXGeom.make((i16)420, (i16)100, (i16)80, (i16)60)); // 40 of its 80 past the edge
+    content.addSubview(edge, UXGeom.make((i32)420, (i32)100, (i32)80, (i32)60)); // 40 of its 80 past the edge
     Chip* chip2 = new Chip();
-    edge.addSubview(chip2, UXGeom.make((i16)40, (i16)40, (i16)20, (i16)20));
+    edge.addSubview(chip2, UXGeom.make((i32)40, (i32)40, (i32)20, (i32)20));
     win.tree.finalise();
     win.displayAll();
     UXImage* c = edge.renderAt((i32)80, (i32)60);
@@ -236,7 +236,7 @@ void body(void)
 
     Stdio.printf("-- a document part scrolled out of sight\n");
     UXDocView* dv = new UXDocView();
-    content.addSubview(dv, UXGeom.make((i16)0, (i16)240, (i16)460, (i16)60)); // its part lands below the window
+    content.addSubview(dv, UXGeom.make((i32)0, (i32)240, (i32)460, (i32)60)); // its part lands below the window
     dv.setDoc(UXDoc.fromHTML((u8*)"<p>Text above the part, then more.</p><p>Another line.</p><img src=\"cid:s.pic@x\" width=\"200\" height=\"100\" alt=\"Swatch\" data-e3-part=\"cid:s@x\" data-e3-type=\"application/vnd.test.swatch\">",
                              (UXHTMLViewDelegate*)new Store()), false);
     win.tree.finalise();
@@ -251,7 +251,7 @@ void body(void)
             }
         }
     UXView* pv = dv.viewOfBlock(pi);
-    UXRect pf = pv != (UXView*)0 ? pv.absoluteFrame() : UXGeom.make((i16)0, (i16)0, (i16)0, (i16)0);
+    UXRect pf = pv != (UXView*)0 ? pv.absoluteFrame() : UXGeom.make((i32)0, (i32)0, (i32)0, (i32)0);
     Stdio.printf("  (part block %d of %d, its view at %d,%d %dx%d; the window is 460x300)\n", (i32)pi, (i32)doc.count(), (i32)pf.x, (i32)pf.y, (i32)pf.w, (i32)pf.h);
     ck(pv != (UXView*)0 && (i32)pf.y + (i32)pf.h > (i32)300, "the part's view lies (at least partly) below the window");
     doc.preparePreviews();

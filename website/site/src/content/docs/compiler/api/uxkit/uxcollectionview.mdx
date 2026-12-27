@@ -89,7 +89,7 @@ The item: your `obj`, the label, and the laid-out frame (see
 ### setItemSize
 
 ```c
-void setItemSize(i16 w, i16 h)
+void setItemSize(i32 w, i32 h)
 ```
 
 The fixed tile size (64×64 by default).
@@ -97,7 +97,7 @@ The fixed tile size (64×64 by default).
 ### setSpacing
 
 ```c
-void setSpacing(i16 h, i16 v)
+void setSpacing(i32 h, i32 v)
 ```
 
 The gaps between tiles, horizontally and vertically.
@@ -105,7 +105,7 @@ The gaps between tiles, horizontally and vertically.
 ### setInset
 
 ```c
-void setInset(i16 v)
+void setInset(i32 v)
 ```
 
 The margin around the whole grid.
@@ -113,7 +113,7 @@ The margin around the whole grid.
 ### columnsFor
 
 ```c
-i32 columnsFor(i16 width)
+i32 columnsFor(i32 width)
 ```
 
 How many columns fit in `width`, never fewer than one.
@@ -121,7 +121,7 @@ How many columns fit in `width`, never fewer than one.
 ### layout
 
 ```c
-void layout(i16 width)
+void layout(i32 width)
 ```
 
 Places every item into its row and column and computes the content
@@ -130,7 +130,7 @@ height. Pure geometry; the tests call it with no window.
 ### contentHeightFor
 
 ```c
-i32 contentHeightFor(i16 width)
+i32 contentHeightFor(i32 width)
 ```
 
 The total height the laid-out grid needs at `width`, the value you
@@ -140,7 +140,7 @@ pass to a [`UXScrollView`](/compiler/api/uxkit/uxscrollview/)'s
 ### itemAtPoint
 
 ```c
-i32 itemAtPoint(i16 px, i16 py)
+i32 itemAtPoint(i32 px, i32 py)
 ```
 
 The item under a local point, `-1` in the gaps. A click between tiles

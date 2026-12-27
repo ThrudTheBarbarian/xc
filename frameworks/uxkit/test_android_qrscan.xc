@@ -117,7 +117,7 @@ void testBody(void)
     gScan.setOnScan(&gCtl.scanned);
     gScan.setOnError(&gCtl.noCamera);
     UXWindow* win = new UXWindow();
-    win.open((u8*)"Pair", UXGeom.make((i16)0, (i16)0, (i16)sw, (i16)sh), gScan);
+    win.open((u8*)"Pair", UXGeom.make((i32)0, (i32)0, (i32)sw, (i32)sh), gScan);
     app.addWindow(win);
     ck(gScan.start(), "the camera is starting");
     ux_and_test_call_later((pointer)&progress, (i32)5000);

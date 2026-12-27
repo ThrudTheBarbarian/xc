@@ -96,7 +96,7 @@ void main(void)
     UXApplication* app = new UXApplication();
     gApp = app; // what run() sets; this test dispatches without running the loop
     UXWindow* win = new UXWindow();
-    win.open((u8*)"Menus", UXGeom.make((i16)80, (i16)80, (i16)240, (i16)140), new UXView());
+    win.open((u8*)"Menus", UXGeom.make((i32)80, (i32)80, (i32)240, (i32)140), new UXView());
     app.addWindow(win);
     Ctl* c = new Ctl();
     UXMenuBar* bar = new UXMenuBar();
@@ -225,7 +225,7 @@ void main(void)
     gDriver.windowContentGeometry(win.handle, &cw, &chh);
     ck(cw == (i32)240 && chh == (i32)140, "the content keeps its size under the bar", cw * (i32)1000 + chh);
     UXWindow* late = new UXWindow();
-    late.open((u8*)"Later", UXGeom.make((i16)360, (i16)80, (i16)200, (i16)100), new UXView());
+    late.open((u8*)"Later", UXGeom.make((i32)360, (i32)80, (i32)200, (i32)100), new UXView());
     app.addWindow(late);
     late.displayAll();
     ck(ux_gtk_menu_test_titles(late.handle) == (i32)4, "a window opened afterwards has the bar too", ux_gtk_menu_test_titles(late.handle));

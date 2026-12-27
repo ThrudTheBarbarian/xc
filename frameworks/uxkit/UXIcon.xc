@@ -172,7 +172,7 @@ class UXIcon : Object
             }
         g.fillRect(r, pen);
         }
-    static void tri(UXGraphics* g, i16 x0, i16 y0, i16 x1, i16 y1, i16 x2, i16 y2, i32 pen)
+    static void tri(UXGraphics* g, i32 x0, i32 y0, i32 x1, i32 y1, i32 x2, i32 y2, i32 pen)
         {
         if (pen >= (i32)UX_ICON_RGB)
             {
@@ -189,13 +189,13 @@ class UXIcon : Object
         if (x0 == x1)
             {
             i32 top = y0 < y1 ? y0 : y1;
-            UXIcon.px(g, UXGeom.make((i16)x0, (i16)top, (i16)1, (i16)((y0 < y1 ? y1 - y0 : y0 - y1) + (i32)1)), pen);
+            UXIcon.px(g, UXGeom.make((i32)x0, (i32)top, (i32)1, (i32)((y0 < y1 ? y1 - y0 : y0 - y1) + (i32)1)), pen);
             return;
             }
         if (y0 == y1)
             {
             i32 left = x0 < x1 ? x0 : x1;
-            UXIcon.px(g, UXGeom.make((i16)left, (i16)y0, (i16)((x0 < x1 ? x1 - x0 : x0 - x1) + (i32)1), (i16)1), pen);
+            UXIcon.px(g, UXGeom.make((i32)left, (i32)y0, (i32)((x0 < x1 ? x1 - x0 : x0 - x1) + (i32)1), (i32)1), pen);
             return;
             }
         // A slant is whole pixels too (Bresenham), not drawLine: an anti-aliased line that is
@@ -208,7 +208,7 @@ class UXIcon : Object
         i32 err = dx + dy;
         while (true)
             {
-            UXIcon.px(g, UXGeom.make((i16)x0, (i16)y0, (i16)1, (i16)1), pen);
+            UXIcon.px(g, UXGeom.make((i32)x0, (i32)y0, (i32)1, (i32)1), pen);
             if (x0 == x1 && y0 == y1)
                 {
                 break;
@@ -235,7 +235,7 @@ class UXIcon : Object
         }
     static void bar(UXGraphics* g, i32 x, i32 y, i32 w, i32 h, i32 pen)
         {
-        UXIcon.px(g, UXGeom.make((i16)x, (i16)y, (i16)w, (i16)h), pen);
+        UXIcon.px(g, UXGeom.make((i32)x, (i32)y, (i32)w, (i32)h), pen);
         }
     // an octagon round (cx, cy) of radius r: a circle at this size
     static void ring(UXGraphics* g, i32 cx, i32 cy, i32 r, i32 pen)
@@ -343,8 +343,8 @@ class UXIcon : Object
             }
         else if (k == (i32)11) // play
             {
-            UXIcon.tri(g, (i16)(x + (i32)4), (i16)(y + (i32)2), (i16)(x + (i32)4), (i16)(y + (i32)14), (i16)(x + (i32)14),
-                           (i16)(y + (i32)8), pen);
+            UXIcon.tri(g, (i32)(x + (i32)4), (i32)(y + (i32)2), (i32)(x + (i32)4), (i32)(y + (i32)14), (i32)(x + (i32)14),
+                           (i32)(y + (i32)8), pen);
             }
         else if (k == (i32)12) // pause
             {
@@ -407,8 +407,8 @@ class UXIcon : Object
             UXIcon.ln(g, x + (i32)2, y + (i32)8, x + (i32)4, y + (i32)4, pen);
             UXIcon.ln(g, x + (i32)4, y + (i32)4, x + (i32)8, y + (i32)2, pen);
             UXIcon.ln(g, x + (i32)8, y + (i32)2, x + (i32)11, y + (i32)3, pen);
-            UXIcon.tri(g, (i16)(x + (i32)10), (i16)(y + (i32)0), (i16)(x + (i32)14), (i16)(y + (i32)4),
-                           (i16)(x + (i32)9), (i16)(y + (i32)6), pen);
+            UXIcon.tri(g, (i32)(x + (i32)10), (i32)(y + (i32)0), (i32)(x + (i32)14), (i32)(y + (i32)4),
+                           (i32)(x + (i32)9), (i32)(y + (i32)6), pen);
             }
         else if (k == (i32)22) // edit: a pencil
             {
@@ -421,7 +421,7 @@ class UXIcon : Object
             {
             UXIcon.ln(g, x + (i32)5, y + (i32)8, x + (i32)13, y + (i32)8, pen);
             UXIcon.ln(g, x + (i32)13, y + (i32)8, x + (i32)14, y + (i32)12, pen);
-            UXIcon.tri(g, (i16)(x + (i32)1), (i16)(y + (i32)8), (i16)(x + (i32)6), (i16)(y + (i32)4), (i16)(x + (i32)6), (i16)(y + (i32)12), pen);
+            UXIcon.tri(g, (i32)(x + (i32)1), (i32)(y + (i32)8), (i32)(x + (i32)6), (i32)(y + (i32)4), (i32)(x + (i32)6), (i32)(y + (i32)12), pen);
             if (k == (i32)26)
                 {
                 UXIcon.ln(g, x + (i32)4, y + (i32)3, x + (i32)0, y + (i32)7, pen);
@@ -431,7 +431,7 @@ class UXIcon : Object
             {
             UXIcon.ln(g, x + (i32)3, y + (i32)8, x + (i32)11, y + (i32)8, pen);
             UXIcon.ln(g, x + (i32)3, y + (i32)8, x + (i32)2, y + (i32)12, pen);
-            UXIcon.tri(g, (i16)(x + (i32)15), (i16)(y + (i32)8), (i16)(x + (i32)10), (i16)(y + (i32)4), (i16)(x + (i32)10), (i16)(y + (i32)12), pen);
+            UXIcon.tri(g, (i32)(x + (i32)15), (i32)(y + (i32)8), (i32)(x + (i32)10), (i32)(y + (i32)4), (i32)(x + (i32)10), (i32)(y + (i32)12), pen);
             }
         else if (k == (i32)28) // archive: a box with a lid
             {

@@ -30,18 +30,18 @@ void main(void)
     gApp = app;
     UXView* c = new UXView();
     UXWindow* w = new UXWindow();
-    w.open((u8*)"Check the phrase", UXGeom.make((i16)60, (i16)60, (i16)380, (i16)220), c);
+    w.open((u8*)"Check the phrase", UXGeom.make((i32)60, (i32)60, (i32)380, (i32)220), c);
     app.addWindow(w);
     // added out of reading order: the loop follows where they are, not the order they were made
     UXTextField* third = new UXTextField();
-    c.addSubview(third, UXGeom.make((i16)20, (i16)140, (i16)300, (i16)24));
+    c.addSubview(third, UXGeom.make((i32)20, (i32)140, (i32)300, (i32)24));
     UXTextField* first = new UXTextField();
-    c.addSubview(first, UXGeom.make((i16)20, (i16)20, (i16)300, (i16)24));
+    c.addSubview(first, UXGeom.make((i32)20, (i32)20, (i32)300, (i32)24));
     UXTextField* second = new UXTextField();
     second.setSensitive(true);
-    c.addSubview(second, UXGeom.make((i16)20, (i16)60, (i16)300, (i16)24));
+    c.addSubview(second, UXGeom.make((i32)20, (i32)60, (i32)300, (i32)24));
     UXTextField* hidden = new UXTextField();
-    c.addSubview(hidden, UXGeom.make((i16)20, (i16)100, (i16)300, (i16)24));
+    c.addSubview(hidden, UXGeom.make((i32)20, (i32)100, (i32)300, (i32)24));
     hidden.setHidden(true);
     w.displayAll();
     i32 h = w.handle;

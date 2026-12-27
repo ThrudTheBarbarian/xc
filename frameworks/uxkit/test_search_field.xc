@@ -159,7 +159,7 @@ class KilnHelp : Object<UXSearchFieldDelegate>
 UXSearchField* place(UXView* content, i32 y)
     {
     UXSearchField* f = new UXSearchField();
-    content.addSubview(f, UXGeom.make((i16)10, (i16)y, (i16)420, (i16)UX_SEARCH_H));
+    content.addSubview(f, UXGeom.make((i32)10, (i32)y, (i32)420, (i32)UX_SEARCH_H));
     gWin.tree.finalise();
     gWin.displayAll();
     return f;
@@ -284,7 +284,7 @@ void body(void)
     gApp = app;
     UXView* content = new UXView();
     gWin = new UXWindow();
-    gWin.open((u8*)"Search", UXGeom.make((i16)0, (i16)0, (i16)460, (i16)360), content);
+    gWin.open((u8*)"Search", UXGeom.make((i32)0, (i32)0, (i32)460, (i32)360), content);
     app.addWindow(gWin);
     testMail(content);
     testKiln(content);

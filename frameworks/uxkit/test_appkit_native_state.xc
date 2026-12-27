@@ -85,10 +85,10 @@ void main(void)
     // a first window, so the form's goes in a second
     UXView* c1 = new UXView();
     UXWindow* w1 = new UXWindow();
-    w1.open((u8*)"Main", UXGeom.make((i16)40, (i16)40, (i16)300, (i16)200), c1);
+    w1.open((u8*)"Main", UXGeom.make((i32)40, (i32)40, (i32)300, (i32)200), c1);
     app.addWindow(w1);
     UXTextField* later = new UXTextField();
-    c1.addSubview(later, UXGeom.make((i16)20, (i16)20, (i16)220, (i16)24));
+    c1.addSubview(later, UXGeom.make((i32)20, (i32)20, (i32)220, (i32)24));
     w1.displayAll();
     app.displayIfNeeded();
     later.setPlaceholder((u8*)"Later");
@@ -116,7 +116,7 @@ void main(void)
     UXPopUpButton* sort = (UXPopUpButton* ?)named(ni, (u8*)"sortBy");
     UXSearchField* search = (UXSearchField* ?)named(ni, (u8*)"searchField");
     ck(pick != (UXPopUpButton*)0 && sort != (UXPopUpButton*)0 && search != (UXSearchField*)0, "the form has its pop-ups and search field");
-    w2.open((u8*)"Settings", UXGeom.make((i16)380, (i16)40, (i16)400, (i16)300), content);
+    w2.open((u8*)"Settings", UXGeom.make((i32)380, (i32)40, (i32)400, (i32)300), content);
     app.addWindow(w2);
     w2.displayAll();
     pick.addItem((u8*)"General", (i32)0);

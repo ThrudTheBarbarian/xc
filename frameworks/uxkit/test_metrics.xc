@@ -15,11 +15,11 @@ void check(u8* what, i32 got, i32 want)
     {
     if (got == want)
         {
-        Stdio.printf("  ok   %s = %d\n", what, (i16)got);
+        Stdio.printf("  ok   %s = %d\n", what, (i32)got);
         }
     else
         {
-        Stdio.printf("  FAIL %s = %d (want %d)\n", what, (i16)got, (i16)want);
+        Stdio.printf("  FAIL %s = %d (want %d)\n", what, (i32)got, (i32)want);
         gFails = gFails + (i32)1;
         }
     }
@@ -53,17 +53,17 @@ void main(void)
         {
         if (UXMetrics.stdHeightFor(k, dt) < (i32)8)
             {
-            Stdio.printf("  FAIL kind %d desktop < 8\n", (i16)k);
+            Stdio.printf("  FAIL kind %d desktop < 8\n", (i32)k);
             gFails = gFails + (i32)1;
             }
         if (UXMetrics.stdHeightFor(k, ph) < (i32)8)
             {
-            Stdio.printf("  FAIL kind %d phone < 8\n", (i16)k);
+            Stdio.printf("  FAIL kind %d phone < 8\n", (i32)k);
             gFails = gFails + (i32)1;
             }
         if (UXMetrics.minWidthFor(k, dt) < (i32)20)
             {
-            Stdio.printf("  FAIL kind %d width < 20\n", (i16)k);
+            Stdio.printf("  FAIL kind %d width < 20\n", (i32)k);
             gFails = gFails + (i32)1;
             }
         }

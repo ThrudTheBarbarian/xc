@@ -30,11 +30,11 @@ void discInto(UXShapePath* p, i32 x, i32 y, i32 w, i32 h)
     i32 cy = y + ry;
     i32 kx = (rx * 552) / 1000;
     i32 ky = (ry * 552) / 1000;
-    p.moveTo((i16)(cx + rx), (i16)cy);
-    p.curveTo((i16)(cx + rx), (i16)(cy + ky), (i16)(cx + kx), (i16)(cy + ry), (i16)cx, (i16)(cy + ry));
-    p.curveTo((i16)(cx - kx), (i16)(cy + ry), (i16)(cx - rx), (i16)(cy + ky), (i16)(cx - rx), (i16)cy);
-    p.curveTo((i16)(cx - rx), (i16)(cy - ky), (i16)(cx - kx), (i16)(cy - ry), (i16)cx, (i16)(cy - ry));
-    p.curveTo((i16)(cx + kx), (i16)(cy - ry), (i16)(cx + rx), (i16)(cy - ky), (i16)(cx + rx), (i16)cy);
+    p.moveTo((i32)(cx + rx), (i32)cy);
+    p.curveTo((i32)(cx + rx), (i32)(cy + ky), (i32)(cx + kx), (i32)(cy + ry), (i32)cx, (i32)(cy + ry));
+    p.curveTo((i32)(cx - kx), (i32)(cy + ry), (i32)(cx - rx), (i32)(cy + ky), (i32)(cx - rx), (i32)cy);
+    p.curveTo((i32)(cx - rx), (i32)(cy - ky), (i32)(cx - kx), (i32)(cy - ry), (i32)cx, (i32)(cy - ry));
+    p.curveTo((i32)(cx + kx), (i32)(cy - ry), (i32)(cx + rx), (i32)(cy - ky), (i32)(cx + rx), (i32)cy);
     p.close();
     }
 // A black disc, centre (20,20), radius 10, on white: from curves, or as a 40-gon in 1/16 px.
@@ -140,7 +140,7 @@ void main(void)
     if (a != (UXImage*)0)
         {
         double e = edgeError(a);
-        Stdio.printf("     curve-built 20px disc: edge furthest %d/1000 px from the circle\n", (i16)(e * 1000.0));
+        Stdio.printf("     curve-built 20px disc: edge furthest %d/1000 px from the circle\n", (i32)(e * 1000.0));
         ck(e <= 0.5, "...its edge within half a pixel of the true circle all round");
         }
     Disc* gon = new Disc();
@@ -149,7 +149,7 @@ void main(void)
     if (b != (UXImage*)0)
         {
         double e = edgeError(b);
-        Stdio.printf("     40-point disc in 1/16 px: edge furthest %d/1000 px from the circle\n", (i16)(e * 1000.0));
+        Stdio.printf("     40-point disc in 1/16 px: edge furthest %d/1000 px from the circle\n", (i32)(e * 1000.0));
         ck(e <= 0.5, "...a 40-point polygon disc too");
         }
     Disc* ex = new Disc();
@@ -158,8 +158,8 @@ void main(void)
     if (c != (UXImage*)0)
         {
         double e = edgeError(c);
-        Stdio.printf("     fillEllipseFx 20px disc: edge furthest %d/1000 px from the circle\n", (i16)(e * 1000.0));
+        Stdio.printf("     fillEllipseFx 20px disc: edge furthest %d/1000 px from the circle\n", (i32)(e * 1000.0));
         ck(e <= 0.25, "...UXPainter.fillEllipseFx: within a quarter pixel");
         }
-    Stdio.printf(gFails == (i32)0 ? "PASS: small filled discs are round\n" : "FAIL: %d check(s)\n", (i16)gFails);
+    Stdio.printf(gFails == (i32)0 ? "PASS: small filled discs are round\n" : "FAIL: %d check(s)\n", (i32)gFails);
     }

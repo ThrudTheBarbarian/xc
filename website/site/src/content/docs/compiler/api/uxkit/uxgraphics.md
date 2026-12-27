@@ -328,13 +328,13 @@ choice for you.
 ### fillTriangle
 
 ```c
-void fillTriangle(i16 x0, i16 y0, i16 x1, i16 y1, i16 x2, i16 y2, i32 pen)
+void fillTriangle(i32 x0, i32 y0, i32 x1, i32 y1, i32 x2, i32 y2, i32 pen)
 ```
 
 ### fillCircle
 
 ```c
-void fillCircle(i16 cx, i16 cy, i16 r, i32 pen)
+void fillCircle(i32 cx, i32 cy, i32 r, i32 pen)
 ```
 
 A filled disc. GEM uses it for the radio button; other backends use native
@@ -343,7 +343,7 @@ art.
 ### drawLine
 
 ```c
-void drawLine(i16 x0, i16 y0, i16 x1, i16 y1, i32 pen)
+void drawLine(i32 x0, i32 y0, i32 x1, i32 y1, i32 pen)
 ```
 
 A stroked segment, for checkmarks and rules. For a true hairline frame,
@@ -352,7 +352,7 @@ prefer [`fillRect`](#fillrect) (see the note there).
 ### drawText
 
 ```c
-void drawText(u8* s, i16 x, i16 y, i32 pen, i32 size)
+void drawText(u8* s, i32 x, i32 y, i32 pen, i32 size)
 ```
 
 Text in the UI font at `size`; `0` means the platform default.
@@ -360,7 +360,7 @@ Text in the UI font at `size`; `0` means the platform default.
 ### drawTextRGBA
 
 ```c
-void drawTextRGBA(u8* s, i16 x, i16 y, i32 red, i32 green, i32 blue, i32 alpha, i32 size)
+void drawTextRGBA(u8* s, i32 x, i32 y, i32 red, i32 green, i32 blue, i32 alpha, i32 size)
 ```
 
 [`drawText`](#drawtext) in true colour with an alpha.
@@ -368,7 +368,7 @@ void drawTextRGBA(u8* s, i16 x, i16 y, i32 red, i32 green, i32 blue, i32 alpha, 
 ### drawTextFont
 
 ```c
-void drawTextFont(u8* s, i16 x, i16 y, i32 pen,
+void drawTextFont(u8* s, i32 x, i32 y, i32 pen,
                   u8* family, i32 size, bool bold, bool italic)
 ```
 
@@ -380,7 +380,7 @@ or empty family falls back instead of failing.
 ### drawTextFontRGBA
 
 ```c
-void drawTextFontRGBA(u8* s, i16 x, i16 y, u8* family, i32 size, i32 weight, bool italic,
+void drawTextFontRGBA(u8* s, i32 x, i32 y, u8* family, i32 size, i32 weight, bool italic,
                       i32 red, i32 green, i32 blue, i32 alpha)
 ```
 

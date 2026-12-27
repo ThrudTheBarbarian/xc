@@ -27,7 +27,7 @@ tri.containsPoint(50, 30);          // true
 tri.containsPoint(5, 5);            // false
 ```
 
-It is shaped like `NSBezierPath`. Coordinates are `i16`, which is the authoring
+It is shaped like `NSBezierPath`. Coordinates are `i32`, which is the authoring
 range; see [sub-pixel units](#sub-pixel-output-and-why) for where the precision
 lives.
 
@@ -194,7 +194,7 @@ the flattened centreline instead.
 ### moveTo
 
 ```c
-void moveTo(i16 x, i16 y)
+void moveTo(i32 x, i32 y)
 ```
 
 Start a new subpath. A path may have any number.
@@ -202,13 +202,13 @@ Start a new subpath. A path may have any number.
 ### lineTo
 
 ```c
-void lineTo(i16 x, i16 y)
+void lineTo(i32 x, i32 y)
 ```
 
 ### curveTo
 
 ```c
-void curveTo(i16 c1x, i16 c1y, i16 c2x, i16 c2y, i16 x, i16 y)
+void curveTo(i32 c1x, i32 c1y, i32 c2x, i32 c2y, i32 x, i32 y)
 ```
 
 A cubic Bézier: two off-curve control points, then the on-curve end.
@@ -216,7 +216,7 @@ A cubic Bézier: two off-curve control points, then the on-curve end.
 ### quadTo
 
 ```c
-void quadTo(i16 cx, i16 cy, i16 x, i16 y)
+void quadTo(i32 cx, i32 cy, i32 x, i32 y)
 ```
 
 A quadratic, **elevated to a cubic** on the way in, so there is one curve type
@@ -234,7 +234,7 @@ implicitly either way.
 ### rect
 
 ```c
-static UXShapePath* rect(i16 x, i16 y, i16 w, i16 h)
+static UXShapePath* rect(i32 x, i32 y, i32 w, i32 h)
 ```
 
 A shortcut for the commonest shape.
@@ -242,7 +242,7 @@ A shortcut for the commonest shape.
 ### roundRect
 
 ```c
-static UXShapePath* roundRect(i16 x, i16 y, i16 w, i16 h, i32 r)
+static UXShapePath* roundRect(i32 x, i32 y, i32 w, i32 h, i32 r)
 ```
 
 A rectangle with corners of radius `r`, each a quarter circle drawn as a cubic.
@@ -263,7 +263,7 @@ each element carries.
 ### add
 
 ```c
-void add(i32 type, i16 x, i16 y)
+void add(i32 type, i32 x, i32 y)
 ```
 
 Append a raw element. [`moveTo`](#moveto), [`lineTo`](#lineto) and
@@ -278,7 +278,7 @@ It takes no control points, so it cannot append a curve. `UXPE_CURVE` needs
 ```c
 i32 startCapKind(void)
 i32 endCapKind(void)
-i16 arrowLength(void)
+i32 arrowLength(void)
 ```
 
 Read back what [`setStartCap`](#setstartcap--setendcap) and the related setters
@@ -331,7 +331,7 @@ mouse move, flatten once, keep the result, and test against that.
 ### containsPoint
 
 ```c
-bool containsPoint(i16 px, i16 py)
+bool containsPoint(i32 px, i32 py)
 ```
 
 Even-odd containment. See [above](#containment-is-even-odd).
@@ -346,7 +346,7 @@ void setEndCap(i32 c)
 ### setCapWidth
 
 ```c
-void setCapWidth(i16 w)
+void setCapWidth(i32 w)
 ```
 
 The stroke width the caps are built for. `0` means ask at cap time.
@@ -354,7 +354,7 @@ The stroke width the caps are built for. `0` means ask at cap time.
 ### setArrowLength
 
 ```c
-void setArrowLength(i16 n)
+void setArrowLength(i32 n)
 ```
 
 Arrowhead length along the direction of travel. `0` means three times the width.

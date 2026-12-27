@@ -120,14 +120,14 @@ void body(void)
     gApp = app;
     UXView* content = new UXView();
     UXWindow* win = new UXWindow();
-    win.open((u8*)"Sheet", UXGeom.make((i16)0, (i16)0, (i16)400, (i16)300), content);
+    win.open((u8*)"Sheet", UXGeom.make((i32)0, (i32)0, (i32)400, (i32)300), content);
     app.addWindow(win);
     Holder* holder = new Holder();
-    content.addSubview(holder, UXGeom.make((i16)10, (i16)40, (i16)380, (i16)250));
+    content.addSubview(holder, UXGeom.make((i32)10, (i32)40, (i32)380, (i32)250));
     GridView* grid = new GridView();
-    holder.addSubview(grid, UXGeom.make((i16)0, (i16)0, (i16)380, (i16)250));
+    holder.addSubview(grid, UXGeom.make((i32)0, (i32)0, (i32)380, (i32)250));
     UXTextField* field = new UXTextField();
-    content.addSubview(field, UXGeom.make((i16)10, (i16)8, (i16)200, (i16)24));
+    content.addSubview(field, UXGeom.make((i32)10, (i32)8, (i32)200, (i32)24));
     // an Edit menu of roles alone, as an app writes one
     UXMenuBar* mb = new UXMenuBar();
     UXMenu* edit = mb.addMenu((u8*)"Edit");

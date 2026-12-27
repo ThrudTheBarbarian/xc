@@ -91,13 +91,13 @@ void main(void)
     UXWindow* win = new UXWindow();
     // The window is NOT at the canvas corner: pointer slots are fed in CANVAS coordinates, and the
     // driver must subtract this origin, or every hit test would be off by it.
-    win.open((u8*)"Input", UXGeom.make((i16)80, (i16)80, (i16)200, (i16)120), pad);
+    win.open((u8*)"Input", UXGeom.make((i32)80, (i32)80, (i32)200, (i32)120), pad);
     gApp.addWindow(win);
     win.displayAll();
 
     UXEvent* e = slot((i32)3, (i32)130, (i32)120, (i32)0);
     ck(e.kind == (u8)UXEventMouseMoved, "a move with no button down decodes as a HOVER");
-    ck(e.x == (i16)50 && e.y == (i16)40, "...and the canvas point is made window-local (origin subtracted)");
+    ck(e.x == (i32)50 && e.y == (i32)40, "...and the canvas point is made window-local (origin subtracted)");
     ck(pad.moved == (i32)1 && pad.dragged == (i32)0, "...and reaches the view's mouseMoved");
 
     slot((i32)1, (i32)130, (i32)120, (i32)0);  // primary down
@@ -121,9 +121,9 @@ void main(void)
     // the page script's wheel (22) and pinch (23)
     e = slot5((i32)22, (i32)130, (i32)120, (i32)40, (i32)-25);
     ck(e.kind == (u8)UXEventWheel && e.b == (i32)40 && e.dx == (i32)-25, "the page's wheel carries both deltas");
-    ck(e.x == (i16)50 && pad.wheelDX == (i32)-25, "...made window-local, and reaches the view");
+    ck(e.x == (i32)50 && pad.wheelDX == (i32)-25, "...made window-local, and reaches the view");
     e = slot((i32)23, (i32)130, (i32)120, (i32)95);
-    ck(e.kind == (u8)UXEventMagnify && e.a == (i32)95 && e.x == (i16)50, "the page's pinch is magnify, window-local");
+    ck(e.kind == (u8)UXEventMagnify && e.a == (i32)95 && e.x == (i32)50, "the page's pinch is magnify, window-local");
     ck(pad.scale == (i32)95, "...and reaches the view's magnify");
 
     // the page script's records: the modifier keys (20) and normalised keys (21)
@@ -148,8 +148,8 @@ void main(void)
 
     // an outline already in the window that is given its source shows its rows without a reloadData
     UXOutlineView* ol = new UXOutlineView();
-    pad.addSubview(ol, UXGeom.make((i16)0, (i16)0, (i16)100, (i16)60));
-    ol.addColumn((u8*)"Name", (i16)100);
+    pad.addSubview(ol, UXGeom.make((i32)0, (i32)0, (i32)100, (i32)60));
+    ol.addColumn((u8*)"Name", (i32)100);
     ol.setOutlineSource(new Flat());
     ck(ol.nrows == (i32)2, "an outline given its source once shown has its rows");
 

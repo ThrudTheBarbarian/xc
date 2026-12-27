@@ -40,13 +40,13 @@ class Starter : Object<UXApplicationDelegate>
         {
         UXView* content = new UXView();
         UXWindow* win = new UXWindow();
-        win.open((u8*)"Mail", UXGeom.make((i16)60, (i16)60, (i16)600, (i16)300), content);
+        win.open((u8*)"Mail", UXGeom.make((i32)60, (i32)60, (i32)600, (i32)300), content);
         app.addWindow(win);
         UXToolbar* tb = new UXToolbar();
-        content.addSubview(tb, UXGeom.make((i16)0, (i16)0, (i16)600, (i16)36));
-        tb.addItem((u8*)"compose", (u8*)"New", (i32)1, (i16)60);
+        content.addSubview(tb, UXGeom.make((i32)0, (i32)0, (i32)600, (i32)36));
+        tb.addItem((u8*)"compose", (u8*)"New", (i32)1, (i32)60);
         tb.addFlexibleSpace();
-        tb.addSearchField((u8*)"search", (u8*)"Search", (i32)7, (i16)200);
+        tb.addSearchField((u8*)"search", (u8*)"Search", (i32)7, (i32)200);
         tb.setOnSearchChange(&self.changed);
         tb.setOnSearchSubmit(&self.submitted);
         win.displayAll();

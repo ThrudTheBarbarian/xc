@@ -39,21 +39,21 @@ void main(void)
     gApp = app;
     UXView* content = new UXView();
     UXWindow* win = new UXWindow();
-    win.open((u8*)"Popup", UXGeom.make((i16)0, (i16)0, (i16)240, (i16)140), content);
+    win.open((u8*)"Popup", UXGeom.make((i32)0, (i32)0, (i32)240, (i32)140), content);
     app.addWindow(win);
     UXPopUpButton* pop = new UXPopUpButton();
     pop.addItem((u8*)"Red", (i32)1);
     pop.addItem((u8*)"Green", (i32)2);
     pop.addItem((u8*)"Blue", (i32)3);
     pop.selectItem((i32)1);
-    content.addSubview(pop, UXGeom.make((i16)20, (i16)30, (i16)140, (i16)26));
+    content.addSubview(pop, UXGeom.make((i32)20, (i32)30, (i32)140, (i32)26));
     Ctl* c = new Ctl();
     pop.setAction(&c.onPick);
     win.displayAll();
     UXEvent* click = new UXEvent();
     click.kind = (u8)UXEventMouseDown;
-    click.x = (i16)60;
-    click.y = (i16)40;
+    click.x = (i32)60;
+    click.y = (i32)40;
     pop.mouseDown(click); // what a click on the button does
     i32 token = ux_test_popup((i32)-1);
     if (token != (i32)-100 && ux_test_popup((i32)-2) >= (i32)0 && token > (i32)0)

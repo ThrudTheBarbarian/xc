@@ -34,14 +34,14 @@ void main(void)
     UXWindow* win = new UXWindow();
     win.open((u8*)"gl", UXGeom.make(0, 0, 440, 300), content);
     MapView* map = new MapView();
-    content.addSubview(map, UXGeom.make((i16)10, (i16)10, (i16)300, (i16)180));
+    content.addSubview(map, UXGeom.make((i32)10, (i32)10, (i32)300, (i32)180));
     win.displayAll();
     map.makeGL();
     ux_test_phase((i32)1);
     win.displayAll(); // realized again: still one canvas
     win.displayAll();
     ux_test_phase((i32)2);
-    map.setFrame(UXGeom.make((i16)10, (i16)10, (i16)400, (i16)240));
+    map.setFrame(UXGeom.make((i32)10, (i32)10, (i32)400, (i32)240));
     win.displayAll();
     ux_test_phase((i32)3);
     }

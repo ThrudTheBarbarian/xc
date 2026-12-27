@@ -5,10 +5,10 @@
 //     UXFoldView* fold = new UXFoldView();
 //     fold.setTitle((u8*)"Source spreadsheet");
 //     fold.setContentHeight((i32)180);
-//     fold.content.addSubview(sheet, UXGeom.make((i16)0, (i16)0, (i16)320, (i16)180));
+//     fold.content.addSubview(sheet, UXGeom.make((i32)0, (i32)0, (i32)320, (i32)180));
 //     fold.onLayout = &self.onFoldHeight;   // reflow the views below, and the scroll document height
 //     fold.setAction(&self.onFoldChanged);  // fires after a user toggle
-//     parent.addSubview(fold, UXGeom.make((i16)0, (i16)0, (i16)320, (i16)208));
+//     parent.addSubview(fold, UXGeom.make((i32)0, (i32)0, (i32)320, (i32)208));
 //
 // The view clips its content to its frame and changes its own height while it opens or closes.  It
 // reports its current height through preferredHeightFor(w), so a UXStack or a JSON form laying it out
@@ -83,7 +83,7 @@ class UXFoldView : UXControl
         content = v != (UXView*)0 ? v : new UXView();
         if (owner != (UXViewTree*)0)
             {
-            self.addSubview(content, UXGeom.make((i16)0, (i16)headerHeight, self.frame().w, (i16)contentHeight));
+            self.addSubview(content, UXGeom.make((i32)0, (i32)headerHeight, self.frame().w, (i32)contentHeight));
             }
         self.syncFrames();
         }
@@ -315,7 +315,7 @@ class UXFoldView : UXControl
         owner.setClipsOf(index, true);
         if (content != (UXView*)0 && content.superview != self)
             {
-            self.addSubview(content, UXGeom.make((i16)0, (i16)headerHeight, frame.w, (i16)contentHeight));
+            self.addSubview(content, UXGeom.make((i32)0, (i32)headerHeight, frame.w, (i32)contentHeight));
             }
         self.inferContentHeight();
         self.setExpanded(expanded);
@@ -336,7 +336,7 @@ class UXFoldView : UXControl
             return;
             }
         UXRect f = self.frame();
-        i16 wantH = (i16)(headerHeight + bodyH);
+        i32 wantH = (i32)(headerHeight + bodyH);
         if (f.h != wantH)
             {
             owner.setFrameOf(index, UXGeom.make(f.x, f.y, f.w, wantH));
@@ -347,7 +347,7 @@ class UXFoldView : UXControl
             UXRect cf = content.frame();
             if ((i32)cf.x != (i32)0 || (i32)cf.y != headerHeight || cf.w != f.w || (i32)cf.h != ch)
                 {
-                content.setFrame(UXGeom.make((i16)0, (i16)headerHeight, f.w, (i16)ch));
+                content.setFrame(UXGeom.make((i32)0, (i32)headerHeight, f.w, (i32)ch));
                 }
             }
         if (onLayout)
@@ -406,21 +406,21 @@ class UXFoldView : UXControl
         {
         UXRect b = self.bounds();
         i32 ink = self.isEnabled() ? (i32)1 : (i32)8;
-        i16 cy = (i16)(headerHeight / (i32)2);
+        i32 cy = (i32)(headerHeight / (i32)2);
         if (expanded)
             {
-            g.fillTriangle((i16)2, (i16)((i32)cy - (i32)3), (i16)12, (i16)((i32)cy - (i32)3), (i16)7, (i16)((i32)cy + (i32)3), ink);
+            g.fillTriangle((i32)2, (i32)((i32)cy - (i32)3), (i32)12, (i32)((i32)cy - (i32)3), (i32)7, (i32)((i32)cy + (i32)3), ink);
             }
         else
             {
-            g.fillTriangle((i16)4, (i16)((i32)cy - (i32)5), (i16)10, cy, (i16)4, (i16)((i32)cy + (i32)5), ink);
+            g.fillTriangle((i32)4, (i32)((i32)cy - (i32)5), (i32)10, cy, (i32)4, (i32)((i32)cy + (i32)5), ink);
             }
-        i16 ty = (i16)(((i32)headerHeight - (i32)12) / (i32)2);
-        g.drawText(title, (i16)18, ty, ink, (i32)0);
+        i32 ty = (i32)(((i32)headerHeight - (i32)12) / (i32)2);
+        g.drawText(title, (i32)18, ty, ink, (i32)0);
         if (previewText != (u8*)0 && previewText[0] != (u8)0)
             {
             i32 tw = title != (u8*)0 && gDriver != (UXViewDriver*)0 ? gDriver.textWidth(title, (i32)13) : (i32)0;
-            i16 px = (i16)(18 + tw + 12);
+            i32 px = (i32)(18 + tw + 12);
             if ((i32)px + (i32)24 < (i32)b.w)
                 {
                 g.drawText(previewText, px, ty, (i32)8, (i32)0);
@@ -428,7 +428,7 @@ class UXFoldView : UXControl
             }
         if (expanded && bodyH > (i32)0)
             {
-            g.fillRect(UXGeom.make((i16)0, (i16)(headerHeight - (i32)1), b.w, (i16)1), (i32)9);
+            g.fillRect(UXGeom.make((i32)0, (i32)(headerHeight - (i32)1), b.w, (i32)1), (i32)9);
             }
         }
     }

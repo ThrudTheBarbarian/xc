@@ -77,8 +77,8 @@ is also still a **view**: its `drawRect` runs, so you can paint over the surface
 
 ```c
 class EditSurface : UXShieldView {
-    callback picked void(i16 x, i16 y);
-    void init(void) { super.init(); picked = (callback void(i16 x, i16 y))0; }
+    callback picked void(i32 x, i32 y);
+    void init(void) { super.init(); picked = (callback void(i32 x, i32 y))0; }
 
     void mouseDown(UXEvent* e) {
         UXRect a = self.absoluteFrame();

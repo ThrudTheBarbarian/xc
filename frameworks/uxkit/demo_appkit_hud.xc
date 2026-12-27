@@ -53,10 +53,10 @@ class Controller : Object<UXApplicationDelegate>
         gApp = a;
         UXView* canvas = new UXView();
         win = new UXWindow();
-        win.open((u8*)"UXKit frame HUD", UXGeom.make((i16)160, (i16)160, (i16)280, (i16)160), canvas);
+        win.open((u8*)"UXKit frame HUD", UXGeom.make((i32)160, (i32)160, (i32)280, (i32)160), canvas);
         gHud = new UXFrameHud();
         gHud.setEnabled(true);
-        canvas.addSubview(gHud, UXGeom.make((i16)8, (i16)8, (i16)gHud.preferredWidth(), (i16)gHud.preferredHeight()));
+        canvas.addSubview(gHud, UXGeom.make((i32)8, (i32)8, (i32)gHud.preferredWidth(), (i32)gHud.preferredHeight()));
         Stdio.printf("hud panel %dx%d\n", gHud.preferredWidth(), gHud.preferredHeight());
         win.displayAll();
         app.everyTurn(&hudTick, 0); // the app's turn drives the HUD; no second clock

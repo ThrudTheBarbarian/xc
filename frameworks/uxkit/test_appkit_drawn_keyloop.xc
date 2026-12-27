@@ -51,14 +51,14 @@ void main(void)
     gApp = app;
     UXView* c = new UXView();
     UXWindow* w = new UXWindow();
-    w.open((u8*)"Mail", UXGeom.make((i16)40, (i16)40, (i16)360, (i16)240), c);
+    w.open((u8*)"Mail", UXGeom.make((i32)40, (i32)40, (i32)360, (i32)240), c);
     app.addWindow(w);
     UXTextField* search = new UXTextField();
-    c.addSubview(search, UXGeom.make((i16)10, (i16)10, (i16)300, (i16)24));
+    c.addSubview(search, UXGeom.make((i32)10, (i32)10, (i32)300, (i32)24));
     CardList* list = new CardList();
-    c.addSubview(list, UXGeom.make((i16)10, (i16)50, (i16)300, (i16)120));
+    c.addSubview(list, UXGeom.make((i32)10, (i32)50, (i32)300, (i32)120));
     UXTextField* reply = new UXTextField();
-    c.addSubview(reply, UXGeom.make((i16)10, (i16)190, (i16)300, (i16)24));
+    c.addSubview(reply, UXGeom.make((i32)10, (i32)190, (i32)300, (i32)24));
     w.displayAll();
     i32 h = w.handle;
     ux_ak_test_field_focus(h, (i32)search.index);

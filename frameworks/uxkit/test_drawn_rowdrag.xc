@@ -120,24 +120,24 @@ void main(void)
     Src* src = new Src();
     UXView* content = new UXView();
     UXWindow* win = new UXWindow();
-    win.open((u8*)"Drawn", UXGeom.make((i16)0, (i16)0, (i16)420, (i16)200), content);
+    win.open((u8*)"Drawn", UXGeom.make((i32)0, (i32)0, (i32)420, (i32)200), content);
     app.addWindow(win);
     UXTableView* table = new UXTableView();
-    table.addColumn((u8*)"Fruit", (i16)120);
+    table.addColumn((u8*)"Fruit", (i32)120);
     table.setDataSource((UXTableDataSource*)src);
-    content.addSubview(table, UXGeom.make((i16)10, (i16)10, (i16)180, (i16)120));
+    content.addSubview(table, UXGeom.make((i32)10, (i32)10, (i32)180, (i32)120));
     UXOutlineView* outline = new UXOutlineView();
-    outline.addColumn((u8*)"", (i16)160);
+    outline.addColumn((u8*)"", (i32)160);
     outline.setOutlineSource((UXOutlineDataSource*)src);
-    content.addSubview(outline, UXGeom.make((i16)210, (i16)10, (i16)180, (i16)120));
+    content.addSubview(outline, UXGeom.make((i32)210, (i32)10, (i32)180, (i32)120));
     win.tree.finalise();
     table.reloadData();
     outline.reloadData();
     win.displayAll();
 
     UXEvent* e = new UXEvent();
-    e.x = (i16)40;
-    e.y = (i16)40;
+    e.x = (i32)40;
+    e.y = (i32)40;
     UXTableRow* pear = (UXTableRow* ?)table.rows.get((u32)1);
     d.script2((i32)60, (i32)60, (i32)300, (i32)150);
     pear.mouseDown(e);
@@ -154,8 +154,8 @@ void main(void)
 
     gHovers = (i32)0;
     UXTableRow* ownerRow = (UXTableRow* ?)outline.rows.get((u32)0);
-    e.x = (i16)230;
-    e.y = (i16)30;
+    e.x = (i32)230;
+    e.y = (i32)30;
     d.script2((i32)250, (i32)60, (i32)100, (i32)150);
     ownerRow.rightMouseDown(e);
     ck(streq(&gDropped[(i32)0], (u8*)"end:owner"), "an outline's drawn row drags on the secondary button", (i32)gDropped[(i32)0]);

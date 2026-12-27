@@ -21,7 +21,7 @@ class SwatchView : UXView
         {
         draws = draws + (u16)1;
         g.fillRect(self.bounds(), pen);
-        g.drawText("custom view", (i16)6, (i16)6, (i32)1, (i32)10);
+        g.drawText("custom view", (i32)6, (i32)6, (i32)1, (i32)10);
         }
 
     void cycle(void)
@@ -59,37 +59,37 @@ class SwatchView : UXView
         win = new UXWindow();
         a.addWindow(win);
         win.open("Xtg demo",
-                 UXGeom.make((i16)4, (i16)4, (i16)(sw - (i32)8), (i16)(sh - (i32)8)),
+                 UXGeom.make((i32)4, (i32)4, (i32)(sw - (i32)8), (i32)(sh - (i32)8)),
                  content);
 
         swatch = new SwatchView();
-        content.addSubview(swatch, UXGeom.make((i16)8, (i16)8, (i16)70, (i16)34));
+        content.addSubview(swatch, UXGeom.make((i32)8, (i32)8, (i32)70, (i32)34));
 
         UXButton* b = new UXButton();
         b.setTitle("Cycle");
         b.setAction(&self.onClick); // a bound method.  No downcast, no selector.
-        content.addSubview(b, UXGeom.make((i16)8, (i16)50, (i16)56, (i16)18));
+        content.addSubview(b, UXGeom.make((i32)8, (i32)50, (i32)56, (i32)18));
 
         win.tree.finalise();
         win.display();
 
         Stdio.printf("window up: %d objects; swatch drawn %d time(s)\n",
-                     (i16)win.tree.length(), (i16)swatch.draws);
+                     (i32)win.tree.length(), (i32)swatch.draws);
 
         // Drive it without a mouse: hit-test where the button is, dispatch, and
         // watch the action fire and the custom view repaint.
         UXRect bf = b.absoluteFrame();
         UXEvent* e = new UXEvent();
         e.kind = (u8)UXEventMouseDown;
-        e.x = (i16)(bf.x + bf.w / (i16)2);
-        e.y = (i16)(bf.y + bf.h / (i16)2);
+        e.x = (i32)(bf.x + bf.w / (i32)2);
+        e.y = (i32)(bf.y + bf.h / (i32)2);
         Stdio.printf("synthetic click at %d,%d (over the G_BUTTON)\n", e.x, e.y);
         win.dispatchMouse(e);
         win.dispatchMouse(e);
 
         u16 before = swatch.draws;
         win.display();
-        Stdio.printf("swatch drawRect called %d time(s) total\n", (i16)swatch.draws);
+        Stdio.printf("swatch drawRect called %d time(s) total\n", (i32)swatch.draws);
 
         if (clicks == (u16)2 && swatch.draws > before && swatch.pen == (i32)4)
             {
@@ -99,7 +99,7 @@ class SwatchView : UXView
         else
             {
             Stdio.printf("FAIL: clicks=%d pen=%d draws=%d\n",
-                         (i16)clicks, (i16)swatch.pen, (i16)swatch.draws);
+                         (i32)clicks, (i32)swatch.pen, (i32)swatch.draws);
             }
         a.stop();
         return (i32)0;
@@ -113,7 +113,7 @@ class SwatchView : UXView
         clicks = clicks + (u16)1;
         swatch.cycle(); // -> setNeedsDisplay, coalesced
         Stdio.printf("  button fired: click %d, swatch pen now %d\n",
-                     (i16)clicks, (i16)swatch.pen);
+                     (i32)clicks, (i32)swatch.pen);
         }
     }
 

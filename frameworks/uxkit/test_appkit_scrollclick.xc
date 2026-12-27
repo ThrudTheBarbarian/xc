@@ -75,8 +75,8 @@ void synth(UXWindow* w, i32 kind, i32 x, i32 y)
     {
     UXEvent* e = new UXEvent();
     e.kind = (u8)kind;
-    e.x = (i16)x;
-    e.y = (i16)y;
+    e.x = (i32)x;
+    e.y = (i32)y;
     e.handle = w.handle;
     if (kind == (i32)UXEventMouseDown)
         {
@@ -131,7 +131,7 @@ void step(void)
         Stdio.printf("  (clicks: A %d, B %d, C %d)\n", gA.clicks, gB.clicks, gC.clicks);
         ck((u8*)"a click outside the scroll view reaches its view (the control)", gC.clicks == (i32)1);
         ck((u8*)"a click on A, unscrolled, reaches A", gA.clicks == (i32)1 && gB.clicks == (i32)0);
-        gSv.scrollTo((i16)380);
+        gSv.scrollTo((i32)380);
         gWin.displayAll();
         Stdio.printf("  (scrolled to %d)\n", gSv.scrollPx());
         ux_ak_post_click(gWin.handle, (i32)100, (i32)55); // B now shows at window y 40..70
@@ -152,19 +152,19 @@ class Delegate : Object<UXApplicationDelegate>
     i32 applicationDidStart(UXApplication* app)
         {
         gWin = new UXWindow();
-        gWin.open((u8*)"scroll", UXGeom.make((i16)60, (i16)60, (i16)300, (i16)240), new Back());
+        gWin.open((u8*)"scroll", UXGeom.make((i32)60, (i32)60, (i32)300, (i32)240), new Back());
         app.addWindow(gWin);
         gSv = new UXScrollView();
-        gWin.contentView.addSubview(gSv, UXGeom.make((i16)20, (i16)20, (i16)200, (i16)150));
+        gWin.contentView.addSubview(gSv, UXGeom.make((i32)20, (i32)20, (i32)200, (i32)150));
         Page* page = new Page();
-        gSv.document().addSubview(page, UXGeom.make((i16)0, (i16)0, (i16)200, (i16)600));
+        gSv.document().addSubview(page, UXGeom.make((i32)0, (i32)0, (i32)200, (i32)600));
         gA = marker((i32)230, (i32)20, (i32)20);
         gB = marker((i32)20, (i32)90, (i32)220);
-        page.addSubview(gA, UXGeom.make((i16)0, (i16)40, (i16)180, (i16)30));
-        page.addSubview(gB, UXGeom.make((i16)0, (i16)400, (i16)180, (i16)30));
+        page.addSubview(gA, UXGeom.make((i32)0, (i32)40, (i32)180, (i32)30));
+        page.addSubview(gB, UXGeom.make((i32)0, (i32)400, (i32)180, (i32)30));
         gSv.setDocumentHeight((i32)600);
         gC = marker((i32)20, (i32)200, (i32)20);
-        gWin.contentView.addSubview(gC, UXGeom.make((i16)240, (i16)20, (i16)50, (i16)50));
+        gWin.contentView.addSubview(gC, UXGeom.make((i32)240, (i32)20, (i32)50, (i32)50));
         gWin.displayAll();
         ux_ak_post_click(gWin.handle, (i32)280, (i32)200); // the backdrop: the click that activates the window
         ux_ak_post_click(gWin.handle, (i32)260, (i32)40); // C

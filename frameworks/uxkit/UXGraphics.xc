@@ -68,28 +68,28 @@ protocol UXGraphics
     // drawImage(img, sx, sy, sw, sh, dx, dy, dw, dh).
     void drawPixels(u8* data, i32 w, i32 h, i32 format, UXRect src, UXRect dst, i32 alpha);
     void drawTheme(u8 * slice, UXRect r);                     // a themed 9-slice (native widget art)
-    void drawText(u8 * s, i16 x, i16 y, i32 pen, i32 size);
-    void drawTextRGBA(u8 * s, i16 x, i16 y, i32 red, i32 green, i32 blue, i32 alpha, i32 size);
+    void drawText(u8 * s, i32 x, i32 y, i32 pen, i32 size);
+    void drawTextRGBA(u8 * s, i32 x, i32 y, i32 red, i32 green, i32 blue, i32 alpha, i32 size);
     // Styled text: a named family at a size, optionally bold/italic (the font chooser's preview).  Win32
     // and Cocoa render the real family + traits; GEM synthesises bold/italic (vst_effects) on its single
     // loaded face and honours the size.  size 0 means the UI default; family "" or unknown falls back.
-    void drawTextFont(u8 * s, i16 x, i16 y, i32 pen, u8 * family, i32 size, bool bold, bool italic);
+    void drawTextFont(u8 * s, i32 x, i32 y, i32 pen, u8 * family, i32 size, bool bold, bool italic);
     // Text with a family AND weight AND colour AND alpha at once: drawTextFont has the face and a pen
     // index, drawTextRGBA has the colour and alpha and no face, and a map's labels need all four.
     // `weight` is UXWEIGHT_* (a family with no such weight resolves to the nearest it has); `italic`
     // selects the italic face.  alpha is the same straight 0..255 as the RGBA family above.
-    void drawTextFontRGBA(u8 * s, i16 x, i16 y, u8 * family, i32 size, i32 weight, bool italic,
+    void drawTextFontRGBA(u8 * s, i32 x, i32 y, u8 * family, i32 size, i32 weight, bool italic,
                           i32 red, i32 green, i32 blue, i32 alpha);
-    void fillTriangle(i16 x0, i16 y0, i16 x1, i16 y1, i16 x2, i16 y2, i32 pen);
-    void fillCircle(i16 cx, i16 cy, i16 r, i32 pen);        // a filled disc (GEM radio; native art elsewhere)
+    void fillTriangle(i32 x0, i32 y0, i32 x1, i32 y1, i32 x2, i32 y2, i32 pen);
+    void fillCircle(i32 cx, i32 cy, i32 r, i32 pen);        // a filled disc (GEM radio; native art elsewhere)
     bool hasThemeArt(void);                                 // TRUE where drawTheme renders real atlas art (GEM, web);
                                                             // false where it is the flat stand-in — a widget picks
                                                             // sprite art or geometry accordingly
-    void drawLine(i16 x0, i16 y0, i16 x1, i16 y1, i32 pen); // a stroked segment (checkmark, rules)
+    void drawLine(i32 x0, i32 y0, i32 x1, i32 y1, i32 pen); // a stroked segment (checkmark, rules)
     // A filled CONVEX polygon: xy is x,y,x,y... in view coordinates, n is the point count.  This is
     // the primitive everything vector-shaped is built from — a stroked curve is a run of quads and
     // joins, a cap is a polygon, a radial gradient is a stack of shrinking polygons — so one call
-    // buys the lot rather than each shape needing a seam of its own.  A flat i16 array because that
+    // buys the lot rather than each shape needing a seam of its own.  A flat i32 array because that
     // is literally VDI's v_fillarea signature, and the shortest path to GDI's Polygon and to
     // NSBezierPath.  CONVEX: the fill rule differs between backends for self-crossing outlines, and
     // UXPainter only ever hands over convex pieces, so the difference never shows.

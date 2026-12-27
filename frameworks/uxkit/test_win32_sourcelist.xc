@@ -132,9 +132,9 @@ class Delegate : Object<UXApplicationDelegate>
         gSb.root.kids.add(gMail);
         gOv = new UXOutlineView();
         UXWindow* win = new UXWindow();
-        win.open((u8*)"Sidebar", UXGeom.make((i16)60, (i16)60, (i16)240, (i16)200), gOv);
+        win.open((u8*)"Sidebar", UXGeom.make((i32)60, (i32)60, (i32)240, (i32)200), gOv);
         app.addWindow(win);
-        gOv.addColumn((u8*)"", (i16)240);
+        gOv.addColumn((u8*)"", (i32)240);
         gOv.setOutlineSource(gSb);
         gOv.setSourceList(true);
         gOv.setExpanded(gMail, true);

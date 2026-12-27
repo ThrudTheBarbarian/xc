@@ -32,11 +32,11 @@ class Controller : Object<UXApplicationDelegate>
         UXView* content = new UXView();
         win = new UXWindow();
         a.addWindow(win);
-        win.open((u8*)"ios loop", UXGeom.make((i16)0, (i16)0, (i16)320, (i16)240), content);
+        win.open((u8*)"ios loop", UXGeom.make((i32)0, (i32)0, (i32)320, (i32)240), content);
         UXButton* b = new UXButton();
         b.setTitle((u8*)"Tap");
         b.setAction(&self.onTap);
-        content.addSubview(b, UXGeom.make((i16)40, (i16)40, (i16)100, (i16)36));
+        content.addSubview(b, UXGeom.make((i32)40, (i32)40, (i32)100, (i32)36));
         win.tree.finalise();
         win.displayAll(); // realizeTree: the REAL UIButton
         ux_ios_test_tap_later((i32)1, (i32)90, (i32)58, (i32)300);
@@ -48,7 +48,7 @@ class Controller : Object<UXApplicationDelegate>
     void onTap(UXControl* sender)
         {
         gTaps = gTaps + (i32)1;
-        Stdio.printf("loop: native tap %d -> bound action\n", (i16)gTaps);
+        Stdio.printf("loop: native tap %d -> bound action\n", (i32)gTaps);
         if (gTaps == (i32)3)
             {
             Stdio.printf("PASS: run() on the driver-owned loop — start, three native taps, stop\n");

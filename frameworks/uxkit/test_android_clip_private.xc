@@ -59,7 +59,7 @@ void testBody(void)
     gKeep = was != (u8*)0 ? String.withCString(was) : (String*)0;
     gC = new UXView();
     gWin = new UXWindow();
-    gWin.open((u8*)"Clipboard", UXGeom.make((i16)0, (i16)0, (i16)sw, (i16)sh), gC);
+    gWin.open((u8*)"Clipboard", UXGeom.make((i32)0, (i32)0, (i32)sw, (i32)sh), gC);
     app.addWindow(gWin);
     gWin.displayAll();
     ux_and_test_call_later((pointer)&checks, (i32)800);

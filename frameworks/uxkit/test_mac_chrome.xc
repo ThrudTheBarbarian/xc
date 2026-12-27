@@ -33,7 +33,7 @@ void main(void)
 
     UXWindow* win = new UXWindow();
     UXView* content = new UXView();
-    win.open((u8*)"Chrome", UXGeom.make((i16)40, (i16)40, (i16)320, (i16)200), content);
+    win.open((u8*)"Chrome", UXGeom.make((i32)40, (i32)40, (i32)320, (i32)200), content);
 
     checkTrue("a fresh window is not modified", ux_ak_window_modified(win.handle) == (i32)0);
     win.setModified(true);

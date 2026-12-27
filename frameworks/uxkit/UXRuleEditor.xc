@@ -7,7 +7,7 @@
 // the app's, or a generic one it can replace (UXRuleEditorText, UXRuleVocabulary.setName).
 //
 //     UXRuleEditor* ed = new UXRuleEditor();
-//     content.addSubview(ed, UXGeom.make((i16)20, (i16)20, (i16)560, (i16)0)); // its height follows its rows
+//     content.addSubview(ed, UXGeom.make((i32)20, (i32)20, (i32)560, (i32)0)); // its height follows its rows
 //     ed.setVocabulary(vocab);                     // or ed.setDelegate(self), answering ruleEditorVocabulary
 //     ed.setRule(UXRule.fromJSON(saved));          // nil: a new rule, one condition and one action
 //     ed.onChange = &self.ruleChanged;             // every edit; ed.rule() is the rule as edited
@@ -126,7 +126,7 @@ class UXRuleRowView : UXView
         if (invalid)
             {
             UXRect b = self.bounds();
-            g.fillRectRGB(UXGeom.make((i16)0, (i16)4, (i16)3, (i16)((i32)b.h - (i32)8)), (i32)220, (i32)40, (i32)40);
+            g.fillRectRGB(UXGeom.make((i32)0, (i32)4, (i32)3, (i32)((i32)b.h - (i32)8)), (i32)220, (i32)40, (i32)40);
             }
         }
     }
@@ -671,7 +671,7 @@ class UXRuleEditor : UXView
     // ---- building the lines ------------------------------------------------------------------------
     UXRect at(i32 x, i32 y, i32 w, i32 h)
         {
-        return UXGeom.make((i16)x, (i16)y, (i16)(w > (i32)0 ? w : (i32)0), (i16)h);
+        return UXGeom.make((i32)x, (i32)y, (i32)(w > (i32)0 ? w : (i32)0), (i32)h);
         }
     void build(void)
         {
@@ -730,7 +730,7 @@ class UXRuleEditor : UXView
         bool grew = (i32)f.h != h;
         if (grew)
             {
-            super.setFrame(UXGeom.make(f.x, f.y, f.w, (i16)h));
+            super.setFrame(UXGeom.make(f.x, f.y, f.w, (i32)h));
             }
         building = false;
         self.setNeedsDisplay();

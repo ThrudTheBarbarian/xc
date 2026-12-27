@@ -287,18 +287,18 @@ typedef i32 UXAndUserDrawFn(pointer tree, i32 obj, pointer ud);
 struct ANNode
     {
     i32 kind;
-    i16 x;
-    i16 y;
-    i16 w;
-    i16 h;
-    i16 hidden;
-    i16 selected;
-    i16 enabled;
-    i16 clips;
-    i16 clipR;     // a clipping node's corner radius (structSetClipShape)
-    i16 clipIn;    // ...and the inset of its clip from its frame
-    i16 selectable;
-    i16 editable;
+    i32 x;
+    i32 y;
+    i32 w;
+    i32 h;
+    i32 hidden;
+    i32 selected;
+    i32 enabled;
+    i32 clips;
+    i32 clipR;     // a clipping node's corner radius (structSetClipShape)
+    i32 clipIn;    // ...and the inset of its clip from its frame
+    i32 selectable;
+    i32 editable;
     pointer spec;
     i32 next;
     i32 head;
@@ -887,8 +887,8 @@ void uxAndFireControl(i32 handle, i32 node)
     gAndClickEvent.init();
     gAndClickEvent.kind = (u8)UXEventMouseDown;
     UXRect cf = ctl.absoluteFrame();
-    gAndClickEvent.x = (i16)((i32)cf.x + (i32)cf.w / (i32)2);
-    gAndClickEvent.y = (i16)((i32)cf.y + (i32)cf.h / (i32)2);
+    gAndClickEvent.x = (i32)((i32)cf.x + (i32)cf.w / (i32)2);
+    gAndClickEvent.y = (i32)((i32)cf.y + (i32)cf.h / (i32)2);
     gAndClickEvent.handle = handle;
     if (gEventTap != (callback void(UXEvent * e))0)
         {
@@ -1586,18 +1586,18 @@ class UXAndroidDriver : Object<UXViewDriver>
         i32 i = t.count;
         ANNode* n = &t.nodes[i];
         n.kind = kind;
-        n.x = (i16)x;
-        n.y = (i16)y;
-        n.w = (i16)w;
-        n.h = (i16)ht;
-        n.hidden = (i16)0;
-        n.selected = (i16)0;
-        n.enabled = (i16)1;
-        n.clips = (i16)0;
-        n.clipR = (i16)0;
-        n.clipIn = (i16)0;
-        n.selectable = (i16)0;
-        n.editable = (i16)0;
+        n.x = (i32)x;
+        n.y = (i32)y;
+        n.w = (i32)w;
+        n.h = (i32)ht;
+        n.hidden = (i32)0;
+        n.selected = (i32)0;
+        n.enabled = (i32)1;
+        n.clips = (i32)0;
+        n.clipR = (i32)0;
+        n.clipIn = (i32)0;
+        n.selectable = (i32)0;
+        n.editable = (i32)0;
         n.spec = (pointer)0;
         n.next = (i32)-1;
         n.head = (i32)-1;
@@ -1655,10 +1655,10 @@ class UXAndroidDriver : Object<UXViewDriver>
     void structSetFrame(pointer h, i32 i, i32 x, i32 y, i32 w, i32 ht)
         {
         ANNode* n = &((ANTree*)h).nodes[i];
-        n.x = (i16)x;
-        n.y = (i16)y;
-        n.w = (i16)w;
-        n.h = (i16)ht;
+        n.x = (i32)x;
+        n.y = (i32)y;
+        n.w = (i32)w;
+        n.h = (i32)ht;
         ANTree* t = (ANTree*)h;
         if (t.win != (i32)0 && ux_and_has_control(t.win, i) != (i32)0)
             {
@@ -1680,7 +1680,7 @@ class UXAndroidDriver : Object<UXViewDriver>
         }
     void structSetHidden(pointer h, i32 i, i32 on)
         {
-        ((ANTree*)h).nodes[i].hidden = (i16)on;
+        ((ANTree*)h).nodes[i].hidden = (i32)on;
         self.pushHiddenSubtree(h, i);
         }
 
@@ -1737,7 +1737,7 @@ class UXAndroidDriver : Object<UXViewDriver>
         i32 guard = (i32)0;
         while (cur >= (i32)0 && guard <= (i32)256)
             {
-            if (t[cur].hidden != (i16)0)
+            if (t[cur].hidden != (i32)0)
                 {
                 return (i32)1;
                 }
@@ -1774,7 +1774,7 @@ class UXAndroidDriver : Object<UXViewDriver>
         }
     void structSetEnabled(pointer h, i32 i, i32 on)
         {
-        ((ANTree*)h).nodes[i].enabled = (i16)on;
+        ((ANTree*)h).nodes[i].enabled = (i32)on;
         ANTree* t = (ANTree*)h;
         if (t.win != (i32)0 && ux_and_has_control(t.win, i) != (i32)0)
             {
@@ -1787,7 +1787,7 @@ class UXAndroidDriver : Object<UXViewDriver>
         }
     void structSetSelected(pointer h, i32 i, i32 on)
         {
-        ((ANTree*)h).nodes[i].selected = (i16)on;
+        ((ANTree*)h).nodes[i].selected = (i32)on;
         }
     i32 structIsSelected(pointer h, i32 i)
         {
@@ -1795,12 +1795,12 @@ class UXAndroidDriver : Object<UXViewDriver>
         }
     void structSetClips(pointer h, i32 i, i32 on)
         {
-        ((ANTree*)h).nodes[i].clips = (i16)on;
+        ((ANTree*)h).nodes[i].clips = (i32)on;
         }
     void structSetClipShape(pointer h, i32 i, i32 radius, i32 inset)
         {
-        ((ANTree*)h).nodes[i].clipR = (i16)radius;
-        ((ANTree*)h).nodes[i].clipIn = (i16)inset;
+        ((ANTree*)h).nodes[i].clipR = (i32)radius;
+        ((ANTree*)h).nodes[i].clipIn = (i32)inset;
         }
     void structSetSpec(pointer h, i32 i, pointer spec)
         {
@@ -1976,11 +1976,11 @@ class UXAndroidDriver : Object<UXViewDriver>
         }
     void structSetSelectable(pointer h, i32 i, i32 on)
         {
-        ((ANTree*)h).nodes[i].selectable = (i16)on;
+        ((ANTree*)h).nodes[i].selectable = (i32)on;
         }
     void structSetEditable(pointer h, i32 i, i32 on)
         {
-        ((ANTree*)h).nodes[i].editable = (i16)on;
+        ((ANTree*)h).nodes[i].editable = (i32)on;
         }
 
     void treeOffset(pointer tree, i32 obj, i32* ax, i32* ay)
@@ -2023,7 +2023,7 @@ class UXAndroidDriver : Object<UXViewDriver>
                     {
                     break; // the native scroll view's own clip view: the platform scrolls what is under it
                     }
-                if (t.nodes[anc].clips != (i16)0)
+                if (t.nodes[anc].clips != (i32)0)
                     {
                     i32 cx = (i32)0;
                     i32 cy = (i32)0;
@@ -2067,14 +2067,14 @@ class UXAndroidDriver : Object<UXViewDriver>
         }
     i32 hitOne(ANNode* t, i32 i, i32 ox, i32 oy, i32 px, i32 py)
         {
-        if (i < (i32)0 || t[i].hidden != (i16)0)
+        if (i < (i32)0 || t[i].hidden != (i32)0)
             {
             return (i32)-1;
             }
         i32 ax = ox + (i32)t[i].x;
         i32 ay = oy + (i32)t[i].y;
         i32 inside = (px >= ax && px < ax + (i32)t[i].w && py >= ay && py < ay + (i32)t[i].h) ? (i32)1 : (i32)0;
-        if (inside == (i32)0 && t[i].clips != (i16)0)
+        if (inside == (i32)0 && t[i].clips != (i32)0)
             {
             return (i32)-1; // a clipping view cuts its subtree to its frame: nothing under it is hit outside it
             }
@@ -2523,7 +2523,7 @@ class UXAndroidDriver : Object<UXViewDriver>
             // buttons on every single-pass backend)
             if (ux_and_has_control(handle, i) != (i32)0)
                 {
-                if (n.enabled == (i16)0)
+                if (n.enabled == (i32)0)
                     {
                     ux_and_set_control_enabled(handle, i, (i32)0);
                     }
@@ -2571,7 +2571,7 @@ class UXAndroidDriver : Object<UXViewDriver>
         }
     void drawOne(ANTree* t, i32 i)
         {
-        if (i < (i32)0 || t.nodes[i].hidden != (i16)0)
+        if (i < (i32)0 || t.nodes[i].hidden != (i32)0)
             {
             return;
             }
@@ -2607,7 +2607,7 @@ class UXAndroidDriver : Object<UXViewDriver>
                 ux_and_clip_end();
                 }
             }
-        bool clips = t.nodes[i].clips != (i16)0;
+        bool clips = t.nodes[i].clips != (i32)0;
         if (clips)
             {
             i32 cx = (i32)0;
@@ -2650,7 +2650,7 @@ class UXAndroidDriver : Object<UXViewDriver>
     UXGraphics* offscreenBind(i32 x, i32 y, i32 w, i32 h, i32 cx, i32 cy, i32 cw, i32 ch)
         {
         ux_and_offscreen_clip(cx, cy, cw, ch);
-        gAndGfxOff.bind(UXGeom.make((i16)x, (i16)y, (i16)w, (i16)h));
+        gAndGfxOff.bind(UXGeom.make((i32)x, (i32)y, (i32)w, (i32)h));
         return gAndGfxOff;
         }
     bool offscreenEnd(u32* out)
@@ -2659,7 +2659,7 @@ class UXAndroidDriver : Object<UXViewDriver>
         }
     UXGraphics* beginViewDraw(i32 ax, i32 ay, i32 aw, i32 ah)
         {
-        gAndGfx.bind(UXGeom.make((i16)(ax - gAndDrawOX), (i16)(ay - gAndDrawOY), (i16)aw, (i16)ah));
+        gAndGfx.bind(UXGeom.make((i32)(ax - gAndDrawOX), (i32)(ay - gAndDrawOY), (i32)aw, (i32)ah));
         return gAndGfx;
         }
     void setDrawOffset(i32 x, i32 y)

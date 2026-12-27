@@ -105,8 +105,8 @@ UXEvent* at(i32 kind, UXWindow* win, i32 x, i32 y)
     UXEvent* e = new UXEvent();
     e.kind = (u8)kind;
     e.handle = win.handle;
-    e.x = (i16)x;
-    e.y = (i16)y;
+    e.x = (i32)x;
+    e.y = (i32)y;
     return e;
     }
 
@@ -123,32 +123,32 @@ void body(void)
     gApp = app;
     UXView* content = new UXView();
     UXWindow* win = new UXWindow();
-    win.open((u8*)"Inline toolbar", UXGeom.make((i16)0, (i16)0, (i16)560, (i16)120), content);
+    win.open((u8*)"Inline toolbar", UXGeom.make((i32)0, (i32)0, (i32)560, (i32)120), content);
     app.addWindow(win);
 
     UXFormatBar* fb = new UXFormatBar();
     fb.setButtons((i32)(UX_FMT_BOLD | UX_FMT_ITALIC | UX_FMT_UNDERLINE));
     i32 fw = fb.preferredWidth();
-    content.addSubview(fb, UXGeom.make((i16)0, (i16)10, (i16)fw, (i16)UX_FMT_HEIGHT));
+    content.addSubview(fb, UXGeom.make((i32)0, (i32)10, (i32)fw, (i32)UX_FMT_HEIGHT));
     UXTextView* text = new UXTextView();
-    content.addSubview(text, UXGeom.make((i16)0, (i16)50, (i16)300, (i16)60));
+    content.addSubview(text, UXGeom.make((i32)0, (i32)50, (i32)300, (i32)60));
     fb.setTarget(text); // a bar with no text view has its buttons off
 
     UXToolbar* tb = new UXToolbar();
     tb.setInline(true);
-    tb.addItem((u8*)"delete", (u8*)"Delete", (i32)1, (i16)60);
+    tb.addItem((u8*)"delete", (u8*)"Delete", (i32)1, (i32)60);
     tb.setItemIcon((i32)1, (u8*)"delete");
-    tb.addItem((u8*)"archive", (u8*)"Archive", (i32)2, (i16)60);
+    tb.addItem((u8*)"archive", (u8*)"Archive", (i32)2, (i32)60);
     tb.setItemIcon((i32)2, (u8*)"archive");
     tb.addSeparator();
-    tb.addItem((u8*)"flag", (u8*)"Flag", (i32)3, (i16)60);
+    tb.addItem((u8*)"flag", (u8*)"Flag", (i32)3, (i32)60);
     tb.setItemIcon((i32)3, (u8*)"flag");
-    tb.addItem((u8*)"later", (u8*)"Later", (i32)4, (i16)60); // no icon: its label
+    tb.addItem((u8*)"later", (u8*)"Later", (i32)4, (i32)60); // no icon: its label
     Clicks* clicks = new Clicks();
     tb.setAction(&clicks.clicked);
     i32 tx = fw + (i32)UX_BAR_GAP;
     i32 tw = tb.inlineWidth();
-    content.addSubview(tb, UXGeom.make((i16)tx, (i16)10, (i16)tw, (i16)UX_BAR_HEIGHT));
+    content.addSubview(tb, UXGeom.make((i32)tx, (i32)10, (i32)tw, (i32)UX_BAR_HEIGHT));
     win.tree.finalise();
     win.displayAll();
 

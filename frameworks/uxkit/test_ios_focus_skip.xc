@@ -60,11 +60,11 @@ void testBody(void)
     gApp = app;
     gC = new UXView();
     gWin = new UXWindow();
-    gWin.open((u8*)"Compose", UXGeom.make((i16)0, (i16)0, (i16)sw, (i16)sh), gC);
+    gWin.open((u8*)"Compose", UXGeom.make((i32)0, (i32)0, (i32)sw, (i32)sh), gC);
     app.addWindow(gWin);
     // the text view's form, after the first form in the tree (so Tab between them does not cross)
     gC2 = new UXView();
-    gC.addSubview(gC2, UXGeom.make((i16)0, (i16)280, (i16)360, (i16)200));
+    gC.addSubview(gC2, UXGeom.make((i32)0, (i32)280, (i32)360, (i32)200));
     gWin.displayAll();
     ux_ios_test_call_later((pointer)&checks, (i32)800);
     }

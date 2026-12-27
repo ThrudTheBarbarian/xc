@@ -13,11 +13,11 @@ void check(u8* what, i32 got, i32 want)
     {
     if (got == want)
         {
-        Stdio.printf("  ok   %s = %d\n", what, (i16)got);
+        Stdio.printf("  ok   %s = %d\n", what, (i32)got);
         }
     else
         {
-        Stdio.printf("  FAIL %s = %d (want %d)\n", what, (i16)got, (i16)want);
+        Stdio.printf("  FAIL %s = %d (want %d)\n", what, (i32)got, (i32)want);
         gFails = gFails + (i32)1;
         }
     }
@@ -44,8 +44,8 @@ void clickView(UXView* v)
     UXRect r = v.absoluteFrame();
     UXEvent* e = new UXEvent();
     e.kind = (u8)UXEventMouseDown;
-    e.x = (i16)((i32)r.x + (i32)r.w / (i32)2);
-    e.y = (i16)((i32)r.y + (i32)r.h / (i32)2);
+    e.x = (i32)((i32)r.x + (i32)r.w / (i32)2);
+    e.y = (i32)((i32)r.y + (i32)r.h / (i32)2);
     e.handle = gKS.recWin.handle;
     gApp.dispatchEvent(e);
     }
@@ -64,7 +64,7 @@ void nativeClick(UXControl* c)
     u32 wp = ((u32)BN_CLICKED << (u32)16) | (u32)((i32)W32_CTRL_ID_BASE + (i32)c.index);
     SendMessageA(gDrv.windowNative(gKS.recWin.handle), (u32)WM_COMMAND, (pointer)wp, hwnd);
     }
-void clickAt(i16 x, i16 y)
+void clickAt(i32 x, i32 y)
     {
     UXEvent* e = new UXEvent();
     e.kind = (u8)UXEventMouseDown;
@@ -118,7 +118,7 @@ void main(void)
     gKS.onRecStart((UXControl*)0);
     checkTrue("recording", gKS.recorder.isRecording());
     UXRect tr = gKS.recTable.absoluteFrame();
-    clickAt((i16)((i32)tr.x + (i32)40), (i16)((i32)tr.y + (i32)30)); // a row in the table
+    clickAt((i32)((i32)tr.x + (i32)40), (i32)((i32)tr.y + (i32)30)); // a row in the table
     nativeClick(gKS.recCheck);
     gKS.onRecStop((UXControl*)0);
     checkTrue("stopped", !gKS.recorder.isRecording());
@@ -255,12 +255,12 @@ void main(void)
         // no-ops — scrollTo returned early because "the container owns the offset", with no way to
         // tell the container anything.  A table's scroll is the native list's own (LVM_SCROLL), a
         // plain scroll view's is an UXScroll32; nativeScrollTo hides which.
-        tsv.scrollTo((i16)40);
+        tsv.scrollTo((i32)40);
         i32 want = (i32)tsv.scrollPx();
         checkTrue("scrolled while recording", want > (i32)0);
         checkTrue("the scroll was announced", gKS.recorder.count() > (i32)0);
         gKS.onRecStop((UXControl*)0);
-        tsv.scrollTo((i16)0); // put it back by hand
+        tsv.scrollTo((i32)0); // put it back by hand
         check("scroll reset before replay", (i32)tsv.scrollPx(), (i32)0);
         gKS.onRecReplay((UXControl*)0);
         check("replay restored the scroll offset", (i32)tsv.scrollPx(), want);

@@ -14,7 +14,7 @@ puts one above a message that failed its checks.
 UXBanner* warn = new UXBanner();
 warn.setText((u8*)"Dave will receive this unencrypted, so anyone who sees his copy can read it.");
 warn.setLevel(UX_BANNER_WARNING);
-content.addSubview(warn, UXGeom.make((i16)0, (i16)0, (i16)w, (i16)warn.preferredHeight(w)));
+content.addSubview(warn, UXGeom.make((i32)0, (i32)0, (i32)w, (i32)warn.preferredHeight(w)));
 ```
 
 ### setText / setLevel

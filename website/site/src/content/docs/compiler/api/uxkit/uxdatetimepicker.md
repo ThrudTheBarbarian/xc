@@ -19,7 +19,7 @@ without forgetting their values. Every user choice calls `onChange`.
 UXDateTimePicker* p = UXDateTimePicker.make(true);
 p.setValues(2026, 12, 18, 10, 30);
 p.setOnChange(&self.picked);
-content.addSubview(p, UXGeom.make((i16)16, (i16)40, (i16)268, (i16)58));
+content.addSubview(p, UXGeom.make((i32)16, (i32)40, (i32)268, (i32)58));
 ```
 
 ## Methods

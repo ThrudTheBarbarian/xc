@@ -57,7 +57,7 @@ can be shared. The installed Android library carries the fragment:
 
 ```sh
 a="$(xcc --print-3p-dir)/uxkit/android"
-xcc -A android --emit-apk app.xc -o app.apk --with-lib "$a/libUXKit-1-1.so" \
+xcc -A android --emit-apk app.xc -o app.apk --with-lib "$a/libUXKit-1-2.so" \
     --with-lib "$a/libUXAndroid.so" --with-dex "$a/classes.dex" \
     --manifest-fragment "$a/manifest-fragment.xml"
 ```

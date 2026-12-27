@@ -49,8 +49,8 @@ class Controller : Object<UXApplicationDelegate>
             }
         UXEvent* e = new UXEvent();
         e.kind = (u8)UXEventMouseDown;
-        e.x = (i16)x;
-        e.y = (i16)y;
+        e.x = (i32)x;
+        e.y = (i32)y;
         win.dispatchMouse(e);
         }
 
@@ -61,7 +61,7 @@ class Controller : Object<UXApplicationDelegate>
         UXView* content = new UXView();
         win = new UXWindow();
         a.addWindow(win);
-        win.open("html", UXGeom.make((i16)2, (i16)2, (i16)(sw - (i32)4), (i16)(sh - (i32)4)), content);
+        win.open("html", UXGeom.make((i32)2, (i32)2, (i32)(sw - (i32)4), (i32)(sh - (i32)4)), content);
         hv = new UXHTMLView();
         links = new Links();
         hv.setDelegate(links);
@@ -71,7 +71,7 @@ class Controller : Object<UXApplicationDelegate>
             page.appendCString((u8*)"<p>Another paragraph to make the page taller than the view.</p>");
             }
         hv.setHTML(page.cString());
-        content.addSubview(hv, UXGeom.make((i16)8, (i16)8, (i16)240, (i16)160));
+        content.addSubview(hv, UXGeom.make((i32)8, (i32)8, (i32)240, (i32)160));
         win.tree.finalise();
         win.displayAll();
         ck((i32)hv.kind() == (i32)UXKindView, "GEM has no web view: the page is drawn");
@@ -83,7 +83,7 @@ class Controller : Object<UXApplicationDelegate>
             a.stop();
             return (i32)0;
             }
-        ck(tv.frame().w == (i16)240 && tv.frame().h == (i16)160, "...filling the HTML view");
+        ck(tv.frame().w == (i32)240 && tv.frame().h == (i32)160, "...filling the HTML view");
         ck(UXStr.same(tv.text().cString(), UXHTMLText.plainText(UXHTMLText.toAttributed(page.cString())).cString()), "...with the page's text");
         ck(UXTextStyle.at(tv.attributedText(), (i32)9).bold, "...and its styles");
         ck(tv.drawnLines().count() > (u32)61, "the first paragraph is broken into lines at the view's width");

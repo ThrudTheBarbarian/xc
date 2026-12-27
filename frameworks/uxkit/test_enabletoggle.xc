@@ -20,11 +20,11 @@ void check(u8* what, i32 got, i32 want)
     {
     if (got == want)
         {
-        Stdio.printf("  ok   %s = %d\n", what, (i16)got);
+        Stdio.printf("  ok   %s = %d\n", what, (i32)got);
         }
     else
         {
-        Stdio.printf("  FAIL %s = %d (want %d)\n", what, (i16)got, (i16)want);
+        Stdio.printf("  FAIL %s = %d (want %d)\n", what, (i32)got, (i32)want);
         gFails = gFails + (i32)1;
         }
     }
@@ -45,7 +45,7 @@ void main(void)
 
     UXView* content = new UXView();
     UXWindow* win = new UXWindow();
-    win.open((u8*)"en", UXGeom.make((i16)0, (i16)0, (i16)240, (i16)140), content);
+    win.open((u8*)"en", UXGeom.make((i32)0, (i32)0, (i32)240, (i32)140), content);
 
     // A radio and a button: both native on AppKit, and the radio is the one
     // the bug was reported on.
@@ -55,9 +55,9 @@ void main(void)
     b.setTitle((u8*)"OK");
     UXCheckbox* cb = new UXCheckbox();
     cb.setTitle((u8*)"Wrap");
-    content.addSubview(r, UXGeom.make((i16)10, (i16)10, (i16)100, (i16)20));
-    content.addSubview(b, UXGeom.make((i16)10, (i16)40, (i16)60, (i16)20));
-    content.addSubview(cb, UXGeom.make((i16)10, (i16)70, (i16)100, (i16)20));
+    content.addSubview(r, UXGeom.make((i32)10, (i32)10, (i32)100, (i32)20));
+    content.addSubview(b, UXGeom.make((i32)10, (i32)40, (i32)60, (i32)20));
+    content.addSubview(cb, UXGeom.make((i32)10, (i32)70, (i32)100, (i32)20));
     win.tree.finalise();
     win.displayAll();
 
@@ -96,7 +96,7 @@ void main(void)
     i32 fh = (i32)0;
     d.controlFrame(win.tree.structHandle, (i32)b.index, &fx, &fy, &fw, &fh);
     check("the button starts where it was put", fx, (i32)10);
-    b.setFrame(UXGeom.make((i16)120, (i16)40, (i16)90, (i16)20));
+    b.setFrame(UXGeom.make((i32)120, (i32)40, (i32)90, (i32)20));
     d.controlFrame(win.tree.structHandle, (i32)b.index, &fx, &fy, &fw, &fh);
     check("moving it moves the NATIVE control, with no realize", fx, (i32)120);
     check("and resizes it", fw, (i32)90);
@@ -112,6 +112,6 @@ void main(void)
         }
     else
         {
-        Stdio.printf("FAIL: %d check(s)\n", (i16)gFails);
+        Stdio.printf("FAIL: %d check(s)\n", (i32)gFails);
         }
     }

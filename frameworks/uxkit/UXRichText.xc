@@ -27,13 +27,13 @@ class UXRichText : Object
         return big + (i32)5;
         }
     // The height the text takes at this width (for a row that sizes to its content).
-    static i32 heightIn(AttributedString* as, i16 width, i32 baseSize)
+    static i32 heightIn(AttributedString* as, i32 width, i32 baseSize)
         {
         if (as == (AttributedString*)0 || as.length() == (i32)0)
             {
             return (i32)0;
             }
-        Array<Range>* lines = UXTextLayout.wrapAttr(as, width > (i16)8 ? width : (i16)8, baseSize);
+        Array<Range>* lines = UXTextLayout.wrapAttr(as, width > (i32)8 ? width : (i32)8, baseSize);
         i32 h = (i32)0;
         for (u32 k = (u32)0; k < lines.count(); k = k + (u32)1)
             {
@@ -51,7 +51,7 @@ class UXRichText : Object
             }
         String* textStr = as.text(); // held while its bytes are read
         u8* text = textStr.cString();
-        Array<Range>* lines = UXTextLayout.wrapAttr(as, r.w > (i16)8 ? r.w : (i16)8, baseSize);
+        Array<Range>* lines = UXTextLayout.wrapAttr(as, r.w > (i32)8 ? r.w : (i32)8, baseSize);
         i32 y = (i32)r.y;
         for (u32 k = (u32)0; k < lines.count(); k = k + (u32)1)
             {
@@ -74,15 +74,15 @@ class UXRichText : Object
                     piece[q] = text[i + q] == (u8)10 ? (u8)32 : text[i + q];
                     }
                 piece[n] = (u8)0;
-                i32 sz = st.size > (i16)0 ? (i32)st.size : baseSize;
+                i32 sz = st.size > (i32)0 ? (i32)st.size : baseSize;
                 i32 rgb = st.color >= (i32)0 ? st.color : ink;
-                g.drawTextFontRGBA(piece, (i16)x, (i16)(y + lh - sz - (i32)3), st.monospace ? (u8*)"monospace" : (u8*)"", sz,
+                g.drawTextFontRGBA(piece, (i32)x, (i32)(y + lh - sz - (i32)3), st.monospace ? (u8*)"monospace" : (u8*)"", sz,
                                    st.bold ? (i32)UXWEIGHT_BOLD : (i32)UXWEIGHT_NORMAL, st.italic,
                                    (rgb >> (i32)16) & (i32)255, (rgb >> (i32)8) & (i32)255, rgb & (i32)255, (i32)255);
                 i32 w = UXTextLayout.spanWidthAttr(as, i, j, baseSize);
                 if (st.underline)
                     {
-                    g.fillRectRGB(UXGeom.make((i16)x, (i16)(y + lh - (i32)3), (i16)w, (i16)1),
+                    g.fillRectRGB(UXGeom.make((i32)x, (i32)(y + lh - (i32)3), (i32)w, (i32)1),
                                   (rgb >> (i32)16) & (i32)255, (rgb >> (i32)8) & (i32)255, rgb & (i32)255);
                     }
                 free((pointer)piece);

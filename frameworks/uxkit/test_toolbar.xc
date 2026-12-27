@@ -9,11 +9,11 @@ void check(u8* what, i32 got, i32 want)
     {
     if (got == want)
         {
-        Stdio.printf("  ok   %s = %d\n", what, (i16)got);
+        Stdio.printf("  ok   %s = %d\n", what, (i32)got);
         }
     else
         {
-        Stdio.printf("  FAIL %s = %d (want %d)\n", what, (i16)got, (i16)want);
+        Stdio.printf("  FAIL %s = %d (want %d)\n", what, (i32)got, (i32)want);
         gFails = gFails + (i32)1;
         }
     }
@@ -25,13 +25,13 @@ void main(void)
 
     // ---- flexible space pushes a trailing item to the right ----------------
     UXToolbar* tb = new UXToolbar();
-    tb.addItem((u8*)"new", (u8*)"New", (i32)1, (i16)50);
-    tb.addItem((u8*)"open", (u8*)"Open", (i32)2, (i16)50);
+    tb.addItem((u8*)"new", (u8*)"New", (i32)1, (i32)50);
+    tb.addItem((u8*)"open", (u8*)"Open", (i32)2, (i32)50);
     tb.addFlexibleSpace();
-    tb.addItem((u8*)"info", (u8*)"Info", (i32)3, (i16)50);
+    tb.addItem((u8*)"info", (u8*)"Info", (i32)3, (i32)50);
     check("count", tb.count(), (i32)4);
 
-    tb.layout((i16)300);
+    tb.layout((i32)300);
     // fixedTotal = 50+50+50 = 150; gaps = 3*6 = 18; avail = 300-16 = 284; flex = 284-150-18 = 116
     check("new at inset", (i32)tb.itemAt((i32)0).x, (i32)8);
     check("open after new (8+50+6)", (i32)tb.itemAt((i32)1).x, (i32)64);
@@ -43,19 +43,19 @@ void main(void)
     check("no overflow", tb.overflow(), (i32)0);
 
     // hit-test (spaces are not hittable)
-    check("hit New", tb.itemAtLocalX((i16)20), (i32)0);
-    check("hit Open", tb.itemAtLocalX((i16)70), (i32)1);
-    check("hit in flex space -> nothing", tb.itemAtLocalX((i16)150), (i32)-1);
-    check("hit Info", tb.itemAtLocalX((i16)250), (i32)3);
+    check("hit New", tb.itemAtLocalX((i32)20), (i32)0);
+    check("hit Open", tb.itemAtLocalX((i32)70), (i32)1);
+    check("hit in flex space -> nothing", tb.itemAtLocalX((i32)150), (i32)-1);
+    check("hit Info", tb.itemAtLocalX((i32)250), (i32)3);
 
     // ---- overflow: too many fixed items, no flex ---------------------------
     UXToolbar* ov = new UXToolbar();
     for (i32 i = (i32)0; i < (i32)8; i = i + (i32)1)
         {
-        ov.addItem((u8*)"x", (u8*)"Item", (i32)i, (i16)60);
+        ov.addItem((u8*)"x", (u8*)"Item", (i32)i, (i32)60);
         }
     // 8 items * 60 + 7*6 gaps = 480+42 = 522; in width 250 most overflow
-    ov.layout((i16)250);
+    ov.layout((i32)250);
     check("some items overflowed", ov.overflow() > (i32)0 ? (i32)1 : (i32)0, (i32)1);
     // first item is visible and placed
     check("first item visible", ov.itemAt((i32)0).visible ? (i32)1 : (i32)0, (i32)1);
@@ -75,24 +75,24 @@ void main(void)
 
     // ---- separators + spaces ----------------------------------------------
     UXToolbar* sp = new UXToolbar();
-    sp.addItem((u8*)"a", (u8*)"A", (i32)1, (i16)40);
+    sp.addItem((u8*)"a", (u8*)"A", (i32)1, (i32)40);
     sp.addSeparator();
-    sp.addItem((u8*)"b", (u8*)"B", (i32)2, (i16)40);
-    sp.layout((i16)200);
+    sp.addItem((u8*)"b", (u8*)"B", (i32)2, (i32)40);
+    sp.layout((i32)200);
     check("separator laid out between", (i32)sp.itemAt((i32)1).w, (i32)2);
-    check("separator is not hittable as an item", sp.itemAtLocalX((i16)(sp.itemAt((i32)1).x)), (i32)-1);
+    check("separator is not hittable as an item", sp.itemAtLocalX((i32)(sp.itemAt((i32)1).x)), (i32)-1);
 
     // ---- icons: a UXIcon name per item, mapped to each platform's own picture -----
     UXToolbar* ic = new UXToolbar();
-    ic.addItem((u8*)"new", (u8*)"New", (i32)1, (i16)44);
-    ic.addItem((u8*)"plain", (u8*)"Plain", (i32)2, (i16)44);
+    ic.addItem((u8*)"new", (u8*)"New", (i32)1, (i32)44);
+    ic.addItem((u8*)"plain", (u8*)"Plain", (i32)2, (i32)44);
     ic.setItemIcon((i32)1, (u8*)"new");
     check("an item takes an icon name", UXIcon.same(ic.nativeItemIcon((i32)0), (u8*)"new") ? (i32)1 : (i32)0, (i32)1);
     check("...and one given none has none", ic.nativeItemIcon((i32)1)[0] == (u8)0 ? (i32)1 : (i32)0, (i32)1);
     // a pane toolbar: setSelectedItem by tag, selectedItem back
     UXToolbar* panes = new UXToolbar();
-    panes.addItem((u8*)"general", (u8*)"General", (i32)11, (i16)64);
-    panes.addItem((u8*)"accounts", (u8*)"Accounts", (i32)12, (i16)64);
+    panes.addItem((u8*)"general", (u8*)"General", (i32)11, (i32)64);
+    panes.addItem((u8*)"accounts", (u8*)"Accounts", (i32)12, (i32)64);
     panes.setSelectable(true);
     check("nothing selected at first", panes.selectedItem(), (i32)-1);
     panes.setSelectedItem((i32)12);
@@ -140,19 +140,19 @@ void main(void)
     check("a toolbar is window chrome", (i32)il.kind(), (i32)UXKindToolbar);
     il.setInline(true);
     check("...an inline one is a view UXKit draws", (i32)il.kind(), (i32)UXKindView);
-    il.addItem((u8*)"del", (u8*)"Delete", (i32)1, (i16)60);
+    il.addItem((u8*)"del", (u8*)"Delete", (i32)1, (i32)60);
     il.setItemIcon((i32)1, (u8*)"delete");
-    il.addItem((u8*)"arc", (u8*)"Archive", (i32)2, (i16)60);
+    il.addItem((u8*)"arc", (u8*)"Archive", (i32)2, (i32)60);
     il.setItemIcon((i32)2, (u8*)"archive");
     il.addSeparator();
-    il.addItem((u8*)"more", (u8*)"More", (i32)3, (i16)60); // no icon: its label
+    il.addItem((u8*)"more", (u8*)"More", (i32)3, (i32)60); // no icon: its label
     il.addFlexibleSpace();
-    il.addItem((u8*)"inf", (u8*)"Info", (i32)4, (i16)60);
+    il.addItem((u8*)"inf", (u8*)"Info", (i32)4, (i32)60);
     il.setItemIcon((i32)4, (u8*)"info");
     check("an icon item is a format-bar button wide", (i32)il.itemWidth(il.itemAt((i32)0)), (i32)UX_BAR_BUTTON);
     check("...a separator a group gap", (i32)il.itemWidth(il.itemAt((i32)2)), (i32)UX_BAR_GAP);
-    check("...a label item wider than an icon one", il.itemWidth(il.itemAt((i32)3)) > (i16)UX_BAR_BUTTON ? (i32)1 : (i32)0, (i32)1);
-    il.layout((i16)300);
+    check("...a label item wider than an icon one", il.itemWidth(il.itemAt((i32)3)) > (i32)UX_BAR_BUTTON ? (i32)1 : (i32)0, (i32)1);
+    il.layout((i32)300);
     check("the buttons start at the edge", (i32)il.itemAt((i32)0).x, (i32)0);
     check("...and touch, as the format bar's do", (i32)il.itemAt((i32)1).x, (i32)UX_BAR_BUTTON);
     check("the separator follows", (i32)il.itemAt((i32)2).x, (i32)UX_BAR_BUTTON * (i32)2);
@@ -162,26 +162,26 @@ void main(void)
     check("the format bar is as high as an inline toolbar", (i32)UX_FMT_HEIGHT_CHECK, (i32)UX_BAR_HEIGHT);
     // a press acts on the release, over the same item
     UXEvent* ev = new UXEvent();
-    ev.x = (i16)40; // Archive
+    ev.x = (i32)40; // Archive
     il.mouseDown(ev);
     check("a press does not act yet", il.clickedTag(), (i32)-1);
     check("...it darkens the item", il.pressedIndex, (i32)1);
     il.mouseUp(ev);
     check("the release over it acts", il.clickedTag(), (i32)2);
     check("...and the press is over", il.pressedIndex, (i32)-1);
-    ev.x = (i16)10;
+    ev.x = (i32)10;
     il.mouseDown(ev);
-    ev.x = (i16)40;
+    ev.x = (i32)40;
     il.mouseUp(ev);
     check("released over another item: nothing", il.clickedTag(), (i32)2);
     // the item under the pointer is lit, until the pointer leaves
-    ev.x = (i16)10;
+    ev.x = (i32)10;
     il.mouseMoved(ev);
     check("hover lights Delete", il.hoveredIndex, (i32)0);
-    ev.x = (i16)150; // the flexible space
+    ev.x = (i32)150; // the flexible space
     il.mouseMoved(ev);
     check("...nothing over a space", il.hoveredIndex, (i32)-1);
-    ev.x = (i16)290;
+    ev.x = (i32)290;
     il.mouseMoved(ev);
     check("...Info", il.hoveredIndex, (i32)5);
     il.mouseExited(ev);
@@ -194,6 +194,6 @@ void main(void)
         }
     else
         {
-        Stdio.printf("FAIL: %d check(s)\n", (i16)gFails);
+        Stdio.printf("FAIL: %d check(s)\n", (i32)gFails);
         }
     }

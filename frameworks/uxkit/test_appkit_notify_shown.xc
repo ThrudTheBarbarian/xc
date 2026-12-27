@@ -54,7 +54,7 @@ class Starter : Object<UXApplicationDelegate>
         UXBanner* say = new UXBanner();
         say.setLevel((i32)UX_BANNER_INFO);
         say.setText((u8*)"UXKit notification test: macOS is asking at the top right of the screen. Click Options there, then Allow. This window closes by itself.");
-        win.open((u8*)"UXKit Notify Test", UXGeom.make((i16)60, (i16)60, (i16)380, (i16)90), say);
+        win.open((u8*)"UXKit Notify Test", UXGeom.make((i32)60, (i32)60, (i32)380, (i32)90), say);
         app.addWindow(win);
         Stdio.printf("  (permission before asking %d)\n", UXNotifier.permission());
         UXNotifier.requestPermission(&self.answered);

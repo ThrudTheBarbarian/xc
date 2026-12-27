@@ -20,7 +20,7 @@ position. UXKit does not play chess.
 
 ```c
 UXChessBoardView* b = new UXChessBoardView();
-content.addSubview(b, UXGeom.make((i16)10, (i16)10, (i16)320, (i16)320));
+content.addSubview(b, UXGeom.make((i32)10, (i32)10, (i32)320, (i32)320));
 b.setFEN((u8*)"rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq e6 0 2");
 b.setLastMove(UXChessPosition.squareIndex((u8*)"e7"), UXChessPosition.squareIndex((u8*)"e5"));
 b.setInteractive(true);

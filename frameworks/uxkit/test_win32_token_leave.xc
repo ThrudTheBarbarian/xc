@@ -24,11 +24,11 @@ class Controller : Object<UXApplicationDelegate>
         {
         UXWindow* win = new UXWindow();
         UXView* content = new UXView();
-        win.open((u8*)"New Message", UXGeom.make((i16)80, (i16)80, (i16)420, (i16)200), content);
+        win.open((u8*)"New Message", UXGeom.make((i32)80, (i32)80, (i32)420, (i32)200), content);
         UXTokenField* to = new UXTokenField();
-        content.addSubview(to, UXGeom.make((i16)20, (i16)20, (i16)380, (i16)26));
+        content.addSubview(to, UXGeom.make((i32)20, (i32)20, (i32)380, (i32)26));
         UXTextField* subject = new UXTextField();
-        content.addSubview(subject, UXGeom.make((i16)20, (i16)70, (i16)380, (i16)24));
+        content.addSubview(subject, UXGeom.make((i32)20, (i32)70, (i32)380, (i32)24));
         app.addWindow(win);
         win.displayAll();
         pointer hw = drv.windowNative(win.handle);

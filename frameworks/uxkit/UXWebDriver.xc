@@ -53,18 +53,18 @@ typedef i32 UXWebUserDrawFn(pointer tree, i32 obj, pointer ud);
 struct WebNode
     {
     i32 kind;
-    i16 x;
-    i16 y;
-    i16 w;
-    i16 h;
-    i16 hidden;
-    i16 selected;
-    i16 enabled;
-    i16 clips;
-    i16 clipR;     // a clipping node's corner radius (structSetClipShape)
-    i16 clipIn;    // ...and the inset of its clip from its frame
-    i16 selectable;
-    i16 editable;
+    i32 x;
+    i32 y;
+    i32 w;
+    i32 h;
+    i32 hidden;
+    i32 selected;
+    i32 enabled;
+    i32 clips;
+    i32 clipR;     // a clipping node's corner radius (structSetClipShape)
+    i32 clipIn;    // ...and the inset of its clip from its frame
+    i32 selectable;
+    i32 editable;
     pointer spec;
     i32 next;
     i32 head;
@@ -708,10 +708,10 @@ class UXWebDriver : Object<UXViewDriver>
         i32 s = handle * (i32)4;
         if (gWebDirty[handle] == (i32)0)
             {
-            gWebDirtyR[s] = (i16)x;
-            gWebDirtyR[s + (i32)1] = (i16)y;
-            gWebDirtyR[s + (i32)2] = (i16)w;
-            gWebDirtyR[s + (i32)3] = (i16)h;
+            gWebDirtyR[s] = (i32)x;
+            gWebDirtyR[s + (i32)1] = (i32)y;
+            gWebDirtyR[s + (i32)2] = (i32)w;
+            gWebDirtyR[s + (i32)3] = (i32)h;
             gWebDirty[handle] = (i32)1;
             }
         else
@@ -736,10 +736,10 @@ class UXWebDriver : Object<UXViewDriver>
                 {
                 y1 = y + h;
                 }
-            gWebDirtyR[s] = (i16)x0;
-            gWebDirtyR[s + (i32)1] = (i16)y0;
-            gWebDirtyR[s + (i32)2] = (i16)(x1 - x0);
-            gWebDirtyR[s + (i32)3] = (i16)(y1 - y0);
+            gWebDirtyR[s] = (i32)x0;
+            gWebDirtyR[s + (i32)1] = (i32)y0;
+            gWebDirtyR[s + (i32)2] = (i32)(x1 - x0);
+            gWebDirtyR[s + (i32)3] = (i32)(y1 - y0);
             }
         // A modal drag parks the run loop, so no tick will come to present this damage: paint it now,
         // or a rubber band would not appear until the release.
@@ -1426,18 +1426,18 @@ class UXWebDriver : Object<UXViewDriver>
         i32 i = t.count;
         WebNode* n = &t.nodes[i];
         n.kind = kind;
-        n.x = (i16)x;
-        n.y = (i16)y;
-        n.w = (i16)w;
-        n.h = (i16)ht;
-        n.hidden = (i16)0;
-        n.selected = (i16)0;
-        n.enabled = (i16)1;
-        n.clips = (i16)0;
-        n.clipR = (i16)0;
-        n.clipIn = (i16)0;
-        n.selectable = (i16)0;
-        n.editable = (i16)0;
+        n.x = (i32)x;
+        n.y = (i32)y;
+        n.w = (i32)w;
+        n.h = (i32)ht;
+        n.hidden = (i32)0;
+        n.selected = (i32)0;
+        n.enabled = (i32)1;
+        n.clips = (i32)0;
+        n.clipR = (i32)0;
+        n.clipIn = (i32)0;
+        n.selectable = (i32)0;
+        n.editable = (i32)0;
         n.spec = (pointer)0;
         n.next = (i32)-1;
         n.head = (i32)-1;
@@ -1495,10 +1495,10 @@ class UXWebDriver : Object<UXViewDriver>
     void structSetFrame(pointer h, i32 i, i32 x, i32 y, i32 w, i32 ht)
         {
         WebNode* n = &((WebTree*)h).nodes[i];
-        n.x = (i16)x;
-        n.y = (i16)y;
-        n.w = (i16)w;
-        n.h = (i16)ht;
+        n.x = (i32)x;
+        n.y = (i32)y;
+        n.w = (i32)w;
+        n.h = (i32)ht;
         }
     void structFrame(pointer h, i32 i, i32* x, i32* y, i32* w, i32* ht)
         {
@@ -1510,7 +1510,7 @@ class UXWebDriver : Object<UXViewDriver>
         }
     void structSetHidden(pointer h, i32 i, i32 on)
         {
-        ((WebTree*)h).nodes[i].hidden = (i16)on;
+        ((WebTree*)h).nodes[i].hidden = (i32)on;
         }
     i32 structIsHidden(pointer h, i32 i)
         {
@@ -1518,7 +1518,7 @@ class UXWebDriver : Object<UXViewDriver>
         }
     void structSetEnabled(pointer h, i32 i, i32 on)
         {
-        ((WebTree*)h).nodes[i].enabled = (i16)on;
+        ((WebTree*)h).nodes[i].enabled = (i32)on;
         }
     i32 structIsEnabled(pointer h, i32 i)
         {
@@ -1526,7 +1526,7 @@ class UXWebDriver : Object<UXViewDriver>
         }
     void structSetSelected(pointer h, i32 i, i32 on)
         {
-        ((WebTree*)h).nodes[i].selected = (i16)on;
+        ((WebTree*)h).nodes[i].selected = (i32)on;
         }
     i32 structIsSelected(pointer h, i32 i)
         {
@@ -1534,12 +1534,12 @@ class UXWebDriver : Object<UXViewDriver>
         }
     void structSetClips(pointer h, i32 i, i32 on)
         {
-        ((WebTree*)h).nodes[i].clips = (i16)on;
+        ((WebTree*)h).nodes[i].clips = (i32)on;
         }
     void structSetClipShape(pointer h, i32 i, i32 radius, i32 inset)
         {
-        ((WebTree*)h).nodes[i].clipR = (i16)radius;
-        ((WebTree*)h).nodes[i].clipIn = (i16)inset;
+        ((WebTree*)h).nodes[i].clipR = (i32)radius;
+        ((WebTree*)h).nodes[i].clipIn = (i32)inset;
         }
     void structSetSpec(pointer h, i32 i, pointer spec)
         {
@@ -1559,11 +1559,11 @@ class UXWebDriver : Object<UXViewDriver>
         }
     void structSetSelectable(pointer h, i32 i, i32 on)
         {
-        ((WebTree*)h).nodes[i].selectable = (i16)on;
+        ((WebTree*)h).nodes[i].selectable = (i32)on;
         }
     void structSetEditable(pointer h, i32 i, i32 on)
         {
-        ((WebTree*)h).nodes[i].editable = (i16)on;
+        ((WebTree*)h).nodes[i].editable = (i32)on;
         }
 
     void treeOffset(pointer tree, i32 obj, i32* ax, i32* ay)
@@ -1592,14 +1592,14 @@ class UXWebDriver : Object<UXViewDriver>
     // Deepest visible node whose absolute rect contains (px,py), or -1.
     i32 hitOne(WebNode* t, i32 i, i32 ox, i32 oy, i32 px, i32 py)
         {
-        if (i < (i32)0 || t[i].hidden != (i16)0)
+        if (i < (i32)0 || t[i].hidden != (i32)0)
             {
             return (i32)-1;
             }
         i32 ax = ox + (i32)t[i].x;
         i32 ay = oy + (i32)t[i].y;
         i32 inside = (px >= ax && px < ax + (i32)t[i].w && py >= ay && py < ay + (i32)t[i].h) ? (i32)1 : (i32)0;
-        if (inside == (i32)0 && t[i].clips != (i16)0)
+        if (inside == (i32)0 && t[i].clips != (i32)0)
             {
             return (i32)-1; // a clipping view cuts its subtree to its frame: nothing under it is hit outside it
             }
@@ -1704,7 +1704,7 @@ class UXWebDriver : Object<UXViewDriver>
             i32 hidden = (i32)0;
             for (i32 p = i; p >= (i32)0; p = (i32)t.nodes[p].parent)
                 {
-                if (t.nodes[p].hidden != (i16)0)
+                if (t.nodes[p].hidden != (i32)0)
                     {
                     hidden = (i32)1;
                     }
@@ -1790,7 +1790,7 @@ class UXWebDriver : Object<UXViewDriver>
             i32 hidden = (i32)0;
             for (i32 p = i; p >= (i32)0; p = (i32)t.nodes[p].parent)
                 {
-                if (t.nodes[p].hidden != (i16)0)
+                if (t.nodes[p].hidden != (i32)0)
                     {
                     hidden = (i32)1;
                     }
@@ -2136,7 +2136,7 @@ class UXWebDriver : Object<UXViewDriver>
     // when a node has no native control, which on the web is every node.
     void drawOne(WebTree* t, i32 i)
         {
-        if (i < (i32)0 || t.nodes[i].hidden != (i16)0)
+        if (i < (i32)0 || t.nodes[i].hidden != (i32)0)
             {
             return;
             }
@@ -2171,15 +2171,15 @@ class UXWebDriver : Object<UXViewDriver>
             // The Aristo art, exactly as the design doc planned drawTheme:
             // a 9-slice from the theme atlas; the shim's stand-in is a flat
             // face when no theme is loaded.  Title centred by measurement.
-            u8* slice = t.nodes[i].enabled != (i16)0
-                            ? (t.nodes[i].selected != (i16)0 ? (u8*)"button.selected" : (u8*)"button")
+            u8* slice = t.nodes[i].enabled != (i32)0
+                            ? (t.nodes[i].selected != (i32)0 ? (u8*)"button.selected" : (u8*)"button")
                             : (u8*)"button.disabled";
             ux_draw_theme(slice, ax, ay, w, hh);
             if (t.nodes[i].spec != (pointer)0)
                 {
                 u8* title = (u8*)t.nodes[i].spec;
                 i32 tw = ux_text_width(title, (u8*)"", (i32)0, (i32)0, (i32)0);
-                i32 grey = t.nodes[i].enabled != (i16)0 ? (i32)40 : (i32)128;
+                i32 grey = t.nodes[i].enabled != (i32)0 ? (i32)40 : (i32)128;
                 ux_draw_text(title, ax + (w - tw) / (i32)2, ay + (hh - (i32)16) / (i32)2,
                              (u8*)"", (i32)0, (i32)0, (i32)0, grey, grey, grey, (i32)255);
                 }
@@ -2253,7 +2253,7 @@ class UXWebDriver : Object<UXViewDriver>
         // document is taller than the clip and draws at fixed coordinates, so
         // without this it bleeds over the neighbours (the sheet-2 outline cell
         // wore the scroll view's stripes).
-        bool clips = t.nodes[i].clips != (i16)0;
+        bool clips = t.nodes[i].clips != (i32)0;
         if (clips)
             {
             self.structAbsFrame((pointer)t, i, &ax, &ay, &w, &hh);
@@ -2291,7 +2291,7 @@ class UXWebDriver : Object<UXViewDriver>
     UXGraphics* offscreenBind(i32 x, i32 y, i32 w, i32 h, i32 cx, i32 cy, i32 cw, i32 ch)
         {
         ux_offscreen_clip(cx, cy, cw, ch);
-        gWebGfxOff.bind(UXGeom.make((i16)x, (i16)y, (i16)w, (i16)h));
+        gWebGfxOff.bind(UXGeom.make((i32)x, (i32)y, (i32)w, (i32)h));
         return gWebGfxOff;
         }
     bool offscreenEnd(u32* out)
@@ -2300,7 +2300,7 @@ class UXWebDriver : Object<UXViewDriver>
         }
     UXGraphics* beginViewDraw(i32 ax, i32 ay, i32 aw, i32 ah)
         {
-        gWebGfx.bind(UXGeom.make((i16)(ax - gWebDrawOX), (i16)(ay - gWebDrawOY), (i16)aw, (i16)ah));
+        gWebGfx.bind(UXGeom.make((i32)(ax - gWebDrawOX), (i32)(ay - gWebDrawOY), (i32)aw, (i32)ah));
         return gWebGfx;
         }
     void setDrawOffset(i32 x, i32 y)
@@ -2686,16 +2686,16 @@ class UXWebDriver : Object<UXViewDriver>
         if (t == (i32)1 && r[3] == (i32)2)
             {
             ev.kind = (u8)UXEventRightMouseDown;
-            ev.x = (i16)r[1];
-            ev.y = (i16)r[2];
+            ev.x = (i32)r[1];
+            ev.y = (i32)r[2];
             ev.buttons = (u16)UX_BUTTON_RIGHT;
             }
         else if (t == (i32)1 && r[3] == (i32)1)
             {
             // the middle button (the DOM's button 1)
             ev.kind = (u8)UXEventOtherMouseDown;
-            ev.x = (i16)r[1];
-            ev.y = (i16)r[2];
+            ev.x = (i32)r[1];
+            ev.y = (i32)r[2];
             ev.buttons = (u16)UX_BUTTON_MIDDLE;
             }
         else if (t == (i32)20)
@@ -2728,16 +2728,16 @@ class UXWebDriver : Object<UXViewDriver>
         else if (t == (i32)1)
             {
             ev.kind = (u8)UXEventMouseDown;
-            ev.x = (i16)r[1];
-            ev.y = (i16)r[2];
+            ev.x = (i32)r[1];
+            ev.y = (i32)r[2];
             ev.buttons = (u16)UX_BUTTON_LEFT;
             gWebPressed = true;
             }
         else if (t == (i32)2)
             {
             ev.kind = (u8)UXEventMouseUp;
-            ev.x = (i16)r[1];
-            ev.y = (i16)r[2];
+            ev.x = (i32)r[1];
+            ev.y = (i32)r[2];
             ev.buttons = (u16)0;
             if (r[3] == (i32)0) // the primary's release ends the drag; another button's does not
                 {
@@ -2747,15 +2747,15 @@ class UXWebDriver : Object<UXViewDriver>
         else if (t == (i32)3)
             {
             ev.kind = gWebPressed ? (u8)UXEventMouseDragged : (u8)UXEventMouseMoved;
-            ev.x = (i16)r[1];
-            ev.y = (i16)r[2];
+            ev.x = (i32)r[1];
+            ev.y = (i32)r[2];
             }
         else if (t == (i32)22)
             {
             // the page script's wheel: a = x, b = y, c = the DOM's deltaY, d = its deltaX (pixels)
             ev.kind = (u8)UXEventWheel;
-            ev.x = (i16)r[1];
-            ev.y = (i16)r[2];
+            ev.x = (i32)r[1];
+            ev.y = (i32)r[2];
             ev.b = r[3];
             ev.a = (i32)0 - r[3] / (i32)100;
             ev.dx = r[4];
@@ -2765,15 +2765,15 @@ class UXWebDriver : Object<UXViewDriver>
             // the page script's pinch (a Control-wheel, as the browsers send one): a = x, b = y,
             // c = the change in scale in thousandths
             ev.kind = (u8)UXEventMagnify;
-            ev.x = (i16)r[1];
-            ev.y = (i16)r[2];
+            ev.x = (i32)r[1];
+            ev.y = (i32)r[2];
             ev.a = r[3];
             }
         else if (t == (i32)8)
             {
             ev.kind = (u8)UXEventWheel;
-            ev.x = (i16)r[1];
-            ev.y = (i16)r[2];
+            ev.x = (i32)r[1];
+            ev.y = (i32)r[2];
             ev.b = r[3];                     // the DOM's deltaY, as the page reports it
             ev.a = (i32)0 - r[3] / (i32)100; // notches, positive UP
             }
@@ -3009,8 +3009,8 @@ class UXWebDriver : Object<UXViewDriver>
             ev.kind == (u8)UXEventMouseUp || ev.kind == (u8)UXEventMouseDragged ||
             ev.kind == (u8)UXEventMouseMoved || ev.kind == (u8)UXEventWheel || ev.kind == (u8)UXEventMagnify)
             {
-            ev.x = (i16)((i32)ev.x - gWebWinX[gWebFront]);
-            ev.y = (i16)((i32)ev.y - gWebWinY[gWebFront]);
+            ev.x = (i32)((i32)ev.x - gWebWinX[gWebFront]);
+            ev.y = (i32)((i32)ev.y - gWebWinY[gWebFront]);
             }
         // the modifier keys held, as the page script last reported them (ring 20)
         if (ev.kind != (u8)UXEventNone)

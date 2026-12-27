@@ -611,7 +611,7 @@ class UXHTMLView : UXView<UXFindable, UXTextViewDelegate>
             if (c == (u8)0 || c == (u8)'\n' || n == (i32)511)
                 {
                 line[n] = (u8)0;
-                g.drawText(&line[0], (i16)UX_HTML_PAD, (i16)y, (i32)1, (i32)UX_HTML_SIZE);
+                g.drawText(&line[0], (i32)UX_HTML_PAD, (i32)y, (i32)1, (i32)UX_HTML_SIZE);
                 y = y + (i32)UX_HTML_LINE;
                 n = (i32)0;
                 if (c == (u8)0)

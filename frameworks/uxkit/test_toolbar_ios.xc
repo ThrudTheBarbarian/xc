@@ -77,22 +77,22 @@ void testBody(void)
     gDriver.boot(&sw, &sh);
     gWin = new UXWindow();
     UXView* root = new UXView();
-    gWin.open((u8*)"toolbar", UXGeom.make((i16)0, (i16)0, (i16)sw, (i16)sh), root);
+    gWin.open((u8*)"toolbar", UXGeom.make((i32)0, (i32)0, (i32)sw, (i32)sh), root);
     UXApplication* app = new UXApplication();
     app.running = true;
     gApp = app;
     app.addWindow(gWin);
     gTarget = new Target();
     gBar = new UXToolbar();
-    gBar.addItem((u8*)"new", (u8*)"New", (i32)10, (i16)60);
+    gBar.addItem((u8*)"new", (u8*)"New", (i32)10, (i32)60);
     gBar.addSpace();
-    gBar.addItem((u8*)"open", (u8*)"Open", (i32)11, (i16)60);
+    gBar.addItem((u8*)"open", (u8*)"Open", (i32)11, (i32)60);
     gBar.addFlexibleSpace();
-    gBar.addItem((u8*)"delete", (u8*)"Delete", (i32)12, (i16)60);
+    gBar.addItem((u8*)"delete", (u8*)"Delete", (i32)12, (i32)60);
     gBar.setItemIcon((i32)10, (u8*)"new");    // an icon by name; Open has none
     gBar.setItemIcon((i32)12, (u8*)"delete");
     gBar.setAction(&gTarget.clicked);
-    root.addSubview(gBar, UXGeom.make((i16)0, (i16)40, (i16)sw, (i16)44));
+    root.addSubview(gBar, UXGeom.make((i32)0, (i32)40, (i32)sw, (i32)44));
     gWin.displayAll();
     ux_ios_test_call_later((pointer)&checks, (i32)800);
     }

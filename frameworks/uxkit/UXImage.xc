@@ -34,7 +34,7 @@ class UXImage
                             (i32)(v & (u32)255), (i32)((v >> (u32)24) & (u32)255));
         }
 
-    // The largest picture UXKit makes or decodes: 32,767 pixels a side (a UXRect's i16) and 2^27
+    // The largest picture UXKit makes or decodes: 32,767 pixels a side (a UXRect's i32) and 2^27
     // pixels in all (512 MB of 0xAARRGGBB).  Every decoder asks sizeOK before it multiplies the sides
     // of a size a file gives, so a forged header cannot wrap the arithmetic or ask for more memory
     // than this, and every pixel index (y * w + x) fits in an i32.

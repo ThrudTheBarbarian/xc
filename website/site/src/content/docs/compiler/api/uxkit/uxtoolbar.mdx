@@ -60,7 +60,7 @@ void onTool(UXControl* sender) {
 ### addItem
 
 ```c
-void addItem(u8* ident, u8* label, i32 tag, i16 width)
+void addItem(u8* ident, u8* label, i32 tag, i32 width)
 ```
 
 A clickable item. `ident` identifies it (a native toolbar keys its items on it),
@@ -113,7 +113,7 @@ puts each item's tooltip on the item itself: the `NSToolbarItem` on macOS, and
 the button's tool in the toolbar's own tooltip control on Windows.
 
 ```c
-tb.allowItem((u8*)"table", (u8*)"Spreadsheet", (u8*)"table", (i32)1, (i16)0);
+tb.allowItem((u8*)"table", (u8*)"Spreadsheet", (u8*)"table", (i32)1, (i32)0);
 tb.setItemToolTip((u8*)"table", (u8*)"Insert a spreadsheet");
 ```
 
@@ -180,7 +180,7 @@ A thin rule between groups.
 ### addSearchField
 
 ```c
-void addSearchField(u8* ident, u8* placeholder, i32 tag, i16 width)
+void addSearchField(u8* ident, u8* placeholder, i32 tag, i32 width)
 ```
 
 Adds a search field `width` wide, showing `placeholder` while it is empty, as
@@ -355,8 +355,8 @@ customise.
 ### allowItem / allowSearchField
 
 ```c
-void allowItem(u8* ident, u8* label, u8* icon, i32 tag, i16 width)
-void allowSearchField(u8* ident, u8* label, u8* placeholder, i32 tag, i16 width)
+void allowItem(u8* ident, u8* label, u8* icon, i32 tag, i32 width)
+void allowSearchField(u8* ident, u8* label, u8* placeholder, i32 tag, i32 width)
 ```
 
 These declare an item that may be on the bar. It has an identifier, the label
@@ -481,7 +481,7 @@ these.
 ### layout
 
 ```c
-void layout(i16 width)
+void layout(i32 width)
 ```
 
 Places every item: fixed widths first, then flexible spaces sharing the

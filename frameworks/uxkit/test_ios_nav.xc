@@ -70,7 +70,7 @@ void pushForm(u8* title, u8* label)
     gNav.push(title, v);
     UXButton* b = new UXButton();
     b.setTitle(label);
-    v.addSubview(b, UXGeom.make((i16)20, (i16)30, (i16)200, (i16)44));
+    v.addSubview(b, UXGeom.make((i32)20, (i32)30, (i32)200, (i32)44));
     }
 
 void step4(void)
@@ -138,11 +138,11 @@ void testBody(void)
     gNav = new UXNavigationController();
     gWatch = new Watcher();
     gNav.setDelegate(gWatch);
-    gWin.open((u8*)"nav", UXGeom.make((i16)0, (i16)0, (i16)sw, (i16)sh), content);
+    gWin.open((u8*)"nav", UXGeom.make((i32)0, (i32)0, (i32)sw, (i32)sh), content);
     UXApplication* app = new UXApplication(); // the test plays the app: its window, its display passes
     gApp = app;
     app.addWindow(gWin);
-    content.addSubview(gNav, UXGeom.make((i16)0, (i16)0, (i16)sw, (i16)sh));
+    content.addSubview(gNav, UXGeom.make((i32)0, (i32)0, (i32)sw, (i32)sh));
     pushForm((u8*)"Inbox", (u8*)"Open");
     gWin.tree.finalise();
     gWin.displayAll();

@@ -126,7 +126,7 @@ realization (Win32 chooses check-group vs check).
 ### layout
 
 ```c
-void layout(i16 width)
+void layout(i32 width)
 ```
 
 Distributes equal widths across the row (the last segment takes the
@@ -135,7 +135,7 @@ remainder). This is pure geometry, and the tests call it without a window.
 ### segmentAtLocalX
 
 ```c
-i32 segmentAtLocalX(i16 lx)
+i32 segmentAtLocalX(i32 lx)
 ```
 
 The segment under a local x, or `-1` outside. This is the hit-test half of the

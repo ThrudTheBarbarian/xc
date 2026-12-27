@@ -83,7 +83,7 @@ void main(void)
     UXApplication* app = new UXApplication();
     gApp = app;
     UXWindow* win = new UXWindow();
-    win.open((u8*)"Submenus", UXGeom.make((i16)80, (i16)80, (i16)300, (i16)200), new UXView());
+    win.open((u8*)"Submenus", UXGeom.make((i32)80, (i32)80, (i32)300, (i32)200), new UXView());
     app.addWindow(win);
     Ctl* c = new Ctl();
     UXMenuBar* bar = new UXMenuBar();

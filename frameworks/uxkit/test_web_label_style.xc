@@ -23,7 +23,7 @@ UXLabel* label(UXView* content, u8* text, i32 x, i32 y, i32 w, i32 h)
     {
     UXLabel* l = new UXLabel();
     l.setTitle(text);
-    content.addSubview(l, UXGeom.make((i16)x, (i16)y, (i16)w, (i16)h));
+    content.addSubview(l, UXGeom.make((i32)x, (i32)y, (i32)w, (i32)h));
     return l;
     }
 void main(void)
@@ -43,7 +43,7 @@ void main(void)
        "the page's languages, read at boot");
     gApp = new UXApplication();
     UXWindow* win = new UXWindow();
-    win.open((u8*)"Labels", UXGeom.make((i16)0, (i16)0, (i16)360, (i16)300), new UXView());
+    win.open((u8*)"Labels", UXGeom.make((i32)0, (i32)0, (i32)360, (i32)300), new UXView());
     gApp.addWindow(win);
     UXView* c = win.contentView;
     UXLabel* title = label(c, (u8*)"Title", (i32)10, (i32)10, (i32)300, (i32)30);

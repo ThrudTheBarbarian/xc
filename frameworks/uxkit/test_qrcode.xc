@@ -78,9 +78,9 @@ void main(void)
     drv.boot(&sw, &sh);
     UXView* content = new UXView();
     UXWindow* win = new UXWindow();
-    win.open((u8*)"Pair", UXGeom.make((i16)0, (i16)0, (i16)300, (i16)300), content);
+    win.open((u8*)"Pair", UXGeom.make((i32)0, (i32)0, (i32)300, (i32)300), content);
     UXQRView* qv = new UXQRView();
-    content.addSubview(qv, UXGeom.make((i16)10, (i16)10, (i16)280, (i16)280));
+    content.addSubview(qv, UXGeom.make((i32)10, (i32)10, (i32)280, (i32)280));
     qv.setText(pair);
     win.tree.finalise();
     win.displayAll();

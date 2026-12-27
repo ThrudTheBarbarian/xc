@@ -36,8 +36,8 @@ void uxTouch(pointer ud, i32 phase, i32 x, i32 y)
         gTouchEvent = new UXEvent();
         }
     UXEvent* e = gTouchEvent;
-    e.x = (i16)x;
-    e.y = (i16)y;
+    e.x = (i32)x;
+    e.y = (i32)y;
     e.handle = w.handle;
     e.buttons = (u16)1;
     if (phase == (i32)UX_TOUCH_DOWN)

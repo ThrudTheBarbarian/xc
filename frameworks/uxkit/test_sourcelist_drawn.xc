@@ -112,8 +112,8 @@ void main(void)
 
     UXOutlineView* ov = new UXOutlineView();
     UXWindow* win = new UXWindow();
-    win.open((u8*)"Sidebar", UXGeom.make((i16)40, (i16)40, (i16)220, (i16)200), ov);
-    ov.addColumn((u8*)"", (i16)220);
+    win.open((u8*)"Sidebar", UXGeom.make((i32)40, (i32)40, (i32)220, (i32)200), ov);
+    ov.addColumn((u8*)"", (i32)220);
     ov.setOutlineSource(sb);
     ov.setSourceList(true);
     ov.reloadData();
@@ -123,7 +123,7 @@ void main(void)
     ov.selectRow((i32)2); // Sent
 
     // the model
-    ck(ov.rowHeightValue() == (i16)24, "source list: rows are 24 tall");
+    ck(ov.rowHeightValue() == (i32)24, "source list: rows are 24 tall");
     ck(ov.visibleCount() == (i32)4, "the group opens to its three mailboxes");
     ck(ov.isGroupRow((i32)0) && !ov.isGroupRow((i32)1), "row 0 is the group heading");
     ck(ov.rowBadge((i32)1) != (u8*)0 && UXIcon.same(ov.rowBadge((i32)1), (u8*)"12"), "Inbox's badge is 12");
@@ -148,8 +148,8 @@ void main(void)
     // a click on the group heading closes it and selects nothing
     UXOutlineRow* r0 = (UXOutlineRow* ?)ov.rows.get((u32)0);
     UXEvent* e = new UXEvent();
-    e.x = (i16)140;
-    e.y = (i16)50;
+    e.x = (i32)140;
+    e.y = (i32)50;
     r0.mouseDown(e);
     ck(ov.visibleCount() == (i32)1, "a click on the group heading closes it");
     ck(!ov.isRowSelected((i32)0), "  and does not select it");

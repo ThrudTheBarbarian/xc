@@ -43,21 +43,21 @@ class ClickView : UXView
         {
         UXWindow* w1 = new UXWindow();
         UXView* c1 = new UXView();
-        w1.open((u8*)"One", UXGeom.make((i16)20, (i16)20, (i16)200, (i16)150), c1);
+        w1.open((u8*)"One", UXGeom.make((i32)20, (i32)20, (i32)200, (i32)150), c1);
         app.addWindow(w1);
         v1 = new ClickView();
         v1.tag = (i32)1;
-        c1.addSubview(v1, UXGeom.make((i16)0, (i16)0, (i16)200, (i16)150));
+        c1.addSubview(v1, UXGeom.make((i32)0, (i32)0, (i32)200, (i32)150));
         w1.tree.finalise();
         w1.displayAll();
 
         UXWindow* w2 = new UXWindow();
         UXView* c2 = new UXView();
-        w2.open((u8*)"Two", UXGeom.make((i16)260, (i16)20, (i16)200, (i16)150), c2);
+        w2.open((u8*)"Two", UXGeom.make((i32)260, (i32)20, (i32)200, (i32)150), c2);
         app.addWindow(w2);
         v2 = new ClickView();
         v2.tag = (i32)2;
-        c2.addSubview(v2, UXGeom.make((i16)0, (i16)0, (i16)200, (i16)150));
+        c2.addSubview(v2, UXGeom.make((i32)0, (i32)0, (i32)200, (i32)150));
         w2.tree.finalise();
         w2.displayAll();
 

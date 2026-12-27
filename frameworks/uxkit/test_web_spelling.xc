@@ -61,7 +61,7 @@ void tick(void)
     i32 n2 = gTv.checkSpellingNow();
     ck(n2 == (i32)1, "an ignored word is no longer marked");
     ck(UXSpelling.webDictionaryReady(), "the dictionary stays loaded");
-    Stdio.printf(gFails == (i32)0 ? "PASS: on-device spelling on the web\n" : "FAIL: %d check(s)\n", (i16)gFails);
+    Stdio.printf(gFails == (i32)0 ? "PASS: on-device spelling on the web\n" : "FAIL: %d check(s)\n", (i32)gFails);
     gTheApp.stop();
     }
 class Starter : Object<UXApplicationDelegate>
@@ -82,10 +82,10 @@ void main(void)
     gApp = app;
     gTheApp = app;
     UXWindow* win = new UXWindow();
-    win.open((u8*)"Spelling", UXGeom.make((i16)0, (i16)0, (i16)320, (i16)180), new UXView());
+    win.open((u8*)"Spelling", UXGeom.make((i32)0, (i32)0, (i32)320, (i32)180), new UXView());
     app.addWindow(win);
     gTv = new UXTextView();
-    win.contentView.addSubview(gTv, UXGeom.make((i16)10, (i16)10, (i16)300, (i16)120));
+    win.contentView.addSubview(gTv, UXGeom.make((i32)10, (i32)10, (i32)300, (i32)120));
     win.tree.finalise();
     win.displayAll();
     UXSpelling.setWebDictionary((u8*)"en", (u8*)"dict.txt", (u8*)"1");

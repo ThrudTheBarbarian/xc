@@ -116,10 +116,10 @@ void main(void)
     gApp = app;
     UXView* c = new UXView();
     UXWindow* w = new UXWindow();
-    w.open((u8*)"Print", UXGeom.make((i16)40, (i16)40, (i16)320, (i16)240), c);
+    w.open((u8*)"Print", UXGeom.make((i32)40, (i32)40, (i32)320, (i32)240), c);
     app.addWindow(w);
     Card* card = new Card();
-    c.addSubview(card, UXGeom.make((i16)20, (i16)20, (i16)200, (i16)120));
+    c.addSubview(card, UXGeom.make((i32)20, (i32)20, (i32)200, (i32)120));
     w.displayAll();
     pointer nt = GetModuleHandleA((pointer)"ntdll.dll");
     bool wine = nt != (pointer)0 && GetProcAddress(nt, (u8*)"wine_get_version") != (pointer)0;

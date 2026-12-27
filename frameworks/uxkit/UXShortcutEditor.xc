@@ -600,7 +600,7 @@ class UXShortcutEditorView : UXView
         {
         UXRect b = self.bounds();
         i32 listH = self.visibleRows() * (i32)UXSCE_ROWH;
-        g.fillRect(UXGeom.make((i16)0, (i16)0, b.w, (i16)listH), (i32)0);
+        g.fillRect(UXGeom.make((i32)0, (i32)0, b.w, (i32)listH), (i32)0);
         i32 keyX = (i32)b.w - (i32)UXSCE_KEYW;
         for (i32 n = (i32)0; n < self.visibleRows(); n = n + (i32)1)
             {
@@ -613,39 +613,39 @@ class UXShortcutEditorView : UXView
             i32 y = n * (i32)UXSCE_ROWH;
             if (i == sel)
                 {
-                g.fillRect(UXGeom.make((i16)0, (i16)y, b.w, (i16)UXSCE_ROWH), (i32)250);
+                g.fillRect(UXGeom.make((i32)0, (i32)y, b.w, (i32)UXSCE_ROWH), (i32)250);
                 }
-            g.drawText(r.title.cString(), (i16)UXSCE_PAD, (i16)(y + (i32)4), (i32)1, (i32)0);
+            g.drawText(r.title.cString(), (i32)UXSCE_PAD, (i32)(y + (i32)4), (i32)1, (i32)0);
             if (i == sel && recording)
                 {
-                g.drawText((u8*)"Press keys…", (i16)keyX, (i16)(y + (i32)4), (i32)1, (i32)0);
+                g.drawText((u8*)"Press keys…", (i32)keyX, (i32)(y + (i32)4), (i32)1, (i32)0);
                 }
             else
                 {
                 u8* t = model.textOf(r);
-                g.drawText(t, (i16)keyX, (i16)(y + (i32)4), (i32)1, (i32)0);
+                g.drawText(t, (i32)keyX, (i32)(y + (i32)4), (i32)1, (i32)0);
                 if (model.changed(r))
                     {
-                    g.fillCircle((i16)(keyX - (i32)8), (i16)(y + (i32)UXSCE_ROWH / (i32)2), (i16)3, (i32)9); // changed by the user
+                    g.fillCircle((i32)(keyX - (i32)8), (i32)(y + (i32)UXSCE_ROWH / (i32)2), (i32)3, (i32)9); // changed by the user
                     }
                 }
             }
-        g.fillRect(UXGeom.make((i16)0, (i16)listH, b.w, (i16)1), (i32)9);
-        g.fillRect(UXGeom.make((i16)0, (i16)(listH + (i32)1), b.w, (i16)((i32)b.h - listH - (i32)1)), (i32)8);
+        g.fillRect(UXGeom.make((i32)0, (i32)listH, b.w, (i32)1), (i32)9);
+        g.fillRect(UXGeom.make((i32)0, (i32)(listH + (i32)1), b.w, (i32)((i32)b.h - listH - (i32)1)), (i32)8);
         if (msg != (u8*)0 && msg[0] != (u8)0)
             {
             i32 my = listH + (i32)6;
             if (msgLevel == (i32)2)
                 {
-                g.drawTextRGBA(msg, (i16)UXSCE_PAD, (i16)my, (i32)192, (i32)32, (i32)32, (i32)255, (i32)0);
+                g.drawTextRGBA(msg, (i32)UXSCE_PAD, (i32)my, (i32)192, (i32)32, (i32)32, (i32)255, (i32)0);
                 }
             else if (msgLevel == (i32)1)
                 {
-                g.drawTextRGBA(msg, (i16)UXSCE_PAD, (i16)my, (i32)160, (i32)96, (i32)0, (i32)255, (i32)0);
+                g.drawTextRGBA(msg, (i32)UXSCE_PAD, (i32)my, (i32)160, (i32)96, (i32)0, (i32)255, (i32)0);
                 }
             else
                 {
-                g.drawText(msg, (i16)UXSCE_PAD, (i16)my, (i32)1, (i32)0);
+                g.drawText(msg, (i32)UXSCE_PAD, (i32)my, (i32)1, (i32)0);
                 }
             }
         }
@@ -733,11 +733,11 @@ class UXShortcutEditor : Object
         win = new UXWindow();
         if (parent != (UXWindow*)0)
             {
-            win.openSheet((u8*)"Keyboard Shortcuts", UXGeom.make((i16)140, (i16)100, (i16)w, (i16)h), canvas, parent, (i32)UX_SHEET_FULL);
+            win.openSheet((u8*)"Keyboard Shortcuts", UXGeom.make((i32)140, (i32)100, (i32)w, (i32)h), canvas, parent, (i32)UX_SHEET_FULL);
             }
         else
             {
-            win.open((u8*)"Keyboard Shortcuts", UXGeom.make((i16)140, (i16)100, (i16)w, (i16)h), canvas);
+            win.open((u8*)"Keyboard Shortcuts", UXGeom.make((i32)140, (i32)100, (i32)w, (i32)h), canvas);
             }
         if (gApp != (UXApplication*)0)
             {
@@ -753,7 +753,7 @@ class UXShortcutEditor : Object
         search.setPlaceholder((u8*)"Search");
         search.onChange = &self.searched;
         search.setAccessibilityLabel((u8*)"Search the shortcuts");
-        canvas.addSubview(search, UXGeom.make((i16)UXSCE_PAD, (i16)UXSCE_PAD, (i16)searchW, (i16)24));
+        canvas.addSubview(search, UXGeom.make((i32)UXSCE_PAD, (i32)UXSCE_PAD, (i32)searchW, (i32)24));
         if (presets.count() > (u32)0)
             {
             presetPopUp = new UXPopUpButton();
@@ -772,7 +772,7 @@ class UXShortcutEditor : Object
             presetPopUp.selectItem(active);
             presetPopUp.setAction(&self.presetPicked);
             presetPopUp.setAccessibilityLabel((u8*)"Preset");
-            canvas.addSubview(presetPopUp, UXGeom.make((i16)(w - (i32)UXSCE_PAD - (i32)180), (i16)UXSCE_PAD, (i16)180, (i16)24));
+            canvas.addSubview(presetPopUp, UXGeom.make((i32)(w - (i32)UXSCE_PAD - (i32)180), (i32)UXSCE_PAD, (i32)180, (i32)24));
             }
         view = new UXShortcutEditorView();
         view.model = model;
@@ -780,7 +780,7 @@ class UXShortcutEditor : Object
         view.setAccessibilityLabel((u8*)"Keyboard shortcuts");
         i32 listTop = (i32)40;
         i32 listH = h - listTop - (i32)44;
-        canvas.addSubview(view, UXGeom.make((i16)0, (i16)listTop, (i16)w, (i16)listH));
+        canvas.addSubview(view, UXGeom.make((i32)0, (i32)listTop, (i32)w, (i32)listH));
         i32 by = h - (i32)36;
         resetButton = self.button(canvas, (u8*)"Reset", UXSCE_PAD, by, (i32)80, &self.onReset);
         resetAllButton = self.button(canvas, (u8*)"Reset All", (i32)UXSCE_PAD + (i32)88, by, (i32)90, &self.onResetAll);
@@ -800,7 +800,7 @@ class UXShortcutEditor : Object
         UXButton* b = new UXButton();
         b.setTitle(title);
         b.setAction(a);
-        canvas.addSubview(b, UXGeom.make((i16)x, (i16)y, (i16)w, (i16)26));
+        canvas.addSubview(b, UXGeom.make((i32)x, (i32)y, (i32)w, (i32)26));
         return b;
         }
     void showConflict(bool on)

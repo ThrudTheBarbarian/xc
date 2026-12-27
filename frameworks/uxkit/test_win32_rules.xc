@@ -14,11 +14,11 @@ void check(u8* what, i32 got, i32 want)
     {
     if (got == want)
         {
-        Stdio.printf("  ok   %s = %d\n", what, (i16)got);
+        Stdio.printf("  ok   %s = %d\n", what, (i32)got);
         }
     else
         {
-        Stdio.printf("  FAIL %s = %d (want %d)\n", what, (i16)got, (i16)want);
+        Stdio.printf("  FAIL %s = %d (want %d)\n", what, (i32)got, (i32)want);
         gFails = gFails + (i32)1;
         }
     }
@@ -69,9 +69,9 @@ void main(void)
 
     UXWindow* win = new UXWindow();
     UXView* canvas = new UXView();
-    win.open((u8*)"Rules", UXGeom.make((i16)40, (i16)40, (i16)490, (i16)424), canvas);
+    win.open((u8*)"Rules", UXGeom.make((i32)40, (i32)40, (i32)490, (i32)424), canvas);
     gBoard = new KSRulesBoard();
-    canvas.addSubview(gBoard, UXGeom.make((i16)0, (i16)0, (i16)490, (i16)424));
+    canvas.addSubview(gBoard, UXGeom.make((i32)0, (i32)0, (i32)490, (i32)424));
     gBoard.setup(canvas);
     win.tree.finalise();
     win.displayAll(); // realize the native controls (the real ListView)

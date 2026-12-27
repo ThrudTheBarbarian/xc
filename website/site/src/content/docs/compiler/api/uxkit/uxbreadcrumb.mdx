@@ -117,7 +117,7 @@ The glyph drawn between segments (`>` by default).
 ### setCharWidth
 
 ```c
-void setCharWidth(i16 w)
+void setCharWidth(i32 w)
 ```
 
 The per-character width estimate the layout measures with. The default suits
@@ -126,7 +126,7 @@ the shared UI font. A backend with real metrics can refine it.
 ### layout
 
 ```c
-void layout(i16 width)
+void layout(i32 width)
 ```
 
 Places segments within `width`. If everything fits (or there are two or fewer
@@ -137,7 +137,7 @@ tests call it with no window.
 ### segmentAtLocalX
 
 ```c
-i32 segmentAtLocalX(i16 lx)
+i32 segmentAtLocalX(i32 lx)
 ```
 
 The visible segment under a local x, or `-1` outside every box. The ellipsis is

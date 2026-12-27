@@ -118,7 +118,7 @@ void testBody(void)
     gDriver.boot(&sw, &sh);
     gWin = new UXWindow();
     UXView* root = new UXView();
-    gWin.open((u8*)"shield", UXGeom.make((i16)0, (i16)0, (i16)sw, (i16)sh), root);
+    gWin.open((u8*)"shield", UXGeom.make((i32)0, (i32)0, (i32)sw, (i32)sh), root);
     UXApplication* app = new UXApplication();
     app.running = true;
     gApp = app;
@@ -127,9 +127,9 @@ void testBody(void)
     gBtn = new UXButton();
     gBtn.setTitle((u8*)"Press");
     gBtn.setAction(&gT.pressed);
-    root.addSubview(gBtn, UXGeom.make((i16)40, (i16)120, (i16)120, (i16)48));
+    root.addSubview(gBtn, UXGeom.make((i32)40, (i32)120, (i32)120, (i32)48));
     gCanvas = new Canvas();
-    root.addSubview(gCanvas, UXGeom.make((i16)0, (i16)0, (i16)300, (i16)400));
+    root.addSubview(gCanvas, UXGeom.make((i32)0, (i32)0, (i32)300, (i32)400));
     gWin.displayAll();
     ux_and_test_call_later((pointer)&start, (i32)1500);
     }

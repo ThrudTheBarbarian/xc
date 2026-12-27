@@ -64,7 +64,7 @@ class Follower : Object
         UXRect d = gDv.frame();
         if ((i32)d.w != w)
             {
-            gDv.setFrame(UXGeom.make((i16)4, (i16)4, (i16)w, d.h));
+            gDv.setFrame(UXGeom.make((i32)4, (i32)4, (i32)w, d.h));
             }
         gSv.setDocumentHeight((i32)gDv.frame().h + (i32)8);
         }
@@ -154,16 +154,16 @@ class Del : Object<UXApplicationDelegate>
         Stdio.printf("-- compose: a live resize\n");
         UXView* content = new UXView();
         gWin = new UXWindow();
-        gWin.open((u8*)"Compose", UXGeom.make((i16)120, (i16)120, (i16)560, (i16)520), content);
+        gWin.open((u8*)"Compose", UXGeom.make((i32)120, (i32)120, (i32)560, (i32)520), content);
         a.addWindow(gWin);
         UXView* probe = new Probe();
-        content.addSubview(probe, UXGeom.make((i16)0, (i16)0, (i16)560, (i16)10));
+        content.addSubview(probe, UXGeom.make((i32)0, (i32)0, (i32)560, (i32)10));
         probe.setAutoresizeMask((i32)UX_FLEX_WIDTH);
         gSv = new UXScrollView();
-        content.addSubview(gSv, UXGeom.make((i16)20, (i16)20, (i16)520, (i16)480));
+        content.addSubview(gSv, UXGeom.make((i32)20, (i32)20, (i32)520, (i32)480));
         gSv.setAutoresizeMask((i32)UX_FLEX_WIDTH | (i32)UX_FLEX_HEIGHT);
         gDv = new UXDocView();
-        gSv.document().addSubview(gDv, UXGeom.make((i16)4, (i16)4, (i16)496, (i16)100));
+        gSv.document().addSubview(gDv, UXGeom.make((i32)4, (i32)4, (i32)496, (i32)100));
         gDv.setDoc(UXDoc.fromHTML((u8*)"<p>e3test1 wrote:</p><p>A first paragraph of the reply, long enough to wrap onto more lines as the window narrows, and then some more words to wrap.</p>",
                                   (UXHTMLViewDelegate*)0), true);
         gWin.tree.finalise();

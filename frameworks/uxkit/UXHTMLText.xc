@@ -208,7 +208,7 @@ class UXHTMLText : Object
         }
     static void writeRun(UXHTMLBuf* o, u8* text, i32 para, i32 i, i32 j, UXTextStyle* st, i32 baseSize)
         {
-        bool span = st.color >= (i32)0 || (st.size > (i16)0 && (i32)st.size != baseSize) || st.monospace ||
+        bool span = st.color >= (i32)0 || (st.size > (i32)0 && (i32)st.size != baseSize) || st.monospace ||
                     st.font != (String*)0 || st.background >= (i32)0;
         if (st.link != (String*)0)
             {
@@ -263,7 +263,7 @@ class UXHTMLText : Object
                 o.addHex2(st.color & (i32)255);
                 sep = true;
                 }
-            if (st.size > (i16)0 && (i32)st.size != baseSize)
+            if (st.size > (i32)0 && (i32)st.size != baseSize)
                 {
                 if (sep)
                     {
@@ -535,7 +535,7 @@ class UXHTMLText : Object
                 {
                 UXTextStyle.setColor(as, s.color, a, b - a);
                 }
-            if (s.size > (i16)0)
+            if (s.size > (i32)0)
                 {
                 UXTextStyle.setSize(as, s.size, a, b - a);
                 }
@@ -1006,7 +1006,7 @@ class UXHTMLState : Object
                     }
                 if (v > (i32)0 && v < (i32)200)
                     {
-                    s.size = (i16)v;
+                    s.size = (i32)v;
                     }
                 }
             if (UXHTMLState.at(html, k, e, (u8*)"background-color") || UXHTMLState.at(html, k, e, (u8*)"background:"))

@@ -1,45 +1,46 @@
 // UXGeometry.xc — value types.  Structs, not classes: copied, not retained.
 //
-// GEM's convention throughout: top-left origin, y grows DOWN, i16 pixels.  We do
+// GEM's convention throughout: top-left origin, y grows DOWN, i32 pixels.  We do
 // not "improve" on that — the AES stores exactly these in OBJECT.ob_x/y/w/h, and
 // an impedance mismatch here would cost a conversion at every single call.
 
 struct UXPoint
     {
-    i16 x;
-    i16 y;
+    i32 x;
+    i32 y;
     } struct UXSize
     {
-    i16 w;
-    i16 h;
+    i32 w;
+    i32 h;
     } struct UXRect
     {
-    i16 x;
-    i16 y;
-    i16 w;
-    i16 h;
+    i32 x;
+    i32 y;
+    i32 w;
+    i32 h;
     }
 
-// The largest coordinate or size a view can have (its rectangle is i16).
-#define UX_COORD_MAX 32767
+// The largest coordinate or size a view is given (its rectangle is i32): a quarter of the range, so
+// the sum of two is still an i32.
+#define UX_COORD_MAX 1073741823
 
     class UXGeom
     {
-    // A coordinate worked out in a wider type, kept to what a UXRect holds rather than wrapped (a
-    // picture 65,420 high would otherwise be -116 high).
-    static i16 coord(i64 v)
+    // A coordinate worked out in a wider type, kept to UX_COORD_MAX rather than wrapped (a size a
+    // message gives, multiplied out, can pass any range).
+    static i32 coord(i64 v)
         {
         if (v > (i64)UX_COORD_MAX)
             {
-            return (i16)UX_COORD_MAX;
+            return (i32)UX_COORD_MAX;
             }
         if (v < (i64)-UX_COORD_MAX)
             {
-            return (i16)-UX_COORD_MAX;
+            return (i32)-UX_COORD_MAX;
             }
-        return (i16)v;
+        return (i32)v;
         }
-    static UXRect make(i16 x, i16 y, i16 w, i16 h)
+    static UXRect make(i32 x, i32 y, i32 w, i32 h)
         {
         UXRect r;
         r.x = x;
@@ -51,15 +52,15 @@ struct UXPoint
 
     static UXRect zero(void)
         {
-        return UXGeom.make((i16)0, (i16)0, (i16)0, (i16)0);
+        return UXGeom.make((i32)0, (i32)0, (i32)0, (i32)0);
         }
 
     static bool isEmpty(UXRect r)
         {
-        return r.w <= (i16)0 || r.h <= (i16)0;
+        return r.w <= (i32)0 || r.h <= (i32)0;
         }
 
-    static bool contains(UXRect r, i16 px, i16 py)
+    static bool contains(UXRect r, i32 px, i32 py)
         {
         return px >= r.x && py >= r.y && px < r.x + r.w && py < r.y + r.h;
         }
@@ -76,11 +77,11 @@ struct UXPoint
             {
             return a;
             }
-        i16 x0 = a.x < b.x ? a.x : b.x;
-        i16 y0 = a.y < b.y ? a.y : b.y;
-        i16 x1 = (a.x + a.w) > (b.x + b.w) ? (i16)(a.x + a.w) : (i16)(b.x + b.w);
-        i16 y1 = (a.y + a.h) > (b.y + b.h) ? (i16)(a.y + a.h) : (i16)(b.y + b.h);
-        return UXGeom.make(x0, y0, (i16)(x1 - x0), (i16)(y1 - y0));
+        i32 x0 = a.x < b.x ? a.x : b.x;
+        i32 y0 = a.y < b.y ? a.y : b.y;
+        i32 x1 = (a.x + a.w) > (b.x + b.w) ? (i32)(a.x + a.w) : (i32)(b.x + b.w);
+        i32 y1 = (a.y + a.h) > (b.y + b.h) ? (i32)(a.y + a.h) : (i32)(b.y + b.h);
+        return UXGeom.make(x0, y0, (i32)(x1 - x0), (i32)(y1 - y0));
         }
 
     static bool intersects(UXRect a, UXRect b)
@@ -98,15 +99,15 @@ struct UXPoint
 
     static UXRect intersection(UXRect a, UXRect b)
         {
-        i16 x0 = a.x > b.x ? a.x : b.x;
-        i16 y0 = a.y > b.y ? a.y : b.y;
-        i16 x1 = (a.x + a.w) < (b.x + b.w) ? (i16)(a.x + a.w) : (i16)(b.x + b.w);
-        i16 y1 = (a.y + a.h) < (b.y + b.h) ? (i16)(a.y + a.h) : (i16)(b.y + b.h);
+        i32 x0 = a.x > b.x ? a.x : b.x;
+        i32 y0 = a.y > b.y ? a.y : b.y;
+        i32 x1 = (a.x + a.w) < (b.x + b.w) ? (i32)(a.x + a.w) : (i32)(b.x + b.w);
+        i32 y1 = (a.y + a.h) < (b.y + b.h) ? (i32)(a.y + a.h) : (i32)(b.y + b.h);
         if (x1 <= x0 || y1 <= y0)
             {
             return UXGeom.zero();
             }
-        return UXGeom.make(x0, y0, (i16)(x1 - x0), (i16)(y1 - y0));
+        return UXGeom.make(x0, y0, (i32)(x1 - x0), (i32)(y1 - y0));
         }
 
     // The smallest rect covering both.  An empty rect is the identity, so damage
@@ -121,11 +122,11 @@ struct UXPoint
             {
             return a;
             }
-        i16 x0 = a.x < b.x ? a.x : b.x;
-        i16 y0 = a.y < b.y ? a.y : b.y;
-        i16 x1 = (a.x + a.w) > (b.x + b.w) ? (i16)(a.x + a.w) : (i16)(b.x + b.w);
-        i16 y1 = (a.y + a.h) > (b.y + b.h) ? (i16)(a.y + a.h) : (i16)(b.y + b.h);
-        return UXGeom.make(x0, y0, (i16)(x1 - x0), (i16)(y1 - y0));
+        i32 x0 = a.x < b.x ? a.x : b.x;
+        i32 y0 = a.y < b.y ? a.y : b.y;
+        i32 x1 = (a.x + a.w) > (b.x + b.w) ? (i32)(a.x + a.w) : (i32)(b.x + b.w);
+        i32 y1 = (a.y + a.h) > (b.y + b.h) ? (i32)(a.y + a.h) : (i32)(b.y + b.h);
+        return UXGeom.make(x0, y0, (i32)(x1 - x0), (i32)(y1 - y0));
         }
 
     // Integer square root (floor), by Newton from a power-of-two seed.  Needed wherever a LENGTH is

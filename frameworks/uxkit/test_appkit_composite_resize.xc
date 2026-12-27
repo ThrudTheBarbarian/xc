@@ -20,18 +20,18 @@ void main(void)
     gApp = app;
     UXView* content = new UXView();
     UXWindow* win = new UXWindow();
-    win.open((u8*)"Resize", UXGeom.make((i16)40, (i16)40, (i16)620, (i16)400), content);
+    win.open((u8*)"Resize", UXGeom.make((i32)40, (i32)40, (i32)620, (i32)400), content);
     app.addWindow(win);
     runResizeChecks(win, content);
 
     // a narrow window: the search field drawn after it was narrowed
     UXView* c2 = new UXView();
     UXWindow* w2 = new UXWindow();
-    w2.open((u8*)"Narrow", UXGeom.make((i16)700, (i16)40, (i16)390, (i16)120), c2);
+    w2.open((u8*)"Narrow", UXGeom.make((i32)700, (i32)40, (i32)390, (i32)120), c2);
     app.addWindow(w2);
     UXSearchField* sf = new UXSearchField();
-    c2.addSubview(sf, UXGeom.make((i16)8, (i16)8, (i16)684, (i16)28));
-    sf.setFrame(UXGeom.make((i16)8, (i16)8, (i16)374, (i16)28));
+    c2.addSubview(sf, UXGeom.make((i32)8, (i32)8, (i32)684, (i32)28));
+    sf.setFrame(UXGeom.make((i32)8, (i32)8, (i32)374, (i32)28));
     w2.displayAll();
     app.displayIfNeeded();
     UXImage* img = w2.snapshot((UXRect*)0);

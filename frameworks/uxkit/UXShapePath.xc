@@ -111,34 +111,34 @@ void xgArcInit(void)
 class UXPathElement : Object
     {
     i32 type;
-    i16 x;
-    i16 y;
-    i16 c1x;
-    i16 c1y;
-    i16 c2x;
-    i16 c2y; // UXPE_CURVE only: the two off-curve control points
+    i32 x;
+    i32 y;
+    i32 c1x;
+    i32 c1y;
+    i32 c2x;
+    i32 c2y; // UXPE_CURVE only: the two off-curve control points
     void init(void)
         {
         type = (i32)UXPE_MOVE;
-        x = (i16)0;
-        y = (i16)0;
-        c1x = (i16)0;
-        c1y = (i16)0;
-        c2x = (i16)0;
-        c2y = (i16)0;
+        x = (i32)0;
+        y = (i32)0;
+        c1x = (i32)0;
+        c1y = (i32)0;
+        c2x = (i32)0;
+        c2y = (i32)0;
         }
     } class UXEdge : Object
     {
-    i16 x0;
-    i16 y0;
-    i16 x1;
-    i16 y1;
+    i32 x0;
+    i32 y0;
+    i32 x1;
+    i32 y1;
     void init(void)
         {
-        x0 = (i16)0;
-        y0 = (i16)0;
-        x1 = (i16)0;
-        y1 = (i16)0;
+        x0 = (i32)0;
+        y0 = (i32)0;
+        x1 = (i32)0;
+        y1 = (i32)0;
         }
     }
 
@@ -146,33 +146,33 @@ class UXPathElement : Object
     {
     Array<UXPathElement>* elements;
     bool curved; // any UXPE_CURVE present — flattened() is a no-op when false
-    i16 lastX;
-    i16 lastY; // the current point, for quadTo's control-point elevation
+    i32 lastX;
+    i32 lastY; // the current point, for quadTo's control-point elevation
     i32 startCap;
     i32 endCap;
     i32 join;     // interior-vertex join for a native stroke (UXJOIN_ROUND by default)
     i32 dashN;    // dash run length in entries; 0 = solid (the default, and what every path was)
     i32 dashOff;  // phase into the run, in device pixels, may be negative
     i32 dashPat[UX_DASH_MAX];
-    i16 capWidth; // the stroke width the caps are built for (0 = ask at cap time)
-    i16 arrowLen; // arrowhead length along the direction of travel (0 = 3x the width)
+    i32 capWidth; // the stroke width the caps are built for (0 = ask at cap time)
+    i32 arrowLen; // arrowhead length along the direction of travel (0 = 3x the width)
 
     void init(void)
         {
         elements = new Array();
         curved = false;
-        lastX = (i16)0;
-        lastY = (i16)0;
+        lastX = (i32)0;
+        lastY = (i32)0;
         startCap = (i32)UXCAP_NONE;
         endCap = (i32)UXCAP_NONE;
         join = (i32)UXJOIN_ROUND;
         dashN = (i32)0;
         dashOff = (i32)0;
-        capWidth = (i16)0;
-        arrowLen = (i16)0;
+        capWidth = (i32)0;
+        arrowLen = (i32)0;
         }
 
-    void add(i32 type, i16 x, i16 y)
+    void add(i32 type, i32 x, i32 y)
         {
         UXPathElement* e = new UXPathElement();
         e.type = type;
@@ -185,17 +185,17 @@ class UXPathElement : Object
             lastY = y;
             }
         }
-    void moveTo(i16 x, i16 y)
+    void moveTo(i32 x, i32 y)
         {
         self.add((i32)UXPE_MOVE, x, y);
         }
-    void lineTo(i16 x, i16 y)
+    void lineTo(i32 x, i32 y)
         {
         self.add((i32)UXPE_LINE, x, y);
         }
     void close(void)
         {
-        self.add((i32)UXPE_CLOSE, (i16)0, (i16)0);
+        self.add((i32)UXPE_CLOSE, (i32)0, (i32)0);
         }
     i32 elementCount(void)
         {
@@ -208,7 +208,7 @@ class UXPathElement : Object
 
     // A CUBIC bezier from the current point: two off-curve controls, then the on-curve end.  The
     // same shape as NSBezierPath's curveToPoint:controlPoint1:controlPoint2: and GDI's PolyBezier.
-    void curveTo(i16 c1x, i16 c1y, i16 c2x, i16 c2y, i16 x, i16 y)
+    void curveTo(i32 c1x, i32 c1y, i32 c2x, i32 c2y, i32 x, i32 y)
         {
         UXPathElement* e = new UXPathElement();
         e.type = (i32)UXPE_CURVE;
@@ -226,7 +226,7 @@ class UXPathElement : Object
     // A QUADRATIC, elevated to the cubic the rest of the code speaks: a quadratic with control C is
     // exactly the cubic with c1 = p0 + 2/3(C-p0) and c2 = p3 + 2/3(C-p3).  Storing one curve kind
     // keeps the flattener, the backends and the tests from each having two cases.
-    void quadTo(i16 cx, i16 cy, i16 x, i16 y)
+    void quadTo(i32 cx, i32 cy, i32 x, i32 y)
         {
         i32 p0x = (i32)lastX;
         i32 p0y = (i32)lastY;
@@ -234,7 +234,7 @@ class UXPathElement : Object
         i32 c1y = p0y + (i32)2 * ((i32)cy - p0y) / (i32)3;
         i32 c2x = (i32)x + (i32)2 * ((i32)cx - (i32)x) / (i32)3;
         i32 c2y = (i32)y + (i32)2 * ((i32)cy - (i32)y) / (i32)3;
-        self.curveTo((i16)c1x, (i16)c1y, (i16)c2x, (i16)c2y, x, y);
+        self.curveTo((i32)c1x, (i32)c1y, (i32)c2x, (i32)c2y, x, y);
         }
 
     // ---- caps and joins -------------------------------------------------------
@@ -246,15 +246,15 @@ class UXPathElement : Object
         {
         endCap = c;
         }
-    void setCapWidth(i16 w)
+    void setCapWidth(i32 w)
         {
         capWidth = w;
         }
-    void setArrowLength(i16 n)
+    void setArrowLength(i32 n)
         {
         arrowLen = n;
         }
-    i16 arrowLength(void)
+    i32 arrowLength(void)
         {
         return arrowLen;
         }
@@ -317,7 +317,7 @@ class UXPathElement : Object
     // A rectangle with rounded corners: four quarter circles as cubics (the 0.5523 control length that
     // keeps a quarter circle within a fraction of a pixel), clockwise from the top edge.  The radius is
     // clamped to half the shorter side; 0 is a plain rectangle.
-    static UXShapePath* roundRect(i16 x, i16 y, i16 w, i16 h, i32 r)
+    static UXShapePath* roundRect(i32 x, i32 y, i32 w, i32 h, i32 r)
         {
         i32 mn = (i32)w < (i32)h ? (i32)w : (i32)h;
         if (r > mn / (i32)2)
@@ -334,25 +334,25 @@ class UXPathElement : Object
         i32 x1 = (i32)x + (i32)w;
         i32 y1 = (i32)y + (i32)h;
         UXShapePath* p = new UXShapePath();
-        p.moveTo((i16)(x0 + r), (i16)y0);
-        p.lineTo((i16)(x1 - r), (i16)y0);
-        p.curveTo((i16)(x1 - r + k), (i16)y0, (i16)x1, (i16)(y0 + r - k), (i16)x1, (i16)(y0 + r));
-        p.lineTo((i16)x1, (i16)(y1 - r));
-        p.curveTo((i16)x1, (i16)(y1 - r + k), (i16)(x1 - r + k), (i16)y1, (i16)(x1 - r), (i16)y1);
-        p.lineTo((i16)(x0 + r), (i16)y1);
-        p.curveTo((i16)(x0 + r - k), (i16)y1, (i16)x0, (i16)(y1 - r + k), (i16)x0, (i16)(y1 - r));
-        p.lineTo((i16)x0, (i16)(y0 + r));
-        p.curveTo((i16)x0, (i16)(y0 + r - k), (i16)(x0 + r - k), (i16)y0, (i16)(x0 + r), (i16)y0);
+        p.moveTo((i32)(x0 + r), (i32)y0);
+        p.lineTo((i32)(x1 - r), (i32)y0);
+        p.curveTo((i32)(x1 - r + k), (i32)y0, (i32)x1, (i32)(y0 + r - k), (i32)x1, (i32)(y0 + r));
+        p.lineTo((i32)x1, (i32)(y1 - r));
+        p.curveTo((i32)x1, (i32)(y1 - r + k), (i32)(x1 - r + k), (i32)y1, (i32)(x1 - r), (i32)y1);
+        p.lineTo((i32)(x0 + r), (i32)y1);
+        p.curveTo((i32)(x0 + r - k), (i32)y1, (i32)x0, (i32)(y1 - r + k), (i32)x0, (i32)(y1 - r));
+        p.lineTo((i32)x0, (i32)(y0 + r));
+        p.curveTo((i32)x0, (i32)(y0 + r - k), (i32)(x0 + r - k), (i32)y0, (i32)(x0 + r), (i32)y0);
         p.close();
         return p;
         }
-    static UXShapePath* rect(i16 x, i16 y, i16 w, i16 h)
+    static UXShapePath* rect(i32 x, i32 y, i32 w, i32 h)
         {
         UXShapePath* p = new UXShapePath();
         p.moveTo(x, y);
-        p.lineTo((i16)(x + w), y);
-        p.lineTo((i16)(x + w), (i16)(y + h));
-        p.lineTo(x, (i16)(y + h));
+        p.lineTo((i32)(x + w), y);
+        p.lineTo((i32)(x + w), (i32)(y + h));
+        p.lineTo(x, (i32)(y + h));
         p.close();
         return p;
         }
@@ -408,7 +408,7 @@ class UXPathElement : Object
         {
         if (depth >= (i32)UX_FLATTEN_DEPTH || self.curveIsFlat(p0x, p0y, p1x, p1y, p2x, p2y, p3x, p3y))
             {
-            out.lineTo((i16)p3x, (i16)p3y);
+            out.lineTo((i32)p3x, (i32)p3y);
             return;
             }
         i32 ax = (p0x + p1x) / (i32)2;
@@ -449,8 +449,8 @@ class UXPathElement : Object
         out.capWidth = capWidth;
         out.arrowLen = arrowLen;
         i32 n = (i32)elements.count();
-        i16 curX = (i16)0;
-        i16 curY = (i16)0;
+        i32 curX = (i32)0;
+        i32 curY = (i32)0;
         for (i32 i = (i32)0; i < n; i = i + (i32)1)
             {
             UXPathElement* e = self.elemAt(i);
@@ -777,9 +777,9 @@ class UXPathElement : Object
         // The base also moves back by rim, so the rear corners stand proud of the shaft's own outline.
         i32 bx = cx - (ux * r) / (i32)256;
         i32 by = cy - (uy * r) / (i32)256;
-        out.moveTo((i16)(bx + (nx * Hp) / (i32)256), (i16)(by + (ny * Hp) / (i32)256));
-        out.lineTo((i16)(cx + (ux * Lp) / (i32)256), (i16)(cy + (uy * Lp) / (i32)256));
-        out.lineTo((i16)(bx - (nx * Hp) / (i32)256), (i16)(by - (ny * Hp) / (i32)256));
+        out.moveTo((i32)(bx + (nx * Hp) / (i32)256), (i32)(by + (ny * Hp) / (i32)256));
+        out.lineTo((i32)(cx + (ux * Lp) / (i32)256), (i32)(cy + (uy * Lp) / (i32)256));
+        out.lineTo((i32)(bx - (nx * Hp) / (i32)256), (i32)(by - (ny * Hp) / (i32)256));
         out.close();
         return out;
         }
@@ -826,10 +826,10 @@ class UXPathElement : Object
 
         if (which == (i32)UXCAP_SQUARE)
             {
-            out.moveTo((i16)(cx + (nx * r) / (i32)256), (i16)(cy + (ny * r) / (i32)256));
-            out.lineTo((i16)(cx + (nx * r + ux * r) / (i32)256), (i16)(cy + (ny * r + uy * r) / (i32)256));
-            out.lineTo((i16)(cx - (nx * r - ux * r) / (i32)256), (i16)(cy - (ny * r - uy * r) / (i32)256));
-            out.lineTo((i16)(cx - (nx * r) / (i32)256), (i16)(cy - (ny * r) / (i32)256));
+            out.moveTo((i32)(cx + (nx * r) / (i32)256), (i32)(cy + (ny * r) / (i32)256));
+            out.lineTo((i32)(cx + (nx * r + ux * r) / (i32)256), (i32)(cy + (ny * r + uy * r) / (i32)256));
+            out.lineTo((i32)(cx - (nx * r - ux * r) / (i32)256), (i32)(cy - (ny * r - uy * r) / (i32)256));
+            out.lineTo((i32)(cx - (nx * r) / (i32)256), (i32)(cy - (ny * r) / (i32)256));
             out.close();
             return out;
             }
@@ -839,9 +839,9 @@ class UXPathElement : Object
             // side reads as an arrow rather than a spike at any width worth drawing.
             i32 alen = (i32)arrowLen > (i32)0 ? (i32)arrowLen : w * (i32)5 / (i32)2;
             i32 half = w;
-            out.moveTo((i16)(cx + (nx * half) / (i32)256), (i16)(cy + (ny * half) / (i32)256));
-            out.lineTo((i16)(cx + (ux * alen) / (i32)256), (i16)(cy + (uy * alen) / (i32)256));
-            out.lineTo((i16)(cx - (nx * half) / (i32)256), (i16)(cy - (ny * half) / (i32)256));
+            out.moveTo((i32)(cx + (nx * half) / (i32)256), (i32)(cy + (ny * half) / (i32)256));
+            out.lineTo((i32)(cx + (ux * alen) / (i32)256), (i32)(cy + (uy * alen) / (i32)256));
+            out.lineTo((i32)(cx - (nx * half) / (i32)256), (i32)(cy - (ny * half) / (i32)256));
             out.close();
             return out;
             }
@@ -857,11 +857,11 @@ class UXPathElement : Object
             i32 oy = (gUXArcS[k] * uy - gUXArcC[k] * ny) * r / (i32)65536;
             if (k == (i32)0)
                 {
-                out.moveTo((i16)(cx + ox), (i16)(cy + oy));
+                out.moveTo((i32)(cx + ox), (i32)(cy + oy));
                 }
             else
                 {
-                out.lineTo((i16)(cx + ox), (i16)(cy + oy));
+                out.lineTo((i32)(cx + ox), (i32)(cy + oy));
                 }
             }
         // the mirrored half turn
@@ -869,7 +869,7 @@ class UXPathElement : Object
             {
             i32 ox = -(gUXArcS[k] * ux - gUXArcC[k] * nx) * r / (i32)65536;
             i32 oy = -(gUXArcS[k] * uy - gUXArcC[k] * ny) * r / (i32)65536;
-            out.lineTo((i16)(cx + ox), (i16)(cy + oy));
+            out.lineTo((i32)(cx + ox), (i32)(cy + oy));
             }
         out.close();
         return out;
@@ -883,10 +883,10 @@ class UXPathElement : Object
             }
         i32 n = (i32)elements.count();
         bool any = false;
-        i16 minx = (i16)0;
-        i16 miny = (i16)0;
-        i16 maxx = (i16)0;
-        i16 maxy = (i16)0;
+        i32 minx = (i32)0;
+        i32 miny = (i32)0;
+        i32 maxx = (i32)0;
+        i32 maxy = (i32)0;
         for (i32 i = (i32)0; i < n; i = i + (i32)1)
             {
             UXPathElement* e = self.elemAt(i);
@@ -926,7 +926,7 @@ class UXPathElement : Object
             {
             return UXGeom.zero();
             }
-        return UXGeom.make(minx, miny, (i16)(maxx - minx), (i16)(maxy - miny));
+        return UXGeom.make(minx, miny, (i32)(maxx - minx), (i32)(maxy - miny));
         }
 
     // Build the edge list, implicitly closing every subpath.  Curves flatten first — an edge is a
@@ -939,10 +939,10 @@ class UXPathElement : Object
             }
         Array<UXEdge>* out = new Array();
         i32 n = (i32)elements.count();
-        i16 subX = (i16)0;
-        i16 subY = (i16)0;
-        i16 curX = (i16)0;
-        i16 curY = (i16)0;
+        i32 subX = (i32)0;
+        i32 subY = (i32)0;
+        i32 curX = (i32)0;
+        i32 curY = (i32)0;
         bool open = false;
         for (i32 i = (i32)0; i < n; i = i + (i32)1)
             {
@@ -985,7 +985,7 @@ class UXPathElement : Object
             }
         return out;
         }
-    void addEdge(Array<UXEdge>* out, i16 x0, i16 y0, i16 x1, i16 y1)
+    void addEdge(Array<UXEdge>* out, i32 x0, i32 y0, i32 x1, i32 y1)
         {
         if (x0 == x1 && y0 == y1)
             {
@@ -1000,7 +1000,7 @@ class UXPathElement : Object
         }
 
     // Even-odd containment via a horizontal ray to +x, counting edge crossings.
-    bool containsPoint(i16 px, i16 py)
+    bool containsPoint(i32 px, i32 py)
         {
         Array<UXEdge>* es = self.edges();
         bool inside = false;

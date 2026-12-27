@@ -35,15 +35,15 @@ class EndMark : UXView
         {
         UXRect b = self.bounds();
         g.fillRectRGB(b, (i32)255, (i32)255, (i32)255);
-        g.fillRectRGB(UXGeom.make((i16)(b.w - (i16)20), (i16)10, (i16)10, (i16)10), (i32)0, (i32)122, (i32)255);
+        g.fillRectRGB(UXGeom.make((i32)(b.w - (i32)20), (i32)10, (i32)10, (i32)10), (i32)0, (i32)122, (i32)255);
         }
     }
 class Source : Object<UXTableDataSource, UXTableDelegate>
     {
     i32 picks;
-    i16 heightOfRow(UXTableView* t, i32 row)
+    i32 heightOfRow(UXTableView* t, i32 row)
         {
-        return t == side ? (i16)26 : (i16)46;
+        return t == side ? (i32)26 : (i32)46;
         }
     void tableSelectionDidChange(UXTableView* t, i32 row)
         {
@@ -83,11 +83,11 @@ void main(void)
     d.boot(&sw, &sh);
     UXView* root = new UXView();
     UXWindow* win = new UXWindow();
-    win.open((u8*)"Mailbox", UXGeom.make((i16)40, (i16)40, (i16)960, (i16)400), root);
+    win.open((u8*)"Mailbox", UXGeom.make((i32)40, (i32)40, (i32)960, (i32)400), root);
     UXTableView* side = new UXTableView();
     UXTableView* list = new UXTableView();
-    root.addSubview(side, UXGeom.make((i16)0, (i16)0, (i16)200, (i16)400));
-    root.addSubview(list, UXGeom.make((i16)210, (i16)0, (i16)740, (i16)400));
+    root.addSubview(side, UXGeom.make((i32)0, (i32)0, (i32)200, (i32)400));
+    root.addSubview(list, UXGeom.make((i32)210, (i32)0, (i32)740, (i32)400));
     win.displayAll(); // the tables are made with no columns and no data source
     Source* src = new Source();
     src.side = side;
@@ -96,14 +96,14 @@ void main(void)
     src.names.add(String.withCString("Sent"));
     src.names.add(String.withCString("Trash"));
     src.names.add(String.withCString("Projects"));
-    side.addColumn((u8*)"", (i16)200);
+    side.addColumn((u8*)"", (i32)200);
     side.setShowsHeader(false);
-    side.setRowHeight((i16)26);
+    side.setRowHeight((i32)26);
     side.setDelegate(src);
     side.setDataSource(src);
-    list.addColumn((u8*)"", (i16)760);
+    list.addColumn((u8*)"", (i32)760);
     list.setShowsHeader(false);
-    list.setRowHeight((i16)46);
+    list.setRowHeight((i32)46);
     list.setDelegate(src);
     list.setDataSource(src);
     side.reloadData();

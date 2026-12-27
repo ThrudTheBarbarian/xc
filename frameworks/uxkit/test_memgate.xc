@@ -39,7 +39,7 @@ void windowCycle(bool explicitClose)
     {
     UXWindow* w = new UXWindow();
     UXView* content = new UXView();
-    w.open("gate", UXGeom.make((i16)4, (i16)4, (i16)120, (i16)80), content);
+    w.open("gate", UXGeom.make((i32)4, (i32)4, (i32)120, (i32)80), content);
     if (explicitClose)
         {
         w.close();

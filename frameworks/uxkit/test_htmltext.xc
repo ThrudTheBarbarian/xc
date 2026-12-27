@@ -41,7 +41,7 @@ void main(void)
        "paragraphs as divs, bold, italic, colour and alignment");
     AttributedString* e = make((u8*)"a < b & \"c\"  d\n\nx");
     UXTextStyle.setMonospace(e, true, (i32)0, (i32)1);
-    UXTextStyle.setSize(e, (i16)20, (i32)16, (i32)1);
+    UXTextStyle.setSize(e, (i32)20, (i32)16, (i32)1);
     UXTextStyle.setUnderline(e, true, (i32)16, (i32)1);
     String* h2 = UXHTMLText.fromAttributed(e, (i32)13);
     Stdio.printf("  [%s]\n", h2.cString());
@@ -65,7 +65,7 @@ void main(void)
     ck(same(qt.cString(), (u8*)"a  b\n c\nzm 5 &lt 6 &bogus; x"), "pre keeps its spaces and lines; an unknown entity stays as typed");
     ck(UXTextStyle.at(q, (i32)0).monospace && UXTextStyle.at(q, (i32)8).color == (i32)$0000FF, "pre is monospace; <font color> is read");
     UXTextStyle* m = UXTextStyle.at(q, (i32)9);
-    ck(m.size == (i16)18 && m.monospace, "a span's font-size and a monospace family");
+    ck(m.size == (i32)18 && m.monospace, "a span's font-size and a monospace family");
 
     // round trips
     AttributedString* back = UXHTMLText.toAttributed(h.cString());

@@ -39,16 +39,16 @@ void main(void)
     d.boot(&sw, &sh);
     UXView* content = new UXView();
     UXWindow* win = new UXWindow();
-    win.open((u8*)"Titles", UXGeom.make((i16)0, (i16)0, (i16)300, (i16)160), content);
+    win.open((u8*)"Titles", UXGeom.make((i32)0, (i32)0, (i32)300, (i32)160), content);
     UXButton* b = new UXButton();
     b.setTitle((u8*)"Button");
-    content.addSubview(b, UXGeom.make((i16)10, (i16)10, (i16)100, (i16)24));
+    content.addSubview(b, UXGeom.make((i32)10, (i32)10, (i32)100, (i32)24));
     UXCheckbox* c = new UXCheckbox();
     c.setTitle((u8*)"Checkbox");
-    content.addSubview(c, UXGeom.make((i16)10, (i16)50, (i16)140, (i16)20));
+    content.addSubview(c, UXGeom.make((i32)10, (i32)50, (i32)140, (i32)20));
     UXLabel* l = new UXLabel();
     l.setText((u8*)"Label");
-    content.addSubview(l, UXGeom.make((i16)10, (i16)90, (i16)140, (i16)20));
+    content.addSubview(l, UXGeom.make((i32)10, (i32)90, (i32)140, (i32)20));
     win.tree.finalise();
     win.displayAll();
 

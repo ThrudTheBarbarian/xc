@@ -146,7 +146,7 @@ void main(void)
     gD = d;
     UXWindow* w = new UXWindow();   // the clipboard's owner, where the platform wants one
     gW = w;
-    w.open((u8*)"Bridge", UXGeom.make((i16)40, (i16)40, (i16)200, (i16)100), new UXView());
+    w.open((u8*)"Bridge", UXGeom.make((i32)40, (i32)40, (i32)200, (i32)100), new UXView());
     app.addWindow(w);
     w.displayAll();
     UXPasteboard* pb = UXPasteboard.general();

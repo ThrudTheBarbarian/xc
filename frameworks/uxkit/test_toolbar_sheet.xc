@@ -40,8 +40,8 @@ UXEvent* at(UXView* v, i32 x, i32 y)
     {
     UXRect a = v.absoluteFrame();
     UXEvent* e = new UXEvent();
-    e.x = (i16)((i32)a.x + x);
-    e.y = (i16)((i32)a.y + y);
+    e.x = (i32)((i32)a.x + x);
+    e.y = (i32)((i32)a.y + y);
     return e;
     }
 void drag(UXToolbarSheetView* v, i32 x0, i32 y0, i32 x1, i32 y1)
@@ -114,16 +114,16 @@ void body(void)
     kv.removeKey((u8*)"UXToolbar.sheet.main");
     UXView* content = new UXView();
     UXWindow* win = new UXWindow();
-    win.open((u8*)"Mail", UXGeom.make((i16)40, (i16)40, (i16)720, (i16)360), content);
+    win.open((u8*)"Mail", UXGeom.make((i32)40, (i32)40, (i32)720, (i32)360), content);
     app.addWindow(win);
     UXToolbar* tb = new UXToolbar();
-    content.addSubview(tb, UXGeom.make((i16)0, (i16)0, (i16)720, (i16)44));
-    tb.allowItem((u8*)"new", (u8*)"New", (u8*)"compose", (i32)1, (i16)56);
-    tb.allowItem((u8*)"reply", (u8*)"Reply", (u8*)"reply", (i32)2, (i16)56);
-    tb.allowItem((u8*)"delete", (u8*)"Delete", (u8*)"delete", (i32)3, (i16)56);
-    tb.allowItem((u8*)"flag", (u8*)"Flag", (u8*)"flag", (i32)4, (i16)56);
-    tb.allowItem((u8*)"print", (u8*)"Print", (u8*)"print", (i32)5, (i16)56);
-    tb.allowSearchField((u8*)"search", (u8*)"Search", (u8*)"Search", (i32)6, (i16)160);
+    content.addSubview(tb, UXGeom.make((i32)0, (i32)0, (i32)720, (i32)44));
+    tb.allowItem((u8*)"new", (u8*)"New", (u8*)"compose", (i32)1, (i32)56);
+    tb.allowItem((u8*)"reply", (u8*)"Reply", (u8*)"reply", (i32)2, (i32)56);
+    tb.allowItem((u8*)"delete", (u8*)"Delete", (u8*)"delete", (i32)3, (i32)56);
+    tb.allowItem((u8*)"flag", (u8*)"Flag", (u8*)"flag", (i32)4, (i32)56);
+    tb.allowItem((u8*)"print", (u8*)"Print", (u8*)"print", (i32)5, (i32)56);
+    tb.allowSearchField((u8*)"search", (u8*)"Search", (u8*)"Search", (i32)6, (i32)160);
     tb.setAutosaveStore(kv);
     tb.setAutosaveName((u8*)"sheet.main");
     tb.setDefaultItems((u8*)"new,reply,delete,flex,search");

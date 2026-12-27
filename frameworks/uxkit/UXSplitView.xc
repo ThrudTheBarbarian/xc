@@ -36,11 +36,11 @@ class UXSplitDivider : UXView
         // loses verticals entirely, and the seam vanished from the portraits
         if (split != (UXSplitView*)0 && split.isVertical())
             {
-            g.fillRect(UXGeom.make((i16)0, (i16)(b.h / (i16)2), b.w, (i16)1), (i32)9);
+            g.fillRect(UXGeom.make((i32)0, (i32)(b.h / (i32)2), b.w, (i32)1), (i32)9);
             }
         else
             {
-            g.fillRect(UXGeom.make((i16)(b.w / (i16)2), (i16)0, (i16)1, b.h), (i32)9);
+            g.fillRect(UXGeom.make((i32)(b.w / (i32)2), (i32)0, (i32)1, b.h), (i32)9);
             }
         }
     void mouseDown(UXEvent* e)
@@ -59,7 +59,7 @@ class UXSplitDivider : UXView
     UXSplitDivider* divider;
     bool vertical;  // false: side by side (vertical divider); true: stacked (horizontal divider)
     bool holdLast;  // on a resize the second pane keeps its extent and the first flexes (an inspector)
-    i16 dividerPos; // x (horizontal) or y (vertical) of the divider's near edge
+    i32 dividerPos; // x (horizontal) or y (vertical) of the divider's near edge
 
     void init(void)
         {
@@ -69,7 +69,7 @@ class UXSplitDivider : UXView
         divider = (UXSplitDivider*)0;
         vertical = false;
         holdLast = false;
-        dividerPos = (i16)120;
+        dividerPos = (i32)120;
         }
     UXKind kind(void)
         {
@@ -90,13 +90,13 @@ class UXSplitDivider : UXView
             self.setNeedsDisplay();
             }
         }
-    void setDividerPos(i16 p)
+    void setDividerPos(i32 p)
         {
         dividerPos = p;
         self.layoutPanes();
         self.setNeedsDisplay();
         }
-    i16 dividerPosition(void)
+    i32 dividerPosition(void)
         {
         return dividerPos;
         }
@@ -105,12 +105,12 @@ class UXSplitDivider : UXView
         {
         super.attachTo(t, frame);
         pane0 = new UXView();
-        self.addSubview(pane0, UXGeom.make((i16)0, (i16)0, (i16)1, (i16)1));
+        self.addSubview(pane0, UXGeom.make((i32)0, (i32)0, (i32)1, (i32)1));
         pane1 = new UXView();
-        self.addSubview(pane1, UXGeom.make((i16)0, (i16)0, (i16)1, (i16)1));
+        self.addSubview(pane1, UXGeom.make((i32)0, (i32)0, (i32)1, (i32)1));
         divider = new UXSplitDivider();
         divider.split = self;
-        self.addSubview(divider, UXGeom.make((i16)0, (i16)0, (i16)1, (i16)1));
+        self.addSubview(divider, UXGeom.make((i32)0, (i32)0, (i32)1, (i32)1));
         self.layoutPanes();
         }
 
@@ -140,7 +140,7 @@ class UXSplitDivider : UXView
             return;
             }
         UXRect f = self.frame();
-        i16 half = (i16)(UX_SPLIT_DIVIDER / (i16)2);
+        i32 half = (i32)(UX_SPLIT_DIVIDER / (i32)2);
         // Capture the panes' OLD sizes so we can cascade the springs to THEIR content after re-sizing:
         // this method sets the pane frames directly (it is not the window-resize path), so nothing else
         // flexes the client's content to fill the pane.  Without this the content keeps its old size while
@@ -152,19 +152,19 @@ class UXSplitDivider : UXView
         UXRect p1n;
         if (!vertical)
             {
-            p0n = UXGeom.make((i16)0, (i16)0, dividerPos, f.h);
-            p1n = UXGeom.make(dividerPos, (i16)0, (i16)((i32)f.w - (i32)dividerPos), f.h);
+            p0n = UXGeom.make((i32)0, (i32)0, dividerPos, f.h);
+            p1n = UXGeom.make(dividerPos, (i32)0, (i32)((i32)f.w - (i32)dividerPos), f.h);
             owner.setFrameOf(pane0.index, p0n);
             owner.setFrameOf(pane1.index, p1n);
-            owner.setFrameOf(divider.index, UXGeom.make((i16)(dividerPos - half), (i16)0, (i16)UX_SPLIT_DIVIDER, f.h));
+            owner.setFrameOf(divider.index, UXGeom.make((i32)(dividerPos - half), (i32)0, (i32)UX_SPLIT_DIVIDER, f.h));
             }
         else
             {
-            p0n = UXGeom.make((i16)0, (i16)0, f.w, dividerPos);
-            p1n = UXGeom.make((i16)0, dividerPos, f.w, (i16)((i32)f.h - (i32)dividerPos));
+            p0n = UXGeom.make((i32)0, (i32)0, f.w, dividerPos);
+            p1n = UXGeom.make((i32)0, dividerPos, f.w, (i32)((i32)f.h - (i32)dividerPos));
             owner.setFrameOf(pane0.index, p0n);
             owner.setFrameOf(pane1.index, p1n);
-            owner.setFrameOf(divider.index, UXGeom.make((i16)0, (i16)(dividerPos - half), f.w, (i16)UX_SPLIT_DIVIDER));
+            owner.setFrameOf(divider.index, UXGeom.make((i32)0, (i32)(dividerPos - half), f.w, (i32)UX_SPLIT_DIVIDER));
             }
         pane0.resizeSubviews((i32)p0o.w, (i32)p0o.h, (i32)p0n.w, (i32)p0n.h); // flex the client's content
         pane1.resizeSubviews((i32)p1o.w, (i32)p1o.h, (i32)p1n.w, (i32)p1n.h); // to fill the resized pane
@@ -186,9 +186,9 @@ class UXSplitDivider : UXView
             {
             i32 grown = !vertical ? newW - oldW : newH - oldH;
             i32 p = (i32)dividerPos + grown;
-            dividerPos = (i16)(p < (i32)UX_SPLIT_MIN ? (i32)UX_SPLIT_MIN : p);
+            dividerPos = (i32)(p < (i32)UX_SPLIT_MIN ? (i32)UX_SPLIT_MIN : p);
             }
-        i16 mx = (i16)((!vertical ? newW : newH) - (i32)UX_SPLIT_MIN); // panes abut — no divider width to subtract
+        i32 mx = (i32)((!vertical ? newW : newH) - (i32)UX_SPLIT_MIN); // panes abut — no divider width to subtract
         if (dividerPos > mx)
             {
             dividerPos = mx;
@@ -217,7 +217,7 @@ class UXSplitDivider : UXView
                 {
                 p = mx;
                 }
-            self.setDividerPos((i16)p);
+            self.setDividerPos((i32)p);
             if (gApp != (UXApplication*)0)
                 {
                 gApp.displayIfNeeded();

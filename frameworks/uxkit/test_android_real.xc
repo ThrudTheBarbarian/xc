@@ -57,8 +57,8 @@ class Canvas : UXView
         }
     void drawRect(UXGraphics* g, UXRect dirty)
         {
-        g.fillRect(UXGeom.make((i16)10, (i16)10, (i16)50, (i16)30), (i32)8); // themed-grey box (pen 8)
-        g.drawText((u8*)"UXKit on Android", (i16)14, (i16)46, (i32)1, (i32)0);
+        g.fillRect(UXGeom.make((i32)10, (i32)10, (i32)50, (i32)30), (i32)8); // themed-grey box (pen 8)
+        g.drawText((u8*)"UXKit on Android", (i32)14, (i32)46, (i32)1, (i32)0);
         // TWO subpaths and a dash run in ONE stroke call, at a known phase, so Skia's DashPathEffect
         // can be asked the same question the AppKit and cairo dashers were: does the phase restart at
         // the move?  An 85-px subpath with a 16-px run puts 85 % 16 = 5 px between the two rules.
@@ -66,23 +66,23 @@ class Canvas : UXView
         pat[0] = (i32)8;
         pat[1] = (i32)8;
         UXShapePath* dash = new UXShapePath();
-        dash.moveTo((i16)10, (i16)DASH_YA);
-        dash.lineTo((i16)95, (i16)DASH_YA);
-        dash.moveTo((i16)10, (i16)DASH_YB);
-        dash.lineTo((i16)95, (i16)DASH_YB);
+        dash.moveTo((i32)10, (i32)DASH_YA);
+        dash.lineTo((i32)95, (i32)DASH_YA);
+        dash.moveTo((i32)10, (i32)DASH_YB);
+        dash.lineTo((i32)95, (i32)DASH_YB);
         dash.setDash(&pat[0], (i32)2, (i32)0);
-        UXPainter.strokePath(g, dash, (i16)6, UXPainter.rgb((i32)0, (i32)0, (i32)0));
+        UXPainter.strokePath(g, dash, (i32)6, UXPainter.rgb((i32)0, (i32)0, (i32)0));
 
         i32 fine[2];
         fine[0] = (i32)2;
         fine[1] = (i32)2;
         UXShapePath* shortDash = new UXShapePath();
-        shortDash.moveTo((i16)10, (i16)DASH_YC);
-        shortDash.lineTo((i16)95, (i16)DASH_YC);
+        shortDash.moveTo((i32)10, (i32)DASH_YC);
+        shortDash.lineTo((i32)95, (i32)DASH_YC);
         shortDash.setDash(&fine[0], (i32)2, (i32)0);
-        UXPainter.strokePath(g, shortDash, (i16)6, UXPainter.rgb((i32)0, (i32)0, (i32)0));
+        UXPainter.strokePath(g, shortDash, (i32)6, UXPainter.rgb((i32)0, (i32)0, (i32)0));
 
-        g.drawTextFontRGBA((u8*)"HHHH", (i16)10, (i16)METRIC_Y, (u8*)"", (i32)24,
+        g.drawTextFontRGBA((u8*)"HHHH", (i32)10, (i32)METRIC_Y, (u8*)"", (i32)24,
                            (i32)UXWEIGHT_NORMAL, false, (i32)0, (i32)0, (i32)0, (i32)255);
         gCanvasDrew = gCanvasDrew + (i32)1;
         Stdio.printf("canvas.drawRect fill=10,10,50,30\n");
@@ -151,7 +151,7 @@ void testBody(void)
         return;
         }
     i32 ff = gDriver.formFactorClass();
-    Stdio.printf("boot ok screen=%dx%d formFactor=%d\n", (i16)sw, (i16)sh, (i16)ff);
+    Stdio.printf("boot ok screen=%dx%d formFactor=%d\n", (i32)sw, (i32)sh, (i32)ff);
 
     UXWindow* win = new UXWindow();
     Canvas* canvas = new Canvas();
@@ -162,17 +162,17 @@ void testBody(void)
     UXCheckbox* check = new UXCheckbox();
     check.setTitle((u8*)"Enable");
     check.setAction(&ctl.onCheck);
-    win.open((u8*)"UXKit on Android", UXGeom.make((i16)80, (i16)80, (i16)220, (i16)175), canvas);
-    canvas.addSubview(button, UXGeom.make((i16)8, (i16)90, (i16)80, (i16)32));
-    canvas.addSubview(check, UXGeom.make((i16)100, (i16)90, (i16)110, (i16)32));
+    win.open((u8*)"UXKit on Android", UXGeom.make((i32)80, (i32)80, (i32)220, (i32)175), canvas);
+    canvas.addSubview(button, UXGeom.make((i32)8, (i32)90, (i32)80, (i32)32));
+    canvas.addSubview(check, UXGeom.make((i32)100, (i32)90, (i32)110, (i32)32));
     // a password field and a plain one: the native EditText must mask the first (and only it)
     UXTextField* pw = new UXTextField();
     pw.setSecure(true);
     pw.setText((u8*)"secret");
-    canvas.addSubview(pw, UXGeom.make((i16)8, (i16)130, (i16)100, (i16)28));
+    canvas.addSubview(pw, UXGeom.make((i32)8, (i32)130, (i32)100, (i32)28));
     UXTextField* plain = new UXTextField();
     plain.setText((u8*)"hello");
-    canvas.addSubview(plain, UXGeom.make((i16)112, (i16)130, (i16)100, (i16)28));
+    canvas.addSubview(plain, UXGeom.make((i32)112, (i32)130, (i32)100, (i32)28));
     win.displayAll(); // realizeTree overlays the REAL Button + CheckBox + EditTexts
     i32 pwMasked = ux_and_test_field_masked((i32)1, (i32)pw.index);
     i32 plainMasked = ux_and_test_field_masked((i32)1, (i32)plain.index);
@@ -181,14 +181,14 @@ void testBody(void)
 
     ux_and_render((i32)1);                        // the offscreen Bitmap walk
     i32 pCanvas = ux_and_pixel((i32)30, (i32)20); // inside the canvas box (10..60, 10..40)
-    Stdio.printf("window=%d pixel canvas(30,20)=%d\n", (i16)gDriver.liveNativeCount(), pCanvas);
+    Stdio.printf("window=%d pixel canvas(30,20)=%d\n", (i32)gDriver.liveNativeCount(), pCanvas);
 
     // The canvas click through the neutral path; the button through the
     // platform itself (performClick -> the bridge dex's OnClickListener).
     UXEvent* ev = new UXEvent();
     ev.kind = (u8)UXEventMouseDown;
-    ev.x = (i16)30;
-    ev.y = (i16)20;
+    ev.x = (i32)30;
+    ev.y = (i32)20;
     win.dispatchMouse(ev);
     ux_and_test_click((i32)1, (i32)button.index);
     // The value path: performClick on the REAL CheckBox toggles it natively,
@@ -198,7 +198,7 @@ void testBody(void)
 
     win.close();
     i32 after = gDriver.liveNativeCount();
-    Stdio.printf("native-after-close=%d\n", (i16)after);
+    Stdio.printf("native-after-close=%d\n", (i32)after);
 
     // THE DASH.  Same stroke call, same run, same phase, two subpaths — so the second row must repeat
     // the first pixel for pixel if the phase restarts at the move, and cannot if Skia carries it on.
@@ -213,7 +213,7 @@ void testBody(void)
             }
         }
     Stdio.printf("dash a(14)=%d a(22)=%d  rows differ at %d px\n",
-                 (i16)(dashOn ? (i32)1 : (i32)0), (i16)(dashOff ? (i32)1 : (i32)0), (i16)d);
+                 (i32)(dashOn ? (i32)1 : (i32)0), (i32)(dashOff ? (i32)1 : (i32)0), (i32)d);
     // The short run: [2,2] at width 6 must still alternate — a 4-px period over 30 px is about 15
     // flips, so ten is a floor a solid line (0) or a one-off artefact cannot reach.
     i32 flips = (i32)0;
@@ -227,7 +227,7 @@ void testBody(void)
             }
         last = cur;
         }
-    Stdio.printf("short run [2,2] at width 6: %d flips over 30 px\n", (i16)flips);
+    Stdio.printf("short run [2,2] at width 6: %d flips over 30 px\n", (i32)flips);
     bool dashOk = dashOn && !dashOff && d == (i32)0 && flips >= (i32)10;
 
     // THE TEXT METRICS: the measure at a numeric weight, and the face's ascent — the number a caller
@@ -236,7 +236,7 @@ void testBody(void)
     i32 mw400 = gDriver.textWidthWeight((u8*)"Hamburgefonstiv", (u8*)"", (i32)24, (i32)UXWEIGHT_NORMAL, false);
     i32 mw600 = gDriver.textWidthWeight((u8*)"Hamburgefonstiv", (u8*)"", (i32)24, (i32)UXWEIGHT_SEMIBOLD, false);
     i32 asc = gDriver.textAscent((u8*)"", (i32)24, (i32)UXWEIGHT_NORMAL, false);
-    Stdio.printf("metrics width400=%d width600=%d ascent=%d\n", (i16)mw400, (i16)mw600, (i16)asc);
+    Stdio.printf("metrics width400=%d width600=%d ascent=%d\n", (i32)mw400, (i32)mw600, (i32)asc);
     // ...and the ascent is checked against pixels, not asserted: the METRIC_Y row is cap-height glyphs
     // with no descender, so the last inked row is the baseline the metric names.  This is what a caller
     // converting a canvas baseline into this seam's top-of-line y has to be able to trust.
@@ -257,7 +257,7 @@ void testBody(void)
             }
         }
     Stdio.printf("ascent row ink y=%d..%d, baseline from the metric=%d\n",
-                 (i16)firstInk, (i16)lastInk, (i16)(METRIC_Y + asc));
+                 (i32)firstInk, (i32)lastInk, (i32)(METRIC_Y + asc));
     bool metricsOk = mw400 > (i32)0 && mw600 >= mw400 && asc > (i32)8 && asc < (i32)40
                      && firstInk >= METRIC_Y && lastInk >= METRIC_Y + asc - (i32)2
                      && lastInk <= METRIC_Y + asc - (i32)1;

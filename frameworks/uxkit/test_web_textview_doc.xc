@@ -76,12 +76,12 @@ void main(void)
     gApp = app;
     gTheApp = app;
     UXWindow* win = new UXWindow();
-    win.open((u8*)"Doc", UXGeom.make((i16)0, (i16)0, (i16)300, (i16)300), new UXView());
+    win.open((u8*)"Doc", UXGeom.make((i32)0, (i32)0, (i32)300, (i32)300), new UXView());
     app.addWindow(win);
     UXTextView* tv = new UXTextView();
     Steps* steps = new Steps();
     tv.delegate = steps;
-    win.contentView.addSubview(tv, UXGeom.make((i16)10, (i16)10, (i16)280, (i16)200));
+    win.contentView.addSubview(tv, UXGeom.make((i32)10, (i32)10, (i32)280, (i32)200));
     tv.setText(String.withCString((u8*)"One line."));
     win.tree.finalise();
     win.displayAll();
@@ -94,11 +94,11 @@ void main(void)
     ck(h3 > h1 * (i32)2 && h3 < h1 * (i32)4, "three lines take about three times as much");
     tv.setText(String.withCString((u8*)"A long sentence that wraps once the view is narrow enough to need more than one line for it."));
     i32 wide = tv.contentHeight();
-    tv.setFrame(UXGeom.make((i16)10, (i16)10, (i16)100, (i16)200)); // no display: the page has not had the new frame
+    tv.setFrame(UXGeom.make((i32)10, (i32)10, (i32)100, (i32)200)); // no display: the page has not had the new frame
     i32 narrow = tv.contentHeight(); // straight away, at the frame's new width
     Stdio.printf("  (wrapped: wide %d, narrow %d)\n", wide, narrow);
     ck(narrow > wide, "narrower, the text wraps to more lines and grows taller, at once");
-    tv.setFrame(UXGeom.make((i16)10, (i16)10, (i16)280, (i16)200));
+    tv.setFrame(UXGeom.make((i32)10, (i32)10, (i32)280, (i32)200));
     win.displayAll();
     tv.setText(String.withCString((u8*)"Read me."));
     tv.setEditable(false);

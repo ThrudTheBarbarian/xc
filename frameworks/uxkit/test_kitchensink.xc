@@ -33,8 +33,8 @@ class Form : Object<UXApplicationDelegate>
         UXRect r = vw.absoluteFrame();
         UXEvent* e = new UXEvent();
         e.kind = (u8)UXEventMouseDown;
-        e.x = (i16)(r.x + r.w / (i16)2);
-        e.y = (i16)(r.y + r.h / (i16)2);
+        e.x = (i32)(r.x + r.w / (i32)2);
+        e.y = (i32)(r.y + r.h / (i32)2);
         win.dispatchMouse(e);
         }
     void type(u16 k)
@@ -64,13 +64,13 @@ class Form : Object<UXApplicationDelegate>
 
         win = new UXWindow();
         a.addWindow(win);
-        win.open("Sign up", UXGeom.make((i16)4, (i16)4, (i16)260, (i16)220), content);
-        content.addSubview(label, UXGeom.make((i16)10, (i16)12, (i16)44, (i16)16));
-        content.addSubview(name, UXGeom.make((i16)56, (i16)10, (i16)150, (i16)20));
-        content.addSubview(subscribe, UXGeom.make((i16)10, (i16)40, (i16)140, (i16)16));
-        content.addSubview(email, UXGeom.make((i16)10, (i16)64, (i16)90, (i16)16));
-        content.addSubview(sms, UXGeom.make((i16)10, (i16)84, (i16)90, (i16)16));
-        content.addSubview(submit, UXGeom.make((i16)10, (i16)110, (i16)64, (i16)20));
+        win.open("Sign up", UXGeom.make((i32)4, (i32)4, (i32)260, (i32)220), content);
+        content.addSubview(label, UXGeom.make((i32)10, (i32)12, (i32)44, (i32)16));
+        content.addSubview(name, UXGeom.make((i32)56, (i32)10, (i32)150, (i32)20));
+        content.addSubview(subscribe, UXGeom.make((i32)10, (i32)40, (i32)140, (i32)16));
+        content.addSubview(email, UXGeom.make((i32)10, (i32)64, (i32)90, (i32)16));
+        content.addSubview(sms, UXGeom.make((i32)10, (i32)84, (i32)90, (i32)16));
+        content.addSubview(submit, UXGeom.make((i32)10, (i32)110, (i32)64, (i32)20));
         via.add(email);
         via.add(sms);
         win.tree.finalise();

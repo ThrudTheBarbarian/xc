@@ -16,7 +16,7 @@ field knows nothing else about them, and its query comes back in the app's ids.
 
 ```c
 UXSearchField* find = new UXSearchField();
-content.addSubview(find, UXGeom.make((i16)10, (i16)10, (i16)420, (i16)UX_SEARCH_H));
+content.addSubview(find, UXGeom.make((i32)10, (i32)10, (i32)420, (i32)UX_SEARCH_H));
 find.addScope((u8*)"from", (u8*)"From");
 find.addScope((u8*)"subject", (u8*)"Subject");
 find.setPlaceholder((u8*)"Search");

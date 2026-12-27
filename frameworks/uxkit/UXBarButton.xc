@@ -58,12 +58,12 @@ class UXBarButton : Object
             {
             return;
             }
-        UXRect r = UXGeom.make((i16)(x + (i32)1), (i16)2, (i16)(w - (i32)2), (i16)(h - (i32)4));
+        UXRect r = UXGeom.make((i32)(x + (i32)1), (i32)2, (i32)(w - (i32)2), (i32)(h - (i32)4));
         UXBarButton.fill(g, r, on || pressed ? UXBarButton.downColor() : UXBarButton.hoverColor());
         }
     // The hairline between two groups, at x, in a bar h high.
     static void drawDivider(UXGraphics* g, i32 x, i32 h)
         {
-        UXBarButton.fill(g, UXGeom.make((i16)x, (i16)4, (i16)1, (i16)(h - (i32)8)), UXBarButton.lineColor());
+        UXBarButton.fill(g, UXGeom.make((i32)x, (i32)4, (i32)1, (i32)(h - (i32)8)), UXBarButton.lineColor());
         }
     }

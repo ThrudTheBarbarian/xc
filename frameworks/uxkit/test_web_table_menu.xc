@@ -72,12 +72,12 @@ void main(void)
     gSrc = new Src();
     UXView* content = new UXView();
     UXWindow* win = new UXWindow();
-    win.open((u8*)"Inbox", UXGeom.make((i16)0, (i16)0, (i16)320, (i16)200), content);
+    win.open((u8*)"Inbox", UXGeom.make((i32)0, (i32)0, (i32)320, (i32)200), content);
     app.addWindow(win);
     UXTableView* tv = new UXTableView();
     gTable = tv;
-    content.addSubview(tv, UXGeom.make((i16)10, (i16)10, (i16)300, (i16)180));
-    tv.addColumn((u8*)"", (i16)280);
+    content.addSubview(tv, UXGeom.make((i32)10, (i32)10, (i32)300, (i32)180));
+    tv.addColumn((u8*)"", (i32)280);
     tv.setShowsHeader(false);
     tv.setDataSource(gSrc);
     tv.reloadData();
@@ -88,8 +88,8 @@ void main(void)
     UXEvent* rc = new UXEvent();
     rc.kind = (u8)UXEventRightMouseDown;
     rc.buttons = (u16)UX_BUTTON_RIGHT;
-    rc.x = (i16)((i32)ab.x + (i32)20);
-    rc.y = (i16)((i32)ab.y + tv.rowTop((i32)1) + tv.rowHeightAt((i32)1) / (i32)2);
+    rc.x = (i32)((i32)ab.x + (i32)20);
+    rc.y = (i32)((i32)ab.y + tv.rowTop((i32)1) + tv.rowHeightAt((i32)1) / (i32)2);
     win.dispatchRightMouse(rc);
     i32 token = ux_test_popup((i32)-1);
     if (token == (i32)-100)
@@ -114,7 +114,7 @@ void main(void)
     ck(gMute == (i32)1, "...and a second report of it fires nothing", gMute);
     // a row with no menu hands the page nothing
     i32 before = ux_test_popup((i32)-1);
-    rc.y = (i16)((i32)ab.y + tv.rowTop((i32)2) + tv.rowHeightAt((i32)2) / (i32)2);
+    rc.y = (i32)((i32)ab.y + tv.rowTop((i32)2) + tv.rowHeightAt((i32)2) / (i32)2);
     win.dispatchRightMouse(rc);
     ck(ux_test_popup((i32)-1) == before, "a row with none hands the page no menu", ux_test_popup((i32)-1));
     // the keyboard: the selected row's

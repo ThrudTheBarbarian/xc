@@ -208,10 +208,10 @@ void main(void)
     UXParts.add((UXPartKind*)new SelFormKind());
     UXView* content = new UXView();
     UXWindow* win = new UXWindow();
-    win.open((u8*)"Doc", UXGeom.make((i16)0, (i16)0, (i16)500, (i16)500), content);
+    win.open((u8*)"Doc", UXGeom.make((i32)0, (i32)0, (i32)500, (i32)500), content);
     app.addWindow(win);
     UXDocView* dv = new UXDocView();
-    content.addSubview(dv, UXGeom.make((i16)10, (i16)10, (i16)480, (i16)100));
+    content.addSubview(dv, UXGeom.make((i32)10, (i32)10, (i32)480, (i32)100));
     dv.setDoc(UXDoc.fromHTML((u8*)"<p>Hi Bob,</p><img src=\"cid:n1.pic@x\" width=\"300\" height=\"120\" alt=\"Note\" data-e3-part=\"cid:n1@x\" data-e3-type=\"application/vnd.e3.note\"><p>Alice</p>",
                              (UXHTMLViewDelegate*)new Store()), true);
     win.tree.finalise();

@@ -63,7 +63,7 @@ class MapView : UXGLView
     void drawRect(UXGraphics* g, UXRect dirty)
         {
         painted = painted + 1;
-        g.fillRect(UXGeom.make((i16)0, (i16)0, (i16)200, (i16)120), (i32)5);
+        g.fillRect(UXGeom.make((i32)0, (i32)0, (i32)200, (i32)120), (i32)5);
         }
     }
 
@@ -193,13 +193,13 @@ class MapView : UXGLView
 
         UXView* canvas = new UXView();
         win = new UXWindow();
-        win.open((u8*)"UXKit GL seam", UXGeom.make((i16)160, (i16)160, (i16)340, (i16)260), canvas);
+        win.open((u8*)"UXKit GL seam", UXGeom.make((i32)160, (i32)160, (i32)340, (i32)260), canvas);
 
         map = new MapView();
-        canvas.addSubview(map, UXGeom.make((i16)20, (i16)20, (i16)300, (i16)180));
+        canvas.addSubview(map, UXGeom.make((i32)20, (i32)20, (i32)300, (i32)180));
         overlay = new UXLabel();
         overlay.setText((u8*)"2D over the map");
-        canvas.addSubview(overlay, UXGeom.make((i16)28, (i16)200, (i16)284, (i16)18));
+        canvas.addSubview(overlay, UXGeom.make((i32)28, (i32)200, (i32)284, (i32)18));
 
         win.displayAll();
         if (headless)

@@ -38,7 +38,7 @@ index, without a search.
 
 ### The tree is flat, and links are relative
 
-Parent/child/sibling links are `i16` indices **relative to the root**, not
+Parent/child/sibling links are `i32` indices **relative to the root**, not
 pointers. `addSubview` and `removeFromSuperview` only relink a flat array, as
 the classic AES `objc_add` / `objc_delete` / `objc_order` do.
 

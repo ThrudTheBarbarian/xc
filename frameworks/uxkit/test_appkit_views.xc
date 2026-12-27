@@ -41,25 +41,25 @@ void main(void)
     UXView* content = new UXView();
     UXWindow* win = new UXWindow();
     ck((u8*)"setPrivate before the window opens: the platform will do it", win.setPrivate(true));
-    win.open((u8*)"views", UXGeom.make((i16)80, (i16)80, (i16)360, (i16)240), content);
+    win.open((u8*)"views", UXGeom.make((i32)80, (i32)80, (i32)360, (i32)240), content);
     UXButton* quiet = new UXButton();
     quiet.setTitle((u8*)"Not now");
     quiet.setQuiet(true);
-    content.addSubview(quiet, UXGeom.make((i16)20, (i16)20, (i16)120, (i16)28));
+    content.addSubview(quiet, UXGeom.make((i32)20, (i32)20, (i32)120, (i32)28));
     UXButton* plain = new UXButton();
     plain.setTitle((u8*)"Go on");
-    content.addSubview(plain, UXGeom.make((i16)160, (i16)20, (i16)120, (i16)28));
+    content.addSubview(plain, UXGeom.make((i32)160, (i32)20, (i32)120, (i32)28));
     UXView* panel = new UXView();
-    content.addSubview(panel, UXGeom.make((i16)20, (i16)80, (i16)100, (i16)40));
+    content.addSubview(panel, UXGeom.make((i32)20, (i32)80, (i32)100, (i32)40));
     win.tree.setClipsOf(panel.index, true);
     UXButton* cut = new UXButton();
     cut.setTitle((u8*)"Half");
     Presses* presses = new Presses();
     cut.setAction(&presses.onCut);
-    panel.addSubview(cut, UXGeom.make((i16)50, (i16)6, (i16)100, (i16)28));
+    panel.addSubview(cut, UXGeom.make((i32)50, (i32)6, (i32)100, (i32)28));
     UXButton* whole = new UXButton();
     whole.setTitle((u8*)"In");
-    panel.addSubview(whole, UXGeom.make((i16)4, (i16)6, (i16)40, (i16)28));
+    panel.addSubview(whole, UXGeom.make((i32)4, (i32)6, (i32)40, (i32)28));
     win.tree.finalise();
     win.displayAll();
 
@@ -86,8 +86,8 @@ void main(void)
     ck((u8*)"a press on its part cut away does not reach it", ux_ak_test_hit(h, (i32)150, (i32)100) != (i32)cut.index);
     UXEvent* pe = new UXEvent();
     pe.kind = (u8)UXEventMouseDown;
-    pe.x = (i16)150;
-    pe.y = (i16)100;
+    pe.x = (i32)150;
+    pe.y = (i32)100;
     win.dispatchMouse(pe); // ...and what the drawn content does with it: the toolkit's hit test too
     ck((u8*)"...nor does the toolkit give it to the button", presses.cut == (i32)0);
     ux_ak_test_control_clip(h, (i32)whole.index, &x, &y, &w, &hh);

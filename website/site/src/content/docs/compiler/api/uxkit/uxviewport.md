@@ -92,8 +92,8 @@ pass requests this once and skips every object that does not intersect it, so
 the canvas stays responsive at 25% and does not redraw a thousand off-screen
 shapes.
 
-:::caution[The result is a `UXRect`, so its fields are `i16`]
-`visibleDocRect` builds its rectangle with `i16` fields. At very low zoom over a
+:::caution[The result is a `UXRect`, so its fields are `i32`]
+`visibleDocRect` builds its rectangle with `i32` fields. At very low zoom over a
 large document the visible width can exceed 32767 and wrap.
 
 The mapping functions use `i32` throughout and are unaffected: `screenToDocX`

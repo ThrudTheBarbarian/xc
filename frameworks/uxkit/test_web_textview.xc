@@ -194,19 +194,19 @@ void main(void)
     gTheApp = app;
     UXWindow* win = new UXWindow();
     gWebWin = win;
-    win.open((u8*)"Text", UXGeom.make((i16)0, (i16)0, (i16)300, (i16)260), new UXView());
+    win.open((u8*)"Text", UXGeom.make((i32)0, (i32)0, (i32)300, (i32)260), new UXView());
     app.addWindow(win);
     UXTextView* tv = new UXTextView();
     Steps* steps = new Steps();
     tv.delegate = steps;
     steps.first = tv;
-    win.contentView.addSubview(tv, UXGeom.make((i16)10, (i16)10, (i16)280, (i16)140));
+    win.contentView.addSubview(tv, UXGeom.make((i32)10, (i32)10, (i32)280, (i32)140));
     AttributedString* as = AttributedString.withString(String.withCString((u8*)"hello world"));
     UXTextStyle.setBold(as, true, (i32)6, (i32)5);
     tv.setAttributedText(as);
     // a sensitive one beside it (the page checks it takes no spellcheck, correction or suggestions)
     UXTextView* words = new UXTextView();
-    win.contentView.addSubview(words, UXGeom.make((i16)10, (i16)160, (i16)280, (i16)80));
+    win.contentView.addSubview(words, UXGeom.make((i32)10, (i32)160, (i32)280, (i32)80));
     words.setSensitive(true);
     words.setPlaceholder((u8*)"Add a note"); // the page checks it shows while the view is empty
     words.delegate = steps;

@@ -52,10 +52,10 @@ void main(void)
     gApp = app;
     UXView* root = new UXView();
     UXWindow* win = new UXWindow();
-    win.open((u8*)"Setup", UXGeom.make((i16)60, (i16)80, (i16)400, (i16)300), root);
+    win.open((u8*)"Setup", UXGeom.make((i32)60, (i32)80, (i32)400, (i32)300), root);
     app.addWindow(win);
     UXView* corner = new UXView();
-    root.addSubview(corner, UXGeom.make((i16)360, (i16)260, (i16)30, (i16)30));
+    root.addSubview(corner, UXGeom.make((i32)360, (i32)260, (i32)30, (i32)30));
     corner.setAutoresizeMask((i32)UX_ANCHOR_RIGHT | (i32)UX_ANCHOR_BOTTOM);
     win.displayAll();
     ck(win.setFrame((i32)120, (i32)100, (i32)700, (i32)500), "setFrame is taken");

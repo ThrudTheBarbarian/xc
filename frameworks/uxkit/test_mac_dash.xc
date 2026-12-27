@@ -50,28 +50,28 @@ class DashBoard : UXView
         // TWO subpaths in ONE call: the phase is the seam's to restart, not the caller's to fake by
         // splitting the path up.
         UXShapePath* two = new UXShapePath();
-        two.moveTo((i16)DASH_X0, (i16)DASH_Y0);
-        two.lineTo((i16)DASH_X1, (i16)DASH_Y0);
-        two.moveTo((i16)DASH_X0, (i16)DASH_Y1);
-        two.lineTo((i16)DASH_X1, (i16)DASH_Y1);
+        two.moveTo((i32)DASH_X0, (i32)DASH_Y0);
+        two.lineTo((i32)DASH_X1, (i32)DASH_Y0);
+        two.moveTo((i32)DASH_X0, (i32)DASH_Y1);
+        two.lineTo((i32)DASH_X1, (i32)DASH_Y1);
         two.setDash(&pat[0], (i32)2, (i32)0);
-        UXPainter.strokePath(g, two, (i16)6, UXPainter.rgb((i32)0, (i32)0, (i32)0));
+        UXPainter.strokePath(g, two, (i32)6, UXPainter.rgb((i32)0, (i32)0, (i32)0));
         // The same run at a phase of -4: the whole rhythm must shift by four pixels, which is what the
         // client's crawl does every frame.
         UXShapePath* ph = new UXShapePath();
-        ph.moveTo((i16)DASH_X0, (i16)DASH_YP);
-        ph.lineTo((i16)DASH_X1, (i16)DASH_YP);
+        ph.moveTo((i32)DASH_X0, (i32)DASH_YP);
+        ph.lineTo((i32)DASH_X1, (i32)DASH_YP);
         ph.setDash(&pat[0], (i32)2, (i32)-4);
-        UXPainter.strokePath(g, ph, (i16)6, UXPainter.rgb((i32)0, (i32)0, (i32)0));
+        UXPainter.strokePath(g, ph, (i32)6, UXPainter.rgb((i32)0, (i32)0, (i32)0));
         // A run shorter than the stroke is wide.
         i32 tiny[2];
         tiny[0] = (i32)2;
         tiny[1] = (i32)2;
         UXShapePath* fine = new UXShapePath();
-        fine.moveTo((i16)DASH_X0, (i16)DASH_YF);
-        fine.lineTo((i16)DASH_X1, (i16)DASH_YF);
+        fine.moveTo((i32)DASH_X0, (i32)DASH_YF);
+        fine.lineTo((i32)DASH_X1, (i32)DASH_YF);
         fine.setDash(&tiny[0], (i32)2, (i32)0);
-        UXPainter.strokePath(g, fine, (i16)6, UXPainter.rgb((i32)0, (i32)0, (i32)0));
+        UXPainter.strokePath(g, fine, (i32)6, UXPainter.rgb((i32)0, (i32)0, (i32)0));
         }
     }
 
@@ -172,7 +172,7 @@ void main(void)
         }
     UXWindow* win = new UXWindow();
     DashBoard* board = new DashBoard();
-    win.open((u8*)"Dash", UXGeom.make((i16)80, (i16)80, (i16)240, (i16)160), board);
+    win.open((u8*)"Dash", UXGeom.make((i32)80, (i32)80, (i32)240, (i32)160), board);
     win.displayAll();
     ux_ak_dump_ppm((u8*)"/tmp/ux_dash_check.ppm"); // a frame to look at, not just numbers
 
@@ -206,6 +206,6 @@ void main(void)
         }
     else
         {
-        Stdio.printf("FAIL: %d check(s)\n", (i16)gFails);
+        Stdio.printf("FAIL: %d check(s)\n", (i32)gFails);
         }
     }

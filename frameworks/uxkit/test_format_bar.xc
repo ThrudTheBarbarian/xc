@@ -158,7 +158,7 @@ void main(void)
     tv.setColor((i32)$D0021B);
     tv.setHighlight((i32)$FFF176);
     UXTextStyle* bs = tv.selectionStyle();
-    ck(bs.font != (String*)0 && bs.font.equals(String.withCString((u8*)"Georgia")) && bs.size == (i16)18 && bs.color == (i32)$D0021B &&
+    ck(bs.font != (String*)0 && bs.font.equals(String.withCString((u8*)"Georgia")) && bs.size == (i32)18 && bs.color == (i32)$D0021B &&
        bs.background == (i32)$FFF176, "font family, size, colour and highlight over the selection");
     ck(UXTextStyle.at(tv.attributedText(), (i32)10).font == (String*)0, "...on those bytes only");
     hh = tv.htmlText();
@@ -185,7 +185,7 @@ void main(void)
     UXTextStyle* r1 = UXTextStyle.at(rm, (i32)12);
     UXTextStyle* r2 = UXTextStyle.at(rm, (i32)8);
     ck(rt.text().equals(tv.text()) && r0.heading == (i32)2 && !r0.bold, "HTML in: the heading again (not bold of its own)");
-    ck(r1.font != (String*)0 && r1.font.equals(String.withCString((u8*)"Georgia")) && r1.size == (i16)18 && r1.color == (i32)$D0021B &&
+    ck(r1.font != (String*)0 && r1.font.equals(String.withCString((u8*)"Georgia")) && r1.size == (i32)18 && r1.color == (i32)$D0021B &&
        r1.background == (i32)$FFF176, "...the family, size, colour and highlight");
     ck(r2.alignment == (i32)UX_ALIGN_JUSTIFY && r2.indent == (i32)1 && r2.quote == (i32)0 &&
        UXTextStyle.at(rm, (i32)28).alignment == (i32)UX_ALIGN_CENTER, "...the alignments and the indent");
@@ -266,7 +266,7 @@ void main(void)
     bar.perform((i32)UX_FMT_CMD_INDENT_MORE);
     bar.chooseHeading((i32)1);
     UXTextStyle* ps = tv.selectionStyle();
-    ck(ps.font != (String*)0 && ps.font.equals(String.withCString((u8*)"Courier New")) && ps.size == (i16)24 && ps.color == (i32)$1565C0 &&
+    ck(ps.font != (String*)0 && ps.font.equals(String.withCString((u8*)"Courier New")) && ps.size == (i32)24 && ps.color == (i32)$1565C0 &&
        ps.background == (i32)$C5E1A5, "the bar's font, size, colour and highlight: on the selection");
     ck(tv.alignmentOfSelection() == (i32)UX_ALIGN_CENTER && tv.indentLevel() == (i32)2 && tv.headingLevel() == (i32)1 &&
        bar.isOn((i32)UX_FMT_CMD_ALIGN_CENTER) && bar.popupFor((i32)UX_FMT_CMD_HEADING).selectedTag() == (i32)1 &&

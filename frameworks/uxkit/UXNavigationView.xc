@@ -67,7 +67,7 @@ class UXNavigationView : UXView
         while ((i32)panes.count() < paneCount)
             {
             UXView* p = new UXView();
-            self.addSubview(p, UXGeom.make((i16)0, (i16)0, (i16)1, (i16)1));
+            self.addSubview(p, UXGeom.make((i32)0, (i32)0, (i32)1, (i32)1));
             panes.add(p);
             }
         }
@@ -90,7 +90,7 @@ class UXNavigationView : UXView
         for (i32 i = (i32)0; i < (i32)panes.count(); i = i + (i32)1)
             {
             UXView* p = (UXView* ?)panes.get((u32)i);
-            owner.setFrameOf(p.index, UXGeom.make((i16)(i * w), (i16)0, (i16)w, f.h));
+            owner.setFrameOf(p.index, UXGeom.make((i32)(i * w), (i32)0, (i32)w, f.h));
             }
         }
     void resizeSubviews(i32 oldW, i32 oldH, i32 newW, i32 newH)

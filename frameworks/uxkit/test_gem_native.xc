@@ -46,7 +46,7 @@ i32 d(i32 n)
     }
 UXRect r(i32 x, i32 y, i32 w, i32 h)
     {
-    return UXGeom.make((i16)d(x), (i16)d(y), (i16)d(w), (i16)d(h));
+    return UXGeom.make((i32)d(x), (i32)d(y), (i32)d(w), (i32)d(h));
     }
 
 // each control counts its drawRect: GEM drawing it means the toolkit never does
@@ -136,14 +136,14 @@ void press(i32 x, i32 y)
     gInputReplay = true;
     UXEvent* e = new UXEvent();
     e.kind = (u8)UXEventMouseDown;
-    e.x = (i16)x;
-    e.y = (i16)y;
+    e.x = (i32)x;
+    e.y = (i32)y;
     e.handle = gWin.handle;
     gWin.dispatchMouse(e);
     UXEvent* u = new UXEvent();
     u.kind = (u8)UXEventMouseUp;
-    u.x = (i16)x;
-    u.y = (i16)y;
+    u.x = (i32)x;
+    u.y = (i32)y;
     u.handle = gWin.handle;
     gWin.dispatchMouseUp(u);
     gInputReplay = false;
@@ -153,7 +153,7 @@ void checks(void)
     {
     Back* back = new Back();
     gWin = new UXWindow();
-    gWin.open((u8*)"native", UXGeom.make((i16)40, (i16)40, (i16)d((i32)360), (i16)d((i32)220)), back);
+    gWin.open((u8*)"native", UXGeom.make((i32)40, (i32)40, (i32)d((i32)360), (i32)d((i32)220)), back);
     gApp.addWindow(gWin);
     Check* cb = new Check();
     cb.setTitle((u8*)"Wrap");
@@ -247,7 +247,7 @@ void checks(void)
     ck((u8*)"the scroll view's bar is a G_SCROLL", typeOf(bar) == (i32)G_SCROLL);
     UXRect bf = bar.absoluteFrame();
     i32 t0 = bar.thumbY();
-    sv.scrollTo((i16)(sv.maxScroll() / (i32)2));
+    sv.scrollTo((i32)(sv.maxScroll() / (i32)2));
     UXImage* g = shot();
     i32 t1 = bar.thumbY();
     i32 th = bar.thumbH();

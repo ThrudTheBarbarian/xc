@@ -51,7 +51,7 @@ void main(void)
     app.setDriver((UXViewDriver*)d);
     gApp = app;
     UXWindow* w = new UXWindow();
-    w.open((u8*)"Clipboard", UXGeom.make((i16)0, (i16)0, (i16)340, (i16)180), new UXView());
+    w.open((u8*)"Clipboard", UXGeom.make((i32)0, (i32)0, (i32)340, (i32)180), new UXView());
     app.addWindow(w);
 
     UXTextView* src = new UXTextView();

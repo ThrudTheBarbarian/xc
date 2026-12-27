@@ -70,8 +70,8 @@ void mouse(u8 kind, i32 x, i32 y)
     UXRect a = gTv.absoluteFrame();
     gEv.init();
     gEv.kind = kind;
-    gEv.x = (i16)((i32)a.x + x);
-    gEv.y = (i16)((i32)a.y + y);
+    gEv.x = (i32)((i32)a.x + x);
+    gEv.y = (i32)((i32)a.y + y);
     if (kind == (u8)UXEventMouseDown)
         {
         gTv.mouseDown(gEv);
@@ -96,11 +96,11 @@ void main(void)
     gApp = new UXApplication();
     gEv = new UXEvent();
     UXWindow* win = new UXWindow();
-    win.open((u8*)"Drawn", UXGeom.make((i16)0, (i16)0, (i16)300, (i16)160), new UXView());
+    win.open((u8*)"Drawn", UXGeom.make((i32)0, (i32)0, (i32)300, (i32)160), new UXView());
     gApp.addWindow(win);
     gTv = new UXTextView();
     UXTextView* tv = gTv;
-    win.contentView.addSubview(tv, UXGeom.make((i16)10, (i16)10, (i16)280, (i16)140));
+    win.contentView.addSubview(tv, UXGeom.make((i32)10, (i32)10, (i32)280, (i32)140));
     win.tree.finalise();
     win.displayAll();
     ck(!tv.isNative(), "no editor on this backend: the view edits");

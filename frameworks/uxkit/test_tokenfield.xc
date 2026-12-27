@@ -160,8 +160,8 @@ void winPress(UXWindow* w, UXTokenField* f, i32 k)
     UXEvent* e = new UXEvent();
     e.kind = (u8)UXEventMouseDown;
     e.handle = w.handle;
-    e.x = (i16)((i32)a.x + (i32)it.x + (i32)10);
-    e.y = (i16)((i32)a.y + (i32)it.y + (i32)8);
+    e.x = (i32)((i32)a.x + (i32)it.x + (i32)10);
+    e.y = (i32)((i32)a.y + (i32)it.y + (i32)8);
     w.dispatchMouse(e);
     }
 void winRightPress(UXWindow* w, UXTokenField* f, i32 k)
@@ -171,8 +171,8 @@ void winRightPress(UXWindow* w, UXTokenField* f, i32 k)
     UXEvent* e = new UXEvent();
     e.kind = (u8)UXEventRightMouseDown;
     e.handle = w.handle;
-    e.x = (i16)((i32)a.x + (i32)it.x + (i32)10);
-    e.y = (i16)((i32)a.y + (i32)it.y + (i32)8);
+    e.x = (i32)((i32)a.x + (i32)it.x + (i32)10);
+    e.y = (i32)((i32)a.y + (i32)it.y + (i32)8);
     w.dispatchRightMouse(e);
     }
 void winKey(UXWindow* w, u16 key, u16 mods)
@@ -193,8 +193,8 @@ void press(UXTokenField* f, i32 x, i32 y)
     {
     UXRect a = f.chips.absoluteFrame();
     UXEvent* e = new UXEvent();
-    e.x = (i16)((i32)a.x + x);
-    e.y = (i16)((i32)a.y + y);
+    e.x = (i32)((i32)a.x + x);
+    e.y = (i32)((i32)a.y + y);
     f.chips.mouseDown(e);
     }
 
@@ -212,10 +212,10 @@ void main(void)
     Contacts* c = new Contacts();
     UXView* content = new UXView();
     UXWindow* win = new UXWindow();
-    win.open((u8*)"Compose", UXGeom.make((i16)0, (i16)0, (i16)420, (i16)240), content);
+    win.open((u8*)"Compose", UXGeom.make((i32)0, (i32)0, (i32)420, (i32)240), content);
     app.addWindow(win);
     UXTokenField* to = new UXTokenField();
-    content.addSubview(to, UXGeom.make((i16)10, (i16)10, (i16)300, (i16)80));
+    content.addSubview(to, UXGeom.make((i32)10, (i32)10, (i32)300, (i32)80));
     to.setDelegate(c);
     to.setPlaceholder((u8*)"To");
     win.tree.finalise();
@@ -244,8 +244,8 @@ void main(void)
     type(to, (u8*)"b");
     UXRect la = to.list.absoluteFrame();
     UXEvent* e = new UXEvent();
-    e.x = (i16)((i32)la.x + (i32)20);
-    e.y = (i16)((i32)la.y + (i32)UX_TOKEN_ROW / (i32)2);
+    e.x = (i32)((i32)la.x + (i32)20);
+    e.y = (i32)((i32)la.y + (i32)UX_TOKEN_ROW / (i32)2);
     to.list.mouseDown(e);
     ck(to.tokenCount() == (i32)4 && same(to.tokenAt((i32)3), (u8*)"bob@example.com"), "a press on a completion takes it",
        to.tokenCount());
@@ -275,7 +275,7 @@ void main(void)
        "its x removes it", to.tokenCount());
     to.removeAllTokens();
     to.addToken((u8*)"dave@example.net");
-    ck(to.tokenCount() == (i32)1 && to.textField().frame().y == (i16)2, "the app sets the tokens; the field back on line one",
+    ck(to.tokenCount() == (i32)1 && to.textField().frame().y == (i32)2, "the app sets the tokens; the field back on line one",
        to.tokenCount());
     to.addToken((u8*)"carol@example.org");
     win.displayAll();
@@ -363,11 +363,11 @@ void main(void)
     // an app's own traffic light: the room and the drawing are the subclass's
     Lit* lit = new Lit();
     UXTokenField* plainLit = new UXTokenField();
-    content.addSubview(plainLit, UXGeom.make((i16)10, (i16)150, (i16)300, (i16)30));
+    content.addSubview(plainLit, UXGeom.make((i32)10, (i32)150, (i32)300, (i32)30));
     plainLit.setDelegate(lit);
     plainLit.addToken((u8*)"dave@example.com");
     BigLight* big = new BigLight();
-    content.addSubview(big, UXGeom.make((i16)10, (i16)190, (i16)300, (i16)30));
+    content.addSubview(big, UXGeom.make((i32)10, (i32)190, (i32)300, (i32)30));
     big.setDelegate(lit);
     big.addToken((u8*)"dave@example.com");
     win.displayAll();

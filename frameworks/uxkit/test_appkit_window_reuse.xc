@@ -50,27 +50,27 @@ void main(void)
     // the first window: a text view, then a button
     UXView* c1 = new UXView();
     UXWindow* w1 = new UXWindow();
-    w1.open((u8*)"First", UXGeom.make((i16)40, (i16)40, (i16)400, (i16)300), c1);
+    w1.open((u8*)"First", UXGeom.make((i32)40, (i32)40, (i32)400, (i32)300), c1);
     app.addWindow(w1);
     UXTextView* tv = new UXTextView();
-    c1.addSubview(tv, UXGeom.make((i16)20, (i16)20, (i16)360, (i16)200));
+    c1.addSubview(tv, UXGeom.make((i32)20, (i32)20, (i32)360, (i32)200));
     UXButton* b1 = new UXButton();
     b1.setTitle((u8*)"Old");
-    c1.addSubview(b1, UXGeom.make((i16)20, (i16)240, (i16)120, (i16)28));
+    c1.addSubview(b1, UXGeom.make((i32)20, (i32)240, (i32)120, (i32)28));
     w1.displayAll();
     i32 h1 = w1.handle;
     app.closeWindow(w1);
     // the second, in its place: a label, then a button, at the same nodes
     UXView* c2 = new UXView();
     UXWindow* w2 = new UXWindow();
-    w2.open((u8*)"Second", UXGeom.make((i16)60, (i16)60, (i16)400, (i16)300), c2);
+    w2.open((u8*)"Second", UXGeom.make((i32)60, (i32)60, (i32)400, (i32)300), c2);
     app.addWindow(w2);
     UXLabel* name = new UXLabel();
     name.setText((u8*)"Bob");
-    c2.addSubview(name, UXGeom.make((i16)20, (i16)20, (i16)200, (i16)24));
+    c2.addSubview(name, UXGeom.make((i32)20, (i32)20, (i32)200, (i32)24));
     UXButton* b2 = new UXButton();
     b2.setTitle((u8*)"Scan their code");
-    c2.addSubview(b2, UXGeom.make((i16)20, (i16)60, (i16)200, (i16)28));
+    c2.addSubview(b2, UXGeom.make((i32)20, (i32)60, (i32)200, (i32)28));
     w2.displayAll();
     i32 h2 = w2.handle;
     Stdio.printf("  (handles: first %d, second %d; nodes: text view %d, label %d; buttons %d, %d)\n", h1, h2, (i32)tv.index, (i32)name.index, (i32)b1.index, (i32)b2.index);

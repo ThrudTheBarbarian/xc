@@ -22,16 +22,16 @@ void main(void)
     UXWindow* win = new UXWindow();
     UXView* content = new UXView();
     UXView* marker = new UXView();
-    win.open((u8*)"Scroll", UXGeom.make((i16)80, (i16)80, (i16)200, (i16)200), content);
-    content.addSubview(marker, UXGeom.make((i16)300, (i16)300, (i16)100, (i16)20));
-    win.setContentSize((i16)400, (i16)400); // content bigger than the window, both ways
+    win.open((u8*)"Scroll", UXGeom.make((i32)80, (i32)80, (i32)200, (i32)200), content);
+    content.addSubview(marker, UXGeom.make((i32)300, (i32)300, (i32)100, (i32)20));
+    win.setContentSize((i32)400, (i32)400); // content bigger than the window, both ways
     win.displayAll();
 
     UXRect b = marker.absoluteFrame();
-    i32 hitBefore = win.tree.hitTest((i16)110, (i16)110);
-    win.scrollTo((i16)200, (i16)200); // scroll right 200, down 200
+    i32 hitBefore = win.tree.hitTest((i32)110, (i32)110);
+    win.scrollTo((i32)200, (i32)200); // scroll right 200, down 200
     UXRect a = marker.absoluteFrame();
-    i32 hitAfter = win.tree.hitTest((i16)110, (i16)110);
+    i32 hitAfter = win.tree.hitTest((i32)110, (i32)110);
     i32 mi = (i32)marker.index;
 
     Stdio.printf("before=%d,%d after=%d,%d scroll=%d,%d\n",

@@ -35,7 +35,7 @@ class Starter : Object<UXApplicationDelegate>
         {
         gA = app;
         UXWindow* win = new UXWindow();
-        win.open((u8*)"Mail", UXGeom.make((i16)60, (i16)60, (i16)300, (i16)200), new UXView());
+        win.open((u8*)"Mail", UXGeom.make((i32)60, (i32)60, (i32)300, (i32)200), new UXView());
         app.addWindow(win);
         gR = UXBackgroundRefresh.start((u8*)"org.compile-xc.uxkit.test.fetch", (i32)10, &self.fetch);
         ck(gR != (UXBackgroundRefresh*)0 && !gR.isRunning(), "a refresh every 10 s is taken");

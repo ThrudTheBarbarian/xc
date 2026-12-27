@@ -23,8 +23,8 @@ void clickView(UXView* v)
     UXRect r = v.absoluteFrame();
     UXEvent* e = new UXEvent();
     e.kind = (u8)UXEventMouseDown;
-    e.x = (i16)(r.x + r.w / (i16)2);
-    e.y = (i16)(r.y + r.h / (i16)2);
+    e.x = (i32)(r.x + r.w / (i32)2);
+    e.y = (i32)(r.y + r.h / (i32)2);
     gWin.dispatchMouse(e);
     }
 void clickBtn(void)
@@ -32,8 +32,8 @@ void clickBtn(void)
     UXRect r = gBtn.absoluteFrame();
     UXEvent* e = new UXEvent();
     e.kind = (u8)UXEventMouseDown;
-    e.x = (i16)(r.x + r.w / (i16)2);
-    e.y = (i16)(r.y + r.h / (i16)2);
+    e.x = (i32)(r.x + r.w / (i32)2);
+    e.y = (i32)(r.y + r.h / (i32)2);
     gWin.dispatchMouse(e);
     }
 
@@ -51,8 +51,8 @@ class Controller : Object<UXApplicationDelegate>
         gBtn = new UXButton();
         gBtn.setTitle((u8*)"Go");
         gBtn.setAction(&self.onClick);
-        gWin.open((u8*)"En", UXGeom.make((i16)80, (i16)80, (i16)200, (i16)90), content);
-        content.addSubview(gBtn, UXGeom.make((i16)10, (i16)10, (i16)60, (i16)20));
+        gWin.open((u8*)"En", UXGeom.make((i32)80, (i32)80, (i32)200, (i32)90), content);
+        content.addSubview(gBtn, UXGeom.make((i32)10, (i32)10, (i32)60, (i32)20));
         app.addWindow(gWin);
 
         clickBtn();
@@ -77,9 +77,9 @@ class Controller : Object<UXApplicationDelegate>
         hid.setHidden(true);
         Stdio.printf("before attach: field enabled=%d, button enabled=%d, hidden field hidden=%d\n",
                      tf.isEnabled() ? 1 : 0, late.isEnabled() ? 1 : 0, hid.isHidden() ? 1 : 0); // 0 0 1
-        content.addSubview(tf, UXGeom.make((i16)10, (i16)36, (i16)80, (i16)20));
-        content.addSubview(late, UXGeom.make((i16)100, (i16)10, (i16)60, (i16)20));
-        content.addSubview(hid, UXGeom.make((i16)100, (i16)36, (i16)80, (i16)20));
+        content.addSubview(tf, UXGeom.make((i32)10, (i32)36, (i32)80, (i32)20));
+        content.addSubview(late, UXGeom.make((i32)100, (i32)10, (i32)60, (i32)20));
+        content.addSubview(hid, UXGeom.make((i32)100, (i32)36, (i32)80, (i32)20));
         Stdio.printf("after attach:  field enabled=%d, button enabled=%d, hidden field hidden=%d\n",
                      tf.isEnabled() ? 1 : 0, late.isEnabled() ? 1 : 0, hid.isHidden() ? 1 : 0); // 0 0 1
         i32 was = gFired;

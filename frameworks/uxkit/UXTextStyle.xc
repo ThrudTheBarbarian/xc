@@ -28,7 +28,7 @@ class UXTextStyle : Object
     bool monospace;
     i32 pen;
     i32 color; // 0xRRGGBB, or -1 for the view's ink
-    i16 size;
+    i32 size;
     i32 alignment;
     bool strike;
     i32 quote;    // block-quote depth, 0 = none
@@ -46,7 +46,7 @@ class UXTextStyle : Object
         monospace = false;
         pen = (i32)1;
         color = (i32)-1;
-        size = (i16)0;
+        size = (i32)0;
         alignment = (i32)0;
         strike = false;
         quote = (i32)0;
@@ -151,7 +151,7 @@ class UXTextStyle : Object
         Number* z = (Number* ?)attrs.get(String.withCString((u8*)"size"));
         if (z != (Number*)0)
             {
-            i16 zv = z.value();
+            i32 zv = z.value();
             s.size = zv;
             }
         return s;
@@ -195,9 +195,9 @@ class UXTextStyle : Object
             }
         UXTextStyle* s = self.copyStyle();
         s.bold = true;
-        if (s.size <= (i16)0)
+        if (s.size <= (i32)0)
             {
-            s.size = (i16)UXTextStyle.headingSize(heading, body);
+            s.size = (i32)UXTextStyle.headingSize(heading, body);
             }
         return s;
         }
@@ -334,7 +334,7 @@ class UXTextStyle : Object
         {
         as.setAttribute(String.withCString((u8*)"pen"), Number.with(pen), Range.make(start, len));
         }
-    static void setSize(AttributedString* as, i16 size, i32 start, i32 len)
+    static void setSize(AttributedString* as, i32 size, i32 start, i32 len)
         {
         as.setAttribute(String.withCString((u8*)"size"), Number.with(size), Range.make(start, len));
         }

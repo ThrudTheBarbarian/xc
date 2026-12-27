@@ -72,11 +72,11 @@ i32 clipPrivateRun(UXWindow* w, UXView* c, ClipNative* n)
     {
     ClipViews* v = new ClipViews();
     v.fa = new UXTextField();
-    c.addSubview(v.fa, UXGeom.make((i16)10, (i16)10, (i16)240, (i16)22));
+    c.addSubview(v.fa, UXGeom.make((i32)10, (i32)10, (i32)240, (i32)22));
     v.fb = new UXTextField();
-    c.addSubview(v.fb, UXGeom.make((i16)10, (i16)40, (i16)240, (i16)22));
+    c.addSubview(v.fb, UXGeom.make((i32)10, (i32)40, (i32)240, (i32)22));
     v.tv = new UXTextView();
-    c.addSubview(v.tv, UXGeom.make((i16)10, (i16)70, (i16)300, (i16)90));
+    c.addSubview(v.tv, UXGeom.make((i32)10, (i32)70, (i32)300, (i32)90));
     w.displayAll();
     Stdio.printf("a private board in the clipboard's place: native fields and a %s text view\n",
                  v.tv.isNative() ? (u8*)"native" : (u8*)"drawn");

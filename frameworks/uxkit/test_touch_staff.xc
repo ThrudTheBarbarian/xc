@@ -218,7 +218,7 @@ void testBody(void)
 #endif
     UXView* content = new UXView();
     UXWindow* win = new UXWindow();
-    win.open((u8*)"staff", UXGeom.make((i16)0, (i16)0, (i16)sw, (i16)sh), content);
+    win.open((u8*)"staff", UXGeom.make((i32)0, (i32)0, (i32)sw, (i32)sh), content);
     UXApplication* app = new UXApplication();
     app.running = true;
     gApp = app;
@@ -228,9 +228,9 @@ void testBody(void)
     UXStaffView* staff = new UXStaffView();
     staff.setABC((u8*)"X:1\nT:Air\nM:3/4\nL:1/8\nK:D\nf2 ed cB|A4 F2|G2 E2 C2|D6|]\n");
     gStaffH = staff.preferredHeightFor((i32)ST_W);
-    content.addSubview(staff, UXGeom.make((i16)ST_X, (i16)ST_Y, (i16)ST_W, (i16)gStaffH));
+    content.addSubview(staff, UXGeom.make((i32)ST_X, (i32)ST_Y, (i32)ST_W, (i32)gStaffH));
     UXChessBoardView* board = new UXChessBoardView();
-    content.addSubview(board, UXGeom.make((i16)ST_X, (i16)((i32)ST_Y + gStaffH + (i32)10), (i16)320, (i16)320));
+    content.addSubview(board, UXGeom.make((i32)ST_X, (i32)((i32)ST_Y + gStaffH + (i32)10), (i32)320, (i32)320));
     gM = new Moves();
     board.delegate = (UXChessBoardDelegate*)gM;
     board.setInteractive(true);

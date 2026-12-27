@@ -36,7 +36,7 @@ void main(void)
     gApp = app;
     UXView* content = new UXView();
     UXWindow* win = new UXWindow();
-    win.open((u8*)"Format", UXGeom.make((i16)60, (i16)60, (i16)420, (i16)260), content);
+    win.open((u8*)"Format", UXGeom.make((i32)60, (i32)60, (i32)420, (i32)260), content);
     app.addWindow(win);
     win.tree.finalise();
     win.displayAll();

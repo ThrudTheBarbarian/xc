@@ -32,14 +32,14 @@ class UXTab : Object
     Array<UXTab>* tabs;
     i32 selected;
     UXSegmentedControl* strip; // the picker across the top
-    i16 stripH;                // its height; the content sits below it
+    i32 stripH;                // its height; the content sits below it
     void init(void)
         {
         super.init();
         tabs = new Array();
         selected = (i32)0;
         strip = (UXSegmentedControl*)0;
-        stripH = (i16)20;
+        stripH = (i32)20;
         }
 
     void addTab(u8* label, UXView* content)
@@ -137,7 +137,7 @@ class UXTab : Object
             strip.addSegment(self.labelAt(i), i);
             }
         strip.setAction(&self.onStrip);
-        self.addSubview(strip, UXGeom.make((i16)0, (i16)0, frame.w, stripH));
+        self.addSubview(strip, UXGeom.make((i32)0, (i32)0, frame.w, stripH));
         for (i32 i = (i32)0; i < self.count(); i = i + (i32)1)
             {
             self.mount(self.tabAt(i));
@@ -151,7 +151,7 @@ class UXTab : Object
         if (t != (UXTab*)0 && t.content != (UXView*)0 && t.content.superview != self)
             {
             UXRect b = self.bounds();
-            self.addSubview(t.content, UXGeom.make((i16)0, stripH, b.w, (i16)(b.h - stripH)));
+            self.addSubview(t.content, UXGeom.make((i32)0, stripH, b.w, (i32)(b.h - stripH)));
             }
         }
     // The strip was clicked: show that tab.
@@ -175,14 +175,14 @@ class UXTab : Object
         UXRect b = self.bounds();
         if (strip != (UXSegmentedControl*)0)
             {
-            strip.setFrame(UXGeom.make((i16)0, (i16)0, b.w, stripH));
+            strip.setFrame(UXGeom.make((i32)0, (i32)0, b.w, stripH));
             }
         for (i32 i = (i32)0; i < self.count(); i = i + (i32)1)
             {
             UXView* c = self.contentAt(i);
             if (c != (UXView*)0)
                 {
-                c.setFrame(UXGeom.make((i16)0, stripH, b.w, (i16)(b.h - stripH)));
+                c.setFrame(UXGeom.make((i32)0, stripH, b.w, (i32)(b.h - stripH)));
                 }
             }
         self.layoutTabs();

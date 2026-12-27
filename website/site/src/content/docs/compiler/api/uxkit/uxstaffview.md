@@ -22,7 +22,7 @@ and two voices on one staff (by `&` or `%%score (S A)`) with stems up and down.
 ```c
 UXStaffView* v = new UXStaffView();
 v.setABC((u8*)"T:Air\nM:3/4\nL:1/8\nK:D\nf2 ed cB|A4 F2|G2 E2 C2|D6|]\n");
-content.addSubview(v, UXGeom.make((i16)10, (i16)10, (i16)640, (i16)v.preferredHeightFor(640)));
+content.addSubview(v, UXGeom.make((i32)10, (i32)10, (i32)640, (i32)v.preferredHeightFor(640)));
 ```
 
 ### setABC / setScore

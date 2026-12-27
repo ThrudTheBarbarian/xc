@@ -16,7 +16,7 @@ asks for its contents. The contract is two methods.
 protocol UXTableDataSource {
     i32 numberOfRows(UXTableView* t);
     u8* valueForCell(UXTableView* t, i32 row, i32 col);
-    optional i16 heightOfRow(UXTableView* t, i32 row);
+    optional i32 heightOfRow(UXTableView* t, i32 row);
     optional UXView* viewForCell(UXTableView* t, i32 row, i32 col, UXView* reuse);
     optional AttributedString* attributedValueForCell(UXTableView* t, i32 row, i32 col);
 }
@@ -83,7 +83,7 @@ layout change and nothing in your model moves.
 ### heightOfRow
 
 ```c
-optional i16 heightOfRow(UXTableView* t, i32 row)
+optional i32 heightOfRow(UXTableView* t, i32 row)
 ```
 
 A row's own height, for rows that differ (a mail list's, say). Without it every

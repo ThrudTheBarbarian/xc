@@ -30,8 +30,8 @@ UXEvent* tpPress(UXWindow* w, u8 kind, i32 x, i32 y)
     {
     UXEvent* ev = new UXEvent();
     ev.kind = kind;
-    ev.x = (i16)x;
-    ev.y = (i16)y;
+    ev.x = (i32)x;
+    ev.y = (i32)y;
     ev.handle = w.handle;
     ev.buttons = (u16)1;
     return ev;
@@ -65,10 +65,10 @@ void tpStart(void)
     {
     UXView* c = new UXView();
     gMain = new UXWindow();
-    gMain.open((u8*)"Mail", UXGeom.make((i16)0, (i16)0, (i16)gSw, (i16)gSh), c);
+    gMain.open((u8*)"Mail", UXGeom.make((i32)0, (i32)0, (i32)gSw, (i32)gSh), c);
     gApp.addWindow(gMain);
     UXTextField* f = new UXTextField();
-    c.addSubview(f, UXGeom.make((i16)20, (i16)100, (i16)200, (i16)30));
+    c.addSubview(f, UXGeom.make((i32)20, (i32)100, (i32)200, (i32)30));
     gMain.tree.finalise();
     gMain.displayAll();
     tpLater((i32)1, (i32)600);
@@ -79,10 +79,10 @@ void tpOpenReader(void)
     {
     UXView* c = new UXView();
     gReader = new UXWindow();
-    gReader.open((u8*)"Reader", UXGeom.make((i16)0, (i16)0, (i16)gSw, (i16)gSh), c);
+    gReader.open((u8*)"Reader", UXGeom.make((i32)0, (i32)0, (i32)gSw, (i32)gSh), c);
     gApp.addWindow(gReader);
     UXTextField* f = new UXTextField();
-    c.addSubview(f, UXGeom.make((i16)20, (i16)100, (i16)200, (i16)30));
+    c.addSubview(f, UXGeom.make((i32)20, (i32)100, (i32)200, (i32)30));
     gReader.tree.finalise();
     gReader.displayAll();
     tpLater((i32)2, (i32)600);
@@ -95,26 +95,26 @@ void tpSwap(void)
     gReader.close();
     UXView* c = new UXView();
     gCompose = new UXWindow();
-    gCompose.open((u8*)"Compose", UXGeom.make((i16)0, (i16)0, (i16)gSw, (i16)gSh), c);
+    gCompose.open((u8*)"Compose", UXGeom.make((i32)0, (i32)0, (i32)gSw, (i32)gSh), c);
     gApp.addWindow(gCompose);
     UXFormGrid* grid = new UXFormGrid();
     i32 gw = gSw - (i32)20;
-    c.addSubview(grid, UXGeom.make((i16)10, (i16)70, (i16)gw, (i16)200));
+    c.addSubview(grid, UXGeom.make((i32)10, (i32)70, (i32)gw, (i32)200));
     UXLabel* l = new UXLabel();
-    grid.addSubview(l, UXGeom.make((i16)0, (i16)6, (i16)50, (i16)20));
+    grid.addSubview(l, UXGeom.make((i32)0, (i32)6, (i32)50, (i32)20));
     l.setText((u8*)"To:");
     gTo = new UXTokenField();
     i32 tw = gw - (i32)60;
-    grid.addSubview(gTo, UXGeom.make((i16)56, (i16)0, (i16)tw, (i16)30));
+    grid.addSubview(gTo, UXGeom.make((i32)56, (i32)0, (i32)tw, (i32)30));
     gTo.addToken((u8*)"bob@example.net");
     gTo.addToken((u8*)"dave@example.com");
     i32 th = gTo.preferredHeightFor(tw);
-    gTo.setFrame(UXGeom.make((i16)56, (i16)0, (i16)tw, (i16)th));
+    gTo.setFrame(UXGeom.make((i32)56, (i32)0, (i32)tw, (i32)th));
     gTo.relayout();
     gSubject = new UXTextField();
-    grid.addSubview(gSubject, UXGeom.make((i16)56, (i16)(th + (i32)8), (i16)tw, (i16)30));
+    grid.addSubview(gSubject, UXGeom.make((i32)56, (i32)(th + (i32)8), (i32)tw, (i32)30));
     gFind = new UXSearchField();
-    c.addSubview(gFind, UXGeom.make((i16)10, (i16)300, (i16)gw, (i16)30));
+    c.addSubview(gFind, UXGeom.make((i32)10, (i32)300, (i32)gw, (i32)30));
     gCompose.tree.finalise();
     gCompose.displayAll();
     tpLater((i32)3, (i32)800);

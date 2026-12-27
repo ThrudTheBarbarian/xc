@@ -36,10 +36,10 @@ i32 formatPanelsChecks(UXWindow* win, callback utilityOf bool(UXWindow* panel, U
     gFpFails = (i32)0;
     UXView* content = win.contentView;
     UXTextView* tv = new UXTextView();
-    content.addSubview(tv, UXGeom.make((i16)10, (i16)10, (i16)390, (i16)100));
+    content.addSubview(tv, UXGeom.make((i32)10, (i32)10, (i32)390, (i32)100));
     tv.setText(String.withCString((u8*)"plain then styled"));
     UXTextView* tv2 = new UXTextView();
-    content.addSubview(tv2, UXGeom.make((i16)10, (i16)130, (i16)390, (i16)100));
+    content.addSubview(tv2, UXGeom.make((i32)10, (i32)130, (i32)390, (i32)100));
     tv2.setHTMLText((u8*)"<p><span style=\"font-family:'Verdana'\">second</span> view</p>");
     win.tree.finalise(); // the views' native editors, where the backend makes them at display
     win.displayAll();

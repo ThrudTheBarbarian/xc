@@ -22,7 +22,7 @@ UXLabel* label(UXView* c, u8* text, i32 y, i32 h)
     {
     UXLabel* l = new UXLabel();
     l.setTitle(text);
-    c.addSubview(l, UXGeom.make((i16)10, (i16)y, (i16)200, (i16)h));
+    c.addSubview(l, UXGeom.make((i32)10, (i32)y, (i32)200, (i32)h));
     return l;
     }
 // The rows in [y0, y1) of the picture that have dark pixels (ink) in x [0, 220).
@@ -61,7 +61,7 @@ void main(void)
     gApp = app;
     UXView* c = new UXView();
     UXWindow* win = new UXWindow();
-    win.open((u8*)"Labels", UXGeom.make((i16)40, (i16)40, (i16)320, (i16)300), c);
+    win.open((u8*)"Labels", UXGeom.make((i32)40, (i32)40, (i32)320, (i32)300), c);
     app.addWindow(win);
     UXLabel* title = label(c, (u8*)"Recovery", (i32)10, (i32)36);
     title.setTextStyle((i32)UX_TEXT_TITLE);

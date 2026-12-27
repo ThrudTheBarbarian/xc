@@ -7,11 +7,11 @@ void check(u8* what, i32 got, i32 want)
     {
     if (got == want)
         {
-        Stdio.printf("  ok   %s = %d\n", what, (i16)got);
+        Stdio.printf("  ok   %s = %d\n", what, (i32)got);
         }
     else
         {
-        Stdio.printf("  FAIL %s = %d (want %d)\n", what, (i16)got, (i16)want);
+        Stdio.printf("  FAIL %s = %d (want %d)\n", what, (i32)got, (i32)want);
         gFails = gFails + (i32)1;
         }
     }
@@ -30,23 +30,23 @@ void main(void)
     check("three segments", c.count(), (i32)3);
 
     // equal-width layout within 90 -> each 30
-    c.layout((i16)90);
+    c.layout((i32)90);
     check("seg0 x", (i32)c.segAt((i32)0).x, (i32)0);
     check("seg0 w", (i32)c.segAt((i32)0).w, (i32)30);
     check("seg1 x", (i32)c.segAt((i32)1).x, (i32)30);
     check("seg2 x", (i32)c.segAt((i32)2).x, (i32)60);
 
     // remainder goes to the last segment (100 / 3 = 33, last = 34)
-    c.layout((i16)100);
+    c.layout((i32)100);
     check("seg0 w at 100", (i32)c.segAt((i32)0).w, (i32)33);
     check("last takes remainder", (i32)c.segAt((i32)2).w, (i32)34);
 
     // hit-test
-    c.layout((i16)90);
-    check("hit seg0", c.segmentAtLocalX((i16)15), (i32)0);
-    check("hit seg1", c.segmentAtLocalX((i16)45), (i32)1);
-    check("hit seg2", c.segmentAtLocalX((i16)75), (i32)2);
-    check("hit past end", c.segmentAtLocalX((i16)200), (i32)-1);
+    c.layout((i32)90);
+    check("hit seg0", c.segmentAtLocalX((i32)15), (i32)0);
+    check("hit seg1", c.segmentAtLocalX((i32)45), (i32)1);
+    check("hit seg2", c.segmentAtLocalX((i32)75), (i32)2);
+    check("hit past end", c.segmentAtLocalX((i32)200), (i32)-1);
 
     // single selection (default): selecting one deselects the rest
     c.selectSegment((i32)1);
@@ -78,6 +78,6 @@ void main(void)
         }
     else
         {
-        Stdio.printf("FAIL: %d check(s)\n", (i16)gFails);
+        Stdio.printf("FAIL: %d check(s)\n", (i32)gFails);
         }
     }

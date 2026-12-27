@@ -21,8 +21,8 @@ void clickBtn(void)
     UXRect r = gBtn.absoluteFrame();
     UXEvent* e = new UXEvent();
     e.kind = (u8)UXEventMouseDown;
-    e.x = (i16)(r.x + r.w / (i16)2);
-    e.y = (i16)(r.y + r.h / (i16)2);
+    e.x = (i32)(r.x + r.w / (i32)2);
+    e.y = (i32)(r.y + r.h / (i32)2);
     gWin.dispatchMouse(e);
     }
 
@@ -40,8 +40,8 @@ class Controller : Object<UXApplicationDelegate>
         gBtn = new UXButton();
         gBtn.setTitle((u8*)"Go");
         gBtn.setAction(&self.onClick);
-        gWin.open((u8*)"Hide", UXGeom.make((i16)80, (i16)80, (i16)200, (i16)90), content);
-        content.addSubview(gBtn, UXGeom.make((i16)10, (i16)10, (i16)60, (i16)20));
+        gWin.open((u8*)"Hide", UXGeom.make((i32)80, (i32)80, (i32)200, (i32)90), content);
+        content.addSubview(gBtn, UXGeom.make((i32)10, (i32)10, (i32)60, (i32)20));
         app.addWindow(gWin);
 
         clickBtn();

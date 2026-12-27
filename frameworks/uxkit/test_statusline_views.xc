@@ -124,12 +124,12 @@ void main(void)
     gApp = app;
     UXView* content = new UXView();
     UXWindow* win = new UXWindow();
-    win.open((u8*)"Status", UXGeom.make((i16)0, (i16)0, (i16)600, (i16)400), content);
+    win.open((u8*)"Status", UXGeom.make((i32)0, (i32)0, (i32)600, (i32)400), content);
     app.addWindow(win);
 
     Stdio.printf("-- a message alone takes the line\n");
     UXStatusLine* st = new UXStatusLine();
-    content.addSubview(st, UXGeom.make((i16)0, (i16)360, (i16)600, (i16)28));
+    content.addSubview(st, UXGeom.make((i32)0, (i32)360, (i32)600, (i32)28));
     u8 msg[32];
     msg[0] = (u8)'R'; msg[1] = (u8)'e'; msg[2] = (u8)'a'; msg[3] = (u8)'d'; msg[4] = (u8)'y'; msg[5] = (u8)0;
     st.setText(&msg[0]);
@@ -155,7 +155,7 @@ void main(void)
     check("Cancel calls back", gCancels == (i32)1);
 
     Stdio.printf("-- resized, the line lays out again\n");
-    st.setFrame(UXGeom.make((i16)0, (i16)360, (i16)500, (i16)28));
+    st.setFrame(UXGeom.make((i32)0, (i32)360, (i32)500, (i32)28));
     frame("Cancel at the new end", st.cancelButton, (i32)424, (i32)0, (i32)76, (i32)28);
     frame("the bar before it", st.bar, (i32)256, (i32)6, (i32)160, (i32)16);
 
@@ -190,7 +190,7 @@ void main(void)
     Data* b = UXRscWriter.write(c.doc);
     UXView* content2 = new UXView();
     UXWindow* win2 = new UXWindow();
-    win2.open((u8*)"Mail", UXGeom.make((i16)0, (i16)0, (i16)600, (i16)300), content2);
+    win2.open((u8*)"Mail", UXGeom.make((i32)0, (i32)0, (i32)600, (i32)300), content2);
     app.addWindow(win2);
     UXRscInstance* ni = UXRsc.loadDocAs(UXRscReader.read(b.bytes(), (i32)b.length()), (i32)0, (i32)UXR_V_DESKTOP, (i32)UXR_V_ORIENT_NONE,
                                         (UXDesignable*)new Owner(), content2);

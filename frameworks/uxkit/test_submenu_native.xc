@@ -130,7 +130,7 @@ void testBody(void)
         return;
         }
     gWin = new UXWindow();
-    gWin.open((u8*)"submenus", UXGeom.make((i16)0, (i16)0, (i16)sw, (i16)sh), new UXView());
+    gWin.open((u8*)"submenus", UXGeom.make((i32)0, (i32)0, (i32)sw, (i32)sh), new UXView());
     UXApplication* app = new UXApplication();
     app.running = true;
     gApp = app;

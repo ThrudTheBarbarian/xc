@@ -84,7 +84,7 @@ The current value. The neutral object holds it, whatever realized the control.
 ### knobX
 
 ```c
-i32 knobX(i16 trackW)
+i32 knobX(i32 trackW)
 ```
 
 The knob's left edge for the current value within a track `trackW` wide.
@@ -93,7 +93,7 @@ Pure arithmetic; the tests call it without a window.
 ### valueForX
 
 ```c
-i32 valueForX(i16 lx, i16 trackW)
+i32 valueForX(i32 lx, i32 trackW)
 ```
 
 The value for a local x (the click or drag point), centring the knob under the

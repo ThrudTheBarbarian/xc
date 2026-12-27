@@ -39,10 +39,10 @@ void main(void)
     gApp = app;
     UXView* c = new UXView();
     UXWindow* w = new UXWindow();
-    w.open((u8*)"Bridge", UXGeom.make((i16)40, (i16)40, (i16)300, (i16)100), c);
+    w.open((u8*)"Bridge", UXGeom.make((i32)40, (i32)40, (i32)300, (i32)100), c);
     app.addWindow(w);
     UXTextField* f = new UXTextField();
-    c.addSubview(f, UXGeom.make((i16)10, (i16)10, (i16)260, (i16)24));
+    c.addSubview(f, UXGeom.make((i32)10, (i32)10, (i32)260, (i32)24));
     w.displayAll();
     f.setText((u8*)"x9pw");
     f.setEditable(false);

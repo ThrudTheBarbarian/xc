@@ -28,7 +28,7 @@ as a [`UXRuleVocabulary`](/compiler/api/uxkit/uxrule/) or by a
 void showRules(UXView* content, String* saved)
     {
     ed = new UXRuleEditor();
-    content.addSubview(ed, UXGeom.make((i16)20, (i16)20, (i16)560, (i16)0));
+    content.addSubview(ed, UXGeom.make((i32)20, (i32)20, (i32)560, (i32)0));
     ed.setVocabulary(vocabulary);                 // see UXRule for two examples
     ed.setRule(UXRule.fromJSON(saved));           // nil: a new rule
     ed.onChange = &self.ruleChanged;

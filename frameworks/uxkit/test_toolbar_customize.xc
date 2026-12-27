@@ -23,12 +23,12 @@ bool is(u8* a, u8* b)
 UXToolbar* makeBar(UXKeyValueStore* kv)
     {
     UXToolbar* t = new UXToolbar();
-    t.allowItem((u8*)"new", (u8*)"New", (u8*)"new", (i32)1, (i16)48);
-    t.allowItem((u8*)"reply", (u8*)"Reply", (u8*)"reply", (i32)2, (i16)48);
-    t.allowItem((u8*)"delete", (u8*)"Delete", (u8*)"delete", (i32)3, (i16)48);
-    t.allowItem((u8*)"flag", (u8*)"Flag", (u8*)"flag", (i32)4, (i16)48);
-    t.allowItem((u8*)"print", (u8*)"Print", (u8*)"", (i32)5, (i16)48);
-    t.allowSearchField((u8*)"search", (u8*)"Search", (u8*)"Search", (i32)6, (i16)160);
+    t.allowItem((u8*)"new", (u8*)"New", (u8*)"new", (i32)1, (i32)48);
+    t.allowItem((u8*)"reply", (u8*)"Reply", (u8*)"reply", (i32)2, (i32)48);
+    t.allowItem((u8*)"delete", (u8*)"Delete", (u8*)"delete", (i32)3, (i32)48);
+    t.allowItem((u8*)"flag", (u8*)"Flag", (u8*)"flag", (i32)4, (i32)48);
+    t.allowItem((u8*)"print", (u8*)"Print", (u8*)"", (i32)5, (i32)48);
+    t.allowSearchField((u8*)"search", (u8*)"Search", (u8*)"Search", (i32)6, (i32)160);
     t.setAutosaveStore(kv);
     t.setAutosaveName((u8*)"test.main");
     t.setDefaultItems((u8*)"new,reply,delete,flex,search");
@@ -94,17 +94,17 @@ void main(void)
         }
     ck(ri >= (i32)0 && t2.nativeItemEnabled(ri) == (i32)0 && t2.nativeItemEnabled((i32)0) == (i32)1, "a native toolbar is told which items are greyed out");
     // a click on the greyed-out item does nothing; on an enabled one it is a click
-    t2.layout((i16)600);
+    t2.layout((i32)600);
     i32 before = t2.clickedTag();
     UXToolbarItem* ri2 = t2.itemAt(ri);
     UXEvent* e = new UXEvent();
     e.kind = (u8)UXEventMouseDown;
-    e.x = (i16)(ri2.x + ri2.w / (i16)2);
-    e.y = (i16)8;
+    e.x = (i32)(ri2.x + ri2.w / (i32)2);
+    e.y = (i32)8;
     t2.mouseDown(e);
     ck(t2.clickedTag() == before, "a click on a greyed-out item fires nothing");
     UXToolbarItem* ni = t2.itemAt((i32)0);
-    e.x = (i16)(ni.x + ni.w / (i16)2);
+    e.x = (i32)(ni.x + ni.w / (i32)2);
     t2.mouseDown(e);
     ck(t2.clickedTag() == (i32)1, "...on an enabled item it is a click (its tag)");
     t2.applyNativeItemClick((i32)2);
@@ -129,8 +129,8 @@ void main(void)
     ck(t2.clickedTag() == (i32)1, "...and choosing it anyway does nothing");
     // kept through rearranging, overflow and Reset, and undone by setItemEnabled(true)
     t2.setItemIdentifiers((u8*)"flag,reply,new,flex,search");
-    t2.layout((i16)60);
-    t2.layout((i16)600);
+    t2.layout((i32)60);
+    t2.layout((i32)600);
     ck(!t2.isItemEnabled((i32)2) && !t2.isItemEnabled((i32)4), "kept through a rearrangement and an overflow");
     t2.setItemEnabled((i32)4, true);
     ck(t2.isItemEnabled((i32)4) && !t2.isItemEnabled((i32)2), "setItemEnabled(true) undoes it for that item only");

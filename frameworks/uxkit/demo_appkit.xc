@@ -28,8 +28,8 @@ class Canvas : UXView
         }
     void drawRect(UXGraphics* g, UXRect dirty)
         {
-        g.fillRect(UXGeom.make((i16)0, (i16)0, (i16)340, (i16)240), (i32)8); // grey backdrop
-        g.fillRect(UXGeom.make((i16)0, (i16)0, (i16)340, (i16)6), (i32)2);   // red accent bar
+        g.fillRect(UXGeom.make((i32)0, (i32)0, (i32)340, (i32)240), (i32)8); // grey backdrop
+        g.fillRect(UXGeom.make((i32)0, (i32)0, (i32)340, (i32)6), (i32)2);   // red accent bar
         // the title text is now native UXLabels (added in applicationDidStart), not drawn here
         }
     bool acceptsFirstResponder(void)
@@ -85,26 +85,26 @@ class Canvas : UXView
         app = a;
         UXWindow* win = new UXWindow();
         Canvas* canvas = new Canvas();
-        win.open((u8*)"UXKit AppKit Demo", UXGeom.make((i16)140, (i16)140, (i16)340, (i16)240), canvas);
+        win.open((u8*)"UXKit AppKit Demo", UXGeom.make((i32)140, (i32)140, (i32)340, (i32)240), canvas);
         app.addWindow(win);
 
         UXLabel* title = new UXLabel();
         title.setText((u8*)"UXKit — running native on AppKit");
-        canvas.addSubview(title, UXGeom.make((i16)20, (i16)20, (i16)300, (i16)18));
+        canvas.addSubview(title, UXGeom.make((i32)20, (i32)20, (i32)300, (i32)18));
         UXLabel* hint = new UXLabel();
         hint.setText((u8*)"click a button, type below, or use the menu");
-        canvas.addSubview(hint, UXGeom.make((i16)20, (i16)46, (i16)300, (i16)16));
+        canvas.addSubview(hint, UXGeom.make((i32)20, (i32)46, (i32)300, (i32)16));
 
         UXButton* alertBtn = new UXButton();
         alertBtn.setTitle((u8*)"Alert");
         alertBtn.setAction(&self.onAlert);
-        canvas.addSubview(alertBtn, UXGeom.make((i16)20, (i16)180, (i16)90, (i16)28));
+        canvas.addSubview(alertBtn, UXGeom.make((i32)20, (i32)180, (i32)90, (i32)28));
         UXButton* quitBtn = new UXButton();
         quitBtn.setTitle((u8*)"Quit");
         quitBtn.setAction(&self.onQuit);
-        canvas.addSubview(quitBtn, UXGeom.make((i16)120, (i16)180, (i16)90, (i16)28));
+        canvas.addSubview(quitBtn, UXGeom.make((i32)120, (i32)180, (i32)90, (i32)28));
         field = new UXTextField();
-        canvas.addSubview(field, UXGeom.make((i16)20, (i16)120, (i16)300, (i16)24));
+        canvas.addSubview(field, UXGeom.make((i32)20, (i32)120, (i32)300, (i32)24));
 
         UXMenuBar* bar = new UXMenuBar();
         UXMenu* demo = bar.addMenu((u8*)"Demo");

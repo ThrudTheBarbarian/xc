@@ -28,7 +28,7 @@ void ck(u8* what, bool ok)
         }
     }
 
-void ckRect(u8* what, UXRect r, i16 x, i16 y, i16 w, i16 h)
+void ckRect(u8* what, UXRect r, i32 x, i32 y, i32 w, i32 h)
     {
     bool ok = r.x == x && r.y == y && r.w == w && r.h == h;
     if (!ok)
@@ -59,43 +59,43 @@ void main(void)
 
     Stdio.printf("UXGeom.unite — the damage rect (XTC-BUGS §10 bit here):\n");
     ckRect("disjoint, b right+below",
-           UXGeom.unite(UXGeom.make((i16)10, (i16)10, (i16)5, (i16)5),
-                        UXGeom.make((i16)20, (i16)20, (i16)5, (i16)5)),
-           (i16)10, (i16)10, (i16)15, (i16)15);
+           UXGeom.unite(UXGeom.make((i32)10, (i32)10, (i32)5, (i32)5),
+                        UXGeom.make((i32)20, (i32)20, (i32)5, (i32)5)),
+           (i32)10, (i32)10, (i32)15, (i32)15);
     ckRect("b contained in a",
-           UXGeom.unite(UXGeom.make((i16)0, (i16)0, (i16)100, (i16)100),
-                        UXGeom.make((i16)10, (i16)10, (i16)5, (i16)5)),
-           (i16)0, (i16)0, (i16)100, (i16)100);
+           UXGeom.unite(UXGeom.make((i32)0, (i32)0, (i32)100, (i32)100),
+                        UXGeom.make((i32)10, (i32)10, (i32)5, (i32)5)),
+           (i32)0, (i32)0, (i32)100, (i32)100);
     ckRect("EMPTY a is ignored (or every union snaps to 0,0)",
            UXGeom.unite(UXGeom.zero(),
-                        UXGeom.make((i16)12, (i16)38, (i16)40, (i16)20)),
-           (i16)12, (i16)38, (i16)40, (i16)20);
+                        UXGeom.make((i32)12, (i32)38, (i32)40, (i32)20)),
+           (i32)12, (i32)38, (i32)40, (i32)20);
     ckRect("EMPTY b is ignored",
-           UXGeom.unite(UXGeom.make((i16)12, (i16)38, (i16)40, (i16)20), UXGeom.zero()),
-           (i16)12, (i16)38, (i16)40, (i16)20);
+           UXGeom.unite(UXGeom.make((i32)12, (i32)38, (i32)40, (i32)20), UXGeom.zero()),
+           (i32)12, (i32)38, (i32)40, (i32)20);
     ckRect("a is b",
-           UXGeom.unite(UXGeom.make((i16)3, (i16)4, (i16)5, (i16)6),
-                        UXGeom.make((i16)3, (i16)4, (i16)5, (i16)6)),
-           (i16)3, (i16)4, (i16)5, (i16)6);
+           UXGeom.unite(UXGeom.make((i32)3, (i32)4, (i32)5, (i32)6),
+                        UXGeom.make((i32)3, (i32)4, (i32)5, (i32)6)),
+           (i32)3, (i32)4, (i32)5, (i32)6);
     ckRect("b left+above a (union must grow LEFT)",
-           UXGeom.unite(UXGeom.make((i16)20, (i16)20, (i16)5, (i16)5),
-                        UXGeom.make((i16)10, (i16)10, (i16)5, (i16)5)),
-           (i16)10, (i16)10, (i16)15, (i16)15);
+           UXGeom.unite(UXGeom.make((i32)20, (i32)20, (i32)5, (i32)5),
+                        UXGeom.make((i32)10, (i32)10, (i32)5, (i32)5)),
+           (i32)10, (i32)10, (i32)15, (i32)15);
 
     Stdio.printf("UXGeom.intersects — the drawRect skip (a false NO = a view never repaints):\n");
     ck("touching edges do NOT intersect",
-       !UXGeom.intersects(UXGeom.make((i16)0, (i16)0, (i16)10, (i16)10),
-                          UXGeom.make((i16)10, (i16)0, (i16)10, (i16)10)));
+       !UXGeom.intersects(UXGeom.make((i32)0, (i32)0, (i32)10, (i32)10),
+                          UXGeom.make((i32)10, (i32)0, (i32)10, (i32)10)));
     ck("one pixel of overlap DOES",
-       UXGeom.intersects(UXGeom.make((i16)0, (i16)0, (i16)10, (i16)10),
-                         UXGeom.make((i16)9, (i16)9, (i16)10, (i16)10)));
+       UXGeom.intersects(UXGeom.make((i32)0, (i32)0, (i32)10, (i32)10),
+                         UXGeom.make((i32)9, (i32)9, (i32)10, (i32)10)));
     ck("fully separate does not",
-       !UXGeom.intersects(UXGeom.make((i16)0, (i16)0, (i16)5, (i16)5),
-                          UXGeom.make((i16)50, (i16)50, (i16)5, (i16)5)));
+       !UXGeom.intersects(UXGeom.make((i32)0, (i32)0, (i32)5, (i32)5),
+                          UXGeom.make((i32)50, (i32)50, (i32)5, (i32)5)));
 
     Stdio.printf("UXGeom.contains:\n");
-    ck("top-left corner is inside", UXGeom.contains(UXGeom.make((i16)10, (i16)10, (i16)5, (i16)5), (i16)10, (i16)10));
-    ck("bottom-right corner is OUT", !UXGeom.contains(UXGeom.make((i16)10, (i16)10, (i16)5, (i16)5), (i16)15, (i16)15));
+    ck("top-left corner is inside", UXGeom.contains(UXGeom.make((i32)10, (i32)10, (i32)5, (i32)5), (i32)10, (i32)10));
+    ck("bottom-right corner is OUT", !UXGeom.contains(UXGeom.make((i32)10, (i32)10, (i32)5, (i32)5), (i32)15, (i32)15));
 
     Stdio.printf("UXStr:\n");
     ck("fromInt(0)", streq(UXStr.fromInt((i32)0), "0"));
@@ -134,6 +134,16 @@ void main(void)
         UXStr.drop(copy);
         free((pointer)big);
         }
+
+    // Coordinates past 16 bits (UXKit 1.2): a long document's blocks stand at 70,000 and below.
+    Stdio.printf("UXGeom past 16 bits:\n");
+    UXRect far = UXGeom.make(0, 70000, 400, 50000);
+    ck("a rect keeps y 70,000 and h 50,000", far.y == 70000 && far.h == 50000);
+    UXRect near = UXGeom.make(0, 0, 400, 100);
+    UXRect both = UXGeom.unite(near, far);
+    ck("unite reaches 120,000", both.y == 0 && both.h == 120000);
+    ck("intersects: far apart", !UXGeom.intersects(near, far));
+    ck("contains a point at 100,000", UXGeom.contains(far, 10, 100000));
 
     if (gFail == (i32)0)
         {

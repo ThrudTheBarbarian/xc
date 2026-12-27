@@ -27,7 +27,7 @@ void main(void)
     gApp = app;
     UXView* c = new UXView();
     UXWindow* w = new UXWindow();
-    w.open((u8*)"Compose", UXGeom.make((i16)40, (i16)40, (i16)360, (i16)300), c);
+    w.open((u8*)"Compose", UXGeom.make((i32)40, (i32)40, (i32)360, (i32)300), c);
     app.addWindow(w);
     FocusSkip* t = new FocusSkip();
     i32 fails = focusSkipRun(w, c, t);
@@ -66,7 +66,7 @@ void main(void)
     // a text view between two fields: the toolkit's checks, then AppKit's own keys in the native view
     UXView* c2 = new UXView();
     UXWindow* w2 = new UXWindow();
-    w2.open((u8*)"Body", UXGeom.make((i16)60, (i16)60, (i16)360, (i16)200), c2);
+    w2.open((u8*)"Body", UXGeom.make((i32)60, (i32)60, (i32)360, (i32)200), c2);
     app.addWindow(w2);
     FocusText* x = new FocusText();
     focusTextRun(w2, c2, x);

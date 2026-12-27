@@ -32,12 +32,12 @@ void main(void)
     gApp = app;
     UXView* c = new UXView();
     UXWindow* w = new UXWindow();
-    w.open((u8*)"New Message", UXGeom.make((i16)60, (i16)60, (i16)420, (i16)200), c);
+    w.open((u8*)"New Message", UXGeom.make((i32)60, (i32)60, (i32)420, (i32)200), c);
     app.addWindow(w);
     UXTokenField* to = new UXTokenField();
-    c.addSubview(to, UXGeom.make((i16)20, (i16)20, (i16)380, (i16)26));
+    c.addSubview(to, UXGeom.make((i32)20, (i32)20, (i32)380, (i32)26));
     UXTextField* subject = new UXTextField();
-    c.addSubview(subject, UXGeom.make((i16)20, (i16)70, (i16)380, (i16)24));
+    c.addSubview(subject, UXGeom.make((i32)20, (i32)70, (i32)380, (i32)24));
     w.displayAll();
     i32 h = w.handle;
     // typed in full, then Tab

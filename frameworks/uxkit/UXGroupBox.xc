@@ -37,17 +37,17 @@ class UXGroupBox : UXView
     void drawRect(UXGraphics* g, UXRect dirty)
         {
         UXRect b = self.bounds();
-        i16 top = (i16)8;
+        i32 top = (i32)8;
         // 1px fills, not drawLine: the line stand-in on some graphics draws
         // verticals as degenerate slivers
-        g.fillRect(UXGeom.make((i16)0, top, (i16)1, (i16)(b.h - top)), (i32)9);              // left
-        g.fillRect(UXGeom.make((i16)(b.w - (i16)1), top, (i16)1, (i16)(b.h - top)), (i32)9); // right
-        g.fillRect(UXGeom.make((i16)0, (i16)(b.h - (i16)1), b.w, (i16)1), (i32)9);           // bottom
-        g.fillRect(UXGeom.make((i16)0, top, b.w, (i16)1), (i32)9);                           // top
+        g.fillRect(UXGeom.make((i32)0, top, (i32)1, (i32)(b.h - top)), (i32)9);              // left
+        g.fillRect(UXGeom.make((i32)(b.w - (i32)1), top, (i32)1, (i32)(b.h - top)), (i32)9); // right
+        g.fillRect(UXGeom.make((i32)0, (i32)(b.h - (i32)1), b.w, (i32)1), (i32)9);           // bottom
+        g.fillRect(UXGeom.make((i32)0, top, b.w, (i32)1), (i32)9);                           // top
         if (title != (u8*)0 && title[0] != (u8)0) // an untitled box is an unbroken frame
             {
-            g.fillRect(UXGeom.make((i16)6, (i16)1, (i16)60, (i16)14), (i32)8); // gap for the title
-            g.drawText(title, (i16)10, (i16)1, (i32)1, (i32)0);
+            g.fillRect(UXGeom.make((i32)6, (i32)1, (i32)60, (i32)14), (i32)8); // gap for the title
+            g.drawText(title, (i32)10, (i32)1, (i32)1, (i32)0);
             }
         }
     }

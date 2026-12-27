@@ -72,7 +72,7 @@ void step2(void)
 void step2b(void)
     {
     gWide = gTv.contentHeight();
-    gTv.setFrame(UXGeom.make((i16)10, (i16)10, (i16)120, (i16)300)); // measured at once: no display pass between
+    gTv.setFrame(UXGeom.make((i32)10, (i32)10, (i32)120, (i32)300)); // measured at once: no display pass between
     i32 narrow = gTv.contentHeight();
     Stdio.printf("  (wrapped: wide %d, narrow %d)\n", gWide, narrow);
     ck(narrow > gWide, "narrower, the text wraps to more lines and grows taller (asked straight after the frame changes)");
@@ -96,10 +96,10 @@ void testBody(void)
     gApp = app;
     UXView* content = new UXView();
     gWin = new UXWindow();
-    gWin.open((u8*)"Doc", UXGeom.make((i16)0, (i16)0, (i16)sw, (i16)sh), content);
+    gWin.open((u8*)"Doc", UXGeom.make((i32)0, (i32)0, (i32)sw, (i32)sh), content);
     app.addWindow(gWin);
     gTv = new UXTextView();
-    content.addSubview(gTv, UXGeom.make((i16)10, (i16)10, (i16)300, (i16)300));
+    content.addSubview(gTv, UXGeom.make((i32)10, (i32)10, (i32)300, (i32)300));
     gTv.setText(String.withCString((u8*)"One line."));
     gWin.tree.finalise();
     gWin.displayAll();

@@ -1493,6 +1493,9 @@ protocol UXViewDriver
     // measured at the size it is drawn (UXLabel.textSize asks here first).  0, or not answered: the
     // toolkit's own sizes.
     optional i32 labelTextSize(i32 style);
+    // The largest coordinate the backend's own view records hold, where that is less than a UXRect's
+    // (GEM's OBJECT is 16 bits: 32767).  0, or not answered: UX_COORD_MAX.  A document view ends below it.
+    optional i32 coordinateLimit(void);
     // The device's orientation now: UX_ORIENT_PORTRAIT / _LANDSCAPE on a device form, UX_ORIENT_NONE
     // on the desktop (no orientation axis there).  Selects between a form's portrait and landscape
     // variants (UXRscV2.selectTreeOriented).

@@ -45,10 +45,10 @@ class Controller : Object<UXApplicationDelegate>
 
         UXView* canvas = new UXView();
         win = new UXWindow();
-        win.open((u8*)"UXKit scroll panel", UXGeom.make((i16)160, (i16)160, (i16)280, (i16)220), canvas);
+        win.open((u8*)"UXKit scroll panel", UXGeom.make((i32)160, (i32)160, (i32)280, (i32)220), canvas);
 
         scroll = new UXScrollView();
-        canvas.addSubview(scroll, UXGeom.make((i16)10, (i16)10, (i16)260, (i16)200));
+        canvas.addSubview(scroll, UXGeom.make((i32)10, (i32)10, (i32)260, (i32)200));
         scroll.setDocumentHeight((i32)900); // taller than the scroll: it must scroll
         scroll.setCornerRadius((i32)12);     // a rounded panel, as every browser panel is
         scroll.setBorderRGB((i32)60, (i32)60, (i32)60);
@@ -56,7 +56,7 @@ class Controller : Object<UXApplicationDelegate>
         // A native button DEEP in the document, below the fold: unreachable unless it scrolls.
         deep = new UXButton();
         deep.setTitle((u8*)"Deep");
-        scroll.document().addSubview(deep, UXGeom.make((i16)20, (i16)700, (i16)120, (i16)28));
+        scroll.document().addSubview(deep, UXGeom.make((i32)20, (i32)700, (i32)120, (i32)28));
 
         win.displayAll();
 

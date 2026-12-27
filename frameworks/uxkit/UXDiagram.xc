@@ -626,7 +626,7 @@ class UXDiagram : Object
             {
             h = UXDiagram.lineHeightFor(s.fontSize);
             }
-        return UXGeom.make((i16)x, (i16)y, (i16)(w > 1 ? w : 1), (i16)(h > 1 ? h : 1));
+        return UXGeom.make((i32)x, (i32)y, (i32)(w > 1 ? w : 1), (i32)(h > 1 ? h : 1));
         }
     UXDiagramFit* fitShape(UXDiagramShape* s)
         {
@@ -949,7 +949,7 @@ class UXDiagram : Object
                 UXDiagram.grow(&any, &x0, &y0, &x1, &y1, lx + self.textWidth(c.label.cString(), c.fontSize), ly + UXDiagram.lineHeightFor(c.fontSize));
                 }
             }
-        return UXGeom.make((i16)x0, (i16)y0, (i16)(x1 - x0), (i16)(y1 - y0));
+        return UXGeom.make((i32)x0, (i32)y0, (i32)(x1 - x0), (i32)(y1 - y0));
         }
     static void grow(bool* any, i32* x0, i32* y0, i32* x1, i32* y1, i32 x, i32 y)
         {

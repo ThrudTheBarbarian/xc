@@ -244,7 +244,7 @@ class Watch : Object
         if (app != (UXApplication*)0)
             {
             UXWindow* w = new UXWindow();
-            w.open((u8*)"Inbox", UXGeom.make((i16)40, (i16)40, (i16)300, (i16)200), new UXView());
+            w.open((u8*)"Inbox", UXGeom.make((i32)40, (i32)40, (i32)300, (i32)200), new UXView());
             app.addWindow(w); // the app shows its window again
             }
         }
@@ -263,7 +263,7 @@ class Background : Object<UXApplicationDelegate>
         {
         app = a;
         UXWindow* w = new UXWindow();
-        w.open((u8*)"Inbox", UXGeom.make((i16)40, (i16)40, (i16)300, (i16)200), new UXView());
+        w.open((u8*)"Inbox", UXGeom.make((i32)40, (i32)40, (i32)300, (i32)200), new UXView());
         a.addWindow(w);
         testStatusItem();
         testLoginItem();

@@ -46,7 +46,7 @@ class Desk : UXAppKitDriver
     }
 class At : UXView
     {
-    UXRect absoluteFrame(void) { return UXGeom.make((i16)10, (i16)10, (i16)50, (i16)20); }
+    UXRect absoluteFrame(void) { return UXGeom.make((i32)10, (i32)10, (i32)50, (i32)20); }
     }
 UXChoiceSheet* ask(u8* t)
     {

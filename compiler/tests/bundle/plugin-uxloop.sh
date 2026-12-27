@@ -34,15 +34,15 @@ mkdir -p "$L/3p/uxkit/arm64" "$L/run"
 cc -fobjc-arc -fno-objc-msgsend-selector-stubs -O2 -w -c "$U/libUXAppKit.m" -o "$L/uxappkit.o" \
     && ar rcs "$L/libUXAppKitShim.a" "$L/uxappkit.o" \
     || { echo "FAIL  the AppKit shim did not build"; exit 1; }
-"$XC" -q -A arm64 -H . --emit-lib -I "$U" "$U/UXKit.xc" -o "$L/3p/uxkit/arm64/libUXKit-1-1.dylib" \
+"$XC" -q -A arm64 -H . --emit-lib -I "$U" "$U/UXKit.xc" -o "$L/3p/uxkit/arm64/libUXKit-1-2.dylib" \
     -Wl,"$L/libUXAppKitShim.a" > "$L/ux.err" 2>&1 \
     || { echo "FAIL  libUXKit did not build"; grep -m3 error "$L/ux.err"; exit 1; }
 # Its RunLoop and NotificationCenter state is libRuntime's: bound there, not its own.
-fx=$(dyld_info -fixups "$L/3p/uxkit/arm64/libUXKit-1-1.dylib" 2>/dev/null)
+fx=$(dyld_info -fixups "$L/3p/uxkit/arm64/libUXKit-1-2.dylib" 2>/dev/null)
 for n in _runloop_main _gNotificationCenter; do
     grep -q "libRuntime/_$n\$" <<< "$fx" || bad "libUXKit does not bind libRuntime's _$n"
 done
-dyld_info -exports "$L/3p/uxkit/arm64/libUXKit-1-1.dylib" 2>/dev/null | grep -q " __runloop_main$" \
+dyld_info -exports "$L/3p/uxkit/arm64/libUXKit-1-2.dylib" 2>/dev/null | grep -q " __runloop_main$" \
     && bad "libUXKit still exports its own _runloop_main"
 
 # The plugin, and the app.
@@ -52,7 +52,7 @@ dyld_info -exports "$L/3p/uxkit/arm64/libUXKit-1-1.dylib" 2>/dev/null | grep -q 
 XCC_3P="$L/3p" "$XC" -q -H . -o "$L/run/host" tests/bundle/plugux-host.xc 2> "$L/host.err" \
     || { echo "FAIL  the app did not build"; head -3 "$L/host.err"; exit 1; }
 # What it loads, beside it: the run copies the binary's directory.
-cp support/runtime-lib/arm64-macos/libRuntime.dylib "$L/3p/uxkit/arm64/libUXKit-1-1.dylib" "$L/run/"
+cp support/runtime-lib/arm64-macos/libRuntime.dylib "$L/3p/uxkit/arm64/libUXKit-1-2.dylib" "$L/run/"
 
 . "$U/tools/mac_run.sh"
 got=$(ux_mac_run -t 60 PLUGIN="$L/run/p" XCC_PLUGIN_STORE="$L/run/store" DYLD_LIBRARY_PATH="$L/run" \

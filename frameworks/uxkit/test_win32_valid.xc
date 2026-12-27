@@ -30,8 +30,8 @@ class Controller : Object<UXApplicationDelegate>
         UXWindow* win = new UXWindow();
         UXView* content = new UXView();
         field = new UXTextField();
-        win.open((u8*)"Valid", UXGeom.make((i16)80, (i16)80, (i16)220, (i16)80), content);
-        content.addSubview(field, UXGeom.make((i16)10, (i16)10, (i16)160, (i16)20));
+        win.open((u8*)"Valid", UXGeom.make((i32)80, (i32)80, (i32)220, (i32)80), content);
+        content.addSubview(field, UXGeom.make((i32)10, (i32)10, (i32)160, (i32)20));
         field.setValidation((u8*)"99999"); // digits only
         app.addWindow(win);
 

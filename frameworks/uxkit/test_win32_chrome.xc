@@ -62,7 +62,7 @@ void main(void)
         return;
         }
     UXWindow* win = new UXWindow();
-    win.open((u8*)"Notes", UXGeom.make((i16)40, (i16)40, (i16)300, (i16)200), new UXView());
+    win.open((u8*)"Notes", UXGeom.make((i32)40, (i32)40, (i32)300, (i32)200), new UXView());
     ck((u8*)"the title", titleIs(win, (u8*)"Notes"));
     win.setSubtitle((u8*)"draft");
     ck((u8*)"a subtitle goes after a dash", titleIs(win, (u8*)"Notes - draft"));

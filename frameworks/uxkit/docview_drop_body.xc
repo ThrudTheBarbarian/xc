@@ -148,10 +148,10 @@ void dropAcrossWindows(UXApplication* app, UXWindow* from, UXView* pics, DropDoc
     Stdio.printf("-- a drag from one window dropped on a document in another\n");
     UXView* content2 = new UXView();
     UXWindow* win2 = new UXWindow();
-    win2.open((u8*)"Compose", UXGeom.make((i16)460, (i16)0, (i16)420, (i16)360), content2);
+    win2.open((u8*)"Compose", UXGeom.make((i32)460, (i32)0, (i32)420, (i32)360), content2);
     app.addWindow(win2);
     UXDocView* dv2 = new UXDocView();
-    content2.addSubview(dv2, UXGeom.make((i16)20, (i16)40, (i16)360, (i16)260));
+    content2.addSubview(dv2, UXGeom.make((i32)20, (i32)40, (i32)360, (i32)260));
     dv2.setDoc(UXDoc.fromHTML((u8*)"<p>Hello all, the plan for next week follows.</p>", (UXHTMLViewDelegate*)0), true);
     DropDocApp* da2 = new DropDocApp();
     dv2.delegate = (UXDocViewDelegate*)da2;
@@ -224,10 +224,10 @@ i32 dropChecks(UXApplication* app)
     Stdio.printf("-- a document as a drop target (rows with a type of their own, files)\n");
     UXView* content = new UXView();
     UXWindow* win = new UXWindow();
-    win.open((u8*)"Drop", UXGeom.make((i16)0, (i16)0, (i16)420, (i16)360), content);
+    win.open((u8*)"Drop", UXGeom.make((i32)0, (i32)0, (i32)420, (i32)360), content);
     app.addWindow(win);
     UXDocView* dv = new UXDocView();
-    content.addSubview(dv, UXGeom.make((i16)20, (i16)40, (i16)360, (i16)260));
+    content.addSubview(dv, UXGeom.make((i32)20, (i32)40, (i32)360, (i32)260));
     dv.setDoc(UXDoc.fromHTML((u8*)"<p>Dear team, the figures for the quarter are below.</p><p>Regards.</p>", (UXHTMLViewDelegate*)0), true);
     DropDocApp* da = new DropDocApp();
     dv.delegate = (UXDocViewDelegate*)da;
@@ -314,7 +314,7 @@ i32 dropChecks(UXApplication* app)
     // drag starts at the point over the paragraph, as from mouseDragged once the press has moved; with
     // no real press held, the release is at once, there.
     DropPictureList* pics = new DropPictureList();
-    content.addSubview(pics, UXGeom.make((i16)20, (i16)306, (i16)360, (i16)44));
+    content.addSubview(pics, UXGeom.make((i32)20, (i32)306, (i32)360, (i32)44));
     win.tree.finalise();
     dropCk(UXView.dragThresholdPassed((i32)10, (i32)10, (i32)12, (i32)12) == false
            && UXView.dragThresholdPassed((i32)10, (i32)10, (i32)14, (i32)10), "a move of 2,2 is still a click; 4 is a drag");
@@ -346,8 +346,8 @@ i32 dropChecks(UXApplication* app)
         dropCk(!pics.beginDrag((UXDragSource*)src, (i32)UX_DRAG_COPY, (UXImage*)0, wx, wy),
                "beginDrag with no press held: no drag");
         UXEvent* made = new UXEvent();
-        made.x = (i16)wx;
-        made.y = (i16)wy;
+        made.x = (i32)wx;
+        made.y = (i32)wy;
         dropCk(!pics.dragFromPress((UXDragSource*)src, (i32)UX_DRAG_COPY, (UXImage*)0, made),
                "dragFromPress with a press the app made up: no drag (there is no release to follow)");
         dropAcrossWindows(app, win, pics, da);

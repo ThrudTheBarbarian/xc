@@ -32,8 +32,8 @@ class Card : UXView
     void drawRect(UXGraphics* g, UXRect dirty)
         {
         UXRect b = self.bounds();
-        g.fillRect(UXGeom.make((i16)2, (i16)2, (i16)(b.w - (i16)4), (i16)(b.h - (i16)4)), (n & (i32)1) == (i32)0 ? (i32)0 : (i32)8);
-        g.drawText(UXStr.append((u8*)"card ", UXStr.fromInt(n)), (i16)10, (i16)((b.h - (i16)16) / (i16)2), (i32)1, (i32)16);
+        g.fillRect(UXGeom.make((i32)2, (i32)2, (i32)(b.w - (i32)4), (i32)(b.h - (i32)4)), (n & (i32)1) == (i32)0 ? (i32)0 : (i32)8);
+        g.drawText(UXStr.append((u8*)"card ", UXStr.fromInt(n)), (i32)10, (i32)((b.h - (i32)16) / (i32)2), (i32)1, (i32)16);
         }
     }
 
@@ -109,7 +109,7 @@ Tree* gTree;
 // One step: scroll, then paint everything the scroll invalidated, synchronously.
 void step(UXWindow* w, UXScrollView* sv, i32 px)
     {
-    sv.scrollTo((i16)px);
+    sv.scrollTo((i32)px);
     RedrawWindow(gDrv.windowNative(w.handle), (pointer)0, (pointer)0, (u32)$0180); // RDW_UPDATENOW | RDW_ALLCHILDREN
     }
 
@@ -146,7 +146,7 @@ UXWindow* openWin(u8* title, UXView** content)
     {
     UXWindow* w = new UXWindow();
     UXView* c = new UXView();
-    w.open(title, UXGeom.make((i16)40, (i16)40, (i16)640, (i16)480), c);
+    w.open(title, UXGeom.make((i32)40, (i32)40, (i32)640, (i32)480), c);
     *content = c;
     return w;
     }
@@ -163,13 +163,13 @@ void main(void)
     // 1. custom-drawn cards in a scroll view
     UXWindow* w = openWin((u8*)"cards", &c);
     UXScrollView* sv = new UXScrollView();
-    c.addSubview(sv, UXGeom.make((i16)10, (i16)10, (i16)600, (i16)420));
-    sv.setLineHeight((i16)34);
+    c.addSubview(sv, UXGeom.make((i32)10, (i32)10, (i32)600, (i32)420));
+    sv.setLineHeight((i32)34);
     for (i32 i = (i32)0; i < (i32)400; i = i + (i32)1)
         {
         Card* k = new Card();
         k.n = i;
-        sv.document().addSubview(k, UXGeom.make((i16)0, (i16)(i * (i32)34), (i16)580, (i16)34));
+        sv.document().addSubview(k, UXGeom.make((i32)0, (i32)(i * (i32)34), (i32)580, (i32)34));
         }
     sv.setDocumentHeight((i32)400 * (i32)34);
     measure((u8*)"cards (custom draw)", w, sv);
@@ -177,22 +177,22 @@ void main(void)
     // 2. native controls in a scroll view: a form
     w = openWin((u8*)"form", &c);
     sv = new UXScrollView();
-    c.addSubview(sv, UXGeom.make((i16)10, (i16)10, (i16)600, (i16)420));
-    sv.setLineHeight((i16)30);
+    c.addSubview(sv, UXGeom.make((i32)10, (i32)10, (i32)600, (i32)420));
+    sv.setLineHeight((i32)30);
     for (i32 i = (i32)0; i < (i32)150; i = i + (i32)1)
         {
-        i16 y = (i16)(i * (i32)30);
+        i32 y = (i32)(i * (i32)30);
         UXLabel* l = new UXLabel();
         l.setText(UXStr.append((u8*)"field ", UXStr.fromInt(i)));
-        sv.document().addSubview(l, UXGeom.make((i16)4, (i16)(y + (i16)4), (i16)120, (i16)20));
+        sv.document().addSubview(l, UXGeom.make((i32)4, (i32)(y + (i32)4), (i32)120, (i32)20));
         UXTextField* f = new UXTextField();
         f.setText((u8*)"text");
-        sv.document().addSubview(f, UXGeom.make((i16)130, y, (i16)200, (i16)24));
+        sv.document().addSubview(f, UXGeom.make((i32)130, y, (i32)200, (i32)24));
         UXCheckbox* b = new UXCheckbox();
-        sv.document().addSubview(b, UXGeom.make((i16)340, (i16)(y + (i16)4), (i16)20, (i16)20));
+        sv.document().addSubview(b, UXGeom.make((i32)340, (i32)(y + (i32)4), (i32)20, (i32)20));
         UXButton* p = new UXButton();
         p.setTitle((u8*)"Go");
-        sv.document().addSubview(p, UXGeom.make((i16)380, y, (i16)80, (i16)26));
+        sv.document().addSubview(p, UXGeom.make((i32)380, y, (i32)80, (i32)26));
         }
     sv.setDocumentHeight((i32)150 * (i32)30);
     measure((u8*)"form (native controls)", w, sv);
@@ -200,10 +200,10 @@ void main(void)
     // 3. a table
     w = openWin((u8*)"table", &c);
     UXTableView* t = new UXTableView();
-    c.addSubview(t, UXGeom.make((i16)10, (i16)10, (i16)600, (i16)420));
-    t.setRowHeight((i16)18);
-    t.addColumn((u8*)"Name", (i16)200);
-    t.addColumn((u8*)"Value", (i16)200);
+    c.addSubview(t, UXGeom.make((i32)10, (i32)10, (i32)600, (i32)420));
+    t.setRowHeight((i32)18);
+    t.addColumn((u8*)"Name", (i32)200);
+    t.addColumn((u8*)"Value", (i32)200);
     gRows = new Rows();
     t.setDataSource(gRows);
     t.reloadData();
@@ -214,9 +214,9 @@ void main(void)
     // 4. an outline, every group open
     w = openWin((u8*)"outline", &c);
     UXOutlineView* o = new UXOutlineView();
-    c.addSubview(o, UXGeom.make((i16)10, (i16)10, (i16)600, (i16)420));
-    o.setRowHeight((i16)18);
-    o.addColumn((u8*)"Item", (i16)300);
+    c.addSubview(o, UXGeom.make((i32)10, (i32)10, (i32)600, (i32)420));
+    o.setRowHeight((i32)18);
+    o.addColumn((u8*)"Item", (i32)300);
     gTree = new Tree();
     o.setOutlineSource(gTree);
     o.reloadData();
@@ -232,8 +232,8 @@ void main(void)
     // 5. a long text view in a scroll view
     w = openWin((u8*)"text", &c);
     sv = new UXScrollView();
-    c.addSubview(sv, UXGeom.make((i16)10, (i16)10, (i16)600, (i16)420));
-    sv.setLineHeight((i16)16);
+    c.addSubview(sv, UXGeom.make((i32)10, (i32)10, (i32)600, (i32)420));
+    sv.setLineHeight((i32)16);
     UXTextView* tv = new UXTextView();
     String* s = String.withCString("");
     for (i32 i = (i32)0; i < (i32)600; i = i + (i32)1)
@@ -241,22 +241,22 @@ void main(void)
         s = s.appending(String.withCString(UXStr.append((u8*)"Line of text in a long document, number ", UXStr.fromInt(i)))).appending(String.withCString("\n"));
         }
     tv.setText(s);
-    sv.document().addSubview(tv, UXGeom.make((i16)0, (i16)0, (i16)580, (i16)9600));
+    sv.document().addSubview(tv, UXGeom.make((i32)0, (i32)0, (i32)580, (i32)9600));
     sv.setDocumentHeight((i32)9600);
     measure((u8*)"text view (600 lines)", w, sv);
 
     // 6. a collection view in a scroll view
     w = openWin((u8*)"collection", &c);
     sv = new UXScrollView();
-    c.addSubview(sv, UXGeom.make((i16)10, (i16)10, (i16)600, (i16)420));
-    sv.setLineHeight((i16)80);
+    c.addSubview(sv, UXGeom.make((i32)10, (i32)10, (i32)600, (i32)420));
+    sv.setLineHeight((i32)80);
     UXCollectionView* cv = new UXCollectionView();
     for (i32 i = (i32)0; i < (i32)600; i = i + (i32)1)
         {
         cv.addItem((Object*)0, UXStr.append((u8*)"item ", UXStr.fromInt(i)));
         }
-    cv.layout((i16)580);
-    sv.document().addSubview(cv, UXGeom.make((i16)0, (i16)0, (i16)580, (i16)cv.contentHeight));
+    cv.layout((i32)580);
+    sv.document().addSubview(cv, UXGeom.make((i32)0, (i32)0, (i32)580, (i32)cv.contentHeight));
     sv.setDocumentHeight(cv.contentHeight);
     measure((u8*)"collection (600 items)", w, sv);
 

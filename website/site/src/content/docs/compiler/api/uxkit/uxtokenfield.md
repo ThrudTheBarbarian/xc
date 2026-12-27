@@ -22,7 +22,7 @@ is the platform's own text field on every backend that has one.
 
 ```c
 UXTokenField* to = new UXTokenField();
-content.addSubview(to, UXGeom.make((i16)80, (i16)10, (i16)400, (i16)28));
+content.addSubview(to, UXGeom.make((i32)80, (i32)10, (i32)400, (i32)28));
 to.setDelegate(contacts);
 to.setPlaceholder((u8*)"To");
 ...

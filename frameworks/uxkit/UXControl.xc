@@ -338,7 +338,7 @@ class UXControl : UXView
         {
         if (wrap && width > (i32)0)
             {
-            return UXTextLayout.wrapFontWeight(text, (i16)width, size, weight);
+            return UXTextLayout.wrapFontWeight(text, (i32)width, size, weight);
             }
         Array<Range>* one = new Array();
         Range* r = new Range();
@@ -427,13 +427,13 @@ class UXControl : UXView
         i32 ink = self.isEnabled() ? (i32)1 : (i32)8; // grey the label when disabled
         // The themed check box sprite at its NATIVE 21x21 (theme_blit stretches, so any other size blurs
         // the art).
-        i16 sy = (i16)(((i32)b.h - (i32)21) / (i32)2);
-        if (sy < (i16)0)
+        i32 sy = (i32)(((i32)b.h - (i32)21) / (i32)2);
+        if (sy < (i32)0)
             {
-            sy = (i16)0;
+            sy = (i32)0;
             }
-        g.drawTheme(checked ? (u8*)"check.selected" : (u8*)"check", UXGeom.make((i16)0, sy, (i16)21, (i16)21));
-        g.drawText(title, (i16)24, (i16)(((i32)b.h - (i32)12) / (i32)2), ink, (i32)0);
+        g.drawTheme(checked ? (u8*)"check.selected" : (u8*)"check", UXGeom.make((i32)0, sy, (i32)21, (i32)21));
+        g.drawText(title, (i32)24, (i32)(((i32)b.h - (i32)12) / (i32)2), ink, (i32)0);
         }
 
     // Toggle, then fire — the app hears the new state through the action.
@@ -494,28 +494,28 @@ class UXControl : UXView
         {
         UXRect b = self.bounds();
         i32 ink = self.isEnabled() ? (i32)1 : (i32)8; // grey the label when disabled
-        i16 sy = (i16)(((i32)b.h - (i32)21) / (i32)2);
-        if (sy < (i16)0)
+        i32 sy = (i32)(((i32)b.h - (i32)21) / (i32)2);
+        if (sy < (i32)0)
             {
-            sy = (i16)0;
+            sy = (i32)0;
             }
         if (g.hasThemeArt())
             {
-            g.drawTheme(selected ? (u8*)"radio.selected" : (u8*)"radio", UXGeom.make((i16)0, sy, (i16)21, (i16)21));
+            g.drawTheme(selected ? (u8*)"radio.selected" : (u8*)"radio", UXGeom.make((i32)0, sy, (i32)21, (i32)21));
             }
         else
             {
             // No sprite atlas on this backend: a geometric ring with a filled dot.
-            i16 cx = (i16)10;
-            i16 cy = (i16)(sy + (i16)10);
-            g.fillCircle(cx, cy, (i16)8, (i32)9);
-            g.fillCircle(cx, cy, (i16)7, (i32)0);
+            i32 cx = (i32)10;
+            i32 cy = (i32)(sy + (i32)10);
+            g.fillCircle(cx, cy, (i32)8, (i32)9);
+            g.fillCircle(cx, cy, (i32)7, (i32)0);
             if (selected)
                 {
-                g.fillCircle(cx, cy, (i16)4, (i32)1);
+                g.fillCircle(cx, cy, (i32)4, (i32)1);
                 }
             }
-        g.drawText(title, (i16)24, (i16)(((i32)b.h - (i32)12) / (i32)2), ink, (i32)0);
+        g.drawText(title, (i32)24, (i32)(((i32)b.h - (i32)12) / (i32)2), ink, (i32)0);
         }
 
     void mouseDown(UXEvent* e)

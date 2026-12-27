@@ -73,7 +73,7 @@ class Delegate : Object<UXApplicationDelegate>
         {
         UXWindow* win = new UXWindow();
         gPad = new Pad();
-        win.open((u8*)"Input", UXGeom.make((i16)80, (i16)80, (i16)200, (i16)120), gPad);
+        win.open((u8*)"Input", UXGeom.make((i32)80, (i32)80, (i32)200, (i32)120), gPad);
         app.addWindow(win);
         pointer hwnd = drv.windowNative(win.handle);
         u32 at = ((u32)40 << (u32)16) | (u32)30; // client (30, 40)

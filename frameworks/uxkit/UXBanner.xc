@@ -48,7 +48,7 @@ class UXBanner : UXView
     // The height the strip needs at width w: its text wrapped, with room above and below.
     i32 preferredHeight(i32 w)
         {
-        Array<Range>* lines = UXTextLayout.wrapFont(text.cString(), (i16)(w - (i32)44), (i32)UX_BANNER_TEXT);
+        Array<Range>* lines = UXTextLayout.wrapFont(text.cString(), (i32)(w - (i32)44), (i32)UX_BANNER_TEXT);
         i32 n = (i32)lines.count() > (i32)0 ? (i32)lines.count() : (i32)1;
         return n * (i32)18 + (i32)14;
         }
@@ -79,24 +79,24 @@ class UXBanner : UXView
         i32 k = UXBanner.inkOf(level);
         g.fillRectRGB(b, (t >> (i32)16) & (i32)255, (t >> (i32)8) & (i32)255, t & (i32)255);
         // a bar down the left edge, in the level's colour
-        g.fillRectRGB(UXGeom.make((i16)0, (i16)0, (i16)4, b.h), (e >> (i32)16) & (i32)255, (e >> (i32)8) & (i32)255, e & (i32)255);
+        g.fillRectRGB(UXGeom.make((i32)0, (i32)0, (i32)4, b.h), (e >> (i32)16) & (i32)255, (e >> (i32)8) & (i32)255, e & (i32)255);
         // the sign: a disc with "!" (danger, warning) or "i" (info)
         i32 cx = (i32)20;
         i32 cy = (i32)16;
-        UXPainter.fillRoundRectRGB(g, UXGeom.make((i16)(cx - (i32)8), (i16)(cy - (i32)8), (i16)16, (i16)16), (i32)8,
+        UXPainter.fillRoundRectRGB(g, UXGeom.make((i32)(cx - (i32)8), (i32)(cy - (i32)8), (i32)16, (i32)16), (i32)8,
                                    (e >> (i32)16) & (i32)255, (e >> (i32)8) & (i32)255, e & (i32)255);
         if (level == (i32)UX_BANNER_INFO)
             {
-            g.fillRectRGB(UXGeom.make((i16)(cx - (i32)1), (i16)(cy - (i32)5), (i16)2, (i16)2), (i32)255, (i32)255, (i32)255);
-            g.fillRectRGB(UXGeom.make((i16)(cx - (i32)1), (i16)(cy - (i32)2), (i16)2, (i16)7), (i32)255, (i32)255, (i32)255);
+            g.fillRectRGB(UXGeom.make((i32)(cx - (i32)1), (i32)(cy - (i32)5), (i32)2, (i32)2), (i32)255, (i32)255, (i32)255);
+            g.fillRectRGB(UXGeom.make((i32)(cx - (i32)1), (i32)(cy - (i32)2), (i32)2, (i32)7), (i32)255, (i32)255, (i32)255);
             }
         else
             {
-            g.fillRectRGB(UXGeom.make((i16)(cx - (i32)1), (i16)(cy - (i32)5), (i16)2, (i16)7), (i32)255, (i32)255, (i32)255);
-            g.fillRectRGB(UXGeom.make((i16)(cx - (i32)1), (i16)(cy + (i32)3), (i16)2, (i16)2), (i32)255, (i32)255, (i32)255);
+            g.fillRectRGB(UXGeom.make((i32)(cx - (i32)1), (i32)(cy - (i32)5), (i32)2, (i32)7), (i32)255, (i32)255, (i32)255);
+            g.fillRectRGB(UXGeom.make((i32)(cx - (i32)1), (i32)(cy + (i32)3), (i32)2, (i32)2), (i32)255, (i32)255, (i32)255);
             }
         u8* s = text.cString();
-        Array<Range>* lines = UXTextLayout.wrapFont(s, (i16)((i32)b.w - (i32)44), (i32)UX_BANNER_TEXT);
+        Array<Range>* lines = UXTextLayout.wrapFont(s, (i32)((i32)b.w - (i32)44), (i32)UX_BANNER_TEXT);
         i32 y = (i32)7;
         for (u32 i = (u32)0; i < lines.count(); i = i + (u32)1)
             {
@@ -107,7 +107,7 @@ class UXBanner : UXView
                 piece[q] = s[ln.loc + q];
                 }
             piece[ln.len] = (u8)0;
-            g.drawTextFontRGBA(piece, (i16)36, (i16)y, (u8*)"", (i32)UX_BANNER_TEXT, (i32)UXWEIGHT_SEMIBOLD, false,
+            g.drawTextFontRGBA(piece, (i32)36, (i32)y, (u8*)"", (i32)UX_BANNER_TEXT, (i32)UXWEIGHT_SEMIBOLD, false,
                                (k >> (i32)16) & (i32)255, (k >> (i32)8) & (i32)255, k & (i32)255, (i32)255);
             free((pointer)piece);
             y = y + (i32)18;

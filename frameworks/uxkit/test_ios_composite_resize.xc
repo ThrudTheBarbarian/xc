@@ -60,7 +60,7 @@ void testBody(void)
     // the shared checks, in a window of their own
     UXView* c0 = new UXView();
     UXWindow* w0 = new UXWindow();
-    w0.open((u8*)"Shared", UXGeom.make((i16)0, (i16)0, (i16)gSw, (i16)gSh), c0);
+    w0.open((u8*)"Shared", UXGeom.make((i32)0, (i32)0, (i32)gSw, (i32)gSh), c0);
     app.addWindow(w0);
     runResizeChecks(w0, c0);
     w0.close();
@@ -76,7 +76,7 @@ void testBody(void)
     resizeCk(ok, "the mailbox form compiles");
     // the window first, so its content has the screen's size when the form is loaded into it (an app's
     // window does this): the form is built at the size it was drawn at, then laid out by its rules
-    gWin.open((u8*)"Mailbox", UXGeom.make((i16)0, (i16)0, (i16)gSw, (i16)gSh), content);
+    gWin.open((u8*)"Mailbox", UXGeom.make((i32)0, (i32)0, (i32)gSw, (i32)gSh), content);
     app.addWindow(gWin);
     Data* b = UXRscWriter.write(c.doc);
     UXRscInstance* ni = UXRsc.loadDocAs(UXRscReader.read(b.bytes(), (i32)b.length()), (i32)0, (i32)UXR_V_PHONE, (i32)UXR_V_ORIENT_NONE,

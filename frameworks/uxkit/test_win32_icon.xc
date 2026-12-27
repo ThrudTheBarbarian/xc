@@ -50,14 +50,14 @@ class Delegate : Object<UXApplicationDelegate>
     i32 applicationDidStart(UXApplication* app)
         {
         UXWindow* win = new UXWindow();
-        win.open((u8*)"Icon", UXGeom.make((i16)40, (i16)40, (i16)200, (i16)120), new UXView());
+        win.open((u8*)"Icon", UXGeom.make((i32)40, (i32)40, (i32)200, (i32)120), new UXView());
         app.addWindow(win);
         win.displayAll();
         gIconWin = win.handle;
         i32 fails = iconBody(app);
         // A window opened after the icon was set gets it as well.
         UXWindow* late = new UXWindow();
-        late.open((u8*)"Later", UXGeom.make((i16)260, (i16)40, (i16)200, (i16)120), new UXView());
+        late.open((u8*)"Later", UXGeom.make((i32)260, (i32)40, (i32)200, (i32)120), new UXView());
         app.addWindow(late);
         late.displayAll();
         i32 lp = iconPixelOf(late.handle, (i32)10, (i32)10);

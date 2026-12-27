@@ -84,7 +84,7 @@ class Delegate : Object<UXApplicationDelegate>
         {
         UXWindow* win = new UXWindow();
         Canvas* canvas = new Canvas();
-        win.open((u8*)"UXKit", UXGeom.make((i16)80, (i16)80, (i16)200, (i16)120), canvas);
+        win.open((u8*)"UXKit", UXGeom.make((i32)80, (i32)80, (i32)200, (i32)120), canvas);
         app.addWindow(win);
         gWinHandle = win.handle;
         // Ask for the clock BEFORE the loop starts, the way a client's didStart would.

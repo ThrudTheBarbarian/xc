@@ -106,11 +106,11 @@ void testBody(void)
     gCtl = new Ctl();
     UXView* content = new UXView();
     gWin = new UXWindow();
-    gWin.open((u8*)"Inbox", UXGeom.make((i16)0, (i16)0, (i16)sw, (i16)sh), content);
+    gWin.open((u8*)"Inbox", UXGeom.make((i32)0, (i32)0, (i32)sw, (i32)sh), content);
     app.addWindow(gWin);
     gTv = new UXTableView();
-    content.addSubview(gTv, UXGeom.make((i16)0, (i16)60, (i16)sw, (i16)300));
-    gTv.addColumn((u8*)"", (i16)200);
+    content.addSubview(gTv, UXGeom.make((i32)0, (i32)60, (i32)sw, (i32)300));
+    gTv.addColumn((u8*)"", (i32)200);
     gTv.setShowsHeader(false);
     gTv.setDataSource(gSrc);
     gTv.setOnSwipeAction(&gCtl.onSwipe);

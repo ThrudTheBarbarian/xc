@@ -55,7 +55,7 @@ void main(void)
     gApp = app; // what run() sets; this test dispatches without running the loop
     Pad* pad = new Pad();
     UXWindow* win = new UXWindow();
-    win.open((u8*)"Input", UXGeom.make((i16)80, (i16)80, (i16)200, (i16)120), pad);
+    win.open((u8*)"Input", UXGeom.make((i32)80, (i32)80, (i32)200, (i32)120), pad);
     app.addWindow(win);
     win.displayAll();
     i32 h = win.handle;

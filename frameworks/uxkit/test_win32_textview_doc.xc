@@ -38,10 +38,10 @@ void main(void)
     gApp = app;
     UXView* content = new UXView();
     UXWindow* win = new UXWindow();
-    win.open((u8*)"Doc", UXGeom.make((i16)0, (i16)0, (i16)400, (i16)400), content);
+    win.open((u8*)"Doc", UXGeom.make((i32)0, (i32)0, (i32)400, (i32)400), content);
     app.addWindow(win);
     UXTextView* tv = new UXTextView();
-    content.addSubview(tv, UXGeom.make((i16)10, (i16)10, (i16)380, (i16)300));
+    content.addSubview(tv, UXGeom.make((i32)10, (i32)10, (i32)380, (i32)300));
     tv.setText(String.withCString((u8*)"One line."));
     win.tree.finalise();
     win.displayAll();
@@ -54,7 +54,7 @@ void main(void)
     ck(h3 > h1 + (i32)20 && h3 < h1 * (i32)4, "three lines take about two lines more");
     tv.setText(String.withCString((u8*)"A long sentence that wraps once the view is narrow enough to need more than one line for it."));
     i32 wide = tv.contentHeight();
-    tv.setFrame(UXGeom.make((i16)10, (i16)10, (i16)120, (i16)300)); // measured at once: no display pass between
+    tv.setFrame(UXGeom.make((i32)10, (i32)10, (i32)120, (i32)300)); // measured at once: no display pass between
     i32 narrow = tv.contentHeight();
     Stdio.printf("  (wrapped: wide %d, narrow %d)\n", wide, narrow);
     ck(narrow > wide, "narrower, the text wraps to more lines and grows taller");

@@ -56,9 +56,9 @@ void shot(UXApplication* app, i32 w, u8* name)
     UXView* content = new UXView();
     UXRuleEditor* ed = new UXRuleEditor();
     UXWindow* win = new UXWindow();
-    win.open((u8*)"Rules", UXGeom.make((i16)40, (i16)40, (i16)w, (i16)600), content);
+    win.open((u8*)"Rules", UXGeom.make((i32)40, (i32)40, (i32)w, (i32)600), content);
     app.addWindow(win);
-    content.addSubview(ed, UXGeom.make((i16)10, (i16)10, (i16)(w - (i32)20), (i16)10));
+    content.addSubview(ed, UXGeom.make((i32)10, (i32)10, (i32)(w - (i32)20), (i32)10));
     ed.setVocabulary(shotVocabulary());
     ed.setRule(shotRule());
     win.displayAll();

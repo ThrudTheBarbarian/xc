@@ -106,8 +106,8 @@ class KSTree : Object<UXOutlineDataSource>
     void drawRect(UXGraphics* g, UXRect dirty)
         {
         UXRect b = self.bounds();
-        g.fillRect(UXGeom.make((i16)0, (i16)0, b.w, b.h), (n & (i32)1) == (i32)0 ? (i32)0 : (i32)8);
-        g.drawText(UXStr.append((u8*)"Item ", UXStr.fromInt(n)), (i16)10, (i16)((b.h - (i16)16) / (i16)2), (i32)1, (i32)16);
+        g.fillRect(UXGeom.make((i32)0, (i32)0, b.w, b.h), (n & (i32)1) == (i32)0 ? (i32)0 : (i32)8);
+        g.drawText(UXStr.append((u8*)"Item ", UXStr.fromInt(n)), (i32)10, (i32)((b.h - (i32)16) / (i32)2), (i32)1, (i32)16);
         }
     }
     // A pane of the split-view window: a tinted area with a title.
@@ -124,7 +124,7 @@ class KSTree : Object<UXOutlineDataSource>
     void drawRect(UXGraphics* g, UXRect dirty)
         {
         g.fillRect(dirty, tint);
-        g.drawText(name, (i16)10, (i16)12, (i32)1, (i32)16);
+        g.drawText(name, (i32)10, (i32)12, (i32)1, (i32)16);
         }
     }
 
@@ -138,7 +138,7 @@ class KSTree : Object<UXOutlineDataSource>
     void drawRect(UXGraphics* g, UXRect dirty)
         {
         g.fillRect(dirty, (i32)8); // grey backdrop
-        g.fillRect(UXGeom.make((i16)0, (i16)0, dirty.w, (i16)6), (i32)2);  // red accent bar
+        g.fillRect(UXGeom.make((i32)0, (i32)0, dirty.w, (i32)6), (i32)2);  // red accent bar
         }
     }
 
@@ -178,15 +178,15 @@ class KSTree : Object<UXOutlineDataSource>
     {
     KSWell* well;
     i32 dragIdx; // which tile is in hand (-1 = none)
-    i16 dragX;
-    i16 dragY; // pointer, view-local, during a drag
+    i32 dragX;
+    i32 dragY; // pointer, view-local, during a drag
     void init(void)
         {
         super.init();
         well = new KSWell();
         dragIdx = (i32)-1;
-        dragX = (i16)0;
-        dragY = (i16)0;
+        dragX = (i32)0;
+        dragY = (i32)0;
         }
 
     u8* tileLabel(i32 i)
@@ -203,18 +203,18 @@ class KSTree : Object<UXOutlineDataSource>
         }
     UXRect tileHome(i32 i)
         {
-        return UXGeom.make((i16)12, (i16)(12 + i * (i32)36), (i16)92, (i16)30);
+        return UXGeom.make((i32)12, (i32)(12 + i * (i32)36), (i32)92, (i32)30);
         }
     UXRect wellRect(void)
         {
         UXRect b = self.bounds();
-        return UXGeom.make((i16)122, (i16)12, (i16)((i32)b.w - (i32)134), (i16)((i32)b.h - (i32)24));
+        return UXGeom.make((i32)122, (i32)12, (i32)((i32)b.w - (i32)134), (i32)((i32)b.h - (i32)24));
         }
-    bool inRect(UXRect r, i16 x, i16 y)
+    bool inRect(UXRect r, i32 x, i32 y)
         {
-        return x >= r.x && x < (i16)(r.x + r.w) && y >= r.y && y < (i16)(r.y + r.h);
+        return x >= r.x && x < (i32)(r.x + r.w) && y >= r.y && y < (i32)(r.y + r.h);
         }
-    i32 tileAt(i16 x, i16 y)
+    i32 tileAt(i32 x, i32 y)
         {
         for (i32 i = (i32)0; i < (i32)3; i = i + (i32)1)
             {
@@ -229,12 +229,12 @@ class KSTree : Object<UXOutlineDataSource>
     void drawTile(UXGraphics* g, UXRect r, u8* label)
         {
         g.drawTheme((u8*)"button", r);
-        g.drawText(label, (i16)(r.x + (i16)10), (i16)(r.y + (i16)((i32)r.h - (i32)12) / (i32)2), (i32)1, (i32)0);
+        g.drawText(label, (i32)(r.x + (i32)10), (i32)(r.y + (i32)((i32)r.h - (i32)12) / (i32)2), (i32)1, (i32)0);
         }
     void drawRect(UXGraphics* g, UXRect dirty)
         {
         UXRect b = self.bounds();
-        g.fillRect(UXGeom.make((i16)0, (i16)0, b.w, b.h), (i32)8); // grey backdrop
+        g.fillRect(UXGeom.make((i32)0, (i32)0, b.w, b.h), (i32)8); // grey backdrop
         // source tiles (home)
         for (i32 i = (i32)0; i < (i32)3; i = i + (i32)1)
             {
@@ -245,21 +245,21 @@ class KSTree : Object<UXOutlineDataSource>
             }
         UXRect w = self.wellRect();                  // the drop well
         g.fillRect(w, well.hot ? (i32)250 : (i32)0); // lit while a valid drag hovers
-        g.fillRect(UXGeom.make(w.x, w.y, w.w, (i16)1), (i32)9);
-        g.fillRect(UXGeom.make(w.x, (i16)(w.y + w.h - (i16)1), w.w, (i16)1), (i32)9);
-        g.fillRect(UXGeom.make(w.x, w.y, (i16)1, w.h), (i32)9);
-        g.fillRect(UXGeom.make((i16)(w.x + w.w - (i16)1), w.y, (i16)1, w.h), (i32)9);
-        g.drawText(well.label, (i16)(w.x + (i16)10), (i16)(w.y + (i16)12), (i32)1, (i32)0);
+        g.fillRect(UXGeom.make(w.x, w.y, w.w, (i32)1), (i32)9);
+        g.fillRect(UXGeom.make(w.x, (i32)(w.y + w.h - (i32)1), w.w, (i32)1), (i32)9);
+        g.fillRect(UXGeom.make(w.x, w.y, (i32)1, w.h), (i32)9);
+        g.fillRect(UXGeom.make((i32)(w.x + w.w - (i32)1), w.y, (i32)1, w.h), (i32)9);
+        g.drawText(well.label, (i32)(w.x + (i32)10), (i32)(w.y + (i32)12), (i32)1, (i32)0);
         // the ghost tile in hand
         if (dragIdx >= (i32)0)
             {
-            self.drawTile(g, UXGeom.make((i16)(dragX - (i16)46), (i16)(dragY - (i16)15), (i16)92, (i16)30), self.tileLabel(dragIdx));
+            self.drawTile(g, UXGeom.make((i32)(dragX - (i32)46), (i32)(dragY - (i32)15), (i32)92, (i32)30), self.tileLabel(dragIdx));
             }
         }
     void mouseDown(UXEvent* e)
         {
         UXRect abs = self.absoluteFrame();
-        i32 hit = self.tileAt((i16)((i32)e.x - abs.x), (i16)((i32)e.y - abs.y));
+        i32 hit = self.tileAt((i32)((i32)e.x - abs.x), (i32)((i32)e.y - abs.y));
         if (hit < (i32)0)
             {
             return;
@@ -273,8 +273,8 @@ class KSTree : Object<UXOutlineDataSource>
         // live-track the pointer
         while (gDriver.trackDragStep(&x, &y) != (i32)0)
             {
-            dragX = (i16)((i32)x - abs.x);
-            dragY = (i16)((i32)y - abs.y);
+            dragX = (i32)((i32)x - abs.x);
+            dragY = (i32)((i32)y - abs.y);
             well.hot = self.inRect(self.wellRect(), dragX, dragY) && (s.enter(well) != (i32)UX_DRAG_NONE);
             self.setNeedsDisplay();
             if (gApp != (UXApplication*)0)
@@ -580,15 +580,15 @@ class KSTree : Object<UXOutlineDataSource>
         }
     void ring(UXGraphics* g, UXRect r, i32 pen)
         {
-        g.drawLine(r.x, r.y, (i16)(r.x + r.w), r.y, pen);
-        g.drawLine(r.x, (i16)(r.y + r.h), (i16)(r.x + r.w), (i16)(r.y + r.h), pen);
-        g.drawLine(r.x, r.y, r.x, (i16)(r.y + r.h), pen);
-        g.drawLine((i16)(r.x + r.w), r.y, (i16)(r.x + r.w), (i16)(r.y + r.h), pen);
+        g.drawLine(r.x, r.y, (i32)(r.x + r.w), r.y, pen);
+        g.drawLine(r.x, (i32)(r.y + r.h), (i32)(r.x + r.w), (i32)(r.y + r.h), pen);
+        g.drawLine(r.x, r.y, r.x, (i32)(r.y + r.h), pen);
+        g.drawLine((i32)(r.x + r.w), r.y, (i32)(r.x + r.w), (i32)(r.y + r.h), pen);
         }
     void drawRect(UXGraphics* g, UXRect dirty)
         {
         UXRect b = self.bounds();
-        g.fillRect(UXGeom.make((i16)0, (i16)0, b.w, b.h), (i32)8); // grey corners
+        g.fillRect(UXGeom.make((i32)0, (i32)0, b.w, b.h), (i32)8); // grey corners
         if (board == (KSColourBoard*)0)
             {
             return;
@@ -606,7 +606,7 @@ class KSTree : Object<UXOutlineDataSource>
                     {
                     i32 r = KSMath.isqrt(r2);
                     UXColor* c = UXColor.hsb(KSMath.atan2deg(dy, dx), r * (i32)255 / (i32)CW_R, V);
-                    g.fillRectRGB(UXGeom.make((i16)x, (i16)y, (i16)3, (i16)3), c.r, c.g, c.b);
+                    g.fillRectRGB(UXGeom.make((i32)x, (i32)y, (i32)3, (i32)3), c.r, c.g, c.b);
                     }
                 }
             }
@@ -630,7 +630,7 @@ class KSTree : Object<UXOutlineDataSource>
                 i32 r16 = KSMath.isqrt(r2 * (i32)256); // r * 16 (sub-pixel)
                 if (r16 >= Ri * (i32)16 && r16 <= Ro * (i32)16)
                     {
-                    g.fillRectRGB(UXGeom.make((i16)x, (i16)y, (i16)1, (i16)1), (i32)0, (i32)0, (i32)0);
+                    g.fillRectRGB(UXGeom.make((i32)x, (i32)y, (i32)1, (i32)1), (i32)0, (i32)0, (i32)0);
                     }
                 // inner AA: wheel colour -> black
                 else if (r16 < Ri * (i32)16)
@@ -647,7 +647,7 @@ class KSTree : Object<UXOutlineDataSource>
                     i32 k = (i32)16 - cov;
                     i32 r = r16 / (i32)16;
                     UXColor* c = UXColor.hsb(KSMath.atan2deg(dy, dx), r * (i32)255 / (i32)CW_R, V);
-                    g.fillRectRGB(UXGeom.make((i16)x, (i16)y, (i16)1, (i16)1), c.r * k / (i32)16, c.g * k / (i32)16, c.b * k / (i32)16);
+                    g.fillRectRGB(UXGeom.make((i32)x, (i32)y, (i32)1, (i32)1), c.r * k / (i32)16, c.g * k / (i32)16, c.b * k / (i32)16);
                     }
                 // outer AA: black -> grey (192)
                 else
@@ -662,16 +662,16 @@ class KSTree : Object<UXOutlineDataSource>
                         cov = (i32)16;
                         }
                     i32 gr = (i32)192 * ((i32)16 - cov) / (i32)16;
-                    g.fillRectRGB(UXGeom.make((i16)x, (i16)y, (i16)1, (i16)1), gr, gr, gr);
+                    g.fillRectRGB(UXGeom.make((i32)x, (i32)y, (i32)1, (i32)1), gr, gr, gr);
                     }
                 }
             }
         // the hue/sat marker, on top so it stays visible even at the rim
         i32 mr = board.sat() * (i32)(CW_R - (i32)2) / (i32)255;
-        i16 mx = (i16)((i32)CW_C + KSMath.cosDeg(board.hue()) * mr / (i32)1000);
-        i16 my = (i16)((i32)CW_C + KSMath.sinDeg(board.hue()) * mr / (i32)1000);
-        self.ring(g, UXGeom.make((i16)(mx - (i16)4), (i16)(my - (i16)4), (i16)8, (i16)8), (i32)0);
-        self.ring(g, UXGeom.make((i16)(mx - (i16)3), (i16)(my - (i16)3), (i16)6, (i16)6), (i32)1);
+        i32 mx = (i32)((i32)CW_C + KSMath.cosDeg(board.hue()) * mr / (i32)1000);
+        i32 my = (i32)((i32)CW_C + KSMath.sinDeg(board.hue()) * mr / (i32)1000);
+        self.ring(g, UXGeom.make((i32)(mx - (i32)4), (i32)(my - (i32)4), (i32)8, (i32)8), (i32)0);
+        self.ring(g, UXGeom.make((i32)(mx - (i32)3), (i32)(my - (i32)3), (i32)6, (i32)6), (i32)1);
         }
     void mouseDown(UXEvent* e)
         {
@@ -680,12 +680,12 @@ class KSTree : Object<UXOutlineDataSource>
             return;
             }
         UXRect abs = self.absoluteFrame();
-        board.pickWheel((i16)((i32)e.x - abs.x), (i16)((i32)e.y - abs.y));
+        board.pickWheel((i32)((i32)e.x - abs.x), (i32)((i32)e.y - abs.y));
         i32 x = (i32)0;
         i32 y = (i32)0;
         while (gDriver.trackDragStep(&x, &y) != (i32)0)
             {
-            board.pickWheel((i16)((i32)x - abs.x), (i16)((i32)y - abs.y));
+            board.pickWheel((i32)((i32)x - abs.x), (i32)((i32)y - abs.y));
             }
         }
     }
@@ -701,7 +701,7 @@ class KSTree : Object<UXOutlineDataSource>
         super.init();
         board = (KSColourBoard*)0;
         comp = (i32)0;
-        knobW = (i16)8;
+        knobW = (i32)8;
         }
     // Factory: keeps `new` out of setup()'s loop (the slider is kept by the board's array + the view tree).
     static KSColorSlider* make(KSColourBoard* b, i32 c)
@@ -724,16 +724,16 @@ class KSTree : Object<UXOutlineDataSource>
             for (i32 x = (i32)0; x < (i32)b.w; x = x + (i32)2)
                 {
                 UXColor* c = board.compColorAt(comp, x * (i32)1000 / (i32)b.w);
-                g.fillRectRGB(UXGeom.make((i16)x, (i16)0, (i16)2, b.h), c.r, c.g, c.b);
+                g.fillRectRGB(UXGeom.make((i32)x, (i32)0, (i32)2, b.h), c.r, c.g, c.b);
                 }
             }
-        g.drawLine((i16)0, (i16)0, (i16)(b.w - (i16)1), (i16)0, (i32)1);
-        g.drawLine((i16)0, (i16)(b.h - (i16)1), (i16)(b.w - (i16)1), (i16)(b.h - (i16)1), (i32)1);
-        g.drawLine((i16)0, (i16)0, (i16)0, (i16)(b.h - (i16)1), (i32)1);
-        g.drawLine((i16)(b.w - (i16)1), (i16)0, (i16)(b.w - (i16)1), (i16)(b.h - (i16)1), (i32)1);
-        i16 kx = (i16)((i32)self.knobX(b.w) + (i32)knobW / (i32)2);
-        g.fillRect(UXGeom.make((i16)(kx - (i16)2), (i16)(-2), (i16)4, (i16)(b.h + (i16)4)), (i32)1);
-        g.fillRect(UXGeom.make(kx, (i16)(-1), (i16)1, (i16)(b.h + (i16)2)), (i32)0);
+        g.drawLine((i32)0, (i32)0, (i32)(b.w - (i32)1), (i32)0, (i32)1);
+        g.drawLine((i32)0, (i32)(b.h - (i32)1), (i32)(b.w - (i32)1), (i32)(b.h - (i32)1), (i32)1);
+        g.drawLine((i32)0, (i32)0, (i32)0, (i32)(b.h - (i32)1), (i32)1);
+        g.drawLine((i32)(b.w - (i32)1), (i32)0, (i32)(b.w - (i32)1), (i32)(b.h - (i32)1), (i32)1);
+        i32 kx = (i32)((i32)self.knobX(b.w) + (i32)knobW / (i32)2);
+        g.fillRect(UXGeom.make((i32)(kx - (i32)2), (i32)(-2), (i32)4, (i32)(b.h + (i32)4)), (i32)1);
+        g.fillRect(UXGeom.make(kx, (i32)(-1), (i32)1, (i32)(b.h + (i32)2)), (i32)0);
         }
     }
 
@@ -788,14 +788,14 @@ class KSTree : Object<UXOutlineDataSource>
         {
         wheel = new KSColorWheel();
         wheel.board = self;
-        canvas.addSubview(wheel, UXGeom.make((i16)CW_X, (i16)CW_Y, (i16)CW_SZ, (i16)CW_SZ));
+        canvas.addSubview(wheel, UXGeom.make((i32)CW_X, (i32)CW_Y, (i32)CW_SZ, (i32)CW_SZ));
         for (i32 i = (i32)0; i < (i32)6; i = i + (i32)1)
             {
             KSColorSlider* s = KSColorSlider.make(self, i);
             s.setRange((i32)0, self.compMax(i));
             s.setValue(self.compValue(i));
             s.setAction(&self.onSlider);
-            canvas.addSubview(s, UXGeom.make((i16)CS_TRKX, self.rowY(i), (i16)CS_TRKW, (i16)CS_TRKH));
+            canvas.addSubview(s, UXGeom.make((i32)CS_TRKX, self.rowY(i), (i32)CS_TRKW, (i32)CS_TRKH));
             sliders.add(s);
             }
         }
@@ -826,13 +826,13 @@ class KSTree : Object<UXOutlineDataSource>
 
     // ---- geometry ----
     // HSV rows, gap, RGB rows
-    i16 rowY(i32 i)
+    i32 rowY(i32 i)
         {
-        return (i16)(i < (i32)3 ? (i32)32 + i * (i32)28 : (i32)124 + (i - (i32)3) * (i32)28);
+        return (i32)(i < (i32)3 ? (i32)32 + i * (i32)28 : (i32)124 + (i - (i32)3) * (i32)28);
         }
     UXRect previewRect(void)
         {
-        return UXGeom.make((i16)18, (i16)(CW_Y + CW_SZ + (i16)10), (i16)180, (i16)30);
+        return UXGeom.make((i32)18, (i32)(CW_Y + CW_SZ + (i32)10), (i32)180, (i32)30);
         }
 
     // ---- the six colour components: comp 0..5 = H,S,V,R,G,B ----
@@ -978,24 +978,24 @@ class KSTree : Object<UXOutlineDataSource>
     // ---- drawing ----
     void frame(UXGraphics* g, UXRect r, i32 pen)
         {
-        g.drawLine(r.x, r.y, (i16)(r.x + r.w), r.y, pen);
-        g.drawLine(r.x, (i16)(r.y + r.h), (i16)(r.x + r.w), (i16)(r.y + r.h), pen);
-        g.drawLine(r.x, r.y, r.x, (i16)(r.y + r.h), pen);
-        g.drawLine((i16)(r.x + r.w), r.y, (i16)(r.x + r.w), (i16)(r.y + r.h), pen);
+        g.drawLine(r.x, r.y, (i32)(r.x + r.w), r.y, pen);
+        g.drawLine(r.x, (i32)(r.y + r.h), (i32)(r.x + r.w), (i32)(r.y + r.h), pen);
+        g.drawLine(r.x, r.y, r.x, (i32)(r.y + r.h), pen);
+        g.drawLine((i32)(r.x + r.w), r.y, (i32)(r.x + r.w), (i32)(r.y + r.h), pen);
         }
     void drawRect(UXGraphics* g, UXRect dirty)
         {
         UXRect b = self.bounds();
-        g.fillRect(UXGeom.make((i16)0, (i16)0, b.w, b.h), (i32)8); // grey backdrop
-        g.drawText((u8*)"Colour wheel", (i16)20, (i16)12, (i32)1, (i32)0);
-        g.drawText((u8*)"HSV", (i16)CS_LBLX, (i16)14, (i32)1, (i32)0);
-        g.drawText((u8*)"RGB", (i16)CS_LBLX, (i16)108, (i32)1, (i32)0);
+        g.fillRect(UXGeom.make((i32)0, (i32)0, b.w, b.h), (i32)8); // grey backdrop
+        g.drawText((u8*)"Colour wheel", (i32)20, (i32)12, (i32)1, (i32)0);
+        g.drawText((u8*)"HSV", (i32)CS_LBLX, (i32)14, (i32)1, (i32)0);
+        g.drawText((u8*)"RGB", (i32)CS_LBLX, (i32)108, (i32)1, (i32)0);
         // the wheel + slider TRACKS are child views; the board only labels the rows + shows the values
         for (i32 k = (i32)0; k < (i32)6; k = k + (i32)1)
             {
-            i16 y = self.rowY(k);
-            g.drawText(self.compLabel(k), (i16)CS_LBLX, (i16)(y + (i16)2), (i32)1, (i32)0);
-            g.drawText(UXStr.fromInt(self.compValue(k)), (i16)CS_VALX, (i16)(y + (i16)2), (i32)1, (i32)0);
+            i32 y = self.rowY(k);
+            g.drawText(self.compLabel(k), (i32)CS_LBLX, (i32)(y + (i32)2), (i32)1, (i32)0);
+            g.drawText(UXStr.fromInt(self.compValue(k)), (i32)CS_VALX, (i32)(y + (i32)2), (i32)1, (i32)0);
             }
         // preview swatch + hex readout
         UXColor* cur = self.curColor();
@@ -1004,7 +1004,7 @@ class KSTree : Object<UXOutlineDataSource>
         self.frame(g, pv, (i32)1);
         u8 hx[10];
         self.hex6(cur, (u8*)&hx[0]);
-        g.drawText(UXStr.append(UXStr.append(UXStr.append(UXStr.append((u8*)"RGB ", UXStr.fromInt(cur.r)), UXStr.append((u8*)",", UXStr.fromInt(cur.g))), UXStr.append((u8*)",", UXStr.fromInt(cur.b))), UXStr.append((u8*)"   #", (u8*)&hx[0])), (i16)20, (i16)(pv.y + pv.h + (i16)8), (i32)1, (i32)0);
+        g.drawText(UXStr.append(UXStr.append(UXStr.append(UXStr.append((u8*)"RGB ", UXStr.fromInt(cur.r)), UXStr.append((u8*)",", UXStr.fromInt(cur.g))), UXStr.append((u8*)",", UXStr.fromInt(cur.b))), UXStr.append((u8*)"   #", (u8*)&hx[0])), (i32)20, (i32)(pv.y + pv.h + (i32)8), (i32)1, (i32)0);
         }
     void hex6(UXColor* c, u8* out)
         {
@@ -1024,7 +1024,7 @@ class KSTree : Object<UXOutlineDataSource>
         }
 
     // Set hue+saturation from a point in the wheel view (its local coords), then sync everything.
-    void pickWheel(i16 lx, i16 ly)
+    void pickWheel(i32 lx, i32 ly)
         {
         i32 dx = (i32)lx - (i32)CW_C;
         i32 dy = (i32)ly - (i32)CW_C;
@@ -1072,15 +1072,15 @@ class KSFontListView : UXView
         }
     void border(UXGraphics* g, UXRect b)
         {
-        g.drawLine((i16)0, (i16)0, (i16)(b.w - (i16)1), (i16)0, (i32)1);
-        g.drawLine((i16)0, (i16)(b.h - (i16)1), (i16)(b.w - (i16)1), (i16)(b.h - (i16)1), (i32)1);
-        g.drawLine((i16)0, (i16)0, (i16)0, (i16)(b.h - (i16)1), (i32)1);
-        g.drawLine((i16)(b.w - (i16)1), (i16)0, (i16)(b.w - (i16)1), (i16)(b.h - (i16)1), (i32)1);
+        g.drawLine((i32)0, (i32)0, (i32)(b.w - (i32)1), (i32)0, (i32)1);
+        g.drawLine((i32)0, (i32)(b.h - (i32)1), (i32)(b.w - (i32)1), (i32)(b.h - (i32)1), (i32)1);
+        g.drawLine((i32)0, (i32)0, (i32)0, (i32)(b.h - (i32)1), (i32)1);
+        g.drawLine((i32)(b.w - (i32)1), (i32)0, (i32)(b.w - (i32)1), (i32)(b.h - (i32)1), (i32)1);
         }
     void drawRect(UXGraphics* g, UXRect dirty)
         {
         UXRect b = self.bounds();
-        g.fillRect(UXGeom.make((i16)0, (i16)0, b.w, b.h), (i32)0); // white
+        g.fillRect(UXGeom.make((i32)0, (i32)0, b.w, b.h), (i32)0); // white
         if (board == (KSFontBoard*)0)
             {
             self.border(g, b);
@@ -1089,15 +1089,15 @@ class KSFontListView : UXView
         i32 n = board.familyCount();
         for (i32 i = (i32)0; i < n; i = i + (i32)1)
             {
-            i16 ry = (i16)(i * (i32)KF_ROWH);
+            i32 ry = (i32)(i * (i32)KF_ROWH);
             if (i == board.selFamily)
                 {
-                g.fillRectRGB(UXGeom.make((i16)1, (i16)(ry + (i16)1), (i16)(b.w - (i16)2), (i16)(KF_ROWH - (i16)1)), (i32)64, (i32)120, (i32)200);
-                g.drawText(board.familyAt(i), (i16)8, (i16)(ry + (i16)5), (i32)0, (i32)0); // white text on the highlight
+                g.fillRectRGB(UXGeom.make((i32)1, (i32)(ry + (i32)1), (i32)(b.w - (i32)2), (i32)(KF_ROWH - (i32)1)), (i32)64, (i32)120, (i32)200);
+                g.drawText(board.familyAt(i), (i32)8, (i32)(ry + (i32)5), (i32)0, (i32)0); // white text on the highlight
                 }
             else
                 {
-                g.drawText(board.familyAt(i), (i16)8, (i16)(ry + (i16)5), (i32)1, (i32)0); // black
+                g.drawText(board.familyAt(i), (i32)8, (i32)(ry + (i32)5), (i32)1, (i32)0); // black
                 }
             }
         self.border(g, b);
@@ -1110,7 +1110,7 @@ class KSFontListView : UXView
             return;
             }
         UXRect a = self.absoluteFrame();
-        self.setNeedsDisplayInRect(UXGeom.make(a.x, (i16)(a.y + i * (i32)KF_ROWH), a.w, (i16)KF_ROWH));
+        self.setNeedsDisplayInRect(UXGeom.make(a.x, (i32)(a.y + i * (i32)KF_ROWH), a.w, (i32)KF_ROWH));
         }
     void mouseDown(UXEvent* e)
         {
@@ -1138,7 +1138,7 @@ class KSFontListView : UXView
     void init(void)
         {
         super.init();
-        fdesc = UXFont.makeTraits((u8*)"System", (i16)18, false, false);
+        fdesc = UXFont.makeTraits((u8*)"System", (i32)18, false, false);
         selFamily = (i32)0;
         list = (KSFontListView*)0;
         sizeStepper = (UXStepper*)0;
@@ -1214,8 +1214,8 @@ class KSFontListView : UXView
         self.loadFamilies();
         // The family column lives inside a scroll view so >N families scroll (document = count * KF_ROWH).
         UXScrollView* sv = new UXScrollView();
-        canvas.addSubview(sv, UXGeom.make((i16)18, (i16)30, (i16)200, (i16)168));
-        sv.setLineHeight((i16)KF_ROWH);
+        canvas.addSubview(sv, UXGeom.make((i32)18, (i32)30, (i32)200, (i32)168));
+        sv.setLineHeight((i32)KF_ROWH);
         UXView* doc = sv.document();
         list = new KSFontListView();
         list.board = self;
@@ -1224,32 +1224,32 @@ class KSFontListView : UXView
             {
             fullH = (i32)168;
             }
-        doc.addSubview(list, UXGeom.make((i16)0, (i16)0, (i16)184, (i16)fullH));
+        doc.addSubview(list, UXGeom.make((i32)0, (i32)0, (i32)184, (i32)fullH));
         sv.setDocumentHeight(fullH);
         sizeStepper = new UXStepper();
         sizeStepper.setRange((i32)6, (i32)72);
         sizeStepper.setValue((i32)fdesc.size);
         sizeStepper.setAction(&self.onSize);
-        canvas.addSubview(sizeStepper, UXGeom.make((i16)286, (i16)28, (i16)20, (i16)28));
+        canvas.addSubview(sizeStepper, UXGeom.make((i32)286, (i32)28, (i32)20, (i32)28));
         boldBox = new UXCheckbox();
         boldBox.setTitle((u8*)"Bold");
         boldBox.setChecked(fdesc.bold);
         boldBox.setAction(&self.onBold);
-        canvas.addSubview(boldBox, UXGeom.make((i16)238, (i16)74, (i16)120, (i16)20));
+        canvas.addSubview(boldBox, UXGeom.make((i32)238, (i32)74, (i32)120, (i32)20));
         italicBox = new UXCheckbox();
         italicBox.setTitle((u8*)"Italic");
         italicBox.setChecked(fdesc.italic);
         italicBox.setAction(&self.onItalic);
-        canvas.addSubview(italicBox, UXGeom.make((i16)238, (i16)100, (i16)120, (i16)20));
+        canvas.addSubview(italicBox, UXGeom.make((i32)238, (i32)100, (i32)120, (i32)20));
         }
     // Mark a LOCAL rect of the board, not the whole board.  setNeedsDisplayInRect takes absolute
     // coordinates (what the tree accumulates), so add our origin; the board is the size of the
     // window, and marking all of it for a changed size read-out is what made one click repaint
     // 167kpx.  See setNeedsDisplayInRect: "redraw only part of me".
-    void dirty(i16 x, i16 y, i16 w, i16 h)
+    void dirty(i32 x, i32 y, i32 w, i32 h)
         {
         UXRect a = self.absoluteFrame();
-        self.setNeedsDisplayInRect(UXGeom.make((i16)(a.x + x), (i16)(a.y + y), w, h));
+        self.setNeedsDisplayInRect(UXGeom.make((i32)(a.x + x), (i32)(a.y + y), w, h));
         }
     // What a change actually touches, and no more.  The description line and the preview always
     // restate the whole descriptor, so any edit dirties those two; the size read-out beside the
@@ -1257,8 +1257,8 @@ class KSFontListView : UXView
     // of the window for nothing.
     void redrawDesc(void)
         {
-        self.dirty((i16)238, (i16)126, (i16)230, (i16)26); // "Lora 18 Bold Italic"
-        self.dirty((i16)18, (i16)200, (i16)446, (i16)102); // "Preview" label + the framed box
+        self.dirty((i32)238, (i32)126, (i32)230, (i32)26); // "Lora 18 Bold Italic"
+        self.dirty((i32)18, (i32)200, (i32)446, (i32)102); // "Preview" label + the framed box
         if (gApp != (UXApplication*)0)
             {
             gApp.displayIfNeeded();
@@ -1266,7 +1266,7 @@ class KSFontListView : UXView
         }
     void redrawSize(void)
         {
-        self.dirty((i16)238, (i16)26, (i16)230, (i16)28); // the size read-out only
+        self.dirty((i32)238, (i32)26, (i32)230, (i32)28); // the size read-out only
         self.redrawDesc();
         }
 
@@ -1285,7 +1285,7 @@ class KSFontListView : UXView
         }
     void onSize(UXControl* c)
         {
-        fdesc.size = (i16)sizeStepper.intValue();
+        fdesc.size = (i32)sizeStepper.intValue();
         self.redrawSize();
         }
     void onBold(UXControl* c)
@@ -1301,26 +1301,26 @@ class KSFontListView : UXView
 
     void frame(UXGraphics* g, UXRect r, i32 pen)
         {
-        g.drawLine(r.x, r.y, (i16)(r.x + r.w), r.y, pen);
-        g.drawLine(r.x, (i16)(r.y + r.h), (i16)(r.x + r.w), (i16)(r.y + r.h), pen);
-        g.drawLine(r.x, r.y, r.x, (i16)(r.y + r.h), pen);
-        g.drawLine((i16)(r.x + r.w), r.y, (i16)(r.x + r.w), (i16)(r.y + r.h), pen);
+        g.drawLine(r.x, r.y, (i32)(r.x + r.w), r.y, pen);
+        g.drawLine(r.x, (i32)(r.y + r.h), (i32)(r.x + r.w), (i32)(r.y + r.h), pen);
+        g.drawLine(r.x, r.y, r.x, (i32)(r.y + r.h), pen);
+        g.drawLine((i32)(r.x + r.w), r.y, (i32)(r.x + r.w), (i32)(r.y + r.h), pen);
         }
     void drawRect(UXGraphics* g, UXRect dirty)
         {
         UXRect b = self.bounds();
-        g.fillRect(UXGeom.make((i16)0, (i16)0, b.w, b.h), (i32)8); // grey backdrop
-        g.drawText((u8*)"Family", (i16)18, (i16)12, (i32)1, (i32)0);
-        g.drawText((u8*)"Size", (i16)238, (i16)12, (i32)1, (i32)0);
-        g.drawText(UXStr.fromInt((i32)fdesc.size), (i16)314, (i16)34, (i32)1, (i32)0); // live size read-out beside the stepper
-        g.drawText(fdesc.description(), (i16)238, (i16)134, (i32)1, (i32)0);           // "Lora 18 Bold Italic"
+        g.fillRect(UXGeom.make((i32)0, (i32)0, b.w, b.h), (i32)8); // grey backdrop
+        g.drawText((u8*)"Family", (i32)18, (i32)12, (i32)1, (i32)0);
+        g.drawText((u8*)"Size", (i32)238, (i32)12, (i32)1, (i32)0);
+        g.drawText(UXStr.fromInt((i32)fdesc.size), (i32)314, (i32)34, (i32)1, (i32)0); // live size read-out beside the stepper
+        g.drawText(fdesc.description(), (i32)238, (i32)134, (i32)1, (i32)0);           // "Lora 18 Bold Italic"
         // the preview: the chosen family, size and bold/italic actually rendered (drawTextFont selects the
         // face — a real font on Win32/Cocoa, the matching vst_font face on GEM, with synthesised bold/italic).
-        g.drawText((u8*)"Preview", (i16)18, (i16)202, (i32)1, (i32)0);
-        UXRect pv = UXGeom.make((i16)18, (i16)218, (i16)444, (i16)82);
+        g.drawText((u8*)"Preview", (i32)18, (i32)202, (i32)1, (i32)0);
+        UXRect pv = UXGeom.make((i32)18, (i32)218, (i32)444, (i32)82);
         g.fillRect(pv, (i32)0);
         self.frame(g, pv, (i32)1);
-        g.drawTextFont((u8*)"The quick brown fox", (i16)26, (i16)226, (i32)1, fdesc.family, (i32)fdesc.size, fdesc.bold, fdesc.italic);
+        g.drawTextFont((u8*)"The quick brown fox", (i32)26, (i32)226, (i32)1, fdesc.family, (i32)fdesc.size, fdesc.bold, fdesc.italic);
         }
     }
 
@@ -1355,7 +1355,7 @@ class KSTextBoard : UXView
         UXTextStyle.setBold(rich, true, (i32)4, (i32)5);     // "quick"
         UXTextStyle.setItalic(rich, true, (i32)10, (i32)5);  // "brown"
         UXTextStyle.setPen(rich, (i32)2, (i32)16, (i32)3);   // "fox" in red
-        UXTextStyle.setSize(rich, (i16)22, (i32)44, (i32)4); // "Pack" larger
+        UXTextStyle.setSize(rich, (i32)22, (i32)44, (i32)4); // "Pack" larger
         sizeStepper = (UXStepper*)0;
         alignPop = (UXPopUpButton*)0;
         tally = (UXLabel*)0;
@@ -1372,17 +1372,17 @@ class KSTextBoard : UXView
         sizeStepper.setRange((i32)8, (i32)40);
         sizeStepper.setValue(size);
         sizeStepper.setAction(&self.onSize);
-        canvas.addSubview(sizeStepper, UXGeom.make((i16)86, (i16)14, (i16)20, (i16)28));
+        canvas.addSubview(sizeStepper, UXGeom.make((i32)86, (i32)14, (i32)20, (i32)28));
         alignPop = new UXPopUpButton();
         alignPop.addItem((u8*)"Left", (i32)UX_ALIGN_LEFT);
         alignPop.addItem((u8*)"Centred", (i32)UX_ALIGN_CENTER);
         alignPop.addItem((u8*)"Right", (i32)UX_ALIGN_RIGHT);
         alignPop.addItem((u8*)"Justified", (i32)UX_ALIGN_JUSTIFY);
         alignPop.setAction(&self.onSize); // any change re-flows the same way
-        canvas.addSubview(alignPop, UXGeom.make((i16)120, (i16)14, (i16)110, (i16)24));
+        canvas.addSubview(alignPop, UXGeom.make((i32)120, (i32)14, (i32)110, (i32)24));
         tally = new UXLabel();
         tally.setText((u8*)"");
-        canvas.addSubview(tally, UXGeom.make((i16)244, (i16)20, (i16)220, (i16)16));
+        canvas.addSubview(tally, UXGeom.make((i32)244, (i32)20, (i32)220, (i32)16));
         }
     void onSize(UXControl* c)
         {
@@ -1413,15 +1413,15 @@ class KSTextBoard : UXView
     void drawRect(UXGraphics* g, UXRect dirty)
         {
         UXRect b = self.bounds();
-        g.fillRect(UXGeom.make((i16)0, (i16)0, b.w, b.h), (i32)8);
-        g.drawText((u8*)"Size", (i16)18, (i16)20, (i32)1, (i32)0);
-        i16 measure = (i16)((i32)b.w - (i32)KT_MARGIN * (i32)2);
+        g.fillRect(UXGeom.make((i32)0, (i32)0, b.w, b.h), (i32)8);
+        g.drawText((u8*)"Size", (i32)18, (i32)20, (i32)1, (i32)0);
+        i32 measure = (i32)((i32)b.w - (i32)KT_MARGIN * (i32)2);
         i32 align = alignPop != (UXPopUpButton*)0 ? alignPop.selectedTag() : (i32)UX_ALIGN_LEFT;
         Array<Range>* lines = UXTextLayout.wrapAttr(rich, measure, size);
         String* paraStr = rich.text(); // held: text() is a String of its own, its bytes go with it
         u8* para = paraStr.cString();
-        i16 lh = (i16)(size + (i32)10); // room for a run set larger than the base size
-        i16 y = (i16)KT_TOP;
+        i32 lh = (i32)(size + (i32)10); // room for a run set larger than the base size
+        i32 y = (i32)KT_TOP;
         for (u32 i = (u32)0; i < lines.count(); i = i + (u32)1)
             {
             // clip to the window
@@ -1436,17 +1436,17 @@ class KSTextBoard : UXView
                 {
                 UXTextRun* run = (UXTextRun* ?)runs.get(r);
                 UXTextStyle* a = run.attr;
-                i32 rs = a != (UXTextStyle*)0 && a.size > (i16)0 ? (i32)a.size : size;
+                i32 rs = a != (UXTextStyle*)0 && a.size > (i32)0 ? (i32)a.size : size;
                 i32 pen = a != (UXTextStyle*)0 ? a.pen : (i32)1;
                 bool bo = a != (UXTextStyle*)0 ? a.bold : false;
                 bool it = a != (UXTextStyle*)0 ? a.italic : false;
                 g.drawTextFont(self.runText(run.loc, run.len),
-                               (i16)((i32)KT_MARGIN + run.x), y, pen, (u8*)"", rs, bo, it);
+                               (i32)((i32)KT_MARGIN + run.x), y, pen, (u8*)"", rs, bo, it);
                 }
-            y = (i16)((i32)y + (i32)lh);
+            y = (i32)((i32)y + (i32)lh);
             }
         // The right margin, so a too-long line would be obvious rather than merely off.
-        g.drawLine((i16)((i32)b.w - (i16)KT_MARGIN), (i16)KT_TOP, (i16)((i32)b.w - (i16)KT_MARGIN), (i16)((i32)b.h - (i32)8), (i32)9);
+        g.drawLine((i32)((i32)b.w - (i32)KT_MARGIN), (i32)KT_TOP, (i32)((i32)b.w - (i32)KT_MARGIN), (i32)((i32)b.h - (i32)8), (i32)9);
         if (tally != (UXLabel*)0)
             {
             u8* t = UXStr.append(UXStr.fromInt((i32)lines.count()), (u8*)" lines at ");
@@ -1550,10 +1550,10 @@ class KSVectorBoard : UXView
         // A 32-point path: seven cubics end to end, which is what "a bezier with 32 points" means in
         // practice — one continuous curve made of segments sharing anchors.
         curve = new UXShapePath();
-        curve.moveTo((i16)40, (i16)150);
-        curve.curveTo((i16)70, (i16)60, (i16)110, (i16)60, (i16)140, (i16)150);
-        curve.curveTo((i16)170, (i16)240, (i16)210, (i16)240, (i16)240, (i16)150);
-        curve.curveTo((i16)270, (i16)60, (i16)310, (i16)60, (i16)340, (i16)150);
+        curve.moveTo((i32)40, (i32)150);
+        curve.curveTo((i32)70, (i32)60, (i32)110, (i32)60, (i32)140, (i32)150);
+        curve.curveTo((i32)170, (i32)240, (i32)210, (i32)240, (i32)240, (i32)150);
+        curve.curveTo((i32)270, (i32)60, (i32)310, (i32)60, (i32)340, (i32)150);
         curve.setStartCap((i32)UXCAP_ROUND);
         curve.setEndCap((i32)UXCAP_ARROW);
 
@@ -1563,11 +1563,11 @@ class KSVectorBoard : UXView
         // flattener did, and there was no way to tell the demo's shape from the toolkit's error.
         // A circle has a right answer you can see.
         blob = new UXShapePath();
-        blob.moveTo((i16)120, (i16)232);
-        blob.curveTo((i16)137, (i16)232, (i16)150, (i16)245, (i16)150, (i16)262);
-        blob.curveTo((i16)150, (i16)279, (i16)137, (i16)292, (i16)120, (i16)292);
-        blob.curveTo((i16)103, (i16)292, (i16)90, (i16)279, (i16)90, (i16)262);
-        blob.curveTo((i16)90, (i16)245, (i16)103, (i16)232, (i16)120, (i16)232);
+        blob.moveTo((i32)120, (i32)232);
+        blob.curveTo((i32)137, (i32)232, (i32)150, (i32)245, (i32)150, (i32)262);
+        blob.curveTo((i32)150, (i32)279, (i32)137, (i32)292, (i32)120, (i32)292);
+        blob.curveTo((i32)103, (i32)292, (i32)90, (i32)279, (i32)90, (i32)262);
+        blob.curveTo((i32)90, (i32)245, (i32)103, (i32)232, (i32)120, (i32)232);
         blob.close();
 
         // THIN strokes, 1 to 5 pixels — the widths most curves are actually drawn at, and the ones
@@ -1579,9 +1579,9 @@ class KSVectorBoard : UXView
             {
             i32 x = (i32)16 + k * (i32)76;
             UXShapePath* t = new UXShapePath();
-            t.moveTo((i16)x, (i16)340);
-            t.curveTo((i16)(x + (i32)14), (i16)306, (i16)(x + (i32)48), (i16)306,
-                      (i16)(x + (i32)62), (i16)340);
+            t.moveTo((i32)x, (i32)340);
+            t.curveTo((i32)(x + (i32)14), (i32)306, (i32)(x + (i32)48), (i32)306,
+                      (i32)(x + (i32)62), (i32)340);
             thins.add(t);
             }
 
@@ -1619,12 +1619,12 @@ class KSVectorBoard : UXView
         // The stroke, twice: a fatter pass underneath in a dark pen is the OUTLINE, the real width
         // on top in the fill colour.  Two strokes rather than an outline primitive, because that is
         // all an outlined stroke is and it needs nothing from any backend.
-        UXPainter.strokeOutlined(g, curve, (i16)width, UXPainter.rgb((i32)80, (i32)170, (i32)255),
-                                 (i32)1, (i16)3);
+        UXPainter.strokeOutlined(g, curve, (i32)width, UXPainter.rgb((i32)80, (i32)170, (i32)255),
+                                 (i32)1, (i32)3);
 
         // The radial fill, with a stroked outline of its own.
         UXPainter.fillShapeRadial(g, blob, grad, bands);
-        UXPainter.strokePath(g, blob, (i16)3, (i32)1);
+        UXPainter.strokePath(g, blob, (i32)3, (i32)1);
 
         // The flattening, ON TOP of the stroke: a dot at every point the curve was reduced to.  It
         // was drawn UNDER the stroke, where the stroke covered it completely and the checkbox looked
@@ -1640,8 +1640,8 @@ class KSVectorBoard : UXView
                     {
                     continue;
                     }
-                g.fillRect(UXGeom.make((i16)((i32)e.x - (i32)1), (i16)((i32)e.y - (i32)1),
-                                       (i16)3, (i16)3),
+                g.fillRect(UXGeom.make((i32)((i32)e.x - (i32)1), (i32)((i32)e.y - (i32)1),
+                                       (i32)3, (i32)3),
                            (i32)2);
                 }
             }
@@ -1650,18 +1650,18 @@ class KSVectorBoard : UXView
         for (i32 k = (i32)0; k < (i32)5; k = k + (i32)1)
             {
             UXShapePath* t = (UXShapePath* ?)thins.get((u32)k);
-            UXPainter.strokePath(g, t, (i16)(k + (i32)1), (i32)1);
+            UXPainter.strokePath(g, t, (i32)(k + (i32)1), (i32)1);
             }
-        g.drawText((u8*)"1px", (i16)30, (i16)356, (i32)1, (i32)0);
-        g.drawText((u8*)"2px", (i16)106, (i16)356, (i32)1, (i32)0);
-        g.drawText((u8*)"3px", (i16)182, (i16)356, (i32)1, (i32)0);
-        g.drawText((u8*)"4px", (i16)258, (i16)356, (i32)1, (i32)0);
-        g.drawText((u8*)"5px", (i16)334, (i16)356, (i32)1, (i32)0);
+        g.drawText((u8*)"1px", (i32)30, (i32)356, (i32)1, (i32)0);
+        g.drawText((u8*)"2px", (i32)106, (i32)356, (i32)1, (i32)0);
+        g.drawText((u8*)"3px", (i32)182, (i32)356, (i32)1, (i32)0);
+        g.drawText((u8*)"4px", (i32)258, (i32)356, (i32)1, (i32)0);
+        g.drawText((u8*)"5px", (i32)334, (i32)356, (i32)1, (i32)0);
 
-        g.drawText((u8*)"16px bezier, round cap -> arrowhead", (i16)16, (i16)18, (i32)1, (i32)0);
-        g.drawText((u8*)"closed curve,", (i16)170, (i16)252, (i32)1, (i32)0);
-        g.drawText((u8*)"centre-to-edge fill,", (i16)170, (i16)268, (i32)1, (i32)0);
-        g.drawText((u8*)"stroked outline", (i16)170, (i16)284, (i32)1, (i32)0);
+        g.drawText((u8*)"16px bezier, round cap -> arrowhead", (i32)16, (i32)18, (i32)1, (i32)0);
+        g.drawText((u8*)"closed curve,", (i32)170, (i32)252, (i32)1, (i32)0);
+        g.drawText((u8*)"centre-to-edge fill,", (i32)170, (i32)268, (i32)1, (i32)0);
+        g.drawText((u8*)"stroked outline", (i32)170, (i32)284, (i32)1, (i32)0);
         }
     }
 
@@ -1928,13 +1928,13 @@ class KSVectorBoard : UXView
     // ---- construction --------------------------------------------------------
     void addRuleRow(UXView* canvas, i32 i)
         {
-        i16 y = (i16)((i32)KR_ROWY + i * (i32)KR_ROWH);
+        i32 y = (i32)((i32)KR_ROWY + i * (i32)KR_ROWH);
         UXPopUpButton* k = new UXPopUpButton();
         k.addItem((u8*)"Name", (i32)0);
         k.addItem((u8*)"Size", (i32)1);
         k.addItem((u8*)"Kind", (i32)2);
         k.setAction(&self.onPick);
-        canvas.addSubview(k, UXGeom.make((i16)18, y, (i16)92, (i16)24));
+        canvas.addSubview(k, UXGeom.make((i32)18, y, (i32)92, (i32)24));
         ksrKey[i] = k;
         // The operator list: each tag names one of Predicate.compare's operators (opName).
         UXPopUpButton* o = new UXPopUpButton();
@@ -1947,12 +1947,12 @@ class KSVectorBoard : UXView
         o.addItem((u8*)"greater than", (i32)KR_GT);
         o.addItem((u8*)"less than", (i32)KR_LT);
         o.setAction(&self.onPick);
-        canvas.addSubview(o, UXGeom.make((i16)116, y, (i16)124, (i16)24));
+        canvas.addSubview(o, UXGeom.make((i32)116, y, (i32)124, (i32)24));
         ksrOp[i] = o;
         UXTextField* v = new UXTextField();
         v.setPlaceholder((u8*)"value…");
         v.setOnChange(&self.onEdit);
-        canvas.addSubview(v, UXGeom.make((i16)246, (i16)(y + (i16)1), (i16)168, (i16)22));
+        canvas.addSubview(v, UXGeom.make((i32)246, (i32)(y + (i32)1), (i32)168, (i32)22));
         ksrVal[i] = v;
         UXButton* d = new UXButton();
         d.setTitle((u8*)"-");
@@ -1972,7 +1972,7 @@ class KSVectorBoard : UXView
             {
             d.setAction(&self.onDel3);
             }
-        canvas.addSubview(d, UXGeom.make((i16)422, y, (i16)28, (i16)24));
+        canvas.addSubview(d, UXGeom.make((i32)422, y, (i32)28, (i32)24));
         ksrDel[i] = d;
         }
 
@@ -1984,7 +1984,7 @@ class KSVectorBoard : UXView
         modePop.addItem((u8*)"Any", (i32)KR_ANY);
         modePop.addItem((u8*)"None", (i32)KR_NONE);
         modePop.setAction(&self.onPick);
-        canvas.addSubview(modePop, UXGeom.make((i16)70, (i16)8, (i16)76, (i16)24));
+        canvas.addSubview(modePop, UXGeom.make((i32)70, (i32)8, (i32)76, (i32)24));
         for (i32 i = (i32)0; i < (i32)KR_MAXROWS; i = i + (i32)1)
             {
             self.addRuleRow(canvas, i);
@@ -1992,18 +1992,18 @@ class KSVectorBoard : UXView
         addBtn = new UXButton();
         addBtn.setTitle((u8*)"+ Add rule");
         addBtn.setAction(&self.onAdd);
-        canvas.addSubview(addBtn, UXGeom.make((i16)18, (i16)((i32)KR_ROWY + (i32)KR_MAXROWS * (i32)KR_ROWH), (i16)92, (i16)24));
+        canvas.addSubview(addBtn, UXGeom.make((i32)18, (i32)((i32)KR_ROWY + (i32)KR_MAXROWS * (i32)KR_ROWH), (i32)92, (i32)24));
         result = new UXTableView();
-        canvas.addSubview(result, UXGeom.make((i16)18, (i16)210, (i16)450, (i16)176));
+        canvas.addSubview(result, UXGeom.make((i32)18, (i32)210, (i32)450, (i32)176));
         result.setAutoresizeMask((i32)UX_FLEX_WIDTH | (i32)UX_FLEX_HEIGHT);
-        result.setRowHeight((i16)22);
-        result.addColumn((u8*)"Name", (i16)210);
-        result.addColumn((u8*)"Size", (i16)80);
-        result.addColumn((u8*)"Kind", (i16)150);
+        result.setRowHeight((i32)22);
+        result.addColumn((u8*)"Name", (i32)210);
+        result.addColumn((u8*)"Size", (i32)80);
+        result.addColumn((u8*)"Kind", (i32)150);
         result.setDataSource(self);
         tally = new UXLabel();
         tally.setText((u8*)"8 of 8 rows match");
-        canvas.addSubview(tally, UXGeom.make((i16)18, (i16)394, (i16)240, (i16)16));
+        canvas.addSubview(tally, UXGeom.make((i32)18, (i32)394, (i32)240, (i32)16));
         tally.setAutoresizeMask((i32)UX_ANCHOR_BOTTOM);
         // A seeded rule, so the window opens showing the engine doing something rather than a blank form.
         ksrKey[(i32)0].selectByTag((i32)2);
@@ -2018,11 +2018,11 @@ class KSVectorBoard : UXView
     void drawRect(UXGraphics* g, UXRect dirty)
         {
         UXRect b = self.bounds();
-        g.fillRect(UXGeom.make((i16)0, (i16)0, b.w, b.h), (i32)8); // grey backdrop
-        g.drawText((u8*)"Match", (i16)18, (i16)14, (i32)1, (i32)0);
-        g.drawText((u8*)"of the following rules:", (i16)154, (i16)14, (i32)1, (i32)0);
-        g.drawLine((i16)18, (i16)200, (i16)(b.w - (i16)18), (i16)200, (i32)1); // rule/result divider
-        g.drawText((u8*)"Matching rows", (i16)18, (i16)188, (i32)1, (i32)0);
+        g.fillRect(UXGeom.make((i32)0, (i32)0, b.w, b.h), (i32)8); // grey backdrop
+        g.drawText((u8*)"Match", (i32)18, (i32)14, (i32)1, (i32)0);
+        g.drawText((u8*)"of the following rules:", (i32)154, (i32)14, (i32)1, (i32)0);
+        g.drawLine((i32)18, (i32)200, (i32)(b.w - (i32)18), (i32)200, (i32)1); // rule/result divider
+        g.drawText((u8*)"Matching rows", (i32)18, (i32)188, (i32)1, (i32)0);
         }
     }
 
@@ -2362,7 +2362,7 @@ class KSVectorBoard : UXView
         {
         if (pickedFont == (UXFont*)0)
             {
-            pickedFont = UXFont.makeTraits((u8*)"System", (i16)18, false, false);
+            pickedFont = UXFont.makeTraits((u8*)"System", (i32)18, false, false);
             }
         if (gDriver.hasNativeFontPicker())
             {
@@ -2373,7 +2373,7 @@ class KSVectorBoard : UXView
             if (gDriver.pickFont(pickedFont.family, (i32)pickedFont.size, pickedFont.bold ? (i32)1 : (i32)0, pickedFont.italic ? (i32)1 : (i32)0,
                                  (u8*)&fam[0], (i32)128, &os, &ob, &oi) != (i32)0)
                 {
-                pickedFont = UXFont.makeTraits(UXStr.append((u8*)"", (u8*)&fam[0]), (i16)os, ob != (i32)0, oi != (i32)0);
+                pickedFont = UXFont.makeTraits(UXStr.append((u8*)"", (u8*)&fam[0]), (i32)os, ob != (i32)0, oi != (i32)0);
                 self.reportFont();
                 }
             return;
@@ -2422,23 +2422,23 @@ class KSVectorBoard : UXView
         {
         UXLabel* title = new UXLabel();
         title.setText((u8*)"UXKit Kitchen Sink — one toolkit, three backends");
-        canvas.addSubview(title, UXGeom.make((i16)16, (i16)14, (i16)430, (i16)16));
+        canvas.addSubview(title, UXGeom.make((i32)16, (i32)14, (i32)430, (i32)16));
         title.setAutoresizeMask((i32)UX_FLEX_WIDTH);
         UXLabel* nameLbl = new UXLabel();
         nameLbl.setText((u8*)"Name:");
-        canvas.addSubview(nameLbl, UXGeom.make((i16)16, (i16)44, (i16)46, (i16)18));
+        canvas.addSubview(nameLbl, UXGeom.make((i32)16, (i32)44, (i32)46, (i32)18));
         field = new UXTextField();
         field.setPlaceholder((u8*)"type something…"); // grey prompt (AppKit/Win32; GEM starts empty)
         field.setOnChange(&self.onType);              // echo keystrokes into the status line
         field.setOnSubmit(&self.onEnter);             // and Return as "the line is done"
-        canvas.addSubview(field, UXGeom.make((i16)64, (i16)42, (i16)220, (i16)22));
+        canvas.addSubview(field, UXGeom.make((i32)64, (i32)42, (i32)220, (i32)22));
         UXLabel* pinLbl = new UXLabel();
         pinLbl.setText((u8*)"PIN:");
-        canvas.addSubview(pinLbl, UXGeom.make((i16)292, (i16)44, (i16)32, (i16)18));
+        canvas.addSubview(pinLbl, UXGeom.make((i32)292, (i32)44, (i32)32, (i32)18));
         secret = new UXTextField();
         secret.setSecure(true); // •••• on AppKit/Win32
         secret.setPlaceholder((u8*)"secret");
-        canvas.addSubview(secret, UXGeom.make((i16)326, (i16)42, (i16)118, (i16)22));
+        canvas.addSubview(secret, UXGeom.make((i32)326, (i32)42, (i32)118, (i32)22));
         }
 
     void buildOptions(UXView* canvas)
@@ -2446,31 +2446,31 @@ class KSVectorBoard : UXView
         subscribe = new UXCheckbox();
         subscribe.setTitle((u8*)"Subscribe to updates");
         subscribe.setAction(&self.onSub);
-        canvas.addSubview(subscribe, UXGeom.make((i16)16, (i16)72, (i16)220, (i16)21)); // 21 tall = the check sprite
+        canvas.addSubview(subscribe, UXGeom.make((i32)16, (i32)72, (i32)220, (i32)21)); // 21 tall = the check sprite
         via = new UXRadioGroup();
         UXRadioButton* sms = new UXRadioButton();
         sms.setTitle((u8*)"SMS");
         sms.setAction(&self.onVia);
         via.add(sms);
-        canvas.addSubview(sms, UXGeom.make((i16)16, (i16)97, (i16)70, (i16)21));
+        canvas.addSubview(sms, UXGeom.make((i32)16, (i32)97, (i32)70, (i32)21));
         UXRadioButton* email = new UXRadioButton();
         email.setTitle((u8*)"Email");
         email.setAction(&self.onVia);
         via.add(email);
-        canvas.addSubview(email, UXGeom.make((i16)100, (i16)97, (i16)90, (i16)21));
+        canvas.addSubview(email, UXGeom.make((i32)100, (i32)97, (i32)90, (i32)21));
         via.select(sms);
         }
 
     void buildTable(UXView* canvas)
         {
         UXTableView* table = new UXTableView();
-        canvas.addSubview(table, UXGeom.make((i16)16, (i16)124, (i16)428, (i16)150));
+        canvas.addSubview(table, UXGeom.make((i32)16, (i32)124, (i32)428, (i32)150));
         table.setAutoresizeMask((i32)UX_FLEX_WIDTH | (i32)UX_FLEX_HEIGHT);
         table.setAllowsMultipleSelection(true);
-        table.setRowHeight((i16)22);
-        table.addColumn((u8*)"Name", (i16)200);
-        table.addColumn((u8*)"Size", (i16)70);
-        table.addColumn((u8*)"Kind", (i16)140);
+        table.setRowHeight((i32)22);
+        table.addColumn((u8*)"Name", (i32)200);
+        table.addColumn((u8*)"Size", (i32)70);
+        table.addColumn((u8*)"Kind", (i32)140);
         table.setDataSource(self);
         table.setDelegate(self);
         table.reloadData();
@@ -2481,7 +2481,7 @@ class KSVectorBoard : UXView
         UXButton* b = new UXButton();
         b.setTitle(t);
         b.setAction(act);
-        canvas.addSubview(b, UXGeom.make((i16)x, (i16)286, (i16)90, (i16)28));
+        canvas.addSubview(b, UXGeom.make((i32)x, (i32)286, (i32)90, (i32)28));
         b.setAutoresizeMask(mask);
         }
 
@@ -2494,11 +2494,11 @@ class KSVectorBoard : UXView
         UXButton* corner = new UXButton();
         corner.setTitle((u8*)"Corner");
         corner.setAction(&self.onCorner);
-        canvas.addSubview(corner, UXGeom.make((i16)354, (i16)376, (i16)90, (i16)28));
+        canvas.addSubview(corner, UXGeom.make((i32)354, (i32)376, (i32)90, (i32)28));
         corner.setAutoresizeMask((i32)UX_ANCHOR_RIGHT | (i32)UX_ANCHOR_BOTTOM);
         status = new UXLabel();
         status.setText((u8*)"resize me, click a row, type in the field, use the menu");
-        canvas.addSubview(status, UXGeom.make((i16)16, (i16)392, (i16)430, (i16)16));
+        canvas.addSubview(status, UXGeom.make((i32)16, (i32)392, (i32)430, (i32)16));
         status.setAutoresizeMask((i32)UX_ANCHOR_BOTTOM | (i32)UX_FLEX_WIDTH);
         }
 
@@ -2524,12 +2524,12 @@ class KSVectorBoard : UXView
 
         UXView* tcanvas = new UXView(); // the outline sits in a canvas (a native control as a
         treeWin = new UXWindow();       // subview, like the main window's table — not as the root)
-        treeWin.open((u8*)"Files", UXGeom.make((i16)600, (i16)90, (i16)240, (i16)320), tcanvas);
+        treeWin.open((u8*)"Files", UXGeom.make((i32)600, (i32)90, (i32)240, (i32)320), tcanvas);
         tree = new UXOutlineView();
-        tcanvas.addSubview(tree, UXGeom.make((i16)0, (i16)0, (i16)240, (i16)320));
+        tcanvas.addSubview(tree, UXGeom.make((i32)0, (i32)0, (i32)240, (i32)320));
         tree.setAutoresizeMask((i32)UX_FLEX_WIDTH | (i32)UX_FLEX_HEIGHT);
-        tree.setRowHeight((i16)22);
-        tree.addColumn((u8*)"Name", (i16)236);
+        tree.setRowHeight((i32)22);
+        tree.addColumn((u8*)"Name", (i32)236);
         tree.setOutlineSource(fileTree);
         tree.reloadData();
         tree.toggleRow((i32)0); // open Documents so the hierarchy is visible at a glance
@@ -2543,15 +2543,15 @@ class KSVectorBoard : UXView
         {
         UXView* canvas = new UXView();
         scrollWin = new UXWindow();
-        scrollWin.open((u8*)"Scroll View", UXGeom.make((i16)600, (i16)430, (i16)240, (i16)200), canvas);
+        scrollWin.open((u8*)"Scroll View", UXGeom.make((i32)600, (i32)430, (i32)240, (i32)200), canvas);
         UXScrollView* sv = new UXScrollView();
-        canvas.addSubview(sv, UXGeom.make((i16)0, (i16)0, (i16)240, (i16)200));
+        canvas.addSubview(sv, UXGeom.make((i32)0, (i32)0, (i32)240, (i32)200));
         sv.setAutoresizeMask((i32)UX_FLEX_WIDTH | (i32)UX_FLEX_HEIGHT);
-        sv.setLineHeight((i16)28);
+        sv.setLineHeight((i32)28);
         UXView* doc = sv.document();
         for (i32 i = (i32)0; i < (i32)16; i = i + (i32)1)
             {
-            doc.addSubview(KSCard.make(i), UXGeom.make((i16)0, (i16)(i * (i32)28), (i16)236, (i16)28));
+            doc.addSubview(KSCard.make(i), UXGeom.make((i32)0, (i32)(i * (i32)28), (i32)236, (i32)28));
             }
         sv.setDocumentHeight((i32)16 * (i32)28);
         scrollWin.tree.finalise();
@@ -2564,20 +2564,20 @@ class KSVectorBoard : UXView
         {
         UXView* canvas = new UXView();
         splitWin = new UXWindow();
-        splitWin.open((u8*)"Split View", UXGeom.make((i16)860, (i16)90, (i16)380, (i16)220), canvas);
+        splitWin.open((u8*)"Split View", UXGeom.make((i32)860, (i32)90, (i32)380, (i32)220), canvas);
         UXSplitView* split = new UXSplitView();
-        canvas.addSubview(split, UXGeom.make((i16)0, (i16)0, (i16)380, (i16)220));
+        canvas.addSubview(split, UXGeom.make((i32)0, (i32)0, (i32)380, (i32)220));
         split.setAutoresizeMask((i32)UX_FLEX_WIDTH | (i32)UX_FLEX_HEIGHT);
-        split.setDividerPos((i16)110);
+        split.setDividerPos((i32)110);
         KSPane* left = new KSPane();
         left.tint = (i32)8;
         left.name = (u8*)"Sidebar";
-        split.firstPane().addSubview(left, UXGeom.make((i16)0, (i16)0, (i16)110, (i16)220));
+        split.firstPane().addSubview(left, UXGeom.make((i32)0, (i32)0, (i32)110, (i32)220));
         left.setAutoresizeMask((i32)UX_FLEX_WIDTH | (i32)UX_FLEX_HEIGHT);
         KSPane* right = new KSPane();
         right.tint = (i32)0;
         right.name = (u8*)"Detail";
-        split.secondPane().addSubview(right, UXGeom.make((i16)0, (i16)0, (i16)264, (i16)220));
+        split.secondPane().addSubview(right, UXGeom.make((i32)0, (i32)0, (i32)264, (i32)220));
         right.setAutoresizeMask((i32)UX_FLEX_WIDTH | (i32)UX_FLEX_HEIGHT);
         splitWin.tree.finalise();
         splitWin.displayAll();
@@ -2590,15 +2590,15 @@ class KSVectorBoard : UXView
         {
         KSCanvas* canvas = new KSCanvas(); // fills a grey backdrop (GEM has no window fill of its own)
         widgetWin = new UXWindow();
-        widgetWin.open((u8*)"Widgets", UXGeom.make((i16)360, (i16)430, (i16)360, (i16)210), canvas);
+        widgetWin.open((u8*)"Widgets", UXGeom.make((i32)360, (i32)430, (i32)360, (i32)210), canvas);
 
         UXToolbar* tb = new UXToolbar();
-        tb.addItem((u8*)"new", (u8*)"New", (i32)10, (i16)44);
-        tb.addItem((u8*)"opn", (u8*)"Open", (i32)20, (i16)44);
+        tb.addItem((u8*)"new", (u8*)"New", (i32)10, (i32)44);
+        tb.addItem((u8*)"opn", (u8*)"Open", (i32)20, (i32)44);
         tb.addSeparator();
-        tb.addItem((u8*)"del", (u8*)"Delete", (i32)30, (i16)52);
+        tb.addItem((u8*)"del", (u8*)"Delete", (i32)30, (i32)52);
         tb.setAction(&self.onTool);
-        canvas.addSubview(tb, UXGeom.make((i16)8, (i16)6, (i16)344, (i16)30));
+        canvas.addSubview(tb, UXGeom.make((i32)8, (i32)6, (i32)344, (i32)30));
 
         UXSegmentedControl* seg = new UXSegmentedControl();
         seg.addSegment((u8*)"Day", (i32)1);
@@ -2606,35 +2606,35 @@ class KSVectorBoard : UXView
         seg.addSegment((u8*)"Month", (i32)3);
         seg.selectSegment((i32)1);
         seg.setAction(&self.onSeg);
-        canvas.addSubview(seg, UXGeom.make((i16)8, (i16)42, (i16)210, (i16)26));
+        canvas.addSubview(seg, UXGeom.make((i32)8, (i32)42, (i32)210, (i32)26));
 
         slider = new UXSlider();
         slider.setRange((i32)0, (i32)100);
         slider.setValue((i32)60);
         slider.setAction(&self.onSlider);
-        canvas.addSubview(slider, UXGeom.make((i16)8, (i16)78, (i16)160, (i16)28));
+        canvas.addSubview(slider, UXGeom.make((i32)8, (i32)78, (i32)160, (i32)28));
 
         stepper = new UXStepper();
         stepper.setRange((i32)0, (i32)10);
         stepper.setValue((i32)3);
         stepper.setAction(&self.onStepper);
-        canvas.addSubview(stepper, UXGeom.make((i16)180, (i16)78, (i16)20, (i16)28));
+        canvas.addSubview(stepper, UXGeom.make((i32)180, (i32)78, (i32)20, (i32)28));
         stepVal = new UXLabel();
         stepVal.setText((u8*)"3");
-        canvas.addSubview(stepVal, UXGeom.make((i16)204, (i16)84, (i16)16, (i16)16));
+        canvas.addSubview(stepVal, UXGeom.make((i32)204, (i32)84, (i32)16, (i32)16));
 
         UXPopUpButton* pu = new UXPopUpButton();
         pu.addItem((u8*)"Small", (i32)10);
         pu.addItem((u8*)"Medium", (i32)20);
         pu.addItem((u8*)"Large", (i32)30);
         pu.setAction(&self.onPopup);
-        canvas.addSubview(pu, UXGeom.make((i16)232, (i16)78, (i16)120, (i16)24));
+        canvas.addSubview(pu, UXGeom.make((i32)232, (i32)78, (i32)120, (i32)24));
 
         prog = Progress.withTotal((i64)((i32)100));
         prog.setCompletedUnitCount((i64)((i32)60));
         progBar = new UXProgressBar();
         progBar.setProgress(prog);
-        canvas.addSubview(progBar, UXGeom.make((i16)8, (i16)116, (i16)344, (i16)18));
+        canvas.addSubview(progBar, UXGeom.make((i32)8, (i32)116, (i32)344, (i32)18));
 
         widgetWin.tree.finalise();
         widgetWin.displayAll();
@@ -2646,9 +2646,9 @@ class KSVectorBoard : UXView
         {
         UXView* canvas = new UXView();
         dragWin = new UXWindow();
-        dragWin.open((u8*)"Drag & Drop", UXGeom.make((i16)380, (i16)210, (i16)320, (i16)150), canvas);
+        dragWin.open((u8*)"Drag & Drop", UXGeom.make((i32)380, (i32)210, (i32)320, (i32)150), canvas);
         KSDragBoard* board = new KSDragBoard();
-        canvas.addSubview(board, UXGeom.make((i16)0, (i16)0, (i16)320, (i16)150));
+        canvas.addSubview(board, UXGeom.make((i32)0, (i32)0, (i32)320, (i32)150));
         board.setAutoresizeMask((i32)UX_FLEX_WIDTH | (i32)UX_FLEX_HEIGHT);
         dragWin.tree.finalise();
         dragWin.displayAll();
@@ -2677,22 +2677,22 @@ class KSVectorBoard : UXView
         {
         UXView* canvas = new UXView();
         colourWin = new UXWindow();
-        colourWin.open((u8*)"Colour Picker", UXGeom.make((i16)200, (i16)140, (i16)464, (i16)320), canvas);
+        colourWin.open((u8*)"Colour Picker", UXGeom.make((i32)200, (i32)140, (i32)464, (i32)320), canvas);
         colourBoard = new KSColourBoard();
         if (pickedColor != (UXColor*)0)
             {
             colourBoard.seed(pickedColor);
             }
-        canvas.addSubview(colourBoard, UXGeom.make((i16)0, (i16)0, (i16)464, (i16)320)); // fills the whole window grey
+        canvas.addSubview(colourBoard, UXGeom.make((i32)0, (i32)0, (i32)464, (i32)320)); // fills the whole window grey
         colourBoard.setup(canvas);                                                       // wheel + slider child views
         UXButton* cancel = new UXButton();
         cancel.setTitle((u8*)"Cancel");
         cancel.setAction(&self.onColourCancel);
-        canvas.addSubview(cancel, UXGeom.make((i16)278, (i16)286, (i16)84, (i16)26));
+        canvas.addSubview(cancel, UXGeom.make((i32)278, (i32)286, (i32)84, (i32)26));
         UXButton* select = new UXButton();
         select.setTitle((u8*)"Select");
         select.setAction(&self.onColourSelect);
-        canvas.addSubview(select, UXGeom.make((i16)370, (i16)284, (i16)84, (i16)28));
+        canvas.addSubview(select, UXGeom.make((i32)370, (i32)284, (i32)84, (i32)28));
         colourWin.tree.finalise();
         colourWin.displayAll();
         app.addWindow(colourWin);
@@ -2718,22 +2718,22 @@ class KSVectorBoard : UXView
         {
         UXView* canvas = new UXView();
         fontWin = new UXWindow();
-        fontWin.open((u8*)"Font Chooser", UXGeom.make((i16)210, (i16)130, (i16)480, (i16)348), canvas);
+        fontWin.open((u8*)"Font Chooser", UXGeom.make((i32)210, (i32)130, (i32)480, (i32)348), canvas);
         fontBoard = new KSFontBoard();
         if (pickedFont != (UXFont*)0)
             {
             fontBoard.seed(pickedFont);
             }
-        canvas.addSubview(fontBoard, UXGeom.make((i16)0, (i16)0, (i16)480, (i16)348));
+        canvas.addSubview(fontBoard, UXGeom.make((i32)0, (i32)0, (i32)480, (i32)348));
         fontBoard.setup(canvas); // list + stepper + checkbox child views
         UXButton* cancel = new UXButton();
         cancel.setTitle((u8*)"Cancel");
         cancel.setAction(&self.onFontCancel);
-        canvas.addSubview(cancel, UXGeom.make((i16)294, (i16)310, (i16)84, (i16)26));
+        canvas.addSubview(cancel, UXGeom.make((i32)294, (i32)310, (i32)84, (i32)26));
         UXButton* select = new UXButton();
         select.setTitle((u8*)"Select");
         select.setAction(&self.onFontSelect);
-        canvas.addSubview(select, UXGeom.make((i16)386, (i16)308, (i16)84, (i16)28));
+        canvas.addSubview(select, UXGeom.make((i32)386, (i32)308, (i32)84, (i32)28));
         fontWin.tree.finalise();
         fontWin.displayAll();
         app.addWindow(fontWin);
@@ -2745,15 +2745,15 @@ class KSVectorBoard : UXView
         {
         UXView* canvas = new UXView();
         rulesWin = new UXWindow();
-        rulesWin.open((u8*)"Rules", UXGeom.make((i16)240, (i16)150, (i16)490, (i16)424), canvas);
+        rulesWin.open((u8*)"Rules", UXGeom.make((i32)240, (i32)150, (i32)490, (i32)424), canvas);
         rulesBoard = new KSRulesBoard();
-        canvas.addSubview(rulesBoard, UXGeom.make((i16)0, (i16)0, (i16)490, (i16)424));
+        canvas.addSubview(rulesBoard, UXGeom.make((i32)0, (i32)0, (i32)490, (i32)424));
         rulesBoard.setAutoresizeMask((i32)UX_FLEX_WIDTH | (i32)UX_FLEX_HEIGHT);
         rulesBoard.setup(canvas); // popups + fields + the result table
         UXButton* apply = new UXButton();
         apply.setTitle((u8*)"Apply");
         apply.setAction(&self.onRulesApply);
-        canvas.addSubview(apply, UXGeom.make((i16)390, (i16)390, (i16)84, (i16)26));
+        canvas.addSubview(apply, UXGeom.make((i32)390, (i32)390, (i32)84, (i32)26));
         apply.setAutoresizeMask((i32)UX_ANCHOR_RIGHT | (i32)UX_ANCHOR_BOTTOM);
         rulesWin.tree.finalise();
         rulesWin.displayAll();
@@ -2774,9 +2774,9 @@ class KSVectorBoard : UXView
         {
         UXView* canvas = new UXView();
         vectorWin = new UXWindow();
-        vectorWin.open((u8*)"Vectors", UXGeom.make((i16)200, (i16)140, (i16)400, (i16)440), canvas);
+        vectorWin.open((u8*)"Vectors", UXGeom.make((i32)200, (i32)140, (i32)400, (i32)440), canvas);
         vectorBoard = new KSVectorBoard();
-        canvas.addSubview(vectorBoard, UXGeom.make((i16)0, (i16)0, (i16)400, (i16)440));
+        canvas.addSubview(vectorBoard, UXGeom.make((i32)0, (i32)0, (i32)400, (i32)440));
         vectorBoard.setAutoresizeMask((i32)UX_FLEX_WIDTH | (i32)UX_FLEX_HEIGHT);
         vectorBoard.build();
 
@@ -2784,22 +2784,22 @@ class KSVectorBoard : UXView
         // than described: drag the width down to 2 and the joins stop mattering, up to 40 and they
         // are the only thing holding the corners together.
         UXLabel* wl = new UXLabel();
-        canvas.addSubview(wl, UXGeom.make((i16)16, (i16)392, (i16)80, (i16)20));
+        canvas.addSubview(wl, UXGeom.make((i32)16, (i32)392, (i32)80, (i32)20));
         wl.setText((u8*)"width");
         wl.setAutoresizeMask((i32)UX_ANCHOR_BOTTOM);
         vecWidth = new UXStepper();
-        canvas.addSubview(vecWidth, UXGeom.make((i16)70, (i16)390, (i16)22, (i16)24));
+        canvas.addSubview(vecWidth, UXGeom.make((i32)70, (i32)390, (i32)22, (i32)24));
         vecWidth.setRange((i32)1, (i32)40);
         vecWidth.setValue((i32)16);
         vecWidth.setAction(&self.onVecWidth);
         vecWidth.setAutoresizeMask((i32)UX_ANCHOR_BOTTOM);
 
         UXLabel* bl = new UXLabel();
-        canvas.addSubview(bl, UXGeom.make((i16)115, (i16)392, (i16)80, (i16)20));
+        canvas.addSubview(bl, UXGeom.make((i32)115, (i32)392, (i32)80, (i32)20));
         bl.setText((u8*)"bands");
         bl.setAutoresizeMask((i32)UX_ANCHOR_BOTTOM);
         vecBands = new UXStepper();
-        canvas.addSubview(vecBands, UXGeom.make((i16)205, (i16)390, (i16)22, (i16)24));
+        canvas.addSubview(vecBands, UXGeom.make((i32)205, (i32)390, (i32)22, (i32)24));
         vecBands.setRange((i32)2, (i32)48);
         vecBands.setValue((i32)24);
         // A stepper is a narrow up/down control: 22px is what the drawn one on GEM needs and what the
@@ -2810,7 +2810,7 @@ class KSVectorBoard : UXView
         vecBands.setAutoresizeMask((i32)UX_ANCHOR_BOTTOM);
 
         vecHull = new UXCheckbox();
-        canvas.addSubview(vecHull, UXGeom.make((i16)250, (i16)392, (i16)140, (i16)20));
+        canvas.addSubview(vecHull, UXGeom.make((i32)250, (i32)392, (i32)140, (i32)20));
         vecHull.setTitle((u8*)"show flattening");
         vecHull.setAction(&self.onVecHull);
         vecHull.setAutoresizeMask((i32)UX_ANCHOR_BOTTOM);
@@ -2836,9 +2836,9 @@ class KSVectorBoard : UXView
         {
         UXView* canvas = new UXView();
         textWin = new UXWindow();
-        textWin.open((u8*)"Text", UXGeom.make((i16)260, (i16)170, (i16)440, (i16)300), canvas);
+        textWin.open((u8*)"Text", UXGeom.make((i32)260, (i32)170, (i32)440, (i32)300), canvas);
         textBoard = new KSTextBoard();
-        canvas.addSubview(textBoard, UXGeom.make((i16)0, (i16)0, (i16)440, (i16)300));
+        canvas.addSubview(textBoard, UXGeom.make((i32)0, (i32)0, (i32)440, (i32)300));
         textBoard.setAutoresizeMask((i32)UX_FLEX_WIDTH | (i32)UX_FLEX_HEIGHT); // re-wrap on resize
         textBoard.setup(canvas);
         textWin.tree.finalise();
@@ -2938,7 +2938,7 @@ class KSVectorBoard : UXView
             UXScrollView* sv = (UXScrollView* ?)recWin.tree.viewAt((u32)e.a);
             if (sv != (UXScrollView*)0)
                 {
-                sv.scrollTo((i16)e.b);
+                sv.scrollTo((i32)e.b);
                 }
             }
         }
@@ -2967,7 +2967,7 @@ class KSVectorBoard : UXView
         {
         UXView* canvas = new KSCanvas();
         recWin = new UXWindow();
-        recWin.open((u8*)"Recorder", UXGeom.make((i16)150, (i16)120, (i16)460, (i16)380), canvas);
+        recWin.open((u8*)"Recorder", UXGeom.make((i32)150, (i32)120, (i32)460, (i32)380), canvas);
         if (recorder == (UXEventRecorder*)0)
             {
             recorder = new UXEventRecorder();
@@ -2976,44 +2976,44 @@ class KSVectorBoard : UXView
         UXButton* rec = new UXButton();
         rec.setTitle((u8*)"Record");
         rec.setAction(&self.onRecStart);
-        canvas.addSubview(rec, UXGeom.make((i16)16, (i16)16, (i16)84, (i16)26));
+        canvas.addSubview(rec, UXGeom.make((i32)16, (i32)16, (i32)84, (i32)26));
         UXButton* stop = new UXButton();
         stop.setTitle((u8*)"Stop");
         stop.setAction(&self.onRecStop);
-        canvas.addSubview(stop, UXGeom.make((i16)108, (i16)16, (i16)84, (i16)26));
+        canvas.addSubview(stop, UXGeom.make((i32)108, (i32)16, (i32)84, (i32)26));
         UXButton* play = new UXButton();
         play.setTitle((u8*)"Replay");
         play.setAction(&self.onRecReplay);
-        canvas.addSubview(play, UXGeom.make((i16)200, (i16)16, (i16)84, (i16)26));
+        canvas.addSubview(play, UXGeom.make((i32)200, (i32)16, (i32)84, (i32)26));
         UXButton* clr = new UXButton();
         clr.setTitle((u8*)"Clear");
         clr.setAction(&self.onRecClear);
-        canvas.addSubview(clr, UXGeom.make((i16)292, (i16)16, (i16)84, (i16)26));
+        canvas.addSubview(clr, UXGeom.make((i32)292, (i32)16, (i32)84, (i32)26));
 
         // The things worth recording: a multi-select table that also scrolls, a toggle, a field.
         recTable = new UXTableView();
-        canvas.addSubview(recTable, UXGeom.make((i16)16, (i16)56, (i16)424, (i16)176));
+        canvas.addSubview(recTable, UXGeom.make((i32)16, (i32)56, (i32)424, (i32)176));
         recTable.setAutoresizeMask((i32)UX_FLEX_WIDTH | (i32)UX_FLEX_HEIGHT);
         recTable.setAllowsMultipleSelection(true);
-        recTable.setRowHeight((i16)22);
-        recTable.addColumn((u8*)"Name", (i16)200);
-        recTable.addColumn((u8*)"Size", (i16)70);
-        recTable.addColumn((u8*)"Kind", (i16)140);
+        recTable.setRowHeight((i32)22);
+        recTable.addColumn((u8*)"Name", (i32)200);
+        recTable.addColumn((u8*)"Size", (i32)70);
+        recTable.addColumn((u8*)"Kind", (i32)140);
         recTable.setDataSource(self);
         recTable.setDelegate(self);
         recTable.reloadData();
 
         recCheck = new UXCheckbox();
         recCheck.setTitle((u8*)"A toggle to flip");
-        canvas.addSubview(recCheck, UXGeom.make((i16)16, (i16)244, (i16)200, (i16)21));
+        canvas.addSubview(recCheck, UXGeom.make((i32)16, (i32)244, (i32)200, (i32)21));
         recCheck.setAutoresizeMask((i32)UX_ANCHOR_BOTTOM);
         recField = new UXTextField();
         recField.setPlaceholder((u8*)"type here…");
-        canvas.addSubview(recField, UXGeom.make((i16)16, (i16)272, (i16)220, (i16)22));
+        canvas.addSubview(recField, UXGeom.make((i32)16, (i32)272, (i32)220, (i32)22));
         recField.setAutoresizeMask((i32)UX_ANCHOR_BOTTOM);
         recStatus = new UXLabel();
         recStatus.setText((u8*)"press Record, then use the widgets above");
-        canvas.addSubview(recStatus, UXGeom.make((i16)16, (i16)306, (i16)424, (i16)16));
+        canvas.addSubview(recStatus, UXGeom.make((i32)16, (i32)306, (i32)424, (i32)16));
         recStatus.setAutoresizeMask((i32)UX_ANCHOR_BOTTOM | (i32)UX_FLEX_WIDTH);
 
         recWin.tree.finalise();
@@ -3053,7 +3053,7 @@ class KSVectorBoard : UXView
         {
         KSCanvas* canvas = new KSCanvas();
         win = new UXWindow();
-        win.open((u8*)"UXKit Kitchen Sink", UXGeom.make((i16)120, (i16)90, (i16)460, (i16)420), canvas);
+        win.open((u8*)"UXKit Kitchen Sink", UXGeom.make((i32)120, (i32)90, (i32)460, (i32)420), canvas);
         app.addWindow(win);
         self.buildHeader(canvas);
         self.buildOptions(canvas);

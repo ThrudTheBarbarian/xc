@@ -4,7 +4,7 @@
 //     d.setUnits(UX_DUR_UNIT_BIT(UX_DUR_DAYS) | UX_DUR_UNIT_BIT(UX_DUR_MONTHS));
 //     d.setValue((i32)6, (i32)UX_DUR_MONTHS);
 //     d.setAction(&self.silenceChanged);
-//     content.addSubview(d, UXGeom.make((i16)20, (i16)20, (i16)200, (i16)28));
+//     content.addSubview(d, UXGeom.make((i32)20, (i32)20, (i32)200, (i32)28));
 //     ...
 //     UXDate* when = d.after(UXDate.currentDate());   // 6 months on, by the calendar
 //
@@ -74,8 +74,8 @@ class UXDurationField : UXControl
     void attachTo(UXViewTree* t, UXRect frame)
         {
         super.attachTo(t, frame);
-        self.addSubview(field, UXGeom.make((i16)0, (i16)0, (i16)UX_DUR_FIELD_W, frame.h));
-        self.addSubview(popup, UXGeom.make((i16)(UX_DUR_FIELD_W + UX_DUR_GAP), (i16)0, (i16)((i32)frame.w - (i32)UX_DUR_FIELD_W - (i32)UX_DUR_GAP), frame.h));
+        self.addSubview(field, UXGeom.make((i32)0, (i32)0, (i32)UX_DUR_FIELD_W, frame.h));
+        self.addSubview(popup, UXGeom.make((i32)(UX_DUR_FIELD_W + UX_DUR_GAP), (i32)0, (i32)((i32)frame.w - (i32)UX_DUR_FIELD_W - (i32)UX_DUR_GAP), frame.h));
         built = true;
         self.showValue();
         }
@@ -84,8 +84,8 @@ class UXDurationField : UXControl
         super.setFrame(f);
         if (built)
             {
-            field.setFrame(UXGeom.make((i16)0, (i16)0, (i16)UX_DUR_FIELD_W, f.h));
-            popup.setFrame(UXGeom.make((i16)(UX_DUR_FIELD_W + UX_DUR_GAP), (i16)0, (i16)((i32)f.w - (i32)UX_DUR_FIELD_W - (i32)UX_DUR_GAP), f.h));
+            field.setFrame(UXGeom.make((i32)0, (i32)0, (i32)UX_DUR_FIELD_W, f.h));
+            popup.setFrame(UXGeom.make((i32)(UX_DUR_FIELD_W + UX_DUR_GAP), (i32)0, (i32)((i32)f.w - (i32)UX_DUR_FIELD_W - (i32)UX_DUR_GAP), f.h));
             }
         }
 

@@ -59,38 +59,38 @@ class SetterTable : Object
     void build(UXView* c)
         {
         pop = new UXPopUpButton();
-        c.addSubview(pop, UXGeom.make((i16)10, (i16)10, (i16)140, (i16)24));
+        c.addSubview(pop, UXGeom.make((i32)10, (i32)10, (i32)140, (i32)24));
         combo = new UXComboBox();
-        c.addSubview(combo, UXGeom.make((i16)160, (i16)10, (i16)140, (i16)24));
+        c.addSubview(combo, UXGeom.make((i32)160, (i32)10, (i32)140, (i32)24));
         seg = new UXSegmentedControl();
-        c.addSubview(seg, UXGeom.make((i16)10, (i16)40, (i16)180, (i16)24));
+        c.addSubview(seg, UXGeom.make((i32)10, (i32)40, (i32)180, (i32)24));
         slider = new UXSlider();
-        c.addSubview(slider, UXGeom.make((i16)200, (i16)40, (i16)100, (i16)24));
+        c.addSubview(slider, UXGeom.make((i32)200, (i32)40, (i32)100, (i32)24));
         stepper = new UXStepper();
-        c.addSubview(stepper, UXGeom.make((i16)310, (i16)40, (i16)20, (i16)24));
+        c.addSubview(stepper, UXGeom.make((i32)310, (i32)40, (i32)20, (i32)24));
         bar = new UXProgressBar();
-        c.addSubview(bar, UXGeom.make((i16)10, (i16)70, (i16)180, (i16)12));
+        c.addSubview(bar, UXGeom.make((i32)10, (i32)70, (i32)180, (i32)12));
         date = new UXDatePicker();
         date.setDate(UXDate.make((i32)2026, (i32)12, (i32)16));
-        c.addSubview(date, UXGeom.make((i16)200, (i16)70, (i16)130, (i16)24));
+        c.addSubview(date, UXGeom.make((i32)200, (i32)70, (i32)130, (i32)24));
         field = new UXTextField();
-        c.addSubview(field, UXGeom.make((i16)10, (i16)100, (i16)180, (i16)24));
+        c.addSubview(field, UXGeom.make((i32)10, (i32)100, (i32)180, (i32)24));
         label = new UXLabel();
-        c.addSubview(label, UXGeom.make((i16)200, (i16)100, (i16)130, (i16)20));
+        c.addSubview(label, UXGeom.make((i32)200, (i32)100, (i32)130, (i32)20));
         button = new UXButton();
-        c.addSubview(button, UXGeom.make((i16)10, (i16)130, (i16)100, (i16)24));
+        c.addSubview(button, UXGeom.make((i32)10, (i32)130, (i32)100, (i32)24));
         check = new UXCheckbox();
-        c.addSubview(check, UXGeom.make((i16)120, (i16)130, (i16)100, (i16)24));
+        c.addSubview(check, UXGeom.make((i32)120, (i32)130, (i32)100, (i32)24));
         group = new UXGroupBox();
-        c.addSubview(group, UXGeom.make((i16)10, (i16)160, (i16)160, (i16)50));
+        c.addSubview(group, UXGeom.make((i32)10, (i32)160, (i32)160, (i32)50));
         crumbs = new UXBreadcrumb();
-        c.addSubview(crumbs, UXGeom.make((i16)180, (i16)160, (i16)160, (i16)20));
+        c.addSubview(crumbs, UXGeom.make((i32)180, (i32)160, (i32)160, (i32)20));
         tabs = new UXTabView();
         tabA = new UXView();
         tabB = new UXView();
         tabs.addTab((u8*)"One", tabA);
         tabs.addTab((u8*)"Two", tabB);
-        c.addSubview(tabs, UXGeom.make((i16)10, (i16)220, (i16)300, (i16)80));
+        c.addSubview(tabs, UXGeom.make((i32)10, (i32)220, (i32)300, (i32)80));
         }
 
     // Apply setter k and say what it was; 0 past the last.
@@ -110,7 +110,7 @@ class SetterTable : Object
         if (k == (i32)11) { seg.setMultiSelect(true); return (u8*)"UXSegmentedControl.setMultiSelect"; }
         if (k == (i32)12) { slider.setRange((i32)0, (i32)200); return (u8*)"UXSlider.setRange"; }
         if (k == (i32)13) { slider.setValue((i32)150); return (u8*)"UXSlider.setValue"; }
-        if (k == (i32)14) { slider.setKnobWidth((i16)12); return (u8*)"UXSlider.setKnobWidth"; }
+        if (k == (i32)14) { slider.setKnobWidth((i32)12); return (u8*)"UXSlider.setKnobWidth"; }
         if (k == (i32)15) { stepper.setRange((i32)1, (i32)9); return (u8*)"UXStepper.setRange"; }
         if (k == (i32)16) { stepper.setValue((i32)5); return (u8*)"UXStepper.setValue"; }
         if (k == (i32)17) { Progress* p = new Progress(); p.setTotalUnitCount((i64)10); p.setCompletedUnitCount((i64)4); bar.setProgress(p); return (u8*)"UXProgressBar.setProgress"; }

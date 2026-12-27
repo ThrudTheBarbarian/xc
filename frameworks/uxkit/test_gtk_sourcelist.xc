@@ -114,11 +114,11 @@ void main(void)
     sb.root.kids.add(mail);
     UXView* content = new UXView();
     UXWindow* win = new UXWindow();
-    win.open((u8*)"Sidebar", UXGeom.make((i16)0, (i16)0, (i16)260, (i16)240), content);
+    win.open((u8*)"Sidebar", UXGeom.make((i32)0, (i32)0, (i32)260, (i32)240), content);
     app.addWindow(win);
     UXOutlineView* ov = new UXOutlineView();
-    content.addSubview(ov, UXGeom.make((i16)10, (i16)10, (i16)240, (i16)220));
-    ov.addColumn((u8*)"", (i16)240);
+    content.addSubview(ov, UXGeom.make((i32)10, (i32)10, (i32)240, (i32)220));
+    ov.addColumn((u8*)"", (i32)240);
     ov.setOutlineSource(sb);
     ov.setSourceList(true);
     ov.setExpanded(mail, true);

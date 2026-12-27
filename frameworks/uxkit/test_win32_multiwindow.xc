@@ -66,20 +66,20 @@ void main(void)
 
     UXWindow* mainw = new UXWindow();
     UXView* mc = new UXView();
-    mainw.open((u8*)"Main", UXGeom.make((i16)60, (i16)60, (i16)200, (i16)120), mc);
+    mainw.open((u8*)"Main", UXGeom.make((i32)60, (i32)60, (i32)200, (i32)120), mc);
     mainw.displayAll();
     app.addWindow(mainw);
 
     UXWindow* sec = new UXWindow();
     UXView* sc = new UXView();
-    sec.open((u8*)"Second", UXGeom.make((i16)300, (i16)60, (i16)200, (i16)120), sc);
+    sec.open((u8*)"Second", UXGeom.make((i32)300, (i32)60, (i32)200, (i32)120), sc);
     Closer* cl = new Closer();
     cl.app = app;
     cl.w = sec;
     UXButton* b = new UXButton();
     b.setTitle((u8*)"Close");
     b.setAction(&cl.onClose);
-    sc.addSubview(b, UXGeom.make((i16)8, (i16)70, (i16)80, (i16)24));
+    sc.addSubview(b, UXGeom.make((i32)8, (i32)70, (i32)80, (i32)24));
     sec.displayAll();
     app.addWindow(sec);
 

@@ -87,13 +87,13 @@ void testBody(void)
     gApp = app;
     UXView* content = new UXView();
     gWin = new UXWindow();
-    gWin.open((u8*)"Mail", UXGeom.make((i16)0, (i16)0, (i16)sw, (i16)sh), content);
+    gWin.open((u8*)"Mail", UXGeom.make((i32)0, (i32)0, (i32)sw, (i32)sh), content);
     app.addWindow(gWin);
     gTb = new UXToolbar();
-    content.addSubview(gTb, UXGeom.make((i16)0, (i16)60, (i16)sw, (i16)44));
-    gTb.addItem((u8*)"compose", (u8*)"New", (i32)1, (i16)60);
+    content.addSubview(gTb, UXGeom.make((i32)0, (i32)60, (i32)sw, (i32)44));
+    gTb.addItem((u8*)"compose", (u8*)"New", (i32)1, (i32)60);
     gTb.addFlexibleSpace();
-    gTb.addSearchField((u8*)"search", (u8*)"Search mail", (i32)7, (i16)220);
+    gTb.addSearchField((u8*)"search", (u8*)"Search mail", (i32)7, (i32)220);
     gW = new Watch();
     gTb.setOnSearchChange(&gW.changed);
     gTb.setOnSearchSubmit(&gW.submitted);

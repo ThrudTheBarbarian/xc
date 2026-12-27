@@ -75,7 +75,7 @@ void main(void)
     gApp = app;
     gTheApp = app;
     UXWindow* win = new UXWindow();
-    win.open((u8*)"Print", UXGeom.make((i16)0, (i16)0, (i16)400, (i16)300), new UXView());
+    win.open((u8*)"Print", UXGeom.make((i32)0, (i32)0, (i32)400, (i32)300), new UXView());
     app.addWindow(win);
     win.displayAll();
     gParts = new Parts();

@@ -22,7 +22,7 @@ class Controller : Object<UXApplicationDelegate>
         app = a;
         win = new UXWindow();
         a.addWindow(win);
-        win.open((u8*)"network", UXGeom.make((i16)0, (i16)0, (i16)320, (i16)240), new UXView());
+        win.open((u8*)"network", UXGeom.make((i32)0, (i32)0, (i32)320, (i32)240), new UXView());
         win.displayAll();
         NotificationCenter.shared().addObserver((Object*)self, &self.changed, String.withCString((u8*)NETWORK_PATH_DID_CHANGE), (Object*)0);
         NetworkMonitor.start();

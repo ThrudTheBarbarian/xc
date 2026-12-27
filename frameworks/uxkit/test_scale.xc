@@ -43,7 +43,7 @@ class Probe : UXView
         UXView* content = new UXView();
         win = new UXWindow();
         a.addWindow(win);
-        win.open("scale", UXGeom.make((i16)2, (i16)2, (i16)(sw - (i32)4), (i16)(sh - (i32)4)), content);
+        win.open("scale", UXGeom.make((i32)2, (i32)2, (i32)(sw - (i32)4), (i32)(sh - (i32)4)), content);
 
 // ---- A. DEPTH: 16 nested views, each inset 2px ------------------------
 #define LEVELS 16
@@ -51,8 +51,8 @@ class Probe : UXView
         for (i32 i = (i32)0; i < (i32)LEVELS; i++)
             {
             Probe* p = new Probe();
-            parent.addSubview(p, UXGeom.make((i16)2, (i16)2,
-                                             (i16)(60 - (i32)2 * i), (i16)(60 - (i32)2 * i)));
+            parent.addSubview(p, UXGeom.make((i32)2, (i32)2,
+                                             (i32)(60 - (i32)2 * i), (i32)(60 - (i32)2 * i)));
             deep.add(p);
             parent = p;
             }
@@ -62,12 +62,12 @@ class Probe : UXView
         for (i32 i = (i32)0; i < (i32)SIBS; i++)
             {
             Probe* p = new Probe();
-            content.addSubview(p, UXGeom.make((i16)70, (i16)(1 + i), (i16)8, (i16)1));
+            content.addSubview(p, UXGeom.make((i32)70, (i32)(1 + i), (i32)8, (i32)1));
             wide.add(p);
             }
 
         win.tree.finalise();
-        Stdio.printf("tree: %d objects\n", (i16)win.tree.length());
+        Stdio.printf("tree: %d objects\n", (i32)win.tree.length());
 
         gUserDrawVisits = (u32)0;
         gUserDrawDraws = (u32)0;
@@ -84,7 +84,7 @@ class Probe : UXView
                 deepest = i + (i32)1;
                 }
             }
-        Stdio.printf("A. DEPTH  : deepest level that drew = %d of %d\n", (i16)deepest, (i16)LEVELS);
+        Stdio.printf("A. DEPTH  : deepest level that drew = %d of %d\n", (i32)deepest, (i32)LEVELS);
 
         // B/C. mark ONE sibling dirty
         Probe* one = (Probe* ?)wide.get((u32)50);
@@ -105,7 +105,7 @@ class Probe : UXView
                 drew = drew + (i32)1;
                 }
             }
-        Stdio.printf("B. BREADTH: 1 of %d siblings dirty -> %d drawRect(s) ran\n", (i16)SIBS, (i16)drew);
+        Stdio.printf("B. BREADTH: 1 of %d siblings dirty -> %d drawRect(s) ran\n", (i32)SIBS, (i32)drew);
         Stdio.printf("C. WALK   : the AES VISITED %ld objects to deliver those %ld draws\n",
                      gUserDrawVisits, gUserDrawDraws);
         a.stop();

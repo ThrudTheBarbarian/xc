@@ -40,13 +40,13 @@ class Watch : Object
         gResizes = (i32)0;
         UXView* content = new UXView();
         win = new UXWindow();
-        win.open((u8*)"R", UXGeom.make((i16)40, (i16)40, (i16)300, (i16)200), content);
+        win.open((u8*)"R", UXGeom.make((i32)40, (i32)40, (i32)300, (i32)200), content);
         app.addWindow(win);
 
         btn = new UXButton();
         btn.setTitle((u8*)"B");
-        content.addSubview(btn, UXGeom.make((i16)20, (i16)20, (i16)80, (i16)28));
-        win.setContentSize((i16)300, (i16)1200); // tall -> a scrolling window (exercises the fit path)
+        content.addSubview(btn, UXGeom.make((i32)20, (i32)20, (i32)80, (i32)28));
+        win.setContentSize((i32)300, (i32)1200); // tall -> a scrolling window (exercises the fit path)
 
         watch = new Watch();
         NotificationCenter.shared().addObserver((Object*)watch, &watch.onResize,
@@ -70,9 +70,9 @@ class Watch : Object
     UXApplication* app = new UXApplication();
     app.setDelegate(del);
     app.run();
-    Stdio.printf("resize notifications heard: %d\n", (i16)gResizes);
+    Stdio.printf("resize notifications heard: %d\n", (i32)gResizes);
     Stdio.printf(gResizes >= (i32)3
                      ? "PASS: the neutral resize path runs clean headless (post / geometry / notify / reflow)\n"
                      : "FAIL: expected >= 3 resize notifications, got %d\n",
-                 (i16)gResizes);
+                 (i32)gResizes);
     }

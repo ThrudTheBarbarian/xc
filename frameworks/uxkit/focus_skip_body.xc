@@ -49,24 +49,24 @@ class FocusSkip
         {
         w = win;
         f1 = new UXTextField();
-        c.addSubview(f1, UXGeom.make((i16)10, (i16)10, (i16)200, (i16)22));
+        c.addSubview(f1, UXGeom.make((i32)10, (i32)10, (i32)200, (i32)22));
         fHid = new UXTextField(); // a form row the app hides (Reply-To)
-        c.addSubview(fHid, UXGeom.make((i16)10, (i16)40, (i16)200, (i16)22));
+        c.addSubview(fHid, UXGeom.make((i32)10, (i32)40, (i32)200, (i32)22));
         fHid.setHidden(true);
         pane = new UXView();       // a pane the app hides, with a field and a drawn view in it
-        c.addSubview(pane, UXGeom.make((i16)10, (i16)70, (i16)300, (i16)60));
+        c.addSubview(pane, UXGeom.make((i32)10, (i32)70, (i32)300, (i32)60));
         fPane = new UXTextField();
-        pane.addSubview(fPane, UXGeom.make((i16)0, (i16)0, (i16)200, (i16)22));
+        pane.addSubview(fPane, UXGeom.make((i32)0, (i32)0, (i32)200, (i32)22));
         cardPane = new FsCard();
-        pane.addSubview(cardPane, UXGeom.make((i16)0, (i16)30, (i16)200, (i16)24));
+        pane.addSubview(cardPane, UXGeom.make((i32)0, (i32)30, (i32)200, (i32)24));
         pane.setHidden(true);
         fDis = new UXTextField();  // a field the app disables
-        c.addSubview(fDis, UXGeom.make((i16)10, (i16)140, (i16)200, (i16)22));
+        c.addSubview(fDis, UXGeom.make((i32)10, (i32)140, (i32)200, (i32)22));
         fDis.setEnabled(false);
         card = new FsCard();
-        c.addSubview(card, UXGeom.make((i16)10, (i16)170, (i16)300, (i16)60));
+        c.addSubview(card, UXGeom.make((i32)10, (i32)170, (i32)300, (i32)60));
         f2 = new UXTextField();
-        c.addSubview(f2, UXGeom.make((i16)10, (i16)240, (i16)200, (i16)22));
+        c.addSubview(f2, UXGeom.make((i32)10, (i32)240, (i32)200, (i32)22));
         }
 
     void tab(bool forward)
@@ -152,7 +152,7 @@ i32 focusSkipRun(UXWindow* win, UXView* c, FocusSkip* t)
     // keep their slots in the tree's table, but are not in the window
     Stdio.printf("a form removed and a fresh copy added, three times\n");
     UXView* host = new UXView();
-    c.addSubview(host, UXGeom.make((i16)10, (i16)270, (i16)300, (i16)60));
+    c.addSubview(host, UXGeom.make((i32)10, (i32)270, (i32)300, (i32)60));
     Array* olds = new Array();
     UXTextField* a = (UXTextField*)0;
     UXTextField* b = (UXTextField*)0;
@@ -166,10 +166,10 @@ i32 focusSkipRun(UXWindow* win, UXView* c, FocusSkip* t)
         host.removeAllSubviews();
         a = new UXTextField();
         a.setAccessibilityLabel((u8*)"Name");
-        host.addSubview(a, UXGeom.make((i16)0, (i16)0, (i16)200, (i16)22));
+        host.addSubview(a, UXGeom.make((i32)0, (i32)0, (i32)200, (i32)22));
         b = new UXTextField();
         b.setAccessibilityLabel((u8*)"Address");
-        host.addSubview(b, UXGeom.make((i16)0, (i16)30, (i16)200, (i16)22));
+        host.addSubview(b, UXGeom.make((i32)0, (i32)30, (i32)200, (i32)22));
         }
     win.displayAll();
     bool oldOut = true;
@@ -190,7 +190,7 @@ i32 focusSkipRun(UXWindow* win, UXView* c, FocusSkip* t)
          seen[3] == (UXResponder*)b && seen[4] == (UXResponder*)t.f1,
          "Tab round: the drawn view, the last field, the live copy's two fields, and back to the first field");
     UXRect af = a.absoluteFrame();
-    i32 hit = win.tree.hitTest((i16)((i32)af.x + (i32)4), (i16)((i32)af.y + (i32)4));
+    i32 hit = win.tree.hitTest((i32)((i32)af.x + (i32)4), (i32)((i32)af.y + (i32)4));
     fsCk(hit == (i32)a.index, "a press where every copy's field was: the live one's");
     Array* items = new Array();
     win.accCollect(win.contentView, items, true);
@@ -229,11 +229,11 @@ class FocusText
         {
         w = win;
         fa = new UXTextField();
-        c.addSubview(fa, UXGeom.make((i16)10, (i16)10, (i16)200, (i16)22));
+        c.addSubview(fa, UXGeom.make((i32)10, (i32)10, (i32)200, (i32)22));
         tv = new UXTextView();
-        c.addSubview(tv, UXGeom.make((i16)10, (i16)40, (i16)300, (i16)100));
+        c.addSubview(tv, UXGeom.make((i32)10, (i32)40, (i32)300, (i32)100));
         fb = new UXTextField();
-        c.addSubview(fb, UXGeom.make((i16)10, (i16)150, (i16)200, (i16)22));
+        c.addSubview(fb, UXGeom.make((i32)10, (i32)150, (i32)200, (i32)22));
         }
     void tab(bool forward)
         {

@@ -35,13 +35,13 @@ void main(void)
     gApp = app;
     UXView* c = new UXView();
     UXWindow* w = new UXWindow();
-    w.open((u8*)"Bridge", UXGeom.make((i16)40, (i16)40, (i16)360, (i16)120), c);
+    w.open((u8*)"Bridge", UXGeom.make((i32)40, (i32)40, (i32)360, (i32)120), c);
     app.addWindow(w);
     UXLabel* pw = new UXLabel();
     pw.setText((u8*)"x9-Bridge-Password");
-    c.addSubview(pw, UXGeom.make((i16)10, (i16)10, (i16)300, (i16)20));
+    c.addSubview(pw, UXGeom.make((i32)10, (i32)10, (i32)300, (i32)20));
     UXTextField* f = new UXTextField();
-    c.addSubview(f, UXGeom.make((i16)10, (i16)50, (i16)300, (i16)24));
+    c.addSubview(f, UXGeom.make((i32)10, (i32)50, (i32)300, (i32)24));
     w.displayAll();
     i32 h = w.handle;
     ck(w32Flags(h, (i32)f.index) == (i32)3, "a field, as made: editable and selectable");

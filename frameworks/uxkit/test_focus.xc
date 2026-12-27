@@ -30,23 +30,23 @@ class Controller : Object<UXApplicationDelegate>
         UXView* content = new UXView();
         UXWindow* win = new UXWindow();
         a.addWindow(win);
-        win.open("focus", UXGeom.make((i16)2, (i16)2, (i16)(sw - (i32)4), (i16)(sh - (i32)4)), content);
+        win.open("focus", UXGeom.make((i32)2, (i32)2, (i32)(sw - (i32)4), (i32)(sh - (i32)4)), content);
 
         // index 1,2 = two fields (tab stops); index 3 = a button (NOT a stop, but the default)
         UXTextField* f1 = new UXTextField();
-        content.addSubview(f1, UXGeom.make((i16)8, (i16)8, (i16)80, (i16)18));
+        content.addSubview(f1, UXGeom.make((i32)8, (i32)8, (i32)80, (i32)18));
         UXTextField* f2 = new UXTextField();
-        content.addSubview(f2, UXGeom.make((i16)8, (i16)30, (i16)80, (i16)18));
+        content.addSubview(f2, UXGeom.make((i32)8, (i32)30, (i32)80, (i32)18));
         UXButton* ok = new UXButton();
         ok.setTitle("OK");
         ok.setAction(&self.onDefault);
-        content.addSubview(ok, UXGeom.make((i16)8, (i16)52, (i16)50, (i16)18));
+        content.addSubview(ok, UXGeom.make((i32)8, (i32)52, (i32)50, (i32)18));
         win.tree.finalise();
         win.displayAll();
         win.setDefaultButton(ok);
 
         Stdio.printf("1. start: firstResponder set? %d (expect 0)\n",
-                     (i16)(win.firstResponder != (UXResponder*)0 ? 1 : 0));
+                     (i32)(win.firstResponder != (UXResponder*)0 ? 1 : 0));
 
         UXEvent* tab = new UXEvent();
         tab.kind = (u8)UXEventKeyDown;
@@ -55,15 +55,15 @@ class Controller : Object<UXApplicationDelegate>
 
         win.dispatchKey(tab);
         bool on1 = ((UXResponder*)f1 == win.firstResponder);
-        Stdio.printf("2. Tab -> field 1? %d\n", (i16)(on1 ? 1 : 0));
+        Stdio.printf("2. Tab -> field 1? %d\n", (i32)(on1 ? 1 : 0));
 
         win.dispatchKey(tab);
         bool on2 = ((UXResponder*)f2 == win.firstResponder);
-        Stdio.printf("3. Tab -> field 2? %d\n", (i16)(on2 ? 1 : 0));
+        Stdio.printf("3. Tab -> field 2? %d\n", (i32)(on2 ? 1 : 0));
 
         win.dispatchKey(tab); // button is not a stop -> wraps past it to f1
         bool wrap = ((UXResponder*)f1 == win.firstResponder);
-        Stdio.printf("4. Tab wraps past the button -> field 1? %d\n", (i16)(wrap ? 1 : 0));
+        Stdio.printf("4. Tab wraps past the button -> field 1? %d\n", (i32)(wrap ? 1 : 0));
 
         UXEvent* stab = new UXEvent();
         stab.kind = (u8)UXEventKeyDown;
@@ -71,7 +71,7 @@ class Controller : Object<UXApplicationDelegate>
         stab.modifiers = (u16)UX_MOD_SHIFT;
         win.dispatchKey(stab); // Shift-Tab from f1 -> previous stop = f2
         bool back = ((UXResponder*)f2 == win.firstResponder);
-        Stdio.printf("5. Shift-Tab -> field 2? %d\n", (i16)(back ? 1 : 0));
+        Stdio.printf("5. Shift-Tab -> field 2? %d\n", (i32)(back ? 1 : 0));
 
         UXEvent* ret = new UXEvent();
         ret.kind = (u8)UXEventKeyDown;
@@ -87,7 +87,7 @@ class Controller : Object<UXApplicationDelegate>
         else
             {
             Stdio.printf("FAIL: on1=%d on2=%d wrap=%d back=%d fired=%d\n",
-                         (i16)(on1 ? 1 : 0), (i16)(on2 ? 1 : 0), (i16)(wrap ? 1 : 0), (i16)(back ? 1 : 0), fired);
+                         (i32)(on1 ? 1 : 0), (i32)(on2 ? 1 : 0), (i32)(wrap ? 1 : 0), (i32)(back ? 1 : 0), fired);
             }
         a.stop();
         return (i32)0;

@@ -30,13 +30,13 @@ void main(void)
     gApp = app;
     UXView* content = new UXView();
     UXWindow* win = new UXWindow();
-    win.open((u8*)"Settings", UXGeom.make((i16)0, (i16)0, (i16)400, (i16)120), content);
+    win.open((u8*)"Settings", UXGeom.make((i32)0, (i32)0, (i32)400, (i32)120), content);
     app.addWindow(win);
     UXToolbar* tb = new UXToolbar();
-    content.addSubview(tb, UXGeom.make((i16)0, (i16)0, (i16)400, (i16)52));
-    tb.addItem((u8*)"general", (u8*)"General", (i32)1, (i16)70);
-    tb.addItem((u8*)"accounts", (u8*)"Accounts", (i32)2, (i16)70);
-    tb.addItem((u8*)"junk", (u8*)"Junk", (i32)3, (i16)70);
+    content.addSubview(tb, UXGeom.make((i32)0, (i32)0, (i32)400, (i32)52));
+    tb.addItem((u8*)"general", (u8*)"General", (i32)1, (i32)70);
+    tb.addItem((u8*)"accounts", (u8*)"Accounts", (i32)2, (i32)70);
+    tb.addItem((u8*)"junk", (u8*)"Junk", (i32)3, (i32)70);
     tb.setSelectable(true);
     tb.setPreferenceStyle(true);
     tb.setSelectedItem((i32)2);

@@ -111,19 +111,19 @@ void main(void)
     Src* src = new Src();
     UXView* content = new UXView();
     UXWindow* win = new UXWindow();
-    win.open((u8*)"Drags", UXGeom.make((i16)80, (i16)80, (i16)420, (i16)260), content);
+    win.open((u8*)"Drags", UXGeom.make((i32)80, (i32)80, (i32)420, (i32)260), content);
     app.addWindow(win);
     UXTableView* table = new UXTableView();
-    table.addColumn((u8*)"Fruit", (i16)120);
+    table.addColumn((u8*)"Fruit", (i32)120);
     table.setDataSource((UXTableDataSource*)src);
-    content.addSubview(table, UXGeom.make((i16)10, (i16)10, (i16)180, (i16)120));
+    content.addSubview(table, UXGeom.make((i32)10, (i32)10, (i32)180, (i32)120));
     UXOutlineView* outline = new UXOutlineView();
-    outline.addColumn((u8*)"", (i16)160);
+    outline.addColumn((u8*)"", (i32)160);
     outline.setOutlineSource((UXOutlineDataSource*)src);
-    content.addSubview(outline, UXGeom.make((i16)210, (i16)10, (i16)180, (i16)120));
+    content.addSubview(outline, UXGeom.make((i32)210, (i32)10, (i32)180, (i32)120));
     UXButton* b = new UXButton();
     b.setTitle((u8*)"Button");
-    content.addSubview(b, UXGeom.make((i16)10, (i16)180, (i16)100, (i16)24));
+    content.addSubview(b, UXGeom.make((i32)10, (i32)180, (i32)100, (i32)24));
     win.tree.finalise();
     win.displayAll();
     outline.reloadData();
@@ -182,7 +182,7 @@ void main(void)
     // the line, above the controls
     i32 lx = (i32)0;
     i32 ly = (i32)0;
-    ck(win.showLine((i32)20, (i32)20, (i32)300, (i32)100, UXGeom.make((i16)280, (i16)90, (i16)40, (i16)20)), "the window draws a line above its controls", (i32)0);
+    ck(win.showLine((i32)20, (i32)20, (i32)300, (i32)100, UXGeom.make((i32)280, (i32)90, (i32)40, (i32)20)), "the window draws a line above its controls", (i32)0);
     ck(w32TestLine(win.handle, &lx, &ly) == (i32)1 && lx == (i32)300 && ly == (i32)100, "to its far end", lx);
     win.hideLine();
     ck(w32TestLine(win.handle, &lx, &ly) == (i32)0, "and takes it down", (i32)0);

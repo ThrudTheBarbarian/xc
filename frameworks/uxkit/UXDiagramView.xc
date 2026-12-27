@@ -384,8 +384,8 @@ class UXDiagramView : UXView
         UXShapePath* p = new UXShapePath();
         for (i32 k = 0; k < pts.n / 2; k = k + 1)
             {
-            i16 x = (i16)self.toViewX(pts.get(k * 2));
-            i16 y = (i16)self.toViewY(pts.get(k * 2 + 1));
+            i32 x = (i32)self.toViewX(pts.get(k * 2));
+            i32 y = (i32)self.toViewY(pts.get(k * 2 + 1));
             if (k == 0)
                 {
                 p.moveTo(x, y);
@@ -412,11 +412,11 @@ class UXDiagramView : UXView
         // pixels): truncating it left a radius-5 disc 0.4px out of round where rounding leaves 0.13.
         i32 kx = (rx * 552 + 500) / 1000;
         i32 ky = (ry * 552 + 500) / 1000;
-        p.moveTo((i16)(cx + rx), (i16)cy);
-        p.curveTo((i16)(cx + rx), (i16)(cy + ky), (i16)(cx + kx), (i16)(cy + ry), (i16)cx, (i16)(cy + ry));
-        p.curveTo((i16)(cx - kx), (i16)(cy + ry), (i16)(cx - rx), (i16)(cy + ky), (i16)(cx - rx), (i16)cy);
-        p.curveTo((i16)(cx - rx), (i16)(cy - ky), (i16)(cx - kx), (i16)(cy - ry), (i16)cx, (i16)(cy - ry));
-        p.curveTo((i16)(cx + kx), (i16)(cy - ry), (i16)(cx + rx), (i16)(cy - ky), (i16)(cx + rx), (i16)cy);
+        p.moveTo((i32)(cx + rx), (i32)cy);
+        p.curveTo((i32)(cx + rx), (i32)(cy + ky), (i32)(cx + kx), (i32)(cy + ry), (i32)cx, (i32)(cy + ry));
+        p.curveTo((i32)(cx - kx), (i32)(cy + ry), (i32)(cx - rx), (i32)(cy + ky), (i32)(cx - rx), (i32)cy);
+        p.curveTo((i32)(cx - rx), (i32)(cy - ky), (i32)(cx - kx), (i32)(cy - ry), (i32)cx, (i32)(cy - ry));
+        p.curveTo((i32)(cx + kx), (i32)(cy - ry), (i32)(cx + rx), (i32)(cy - ky), (i32)(cx + rx), (i32)cy);
         p.close();
         }
     UXShapePath* shapePath(UXDiagramShape* s)
@@ -435,15 +435,15 @@ class UXDiagramView : UXView
             {
             i32 r = UXDiagramView.scale(UXDiagram.radiusOf(s), zoom);
             i32 k = (r * 448) / 1000; // 1 - 0.552
-            p.moveTo((i16)(x + r), (i16)y);
-            p.lineTo((i16)(x + w - r), (i16)y);
-            p.curveTo((i16)(x + w - k), (i16)y, (i16)(x + w), (i16)(y + k), (i16)(x + w), (i16)(y + r));
-            p.lineTo((i16)(x + w), (i16)(y + h - r));
-            p.curveTo((i16)(x + w), (i16)(y + h - k), (i16)(x + w - k), (i16)(y + h), (i16)(x + w - r), (i16)(y + h));
-            p.lineTo((i16)(x + r), (i16)(y + h));
-            p.curveTo((i16)(x + k), (i16)(y + h), (i16)x, (i16)(y + h - k), (i16)x, (i16)(y + h - r));
-            p.lineTo((i16)x, (i16)(y + r));
-            p.curveTo((i16)x, (i16)(y + k), (i16)(x + k), (i16)y, (i16)(x + r), (i16)y);
+            p.moveTo((i32)(x + r), (i32)y);
+            p.lineTo((i32)(x + w - r), (i32)y);
+            p.curveTo((i32)(x + w - k), (i32)y, (i32)(x + w), (i32)(y + k), (i32)(x + w), (i32)(y + r));
+            p.lineTo((i32)(x + w), (i32)(y + h - r));
+            p.curveTo((i32)(x + w), (i32)(y + h - k), (i32)(x + w - k), (i32)(y + h), (i32)(x + w - r), (i32)(y + h));
+            p.lineTo((i32)(x + r), (i32)(y + h));
+            p.curveTo((i32)(x + k), (i32)(y + h), (i32)x, (i32)(y + h - k), (i32)x, (i32)(y + h - r));
+            p.lineTo((i32)x, (i32)(y + r));
+            p.curveTo((i32)x, (i32)(y + k), (i32)(x + k), (i32)y, (i32)(x + r), (i32)y);
             p.close();
             return p;
             }
@@ -455,13 +455,13 @@ class UXDiagramView : UXView
             i32 kc = (c * 552) / 1000;
             i32 cx = x + rx;
             // the body: down the left, round the bottom, up the right, round the back of the top
-            p.moveTo((i16)x, (i16)(y + c));
-            p.lineTo((i16)x, (i16)(y + h - c));
-            p.curveTo((i16)x, (i16)(y + h - c + kc), (i16)(cx - kx), (i16)(y + h), (i16)cx, (i16)(y + h));
-            p.curveTo((i16)(cx + kx), (i16)(y + h), (i16)(x + w), (i16)(y + h - c + kc), (i16)(x + w), (i16)(y + h - c));
-            p.lineTo((i16)(x + w), (i16)(y + c));
-            p.curveTo((i16)(x + w), (i16)(y + c - kc), (i16)(cx + kx), (i16)y, (i16)cx, (i16)y);
-            p.curveTo((i16)(cx - kx), (i16)y, (i16)x, (i16)(y + c - kc), (i16)x, (i16)(y + c));
+            p.moveTo((i32)x, (i32)(y + c));
+            p.lineTo((i32)x, (i32)(y + h - c));
+            p.curveTo((i32)x, (i32)(y + h - c + kc), (i32)(cx - kx), (i32)(y + h), (i32)cx, (i32)(y + h));
+            p.curveTo((i32)(cx + kx), (i32)(y + h), (i32)(x + w), (i32)(y + h - c + kc), (i32)(x + w), (i32)(y + h - c));
+            p.lineTo((i32)(x + w), (i32)(y + c));
+            p.curveTo((i32)(x + w), (i32)(y + c - kc), (i32)(cx + kx), (i32)y, (i32)cx, (i32)y);
+            p.curveTo((i32)(cx - kx), (i32)y, (i32)x, (i32)(y + c - kc), (i32)x, (i32)(y + c));
             p.close();
             return p;
             }
@@ -516,9 +516,9 @@ class UXDiagramView : UXView
                 i32 rx = w / 2;
                 i32 kx = (rx * 552) / 1000;
                 i32 kc = (c * 552) / 1000;
-                rim.moveTo((i16)x, (i16)(y + c));
-                rim.curveTo((i16)x, (i16)(y + c + kc), (i16)(x + rx - kx), (i16)(y + c * 2), (i16)(x + rx), (i16)(y + c * 2));
-                rim.curveTo((i16)(x + rx + kx), (i16)(y + c * 2), (i16)(x + w), (i16)(y + c + kc), (i16)(x + w), (i16)(y + c));
+                rim.moveTo((i32)x, (i32)(y + c));
+                rim.curveTo((i32)x, (i32)(y + c + kc), (i32)(x + rx - kx), (i32)(y + c * 2), (i32)(x + rx), (i32)(y + c * 2));
+                rim.curveTo((i32)(x + rx + kx), (i32)(y + c * 2), (i32)(x + w), (i32)(y + c + kc), (i32)(x + w), (i32)(y + c));
                 self.strokeWith(g, rim, s.stroke, s.strokeWidth, 0, 0);
                 }
             if (s.kind == UX_DIAGRAM_NOTE && s.stroke != UX_DIAGRAM_NONE)
@@ -535,8 +535,8 @@ class UXDiagramView : UXView
         self.drawWords(g, s);
         if (selected)
             {
-            UXRect r = UXGeom.make((i16)(self.toViewX(s.x) - 3), (i16)(self.toViewY(s.y) - 3),
-                                   (i16)(UXDiagramView.scale(s.w, zoom) + 6), (i16)(UXDiagramView.scale(s.h, zoom) + 6));
+            UXRect r = UXGeom.make((i32)(self.toViewX(s.x) - 3), (i32)(self.toViewY(s.y) - 3),
+                                   (i32)(UXDiagramView.scale(s.w, zoom) + 6), (i32)(UXDiagramView.scale(s.h, zoom) + 6));
             g.drawRectRGB(r, 2, (ringColour >> 16) & 255, (ringColour >> 8) & 255, ringColour & 255);
             }
         }
@@ -564,7 +564,7 @@ class UXDiagramView : UXView
             i32 lw = diagram.textWidth(line.cString(), f.size);
             i32 dx = left ? (i32)tb.x : (i32)tb.x + ((i32)tb.w - lw) / 2;
             i32 dy = top + i * f.lineHeight;
-            g.drawTextRGBA(line.cString(), (i16)self.toViewX(dx), (i16)self.toViewY(dy), cr, cg, cb, 255, size);
+            g.drawTextRGBA(line.cString(), (i32)self.toViewX(dx), (i32)self.toViewY(dy), cr, cg, cb, 255, size);
             }
         }
     void drawConnector(UXGraphics* g, UXDiagramConnector* c, bool selected)
@@ -577,12 +577,12 @@ class UXDiagramView : UXView
         UXShapePath* p = new UXShapePath();
         if (c.route == UX_DIAGRAM_CURVED && route.n >= 8)
             {
-            p.moveTo((i16)self.toViewX(route.get(0)), (i16)self.toViewY(route.get(1)));
+            p.moveTo((i32)self.toViewX(route.get(0)), (i32)self.toViewY(route.get(1)));
             for (i32 k = 1; k + 2 < route.n / 2; k = k + 3)
                 {
-                p.curveTo((i16)self.toViewX(route.get(k * 2)), (i16)self.toViewY(route.get(k * 2 + 1)),
-                          (i16)self.toViewX(route.get(k * 2 + 2)), (i16)self.toViewY(route.get(k * 2 + 3)),
-                          (i16)self.toViewX(route.get(k * 2 + 4)), (i16)self.toViewY(route.get(k * 2 + 5)));
+                p.curveTo((i32)self.toViewX(route.get(k * 2)), (i32)self.toViewY(route.get(k * 2 + 1)),
+                          (i32)self.toViewX(route.get(k * 2 + 2)), (i32)self.toViewY(route.get(k * 2 + 3)),
+                          (i32)self.toViewX(route.get(k * 2 + 4)), (i32)self.toViewY(route.get(k * 2 + 5)));
                 }
             }
         else
@@ -603,9 +603,9 @@ class UXDiagramView : UXView
                 {
                 i32 lw = UXDiagramView.scale(diagram.textWidth(c.label.cString(), c.fontSize), zoom);
                 i32 lh = UXDiagramView.scale(UXDiagram.lineHeightFor(c.fontSize), zoom);
-                g.fillRectRGB(UXGeom.make((i16)(self.toViewX(lx) - 2), (i16)self.toViewY(ly), (i16)(lw + 4), (i16)lh),
+                g.fillRectRGB(UXGeom.make((i32)(self.toViewX(lx) - 2), (i32)self.toViewY(ly), (i32)(lw + 4), (i32)lh),
                               (background >> 16) & 255, (background >> 8) & 255, background & 255);
-                g.drawTextRGBA(c.label.cString(), (i16)self.toViewX(lx), (i16)self.toViewY(ly), (c.textColour >> 16) & 255,
+                g.drawTextRGBA(c.label.cString(), (i32)self.toViewX(lx), (i32)self.toViewY(ly), (c.textColour >> 16) & 255,
                                (c.textColour >> 8) & 255, c.textColour & 255, 255, size);
                 }
             }

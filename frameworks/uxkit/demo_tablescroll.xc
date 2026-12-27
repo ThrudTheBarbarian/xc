@@ -83,18 +83,18 @@ class TsCanvas : UXView
 
         TsCanvas* canvas = new TsCanvas();
         win = new UXWindow();
-        win.open((u8*)"In-table scroll", UXGeom.make((i16)90, (i16)70, (i16)320, (i16)230), canvas);
+        win.open((u8*)"In-table scroll", UXGeom.make((i32)90, (i32)70, (i32)320, (i32)230), canvas);
         a.addWindow(win);
 
         // A table whose FRAME (160px) is far shorter than its 20 rows*22 = 440px of content -> the
         // UXTableView draws its own scrollbar and clips the rows.  No setContentSize: the WINDOW does
         // not scroll; the TABLE does.
         table = new UXTableView();
-        canvas.addSubview(table, UXGeom.make((i16)10, (i16)10, (i16)300, (i16)170));
-        table.setRowHeight((i16)22);
-        table.addColumn((u8*)"Name", (i16)170);
-        table.addColumn((u8*)"Type", (i16)60);
-        table.addColumn((u8*)"Tag", (i16)56);
+        canvas.addSubview(table, UXGeom.make((i32)10, (i32)10, (i32)300, (i32)170));
+        table.setRowHeight((i32)22);
+        table.addColumn((u8*)"Name", (i32)170);
+        table.addColumn((u8*)"Type", (i32)60);
+        table.addColumn((u8*)"Tag", (i32)56);
         table.setDataSource(self);
         table.reloadData();
 

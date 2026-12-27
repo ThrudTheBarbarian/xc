@@ -28,7 +28,7 @@ void main(void)
         }
     UXWindow* win = new UXWindow();
     ck((u8*)"setPrivate before the window opens: the platform will do it", win.setPrivate(true));
-    win.open((u8*)"private", UXGeom.make((i16)60, (i16)60, (i16)300, (i16)200), new UXView());
+    win.open((u8*)"private", UXGeom.make((i32)60, (i32)60, (i32)300, (i32)200), new UXView());
     win.tree.finalise();
     win.displayAll();
     bool done = win.setPrivate(true); // the platform's own answer, now that there is a window

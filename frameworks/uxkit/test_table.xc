@@ -30,11 +30,11 @@ void check(u8* what, i32 got, i32 want)
     {
     if (got == want)
         {
-        Stdio.printf("  ok   %s = %d\n", what, (i16)got);
+        Stdio.printf("  ok   %s = %d\n", what, (i32)got);
         }
     else
         {
-        Stdio.printf("  FAIL %s = %d (want %d)\n", what, (i16)got, (i16)want);
+        Stdio.printf("  FAIL %s = %d (want %d)\n", what, (i32)got, (i32)want);
         gFails = gFails + (i32)1;
         }
     }
@@ -97,11 +97,11 @@ class TableRows : Object<UXTableDataSource, UXTableDelegate>
         table = new UXTableView();
         win = new UXWindow();
         a.addWindow(win);
-        win.open("Table", UXGeom.make((i16)4, (i16)4, (i16)180, (i16)100), table);
+        win.open("Table", UXGeom.make((i32)4, (i32)4, (i32)180, (i32)100), table);
 
-        table.setRowHeight((i16)ROW_H);
-        table.addColumn("Name", (i16)90);
-        table.addColumn("Kind", (i16)60);
+        table.setRowHeight((i32)ROW_H);
+        table.addColumn("Name", (i32)90);
+        table.addColumn("Kind", (i32)60);
         table.setDataSource(data);
         table.setDelegate(data);
 
@@ -114,11 +114,11 @@ class TableRows : Object<UXTableDataSource, UXTableDelegate>
         // 1 table root + NROWS rows + NROWS*2 cells.
         i32 objs = (i32)win.tree.length();
         Stdio.printf("the tree holds %d objects (1 root + %d rows + %d cells)\n",
-                     (i16)objs, (i16)NROWS, (i16)(NROWS * (i32)2));
+                     (i32)objs, (i32)NROWS, (i32)(NROWS * (i32)2));
         check("every row and cell is a GEM object", objs, (i32)1 + (i32)NROWS * (i32)3);
 
         // ---- the table is taller than the window: the AES gets a scrollbar --
-        win.setContentSize((i16)150, table.contentHeight());
+        win.setContentSize((i32)150, table.contentHeight());
         win.tree.finalise();
         win.displayAll();
         a.pump((i32)200); // gemd's answer (the narrowed work area) arrives here
@@ -129,21 +129,21 @@ class TableRows : Object<UXTableDataSource, UXTableDelegate>
         i32 wh = (i32)0;
         wind_get(win.handle, (i32)WF_WORKXYWH, &wx, &wy, &ww, &wh);
         Stdio.printf("%d rows x %dpx = %dpx of content in a %dpx work area\n",
-                     (i16)NROWS, (i16)ROW_H, (i16)table.contentHeight(), (i16)wh);
+                     (i32)NROWS, (i32)ROW_H, (i32)table.contentHeight(), (i32)wh);
 
         // ---- 3. a click on a CELL selects its ROW ---------------------------
         // Aim at row 2's first cell.  objc_find returns the deepest object under the
         // point — the CELL — and the cell does not handle mouseDown, so the responder
         // chain carries it to the row, which selects itself.
         i32 cy = wy + (i32)2 * (i32)ROW_H + (i32)(ROW_H / 2);
-        i32 hit = win.tree.hitTest((i16)(wx + (i32)10), (i16)cy);
-        Stdio.printf("click inside row 2's first cell -> object %d\n", (i16)hit);
+        i32 hit = win.tree.hitTest((i32)(wx + (i32)10), (i32)cy);
+        Stdio.printf("click inside row 2's first cell -> object %d\n", (i32)hit);
 
         UXView* v = (UXView* ?)win.tree.viewAt((u32)hit);
         UXEvent* e = new UXEvent();
         e.kind = (u8)UXEventMouseDown;
-        e.x = (i16)(wx + (i32)10);
-        e.y = (i16)cy;
+        e.x = (i32)(wx + (i32)10);
+        e.y = (i32)cy;
         v.mouseDown(e); // dispatch exactly as the run loop would
 
         check("the click selected row 2", table.selection(), (i32)2);
@@ -160,19 +160,19 @@ class TableRows : Object<UXTableDataSource, UXTableDelegate>
         table.selectRow((i32)5);
         UXRect d = win.tree.dirty;
         Stdio.printf("selecting row 5 damaged %d,%d %dx%d\n",
-                     (i16)d.x, (i16)d.y, (i16)d.w, (i16)d.h);
+                     (i32)d.x, (i32)d.y, (i32)d.w, (i32)d.h);
         // rows 2..5 inclusive: the union of the old row and the new one.
         check("the damage is 4 rows tall, not the whole table",
               (i32)d.h, (i32)4 * (i32)ROW_H);
         check("...and not the table's full height", (i32)d.h < (i32)table.contentHeight() ? (i32)1 : (i32)0, (i32)1);
 
         // ---- 6. scroll, and the SAME screen point hits a DIFFERENT row -------
-        i32 before = win.tree.hitTest((i16)(wx + (i32)10), (i16)(wy + (i32)2));
-        win.scrollTo((i16)0, (i16)(4 * ROW_H)); // down exactly four rows
+        i32 before = win.tree.hitTest((i32)(wx + (i32)10), (i32)(wy + (i32)2));
+        win.scrollTo((i32)0, (i32)(4 * ROW_H)); // down exactly four rows
         win.displayAll();
-        i32 after = win.tree.hitTest((i16)(wx + (i32)10), (i16)(wy + (i32)2));
+        i32 after = win.tree.hitTest((i32)(wx + (i32)10), (i32)(wy + (i32)2));
         Stdio.printf("the same point hit object %d, now hits %d (scrolled 4 rows)\n",
-                     (i16)before, (i16)after);
+                     (i32)before, (i32)after);
         // Row N's first cell is at object 1 + N*3 + 1. Row 0 -> 2, row 4 -> 14.
         check("before the scroll, the top row is row 0", before, (i32)2);
         check("after scrolling 4 rows, the top row is row 4", after, (i32)14);
@@ -187,16 +187,16 @@ class TableRows : Object<UXTableDataSource, UXTableDelegate>
         win.displayAll();
         i32 visible = (i32)wh / (i32)ROW_H;
         Stdio.printf("full repaint of a %d-row table: the AES called back into %d rows\n",
-                     (i16)NROWS, (i16)table.drawCount);
-        Stdio.printf("  (%d rows fit in the %dpx work area)\n", (i16)visible, (i16)wh);
+                     (i32)NROWS, (i32)table.drawCount);
+        Stdio.printf("  (%d rows fit in the %dpx work area)\n", (i32)visible, (i32)wh);
         if (table.drawCount <= visible + (i32)2)
             {
-            Stdio.printf("  ok   the repaint costs the VISIBLE rows, not the %d that exist\n", (i16)NROWS);
+            Stdio.printf("  ok   the repaint costs the VISIBLE rows, not the %d that exist\n", (i32)NROWS);
             }
         else
             {
             Stdio.printf("  FAIL the AES walked %d rows to paint %d\n",
-                         (i16)table.drawCount, (i16)visible);
+                         (i32)table.drawCount, (i32)visible);
             gFails = gFails + (i32)1;
             }
 
@@ -208,7 +208,7 @@ class TableRows : Object<UXTableDataSource, UXTableDelegate>
             }
         else
             {
-            Stdio.printf("FAIL: %d check(s)\n", (i16)gFails);
+            Stdio.printf("FAIL: %d check(s)\n", (i32)gFails);
             }
         a.stop();
         return (i32)0;

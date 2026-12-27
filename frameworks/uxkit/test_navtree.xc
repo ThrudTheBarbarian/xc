@@ -34,9 +34,9 @@ void main(void)
         }
     UXView* content = new UXView();
     UXWindow* win = new UXWindow();
-    win.open((u8*)"nav", UXGeom.make((i16)0, (i16)0, (i16)400, (i16)300), content);
+    win.open((u8*)"nav", UXGeom.make((i32)0, (i32)0, (i32)400, (i32)300), content);
     UXNavigationController* nav = new UXNavigationController();
-    content.addSubview(nav, UXGeom.make((i16)0, (i16)0, (i16)400, (i16)300));
+    content.addSubview(nav, UXGeom.make((i32)0, (i32)0, (i32)400, (i32)300));
     ck((u8*)"the desktop draws its own bar", !d.hasNativeNavigation());
     UXView* a = new UXView();
     UXView* b = new UXView();

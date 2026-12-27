@@ -35,10 +35,10 @@ void main(void)
     gApp = app;
     UXView* c = new UXView();
     UXWindow* w = new UXWindow();
-    w.open((u8*)"Segments", UXGeom.make((i16)40, (i16)40, (i16)360, (i16)120), c);
+    w.open((u8*)"Segments", UXGeom.make((i32)40, (i32)40, (i32)360, (i32)120), c);
     app.addWindow(w);
     UXSegmentedControl* sg = new UXSegmentedControl();
-    c.addSubview(sg, UXGeom.make((i16)10, (i16)10, (i16)300, (i16)26));
+    c.addSubview(sg, UXGeom.make((i32)10, (i32)10, (i32)300, (i32)26));
     w.displayAll();
     i32 h = w.handle;
     i32 before = segButtons(h, (i32)sg.index);

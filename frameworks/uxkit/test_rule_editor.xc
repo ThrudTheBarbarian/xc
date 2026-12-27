@@ -189,7 +189,7 @@ void testNativeButtons(UXView* content, UXWindow* win, UXRuleVocabulary* v)
     {
     Stdio.printf("-- the native buttons (AppKit)\n");
     UXRuleEditor* ed = new UXRuleEditor();
-    content.addSubview(ed, UXGeom.make((i16)10, (i16)10, (i16)620, (i16)10));
+    content.addSubview(ed, UXGeom.make((i32)10, (i32)10, (i32)620, (i32)10));
     ed.setVocabulary(v);
     win.tree.finalise();
     win.displayAll();
@@ -224,7 +224,7 @@ void testMailEditor(UXView* content, UXRuleVocabulary* v)
     Listener* l = new Listener();
     ed.onChange = &l.changed;
     ed.onHeightChange = &l.resized;
-    content.addSubview(ed, UXGeom.make((i16)10, (i16)10, (i16)620, (i16)10));
+    content.addSubview(ed, UXGeom.make((i32)10, (i32)10, (i32)620, (i32)10));
     ed.setVocabulary(v);
     UXRule* r = ed.rule();
     ck(r.conditionCount() == (i32)1 && r.actionCount() == (i32)1 && same(r.conditionAt((i32)0).field.cString(), (u8*)"from")
@@ -305,7 +305,7 @@ void testKilnEditor(UXView* content, UXRuleVocabulary* v)
     {
     Stdio.printf("-- the editor, a cement works: the same API\n");
     UXRuleEditor* ed = new UXRuleEditor();
-    content.addSubview(ed, UXGeom.make((i16)10, (i16)10, (i16)620, (i16)10));
+    content.addSubview(ed, UXGeom.make((i32)10, (i32)10, (i32)620, (i32)10));
     UXRule* saved = new UXRule();
     saved.addCondition((u8*)"kilnTemp", (u8*)"gt", (u8*)"1450");
     saved.addAction((u8*)"stopKiln");
@@ -390,7 +390,7 @@ void testDelegate(UXView* content, UXRuleVocabulary* v)
     {
     Stdio.printf("-- a delegate: the vocabulary, choices that follow another line, a value refused\n");
     UXRuleEditor* ed = new UXRuleEditor();
-    content.addSubview(ed, UXGeom.make((i16)10, (i16)10, (i16)620, (i16)10));
+    content.addSubview(ed, UXGeom.make((i32)10, (i32)10, (i32)620, (i32)10));
     Works* w = new Works();
     w.v = v;
     ed.setDelegate((UXRuleEditorDelegate*)w);
@@ -425,7 +425,7 @@ void testWords(UXView* content, UXRuleVocabulary* v)
     t.conditionLine = String.withCString((u8*)"Bedingung {n}");
     t.removeCondition = String.withCString((u8*)"Bedingung {n} entfernen");
     UXRuleEditor* ed = new UXRuleEditor();
-    content.addSubview(ed, UXGeom.make((i16)10, (i16)10, (i16)620, (i16)10));
+    content.addSubview(ed, UXGeom.make((i32)10, (i32)10, (i32)620, (i32)10));
     ed.setText(t);
     ed.setVocabulary(v);
     UXRuleRow* c0 = ed.conditionRow((i32)0);
@@ -536,7 +536,7 @@ void testNarrow(UXView* content)
         {
         i32 w = widths[k];
         UXRuleEditor* ed = new UXRuleEditor();
-        content.addSubview(ed, UXGeom.make((i16)10, (i16)10, (i16)w, (i16)10));
+        content.addSubview(ed, UXGeom.make((i32)10, (i32)10, (i32)w, (i32)10));
         ed.setVocabulary(v);
         ed.setRule(narrowRule());
         bool fits = true;
@@ -575,10 +575,10 @@ void testNarrow(UXView* content)
         if (k == (i32)1)
             {
             UXRect f = ed.frame();
-            ed.setFrame(UXGeom.make(f.x, f.y, (i16)900, f.h));
+            ed.setFrame(UXGeom.make(f.x, f.y, (i32)900, f.h));
             ck(!ed.isNarrow() && (i32)ed.frame().h == ed.heightForWidth((i32)900) && lineFits(ed, ed.actionRow((i32)0), (i32)900),
                "340 widened to 900: one row a line again, and its height with it");
-            ed.setFrame(UXGeom.make(f.x, f.y, (i16)340, f.h));
+            ed.setFrame(UXGeom.make(f.x, f.y, (i32)340, f.h));
             ck(ed.isNarrow() && (i32)ed.frame().h == ed.heightForWidth((i32)340), "and back to 340: two rows again");
             }
         ed.removeFromSuperview();
@@ -598,7 +598,7 @@ void body(void)
     gApp = app;
     UXView* content = new UXView();
     UXWindow* win = new UXWindow();
-    win.open((u8*)"Rules", UXGeom.make((i16)0, (i16)0, (i16)660, (i16)520), content);
+    win.open((u8*)"Rules", UXGeom.make((i32)0, (i32)0, (i32)660, (i32)520), content);
     app.addWindow(win);
     UXRuleVocabulary* mail = mailVocabulary();
     UXRuleVocabulary* kiln = kilnVocabulary();

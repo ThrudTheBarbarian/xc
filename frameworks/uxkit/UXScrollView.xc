@@ -69,13 +69,13 @@ class UXScrollbar : UXView
         }
 
     // Arrow boxes at each end (square, or the backend's caps); the thumb rides the track between them.
-    i16 arrowH(void)
+    i32 arrowH(void)
         {
-        return capTop >= (i32)0 ? (i16)capTop : self.bounds().w;
+        return capTop >= (i32)0 ? (i32)capTop : self.bounds().w;
         }
-    i16 arrowBottomH(void)
+    i32 arrowBottomH(void)
         {
-        return capBottom >= (i32)0 ? (i16)capBottom : self.bounds().w;
+        return capBottom >= (i32)0 ? (i32)capBottom : self.bounds().w;
         }
     i32 trackTop(void)
         {
@@ -123,17 +123,17 @@ class UXScrollbar : UXView
             return;
             }
         UXRect b = self.bounds();
-        i16 aw = self.arrowH();
+        i32 aw = self.arrowH();
         g.fillRect(b, (i32)9);                           // mid-grey track
-        g.drawLine((i16)0, (i16)0, (i16)0, b.h, (i32)1); // rule on the left edge
-        i16 cx = (i16)(b.w / (i16)2);
-        g.fillTriangle(cx, (i16)4, (i16)(cx - (i16)4), (i16)(aw - (i16)5),
-                       (i16)(cx + (i16)4), (i16)(aw - (i16)5), (i32)1); // up arrow
-        i16 dtop = (i16)((i32)b.h - (i32)aw);
-        g.fillTriangle(cx, (i16)((i32)b.h - (i32)5), (i16)(cx - (i16)4), (i16)((i32)dtop + (i32)4),
-                       (i16)(cx + (i16)4), (i16)((i32)dtop + (i32)4), (i32)1); // down arrow
-        g.drawLine((i16)0, aw, b.w, aw, (i32)1);
-        g.drawLine((i16)0, dtop, b.w, dtop, (i32)1);
+        g.drawLine((i32)0, (i32)0, (i32)0, b.h, (i32)1); // rule on the left edge
+        i32 cx = (i32)(b.w / (i32)2);
+        g.fillTriangle(cx, (i32)4, (i32)(cx - (i32)4), (i32)(aw - (i32)5),
+                       (i32)(cx + (i32)4), (i32)(aw - (i32)5), (i32)1); // up arrow
+        i32 dtop = (i32)((i32)b.h - (i32)aw);
+        g.fillTriangle(cx, (i32)((i32)b.h - (i32)5), (i32)(cx - (i32)4), (i32)((i32)dtop + (i32)4),
+                       (i32)(cx + (i32)4), (i32)((i32)dtop + (i32)4), (i32)1); // down arrow
+        g.drawLine((i32)0, aw, b.w, aw, (i32)1);
+        g.drawLine((i32)0, dtop, b.w, dtop, (i32)1);
         // fits: no thumb
         if (scroll.contentPx() <= (i32)b.h || self.trackH() <= (i32)0)
             {
@@ -141,12 +141,12 @@ class UXScrollbar : UXView
             }
         i32 ty = self.thumbY();
         i32 th = self.thumbH();
-        UXRect thumb = UXGeom.make((i16)2, (i16)ty, (i16)(b.w - (i16)3), (i16)th);
+        UXRect thumb = UXGeom.make((i32)2, (i32)ty, (i32)(b.w - (i32)3), (i32)th);
         g.fillRect(thumb, (i32)8); // lighter raised thumb
-        g.drawLine((i16)2, (i16)ty, (i16)(b.w - (i16)1), (i16)ty, (i32)1);
-        g.drawLine((i16)2, (i16)((i32)ty + th - (i32)1), (i16)(b.w - (i16)1), (i16)((i32)ty + th - (i32)1), (i32)1);
-        g.drawLine((i16)2, (i16)ty, (i16)2, (i16)((i32)ty + th - (i32)1), (i32)1);
-        g.drawLine((i16)(b.w - (i16)1), (i16)ty, (i16)(b.w - (i16)1), (i16)((i32)ty + th - (i32)1), (i32)1);
+        g.drawLine((i32)2, (i32)ty, (i32)(b.w - (i32)1), (i32)ty, (i32)1);
+        g.drawLine((i32)2, (i32)((i32)ty + th - (i32)1), (i32)(b.w - (i32)1), (i32)((i32)ty + th - (i32)1), (i32)1);
+        g.drawLine((i32)2, (i32)ty, (i32)2, (i32)((i32)ty + th - (i32)1), (i32)1);
+        g.drawLine((i32)(b.w - (i32)1), (i32)ty, (i32)(b.w - (i32)1), (i32)((i32)ty + th - (i32)1), (i32)1);
         }
 
     void mouseDown(UXEvent* e)
@@ -156,7 +156,7 @@ class UXScrollbar : UXView
             return;
             }
         UXRect b = self.bounds();
-        i16 aw = self.arrowH();
+        i32 aw = self.arrowH();
         i32 localY = (i32)e.y - (i32)self.absoluteFrame().y;
         // up arrow
         if (localY < (i32)aw)
@@ -212,9 +212,9 @@ class UXScrollbar : UXView
 
 // The document's y where the toolkit moves it itself: view geometry is 16-bit, so an offset past
 // 32767 px stops there rather than wrapping.  (Native containers keep the full offset.)
-i16 ux_scroll_y(i32 off)
+i32 ux_scroll_y(i32 off)
     {
-    return off > (i32)32767 ? (i16)-32767 : (i16)(-off);
+    return off > (i32)32767 ? (i32)-32767 : (i32)(-off);
     }
 
     class UXScrollView : UXView
@@ -224,11 +224,11 @@ i16 ux_scroll_y(i32 off)
     UXScrollbar* vbar;         // the vertical bar (right edge; hidden when the document fits)
     weak : UXView* headerView; // an optional strip pinned above the viewport (a table's column header)
     i32 scrollOffset;          // px scrolled down (0 = top); 32-bit: a long table passes 32767 px
-    i16 sbWidth;               // bar column width
-    i16 headerH;               // pinned header height (0 = none)
-    i16 lineHeight;            // arrow/wheel step
+    i32 sbWidth;               // bar column width
+    i32 headerH;               // pinned header height (0 = none)
+    i32 lineHeight;            // arrow/wheel step
     i32 docHeight;             // the document's content height
-    i16 cornerRadius;          // a rounded panel's radius (0 = square)
+    i32 cornerRadius;          // a rounded panel's radius (0 = square)
     // A document drawn in parts (a table's rows): it stays at the viewport's top and size, and its owner
     // places what shows, whenever the offset or the size changed.  So no position in it passes 16 bits.
     callback onMoved void(void);
@@ -249,12 +249,12 @@ i16 ux_scroll_y(i32 off)
         vbar = (UXScrollbar*)0;
         headerView = (UXView*)0;
         scrollOffset = (i32)0;
-        sbWidth = (i16)14;
-        headerH = (i16)0;
+        sbWidth = (i32)14;
+        headerH = (i32)0;
         onMoved = (callback void(void))0;
-        lineHeight = (i16)16;
+        lineHeight = (i32)16;
         docHeight = (i32)0;
-        cornerRadius = (i16)0;
+        cornerRadius = (i32)0;
         borderRGB = (i32)-1;
         }
     // UXKindScroll: GEM draws the custom bar + clips the document itself (falls through to G_USERDEF,
@@ -270,16 +270,16 @@ i16 ux_scroll_y(i32 off)
         super.attachTo(t, frame);
         t.setPeerOf(index, (pointer)self); // a native scroll container reads content height off this
         clip = new UXView();
-        self.addSubview(clip, UXGeom.make((i16)0, (i16)0, frame.w, frame.h));
+        self.addSubview(clip, UXGeom.make((i32)0, (i32)0, frame.w, frame.h));
         owner.setClipsOf(clip.index, true);
         clip.setAutoresizeMask((i32)UX_FLEX_WIDTH | (i32)UX_FLEX_HEIGHT);
         doc = new UXView();
-        clip.addSubview(doc, UXGeom.make((i16)0, (i16)0, frame.w, frame.h));
+        clip.addSubview(doc, UXGeom.make((i32)0, (i32)0, frame.w, frame.h));
         vbar = new UXScrollbar();
         vbar.scroll = self;
-        self.addSubview(vbar, UXGeom.make((i16)((i32)frame.w - (i32)sbWidth), (i16)0, sbWidth, frame.h));
+        self.addSubview(vbar, UXGeom.make((i32)((i32)frame.w - (i32)sbWidth), (i32)0, sbWidth, frame.h));
         vbar.setAutoresizeMask((i32)UX_ANCHOR_RIGHT | (i32)UX_FLEX_HEIGHT);
-        if (cornerRadius > (i16)0 || borderRGB >= (i32)0)
+        if (cornerRadius > (i32)0 || borderRGB >= (i32)0)
             {
             self.applyShape();
             }
@@ -298,11 +298,11 @@ i16 ux_scroll_y(i32 off)
         {
         return doc;
         }
-    void setLineHeight(i16 h)
+    void setLineHeight(i32 h)
         {
         lineHeight = h;
         }
-    void setHeaderView(UXView* hv, i16 h)
+    void setHeaderView(UXView* hv, i32 h)
         {
         headerView = hv;
         headerH = h;
@@ -314,7 +314,7 @@ i16 ux_scroll_y(i32 off)
     // the tree next realises; a backend that draws its own scroll view does not round it yet.
     void setCornerRadius(i32 r)
         {
-        cornerRadius = (i16)(r < (i32)0 ? (i32)0 : r);
+        cornerRadius = (i32)(r < (i32)0 ? (i32)0 : r);
         self.applyShape();
         }
     i32 nativeCornerRadius(void)
@@ -345,7 +345,7 @@ i16 ux_scroll_y(i32 off)
             {
             i32 b = self.edgePx();
             i32 r = (i32)cornerRadius - b;
-            owner.setClipsOf(index, cornerRadius > (i16)0 || b > (i32)0);
+            owner.setClipsOf(index, cornerRadius > (i32)0 || b > (i32)0);
             owner.setClipShapeOf(index, r > (i32)0 ? r : (i32)0, b);
             self.relayout();
             }
@@ -360,7 +360,7 @@ i16 ux_scroll_y(i32 off)
             return;
             }
         UXRect bb = self.bounds();
-        UXShapePath* p = UXShapePath.roundRect((i16)0, (i16)0, bb.w, bb.h, (i32)cornerRadius);
+        UXShapePath* p = UXShapePath.roundRect((i32)0, (i32)0, bb.w, bb.h, (i32)cornerRadius);
         UXPainter.strokePath(g, p, 2.0, UXPainter.rgb((borderRGB >> (i32)16) & (i32)255,
                                                        (borderRGB >> (i32)8) & (i32)255, borderRGB & (i32)255));
         }
@@ -380,7 +380,7 @@ i16 ux_scroll_y(i32 off)
         if (doc != (UXView*)0)
             {
             UXRect f = doc.frame();
-            owner.setFrameOf(doc.index, UXGeom.make(f.x, f.y, f.w, (i16)h));
+            owner.setFrameOf(doc.index, UXGeom.make(f.x, f.y, f.w, (i32)h));
             }
         self.relayout();
         }
@@ -429,11 +429,11 @@ i16 ux_scroll_y(i32 off)
         i32 e = self.edgePx();
         i32 ri = gDriver.scrollsNatively() ? (i32)0 : ((i32)cornerRadius > e ? (i32)cornerRadius : e);
         i32 iw = (i32)f.w - e * (i32)2;
-        i16 vw = bar ? (i16)(iw - (i32)sbWidth) : (i16)iw;
-        i16 vh = (i16)((i32)f.h - (i32)headerH);
-        owner.setFrameOf(clip.index, UXGeom.make((i16)e, (i16)((i32)headerH + e), vw, (i16)((i32)vh - e * (i32)2)));
-        owner.setFrameOf(vbar.index, UXGeom.make((i16)((i32)f.w - (i32)sbWidth - e), (i16)((i32)headerH + ri), sbWidth,
-                                                 (i16)((i32)vh - ri * (i32)2)));
+        i32 vw = bar ? (i32)(iw - (i32)sbWidth) : (i32)iw;
+        i32 vh = (i32)((i32)f.h - (i32)headerH);
+        owner.setFrameOf(clip.index, UXGeom.make((i32)e, (i32)((i32)headerH + e), vw, (i32)((i32)vh - e * (i32)2)));
+        owner.setFrameOf(vbar.index, UXGeom.make((i32)((i32)f.w - (i32)sbWidth - e), (i32)((i32)headerH + ri), sbWidth,
+                                                 (i32)((i32)vh - ri * (i32)2)));
         owner.setHiddenOf(vbar.index, !bar);
         i32 mo = self.maxScroll();
         if (scrollOffset > mo)
@@ -442,17 +442,17 @@ i16 ux_scroll_y(i32 off)
             }
         // Only shift the document where the TOOLKIT owns the offset.  A native container scrolls its
         // own document view, so shifting this one too would move the content twice.
-        i16 docY = gDriver.scrollsNatively() ? (i16)0 : ux_scroll_y(scrollOffset);
+        i32 docY = gDriver.scrollsNatively() ? (i32)0 : ux_scroll_y(scrollOffset);
         if (self.inParts())
             {
-            owner.setFrameOf(doc.index, UXGeom.make((i16)0, (i16)0, vw, clip.frame().h));
+            owner.setFrameOf(doc.index, UXGeom.make((i32)0, (i32)0, vw, clip.frame().h));
             if (onMoved)
                 {
                 onMoved();
                 }
             return;
             }
-        owner.setFrameOf(doc.index, UXGeom.make((i16)0, docY, vw, (i16)docHeight));
+        owner.setFrameOf(doc.index, UXGeom.make((i32)0, docY, vw, (i32)docHeight));
         }
     // Only where the toolkit owns the offset: a native container scrolls its own document.
     bool inParts(void)
@@ -483,7 +483,7 @@ i16 ux_scroll_y(i32 off)
         {
         return doc != (UXView*)0 ? (i32)doc.index : (i32)-1;
         }
-    bool hitScrollContains(i16 x, i16 y)
+    bool hitScrollContains(i32 x, i32 y)
         {
         return UXGeom.contains(clip != (UXView*)0 ? clip.absoluteFrame() : self.absoluteFrame(), x, y);
         }
@@ -529,7 +529,7 @@ i16 ux_scroll_y(i32 off)
                 }
             else
                 {
-                owner.setFrameOf(doc.index, UXGeom.make((i16)0, ux_scroll_y(off), doc.frame().w, (i16)docHeight));
+                owner.setFrameOf(doc.index, UXGeom.make((i32)0, ux_scroll_y(off), doc.frame().w, (i32)docHeight));
                 }
             clip.setNeedsDisplay();
             if (vbar != (UXScrollbar*)0)

@@ -150,21 +150,21 @@ class Delegate : Object<UXApplicationDelegate>
         {
         target = new Target();
         gWin = new UXWindow();
-        gWin.open((u8*)"toolbar", UXGeom.make((i16)60, (i16)60, (i16)420, (i16)300), new Back());
+        gWin.open((u8*)"toolbar", UXGeom.make((i32)60, (i32)60, (i32)420, (i32)300), new Back());
         app.addWindow(gWin);
         UXView* form = new UXView();
-        gWin.contentView.addSubview(form, UXGeom.make((i16)10, (i16)100, (i16)400, (i16)180));
+        gWin.contentView.addSubview(form, UXGeom.make((i32)10, (i32)100, (i32)400, (i32)180));
         UXView* row = new UXView();
-        form.addSubview(row, UXGeom.make((i16)8, (i16)72, (i16)384, (i16)26)); // the toolbar's top: window y 172
+        form.addSubview(row, UXGeom.make((i32)8, (i32)72, (i32)384, (i32)26)); // the toolbar's top: window y 172
         gTb = new UXToolbar();
         gTb.setInline(true);
-        gTb.allowItem((u8*)"sheet", (u8*)"Spreadsheet", (u8*)"table", (i32)0, (i16)0);
-        gTb.allowItem((u8*)"table", (u8*)"Table", (u8*)"table", (i32)3, (i16)0);
-        gTb.allowItem((u8*)"chart", (u8*)"Chart", (u8*)"chart", (i32)7, (i16)0);
+        gTb.allowItem((u8*)"sheet", (u8*)"Spreadsheet", (u8*)"table", (i32)0, (i32)0);
+        gTb.allowItem((u8*)"table", (u8*)"Table", (u8*)"table", (i32)3, (i32)0);
+        gTb.allowItem((u8*)"chart", (u8*)"Chart", (u8*)"chart", (i32)7, (i32)0);
         gTb.setDefaultItems((u8*)"sheet,table,chart,flex");
         gTb.setShowsMoreItem(true);
         gTb.setAction(&target.onTool);
-        row.addSubview(gTb, UXGeom.make((i16)0, (i16)0, (i16)384, (i16)26));
+        row.addSubview(gTb, UXGeom.make((i32)0, (i32)0, (i32)384, (i32)26));
         gWin.displayAll();
         ux_ak_post_click(gWin.handle, (i32)400, (i32)20); // the backdrop: the click that activates the window
         clickItem((i32)0);

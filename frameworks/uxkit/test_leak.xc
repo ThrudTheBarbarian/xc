@@ -53,12 +53,12 @@ class Row : UXView
     {
     UXViewTree* tree = new UXViewTree();
     UXView* root = new UXView();
-    root.attachTo(tree, UXGeom.make((i16)0, (i16)0, (i16)150, (i16)100));
+    root.attachTo(tree, UXGeom.make((i32)0, (i32)0, (i32)150, (i32)100));
 
     for (u16 i = (u16)0; i < (u16)10; i++)
         {
         Row* r = new Row();
-        root.addSubview(r, UXGeom.make((i16)0, (i16)((i32)i * (i32)10), (i16)100, (i16)10));
+        root.addSubview(r, UXGeom.make((i32)0, (i32)((i32)i * (i32)10), (i32)100, (i32)10));
         }
     }
 
@@ -68,10 +68,10 @@ void tableCycle(void)
     UXViewTree* tree = new UXViewTree();
     UXTableView* t = new UXTableView();
     TableRows* d = new TableRows();
-    t.attachTo(tree, UXGeom.make((i16)0, (i16)0, (i16)150, (i16)100));
-    t.setRowHeight((i16)10);
-    t.addColumn("A", (i16)80);
-    t.addColumn("B", (i16)60);
+    t.attachTo(tree, UXGeom.make((i32)0, (i32)0, (i32)150, (i32)100));
+    t.setRowHeight((i32)10);
+    t.addColumn("A", (i32)80);
+    t.addColumn("B", (i32)60);
     t.setDataSource(d);
     t.reloadData();
     }

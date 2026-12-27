@@ -46,10 +46,10 @@ void main(void)
     gApp = app;
     UXView* content = new UXView();
     UXWindow* win = new UXWindow();
-    win.open((u8*)"Doc", UXGeom.make((i16)0, (i16)0, (i16)400, (i16)400), content);
+    win.open((u8*)"Doc", UXGeom.make((i32)0, (i32)0, (i32)400, (i32)400), content);
     app.addWindow(win);
     UXTextView* tv = new UXTextView();
-    content.addSubview(tv, UXGeom.make((i16)10, (i16)10, (i16)380, (i16)300));
+    content.addSubview(tv, UXGeom.make((i32)10, (i32)10, (i32)380, (i32)300));
     tv.setText(String.withCString((u8*)"One line."));
     win.tree.finalise();
     win.displayAll();
@@ -65,7 +65,7 @@ void main(void)
     tv.setText(String.withCString((u8*)"A long sentence that wraps once the view is narrow enough to need more than one line for it."));
     settle();
     i32 wide = tv.contentHeight();
-    tv.setFrame(UXGeom.make((i16)10, (i16)10, (i16)120, (i16)300));
+    tv.setFrame(UXGeom.make((i32)10, (i32)10, (i32)120, (i32)300));
     win.displayAll();
     i32 narrow = tv.contentHeight(); // straight away: no frame has applied the new width yet
     settle();

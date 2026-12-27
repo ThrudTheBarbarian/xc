@@ -29,22 +29,22 @@ class Doc : UXView
         }
     void drawRect(UXGraphics* g, UXRect dirty)
         {
-        g.drawText((u8*)"top — scroll down (trackpad / wheel / scrollbar)", (i16)10, (i16)8, (i32)1, (i32)0);
+        g.drawText((u8*)"top — scroll down (trackpad / wheel / scrollbar)", (i32)10, (i32)8, (i32)1, (i32)0);
         for (i32 i = (i32)0; i < (i32)ROWS; i = i + (i32)1)
             {
             i32 y = i * (i32)ROW_H + (i32)22;
             if ((i & (i32)1) == (i32)0)
                 {
-                g.fillRect(UXGeom.make((i16)8, (i16)y, (i16)(DOC_W - 16), (i16)(ROW_H - 4)), (i32)8); // grey band
+                g.fillRect(UXGeom.make((i32)8, (i32)y, (i32)(DOC_W - 16), (i32)(ROW_H - 4)), (i32)8); // grey band
                 }
             i32 mx = (i32)12 + (i * (i32)6); // a marker that walks right
             while (mx > (i32)(DOC_W - 24))
                 {
                 mx = mx - (i32)(DOC_W - 36);
                 }
-            g.fillRect(UXGeom.make((i16)mx, (i16)(y + (i32)4), (i16)16, (i16)16), (i32)2); // red marker
+            g.fillRect(UXGeom.make((i32)mx, (i32)(y + (i32)4), (i32)16, (i32)16), (i32)2); // red marker
             }
-        g.drawText((u8*)"bottom — you reached the end", (i16)10, (i16)((i32)ROWS * (i32)ROW_H + (i32)26), (i32)1, (i32)0);
+        g.drawText((u8*)"bottom — you reached the end", (i32)10, (i32)((i32)ROWS * (i32)ROW_H + (i32)26), (i32)1, (i32)0);
         }
     }
 
@@ -55,9 +55,9 @@ class Doc : UXView
         {
         Doc* doc = new Doc();
         win = new UXWindow();
-        win.open((u8*)"UXKit — native scrolling", UXGeom.make((i16)160, (i16)160, (i16)DOC_W, (i16)320), doc);
+        win.open((u8*)"UXKit — native scrolling", UXGeom.make((i32)160, (i32)160, (i32)DOC_W, (i32)320), doc);
         a.addWindow(win);
-        win.setContentSize((i16)DOC_W, (i16)((i32)ROWS * (i32)ROW_H + (i32)60)); // taller than the window
+        win.setContentSize((i32)DOC_W, (i32)((i32)ROWS * (i32)ROW_H + (i32)60)); // taller than the window
         win.displayAll();
         Stdio.printf("scroll demo up — content is taller than the window; scroll it\n");
         return (i32)0;

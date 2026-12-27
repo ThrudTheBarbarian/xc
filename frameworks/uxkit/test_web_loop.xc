@@ -33,11 +33,11 @@ class Controller : Object<UXApplicationDelegate>
         win = new UXWindow();
         a.addWindow(win);
         // 0,0: one canvas IS the content area, so ring coordinates are window-local.
-        win.open((u8*)"web loop", UXGeom.make((i16)0, (i16)0, (i16)320, (i16)200), content);
+        win.open((u8*)"web loop", UXGeom.make((i32)0, (i32)0, (i32)320, (i32)200), content);
         UXButton* b = new UXButton();
         b.setTitle((u8*)"Stop");
         b.setAction(&self.onStop);
-        content.addSubview(b, UXGeom.make((i16)40, (i16)40, (i16)80, (i16)24));
+        content.addSubview(b, UXGeom.make((i32)40, (i32)40, (i32)80, (i32)24));
         win.tree.finalise();
         win.displayAll();
         RunLoop* rl = RunLoop.main();

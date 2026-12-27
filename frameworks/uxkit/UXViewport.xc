@@ -74,6 +74,6 @@ class UXViewport
         i32 dy = self.screenToDocY((i32)0);
         i32 dw = self.screenToDocX(w) - dx;
         i32 dh = self.screenToDocY(h) - dy;
-        return UXGeom.make((i16)dx, (i16)dy, (i16)dw, (i16)dh);
+        return UXGeom.make((i32)dx, (i32)dy, (i32)dw, (i32)dh);
         }
     }

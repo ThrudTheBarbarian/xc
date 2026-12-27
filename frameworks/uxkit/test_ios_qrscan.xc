@@ -65,7 +65,7 @@ void testBody(void)
     s.setOnScan(&gCtl.scanned);
     s.setOnError(&gCtl.noCamera);
     UXWindow* win = new UXWindow();
-    win.open((u8*)"Pair", UXGeom.make((i16)0, (i16)0, (i16)sw, (i16)sh), s);
+    win.open((u8*)"Pair", UXGeom.make((i32)0, (i32)0, (i32)sw, (i32)sh), s);
     app.addWindow(win);
     ck(s.start(), "the camera is asked for");
     }

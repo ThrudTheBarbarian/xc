@@ -244,18 +244,18 @@ typedef i32 UXGtkUserDrawFn(pointer tree, i32 obj, pointer ud);
 struct GKNode
     {
     i32 kind;
-    i16 x;
-    i16 y;
-    i16 w;
-    i16 h;
-    i16 hidden;
-    i16 selected;
-    i16 enabled;
-    i16 clips;
-    i16 clipR;     // a clipping node's corner radius (structSetClipShape)
-    i16 clipIn;    // ...and the inset of its clip from its frame
-    i16 selectable;
-    i16 editable;
+    i32 x;
+    i32 y;
+    i32 w;
+    i32 h;
+    i32 hidden;
+    i32 selected;
+    i32 enabled;
+    i32 clips;
+    i32 clipR;     // a clipping node's corner radius (structSetClipShape)
+    i32 clipIn;    // ...and the inset of its clip from its frame
+    i32 selectable;
+    i32 editable;
     pointer spec;
     i32 next;
     i32 head;
@@ -579,8 +579,8 @@ void uxGtkFireControl(i32 handle, i32 node)
     gGtkClickEvent.init();
     gGtkClickEvent.kind = (u8)UXEventMouseDown;
     UXRect cf = ctl.absoluteFrame();
-    gGtkClickEvent.x = (i16)((i32)cf.x + (i32)cf.w / (i32)2);
-    gGtkClickEvent.y = (i16)((i32)cf.y + (i32)cf.h / (i32)2);
+    gGtkClickEvent.x = (i32)((i32)cf.x + (i32)cf.w / (i32)2);
+    gGtkClickEvent.y = (i32)((i32)cf.y + (i32)cf.h / (i32)2);
     gGtkClickEvent.handle = handle;
     if (gEventTap != (callback void(UXEvent * e))0)
         {
@@ -617,8 +617,8 @@ void uxGtkDispatch(i32 kind, i32 x, i32 y, i32 handle, i32 extra)
         }
     gGtkMouseEvent.init();
     gGtkMouseEvent.kind = (u8)kind;
-    gGtkMouseEvent.x = (i16)x;
-    gGtkMouseEvent.y = (i16)y;
+    gGtkMouseEvent.x = (i32)x;
+    gGtkMouseEvent.y = (i32)y;
     gGtkMouseEvent.handle = handle;
     gUXModifiers = (u16)ux_gtk_modifiers();
     gGtkMouseEvent.modifiers = gUXModifiers;
@@ -1634,18 +1634,18 @@ class UXGtkDriver : Object<UXViewDriver>
         i32 i = t.count;
         GKNode* n = &t.nodes[i];
         n.kind = kind;
-        n.x = (i16)x;
-        n.y = (i16)y;
-        n.w = (i16)w;
-        n.h = (i16)ht;
-        n.hidden = (i16)0;
-        n.selected = (i16)0;
-        n.enabled = (i16)1;
-        n.clips = (i16)0;
-        n.clipR = (i16)0;
-        n.clipIn = (i16)0;
-        n.selectable = (i16)0;
-        n.editable = (i16)0;
+        n.x = (i32)x;
+        n.y = (i32)y;
+        n.w = (i32)w;
+        n.h = (i32)ht;
+        n.hidden = (i32)0;
+        n.selected = (i32)0;
+        n.enabled = (i32)1;
+        n.clips = (i32)0;
+        n.clipR = (i32)0;
+        n.clipIn = (i32)0;
+        n.selectable = (i32)0;
+        n.editable = (i32)0;
         n.spec = (pointer)0;
         n.next = (i32)-1;
         n.head = (i32)-1;
@@ -1703,10 +1703,10 @@ class UXGtkDriver : Object<UXViewDriver>
     void structSetFrame(pointer h, i32 i, i32 x, i32 y, i32 w, i32 ht)
         {
         GKNode* n = &((GKTree*)h).nodes[i];
-        n.x = (i16)x;
-        n.y = (i16)y;
-        n.w = (i16)w;
-        n.h = (i16)ht;
+        n.x = (i32)x;
+        n.y = (i32)y;
+        n.w = (i32)w;
+        n.h = (i32)ht;
         GKTree* t = (GKTree*)h;
         if (t.win != (i32)0 && ux_gtk_has_control(t.win, i) != (i32)0)
             {
@@ -1728,7 +1728,7 @@ class UXGtkDriver : Object<UXViewDriver>
         }
     void structSetHidden(pointer h, i32 i, i32 on)
         {
-        ((GKTree*)h).nodes[i].hidden = (i16)on;
+        ((GKTree*)h).nodes[i].hidden = (i32)on;
         self.pushHiddenSubtree(h, i);
         }
 
@@ -1781,7 +1781,7 @@ class UXGtkDriver : Object<UXViewDriver>
         i32 guard = (i32)0;
         while (cur >= (i32)0 && guard <= (i32)4096)
             {
-            if (t[cur].hidden != (i16)0)
+            if (t[cur].hidden != (i32)0)
                 {
                 return (i32)1;
                 }
@@ -1818,7 +1818,7 @@ class UXGtkDriver : Object<UXViewDriver>
         }
     void structSetEnabled(pointer h, i32 i, i32 on)
         {
-        ((GKTree*)h).nodes[i].enabled = (i16)on;
+        ((GKTree*)h).nodes[i].enabled = (i32)on;
         GKTree* t = (GKTree*)h;
         if (t.win != (i32)0 && ux_gtk_has_control(t.win, i) != (i32)0)
             {
@@ -1831,7 +1831,7 @@ class UXGtkDriver : Object<UXViewDriver>
         }
     void structSetSelected(pointer h, i32 i, i32 on)
         {
-        ((GKTree*)h).nodes[i].selected = (i16)on;
+        ((GKTree*)h).nodes[i].selected = (i32)on;
         }
     i32 structIsSelected(pointer h, i32 i)
         {
@@ -1839,12 +1839,12 @@ class UXGtkDriver : Object<UXViewDriver>
         }
     void structSetClips(pointer h, i32 i, i32 on)
         {
-        ((GKTree*)h).nodes[i].clips = (i16)on;
+        ((GKTree*)h).nodes[i].clips = (i32)on;
         }
     void structSetClipShape(pointer h, i32 i, i32 radius, i32 inset)
         {
-        ((GKTree*)h).nodes[i].clipR = (i16)radius;
-        ((GKTree*)h).nodes[i].clipIn = (i16)inset;
+        ((GKTree*)h).nodes[i].clipR = (i32)radius;
+        ((GKTree*)h).nodes[i].clipIn = (i32)inset;
         }
     void structSetSpec(pointer h, i32 i, pointer spec)
         {
@@ -2059,11 +2059,11 @@ class UXGtkDriver : Object<UXViewDriver>
         }
     void structSetSelectable(pointer h, i32 i, i32 on)
         {
-        ((GKTree*)h).nodes[i].selectable = (i16)on;
+        ((GKTree*)h).nodes[i].selectable = (i32)on;
         }
     void structSetEditable(pointer h, i32 i, i32 on)
         {
-        ((GKTree*)h).nodes[i].editable = (i16)on;
+        ((GKTree*)h).nodes[i].editable = (i32)on;
         }
 
     void treeOffset(pointer tree, i32 obj, i32* ax, i32* ay)
@@ -2106,7 +2106,7 @@ class UXGtkDriver : Object<UXViewDriver>
                     {
                     break; // the native scroll view's own clip view: the platform scrolls what is under it
                     }
-                if (t.nodes[anc].clips != (i16)0)
+                if (t.nodes[anc].clips != (i32)0)
                     {
                     i32 cx = (i32)0;
                     i32 cy = (i32)0;
@@ -2150,14 +2150,14 @@ class UXGtkDriver : Object<UXViewDriver>
         }
     i32 hitOne(GKNode* t, i32 i, i32 ox, i32 oy, i32 px, i32 py)
         {
-        if (i < (i32)0 || t[i].hidden != (i16)0)
+        if (i < (i32)0 || t[i].hidden != (i32)0)
             {
             return (i32)-1;
             }
         i32 ax = ox + (i32)t[i].x;
         i32 ay = oy + (i32)t[i].y;
         i32 inside = (px >= ax && px < ax + (i32)t[i].w && py >= ay && py < ay + (i32)t[i].h) ? (i32)1 : (i32)0;
-        if (inside == (i32)0 && t[i].clips != (i16)0)
+        if (inside == (i32)0 && t[i].clips != (i32)0)
             {
             return (i32)-1; // a clipping view cuts its subtree to its frame: nothing under it is hit outside it
             }
@@ -2637,7 +2637,7 @@ class UXGtkDriver : Object<UXViewDriver>
             // buttons on every single-pass backend)
             if (ux_gtk_has_control(handle, i) != (i32)0)
                 {
-                if (n.enabled == (i16)0)
+                if (n.enabled == (i32)0)
                     {
                     ux_gtk_set_control_enabled(handle, i, (i32)0);
                     }
@@ -2690,7 +2690,7 @@ class UXGtkDriver : Object<UXViewDriver>
         }
     void drawOne(GKTree* t, i32 i)
         {
-        if (i < (i32)0 || t.nodes[i].hidden != (i16)0)
+        if (i < (i32)0 || t.nodes[i].hidden != (i32)0)
             {
             return;
             }
@@ -2721,7 +2721,7 @@ class UXGtkDriver : Object<UXViewDriver>
                 ux_gtk_clip_end();
                 }
             }
-        bool clips = t.nodes[i].clips != (i16)0;
+        bool clips = t.nodes[i].clips != (i32)0;
         if (clips)
             {
             i32 cx = (i32)0;
@@ -2764,7 +2764,7 @@ class UXGtkDriver : Object<UXViewDriver>
     UXGraphics* offscreenBind(i32 x, i32 y, i32 w, i32 h, i32 cx, i32 cy, i32 cw, i32 ch)
         {
         ux_gtk_offscreen_clip(cx, cy, cw, ch);
-        gGtkGfxOff.bind(UXGeom.make((i16)x, (i16)y, (i16)w, (i16)h));
+        gGtkGfxOff.bind(UXGeom.make((i32)x, (i32)y, (i32)w, (i32)h));
         return gGtkGfxOff;
         }
     bool offscreenEnd(u32* out)
@@ -2773,7 +2773,7 @@ class UXGtkDriver : Object<UXViewDriver>
         }
     UXGraphics* beginViewDraw(i32 ax, i32 ay, i32 aw, i32 ah)
         {
-        gGtkGfx.bind(UXGeom.make((i16)(ax - gGtkDrawOX), (i16)(ay - gGtkDrawOY), (i16)aw, (i16)ah));
+        gGtkGfx.bind(UXGeom.make((i32)(ax - gGtkDrawOX), (i32)(ay - gGtkDrawOY), (i32)aw, (i32)ah));
         return gGtkGfx;
         }
     void setDrawOffset(i32 x, i32 y)

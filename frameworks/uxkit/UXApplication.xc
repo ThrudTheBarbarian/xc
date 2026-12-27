@@ -1309,8 +1309,8 @@ void uxTrackMouse(pointer vp, pointer ep)
                 {
                 heldAt = (i32)0; // once a press
                 e.kind = (u8)UXEventMouseDragged;
-                e.x = (i16)x;
-                e.y = (i16)y;
+                e.x = (i32)x;
+                e.y = (i32)y;
                 e.modifiers = gUXModifiers;
                 v.mouseHeld(e);
                 if (gApp != (UXApplication*)0)
@@ -1335,8 +1335,8 @@ void uxTrackMouse(pointer vp, pointer ep)
             {
             heldAt = (i32)0; // it moved: not a long press
             }
-        e.x = (i16)x;
-        e.y = (i16)y;
+        e.x = (i32)x;
+        e.y = (i32)y;
         e.modifiers = gUXModifiers; // as held now: a drag may start plain and turn into a shift-drag
         v.mouseDragged(e);
         if (gApp != (UXApplication*)0)
@@ -1351,8 +1351,8 @@ void uxTrackMouse(pointer vp, pointer ep)
     gUXPressFollowed = false;
     gUXPressEnded = false;
     e.kind = (u8)UXEventMouseUp; // where the pointer last was: not every platform reports the release's point
-    e.x = (i16)x;
-    e.y = (i16)y;
+    e.x = (i32)x;
+    e.y = (i32)y;
     e.modifiers = gUXModifiers;
     v.mouseUp(e);
     }

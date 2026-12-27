@@ -146,23 +146,23 @@ void barChecks(UXApplication* app)
        "a shortcut spelled for people: ⌘B, ⇧⌘Z on Apple's platforms; Ctrl+B, Ctrl+Shift+Z elsewhere");
     UXView* content = new UXView();
     UXWindow* win = new UXWindow();
-    win.open((u8*)"Bars", UXGeom.make((i16)60, (i16)60, (i16)640, (i16)200), content);
+    win.open((u8*)"Bars", UXGeom.make((i32)60, (i32)60, (i32)640, (i32)200), content);
     app.addWindow(win);
     UXToolbar* tb = new UXToolbar();
     tb.setInline(true);
-    tb.allowItem((u8*)"table", (u8*)"Spreadsheet", (u8*)"table", (i32)1, (i16)0);
-    tb.allowItem((u8*)"chart", (u8*)"Plot", (u8*)"chart", (i32)2, (i16)0);
-    tb.allowItem((u8*)"notes", (u8*)"Notes", (u8*)"", (i32)3, (i16)0);
-    tb.allowItem((u8*)"cube", (u8*)"Model", (u8*)"cube", (i32)4, (i16)0);
+    tb.allowItem((u8*)"table", (u8*)"Spreadsheet", (u8*)"table", (i32)1, (i32)0);
+    tb.allowItem((u8*)"chart", (u8*)"Plot", (u8*)"chart", (i32)2, (i32)0);
+    tb.allowItem((u8*)"notes", (u8*)"Notes", (u8*)"", (i32)3, (i32)0);
+    tb.allowItem((u8*)"cube", (u8*)"Model", (u8*)"cube", (i32)4, (i32)0);
     tb.setDefaultItems((u8*)"table,chart,notes,cube");
     tb.setShowsMoreItem(true);
     tb.setItemToolTip((u8*)"table", (u8*)"Insert a spreadsheet");
-    content.addSubview(tb, UXGeom.make((i16)10, (i16)10, (i16)400, (i16)26));
+    content.addSubview(tb, UXGeom.make((i32)10, (i32)10, (i32)400, (i32)26));
     UXFormatBar* fb = new UXFormatBar();
-    content.addSubview(fb, UXGeom.make((i16)10, (i16)60, (i16)600, (i16)26));
+    content.addSubview(fb, UXGeom.make((i32)10, (i32)60, (i32)600, (i32)26));
     win.tree.finalise();
     win.displayAll();
-    tb.layout((i16)400);
+    tb.layout((i32)400);
     UXToolbarItem* t0 = tb.itemAt((i32)0);
     UXToolbarItem* t1 = tb.itemAt((i32)1);
     UXToolbarItem* t2 = tb.itemAt((i32)2);
@@ -178,15 +178,15 @@ void barChecks(UXApplication* app)
     // a rearrangement: the tooltip goes with its item
     tb.setItemIdentifiers((u8*)"cube,table");
     win.display();
-    tb.layout((i16)400);
+    tb.layout((i32)400);
     UXToolbarItem* m0 = tb.itemAt((i32)1);
     ck(UXStr.same(m0.ident, (u8*)"table") && tipIs(win, (i32)10 + (i32)m0.x + (i32)m0.w / (i32)2, y, (u8*)"Insert a spreadsheet"),
        "rearranged: the tooltip follows its item to its new place");
     // an overflow: a bar too narrow for its last items has no regions for them
     tb.setItemIdentifiers((u8*)"table,chart,notes,cube");
-    tb.setFrame(UXGeom.make((i16)10, (i16)10, (i16)70, (i16)26));
+    tb.setFrame(UXGeom.make((i32)10, (i32)10, (i32)70, (i32)26));
     win.display();
-    tb.layout((i16)70);
+    tb.layout((i32)70);
     bool cut = false;
     bool clean = true;
     for (i32 i = (i32)0; i < tb.count(); i = i + (i32)1)
@@ -223,15 +223,15 @@ void barChecks(UXApplication* app)
     // a native window toolbar: each button's tooltip in the toolbar's own tooltip control
     UXView* c2 = new UXView();
     UXWindow* w2 = new UXWindow();
-    w2.open((u8*)"Native", UXGeom.make((i16)60, (i16)60, (i16)640, (i16)200), c2);
+    w2.open((u8*)"Native", UXGeom.make((i32)60, (i32)60, (i32)640, (i32)200), c2);
     app.addWindow(w2);
     UXToolbar* nt = new UXToolbar();
-    nt.allowItem((u8*)"new", (u8*)"New", (u8*)"new", (i32)1, (i16)60);
-    nt.allowItem((u8*)"reply", (u8*)"Reply", (u8*)"reply", (i32)2, (i16)60);
+    nt.allowItem((u8*)"new", (u8*)"New", (u8*)"new", (i32)1, (i32)60);
+    nt.allowItem((u8*)"reply", (u8*)"Reply", (u8*)"reply", (i32)2, (i32)60);
     nt.setDefaultItems((u8*)"new,reply");
     nt.setShowsMoreItem(true);
     nt.setItemToolTip((u8*)"reply", (u8*)"Reply to the sender");
-    c2.addSubview(nt, UXGeom.make((i16)0, (i16)0, (i16)640, (i16)40));
+    c2.addSubview(nt, UXGeom.make((i32)0, (i32)0, (i32)640, (i32)40));
     w2.tree.finalise();
     w2.displayAll();
     String* rt = w32TestToolbarTip(w2.handle, (i32)nt.index, (i32)2);
@@ -255,36 +255,36 @@ void body(void)
         Stdio.printf("-- tooltips (setToolTip)\n");
         UXView* content = new UXView();
         UXWindow* win = new UXWindow();
-        win.open((u8*)"Tips", UXGeom.make((i16)60, (i16)60, (i16)400, (i16)300), content);
+        win.open((u8*)"Tips", UXGeom.make((i32)60, (i32)60, (i32)400, (i32)300), content);
         app.addWindow(win);
         // a native control, its tooltip set before it is in the window
         UXButton* btn = new UXButton();
         btn.setTitle((u8*)"Go");
         btn.setToolTip((u8*)"Go now");
         ck(UXStr.same(btn.toolTip(), (u8*)"Go now"), "a tooltip set before the view is in a tree reads back");
-        content.addSubview(btn, UXGeom.make((i16)10, (i16)10, (i16)80, (i16)24));
+        content.addSubview(btn, UXGeom.make((i32)10, (i32)10, (i32)80, (i32)24));
         // a drawn view
         UXView* drawn = new UXView();
-        content.addSubview(drawn, UXGeom.make((i16)10, (i16)60, (i16)100, (i16)40));
+        content.addSubview(drawn, UXGeom.make((i32)10, (i32)60, (i32)100, (i32)40));
         drawn.setToolTip((u8*)"A drawn view");
         // hidden, and cleared: none
         UXView* hid = new UXView();
-        content.addSubview(hid, UXGeom.make((i16)10, (i16)120, (i16)100, (i16)40));
+        content.addSubview(hid, UXGeom.make((i32)10, (i32)120, (i32)100, (i32)40));
         hid.setToolTip((u8*)"Hidden");
         hid.setHidden(true);
         UXView* cleared = new UXView();
-        content.addSubview(cleared, UXGeom.make((i16)10, (i16)180, (i16)100, (i16)40));
+        content.addSubview(cleared, UXGeom.make((i32)10, (i32)180, (i32)100, (i32)40));
         cleared.setToolTip((u8*)"Cleared");
         cleared.setToolTip((u8*)0);
         ck(cleared.toolTip() == (u8*)0, "a cleared tooltip reads back as none");
         // in a scroll view: one straddling its bottom edge (clipped), one scrolled out of sight (none)
         UXScrollView* sv = new UXScrollView();
-        content.addSubview(sv, UXGeom.make((i16)150, (i16)60, (i16)200, (i16)100));
+        content.addSubview(sv, UXGeom.make((i32)150, (i32)60, (i32)200, (i32)100));
         UXView* inside = new UXView();
-        sv.document().addSubview(inside, UXGeom.make((i16)10, (i16)70, (i16)120, (i16)60));
+        sv.document().addSubview(inside, UXGeom.make((i32)10, (i32)70, (i32)120, (i32)60));
         inside.setToolTip((u8*)"Straddling");
         UXView* below = new UXView();
-        sv.document().addSubview(below, UXGeom.make((i16)10, (i16)300, (i16)120, (i16)40));
+        sv.document().addSubview(below, UXGeom.make((i32)10, (i32)300, (i32)120, (i32)40));
         below.setToolTip((u8*)"Below");
         sv.setDocumentHeight((i32)400);
         win.tree.finalise();

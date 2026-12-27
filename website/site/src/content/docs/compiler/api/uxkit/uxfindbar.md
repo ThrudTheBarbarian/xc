@@ -19,7 +19,7 @@ Done. It drives any [`UXFindable`](/compiler/api/uxkit/uxfindable/) view:
 ```c
 UXFindBar* bar = new UXFindBar();
 bar.attachTo((UXFindable*)messageView);
-content.addSubview(bar, UXGeom.make((i16)0, (i16)0, (i16)w, (i16)UX_BAR_HEIGHT));
+content.addSubview(bar, UXGeom.make((i32)0, (i32)0, (i32)w, (i32)UX_BAR_HEIGHT));
 bar.setHidden(true);
 UXFindBar.addFindItems(editMenu, bar); // Find..., Find Next, Find Previous
 ```

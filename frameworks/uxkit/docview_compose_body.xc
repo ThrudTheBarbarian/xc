@@ -36,7 +36,7 @@ class ComposeReentryView : UXView
             return;
             }
         inner = new ComposeGreenView();
-        self.addSubview(inner, UXGeom.make((i16)0, (i16)0, frame.w, frame.h));
+        self.addSubview(inner, UXGeom.make((i32)0, (i32)0, frame.w, frame.h));
         if (gComposeReentry != (UXDocView*)0)
             {
             gComposeReentry.relayout(); // while this view is half added: no superview yet
@@ -195,12 +195,12 @@ void composeFindChecks(UXApplication* app)
     UXParts.add((UXPartKind*)new ComposeFindKind());
     UXView* content = new UXView();
     UXWindow* win = new UXWindow();
-    win.open((u8*)"Find", UXGeom.make((i16)0, (i16)0, (i16)380, (i16)420), content);
+    win.open((u8*)"Find", UXGeom.make((i32)0, (i32)0, (i32)380, (i32)420), content);
     app.addWindow(win);
     UXScrollView* sv = new UXScrollView();
-    content.addSubview(sv, UXGeom.make((i16)10, (i16)10, (i16)360, (i16)200));
+    content.addSubview(sv, UXGeom.make((i32)10, (i32)10, (i32)360, (i32)200));
     UXDocView* dv = new UXDocView();
-    sv.document().addSubview(dv, UXGeom.make((i16)0, (i16)0, (i16)340, (i16)100));
+    sv.document().addSubview(dv, UXGeom.make((i32)0, (i32)0, (i32)340, (i32)100));
     String* html = String.withCString((u8*)"<p>needle at the top</p>");
     for (i32 k = (i32)0; k < (i32)24; k = k + (i32)1)
         {
@@ -306,16 +306,16 @@ i32 composeChecks(UXApplication* app, callback framed i32(i32 handle, i32 node),
     UXParts.add((UXPartKind*)new ComposeGreenKind());
     UXView* content = new UXView();
     UXWindow* win = new UXWindow();
-    win.open((u8*)"Compose", UXGeom.make((i16)0, (i16)0, (i16)380, (i16)480), content);
+    win.open((u8*)"Compose", UXGeom.make((i32)0, (i32)0, (i32)380, (i32)480), content);
     app.addWindow(win);
     UXScrollView* sv = new UXScrollView();
-    content.addSubview(sv, UXGeom.make((i16)10, (i16)150, (i16)360, (i16)200)); // fits a phone's width
+    content.addSubview(sv, UXGeom.make((i32)10, (i32)150, (i32)360, (i32)200)); // fits a phone's width
     sv.setHidden(true); // as e3mail's form has it: shown once the message has a part
     UXButton* send = new UXButton();
     send.setTitle((u8*)"Send");
-    content.addSubview(send, UXGeom.make((i16)10, (i16)362, (i16)360, (i16)60));
+    content.addSubview(send, UXGeom.make((i32)10, (i32)362, (i32)360, (i32)60));
     UXDocView* dv = new UXDocView();
-    sv.document().addSubview(dv, UXGeom.make((i16)0, (i16)0, (i16)340, (i16)100));
+    sv.document().addSubview(dv, UXGeom.make((i32)0, (i32)0, (i32)340, (i32)100));
     dv.setDoc(UXDoc.fromHTML((u8*)"<p>e3test1 wrote:</p><p>A first paragraph of the reply, long enough to wrap onto a second line at this width, and a third.</p><p>A short line.</p><p>One more paragraph before the part, which wraps too, so the part sits low.</p>",
                              (UXHTMLViewDelegate*)0), true);
     win.tree.finalise();
@@ -384,7 +384,7 @@ i32 composeChecks(UXApplication* app, callback framed i32(i32 handle, i32 node),
         dv.selectPart((i32)-1);
         }
 
-    dv.setFrame(UXGeom.make((i16)0, (i16)0, (i16)260, dv.frame().h));
+    dv.setFrame(UXGeom.make((i32)0, (i32)0, (i32)260, dv.frame().h));
     i32 nt = (i32)0;
     i32 right = (i32)0;
     for (u32 i = (u32)0; i < dv.doc().count(); i = i + (u32)1)
@@ -447,7 +447,7 @@ i32 composeChecks(UXApplication* app, callback framed i32(i32 handle, i32 node),
         {
         dv.relayout();
         win.displayAll(); // with a node linked twice this never returns
-        composeCk(rv.frame().h == (i16)80 && rv.frame().w > (i16)0, "...the next layout places it, and the window draws");
+        composeCk(rv.frame().h == (i32)80 && rv.frame().w > (i32)0, "...the next layout places it, and the window draws");
         }
     win.close();
 
@@ -460,9 +460,9 @@ i32 composeChecks(UXApplication* app, callback framed i32(i32 handle, i32 node),
     composeCk(ep != (UXDocPart*)0, "...and a part goes in at the caret before it has one");
     UXView* content2 = new UXView();
     UXWindow* win2 = new UXWindow();
-    win2.open((u8*)"Early", UXGeom.make((i16)0, (i16)0, (i16)380, (i16)360), content2);
+    win2.open((u8*)"Early", UXGeom.make((i32)0, (i32)0, (i32)380, (i32)360), content2);
     app.addWindow(win2);
-    content2.addSubview(early, UXGeom.make((i16)10, (i16)10, (i16)340, (i16)300));
+    content2.addSubview(early, UXGeom.make((i32)10, (i32)10, (i32)340, (i32)300));
     win2.tree.finalise();
     win2.displayAll();
     early.relayout();
@@ -500,7 +500,7 @@ i32 composeChecks(UXApplication* app, callback framed i32(i32 handle, i32 node),
         i32 r = (i32)((px >> (u32)16) & (u32)255);
         i32 g = (i32)((px >> (u32)8) & (u32)255);
         Stdio.printf("    (part at %d,%d %dx%d; its centre %08x)\n", (i32)gf.x, (i32)gf.y, (i32)gf.w, (i32)gf.h, px);
-        composeCk(gf.w > (i16)0 && gf.h > (i16)0 && g > (i32)140 && r < (i32)90, "...and the part draws in the window");
+        composeCk(gf.w > (i32)0 && gf.h > (i32)0 && g > (i32)140 && r < (i32)90, "...and the part draws in the window");
         }
     else
         {

@@ -51,8 +51,8 @@ class Delegate : Object<UXApplicationDelegate>
         field = new UXTextField();
         field.setOnSubmit(&self.onSubmitted); // hear "the line is done"
 
-        win.open((u8*)"Form", UXGeom.make((i16)80, (i16)80, (i16)220, (i16)90), content);
-        content.addSubview(field, UXGeom.make((i16)10, (i16)30, (i16)140, (i16)20));
+        win.open((u8*)"Form", UXGeom.make((i32)80, (i32)80, (i32)220, (i32)90), content);
+        content.addSubview(field, UXGeom.make((i32)10, (i32)30, (i32)140, (i32)20));
         app.addWindow(win);
         app.displayIfNeeded(); // realizeTree creates the native EDIT now, so the test can aim at it
 

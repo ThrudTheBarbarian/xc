@@ -81,15 +81,15 @@ class UXFileRow : Object
     void drawRect(UXGraphics* g, UXRect dirty)
         {
         UXRect b = self.bounds();
-        i16 listW = (i16)(b.w - (i16)FP_SBW);
-        g.fillRect(UXGeom.make((i16)0, (i16)0, listW, b.h), (i32)0);
+        i32 listW = (i32)(b.w - (i32)FP_SBW);
+        g.fillRect(UXGeom.make((i32)0, (i32)0, listW, b.h), (i32)0);
         if (panel == (UXFilePanel*)0)
             {
             return;
             }
         i32 total = panel.count();
         i32 top = panel.scrollTop();
-        i16 sizeR = (i16)(listW - (i16)6); // right edge of the Size column
+        i32 sizeR = (i32)(listW - (i32)6); // right edge of the Size column
         for (i32 v = (i32)0; v < (i32)FP_ROWS; v = v + (i32)1)
             {
             i32 i = top + v;
@@ -98,50 +98,50 @@ class UXFileRow : Object
                 break;
                 }
             UXFileRow* r = panel.rowAt(i);
-            i16 ry = (i16)(v * (i32)FP_ROWH);
+            i32 ry = (i32)(v * (i32)FP_ROWH);
             if (i == panel.selectedRow())
                 {
-                g.fillRect(UXGeom.make((i16)0, ry, listW, (i16)FP_ROWH), (i32)250);
+                g.fillRect(UXGeom.make((i32)0, ry, listW, (i32)FP_ROWH), (i32)250);
                 }
             // name on the left (folders get a leading '>'), size right-aligned on the right
             u8* label = r.isDir ? UXStr.append((u8*)"> ", r.name) : UXStr.append((u8*)"  ", r.name);
-            g.drawText(label, (i16)6, (i16)(ry + (i16)4), (i32)1, (i32)0);
+            g.drawText(label, (i32)6, (i32)(ry + (i32)4), (i32)1, (i32)0);
             // recents are paths, no size
             if (!r.isDir && !panel.isDotDot(r.name) && !panel.inRecents())
                 {
                 u8 sb[16];
                 panel.formatSize(r.size, (u8*)&sb[0]);
-                i16 sw = (i16)(panel.slen((u8*)&sb[0]) * (i32)FP_CHARW);
-                g.drawText((u8*)&sb[0], (i16)(sizeR - sw), (i16)(ry + (i16)4), (i32)1, (i32)0);
+                i32 sw = (i32)(panel.slen((u8*)&sb[0]) * (i32)FP_CHARW);
+                g.drawText((u8*)&sb[0], (i32)(sizeR - sw), (i32)(ry + (i32)4), (i32)1, (i32)0);
                 }
             }
-        i16 sx = listW;
-        g.fillRect(UXGeom.make(sx, (i16)0, (i16)FP_SBW, b.h), (i32)9);
-        i16 ah = (i16)FP_SBW;
-        i16 cx = (i16)(sx + (i16)FP_SBW / (i16)2);
-        g.fillTriangle(cx, (i16)3, (i16)(sx + (i16)3), (i16)(ah - (i16)3), (i16)(sx + (i16)FP_SBW - (i16)3), (i16)(ah - (i16)3), (i32)0);
-        i16 dy = (i16)(b.h - ah);
-        g.fillTriangle((i16)(sx + (i16)3), (i16)(dy + (i16)3), (i16)(sx + (i16)FP_SBW - (i16)3), (i16)(dy + (i16)3), cx, (i16)(b.h - (i16)3), (i32)0);
-        i16 trkY = ah;
-        i16 trkH = (i16)(b.h - (i16)2 * ah);
+        i32 sx = listW;
+        g.fillRect(UXGeom.make(sx, (i32)0, (i32)FP_SBW, b.h), (i32)9);
+        i32 ah = (i32)FP_SBW;
+        i32 cx = (i32)(sx + (i32)FP_SBW / (i32)2);
+        g.fillTriangle(cx, (i32)3, (i32)(sx + (i32)3), (i32)(ah - (i32)3), (i32)(sx + (i32)FP_SBW - (i32)3), (i32)(ah - (i32)3), (i32)0);
+        i32 dy = (i32)(b.h - ah);
+        g.fillTriangle((i32)(sx + (i32)3), (i32)(dy + (i32)3), (i32)(sx + (i32)FP_SBW - (i32)3), (i32)(dy + (i32)3), cx, (i32)(b.h - (i32)3), (i32)0);
+        i32 trkY = ah;
+        i32 trkH = (i32)(b.h - (i32)2 * ah);
         i32 shown = (i32)FP_ROWS;
         if (shown > total)
             {
             shown = total;
             }
         i32 range = total > (i32)0 ? total : (i32)1;
-        i16 thumbH = (i16)((i32)trkH * shown / range);
-        if (thumbH < (i16)12)
+        i32 thumbH = (i32)((i32)trkH * shown / range);
+        if (thumbH < (i32)12)
             {
-            thumbH = (i16)12;
+            thumbH = (i32)12;
             }
         i32 maxTop = total - (i32)FP_ROWS;
         if (maxTop < (i32)1)
             {
             maxTop = (i32)1;
             }
-        i16 thumbY = (i16)(trkY + (i16)((i32)(trkH - thumbH) * top / maxTop));
-        g.fillRect(UXGeom.make((i16)(sx + (i16)2), thumbY, (i16)(FP_SBW - (i16)4), thumbH), (i32)0);
+        i32 thumbY = (i32)(trkY + (i32)((i32)(trkH - thumbH) * top / maxTop));
+        g.fillRect(UXGeom.make((i32)(sx + (i32)2), thumbY, (i32)(FP_SBW - (i32)4), thumbH), (i32)0);
         }
     void mouseDown(UXEvent* e)
         {
@@ -150,26 +150,26 @@ class UXFileRow : Object
             return;
             }
         UXRect abs = self.absoluteFrame();
-        i16 lx = (i16)((i32)e.x - abs.x);
-        i16 ly = (i16)((i32)e.y - abs.y);
-        i16 listW = (i16)(abs.w - (i16)FP_SBW);
+        i32 lx = (i32)((i32)e.x - abs.x);
+        i32 ly = (i32)((i32)e.y - abs.y);
+        i32 listW = (i32)(abs.w - (i32)FP_SBW);
         if (lx >= listW)
             {
             // up arrow
-            if (ly < (i16)FP_SBW)
+            if (ly < (i32)FP_SBW)
                 {
                 panel.scrollBy((i32)-1);
                 return;
                 }
             // down arrow
-            if (ly > (i16)(abs.h - (i16)FP_SBW))
+            if (ly > (i32)(abs.h - (i32)FP_SBW))
                 {
                 panel.scrollBy((i32)1);
                 return;
                 }
             // the track/thumb: jump to the click position, then follow the pointer (drag-to-scroll)
-            i16 trkY = (i16)FP_SBW;
-            i32 trkH = (i32)(abs.h - (i16)2 * (i16)FP_SBW);
+            i32 trkY = (i32)FP_SBW;
+            i32 trkH = (i32)(abs.h - (i32)2 * (i32)FP_SBW);
             panel.setTopFromY((i32)ly - (i32)trkY, trkH);
             panel.repaintNow();
             i32 x = (i32)0;
@@ -200,37 +200,37 @@ class UXFileRow : Object
         return UXKindView;
         }
     // Name|Size boundary
-    i16 splitX(void)
+    i32 splitX(void)
         {
         UXRect b = self.bounds();
-        return (i16)(b.w - (i16)FP_SBW - (i16)FP_SIZEW);
+        return (i32)(b.w - (i32)FP_SBW - (i32)FP_SIZEW);
         }
     void drawRect(UXGraphics* g, UXRect dirty)
         {
         UXRect b = self.bounds();
-        i16 sx = self.splitX();
-        i16 nameW = sx;
-        i16 sizeW = (i16)(b.w - (i16)FP_SBW - sx);
+        i32 sx = self.splitX();
+        i32 nameW = sx;
+        i32 sizeW = (i32)(b.w - (i32)FP_SBW - sx);
         i32 key = panel != (UXFilePanel*)0 ? panel.sortColumn() : (i32)FP_SORT_NAME;
         // two themed header cells (Aristo2 'header'); the active one uses the pressed art
-        g.drawTheme(key == (i32)FP_SORT_NAME ? (u8*)"header.pressed" : (u8*)"header", UXGeom.make((i16)0, (i16)0, nameW, b.h));
-        g.drawTheme(key == (i32)FP_SORT_SIZE ? (u8*)"header.pressed" : (u8*)"header", UXGeom.make(sx, (i16)0, sizeW, b.h));
-        g.drawText((u8*)"Name", (i16)6, (i16)3, (i32)1, (i32)0);
-        g.drawText((u8*)"Size", (i16)(sx + (i16)6), (i16)3, (i32)1, (i32)0);
+        g.drawTheme(key == (i32)FP_SORT_NAME ? (u8*)"header.pressed" : (u8*)"header", UXGeom.make((i32)0, (i32)0, nameW, b.h));
+        g.drawTheme(key == (i32)FP_SORT_SIZE ? (u8*)"header.pressed" : (u8*)"header", UXGeom.make(sx, (i32)0, sizeW, b.h));
+        g.drawText((u8*)"Name", (i32)6, (i32)3, (i32)1, (i32)0);
+        g.drawText((u8*)"Size", (i32)(sx + (i32)6), (i32)3, (i32)1, (i32)0);
         // sort arrow on the active column (▲ ascending, ▼ descending)
         bool asc = panel != (UXFilePanel*)0 ? panel.sortAscending() : true;
-        i16 ax = key == (i32)FP_SORT_NAME ? (i16)(nameW - (i16)14) : (i16)(b.w - (i16)FP_SBW - (i16)14);
-        i16 ay = (i16)5;
-        i16 aw = (i16)8;
+        i32 ax = key == (i32)FP_SORT_NAME ? (i32)(nameW - (i32)14) : (i32)(b.w - (i32)FP_SBW - (i32)14);
+        i32 ay = (i32)5;
+        i32 aw = (i32)8;
         if (asc)
             {
-            g.fillTriangle(ax, (i16)(ay + aw), (i16)(ax + aw), (i16)(ay + aw), (i16)(ax + aw / (i16)2), ay, (i32)1);
+            g.fillTriangle(ax, (i32)(ay + aw), (i32)(ax + aw), (i32)(ay + aw), (i32)(ax + aw / (i32)2), ay, (i32)1);
             }
         else
             {
-            g.fillTriangle(ax, ay, (i16)(ax + aw), ay, (i16)(ax + aw / (i16)2), (i16)(ay + aw), (i32)1);
+            g.fillTriangle(ax, ay, (i32)(ax + aw), ay, (i32)(ax + aw / (i32)2), (i32)(ay + aw), (i32)1);
             }
-        g.drawLine((i16)0, (i16)(b.h - (i16)1), b.w, (i16)(b.h - (i16)1), (i32)1);
+        g.drawLine((i32)0, (i32)(b.h - (i32)1), b.w, (i32)(b.h - (i32)1), (i32)1);
         }
     void mouseDown(UXEvent* e)
         {
@@ -239,7 +239,7 @@ class UXFileRow : Object
             return;
             }
         UXRect abs = self.absoluteFrame();
-        i16 lx = (i16)((i32)e.x - abs.x);
+        i32 lx = (i32)((i32)e.x - abs.x);
         panel.sortBy(lx < self.splitX() ? (i32)FP_SORT_NAME : (i32)FP_SORT_SIZE);
         }
     }
@@ -1110,7 +1110,7 @@ class UXFileRow : Object
             }
         }
 
-    UXButton* mkBtn(UXView* cv, u8* title, callback act void(UXControl* sender), i16 x, i16 y, i16 w, i16 h)
+    UXButton* mkBtn(UXView* cv, u8* title, callback act void(UXControl* sender), i32 x, i32 y, i32 w, i32 h)
         {
         UXButton* b = new UXButton();
         b.setTitle(title);
@@ -1124,70 +1124,70 @@ class UXFileRow : Object
     // builders for exactly this reason.
     void buildPanel(UXFilePanelBack* canvas, u8* prompt)
         {
-        i16 listW = (i16)316;
-        i16 listH = (i16)(FP_ROWS * FP_ROWH); // 316 x 180
-        i16 lx0 = (i16)10;
-        i16 ly0 = (i16)80; // column-title strip origin (below the 3 header rows)
-        i16 colX = (i16)334;
-        i16 colW = (i16)100;                             // right column (Recent + Manage group)
-        i16 listBot = (i16)(ly0 + (i16)FP_HDRH + listH); // 278 — header+list and group share this baseline
-        i16 barY = (i16)(listBot + (i16)12);             // the footer row lives under the list
-        win.open(prompt, UXGeom.make((i16)140, (i16)80, (i16)444, (i16)(barY + (i16)40)), canvas);
+        i32 listW = (i32)316;
+        i32 listH = (i32)(FP_ROWS * FP_ROWH); // 316 x 180
+        i32 lx0 = (i32)10;
+        i32 ly0 = (i32)80; // column-title strip origin (below the 3 header rows)
+        i32 colX = (i32)334;
+        i32 colW = (i32)100;                             // right column (Recent + Manage group)
+        i32 listBot = (i32)(ly0 + (i32)FP_HDRH + listH); // 278 — header+list and group share this baseline
+        i32 barY = (i32)(listBot + (i32)12);             // the footer row lives under the list
+        win.open(prompt, UXGeom.make((i32)140, (i32)80, (i32)444, (i32)(barY + (i32)40)), canvas);
 
         // ---- header: Directory, then Mask (+Find), then Selection ------------------------------------
         UXLabel* dl = new UXLabel();
         dl.setText((u8*)"Directory:");
-        canvas.addSubview(dl, UXGeom.make((i16)10, (i16)8, (i16)66, (i16)16));
+        canvas.addSubview(dl, UXGeom.make((i32)10, (i32)8, (i32)66, (i32)16));
         pathLabel = new UXLabel();
         pathLabel.setText(curDir);
-        canvas.addSubview(pathLabel, UXGeom.make((i16)80, (i16)8, (i16)354, (i16)16));
+        canvas.addSubview(pathLabel, UXGeom.make((i32)80, (i32)8, (i32)354, (i32)16));
         UXLabel* ml = new UXLabel();
         ml.setText((u8*)"Mask:");
-        canvas.addSubview(ml, UXGeom.make((i16)10, (i16)32, (i16)44, (i16)16));
+        canvas.addSubview(ml, UXGeom.make((i32)10, (i32)32, (i32)44, (i32)16));
         maskField = new UXTextField();
         maskField.setText((u8*)"*");
-        canvas.addSubview(maskField, UXGeom.make((i16)54, (i16)30, (i16)120, (i16)20));
-        self.mkBtn(canvas, (u8*)"Find", &self.onFind, (i16)186, (i16)30, (i16)76, (i16)22); // just right of the mask
+        canvas.addSubview(maskField, UXGeom.make((i32)54, (i32)30, (i32)120, (i32)20));
+        self.mkBtn(canvas, (u8*)"Find", &self.onFind, (i32)186, (i32)30, (i32)76, (i32)22); // just right of the mask
         UXLabel* sl = new UXLabel();
         sl.setText(saveMode ? (u8*)"Save as:" : (u8*)"Selection:");
-        canvas.addSubview(sl, UXGeom.make((i16)10, (i16)56, (i16)66, (i16)16));
+        canvas.addSubview(sl, UXGeom.make((i32)10, (i32)56, (i32)66, (i32)16));
         selField = new UXTextField();
         selField.setText(saveMode ? defName : (u8*)"");
-        canvas.addSubview(selField, UXGeom.make((i16)80, (i16)54, (i16)246, (i16)20));
+        canvas.addSubview(selField, UXGeom.make((i32)80, (i32)54, (i32)246, (i32)20));
 
         // ---- the sortable column-title strip, then the list (".." at the top for going up) ------------
         header = new UXFileHeader();
         header.panel = self;
-        canvas.addSubview(header, UXGeom.make(lx0, ly0, listW, (i16)FP_HDRH));
+        canvas.addSubview(header, UXGeom.make(lx0, ly0, listW, (i32)FP_HDRH));
         list = new UXFileListView();
         list.panel = self;
-        canvas.addSubview(list, UXGeom.make(lx0, (i16)(ly0 + (i16)FP_HDRH), listW, listH));
+        canvas.addSubview(list, UXGeom.make(lx0, (i32)(ly0 + (i32)FP_HDRH), listW, listH));
 
         // ---- right column: Recent, then a Manage group of the file operations ------------------------
         recentBtn = new UXButton();
         recentBtn.setTitle((u8*)"Recent");
         recentBtn.setAction(&self.onRecent);
-        canvas.addSubview(recentBtn, UXGeom.make(colX, ly0, colW, (i16)26));
+        canvas.addSubview(recentBtn, UXGeom.make(colX, ly0, colW, (i32)26));
         recentBtn.setHidden(saveMode); // recents are files to open, not places to save
-        i16 grpY = (i16)(ly0 + (i16)38);
+        i32 grpY = (i32)(ly0 + (i32)38);
         UXGroupBox* grp = new UXGroupBox();
         grp.setTitle((u8*)"Manage");
-        canvas.addSubview(grp, UXGeom.make(colX, grpY, colW, (i16)(listBot - grpY)));
-        i16 gbx = (i16)(colX + (i16)8);
-        i16 gbw = (i16)(colW - (i16)16);
-        i16 gb0 = (i16)(grpY + (i16)26);
-        self.mkBtn(canvas, (u8*)"Rename", &self.onRename, gbx, (i16)(gb0 + (i16)0), gbw, (i16)24);
-        self.mkBtn(canvas, (u8*)"Copy", &self.onCopy, gbx, (i16)(gb0 + (i16)30), gbw, (i16)24);
-        self.mkBtn(canvas, (u8*)"Move", &self.onMove, gbx, (i16)(gb0 + (i16)60), gbw, (i16)24);
-        self.mkBtn(canvas, (u8*)"Delete", &self.onDelete, gbx, (i16)(gb0 + (i16)90), gbw, (i16)24);
+        canvas.addSubview(grp, UXGeom.make(colX, grpY, colW, (i32)(listBot - grpY)));
+        i32 gbx = (i32)(colX + (i32)8);
+        i32 gbw = (i32)(colW - (i32)16);
+        i32 gb0 = (i32)(grpY + (i32)26);
+        self.mkBtn(canvas, (u8*)"Rename", &self.onRename, gbx, (i32)(gb0 + (i32)0), gbw, (i32)24);
+        self.mkBtn(canvas, (u8*)"Copy", &self.onCopy, gbx, (i32)(gb0 + (i32)30), gbw, (i32)24);
+        self.mkBtn(canvas, (u8*)"Move", &self.onMove, gbx, (i32)(gb0 + (i32)60), gbw, (i32)24);
+        self.mkBtn(canvas, (u8*)"Delete", &self.onDelete, gbx, (i32)(gb0 + (i32)90), gbw, (i32)24);
 
         // ---- footer: Show hidden at the left, Cancel + a prominent Open in the bottom-right corner ----
         hiddenBox = new UXCheckbox();
         hiddenBox.setTitle((u8*)"Show hidden");
         hiddenBox.setAction(&self.onToggleHidden);
-        canvas.addSubview(hiddenBox, UXGeom.make((i16)10, (i16)(barY + (i16)4), (i16)130, (i16)18));
-        self.mkBtn(canvas, (u8*)"Cancel", &self.onCancel, (i16)248, (i16)(barY + (i16)2), (i16)84, (i16)28);
-        self.mkBtn(canvas, saveMode ? (u8*)"Save" : (u8*)"Open", &self.onOpen, (i16)344, barY, (i16)90, (i16)30);
+        canvas.addSubview(hiddenBox, UXGeom.make((i32)10, (i32)(barY + (i32)4), (i32)130, (i32)18));
+        self.mkBtn(canvas, (u8*)"Cancel", &self.onCancel, (i32)248, (i32)(barY + (i32)2), (i32)84, (i32)28);
+        self.mkBtn(canvas, saveMode ? (u8*)"Save" : (u8*)"Open", &self.onOpen, (i32)344, barY, (i32)90, (i32)30);
         self.reload();
         win.tree.finalise();
         win.displayAll();

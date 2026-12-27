@@ -48,7 +48,7 @@ class Starter : Object<UXApplicationDelegate>
         bar.install(app.screenW);
         app.menuBar = bar;
         gWin = new UXWindow();
-        gWin.open((u8*)"Mail", UXGeom.make((i16)80, (i16)80, (i16)300, (i16)200), new UXView());
+        gWin.open((u8*)"Mail", UXGeom.make((i32)80, (i32)80, (i32)300, (i32)200), new UXView());
         app.addWindow(gWin);
         gWin.displayAll();
         if (gWay.equals(String.withCString((u8*)"cmdq")))

@@ -52,10 +52,10 @@ class MailRow : UXView
         g.fillRectRGB(b, (i32)255, (i32)255, (i32)255);
         if (unread)
             {
-            g.fillRectRGB(UXGeom.make((i16)6, (i16)10, (i16)8, (i16)8), (i32)0, (i32)122, (i32)255);
+            g.fillRectRGB(UXGeom.make((i32)6, (i32)10, (i32)8, (i32)8), (i32)0, (i32)122, (i32)255);
             }
-        g.drawTextFontRGBA(sender, (i16)22, (i16)4, (u8*)0, (i32)14, (i32)UXWEIGHT_BOLD, false, (i32)0, (i32)0, (i32)0, (i32)255);
-        g.drawTextFontRGBA(subject, (i16)22, (i16)24, (u8*)0, (i32)12, (i32)UXWEIGHT_NORMAL, false, (i32)90, (i32)90, (i32)90, (i32)255);
+        g.drawTextFontRGBA(sender, (i32)22, (i32)4, (u8*)0, (i32)14, (i32)UXWEIGHT_BOLD, false, (i32)0, (i32)0, (i32)0, (i32)255);
+        g.drawTextFontRGBA(subject, (i32)22, (i32)24, (u8*)0, (i32)12, (i32)UXWEIGHT_NORMAL, false, (i32)90, (i32)90, (i32)90, (i32)255);
         }
     }
 
@@ -101,9 +101,9 @@ class Tree : Object<UXOutlineDataSource>
         {
         return item == (Object*)inbox ? inbox.name : ((Msg* ?)item).sender;
         }
-    i16 heightOfItem(UXOutlineView* o, Object* item)
+    i32 heightOfItem(UXOutlineView* o, Object* item)
         {
-        return item == (Object*)inbox ? (i16)24 : (i16)48;
+        return item == (Object*)inbox ? (i32)24 : (i32)48;
         }
     UXView* viewForItem(UXOutlineView* o, Object* item, i32 col, UXView* reuse)
         {
@@ -135,8 +135,8 @@ void main(void)
     gTree = new Tree();
     UXOutlineView* ov = new UXOutlineView();
     UXWindow* win = new UXWindow();
-    win.open((u8*)"Mail", UXGeom.make((i16)40, (i16)40, (i16)360, (i16)240), ov);
-    ov.addColumn((u8*)"", (i16)300);
+    win.open((u8*)"Mail", UXGeom.make((i32)40, (i32)40, (i32)360, (i32)240), ov);
+    ov.addColumn((u8*)"", (i32)300);
     ov.setOutlineSource(gTree);
     ov.reloadData();
     ov.setExpanded((Object*)gTree.inbox, true);

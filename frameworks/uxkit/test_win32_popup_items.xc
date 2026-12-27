@@ -25,9 +25,9 @@ class Controller : Object<UXApplicationDelegate>
         {
         UXWindow* win = new UXWindow();
         UXView* content = new UXView();
-        win.open((u8*)"Popup", UXGeom.make((i16)80, (i16)80, (i16)300, (i16)120), content);
+        win.open((u8*)"Popup", UXGeom.make((i32)80, (i32)80, (i32)300, (i32)120), content);
         UXPopUpButton* pop = new UXPopUpButton();
-        content.addSubview(pop, UXGeom.make((i16)20, (i16)20, (i16)200, (i16)26));
+        content.addSubview(pop, UXGeom.make((i32)20, (i32)20, (i32)200, (i32)26));
         app.addWindow(win);
         win.displayAll(); // shown with no items
         pointer c = GetDlgItem(drv.windowNative(win.handle), (i32)W32_CTRL_ID_BASE + (i32)pop.index);

@@ -165,7 +165,7 @@ void main(void)
     ck("UXFileEntry.make", fe.name, (u8*)"notes.md");
     ck("UXFileRow.make", fr.name, (u8*)"report.txt");
 
-    UXFont* f = UXFont.make(put((u8*)"Helvetica"), (i16)12);
+    UXFont* f = UXFont.make(put((u8*)"Helvetica"), (i32)12);
     UXFont* f2 = f.withFamily(put2((u8*)"Menlo"));
     scrub();
     ck("UXFont.make", f.family, (u8*)"Helvetica");
@@ -214,14 +214,14 @@ void main(void)
     ck("UXTabView.addTab", tv.labelAt((i32)0), (u8*)"General");
 
     UXTableView* tb = new UXTableView();
-    tb.addColumn(put((u8*)"Subject"), (i16)200);
+    tb.addColumn(put((u8*)"Subject"), (i32)200);
     UXSwipeAction* sw = UXSwipeAction.destructiveAction(put2((u8*)"Delete"), (i32)1);
     scrub();
     ck("UXTableView.addColumn", ((UXTableColumn* ?)tb.columns.get((u32)0)).title, (u8*)"Subject");
     ck("UXSwipeAction.destructiveAction", sw.title, (u8*)"Delete");
 
     UXToolbar* tbar = new UXToolbar();
-    tbar.addItem(put((u8*)"reply"), put2((u8*)"Reply"), (i32)1, (i16)60);
+    tbar.addItem(put((u8*)"reply"), put2((u8*)"Reply"), (i32)1, (i32)60);
     scrub();
     ck("UXToolbar.addItem: the identifier", tbar.itemAt((i32)0).ident, (u8*)"reply");
     ck("...the label", tbar.itemAt((i32)0).label, (u8*)"Reply");

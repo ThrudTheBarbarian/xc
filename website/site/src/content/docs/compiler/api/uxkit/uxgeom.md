@@ -14,9 +14,9 @@ by handing its parent a `UXRect`.
 ## Overview
 
 ```c
-struct UXPoint { i16 x; i16 y; }
-struct UXSize  { i16 w; i16 h; }
-struct UXRect  { i16 x; i16 y; i16 w; i16 h; }
+struct UXPoint { i32 x; i32 y; }
+struct UXSize  { i32 w; i32 h; }
+struct UXRect  { i32 x; i32 y; i32 w; i32 h; }
 ```
 
 These are **structs**: copied on assignment, never retained, never `null`.
@@ -25,10 +25,11 @@ built a view with cannot move the view later. There is no ownership to
 track and nothing to free.
 
 **The coordinate system is GEM's.** The origin is top-left, **y grows
-downward**, and units are `i16` pixels. The AES stores the same values in
-`OBJECT.ob_x/y/w/h`, and any other convention would need a conversion at
-every call. If you are used to a toolkit where y grows up, this is the one
-thing to re-learn.
+downward**, and units are whole pixels in `i32` (16 bits before UXKit 1.2), so
+content can run far past any window: a long document or list. The AES stores
+the same values in `OBJECT.ob_x/y/w/h`, in 16 bits, so on GEM a view keeps to
+±32767. If you are used to a toolkit where y grows up, this is the one thing to
+re-learn.
 
 The geometry is **integer throughout**, with no floats, so every backend
 flattens and caps a curve to identical pixels. A rounded corner on GEM and
@@ -36,7 +37,7 @@ on macOS is the same shape.
 
 Number literals bind to the parameter's type, so
 `UXGeom.make(10, 10, 100, 60)` needs no casts. Some toolkit sources write
-`(i16)10`; the cast is not needed.
+`(i32)10`; the cast is not needed.
 
 ## Topics
 
@@ -45,7 +46,7 @@ Number literals bind to the parameter's type, so
 ### make
 
 ```c
-static UXRect make(i16 x, i16 y, i16 w, i16 h)
+static UXRect make(i32 x, i32 y, i32 w, i32 h)
 ```
 
 A rectangle from its origin and extent, in the **parent's** coordinates.
@@ -77,7 +78,7 @@ so that a rect built from a backwards drag, or an
 ### contains
 
 ```c
-static bool contains(UXRect r, i16 px, i16 py)
+static bool contains(UXRect r, i32 px, i32 py)
 ```
 
 Hit testing. The test is **half-open**: the left and top edges are inside,

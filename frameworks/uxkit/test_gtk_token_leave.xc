@@ -34,12 +34,12 @@ void main(void)
     gApp = app;
     UXView* root = new UXView();
     UXWindow* win = new UXWindow();
-    win.open((u8*)"New Message", UXGeom.make((i16)40, (i16)40, (i16)420, (i16)200), root);
+    win.open((u8*)"New Message", UXGeom.make((i32)40, (i32)40, (i32)420, (i32)200), root);
     app.addWindow(win);
     UXTokenField* to = new UXTokenField();
-    root.addSubview(to, UXGeom.make((i16)20, (i16)20, (i16)380, (i16)26));
+    root.addSubview(to, UXGeom.make((i32)20, (i32)20, (i32)380, (i32)26));
     UXTextField* subject = new UXTextField();
-    root.addSubview(subject, UXGeom.make((i16)20, (i16)70, (i16)380, (i16)24));
+    root.addSubview(subject, UXGeom.make((i32)20, (i32)70, (i32)380, (i32)24));
     win.displayAll();
     ux_gtk_wait_allocated(win.handle);
     i32 h = win.handle;

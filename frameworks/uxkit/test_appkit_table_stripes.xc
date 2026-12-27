@@ -45,11 +45,11 @@ void main(void)
     gApp = app;
     UXView* c = new UXView();
     UXWindow* w = new UXWindow();
-    w.open((u8*)"Mailbox", UXGeom.make((i16)40, (i16)40, (i16)400, (i16)300), c);
+    w.open((u8*)"Mailbox", UXGeom.make((i32)40, (i32)40, (i32)400, (i32)300), c);
     app.addWindow(w);
     UXTableView* list = new UXTableView();
-    list.addColumn((u8*)"Subject", (i16)380);
-    c.addSubview(list, UXGeom.make((i16)10, (i16)10, (i16)380, (i16)280));
+    list.addColumn((u8*)"Subject", (i32)380);
+    c.addSubview(list, UXGeom.make((i32)10, (i32)10, (i32)380, (i32)280));
     w.displayAll();
     i32 h = w.handle;
     ck(ux_ak_test_table_alternating(h, (i32)list.index) == (i32)1, "a table has stripes by default");
@@ -65,7 +65,7 @@ void main(void)
     Data* b = UXRscWriter.write(cj.doc);
     UXView* c2 = new UXView();
     UXWindow* w2 = new UXWindow();
-    w2.open((u8*)"Sidebar", UXGeom.make((i16)460, (i16)40, (i16)200, (i16)300), c2);
+    w2.open((u8*)"Sidebar", UXGeom.make((i32)460, (i32)40, (i32)200, (i32)300), c2);
     app.addWindow(w2);
     UXRscInstance* ni = UXRsc.loadDocAs(UXRscReader.read(b.bytes(), (i32)b.length()), (i32)0, (i32)UXR_V_DESKTOP, (i32)UXR_V_ORIENT_NONE,
                                         (UXDesignable*)new Owner(), c2);

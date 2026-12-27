@@ -336,16 +336,16 @@ i32 percentile(i32 n, i32 p)
         app = a;
         UXView* canvas = new UXView();
         win = new UXWindow();
-        win.open((u8*)"UXKit GL frame harness", UXGeom.make((i16)100, (i16)80, (i16)1280, (i16)832), canvas);
+        win.open((u8*)"UXKit GL frame harness", UXGeom.make((i32)100, (i32)80, (i32)1280, (i32)832), canvas);
 
         map = new GLMap();
-        canvas.addSubview(map, UXGeom.make((i16)0, (i16)0, (i16)1280, (i16)832));
+        canvas.addSubview(map, UXGeom.make((i32)0, (i32)0, (i32)1280, (i32)832));
         headline = new UXLabel();
         headline.setText((u8*)"the number over the map, in the same frame");
-        canvas.addSubview(headline, UXGeom.make((i16)16, (i16)796, (i16)600, (i16)18));
+        canvas.addSubview(headline, UXGeom.make((i32)16, (i32)796, (i32)600, (i32)18));
         overlay = new UXLabel();
         overlay.setText((u8*)"7");
-        canvas.addSubview(overlay, UXGeom.make((i16)320, (i16)400, (i16)32, (i16)18));
+        canvas.addSubview(overlay, UXGeom.make((i32)320, (i32)400, (i32)32, (i32)18));
         win.displayAll();
 
         bool made = map.makeGL();

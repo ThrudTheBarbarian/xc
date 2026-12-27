@@ -160,11 +160,11 @@ void testBody(void)
     // the first window, as an app's main window
     UXView* c1 = new UXView();
     gFirst = new UXWindow();
-    gFirst.open((u8*)"First", UXGeom.make((i16)0, (i16)0, (i16)gSw, (i16)gSh), c1);
+    gFirst.open((u8*)"First", UXGeom.make((i32)0, (i32)0, (i32)gSw, (i32)gSh), c1);
     app.addWindow(gFirst);
     gGo = new UXButton();
     gGo.setTitle((u8*)"Go");
-    c1.addSubview(gGo, UXGeom.make((i16)20, (i16)20, (i16)100, (i16)44));
+    c1.addSubview(gGo, UXGeom.make((i32)20, (i32)20, (i32)100, (i32)44));
     gFirst.tree.finalise();
     gFirst.displayAll();
 
@@ -174,7 +174,7 @@ void testBody(void)
         // a popover (a half sheet on a phone) opened, left to show, then closed and the second window
         // opened and photographed in one turn, with no return to the run loop between
         gSheet = new UXWindow();
-        gSheet.openPopover(UXGeom.make((i16)0, (i16)0, (i16)300, (i16)200), new UXView(), gFirst, UXGeom.make((i16)20, (i16)20, (i16)100, (i16)44), (i32)UX_EDGE_BOTTOM);
+        gSheet.openPopover(UXGeom.make((i32)0, (i32)0, (i32)300, (i32)200), new UXView(), gFirst, UXGeom.make((i32)20, (i32)20, (i32)100, (i32)44), (i32)UX_EDGE_BOTTOM);
         app.addWindow(gSheet);
         if (has(variant, (u8*)"turn"))
             {
@@ -191,7 +191,7 @@ void testBody(void)
         {
         Stdio.printf("variant %s\n", variant);
         gSheet = new UXWindow();
-        gSheet.openSheet((u8*)"Sheet", UXGeom.make((i16)0, (i16)0, (i16)gSw, (i16)300), new UXView(), gFirst, (i32)UX_SHEET_FULL);
+        gSheet.openSheet((u8*)"Sheet", UXGeom.make((i32)0, (i32)0, (i32)gSw, (i32)300), new UXView(), gFirst, (i32)UX_SHEET_FULL);
         app.addWindow(gSheet);
         if (has(variant, (u8*)"closed"))
             {
@@ -225,17 +225,17 @@ void openSecond(void)
     // the second, made the same way over it: two buttons and a message
     UXView* c2 = new UXView();
     gSecond = new UXWindow();
-    gSecond.open((u8*)"Reader", UXGeom.make((i16)0, (i16)0, (i16)gSw, (i16)gSh), c2);
+    gSecond.open((u8*)"Reader", UXGeom.make((i32)0, (i32)0, (i32)gSw, (i32)gSh), c2);
     app.addWindow(gSecond);
     gBack = new UXButton();
     gBack.setTitle((u8*)"Back");
-    c2.addSubview(gBack, UXGeom.make((i16)20, (i16)20, (i16)100, (i16)44));
+    c2.addSubview(gBack, UXGeom.make((i32)20, (i32)20, (i32)100, (i32)44));
     gReply = new UXButton();
     gReply.setTitle((u8*)"Reply");
-    c2.addSubview(gReply, UXGeom.make((i16)140, (i16)20, (i16)100, (i16)44));
+    c2.addSubview(gReply, UXGeom.make((i32)140, (i32)20, (i32)100, (i32)44));
     gHv = new UXHTMLView();
     gHv.setHTML((u8*)"<html><body style=\"font-size:40px;color:black\"><p>Hello. Hello. Hello.</p></body></html>");
-    c2.addSubview(gHv, UXGeom.make((i16)20, (i16)80, (i16)300, (i16)200));
+    c2.addSubview(gHv, UXGeom.make((i32)20, (i32)80, (i32)300, (i32)200));
     gSecond.tree.finalise();
     gSecond.displayAll();
     u8* v = getenv((u8*)"UX_VARIANT");

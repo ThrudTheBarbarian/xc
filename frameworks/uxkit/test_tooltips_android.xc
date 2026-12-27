@@ -54,7 +54,7 @@ void testBody(void)
     gDriver.boot(&sw, &sh);
     gWin = new UXWindow();
     UXView* root = new UXView();
-    gWin.open((u8*)"tooltips", UXGeom.make((i16)0, (i16)0, (i16)sw, (i16)sh), root);
+    gWin.open((u8*)"tooltips", UXGeom.make((i32)0, (i32)0, (i32)sw, (i32)sh), root);
     UXApplication* app = new UXApplication();
     app.running = true;
     gApp = app;
@@ -62,7 +62,7 @@ void testBody(void)
     gBtn = new UXButton();
     gBtn.setTitle((u8*)"Go");
     gBtn.setToolTip((u8*)"Go now");
-    root.addSubview(gBtn, UXGeom.make((i16)20, (i16)80, (i16)160, (i16)48));
+    root.addSubview(gBtn, UXGeom.make((i32)20, (i32)80, (i32)160, (i32)48));
     gWin.displayAll();
     ux_and_test_call_later((pointer)&start, (i32)1500);
     }

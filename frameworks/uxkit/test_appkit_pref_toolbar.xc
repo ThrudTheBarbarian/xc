@@ -31,16 +31,16 @@ class Starter : Object<UXApplicationDelegate>
         {
         UXView* content = new UXView();
         UXWindow* win = new UXWindow();
-        win.open((u8*)"Settings", UXGeom.make((i16)80, (i16)80, (i16)560, (i16)320), content);
+        win.open((u8*)"Settings", UXGeom.make((i32)80, (i32)80, (i32)560, (i32)320), content);
         app.addWindow(win);
         tb = new UXToolbar();
-        content.addSubview(tb, UXGeom.make((i16)0, (i16)0, (i16)560, (i16)52));
+        content.addSubview(tb, UXGeom.make((i32)0, (i32)0, (i32)560, (i32)52));
         tb.addFlexibleSpace();
-        tb.addItem((u8*)"general", (u8*)"General", (i32)1, (i16)64);
+        tb.addItem((u8*)"general", (u8*)"General", (i32)1, (i32)64);
         tb.setItemIcon((i32)1, (u8*)"settings");
-        tb.addItem((u8*)"accounts", (u8*)"Accounts", (i32)2, (i16)64);
+        tb.addItem((u8*)"accounts", (u8*)"Accounts", (i32)2, (i32)64);
         tb.setItemIcon((i32)2, (u8*)"sf:at");
-        tb.addItem((u8*)"junk", (u8*)"Junk", (i32)3, (i16)64);
+        tb.addItem((u8*)"junk", (u8*)"Junk", (i32)3, (i32)64);
         tb.setItemIcon((i32)3, (u8*)"junk");
         tb.addFlexibleSpace();
         tb.setSelectable(true);

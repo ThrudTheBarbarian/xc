@@ -57,10 +57,10 @@ void main(void)
     gApp = app;
     UXView* c = new UXView();
     UXWindow* w = new UXWindow();
-    w.open((u8*)"Mail", UXGeom.make((i16)60, (i16)60, (i16)360, (i16)100), c);
+    w.open((u8*)"Mail", UXGeom.make((i32)60, (i32)60, (i32)360, (i32)100), c);
     app.addWindow(w);
     UXTextField* to = new UXTextField();
-    c.addSubview(to, UXGeom.make((i16)20, (i16)20, (i16)300, (i16)24));
+    c.addSubview(to, UXGeom.make((i32)20, (i32)20, (i32)300, (i32)24));
     w.displayAll();
     i32 h = w.handle;
 

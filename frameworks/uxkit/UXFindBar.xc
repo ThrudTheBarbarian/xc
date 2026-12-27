@@ -5,7 +5,7 @@
 //
 //     UXFindBar* bar = new UXFindBar();
 //     bar.attachTo((UXFindable*)messageView);
-//     content.addSubview(bar, UXGeom.make((i16)0, (i16)0, (i16)w, (i16)UX_BAR_HEIGHT));
+//     content.addSubview(bar, UXGeom.make((i32)0, (i32)0, (i32)w, (i32)UX_BAR_HEIGHT));
 //     bar.setHidden(true);
 //     UXFindBar.addFindItems(editMenu, bar);       // Command-F shows it, Command-G and Shift-Command-G step
 //
@@ -116,7 +116,7 @@ class UXFindBar : UXView
         UXRect b = self.bounds();
         i32 fw = self.buttonsLeft() - UXFindBar.countW() - (i32)8;
         fw = fw < (i32)60 ? (i32)60 : fw;
-        UXRect r = UXGeom.make((i16)4, (i16)2, (i16)fw, (i16)((i32)b.h - (i32)4));
+        UXRect r = UXGeom.make((i32)4, (i32)2, (i32)fw, (i32)((i32)b.h - (i32)4));
         if (field.superview == (UXView*)0)
             {
             self.addSubview(field, r);
@@ -354,7 +354,7 @@ class UXFindBar : UXView
         String* ct = self.countText();
         i32 ink = UXBarButton.inkColor(true);
         i32 cx = self.buttonsLeft() - (i32)6 - UXFindBar.textW(ct.cString(), (i32)12);
-        g.drawTextFontRGBA(ct.cString(), (i16)cx, (i16)((h - (i32)12) / (i32)2 - (i32)1), (u8*)"", (i32)12, (i32)UXWEIGHT_NORMAL, false,
+        g.drawTextFontRGBA(ct.cString(), (i32)cx, (i32)((h - (i32)12) / (i32)2 - (i32)1), (u8*)"", (i32)12, (i32)UXWEIGHT_NORMAL, false,
                            (ink >> (i32)16) & (i32)255, (ink >> (i32)8) & (i32)255, ink & (i32)255, (i32)255);
         for (i32 i = (i32)0; i < (i32)4; i = i + (i32)1)
             {
@@ -363,7 +363,7 @@ class UXFindBar : UXView
             UXBarButton.drawFace(g, x, w, h, i == (i32)UX_FIND_CASE && matchCase, i == pressed, i == hover);
             u8* lab = i == (i32)UX_FIND_PREV ? (u8*)"‹" : (i == (i32)UX_FIND_NEXT ? (u8*)"›" : (i == (i32)UX_FIND_CASE ? (u8*)"Aa" : (u8*)"Done"));
             i32 tw = UXFindBar.textW(lab, (i32)13);
-            g.drawTextFontRGBA(lab, (i16)(x + (w - tw) / (i32)2), (i16)((h - (i32)13) / (i32)2 - (i32)1), (u8*)"", (i32)13, (i32)UXWEIGHT_NORMAL, false,
+            g.drawTextFontRGBA(lab, (i32)(x + (w - tw) / (i32)2), (i32)((h - (i32)13) / (i32)2 - (i32)1), (u8*)"", (i32)13, (i32)UXWEIGHT_NORMAL, false,
                                (ink >> (i32)16) & (i32)255, (ink >> (i32)8) & (i32)255, ink & (i32)255, (i32)255);
             }
         }

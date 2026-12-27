@@ -121,7 +121,7 @@ class Starter : Object<UXApplicationDelegate>
         gScan.setOnScan(&self.scanned);
         gScan.setOnError(&self.noCamera);
         UXWindow* win = new UXWindow();
-        win.open((u8*)"UXKit Camera Test", UXGeom.make((i16)60, (i16)60, (i16)480, (i16)360), gScan);
+        win.open((u8*)"UXKit Camera Test", UXGeom.make((i32)60, (i32)60, (i32)480, (i32)360), gScan);
         app.addWindow(win);
         ck(gScan.start(), "the camera is starting");
         // the rest on the app's tick (the first time, frames come after the person allows the camera)

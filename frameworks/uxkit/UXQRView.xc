@@ -75,7 +75,7 @@ class UXQRView : UXView
                     x1 = x1 + (i32)1;
                     }
                 // a run of dark modules as one rectangle
-                g.fillRectRGB(UXGeom.make((i16)(ox + x * m), (i16)(oy + y * m), (i16)((x1 - x) * m), (i16)m), (i32)0, (i32)0, (i32)0);
+                g.fillRectRGB(UXGeom.make((i32)(ox + x * m), (i32)(oy + y * m), (i32)((x1 - x) * m), (i32)m), (i32)0, (i32)0, (i32)0);
                 x = x1;
                 }
             }

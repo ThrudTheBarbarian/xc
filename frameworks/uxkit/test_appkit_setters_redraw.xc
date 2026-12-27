@@ -39,17 +39,17 @@ void main(void)
     gApp = app;
     UXView* content = new UXView();
     UXWindow* win = new UXWindow();
-    win.open((u8*)"Setters", UXGeom.make((i16)40, (i16)40, (i16)360, (i16)320), content);
+    win.open((u8*)"Setters", UXGeom.make((i32)40, (i32)40, (i32)360, (i32)320), content);
     app.addWindow(win);
     runSetterChecks(win, content);
 
     // the native case: shown with no items, filled afterwards, and only the run loop's own repaint
     UXView* c2 = new UXView();
     UXWindow* w2 = new UXWindow();
-    w2.open((u8*)"Popup", UXGeom.make((i16)420, (i16)40, (i16)300, (i16)120), c2);
+    w2.open((u8*)"Popup", UXGeom.make((i32)420, (i32)40, (i32)300, (i32)120), c2);
     app.addWindow(w2);
     UXPopUpButton* p = new UXPopUpButton();
-    c2.addSubview(p, UXGeom.make((i16)20, (i16)20, (i16)200, (i16)26));
+    c2.addSubview(p, UXGeom.make((i32)20, (i32)20, (i32)200, (i32)26));
     w2.displayAll();
     app.displayIfNeeded();
     i32 before = ux_ak_popup_item_count(w2.handle, (i32)p.index);
@@ -77,12 +77,12 @@ void main(void)
     // a segmented control shown with no segments and filled afterwards gets them natively
     UXView* c3 = new UXView();
     UXWindow* w3 = new UXWindow();
-    w3.open((u8*)"Segments", UXGeom.make((i16)420, (i16)200, (i16)300, (i16)160), c3);
+    w3.open((u8*)"Segments", UXGeom.make((i32)420, (i32)200, (i32)300, (i32)160), c3);
     app.addWindow(w3);
     UXSegmentedControl* sg = new UXSegmentedControl();
-    c3.addSubview(sg, UXGeom.make((i16)20, (i16)20, (i16)220, (i16)26));
+    c3.addSubview(sg, UXGeom.make((i32)20, (i32)20, (i32)220, (i32)26));
     UXTextField* tf = new UXTextField();
-    c3.addSubview(tf, UXGeom.make((i16)20, (i16)70, (i16)220, (i16)24));
+    c3.addSubview(tf, UXGeom.make((i32)20, (i32)70, (i32)220, (i32)24));
     w3.displayAll();
     app.displayIfNeeded();
     i32 segBefore = ux_ak_test_seg_count(w3.handle, (i32)sg.index);
@@ -97,8 +97,8 @@ void main(void)
     // a press through the toolkit on a native field (a test's or a replay's) makes it the first responder
     UXEvent* ev = new UXEvent();
     ev.kind = (u8)UXEventMouseDown;
-    ev.x = (i16)40;
-    ev.y = (i16)80;
+    ev.x = (i32)40;
+    ev.y = (i32)80;
     w3.dispatchMouse(ev);
     ev.kind = (u8)UXEventMouseUp;
     w3.dispatchMouseUp(ev);

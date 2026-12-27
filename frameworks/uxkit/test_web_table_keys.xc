@@ -91,11 +91,11 @@ void main(void)
     gSrc = new Src();
     UXView* content = new UXView();
     UXWindow* win = new UXWindow();
-    win.open((u8*)"Inbox", UXGeom.make((i16)0, (i16)0, (i16)320, (i16)200), content);
+    win.open((u8*)"Inbox", UXGeom.make((i32)0, (i32)0, (i32)320, (i32)200), content);
     app.addWindow(win);
     KeyTable* tv = new KeyTable();
-    content.addSubview(tv, UXGeom.make((i16)10, (i16)10, (i16)300, (i16)180));
-    tv.addColumn((u8*)"", (i16)280);
+    content.addSubview(tv, UXGeom.make((i32)10, (i32)10, (i32)300, (i32)180));
+    tv.addColumn((u8*)"", (i32)280);
     tv.setShowsHeader(false);
     tv.setDataSource(gSrc);
     tv.setDelegate(gCtl);

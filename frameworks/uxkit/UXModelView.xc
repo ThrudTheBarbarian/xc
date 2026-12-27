@@ -211,7 +211,7 @@ class UXModelView : UXGLView
         i32 y = (i32)(l.y + (l.y >= 0.0 ? 0.5 : -0.5));
         x = l.alignH == (i32)0 ? x : (l.alignH == (i32)1 ? x - tw / (i32)2 : x - tw);
         y = l.alignV == (i32)0 ? y : (l.alignV == (i32)1 ? y - size / (i32)2 : y - size);
-        return UXGeom.make((i16)x, (i16)y, (i16)tw, (i16)size);
+        return UXGeom.make((i32)x, (i32)y, (i32)tw, (i32)size);
         }
 
     // ---- reading it back ----------------------------------------------------------------------------
@@ -297,7 +297,7 @@ class UXModelView : UXGLView
             picH = h;
             stale = false;
             }
-        g.drawPixels((u8*)picture.px, w, h, (i32)UXPIX_ARGB32, UXGeom.make((i16)0, (i16)0, (i16)w, (i16)h), b, (i32)255);
+        g.drawPixels((u8*)picture.px, w, h, (i32)UXPIX_ARGB32, UXGeom.make((i32)0, (i32)0, (i32)w, (i32)h), b, (i32)255);
         if (axes != (UXAxes3D*)0)
             {
             Array<UXAxisLabel>* ls = axes.labels(mesh, camera, w, h);
@@ -456,8 +456,8 @@ class UXModelView : UXGLView
         if (panning)
             {
             UXRect b = self.bounds();
-            double hw = (double)(b.w > (i16)0 ? (i32)b.w : (i32)1) * 0.5;
-            double hh = (double)(b.h > (i16)0 ? (i32)b.h : (i32)1) * 0.5;
+            double hw = (double)(b.w > (i32)0 ? (i32)b.w : (i32)1) * 0.5;
+            double hh = (double)(b.h > (i32)0 ? (i32)b.h : (i32)1) * 0.5;
             camera.pan((double)dx / hw, -(double)dy / hh);
             }
         else

@@ -144,7 +144,7 @@ void testBody(void)
     gDriver.boot(&sw, &sh);
     gWin = new UXWindow();
     UXView* root = new UXView();
-    gWin.open((u8*)"segmented", UXGeom.make((i16)0, (i16)0, (i16)sw, (i16)sh), root);
+    gWin.open((u8*)"segmented", UXGeom.make((i32)0, (i32)0, (i32)sw, (i32)sh), root);
     UXApplication* app = new UXApplication();
     app.running = true;
     gApp = app;
@@ -156,14 +156,14 @@ void testBody(void)
     gSeg.addSegment((u8*)"Log", (i32)3);
     gSeg.selectSegment((i32)0);
     gSeg.setAction(&gTarget.picked);
-    root.addSubview(gSeg, UXGeom.make((i16)20, (i16)80, (i16)300, (i16)40));
+    root.addSubview(gSeg, UXGeom.make((i32)20, (i32)80, (i32)300, (i32)40));
     gMulti = new UXSegmentedControl();
     gMulti.setMultiSelect(true);
     gMulti.addSegment((u8*)"B", (i32)1);
     gMulti.addSegment((u8*)"I", (i32)2);
     gMulti.addSegment((u8*)"U", (i32)3);
     gMulti.setAction(&gTarget.picked);
-    root.addSubview(gMulti, UXGeom.make((i16)20, (i16)160, (i16)180, (i16)40));
+    root.addSubview(gMulti, UXGeom.make((i32)20, (i32)160, (i32)180, (i32)40));
     gWin.displayAll();
     ux_and_test_call_later((pointer)&start, (i32)1500);
     }

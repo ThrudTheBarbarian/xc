@@ -123,9 +123,9 @@ void main(void)
     // ---- the native view ----
     UXView* content = new UXView();
     UXWindow* win = new UXWindow();
-    win.open((u8*)"Text", UXGeom.make((i16)60, (i16)60, (i16)400, (i16)300), content);
+    win.open((u8*)"Text", UXGeom.make((i32)60, (i32)60, (i32)400, (i32)300), content);
     app.addWindow(win);
-    content.addSubview(tv, UXGeom.make((i16)10, (i16)10, (i16)380, (i16)280));
+    content.addSubview(tv, UXGeom.make((i32)10, (i32)10, (i32)380, (i32)280));
     win.tree.finalise();
     win.displayAll();
     ck(tv.isNative(), "native: the backend made a GtkTextView");
@@ -212,7 +212,7 @@ void main(void)
     tv.nativeDidChange();
     UXTextStyle* s0 = UXTextStyle.at(tv.attributedText(), (i32)0);
     UXTextStyle* s5 = UXTextStyle.at(tv.attributedText(), (i32)5);
-    ck(s0.color == (i32)-1 && s0.size == (i16)0, "look: text in the ink and default size reads back as plain");
+    ck(s0.color == (i32)-1 && s0.size == (i32)0, "look: text in the ink and default size reads back as plain");
     eqi(s5.color, (i32)0xC03020, "look: a colour of its own stays");
     tv.setMonospace(true);
     tv.nativeDidChange();

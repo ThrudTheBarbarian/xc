@@ -120,7 +120,7 @@ and the user dismissing it closes the window.
 ```c
 UXWindow* compose = new UXWindow();
 compose.setOnSheetClose(&self.composeClosed);
-compose.openSheet((u8*)"New Message", UXGeom.make((i16)0, (i16)0, (i16)560, (i16)420),
+compose.openSheet((u8*)"New Message", UXGeom.make((i32)0, (i32)0, (i32)560, (i32)420),
                   form, mainWindow, (i32)UX_SHEET_HALF);
 app.addWindow(compose);
 ```
@@ -423,7 +423,7 @@ height; its object is the application and its userInfo `{ "height": n }`.
 ### setContentSize
 
 ```c
-void setContentSize(i16 w, i16 h)
+void setContentSize(i32 w, i32 h)
 ```
 
 Reports the CONTENT's full extent. The platform frame owns the scrollbars and
@@ -434,9 +434,9 @@ back.
 ### scrollTo / scrollX / scrollY
 
 ```c
-void scrollTo(i16 x, i16 y)
-i16  scrollX(void)
-i16  scrollY(void)
+void scrollTo(i32 x, i32 y)
+i32  scrollX(void)
+i32  scrollY(void)
 ```
 
 Sets the scroll offset from code (to reveal a row or restore a position) and

@@ -74,9 +74,9 @@ i32 d(i32 n)
     return n;
 #endif
     }
-i16 d16(i32 n)
+i32 d16(i32 n)
     {
-    return (i16)d(n);
+    return (i32)d(n);
     }
 
 // The backdrop leaves the map's rectangle unpainted: where GL is a plane of its own under the 2-D
@@ -86,10 +86,10 @@ class Backdrop : UXView
     void drawRect(UXGraphics* g, UXRect dirty)
         {
         UXRect b = self.bounds();
-        g.fillRectRGB(UXGeom.make((i16)0, (i16)0, b.w, d16((i32)20)), (i32)20, (i32)160, (i32)60);
-        g.fillRectRGB(UXGeom.make((i16)0, d16((i32)140), b.w, (i16)((i32)b.h - d((i32)140))), (i32)20, (i32)160, (i32)60);
-        g.fillRectRGB(UXGeom.make((i16)0, d16((i32)20), d16((i32)20), d16((i32)120)), (i32)20, (i32)160, (i32)60);
-        g.fillRectRGB(UXGeom.make(d16((i32)220), d16((i32)20), (i16)((i32)b.w - d((i32)220)), d16((i32)120)), (i32)20, (i32)160, (i32)60);
+        g.fillRectRGB(UXGeom.make((i32)0, (i32)0, b.w, d16((i32)20)), (i32)20, (i32)160, (i32)60);
+        g.fillRectRGB(UXGeom.make((i32)0, d16((i32)140), b.w, (i32)((i32)b.h - d((i32)140))), (i32)20, (i32)160, (i32)60);
+        g.fillRectRGB(UXGeom.make((i32)0, d16((i32)20), d16((i32)20), d16((i32)120)), (i32)20, (i32)160, (i32)60);
+        g.fillRectRGB(UXGeom.make(d16((i32)220), d16((i32)20), (i32)((i32)b.w - d((i32)220)), d16((i32)120)), (i32)20, (i32)160, (i32)60);
         }
     }
 // The GL view's software fallback, for a backend with no GL: the same blue the GL frame is cleared
@@ -119,7 +119,7 @@ void buildWindow(i32 x, i32 y)
     {
     UXView* back = new Backdrop();
     gWin = new UXWindow();
-    gWin.open((u8*)"snapshot", UXGeom.make((i16)x, (i16)y, d16((i32)360), d16((i32)200)), back);
+    gWin.open((u8*)"snapshot", UXGeom.make((i32)x, (i32)y, d16((i32)360), d16((i32)200)), back);
     if (gApp != (UXApplication*)0)
         {
         gApp.addWindow(gWin);
@@ -277,10 +277,10 @@ void snapChecks(void)
     UXRect r = UXGeom.make(d16((i32)20), d16((i32)20), d16((i32)200), d16((i32)120));
     UXImage* map = gWin.snapshot(&r);
     ck((u8*)"a region is that part of the window, pixel for pixel", map != (UXImage*)0 && map.w == d((i32)200) && map.h == d((i32)120) && sameAs(all, map, d((i32)20), d((i32)20)));
-    UXRect off = UXGeom.make((i16)-10, (i16)-10, (i16)30, (i16)30);
+    UXRect off = UXGeom.make((i32)-10, (i32)-10, (i32)30, (i32)30);
     UXImage* corner = gWin.snapshot(&off);
     ck((u8*)"a region off the edge is clipped to the content", corner != (UXImage*)0 && corner.w == (i32)20 && corner.h == (i32)20 && sameAs(all, corner, (i32)0, (i32)0));
-    UXRect away = UXGeom.make((i16)(cw + (i32)10), (i16)0, (i16)30, (i16)30);
+    UXRect away = UXGeom.make((i32)(cw + (i32)10), (i32)0, (i32)30, (i32)30);
     ck((u8*)"a region wholly off it is null", gWin.snapshot(&away) == (UXImage*)0);
 #if SNAP_WEB
     // one view's repaint paints its own box: the rest of the window keeps what it shows

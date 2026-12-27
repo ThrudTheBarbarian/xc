@@ -51,13 +51,13 @@ class CountView : UXView
 
     UXWindow* win = new UXWindow();
     UXView* content = new UXView();
-    win.open((u8*)"ScrollPaint", UXGeom.make((i16)60, (i16)60, (i16)300, (i16)240), content);
+    win.open((u8*)"ScrollPaint", UXGeom.make((i32)60, (i32)60, (i32)300, (i32)240), content);
     UXScrollView* sv = new UXScrollView();
-    content.addSubview(sv, UXGeom.make((i16)20, (i16)20, (i16)200, (i16)120));
+    content.addSubview(sv, UXGeom.make((i32)20, (i32)20, (i32)200, (i32)120));
     CountView* near = new CountView();
-    sv.document().addSubview(near, UXGeom.make((i16)0, (i16)40, (i16)180, (i16)20));
+    sv.document().addSubview(near, UXGeom.make((i32)0, (i32)40, (i32)180, (i32)20));
     CountView* far = new CountView();
-    sv.document().addSubview(far, UXGeom.make((i16)0, (i16)300, (i16)180, (i16)20));
+    sv.document().addSubview(far, UXGeom.make((i32)0, (i32)300, (i32)180, (i32)20));
     sv.setDocumentHeight((i32)400);
     win.tree.finalise();
     win.displayAll(); // realizes the container and paints it once

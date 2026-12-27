@@ -37,11 +37,11 @@ void check(u8* what, i32 got, i32 want)
     {
     if (got == want)
         {
-        Stdio.printf("  ok   %s = %d\n", what, (i16)got);
+        Stdio.printf("  ok   %s = %d\n", what, (i32)got);
         }
     else
         {
-        Stdio.printf("  FAIL %s = %d (want %d)\n", what, (i16)got, (i16)want);
+        Stdio.printf("  FAIL %s = %d (want %d)\n", what, (i32)got, (i32)want);
         gFails = gFails + (i32)1;
         }
     }
@@ -105,12 +105,12 @@ class ProbeView : UXView
     UXView* content = new UXView();
     UXWindow* win = new UXWindow();
     app.addWindow(win);
-    win.open((u8*)"mouse", UXGeom.make((i16)0, (i16)0, (i16)400, (i16)300), content);
+    win.open((u8*)"mouse", UXGeom.make((i32)0, (i32)0, (i32)400, (i32)300), content);
 
     ProbeView* a = new ProbeView();
     ProbeView* b = new ProbeView();
-    content.addSubview(a, UXGeom.make((i16)10, (i16)10, (i16)100, (i16)60));
-    content.addSubview(b, UXGeom.make((i16)200, (i16)100, (i16)100, (i16)60));
+    content.addSubview(a, UXGeom.make((i32)10, (i32)10, (i32)100, (i32)60));
+    content.addSubview(b, UXGeom.make((i32)200, (i32)100, (i32)100, (i32)60));
     win.tree.finalise();
     win.displayAll();
 
@@ -164,9 +164,9 @@ class ProbeView : UXView
     // here.  Worth revisiting if GTK ever regains event injection.
     UXButton* nb = new UXButton();
     nb.setTitle((u8*)"Live");
-    content.addSubview(nb, UXGeom.make((i16)20, (i16)200, (i16)80, (i16)26));
+    content.addSubview(nb, UXGeom.make((i32)20, (i32)200, (i32)80, (i32)26));
     UXShieldView* shield = new UXShieldView();
-    content.addSubview(shield, UXGeom.make((i16)0, (i16)180, (i16)400, (i16)120));
+    content.addSubview(shield, UXGeom.make((i32)0, (i32)180, (i32)400, (i32)120));
     win.tree.finalise();
     win.displayAll();
     check("the shield is realized as a real widget", ux_gtk_has_shield(win.handle), (i32)1);
@@ -177,7 +177,7 @@ class ProbeView : UXView
     // must put the shield back on top or it works only until the next widget.
     UXButton* later = new UXButton();
     later.setTitle((u8*)"Later");
-    content.addSubview(later, UXGeom.make((i16)200, (i16)210, (i16)80, (i16)26));
+    content.addSubview(later, UXGeom.make((i32)200, (i32)210, (i32)80, (i32)26));
     win.tree.finalise();
     win.displayAll();
     check("a widget realized later does not bury the shield",
@@ -194,7 +194,7 @@ class ProbeView : UXView
     // and "the switch moved" are different claims.
     UXCheckbox* cb = new UXCheckbox();
     cb.setTitle((u8*)"Tick");
-    content.addSubview(cb, UXGeom.make((i16)20, (i16)240, (i16)120, (i16)24));
+    content.addSubview(cb, UXGeom.make((i32)20, (i32)240, (i32)120, (i32)24));
     win.tree.finalise();
     win.displayAll();
     check("a check box starts off", ux_gtk_get_check(win.handle, (i32)cb.index), (i32)0);
@@ -213,7 +213,7 @@ class ProbeView : UXView
     // GtkLabel, not the peer: "we set the field" is not "the text moved".
     UXLabel* lb = new UXLabel();
     lb.setTitle((u8*)"Name:");
-    content.addSubview(lb, UXGeom.make((i16)20, (i16)270, (i16)120, (i16)24));
+    content.addSubview(lb, UXGeom.make((i32)20, (i32)270, (i32)120, (i32)24));
     win.tree.finalise();
     win.displayAll();
     check("a label starts left-aligned", ux_gtk_get_align(win.handle, (i32)lb.index), (i32)UX_ALIGN_LEFT);
@@ -231,6 +231,6 @@ class ProbeView : UXView
         }
     else
         {
-        Stdio.printf("FAIL: %d check(s)\n", (i16)gFails);
+        Stdio.printf("FAIL: %d check(s)\n", (i32)gFails);
         }
     }

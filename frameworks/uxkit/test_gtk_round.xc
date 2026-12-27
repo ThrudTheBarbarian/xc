@@ -61,12 +61,12 @@ void main(void)
         }
     UXWindow* win = new UXWindow();
     RoundBoard* board = new RoundBoard();
-    win.open((u8*)"Round", UXGeom.make((i16)80, (i16)80, (i16)200, (i16)140), board);
+    win.open((u8*)"Round", UXGeom.make((i32)80, (i32)80, (i32)200, (i32)140), board);
     UXScrollView* sv = new UXScrollView();
     sv.setCornerRadius((i32)16);
     sv.setBorderRGB((i32)60, (i32)60, (i32)60);
-    board.addSubview(sv, UXGeom.make((i16)20, (i16)20, (i16)140, (i16)90));
-    sv.document().addSubview(new RoundDoc(), UXGeom.make((i16)0, (i16)0, (i16)200, (i16)400));
+    board.addSubview(sv, UXGeom.make((i32)20, (i32)20, (i32)140, (i32)90));
+    sv.document().addSubview(new RoundDoc(), UXGeom.make((i32)0, (i32)0, (i32)200, (i32)400));
     sv.setDocumentHeight((i32)400); // taller than the panel: the bar is shown
     win.displayAll();
     ux_gtk_wait_allocated(win.handle);

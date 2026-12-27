@@ -45,7 +45,7 @@ base.bolded().italicized().withSize(14);    // Helvetica 14 Bold Italic
 ### make
 
 ```c
-static UXFont* make(u8* family, i16 size)
+static UXFont* make(u8* family, i32 size)
 ```
 
 Family and point size, no traits. The default font is `System 12`.
@@ -53,7 +53,7 @@ Family and point size, no traits. The default font is `System 12`.
 ### makeTraits
 
 ```c
-static UXFont* makeTraits(u8* family, i16 size, bool bold, bool italic)
+static UXFont* makeTraits(u8* family, i32 size, bool bold, bool italic)
 ```
 
 Sets all four at once. Use it to restore a saved font, where the traits are
@@ -71,7 +71,7 @@ none of them can affect the receiver.
 ### withSize
 
 ```c
-UXFont* withSize(i16 s)
+UXFont* withSize(i32 s)
 ```
 
 ### withFamily
@@ -123,7 +123,7 @@ b.togglingBold();                      // Helvetica 12
 ### scaledBy
 
 ```c
-UXFont* scaledBy(i16 pct)
+UXFont* scaledBy(i32 pct)
 ```
 
 A percentage of the current size, integer-rounded: `scaledBy(150)` on 12

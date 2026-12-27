@@ -31,8 +31,8 @@ class Controller : Object<UXApplicationDelegate>
         UXRect r = v.absoluteFrame();
         UXEvent* e = new UXEvent();
         e.kind = (u8)UXEventMouseDown;
-        e.x = (i16)(r.x + r.w / (i16)2);
-        e.y = (i16)(r.y + r.h / (i16)2);
+        e.x = (i32)(r.x + r.w / (i32)2);
+        e.y = (i32)(r.y + r.h / (i32)2);
         win.dispatchMouse(e);
         }
 
@@ -41,12 +41,12 @@ class Controller : Object<UXApplicationDelegate>
         UXView* content = new UXView();
         UXWindow* win = new UXWindow();
         a.addWindow(win);
-        win.open("check", UXGeom.make((i16)4, (i16)4, (i16)180, (i16)80), content);
+        win.open("check", UXGeom.make((i32)4, (i32)4, (i32)180, (i32)80), content);
 
         box = new UXCheckbox();
         box.setTitle("Enable");
         box.setAction(&self.onToggle);
-        content.addSubview(box, UXGeom.make((i16)8, (i16)8, (i16)120, (i16)16));
+        content.addSubview(box, UXGeom.make((i32)8, (i32)8, (i32)120, (i32)16));
         win.tree.finalise();
         win.displayAll();
 

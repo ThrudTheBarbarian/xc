@@ -72,12 +72,12 @@ void main(void)
 
     UXWindow* win = new UXWindow();
     UXView* content = new UXView();
-    win.open((u8*)"ScrollClick", UXGeom.make((i16)60, (i16)60, (i16)300, (i16)240), content);
+    win.open((u8*)"ScrollClick", UXGeom.make((i32)60, (i32)60, (i32)300, (i32)240), content);
     UXScrollView* sv = new UXScrollView();
-    content.addSubview(sv, UXGeom.make((i16)20, (i16)20, (i16)200, (i16)120));
-    sv.setLineHeight((i16)20);
+    content.addSubview(sv, UXGeom.make((i32)20, (i32)20, (i32)200, (i32)120));
+    sv.setLineHeight((i32)20);
     MarkView* mark = new MarkView();
-    sv.document().addSubview(mark, UXGeom.make((i16)0, (i16)60, (i16)180, (i16)20));
+    sv.document().addSubview(mark, UXGeom.make((i32)0, (i32)60, (i32)180, (i32)20));
     sv.setDocumentHeight((i32)400);
     win.tree.finalise();
     win.displayAll(); // realizeTree creates the native UXScroll32 child

@@ -20,11 +20,11 @@ void chk(u8* what, i32 got, i32 want)
     {
     if (got == want)
         {
-        Stdio.printf("  ok   %s = %d\n", what, (i16)got);
+        Stdio.printf("  ok   %s = %d\n", what, (i32)got);
         }
     else
         {
-        Stdio.printf("  FAIL %s = %d (want %d)\n", what, (i16)got, (i16)want);
+        Stdio.printf("  FAIL %s = %d (want %d)\n", what, (i32)got, (i32)want);
         gFails = gFails + (i32)1;
         }
     }
@@ -33,19 +33,19 @@ void expect(u8* name, UXView* v, i32 x, i32 y, i32 w, i32 h)
     UXRect f = v.frame();
     if ((i32)f.x == x && (i32)f.y == y && (i32)f.w == w && (i32)f.h == h)
         {
-        Stdio.printf("  ok   %s = %d,%d,%d,%d\n", name, (i16)f.x, (i16)f.y, (i16)f.w, (i16)f.h);
+        Stdio.printf("  ok   %s = %d,%d,%d,%d\n", name, (i32)f.x, (i32)f.y, (i32)f.w, (i32)f.h);
         }
     else
         {
         Stdio.printf("  FAIL %s = %d,%d,%d,%d (want %d,%d,%d,%d)\n", name,
-                     (i16)f.x, (i16)f.y, (i16)f.w, (i16)f.h, (i16)x, (i16)y, (i16)w, (i16)h);
+                     (i32)f.x, (i32)f.y, (i32)f.w, (i32)f.h, (i32)x, (i32)y, (i32)w, (i32)h);
         gFails = gFails + (i32)1;
         }
     }
 UXView* child(UXView* parent, i32 x, i32 y, i32 w, i32 h, i32 mask)
     {
     UXView* v = new UXView();
-    parent.addSubview(v, UXGeom.make((i16)x, (i16)y, (i16)w, (i16)h));
+    parent.addSubview(v, UXGeom.make((i32)x, (i32)y, (i32)w, (i32)h));
     v.setAutoresizeMask(mask);
     return v;
     }
@@ -57,7 +57,7 @@ class Del : Object<UXApplicationDelegate>
         gFails = (i32)0;
         UXWindow* win = new UXWindow();
         UXView* c = new UXView();
-        win.open((u8*)"S", UXGeom.make((i16)0, (i16)0, (i16)200, (i16)100), c);
+        win.open((u8*)"S", UXGeom.make((i32)0, (i32)0, (i32)200, (i32)100), c);
         app.addWindow(win);
 
         UXView* pinTL = child(c, (i32)10, (i32)10, (i32)50, (i32)20, (i32)0);
@@ -95,5 +95,5 @@ class Del : Object<UXApplicationDelegate>
     Stdio.printf(gFails == (i32)0
                      ? "PASS: the neutral springs & struts solver lays out every mask correctly\n"
                      : "FAIL: %d spring checks failed\n",
-                 (i16)gFails);
+                 (i32)gFails);
     }

@@ -45,7 +45,7 @@ protocol UXOutlineDataSource
     optional u8* iconForItem(UXOutlineView * o, Object * item);
     // As a table's: an item's own row height, a view for its cell (reuse: the cell's last view, or 0),
     // styled text for its cell.
-    optional i16 heightOfItem(UXOutlineView * o, Object * item);
+    optional i32 heightOfItem(UXOutlineView * o, Object * item);
     optional UXView* viewForItem(UXOutlineView * o, Object * item, i32 col, UXView * reuse);
     optional AttributedString* attributedValueForItem(UXOutlineView * o, Object * item, i32 col);
     // An item's context menu, as a table's menuForRow: on a secondary click (a long press), or from the
@@ -122,23 +122,23 @@ class UXOutlineNode : Object
             }
 
         // The triangle sits in the indent gutter this row's level bought it.
-        i16 h = self.bounds().h;
-        i16 x = (i16)((i32)n.level * (i32)UX_INDENT + (i32)2);
-        i16 y = (i16)((i32)h / (i32)2 - (i32)UX_TRI / (i32)2);
+        i32 h = self.bounds().h;
+        i32 x = (i32)((i32)n.level * (i32)UX_INDENT + (i32)2);
+        i32 y = (i32)((i32)h / (i32)2 - (i32)UX_TRI / (i32)2);
 
         // ▼
         if (n.expanded)
             {
             g.fillTriangle(x, y,
-                           (i16)(x + UX_TRI), y,
-                           (i16)(x + UX_TRI / 2), (i16)(y + UX_TRI), (i32)1);
+                           (i32)(x + UX_TRI), y,
+                           (i32)(x + UX_TRI / 2), (i32)(y + UX_TRI), (i32)1);
             }
         // ▶
         else
             {
             g.fillTriangle(x, y,
-                           (i16)(x + UX_TRI), (i16)(y + UX_TRI / 2),
-                           x, (i16)(y + UX_TRI), (i32)1);
+                           (i32)(x + UX_TRI), (i32)(y + UX_TRI / 2),
+                           x, (i32)(y + UX_TRI), (i32)1);
             }
         }
 
@@ -156,7 +156,7 @@ class UXOutlineNode : Object
         bool group = outline.isGroupRow(row);
         if (!group && table != (UXTableView*)0 && table.isRowSelected(row))
             {
-            UXPainter.fillRoundRectRGB(g, UXGeom.make((i16)4, (i16)1, (i16)(b.w - (i16)8), (i16)(b.h - (i16)2)), (i32)6,
+            UXPainter.fillRoundRectRGB(g, UXGeom.make((i32)4, (i32)1, (i32)(b.w - (i32)8), (i32)(b.h - (i32)2)), (i32)6,
                                        (i32)205, (i32)205, (i32)210);
             }
         i32 x = n.level * (i32)UX_INDENT + (i32)6;
@@ -191,9 +191,9 @@ class UXOutlineNode : Object
                 bw = (i32)20;
                 }
             i32 bx = (i32)b.w - bw - (i32)10;
-            UXPainter.fillRoundRectRGB(g, UXGeom.make((i16)bx, (i16)(cy - (i32)8), (i16)bw, (i16)16), (i32)8,
+            UXPainter.fillRoundRectRGB(g, UXGeom.make((i32)bx, (i32)(cy - (i32)8), (i32)bw, (i32)16), (i32)8,
                                        (i32)196, (i32)196, (i32)200);
-            g.drawTextFontRGBA(badge, (i16)(bx + (bw - tw) / (i32)2), (i16)(cy - (i32)7), (u8*)0, (i32)UX_SL_BADGE,
+            g.drawTextFontRGBA(badge, (i32)(bx + (bw - tw) / (i32)2), (i32)(cy - (i32)7), (u8*)0, (i32)UX_SL_BADGE,
                                (i32)600, false, (i32)70, (i32)70, (i32)76, (i32)255);
             }
         }
@@ -221,8 +221,8 @@ class UXOutlineNode : Object
             if (n != (UXOutlineNode*)0 && n.expandable)
                 {
                 UXRect f = self.absoluteFrame();
-                i16 gx = (i16)(f.x + (i16)((i32)n.level * (i32)UX_INDENT));
-                if (e.x >= gx && e.x < (i16)(gx + (i16)(UX_TRI + (i16)4)))
+                i32 gx = (i32)(f.x + (i32)((i32)n.level * (i32)UX_INDENT));
+                if (e.x >= gx && e.x < (i32)(gx + (i32)(UX_TRI + (i32)4)))
                     {
                     outline.toggleRow(row);
                     return; // the toggle CONSUMES the click
@@ -259,7 +259,7 @@ class UXOutlineNode : Object
         self.setShowsHeader(!on);
         if (on)
             {
-            self.setRowHeight((i16)UX_SL_ROW);
+            self.setRowHeight((i32)UX_SL_ROW);
             }
         self.loadIfShown();
         }
@@ -342,7 +342,7 @@ class UXOutlineNode : Object
     i32 heightFor(i32 r)
         {
         UXOutlineNode* n = self.nodeAt(r);
-        callback f i16(UXOutlineView * o, Object * item) = &outlineSource.heightOfItem;
+        callback f i32(UXOutlineView * o, Object * item) = &outlineSource.heightOfItem;
         if (outlineSource == (UXOutlineDataSource*)0 || !f || n == (UXOutlineNode*)0)
             {
             return (i32)rowHeight;
@@ -351,7 +351,7 @@ class UXOutlineNode : Object
         }
     bool variableHeights(void)
         {
-        callback f i16(UXOutlineView * o, Object * item) = &outlineSource.heightOfItem;
+        callback f i32(UXOutlineView * o, Object * item) = &outlineSource.heightOfItem;
         if (!f) // (a callback is never an operand of && here: wasm32 misreads one, #1123)
             {
             return false;
@@ -512,7 +512,7 @@ class UXOutlineNode : Object
             {
             return (Object*)0;
             }
-        UXOutlineNode* n = self.nodeAt(self.rowAtWindowY((i16)y));
+        UXOutlineNode* n = self.nodeAt(self.rowAtWindowY((i32)y));
         return n != (UXOutlineNode*)0 ? n.item : (Object*)0;
         }
     // A drawn row's drag carries what the source says, and reports where it began.
@@ -647,29 +647,29 @@ class UXOutlineNode : Object
             }
 
         i32 ncols = (i32)columns.count();
-        i16 cx = (i16)0;
+        i32 cx = (i32)0;
         for (i32 c = (i32)0; c < ncols; c++)
             {
             UXTableColumn* col = (UXTableColumn* ?)columns.get((u32)c);
-            i16 ind = (i32)c == (i32)0
-                          ? (i16)((i32)node.level * (i32)UX_INDENT + (i32)UX_TRI + (i32)4)
-                          : (i16)0;
+            i32 ind = (i32)c == (i32)0
+                          ? (i32)((i32)node.level * (i32)UX_INDENT + (i32)UX_TRI + (i32)4)
+                          : (i32)0;
             if (sourceList && (i32)c == (i32)0)
                 {
                 // after the chevron and the icon, short of the badge
                 bool grp = self.isGroupRow(r);
-                ind = (i16)((i32)node.level * (i32)UX_INDENT + (i32)UX_TRI + (i32)10 +
+                ind = (i32)((i32)node.level * (i32)UX_INDENT + (i32)UX_TRI + (i32)10 +
                             (!grp && self.rowIcon(r) != (u8*)0 ? (i32)UX_SL_ICON : (i32)0));
                 UXTableCell* gc = (UXTableCell* ?)rv.subviews.get((u32)c);
                 gc.style = grp ? (i32)UX_CELL_GROUP : (i32)UX_CELL_PLAIN;
                 }
 
             UXTableCell* cell = (UXTableCell* ?)rv.subviews.get((u32)c);
-            owner.setFrameOf(cell.index, UXGeom.make((i16)(cx + ind), (i16)0,
-                                                     (i16)(col.width - ind), (i16)self.rowHeightAt(r)));
+            owner.setFrameOf(cell.index, UXGeom.make((i32)(cx + ind), (i32)0,
+                                                     (i32)(col.width - ind), (i32)self.rowHeightAt(r)));
             cell.text = outlineSource.valueForItem(self, node.item, c); // custom-drawn cell (not spec)
             self.configureCellContent(cell, r, c);
-            cx = (i16)(cx + col.width);
+            cx = (i32)(cx + col.width);
             }
         }
 

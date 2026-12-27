@@ -151,12 +151,12 @@ void main(void)
     gApp = app;
     UXView* content = new UXView();
     UXWindow* win = new UXWindow();
-    win.open((u8*)"Stacks", UXGeom.make((i16)0, (i16)0, (i16)500, (i16)500), content);
+    win.open((u8*)"Stacks", UXGeom.make((i32)0, (i32)0, (i32)500, (i32)500), content);
     app.addWindow(win);
 
     Stdio.printf("-- a column: added views placed, spacing 8, padding 10\n");
     UXStack* col = UXStack.column((i32)8);
-    content.addSubview(col, UXGeom.make((i16)0, (i16)0, (i16)200, (i16)300));
+    content.addSubview(col, UXGeom.make((i32)0, (i32)0, (i32)200, (i32)300));
     col.setPadding((i32)10);
     UXView* a = new UXView();
     UXView* b = new UXView();
@@ -195,15 +195,15 @@ void main(void)
     frame("...c at the bottom inset", c, (i32)10, (i32)250, (i32)180, (i32)40);
 
     Stdio.printf("-- resized by setFrame\n");
-    col.setFrame(UXGeom.make((i16)0, (i16)0, (i16)300, (i16)400));
+    col.setFrame(UXGeom.make((i32)0, (i32)0, (i32)300, (i32)400));
     frame("wider and taller: b takes the extra 100", b, (i32)10, (i32)38, (i32)280, (i32)304);
     frame("c at the new bottom inset", c, (i32)10, (i32)350, (i32)280, (i32)40);
 
     Stdio.printf("-- nested, and resized by the window's springs\n");
     UXView* holder = new UXView();
-    content.addSubview(holder, UXGeom.make((i16)0, (i16)0, (i16)240, (i16)100));
+    content.addSubview(holder, UXGeom.make((i32)0, (i32)0, (i32)240, (i32)100));
     UXStack* rowS = UXStack.row((i32)0);
-    holder.addSubview(rowS, UXGeom.make((i16)0, (i16)0, (i16)240, (i16)100));
+    holder.addSubview(rowS, UXGeom.make((i32)0, (i32)0, (i32)240, (i32)100));
     rowS.setAutoresizeMask((i32)UX_FLEX_WIDTH | (i32)UX_FLEX_HEIGHT);
     rowS.setDistribution((i32)UX_STACK_DIST_EQUAL);
     UXView* left = new UXView();
@@ -217,7 +217,7 @@ void main(void)
     inner.addArrangedSubview(i1, (i32)50, (i32)20);
     frame("the inner column, half the row", inner, (i32)120, (i32)0, (i32)120, (i32)100);
     frame("its last view takes the rest", i1, (i32)0, (i32)24, (i32)120, (i32)76);
-    holder.setFrame(UXGeom.make((i16)0, (i16)0, (i16)400, (i16)200));
+    holder.setFrame(UXGeom.make((i32)0, (i32)0, (i32)400, (i32)200));
     holder.resizeSubviews((i32)240, (i32)100, (i32)400, (i32)200);
     frame("springs: the row follows its parent", rowS, (i32)0, (i32)0, (i32)400, (i32)200);
     frame("...the inner column is half of it", inner, (i32)200, (i32)0, (i32)200, (i32)200);
@@ -225,11 +225,11 @@ void main(void)
 
     Stdio.printf("-- a view that wraps\n");
     UXStack* wcol = UXStack.column((i32)0);
-    content.addSubview(wcol, UXGeom.make((i16)0, (i16)0, (i16)100, (i16)300));
+    content.addSubview(wcol, UXGeom.make((i32)0, (i32)0, (i32)100, (i32)300));
     Wrapper* wr = new Wrapper();
     wcol.addArrangedSubview(wr, (i32)100, (i32)10);
     frame("as tall as it asks at the column's width", wr, (i32)0, (i32)0, (i32)100, (i32)60);
-    wcol.setFrame(UXGeom.make((i16)0, (i16)0, (i16)200, (i16)300));
+    wcol.setFrame(UXGeom.make((i32)0, (i32)0, (i32)200, (i32)300));
     frame("wider: shorter", wr, (i32)0, (i32)0, (i32)200, (i32)30);
 
     Stdio.printf("-- in an rsc document\n");

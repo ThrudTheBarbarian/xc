@@ -277,7 +277,7 @@ void main(void)
     // loaded into a view with a size, a JSON form fills it (a phone's window), not its drawn size
     UXView* phone = new UXView();
     UXWindow* pwin = new UXWindow();
-    pwin.open((u8*)"Phone", UXGeom.make((i16)0, (i16)0, (i16)390, (i16)700), phone);
+    pwin.open((u8*)"Phone", UXGeom.make((i32)0, (i32)0, (i32)390, (i32)700), phone);
     UXRscInstance* fi = UXRsc.loadDocAs(UXRscReader.read(b6.bytes(), (i32)b6.length()), (i32)0, (i32)UXR_V_DESKTOP, (i32)UXR_V_ORIENT_NONE,
                                         (UXDesignable*)new PairingController(), phone);
     UXRect fr = fi.root.frame();

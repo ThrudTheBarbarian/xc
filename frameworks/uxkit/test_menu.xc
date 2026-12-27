@@ -100,7 +100,7 @@ class Controller : Object<UXApplicationDelegate>
             a.dispatchEvent(ev);
             }
         Stdio.printf("5. the separator: object %d, fired unchanged? %d\n",
-                     sepObj, (i16)(fired == before ? 1 : 0));
+                     sepObj, (i32)(fired == before ? 1 : 0));
 
         // ---- 5. the SECOND menu routes to ITS items ------------------------
         i32 cutObj = (i32)-1;
@@ -144,7 +144,7 @@ class Controller : Object<UXApplicationDelegate>
         else
             {
             Stdio.printf("FAIL: tree=%d hit=%d fired=%d\n",
-                         (i16)(bar.tree != (pointer)0 ? 1 : 0), hit, fired);
+                         (i32)(bar.tree != (pointer)0 ? 1 : 0), hit, fired);
             }
         a.stop();
         return (i32)0;

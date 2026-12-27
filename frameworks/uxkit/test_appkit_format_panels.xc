@@ -61,13 +61,13 @@ class Controller : Object<UXApplicationDelegate>
         {
         UXWindow* win = new UXWindow();
         UXView* content = new UXView();
-        win.open((u8*)"Format", UXGeom.make((i16)60, (i16)60, (i16)420, (i16)260), content);
+        win.open((u8*)"Format", UXGeom.make((i32)60, (i32)60, (i32)420, (i32)260), content);
         app.addWindow(win);
         UXTextView* tv = new UXTextView();
-        content.addSubview(tv, UXGeom.make((i16)10, (i16)10, (i16)390, (i16)100));
+        content.addSubview(tv, UXGeom.make((i32)10, (i32)10, (i32)390, (i32)100));
         tv.setText(String.withCString((u8*)"plain then styled"));
         UXTextView* tv2 = new UXTextView();
-        content.addSubview(tv2, UXGeom.make((i16)10, (i16)130, (i16)390, (i16)100));
+        content.addSubview(tv2, UXGeom.make((i32)10, (i32)130, (i32)390, (i32)100));
         tv2.setHTMLText((u8*)"<p><span style=\"font-family:'Verdana'\">second</span> view</p>");
         win.tree.finalise();
         win.displayAll();

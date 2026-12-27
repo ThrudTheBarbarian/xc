@@ -18,12 +18,12 @@ void expect(u8* name, UXView* v, i32 x, i32 y, i32 w, i32 h)
     UXRect f = v.frame();
     if ((i32)f.x == x && (i32)f.y == y && (i32)f.w == w && (i32)f.h == h)
         {
-        Stdio.printf("  ok   %s = %d,%d,%d,%d\n", name, (i16)f.x, (i16)f.y, (i16)f.w, (i16)f.h);
+        Stdio.printf("  ok   %s = %d,%d,%d,%d\n", name, (i32)f.x, (i32)f.y, (i32)f.w, (i32)f.h);
         }
     else
         {
         Stdio.printf("  FAIL %s = %d,%d,%d,%d (want %d,%d,%d,%d)\n", name,
-                     (i16)f.x, (i16)f.y, (i16)f.w, (i16)f.h, (i16)x, (i16)y, (i16)w, (i16)h);
+                     (i32)f.x, (i32)f.y, (i32)f.w, (i32)f.h, (i32)x, (i32)y, (i32)w, (i32)h);
         gFails = gFails + (i32)1;
         }
     }
@@ -44,16 +44,16 @@ class Box : UXView
         Box* doc = new Box();
         win = new UXWindow();
         a.addWindow(win);
-        win.open((u8*)"Autoresize", UXGeom.make((i16)0, (i16)0, (i16)200, (i16)100), doc);
+        win.open((u8*)"Autoresize", UXGeom.make((i32)0, (i32)0, (i32)200, (i32)100), doc);
 
         Box* pinR = new Box();
-        doc.addSubview(pinR, UXGeom.make((i16)140, (i16)10, (i16)50, (i16)20));
+        doc.addSubview(pinR, UXGeom.make((i32)140, (i32)10, (i32)50, (i32)20));
         pinR.setAutoresizeMask((i32)UX_ANCHOR_RIGHT);
         Box* flexW = new Box();
-        doc.addSubview(flexW, UXGeom.make((i16)10, (i16)40, (i16)180, (i16)20));
+        doc.addSubview(flexW, UXGeom.make((i32)10, (i32)40, (i32)180, (i32)20));
         flexW.setAutoresizeMask((i32)UX_FLEX_WIDTH);
         Box* pinBR = new Box();
-        doc.addSubview(pinBR, UXGeom.make((i16)140, (i16)70, (i16)50, (i16)20));
+        doc.addSubview(pinBR, UXGeom.make((i32)140, (i32)70, (i32)50, (i32)20));
         pinBR.setAutoresizeMask((i32)UX_ANCHOR_RIGHT | (i32)UX_ANCHOR_BOTTOM);
         win.tree.finalise();
 
@@ -69,7 +69,7 @@ class Box : UXView
         Stdio.printf(gFails == (i32)0
                          ? "PASS: springs & struts reflow on GEM through UXWindow.layoutFor\n"
                          : "FAIL: %d checks failed\n",
-                     (i16)gFails);
+                     (i32)gFails);
         a.stop();
         return (i32)0;
         }

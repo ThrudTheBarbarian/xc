@@ -37,8 +37,8 @@ class Controller : Object<UXApplicationDelegate>
         box.setTitle((u8*)"Enable");
         box.setAction(&self.onToggle);
 
-        win.open((u8*)"Check", UXGeom.make((i16)80, (i16)80, (i16)200, (i16)90), content);
-        content.addSubview(box, UXGeom.make((i16)10, (i16)10, (i16)120, (i16)16));
+        win.open((u8*)"Check", UXGeom.make((i32)80, (i32)80, (i32)200, (i32)90), content);
+        content.addSubview(box, UXGeom.make((i32)10, (i32)10, (i32)120, (i32)16));
         app.addWindow(win);
 
         pointer hwnd = drv.windowNative(win.handle);

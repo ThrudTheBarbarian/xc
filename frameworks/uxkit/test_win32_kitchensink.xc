@@ -68,13 +68,13 @@ class Form : Object<UXApplicationDelegate>
         submit.setTitle((u8*)"Submit");
         submit.setAction(&self.onSubmit);
 
-        win.open((u8*)"Sign up", UXGeom.make((i16)60, (i16)60, (i16)260, (i16)200), content);
-        content.addSubview(label, UXGeom.make((i16)10, (i16)12, (i16)44, (i16)16));
-        content.addSubview(name, UXGeom.make((i16)56, (i16)10, (i16)150, (i16)20));
-        content.addSubview(subscribe, UXGeom.make((i16)10, (i16)40, (i16)140, (i16)16));
-        content.addSubview(email, UXGeom.make((i16)10, (i16)64, (i16)90, (i16)16));
-        content.addSubview(sms, UXGeom.make((i16)10, (i16)84, (i16)90, (i16)16));
-        content.addSubview(submit, UXGeom.make((i16)10, (i16)110, (i16)64, (i16)20));
+        win.open((u8*)"Sign up", UXGeom.make((i32)60, (i32)60, (i32)260, (i32)200), content);
+        content.addSubview(label, UXGeom.make((i32)10, (i32)12, (i32)44, (i32)16));
+        content.addSubview(name, UXGeom.make((i32)56, (i32)10, (i32)150, (i32)20));
+        content.addSubview(subscribe, UXGeom.make((i32)10, (i32)40, (i32)140, (i32)16));
+        content.addSubview(email, UXGeom.make((i32)10, (i32)64, (i32)90, (i32)16));
+        content.addSubview(sms, UXGeom.make((i32)10, (i32)84, (i32)90, (i32)16));
+        content.addSubview(submit, UXGeom.make((i32)10, (i32)110, (i32)64, (i32)20));
         via.add(email);
         via.add(sms);
         app.addWindow(win);

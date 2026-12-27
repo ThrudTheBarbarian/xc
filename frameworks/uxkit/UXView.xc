@@ -274,7 +274,7 @@ class UXView : UXResponder
             }
         wantEnabled = (i8)-1;
         wantHidden = (i8)-1;
-        wantFrame = UXGeom.make((i16)0, (i16)0, (i16)0, (i16)0);
+        wantFrame = UXGeom.make((i32)0, (i32)0, (i32)0, (i32)0);
         pendingAttach = false;
         }
 
@@ -322,14 +322,14 @@ class UXView : UXResponder
     UXRect bounds(void)
         {
         UXRect f = self.frame();
-        return UXGeom.make((i16)0, (i16)0, f.w, f.h);
+        return UXGeom.make((i32)0, (i32)0, f.w, f.h);
         }
 
     UXRect absoluteFrame(void)
         {
         if (owner == (UXViewTree*)0)
             {
-            return UXGeom.make((i16)0, (i16)0, (i16)0, (i16)0);
+            return UXGeom.make((i32)0, (i32)0, (i32)0, (i32)0);
             }
         return owner.absoluteFrame(index);
         }
@@ -347,7 +347,7 @@ class UXView : UXResponder
         {
         return (i32)-1;
         }
-    bool hitScrollContains(i16 x, i16 y)
+    bool hitScrollContains(i32 x, i32 y)
         {
         return UXGeom.contains(self.absoluteFrame(), x, y);
         }
@@ -483,18 +483,18 @@ class UXView : UXResponder
             }
         bool attached = owner != (UXViewTree*)0;
         UXViewTree* own = (UXViewTree*)0;
-        UXRect was = UXGeom.make((i16)0, (i16)0, (i16)0, (i16)0);
+        UXRect was = UXGeom.make((i32)0, (i32)0, (i32)0, (i32)0);
         if (!attached)
             {
             own = new UXViewTree(); // a tree of its own for the picture: a view in none has no frame
-            self.attachTo(own, UXGeom.make((i16)0, (i16)0, (i16)w, (i16)h));
+            self.attachTo(own, UXGeom.make((i32)0, (i32)0, (i32)w, (i32)h));
             }
         else
             {
             was = self.frame();
             if ((i32)was.w != w || (i32)was.h != h)
                 {
-                owner.setFrameOf(index, UXGeom.make(was.x, was.y, (i16)w, (i16)h));
+                owner.setFrameOf(index, UXGeom.make(was.x, was.y, (i32)w, (i32)h));
                 }
             }
         UXImage* im = (UXImage*)0;
@@ -545,7 +545,7 @@ class UXView : UXResponder
         UXGraphics* g = bind(ox, oy, vw, vh, x0, y0, x1 - x0, y1 - y0);
         if (g != (UXGraphics*)0)
             {
-            self.drawRect(g, UXGeom.make((i16)0, (i16)0, (i16)vw, (i16)vh));
+            self.drawRect(g, UXGeom.make((i32)0, (i32)0, (i32)vw, (i32)vh));
             }
         for (u32 i = (u32)0; i < subviews.count(); i = i + (u32)1)
             {
@@ -960,7 +960,7 @@ class UXView : UXResponder
                 if (!gDriver.driverAutoresizes() || c.kind() == UXKindView || c.kind() == UXKindSurface ||
                     c.kind() == UXKindGLView || c.kind() == UXKindScroll)
                     {
-                    c.setFrame(UXGeom.make((i16)nx, (i16)ny, (i16)nw, (i16)nh));
+                    c.setFrame(UXGeom.make((i32)nx, (i32)ny, (i32)nw, (i32)nh));
                     }
                 c.resizeSubviews(cOldW, cOldH, nw, nh);
                 // a view that lays itself out by rules (a JSON form's root) does so for its new size,
@@ -1256,7 +1256,7 @@ class UXGLView : UXView
 // the whole view unless the backend reports a narrower clip (drawClip).  drawRect's `dirty`.
 UXRect ux_view_dirty(UXRect abs)
     {
-    UXRect all = UXGeom.make((i16)0, (i16)0, abs.w, abs.h);
+    UXRect all = UXGeom.make((i32)0, (i32)0, abs.w, abs.h);
     callback f bool(i32* x, i32* y, i32* w, i32* h) = &gDriver.drawClip;
     if (!f)
         {
@@ -1270,7 +1270,7 @@ UXRect ux_view_dirty(UXRect abs)
         {
         return all;
         }
-    UXRect clip = UXGeom.make((i16)(cx - (i32)abs.x), (i16)(cy - (i32)abs.y), (i16)cw, (i16)ch);
+    UXRect clip = UXGeom.make((i32)(cx - (i32)abs.x), (i32)(cy - (i32)abs.y), (i32)cw, (i32)ch);
     return UXGeom.intersection(all, clip);
     }
 i32 ux_surface_userdraw(pointer tree, i32 obj, pointer ud)

@@ -79,8 +79,8 @@ UXEvent* press(u8 kind, i32 x, i32 y)
     {
     UXEvent* ev = new UXEvent();
     ev.kind = kind;
-    ev.x = (i16)x;
-    ev.y = (i16)y;
+    ev.x = (i32)x;
+    ev.y = (i32)y;
     return ev;
     }
 
@@ -94,16 +94,16 @@ void testBody(void)
 
     UXView* c = new UXView();
     gWin = new UXWindow();
-    gWin.open((u8*)"Settings", UXGeom.make((i16)0, (i16)0, (i16)gSw, (i16)gSh), c);
+    gWin.open((u8*)"Settings", UXGeom.make((i32)0, (i32)0, (i32)gSw, (i32)gSh), c);
     app.addWindow(gWin);
     gPop = new UXPopUpButton();
-    c.addSubview(gPop, UXGeom.make((i16)20, (i16)80, (i16)220, (i16)44));
+    c.addSubview(gPop, UXGeom.make((i32)20, (i32)80, (i32)220, (i32)44));
     gSeg = new UXSegmentedControl();
-    c.addSubview(gSeg, UXGeom.make((i16)20, (i16)140, (i16)220, (i16)36));
+    c.addSubview(gSeg, UXGeom.make((i32)20, (i32)140, (i32)220, (i32)36));
     gTo = new UXTextField();
-    c.addSubview(gTo, UXGeom.make((i16)20, (i16)200, (i16)260, (i16)40));
+    c.addSubview(gTo, UXGeom.make((i32)20, (i32)200, (i32)260, (i32)40));
     gSubject = new UXTextField();
-    c.addSubview(gSubject, UXGeom.make((i16)20, (i16)260, (i16)260, (i16)40));
+    c.addSubview(gSubject, UXGeom.make((i32)20, (i32)260, (i32)260, (i32)40));
     gWin.tree.finalise();
     gWin.displayAll();
     ux_ios_test_call_later((pointer)&fillThenShoot, (i32)1000);
@@ -166,10 +166,10 @@ void afterRealTap(void)
     // a second window over the first, made as an app makes a compose window, and its To field pressed
     UXView* c2 = new UXView();
     gCompose = new UXWindow();
-    gCompose.open((u8*)"Compose", UXGeom.make((i16)0, (i16)0, (i16)gSw, (i16)gSh), c2);
+    gCompose.open((u8*)"Compose", UXGeom.make((i32)0, (i32)0, (i32)gSw, (i32)gSh), c2);
     gApp.addWindow(gCompose);
     gCcTo = new UXTextField();
-    c2.addSubview(gCcTo, UXGeom.make((i16)20, (i16)100, (i16)260, (i16)40));
+    c2.addSubview(gCcTo, UXGeom.make((i32)20, (i32)100, (i32)260, (i32)40));
     gCompose.tree.finalise();
     gCompose.displayAll();
     ux_ios_test_call_later((pointer)&pressCompose, (i32)800);

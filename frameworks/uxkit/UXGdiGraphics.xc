@@ -162,7 +162,7 @@ class UXGdiGraphics : Object<UXGraphics>
     // pixels, and the whole atlas is never touched.
     void drawPixels(u8* data, i32 w, i32 h, i32 format, UXRect src, UXRect dst, i32 alpha)
         {
-        if (hdc == (pointer)0 || data == (u8*)0 || alpha <= (i32)0 || dst.w <= (i16)0 || dst.h <= (i16)0)
+        if (hdc == (pointer)0 || data == (u8*)0 || alpha <= (i32)0 || dst.w <= (i32)0 || dst.h <= (i32)0)
             {
             return;
             }
@@ -260,15 +260,15 @@ class UXGdiGraphics : Object<UXGraphics>
         self.fillRect(r, (i32)8);
         }
 
-    void drawText(u8* s, i16 x, i16 y, i32 pen, i32 size)
+    void drawText(u8* s, i32 x, i32 y, i32 pen, i32 size)
         {
         self.textCore(s, x, y, self.penColor(pen), size);
         }
-    void drawTextRGBA(u8* s, i16 x, i16 y, i32 red, i32 green, i32 blue, i32 alpha, i32 size)
+    void drawTextRGBA(u8* s, i32 x, i32 y, i32 red, i32 green, i32 blue, i32 alpha, i32 size)
         {
         self.textCore(s, x, y, (u32)red | ((u32)green << (u32)8) | ((u32)blue << (u32)16), size);
         }
-    void textCore(u8* s, i16 x, i16 y, u32 colorref, i32 size)
+    void textCore(u8* s, i32 x, i32 y, u32 colorref, i32 size)
         {
         SetBkMode(hdc, (i32)TRANSPARENT);
         SetTextColor(hdc, colorref);
@@ -299,7 +299,7 @@ class UXGdiGraphics : Object<UXGraphics>
 
     // Styled text: a real named family at a size, bold/italic — the font-chooser preview.  GDI substitutes
     // a close face when the exact family is not installed.  cHeight is negated (character/em height).
-    void drawTextFont(u8* s, i16 x, i16 y, i32 pen, u8* family, i32 size, bool bold, bool italic)
+    void drawTextFont(u8* s, i32 x, i32 y, i32 pen, u8* family, i32 size, bool bold, bool italic)
         {
         SetBkMode(hdc, (i32)TRANSPARENT);
         SetTextColor(hdc, self.penColor(pen));
@@ -319,7 +319,7 @@ class UXGdiGraphics : Object<UXGraphics>
     // A family at a numeric WEIGHT: GDI's CreateFontA takes the 0..1000 weight directly, so the CSS
     // 600 goes through as 600 and the face is the nearest the family has.  Alpha is dropped with the
     // rest of GDI's compositing; see blendsAlpha.
-    void drawTextFontRGBA(u8* s, i16 x, i16 y, u8* family, i32 size, i32 weight, bool italic,
+    void drawTextFontRGBA(u8* s, i32 x, i32 y, u8* family, i32 size, i32 weight, bool italic,
                           i32 red, i32 green, i32 blue, i32 alpha)
         {
         SetBkMode(hdc, (i32)TRANSPARENT);
@@ -339,7 +339,7 @@ class UXGdiGraphics : Object<UXGraphics>
         DeleteObject(fnt);
         }
 
-    void fillTriangle(i16 x0, i16 y0, i16 x1, i16 y1, i16 x2, i16 y2, i32 pen)
+    void fillTriangle(i32 x0, i32 y0, i32 x1, i32 y1, i32 x2, i32 y2, i32 pen)
         {
         POINT pts[3];
         pts[0].x = (i32)(origin.x + x0);
@@ -387,12 +387,12 @@ class UXGdiGraphics : Object<UXGraphics>
             {
             i32 vx = xy[i * (i32)2];
             i32 vy = xy[i * (i32)2 + (i32)1];
-            pts[i * (i32)2] = (i16)(vx >= (i32)0 ? (vx + (i32)8) / (i32)16 : -(((-vx) + (i32)8) / (i32)16));
-            pts[i * (i32)2 + (i32)1] = (i16)(vy >= (i32)0 ? (vy + (i32)8) / (i32)16 : -(((-vy) + (i32)8) / (i32)16));
+            pts[i * (i32)2] = (i32)(vx >= (i32)0 ? (vx + (i32)8) / (i32)16 : -(((-vx) + (i32)8) / (i32)16));
+            pts[i * (i32)2 + (i32)1] = (i32)(vy >= (i32)0 ? (vy + (i32)8) / (i32)16 : -(((-vy) + (i32)8) / (i32)16));
             }
         self.fillPolygonRGBA(&pts[0], m, red, green, blue, (i32)255);
         }
-    // GDI wants 32-bit POINTs, so the i16 pairs are widened on the way through; 128 matches the
+    // GDI wants 32-bit POINTs, so the i32 pairs are widened on the way through; 128 matches the
     // ceiling libGEM's v_fillarea imposes, so a shape that draws on one backend draws on all.
     void fillPoly(i16* xy, i32 n, u32 colorref)
         {
@@ -577,29 +577,29 @@ class UXGdiGraphics : Object<UXGraphics>
         }
 
     // Crude stand-ins — Win32 check/radio are NATIVE controls, so these only run in headless tests.
-    void fillCircle(i16 cx, i16 cy, i16 r, i32 pen)
+    void fillCircle(i32 cx, i32 cy, i32 r, i32 pen)
         {
-        self.fillRect(UXGeom.make((i16)(cx - r), (i16)(cy - r), (i16)(r + r), (i16)(r + r)), pen);
+        self.fillRect(UXGeom.make((i32)(cx - r), (i32)(cy - r), (i32)(r + r), (i32)(r + r)), pen);
         }
     // A 2px stroked segment (matches GEM's vsl_width 2).  The toolkit's lines — frame edges, rules — are
     // axis-aligned, so draw those as proper filled bars; keep a thin parallelogram for the rare diagonal
     // (checkmark strokes, which are native-drawn on Win32 anyway).  The old triangle fake made a wedge —
     // a point on the left growing to 2px on the right — so every rectangle looked heavier on the right.
-    void drawLine(i16 x0, i16 y0, i16 x1, i16 y1, i32 pen)
+    void drawLine(i32 x0, i32 y0, i32 x1, i32 y1, i32 pen)
         {
         // horizontal
         if (y0 == y1)
             {
-            i16 lx = x0 < x1 ? x0 : x1;
-            i16 rx = x0 < x1 ? x1 : x0;
-            self.fillRect(UXGeom.make(lx, y0, (i16)((i32)rx - (i32)lx + (i32)1), (i16)2), pen);
+            i32 lx = x0 < x1 ? x0 : x1;
+            i32 rx = x0 < x1 ? x1 : x0;
+            self.fillRect(UXGeom.make(lx, y0, (i32)((i32)rx - (i32)lx + (i32)1), (i32)2), pen);
             }
         // vertical
         else if (x0 == x1)
             {
-            i16 ty = y0 < y1 ? y0 : y1;
-            i16 by = y0 < y1 ? y1 : y0;
-            self.fillRect(UXGeom.make(x0, ty, (i16)2, (i16)((i32)by - (i32)ty + (i32)1)), pen);
+            i32 ty = y0 < y1 ? y0 : y1;
+            i32 by = y0 < y1 ? y1 : y0;
+            self.fillRect(UXGeom.make(x0, ty, (i32)2, (i32)((i32)by - (i32)ty + (i32)1)), pen);
             }
         // diagonal: a 2px-tall parallelogram
         else
@@ -610,9 +610,9 @@ class UXGdiGraphics : Object<UXGraphics>
             pts[1].x = (i32)(origin.x + x1);
             pts[1].y = (i32)(origin.y + y1);
             pts[2].x = (i32)(origin.x + x1);
-            pts[2].y = (i32)(origin.y + y1 + (i16)2);
+            pts[2].y = (i32)(origin.y + y1 + (i32)2);
             pts[3].x = (i32)(origin.x + x0);
-            pts[3].y = (i32)(origin.y + y0 + (i16)2);
+            pts[3].y = (i32)(origin.y + y0 + (i32)2);
             pointer br = CreateSolidBrush(self.penColor(pen));
             pointer old = SelectObject(hdc, br);
             Polygon(hdc, (pointer)&pts[0], (i32)4);

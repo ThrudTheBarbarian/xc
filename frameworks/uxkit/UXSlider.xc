@@ -16,14 +16,14 @@ class UXSlider : UXControl
     i32 minVal;
     i32 maxVal;
     i32 value;
-    i16 knobW;
+    i32 knobW;
     void init(void)
         {
         super.init();
         minVal = (i32)0;
         maxVal = (i32)100;
         value = (i32)0;
-        knobW = (i16)12;
+        knobW = (i32)12;
         }
     // native NSSlider / trackbar; drawRect is the GEM fallback
     UXKind kind(void)
@@ -40,7 +40,7 @@ class UXSlider : UXControl
     // ---- native-control bridge (the driver reads these to build/sync the native control) ------
     // Where the backend draws the knob itself (GEM's G_SLIDER), its knob's width: a press then maps
     // to the value that puts the knob's centre under it, as the backend draws it.
-    void setKnobWidth(i16 w)
+    void setKnobWidth(i32 w)
         {
         knobW = w;
         self.setNeedsDisplay();
@@ -93,7 +93,7 @@ class UXSlider : UXControl
         }
 
     // knob left-edge x for the current value within a track of width trackW.
-    i32 knobX(i16 trackW)
+    i32 knobX(i32 trackW)
         {
         i32 span = (i32)trackW - (i32)knobW;
         if (span < (i32)0)
@@ -104,7 +104,7 @@ class UXSlider : UXControl
         return range > (i32)0 ? (value - minVal) * span / range : (i32)0;
         }
     // value for a local x (the click/drag point), centring the knob under the pointer.
-    i32 valueForX(i16 lx, i16 trackW)
+    i32 valueForX(i32 lx, i32 trackW)
         {
         i32 span = (i32)trackW - (i32)knobW;
         if (span <= (i32)0)
@@ -130,7 +130,7 @@ class UXSlider : UXControl
             return;
             }
         UXRect abs = self.absoluteFrame();
-        self.setValue(self.valueForX((i16)((i32)e.x - abs.x), (i16)abs.w));
+        self.setValue(self.valueForX((i32)((i32)e.x - abs.x), (i32)abs.w));
         self.setNeedsDisplay();
         self.fire();
         // Track the drag so the knob follows the pointer and the value updates live.  Reached where the
@@ -140,7 +140,7 @@ class UXSlider : UXControl
         i32 y = (i32)0;
         while (gDriver.trackDragStep(&x, &y) != (i32)0)
             {
-            self.setValue(self.valueForX((i16)((i32)x - abs.x), (i16)abs.w));
+            self.setValue(self.valueForX((i32)((i32)x - abs.x), (i32)abs.w));
             self.setNeedsDisplay();
             self.fire();
             if (gApp != (UXApplication*)0)
@@ -153,10 +153,10 @@ class UXSlider : UXControl
     void drawRect(UXGraphics* g, UXRect dirty)
         {
         UXRect b = self.bounds();
-        i16 midY = (i16)(b.h / (i16)2);
+        i32 midY = (i32)(b.h / (i32)2);
         // Themed groove + round knob, for a backend that realizes no slider (GEM's AES draws its own).
-        g.drawTheme((u8*)"slider.htrack", UXGeom.make((i16)0, (i16)(midY - (i16)2), b.w, (i16)5));
-        i16 kx = (i16)self.knobX(b.w);
-        g.drawTheme((u8*)"slider.knob", UXGeom.make((i16)(kx - (i16)4), (i16)(midY - (i16)10), (i16)21, (i16)21));
+        g.drawTheme((u8*)"slider.htrack", UXGeom.make((i32)0, (i32)(midY - (i32)2), b.w, (i32)5));
+        i32 kx = (i32)self.knobX(b.w);
+        g.drawTheme((u8*)"slider.knob", UXGeom.make((i32)(kx - (i32)4), (i32)(midY - (i32)10), (i32)21, (i32)21));
         }
     }

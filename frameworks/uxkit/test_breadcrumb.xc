@@ -7,11 +7,11 @@ void check(u8* what, i32 got, i32 want)
     {
     if (got == want)
         {
-        Stdio.printf("  ok   %s = %d\n", what, (i16)got);
+        Stdio.printf("  ok   %s = %d\n", what, (i32)got);
         }
     else
         {
-        Stdio.printf("  FAIL %s = %d (want %d)\n", what, (i16)got, (i16)want);
+        Stdio.printf("  FAIL %s = %d (want %d)\n", what, (i32)got, (i32)want);
         gFails = gFails + (i32)1;
         }
     }
@@ -42,7 +42,7 @@ void main(void)
     b.addSegment((u8*)"Home", (i32)1);    // len 4 -> w 40
     b.addSegment((u8*)"Docs", (i32)2);    // len 4 -> w 40
     b.addSegment((u8*)"Reports", (i32)3); // len 7 -> w 61
-    b.layout((i16)300);
+    b.layout((i32)300);
     check("count", b.count(), (i32)3);
     check("no elision when it fits", b.showEllipsis ? (i32)1 : (i32)0, (i32)0);
     check("seg0 x", (i32)b.segAt((i32)0).x, (i32)0);
@@ -52,11 +52,11 @@ void main(void)
     check("seg2 w", (i32)b.segAt((i32)2).w, (i32)61);
 
     // hit-test
-    check("hit inside Home", b.segmentAtLocalX((i16)20), (i32)0);
-    check("hit inside Docs", b.segmentAtLocalX((i16)60), (i32)1);
-    check("hit inside Reports", b.segmentAtLocalX((i16)110), (i32)2);
-    check("hit in the gap between segments", b.segmentAtLocalX((i16)45), (i32)-1);
-    check("hit past the end", b.segmentAtLocalX((i16)500), (i32)-1);
+    check("hit inside Home", b.segmentAtLocalX((i32)20), (i32)0);
+    check("hit inside Docs", b.segmentAtLocalX((i32)60), (i32)1);
+    check("hit inside Reports", b.segmentAtLocalX((i32)110), (i32)2);
+    check("hit in the gap between segments", b.segmentAtLocalX((i32)45), (i32)-1);
+    check("hit past the end", b.segmentAtLocalX((i32)500), (i32)-1);
 
     // ---- elision: 6 one-char segments, narrow width ------------------------
     UXBreadcrumb* e = new UXBreadcrumb();
@@ -67,7 +67,7 @@ void main(void)
     e.addSegment((u8*)"E", (i32)4);
     e.addSegment((u8*)"F", (i32)5);
     // each w = 12+7 = 19; total 19*6 + 14*5 = 184 -> doesn't fit in 140
-    e.layout((i16)140);
+    e.layout((i32)140);
     check("elided", e.showEllipsis ? (i32)1 : (i32)0, (i32)1);
     check("first stays visible", vis(e, (i32)0), (i32)1);
     check("a middle segment is hidden (B)", vis(e, (i32)1), (i32)0);
@@ -83,10 +83,10 @@ void main(void)
     check("F after E (74+19+14)", (i32)e.segAt((i32)5).x, (i32)107);
 
     // hit-test across the elided layout
-    check("hit first (A)", e.segmentAtLocalX((i16)5), (i32)0);
-    check("hit in the ellipsis gap -> nothing", e.segmentAtLocalX((i16)45), (i32)-1);
-    check("hit E", e.segmentAtLocalX((i16)80), (i32)4);
-    check("hit F", e.segmentAtLocalX((i16)110), (i32)5);
+    check("hit first (A)", e.segmentAtLocalX((i32)5), (i32)0);
+    check("hit in the ellipsis gap -> nothing", e.segmentAtLocalX((i32)45), (i32)-1);
+    check("hit E", e.segmentAtLocalX((i32)80), (i32)4);
+    check("hit F", e.segmentAtLocalX((i32)110), (i32)5);
 
     if (gFails == (i32)0)
         {
@@ -94,6 +94,6 @@ void main(void)
         }
     else
         {
-        Stdio.printf("FAIL: %d check(s)\n", (i16)gFails);
+        Stdio.printf("FAIL: %d check(s)\n", (i32)gFails);
         }
     }

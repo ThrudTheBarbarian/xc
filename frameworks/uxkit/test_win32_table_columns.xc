@@ -48,14 +48,14 @@ class Controller : Object<UXApplicationDelegate>
         {
         UXWindow* win = new UXWindow();
         UXView* content = new UXView();
-        win.open((u8*)"Mailbox", UXGeom.make((i16)80, (i16)80, (i16)420, (i16)300), content);
+        win.open((u8*)"Mailbox", UXGeom.make((i32)80, (i32)80, (i32)420, (i32)300), content);
         UXTableView* list = new UXTableView();
-        list.addColumn((u8*)"", (i16)300);
+        list.addColumn((u8*)"", (i32)300);
         list.setShowsHeader(false);
         gSrc = new Source();
         gSrc.rows = (i32)3;
         list.setDataSource(gSrc);
-        content.addSubview(list, UXGeom.make((i16)10, (i16)10, (i16)300, (i16)200));
+        content.addSubview(list, UXGeom.make((i32)10, (i32)10, (i32)300, (i32)200));
         app.addWindow(win);
         win.displayAll();
         pointer lv = GetDlgItem(drv.windowNative(win.handle), (i32)W32_CTRL_ID_BASE + (i32)list.index);

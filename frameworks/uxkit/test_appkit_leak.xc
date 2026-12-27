@@ -32,7 +32,7 @@ void main(void)
     gApp = app;
     Painted* v = new Painted();
     UXWindow* win = new UXWindow();
-    win.open((u8*)"Leak", UXGeom.make((i16)0, (i16)0, (i16)1280, (i16)832), v);
+    win.open((u8*)"Leak", UXGeom.make((i32)0, (i32)0, (i32)1280, (i32)832), v);
     app.addWindow(win);
     UXEvent* ev = new UXEvent();
     i32 before = (i32)0;

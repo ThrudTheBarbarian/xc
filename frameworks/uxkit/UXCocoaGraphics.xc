@@ -165,7 +165,7 @@ class UXCocoaGraphics : Object<UXGraphics>
         self.fillRect(r, (i32)8);
         }
 
-    void drawText(u8* s, i16 x, i16 y, i32 pen, i32 size)
+    void drawText(u8* s, i32 x, i32 y, i32 pen, i32 size)
         {
         i32 cr = (i32)0;
         i32 cg = (i32)0;
@@ -173,11 +173,11 @@ class UXCocoaGraphics : Object<UXGraphics>
         self.penRGB(pen, &cr, &cg, &cb);
         ux_ak_text(s, (i32)(origin.x + x), (i32)(origin.y + y), cr, cg, cb, (i32)255, size);
         }
-    void drawTextRGBA(u8* s, i16 x, i16 y, i32 red, i32 green, i32 blue, i32 alpha, i32 size)
+    void drawTextRGBA(u8* s, i32 x, i32 y, i32 red, i32 green, i32 blue, i32 alpha, i32 size)
         {
         ux_ak_text(s, (i32)(origin.x + x), (i32)(origin.y + y), red, green, blue, alpha, size);
         }
-    void drawTextFont(u8* s, i16 x, i16 y, i32 pen, u8* family, i32 size, bool bold, bool italic)
+    void drawTextFont(u8* s, i32 x, i32 y, i32 pen, u8* family, i32 size, bool bold, bool italic)
         {
         i32 cr = (i32)0;
         i32 cg = (i32)0;
@@ -186,14 +186,14 @@ class UXCocoaGraphics : Object<UXGraphics>
         ux_ak_text_font(s, (i32)(origin.x + x), (i32)(origin.y + y), cr, cg, cb,
                         family, size, bold ? (i32)1 : (i32)0, italic ? (i32)1 : (i32)0);
         }
-    void drawTextFontRGBA(u8* s, i16 x, i16 y, u8* family, i32 size, i32 weight, bool italic,
+    void drawTextFontRGBA(u8* s, i32 x, i32 y, u8* family, i32 size, i32 weight, bool italic,
                           i32 red, i32 green, i32 blue, i32 alpha)
         {
         ux_ak_text_weight(s, (i32)(origin.x + x), (i32)(origin.y + y), family, size, weight,
                           italic ? (i32)1 : (i32)0, red, green, blue, alpha);
         }
 
-    void fillTriangle(i16 x0, i16 y0, i16 x1, i16 y1, i16 x2, i16 y2, i32 pen)
+    void fillTriangle(i32 x0, i32 y0, i32 x1, i32 y1, i32 x2, i32 y2, i32 pen)
         {
         i32 cr = (i32)0;
         i32 cg = (i32)0;
@@ -257,8 +257,8 @@ class UXCocoaGraphics : Object<UXGraphics>
         i16 pts[256];
         for (i32 i = (i32)0; i < n; i = i + (i32)1)
             {
-            pts[i * (i32)2] = (i16)(origin.x + xy[i * (i32)2]);
-            pts[i * (i32)2 + (i32)1] = (i16)(origin.y + xy[i * (i32)2 + (i32)1]);
+            pts[i * (i32)2] = (i32)(origin.x + xy[i * (i32)2]);
+            pts[i * (i32)2 + (i32)1] = (i32)(origin.y + xy[i * (i32)2 + (i32)1]);
             }
         ux_ak_poly(&pts[(i32)0], n, r, g, b, a);
         }
@@ -318,12 +318,12 @@ class UXCocoaGraphics : Object<UXGraphics>
         }
 
     // Crude stand-ins — AppKit check/radio are NATIVE controls, so these only run in headless tests.
-    void fillCircle(i16 cx, i16 cy, i16 r, i32 pen)
+    void fillCircle(i32 cx, i32 cy, i32 r, i32 pen)
         {
-        self.fillRect(UXGeom.make((i16)(cx - r), (i16)(cy - r), (i16)(r + r), (i16)(r + r)), pen);
+        self.fillRect(UXGeom.make((i32)(cx - r), (i32)(cy - r), (i32)(r + r), (i32)(r + r)), pen);
         }
-    void drawLine(i16 x0, i16 y0, i16 x1, i16 y1, i32 pen)
+    void drawLine(i32 x0, i32 y0, i32 x1, i32 y1, i32 pen)
         {
-        self.fillTriangle(x0, y0, x1, y1, x1, (i16)(y1 + (i16)2), pen);
+        self.fillTriangle(x0, y0, x1, y1, x1, (i32)(y1 + (i32)2), pen);
         }
     }

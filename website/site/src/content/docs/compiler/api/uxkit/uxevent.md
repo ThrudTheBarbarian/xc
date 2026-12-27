@@ -17,7 +17,7 @@ platform.
 ```c
 class UXEvent {
     u8      kind;         // UXEventKind
-    i16     x, y;         // where, in the window's coordinates
+    i32     x, y;         // where, in the window's coordinates
     u16     buttons;
     u16     key;          // (scancode << 8) | ascii
     u16     modifiers;

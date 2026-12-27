@@ -37,18 +37,18 @@ class FaceBoard : UXView
         // One family, one size, three rows: regular, semibold, and regular-at-alpha.  The family is
         // spelled the way the map's ink spells it (a fallback list is the client's to resolve, not this
         // gate's), and the two weights are 200 apart so no hinting accident can close the gap.
-        g.drawTextFontRGBA((u8*)"MMMMM", (i16)10, (i16)40, (u8*)"Menlo", (i32)24,
+        g.drawTextFontRGBA((u8*)"MMMMM", (i32)10, (i32)40, (u8*)"Menlo", (i32)24,
                            (i32)UXWEIGHT_NORMAL, false, (i32)0, (i32)0, (i32)0, (i32)255);
-        g.drawTextFontRGBA((u8*)"MMMMM", (i16)10, (i16)90, (u8*)"Menlo", (i32)24,
+        g.drawTextFontRGBA((u8*)"MMMMM", (i32)10, (i32)90, (u8*)"Menlo", (i32)24,
                            (i32)UXWEIGHT_SEMIBOLD, false, (i32)0, (i32)0, (i32)0, (i32)255);
-        g.drawTextFontRGBA((u8*)"MMMMM", (i16)10, (i16)140, (u8*)"Menlo", (i32)24,
+        g.drawTextFontRGBA((u8*)"MMMMM", (i32)10, (i32)140, (u8*)"Menlo", (i32)24,
                            (i32)UXWEIGHT_NORMAL, false, (i32)0, (i32)0, (i32)0, (i32)128);
         // Row 4: a PROPORTIONAL face at 600, for the weighted measure to be checked against (a
         // monospace face measures the same at every weight, which would prove nothing).
-        g.drawTextFontRGBA((u8*)"Hamburgefonstiv", (i16)10, (i16)190, (u8*)"Helvetica", (i32)24,
+        g.drawTextFontRGBA((u8*)"Hamburgefonstiv", (i32)10, (i32)190, (u8*)"Helvetica", (i32)24,
                            (i32)UXWEIGHT_SEMIBOLD, false, (i32)0, (i32)0, (i32)0, (i32)255);
         // Row 5: cap-height glyphs and no descender, so the last inked row IS the baseline.
-        g.drawTextFontRGBA((u8*)"HHHH", (i16)10, (i16)250, (u8*)"Menlo", (i32)24,
+        g.drawTextFontRGBA((u8*)"HHHH", (i32)10, (i32)250, (u8*)"Menlo", (i32)24,
                            (i32)UXWEIGHT_NORMAL, false, (i32)0, (i32)0, (i32)0, (i32)255);
         }
     }
@@ -151,7 +151,7 @@ void main(void)
         }
     UXWindow* win = new UXWindow();
     FaceBoard* board = new FaceBoard();
-    win.open((u8*)"Weight", UXGeom.make((i16)80, (i16)80, (i16)320, (i16)300), board);
+    win.open((u8*)"Weight", UXGeom.make((i32)80, (i32)80, (i32)320, (i32)300), board);
     win.displayAll();
     ux_ak_dump_ppm((u8*)"/tmp/ux_weight_check.ppm"); // a frame to look at, not just numbers
 
@@ -217,6 +217,6 @@ void main(void)
         }
     else
         {
-        Stdio.printf("FAIL: %d check(s)\n", (i16)gFails);
+        Stdio.printf("FAIL: %d check(s)\n", (i32)gFails);
         }
     }

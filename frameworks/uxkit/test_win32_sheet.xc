@@ -32,15 +32,15 @@ class Delegate : Object<UXApplicationDelegate>
         {
         UXView* content = new UXView();
         UXWindow* win = new UXWindow();
-        win.open((u8*)"Mail", UXGeom.make((i16)60, (i16)60, (i16)600, (i16)400), content);
+        win.open((u8*)"Mail", UXGeom.make((i32)60, (i32)60, (i32)600, (i32)400), content);
         app.addWindow(win);
         UXView* form = new UXView();
         UXWindow* sheet = new UXWindow();
         sheet.setOnSheetClose(&self.sheetClosed);
-        sheet.openSheet((u8*)"New Message", UXGeom.make((i16)0, (i16)0, (i16)400, (i16)240), form, win, (i32)UX_SHEET_HALF);
+        sheet.openSheet((u8*)"New Message", UXGeom.make((i32)0, (i32)0, (i32)400, (i32)240), form, win, (i32)UX_SHEET_HALF);
         app.addWindow(sheet);
         UXTextField* subject = new UXTextField();
-        form.addSubview(subject, UXGeom.make((i16)20, (i16)20, (i16)300, (i16)24));
+        form.addSubview(subject, UXGeom.make((i32)20, (i32)20, (i32)300, (i32)24));
         sheet.displayAll();
         pointer ph = drv.windowNative(win.handle);
         pointer sh = drv.windowNative(sheet.handle);

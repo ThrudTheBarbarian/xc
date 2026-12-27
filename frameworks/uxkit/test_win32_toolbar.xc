@@ -60,14 +60,14 @@ class Controller : Object<UXApplicationDelegate>
         seg.setAction(&self.onSeg);
 
         tb = new UXToolbar();
-        tb.addItem((u8*)"new", (u8*)"New", (i32)10, (i16)48);
+        tb.addItem((u8*)"new", (u8*)"New", (i32)10, (i32)48);
         tb.addSeparator();
-        tb.addItem((u8*)"opn", (u8*)"Open", (i32)20, (i16)48);
+        tb.addItem((u8*)"opn", (u8*)"Open", (i32)20, (i32)48);
         tb.setAction(&self.onTb);
 
-        win.open((u8*)"Toolbar", UXGeom.make((i16)80, (i16)80, (i16)360, (i16)140), content);
-        content.addSubview(seg, UXGeom.make((i16)8, (i16)8, (i16)220, (i16)26)); // node 1 -> id 1001
-        content.addSubview(tb, UXGeom.make((i16)8, (i16)44, (i16)300, (i16)30)); // node 2 -> id 1002
+        win.open((u8*)"Toolbar", UXGeom.make((i32)80, (i32)80, (i32)360, (i32)140), content);
+        content.addSubview(seg, UXGeom.make((i32)8, (i32)8, (i32)220, (i32)26)); // node 1 -> id 1001
+        content.addSubview(tb, UXGeom.make((i32)8, (i32)44, (i32)300, (i32)30)); // node 2 -> id 1002
         app.addWindow(win);
         win.displayAll(); // realizes both ToolbarWindow32 children (TB_ADDBUTTONS etc.)
 

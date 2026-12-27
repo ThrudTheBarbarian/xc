@@ -87,7 +87,7 @@ void bare(void)
     ck((u8*)"without a shield, UIKit's hit test finds the button", ux_ios_test_hit_kind(h, (i32)90, (i32)114) == (i32)1);
     UXView* root = gWin.contentView;
     gCanvas = new Canvas();
-    root.addSubview(gCanvas, UXGeom.make((i16)0, (i16)0, (i16)300, (i16)300));
+    root.addSubview(gCanvas, UXGeom.make((i32)0, (i32)0, (i32)300, (i32)300));
     gWin.displayAll();
     ux_ios_test_call_later((pointer)&shielded, (i32)300);
     }
@@ -103,13 +103,13 @@ void testBody(void)
     app.running = true;
     gApp = app;
     gWin = new UXWindow();
-    gWin.open((u8*)"shield", UXGeom.make((i16)0, (i16)0, (i16)sw, (i16)sh), new UXView());
+    gWin.open((u8*)"shield", UXGeom.make((i32)0, (i32)0, (i32)sw, (i32)sh), new UXView());
     app.addWindow(gWin);
     gT = new Target();
     gBtn = new UXButton();
     gBtn.setTitle((u8*)"Press");
     gBtn.setAction(&gT.pressed);
-    gWin.contentView.addSubview(gBtn, UXGeom.make((i16)40, (i16)100, (i16)100, (i16)28));
+    gWin.contentView.addSubview(gBtn, UXGeom.make((i32)40, (i32)100, (i32)100, (i32)28));
     gWin.displayAll();
     ux_ios_test_call_later((pointer)&bare, (i32)800);
     }

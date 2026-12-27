@@ -66,7 +66,7 @@ class Sheet : UXView
     void drawRect(UXGraphics* g, UXRect dirty)
         {
         g.fillRectRGB(self.bounds(), (i32)255, (i32)255, (i32)255);
-        g.fillRectRGB(UXGeom.make((i16)20, (i16)20, (i16)100, (i16)40), (i32)0, (i32)90, (i32)200);
+        g.fillRectRGB(UXGeom.make((i32)20, (i32)20, (i32)100, (i32)40), (i32)0, (i32)90, (i32)200);
         }
     }
 void main(void)
@@ -101,10 +101,10 @@ void main(void)
     // a drawn view, as its window shows it
     UXView* content = new UXView();
     UXWindow* win = new UXWindow();
-    win.open((u8*)"Codes", UXGeom.make((i16)40, (i16)40, (i16)300, (i16)200), content);
+    win.open((u8*)"Codes", UXGeom.make((i32)40, (i32)40, (i32)300, (i32)200), content);
     app.addWindow(win);
     Sheet* sheet = new Sheet();
-    content.addSubview(sheet, UXGeom.make((i16)10, (i16)10, (i16)280, (i16)180));
+    content.addSubview(sheet, UXGeom.make((i32)10, (i32)10, (i32)280, (i32)180));
     win.displayAll();
     u8* vpdf = UXStr.append(dir, (u8*)"/codes.pdf");
     ck(UXPrint.viewToPDF(sheet, vpdf), "a drawn view prints (to a PDF)");

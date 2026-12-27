@@ -187,8 +187,8 @@ class UXFrameHud : UXView
         i32 x = (i32)b.x + (i32)6;
         i32 y = (i32)b.y + (i32)4;
         u8* l1 = UXStr.append(UXStr.fromInt(fps), (u8*)" fps");
-        g.drawTextRGBA(l1, (i16)x, (i16)y, (i32)255, (i32)255, (i32)255, (i32)255, (i32)13);
+        g.drawTextRGBA(l1, (i32)x, (i32)y, (i32)255, (i32)255, (i32)255, (i32)255, (i32)13);
         u8* l2 = self.timesLine(shownMinUs, shownAvgUs, shownMaxUs);
-        g.drawTextRGBA(l2, (i16)x, (i16)(y + (i32)16), (i32)170, (i32)220, (i32)255, (i32)255, (i32)12);
+        g.drawTextRGBA(l2, (i32)x, (i32)(y + (i32)16), (i32)170, (i32)220, (i32)255, (i32)255, (i32)12);
         }
     }

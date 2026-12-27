@@ -160,16 +160,16 @@ class UXNavigationController : UXView
         }
 
     // ---- the bar ------------------------------------------------------------
-    i16 barHeight(void)
+    i32 barHeight(void)
         {
         i32 ff = gDriver != (UXViewDriver*)0 ? gDriver.formFactorClass() : (i32)UX_FORM_DESKTOP;
-        return (i16)UXMetrics.navBarHeightFor(ff);
+        return (i32)UXMetrics.navBarHeightFor(ff);
         }
     UXRect contentFrame(void)
         {
         UXRect b = self.bounds();
-        i16 bh = self.barHeight();
-        return UXGeom.make((i16)0, bh, b.w, (i16)((i32)b.h - (i32)bh));
+        i32 bh = self.barHeight();
+        return UXGeom.make((i32)0, bh, b.w, (i32)((i32)b.h - (i32)bh));
         }
 
     // ---- forward and back ---------------------------------------------------
@@ -295,16 +295,16 @@ class UXNavigationController : UXView
             return;
             }
         UXRect b = self.bounds();
-        i16 bh = self.barHeight();
-        g.fillRect(UXGeom.make((i16)0, (i16)0, b.w, bh), (i32)8);                 // the bar ground
-        g.fillRect(UXGeom.make((i16)0, (i16)(bh - (i16)1), b.w, (i16)1), (i32)9); // hairline
-        i16 ty = (i16)(((i32)bh - (i32)12) / (i32)2);
+        i32 bh = self.barHeight();
+        g.fillRect(UXGeom.make((i32)0, (i32)0, b.w, bh), (i32)8);                 // the bar ground
+        g.fillRect(UXGeom.make((i32)0, (i32)(bh - (i32)1), b.w, (i32)1), (i32)9); // hairline
+        i32 ty = (i32)(((i32)bh - (i32)12) / (i32)2);
         if (self.canGoBack())
             {
             // chevron ‹ + where back goes
-            i16 cy = (i16)((i32)bh / (i32)2);
-            g.fillTriangle((i16)10, cy, (i16)17, (i16)(cy - (i16)6), (i16)17, (i16)(cy + (i16)6), (i32)1);
-            g.drawText(self.backTitle(), (i16)22, ty, (i32)1, (i32)0);
+            i32 cy = (i32)((i32)bh / (i32)2);
+            g.fillTriangle((i32)10, cy, (i32)17, (i32)(cy - (i32)6), (i32)17, (i32)(cy + (i32)6), (i32)1);
+            g.drawText(self.backTitle(), (i32)22, ty, (i32)1, (i32)0);
             }
         // the current title, centred by estimate (the drawn bar has no measurer)
         u8* t = self.topTitle();
@@ -313,10 +313,10 @@ class UXNavigationController : UXView
             {
             n = n + (i32)1;
             }
-        i16 tx = (i16)(((i32)b.w - n * (i32)7) / (i32)2);
-        if (tx < (i16)90)
+        i32 tx = (i32)(((i32)b.w - n * (i32)7) / (i32)2);
+        if (tx < (i32)90)
             {
-            tx = (i16)90;
+            tx = (i32)90;
             }
         g.drawText(t, tx, ty, (i32)1, (i32)0);
         }

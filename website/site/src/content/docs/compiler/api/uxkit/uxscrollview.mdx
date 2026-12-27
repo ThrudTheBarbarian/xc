@@ -73,7 +73,7 @@ Update it whenever the content grows.
 ### setHeaderView
 
 ```c
-void setHeaderView(UXView* hv, i16 h)
+void setHeaderView(UXView* hv, i32 h)
 ```
 
 A strip pinned above the viewport, such as a table's column header. It does not
@@ -82,7 +82,7 @@ scroll with the document.
 ### setLineHeight
 
 ```c
-void setLineHeight(i16 h)
+void setLineHeight(i32 h)
 ```
 
 The arrow-click and wheel-notch step. A table sets its row height here so an
@@ -91,7 +91,7 @@ arrow click moves one row.
 ### scrollTo
 
 ```c
-void scrollTo(i16 off)
+void scrollTo(i32 off)
 ```
 
 Scrolls to an absolute offset, clamped to `[0, maxScroll]`. This is the only

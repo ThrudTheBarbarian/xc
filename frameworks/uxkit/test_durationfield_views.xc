@@ -83,7 +83,7 @@ void main(void)
     gApp = app;
     UXView* content = new UXView();
     UXWindow* win = new UXWindow();
-    win.open((u8*)"Duration", UXGeom.make((i16)0, (i16)0, (i16)400, (i16)300), content);
+    win.open((u8*)"Duration", UXGeom.make((i32)0, (i32)0, (i32)400, (i32)300), content);
     app.addWindow(win);
 
     Stdio.printf("-- the field and the popup\n");
@@ -92,7 +92,7 @@ void main(void)
     d.setValue((i32)6, (i32)UX_DUR_MONTHS);
     gFired = (i32)0;
     d.setAction(&changed);
-    content.addSubview(d, UXGeom.make((i16)20, (i16)20, (i16)200, (i16)28));
+    content.addSubview(d, UXGeom.make((i32)20, (i32)20, (i32)200, (i32)28));
     UXRect ff = d.field.frame();
     UXRect pf = d.popup.frame();
     check("the count field, 56 wide at the start", (i32)ff.x == (i32)0 && (i32)ff.w == (i32)56 && (i32)ff.h == (i32)28);
@@ -157,7 +157,7 @@ void main(void)
     Data* b = UXRscWriter.write(c.doc);
     UXView* content2 = new UXView();
     UXWindow* win2 = new UXWindow();
-    win2.open((u8*)"Legacy", UXGeom.make((i16)0, (i16)0, (i16)400, (i16)200), content2);
+    win2.open((u8*)"Legacy", UXGeom.make((i32)0, (i32)0, (i32)400, (i32)200), content2);
     app.addWindow(win2);
     UXRscInstance* ni = UXRsc.loadDocAs(UXRscReader.read(b.bytes(), (i32)b.length()), (i32)0, (i32)UXR_V_DESKTOP, (i32)UXR_V_ORIENT_NONE,
                                         (UXDesignable*)new Owner(), content2);

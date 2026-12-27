@@ -90,13 +90,13 @@ class OverView : UXView
         {
         UXView* canvas = new UXView();
         UXWindow* win = new UXWindow();
-        win.open((u8*)"UXKit GL surface", UXGeom.make((i16)40, (i16)40, (i16)640, (i16)400), canvas);
+        win.open((u8*)"UXKit GL surface", UXGeom.make((i32)40, (i32)40, (i32)640, (i32)400), canvas);
         app.addWindow(win);
 
         MapView* map = new MapView();
-        canvas.addSubview(map, UXGeom.make((i16)0, (i16)0, (i16)640, (i16)400));
+        canvas.addSubview(map, UXGeom.make((i32)0, (i32)0, (i32)640, (i32)400));
         OverView* over = new OverView();
-        canvas.addSubview(over, UXGeom.make((i16)100, (i16)100, (i16)50, (i16)50)); // AFTER the map: over it
+        canvas.addSubview(over, UXGeom.make((i32)100, (i32)100, (i32)50, (i32)50)); // AFTER the map: over it
         win.displayAll();
         // With no context yet the GL view IS painted, through its software fallback: that is
         // the seam's promise to a backend -- or a moment -- that cannot give it a context.

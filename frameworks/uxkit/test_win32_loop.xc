@@ -27,7 +27,7 @@ class Canvas : UXView
         }
     void drawRect(UXGraphics* g, UXRect dirty)
         {
-        g.fillRect(UXGeom.make((i16)10, (i16)10, (i16)50, (i16)30), (i32)8);
+        g.fillRect(UXGeom.make((i32)10, (i32)10, (i32)50, (i32)30), (i32)8);
         Stdio.printf("fill=10,10,50,30\n");
         }
     bool acceptsFirstResponder(void)
@@ -53,7 +53,7 @@ class Canvas : UXView
         Stdio.printf("start\n");
         UXWindow* win = new UXWindow();
         Canvas* canvas = new Canvas();
-        win.open((u8*)"UXKit", UXGeom.make((i16)80, (i16)80, (i16)200, (i16)120), canvas);
+        win.open((u8*)"UXKit", UXGeom.make((i32)80, (i32)80, (i32)200, (i32)120), canvas);
         app.addWindow(win); // so dispatchEvent can find it by handle
 
         // Simulate the OS delivering a click, then ask the loop to quit.  Both go through the

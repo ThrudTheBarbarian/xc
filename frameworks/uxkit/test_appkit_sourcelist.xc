@@ -151,9 +151,9 @@ void headingWidths(UXAppKitDriver* d)
     UXOutlineView* ov = new UXOutlineView();
     UXView* root = new UXView();
     UXWindow* win = new UXWindow();
-    win.open((u8*)"Headings", UXGeom.make((i16)60, (i16)60, (i16)300, (i16)240), root);
-    root.addSubview(ov, UXGeom.make((i16)0, (i16)0, (i16)180, (i16)240)); // a 180-point sidebar
-    ov.addColumn((u8*)"", (i16)180);
+    win.open((u8*)"Headings", UXGeom.make((i32)60, (i32)60, (i32)300, (i32)240), root);
+    root.addSubview(ov, UXGeom.make((i32)0, (i32)0, (i32)180, (i32)240)); // a 180-point sidebar
+    ov.addColumn((u8*)"", (i32)180);
     ov.setSourceList(true);
     ov.setOutlineSource(sb);
     ov.reloadData();
@@ -182,7 +182,7 @@ void headingWidths(UXAppKitDriver* d)
     readLabel(h, n, (i32)1);
     ck(lab[4] > font0, "an item row keeps its own, larger font");
     // narrower and wider: the title follows
-    ov.setFrame(UXGeom.make((i16)0, (i16)0, (i16)120, (i16)240));
+    ov.setFrame(UXGeom.make((i32)0, (i32)0, (i32)120, (i32)240));
     win.displayAll();
     i32 colAt120 = ux_ak_test_table_col_width(h, n, (i32)0);
     Stdio.printf("  (the column at a 120-point sidebar: %d)\n", colAt120);
@@ -195,7 +195,7 @@ void headingWidths(UXAppKitDriver* d)
     i32 itemNarrow = lab[1];
     i32 colNarrow = lab[3];
     Stdio.printf("  (narrow: an item row's cell %d, the column %d)\n", itemNarrow, colNarrow);
-    ov.setFrame(UXGeom.make((i16)0, (i16)0, (i16)260, (i16)240));
+    ov.setFrame(UXGeom.make((i32)0, (i32)0, (i32)260, (i32)240));
     win.displayAll();
     i32 colAt260 = ux_ak_test_table_col_width(h, n, (i32)0);
     Stdio.printf("  (the column at a 260-point sidebar: %d)\n", colAt260);
@@ -221,10 +221,10 @@ void columnsFollow(UXAppKitDriver* d)
     UXTableView* tv = new UXTableView();
     UXView* root = new UXView();
     UXWindow* win = new UXWindow();
-    win.open((u8*)"Columns", UXGeom.make((i16)60, (i16)60, (i16)460, (i16)200), root);
-    root.addSubview(tv, UXGeom.make((i16)0, (i16)0, (i16)400, (i16)200));
-    tv.addColumn((u8*)"Subject", (i16)260);
-    tv.addColumn((u8*)"From", (i16)120);
+    win.open((u8*)"Columns", UXGeom.make((i32)60, (i32)60, (i32)460, (i32)200), root);
+    root.addSubview(tv, UXGeom.make((i32)0, (i32)0, (i32)400, (i32)200));
+    tv.addColumn((u8*)"Subject", (i32)260);
+    tv.addColumn((u8*)"From", (i32)120);
     tv.setDataSource(new ColSrc());
     tv.reloadData();
     win.displayAll();
@@ -232,11 +232,11 @@ void columnsFollow(UXAppKitDriver* d)
     i32 n = (i32)tv.index;
     i32 a0 = ux_ak_test_table_col_width(h, n, (i32)0);
     i32 b0 = ux_ak_test_table_col_width(h, n, (i32)1);
-    tv.setFrame(UXGeom.make((i16)0, (i16)0, (i16)240, (i16)200));
+    tv.setFrame(UXGeom.make((i32)0, (i32)0, (i32)240, (i32)200));
     win.displayAll();
     i32 a1 = ux_ak_test_table_col_width(h, n, (i32)0);
     i32 b1 = ux_ak_test_table_col_width(h, n, (i32)1);
-    tv.setFrame(UXGeom.make((i16)0, (i16)0, (i16)440, (i16)200));
+    tv.setFrame(UXGeom.make((i32)0, (i32)0, (i32)440, (i32)200));
     win.displayAll();
     i32 a2 = ux_ak_test_table_col_width(h, n, (i32)0);
     i32 b2 = ux_ak_test_table_col_width(h, n, (i32)1);
@@ -263,8 +263,8 @@ void main(void)
 
     UXOutlineView* ov = new UXOutlineView();
     UXWindow* win = new UXWindow();
-    win.open((u8*)"Sidebar", UXGeom.make((i16)40, (i16)40, (i16)220, (i16)200), ov);
-    ov.addColumn((u8*)"", (i16)220);
+    win.open((u8*)"Sidebar", UXGeom.make((i32)40, (i32)40, (i32)220, (i32)200), ov);
+    ov.addColumn((u8*)"", (i32)220);
     ov.setOutlineSource(sb);
     ov.setSourceList(true);
     ov.reloadData();
@@ -330,8 +330,8 @@ void main(void)
     sb2.root.kids.add(work);
     UXOutlineView* ov2 = new UXOutlineView();
     UXWindow* win2 = new UXWindow();
-    win2.open((u8*)"Two accounts", UXGeom.make((i16)300, (i16)40, (i16)220, (i16)260), ov2);
-    ov2.addColumn((u8*)"", (i16)220);
+    win2.open((u8*)"Two accounts", UXGeom.make((i32)300, (i32)40, (i32)220, (i32)260), ov2);
+    ov2.addColumn((u8*)"", (i32)220);
     ov2.setOutlineSource(sb2);
     ov2.setSourceList(true);
     ov2.reloadData();

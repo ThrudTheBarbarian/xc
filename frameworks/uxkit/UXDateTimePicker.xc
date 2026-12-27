@@ -51,9 +51,9 @@ class UXDateTimePicker : UXView
         p.yearMenu.setAction(&p.changed);
         p.monthMenu.setAction(&p.changed);
         p.dayMenu.setAction(&p.changed);
-        p.addSubview(p.yearMenu, UXGeom.make((i16)0, (i16)0, (i16)86, (i16)UX_DTP_H));
-        p.addSubview(p.monthMenu, UXGeom.make((i16)92, (i16)0, (i16)110, (i16)UX_DTP_H));
-        p.addSubview(p.dayMenu, UXGeom.make((i16)208, (i16)0, (i16)60, (i16)UX_DTP_H));
+        p.addSubview(p.yearMenu, UXGeom.make((i32)0, (i32)0, (i32)86, (i32)UX_DTP_H));
+        p.addSubview(p.monthMenu, UXGeom.make((i32)92, (i32)0, (i32)110, (i32)UX_DTP_H));
+        p.addSubview(p.dayMenu, UXGeom.make((i32)208, (i32)0, (i32)60, (i32)UX_DTP_H));
         if (withTime)
             {
             p.hourMenu = new UXPopUpButton();
@@ -62,9 +62,9 @@ class UXDateTimePicker : UXView
             p.minuteMenu.setAction(&p.changed);
             p.colon = new UXLabel();
             p.colon.setText((u8*)":");
-            p.addSubview(p.hourMenu, UXGeom.make((i16)0, (i16)(UX_DTP_H + 6), (i16)70, (i16)UX_DTP_H));
-            p.addSubview(p.colon, UXGeom.make((i16)70, (i16)(UX_DTP_H + 6), (i16)14, (i16)UX_DTP_H));
-            p.addSubview(p.minuteMenu, UXGeom.make((i16)84, (i16)(UX_DTP_H + 6), (i16)70, (i16)UX_DTP_H));
+            p.addSubview(p.hourMenu, UXGeom.make((i32)0, (i32)(UX_DTP_H + 6), (i32)70, (i32)UX_DTP_H));
+            p.addSubview(p.colon, UXGeom.make((i32)70, (i32)(UX_DTP_H + 6), (i32)14, (i32)UX_DTP_H));
+            p.addSubview(p.minuteMenu, UXGeom.make((i32)84, (i32)(UX_DTP_H + 6), (i32)70, (i32)UX_DTP_H));
             for (i32 v = (i32)0; v < (i32)24; v = v + (i32)1)
                 {
                 p.hourMenu.addItem(String.withFormat("%02d", v).cString(), v);

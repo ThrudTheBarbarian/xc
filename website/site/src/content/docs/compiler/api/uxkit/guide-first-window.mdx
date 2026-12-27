@@ -121,12 +121,12 @@ Java bridge `classes.dex` and `manifest-fragment.xml` (the file provider
 ```sh
 # iOS simulator: an .app bundle, with the library copied in beside the program
 xcc -A ios-sim --emit-app first_window.xc -o FirstWindow.app
-cp "$(xcc --print-3p-dir)/uxkit/ios-sim/libUXKit-1-1.dylib" FirstWindow.app/
+cp "$(xcc --print-3p-dir)/uxkit/ios-sim/libUXKit-1-2.dylib" FirstWindow.app/
 
 # Android: an APK carrying the library, its shim, the bridge and the manifest fragment
 a="$(xcc --print-3p-dir)/uxkit/android"
 xcc -A android --emit-apk first_window.xc -o first_window.apk \
-    --with-lib "$a/libUXKit-1-1.so" --with-lib "$a/libUXAndroid.so" --with-dex "$a/classes.dex" \
+    --with-lib "$a/libUXKit-1-2.so" --with-lib "$a/libUXAndroid.so" --with-dex "$a/classes.dex" \
     --manifest-fragment "$a/manifest-fragment.xml"
 ```
 
@@ -184,7 +184,7 @@ coordinates, so `16, 16` is sixteen points in from the content view's top-left
 corner, not the screen's.
 
 Number literals bind to the parameter's type, so `UXGeom.make(16, 16, 200, 18)`
-needs no casts. Some toolkit sources contain `(i16)` casts; they are a style
+needs no casts. Some toolkit sources contain `(i32)` casts; they are a style
 choice and not required.
 
 ### A button's action is a callback

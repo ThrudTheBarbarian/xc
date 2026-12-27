@@ -22,11 +22,11 @@ void check(u8* what, i32 got, i32 want)
     {
     if (got == want)
         {
-        Stdio.printf("  ok   %s = %d\n", what, (i16)got);
+        Stdio.printf("  ok   %s = %d\n", what, (i32)got);
         }
     else
         {
-        Stdio.printf("  FAIL %s = %d (want %d)\n", what, (i16)got, (i16)want);
+        Stdio.printf("  FAIL %s = %d (want %d)\n", what, (i32)got, (i32)want);
         gFails = gFails + (i32)1;
         }
     }
@@ -59,14 +59,14 @@ class TableRows : Object<UXTableDataSource>
         gFails = (i32)0;
         UXWindow* win = new UXWindow();
         UXView* content = new UXView();
-        win.open((u8*)"t", UXGeom.make((i16)40, (i16)40, (i16)220, (i16)140), content);
+        win.open((u8*)"t", UXGeom.make((i32)40, (i32)40, (i32)220, (i32)140), content);
         app.addWindow(win);
 
         TableRows* data = new TableRows();
         table = new UXTableView();
-        content.addSubview(table, UXGeom.make((i16)8, (i16)8, (i16)200, (i16)120));
+        content.addSubview(table, UXGeom.make((i32)8, (i32)8, (i32)200, (i32)120));
         table.setAllowsMultipleSelection(true);
-        table.addColumn((u8*)"C", (i16)180);
+        table.addColumn((u8*)"C", (i32)180);
         table.setDataSource(data);
         table.reloadData();
 
@@ -133,5 +133,5 @@ class TableRows : Object<UXTableDataSource>
     Stdio.printf(gFails == (i32)0
                      ? "PASS: the neutral multi-selection model (replace / toggle / extend / adopt) is correct\n"
                      : "FAIL: %d multi-selection checks failed\n",
-                 (i16)gFails);
+                 (i32)gFails);
     }

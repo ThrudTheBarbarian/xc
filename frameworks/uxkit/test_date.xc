@@ -17,7 +17,7 @@ void checkStr(u8* what, u8* got, u8* want)
     }
 void check(u8* what, i32 got, i32 want)
     {
-    // %d on an i32, not (i16): microseconds do not fit 16 bits and printed as nonsense while the
+    // %d on an i32, not (i32): microseconds do not fit 16 bits and printed as nonsense while the
     // comparison itself was fine — a display that lies about a passing test is worse than useless.
     if (got == want)
         {
@@ -245,6 +245,6 @@ void main(void)
         }
     else
         {
-        Stdio.printf("FAIL: %d check(s)\n", (i16)gFails);
+        Stdio.printf("FAIL: %d check(s)\n", (i32)gFails);
         }
     }

@@ -48,8 +48,8 @@ class UXDragSession
     UXPasteboard* pasteboard;
     i32 allowedOps; // bitmask the source permits
     i32 operation;  // last negotiated op (masked)
-    i16 hotX;
-    i16 hotY;
+    i32 hotX;
+    i32 hotY;
     Array<String>* types;  // what the drag offers (a receiver decides from these before the drop)
     UXDragSource* provider; // where the data comes from when it is dropped (0: the pasteboard as given)
     i32 windowX;           // the pointer in the window's content, as it shows on screen
@@ -65,8 +65,8 @@ class UXDragSession
         pasteboard = (UXPasteboard*)0;
         allowedOps = (i32)UX_DRAG_COPY;
         operation = (i32)UX_DRAG_NONE;
-        hotX = (i16)0;
-        hotY = (i16)0;
+        hotX = (i32)0;
+        hotY = (i32)0;
         }
 
     static UXDragSession* begin(Object* source, UXPasteboard* pb, i32 allowedOps)
@@ -176,7 +176,7 @@ class UXDragSession
         {
         return pasteboard == (UXPasteboard*)0 ? (u8*)0 : pasteboard.stringForType(type);
         }
-    void setHotSpot(i16 x, i16 y)
+    void setHotSpot(i32 x, i32 y)
         {
         hotX = x;
         hotY = y;

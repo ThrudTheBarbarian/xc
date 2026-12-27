@@ -14,7 +14,7 @@ void main(void)
     gApp = app;
     UXView* content = new UXView();
     UXWindow* win = new UXWindow();
-    win.open((u8*)"Setters", UXGeom.make((i16)0, (i16)0, (i16)360, (i16)320), content);
+    win.open((u8*)"Setters", UXGeom.make((i32)0, (i32)0, (i32)360, (i32)320), content);
     app.addWindow(win);
     runSetterChecks(win, content);
     Stdio.printf(gSetterFails == (i32)0 ? "PASS: control setters mark for display (web)\n" : "FAIL: %d check(s)\n", gSetterFails);

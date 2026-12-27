@@ -40,11 +40,11 @@ void main(void)
     gApp = app;
     gCtl = new Ctl();
     UXWindow* win = new UXWindow();
-    win.open((u8*)"Mail", UXGeom.make((i16)40, (i16)30, (i16)600, (i16)400), new UXView());
+    win.open((u8*)"Mail", UXGeom.make((i32)40, (i32)30, (i32)600, (i32)400), new UXView());
     app.addWindow(win);
     UXWindow* sheet = new UXWindow();
     sheet.setOnSheetClose(&gCtl.closed);
-    sheet.openSheet((u8*)"New Message", UXGeom.make((i16)0, (i16)0, (i16)400, (i16)240), new UXView(), win, (i32)UX_SHEET_FULL);
+    sheet.openSheet((u8*)"New Message", UXGeom.make((i32)0, (i32)0, (i32)400, (i32)240), new UXView(), win, (i32)UX_SHEET_FULL);
     app.addWindow(sheet);
     ck(gWebFront == sheet.handle, "the sheet is the front window: input goes to it", gWebFront);
     ck(gWebWinX[sheet.handle] == (i32)140 && gWebWinY[sheet.handle] == (i32)30, "...centred on its parent, at its top", gWebWinX[sheet.handle]);

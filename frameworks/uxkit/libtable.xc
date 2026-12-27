@@ -23,11 +23,11 @@ void check(u8* what, i32 got, i32 want)
     {
     if (got == want)
         {
-        Stdio.printf("  ok   %s = %d\n", what, (i16)got);
+        Stdio.printf("  ok   %s = %d\n", what, (i32)got);
         }
     else
         {
-        Stdio.printf("  FAIL %s = %d (want %d)\n", what, (i16)got, (i16)want);
+        Stdio.printf("  FAIL %s = %d (want %d)\n", what, (i32)got, (i32)want);
         gFails = gFails + (i32)1;
         }
     }
@@ -87,11 +87,11 @@ class TableRows : Object<UXTableDataSource, UXTableDelegate>
         table = new UXTableView(); // a class that lives in the .so
         win = new UXWindow();
         a.addWindow(win);
-        win.open("libtable", UXGeom.make((i16)4, (i16)4, (i16)180, (i16)100), table);
+        win.open("libtable", UXGeom.make((i32)4, (i32)4, (i32)180, (i32)100), table);
 
-        table.setRowHeight((i16)16);
-        table.addColumn("Name", (i16)90);
-        table.addColumn("Kind", (i16)60);
+        table.setRowHeight((i32)16);
+        table.addColumn("Name", (i32)90);
+        table.addColumn("Kind", (i32)60);
         table.setDataSource(data); // a CLIENT object, through a library protocol
         table.setDelegate(data);
 
@@ -99,7 +99,7 @@ class TableRows : Object<UXTableDataSource, UXTableDelegate>
 
         check("the library asked us how many rows", table.rowCount(), (i32)NROWS);
         Stdio.printf("the library called back into our datasource %d times (%d rows x %d cols)\n",
-                     (i16)data.asked, (i16)NROWS, (i16)2);
+                     (i32)data.asked, (i32)NROWS, (i32)2);
         check("...once per cell", data.asked, (i32)NROWS * (i32)2);
 
         // Selection routes library -> client, through the OPTIONAL delegate method.
@@ -108,7 +108,7 @@ class TableRows : Object<UXTableDataSource, UXTableDelegate>
         check("...with the right row", data.lastRow, (i32)3);
 
         // And the library's own machinery still works from out here.
-        win.setContentSize((i16)150, table.contentHeight());
+        win.setContentSize((i32)150, table.contentHeight());
         win.tree.finalise();
         win.displayAll();
         a.pump((i32)200);
@@ -122,7 +122,7 @@ class TableRows : Object<UXTableDataSource, UXTableDelegate>
             }
         else
             {
-            Stdio.printf("FAIL: %d check(s)\n", (i16)gFails);
+            Stdio.printf("FAIL: %d check(s)\n", (i32)gFails);
             }
         a.stop();
         return (i32)0;

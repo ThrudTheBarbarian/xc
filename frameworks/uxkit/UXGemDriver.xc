@@ -48,10 +48,10 @@ i32 GEM_LABEL_X = 3;
 // A SCROLLBAR (aes.h): a G_SLIDER's ob_spec, its value in permille.
 struct UXGemBar
     {
-    i16 vert;
-    i16 value;
-    i16 page;
-    i16 arrows;
+    i32 vert;
+    i32 value;
+    i32 page;
+    i32 arrows;
     }
 // The live trees, so the draw (which is handed the bare OBJECT array) finds a tree's peers.
 UXGemTree* gGemTrees[64];
@@ -431,11 +431,11 @@ class UXGemDriver : Object<UXViewDriver>
     i32 textAscent(u8* family, i32 size, i32 weight, bool italic)
         {
         i32 h = aes_handle();
-        i16 minade = (i16)0;
-        i16 maxade = (i16)0;
+        i32 minade = (i32)0;
+        i32 maxade = (i32)0;
         i16 dists[5];
-        i16 maxw = (i16)0;
-        i16 eff = (i16)0;
+        i32 maxw = (i32)0;
+        i32 eff = (i32)0;
         vst_font(h, gGemGraphics != (UXGemGraphics*)0 ? gGemGraphics.fontIdFor(family) : (i32)1);
         i32 fx = (i32)0;
         if (weight >= (i32)UXWEIGHT_SEMIBOLD)
@@ -724,24 +724,24 @@ class UXGemDriver : Object<UXViewDriver>
         self.structGrow(h, s.count + (i32)1);
         i32 i = s.count;
         OBJECT* t = s.tree;
-        t[i].ob_next = (i16)-1;
-        t[i].ob_head = (i16)-1;
-        t[i].ob_tail = (i16)-1;
+        t[i].ob_next = (i32)-1;
+        t[i].ob_head = (i32)-1;
+        t[i].ob_tail = (i32)-1;
         t[i].ob_type = (u16)self.gemTypeOf(kind);
         t[i].ob_flags = (u16)0;
         t[i].ob_state = (u16)0;
         t[i].ob_spec = (pointer)0;
-        t[i].ob_x = (i16)x;
-        t[i].ob_y = (i16)y;
-        t[i].ob_w = (i16)w;
-        t[i].ob_h = (i16)ht;
+        t[i].ob_x = UXGemDriver.c16(x);
+        t[i].ob_y = UXGemDriver.c16(y);
+        t[i].ob_w = UXGemDriver.c16(w);
+        t[i].ob_h = UXGemDriver.c16(ht);
         s.count = i + (i32)1;
         if (kind == (i32)UXKindLabel)
             {
             self.structSide(s, i);
             s.labelH[i] = ht;
             self.gemSetHeight(s, i, ht);
-            t[i].ob_x = (i16)(x + GEM_LABEL_X);
+            t[i].ob_x = (i32)(x + GEM_LABEL_X);
             }
         return i;
         }
@@ -749,33 +749,33 @@ class UXGemDriver : Object<UXViewDriver>
     void structAddChild(pointer h, i32 parent, i32 child)
         {
         OBJECT* t = ((UXGemTree*)h).tree;
-        t[child].ob_next = (i16)parent; // last child points BACK at the parent
-        if (t[parent].ob_head == (i16)-1)
+        t[child].ob_next = (i32)parent; // last child points BACK at the parent
+        if (t[parent].ob_head == (i32)-1)
             {
-            t[parent].ob_head = (i16)child;
+            t[parent].ob_head = (i32)child;
             }
         else
             {
-            i16 last = t[parent].ob_tail;
-            t[last].ob_next = (i16)child;
+            i32 last = t[parent].ob_tail;
+            t[last].ob_next = (i32)child;
             }
-        t[parent].ob_tail = (i16)child;
+        t[parent].ob_tail = (i32)child;
         }
     // objc_delete: unlink `child`, leaving the slot in place.
     void structRemoveChild(pointer h, i32 parent, i32 child)
         {
         OBJECT* t = ((UXGemTree*)h).tree;
-        i16 hd = t[parent].ob_head;
-        if (hd == (i16)-1)
+        i32 hd = t[parent].ob_head;
+        if (hd == (i32)-1)
             {
             return;
             }
-        if (hd == (i16)child)
+        if (hd == (i32)child)
             {
-            if (t[parent].ob_tail == (i16)child)
+            if (t[parent].ob_tail == (i32)child)
                 {
-                t[parent].ob_head = (i16)-1;
-                t[parent].ob_tail = (i16)-1;
+                t[parent].ob_head = (i32)-1;
+                t[parent].ob_tail = (i32)-1;
                 }
             else
                 {
@@ -784,22 +784,22 @@ class UXGemDriver : Object<UXViewDriver>
             }
         else
             {
-            i16 p = hd;
-            while (p != (i16)-1 && t[p].ob_next != (i16)child)
+            i32 p = hd;
+            while (p != (i32)-1 && t[p].ob_next != (i32)child)
                 {
                 p = t[p].ob_next;
                 }
-            if (p == (i16)-1)
+            if (p == (i32)-1)
                 {
                 return;
                 }
             t[p].ob_next = t[child].ob_next;
-            if (t[parent].ob_tail == (i16)child)
+            if (t[parent].ob_tail == (i32)child)
                 {
                 t[parent].ob_tail = p;
                 }
             }
-        t[child].ob_next = (i16)-1;
+        t[child].ob_next = (i32)-1;
         }
     // The AES needs OF_LASTOB ($0020) on the final object of the tree.
     void structFinalise(pointer h)
@@ -818,13 +818,23 @@ class UXGemDriver : Object<UXViewDriver>
         }
 
     // ---- per-object geometry + state (the OBJECT fields are the driver's) ----------------
+    // A coordinate as an OBJECT holds it (16 bits): kept to the range, not wrapped round over the
+    // views before it.  coordinateLimit tells the toolkit, so a document ends below it.
+    static i32 c16(i32 v)
+        {
+        return v > (i32)32767 ? (i32)32767 : (v < (i32)-32767 ? (i32)-32767 : v);
+        }
+    i32 coordinateLimit(void)
+        {
+        return (i32)32767;
+        }
     void structSetFrame(pointer h, i32 i, i32 x, i32 y, i32 w, i32 ht)
         {
         OBJECT* t = ((UXGemTree*)h).tree;
-        t[i].ob_x = (i16)(x + self.gemLabelX((UXGemTree*)h, i));
-        t[i].ob_y = (i16)y;
-        t[i].ob_w = (i16)w;
-        self.gemSetHeight((UXGemTree*)h, i, ht);
+        t[i].ob_x = UXGemDriver.c16(x + self.gemLabelX((UXGemTree*)h, i));
+        t[i].ob_y = UXGemDriver.c16(y);
+        t[i].ob_w = UXGemDriver.c16(w);
+        self.gemSetHeight((UXGemTree*)h, i, UXGemDriver.c16(ht));
         }
     void structFrame(pointer h, i32 i, i32* x, i32* y, i32* w, i32* ht)
         {
@@ -967,10 +977,10 @@ class UXGemDriver : Object<UXViewDriver>
         if (i < s.peerCap && s.labelH[i] >= (i32)0)
             {
             s.labelH[i] = ht;
-            s.tree[i].ob_h = (i16)(ht < GEM_LABEL_H ? ht : GEM_LABEL_H);
+            s.tree[i].ob_h = (i32)(ht < GEM_LABEL_H ? ht : GEM_LABEL_H);
             return;
             }
-        s.tree[i].ob_h = (i16)ht;
+        s.tree[i].ob_h = (i32)ht;
         }
     // A control's peer: the objects GEM draws itself read their state from it (gemSyncNative).
     void structSetPeer(pointer h, i32 i, pointer peer)
@@ -1033,19 +1043,19 @@ class UXGemDriver : Object<UXViewDriver>
                     if (s.own[i] == (pointer)0)
                         {
                         UXGemBar* nb = (UXGemBar*)malloc((u32)sizeof(UXGemBar));
-                        nb.vert = (i16)0;
-                        nb.page = (i16)0;
-                        nb.arrows = (i16)0;
+                        nb.vert = (i32)0;
+                        nb.page = (i32)0;
+                        nb.arrows = (i32)0;
                         s.own[i] = (pointer)nb;
                         theme_slice* k = (theme_slice*)theme_find((pointer)&gGemTheme, (u8*)"slider.knob");
                         if (k != (theme_slice*)0)
                             {
-                            sl.setKnobWidth((i16)k.sw);
+                            sl.setKnobWidth((i32)k.sw);
                             }
                         }
                     UXGemBar* b = (UXGemBar*)s.own[i];
                     i32 range = sl.nativeMax() - sl.nativeMin();
-                    b.value = (i16)(range > (i32)0 ? (sl.nativeValue() - sl.nativeMin()) * (i32)1000 / range : (i32)0);
+                    b.value = (i32)(range > (i32)0 ? (sl.nativeValue() - sl.nativeMin()) * (i32)1000 / range : (i32)0);
                     tree[i].ob_spec = s.own[i];
                     }
                 }
@@ -1057,8 +1067,8 @@ class UXGemDriver : Object<UXViewDriver>
                     if (s.own[i] == (pointer)0)
                         {
                         UXGemBar* nb = (UXGemBar*)malloc((u32)sizeof(UXGemBar));
-                        nb.vert = (i16)1;
-                        nb.arrows = (i16)1;
+                        nb.vert = (i32)1;
+                        nb.arrows = (i32)1;
                         s.own[i] = (pointer)nb;
                         theme_slice* up = (theme_slice*)theme_find((pointer)&gGemTheme, (u8*)"vscroll.up");
                         theme_slice* dn = (theme_slice*)theme_find((pointer)&gGemTheme, (u8*)"vscroll.down");
@@ -1066,8 +1076,8 @@ class UXGemDriver : Object<UXViewDriver>
                                               dn != (theme_slice*)0 ? (i32)dn.sh : (i32)0, (i32)12);
                         }
                     UXGemBar* b = (UXGemBar*)s.own[i];
-                    b.value = (i16)bar.valuePermille();
-                    b.page = (i16)bar.pagePermille();
+                    b.value = (i32)bar.valuePermille();
+                    b.page = (i32)bar.pagePermille();
                     tree[i].ob_type = (u16)G_SCROLL;
                     tree[i].ob_spec = s.own[i];
                     }
@@ -1144,10 +1154,10 @@ class UXGemDriver : Object<UXViewDriver>
         if (start == (i32)0 && clw > (i32)0 && clh > (i32)0)
             {
             i16 pxy[4];
-            pxy[0] = (i16)clx;
-            pxy[1] = (i16)cly;
-            pxy[2] = (i16)(clx + clw - (i32)1);
-            pxy[3] = (i16)(cly + clh - (i32)1);
+            pxy[0] = (i32)clx;
+            pxy[1] = (i32)cly;
+            pxy[2] = (i32)(clx + clw - (i32)1);
+            pxy[3] = (i32)(cly + clh - (i32)1);
             vsf_color(aes_handle(), (i32)0);
             vsf_interior(aes_handle(), (i32)1);
             vsf_perimeter(aes_handle(), (i32)0);
@@ -1163,20 +1173,20 @@ class UXGemDriver : Object<UXViewDriver>
             screen.addr = (u32*)0;
             MFDB mem;
             mem.addr = gGemSnapOut;
-            mem.w = (i16)gGemSnapW;
-            mem.h = (i16)gGemSnapH;
-            mem.stride = (i16)gGemSnapW;
-            mem.nplanes = (i16)32;
-            mem.stand = (i16)0;
+            mem.w = (i32)gGemSnapW;
+            mem.h = (i32)gGemSnapH;
+            mem.stride = (i32)gGemSnapW;
+            mem.nplanes = (i32)32;
+            mem.stand = (i32)0;
             i16 sp[8];
-            sp[0] = (i16)gGemSnapX;
-            sp[1] = (i16)gGemSnapY;
-            sp[2] = (i16)(gGemSnapX + gGemSnapW - (i32)1);
-            sp[3] = (i16)(gGemSnapY + gGemSnapH - (i32)1);
-            sp[4] = (i16)0;
-            sp[5] = (i16)0;
-            sp[6] = (i16)(gGemSnapW - (i32)1);
-            sp[7] = (i16)(gGemSnapH - (i32)1);
+            sp[0] = (i32)gGemSnapX;
+            sp[1] = (i32)gGemSnapY;
+            sp[2] = (i32)(gGemSnapX + gGemSnapW - (i32)1);
+            sp[3] = (i32)(gGemSnapY + gGemSnapH - (i32)1);
+            sp[4] = (i32)0;
+            sp[5] = (i32)0;
+            sp[6] = (i32)(gGemSnapW - (i32)1);
+            sp[7] = (i32)(gGemSnapH - (i32)1);
             vro_cpyfm(aes_handle(), (i32)VRO_COPY, (pointer)&sp[0], (pointer)&screen, (pointer)&mem);
             gGemSnapDone = (i32)1;
             }
@@ -1188,12 +1198,12 @@ class UXGemDriver : Object<UXViewDriver>
     UXGraphics* beginViewDraw(i32 ax, i32 ay, i32 aw, i32 ah)
         {
         gGemGraphics.bind(aes_handle(), (pointer)&gGemTheme,
-                          UXGeom.make((i16)ax, (i16)ay, (i16)aw, (i16)ah));
+                          UXGeom.make((i32)ax, (i32)ay, (i32)aw, (i32)ah));
         i16 pxy[4];
-        pxy[0] = (i16)ax;
-        pxy[1] = (i16)ay;
-        pxy[2] = (i16)(ax + aw - (i32)1);
-        pxy[3] = (i16)(ay + ah - (i32)1);
+        pxy[0] = (i32)ax;
+        pxy[1] = (i32)ay;
+        pxy[2] = (i32)(ax + aw - (i32)1);
+        pxy[3] = (i32)(ay + ah - (i32)1);
         vs_clip(aes_handle(), (i32)1, (pointer)&pxy[0]);
         return gGemGraphics;
         }
@@ -1222,8 +1232,8 @@ class UXGemDriver : Object<UXViewDriver>
         ed.te_ptext = buf;
         ed.te_ptmplt = (u8*)0; // free text: no template
         ed.te_pvalid = (u8*)0; // no validation (see fieldEditorSetValid)
-        ed.te_just = (i16)TE_LEFT;
-        ed.te_txtlen = (i16)cap;
+        ed.te_just = (i32)TE_LEFT;
+        ed.te_txtlen = (i32)cap;
         return (pointer)ed;
         }
     void fieldEditorSetValid(pointer ed, u8* valid)
@@ -1357,39 +1367,39 @@ class UXGemDriver : Object<UXViewDriver>
         ev.handle = (i32)0; // clear per event: a mouse-down routes by screen point, not handle
         if ((what & MU_MESAG) != (i32)0)
             {
-            i16 k = msg[0];
-            if (k == (i16)MN_SELECTED)
+            i32 k = msg[0];
+            if (k == (i32)MN_SELECTED)
                 {
                 ev.kind = (u8)UXEventMenuSelect;
                 ev.a = (i32)msg[3];
                 ev.b = (i32)msg[4];
                 }
-            else if (k == (i16)WM_CLOSED)
+            else if (k == (i32)WM_CLOSED)
                 {
                 ev.kind = (u8)UXEventClose;
                 ev.handle = (i32)msg[3];
                 }
-            else if (k == (i16)WM_REDRAW)
+            else if (k == (i32)WM_REDRAW)
                 {
                 ev.kind = (u8)UXEventRedraw;
                 ev.handle = (i32)msg[3];
                 }
-            else if (k == (i16)WM_SIZED)
+            else if (k == (i32)WM_SIZED)
                 {
                 ev.kind = (u8)UXEventResize;
                 ev.handle = (i32)msg[3];
                 }
-            else if (k == (i16)WM_MOVED)
+            else if (k == (i32)WM_MOVED)
                 {
                 ev.kind = (u8)UXEventMove;
                 ev.handle = (i32)msg[3];
                 }
-            else if (k == (i16)WM_WHEEL)
+            else if (k == (i32)WM_WHEEL)
                 {
                 ev.kind = (u8)UXEventWheel;
                 ev.handle = (i32)msg[3];
-                ev.x = (i16)msg[4];
-                ev.y = (i16)msg[5];
+                ev.x = (i32)msg[4];
+                ev.y = (i32)msg[5];
                 ev.a = (i32)msg[6];                                // notches, positive up
                 ev.b = (i32)0 - (i32)msg[6] * (i32)100;            // the DOM's deltaY: 100 a notch
                 }
@@ -1405,8 +1415,8 @@ class UXGemDriver : Object<UXViewDriver>
                 return;
                 }
             ev.kind = (mb & (i32)1) != (i32)0 ? (u8)UXEventMouseDown : (u8)UXEventRightMouseDown;
-            ev.x = (i16)mx;
-            ev.y = (i16)my;
+            ev.x = (i32)mx;
+            ev.y = (i32)my;
             ev.buttons = (u16)mb;
             gUXModifiers = (u16)ks;
             ev.modifiers = (u16)ks; // shift/ctrl on a click — a table reads it for multi-select
@@ -1423,8 +1433,8 @@ class UXGemDriver : Object<UXViewDriver>
             if ((mb & (i32)3) == (i32)0)
                 {
                 ev.kind = (u8)UXEventMouseMoved;
-                ev.x = (i16)mx;
-                ev.y = (i16)my;
+                ev.x = (i32)mx;
+                ev.y = (i32)my;
                 ev.handle = aes_event_win();
                 }
             return;

@@ -35,9 +35,9 @@ void windowCycle(bool explicitClose)
     UXButton* b = new UXButton();
     b.setTitle((u8*)"ok");
     UXTextField* f = new UXTextField();
-    w.open((u8*)"gate", UXGeom.make((i16)4, (i16)4, (i16)160, (i16)90), content);
-    content.addSubview(b, UXGeom.make((i16)8, (i16)8, (i16)56, (i16)18));
-    content.addSubview(f, UXGeom.make((i16)8, (i16)34, (i16)120, (i16)20));
+    w.open((u8*)"gate", UXGeom.make((i32)4, (i32)4, (i32)160, (i32)90), content);
+    content.addSubview(b, UXGeom.make((i32)8, (i32)8, (i32)56, (i32)18));
+    content.addSubview(f, UXGeom.make((i32)8, (i32)34, (i32)120, (i32)20));
     if (explicitClose)
         {
         w.close();

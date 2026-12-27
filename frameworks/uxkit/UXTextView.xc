@@ -902,7 +902,7 @@ class UXTextView : UXView<UXFindable>
     void setFontSize(i32 size)
         {
         Range* sel = self.selectedRange();
-        typing.size = (i16)size;
+        typing.size = (i32)size;
         if (sel.len == (i32)0)
             {
             self.pushTyping();
@@ -1719,8 +1719,8 @@ class UXTextView : UXView<UXFindable>
     Array<Range>* drawnLines(void)
         {
         UXRect b = self.bounds();
-        i16 measure = (i16)((i32)b.w - (i32)UX_TV_PAD * (i32)2);
-        return UXTextLayout.wrapAttr(model, measure > (i16)8 ? measure : (i16)8, self.size0());
+        i32 measure = (i32)((i32)b.w - (i32)UX_TV_PAD * (i32)2);
+        return UXTextLayout.wrapAttr(model, measure > (i32)8 ? measure : (i32)8, self.size0());
         }
 
     // A line's height: room for the largest size on it.
@@ -2301,8 +2301,8 @@ class UXTextView : UXView<UXFindable>
             }
         if (!embedded)
             {
-            i16 r = (i16)((i32)b.x + (i32)b.w - (i32)1);
-            i16 bt = (i16)((i32)b.y + (i32)b.h - (i32)1);
+            i32 r = (i32)((i32)b.x + (i32)b.w - (i32)1);
+            i32 bt = (i32)((i32)b.y + (i32)b.h - (i32)1);
             g.drawLine(b.x, b.y, r, b.y, (i32)9);
             g.drawLine(b.x, bt, r, bt, (i32)9);
             g.drawLine(b.x, b.y, b.x, bt, (i32)9);
@@ -2317,7 +2317,7 @@ class UXTextView : UXView<UXFindable>
             i32 psz = self.size0();
             Range* first = lines.count() > (u16)0 ? (Range* ?)lines.get((u32)0) : (Range*)0;
             i32 plh = first != (Range*)0 ? self.lineHeightOf(first) : psz + (i32)6;
-            g.drawTextFontRGBA(placeholder, (i16)UX_TV_PAD, (i16)((i32)UX_TV_PAD - scrollY + plh - psz - (i32)3), baseMono ? (u8*)"monospace" : (u8*)"",
+            g.drawTextFontRGBA(placeholder, (i32)UX_TV_PAD, (i32)((i32)UX_TV_PAD - scrollY + plh - psz - (i32)3), baseMono ? (u8*)"monospace" : (u8*)"",
                                psz, (i32)UXWEIGHT_NORMAL, false, (i32)140, (i32)140, (i32)140, (i32)255);
             }
         i32 measure = (i32)b.w - (i32)UX_TV_PAD * (i32)2;
@@ -2348,7 +2348,7 @@ class UXTextView : UXView<UXFindable>
                         i32 fx0 = self.xIn(ln, f0, measure);
                         i32 fx1 = self.xIn(ln, f1, measure);
                         bool cur = fm == findState.current;
-                        g.fillRectRGB(UXGeom.make((i16)fx0, (i16)y, (i16)(fx1 - fx0), (i16)lh), (i32)255, cur ? (i32)150 : (i32)235, cur ? (i32)0 : (i32)90);
+                        g.fillRectRGB(UXGeom.make((i32)fx0, (i32)y, (i32)(fx1 - fx0), (i32)lh), (i32)255, cur ? (i32)150 : (i32)235, cur ? (i32)0 : (i32)90);
                         }
                     }
                 }
@@ -2359,7 +2359,7 @@ class UXTextView : UXView<UXFindable>
                 {
                 i32 x0 = self.xIn(ln, s0, measure);
                 i32 x1 = self.xIn(ln, s1, measure);
-                g.fillRectRGB(UXGeom.make((i16)x0, (i16)y, (i16)(x1 - x0), (i16)lh), UXTextView.part(selectionColor, (i32)0xB4CDF5, (i32)16),
+                g.fillRectRGB(UXGeom.make((i32)x0, (i32)y, (i32)(x1 - x0), (i32)lh), UXTextView.part(selectionColor, (i32)0xB4CDF5, (i32)16),
                               UXTextView.part(selectionColor, (i32)0xB4CDF5, (i32)8), UXTextView.part(selectionColor, (i32)0xB4CDF5, (i32)0));
                 }
             // the runs, each in its style
@@ -2376,7 +2376,7 @@ class UXTextView : UXView<UXFindable>
                     }
                 piece[n] = (u8)0;
                 i32 x = self.xIn(ln, i, measure);
-                i32 sz = st.size > (i16)0 ? (i32)st.size : self.size0();
+                i32 sz = st.size > (i32)0 ? (i32)st.size : self.size0();
                 // a link in the link colour; quoted text (no indent here) in the quote colour
                 i32 rgb = st.color >= (i32)0 ? st.color
                                              : (st.link != (String*)0 ? (i32)UX_TV_LINK_COLOUR
@@ -2384,23 +2384,23 @@ class UXTextView : UXView<UXFindable>
                 if (st.background >= (i32)0)
                     {
                     i32 xe = self.xIn(ln, j, measure);
-                    g.fillRectRGB(UXGeom.make((i16)x, (i16)y, (i16)(xe - x), (i16)lh), (st.background >> (i32)16) & (i32)255,
+                    g.fillRectRGB(UXGeom.make((i32)x, (i32)y, (i32)(xe - x), (i32)lh), (st.background >> (i32)16) & (i32)255,
                                   (st.background >> (i32)8) & (i32)255, st.background & (i32)255);
                     }
-                g.drawTextFontRGBA(piece, (i16)x, (i16)(y + lh - sz - (i32)3),
+                g.drawTextFontRGBA(piece, (i32)x, (i32)(y + lh - sz - (i32)3),
                                    st.monospace || baseMono ? (u8*)"monospace" : (st.font != (String*)0 ? st.font.cString() : (u8*)""),
                                    sz, st.bold ? (i32)UXWEIGHT_BOLD : (i32)UXWEIGHT_NORMAL, st.italic,
                                    (rgb >> (i32)16) & (i32)255, (rgb >> (i32)8) & (i32)255, rgb & (i32)255, (i32)255);
                 if (st.underline || st.link != (String*)0)
                     {
                     i32 xe = self.xIn(ln, j, measure);
-                    g.fillRectRGB(UXGeom.make((i16)x, (i16)(y + lh - (i32)3), (i16)(xe - x), (i16)1),
+                    g.fillRectRGB(UXGeom.make((i32)x, (i32)(y + lh - (i32)3), (i32)(xe - x), (i32)1),
                                   (rgb >> (i32)16) & (i32)255, (rgb >> (i32)8) & (i32)255, rgb & (i32)255);
                     }
                 if (st.strike)
                     {
                     i32 xe = self.xIn(ln, j, measure);
-                    g.fillRectRGB(UXGeom.make((i16)x, (i16)(y + lh - sz / (i32)2 - (i32)3), (i16)(xe - x), (i16)1),
+                    g.fillRectRGB(UXGeom.make((i32)x, (i32)(y + lh - sz / (i32)2 - (i32)3), (i32)(xe - x), (i32)1),
                                   (rgb >> (i32)16) & (i32)255, (rgb >> (i32)8) & (i32)255, rgb & (i32)255);
                     }
                 free((pointer)piece);
@@ -2410,7 +2410,7 @@ class UXTextView : UXView<UXFindable>
             if (selLen == (i32)0 && self.lineOf(lines, caret) == k)
                 {
                 i32 cx = self.xIn(ln, caret, measure);
-                g.fillRectRGB(UXGeom.make((i16)cx, (i16)(y + (i32)1), (i16)1, (i16)(lh - (i32)2)), UXTextView.part(caretColor, ink >= (i32)0 ? ink : (i32)0, (i32)16),
+                g.fillRectRGB(UXGeom.make((i32)cx, (i32)(y + (i32)1), (i32)1, (i32)(lh - (i32)2)), UXTextView.part(caretColor, ink >= (i32)0 ? ink : (i32)0, (i32)16),
                           UXTextView.part(caretColor, ink >= (i32)0 ? ink : (i32)0, (i32)8),
                           UXTextView.part(caretColor, ink >= (i32)0 ? ink : (i32)0, (i32)0));
                 }
@@ -2569,7 +2569,7 @@ class UXTextView : UXView<UXFindable>
             {
             m.set(String.withCString((u8*)"color"), Number.with(st.color));
             }
-        if (st.size > (i16)0)
+        if (st.size > (i32)0)
             {
             m.set(String.withCString((u8*)"size"), Number.with((i32)st.size));
             }
@@ -2678,7 +2678,7 @@ class UXTextView : UXView<UXFindable>
         st.list = (flags & UX_TV_LIST) != (i32)0 ? (i32)UX_LIST_BULLET : (i32)UX_LIST_NONE; // the kind is the marker's (pull)
         st.alignment = (flags >> (i32)4) & (i32)3;
         st.color = (colour & (i32)0x01000000) != (i32)0 ? (colour & (i32)0xFFFFFF) : (i32)-1;
-        st.size = (i16)(size & (i32)255);
+        st.size = (i32)(size & (i32)255);
         i32 bg = (size >> (i32)8) & (i32)0xFFFFFF;
         st.background = bg != (i32)0 ? (bg == (i32)1 ? (i32)0 : bg) : (i32)-1;
         st.heading = (flags >> UX_TV_HEADING_SHIFT) & (i32)3;
@@ -2690,7 +2690,7 @@ class UXTextView : UXView<UXFindable>
             st.bold = false;
             if ((i32)st.size == UXTextStyle.headingSize(st.heading, (i32)UX_TV_SIZE))
                 {
-                st.size = (i16)0;
+                st.size = (i32)0;
                 }
             }
         return st;

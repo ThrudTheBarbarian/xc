@@ -38,11 +38,11 @@ void main(void)
     UXGdiGraphics* g = new UXGdiGraphics();
     g.bind(mdc, UXGeom.zero());
     // a frame: top/bottom horizontal, left/right vertical (pen 1 = black)
-    UXRect fr = UXGeom.make((i16)10, (i16)10, (i16)100, (i16)30);
-    g.drawLine(fr.x, fr.y, (i16)(fr.x + fr.w), fr.y, (i32)1);
-    g.drawLine(fr.x, (i16)(fr.y + fr.h), (i16)(fr.x + fr.w), (i16)(fr.y + fr.h), (i32)1);
-    g.drawLine(fr.x, fr.y, fr.x, (i16)(fr.y + fr.h), (i32)1);
-    g.drawLine((i16)(fr.x + fr.w), fr.y, (i16)(fr.x + fr.w), (i16)(fr.y + fr.h), (i32)1);
+    UXRect fr = UXGeom.make((i32)10, (i32)10, (i32)100, (i32)30);
+    g.drawLine(fr.x, fr.y, (i32)(fr.x + fr.w), fr.y, (i32)1);
+    g.drawLine(fr.x, (i32)(fr.y + fr.h), (i32)(fr.x + fr.w), (i32)(fr.y + fr.h), (i32)1);
+    g.drawLine(fr.x, fr.y, fr.x, (i32)(fr.y + fr.h), (i32)1);
+    g.drawLine((i32)(fr.x + fr.w), fr.y, (i32)(fr.x + fr.w), (i32)(fr.y + fr.h), (i32)1);
 
     // top edge should be black uniformly along its length (left, middle, right), at y=10 and y=11 (2px).
     Stdio.printf("top y10: L=%d M=%d R=%d\n", black(mdc, 15, 10), black(mdc, 60, 10), black(mdc, 105, 10));

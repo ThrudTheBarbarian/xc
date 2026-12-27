@@ -63,7 +63,7 @@ void testBody(void)
     app.running = true;
     gApp = app;
     gWin = new UXWindow();
-    gWin.open((u8*)"Clipboard", UXGeom.make((i16)0, (i16)0, (i16)sw, (i16)sh), new UXView());
+    gWin.open((u8*)"Clipboard", UXGeom.make((i32)0, (i32)0, (i32)sw, (i32)sh), new UXView());
     app.addWindow(gWin);
     gWin.displayAll();
     ux_and_test_call_later((pointer)&check, (i32)2000); // once the window has the focus: only then does the clipboard answer

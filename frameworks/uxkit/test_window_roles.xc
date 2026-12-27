@@ -137,10 +137,10 @@ class Delegate : Object<UXApplicationDelegate>
     i32 applicationDidStart(UXApplication* app)
         {
         gW1 = new UXWindow();
-        gW1.open((u8*)"roles one", UXGeom.make((i16)80, (i16)80, (i16)260, (i16)160), new Pane());
+        gW1.open((u8*)"roles one", UXGeom.make((i32)80, (i32)80, (i32)260, (i32)160), new Pane());
         app.addWindow(gW1);
         gW2 = new UXWindow();
-        gW2.open((u8*)"roles two", UXGeom.make((i16)380, (i16)80, (i16)260, (i16)160), new Pane());
+        gW2.open((u8*)"roles two", UXGeom.make((i32)380, (i32)80, (i32)260, (i32)160), new Pane());
         app.addWindow(gW2);
         gW1.displayAll();
         gW2.displayAll();

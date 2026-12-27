@@ -43,13 +43,13 @@ void main(void)
     gApp = app;
     UXView* c = new UXView();
     UXWindow* w = new UXWindow();
-    w.open((u8*)"Setup", UXGeom.make((i16)60, (i16)60, (i16)360, (i16)140), c);
+    w.open((u8*)"Setup", UXGeom.make((i32)60, (i32)60, (i32)360, (i32)140), c);
     app.addWindow(w);
     UXTextField* email = new UXTextField();
-    c.addSubview(email, UXGeom.make((i16)20, (i16)20, (i16)300, (i16)24));
+    c.addSubview(email, UXGeom.make((i32)20, (i32)20, (i32)300, (i32)24));
     UXTextField* pass = new UXTextField();
     pass.setSensitive(true);
-    c.addSubview(pass, UXGeom.make((i16)20, (i16)60, (i16)300, (i16)24));
+    c.addSubview(pass, UXGeom.make((i32)20, (i32)60, (i32)300, (i32)24));
     w.displayAll();
     i32 h = w.handle;
     ck(ux_ak_test_field_focus(h, (i32)email.index) != (i32)0, "the field takes the keys");

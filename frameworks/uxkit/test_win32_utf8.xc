@@ -61,7 +61,7 @@ void main(void)
         return;
         }
     UXWindow* win = new UXWindow();
-    win.open((u8*)UTF8_TEXT, UXGeom.make((i16)40, (i16)40, (i16)300, (i16)200), new UXView());
+    win.open((u8*)UTF8_TEXT, UXGeom.make((i32)40, (i32)40, (i32)300, (i32)200), new UXView());
     pointer hwnd = gW32Hwnds[win.handle];
     u8 buf[256];
     u16 wb[256];

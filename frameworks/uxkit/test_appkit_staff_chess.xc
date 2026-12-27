@@ -68,14 +68,14 @@ void main(void)
     gApp = app;
     UXView* content = new UXView();
     UXWindow* win = new UXWindow();
-    win.open((u8*)"Staff and board", UXGeom.make((i16)0, (i16)0, (i16)660, (i16)780), content);
+    win.open((u8*)"Staff and board", UXGeom.make((i32)0, (i32)0, (i32)660, (i32)780), content);
     app.addWindow(win);
     UXStaffView* staff = new UXStaffView();
     staff.setABC((u8*)"X:1\nT:Air\nM:3/4\nL:1/8\nK:D\nf2 ed cB|A4 F2|G2 E2 C2|D6|]\n");
     i32 sh2 = staff.preferredHeightFor(640);
-    content.addSubview(staff, UXGeom.make((i16)10, (i16)10, (i16)640, (i16)sh2));
+    content.addSubview(staff, UXGeom.make((i32)10, (i32)10, (i32)640, (i32)sh2));
     UXChessBoardView* board = new UXChessBoardView();
-    content.addSubview(board, UXGeom.make((i16)10, (i16)420, (i16)320, (i16)320));
+    content.addSubview(board, UXGeom.make((i32)10, (i32)420, (i32)320, (i32)320));
     Moves* m = new Moves();
     board.delegate = (UXChessBoardDelegate*)m;
     board.setInteractive(true);

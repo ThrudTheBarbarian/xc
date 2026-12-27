@@ -138,10 +138,10 @@ void testBody(void)
     gOv = new UXOutlineView();
     UXView* content = new UXView();
     gWin = new UXWindow();
-    gWin.open((u8*)"Sidebar", UXGeom.make((i16)0, (i16)0, (i16)sw, (i16)sh), content);
+    gWin.open((u8*)"Sidebar", UXGeom.make((i32)0, (i32)0, (i32)sw, (i32)sh), content);
     app.addWindow(gWin);
-    content.addSubview(gOv, UXGeom.make((i16)0, (i16)60, (i16)sw, (i16)400));
-    gOv.addColumn((u8*)"", (i16)sw);
+    content.addSubview(gOv, UXGeom.make((i32)0, (i32)60, (i32)sw, (i32)400));
+    gOv.addColumn((u8*)"", (i32)sw);
     gOv.setOutlineSource(gSb);
     gOv.setSourceList(true);
     gOv.setExpanded(mail, true);

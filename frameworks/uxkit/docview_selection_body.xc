@@ -18,7 +18,7 @@ class SelFormView : UXView
         if (field == (UXTextField*)0) // a subview needs the tree: made once the part's view has one
             {
             field = new UXTextField();
-            self.addSubview(field, UXGeom.make((i16)10, (i16)10, (i16)160, (i16)24));
+            self.addSubview(field, UXGeom.make((i32)10, (i32)10, (i32)160, (i32)24));
             }
         }
     }
@@ -67,8 +67,8 @@ void selClick(UXApplication* app, UXWindow* win, UXView* v)
         {
         UXEvent* e = new UXEvent();
         e.kind = k == (i32)0 ? (u8)UXEventMouseDown : (u8)UXEventMouseUp;
-        e.x = (i16)((i32)f.x + (i32)f.w / (i32)2);
-        e.y = (i16)((i32)f.y + (i32)f.h / (i32)2);
+        e.x = (i32)((i32)f.x + (i32)f.w / (i32)2);
+        e.y = (i32)((i32)f.y + (i32)f.h / (i32)2);
         e.handle = win.handle;
         app.dispatchEvent(e);
         }

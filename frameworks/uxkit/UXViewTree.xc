@@ -9,7 +9,7 @@
 // The AES speaks in indices; we speak in objects.  views[i] backs tree[i], both
 // ways, O(1) — no map, no lookup, no reflection.
 //
-//     ob_next / ob_head / ob_tail are i16 indices RELATIVE to the tree root, so
+//     ob_next / ob_head / ob_tail are i32 indices RELATIVE to the tree root, so
 //     addSubview / removeFromSuperview are pure relinking of a flat array.  That
 //     is exactly what the classic AES objc_add / objc_delete / objc_order do.
 
@@ -176,7 +176,7 @@ class UXViewTree
         i32 w = (i32)0;
         i32 h = (i32)0;
         gDriver.structFrame(structHandle, (i32)i, &x, &y, &w, &h);
-        return UXGeom.make((i16)x, (i16)y, (i16)w, (i16)h);
+        return UXGeom.make((i32)x, (i32)y, (i32)w, (i32)h);
         }
     void setFrameOf(u32 i, UXRect f)
         {
@@ -252,11 +252,11 @@ class UXViewTree
         i32 aw = (i32)0;
         i32 ah = (i32)0;
         gDriver.structAbsFrame(structHandle, (i32)i, &ax, &ay, &aw, &ah);
-        return UXGeom.make((i16)ax, (i16)ay, (i16)aw, (i16)ah);
+        return UXGeom.make((i32)ax, (i32)ay, (i32)aw, (i32)ah);
         }
 
     // Hit-test.  Deepest object containing the point, or -1 — a driver structural query.
-    i32 hitTest(i16 px, i16 py)
+    i32 hitTest(i32 px, i32 py)
         {
         return gDriver.treeHitTest(self.objects(), (i32)0, (i32)px, (i32)py);
         }

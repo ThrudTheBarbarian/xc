@@ -29,7 +29,7 @@ class Spill : UXView
     {
     void drawRect(UXGraphics* g, UXRect dirty)
         {
-        g.fillRectRGB(UXGeom.make((i16)-10, (i16)-10, (i16)60, (i16)60), (i32)255, (i32)0, (i32)0);
+        g.fillRectRGB(UXGeom.make((i32)-10, (i32)-10, (i32)60, (i32)60), (i32)255, (i32)0, (i32)0);
         }
     }
 
@@ -38,13 +38,13 @@ class Board : UXView
     void drawRect(UXGraphics* g, UXRect dirty)
         {
         g.fillRectRGB(self.bounds(), (i32)255, (i32)255, (i32)255);
-        g.drawPixels(&gSheet[(i32)0], (i32)4, (i32)2, (i32)UXPIX_RGBA, UXGeom.make((i16)0, (i16)0, (i16)4, (i16)2),
-                     UXGeom.make((i16)10, (i16)10, (i16)40, (i16)20), (i32)255);
-        g.drawPixels(&gSheet[(i32)0], (i32)4, (i32)2, (i32)UXPIX_RGBA, UXGeom.make((i16)2, (i16)0, (i16)2, (i16)2),
-                     UXGeom.make((i16)60, (i16)10, (i16)20, (i16)20), (i32)255);
-        g.drawPixels(&gSheet[(i32)0], (i32)4, (i32)2, (i32)UXPIX_RGBA, UXGeom.make((i16)0, (i16)0, (i16)4, (i16)2),
-                     UXGeom.make((i16)100, (i16)10, (i16)40, (i16)20), (i32)128);
-        gImg.drawIn(g, UXGeom.make((i16)0, (i16)0, (i16)2, (i16)1), UXGeom.make((i16)10, (i16)40, (i16)40, (i16)20), (i32)255);
+        g.drawPixels(&gSheet[(i32)0], (i32)4, (i32)2, (i32)UXPIX_RGBA, UXGeom.make((i32)0, (i32)0, (i32)4, (i32)2),
+                     UXGeom.make((i32)10, (i32)10, (i32)40, (i32)20), (i32)255);
+        g.drawPixels(&gSheet[(i32)0], (i32)4, (i32)2, (i32)UXPIX_RGBA, UXGeom.make((i32)2, (i32)0, (i32)2, (i32)2),
+                     UXGeom.make((i32)60, (i32)10, (i32)20, (i32)20), (i32)255);
+        g.drawPixels(&gSheet[(i32)0], (i32)4, (i32)2, (i32)UXPIX_RGBA, UXGeom.make((i32)0, (i32)0, (i32)4, (i32)2),
+                     UXGeom.make((i32)100, (i32)10, (i32)40, (i32)20), (i32)128);
+        gImg.drawIn(g, UXGeom.make((i32)0, (i32)0, (i32)2, (i32)1), UXGeom.make((i32)10, (i32)40, (i32)40, (i32)20), (i32)255);
         }
     }
 
@@ -93,8 +93,8 @@ void main(void)
         }
     UXWindow* win = new UXWindow();
     Board* board = new Board();
-    win.open((u8*)"Pixels", UXGeom.make((i16)80, (i16)80, (i16)160, (i16)80), board);
-    board.addSubview(new Spill(), UXGeom.make((i16)135, (i16)55, (i16)15, (i16)15));
+    win.open((u8*)"Pixels", UXGeom.make((i32)80, (i32)80, (i32)160, (i32)80), board);
+    board.addSubview(new Spill(), UXGeom.make((i32)135, (i32)55, (i32)15, (i32)15));
     win.displayAll();
     wd.webPresentAll();
     near("top-left of the sheet is red (not upside down)", (i32)15, (i32)15, (i32)255, (i32)0, (i32)0);

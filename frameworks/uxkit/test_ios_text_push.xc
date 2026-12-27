@@ -66,14 +66,14 @@ void testBody(void)
     gApp = app;
     UXView* c = new UXView();
     gWin = new UXWindow();
-    gWin.open((u8*)"Reader", UXGeom.make((i16)0, (i16)0, (i16)sw, (i16)sh), c);
+    gWin.open((u8*)"Reader", UXGeom.make((i32)0, (i32)0, (i32)sw, (i32)sh), c);
     app.addWindow(gWin);
     gSubject = new UXLabel();
     gSubject.setTitle((u8*)"Loading…");
-    c.addSubview(gSubject, UXGeom.make((i16)20, (i16)80, (i16)300, (i16)24));
+    c.addSubview(gSubject, UXGeom.make((i32)20, (i32)80, (i32)300, (i32)24));
     gReply = new UXButton();
     gReply.setTitle((u8*)"Reply");
-    c.addSubview(gReply, UXGeom.make((i16)20, (i16)120, (i16)140, (i16)36));
+    c.addSubview(gReply, UXGeom.make((i32)20, (i32)120, (i32)140, (i32)36));
     gWin.displayAll();
     ux_ios_test_call_later((pointer)&check, (i32)600);
     }

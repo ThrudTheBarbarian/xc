@@ -16,11 +16,11 @@ void check(u8* what, i32 got, i32 want)
     {
     if (got == want)
         {
-        Stdio.printf("  ok   %s = %d\n", what, (i16)got);
+        Stdio.printf("  ok   %s = %d\n", what, (i32)got);
         }
     else
         {
-        Stdio.printf("  FAIL %s = %d (want %d)\n", what, (i16)got, (i16)want);
+        Stdio.printf("  FAIL %s = %d (want %d)\n", what, (i32)got, (i32)want);
         gFails = gFails + (i32)1;
         }
     }
@@ -47,11 +47,11 @@ void discInto(UXShapePath* p, i32 x, i32 y, i32 w, i32 h)
     i32 cy = y + ry;
     i32 kx = (rx * 552) / 1000;
     i32 ky = (ry * 552) / 1000;
-    p.moveTo((i16)(cx + rx), (i16)cy);
-    p.curveTo((i16)(cx + rx), (i16)(cy + ky), (i16)(cx + kx), (i16)(cy + ry), (i16)cx, (i16)(cy + ry));
-    p.curveTo((i16)(cx - kx), (i16)(cy + ry), (i16)(cx - rx), (i16)(cy + ky), (i16)(cx - rx), (i16)cy);
-    p.curveTo((i16)(cx - rx), (i16)(cy - ky), (i16)(cx - kx), (i16)(cy - ry), (i16)cx, (i16)(cy - ry));
-    p.curveTo((i16)(cx + kx), (i16)(cy - ry), (i16)(cx + rx), (i16)(cy - ky), (i16)(cx + rx), (i16)cy);
+    p.moveTo((i32)(cx + rx), (i32)cy);
+    p.curveTo((i32)(cx + rx), (i32)(cy + ky), (i32)(cx + kx), (i32)(cy + ry), (i32)cx, (i32)(cy + ry));
+    p.curveTo((i32)(cx - kx), (i32)(cy + ry), (i32)(cx - rx), (i32)(cy + ky), (i32)(cx - rx), (i32)cy);
+    p.curveTo((i32)(cx - rx), (i32)(cy - ky), (i32)(cx - kx), (i32)(cy - ry), (i32)cx, (i32)(cy - ry));
+    p.curveTo((i32)(cx + kx), (i32)(cy - ry), (i32)(cx + rx), (i32)(cy - ky), (i32)(cx + rx), (i32)cy);
     p.close();
     }
 
@@ -279,13 +279,13 @@ class RecG : Object<UXGraphics>
     void drawTheme(u8* slice, UXRect r)
         {
         }
-    void drawText(u8* s, i16 x, i16 y, i32 pen, i32 size)
+    void drawText(u8* s, i32 x, i32 y, i32 pen, i32 size)
         {
         }
-    void drawTextRGBA(u8* s, i16 x, i16 y, i32 red, i32 green, i32 blue, i32 alpha, i32 size)
+    void drawTextRGBA(u8* s, i32 x, i32 y, i32 red, i32 green, i32 blue, i32 alpha, i32 size)
         {
         }
-    void drawTextFont(u8* s, i16 x, i16 y, i32 pen, u8* family, i32 size, bool bold, bool italic)
+    void drawTextFont(u8* s, i32 x, i32 y, i32 pen, u8* family, i32 size, bool bold, bool italic)
         {
         }
     // The face-and-colour-at-once call: recorded so the test can assert the weight and the alpha reach
@@ -294,7 +294,7 @@ class RecG : Object<UXGraphics>
     i32 textItalic;
     i32 textR;
     i32 textA;
-    void drawTextFontRGBA(u8* s, i16 x, i16 y, u8* family, i32 size, i32 weight, bool italic,
+    void drawTextFontRGBA(u8* s, i32 x, i32 y, u8* family, i32 size, i32 weight, bool italic,
                           i32 red, i32 green, i32 blue, i32 alpha)
         {
         textWeight = weight;
@@ -302,14 +302,14 @@ class RecG : Object<UXGraphics>
         textR = red;
         textA = alpha;
         }
-    void fillTriangle(i16 x0, i16 y0, i16 x1, i16 y1, i16 x2, i16 y2, i32 pen)
+    void fillTriangle(i32 x0, i32 y0, i32 x1, i32 y1, i32 x2, i32 y2, i32 pen)
         {
         tris = tris + (i32)1;
         }
-    void fillCircle(i16 cx, i16 cy, i16 r, i32 pen)
+    void fillCircle(i32 cx, i32 cy, i32 r, i32 pen)
         {
         }
-    void drawLine(i16 x0, i16 y0, i16 x1, i16 y1, i32 pen)
+    void drawLine(i32 x0, i32 y0, i32 x1, i32 y1, i32 pen)
         {
         lines = lines + (i32)1;
         }
@@ -327,9 +327,9 @@ class RecG : Object<UXGraphics>
         {
         g.reset();
         UXShapePath* horiz = new UXShapePath();
-        horiz.moveTo((i16)10, (i16)100);
-        horiz.lineTo((i16)110, (i16)100);
-        UXPainter.strokePath(g, horiz, (i16)w, (i32)1);
+        horiz.moveTo((i32)10, (i32)100);
+        horiz.lineTo((i32)110, (i32)100);
+        UXPainter.strokePath(g, horiz, (i32)w, (i32)1);
         // A horizontal segment's quad is exactly as tall as the stroke is wide — no thinner (which
         // would drop out at 1px) and no fatter (which would make a 1px rule look like 2).
         check("a horizontal stroke is exactly its width tall", g.maxy - g.miny, w);
@@ -337,22 +337,22 @@ class RecG : Object<UXGraphics>
 
         g.reset();
         UXShapePath* vert = new UXShapePath();
-        vert.moveTo((i16)50, (i16)10);
-        vert.lineTo((i16)50, (i16)110);
-        UXPainter.strokePath(g, vert, (i16)w, (i32)1);
+        vert.moveTo((i32)50, (i32)10);
+        vert.lineTo((i32)50, (i32)110);
+        UXPainter.strokePath(g, vert, (i32)w, (i32)1);
         check("a vertical stroke is exactly its width across", g.maxx - g.minx, w);
         }
     // A curve at 1px: joins have no room, so the quads must abut with no gap — which they do only
     // because strokeSegment stopped overhanging its ends (an overhang would spur at every vertex).
     g.reset();
     UXShapePath* arc = new UXShapePath();
-    arc.moveTo((i16)10, (i16)60);
-    arc.curveTo((i16)24, (i16)26, (i16)58, (i16)26, (i16)72, (i16)60);
-    UXPainter.strokePath(g, arc, (i16)1, (i32)1);
+    arc.moveTo((i32)10, (i32)60);
+    arc.curveTo((i32)24, (i32)26, (i32)58, (i32)26, (i32)72, (i32)60);
+    UXPainter.strokePath(g, arc, (i32)1, (i32)1);
     i32 thinPolys = g.polys;
     checkTrue("a 1px curve is many quads", thinPolys > (i32)10);
     g.reset();
-    UXPainter.strokePath(g, arc, (i16)5, (i32)1);
+    UXPainter.strokePath(g, arc, (i32)5, (i32)1);
     checkTrue("a 5px curve adds join discs on top of the same quads", g.polys > thinPolys);
     }
 
@@ -398,9 +398,9 @@ void main(void)
 
     // ---- a straight stroke ----------------------------------------------------------------------
     UXShapePath* line = new UXShapePath();
-    line.moveTo((i16)100, (i16)100);
-    line.lineTo((i16)200, (i16)100);
-    UXPainter.strokePath(g, line, (i16)16, (i32)1);
+    line.moveTo((i32)100, (i32)100);
+    line.lineTo((i32)200, (i32)100);
+    UXPainter.strokePath(g, line, (i32)16, (i32)1);
     check("one segment strokes as one quad", g.polys, (i32)1);
     check("...of four points", g.points, (i32)4);
     // Exactly the segment swept by the width — no overhang.  An earlier version stretched each quad
@@ -415,10 +415,10 @@ void main(void)
     // ---- a corner gets a join -------------------------------------------------------------------
     g.reset();
     UXShapePath* bent = new UXShapePath();
-    bent.moveTo((i16)100, (i16)100);
-    bent.lineTo((i16)200, (i16)100);
-    bent.lineTo((i16)200, (i16)200);
-    UXPainter.strokePath(g, bent, (i16)16, (i32)1);
+    bent.moveTo((i32)100, (i32)100);
+    bent.lineTo((i32)200, (i32)100);
+    bent.lineTo((i32)200, (i32)200);
+    UXPainter.strokePath(g, bent, (i32)16, (i32)1);
     check("two segments and the join between them", g.polys, (i32)3);
     // Without the join, a right-angle corner leaves a visible notch on the outside of the turn.
     checkTrue("the join is a disc, not another quad", g.points > (i32)8 + (i32)4);
@@ -428,29 +428,29 @@ void main(void)
     // outside of every turn, so a thin outline round a curve came out visibly polygonal, and it read
     // as the curve being faceted rather than its outline.  Only a zero-radius join can be skipped.
     g.reset();
-    UXPainter.strokePath(g, bent, (i16)2, (i32)1);
+    UXPainter.strokePath(g, bent, (i32)2, (i32)1);
     check("even a 2px corner gets a join", g.polys, (i32)3);
     g.reset();
-    UXPainter.strokePath(g, bent, (i16)1, (i32)1);
+    UXPainter.strokePath(g, bent, (i32)1, (i32)1);
     check("a 1px stroke has no room for one", g.polys, (i32)2);
 
     // ---- caps are extra pieces -------------------------------------------------------------------
     g.reset();
     UXShapePath* capped = new UXShapePath();
-    capped.moveTo((i16)100, (i16)100);
-    capped.lineTo((i16)200, (i16)100);
+    capped.moveTo((i32)100, (i32)100);
+    capped.lineTo((i32)200, (i32)100);
     capped.setStartCap((i32)UXCAP_ROUND);
     capped.setEndCap((i32)UXCAP_ARROW);
-    UXPainter.strokePath(g, capped, (i16)16, (i32)1);
+    UXPainter.strokePath(g, capped, (i32)16, (i32)1);
     check("quad plus two caps", g.polys, (i32)3);
     // The outlined form: a wide body pass, the ARROWHEAD OUTLINED SEPARATELY (its own triangle
     // stroked, because a bigger similar triangle is not an offset one — the rim would pinch to
     // nothing at the tip and vanish across the rear edge), then the fill pass on top.
     g.reset();
-    UXPainter.strokeOutlined(g, capped, (i16)16, (i32)1, (i32)1, (i16)3);
+    UXPainter.strokeOutlined(g, capped, (i32)16, (i32)1, (i32)1, (i32)3);
     i32 outlined = g.polys;
     g.reset();
-    UXPainter.strokePath(g, capped, (i16)16, (i32)1);
+    UXPainter.strokePath(g, capped, (i32)16, (i32)1);
     checkTrue("an outlined stroke costs more than a plain one — the arrow is outlined too",
               outlined > g.polys);
     // The arrowhead sticks out past the end of the line — that is what an arrowhead is.
@@ -461,9 +461,9 @@ void main(void)
     // ---- a curve strokes as its flattening -------------------------------------------------------
     g.reset();
     UXShapePath* curve = new UXShapePath();
-    curve.moveTo((i16)100, (i16)200);
-    curve.curveTo((i16)100, (i16)100, (i16)300, (i16)100, (i16)300, (i16)200);
-    UXPainter.strokePath(g, curve, (i16)16, (i32)1);
+    curve.moveTo((i32)100, (i32)200);
+    curve.curveTo((i32)100, (i32)100, (i32)300, (i32)100, (i32)300, (i32)200);
+    UXPainter.strokePath(g, curve, (i32)16, (i32)1);
     checkTrue("a curve strokes as many quads and joins", g.polys > (i32)10);
     checkTrue("the stroke stays within the curve plus its half-width",
               g.minx >= (i32)90 && g.maxx <= (i32)310);
@@ -475,9 +475,9 @@ void main(void)
     // has to carry its alpha there as alpha, not arrive opaque.
     g.reset();
     UXShapePath* ink = new UXShapePath();
-    ink.moveTo((i16)20, (i16)20);
-    ink.lineTo((i16)120, (i16)40);
-    UXPainter.strokePath(g, ink, (i16)8, UXPainter.rgba((i32)248, (i32)244, (i32)230, (i32)235));
+    ink.moveTo((i32)20, (i32)20);
+    ink.lineTo((i32)120, (i32)40);
+    UXPainter.strokePath(g, ink, (i32)8, UXPainter.rgba((i32)248, (i32)244, (i32)230, (i32)235));
     check("a translucent stroke carries its red", g.firstR, (i32)248);
     check("...its green", g.firstG, (i32)244);
     check("...its blue", g.firstB, (i32)230);
@@ -493,14 +493,14 @@ void main(void)
     g.reset();
     g.native = true;
     ink.setJoin((i32)UXJOIN_MITER);
-    UXPainter.strokePath(g, ink, (i16)8, UXPainter.rgba((i32)10, (i32)20, (i32)30, (i32)31));
+    UXPainter.strokePath(g, ink, (i32)8, UXPainter.rgba((i32)10, (i32)20, (i32)30, (i32)31));
     g.native = false;
     check("a native stroke is asked for once", g.strokeCount, (i32)1);
     check("...with the alpha the colour carried", g.strokeA, (i32)31);
     // The path's join reaches the native stroke; a path that never sets one strokes round, which is
     // what the neutral stroker always drew.
     check("...with the join the path asked for", g.strokeJoin, (i32)UXJOIN_MITER);
-    UXShapePath* unjoined = UXShapePath.rect((i16)0, (i16)0, (i16)10, (i16)10);
+    UXShapePath* unjoined = UXShapePath.rect((i32)0, (i32)0, (i32)10, (i32)10);
     check("an unset join is round", unjoined.joinKind(), (i32)UXJOIN_ROUND);
 
     // ---- a FRACTIONAL width -------------------------------------------------------------------------
@@ -510,8 +510,8 @@ void main(void)
     g.reset();
     g.native = true;
     UXShapePath* hair = new UXShapePath();
-    hair.moveTo((i16)10, (i16)10);
-    hair.lineTo((i16)90, (i16)10);
+    hair.moveTo((i32)10, (i32)10);
+    hair.lineTo((i32)90, (i32)10);
     UXPainter.strokePath(g, hair, 1.536, UXPainter.rgb((i32)0, (i32)0, (i32)0));
     check("a fractional width reaches the backend unchanged",
           (i32)(g.strokeWidth * 1000.0 + 0.5), (i32)1536);
@@ -556,7 +556,7 @@ void main(void)
     // stroke that did not set one.  A backend that can dash is handed the run; one that strokes but
     // cannot dash is handed nothing and gets the neutral dasher's pieces, rather than a silently solid
     // border — which is why the capability is asked instead of assumed.
-    UXShapePath* dashed = UXShapePath.rect((i16)0, (i16)0, (i16)60, (i16)0);
+    UXShapePath* dashed = UXShapePath.rect((i32)0, (i32)0, (i32)60, (i32)0);
     i32 pat[2];
     pat[0] = (i32)19;
     pat[1] = (i32)11;
@@ -567,7 +567,7 @@ void main(void)
     g.reset();
     g.native = true;
     g.dashes = true;
-    UXPainter.strokePath(g, dashed, (i16)2, UXPainter.rgb((i32)0, (i32)0, (i32)0));
+    UXPainter.strokePath(g, dashed, (i32)2, UXPainter.rgb((i32)0, (i32)0, (i32)0));
     check("a backend that can dash is asked once", g.strokeCount, (i32)1);
     check("...and is handed the run", g.strokeDashN, (i32)2);
     check("...its lengths", g.strokeDashA, (i32)19);
@@ -577,15 +577,15 @@ void main(void)
     g.reset();
     g.native = true;
     g.dashes = false;
-    UXPainter.strokePath(g, dashed, (i16)2, UXPainter.rgb((i32)0, (i32)0, (i32)0));
+    UXPainter.strokePath(g, dashed, (i32)2, UXPainter.rgb((i32)0, (i32)0, (i32)0));
     check("a backend that cannot dash is not asked to", g.strokeCount, (i32)0);
     checkTrue("...it is drawn the neutral dasher's pieces", g.polys > (i32)1);
     // An undashed stroke on the same backend is untouched: no run, one call.
     g.reset();
     g.native = true;
     g.dashes = true;
-    UXShapePath* solid = UXShapePath.rect((i16)0, (i16)0, (i16)60, (i16)0);
-    UXPainter.strokePath(g, solid, (i16)2, UXPainter.rgb((i32)0, (i32)0, (i32)0));
+    UXShapePath* solid = UXShapePath.rect((i32)0, (i32)0, (i32)60, (i32)0);
+    UXPainter.strokePath(g, solid, (i32)2, UXPainter.rgb((i32)0, (i32)0, (i32)0));
     check("an undashed stroke passes no run", g.strokeDashN, (i32)0);
     check("...and is still one native call", g.strokeCount, (i32)1);
     g.native = false;
@@ -596,7 +596,7 @@ void main(void)
     // handed all four, none folded into a neighbouring argument.  The weight is a number, not a bool:
     // 600 is semibold, which `bold` cannot say.
     g.reset();
-    g.drawTextFontRGBA((u8*)"N", (i16)4, (i16)5, (u8*)"ui-monospace", (i32)10,
+    g.drawTextFontRGBA((u8*)"N", (i32)4, (i32)5, (u8*)"ui-monospace", (i32)10,
                        (i32)UXWEIGHT_SEMIBOLD, false, (i32)70, (i32)80, (i32)90, (i32)200);
     check("the semibold weight reaches the seam", g.textWeight, (i32)UXWEIGHT_SEMIBOLD);
     check("...as a number, not a bool", g.textWeight, (i32)600);
@@ -609,7 +609,7 @@ void main(void)
     // (it paints nothing and leaves last frame's ink).  So the seam has clearRect of its own, and it
     // must reach the backend as a clear and not as a fill.
     g.reset();
-    g.clearRect(UXGeom.make((i16)0, (i16)0, (i16)100, (i16)50));
+    g.clearRect(UXGeom.make((i32)0, (i32)0, (i32)100, (i32)50));
     check("a clear reaches the backend as a clear", g.clears, (i32)1);
 
     // ---- radial fill ------------------------------------------------------------------------------
@@ -625,7 +625,7 @@ void main(void)
     edge.b = (u8)255; // blue edge
     grad.addStop((i32)0, mid);
     grad.addStop((i32)255, edge);
-    UXShapePath* box = UXShapePath.rect((i16)0, (i16)0, (i16)100, (i16)100);
+    UXShapePath* box = UXShapePath.rect((i32)0, (i32)0, (i32)100, (i32)100);
     UXPainter.fillShapeRadial(g, box, grad, (i32)16);
     check("one polygon per band", g.polys, (i32)16);
     // The FIRST band drawn is the outermost, so it must carry the edge colour, and the last the
@@ -638,13 +638,13 @@ void main(void)
     // A rounded rectangle is ONE polygon -- four corners of 8 segments, 9 points each, 36 in all --
     // that lies inside its rect, and a radius of 0 is a plain rectangle (the seam's fillRect).
     RecG* rr = new RecG();
-    UXPainter.fillRoundRectRGBA((UXGraphics*)rr, UXGeom.make((i16)10, (i16)20, (i16)100, (i16)40),
+    UXPainter.fillRoundRectRGBA((UXGraphics*)rr, UXGeom.make((i32)10, (i32)20, (i32)100, (i32)40),
                                 (i32)10, (i32)200, (i32)100, (i32)50, (i32)255);
     check("a rounded rect is one polygon", rr.polys, (i32)1);
     check("...of 36 points (four 8-segment corners)", rr.points, (i32)36);
     checkTrue("...inside its rect", rr.minx >= (i32)10 && rr.maxx <= (i32)110 && rr.miny >= (i32)20 && rr.maxy <= (i32)60);
     RecG* rr0 = new RecG();
-    UXPainter.fillRoundRectRGBA((UXGraphics*)rr0, UXGeom.make((i16)0, (i16)0, (i16)20, (i16)20),
+    UXPainter.fillRoundRectRGBA((UXGraphics*)rr0, UXGeom.make((i32)0, (i32)0, (i32)20, (i32)20),
                                 (i32)0, (i32)0, (i32)0, (i32)0, (i32)255);
     check("radius 0 draws no polygon (it is a plain rectangle)", rr0.polys, (i32)0);
 
@@ -691,7 +691,7 @@ void main(void)
     UXShapePath* small = new UXShapePath();
     discInto(small, (i32)10, (i32)10, (i32)20, (i32)20);
     UXPainter.fillShapeRGB((UXGraphics*)fg, small, (i32)0, (i32)0, (i32)0);
-    Stdio.printf("     20px disc: %d points, furthest %d/1000 px from the circle\n", (i16)fg.fxPoints, (i16)(fg.maxDev * 1000.0));
+    Stdio.printf("     20px disc: %d points, furthest %d/1000 px from the circle\n", (i32)fg.fxPoints, (i32)(fg.maxDev * 1000.0));
     checkTrue("a 20px disc goes to the backend at sub-pixel precision, as one polygon", fg.fxPolys == (i32)1 && fg.polys == (i32)0);
     checkTrue("...every vertex within 0.35px of the true circle", fg.maxDev <= 0.35);
     checkTrue("...in 16 to 64 segments", fg.fxPoints >= (i32)16 && fg.fxPoints <= (i32)64);
@@ -700,7 +700,7 @@ void main(void)
     UXShapePath* big = new UXShapePath();
     discInto(big, (i32)100, (i32)100, (i32)400, (i32)400);
     UXPainter.fillShapeRGBA((UXGraphics*)fg, big, (i32)10, (i32)20, (i32)30, (i32)200);
-    Stdio.printf("     400px disc: %d points, furthest %d/1000 px from the circle\n", (i16)fg.fxPoints, (i16)(fg.maxDev * 1000.0));
+    Stdio.printf("     400px disc: %d points, furthest %d/1000 px from the circle\n", (i32)fg.fxPoints, (i32)(fg.maxDev * 1000.0));
     checkTrue("a 400px disc: every vertex within 0.35px of the circle", fg.fxPolys == (i32)1 && fg.maxDev <= 0.35);
     checkTrue("...in more segments than the small one, as its size needs", fg.fxPoints > smallPts && fg.fxPoints <= (i32)2000);
     // A polygon the app worked out itself (a disc as 40 points) keeps its precision too.
@@ -713,13 +713,13 @@ void main(void)
         gon[k * (i32)2 + (i32)1] = (i32)((20.0 + 10.0 * Math.sin(t)) * 16.0 + 0.5);
         }
     UXPainter.fillPolygonFx((UXGraphics*)fg, &gon[(i32)0], (i32)40, (i32)0, (i32)0, (i32)0, (i32)255);
-    Stdio.printf("     40-gon: furthest %d/1000 px from the circle\n", (i16)(fg.maxDev * 1000.0));
+    Stdio.printf("     40-gon: furthest %d/1000 px from the circle\n", (i32)(fg.maxDev * 1000.0));
     checkTrue("a 40-point polygon in 1/16 px reaches the backend unrounded", fg.fxPolys == (i32)1 && fg.fxPoints == (i32)40 && fg.maxDev <= 0.07);
     // An exact ellipse: vertices on the true circle, as many as the size needs.
     fg.aim(20.0, 20.0, 10.0);
     UXPainter.fillEllipseFx((UXGraphics*)fg, 20.0, 20.0, 10.0, 10.0, (i32)0, (i32)0, (i32)0, (i32)255);
     i32 e10 = fg.fxPoints;
-    Stdio.printf("     fillEllipseFx r=10: %d points, furthest %d/1000 px\n", (i16)e10, (i16)(fg.maxDev * 1000.0));
+    Stdio.printf("     fillEllipseFx r=10: %d points, furthest %d/1000 px\n", (i32)e10, (i32)(fg.maxDev * 1000.0));
     checkTrue("fillEllipseFx: a 20px disc's vertices on the circle (within 1/16 px)", fg.fxPolys == (i32)1 && fg.maxDev <= 0.07);
     fg.aim(300.0, 300.0, 200.0);
     UXPainter.fillEllipseFx((UXGraphics*)fg, 300.0, 300.0, 200.0, 200.0, (i32)0, (i32)0, (i32)0, (i32)255);
@@ -750,6 +750,6 @@ void main(void)
         }
     else
         {
-        Stdio.printf("FAIL: %d check(s)\n", (i16)gFails);
+        Stdio.printf("FAIL: %d check(s)\n", (i32)gFails);
         }
     }

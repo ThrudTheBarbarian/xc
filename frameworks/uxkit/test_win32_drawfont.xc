@@ -53,7 +53,7 @@ void render(pointer wdc, u8* fam, i32 size, bool bold, bool italic)
     DeleteObject(wbr);
     UXGdiGraphics* g = new UXGdiGraphics();
     g.bind(mdc, UXGeom.zero());
-    g.drawTextFont((u8*)"Agjy Agjy", (i16)6, (i16)6, (i32)1, fam, size, bold, italic);
+    g.drawTextFont((u8*)"Agjy Agjy", (i32)6, (i32)6, (i32)1, fam, size, bold, italic);
     scan(mdc, (i32)300, (i32)80);
     DeleteDC(mdc);
     }

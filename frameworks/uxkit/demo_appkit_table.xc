@@ -36,7 +36,7 @@ class Canvas : UXView
         }
     void drawRect(UXGraphics* g, UXRect dirty)
         {
-        g.fillRect(UXGeom.make((i16)0, (i16)0, (i16)380, (i16)280), (i32)8); // grey backdrop
+        g.fillRect(UXGeom.make((i32)0, (i32)0, (i32)380, (i32)280), (i32)8); // grey backdrop
         }
     }
 
@@ -87,7 +87,7 @@ class Canvas : UXView
             {
             status.setText(UXStr.append(UXStr.fromInt(n), (u8*)" rows selected"));
             }
-        Stdio.printf("selection: %d row(s), anchor %d\n", (i16)n, (i16)row);
+        Stdio.printf("selection: %d row(s), anchor %d\n", (i32)n, (i32)row);
         }
     }
 
@@ -127,33 +127,33 @@ class Canvas : UXView
         data = new TableRows();
         Canvas* canvas = new Canvas();
         win = new UXWindow();
-        win.open((u8*)"UXKit — native table", UXGeom.make((i16)160, (i16)160, (i16)380, (i16)280), canvas);
+        win.open((u8*)"UXKit — native table", UXGeom.make((i32)160, (i32)160, (i32)380, (i32)280), canvas);
         a.addWindow(win);
 
         UXLabel* head = new UXLabel();
         head.setText((u8*)"Native NSTableView — cmd-click to toggle, shift-click to extend:");
-        canvas.addSubview(head, UXGeom.make((i16)12, (i16)10, (i16)356, (i16)16));
+        canvas.addSubview(head, UXGeom.make((i32)12, (i32)10, (i32)356, (i32)16));
 
         // The table is shorter than its 8 rows need, so the native table shows its own scroller.
         table = new UXTableView();
-        canvas.addSubview(table, UXGeom.make((i16)12, (i16)34, (i16)356, (i16)190));
+        canvas.addSubview(table, UXGeom.make((i32)12, (i32)34, (i32)356, (i32)190));
         table.setAllowsMultipleSelection(true);
-        table.setRowHeight((i16)18);
-        table.addColumn((u8*)"Name", (i16)170);
-        table.addColumn((u8*)"Size", (i16)70);
-        table.addColumn((u8*)"Kind", (i16)110);
+        table.setRowHeight((i32)18);
+        table.addColumn((u8*)"Name", (i32)170);
+        table.addColumn((u8*)"Size", (i32)70);
+        table.addColumn((u8*)"Kind", (i32)110);
         table.setDataSource(data);
         table.setDelegate(data);
         table.reloadData();
 
         UXLabel* status = new UXLabel();
         status.setText((u8*)"(nothing selected)");
-        canvas.addSubview(status, UXGeom.make((i16)12, (i16)232, (i16)356, (i16)16));
+        canvas.addSubview(status, UXGeom.make((i32)12, (i32)232, (i32)356, (i32)16));
         data.status = status;
 
         win.tree.finalise();
         win.displayAll();
-        Stdio.printf("table demo up — %d rows, click one; the label shows the selection\n", (i16)NROWS);
+        Stdio.printf("table demo up — %d rows, click one; the label shows the selection\n", (i32)NROWS);
         return (i32)0;
         }
     } void main(void)

@@ -80,8 +80,8 @@ void synth(UXWindow* w, i32 kind, i32 x, i32 y)
     {
     UXEvent* e = new UXEvent();
     e.kind = (u8)kind;
-    e.x = (i16)x;
-    e.y = (i16)y;
+    e.x = (i32)x;
+    e.y = (i32)y;
     e.handle = w.handle;
     if (kind == (i32)UXEventMouseDown)
         {
@@ -155,7 +155,7 @@ void step(void)
             return;
             }
         ck((u8*)"a real tap on A reaches A", gA.clicks == (i32)1 && gB.clicks == (i32)0);
-        gSv.scrollTo((i16)380);
+        gSv.scrollTo((i32)380);
         gWin.displayAll();
         gStep = (i32)2;
         ux_and_test_call_later((pointer)&step, (i32)400);
@@ -185,7 +185,7 @@ void step(void)
         ck((u8*)"after the scroll, a real tap where B shows reaches B", gB.clicks == (i32)1 && gA.clicks == (i32)1);
         ck((u8*)"...at 15 down in B", gB.localY == (i32)15);
         synthChecks(gWin, gA, gB);
-        gSv.scrollTo((i16)0);
+        gSv.scrollTo((i32)0);
         gWin.displayAll();
         gStep = (i32)4;
         gWaited = (i32)0;
@@ -235,19 +235,19 @@ void testBody(void)
     app.running = true;
     gApp = app;
     gWin = new UXWindow();
-    gWin.open((u8*)"scroll", UXGeom.make((i16)0, (i16)0, (i16)300, (i16)240), new Back());
+    gWin.open((u8*)"scroll", UXGeom.make((i32)0, (i32)0, (i32)300, (i32)240), new Back());
     app.addWindow(gWin);
     gSv = new UXScrollView();
-    gWin.contentView.addSubview(gSv, UXGeom.make((i16)20, (i16)20, (i16)200, (i16)150));
+    gWin.contentView.addSubview(gSv, UXGeom.make((i32)20, (i32)20, (i32)200, (i32)150));
     Page* page = new Page();
-    gSv.document().addSubview(page, UXGeom.make((i16)0, (i16)0, (i16)200, (i16)600));
+    gSv.document().addSubview(page, UXGeom.make((i32)0, (i32)0, (i32)200, (i32)600));
     gA = marker((i32)230, (i32)20, (i32)20);
     gB = marker((i32)20, (i32)90, (i32)220);
-    page.addSubview(gA, UXGeom.make((i16)0, (i16)40, (i16)180, (i16)30));
-    page.addSubview(gB, UXGeom.make((i16)0, (i16)400, (i16)180, (i16)30));
+    page.addSubview(gA, UXGeom.make((i32)0, (i32)40, (i32)180, (i32)30));
+    page.addSubview(gB, UXGeom.make((i32)0, (i32)400, (i32)180, (i32)30));
     gBtn = new UXButton();
     gBtn.setTitle((u8*)"Inside");
-    page.addSubview(gBtn, UXGeom.make((i16)20, (i16)480, (i16)100, (i16)28));
+    page.addSubview(gBtn, UXGeom.make((i32)20, (i32)480, (i32)100, (i32)28));
     gSv.setDocumentHeight((i32)600);
     gWin.displayAll();
     ux_and_test_call_later((pointer)&checks, (i32)1500);

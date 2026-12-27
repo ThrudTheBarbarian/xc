@@ -50,7 +50,7 @@ void main(void)
     String* keep = was != (u8*)0 ? String.withCString(was) : (String*)0;
     UXView* c = new UXView();
     UXWindow* w = new UXWindow();
-    w.open((u8*)"Clipboard", UXGeom.make((i16)40, (i16)40, (i16)360, (i16)200), c);
+    w.open((u8*)"Clipboard", UXGeom.make((i32)40, (i32)40, (i32)360, (i32)200), c);
     app.addWindow(w);
     AKClip* n = new AKClip();
     n.w = w;

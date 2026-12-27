@@ -67,8 +67,8 @@ void main(void)
     gCtl = new Ctl();
     UXTableView* tv = new UXTableView();
     UXWindow* win = new UXWindow();
-    win.open((u8*)"Inbox", UXGeom.make((i16)40, (i16)40, (i16)420, (i16)200), tv);
-    tv.addColumn((u8*)"", (i16)300);
+    win.open((u8*)"Inbox", UXGeom.make((i32)40, (i32)40, (i32)420, (i32)200), tv);
+    tv.addColumn((u8*)"", (i32)300);
     tv.setShowsHeader(false);
     tv.setDataSource(gSrc);
     tv.setOnSwipeAction(&gCtl.onSwipe);

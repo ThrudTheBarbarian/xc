@@ -37,15 +37,15 @@ class Ctl : Object<UXApplicationDelegate>
         win = new UXWindow();
         UXView* content = new UXView();
         a.addWindow(win);
-        win.open((u8*)"ManyScrolls", UXGeom.make((i16)20, (i16)20, (i16)1000, (i16)720), content);
+        win.open((u8*)"ManyScrolls", UXGeom.make((i32)20, (i32)20, (i32)1000, (i32)720), content);
         marks = new Array();
         for (i32 i = (i32)0; i < (i32)N_SCROLLS; i = i + (i32)1)
             {
             UXScrollView* sv = new UXScrollView();
-            content.addSubview(sv, UXGeom.make((i16)(10 + (i % 20) * 49), (i16)(10 + (i / 20) * 70), (i16)44, (i16)64));
+            content.addSubview(sv, UXGeom.make((i32)(10 + (i % 20) * 49), (i32)(10 + (i / 20) * 70), (i32)44, (i32)64));
             sv.setDocumentHeight((i32)200);
             Marker* m = new Marker();
-            sv.document().addSubview(m, UXGeom.make((i16)2, (i16)2, (i16)30, (i16)30));
+            sv.document().addSubview(m, UXGeom.make((i32)2, (i32)2, (i32)30, (i32)30));
             marks.add(m);
             }
         win.displayAll();

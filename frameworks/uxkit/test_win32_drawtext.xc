@@ -58,7 +58,7 @@ i32 measure(pointer wdc, i32 size)
 
     UXGdiGraphics* g = new UXGdiGraphics();
     g.bind(mdc, UXGeom.zero());
-    g.drawText((u8*)"Agjy", (i16)6, (i16)6, (i32)1, size); // ascenders + descenders → full em height
+    g.drawText((u8*)"Agjy", (i32)6, (i32)6, (i32)1, size); // ascenders + descenders → full em height
 
     i32 h = inkHeight(mdc, (i32)0, (i32)200, (i32)0, (i32)100);
     DeleteDC(mdc);

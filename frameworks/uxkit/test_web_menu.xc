@@ -65,7 +65,7 @@ void main(void)
     UXApplication* app = new UXApplication();
     gApp = app;
     UXWindow* win = new UXWindow();
-    win.open((u8*)"Menus", UXGeom.make((i16)0, (i16)0, (i16)240, (i16)140), new UXView());
+    win.open((u8*)"Menus", UXGeom.make((i32)0, (i32)0, (i32)240, (i32)140), new UXView());
     app.addWindow(win);
     Ctl* c = new Ctl();
     UXMenuBar* bar = new UXMenuBar();

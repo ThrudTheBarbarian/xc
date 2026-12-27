@@ -26,7 +26,7 @@ class Ctl : Object<UXApplicationDelegate>
         {
         UXView* content = new UXView();
         UXWindow* win = new UXWindow();
-        win.open((u8*)"Links", UXGeom.make((i16)0, (i16)0, (i16)400, (i16)160), content);
+        win.open((u8*)"Links", UXGeom.make((i32)0, (i32)0, (i32)400, (i32)160), content);
         app.addWindow(win);
         UXTextView* tv = tlMake(content);
         win.tree.finalise();

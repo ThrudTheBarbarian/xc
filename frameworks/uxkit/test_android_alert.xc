@@ -34,7 +34,7 @@ void testBody(void)
     two.addButton((u8*)"Discard");
     ux_and_alert_auto((i32)400, (i32)0);
     i32 a = two.runModal();
-    Stdio.printf("2-button auto-cancel -> %d (expect 2)\n", (i16)a);
+    Stdio.printf("2-button auto-cancel -> %d (expect 2)\n", (i32)a);
 
     UXAlert* three = new UXAlert();
     three.icon = (i32)3;
@@ -44,7 +44,7 @@ void testBody(void)
     three.addButton((u8*)"Cancel");
     ux_and_alert_auto((i32)400, (i32)0);
     i32 b = three.runModal();
-    Stdio.printf("3-button auto-cancel -> %d (expect 3)\n", (i16)b);
+    Stdio.printf("3-button auto-cancel -> %d (expect 3)\n", (i32)b);
 
     bool pass = a == (i32)2 && b == (i32)3;
     Stdio.printf(pass ? "PASS: the nested-loop alert parks, resumes, and maps cancel on Android\n"

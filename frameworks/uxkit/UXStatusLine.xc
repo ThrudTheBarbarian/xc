@@ -2,7 +2,7 @@
 // Cancel button, side by side across one line (a mail app's "Re-encrypting 120 of 480 messages…").
 //
 //     UXStatusLine* st = new UXStatusLine();
-//     content.addSubview(st, UXGeom.make((i16)0, (i16)572, (i16)800, (i16)28));
+//     content.addSubview(st, UXGeom.make((i32)0, (i32)572, (i32)800, (i32)28));
 //     st.setCancellable(&self.stopReencrypt);
 //     // on a worker thread, as each message is done:
 //     st.postProgress((i64)done, (i64)total, (u8*)"Re-encrypting messages");
@@ -53,9 +53,9 @@ class UXStatusLine : UXView
     void attachTo(UXViewTree* t, UXRect frame)
         {
         super.attachTo(t, frame);
-        self.addSubview(label, UXGeom.make((i16)0, (i16)0, frame.w, frame.h));
-        self.addSubview(bar, UXGeom.make((i16)0, (i16)0, (i16)barWidth, (i16)UX_STATUS_BAR_H));
-        self.addSubview(cancelButton, UXGeom.make((i16)0, (i16)0, (i16)UX_STATUS_CANCEL_W, (i16)UX_STATUS_CANCEL_H));
+        self.addSubview(label, UXGeom.make((i32)0, (i32)0, frame.w, frame.h));
+        self.addSubview(bar, UXGeom.make((i32)0, (i32)0, (i32)barWidth, (i32)UX_STATUS_BAR_H));
+        self.addSubview(cancelButton, UXGeom.make((i32)0, (i32)0, (i32)UX_STATUS_CANCEL_W, (i32)UX_STATUS_CANCEL_H));
         self.relayout();
         }
     void setFrame(UXRect f)
@@ -185,7 +185,7 @@ class UXStatusLine : UXView
             {
             i32 ch = h < (i32)UX_STATUS_CANCEL_H ? h : (i32)UX_STATUS_CANCEL_H;
             right = right - (i32)UX_STATUS_CANCEL_W;
-            cancelButton.setFrame(UXGeom.make((i16)right, (i16)((h - ch) / (i32)2), (i16)UX_STATUS_CANCEL_W, (i16)ch));
+            cancelButton.setFrame(UXGeom.make((i32)right, (i32)((h - ch) / (i32)2), (i32)UX_STATUS_CANCEL_W, (i32)ch));
             right = right - (i32)UX_STATUS_GAP;
             }
         bar.setHidden(!showsBar);
@@ -194,10 +194,10 @@ class UXStatusLine : UXView
             i32 bw = barWidth < right ? barWidth : right;
             right = right - bw;
             i32 bh = h < (i32)UX_STATUS_BAR_H ? h : (i32)UX_STATUS_BAR_H;
-            bar.setFrame(UXGeom.make((i16)right, (i16)((h - bh) / (i32)2), (i16)bw, (i16)bh));
+            bar.setFrame(UXGeom.make((i32)right, (i32)((h - bh) / (i32)2), (i32)bw, (i32)bh));
             right = right - (i32)UX_STATUS_GAP;
             }
-        label.setFrame(UXGeom.make((i16)0, (i16)0, (i16)(right > (i32)0 ? right : (i32)0), (i16)h));
+        label.setFrame(UXGeom.make((i32)0, (i32)0, (i32)(right > (i32)0 ? right : (i32)0), (i32)h));
         self.setNeedsDisplay();
         }
     }

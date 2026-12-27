@@ -46,8 +46,8 @@ class UXSearchToken : Object
     {
     String* scope;
     String* value;
-    i16 x;
-    i16 w;
+    i32 x;
+    i32 w;
     }
 // One line of the list under the field: a token to make (scope and value), or, with no scope, a whole
 // query to put back (a recent search, as its queryString).  label: what the line shows; nil shows
@@ -129,9 +129,9 @@ class UXSearchField : UXView
     void attachTo(UXViewTree* t, UXRect frame)
         {
         super.attachTo(t, frame);
-        self.addSubview(chips, UXGeom.make((i16)0, (i16)0, frame.w, frame.h));
-        self.addSubview(entry, UXGeom.make((i16)UX_SEARCH_GLASS, (i16)2, (i16)((i32)frame.w - (i32)UX_SEARCH_GLASS - (i32)UX_SEARCH_CLEAR),
-                                           (i16)((i32)frame.h - (i32)4)));
+        self.addSubview(chips, UXGeom.make((i32)0, (i32)0, frame.w, frame.h));
+        self.addSubview(entry, UXGeom.make((i32)UX_SEARCH_GLASS, (i32)2, (i32)((i32)frame.w - (i32)UX_SEARCH_GLASS - (i32)UX_SEARCH_CLEAR),
+                                           (i32)((i32)frame.h - (i32)4)));
         self.relayout();
         }
 
@@ -618,15 +618,15 @@ class UXSearchField : UXView
                 {
                 w = room > (i32)UX_SEARCH_X + (i32)16 ? room : (i32)UX_SEARCH_X + (i32)16;
                 }
-            t.x = (i16)x;
-            t.w = (i16)w;
+            t.x = (i32)x;
+            t.w = (i32)w;
             x = x + w + (i32)4;
             }
         if (entry.owner != (UXViewTree*)0)
             {
             i32 ew = right - x;
-            entry.setFrame(UXGeom.make((i16)x, (i16)2, (i16)(ew > (i32)20 ? ew : (i32)20), (i16)((i32)b.h - (i32)4)));
-            chips.setFrame(UXGeom.make((i16)0, (i16)0, b.w, b.h));
+            entry.setFrame(UXGeom.make((i32)x, (i32)2, (i32)(ew > (i32)20 ? ew : (i32)20), (i32)((i32)b.h - (i32)4)));
+            chips.setFrame(UXGeom.make((i32)0, (i32)0, b.w, b.h));
             chips.setNeedsDisplay();
             }
         }
@@ -637,17 +637,17 @@ class UXSearchField : UXView
         i32 bg = dark ? (i32)44 : (i32)255;
         i32 ln = dark ? (i32)90 : (i32)192;
         UXPainter.fillRoundRectRGB(g, b, (i32)7, ln, ln, ln + (i32)4);
-        UXPainter.fillRoundRectRGB(g, UXGeom.make((i16)1, (i16)1, (i16)((i32)b.w - (i32)2), (i16)((i32)b.h - (i32)2)), (i32)6, bg, bg, bg);
+        UXPainter.fillRoundRectRGB(g, UXGeom.make((i32)1, (i32)1, (i32)((i32)b.w - (i32)2), (i32)((i32)b.h - (i32)2)), (i32)6, bg, bg, bg);
         // the magnifier: a ring and a handle
         i32 ink = dark ? (i32)170 : (i32)110;
         i32 cy = (i32)b.h / (i32)2 - (i32)1;
-        UXPainter.fillRoundRectRGB(g, UXGeom.make((i16)6, (i16)(cy - (i32)5), (i16)10, (i16)10), (i32)5, ink, ink, ink);
-        UXPainter.fillRoundRectRGB(g, UXGeom.make((i16)8, (i16)(cy - (i32)3), (i16)6, (i16)6), (i32)3, bg, bg, bg);
+        UXPainter.fillRoundRectRGB(g, UXGeom.make((i32)6, (i32)(cy - (i32)5), (i32)10, (i32)10), (i32)5, ink, ink, ink);
+        UXPainter.fillRoundRectRGB(g, UXGeom.make((i32)8, (i32)(cy - (i32)3), (i32)6, (i32)6), (i32)3, bg, bg, bg);
         i16 hx[8];
-        hx[0] = (i16)14; hx[1] = (i16)(cy + (i32)3);
-        hx[2] = (i16)16; hx[3] = (i16)(cy + (i32)3);
-        hx[4] = (i16)19; hx[5] = (i16)(cy + (i32)7);
-        hx[6] = (i16)17; hx[7] = (i16)(cy + (i32)8);
+        hx[0] = (i32)14; hx[1] = (i32)(cy + (i32)3);
+        hx[2] = (i32)16; hx[3] = (i32)(cy + (i32)3);
+        hx[4] = (i32)19; hx[5] = (i32)(cy + (i32)7);
+        hx[6] = (i32)17; hx[7] = (i32)(cy + (i32)8);
         g.fillPolygonRGB(&hx[0], (i32)4, ink, ink, ink);
         // the chips
         for (u32 k = (u32)0; k < tokens.count(); k = k + (u32)1)
@@ -660,16 +660,16 @@ class UXSearchField : UXView
             i32 tr = sel ? (i32)255 : dark ? (i32)225 : (i32)24;
             i32 tg = sel ? (i32)255 : dark ? (i32)232 : (i32)52;
             i32 tb = sel ? (i32)255 : dark ? (i32)245 : (i32)120;
-            UXRect r = UXGeom.make(t.x, (i16)(((i32)b.h - (i32)UX_SEARCH_CHIP) / (i32)2), t.w, (i16)UX_SEARCH_CHIP);
+            UXRect r = UXGeom.make(t.x, (i32)(((i32)b.h - (i32)UX_SEARCH_CHIP) / (i32)2), t.w, (i32)UX_SEARCH_CHIP);
             UXPainter.fillRoundRectRGB(g, r, (i32)UX_SEARCH_CHIP / (i32)2, fr, fg, fb);
-            g.drawTextFontRGBA(self.tokenLabel((i32)k), (i16)((i32)t.x + (i32)8), (i16)((i32)r.y + (i32)3), (u8*)"", (i32)UX_SEARCH_TEXT,
+            g.drawTextFontRGBA(self.tokenLabel((i32)k), (i32)((i32)t.x + (i32)8), (i32)((i32)r.y + (i32)3), (u8*)"", (i32)UX_SEARCH_TEXT,
                                (i32)UXWEIGHT_NORMAL, false, tr, tg, tb, (i32)255);
             i32 cx = (i32)t.x + (i32)t.w - (i32)UX_SEARCH_X + (i32)1;
             i32 xy = (i32)r.y + (i32)6;
             for (i32 q = (i32)0; q < (i32)8; q = q + (i32)1)
                 {
-                g.fillRectRGB(UXGeom.make((i16)(cx + q), (i16)(xy + q), (i16)1, (i16)1), tr, tg, tb);
-                g.fillRectRGB(UXGeom.make((i16)(cx + (i32)7 - q), (i16)(xy + q), (i16)1, (i16)1), tr, tg, tb);
+                g.fillRectRGB(UXGeom.make((i32)(cx + q), (i32)(xy + q), (i32)1, (i32)1), tr, tg, tb);
+                g.fillRectRGB(UXGeom.make((i32)(cx + (i32)7 - q), (i32)(xy + q), (i32)1, (i32)1), tr, tg, tb);
                 }
             }
         // the clear button: a grey disc with an x, while there is something to clear
@@ -677,11 +677,11 @@ class UXSearchField : UXView
             {
             i32 cx = (i32)b.w - (i32)UX_SEARCH_CLEAR + (i32)3;
             i32 cg = dark ? (i32)120 : (i32)170;
-            UXPainter.fillRoundRectRGB(g, UXGeom.make((i16)cx, (i16)(cy - (i32)6), (i16)14, (i16)14), (i32)7, cg, cg, cg);
+            UXPainter.fillRoundRectRGB(g, UXGeom.make((i32)cx, (i32)(cy - (i32)6), (i32)14, (i32)14), (i32)7, cg, cg, cg);
             for (i32 q = (i32)0; q < (i32)6; q = q + (i32)1)
                 {
-                g.fillRectRGB(UXGeom.make((i16)(cx + (i32)4 + q), (i16)(cy - (i32)2 + q), (i16)1, (i16)1), bg, bg, bg);
-                g.fillRectRGB(UXGeom.make((i16)(cx + (i32)9 - q), (i16)(cy - (i32)2 + q), (i16)1, (i16)1), bg, bg, bg);
+                g.fillRectRGB(UXGeom.make((i32)(cx + (i32)4 + q), (i32)(cy - (i32)2 + q), (i32)1, (i32)1), bg, bg, bg);
+                g.fillRectRGB(UXGeom.make((i32)(cx + (i32)9 - q), (i32)(cy - (i32)2 + q), (i32)1, (i32)1), bg, bg, bg);
                 }
             }
         }
@@ -856,15 +856,15 @@ class UXSearchField : UXView
             {
             list = new UXSearchList();
             list.field = self;
-            top.addSubview(list, UXGeom.make((i16)0, (i16)0, (i16)10, (i16)10));
+            top.addSubview(list, UXGeom.make((i32)0, (i32)0, (i32)10, (i32)10));
             }
         list.items = got;
         highlighted = hi;
         UXRect fa = self.absoluteFrame();
         UXRect ta = top.absoluteFrame();
         i32 n = (i32)got.count() < (i32)UX_SEARCH_ROWS ? (i32)got.count() : (i32)UX_SEARCH_ROWS;
-        list.setFrame(UXGeom.make((i16)((i32)fa.x - (i32)ta.x), (i16)((i32)fa.y - (i32)ta.y + (i32)fa.h + (i32)2), fa.w,
-                                  (i16)(n * (i32)UX_SEARCH_ROW + (i32)2)));
+        list.setFrame(UXGeom.make((i32)((i32)fa.x - (i32)ta.x), (i32)((i32)fa.y - (i32)ta.y + (i32)fa.h + (i32)2), fa.w,
+                                  (i32)(n * (i32)UX_SEARCH_ROW + (i32)2)));
         list.setHidden(false);
         list.setNeedsDisplay();
         if (!was)
@@ -1040,11 +1040,11 @@ class UXSearchList : UXView
             bool hi = k == field.highlighted;
             if (hi)
                 {
-                g.fillRectRGB(UXGeom.make((i16)1, (i16)(y + (i32)1), (i16)((i32)b.w - (i32)2), (i16)(UX_SEARCH_ROW - 1)), (i32)37, (i32)99,
+                g.fillRectRGB(UXGeom.make((i32)1, (i32)(y + (i32)1), (i32)((i32)b.w - (i32)2), (i32)(UX_SEARCH_ROW - 1)), (i32)37, (i32)99,
                               (i32)235);
                 }
             i32 c = hi ? (i32)255 : ink;
-            g.drawTextFontRGBA(field.suggestionLabel(k), (i16)8, (i16)(y + (i32)4), (u8*)"", (i32)UX_SEARCH_TEXT, (i32)UXWEIGHT_NORMAL, false,
+            g.drawTextFontRGBA(field.suggestionLabel(k), (i32)8, (i32)(y + (i32)4), (u8*)"", (i32)UX_SEARCH_TEXT, (i32)UXWEIGHT_NORMAL, false,
                                c, c, c, (i32)255);
             }
         }

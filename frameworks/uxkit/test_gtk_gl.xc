@@ -82,8 +82,8 @@ void main(void)
     UXWindow* win = new UXWindow();
     UXView* canvas = new UXView();
     MapView* map = new MapView();
-    win.open((u8*)"UXKit GL surface", UXGeom.make((i16)60, (i16)60, (i16)640, (i16)400), canvas);
-    canvas.addSubview(map, UXGeom.make((i16)0, (i16)0, (i16)640, (i16)400));
+    win.open((u8*)"UXKit GL surface", UXGeom.make((i32)60, (i32)60, (i32)640, (i32)400), canvas);
+    canvas.addSubview(map, UXGeom.make((i32)0, (i32)0, (i32)640, (i32)400));
     win.displayAll(); // realizeTree: the REAL GtkGLArea
     ux_gtk_wait_allocated(win.handle); // the frame clock: a headless gate has no WM
 

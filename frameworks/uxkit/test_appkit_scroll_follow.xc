@@ -45,17 +45,17 @@ class Ctl : Object<UXApplicationDelegate>
         UXWindow* win = new UXWindow();
         UXView* content = new UXView();
         a.addWindow(win);
-        win.open((u8*)"ScrollFollow", UXGeom.make((i16)40, (i16)40, (i16)420, (i16)420), content);
+        win.open((u8*)"ScrollFollow", UXGeom.make((i32)40, (i32)40, (i32)420, (i32)420), content);
         UXScrollView* sv = new UXScrollView();
-        content.addSubview(sv, UXGeom.make((i16)17, (i16)50, (i16)360, (i16)300));
+        content.addSubview(sv, UXGeom.make((i32)17, (i32)50, (i32)360, (i32)300));
         sv.setDocumentHeight((i32)900);
         UXTextField* f = new UXTextField();
-        sv.document().addSubview(f, UXGeom.make((i16)10, (i16)120, (i16)200, (i16)24));
+        sv.document().addSubview(f, UXGeom.make((i32)10, (i32)120, (i32)200, (i32)24));
         UXButton* b = new UXButton();
         b.setTitle((u8*)"Press");
-        sv.document().addSubview(b, UXGeom.make((i16)10, (i16)170, (i16)120, (i16)28));
+        sv.document().addSubview(b, UXGeom.make((i32)10, (i32)170, (i32)120, (i32)28));
         UXTextView* tv = new UXTextView();
-        sv.document().addSubview(tv, UXGeom.make((i16)10, (i16)220, (i16)300, (i16)80));
+        sv.document().addSubview(tv, UXGeom.make((i32)10, (i32)220, (i32)300, (i32)80));
         tv.setText((u8*)"Some text in a native text view.");
         win.tree.finalise();
         win.displayAll();
@@ -65,7 +65,7 @@ class Ctl : Object<UXApplicationDelegate>
         i32 t0 = screenY(win, tv);
         Stdio.printf("  (at the top: field %d, button %d, text view %d)\n", f0, b0, t0);
         ck(f0 > (i32)-99999 && b0 > (i32)-99999 && t0 > (i32)-99999, "the three native controls exist");
-        sv.scrollTo((i16)60);
+        sv.scrollTo((i32)60);
         win.displayAll();
         win.displayAll(); // a later pass, which re-places the controls
         i32 s = sv.scrollPx();
@@ -77,7 +77,7 @@ class Ctl : Object<UXApplicationDelegate>
         ck(f1 == f0 - s, "the text field moved up with the scroll");
         ck(b1 == b0 - s, "the button moved up with the scroll");
         ck(t1 == t0 - s, "the text view moved up with the scroll");
-        sv.scrollTo((i16)0);
+        sv.scrollTo((i32)0);
         win.displayAll();
         win.displayAll();
         ck(screenY(win, f) == f0 && screenY(win, b) == b0 && screenY(win, tv) == t0, "...and back where they were when scrolled back");

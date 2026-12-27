@@ -39,7 +39,7 @@ UXTextView* tlMake(UXView* content)
     UXTextView* tv = new UXTextView();
     tv.setHTMLText((u8*)"<p>See <a href=\"https://example.com/a\">the site</a> for more words here.</p>");
     tv.setEditable(false);
-    content.addSubview(tv, UXGeom.make((i16)10, (i16)10, (i16)380, (i16)120));
+    content.addSubview(tv, UXGeom.make((i32)10, (i32)10, (i32)380, (i32)120));
     return tv;
     }
 

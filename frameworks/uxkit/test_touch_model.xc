@@ -193,8 +193,8 @@ void finishPlot(void)
     for (u32 i = (u32)0; i < ls.count(); i = i + (u32)1)
         {
         UXRect r = gMv.labelRect(ls.get(i));
-        r.x = (i16)((i32)r.x + (i32)MD_X);
-        r.y = (i16)((i32)r.y + (i32)MD_Y);
+        r.x = (i32)((i32)r.x + (i32)MD_X);
+        r.y = (i32)((i32)r.y + (i32)MD_Y);
         seen = pic != (UXImage*)0 && darkIn(pic, r) > (i32)0 ? seen + (i32)1 : seen;
         }
     Stdio.printf("  (axes: %d labels placed, %d seen drawn in the window)\n", (i32)ls.count(), seen);
@@ -320,7 +320,7 @@ void testBody(void)
 #endif
     UXView* content = new UXView();
     UXWindow* win = new UXWindow();
-    win.open((u8*)"model", UXGeom.make((i16)0, (i16)0, (i16)sw, (i16)sh), content);
+    win.open((u8*)"model", UXGeom.make((i32)0, (i32)0, (i32)sw, (i32)sh), content);
     UXApplication* app = new UXApplication();
     app.running = true;
     gApp = app;
@@ -328,7 +328,7 @@ void testBody(void)
     RunLoop.main().setWakeHook(block void(void) { gDriver.wakeForPosted(); }, true);
     app.addWindow(win);
     UXModelView* mv = new UXModelView();
-    content.addSubview(mv, UXGeom.make((i16)MD_X, (i16)MD_Y, (i16)MD_W, (i16)MD_H));
+    content.addSubview(mv, UXGeom.make((i32)MD_X, (i32)MD_Y, (i32)MD_W, (i32)MD_H));
     mv.setMesh(UXMesh.box(0.0, 0.0, 0.0, 40.0, 12.5, 8.0, (u8*)"bracket.stl"));
     win.tree.finalise();
     win.displayAll();

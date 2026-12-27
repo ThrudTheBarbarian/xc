@@ -118,15 +118,15 @@ class TestOutline : UXOutlineView
         out.app = a;
         UXWindow* win = new UXWindow();
         a.addWindow(win);
-        win.open((u8*)"Outline", UXGeom.make((i16)40, (i16)40, (i16)220, (i16)160), out);
-        out.setRowHeight((i16)18);
-        out.addColumn((u8*)"Name", (i16)190);
+        win.open((u8*)"Outline", UXGeom.make((i32)40, (i32)40, (i32)220, (i32)160), out);
+        out.setRowHeight((i32)18);
+        out.addColumn((u8*)"Name", (i32)190);
         out.setOutlineSource(model);
         out.reloadData();
 
         win.displayAll(); // realize: native NSOutlineView, scroll skipped (the fix)
         gNative = ux_ak_native_count();
-        Stdio.printf("native controls in the outline window: %d (want 1: outline only)\n", (i16)gNative);
+        Stdio.printf("native controls in the outline window: %d (want 1: outline only)\n", (i32)gNative);
         fflush((pointer)0);
 
         // Drive a real expand of row 0 (Documents) through the native NSOutlineView: it runs the exact
@@ -135,7 +135,7 @@ class TestOutline : UXOutlineView
         // outline and this redraw/callback chain never showed; now it must.  Rows: 3 -> 5.
         gRows = ux_ak_dbg_expand_row0(win.handle);
         Stdio.printf("expand row 0: NSOutlineView rows now %d (want 5: 3 top-level + 2 children)\n",
-                     (i16)gRows);
+                     (i32)gRows);
         fflush((pointer)0);
         // nativeDidExpand (fired by the expand above) sets gExpanded and stops the app; guard against a
         // miss with a self-stop so the harness never hangs.
@@ -166,6 +166,6 @@ class TestOutline : UXOutlineView
     else
         {
         Stdio.printf("FAIL: native=%d (want 1), expanded=%d (want 1), rows=%d (want 5)\n",
-                     (i16)gNative, (i16)gExpanded, (i16)gRows);
+                     (i32)gNative, (i32)gExpanded, (i32)gRows);
         }
     }

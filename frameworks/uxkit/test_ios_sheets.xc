@@ -29,7 +29,7 @@ void openS(i32 n)
     {
     UXView* body = new UXView();
     UXWindow* w = new UXWindow();
-    w.openSheet((u8*)"Sheet", UXGeom.make((i16)0, (i16)0, (i16)300, (i16)300), body, gWin, (i32)UX_SHEET_FULL);
+    w.openSheet((u8*)"Sheet", UXGeom.make((i32)0, (i32)0, (i32)300, (i32)300), body, gWin, (i32)UX_SHEET_FULL);
     gA.addWindow(w);
     gS[n] = w;
     }
@@ -126,7 +126,7 @@ void testBody(void)
     gApp = gA;
     UXView* content = new UXView();
     gWin = new UXWindow();
-    gWin.open((u8*)"sheets", UXGeom.make((i16)0, (i16)0, (i16)sw, (i16)sh), content);
+    gWin.open((u8*)"sheets", UXGeom.make((i32)0, (i32)0, (i32)sw, (i32)sh), content);
     gA.addWindow(gWin);
     gWin.displayAll();
     gNames[0] = (u8*)"opened, closed later (none left)";                 gSteps[0] = (u8*)"o1 w c1";          gWant[0] = (u8*)"";

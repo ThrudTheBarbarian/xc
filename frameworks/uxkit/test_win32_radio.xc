@@ -35,10 +35,10 @@ class Controller : Object<UXApplicationDelegate>
         r2 = new UXRadioButton();
         r2.setTitle((u8*)"C");
 
-        win.open((u8*)"Radio", UXGeom.make((i16)80, (i16)80, (i16)200, (i16)120), content);
-        content.addSubview(r0, UXGeom.make((i16)10, (i16)10, (i16)120, (i16)16));
-        content.addSubview(r1, UXGeom.make((i16)10, (i16)30, (i16)120, (i16)16));
-        content.addSubview(r2, UXGeom.make((i16)10, (i16)50, (i16)120, (i16)16));
+        win.open((u8*)"Radio", UXGeom.make((i32)80, (i32)80, (i32)200, (i32)120), content);
+        content.addSubview(r0, UXGeom.make((i32)10, (i32)10, (i32)120, (i32)16));
+        content.addSubview(r1, UXGeom.make((i32)10, (i32)30, (i32)120, (i32)16));
+        content.addSubview(r2, UXGeom.make((i32)10, (i32)50, (i32)120, (i32)16));
         grp.add(r0);
         grp.add(r1);
         grp.add(r2);

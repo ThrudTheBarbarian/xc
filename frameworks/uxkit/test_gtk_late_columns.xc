@@ -24,7 +24,7 @@ class Mark : UXView
         {
         UXRect b = self.bounds();
         g.fillRectRGB(b, (i32)255, (i32)255, (i32)255);
-        g.fillRectRGB(UXGeom.make((i16)8, (i16)8, (i16)30, (i16)20), (i32)0, (i32)90, (i32)220);
+        g.fillRectRGB(UXGeom.make((i32)8, (i32)8, (i32)30, (i32)20), (i32)0, (i32)90, (i32)220);
         }
     }
 class Source : Object<UXTableDataSource>
@@ -65,21 +65,21 @@ void main(void)
     gApp = app;
     UXView* root = new UXView();
     UXWindow* win = new UXWindow();
-    win.open((u8*)"Mailbox", UXGeom.make((i16)40, (i16)40, (i16)600, (i16)300), root);
+    win.open((u8*)"Mailbox", UXGeom.make((i32)40, (i32)40, (i32)600, (i32)300), root);
     app.addWindow(win);
     UXTableView* side = new UXTableView();
     UXTableView* list = new UXTableView();
-    root.addSubview(side, UXGeom.make((i16)0, (i16)0, (i16)180, (i16)300));
-    root.addSubview(list, UXGeom.make((i16)190, (i16)0, (i16)400, (i16)300));
+    root.addSubview(side, UXGeom.make((i32)0, (i32)0, (i32)180, (i32)300));
+    root.addSubview(list, UXGeom.make((i32)190, (i32)0, (i32)400, (i32)300));
     win.displayAll(); // made with no columns and no data source
     gSrc = new Source();
     gSrc.side = side;
-    side.addColumn((u8*)"", (i16)180);
+    side.addColumn((u8*)"", (i32)180);
     side.setShowsHeader(false);
     side.setDataSource(gSrc);
-    list.addColumn((u8*)"", (i16)400);
+    list.addColumn((u8*)"", (i32)400);
     list.setShowsHeader(false);
-    list.setRowHeight((i16)46);
+    list.setRowHeight((i32)46);
     list.setDataSource(gSrc);
     side.reloadData();
     list.reloadData();

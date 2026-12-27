@@ -28,11 +28,11 @@ void check(u8* what, i32 got, i32 want)
     {
     if (got == want)
         {
-        Stdio.printf("  ok   %s = %d\n", what, (i16)got);
+        Stdio.printf("  ok   %s = %d\n", what, (i32)got);
         }
     else
         {
-        Stdio.printf("  FAIL %s = %d (want %d)\n", what, (i16)got, (i16)want);
+        Stdio.printf("  FAIL %s = %d (want %d)\n", what, (i32)got, (i32)want);
         gFails = gFails + (i32)1;
         }
     }
@@ -60,11 +60,11 @@ void onSubmitted(UXTextField* f)
 
     UXView* content = new UXView();
     UXWindow* win = new UXWindow();
-    win.open((u8*)"submit", UXGeom.make((i16)0, (i16)0, (i16)240, (i16)80), content);
+    win.open((u8*)"submit", UXGeom.make((i32)0, (i32)0, (i32)240, (i32)80), content);
     UXTextField* f = new UXTextField();
     f.setText((u8*)"go");
     f.setOnSubmit(&onSubmitted);
-    content.addSubview(f, UXGeom.make((i16)10, (i16)10, (i16)140, (i16)22));
+    content.addSubview(f, UXGeom.make((i32)10, (i32)10, (i32)140, (i32)22));
     win.tree.finalise();
     win.displayAll(); // realizeTree: the real NSTextField, registered under its node
 
@@ -85,6 +85,6 @@ void onSubmitted(UXTextField* f)
         }
     else
         {
-        Stdio.printf("FAIL: %d check(s)\n", (i16)gFails);
+        Stdio.printf("FAIL: %d check(s)\n", (i32)gFails);
         }
     }

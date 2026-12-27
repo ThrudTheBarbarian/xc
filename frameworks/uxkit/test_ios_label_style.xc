@@ -56,7 +56,7 @@ UXLabel* label(UXView* c, u8* text, i32 y, i32 h)
     {
     UXLabel* l = new UXLabel();
     l.setTitle(text);
-    c.addSubview(l, UXGeom.make((i16)16, (i16)y, (i16)200, (i16)h));
+    c.addSubview(l, UXGeom.make((i32)16, (i32)y, (i32)200, (i32)h));
     return l;
     }
 void testBody(void)
@@ -70,7 +70,7 @@ void testBody(void)
     gApp = app;
     UXView* c = new UXView();
     gWin = new UXWindow();
-    gWin.open((u8*)"Labels", UXGeom.make((i16)0, (i16)0, (i16)sw, (i16)sh), c);
+    gWin.open((u8*)"Labels", UXGeom.make((i32)0, (i32)0, (i32)sw, (i32)sh), c);
     app.addWindow(gWin);
     gTitle = label(c, (u8*)"Your recovery phrase", (i32)60, (i32)36);
     gTitle.setTextStyle((i32)UX_TEXT_TITLE);

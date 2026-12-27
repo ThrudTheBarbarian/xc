@@ -87,86 +87,86 @@ void main(void)
     // is near-white too, so a white background cannot tell "the widget drew" from "it
     // did not".  Red is in nothing we draw, so every check below is unambiguous.
     i16 bg[4];
-    bg[0] = (i16)0;
-    bg[1] = (i16)0;
-    bg[2] = (i16)199;
-    bg[3] = (i16)119;
+    bg[0] = (i32)0;
+    bg[1] = (i32)0;
+    bg[2] = (i32)199;
+    bg[3] = (i32)119;
     vsf_color(h, (i32)2);
     vsf_interior(h, (i32)1);
     vsf_perimeter(h, (i32)0);
     vr_recfl(h, (pointer)&bg[0]);
 
-    Stdio.printf("screen is %dx%d — everything below must fit inside it\n", (i16)fb.w, (i16)fb.h);
+    Stdio.printf("screen is %dx%d — everything below must fit inside it\n", (i32)fb.w, (i32)fb.h);
     // 0: root box.  1: CLIPPING container (40x30 at 10,10).  2: a child that OVERFLOWS it.
     // 3: G_SCROLL.  4: G_SLIDER.
-    gTree[0].ob_next = (i16)-1;
-    gTree[0].ob_head = (i16)1;
-    gTree[0].ob_tail = (i16)4;
+    gTree[0].ob_next = (i32)-1;
+    gTree[0].ob_head = (i32)1;
+    gTree[0].ob_tail = (i32)4;
     gTree[0].ob_type = (u16)G_IBOX;
     gTree[0].ob_flags = (u16)0;
     gTree[0].ob_state = (u16)0;
     gTree[0].ob_spec = (pointer)0;
-    gTree[0].ob_x = (i16)0;
-    gTree[0].ob_y = (i16)0;
-    gTree[0].ob_w = (i16)200;
-    gTree[0].ob_h = (i16)120;
+    gTree[0].ob_x = (i32)0;
+    gTree[0].ob_y = (i32)0;
+    gTree[0].ob_w = (i32)200;
+    gTree[0].ob_h = (i32)120;
 
-    gTree[1].ob_next = (i16)3;
-    gTree[1].ob_head = (i16)2;
-    gTree[1].ob_tail = (i16)2;
+    gTree[1].ob_next = (i32)3;
+    gTree[1].ob_head = (i32)2;
+    gTree[1].ob_tail = (i32)2;
     gTree[1].ob_type = (u16)G_IBOX;
     gTree[1].ob_flags = (u16)OF_CLIPCHILDREN;
     gTree[1].ob_state = (u16)0;
     gTree[1].ob_spec = (pointer)0;
-    gTree[1].ob_x = (i16)10;
-    gTree[1].ob_y = (i16)10;
-    gTree[1].ob_w = (i16)40;
-    gTree[1].ob_h = (i16)30;
+    gTree[1].ob_x = (i32)10;
+    gTree[1].ob_y = (i32)10;
+    gTree[1].ob_w = (i32)40;
+    gTree[1].ob_h = (i32)30;
 
     // child is 100 wide inside a 40-wide clipping parent -> must be cut at x=50
-    gTree[2].ob_next = (i16)1;
-    gTree[2].ob_head = (i16)-1;
-    gTree[2].ob_tail = (i16)-1;
+    gTree[2].ob_next = (i32)1;
+    gTree[2].ob_head = (i32)-1;
+    gTree[2].ob_tail = (i32)-1;
     gTree[2].ob_type = (u16)G_BOX;
     gTree[2].ob_flags = (u16)0;
     gTree[2].ob_state = (u16)0;
     gTree[2].ob_spec = (pointer)$00FF1100;
-    gTree[2].ob_x = (i16)0;
-    gTree[2].ob_y = (i16)0;
-    gTree[2].ob_w = (i16)100;
-    gTree[2].ob_h = (i16)20;
+    gTree[2].ob_x = (i32)0;
+    gTree[2].ob_y = (i32)0;
+    gTree[2].ob_w = (i32)100;
+    gTree[2].ob_h = (i32)20;
 
-    gSb.vert = (i16)1;
-    gSb.value = (i16)500;
-    gSb.page = (i16)300;
-    gSb.arrows = (i16)1;
-    gTree[3].ob_next = (i16)4;
-    gTree[3].ob_head = (i16)-1;
-    gTree[3].ob_tail = (i16)-1;
+    gSb.vert = (i32)1;
+    gSb.value = (i32)500;
+    gSb.page = (i32)300;
+    gSb.arrows = (i32)1;
+    gTree[3].ob_next = (i32)4;
+    gTree[3].ob_head = (i32)-1;
+    gTree[3].ob_tail = (i32)-1;
     gTree[3].ob_type = (u16)G_SCROLL;
     gTree[3].ob_flags = (u16)0;
     gTree[3].ob_state = (u16)0;
     gTree[3].ob_spec = (pointer)&gSb;
-    gTree[3].ob_x = (i16)70;
-    gTree[3].ob_y = (i16)10;
-    gTree[3].ob_w = (i16)16;
-    gTree[3].ob_h = (i16)100;
+    gTree[3].ob_x = (i32)70;
+    gTree[3].ob_y = (i32)10;
+    gTree[3].ob_w = (i32)16;
+    gTree[3].ob_h = (i32)100;
 
-    gSl.vert = (i16)0;
-    gSl.value = (i16)500;
-    gSl.page = (i16)0;
-    gSl.arrows = (i16)0;
-    gTree[4].ob_next = (i16)0;
-    gTree[4].ob_head = (i16)-1;
-    gTree[4].ob_tail = (i16)-1;
+    gSl.vert = (i32)0;
+    gSl.value = (i32)500;
+    gSl.page = (i32)0;
+    gSl.arrows = (i32)0;
+    gTree[4].ob_next = (i32)0;
+    gTree[4].ob_head = (i32)-1;
+    gTree[4].ob_tail = (i32)-1;
     gTree[4].ob_type = (u16)G_SLIDER;
     gTree[4].ob_flags = (u16)OF_LASTOB;
     gTree[4].ob_state = (u16)0;
     gTree[4].ob_spec = (pointer)&gSl;
-    gTree[4].ob_x = (i16)100;
-    gTree[4].ob_y = (i16)20;
-    gTree[4].ob_w = (i16)90;
-    gTree[4].ob_h = (i16)24;
+    gTree[4].ob_x = (i32)100;
+    gTree[4].ob_y = (i32)20;
+    gTree[4].ob_w = (i32)90;
+    gTree[4].ob_h = (i32)24;
 
     objc_draw((pointer)&gTree[0], (i32)0, (i32)8, (i32)0, (i32)0, (i32)200, (i32)120);
 
@@ -207,12 +207,12 @@ void main(void)
     for (u16 i = (u16)0; i < (u16)5; i++)
         {
         Stdio.printf("  obj %d: type=%d flags=%x next=%d head=%d tail=%d  %d,%d %dx%d\n",
-                     (i16)i, (i16)gTree[i].ob_type, (u32)gTree[i].ob_flags,
+                     (i32)i, (i32)gTree[i].ob_type, (u32)gTree[i].ob_flags,
                      gTree[i].ob_next, gTree[i].ob_head, gTree[i].ob_tail,
                      gTree[i].ob_x, gTree[i].ob_y, gTree[i].ob_w, gTree[i].ob_h);
         }
     Stdio.printf("  sb.vert=%d value=%d page=%d arrows=%d  sizeof(SCROLLBAR)=%d\n",
-                 gSb.vert, gSb.value, gSb.page, gSb.arrows, (i16)sizeof(SCROLLBAR));
+                 gSb.vert, gSb.value, gSb.page, gSb.arrows, (i32)sizeof(SCROLLBAR));
     u32 scr = bb.px[(i32)78 + (i32)60 * bb.stride];  // mid-thumb of the scrollbar
     u32 sld = bb.px[(i32)134 + (i32)31 * bb.stride]; // the slider KNOB (value=500)
     bool drew = (scr != RED) && (sld != RED);

@@ -66,7 +66,7 @@ void testBody(void)
     gApp = app;
     gCtl = new Ctl();
     UXWindow* win = new UXWindow();
-    win.open((u8*)"Accounts", UXGeom.make((i16)40, (i16)40, (i16)400, (i16)300), new UXView());
+    win.open((u8*)"Accounts", UXGeom.make((i32)40, (i32)40, (i32)400, (i32)300), new UXView());
     u8* req = (u8*)"https://accounts.example.com/o/oauth2/auth?client_id=mail&redirect_uri=com.example.mail:/oauth&code_challenge=x&state=xyz";
     UXAuthSession* s = UXAuthSession.start(win, req, (u8*)"com.example.mail", true, &gCtl.done);
     u8 out[512];

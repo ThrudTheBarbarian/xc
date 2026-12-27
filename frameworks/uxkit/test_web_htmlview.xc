@@ -85,12 +85,12 @@ void main(void)
     gApp = app;
     gTheApp = app;
     UXWindow* win = new UXWindow();
-    win.open((u8*)"HTML", UXGeom.make((i16)0, (i16)0, (i16)400, (i16)300), new UXView());
+    win.open((u8*)"HTML", UXGeom.make((i32)0, (i32)0, (i32)400, (i32)300), new UXView());
     app.addWindow(win);
     UXHTMLView* hv = new UXHTMLView();
     Parts* parts = new Parts();
     hv.setDelegate(parts);
-    win.contentView.addSubview(hv, UXGeom.make((i16)10, (i16)10, (i16)380, (i16)280));
+    win.contentView.addSubview(hv, UXGeom.make((i32)10, (i32)10, (i32)380, (i32)280));
     hv.setHTML((u8*)"<html><head><meta http-equiv=\"refresh\" content=\"1; url=http://127.0.0.1:8972/refresh\"><link rel=\"stylesheet\" href=\"http://127.0.0.1:8972/style.css\"><script>document.title='ran';</script><base href=\"http://127.0.0.1:8972/\"></head><body><p id=\"top\">Hello &amp; <b>world</b></p><img id=\"logo\" src=\"cid:logo@test\"><img id=\"again\" src=\"cid:logo@test\"><img id=\"missing\" src=\"cid:nope@test\"><img id=\"far\" src=\"http://127.0.0.1:8972/img.png\"><iframe src=\"http://127.0.0.1:8972/frame\"></iframe><p><a id=\"inpage\" href=\"#top\">top</a> <a id=\"out\" href=\"https://example.com/x?y=1\">a link</a></p><form action=\"http://127.0.0.1:8972/form\"><input name=\"q\"></form></body></html>");
     win.tree.finalise();
     win.displayAll();

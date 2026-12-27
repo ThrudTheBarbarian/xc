@@ -51,7 +51,7 @@ class Controller : Object<UXApplicationDelegate>
         v.app = a;
         UXWindow* win = new UXWindow();
         a.addWindow(win);
-        win.open((u8*)"hold", UXGeom.make((i16)0, (i16)0, (i16)320, (i16)200), v);
+        win.open((u8*)"hold", UXGeom.make((i32)0, (i32)0, (i32)320, (i32)200), v);
         win.displayAll();
         Stdio.printf("hold: window up, waiting on the ring\n");
         return (i32)0;

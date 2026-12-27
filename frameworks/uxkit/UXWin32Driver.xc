@@ -48,18 +48,18 @@ typedef i32 UXUserDrawFn(pointer tree, i32 obj, pointer ud);
 struct W32Node
     {
     i32 kind;
-    i16 x;
-    i16 y;
-    i16 w;
-    i16 h;
-    i16 hidden;
-    i16 selected;
-    i16 enabled;
-    i16 clips;
-    i16 clipR;     // a clipping node's corner radius (structSetClipShape)
-    i16 clipIn;    // ...and the inset of its clip from its frame
-    i16 selectable;
-    i16 editable;
+    i32 x;
+    i32 y;
+    i32 w;
+    i32 h;
+    i32 hidden;
+    i32 selected;
+    i32 enabled;
+    i32 clips;
+    i32 clipR;     // a clipping node's corner radius (structSetClipShape)
+    i32 clipIn;    // ...and the inset of its clip from its frame
+    i32 selectable;
+    i32 editable;
     pointer spec;
     i32 next;
     i32 head;
@@ -2155,7 +2155,7 @@ class W32TextView : Object
         self.zero(&pf[0], (i32)188);
         ((u32*)&pf[0])[0] = (u32)188;
         ((u32*)&pf[0])[1] = (u32)PFM_STARTINDENT | (u32)PFM_OFFSET | (u32)PFM_STYLE;
-        ((i16*)&pf[168])[0] = (i16)((i32)$100 | hd | (ind << (i32)2)); // sStyle
+        ((i16*)&pf[168])[0] = (i32)((i32)$100 | hd | (ind << (i32)2)); // sStyle
         ((i32*)&pf[0])[3] = (q + ind) * (i32)24 * (i32)15; // dxStartIndent
         ((i32*)&pf[0])[5] = list ? (i32)18 * (i32)15 : (i32)0; // dxOffset: the later lines' extra indent
         SendMessageA(hwnd, (u32)EM_SETPARAFORMAT, (pointer)0, (pointer)&pf[0]);
@@ -3120,7 +3120,7 @@ pointer w32SourceListNotify(NMHDR* nh, pointer lp, i32* handled)
         }
     pointer hdc = *((pointer*)&b[32]);
     i32* rc = (i32*)&b[40];
-    UXRect row = UXGeom.make((i16)rc[0], (i16)rc[1], (i16)(rc[2] - rc[0]), (i16)(rc[3] - rc[1]));
+    UXRect row = UXGeom.make((i32)rc[0], (i32)rc[1], (i32)(rc[2] - rc[0]), (i32)(rc[3] - rc[1]));
     u8* badge = o.nativeItemBadge(item);
     u8* icon = o.nativeItemIsGroup(item) != (i32)0 ? (u8*)0 : o.nativeItemIcon(item);
     gW32Gfx.bind(hdc, row);
@@ -3138,7 +3138,7 @@ pointer w32SourceListNotify(NMHDR* nh, pointer lp, i32* handled)
     if (badge != (u8*)0)
         {
         i32 tw = UXTextLayout.spanWidth(badge, (i32)0, UXTextLayout.slen(badge), (i32)12);
-        gW32Gfx.drawTextFontRGBA(badge, (i16)((i32)row.w - tw - (i32)12), (i16)((i32)row.h / (i32)2 - (i32)7), (u8*)0, (i32)12,
+        gW32Gfx.drawTextFontRGBA(badge, (i32)((i32)row.w - tw - (i32)12), (i32)((i32)row.h / (i32)2 - (i32)7), (u8*)0, (i32)12,
                                  (i32)400, false, (i32)110, (i32)110, (i32)115, (i32)255);
         }
     return (pointer)0;
@@ -3763,8 +3763,8 @@ pointer UXWin32Proc(pointer hwnd, u32 msg, pointer wp, pointer lp)
                     // straight back to this control.  Without this the tap saw nothing on Win32,
                     // because a native control's notification never reaches the app's dispatch.
                     UXRect cf = ctl.absoluteFrame();
-                    gW32ClickEvent.x = (i16)((i32)cf.x + (i32)cf.w / (i32)2);
-                    gW32ClickEvent.y = (i16)((i32)cf.y + (i32)cf.h / (i32)2);
+                    gW32ClickEvent.x = (i32)((i32)cf.x + (i32)cf.w / (i32)2);
+                    gW32ClickEvent.y = (i32)((i32)cf.y + (i32)cf.h / (i32)2);
                     gW32ClickEvent.handle = w32HandleOf(GetParent(lp));
                     if (gEventTap != (callback void(UXEvent * e))0)
                         {
@@ -7813,18 +7813,18 @@ class UXWin32Driver : Object<UXViewDriver>
         i32 i = t.count;
         W32Node* n = &t.nodes[i];
         n.kind = kind;
-        n.x = (i16)x;
-        n.y = (i16)y;
-        n.w = (i16)w;
-        n.h = (i16)ht;
-        n.hidden = (i16)0;
-        n.selected = (i16)0;
-        n.enabled = (i16)1;
-        n.clips = (i16)0;
-        n.clipR = (i16)0;
-        n.clipIn = (i16)0;
-        n.selectable = (i16)0;
-        n.editable = (i16)0;
+        n.x = (i32)x;
+        n.y = (i32)y;
+        n.w = (i32)w;
+        n.h = (i32)ht;
+        n.hidden = (i32)0;
+        n.selected = (i32)0;
+        n.enabled = (i32)1;
+        n.clips = (i32)0;
+        n.clipR = (i32)0;
+        n.clipIn = (i32)0;
+        n.selectable = (i32)0;
+        n.editable = (i32)0;
         n.spec = (pointer)0;
         n.next = (i32)-1;
         n.head = (i32)-1;
@@ -7893,10 +7893,10 @@ class UXWin32Driver : Object<UXViewDriver>
         {
         W32Tree* t = (W32Tree*)h;
         W32Node* n = &t.nodes[i];
-        n.x = (i16)x;
-        n.y = (i16)y;
-        n.w = (i16)w;
-        n.h = (i16)ht;
+        n.x = (i32)x;
+        n.y = (i32)y;
+        n.w = (i32)w;
+        n.h = (i32)ht;
         if (n.ctrl != (pointer)0)
             {
             i32 ax = (i32)0;
@@ -8045,7 +8045,7 @@ class UXWin32Driver : Object<UXViewDriver>
         }
     void structSetHidden(pointer h, i32 i, i32 on)
         {
-        ((W32Tree*)h).nodes[i].hidden = (i16)on;
+        ((W32Tree*)h).nodes[i].hidden = (i32)on;
         self.pushHiddenSubtree(h, i);
         }
 
@@ -8098,7 +8098,7 @@ class UXWin32Driver : Object<UXViewDriver>
         i32 guard = (i32)0;
         while (cur >= (i32)0 && guard <= (i32)256)
             {
-            if (t[cur].hidden != (i16)0)
+            if (t[cur].hidden != (i32)0)
                 {
                 return (i32)1;
                 }
@@ -8135,7 +8135,7 @@ class UXWin32Driver : Object<UXViewDriver>
         }
     void structSetEnabled(pointer h, i32 i, i32 on)
         {
-        ((W32Tree*)h).nodes[i].enabled = (i16)on;
+        ((W32Tree*)h).nodes[i].enabled = (i32)on;
         pointer c = ((W32Tree*)h).nodes[i].ctrl;
         if (c != (pointer)0)
             {
@@ -8148,7 +8148,7 @@ class UXWin32Driver : Object<UXViewDriver>
         }
     void structSetSelected(pointer h, i32 i, i32 on)
         {
-        ((W32Tree*)h).nodes[i].selected = (i16)on;
+        ((W32Tree*)h).nodes[i].selected = (i32)on;
         }
     i32 structIsSelected(pointer h, i32 i)
         {
@@ -8156,12 +8156,12 @@ class UXWin32Driver : Object<UXViewDriver>
         }
     void structSetClips(pointer h, i32 i, i32 on)
         {
-        ((W32Tree*)h).nodes[i].clips = (i16)on;
+        ((W32Tree*)h).nodes[i].clips = (i32)on;
         }
     void structSetClipShape(pointer h, i32 i, i32 radius, i32 inset)
         {
-        ((W32Tree*)h).nodes[i].clipR = (i16)radius;
-        ((W32Tree*)h).nodes[i].clipIn = (i16)inset;
+        ((W32Tree*)h).nodes[i].clipR = (i32)radius;
+        ((W32Tree*)h).nodes[i].clipIn = (i32)inset;
         }
     void structSetSpec(pointer h, i32 i, pointer spec)
         {
@@ -8232,11 +8232,11 @@ class UXWin32Driver : Object<UXViewDriver>
         }
     void structSetSelectable(pointer h, i32 i, i32 on)
         {
-        ((W32Tree*)h).nodes[i].selectable = (i16)on;
+        ((W32Tree*)h).nodes[i].selectable = (i32)on;
         }
     void structSetEditable(pointer h, i32 i, i32 on)
         {
-        ((W32Tree*)h).nodes[i].editable = (i16)on;
+        ((W32Tree*)h).nodes[i].editable = (i32)on;
         }
 
     void treeOffset(pointer tree, i32 obj, i32* ax, i32* ay)
@@ -8265,14 +8265,14 @@ class UXWin32Driver : Object<UXViewDriver>
     // Deepest visible node whose ABSOLUTE rect contains (px,py), or -1.  (objc_find, in xtc.)
     i32 hitOne(W32Node* t, i32 i, i32 ox, i32 oy, i32 px, i32 py)
         {
-        if (i < (i32)0 || t[i].hidden != (i16)0)
+        if (i < (i32)0 || t[i].hidden != (i32)0)
             {
             return (i32)-1;
             }
         i32 ax = ox + (i32)t[i].x;
         i32 ay = oy + (i32)t[i].y;
         i32 inside = (px >= ax && px < ax + (i32)t[i].w && py >= ay && py < ay + (i32)t[i].h) ? (i32)1 : (i32)0;
-        if (inside == (i32)0 && t[i].clips != (i16)0)
+        if (inside == (i32)0 && t[i].clips != (i32)0)
             {
             return (i32)-1; // a clipping view cuts its subtree to its frame: nothing under it is hit outside it
             }
@@ -8518,11 +8518,11 @@ class UXWin32Driver : Object<UXViewDriver>
         {
         self.w32FillRC(hdc, (i32)0, (i32)0, (i32)16, (i32)16, gW32Face);
         UXGdiGraphics* g = new UXGdiGraphics();
-        g.bind(hdc, UXGeom.make((i16)0, (i16)0, (i16)16, (i16)16));
+        g.bind(hdc, UXGeom.make((i32)0, (i32)0, (i32)16, (i32)16));
         if (img != (UXImage*)0)
             {
-            img.drawIn(g, UXGeom.make((i16)0, (i16)0, (i16)img.width(), (i16)img.height()),
-                       UXGeom.make((i16)0, (i16)0, (i16)16, (i16)16), (i32)255);
+            img.drawIn(g, UXGeom.make((i32)0, (i32)0, (i32)img.width(), (i32)img.height()),
+                       UXGeom.make((i32)0, (i32)0, (i32)16, (i32)16), (i32)255);
             }
         else
             {
@@ -9423,7 +9423,7 @@ class UXWin32Driver : Object<UXViewDriver>
             // pristine (the state-pair portraits caught it)
             if (t.nodes[i].ctrl != (pointer)0)
                 {
-                if (t.nodes[i].enabled == (i16)0)
+                if (t.nodes[i].enabled == (i32)0)
                     {
                     EnableWindow(t.nodes[i].ctrl, (i32)0);
                     }
@@ -9704,7 +9704,7 @@ class UXWin32Driver : Object<UXViewDriver>
     // Walk the shadow tree; a custom view calls back into drawRect, a label paints its text.
     void drawOne(W32Tree* t, i32 i)
         {
-        if (i < (i32)0 || t.nodes[i].hidden != (i16)0)
+        if (i < (i32)0 || t.nodes[i].hidden != (i32)0)
             {
             return;
             }
@@ -9786,7 +9786,7 @@ class UXWin32Driver : Object<UXViewDriver>
             if (t.nodes[i].spec != (pointer)0)
                 {
                 SetBkMode(gW32CurHdc, (i32)TRANSPARENT);
-                SetTextColor(gW32CurHdc, t.nodes[i].enabled != (i16)0 ? (u32)0 : (u32)$00808080); // grey if disabled
+                SetTextColor(gW32CurHdc, t.nodes[i].enabled != (i32)0 ? (u32)0 : (u32)$00808080); // grey if disabled
                 w32DrawText(gW32CurHdc, ax + (i32)6, ay + (i32)4, (u8*)t.nodes[i].spec);
                 }
             }
@@ -9904,7 +9904,7 @@ class UXWin32Driver : Object<UXViewDriver>
     void drawChildren(W32Tree* t, i32 i)
         {
         // A clipping view (setClipsOf) keeps its whole subtree inside its frame, as on the other platforms.
-        i32 saved = t.nodes[i].clips != (i16)0 ? self.clipToNode(t, i) : (i32)0;
+        i32 saved = t.nodes[i].clips != (i32)0 ? self.clipToNode(t, i) : (i32)0;
         i32 c = t.nodes[i].head;
         while (c >= (i32)0)
             {
@@ -10038,7 +10038,7 @@ class UXWin32Driver : Object<UXViewDriver>
         pointer rgn = CreateRectRgn(cx, cy, cx + cw, cy + ch);
         SelectClipRgn(gW32OffDC, rgn);
         DeleteObject(rgn);
-        gW32OffGfx.bind(gW32OffDC, UXGeom.make((i16)x, (i16)y, (i16)w, (i16)h));
+        gW32OffGfx.bind(gW32OffDC, UXGeom.make((i32)x, (i32)y, (i32)w, (i32)h));
         return gW32OffGfx;
         }
     bool offscreenEnd(u32* out)
@@ -10062,7 +10062,7 @@ class UXWin32Driver : Object<UXViewDriver>
         }
     UXGraphics* beginViewDraw(i32 ax, i32 ay, i32 aw, i32 ah)
         {
-        gW32Gfx.bind(gW32CurHdc, UXGeom.make((i16)(ax - gW32DrawOX), (i16)(ay - gW32DrawOY), (i16)aw, (i16)ah));
+        gW32Gfx.bind(gW32CurHdc, UXGeom.make((i32)(ax - gW32DrawOX), (i32)(ay - gW32DrawOY), (i32)aw, (i32)ah));
         return gW32Gfx;
         }
     // The clip treeDraw was handed, back in absolute coordinates (UXViewDriver.drawClip).
@@ -10879,8 +10879,8 @@ class UXWin32Driver : Object<UXViewDriver>
             pt.y = (i32)(i16)((u32)msg.lParam >> (u32)16);
             ScreenToClient(msg.hwnd, (pointer)&pt);
             ev.kind = (u8)UXEventWheel;
-            ev.x = (i16)pt.x;
-            ev.y = (i16)pt.y;
+            ev.x = (i32)pt.x;
+            ev.y = (i32)pt.y;
             ev.a = delta / (i32)WHEEL_DELTA;                       // notches, positive up
             ev.b = (i32)0 - (delta * (i32)100) / (i32)WHEEL_DELTA; // the DOM's deltaY: 100 a click, down +
             ev.dx = (i32)0;
@@ -10899,8 +10899,8 @@ class UXWin32Driver : Object<UXViewDriver>
             pt.y = (i32)(i16)((u32)msg.lParam >> (u32)16);
             ScreenToClient(msg.hwnd, (pointer)&pt);
             ev.kind = (u8)UXEventWheel;
-            ev.x = (i16)pt.x;
-            ev.y = (i16)pt.y;
+            ev.x = (i32)pt.x;
+            ev.y = (i32)pt.y;
             ev.dx = (delta * (i32)100) / (i32)WHEEL_DELTA;
             ev.a = (i32)0; // no vertical part
             ev.b = (i32)0;

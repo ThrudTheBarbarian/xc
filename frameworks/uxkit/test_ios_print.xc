@@ -68,7 +68,7 @@ class Sheet : UXView
     void drawRect(UXGraphics* g, UXRect dirty)
         {
         g.fillRectRGB(self.bounds(), (i32)255, (i32)255, (i32)255);
-        g.fillRectRGB(UXGeom.make((i16)20, (i16)20, (i16)100, (i16)40), (i32)0, (i32)90, (i32)200);
+        g.fillRectRGB(UXGeom.make((i32)20, (i32)20, (i32)100, (i32)40), (i32)0, (i32)90, (i32)200);
         }
     }
 UXWindow* gWin;
@@ -107,10 +107,10 @@ void testBody(void)
     gParts = new Parts();
     UXView* c = new UXView();
     gWin = new UXWindow();
-    gWin.open((u8*)"Codes", UXGeom.make((i16)0, (i16)0, (i16)sw, (i16)sh), c);
+    gWin.open((u8*)"Codes", UXGeom.make((i32)0, (i32)0, (i32)sw, (i32)sh), c);
     app.addWindow(gWin);
     gSheet = new Sheet();
-    c.addSubview(gSheet, UXGeom.make((i16)20, (i16)80, (i16)280, (i16)180));
+    c.addSubview(gSheet, UXGeom.make((i32)20, (i32)80, (i32)280, (i32)180));
     gWin.displayAll();
     ux_ios_test_call_later((pointer)&check, (i32)600);
     }

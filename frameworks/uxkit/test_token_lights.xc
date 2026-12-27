@@ -84,10 +84,10 @@ void main(void)
     ux_ak_test_set_appearance((i32)1);
     UXView* content = new UXView();
     gWin = new UXWindow();
-    gWin.open((u8*)"Compose", UXGeom.make((i16)0, (i16)0, (i16)600, (i16)200), content);
+    gWin.open((u8*)"Compose", UXGeom.make((i32)0, (i32)0, (i32)600, (i32)200), content);
     app.addWindow(gWin);
     gTo = new UXTokenField();
-    content.addSubview(gTo, UXGeom.make((i16)10, (i16)20, (i16)580, (i16)60));
+    content.addSubview(gTo, UXGeom.make((i32)10, (i32)20, (i32)580, (i32)60));
     gLights = new Lights();
     gTo.setDelegate(gLights);
     gWin.tree.finalise();

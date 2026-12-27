@@ -104,15 +104,15 @@ void itemsSettled(void)
     // closed) neither shows nor ends the app
     UXView* c2 = new UXView();
     UXWindow* w2 = new UXWindow();
-    w2.open((u8*)"Detail", UXGeom.make((i16)0, (i16)0, (i16)300, (i16)200), c2);
+    w2.open((u8*)"Detail", UXGeom.make((i32)0, (i32)0, (i32)300, (i32)200), c2);
     gApp.addWindow(w2);
     UXLabel* gone = new UXLabel();
-    c2.addSubview(gone, UXGeom.make((i16)10, (i16)10, (i16)200, (i16)24));
+    c2.addSubview(gone, UXGeom.make((i32)10, (i32)10, (i32)200, (i32)24));
     w2.displayAll();
     gApp.closeWindow(w2);
     UXLabel* late = new UXLabel();
     late.setText((u8*)"After the close");
-    c2.addSubview(late, UXGeom.make((i16)10, (i16)40, (i16)200, (i16)24));
+    c2.addSubview(late, UXGeom.make((i32)10, (i32)40, (i32)200, (i32)24));
     gone.setText((u8*)"Changed after the close");
     w2.displayAll();
     w2.display();
@@ -160,9 +160,9 @@ void itemsSettled(void)
     // a selectable label and a read-only field, set after they exist
     UXLabel* pwl = new UXLabel();
     pwl.setText((u8*)"x9-Bridge-Password");
-    gWin.contentView.addSubview(pwl, UXGeom.make((i16)10, (i16)300, (i16)280, (i16)24));
+    gWin.contentView.addSubview(pwl, UXGeom.make((i32)10, (i32)300, (i32)280, (i32)24));
     UXTextField* rof = new UXTextField();
-    gWin.contentView.addSubview(rof, UXGeom.make((i16)10, (i16)330, (i16)280, (i16)40));
+    gWin.contentView.addSubview(rof, UXGeom.make((i32)10, (i32)330, (i32)280, (i32)40));
     gWin.displayAll();
     i32 roL0 = ux_and_test_text_flags(gWin.handle, (i32)pwl.index);
     i32 roF0 = ux_and_test_text_flags(gWin.handle, (i32)rof.index);
@@ -192,7 +192,7 @@ void settled(void)
     gLab.setText((u8*)"The quarterly report");
     gBtn.setTitle((u8*)"Send, dave@example.com unencrypted");
     // and a text view made with no size, given one (a form laid out after its views were made)
-    gTv.setFrame(UXGeom.make((i16)20, (i16)360, (i16)300, (i16)120));
+    gTv.setFrame(UXGeom.make((i32)20, (i32)360, (i32)300, (i32)120));
     gWin.displayAll();
     ux_and_test_call_later((pointer)&itemsSettled, (i32)1200);
     }
@@ -234,7 +234,7 @@ void testBody(void)
     ck("the system's languages, read at boot", gUXSystemLanguages != (String*)0 && langs.count() > (u32)0 && ((String*)langs.get(0)).byteLength() >= (u32)2);
     gWin = new UXWindow();
     UXView* root = new UXView();
-    gWin.open((u8*)"values", UXGeom.make((i16)0, (i16)0, (i16)sw, (i16)sh), root);
+    gWin.open((u8*)"values", UXGeom.make((i32)0, (i32)0, (i32)sw, (i32)sh), root);
     UXApplication* app = new UXApplication();
     app.running = true;
     gApp = app;
@@ -243,36 +243,36 @@ void testBody(void)
     gT = new Target();
     gCb = new UXCheckbox();
     gCb.setTitle((u8*)"Wrap");
-    root.addSubview(gCb, UXGeom.make((i16)20, (i16)80, (i16)200, (i16)40));
+    root.addSubview(gCb, UXGeom.make((i32)20, (i32)80, (i32)200, (i32)40));
     gSl = new UXSlider();
     gSl.setRange((i32)0, (i32)100);
     gSl.setValue((i32)20);
-    root.addSubview(gSl, UXGeom.make((i16)20, (i16)130, (i16)240, (i16)40));
+    root.addSubview(gSl, UXGeom.make((i32)20, (i32)130, (i32)240, (i32)40));
     gProg = new Progress();
     gProg.setTotalUnitCount((i64)((i32)4));
     gProg.setCompletedUnitCount((i64)((i32)1));
     gPg = new UXProgressBar();
     gPg.setProgress(gProg);
-    root.addSubview(gPg, UXGeom.make((i16)20, (i16)180, (i16)240, (i16)20));
+    root.addSubview(gPg, UXGeom.make((i32)20, (i32)180, (i32)240, (i32)20));
     gPop = new UXPopUpButton();
     gPop.addItem((u8*)"One", (i32)1);
     gPop.addItem((u8*)"Two", (i32)2);
     gPop.addItem((u8*)"Three", (i32)3);
     gPop.selectItem((i32)0);
     gPop.setAction(&gT.picked);
-    root.addSubview(gPop, UXGeom.make((i16)20, (i16)210, (i16)200, (i16)48));
+    root.addSubview(gPop, UXGeom.make((i32)20, (i32)210, (i32)200, (i32)48));
     gTo = new UXTokenField();
-    root.addSubview(gTo, UXGeom.make((i16)20, (i16)500, (i16)300, (i16)40));
+    root.addSubview(gTo, UXGeom.make((i32)20, (i32)500, (i32)300, (i32)40));
     gSubj = new UXTextField();
-    root.addSubview(gSubj, UXGeom.make((i16)20, (i16)550, (i16)300, (i16)40));
+    root.addSubview(gSubj, UXGeom.make((i32)20, (i32)550, (i32)300, (i32)40));
     gLab = new UXLabel();
     gLab.setText((u8*)"Loading...");
-    root.addSubview(gLab, UXGeom.make((i16)20, (i16)270, (i16)300, (i16)24));
+    root.addSubview(gLab, UXGeom.make((i32)20, (i32)270, (i32)300, (i32)24));
     gBtn = new UXButton();
     gBtn.setTitle((u8*)"Send");
-    root.addSubview(gBtn, UXGeom.make((i16)20, (i16)300, (i16)300, (i16)48));
+    root.addSubview(gBtn, UXGeom.make((i32)20, (i32)300, (i32)300, (i32)48));
     gTv = new UXTextView();
-    root.addSubview(gTv, UXGeom.make((i16)20, (i16)360, (i16)0, (i16)0));
+    root.addSubview(gTv, UXGeom.make((i32)20, (i32)360, (i32)0, (i32)0));
     gWin.displayAll();
     ux_and_test_call_later((pointer)&start, (i32)1500);
     }

@@ -21,8 +21,8 @@ class Controller : Object<UXApplicationDelegate>
         UXRect r = v.absoluteFrame();
         UXEvent* e = new UXEvent();
         e.kind = (u8)UXEventMouseDown;
-        e.x = (i16)(r.x + r.w / (i16)2);
-        e.y = (i16)(r.y + r.h / (i16)2);
+        e.x = (i32)(r.x + r.w / (i32)2);
+        e.y = (i32)(r.y + r.h / (i32)2);
         win.dispatchMouse(e);
         }
 
@@ -31,7 +31,7 @@ class Controller : Object<UXApplicationDelegate>
         UXView* content = new UXView();
         UXWindow* win = new UXWindow();
         a.addWindow(win);
-        win.open("radio", UXGeom.make((i16)4, (i16)4, (i16)180, (i16)150), content);
+        win.open("radio", UXGeom.make((i32)4, (i32)4, (i32)180, (i32)150), content);
 
         grp = new UXRadioGroup();
         r0 = new UXRadioButton();
@@ -40,9 +40,9 @@ class Controller : Object<UXApplicationDelegate>
         r1.setTitle("B");
         r2 = new UXRadioButton();
         r2.setTitle("C");
-        content.addSubview(r0, UXGeom.make((i16)8, (i16)6, (i16)120, (i16)16));
-        content.addSubview(r1, UXGeom.make((i16)8, (i16)26, (i16)120, (i16)16));
-        content.addSubview(r2, UXGeom.make((i16)8, (i16)46, (i16)120, (i16)16));
+        content.addSubview(r0, UXGeom.make((i32)8, (i32)6, (i32)120, (i32)16));
+        content.addSubview(r1, UXGeom.make((i32)8, (i32)26, (i32)120, (i32)16));
+        content.addSubview(r2, UXGeom.make((i32)8, (i32)46, (i32)120, (i32)16));
         grp.add(r0);
         grp.add(r1);
         grp.add(r2);
