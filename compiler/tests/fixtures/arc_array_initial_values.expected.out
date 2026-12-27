@@ -1,0 +1,20 @@
+firsts
+  has 1 2 keep 1
+  gone 2
+  gone 1
+live 0
+over
+  gone 3
+  has 5 4 keep 5
+  gone 4
+  gone 5
+live 0
+lent
+  own 6 other 7 has 7 7
+  gone 7
+  gone 6
+live 0
+partial
+  has 8, rest null
+  gone 8
+live 0

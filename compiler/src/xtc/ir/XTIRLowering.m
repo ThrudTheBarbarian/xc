@@ -269,6 +269,9 @@
 // (not the array slot as a single pointer) — keyed to the array type so
 // the walker knows the element count + element pointer type.
 @property(nonatomic) NSMutableDictionary<NSString*, XTArrayType*>* strongArrayLocals;
+// Lowering a strong local array's `= { ... }`: its initial values are owned as
+// stores into it would own them (#1987).
+@property(nonatomic) BOOL strongListInit;
 // Weak local arrays (`weak:T@ arr[N]`): not owned (no Release), but every
 // element slot must be UNREGISTERED from the weak side-table at scope exit, or
 // a later array reusing the same stack slots inherits stale entries (weak_array
@@ -18931,6 +18934,22 @@ typedef NS_ENUM(NSInteger, XTStructARCMode) {
                 if (!v)
                     return NO;
                 v = [self coerceValue:v fromType:entry.resolvedType toType:elemAST location:loc];
+                // A strong local array's initial value is owned as a store
+                // into it would own it (#1987): a borrowed one retained, a
+                // made one's +1 taken over. Without it a later store released
+                // a value the array never retained, and a temporary leaked.
+                if (self.strongListInit && [self astTypeIsAnyClassPointer:elemAST])
+                    {
+                    if ([self arcRhsIsBorrowed:entry])
+                        {
+                        if ([self astTypeIsAnyClassPointer:entry.resolvedType])
+                            [self emitRetain:v];
+                        }
+                    else
+                        {
+                        [self consumeOwnedTemp:v];
+                        }
+                    }
                 [self emitStore:elemAddr value:v];
                 }
             else if (elemAST.kind == XTTypeKindStruct || elemAST.kind == XTTypeKindArray)
@@ -19726,10 +19745,14 @@ typedef NS_ENUM(NSInteger, XTStructARCMode) {
         // no dead address is emitted.
         if (node.initialiser && node.initialiser.nodeKind == XTASTNodeKindBlock && node.declaredType && (node.declaredType.kind == XTTypeKindArray || node.declaredType.kind == XTTypeKindStruct))
             {
+            // A strong array of class pointers owns its initial values, as
+            // it owns values stored into it later (#1987).
+            self.strongListInit = node.declaredType.kind == XTTypeKindArray && self.strongArrayLocals[node.varName] != nil;
             [self lowerAggregateByteListInit:(XTBlockNode*)node.initialiser
                                       pinned:pl
                                     declType:node.declaredType
                                     location:node.location];
+            self.strongListInit = NO;
             return;
             }
         // Range-expression aggregate init (`u8 buf[N] = 0..10;` /

@@ -660,6 +660,7 @@ class ClassInfo
     NameList* _synthDealloc;     // classes given a generated destructor
     Map* _weakArray;          // a local ARRAY of auto-zeroing slots -> its type
     Map* _strongArray;        // a local ARRAY of class pointers -> its type
+    bool _strongListInit;     // lowering such an array's `= { ... }` (#1987)
     Map* _strongStruct;       // struct local -> its type, when it owns a class ref
     Array* _bcTo;             // Bitcast result …
     Array* _bcFrom;           // …and what it was cast FROM
@@ -9251,11 +9252,31 @@ class ClassInfo
                     return;
                 continue;
                 }
-            IRValue* v = lowerExpr(entry);
+            storeListedValue(addr, entry, elem);
             if (_failed)
                 return;
-            storeThrough(addr, coerce(v, entry.ty(), elem));
             }
+        }
+
+    // One listed entry of a byte-list into its element. A strong local
+    // array's initial value is owned as a store into it would own it
+    // (#1987): a borrowed one retained, a made one's +1 taken over. Without
+    // it a later store released a value the array never retained, and a
+    // temporary in the list leaked.
+    void storeListedValue(IRValue* addr, Node* entry, String* elem)
+        {
+        IRValue* v = lowerExpr(entry);
+        if (_failed)
+            return;
+        v = coerce(v, entry.ty(), elem);
+        if (_strongListInit && isAnyClassPointer(elem))
+            {
+            if (rhsIsBorrowed(entry) && isAnyClassPointer(entry.ty()))
+                refOp(String.withCString("Retain"), v);
+            else
+                consumeOwnedTemp(v);
+            }
+        storeThrough(addr, v);
         }
 
     void lowerAggregateByteList(IRValue* base, String* astTy, Node* list)
@@ -9313,10 +9334,9 @@ class ClassInfo
                             return;
                         continue;
                         }
-                    IRValue* v = lowerExpr(entry);
+                    storeListedValue(addr, entry, elem);
                     if (_failed)
                         return;
-                    storeThrough(addr, coerce(v, entry.ty(), elem));
                     }
                 else if (isArrayLike(elem) || structDeclFor(elem) != (Node*)0)
                     {
@@ -12289,10 +12309,20 @@ class ClassInfo
                 // A RANGE names the array by its bare name, which DECAYS —
                 // the address comes out typed as a pointer to the element, so
                 // there is nothing to re-cast.
+                // A strong array of class pointers owns its initial values
+                // and releases them at the end of the scope, as it does
+                // values stored into it later (#1987).
+                bool strongArr = isArrayLike(n.op()) && _strongArray.get((Hashable*)n.name()) != 0;
+                _strongListInit = strongArr;
                 lowerAggregateByteList(
                     wasRange && isArrayLike(n.op()) ? arrayDecayAddr(n.name(), pin)
                                                     : pinAddr(pin),
                     n.op(), ini);
+                _strongListInit = false;
+                if (_failed)
+                    return;
+                if (strongArr)
+                    noteStrongLocal(n.name());
                 return;
                 }
             if (ini.kind() == (u16)nkBlock && byteListStorable(n.op()) && !byteListAllConstant(ini))
