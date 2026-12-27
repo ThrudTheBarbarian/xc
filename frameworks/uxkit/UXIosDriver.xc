@@ -104,6 +104,7 @@ i32 ux_ios_window_snapshot(i32 handle, i32 x, i32 y, i32 w, i32 h, u32* out);
 // The export picker for the save panel, and the copy on to the chosen document after a write.
 i32 ux_ios_file_save(u8* defaultName, u8* out, i32 cap);
 i32 ux_ios_file_written(u8* path);
+i32 ux_ios_file_matches(u8* path);   // the chosen document read back: still the same bytes
 // The system colour and font pickers, modal.
 i32 ux_ios_pick_color(i32 r, i32 g, i32 b, i32* outR, i32* outG, i32* outB);
 i32 ux_ios_pick_font(i32 inSize, u8* outFamily, i32 cap, i32* outSize, i32* outBold, i32* outItalic);
@@ -908,6 +909,10 @@ class UXIosFileSink : UXFileSink
     bool written(u8* path)
         {
         return ux_ios_file_written(path) != (i32)0;
+        }
+    bool matches(u8* path)
+        {
+        return ux_ios_file_matches(path) != (i32)0;
         }
     }
 

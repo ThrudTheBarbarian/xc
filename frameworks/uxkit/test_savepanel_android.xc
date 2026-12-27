@@ -18,6 +18,7 @@ extern void ux_and_shell_run(void);
 extern void ux_and_quit(i32 rc);
 extern void ux_and_test_watchdog(i32 ms, i32 rc);
 extern void ux_and_test_call_later(pointer fn, i32 ms);
+extern void ux_and_test_sink_spoil(void);
 void tWatchdog(void) { ux_and_test_watchdog((i32)20000, (i32)2); }
 void tLater(pointer fn, i32 ms) { ux_and_test_call_later(fn, ms); }
 void tQuit(i32 rc) { ux_and_quit(rc); }
@@ -49,6 +50,35 @@ bool sameBytes(u8* a, u8* b)
     return a[i] == b[i];
     }
 
+// A big document: `n` bytes of a pattern that does not repeat in step with the sink's pieces.
+Data* bigDoc(u32 n)
+    {
+    Data* d = Data.withLength(n);
+    u8* b = d.bytes();
+    u32 i = (u32)0;
+    while (i < n)
+        {
+        b[i] = (u8)((i * (u32)7 + i / (u32)4093) & (u32)255);
+        i = i + (u32)1;
+        }
+    return d;
+    }
+// The most memory the process has had so far, in MB (getrusage's ru_maxrss: bytes on Darwin, KB on
+// Linux), after two timevals of 16 bytes.
+extern i32 getrusage(i32 who, pointer usage);
+i64 peakMB(void)
+    {
+    u8* ru = (u8*)calloc((u64)1, (u64)256);
+    getrusage((i32)0, (pointer)ru);
+    i64 v = *((i64*)(ru + 32));
+    free((pointer)ru);
+#if ARCH_android
+    return v / (i64)1024;
+#else
+    return v / (i64)1048576;
+#endif
+    }
+
 u8* gPath;
 void cancelSave(void)
     {
@@ -57,11 +87,29 @@ void cancelSave(void)
     Stdio.printf(gFails == (i32)0 ? "PASS: UXSavePanel on Android is ACTION_CREATE_DOCUMENT -- every write reaches the document, Back cancels\n" : "FAIL: %d\n", gFails);
     tLater((pointer)&finish, (i32)1000);
     }
+// A big save, read back; then a copy that loses its end; then the second draft again.
+void bigSaves(void)
+    {
+    Data* big = bigDoc((u32)96 * (u32)1048576);
+    i64 before = peakMB();
+    ck((u8*)"a 96 MB document is saved, a piece at a time", UXFileIO.write(gPath, big));
+    i64 grew = peakMB() - before;
+    Stdio.printf("  (the peak grew by %lld MB while it was copied on)\n", grew);
+    ck((u8*)"...without holding a copy of it in memory", grew < (i64)32);
+    ck((u8*)"...and is read back whole", UXFileIO.verifySaved(gPath));
+    big = (Data*)0;
+    ux_and_test_sink_spoil();
+    ck((u8*)"a copy that loses its end fails the save", !UXFileIO.write(gPath, bigDoc((u32)3 * (u32)1048576)));
+    ck((u8*)"...and the document is not taken for whole", !UXFileIO.verifySaved(gPath));
+    ck((u8*)"saving again is whole", UXFileIO.write(gPath, UXStr.toData((u8*)"second draft\n")) && UXFileIO.verifySaved(gPath));
+    tLater((pointer)&cancelSave, (i32)2000);
+    }
 void secondSave(void)
     {
     ck((u8*)"saving again succeeds", UXFileIO.write(gPath, UXStr.toData((u8*)"second draft\n")));
+    ck((u8*)"...and the document is read back whole", UXFileIO.verifySaved(gPath));
     Stdio.printf("WROTE2\n");
-    tLater((pointer)&cancelSave, (i32)4000);
+    tLater((pointer)&bigSaves, (i32)4000);
     }
 void firstSave(void)
     {

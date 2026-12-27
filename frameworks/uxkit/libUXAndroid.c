@@ -4804,7 +4804,8 @@ int ux_and_file_save(const char *defaultName, char *out, int cap) {
     memcpy(out, gPicked, strlen(gPicked) + 1);
     return 1;
 }
-/* after a write of a save panel's staging file lands: 1 if it reached its document (or has none) */
+/* after a write of a save panel's staging file lands: 1 if it reached its document whole -- copied a
+ * piece at a time and read back the same -- (or has none) */
 int ux_and_file_written(const char *path) {
     JNIEnv *env = envNow();
     jstring p = (*env)->NewStringUTF(env, path);
@@ -4813,6 +4814,22 @@ int ux_and_file_written(const char *path) {
     (*env)->DeleteLocalRef(env, p);
     if (!check(env, "picker export")) return 0;
     return ok ? 1 : 0;
+}
+/* whether the chosen document still holds exactly the staging file's bytes (UXFileIO.verifySaved) */
+int ux_and_file_matches(const char *path) {
+    JNIEnv *env = envNow();
+    jstring p = (*env)->NewStringUTF(env, path);
+    jboolean ok = (*env)->CallStaticBooleanMethod(env, gPickerCls, (*env)->GetStaticMethodID(env, gPickerCls,
+                                 "matches", "(Landroid/app/Activity;Ljava/lang/String;)Z"), gActivity, p);
+    (*env)->DeleteLocalRef(env, p);
+    if (!check(env, "picker matches")) return 0;
+    return ok ? 1 : 0;
+}
+/* tests: the next copy to a chosen document loses its end */
+void ux_and_test_sink_spoil(void) {
+    JNIEnv *env = envNow();
+    (*env)->SetStaticBooleanField(env, gPickerCls, (*env)->GetStaticFieldID(env, gPickerCls, "spoil", "Z"), JNI_TRUE);
+    check(env, "sink spoil");
 }
 
 /* ── the shell ──────────────────────────────────────────────────────────── */

@@ -35,18 +35,59 @@ i32 remove(u8* path);
 // WHERE A SAVE REALLY GOES.  On most backends a path is the file.  On a phone, the save panel asks for
 // the destination first (another app's folder, a cloud provider) and hands back a path in the app's
 // own space that stands for it; the driver installs a sink, and every write that lands is given to it
-// to copy the bytes on.  The write succeeds only if that does.  With no sink, nothing more is done.
+// to copy the bytes on.  The write succeeds only if that does: the sink copies a piece at a time (a
+// file of gigabytes is never held in memory), fails if a write fails halfway (a full disk, a provider
+// gone), and then reads the chosen document back and compares it with the app's file.  So true from
+// UXFileIO.write on a phone means the chosen document was read back whole.  With no sink, nothing
+// more is done.
 class UXFileSink
     {
+    // The bytes at `path` just landed: copy them on.  True once the destination holds them all.
     bool written(u8* path)
         {
         return true;
+        }
+    // Whether the destination still holds exactly the bytes at `path` (read back again).
+    bool matches(u8* path)
+        {
+        return UXFileIO.exists(path);
         }
     }
 UXFileSink* gUXFileSink;
 
 class UXFileIO
     {
+    // Whether there is a file at `path` that can be opened for reading.
+    static bool exists(u8* path)
+        {
+        if (path == (u8*)0)
+            {
+            return false;
+            }
+#if ARCH_wasm32
+        return _xt_file_size(path) >= (i32)0;
+#else
+        pointer f = fopen(path, (u8*)"rb");
+        if (f == (pointer)0)
+            {
+            return false;
+            }
+        fclose(f);
+        return true;
+#endif
+        }
+    // After a save: whether the document it went to holds exactly the bytes at `path`.  On a phone
+    // (a path a save panel gave back) the chosen document is read back again and compared, a piece
+    // at a time; an app that removes its own copy afterwards asks this first.  Elsewhere the path is
+    // the document: whether it is there.
+    static bool verifySaved(u8* path)
+        {
+        if (gUXFileSink == (UXFileSink*)0)
+            {
+            return UXFileIO.exists(path);
+            }
+        return gUXFileSink.matches(path);
+        }
     // The whole file, or null if it cannot be read.
     static Data* read(u8* path)
         {

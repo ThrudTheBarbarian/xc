@@ -4157,19 +4157,116 @@ int ux_ios_file_save(const char* defaultName, char* out, int cap)
     memcpy(out, u, strlen(u) + 1);
     return 1;
     }
-/* After a write to a staging path lands: copy it on to the document the user chose.  1 if it got
- * there (or the path is an ordinary file of the app's), 0 if not. */
+/* After a write to a staging path lands: copy it on to the document the user chose, a piece at a time
+ * (a mailbox export may be gigabytes), then read the document back and compare it with the staging
+ * file.  1 if it got there whole (or the path is an ordinary file of the app's), 0 if a write failed
+ * halfway (disk full, the provider gone) or what came back differs. */
+#define UX_SINK_PIECE (1024 * 1024)
+static int gSinkSpoil; /* tests: the next copy is cut short after it is written, as a provider that lost the end */
+static NSInteger uxReadFull(NSInputStream* in, uint8_t* buf, NSInteger n)
+    {
+    NSInteger got = 0;
+    while (got < n)
+        {
+        NSInteger r = [in read:buf + got maxLength:(NSUInteger)(n - got)];
+        if (r < 0)
+            return -1;
+        if (r == 0)
+            break;
+        got += r;
+        }
+    return got;
+    }
+static int uxSinkCompare(NSString* path, NSURL* dest)
+    {
+    NSInputStream* a = [NSInputStream inputStreamWithFileAtPath:path];
+    NSInputStream* b = [NSInputStream inputStreamWithURL:dest];
+    if (!a || !b)
+        return 0;
+    [a open];
+    [b open];
+    uint8_t* x = malloc(UX_SINK_PIECE);
+    uint8_t* y = malloc(UX_SINK_PIECE);
+    int same = x && y;
+    while (same)
+        {
+        NSInteger n = uxReadFull(a, x, UX_SINK_PIECE);
+        NSInteger m = uxReadFull(b, y, UX_SINK_PIECE);
+        if (n < 0 || m != n || memcmp(x, y, (size_t)n) != 0)
+            same = 0;
+        else if (n < UX_SINK_PIECE)
+            break; /* both ended here */
+        }
+    free(x);
+    free(y);
+    [a close];
+    [b close];
+    return same;
+    }
+static int uxSinkCopy(NSString* path, NSURL* dest)
+    {
+    NSInputStream* in = [NSInputStream inputStreamWithFileAtPath:path];
+    NSOutputStream* out = [NSOutputStream outputStreamWithURL:dest append:NO];
+    if (!in || !out)
+        return 0;
+    [in open];
+    [out open];
+    uint8_t* buf = malloc(UX_SINK_PIECE);
+    int ok = buf != NULL && out.streamStatus != NSStreamStatusError;
+    while (ok)
+        {
+        NSInteger n = uxReadFull(in, buf, UX_SINK_PIECE);
+        if (n < 0)
+            {
+            ok = 0;
+            break;
+            }
+        if (gSinkSpoil && n > 1)
+            n = n / 2; /* tests: the end goes missing */
+        for (NSInteger at = 0; at < n && ok;)
+            {
+            NSInteger w = [out write:buf + at maxLength:(NSUInteger)(n - at)];
+            if (w <= 0)
+                ok = 0;
+            else
+                at += w;
+            }
+        if (n < UX_SINK_PIECE || gSinkSpoil)
+            break;
+        }
+    gSinkSpoil = 0;
+    free(buf);
+    [in close];
+    [out close];
+    return ok;
+    }
 int ux_ios_file_written(const char* path)
     {
     NSURL* dest = gExports[@(path)];
     if (!dest)
         return 1;
     BOOL scoped = [dest startAccessingSecurityScopedResource];
-    NSData* d = [NSData dataWithContentsOfFile:@(path)];
-    BOOL ok = d && [d writeToURL:dest options:0 error:nil];
+    int ok = uxSinkCopy(@(path), dest) && uxSinkCompare(@(path), dest);
     if (scoped)
         [dest stopAccessingSecurityScopedResource];
-    return ok ? 1 : 0;
+    return ok;
+    }
+/* Whether the chosen document still holds exactly the staging file's bytes (UXFileIO.verifySaved):
+ * read back again, a piece at a time.  For a path that is no save panel's, whether the file is there. */
+int ux_ios_file_matches(const char* path)
+    {
+    NSURL* dest = gExports[@(path)];
+    if (!dest)
+        return [[NSFileManager defaultManager] fileExistsAtPath:@(path)] ? 1 : 0;
+    BOOL scoped = [dest startAccessingSecurityScopedResource];
+    int ok = uxSinkCompare(@(path), dest);
+    if (scoped)
+        [dest stopAccessingSecurityScopedResource];
+    return ok;
+    }
+void ux_ios_test_sink_spoil(void)
+    {
+    gSinkSpoil = 1;
     }
 /* Tests: whether the export picker is up, which file it was given, and its delegate's answers as
  * UIKit sends them -- a destination chosen (a file URL the test names) or a cancel. */

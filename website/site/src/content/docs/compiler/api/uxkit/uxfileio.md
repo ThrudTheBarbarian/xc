@@ -49,8 +49,16 @@ files.
 On iOS and Android, [`UXSavePanel`](/compiler/api/uxkit/uxsavepanel/) asks
 where a document goes before anything is written, and hands back a staging
 path in the app's own space. A `write` to that path is written as above, then
-copied on to the chosen document. `write` returns true only if the copy
-arrives too.
+copied on to the chosen document.
+
+The copy goes a piece at a time, so a file of several gigabytes is never
+held in memory. A write that fails halfway, because the disk is full or the
+provider has gone, fails the save. After the copy, the chosen document is
+read back and compared with the app's file, byte for byte. So `write`
+returns true only once the chosen document has been read back whole.
+
+An app that removes its own copy after saving can also ask again, later,
+with [`verifySaved`](#verifysaved).
 
 ## Topics
 
@@ -70,6 +78,25 @@ static bool write(u8* path, Data* d)
 ```
 
 Writes `d` to `path`, replacing it only if every byte made it to disk.
+
+### verifySaved
+
+```c
+static bool verifySaved(u8* path)
+```
+
+Whether the document a save went to holds exactly the bytes at `path`. On a
+phone, for a path a save panel gave back, the chosen document is read back
+again and compared, a piece at a time. Elsewhere the path is the document,
+so this is whether the file is there.
+
+### exists
+
+```c
+static bool exists(u8* path)
+```
+
+Whether there is a file at `path` that can be opened for reading.
 
 ## See also
 

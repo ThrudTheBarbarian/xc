@@ -68,6 +68,8 @@ void main(void)
     ck((u8*)"...and reads back empty, not missing", back != (Data*)0 && back.length() == (i32)0);
     ck((u8*)"a missing file reads as null", UXFileIO.read((u8*)"no_such_dir_uxfileio/none.bin") == (Data*)0);
     ck((u8*)"saving into a missing folder fails", !UXFileIO.write((u8*)"no_such_dir_uxfileio/x.bin", one));
+    ck((u8*)"with no sink, a saved file is verified by being there", UXFileIO.verifySaved(path));
+    ck((u8*)"...and a missing one is not", !UXFileIO.verifySaved((u8*)"no_such_dir_uxfileio/x.bin"));
 #if ARCH_wasm32
 #else
     remove(path);

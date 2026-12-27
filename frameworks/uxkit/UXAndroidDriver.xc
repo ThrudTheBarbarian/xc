@@ -124,6 +124,7 @@ i32 ux_and_window_snapshot(i32 handle, i32 x, i32 y, i32 w, i32 h, u32* out);
 // ACTION_CREATE_DOCUMENT for the save panel, and the copy on to the document after a write.
 i32 ux_and_file_save(u8* defaultName, u8* out, i32 cap);
 i32 ux_and_file_written(u8* path);
+i32 ux_and_file_matches(u8* path);   // the chosen document read back: still the same bytes
 void ux_and_table_reload(i32 handle, i32 node);
 void ux_and_table_select(i32 handle, i32 node, i32* rows, i32 n);
 i32 ux_and_window_create(i32 x, i32 y, i32 w, i32 h);
@@ -918,6 +919,10 @@ class UXAndroidFileSink : UXFileSink
     bool written(u8* path)
         {
         return ux_and_file_written(path) != (i32)0;
+        }
+    bool matches(u8* path)
+        {
+        return ux_and_file_matches(path) != (i32)0;
         }
     }
 

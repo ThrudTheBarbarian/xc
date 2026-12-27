@@ -945,16 +945,46 @@ public class UXBridge implements View.OnClickListener, SeekBar.OnSeekBarChangeLi
             i.putExtra(android.content.Intent.EXTRA_TITLE, name);
             f.startActivityForResult(i, 8);
         }
-        // after a write of a staging file lands: copy it on to its document (true if there is none)
+        // after a write of a staging file lands: copy it on to its document a piece at a time, then read
+        // the document back and compare (true if it is there whole, or there is no document)
+        static boolean spoil; // tests: the next copy loses its end, as a provider that went away
         static boolean export(android.app.Activity a, String path) {
             android.net.Uri uri = exports.get(path);
             if (uri == null) return true;
+            boolean cut = spoil;
+            spoil = false;
             try (java.io.InputStream in = new java.io.FileInputStream(path);
                  java.io.OutputStream os = a.getContentResolver().openOutputStream(uri, "wt")) {
-                byte[] buf = new byte[65536];
-                for (int n; (n = in.read(buf)) > 0; ) os.write(buf, 0, n);
-                return true;
+                if (os == null) return false;
+                byte[] buf = new byte[1 << 20];
+                for (int n; (n = readFull(in, buf)) > 0; ) {
+                    os.write(buf, 0, cut && n > 1 ? n / 2 : n);
+                    if (cut) break;
+                }
             } catch (Exception e) { return false; }
+            return matches(a, path);
+        }
+        // whether the document still holds exactly the staging file's bytes (for a path that is no save
+        // panel's: whether the file is there)
+        static boolean matches(android.app.Activity a, String path) {
+            android.net.Uri uri = exports.get(path);
+            if (uri == null) return new java.io.File(path).exists();
+            try (java.io.InputStream x = new java.io.FileInputStream(path);
+                 java.io.InputStream y = a.getContentResolver().openInputStream(uri)) {
+                if (y == null) return false;
+                byte[] p = new byte[1 << 20], q = new byte[1 << 20];
+                for (;;) {
+                    int n = readFull(x, p), m = readFull(y, q);
+                    if (n != m) return false;
+                    for (int i = 0; i < n; i++) if (p[i] != q[i]) return false;
+                    if (n < p.length) return true;
+                }
+            } catch (Exception e) { return false; }
+        }
+        private static int readFull(java.io.InputStream in, byte[] buf) throws java.io.IOException {
+            int got = 0;
+            for (int r; got < buf.length && (r = in.read(buf, got, buf.length - got)) > 0; ) got += r;
+            return got;
         }
         private static String displayName(android.app.Activity a, android.net.Uri uri, String dflt) {
             try (android.database.Cursor c = a.getContentResolver().query(uri,

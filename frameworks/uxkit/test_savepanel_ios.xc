@@ -16,6 +16,7 @@ extern void ux_ios_test_watchdog(i32 ms, i32 rc);
 extern void ux_ios_test_call_later(pointer fn, i32 ms);
 extern i32 ux_ios_test_export_shown(void);
 extern void ux_ios_test_export_answer(u8* destPath);
+extern void ux_ios_test_sink_spoil(void);
 i32 mkdir(u8* path, u32 mode);
 u8* getenv(u8* name);
 
@@ -40,6 +41,35 @@ bool sameBytes(u8* a, u8* b)
         i = i + (i32)1;
         }
     return a[i] == b[i];
+    }
+
+// A big document: `n` bytes of a pattern that does not repeat in step with the sink's pieces.
+Data* bigDoc(u32 n)
+    {
+    Data* d = Data.withLength(n);
+    u8* b = d.bytes();
+    u32 i = (u32)0;
+    while (i < n)
+        {
+        b[i] = (u8)((i * (u32)7 + i / (u32)4093) & (u32)255);
+        i = i + (u32)1;
+        }
+    return d;
+    }
+// The most memory the process has had so far, in MB (getrusage's ru_maxrss: bytes on Darwin, KB on
+// Linux), after two timevals of 16 bytes.
+extern i32 getrusage(i32 who, pointer usage);
+i64 peakMB(void)
+    {
+    u8* ru = (u8*)calloc((u64)1, (u64)256);
+    getrusage((i32)0, (pointer)ru);
+    i64 v = *((i64*)(ru + 32));
+    free((pointer)ru);
+#if ARCH_android
+    return v / (i64)1024;
+#else
+    return v / (i64)1048576;
+#endif
     }
 
 u8* gDest;
@@ -84,7 +114,22 @@ void saves(void)
         {
         ck((u8*)"a write to it succeeds", UXFileIO.write(path, UXStr.toData((u8*)"first draft, héllo")));
         ck((u8*)"...and the bytes are in the chosen document", sameBytes(textOf(gDest), (u8*)"first draft, héllo"));
+        ck((u8*)"...and the document is read back whole", UXFileIO.verifySaved(path));
+        Data* big = bigDoc((u32)96 * (u32)1048576);
+        i64 before = peakMB();
+        ck((u8*)"a 96 MB document is saved, a piece at a time", UXFileIO.write(path, big));
+        i64 grew = peakMB() - before;
+        Stdio.printf("  (the peak grew by %lld MB while it was copied on)\n", grew);
+        ck((u8*)"...without holding a copy of it in memory", grew < (i64)32);
+        ck((u8*)"...and is read back whole", UXFileIO.verifySaved(path));
+        big = (Data*)0;
+        UXFileIO.write(gDest, UXStr.toData((u8*)"changed behind the app's back"));
+        ck((u8*)"a chosen document changed since is not taken for whole", !UXFileIO.verifySaved(path));
+        ux_ios_test_sink_spoil();
+        ck((u8*)"a copy that loses its end fails the save", !UXFileIO.write(path, bigDoc((u32)3 * (u32)1048576)));
+        ck((u8*)"...and the document is not taken for whole", !UXFileIO.verifySaved(path));
         ck((u8*)"saving again goes there too", UXFileIO.write(path, UXStr.toData((u8*)"second draft")) && sameBytes(textOf(gDest), (u8*)"second draft"));
+        ck((u8*)"...whole", UXFileIO.verifySaved(path));
         }
 
     gAnswer = (i32)2;
