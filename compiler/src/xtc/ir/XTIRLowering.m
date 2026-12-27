@@ -16923,6 +16923,13 @@ static void asmClobberWarn(XTDiagnosticEngine* diag, NSString* text, XTAsmBlockN
         XTIRBlock* outer = self.tryHandlerStack.lastObject;
         if (outer)
             {
+            // As a raising call takes this path: the statement's temporaries,
+            // then the scopes it leaves inside the outer try (an object local
+            // of the outer try body leaked here), the error exempt. As the
+            // port's emitPropagate.
+            [self releaseOwnedTempsOnRaiseExcept:errVal];
+            if (![self unwindTryScopesExcept:errVal])
+                return;
             [self noteTryHandlerUsed:outer];
             [self noteTryRaiseEdge];
             [self emitTerminator:XTIROpBranch operands:@[ [XTIROperand blockWithRef:outer] ]];
