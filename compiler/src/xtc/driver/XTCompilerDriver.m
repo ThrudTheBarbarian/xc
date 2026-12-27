@@ -3608,6 +3608,7 @@ static NSString* libraryAbiId(NSString* output)
         }
     _pureResolved = pure;
     [XTIRLowering setPureProgram:pure];
+    [XTIRLowering setCheckFreed:_options.checkFreed]; // -fcheck-freed (#2000)
     }
     // --migrate=<base>:<to> — sema hides members newer than <base>.
     if (_options.migrateVersions.length)

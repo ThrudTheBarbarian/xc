@@ -1523,6 +1523,7 @@ __attribute__((naked)) void _xtc_retain_tagged_regs(void){
         "movdqu xmm15, xmmword ptr [rsp+240]\n"
         "add rsp, 256\n"
         "pop r11\n pop r10\n pop r9\n pop r8\n pop rdi\n pop rsi\n pop rdx\n pop rcx\n pop rax\n ret\n");}
+int xt_cf_keep(void* o); /* -fcheck-freed (#2000), at the end of the file */
 void _xtc_dealloc(void* o)
     {
     uint32_t m0 = XT_MAGIC_AT(o);
@@ -1536,6 +1537,8 @@ void _xtc_dealloc(void* o)
             *(XT_RC_T*)((uint8_t*)o - XT_RC_BYTES) = XT_RC_DYING;
             d(o);
             }
+        if (xt_cf_keep(o))
+            return;
         _xt_free((uint8_t*)o - XT_OBJ_HDR);
         return;
         }
@@ -3278,4 +3281,148 @@ void _xtc_on_div_zero(void* code, void* recv)
     {
     xt_dz_hook_recv = recv;
     xt_dz_hook_code = code;
+    }
+
+/* -fcheck-freed (#2000): as rt.c. A freed object (one with a vtable: the
+   8-byte header) is kept rather than given back, its payload poisoned and
+   its header marked XTOD, on a bounded list whose oldest block is really
+   freed when it is full; _xtc_check_live traps on such an object. The
+   block's size comes from _xt_calloc's class stamp (or the C library's,
+   for a large one). On win64 the process heap is not asked for it: the
+   block is marked and kept, not poisoned, and the list is bounded by count.
+   At the end of the file, so adding it renumbers none of the code above. */
+#define XT_MAGIC_FREED 0x58544F44U /* "XTOD": not XT_IS_OBJ, so nothing treats it as live */
+#define XT_CF_SLOTS 65536u
+#ifndef XT_WIN64
+extern uint64_t malloc_usable_size(void* p);
+#endif
+static int xt_cf_on;
+static uint64_t xt_cf_cap;
+static const char* xt_cf_rel; /* the release about to run */
+static void* xt_cf_blk[XT_CF_SLOTS];
+static const char* xt_cf_where[XT_CF_SLOTS];
+static uint64_t xt_cf_len[XT_CF_SLOTS];
+static uint32_t xt_cf_at;
+static uint32_t xt_cf_lk;
+static uint64_t xt_cf_held;
+static void xt_cf_lock(void)
+    {
+    while (__atomic_exchange_n(&xt_cf_lk, 1u, __ATOMIC_ACQUIRE))
+        _xt_thread_sleep_ms(0);
+    }
+static void xt_cf_unlock(void)
+    {
+    __atomic_store_n(&xt_cf_lk, 0u, __ATOMIC_RELEASE);
+    }
+void _xtc_freed_check_on(void)
+    {
+    const char* e = xt_env("XC_FREED_QUARANTINE");
+    uint64_t mb = 0;
+    while (e && *e >= '0' && *e <= '9')
+        mb = mb * 10 + (uint64_t)(*e++ - '0');
+    if (!e || mb == 0)
+        mb = 64;
+    xt_cf_cap = mb << 20;
+    xt_cf_on = 1;
+    }
+void _xtc_check_live(void* o, const char* site, const char* cls);
+/* Before a release: a freed object traps (released again), else the site is
+   the one the next object to die is freed by. */
+void _xtc_freed_site(void* o, const char* site)
+    {
+    if (xt_cf_on && o && XT_MAGIC_AT(o) == XT_MAGIC_FREED)
+        _xtc_check_live(o, site, "object");
+    xt_cf_rel = site;
+    }
+/* The payload bytes of a block _xt_calloc made (q is its header). */
+static uint64_t xt_cf_bytes(uint8_t* q)
+    {
+#ifdef XT_WIN64
+    (void)q;
+    return 0;
+#else
+    uint64_t c = *(uint64_t*)(q - 8);
+    uint64_t n = c < XT_NCLS ? (c + 1) * XT_CLS_GRAIN - 8 : malloc_usable_size(q - 8) - 8;
+    return n > XT_OBJ_HDR ? n - XT_OBJ_HDR : 0;
+#endif
+    }
+int xt_cf_keep(void* o)
+    {
+    if (!xt_cf_on)
+        return 0;
+    uint8_t* q = (uint8_t*)o - XT_OBJ_HDR;
+    uint64_t n = xt_cf_bytes(q);
+    if (n > xt_cf_cap / 4)
+        return 0;
+    uint8_t* u = (uint8_t*)o;
+    for (uint64_t k = 0; k < n; k++)
+        u[k] = 0xA5;
+    *(uint32_t*)q = XT_MAGIC_FREED;
+    void* out[8];
+    int no = 0;
+    xt_cf_lock();
+    uint32_t i = xt_cf_at++ % XT_CF_SLOTS;
+    if (xt_cf_blk[i])
+        {
+        out[no++] = xt_cf_blk[i];
+        xt_cf_held -= xt_cf_len[i];
+        }
+    xt_cf_blk[i] = q;
+    xt_cf_where[i] = xt_cf_rel;
+    xt_cf_len[i] = n;
+    xt_cf_held += n;
+    xt_cf_rel = 0;
+    for (uint32_t k = 1; xt_cf_held > xt_cf_cap && no < 8 && k < XT_CF_SLOTS; k++)
+        {
+        uint32_t j = (i + k) % XT_CF_SLOTS;
+        if (xt_cf_blk[j])
+            {
+            out[no++] = xt_cf_blk[j];
+            xt_cf_held -= xt_cf_len[j];
+            xt_cf_blk[j] = 0;
+            }
+        }
+    xt_cf_unlock();
+    for (int k = 0; k < no; k++)
+        _xt_free(out[k]);
+    return 1;
+    }
+static long xt_cf_strlen(const char* s)
+    {
+    long n = 0;
+    while (s && s[n])
+        n++;
+    return n;
+    }
+void _xtc_check_live(void* o, const char* site, const char* cls)
+    {
+    if (!o || !xt_cf_on || XT_MAGIC_AT(o) != XT_MAGIC_FREED)
+        return;
+    uint8_t* q = (uint8_t*)o - XT_OBJ_HDR;
+    const char* w = 0;
+    xt_cf_lock();
+    for (uint32_t i = 0; i < XT_CF_SLOTS; i++)
+        if (xt_cf_blk[i] == q)
+            {
+            w = xt_cf_where[i];
+            break;
+            }
+    xt_cf_unlock();
+    static const char a[] = "xcc: ";
+    static const char b[] = ": use of a freed ";
+    static const char c[] = " (freed by the release at ";
+    static const char d[] = ")\n";
+    write(2, a, sizeof a - 1);
+    write(2, site, xt_cf_strlen(site));
+    write(2, b, sizeof b - 1);
+    write(2, cls, xt_cf_strlen(cls));
+    if (w)
+        {
+        write(2, c, sizeof c - 1);
+        write(2, w, xt_cf_strlen(w));
+        write(2, d, sizeof d - 1);
+        }
+    else
+        write(2, d + 1, 1);
+    _xt_exit(70);
     }

@@ -451,6 +451,11 @@ class ClassInfo
     // header before the address is used. Off by default; an ordinary build emits
     // none of this and links none of the runtime.
     bool _boundsCheck;
+    // -fcheck-freed (#2000): a use of an object (a method call on it, a field
+    // through it, a retain or a release) is checked against the runtime's
+    // freed mark first, and main turns the runtime's quarantine on.
+    bool _checkFreed;
+    Node* _cfStmt;      // the statement being lowered: a retain's or release's site
     bool _closedWorld;  // calls nothing overrides are direct (closedDirect, #1565)
     Map* _closedMemo;   // "<class>|<slot>" -> whether closedDirect holds
     // Library effect summaries (#1589): an imported function's symbol -> the
@@ -1176,6 +1181,70 @@ class ClassInfo
     void setBoundsCheck(bool b)
         {
         _boundsCheck = b;
+        }
+    void setCheckFreed(bool b)
+        {
+        _checkFreed = b;
+        }
+
+    // -fcheck-freed (#2000): `_xtc_check_live(obj, site, class)` before a use
+    // of `obj` through `recv` (the receiver's node, whose type names the
+    // class). `self` is not checked: the method it runs in was called on it.
+    // As the reference.
+    void emitFreedCheck(IRValue* obj, Node* recv, Node* at)
+        {
+        if (!_checkFreed || obj == 0 || recv == 0 || isSynthesisedSite(at) || inParBlock())
+            return;
+        if (recv.kind() == (u16)nkIdent && isName(recv.name(), "self"))
+            return;
+        String* cls = recv.ty() != 0 ? Node.stripElem(stripQual(pointeeOf(recv.ty()))) : (String*)0;
+        if (cls == 0 || cls.byteLength() == (u32)0)
+            cls = String.withCString("object");
+        IRValue* sv = stringAddr(boundsSite(at));
+        IRValue* cv = stringAddr(cls);
+        if (sv == 0 || cv == 0)
+            return;
+        Array* a = new Array();
+        a.add((Object*)obj);
+        a.add((Object*)sv);
+        a.add((Object*)cv);
+        emitHelperVoid(String.withCString("_xtc_check_live"), a);
+        }
+
+    // A par block's body (its ParImpl$ class's run): a GPU runs it, and calls
+    // nothing of the runtime's, so -fcheck-freed puts no check in it (#2000).
+    bool inParBlock(void)
+        {
+        return _curClass != 0 && _curClass.name() != 0 && _curClass.name().hasPrefix(String.withCString("ParImpl$"));
+        }
+
+    // The statement's own site, file and line: where a retain or a release
+    // happens, which no node of its own names.
+    String* stmtSite(void)
+        {
+        String* s = String.withCString("");
+        s.append(_cfStmt != 0 && _cfStmt.file() != 0 ? baseName(_cfStmt.file()) : String.withCString("?"));
+        s.appendByte((u8)':');
+        // Where the statement STARTS, as the reference's statement location is:
+        // a statement node's own position can be the token after it.
+        u32 line = _cfStmt == 0 ? (u32)0 : _cfStmt.stmtLine() != (u32)0 ? _cfStmt.stmtLine() : _cfStmt.line();
+        s.append(String.withU32(line));
+        return s;
+        }
+
+    // A call of a void runtime helper with these arguments.
+    void emitHelperVoid(String* name, Array* vals)
+        {
+        IRInsn* c = IRInsn.with(String.withCString("Call"));
+        c.add(IROperand.sym(runtimeHelper(name)));
+        for (u32 i = (u32)0; i < vals.count(); i = i + (u32)1)
+            c.add(IROperand.useVal((IRValue*)vals.get(i)));
+        c.add(IROperand.useVal(_mem));
+        IRValue* nm = new IRValue(String.withCString("Mem"));
+        c.setMemRes(nm);
+        c.setCc(String.withCString("CallConv::Standard"));
+        _blk.add(c);
+        _mem = nm;
         }
     void setClosedWorld(bool b)
         {
@@ -5154,9 +5223,12 @@ class ClassInfo
                 }
             // The read half of `obj.n op= x` reaches the ivar through the
             // receiver its store formed.
-            IRValue* recv = (n == _cmpLhs && _cmpAddr != 0) ? takeCmpAddr() : lowerExpr(base);
+            bool cmpRead = n == _cmpLhs && _cmpAddr != 0;
+            IRValue* recv = cmpRead ? takeCmpAddr() : lowerExpr(base);
             if (_failed)
                 return (IRValue*)0;
+            if (!cmpRead)
+                emitFreedCheck(recv, base, n);      // -fcheck-freed (#2000)
             String* ft = (String*)ci.ivarType().get((Hashable*)n.name());
             return fieldAddr(recv, ((Number*)idx).asU32(), ivarFieldPtr(ft));
             }
@@ -5253,6 +5325,7 @@ class ClassInfo
                 IRValue* recv = lowerExpr(owner);
                 if (_failed)
                     return (IRValue*)0;
+                emitFreedCheck(recv, owner, base);      // -fcheck-freed (#2000)
                 return fieldAddr(recv, ((Number*)idx).asU32(), elemPtr);
                 }
             Node* st = structDeclFor(pointeeOf(bt));
@@ -6085,6 +6158,7 @@ class ClassInfo
                         IRValue* recv = lowerExpr(mbase);
                         if (_failed)
                             return (IRValue*)0;
+                        emitFreedCheck(recv, mbase, n);  // -fcheck-freed (#2000)
                         return fieldAddr(recv, ((Number*)midx).asU32(), eptr);
                         }
                     }
@@ -7222,6 +7296,8 @@ class ClassInfo
                 }
             if (_failed)
                 return (IRValue*)0;
+            if (ci != 0)
+                emitFreedCheck(baseAddr, base, lhs);    // -fcheck-freed (#2000)
             IRValue* mv = lowerExpr(n.kid((u32)1));
             if (_failed)
                 return (IRValue*)0;
@@ -11436,6 +11512,7 @@ class ClassInfo
         {
         if (n == 0 || _failed)
             return;
+        _cfStmt = n;                // -fcheck-freed's site for a retain or release
         // A statement BOUNDARY. Each full-expression statement releases its own
         // +1 temporaries at its end, so this list is normally empty here.
         // Anything still in it came from a boundary that does not flush — a
@@ -16020,6 +16097,7 @@ class ClassInfo
             IRValue* pv = lowerExpr(recv);
             if (_failed)
                 return (IRValue*)0;
+            emitFreedCheck(pv, recv, n);            // -fcheck-freed (#2000)
             Array* pargs = new Array();
             for (u32 i = (u32)1; i < n.kidCount(); i = i + (u32)1)
                 {
@@ -16111,6 +16189,7 @@ class ClassInfo
             recvVal = lowerExpr(recv);
             if (_failed)
                 return (IRValue*)0;
+            emitFreedCheck(recvVal, recv, n);       // -fcheck-freed (#2000)
             }
         else
             {
@@ -17008,6 +17087,33 @@ class ClassInfo
 
     void refOp(String* mnemonic, IRValue* p)
         {
+        // -fcheck-freed (#2000): a retain of a freed object traps; a release
+        // traps on one too, and otherwise names itself as the release the
+        // object it frees, if any, was freed by.
+        // Not in code the compiler wrote itself (no statement, or a `<…>`
+        // file): it has no site to name.
+        if (_checkFreed && _blk != 0 && _blk.term() == (IRInsn*)0 && _cfStmt != 0 && _cfStmt.file() != 0
+            && !isSynthesisedSite(_cfStmt) && !inParBlock())
+            {
+            IRValue* sv = stringAddr(stmtSite());
+            if (sv != 0)
+                {
+                Array* a = new Array();
+                a.add((Object*)p);
+                a.add((Object*)sv);
+                if (isName(mnemonic, "Release"))
+                    emitHelperVoid(String.withCString("_xtc_freed_site"), a);
+                else
+                    {
+                    IRValue* cv = stringAddr(String.withCString("object"));
+                    if (cv != 0)
+                        {
+                        a.add((Object*)cv);
+                        emitHelperVoid(String.withCString("_xtc_check_live"), a);
+                        }
+                    }
+                }
+            }
         IRInsn* i = IRInsn.with(mnemonic);
         IRValue* nextMem = new IRValue(String.withCString("Mem"));
         i.setMemRes(nextMem);
@@ -21448,6 +21554,7 @@ class ClassInfo
             _fnRetParts = splitReturns(m.op());
             }
         _fnThrows = m.hasFlag((u32)NF_THROWS);
+        _cfStmt = (Node*)0;     // -fcheck-freed: no statement of this function yet
         // The run of a par block's class is the block's kernel.
         if (cls.hasFlag((u32)NF_PARBLOCK) && !m.hasFlag((u32)NF_STATIC) && m.name().equals(String.withCString("run")))
             _fn.setParKernel((u8)PARK_BLOCK);
@@ -21786,6 +21893,7 @@ class ClassInfo
         _tryArcDepths = new Array();
         _usedHandlers = new Array();
         _fnThrows = false;
+        _cfStmt = (Node*)0;     // -fcheck-freed: no statement of this function yet
         _strongLocals = new NameList();
         _curClass = (ClassInfo*)0;
         _curMethodName = (String*)0;
@@ -21884,6 +21992,7 @@ class ClassInfo
             _fn.setConstantTime(true);
         dbgFunctionStart(body);
         _fnThrows = d.hasFlag((u32)NF_THROWS);
+        _cfStmt = (Node*)0;     // -fcheck-freed: no statement of this function yet
         if (isMultiReturn(d.op()))
             {
             _fnRetAgg = irReturnOf(d);
@@ -21957,6 +22066,10 @@ class ClassInfo
         // locked to the CPU's threads, which no setting can undo.
         if (_parLockCpu && isName(_fn.name(), "main") && symbolNamed(String.withCString("Par$lockCpu")) != (IRSymbol*)0)
             emitMethodCall(String.withCString("Par$lockCpu"), (IRValue*)0, new Array(), String.withCString("void"), false);
+        // -fcheck-freed (#2000): before anything else, the runtime keeps and
+        // marks what it frees, so every check finds a freed object.
+        if (_checkFreed && isName(_fn.name(), "main"))
+            emitHelperVoid(String.withCString("_xtc_freed_check_on"), new Array());
         if (_pureProgram && isName(_fn.name(), "main") && symbolNamed(String.withCString("Par$markPure")) != (IRSymbol*)0)
             emitMethodCall(String.withCString("Par$markPure"), (IRValue*)0, new Array(), String.withCString("void"), false);
         // Any program that uses par: main then has the runtime open the GPU in
