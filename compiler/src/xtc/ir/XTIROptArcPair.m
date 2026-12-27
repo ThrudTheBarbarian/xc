@@ -16,6 +16,7 @@
     NSMutableDictionary<NSNumber*, XTIRBlock*>* _phiBlock;
     XTIRBlock* _relBlock;
     XTIRModule* _mod;
+    XTIRFunction* _fn;
     }
 
 - (NSString*)passName
@@ -169,6 +170,20 @@ static BOOL apBlocks(XTIRModule* mod, XTIRInsn* n)
             [from addObject:@0];
             }
         }
+    // Every block the walk entered must be reached only from inside it (#2019):
+    // a release in a block with another way in also ends a reference the
+    // retain did not make, as at the join of `c ? t.f() : t`, where the else
+    // arm's retain meets the release of the local, which the then arm needs.
+    if (found)
+        for (XTIRBlock* p in _fn.blocks)
+            {
+            if (p == bb || [seen indexOfObjectIdenticalTo:p] != NSNotFound || !p.terminator)
+                continue;
+            for (XTIROperand* o in p.terminator.operands)
+                if (o.kind == XTIROperandKindBlock && o.blockRef &&
+                    [seen indexOfObjectIdenticalTo:o.blockRef] != NSNotFound)
+                    return nil;
+            }
     return found;
     }
 
@@ -179,6 +194,7 @@ static BOOL apBlocks(XTIRModule* mod, XTIRInsn* n)
     _mod = mod;
     for (XTIRFunction* fn in mod.functions)
         {
+        _fn = fn;
         _defs = [NSMutableDictionary dictionary];
         _phiBlock = [NSMutableDictionary dictionary];
         for (XTIRBlock* q in fn.blocks)

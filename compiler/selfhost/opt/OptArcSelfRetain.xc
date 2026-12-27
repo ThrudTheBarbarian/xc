@@ -264,6 +264,7 @@
         for (u32 f = (u32)0; f < m.funcs().count(); f = f + (u32)1)
             {
             IRFunc* fn = (IRFunc*)m.funcs().get(f);
+            _apFn = fn;
             // The definitions, once a function (a pair's removal takes out
             // only its own two instructions, which define no value but their
             // memory tokens).
@@ -523,6 +524,25 @@
                 from.add((Object*)Number.withU32((u32)0));
                 }
             }
+        // Every block the walk entered must be reached only from inside it
+        // (#2019): a release in a block with another way in also ends a
+        // reference the retain did not make, as at the join of `c ? t.f() : t`,
+        // where the else arm's retain meets the release of the local, which
+        // the then arm needs.
+        if (found != (IRInsn*)0)
+            for (u32 b = (u32)0; b < _apFn.blocks().count(); b = b + (u32)1)
+                {
+                IRBlock* p = (IRBlock*)_apFn.blocks().get(b);
+                IRInsn* pt = p.term();
+                if (p == bb || self.hasBlock(seen, p) || pt == (IRInsn*)0)
+                    continue;
+                for (u32 k = (u32)0; k < pt.ops().count(); k = k + (u32)1)
+                    {
+                    IROperand* o = (IROperand*)pt.ops().get(k);
+                    if (o.kind() == (u8)OPK_BLOCK && o.blk() != (IRBlock*)0 && self.hasBlock(seen, o.blk()))
+                        return (IRInsn*)0;
+                    }
+                }
         return found;
         }
     }

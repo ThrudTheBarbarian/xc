@@ -1,0 +1,7 @@
+c ? t.me() : t: 10 of 10 freed
+c ? t.other() : t: 20 of 20 freed
+c ? t.me() : nil: 10 of 10 freed
+c ? p.other() : p: 20 of 20 freed
+r = c ? t.other() : t: 20 of 20 freed
+the else arm taken: 10 of 10 freed
+inside an if: 15 of 15 freed

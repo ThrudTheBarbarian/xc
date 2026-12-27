@@ -2332,6 +2332,7 @@ class BeFact : Object
     Map* _apDefs;          // arcPairElide: a function's definitions, its phis' blocks,
     Map* _apPhiBlock;
     IRBlock* _apRelBlock;  // and the block of the release apFindRelease found
+    IRFunc* _apFn;         // the function arcPairElide is in
     u32 _sbSeq;            // selectBranch: its block names' counter
     bool _ppStayPut;       // ppOutlinePar: the loop is too small to outline at all
     Map* _dvVt;            // devirtualise's indexes for one run: vtables and functions by name,
