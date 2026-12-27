@@ -451,7 +451,7 @@ class UXRscLayout : Object
     void place(UXRscLayoutItem* it, Array<UXRscLayoutItem>* sibs, i32 pw, i32 ph)
         {
         i32 nearGap = (i32)0; // the gap the near edge took from a sibling (undone when hidden)
-        i32 xs[3];
+        i32 xs[4];
         self.axis(it, sibs, true, pw, &xs[0]);
         it.x = xs[0];
         it.w = xs[1];
@@ -461,17 +461,20 @@ class UXRscLayout : Object
             it.x = it.x - nearGap;
             it.w = (i32)0;
             }
-        i32 ys[3];
+        i32 ys[4];
         self.axis(it, sibs, false, ph, &ys[0]);
         it.y = ys[0];
         it.h = ys[1];
         if (it.hidden)
             {
-            it.y = it.y - ys[2];
+            // held only at its foot: its room is under it, and so is the gap it kept there (as one held at
+            // its top gives back the room and the gap above it)
+            it.y = ys[3] >= (i32)0 ? it.y + it.h + ys[3] : it.y - ys[2];
             it.h = (i32)0;
             }
         }
-    // out[0] position, out[1] size, out[2] the near edge's gap from a sibling.
+    // out[0] position, out[1] size, out[2] the near edge's gap from a sibling, out[3] the far edge's gap
+    // where only the far edge holds it (-1: something else does).
     void axis(UXRscLayoutItem* it, Array<UXRscLayoutItem>* sibs, bool horiz, i32 extent, i32* out)
         {
         u8* kNear = horiz ? (u8*)"left" : (u8*)"top";
@@ -493,6 +496,7 @@ class UXRscLayout : Object
         i32 f = (i32)0;
         i32 c = (i32)0;
         i32 nearGap = (i32)0;
+        i32 farGap = (i32)0;
         Object* gapV = UXRscLayout.rule(it, (u8*)"gap");
         // the near edge
         Object* v = UXRscLayout.rule(it, kNear);
@@ -543,8 +547,7 @@ class UXRscLayout : Object
             }
         else if (v != (Object*)0)
             {
-            i32 g = (i32)0;
-            hasF = self.edgeObject(it, sibs, kFar, v, &f, &g);
+            hasF = self.edgeObject(it, sibs, kFar, v, &f, &farGap);
             }
         v = UXRscLayout.rule(it, kBefore);
         if (v != (Object*)0)
@@ -557,7 +560,8 @@ class UXRscLayout : Object
                     self.fail(it, kBefore, (u8*)"and", String.withCString(kFar));
                     }
                 hasF = true;
-                f = self.against(it, s, beforeWhich, self.gapOf(it, gapV));
+                farGap = self.gapOf(it, gapV);
+                f = self.against(it, s, beforeWhich, farGap);
                 }
             }
         v = UXRscLayout.rule(it, kAlignFar);
@@ -715,6 +719,7 @@ class UXRscLayout : Object
         out[0] = pos;
         out[1] = size;
         out[2] = nearGap;
+        out[3] = hasF && !hasN && !hasC ? farGap : (i32)-1;
         }
     i32 clamp(UXRscLayoutItem* it, u8* kMin, u8* kMax, i32 size)
         {

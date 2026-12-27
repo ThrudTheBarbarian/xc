@@ -134,6 +134,15 @@ void main(void)
     run(r4);
     ck(at(r4, (u8*)"c", (i32)0, (i32)76, (i32)80, (i32)20), "shown again, it takes its place");
 
+    // a hidden view held only at its foot gives its room back, as one held at its top does
+    u8* foot = (u8*)"[ { \"id\": \"b\", \"left\": 0, \"bottom\": 20 }, { \"id\": \"a\", \"left\": 0, \"bottom\": { \"above\": \"b\" }, \"gap\": 8 } ]";
+    UXRscLayoutItem* rf = tree(foot, (i32)300, (i32)400);
+    run(rf);
+    ck(at(rf, (u8*)"a", (i32)0, (i32)316, (i32)80, (i32)28), "a view above a foot-held one stands above it with its gap");
+    find(rf, (u8*)"b").hidden = true;
+    run(rf);
+    ck(at(rf, (u8*)"a", (i32)0, (i32)344, (i32)80, (i32)28), "...and with that one hidden it moves down into its room");
+
     // sizes
     u8* sizes = (u8*)"[ { \"id\": \"f\", \"left\": 20, \"width\": \"fill\", \"top\": 0 }, { \"id\": \"q\", \"left\": 0, \"width\": { \"fraction\": 0.25 }, \"below\": \"f\" }, { \"id\": \"s\", \"rightOf\": \"q\", \"gap\": \"large\", \"width\": { \"same\": \"q\" }, \"below\": \"f\" }, { \"id\": \"r\", \"right\": 10, \"top\": 0 } ]";
     UXRscLayoutItem* r5 = tree(sizes, (i32)400, (i32)300);

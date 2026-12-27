@@ -3704,11 +3704,38 @@ static void iosChoiceAnswer(int chosen)
     if (gIosChoiceHook)
         gIosChoiceHook(chosen);
     }
+/* UIKit shows nothing, and says so only in the log, while another sheet is still coming or going: asked again
+ * until it stands (3 s at most, then the question is answered -1: one nobody can see must not stay open). */
+static int gIosChoiceGoing; /* sheets on their way out: one shown before they are gone goes with them */
+static void iosChoiceClose(UIAlertController* a)
+    {
+    gIosChoiceGoing++;
+    [a dismissViewControllerAnimated:NO completion:^{ gIosChoiceGoing--; }];
+    }
+static void iosChoicePresent(UIAlertController* a, int tries)
+    {
+    if (gIosChoice != a)
+        return; /* taken back meanwhile */
+    UIViewController* top = gWindow.rootViewController;
+    while (top.presentedViewController && !top.presentedViewController.isBeingDismissed)
+        top = top.presentedViewController;
+    bool stands = a.presentingViewController && !a.isBeingDismissed;
+    if (stands && tries < 60 && (gIosChoiceGoing <= 0 || tries < 20))
+        return; /* it stood already when looked at again */
+    if (!stands && !top.presentedViewController && (gIosChoiceGoing <= 0 || tries < 20))
+        [top presentViewController:a animated:NO completion:nil];
+    if (!a.presentingViewController && tries <= 0)
+        {
+        iosChoiceAnswer(-1);
+        return;
+        }
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 50 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{ iosChoicePresent(a, tries - 1); });
+    }
 int ux_ios_choice_show(int handle, int x, int y, int w, int h, const char* title, const char* text,
                        const char** titles, const int* flags, int n, const char* cancel)
     {
     if (gIosChoice)
-        [gIosChoice dismissViewControllerAnimated:NO completion:nil];
+        iosChoiceClose(gIosChoice);
     NSString* t = title && title[0] ? [NSString stringWithUTF8String:title] : nil;
     NSString* m = text && text[0] ? [NSString stringWithUTF8String:text] : nil;
     UIAlertController* a = [UIAlertController alertControllerWithTitle:t message:m preferredStyle:UIAlertControllerStyleActionSheet];
@@ -3733,23 +3760,34 @@ int ux_ios_choice_show(int handle, int x, int y, int w, int h, const char* title
     UIView* src = (handle > 0 && handle < UXIOS_MAXW && gWin[handle]) ? gWin[handle] : gWindow.rootViewController.view;
     a.popoverPresentationController.sourceView = src;
     a.popoverPresentationController.sourceRect = CGRectMake(x, y, w > 0 ? w : 1, h > 0 ? h : 1);
-    UIViewController* top = gWindow.rootViewController;
-    while (top.presentedViewController && !top.presentedViewController.isBeingDismissed)
-        top = top.presentedViewController;
     gIosChoice = a;
-    [top presentViewController:a animated:NO completion:nil];
+    iosChoicePresent(a, 60);
     return 1;
     }
 void ux_ios_choice_dismiss(void)
     {
     UIAlertController* a = gIosChoice;
     gIosChoice = nil;
-    if (a)
-        [a dismissViewControllerAnimated:NO completion:nil];
+    if (a && a.presentingViewController)
+        iosChoiceClose(a);
     }
 int ux_ios_choice_is_up(void) { return gIosChoice != nil ? 1 : 0; }
 /* For tests: what the sheet shows: "title|text|choice|choice!|...|(cancel)" ("!" destructive). */
 const char* ux_ios_test_choice_desc(void) { return gIosChoice ? gIosChoiceDesc : ""; }
+/* For tests: a tap on choice i (-1 Cancel): as UIKit does it, the sheet goes and then its handler runs. */
+void ux_ios_test_choice_tap(int i)
+    {
+    if (gIosChoice)
+        [gIosChoice dismissViewControllerAnimated:YES completion:^{ iosChoiceAnswer(i); }];
+    }
+/* For tests: whether a sheet of choices really stands on the screen (not only that we believe so). */
+int ux_ios_test_choice_seen(void)
+    {
+    UIViewController* top = gWindow.rootViewController;
+    while (top.presentedViewController && !top.presentedViewController.isBeingDismissed)
+        top = top.presentedViewController;
+    return [top isKindOfClass:[UIAlertController class]] && top.view.window != nil ? 1 : 0;
+    }
 
 // ── GL: OpenGL ES 3, rendered offscreen, painted in the window's own 2-D pass ────────────────
 // The one-surface model AppKit, Win32 and Android use.  Each GL view gets an EAGLContext (ES 3) and
