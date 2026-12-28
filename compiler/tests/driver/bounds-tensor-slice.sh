@@ -48,7 +48,10 @@ for case in "x:dimension 1:slice 1..4, but the dimension holds 3 elements" \
     "$W/s" $args < /dev/null > "$W/o.out" 2>&1; rc=$?
     [ $rc = 134 ] || { echo "FAIL bounds-tensor-slice: '$args' exits $rc, not 134"; fail=1; continue; }
     grep -q "s.xc:17:.*$dim" "$W/o.out" || { echo "FAIL bounds-tensor-slice: '$args' does not report s.xc:17 $dim"; head -4 "$W/o.out"; fail=1; }
-    grep -qF "$what" "$W/o.out" || { echo "FAIL bounds-tensor-slice: '$args' does not say '$what'"; head -4 "$W/o.out"; fail=1; }
+    # The index report's wording is the reporter's: rt-checked's on arm64
+    # macOS ("but it holds"), Checked.xc's elsewhere ("but the array holds").
+    grep -qF "$what" "$W/o.out" || grep -qF "${what/but it holds/but the array holds}" "$W/o.out" \
+        || { echo "FAIL bounds-tensor-slice: '$args' does not say '$what'"; head -4 "$W/o.out"; fail=1; }
 done
 # Without the flag: no checks in the program.
 "$XC" -q -O2 -H . -S -o "$W/n.s" "$W/s.xc" > /dev/null 2>&1 || { echo "FAIL bounds-tensor-slice: the plain build does not build"; fail=1; }
