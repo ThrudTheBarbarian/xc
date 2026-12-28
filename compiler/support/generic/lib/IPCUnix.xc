@@ -273,45 +273,98 @@ class IPCUnixPeer
 // One message to or from a socket.
 class IPCUnixWire
     {
-    // Writes one message; false when the connection has gone.
-    static bool put(Socket* s, Mutex* lock, u16 kind, u64 id, u32 method, Data* payload)
+    // Writes one message, its SharedBuffers as sealed memfds beside it
+    // (SharedBuffer._takeFd; each sender's buffer is emptied). 0 when it
+    // went, 1 when the connection has gone, 2 when there are more buffers
+    // than a message carries, 3 when no memfd could be made for one: nothing
+    // is sent then.
+    static i32 put(Socket* s, Mutex* lock, u16 kind, u64 id, u32 method, Data* payload)
         {
         IPCMessage* m = IPCMessage.make(kind, id, method, payload);
+        Array* bs = IPCPayload.of(payload);
+        u32 nb = bs == (Array*)0 ? (u32)0 : bs.count();
+        if (nb > IPCMessage.maxDescriptors())
+            return (i32)2;
+        i32 fds[64];                    // IPCMessage.maxDescriptors()
+        for (u32 i = (u32)0; i < nb; i++)
+            {
+            fds[i] = ((SharedBuffer*)bs.get(i))._takeFd();
+            if (fds[i] < (i32)0)
+                {
+                for (u32 j = (u32)0; j < i; j++)
+                    _socket_closeFd((i64)fds[j]);
+                return (i32)3;
+                }
+            }
+        m.descriptors = nb;
         Data* framed = m.encode();      // a secret payload's frame is secret storage too
         lock.lock();
-        bool ok = s.write(framed.bytes(), framed.length());
+        bool ok = nb == (u32)0 ? s.write(framed.bytes(), framed.length())
+                               : s.writeWithFds(framed.bytes(), framed.length(), &fds[0], nb);
         lock.unlock();
-        return ok;
+        for (u32 i = (u32)0; i < nb; i++)
+            _socket_closeFd((i64)fds[i]);   // the peer has its own copies
+        return ok ? (i32)0 : (i32)1;
+        }
+
+    // Why put returned 2 or 3.
+    static IPCError* _cannotSend(i32 rc)
+        {
+        return IPCError.withC(IPCError.tooLarge(), rc == (i32)3
+            ? "IPC: a SharedBuffer could not be sent: no memfd could be made"
+            : "IPC: a message carries at most 64 SharedBuffers on Linux, each in a memfd");
+        }
+
+    // The descriptors that came with a message, as read-only SharedBuffers;
+    // null with `why` when one is not sealed against change (all closed).
+    static Array* _regions(i32* fds, u32 n, IPCError** why)
+        {
+        Array* out = new Array();
+        for (u32 i = (u32)0; i < n; i++)
+            {
+            SharedBuffer* b = SharedBuffer._fromFd(fds[i]);
+            if (b == (SharedBuffer*)0)
+                {
+                for (u32 j = i + (u32)1; j < n; j++)
+                    _socket_closeFd((i64)fds[j]);
+                why[0] = IPCError.withC(IPCError.decodeFailed(), "IPC: a SharedBuffer that is not sealed against change");
+                return (Array*)0;
+                }
+            out.add((Object*)b);
+            }
+        return out;
         }
 
     // The next message, waiting as long as it takes. Null when the
     // connection has closed (`why` null) or what came is not a message
     // (`why` says so, and the connection is closed). A message over the
     // limit is read and dropped: it comes back without its payload, `why`
-    // saying it was too large, and the connection carries on.
-    //
-    // With `credited` (Linux, after passCredentials) s.sender() then says
-    // who wrote the message, as the kernel recorded it.
-    static IPCMessage* take(Socket* s, CoderLimits* limits, IPCError** why, bool credited)
+    // saying it was too large, and the connection carries on. After the
+    // read, s.sender() says who wrote it, where the kernel recorded that.
+    static IPCMessage* take(Socket* s, CoderLimits* limits, IPCError** why)
         {
         why[0] = (IPCError*)0;
         u8 h[28];
         u32 have = (u32)0;
-        if (credited)
-            {
-            if (!s.waitReadable((i32)-1))
-                return (IPCMessage*)0;
-            i32 got = s.readCredited(&h[0], IPCMessage.headerBytes());
-            if (got <= (i32)0)
-                return (IPCMessage*)0;
-            have = (u32)got;
-            }
+        // readCredited is the read: the descriptors of the message's
+        // SharedBuffers come with the first bytes (and, after
+        // passCredentials, who wrote them).
+        if (!s.waitReadable((i32)-1))
+            return (IPCMessage*)0;
+        i32 got = s.readCredited(&h[0], IPCMessage.headerBytes());
+        if (got <= (i32)0)
+            return (IPCMessage*)0;
+        have = (u32)got;
         if (have < IPCMessage.headerBytes() && !s.readExact(&h[have], IPCMessage.headerBytes() - have, (i32)-1))
             return (IPCMessage*)0;
         u64 n = IPCMessage._get(&h[0], (u32)20, (u32)4);
         u32 cap = limits != (CoderLimits*)0 ? limits.maxBytes : (u32)16777216;
+        i32 fds[64];                    // IPCMessage.maxDescriptors()
+        u32 nf = s.takeFds(&fds[0], IPCMessage.maxDescriptors());
         if (n > (u64)$10000000 || h[0] != (u8)'x' || h[1] != (u8)'I' || h[2] != (u8)'P' || h[3] != (u8)'C')
             {
+            for (u32 i = (u32)0; i < nf; i++)
+                _socket_closeFd((i64)fds[i]);
             why[0] = IPCError.withC(IPCError.decodeFailed(), "IPC: not an IPC message, or one past any limit");
             s.close();
             return (IPCMessage*)0;
@@ -319,6 +372,8 @@ class IPCUnixWire
         // The archive and the header: what a message within the limit needs.
         if (n > (u64)cap + (u64)65536)
             {
+            for (u32 i = (u32)0; i < nf; i++)
+                _socket_closeFd((i64)fds[i]);
             u8 junk[4096];
             u64 left = n;
             while (left > (u64)0)
@@ -338,14 +393,33 @@ class IPCUnixWire
         for (u32 i = (u32)0; i < IPCMessage.headerBytes(); i++)
             b[i] = h[i];
         if (n > (u64)0 && !s.readExact(b + IPCMessage.headerBytes(), (u32)n, (i32)-1))
+            {
+            for (u32 i = (u32)0; i < nf; i++)
+                _socket_closeFd((i64)fds[i]);
             return (IPCMessage*)0;
-        IPCMessage* m = IPCMessage.decode(b, (u64)len, (u32)0, why);
+            }
+        IPCMessage* m = IPCMessage.decode(b, (u64)len, nf, why);
         // decode copied a secret payload into secret storage; these bytes
         // are this transport's own.
         if (IPCMessage.holdsSecret(b + IPCMessage.headerBytes(), (u32)n))
             Memory.wipe((pointer)b, (u64)len);
         if (m == (IPCMessage*)0)
+            {
+            for (u32 i = (u32)0; i < nf; i++)
+                _socket_closeFd((i64)fds[i]);
             s.close();
+            return m;
+            }
+        if (nf > (u32)0)
+            {
+            Array* regions = IPCUnixWire._regions(&fds[0], nf, why);
+            if (regions == (Array*)0)
+                {
+                s.close();
+                return (IPCMessage*)0;
+                }
+            m.payload = (Data*)IPCPayload.with(m.payload, regions);
+            }
         return m;
         }
     }
@@ -480,11 +554,13 @@ class IPCUnixTransport : IPCTransport
             _waits.add((Object*)w);
             c._lock.unlock();
             }
-        if (!IPCUnixWire.put(_sock, _wl, kind, id, p.method, payload))
+        i32 rc = IPCUnixWire.put(_sock, _wl, kind, id, p.method, payload);
+        if (rc != (i32)0)
             {
             if (w != (IPCUnixWait*)0)
                 _drop(w);
-            c._replied(p, (Data*)0, (Error*)IPCError.withC(IPCError.interrupted(), "IPC: the worker went away"));
+            c._replied(p, (Data*)0, (Error*)(rc >= (i32)2 ? IPCUnixWire._cannotSend(rc)
+                                                         : IPCError.withC(IPCError.interrupted(), "IPC: the worker went away")));
             }
         }
 
@@ -551,7 +627,7 @@ class IPCUnixTransport : IPCTransport
         while (true)
             {
             IPCError* why = (IPCError*)0;
-            IPCMessage* m = IPCUnixWire.take(s, _owner._limits, &why, first);
+            IPCMessage* m = IPCUnixWire.take(s, _owner._limits, &why);
             if (m == (IPCMessage*)0)
                 break;
             if (first)
@@ -1123,7 +1199,7 @@ class IPCUnixClient
         while (true)
             {
             IPCError* bad = (IPCError*)0;
-            IPCMessage* m = IPCUnixWire.take(sock, svc.limits, &bad, false);
+            IPCMessage* m = IPCUnixWire.take(sock, svc.limits, &bad);
             if (m == (IPCMessage*)0)
                 break;
             if (bad != (IPCError*)0)
@@ -1165,7 +1241,11 @@ class IPCUnixClient
             if (e != (Error*)0)
                 IPCUnixWire.put(s, lock, IPCMessage.error(), id, (u32)0, Coder.archive((Object*)IPCError.from(e), (u8)0));
             else
-                IPCUnixWire.put(s, lock, IPCMessage.reply(), id, (u32)0, d);
+                {
+                i32 rc = IPCUnixWire.put(s, lock, IPCMessage.reply(), id, (u32)0, d);
+                if (rc >= (i32)2)
+                    IPCUnixWire.put(s, lock, IPCMessage.error(), id, (u32)0, Coder.archive((Object*)IPCUnixWire._cannotSend(rc), (u8)0));
+                }
         };
         u32 method = m.method;
         Data* payload = IPCPayload.limited(m.payload, svc.limits);

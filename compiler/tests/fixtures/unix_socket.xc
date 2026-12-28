@@ -99,10 +99,10 @@ i32 main(void)
             close(got[0]);
             }
 
-        i32 many[17];
-        for (i32 i = 0; i < 17; i++)
+        i32 many[65];
+        for (i32 i = 0; i < 65; i++)
             many[i] = (i32)0;
-        Stdio.printf("17 descriptors: %d\n", (i32)(c.writeWithFds(&one, (u32)1, &many[0], (u32)17) ? 1 : 0));
+        Stdio.printf("65 descriptors: %d\n", (i32)(c.writeWithFds(&one, (u32)1, &many[0], (u32)65) ? 1 : 0));
 
         listenAgain(path);
         c.close();

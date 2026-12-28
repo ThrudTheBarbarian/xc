@@ -8,12 +8,16 @@
 //     linux-client install <name> <worker> [args]   (systemd: tests/ipc/linux.sh L13)
 //     linux-client uninstall <name>          linux-client status <name>
 //     linux-client pid <name>                linux-client restarted <name>
+//     linux-client shm <name>
 #import "Foundation.xc"
 #import "IPC.xc"
 #import "calc.xc"
 
 i32 getpid(void);
 u32 geteuid(void);
+// As ParVulkan.xc declares it: one signature for the C symbol, and the
+// fifth argument is unused without MREMAP_FIXED.
+pointer mremap(pointer old, u64 oldSize, u64 newSize, i32 flags, pointer to);
 
 string msg(Error* e)
     {
@@ -197,6 +201,47 @@ i32 main(void)
         auto r2 = c.addWait((i32)3, (i32)4, (u32)0);
         auto p2 = c.pidWait((u32)0);
         Stdio.printf("after: add %ld (%s), new process %s\n", r2.sum, msg(r2.error), p1.pid != p2.pid ? "yes" : "no");
+        return (i32)0;
+        }
+    if (mode.equals(String.withCString("shm")))
+        {
+        auto c = Calc.connect(name, nil);
+        // a large buffer to the worker; the sender's is empty after
+        u64 n = (u64)64 * (u64)1048576;
+        SharedBuffer* b = SharedBuffer.withLength(n);
+        u64 want = (u64)0;
+        for (u64 i = (u64)0; i < n; i++)
+            {
+            b.bytes()[i] = (u8)(i % (u64)251);
+            want = want + (u64)(i % (u64)251);
+            }
+        auto r1 = c.digestWait(b, (u32)0);
+        Stdio.printf("shm: sum %s, %lu bytes, read-only in the worker: %s (%s); sender's now %lu bytes\n",
+                     r1.sum == want ? "right" : "WRONG", r1.len, r1.readOnly ? "yes" : "no", msg(r1.error), b.length());
+        // a sender that kept a writable alias of the region before sending
+        // it (mremap with an old size of 0 maps the same pages again), and
+        // writes through it after: the worker's copy does not change
+        u64 m = (u64)1048576;
+        SharedBuffer* h = SharedBuffer.withLength(m);
+        h.bytes()[0] = (u8)1;
+        h.bytes()[m - (u64)1] = (u8)1;
+        pointer al = mremap((pointer)h.bytes(), (u64)0, m, (i32)1, (pointer)0);   // MREMAP_MAYMOVE
+        bool made = (i64)al != (i64)0 - (i64)1;
+        auto r2 = c.keepWait(h, (u32)0);
+        if (made)
+            {
+            u8* a = (u8*)al;
+            a[0] = (u8)2;
+            a[m - (u64)1] = (u8)2;
+            }
+        auto p1 = c.peekWait((u64)0, (u32)0);
+        auto p2 = c.peekWait(m - (u64)1, (u32)0);
+        Stdio.printf("shm: alias %s; kept %lu bytes; after the sender wrote through it the worker sees %u and %u\n",
+                     made ? "made" : "refused", r2.len, p1.v, p2.v);
+        // a buffer in the reply
+        auto r3 = c.makeWait((u64)300000, (u8)5, (u32)0);
+        Stdio.printf("shm: reply buffer %lu bytes, ends %u %u, read-only %s (%s)\n", r3.b.length(),
+                     (u32)r3.b.bytes()[0], (u32)r3.b.bytes()[r3.b.length() - (u64)1], r3.b.isReadOnly() ? "yes" : "no", msg(r3.error));
         return (i32)0;
         }
     Stdio.printf("unknown case\n");

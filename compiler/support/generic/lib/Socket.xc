@@ -196,7 +196,10 @@ struct _SocketMsg { pointer name; u32 namelen; u32 _pad0; _SocketIov* iov; i32 i
 i32 getpeereid(i32 fd, u32* uid, u32* gid);
 #endif
 // At most this many descriptors go with one message.
-#define _SOCKET_MAX_FDS 16
+#define _SOCKET_MAX_FDS 64
+// A control buffer for that many: the descriptors, and on Linux the kernel's
+// record of who wrote the bytes (SCM_CREDENTIALS, SCM_PIDFD) beside them.
+#define _SOCKET_CMSG_BUF (_SOCKET_CMSG_HDR + 4 * _SOCKET_MAX_FDS + 64)
 i64 sendmsg(i32 fd, _SocketMsg* msg, i32 flags);
 i64 recvmsg(i32 fd, _SocketMsg* msg, i32 flags);
 i32 chmod(u8* path, u32 mode);
@@ -314,6 +317,8 @@ class Socket
     bool _open;
     bool _unix;     // a Unix-domain listener: what it accepts is close-on-exec
     SocketPeer* _sender;    // who wrote what readCredited last read
+    i32* _rx;               // descriptors that came with what readCredited read, for takeFds
+    u32 _rxCount;
 
     void init(void)
         {
@@ -755,8 +760,8 @@ class Socket
             return false;
         if (nfds == (u32)0)
             return write(p, n);
-        u8 cbuf[80];
-        for (u32 i = (u32)0; i < (u32)80; i = i + (u32)1)
+        u8 cbuf[_SOCKET_CMSG_BUF];
+        for (u32 i = (u32)0; i < (u32)_SOCKET_CMSG_BUF; i = i + (u32)1)
             cbuf[i] = (u8)0;
         u32 clen = (u32)_SOCKET_CMSG_HDR + (u32)4 * nfds;
         u32 cspace = (clen + (u32)(_SOCKET_CMSG_ALIGN - 1)) & ~(u32)(_SOCKET_CMSG_ALIGN - 1);
@@ -809,14 +814,14 @@ class Socket
             return (i32)-1;
         if (cap == (u32)0 || !waitReadable((i32)0))
             return (i32)0;
-        u8 cbuf[80];
-        for (u32 i = (u32)0; i < (u32)80; i = i + (u32)1)
+        u8 cbuf[_SOCKET_CMSG_BUF];
+        for (u32 i = (u32)0; i < (u32)_SOCKET_CMSG_BUF; i = i + (u32)1)
             cbuf[i] = (u8)0;
         _SocketIov iov;
         iov.base = p;
         iov.len = (u64)cap;
         _SocketMsg m;
-        Socket._clearMsg(&m, &iov, &cbuf[0], (u32)80);
+        Socket._clearMsg(&m, &iov, &cbuf[0], (u32)_SOCKET_CMSG_BUF);
 #if _SOCKET_UNIX_LINUX
         i64 got = recvmsg((i32)_fd, &m, (i32)0x40000000);                   // MSG_CMSG_CLOEXEC
 #else
@@ -892,7 +897,9 @@ class Socket
         }
 
     // As read, also noting who wrote the first of these bytes, as the kernel
-    // recorded it (Linux, after passCredentials): sender() says.
+    // recorded it (Linux, after passCredentials): sender() says. The
+    // descriptors that came with the bytes are kept for takeFds; more than
+    // fit in one message's worth closes the connection.
     i32 readCredited(u8* p, u32 cap)
         {
         _sender = (SocketPeer*)0;
@@ -903,14 +910,14 @@ class Socket
             return (i32)-1;
         if (cap == (u32)0 || !waitReadable((i32)0))
             return (i32)0;
-        u8 cbuf[80];
-        for (u32 i = (u32)0; i < (u32)80; i = i + (u32)1)
+        u8 cbuf[_SOCKET_CMSG_BUF];
+        for (u32 i = (u32)0; i < (u32)_SOCKET_CMSG_BUF; i = i + (u32)1)
             cbuf[i] = (u8)0;
         _SocketIov iov;
         iov.base = p;
         iov.len = (u64)cap;
         _SocketMsg m;
-        Socket._clearMsg(&m, &iov, &cbuf[0], (u32)80);
+        Socket._clearMsg(&m, &iov, &cbuf[0], (u32)_SOCKET_CMSG_BUF);
         i64 got = recvmsg((i32)_fd, &m, (i32)0x40000000);                   // MSG_CMSG_CLOEXEC
         if (got <= (i64)0)
             {
@@ -943,12 +950,34 @@ class Socket
                 }
             else if (level == (i32)1 && type == (i32)4 && len >= (u32)20)     // SCM_PIDFD
                 pfd = cv[0];
-            else if (level == (i32)1 && type == (i32)1)                       // SCM_RIGHTS, not asked for
+            else if (level == (i32)1 && type == (i32)1)                       // SCM_RIGHTS: kept for takeFds
                 {
+                if (_rx == (i32*)0)
+                    _rx = new i32[_SOCKET_MAX_FDS];
                 for (u32 j = (u32)0; j < (len - (u32)16) / (u32)4; j = j + (u32)1)
-                    _socket_closeFd((i64)cv[j]);
+                    {
+                    if (_rxCount < (u32)_SOCKET_MAX_FDS)
+                        {
+                        _rx[_rxCount] = cv[j];
+                        _rxCount = _rxCount + (u32)1;
+                        }
+                    else
+                        _socket_closeFd((i64)cv[j]);
+                    }
                 }
             off = off + ((len + (u32)7) & ~(u32)7);
+            }
+        if ((m.flags & (i32)_SOCKET_MSG_CTRUNC) != (i32)0)
+            {
+            // More came with the bytes than fit: what the kernel dropped is
+            // gone, and what it kept cannot be trusted to be all of it.
+            for (u32 i = (u32)0; i < _rxCount; i = i + (u32)1)
+                _socket_closeFd((i64)_rx[i]);
+            _rxCount = (u32)0;
+            if (pfd >= (i32)0)
+                _socket_closeFd((i64)pfd);
+            close();
+            return (i32)-1;
             }
         if (who != (SocketPeer*)0)
             who._pidfd = pfd;
@@ -957,6 +986,29 @@ class Socket
         _sender = who;
         return (i32)got;
 #endif
+        }
+
+    // The descriptors that came with what readCredited has read since the
+    // last takeFds, at most max of them into out (any beyond max are
+    // closed); how many. They are this process's own, close-on-exec: close
+    // them when done. Any not taken are closed with the socket.
+    u32 takeFds(i32* out, u32 max)
+        {
+        u32 n = (u32)0;
+        for (u32 i = (u32)0; i < _rxCount; i = i + (u32)1)
+            {
+            if (n < max)
+                {
+                out[n] = _rx[i];
+                n = n + (u32)1;
+                }
+#if _SOCKET_UNIX
+            else
+                _socket_closeFd((i64)_rx[i]);
+#endif
+            }
+        _rxCount = (u32)0;
+        return n;
         }
 
     // Who wrote what readCredited last read: their process, user and group,
@@ -1242,6 +1294,11 @@ class Socket
 
     void close(void)
         {
+#if _SOCKET_UNIX
+        for (u32 i = (u32)0; i < _rxCount; i = i + (u32)1)
+            _socket_closeFd((i64)_rx[i]);
+        _rxCount = (u32)0;
+#endif
 #if !_SOCKET_NO_TCP
         if (_open)
             _socket_closeFd(_fd);
@@ -1253,5 +1310,10 @@ class Socket
     void dealloc(void)
         {
         close();
+#if _SOCKET_UNIX
+        if (_rx != (i32*)0)
+            delete _rx;
+        _rx = (i32*)0;
+#endif
         }
     }

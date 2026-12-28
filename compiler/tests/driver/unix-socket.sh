@@ -3,7 +3,8 @@
 # Socket.peer() names the client's process and user, a descriptor the client
 # sends (an open file) is read through on the server's side, and on Linux
 # the peer's pidfd is the client's process: it becomes readable when the
-# client exits. The host only (Linux or macOS).
+# client exits. On Linux a readCredited with three descriptors beside the
+# byte gives who wrote them as well. The host only (Linux or macOS).
 set -u
 XC_PLAT=${XC_PLAT:-$( [ "$(uname -s)" = Darwin ] && echo osx || echo linux )}
 cd "$(dirname "$0")/../.." || exit 1
@@ -51,6 +52,23 @@ i32 main(void)
             Stdio.printf("file says: %s", &t[0]);
             close(fds[0]);
             }
+#if OS_linux
+        // After passCredentials, readCredited brings the kernel's record of
+        // who wrote the bytes beside the descriptors that came with them.
+        a.passCredentials();
+        a.writeString(String.withCString("go"));
+        a.waitReadable((i32)10000);
+        u8 mb[8];
+        i32 mn = a.readCredited(&mb[0], (u32)8);
+        i32 mf[4];
+        u32 mcount = a.takeFds(&mf[0], (u32)4);
+        SocketPeer* w = a.sender();
+        Stdio.printf("credited: %d byte(s), %d descriptor(s), %s, same user %d\n", mn, (i32)mcount,
+                      w != nil && w.pid() == p.pid() ? "from the client" : "from elsewhere",
+                      (i32)(w != nil && w.uid() == geteuid() ? 1 : 0));
+        for (u32 i = (u32)0; i < mcount; i++)
+            close(mf[i]);
+#endif
         a.writeString(String.withCString("bye"));
 #if OS_macos
         Stdio.printf("pidfd: %d\n", p.pidfd());
@@ -94,6 +112,18 @@ i32 main(void)
         u8 one = (u8)'x';
         c.writeWithFds(&one, (u32)1, &f, (u32)1);
         close(f);
+#if OS_linux
+        c.waitReadable((i32)10000);
+        u8 g[8];
+        c.read(&g[0], (u32)7);                  // the server's "go"
+        i32 gf[3];
+        for (i32 i = 0; i < 3; i++)
+            gf[i] = open(Process.argument((u32)2).cString(), (i32)0);
+        u8 two = (u8)'y';
+        c.writeWithFds(&two, (u32)1, &gf[0], (u32)3);
+        for (i32 i = 0; i < 3; i++)
+            close(gf[i]);
+#endif
         c.waitReadable((i32)10000);
         u8 b[8];
         i32 n = c.read(&b[0], (u32)7);
@@ -124,12 +154,21 @@ for c in bin/$XC_PLAT/xcc bin/$XC_PLAT/xcc-xc; do
         "$W/client" "$sock" "$W/file.txt" > "$W/co" 2>&1; crc=$?
         wait $sp; src=$?
         cpid=$(sed -n 's/^client pid //p' "$W/co")
-        if [ "$XC_PLAT" = linux ]; then pidline="pidfd: the client's exit seen 1"; else pidline="pidfd: -1"; fi
+        if [ "$XC_PLAT" = linux ]; then
+            pidline="pidfd: the client's exit seen 1"
+            # a readCredited brings the writer's credentials and pidfd with the
+            # three descriptors sent beside the byte
+            credited="credited: 1 byte(s), 3 descriptor(s), from the client, same user 1
+"
+        else
+            pidline="pidfd: -1"
+            credited=""
+        fi
         want="listening
 peer pid $cpid same user 1
 got 1 byte(s), 1 descriptor(s)
 file says: a line from a file the client opened
-$pidline"
+${credited}$pidline"
         if [ $crc = 0 ] && [ $src = 0 ] && [ -n "$cpid" ] && [ "$(cat "$W/so")" = "$want" ] && grep -qx "client heard: bye" "$W/co"; then
             echo "PASS $n $host-O$O"
         else

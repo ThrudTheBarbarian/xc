@@ -22,6 +22,9 @@
 #       installed, the first call starts the worker (the recorded SHA-256 is
 #       the client's default requirement), a crash and the next call reaches
 #       a new worker, exitWhenIdle and a new start, uninstall
+#   L14 SharedBuffer: a large buffer arrives whole and read-only, the sender's
+#       is empty after the send; a sender that kept a writable alias cannot
+#       change what the worker sees; a buffer in the reply
 #
 # XC names the compiler (default bin/linux/xcc). XC_IPC_PREBUILT names a
 # directory holding worker and linux-client built elsewhere, for a host
@@ -128,6 +131,11 @@ expect L11 "caller: the worker sees this process: yes, this user: yes (none)" "$
 gone=no
 for i in $(seq 1 120); do kill -0 "$wpid" 2>/dev/null || { gone=yes; break; }; sleep 0.25; done
 if [ $gone = yes ]; then echo "L11 ok"; wpid=""; else echo "L11 FAILED: the idle worker still runs 30 s after its client left"; fail=1; fi
+
+startworker
+expect L14 "shm: sum right, 67108864 bytes, read-only in the worker: yes (none); sender's now 0 bytes
+shm: alias made; kept 1048576 bytes; after the sender wrote through it the worker sees 1 and 1
+shm: reply buffer 300000 bytes, ends 5 5, read-only yes (none)" "$(run 60 shm "$name")"
 
 if command -v systemd-socket-activate > /dev/null 2>&1; then
     stopworker

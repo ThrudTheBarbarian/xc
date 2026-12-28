@@ -40,6 +40,12 @@
 // maximum protection does not close that, an alias made first still writes).
 // The snapshot costs a few microseconds whatever the size; pages are copied
 // only if the sender writes to them later.
+//
+// On Linux a buffer is a memfd from the start. Sending seals it against
+// shrinking, growing and writing (or seals a copy, when the sender kept a
+// writable mapping that stops the seal) and passes the descriptor; the
+// receiver maps it read-only only if those seals are on it, so nothing can
+// change what it checked, and no copy is made.
 
 #import "Foundation.xc"
 #import "Coder.xc"
@@ -60,6 +66,22 @@ pointer mmap(pointer addr, u64 len, i32 prot, i32 flags, i32 fd, i64 off);
 i32 munmap(pointer addr, u64 len);
 i32 mprotect(pointer addr, u64 len, i32 prot);
 i32 getpagesize(void);
+#if OS_linux && !OS_android
+#define _SHB_MEMFD 1
+// memfd_create by number (319 on x86-64, 279 on arm64): not every C library
+// a program links has the function.
+i64 syscall(i64 number, ...);   // variadic, as C declares it
+i32 fcntl(i32 fd, i32 cmd, ...);
+i32 ftruncate(i32 fd, i64 length);
+i64 lseek(i32 fd, i64 offset, i32 whence);
+i32 close(i32 fd);
+#if ARCH_x86_64
+#define _SHB_SYS_MEMFD 319
+#else
+#define _SHB_SYS_MEMFD 279
+#endif
+#define _SHB_SEALS 14               // F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_WRITE
+#endif
 #endif
 pointer memcpy(pointer dst, pointer src, u64 n);
 
@@ -113,6 +135,7 @@ class SharedBuffer <SecureCodable>
     u64 _length;     // the bytes the program asked for
     u64 _size;       // the region's size, whole pages
     bool _readOnly;  // a received buffer
+    i32 _fd1;        // Linux: the memfd behind the region, + 1 (0: none)
 
     // A writable buffer of `n` bytes, zero-filled; empty when the system
     // has no memory for it.
@@ -122,6 +145,22 @@ class SharedBuffer <SecureCodable>
         if (n == (u64)0)
             return b;
         u64 size = SharedBuffer._pages(n);
+#if _SHB_MEMFD
+        i32 fd = SharedBuffer._memfd(size);
+        if (fd >= (i32)0)
+            {
+            pointer m = mmap((pointer)0, size, (i32)3, (i32)1, fd, (i64)0);   // PROT_READ|PROT_WRITE, MAP_SHARED
+            if ((i64)m != (i64)0 - (i64)1)
+                {
+                b._bytes = (u8*)m;
+                b._length = n;
+                b._size = size;
+                b._fd1 = fd + (i32)1;
+                return b;
+                }
+            close(fd);
+            }
+#endif
         u8* p = SharedBuffer._map(size);
         if (p == (u8*)0)
             return b;
@@ -174,6 +213,11 @@ class SharedBuffer <SecureCodable>
         if (_bytes != (u8*)0)
             SharedBuffer._unmap(_bytes, _size);
         _bytes = (u8*)0;
+#if _SHB_MEMFD
+        if (_fd1 > (i32)0)
+            close(_fd1 - (i32)1);
+        _fd1 = (i32)0;
+#endif
         }
 
     // ── Sending ─────────────────────────────────────────────────────────────
@@ -215,6 +259,8 @@ class SharedBuffer <SecureCodable>
         _size = r._size;
         _length = len;
         _readOnly = true;
+        _fd1 = r._fd1;
+        r._fd1 = (i32)0;
         r._bytes = (u8*)0;
         r._size = (u64)0;
         r._length = (u64)0;
@@ -229,6 +275,8 @@ class SharedBuffer <SecureCodable>
         r._size = _size;
         r._length = _length;
         r._readOnly = true;
+        r._fd1 = _fd1;
+        _fd1 = (i32)0;
         if (r._bytes != (u8*)0)
             SharedBuffer._protectRead(r._bytes, r._size);
         _bytes = (u8*)0;            // the region is r's now: not unmapped
@@ -245,7 +293,129 @@ class SharedBuffer <SecureCodable>
         _bytes = (u8*)0;
         _length = (u64)0;
         _size = (u64)0;
+#if _SHB_MEMFD
+        if (_fd1 > (i32)0)
+            close(_fd1 - (i32)1);
+        _fd1 = (i32)0;
+#endif
         }
+
+#if _SHB_MEMFD
+    // A memfd of `size` bytes that can be sealed, close-on-exec; -1 when
+    // the system has none.
+    static i32 _memfd(u64 size)
+        {
+        i32 fd = (i32)syscall((i64)_SHB_SYS_MEMFD, (pointer)"xc-shared", (i64)3);   // MFD_CLOEXEC | MFD_ALLOW_SEALING
+        if (fd < (i32)0)
+            return (i32)-1;
+        if (ftruncate(fd, (i64)size) != (i32)0)
+            {
+            close(fd);
+            return (i32)-1;
+            }
+        return fd;
+        }
+
+    // A sealed memfd holding `len` bytes from `p`; -1 when none can be made.
+    static i32 _sealedCopy(u8* p, u64 len)
+        {
+        u64 size = len == (u64)0 ? (u64)0 : SharedBuffer._pages(len);
+        i32 fd = SharedBuffer._memfd(size);
+        if (fd < (i32)0)
+            return (i32)-1;
+        if (size != (u64)0)
+            {
+            pointer m = mmap((pointer)0, size, (i32)3, (i32)1, fd, (i64)0);
+            if ((i64)m == (i64)0 - (i64)1)
+                {
+                close(fd);
+                return (i32)-1;
+                }
+            memcpy(m, (pointer)p, len);
+            munmap(m, size);
+            }
+        if (fcntl(fd, (i32)1033, (i32)_SHB_SEALS) != (i32)0)               // F_ADD_SEALS
+            {
+            close(fd);
+            return (i32)-1;
+            }
+        return fd;
+        }
+
+    // For sending: a descriptor for a sealed memfd holding this buffer's
+    // bytes, which the caller owns, and this buffer emptied. The buffer's own
+    // memfd is sealed when nothing else here can write it; a writable
+    // mapping the program kept stops the seal, and then a sealed copy goes.
+    // -1 when no memfd can be made.
+    i32 _takeFd(void)
+        {
+        i32 fd = (i32)-1;
+        if (_fd1 > (i32)0 && _bytes != (u8*)0)
+            {
+            u8* p = _bytes;
+            u64 size = _size;
+            i32 own = _fd1 - (i32)1;
+            _fd1 = (i32)0;
+            munmap((pointer)p, size);
+            _bytes = (u8*)0;
+            if (fcntl(own, (i32)1033, (i32)_SHB_SEALS) == (i32)0)          // F_ADD_SEALS
+                fd = own;
+            else
+                {
+                // Another writable mapping (an alias) is left: send a copy.
+                pointer m = mmap((pointer)0, size, (i32)1, (i32)1, own, (i64)0);
+                if ((i64)m != (i64)0 - (i64)1)
+                    {
+                    fd = SharedBuffer._sealedCopy((u8*)m, _length);
+                    munmap(m, size);
+                    }
+                close(own);
+                }
+            }
+        else
+            fd = SharedBuffer._sealedCopy(_bytes, _bytes == (u8*)0 ? (u64)0 : _length);
+        _empty();
+        return fd;
+        }
+
+    // A received memfd (this process owns `fd`): mapped read-only when it
+    // is sealed against shrinking, growing and writing, so nothing can
+    // change it; null, and the descriptor closed, when it is not. The
+    // descriptor stays with the buffer, so sending it on passes the same
+    // region to the next process without a copy.
+    static SharedBuffer* _fromFd(i32 fd)
+        {
+        i32 seals = fcntl(fd, (i32)1034);                                   // F_GET_SEALS
+        if (seals < (i32)0 || (seals & (i32)_SHB_SEALS) != (i32)_SHB_SEALS)
+            {
+            close(fd);
+            return (SharedBuffer*)0;
+            }
+        i64 size = lseek(fd, (i64)0, (i32)2);                               // SEEK_END
+        if (size < (i64)0)
+            {
+            close(fd);
+            return (SharedBuffer*)0;
+            }
+        SharedBuffer* r = new SharedBuffer();
+        r._readOnly = true;
+        r._fd1 = fd + (i32)1;
+        if (size > (i64)0)
+            {
+            pointer m = mmap((pointer)0, (u64)size, (i32)1, (i32)1, fd, (i64)0);   // PROT_READ, MAP_SHARED
+            if ((i64)m == (i64)0 - (i64)1)
+                {
+                r._fd1 = (i32)0;
+                close(fd);
+                return (SharedBuffer*)0;
+                }
+            r._bytes = (u8*)m;
+            r._size = (u64)size;
+            r._length = (u64)size;
+            }
+        return r;
+        }
+#endif
 
 #if OS_darwin
     // A received region (`size` bytes mapped at `p`, which this process

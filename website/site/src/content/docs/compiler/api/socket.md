@@ -226,7 +226,7 @@ directory is missing.
 bool writeWithFds(u8* p, u32 n, i32* fds, u32 nfds)
 ```
 Sends every byte, the descriptors `fds[0 .. nfds)` going with the first ones
-(at most 16). The peer gets its own copies, and these stay open here. `n` must
+(at most 64). The peer gets its own copies, and these stay open here. `n` must
 be at least 1. False when the connection has gone (it is then closed), for too
 many descriptors, or on a TCP connection.
 

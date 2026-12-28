@@ -134,6 +134,11 @@ v.digest(b, block void(String* d, Error* e) { ... });
   `bytes()` faults. `copy()` gives a writable buffer that nobody else sees.
 - **Where a copy is made.**
   - In one process, never: the region moves to the receiver.
+  - Between processes on Linux, never either: the region is a memfd, and its
+    descriptor goes with the message. Sending seals it against writing,
+    growing and shrinking, so a sender that kept another mapping cannot
+    change what the receiver checked. When such a mapping stops the seal,
+    the sender sends a sealed copy instead.
   - Between processes on macOS, the receiver takes a copy-on-write snapshot
     of each region before anything reads it. A sender that kept another
     mapping of the memory then cannot change what the receiver checked.
@@ -142,12 +147,13 @@ v.digest(b, block void(String* d, Error* e) { ... });
     page, in the receiver.
   - `copy()` always copies.
 - **Limits.** At most 64 buffers in one message. A buffer of length 0 arrives
-  empty.
+  empty. On Linux, a message whose buffers cannot go (more than 64, or no
+  memfd to put one in) fails with `tooLarge`, and nothing is sent.
 - **Only in IPC.** A SharedBuffer travels only in an IPC message: archived
   with [`Coder`](/compiler/api/coder/) on its own, it does not decode.
 
-So far this is in one process and, on macOS, between processes; the other
-platforms follow with their transports.
+So far this is in one process and, between processes, on macOS and Linux; the
+other platforms follow with their transports.
 
 ## Secrets
 
@@ -319,6 +325,9 @@ XC_IPC_SERVE=org.example.vault ./vaultd &
   `notInstalled`.
 - A call or reply over a side's [limits](#limits) is read and dropped, and
   fails with `tooLarge`; the connection carries on.
+- A [`SharedBuffer`](#sharedbuffer) travels beside the message as a sealed
+  memfd, its descriptor passed with the bytes: nothing is copied, and the
+  receiver maps it read-only.
 - `IPC.exitWhenIdle(seconds)` works as on macOS.
 
 ### Identity on Linux

@@ -176,6 +176,12 @@ Everything since 1.1.
   requires by default. `IPC.uninstall` removes exactly what it wrote, and
   `IPC.status` says `installed` or `running`. It needs a systemd user session.
   See [IPC](/compiler/api/ipc/#a-worker-of-its-own-on-linux).
+- **`SharedBuffer` between processes on Linux** (#1792). A buffer is a memfd,
+  and its descriptor goes with the message: the bytes are not copied, and
+  the receiver maps it read-only. Sending seals it against writing, growing
+  and shrinking, so a sender that kept another mapping cannot change what
+  the receiver checked; it sends a sealed copy instead. See
+  [IPC](/compiler/api/ipc/#sharedbuffer).
 - **`IPC` size limits** (#1792). Each side of an `IPC` connection keeps a
   `CoderLimits`, `IPC.connection(proxy).limits()` in the client and
   `IPC.limits(name)` in the worker. A call or reply over a limit fails with
@@ -199,7 +205,8 @@ Everything since 1.1.
   region moves and nothing is copied. Between processes on macOS the receiver
   takes a copy-on-write snapshot of each region before reading it, so a sender
   that kept another mapping cannot change the bytes afterwards. A page is then
-  copied only if the sender writes to it. In one process and on macOS so far.
+  copied only if the sender writes to it. In one process, and between
+  processes on macOS and Linux.
   See [IPC](/compiler/api/ipc/#sharedbuffer).
 - **`IPC` between processes on macOS** (#1792). A worker can be its own
   program: `IPC.install` makes it a per-user launchd job, the system starts it
