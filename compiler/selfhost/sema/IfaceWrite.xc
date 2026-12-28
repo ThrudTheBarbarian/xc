@@ -877,6 +877,23 @@ class IfaceWrite
                 out.appendCString("}");
             }
             out.appendCString("], ");
+            // Its public static fields (#1991): a client reaches one as
+            // `Class.field`, through the library's own global. Only when there
+            // is one, so no other interface changes.
+            bool sf = true;
+            for (u32 i = (u32)0; i < c.kidCount(); i = i + (u32)1) {
+                Node* v = c.kid(i);
+                if (v == (Node*)0 || v.kind() != (u16)nkVariableDecl || !v.hasFlag((u32)NF_STATIC)
+                    || v.access() != (u8)ACC_PUBLIC) continue;
+                out.appendCString(sf ? "\"statics\": [{" : ", {");
+                sf = false;
+                IfaceWrite.kv(out, "name", IfaceWrite.nm(v.name()), true);
+                IfaceWrite.genericKv(out, v);
+                IfaceWrite.kv(out, "type", IfaceWrite.ty(v), false);
+                out.appendCString("}");
+            }
+            if (!sf)
+                out.appendCString("], ");
         }
         out.appendCString("\"methods\": [");
         bool mf = true;

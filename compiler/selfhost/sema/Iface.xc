@@ -1663,7 +1663,8 @@ class JsonVal
                         IfaceImport.identifiers(v.at(j).asStr(), out);
                 }
             else if (k.equals(String.withCString("ivars")) || k.equals(String.withCString("methods"))
-                     || k.equals(String.withCString("params")) || k.equals(String.withCString("fields")))
+                     || k.equals(String.withCString("params")) || k.equals(String.withCString("fields"))
+                     || k.equals(String.withCString("statics")))
                 {
                 for (u32 j = (u32)0; j < v.count(); j = j + (u32)1)
                     IfaceImport.typeNames(v.at(j), out);
@@ -2036,6 +2037,20 @@ class JsonVal
                     cd.add(vd);
                     }
                 }
+            // Its public static fields (#1991), each the library's global, as
+            // `Class.field`. An interface written before them has none.
+            JsonVal* sfs = c.member((u8*)"statics");
+            if (sfs != 0)
+                for (u32 j = (u32)0; j < sfs.count(); j = j + (u32)1)
+                    {
+                    JsonVal* v = sfs.at(j);
+                    Node* vd = Node.withName((u16)nkVariableDecl, v.memberStr((u8*)"name"));
+                    vd.setOp(String.withString(IfaceImport.spellingOf(v)));
+                    vd.addFlag((u32)NF_STATIC);
+                    vd.addFlag((u32)NF_EXTERNAL);
+                    vd.setAccess((u8)ACC_PUBLIC);
+                    cd.add(vd);
+                    }
             JsonVal* ms = c.member((u8*)"methods");
             if (ms != 0)
                 for (u32 j = (u32)0; j < ms.count(); j = j + (u32)1)

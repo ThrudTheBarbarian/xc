@@ -324,6 +324,13 @@ static void noteAccess(NSMutableDictionary *d, NSUInteger a) {
         if (v.isReadonly) iv[@"readonly"] = @YES;
         [ivars addObject:iv];
     }
+    // Its public static fields (#1991): a client reaches one as `Class.field`,
+    // through the library's own global. Only when there is one, so no other
+    // interface changes. As the port.
+    NSMutableArray *statics = [NSMutableArray array];
+    for (XTVariableDeclNode *v in c.ivars)
+        if (v.isStatic && v.accessLevel == XTAccessPublic)
+            [statics addObject:typedRecord(v.varName, v.declaredType, v.declaredType.displayName)];
     NSMutableArray *methods = [NSMutableArray array];
     for (XTMethodDeclNode *m in c.methods) [methods addObject:[self dictForMethod:m inClass:c.className]];
     // XG-NIB designable surface: the `outlet` fields and `:action`
@@ -360,6 +367,8 @@ static void noteAccess(NSMutableDictionary *d, NSUInteger a) {
     // generating its own. Only when true.
     if (c.hasDealloc)
         cd[@"dealloc"] = @YES;
+    if (statics.count)
+        cd[@"statics"] = statics;
     if (outlets.count || actions.count) {
         cd[@"designable"] = @YES;
         cd[@"outlets"]    = outlets;

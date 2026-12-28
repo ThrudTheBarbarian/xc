@@ -20012,6 +20012,20 @@ class ClassInfo
         if (symbolExists(name))
             return;
         IRSymbol* g = IRSymbol.dataGlobal(name, irType(iv.op()));
+        // An imported class's public static field is its library's global
+        // (#1991): referenced here, defined there, as the class's vtable is.
+        if (cls.hasFlag((u32)NF_EXTERNAL))
+            {
+            g.setAttr(String.withCString("extern"), true);
+            if (cls.pkg() != (String*)0 && cls.pkg().byteLength() > (u32)0)
+                g.setAttr(String.withFormat("pkg_%s", cls.pkg().cString()), true);
+            _m.addSym(g);
+            return;
+            }
+        // A public static field is named by `.globl`, which is what puts it
+        // in a library's exports for its clients (#1991).
+        if (iv.access() == (u8)ACC_PUBLIC)
+            g.setAttr(String.withCString("exported"), true);
         if (iv.kidCount() > (u32)0)
             {
             Array* bytes = foldInitialiser(iv.kid((u32)0), iv.op());

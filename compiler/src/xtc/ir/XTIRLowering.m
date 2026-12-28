@@ -26314,6 +26314,18 @@ static void xtCollectAsmIdentifiers(NSString* line, NSMutableSet<NSString*>* out
                                              escapes:YES
                                            taskLocal:NO];
     sym.attributes = @{@"cloaked" : @NO, @"banked" : @NO};
+    // An imported class's public static field is its library's global (#1991):
+    // referenced here, defined there, as the class's vtable is. As the port.
+    if (cls.isExternal)
+        {
+        sym.isExternalGlobal = YES;
+        info.staticIvarSymbol[ivar.varName] = @([self.module addSymbol:sym]);
+        return;
+        }
+    // A public static field is named by `.globl`, which is what puts it in a
+    // library's exports for its clients (#1991). As the port.
+    if (ivar.accessLevel == XTAccessPublic)
+        sym.attributes = @{@"cloaked" : @NO, @"banked" : @NO, @"exported" : @YES};
     if (ivar.initialiser)
         {
         NSData* bytes = [self tryFoldInitialiser:ivar.initialiser toType:astTy];

@@ -482,7 +482,7 @@ A class member can say who may use it. Put one of these words before the member,
 | `protected` | the class and its subclasses, in any module |
 | `private` | the class's own body, and its extensions and categories in the same module |
 
-A member without a level is `public`, so code written before access levels compiles unchanged. A `static` field with no level keeps its own rule: only its class and its subclasses use it, and other code reaches it through a static method. Marked `public static` or `internal static`, it can be used as `Class.field` by the code its level lets see it: read, assigned, `+=` and the like, `++`, and `&Class.field`. That works within a program or a library; a library's static fields are not yet visible to its clients. A narrower level narrows it further: a `private static` field is its class's alone.
+A member without a level is `public`, so code written before access levels compiles unchanged. A `static` field with no level keeps its own rule: only its class and its subclasses use it, and other code reaches it through a static method. Marked `public static` or `internal static`, it can be used as `Class.field` by the code its level lets see it: read, assigned, `+=` and the like, `++`, and `&Class.field`. A library's `public static` fields are its clients' to use the same way; its `internal static` ones stay its own. A narrower level narrows it further: a `private static` field is its class's alone.
 
 ```c
 class Hits

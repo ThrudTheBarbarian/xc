@@ -896,7 +896,7 @@ static void noteOwnIdx(id e, NSMutableDictionary<NSString*, NSArray<NSNumber*>*>
                         [self identifiersIn:s into:out];
             }
         else if ([k isEqualToString:@"ivars"] || [k isEqualToString:@"methods"] || [k isEqualToString:@"params"]
-                 || [k isEqualToString:@"fields"])
+                 || [k isEqualToString:@"fields"] || [k isEqualToString:@"statics"])
             {
             if ([v isKindOfClass:[NSArray class]])
                 for (id e in (NSArray*)v)
@@ -1359,6 +1359,20 @@ static BOOL sPluginUnit = NO;
                                                                      location:loc];
             vd.accessLevel = [XTInterfaceImporter accessOf:v]; // #943; none = public
             vd.isReadonly = [v[@"readonly"] boolValue];
+            vd.isImported = YES;
+            [ivars addObject:vd];
+            }
+        // Its public static fields (#1991), each the library's global, as
+        // `Class.field`. An interface written before them has none. As the port.
+        for (NSDictionary* v in (c[@"statics"] ?: @[]))
+            {
+            XTType* vt = [self typeFromString:[self spellingOf:v] tt:tt protos:protos];
+            XTVariableDeclNode* vd = [[XTVariableDeclNode alloc] initWithName:(v[@"name"] ?: @"")
+                                                                         type:vt
+                                                                  initialiser:nil
+                                                                     location:loc];
+            vd.isStatic = YES;
+            vd.accessLevel = XTAccessPublic;
             vd.isImported = YES;
             [ivars addObject:vd];
             }
