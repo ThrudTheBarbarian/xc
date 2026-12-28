@@ -8578,15 +8578,15 @@ class Sema
                 String* ft = fieldType(c, n.name());
                 if (ft != 0)
                     {
-                    // A static field is reached only from its own class: the
-                    // lowering has no way in from outside, and said so as
-                    // "unsupported: member of a non-struct C". As the reference.
+                    // A static field is its class's and its subclasses' unless
+                    // it is marked `public static` or `internal static`, which
+                    // let the code that may see it use it as `Class.field`
+                    // (#1991); a protected or private one is narrower still.
+                    // As the reference.
                     Node* fd = fieldDecl(c, n.name());
-                    // At any access level: a level narrows a static field
-                    // further (a private one is its class's alone), and
-                    // reaching one from outside is not lowered yet.
-                    if (fd != 0 && fd.hasFlag((u32)NF_STATIC) && !classChainHas(_curClass, c))
-                        _errorAt(String.withFormat("static field '%s' of '%s' is used outside its class; read and write it through a static method of %s",
+                    if (fd != 0 && fd.hasFlag((u32)NF_STATIC) && !classChainHas(_curClass, c)
+                        && fd.access() != (u8)ACC_PUBLIC && fd.access() != (u8)ACC_INTERNAL)
+                        _errorAt(String.withFormat("static field '%s' of '%s' is used outside its class; mark it public static or internal static, or read and write it through a static method of %s",
                                                    n.name().cString(), c.name().cString(), c.name().cString()), n);
                     else if (fd != 0)
                         checkAccess(fd, c, n);

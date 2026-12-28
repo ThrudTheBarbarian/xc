@@ -6752,6 +6752,16 @@ static XTIROpcode binaryOpcodeFor(XTBinaryOp op, XTType* resolvedType, BOOL* isC
     // the operand here would emit a spurious Load.
     if (node.op == XTUnaryOpAddrOf)
         {
+        // `&Class.field` (#1991): the address of the field's global. As the port.
+        XTIdentifierNode* samp = [self staticMemberIdent:node.operand];
+        if (samp)
+            {
+            XTUnaryExprNode* a = [[XTUnaryExprNode alloc] initWithOp:XTUnaryOpAddrOf operand:samp location:node.location];
+            a.resolvedType = node.resolvedType;
+            return [self lowerUnaryExpr:a];
+            }
+        if (self.aborted)
+            return nil;
         // Plain `&x` — pinned-local OR global. Pinned wins (a local
         // can shadow a global; sema permits this).
         if (node.operand.nodeKind == XTASTNodeKindIdentifier)
@@ -7243,10 +7253,56 @@ static XTIROpcode binaryOpcodeFor(XTBinaryOp op, XTType* resolvedType, BOOL* isC
 // via addressOfStructLValue / the base pointer) so a member ++/-- and the
 // address-of path agree on where the field lives. Reports the specific reason
 // and returns nil on a non-struct/non-class base or a missing field.
+// `Class.field`, or `obj.field`, naming a STATIC field (#1991): an identifier
+// for the field's module global, bound as a global so every identifier path
+// (a read, a store, `op=`, `++`, `&`) reaches it; or nil. A receiver that is
+// more than a name is lowered first for what it does. As the port's
+// staticMemberIdent.
+- (nullable XTIdentifierNode*)staticMemberIdent:(nullable XTASTNode*)n
+    {
+    if (!n || n.nodeKind != XTASTNodeKindMemberAccess)
+        return nil;
+    XTMemberAccessNode* m = (XTMemberAccessNode*)n;
+    if ([m.resolvedGetterMethod isKindOfClass:[XTMethodDeclNode class]] && m.resolvedGetterClass)
+        return nil;
+    XTType* t = m.base.resolvedType;
+    if ([t isKindOfClass:[XTPointerType class]])
+        t = ((XTPointerType*)t).pointeeType;
+    XTIRClassInfo* info = t ? self.classesByName[t.displayName] : nil;
+    if (!info || info.ivarFieldIndex[m.memberName])
+        return nil;
+    XTIRClassInfo* owner = nil;
+    for (XTIRClassInfo* c = info; c && !owner; c = c.parent)
+        if (c.staticIvarSymbol[m.memberName])
+            owner = c;
+    if (!owner)
+        return nil;
+    if (m.base.nodeKind != XTASTNodeKindIdentifier)
+        {
+        [self lowerExpression:m.base];
+        if (self.aborted)
+            return nil;
+        }
+    NSString* name = [NSString stringWithFormat:@"__sivar_%@_%@", owner.className, m.memberName];
+    self.globalsByName[name] = owner.staticIvarSymbol[m.memberName];
+    XTIdentifierNode* idn = [[XTIdentifierNode alloc] initWithName:name location:m.location];
+    idn.resolvedType = m.resolvedType;
+    return idn;
+    }
+
 - (nullable XTIRValue*)memberFieldAddr:(XTMemberAccessNode*)m
                             pointeeOut:(XTIRType* _Nullable* _Nullable)outElem
                               location:(nullable XTSourceLocation*)loc
     {
+    XTIdentifierNode* sid = [self staticMemberIdent:m];
+    if (sid)
+        {
+        if (outElem)
+            *outElem = [self irTypeForASTType:m.resolvedType at:m.location];
+        XTUnaryExprNode* amp = [[XTUnaryExprNode alloc] initWithOp:XTUnaryOpAddrOf operand:sid location:m.location];
+        amp.resolvedType = [XTPointerType pointerToType:m.resolvedType];
+        return [self lowerUnaryExpr:amp];
+        }
     XTType* baseT = m.base.resolvedType;
     XTType* pointee = baseT;
     if (baseT && [baseT isKindOfClass:[XTPointerType class]])
@@ -7372,11 +7428,15 @@ static XTIROpcode binaryOpcodeFor(XTBinaryOp op, XTType* resolvedType, BOOL* isC
                                    [XTIROperand useWithValueId:one.valueId] ]];
     }
 
-- (nullable XTIRValue*)lowerIncDecOn:(XTASTNode*)operand
+- (nullable XTIRValue*)lowerIncDecOn:(XTASTNode*)operandIn
                                isInc:(BOOL)isInc
                            returnNew:(BOOL)returnNew
                             location:(nullable XTSourceLocation*)loc
     {
+    // `Class.field++` (#1991). As the port.
+    XTASTNode* operand = [self staticMemberIdent:operandIn] ?: operandIn;
+    if (self.aborted)
+        return nil;
     // Subscript operand: compute the slot address once, Load old,
     // Add/Sub 1, Store new.
     if (operand.nodeKind == XTASTNodeKindSubscriptExpr)
@@ -7703,6 +7763,17 @@ static XTIROpcode binaryOpcodeFor(XTBinaryOp op, XTType* resolvedType, BOOL* isC
 
 - (nullable XTIRValue*)lowerAssignExpr:(XTAssignExprNode*)node
     {
+    // `Class.field = v` (#1991): the same assignment, to the field's global.
+    // As the port.
+    XTIdentifierNode* slhs = [self staticMemberIdent:node.lhs];
+    if (slhs)
+        {
+        XTAssignExprNode* a = [[XTAssignExprNode alloc] initWithOp:node.assignOp lhs:slhs rhs:node.rhs location:node.location];
+        a.resolvedType = node.resolvedType;
+        return [self lowerAssignExpr:a];
+        }
+    if (self.aborted)
+        return nil;
     // `p = new T[N]` into a `simd:` pointer: the allocation must be
     // page-aligned, so the new is lowered through the aligned helper
     // (consumed there). Mirrors the port's lowerAssign.
@@ -9855,6 +9926,15 @@ static XTIROpcode binaryOpcodeFor(XTBinaryOp op, XTType* resolvedType, BOOL* isC
 
 - (nullable XTIRValue*)lowerMemberAccess:(XTMemberAccessNode*)node
     {
+    // `Class.field` (#1991). As the port.
+    if (!([node.resolvedGetterMethod isKindOfClass:[XTMethodDeclNode class]] && node.resolvedGetterClass))
+        {
+        XTIdentifierNode* sid = [self staticMemberIdent:node];
+        if (sid)
+            return [self lowerExpression:sid];
+        if (self.aborted)
+            return nil;
+        }
     // Property-getter rewrite: `obj.prop` where sema resolved a zero-arg
     // getter method routes through a method call instead of an ivar load.
     if ([node.resolvedGetterMethod isKindOfClass:[XTMethodDeclNode class]] && node.resolvedGetterClass)
