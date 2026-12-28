@@ -797,6 +797,37 @@ class Node
         {
         return _flags;
         }
+    // Take a tree apart once nothing reads it (#1989): every node's children
+    // and its old reading go, so a node something still holds (a table of
+    // class declarations, say) keeps only itself and not the tree under it.
+    // Without this the whole tree of a large program stayed alive through
+    // code generation and assembly. Iterative: a long chain (an else-if
+    // ladder) would be a deep recursion.
+    static void dismantle(Node* root)
+        {
+        if (root == (Node*)0)
+            return;
+        Array* work = new Array();
+        work.add((Object*)root);
+        while (work.count() > (u32)0)
+            {
+            Node* n = (Node*)work.get(work.count() - (u32)1);
+            work.removeAt(work.count() - (u32)1);
+            if (n._kids != (Array*)0)
+                {
+                for (u32 i = (u32)0; i < n._kids.count(); i = i + (u32)1)
+                    if (n._kids.get(i) != (Object*)0)
+                        work.add(n._kids.get(i));
+                n._kids = new Array();
+                }
+            if (n._alt != (Node*)0)
+                {
+                work.add((Object*)n._alt);
+                n._alt = (Node*)0;
+                }
+            }
+        }
+
     Array* kids(void)
         {
         return _kids;

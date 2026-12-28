@@ -2458,6 +2458,9 @@ class FeOptions
                 Frontend.addPureMarker(mod, Frontend.ownIdxMarker(o.abiId(), (String*)ow.get(k)));
             }
 
+        // Nothing reads the tree after this: taken apart, so what the
+        // analysis' tables still hold keeps no subtree alive (#1989).
+        Node.dismantle(program);
         return mod;
         }
 
