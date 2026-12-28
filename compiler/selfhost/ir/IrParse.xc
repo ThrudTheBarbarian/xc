@@ -1113,7 +1113,8 @@ class IrParser
         nextLine();
         }
 
-    // `inline: never` — a function the inliner leaves alone (C's noinline).
+    // `inline: never` — a function the inliner leaves alone (C's noinline);
+    // `inline: only` — a body for inlining only, never emitted (#566).
     void inlineLine(void)
         {
         u32 save = _ci;
@@ -1132,6 +1133,8 @@ class IrParser
             }
         if (expectWord("never"))
             _fn.setNoInline(true);
+        else if (expectWord("only"))
+            _fn.setInlineOnly(true);
         nextLine();
         }
 

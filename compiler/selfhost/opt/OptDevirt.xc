@@ -64,9 +64,9 @@
     // The classes the receiver can be: the vtable of the receiver's static
     // class (by its layout, the type its own methods take as self), walked
     // up to the highest ancestor that still has a method in the slot, and
-    // every class below that, in the module's symbol order. Empty when the
-    // class is unknown, when any method is not a small leaf this module
-    // defines, or when there are more than DV_MAX.
+    // every class below that whose method in the slot is a small leaf this
+    // module holds, in the module's symbol order. Empty when the class is
+    // unknown, when no class qualifies, or when there are more than DV_MAX.
     final Array* dvCandidates(IRModule* m, i64 slot, String* recvTy)
         {
         if (slot < (i64)0 || recvTy == (String*)0)
@@ -106,9 +106,13 @@
             IRSymbol* s = (IRSymbol*)m.syms().get(i);
             if (s.kind() != (u8)SYM_VTABLE || !dvHasSlot(s, slot) || !dvDescends(m, s, root))
                 continue;
+            // A class whose copy of the method is not a small leaf here (a
+            // library's, whose body the module only has when the interface
+            // carried it) keeps the dispatch: its objects fail the test and
+            // take the fallback, so the classes that qualify still count.
             IRFunc* body = dvFunc(m, (String*)s.slots().get((u32)slot));
             if (body == (IRFunc*)0 || !dvSmallLeaf(body))
-                return new Array();
+                continue;
             out.add((Object*)s);
             if (out.count() > (u32)DV_MAX)
                 return new Array();

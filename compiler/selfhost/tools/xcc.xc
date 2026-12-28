@@ -34,6 +34,7 @@
 #import <OptBase>
 #import <LlvmRead>
 #import <Opt>
+#import <InlineBodies>
 #import "OptDefs.xc"
 #import <Arm64>          // the BACK END
 #import <Arm64Asm>       // the ASSEMBLER — different class, different dir
@@ -3532,6 +3533,74 @@ String* ctAuditX86(String* t)
     return regs >= (u32)2 ? String.withCString("memory access at a computed index") : (String*)0;
 }
 
+// A program that takes libRuntimeSupport (--foundation-lib) takes the bodies
+// its interface carries (#566), so its trivial accessors still inline: added
+// to the module's text before the text is parsed back. Not with flags that
+// would compile those bodies differently (bounds checks).
+String* injectInlineBodies(DriverOptions* d, String* irText)
+{
+    if (!d.foundationLib() || d.fe().boundsCheck() || d.fe().runtimeLibFile() == (String*)0)
+        return irText;
+    String* it = IfaceImport.ifaceText(d.fe().runtimeLibFile());
+    if (it == (String*)0)
+        return irText;
+    JsonVal* j = JsonParser.parse(it);
+    JsonVal* b = j == (JsonVal*)0 ? (JsonVal*)0 : j.member("bodies");
+    if (b == (JsonVal*)0)
+        return irText;
+    JsonVal* jl = b.member("layouts");
+    JsonVal* jf = b.member("funcs");
+    if (jl == (JsonVal*)0 || jf == (JsonVal*)0)
+        return irText;
+    Array* layouts = new Array();
+    for (u32 i = (u32)0; i < jl.count(); i = i + (u32)1)
+        layouts.add((Object*)jl.at(i).asStr());
+    Array* names = jf.keys();
+    Array* funcs = new Array();
+    for (u32 i = (u32)0; i < names.count(); i = i + (u32)1)
+        funcs.add((Object*)jf.at(i).asStr());
+    return InlineBodies.inject(irText, layouts, names, funcs);
+}
+
+// libRuntimeSupport's interface carries the IR of its small self-contained
+// functions (#566), so a program built with --foundation-lib still inlines
+// its trivial accessors: `"bodies"`, after the optimiser has run.
+void addInlineBodies(DriverOptions* d, IRModule* mod)
+{
+    if (!d.runtimeSupport())
+        return;
+    String* ij = d.fe().ifaceJson();
+    if (ij == (String*)0 || ij.byteLength() == (u32)0)
+        return;
+    String* b = InlineBodies.bodiesJson(mod);
+    if (b == (String*)0)
+        return;
+    u32 e = ij.byteLength();
+    while (e > (u32)0 && ij.byteAt(e - (u32)1) != (u8)'}')
+        e = e - (u32)1;
+    if (e == (u32)0)
+        return;
+    String* j = ij.substringBytes((u32)0, e - (u32)1);
+    j.appendCString(",\"bodies\":");
+    j.append(b);
+    j.append(ij.substringFromByte(e - (u32)1));
+    d.fe().setIfaceJson(j);
+}
+
+// The inline-only bodies a --foundation-lib program was given (#566) are
+// dropped once the optimiser has run: the inliner has taken the ones it
+// wanted, and what is left is a call to the function the library exports, so
+// no carried body is ever emitted into the program.
+void dropInlineOnlyBodies(IRModule* mod)
+{
+    for (u32 i = mod.funcs().count(); i > (u32)0; i = i - (u32)1)
+        {
+        IRFunc* f = (IRFunc*)mod.funcs().get(i - (u32)1);
+        if (f.inlineOnly())
+            mod.funcs().removeAt(i - (u32)1);
+        }
+}
+
 void emitWin64(DriverOptions* d, IRModule* mod)
 {
     // Assembly as the input (a .s, #1356): no optimiser and no code generator,
@@ -3548,6 +3617,8 @@ void emitWin64(DriverOptions* d, IRModule* mod)
         else if (linkJoinsObjects(d)) prof.setKeepClassRoot(true);
         prof.run(mod);
         dumpOptIR(d, mod);
+        addInlineBodies(d, mod);
+        dropInlineOnlyBodies(mod);
 
         for (u32 f = (u32)0; f < mod.funcs().count(); f = f + (u32)1)
             ((IRFunc*)mod.funcs().get(f)).numberFreshValues();
@@ -4039,6 +4110,8 @@ void emitX86_64(DriverOptions* d, IRModule* mod)
         else if (linkJoinsObjects(d)) prof.setKeepClassRoot(true);
         prof.run(mod);
         dumpOptIR(d, mod);
+        addInlineBodies(d, mod);
+        dropInlineOnlyBodies(mod);
 
         for (u32 f = (u32)0; f < mod.funcs().count(); f = f + (u32)1)
             ((IRFunc*)mod.funcs().get(f)).numberFreshValues();
@@ -8501,6 +8574,7 @@ void xccMain(void)
     // large part of its compile. -c keeps the whole text beside the object.
     bool lean = !d.compileOnly() && irPayloadsMovable(mod);
     String* irText = mod.textP(!lean);
+    irText = injectInlineBodies(d, irText);
     IrParser* irrt = new IrParser();
     IRModule* parsed = irrt.run(irText);
     if (parsed == 0 || irrt.failed()) {
@@ -9034,6 +9108,8 @@ void emitModule(DriverOptions* d, IRModule* mod)
         else if (linkJoinsObjects(d)) opt.setKeepClassRoot(true);
         opt.run(mod);
         dumpOptIR(d, mod);
+        addInlineBodies(d, mod);
+        dropInlineOnlyBodies(mod);
 
         Arm64* be = new Arm64();
         // The row's calling convention and atomics (the reference says why).

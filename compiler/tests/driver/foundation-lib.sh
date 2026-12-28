@@ -22,6 +22,9 @@ for v in src lib; do
 done
 otool -L "$W/lib" | grep -q "libRuntimeSupport" || { echo "FAIL foundation-lib: the program does not link libRuntimeSupport"; fail=1; }
 nm "$W/lib" | grep -q " T _Array\$add" && { echo "FAIL foundation-lib: the program compiled Array"; fail=1; }
+# Array.get is a carried leaf: its body is inlined where that pays, and is
+# never emitted into the program (#566).
+nm "$W/lib" | grep -q " T _Array\$get" && { echo "FAIL foundation-lib: the program emitted Array.get's body"; fail=1; }
 s1=$(stat -f %z "$W/src"); s2=$(stat -f %z "$W/lib")
 [ "$s2" -lt "$s1" ] || { echo "FAIL foundation-lib: not smaller ($s2 >= $s1 bytes)"; fail=1; }
 [ $fail = 0 ] && echo "foundation-lib: ok ($s1 -> $s2 bytes)"

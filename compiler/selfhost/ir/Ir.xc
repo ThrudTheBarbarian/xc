@@ -1546,6 +1546,7 @@ class IRType
     String* _simdBaseName;
     bool _simdDispatch;
     bool _noInline;    // never inlined (C's noinline), printed `inline: never`
+    bool _inlineOnly;  // a body for inlining only, never emitted (libRuntimeSupport's accessors, #566), printed `inline: only`
     bool _sretParam;   // the first parameter is the hidden result pointer (C's sret), printed `abi: sret`
     bool _constantTime; // `:constantTime` (#1040): the passes keep its timing, printed `timing: constant`
     bool _scrubFrame;   // holds a `secret:` (#1605): the back end zeroes the frame before each return, printed `scrub: frame`
@@ -1577,6 +1578,7 @@ class IRType
         _simdBaseName = (String*)0;
         _simdDispatch = false;
         _noInline = false;
+        _inlineOnly = false;
         _sretParam = false;
         _constantTime = false;
         _scrubFrame = false;
@@ -1597,6 +1599,8 @@ class IRType
     void setParKernel(u8 k)            { _parKernel = k; }
     bool noInline(void)                { return _noInline; }
     void setNoInline(bool b)           { _noInline = b; }
+    bool inlineOnly(void)              { return _inlineOnly; }
+    void setInlineOnly(bool b)         { _inlineOnly = b; }
     bool sretParam(void)               { return _sretParam; }
     void setSretParam(bool b)          { _sretParam = b; }
     bool constantTime(void)            { return _constantTime; }
@@ -2133,6 +2137,11 @@ class IRType
         // (C's noinline, from the C/C++ reader).
         if (_noInline)
             out.appendCString("    inline: never\n");
+        // `inline: only`, after `inline: never`: a body the inliner takes and
+        // that is never emitted; a call left over goes to the external symbol
+        // (#566).
+        if (_inlineOnly)
+            out.appendCString("    inline: only\n");
         // `abi: sret`, after `inline:`: the first parameter arrives where the
         // target's C ABI puts a hidden result pointer (x8 on arm64).
         if (_sretParam)
