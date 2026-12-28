@@ -2831,6 +2831,13 @@ static void XTCheckF4Unary(XTDiagnosticEngine* diags, XTUnaryExprNode* node)
                         }
                     }
                 }
+            // `&Class.field` of a static field (#1991) is the field's address,
+            // analysed as the member access it is. As the port.
+            if (!sm)
+                for (XTClassDeclNode* c = cls; c != nil; c = c.parentClass)
+                    for (XTVariableDeclNode* iv in c.ivars)
+                        if (iv.isStatic && [iv.varName isEqualToString:ma.memberName])
+                            return NO;
             if (!sm)
                 {
                 [self.diagnostics emitError:[NSString stringWithFormat:
