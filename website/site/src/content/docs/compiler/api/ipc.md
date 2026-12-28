@@ -18,10 +18,11 @@ whole encode, decode and dispatch path. On macOS a worker can also be its own
 program: [installed](#install) as a launchd job, started by the system with
 the first call, and reached over XPC, with each side's identity checked by the
 system before any message is read. On Linux a worker can be its own program
-too, reached over a [Unix-domain socket](#a-worker-of-its-own-on-linux), with
-each side's identity checked from what the kernel says about the other.
-Installing a Linux worker, and Windows, come next. A program written against
-this page keeps working when they arrive.
+too, [installed](#a-worker-of-its-own-on-linux) as a systemd user service
+started with the first call and reached over a Unix-domain socket, with each
+side's identity checked from what the kernel says about the other. Windows
+comes next. A program written against this page keeps working when it
+arrives.
 
 ## Overview
 
@@ -277,6 +278,34 @@ directory made 0700, the socket 0600) when it was started for that name:
 A program that serves a name without either serves only in its own process.
 A socket file nobody answers at, left by a worker that has gone, is replaced.
 
+The application installs the worker once, then connects as on macOS:
+
+```c
+IPCService* a = IPCService.make(String.withCString("org.example.vault"),
+                                String.withCString("/usr/libexec/vault/vaultd"));
+IPC.install(a);                                          // throws an IPCError
+auto v = Vault.connect(String.withCString("org.example.vault"), nil);
+```
+
+- `IPC.install` writes a systemd user service in `~/.config/systemd/user`:
+  `<name>.socket`, listening at `%t/xc-ipc/<name>.sock`, and `<name>.service`,
+  running the executable with `a.arguments` (and `Restart=on-failure` with
+  `a.restartOnCrash`). Each file is marked as written by `IPC.install`. It
+  records the executable's SHA-256 and path in `~/.local/share/xc-ipc`, then
+  enables the socket.
+- systemd starts the worker with the first connection, and again for the
+  next call after it exits or crashes. Installing again replaces the earlier
+  install and stops its worker. `IPC.uninstall(name)` stops and disables the
+  units and removes the files `install` wrote, and only those.
+- It needs a systemd user session: a logged-in user, or one with lingering
+  enabled (`loginctl enable-linger`). A system service (`IPCScope.system()`)
+  is not installed on Linux yet.
+- `IPC.status(name)` is `running` while the service runs, `installed` while
+  only its socket waits, and `notInstalled` otherwise. A worker started with
+  `XC_IPC_SERVE` that answers at the socket is `running`.
+
+A worker can also be started some other way, for a container or a test:
+
 ```sh
 XC_IPC_SERVE=org.example.vault ./vaultd &
 ```
@@ -285,8 +314,9 @@ XC_IPC_SERVE=org.example.vault ./vaultd &
   carries an id the reply repeats.
 - A worker that exits or crashes during a call fails that call with
   `interrupted`, then the connection's `onInterrupted` runs. The next call
-  connects again. Until `IPC.install` arrives on Linux nothing starts the
-  worker again, so it fails with `notInstalled` while none is running.
+  connects again: an installed worker is started again by systemd, while one
+  started some other way, if it is not running, fails the call with
+  `notInstalled`.
 - A call or reply over a side's [limits](#limits) is read and dropped, and
   fails with `tooLarge`; the connection carries on.
 - `IPC.exitWhenIdle(seconds)` works as on macOS.
@@ -399,9 +429,10 @@ One of `IPCStatus`'s values; `IPCStatus.name(status)` spells it.
 | `running()` | the worker's process is running, or this process serves `name` |
 | `needsApproval()` | installed, but the user has turned it off; `openApprovalSettings()` opens the page where they can turn it on again |
 
-Elsewhere than macOS, Linux included for now, only a name served in this
-process is `running`; everything else is `notInstalled`, and
-`openApprovalSettings()` returns false.
+On Linux, `running` and `installed` come from systemd's
+[user service](#a-worker-of-its-own-on-linux). Elsewhere than macOS and Linux
+only a name served in this process is `running`; everything else is
+`notInstalled`. `openApprovalSettings()` returns false except on macOS.
 
 ### SharedBuffer
 ```c
@@ -432,8 +463,7 @@ In a worker the system started on demand: exit once no client has been
 connected, and no call or `onClientGone` block has been left to run, for
 `seconds`. The next client's first message starts it again. 0, the default,
 never exits. A program that serves only in its own process never exits for
-this. macOS and Linux; on Linux nothing starts the worker again until
-`IPC.install` arrives there.
+this. macOS and Linux.
 
 ### limits
 ```c

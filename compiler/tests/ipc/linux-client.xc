@@ -5,6 +5,9 @@
 //     linux-client gonecount <name>          linux-client limits <name>
 //     linux-client hash <name> <sha256>      linux-client at <name> <path>
 //     linux-client refused <name>            linux-client none <name>
+//     linux-client install <name> <worker> [args]   (systemd: tests/ipc/linux.sh L13)
+//     linux-client uninstall <name>          linux-client status <name>
+//     linux-client pid <name>                linux-client restarted <name>
 #import "Foundation.xc"
 #import "IPC.xc"
 #import "calc.xc"
@@ -141,6 +144,59 @@ i32 main(void)
         auto c = Calc.connect(name, IPCRequirement.none().and(IPCRequirement.team(String.withCString("ABCDE12345"))));
         auto r = c.addWait((i32)1, (i32)2, (u32)0);
         Stdio.printf("none: %s\n", msg(r.error));
+        return (i32)0;
+        }
+    if (mode.equals(String.withCString("install")))
+        {
+        IPCService* a = IPCService.make(name, Process.argument((u32)3));
+        for (u32 k = (u32)4; k < Process.argumentCount(); k++)
+            a.arguments.add((Object*)Process.argument(k));
+        try
+            {
+            IPC.install(a);
+            Stdio.printf("installed\n");
+            }
+        catch (IPCError e)
+            {
+            Stdio.printf("install: %s\n", msg((Error*)e));
+            }
+        return (i32)0;
+        }
+    if (mode.equals(String.withCString("uninstall")))
+        {
+        try
+            {
+            IPC.uninstall(name);
+            Stdio.printf("uninstalled\n");
+            }
+        catch (IPCError e)
+            {
+            Stdio.printf("uninstall: %s\n", msg((Error*)e));
+            }
+        return (i32)0;
+        }
+    if (mode.equals(String.withCString("status")))
+        {
+        Stdio.printf("status %s\n", IPCStatus.name(IPC.status(name)).cString());
+        return (i32)0;
+        }
+    if (mode.equals(String.withCString("pid")))
+        {
+        auto c = Calc.connect(name, nil);
+        auto r = c.pidWait((u32)0);
+        Stdio.printf("%d %s\n", r.pid, msg(r.error));
+        return (i32)0;
+        }
+    if (mode.equals(String.withCString("restarted")))
+        {
+        // systemd starts the worker again for the call after a crash
+        auto c = Calc.connect(name, nil);
+        auto p1 = c.pidWait((u32)0);
+        auto r1 = c.crashWait((u32)0);
+        Stdio.printf("crash: %s\n", msg(r1.error));
+        auto r2 = c.addWait((i32)3, (i32)4, (u32)0);
+        auto p2 = c.pidWait((u32)0);
+        Stdio.printf("after: add %ld (%s), new process %s\n", r2.sum, msg(r2.error), p1.pid != p2.pid ? "yes" : "no");
         return (i32)0;
         }
     Stdio.printf("unknown case\n");

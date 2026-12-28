@@ -18,6 +18,10 @@
 #   L12 a worker started on demand for a socket another process listens on
 #       (systemd-socket-activate, as systemd does it): the client checks the
 #       process that answers, not the one that listened
+#   L13 IPC.install as a systemd user service (where there is a user session):
+#       installed, the first call starts the worker (the recorded SHA-256 is
+#       the client's default requirement), a crash and the next call reaches
+#       a new worker, exitWhenIdle and a new start, uninstall
 #
 # XC names the compiler (default bin/linux/xcc). XC_IPC_PREBUILT names a
 # directory holding worker and linux-client built elsewhere, for a host
@@ -30,16 +34,22 @@ PRE=${XC_IPC_PREBUILT:-}
 [ -n "$PRE" ] || [ -x "$XC" ] || { echo "== ipc-linux: FAILED: $XC is not built =="; exit 1; }
 
 work=$(mktemp -d /tmp/xc-ipc-linux.XXXXXX)
-# Where a worker listens, as IPCUnix.socketDir says: $XDG_RUNTIME_DIR/xc-ipc,
-# else /tmp/xc-ipc-<uid> (a process cron started has no XDG_RUNTIME_DIR).
-if [ -n "${XDG_RUNTIME_DIR:-}" ]; then sockdir="$XDG_RUNTIME_DIR/xc-ipc"; else sockdir="/tmp/xc-ipc-$(id -u)"; fi
+# Where a worker listens, as IPCUnix.socketDir says: <runtime dir>/xc-ipc,
+# the runtime dir being $XDG_RUNTIME_DIR, else /run/user/<uid> when it is
+# there and ours (a process cron started has no XDG_RUNTIME_DIR), else
+# /tmp/xc-ipc-<uid>.
+rundir="${XDG_RUNTIME_DIR:-}"
+if [ -z "$rundir" ] && [ -d "/run/user/$(id -u)" ] && [ -O "/run/user/$(id -u)" ]; then rundir="/run/user/$(id -u)"; fi
+if [ -n "$rundir" ]; then sockdir="$rundir/xc-ipc"; else sockdir="/tmp/xc-ipc-$(id -u)"; fi
 name="org.compile-xc.test.ipc$$-$RANDOM"
 wpid=""
 stopworker() {
     [ -n "$wpid" ] && kill "$wpid" 2>/dev/null && wait "$wpid" 2>/dev/null
     wpid=""
 }
+installed=no
 cleanup() {
+    [ $installed = yes ] && "$work/client" uninstall "$name" > /dev/null 2>&1
     stopworker
     rm -f "$sockdir/$name.sock"
     rm -rf "$work"
@@ -130,6 +140,39 @@ if command -v systemd-socket-activate > /dev/null 2>&1; then
     expect L12 "caller: the worker sees this process: yes, this user: yes (none)" "$(run 30 caller "$name")"
 else
     echo "SKIP-IPC-LINUX L12: no systemd-socket-activate"
+fi
+
+stopworker
+if [ -n "$rundir" ] && XDG_RUNTIME_DIR="$rundir" systemctl --user show-environment > /dev/null 2>&1; then
+    rm -f "$sockdir/$name.sock"
+    installed=yes
+    expect L13 "installed" "$(run 60 install "$name" "$work/worker" "$name")"
+    expect L13 "status installed" "$(run 30 status "$name")"
+    expect L13 "add 42 (none)
+echo hello! (none)
+echo error: nothing to echo
+notes 2
+async add 42 (none)
+peer 1.3" "$(run 60 calls "$name")"
+    expect L13 "status running" "$(run 30 status "$name")"
+    expect L13 "crash: IPC: the worker exited or crashed during the call
+after: add 7 (none), new process yes" "$(run 60 restarted "$name")"
+    expect L13 "installed" "$(run 60 install "$name" "$work/worker" "$name" idle)"
+    p1=$(run 30 pid "$name" | cut -d' ' -f1)
+    st=""
+    for i in $(seq 1 120); do st=$(run 30 status "$name"); [ "$st" = "status installed" ] && break; sleep 0.25; done
+    expect L13 "status installed" "$st"
+    p2=$(run 30 pid "$name" | cut -d' ' -f1)
+    if [ -n "$p1" ] && [ -n "$p2" ] && [ "$p1" != "$p2" ] && [ "$p2" -gt 0 ] 2>/dev/null; then echo "L13 ok"
+    else echo "L13 FAILED: after its idle exit the worker did not start again ($p1, then $p2)"; fail=1; fi
+    expect L13 "uninstalled" "$(run 60 uninstall "$name")"
+    installed=no
+    expect L13 "status notInstalled" "$(run 30 status "$name")"
+    u="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
+    if [ ! -e "$u/$name.socket" ] && [ ! -e "$u/$name.service" ]; then echo "L13 ok"
+    else echo "L13 FAILED: uninstall left its units in $u"; fail=1; fi
+else
+    echo "SKIP-IPC-LINUX L13: no systemd user session (loginctl enable-linger)"
 fi
 
 if [ $fail = 0 ]; then echo "== ipc-linux: all passed =="; else echo "== ipc-linux: FAILED =="; fi

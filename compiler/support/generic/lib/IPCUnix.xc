@@ -47,6 +47,13 @@
 // programs; a client wants the executable IPC.install recorded, else this
 // user's.
 //
+// IPC.install writes a systemd user service for the worker: <name>.socket
+// (ListenStream=%t/xc-ipc/<name>.sock) and <name>.service in
+// ~/.config/systemd/user, each marked as written by IPC.install, records the
+// worker's SHA-256 and path in ~/.local/share/xc-ipc, and enables the socket.
+// systemd then starts the worker with the first connection, handing it the
+// socket, and again after it exits. IPC.uninstall undoes exactly that.
+//
 // IPC.xc imports this file on Linux; nothing else should.
 
 // IPC.xc imports this file at its end; importing it here as well (taken
@@ -69,6 +76,11 @@ i32 unlink(u8* path);
 // pidfd_send_signal (424) and pidfd_open (434) are made by number through
 // syscall (Socket.xc): not every C library a program links has the
 // functions (a static link's, or an older glibc).
+// systemctl with its error stream sent away (IPCUnix._systemctl); the file
+// actions are a structure of 80 bytes in glibc and in musl.
+i32 posix_spawn_file_actions_init(pointer fa);
+i32 posix_spawn_file_actions_addopen(pointer fa, i32 fd, u8* path, i32 flags, u32 mode);
+i32 posix_spawn_file_actions_destroy(pointer fa);
 
 // What stat says of a file, in the two Linux layouts (x86-64, and the
 // generic one arm64 uses).
@@ -617,10 +629,26 @@ class IPCUnix
     // /tmp/xc-ipc-<uid>.
     static String* socketDir(void)
         {
-        String* r = Platform.env(String.withCString("XDG_RUNTIME_DIR"));
-        if (r.byteLength() == (u32)0)
+        String* r = IPCUnix.runtimeDir();
+        if (r == (String*)0)
             return String.withFormat("/tmp/xc-ipc-%u", geteuid());
         return String.withFormat("%s/xc-ipc", r.cString());
+        }
+
+    // This user's runtime directory: $XDG_RUNTIME_DIR, else /run/user/<uid>
+    // when it is there and this user's (a process cron started has a
+    // session's directory but not the variable), else null. systemd puts an
+    // installed worker's socket there.
+    static String* runtimeDir(void)
+        {
+        String* r = Platform.env(String.withCString("XDG_RUNTIME_DIR"));
+        if (r.byteLength() > (u32)0)
+            return r;
+        String* d = String.withFormat("/run/user/%u", geteuid());
+        IPCUnixStat* s = IPCUnixStat.ofPath(d);
+        if (s != (IPCUnixStat*)0 && (s.mode & (u32)0xF000) == (u32)0x4000 && s.uid == geteuid())
+            return d;
+        return (String*)0;
         }
 
     // A name is letters, digits, '.', '-' and '_', at most 200 bytes: it
@@ -690,6 +718,245 @@ class IPCUnix
             {
             }
         return (IPCHello*)0;
+        }
+
+    // ── Install ─────────────────────────────────────────────────────────
+
+    // Where systemd looks for this user's units: $XDG_CONFIG_HOME/systemd/user,
+    // else ~/.config/systemd/user.
+    static String* unitDir(void)
+        {
+        String* c = Platform.env(String.withCString("XDG_CONFIG_HOME"));
+        if (c.byteLength() == (u32)0)
+            return String.withFormat("%s/.config/systemd/user", Platform.home().cString());
+        return String.withFormat("%s/systemd/user", c.cString());
+        }
+
+    static String* _mark(String* name)
+        {
+        return String.withFormat("# Written by IPC.install for %s; IPC.uninstall removes it.\n", name.cString());
+        }
+
+    // Whether the unit file at `path` is one IPC.install wrote for `name`.
+    static bool _ours(String* path, String* name)
+        {
+        String* t = Files.readText(path);
+        return t != (String*)0 && t.hasPrefix(IPCUnix._mark(name));
+        }
+
+    // Every directory down to `path`, each made if missing.
+    static void _makeDirs(String* path)
+        {
+        u8* c = path.cString();
+        u32 n = path.byteLength();
+        for (u32 i = (u32)1; i <= n; i++)
+            if (i == n || c[i] == (u8)'/')
+                mkdir(path.substringBytes((u32)0, i).cString(), (u32)0x1ED);    // 0755
+        }
+
+    // One word of ExecStart: quoted, with systemd's specifiers and
+    // variables kept literal.
+    static String* _word(String* v)
+        {
+        String* o = String.withCString("\"");
+        u8* c = v.cString();
+        for (u32 i = (u32)0; i < v.byteLength(); i++)
+            {
+            u8 b = c[i];
+            if (b == (u8)'"' || b == (u8)'\\')
+                o.appendByte((u8)'\\');
+            if (b == (u8)'%')
+                o.appendByte((u8)'%');
+            if (b == (u8)'$')
+                o.appendByte((u8)'$');
+            o.appendByte(b);
+            }
+        o.appendByte((u8)'"');
+        return o;
+        }
+
+    // systemctl --user --quiet <args>: its exit status, or -1 when it could
+    // not be started. --quiet keeps what it says on success ("Created
+    // symlink") out of the program's own output; a quiet call also sends
+    // its errors to /dev/null, for a step whose failure does not matter.
+    static i32 _systemctl(Array* args, bool quiet)
+        {
+        u32 n = args.count();
+        pointer* argv = new pointer[n + (u32)4];
+        Array* keep = new Array();
+        argv[0] = (pointer)"systemctl";
+        argv[1] = (pointer)"--user";
+        argv[2] = (pointer)"--quiet";
+        for (u32 i = (u32)0; i < n; i++)
+            {
+            String* a = (String*)args.get(i);
+            keep.add((Object*)a);
+            argv[i + (u32)3] = (pointer)a.cString();
+            }
+        argv[n + (u32)3] = (pointer)0;
+        u8 fa[80];
+        pointer fap = (pointer)0;
+        if (quiet)
+            {
+            posix_spawn_file_actions_init((pointer)&fa[0]);
+            posix_spawn_file_actions_addopen((pointer)&fa[0], (i32)2, "/dev/null", (i32)1, (u32)0);   // O_WRONLY
+            fap = (pointer)&fa[0];
+            }
+        i32 pid = (i32)0;
+        // systemctl --user finds the user's manager through XDG_RUNTIME_DIR:
+        // given it here when this process has none but the user has one.
+        pointer envp = __environ;
+        Array* env = new Array();
+        pointer* withDir = (pointer*)0;
+        String* rd = IPCUnix.runtimeDir();
+        if (Platform.env(String.withCString("XDG_RUNTIME_DIR")).byteLength() == (u32)0 && rd != (String*)0)
+            {
+            pointer* cur = (pointer*)__environ;
+            u32 n = (u32)0;
+            while (cur != (pointer*)0 && cur[n] != (pointer)0)
+                n = n + (u32)1;
+            withDir = new pointer[n + (u32)2];
+            for (u32 i = (u32)0; i < n; i++)
+                withDir[i] = cur[i];
+            String* kv = String.withFormat("XDG_RUNTIME_DIR=%s", rd.cString());
+            env.add((Object*)kv);
+            withDir[n] = (pointer)kv.cString();
+            withDir[n + (u32)1] = (pointer)0;
+            envp = (pointer)withDir;
+            }
+        i32 rc = posix_spawnp(&pid, "systemctl", fap, (pointer)0, (pointer)argv, envp);
+        if (withDir != (pointer*)0)
+            delete withDir;
+        if (quiet)
+            posix_spawn_file_actions_destroy((pointer)&fa[0]);
+        delete argv;
+        if (rc != (i32)0)
+            return (i32)-1;
+        i32 status = (i32)0;
+        while (waitpid(pid, &status, (i32)0) < (i32)0)
+            {
+            }
+        if ((status & (i32)$7F) != (i32)0)
+            return (i32)128 + (status & (i32)$7F);
+        return (status >> (i32)8) & (i32)$FF;
+        }
+
+    static i32 _sc(string a, String* b, bool quiet)
+        {
+        Array* args = new Array();
+        args.add((Object*)String.withCString(a));
+        if (b != (String*)0)
+            args.add((Object*)b);
+        return IPCUnix._systemctl(args, quiet);
+        }
+
+    static i32 _sc2(string a, string b, String* c, bool quiet)
+        {
+        Array* args = new Array();
+        args.add((Object*)String.withCString(a));
+        args.add((Object*)String.withCString(b));
+        if (c != (String*)0)
+            args.add((Object*)c);
+        return IPCUnix._systemctl(args, quiet);
+        }
+
+    static IPCError* install(IPCService* a)
+        {
+        if (!IPCUnix.nameOK(a.name))
+            return IPCError.withC(IPCError.notInstalled(), "IPC.install: a name is letters, digits, '.', '-' and '_'");
+        if (a.isSystem())
+            return IPCError.withC(IPCError.notInstalled(), "IPC.install: a system service is not installed on Linux yet");
+        if (a.executable == (String*)0 || !a.executable.hasPrefix(String.withCString("/")) || !Files.exists(a.executable))
+            return IPCError.withC(IPCError.notInstalled(), "IPC.install: the executable must be an absolute path to an existing file");
+        Data* image = Files.readData(a.executable);
+        if (image == (Data*)0)
+            return IPCError.with(IPCError.notInstalled(), String.withFormat("IPC.install: cannot read %s", a.executable.cString()));
+        String* h = Sha256.hex(image.bytes(), image.length());
+        String* units = IPCUnix.unitDir();
+        String* sock = String.withFormat("%s/%s.socket", units.cString(), a.name.cString());
+        String* svc = String.withFormat("%s/%s.service", units.cString(), a.name.cString());
+        if ((Files.exists(sock) && !IPCUnix._ours(sock, a.name)) || (Files.exists(svc) && !IPCUnix._ours(svc, a.name)))
+            return IPCError.with(IPCError.notInstalled(), String.withFormat("IPC.install: %s has units IPC.install did not write", a.name.cString()));
+        IPCUnix._makeDirs(units);
+        String* st = IPCUnix._mark(a.name);
+        st.appendFormat("[Unit]\nDescription=IPC socket for %s\n\n[Socket]\nListenStream=%%t/xc-ipc/%s.sock\nSocketMode=0600\nDirectoryMode=0700\n\n[Install]\nWantedBy=sockets.target\n",
+                        a.name.cString(), a.name.cString());
+        String* sv = IPCUnix._mark(a.name);
+        sv.appendFormat("[Unit]\nDescription=IPC worker %s\nRequires=%s.socket\n\n[Service]\nExecStart=", a.name.cString(), a.name.cString());
+        sv.append(IPCUnix._word(a.executable));
+        for (u32 i = (u32)0; i < a.arguments.count(); i++)
+            {
+            sv.appendCString(" ");
+            sv.append(IPCUnix._word((String*)a.arguments.get(i)));
+            }
+        sv.appendCString(a.restartOnCrash ? "\nRestart=on-failure\n" : "\n");
+        // An earlier install's worker stops, so the next call starts this one.
+        IPCUnix._sc("stop", String.withFormat("%s.service", a.name.cString()), true);
+        if (!Files.writeText(sock, st) || !Files.writeText(svc, sv))
+            return IPCError.with(IPCError.notInstalled(), String.withFormat("IPC.install: cannot write the units in %s", units.cString()));
+        String* rec = IPCUnix.recordDir();
+        IPCUnix._makeDirs(rec);
+        if (!Files.writeText(String.withFormat("%s/%s.sha256", rec.cString(), a.name.cString()), String.withFormat("%s\n", h.cString()))
+            || !Files.writeText(String.withFormat("%s/%s.path", rec.cString(), a.name.cString()), String.withFormat("%s\n", a.executable.cString())))
+            return IPCError.with(IPCError.notInstalled(), String.withFormat("IPC.install: cannot write the record in %s", rec.cString()));
+        if (IPCUnix._sc("daemon-reload", (String*)0, false) != (i32)0)
+            return IPCError.withC(IPCError.notInstalled(), "IPC.install: systemctl --user daemon-reload failed (is there a systemd user session? loginctl enable-linger)");
+        i32 rc = IPCUnix._sc2("enable", "--now", String.withFormat("%s.socket", a.name.cString()), false);
+        if (rc != (i32)0)
+            return IPCError.with(IPCError.notInstalled(), String.withFormat("IPC.install: systemctl --user enable --now %s.socket failed (status %d)", a.name.cString(), rc));
+        return (IPCError*)0;
+        }
+
+    static IPCError* uninstall(String* name)
+        {
+        if (!IPCUnix.nameOK(name))
+            return IPCError.withC(IPCError.notInstalled(), "IPC.uninstall: a name is letters, digits, '.', '-' and '_'");
+        String* units = IPCUnix.unitDir();
+        String* sock = String.withFormat("%s/%s.socket", units.cString(), name.cString());
+        String* svc = String.withFormat("%s/%s.service", units.cString(), name.cString());
+        bool had = IPCUnix._ours(sock, name) || IPCUnix._ours(svc, name);
+        if (IPCUnix._ours(sock, name))
+            IPCUnix._sc2("disable", "--now", String.withFormat("%s.socket", name.cString()), true);
+        if (IPCUnix._ours(svc, name))
+            IPCUnix._sc("stop", String.withFormat("%s.service", name.cString()), true);
+        if (IPCUnix._ours(sock, name))
+            unlink(sock.cString());
+        if (IPCUnix._ours(svc, name))
+            unlink(svc.cString());
+        String* rec = IPCUnix.recordDir();
+        unlink(String.withFormat("%s/%s.sha256", rec.cString(), name.cString()).cString());
+        unlink(String.withFormat("%s/%s.path", rec.cString(), name.cString()).cString());
+        if (had)
+            IPCUnix._sc("daemon-reload", (String*)0, true);
+        return (IPCError*)0;
+        }
+
+    // installed, running or notInstalled: from what IPC.install wrote and
+    // what systemd says of the service, else whether a worker started some
+    // other way answers at the socket.
+    static i32 status(String* name)
+        {
+        if (!IPCUnix.nameOK(name))
+            return IPCStatus.notInstalled();
+        String* sock = String.withFormat("%s/%s.socket", IPCUnix.unitDir().cString(), name.cString());
+        if (IPCUnix._ours(sock, name))
+            {
+            Array* args = new Array();
+            args.add((Object*)String.withCString("is-active"));
+            args.add((Object*)String.withCString("--quiet"));
+            args.add((Object*)String.withFormat("%s.service", name.cString()));
+            return IPCUnix._systemctl(args, true) == (i32)0 ? IPCStatus.running() : IPCStatus.installed();
+            }
+        try
+            {
+            Socket* s = Socket.connectUnix(IPCUnix.socketPath(name));
+            s.close();
+            return IPCStatus.running();
+            }
+        catch (SocketError e)
+            {
+            }
+        return IPCStatus.notInstalled();
         }
 
     // ── The client ──────────────────────────────────────────────────────

@@ -14,6 +14,10 @@ Everything since 1.1.
   by scanning all the functions of the program, once per call. A program of
   about 1,500 files that took more than 30 minutes now takes 7 minutes 21
   seconds. The code xcc generates is unchanged.
+- **`Process.run` passes the environment from a static Linux program**. A
+  program built with `-static` started the other program with no
+  environment at all; it now passes its own, as a dynamically linked one
+  does.
 - **A library built from an edited standard library links** (#1762). A
   program used to be refused whenever a standard-library file it shares with
   a library differed from its own. Now, when the file declares the same
@@ -142,6 +146,13 @@ Everything since 1.1.
   `sameUser`, `executableHash` (the SHA-256 of the executable its process
   maps) and `installedAt`, with and/or. A crash mid-call fails the call with
   `interrupted`, and the size limits and `exitWhenIdle` work as on macOS.
+  See [IPC](/compiler/api/ipc/#a-worker-of-its-own-on-linux).
+- **`IPC.install` on Linux** (#1792). It installs the worker as a systemd
+  user service: a socket unit, so systemd starts the worker with the first
+  call and again after it exits, and a service unit, each marked as written
+  by `IPC.install`. It records the worker's SHA-256, which a client then
+  requires by default. `IPC.uninstall` removes exactly what it wrote, and
+  `IPC.status` says `installed` or `running`. It needs a systemd user session.
   See [IPC](/compiler/api/ipc/#a-worker-of-its-own-on-linux).
 - **`IPC` size limits** (#1792). Each side of an `IPC` connection keeps a
   `CoderLimits`, `IPC.connection(proxy).limits()` in the client and

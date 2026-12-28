@@ -1412,6 +1412,10 @@ class IPC
         IPCError* e = IPCXPC.install(a);
         if (e != (IPCError*)0)
             throw e;
+#elif _IPC_UNIX
+        IPCError* e = IPCUnix.install(a);
+        if (e != (IPCError*)0)
+            throw e;
 #else
         throw IPCError.withC(IPCError.notInstalled(), "IPC.install: installing a worker is not implemented on this platform yet");
 #endif
@@ -1422,6 +1426,10 @@ class IPC
         {
 #if OS_macos
         IPCError* e = IPCXPC.uninstall(name);
+        if (e != (IPCError*)0)
+            throw e;
+#elif _IPC_UNIX
+        IPCError* e = IPCUnix.uninstall(name);
         if (e != (IPCError*)0)
             throw e;
 #else
@@ -1437,6 +1445,8 @@ class IPC
             return IPCStatus.running();
 #if OS_macos
         return IPCXPC.status(name);
+#elif _IPC_UNIX
+        return IPCUnix.status(name);
 #else
         return IPCStatus.notInstalled();
 #endif

@@ -54,7 +54,11 @@ i32 waitpid(i32 pid, i32* status, i32 options);
 #if OS_darwin
 pointer* _NSGetEnviron(void);
 #else
-extern pointer environ;
+// __environ, not environ: a static musl program's start-up stores the
+// environment in __environ (crt-linux.s), and a use of environ pulled
+// in musl's own, never set, so the program started had none. glibc exports
+// both.
+extern pointer __environ;
 #endif
 #define _PROCESS_CAN_SPAWN 1
 #endif
@@ -118,7 +122,7 @@ class Process
 #if OS_darwin
         pointer envp = *_NSGetEnviron();
 #else
-        pointer envp = environ;
+        pointer envp = __environ;
 #endif
         i32 pid = (i32)0;
         i32 rc = posix_spawnp(&pid, path.cString(), (pointer)0, (pointer)0, (pointer)argv, envp);
