@@ -3208,6 +3208,18 @@ class ClassInfo
             IRValue* r = emit(String.withCString(inc ? "FAdd" : "FSub"), String.withCString("F32"), so);
             return packFromF32(r, stripQual(ty));
             }
+        // A POINTER steps by one element, as `p + 1` and `p - 1` do: an Add
+        // of 1 moved it one byte, into the middle of anything wider (#2052).
+        if (isPtrIr(old.ty()))
+            {
+            Array* po = new Array();
+            po.add((Object*)IROperand.immI(inc ? (i32)1 : (i32)-1, String.withCString(inc ? "U16" : "I16")));
+            IRValue* by = emit(String.withCString("Const"), String.withCString(inc ? "U16" : "I16"), po);
+            Array* eo = new Array();
+            eo.add((Object*)IROperand.useVal(old));
+            eo.add((Object*)IROperand.useVal(by));
+            return emit(String.withCString("ElementAddr"), old.ty(), eo);
+            }
         Array* co = new Array();
         co.add((Object*)IROperand.immI((i32)1, irType(ty)));
         IRValue* one1 = emit(String.withCString("Const"), irType(ty), co);

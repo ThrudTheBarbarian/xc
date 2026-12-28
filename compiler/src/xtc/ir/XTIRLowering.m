@@ -7347,6 +7347,19 @@ static XTIROpcode binaryOpcodeFor(XTBinaryOp op, XTType* resolvedType, BOOL* isC
                                                [XTIROperand useWithValueId:one.valueId] ]];
         return [self packFromF32:r pack:ast];
         }
+    // A POINTER steps by one element, as `p + 1` and `p - 1` do (#2052). As
+    // the port.
+    if (oldVal.type.kind == XTIRTypeKindPtr)
+        {
+        XTIRType* byTy = isInc ? [XTIRType u16Type] : [XTIRType i16Type];
+        XTIRValue* by = [self emitInsnOpcode:XTIROpConst
+                                      result:byTy
+                                    operands:@[ [XTIROperand immIWithType:byTy value:(isInc ? 1 : -1)] ]];
+        return [self emitInsnOpcode:XTIROpElementAddr
+                             result:oldVal.type
+                           operands:@[ [XTIROperand useWithValueId:oldVal.valueId],
+                                       [XTIROperand useWithValueId:by.valueId] ]];
+        }
     XTIRValue* one = [self allocateValueOfType:ty atSite:self.currentBlock];
     XTIRInsn* cone = [[XTIRInsn alloc] initWithOpcode:XTIROpConst
                                                result:one
@@ -7380,7 +7393,7 @@ static XTIROpcode binaryOpcodeFor(XTBinaryOp op, XTType* resolvedType, BOOL* isC
         XTIRValue* oldVal = [self emitLoad:addr pointeeType:elemIR];
         if (!oldVal)
             return nil;
-        if (!XTIRTypeKindIsInteger(elemIR.kind))
+        if (!XTIRTypeKindIsInteger(elemIR.kind) && elemIR.kind != XTIRTypeKindPtr)
             {
             [self softFailLoweringAt:loc
                          withMessage:@"lowering: subscript ++/-- on non-integer element"];
@@ -7404,7 +7417,7 @@ static XTIROpcode binaryOpcodeFor(XTBinaryOp op, XTType* resolvedType, BOOL* isC
         XTIRValue* fa = [self memberFieldAddr:m pointeeOut:&elemIR location:loc];
         if (!fa || !elemIR)
             return nil; // memberFieldAddr reported the reason
-        if (!XTIRTypeKindIsInteger(elemIR.kind))
+        if (!XTIRTypeKindIsInteger(elemIR.kind) && elemIR.kind != XTIRTypeKindPtr)
             {
             [self softFailLoweringAt:loc
                          withMessage:@"lowering: member ++/-- on non-integer field"];
@@ -7459,7 +7472,7 @@ static XTIROpcode binaryOpcodeFor(XTBinaryOp op, XTType* resolvedType, BOOL* isC
             XTIRValue* fa = [self emitFieldAddr:self.currentSelf
                                      fieldIndex:slot.unsignedIntegerValue
                                      resultType:[XTIRType ptrToType:fieldIR window:XTIRWindowUnbanked]];
-            if (!XTIRTypeKindIsInteger(fieldIR.kind))
+            if (!XTIRTypeKindIsInteger(fieldIR.kind) && fieldIR.kind != XTIRTypeKindPtr)
                 {
                 [self softFailLoweringAt:loc
                              withMessage:@"lowering: member ++/-- on non-integer field"];
@@ -7479,7 +7492,8 @@ static XTIROpcode binaryOpcodeFor(XTBinaryOp op, XTType* resolvedType, BOOL* isC
     if (!oldVal)
         return nil;
     XTIRType* ty = oldVal.type;
-    if (!ty || !XTIRTypeKindIsInteger(ty.kind))
+    // A pointer steps too, by one element (#2052). As the port.
+    if (!ty || (!XTIRTypeKindIsInteger(ty.kind) && ty.kind != XTIRTypeKindPtr))
         {
         [self softFailLoweringAt:loc
                      withMessage:@"lowering: ++/-- on non-integer type"];
