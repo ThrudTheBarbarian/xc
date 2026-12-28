@@ -3826,10 +3826,22 @@ class X86Mn
         {
         u32 section = (u32)0; // 0 = text, 1 = data
         _dwarf = (DwarfWriter*)0;
-        Array* lines = source.splitOnByte((u8)'\n');
-        for (u32 li = (u32)0; li < lines.count(); li = li + (u32)1)
+        // A line at a time, each taken from the text as it is reached: a
+        // large program's text is millions of lines, and splitting it first
+        // held a string for every one of them while it was assembled (#1989).
+        u8* sb = source.cString();
+        u32 slen = source.byteLength();
+        u32 pos = (u32)0;
+        bool more = true;
+        while (more)
             {
-            String* l = stripAsmComment((String*)lines.get(li)).trimmed();
+            u32 e = pos;
+            while (e < slen && sb[e] != (u8)'\n')
+                e = e + (u32)1;
+            String* raw = source.substringBytes(pos, e - pos);
+            more = e < slen;
+            pos = e + (u32)1;
+            String* l = stripAsmComment(raw).trimmed();
             if (l.byteLength() == (u32)0)
                 continue;
 
