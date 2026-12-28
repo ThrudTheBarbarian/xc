@@ -179,7 +179,9 @@ enum Arm64Mnemonic = {
     a64Zero, a64Zip1, a64Zip2,
     a64Fcvtl, a64Fcvtl2, a64Fcvtn, a64Fcvtn2, a64Xtn, a64Xtn2,
     a64Ushll, a64Ushll2, a64Shll, a64Shll2,
-    a64Mrs, a64Msr
+    a64Mrs, a64Msr,
+    a64Aese, a64Aesd, a64Aesmc, a64Aesimc, a64Pmull, a64Pmull2,
+    a64Sha256h, a64Sha256h2, a64Sha256su0, a64Sha256su1
 };
 
 class Arm64Mn
@@ -267,6 +269,10 @@ class Arm64Mn
         Arm64Mn.def(a64Ushll, "ushll"); Arm64Mn.def(a64Ushll2, "ushll2"); Arm64Mn.def(a64Shll, "shll");
         Arm64Mn.def(a64Shll2, "shll2");
         Arm64Mn.def(a64Mrs, "mrs"); Arm64Mn.def(a64Msr, "msr");
+        Arm64Mn.def(a64Aese, "aese"); Arm64Mn.def(a64Aesd, "aesd"); Arm64Mn.def(a64Aesmc, "aesmc");
+        Arm64Mn.def(a64Aesimc, "aesimc"); Arm64Mn.def(a64Pmull, "pmull"); Arm64Mn.def(a64Pmull2, "pmull2");
+        Arm64Mn.def(a64Sha256h, "sha256h"); Arm64Mn.def(a64Sha256h2, "sha256h2");
+        Arm64Mn.def(a64Sha256su0, "sha256su0"); Arm64Mn.def(a64Sha256su1, "sha256su1");
     }
 
     // The number of a mnemonic, or a64Unknown for one no encoder tests.
@@ -1084,7 +1090,8 @@ class Arm64Asm
         // The encoders test this number, not the String (#330).
         u16 mc = Arm64Mn.find(mn);
 
-        u32 w = encSme(mn, mc, ops);            if (_hit) return w;
+        u32 w = encCrypto(mc, ops);             if (_hit) return w;
+        w = encSme(mn, mc, ops);                if (_hit) return w;
         w = encNeon(mn, mc, ops, pc);           if (_hit) return w;
         w = encAtomics(mn, mc, ops, pc);        if (_hit) return w;
         w = encMoves(mn, mc, ops, pc);          if (_hit) return w;
@@ -1359,6 +1366,90 @@ class Arm64Asm
         }
         _hit = true;
         return (u32)$2F00A400 | q | (((u32)16 + sh) << (u32)16) | (s.num() << (u32)5) | d.num();
+    }
+
+    // The register number of `vN.<arr>` for exactly that arrangement, or -1.
+    static i32 vNumAs(String* s0, string arr)
+    {
+        if (s0 == (String*)0) return -1;
+        String* s = s0.trimmed();
+        if (!s.hasPrefix(String.withCString("v"))) return -1;
+        u32 dot = s.byteIndexOf(String.withCString("."));
+        if (dot == (u32)$FFFF_FFFF || dot < (u32)2) return -1;
+        if (!s.substringFromByte(dot + (u32)1).equals(String.withCString(arr))) return -1;
+        i32 n = 0;
+        for (u32 i = (u32)1; i < dot; i = i + (u32)1) {
+            u8 d = s.byteAt(i);
+            if (d < (u8)'0' || d > (u8)'9') return -1;
+            n = n * 10 + (i32)(d - (u8)'0');
+        }
+        return n > 31 ? -1 : n;
+    }
+
+    // The cryptography extension (FEAT_AES, FEAT_PMULL, FEAT_SHA256):
+    //   aese/aesd/aesmc/aesimc Vd.16b, Vn.16b
+    //   pmull Vd.1q, Vn.1d, Vm.1d   pmull2 Vd.1q, Vn.2d, Vm.2d   (and .8h from .8b/.16b)
+    //   sha256h/sha256h2 Qd, Qn, Vm.4s   sha256su0 Vd.4s, Vn.4s   sha256su1 Vd.4s, Vn.4s, Vm.4s
+    u32 encCrypto(u16 mc, Array* ops)
+    {
+        u32 base = (u32)0;
+        if (mc == a64Aese) base = $4E284800;
+        else if (mc == a64Aesd) base = $4E285800;
+        else if (mc == a64Aesmc) base = $4E286800;
+        else if (mc == a64Aesimc) base = $4E287800;
+        if (base != (u32)0) {
+            i32 d = ops.count() == (u32)2 ? vNumAs(opAt(ops, (u32)0), "16b") : -1;
+            i32 n = ops.count() == (u32)2 ? vNumAs(opAt(ops, (u32)1), "16b") : -1;
+            _hit = true;
+            if (d < 0 || n < 0) { fail(String.withCString("aes takes Vd.16b, Vn.16b")); return (u32)0; }
+            return base | ((u32)n << (u32)5) | (u32)d;
+        }
+        if (mc == a64Pmull || mc == a64Pmull2) {
+            bool two = mc == a64Pmull2;
+            _hit = true;
+            if (ops.count() != (u32)3) { fail(String.withCString("pmull takes three registers")); return (u32)0; }
+            i32 d = vNumAs(opAt(ops, (u32)0), "1q");
+            u32 sz = (u32)3;
+            string src = two ? "2d" : "1d";
+            if (d < 0) {
+                d = vNumAs(opAt(ops, (u32)0), "8h");
+                sz = (u32)0;
+                src = two ? "16b" : "8b";
+            }
+            i32 n = vNumAs(opAt(ops, (u32)1), src);
+            i32 m = vNumAs(opAt(ops, (u32)2), src);
+            if (d < 0 || n < 0 || m < 0) { fail(String.withCString("bad pmull arrangement")); return (u32)0; }
+            return (u32)$0E20E000 | ((two ? (u32)1 : (u32)0) << (u32)30) | (sz << (u32)22)
+                 | ((u32)m << (u32)16) | ((u32)n << (u32)5) | (u32)d;
+        }
+        if (mc == a64Sha256h || mc == a64Sha256h2) {
+            _hit = true;
+            FRegRef* d = ops.count() == (u32)3 ? parseFReg(opAt(ops, (u32)0)) : FRegRef.no();
+            FRegRef* n = ops.count() == (u32)3 ? parseFReg(opAt(ops, (u32)1)) : FRegRef.no();
+            i32 m = ops.count() == (u32)3 ? vNumAs(opAt(ops, (u32)2), "4s") : -1;
+            if (!d.ok() || !n.ok() || d.sz() != (u32)4 || n.sz() != (u32)4 || m < 0) {
+                fail(String.withCString("sha256h takes Qd, Qn, Vm.4s"));
+                return (u32)0;
+            }
+            return (mc == a64Sha256h ? (u32)$5E004000 : (u32)$5E005000)
+                 | ((u32)m << (u32)16) | (n.num() << (u32)5) | d.num();
+        }
+        if (mc == a64Sha256su0) {
+            _hit = true;
+            i32 d = ops.count() == (u32)2 ? vNumAs(opAt(ops, (u32)0), "4s") : -1;
+            i32 n = ops.count() == (u32)2 ? vNumAs(opAt(ops, (u32)1), "4s") : -1;
+            if (d < 0 || n < 0) { fail(String.withCString("sha256su0 takes Vd.4s, Vn.4s")); return (u32)0; }
+            return (u32)$5E282800 | ((u32)n << (u32)5) | (u32)d;
+        }
+        if (mc == a64Sha256su1) {
+            _hit = true;
+            i32 d = ops.count() == (u32)3 ? vNumAs(opAt(ops, (u32)0), "4s") : -1;
+            i32 n = ops.count() == (u32)3 ? vNumAs(opAt(ops, (u32)1), "4s") : -1;
+            i32 m = ops.count() == (u32)3 ? vNumAs(opAt(ops, (u32)2), "4s") : -1;
+            if (d < 0 || n < 0 || m < 0) { fail(String.withCString("sha256su1 takes Vd.4s, Vn.4s, Vm.4s")); return (u32)0; }
+            return (u32)$5E006000 | ((u32)m << (u32)16) | ((u32)n << (u32)5) | (u32)d;
+        }
+        return (u32)0;
     }
 
     u32 encNeon(String* mn, u16 mc, Array* ops, u32 pc)

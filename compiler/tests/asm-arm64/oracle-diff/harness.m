@@ -5,9 +5,9 @@
 
 static NSData* clangEncode(NSArray<NSString*>* lines)
     {
-    // SME/SVE are extensions the default target lacks; enabling them changes
-    // no other encoding.
-    NSMutableString* s = [@".text\n.arch_extension sme\n.arch_extension sme-f64f64\n" mutableCopy];
+    // SME/SVE and the AES/SHA-256 instructions are extensions the default
+    // target lacks; enabling them changes no other encoding.
+    NSMutableString* s = [@".text\n.arch_extension sme\n.arch_extension sme-f64f64\n.arch_extension aes\n.arch_extension sha2\n" mutableCopy];
     for (NSString* l in lines)
         {
         [s appendString:l];

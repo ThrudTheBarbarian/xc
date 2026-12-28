@@ -1,0 +1,16 @@
+aese v1.16b, v2.16b
+aese v0.16b, v31.16b
+aesd v1.16b, v2.16b
+aesmc v1.16b, v2.16b
+aesmc v30.16b, v30.16b
+aesimc v1.16b, v2.16b
+pmull v1.1q, v2.1d, v3.1d
+pmull2 v1.1q, v2.2d, v3.2d
+pmull v17.1q, v18.1d, v31.1d
+pmull v1.8h, v2.8b, v3.8b
+pmull2 v1.8h, v2.16b, v3.16b
+sha256h q1, q2, v3.4s
+sha256h q0, q31, v30.4s
+sha256h2 q1, q2, v3.4s
+sha256su0 v1.4s, v2.4s
+sha256su1 v1.4s, v2.4s, v3.4s

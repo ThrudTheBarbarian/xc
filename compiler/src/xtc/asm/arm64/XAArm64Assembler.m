@@ -858,6 +858,78 @@ static int xaEncodeSME(NSString *mn, NSArray<NSString *> *ops, uint32_t *out, NS
     #undef SMEBAD
 }
 
+// The register number of `vN.<arr>` for exactly that arrangement, or -1.
+static int vNumAs(NSString *s, NSString *arr) {
+    s = [s stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
+    if (![s hasPrefix:@"v"]) return -1;
+    NSArray *p = [s componentsSeparatedByString:@"."];
+    if (p.count != 2 || ![p[1] isEqualToString:arr] || [p[0] length] < 2) return -1;
+    NSScanner *sc = [NSScanner scannerWithString:[p[0] substringFromIndex:1]];
+    int n; if (![sc scanInt:&n] || ![sc isAtEnd] || n < 0 || n > 31) return -1;
+    return n;
+}
+
+// The cryptography extension (FEAT_AES, FEAT_PMULL, FEAT_SHA256). Returns 1
+// and the word for one of its mnemonics, -1 (with *error) for a bad operand,
+// 0 for any other mnemonic.
+//   aese/aesd/aesmc/aesimc Vd.16b, Vn.16b
+//   pmull Vd.1q, Vn.1d, Vm.1d   pmull2 Vd.1q, Vn.2d, Vm.2d   (and .8h from .8b/.16b)
+//   sha256h/sha256h2 Qd, Qn, Vm.4s   sha256su0 Vd.4s, Vn.4s   sha256su1 Vd.4s, Vn.4s, Vm.4s
+static int xaEncodeCrypto(NSString *mn, NSArray<NSString *> *ops, uint32_t *w, NSError **error) {
+    static NSDictionary *aes;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        aes = @{@"aese":@0x4E284800u,@"aesd":@0x4E285800u,@"aesmc":@0x4E286800u,@"aesimc":@0x4E287800u};
+    });
+    NSNumber *b = aes[mn];
+    if (b) {
+        int d = ops.count == 2 ? vNumAs(ops[0], @"16b") : -1;
+        int n = ops.count == 2 ? vNumAs(ops[1], @"16b") : -1;
+        if (d < 0 || n < 0) { if (error) *error = asmErr(@"aes takes Vd.16b, Vn.16b"); return -1; }
+        *w = b.unsignedIntValue | ((uint32_t)n << 5) | (uint32_t)d;
+        return 1;
+    }
+    BOOL p1 = [mn isEqualToString:@"pmull"], p2 = [mn isEqualToString:@"pmull2"];
+    if (p1 || p2) {
+        if (ops.count != 3) { if (error) *error = asmErr(@"pmull takes three registers"); return -1; }
+        int d = vNumAs(ops[0], @"1q");
+        uint32_t sz = 3;
+        NSString *src = p2 ? @"2d" : @"1d";
+        if (d < 0) { d = vNumAs(ops[0], @"8h"); sz = 0; src = p2 ? @"16b" : @"8b"; }
+        int n = vNumAs(ops[1], src), m = vNumAs(ops[2], src);
+        if (d < 0 || n < 0 || m < 0) { if (error) *error = asmErr(@"bad pmull arrangement"); return -1; }
+        *w = 0x0E20E000u | ((uint32_t)(p2 ? 1 : 0) << 30) | (sz << 22) | ((uint32_t)m << 16) | ((uint32_t)n << 5) | (uint32_t)d;
+        return 1;
+    }
+    BOOL h1 = [mn isEqualToString:@"sha256h"], h2 = [mn isEqualToString:@"sha256h2"];
+    if (h1 || h2) {
+        int d, dz, n, nz;
+        int m = ops.count == 3 ? vNumAs(ops[2], @"4s") : -1;
+        if (ops.count != 3 || !parseFReg(ops[0], &d, &dz) || !parseFReg(ops[1], &n, &nz) || dz != 4 || nz != 4 || m < 0) {
+            if (error) *error = asmErr(@"sha256h takes Qd, Qn, Vm.4s");
+            return -1;
+        }
+        *w = (h1 ? 0x5E004000u : 0x5E005000u) | ((uint32_t)m << 16) | ((uint32_t)n << 5) | (uint32_t)d;
+        return 1;
+    }
+    if ([mn isEqualToString:@"sha256su0"]) {
+        int d = ops.count == 2 ? vNumAs(ops[0], @"4s") : -1;
+        int n = ops.count == 2 ? vNumAs(ops[1], @"4s") : -1;
+        if (d < 0 || n < 0) { if (error) *error = asmErr(@"sha256su0 takes Vd.4s, Vn.4s"); return -1; }
+        *w = 0x5E282800u | ((uint32_t)n << 5) | (uint32_t)d;
+        return 1;
+    }
+    if ([mn isEqualToString:@"sha256su1"]) {
+        int d = ops.count == 3 ? vNumAs(ops[0], @"4s") : -1;
+        int n = ops.count == 3 ? vNumAs(ops[1], @"4s") : -1;
+        int m = ops.count == 3 ? vNumAs(ops[2], @"4s") : -1;
+        if (d < 0 || n < 0 || m < 0) { if (error) *error = asmErr(@"sha256su1 takes Vd.4s, Vn.4s, Vm.4s"); return -1; }
+        *w = 0x5E006000u | ((uint32_t)m << 16) | ((uint32_t)n << 5) | (uint32_t)d;
+        return 1;
+    }
+    return 0;
+}
+
 - (uint32_t)encodeLine:(NSString *)line
                     pc:(uint64_t)pc
                resolve:(uint32_t (^)(NSString *, BOOL *))resolve
@@ -887,6 +959,7 @@ static int xaEncodeSME(NSString *mn, NSArray<NSString *> *ops, uint32_t *out, NS
         }
         return (uint32_t)v;
     }
+    { uint32_t w = 0; int h = xaEncodeCrypto(mn, ops, &w, error); if (h < 0) return 0; if (h > 0) return w; }
     { uint32_t w = 0; int h = xaEncodeSME(mn, ops, &w, error); if (h < 0) return 0; if (h > 0) return w; }
 
     // ── NEON (Advanced SIMD) — dispatch before the scalar handlers, which share
