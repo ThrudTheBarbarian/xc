@@ -68,7 +68,7 @@ A scope tears down in a fixed order: **defers first, LIFO; then that scope's ARC
 Two calling-convention rules follow:
 
 - **Always-`+1` returns.** A function whose return type is a class pointer hands the caller an owning reference. The callee has already retained it, so the caller does not.
-- **Callee-retains-params.** A class-pointer parameter is retained on function entry and released on exit. This is net-neutral if the body uses the pointer only transiently. A store that outlives the call (into a global, or into another heap object's field) keeps the +1 from the entry retain.
+- **A parameter stays alive for the whole call.** A class-pointer parameter is borrowed from the caller, whose reference keeps it alive until the call returns; a store that outlives the call (into a global, or into another heap object's field) retains it there. When the caller reads the argument straight from a field, a global, an array element or a local whose address is taken, it retains it for the call and releases it at the end of the statement, so a callee that drops that field cannot free its own argument. A method's `self` is retained on entry and released on exit.
 
 `retain`, `release` and `delete` on a class instance are **rejected at compile time**, because the compiler owns class refcounts. `delete` remains valid on a struct or a primitive array, which ARC does not manage.
 

@@ -1580,10 +1580,15 @@ Two calling-convention rules:
 
 - **Always-`+1` returns.** A function returning a class pointer
   hands the caller an owning reference.
-- **Callee-retains-params.** A class-pointer parameter is
-  retained on entry and released on exit. This is net-neutral
-  for transient use; stores that outlive the call (into globals
-  or other heap objects) pick up the +1.
+- **A parameter stays alive for the whole call.** A
+  class-pointer parameter is borrowed from the caller, whose
+  reference keeps it alive until the call returns; a store that
+  outlives the call (into a global or another heap object)
+  retains it there. An argument the caller reads straight from a
+  field, a global, an array element or a local whose address is
+  taken is retained by the caller for the call and released at
+  the end of the statement. A method's `self` is retained on
+  entry and released on exit.
 
 Under ARC, the manual `retain` / `release` / `delete` statements
 on class instances are **rejected during semantic analysis**

@@ -97,6 +97,15 @@ Everything since 1.1.
   the copy once its assembly text is made, which took a program of about
   1,500 files from 17.3 GB to 16.6 GB at its peak.
 
+### Fixed
+
+- **An argument read straight from a field stays alive through the call**
+  (#2001). Passing a field, a global, an array element or a local whose
+  address is taken, as in `h.put(two, h.leaf)`, to a callee that then dropped
+  that field freed the argument while the callee was still using it. The
+  caller now keeps such an argument alive until the end of the statement, as
+  the rule that a parameter stays alive for the whole call says.
+
 ### Added
 
 - **`--portable-rpath`** (#1919). A program built with it records no search
