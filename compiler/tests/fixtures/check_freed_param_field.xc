@@ -1,6 +1,7 @@
-// param_field.xc — #2001: an argument read from a field, and the field set
-// again in the callee, frees the object while the parameter still names it.
-// Under -fcheck-freed the read of b.n traps until #2001 is fixed.
+// check_freed_param_field.xc — an argument read from a field stays alive when
+// the callee sets that field again (#2001): the parameter keeps it. Found by
+// -fcheck-freed, whose weekly run kept it as a repro until the fix; it runs
+// clean with and without the flag.
 #import "Stdio.xc"
 
 class Leaf { i32 n; void dealloc(void) { n = (i32)-1; } }

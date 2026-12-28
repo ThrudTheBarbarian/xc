@@ -1,6 +1,7 @@
-// out_param.xc — #2012: a local stored through an out-parameter (T**) is not
-// retained, so the callee's release on return frees what the caller now
-// holds. Under -fcheck-freed the call on it traps until #2012 is fixed.
+// check_freed_out_param.xc — a local stored through an out-parameter (T**)
+// stays alive for the caller (#2012): the store retains it. Found by
+// -fcheck-freed, whose weekly run kept it as a repro until the fix; it runs
+// clean with and without the flag.
 #import "Foundation.xc"
 
 void fromLocal(String** out, i32 i) { String* s = String.withFormat("local %d", i); out[0] = s; }

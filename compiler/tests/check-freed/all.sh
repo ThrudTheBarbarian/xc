@@ -71,6 +71,7 @@ grep -v '^ok ' "$W/res.txt"
 
 : > "$W/rep.txt"
 for f in tests/check-freed/repros/*.xc; do
+    [ -f "$f" ] || continue     # none left: every bug they stood for is fixed
     n=$(basename "$f" .xc); bug=$(grep -m1 -o '#[0-9][0-9]*' "$f")
     if ! perl -e 'alarm 600; exec @ARGV' "$XC" -q -O2 -H . -fcheck-freed -o "$W/$n" "$f" > "$W/$n.b" 2>&1; then
         echo "MISSED $n ($bug): not built: $(grep -m1 -i error "$W/$n.b" | cut -c1-160)"
