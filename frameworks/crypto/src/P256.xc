@@ -3,9 +3,10 @@
 // Part of the Crypto framework; see frameworks/crypto/LICENSE.
 //
 // The field arithmetic, point formulas and scalar multiplications below
-// follow BearSSL's ec_p256_m31 (src/ec/ec_p256_m31.c, commit
-// a8f933a27b14eaf3a348fe9b294bf4262dbb216c):
-//   Copyright (c) 2017 Thomas Pornin
+// follow BearSSL's ec_p256_m31 (src/ec/ec_p256_m31.c), and ECDSA follows its
+// ecdsa_i31_sign_raw.c, ecdsa_i31_vrfy_raw.c and the muladd of
+// ec_p256_m31.c (commit a8f933a27b14eaf3a348fe9b294bf4262dbb216c):
+//   Copyright (c) 2016, 2017 Thomas Pornin
 //   Permission is hereby granted, free of charge, to any person obtaining a
 //   copy of this software and associated documentation files (the
 //   "Software"), to deal in the Software without restriction, including
@@ -16,13 +17,17 @@
 //   notice shall be included in all copies or substantial portions of the
 //   Software. THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND.
 
-// P256.xc — Diffie-Hellman on the NIST P-256 curve (secp256r1; FIPS 186-5,
-// SP 800-56A), in constant time.
+// P256.xc — Diffie-Hellman and ECDSA signatures on the NIST P-256 curve
+// (secp256r1; FIPS 186-5, SP 800-56A), in constant time.
 //
 //     P256PrivateKey* mine = P256PrivateKey.generate();
 //     Data* pub = mine.publicKey().x963();                  // send these 65 bytes
 //     P256PublicKey* peer = P256PublicKey.withX963(theirs); // null if not on the curve
 //     secret: Data* shared = mine.sharedSecret(peer);       // the 32-byte X coordinate
+//
+//     Data* sig = mine.sign(message);                       // 64 bytes, r || s
+//     bool ok = mine.publicKey().verify(sig, message);
+//     Data* der = P256Signature.der(sig);                   // and back with raw()
 //
 // A field element is nine 30-bit limbs in u32s, little-endian, kept below
 // twice the modulus; products are summed in u64s and reduced with signed
@@ -34,10 +39,22 @@
 // infinity" flag is a mask too, so nothing branches on or indexes by a
 // scalar bit. Secret temporaries are wiped on return.
 //
+// ECDSA signs SHA-256 digests (FIPS 186-5 §6.4) with the deterministic
+// nonce of RFC 6979 §3.2, drawn with HMAC-SHA-256 (HmacSha256.xc), so a
+// signature needs no random source and the same message under the same key
+// always signs the same way. Scalars mod n are nine 30-bit limbs too,
+// multiplied in Montgomery form (R = 2^270) and inverted as x^(n-2), so
+// signing branches on nothing secret: the only choices it makes are on a
+// nonce candidate being out of range or r or s coming out zero (each about
+// 2^-32 or less likely), and those candidates are dropped. Verifying works
+// on public values only and may branch.
+//
 // generate() returns null if the system's random source fails.
 #import "Foundation.xc"
 #import "Memory.xc"
 #import "SecureRandom.xc"
+#import "Sha256.xc"
+#import "HmacSha256.xc"
 
 // The modulus p = 2^256 - 2^224 + 2^192 + 2^96 - 1, in 30-bit limbs.
 u32 _p256P[9] = { 0x3FFFFFFF, 0x3FFFFFFF, 0x3FFFFFFF, 0x0000003F, 0x00000000,
@@ -51,6 +68,13 @@ u32 _p256B[9] = { 0x27D2604B, 0x2F38F0F8, 0x053B0F63, 0x0741AC33, 0x1886BC65,
 u8 _p256N[32] = { 0xFF, 0xFF, 0xFF, 0xFF, 0x00, 0x00, 0x00, 0x00, 0xFF, 0xFF, 0xFF, 0xFF,
                   0xFF, 0xFF, 0xFF, 0xFF, 0xBC, 0xE6, 0xFA, 0xAD, 0xA7, 0x17, 0x9E, 0x84,
                   0xF3, 0xB9, 0xCA, 0xC2, 0xFC, 0x63, 0x25, 0x51 };
+
+// n in 30-bit limbs, and R^2 mod n for the Montgomery multiplication mod n
+// (R = 2^270).
+u32 _p256Nl[9] = { 0x3C632551, 0x0EE72B0B, 0x3179E84F, 0x39BEAB69, 0x3FFFFFBC,
+                   0x3FFFFFFF, 0x00000FFF, 0x3FFFC000, 0x0000FFFF };
+u32 _p256R2[9] = { 0x0887AC57, 0x05D911A5, 0x130785E0, 0x2A328AB8, 0x19076A9E,
+                   0x1AFB1658, 0x2484A92B, 0x2A0EBF05, 0x000055AB };
 
 // kG for k = 1 to 15, affine: 18 limbs each, x then y.
 u32 _p256G[270] = {
@@ -694,6 +718,263 @@ class P256
         Memory.wipe((pointer)&p[0], 108);
         return declassify(ok) == 1;
         }
+
+    // Arithmetic mod n, for ECDSA: nine 30-bit limbs, as for the field.
+
+    // Subtract n from d (below 2n) if d >= n. 1 when n was subtracted.
+    static secret: u32 _nReduce(secret: u32* d) : constantTime
+        {
+        secret: u32 t[9];
+        secret: u32 cc = 0;
+        for (u32 i = 0; i < 9; i++)
+            {
+            secret: u32 w = d[i] - _p256Nl[i] - cc;
+            cc = w >> 31;
+            t[i] = w & 0x3FFFFFFF;
+            }
+        cc = cc ^ 1;
+        P256._ccopy(cc, d, &t[0], 9);
+        Memory.wipe((pointer)&t[0], 36);
+        return cc;
+        }
+
+    // d = a + b mod n (a and b below n; d may be either).
+    static void _nAdd(secret: u32* d, secret: u32* a, secret: u32* b) : constantTime
+        {
+        secret: u32 cc = 0;
+        for (u32 i = 0; i < 9; i++)
+            {
+            secret: u32 w = a[i] + b[i] + cc;
+            d[i] = w & 0x3FFFFFFF;
+            cc = w >> 30;
+            }
+        P256._nReduce(d);
+        }
+
+    // d = a * b / 2^270 mod n (a and b below n; d may be either), the
+    // Montgomery product a word at a time: each step adds a[i] * b and the
+    // multiple m * n that clears the low word, then drops that word. The
+    // sum stays below 2n; m is taken mod 2^30 with -1/n mod 2^30.
+    static void _nMul(secret: u32* d, secret: u32* a, secret: u32* b) : constantTime
+        {
+        secret: u32 t[9];
+        for (u32 i = 0; i < 9; i++)
+            t[i] = 0;
+        for (u32 i = 0; i < 9; i++)
+            {
+            secret: u64 x = (u64)a[i];
+            secret: u32 m = ((t[0] + a[i] * b[0]) * 0x2E00BC4F) & 0x3FFFFFFF;
+            secret: u64 cc = ((u64)t[0] + x * (u64)b[0] + (u64)m * (u64)_p256Nl[0]) >> 30;
+            for (u32 j = 1; j < 9; j++)
+                {
+                secret: u64 z = (u64)t[j] + x * (u64)b[j] + (u64)m * (u64)_p256Nl[j] + cc;
+                t[j - 1] = (u32)z & 0x3FFFFFFF;
+                cc = z >> 30;
+                }
+            t[8] = (u32)cc;
+            }
+        P256._nReduce(&t[0]);
+        P256._copy(d, &t[0], 9);
+        Memory.wipe((pointer)&t[0], 36);
+        }
+
+    // d = a^(n-2) for a nonzero a in Montgomery form (a = xR gives
+    // d = R/x), by square-and-multiply on the public exponent n - 2, whose
+    // top bit is set. d must not be a.
+    static void _nInvert(secret: u32* d, secret: u32* a) : constantTime
+        {
+        P256._copy(d, a, 9);
+        for (u32 i = 1; i < 256; i++)
+            {
+            P256._nMul(d, d, d);
+            u32 e = (u32)_p256N[i >> 3];
+            if ((i >> 3) == 31)
+                e = e - 2;
+            if (((e >> (7 - (i & 7))) & 1) == 1)
+                P256._nMul(d, d, a);
+            }
+        }
+
+    // RFC 6979 §3.2 with HMAC-SHA-256; kv holds K (32 bytes), then V.
+    //   K = HMAC_K(V || sep || seed), V = HMAC_K(V)
+    // is steps d to g with the 64-byte seed, and step h.3 without it.
+    static void _drbgUpdate(HmacSha256* h, secret: u8* kv, u8 sep, secret: u8* seed, u32 seedLen) : constantTime
+        {
+        secret: u8 b[1];
+        b[0] = sep;
+        h.start(kv, 32);
+        h.update(kv + 32, 32);
+        h.update(&b[0], 1);
+        if (seedLen > 0)
+            h.update(seed, seedLen);
+        h.finish(kv);
+        h.start(kv, 32);
+        h.update(kv + 32, 32);
+        h.finish(kv + 32);
+        }
+
+    // Steps a to g: the seed is int2octets(x) || bits2octets(digest), the
+    // key and the digest reduced mod n, both 32 bytes, as n has 256 bits.
+    static void _drbgStart(HmacSha256* h, secret: u8* kv, secret: u8* key, u8* digest) : constantTime
+        {
+        secret: u32 e[9];
+        secret: u8 seed[64];
+        P256._decode(&e[0], digest);
+        P256._nReduce(&e[0]);
+        for (u32 i = 0; i < 32; i++)
+            seed[i] = key[i];
+        P256._encode(&seed[32], &e[0]);
+        for (u32 i = 0; i < 32; i++)
+            {
+            kv[i] = 0;
+            kv[32 + i] = 1;
+            }
+        P256._drbgUpdate(h, kv, 0, &seed[0], 64);
+        P256._drbgUpdate(h, kv, 1, &seed[0], 64);
+        Memory.wipe((pointer)&e[0], 36);
+        Memory.wipe((pointer)&seed[0], 64);
+        }
+
+    // Step h: k = V = HMAC_K(V) until 1 <= k < n. A candidate out of range
+    // (about 2^-32) is dropped; only that it was dropped is seen.
+    static void _drbgNonce(HmacSha256* h, secret: u8* kv, secret: u8* k) : constantTime
+        {
+        while (true)
+            {
+            h.start(kv, 32);
+            h.update(kv + 32, 32);
+            h.finish(kv + 32);
+            for (u32 i = 0; i < 32; i++)
+                k[i] = kv[32 + i];
+            if (P256.validScalar(k))
+                return;
+            P256._drbgUpdate(h, kv, 0, (u8*)0, 0);
+            }
+        }
+
+    // k (32 bytes) = the RFC 6979 nonce for a valid scalar key and a 32-byte
+    // digest: the first one in range, which sign uses unless r or s comes
+    // out zero.
+    static void nonce(secret: u8* k, secret: u8* key, u8* digest) : constantTime
+        {
+        HmacSha256* h = new HmacSha256();
+        secret: u8 kv[64];
+        P256._drbgStart(h, &kv[0], key, digest);
+        P256._drbgNonce(h, &kv[0], k);
+        Memory.wipe((pointer)&kv[0], 64);
+        }
+
+    // sig (64 bytes) = r || s, the ECDSA signature (FIPS 186-5 §6.4.1) of a
+    // 32-byte digest under the scalar key, with the RFC 6979 nonce k:
+    // r = x(kG) mod n, s = (e + xr)/k mod n. False, with sig untouched, when
+    // key is not a valid scalar. k and x go into Montgomery form; 1/k stays
+    // in it, so the last product brings s out of it.
+    static bool sign(u8* sig, secret: u8* key, u8* digest) : constantTime
+        {
+        if (!P256.validScalar(key))
+            return false;
+        secret: u32 w[54];
+        secret: u32* x = &w[0];
+        secret: u32* e = &w[9];
+        secret: u32* k = &w[18];
+        secret: u32* r = &w[27];
+        secret: u32* s = &w[36];
+        secret: u32* t = &w[45];
+        secret: u8 kv[64];
+        secret: u8 kb[32];
+        secret: u8 pt[65];
+        secret: u8 rs[64];
+        HmacSha256* h = new HmacSha256();
+        P256._decode(x, key);
+        P256._nMul(x, x, &_p256R2[0]);
+        P256._decode(e, digest);
+        P256._nReduce(e);
+        P256._drbgStart(h, &kv[0], key, digest);
+        bool done = false;
+        while (!done)
+            {
+            P256._drbgNonce(h, &kv[0], &kb[0]);
+            P256.mulGen(&pt[0], &kb[0]);
+            P256._decode(r, &pt[1]);
+            P256._nReduce(r);
+            P256._decode(k, &kb[0]);
+            P256._nMul(k, k, &_p256R2[0]);
+            P256._nInvert(t, k);
+            P256._nMul(s, x, r);
+            P256._nAdd(s, s, e);
+            P256._nMul(s, s, t);
+            // r and s are the signature, public from here; RFC 6979 draws
+            // another nonce when either is zero.
+            done = declassify(P256._isZero(r) | P256._isZero(s)) == 0;
+            if (!done)
+                P256._drbgUpdate(h, &kv[0], 0, (u8*)0, 0);
+            }
+        P256._encode(&rs[0], r);
+        P256._encode(&rs[32], s);
+        for (u32 i = 0; i < 64; i++)
+            sig[i] = declassify(rs[i]);
+        Memory.wipe((pointer)&w[0], 216);
+        Memory.wipe((pointer)&kv[0], 64);
+        Memory.wipe((pointer)&kb[0], 32);
+        Memory.wipe((pointer)&pt[0], 65);
+        Memory.wipe((pointer)&rs[0], 64);
+        return true;
+        }
+
+    // Whether sig (64 bytes, r || s) is an ECDSA signature (FIPS 186-5
+    // §6.4.2) of a 32-byte digest under the point (65 bytes, 0x04 || X || Y):
+    // r and s in [1, n - 1], and x(u1 G + u2 Q) = r mod n for u1 = e/s and
+    // u2 = r/s. Everything here is public, so it branches: u1 = 0 leaves
+    // u2 Q alone, and a sum the addition cannot do (u1 G = u2 Q, a doubling,
+    // or u1 G = -u2 Q, infinity) is caught as BearSSL's muladd does.
+    static bool verify(u8* point, u8* sig, u8* digest)
+        {
+        if (!P256.validScalar(sig) || !P256.validScalar(sig + 32))
+            return false;
+        u32 p[27];
+        if (declassify(P256._decodePoint(&p[0], point)) != 1)
+            return false;
+        u32 w[54];
+        u32* r = &w[0];
+        u32* s = &w[9];
+        u32* e = &w[18];
+        u32* u1 = &w[27];
+        u32* u2 = &w[36];
+        u32* t = &w[45];
+        u8 b1[32];
+        u8 b2[32];
+        P256._decode(r, sig);
+        P256._decode(s, sig + 32);
+        P256._decode(e, digest);
+        P256._nReduce(e);
+        P256._nMul(s, s, &_p256R2[0]);
+        P256._nInvert(t, s);
+        P256._nMul(u1, e, t);
+        P256._nMul(u2, r, t);
+        P256._encode(&b1[0], u1);
+        P256._encode(&b2[0], u2);
+        P256._mulPoint(&p[0], &b2[0]);              // u2 Q: 1 <= u2 < n, so not infinity
+        if (declassify(P256._isZero(u1)) == 0)
+            {
+            u32 q[27];
+            P256._mulGen(&q[0], &b1[0]);            // u1 G: not infinity either
+            bool differ = declassify(P256._addPoints(&p[0], &q[0])) == 1;
+            P256._reduceFinal(&p[18]);
+            if (declassify(P256._isZero(&p[18])) == 1)
+                {
+                if (differ)
+                    return false;
+                P256._copy(&p[0], &q[0], 27);
+                P256._double(&p[0]);
+                }
+            }
+        P256._toAffine(&p[0]);
+        P256._nReduce(&p[0]);
+        u32 diff = 0;
+        for (u32 i = 0; i < 9; i++)
+            diff = diff | (p[i] ^ r[i]);
+        return diff == 0;
+        }
     }
 
 // A P-256 public key: a point on the curve, other than infinity.
@@ -715,6 +996,23 @@ class P256PublicKey
         }
 
     Data* x963(void) { return Data.withBytes(&_bytes[0], 65); }
+
+    // Whether signature (64 bytes, r || s, as IEEE P1363 lays it out) is
+    // this key's ECDSA signature of SHA-256(message).
+    bool verify(Data* signature, Data* message)
+        {
+        if (message == (Data*)0)
+            return false;
+        return self.verifyDigest(signature, Sha256.of(message.bytes(), message.length()));
+        }
+
+    // The same for a 32-byte SHA-256 digest the caller has computed.
+    bool verifyDigest(Data* signature, Data* digest)
+        {
+        if (signature == (Data*)0 || digest == (Data*)0 || signature.length() != 64 || digest.length() != 32)
+            return false;
+        return P256.verify(&_bytes[0], signature.bytes(), digest.bytes());
+        }
 
     u8* _raw(void) { return &_bytes[0]; }
     }
@@ -786,6 +1084,28 @@ class P256PrivateKey
         return d;
         }
 
+    // The ECDSA signature of SHA-256(message): 64 bytes, r || s (IEEE
+    // P1363), with the deterministic nonce of RFC 6979, so one message
+    // always signs the same way under one key. Null for a null message.
+    Data* sign(Data* message)
+        {
+        if (message == (Data*)0)
+            return (Data*)0;
+        return self.signDigest(Sha256.of(message.bytes(), message.length()));
+        }
+
+    // The same for a 32-byte SHA-256 digest the caller has computed; null
+    // when digest is not 32 bytes.
+    Data* signDigest(Data* digest)
+        {
+        if (digest == (Data*)0 || digest.length() != 32)
+            return (Data*)0;
+        Data* sig = Data.withLength(64);
+        if (!P256.sign(sig.bytes(), &_bytes[0], digest.bytes()))
+            return (Data*)0;
+        return sig;
+        }
+
     secret: Data* secretBytes(void)
         {
         secret: Data* d = Data.withLength(32);
@@ -793,5 +1113,96 @@ class P256PrivateKey
         for (u32 i = 0; i < 32; i++)
             o[i] = _bytes[i];
         return d;
+        }
+    }
+
+// ECDSA signatures in DER, as X.509 and TLS carry them: SEQUENCE { INTEGER r,
+// INTEGER s } (SEC 1 §C.8, RFC 5480 §2.2.3), to and from the 64-byte r || s
+// that sign and verify use.
+class P256Signature
+    {
+    // The DER form of a 64-byte r || s, or null when raw is not 64 bytes.
+    static Data* der(Data* raw)
+        {
+        if (raw == (Data*)0 || raw.length() != 64)
+            return (Data*)0;
+        u8* b = raw.bytes();
+        Data* body = Data.withCapacity(70);
+        for (u32 h = 0; h < 2; h++)
+            {
+            // Leading zero bytes go, but one byte stays; a set top bit takes
+            // a zero byte in front, as the integer is positive.
+            u8* v = b + 32 * h;
+            u32 z = 0;
+            while (z < 31 && v[z] == 0)
+                z = z + 1;
+            u32 pad = (v[z] & 0x80) != 0 ? 1 : 0;
+            body.appendByte(0x02);
+            body.appendByte((u8)(32 - z + pad));
+            if (pad == 1)
+                body.appendByte(0);
+            for (u32 i = z; i < 32; i++)
+                body.appendByte(v[i]);
+            }
+        Data* d = Data.withCapacity(72);
+        d.appendByte(0x30);
+        d.appendByte((u8)body.length());
+        d.append(body);
+        return d;
+        }
+
+    // One DER INTEGER at b[at] of a value below 2^256, right-aligned into
+    // 32 bytes at dst. The offset after it, or 0 when it is not a minimal
+    // positive INTEGER that fits.
+    static u32 _integer(u8* b, u32 n, u32 at, u8* dst)
+        {
+        if (at + 2 > n || b[at] != 0x02)
+            return 0;
+        u32 len = (u32)b[at + 1];
+        if (len == 0 || len >= 0x80 || len > n - at - 2)
+            return 0;
+        u8* v = b + at + 2;
+        if ((v[0] & 0x80) != 0)
+            return 0;
+        u32 skip = 0;
+        if (v[0] == 0 && len > 1)
+            {
+            if ((v[1] & 0x80) == 0)
+                return 0;
+            skip = 1;
+            }
+        if (len - skip > 32)
+            return 0;
+        for (u32 i = 0; i < 32; i++)
+            dst[i] = 0;
+        for (u32 i = skip; i < len; i++)
+            dst[32 - len + i] = v[i];
+        return at + 2 + len;
+        }
+
+    // The 64-byte r || s of a DER signature, or null unless it is strict
+    // DER: one SEQUENCE with a short-form length (the only minimal one for
+    // these sizes) that covers the rest exactly, holding two minimal
+    // positive INTEGERs below 2^256 and nothing else. Whether r and s are
+    // below n is verify's to check.
+    static Data* raw(Data* der)
+        {
+        if (der == (Data*)0)
+            return (Data*)0;
+        u32 n = der.length();
+        if (n < 8 || n > 72)
+            return (Data*)0;
+        u8* b = der.bytes();
+        if (b[0] != 0x30 || (u32)b[1] != n - 2)
+            return (Data*)0;
+        Data* out = Data.withLength(64);
+        u8* o = out.bytes();
+        u32 at = P256Signature._integer(b, n, 2, o);
+        if (at == 0)
+            return (Data*)0;
+        at = P256Signature._integer(b, n, at, o + 32);
+        if (at != n)
+            return (Data*)0;
+        return out;
         }
     }

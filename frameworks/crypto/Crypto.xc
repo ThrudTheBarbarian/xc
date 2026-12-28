@@ -19,6 +19,7 @@
 #import "AesGcm.xc"
 #import "Field25519.xc"
 #import "X25519.xc"
+#import "HmacSha256.xc"
 #import "P256.xc"
 #import "Keys.xc"
 #import "Blake2b.xc"

@@ -17,7 +17,7 @@
 // time, must show |t| above 10. If the harness cannot see that leak on this
 // machine, it could not see the others either, and the run fails.
 //
-//     ct_timing [runs]        (default 20000 per primitive; X25519 and P-256 run a tenth)
+//     ct_timing [runs]        (default 20000 per primitive; X25519, P-256 and ECDSA run a tenth)
 #import "Foundation.xc"
 #import "Stdio.xc"
 #import "MonotonicClock.xc"
@@ -352,6 +352,34 @@ void p256(u32 n)
     delete cls;
     }
 
+// ECDSA signing of one digest under a fixed valid key, the fixed class,
+// against random keys: the RFC 6979 nonce, kG, 1/k and s all follow from
+// the key. A random key of n or more, about one in 2^32, is refused at once.
+void ecdsa(u32 n)
+    {
+    i64* t = new i64[n];
+    u8* cls = new u8[n];
+    classes(cls, n);
+    u8 fixed[32];
+    u8 key[32];
+    u8 digest[32];
+    u8 sig[64];
+    SecureRandom.fill(&fixed[0], 32);
+    fixed[0] = fixed[0] & 0x7F;
+    fixed[31] = fixed[31] | 1;
+    SecureRandom.fill(&digest[0], 32);
+    for (u32 i = 0; i < n; i++)
+        {
+        drawFrom(&key[0], 32, cls[i], &fixed[0]);
+        i64 a = MonotonicClock.monotonicNanos();
+        P256.sign(&sig[0], &key[0], &digest[0]);
+        t[i] = MonotonicClock.monotonicNanos() - a;
+        }
+    report("ECDSA sign (key)", welch(t, cls, n));
+    delete t;
+    delete cls;
+    }
+
 i32 main(i32 argc, u8** argv)
     {
     u32 n = 20000;
@@ -376,6 +404,7 @@ i32 main(i32 argc, u8** argv)
     ghash(n);
     x25519(n / 10);
     p256(n / 10);
+    ecdsa(n / 10);
     if (gFails > 0)
         {
         Stdio.printf("FAIL ct_timing (%u)\n", gFails);
