@@ -495,4 +495,51 @@ void _xt_check_bounds(void *ptr, unsigned long index, const char *site, unsigned
     }
 }
 
+/* An address formed and not used: `p + n` and `&p[n]` (#1999). It may be the
+ * block's end, one past its last element, which C allows (the usual end
+ * pointer, an empty range's start), and a null pointer plus nothing; anything
+ * further out stops the program as an access would. A read or a write through
+ * the address is checked as an access, by _xt_check_bounds. As Checked.xc's. */
+void _xt_check_bounds_end(void *ptr, unsigned long index, const char *site, unsigned long size){
+    if (!ptr) {
+        if (index) { XT_MS_CAPTURE(); _xt_trap_bounds(site, ptr, index, size); }
+        return;
+    }
+    unsigned char *ca = (unsigned char *)_xtc_classarray_block(ptr);
+    if (ca) ptr = (void *)((uintptr_t)ptr & ~((uintptr_t)1 << 63));
+    unsigned char *h = (unsigned char *)ptr - 40;
+    if (xt_is_block(ptr, h)) {
+        _xtc_block_note(ptr);
+        unsigned long count = *(unsigned long *)(h + 8);
+        unsigned long stride = *(unsigned long *)h;
+        if (index > count || size > stride) {
+            if (size ? index > count * stride / size : index > count) {
+                XT_MS_CAPTURE();
+                _xt_trap_bounds(site, ptr, index, size);
+            }
+        }
+        return;
+    }
+    unsigned char *s = ca ? ca : (unsigned char *)_xtc_block_find(ptr);
+    if (!s) return;
+    h = s - 40;
+    if (!xt_is_block(s, h)) return;
+    unsigned long stride = *(unsigned long *)h;
+    unsigned long off = (unsigned long)((unsigned char *)ptr - s);
+    unsigned long bytes = *(unsigned long *)(h + 8) * stride;
+    if (size) {
+        if (off > bytes || index > (bytes - off) / size) {
+            XT_MS_CAPTURE();
+            _xt_trap_bounds(site, s, (off + index * size) / stride, stride);
+        }
+        return;
+    }
+    if (off % stride) return;
+    unsigned long at = off / stride + index;
+    if (at > *(unsigned long *)(h + 8)) {
+        XT_MS_CAPTURE();
+        _xt_trap_bounds(site, s, at, 0);
+    }
+}
+
 

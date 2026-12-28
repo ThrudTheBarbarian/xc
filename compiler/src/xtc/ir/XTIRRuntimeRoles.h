@@ -39,6 +39,8 @@ static inline XTIRRuntimeRole XTIRRuntimeRoleOf(NSString* _Nullable n)
             @"_xt_check_bounds" : @(XTIRRuntimeRoleCheck),
             @"_xt_check_bounds_n" : @(XTIRRuntimeRoleCheck),
             @"_xt_check_interior" : @(XTIRRuntimeRoleCheck),
+            @"_xt_check_bounds_end" : @(XTIRRuntimeRoleCheck),
+            @"_xt_check_interior_end" : @(XTIRRuntimeRoleCheck),
             @"_xt_check_object" : @(XTIRRuntimeRoleCheck),
             @"_xt_check_vtbl" : @(XTIRRuntimeRoleCheck),
             @"_xt_check_limit" : @(XTIRRuntimeRoleLimit),

@@ -467,6 +467,13 @@ class ClassInfo
     bool _cfNoSlot;        // a temporary noted now gets no slot (a for-in element, released at once)
     u32 _cfEntryAt;
     IRValue* _cfEntryMem;
+    // -fbounds-check (#1999): an address formed and not used may be one past
+    // the end. _boundsEndNode is the subscript `&p[n]` forms; _derefOperand
+    // the operand a `*` reads through, which stays a strict check; _ckEnd is
+    // set around the one check it applies to.
+    Node* _boundsEndNode;
+    Node* _derefOperand;
+    bool _ckEnd;
     bool _closedWorld;  // calls nothing overrides are direct (closedDirect, #1565)
     Map* _closedMemo;   // "<class>|<slot>" -> whether closedDirect holds
     // Library effect summaries (#1589): an imported function's symbol -> the
@@ -3350,6 +3357,18 @@ class ClassInfo
     // `&x` — the address of a place. A pinned local's slot, a global's symbol,
     // a field within either, or an array element. The result is never a Load:
     // the address IS the answer.
+    // The operand of a `*` that reads or writes through it. `*(p + n)` uses
+    // the address it forms, so its check stays strict: it is `p + n` alone
+    // that may be one past the end (#1999).
+    IRValue* derefAddr(Node* operand)
+        {
+        Node* keep = _derefOperand;
+        _derefOperand = operand;
+        IRValue* v = lowerExpr(operand);
+        _derefOperand = keep;
+        return v;
+        }
+
     IRValue* lowerAddrOf(Node* n)
         {
         Node* target = n.kid((u32)0);
@@ -3435,7 +3454,11 @@ class ClassInfo
             {
             // `&arr[i]` of an array of instances: tagged (#636 3b).
             _tagElem = true;
+            // Only the address: it may be one past the end (#1999).
+            Node* keepEnd = _boundsEndNode;
+            _boundsEndNode = target;
             IRValue* ea = elementAddr(target);
+            _boundsEndNode = keepEnd;
             _tagElem = false;
             return ea;
             }
@@ -4551,7 +4574,7 @@ class ClassInfo
             {
             IRValue* addr = (target.kind() == (u16)nkSubscript)
                                 ? elementAddr(target)
-                                : lowerExpr(target.kid((u32)0));
+                                : derefAddr(target.kid((u32)0));
             if (_failed)
                 return (IRValue*)0;
             String* ety = target.ty();
@@ -5200,7 +5223,7 @@ class ClassInfo
         // indirection too many. This is what makes the dot form and `p->x`
         // the same access.
         if (e.kind() == (u16)nkUnary && isName(e.op(), "*"))
-            return lowerExpr(e.kid((u32)0));
+            return derefAddr(e.kid((u32)0));
         giveUp(String.withCString("aggregate lvalue shape"));
         return (IRValue*)0;
         }
@@ -5431,7 +5454,8 @@ class ClassInfo
         if (sv == 0)
             return;
         Array* co = new Array();
-        co.add((Object*)IROperand.immI((i32)count, String.withCString("U64")));
+        // An address formed and not used may be the array's end (#1999).
+        co.add((Object*)IROperand.immI((i32)(_ckEnd ? count + (u32)1 : count), String.withCString("U64")));
         IRValue* cnt = emit(String.withCString("Const"), String.withCString("U64"), co);
         idx = checkIndexU64(idx);
         Array* cops = new Array();
@@ -5736,7 +5760,8 @@ class ClassInfo
         IRValue* sz = emit(String.withCString("Const"), String.withCString("U64"), zo);
         idx = checkIndexU64(idx);
         Array* cops = new Array();
-        cops.add((Object*)IROperand.sym(runtimeHelper(String.withCString("_xt_check_bounds"))));
+        // An address formed and not used may be the block's end (#1999).
+        cops.add((Object*)IROperand.sym(runtimeHelper(String.withCString(_ckEnd ? "_xt_check_bounds_end" : "_xt_check_bounds"))));
         cops.add((Object*)IROperand.useVal(ptr));
         cops.add((Object*)IROperand.useVal(idx));
         cops.add((Object*)IROperand.useVal(sv));
@@ -5844,12 +5869,14 @@ class ClassInfo
         // the HEAP path, where the check reads an allocation header a global
         // does not have.
         String* bdecl = declaredTypeOf(baseNode);
+        _ckEnd = n == _boundsEndNode;   // `&p[n]`: the address only (#1999)
         if (isArrayLike(bdecl) && arrayCount(bdecl) > (u32)0)
             emitBoundsCheckN(base, idx, arrayCount(bdecl), n);
         else if (isName(stripQual(n.ty()), "f4"))
             emitBoundsCheckZ(base, idx, n, (u32)0);
         else
             emitBoundsCheck(base, idx, n);
+        _ckEnd = false;
         // An f4 element: the checks above count elements, the address is
         // its byte's.
         if (isName(stripQual(n.ty()), "f4"))
@@ -6212,7 +6239,7 @@ class ClassInfo
                 {
                 // The read half of `@p op= x` goes through the pointer its
                 // store formed.
-                IRValue* addr = (n == _cmpLhs && _cmpAddr != 0) ? takeCmpAddr() : lowerExpr(n.kid((u32)0));
+                IRValue* addr = (n == _cmpLhs && _cmpAddr != 0) ? takeCmpAddr() : derefAddr(n.kid((u32)0));
                 if (_failed)
                     return (IRValue*)0;
                 // `*p` of a class pointer IS the instance p points to, reached
@@ -6731,7 +6758,11 @@ class ClassInfo
             // `p + n` forms an address the same way a subscript does, and a
             // checked build that covered only the subscript spelling checked
             // ten fewer sites per file than the reference did.
+            // It forms an address, which may be one past the end, unless a `*`
+            // reads through it straight away (#1999).
+            _ckEnd = n != _derefOperand;
             emitBoundsCheck(base, idx, n);
+            _ckEnd = false;
             Array* ops = new Array();
             ops.add((Object*)IROperand.useVal(base));
             ops.add((Object*)IROperand.useVal(idx));
@@ -6934,7 +6965,7 @@ class ClassInfo
         {
         IRValue* addr = (lhs.kind() == (u16)nkSubscript)
                             ? elementAddr(lhs)
-                            : lowerExpr(lhs.kid((u32)0));
+                            : derefAddr(lhs.kid((u32)0));
         if (_failed)
             return (IRValue*)0;
         if (lhs == _cmpLhs)

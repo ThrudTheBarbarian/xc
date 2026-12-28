@@ -2202,7 +2202,7 @@ class IRType
         {
         if (n == (String*)0 || !n.hasPrefix(String.withCString("_xt_check_")))
             return (u8)RT_NONE;
-        if (IRRuntime.listed(n, " _xt_check_bounds _xt_check_bounds_n _xt_check_interior _xt_check_object _xt_check_vtbl "))
+        if (IRRuntime.listed(n, " _xt_check_bounds _xt_check_bounds_end _xt_check_bounds_n _xt_check_interior _xt_check_interior_end _xt_check_object _xt_check_vtbl "))
             return (u8)RT_CHECK;
         if (IRRuntime.listed(n, " _xt_check_limit "))
             return (u8)RT_LIMIT;

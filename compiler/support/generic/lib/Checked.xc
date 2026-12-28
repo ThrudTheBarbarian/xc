@@ -296,3 +296,82 @@ void _xt_check_bounds(pointer ptr, u64 index, u8* site, u64 size)
 #endif
         }
 }
+
+#if XT_CHECK_FULL
+// _xt_check_interior for an address formed and not used (#1999): up to and
+// including the block's end.
+void _xt_check_interior_end(pointer ptr, u64 index, u8* site, u64 size)
+{
+#if XT_CHECK_CLASSARRAY
+    u8* s = (u8*)_xtc_classarray_block(ptr);
+    if (s != (u8*)0)
+        ptr = (pointer)((u64)ptr & (u64)$7FFF_FFFF_FFFF_FFFF);
+    else
+        s = (u8*)_xtc_block_find(ptr);
+#else
+    u8* s = (u8*)_xtc_block_find(ptr);
+#endif
+    if (s == (u8*)0)
+        return;
+    u8* h = s - 40;
+    u32 magic = *(u32*)(pointer)(h + 32);
+    u64 stride = *(u64*)(pointer)h;
+    if ((magic | (u32)1) != (u32)XT_CHECK_MAGIC_ALIGNED || stride == (u64)0)
+        return;
+    u64 off = (u64)((u8*)ptr - s);
+    u64 bytes = *(u64*)(pointer)(h + 8) * stride;
+    if (size != (u64)0)
+        {
+        if (off > bytes || index > (bytes - off) / size)
+            _xt_check_trap(site, index, off < bytes ? bytes - off : (u64)0, true, size);
+        return;
+        }
+    if (off % stride != (u64)0)
+        return;
+    u64 at = off / stride + index;
+    if (at > *(u64*)(pointer)(h + 8))
+        _xt_check_trap(site, at, *(u64*)(pointer)(h + 8), true, (u64)0);
+}
+#endif
+
+// An address formed and not used: `p + n` and `&p[n]` (#1999). It may be the
+// block's end, one past its last element, which C allows (the usual end
+// pointer, an empty range's start), and a null pointer plus nothing; anything
+// further out stops the program as an access would. A read or a write
+// through the address is checked as an access, by _xt_check_bounds.
+void _xt_check_bounds_end(pointer ptr, u64 index, u8* site, u64 size)
+{
+    if (ptr == (pointer)0)
+        {
+        if (index != (u64)0)
+            _xt_check_trap(site, index, (u64)0, false, (u64)0);
+        }
+    else
+        {
+        u8* h = (u8*)ptr - 40;
+        u32 magic = *(u32*)(pointer)(h + 32);
+        if ((magic | (u32)1) == (u32)XT_CHECK_MAGIC_ALIGNED)
+            {
+#if XT_CHECK_FULL
+            if (*(u32*)(pointer)(h + 36) != (u32)0 && *(u64*)(pointer)h != (u64)0)
+                _xtc_block_note(ptr);
+#endif
+            u64 count = *(u64*)(pointer)(h + 8);
+            u64 stride = *(u64*)(pointer)h;
+            if ((index > count) | (size > stride))
+                {
+                if (*(u32*)(pointer)(h + 36) != (u32)0 && stride != (u64)0)
+                    {
+                    u64 sz = size != (u64)0 ? size : stride;
+                    u64 bytes = count * stride;
+                    if ((index > bytes) | (index * sz > bytes))
+                        _xt_check_trap(site, index, bytes, true, sz);
+                    }
+                }
+            }
+#if XT_CHECK_FULL
+        else
+            _xt_check_interior_end(ptr, index, site, size);
+#endif
+        }
+}

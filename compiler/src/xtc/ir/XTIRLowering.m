@@ -535,6 +535,13 @@
 @property(nonatomic) NSMutableDictionary<NSData*, NSNumber*>* stringLiterals;
 // -fbounds-check: emit a runtime bounds check at every subscript.
 @property(nonatomic) BOOL boundsCheck;
+// -fbounds-check (#1999): an address formed and not used may be one past the
+// end. boundsEndNode is the subscript `&p[n]` forms; derefOperand the operand
+// a `*` reads through, which stays a strict check; ckEnd is set around the one
+// check it applies to. As the port's _boundsEndNode, _derefOperand, _ckEnd.
+@property(nonatomic, weak, nullable) XTASTNode* boundsEndNode;
+@property(nonatomic, weak, nullable) XTASTNode* derefOperand;
+@property(nonatomic) BOOL ckEnd;
 // The source position a vtable check names (#34): set just before each
 // dispatch through a vtable is emitted.
 @property(nonatomic, nullable) XTSourceLocation* vtblSiteLoc;
@@ -5499,9 +5506,10 @@ static BOOL isGridSize(XTASTNode* n);
     if (!siteVal)
         return;
     XTIRType* u64 = [XTIRType u64Type];
+    // An address formed and not used may be the array's end (#1999).
     XTIRValue* cnt = [self emitInsnOpcode:XTIROpConst
                                    result:u64
-                                 operands:@[ [XTIROperand immIWithType:u64 value:(int64_t)count] ]];
+                                 operands:@[ [XTIROperand immIWithType:u64 value:(int64_t)(self.ckEnd ? count + 1 : count)] ]];
     idx = [self checkIndexU64:idx];
     XTIRSymbolId sid = [self runtimeHelperSymbolNamed:@"_xt_check_bounds_n"];
     [self emitCall:sid
@@ -5650,7 +5658,8 @@ static BOOL isGridSize(XTASTNode* n);
                                   result:u64
                                 operands:@[ [XTIROperand immIWithType:u64 value:(int64_t)accessBytes] ]];
     idx = [self checkIndexU64:idx];
-    XTIRSymbolId sid = [self runtimeHelperSymbolNamed:@"_xt_check_bounds"];
+    // An address formed and not used may be the block's end (#1999).
+    XTIRSymbolId sid = [self runtimeHelperSymbolNamed:self.ckEnd ? @"_xt_check_bounds_end" : @"_xt_check_bounds"];
     [self emitCall:sid
           callConv:[XTIRCallConv standard]
          argValues:@[ ptr, idx, siteVal, sz ]
@@ -6723,7 +6732,11 @@ static XTIROpcode binaryOpcodeFor(XTBinaryOp op, XTType* resolvedType, BOOL* isC
                              ?: [self irTypeForASTType:node.resolvedType at:node.location];
     if (!resultIR)
         return nil;
+    // It forms an address, which may be one past the end, unless a `*` reads
+    // through it straight away (#1999). As the port.
+    self.ckEnd = node != self.derefOperand;
     [self emitBoundsCheckPtr:ptrVal index:idxVal at:node.location];
+    self.ckEnd = NO;
     return [self emitInsnOpcode:XTIROpElementAddr
                          result:resultIR
                        operands:@[ [XTIROperand useWithValueId:ptrVal.valueId],
@@ -6966,9 +6979,13 @@ static XTIROpcode binaryOpcodeFor(XTBinaryOp op, XTType* resolvedType, BOOL* isC
                 return nil;
             // `&arr[i]` of an array of instances: tagged (#636 3b).
             sTagElemNext = YES;
+            // Only the address: it may be one past the end (#1999). As the port.
+            XTASTNode* keepEnd = self.boundsEndNode;
+            self.boundsEndNode = sub;
             XTIRValue* ea = [self emitSubscriptAddress:sub.base
                                                  index:sub.index
                                               location:sub.location];
+            self.boundsEndNode = keepEnd;
             sTagElemNext = NO;
             return ea;
             }
@@ -7052,7 +7069,8 @@ static XTIROpcode binaryOpcodeFor(XTBinaryOp op, XTType* resolvedType, BOOL* isC
     // The read half of `@p op= x` dereferences the pointer its store formed.
     XTIRValue* operand = (node.op == XTUnaryOpDeref && node == self.compoundLhs && self.compoundLhsAddr)
                              ? [self takeCompoundLhsAddr]
-                             : [self lowerExpression:node.operand];
+                             : node.op == XTUnaryOpDeref ? [self derefAddr:node.operand]
+                                                         : [self lowerExpression:node.operand];
     if (!operand)
         return nil;
     XTIRType* resultIRType = [self irTypeForASTType:node.resolvedType at:node.location];
@@ -7989,7 +8007,7 @@ static XTIROpcode binaryOpcodeFor(XTBinaryOp op, XTType* resolvedType, BOOL* isC
     if (node.lhs.nodeKind == XTASTNodeKindUnaryExpr && ((XTUnaryExprNode*)node.lhs).op == XTUnaryOpDeref)
         {
         XTUnaryExprNode* deref = (XTUnaryExprNode*)node.lhs;
-        XTIRValue* ptr = [self lowerExpression:deref.operand];
+        XTIRValue* ptr = [self derefAddr:deref.operand];
         if (!ptr)
             return nil;
         if (node.lhs == self.compoundLhs)
@@ -9774,7 +9792,7 @@ static XTIROpcode binaryOpcodeFor(XTBinaryOp op, XTType* resolvedType, BOOL* isC
         XTUnaryExprNode* u = (XTUnaryExprNode*)expr;
         if (u.op == XTUnaryOpDeref)
             {
-            return [self lowerExpression:u.operand];
+            return [self derefAddr:u.operand];
             }
         }
     [self softFailLoweringAt:expr.location
@@ -13363,6 +13381,18 @@ static NSString* _Nullable primElemNameForType(XTType* t)
     return [self emitInsnOpcode:XTIROpIntToPtr result:pty operands:@[ [XTIROperand useWithValueId:r.valueId] ]];
     }
 
+// The operand of a `*` that reads or writes through it. `*(p + n)` uses the
+// address it forms, so its check stays strict: it is `p + n` alone that may be
+// one past the end (#1999). As the port's derefAddr.
+- (nullable XTIRValue*)derefAddr:(XTASTNode*)operand
+    {
+    XTASTNode* keep = self.derefOperand;
+    self.derefOperand = operand;
+    XTIRValue* v = [self lowerExpression:operand];
+    self.derefOperand = keep;
+    return v;
+    }
+
 - (nullable XTIRValue*)emitSubscriptAddress:(XTASTNode*)base
                                       index:(XTASTNode*)idx
                                    location:(XTSourceLocation*)loc
@@ -13425,6 +13455,10 @@ static NSString* _Nullable primElemNameForType(XTType* t)
     // not there".
     // An array base knows its own length; a pointer base does not and has to
     // ask the allocation header.
+    // `&p[n]`: the address only (#1999). As the port.
+    self.ckEnd = [self.boundsEndNode isKindOfClass:[XTSubscriptExprNode class]]
+                 && ((XTSubscriptExprNode*)self.boundsEndNode).base == base
+                 && ((XTSubscriptExprNode*)self.boundsEndNode).index == idx;
     if (baseAST && baseAST.kind == XTTypeKindArray && [baseAST isKindOfClass:[XTArrayType class]]
         && ((XTArrayType*)baseAST).elementCount > 0)
         [self emitBoundsCheckArray:basePtr
@@ -13443,6 +13477,7 @@ static NSString* _Nullable primElemNameForType(XTType* t)
         else
             [self emitBoundsCheckPtr:basePtr index:idxVal at:loc];
         }
+    self.ckEnd = NO;
     // An f4 element: the checks above count elements, the address is its
     // byte's.
     XTType* elemT = [baseAST isKindOfClass:[XTPointerType class]] ? ((XTPointerType*)baseAST).pointeeType
