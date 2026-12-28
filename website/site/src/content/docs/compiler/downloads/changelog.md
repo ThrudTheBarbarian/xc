@@ -42,9 +42,10 @@ Everything since 1.1.
 - **A range loop without a type needs literal ends from 0 to 255** (#2018).
   `for (i in 0..n)` with a variable `n` compiled without a word and gave `i`
   one byte, so it counted to 255, wrapped and never ended. It is now "the
-  range loop's variable 'i' needs a type unless both ends are literals from 0
-  to 255: write for (u32 i in ...)", as the language documentation has always
-  said. A `step` that is not an integer literal, or is zero, is refused too
+  range loop's variable 'i' needs a type unless a u8 counter covers it
+  (literal ends from 0 to 255, an inclusive end below 255): write for (u32 i
+  in ...)". An inclusive loop up to 255 (`0...255`) is refused too: it would
+  need 256 to stop, so a one-byte counter wrapped and never ended. A `step` that is not an integer literal, or is zero, is refused too
   (it was misread, or never ended).
 
 - **A library whose class changed layout is refused at load** (#1784). A

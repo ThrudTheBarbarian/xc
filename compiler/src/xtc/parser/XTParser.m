@@ -9006,7 +9006,9 @@ static XTForCStyleNode* _Nullable parFuseLoop(XTBlockNode* body)
                 BOOL bothU8Literals = bothBoundsLiteral &&
                                       lowLit >= 0 && lowLit <= 255 &&
                                       hiLit >= 0 && hiLit <= 255 &&
-                                      mag <= 255;
+                                      mag <= 255 &&
+                                      // An inclusive loop up to 255 would need 256 to stop.
+                                      !(isInclusive && !isDescending && hiLit == 255);
                 if (bothU8Literals)
                     {
                     loopType = [_typeTable scalarTypeForKeyword:@"u8"] ?: [XTType u8Type];
@@ -9015,8 +9017,8 @@ static XTForCStyleNode* _Nullable parFuseLoop(XTBlockNode* body)
                     {
                     NSString* vn = loopVarName ? loopVarName.value : @"_";
                     [_diagnostics emitError:
-                                      [NSString stringWithFormat:@"the range loop's variable '%@' needs a type unless both ends are "
-                                                                 @"literals from 0 to 255: write for (u32 %@ in ...)", vn, vn]
+                                      [NSString stringWithFormat:@"the range loop's variable '%@' needs a type unless a u8 counter covers it "
+                                                                 @"(literal ends from 0 to 255, an inclusive end below 255): write for (u32 %@ in ...)", vn, vn]
                                          at:loc];
                     loopType = [_typeTable scalarTypeForKeyword:@"u16"] ?: [XTType u16Type];
                     }

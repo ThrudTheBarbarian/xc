@@ -18021,7 +18021,10 @@ class Parser
                                 && collection.kind() == (u16)nkInt && endExpr.kind() == (u16)nkInt
                                 && collection.num() >= (i64)0 && collection.num() <= (i64)255
                                 && endExpr.num() >= (i64)0 && endExpr.num() <= (i64)255
-                                && mag <= (i32)255;
+                                && mag <= (i32)255
+                                // An inclusive loop up to 255 would need 256 to
+                                // stop: a u8 counter wraps and never does.
+                                && !(inclusive && !descending && endExpr.num() == (i64)255);
                     needType = !lits;
                     ty = String.withCString(needType ? "u16" : "u8");
                     }
@@ -18043,8 +18046,8 @@ class Parser
                 _goalNow = savedGoal;
                 blkPopScope();
                 if (needType)
-                    _errorAtTok(String.withFormat("the range loop's variable '%s' needs a type unless both ends are "
-                                                  "literals from 0 to 255: write for (u32 %s in ...)",
+                    _errorAtTok(String.withFormat("the range loop's variable '%s' needs a type unless a u8 counter covers it "
+                                                  "(literal ends from 0 to 255, an inclusive end below 255): write for (u32 %s in ...)",
                                                   vname.cString(), vname.cString()), forTok);
 
                 Node* n = mk((u16)nkForCStyle);

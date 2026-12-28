@@ -210,6 +210,7 @@ When no loop type is given, the compiler defaults to `u8` if both bounds and the
 for (i in 1..4) { ... }           // i: u8 (auto)
 for (i in 0..1000) { ... }        // ERROR: needs explicit type — bound > 255
 for (i in 0..n) { ... }           // ERROR: needs explicit type — a variable bound
+for (i in 0...255) { ... }        // ERROR: needs explicit type — `<= 255` never fails for a u8
 for (u32 i in 0..n) { ... }       // the fix the error names
 ```
 

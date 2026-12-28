@@ -5,7 +5,7 @@
 i32 main(void)
 {
     u32 a = 0;
-    for (i in 250...255) { a = a + (u32)i; }
+    for (i in 250...254) { a = a + (u32)i; }
     u32 b = 0;
     for (i in 10..0) { b = b + (u32)i; }
     u32 c = 0;
