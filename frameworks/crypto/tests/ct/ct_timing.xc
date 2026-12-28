@@ -17,7 +17,7 @@
 // time, must show |t| above 10. If the harness cannot see that leak on this
 // machine, it could not see the others either, and the run fails.
 //
-//     ct_timing [runs]        (default 20000 per primitive; X25519 runs a tenth)
+//     ct_timing [runs]        (default 20000 per primitive; X25519 and P-256 run a tenth)
 #import "Foundation.xc"
 #import "Stdio.xc"
 #import "MonotonicClock.xc"
@@ -28,6 +28,7 @@
 #import "ChaChaPoly.xc"
 #import "AesGcm.xc"
 #import "X25519.xc"
+#import "P256.xc"
 #import "Memory.xc"
 
 u32 gFails;
@@ -118,15 +119,19 @@ void classes(u8* cls, u32 n)
 // values: a secret written by the random source just before it is read
 // loads at another speed than one written by a copy, which alone moves
 // |t| past 10 on some machines.
+// drawFrom does the same with a fixed secret in place of the zeros, for a
+// primitive to which zero is not a valid secret.
 u8 gZero[64];
 u8 gFresh[64];
-void draw(u8* dst, u32 n, u8 c)
+void drawFrom(u8* dst, u32 n, u8 c, u8* fixed)
     {
     SecureRandom.fill(&gFresh[0], n);
-    u8* from = c == 0 ? &gZero[0] : &gFresh[0];
+    u8* from = c == 0 ? fixed : &gFresh[0];
     for (u32 k = 0; k < n; k++)
         dst[k] = from[k];
     }
+
+void draw(u8* dst, u32 n, u8 c) { drawFrom(dst, n, c, &gZero[0]); }
 
 void chachaBlock(u32 n)
     {
@@ -316,6 +321,37 @@ void x25519(u32 n)
     delete cls;
     }
 
+// P-256 variable-base multiplication by the scalar 1, the fixed class
+// (the point stays at infinity until the last step), against random
+// scalars. A random scalar of n or more, about one in 2^32, still takes
+// the same path.
+void p256(u32 n)
+    {
+    i64* t = new i64[n];
+    u8* cls = new u8[n];
+    classes(cls, n);
+    u8 fixed[32];
+    u8 scalar[32];
+    u8 point[65];
+    u8 out[65];
+    for (u32 k = 0; k < 32; k++)
+        fixed[k] = 0;
+    fixed[31] = 1;
+    SecureRandom.fill(&scalar[0], 32);
+    scalar[0] = scalar[0] & 0x7F;
+    P256.mulGen(&point[0], &scalar[0]);
+    for (u32 i = 0; i < n; i++)
+        {
+        drawFrom(&scalar[0], 32, cls[i], &fixed[0]);
+        i64 a = MonotonicClock.monotonicNanos();
+        P256.mul(&out[0], &point[0], &scalar[0]);
+        t[i] = MonotonicClock.monotonicNanos() - a;
+        }
+    report("P-256 (scalar)", welch(t, cls, n));
+    delete t;
+    delete cls;
+    }
+
 i32 main(i32 argc, u8** argv)
     {
     u32 n = 20000;
@@ -339,6 +375,7 @@ i32 main(i32 argc, u8** argv)
     aes(n, false);
     ghash(n);
     x25519(n / 10);
+    p256(n / 10);
     if (gFails > 0)
         {
         Stdio.printf("FAIL ct_timing (%u)\n", gFails);
