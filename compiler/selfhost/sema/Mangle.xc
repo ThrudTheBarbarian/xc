@@ -116,10 +116,14 @@ class Mangle
             out.append(t);
             return out;
             }
-        if (_structNames != 0 && _structNames.get((Hashable*)t) != 0)
+        // A callback's type is a struct, `$bound_<ret>(<params>)`, and the
+        // weak form is `$wbound_<ret>(<params>)` (#2037), as the original's
+        // XTStructType names them. Neither is a declared struct.
+        if ((_structNames != 0 && _structNames.get((Hashable*)t) != 0) || Mangle._hasPrefix(t, "$bound_")
+            || Mangle._hasPrefix(t, "$wbound_"))
             {
             String* out = String.withCString("S");
-            out.append(t);
+            out.append(Mangle.identifierSafe(t));
             return out;
             }
         if (Types.isEnumName(t))
@@ -128,8 +132,34 @@ class Mangle
             out.append(t);
             return out;
             }
-        // Unknown name: the display name, exactly as the original's `default:`.
-        return t;
+        // Unknown name: the display name, as the original's `default:`, with
+        // what an identifier cannot hold written `_x<hex>` (#2037): a
+        // callback type is spelled `$bound_void(C*)`, and its `(`, `*` and `)`
+        // in a symbol name stopped the IR text from parsing back.
+        return Mangle.identifierSafe(t);
+        }
+
+    static bool _hasPrefix(String* s, string p)
+        {
+        return s.hasPrefix(String.withCString(p));
+        }
+
+    // `s` with every byte that is not a letter, digit, `_` or `$` written as
+    // `_x` and two lowercase hex digits.
+    static String* identifierSafe(String* s)
+        {
+        String* out = new String();
+        for (u32 i = (u32)0; i < s.byteLength(); i = i + (u32)1)
+            {
+            u8 c = s.byteAt(i);
+            bool ok = (c >= (u8)'a' && c <= (u8)'z') || (c >= (u8)'A' && c <= (u8)'Z')
+                      || (c >= (u8)'0' && c <= (u8)'9') || c == (u8)'_' || c == (u8)'$';
+            if (ok)
+                out.appendByte(c);
+            else
+                out.appendFormat("_x%02lx", (u32)c);
+            }
+        return out;
         }
 
     // `base__suffix_suffix…`, or `base__v` for no parameters. A zero-arg

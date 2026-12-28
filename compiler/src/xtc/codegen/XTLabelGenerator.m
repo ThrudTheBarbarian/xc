@@ -9,6 +9,24 @@
 @property(nonatomic) NSUInteger stringCounter;
 @end
 
+// `s` with every byte that is not a letter, digit, `_` or `$` written as `_x`
+// and two lowercase hex digits (#2037).
+static NSString* XTIdentifierSafe(NSString* s)
+{
+    NSMutableString* out = [NSMutableString string];
+    const char* b = s.UTF8String;
+    for (size_t i = 0; b && b[i]; i++)
+        {
+        unsigned char c = (unsigned char)b[i];
+        BOOL ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '$';
+        if (ok)
+            [out appendFormat:@"%c", c];
+        else
+            [out appendFormat:@"_x%02x", c];
+        }
+    return out;
+}
+
 @implementation XTLabelGenerator
 
 /****************************************************************************\
@@ -108,7 +126,7 @@
     case XTTypeKindStruct:
         {
         NSString* sn = ((XTStructType*)t).structName;
-        return [NSString stringWithFormat:@"S%@", sn ?: @"anon"];
+        return [NSString stringWithFormat:@"S%@", XTIdentifierSafe(sn ?: @"anon")];   // a callback's `$bound_void(C*)` (#2037)
         }
     case XTTypeKindEnum:
         {
@@ -118,10 +136,13 @@
     case XTTypeKindClass:
         {
         // Class by value is unusual; use the display name.
-        return [NSString stringWithFormat:@"C%@", t.displayName ?: @"anon"];
+        return [NSString stringWithFormat:@"C%@", XTIdentifierSafe(t.displayName ?: @"anon")];
         }
     default:
-        return t.displayName ?: @"x";
+        // With what an identifier cannot hold written `_x<hex>` (#2037): a
+        // callback type's `(`, `*` and `)` in a symbol name stopped the IR
+        // text from parsing back. As the port's Mangle.identifierSafe.
+        return XTIdentifierSafe(t.displayName ?: @"x");
         }
     }
 
