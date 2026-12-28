@@ -39,6 +39,27 @@
 @property(nonatomic) NSInteger preheader;                   // block index, or -1 if not unique
 @property(nonatomic, strong) NSMutableSet<NSNumber*>* body; // block indices
 @end
+// Whether a counted loop's exit value, the first its condition fails, fits its
+// counter's type (#2038). Past the type's range the counter wraps instead, and
+// the loop goes on: `for (u8 i = 250; i <= 255; i++)` never ends, so a trip
+// worked out in wider arithmetic is wrong for it. As the port's ivExitFits.
+static BOOL xtIvExitFits(XTIRType* ty, int64_t startv, int64_t step, NSUInteger trip)
+    {
+    int64_t exitv = startv + (int64_t)trip * step;
+    if (!ty)
+        return NO;
+    switch (ty.kind)
+        {
+        case XTIRTypeKindU8: return exitv <= 255;
+        case XTIRTypeKindI8: return exitv <= 127;
+        case XTIRTypeKindU16: return exitv <= 65535;
+        case XTIRTypeKindI16: return exitv <= 32767;
+        case XTIRTypeKindU32: return exitv <= 4294967295LL;
+        case XTIRTypeKindI32: return exitv <= 2147483647LL;
+        default: return YES;
+        }
+    }
+
 @implementation XTLRCLoop
 @end
 
@@ -790,6 +811,10 @@ static NSNumber* lrcAddrBaseSym(XTIROperand* addr,
                     if (!resolveConst(defOf, insn.operands[1], &bound))
                         continue;
                     NSUInteger t = computeTrip(init, step, bound, insn.predicate);
+                    // A counter that wraps before its condition fails runs on
+                    // (#2038). As the port.
+                    if (t > 0 && !xtIvExitFits(phi.result.type, init, step, t))
+                        continue;
                     if (t > 0)
                         {
                         trip = t;

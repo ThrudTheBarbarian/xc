@@ -1428,6 +1428,22 @@ static XTASTNode* parChainLoopOf(XTASTNode* n)
         }
     if (!rule && (f.srcFacts & XTSrcSerial))
         rule = @"serial";
+    // A counter narrower than 32 bits may never fail `i <= n`: with n its
+    // type's largest value it wraps and the loop goes on (#2038). Lifted, it
+    // would run n + 1 items and end, so it stays a loop unless its bound is a
+    // literal below that value. As the port.
+    if (!rule && d && [f.condition isKindOfClass:[XTBinaryExprNode class]]
+        && ((XTBinaryExprNode*)f.condition).op == XTBinaryOpLe)
+        {
+        NSString* tn = d.declaredType.displayName;
+        int64_t max = [tn isEqualToString:@"u8"] ? 255 : [tn isEqualToString:@"i8"] ? 127
+                      : [tn isEqualToString:@"u16"] ? 65535 : [tn isEqualToString:@"i16"] ? 32767 : 0;
+        XTASTNode* b = ((XTBinaryExprNode*)f.condition).right;
+        while ([b isKindOfClass:[XTCastExprNode class]])
+            b = ((XTCastExprNode*)b).operand;
+        if (max && !([b isKindOfClass:[XTLiteralIntNode class]] && ((XTLiteralIntNode*)b).intValue < max))
+            rule = @"counter-wraps";
+        }
     if (!rule && (f.srcFacts & XTSrcGoal))
         goal = f.goal == 1 ? 1 : 2;
     if (rule)

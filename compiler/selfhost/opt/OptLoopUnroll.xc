@@ -385,6 +385,9 @@
             return false;
         u32 trip = unrollTrip(initV, stepV, boundV, icmp.pred(),
                               unrollTripCap(fn, H));
+        // A counter that wraps before its condition fails runs on (#2038).
+        if (trip > (u32)0 && !Opt.ivExitFits(iv.ty(), initV, stepV, trip))
+            return false;
         if (trip < (u32)2)
             return false; // trip 0/1 is not worth the machinery
         // A body past the usual cap unrolls only a loop of four trips or

@@ -108,6 +108,27 @@ static BOOL resolveConst(NSDictionary<NSNumber*, XTIRInsn*>* defOf,
     return NO;
     }
 
+// Whether a counted loop's exit value, the first its condition fails, fits its
+// counter's type (#2038). Past the type's range the counter wraps instead, and
+// the loop goes on: `for (u8 i = 250; i <= 255; i++)` never ends, so a trip
+// worked out in wider arithmetic is wrong for it. As the port's ivExitFits.
+static BOOL xtIvExitFits(XTIRType* ty, int64_t startv, int64_t step, NSUInteger trip)
+    {
+    int64_t exitv = startv + (int64_t)trip * step;
+    if (!ty)
+        return NO;
+    switch (ty.kind)
+        {
+        case XTIRTypeKindU8: return exitv <= 255;
+        case XTIRTypeKindI8: return exitv <= 127;
+        case XTIRTypeKindU16: return exitv <= 65535;
+        case XTIRTypeKindI16: return exitv <= 32767;
+        case XTIRTypeKindU32: return exitv <= 4294967295LL;
+        case XTIRTypeKindI32: return exitv <= 2147483647LL;
+        default: return YES;
+        }
+    }
+
 // Simulate the loop to a trip count, capped at `maxTrip`. Returns 0 if not a
 // terminating counted loop within the cap.
 static NSUInteger computeTrip(int64_t init, int64_t step, int64_t bound,
@@ -407,6 +428,9 @@ static BOOL splitPhi(XTIRInsn* phi, XTIRBlock* B,
         NSUInteger trip = computeTrip(initV, stepV, boundV,
                                       (XTIRICmpPredicate)icmp.predicate,
                                       forced ? forcedTrip : maxTrip);
+        // A counter that wraps before its condition fails runs on (#2038).
+        if (trip > 0 && !xtIvExitFits(ivPhi.result.type, initV, stepV, trip))
+            continue;
         if (trip < 2)
             continue; // trip 0/1 not worth the machinery
         if (bigBody && trip > 4)

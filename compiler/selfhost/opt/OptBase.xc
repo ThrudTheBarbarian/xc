@@ -2679,6 +2679,30 @@ class BeFact : Object
 
     // The pipeline, in the original's order. Each pass is gated on the level it
     // declares (`minOptLevel`) and, where it has one, on a profile knob.
+    // Whether a counted loop's exit value, the first its condition fails,
+    // fits its counter's type (#2038). Past the type's range the counter
+    // wraps instead, and the loop goes on: `for (u8 i = 250; i <= 255; i++)`
+    // never ends, so a trip worked out in wider arithmetic is wrong for it.
+    static bool ivExitFits(String* ty, i64 startv, i64 step, u32 trip)
+        {
+        i64 exitv = startv + (i64)trip * step;
+        if (ty == (String*)0)
+            return false;
+        if (ty.equals(String.withCString("U8")))
+            return exitv <= (i64)255;
+        if (ty.equals(String.withCString("I8")))
+            return exitv <= (i64)127;
+        if (ty.equals(String.withCString("U16")))
+            return exitv <= (i64)65535;
+        if (ty.equals(String.withCString("I16")))
+            return exitv <= (i64)32767;
+        if (ty.equals(String.withCString("U32")))
+            return exitv <= (i64)4294967295;
+        if (ty.equals(String.withCString("I32")))
+            return exitv <= (i64)2147483647;
+        return true;
+        }
+
     // Whether an environment variable is set to something (the host call
     // gives "" for one that is not set at all).
     static bool ppEnvSet(u8* name)

@@ -11953,6 +11953,25 @@ class Parser
         return n.kid((u32)0);
     }
 
+    // Whether `c`, a loop's condition on a counter of type `ty`, is `<=` a
+    // bound that the counter may never pass (#2038): a counter of fewer than
+    // 32 bits and a bound that is not a literal below its type's largest value.
+    static bool plNarrowInclusiveWraps(String* ty, Node* c)
+    {
+        if (ty == (String*)0 || c == (Node*)0 || c.kind() != nkBinary || c.kidCount() != 2 || !Parser._same(c.op(), "<="))
+            return false;
+        i64 max = 0;
+        if (Parser._same(ty, "u8")) max = 255;
+        else if (Parser._same(ty, "i8")) max = 127;
+        else if (Parser._same(ty, "u16")) max = 65535;
+        else if (Parser._same(ty, "i16")) max = 32767;
+        else return false;
+        Node* b = c.kid(1);
+        while (b != (Node*)0 && b.kind() == nkCast && b.kidCount() > 0)
+            b = b.kid(0);
+        return !(b != (Node*)0 && b.kind() == nkInt && b.num() < max);
+    }
+
     Map* plRecogniseFor(Node* loop0, Token* at)
     {
         Node* loop = Parser.parChainLoopOf(loop0);
@@ -12032,6 +12051,12 @@ class Parser
         }
         if (rule == (String*)0 && loop.hasSrc(SRC_SERIAL))
             rule = String.withCString("serial");
+        // A counter narrower than 32 bits may never fail `i <= n`: with n its
+        // type's largest value it wraps and the loop goes on (#2038). Lifted,
+        // it would run n + 1 items and end, so it stays a loop unless its
+        // bound is a literal below that value. As the reference.
+        if (rule == (String*)0 && d != (Node*)0 && Parser.plNarrowInclusiveWraps(d.op(), c))
+            rule = String.withCString("counter-wraps");
         if (rule == (String*)0 && loop.hasSrc(SRC_GOAL))
             goal = loop.hasFlag(NF_GOAL_SPEED) ? 1 : 2;
         if (rule != (String*)0) {

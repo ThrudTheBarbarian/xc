@@ -761,6 +761,9 @@
             u32 t = lrcTrip(start, step, bound, n.pred());
             if (t == (u32)0)
                 continue;
+            // A counter that wraps before its condition fails runs on (#2038).
+            if (!Opt.ivExitFits(phi.res().ty(), start, step, t))
+                continue;
             _lrcTrip = t;
             _lrcInit = start;
             _lrcStep = step;
