@@ -19,15 +19,15 @@
 #import "SecureRandom.xc"
 #import "X25519.xc"
 
-// A key for a symmetric cipher or MAC: 16 or 32 bytes.
+// A key for a symmetric cipher or MAC: 16, 24 or 32 bytes.
 class SymmetricKey
     {
     secret: u8 _bytes[32];
     u32 _length;
 
-    static bool _validLength(u32 n) { return n == 16 || n == 32; }
+    static bool _validLength(u32 n) { return n == 16 || n == 24 || n == 32; }
 
-    // A new random key of n bytes (16 or 32), or null.
+    // A new random key of n bytes (16, 24 or 32), or null.
     static SymmetricKey* generate(u32 n)
         {
         if (!SymmetricKey._validLength(n))
@@ -39,7 +39,7 @@ class SymmetricKey
         return k;
         }
 
-    // A key holding d's bytes (16 or 32 of them), or null.
+    // A key holding d's bytes (16, 24 or 32 of them), or null.
     static SymmetricKey* withSecret(secret: Data* d)
         {
         if (declassify(d == (Data*)0))

@@ -14,8 +14,8 @@ the script beside them.
 
 The test programs also carry a few short vectors inline, each citing where it
 comes from: RFC 8439 §2.3.2, §2.4.2 and §2.8.2; RFC 7748 §5.2 and §6.1;
-RFC 7693 Appendix A; RFC 8032 §7.1 (tests 1 to 3); and
-draft-irtf-cfrg-xchacha-03 §2.2.1.
+RFC 7693 Appendix A; RFC 8032 §7.1 (tests 1 to 3);
+draft-irtf-cfrg-xchacha-03 §2.2.1; and FIPS 197 Appendix C (C.1 to C.3).
 
 To refresh the Wycheproof files, fetch the same paths at a newer commit and
 update the commit above.

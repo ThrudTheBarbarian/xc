@@ -81,6 +81,10 @@ under the IETF Trust's provisions. They are test data and are not built into
 the library.
 `frameworks/crypto/tests/vectors/README.md` lists each file's source.
 
+The bitsliced AES (`src/Aes.xc`) and the GHASH multiply (`src/AesGcm.xc`)
+follow BearSSL's constant-time code by Thomas Pornin, which is MIT too; its
+copyright and permission notice are kept at the top of both files.
+
 ## Third-party code, under its own terms
 
 These components come from other projects and are not affected by the terms

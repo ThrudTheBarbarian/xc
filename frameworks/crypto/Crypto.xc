@@ -15,6 +15,8 @@
 #import "ChaCha20.xc"
 #import "Poly1305.xc"
 #import "ChaChaPoly.xc"
+#import "Aes.xc"
+#import "AesGcm.xc"
 #import "Field25519.xc"
 #import "X25519.xc"
 #import "Keys.xc"

@@ -5,12 +5,13 @@
 // ct_timing.xc — timing-independence tests in the manner of dudect (Reparaz,
 // Balasch, Verbauwhede, "Dude, is my code constant time?", 2017).
 //
-// For each primitive, inputs of two classes, a fixed secret and random
-// secrets, are run in random order; each run is timed. After dropping the
-// slowest tenth of all runs (interrupts, migrations), Welch's t-test compares
-// the two classes' times. |t| above 10 says the time depends on the secret,
-// and fails; below 4.5 is what constant-time code shows. Between the two is
-// reported, not failed: noise on a busy machine reaches there.
+// For each primitive, inputs of two classes, an all-zero secret and random
+// secrets, both drawn the same way (see draw), are run in random order;
+// each run is timed. After dropping the slowest tenth of all runs
+// (interrupts, migrations), Welch's t-test compares the two classes' times.
+// |t| above 10 says the time depends on the secret, and fails; below 4.5 is
+// what constant-time code shows. Between the two is reported, not failed:
+// noise on a busy machine reaches there.
 //
 // A control runs first: an early-exit comparison, which is not constant
 // time, must show |t| above 10. If the harness cannot see that leak on this
@@ -25,6 +26,7 @@
 #import "ChaCha20.xc"
 #import "Poly1305.xc"
 #import "ChaChaPoly.xc"
+#import "AesGcm.xc"
 #import "X25519.xc"
 #import "Memory.xc"
 
@@ -110,6 +112,22 @@ void classes(u8* cls, u32 n)
         cls[i] = cls[i] & 1;
     }
 
+// Draw one run's secret: n bytes of zeros (class 0) or of fresh randomness
+// (class 1) into dst. Both classes take the same path, randomness drawn
+// and then a copy, so the only difference the timer can see is the
+// values: a secret written by the random source just before it is read
+// loads at another speed than one written by a copy, which alone moves
+// |t| past 10 on some machines.
+u8 gZero[64];
+u8 gFresh[64];
+void draw(u8* dst, u32 n, u8 c)
+    {
+    SecureRandom.fill(&gFresh[0], n);
+    u8* from = c == 0 ? &gZero[0] : &gFresh[0];
+    for (u32 k = 0; k < n; k++)
+        dst[k] = from[k];
+    }
+
 void chachaBlock(u32 n)
     {
     i64* t = new i64[n];
@@ -121,10 +139,7 @@ void chachaBlock(u32 n)
     Memory.wipe((pointer)&nonce[0], 12);
     for (u32 i = 0; i < n; i++)
         {
-        if (cls[i] == 0)
-            Memory.wipe((pointer)&key[0], 32);
-        else
-            SecureRandom.fill(&key[0], 32);
+        draw(&key[0], 32, cls[i]);
         i64 a = MonotonicClock.monotonicNanos();
         for (u32 r = 0; r < 16; r++)
             ChaCha20.block(&out[0], &key[0], r, &nonce[0]);
@@ -146,10 +161,7 @@ void poly1305(u32 n)
     SecureRandom.fill(&msg[0], 64);
     for (u32 i = 0; i < n; i++)
         {
-        if (cls[i] == 0)
-            Memory.wipe((pointer)&key[0], 32);
-        else
-            SecureRandom.fill(&key[0], 32);
+        draw(&key[0], 32, cls[i]);
         i64 a = MonotonicClock.monotonicNanos();
         for (u32 r = 0; r < 8; r++)
             Poly1305.mac(&tag[0], &key[0], &msg[0], 64);
@@ -184,6 +196,63 @@ void tagCheck(u32 n)
         t[i] = MonotonicClock.monotonicNanos() - a;
         }
     report("ChaChaPoly tag check", welch(t, cls, n));
+    delete t;
+    delete cls;
+    }
+
+// AES under an all-zero key against random keys (key schedule and rounds),
+// and under one key on an all-zero block against random blocks.
+void aes(u32 n, bool keyed)
+    {
+    i64* t = new i64[n];
+    u8* cls = new u8[n];
+    classes(cls, n);
+    u8 key[32];
+    u8 blk[16];
+    u8 out[16];
+    SecureRandom.fill(&key[0], 32);
+    SecureRandom.fill(&blk[0], 16);
+    Aes* a = new Aes();
+    a.start(&key[0], 32);
+    for (u32 i = 0; i < n; i++)
+        {
+        u8* v = keyed ? &key[0] : &blk[0];
+        u32 vn = keyed ? 32 : 16;
+        draw(v, vn, cls[i]);
+        i64 s0 = MonotonicClock.monotonicNanos();
+        if (keyed)
+            a.start(&key[0], 32);
+        for (u32 r = 0; r < 4; r++)
+            a.encrypt(&out[0], &blk[0]);
+        t[i] = MonotonicClock.monotonicNanos() - s0;
+        }
+    report(keyed ? "AES-256 (key)" : "AES-256 (block)", welch(t, cls, n));
+    delete t;
+    delete cls;
+    }
+
+// GHASH over all-zero blocks against random blocks, under a random key.
+void ghash(u32 n)
+    {
+    i64* t = new i64[n];
+    u8* cls = new u8[n];
+    classes(cls, n);
+    u8 h[16];
+    u8 blk[64];
+    u8 out[16];
+    SecureRandom.fill(&h[0], 16);
+    Ghash* g = new Ghash();
+    for (u32 i = 0; i < n; i++)
+        {
+        draw(&blk[0], 64, cls[i]);
+        i64 s0 = MonotonicClock.monotonicNanos();
+        g.start(&h[0]);
+        for (u32 r = 0; r < 4; r++)
+            g.update(&blk[0], 64);
+        g.finish(&out[0]);
+        t[i] = MonotonicClock.monotonicNanos() - s0;
+        }
+    report("GHASH (data)", welch(t, cls, n));
     delete t;
     delete cls;
     }
@@ -237,10 +306,7 @@ void x25519(u32 n)
     SecureRandom.fill(&point[0], 32);
     for (u32 i = 0; i < n; i++)
         {
-        if (cls[i] == 0)
-            Memory.wipe((pointer)&scalar[0], 32);
-        else
-            SecureRandom.fill(&scalar[0], 32);
+        draw(&scalar[0], 32, cls[i]);
         i64 a = MonotonicClock.monotonicNanos();
         X25519.scalarMult(&out[0], &scalar[0], &point[0]);
         t[i] = MonotonicClock.monotonicNanos() - a;
@@ -269,6 +335,9 @@ i32 main(i32 argc, u8** argv)
     chachaBlock(n);
     poly1305(n);
     tagCheck(n);
+    aes(n, true);
+    aes(n, false);
+    ghash(n);
     x25519(n / 10);
     if (gFails > 0)
         {
