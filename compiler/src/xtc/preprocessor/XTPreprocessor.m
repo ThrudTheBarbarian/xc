@@ -94,6 +94,41 @@ static inline BOOL xt_pp_isalpha(unichar c) { return c < 0x80 && isalpha(c); }
 @property(nonatomic) NSUInteger sourceDepth;
 @end
 
+// A directory's spelling for comparing two that may be relative: a leading
+// `./` dropped, `//` collapsed, `/./` dropped and a trailing `/` dropped;
+// `..` is kept. Foundation's stringByStandardizingPath leaves a relative
+// path as written on some platforms (`./support/generic/lib` against
+// `support/generic/lib`), so it cannot tell that two spellings of a
+// library directory are one.
+static NSString* XTCanonRelPath(NSString* p)
+    {
+    if (!p) return @"";
+    const char* c = p.UTF8String;
+    size_t n = strlen(c), i = 0;
+    while (i + 1 < n && c[i] == '.' && c[i + 1] == '/')
+        i += 2;
+    NSMutableData* out = [NSMutableData data];
+    while (i < n)
+        {
+        char ch = c[i];
+        if (ch == '/')
+            {
+            while (i + 1 < n && c[i + 1] == '/')
+                i++;
+            while (i + 2 < n && c[i + 1] == '.' && c[i + 2] == '/')
+                i += 2;
+            if (i + 1 >= n)
+                {
+                i++;
+                continue;
+                }
+            }
+        [out appendBytes:&ch length:1];
+        i++;
+        }
+    return [[NSString alloc] initWithData:out encoding:NSUTF8StringEncoding];
+    }
+
 @implementation XTPreprocessor
 
 /****************************************************************************\
@@ -1672,10 +1707,10 @@ static NSInteger digitsValue(NSString* s)
         // A user's own source is unaffected: its directory is not a search
         // path, so it still gets the classic sibling-first behaviour.
         BOOL currentIsLibraryDir = NO;
-        NSString* curStd = [currentDir stringByStandardizingPath];
+        NSString* curStd = XTCanonRelPath(currentDir);
         for (NSString* dir in _includePaths)
             {
-            if ([[dir stringByStandardizingPath] isEqualToString:curStd])
+            if ([XTCanonRelPath(dir) isEqualToString:curStd])
                 {
                 currentIsLibraryDir = YES;
                 break;
