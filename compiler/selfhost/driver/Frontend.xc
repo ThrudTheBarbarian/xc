@@ -64,6 +64,7 @@ class FeOptions
     String* _home;        // -H, or 0 for the search list
     Array* _incs;
     Array* _stdlibs; // the standard library's dirs among _incs (bug 637)
+    Array* _stdlibOnly; // standard-library dirs only standard-library files search (#1794)
     Array* _defs;
     Array* _libs; // -L dirs: `.xtc.iface` side files resolve here
     bool _verbose;
@@ -180,6 +181,7 @@ class FeOptions
         _targetRow = (TargetRow*)0;
         _incs = new Array();
         _stdlibs = new Array();
+        _stdlibOnly = new Array();
         _defs = new Array();
         _libs = new Array();
         _verbose = false;
@@ -235,6 +237,10 @@ class FeOptions
     Array* stdlibs(void)
         {
         return _stdlibs;
+        }
+    Array* stdlibOnly(void)
+        {
+        return _stdlibOnly;
         }
     Array* defs(void)
         {
@@ -3786,9 +3792,11 @@ void addLibDir(FeOptions* o, String* support, String* plat)
     }
 
 // The Crypto framework's files the standard library compiles in (#1794:
-// SHA-1, SHA-256, SHA-512, Ed25519, SecureRandom), after generic: an
-// install's <support>/crypto/lib, else frameworks/crypto/lib beside the
-// compiler in a source checkout.
+// SHA-1, SHA-256, SHA-512, Ed25519, SecureRandom): an install's
+// <support>/crypto/lib, else frameworks/crypto/lib beside the compiler in a
+// source checkout. Only standard-library files search it. A program's own
+// `#import "Sha256.xc"` finds generic/lib's file of that name instead, an
+// error that says to use the framework.
 void addCryptoLibDir(FeOptions* o, String* support)
     {
     String* d = String.withCString(support.cString());
@@ -3798,14 +3806,11 @@ void addCryptoLibDir(FeOptions* o, String* support)
         d = String.withCString(support.cString());
         d.appendCString("/../../frameworks/crypto/lib");
         }
-    for (u32 i = (u32)0; i < o.incs().count(); i = i + (u32)1)
-        if (((String*)o.incs().get(i)).equals(d))
+    for (u32 i = (u32)0; i < o.stdlibOnly().count(); i = i + (u32)1)
+        if (((String*)o.stdlibOnly().get(i)).equals(d))
             return;
     if (Files.exists(d))
-        {
-        o.incs().add((Object*)d);
-        o.stdlibs().add((Object*)d);
-        }
+        o.stdlibOnly().add((Object*)d);
     }
 
 // The par runtime is in this target's standard library.
@@ -4732,6 +4737,14 @@ Preprocessor* buildPP(FeOptions* o)
         pp.addLibraryPath((String*)o.libs().get(i));
     // The standard library, and how to read a library's own stdlib list
     // (bug 637): the interface treats both as ambient, like the prelude.
+    // The Crypto framework's files the standard library compiles in come
+    // first among its dirs: a name in them is the file itself, and the same
+    // name in generic/lib only the error a program's own import meets.
+    for (u32 i = (u32)0; i < o.stdlibOnly().count(); i = i + (u32)1)
+        {
+        pp.addStdlibDir((String*)o.stdlibOnly().get(i));
+        pp.addStdlibOnlyPath((String*)o.stdlibOnly().get(i));
+        }
     for (u32 i = (u32)0; i < o.stdlibs().count(); i = i + (u32)1)
         pp.addStdlibDir((String*)o.stdlibs().get(i));
     pp.setStdImportsReader(&stdImportsOfLibrary);

@@ -328,11 +328,11 @@ or `:device(all)`, is an error; write `:device(cpu)`, or nothing.
 
 ## Random bytes
 
-`SecureRandom` takes bytes from the operating system's random source, never
-from a pseudo-random generator in the program:
+`SecureRandom`, in the Crypto framework, takes bytes from the operating
+system's random source, never from a pseudo-random generator in the program:
 
 ```c
-#import "SecureRandom.xc"
+#use <Crypto>
 
 u8 nonce[24];
 if (!SecureRandom.fill(&nonce[0], (u32)24))

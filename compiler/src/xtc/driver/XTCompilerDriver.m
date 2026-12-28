@@ -76,6 +76,7 @@ static BOOL XTSharesStdState(XTTarget* t)
     NSMutableArray<NSString*>* _preCarried;   // …and those one carries as source, never this library's own
     NSArray<NSString*>* _tensorKernels;  // the kernels of its tensor expressions (signatures), sema's ask
     NSArray<NSString*>* _stdlibDirs;   // the preprocessor's standard-library directories
+    NSString* _cryptoLibDir;           // the Crypto framework's files the standard library compiles in (#1794)
     NSMutableSet<NSString*>* _noDebugInfoWarned;   // libraries already warned about, once across a --par-style=auto restart
     NSSet<NSString*>* _libGlobals;     // the imported libraries' public globals (#1635): dllimport on win64
     NSMutableSet<NSString*>* _objImportNames; // an object's (-c) globals and checks: linked, so never dllimport (#1784)
@@ -1020,14 +1021,17 @@ static NSArray<NSString*>* stdOwnNames(NSArray<NSString*>* imports, NSSet<NSStri
         if ([fmgr fileExistsAtPath:genericLib])
             [paths addObject:genericLib];
         // The Crypto framework's files the standard library compiles in
-        // (#1794: SHA-1, SHA-256, SHA-512, Ed25519, SecureRandom), after
-        // generic: an install's <support>/crypto/lib, else
-        // frameworks/crypto/lib beside the compiler in a source checkout.
+        // (#1794: SHA-1, SHA-256, SHA-512, Ed25519, SecureRandom): an
+        // install's <support>/crypto/lib, else frameworks/crypto/lib beside
+        // the compiler in a source checkout. Not a search path: only
+        // standard-library files search it (the preprocessor's
+        // stdlibOnlyPaths). A program's own `#import "Sha256.xc"` finds
+        // generic/lib's file of that name instead, an error that says to use
+        // the framework.
         NSString* cryptoLib = [support stringByAppendingString:@"/crypto/lib"];
         if (![fmgr fileExistsAtPath:cryptoLib])
             cryptoLib = [support stringByAppendingString:@"/../../frameworks/crypto/lib"];
-        if ([fmgr fileExistsAtPath:cryptoLib] && ![paths containsObject:cryptoLib])
-            [paths addObject:cryptoLib];
+        _cryptoLibDir = [fmgr fileExistsAtPath:cryptoLib] ? cryptoLib : nil;
 
         // win64: `#import <kernel32/user32/gdi32>` normally resolves to the mingw
         // sysroot's import libraries, which ALSO makes the linker auto-link them.
@@ -2347,6 +2351,19 @@ static NSString* libraryAbiId(NSString* output)
                         stringByAppendingPathComponent:dir];
                 [std addObject:[dir stringByStandardizingPath]];
                 }
+        // The Crypto framework's files the standard library compiles in come
+        // first among its dirs: a name in them is the file itself, and the
+        // same name in generic/lib only the error a program's own import
+        // meets.
+        if (_cryptoLibDir)
+            {
+            NSString* dir = _cryptoLibDir;
+            if (!dir.isAbsolutePath)
+                dir = [[[NSFileManager defaultManager] currentDirectoryPath]
+                    stringByAppendingPathComponent:dir];
+            [std insertObject:[dir stringByStandardizingPath] atIndex:0];
+            pp.stdlibOnlyPaths = @[ _cryptoLibDir ];
+            }
         pp.stdlibDirs = std;
         }
     // Shared-lib resolution order by target object format: arm64 macOS is Mach-O

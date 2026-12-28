@@ -259,7 +259,7 @@ WIN64_POOL_FILES  = lib/libmingwex.a lib/libmsvcrt.a clang-rt/libclang_rt.builti
 # Built here rather than by hand so `make install` cannot ship a stale one.
 XCC_XC_BIN = $(BIN_DIR)/xcc-xc
 XCC_XC_SRC = selfhost/tools/xcc.xc
-XCC_XC_INCS = -I support/generic/lib -I support/arm64/lib -I $(CRYPTO_LIB) \
+XCC_XC_INCS = -I $(CRYPTO_LIB) -I support/generic/lib -I support/arm64/lib \
               -I selfhost/lexer -I selfhost/defs -I selfhost/preproc -I selfhost/parser \
               -I selfhost/sema -I selfhost/defs -I selfhost/ir -I selfhost/opt \
               -I selfhost/codegen -I selfhost/defs -I selfhost/asm -I selfhost/link \
@@ -366,7 +366,7 @@ $(XCC_XC2_BIN): $(XCC_XC_BIN)
 # the x86_64 runtime deliberately does not vend (it routes stdio through libc
 # instead), and the link fails with `undefined symbol '_putc'` — a message that
 # reads like a compiler gap and is not one.
-XCC_XC_TARGET_INCS = -I support/generic/lib -I support/$(1)/lib -I $(CRYPTO_LIB) \
+XCC_XC_TARGET_INCS = -I $(CRYPTO_LIB) -I support/generic/lib -I support/$(1)/lib \
                      -I selfhost/lexer -I selfhost/defs -I selfhost/preproc -I selfhost/parser \
                      -I selfhost/sema -I selfhost/defs -I selfhost/ir -I selfhost/opt \
                      -I selfhost/codegen -I selfhost/defs -I selfhost/asm -I selfhost/link \

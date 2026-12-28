@@ -5,18 +5,18 @@
 #
 #   bash tests/crossmod/std-private.sh
 #
-# libStpLib (stplib.xc) uses Sha512 behind a function that returns a plain
-# value; libStpPub (stppub.xc) returns a Sha512 from a method. Their clients:
+# libStpLib (stplib.xc) uses Sort behind a function that returns a plain
+# value; libStpPub (stppub.xc) returns a Sort from a method. Their clients:
 #
-#   stpown     has a class of its own named Sha512. The library's is not in
+#   stpown     has a class of its own named Sort. The library's is not in
 #              its scope, so this is not a redefinition: it builds, and each
 #              side calls its own class (before, it was refused).
-#   stpuse     imports Sha512.xc itself: it sees the library's class and
-#              uses the library's copy (no Sha512 code of its own).
-#   stpnoimp   names Sha512 without importing Sha512.xc: refused, and the
-#              error says to import Sha512.xc, which libStpLib uses privately.
-#   stppubown  a class of its own named Sha512 against libStpPub, whose API
-#              names Sha512: still refused, naming the library.
+#   stpuse     imports Sort.xc itself: it sees the library's class and
+#              uses the library's copy (no Sort code of its own).
+#   stpnoimp   names Sort without importing Sort.xc: refused, and the
+#              error says to import Sort.xc, which libStpLib uses privately.
+#   stppubown  a class of its own named Sort against libStpPub, whose API
+#              names Sort: still refused, naming the library.
 #
 # Each is a MATRIX (xcc and xcc-xc for each half): the libraries and the
 # programs each pairing makes are compared byte for byte, and the programs run.
@@ -37,8 +37,8 @@ TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 . "$T/row-home.sh"
 
-WANT_OWN='own 21, library 171'
-WANT_USE='program 171, library 171'
+WANT_OWN='own 21, library 1'
+WANT_USE='program 13, library 1'
 
 fail=0
 bad() { echo "FAIL  $*"; fail=$((fail+1)); }
@@ -46,10 +46,10 @@ samefiles() {  # <dir1> <dir2> <file>...
     local d1=$1 d2=$2; shift 2
     for f in "$@"; do cmp -s "$d1/$f" "$d2/$f" || return 1; done
 }
-# The program's own Sha512 methods, by symbol: Mach-O and ELF images (nm
+# The program's own Sort methods, by symbol: Mach-O and ELF images (nm
 # reads no symbols from the win64 and wasm32 ones, so it finds none there).
 owncopy() {  # <file>
-    nm "$1" 2>/dev/null | awk '$2 ~ /^[tT]$/ && $3 ~ /Sha512\$/' | head -3
+    nm "$1" 2>/dev/null | awk '$2 ~ /^[tT]$/ && $3 ~ /Sort\$/' | head -3
 }
 matrix() {  # <target> <lib extension, with its dot, or nothing> <exe suffix> <runner>
     local arch=$1 lx=$2 ext=$3 run=$4 L A p got lib
@@ -59,8 +59,8 @@ matrix() {  # <target> <lib extension, with its dot, or nothing> <exe suffix> <r
             ( cd "$d" && "$BIN/$L" --emit-lib -A "$arch" -H "$(homefor "$arch")" -q -o "lib${lib%%:*}$lx" "$T/${lib#*:}.xc" ) 2>"$d.err" \
                 || { bad "$arch: $L could not build lib${lib%%:*}"; sed 's/^/        /' "$d.err"; continue 2; }
         done
-        strings "$d/libStpLib"* 2>/dev/null | grep -q '"stdDecls":{[^}]*"Sha512":"Sha512.xc"' \
-            || bad "$arch: $L's libStpLib does not say Sha512 comes from Sha512.xc"
+        strings "$d/libStpLib"* 2>/dev/null | grep -q '"stdDecls":{[^}]*"Sort":"Sort.xc"' \
+            || bad "$arch: $L's libStpLib does not say Sort comes from Sort.xc"
     done
     samefiles "$TMP/$arch/lib-xcc" "$TMP/$arch/lib-xcc-xc" $(ls "$TMP/$arch/lib-xcc") \
         || bad "$arch: xcc's and xcc-xc's libraries differ"
@@ -71,21 +71,21 @@ matrix() {  # <target> <lib extension, with its dot, or nothing> <exe suffix> <r
             for p in stpown stpuse; do
                 ( cd "$d" && "$BIN/$A" -A "$arch" -H "$(homefor "$arch")" -q -L . -o "$p$ext" "$T/$p.xc" ) 2>"$d/$p.err" \
                     || { bad "$arch lib=$L app=$A: $p did not build"; sed 's/^/        /' "$d/$p.err"; continue; }
-                [ $p = stpuse ] && [ -n "$(owncopy "$d/$p$ext")" ] && bad "$arch lib=$L app=$A: stpuse has Sha512 code of its own"
+                [ $p = stpuse ] && [ -n "$(owncopy "$d/$p$ext")" ] && bad "$arch lib=$L app=$A: stpuse has Sort code of its own"
                 got=$($run "$d" "$p$ext" 2>&1)
                 local want=$WANT_OWN; [ $p = stpuse ] && want=$WANT_USE
                 [ "$got" = "$want" ] || { bad "$arch lib=$L app=$A, $p:"; echo "$got" | sed 's/^/        /'; }
             done
             if ( cd "$d" && "$BIN/$A" -A "$arch" -H "$(homefor "$arch")" -q -L . -o "stpnoimp$ext" "$T/stpnoimp.xc" ) >"$d/noimp.err" 2>&1; then
-                bad "$arch lib=$L app=$A: stpnoimp built, but it names Sha512 without importing Sha512.xc"
+                bad "$arch lib=$L app=$A: stpnoimp built, but it names Sort without importing Sort.xc"
             else
-                sed 's/\x1b\[[0-9;]*m//g' "$d/noimp.err" | grep -qF "error: Undefined identifier 'Sha512': Sha512 is in Sha512.xc, which libStpLib uses privately; #import \"Sha512.xc\" to use it here" \
-                    || { bad "$arch lib=$L app=$A: stpnoimp's refusal does not say to import Sha512.xc"; sed 's/^/        /' "$d/noimp.err"; }
+                sed 's/\x1b\[[0-9;]*m//g' "$d/noimp.err" | grep -qF "error: Undefined identifier 'Sort': Sort is in Sort.xc, which libStpLib uses privately; #import \"Sort.xc\" to use it here" \
+                    || { bad "$arch lib=$L app=$A: stpnoimp's refusal does not say to import Sort.xc"; sed 's/^/        /' "$d/noimp.err"; }
             fi
             if ( cd "$d" && "$BIN/$A" -A "$arch" -H "$(homefor "$arch")" -q -L . -o "stppubown$ext" "$T/stppubown.xc" ) >"$d/pub.err" 2>&1; then
-                bad "$arch lib=$L app=$A: stppubown built, but libStpPub's API names Sha512"
+                bad "$arch lib=$L app=$A: stppubown built, but libStpPub's API names Sort"
             else
-                sed 's/\x1b\[[0-9;]*m//g' "$d/pub.err" | grep -qF "error: Redefinition of class 'Sha512' (declared by libStpPub" \
+                sed 's/\x1b\[[0-9;]*m//g' "$d/pub.err" | grep -qF "error: Redefinition of class 'Sort' (declared by libStpPub" \
                     || { bad "$arch lib=$L app=$A: stppubown's refusal does not name libStpPub"; sed 's/^/        /' "$d/pub.err"; }
             fi
         done

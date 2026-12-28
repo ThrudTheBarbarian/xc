@@ -128,6 +128,8 @@ class IfFrame
     // through `_stdImportsOf`, which the front end supplies (the interface
     // readers are not this file's to import).
     Array* _stdlibDirs;   // of String@, canonical
+    Array* _stdlibOnly;   // of String@: searched first, and only, by standard-library files' imports (#1794)
+    bool _stdReimport;    // the next include is a library's stdImports entry, a standard-library import too
     Set* _stdlibFiles;    // of String@ — canonical keys and #line spellings
     Array* _stdNames;     // of String@ — names within their directory, first-seen order
     Array* _pendingStd;   // of String@ — a newly named library's stdImports, to import
@@ -190,6 +192,7 @@ class IfFrame
         _libraryPaths = new Array();
         _metadataImports = new Array();
         _stdlibDirs = new Array();
+        _stdlibOnly = new Array();
         _stdlibFiles = new Set();
         _stdSpellings = new Map();
         _preludeNames = new Array();
@@ -939,6 +942,10 @@ class IfFrame
         return t;
         }
 
+    void addStdlibOnlyPath(String* d)
+        {
+        _stdlibOnly.add((Object*)d);
+        }
     void addStdlibDir(String* d)
         {
         // Anchored like the import keys it is a prefix of (absPath).
@@ -2471,7 +2478,11 @@ class IfFrame
             String* imp = String.withCString("import <");
             imp.append(nm);
             imp.appendCString(">");
+            // A standard-library file the library uses: found where the
+            // standard library finds it (#1794), not where a program would.
+            _stdReimport = true;
             handleInclude(imp, filename, line, output, true);
+            _stdReimport = false;
             }
         for (u32 di = (u32)0; di < defs.count(); di = di + (u32)1)
             {
@@ -2542,6 +2553,11 @@ class IfFrame
             bool inStdlib = false;
             for (u32 i = (u32)0; i < _stdlibDirs.count() && !inStdlib; i = i + (u32)1)
                 inStdlib = ((String*)_stdlibDirs.get(i)).equals(curAbs);
+            // The Crypto framework's files the standard library compiles in
+            // (#1794) come first for a standard-library file, and for no one
+            // else.
+            if (inStdlib)
+                searchPaths.addAll(_stdlibOnly);
             if (inStdlib)
                 for (u32 i = (u32)0; i < _includePaths.count(); i = i + (u32)1)
                     {
@@ -2558,6 +2574,13 @@ class IfFrame
                         }
                     }
             }
+        // A library's stdImports entry is a standard-library import, and
+        // finds the Crypto framework's files where the standard library
+        // does (#1794). Read once, for this include only.
+        bool stdRe = _stdReimport;
+        _stdReimport = false;
+        if (stdRe)
+            searchPaths.addAll(_stdlibOnly);
         searchPaths.addAll(_includePaths);
 
         // A bare module name also tries `<name>.xc`, so `#import <X>` resolves a

@@ -139,6 +139,8 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic, readonly) NSSet<NSString*>* libraryFiles;
 
 @property(nonatomic, copy) NSArray<NSString*>* stdlibDirs;
+// Searched first, and only, by standard-library files' imports (#1794).
+@property(nonatomic, copy) NSArray<NSString*>* stdlibOnlyPaths;
 @property(nonatomic, readonly) NSDictionary<NSString*, NSString*>* stdlibFiles;
 /****************************************************************************\
 |* libRuntime (owner, 2026-11-03). Building it: the standard-library files it

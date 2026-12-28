@@ -42,7 +42,7 @@ V=${SPLIT_VERSION:-$(cat VERSION)}
 W=${SPLIT_DIR:-build/split-$ARCH}
 rm -rf "${W:?}"; mkdir -p "$W/if" "$W/obj"
 DIRS="selfhost/lexer selfhost/preproc selfhost/parser selfhost/sema selfhost/ir selfhost/opt selfhost/codegen selfhost/asm selfhost/link selfhost/driver selfhost/tools"
-SRC_I=(-I support/generic/lib -I ../frameworks/crypto/lib -I "$LIB" -I selfhost/defs)
+SRC_I=(-I ../frameworks/crypto/lib -I support/generic/lib -I "$LIB" -I selfhost/defs)
 HOME_ARGS=(-H .)
 # The Crypto framework's files the standard library compiles in (#1794) are
 # in ../frameworks/crypto/lib, which xcc searches as part of the standard
@@ -54,7 +54,9 @@ HOME_ARGS=(-H .)
 # it as well. (Links do not do: that compiler takes a linked file's two paths
 # for two files.)
 case "$W" in /*) WA=$W ;; *) WA=$PWD/$W ;; esac
-printf '#import "Sha256.xc"\n' > "$WA/crypto-probe.xc"
+# A standard-library file that imports one of them: a program's own import
+# of Sha256.xc is an error, by design.
+printf '#import "Bundle.xc"\n' > "$WA/crypto-probe.xc"
 if ! "$XCC" -q -A "$ARCH" -H . --emit-iface -o "$WA/crypto-probe.xtc.iface" "$WA/crypto-probe.xc" > "$WA/crypto-probe.log" 2>&1; then
     OV=$WA/home/support
     mkdir -p "$OV"

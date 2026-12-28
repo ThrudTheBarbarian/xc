@@ -7,6 +7,19 @@ description: Release notes for the xcc toolchain, with bug fixes and new feature
 
 Everything since 1.1.
 
+### Removed
+
+- **`Sha1`, `Sha256`, `Sha512`, `Ed25519` and `SecureRandom` left the standard
+  library for the Crypto framework** (#1794). The classes keep their names
+  and methods, and `Ed25519.sign` is now constant-time. A program that
+  imports one of them, `#import "Sha256.xc"`, now stops with "Sha256.xc has
+  moved to the Crypto framework: write #use <Crypto> instead; on a target
+  without libraries, #import Crypto.xc with -I frameworks/crypto/src -I
+  frameworks/crypto/lib". Write `#use <Crypto>` instead; on a target without
+  libraries, `#import "Crypto.xc"` with `-I frameworks/crypto/src -I
+  frameworks/crypto/lib`. The standard library's own uses (bundle signing,
+  plugins, IPC, WebSocket) are unchanged.
+
 ### Changed
 
 - **A large program with `par` blocks compiles in minutes, not hours**

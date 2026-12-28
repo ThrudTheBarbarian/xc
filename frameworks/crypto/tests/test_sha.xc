@@ -4,7 +4,8 @@
 
 // test_sha.xc — SHA-1, SHA-256 and SHA-512 against NIST's CAVP byte-oriented
 // vectors (every ShortMsg message, 0 to one block and a bit, and the first
-// four LongMsg ones), and the hex forms of SHA-1 and SHA-256.
+// four LongMsg ones), FIPS 180-4's million 'a's for SHA-1, and the hex forms
+// of SHA-1 and SHA-256.
 #import "TestUtil.xc"
 #import "Sha1.xc"
 #import "Sha256.xc"
@@ -41,5 +42,11 @@ i32 main(void)
         Sha512.into(&out[0], m.bytes(), m.length());
         T.check(T.sameBytes(&out[0], T.hexOf(t, "md")), String.withFormat("SHA-512 into #%u", i));
         }
+    // FIPS 180-4's long SHA-1 example: a million times 'a'.
+    u8* million = new u8[1000000];
+    for (u32 i = 0; i < (u32)1000000; i++)
+        million[i] = (u8)'a';
+    T.checkC(Sha1.hex(million, (u32)1000000).equals(String.withCString("34aa973cd4c4daa4f61eeb2bdbad27316534016f")), "SHA-1 of a million a's");
+    delete million;
     return T.done("sha");
     }

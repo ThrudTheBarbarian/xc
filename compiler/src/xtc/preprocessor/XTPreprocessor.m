@@ -78,6 +78,9 @@ static inline BOOL xt_pp_isalpha(unichar c) { return c < 0x80 && isalpha(c); }
 @property(nonatomic) NSMutableSet<NSString*>* carried;   // std files an imported library carries as source
 @property(nonatomic) NSMutableArray<NSString*>* mutableLateCarried;
 @property(nonatomic) BOOL runtimeTaken;
+// The next include is a library's stdImports entry, a standard-library import
+// too (#1794).
+@property(nonatomic) BOOL stdReimport;
 // Libraries the current search found and passed over for their interface
 // format: path -> the format they carry, in the order found.
 @property(nonatomic) NSMutableArray<NSArray*>* skippedLibraries;
@@ -1690,6 +1693,11 @@ static NSInteger digitsValue(NSString* s)
         NSString* curAbs = currentDir.isAbsolutePath ? currentDir
             : [[[NSFileManager defaultManager] currentDirectoryPath] stringByAppendingPathComponent:currentDir];
         curAbs = [curAbs stringByStandardizingPath];
+        // The Crypto framework's files the standard library compiles in
+        // (#1794) come first for a standard-library file, and for no one
+        // else.
+        if ([_stdlibDirs containsObject:curAbs] && self.stdlibOnlyPaths)
+            [searchPaths addObjectsFromArray:self.stdlibOnlyPaths];
         if ([_stdlibDirs containsObject:curAbs])
             for (NSString* dir in _includePaths)
                 {
@@ -1707,6 +1715,13 @@ static NSInteger digitsValue(NSString* s)
                     }
                 }
         }
+    // A library's stdImports entry is a standard-library import, and finds
+    // the Crypto framework's files where the standard library does (#1794).
+    // Read once, for this include only.
+    BOOL stdRe = _stdReimport;
+    _stdReimport = NO;
+    if (stdRe && self.stdlibOnlyPaths)
+        [searchPaths addObjectsFromArray:self.stdlibOnlyPaths];
     [searchPaths addObjectsFromArray:_includePaths];
 
     // Case-sensitive existence test. NSFileManager fileExistsAtPath:
@@ -2019,11 +2034,17 @@ static NSInteger digitsValue(NSString* s)
                         [_mutableLateCarried addObject:std];
                     [_carried addObject:std];
                     }
+                // A standard-library file the library uses: found where the
+                // standard library finds it (#1794), not where a program would.
                 for (NSString* std in carries)
+                    {
+                    _stdReimport = YES;
                     [self handleInclude:[NSString stringWithFormat:@"import <%@>", std]
                                location:loc
                                  output:output
                                onceOnly:YES];
+                    _stdReimport = NO;
+                    }
                 // …and its own #defines, as an #import of its source would
                 // give them, unless this unit defined the name itself.
                 XTSourceLocation* ifaceLoc = [XTSourceLocation locationWithFilename:@"<iface>"
