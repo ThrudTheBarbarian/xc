@@ -1,8 +1,9 @@
-// A static field is reached only from its own class (and its subclasses), so
-// code outside reads and writes it through a static method. The compiler
+// A static field with no access level is reached only from its own class (and
+// its subclasses), so code outside reads and writes it through a static
+// method, unless the field is marked public static or internal static (#1991). The compiler
 // failed in lowering ("unsupported: member of a non-struct C SX .calls")
 // instead of saying so.
-// xtc: error "static field 'calls' of 'SX' is used outside its class; read and write it through a static method of SX"
+// xtc: error "static field 'calls' of 'SX' is used outside its class; mark it public static or internal static, or read and write it through a static method of SX"
 #import "Stdio.xc"
 
 class SX

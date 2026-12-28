@@ -5169,16 +5169,17 @@ static NSInteger XTFmtWrapperIndex(BOOL isVarArgs, NSArray<XTParamNode*>* params
                 {
                 if ([ivar.varName isEqualToString:node.memberName])
                     {
-                    // A static field is reached only from its own class: the
-                    // lowering has no way in from outside, and said so as
-                    // "unsupported: member of a non-struct C". As the port.
-                    // At any access level: a level narrows a static field
-                    // further, and reaching one from outside is not lowered
-                    // yet. As the port.
-                    if (ivar.isStatic && ![self classChain:self.currentClassNode includes:c])
+                    // A static field is its class's and its subclasses' unless
+                    // it is marked `public static` or `internal static`, which
+                    // let the code that may see it use it as `Class.field`
+                    // (#1991); a protected or private one is narrower still.
+                    // As the port.
+                    if (ivar.isStatic && ![self classChain:self.currentClassNode includes:c]
+                        && ivar.accessLevel != XTAccessPublic && ivar.accessLevel != XTAccessInternal)
                         [self.diagnostics emitError:[NSString stringWithFormat:
                                                                   @"static field '%@' of '%@' is used outside its class; "
-                                                                  @"read and write it through a static method of %@",
+                                                                  @"mark it public static or internal static, or read and write it "
+                                                                  @"through a static method of %@",
                                                                   ivar.varName, c.className, c.className]
                                                  at:node.location];
                     else

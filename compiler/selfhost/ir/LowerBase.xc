@@ -3352,6 +3352,9 @@ class ClassInfo
     // the address IS the answer.
     IRValue* lowerAddrOf(Node* n)
         {
+        staticMemberKid(n, (u32)0);              // `&Class.field` (#1991)
+        if (_failed)
+            return (IRValue*)0;
         Node* target = n.kid((u32)0);
         if (target.kind() == (u16)nkIdent)
             {
@@ -4543,6 +4546,9 @@ class ClassInfo
 
     IRValue* lowerStep(Node* n, bool postfix)
         {
+        staticMemberKid(n, (u32)0);              // `Class.field++` (#1991)
+        if (_failed)
+            return (IRValue*)0;
         Node* target = n.kid((u32)0);
         // `p[i]++` is a read-modify-write of a PLACE. The address is formed
         // once and used for both halves — recomputing it would evaluate the
@@ -5208,8 +5214,65 @@ class ClassInfo
     // `base.field` / `base->field` as an ADDRESS. The field's index is what the
     // IR carries — the byte offset is the layout's business, not the
     // instruction's.
+    // `Class.field`, or `obj.field`, naming a STATIC field (#1991): an
+    // identifier for the field's module global, which is registered as a
+    // global so every identifier path (a read, a store, `op=`, `++`, `&`)
+    // reaches it; or 0. A receiver that is more than a name is lowered first
+    // for what it does. As the reference's staticMemberIdent.
+    Node* staticMemberIdent(Node* n)
+        {
+        if (n == 0 || n.kind() != (u16)nkMember || n.kidCount() == (u32)0 || n.getter() != 0)
+            return (Node*)0;
+        Node* base = n.kid((u32)0);
+        // A bare class name (`&Controller.onClick`, a static method) has no
+        // type of its own to read.
+        if (base == 0 || base.ty() == 0)
+            return (Node*)0;
+        ClassInfo* ci = classFor(pointeeOf(stripQual(base.ty())));
+        if (ci == 0 || ci.ivarIndex().get((Hashable*)n.name()) != 0)
+            return (Node*)0;
+        String* sg = staticIvarFor(ci, n.name());
+        if (sg == 0)
+            return (Node*)0;
+        if (base.kind() != (u16)nkIdent)
+            {
+            lowerExpr(base);
+            if (_failed)
+                return (Node*)0;
+            }
+        _globals.set((Hashable*)sg, (Object*)staticIvarTypeFor(ci, n.name()));
+        Node* id = Node.with((u16)nkIdent);
+        id.setName(sg);
+        id.setTy(n.ty());
+        id.setPos(n.fileId(), n.line(), n.col());
+        return id;
+        }
+
+    // The kid `i` of n, when it names a static field, becomes the identifier
+    // of its global (#1991).
+    void staticMemberKid(Node* n, u32 i)
+        {
+        if (n.kidCount() <= i)
+            return;
+        Node* id = staticMemberIdent(n.kid(i));
+        if (id != 0)
+            n.setKid(i, id);
+        }
+
     IRValue* memberAddr(Node* n)
         {
+        Node* sid = staticMemberIdent(n);
+        if (sid != 0)
+            {
+            Node* amp = Node.with((u16)nkUnary);
+            amp.setOp(String.withCString("&"));
+            amp.add(sid);
+            String* pt = String.withString(n.ty());
+            pt.appendByte((u8)'*');
+            amp.setTy(pt);
+            amp.setPos(n.fileId(), n.line(), n.col());
+            return lowerAddrOf(amp);
+            }
         Node* base = n.kid((u32)0);
         String* bt = base.ty();
         // The two words of a `^`, addressed inside the pair the slot holds.
@@ -6126,6 +6189,11 @@ class ClassInfo
             // mention means is its decision, not this one's.
             if (n.getter() != 0)
                 return lowerPropertyGet(n);
+            Node* sid = staticMemberIdent(n);    // `Class.field` (#1991)
+            if (sid != 0)
+                return lowerExpr(sid);
+            if (_failed)
+                return (IRValue*)0;
             String* ft = memberFieldType(n);
             if (ft == 0)
                 {
@@ -7209,6 +7277,9 @@ class ClassInfo
 
     IRValue* lowerAssign(Node* n)
         {
+        staticMemberKid(n, (u32)0);              // `Class.field = v` (#1991)
+        if (_failed)
+            return (IRValue*)0;
         Node* lhs = n.kid((u32)0);
         // `p = new T[N]` into a `simd:` pointer: the allocation must be
         // page-aligned, so the new is lowered through the aligned helper.
