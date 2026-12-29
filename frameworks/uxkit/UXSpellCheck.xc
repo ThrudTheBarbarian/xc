@@ -226,6 +226,10 @@ class UXWordList : Object
 // The web's dictionary, in the worker: fetched and cached by Foundation's Bundle, checked here.
 // Nothing about the text is sent anywhere; only the dictionary URL is fetched.
 UXWordList* gUXSpellWords;
+// The ignored and learned words the web page keeps for the dictionary's language (lowercase, in
+// order, with a set so each is listed once): added to the word list whenever it is loaded.
+Array* gUXSpellExtraList;
+Map* gUXSpellExtraSeen;
 
 class UXSpellCheck
     {
@@ -234,6 +238,7 @@ class UXSpellCheck
     static void setWebDictionary(u8* lang, u8* url, u8* version)
         {
         gUXSpellWords = (UXWordList*)0;
+        UXSpellCheck.webResetExtras();
         if (gDriver == (UXViewDriver*)0) { return; }
         callback f void(u8*, u8*, u8*) = &gDriver.spellWebStart;
         if (f) { f(lang, url, version); }
@@ -295,6 +300,13 @@ class UXSpellCheck
         b[got] = (u8)0;
         UXWordList* w = new UXWordList();
         w.loadText(&b[0], got);
+        if (gUXSpellExtraList != (Array*)0)
+            {
+            for (u32 k = (u32)0; k < gUXSpellExtraList.count(); k = k + (u32)1)
+                {
+                w.addExtra(((String*)gUXSpellExtraList.get(k)).cString());
+                }
+            }
         delete b;
         gUXSpellWords = w;
         return w;
@@ -315,10 +327,96 @@ class UXSpellCheck
         {
         UXWordList* d = UXSpellCheck.words();
         if (d != (UXWordList*)0) { d.addExtra(w); }
+        if (w != (u8*)0 && UXSpellCheck.webConfigured())
+            {
+            i32 n = (i32)0;
+            while (w[n] != (u8)0) { n = n + (i32)1; }
+            UXSpellCheck.addExtraWord(w, n, true);
+            }
         }
     static void learnWord(u8* w)
         {
         UXWordList* d = UXSpellCheck.words();
         if (d != (UXWordList*)0) { d.addExtra(w); }
+        if (w != (u8*)0 && UXSpellCheck.webConfigured())
+            {
+            i32 n = (i32)0;
+            while (w[n] != (u8)0) { n = n + (i32)1; }
+            UXSpellCheck.addExtraWord(w, n, true);
+            }
+        }
+    static void ensureExtras(void)
+        {
+        if (gUXSpellExtraList == (Array*)0) { gUXSpellExtraList = new Array(); }
+        if (gUXSpellExtraSeen == (Map*)0) { gUXSpellExtraSeen = new Map(); }
+        }
+    // A new dictionary's language: its ignored and learned words are its own.
+    static void webResetExtras(void)
+        {
+        gUXSpellExtraList = new Array();
+        gUXSpellExtraSeen = new Map();
+        }
+    // The page's saved words for this language arrived (UTF-8, one word per line; 0 none): honored
+    // now, and kept for when the dictionary is parsed.
+    static void webExtraLoaded(u8* bytes, i32 n)
+        {
+        if (bytes == (u8*)0 || n <= (i32)0) { return; }
+        i32 i = (i32)0;
+        while (i < n)
+            {
+            if (!UXWordList.tokenByte(bytes[i]))
+                {
+                i = i + (i32)1;
+                continue;
+                }
+            i32 s = i;
+            while (i < n && UXWordList.tokenByte(bytes[i])) { i = i + (i32)1; }
+            UXSpellCheck.addExtraWord(&bytes[s], i - s, false);
+            }
+        }
+    // One ignored or learned word: lowercase, trimmed, once; in the loaded word list, and saved to
+    // the page when asked.
+    static void addExtraWord(u8* s, i32 n, bool save)
+        {
+        i32 a = (i32)0;
+        i32 b = n;
+        while (a < b && (s[a] == (u8)39 || s[a] == (u8)45)) { a = a + (i32)1; }
+        while (b > a && (s[b - (i32)1] == (u8)39 || s[b - (i32)1] == (u8)45)) { b = b - (i32)1; }
+        if (b - a <= (i32)0 || b - a > (i32)126) { return; }
+        i32 k = a;
+        while (k < b)
+            {
+            if (s[k] >= (u8)128) { return; }
+            k = k + (i32)1;
+            }
+        u8 buf[128];
+        UXWordList.asciiLower(&buf[0], &s[a], b - a);
+        String* key = String.withCString(&buf[0]);
+        UXSpellCheck.ensureExtras();
+        if (gUXSpellExtraSeen.get((Hashable*)key) != (Object*)0) { return; }
+        gUXSpellExtraSeen.set((Hashable*)key, (Object*)Number.withBool(true));
+        gUXSpellExtraList.add(key);
+        if (gUXSpellWords != (UXWordList*)0)
+            {
+            gUXSpellWords.addExtra(&buf[0]);
+            }
+        if (save)
+            {
+            UXSpellCheck.webSaveExtras();
+            }
+        }
+    static void webSaveExtras(void)
+        {
+        if (gDriver == (UXViewDriver*)0) { return; }
+        callback f void(u8*, i32) = &gDriver.spellWebExtraSave;
+        if (!f) { return; }
+        UXSpellCheck.ensureExtras();
+        if (gUXSpellExtraList.count() == (u32)0) { return; }
+        String* all = String.withCString((u8*)"");
+        for (u32 i = (u32)0; i < gUXSpellExtraList.count(); i = i + (u32)1)
+            {
+            all = all.appending((String*)gUXSpellExtraList.get(i)).appending(String.withCString((u8*)"\n"));
+            }
+        f(all.cString(), (i32)all.byteLength());
         }
     }

@@ -3,31 +3,101 @@
 <title>spelling</title>
 <canvas id="ux-canvas" width="320" height="180"></canvas>
 <script>
-  globalThis.xccConfig = { runLoop: 'worker', workerScript: 'ux_web_browser.js', canvas: '#ux-canvas' };
+  // run_web_spelling.sh's page.  First run: the worker checks, ignores and learns words, and this
+  // script right-clicks the marked word in the editor for the spelling context menu (a suggestion,
+  // Ignore Spelling, Learn Spelling).  Then the page reloads with the same profile (?again=1) so
+  // the worker can check the ignored and learned words were kept.
+  const again = /again=1/.test(location.search);
+  globalThis.xccConfig = { runLoop: 'worker', workerScript: 'ux_web_browser.js', canvas: '#ux-canvas',
+                           env: { UX_SPELL_AGAIN: again ? '1' : '0' } };
   const fails = [];
   const out = [];
   let reported = false;
+  const spellTexts = () => {
+    const hl = globalThis.CSS && CSS.highlights ? CSS.highlights.get('ux-tv-spell') : null;
+    return hl ? Array.from(hl).map(r => r.toString()) : [];
+  };
+  // the first DOM range of `word` in the editor's text, for its screen box
+  const rangeFor = (word) => {
+    const el = document.querySelector('.ux-textview');
+    if (!el) return null;
+    const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    for (let n = w.nextNode(); n; n = w.nextNode()) {
+      const i = n.textContent.indexOf(word);
+      if (i >= 0) { const r = document.createRange(); r.setStart(n, i); r.setEnd(n, i + word.length); return r; }
+    }
+    return null;
+  };
+  const rightClick = (word) => {
+    const r = rangeFor(word), rc = r && r.getClientRects()[0];
+    if (!rc) return null;
+    const ev = new MouseEvent('contextmenu', { bubbles: true, cancelable: true,
+                                               clientX: rc.left + rc.width / 2, clientY: rc.top + rc.height / 2 });
+    document.querySelector('.ux-textview').dispatchEvent(ev);
+    return ev;
+  };
   const report = () => {
     if (reported) return;
     reported = true;
-    // the misspelled range after ignoring "teh": one range, "quikc"
     try {
       const hl = globalThis.CSS && CSS.highlights ? CSS.highlights.get('ux-tv-spell') : null;
-      const texts = [];
-      if (hl) for (const r of hl) texts.push(r.toString());
+      const texts = spellTexts();
       if (!hl) fails.push('no CSS highlight for spelling');
-      else if (texts.length !== 1 || texts[0] !== 'quikc') fails.push('spelling highlight: ' + JSON.stringify(texts));
+      else if (again) {
+        if (texts.join(',') !== 'brwon,fxo') fails.push('spelling highlight after reload: ' + JSON.stringify(texts));
+      } else if (texts.length !== 0) fails.push('spelling highlight after the tests: ' + JSON.stringify(texts));
     } catch (e) { fails.push('highlight check: ' + e); }
     const ed = document.querySelector('.ux-textview');
     if (!ed) fails.push('no editor on the page');
     else if (ed.spellcheck !== false) fails.push('the browser spellcheck was turned on');
-    fetch('/result', { method: 'POST', body: (fails.length ? 'PAGE-FAIL: ' + fails.join('; ') + '\n' : '') + out.join('\n') });
+    let first = '';
+    try { first = sessionStorage.getItem('uxSpellOut') || ''; } catch (e) {}
+    fetch('/result', { method: 'POST', body: (fails.length ? 'PAGE-FAIL: ' + fails.join('; ') + '\n' : '') + (first ? first + '\n' : '') + out.join('\n') });
   };
+  // First run: right-click each marked word when the worker marks it and pick from the menu.
+  const want = [['fxo', 'fox'], ['dgo', 'Ignore Spelling'], ['jmups', 'Learn Spelling']];
+  let round = 0, pending = -1, plainChecked = false;
+  const poll = () => {
+    if (again || reported) return;
+    try {
+      const texts = spellTexts();
+      if (!plainChecked && round === 0 && texts.length === 1 && texts[0] === 'fxo') {
+        plainChecked = true;
+        const ev = rightClick('brown'); // a correctly spelled word: the browser's menu, not ours
+        if (ev && ev.defaultPrevented) fails.push('a right-click on a spelled word was taken over');
+      }
+      if (pending < 0 && round < want.length && texts.length === 1 && texts[0] === want[round][0]) {
+        if (rightClick(want[round][0])) pending = round;
+      }
+      if (pending >= 0) {
+        const pop = document.querySelector('.ux-popup');
+        if (pop) {
+          const els = Array.from(pop.querySelectorAll('.ux-item'));
+          const items = els.map(e => e.textContent);
+          const pick = want[pending][1];
+          const at = items.indexOf(pick);
+          if (at < 0 || !items.includes('Ignore Spelling') || !items.includes('Learn Spelling'))
+            fails.push('spelling menu for ' + want[pending][0] + ': ' + JSON.stringify(items));
+          else { els[at].click(); round++; }
+          pending = -1;
+        }
+      }
+    } catch (e) { fails.push('poll: ' + e); }
+  };
+  setInterval(poll, 60);
   globalThis.xccOut = (s) => {
     out.push(s);
-    if (/^(PASS|FAIL)/.test(s)) setTimeout(report, 300);
+    if (/^PASS/.test(s)) {
+      if (again) { setTimeout(report, 300); return; }
+      if (round < want.length) fails.push('only ' + round + ' of ' + want.length + ' context-menu rounds ran');
+      if (!plainChecked) fails.push('the right-click on a spelled word was never checked');
+      if (spellTexts().length !== 0) fails.push('spelling highlight after the tests: ' + JSON.stringify(spellTexts()));
+      if (fails.length) { setTimeout(report, 300); return; }
+      try { sessionStorage.setItem('uxSpellOut', out.join('\n')); } catch (e) {}
+      setTimeout(() => location.replace(location.pathname + '?again=1'), 300);
+    } else if (/^FAIL/.test(s)) setTimeout(report, 300);
   };
-  setTimeout(() => { fails.push('timed out'); report(); }, 15000);
+  setTimeout(() => { if (!reported) { fails.push('timed out'); report(); } }, 30000);
 </script>
 <script src="ux_web_page.js"></script>
 <script src="test_web_spelling.js"></script>

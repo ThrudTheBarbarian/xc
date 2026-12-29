@@ -145,6 +145,9 @@ i32 gWebSpellConfigured; // UXSpelling.setWebDictionary asked for a dictionary
 i32 gWebSpellState;      // 0 loading, 1 ready, -1 failed
 Data* gWebSpellData;     // the dictionary bytes once loaded (owned until the next request)
 i32 gWebSpellSeq;        // ignores a superseded request's answer
+String* gWebSpellLang;   // the dictionary's language: its ignored and learned words are kept under it
+i32 gWebSpellExtraId;    // the saved-words request in flight (ring type 47's id), 0 none
+i32 gWebSpellDictOk;     // the dictionary request's answer: 0 loading, 1 loaded, -1 failed
 
 class UXWebDriver : Object<UXViewDriver>
     {
@@ -2122,10 +2125,17 @@ class UXWebDriver : Object<UXViewDriver>
         {
         gWebSpellConfigured = (i32)1;
         gWebSpellState = (i32)0;
+        gWebSpellDictOk = (i32)0;
         gWebSpellData = (Data*)0;
         UXSpellCheck.webStateChanged();
         gWebSpellSeq = gWebSpellSeq + (i32)1;
         i32 seq = gWebSpellSeq;
+        gWebSpellLang = String.withCString(lang);
+        gWebSpellExtraId = gWebSpellExtraId + (i32)1;
+        if (ux_web_spell_load(gWebSpellExtraId, gWebSpellLang.cString(), (i32)gWebSpellLang.byteLength()) == (i32)0)
+            {
+            gWebSpellExtraId = (i32)0; // no page to ask: nothing was kept
+            }
         String* name = String.withCString(lang);
         String* ext = String.withCString("txt");
         String* src = String.withCString(url);
@@ -2141,16 +2151,36 @@ class UXWebDriver : Object<UXViewDriver>
             if (status == (u32)200 && data != (Data*)0)
                 {
                 gWebSpellData = data;
-                gWebSpellState = (i32)1;
+                gWebSpellDictOk = (i32)1;
                 }
             else
                 {
                 gWebSpellData = (Data*)0;
-                gWebSpellState = (i32)-1;
+                gWebSpellDictOk = (i32)-1;
                 }
-            UXSpellCheck.webStateChanged();
-            NotificationCenter.shared().post(String.withCString((u8*)"UXSpellAvailabilityDidChange"), (Object*)0);
+            UXWebDriver.webSpellMaybeReady(seq);
             });
+        }
+    // Ready once the dictionary has arrived and so have the saved ignored and learned words (so
+    // the first check already honors them); the state is 1 or -1 from then.
+    static void webSpellMaybeReady(i32 seq)
+        {
+        if (seq != gWebSpellSeq || gWebSpellDictOk == (i32)0 || gWebSpellExtraId != (i32)0)
+            {
+            return;
+            }
+        gWebSpellState = gWebSpellDictOk;
+        UXSpellCheck.webStateChanged();
+        NotificationCenter.shared().post(String.withCString((u8*)"UXSpellAvailabilityDidChange"), (Object*)0);
+        }
+    // An ignored or learned word changed: keep the whole list for this language in the page.
+    void spellWebExtraSave(u8* bytes, i32 n)
+        {
+        if (gWebSpellLang == (String*)0 || bytes == (u8*)0 || n <= (i32)0)
+            {
+            return;
+            }
+        ux_web_spell_save(gWebSpellLang.cString(), (i32)gWebSpellLang.byteLength(), bytes, n);
         }
     i32 spellWebConfigured(void)
         {
@@ -3046,6 +3076,40 @@ class UXWebDriver : Object<UXViewDriver>
                 }
             ev.kind = (u8)UXEventNone;
             }
+        else if (t == (i32)47)
+            {
+            // the page's saved ignore/learn words for the spelling dictionary: id, found, size.
+            // Pull them and hand them to the checker (none when nothing was saved).
+            i32 sid = r[1];
+            i32 found = r[2];
+            i32 size = r[3];
+            u8* sbuf = (u8*)0;
+            i32 sgot = (i32)0;
+            if (found != (i32)0 && size > (i32)0 && size <= (i32)64000000)
+                {
+                sbuf = new u8[(u32)size];
+                if (ux_web_spell_take(sid, &sbuf[0], size) == size)
+                    {
+                    sgot = size;
+                    }
+                else
+                    {
+                    delete sbuf;
+                    sbuf = (u8*)0;
+                    }
+                }
+            if (sid == gWebSpellExtraId)
+                {
+                gWebSpellExtraId = (i32)0;
+                UXSpellCheck.webExtraLoaded(sbuf, sgot);
+                UXWebDriver.webSpellMaybeReady(gWebSpellSeq);
+                }
+            if (sbuf != (u8*)0)
+                {
+                delete sbuf;
+                }
+            ev.kind = (u8)UXEventNone;
+            }
         else if (t == (i32)41)
             {
             // prefers-reduced-motion changed: a = 1 reduced
@@ -3058,6 +3122,18 @@ class UXWebDriver : Object<UXViewDriver>
             {
             // the camera: a = UX_CAMERA_FRAME (a frame is ready), _DENIED or _UNAVAILABLE
             ux_camera_event(r[1]);
+            ev.kind = (u8)UXEventNone;
+            }
+        else if (t == (i32)48)
+            {
+            // a right-click on a marked word in a text view's editor: a = window * 4096 + node,
+            // b = the byte under the pointer, c, d = the pointer in window coordinates.  The
+            // spelling menu (suggestions, Ignore, Learn) opens there.
+            UXTextView* stv = self.textViewWithId(r[1]);
+            if (stv != (UXTextView*)0)
+                {
+                stv.showSpellingMenu(r[2], r[3], r[4]);
+                }
             ev.kind = (u8)UXEventNone;
             }
         else if (t == (i32)24)

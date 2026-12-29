@@ -46,7 +46,11 @@ known to run on the device: macOS, Windows and iOS.
   checker of its own: call [`setWebDictionary`](#setwebdictionary) with a word
   list; Foundation's `Bundle` fetches and caches it, the worker checks against it, and the
   misspelled words are underlined on the page, with no text sent anywhere. It
-  becomes available once the dictionary has loaded.
+  becomes available once the dictionary has loaded. Right-clicking a marked word
+  opens UXKit's spelling menu there: its suggestions (picking one replaces the
+  word, undoable), then Ignore Spelling and Learn Spelling; elsewhere the
+  browser's own menu opens. Ignored and learned words are kept for the
+  language in the page's IndexedDB store, so they survive a reload.
 - **Android:** the checker is whichever spell-checker service the user has
   chosen, which the app can't verify. So by default the EditText's suggestions
   stay off; an app that accepts the user's service calls
@@ -150,8 +154,10 @@ static void ignoreWord(u8* word)
 static void learnWord(u8* word)
 ```
 
-Words the local checker leaves alone: ignored for this session, or learned (in
-memory; persistence comes with the context menu).
+Words the local checker leaves alone: ignored, or learned. On the web the list
+is kept for the dictionary's language in the page's IndexedDB store (the same
+store as the dictionary), so it survives a reload, and words added before the
+dictionary has loaded are remembered too.
 
 ### suggestions
 

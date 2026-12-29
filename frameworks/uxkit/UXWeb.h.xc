@@ -61,6 +61,13 @@ extern void ux_web_file_close(i32 handle);
 extern i32 ux_web_file_size(u8* path);
 extern i32 ux_web_bundle_take(i32 id, u8* out, i32 cap); // Foundation Bundle worker bridge: the page's bytes for request id
 extern i32 ux_web_open_url(u8* url); // UXWorkspace.openURL: window.open with no opener
+// The spelling dictionary's ignored and learned words (#1523): the page keeps them in IndexedDB by
+// language.  Load asks for lang's saved list (the page answers through ring type 47), Save keeps the
+// whole list (UTF-8, one word per line), Take pulls an answered list into out.  1/0 whether there is
+// a page to ask.
+extern i32 ux_web_spell_load(i32 id, u8* lang, i32 n);
+extern i32 ux_web_spell_save(u8* lang, i32 ln, u8* bytes, i32 n);
+extern i32 ux_web_spell_take(i32 id, u8* out, i32 cap);
 extern void ux_field_set_placeholder(i32 token, u8* text); // the field's placeholder on the page's <input> ("" none)
 // That <input>'s selection in code points, set, and typed over: 1 when the page's input for this token
 // answered, 0 when there is none (the toolkit keeps the field's selection then).

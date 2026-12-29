@@ -519,4 +519,8 @@ globalThis.xccImports = { env: {
   ux_web_file_exists: (pp) => {
     try { return require('fs').existsSync(cstr(pp)) ? 1 : 0; } catch (e) { return 0; }
   },
+  // the spelling dictionary's ignored and learned words (#1523): the Node rig has no page to keep them on
+  ux_web_spell_load: () => 0,
+  ux_web_spell_save: () => 0,
+  ux_web_spell_take: () => -1,
 } };

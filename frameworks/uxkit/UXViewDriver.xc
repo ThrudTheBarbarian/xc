@@ -864,6 +864,10 @@ protocol UXViewDriver
     optional i32 spellWebStatus(void);
     optional i32 spellWebSize(void);
     optional i32 spellWebRead(u8 * out, i32 cap);
+    // The ignored and learned words kept for the dictionary's language (the page's IndexedDB): loaded
+    // when spellWebStart asks for a dictionary, and saved (the whole list, UTF-8, one word per line)
+    // after each change.  The loaded words arrive through UXSpellCheck.webExtraLoaded.
+    optional void spellWebExtraSave(u8 * bytes, i32 n);
     optional i32 textViewSetSpellMarks(i32 handle, i32 node, i32 * ranges, i32 n);
     // 1 where the platform's spell checker is known to run on the device (AppKit, Windows, iOS); a
     // backend without this, or one that answers 0, may send the text elsewhere (a browser's cloud

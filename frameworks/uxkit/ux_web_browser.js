@@ -564,6 +564,29 @@
       if (globalThis.xccPost) globalThis.xccPost({ uxDownload: msg });
       else if (globalThis.uxDownload) globalThis.uxDownload(msg);
     },
+    // The spelling dictionary's ignored and learned words (#1523): the page keeps them in IndexedDB
+    // by language.  Load asks for lang's saved list (answered through ring type 47), Save keeps the
+    // new list, Take pulls an answered list into out.  With no page nothing is kept.
+    ux_web_spell_load: (id, lp, ln) => {
+      if (!globalThis.xccPost) return 0;
+      const lang = new TextDecoder().decode(U8().slice(lp >>> 0, (lp >>> 0) + ln));
+      globalThis.xccPost({ uxSpellLoad: { id, lang } });
+      return 1;
+    },
+    ux_web_spell_save: (lp, ln, bp, bn) => {
+      if (!globalThis.xccPost) return 0;
+      const lang = new TextDecoder().decode(U8().slice(lp >>> 0, (lp >>> 0) + ln));
+      globalThis.xccPost({ uxSpellSave: { lang, bytes: U8().slice(bp >>> 0, (bp >>> 0) + bn) } });
+      return 1;
+    },
+    ux_web_spell_take: (id, out, cap) => {
+      if (!globalThis.xccRequest) return -1;
+      const sab = new SharedArrayBuffer(Math.max(cap, 1));
+      const n = globalThis.xccRequest('uxSpellTake', { id, sab });
+      if (n < 0) return -1;
+      U8().set(new Uint8Array(sab).subarray(0, n), out >>> 0);
+      return n;
+    },
     ux_field_set_placeholder: (token, tp) => {
       if (!globalThis.xccPost) return;
       const m = U8(); let e = tp >>> 0; while (m[e]) e++;

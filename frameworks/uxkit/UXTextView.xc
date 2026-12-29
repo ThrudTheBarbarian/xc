@@ -42,6 +42,7 @@ void uxRegisterFormatShortcuts(void)
 #import "UXString.xc"
 #import "UXFind.xc"
 #import "NotificationCenter.xc"
+#import "UXMenu.xc" // the web's spelling context menu (suggestions, Ignore, Learn)
 
 // Posted (NotificationCenter.shared()) whenever a text view's selection changes or it takes the
 // keyboard: the object is the text view that owns the selection, and the info holds "location" and
@@ -181,6 +182,38 @@ protocol UXTextViewDelegate
 // The spelling policy: true once the app accepts the platform's checker wherever it runs
 // (UXSpelling.setOnDeviceOnly(false)); false, the default, keeps checking to on-device checkers.
 bool gUXSpellOpen;
+
+// One item of the web's spelling context menu: a suggestion (replaces the word), Ignore Spelling or
+// Learn Spelling.  A menu item never owns its target, so the view keeps the menu and its choices
+// while it is up.
+class UXSpellChoice : Object
+    {
+    UXTextView* tv;
+    String* word; // the suggestion, or the misspelled word lowercased
+    i32 kind;     // 0 suggestion, 1 ignore, 2 learn
+    i32 at;       // the misspelled word's bytes in the text
+    i32 len;
+    void fire(UXMenuItem* sender)
+        {
+        if (tv == (UXTextView*)0) { return; }
+        if (kind == (i32)0)
+            {
+            tv.replaceSpelling(at, len, word);
+            }
+        else if (kind == (i32)1)
+            {
+            UXSpellCheck.ignoreWord(word.cString());
+            tv.pushLocalSpellMarks();
+            }
+        else
+            {
+            UXSpellCheck.learnWord(word.cString());
+            tv.pushLocalSpellMarks();
+            }
+        }
+    }
+UXMenu* gUXSpellMenuKept;
+Array* gUXSpellChoicesKept;
 
 class UXTextView : UXView<UXFindable>
     {
@@ -1333,6 +1366,109 @@ class UXTextView : UXView<UXFindable>
             return true;
             }
         return self.spellCommand((i32)UX_SPELL_NEXT) > (i32)0;
+        }
+    // The misspelled word at bytes [s, s+l) replaced by its suggestion (the web's spelling context
+    // menu): one undoable edit in the word's own style, the caret after it, the marks refreshed.
+    // False while read-only or when the range is not in the text.
+    bool replaceSpelling(i32 s, i32 l, String* w)
+        {
+        if (readOnly || w == (String*)0 || s < (i32)0 || l < (i32)0 || s + l > model.length())
+            {
+            return false;
+            }
+        self.pull();
+        self.beginEdit();
+        i32 ml = model.length();
+        i32 sty = s < ml ? s : (ml > (i32)0 ? ml - (i32)1 : (i32)0);
+        AttributedString* piece = AttributedString.withAttributes(w, self.attrsOf(UXTextStyle.at(model, sty)));
+        self.rawReplace(s, l, piece);
+        self.endEdit(s + piece.length(), (i32)0);
+        self.pushLocalSpellMarks();
+        return true;
+        }
+    // The spelling context menu for the misspelled word at byte `at` of the text, shown at window
+    // point (x, y): the suggestions, then Ignore Spelling and Learn Spelling.  False when `at` is
+    // not on a word the checker marks (there is no dictionary, or the word is known).
+    bool showSpellingMenu(i32 at, i32 x, i32 y)
+        {
+        if (!self.isNative() || readOnly)
+            {
+            return false;
+            }
+        String* text = self.text();
+        u8* p = text.cString();
+        i32 n = (i32)text.byteLength();
+        if (at < (i32)0 || at >= n)
+            {
+            return false;
+            }
+        i32 s = at;
+        i32 e = at;
+        while (s > (i32)0 && UXWordList.tokenByte(p[s - (i32)1])) { s = s - (i32)1; }
+        while (e < n && UXWordList.tokenByte(p[e])) { e = e + (i32)1; }
+        while (s < e && (p[s] == (u8)39 || p[s] == (u8)45)) { s = s + (i32)1; }
+        while (e > s && (p[e - (i32)1] == (u8)39 || p[e - (i32)1] == (u8)45)) { e = e - (i32)1; }
+        if (e <= s || e - s > (i32)126)
+            {
+            return false;
+            }
+        Array<Range>* rs = UXSpellCheck.misspelled(text);
+        if (rs == (Array<Range>*)0)
+            {
+            return false;
+            }
+        bool marked = false;
+        for (u32 i = (u32)0; i < rs.count(); i = i + (u32)1)
+            {
+            Range* rg = (Range*)rs.get(i);
+            if (rg.loc == s && rg.len == e - s)
+                {
+                marked = true;
+                }
+            }
+        if (!marked)
+            {
+            return false;
+            }
+        u8 low[128];
+        UXWordList.asciiLower(&low[0], &p[s], e - s);
+        String* word = String.withCString(&low[0]);
+        Array<String>* sug = UXSpellCheck.suggestions(&low[0], (i32)5);
+        UXMenu* m = new UXMenu();
+        Array* kept = new Array();
+        if (sug != (Array<String>*)0)
+            {
+            for (u32 i = (u32)0; i < sug.count(); i = i + (u32)1)
+                {
+                UXSpellChoice* c = new UXSpellChoice();
+                c.tv = self;
+                c.kind = (i32)0;
+                c.at = s;
+                c.len = e - s;
+                c.word = (String*)sug.get(i);
+                kept.add(c);
+                m.addItem(c.word.cString(), &c.fire);
+                }
+            if (sug.count() > (u32)0)
+                {
+                m.addSeparator();
+                }
+            }
+        UXSpellChoice* ci = new UXSpellChoice();
+        ci.tv = self;
+        ci.kind = (i32)1;
+        ci.word = word;
+        kept.add(ci);
+        m.addItem((u8*)"Ignore Spelling", &ci.fire);
+        UXSpellChoice* cl = new UXSpellChoice();
+        cl.tv = self;
+        cl.kind = (i32)2;
+        cl.word = word;
+        kept.add(cl);
+        m.addItem((u8*)"Learn Spelling", &cl.fire);
+        gUXSpellMenuKept = m;
+        gUXSpellChoicesKept = kept;
+        return m.popUp(nativeWin, x, y);
         }
     i32 spellCommand(i32 cmd)
         {

@@ -685,6 +685,39 @@
     bundleAnswers.delete(q.id);
     return n;
   };
+  // The spelling dictionary's ignored and learned words (#1523): kept in the same store as the
+  // dictionary, by language, as UTF-8 text (one lowercase word per line).  The worker asks for a
+  // language's list when the dictionary starts (answered through ring type 47: id, found, size)
+  // and pulls it with xccRequest('uxSpellTake'); each change is posted to keep.
+  const spellAnswers = new Map();
+  const spellWordsGet = (q) => {
+    const done = (v) => {
+      const b = v ? new Uint8Array(v) : null;
+      spellAnswers.set(q.id, b);
+      ring(47, q.id, b ? 1 : 0, b ? b.length : 0);
+    };
+    if (typeof indexedDB === 'undefined') { done(null); return; }
+    bundleDb().then((d) => new Promise((res, rej) => {
+      const rq = d.transaction('resources', 'readonly').objectStore('resources').get('ux-spell-extra:' + q.lang);
+      rq.onsuccess = () => res(rq.result || null); rq.onerror = () => rej(rq.error);
+    })).then(done, () => done(null));
+  };
+  const spellWordsPut = (q) => {
+    if (typeof indexedDB === 'undefined') return;
+    bundleDb().then((d) => new Promise((res, rej) => {
+      const tx = d.transaction('resources', 'readwrite');
+      tx.objectStore('resources').put(q.bytes, 'ux-spell-extra:' + q.lang);
+      tx.oncomplete = () => res(); tx.onerror = () => rej(tx.error);
+    })).catch(() => {});
+  };
+  const spellTake = (q) => {
+    const b = spellAnswers.get(q.id);
+    if (!b) return -1;
+    const n = Math.min(b.length, q.sab.byteLength);
+    new Uint8Array(q.sab).set(b.subarray(0, n));
+    spellAnswers.delete(q.id);
+    return n;
+  };
   // the worker's pulls of a picked file: its name, its size, its bytes (into the request's buffer)
   const prevReq = globalThis.xccOnRequest;
   globalThis.xccOnRequest = (req) => {
@@ -702,6 +735,7 @@
     if (req && req.kind === 'uxCamera') return camera(req.payload);
     if (req && req.kind === 'uxNotify') return notify(req.payload);
     if (req && req.kind === 'uxOpenURL') return openURL(req.payload.url);
+    if (req && req.kind === 'uxSpellTake') return spellTake(req.payload);
     if (req && req.kind === 'uxFileSize') return f ? f.bytes.length : -1;
     if (req && req.kind === 'uxFileFill') {
       if (!f) return -1;
@@ -1296,6 +1330,22 @@
     const t = { el, typing: null, lastSel: [0, 0], quietSel: false, composing: false };
     tvs.set(q.id, t);
     tvClicks(t, q.id);
+    // Spelling under the right button (#1523): a right-click on a marked word asks the worker for
+    // its spelling menu (suggestions, Ignore Spelling, Learn Spelling) at the pointer's place in the
+    // window (ring 48: id, byte offset, x, y); anywhere else opens the browser's own menu.
+    el.addEventListener('contextmenu', (e) => {
+      if (!globalThis.xccPushEvent) return; // plain page: the browser's own menu
+      const at = tvCharAt(t, e.clientX, e.clientY);
+      if (at < 0) return;
+      const sp = t.spell || [];
+      let mark = false;
+      for (let i = 0; i < sp.length; i += 2) if (at >= sp[i] && at < sp[i] + sp[i + 1]) { mark = true; break; }
+      if (!mark) return;
+      e.preventDefault();
+      const c = document.getElementById('ux-canvas') || document.getElementById('xcc-canvas') || document.querySelector('canvas');
+      const r = c ? c.getBoundingClientRect() : { left: 0, top: 0 };
+      ring(48, q.id, at, Math.round(e.clientX - r.left), Math.round(e.clientY - r.top));
+    });
     tvRender(el, '', []);
     el.addEventListener('compositionstart', () => { t.composing = true; });
     el.addEventListener('compositionend', () => { t.composing = false; tvPush(17, q.id); });
@@ -2022,6 +2072,8 @@
     else if (p && p.uxBundleCacheGet) bundleCacheGet(p.uxBundleCacheGet);
     else if (p && p.uxBundleCachePut) bundleCachePut(p.uxBundleCachePut);
     else if (p && p.uxBundleFetch) bundleFetchDo(p.uxBundleFetch);
+    else if (p && p.uxSpellLoad) spellWordsGet(p.uxSpellLoad);
+    else if (p && p.uxSpellSave) spellWordsPut(p.uxSpellSave);
     else if (prev) prev(p);
   };
 })();
