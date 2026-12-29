@@ -41,6 +41,37 @@ t1p "it's 12 \u{4e00}\u{4e8c}!? x" -> "it" "'s" "\u{120}" "1" "2" "\u{120}\u{e4}
 t4 "hello world" -> 32 259 264 | " hello world"
 t4p "hello world" -> "\u{120}hello" "\u{120}world"
 t4q bos -1 (no config)
+t5 "hello world" -> 259 264 | "hello world"
+t5 "it's" -> 105 116 267 | "it's"
+t5 "IT'S" -> 73 84 39 83 | "IT'S"
+t5p "IT'S" -> "IT" "'" "S"
+t5 "don't I'll we've I'm he'd" -> 100 111 110 39 116 32 73 39 257 260 101 39 118 101 32 73 39 109 32 256 39 100 | "don't I'll we've I'm he'd"
+t5 " 2026" -> 32 50 48 50 54 | " 2026"
+t5 "x  ll" -> 120 32 32 257 | "x  ll"
+t5 "hello  world" -> 259 32 264 | "hello  world"
+t5p "hello  world" -> "hello" "\u{120}" "\u{120}world"
+t5 "a  b" -> 97 32 32 98 | "a  b"
+t5p "a  b" -> "a" "\u{120}" "\u{120}b"
+t5 "  hello" -> 32 32 259 | "  hello"
+t5 "x  " -> 120 265 | "x  "
+t5 "hello " -> 259 32 | "hello "
+t5 "caf\u{e9}" -> 271 | "caf\u{e9}"
+t5 "na\u{ef}ve caf\u{e9}" -> 110 97 195 175 118 101 32 271 | "na\u{ef}ve caf\u{e9}"
+t5 "(hello) 42!" -> 40 259 41 32 52 50 33 | "(hello) 42!"
+t5 "Well... ok!?" -> 87 101 257 46 46 46 32 111 107 33 63 | "Well... ok!?"
+t5p "Well... ok!?" -> "Well" "..." "\u{120}ok" "!?"
+t5 "a\u{9}b" -> 97 9 98 | "a\u{9}b"
+t5 "it's 12 \u{4e00}\u{4e8c}!?" -> 105 116 267 32 49 50 32 277 228 186 140 33 63 | "it's 12 \u{4e00}\u{4e8c}!?"
+t5p "it's 12 \u{4e00}\u{4e8c}!?" -> "it" "'s" "\u{120}12" "\u{120}\u{e4}\u{b8}\u{122}\u{e4}\u{ba}\u{12e}" "!?"
+t5 "une ann\u{e9}e 2026: l'\u{e9}t\u{e9}  \u{e0} Paris!" -> 117 110 101 32 97 110 110 268 101 32 50 48 50 54 58 32 108 39 268 116 268 32 32 195 160 32 80 97 114 105 115 33 | "une ann\u{e9}e 2026: l'\u{e9}t\u{e9}  \u{e0} Paris!"
+t5p "une ann\u{e9}e 2026: l'\u{e9}t\u{e9}  \u{e0} Paris!" -> "une" "\u{120}ann\u{c3}\u{a9}e" "\u{120}2026" ":" "\u{120}l" "'" "\u{c3}\u{a9}t\u{c3}\u{a9}" "\u{120}" "\u{120}\u{c3}\u{142}" "\u{120}Paris" "!"
+t6 "hello world" -> 32 259 264 | " hello world"
+t6p "hello world" -> "\u{120}hello" "\u{120}world"
+t6 "a  b" -> 32 97 32 32 98 | " a  b"
+t6 "hello " -> 32 259 32 | " hello "
+t6 "it's" -> 32 105 116 267 | " it's"
+t6 "(hello) 42!" -> 32 40 259 41 32 52 50 33 | " (hello) 42!"
+t6p "(hello) 42!" -> "\u{120}(" "hello" ")" "\u{120}42" "!"
 t2 "abc" -> 7 | "abc"
 t2 "abcabc" -> 7 7 | "abc abc"
 t2 "bca" -> 8 3 | "bc a"
@@ -72,7 +103,7 @@ r2: tokenizer: tokenizer.json text: there is no model
 r3: tokenizer: tokenizer.json text: the model 'WordPiece' is not supported
 r4: tokenizer: tokenizer.json text: merge 0: 'q' is not in the vocabulary
 r5: tokenizer: tokenizer.json text: the normalizer 'Lowercase' is not supported
-r6: tokenizer: tokenizer.json text: the pre-tokenizer ByteLevel with use_regex true is not supported
+r6: tokenizer: tokenizer.json text: a TemplateProcessing post-processor with special tokens is not supported
 r7: tokenizer: tokenizer.json text: the Split pattern \s+ is not one Tokenizer follows
 r8: tokenizer: tokenizer.json text: BPE dropout is not supported (it makes encoding random)
 r9: tokenizer: tokenizer.json text: the decoder 'WordPiece' is not supported
@@ -81,5 +112,7 @@ r11: tokenizer: tokenizer.json text: merge 0 has no space between its two tokens
 r12: tokenizer: tokenizer.json text: not valid JSON at byte 40: a lone leading surrogate
 r13: tokenizer: tokenizer.json text: the pre-tokenizer's ByteLevel is not its last step
 r14: tokenizer: tokenizer.json text: not valid JSON at byte 68: text after the top-level object
+r16: tokenizer: tokenizer.json text: a TemplateProcessing post-processor whose single template is not one Sequence is not supported
+r17: tokenizer: tokenizer.json text: a TemplateProcessing post-processor with a sequence other than A is not supported
 r15: tokenizer: tmp/tok_missing/tokenizer.json: cannot be read
 failures 0

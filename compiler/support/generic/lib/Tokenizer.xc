@@ -45,9 +45,14 @@
 //                     ByteLevel last. Split takes a literal String pattern,
 //                     or the Regex the Qwen 3.5 and later tokenizers use (a
 //                     scanner below follows that expression), with any
-//                     behavior and invert. ByteLevel takes add_prefix_space;
-//                     use_regex must be false.
-//     post_processor  null or ByteLevel (neither adds ids)
+//                     behavior and invert. ByteLevel takes add_prefix_space
+//                     and use_regex: with use_regex true (the GPT-2,
+//                     GPT-NeoX, Pythia and OLMoE layout) the text is first
+//                     split by the GPT-2 expression below (a scanner over
+//                     Unicode classes, no regular expression engine).
+//     post_processor  null, ByteLevel, or TemplateProcessing with only the
+//                     single sequence A and no special tokens (none adds
+//                     ids)
 //     decoder         null or ByteLevel
 //
 // Anything else is refused by load, with a message naming it, rather than
@@ -67,8 +72,9 @@
 //      beside a match into it.
 //   2. Each piece between them is normalised (NFC), then searched for the
 //      added tokens whose `normalized` is true, in their normalised form.
-//   3. What is left is split by the pre-tokenizer, and each piece mapped
-//      byte by byte to the GPT-2 alphabet (ByteLevel).
+//   3. What is left is split by the pre-tokenizer (a ByteLevel with
+//      use_regex splits by the GPT-2 expression first), and each piece
+//      mapped byte by byte to the GPT-2 alphabet (ByteLevel).
 //   4. BPE merges each piece: the pair with the lowest rank first, the
 //      leftmost of equal ranks. Pieces of up to 24 bytes are cached.
 //
@@ -141,6 +147,7 @@
 #define _TOK_CONTIGUOUS 4
 #define _TOK_PATTERN_LITERAL 0
 #define _TOK_PATTERN_QWEN 1
+#define _TOK_PATTERN_GPT2 2
 
 // Added-token flags.
 #define _TOK_SPECIAL 1
@@ -623,7 +630,7 @@ class TokenizerError <Error>
 // so a component can be read whatever order its keys come in.
 // ═════════════════════════════════════════════════════════════════════════════
 
-#define _TOK_KEYS 40
+#define _TOK_KEYS 43
 
 class _TokJson
     {
@@ -634,7 +641,7 @@ class _TokJson
     u8* buf;       // the last string read, unescaped
     u32 blen;
     u32 bcap;
-    u64 pos[40];   // value positions from fields(), NONE when absent
+    u64 pos[43];   // value positions from fields(), NONE when absent
 
     void init(void)
         {
@@ -1023,6 +1030,11 @@ class _TokJson
         if (strIs("bos_token")) return 35;
         if (strIs("eos_token")) return 36;
         if (strIs("pad_token")) return 37;
+        if (strIs("single")) return 38;
+        if (strIs("pair")) return 39;
+        if (strIs("special_tokens")) return 40;
+        if (strIs("Sequence")) return 41;
+        if (strIs("type_id")) return 42;
         return -1;
         }
 
@@ -1563,8 +1575,7 @@ class Tokenizer
                 j.at = rex;
                 useRegex = j.boolean("use_regex is not true or false");
                 }
-            if (useRegex)
-                _failC("the pre-tokenizer ByteLevel with use_regex true is not supported");
+            _stepPattern[k] = useRegex ? _TOK_PATTERN_GPT2 : _TOK_PATTERN_LITERAL;
             _byteLevel = true;
             _steps = _steps + 1;
             j.at = after;
@@ -1643,6 +1654,36 @@ class Tokenizer
         String* type = _typeOf(j);
         if (type.equals(String.withCString("ByteLevel")))
             {
+            j.at = after;
+            return;
+            }
+        if (type.equals(String.withCString("TemplateProcessing")))
+            {
+            // Only a template that adds no ids: single is the one
+            // sequence A (and no special tokens). A pair template is
+            // never used, and type_id is not used either.
+            if (j.has(40))
+                {
+                j.at = j.pos[40];
+                j.expect('{', "the special tokens of a TemplateProcessing were expected");
+                if (!j.take('}'))
+                    _failC("a TemplateProcessing post-processor with special tokens is not supported");
+                }
+            if (!j.has(38))
+                _failC("a TemplateProcessing post-processor without a single template is not supported");
+            j.at = j.pos[38];
+            j.expect('[', "the single template of a TemplateProcessing was expected");
+            j.fields();
+            if (!j.has(41) || !j.take(']'))
+                _failC("a TemplateProcessing post-processor whose single template is not one Sequence is not supported");
+            j.at = j.pos[41];
+            j.fields();
+            if (!j.has(20))
+                _failC("a TemplateProcessing Sequence without an id is not supported");
+            j.at = j.pos[20];
+            j.str();
+            if (!j.strIs("A"))
+                _failC("a TemplateProcessing post-processor with a sequence other than A is not supported");
             j.at = after;
             return;
             }
@@ -2760,6 +2801,138 @@ class Tokenizer
         return j - 1;
         }
 
+    // The class of character i as the GPT-2 expression's classes see it:
+    // 0 white space, 1 letter (\p{L}), 2 number (\p{N}), 3 other (marks
+    // too: they are neither white space, letter nor number).
+    u8 _gpt2Cls(u32 i)
+        {
+        u8 c = _ccl[i];
+        if (c == _TOK_WS)
+            return 0;
+        if (c == _TOK_L)
+            return 1;
+        if (c == _TOK_N)
+            return 2;
+        return 3;
+        }
+
+    // The end (in characters) of the match of the GPT-2 expression at
+    // character i of n. Every character starts a match, so the matches
+    // cover the text.
+    //
+    //   's|'t|'re|'ve|'m|'ll|'d   a contraction, lower case only
+    //    ?\p{L}+                   letters, after at most one space
+    //    ?\p{N}+                   numbers, after at most one space
+    //    ?[^\s\p{L}\p{N}]+         other characters, after at most one
+    //                             space
+    //   \s+(?!\S)                 white space but its last character,
+    //                             unless it ends the text
+    //   \s+                       white space
+    //
+    // Only an ASCII space joins the run after it. The alternatives are
+    // tried in order, as a backtracking engine does.
+    u32 _gpt2Match(u32 i, u32 n)
+        {
+        u32 c = _ccp[i];
+        if (c == '\'' && i + 1 < n)
+            {
+            u32 d = _ccp[i + 1];
+            if (d == 's' || d == 't' || d == 'm' || d == 'd')
+                return i + 2;
+            if (i + 2 < n)
+                {
+                u32 e = _ccp[i + 2];
+                if ((d == 'r' && e == 'e') || (d == 'v' && e == 'e') || (d == 'l' && e == 'l'))
+                    return i + 3;
+                }
+            }
+        u8 cl = _gpt2Cls(i);
+        if (cl != 0)
+            {
+            u32 j = i + 1;
+            while (j < n && _gpt2Cls(j) == cl)
+                j = j + 1;
+            return j;
+            }
+        if (c == ' ' && i + 1 < n)
+            {
+            u8 next = _gpt2Cls(i + 1);
+            if (next != 0)
+                {
+                u32 j = i + 2;
+                while (j < n && _gpt2Cls(j) == next)
+                    j = j + 1;
+                return j;
+                }
+            }
+        // White space: all of it, or all but its last character when
+        // something follows.
+        u32 j = i + 1;
+        while (j < n && _gpt2Cls(j) == 0)
+            j = j + 1;
+        if (j == n)
+            return j;
+        if (j - 1 > i)
+            return j - 1;
+        return j;
+        }
+
+    // Decodes s[0..n) into _ccp, _ccl and _cof, and pushes the GPT-2
+    // expression's pieces onto the range stack; returns the base.
+    u32 _gpt2Split(u8* s, u32 n)
+        {
+        u32 base = _rngTop;
+        if (n == 0)
+            return base;
+        _growChars(n);
+        u32 nc = 0;
+        u32 i = 0;
+        while (i < n)
+            {
+            u32 len = 1;
+            u32 cp = _tok_utf8(s, n, i, &len);
+            _ccp[nc] = cp;
+            _ccl[nc] = _tok_cls(cp);
+            _cof[nc] = i;
+            nc = nc + 1;
+            i = i + len;
+            }
+        _cof[nc] = n;
+        u32 c = 0;
+        while (c < nc)
+            {
+            u32 e = _gpt2Match(c, nc);
+            _pushRange(_cof[c], _cof[e]);
+            c = e;
+            }
+        return base;
+        }
+
+    // s[0..n) with a space before it when the ByteLevel step adds one,
+    // with the new length in *m; points into _pbuf when it adds one.
+    u8* _withLeadSpace(u8* s, u32 n, u32* m)
+        {
+        if (!(_prefixSpace && (n == 0 || s[0] != ' ')))
+            {
+            *m = n;
+            return s;
+            }
+        if (n + 1 > _pbufCap)
+            {
+            u32 c = _pbufCap;
+            while (c < n + 1)
+                c = c * 2;
+            _tok_free((pointer)_pbuf);
+            _pbuf = new u8[c];
+            _pbufCap = c;
+            }
+        _pbuf[0] = ' ';
+        for (u32 i = 0; i < n; i++)
+            _pbuf[i + 1] = s[i];
+        *m = n + 1;
+        return _pbuf;
+        }
+
     // Pushes the pieces Split step k makes of s[0..n): the matches and the
     // text between them, arranged by the step's behaviour.
     void _split(u32 k, u8* s, u32 n)
@@ -2927,24 +3100,23 @@ class Tokenizer
             }
         if (_stepKind[k] == _TOK_BYTELEVEL)
             {
-            if (_prefixSpace && (n == 0 || s[0] != ' '))
+            u32 m = 0;
+            u8* p = _withLeadSpace(s, n, &m);
+            if (_stepPattern[k] == _TOK_PATTERN_GPT2)
                 {
-                if (n + 1 > _pbufCap)
+                u32 base = _gpt2Split(p, m);
+                u32 top = _rngTop;
+                for (u32 r = base; r < top; r = r + 2)
                     {
-                    u32 c = _pbufCap;
-                    while (c < n + 1)
-                        c = c * 2;
-                    _tok_free((pointer)_pbuf);
-                    _pbuf = new u8[c];
-                    _pbufCap = c;
+                    u32 a = _rng[r];
+                    u32 b = _rng[r + 1];
+                    if (b > a)
+                        _steps(k + 1, p + a, b - a);
                     }
-                _pbuf[0] = ' ';
-                for (u32 i = 0; i < n; i++)
-                    _pbuf[i + 1] = s[i];
-                _steps(k + 1, _pbuf, n + 1);
+                _rngTop = base;
                 return;
                 }
-            _steps(k + 1, s, n);
+            _steps(k + 1, p, m);
             return;
             }
         u32 base = _rngTop;
@@ -2987,29 +3159,48 @@ class Tokenizer
         return out;
         }
 
+    // Adds s[0..n) to out as a piece, byte mapped when the pre-tokenizer
+    // ends with ByteLevel.
+    void _collectBytes(Array* out, u8* s, u32 n)
+        {
+        String* p = new String();
+        if (_byteLevel)
+            {
+            u8 tmp[4];
+            for (u32 i = 0; i < n; i++)
+                {
+                u32 m = _tok_put_utf8(&tmp[0], (u32)_tok_b2u[s[i]]);
+                p.appendBytes(&tmp[0], m);
+                }
+            }
+        else
+            p.appendBytes(s, n);
+        if (p.byteLength() > 0)
+            out.add(p);
+        }
+
     void _collect(Array* out, u32 k, u8* s, u32 n)
         {
         if (k == _steps || _stepKind[k] == _TOK_BYTELEVEL)
             {
-            String* p = new String();
-            if (_byteLevel)
+            u32 n0 = n;
+            if (k < _steps)
+                s = _withLeadSpace(s, n, &n0);
+            if (k < _steps && _stepPattern[k] == _TOK_PATTERN_GPT2)
                 {
-                u8 tmp[4];
-                if (k < _steps && _prefixSpace && (n == 0 || s[0] != ' '))
+                u32 base = _gpt2Split(s, n0);
+                u32 top = _rngTop;
+                for (u32 r = base; r < top; r = r + 2)
                     {
-                    u32 m = _tok_put_utf8(&tmp[0], (u32)_tok_b2u[32]);
-                    p.appendBytes(&tmp[0], m);
+                    u32 a = _rng[r];
+                    u32 b = _rng[r + 1];
+                    if (b > a)
+                        _collectBytes(out, s + a, b - a);
                     }
-                for (u32 i = 0; i < n; i++)
-                    {
-                    u32 m = _tok_put_utf8(&tmp[0], (u32)_tok_b2u[s[i]]);
-                    p.appendBytes(&tmp[0], m);
-                    }
+                _rngTop = base;
+                return;
                 }
-            else
-                p.appendBytes(s, n);
-            if (p.byteLength() > 0)
-                out.add(p);
+            _collectBytes(out, s, n0);
             return;
             }
         u32 base = _rngTop;

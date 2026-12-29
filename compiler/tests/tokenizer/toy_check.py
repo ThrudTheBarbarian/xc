@@ -21,13 +21,14 @@ def unshow(s):
 def main():
     out, tmp = sys.argv[1], sys.argv[2]
     toks = {}
-    for k in (1, 2, 3, 4):
+    for k in (1, 2, 3, 4, 5, 6):
         toks[k] = Tokenizer.from_file(os.path.join(tmp, "tok_toy%d" % k, "tokenizer.json"))
     special = Tokenizer.from_file(os.path.join(tmp, "tok_toy1", "tokenizer.json"))
     special.encode_special_tokens = True
-    which = {"t1": toks[1], "t1s": special, "t2": toks[2], "t3": toks[3], "t4": toks[4]}
-    enc_re = re.compile(r'^(t1|t1s|t2|t3|t4) "(.*)" ->([ 0-9]*) \| "(.*)"$')
-    piece_re = re.compile(r'^(t1p|t4p|split [A-Za-z ]+) "(.*)" ->(.*)$')
+    which = {"t1": toks[1], "t1s": special, "t2": toks[2], "t3": toks[3], "t4": toks[4],
+             "t5": toks[5], "t6": toks[6]}
+    enc_re = re.compile(r'^(t1|t1s|t2|t3|t4|t5|t6) "(.*)" ->([ 0-9]*) \| "(.*)"$')
+    piece_re = re.compile(r'^(t1p|t4p|t5p|t6p|split [A-Za-z ]+) "(.*)" ->(.*)$')
     decodes = [([278, 259, 282, 279], False), ([278, 259, 282, 279], True), ([280], False),
                ([195], False), ([195, 169], False), ([9999, 259], False), ([3, 0, 4], False)]
     decode_toks = [1, 1, 1, 1, 1, 1, 2]
@@ -58,7 +59,7 @@ def main():
                 t = Tokenizer.from_str(json.dumps({"pre_tokenizer": pre, "model": {"type": "BPE", "vocab": {},
                                                                                       "merges": []}}))
             else:
-                t = toks[1] if label == "t1p" else toks[4]
+                t = {"t1p": toks[1], "t4p": toks[4], "t5p": toks[5], "t6p": toks[6]}[label]
             want = [p for p, _ in t.pre_tokenizer.pre_tokenize_str(t.normalizer.normalize_str(text)
                                                                       if t.normalizer else text)]
             checked += 1

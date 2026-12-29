@@ -236,8 +236,18 @@ String* toy1(bool prefixSpace)
     s.appendFormat("{\"type\":\"ByteLevel\",\"add_prefix_space\":%s,\"trim_offsets\":false,\"use_regex\":false}]},",
                    prefixSpace ? "true" : "false");
     s.appendCString("\"post_processor\":{\"type\":\"ByteLevel\",\"add_prefix_space\":false,\"trim_offsets\":false,\"use_regex\":false},"
-                    "\"decoder\":{\"type\":\"ByteLevel\",\"add_prefix_space\":false,\"trim_offsets\":false,\"use_regex\":false},"
-                    "\"model\":{\"type\":\"BPE\",\"dropout\":null,\"unk_token\":null,\"continuing_subword_prefix\":\"\","
+                    "\"decoder\":{\"type\":\"ByteLevel\",\"add_prefix_space\":false,\"trim_offsets\":false,\"use_regex\":false},");
+    toy1Model(s);
+    s.appendCString("}");
+    return s;
+    }
+
+// The BPE model toy 1, toy 4 and toy 5 share: ids 0..255 the bytes, then one
+// id per merge of toy1Merges, as a "model" member ending short of the
+// closing brace of the whole file.
+void toy1Model(String* s)
+    {
+    s.appendCString("\"model\":{\"type\":\"BPE\",\"dropout\":null,\"unk_token\":null,\"continuing_subword_prefix\":\"\","
                     "\"end_of_word_suffix\":\"\",\"fuse_unk\":false,\"byte_fallback\":false,\"ignore_merges\":false,\"vocab\":{");
     for (u32 b = 0; b < 256; b++)
         {
@@ -264,8 +274,7 @@ String* toy1(bool prefixSpace)
         }
     s.appendCString("},\"merges\":[");
     s.append(ms);
-    s.appendCString("]}}");
-    return s;
+    s.appendCString("]}");
     }
 
 void testToy1(void)
@@ -417,6 +426,142 @@ void testToy1(void)
     checkC(p, "t4", "hello world", &e25[0], 3);
     pieces(p, "t4p", "hello world");
     Stdio.printf("t4q bos %lld (no config)\n", p.bosId());
+    }
+
+// ── Toys 5 and 6: the GPT-2 layout ───────────────────────────────────────────
+//
+// Toy 1's vocabulary and merges, with the GPT-2 pre-tokenizer instead: one
+// ByteLevel with use_regex true, which splits with the GPT-2 expression
+//   's|'t|'re|'ve|'m|'ll|'d| ?\p{L}+| ?\p{N}+| ?[^\s\p{L}\p{N}]+|\s+(?!\S)|\s+
+// (contractions in lower case only, an ASCII space joining the run after
+// it, a run of white space leaving its last character unless it ends the
+// text), then maps each piece's bytes. Toy 5 has add_prefix_space false,
+// toy 6 true (a space before the whole text, split with it). Both have the
+// TemplateProcessing post-processor that adds no ids.
+
+String* toyGpt2(bool prefixSpace)
+    {
+    String* s = String.withCString("{\"version\":\"1.0\",\"truncation\":null,\"padding\":null,\"added_tokens\":[],"
+                                   "\"normalizer\":{\"type\":\"NFC\"},"
+                                   "\"pre_tokenizer\":{\"type\":\"ByteLevel\",\"add_prefix_space\":");
+    s.appendCString(prefixSpace ? "true" : "false");
+    s.appendCString(",\"trim_offsets\":false,\"use_regex\":true},"
+                    "\"post_processor\":{\"type\":\"TemplateProcessing\","
+                    "\"single\":[{\"Sequence\":{\"id\":\"A\",\"type_id\":0}}],"
+                    "\"pair\":[{\"Sequence\":{\"id\":\"A\",\"type_id\":0}},{\"Sequence\":{\"id\":\"B\",\"type_id\":1}}],"
+                    "\"special_tokens\":{}},"
+                    "\"decoder\":{\"type\":\"ByteLevel\",\"add_prefix_space\":false,\"trim_offsets\":false,\"use_regex\":true},");
+    toy1Model(s);
+    s.appendCString("}");
+    return s;
+    }
+
+void testToy5(void)
+    {
+    Files.createDirectory(String.withCString("tmp/tok_toy5"));
+    writeFile("tmp/tok_toy5/tokenizer.json", toyGpt2(false));
+    Tokenizer* t = (Tokenizer*)0;
+    try
+        {
+        t = Tokenizer.load("tmp/tok_toy5/tokenizer.json");
+        }
+    catch (TokenizerError e)
+        {
+        Stdio.printf("toy5: %s\n", e.message().cString());
+        failures = failures + 1;
+        return;
+        }
+    // "hello" and " world", as toy 1.
+    i32 e1[2] = {259, 264};
+    checkC(t, "t5", "hello world", &e1[0], 2);
+    // Contractions: 's merges with the byte-level space ' after it.
+    i32 e2[3] = {105, 116, 267};
+    checkC(t, "t5", "it's", &e2[0], 3);
+    // Upper-case 'S is not a contraction: "IT", "'", "S".
+    i32 e3[4] = {73, 84, 39, 83};
+    checkC(t, "t5", "IT'S", &e3[0], 4);
+    pieces(t, "t5p", "IT'S");
+    // All seven contractions of one line: "don", "'t", " I", "'ll", " we",
+    // "'ve", " I", "'m", " he", "'d". (ĠI is 260 and 259 is "hello" but
+    // " he" is Ġ h e: h e merges, so 32 256; l l merges, so "'ll" is ' + 257.)
+    i32 e4[22] = {100, 111, 110, 39, 116, 32, 73, 39, 257, 260, 101, 39, 118, 101, 32, 73, 39, 109,
+                  32, 256, 39, 100};
+    checkC(t, "t5", "don't I'll we've I'm he'd", &e4[0], 22);
+    // Digits: " 2026" is one piece, after the space.
+    i32 e5[5] = {32, 50, 48, 50, 54};
+    checkC(t, "t5", " 2026", &e5[0], 5);
+    // A run of spaces before a word: all but the last space, then the last
+    // with the word; before "hello" that is ĠĠ (265) and 32 259.
+    i32 e6[4] = {120, 32, 32, 257};
+    checkC(t, "t5", "x  ll", &e6[0], 4);
+    i32 e7[3] = {259, 32, 264};
+    checkC(t, "t5", "hello  world", &e7[0], 3);
+    pieces(t, "t5p", "hello  world");
+    i32 e8[4] = {97, 32, 32, 98};
+    checkC(t, "t5", "a  b", &e8[0], 4);
+    pieces(t, "t5p", "a  b");
+    i32 e9[3] = {32, 32, 259};
+    checkC(t, "t5", "  hello", &e9[0], 3);
+    // White space at the end stays whole: "x  " is x and ĠĠ (merge 9).
+    i32 e10[2] = {120, 265};
+    checkC(t, "t5", "x  ", &e10[0], 2);
+    i32 e11[2] = {259, 32};
+    checkC(t, "t5", "hello ", &e11[0], 2);
+    // Non-ASCII letters: café is one piece (c a, ca f, caf Ã© -> 271); naïve
+    // is one piece too, and ï (Ã¯) has no merge; " café" is Ġ and 271.
+    i32 e12[1] = {271};
+    checkC(t, "t5", "café", &e12[0], 1);
+    i32 e13[8] = {110, 97, 195, 175, 118, 101, 32, 271};
+    checkC(t, "t5", "naïve café", &e13[0], 8);
+    // Punctuation: "(", "hello", ")", " 42", "!". "Well", "...", " ok", "!?".
+    i32 e14[7] = {40, 259, 41, 32, 52, 50, 33};
+    checkC(t, "t5", "(hello) 42!", &e14[0], 7);
+    i32 e15[11] = {87, 101, 257, 46, 46, 46, 32, 111, 107, 33, 63};
+    checkC(t, "t5", "Well... ok!?", &e15[0], 11);
+    pieces(t, "t5p", "Well... ok!?");
+    // A tab is white space, but only " " joins the run after it: "a", tab, "b".
+    i32 e16[3] = {97, 9, 98};
+    checkC(t, "t5", "a\tb", &e16[0], 3);
+    // CJK: 一 is two bytes joined by merges to 277; 二 (ä º Į) and 二 are
+    // bytes, not in the merges.
+    i32 e17[13] = {105, 116, 267, 32, 49, 50, 32, 277, 228, 186, 140, 33, 63};
+    checkC(t, "t5", "it's 12 一二!?", &e17[0], 13);
+    pieces(t, "t5p", "it's 12 一二!?");
+    // Mixed: contractions, a number, punctuation, a run of spaces, accented
+    // letters. é is Ã © merged (268) wherever it is, and  à is Ã and byte
+    // 160 (not merged).
+    i32 e18[32] = {117, 110, 101, 32, 97, 110, 110, 268, 101, 32, 50, 48, 50, 54, 58, 32, 108, 39, 268, 116,
+                   268, 32, 32, 195, 160, 32, 80, 97, 114, 105, 115, 33};
+    checkC(t, "t5", "une année 2026: l'été  à Paris!", &e18[0], 32);
+    pieces(t, "t5p", "une année 2026: l'été  à Paris!");
+
+    // Toy 6: add_prefix_space adds a space before the whole text, which is
+    // then split: " hello" is one piece (Ġ then 259).
+    Files.createDirectory(String.withCString("tmp/tok_toy6"));
+    writeFile("tmp/tok_toy6/tokenizer.json", toyGpt2(true));
+    Tokenizer* u = (Tokenizer*)0;
+    try
+        {
+        u = Tokenizer.load("tmp/tok_toy6/tokenizer.json");
+        }
+    catch (TokenizerError e)
+        {
+        Stdio.printf("toy6: %s\n", e.message().cString());
+        failures = failures + 1;
+        return;
+        }
+    i32 f1[3] = {32, 259, 264};
+    checkC(u, "t6", "hello world", &f1[0], 3);
+    pieces(u, "t6p", "hello world");
+    i32 f2[5] = {32, 97, 32, 32, 98};
+    checkC(u, "t6", "a  b", &f2[0], 5);
+    i32 f3[3] = {32, 259, 32};
+    checkC(u, "t6", "hello ", &f3[0], 3);
+    i32 f4[4] = {32, 105, 116, 267};
+    checkC(u, "t6", "it's", &f4[0], 4);
+    i32 f5[8] = {32, 40, 259, 41, 32, 52, 50, 33};
+    checkC(u, "t6", "(hello) 42!", &f5[0], 8);
+    pieces(u, "t6p", "(hello) 42!");
     }
 
 // ── Toy 2: characters, byte_fallback, unk, ignore_merges ─────────────────────
@@ -583,7 +728,9 @@ void testRefusals(void)
     refuse("r3", "{\"model\":{\"type\":\"WordPiece\",\"vocab\":{}}}");
     refuse("r4", "{\"model\":{\"type\":\"BPE\",\"vocab\":{\"a\":0},\"merges\":[\"a q\"]}}");
     refuse("r5", "{\"normalizer\":{\"type\":\"Lowercase\"},\"model\":{\"type\":\"BPE\",\"vocab\":{},\"merges\":[]}}");
-    refuse("r6", "{\"pre_tokenizer\":{\"type\":\"ByteLevel\",\"add_prefix_space\":false,\"use_regex\":true},"
+    refuse("r6", "{\"post_processor\":{\"type\":\"TemplateProcessing\","
+                 "\"single\":[{\"Sequence\":{\"id\":\"A\",\"type_id\":0}}],"
+                 "\"special_tokens\":{\"<s>\":{\"id\":\"<s>\",\"ids\":[1],\"tokens\":[\"<s>\"]}}},"
                  "\"model\":{\"type\":\"BPE\",\"vocab\":{},\"merges\":[]}}");
     refuse("r7", "{\"pre_tokenizer\":{\"type\":\"Split\",\"pattern\":{\"Regex\":\"\\\\s+\"},\"behavior\":\"Isolated\"},"
                  "\"model\":{\"type\":\"BPE\",\"vocab\":{},\"merges\":[]}}");
@@ -596,6 +743,13 @@ void testRefusals(void)
                   "{\"type\":\"Split\",\"pattern\":{\"String\":\"x\"},\"behavior\":\"Isolated\"}]},"
                   "\"model\":{\"type\":\"BPE\",\"vocab\":{},\"merges\":[]}}");
     refuse("r14", "{\"model\":{\"type\":\"BPE\",\"unk_token\":\"<unk>\",\"vocab\":{},\"merges\":[]}} x");
+    refuse("r16", "{\"post_processor\":{\"type\":\"TemplateProcessing\","
+                  "\"single\":[{\"SpecialToken\":{\"id\":\"<s>\",\"type_id\":0}},{\"Sequence\":{\"id\":\"A\",\"type_id\":0}}],"
+                  "\"special_tokens\":{}},"
+                  "\"model\":{\"type\":\"BPE\",\"vocab\":{},\"merges\":[]}}");
+    refuse("r17", "{\"post_processor\":{\"type\":\"TemplateProcessing\","
+                  "\"single\":[{\"Sequence\":{\"id\":\"B\",\"type_id\":0}}],\"special_tokens\":{}},"
+                  "\"model\":{\"type\":\"BPE\",\"vocab\":{},\"merges\":[]}}");
     try
         {
         Tokenizer.load("tmp/tok_missing/tokenizer.json");
@@ -611,6 +765,7 @@ void testRefusals(void)
 i32 main(void)
     {
     testToy1();
+    testToy5();
     testToy2();
     testToy3();
     testBehaviours();

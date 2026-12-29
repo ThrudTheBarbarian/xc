@@ -87,7 +87,7 @@ the special tokens of the `tokenizer_config.json` text `config`.
 | `added_tokens` | special or not, with `lstrip`, `rstrip`, `single_word` and `normalized` |
 | `normalizer` | `null`, `NFC`, or a `Sequence` of those |
 | `pre_tokenizer` | `null`, `Split`, `ByteLevel`, or a `Sequence` of those with `ByteLevel` last |
-| `post_processor` | `null` or `ByteLevel` (neither adds tokens) |
+| `post_processor` | `null`, `ByteLevel`, or `TemplateProcessing` whose single template is the one sequence `A` with no special tokens (none adds tokens) |
 | `decoder` | `null` or `ByteLevel` |
 
 A `Split` takes a literal `String` pattern, or the `Regex` of the Qwen 3.5 and
@@ -99,7 +99,16 @@ later tokenizers:
 
 with any `behavior` (`Removed`, `Isolated`, `MergedWithPrevious`,
 `MergedWithNext`, `Contiguous`) and `invert`. `ByteLevel` takes
-`add_prefix_space`; its `use_regex` must be `false`.
+`add_prefix_space` and `use_regex`. With `use_regex` `true` (the GPT-2,
+GPT-NeoX, Pythia and OLMoE layout) it first splits the text by the GPT-2
+expression:
+
+```
+'s|'t|'re|'ve|'m|'ll|'d| ?\p{L}+| ?\p{N}+| ?[^\s\p{L}\p{N}]+|\s+(?!\S)|\s+
+```
+
+and then maps each piece's bytes. With `add_prefix_space`, a space is put
+before the text and split with it.
 
 Anything else (another model, normaliser, pattern or decoder, BPE dropout)
 is refused with a message that names it, rather than encoded differently.
@@ -157,7 +166,8 @@ As the `tokenizers` package does it:
    before or after it into the match.
 2. **NFC.** Each piece between them is normalised, then searched for the
    added tokens whose `normalized` is true, in their normalised form.
-3. **Pre-tokenizer.** The `Split` step cuts what is left into pieces;
+3. **Pre-tokenizer.** The `Split` step cuts what is left into pieces; a
+   `ByteLevel` with `use_regex` splits by the GPT-2 expression first;
    `ByteLevel` maps each piece's bytes to the 256 characters of GPT-2's
    byte-level alphabet (a space is `Ġ`).
 4. **BPE.** Each piece starts as one symbol per character and is merged,
@@ -170,6 +180,12 @@ with at most one other character before them, single digits, runs of
 punctuation with any line breaks after them, white space up to its last line
 break, and a contraction (`'s`, `'t`, `'re`, `'ve`, `'m`, `'ll`, `'d`, in
 either case).
+
+The GPT-2 expression is followed by its own scanner: a contraction in lower
+case only; letters, numbers, or other characters (marks among them) with at
+most one ASCII space before them; white space all but its last character,
+unless it ends the text. Only an ASCII space joins the run after it, so a
+run of spaces leaves its last space to the next piece.
 
 Letters, marks, numbers, white space and word characters follow Unicode 16.0,
 and NFC follows Unicode 9.0, as the package's regular expressions and its
