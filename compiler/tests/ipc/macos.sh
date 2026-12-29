@@ -36,6 +36,9 @@
 #       key: a client in such a bundle, one outside any bundle, (a) one whose
 #       file is replaced by other signed code after it started, and (b) one
 #       that execs into a program outside the bundle after a call
+#   M17 secret SharedBuffer over XPC: the worker's copy is in secret storage
+#       and read-only; the reply's is too, and a copy of it is secret and
+#       writable; a plain SharedBuffer stays plain
 #   M16 SMAppService, from an app built with --emit-app --app-service
 #       and --app-daemon: a per-user service registers, runs on the first
 #       call and unregisters; a system service registers as needsApproval
@@ -103,6 +106,7 @@ fail=0
 for p in worker client; do
     "$XC" -q -o "$work/$p" "tests/ipc/$p.xc" || { echo "== ipc-macos: $p does not build =="; exit 1; }
 done
+"$XC" -q -D SEAL_PLAIN -o "$work/client.ns" tests/ipc/client.xc || { echo "== ipc-macos: client.ns does not build =="; exit 1; }
 # other code at the worker's path, for M7
 "$XC" -q -D SWAPPED -o "$work/worker.swapped" tests/ipc/worker.xc || exit 1
 
@@ -136,7 +140,7 @@ echo hello! (none)
 echo error: nothing to echo
 notes 2
 async add 42 (none)
-peer 1.3" "$(run 60 calls "$name")"
+peer 1.4" "$(run 60 calls "$name")"
 expect M11 "status running" "$(run 30 status "$name")"
 expect M12 "limits: worker's tooLarge: IPC: the call is 2000135 bytes, more than the limit of 1048576
 limits: client's: IPC: the call is 2000135 bytes, more than the limit of 1000000
@@ -146,7 +150,7 @@ expect M2 "cdhash: add 3 (none)" "$(run 30 cdhash "$name" "$(hash "$work/worker"
 expect M2 "cdhash: add 0 (IPC: the worker does not meet the requirement)" \
        "$(run 30 cdhash "$name" 0123456789abcdef0123456789abcdef01234567)"
 
-expect M4 "major: IPC: the worker has Calc 1.3; this program uses Calc 2.x" "$(run 30 major "$name")"
+expect M4 "major: IPC: the worker has Calc 1.4; this program uses Calc 2.x" "$(run 30 major "$name")"
 
 expect M5 "crash: IPC: the worker exited or crashed during the call
 after: add 7 (none), new process yes" "$(run 60 crash "$name")"
@@ -157,6 +161,12 @@ raw: then add 17 (none)" "$(run 30 raw "$name")"
 expect M9 "shm: sum right, 67108864 bytes, read-only in the worker: yes (none); sender's now 0 bytes
 shm: alias made; kept 1048576 bytes; after the sender wrote through it the worker sees 1 and 1
 shm: reply buffer 300000 bytes, ends 5 5, read-only yes (none)" "$(run 60 shm "$name")"
+expect M17 "seal: worker's argument secret 1, read-only 1; reply secret 1, read-only 1 (none)
+seal: reply 4 bytes, plaintext ABC!
+seal: sender's now 0 bytes, bytes null
+seal: copy secret 1, writable 1
+seal: plain parameter stays plain: worker secret 0, sender's now 0 bytes, bytes null (none)
+sealsig: IPC: 'seal' has a different signature in the worker" "$(run 60 seal "$name"; perl -e 'alarm shift; exec @ARGV' 30 "$work/client.ns" sealsig "$name" 2>&1)"
 
 run 30 calls "$name" >/dev/null
 expect M10 "gone: the worker saw a client go: yes (none)" "$(run 30 gonecount "$name")"

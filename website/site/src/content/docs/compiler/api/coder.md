@@ -177,7 +177,9 @@ void initWithCoder(Coder* c)
   was already written is wiped, an error is logged, and the call returns null.
 - To keep a secret in a file, encrypt it first and archive the ciphertext.
 - Decoding a secret field gives a secret `Data`, whichever decode method reads
-  it, and the plain text it was read from is wiped.
+  it, and the plain text it was read from is wiped. A `SharedBuffer` written
+  with [`encodeSecretBuffer`](#encodesecretbuffer) decodes as a secret
+  `SharedBuffer`, in secret storage.
 - Giving a secret to any other `encode` method is a `-Wsecret-copy` warning:
   those write their value in the clear.
 
@@ -187,7 +189,7 @@ void initWithCoder(Coder* c)
 
 **Unarchiving** · [unarchive](#unarchive) · [unarchiveJSON](#unarchivejson) · [unarchiveStrict](#unarchivestrict) · [CoderLimits](#coderlimits)
 
-**Encoding** · [encodeObject](#encodeobject) · [encodeSecret](#encodesecret) · [encodeBool](#encodebool) · [encodeI32](#encodei32) · [encodeU32](#encodeu32) · [encodeI64](#encodei64) · [encodeU64](#encodeu64) · [encodeFloat](#encodefloat) · [encodeDouble](#encodedouble)
+**Encoding** · [encodeObject](#encodeobject) · [encodeSecret](#encodesecret) · [encodeSecretBuffer](#encodesecretbuffer) · [encodeBool](#encodebool) · [encodeI32](#encodei32) · [encodeU32](#encodeu32) · [encodeI64](#encodei64) · [encodeU64](#encodeu64) · [encodeFloat](#encodefloat) · [encodeDouble](#encodedouble)
 
 **Decoding** · [decodeObject](#decodeobject) · [decodeSecret](#decodesecret) · [decodeObjectOfClass](#decodeobjectofclass) · [decodeObjectOfClasses](#decodeobjectofclasses) · [decodeBool](#decodebool) · [decodeI32](#decodei32) · [decodeU32](#decodeu32) · [decodeI64](#decodei64) · [decodeU64](#decodeu64) · [decodeFloat](#decodefloat) · [decodeDouble](#decodedouble) · [containsKey](#containskey)
 
@@ -295,6 +297,17 @@ void encodeSecret(secret: Data* d, string key)
 `d` as a secret: written into secret storage, and marked so that decoding it
 gives a secret `Data`. A coder that does not [carry secrets](#carriessecrets)
 writes nothing, and its archive returns null (see [Secrets](#secrets)).
+
+### encodeSecretBuffer
+```c
+void encodeSecretBuffer(secret: Object* o, string key)
+```
+`o`, a `SharedBuffer`, as a secret: its record is marked so that decoding it
+gives a secret `SharedBuffer` in secret storage, and its region travels
+beside the message as any other `SharedBuffer`'s does. This is what the code
+generated for a `secret: SharedBuffer*` `:ipc` parameter or reply parameter
+calls. A coder that does not [carry secrets](#carriessecrets) writes
+nothing, and its archive returns null (see [Secrets](#secrets)).
 
 ### encodeBool
 ```c

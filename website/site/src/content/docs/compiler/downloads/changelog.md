@@ -133,6 +133,21 @@ Everything since 1.1.
   and at open (provides) naming both versions. A protocol/1 plugin loaded
   from the network is refused until the out-of-process runner is built. See
   [Plugin](/compiler/api/plugin/#by-protocol-plugins).
+- **Secret storage: `secret:` values are wiped, locked and kept out of core
+  dumps** (#1605). A local, parameter, field or global declared `secret:` is
+  wiped when its scope ends, and its function's stack frame is cleared before
+  it returns. Secret arrays and `Memory.secretBytes` lock their pages
+  (`mlock`; `VirtualLock` on Windows) and stay out of core dumps on Linux and
+  Android. A `Data`, `String` or `SharedBuffer` stored into a `secret:`
+  variable moves into secret storage: its copies are secret too, and it is
+  wiped when its last holder lets it go. `Coder.archiveSecretIn` writes a
+  secret into an archive that is secret storage itself, and `:ipc`
+  parameters and reply parameters declared `secret: Data*` or `secret:
+  SharedBuffer*` cross the call as secrets, the message and its frame in
+  secret storage (a secret `SharedBuffer` in shared memory beside the
+  message). See
+  [Secret storage](/compiler/language/crypto/#secret-storage) and
+  [IPC](/compiler/api/ipc/#secrets).
 - **xc libraries as Python modules: `--emit-python`** (#774). It builds the
   library as `--emit-lib` does, and beside it a Python module that loads it
   with `ctypes`, so no C compiler or Python headers are needed. Each `extern`

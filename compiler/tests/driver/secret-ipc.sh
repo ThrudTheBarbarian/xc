@@ -1,9 +1,10 @@
 #!/bin/bash
 # secret-ipc.sh — `secret:` on an :ipc method's parameter or reply parameter
-# is for Data* (#1605, part 5): anything else is an error naming the
-# parameter's type, as tests/driver/secret-ipc/expected.txt lists (a secret
-# u32 parameter, a secret String* reply parameter). The working case,
-# `secret: Data*`, is tests/fixtures/ipc_secret.xc.
+# is for Data* or SharedBuffer* (#1605, part 5): anything else is an error
+# naming the parameter's type, as tests/driver/secret-ipc/expected.txt lists
+# (a secret u32 parameter, a secret String* reply parameter). The working
+# cases, `secret: Data*` and `secret: SharedBuffer*`, are
+# tests/fixtures/ipc_secret.xc and tests/fixtures/ipc_secret_sharedbuffer.xc.
 #
 #   bash tests/driver/secret-ipc.sh
 set -u

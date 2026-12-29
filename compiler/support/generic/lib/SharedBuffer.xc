@@ -159,6 +159,16 @@ class SharedBuffer <SecureCodable>
 #if ARCH_wasm32
     i32 _hid;        // the host's buffer (xcipc) when the bytes are there, not in the heap
 #endif
+    bool _secret;    // a secret (#1605): locked, kept out of dumps, wiped when let go
+    bool _sealed;    // a read-only region that cannot be written (a sealed memfd): nothing to wipe
+    bool _xpc;       // macOS: mapped from xpc_shmem, snapshotted or copied at decode
+
+    // Registers the hook that finds a SharedBuffer stored into a secret:
+    // home of another static type (Data.xc's _xtSecretMarkObject).
+    void init(void)
+        {
+        _xtSecretMarkMore = &SharedBuffer._secretMarkObject;
+        }
 
     // A writable buffer of `n` bytes, zero-filled; empty when the system
     // has no memory for it.
@@ -225,6 +235,93 @@ class SharedBuffer <SecureCodable>
 #endif
         }
 
+    // A writable secret buffer of `n` zeroed bytes (#1605): its pages are
+    // locked in memory and, where the system allows it, left out of core
+    // dumps, and it is wiped when it is let go.
+    static SharedBuffer* _secretWithLength(u64 n)
+        {
+        SharedBuffer* b = new SharedBuffer();
+        b._secret = true;
+        if (n == (u64)0)
+            return b;
+        u64 size = SharedBuffer._pages(n);
+        u8* p = SharedBuffer._map(size);
+        if (p == (u8*)0)
+            return b;
+        b._bytes = p;
+        b._length = n;
+        b._size = size;
+        Memory.lockSecret((pointer)p, size);
+        return b;
+        }
+
+    // `secret:` (#1605): a SharedBuffer stored into a `secret:` variable or
+    // field is marked here (also by encodeSecret). A writable buffer has its
+    // pages locked where they are, before the program writes the plaintext
+    // into it (they were zeroed by the kernel); a received read-only buffer
+    // is locked as it stands, and a sealed region has nothing left to wipe.
+    // Registered with Data.xc's _xtSecretMarkObject too, for a secret home
+    // of another static type.
+    static void _secretMark(SharedBuffer* b)
+        {
+        if (b == (SharedBuffer*)0)
+            return;
+        b._asSecret();
+        }
+
+    static void _secretMarkObject(Object* o)
+        {
+        SharedBuffer* b = (SharedBuffer* ?)o;
+        if (b != (SharedBuffer*)0)
+            SharedBuffer._secretMark(b);
+        }
+
+    // Whether b's region is secret storage (#1605). Static, so the class's
+    // layout is unchanged.
+    static bool _isSecret(SharedBuffer* b)
+        {
+        return b != (SharedBuffer*)0 && b._secret;
+        }
+
+    // The buffer itself, secret: a writable one is locked in place; a macOS
+    // shared mapping (xpc_shmem) is copied straight into secret storage,
+    // wiped as the last writable holder and dropped; any other received
+    // read-only region is locked as it is (and wiped when it is let go,
+    // unless it is sealed and cannot be written).
+    void _asSecret(void)
+        {
+        if (_secret)
+            return;
+        _secret = true;
+        if (_bytes == (u8*)0)
+            return;
+        if (_xpc)
+            {
+            SharedBuffer* s = SharedBuffer._secretWithLength(_length);
+            if (s._bytes != (u8*)0 && _length != (u64)0)
+                memcpy((pointer)s._bytes, (pointer)_bytes, _length);
+            // The shared mapping is wiped through this process's own view,
+            // when that view can write (it was read-only if the sender's
+            // was); then dropped.
+            if (SharedBuffer._protectWrite(_bytes, _size))
+                Memory.wipe((pointer)_bytes, (u64)_length);
+            SharedBuffer._unmap(_bytes, _size);
+            _xpc = false;
+            _bytes = s._bytes;
+            _size = s._size;
+            _length = s._length;
+            s._bytes = (u8*)0;
+            s._size = (u64)0;
+            s._length = (u64)0;
+            _fd1 = (i32)0;
+            _sealed = false;
+            _readOnly = true;
+            SharedBuffer._protectRead(_bytes, _size);
+            return;
+            }
+        Memory.lockSecret((pointer)_bytes, _size);
+        }
+
     // The bytes; null for an empty buffer (one that was sent, or of length 0).
     // On the web a received buffer's bytes are copied into the program's heap
     // the first time they are asked for, and the heap's copy is what it reads.
@@ -257,6 +354,13 @@ class SharedBuffer <SecureCodable>
     // A writable buffer with the same bytes, which nobody else sees.
     SharedBuffer* copy(void)
         {
+        if (_secret)
+            {
+            SharedBuffer* b = SharedBuffer._secretWithLength(_length);
+            if (_length != (u64)0 && b._bytes != (u8*)0)
+                memcpy((pointer)b._bytes, (pointer)_bytes, _length);
+            return b;
+            }
         SharedBuffer* b = SharedBuffer.withLength(_length);
 #if ARCH_wasm32
         u8* src = bytes();
@@ -293,6 +397,17 @@ class SharedBuffer <SecureCodable>
         _hid = (i32)0;
         return;
 #else
+        if (_secret && _bytes != (u8*)0)
+            {
+            if (!_sealed)
+                {
+                // The last holder wipes: a region made read-only for the
+                // receiver is writable again for the wipe.
+                if (SharedBuffer._protectWrite(_bytes, _size))
+                    Memory.wipe((pointer)_bytes, (u64)_length);
+                }
+            Memory.unlockSecret((pointer)_bytes, _size);
+            }
 #if OS_windows
         if (_sec != (pointer)0)
             {
@@ -349,11 +464,25 @@ class SharedBuffer <SecureCodable>
             c._fail("a SharedBuffer", "length", " is longer than its region");
             return;
             }
+        bool sec = false;
+#if !ARCH_6502
+        sec = c.decodeBool("$secret");
+#endif
+#if OS_darwin
+        if (r._xpc)
+            r._resolveXpc(sec);
+#endif
+#if !ARCH_6502
+        if (sec)
+            r._asSecret();
+#endif
         _bytes = r._bytes;
         _size = r._size;
         _length = len;
         _readOnly = true;
         _fd1 = r._fd1;
+        _secret = r._secret;
+        _sealed = r._sealed;
         r._fd1 = (i32)0;
         _sec = r._sec;
         r._sec = (pointer)0;
@@ -361,6 +490,8 @@ class SharedBuffer <SecureCodable>
         _hid = r._hid;
         r._hid = (i32)0;
 #endif
+        r._secret = false;
+        r._sealed = false;
         r._bytes = (u8*)0;
         r._size = (u64)0;
         r._length = (u64)0;
@@ -376,6 +507,8 @@ class SharedBuffer <SecureCodable>
         r._length = _length;
         r._readOnly = true;
         r._fd1 = _fd1;
+        r._secret = _secret;
+        r._sealed = _sealed;
         _fd1 = (i32)0;
         r._sec = _sec;
         _sec = (pointer)0;
@@ -383,6 +516,8 @@ class SharedBuffer <SecureCodable>
         r._hid = _hid;
         _hid = (i32)0;
 #endif
+        _secret = false;            // r is the holder now: it wipes when let go
+        _sealed = false;
         if (r._bytes != (u8*)0)
             SharedBuffer._protectRead(r._bytes, r._size);
         _bytes = (u8*)0;            // the region is r's now: not unmapped
@@ -421,9 +556,13 @@ class SharedBuffer <SecureCodable>
         u8* p = _bytes;
         *size = _size;
         *length = _length;
+        if (_secret && p != (u8*)0)
+            Memory.unlockSecret((pointer)p, _size);      // the receiver locks its own view
         _bytes = (u8*)0;
         _size = (u64)0;
         _length = (u64)0;
+        _secret = false;
+        _sealed = false;
 #if _SHB_MEMFD
         if (_fd1 > (i32)0)
             close(_fd1 - (i32)1);
@@ -444,6 +583,8 @@ class SharedBuffer <SecureCodable>
         _hid = (i32)0;              // the host's buffer, if one was taken, went with the message
         return;
 #else
+        if (_secret && _bytes != (u8*)0)
+            Memory.unlockSecret((pointer)_bytes, _size);     // the receiver's view locks itself
 #if OS_windows
         if (_sec != (pointer)0)
             {
@@ -459,6 +600,8 @@ class SharedBuffer <SecureCodable>
         _bytes = (u8*)0;
         _length = (u64)0;
         _size = (u64)0;
+        _secret = false;
+        _sealed = false;
 #if _SHB_MEMFD
         if (_fd1 > (i32)0)
             close(_fd1 - (i32)1);
@@ -523,7 +666,8 @@ class SharedBuffer <SecureCodable>
         }
 
     // A sealed memfd holding `len` bytes from `p`; -1 when none can be made.
-    static i32 _sealedCopy(u8* p, u64 len)
+    // A secret copy (`sec`) has its pages locked while it is written.
+    static i32 _sealedCopy(u8* p, u64 len, bool sec)
         {
         u64 size = len == (u64)0 ? (u64)0 : SharedBuffer._pages(len);
         i32 fd = SharedBuffer._memfd(size);
@@ -537,7 +681,11 @@ class SharedBuffer <SecureCodable>
                 close(fd);
                 return (i32)-1;
                 }
+            if (sec)
+                Memory.lockSecret(m, size);
             memcpy(m, (pointer)p, len);
+            if (sec)
+                Memory.unlockSecret(m, size);
             munmap(m, size);
             }
         if (fcntl(fd, (i32)1033, (i32)_SHB_SEALS) != (i32)0)               // F_ADD_SEALS
@@ -560,8 +708,11 @@ class SharedBuffer <SecureCodable>
             {
             u8* p = _bytes;
             u64 size = _size;
+            bool sec = _secret;
             i32 own = _fd1 - (i32)1;
             _fd1 = (i32)0;
+            if (sec)
+                Memory.unlockSecret((pointer)p, size);
             munmap((pointer)p, size);
             _bytes = (u8*)0;
             if (fcntl(own, (i32)1033, (i32)_SHB_SEALS) == (i32)0)          // F_ADD_SEALS
@@ -572,14 +723,14 @@ class SharedBuffer <SecureCodable>
                 pointer m = mmap((pointer)0, size, (i32)1, (i32)1, own, (i64)0);
                 if ((i64)m != (i64)0 - (i64)1)
                     {
-                    fd = SharedBuffer._sealedCopy((u8*)m, _length);
+                    fd = SharedBuffer._sealedCopy((u8*)m, _length, sec);
                     munmap(m, size);
                     }
                 close(own);
                 }
             }
         else
-            fd = SharedBuffer._sealedCopy(_bytes, _bytes == (u8*)0 ? (u64)0 : _length);
+            fd = SharedBuffer._sealedCopy(_bytes, _bytes == (u8*)0 ? (u64)0 : _length, _secret);
         _empty();
         return fd;
         }
@@ -605,6 +756,7 @@ class SharedBuffer <SecureCodable>
             }
         SharedBuffer* r = new SharedBuffer();
         r._readOnly = true;
+        r._sealed = true;       // seals are on it: nothing can write it, nothing to wipe
         r._fd1 = fd + (i32)1;
         if (size > (i64)0)
             {
@@ -648,6 +800,30 @@ class SharedBuffer <SecureCodable>
             mach_vm_deallocate(mach_task_self_, (u64)(pointer)p, size);
         return r;
         }
+
+    // A region the transport mapped from xpc_shmem, resolved once its record
+    // is read: a secret one is copied straight into secret storage and the
+    // shared region wiped; any other gets the snapshot, and the shared
+    // mapping is dropped.
+    void _resolveXpc(bool sec)
+        {
+        if (!_xpc)
+            return;
+        if (sec)
+            {
+            _asSecret();
+            return;
+            }
+        SharedBuffer* s = SharedBuffer._snapshot(_bytes, _size);
+        _bytes = s._bytes;
+        _size = s._size;
+        _length = _length <= s._size ? _length : s._size;
+        _readOnly = true;
+        _xpc = false;
+        s._bytes = (u8*)0;
+        s._size = (u64)0;
+        s._length = (u64)0;
+        }
 #endif
 
 #if OS_windows
@@ -662,6 +838,8 @@ class SharedBuffer <SecureCodable>
         pointer sec = (pointer)0;
         if (_sec != (pointer)0 && !_readOnly)
             {
+            if (_secret && _bytes != (u8*)0)
+                Memory.unlockSecret((pointer)_bytes, _size);      // the receiver's view locks itself
             UnmapViewOfFile((pointer)_bytes);
             _bytes = (u8*)0;
             sec = _sec;
@@ -688,6 +866,9 @@ class SharedBuffer <SecureCodable>
                 memcpy(v, (pointer)_bytes, _length);
                 UnmapViewOfFile(v);
                 }
+            // The section holds a copy now: the last writable holder wipes.
+            if (_secret && _bytes != (u8*)0 && _length > (u64)0 && SharedBuffer._protectWrite(_bytes, _size))
+                Memory.wipe((pointer)_bytes, (u64)_length);
             }
         pointer out = (pointer)0;
         // FILE_MAP_READ only, and DUPLICATE_CLOSE_SOURCE: no handle that can
@@ -774,12 +955,31 @@ class SharedBuffer <SecureCodable>
 #if ARCH_wasm32
         return;                     // no page protection: read-only is _readOnly and the copy rule
 #elif OS_darwin
-        mach_vm_protect(mach_task_self_, (u64)(pointer)p, size, (i32)1, (i32)1);
+        // The current protection only: the region is still read-only to the
+        // program, and a secret one can be made writable again for its wipe.
+        mach_vm_protect(mach_task_self_, (u64)(pointer)p, size, (i32)0, (i32)1);
 #elif OS_windows
         u32 old = (u32)0;
         VirtualProtect((pointer)p, size, (u32)2, &old);
 #else
         mprotect((pointer)p, size, (i32)1);
+#endif
+        }
+
+    // Read-write again, for the wipe of a region the receiver had protected
+    // read-only (a secret one); false when the region cannot be made
+    // writable (then there is no wipe).
+    static bool _protectWrite(u8* p, u64 size)
+        {
+#if ARCH_wasm32
+        return false;               // no page protection: nothing was made read-only to undo
+#elif OS_darwin
+        return mach_vm_protect(mach_task_self_, (u64)(pointer)p, size, (i32)0, (i32)3) == (i32)0;
+#elif OS_windows
+        u32 old = (u32)0;
+        return VirtualProtect((pointer)p, size, (u32)4, &old) != (i32)0;
+#else
+        return mprotect((pointer)p, size, (i32)3) == (i32)0;
 #endif
         }
     }

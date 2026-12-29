@@ -1109,7 +1109,7 @@ class Parser
                     }
                     if (ipcKind((String*)pr.get((u32)0)) == 0) {
                         if (((String*)pr.get((u32)0)).hasPrefix(String.withCString("secret:")))
-                            _errorAtTok(String.withFormat("'%s': `secret:` on an :ipc reply parameter is for Data* (other secrets are not carried yet), not '%s'",
+                            _errorAtTok(String.withFormat("'%s': `secret:` on an :ipc reply parameter is for Data* or SharedBuffer* (other secrets are not carried yet), not '%s'",
                                                           name.cString(), ((String*)pr.get((u32)0)).cString()), at);
                         else
                         _errorAtTok(String.withFormat("'%s': a reply parameter of an :ipc method must be a scalar, bool, an enum or a class pointer, not '%s'",
@@ -1124,7 +1124,7 @@ class Parser
             Array* pr = ipcParam(ts);
             if (ipcKind((String*)pr.get((u32)0)) == 0) {
                 if (((String*)pr.get((u32)0)).hasPrefix(String.withCString("secret:")))
-                    _errorAtTok(String.withFormat("'%s': `secret:` on an :ipc parameter is for Data* (other secrets are not carried yet), not '%s'",
+                    _errorAtTok(String.withFormat("'%s': `secret:` on an :ipc parameter is for Data* or SharedBuffer* (other secrets are not carried yet), not '%s'",
                                                   name.cString(), ((String*)pr.get((u32)0)).cString()), at);
                 else
                 _errorAtTok(String.withFormat("'%s': a parameter of an :ipc method must be a scalar, bool, an enum or a class pointer, not '%s'",
@@ -1158,10 +1158,15 @@ class Parser
         if (Parser._same(t, "float")) return "Float";
         if (Parser._same(t, "double")) return "Double";
         // `secret: Data*` (#1605): written with encodeSecret, read with
-        // decodeSecret. Other secrets are not carried yet. As the reference.
+        // decodeSecret. `secret: SharedBuffer*`: written with
+        // encodeSecretBuffer, read with decodeObjectOfClass; the record's
+        // "$secret" makes the receiver's buffer secret storage. Other
+        // secrets are not carried yet.
         if (t.hasPrefix(String.withCString("secret:"))) {
             String* rest = t.substringBytes((u32)7, t.byteLength() - (u32)7);
-            return Parser._same(rest, "Data*") ? "secret" : (string)0;
+            if (Parser._same(rest, "Data*")) return "secret";
+            if (Parser._same(rest, "SharedBuffer*")) return "secretBuffer";
+            return (string)0;
         }
         String* k = (String*)_declKinds.get((Hashable*)t);
         if (k != 0 && Parser._same(k, "enum")) return "enum";
@@ -1210,6 +1215,8 @@ class Parser
         String* out = new String();
         if (Parser._same(String.withCString(k), "secret")) {
             out.appendFormat("__c.encodeSecret(%s, \"%s\");", field.cString(), key.cString());
+        } else if (Parser._same(String.withCString(k), "secretBuffer")) {
+            out.appendFormat("__c.encodeSecretBuffer(%s, \"%s\");", field.cString(), key.cString());
         } else if (Parser._same(String.withCString(k), "class")) {
             Array* cs = Parser.ipcClasses(t);
             if (!Parser.ipcValueClass((String*)cs.get((u32)0)))
@@ -1229,6 +1236,8 @@ class Parser
         String* out = new String();
         if (Parser._same(String.withCString(k), "secret")) {
             out.appendFormat("%s = __c.decodeSecret(\"%s\");", field.cString(), key.cString());
+        } else if (Parser._same(String.withCString(k), "secretBuffer")) {
+            out.appendFormat("%s = (SharedBuffer* ?)__c.decodeObjectOfClass(\"%s\", \"SharedBuffer\");", field.cString(), key.cString());
         } else if (Parser._same(String.withCString(k), "class")) {
             Array* cs = Parser.ipcClasses(t);
             if (cs.count() == (u32)1) {
@@ -1252,7 +1261,8 @@ class Parser
     String* ipcZero(String* t)
     {
         string k = ipcKind(t);
-        if (Parser._same(String.withCString(k), "class") || Parser._same(String.withCString(k), "secret")) return String.withCString("nil");
+        if (Parser._same(String.withCString(k), "class") || Parser._same(String.withCString(k), "secret")
+            || Parser._same(String.withCString(k), "secretBuffer")) return String.withCString("nil");
         if (Parser._same(String.withCString(k), "Bool")) return String.withCString("false");
         return String.withFormat("(%s)0", t.cString());
     }

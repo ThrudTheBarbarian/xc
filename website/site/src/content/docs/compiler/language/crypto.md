@@ -163,6 +163,34 @@ This works whatever the variable's type: a `Data` or `String` stored into a
 `secret:` local or field typed `Object*`, or as one of their protocols, is
 found at run time and moved all the same.
 
+### Secret SharedBuffer
+
+A `SharedBuffer` stored into a `secret:` local or field, or crossing an
+`:ipc` call through a `secret:` parameter, is secret storage while it is
+alive:
+
+- Its pages are locked in memory where they are (`mlock`, or `VirtualLock`
+  on Windows), so they are not swapped out, and on Linux and Android they
+  are left out of core dumps. A writable buffer is marked before the
+  program writes plaintext into it; its pages were already zero-filled.
+- `copy()` and `mutableCopy()` of a secret buffer are secret too, and
+  writable.
+- It is wiped when its last holder lets it go. A region sealed against
+  writing (a Linux memfd sent between processes) cannot be written, so there
+  is nothing to wipe: the kernel frees its pages when the last mapping and
+  descriptor close.
+- Across processes on macOS a secret buffer is copied straight into secret
+  storage on arrival, and the shared region is wiped through the receiver's
+  own view before it is unmapped. Across processes on Linux the receiver
+  locks the sealed region in place.
+- A `SharedBuffer` stored into a `secret:` variable typed `Object*` is found
+  at run time, as `Data` and `String` are.
+
+A lock the system refuses (over `ulimit -l` on Linux) is reported once, as
+for secret arrays: the buffer is still wiped when it is freed.
+
+Not on xt6502.
+
 ### Secret fields
 
 `Data` and `String`, the library classes that hold bytes, are moved into
@@ -186,8 +214,8 @@ it would be in a secret local.
 ### Archives
 
 A [`Coder`](/compiler/api/coder/#secrets) archive holds a secret only when a
-class writes it with `encodeSecret`, and only a coder that may carry secrets
-takes it: `Coder.archiveSecretIn`, which IPC uses for messages to the
+class writes it with `encodeSecret` (a `Data`) or `encodeSecretBuffer` (a
+`SharedBuffer`), and only a coder that may carry secrets takes it: `Coder.archiveSecretIn`, which IPC uses for messages to the
 program's own processes. That archive is secret storage, wiped when freed.
 `Coder.archive`, which writes files, refuses a secret: it archives nothing,
 wipes what it had written, and returns null. To keep a secret in a file,
@@ -196,9 +224,13 @@ encrypt it and archive the ciphertext. Decoding gives a secret `Data` back.
 ### IPC
 
 An [`:ipc`](/compiler/api/ipc/#secrets) method's parameter or reply parameter
-declared `secret: Data*` arrives as a secret `Data`. The message carrying it
-is secret storage in both processes. The copies the operating system makes
-on the way (XPC's, the kernel's socket buffers) cannot be wiped.
+declared `secret: Data*` arrives as a secret `Data`; one declared `secret:
+SharedBuffer*` arrives as a secret `SharedBuffer`, in shared memory beside
+the message (see [Secret SharedBuffer](#secret-sharedbuffer)). The message
+carrying either is secret storage in both processes. The copies the
+operating system makes of a message on the way (XPC's, the kernel's socket
+buffers) cannot be wiped; a secret `SharedBuffer`'s bytes are not in those
+copies.
 
 ### Secrets are never formatted
 

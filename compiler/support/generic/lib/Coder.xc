@@ -222,6 +222,7 @@ class Coder
     bool _carries;
     bool _hasSecret;
     bool _refused;
+    Object* _markSecret;    // the object whose record, being written, is marked "$secret":true
 
 
     void init(void)
@@ -359,6 +360,48 @@ class Coder
         _cur.appendCString("{\"$ref\":");
         _cur.append(String.withU32(idx));
         _cur.appendByte((u8)'}');
+        }
+
+    // `o` (a SharedBuffer, #1605) as a secret: its record is marked
+    // "$secret":true, so that any decode of it gives a secret buffer in
+    // secret storage, and its region travels beside the message as any
+    // SharedBuffer's does. A coder that may not carry a secret writes
+    // nothing, and its archive is abandoned.
+    void encodeSecretBuffer(secret: Object* o, string key)
+        {
+        if (!_field(key))
+            return;
+        if (declassify(o) == (Object*)0)
+            {
+            _cur.appendCString("{\"$ref\":0}");
+            return;
+            }
+#if ARCH_6502
+        _refused = true;
+        _cur.appendCString("{\"$ref\":0}");
+#else
+        if (!_carries)
+            {
+            _refused = true;
+            _cur.appendCString("{\"$ref\":0}");
+            return;
+            }
+        Object* buf = declassify(o);
+        if (_xtSecretMarkMore != (xtSecretMarkFn_t^)0)
+            _xtSecretMarkMore(buf);
+        u32 idx = _idFind((pointer)buf);
+        if (idx == (u32)0xFFFFFFFF)
+            {
+            Object* saved = _markSecret;
+            _markSecret = buf;
+            idx = _ref(buf);
+            _markSecret = saved;
+            }
+        _hasSecret = true;
+        _cur.appendCString("{\"$ref\":");
+        _cur.append(String.withU32(idx));
+        _cur.appendByte((u8)'}');
+#endif
         }
 
     // `d` as a secret (#1605): its record is secret storage, marked so that
@@ -668,6 +711,8 @@ class Coder
             _cur.appendCString("null");
         else
             JSON._appendString(_cur, name.cString(), name.byteLength());
+        if (_markSecret == obj)
+            _cur.appendCString(",\"$secret\":true");
         obj.encodeWithCoder(self);
         _cur.appendByte((u8)'}');
         }

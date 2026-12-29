@@ -380,13 +380,8 @@ class IPCMessage
     // inside a string has its quotes escaped (\"), so an argument that
     // merely holds these characters does not match. Searched in place, so
     // no copy is made to look.
-    static bool holdsSecret(u8* b, u32 n)
+    static bool _hasPat(u8* b, u32 n, u8* pat, u32 m)
         {
-#if !ARCH_6502
-        if (b == (u8*)0)
-            return false;
-        u8* pat = (u8*)"{\"$class\":\"Data\",\"$secret\":true,\"$base64\":\"";
-        u32 m = (u32)43;
         for (u32 i = (u32)0; i + m <= n; i++)
             {
             u32 k = (u32)0;
@@ -395,6 +390,20 @@ class IPCMessage
             if (k == m)
                 return true;
             }
+        return false;
+        }
+
+    // Whether a record in these bytes is a secret: a Data written with
+    // encodeSecret, or a SharedBuffer written with encodeSecretBuffer.
+    static bool holdsSecret(u8* b, u32 n)
+        {
+#if !ARCH_6502
+        if (b == (u8*)0)
+            return false;
+        if (IPCMessage._hasPat(b, n, (u8*)"{\"$class\":\"Data\",\"$secret\":true,\"$base64\":\"", (u32)43))
+            return true;
+        if (IPCMessage._hasPat(b, n, (u8*)"{\"$class\":\"SharedBuffer\",\"$secret\":true,", (u32)40))
+            return true;
 #endif
         return false;
         }

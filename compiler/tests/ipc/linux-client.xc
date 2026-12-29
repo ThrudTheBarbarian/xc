@@ -24,6 +24,24 @@ string msg(Error* e)
     return e == nil ? "none" : e.message().cString();
     }
 
+// Public facts about a buffer, read where the sema sees a plain one.
+u32 bufSecretC(SharedBuffer* b)
+    {
+    return SharedBuffer._isSecret(b) ? (u32)1 : (u32)0;
+    }
+u32 bufReadOnlyC(SharedBuffer* b)
+    {
+    return b.isReadOnly() ? (u32)1 : (u32)0;
+    }
+u64 bufLenC(SharedBuffer* b)
+    {
+    return b.length();
+    }
+u8* bufBytesC(SharedBuffer* b)
+    {
+    return b.bytes();
+    }
+
 i32 main(void)
     {
     String* mode = Process.argument((u32)1);
@@ -89,6 +107,59 @@ i32 main(void)
         auto r = c.callerWait((u32)0);
         Stdio.printf("caller: the worker sees this process: %s, this user: %s (%s)\n",
                      r.pid == getpid() ? "yes" : "no", r.euid == geteuid() ? "yes" : "no", msg(r.error));
+        return (i32)0;
+        }
+    if (mode.equals(String.withCString("seal")))
+        {
+        auto c = Calc.connect(name, nil);
+        u8 raw[4] = { 0x1B, 0x18, 0x19, 0x7B };   // "ABC!" xor 0x5A
+        secret: SharedBuffer* sb = SharedBuffer.withLength((u64)4);
+        u8* p = bufBytesC(sb);
+        for (u32 i = (u32)0; i < (u32)4; i++)
+            p[i] = raw[i];
+        auto r = c.sealWait(sb, (u32)0);
+        Stdio.printf("seal: worker's argument secret %u, read-only %u; reply secret %u, read-only %u (%s)\n",
+                     r.wasSecret, r.wasReadOnly, SharedBuffer._isSecret(r.out) ? 1 : 0, bufReadOnlyC(r.out) ? 1 : 0,
+                     msg(r.error));
+        u64 n = bufLenC(r.out);
+        u8* q = bufBytesC(r.out);
+        bool ok = n == (u64)4;
+        for (u64 i = (u64)0; i < n && i < (u64)4; i++)
+            if ((u8)(q[i] ^ (u8)0x5A) != raw[i])
+                ok = false;
+        Stdio.printf("seal: reply %lu bytes, plaintext %s\n", n, ok ? "ABC!" : "wrong");
+        Stdio.printf("seal: sender's now %lu bytes, bytes %s\n", bufLenC(sb),
+                     bufBytesC(sb) == (u8*)0 ? "null" : "kept");
+        SharedBuffer* cp = r.out.copy();
+        Stdio.printf("seal: copy secret %u, writable %u\n", SharedBuffer._isSecret(cp) ? 1 : 0,
+                     bufReadOnlyC(cp) ? 0 : 1);
+        SharedBuffer* pl = SharedBuffer.withLength((u64)3);
+        bufBytesC(pl)[0] = (u8)'b';
+        bufBytesC(pl)[1] = (u8)'o';
+        bufBytesC(pl)[2] = (u8)'x';
+        auto rp = c.plainbufWait(pl, (u32)0);
+        Stdio.printf("seal: plain parameter stays plain: worker secret %u, sender's now %lu bytes, bytes %s (%s)\n",
+                     rp.wasSecret, bufLenC(pl), bufBytesC(pl) == (u8*)0 ? "null" : "kept", msg(rp.error));
+        return (i32)0;
+        }
+    if (mode.equals(String.withCString("sealsig")))
+        {
+        auto c = Calc.connect(name, nil);
+        SharedBuffer* b = SharedBuffer.withLength((u64)1);
+        auto r = c.sealWait(b, (u32)0);
+        Stdio.printf("sealsig: %s\n", msg(r.error));
+        return (i32)0;
+        }
+    if (mode.equals(String.withCString("lock")))
+        {
+        auto c = Calc.connect(name, nil);
+        secret: SharedBuffer* sb = SharedBuffer.withLength((u64)2097152);
+        auto r = c.holdWait(sb, (u32)0);
+        Stdio.printf("lock: held %lu (%s)\n", r.len, msg(r.error));
+        for (u32 i = (u32)0; i < (u32)20; i++)
+            Thread.sleepMs((u32)100);
+        auto r2 = c.releaseWait((u32)0);
+        Stdio.printf("lock: released %lu (%s)\n", r2.len, msg(r2.error));
         return (i32)0;
         }
     if (mode.equals(String.withCString("gonecount")))

@@ -25,6 +25,9 @@
 #   L14 SharedBuffer: a large buffer arrives whole and read-only, the sender's
 #       is empty after the send; a sender that kept a writable alias cannot
 #       change what the worker sees; a buffer in the reply
+#   L15 secret SharedBuffer: a secret buffer arrives in the worker's secret
+#       storage, read-only; the reply's is secret storage too, a copy is
+#       secret and writable; a plain buffer stays plain
 #
 # XC names the compiler (default bin/linux/xcc). XC_IPC_PREBUILT names a
 # directory holding worker and linux-client built elsewhere, for a host
@@ -86,11 +89,14 @@ expect() {  # expect <case> <expected> <actual>
     fi
 }
 
+ns="$work/client.ns"
 if [ -n "$PRE" ]; then
     cp "$PRE/worker" "$work/worker" && cp "$PRE/linux-client" "$work/client" || { echo "== ipc-linux: no programs in $PRE =="; exit 1; }
+    [ -f "$PRE/client.ns" ] && cp "$PRE/client.ns" "$ns" || ns=""
 else
     "$XC" -q -o "$work/worker" tests/ipc/worker.xc || { echo "== ipc-linux: worker does not build =="; exit 1; }
     "$XC" -q -o "$work/client" tests/ipc/linux-client.xc || { echo "== ipc-linux: client does not build =="; exit 1; }
+    "$XC" -q -D SEAL_PLAIN -o "$ns" tests/ipc/linux-client.xc || { echo "== ipc-linux: client.ns does not build =="; exit 1; }
 fi
 
 startworker
@@ -99,7 +105,7 @@ echo hello! (none)
 echo error: nothing to echo
 notes 2
 async add 42 (none)
-peer 1.3" "$(run 30 calls "$name")"
+peer 1.4" "$(run 30 calls "$name")"
 expect L2 "caller: the worker sees this process: yes, this user: yes (none)" "$(run 30 caller "$name")"
 h=$(sha256sum "$work/worker" | cut -d' ' -f1)
 expect L3 "hash: add 3 (none)" "$(run 30 hash "$name" "$h")"
@@ -136,6 +142,32 @@ startworker
 expect L14 "shm: sum right, 67108864 bytes, read-only in the worker: yes (none); sender's now 0 bytes
 shm: alias made; kept 1048576 bytes; after the sender wrote through it the worker sees 1 and 1
 shm: reply buffer 300000 bytes, ends 5 5, read-only yes (none)" "$(run 60 shm "$name")"
+l15="seal: worker's argument secret 1, read-only 1; reply secret 1, read-only 1 (none)
+seal: reply 4 bytes, plaintext ABC!
+seal: sender's now 0 bytes, bytes null
+seal: copy secret 1, writable 1
+seal: plain parameter stays plain: worker secret 0, sender's now 0 bytes, bytes null (none)"
+if [ -n "$ns" ]; then
+    l15="$l15
+sealsig: IPC: 'seal' has a different signature in the worker"
+    expect L15 "$l15" "$(run 60 seal "$name"; timeout 30 "$ns" sealsig "$name" 2>&1)"
+else
+    expect L15 "$l15" "$(run 60 seal "$name")"
+fi
+# the worker's copy of a held secret buffer is locked in memory, and let go
+"$work/client" lock "$name" > "$work/lock.out" 2>&1 &
+lpid=$!
+held=no
+for i in $(seq 1 100); do grep -q "lock: held" "$work/lock.out" && { held=yes; break; }; sleep 0.05; done
+vlck=$(awk '/^VmLck:/ {print $2}' /proc/$wpid/status 2>/dev/null || echo 0)
+wait "$lpid"
+vlck2=$vlck
+for i in $(seq 1 100); do vlck2=$(awk '/^VmLck:/ {print $2}' /proc/$wpid/status 2>/dev/null || echo 0); [ "${vlck2:-0}" -lt 100 ] && break; sleep 0.05; done
+if [ $held = yes ] && [ "${vlck:-0}" -ge 2048 ] && [ "${vlck2:-0}" -lt 100 ] && grep -q "lock: released 2097152 (none)" "$work/lock.out"; then
+    echo "L15 ok (worker's locked pages: ${vlck} kB while held, ${vlck2} kB after)"
+else
+    echo "L15 FAILED: worker's VmLck ${vlck:-?} kB while held, ${vlck2:-?} kB after; $(head -3 "$work/lock.out" 2>/dev/null)"; fail=1
+fi
 
 if command -v systemd-socket-activate > /dev/null 2>&1; then
     stopworker
@@ -161,7 +193,7 @@ echo hello! (none)
 echo error: nothing to echo
 notes 2
 async add 42 (none)
-peer 1.3" "$(run 60 calls "$name")"
+peer 1.4" "$(run 60 calls "$name")"
     expect L13 "status running" "$(run 30 status "$name")"
     expect L13 "crash: IPC: the worker exited or crashed during the call
 after: add 7 (none), new process yes" "$(run 60 restarted "$name")"

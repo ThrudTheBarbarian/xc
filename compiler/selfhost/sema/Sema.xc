@@ -12664,11 +12664,11 @@ class Sema
                     return;
                     }
                 // A Coder writes what its encode methods take in the clear;
-                // only encodeSecret keeps a secret secret (part 5). Any secret
-                // given to another, pointer or number, warns. As the
-                // reference.
+                // only encodeSecret and encodeSecretBuffer keep a secret
+                // secret (part 5). Any secret given to another, pointer or
+                // number, warns. As the reference.
                 if (n.kidCount() > (u32)0 && n.name() != 0 && n.name().hasPrefix(String.withCString("encode"))
-                    && !_isOp(n.name(), "encodeSecret"))
+                    && !_isOp(n.name(), "encodeSecret") && !_isOp(n.name(), "encodeSecretBuffer"))
                     {
                     String* rc = secClassOf(n.kid((u32)0).ty());
                     if (rc != 0 && _isOp(rc, "Coder"))

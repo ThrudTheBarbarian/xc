@@ -64,7 +64,7 @@ echo hello! (none)
 echo error: nothing to echo
 notes 2
 async add 42 (none)
-peer 1.3" "$(section W1 "$out")"
+peer 1.4" "$(section W1 "$out")"
     expect $L W2 "caller: the worker sees this process: yes (none)" "$(section W2 "$out")"
     expect $L W3 "hash: add 3 (none)" "$(section W3 "$out")"
     expect $L W3 "hash: add 0 (IPC: the worker fails the requirement: its executable's SHA-256 is $h, not 1111111111111111111111111111111111111111111111111111111111111111)" "$(section W3b "$out")"

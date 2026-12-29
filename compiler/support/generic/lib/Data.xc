@@ -629,11 +629,16 @@ class Data<Comparable, Hashable, Copying>
     }
 
 // A secret local whose static type has no _secretMark (Object*, a protocol,
-// a class without one) holding a Data or a String (#1605): the store calls
-// this, which finds which it is at run time, by checked casts, and moves its
-// bytes into secret storage. The classes with a hook are a closed set, so no
-// class needs a vtable slot for it; a class of a program's own declares its
-// sensitive fields `secret:` instead.
+// a class without one) holding a Data, a String or a SharedBuffer (#1605):
+// the store calls this, which finds which it is at run time, by checked
+// casts, and moves its bytes into secret storage (or locks its region). The
+// classes with a hook are a closed set, so no class needs a vtable slot for
+// it; a class of a program's own declares its sensitive fields `secret:`
+// instead. SharedBuffer registers itself here when it is first created
+// (Data.xc comes before it).
+typedef void xtSecretMarkFn_t(Object* o);
+xtSecretMarkFn_t^ _xtSecretMarkMore;
+
 void _xtSecretMarkObject(Object* o)
     {
     Data* d = (Data* ?)o;
@@ -644,5 +649,10 @@ void _xtSecretMarkObject(Object* o)
         }
     String* s = (String* ?)o;
     if (s != 0)
+        {
         String._secretMark(s);
+        return;
+        }
+    if (_xtSecretMarkMore != (xtSecretMarkFn_t^)0)
+        _xtSecretMarkMore(o);
     }

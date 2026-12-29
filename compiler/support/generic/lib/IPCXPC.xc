@@ -973,9 +973,11 @@ class IPCXPC
         return n;
         }
 
-    // The regions that came with `msg`, each a read-only snapshot taken
-    // before anything reads it (SharedBuffer._snapshot); 0 with the reason
-    // when one is not a region or there are too many.
+    // The regions that came with `msg`, each the mapping of the shared
+    // memory this process just made; it is resolved when the record that
+    // names it is decoded (SharedBuffer._resolveXpc: a read-only snapshot,
+    // or secret storage for a secret one); 0 with the reason when one is
+    // not a region or there are too many.
     static Array* _regions(pointer msg, IPCError** why)
         {
         Array* out = new Array();
@@ -1005,12 +1007,17 @@ class IPCXPC
                 }
             pointer at = (pointer)0;
             u64 size = xpc_shmem_map(v, (pointer)&at);
-            SharedBuffer* sb = SharedBuffer._snapshot((u8*)at, size);
-            if (sb._bytes == (u8*)0)
+            if (at == (pointer)0 && size != (u64)0)
                 {
                 *why = IPCError.withC(IPCError.decodeFailed(), "IPC: a shared region that could not be mapped");
                 return (Array*)0;
                 }
+            SharedBuffer* sb = new SharedBuffer();
+            sb._bytes = (u8*)at;
+            sb._size = size;
+            sb._length = size;
+            sb._readOnly = true;
+            sb._xpc = true;
             out.add((Object*)sb);
             }
         return out;

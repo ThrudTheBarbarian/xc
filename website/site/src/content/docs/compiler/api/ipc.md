@@ -150,7 +150,8 @@ v.digest(b, block void(String* d, Error* e) { ... });
     mapping of the memory then cannot change what the receiver checked.
     Taking the snapshot costs a few microseconds whatever the size. A page
     is copied only if the sender writes to it later, and then only that
-    page, in the receiver.
+    page, in the receiver. A secret buffer is copied straight into secret
+    storage instead (see [Secrets](#secrets)).
   - `copy()` always copies.
 - **Limits.** At most 64 buffers in one message. A buffer of length 0 arrives
   empty. On Linux, a message whose buffers cannot go (more than 64, or no
@@ -163,13 +164,15 @@ other platforms follow with their transports.
 
 ## Secrets
 
-A parameter or reply parameter declared `secret: Data*` carries a
+A parameter or reply parameter declared `secret: Data*` or `secret:
+SharedBuffer*` carries a
 [secret](/compiler/language/crypto/#secret-storage):
 
 ```c
 protocol Vault :version(1.0) :ipc
     {
     void open(secret: Data* sealed, block reply void(secret: Data* plain, Error* e));
+    void digest(secret: SharedBuffer* b, block reply void(secret: SharedBuffer* out, Error* e));
     }
 ```
 
@@ -185,9 +188,25 @@ protocol Vault :version(1.0) :ipc
   between processes on macOS, XPC keeps its own copy of the bytes, and
   sockets pass through kernel buffers. Neither can be wiped by the program.
   For a large secret, or one that must never sit in such a copy, use a
-  `SharedBuffer`; `secret: SharedBuffer` is to come.
-- **Only `Data*`.** `secret:` on any other type is refused where the protocol
-  is compiled. Put a secret number or string in a `Data` first.
+  `secret: SharedBuffer*`.
+- **A `SharedBuffer` for large secrets.** A `secret: SharedBuffer*` travels
+  beside the message in shared memory, so the operating system's copies of
+  the message never hold its bytes. The buffer arrives as secret storage,
+  read-only:
+  - In one process the region moves, as any `SharedBuffer` does.
+  - On Linux it is a sealed memfd; the receiver's mapping is locked in memory
+    and, when the sender could not seal the region it made (another writable
+    mapping was left), the sender sends a sealed copy instead, made in
+    secret storage. Nothing can write a sealed region, so there is nothing
+    to wipe: the kernel frees its pages when both sides have let it go.
+  - On macOS the receiver's copy is made straight into secret storage, and
+    the shared region is wiped through the receiver's own view before it is
+    unmapped.
+  - On Windows this follows with the Windows IPC transport.
+  See [Secret SharedBuffer](/compiler/language/crypto/#secret-sharedbuffer).
+- **Only `Data*` and `SharedBuffer*`.** `secret:` on any other type is
+  refused where the protocol is compiled. Put a secret number or string in a
+  `Data` first.
 
 ## A worker of its own on macOS
 

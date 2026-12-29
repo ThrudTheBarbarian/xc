@@ -141,7 +141,7 @@
                 if (![self ipcKind:pr[0]])
                     {
                     if ([pr[0] hasPrefix:@"secret:"])
-                        [self.diagnostics emitError:[NSString stringWithFormat:@"'%@': `secret:` on an :ipc reply parameter is for Data* (other secrets are not carried yet), not '%@'", name, pr[0]]
+                        [self.diagnostics emitError:[NSString stringWithFormat:@"'%@': `secret:` on an :ipc reply parameter is for Data* or SharedBuffer* (other secrets are not carried yet), not '%@'", name, pr[0]]
                                                  at:at.location];
                     else
                     [self.diagnostics emitError:[NSString stringWithFormat:@"'%@': a reply parameter of an :ipc method must be a scalar, bool, an enum or a class pointer, not '%@'", name, pr[0]]
@@ -157,7 +157,7 @@
         if (![self ipcKind:pr[0]])
             {
             if ([pr[0] hasPrefix:@"secret:"])
-                [self.diagnostics emitError:[NSString stringWithFormat:@"'%@': `secret:` on an :ipc parameter is for Data* (other secrets are not carried yet), not '%@'", name, pr[0]]
+                [self.diagnostics emitError:[NSString stringWithFormat:@"'%@': `secret:` on an :ipc parameter is for Data* or SharedBuffer* (other secrets are not carried yet), not '%@'", name, pr[0]]
                                          at:at.location];
             else
             [self.diagnostics emitError:[NSString stringWithFormat:@"'%@': a parameter of an :ipc method must be a scalar, bool, an enum or a class pointer, not '%@'", name, pr[0]]
@@ -178,9 +178,18 @@
     if (scal[t])
         return scal[t];
     // `secret: Data*` (#1605): written with encodeSecret, read with
-    // decodeSecret. Other secrets are not carried yet.
+    // decodeSecret. `secret: SharedBuffer*`: written with encodeSecretBuffer,
+    // read with decodeObjectOfClass; the record's "$secret" makes the
+    // receiver's buffer secret storage. Other secrets are not carried yet.
     if ([t hasPrefix:@"secret:"])
-        return [[t substringFromIndex:7] isEqualToString:@"Data*"] ? @"secret" : nil;
+        {
+        NSString* rest = [t substringFromIndex:7];
+        if ([rest isEqualToString:@"Data*"])
+            return @"secret";
+        if ([rest isEqualToString:@"SharedBuffer*"])
+            return @"secretBuffer";
+        return nil;
+        }
     NSString* k = self.declKinds[t];
     if ([k isEqualToString:@"enum"])
         return @"enum";
@@ -232,6 +241,8 @@
     NSMutableString* out = [NSMutableString string];
     if ([k isEqualToString:@"secret"])
         [out appendFormat:@"__c.encodeSecret(%@, \"%@\");", field, key];
+    else if ([k isEqualToString:@"secretBuffer"])
+        [out appendFormat:@"__c.encodeSecretBuffer(%@, \"%@\");", field, key];
     else if ([k isEqualToString:@"class"])
         {
         NSArray* cs = [XTParser ipcClasses:t];
@@ -252,6 +263,8 @@
     NSMutableString* out = [NSMutableString string];
     if ([k isEqualToString:@"secret"])
         [out appendFormat:@"%@ = __c.decodeSecret(\"%@\");", field, key];
+    else if ([k isEqualToString:@"secretBuffer"])
+        [out appendFormat:@"%@ = (SharedBuffer* ?)__c.decodeObjectOfClass(\"%@\", \"SharedBuffer\");", field, key];
     else if ([k isEqualToString:@"class"])
         {
         NSArray* cs = [XTParser ipcClasses:t];
@@ -275,7 +288,7 @@
 - (NSString*)ipcZero:(NSString*)t
     {
     NSString* k = [self ipcKind:t];
-    if ([k isEqualToString:@"class"] || [k isEqualToString:@"secret"]) return @"nil";
+    if ([k isEqualToString:@"class"] || [k isEqualToString:@"secret"] || [k isEqualToString:@"secretBuffer"]) return @"nil";
     if ([k isEqualToString:@"Bool"]) return @"false";
     return [NSString stringWithFormat:@"(%@)0", t];
     }

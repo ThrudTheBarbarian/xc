@@ -772,10 +772,10 @@ static BOOL XTSecIsFormatterName(NSString* n)
             return;
             }
         // A Coder writes what its encode methods take in the clear; only
-        // encodeSecret keeps a secret secret (part 5). Any secret given to
-        // another, pointer or number, warns.
+        // encodeSecret and encodeSecretBuffer keep a secret secret (part 5).
+        // Any secret given to another, pointer or number, warns.
         if ([XTSecClassOf(c.receiver.resolvedType) isEqualToString:@"Coder"] && [c.methodName hasPrefix:@"encode"] &&
-            ![c.methodName isEqualToString:@"encodeSecret"])
+            ![c.methodName isEqualToString:@"encodeSecret"] && ![c.methodName isEqualToString:@"encodeSecretBuffer"])
             {
             for (XTASTNode* a in c.arguments)
                 if ([self isSecret:a])

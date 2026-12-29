@@ -87,7 +87,9 @@ i32 madvise(pointer addr, u64 len, i32 advice);
 #endif
 
 #define XT_SEC_BLOCKS 512
-#define XT_SEC_PAGES 1024
+// 32768 pages of 4 KB: 128 MB of locked pages can be tracked at once (secret
+// arrays and secret SharedBuffer regions share the table).
+#define XT_SEC_PAGES 32768
 i32 gXtSecLock;                         // a spinlock over the tables
 u32 gXtSecLive;                         // blocks recorded now
 pointer gXtSecBlk[XT_SEC_BLOCKS];       // a secret block's payload, or 0
@@ -192,6 +194,33 @@ void _xtSecUnlockPage(u64 pg, u64 size)
 #endif
 }
 
+// Whether p is a recorded secret block right now. A program that shares the
+// runtime with libRuntime (#1695) may grow or check a secret array in the
+// other copy's code: there each copy's wipe functions have their own address,
+// so the dealloc slot alone cannot name it. The block table is a global of
+// the shared runtime, and both copies record there.
+bool _xtSecIsRegistered(pointer p)
+{
+    if (p == (pointer)0 || gXtSecLive == (u32)0)
+        return false;
+    _xtSecTake();
+    u32 h = (u32)(((u64)p >> (u64)4) % (u64)XT_SEC_BLOCKS);
+    bool found = false;
+    for (u32 i = (u32)0; i < (u32)XT_SEC_BLOCKS; i = i + (u32)1)
+    {
+        u32 k = (h + i) % (u32)XT_SEC_BLOCKS;
+        if (gXtSecBlk[k] == p)
+        {
+            found = true;
+            break;
+        }
+        if (gXtSecBlk[k] == (pointer)0)
+            break;
+    }
+    _xtSecGive();
+    return found;
+}
+
 // A secret block just allocated: record it and lock its pages.
 void _xtSecRegister(pointer p, u64 len)
 {
@@ -257,6 +286,41 @@ void _xtSecRelease(pointer p)
         if (gXtSecBlk[k] == (pointer)0)
             break;
     }
+    _xtSecGive();
+}
+
+// A region outside the heap's allocator blocks (a secret SharedBuffer's
+// mapping, #1605): its pages counted like a secret array's, locked and left
+// out of core dumps on the first, unlocked on the last. The caller wipes
+// and unmaps the region itself.
+void _xtSecLockRange(pointer p, u64 len)
+{
+    if (p == (pointer)0 || len == (u64)0)
+        return;
+    u64 size = _xtSecPage();
+    u64 first = (u64)p & ~(size - (u64)1);
+    u64 last = ((u64)p + len - (u64)1) & ~(size - (u64)1);
+    bool refused = false;
+    _xtSecTake();
+    for (u64 pg = first; pg <= last; pg = pg + size)
+        if (_xtSecPageCount(pg, (i32)1) && !_xtSecLockPage(pg, size))
+            refused = true;
+    _xtSecGive();
+    if (refused)
+        _xtSecRefused();
+}
+
+void _xtSecUnlockRange(pointer p, u64 len)
+{
+    if (p == (pointer)0 || len == (u64)0)
+        return;
+    u64 size = _xtSecPage();
+    u64 first = (u64)p & ~(size - (u64)1);
+    u64 last = ((u64)p + len - (u64)1) & ~(size - (u64)1);
+    _xtSecTake();
+    for (u64 pg = first; pg <= last; pg = pg + size)
+        if (_xtSecPageCount(pg, (i32)-1))
+            _xtSecUnlockPage(pg, size);
     _xtSecGive();
 }
 #endif
@@ -384,10 +448,39 @@ class Memory
         if (p == (pointer)0)
             return false;
         pointer d = _xtc_dealloc_get(p);
-        return d == (pointer)&_xtSecretWipe1 || d == (pointer)&_xtSecretWipe2 || d == (pointer)&_xtSecretWipe4
-            || d == (pointer)&_xtSecretWipe8 || d == (pointer)&_xtSecretWipe16;
+        if (d == (pointer)0)
+            return false;
+        if (d == (pointer)&_xtSecretWipe1 || d == (pointer)&_xtSecretWipe2 || d == (pointer)&_xtSecretWipe4
+            || d == (pointer)&_xtSecretWipe8 || d == (pointer)&_xtSecretWipe16)
+            return true;
+#if ARCH_arm64 || ARCH_x86_64
+        // The same array may have been made by the runtime's copy of this
+        // code (a program that shares libRuntime): its wipe has another
+        // address, and the shared block table names it.
+        return _xtSecIsRegistered(p);
+#else
+        return false;
+#endif
     }
 #endif
+
+    // Keeps a region of pages locked in memory and, on Linux and Android,
+    // out of core dumps (a secret SharedBuffer, #1605). A page shared with a
+    // secret array or another region stays locked until the last one lets it
+    // go. A refusal is reported once, as for secret arrays.
+    static void lockSecret(pointer p, u64 n)
+    {
+#if ARCH_arm64 || ARCH_x86_64
+        _xtSecLockRange(p, n);
+#endif
+    }
+
+    static void unlockSecret(pointer p, u64 n)
+    {
+#if ARCH_arm64 || ARCH_x86_64
+        _xtSecUnlockRange(p, n);
+#endif
+    }
 
     static bool equal(pointer a, pointer b, u64 n) : constantTime
     {
