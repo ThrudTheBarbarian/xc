@@ -7,6 +7,9 @@
 #   A2  the in-process fixtures run as APKs: built with --emit-apk,
 #       installed, launched, and their output (logcat tag xcapp) diffed
 #       against the expected files
+#   B   a worker APK (--ipc-service) and a client APK (--ipc-peer) talk over
+#       Binder: calls, a remote error, one-way notes, SharedBuffers (plain
+#       and secret), and the worker exiting mid-call followed by a reconnect
 #
 # Skips the run cleanly when ANDROID_HOME (or ~/Library/Android/sdk) has no
 # adb, or adb sees no device.
@@ -42,6 +45,21 @@ if ! "$ADB" get-state > /dev/null 2>&1; then
     exit $fail
 fi
 
+run_apk() {
+    pkg=$1
+    out=$2
+    "$ADB" logcat -c
+    "$ADB" shell am start -S --activity-clear-task -n "$pkg/android.app.NativeActivity" > /dev/null 2>&1
+    for i in $(seq 1 120); do
+        "$ADB" logcat -d -s xcapp | grep -q "=== xc finished ===" && break
+        sleep 0.5
+    done
+    "$ADB" logcat -d -s xcapp | sed 's/^.*xcapp *: //' | awk '
+        /^=== xc start ===$/ { on = 1; next }
+        /^=== xc finished ===$/ { on = 0 }
+        on { print }' > "$out"
+}
+
 run_fixture() {
     b=$1
     src="tests/fixtures/$b.xc"
@@ -57,16 +75,7 @@ run_fixture() {
         echo "FAIL $b: adb install: $(tail -1 "$work/$b.install")"
         return 1
     fi
-    "$ADB" logcat -c
-    "$ADB" shell am start -S --activity-clear-task -n "$pkg/android.app.NativeActivity" > /dev/null 2>&1
-    for i in $(seq 1 60); do
-        "$ADB" logcat -d -s xcapp | grep -q "=== xc finished ===" && break
-        sleep 0.5
-    done
-    "$ADB" logcat -d -s xcapp | sed 's/^.*xcapp *: //' | awk '
-        /^=== xc start ===$/ { on = 1; next }
-        /^=== xc finished ===$/ { on = 0 }
-        on { print }' > "$work/$b.out"
+    run_apk "$pkg" "$work/$b.out"
     "$ADB" uninstall "$pkg" > /dev/null 2>&1
     if cmp -s "$work/$b.out" "$exp"; then
         echo "PASS $b"
@@ -80,6 +89,40 @@ run_fixture() {
 for b in ipc_inprocess ipc_events ipc_sharedbuffer ipc_secret ipc_secret_hash ipc_secret_sharedbuffer; do
     run_fixture "$b" || fail=1
 done
+
+# B: a worker APK serves over Binder and a client APK binds to it.
+bw=org.compile_xc.ipcworker
+bc=org.compile_xc.ipcclient
+"$ADB" uninstall "$bw" > /dev/null 2>&1
+"$ADB" uninstall "$bc" > /dev/null 2>&1
+if ! "$XC" -q -A android --emit-apk -H . -o "$work/worker.apk" \
+        --bundle-id "$bw" --ipc-service "$bw" tests/ipc/android_worker.xc \
+        2> "$work/worker.build"; then
+    echo "FAIL binder: worker --emit-apk: $(sed 's/\x1b\[[0-9;]*m//g' "$work/worker.build" | grep -m1 'error' | cut -c1-160)"
+    fail=1
+elif ! "$XC" -q -A android --emit-apk -H . -o "$work/client.apk" \
+        --bundle-id "$bc" --ipc-peer "$bw" tests/ipc/android_client.xc \
+        2> "$work/client.build"; then
+    echo "FAIL binder: client --emit-apk: $(sed 's/\x1b\[[0-9;]*m//g' "$work/client.build" | grep -m1 'error' | cut -c1-160)"
+    fail=1
+elif ! "$ADB" install "$work/worker.apk" > "$work/worker.install" 2>&1; then
+    echo "FAIL binder: worker install: $(tail -1 "$work/worker.install")"
+    fail=1
+elif ! "$ADB" install "$work/client.apk" > "$work/client.install" 2>&1; then
+    echo "FAIL binder: client install: $(tail -1 "$work/client.install")"
+    fail=1
+else
+    run_apk "$bc" "$work/binder.out"
+    if cmp -s "$work/binder.out" tests/ipc/android_binder.expected; then
+        echo "PASS binder"
+    else
+        echo "FAIL binder: output differs"
+        diff -u tests/ipc/android_binder.expected "$work/binder.out" | head -20
+        fail=1
+    fi
+fi
+"$ADB" uninstall "$bw" > /dev/null 2>&1
+"$ADB" uninstall "$bc" > /dev/null 2>&1
 
 echo "--- ipc-android: $([ $fail = 0 ] && echo pass || echo FAIL) ---"
 exit $fail

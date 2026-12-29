@@ -1,0 +1,14 @@
+client: start
+add: 5 (none)
+echo: hi! (none)
+empty: (nil) nothing to echo
+notes: 9 (none)
+digest: 10 4 ro=1 (none)
+make: 3 7 ro=1 (none)
+seal: worker secret=1 ro=1; reply secret=1 ro=1 (none)
+seal: reply 4 plain ABC!
+sealed after send: length 0 bytes null
+plainbuf: secret=0 (none)
+crash: an error (interrupted)
+again: 15 (none)
+client: done

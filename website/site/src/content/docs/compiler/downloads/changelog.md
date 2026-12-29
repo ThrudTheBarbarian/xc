@@ -177,6 +177,16 @@ Everything since 1.1.
   `notInstalled`, since there is nothing to install on iOS; an
   app-extension transport comes later. `SharedBuffer` on iOS uses `mmap`,
   not Mach memory calls. See [IPC](/compiler/api/ipc/).
+- **`IPC` on Android over Binder** (#1792). A worker is another app's bound
+  `<service>`: an APK built with `--ipc-service <package>` (its own package)
+  carries a signature-protected `org.compile_xc.XcIPCService` and the fixed
+  bootstrap classes, and runs the program's `main` in the service process;
+  an APK built with `--ipc-peer <worker-package>` binds to it. Calls cross as
+  Binder transactions, a `SharedBuffer` as an `ASharedMemory` region whose
+  descriptor travels with the message, and a `secret: SharedBuffer*` as a
+  read-only region locked in the receiver. The default requirement on both
+  sides is the same signing certificate. `--min-sdk` defaults to 29 with the
+  IPC options. See [IPC](/compiler/api/ipc/#a-worker-of-its-own-on-android).
 - **Secret storage: `secret:` values are wiped, locked and kept out of core
   dumps** (#1605). A local, parameter, field or global declared `secret:` is
   wiped when its scope ends, and its function's stack frame is cleared before

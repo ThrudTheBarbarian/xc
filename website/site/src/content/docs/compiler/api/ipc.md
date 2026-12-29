@@ -24,9 +24,12 @@ side's identity checked from what the kernel says about the other. On
 Windows a worker is its own program
 [over a named pipe](#a-worker-of-its-own-on-windows), each side's identity
 checked from the other's process, and installed so that its first client
-starts it. On iOS a worker is the same code linked into the program: it
-serves in the process, over the same API, through the whole encode, decode
-and dispatch path; the app-extension transport comes later. On the web
+starts it. On Android a worker is another app's bound `<service>`, reached
+over Binder: an APK built with `--ipc-service` serves, and one built with
+`--ipc-peer` binds to it, with each side's signing certificate checked. On
+iOS a worker is the same code linked into the program: it serves in the
+process, over the same API, through the whole encode, decode and dispatch
+path; the app-extension transport comes later. On the web
 (wasm32) a worker can be its own program too, a Web Worker started by the
 page with the first call and reached through the page's broker, with each
 side's identity checked from its origin and its script's SHA-256. A
@@ -154,16 +157,21 @@ v.digest(b, block void(String* d, Error* e) { ... });
     is copied only if the sender writes to it later, and then only that
     page, in the receiver. A secret buffer is copied straight into secret
     storage instead (see [Secrets](#secrets)).
+  - Between processes on Android, the region is an `ASharedMemory` object
+    and its descriptor goes with the message. Sending protects it read-only;
+    a region the sender still has another mapping of is copied first. The
+    receiver maps it read-only and refuses a descriptor it could write.
   - `copy()` always copies.
 - **Limits.** At most 64 buffers in one message. A buffer of length 0 arrives
-  empty. On Linux, a message whose buffers cannot go (more than 64, or no
-  memfd to put one in) fails with `tooLarge`, and nothing is sent.
+  empty. On Linux and Android, a message whose buffers cannot go (more than
+  64, or no memfd or shared-memory region to put one in) fails with
+  `tooLarge`, and nothing is sent.
 - **Only in IPC.** A SharedBuffer travels only in an IPC message: archived
   with [`Coder`](/compiler/api/coder/) on its own, it does not decode.
 
 In one process this works on every platform with threads, iOS included;
-between processes it is on macOS, Linux and Windows, and the other platforms
-follow with their transports.
+between processes it is on macOS, Linux, Windows and Android, and the other
+platforms follow with their transports.
 
 ## Secrets
 
@@ -211,6 +219,10 @@ protocol Vault :version(1.0) :ipc
     locked while it is written, and the sender's own buffer is wiped after.
     Nothing can write the section, so there is nothing to wipe: the system
     frees its pages when both sides have let it go.
+  - On Android it is an `ASharedMemory` region protected read-only, and the
+    receiver locks the mapping it reads. Nothing can write the protected
+    region, so there is nothing to wipe: it is freed when the last side lets
+    it go.
   See [Secret SharedBuffer](/compiler/language/crypto/#secret-sharedbuffer).
 - **Only `Data*` and `SharedBuffer*`.** `secret:` on any other type is
   refused where the protocol is compiled. Put a secret number or string in a
@@ -550,6 +562,79 @@ peer with the reason, never ignored. A client a worker refuses gets
 `authenticationFailed` ("the worker refused this program"), and the worker
 writes why on its error stream.
 
+## A worker of its own on Android
+
+On Android a worker is another APK's bound `<service>`, and calls cross
+between the apps over Binder. The worker program serves its protocol as
+elsewhere; build its APK with `--ipc-service <package>`, naming its own
+package (which must equal `--bundle-id`):
+
+```sh
+xcc -A android --emit-apk --bundle-id org.example.vault \
+    --ipc-service org.example.vault -o vault.apk vaultworker.xc
+```
+
+The manifest declares a signature-protected permission
+`<package>.XC_IPC` and an exported `org.compile_xc.XcIPCService` that requires
+it. A fixed set of Java classes rides in the APK (`classes.dex`, or
+`classes2.dex` beside a `--with-dex` one): when a client binds, the service
+loads the app's library and runs the program's `main` in the service process,
+where `Vault.serve` makes the Binder the service hands back.
+
+A client APK is built with `--ipc-peer <worker-package>`:
+
+```sh
+xcc -A android --emit-apk --bundle-id org.example.client \
+    --ipc-peer org.example.vault -o client.apk client.xc
+```
+
+Its manifest asks for `<worker-package>.XC_IPC` and declares `<queries>` for
+the worker package. It connects with the worker's package as the name:
+
+```c
+auto v = Vault.connect(String.withCString("org.example.vault"), nil);
+```
+
+- Both sides use the Binder NDK (`libbinder_ndk.so`, API 29). The two
+  `--ipc-*` options set the APK's `minSdkVersion` to 29 and refuse a lower
+  `--min-sdk`; `--min-sdk` sets another value. The client is normally
+  started as its activity; the worker's service starts on the first bind.
+- Each message is one Binder transaction: the parcel holds the encoded call
+  and any `SharedBuffer` descriptors. A call with a reply waits for its
+  transaction; a call without one is sent one-way.
+- The service's signature permission lets only an app signed with the
+  worker's certificate bind. Each side also checks the other's signing
+  certificate; the default requirement (`nil`) on both sides is the same
+  signing certificate. `none()`, `sameUser()`, `signingCertificate(sha256)`,
+  `and` and `or` are available; any other requirement refuses the peer with
+  the reason (the client gets `authenticationFailed`).
+- A worker that exits or crashes during a call fails that call with
+  `interrupted`; the next call binds again, and starts the service again if
+  the system has not.
+- `IPC.install` and `IPC.uninstall` throw `notInstalled`: the worker is
+  installed as its APK. `IPC.status(name)` is `running` for a name this
+  process serves and `notInstalled` otherwise.
+
+### Identity on Android
+
+The signature permission on the service is the system's check on who may
+bind; the connection adds the program's own requirements on top.
+
+| Requirement | Met when |
+|---|---|
+| `sameUser()` | the peer runs as this app's Android user |
+| `signingCertificate(sha256)` | the SHA-256 of the peer's signing certificate (per package, or per calling UID at the worker) is these 64 hex digits |
+| `none()`, `and`, `or` | as everywhere |
+
+| Side | Default (`nil`) |
+|---|---|
+| the client, of the worker | the worker's package has this client's signing certificate |
+| the worker, of its clients | the calling UID has this worker's signing certificate |
+
+A requirement Android cannot check, such as `team` or `cdhash`, refuses the
+peer with the reason, never ignored. A client the worker refuses gets
+`authenticationFailed` ("the worker refused this program").
+
 ## A worker on the web
 
 On wasm32 the worker runs as its own program too, a Web Worker started by
@@ -699,9 +784,9 @@ What one side requires of the other: `none()`, `sameUser()`, `team(id)`,
 `executableHash(sha256)`, `interactiveUsers()`, `administrators()`,
 `publisher(keyId)`, `sameOrigin()`, combined with
 `and` and `or`. `nil` means the platform's default ([macOS](#identity),
-[Linux](#identity-on-linux), [the web](#identity-on-the-web)). The
-transports between processes check them; in one process both sides are the
-same program.
+[Linux](#identity-on-linux), [Android](#identity-on-android),
+[the web](#identity-on-the-web), Windows). The transports between processes
+check them; in one process both sides are the same program.
 
 `cdhash(hex)` is macOS's: exactly the code whose code directory hash is the 40
 hex digits `codesign -dvvv` prints after `CDHash=`. `publisher(keyId)` takes
@@ -715,7 +800,9 @@ static void uninstall(String* name) throws
 ```
 Install a worker, or remove it (macOS, Linux, Windows and
 [the web](#a-worker-on-the-web); on iOS there is nothing to install, an iOS
-program serves in its own process; elsewhere they throw `notInstalled`).
+program serves in its own process; on Android the worker is its APK's
+`<service>`, so installing one throws `notInstalled`; elsewhere they throw
+`notInstalled`).
 `IPCService.make(name, executable)` takes an absolute path to a signed
 executable (xcc signs what it links); in an app that carries the service's
 plist, the plist names the worker instead; on the web, the worker script's
@@ -746,9 +833,9 @@ On Linux, `running` and `installed` come from systemd's
 [user service](#a-worker-of-its-own-on-linux), and on Windows from the
 [record and the pipe](#a-worker-of-its-own-on-windows); on the web, from the worker the page's broker
 started and the record `IPC.install` made
-([the web](#a-worker-on-the-web)). On iOS, and elsewhere than macOS, Linux,
-Windows and the web, only a name served in this process is `running`;
-everything else is
+([the web](#a-worker-on-the-web)). On iOS and Android, and elsewhere than
+macOS, Linux, Windows and the web, only a name served in this process is
+`running`; everything else is
 `notInstalled`. `openApprovalSettings()` returns false except on macOS.
 
 ### SharedBuffer

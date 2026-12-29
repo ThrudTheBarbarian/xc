@@ -185,8 +185,9 @@ alive:
 - Across processes on macOS a secret buffer is copied straight into secret
   storage on arrival, and the shared region is wiped through the receiver's
   own view before it is unmapped. Across processes on Linux and Windows the
-  receiver locks the sealed region in place. On iOS the buffer stays in one
-  process and moves with its lock.
+  receiver locks the sealed region in place. On Android it is an `ASharedMemory`
+  region protected read-only, and the receiver locks the mapping it reads. On
+  iOS the buffer stays in one process and moves with its lock.
 - A `SharedBuffer` stored into a `secret:` variable typed `Object*` is found
   at run time, as `Data` and `String` are.
 
@@ -233,8 +234,8 @@ SharedBuffer*` arrives as a secret `SharedBuffer`, in shared memory beside
 the message (see [Secret SharedBuffer](#secret-sharedbuffer)). The message
 carrying either is secret storage in both processes. The copies the
 operating system makes of a message on the way (XPC's, the kernel's socket
-buffers) cannot be wiped; a secret `SharedBuffer`'s bytes are not in those
-copies.
+buffers, Binder's transaction buffer) cannot be wiped; a secret
+`SharedBuffer`'s bytes are not in those copies.
 
 ### Secrets are never formatted
 
