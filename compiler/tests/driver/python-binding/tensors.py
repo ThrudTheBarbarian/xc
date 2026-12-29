@@ -67,6 +67,8 @@ try:
     print("device: no error")
 except ValueError as e:
     print("device:", e)
+# CUDA managed memory, which the CPU addresses: taken as the CPU's.
+print("managed", pylib.total(Arr([1, 2, 3, 4], [2, 2], device=13)))
 try:
     pylib.total([1, 2, 3])
     print("list: no error")

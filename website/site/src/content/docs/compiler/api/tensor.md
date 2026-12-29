@@ -213,8 +213,11 @@ it takes over: no copy. The tensor's own deleter runs when the last view of
 its memory goes. View it as a `tensor<T, R>` with
 [`as<T, R>()`](#ast-r).
 
-Throws a [`TensorError`](#tensorerror), after running the deleter, for a
-tensor that is not in the CPU's memory, whose element type no `tensor<T, R>`
+The memory is the CPU's, or a device's that the CPU addresses: pinned host
+memory (`kDLCUDAHost`, `kDLROCMHost`) and CUDA managed memory
+(`kDLCUDAManaged`), taken as the CPU's. Throws a
+[`TensorError`](#tensorerror), after running the deleter, for a tensor in
+memory the CPU cannot address, whose element type no `tensor<T, R>`
 has (DLPack's integers, floats, bfloat16 and bool of one lane are taken), whose
 rank is not 1 to 8, which has a negative stride, or which starts part way
 into an element.

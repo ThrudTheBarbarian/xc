@@ -1370,9 +1370,11 @@ class Tensor
     // and deleter, 64 bytes on these targets.
 
     // A Tensor viewing the memory of a DLManagedTensor this takes over: no
-    // copy. The producer's deleter runs when the last view of it goes, or
-    // now, when the tensor is refused: not on the CPU, an element type no
-    // tensor<T, R> has, a rank outside 1 to 8, or a negative stride.
+    // copy. The CPU's memory, or a device's the CPU can address: pinned host
+    // memory (kDLCUDAHost, kDLROCMHost) and CUDA managed memory. The
+    // producer's deleter runs when the last view of it goes, or now, when
+    // the tensor is refused: memory the CPU cannot address, an element type
+    // no tensor<T, R> has, a rank outside 1 to 8, or a negative stride.
     static Tensor* fromDLPack(pointer managed) throws
         {
         u8* m = (u8*)managed;
@@ -1387,8 +1389,8 @@ class Tensor
         i64* strides = *(i64**)(pointer)(m + 32);
         u64 boff = *(u64*)(pointer)(m + 40);
         u32 c = _tensor_dlpack_dtype(code, bits);
-        if (dev != (i32)1 && dev != (i32)3)
-            why = String.withFormat("a DLPack tensor on device type %d: only the CPU's memory is taken", dev);
+        if (dev != (i32)1 && dev != (i32)3 && dev != (i32)11 && dev != (i32)13)
+            why = String.withFormat("a DLPack tensor on device type %d, whose memory the CPU cannot address", dev);
         else if (lanes != (u32)1 || c == _TENSOR_NONE)
             why = String.withFormat("a DLPack tensor of element code %u, %u bits, %u lanes, which no tensor<T, R> has", code, bits, lanes);
         else if (ndim < (i32)1 || ndim > (i32)8)
