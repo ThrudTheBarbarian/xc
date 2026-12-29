@@ -44,6 +44,15 @@ Everything since 1.1.
   million doubles take about as long as before on 16 threads, and less on
   one, where the tree's independent adds overlap. GPU runs, and runs split
   into tiles across devices, still combine in their own order.
+- **A tensor temporary read only by a later statement is computed in that
+  statement's loop and never made**, when optimising. In
+  `s = 1.0 / (1.0 + Math.exp(-x)); dx += dy * s * (1.0 + x * (1.0 - s));`,
+  the two statements now run as one pass over the elements, with `exp`
+  computed once for each. The conditions are on the
+  [tensors page](/compiler/language/tensors/#one-pass-for-each-expression);
+  under the default accuracy goal no result changes. A name a tensor
+  expression reads twice is passed once, and `XC_PAR_REPORT` names a tensor
+  expression's blocks by file and line (`tensor step.xc:12 (contiguous)`).
 - **A large program with `par` blocks compiles in minutes, not hours**
   (#1988). Preparing each `par` block looked up every function its code calls
   by scanning all the functions of the program, once per call. A program of

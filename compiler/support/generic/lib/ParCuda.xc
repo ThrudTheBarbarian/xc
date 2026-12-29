@@ -1778,7 +1778,7 @@ class ParCuda
         // be queued, so the drain unparks them and says the run failed.
         ParDevice.deferAdd(e);
         if (ParDevice.reporting())
-            Log.info("par: %s: committed, not waited for (#1322)", proto.parName());
+            Log.info("par: %s: committed, not waited for (#1322)", ParDevice.shown(proto.parName()));
         return true;
         }
 

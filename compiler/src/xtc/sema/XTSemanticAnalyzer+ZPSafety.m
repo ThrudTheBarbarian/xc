@@ -3,6 +3,7 @@
 \****************************************************************************/
 #import "XTSemanticAnalyzer+Private.h"
 #import "XTSemanticAnalyzer+Overload.h"
+#import "XTSemanticAnalyzer+TensorExpr.h"
 
 /****************************************************************************\
 |* f4 (step F4): an element is half a byte, two to a byte, so it has no
@@ -1023,8 +1024,9 @@ static void XTCheckF4Unary(XTDiagnosticEngine* diags, XTUnaryExprNode* node)
     // Don't push scope for synthetic declaration-list blocks (e.g. "Block a, b;")
     if (!node.isDeclList)
         [self pushScope];
-    for (XTASTNode* stmt in node.statements)
-        [self analyzeNode:stmt];
+    // Each statement, a tensor temporary fused into its reader on the way
+    // (XTSemanticAnalyzer+TensorExpr.m).
+    [self tensorAnalyzeBlock:node];
     if (!node.isDeclList)
         [self popScope];
     }

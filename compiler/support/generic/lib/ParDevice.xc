@@ -55,6 +55,10 @@ i64 time(pointer t);
 // memcpy and memset: the C library's, or on wasm32 (which has none) a byte at
 // a time; one file declares them for the runtime and for programs (#1526).
 #import "CMem.xc"
+#if !ARCH_wasm32
+// The tensor expression each thread's kernel computes (siteSet).
+#import "ThreadLocal.xc"
+#endif
 // The par runtime's own classes it takes (ParChunk, ParHead). In a program
 // Par.xc imports this file through its device runtimes, before declaring
 // them, and this import is then a no-op: the unit has them already. Read on
@@ -115,6 +119,14 @@ i64 gParGpuUs[256];
 i64 gParCpuUs[256];
 u32 gParGpuRuns[256];    // runs so far on each device: the first is a warm-up
 u32 gParCpuRuns[256];
+// The names the report gives a tensor expression's blocks (ParDevice.shown):
+// a block's last site, and each site and block name with the text made of
+// the two.
+u8* gParSlotSite[256];   // a block's last site, for a report from another thread (a GPU's completion)
+u8* gParShownSite[32];
+u8* gParShownName[32];
+String* gParShownText[32];
+u32 gParShown;
 u32 gParBlocks;
 i32 gParAll;            // Par.device("par", …): every block without its own
 // The kept choices (see the top): the user's setting per block (0 unread, 1
@@ -1037,7 +1049,7 @@ class ParDevice
             st = til < one ? (i64)10 : (i64)9;
             a.set((u32)0, (Object*)Number.withI64(st));
             if (reporting())
-                Log.info("par: %s: auto keeps %s (a run %ld us in one shot, %ld us in tiles)", proto.parName(),
+                Log.info("par: %s: auto keeps %s (a run %ld us in one shot, %ld us in tiles)", ParDevice.shown(proto.parName()),
                          til < one ? "tiles" : "one shot", one, til);
             }
         else if (st < (i64)9)
@@ -1118,6 +1130,17 @@ class ParDevice
     // alone when src is null (setDevice), else of the block that name and
     // source make. A block's record starts with the device set for its name.
     static u32 slotFor(u8* name, u8* src)
+        {
+        u32 i = ParDevice._slotFor(name, src);
+        // The tensor expression this thread's kernel computes, for the
+        // report's name of the block (shown).
+        u8* site = ParDevice.siteHere();
+        if (site != (u8*)0)
+            gParSlotSite[i] = site;
+        return i;
+        }
+
+    static u32 _slotFor(u8* name, u8* src)
         {
         for (u32 i = (u32)0; i < gParBlocks; i = i + (u32)1)
             if (gParBlockSrc[i] == src && (gParBlock[i] == name || parSameName(gParBlock[i], name)))
@@ -1335,6 +1358,69 @@ class ParDevice
         if (_report == (i32)0)
             _report = Platform.env(String.withCString("XC_PAR_REPORT")).byteLength() > (u32)0 ? (i32)1 : (i32)2;
         return _report == (i32)1;
+        }
+
+    // The tensor expression whose kernel this thread runs, `file:line`
+    // (xc_par_site), kept only while the report is on.
+#if ARCH_wasm32
+    static u8* _siteOne;     // one thread
+#else
+    static ThreadLocal* _site;
+#endif
+    static void siteSet(u8* site)
+        {
+        if (!ParDevice.reporting())
+            return;
+#if ARCH_wasm32
+        _siteOne = site;
+#else
+        if (_site == (ThreadLocal*)0)
+            _site = new ThreadLocal();
+        _site.set((pointer)site);
+#endif
+        }
+
+    // This thread's site, or null.
+    static u8* siteHere(void)
+        {
+#if ARCH_wasm32
+        return _siteOne;
+#else
+        return _site != (ThreadLocal*)0 ? (u8*)_site.get() : (u8*)0;
+#endif
+        }
+
+    // A block's name as the report gives it: a tensor expression's block
+    // (`tensor_contiguous`, `tensor_strided`) as `tensor <file>:<line>
+    // (contiguous)`, the expression this thread's kernel computes; any other
+    // as it is.
+    static u8* shown(u8* name)
+        {
+        if (name == (u8*)0)
+            return name;
+        // This thread's, else the block's last (reported from another
+        // thread, as a GPU's completion is).
+        u8* site = ParDevice.siteHere();
+        for (u32 i = (u32)0; site == (u8*)0 && i < gParBlocks; i = i + (u32)1)
+            if (gParBlock[i] == name)
+                site = gParSlotSite[i];
+        if (site == (u8*)0)
+            return name;
+        u8* pre = (u8*)"tensor_";
+        for (u32 k = (u32)0; k < (u32)7; k = k + (u32)1)
+            if (name[k] != pre[k])
+                return name;
+        for (u32 i = (u32)0; i < gParShown; i = i + (u32)1)
+            if (gParShownSite[i] == site && gParShownName[i] == name)
+                return gParShownText[i].cString();
+        if (gParShown >= (u32)32)
+            return name;
+        String* t = String.withFormat("tensor %s (%s)", site, name + 7);
+        gParShownSite[gParShown] = site;
+        gParShownName[gParShown] = name;
+        gParShownText[gParShown] = t;
+        gParShown = gParShown + (u32)1;
+        return t.cString();
         }
 
     // XC_PAR_REPORT=2: the tile queue's timeline as well — each tile's
@@ -1831,7 +1917,7 @@ class ParDevice
             _hw = store().get(String.withCString("par.hw.last"));
             _hwProv = true;
             if (reporting())
-                Log.info("par: %s: its choice at this size is the CPU; the GPU is not opened", gParBlock[slotOf(proto)]);
+                Log.info("par: %s: its choice at this size is the CPU; the GPU is not opened", ParDevice.shown(gParBlock[slotOf(proto)]));
             }
         return true;
         }
@@ -2130,7 +2216,7 @@ class ParDevice
             gParDefNow[k] = next;
             saveDefer(i, api, gParDefLastBand[i], proto);
             if (fresh && reporting())
-                Log.info("par: %s: defer choice: times %s runs next (%s took %ld us of the host's time)", gParBlock[i],
+                Log.info("par: %s: defer choice: times %s runs next (%s took %ld us of the host's time)", ParDevice.shown(gParBlock[i]),
                          next == (u32)2 ? "deferred" : "waiting", deferred ? "deferred" : "waiting", blocked);
             return;
             }
@@ -2144,7 +2230,7 @@ class ParDevice
         gParDefSinceTrial = (u32)0;
         saveDefer(i, api, gParDefLastBand[i], proto);
         if (reporting())
-            Log.info("par: %s: defer choice: %s runs win (the host waits %ld us waiting, %ld us deferred)", gParBlock[i],
+            Log.info("par: %s: defer choice: %s runs win (the host waits %ld us waiting, %ld us deferred)", ParDevice.shown(gParBlock[i]),
                      deferWins ? "deferred" : "waiting", w, d);
         }
 
@@ -2264,7 +2350,7 @@ class ParDevice
         // A head timed on one thread: its unit is too.
         gParOneNow[i] = gParChainDev == (i32)1 && gParChainMeasuring && gParOneNow[(u32)gParChainHead];
         if (reporting() && gParChainMeasuring)
-            Log.info("par: %s: follows %s, the first block of its chain, onto the %s", gParBlock[i], gParBlock[(u32)gParChainHead],
+            Log.info("par: %s: follows %s, the first block of its chain, onto the %s", ParDevice.shown(gParBlock[i]), gParBlock[(u32)gParChainHead],
                      gParChainDev == (i32)1 ? "CPU" : "GPU");
         return gParChainDev;
         }
@@ -2304,7 +2390,7 @@ class ParDevice
             total = gParChainHeldTook;
         if (reporting())
             Log.info("par: %s: auto times the chain it leads: %ld us on the %s (the block alone %ld us)",
-                     gParBlock[(u32)gParChainHead], total, kind == (u32)1 ? "CPU" : "GPU", gParChainHeldTook);
+                     ParDevice.shown(gParBlock[(u32)gParChainHead]), total, kind == (u32)1 ? "CPU" : "GPU", gParChainHeldTook);
 #if PAR_CUDA
         i32 api = gParRanApi;
         gParRanApi = gParChainHeldApi;
@@ -2406,7 +2492,7 @@ class ParDevice
             gParWarmRuns[i * (u32)5] = (u32)0;      // which warms up again
             saveVariant(i, proto);
             if (reporting())
-                Log.info("par: %s: auto times the %s kernel next", gParBlock[i], cur == (u32)0 ? "trips" : "plain");
+                Log.info("par: %s: auto times the %s kernel next", ParDevice.shown(gParBlock[i]), cur == (u32)0 ? "trips" : "plain");
             return true;
             }
         i64 p = gParVarUs[i * (u32)2];
@@ -2415,7 +2501,7 @@ class ParDevice
         *best = q < p ? q : p;
         saveVariant(i, proto);
         if (reporting())
-            Log.info("par: %s: auto keeps the %s kernel (plain %ld us, trips %ld us)", gParBlock[i],
+            Log.info("par: %s: auto keeps the %s kernel (plain %ld us, trips %ld us)", ParDevice.shown(gParBlock[i]),
                      gParVarKept[i] == (u32)2 ? "trips" : "plain", p, q);
         return false;
         }
@@ -2759,7 +2845,7 @@ class ParDevice
         saveLearned(i, proto);
         if (reporting())
             Log.info("par: %s: learned the %s wins at %ld items (CPU up to %ld, GPU from %ld, GPUs from %ld, all from %ld, remote from %ld)",
-                     gParBlock[i], choiceName(winner), n, gParCpuUpTo[i], gParGpuFrom[i], gParGpusFrom[i], gParAllFrom[i],
+                     ParDevice.shown(gParBlock[i]), choiceName(winner), n, gParCpuUpTo[i], gParGpuFrom[i], gParGpusFrom[i], gParAllFrom[i],
                      gParRemFrom[i]);
         }
 
@@ -3156,7 +3242,7 @@ class ParDevice
             {
             gParRecheck[i] = (u32)1;
             if (reporting())
-                Log.info("par: %s: auto times the %s again before it picks %s (%s %ld us, %s %ld us)", gParBlock[i],
+                Log.info("par: %s: auto times the %s again before it picks %s (%s %ld us, %s %ld us)", ParDevice.shown(gParBlock[i]),
                          choiceName(singleWinner(i)), choiceName(winner), choiceName(singleWinner(i)), singleUs(i),
                          choiceName(winner), winner == (i32)3 ? gParGpusUs[i] : gParAllUs[i]);
             saveProgress(i, proto);
@@ -3164,7 +3250,7 @@ class ParDevice
             }
         if (reporting())
             Log.info("par: %s: auto picks the %s%s (CPU %ld us, one thread %ld us, GPU %ld us, GPUs %ld us, all %ld us, remote %ld us)",
-                     gParBlock[i], choiceName(winner), winner == (i32)1 && gParCpuOne[i] ? " on one thread" : "",
+                     ParDevice.shown(gParBlock[i]), choiceName(winner), winner == (i32)1 && gParCpuOne[i] ? " on one thread" : "",
                      gParCpuUs[i], gParCpu1Us[i], gParGpuUs[i], gParGpusUs[i], gParAllUs[i], gParRemUs[i]);
         learn(i, proto, gParMeasN[i], winner);
         }
@@ -3183,7 +3269,7 @@ class ParDevice
         gParGpuUs[i] = (i64)1 << (i64)50;
         gParGpuRuns[i] = (u32)2;
         if (reporting())
-            Log.info("par: %s: auto leaves the GPU out (it cannot run this block)", gParBlock[i]);
+            Log.info("par: %s: auto leaves the GPU out (it cannot run this block)", ParDevice.shown(gParBlock[i]));
         }
 
     // The queue would not run a set for the block (one tile, or no worker
@@ -3197,7 +3283,7 @@ class ParDevice
         else if (set == (i32)5) { gParRemUs[i] = (i64)1 << (i64)50; gParRemRuns[i] = (u32)2; }
         else { gParAllUs[i] = (i64)1 << (i64)50; gParAllRuns[i] = (u32)2; }
         if (reporting())
-            Log.info("par: %s: the tile queue declines %s for this block", gParBlock[i], choiceName(set));
+            Log.info("par: %s: the tile queue declines %s for this block", ParDevice.shown(gParBlock[i]), choiceName(set));
         decide(i, proto);
         }
 
@@ -3223,7 +3309,7 @@ class ParDevice
             return;
         i32 winner = singleWinner(i);
         if (reporting())
-            Log.info("par: %s: %s took %ld us at best, no faster than the %s alone (%ld us)", gParBlock[i], choiceName(set),
+            Log.info("par: %s: %s took %ld us at best, no faster than the %s alone (%ld us)", ParDevice.shown(gParBlock[i]), choiceName(set),
                      gParSetBest[i], choiceName(winner), single);
         learn(i, proto, gParLastN[i], winner);
         }
@@ -3234,7 +3320,7 @@ class ParDevice
         {
         u32 i = slotOf(proto);
         if (reporting())
-            Log.info("par: %s: %ld us on %s", gParBlock[i], us, choiceName(set));
+            Log.info("par: %s: %ld us on %s", ParDevice.shown(gParBlock[i]), us, choiceName(set));
         if (!gParMeasuring[i])
             {
             keepSet(i, proto, set, us);
@@ -3476,7 +3562,7 @@ class ParDevice
             if (l != (ParLayout*)0 && !computeBound(l))
                 {
                 if (reporting())
-                    Log.info("par: %s: auto keeps it on the CPU (bandwidth-bound, and the GPU is across a bus)", gParBlock[i]);
+                    Log.info("par: %s: auto keeps it on the CPU (bandwidth-bound, and the GPU is across a bus)", ParDevice.shown(gParBlock[i]));
                 gParGpuUs[i] = (i64)1 << (i64)50;
                 gParGpuRuns[i] = (u32)2;
                 gParGpusUs[i] = (i64)1 << (i64)50;
@@ -3534,7 +3620,7 @@ class ParDevice
             gParAllUs[i] = (i64)1 << (i64)50;
             gParAllRuns[i] = (u32)2;
             if (reporting())
-                Log.info("par: %s: auto does not try all devices (bandwidth-bound, and the CPU and GPU share one memory bus)", gParBlock[i]);
+                Log.info("par: %s: auto does not try all devices (bandwidth-bound, and the CPU and GPU share one memory bus)", ParDevice.shown(gParBlock[i]));
             // The last candidate is settled here, with no run to settle it
             // (the CPU is measured before this set): decide now, as the
             // queue's own decline does (setDeclined).
@@ -3595,7 +3681,7 @@ class ParDevice
             {
             gParOneNow[i] = false;
             if (reporting())
-                Log.info("par: %s: %ld items on the CPU, %ld us", gParBlock[i], gParLastN[i], us);
+                Log.info("par: %s: %ld items on the CPU, %ld us", ParDevice.shown(gParBlock[i]), gParLastN[i], us);
             rechecked(i, proto, (i32)1, us);
             return;
             }
@@ -3609,7 +3695,7 @@ class ParDevice
                 gParCpuOne[i] = gParCpuUs[i] >= (i64)0 && us < gParCpuUs[i];
                 }
             if (reporting())
-                Log.info("par: %s: %ld items on one CPU thread, %ld us", gParBlock[i], gParLastN[i], us);
+                Log.info("par: %s: %ld items on one CPU thread, %ld us", ParDevice.shown(gParBlock[i]), gParLastN[i], us);
             if (timed && cpuBestUs(i) < (i64)1000 && hasKernel(proto.gpuSource()) && gParGpuUs[i] < (i64)0)
                 learn(i, proto, gParLastN[i], (i32)1);
             else if (timed)
@@ -3628,9 +3714,9 @@ class ParDevice
         bool gpuable = hasKernel(proto.gpuSource());
         if (reporting())
             {
-            Log.info("par: %s: %ld items on the CPU, %ld us", gParBlock[i], gParLastN[i], us);
+            Log.info("par: %s: %ld items on the CPU, %ld us", ParDevice.shown(gParBlock[i]), gParLastN[i], us);
             if (measured && us < (i64)1000 && gpuable && gParGpuUs[i] < (i64)0)
-                Log.info("par: %s: auto keeps it on the CPU (%ld us, too short for a GPU to win)", gParBlock[i], us);
+                Log.info("par: %s: auto keeps it on the CPU (%ld us, too short for a GPU to win)", ParDevice.shown(gParBlock[i]), us);
             }
         // Under a millisecond the CPU keeps the block without a GPU trial
         // where none has been made (the GPU's fixed costs alone are more);
@@ -3836,7 +3922,7 @@ class ParDevice
         st.set(residentKey(i), String.withCString("copy"));
         st.save();
         if (reporting())
-            Log.info("par: %s: the host reads its output between runs; copied back after every run from now on", gParBlock[i]);
+            Log.info("par: %s: the host reads its output between runs; copied back after every run from now on", ParDevice.shown(gParBlock[i]));
         }
 
     // A par dispatch begins or ends (any thread): a fault meanwhile is a run
@@ -4740,7 +4826,7 @@ class ParDevice
                 measured = cu;
                 decided = gParGpuUs[bi] < (i64)0;
                 if (reporting())
-                    Log.info("par: %s: the GPU is reached through CUDA (%ld us)", gParBlock[bi], cu);
+                    Log.info("par: %s: the GPU is reached through CUDA (%ld us)", ParDevice.shown(gParBlock[bi]), cu);
                 }
             else if (cu != (i64)-1 && vk != (i64)-1 && (cu >= (i64)0 || vk >= (i64)0))
                 {
@@ -4749,10 +4835,10 @@ class ParDevice
                 measured = useVk ? vk : cu;
                 decided = gParGpuUs[bi] < (i64)0;
                 if (reporting() && cu >= (i64)0 && vk >= (i64)0)
-                    Log.info("par: %s: auto picks %s for the GPU (CUDA %ld us, Vulkan %ld us)", gParBlock[bi],
+                    Log.info("par: %s: auto picks %s for the GPU (CUDA %ld us, Vulkan %ld us)", ParDevice.shown(gParBlock[bi]),
                              useVk ? "Vulkan" : "CUDA", cu, vk);
                 else if (reporting())
-                    Log.info("par: %s: the GPU is reached through %s only", gParBlock[bi], useVk ? "Vulkan" : "CUDA");
+                    Log.info("par: %s: the GPU is reached through %s only", ParDevice.shown(gParBlock[bi]), useVk ? "Vulkan" : "CUDA");
                 }
             // With the interface kept, its time is the kernel it ran; a block
             // with two kernels times the other one on it next (#6).
@@ -4780,29 +4866,29 @@ class ParDevice
         i64 items = l.xgrid > (i64)0 ? l.n / l.xgrid : l.n;
         if (gpuUs >= (i64)0 && l.tiles > (i64)0)
             Log.info("par: %s: %ld items on the GPU in %ld tiles, %ld us of GPU time (%ld us in all)",
-                     gParBlock[bi], items, l.tiles, gpuUs, took);
+                     ParDevice.shown(gParBlock[bi]), items, l.tiles, gpuUs, took);
         else if (gpuUs >= (i64)0)
             Log.info("par: %s: %ld items on the GPU, %ld threads, %ld us of GPU time (%ld us in all)",
-                     gParBlock[bi], items, l.threads, gpuUs, took);
+                     ParDevice.shown(gParBlock[bi]), items, l.threads, gpuUs, took);
         else
-            Log.info("par: %s: %ld items on the GPU, %ld threads, %ld us in all", gParBlock[bi], items, l.threads,
+            Log.info("par: %s: %ld items on the GPU, %ld threads, %ld us in all", ParDevice.shown(gParBlock[bi]), items, l.threads,
                      took);
         // A block in the small floats (`packs=` on its header line): the
         // kernel converts each value to float and rounds each result back, in
         // integer operations every GPU has.
         String* packs = packsOf(proto.gpuSource());
         if (packs != (String*)0)
-            Log.info("par: %s: computes in %s on the GPU, converting in the kernel", gParBlock[bi], packs.cString());
+            Log.info("par: %s: computes in %s on the GPU, converting in the kernel", ParDevice.shown(gParBlock[bi]), packs.cString());
         // A block with tensors (`tz=` words): each indexed by its offset and
         // strides in its storage, one buffer for every view of a storage.
         u32 tensors = countWord(proto.gpuSource(), "tz=");
         if (tensors > (u32)0)
             Log.info("par: %s: tensors on the GPU: %u, strided (offset + sum of index * stride), one buffer for each storage",
-                     gParBlock[bi], tensors);
+                     ParDevice.shown(gParBlock[bi]), tensors);
         // A block writing f4 elements: its threads' layout.
         if (l.pairs != (i64)0)
             Log.info("par: %s: f4 pairs per thread: %ld items a thread, each thread's first on the block's parity, so no two threads write one byte",
-                     gParBlock[bi], l.per);
+                     ParDevice.shown(gParBlock[bi]), l.per);
         }
 
     // The `packs=` word of a kernel's header line, with `+` read as `, `, or
@@ -6338,7 +6424,7 @@ class ParDevice
         if (reporting())
             {
             i64 bpi = bytesPerItem(l);
-            Log.info("par: %s: cost ops=%ld loop=%ld bytes/item=%ld -> %s", proto.parName(), l.ops, l.hasLoop, bpi,
+            Log.info("par: %s: cost ops=%ld loop=%ld bytes/item=%ld -> %s", ParDevice.shown(proto.parName()), l.ops, l.hasLoop, bpi,
                      computeBound(l) ? "compute-bound" : "bandwidth-bound");
             }
         return l;

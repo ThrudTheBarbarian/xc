@@ -112,6 +112,7 @@ class Sema
     Array* _tTrees;
     Array* _tAbsorbed;
     Array* _tensorKernelsGiven;
+    bool _tensorFuse;            // a tensor temporary fused into its reader, when optimising (tensorAnalyzeBlock)
     Array* _tensorMatmuls;       // the matrix products a call of tensor<E, 2>.matmul needs (`mm:<E>`)
     bool _tensorMxWrite;         // typing an assignment's target: a slice of a block-scaled tensor there must be a view
     Node* _tensorMxWriteNode;    // the target of the assignment whose kernel is being called: typed again, still written
@@ -4026,8 +4027,9 @@ class Sema
                 return;
                 }
             pushScope();
-            for (u32 i = (u32)0; i < n.kidCount(); i = i + (u32)1)
-                typeStmt(n.kid(i));
+            // Each statement, a tensor temporary fused into its reader on
+            // the way (tensorAnalyzeBlock).
+            tensorAnalyzeBlock(n);
             popScope();
             return;
             }
@@ -6202,6 +6204,7 @@ class Sema
         }
 
     void setTensorKernelsGiven(Array* a) { _tensorKernelsGiven = a; }
+    void setTensorFuse(bool b) { _tensorFuse = b; }
 
     // The rank of a tensor value's type (`__tensor_<T>_<R>`), 0 for any other.
     static u32 tensorTypeRank(String* t)
@@ -6455,10 +6458,75 @@ class Sema
             _packRoutines = _packRoutines | (Types.packFlags(t) != (u32)0 ? (u32)3 : (u32)1);
         }
 
+    // One operand for each name a tree reads more than once (`x * x`, or a
+    // temporary fused in twice): a later read is `u:<k>`, operand k again, and
+    // passes no argument. `skip` arguments come before the operands (a write's
+    // destination). Not in a block-scaled kernel, which reads its operands its
+    // own way. [full, args], or 0 when nothing is shared.
+    static Array* tensorShareNames(String* full, Array* args, u32 skip)
+        {
+        if (full.contains(String.withCString("mx$")))
+            return (Array*)0;
+        Array* tk = full.splitOnByte((u8)' ');
+        String* out = String.withString((String*)tk.get((u32)0));
+        Array* kept = new Array();
+        for (u32 a = (u32)0; a < skip && a < args.count(); a = a + (u32)1)
+            kept.add(args.get(a));
+        Array* seenName = new Array();
+        Array* seenAt = new Array();
+        u32 leaf = (u32)0;
+        bool changed = false;
+        for (u32 q = (u32)1; q < tk.count(); q = q + (u32)1)
+            {
+            String* tok = (String*)tk.get(q);
+            out.appendCString(" ");
+            if (!tok.hasPrefix(String.withCString("t:")) && !tok.hasPrefix(String.withCString("s:")))
+                {
+                out.append(tok);
+                continue;
+                }
+            Node* x = skip + leaf < args.count() ? (Node*)args.get(skip + leaf) : (Node*)0;
+            leaf = leaf + (u32)1;
+            String* name = x != 0 && x.kind() == (u16)nkIdent ? x.name() : (String*)0;
+            i64 k = (i64)-1;
+            if (name != 0)
+                for (u32 i = (u32)0; i < seenName.count(); i = i + (u32)1)
+                    if (((String*)seenName.get(i)).equals(name))
+                        k = ((Number*)seenAt.get(i)).asI64();
+            if (k >= (i64)0)
+                {
+                out.append(String.withFormat("u:%ld", k));
+                changed = true;
+                continue;
+                }
+            if (name != 0)
+                {
+                seenName.add((Object*)name);
+                seenAt.add((Object*)Number.withI64((i64)(kept.count() - skip)));
+                }
+            out.append(tok);
+            if (x != 0)
+                kept.add((Object*)x);
+            }
+        if (!changed)
+            return (Array*)0;
+        Array* r = new Array();
+        r.add((Object*)out);
+        r.add((Object*)kept);
+        return r;
+        }
+
     // A node's tree is made: in the pass that has its kernel, the call of it,
     // hung past the node's operands. `args` are the call's arguments.
     void tensorFinish(Node* node, Array* t, String* full, Array* args)
         {
+        u32 nl = Sema.treeLeaves(t).count();
+        Array* shared = Sema.tensorShareNames(full, args, args.count() > nl ? args.count() - nl : (u32)0);
+        if (shared != 0)
+            {
+            full = (String*)shared.get((u32)0);
+            args = (Array*)shared.get((u32)1);
+            }
         t.set((u32)4, (Object*)full);
         if (_tNodes == 0)
             {
@@ -6500,7 +6568,13 @@ class Sema
         call.setPos(node.fileId(), node.line(), node.col());
         for (u32 i = 0; i < args.count(); i = i + (u32)1)
             call.add((Node*)args.get(i));
-        call.setNum((i64)args.count());
+        // The expression's site last, `file:line`: XC_PAR_REPORT names the
+        // kernel's blocks by it (xc_par_site).
+        String* fn = node.file();
+        Node* site = Node.withName((u16)nkStr, String.withFormat("%s:%lu", fn != 0 ? fn.lastPathComponent().cString() : "?", (u64)node.line()));
+        site.setPos(node.fileId(), node.line(), node.col());
+        call.add(site);
+        call.setNum((i64)args.count() + (i64)1);
         // The operands were typed with the expression, and what that reported
         // stands: typed again as the call's arguments, they report nothing
         // more.
@@ -7015,6 +7089,305 @@ class Sema
         }
 
     // The kernels the unit's expressions need, by signature, sorted.
+    // ── A tensor temporary fused into the statement that reads it ──
+    // `tensor<E, R> s = X;` and a later statement that reads s, element-wise:
+    // the reader gets `(tensor<E, R>)X` in place of each s and the declaration
+    // goes, so the two are one tree, one kernel and one pass, and s is never
+    // made. Only when optimising (_tensorFuse), and only when nothing can tell:
+    //   a. s is a local declared alone by its statement, of a tensor type;
+    //   b. X is an element-wise tree (operators, unary minus, casts, Math
+    //      functions), not a matmul, a call or a conversion into block-scaled
+    //      storage;
+    //   c. X's leaves and the reader's are names, literals and field reads
+    //      (`name.field`, its class having a field of that name and no
+    //      zero-argument method of it: never a getter's call);
+    //   d. in the reader s is only a whole operand of the tree: a declaration's
+    //      or an assignment's value, or the one argument of a method call that
+    //      names s (the receiver and the other arguments names, literals or
+    //      field reads);
+    //   e. nothing after the reader names s;
+    //   f. (_tensorFuse) not at -O0, where s stays for the debugger;
+    //   ii. a statement between the two declares or assigns only names of its
+    //      own, calls nothing, and names neither s nor X's leaves.
+    // Broadcasting commutes with element-wise operations, so the reader's
+    // element at each position is what it was; an operand that shares the
+    // destination's storage is the kernel's own case (its `alias`); the cast
+    // keeps s's rounding. A shape mismatch among X's operands is then reported
+    // at the reader. Applied in order, so a chain (s; t = f(s); d += g(t))
+    // fuses whole.
+    //
+    // #2116 replaces this step: once a tensor statement is a par block at its
+    // site, the par-block fuser (#147) joins neighbours and this goes; it also
+    // takes the trees of operator methods in, which this does not. As the
+    // reference.
+
+    // Whether m reads a field (c): `name.field`, name a variable of a class
+    // that, with its ancestors, has an instance field of that name and no
+    // zero-argument method of it. Anything else (a getter, a protocol, a
+    // generic or unknown class) refuses.
+    bool fuseField(Node* m)
+        {
+        if (m.hasFlag((u32)NF_ARROW) || m.kidCount() == 0 || m.kid((u32)0).kind() != (u16)nkIdent)
+            return false;
+        String* t = lookup(m.kid((u32)0).name());
+        if (t == 0 || t.hasSuffix(String.withCString("**")))
+            return false;
+        Node* cls = (Node*)_classes.get((Hashable*)classNameOf(t));
+        if (cls == 0)
+            return false;
+        for (Node* c = cls; c != 0; c = parentOf(c))
+            if (zeroArgMethodNamed(c, m.name()) != 0)
+                return false;
+        for (Node* c = cls; c != 0; c = parentOf(c))
+            {
+            Node* f = fieldDecl(c, m.name());
+            if (f != 0)
+                return !f.hasFlag((u32)NF_STATIC);
+            }
+        return false;
+        }
+
+    // Whether n names `name` anywhere in its tree.
+    static bool fuseNames(Node* n, String* name)
+        {
+        if (n == 0)
+            return false;
+        if (n.kind() == (u16)nkIdent && n.name() != 0 && n.name().equals(name))
+            return true;
+        for (u32 i = (u32)0; i < n.kidCount(); i = i + (u32)1)
+            if (Sema.fuseNames(n.kid(i), name))
+                return true;
+        return Sema.fuseNames(n.alt(), name);
+        }
+
+    static bool fuseHas(Array* a, String* x)
+        {
+        for (u32 i = (u32)0; i < a.count(); i = i + (u32)1)
+            if (((String*)a.get(i)).equals(x))
+                return true;
+        return false;
+        }
+
+    static bool fuseLiteral(Node* n)
+        {
+        u16 k = n.kind();
+        return k == (u16)nkInt || k == (u16)nkFloat || k == (u16)nkBool;
+        }
+
+    // Whether n is an element-wise tree over names and literals (c, d): each
+    // name in names, and *uses counts `s` among them.
+    bool fuseTree(Node* n, String* s, Array* names, u32* uses)
+        {
+        if (n == 0)
+            return false;
+        u16 k = n.kind();
+        if (k == (u16)nkIdent)
+            {
+            String* name = n.name();
+            if (s != 0 && name.equals(s))
+                *uses = *uses + (u32)1;
+            if (!Sema.fuseHas(names, name))
+                names.add((Object*)name);
+            return true;
+            }
+        if (Sema.fuseLiteral(n))
+            return true;
+        if (k == (u16)nkMember)
+            {
+            if (!fuseField(n))
+                return false;
+            String* base = n.kid((u32)0).name();
+            if (s != 0 && base.equals(s))
+                return false;
+            if (!Sema.fuseHas(names, base))
+                names.add((Object*)base);
+            return true;
+            }
+        if (k == (u16)nkBinary)
+            {
+            String* op = n.op();
+            if (!(_isOp(op, "+") || _isOp(op, "-") || _isOp(op, "*") || _isOp(op, "/") || _isOp(op, "%") || _isOp(op, "==")
+                  || _isOp(op, "!=") || _isOp(op, "<") || _isOp(op, ">") || _isOp(op, "<=") || _isOp(op, ">=")))
+                return false;
+            return fuseTree(n.kid((u32)0), s, names, uses) && fuseTree(n.kid((u32)1), s, names, uses);
+            }
+        if (k == (u16)nkUnary)
+            return _isOp(n.op(), "-") && fuseTree(n.kid((u32)0), s, names, uses);
+        if (k == (u16)nkCast)
+            return fuseTree(n.kid((u32)0), s, names, uses);
+        if (k == (u16)nkMethodCall)
+            {
+            u32 argc = (u32)n.num();
+            if (n.kidCount() == 0 || n.kid((u32)0).kind() != (u16)nkIdent || !_isOp(n.kid((u32)0).name(), "Math") || argc == 0)
+                return false;
+            for (u32 i = (u32)1; i <= argc; i = i + (u32)1)
+                if (!fuseTree(n.kid(i), s, names, uses))
+                    return false;
+            return true;
+            }
+        return false;
+        }
+
+    // Whether st may stand between the temporary and its reader (ii): a
+    // declaration, or an assignment to a name declared since the temporary,
+    // calling nothing and naming neither s nor X's leaves. Its own names go
+    // into own.
+    bool fuseBetween(Node* st, String* s, Array* leaves, Array* own)
+        {
+        Node* e = (Node*)0;
+        if (st.kind() == (u16)nkVariableDecl)
+            {
+            if (st.hasFlag((u32)NF_STATIC))
+                return false;
+            own.add((Object*)st.name());
+            if (st.kidCount() > 0)
+                e = st.kid((u32)0);
+            }
+        else if (st.kind() == (u16)nkExprStatement)
+            {
+            Node* x = st.kid((u32)0);
+            if (x == 0 || x.kind() != (u16)nkAssign || x.kid((u32)0).kind() != (u16)nkIdent || !Sema.fuseHas(own, x.kid((u32)0).name()))
+                return false;
+            e = x.kid((u32)1);
+            }
+        else
+            return false;
+        if (e == 0)
+            return true;
+        Array* names = new Array();
+        u32 uses = (u32)0;
+        if (!fuseTree(e, (String*)0, names, &uses))
+            return false;
+        if (Sema.fuseHas(names, s))
+            return false;
+        for (u32 i = (u32)0; i < leaves.count(); i = i + (u32)1)
+            if (Sema.fuseHas(names, (String*)leaves.get(i)))
+                return false;
+        return true;
+        }
+
+    // The reader of s (d): a declaration or an assignment (plain, compound, or
+    // into a view) whose value is an element-wise tree reading s, its target
+    // not naming s; or a method call one of whose arguments is such a tree, the
+    // receiver and the other arguments names, literals and field reads. Whether
+    // it is.
+    bool fuseReader(Node* st, String* s)
+        {
+        Array* names = new Array();
+        u32 uses = (u32)0;
+        if (st.kind() == (u16)nkVariableDecl)
+            {
+            if (st.hasFlag((u32)NF_STATIC) || st.kidCount() == 0 || st.name().equals(s))
+                return false;
+            return fuseTree(st.kid((u32)0), s, names, &uses) && uses > (u32)0;
+            }
+        if (st.kind() != (u16)nkExprStatement)
+            return false;
+        Node* a = st.kid((u32)0);
+        if (a != 0 && a.kind() == (u16)nkMethodCall)
+            {
+            Node* recv = a.kid((u32)0);
+            Array* other = new Array();
+            u32 none = (u32)0;
+            if (recv == 0 || (recv.kind() != (u16)nkIdent && recv.kind() != (u16)nkMember))
+                return false;
+            if (!fuseTree(recv, (String*)0, other, &none) || Sema.fuseHas(other, s))
+                return false;
+            u32 readers = (u32)0;
+            u32 argc = (u32)a.num();
+            for (u32 i = (u32)1; i <= argc && i < a.kidCount(); i = i + (u32)1)
+                {
+                Node* arg = a.kid(i);
+                if (Sema.fuseNames(arg, s))
+                    {
+                    readers = readers + (u32)1;
+                    if (!fuseTree(arg, s, names, &uses) || uses == (u32)0)
+                        return false;
+                    }
+                else if (!(arg.kind() == (u16)nkIdent || Sema.fuseLiteral(arg) || (arg.kind() == (u16)nkMember && fuseField(arg))))
+                    return false;
+                }
+            return readers == (u32)1;
+            }
+        if (a == 0 || a.kind() != (u16)nkAssign || a.kidCount() < 2)
+            return false;
+        String* op = a.op();
+        if (!(_isOp(op, "=") || _isOp(op, "+=") || _isOp(op, "-=") || _isOp(op, "*=") || _isOp(op, "/=") || _isOp(op, "%=")))
+            return false;
+        if (Sema.fuseNames(a.kid((u32)0), s))
+            return false;
+        return fuseTree(a.kid((u32)1), s, names, &uses) && uses > (u32)0;
+        }
+
+    // Each name s under n (not n itself) replaced by its own copy of `with`.
+    static void fuseReplace(Node* n, String* s, Node* with)
+        {
+        for (u32 i = (u32)0; i < n.kidCount(); i = i + (u32)1)
+            {
+            Node* c = n.kid(i);
+            if (c == 0)
+                continue;
+            if (c.kind() == (u16)nkIdent && c.name() != 0 && c.name().equals(s))
+                n.setKid(i, with.deepCopy());
+            else
+                Sema.fuseReplace(c, s, with);
+            }
+        Node* a = n.alt();
+        if (a != 0)
+            {
+            if (a.kind() == (u16)nkIdent && a.name() != 0 && a.name().equals(s))
+                n.setAlt(with.deepCopy());
+            else
+                Sema.fuseReplace(a, s, with);
+            }
+        }
+
+    void tensorAnalyzeBlock(Node* b)
+        {
+        for (u32 i = (u32)0; i < b.kidCount(); i = i + (u32)1)
+            {
+            Node* st = b.kid(i);
+            // a: `tensor<E, R> s = X;`, X copied before it is typed.
+            Node* x = (Node*)0;
+            if (_tensorFuse && !b.hasFlag((u32)NF_DECLLIST) && st.kind() == (u16)nkVariableDecl && st.kidCount() > 0
+                && !st.hasFlag((u32)NF_STATIC) && !st.hasFlag((u32)NF_GLOBAL) && st.op() != 0 && Sema.tensorTypeRank(st.op()) > 0)
+                x = st.kid((u32)0).deepCopy();
+            typeStmt(st);
+            if (x == 0)
+                continue;
+            // b, c: X an element-wise tree of names and literals.
+            Node* init = st.kid((u32)0);
+            Array* t = tensorTreeOf(init);
+            Array* leaves = new Array();
+            u32 uses = (u32)0;
+            if (t == 0 || !fuseTree(x, (String*)0, leaves, &uses))
+                continue;
+            // ii, then the reader (d), then nothing after it names s (e).
+            String* s = st.name();
+            Array* own = new Array();
+            u32 j = i + (u32)1;
+            while (j < b.kidCount() && !Sema.fuseNames(b.kid(j), s) && fuseBetween(b.kid(j), s, leaves, own))
+                j = j + (u32)1;
+            if (j >= b.kidCount() || !fuseReader(b.kid(j), s))
+                continue;
+            bool later = false;
+            for (u32 k = j + (u32)1; k < b.kidCount() && !later; k = k + (u32)1)
+                later = Sema.fuseNames(b.kid(k), s);
+            if (later)
+                continue;
+            Node* as = Node.withName((u16)nkCast, st.op());
+            as.add(x);
+            as.setPos(init.fileId(), init.line(), init.col());
+            Sema.fuseReplace(b.kid(j), s, as);
+            // The declaration goes, and its kernel is no longer asked for.
+            Node* gone = Node.with((u16)nkBlock);
+            gone.addFlag((u32)NF_DECLLIST);
+            gone.setPos(st.fileId(), st.line(), st.col());
+            b.setKid(i, gone);
+            tensorSetAbsorbed(init, true);
+            }
+        }
+
     Array* tensorKernelRequests(void)
         {
         Array* out = new Array();

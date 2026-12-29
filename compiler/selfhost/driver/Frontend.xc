@@ -96,6 +96,7 @@ class FeOptions
     bool _secretImport;  // the unit declares a secret: Memory.xc is imported (#1605)
     bool _foundationLib; // --foundation-lib: an xc program takes the standard library from libRuntimeSupport (#566)
     bool _emitPython;    // --emit-python: the library and a ctypes module beside it (#774)
+    bool _tensorFuse;    // optimising: a tensor temporary fused into its reader
     bool _classArenaImport; // m68k: the unit takes `&arr[i]`, so ClassArena.xc is imported (#636)
     bool _parMatmul;     // a grid block may be a matrix product: PAR_MATMUL is 1
     Array* _tensorKernels; // the kernels of its tensor expressions (signatures), sema's ask
@@ -763,6 +764,15 @@ class FeOptions
     void setFoundationLib(bool b)
         {
         _foundationLib = b;
+        }
+    // Optimising: a tensor temporary is fused into its reader (Sema).
+    bool tensorFuse(void)
+        {
+        return _tensorFuse;
+        }
+    void setTensorFuse(bool b)
+        {
+        _tensorFuse = b;
         }
     bool emitPython(void)
         {
@@ -1792,6 +1802,8 @@ class FeOptions
                 }
             }
         sema.setTensorKernelsGiven(o.tensorKernels());
+        // A tensor temporary fused into its reader, when optimising. As the reference.
+        sema.setTensorFuse(o.tensorFuse());
         // A Python module's extern definitions may take and return tensors:
         // its shims pass them as DLPack (#774).
         sema.setPythonModule(o.emitPython());

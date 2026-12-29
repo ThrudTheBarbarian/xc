@@ -1685,12 +1685,12 @@ class ParGemmGpu
             {
             if (ParDevice.reporting())
                 Log.info("par: %s: a matrix product of few rows, run skinny (%u workgroups of %u columns%s)",
-                         proto.parName(), d._gx, d._lanes ? (u32)4 : d._skRow ? (u32)256 : (u32)PAR_SKINNY_COLS,
+                         ParDevice.shown(proto.parName()), d._gx, d._lanes ? (u32)4 : d._skRow ? (u32)256 : (u32)PAR_SKINNY_COLS,
                          d._lanes ? ", in 64 lanes" : d._skRow ? ", by rows of B" : "");
             return;
             }
         if (ParDevice.reporting())
-            Log.info("par: %s: a matrix product, run as tiles of %u x %u (%u x %u workgroups)%s", proto.parName(),
+            Log.info("par: %s: a matrix product, run as tiles of %u x %u (%u x %u workgroups)%s", ParDevice.shown(proto.parName()),
                      d.bm(), d.bm(), d._gx, d._gy, d._fast ? ", fused multiply-adds" : "");
         }
 

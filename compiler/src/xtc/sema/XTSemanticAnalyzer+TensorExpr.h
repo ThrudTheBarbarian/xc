@@ -13,6 +13,7 @@
 @class XTAssignExprNode;
 @class XTCastExprNode;
 @class XTMethodCallExprNode;
+@class XTBlockNode;
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -31,6 +32,7 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)tensorRefuseCondition:(XTASTNode*)cond;
 // The kernels the unit's expressions need, by signature, sorted.
 - (NSArray<NSString*>*)tensorKernelRequests;
+- (void)tensorAnalyzeBlock:(XTBlockNode*)block;
 @end
 
 NS_ASSUME_NONNULL_END

@@ -1,0 +1,12 @@
+pos-basic 1
+pos-chain 1
+pos-between 1
+pos-decl 1
+pos-call 1
+neg-later 2
+neg-index 2
+neg-callleaf 2
+neg-getter 2
+neg-between 2
+neg-nodecl 2
+neg-notree 2

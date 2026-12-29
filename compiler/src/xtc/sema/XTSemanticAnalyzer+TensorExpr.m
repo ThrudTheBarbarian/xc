@@ -27,6 +27,10 @@
 #import "XTPointerType.h"
 #import "XTDiagnosticEngine.h"
 #import "XTParser.h"
+#import "XTParser+Private.h"
+#import "XTStmtNodes.h"
+#import "XTScope.h"
+#import "XTSemanticAnalyzer+Analysis.h"
 
 // One tree: its signature (prefix, XTParser+TensorKernels.m), operands, the
 // type of its elements and its rank.
@@ -247,10 +251,58 @@ static BOOL XTTensorIsLiteral(XTASTNode* n)
         self.packRoutines |= t.packFlags ? 3 : 1;
     }
 
+// One operand for each name a tree reads more than once (`x * x`, or a
+// temporary fused in twice): a later read is `u:<k>`, operand k again, and
+// passes no argument. `skip` arguments come before the operands (a write's
+// destination). Not in a block-scaled kernel, which reads its operands its
+// own way.
+static void XTTensorShareNames(NSString* _Nonnull* _Nonnull full, NSArray<XTASTNode*>* _Nonnull* _Nonnull args, NSUInteger skip)
+    {
+    if ([*full rangeOfString:@"mx$"].location != NSNotFound)
+        return;
+    NSArray<NSString*>* tk = [*full componentsSeparatedByString:@" "];
+    NSMutableArray<NSString*>* out = [NSMutableArray arrayWithObject:tk[0]];
+    NSMutableArray<XTASTNode*>* kept = [NSMutableArray array];
+    for (NSUInteger a = 0; a < skip && a < (*args).count; a++)
+        [kept addObject:(*args)[a]];
+    NSMutableDictionary<NSString*, NSNumber*>* seen = [NSMutableDictionary dictionary];
+    NSUInteger leaf = 0;
+    BOOL changed = NO;
+    for (NSUInteger q = 1; q < tk.count; q++)
+        {
+        NSString* tok = tk[q];
+        if (![tok hasPrefix:@"t:"] && ![tok hasPrefix:@"s:"])
+            {
+            [out addObject:tok];
+            continue;
+            }
+        XTASTNode* x = skip + leaf < (*args).count ? (*args)[skip + leaf] : nil;
+        leaf++;
+        NSString* name = [x isKindOfClass:[XTIdentifierNode class]] ? ((XTIdentifierNode*)x).identName : nil;
+        NSNumber* k = name ? seen[name] : nil;
+        if (k)
+            {
+            [out addObject:[NSString stringWithFormat:@"u:%@", k]];
+            changed = YES;
+            continue;
+            }
+        if (name)
+            seen[name] = @(kept.count - skip);
+        [out addObject:tok];
+        if (x)
+            [kept addObject:x];
+        }
+    if (!changed)
+        return;
+    *full = [out componentsJoinedByString:@" "];
+    *args = kept;
+    }
+
 // A node's tree is made: its type, and in the pass that has its kernel, the
 // call of it. `args` are the call's arguments.
 - (void)tensorFinish:(XTASTNode*)node tree:(XTTensorTree*)t full:(NSString*)full args:(NSArray<XTASTNode*>*)args
     {
+    XTTensorShareNames(&full, &args, args.count > t.leaves.count ? args.count - t.leaves.count : 0);
     t.full = full;
     if (!self.tensorTrees)
         self.tensorTrees = [NSMapTable mapTableWithKeyOptions:NSPointerFunctionsObjectPointerPersonality |
@@ -267,8 +319,13 @@ static BOOL XTTensorIsLiteral(XTASTNode* n)
         self.packRoutines |= 7;
     if (![self.tensorKernelsGiven containsObject:full])
         return;
+    // The expression's site last, `file:line`: XC_PAR_REPORT names the
+    // kernel's blocks by it (xc_par_site).
+    NSString* site = [NSString stringWithFormat:@"%@:%lu", node.location.filename.lastPathComponent ?: @"?", (unsigned long)node.location.line];
+    NSMutableArray<XTASTNode*>* callArgs = [args mutableCopy];
+    [callArgs addObject:[[XTLiteralStringNode alloc] initWithString:site location:node.location]];
     XTCallExprNode* call = [[XTCallExprNode alloc] initWithCallee:[@"__tk_" stringByAppendingString:[XTParser tensorKernelName:full]]
-                                                        arguments:args
+                                                        arguments:callArgs
                                                          location:node.location];
     // The operands were analysed with the expression, and what that
     // reported stands: analysed again as the call's arguments, they report
@@ -837,6 +894,303 @@ static NSString* XTTensorBinarySpelling(XTBinaryOp op)
         [self.diagnostics emitError:[NSString stringWithFormat:@"'%@' is not a condition: test its elements one at a time",
                                                                cond.resolvedType.displayName]
                                  at:cond.location];
+    }
+
+/****************************************************************************\
+|* A tensor temporary fused into the statement that reads it.
+|*
+|* `tensor<E, R> s = X;` and a later statement that reads s, element-wise:
+|* the reader gets `(tensor<E, R>)X` in place of each s and the declaration
+|* goes, so the two are one tree, one kernel and one pass, and s is never
+|* made. Only when optimising (tensorFuse), and only when nothing can tell:
+|*   a. s is a local declared alone by its statement, of a tensor type;
+|*   b. X is an element-wise tree (operators, unary minus, casts, Math
+|*      functions), not a matmul, a call or a conversion into block-scaled
+|*      storage;
+|*   c. X's leaves and the reader's are names, literals and field reads
+|*      (`name.field`, its class having a field of that name and no
+|*      zero-argument method of it: never a getter's call);
+|*   d. in the reader s is only a whole operand of the tree: a declaration's
+|*      or an assignment's value, or the one argument of a method call that
+|*      names s (the receiver and the other arguments names, literals or
+|*      field reads);
+|*   e. nothing after the reader names s;
+|*   f. (tensorFuse) not at -O0, where s stays for the debugger;
+|*   ii. a statement between the two declares or assigns only names of its
+|*      own, calls nothing, and names neither s nor X's leaves.
+|* Broadcasting commutes with element-wise operations, so the reader's
+|* element at each position is what it was; an operand that shares the
+|* destination's storage is the kernel's own case (its `alias`); the cast
+|* keeps s's rounding. A shape mismatch among X's operands is then reported
+|* at the reader. Applied in order, so a chain (s; t = f(s); d += g(t))
+|* fuses whole.
+|*
+|* #2116 replaces this step: once a tensor statement is a par block at its
+|* site, the par-block fuser (#147) joins neighbours and this goes; it also
+|* takes the trees of operator methods in, which this does not. As the port.
+\****************************************************************************/
+
+// Whether m reads a field (c): `name.field`, name a variable of a class
+// that, with its ancestors, has an instance field of that name and no
+// zero-argument method of it. Anything else (a getter, a protocol, a
+// generic or unknown class) refuses.
+static BOOL XTFuseField(XTSemanticAnalyzer* sa, XTMemberAccessNode* m)
+    {
+    if (m.isArrow || ![m.base isKindOfClass:[XTIdentifierNode class]])
+        return NO;
+    XTSymbol* sym = [[sa currentScope] lookupSymbol:((XTIdentifierNode*)m.base).identName];
+    // `Var* v`: a pointer to the class (one level, no more).
+    XTType* t = sym.symbolType;
+    if ([t isKindOfClass:[XTPointerType class]])
+        t = ((XTPointerType*)t).pointeeType;
+    if (!t || t.kind != XTTypeKindClass || [t isKindOfClass:[XTPointerType class]])
+        return NO;
+    XTClassDeclNode* cls = sa.classesByName[t.displayName];
+    if (!cls)
+        return NO;
+    NSString* owner = nil;
+    if ([sa zeroArgMethodNamed:m.memberName inClass:cls ownerClassOut:&owner])
+        return NO;
+    for (XTClassDeclNode* c = cls; c; c = c.parentClass)
+        for (XTVariableDeclNode* iv in c.ivars)
+            if ([iv.varName isEqualToString:m.memberName])
+                return !iv.isStatic;
+    return NO;
+    }
+
+// Whether n names `name` anywhere in its tree.
+static BOOL XTFuseNames(id n, NSString* name)
+    {
+    if ([n isKindOfClass:[XTIdentifierNode class]] && [((XTIdentifierNode*)n).identName isEqualToString:name])
+        return YES;
+    __block BOOL found = NO;
+    XTASTEachChild(n, ^(id c) {
+      if (!found && XTFuseNames(c, name))
+          found = YES;
+    });
+    return found;
+    }
+
+static BOOL XTFuseLiteral(XTASTNode* n)
+    {
+    return [n isKindOfClass:[XTLiteralIntNode class]] || [n isKindOfClass:[XTLiteralFloatNode class]] ||
+           [n isKindOfClass:[XTLiteralBoolNode class]];
+    }
+
+// Whether n is an element-wise tree over names and literals (c, d): each
+// name in *names, and *uses counts `s` among them.
+static BOOL XTFuseTree(XTSemanticAnalyzer* sa, XTASTNode* n, NSString* _Nullable s, NSMutableSet<NSString*>* names, NSUInteger* uses)
+    {
+    if ([n isKindOfClass:[XTIdentifierNode class]])
+        {
+        NSString* name = ((XTIdentifierNode*)n).identName;
+        if (s && [name isEqualToString:s])
+            (*uses)++;
+        [names addObject:name];
+        return YES;
+        }
+    if (XTFuseLiteral(n))
+        return YES;
+    if ([n isKindOfClass:[XTMemberAccessNode class]])
+        {
+        if (!XTFuseField(sa, (XTMemberAccessNode*)n))
+            return NO;
+        NSString* base = ((XTIdentifierNode*)((XTMemberAccessNode*)n).base).identName;
+        if (s && [base isEqualToString:s])
+            return NO;
+        [names addObject:base];
+        return YES;
+        }
+    if ([n isKindOfClass:[XTBinaryExprNode class]])
+        {
+        XTBinaryExprNode* b = (XTBinaryExprNode*)n;
+        switch (b.op)
+            {
+        case XTBinaryOpAdd: case XTBinaryOpSub: case XTBinaryOpMul: case XTBinaryOpDiv: case XTBinaryOpMod:
+        case XTBinaryOpEq: case XTBinaryOpNeq: case XTBinaryOpLt: case XTBinaryOpGt: case XTBinaryOpLe: case XTBinaryOpGe:
+            return XTFuseTree(sa, b.left, s, names, uses) && XTFuseTree(sa, b.right, s, names, uses);
+        default:
+            return NO;
+            }
+        }
+    if ([n isKindOfClass:[XTUnaryExprNode class]])
+        return ((XTUnaryExprNode*)n).op == XTUnaryOpNeg && XTFuseTree(sa, ((XTUnaryExprNode*)n).operand, s, names, uses);
+    if ([n isKindOfClass:[XTCastExprNode class]])
+        return XTFuseTree(sa, ((XTCastExprNode*)n).operand, s, names, uses);
+    if ([n isKindOfClass:[XTMethodCallExprNode class]])
+        {
+        XTMethodCallExprNode* m = (XTMethodCallExprNode*)n;
+        if (![m.receiver isKindOfClass:[XTIdentifierNode class]] ||
+            ![((XTIdentifierNode*)m.receiver).identName isEqualToString:@"Math"] || m.arguments.count == 0)
+            return NO;
+        for (XTASTNode* a in m.arguments)
+            if (!XTFuseTree(sa, a, s, names, uses))
+                return NO;
+        return YES;
+        }
+    return NO;
+    }
+
+// Whether st may stand between the temporary and its reader (ii): a
+// declaration, or an assignment to a name declared since the temporary,
+// calling nothing and naming neither s nor X's leaves. Its own names go
+// into *own.
+static BOOL XTFuseBetween(XTSemanticAnalyzer* sa, XTASTNode* st, NSString* s, NSSet<NSString*>* leaves, NSMutableSet<NSString*>* own)
+    {
+    XTASTNode* e = nil;
+    if ([st isKindOfClass:[XTVariableDeclNode class]])
+        {
+        XTVariableDeclNode* d = (XTVariableDeclNode*)st;
+        if (d.constructorArgs.count > 0 || d.isStatic)
+            return NO;
+        [own addObject:d.varName];
+        e = d.initialiser;
+        }
+    else if ([st isKindOfClass:[XTExpressionStatementNode class]])
+        {
+        XTASTNode* x = ((XTExpressionStatementNode*)st).expression;
+        if (![x isKindOfClass:[XTAssignExprNode class]] || ![((XTAssignExprNode*)x).lhs isKindOfClass:[XTIdentifierNode class]] ||
+            ![own containsObject:((XTIdentifierNode*)((XTAssignExprNode*)x).lhs).identName])
+            return NO;
+        e = ((XTAssignExprNode*)x).rhs;
+        }
+    else
+        return NO;
+    if (!e)
+        return YES;
+    NSMutableSet<NSString*>* names = [NSMutableSet set];
+    NSUInteger uses = 0;
+    if (!XTFuseTree(sa, e, nil, names, &uses))
+        return NO;
+    if ([names containsObject:s] || [names intersectsSet:leaves])
+        return NO;
+    return YES;
+    }
+
+// The reader of s (d): a declaration or an assignment (plain, compound, or
+// into a view) whose value is an element-wise tree reading s, its target
+// not naming s; or a method call one of whose arguments is such a tree, the
+// receiver and the other arguments names, literals and field reads. Whether
+// it is.
+static BOOL XTFuseReader(XTSemanticAnalyzer* sa, XTASTNode* st, NSString* s)
+    {
+    NSMutableSet<NSString*>* names = [NSMutableSet set];
+    NSUInteger uses = 0;
+    if ([st isKindOfClass:[XTVariableDeclNode class]])
+        {
+        XTVariableDeclNode* d = (XTVariableDeclNode*)st;
+        if (d.constructorArgs.count > 0 || d.isStatic || !d.initialiser || [d.varName isEqualToString:s])
+            return NO;
+        return XTFuseTree(sa, d.initialiser, s, names, &uses) && uses > 0;
+        }
+    if (![st isKindOfClass:[XTExpressionStatementNode class]])
+        return NO;
+    XTASTNode* x = ((XTExpressionStatementNode*)st).expression;
+    if ([x isKindOfClass:[XTMethodCallExprNode class]])
+        {
+        XTMethodCallExprNode* m = (XTMethodCallExprNode*)x;
+        NSMutableSet<NSString*>* other = [NSMutableSet set];
+        NSUInteger none = 0;
+        if (![m.receiver isKindOfClass:[XTIdentifierNode class]] && ![m.receiver isKindOfClass:[XTMemberAccessNode class]])
+            return NO;
+        if (!XTFuseTree(sa, m.receiver, nil, other, &none) || [other containsObject:s])
+            return NO;
+        NSUInteger readers = 0;
+        for (XTASTNode* arg in m.arguments)
+            {
+            if (XTFuseNames(arg, s))
+                {
+                readers++;
+                if (!XTFuseTree(sa, arg, s, names, &uses) || uses == 0)
+                    return NO;
+                }
+            else if (!([arg isKindOfClass:[XTIdentifierNode class]] || XTFuseLiteral(arg) ||
+                       ([arg isKindOfClass:[XTMemberAccessNode class]] && XTFuseField(sa, (XTMemberAccessNode*)arg))))
+                return NO;
+            }
+        return readers == 1;
+        }
+    if (![x isKindOfClass:[XTAssignExprNode class]])
+        return NO;
+    XTAssignExprNode* a = (XTAssignExprNode*)x;
+    switch (a.assignOp)
+        {
+    case XTAssignOpAssign: case XTAssignOpAdd: case XTAssignOpSub: case XTAssignOpMul: case XTAssignOpDiv: case XTAssignOpMod:
+        break;
+    default:
+        return NO;
+        }
+    if (XTFuseNames(a.lhs, s))
+        return NO;
+    return XTFuseTree(sa, a.rhs, s, names, &uses) && uses > 0;
+    }
+
+// Each name s under n (not n itself) replaced by its own copy of `with`.
+static void XTFuseReplace(XTASTNode* n, NSString* s, XTASTNode* with)
+    {
+    NSMutableArray* kids = [NSMutableArray array];
+    XTASTEachChild(n, ^(id c) {
+      [kids addObject:c];
+    });
+    for (XTASTNode* c in kids)
+        {
+        if ([c isKindOfClass:[XTIdentifierNode class]] && [((XTIdentifierNode*)c).identName isEqualToString:s])
+            XTASTReplace(n, c, XTASTDeepCopy(with));
+        else
+            XTFuseReplace(c, s, with);
+        }
+    }
+
+- (void)tensorAnalyzeBlock:(XTBlockNode*)block
+    {
+    NSArray<XTASTNode*>* sts = block.statements;
+    for (NSUInteger i = 0; i < sts.count; i++)
+        {
+        XTASTNode* st = sts[i];
+        // a: `tensor<E, R> s = X;`, X copied before it is analysed.
+        XTVariableDeclNode* d = nil;
+        XTASTNode* x = nil;
+        if (self.tensorFuse && !block.isDeclList && [st isKindOfClass:[XTVariableDeclNode class]])
+            {
+            d = (XTVariableDeclNode*)st;
+            if (d.initialiser && d.constructorArgs.count == 0 && !d.isStatic && !d.isGlobal && d.declaredType &&
+                XTTensorTypeRank(d.declaredType) > 0)
+                x = XTASTDeepCopy(d.initialiser);
+            }
+        [self analyzeNode:st];
+        if (!x)
+            continue;
+        // b, c: X an element-wise tree of names and literals.
+        XTTensorTree* t = [self tensorTreeOf:d.initialiser];
+        NSMutableSet<NSString*>* leaves = [NSMutableSet set];
+        NSUInteger uses = 0;
+        if (!t || t.mxRoot || !XTFuseTree(self, x, nil, leaves, &uses))
+            continue;
+        // ii, then the reader (d), then nothing after it names s (e).
+        NSString* s = d.varName;
+        NSMutableSet<NSString*>* own = [NSMutableSet set];
+        NSUInteger j = i + 1;
+        while (j < sts.count && !XTFuseNames(sts[j], s) && XTFuseBetween(self, sts[j], s, leaves, own))
+            j++;
+        if (j >= sts.count || !XTFuseReader(self, sts[j], s))
+            continue;
+        BOOL later = NO;
+        for (NSUInteger k = j + 1; k < sts.count && !later; k++)
+            later = XTFuseNames(sts[k], s);
+        if (later)
+            continue;
+        XTCastExprNode* as = [[XTCastExprNode alloc] initWithType:d.declaredType operand:x location:d.initialiser.location];
+        XTFuseReplace(sts[j], s, as);
+        // The declaration goes, and its kernel is no longer asked for.
+        XTBlockNode* gone = [[XTBlockNode alloc] initWithStatements:@[] location:st.location];
+        gone.isDeclList = YES;
+        XTASTReplace(block, st, gone);
+        if (!self.tensorAbsorbed)
+            self.tensorAbsorbed = [NSHashTable hashTableWithOptions:NSPointerFunctionsObjectPointerPersonality |
+                                                                    NSPointerFunctionsStrongMemory];
+        [self.tensorAbsorbed addObject:d.initialiser];
+        sts = block.statements;
+        }
     }
 
 - (NSArray<NSString*>*)tensorKernelRequests

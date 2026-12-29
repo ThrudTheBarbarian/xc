@@ -230,6 +230,7 @@ XTASTNode* XTASTDeepCopy(XTASTNode* n);
 BOOL XTParItemExits(XTASTNode* body);
 void XTASTRename(XTASTNode* n, NSString* from, NSString* to);
 void XTASTEachChild(id obj, void (^f)(id child));
+BOOL XTASTReplace(XTASTNode* root, XTASTNode* old, XTASTNode* rep);
 // Adjacent par blocks fused (#147; XTParser+ParFrame.m).
 NSMutableDictionary* XTParFuseScan(XTASTNode* body, NSString* iv);
 BOOL XTParFuseSame(XTASTNode* _Nullable a, XTASTNode* _Nullable b);

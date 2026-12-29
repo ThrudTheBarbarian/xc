@@ -2009,7 +2009,7 @@ class ParVulkan
             {
             ParDevice.deferAdd(e);
             if (ParDevice.reporting())
-                Log.info("par: %s: submitted, not waited for (#1322)", proto.parName());
+                Log.info("par: %s: submitted, not waited for (#1322)", ParDevice.shown(proto.parName()));
             }
         else
             e.finish();

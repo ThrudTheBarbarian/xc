@@ -891,7 +891,7 @@ class ParSlice
             a.set((u32)2, (Object*)Number.withI64(us));
             a.set((u32)0, (Object*)Number.withI64(us < p ? (i64)6 : (i64)5));
             if (ParDevice.reporting())
-                Log.info("par: %s: auto keeps the %s form (plain %ld us, sliced %ld us, a run to the next)", proto.parName(),
+                Log.info("par: %s: auto keeps the %s form (plain %ld us, sliced %ld us, a run to the next)", ParDevice.shown(proto.parName()),
                          us < p ? "sliced" : "plain", p, us);
             return us < p;
             }
@@ -1139,7 +1139,7 @@ class ParSlice
                 up = up + c._w[j];
                 if ((c._rw[j] & (i64)2) != (i64)0) down = down + c._w[j];
                 }
-            Log.info("par: %s: sliced: %ld bytes an element up, %ld back, of %ld", proto.parName(), up, down, c._elem[0]);
+            Log.info("par: %s: sliced: %ld bytes an element up, %ld back, of %ld", ParDevice.shown(proto.parName()), up, down, c._elem[0]);
             }
         return (ParChunk*)c;
         }
@@ -2388,13 +2388,13 @@ class Par
         if (ParDevice.warmCpuFits(proto, hi - lo))
             {
             if (ParDevice.reporting())
-                Log.info("par: %s: runs on the CPU while the GPU opens (its choice at this size)", proto.parName());
+                Log.info("par: %s: runs on the CPU while the GPU opens (its choice at this size)", ParDevice.shown(proto.parName()));
             return (i32)2;
             }
         if (ParDevice.warmCpuFaster(proto, hi - lo, ParDevice.nowUs() - gParWarmStart))
             {
             if (ParDevice.reporting())
-                Log.info("par: %s: runs on the CPU, which finishes before the GPU would open", proto.parName());
+                Log.info("par: %s: runs on the CPU, which finishes before the GPU would open", ParDevice.shown(proto.parName()));
             return (i32)2;
             }
 #endif
@@ -2433,7 +2433,7 @@ class Par
         while (_xt_atomic_cas_i32((pointer)&gParWarmState, (i32)1, (i32)1) == (i32)1)
             _xt_thread_sleep_ms((u32)1);
         if (ParDevice.reporting())
-            Log.info("par: %s: waited %ld us for the GPU to open", proto.parName(), ParDevice.nowUs() - w0);
+            Log.info("par: %s: waited %ld us for the GPU to open", ParDevice.shown(proto.parName()), ParDevice.nowUs() - w0);
 #endif
         }
 
@@ -2464,7 +2464,7 @@ class Par
         if (!ParDevice.guardsHold(proto, h, lo, hi))
             {
             if (ParDevice.reporting())
-                Log.info("par: %s: at this run's offset two work items touch the same element, so it runs serially", proto.parName());
+                Log.info("par: %s: at this run's offset two work items touch the same element, so it runs serially", ParDevice.shown(proto.parName()));
             Par.runInOrder(proto, lo, hi);
             ParDevice.ranOnly(proto, h, "serial");
             return;
@@ -2472,7 +2472,7 @@ class Par
         if (ParDevice.bufferOverlap(proto, h, lo, hi))
             {
             if (ParDevice.reporting())
-                Log.info("par: %s: two of its arrays overlap and one is written, so it runs serially", proto.parName());
+                Log.info("par: %s: two of its arrays overlap and one is written, so it runs serially", ParDevice.shown(proto.parName()));
             Par.runInOrder(proto, lo, hi);
             ParDevice.ranOnly(proto, h, "serial");
             return;
@@ -2526,7 +2526,7 @@ class Par
         if (ParDevice.bufferAliased(proto, h))
             {
             if (ParDevice.reporting())
-                Log.info("par: %s: one array is passed twice and written, so it runs on the CPU", proto.parName());
+                Log.info("par: %s: one array is passed twice and written, so it runs on the CPU", ParDevice.shown(proto.parName()));
             Par.runCpu(proto, lo, hi);
             ParDevice.ranAdd(proto, String.withCString("cpu"));
             return;
@@ -3219,5 +3219,15 @@ u8* xc_par_ran_on(u8* block)
     return (u8*)"";
 #else
     return ParDevice.ranOnText(block);
+#endif
+}
+
+// From a tensor expression's kernel (XTParser+TensorKernels.m): where the
+// expression is, `file:line`, which XC_PAR_REPORT names its blocks by. Set
+// on the kernel's own thread before its blocks run.
+void xc_par_site(u8* site)
+{
+#if !(ARCH_6502 || ARCH_m68k)
+    ParDevice.siteSet(site);
 #endif
 }

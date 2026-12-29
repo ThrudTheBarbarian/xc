@@ -836,7 +836,7 @@ class ParTiles
         if (l != (ParLayout*)0 && l.narr > (u32)0)
             {
             if (ParDevice.reporting())
-                Log.info("par: %s: it has an array reduction, so it runs on one device, not as tiles", proto.parName());
+                Log.info("par: %s: it has an array reduction, so it runs on one device, not as tiles", ParDevice.shown(proto.parName()));
             if (set != (i32)0)
                 ParDevice.setDeclined(proto, set);
             return false;
@@ -861,9 +861,9 @@ class ParTiles
                     {
                     ParWorker* peer = w.standsAsideFor(proto, src, l);
                     if (peer != (ParWorker*)0)
-                        Log.info("par: %s: %s stands aside, %s runs the same card", proto.parName(), w.identity().cString(), peer.identity().cString());
+                        Log.info("par: %s: %s stands aside, %s runs the same card", ParDevice.shown(proto.parName()), w.identity().cString(), peer.identity().cString());
                     else
-                        Log.info("par: %s: %s does not take the block as tiles", proto.parName(), w.identity().cString());
+                        Log.info("par: %s: %s does not take the block as tiles", ParDevice.shown(proto.parName()), w.identity().cString());
                     }
                 continue;
                 }
@@ -892,7 +892,7 @@ class ParTiles
         if (ws.count() > (u32)1 && ParTiles.narrowBuffers(src))
             {
             if (ParDevice.reporting())
-                Log.info("par: %s: it writes elements narrower than a word, so it runs on one device, not as tiles", proto.parName());
+                Log.info("par: %s: it writes elements narrower than a word, so it runs on one device, not as tiles", ParDevice.shown(proto.parName()));
             if (set != (i32)0)
                 ParDevice.setDeclined(proto, set);
             return false;
@@ -908,7 +908,7 @@ class ParTiles
             && !ParDevice.computeBound(l))
             {
             if (ParDevice.reporting())
-                Log.info("par: %s: one GPU in the set and the block is bandwidth-bound, so it runs in one launch", proto.parName());
+                Log.info("par: %s: one GPU in the set and the block is bandwidth-bound, so it runs in one launch", ParDevice.shown(proto.parName()));
             return false;
             }
         i64 n = hi - lo;
@@ -1039,7 +1039,7 @@ class ParTiles
             if (w.prepare(proto, src, l, tile))
                 ready.add((Object*)w);
             else if (ParDevice.reporting())
-                Log.info("par: %s: %s could not prepare for tiles of %ld items", proto.parName(), w.identity().cString(), tile);
+                Log.info("par: %s: %s could not prepare for tiles of %ld items", ParDevice.shown(proto.parName()), w.identity().cString(), tile);
             }
         ws = ready;
         if (ws.count() == (u32)0)
@@ -1140,7 +1140,7 @@ class ParTiles
                 wallItems[i] = n;
                 firstTake[i] = ParDevice.nowUs() - busyUs[i];
                 if (ParDevice.tracing())
-                    Log.info("par: %s: %s seeded from the probe (%ld items/ms)", proto.parName(), ((ParWorker*)ws.get(i)).identity().cString(), pr * (i64)1000 >> (i64)10);
+                    Log.info("par: %s: %s seeded from the probe (%ld items/ms)", ParDevice.shown(proto.parName()), ((ParWorker*)ws.get(i)).identity().cString(), pr * (i64)1000 >> (i64)10);
                 }
             }
         // A worker the queue has run this block on before starts from its
@@ -1421,11 +1421,11 @@ class ParTiles
             folded = folded + (i64)1;
             }
         if (onCpu > (i64)0 && ParDevice.reporting())
-            Log.info("par: %s: %ld tile(s) run on the CPU after every worker that could take them was lost", proto.parName(), onCpu);
+            Log.info("par: %s: %ld tile(s) run on the CPU after every worker that could take them was lost", ParDevice.shown(proto.parName()), onCpu);
         i64 took = ParDevice.nowUs() - started;
         ParTrace.end(took);
         if (reissued > (i64)0 && ParDevice.reporting())
-            Log.info("par: %s: %ld tile(s) re-issued after a worker was lost", proto.parName(), reissued);
+            Log.info("par: %s: %ld tile(s) re-issued after a worker was lost", ParDevice.shown(proto.parName()), reissued);
         // The fastest worker's rate, for the next run's tile sizing.
         i64 ended = ParDevice.nowUs();
         for (u32 i = (u32)0; i < nw; i = i + (u32)1)
@@ -1447,7 +1447,7 @@ class ParTiles
                     i64 old = gParWorkerRate[bi * (u32)16 + pi];
                     gParWorkerRate[bi * (u32)16 + pi] = old > (i64)0 ? (old + r) / (i64)2 : r;
                     if (ParDevice.tracing())
-                        Log.info("par: %s: %s: %ld items in %ld us busy (%ld items/ms)", proto.parName(), ((ParWorker*)ws.get(i)).identity().cString(),
+                        Log.info("par: %s: %s: %ld items in %ld us busy (%ld items/ms)", ParDevice.shown(proto.parName()), ((ParWorker*)ws.get(i)).identity().cString(),
                                  runItems[i], runBusy[i], runItems[i] * (i64)1000 / runBusy[i]);
                     }
                 }
@@ -1459,7 +1459,7 @@ class ParTiles
                 if (i > (u32)0) names.appendCString(", ");
                 names.append(((ParWorker*)ws.get(i)).identity());
                 }
-            Log.info("par: %s: %ld items in %ld tiles across %s (%ld us)", proto.parName(), n, ntiles, names.cString(), took);
+            Log.info("par: %s: %ld items in %ld tiles across %s (%ld us)", ParDevice.shown(proto.parName()), n, ntiles, names.cString(), took);
             }
         // Where the work went: every worker that finished some of it.
         for (u32 i = (u32)0; i < nw; i = i + (u32)1)

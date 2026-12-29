@@ -130,6 +130,17 @@ class Parser
     u32     _tkMode;
     bool    _tkFromEb;      // modes 2 and 3: the destination's own element from eb (into a temporary), else rb
     String* _tkType;
+    // A subtree the expression computes twice, once (tkExpr): _tkShare 1
+    // records each subtree's canonical form at its position (a first walk),
+    // 2 gives each repeated one holding a Math function a local in _tkLets.
+    u32     _tkShare;
+    Array*  _tkAtKey;       // by position: the subtree's canonical form, "" for none
+    Array*  _tkAtEnd;       // its end position
+    Array*  _tkAtLeafEnd;   // the operand count after it
+    Array*  _tkAtType;      // its type
+    Array*  _tkLocalKey;    // the locals: their subtrees' forms
+    Array*  _tkLocalName;   // and names
+    String* _tkLets;
     // Mode 4 (a block-scaled kernel, tensorMxKernelSource): the indices'
     // suffix, the destination's own element and its type; and that
     // kernel's shape: its rank, the first token of its value, the
@@ -4014,20 +4025,21 @@ class Parser
         return s;
     }
 
-    // The value of the tree from _tkPos, its type left in _tkType: mode 0 at
-    // the flat index `i`, 1 at the innermost level of the nest, 2 and 3 at a
-    // par block's item `i`, flat or decomposed.
-    String* tkExpr(void)
+    // The subtree at _tkPos, as tkExpr writes it.
+    String* tkNode(void)
     {
         String* t = _tkPos < _tkTok.count() ? (String*)_tkTok.get(_tkPos) : new String();
         _tkPos = _tkPos + (u32)1;
         u32 R = _tkR;
-        if (t.hasPrefix(String.withCString("t:")) || t.hasPrefix(String.withCString("s:"))) {
+        if (t.hasPrefix(String.withCString("t:")) || t.hasPrefix(String.withCString("s:")) || t.hasPrefix(String.withCString("u:"))) {
             u32 i = _tkLeaf;
-            _tkLeaf = _tkLeaf + (u32)1;
+            if (t.hasPrefix(String.withCString("u:")))
+                i = (u32)Parser.tensorDecimal(Parser.tkAfter(t, (u32)1));
+            else
+                _tkLeaf = _tkLeaf + (u32)1;
             String* e = tkElemAt(i);
             _tkType = e;
-            if (t.hasPrefix(String.withCString("s:"))) return String.withFormat("v%lu", i);
+            if (tkScalar(i)) return String.withFormat("v%lu", i);
             if (_tkMode == (u32)4) {
                 if (!e.hasPrefix(String.withCString("mx$"))) return String.withFormat("b%lu[x%lu%s]", i, i, _tkSfx.cString());
                 _tkType = String.withCString("mx");
@@ -4119,6 +4131,87 @@ class Parser
         return String.withFormat("(%s %s %s)", Parser.tkAs(l, lt, E).cString(), op.cString(), Parser.tkAs(r, rt, E).cString());
     }
 
+    // A first walk's records start empty, one for each position.
+    void tkShareStart(void)
+    {
+        _tkShare = 1;
+        _tkAtKey = new Array();
+        _tkAtEnd = new Array();
+        _tkAtLeafEnd = new Array();
+        _tkAtType = new Array();
+        for (u32 q = 0; q <= _tkTok.count(); q = q + (u32)1) {
+            _tkAtKey.add((Object*)new String());
+            _tkAtEnd.add((Object*)Number.withI64((i64)0));
+            _tkAtLeafEnd.add((Object*)Number.withI64((i64)0));
+            _tkAtType.add((Object*)new String());
+        }
+    }
+
+    // How many positions recorded the form `key`.
+    u32 tkKeyCount(String* key)
+    {
+        u32 c = 0;
+        for (u32 q = 0; q < _tkAtKey.count(); q = q + (u32)1)
+            if (((String*)_tkAtKey.get(q)).equals(key))
+                c = c + (u32)1;
+        return c;
+    }
+
+    // The value of the tree from _tkPos, its type left in _tkType: mode 0 at
+    // the flat index `i`, 1 at the innermost level of the nest, 2 and 3 at a
+    // par block's item `i`, flat or decomposed. A subtree written twice with
+    // the same operands (its canonical form: its tokens, each operand by its
+    // index) and holding a Math function is computed once, into a local
+    // `c<n>` in _tkLets, and read from it after: the tree's operations, in
+    // their order, once each.
+    String* tkExpr(void)
+    {
+        u32 p = _tkPos;
+        u32 l0 = _tkLeaf;
+        if (_tkShare == (u32)2) {
+            String* key = p < _tkAtKey.count() ? (String*)_tkAtKey.get(p) : new String();
+            if (key.byteLength() > 0 && tkKeyCount(key) > (u32)1 && key.contains(String.withCString("fn:"))
+                && !Parser._same((String*)_tkAtType.get(p), "mx")) {
+                for (u32 q = 0; q < _tkLocalKey.count(); q = q + (u32)1)
+                    if (((String*)_tkLocalKey.get(q)).equals(key)) {
+                        _tkPos = (u32)((Number*)_tkAtEnd.get(p)).asI64();
+                        _tkLeaf = (u32)((Number*)_tkAtLeafEnd.get(p)).asI64();
+                        _tkType = (String*)_tkAtType.get(p);
+                        return (String*)_tkLocalName.get(q);
+                    }
+                String* text = tkNode();
+                String* name = String.withFormat("c%lu", _tkLocalKey.count());
+                _tkLets.append(String.withFormat("%s %s = %s;\n", Parser.tensorElemSource(_tkType).cString(), name.cString(), text.cString()));
+                _tkLocalKey.add((Object*)key);
+                _tkLocalName.add((Object*)name);
+                return name;
+            }
+            return tkNode();
+        }
+        String* text = tkNode();
+        if (_tkShare == (u32)1) {
+            String* key = new String();
+            u32 leaf = l0;
+            for (u32 q = p; q < _tkPos && q < _tkTok.count(); q = q + (u32)1) {
+                String* tok = (String*)_tkTok.get(q);
+                if (tok.hasPrefix(String.withCString("t:")) || tok.hasPrefix(String.withCString("s:"))) {
+                    key.append(String.withFormat("L%lu ", leaf));
+                    leaf = leaf + (u32)1;
+                } else if (tok.hasPrefix(String.withCString("u:"))) {
+                    key.append(String.withFormat("L%s ", Parser.tkAfter(tok, (u32)1).cString()));
+                } else {
+                    key.append(tok);
+                    key.appendCString(" ");
+                }
+            }
+            _tkAtKey.set(p, (Object*)key);
+            _tkAtEnd.set(p, (Object*)Number.withI64((i64)_tkPos));
+            _tkAtLeafEnd.set(p, (Object*)Number.withI64((i64)_tkLeaf));
+            _tkAtType.set(p, (Object*)(_tkType != (String*)0 ? _tkType : new String()));
+        }
+        return text;
+    }
+
     // The value of the tree in mode `mode`, as a value of the destination's
     // type (the reference's value block).
     String* tkValue(String* er, u32 mode, bool fromEb)
@@ -4127,6 +4220,11 @@ class Parser
         _tkLeaf = 0;
         _tkMode = mode;
         _tkFromEb = fromEb;
+        // The locals it reads, in _tkLets (the reference's @[locals, value]).
+        _tkShare = 2;
+        _tkLocalKey = new Array();
+        _tkLocalName = new Array();
+        _tkLets = new String();
         String* v = tkExpr();
         String* r = Parser.tkAs(v, _tkType, er);
         _tkFromEb = false;
@@ -4134,19 +4232,20 @@ class Parser
     }
 
     // One helper of a par kernel (the reference's helper block).
+    // fl and nl: the locals fv and nv read, written before them.
     static void tkHelper(String* s, String* name, String* h, String* params, String* dimParams, String* decomp, String* goalAttr,
-                         String* fw, String* fv, String* nw, String* nv)
+                         String* fw, String* fl, String* fv, String* nw, String* nl, String* nv)
     {
         s.append(String.withFormat("void %s_%s(%s%s, bool flat, u64 total, bool serial)\n{\n", name.cString(), h.cString(), params.cString(),
                                    dimParams.cString()));
         s.appendCString("if (serial || total < 32768)\n{\nif (flat)\n{\n");
-        s.append(String.withFormat("for (u64 i in 0..total) : serial\n%s = %s;\n}\nelse\n{\n", fw.cString(), fv.cString()));
-        s.append(String.withFormat("for (u64 i in 0..total) : serial\n{\n%s%s = %s;\n}\n}\nreturn;\n}\n", decomp.cString(), nw.cString(),
-                                   nv.cString()));
-        s.append(String.withFormat("if (flat)\n{\npar tensor_contiguous%s\n{\nfor (u64 i in 0..total)\n%s = %s;\n}\n}\n", goalAttr.cString(),
-                                   fw.cString(), fv.cString()));
-        s.append(String.withFormat("else\n{\npar tensor_strided%s\n{\nfor (u64 i in 0..total)\n{\n%s%s = %s;\n}\n}\n}\n}\n",
-                                   goalAttr.cString(), decomp.cString(), nw.cString(), nv.cString()));
+        s.append(String.withFormat("for (u64 i in 0..total) : serial\n{\n%s%s = %s;\n}\n}\nelse\n{\n", fl.cString(), fw.cString(), fv.cString()));
+        s.append(String.withFormat("for (u64 i in 0..total) : serial\n{\n%s%s%s = %s;\n}\n}\nreturn;\n}\n", decomp.cString(), nl.cString(),
+                                   nw.cString(), nv.cString()));
+        s.append(String.withFormat("if (flat)\n{\npar tensor_contiguous%s\n{\nfor (u64 i in 0..total)\n{\n%s%s = %s;\n}\n}\n}\n",
+                                   goalAttr.cString(), fl.cString(), fw.cString(), fv.cString()));
+        s.append(String.withFormat("else\n{\npar tensor_strided%s\n{\nfor (u64 i in 0..total)\n{\n%s%s%s = %s;\n}\n}\n}\n}\n",
+                                   goalAttr.cString(), decomp.cString(), nl.cString(), nw.cString(), nv.cString()));
     }
 
     static String* tkStrides(string p, u32 R)
@@ -4482,6 +4581,7 @@ class Parser
 
     String* tensorMxKernelSource(String* sig)
     {
+        _tkShare = 0;
         Array* tk = sig.splitOnByte((u8)' ');
         String* h = Types.tensorKernelName(sig);
         String* head = (String*)tk.get((u32)0);
@@ -4691,7 +4791,8 @@ class Parser
             if (tkScalar(i)) fparams.append(String.withFormat("%s x%lu", Parser.tensorElemSource(tkElemAt(i)).cString(), i));
             else fparams.append(String.withFormat("%s x%lu", Parser.tkClass(tkElemAt(i), tkRankAt(i)).cString(), i));
         }
-        s.append(String.withFormat("%s __tk_%s(%s)\n{\n", set ? "void" : dc.cString(), h.cString(), fparams.cString()));
+        // The expression's site last, `file:line`, for XC_PAR_REPORT (xc_par_site).
+        s.append(String.withFormat("%s __tk_%s(%s, string site)\n{\nxc_par_site(site);\n", set ? "void" : dc.cString(), h.cString(), fparams.cString()));
         for (u32 k = 0; k < R; k = k + (u32)1) {
             if (set) s.append(String.withFormat("u64 n%lu = d._shape[%lu];\n", k, k));
             else s.append(String.withFormat("u64 n%lu = 1;\n", k));
@@ -4833,6 +4934,7 @@ class Parser
         _tkEr = er != (String*)0 ? er : new String();
         _tkMode = 0;
         _tkFromEb = false;
+        tkShareStart();
         tkExpr();
         if (er == (String*)0) er = _tkType;
         bool f4 = Parser._same(er, "f4");
@@ -4895,8 +4997,10 @@ class Parser
         String* rParams = set ? String.withFormat("%s rb, u64 ro%s%s", P.cString(), Parser.tkStrides("rs", R).cString(), opParams.cString())
                               : String.withFormat("%s rb%s", P.cString(), opParams.cString());
         String* fv = tkValue(er, (u32)2, false);
+        String* fl = _tkLets;
         String* nv = tkValue(er, (u32)3, false);
-        Parser.tkHelper(s, String.withCString("__tkr"), h, rParams, dimParams, decomp, goalAttr, inFlat, fv, inNest, nv);
+        String* nl = _tkLets;
+        Parser.tkHelper(s, String.withCString("__tkr"), h, rParams, dimParams, decomp, goalAttr, inFlat, fl, fv, inNest, nl, nv);
         // An operand over the destination's storage goes through a temporary,
         // then into the destination (the reference explains).
         bool any = false;
@@ -4907,12 +5011,14 @@ class Parser
             String* eParams = reads ? String.withFormat(", %s eb, u64 eo%s", P.cString(), Parser.tkStrides("es", R).cString()) : new String();
             String* tParams = String.withFormat("%s tb%s%s", P.cString(), eParams.cString(), opParams.cString());
             String* tfv = tkValue(er, (u32)2, true);
+            String* tfl = _tkLets;
             String* tnv = tkValue(er, (u32)3, true);
-            Parser.tkHelper(s, String.withCString("__tkt"), h, tParams, dimParams, decomp, goalAttr, String.withCString("tb[i]"), tfv,
-                            String.withCString("tb[i]"), tnv);
+            String* tnl = _tkLets;
+            Parser.tkHelper(s, String.withCString("__tkt"), h, tParams, dimParams, decomp, goalAttr, String.withCString("tb[i]"), tfl, tfv,
+                            String.withCString("tb[i]"), tnl, tnv);
             String* qParams = String.withFormat("%s rb, u64 ro%s, %s tb", P.cString(), Parser.tkStrides("rs", R).cString(), P.cString());
             Parser.tkHelper(s, String.withCString("__tkq"), h, qParams, dimParams, decomp, goalAttr, String.withCString("rb[ro + i]"),
-                            String.withCString("tb[i]"), inNest, String.withCString("tb[i]"));
+                            new String(), String.withCString("tb[i]"), inNest, new String(), String.withCString("tb[i]"));
         }
 
         // The function: the shape, the destination, the operands, the run.
@@ -4923,7 +5029,8 @@ class Parser
             if (tkScalar(i)) params.append(String.withFormat("%s x%lu", Parser.tensorElemSource(tkElemAt(i)).cString(), i));
             else params.append(String.withFormat("%s x%lu", Parser.tkClass(tkElemAt(i), tkRankAt(i)).cString(), i));
         }
-        s.append(String.withFormat("%s __tk_%s(%s)\n{\n", set ? "void" : dc.cString(), h.cString(), params.cString()));
+        // The expression's site last, `file:line`, for XC_PAR_REPORT (xc_par_site).
+        s.append(String.withFormat("%s __tk_%s(%s, string site)\n{\nxc_par_site(site);\n", set ? "void" : dc.cString(), h.cString(), params.cString()));
         for (u32 k = 0; k < R; k = k + (u32)1) {
             if (set) s.append(String.withFormat("u64 n%lu = d._shape[%lu];\n", k, k));
             else s.append(String.withFormat("u64 n%lu = 1;\n", k));
@@ -5008,13 +5115,15 @@ class Parser
         tkLeaves(tk);
         u32 R = (u32)(dc.byteAt(dc.byteLength() - (u32)1) - (u8)'0');
         String* er = set ? Parser.tkAfter(head, (u32)1) : (String*)0;
-        // The value's type, from a first walk of the tree.
+        // The value's type, and each subtree's canonical form, from a first
+        // walk of the tree.
         _tkTok = tk;
         _tkPos = 1;
         _tkLeaf = 0;
         _tkR = R;
         _tkEr = er != (String*)0 ? er : new String();
         _tkMode = 0;
+        tkShareStart();
         tkExpr();
         if (er == (String*)0) er = _tkType;
         bool f4 = Parser._same(er, "f4");
@@ -5052,17 +5161,27 @@ class Parser
             for (u32 k = 0; k < R; k = k + (u32)1)
                 s.append(String.withFormat("u64 s%lu_%lu = s%lu_%lu_;\n", i, k, i, k));
         }
-        // The value at the flat index, and at the innermost level of the nest.
+        // The value at the flat index, and at the innermost level of the nest,
+        // each after the locals it reads.
         _tkPos = 1;
         _tkLeaf = 0;
         _tkMode = 0;
+        _tkShare = 2;
+        _tkLocalKey = new Array();
+        _tkLocalName = new Array();
+        _tkLets = new String();
         String* fv = tkExpr();
         String* flatValue = Parser.tkAs(fv, _tkType, er);
+        String* flatLets = _tkLets;
         _tkPos = 1;
         _tkLeaf = 0;
         _tkMode = 1;
+        _tkLocalKey = new Array();
+        _tkLocalName = new Array();
+        _tkLets = new String();
         String* nv = tkExpr();
         String* nestValue = Parser.tkAs(nv, _tkType, er);
+        String* nestLets = _tkLets;
         String* rIdx = Parser.tkInner(R == (u32)1 ? String.withCString("ro") : String.withFormat("r%lu", R - (u32)2),
                                       String.withFormat("rs%lu", R - (u32)1), R);
         String* tIdx = R == (u32)1 ? String.withCString("j0")
@@ -5093,7 +5212,7 @@ class Parser
         for (u32 i = 0; i < n; i = i + (u32)1)
             if (!tkScalar(i) && !Parser._same(tkElemAt(i), "f4"))
                 s.append(String.withFormat("%s q%lu = b%lu + o%lu;\n", Parser.tkPtr(tkElemAt(i)).cString(), i, i, i));
-        s.append(String.withFormat("for (i64 i = lo; i < hi; i++)\n%s = %s;\nreturn;\n}\n", f4 ? "rb[ro + (u64)i]" : "p[i]",
+        s.append(String.withFormat("for (i64 i = lo; i < hi; i++)\n{\n%s%s = %s;\n}\nreturn;\n}\n", flatLets.cString(), f4 ? "rb[ro + (u64)i]" : "p[i]",
                                    flatValue.cString()));
         // The nest: the outermost dimension split, each level's indices advanced.
         for (u32 k = 0; k < R; k = k + (u32)1) {
@@ -5112,7 +5231,7 @@ class Parser
                 s.append(String.withFormat("u64 a%lu_%lu = %s + j%lu * s%lu_%lu;\n", i, k, ao.cString(), k, i, k));
             }
         }
-        s.append(String.withFormat("rb[%s] = %s;\n", rIdx.cString(), nestValue.cString()));
+        s.append(String.withFormat("%srb[%s] = %s;\n", nestLets.cString(), rIdx.cString(), nestValue.cString()));
         for (u32 k = 0; k < R; k = k + (u32)1) s.appendCString("}\n");
         s.appendCString("}\n");
         // copyChunk(): every field, for the other threads' pieces.
@@ -5143,7 +5262,8 @@ class Parser
             if (tkScalar(i)) params.append(String.withFormat("%s x%lu", Parser.tensorElemSource(tkElemAt(i)).cString(), i));
             else params.append(String.withFormat("%s x%lu", Parser.tkClass(tkElemAt(i), tkRankAt(i)).cString(), i));
         }
-        s.append(String.withFormat("%s __tk_%s(%s)\n{\n", set ? "void" : dc.cString(), h.cString(), params.cString()));
+        // The expression's site last, `file:line`, for XC_PAR_REPORT (xc_par_site).
+        s.append(String.withFormat("%s __tk_%s(%s, string site)\n{\nxc_par_site(site);\n", set ? "void" : dc.cString(), h.cString(), params.cString()));
         for (u32 k = 0; k < R; k = k + (u32)1) {
             if (set) s.append(String.withFormat("u64 n%lu = d._shape[%lu];\n", k, k));
             else s.append(String.withFormat("u64 n%lu = 1;\n", k));

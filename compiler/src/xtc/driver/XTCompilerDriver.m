@@ -3735,6 +3735,8 @@ static NSString* libraryAbiId(NSString* output)
     sema.importedProtocolSlots = impProtoSlots.count ? impProtoSlots : nil;
     sema.importedMethodSlots = impMethodSlots.count ? impMethodSlots : nil;
     sema.tensorKernelsGiven = _tensorKernels;
+    // A tensor temporary fused into its reader, when optimising. As the port.
+    sema.tensorFuse = _options.optimisationLevel > 0;
     [sema analyzeProgram:ast];
     // On a row whose arena costs its retain and release (#636: arm9), a unit
     // takes the arena only where it may be pointed into: it takes `&arr[i]`,

@@ -316,6 +316,9 @@ NS_ASSUME_NONNULL_BEGIN
 |* signatures the unit needs, and the driver starts again when one is new.
 \****************************************************************************/
 @property(nonatomic, nullable) NSArray<NSString*>* tensorKernelsGiven;
+// A tensor temporary read only by a later statement is fused into it when
+// optimising (tensorFuseBlock:). Off unless the driver sets it.
+@property(nonatomic) BOOL tensorFuse;
 
 @end
 

@@ -16,6 +16,8 @@
 //
 //    t:<E>:<R>             an operand tensor<E, R>
 //    s:<E>                 a scalar operand of type E
+//    u:<k>                 operand k again (a name the expression reads
+//                          twice), no operand of its own
 //    d                     the destination's own element
 //    + - * / % :<E>        arithmetic in E
 //    < <= > >= == != :<E>  a comparison in E, giving bool
@@ -183,6 +185,15 @@ typedef struct
     __unsafe_unretained NSString* sfx;
     __unsafe_unretained NSString* dread;
     __unsafe_unretained NSString* dtype;
+    // A subtree the expression computes twice, once (XTKExpr): `share` 1
+    // records each subtree's canonical form from its position (a first
+    // walk), 2 gives each repeated one holding a Math function a local in
+    // `lets`, written before the element's assignment.
+    int share;
+    __unsafe_unretained NSMutableDictionary<NSNumber*, NSArray*>* at;      // position -> @[key, end, leaf end, type]
+    __unsafe_unretained NSCountedSet<NSString*>* keys;
+    __unsafe_unretained NSMutableDictionary<NSString*, NSString*>* local;  // key -> its local
+    __unsafe_unretained NSMutableString* lets;
     } XTKGen;
 
 // A block-scaled element name (`mx$f4$32`, `mx$f8$e5m2$16$a0`, XTParser+Tensors.m):
@@ -294,17 +305,20 @@ static NSString* XTKInner(NSString* outer, NSString* stride, NSInteger R)
     return [NSString stringWithFormat:@"%@ + j%ld * %@", outer, (long)(R - 1), stride];
     }
 
-static NSString* XTKExpr(XTKGen* g, NSString** type)
+static NSString* XTKExpr(XTKGen* g, NSString** type);
+
+// The subtree at g->pos, as XTKExpr writes it.
+static NSString* XTKNode(XTKGen* g, NSString** type)
     {
     NSString* t = g->pos < g->tk.count ? g->tk[g->pos] : @"";
     g->pos++;
     NSInteger R = g->R;
-    if ([t hasPrefix:@"t:"] || [t hasPrefix:@"s:"])
+    if ([t hasPrefix:@"t:"] || [t hasPrefix:@"s:"] || [t hasPrefix:@"u:"])
         {
-        NSUInteger i = g->leaf++;
+        NSUInteger i = [t hasPrefix:@"u:"] ? (NSUInteger)XTKAfter(t, 1).integerValue : g->leaf++;
         NSString* e = g->elem[i];
         *type = e;
-        if ([t hasPrefix:@"s:"])
+        if ([g->kind[i] isEqualToString:@"s"])
             return [NSString stringWithFormat:@"v%lu", (unsigned long)i];
         if (g->mode == 4)
             {
@@ -400,6 +414,58 @@ static NSString* XTKExpr(XTKGen* g, NSString** type)
     return [NSString stringWithFormat:@"(%@ %@ %@)", XTKAs(l, lt, E), op, XTKAs(r, rt, E)];
     }
 
+// The value of the subtree at g->pos. A subtree written twice with the same
+// operands (its canonical form: its tokens, each operand by its index) and
+// holding a Math function is computed once, into a local `c<n>` in g->lets,
+// and read from it after: the tree's operations, in their order, once each.
+static NSString* XTKExpr(XTKGen* g, NSString** type)
+    {
+    NSUInteger p = g->pos;
+    NSUInteger l0 = g->leaf;
+    if (g->share == 2)
+        {
+        NSArray* rec = g->at[@(p)];
+        NSString* key = rec ? rec[0] : nil;
+        if (key && [g->keys countForObject:key] > 1 && [key rangeOfString:@"fn:"].location != NSNotFound &&
+            ![rec[3] isEqualToString:@"mx"])
+            {
+            NSString* have = g->local[key];
+            if (have)
+                {
+                g->pos = [rec[1] unsignedIntegerValue];
+                g->leaf = [rec[2] unsignedIntegerValue];
+                *type = rec[3];
+                return have;
+                }
+            NSString* text = XTKNode(g, type);
+            NSString* name = [NSString stringWithFormat:@"c%lu", (unsigned long)g->local.count];
+            [g->lets appendFormat:@"%@ %@ = %@;\n", XTKSource(*type), name, text];
+            g->local[key] = name;
+            return name;
+            }
+        return XTKNode(g, type);
+        }
+    NSString* text = XTKNode(g, type);
+    if (g->share == 1)
+        {
+        NSMutableString* key = [NSMutableString string];
+        NSUInteger leaf = l0;
+        for (NSUInteger q = p; q < g->pos && q < g->tk.count; q++)
+            {
+            NSString* tok = g->tk[q];
+            if ([tok hasPrefix:@"t:"] || [tok hasPrefix:@"s:"])
+                [key appendFormat:@"L%lu ", (unsigned long)leaf++];
+            else if ([tok hasPrefix:@"u:"])
+                [key appendFormat:@"L%@ ", XTKAfter(tok, 1)];
+            else
+                [key appendFormat:@"%@ ", tok];
+            }
+        g->at[@(p)] = @[ key, @(g->pos), @(g->leaf), *type ?: @"" ];
+        [g->keys addObject:key];
+        }
+    return text;
+    }
+
 + (NSString*)tensorChunkKernelSource:(NSString*)sig
     {
     NSArray<NSString*>* tk = [sig componentsSeparatedByString:@" "];
@@ -414,8 +480,11 @@ static NSString* XTKExpr(XTKGen* g, NSString** type)
     NSString* dc = [self tensorKernelClasses:sig][0];
     NSInteger R = [dc substringFromIndex:dc.length - 1].integerValue;
     NSString* er = set ? XTKAfter(tk[0], 1) : nil;
-    // The value's type, from a first walk of the tree.
-    XTKGen g = { tk, kind, elem, rank, 1, 0, R, er ?: @"", 0, NO, nil, nil, nil };
+    // The value's type, and each subtree's canonical form, from a first walk
+    // of the tree.
+    NSMutableDictionary<NSNumber*, NSArray*>* at = [NSMutableDictionary dictionary];
+    NSCountedSet<NSString*>* keys = [NSCountedSet set];
+    XTKGen g = { tk, kind, elem, rank, 1, 0, R, er ?: @"", 0, NO, nil, nil, nil, 1, at, keys, nil, nil };
     NSString* vt = nil;
     (void)XTKExpr(&g, &vt);
     if (!er)
@@ -461,14 +530,24 @@ static NSString* XTKExpr(XTKGen* g, NSString** type)
         for (NSInteger k = 0; k < R; k++)
             [s appendFormat:@"u64 s%lu_%ld = s%lu_%ld_;\n", (unsigned long)i, (long)k, (unsigned long)i, (long)k];
         }
-    // The value at the flat index, and at the innermost level of the nest.
+    // The value at the flat index, and at the innermost level of the nest,
+    // each after the locals it reads.
+    NSMutableString* flatLets = [NSMutableString string];
+    NSMutableString* nestLets = [NSMutableString string];
+    NSMutableDictionary<NSString*, NSString*>* flatLocal = [NSMutableDictionary dictionary];
+    NSMutableDictionary<NSString*, NSString*>* nestLocal = [NSMutableDictionary dictionary];
     g.pos = 1;
     g.leaf = 0;
     g.mode = 0;
+    g.share = 2;
+    g.local = flatLocal;
+    g.lets = flatLets;
     NSString* flatValue = XTKAs(XTKExpr(&g, &vt), vt, er);
     g.pos = 1;
     g.leaf = 0;
     g.mode = 1;
+    g.local = nestLocal;
+    g.lets = nestLets;
     NSString* nestValue = XTKAs(XTKExpr(&g, &vt), vt, er);
     NSString* rIdx = XTKInner(R == 1 ? @"ro" : [NSString stringWithFormat:@"r%ld", (long)(R - 2)],
                               [NSString stringWithFormat:@"rs%ld", (long)(R - 1)], R);
@@ -508,7 +587,8 @@ static NSString* XTKExpr(XTKGen* g, NSString** type)
     for (NSUInteger i = 0; i < n; i++)
         if ([kind[i] isEqualToString:@"t"] && ![elem[i] isEqualToString:@"f4"])
             [s appendFormat:@"%@ q%lu = b%lu + o%lu;\n", XTKPtr(elem[i]), (unsigned long)i, (unsigned long)i, (unsigned long)i];
-    [s appendFormat:@"for (i64 i = lo; i < hi; i++)\n%@ = %@;\nreturn;\n}\n", f4 ? @"rb[ro + (u64)i]" : @"p[i]", flatValue];
+    [s appendFormat:@"for (i64 i = lo; i < hi; i++)\n{\n%@%@ = %@;\n}\nreturn;\n}\n", flatLets, f4 ? @"rb[ro + (u64)i]" : @"p[i]",
+                    flatValue];
     // The nest: the outermost dimension split, each level's indices advanced.
     for (NSInteger k = 0; k < R; k++)
         {
@@ -531,7 +611,7 @@ static NSString* XTKExpr(XTKGen* g, NSString** type)
                                        : [NSString stringWithFormat:@"a%lu_%ld", (unsigned long)i, (long)(k - 1)],
                                 (long)k, (unsigned long)i, (long)k];
         }
-    [s appendFormat:@"rb[%@] = %@;\n", rIdx, nestValue];
+    [s appendFormat:@"%@rb[%@] = %@;\n", nestLets, rIdx, nestValue];
     for (NSInteger k = 0; k < R; k++)
         [s appendString:@"}\n"];
     [s appendString:@"}\n"];
@@ -573,7 +653,8 @@ static NSString* XTKExpr(XTKGen* g, NSString** type)
         else
             [params appendFormat:@"%@ x%lu", XTKClass(elem[i], rank[i].integerValue), (unsigned long)i];
         }
-    [s appendFormat:@"%@ __tk_%@(%@)\n{\n", set ? @"void" : dc, h, params];
+    // The expression's site last, `file:line`, for XC_PAR_REPORT (xc_par_site).
+    [s appendFormat:@"%@ __tk_%@(%@, string site)\n{\nxc_par_site(site);\n", set ? @"void" : dc, h, params];
     for (NSInteger k = 0; k < R; k++)
         [s appendFormat:@"u64 n%ld = %@;\n", (long)k, set ? [NSString stringWithFormat:@"d._shape[%ld]", (long)k] : @"1"];
     for (NSUInteger i = 0; i < n; i++)
@@ -1202,7 +1283,8 @@ static NSString* XTKMatmulSource(NSString* e, NSUInteger goal)
         else
             [fparams appendFormat:@"%@ x%lu", XTKClass(elem[i], rank[i].integerValue), (unsigned long)i];
         }
-    [s appendFormat:@"%@ __tk_%@(%@)\n{\n", set ? @"void" : dc, h, fparams];
+    // The expression's site last, `file:line`, for XC_PAR_REPORT (xc_par_site).
+    [s appendFormat:@"%@ __tk_%@(%@, string site)\n{\nxc_par_site(site);\n", set ? @"void" : dc, h, fparams];
     for (NSInteger k = 0; k < R; k++)
         [s appendFormat:@"u64 n%ld = %@;\n", (long)k, set ? [NSString stringWithFormat:@"d._shape[%ld]", (long)k] : @"1"];
     NSMutableString* dims = [NSMutableString string];
@@ -1399,7 +1481,9 @@ static NSString* XTKMatmulSource(NSString* e, NSUInteger goal)
     NSString* dc = [self tensorKernelClasses:sig][0];
     NSInteger R = [dc substringFromIndex:dc.length - 1].integerValue;
     NSString* er = set ? XTKAfter(tk[0], 1) : nil;
-    XTKGen g = { tk, kind, elem, rank, 1, 0, R, er ?: @"", 0, NO, nil, nil, nil };
+    NSMutableDictionary<NSNumber*, NSArray*>* at = [NSMutableDictionary dictionary];
+    NSCountedSet<NSString*>* keys = [NSCountedSet set];
+    XTKGen g = { tk, kind, elem, rank, 1, 0, R, er ?: @"", 0, NO, nil, nil, nil, 1, at, keys, nil, nil };
     NSString* vt = nil;
     (void)XTKExpr(&g, &vt);
     if (!er)
@@ -1447,11 +1531,14 @@ static NSString* XTKMatmulSource(NSString* e, NSUInteger goal)
             [t appendFormat:@", u64 %@%ld", p, (long)k];
         return t;
     };
-    NSString* (^value)(int, BOOL) = ^NSString*(int mode, BOOL fromEb) {
-        XTKGen gv = { tk, kind, elem, rank, 1, 0, R, er, mode, fromEb, nil, nil, nil };
+    // The value in a mode, after the locals it reads: @[locals, value].
+    NSArray<NSString*>* (^value)(int, BOOL) = ^NSArray<NSString*>*(int mode, BOOL fromEb) {
+        NSMutableString* lets = [NSMutableString string];
+        NSMutableDictionary<NSString*, NSString*>* local = [NSMutableDictionary dictionary];
+        XTKGen gv = { tk, kind, elem, rank, 1, 0, R, er, mode, fromEb, nil, nil, nil, 2, at, keys, local, lets };
         NSString* t = nil;
         NSString* v = XTKExpr(&gv, &t);
-        return XTKAs(v, t, er);
+        return @[ lets, XTKAs(v, t, er) ];
     };
     // Item i as the result's indices, the last varying fastest: in 32-bit
     // division while the result has fewer than 2^32 elements (a GPU divides
@@ -1471,15 +1558,22 @@ static NSString* XTKMatmulSource(NSString* e, NSUInteger goal)
             [decomp appendFormat:@"j%ld = r %% n%ld;\nr = r / n%ld;\n", (long)k, (long)k, (long)k];
         [decomp appendString:@"j0 = r;\n}\n"];
         }
-    void (^helper)(NSString*, NSString*, NSString*, NSString*, NSString*, NSString*) =
-        ^(NSString* name, NSString* params, NSString* fw, NSString* fv, NSString* nw, NSString* nv) {
+    // fv and nv: a value as `value` gives it (@[locals, value]), or a plain
+    // one.
+    void (^helper)(NSString*, NSString*, NSString*, id, NSString*, id) =
+        ^(NSString* name, NSString* params, NSString* fw, id fvp, NSString* nw, id nvp) {
+          NSString* fl = [fvp isKindOfClass:[NSArray class]] ? fvp[0] : @"";
+          NSString* fv = [fvp isKindOfClass:[NSArray class]] ? fvp[1] : fvp;
+          NSString* nl = [nvp isKindOfClass:[NSArray class]] ? nvp[0] : @"";
+          NSString* nv = [nvp isKindOfClass:[NSArray class]] ? nvp[1] : nvp;
           [s appendFormat:@"void %@_%@(%@%@, bool flat, u64 total, bool serial)\n{\n", name, h, params, dimParams];
           [s appendString:@"if (serial || total < 32768)\n{\nif (flat)\n{\n"];
-          [s appendFormat:@"for (u64 i in 0..total) : serial\n%@ = %@;\n}\nelse\n{\n", fw, fv];
-          [s appendFormat:@"for (u64 i in 0..total) : serial\n{\n%@%@ = %@;\n}\n}\nreturn;\n}\n", decomp, nw, nv];
-          [s appendFormat:@"if (flat)\n{\npar tensor_contiguous%@\n{\nfor (u64 i in 0..total)\n%@ = %@;\n}\n}\n", goalAttr, fw, fv];
-          [s appendFormat:@"else\n{\npar tensor_strided%@\n{\nfor (u64 i in 0..total)\n{\n%@%@ = %@;\n}\n}\n}\n}\n", goalAttr,
-                          decomp, nw, nv];
+          [s appendFormat:@"for (u64 i in 0..total) : serial\n{\n%@%@ = %@;\n}\n}\nelse\n{\n", fl, fw, fv];
+          [s appendFormat:@"for (u64 i in 0..total) : serial\n{\n%@%@%@ = %@;\n}\n}\nreturn;\n}\n", decomp, nl, nw, nv];
+          [s appendFormat:@"if (flat)\n{\npar tensor_contiguous%@\n{\nfor (u64 i in 0..total)\n{\n%@%@ = %@;\n}\n}\n}\n", goalAttr, fl, fw,
+                          fv];
+          [s appendFormat:@"else\n{\npar tensor_strided%@\n{\nfor (u64 i in 0..total)\n{\n%@%@%@ = %@;\n}\n}\n}\n}\n", goalAttr,
+                          decomp, nl, nw, nv];
         };
     NSString* inFlat = set ? @"rb[ro + i]" : @"rb[i]";
     NSString* inNest = set ? [NSString stringWithFormat:@"rb[%@]", XTKSum(@"ro", @"rs", R)] : @"rb[i]";
@@ -1517,7 +1611,8 @@ static NSString* XTKMatmulSource(NSString* e, NSUInteger goal)
         else
             [params appendFormat:@"%@ x%lu", XTKClass(elem[i], rank[i].integerValue), (unsigned long)i];
         }
-    [s appendFormat:@"%@ __tk_%@(%@)\n{\n", set ? @"void" : dc, h, params];
+    // The expression's site last, `file:line`, for XC_PAR_REPORT (xc_par_site).
+    [s appendFormat:@"%@ __tk_%@(%@, string site)\n{\nxc_par_site(site);\n", set ? @"void" : dc, h, params];
     for (NSInteger k = 0; k < R; k++)
         [s appendFormat:@"u64 n%ld = %@;\n", (long)k, set ? [NSString stringWithFormat:@"d._shape[%ld]", (long)k] : @"1"];
     for (NSUInteger i = 0; i < n; i++)

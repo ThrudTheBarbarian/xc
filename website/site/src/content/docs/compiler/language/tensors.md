@@ -316,7 +316,41 @@ operands.
 An expression is computed by one loop over the result's elements, however
 many operators it has: `Math.sqrt(a * b + c) - e` reads each element of `a`,
 `b`, `c` and `e` once and makes no tensor for `a * b` or for the square root.
-Each statement is one loop; two statements are two.
+A name the expression reads twice is read once (`x * x`), and a part it
+computes twice, with a `Math` function in it, is computed once. Each
+statement is one loop; two statements are two, except as below.
+
+When optimising (any `-O` but `-O0`), a tensor declared with its value and
+read only by a later statement is computed in that statement's loop and
+never made:
+
+```c
+tensor<f32, 2> s = 1.0 / (1.0 + Math.exp(-x));
+dx += dy * s * (1.0 + x * (1.0 - s));        // one loop; s is never made
+```
+
+It is, when all of these hold:
+
+- `s` is a local, declared alone, with its value;
+- its value is an expression of operators, unary minus, casts and `Math`
+  functions (not a call, a matrix product or a conversion into block-scaled
+  storage);
+- the operands of both are names, literals and fields (`v.grad`, where the
+  class has a field of that name and no method of it with no arguments);
+- the later statement reads `s` only as an operand of its expression: a
+  declaration's or an assignment's value, or the one argument of a method
+  call that names `s`, the call's other arguments names, literals or fields;
+- nothing after that statement names `s`;
+- any statement between the two only declares or assigns names of its own,
+  calls nothing, and names neither `s` nor its operands.
+
+Each read of `s` then reads the expression's value at that element, as a
+value of `s`'s element type. Under the default `:goal(accuracy)` the result
+is the same, bit for bit, as without it. Under `:goal(speed)` a GPU may
+round the fused loop differently, as speed already allows within one loop.
+A shape mismatch among `s`'s operands is reported at the later statement.
+A temporary read by two statements, or by a reduction between the two, is
+still made.
 
 The loop is a [par block](/compiler/language/par/), so it runs where par
 runs a block: on the CPU's threads or on a GPU, as `--par-style`, `XC_PAR`
@@ -328,7 +362,9 @@ and every operand are contiguous with the same shape, the block is one flat
 loop the vectoriser can take, element i of each at its offset plus i;
 otherwise a second block computes each element's indices and reads every
 operand through its offset and strides (a broadcast dimension has stride 0).
-Which of the two runs is decided as the expression starts. A write into an
+Which of the two runs is decided as the expression starts. `XC_PAR_REPORT`
+names an expression's block by where it is, as `tensor file.xc:12
+(contiguous)` or `(strided)`. A write into an
 `f4` destination stays on the CPU's threads, split where a byte starts, so no
 two threads write one byte.
 

@@ -544,6 +544,31 @@ static BOOL pfwReplace(id obj, id old, id rep)
     return done;
     }
 
+// `old` replaced by `rep` where `root` itself holds it (an ivar, or an
+// element of an array an ivar holds, which is copied, not changed in place,
+// since it may be immutable). Whether it was.
+BOOL XTASTReplace(XTASTNode* root, XTASTNode* old, XTASTNode* rep)
+    {
+    __block BOOL done = NO;
+    pfwEachIvar(root, ^(Ivar iv, id val) {
+      if (done)
+          return;
+      if (val == old)
+          {
+          pfwSetIvar(root, iv, rep);
+          done = YES;
+          }
+      else if ([val isKindOfClass:[NSArray class]] && [(NSArray*)val indexOfObjectIdenticalTo:old] != NSNotFound)
+          {
+          NSMutableArray* a = [(NSArray*)val mutableCopy];
+          a[[a indexOfObjectIdenticalTo:old]] = rep;
+          pfwSetIvar(root, iv, a);
+          done = YES;
+          }
+    });
+    return done;
+    }
+
 /****************************************************************************\
 |* The goals of a lifted loop's copy, as a parse in the block's frame read
 |* them: a loop without a goal of its own takes `g`, the goal around it, the

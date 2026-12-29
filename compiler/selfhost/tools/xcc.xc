@@ -8584,7 +8584,11 @@ void xccMain(void)
             }
         }
     else
+        {
+        // A tensor temporary fused into its reader, when optimising.
+        d.fe().setTensorFuse(d.opt() > (u32)0);
         mod = Frontend.lower(d.fe());
+        }
     if (mod == 0) { driverExit((i32)3); return; }
     if (!oneRuntimeWithLibraries(d)) { driverExit((i32)1); return; }
     // --emit-ir: the module as lowering left it, before any optimisation.
