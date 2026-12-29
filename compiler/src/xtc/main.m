@@ -3048,10 +3048,11 @@ static int linkAndroidApk(const char *argv0, XTCommandLineOptions *opts,
         {
             NSMutableString *exp = [NSMutableString stringWithString:@"ANativeActivity_onCreate\n"];
             if (opts.ipcService.length || opts.ipcPeer.length)
-                [exp appendString:@"Java_org_compile_xc_XcIPCService_nativeStart\n"
-                                     "Java_org_compile_xc_XcIPCService_nativeBind\n"
-                                     "Java_org_compile_xc_XcIPC_nativeConnected\n"
-                                     "Java_org_compile_xc_XcIPC_nativeDisconnected\n"];
+                // JNI escapes "_" in the package name (org.compile_xc) as "_1".
+                [exp appendString:@"Java_org_compile_1xc_XcIPCService_nativeStart\n"
+                                     "Java_org_compile_1xc_XcIPCService_nativeBind\n"
+                                     "Java_org_compile_1xc_XcIPC_nativeConnected\n"
+                                     "Java_org_compile_1xc_XcIPC_nativeDisconnected\n"];
             [exp writeToFile:exportsPath atomically:YES encoding:NSUTF8StringEncoding error:NULL];
         }
         rc = runChild(ln, @[@"--android", @"so",

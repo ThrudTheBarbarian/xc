@@ -2317,10 +2317,11 @@ void emitApkPackage(DriverOptions* d, String* prog)
     Array* exports = new Array();
     exports.add((Object*)String.withCString("ANativeActivity_onCreate"));
     if (ipc) {
-        exports.add((Object*)String.withCString("Java_org_compile_xc_XcIPCService_nativeStart"));
-        exports.add((Object*)String.withCString("Java_org_compile_xc_XcIPCService_nativeBind"));
-        exports.add((Object*)String.withCString("Java_org_compile_xc_XcIPC_nativeConnected"));
-        exports.add((Object*)String.withCString("Java_org_compile_xc_XcIPC_nativeDisconnected"));
+        // JNI escapes "_" in the package name (org.compile_xc) as "_1".
+        exports.add((Object*)String.withCString("Java_org_compile_1xc_XcIPCService_nativeStart"));
+        exports.add((Object*)String.withCString("Java_org_compile_1xc_XcIPCService_nativeBind"));
+        exports.add((Object*)String.withCString("Java_org_compile_1xc_XcIPC_nativeConnected"));
+        exports.add((Object*)String.withCString("Java_org_compile_1xc_XcIPC_nativeDisconnected"));
     }
     String* soname = String.withCString("lib");
     soname.append(name); soname.appendCString(".so");

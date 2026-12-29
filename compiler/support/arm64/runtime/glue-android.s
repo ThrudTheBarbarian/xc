@@ -1397,10 +1397,10 @@ xt_android_cert_package:                // @xt_android_cert_package
 .Lglue_func_end9:
 	.size	xt_android_cert_package, .Lglue_func_end9-xt_android_cert_package
                                         // -- End function
-	.globl	Java_org_compile_xc_XcIPC_nativeConnected // -- Begin function Java_org_compile_xc_XcIPC_nativeConnected
+	.globl	Java_org_compile_1xc_XcIPC_nativeConnected // -- Begin function Java_org_compile_1xc_XcIPC_nativeConnected
 	.p2align	2
-	.type	Java_org_compile_xc_XcIPC_nativeConnected,@function
-Java_org_compile_xc_XcIPC_nativeConnected: // @Java_org_compile_xc_XcIPC_nativeConnected
+	.type	Java_org_compile_1xc_XcIPC_nativeConnected,@function
+Java_org_compile_1xc_XcIPC_nativeConnected: // @Java_org_compile_1xc_XcIPC_nativeConnected
 // %bb.0:
 	adrp	x8, xt_android_hook_connected
 	ldr	x9, [x8, :lo12:xt_android_hook_connected]
@@ -1413,12 +1413,12 @@ Java_org_compile_xc_XcIPC_nativeConnected: // @Java_org_compile_xc_XcIPC_nativeC
 .Lglue_BB10_2:
 	ret
 .Lglue_func_end10:
-	.size	Java_org_compile_xc_XcIPC_nativeConnected, .Lglue_func_end10-Java_org_compile_xc_XcIPC_nativeConnected
+	.size	Java_org_compile_1xc_XcIPC_nativeConnected, .Lglue_func_end10-Java_org_compile_1xc_XcIPC_nativeConnected
                                         // -- End function
-	.globl	Java_org_compile_xc_XcIPC_nativeDisconnected // -- Begin function Java_org_compile_xc_XcIPC_nativeDisconnected
+	.globl	Java_org_compile_1xc_XcIPC_nativeDisconnected // -- Begin function Java_org_compile_1xc_XcIPC_nativeDisconnected
 	.p2align	2
-	.type	Java_org_compile_xc_XcIPC_nativeDisconnected,@function
-Java_org_compile_xc_XcIPC_nativeDisconnected: // @Java_org_compile_xc_XcIPC_nativeDisconnected
+	.type	Java_org_compile_1xc_XcIPC_nativeDisconnected,@function
+Java_org_compile_1xc_XcIPC_nativeDisconnected: // @Java_org_compile_1xc_XcIPC_nativeDisconnected
 // %bb.0:
 	adrp	x8, xt_android_hook_disconnected
 	ldr	x9, [x8, :lo12:xt_android_hook_disconnected]
@@ -1430,12 +1430,12 @@ Java_org_compile_xc_XcIPC_nativeDisconnected: // @Java_org_compile_xc_XcIPC_nati
 .Lglue_BB11_2:
 	ret
 .Lglue_func_end11:
-	.size	Java_org_compile_xc_XcIPC_nativeDisconnected, .Lglue_func_end11-Java_org_compile_xc_XcIPC_nativeDisconnected
+	.size	Java_org_compile_1xc_XcIPC_nativeDisconnected, .Lglue_func_end11-Java_org_compile_1xc_XcIPC_nativeDisconnected
                                         // -- End function
-	.globl	Java_org_compile_xc_XcIPCService_nativeStart // -- Begin function Java_org_compile_xc_XcIPCService_nativeStart
+	.globl	Java_org_compile_1xc_XcIPCService_nativeStart // -- Begin function Java_org_compile_1xc_XcIPCService_nativeStart
 	.p2align	2
-	.type	Java_org_compile_xc_XcIPCService_nativeStart,@function
-Java_org_compile_xc_XcIPCService_nativeStart: // @Java_org_compile_xc_XcIPCService_nativeStart
+	.type	Java_org_compile_1xc_XcIPCService_nativeStart,@function
+Java_org_compile_1xc_XcIPCService_nativeStart: // @Java_org_compile_1xc_XcIPCService_nativeStart
 // %bb.0:
 	sub	sp, sp, #96
 	ldr	x8, [x0]
@@ -1480,7 +1480,7 @@ Java_org_compile_xc_XcIPCService_nativeStart: // @Java_org_compile_xc_XcIPCServi
 	add	sp, sp, #96
 	ret
 .Lglue_func_end12:
-	.size	Java_org_compile_xc_XcIPCService_nativeStart, .Lglue_func_end12-Java_org_compile_xc_XcIPCService_nativeStart
+	.size	Java_org_compile_1xc_XcIPCService_nativeStart, .Lglue_func_end12-Java_org_compile_1xc_XcIPCService_nativeStart
                                         // -- End function
 	.p2align	2                               // -- Begin function xt_service_main
 	.type	xt_service_main,@function
@@ -1544,10 +1544,10 @@ xt_service_main:                        // @xt_service_main
 .Lglue_func_end13:
 	.size	xt_service_main, .Lglue_func_end13-xt_service_main
                                         // -- End function
-	.globl	Java_org_compile_xc_XcIPCService_nativeBind // -- Begin function Java_org_compile_xc_XcIPCService_nativeBind
+	.globl	Java_org_compile_1xc_XcIPCService_nativeBind // -- Begin function Java_org_compile_1xc_XcIPCService_nativeBind
 	.p2align	2
-	.type	Java_org_compile_xc_XcIPCService_nativeBind,@function
-Java_org_compile_xc_XcIPCService_nativeBind: // @Java_org_compile_xc_XcIPCService_nativeBind
+	.type	Java_org_compile_1xc_XcIPCService_nativeBind,@function
+Java_org_compile_1xc_XcIPCService_nativeBind: // @Java_org_compile_1xc_XcIPCService_nativeBind
 // %bb.0:
 	cbz	x2, .Lglue_BB14_7
 // %bb.1:
@@ -1603,7 +1603,7 @@ Java_org_compile_xc_XcIPCService_nativeBind: // @Java_org_compile_xc_XcIPCServic
 	ldp	x30, x23, [sp], #48             // 16-byte Folded Reload
 	ret
 .Lglue_func_end14:
-	.size	Java_org_compile_xc_XcIPCService_nativeBind, .Lglue_func_end14-Java_org_compile_xc_XcIPCService_nativeBind
+	.size	Java_org_compile_1xc_XcIPCService_nativeBind, .Lglue_func_end14-Java_org_compile_1xc_XcIPCService_nativeBind
                                         // -- End function
 	.globl	ANativeActivity_onCreate        // -- Begin function ANativeActivity_onCreate
 	.p2align	2

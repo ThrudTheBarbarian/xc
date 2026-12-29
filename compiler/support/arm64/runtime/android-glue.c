@@ -325,21 +325,23 @@ int xt_android_cert_package(const char* pkg, unsigned char* out, int max)
 static void* xt_service_main(void* a);
 
 // The Java native methods in the fixed bootstrap dex (XcIPC, XcIPCService).
-JNIEXPORT void JNICALL Java_org_compile_xc_XcIPC_nativeConnected(JNIEnv* env, jclass c, jint id, jobject binder)
+// JNI escapes "_" in a class or package name as "_1": the classes live in
+// org.compile_xc, so the symbols are Java_org_compile_1xc_...
+JNIEXPORT void JNICALL Java_org_compile_1xc_XcIPC_nativeConnected(JNIEnv* env, jclass c, jint id, jobject binder)
     {
     (void)c;
     if (xt_android_hook_connected)
         xt_android_hook_connected((void*)env, (int)id, (void*)binder);
     }
 
-JNIEXPORT void JNICALL Java_org_compile_xc_XcIPC_nativeDisconnected(JNIEnv* env, jclass c, jint id)
+JNIEXPORT void JNICALL Java_org_compile_1xc_XcIPC_nativeDisconnected(JNIEnv* env, jclass c, jint id)
     {
     (void)env; (void)c;
     if (xt_android_hook_disconnected)
         xt_android_hook_disconnected((int)id);
     }
 
-JNIEXPORT void JNICALL Java_org_compile_xc_XcIPCService_nativeStart(JNIEnv* env, jclass c, jobject ctx)
+JNIEXPORT void JNICALL Java_org_compile_1xc_XcIPCService_nativeStart(JNIEnv* env, jclass c, jobject ctx)
     {
     (void)c;
     (*env)->GetJavaVM(env, &gVm);
@@ -354,7 +356,7 @@ JNIEXPORT void JNICALL Java_org_compile_xc_XcIPCService_nativeStart(JNIEnv* env,
     pthread_attr_destroy(&attr);
     }
 
-JNIEXPORT jobject JNICALL Java_org_compile_xc_XcIPCService_nativeBind(JNIEnv* env, jclass c, jstring name)
+JNIEXPORT jobject JNICALL Java_org_compile_1xc_XcIPCService_nativeBind(JNIEnv* env, jclass c, jstring name)
     {
     (void)c;
     if (!name)
