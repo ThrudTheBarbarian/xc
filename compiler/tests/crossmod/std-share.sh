@@ -14,6 +14,8 @@
 #   arm64-linux  run here on an arm64 Linux host, else on
 #           $XTC_LINUX_ARM64_HOST
 #   android run over adb when a device or emulator is up
+#   win64   built here, run under Wine, and on $XTC_WIN64_HOST (a Windows
+#           host over ssh) when set
 #
 #   bash tests/crossmod/std-share.sh
 XC_PLAT=${XC_PLAT:-$( [ "$(uname -s)" = Darwin ] && echo osx || echo linux )}
@@ -72,6 +74,7 @@ cobj() {  # <target>
 }
 matrix() {  # <target> <library extension> <runner> [with a C object in LibB]
     local arch=$1 ext=$2 run=$3 C d got ob="" tag=""
+    local exe=prog; [ $arch = win64 ] && exe=prog.exe
     if [ -n "${4:-}" ]; then
         ob=$(cobj $arch)
         [ -n "$ob" ] || { echo "SKIP  $arch: no clang for its C object"; return; }
@@ -88,7 +91,7 @@ matrix() {  # <target> <library extension> <runner> [with a C object in LibB]
             prog $1 $2 > "$d/prog.xc"
             ( cd "$d" && "$BIN/$C" -q -A $arch -H "$(homefor $arch)" --emit-lib -o libLibA.$ext "$TMP/LibA.xc" \
               && "$BIN/$C" -q -A $arch -H "$(homefor $arch)" --emit-lib -o libLibB.$ext "$TMP/LibB.xc" $ob \
-              && "$BIN/$C" -q -A $arch -H "$(homefor $arch)" -L . -o prog prog.xc ) 2>"$d/err" \
+              && "$BIN/$C" -q -A $arch -H "$(homefor $arch)" -L . -o $exe prog.xc ) 2>"$d/err" \
                 || { bad "$arch $C, $1 then $2$tag: build failed"; sed 's/^/        /' "$d/err" | head -4; continue; }
             got=$($run "$d")
             [ "$got" = "$WANT" ] || { bad "$arch $C, $1 then $2$tag:"; echo "$got" | sed 's/^/        /'; }
@@ -160,6 +163,33 @@ if [ -x "$ADB" ] && "$ADB" get-state 2>/dev/null | grep -q device; then
     [ $fail = $before ] && echo "PASS  android: two libraries share their standard-library state (over adb)"
 else
     echo "SKIP  android: no device or emulator up — built nothing, ran nothing"
+fi
+
+# win64: each library binds its uses of the shared state to the first copy
+# the program lists, in its entry point (#1696). Run under Wine, and on a
+# Windows host over ssh when XTC_WIN64_HOST names one.
+before=$fail
+run_wine() { ( cd "$1" && WINEDLLOVERRIDES="winedbg.exe=d" WINEDEBUG=-all wine ./prog.exe 2>/dev/null | tr -d '\r' ); }
+WHOST=${XTC_WIN64_HOST:-}
+run_win() {
+    local rd="xc-stdshare-$$"
+    ssh "$WHOST" "Remove-Item -Recurse -Force -ErrorAction SilentlyContinue \$env:TEMP\\$rd; New-Item -ItemType Directory \$env:TEMP\\$rd | Out-Null" </dev/null >/dev/null
+    scp -q "$1/prog.exe" "$1"/*.dll "$WHOST:AppData/Local/Temp/$rd/"
+    ssh "$WHOST" "cd \$env:TEMP\\$rd; ./prog.exe; cd ..; Remove-Item -Recurse -Force $rd" </dev/null 2>&1 | tr -d '\r'
+}
+if ! rowok win64; then
+    echo "SKIP  win64: this host cannot build the win64 libRuntime"
+elif command -v wine >/dev/null 2>&1; then
+    export WINEPREFIX="${WINEPREFIX:-$HOME/.wine-gates}"
+    matrix win64 dll run_wine
+    [ $fail = $before ] && echo "PASS  win64: two libraries share their standard-library state (under wine)"
+    if [ -n "$WHOST" ] && ssh -o ConnectTimeout=8 -o BatchMode=yes "$WHOST" "echo ok" >/dev/null 2>&1; then
+        before=$fail
+        matrix win64 dll run_win
+        [ $fail = $before ] && echo "PASS  win64: two libraries share their standard-library state (on $WHOST)"
+    fi
+else
+    echo "SKIP  win64: no wine — built nothing, ran nothing"
 fi
 
 [ $fail = 0 ] && echo "std-share: ok"

@@ -8238,6 +8238,13 @@ class X86_64
                 // load back to the lea when the image defines the symbol.
                 _out.appendFormat("\tmov\trax, [rip+%s@GOTPCREL]\n", nm.cString());
                 }
+            else if (_win64 && symbolIsInterposed(o.name()))
+                {
+                // State shared with every library that carries it (#1696): its
+                // address is the content of this library's word for it, which
+                // the DLL's entry point points at the copy the program uses.
+                _out.appendFormat("\tmov\trax, [rip+__xcc_sh_%s]\n", nm.cString());
+                }
             else if (_win64 && symbolIsExternData(o.name()))
                 {
                 // DATA from a DLL (a library's standard-library state): its
@@ -11844,6 +11851,48 @@ class X86_64
                 _out.appendFormat("\t.quad\t%s\n", safeSym((String*)m.modinits().get(i)).cString());
             _out.appendCString("\t.globl\t__xt_ctors_end\n__xt_ctors_end:\n");
             }
+        if (_win64)
+            emitSharedTable(m);
+        }
+
+    // A win64 library's words for the standard-library state it shares with
+    // other libraries (#1696). DLL imports name one DLL each, so the loader
+    // merges nothing: the library loads the address of each such definition
+    // from a word of its own (`__xcc_sh_<name>`), which starts out naming its
+    // own copy. __xcc_sh_tab lists those words and the vtable words naming
+    // that state (a count, then the word, the symbol's name and an addend), and
+    // dllmain-win64.s points each at the copy the program uses before the
+    // library's constructors run.
+    Array* _shWords;
+
+    void emitSharedTable(IRModule* m)
+        {
+        Array* names = new Array();
+        for (u32 i = (u32)0; i < m.syms().count(); i = i + (u32)1)
+            {
+            IRSymbol* sym = (IRSymbol*)m.syms().get(i);
+            if (sym.isExtern() || !sym.attr(String.withCString("interpose")))
+                continue;
+            if (sym.kind() == (u8)SYM_DATAGLOBAL || sym.kind() == (u8)SYM_VTABLE)
+                names.add((Object*)sym.name());
+            }
+        if (names.count() == (u32)0 && _shWords.count() == (u32)0)
+            return;
+        _out.appendCString("\t.data\n\t.p2align 3\n");
+        for (u32 i = (u32)0; i < names.count(); i = i + (u32)1)
+            {
+            String* nm = safeSym((String*)names.get(i));
+            _out.appendFormat("__xcc_sh_%s:\n\t.quad\t%s\n", nm.cString(), nm.cString());
+            }
+        _out.appendFormat("__xcc_sh_tab:\n\t.quad\t%lu\n", names.count() + _shWords.count());
+        for (u32 i = (u32)0; i < names.count(); i = i + (u32)1)
+            _out.appendFormat("\t.quad\t__xcc_sh_%s, .Lxcc_shn%lu, 0\n", safeSym((String*)names.get(i)).cString(), i);
+        for (u32 i = (u32)0; i < _shWords.count(); i = i + (u32)1)
+            _out.appendFormat("\t.quad\t.Lxcc_shw%lu, .Lxcc_shn%lu, 0\n", i, names.count() + i);
+        for (u32 i = (u32)0; i < names.count(); i = i + (u32)1)
+            _out.appendFormat(".Lxcc_shn%lu:\n\t.asciz\t\"%s\"\n", i, safeSym((String*)names.get(i)).cString());
+        for (u32 i = (u32)0; i < _shWords.count(); i = i + (u32)1)
+            _out.appendFormat(".Lxcc_shn%lu:\n\t.asciz\t\"%s\"\n", names.count() + i, safeSym((String*)_shWords.get(i)).cString());
         }
 
     void emitDataGlobal(IRSymbol* sym, String* data, String* bss)
@@ -11979,6 +12028,7 @@ class X86_64
     // One 8-byte pointer per slot — host pointers are 8 bytes here.
     void emitVTables(IRModule* m, String* vtbl)
         {
+        _shWords = new Array();
         for (u32 i = (u32)0; i < m.syms().count(); i = i + (u32)1)
             {
             IRSymbol* sym = (IRSymbol*)m.syms().get(i);
@@ -12011,6 +12061,13 @@ class X86_64
                 String* pfx = String.withCString("__protoid_");
                 if (entry.hasPrefix(pfx))
                     vtbl.appendFormat("\t.quad\t%s\n", entry.substringFromByte(pfx.byteLength()).cString());
+                // A word naming shared state (a parent's table) on win64: listed
+                // for the DLL's entry point to point at the copy the program uses.
+                else if (_win64 && symbolIsInterposed(entry))
+                    {
+                    vtbl.appendFormat(".Lxcc_shw%lu:\n\t.quad\t%s\n", _shWords.count(), safeSym(entry).cString());
+                    _shWords.add((Object*)entry);
+                    }
                 else
                     vtbl.appendFormat("\t.quad\t%s\n", safeSym(entry).cString());
                 }
