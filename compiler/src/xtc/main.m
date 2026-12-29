@@ -6072,6 +6072,9 @@ static int dispatchIRPipeline(const char *argv0, XTCommandLineOptions *opts) {
     else if (opts.parDeviceDefault == 2) [feArgs addObject:@"--par-style=gpu"];
     if (opts.goalDefault == 1)        [feArgs addObject:@"-fgoal=speed"];
     if (opts.goalDefault == 2)        [feArgs addObject:@"-fgoal=accuracy"];
+    // The optimisation level: without it the front end reads its own default
+    // (-O3), whatever the command line says.
+    [feArgs addObject:[NSString stringWithFormat:@"-O%ld", (long)opts.optimisationLevel]];
     if (opts.warnParAuto)             [feArgs addObject:@"-Wpar-auto"];
     if (opts.warnParFields)           [feArgs addObject:@"-Wpar-fields"];   // #146: the front end reports
     if (opts.migrateVersions.length)
