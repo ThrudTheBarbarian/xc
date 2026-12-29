@@ -392,6 +392,7 @@ class Rig {
         r1 = 0;
         break;
       case OP.EXIT:
+        this._answer(prog, 0, 0);
         this._exited(prog, a);
         this._kill(prog);
         return;
