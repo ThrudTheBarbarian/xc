@@ -25,6 +25,9 @@ for p in glob.glob(root + "/**/*.md", recursive=True) + glob.glob(root + "/**/*.
     slugs.add("/" + rel.rstrip("/"))
 
 files = set(os.listdir(dls)) if os.path.isdir(dls) else set()
+# A git worktree (or any checkout without the release mirror) has only website/downloads/.gitkeep:
+# the archives live in the deploy mirror outside git, so there is nothing to check them against.
+mirror = any(not f.startswith(".") for f in files)
 pub   = os.path.join(here, "public")
 
 bad = {}
@@ -34,7 +37,7 @@ for p in sorted(glob.glob(root + "/**/*.md", recursive=True) +
     for m in re.finditer(r"\]\((/[^)#\s]*)(?:#[^)\s]*)?\)", text):
         t = m.group(1)
         if t.startswith("/downloads/"):
-            if os.path.basename(t) not in files:
+            if mirror and os.path.basename(t) not in files:
                 bad.setdefault(os.path.relpath(p, root), set()).add(t)
         elif re.search(r"\.(png|jpg|jpeg|svg|webp|gif|zip|pdf)$", t):
             if not os.path.exists(os.path.join(pub, t.lstrip("/"))):
@@ -96,5 +99,7 @@ if pending_hits:
           f"promises these ==")
 if known_hits:
     print(f"== links: {known_hits} KNOWN-BROKEN (historical download archives, not in website/downloads/) ==")
+if not mirror:
+    print("== links: downloads mirror absent (website/downloads/ has only .gitkeep): /downloads/ links not checked ==")
 print(f"== links: {n} broken ==")
 sys.exit(1 if n else 0)
