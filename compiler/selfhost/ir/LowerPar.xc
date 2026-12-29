@@ -698,9 +698,20 @@ class ParMMScan
     // Each `Par.kept(n)` the parser put at a lifted loop's site becomes the
     // answer: true where block n stays a block, false where par-check demoted
     // it, so the branch not taken is dead code and goes. The call's memory
-    // result is its memory input. As the reference.
+    // result is its memory input. n is the site's number among the unit's par
+    // blocks, which the parser records for each block's class (Node.parSite);
+    // the class's name ends in its number among its own file's blocks
+    // (#1795), another count once a unit has blocks from more than one file.
+    // As the reference.
     final void parResolveKept(void)
         {
+        Set* demoted = new Set();
+        Array* sv = _parSerial == (Set*)0 ? new Array() : _parSerial.allObjects();
+        for (u32 si = (u32)0; si < sv.count(); si = si + (u32)1) {
+            u32 site = Node.parSite((String*)sv.get(si));
+            if (site > (u32)0)
+                demoted.add((Hashable*)Number.with((i64)(site - (u32)1)));
+        }
         for (u32 fi = (u32)0; fi < _m.funcs().count(); fi = fi + (u32)1)
             {
             IRFunc* f = (IRFunc*)_m.funcs().get(fi);
@@ -718,17 +729,8 @@ class ParMMScan
                     i64 n = parConstOperand(f, (IROperand*)c.ops().get((u32)1));
                     if (n < (i64)0)
                         continue;
-                    // Block n's class, `ParImpl$<unit tag>$<n>` (#1795): kept
-                    // unless it is one par-check made serial.
-                    String* tail = String.withFormat("$%lld", n);
-                    bool keep = true;
-                    Array* sv = _parSerial == (Set*)0 ? new Array() : _parSerial.allObjects();
-                    for (u32 si = (u32)0; si < sv.count(); si = si + (u32)1) {
-                        String* sn = (String*)sv.get(si);
-                        if (sn.hasPrefix(String.withCString("ParImpl$")) && !sn.hasPrefix(String.withCString("ParImpl$o"))
-                            && sn.hasSuffix(tail))
-                            keep = false;
-                    }
+                    // Kept unless site n's block is one par-check made serial.
+                    bool keep = !demoted.contains((Hashable*)Number.with(n));
                     IRInsn* k = IRInsn.with(String.withCString("Const"));
                     k.add(IROperand.immI(keep ? (i64)1 : (i64)0, String.withCString("Bool")));
                     k.setRes(c.res());

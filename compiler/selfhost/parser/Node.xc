@@ -182,6 +182,25 @@ class Node
         return (Set*)_parFresh.get((Hashable*)cls);
         }
 
+    // A par block's class -> the number its site gives `Par.kept` (the
+    // unit's count of par blocks, not the file's that ends the class's name),
+    // plus 1; 0 for any other class. LowerPar answers the call from it. The
+    // reference keeps it on the class declaration (parSite).
+    static Map* _parSite;
+    static void setParSite(String* cls, u32 site)
+        {
+        if (_parSite == (Map*)0)
+            _parSite = new Map();
+        _parSite.set((Hashable*)String.withString(cls), (Object*)Number.with(site + (u32)1));
+        }
+    static u32 parSite(String* cls)
+        {
+        if (_parSite == (Map*)0 || cls == (String*)0)
+            return (u32)0;
+        Number* n = (Number*)_parSite.get((Hashable*)cls);
+        return n == (Number*)0 ? (u32)0 : n.asU32();
+        }
+
     // The bit of a callee-saved register in an asm block's clobber mask, or
     // -1: arm64 x19-x28 (0-9) and d8-d15 (10-17, v8-v15 alike); x86-64 rbx
     // (18), r12-r15 (19-22), and Windows' rdi (23), rsi (24) and xmm6-xmm15

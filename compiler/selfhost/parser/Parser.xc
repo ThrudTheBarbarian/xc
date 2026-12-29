@@ -16764,6 +16764,10 @@ class Parser
         _parCounter = _parCounter + (u32)1;
         String* implName = generatedName("ParImpl$", _parTok != (Token*)0 ? _parTok : cur(), true);
         _typeNames.add((Hashable*)String.withString(implName));
+        // Its site's number for Par.kept, which the class's name no longer
+        // carries: the name counts the file's blocks (#1795), the site the
+        // unit's. As the reference.
+        Node.setParSite(implName, counter);
         String* implPtr = String.withString(implName); implPtr.appendByte((u8)'*');
 
         Node* cls = mkNamed((u16)nkClassDecl, implName);

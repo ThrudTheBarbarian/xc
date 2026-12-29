@@ -675,6 +675,11 @@ typedef NS_ENUM(NSInteger, XTPlacement) {
 // fresh (`T t = new tensor<…>(…)`, never assigned again, address never
 // taken), each its own storage (XTParser+Tensors.m, the par check).
 @property(nonatomic, copy, nullable) NSSet<NSString*>* parFreshTensors;
+// A par block's class: the number its site gives `Par.kept` (the unit's
+// count of par blocks, not the file's that ends the class's name), plus 1;
+// 0 for any other class. par-check answers the call from it. As the port's
+// Node.parSite.
+@property(nonatomic) NSUInteger parSite;
 /****************************************************************************\
 |* Set by sema when it observes at least one `new ClassName(…)` site.
 |* On banked-heap targets the codegen uses this to auto-place methods

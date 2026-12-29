@@ -228,9 +228,20 @@ static void parRewriteUses(XTIRFunction* fn, XTIRValueId old, XTIROperand* to)
 // Each `Par.kept(n)` the parser put at a lifted loop's site becomes the
 // answer: true where block n stays a block, false where par-check demoted it,
 // so the branch not taken is dead code and goes. The call's memory result is
-// its memory input. As the port's parResolveKept.
-static void parResolveKept(XTIRModule* module, NSSet<NSString*>* serial)
+// its memory input. n is the site's number among the unit's par blocks, which
+// each block's class records (parSite); the class's name ends in its number
+// among its own file's blocks (#1795), another count once a unit has blocks
+// from more than one file. As the port's parResolveKept.
+static void parResolveKept(XTIRModule* module, NSSet<NSString*>* serial,
+                           NSDictionary<NSString*, XTClassDeclNode*>* classDecls)
     {
+    NSMutableSet<NSNumber*>* demoted = [NSMutableSet set];
+    for (NSString* sn in serial)
+        {
+        NSUInteger site = classDecls[sn].parSite;
+        if (site > 0)
+            [demoted addObject:@(site - 1)];
+        }
     for (XTIRFunction* fn in module.functions)
         {
         NSMutableDictionary<NSNumber*, XTIRInsn*>* defs = nil;
@@ -253,13 +264,8 @@ static void parResolveKept(XTIRModule* module, NSSet<NSString*>* serial)
                 int64_t n = parConstOperand(c.operands[1], defs);
                 if (n < 0)
                     continue;
-                // Block n's class, `ParImpl$<unit tag>$<n>` (#1795): kept
-                // unless it is one par-check made serial. As the port.
-                NSString* tail = [NSString stringWithFormat:@"$%lld", n];
-                BOOL keep = YES;
-                for (NSString* sn in serial)
-                    if ([sn hasPrefix:@"ParImpl$"] && ![sn hasPrefix:@"ParImpl$o"] && [sn hasSuffix:tail])
-                        keep = NO;
+                // Kept unless site n's block is one par-check made serial.
+                BOOL keep = ![demoted containsObject:@(n)];
                 XTIRInsn* k = [[XTIRInsn alloc] initWithOpcode:XTIROpConst
                                                         result:c.result
                                                       operands:@[ [XTIROperand immIWithType:[XTIRType boolType] value:keep ? 1 : 0] ]
@@ -4661,7 +4667,7 @@ static void narrowSubstAll(XTIRFunction* g, XTIRValueId from, XTIRValueId to)
                 demoted++;
             }
         gParAllAutoDemoted = blocks > 0 && demoted == blocks;
-        parResolveKept(module, serial);
+        parResolveKept(module, serial, classDecls);
         parPureRefs(module);
         [self fillSourcesIn:module classDecls:classDecls diagnostics:diag serial:serial];
         }

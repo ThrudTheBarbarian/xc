@@ -2921,6 +2921,10 @@ static BOOL XTParMayBeMatMul(XTBlockNode* body)
                                                          location:loc];
     // The block's class: its run is the kernel (the lowering marks it).
     impl.isParBlock = YES;
+    // Its site's number for Par.kept (below), which the class's name no
+    // longer carries: the name counts the file's blocks (#1795), the site the
+    // unit's.
+    impl.parSite = counter + 1;
     XTASTNode* tensorGuard = nil;
     // Its captured tensors that are each a storage of their own (the par
     // check's tensor rule).
