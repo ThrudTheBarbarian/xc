@@ -811,13 +811,14 @@ class IPCAndroidTransport : IPCTransport
 pointer _ipcAndroidHookBind(pointer env, u8* name)
     {
     String* nm = String.withCString(name);
-    IPCAndroidLib* l = _ipc_android_lib;
-    if (l == (IPCAndroidLib*)0)
-        return (pointer)0;
     u32 waited = (u32)0;
     while (waited < (u32)10000)
         {
-        if (_ipc_android_served != (Map*)0)
+        // The hook is installed as soon as _init has opened the library, which
+        // can be before serve has made its binder: wait for it rather than
+        // answer null, which would fail the bind.
+        IPCAndroidLib* l = _ipc_android_lib;
+        if (l != (IPCAndroidLib*)0 && _ipc_android_served != (Map*)0)
             {
             IPCAndroidServed* sv = (IPCAndroidServed*)_ipc_android_served.get((Hashable*)nm);
             if (sv != (IPCAndroidServed*)0 && sv.binder != (pointer)0)
@@ -960,12 +961,6 @@ class IPCAndroid
     {
     static void _init(void)
         {
-        if (xt_android_hook_bind == (pointer)0)
-            {
-            xt_android_hook_bind = (pointer)&_ipcAndroidHookBind;
-            xt_android_hook_connected = (pointer)&_ipcAndroidHookConnected;
-            xt_android_hook_disconnected = (pointer)&_ipcAndroidHookDisconnected;
-            }
         if (_ipc_android_lib == (IPCAndroidLib*)0 && _ipc_android_tried == (i32)0)
             {
             _ipc_android_tried = (i32)1;
@@ -981,6 +976,13 @@ class IPCAndroid
             _ipc_android_served = new Map();
         if (_ipc_android_conns == (Map*)0)
             _ipc_android_conns = new Map();
+        // The hooks come last, once everything they use is in place.
+        if (xt_android_hook_bind == (pointer)0)
+            {
+            xt_android_hook_bind = (pointer)&_ipcAndroidHookBind;
+            xt_android_hook_connected = (pointer)&_ipcAndroidHookConnected;
+            xt_android_hook_disconnected = (pointer)&_ipcAndroidHookDisconnected;
+            }
         }
 
     static void serve(IPCServed* s, IPCRequirement* clients)
