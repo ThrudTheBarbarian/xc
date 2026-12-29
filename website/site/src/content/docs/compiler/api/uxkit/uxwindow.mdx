@@ -57,14 +57,14 @@ closes as a backstop. From a control's action, prefer
 
 ## Topics
 
-**Opening** · [open](#open) · [openWithTree](#openwithtree) · [openSheet](#opensheet) · [setOnSheetClose](#setonsheetclose--issheet) · [isSheet](#setonsheetclose--issheet) · [close](#close) · [isOpen](#isopen)
+**Opening** · [open](#open) · [openWithTree](#openwithtree) · [openCover](#opencover--iscoverwindow) · [isCoverWindow](#opencover--iscoverwindow) · [openSheet](#opensheet) · [setOnSheetClose](#setonsheetclose--issheet) · [isSheet](#setonsheetclose--issheet) · [close](#close) · [isOpen](#isopen)
 **Hiding** · [setHidesOnClose](#sethidesonclose) · [onShouldClose](#onshouldclose) · [hide](#hide--show--isvisible) · [show](#hide--show--isvisible) · [isVisible](#hide--show--isvisible)
 **Chrome** · [setTitle](#settitle--setsubtitle--setmodified--setinfo--seticon) · [setSubtitle](#settitle--setsubtitle--setmodified--setinfo--seticon) · [setModified](#settitle--setsubtitle--setmodified--setinfo--seticon) · [setInfo](#settitle--setsubtitle--setmodified--setinfo--seticon) · [setIcon](#settitle--setsubtitle--setmodified--setinfo--seticon) · [orderFront](#orderfront) · [minimize](#minimize--zoom--restore) · [zoom](#minimize--zoom--restore) · [restore](#minimize--zoom--restore) · [isMinimized](#isminimized--iszoomed) · [isZoomed](#isminimized--iszoomed) · [setFullScreen](#setfullscreen--togglefullscreen--isfullscreen) · [toggleFullScreen](#setfullscreen--togglefullscreen--isfullscreen) · [isFullScreen](#setfullscreen--togglefullscreen--isfullscreen) · [canFullScreen](#canfullscreen) · [setPrivate](#setprivate--isprivate) · [isPrivate](#setprivate--isprivate) · [setToolbarVisible](#settoolbarvisible--istoolbarvisible) · [isToolbarVisible](#settoolbarvisible--istoolbarvisible) · [hasToolbar](#hastoolbar) · [setMinimumSize](#setminimumsize) · [toolbarInChrome](#toolbarinchrome) · [showLine](#showline--hideline) · [hideLine](#showline--hideline)
 **Scrolling** · [setContentSize](#setcontentsize) · [scrollTo](#scrollto--scrollx--scrolly) · [scrollX](#scrollto--scrollx--scrolly) · [scrollY](#scrollto--scrollx--scrolly)
 **Painting** · [display](#display) · [displayAll](#displayall) · [snapshot](#snapshot)
 **Drops** · [dragOver](#dragover--dragleft--dragdrop) · [dragLeft](#dragover--dragleft--dragdrop) · [dragDrop](#dragover--dragleft--dragdrop) · [dropTargetAt](#droptargetat)
 **Views** · [viewAt](#viewat) · [layoutFor](#layoutfor)
-**Focus & dispatch** · [makeFirstResponder](#makefirstresponder) · [platformFocused](#platformfocused) · [setDefaultButton](#setdefaultbutton) · [moveFocus](#movefocus) · [dispatchMouse](#dispatchmouse) · [dispatchMouseDragged](#dispatchmousedragged--dispatchmouseup) · [dispatchMouseUp](#dispatchmousedragged--dispatchmouseup) · [scripted drags](#testing-scripted-drags) · [dispatchKey](#dispatchkey) · [dispatchWheel](#dispatchwheel) · [keyDown](#keydown)
+**Focus & dispatch** · [makeFirstResponder](#makefirstresponder) · [platformFocused](#platformfocused) · [setDefaultButton](#setdefaultbutton) · [moveFocus](#movefocus) · [dispatchMouse](#dispatchmouse) · [dispatchMouseDragged](#dispatchmousedragged--dispatchmouseup) · [dispatchMouseUp](#dispatchmousedragged--dispatchmouseup) · [scripted drags](#testing-scripted-drags) · [dispatchKey](#dispatchkey) · [dispatchWheel](#dispatchwheel) · [keyDown](#keydown) · [setInputFilter](#setinputfilter--inputfiltered) · [inputFiltered](#setinputfilter--inputfiltered)
 
 ### open
 
@@ -328,6 +328,38 @@ does it; `isPrivate` answers whether the window is private.
 | Android | in no screenshot, in no picture in recent apps and on no shared screen while it is open (`FLAG_SECURE` on the activity) |
 | iOS | covered while the app is not in front, which is when the system takes its picture for recent apps. A screenshot or a recording can't be refused |
 | GTK, web, GEM | not possible: `setPrivate` answers false |
+
+### openCover / isCoverWindow
+
+```c
+bool openCover(i32 x, i32 y, i32 w, i32 h, i32 display, UXView* content)
+bool isCoverWindow(void)
+```
+
+Opens the window as a screensaver cover on display `display` (an index into
+[`UXApplication.displays()`](/compiler/api/uxkit/uxapplication/)): a borderless
+window covering that display's frame (`x`, `y`, `w`, `h` in the same screen
+coordinates) above the menu bar, Dock or taskbar, taking the keyboard and the
+pointer, with `content` filling it. Answers false — and opens nothing — where
+the backend cannot make a cover window (the web, iOS, Android, GEM).
+
+[`UXScreenSaver`](/compiler/api/uxkit/uxscreensaver/) opens these. A cover
+window is not one of the app's own windows: closing every ordinary window still
+ends the app, and the Windows menu does not list it. `close()` destroys it.
+
+### setInputFilter / inputFiltered
+
+```c
+void setInputFilter(callback f bool(UXEvent* e))
+bool inputFiltered(UXEvent* e)
+```
+
+Offers every input event that would reach this window to `f` first: true
+consumes it, and the window, its views and the menu bar's shortcuts never see
+it. For a key down the filter runs **before** the menu shortcuts, so a cover
+that takes it consumes Command-Q instead of quitting the app. Clear it with
+`0`. `inputFiltered` hands one event to the filter and answers whether it took
+it (false with no filter).
 
 ### canFullScreen
 

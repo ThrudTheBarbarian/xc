@@ -18,6 +18,7 @@
  * injection, and the signal IS the button's genuine fire path.
  */
 #include <gtk/gtk.h>
+#include <gio/gio.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -2565,6 +2566,9 @@ static gboolean close_later(gpointer ud)
    (the window system confirms later, or never under a bare X server), and kept in step with the window
    system when it does change, including when the user leaves full screen through the window system. */
 static int gWinFS[UXGTK_MAXW];
+/* Screensaver covers (UXScreenSaver): 1 when the window is a cover, and the display it covers. */
+static int gWinCover[UXGTK_MAXW];
+static int gWinCoverDisplay[UXGTK_MAXW];
 static void fullscreen_notify_cb(GObject* o, GParamSpec* ps, gpointer ud)
     {
     int h = GPOINTER_TO_INT(ud);
@@ -2687,6 +2691,228 @@ void ux_gtk_window_open(int handle, int x, int y, int w, int h)
     gtk_widget_set_size_request(gArea[handle], w, h);
     gtk_window_present(gWin[handle]);
     ux_gtk_pump();
+    }
+
+/* ---- displays and the screensaver cover (UXApplication.displays, UXScreenSaver) --------------- */
+/* The monitors as GDK knows them: 5 i32s each -- x, y, w, h (logical pixels, the display's own
+ * coordinates) and primary (the first monitor GDK lists). */
+int ux_gtk_display_list(int* out, int cap)
+    {
+    GdkDisplay* d = gdk_display_get_default();
+    GListModel* mons = d ? gdk_display_get_monitors(d) : NULL;
+    if (!mons)
+        return 0;
+    guint n = g_list_model_get_n_items(mons);
+    for (guint i = 0; i < n && (int)i < cap && out; i++)
+        {
+        GdkMonitor* m = g_list_model_get_item(mons, i);
+        if (!m)
+            continue;
+        GdkRectangle r;
+        gdk_monitor_get_geometry(m, &r);
+        g_object_unref(m);
+        out[i * 5 + 0] = r.x;
+        out[i * 5 + 1] = r.y;
+        out[i * 5 + 2] = r.width;
+        out[i * 5 + 3] = r.height;
+        out[i * 5 + 4] = i == 0 ? 1 : 0;
+        }
+    return (int)n;
+    }
+/* A cover window: undecorated, the toolkit's drawing area filling it, no menu bar of the app on it.
+ * Opened with ux_gtk_window_open_cover (fullscreen on its monitor); destroyed like any window. */
+int ux_gtk_window_create_cover(int x, int y, int w, int h, int display)
+    {
+    int hh = gtk_free_handle();
+    if (hh == 0)
+        {
+        fprintf(stderr, "UXKit: no free window handle: %d windows are open at once\n", UXGTK_MAXW - 1);
+        return 0;
+        }
+    gtk_reset_slot(hh);
+    GtkWindow* win = GTK_WINDOW(gtk_window_new());
+    gtk_window_set_decorated(win, FALSE);
+    gtk_window_set_default_size(win, w, h);
+    GtkFixed* fix = GTK_FIXED(gtk_fixed_new());
+    gtk_window_set_child(win, GTK_WIDGET(fix));
+    GtkWidget* area = gtk_drawing_area_new();
+    gtk_widget_set_size_request(area, w, h);
+    gtk_drawing_area_set_draw_func(GTK_DRAWING_AREA(area), draw_cb, GINT_TO_POINTER(hh), NULL);
+    gtk_fixed_put(fix, area, 0, 0);
+    gWin[hh] = win;
+    gFix[hh] = fix;
+    gArea[hh] = area;
+    g_signal_connect(win, "close-request", G_CALLBACK(close_request_cb), GINT_TO_POINTER(hh));
+    gWinFS[hh] = 0;
+    g_signal_connect(win, "notify::fullscreened", G_CALLBACK(fullscreen_notify_cb), GINT_TO_POINTER(hh));
+    GtkEventController* ec = gtk_event_controller_legacy_new();
+    g_signal_connect(ec, "event", G_CALLBACK(event_cb), GINT_TO_POINTER(hh));
+    gtk_widget_add_controller(GTK_WIDGET(win), ec);
+    GtkEventController* kc = gtk_event_controller_key_new();
+    g_signal_connect(kc, "key-pressed", G_CALLBACK(key_pressed_cb), GINT_TO_POINTER(hh));
+    g_signal_connect(kc, "key-released", G_CALLBACK(key_released_cb), GINT_TO_POINTER(hh));
+    gtk_widget_add_controller(GTK_WIDGET(win), kc);
+    gWinCover[hh] = 1;
+    gWinCoverDisplay[hh] = display;
+    gLive++;
+    return hh;
+    }
+/* The pointer hidden on the cover: a 1x1 transparent cursor of its own, whatever cursor theme the
+ * desktop has (the "none" name is not guaranteed to exist). */
+static void gtk_cover_blank_cursor(GtkWidget* w)
+    {
+    guint32 px = 0; /* one transparent pixel, premultiplied */
+    GBytes* bytes = g_bytes_new(&px, 4);
+    GdkTexture* tex = gdk_memory_texture_new(1, 1, GDK_MEMORY_DEFAULT, bytes, 4);
+    g_bytes_unref(bytes);
+    if (!tex)
+        return;
+    GdkCursor* cur = gdk_cursor_new_from_texture(tex, 0, 0, NULL);
+    if (cur)
+        {
+        gtk_widget_set_cursor(w, cur);
+        g_object_unref(cur);
+        }
+    g_object_unref(tex);
+    }
+void ux_gtk_window_open_cover(int handle)
+    {
+    if (handle <= 0 || handle >= UXGTK_MAXW || !gWin[handle] || !gWinCover[handle])
+        return;
+    gtk_cover_blank_cursor(GTK_WIDGET(gWin[handle]));
+    GdkDisplay* d = gdk_display_get_default();
+    GListModel* mons = d ? gdk_display_get_monitors(d) : NULL;
+    guint n = mons ? g_list_model_get_n_items(mons) : 0;
+    GdkMonitor* m = NULL;
+    if (n > 0)
+        {
+        int di = gWinCoverDisplay[handle] >= 0 ? gWinCoverDisplay[handle] : 0;
+        m = g_list_model_get_item(mons, (guint)(di < (int)n ? di : 0));
+        }
+    if (m)
+        {
+        gtk_window_fullscreen_on_monitor(gWin[handle], m);
+        g_object_unref(m);
+        }
+    else
+        {
+        gtk_window_fullscreen(gWin[handle]);
+        }
+    gtk_window_present(gWin[handle]);
+    ux_gtk_pump();
+    }
+/* For tests: 1 when the handle is a cover window, 0 otherwise. */
+int ux_gtk_window_test_cover(int handle)
+    {
+    return handle > 0 && handle < UXGTK_MAXW && gWinCover[handle] ? 1 : 0;
+    }
+/* ---- the system's idle time (UXViewDriver.idleSeconds) --------------------------------------- */
+/* A session-bus call: seconds since the last input, or -1 when the service is absent or refuses. */
+static int64_t gtk_dbus_idle(const char* name, const char* path, const char* iface, const char* method, const char* sig)
+    {
+    GError* err = NULL;
+    GDBusConnection* bus = g_bus_get_sync(G_BUS_TYPE_SESSION, NULL, &err);
+    if (!bus)
+        {
+        if (err)
+            g_error_free(err);
+        return -1;
+        }
+    GVariant* r = g_dbus_connection_call_sync(bus, name, path, iface, method, NULL, G_VARIANT_TYPE(sig),
+                                              G_DBUS_CALL_FLAGS_NONE, 400, NULL, &err);
+    g_object_unref(bus);
+    if (!r)
+        {
+        if (err)
+            g_error_free(err);
+        return -1;
+        }
+    gint64 v = -1;
+    if (sig[1] == 't')
+        {
+        gint64 t = 0;
+        g_variant_get(r, "(t)", &t);
+        v = t;
+        }
+    else
+        {
+        guint32 u = 0;
+        g_variant_get(r, "(u)", &u);
+        v = (gint64)u;
+        }
+    g_variant_unref(r);
+    return v;
+    }
+/* XScreenSaver's idle time (the X server's own count, ms), through libX11 and libXss when DISPLAY
+ * is set; -1 without them or without the extension. */
+static int64_t gtk_x11_idle(void)
+    {
+    if (!getenv("DISPLAY"))
+        return -1;
+    static void* x11 = NULL;
+    static void* xss = NULL;
+    static int tried = 0;
+    if (!tried)
+        {
+        tried = 1;
+        x11 = dlopen("libX11.so.6", RTLD_LAZY);
+        if (!x11)
+            x11 = dlopen("libX11.so", RTLD_LAZY);
+        xss = dlopen("libXss.so.1", RTLD_LAZY);
+        if (!xss)
+            xss = dlopen("libXss.so", RTLD_LAZY);
+        }
+    if (!x11 || !xss)
+        return -1;
+    typedef void* XOpenDisplayFn(const char*);
+    typedef void* XDefaultRootWindowFn(void*);
+    typedef int XCloseDisplayFn(void*);
+    typedef int XScreenSaverQueryExtensionFn(void*, int*, int*);
+    typedef void* XScreenSaverAllocInfoFn(void);
+    typedef int XScreenSaverQueryInfoFn(void*, unsigned long, void*);
+    XOpenDisplayFn* open = (XOpenDisplayFn*)dlsym(x11, "XOpenDisplay");
+    XDefaultRootWindowFn* root = (XDefaultRootWindowFn*)dlsym(x11, "XDefaultRootWindow");
+    XCloseDisplayFn* close = (XCloseDisplayFn*)dlsym(x11, "XCloseDisplay");
+    XScreenSaverQueryExtensionFn* ext = (XScreenSaverQueryExtensionFn*)dlsym(xss, "XScreenSaverQueryExtension");
+    XScreenSaverAllocInfoFn* alloc = (XScreenSaverAllocInfoFn*)dlsym(xss, "XScreenSaverAllocInfo");
+    XScreenSaverQueryInfoFn* query = (XScreenSaverQueryInfoFn*)dlsym(xss, "XScreenSaverQueryInfo");
+    if (!open || !root || !close || !ext || !alloc || !query)
+        return -1;
+    void* dpy = open(NULL);
+    if (!dpy)
+        return -1;
+    int evb = 0, errb = 0;
+    int64_t out = -1;
+    if (ext(dpy, &evb, &errb))
+        {
+        /* XScreenSaverInfo: Window window (long); int state; int kind; unsigned long til_or_since;
+           unsigned long idle; unsigned long eventMask -- idle is 24 bytes in on LP64, 16 on ILP32 */
+        void* info = alloc();
+        if (info)
+            {
+            if (query(dpy, (unsigned long)root(dpy), info) && info)
+                {
+                unsigned long idle = sizeof(long) == 8 ? *(unsigned long*)((char*)info + 24) : *(unsigned long*)((char*)info + 16);
+                out = (int64_t)(idle / 1000UL);
+                }
+            free(info);
+            }
+        }
+    close(dpy);
+    return out;
+    }
+int64_t ux_gtk_idle_seconds(void)
+    {
+    /* the GNOME shell's idle monitor (milliseconds), then the freedesktop ScreenSaver (seconds) */
+    int64_t ms = gtk_dbus_idle("org.gnome.Mutter.IdleMonitor", "/org/gnome/Mutter/IdleMonitor/Core",
+                               "org.gnome.Mutter.IdleMonitor", "GetIdletime", "(t)");
+    if (ms >= 0)
+        return ms / 1000;
+    int64_t s = gtk_dbus_idle("org.freedesktop.ScreenSaver", "/ScreenSaver", "org.freedesktop.ScreenSaver",
+                              "GetSessionIdleTime", "(u)");
+    if (s >= 0)
+        return s;
+    return gtk_x11_idle();
     }
 void ux_gtk_window_set_title(int handle, const char* s)
     {
@@ -8571,6 +8797,8 @@ static void gtk_reset_slot(int handle)
     gMenuBarH[handle] = 0;
     gWinFS[handle] = 0;
     gWinState[handle] = 0;
+    gWinCover[handle] = 0;
+    gWinCoverDisplay[handle] = -1;
     for (int k = 0; k < gTipN[handle]; k++)
         free(gTips[handle][k].t);
     free(gTips[handle]);

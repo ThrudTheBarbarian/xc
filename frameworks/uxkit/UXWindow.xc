@@ -202,6 +202,11 @@ class UXWindow : UXResponder
     bool askedPrivate;           // setPrivate: kept out of pictures of the screen
     i32 toolbarFreed;            // the height a hidden content toolbar gave the views below it (0: none given)
     bool toolbarRestored;        // a toolbar's saved visibility has been applied
+    // A screensaver cover window (openCover, UXScreenSaver): above the menu bar, borderless, not one of
+    // the app's own windows.
+    bool cover;
+    // Every input event that would reach this window is offered here first; true consumes it (setInputFilter).
+    callback inputFilter bool(UXEvent* e);
 
     void init(void)
         {
@@ -226,6 +231,8 @@ class UXWindow : UXResponder
         contentH = (i32)0;
         prevW = (i32)0;
         prevH = (i32)0;
+        cover = false;
+        inputFilter = (callback bool(UXEvent * e))0;
         }
 
     // The content view is the tree's ROOT object — a G_BOX, so GEM paints the
@@ -249,6 +256,68 @@ class UXWindow : UXResponder
         gDriver.windowOpen(handle, (i32)f.x, (i32)f.y, (i32)f.w, (i32)f.h);
         tree.finalise();
         self.displayAll(); // first paint: everything
+        }
+
+    // Open as a screensaver cover on display `display` (an index into UXApplication.displays()): a
+    // borderless window covering that display's frame (x, y, w, h in the same screen coordinates) above
+    // the menu bar, Dock or taskbar, taking the keyboard and the pointer, with content filling it.
+    // false — and nothing opened — where the backend cannot make a cover window (the web, iOS, Android,
+    // GEM).  UXScreenSaver opens these; close() destroys one.  A cover window is not one of the app's
+    // own windows: closing every ordinary window still ends the app.
+    bool openCover(i32 x, i32 y, i32 w, i32 h, i32 display, UXView* content)
+        {
+        callback mk i32(i32 px, i32 py, i32 pw, i32 ph, i32 d) = &gDriver.windowCreateCover;
+        callback op void(i32 handle) = &gDriver.windowOpenCover;
+        if (!mk)
+            {
+            return false;
+            }
+        if (!op || content == (UXView*)0)
+            {
+            return false;
+            }
+        i32 hd = mk(x, y, w, h, display);
+        if (hd == (i32)0)
+            {
+            return false;
+            }
+        handle = hd;
+        cover = true;
+        contentView = content;
+        content.attachTo(tree, UXGeom.make((i32)0, (i32)0, w, h));
+        content.setNextResponder(self); // the chain ends at the window
+        prevW = w;
+        prevH = h;
+        tree.winHandle = handle;
+        gDriver.windowSetContent(handle, (pointer)&ux_window_draw, (pointer)self);
+        op(handle);
+        tree.finalise();
+        self.displayAll(); // first paint: everything
+        return true;
+        }
+    // Whether this is a cover window (openCover, UXScreenSaver).
+    bool isCoverWindow(void)
+        {
+        return cover;
+        }
+
+    // Offer every input event that would reach this window to a filter first: true consumes it — the
+    // window, its views and the menu bar's shortcuts never see it.  The cover uses it to take all
+    // input while it is up.  For a key down the filter runs BEFORE the menu shortcuts, so Command-Q
+    // or Control-Q dismisses the cover instead of quitting the app.  Clear it with 0.
+    void setInputFilter(callback f bool(UXEvent* e))
+        {
+        inputFilter = f;
+        }
+    // Hand one event to the filter: true if it took it (false when there is no filter).
+    bool inputFiltered(UXEvent* e)
+        {
+        callback f bool(UXEvent* ev) = inputFilter;
+        if (f != (callback bool(UXEvent * ev))0)
+            {
+            return f(e);
+            }
+        return false;
         }
 
     // Open as a sheet on parent: a compose sheet on a phone, a dialog that belongs to one window on the
@@ -1576,10 +1645,20 @@ class UXWindow : UXResponder
         super.keyDown(e);
         }
 
-    // A key arrived for this window.  The first responder gets first refusal; if there
-    // is none, or it does not consume it, the chain carries it up to the window and
-    // then the application.
+    // A key arrived for this window.  The input filter first (setInputFilter), then the first
+    // responder gets first refusal; if there is none, or it does not consume it, the chain carries it
+    // up to the window and then the application.
     void dispatchKey(UXEvent* e)
+        {
+        if (self.inputFiltered(e))
+            {
+            return;
+            }
+        self.routeKey(e);
+        }
+    // The key's way through the window, after the input filter: UXApplication.dispatchEvent offers a
+    // key down to the filter (and the menu shortcuts) itself and then calls this.
+    void routeKey(UXEvent* e)
         {
         if (firstResponder != (UXResponder*)0)
             {
@@ -1593,6 +1672,10 @@ class UXWindow : UXResponder
         }
     void dispatchKeyUp(UXEvent* e)
         {
+        if (self.inputFiltered(e))
+            {
+            return;
+            }
         if (firstResponder != (UXResponder*)0)
             {
             firstResponder.keyUp(e);
@@ -1796,6 +1879,10 @@ class UXWindow : UXResponder
 
     void dispatchMouse(UXEvent* e)
         {
+        if (self.inputFiltered(e))
+            {
+            return;
+            }
         self.pressAt(e);
         uxScriptClear(); // a scripted path lasts for one press
         }
@@ -1882,6 +1969,10 @@ class UXWindow : UXResponder
     // to whatever is under the finger now -- a drag that leaves its view still belongs to it.
     void dispatchMouseDragged(UXEvent* e)
         {
+        if (self.inputFiltered(e))
+            {
+            return;
+            }
         if (mouseGrab != (UXView*)0)
             {
             e.x = (i32)((i32)e.x + grabDX);
@@ -1897,6 +1988,10 @@ class UXWindow : UXResponder
         }
     void dispatchMouseUp(UXEvent* e)
         {
+        if (self.inputFiltered(e))
+            {
+            return;
+            }
         UXView* g = mouseGrab;
         mouseGrab = (UXView*)0;
         holdSerial = holdSerial + (i32)1; // let go: no long press
@@ -1915,6 +2010,10 @@ class UXWindow : UXResponder
     // on what the pointer is over, which is exactly what gemd forwarded (the window under the cursor).
     void dispatchWheel(UXEvent* e)
         {
+        if (self.inputFiltered(e))
+            {
+            return;
+            }
         i32 hit = self.hitScrolled(e);
         if (hit < (i32)0)
             {
@@ -1930,6 +2029,10 @@ class UXWindow : UXResponder
     // A pinch: to the view under the pointer, like the wheel.
     void dispatchMagnify(UXEvent* e)
         {
+        if (self.inputFiltered(e))
+            {
+            return;
+            }
         i32 hit = self.hitScrolled(e);
         if (hit < (i32)0)
             {
@@ -1945,6 +2048,10 @@ class UXWindow : UXResponder
     // hover acts on what the pointer is OVER, and no focus changes.
     void dispatchMouseMoved(UXEvent* e)
         {
+        if (self.inputFiltered(e))
+            {
+            return;
+            }
         i32 hit = self.hitScrolled(e);
         UXView* v = hit >= (i32)0 ? (UXView* ?)tree.viewAt((u32)hit) : (UXView*)0;
         if (hoverView != (UXView*)0 && hoverView != v)
@@ -1974,6 +2081,10 @@ class UXWindow : UXResponder
         }
     void dispatchOtherPress(UXEvent* e, bool right)
         {
+        if (self.inputFiltered(e))
+            {
+            return;
+            }
         i32 x0 = (i32)e.x;
         i32 y0 = (i32)e.y;
         i32 hit = self.hitScrolled(e);

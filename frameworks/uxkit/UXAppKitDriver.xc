@@ -74,6 +74,11 @@ i32 ux_ak_notify_supports_actions(void);
 i32 ux_ak_notify_category(u8* ident, u8* spec);
 i32 ux_ak_notify_post_category(u8* ident, u8* title, u8* body, u8* category);
 i32 ux_ak_window_create(i32 x, i32 y, i32 w, i32 h);
+i32 ux_ak_display_list(i32* out, i32 cap);
+i32 ux_ak_window_create_cover(i32 x, i32 y, i32 w, i32 h, i32 display);
+void ux_ak_window_open_cover(i32 handle);
+i32 ux_ak_window_test_cover(i32 handle);
+i64 ux_ak_idle_seconds(void);
 i32 ux_ak_window_snapshot(i32 handle, i32 x, i32 y, i32 w, i32 h, u32* out);
 void ux_ak_window_set_content(i32 handle, pointer fn, pointer ud);
 void ux_ak_window_open(i32 handle);
@@ -1324,6 +1329,25 @@ class UXAppKitDriver : Object<UXViewDriver>
     void windowDestroy(i32 handle)
         {
         ux_ak_window_close(handle);
+        }
+    // The displays (UXApplication.displays) and the screensaver cover (UXScreenSaver).
+    i32 displayList(i32* out, i32 cap)
+        {
+        return ux_ak_display_list(out, cap);
+        }
+    // A cover window (UXScreenSaver, UXWindow.openCover): borderless, above the menu bar and the Dock.
+    i32 windowCreateCover(i32 x, i32 y, i32 w, i32 h, i32 display)
+        {
+        return ux_ak_window_create_cover(x, y, w, h, display);
+        }
+    void windowOpenCover(i32 handle)
+        {
+        ux_ak_window_open_cover(handle);
+        }
+    // The system's idle time in seconds, -1 where it is unknown (UXScreenSaver).
+    i64 idleSeconds(void)
+        {
+        return ux_ak_idle_seconds();
         }
     // sign-in through the system browser: ASWebAuthenticationSession
     i32 authStart(i32 handle, u8* url, u8* scheme, i32 ephemeral, pointer sess)

@@ -75,6 +75,11 @@ void ux_gtk_window_make_sheet(i32 handle, i32 parent);
 void ux_gtk_window_make_utility(i32 handle, i32 owner);
 void ux_gtk_window_set_content(i32 handle, pointer fn, pointer ud);
 void ux_gtk_window_open(i32 handle, i32 x, i32 y, i32 w, i32 h);
+i32 ux_gtk_display_list(i32* out, i32 cap);
+i32 ux_gtk_window_create_cover(i32 x, i32 y, i32 w, i32 h, i32 display);
+void ux_gtk_window_open_cover(i32 handle);
+i32 ux_gtk_window_test_cover(i32 handle);
+i64 ux_gtk_idle_seconds(void);
 void ux_gtk_window_set_title(i32 handle, u8* s);
 void ux_gtk_window_front(i32 handle);
 void ux_gtk_window_set_visible(i32 handle, i32 on);
@@ -1339,6 +1344,24 @@ class UXGtkDriver : Object<UXViewDriver>
     void windowOpen(i32 handle, i32 x, i32 y, i32 w, i32 h)
         {
         ux_gtk_window_open(handle, x, y, w, h);
+        }
+    // The displays (UXApplication.displays) and the screensaver cover (UXScreenSaver).
+    i32 displayList(i32* out, i32 cap)
+        {
+        return ux_gtk_display_list(out, cap);
+        }
+    i32 windowCreateCover(i32 x, i32 y, i32 w, i32 h, i32 display)
+        {
+        return ux_gtk_window_create_cover(x, y, w, h, display);
+        }
+    void windowOpenCover(i32 handle)
+        {
+        ux_gtk_window_open_cover(handle);
+        }
+    // The session's idle time in seconds, -1 where the desktop does not report it (UXScreenSaver).
+    i64 idleSeconds(void)
+        {
+        return ux_gtk_idle_seconds();
         }
     void windowDestroy(i32 handle)
         {

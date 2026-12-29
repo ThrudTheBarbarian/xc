@@ -39,6 +39,7 @@ i32 UXK_ABI_SYM(void)
 #import "UXViewDriver.xc"
 #import "UXWindow.xc"
 #import "UXApplication.xc"
+#import "UXScreenSaver.xc"
 #import "UXMenu.xc"
 #import "UXAlert.xc"
 #import "UXChoiceSheet.xc"

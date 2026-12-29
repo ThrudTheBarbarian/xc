@@ -102,6 +102,56 @@ u32 gW32SegSig[262144];   // [handle*4096 + node] -> the segments last given a n
 u32 gW32PopupSig[262144]; // [handle*4096 + node] -> the items last given a native combo box (nativeItemsSig)
 i32 gW32ToolbarGen[262144]; // [handle*4096 + node] -> the toolbar arrangement its control was built from
 i32 gW32SheetOf[64];    // a sheet's parent handle (UXWindow.openSheet), or 0  // i32 handle -> HWND (handles start at 1)
+bool gW32Cover[64];      // a screensaver cover window (UXScreenSaver, UXWindow.openCover)
+i32 gW32CoverDisplay[64]; // the monitor it covers (index into the enumerated monitors)
+bool gW32CoverCursor[64]; // ShowCursor(FALSE) was called for it and not yet undone
+i32 EnumDisplayMonitors(pointer hdc, pointer clip, pointer proc, pointer data);
+i32 ShowCursor(i32 show);
+i32 ProcessIdToSessionId(u32 pid, u32* session);
+i32 GetLastInputInfo(pointer plii);
+i32 gW32Mons[40];        // up to 8 monitors: x, y, w, h, primary each
+i32 gW32MonCount;
+i32 w32MonProc(pointer hmon, pointer hdc, pointer rc, pointer data)
+    {
+    if (gW32MonCount < (i32)8)
+        {
+        i32 mi[10];
+        mi[0] = (i32)40;
+        i32 l = (i32)0;
+        i32 t = (i32)0;
+        i32 r = (i32)0;
+        i32 b = (i32)0;
+        i32 prim = (i32)0;
+        if (GetMonitorInfoA(hmon, (pointer)&mi[0]) != (i32)0)
+            {
+            l = mi[1];
+            t = mi[2];
+            r = mi[3];
+            b = mi[4];
+            prim = (mi[9] & (i32)1) != (i32)0 ? (i32)1 : (i32)0;
+            }
+        else if (rc != (pointer)0)
+            {
+            l = ((i32*)rc)[0];
+            t = ((i32*)rc)[1];
+            r = ((i32*)rc)[2];
+            b = ((i32*)rc)[3];
+            }
+        i32 k = gW32MonCount * (i32)5;
+        gW32Mons[k] = l;
+        gW32Mons[k + (i32)1] = t;
+        gW32Mons[k + (i32)2] = r - l;
+        gW32Mons[k + (i32)3] = b - t;
+        gW32Mons[k + (i32)4] = prim;
+        gW32MonCount = gW32MonCount + (i32)1;
+        }
+    return (i32)1;
+    }
+void w32EnumMons(void)
+    {
+    gW32MonCount = (i32)0;
+    EnumDisplayMonitors((pointer)0, (pointer)0, (pointer)&w32MonProc, (pointer)0);
+    }
 // Tests only: a hook for the common dialogs (ChooseColor, ChooseFont, GetOpenFileName,
 // GetSaveFileName).  It sees the real dialog's messages first, so a gate can answer the dialog as a
 // user would; 0 in an app.
@@ -6611,6 +6661,111 @@ class UXWin32Driver : Object<UXViewDriver>
         {
         ShowWindow(gW32Hwnds[handle], (i32)SW_SHOW); // just map it; the caller's displayAll paints
         }
+    // The displays (UXApplication.displays): each monitor's rectangle (top-down virtual-screen
+    // coordinates, the primary's top-left at the origin) and whether it is the primary one.
+    i32 displayList(i32* out, i32 cap)
+        {
+        w32EnumMons();
+        for (i32 i = (i32)0; i < gW32MonCount && i < cap; i = i + (i32)1)
+            {
+            for (i32 k = (i32)0; k < (i32)5; k = k + (i32)1)
+                {
+                out[i * (i32)5 + k] = gW32Mons[i * (i32)5 + k];
+                }
+            }
+        return gW32MonCount;
+        }
+    // A cover window (UXScreenSaver, UXWindow.openCover): a borderless topmost popup, not in the
+    // taskbar, sized to the monitor it covers.
+    i32 windowCreateCover(i32 x, i32 y, i32 w, i32 h, i32 display)
+        {
+        w32EnumMons();
+        i32 mx = x;
+        i32 my = y;
+        i32 mw = w;
+        i32 mh = h;
+        if (display >= (i32)0 && display < gW32MonCount)
+            {
+            i32 k = display * (i32)5;
+            mx = gW32Mons[k];
+            my = gW32Mons[k + (i32)1];
+            mw = gW32Mons[k + (i32)2];
+            mh = gW32Mons[k + (i32)3];
+            }
+        pointer hwnd = w32Create((u32)$00000008 | (u32)$00000080, (pointer) "UXWin32", (pointer) "UXKit",
+                                 (u32)WS_POPUP, mx, my, mw, mh, (pointer)0, (pointer)0, gW32Inst, (pointer)1);
+        if (hwnd == (pointer)0)
+            {
+            return (i32)0;
+            }
+        i32 handle = (i32)0;
+        for (i32 i = (i32)1; i < gW32NextHandle; i = i + (i32)1)
+            {
+            if (gW32Hwnds[i] == (pointer)0)
+                {
+                handle = i;
+                break;
+                }
+            }
+        if (handle == (i32)0)
+            {
+            handle = gW32NextHandle;
+            gW32NextHandle = gW32NextHandle + (i32)1;
+            }
+        gW32Hwnds[handle] = hwnd;
+        gW32Cover[handle] = true;
+        gW32CoverDisplay[handle] = display;
+        gW32CoverCursor[handle] = false;
+        gW32Fs[handle] = false;
+        gW32Native = gW32Native + (i32)1;
+        return handle;
+        }
+    void windowOpenCover(i32 handle)
+        {
+        if (handle <= (i32)0 || handle >= (i32)64 || gW32Hwnds[handle] == (pointer)0)
+            {
+            return;
+            }
+        pointer hw = gW32Hwnds[handle];
+        i32 k = gW32CoverDisplay[handle] * (i32)5;
+        if (gW32CoverDisplay[handle] >= (i32)0 && gW32CoverDisplay[handle] < gW32MonCount)
+            {
+            SetWindowPos(hw, (pointer)-1, gW32Mons[k], gW32Mons[k + (i32)1], gW32Mons[k + (i32)2], gW32Mons[k + (i32)3],
+                         (u32)$0040); // SWP_SHOWWINDOW
+            }
+        else
+            {
+            ShowWindow(hw, (i32)SW_SHOW);
+            }
+        SetForegroundWindow(hw);
+        SetFocus(hw);
+        if (!gW32CoverCursor[handle])
+            {
+            ShowCursor((i32)0);
+            gW32CoverCursor[handle] = true;
+            }
+        }
+    // The system's idle time in seconds (no keyboard or mouse input on this desktop session), or -1
+    // in a session with no interactive desktop (a service, session 0).  GetLastInputInfo counts
+    // milliseconds in a 32-bit tick, so the difference is taken unsigned.
+    i64 idleSeconds(void)
+        {
+        u32 sid = (u32)0;
+        if (ProcessIdToSessionId((u32)GetCurrentProcessId(), &sid) != (i32)0 && sid == (u32)0)
+            {
+            return (i64)-1;
+            }
+        u32 lii[2];
+        lii[0] = (u32)8;
+        lii[1] = (u32)0;
+        if (GetLastInputInfo((pointer)&lii[0]) == (i32)0)
+            {
+            return (i64)-1;
+            }
+        u32 now = GetTickCount();
+        u32 elapsed = now - lii[1];
+        return (i64)(elapsed / (u32)1000);
+        }
     void windowDestroy(i32 handle)
         {
         // a sheet's parent takes input again BEFORE the sheet goes, so Windows gives it the activation
@@ -6656,6 +6811,16 @@ class UXWin32Driver : Object<UXViewDriver>
             gW32PopupSig[handle * (i32)4096 + n] = (u32)0;
             gW32SegSig[handle * (i32)4096 + n] = (u32)0;
             gW32ToolbarGen[handle * (i32)4096 + n] = (i32)0;
+            }
+        if (gW32Cover[handle])
+            {
+            if (gW32CoverCursor[handle])
+                {
+                ShowCursor((i32)1);
+                gW32CoverCursor[handle] = false;
+                }
+            gW32Cover[handle] = false;
+            gW32CoverDisplay[handle] = (i32)-1;
             }
         // No WM_QUIT here, even for the last window: whether the app ends with it is the app's choice
         // (UXApplication.setQuitsWhenLastWindowCloses), and its stop() wakes the loop (requestStop).
@@ -10916,7 +11081,9 @@ class UXWin32Driver : Object<UXViewDriver>
             {
             pointer root = GetAncestor(msg.hwnd, (u32)2);
             gW32AccelCmd = (i32)0;
-            if (root != (pointer)0 && self.isUXWindow(root) != (i32)0 &&
+            // a screensaver cover window takes every key itself (UXScreenSaver): no shortcut is translated
+            i32 rootH = root != (pointer)0 ? self.handleOf(root) : (i32)0;
+            if (root != (pointer)0 && rootH != (i32)0 && (rootH <= (i32)0 || rootH >= (i32)64 || !gW32Cover[rootH]) &&
                 TranslateAcceleratorA(root, gW32Accel, (pointer)&msg) != (i32)0)
                 {
                 i32 idx = gW32AccelCmd - (i32)1;

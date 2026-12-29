@@ -30,7 +30,7 @@ XCCFLAGS = -A $(ARCH) -I . -L $(GEMLIB)
 # compilation, so a program #imports the sources it needs.  When libUXKit.so becomes a
 # real --emit-lib artefact, this list is what goes into it.
 SRCS = UXVersion.xc UXAbi.xc UXLibc.xc UXGeometry.xc UXResponder.xc UXViewTree.xc UXView.xc UXControl.xc \
-       UXViewDriver.xc UXGemDriver.xc UXWindow.xc UXApplication.xc UXEvent.xc UXGraphics.xc UXGemGraphics.xc UXRsc.xc \
+       UXViewDriver.xc UXGemDriver.xc UXWindow.xc UXApplication.xc UXScreenSaver.xc UXEvent.xc UXGraphics.xc UXGemGraphics.xc UXRsc.xc \
        UXMenu.xc UXAlert.xc UXString.xc UXGem.xc UXGem.h.xc UXTableView.xc \
        UXOutlineView.xc
 

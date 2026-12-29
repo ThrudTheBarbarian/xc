@@ -92,7 +92,7 @@ and the repaint has happened. Implement it only if you lay out views by hand.
 **The running application** · [shared](#shared--currentdriver) · [currentDriver](#shared--currentdriver)
 **Configuring** · [setDriver](#setdriver) · [setHeadless](#setheadless) · [setDelegate](#setdelegate) · [setMenuBar](#setmenubar) · [setIcon](#seticon--seticonpixels) · [setIconPixels](#seticon--seticonpixels)
 **The loop** · [run](#run) · [stop](#stop) · [isRunning](#isrunning) · [pump](#pump)
-**Windows** · [addWindow](#addwindow) · [closeWindow](#closewindow) · [closeWindowLater](#closewindowlater) · [setQuitsWhenLastWindowCloses](#setquitswhenlastwindowcloses) · [replyToQuit](#replytoquit) · [controlTookFocus](#controltookfocus)
+**Windows** · [addWindow](#addwindow) · [displays](#displays--addcoverwindow--removecoverwindow) · [addCoverWindow](#displays--addcoverwindow--removecoverwindow) · [removeCoverWindow](#displays--addcoverwindow--removecoverwindow) · [closeWindow](#closewindow) · [closeWindowLater](#closewindowlater) · [setQuitsWhenLastWindowCloses](#setquitswhenlastwindowcloses) · [replyToQuit](#replytoquit) · [controlTookFocus](#controltookfocus)
 **Files dropped on a window** · [setFileDropHandler](#setfiledrophandler) · [deliverFileDrop](#deliverfiledrop) · [setItemDropHandler](#setitemdrophandler) · [deliverItemDrop](#deliveritemdrop) · [setItemHoverHandler](#setitemhoverhandler) · [deliverItemHover](#deliveritemhover) · [deliverFileHover](#deliverfilehover)
 **Screen** · [screenWidth](#screenwidth--screenheight) · [screenHeight](#screenwidth--screenheight)
 **Painting** · [displayIfNeeded](#displayifneeded)
@@ -341,6 +341,27 @@ void addWindow(UXWindow* w)
 
 Registers a window with the app. The first one becomes the key window. Call
 this before `open` so events can route to the window.
+
+### displays / addCoverWindow / removeCoverWindow
+
+```c
+Array* displays(void)
+void addCoverWindow(UXWindow* w)
+void removeCoverWindow(UXWindow* w)
+```
+
+`displays` lists the displays the app can cover or place a window on: a new
+array of [`UXDisplay`](/compiler/api/uxkit/uxdisplay/) records, each one's frame
+in the same top-left screen coordinates as window frames (y down from the
+primary display's top) and whether it is the primary one. From the driver's
+`displayList` where the platform lists them; elsewhere one display of the screen
+size the app booted with.
+
+`addCoverWindow` and `removeCoverWindow` register the cover windows of
+[`UXScreenSaver`](/compiler/api/uxkit/uxscreensaver/): kept apart from
+`windows`, so they never count as the app's last window and are never listed by
+the Windows menu, but events tagged with their handle and the repaint pass
+reach them. `closeWindow` closes a cover without ending the app.
 
 ### closeWindow
 

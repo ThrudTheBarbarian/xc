@@ -15,6 +15,7 @@
 // retain/release/autorelease right so those don't happen.  Objects that CROSS to xtc as `void*`
 // (the menu tree) use __bridge / __bridge_retained to hand ARC ownership across the boundary.
 #import <Cocoa/Cocoa.h>
+#import <CoreGraphics/CoreGraphics.h> // CGDisplayHideCursor/ShowCursor (the cover hides the pointer)
 #import <QuartzCore/QuartzCore.h> // CADisplayLink, for the turn
 #include <mach/mach.h>
 #include <sys/time.h>
@@ -2696,6 +2697,152 @@ void ux_ak_window_open(int handle)
     [win makeKeyAndOrderFront:nil];
     [win makeFirstResponder:g_view[handle]];
     }
+// ---- screensaver cover (UXScreenSaver) ------------------------------------------------------
+/* A borderless window that CAN become key and is never constrained to the screen: at
+ * NSScreenSaverWindowLevel (1000) it sits above the menu bar and the Dock, one per display. */
+@interface AKCoverWindow : NSWindow
+@end
+@implementation AKCoverWindow
+- (BOOL)canBecomeKeyWindow { return YES; }
+- (BOOL)canBecomeMainWindow { return YES; }
+- (NSRect)constrainFrameRect:(NSRect)rect toScreen:(NSScreen*)screen { (void)screen; return rect; }
+@end
+static int g_cover[UX_MAXW];          /* 1: a cover window */
+static int g_coverDisplay[UX_MAXW];   /* the display it covers (index into [NSScreen screens]) */
+static int g_coverHid[UX_MAXW];       /* the pointer was hidden for this cover window */
+static int g_coverCount = 0;          /* cover windows open (interactive) */
+static id g_coverMonitor = nil;       /* the local key monitor while a cover is up */
+/* While a cover is up, keys go to it BEFORE the main menu's key equivalents (Command-Q, Command-W):
+ * the monitor takes each key down, hands it to the toolkit as a KeyDown (the cover's input filter
+ * dismisses it) and swallows it. */
+static void ak_cover_monitor_sync(void)
+    {
+    if (g_coverCount > 0 && !g_coverMonitor)
+        {
+        g_coverMonitor = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown
+                                                               handler:^NSEvent*(NSEvent* ev) {
+            if (g_coverCount > 0 && g_dispatch)
+                {
+                g_evMods = ak_mods_of(ev);
+                g_dispatch(4, 0, 0, ak_key_code(ev));
+                return nil;
+                }
+            return ev;
+        }];
+        }
+    else if (g_coverCount <= 0 && g_coverMonitor)
+        {
+        [NSEvent removeMonitor:g_coverMonitor];
+        g_coverMonitor = nil;
+        }
+    }
+static NSScreen* ak_cover_screen(int display)
+    {
+    NSArray<NSScreen*>* ss = [NSScreen screens];
+    if (display >= 0 && display < (int)[ss count])
+        return [ss objectAtIndex:(NSUInteger)display];
+    return [NSScreen mainScreen];
+    }
+static CGDirectDisplayID ak_screen_display(NSScreen* scr)
+    {
+    NSNumber* num = scr ? [[scr deviceDescription] objectForKey:@"NSScreenNumber"] : nil;
+    return num ? (CGDirectDisplayID)[num unsignedIntValue] : kCGDirectMainDisplay;
+    }
+/* The displays, for UXApplication.displays: 5 i32s each — x, y, w, h in the toolkit's top-left
+ * coordinates (y down from the primary screen's top) and primary (1 for the screen with the menu bar). */
+int ux_ak_display_list(int* out, int cap)
+    {
+    NSArray<NSScreen*>* ss = [NSScreen screens];
+    if (!ss)
+        return 0;
+    CGFloat top = ak_primary_top();
+    int n = (int)[ss count];
+    for (int i = 0; i < n && i < cap && out; i++)
+        {
+        NSRect f = [[ss objectAtIndex:(NSUInteger)i] frame];
+        out[i * 5 + 0] = (int)f.origin.x;
+        out[i * 5 + 1] = (int)(top - NSMaxY(f));
+        out[i * 5 + 2] = (int)f.size.width;
+        out[i * 5 + 3] = (int)f.size.height;
+        out[i * 5 + 4] = i == 0 ? 1 : 0;
+        }
+    return n;
+    }
+int ux_ak_window_create_cover(int x, int y, int w, int h, int display)
+    {
+    int handle = 0;
+    for (int i = 1; i < UX_MAXW; i++)
+        {
+        if (g_win[i] == nil)
+            {
+            handle = i;
+            break;
+            }
+        }
+    if (!handle)
+        return 0;
+    NSScreen* scr = ak_cover_screen(display);
+    NSRect f = scr ? [scr frame] : NSMakeRect(x, ak_primary_top() - y - h, w, h);
+    AKCoverWindow* win = [[AKCoverWindow alloc] initWithContentRect:f
+                                                          styleMask:NSWindowStyleMaskBorderless
+                                                            backing:NSBackingStoreBuffered
+                                                              defer:NO];
+    [win setReleasedWhenClosed:NO];
+    [win setLevel:NSScreenSaverWindowLevel];
+    [win setCollectionBehavior:(NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorFullScreenAuxiliary |
+                                NSWindowCollectionBehaviorStationary)];
+    [win setHasShadow:NO];
+    [win setBackgroundColor:[NSColor blackColor]];
+    [win setAcceptsMouseMovedEvents:YES];
+    NSView* v = [[ak_view_class() alloc] initWithFrame:NSMakeRect(0, 0, f.size.width, f.size.height)];
+    [v setAutoresizingMask:(NSViewWidthSizable | NSViewHeightSizable)];
+    [win setContentView:v];
+    g_win[handle] = win;
+    g_view[handle] = v;
+    g_winReqX[handle] = x;
+    g_winReqY[handle] = y;
+    g_cover[handle] = 1;
+    g_coverDisplay[handle] = display;
+    g_coverHid[handle] = 0;
+    g_native++;
+    return handle;
+    }
+void ux_ak_window_open_cover(int handle)
+    {
+    if (handle <= 0 || handle >= UX_MAXW || !g_win[handle] || !g_cover[handle])
+        return;
+    if (!g_interactive)
+        return;
+    NSWindow* win = g_win[handle];
+    NSScreen* scr = ak_cover_screen(g_coverDisplay[handle]);
+    if (scr)
+        [win setFrame:[scr frame] display:YES];
+    [win makeFirstResponder:g_view[handle]];
+    [NSApp activateIgnoringOtherApps:YES];
+    [win makeKeyAndOrderFront:nil];
+    [win orderFrontRegardless];
+    if (scr)
+        {
+        CGDisplayHideCursor(ak_screen_display(scr));
+        g_coverHid[handle] = 1;
+        }
+    g_coverCount++;
+    ak_cover_monitor_sync();
+    }
+/* For tests: 1 when the handle is a cover window, 0 otherwise. */
+int ux_ak_window_test_cover(int handle)
+    {
+    return handle > 0 && handle < UX_MAXW && g_cover[handle] ? 1 : 0;
+    }
+/* The system's idle time in seconds (no input on the session: the combined state counts every
+ * event in the user's session, focused or not), or -1 if CoreGraphics cannot say. */
+int64_t ux_ak_idle_seconds(void)
+    {
+    CFTimeInterval s = CGEventSourceSecondsSinceLastEventType(kCGEventSourceStateCombinedSessionState, kCGAnyInputEventType);
+    if (s < 0)
+        return -1;
+    return (int64_t)s;
+    }
 // Raise an already-open window to the front and make it key (a Windows-menu pick).
 /* UXWindow.hide/show: off the screen and back, keeping the window and all it holds.  Recorded too, so
  * a test in capture mode (where no window is ever on the screen) can read what the app asked for. */
@@ -2851,6 +2998,18 @@ void ux_ak_window_close(int handle)
     g_sheetParent[handle] = 0;
     if (sp && g_win[sp] && [g_win[handle] sheetParent] == g_win[sp])
         [g_win[sp] endSheet:g_win[handle]];
+    if (g_cover[handle])
+        {
+        if (g_coverHid[handle])
+            {
+            CGDisplayShowCursor(ak_screen_display(ak_cover_screen(g_coverDisplay[handle])));
+            g_coverHid[handle] = 0;
+            }
+        g_cover[handle] = 0;
+        if (g_coverCount > 0)
+            g_coverCount--;
+        ak_cover_monitor_sync();
+        }
     /* the toolkit's own close (a sheet done, a window the app closes): not the user's close box, which
        the delegate's windowWillClose: takes as the app quitting -- the toolkit decides that itself */
     [g_win[handle] setDelegate:nil];

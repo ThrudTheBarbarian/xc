@@ -594,6 +594,29 @@ protocol UXViewDriver
     void windowOpen(i32 handle, i32 x, i32 y, i32 w, i32 h);
     void windowDestroy(i32 handle);
 
+    // The displays the app can cover or place a window on (UXApplication.displays).  Each entry written
+    // to out is five i32s — x, y, w, h, primary (1 for the display that holds the origin) — in
+    // UXWindow's screen coordinates: x to the right, y DOWN from the primary display's top edge, across
+    // the whole desktop.  Writes at most cap entries and answers the number of displays the platform
+    // has (0: it does not say).  Optional: without it the app answers one display of the screen size
+    // it booted with.
+    optional i32 displayList(i32* out, i32 cap);
+    // A window that covers one display as a screensaver does (UXScreenSaver, UXWindow.openCover):
+    // borderless, above the menu bar, Dock or taskbar, able to take the keyboard and the pointer.
+    // `display` is an index into displayList; x, y, w, h is that display's frame in the same
+    // coordinates.  Answers the handle it took, or 0.  It is opened with windowOpenCover (never
+    // windowOpen) and destroyed with windowDestroy, which also puts back anything the cover changed
+    // (the hidden pointer).  Optional: a backend that cannot cover the screen leaves it out and
+    // UXScreenSaver.show() answers false.
+    optional i32 windowCreateCover(i32 x, i32 y, i32 w, i32 h, i32 display);
+    // Show a cover window made by windowCreateCover: on its display, in front of everything, key and
+    // active.
+    optional void windowOpenCover(i32 handle);
+    // The system's idle time — seconds since the last keyboard, pointer or touch input on this
+    // session — or -1 where the platform does not know (a headless or service session, a desktop that
+    // reports none).  UXScreenSaver polls it to open itself after a period with no input.
+    optional i64 idleSeconds(void);
+
     // Window chrome the native frame renders — neutral here, GEM's WF_*/hi-lo pack lives
     // in the driver (§11: "the toolkit is where types go; the [native layer] is where
     // compatibility goes").

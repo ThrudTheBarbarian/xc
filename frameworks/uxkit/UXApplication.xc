@@ -34,6 +34,27 @@ protocol UXApplicationDelegate
     optional i32 applicationShouldQuit(UXApplication * app, i32 reason);
     }
 
+// A display the app can cover or place a window on (UXApplication.displays): its frame in UXWindow's
+// screen coordinates — x to the right, y DOWN from the primary display's top edge, across the whole
+// desktop — and whether it is the primary one (the display that holds the origin).
+class UXDisplay : Object
+    {
+    i32 x;
+    i32 y;
+    i32 w;
+    i32 h;
+    bool primary;
+
+    void init(void)
+        {
+        x = (i32)0;
+        y = (i32)0;
+        w = (i32)0;
+        h = (i32)0;
+        primary = false;
+        }
+    }
+
 // The type of that optional method, so it can be taken as a `callback` and tested.
 class UXApplication : UXResponder
     {
@@ -54,6 +75,7 @@ class UXApplication : UXResponder
     i32 screenW;
     i32 screenH;
     Array<UXWindow>* pendingCloses; // windows a control's action asked to close (see closeWindowLater)
+    Array<UXWindow>* coverWindows;  // screensaver cover windows (UXScreenSaver): not the app's own windows
     turnHook_t* turnFn;             // the app's frame clock (see everyTurn), or 0
     i32 turnMs;
     bool driverCallsTurn;           // true: the driver's own source calls turnFn, the loop does not
@@ -189,6 +211,7 @@ class UXApplication : UXResponder
         itemDropped = (callback void(u8 * item, i32 window, i32 x, i32 y))0;
         itemHovered = (callback void(u8 * item, i32 window, i32 x, i32 y))0;
         pendingCloses = new Array();
+        coverWindows = new Array();
         turnFn = (turnHook_t*)0;
         turnMs = (i32)0;
         driverCallsTurn = false;
@@ -717,6 +740,71 @@ class UXApplication : UXResponder
             }
         }
 
+    // Cover windows (UXScreenSaver): kept apart from the app's own windows so closing the last ordinary
+    // window still ends the app and the Windows menu never lists a cover — but events tagged with its
+    // handle and the repaint pass reach it.
+    void addCoverWindow(UXWindow* w)
+        {
+        if (w == (UXWindow*)0)
+            {
+            return;
+            }
+        coverWindows.add(w);
+        w.setNextResponder(self);
+        }
+    void removeCoverWindow(UXWindow* w)
+        {
+        if (w == (UXWindow*)0)
+            {
+            return;
+            }
+        for (u32 i = (u32)0; i < coverWindows.count(); i = i + (u32)1)
+            {
+            UXWindow* wi = (UXWindow* ?)coverWindows.get(i);
+            if (wi != (UXWindow*)0 && wi.handle == w.handle)
+                {
+                coverWindows.removeAt(i);
+                return;
+                }
+            }
+        }
+    // The displays the app can cover or place a window on: each one's frame in the same top-left screen
+    // coordinates as UXWindow frames (y down from the primary display's top) and whether it is the
+    // primary one.  From the driver's displayList where the platform lists them (macOS NSScreen.screens,
+    // Windows EnumDisplayMonitors, GTK's monitors); elsewhere one display of the screen size the app
+    // booted with.
+    Array* displays(void)
+        {
+        Array* out = new Array();
+        callback f i32(i32* buf, i32 cap) = &gDriver.displayList;
+        if (f)
+            {
+            i32 buf[40]; // 8 displays of 5 i32s each: x, y, w, h, primary
+            i32 n = f(&buf[0], (i32)8);
+            for (i32 i = (i32)0; i < n && i < (i32)8; i = i + (i32)1)
+                {
+                UXDisplay* d = new UXDisplay();
+                d.x = buf[i * (i32)5];
+                d.y = buf[i * (i32)5 + (i32)1];
+                d.w = buf[i * (i32)5 + (i32)2];
+                d.h = buf[i * (i32)5 + (i32)3];
+                d.primary = buf[i * (i32)5 + (i32)4] != (i32)0;
+                out.add(d);
+                }
+            }
+        if (out.count() == (u16)0 && screenW > (i32)0 && screenH > (i32)0)
+            {
+            UXDisplay* d = new UXDisplay();
+            d.x = (i32)0;
+            d.y = (i32)0;
+            d.w = screenW;
+            d.h = screenH;
+            d.primary = true;
+            out.add(d);
+            }
+        return out;
+        }
+
     // End the run loop, on every backend: the neutral loop sees `running` go false, and a platform
     // loop (AppKit's) is told to end too.
     void stop(void)
@@ -781,6 +869,16 @@ class UXApplication : UXResponder
     // that was the last one (closing a secondary window must leave the others — and the app — running).
     void closeWindow(UXWindow* w)
         {
+        for (u32 i = (u32)0; i < coverWindows.count(); i = i + (u32)1)
+            {
+            UXWindow* wi = (UXWindow* ?)coverWindows.get(i);
+            if (wi != (UXWindow*)0 && wi.handle == w.handle)
+                {
+                coverWindows.removeAt(i);
+                w.close(); // a cover is not one of the app's windows: never ends the app
+                return;
+                }
+            }
         i32 n = (i32)windows.count();
         for (i32 i = (i32)0; i < n; i = i + (i32)1)
             {
@@ -1094,6 +1192,14 @@ class UXApplication : UXResponder
                 w.display();
                 }
             }
+        for (Object* o in coverWindows)
+            {
+            UXWindow* w = (UXWindow* ?)o;
+            if (w != (UXWindow*)0)
+                {
+                w.display();
+                }
+            }
         }
 
     // A TAP on the event stream: every event passes through dispatchEvent, so one hook here sees the
@@ -1180,14 +1286,24 @@ class UXApplication : UXResponder
             }
         else if (k == (u8)UXEventKeyDown)
             {
-            // A menu shortcut first, then the KEY WINDOW routes it — not "the first window", which is
-            // only ever right by accident.
-            if (menuBar != (UXMenuBar*)0 && menuBar.performShortcut(ev))
+            // The key window's input filter first (a cover takes every key, shortcuts included), then
+            // a menu shortcut, then the KEY WINDOW routes it — not "the first window", which is only
+            // ever right by accident.
+            UXWindow* kw = keyWindow;
+            bool took = false;
+            if (kw != (UXWindow*)0)
+                {
+                took = kw.inputFiltered(ev);
+                }
+            if (took)
                 {
                 }
-            else if (keyWindow != (UXWindow*)0)
+            else if (menuBar != (UXMenuBar*)0 && menuBar.performShortcut(ev))
                 {
-                keyWindow.dispatchKey(ev);
+                }
+            else if (kw != (UXWindow*)0)
+                {
+                kw.routeKey(ev);
                 }
             }
         else if (k == (u8)UXEventMenuSelect)
@@ -1204,7 +1320,13 @@ class UXApplication : UXResponder
             // window may refuse (onShouldClose) or hide instead (setHidesOnClose); a hidden window stays
             // in the list, so hiding never ends the app.
             UXWindow* w = self.windowWithHandle(ev.handle);
-            if (w != (UXWindow*)0)
+            if (w != (UXWindow*)0 && w.isCoverWindow())
+                {
+                // a window system's close request (Alt+F4, a desktop gesture) on a cover is input: its
+                // filter decides, and the app's close and quit logic stays out of it
+                w.inputFiltered(ev);
+                }
+            else if (w != (UXWindow*)0)
                 {
                 if (w.userClose())
                     {
@@ -1288,6 +1410,14 @@ class UXApplication : UXResponder
     UXWindow* windowWithHandle(i32 h)
         {
         for (Object* o in windows)
+            {
+            UXWindow* w = (UXWindow* ?)o;
+            if (w != (UXWindow*)0 && w.handle == h)
+                {
+                return w;
+                }
+            }
+        for (Object* o in coverWindows)
             {
             UXWindow* w = (UXWindow* ?)o;
             if (w != (UXWindow*)0 && w.handle == h)
