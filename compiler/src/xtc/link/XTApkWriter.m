@@ -724,6 +724,8 @@ static void fragEmit(NSMutableData* body, XTApkPool* p, uint32_t sNsUri, XTApkFr
                              extras:(NSArray<NSString*>*)extras
                         permissions:(NSArray<NSString*>*)permissions
                           fragments:(NSArray<XTApkFragElem*>*)fragments
+                         ipcService:(nullable NSString*)ipcService
+                            ipcPeer:(nullable NSString*)ipcPeer
     {
     // --manifest-attr name=value, checked by manifestAttrError: (a later one
     // wins). `label` replaces the default label, on the activity too, which
@@ -753,6 +755,12 @@ static void fragEmit(NSMutableData* body, XTApkPool* p, uint32_t sNsUri, XTApkFr
         NSArray* a = settableAttr(k);
         [table addObject:@[ a[0], a[1] ]];
         [appExtras addObject:a];
+        }
+    // --ipc-service: the signature permission and <service> attributes.
+    if (ipcService.length)
+        {
+        [table addObject:@[ @"permission", @0x01010006 ]];
+        [table addObject:@[ @"protectionLevel", @0x01010009 ]];
         }
     // …and each attribute a --manifest-fragment element uses (#1671).
     fragCollectAttrs(fragments, table);
@@ -803,11 +811,32 @@ static void fragEmit(NSMutableData* body, XTApkPool* p, uint32_t sNsUri, XTApkFr
     // the port.
     uint32_t sUsesPerm = NO_ENTRY;
     NSMutableArray<NSNumber*>* sPerms = [NSMutableArray array];
-    if (permissions.count)
+    if (permissions.count || ipcPeer.length)
         {
         sUsesPerm = [p intern:@"uses-permission"];
         for (NSString* pn in permissions)
             [sPerms addObject:@([p intern:pn])];
+        }
+    if (ipcPeer.length)
+        [sPerms addObject:@([p intern:[ipcPeer stringByAppendingString:@".XC_IPC"]])];
+    // --ipc-service / --ipc-peer: interned only when given, so a manifest
+    // without them stays byte for byte as it was.
+    uint32_t sIpcPerm = NO_ENTRY, sIpcPermName = NO_ENTRY, sIpcService = NO_ENTRY,
+             sIpcLibKey = NO_ENTRY, sQueries = NO_ENTRY, sIpcPkg = NO_ENTRY;
+    uint32_t aPerm = 0, aProt = 0;
+    if (ipcService.length)
+        {
+        sIpcPerm = [p intern:@"permission"];
+        sIpcPermName = [p intern:[ipcService stringByAppendingString:@".XC_IPC"]];
+        sIpcService = [p intern:@"org.compile_xc.XcIPCService"];
+        sIpcLibKey = [p intern:@"org.compile_xc.ipc_lib"];
+        aPerm = A[@"permission"].unsignedIntValue;
+        aProt = A[@"protectionLevel"].unsignedIntValue;
+        }
+    if (ipcPeer.length)
+        {
+        sQueries = [p intern:@"queries"];
+        sIpcPkg = [p intern:ipcPeer];
         }
     // The app's own library (lib<appLib>.so), always, as
     // <meta-data android:name="org.compile_xc.app_lib"> in <application>
@@ -849,6 +878,25 @@ static void fragEmit(NSMutableData* body, XTApkPool* p, uint32_t sNsUri, XTApkFr
             writeAttr(pa, sNsUri, aName, sp.unsignedIntValue, TYPE_STRING, sp.unsignedIntValue);
             writeStartElem(body, NO_ENTRY, sUsesPerm, pa, 1);
             writeEndElem(body, NO_ENTRY, sUsesPerm);
+            }
+        // --ipc-service: <permission android:name="<pkg>.XC_IPC"
+        // android:protectionLevel="signature"/>; --ipc-peer: <queries>.
+        if (ipcService.length)
+            {
+            NSMutableData* pa = [NSMutableData data];
+            writeAttr(pa, sNsUri, aName, sIpcPermName, TYPE_STRING, sIpcPermName);
+            writeAttr(pa, sNsUri, aProt, NO_ENTRY, TYPE_INT_HEX, 2);   // signature
+            writeStartElem(body, NO_ENTRY, sIpcPerm, pa, 2);
+            writeEndElem(body, NO_ENTRY, sIpcPerm);
+            }
+        if (ipcPeer.length)
+            {
+            writeStartElem(body, NO_ENTRY, sQueries, [NSData data], 0);
+            NSMutableData* pa = [NSMutableData data];
+            writeAttr(pa, sNsUri, aName, sIpcPkg, TYPE_STRING, sIpcPkg);
+            writeStartElem(body, NO_ENTRY, sPackage, pa, 1);
+            writeEndElem(body, NO_ENTRY, sPackage);
+            writeEndElem(body, NO_ENTRY, sQueries);
             }
         // <application android:label … hasCode=false extractNativeLibs=true>
         }
@@ -925,6 +973,27 @@ static void fragEmit(NSMutableData* body, XTApkPool* p, uint32_t sNsUri, XTApkFr
         writeEndElem(body, NO_ENTRY, sFilter);
         }
     writeEndElem(body, NO_ENTRY, sActivity);
+    // --ipc-service: <service android:name="org.compile_xc.XcIPCService"
+    // android:permission="<pkg>.XC_IPC" android:exported="true"/> and the
+    // payload library's name for the Java service to load.
+    if (ipcService.length)
+        {
+        NSMutableData* a = [NSMutableData data];
+        writeAttr(a, sNsUri, aName, sIpcService, TYPE_STRING, sIpcService);
+        writeAttr(a, sNsUri, aPerm, sIpcPermName, TYPE_STRING, sIpcPermName);
+        writeAttr(a, sNsUri, aExported, NO_ENTRY, TYPE_INT_BOOLEAN, 0xFFFFFFFFu);
+        uint32_t sSvc = [p intern:@"service"];
+        writeStartElem(body, NO_ENTRY, sSvc, a, 3);
+        // The library the Java service loads: meta-data inside the <service>,
+        // where its getServiceInfo(..., GET_META_DATA) finds it.
+        NSMutableData* m = [NSMutableData data];
+        writeAttr(m, sNsUri, aName, sIpcLibKey, TYPE_STRING, sIpcLibKey);
+        uint32_t sAppLibV = [p intern:appLib];
+        writeAttr(m, sNsUri, aValue, sAppLibV, TYPE_STRING, sAppLibV);
+        writeStartElem(body, NO_ENTRY, sMeta, m, 2);
+        writeEndElem(body, NO_ENTRY, sMeta);
+        writeEndElem(body, NO_ENTRY, sSvc);
+        }
     // The --manifest-fragment elements, after the activity (#1671).
     for (XTApkFragElem* fe in fragments)
         fragEmit(body, p, sNsUri, fe);

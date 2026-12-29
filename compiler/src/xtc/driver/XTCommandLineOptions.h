@@ -73,7 +73,15 @@ NS_ASSUME_NONNULL_BEGIN
 // to get an iface was to build one as a library, which changes vtable slot
 // numbering and so describes a different program.
 @property(nonatomic, readonly) BOOL emitIface;
-@property(nonatomic, readonly) BOOL emitApk; // --emit-apk: -A android — package a NativeActivity APK, not a bare ELF
+// --emit-apk: -A android — package a NativeActivity APK, not a bare ELF
+@property(nonatomic, readonly) BOOL emitApk;
+// --ipc-service <package>: an APK whose <service> runs the program's main
+// (the worker); the package must be the APK's own. --ipc-peer <package>: an
+// APK that binds to that worker's service (<queries> for the package).
+@property(nonatomic, readonly, copy, nullable) NSString* ipcService;
+@property(nonatomic, readonly, copy, nullable) NSString* ipcPeer;
+// --min-sdk <n>: Android minSdkVersion (default 24; 29 with the IPC options).
+@property(nonatomic, readonly) int minSdk;
 // --with-dex: a prebuilt classes.dex to store in the APK. The Android UI
 // driver's whole Java footprint is one committed ~900-byte dex, built once by a
 // maintainer — the same relationship the Objective-C compiler has to this one.

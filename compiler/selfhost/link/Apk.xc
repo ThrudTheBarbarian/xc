@@ -324,7 +324,8 @@ class Crc32
     // which --lib-name makes a shim, and the package's last label need not be
     // the library's name since --bundle-id.
     static Data* manifest(String* pkg, String* libName, String* appLib, String* label,
-                           u32 minSdk, u32 targetSdk, bool hasCode, Array* extras, Array* perms, Array* frags)
+                           u32 minSdk, u32 targetSdk, bool hasCode, Array* extras, Array* perms, Array* frags,
+                           String* ipcService, String* ipcPeer)
         {
         // --manifest-attr name=value, checked by manifestAttrError (a later
         // one wins). `label` replaces the default label, on the activity too,
@@ -357,6 +358,13 @@ class Crc32
             tIds.add(settableIds().get((u32)at));
             appExtras.add((Object*)Number.withU32((u32)at));
             }
+        // --ipc-service: the signature permission and <service> attributes.
+        if (ipcService != (String*)0 && ipcService.byteLength() > (u32)0) {
+            tNames.add((Object*)String.withCString("permission"));
+            tIds.add((Object*)Number.withU32((u32)$01010006));
+            tNames.add((Object*)String.withCString("protectionLevel"));
+            tIds.add((Object*)Number.withU32((u32)$01010009));
+        }
         // …and each attribute a --manifest-fragment element uses (#1671).
         ApkFragment.collectAttrs(frags, tNames, tIds);
         for (u32 i = (u32)1; i < tIds.count(); i = i + (u32)1)
@@ -406,12 +414,37 @@ class Crc32
         // when there is one, so a manifest without stays byte for byte as it was.
         u32 sUsesPerm = NONE;
         Array* sPerms = new Array();
-        if (perms.count() > (u32)0)
+        bool hasPeer = ipcPeer != (String*)0 && ipcPeer.byteLength() > (u32)0;
+        if (perms.count() > (u32)0 || hasPeer)
             {
             sUsesPerm = p.intern(String.withCString("uses-permission"));
             for (u32 i = (u32)0; i < perms.count(); i = i + (u32)1)
                 sPerms.add((Object*)Number.withU32(p.intern((String*)perms.get(i))));
             }
+        if (hasPeer)
+            {
+            String* pp = String.withString(ipcPeer);
+            pp.appendCString(".XC_IPC");
+            sPerms.add((Object*)Number.withU32(p.intern(pp)));
+            }
+        // --ipc-service / --ipc-peer: interned only when given.
+        u32 sIpcPerm = NONE, sIpcPermName = NONE, sIpcService = NONE, sIpcLibKey = NONE,
+            sQueries = NONE, sIpcPkg = NONE;
+        u32 aPerm = (u32)0, aProt = (u32)0;
+        if (ipcService != (String*)0 && ipcService.byteLength() > (u32)0) {
+            sIpcPerm = p.intern(String.withCString("permission"));
+            String* pn = String.withString(ipcService);
+            pn.appendCString(".XC_IPC");
+            sIpcPermName = p.intern(pn);
+            sIpcService = p.intern(String.withCString("org.compile_xc.XcIPCService"));
+            sIpcLibKey = p.intern(String.withCString("org.compile_xc.ipc_lib"));
+            aPerm = p.intern(String.withCString("permission"));
+            aProt = p.intern(String.withCString("protectionLevel"));
+        }
+        if (ipcPeer != (String*)0 && ipcPeer.byteLength() > (u32)0) {
+            sQueries = p.intern(String.withCString("queries"));
+            sIpcPkg = p.intern(ipcPeer);
+        }
         u32 sAppLibKey = p.intern(String.withCString("org.compile_xc.app_lib"));
         u32 sAppLib = p.intern(appLib);
 
@@ -444,6 +477,24 @@ class Crc32
             startElem(body, NONE, sUsesPerm, a, (u32)1);
             endElem(body, NONE, sUsesPerm);
             }
+
+        // --ipc-service: <permission android:name="<pkg>.XC_IPC"
+        // android:protectionLevel="signature"/>; --ipc-peer: <queries>.
+        if (ipcService != (String*)0 && ipcService.byteLength() > (u32)0) {
+            a = new Data();
+            attr(a, sNsUri, aName, sIpcPermName, T_STR, sIpcPermName);
+            attr(a, sNsUri, aProt, NONE, (u32)$11, (u32)2);
+            startElem(body, NONE, sIpcPerm, a, (u32)2);
+            endElem(body, NONE, sIpcPerm);
+        }
+        if (ipcPeer != (String*)0 && ipcPeer.byteLength() > (u32)0) {
+            startElem(body, NONE, sQueries, new Data(), (u32)0);
+            a = new Data();
+            attr(a, sNsUri, aName, sIpcPkg, T_STR, sIpcPkg);
+            startElem(body, NONE, sPackage, a, (u32)1);
+            endElem(body, NONE, sPackage);
+            endElem(body, NONE, sQueries);
+        }
 
         // Every attribute in ascending resource-id order: label, hasCode,
         // extractNativeLibs and the extras. Each row: id, name, raw, type, data.
@@ -517,6 +568,21 @@ class Crc32
         endElem(body, NONE, sFilter);
 
         endElem(body, NONE, sActivity);
+        if (ipcService != (String*)0 && ipcService.byteLength() > (u32)0) {
+            a = new Data();
+            attr(a, sNsUri, aName, sIpcService, T_STR, sIpcService);
+            attr(a, sNsUri, aPerm, sIpcPermName, T_STR, sIpcPermName);
+            attr(a, sNsUri, aExported, NONE, T_BOOL, (u32)$FFFFFFFF);
+            u32 sServiceTag = p.intern(String.withCString("service"));
+            startElem(body, NONE, sServiceTag, a, (u32)3);
+            a = new Data();
+            attr(a, sNsUri, aName, sIpcLibKey, T_STR, sIpcLibKey);
+            u32 sIpcLib = p.intern(appLib);
+            attr(a, sNsUri, aValue, sIpcLib, T_STR, sIpcLib);
+            startElem(body, NONE, sMeta, a, (u32)2);
+            endElem(body, NONE, sMeta);
+            endElem(body, NONE, sServiceTag);
+        }
         // The --manifest-fragment elements, after the activity (#1671).
         for (u32 i = (u32)0; i < frags.count(); i = i + (u32)1)
             ApkFragment.emit(body, p, sNsUri, (ApkFragElem*)frags.get(i));

@@ -163,6 +163,9 @@ class CapOptions
     String* _provProfile;   // --provisioning-profile <file> (#1185)
     String* _bundleId;      // --bundle-id <id> (#1182)
     String* _withDex;      // --with-dex <path>
+    String* _ipcService;   // --ipc-service <package>: the worker's APK
+    String* _ipcPeer;      // --ipc-peer <package>: binds to that worker
+    i32     _minSdk;       // --min-sdk <n>: 0 when not given
     bool    _noSelfHost;   // --no-self-host
     bool    _threadFlag;   // -f[no-]thread-safe-arc was given
     String* _simd;         // the vector level: 0 (default), "base", "avx2", "fp16", ...
@@ -196,6 +199,9 @@ class CapOptions
         _provProfile = (String*)0;
         _bundleId = (String*)0;
         _withDex = (String*)0;
+        _ipcService = (String*)0;
+        _ipcPeer = (String*)0;
+        _minSdk = (i32)0;
         _noSelfHost = false;
         _threadFlag = false;
         _simd = (String*)0;
@@ -230,6 +236,11 @@ class CapOptions
     String* bundleId(void)  { return _bundleId; }
     void setBundleId(String* b) { _bundleId = b; }
     String* withDex(void)   { return _withDex; }
+    String* ipcService(void) { return _ipcService; }
+    String* ipcPeer(void)   { return _ipcPeer; }
+    bool hasIpcService(void) { return _ipcService != (String*)0 && _ipcService.byteLength() > (u32)0; }
+    bool hasIpcPeer(void)   { return _ipcPeer != (String*)0 && _ipcPeer.byteLength() > (u32)0; }
+    i32 minSdk(void)        { return _minSdk; }
     bool noSelfHost(void)   { return _noSelfHost; }
     bool threadFlag(void)   { return _threadFlag; }
     String* simd(void)      { return _simd; }
@@ -258,6 +269,9 @@ class CapOptions
     void addWithLib(String* p)   { _withLibs.add((Object*)p); }
     void setLibName(String* n)   { _libName = n; }
     void setWithDex(String* p)   { _withDex = p; }
+    void setIpcService(String* p) { _ipcService = p; }
+    void setIpcPeer(String* p)   { _ipcPeer = p; }
+    void setMinSdk(i32 n)        { _minSdk = n; }
     void setNoSelfHost(bool b)   { _noSelfHost = b; }
     void setThreadFlag(bool b)   { _threadFlag = b; }
     void setSimd(String* level, String* flag) { _simd = level; _simdFlag = flag; _simdCpu = (String*)0; }
@@ -2296,9 +2310,18 @@ void emitApkPackage(DriverOptions* d, String* prog)
     // With the libraries the program `#import`s, as the --emit-lib image names
     // them: an app built against an installed library recorded no DT_NEEDED for
     // it and failed at dlopen, "cannot locate symbol UXView$vtbl" (bug 635).
-    Array* needed = androidNeededWithImports(d, "libc.so,libm.so,libdl.so,liblog.so,libandroid.so");
+    bool ipc = (d.caps().hasIpcService() || d.caps().hasIpcPeer());
+    Array* needed = androidNeededWithImports(d, ipc
+        ? "libc.so,libm.so,libdl.so,liblog.so,libandroid.so,libbinder_ndk.so"
+        : "libc.so,libm.so,libdl.so,liblog.so,libandroid.so");
     Array* exports = new Array();
     exports.add((Object*)String.withCString("ANativeActivity_onCreate"));
+    if (ipc) {
+        exports.add((Object*)String.withCString("Java_org_compile_xc_XcIPCService_nativeStart"));
+        exports.add((Object*)String.withCString("Java_org_compile_xc_XcIPCService_nativeBind"));
+        exports.add((Object*)String.withCString("Java_org_compile_xc_XcIPC_nativeConnected"));
+        exports.add((Object*)String.withCString("Java_org_compile_xc_XcIPC_nativeDisconnected"));
+    }
     String* soname = String.withCString("lib");
     soname.append(name); soname.appendCString(".so");
 
@@ -2373,6 +2396,21 @@ void packageApk(DriverOptions* d, String* name, String* soname, Data* soBytes)
             driverExit((i32)1); return;
         }
     }
+    bool ipc = (c.hasIpcService() || c.hasIpcPeer());
+    Data* ipcDex = (Data*)0;
+    if (ipc) {
+        String* sup = supportRoot(d.fe());
+        String* ipcDexPath = (String*)0;
+        if (sup != (String*)0) {
+            ipcDexPath = String.withString(sup);
+            ipcDexPath.appendCString("/android/ipc/xc-ipc.dex");
+        }
+        if (ipcDexPath != (String*)0) ipcDex = Files.readData(ipcDexPath);
+        if (ipcDex == (Data*)0) {
+            Stdio.printf("xcc: error: cannot read android/ipc/xc-ipc.dex in the support directory\n");
+            driverExit((i32)1); return;
+        }
+    }
     // An extra prebuilt .so beside the payload (a shim whose onCreate runs
     // first, say), and --lib-name for which of the two the system loads.
     // Android loads from lib/arm64-v8a/ by soname, so the stored name has to
@@ -2426,6 +2464,16 @@ void packageApk(DriverOptions* d, String* name, String* soname, Data* soBytes)
     // when the options were read.
     String* pkg = c.bundleId();
     if (pkg == (String*)0) { pkg = String.withCString("org.compile_xc."); pkg.append(name); }
+    i32 minSdk = c.minSdk() > (i32)0 ? c.minSdk() : (ipc ? (i32)29 : (i32)24);
+    if (c.hasIpcService() && !c.ipcService().equals(pkg)) {
+        Stdio.printf("xcc: error: --ipc-service '%s' must be this APK's package '%s' (set --bundle-id to match)\n",
+                     c.ipcService().cString(), pkg.cString());
+        driverExit((i32)1); return;
+    }
+    if (ipc && minSdk < (i32)29) {
+        Stdio.printf("xcc: error: --ipc-service and --ipc-peer need minSdk 29 or later (AIBinder)\n");
+        driverExit((i32)1); return;
+    }
     for (u32 k = (u32)0; k < c.manifestAttrs().count(); k = k + (u32)1) {
         String* err = ApkXml.manifestAttrError((String*)c.manifestAttrs().get(k));
         if (err != (String*)0) {
@@ -2474,7 +2522,8 @@ void packageApk(DriverOptions* d, String* name, String* soname, Data* soBytes)
             driverExit((i32)1); return;
         }
     }
-    Data* manifest = ApkXml.manifest(pkg, manifestLib, name, name, (u32)24, (u32)35, dex != (Data*)0, c.manifestAttrs(), perms, frags);
+    Data* manifest = ApkXml.manifest(pkg, manifestLib, name, name, (u32)minSdk, (u32)35, dex != (Data*)0 || ipcDex != (Data*)0,
+                                     c.manifestAttrs(), perms, frags, c.ipcService(), c.ipcPeer());
 
     Array* entries = new Array();
     entries.add((Object*)ApkEntry.with(String.withCString("AndroidManifest.xml"), manifest));
@@ -2483,6 +2532,7 @@ void packageApk(DriverOptions* d, String* name, String* soname, Data* soBytes)
     entries.add((Object*)ApkEntry.with(libPath, soBytes));
     for (u32 k = (u32)0; k < extras.count(); k = k + (u32)1) entries.add(extras.get(k));
     if (dex != (Data*)0) entries.add((Object*)ApkEntry.with(String.withCString("classes.dex"), dex));
+    if (ipcDex != (Data*)0) entries.add((Object*)ApkEntry.with(String.withCString(dex != (Data*)0 ? "classes2.dex" : "classes.dex"), ipcDex));
     Data* zip = ApkZip.build(entries, (u32)4096, String.withCString(".so"));
 
     Data* kd = Files.readData(keyPath);
@@ -10387,6 +10437,12 @@ void capabilityUsage(void)
     Stdio.printf("                             BLUETOOTH and LOCAL_NETWORK, each of which needs\n");
     Stdio.printf("                             a reason there; other names are Android-only\n");
     Stdio.printf("  --with-dex <path>          (--emit-apk) Package a classes.dex\n");
+    Stdio.printf("  --ipc-service <package>    (--emit-apk) The worker's APK: carries the\n");
+    Stdio.printf("                             <service>, the bootstrap dex, and needs --min-sdk 29.\n");
+    Stdio.printf("  --ipc-peer <package>       (--emit-apk) Binds to that worker's service: the\n");
+    Stdio.printf("                             bootstrap dex and <queries> for the package.\n");
+    Stdio.printf("  --min-sdk <n>              (--emit-apk) minSdkVersion (default 24; 29 with\n");
+    Stdio.printf("                             --ipc-service or --ipc-peer).\n");
     Stdio.printf("\n");
     Stdio.printf("App bundle packaging (--emit-app):\n");
     Stdio.printf("  --bundle-id <id>           CFBundleIdentifier; with --emit-apk the package\n");
@@ -11185,6 +11241,21 @@ bool parseCapabilityFlag(DriverOptions* d, u32* ip, u32 argc)
     if (a.equals(String.withCString("--with-dex")) && hasVal) {
         c.setWithDex(Process.argument(i + (u32)1)); *ip = i + (u32)2; return true;
     }
+    if (a.equals(String.withCString("--ipc-service")) && hasVal) {
+        c.setIpcService(Process.argument(i + (u32)1)); *ip = i + (u32)2; return true;
+    }
+    if (a.equals(String.withCString("--ipc-peer")) && hasVal) {
+        c.setIpcPeer(Process.argument(i + (u32)1)); *ip = i + (u32)2; return true;
+    }
+    if (a.equals(String.withCString("--min-sdk")) && hasVal) {
+        i32 n = parseCount(Process.argument(i + (u32)1));
+        if (n <= (i32)0) {
+            Stdio.printf("xcc: error: --min-sdk expects a positive integer\n");
+            driverExit((i32)1);
+            return true;
+        }
+        c.setMinSdk(n); *ip = i + (u32)2; return true;
+    }
     if (a.equals(String.withCString("--no-self-host"))) {
         c.setNoSelfHost(true); d.fe().setNoClassArena(true); *ip = i + (u32)1; return true;
     }
@@ -11317,10 +11388,11 @@ void checkCapabilities(DriverOptions* d)
         driverExit((i32)1); return;
     }
     if ((c.withLibs().count() > (u32)0 || c.libName() != (String*)0 || c.withDex() != (String*)0
-         || c.manifestAttrs().count() > (u32)0 || c.manifestFrags().count() > (u32)0)
+         || c.manifestAttrs().count() > (u32)0 || c.manifestFrags().count() > (u32)0
+         || c.hasIpcService() || c.hasIpcPeer() || c.minSdk() > (i32)0)
         && !(isAndroid(d) && d.emitApk())) {
-        Stdio.printf("xcc: error: --with-lib, --lib-name, --with-dex, --manifest-attr and --manifest-fragment package an APK "
-                     "and need -A android --emit-apk\n");
+        Stdio.printf("xcc: error: --with-lib, --lib-name, --with-dex, --manifest-attr, --manifest-fragment, "
+                     "--ipc-service, --ipc-peer and --min-sdk package an APK and need -A android --emit-apk\n");
         driverExit((i32)1); return;
     }
     // --emit-app (#1182): an .app bundle around a Mach-O executable.
@@ -12613,6 +12685,9 @@ String* driverStateDump(DriverOptions* d)
     stateDumpArray(out, "caps._manifestFrags", c._manifestFrags);
     stateDumpArray(out, "caps._usesPerms", c._usesPerms);
     stateDumpStr(out, "caps._withDex", c._withDex);
+    stateDumpStr(out, "caps._ipcService", c._ipcService);
+    stateDumpStr(out, "caps._ipcPeer", c._ipcPeer);
+    stateDumpU32(out, "caps._minSdk", (u32)c._minSdk);
     stateDumpBool(out, "caps._noSelfHost", c._noSelfHost);
     stateDumpBool(out, "caps._threadFlag", c._threadFlag);
     stateDumpStr(out, "caps._simd", c._simd);

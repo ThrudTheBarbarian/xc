@@ -76,11 +76,14 @@
 
 // The platforms with a transport between processes: XPC on macOS
 // (IPCXPC.xc), a Unix-domain socket on Linux (IPCUnix.xc), a named pipe on
-// Windows (IPCWin.xc), postMessage on wasm32 (IPCWeb.xc).
+// Windows (IPCWin.xc), Binder on Android (IPCAndroid.xc), postMessage on
+// wasm32 (IPCWeb.xc).
 #if OS_macos
 #elif OS_windows
 #define _IPC_WIN 1
-#elif OS_android || OS_ios
+#elif OS_android
+#define _IPC_ANDROID 1
+#elif OS_ios
 #elif ARCH_wasm32
 #define _IPC_WEB 1
 #elif ARCH_x86_64 || OS_linux
@@ -1253,6 +1256,8 @@ class IPCStatus
 
 class IPCXPC;
 class IPCUnix;
+class IPCWin;
+class IPCAndroid;
 class IPCWeb;
 class IPCIdle;
 
@@ -1368,6 +1373,8 @@ class IPC
         IPCWeb.serve(s, clients);
 #elif _IPC_WIN
         IPCWin.serve(s, clients);
+#elif _IPC_ANDROID
+        IPCAndroid.serve(s, clients);
 #endif
         }
 
@@ -1443,6 +1450,8 @@ class IPC
             IPCWeb.connect(c, name, worker);
 #elif _IPC_WIN
             IPCWin.connect(c, name, worker);
+#elif _IPC_ANDROID
+            IPCAndroid.connect(c, name, worker);
 #else
             c._fail(IPC._nothingServes(name));
 #endif
@@ -1467,6 +1476,8 @@ class IPC
             throw e;
 #elif OS_ios
         throw IPCError.withC(IPCError.notInstalled(), "IPC.install: an iOS program serves in its own process; there is nothing to install");
+#elif _IPC_ANDROID
+        IPCAndroid.installError();
 #elif _IPC_WEB
         IPCError* e = IPCWeb.install(a);
         if (e != (IPCError*)0)
@@ -1489,6 +1500,8 @@ class IPC
             throw e;
 #elif OS_ios
         throw IPCError.withC(IPCError.notInstalled(), "IPC.uninstall: an iOS program serves in its own process; there is nothing to install");
+#elif _IPC_ANDROID
+        IPCAndroid.uninstallError();
 #elif _IPC_WEB
         IPCError* e = IPCWeb.uninstall(name);
         if (e != (IPCError*)0)
@@ -1510,6 +1523,8 @@ class IPC
         return IPCUnix.status(name);
 #elif _IPC_WIN
         return IPCWin.status(name);
+#elif _IPC_ANDROID
+        return IPCStatus.notInstalled();
 #elif _IPC_WEB
         return IPCWeb.status(name);
 #else
@@ -1579,6 +1594,8 @@ class IPC
 #import "IPCWeb.xc"
 #elif _IPC_WIN
 #import "IPCWin.xc"
+#elif _IPC_ANDROID
+#import "IPCAndroid.xc"
 #endif
 // The plugin boundary (#1860, plugin-abi.md §4): the image's side, then the
 // host's.

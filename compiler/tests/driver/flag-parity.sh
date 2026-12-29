@@ -776,7 +776,8 @@ xcconly "--link-libs (-A arm64, refused)" 1 "applies to -A wasm32" -q -A arm64 -
 # checked for acceptance, status and output kind on both drivers.
 cover -fthread-safe-arc -fno-thread-safe-arc -fmalloc= -falloc= -fpic -fPIC -mpic \
       -mhard-float -mfpu -msoft-float -g --no-self-host --needed --with-lib --lib-name \
-      --with-dex --manifest-attr --uses-permission --manifest-fragment
+      --with-dex --manifest-attr --uses-permission --manifest-fragment \
+      --ipc-service --ipc-peer --min-sdk
 same "-fthread-safe-arc"    -q -fthread-safe-arc -o @OUT@ ret.xc
 same "-fno-thread-safe-arc" -q -fno-thread-safe-arc -o @OUT@ ret.xc
 same "-fmalloc=system"      -q -A x86_64 -fmalloc=system -o @OUT@ ret.xc
@@ -820,6 +821,22 @@ printf 'dex\n035\0' > classes.dex
 same "--with-lib"           -q -A android --emit-apk --with-lib libextra.so -o @OUT@.apk ret.xc
 same "--lib-name"           -q -A android --emit-apk --lib-name main -o @OUT@.apk ret.xc
 same "--with-dex"           -q -A android --emit-apk --with-dex classes.dex -o @OUT@.apk ret.xc
+# #1792: an APK can be an IPC worker (--ipc-service, equal to the package) or
+# bind to one (--ipc-peer); both need minSdk 29, and --min-sdk sets it.
+same "--ipc-service"        -q -A android --emit-apk --bundle-id org.example.ret \
+                             --ipc-service org.example.ret -o @OUT@.apk ret.xc
+same "--ipc-peer"           -q -A android --emit-apk --ipc-peer org.example.worker \
+                             -o @OUT@.apk ret.xc
+same "--min-sdk"            -q -A android --emit-apk --min-sdk 30 -o @OUT@.apk ret.xc
+same "--min-sdk (not a positive integer, refused)" -q -A android --emit-apk \
+                             --min-sdk nope -o @OUT@.apk ret.xc
+same "--ipc-service (not the package, refused)" -q -A android --emit-apk \
+                             --bundle-id org.example.ret --ipc-service org.example.other \
+                             -o @OUT@.apk ret.xc
+same "--ipc-peer (minSdk below 29, refused)" -q -A android --emit-apk --ipc-peer org.example.worker \
+                             --min-sdk 28 -o @OUT@.apk ret.xc
+same "--ipc-peer (no --emit-apk, refused)" -q -A android --ipc-peer org.example.worker \
+                             -o @OUT@ ret.xc
 same "--manifest-attr"      -q -A android --emit-apk --manifest-attr label=Rocks \
                              --manifest-attr enableOnBackInvokedCallback=true -o @OUT@.apk ret.xc
 same "--manifest-attr (unknown, refused)" -q -A android --emit-apk --manifest-attr theme=x -o @OUT@.apk ret.xc

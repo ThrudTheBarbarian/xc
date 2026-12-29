@@ -3045,8 +3045,15 @@ static int linkAndroidApk(const char *argv0, XTCommandLineOptions *opts,
         // ONE export. Everything else stays internal to the library, which is
         // what lets the writer resolve it all at link time.
         exportsPath = [tmp stringByAppendingPathComponent:@"xtc-android-exports.txt"];
-        [@"ANativeActivity_onCreate" writeToFile:exportsPath atomically:YES
-                                        encoding:NSUTF8StringEncoding error:NULL];
+        {
+            NSMutableString *exp = [NSMutableString stringWithString:@"ANativeActivity_onCreate\n"];
+            if (opts.ipcService.length || opts.ipcPeer.length)
+                [exp appendString:@"Java_org_compile_xc_XcIPCService_nativeStart\n"
+                                     "Java_org_compile_xc_XcIPCService_nativeBind\n"
+                                     "Java_org_compile_xc_XcIPC_nativeConnected\n"
+                                     "Java_org_compile_xc_XcIPC_nativeDisconnected\n"];
+            [exp writeToFile:exportsPath atomically:YES encoding:NSUTF8StringEncoding error:NULL];
+        }
         rc = runChild(ln, @[@"--android", @"so",
                             [NSString stringWithFormat:@"lib%@.so", name],
                             exportsPath,
@@ -3056,7 +3063,9 @@ static int linkAndroidApk(const char *argv0, XTCommandLineOptions *opts,
                             // failed at dlopen, "cannot locate symbol UXView$vtbl"
                             // (bug 635).
                             androidNeededCsvWithImports(opts,
-                                @"libc.so,libm.so,libdl.so,liblog.so,libandroid.so",
+                                (opts.ipcService.length || opts.ipcPeer.length)
+                                    ? @"libc.so,libm.so,libdl.so,liblog.so,libandroid.so,libbinder_ndk.so"
+                                    : @"libc.so,libm.so,libdl.so,liblog.so,libandroid.so",
                                 neededLibs),
                             elfPath, soPath]);
         if (rc != 0 && !clangFallbackAllowed())
@@ -3081,6 +3090,18 @@ static int linkAndroidApk(const char *argv0, XTCommandLineOptions *opts,
         if (!dexData) {
             fprintf(stderr, "xcc: error: cannot read --with-dex '%s'\n",
                     opts.withDex.UTF8String);
+            return 1;
+        }
+    }
+    // --ipc-service / --ipc-peer: the fixed bootstrap dex (its Java source
+    // and build script are in support/android/ipc/). classes.dex, or
+    // classes2.dex beside a --with-dex one.
+    NSData *ipcDex = nil;
+    if (opts.ipcService.length || opts.ipcPeer.length) {
+        NSString *ipcDexPath = [support stringByAppendingPathComponent:@"android/ipc/xc-ipc.dex"];
+        ipcDex = [NSData dataWithContentsOfFile:ipcDexPath];
+        if (!ipcDex) {
+            fprintf(stderr, "xcc: error: cannot read '%s'\n", ipcDexPath.UTF8String);
             return 1;
         }
     }
@@ -3128,6 +3149,16 @@ static int linkAndroidApk(const char *argv0, XTCommandLineOptions *opts,
         }
     }
     NSString *manifestLib = opts.libName.length ? opts.libName : name;
+    int minSdk = opts.minSdk > 0 ? opts.minSdk : ((opts.ipcService.length || opts.ipcPeer.length) ? 29 : 24);
+    if (opts.ipcService.length && ![opts.ipcService isEqualToString:pkg]) {
+        fprintf(stderr, "xcc: error: --ipc-service '%s' must be this APK's package '%s' (set --bundle-id to match)\n",
+                opts.ipcService.UTF8String, pkg.UTF8String);
+        return 1;
+    }
+    if ((opts.ipcService.length || opts.ipcPeer.length) && minSdk < 29) {
+        fprintf(stderr, "xcc: error: --ipc-service and --ipc-peer need minSdk 29 or later (AIBinder)\n");
+        return 1;
+    }
     for (NSString *m in opts.manifestAttrs) {
         NSString *err = [XTApkWriter manifestAttrError:m];
         if (err) {
@@ -3176,11 +3207,13 @@ static int linkAndroidApk(const char *argv0, XTCommandLineOptions *opts,
         }
     }
     NSData *axml = [XTApkWriter binaryManifestForPackage:pkg libName:manifestLib appLib:name
-                                                   label:base minSdk:24 targetSdk:35
-                                                 hasCode:(dexData != nil)
+                                                   label:base minSdk:minSdk targetSdk:35
+                                                 hasCode:(dexData != nil || ipcDex != nil)
                                                   extras:opts.manifestAttrs ?: @[]
                                              permissions:perms
-                                               fragments:frags];
+                                               fragments:frags
+                                              ipcService:opts.ipcService
+                                                 ipcPeer:opts.ipcPeer];
     // The native library is aligned to 4 KB so the loader can map it straight
     // out of the package; the manifest is read, not mapped, so it needs none.
     NSMutableArray<NSDictionary *> *entries = [@[
@@ -3190,6 +3223,7 @@ static int linkAndroidApk(const char *argv0, XTCommandLineOptions *opts,
     ] mutableCopy];
     [entries addObjectsFromArray:extraLibs];
     if (dexData) [entries addObject:@{@"name": @"classes.dex", @"data": dexData}];
+    if (ipcDex) [entries addObject:@{@"name": (dexData ? @"classes2.dex" : @"classes.dex"), @"data": ipcDex}];
     NSData *apkUnsigned = [XTApkWriter zipWithEntries:entries
                                             alignment:4096 alignSuffix:@".so"];
     NSString *unaligned = [tmp stringByAppendingPathComponent:@"xtc-unsigned.apk"];
@@ -6652,10 +6686,11 @@ int main(int argc, const char *argv[]) {
                     return 1;
                 }
             }
-            if ((opts.withLibs.count || opts.libName || opts.withDex || opts.manifestAttrs.count || opts.manifestFragments.count)
+            if ((opts.withLibs.count || opts.libName || opts.withDex || opts.manifestAttrs.count || opts.manifestFragments.count
+                 || opts.ipcService || opts.ipcPeer || opts.minSdk > 0)
                 && !(opts.androidTarget && opts.emitApk)) {
-                fprintf(stderr, "xcc: error: --with-lib, --lib-name, --with-dex, --manifest-attr and --manifest-fragment package an APK "
-                                "and need -A android --emit-apk\n");
+                fprintf(stderr, "xcc: error: --with-lib, --lib-name, --with-dex, --manifest-attr, --manifest-fragment, "
+                                "--ipc-service, --ipc-peer and --min-sdk package an APK and need -A android --emit-apk\n");
                 return 1;
             }
             if (opts.usesPermissions.count && !(opts.androidTarget && opts.emitApk) && !opts.emitApp) {

@@ -57,10 +57,12 @@ sed -i.bak 's/\.L/.Lglue_/g' "$OUT.body" && rm -f "$OUT.body.bak"
 // assembles this like any other text. Read android-glue.c for what it does and
 // why it is not the NDK's android_native_app_glue.c.
 //
-// Exports exactly one symbol, ANativeActivity_onCreate, which is what the
-// framework dlsym()s out of the packaged library. Imports (bionic): libc.so for
-// pipe/dup2/pthread/stdio, liblog.so for __android_log_write, libandroid.so for
-// ANativeActivity_finish.
+// Exports ANativeActivity_onCreate, which is what the framework dlsym()s out
+// of the packaged library. When an APK is built with IPC options it also
+// exports the JNI entry points of the bootstrap classes (XcIPC, XcIPCService).
+// Imports (bionic): libc.so for pipe/dup2/pthread/stdio, liblog.so for
+// __android_log_write, libandroid.so for ANativeActivity_finish, libdl.so for
+// the libbinder_ndk lookup.
 HDR
   cat "$OUT.body"
 } > "$OUT.tmp"

@@ -72,7 +72,9 @@ NS_ASSUME_NONNULL_BEGIN
                             hasCode:(BOOL)hasCode
                              extras:(NSArray<NSString*>*)extras
                         permissions:(NSArray<NSString*>*)permissions
-                          fragments:(NSArray<XTApkFragElem*>*)fragments;
+                          fragments:(NSArray<XTApkFragElem*>*)fragments
+                         ipcService:(nullable NSString*)ipcService
+                            ipcPeer:(nullable NSString*)ipcPeer;
 
 // A --uses-permission name as the manifest writes it: a bare name is one of
 // the platform's (INTERNET is android.permission.INTERNET), a dotted one is

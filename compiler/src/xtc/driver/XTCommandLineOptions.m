@@ -55,6 +55,9 @@
 @property(nonatomic, readwrite) NSArray<NSString*>* neededSonames;
 @property(nonatomic, readwrite) BOOL emitApk;
 @property(nonatomic, readwrite, copy, nullable) NSString* withDex;
+@property(nonatomic, readwrite, copy, nullable) NSString* ipcService;
+@property(nonatomic, readwrite, copy, nullable) NSString* ipcPeer;
+@property(nonatomic, readwrite) int minSdk;
 @property(nonatomic, readwrite) BOOL selfHost;
 @property(nonatomic, readwrite) BOOL noSelfHost;
 @property(nonatomic, readwrite) BOOL noClassArena;
@@ -1211,6 +1214,26 @@ static NSString* sExecutablePath = nil;
             // A committed classes.dex to ride along in the package (uxkit/031).
             opts.withDex = [NSString stringWithUTF8String:argv[++i]];
             }
+        else if ([arg isEqualToString:@"--ipc-service"] && i + 1 < argc)
+            {
+            opts.ipcService = [NSString stringWithUTF8String:argv[++i]];
+            }
+        else if ([arg isEqualToString:@"--ipc-peer"] && i + 1 < argc)
+            {
+            opts.ipcPeer = [NSString stringWithUTF8String:argv[++i]];
+            }
+        else if ([arg isEqualToString:@"--min-sdk"] && i + 1 < argc)
+            {
+            const char* v = argv[++i];
+            char* end = NULL;
+            long n = strtol(v, &end, 10);
+            if (v[0] == 0 || *end != 0 || n <= 0 || n > 2147483647L)
+                {
+                fprintf(stderr, "xcc: error: --min-sdk expects a positive integer\n");
+                return nil;
+                }
+            opts.minSdk = (int)n;
+            }
         else if ([arg isEqualToString:@"--emit-app"])
             {
             // macOS / ios / ios-sim: package the executable as an .app bundle (#1182).
@@ -2192,6 +2215,12 @@ static NSString* sExecutablePath = nil;
             "                             lib<Name>.json (dataSize/tableSize/deps); the\n"
             "                             loader needs BOTH before it can place the\n"
             "                             library's statics and grow the table.\n"
+            "  --ipc-service <package>    (-A android --emit-apk) The worker's APK: carries\n"
+            "                             the <service>, the bootstrap dex, and needs --min-sdk 29.\n"
+            "  --ipc-peer <package>       (-A android --emit-apk) Binds to that worker's service:\n"
+            "                             the bootstrap dex and <queries> for the package.\n"
+            "  --min-sdk <n>              (-A android --emit-apk) minSdkVersion (default 24;\n"
+            "                             29 with --ipc-service or --ipc-peer).\n"
             "  --with-dex <path>          (-A android --emit-apk) Carry this\n"
             "                             classes.dex in the package, and mark the\n"
             "                             manifest hasCode=\"true\" so ART loads it.\n"
