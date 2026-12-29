@@ -1,11 +1,12 @@
-// web-worker.xc — the worker tests/ipc/web-node.sh runs under the Node rig.
+// web-worker.xc — the worker tests/ipc/web-node.sh and web-browser.sh run.
 //
-//     web-worker <name> [old|idle|deny|small]
+//     web-worker <name> [old|idle|deny|small|open]
 //
 // "old" serves as an earlier version would: only `add`, and `echo` with a
 // different signature. "idle" exits 2 s after its last client goes.
 // "deny" requires an executable hash no client has: every client is
-// refused. "small" limits a call to 1 MiB.
+// refused. "small" limits a call to 1 MiB. "open" accepts any client (the
+// worker of another origin in tests/ipc/web-browser.sh).
 #import "Foundation.xc"
 #import "IPC.xc"
 #import "web-calc.xc"
@@ -82,6 +83,10 @@ i32 main(void)
     // tests/ipc/web-node.sh: a requirement no client meets
     if (Process.argument((u32)2).equals(String.withCString("deny")))
         who = IPCRequirement.executableHash(String.withCString("0000000000000000000000000000000000000000000000000000000000000000"));
+    // tests/ipc/web-browser.sh: any client, so a worker on another origin can
+    // be reached
+    if (Process.argument((u32)2).equals(String.withCString("open")))
+        who = IPCRequirement.none();
     IPC.serve(name, i, (Object*)new WebCalcImpl(), who);
     if (Process.argument((u32)2).equals(String.withCString("small")))
         IPC.limits(name).maxBytes = (u32)1048576;

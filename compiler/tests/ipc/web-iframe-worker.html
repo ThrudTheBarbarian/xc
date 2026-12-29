@@ -1,0 +1,13 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>ipc web worker iframe</title></head><body>
+<script>
+// tests/ipc/web-browser.sh: the page of a worker served from another origin.
+// Its broker is this page's own (xcipc-page.js), serving the parent page's
+// broker: the parent says which worker program to run and asks it for
+// connections to it. What the program prints goes to the parent as messages.
+globalThis.xccOut = (s) => parent.postMessage({ xccPageOut: s }, "*");
+globalThis.xccLog = (s) => parent.postMessage({ xccPageLog: s }, "*");
+</script>
+<script src="xcipc-page.js"></script>
+<script>xccIpcHost.serveParent();</script>
+</body></html>
