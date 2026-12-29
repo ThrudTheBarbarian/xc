@@ -638,18 +638,12 @@ class UXFileRow : Object
         self.applyMask();
         }
 
-    // Free the malloc'd names of the current rows (called before a reload so they don't accumulate).
-    void freeRows(void)
-        {
-        for (u32 i = (u32)0; i < allRows.count(); i = i + (u32)1)
-            { free((pointer)((UXFileRow* ?)allRows.get(i)).name);
-            }
-        }
     // Parse one listing line.  New format is "<t>\t<size>\t<name>\n"; tolerate the old "<t> <name>\n"
     // (size 0) so a stale libGEM still lists.  Returns the index just past the line.
+    // The rows own their names (UXFileRow.ownName) and the arrays retain the rows, so a reload needs
+    // no manual frees: replacing allDirs/allFiles/allRows releases the old rows, which drop their names.
     void reload(void)
         {
-        self.freeRows();
         allDirs = new Array();
         allFiles = new Array();
         selName = (u8*)"";
@@ -825,10 +819,7 @@ class UXFileRow : Object
             {
             keep.add(gFileRecents.get(i));
             }
-        // evicted tail
-        for (u32 i = (u32)FP_RECMAX; i < gFileRecents.count(); i = i + (u32)1)
-            { free((pointer)((UXFileRow* ?)gFileRecents.get(i)).name);
-            }
+        // The evicted tail is dropped with the old array: its rows dealloc and drop their own names.
         gFileRecents = keep;
         }
     // Swap the list over to the remembered files (or back to the directory when toggled off).
