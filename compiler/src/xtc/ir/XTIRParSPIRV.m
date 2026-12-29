@@ -697,9 +697,14 @@ static char kSpv, kSf, kHelpers, kMember, kLocal, kLocalT, kDzVar, kDzHit, kDzTi
     return [self emit:SpvOpSelect type:[self spvType:t] args:@[ @(v), @(one), @(zero) ]];
     }
 
+// A result no one reads has no variable (#2063): a call kept for what it
+// does, its value unused. There is nothing to store.
 - (void)setResult:(XTIRInsn*)i to:(uint32_t)v
     {
-    [self emit:SpvOpStore words:@[ self.sf.varOf[@(i.result.valueId)], @(v) ]];
+    NSNumber* var = self.sf.varOf[@(i.result.valueId)];
+    if (!var)
+        return;
+    [self emit:SpvOpStore words:@[ var, @(v) ]];
     }
 
 // The id of a pointer to where `recipe` points (an OpAccessChain, or the base).

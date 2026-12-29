@@ -259,9 +259,13 @@
         return spvEmitR((u32)SPV_SELECT, spvType(t), spvA3(v, one, zero));
         }
 
+    // A result no one reads has no variable (#2063): a call kept for what
+    // it does, its value unused. There is nothing to store.
     final void spvSetResult(IRInsn* ip, u32 v)
         {
         Number* var = (Number*)_spvFn.varOf.get((Hashable*)self.mslKey(ip.res()));
+        if (var == (Number*)0)
+            return;
         spvEmit((u32)SPV_STORE, spvA2(var.asU32(), v));
         }
 
