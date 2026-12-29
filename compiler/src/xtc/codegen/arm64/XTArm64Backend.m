@@ -8425,10 +8425,17 @@ static void xtMagicS(int64_t dIn, int W, int64_t *Mout, int *sout) {
                     // By-value aggregate — a 2-word bound-method `^` (recv, code)
                     // or a struct — in consecutive GP registers, or an HFA in
                     // consecutive v-registers. (A `^` is a pointer pair, never an
-                    // HFA, so it stays GP.) Stack overflow of an aggregate stays
-                    // unsupported.
-                    if (![self marshalAggArg:a.valueId type:av.type
-                                        gpIdx:&gpIdx fpIdx:&fpIdx ctx:ctx]) continue;
+                    // HFA, so it stays GP.) One that overflows its register bank
+                    // is copied entirely onto the outgoing stack area at its
+                    // classified offset, as the direct-call path does.
+                    if (vStk[i].integerValue >= 0) {
+                        NSUInteger sz = [self arm64AggSize:av.type.layout];
+                        [self emitSpAddr:(NSUInteger)vStk[i].integerValue into:@"x16" ctx:ctx];
+                        [self emitAggCopy:sz
+                                frameSlot:[self slotOffsetForValue:a.valueId ctx:ctx]
+                                  toFrame:NO ctx:ctx];
+                    } else if (![self marshalAggArg:a.valueId type:av.type
+                                               gpIdx:&gpIdx fpIdx:&fpIdx ctx:ctx]) continue;
                 } else {
                     [self marshalArgOperand:a value:av stackOffset:vStk[i].integerValue
                                       gpIdx:&gpIdx fpIdx:&fpIdx ctx:ctx];
@@ -8513,8 +8520,16 @@ static void xtMagicS(int64_t dIn, int W, int64_t *Mout, int *sout) {
                 XTIRValue *av = (a.kind == XTIROperandKindUse)
                     ? [ctx.fn valueForId:a.valueId] : nil;
                 if (av && av.type.kind == XTIRTypeKindAgg) {
-                    if (![self marshalAggArg:a.valueId type:av.type
-                                        gpIdx:&gpIdx fpIdx:&fpIdx ctx:ctx]) continue;
+                    // On the outgoing stack when it overflows its register
+                    // bank, as the direct-call path does.
+                    if (iStk[i].integerValue >= 0) {
+                        NSUInteger sz = [self arm64AggSize:av.type.layout];
+                        [self emitSpAddr:(NSUInteger)iStk[i].integerValue into:@"x16" ctx:ctx];
+                        [self emitAggCopy:sz
+                                frameSlot:[self slotOffsetForValue:a.valueId ctx:ctx]
+                                  toFrame:NO ctx:ctx];
+                    } else if (![self marshalAggArg:a.valueId type:av.type
+                                               gpIdx:&gpIdx fpIdx:&fpIdx ctx:ctx]) continue;
                 } else {
                     [self marshalArgOperand:a value:av stackOffset:iStk[i].integerValue
                                       gpIdx:&gpIdx fpIdx:&fpIdx ctx:ctx];
