@@ -2536,6 +2536,9 @@ class UXTextEdit extends EditText implements TextWatcher {
     // the caret, or (with nothing there to delete) as a key event.  At the text's edge they are the
     // toolkit's first.
     @Override public android.view.inputmethod.InputConnection onCreateInputConnection(android.view.inputmethod.EditorInfo attrs) {
+        // Read-only (no key listener): no input connection, so the soft keyboard cannot commit text
+        // either (newer Android hands one out even then, and commitText edits the Editable directly).
+        if (getKeyListener() == null) return null;
         android.view.inputmethod.InputConnection ic = super.onCreateInputConnection(attrs);
         if (ic == null) return null;
         return new android.view.inputmethod.InputConnectionWrapper(ic, true) {
