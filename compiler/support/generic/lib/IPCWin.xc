@@ -42,8 +42,11 @@
 // and its image are checked against the requirement, and before each call
 // the handle is checked to be the same, live process the pipe names.
 //
-// The worker serves a name it was started for: XC_IPC_SERVE names it (the
-// system's ways of starting a worker come with IPC.install).
+// The worker serves a name it was started for: XC_IPC_SERVE names it.
+// IPC.install records a worker (its path, SHA-256 and arguments) in
+// %LOCALAPPDATA%\xc-ipc; a client that finds no worker starts the recorded
+// one itself, hidden and detached, once its SHA-256 still matches, with the
+// user's default environment and XC_IPC_SERVE.
 //
 // IPC.xc imports this file on Windows; nothing else should.
 
@@ -85,6 +88,13 @@ u32 GetNamedSecurityInfoW(u16* name, u32 type, u32 info, pointer* owner, pointer
 i32 GetAce(pointer acl, u32 index, pointer* ace);
 pointer LoadLibraryA(u8* name);
 pointer GetProcAddress(pointer module, u8* name);
+i32 CreateProcessW(u16* app, u16* cmd, pointer pa, pointer ta, i32 inherit, u32 flags, pointer env, u16* dir, pointer si, pointer pi);
+i32 TerminateProcess(pointer process, u32 code);
+void Sleep(u32 ms);
+u32 GetWindowsDirectoryW(u16* buf, u32 n);
+i32 DeleteFileW(u16* name);
+typedef i32 _IPCWinEnv_t(pointer* env, pointer token, i32 inherit);
+typedef i32 _IPCWinEnvFree_t(pointer env);
 
 #define _IPCWIN_INVALID ((pointer)(i64)-1)
 #define _IPCWIN_PENDING 997             // ERROR_IO_PENDING
@@ -752,8 +762,21 @@ class IPCWinTransport : IPCTransport
     IPCError* _connect(void)
         {
         pointer h = IPCWin.openPipe(_name);
+        // An installed worker that is not running: started by this call.
+        String* unstarted = (String*)0;
+        if (h == (pointer)0 && IPCWin.recorded(_name, "path") != (String*)0)
+            {
+            unstarted = IPCWin.launch(_name);
+            if (unstarted == (String*)0)
+                h = IPCWin.openPipe(_name);
+            }
         if (h == (pointer)0)
-            return IPC._nothingServes(_name);
+            {
+            if (unstarted == (String*)0)
+                return IPC._nothingServes(_name);
+            return IPCError.with(IPCError.notInstalled(), String.withFormat("IPC: nothing serves '%s' (its installed worker was not started: %s)",
+                                                                           _name.cString(), unstarted.cString()));
+            }
         IPCWinPipe* p = IPCWinPipe.of(h);
         IPCWinPeer* who = IPCWinPeer.open(p.peerPid(true));
         if (who == (IPCWinPeer*)0)
@@ -999,6 +1022,17 @@ class IPCWin
         return h;
         }
 
+    // Whether a worker serves `name`, asked without connecting (a connection
+    // would count as a client, and keep an idle worker from exiting): the
+    // pipe exists when a wait for an instance succeeds or times out.
+    static bool serves(String* name)
+        {
+        u16* w = IPCWinText.wide(IPCWin.pipeName(name));
+        bool yes = WaitNamedPipeW(w, (u32)1) != (i32)0 || GetLastError() == (u32)121;   // ERROR_SEM_TIMEOUT: every instance busy
+        delete w;
+        return yes;
+        }
+
     static IPCHello* helloFrom(Data* d)
         {
         Set* allowed = new Set();
@@ -1013,17 +1047,397 @@ class IPCWin
         return (IPCHello*)0;
         }
 
-    // `running` while a worker answers at the pipe, else `notInstalled`
-    // (installing comes with IPC.install on Windows).
+    // `running` while a worker answers at the pipe; else `installed` while
+    // a worker is recorded and its executable is the one recorded,
+    // `workerChanged` when it is not; else `notInstalled`.
     static i32 status(String* name)
         {
         if (!IPCWin.nameOK(name))
             return IPCStatus.notInstalled();
-        pointer h = IPCWin.openPipe(name);
-        if (h == (pointer)0)
+        if (IPCWin.serves(name))
+            return IPCStatus.running();
+        String* path = IPCWin.recorded(name, "path");
+        if (path == (String*)0)
             return IPCStatus.notInstalled();
+        String* hash = (String*)0;
+        pointer f = IPCWin.openImage(path, &hash);
+        if (f != (pointer)0)
+            CloseHandle(f);
+        String* want = IPCWin.recorded(name, "sha256");
+        return hash != (String*)0 && want != (String*)0 && hash.equals(want) ? IPCStatus.installed() : IPCStatus.workerChanged();
+        }
+
+    // ── Install ─────────────────────────────────────────────────────────
+
+    // Where installs are recorded: %LOCALAPPDATA%\xc-ipc.
+    static String* recordDir(void)
+        {
+        String* base = Platform.env(String.withCString("LOCALAPPDATA"));
+        if (base.byteLength() == (u32)0)
+            base = String.withFormat("%s\\AppData\\Local", Platform.env(String.withCString("USERPROFILE")).cString());
+        String* d = String.withString(base);
+        d.appendCString("\\xc-ipc");
+        return d;
+        }
+
+    static String* _recordPath(String* name, string ext)
+        {
+        String* p = IPCWin.recordDir();
+        p.appendCString("\\");
+        p.append(name);
+        p.appendCString(".");
+        p.appendCString(ext);
+        return p;
+        }
+
+    // What the install of `name` recorded under `ext` (path, sha256, args),
+    // or null.
+    static String* recorded(String* name, string ext)
+        {
+        String* p = IPCWin._recordPath(name, ext);
+        if (!Files.exists(p))
+            return (String*)0;
+        return Files.readText(p);
+        }
+
+    // A client's default requirement of the worker: the executable
+    // IPC.install recorded, else a program of this user's.
+    static IPCRequirement* workerDefault(String* name)
+        {
+        String* h = IPCWin.recorded(name, "sha256");
+        return h != (String*)0 ? IPCRequirement.executableHash(h) : IPCRequirement.sameUser();
+        }
+
+    // The file at `path` opened so that no one may write, rename or delete
+    // it while the handle is open, and its SHA-256 through that handle in
+    // *hash; null (and *hash null) when it cannot be.
+    static pointer openImage(String* path, String** hash)
+        {
+        *hash = (String*)0;
+        u16* w = IPCWinText.wide(path);
+        // GENERIC_READ, FILE_SHARE_READ, OPEN_EXISTING
+        pointer f = CreateFileW(w, (u32)$80000000, (u32)1, (pointer)0, (u32)3, (u32)0, (pointer)0);
+        delete w;
+        if (f == _IPCWIN_INVALID)
+            return (pointer)0;
+        i64 size = (i64)0;
+        if (GetFileSizeEx(f, &size) == (i32)0 || size < (i64)0 || size > (i64)$7FFFFFFF)
+            {
+            CloseHandle(f);
+            return (pointer)0;
+            }
+        u32 n = (u32)size;
+        Data* d = Data.withLength(n);
+        u32 at = (u32)0;
+        while (at < n)
+            {
+            u32 got = (u32)0;
+            if (ReadFile(f, (pointer)(d.bytes() + at), n - at, &got, (pointer)0) == (i32)0 || got == (u32)0)
+                break;
+            at = at + got;
+            }
+        if (at != n)
+            {
+            CloseHandle(f);
+            return (pointer)0;
+            }
+        *hash = Sha256.hex(d.bytes(), n);
+        return f;
+        }
+
+    // One argument as CreateProcessW's command line spells it, for a
+    // program that reads its arguments as the C runtime does.
+    static String* _quote(String* a)
+        {
+        bool plain = a.byteLength() > (u32)0;
+        for (u32 i = (u32)0; i < a.byteLength() && plain; i++)
+            {
+            u8 c = a.byteAt(i);
+            if (c == (u8)' ' || c == (u8)'\t' || c == (u8)'"')
+                plain = false;
+            }
+        if (plain)
+            return a;
+        String* q = String.withCString("\"");
+        u32 slashes = (u32)0;
+        for (u32 i = (u32)0; i < a.byteLength(); i++)
+            {
+            u8 c = a.byteAt(i);
+            if (c == (u8)'\\')
+                {
+                slashes++;
+                continue;
+                }
+            for (u32 k = (u32)0; k < (c == (u8)'"' ? slashes * (u32)2 + (u32)1 : slashes); k++)
+                q.appendByte((u8)'\\');
+            slashes = (u32)0;
+            q.appendByte(c);
+            }
+        for (u32 k = (u32)0; k < slashes * (u32)2; k++)
+            q.appendByte((u8)'\\');
+        q.appendByte((u8)'"');
+        return q;
+        }
+
+    // The recorded worker for `name` started, hidden and detached, and its
+    // pipe waited for (ten seconds at most): null when it answers, else why. Only an
+    // executable whose SHA-256 is the one recorded is started, through the
+    // handle it was hashed by, held so the file cannot change in between. It
+    // gets the user's default environment (as a new logon has it, nothing
+    // of this program's) and XC_IPC_SERVE.
+    static String* launch(String* name)
+        {
+        String* path = IPCWin.recorded(name, "path");
+        String* want = IPCWin.recorded(name, "sha256");
+        if (path == (String*)0 || want == (String*)0)
+            return String.withCString("its record is incomplete");
+        String* hash = (String*)0;
+        pointer f = IPCWin.openImage(path, &hash);
+        if (f == (pointer)0)
+            return String.withFormat("%s cannot be opened (error %u)", path.cString(), GetLastError());
+        if (hash == (String*)0 || !hash.equals(want))
+            {
+            CloseHandle(f);
+            return String.withFormat("%s is not the executable installed: its SHA-256 has changed", path.cString());
+            }
+        String* cmd = IPCWin._quote(path);
+        String* args = IPCWin.recorded(name, "args");
+        if (args != (String*)0)
+            {
+            Array* lines = args.splitOnByte((u8)'\n');
+            for (u32 i = (u32)0; i < lines.count(); i++)
+                {
+                String* l = (String*)lines.get(i);
+                if (l.byteLength() == (u32)0 && i == lines.count() - (u32)1)
+                    continue;
+                cmd.appendCString(" ");
+                cmd.append(IPCWin._quote(IPCWin._unescape(l)));
+                }
+            }
+        pointer env = IPCWin._environment(name);
+        u16* wcmd = IPCWinText.wide(cmd);
+        String* dir = path;
+        u32 cut = dir.byteLength();
+        while (cut > (u32)0 && dir.byteAt(cut - (u32)1) != (u8)'\\')
+            cut--;
+        u16* wdir = IPCWinText.wide(cut > (u32)1 ? dir.substringBytes((u32)0, cut - (u32)1) : dir);
+        u8 si[104];                     // STARTUPINFOW
+        Memory.wipe((pointer)&si[0], (u64)104);
+        *(u32*)(pointer)&si[0] = (u32)104;
+        u8 pi[24];                      // PROCESS_INFORMATION
+        Memory.wipe((pointer)&pi[0], (u64)24);
+        // The program is the command line's first word, quoted when it has a
+        // space (_quote), so no shorter path is taken for it.
+        // DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_UNICODE_ENVIRONMENT | CREATE_NO_WINDOW
+        i32 ok = CreateProcessW((u16*)0, wcmd, (pointer)0, (pointer)0, (i32)0, (u32)$08000608, env, wdir,
+                                (pointer)&si[0], (pointer)&pi[0]);
+        u32 err = ok == (i32)0 ? GetLastError() : (u32)0;
+        CloseHandle(f);
+        delete wcmd;
+        delete wdir;
+        if (env != (pointer)0)
+            delete (u16*)env;
+        if (ok == (i32)0)
+            return String.withFormat("CreateProcessW failed (error %u)", err);
+        pointer proc = *(pointer*)(pointer)&pi[0];
+        CloseHandle(*(pointer*)(pointer)&pi[8]);
+        for (u32 i = (u32)0; i < (u32)100; i++)
+            {
+            if (IPCWin.serves(name))
+                {
+                CloseHandle(proc);
+                return (String*)0;
+                }
+            if (WaitForSingleObject(proc, (u32)0) == (u32)0)
+                {
+                CloseHandle(proc);
+                return String.withCString("it exited before it served");
+                }
+            Sleep((u32)100);
+            }
+        CloseHandle(proc);
+        return String.withCString("it did not serve within ten seconds");
+        }
+
+    // The user's default environment (CreateEnvironmentBlock, not this
+    // program's) and XC_IPC_SERVE=name, as a UTF-16 block the caller deletes;
+    // null for none (then only XC_IPC_SERVE is lost, so this never fails).
+    static pointer _environment(String* name)
+        {
+        pointer ue = LoadLibraryA("userenv.dll");
+        _IPCWinEnv_t* make = ue == (pointer)0 ? (_IPCWinEnv_t*)0 : (_IPCWinEnv_t*)GetProcAddress(ue, "CreateEnvironmentBlock");
+        _IPCWinEnvFree_t* free = ue == (pointer)0 ? (_IPCWinEnvFree_t*)0 : (_IPCWinEnvFree_t*)GetProcAddress(ue, "DestroyEnvironmentBlock");
+        pointer tok = (pointer)0;
+        pointer base = (pointer)0;
+        if (make != (_IPCWinEnv_t*)0 && OpenProcessToken(GetCurrentProcess(), (u32)$000A, &tok) != (i32)0)   // TOKEN_QUERY | TOKEN_DUPLICATE
+            {
+            make(&base, tok, (i32)0);
+            CloseHandle(tok);
+            }
+        // SystemRoot, which a process cannot start without, from the system
+        // when the default block has none (as in a session with no profile).
+        bool hasRoot = false;
+        u16* bb = (u16*)base;
+        for (u32 q = (u32)0; bb != (u16*)0 && !(bb[q] == (u16)0 && bb[q + (u32)1] == (u16)0); q++)
+            if ((q == (u32)0 || bb[q - (u32)1] == (u16)0) && (bb[q] == (u16)'S' || bb[q] == (u16)'s')
+                && (bb[q + (u32)6] == (u16)'R' || bb[q + (u32)6] == (u16)'r') && bb[q + (u32)10] == (u16)'=')
+                hasRoot = true;
+        // The entries added: SystemRoot when it is missing, then XC_IPC_SERVE.
+        Array* adds = new Array();
+        if (!hasRoot)
+            {
+            u16 wd[512];
+            u32 wn = GetWindowsDirectoryW(&wd[0], (u32)512);
+            if (wn > (u32)0 && wn < (u32)512)
+                {
+                wd[wn] = (u16)0;
+                adds.add((Object*)String.withFormat("SystemRoot=%s", IPCWinText.narrow(&wd[0]).cString()));
+                }
+            }
+        adds.add((Object*)String.withFormat("XC_IPC_SERVE=%s", name.cString()));
+        u32 addn = (u32)0;
+        for (u32 q = (u32)0; q < adds.count(); q++)
+            addn = addn + ((String*)adds.get(q)).byteLength() * (u32)2 + (u32)1;
+        // The block's length, to its final NUL (two in a row).
+        u32 n = (u32)0;
+        u16* b = (u16*)base;
+        if (b != (u16*)0)
+            while (!(b[n] == (u16)0 && b[n + (u32)1] == (u16)0))
+                n++;
+        u16* out = new u16[n + addn + (u32)3];
+        u32 at = (u32)0;
+        // The default block's entries, an XC_IPC_SERVE among them left out.
+        u32 i = (u32)0;
+        while (b != (u16*)0 && i < n + (u32)1)
+            {
+            u32 j = i;
+            while (b[j] != (u16)0)
+                j++;
+            bool ours = j - i >= (u32)13 && b[i] == (u16)'X' && b[i + (u32)1] == (u16)'C' && b[i + (u32)2] == (u16)'_'
+                     && b[i + (u32)3] == (u16)'I' && b[i + (u32)4] == (u16)'P' && b[i + (u32)5] == (u16)'C' && b[i + (u32)12] == (u16)'=';
+            if (!ours && j > i)
+                {
+                for (u32 k = i; k <= j; k++)
+                    out[at++] = b[k];
+                }
+            i = j + (u32)1;
+            }
+        for (u32 q = (u32)0; q < adds.count(); q++)
+            {
+            u16* w = IPCWinText.wide((String*)adds.get(q));
+            for (u32 k = (u32)0; w[k] != (u16)0; k++)
+                out[at++] = w[k];
+            out[at++] = (u16)0;
+            delete w;
+            }
+        out[at++] = (u16)0;
+        if (base != (pointer)0 && free != (_IPCWinEnvFree_t*)0)
+            free(base);
+        return (pointer)out;
+        }
+
+    static void _delete(String* path)
+        {
+        u16* w = IPCWinText.wide(path);
+        DeleteFileW(w);
+        delete w;
+        }
+
+    // A recorded argument back from its line ("\\" and "\n" escaped).
+    static String* _unescape(String* l)
+        {
+        String* s = new String();
+        for (u32 i = (u32)0; i < l.byteLength(); i++)
+            {
+            u8 c = l.byteAt(i);
+            if (c == (u8)'\\' && i + (u32)1 < l.byteLength())
+                {
+                i++;
+                s.appendByte(l.byteAt(i) == (u8)'n' ? (u8)'\n' : l.byteAt(i));
+                continue;
+                }
+            s.appendByte(c);
+            }
+        return s;
+        }
+
+    // A worker serving `name` stopped, if it is the recorded executable.
+    static void _stopWorker(String* name)
+        {
+        String* path = IPCWin.recorded(name, "path");
+        pointer h = IPCWin.openPipe(name);
+        if (h == (pointer)0 || path == (String*)0)
+            {
+            if (h != (pointer)0)
+                CloseHandle(h);
+            return;
+            }
+        u32 pid = (u32)0;
+        GetNamedPipeServerProcessId(h, &pid);
         CloseHandle(h);
-        return IPCStatus.running();
+        IPCWinPeer* p = IPCWinPeer.open(pid);
+        if (p == (IPCWinPeer*)0 || p.image == (String*)0 || !p.image.lowercased().equals(path.lowercased()))
+            return;
+        pointer t = OpenProcess((u32)$100001, (i32)0, pid);          // PROCESS_TERMINATE | SYNCHRONIZE
+        if (t == (pointer)0)
+            return;
+        TerminateProcess(t, (u32)1);
+        WaitForSingleObject(t, (u32)5000);
+        CloseHandle(t);
+        }
+
+    // Records `a` for this user: its executable's path and SHA-256 and its
+    // arguments. An earlier install of the name is replaced, and its worker
+    // stopped. The first client to find no worker starts it.
+    static IPCError* install(IPCService* a)
+        {
+        if (a._scope != (IPCScope*)0 && a._scope._system)
+            return IPCError.withC(IPCError.notInstalled(), "IPC.install: a system worker is not installed on Windows yet");
+        if (!IPCWin.nameOK(a.name))
+            return IPCError.withC(IPCError.notInstalled(), "IPC.install: a name is letters, digits, '.', '-' and '_'");
+        String* exe = a.executable;
+        if (exe == (String*)0 || exe.byteLength() < (u32)3 || exe.byteAt((u32)1) != (u8)':' || !Files.exists(exe))
+            return IPCError.with(IPCError.notInstalled(), String.withFormat("IPC.install: the executable must be a whole path to a file: %s",
+                                                                           exe == (String*)0 ? "none" : exe.cString()));
+        String* hash = (String*)0;
+        pointer f = IPCWin.openImage(exe, &hash);
+        if (f == (pointer)0)
+            return IPCError.with(IPCError.notInstalled(), String.withFormat("IPC.install: %s cannot be read", exe.cString()));
+        CloseHandle(f);
+        IPCWin._stopWorker(a.name);
+        Files.createDirectory(IPCWin.recordDir());
+        String* args = new String();
+        for (u32 i = (u32)0; a.arguments != (Array*)0 && i < a.arguments.count(); i++)
+            {
+            String* v = (String*)a.arguments.get(i);
+            for (u32 k = (u32)0; k < v.byteLength(); k++)
+                {
+                u8 c = v.byteAt(k);
+                if (c == (u8)'\\')
+                    args.appendCString("\\\\");
+                else if (c == (u8)'\n')
+                    args.appendCString("\\n");
+                else
+                    args.appendByte(c);
+                }
+            args.appendCString("\n");
+            }
+        if (!Files.writeText(IPCWin._recordPath(a.name, "path"), exe) || !Files.writeText(IPCWin._recordPath(a.name, "sha256"), hash)
+            || !Files.writeText(IPCWin._recordPath(a.name, "args"), args))
+            return IPCError.with(IPCError.notInstalled(), String.withFormat("IPC.install: %s cannot be written", IPCWin.recordDir().cString()));
+        return (IPCError*)0;
+        }
+
+    // Removes what install recorded for `name`, and stops its worker.
+    static IPCError* uninstall(String* name)
+        {
+        if (!IPCWin.nameOK(name))
+            return IPCError.withC(IPCError.notInstalled(), "IPC.uninstall: a name is letters, digits, '.', '-' and '_'");
+        IPCWin._stopWorker(name);
+        IPCWin._delete(IPCWin._recordPath(name, "path"));
+        IPCWin._delete(IPCWin._recordPath(name, "sha256"));
+        IPCWin._delete(IPCWin._recordPath(name, "args"));
+        return (IPCError*)0;
         }
 
     static void connect(IPCConnection* c, String* name, IPCRequirement* worker)
@@ -1033,7 +1447,7 @@ class IPCWin
             c._fail(IPCError.withC(IPCError.notInstalled(), "IPC: a name is letters, digits, '.', '-' and '_'"));
             return;
             }
-        IPCRequirement* q = worker != (IPCRequirement*)0 ? worker : IPCRequirement.sameUser();
+        IPCRequirement* q = worker != (IPCRequirement*)0 ? worker : IPCWin.workerDefault(name);
         IPCWinTransport* t = IPCWinTransport.open(c, name, q);
         if (t == (IPCWinTransport*)0)
             return;

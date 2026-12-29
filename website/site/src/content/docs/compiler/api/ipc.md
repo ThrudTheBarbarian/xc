@@ -23,8 +23,8 @@ started with the first call and reached over a Unix-domain socket, with each
 side's identity checked from what the kernel says about the other. On
 Windows a worker is its own program
 [over a named pipe](#a-worker-of-its-own-on-windows), each side's identity
-checked from the other's process; installing one so the system starts it
-comes next. On iOS a worker is the same code linked into the program: it
+checked from the other's process, and installed so that its first client
+starts it. On iOS a worker is the same code linked into the program: it
 serves in the process, over the same API, through the whole encode, decode
 and dispatch path; the app-extension transport comes later. On the web
 (wasm32) a worker can be its own program too, a Web Worker started by the
@@ -400,8 +400,32 @@ writes why on its error stream.
 ## A worker of its own on Windows
 
 The worker serves its protocol and runs its main [`RunLoop`](/compiler/api/runloop/),
-as elsewhere. It serves a name when it was started for it, which today means
-`XC_IPC_SERVE` names it (`IPC.install`, so the system starts it, comes next):
+as elsewhere. It serves a name when `XC_IPC_SERVE` names it. The application
+installs the worker once, then connects as on macOS and Linux:
+
+```c
+IPCService* a = IPCService.make(String.withCString("org.example.vault"),
+                                String.withCString("C:\\Program Files\\Vault\\vaultd.exe"));
+IPC.install(a);                                          // throws an IPCError
+auto v = Vault.connect(String.withCString("org.example.vault"), nil);
+```
+
+- `IPC.install` records the worker for this user in `%LOCALAPPDATA%\xc-ipc`:
+  its executable's path and SHA-256, and `a.arguments`. Installing needs no
+  rights and writes nothing else.
+- The first client to find no worker starts it: hidden, in the background,
+  with the user's own default environment (not the client's) and
+  `XC_IPC_SERVE` set. Only the executable whose SHA-256 is the one recorded
+  is started, through a handle held so the file cannot change between the
+  check and the start. The next call after the worker exits or crashes
+  starts it again. Nothing restarts it before then, so `a.restartOnCrash`
+  changes nothing on Windows.
+- A worker is not started when the user logs on, only by a client.
+- Installing again replaces the earlier install and stops its worker.
+  `IPC.uninstall(name)` stops the worker and removes the record.
+- A system worker (`IPCScope.system()`) is not installed on Windows yet.
+
+A worker can also be started some other way, for a test:
 
 ```sh
 set XC_IPC_SERVE=org.example.vault
@@ -429,8 +453,11 @@ vaultd.exe
   the sender received, say) is copied into a section of its own first, and
   nothing the sender keeps can change what the receiver sees.
 - `IPC.exitWhenIdle(seconds)` works as elsewhere.
-- `IPC.status(name)` is `running` while a worker answers at the pipe, and
-  `notInstalled` otherwise.
+- `IPC.status(name)` is `running` while a worker serves the pipe (asked
+  without connecting to it, so asking does not keep an idle worker running).
+  Otherwise it is `installed` while a worker is recorded and its executable
+  is still the one recorded, `workerChanged` when it is not (it is then not
+  started), and `notInstalled` otherwise.
 
 ### Identity on Windows
 
@@ -456,7 +483,7 @@ while it is read.
 
 | Side | Default (`nil`) |
 |---|---|
-| the client, of the worker | a program of this user's |
+| the client, of the worker | the executable `IPC.install` recorded (its SHA-256); with no record, a program of this user's |
 | the worker, of its clients | a program of this user's |
 
 A requirement Windows cannot check, such as `team` or `cdhash`, refuses the
@@ -650,10 +677,11 @@ One of `IPCStatus`'s values; `IPCStatus.name(status)` spells it.
 | `installed()` | installed; the system starts the worker with the first message |
 | `running()` | the worker's process is running, or this process serves `name` |
 | `needsApproval()` | installed, but the user has turned it off; `openApprovalSettings()` opens the page where they can turn it on again |
+| `workerChanged()` | on Windows, installed, but the executable at the recorded path is no longer the one installed; it is not started |
 
 On Linux, `running` and `installed` come from systemd's
-[user service](#a-worker-of-its-own-on-linux). On Windows, `running` while a
-worker answers at the pipe; on the web, from the worker the page's broker
+[user service](#a-worker-of-its-own-on-linux), and on Windows from the
+[record and the pipe](#a-worker-of-its-own-on-windows); on the web, from the worker the page's broker
 started and the record `IPC.install` made
 ([the web](#a-worker-on-the-web)). On iOS, and elsewhere than macOS, Linux,
 Windows and the web, only a name served in this process is `running`;

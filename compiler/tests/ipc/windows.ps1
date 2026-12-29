@@ -70,4 +70,30 @@ Case W11 @("caller", $name)
 $gone = $w.WaitForExit(30000)
 Write-Output "=== W11idle"; Write-Output ("exited " + $gone)
 Stop-Worker $w
+# IPC.install: recorded, started by the first call, again after a crash
+# and after an idle exit; a changed executable is reported and not started;
+# uninstall removes the record.
+$img = (Get-Item .\worker.exe).FullName
+Case W16 @("install", $name, $img, $name)
+Case W16s @("status", $name)
+Case W16c @("calls", $name)
+Case W16r @("status", $name)
+Case W16x @("restarted", $name)
+Case W16i @("install", $name, $img, $name, "idle")
+$p1 = ((.\client.exe pid $name) -split " ")[0]
+$st = ""
+for ($i = 0; $i -lt 120; $i++) { $st = .\client.exe status $name; if ($st -eq "status installed") { break }; Start-Sleep -Milliseconds 250 }
+Write-Output "=== W16idle"; Write-Output $st
+$p2 = ((.\client.exe pid $name) -split " ")[0]
+Write-Output "=== W16again"; Write-Output ("started again " + ($p1 -ne $p2 -and [int]$p2 -gt 0))
+Copy-Item .\worker.exe .\worker2.exe
+Case W16y @("install", $name, (Get-Item .\worker2.exe).FullName, $name, "idle")
+for ($i = 0; $i -lt 120; $i++) { if ((.\client.exe status $name) -ne "status running") { break }; Start-Sleep -Milliseconds 250 }
+Copy-Item .\client.exe .\worker2.exe -Force
+Case W16w @("status", $name)
+Case W16z @("calls", $name)
+Case W16u @("uninstall", $name)
+Case W16n @("status", $name)
+$rec = Join-Path $env:LOCALAPPDATA "xc-ipc"
+Write-Output "=== W16rec"; Write-Output ("left " + (Test-Path (Join-Path $rec "$name.path")))
 Write-Output "=== END"

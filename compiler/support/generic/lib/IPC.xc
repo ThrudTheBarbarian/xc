@@ -1244,12 +1244,14 @@ class IPCStatus
     static i32 installed(void)     { return (i32)1; }  // installed; it starts with the first connect
     static i32 running(void)       { return (i32)2; }  // its process is running (or this process serves it)
     static i32 needsApproval(void) { return (i32)3; }  // installed, but the user has turned it off
+    static i32 workerChanged(void) { return (i32)4; }  // installed, but its executable is not the one installed (Windows)
 
     static String* name(i32 status)
         {
         if (status == IPCStatus.installed())     return String.withCString("installed");
         if (status == IPCStatus.running())       return String.withCString("running");
         if (status == IPCStatus.needsApproval()) return String.withCString("needsApproval");
+        if (status == IPCStatus.workerChanged()) return String.withCString("workerChanged");
         return String.withCString("notInstalled");
         }
     }
@@ -1482,6 +1484,10 @@ class IPC
         IPCError* e = IPCWeb.install(a);
         if (e != (IPCError*)0)
             throw e;
+#elif _IPC_WIN
+        IPCError* e = IPCWin.install(a);
+        if (e != (IPCError*)0)
+            throw e;
 #else
         throw IPCError.withC(IPCError.notInstalled(), "IPC.install: installing a worker is not implemented on this platform yet");
 #endif
@@ -1504,6 +1510,10 @@ class IPC
         IPCAndroid.uninstallError();
 #elif _IPC_WEB
         IPCError* e = IPCWeb.uninstall(name);
+        if (e != (IPCError*)0)
+            throw e;
+#elif _IPC_WIN
+        IPCError* e = IPCWin.uninstall(name);
         if (e != (IPCError*)0)
             throw e;
 #else

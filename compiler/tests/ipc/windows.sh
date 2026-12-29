@@ -28,6 +28,10 @@
 #       signed file's (the Python launcher's) signer and certificate SHA-256,
 #       as Windows reports them, are accepted, and another subject is not
 #   W15 status: running while served, notInstalled once it is not
+#   W16 IPC.install: recorded (installed), started by the first call,
+#       started again by the next call after a crash and after an idle exit;
+#       an executable changed since is reported (workerChanged) and not
+#       started; uninstall removes the record (Windows host only)
 #   W18 a secret SharedBuffer (#1605): it arrives as secret storage, read-only
 #       (a sealed section, locked in memory), and so does the reply's; a copy
 #       is secret and writable; a plain buffer stays plain
@@ -110,6 +114,26 @@ seal: reply 4 bytes, plaintext ABC!
 seal: sender's now 0 bytes, bytes null
 seal: copy secret 1, writable 1
 seal: plain parameter stays plain: worker secret 0, sender's now 0 bytes, bytes null (none)" "$(section W18 "$out")"
+    [ $L = host ] || return 0
+    expect $L W16 "installed" "$(section W16 "$out")"
+    expect $L W16 "status installed" "$(section W16s "$out")"
+    expect $L W16 "add 42 (none)
+echo hello! (none)
+echo error: nothing to echo
+notes 2
+async add 42 (none)
+peer 1.4" "$(section W16c "$out")"
+    expect $L W16 "status running" "$(section W16r "$out")"
+    expect $L W16 "crash: IPC: the worker exited or crashed during the call
+after: add 7 (none), new process yes" "$(section W16x "$out")"
+    expect $L W16 "installed" "$(section W16i "$out")"
+    expect $L W16 "status installed" "$(section W16idle "$out")"
+    expect $L W16 "started again True" "$(section W16again "$out")"
+    expect $L W16 "status workerChanged" "$(section W16w "$out")"
+    has $L W16 "IPC: nothing serves '$name'" "$(section W16z "$out")"
+    expect $L W16 "uninstalled" "$(section W16u "$out")"
+    expect $L W16 "status notInstalled" "$(section W16n "$out")"
+    expect $L W16 "left False" "$(section W16rec "$out")"
 }
 
 # On the Windows host.
