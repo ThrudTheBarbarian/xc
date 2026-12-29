@@ -34,8 +34,9 @@
 // Each message is one Binder transaction: the IPCMessage frame and its
 // SharedBuffer descriptors (parcel file descriptors) go in the in parcel,
 // and the answer (helloAck, reply or error) comes back in the out parcel.
-// Calls without a reply block are one-way transactions. The worker checks
-// the calling UID against the requirement before dispatching, and the client
+// Calls without a reply block get no answer: the worker queues the call and
+// the transaction returns, so calls keep their order. The worker checks the
+// calling UID against the requirement before dispatching, and the client
 // checks the worker's package signing certificate before the hello.
 //
 // The library is loaded with dlopen at run time, so an APK that does not use
@@ -701,9 +702,14 @@ class IPCAndroidTransport : IPCTransport
             return;
             }
         pointer outP = (pointer)0;
+        // Code 1 asks for the answer; code 2 is a call without one (the worker
+        // queues it and returns without writing an answer). Both are
+        // synchronous transactions: the worker queues the call before the
+        // transaction returns, so calls keep their order. A FLAG_ONEWAY
+        // transaction could be handled after a later call's, as the worker's
+        // binder threads run concurrently.
         u32 code = p.hasDone ? (u32)1 : (u32)2;
-        u32 flags = p.hasDone ? (u32)0 : (u32)1;       // FLAG_ONEWAY
-        st = l.transact(b, code, &inP, &outP, flags);
+        st = l.transact(b, code, &inP, &outP, (u32)0);
         if (st != (i32)0)
             {
             if (outP != (pointer)0)
