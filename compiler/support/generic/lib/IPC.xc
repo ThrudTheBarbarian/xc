@@ -1526,5 +1526,7 @@ class IPC
 #elif _IPC_WIN
 #import "IPCWin.xc"
 #endif
-// The plugin's side of the in-process boundary (#1860, plugin-abi.md §4).
+// The plugin boundary (#1860, plugin-abi.md §4): the image's side, then the
+// host's.
 #import "IPCPlugin.xc"
+#import "IPCPluginHost.xc"

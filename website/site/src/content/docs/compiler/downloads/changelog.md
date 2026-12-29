@@ -121,6 +121,18 @@ Everything since 1.1.
 
 ### Added
 
+- **Plugins by protocol version (`protocol/1`), with `:ipc` protocols**
+  (#1860). A bundle built from `:ipc` protocols exports the boundary entry
+  points and records each protocol it provides and requires (version, methods
+  and method hashes) in its manifest under `"abi": "protocol/1"`. A host
+  loads it by version, not by xcc: `Plugin.provide(iface, impl)` provides a
+  host protocol, `p.open(Spice.ipc())` returns the proxy (calls are IPC
+  messages and `SharedBuffer`s move read-only beside them), and the plugin
+  calls back through `Plugin.host(Fence.ipc())` after declaring
+  `bundle requires Fence;`. Version mismatches are refused at load (requires)
+  and at open (provides) naming both versions. A protocol/1 plugin loaded
+  from the network is refused until the out-of-process runner is built. See
+  [Plugin](/compiler/api/plugin/#by-protocol-plugins).
 - **xc libraries as Python modules: `--emit-python`** (#774). It builds the
   library as `--emit-lib` does, and beside it a Python module that loads it
   with `ctypes`, so no C compiler or Python headers are needed. Each `extern`

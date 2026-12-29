@@ -165,7 +165,8 @@ nothing else: no files, no environment, and no way to end the program.
 ## Topics
 
 - [Loading](#loading): [loadAsync](#loadasync), [loadAsyncThen](#loadasyncthen), [load](#load), [lastError](#lasterror)
-- [Protocols](#protocols): [provide](#provide), [table](#table), [provides](#provides), [Handles](#handles)
+- [Protocols](#protocols): [provide](#provide), [table](#table), [provides](#provides), [Handles](#handles),
+  [By-protocol plugins](#by-protocol-plugins)
 - [The loaded plugin](#the-loaded-plugin): [name](#name), [directory](#directory), [resource](#resource), [symbol](#symbol)
 - [Properties](#properties): [info](#info), [value](#value), [setValue](#setvalue), [resetValue](#resetvalue),
   [infoKeys](#infokeys), [isWriteable](#iswriteable), [isOverridden](#isoverridden),
@@ -283,6 +284,74 @@ provides, the compiler makes a class `PHandle` with the same members, and
 `P.with(table)` returns the one handle for that table, so a call through it
 allocates nothing. `P.bind` and `P.method(...)` still work as before. A class
 of the program already named `PHandle` is refused.
+
+### By-protocol plugins
+
+A plugin built from `:ipc` protocols is loaded and opened by protocol version
+instead of binding a table built by the same xcc: the plugin's code exports
+the boundary entry points (`xcplugin1_open`, `xcplugin1_call`,
+`xcplugin1_close`, `xcplugin1_free`) and its manifest records each protocol
+it provides and requires with its version, methods and method hashes, under
+`"abi": "protocol/1"`. Calls are IPC messages through one C entry point; a
+`SharedBuffer` argument or reply travels beside the message and moves,
+read-only. See [IPC](/compiler/api/ipc/).
+
+```c
+protocol Fence :version(2.1) :ipc { void emit(Data* bytes, block reply void(i32 used, Error* e)); }
+protocol Spice :version(1.2) :ipc { void render(SharedBuffer* src, u32 w, u32 h,
+                                                 block reply void(SharedBuffer* out, Error* e)); }
+
+class HostFence <Fence> { void emit(Data* bytes, block reply void(i32 used, Error* e)) { ... } }
+
+Plugin* p = Plugin.load(where, &ask);
+if (p == (Plugin*)0)
+    Stdio.printf("%s\n", Plugin.lastError().cString());
+Plugin.provide(Fence.ipc(), (Object*)new HostFence());
+Spice* s = (Spice* ?)p.open(Spice.ipc());
+s.render(buf, 640, 480, block void(SharedBuffer* out, Error* e) { ... });
+```
+
+The plugin side names the host protocols it calls in its own source,
+`bundle requires Fence;`, and calls them through `Plugin.host`:
+
+```c
+Fence* f = (Fence* ?)Plugin.host(Fence.ipc());
+```
+
+`Plugin.host` returns the generated proxy cast to the protocol; without a
+host (in a program) its calls fail `notInstalled`. A class that implements a
+host protocol is registered with the by-protocol form of
+`[provide](#provide)`:
+
+```c
+static void provide(IPCInterface* iface, Object* impl)
+```
+
+The load checks each required host protocol against what this program
+provides: same major, the host's minor at least the plugin's. A mismatch is
+refused before anything runs, naming both versions. A protocol the plugin
+provides is checked against the manifest and the plugin's own hello (`open`
+and the handshake): same name and major. Missing methods and changed
+signatures are not load errors; those calls fail `unsupportedMethod` or
+`signatureMismatch`, so a newer host still uses an older plugin's other
+methods. The xcc version plays no part.
+
+```c
+IPCProxy* open(IPCInterface* iface)         // in-process (a local bundle)
+IPCProxy* openInProcess(IPCInterface* iface) // refused for a network bundle
+IPCProxy* openIsolated(IPCInterface* iface)  // out of process, for crash isolation
+```
+
+`open` returns the generated proxy cast to the protocol; it is never null,
+and a connection that cannot be made fails every call with the reason. A
+network-loaded plugin runs out of process only: a protocol/1 plugin loaded
+from a URL is refused at load until the plugin runner is built, and
+`openInProcess` refuses it. `openIsolated` (the runner) is not built yet and
+fails with `notInstalled`.
+
+**Limit until the plain build lands:** a `--bundle` protocol/1 image is still
+built the default way, so on a target with `libRuntime` it links the host's
+copy: it loads into a host built by the same xcc that links `libRuntime`.
 
 ## The loaded plugin
 

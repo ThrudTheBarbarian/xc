@@ -235,5 +235,47 @@ check "requires an unknown protocol refused" "this unit declares no :ipc protoco
 check "two classes for one protocol refused" "both conform to Spice" \
     "$XC" --bundle "$L/badtwo" --bundle-key "$L/key" --bundle-name badtwo -o "$L/badtwo.$EXT" "$L/twice.xc"
 
+# By-protocol plugin end to end (#1860, plugin-abi.md §4-§6): a host loads
+# the image and opens Spice through Plugin.open(iface); render works on a
+# SharedBuffer (the regions move read-only across the boundary) and calls
+# back into the host through Fence (Plugin.host on the plugin's side,
+# Plugin.provide(iface, impl) on the host's). Version checks at load
+# (requires: same major, host minor >= plugin's) and at open (provides:
+# same major) refuse before a method runs; out-of-process is not built yet;
+# a protocol/1 plugin from the network is refused.
+"$XC" -q -H . -o "$L/protohost" tests/bundle/protohost.xc > /dev/null \
+    || { echo "FAIL plugin build (protocol host)"; rc=1; }
+export XCC_PLUGIN_STORE="$L/pstore"
+check "a by-protocol plugin opens and calls" "name spice (none)" "$L/protohost" "$L/proto" yes
+check "render replies a SharedBuffer" "render 6 bytes, read-only yes: 13 23 33 43 13 23 (none)" "$L/protohost" "$L/proto" yes
+check "the plugin calls the host protocol" "host emit 6 bytes: 13 23 33 43 13 23" "$L/protohost" "$L/proto" yes
+check "an implementation error reaches the host" "render without a source: no source" "$L/protohost" "$L/proto" yes
+sed '/Plugin.provide(Fence.ipc()/d' tests/bundle/protohost.xc > "$L/nofence.xc"
+"$XC" -q -H . -o "$L/nofence" "$L/nofence.xc" > /dev/null
+check "a required host protocol missing" "needs Fence 2.1, which this program does not provide" "$L/nofence" "$L/proto" yes
+sed 's/protocol Fence :version(2.1) :ipc/protocol Fence :version(3.1) :ipc/' tests/bundle/protohost.xc > "$L/fence31.xc"
+"$XC" -q -H . -o "$L/fence31" "$L/fence31.xc" > /dev/null
+check "a required protocol's major mismatch" "needs Fence 2.1; this program provides 3.1" "$L/fence31" "$L/proto" yes
+sed 's/protocol Fence :version(2.1) :ipc/protocol Fence :version(2.2) :ipc/' tests/bundle/protohost.xc > "$L/fence22.xc"
+"$XC" -q -H . -o "$L/fence22" "$L/fence22.xc" > /dev/null
+check "a newer host minor is accepted" "render 6 bytes, read-only yes: 13 23 33 43 13 23 (none)" "$L/fence22" "$L/proto" yes
+sed 's/protocol Spice :version(1.2) :ipc/protocol Spice :version(2.0) :ipc/' tests/bundle/protohost.xc > "$L/spice20.xc"
+"$XC" -q -H . -o "$L/spice20" "$L/spice20.xc" > /dev/null
+check "a provided protocol's major mismatch" "the plugin has Spice 1.2; this program uses Spice 2.x" "$L/spice20" "$L/proto" yes
+sed 's/Spice\* s = (Spice\* ?)p.open(Spice.ipc());/Spice* s = (Spice* ?)p.openIsolated(Spice.ipc());/' tests/bundle/protohost.xc > "$L/iso.xc"
+"$XC" -q -H . -o "$L/iso" "$L/iso.xc" > /dev/null
+check "out of process is not built yet" "opening a plugin out of process is not built yet" "$L/iso" "$L/proto" yes
+if command -v python3 > /dev/null 2>&1; then
+    PORT=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1]); s.close()')
+    (cd "$L/proto" && exec python3 -m http.server "$PORT" --bind 127.0.0.1) > /dev/null 2>&1 &
+    HP=$!
+    sleep 1
+    export XCC_PLUGIN_STORE="$L/nstore"
+    check "a network protocol/1 plugin is refused" "loaded from the network, and a protocol/1 plugin runs out of process only" \
+        "$L/protohost" "http://127.0.0.1:$PORT" yes
+    kill $HP 2>/dev/null; wait $HP 2>/dev/null; HP=""
+    export XCC_PLUGIN_STORE="$L/pstore"
+fi
+
 [ $rc = 0 ] && echo "--- plugin: pass ---" || echo "--- plugin: FAIL ---"
 exit $rc

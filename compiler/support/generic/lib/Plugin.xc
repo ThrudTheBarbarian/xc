@@ -68,6 +68,9 @@ typedef pointer PluginTable_t(void);
 #import "Settings.xc"
 #import "NotificationCenter.xc"
 #import "Log.xc"
+#if !ARCH_wasm32 && !ARCH_6502 && !ARCH_m68k
+#import "IPC.xc"      // by-protocol plugins: Plugin.open, Plugin.host, Plugin.provide(iface, impl)
+#endif
 #if ARCH_wasm32
 #import "Url.xc"
 // The loader's side (loader.js, the xcplugin package). Every bodyless
@@ -157,6 +160,14 @@ class Plugin : Object
 
     static String* _error;
     static Map* _provided;
+#if !ARCH_wasm32 && !ARCH_6502 && !ARCH_m68k
+    bool _remote;           // loaded from a URL (until origin records are kept, plugin-abi.md §7)
+    bool _byProtocol;       // the manifest's abi for this platform is protocol/1
+    IPCPluginOpen_t* _ipcOpen;
+    IPCPluginCall_t* _ipcCall;
+    IPCPluginClose_t* _ipcClose;
+    IPCPluginFree_t* _ipcFree;
+#endif
 
     static String* lastError(void) { return _error; }
     String* name(void) { return _name; }
@@ -174,6 +185,28 @@ class Plugin : Object
         pp.table = table;
         _provided.set((Hashable*)proto, (Object*)pp);
         }
+
+#if !ARCH_wasm32 && !ARCH_6502 && !ARCH_m68k
+    // The by-protocol form (plugin-abi.md §4): a protocol this program
+    // provides to plugins, as :ipc declares it, with the object that
+    // implements it. The plugin calls it through Plugin.host; its calls are
+    // dispatched on a serial queue of their own.
+    static void provide(IPCInterface* iface, Object* impl)
+        {
+        IPCPluginHosts.add(iface, impl);
+        }
+
+    // Whether the manifest says the code for this platform is a by-protocol
+    // image (abi protocol/1).
+    static bool _isByProtocol(Map* m)
+        {
+        if (m == (Map*)0)
+            return false;
+        Map* abis = (Map* ?)m.get((Hashable*)String.withCString("abi"));
+        String* abi = abis == (Map*)0 ? (String*)0 : (String* ?)abis.get((Hashable*)Plugin._platform());
+        return abi != (String*)0 && abi.equals(String.withCString("protocol/1"));
+        }
+#endif
 
     static Plugin* _fail(String* why)
         {
@@ -463,6 +496,13 @@ class Plugin : Object
     // 0.9.1) is refused with what to do, rather than loaded to misdispatch.
     static String* _checkAbi(Map* m)
         {
+#if !ARCH_wasm32 && !ARCH_6502 && !ARCH_m68k
+        // A by-protocol image (plugin-abi.md §5): the xcc version plays no
+        // part; the boundary version (xcplugin1) is the check, with the
+        // exports in _checkExports.
+        if (Plugin._isByProtocol(m))
+            return (String*)0;
+#endif
         String* name = (String*)m.get((Hashable*)String.withCString("name"));
         String* plat = Plugin._platform();
         Map* abis = (Map* ?)m.get((Hashable*)String.withCString("abi"));
@@ -554,7 +594,11 @@ class Plugin : Object
         }
 
     // Each protocol the plugin requires, against what this program provides
-    // (same major, minor at least): 0, or why not.
+    // (same major, minor at least): 0, or why not. A shared-state plugin's
+    // record is a version string and its provider is a static table
+    // (Plugin.provide(proto, major, minor, table)); a by-protocol plugin's is
+    // the hello record {"version", "methods", "hashes"} and its provider is
+    // Plugin.provide(iface, impl) (IPCPluginHosts).
     static String* _checkRequires(Map* m)
         {
         String* name = (String*)m.get((Hashable*)String.withCString("name"));
@@ -563,17 +607,47 @@ class Plugin : Object
         for (u32 i = (u32)0; i < rk.count(); i = i + (u32)1)
             {
             String* proto = (String*)rk.get(i);
-            String* rv = (String*)req.get((Hashable*)proto);
-            PluginProvided* pp = _provided == (Map*)0 ? (PluginProvided*)0 : (PluginProvided*)_provided.get((Hashable*)proto);
-            if (pp == (PluginProvided*)0)
+            Object* raw = req.get((Hashable*)proto);
+            Map* rec = (Map* ?)raw;
+            String* rv = rec != (Map*)0 ? (String* ?)rec.get((Hashable*)String.withCString("version"))
+                                        : (String* ?)raw;
+            if (rv == (String*)0)
+                rv = String.withCString("0.0");
+            u32 pmaj = (u32)0;
+            u32 pmin = (u32)0;
+            bool have = false;
+            if (rec != (Map*)0)
+                {
+#if !ARCH_wasm32 && !ARCH_6502 && !ARCH_m68k
+                IPCInterface* hi = IPCPluginHosts.interfaceNamed(proto);
+                if (hi != (IPCInterface*)0)
+                    {
+                    pmaj = hi.major;
+                    pmin = hi.minor;
+                    have = true;
+                    }
+#endif
+                }
+            else
+                {
+                PluginProvided* pp = _provided == (Map*)0 ? (PluginProvided*)0
+                                                          : (PluginProvided*)_provided.get((Hashable*)proto);
+                if (pp != (PluginProvided*)0)
+                    {
+                    pmaj = pp.major;
+                    pmin = pp.minor;
+                    have = true;
+                    }
+                }
+            if (!have)
                 return String.withFormat("%s needs %s %s, which this program does not provide", name.cString(),
                                          proto.cString(), rv.cString());
             u32 dot = rv.indexOfByte((u8)'.');
             u32 maj = (u32)BundleSign._num(dot == String.notFound() ? rv : rv.substringBytes((u32)0, dot));
             u32 min = dot == String.notFound() ? (u32)0 : (u32)BundleSign._num(rv.substringFromByte(dot + (u32)1));
-            if (maj != pp.major || min > pp.minor)
+            if (maj != pmaj || min > pmin)
                 return String.withFormat("%s needs %s %s; this program provides %u.%u", name.cString(),
-                                         proto.cString(), rv.cString(), pp.major, pp.minor);
+                                         proto.cString(), rv.cString(), pmaj, pmin);
             }
         return (String*)0;
         }
@@ -832,6 +906,14 @@ class Plugin : Object
         err = Plugin._checkAbi(m);
         if (err != (String*)0)
             return Plugin._fail(err);
+#if !ARCH_wasm32 && !ARCH_6502 && !ARCH_m68k
+        // plugin-abi.md §6: a plugin loaded from the network runs out of
+        // process only, and the runner (§9) is not built yet, so it is
+        // refused here, before anything of it is loaded.
+        if (Plugin._isByProtocol(m) && domainChecked)
+            return Plugin._fail(String.withFormat("%s: loaded from the network, and a protocol/1 plugin runs out of "
+                                                  "process only; the plugin runner is not built yet", name.cString()));
+#endif
         // The build that shares this program's libRuntime, when the bundle has
         // one built against exactly it; else the plain one (#1696). The object
         // ABI above is both builds'.
@@ -872,6 +954,9 @@ class Plugin : Object
         Plugin* p = new Plugin();
         p._name = name;
         p._dir = dir;
+#if !ARCH_wasm32 && !ARCH_6502 && !ARCH_m68k
+        p._remote = domainChecked;
+#endif
         p._adopt(m);
 #if OS_windows
         // LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32
@@ -893,6 +978,23 @@ class Plugin : Object
                                         ? version : highest);
         if (rotated != (String*)0)
             Plugin._forget(rotated, name);
+#if !ARCH_wasm32 && !ARCH_6502 && !ARCH_m68k
+        // A by-protocol image (plugin-abi.md §4): its boundary entry points,
+        // resolved once here; required host protocols are not bound as static
+        // tables but called through the host table (Plugin.host).
+        if (Plugin._isByProtocol(m))
+            {
+            p._ipcOpen = (IPCPluginOpen_t*)p.symbol(String.withCString("xcplugin1_open"));
+            p._ipcCall = (IPCPluginCall_t*)p.symbol(String.withCString("xcplugin1_call"));
+            p._ipcClose = (IPCPluginClose_t*)p.symbol(String.withCString("xcplugin1_close"));
+            p._ipcFree = (IPCPluginFree_t*)p.symbol(String.withCString("xcplugin1_free"));
+            if (p._ipcOpen == (IPCPluginOpen_t*)0 || p._ipcCall == (IPCPluginCall_t*)0
+                || p._ipcClose == (IPCPluginClose_t*)0 || p._ipcFree == (IPCPluginFree_t*)0)
+                return Plugin._fail(String.withFormat("%s: the system did not resolve the xcplugin1 boundary entry points",
+                                                      name.cString()));
+            return p;
+            }
+#endif
         // Each required protocol's table, bound into it.
         Map* req = (Map*)m.get((Hashable*)String.withCString("requires"));
         Array* rk = req == (Map*)0 ? new Array() : req.allKeys();
@@ -922,6 +1024,24 @@ class Plugin : Object
         Map* have = new Map();
         for (u32 i = (u32)0; i < ex.count(); i = i + (u32)1)
             have.set((Hashable*)ex.get(i), (Object*)ex.get(i));
+#if !ARCH_wasm32 && !ARCH_6502 && !ARCH_m68k
+        // A by-protocol image (plugin-abi.md §4): the boundary entry points,
+        // not protocol tables; what protocols it provides and requires the
+        // manifest records, which xcplugin1_open answers at open.
+        if (Plugin._isByProtocol(m))
+            {
+            Array* need = new Array();
+            need.add((Object*)String.withCString("xcplugin1_open"));
+            need.add((Object*)String.withCString("xcplugin1_call"));
+            need.add((Object*)String.withCString("xcplugin1_close"));
+            need.add((Object*)String.withCString("xcplugin1_free"));
+            for (u32 i = (u32)0; i < need.count(); i = i + (u32)1)
+                if (have.get((Hashable*)need.get(i)) == (Object*)0)
+                    return String.withFormat("%s is a protocol/1 plugin, but its code has no %s", name.cString(),
+                                             ((String*)need.get(i)).cString());
+            return (String*)0;
+            }
+#endif
         for (u32 pass = (u32)0; pass < (u32)2; pass = pass + (u32)1)
             {
             Map* ps = (Map*)m.get((Hashable*)String.withCString(pass == (u32)0 ? "provides" : "requires"));
@@ -1301,7 +1421,11 @@ class Plugin : Object
         {
         if (proto == (String*)0 || _provides == (Map*)0)
             return (String*)0;
-        return (String*)_provides.get((Hashable*)proto);
+        Object* v = _provides.get((Hashable*)proto);
+        Map* rec = (Map* ?)v;       // a by-protocol record: {"version","methods","hashes"}
+        if (rec != (Map*)0)
+            return (String* ?)rec.get((Hashable*)String.withCString("version"));
+        return (String* ?)v;
         }
 
     // What proto.bind() takes to call a protocol this plugin provides; 0 when
@@ -1324,10 +1448,126 @@ class Plugin : Object
 #endif
         }
 
+#if !ARCH_wasm32 && !ARCH_6502 && !ARCH_m68k
+    // ── By-protocol plugins (plugin-abi.md §1, §4, §6; #1860) ──────────────
+
+    // A proxy for `iface`, one of the :ipc protocols this plugin provides
+    // (`Spice.ipc()`), cast to the protocol. The calls go through the
+    // boundary (xcplugin1_call) and the replies come back through the host
+    // table; the same calls, blocking forms, timeouts and errors as
+    // IPC.connect apply. It is never null: a connection that cannot be made
+    // is invalidated, and every call on it fails with the reason.
+    // In-process (the default for a local bundle, §6); openIsolated and
+    // openInProcess name the choice where the app makes it.
+    IPCProxy* open(IPCInterface* iface)
+        {
+        if (iface == (IPCInterface*)0)
+            return (IPCProxy*)0;
+        IPCTimer.shared();
+        IPCConnection* c = new IPCConnection();
+        c._iface = iface;
+        c._lock = new Mutex();
+        c._defaultTimeout = (u32)30000;
+        c._limits = new CoderLimits();
+        c._peerMajor = iface.major;
+        c._peerHashes = new Array();
+        IPCError* why = (IPCError*)0;
+        if (!_byProtocol)
+            why = IPCError.with(IPCError.notInstalled(),
+                  String.withFormat("%s is not a by-protocol plugin (plugin-abi.md §1)", _name.cString()));
+        else
+            {
+            Map* rec = _provides == (Map*)0 ? (Map*)0 : (Map* ?)_provides.get((Hashable*)iface.name);
+            if (rec == (Map*)0)
+                why = IPCError.with(IPCError.notInstalled(),
+                      String.withFormat("%s does not provide the protocol %s", _name.cString(), iface.name.cString()));
+            else
+                {
+                String* v = (String* ?)rec.get((Hashable*)String.withCString("version"));
+                if (v == (String*)0)
+                    v = String.withCString("0.0");
+                u32 dot = v.indexOfByte((u8)'.');
+                u32 maj = (u32)BundleSign._num(dot == String.notFound() ? v : v.substringBytes((u32)0, dot));
+                if (maj != iface.major)
+                    {
+                    String* m = String.withCString("IPC: the plugin has ");
+                    m.append(iface.name);
+                    m.appendCString(" ");
+                    m.append(v);
+                    m.appendCString("; this program uses ");
+                    m.append(iface.name);
+                    m.appendFormat(" %lu.x", iface.major);
+                    why = IPCError.with(IPCError.versionMismatch(), m);
+                    }
+                }
+            }
+        if (why != (IPCError*)0)
+            c._fail(why);
+        else
+            {
+            IPCPluginTransport* t = IPCPluginTransport.open(c, iface, _ipcOpen, _ipcCall, _ipcClose, _ipcFree);
+            if (t != (IPCPluginTransport*)0)
+                c._transport = (IPCTransport*)t;
+            }
+        IPCMakeProxy_t^ mk = iface.makeProxy;
+        if (!mk)
+            return (IPCProxy*)0;
+        return mk(c);
+        }
+
+    // In-process, always: refused for a plugin loaded from the network (§6),
+    // which runs out of process only (and is refused at load until the
+    // runner exists).
+    IPCProxy* openInProcess(IPCInterface* iface)
+        {
+        if (iface == (IPCInterface*)0)
+            return (IPCProxy*)0;
+        if (_remote)
+            {
+            IPCConnection* c = new IPCConnection();
+            c._iface = iface;
+            c._lock = new Mutex();
+            c._fail(IPCError.with(IPCError.notInstalled(),
+                   String.withFormat("%s was loaded from the network: it runs out of process only, never in this process",
+                                     _name.cString())));
+            IPCMakeProxy_t^ mk = iface.makeProxy;
+            return mk ? mk(c) : (IPCProxy*)0;
+            }
+        return self.open(iface);
+        }
+
+    // Out of process, for crash isolation or sandboxing of a local plugin
+    // (§6, §9): not built yet, so a proxy whose calls fail with the reason.
+    IPCProxy* openIsolated(IPCInterface* iface)
+        {
+        if (iface == (IPCInterface*)0)
+            return (IPCProxy*)0;
+        IPCConnection* c = new IPCConnection();
+        c._iface = iface;
+        c._lock = new Mutex();
+        c._fail(IPCError.with(IPCError.notInstalled(),
+               String.withFormat("%s: opening a plugin out of process is not built yet (plugin-abi.md §9)", _name.cString())));
+        IPCMakeProxy_t^ mk = iface.makeProxy;
+        return mk ? mk(c) : (IPCProxy*)0;
+        }
+
+    // In a by-protocol image: a proxy for a protocol the HOST provides (the
+    // `bundle requires P;` protocols, §1), cast to the protocol. The call
+    // goes out through the host table (call) and the host's answer arrives
+    // through xcplugin1_call. Never null: without a host it is invalidated.
+    static IPCProxy* host(IPCInterface* iface)
+        {
+        return IPCPluginSide.host(iface);
+        }
+#endif
+
     void _adopt(Map* m)
         {
         _files = (Map*)m.get((Hashable*)String.withCString("files"));
         _provides = (Map*)m.get((Hashable*)String.withCString("provides"));
+#if !ARCH_wasm32 && !ARCH_6502 && !ARCH_m68k
+        _byProtocol = Plugin._isByProtocol(m);
+#endif
         _keyId = (String*)((Map*)m.get((Hashable*)String.withCString("publisher"))).get((Hashable*)String.withCString("keyId"));
         Map* props = (Map*)m.get((Hashable*)String.withCString("properties"));
         _readonly = props == (Map*)0 ? (Map*)0 : (Map*)props.get((Hashable*)String.withCString("readonly"));
