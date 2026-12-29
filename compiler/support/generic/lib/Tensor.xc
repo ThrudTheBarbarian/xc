@@ -1068,6 +1068,75 @@ void _tensor_sort(u32* idx, u32 n, u64* k1, u64* k2, Array* names)
     delete tmp;
     }
 
+#if ARCH_arm64 || ARCH_x86_64 || OS_windows
+// ── DLPack (Tensor.fromDLPack, Tensor.toDLPack) ──────────────────────────────
+
+// The dtype of DLPack element code `code` of `bits` bits, or NONE.
+u32 _tensor_dlpack_dtype(u32 code, u32 bits)
+    {
+    if (code == 0)          // kDLInt
+        return bits == 8 ? 5 : bits == 16 ? 9 : bits == 32 ? 13 : bits == 64 ? 18 : _TENSOR_NONE;
+    if (code == 1)          // kDLUInt
+        return bits == 8 ? 4 : bits == 16 ? 10 : bits == 32 ? 14 : bits == 64 ? 19 : _TENSOR_NONE;
+    if (code == 2)          // kDLFloat
+        return bits == 16 ? 11 : bits == 32 ? 15 : bits == 64 ? 17 : _TENSOR_NONE;
+    if (code == 4 && bits == 16)    // kDLBfloat
+        return 12;
+    if (code == 6 && bits == 8)     // kDLBool
+        return 0;
+    return _TENSOR_NONE;
+    }
+
+// DLPack's element code and bits for dtype c; bits stays 0 when it has none.
+void _tensor_dlpack_code(u32 c, u32* code, u32* bits)
+    {
+    if (c == 5 || c == 9 || c == 13 || c == 18)
+        *code = 0;
+    else if (c == 4 || c == 10 || c == 14 || c == 19)
+        *code = 1;
+    else if (c == 11 || c == 15 || c == 17)
+        *code = 2;
+    else if (c == 12)
+        *code = 4;
+    else if (c == 0)
+        *code = 6;
+    else
+        return;
+    *bits = (u32)_tensor_dtype_bits(c);
+    }
+
+typedef void _DLPackDeleter_t(pointer managed);
+
+// A DLManagedTensor's own deleter, called with it.
+void _xc_dlpack_release(pointer managed)
+    {
+    _DLPackDeleter_t* d = *(_DLPackDeleter_t**)(pointer)((u8*)managed + 56);
+    if (d != (_DLPackDeleter_t*)0)
+        d(managed);
+    }
+
+// The deleter of a DLManagedTensor Tensor.toDLPack made: its storage
+// released, its memory freed.
+void _xc_dlpack_deleter(pointer managed)
+    {
+    u8* m = (u8*)managed;
+    __arc_release(*(pointer*)(pointer)(m + 48));
+    delete m;
+    }
+
+// What a Tensor.fromDLPack storage borrows from: the producer's deleter runs
+// when it goes.
+class _DLPackOwner
+    {
+    pointer managed;
+
+    void dealloc(void)
+        {
+        _xc_dlpack_release(managed);
+        }
+    }
+#endif
+
 // ═════════════════════════════════════════════════════════════════════════════
 // Tensor
 // ═════════════════════════════════════════════════════════════════════════════
@@ -1272,6 +1341,149 @@ class Tensor
         _xt_tensor_put(">\n");
         _xt_tensor_stop();
         }
+
+    // as<T, R>()'s check, as an error rather than a stop: for a caller that
+    // reports it (a Python module's shim, #774). `what` names the value.
+    void __expect(u8* elem, u64 rank, u8* spell, u8* what) throws
+        {
+        if (_elem != (u8*)0 && _tensor_same(_elem, elem) && _rank == rank && _storage != (TensorStorage*)0)
+            return;
+        String* m = String.withCString(what);
+        m.appendCString(": ");
+        if (_storage == (TensorStorage*)0)
+            m.appendCString("nothing");
+        else
+            m.append(Tensor._holds(_code, _spell, _rank, &_shape[0]));
+        m.appendCString(" arrived, not tensor<");
+        m.appendCString(spell);
+        m.appendCString(", ");
+        m.append(String.withU64(rank));
+        m.appendCString(">");
+        throw new TensorError(m);
+        }
+
+#if ARCH_arm64 || ARCH_x86_64 || OS_windows
+    // ── DLPack ───────────────────────────────────────────────────────────
+    // A DLManagedTensor (dlpack.h; the unversioned form `__dlpack__` gives
+    // by default): a DLTensor { data, device { type, id }, ndim, dtype
+    // { code, bits, lanes }, shape, strides, byte_offset }, then manager_ctx
+    // and deleter, 64 bytes on these targets.
+
+    // A Tensor viewing the memory of a DLManagedTensor this takes over: no
+    // copy. The producer's deleter runs when the last view of it goes, or
+    // now, when the tensor is refused: not on the CPU, an element type no
+    // tensor<T, R> has, a rank outside 1 to 8, or a negative stride.
+    static Tensor* fromDLPack(pointer managed) throws
+        {
+        u8* m = (u8*)managed;
+        String* why = (String*)0;
+        u8* data = *(u8**)(pointer)m;
+        i32 dev = *(i32*)(pointer)(m + 8);
+        i32 ndim = *(i32*)(pointer)(m + 16);
+        u32 code = (u32)m[20];
+        u32 bits = (u32)m[21];
+        u32 lanes = (u32)*(u16*)(pointer)(m + 22);
+        i64* shape = *(i64**)(pointer)(m + 24);
+        i64* strides = *(i64**)(pointer)(m + 32);
+        u64 boff = *(u64*)(pointer)(m + 40);
+        u32 c = _tensor_dlpack_dtype(code, bits);
+        if (dev != (i32)1 && dev != (i32)3)
+            why = String.withFormat("a DLPack tensor on device type %d: only the CPU's memory is taken", dev);
+        else if (lanes != (u32)1 || c == _TENSOR_NONE)
+            why = String.withFormat("a DLPack tensor of element code %u, %u bits, %u lanes, which no tensor<T, R> has", code, bits, lanes);
+        else if (ndim < (i32)1 || ndim > (i32)8)
+            why = String.withFormat("a DLPack tensor of rank %d: a tensor<T, R> has rank 1 to 8", ndim);
+        else if (boff % (u64)(bits / (u32)8) != (u64)0)
+            why = String.withFormat("a DLPack tensor %lu bytes into its memory, not a whole number of elements", boff);
+        Tensor* t = new Tensor();
+        u64 span = 1;
+        for (u32 k = 0; why == (String*)0 && k < (u32)ndim; k++)
+            {
+            if (shape[k] < (i64)0 || (strides != (i64*)0 && strides[k] < (i64)0))
+                why = String.withCString("a DLPack tensor with a negative shape or stride");
+            else
+                t._shape[k] = (u64)shape[k];
+            }
+        if (why != (String*)0)
+            {
+            _xc_dlpack_release(managed);
+            throw new TensorError(why);
+            }
+        // Row major where DLPack gives no strides.
+        u64 st = 1;
+        u32 k = (u32)ndim;
+        while (k > 0)
+            {
+            k = k - 1;
+            t._stride[k] = strides != (i64*)0 ? (u64)strides[k] : st;
+            st = st * t._shape[k];
+            }
+        for (u32 j = 0; j < (u32)ndim; j++)
+            {
+            if (t._shape[j] == 0)
+                span = 0;
+            else if (span != 0)
+                span = span + (t._shape[j] - 1) * t._stride[j];
+            }
+        t._name = String.withCString("dlpack");
+        t._code = c;
+        t._elem = _tensor_dtype_elem(c);
+        t._spell = _tensor_dtype_spell(c);
+        t._rank = (u64)ndim;
+        t._offset = 0;
+        _DLPackOwner* o = new _DLPackOwner();
+        o.managed = managed;
+        t._storage = TensorStorage.borrow(data + boff, span, (u64)bits, (pointer)o);
+        return t;
+        }
+
+    // A DLManagedTensor released without being taken: its own deleter runs.
+    static void dropDLPack(pointer managed)
+        {
+        if (managed != (pointer)0)
+            _xc_dlpack_release(managed);
+        }
+
+    // t as a DLManagedTensor, viewing t's storage, which it keeps until its
+    // deleter runs: no copy. Refused for element types DLPack has no code
+    // for (f4, f8 and the block-scaled ones).
+    static pointer toDLPack(Tensor* t) throws
+        {
+        u32 code = 0;
+        u32 bits = 0;
+        if (t._storage != (TensorStorage*)0 && t._storage.scales == (TensorStorage*)0)
+            _tensor_dlpack_code(t._code, &code, &bits);
+        if (bits == 0)
+            {
+            String* m = String.withCString("a ");
+            m.append(Tensor._holds(t._code, t._spell, t._rank, &t._shape[0]));
+            m.appendCString(" has no DLPack form");
+            throw new TensorError(m);
+            }
+        u8* m = new u8[64 + 16 * t._rank];
+        i64* shape = (i64*)(pointer)(m + 64);
+        i64* strides = (i64*)(pointer)(m + 64 + 8 * t._rank);
+        for (u64 k = 0; k < t._rank; k++)
+            {
+            shape[k] = (i64)t._shape[k];
+            strides[k] = (i64)t._stride[k];
+            }
+        *(u8**)(pointer)m = t._storage.data + t._offset * (u64)(bits / (u32)8);
+        *(i32*)(pointer)(m + 8) = (i32)1;
+        *(i32*)(pointer)(m + 12) = (i32)0;
+        *(i32*)(pointer)(m + 16) = (i32)t._rank;
+        m[20] = (u8)code;
+        m[21] = (u8)bits;
+        *(u16*)(pointer)(m + 22) = (u16)1;
+        *(i64**)(pointer)(m + 24) = shape;
+        *(i64**)(pointer)(m + 32) = strides;
+        *(u64*)(pointer)(m + 40) = (u64)0;
+        __arc_retain((pointer)t._storage);
+        *(pointer*)(pointer)(m + 48) = (pointer)t._storage;
+        *(pointer*)(pointer)(m + 56) = (pointer)&_xc_dlpack_deleter;
+        return (pointer)m;
+        }
+#endif
 
     // ── Block-scaled (MX) tensors ────────────────────────────────────────
 

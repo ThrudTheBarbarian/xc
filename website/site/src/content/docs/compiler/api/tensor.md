@@ -50,6 +50,8 @@ Every target with tensors (all but xt6502).
 
 **Views** · [as&lt;T, R&gt;](#ast-r) · [of](#of)
 
+**DLPack** · [fromDLPack](#fromdlpack) · [toDLPack](#todlpack) · [dropDLPack](#dropdlpack)
+
 **What it holds** · [name](#name) · [dtype](#dtype) · [elementType](#elementtype) · [rank, shape, stride](#rank-shape-stride) · [count, bits, byteCount](#count-bits-bytecount) · [bytes](#bytes) · [metadata](#metadata)
 
 **Block-scaled tensors** · [mx](#mx) · [mxTiles](#mxtiles) · [combineMx](#combinemx) · [weightBlockSize](#weightblocksize)
@@ -190,6 +192,52 @@ A `Tensor` over `t`'s storage, with its shape, strides and offset: no copy.
 Its name is empty and its metadata map new and empty. A view stays a view
 (`Tensor.of(m.transpose())`); `save` writes it in row-major order. The
 compiler writes `of` for each tensor type the unit has.
+
+[↑ Topics](#topics)
+
+## DLPack
+
+[DLPack](https://dmlc.github.io/dlpack/latest/) is how numpy, PyTorch, JAX
+and others hand each other a tensor without copying it: a `DLManagedTensor`,
+which says where the elements are, their type, shape and strides, and how to
+release them. These three take one in and give one out, on arm64, x86-64 and
+Windows. `xcc --emit-python` uses them to pass tensors to and from Python
+(see [the command line](/compiler/usage/cli/)).
+
+### fromDLPack
+```c
+static Tensor* fromDLPack(pointer managed) throws
+```
+A `Tensor` viewing the memory of the `DLManagedTensor` at `managed`, which
+it takes over: no copy. The tensor's own deleter runs when the last view of
+its memory goes. View it as a `tensor<T, R>` with
+[`as<T, R>()`](#ast-r).
+
+Throws a [`TensorError`](#tensorerror), after running the deleter, for a
+tensor that is not in the CPU's memory, whose element type no `tensor<T, R>`
+has (DLPack's integers, floats, bfloat16 and bool of one lane are taken), whose
+rank is not 1 to 8, which has a negative stride, or which starts part way
+into an element.
+
+[↑ Topics](#topics)
+
+### toDLPack
+```c
+static pointer toDLPack(Tensor* t) throws
+```
+A `DLManagedTensor` viewing `t`'s storage, with its shape, strides and offset:
+no copy. It keeps the storage until its deleter runs, which whoever takes it
+calls once. Throws a [`TensorError`](#tensorerror) for an element type DLPack
+has no code for: `f4`, the `f8` types and block-scaled ones.
+
+[↑ Topics](#topics)
+
+### dropDLPack
+```c
+static void dropDLPack(pointer managed)
+```
+Releases a `DLManagedTensor` without taking it: its deleter runs. Nothing
+for a null pointer.
 
 [↑ Topics](#topics)
 

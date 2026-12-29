@@ -37,3 +37,26 @@ extern i32 divide(i32 a, i32 b) throws
     }
 extern void touch(void) { }
 extern u32 count(String* s) { return s.byteLength(); }
+
+// Tensors, through DLPack (#774): taken without a copy, written in place,
+// and one given back.
+extern f32 total(tensor<f32, 2> t)
+    {
+    f32 s = 0.0;
+    for (u64 i = 0; i < t.shape(0); i++)
+        for (u64 j = 0; j < t.shape(1); j++)
+            s += t[i, j];
+    return s;
+    }
+extern void scaleBy(tensor<f32, 1> t, f32 k)
+    {
+    for (u64 i = 0; i < t.shape(0); i++)
+        t[i] = t[i] * k;
+    }
+extern tensor<i32, 1> ramp(u32 n)
+    {
+    tensor<i32, 1> r = new tensor<i32, 1>((u64)n);
+    for (u32 i = 0; i < n; i++)
+        r[i] = (i32)i * 10;
+    return r;
+    }

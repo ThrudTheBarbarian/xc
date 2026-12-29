@@ -1,0 +1,4 @@
+numpy total 66.0
+numpy scaleBy [3.0, 3.0, 3.0, 3.0]
+numpy ramp [0, 10, 20] int32
+numpy strided 30.0

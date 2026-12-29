@@ -1,0 +1,8 @@
+total 21.0 deleted 1
+scaleBy [2.5, 5.0, 7.5] (in place)
+f64: argument 't': tensor<f64, 2> [2, 3] (F64) arrived, not tensor<f32, 2> deleted 3
+rank 1: argument 't': tensor<f32, 1> [2] (F32) arrived, not tensor<f32, 2>
+device: argument 't': only a tensor in the CPU's memory is taken
+list: argument 't': a tensor is wanted (an object with __dlpack__, such as a numpy array), not list
+ramp [0, 10, 20, 30] ndim 1 code 0 bits 32
+again: this tensor was already handed on

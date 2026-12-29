@@ -3214,6 +3214,13 @@ class Parser
     // becomes `__tensor_<T>_<R>_make(d0, …)`, which must have R dimensions.
     // Once the driver has imported TensorStorage.xc the classes' tokens join
     // the end of the unit; before that each name is a type name.
+    // --emit-python (#774): Tensor's bridge for every tensor class.
+    bool _bridgeAllTensors;
+    void setBridgeAllTensors(bool on)
+    {
+        _bridgeAllTensors = on;
+    }
+
     void fuseTensorTypes(void)
     {
         Array* names = new Array();
@@ -3527,6 +3534,14 @@ class Parser
                     ofUsed = true;
             }
             i32 tensorEnd = tensorClassEnd();
+            // A Python module's shims (#774) take each tensor class in with
+            // as<T, R>() and give it back with Tensor.of: every class's bridge.
+            if (_bridgeAllTensors && tensorEnd >= 0) {
+                ofUsed = true;
+                for (u32 q = (u32)0; q < names.count(); q = q + (u32)1)
+                    if (!Parser.tkHas(asNames, ((String*)names.get(q)).cString()))
+                        asNames.add(names.get(q));
+            }
             Array* ofNames = new Array();
             if (ofUsed) ofNames = names;
             String* bridge = Parser.tensorBridgeSource(ofNames, asNames);

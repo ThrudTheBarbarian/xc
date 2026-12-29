@@ -2391,7 +2391,10 @@ class Sema
                     cbHasBody = true;
             // C has no tensor: a function C calls or defines takes the
             // elements' pointer instead. As the reference.
-            if (decl.hasFlag((u32)NF_CABI) || decl.hasFlag((u32)NF_EXTERN) || (decl.hasFlag((u32)NF_VARARGS) && !cbHasBody))
+            // A Python module's extern definitions take and give tensors
+            // through their shims (#774).
+            bool pyTensors = _pythonModule && decl.hasFlag((u32)NF_EXTERN) && cbHasBody && !decl.hasFlag((u32)NF_CABI);
+            if (!pyTensors && (decl.hasFlag((u32)NF_CABI) || decl.hasFlag((u32)NF_EXTERN) || (decl.hasFlag((u32)NF_VARARGS) && !cbHasBody)))
                 {
                 for (u32 pi = (u32)0; pi < decl.kidCount(); pi = pi + (u32)1)
                     {
@@ -6191,6 +6194,13 @@ class Sema
     // tree), else 0. _tNodes / _tTrees / _tAbsorbed are
     // the nodes that made trees, in order, their trees, and whether a larger
     // tree took each in.
+    // --emit-python (#774): an extern definition may take and return tensors.
+    bool _pythonModule;
+    void setPythonModule(bool on)
+        {
+        _pythonModule = on;
+        }
+
     void setTensorKernelsGiven(Array* a) { _tensorKernelsGiven = a; }
 
     // The rank of a tensor value's type (`__tensor_<T>_<R>`), 0 for any other.

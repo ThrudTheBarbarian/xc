@@ -1198,6 +1198,7 @@ class FeOptions
         String* trace = Platform.env(String.withCString("XC_PAR_AUTO_TRACE"));
         parser.setParAutoTrace(trace.byteLength() > 0 && !trace.equals(String.withCString("0")));
         parser.setWebModules(layoutRow(o).cpu().equals(String.withCString("wasm32")));
+        parser.setBridgeAllTensors(o.emitPython());
         parser.setGoalDefault(pp.goal() != (u32)0 ? pp.goal() : o.goalDefault());
         parser.setLibraryFiles(pp.libraryFiles());
 
@@ -1737,6 +1738,9 @@ class FeOptions
                 }
             }
         sema.setTensorKernelsGiven(o.tensorKernels());
+        // A Python module's extern definitions may take and return tensors:
+        // its shims pass them as DLPack (#774).
+        sema.setPythonModule(o.emitPython());
         sema.analyse(program);
         // The class-name table and HAS_ATFMT are decided by the program: sema
         // saw a call resolve to Object.className() or
@@ -4734,6 +4738,10 @@ Preprocessor* buildPP(FeOptions* o)
     // one (see after the parse).
     if (o.tensorImport())
         pp.addAutoImport(String.withCString("TensorStorage.xc"));
+    // …and Tensor.xc for a Python module's shims, which take and give tensors
+    // through DLPack (#774).
+    if (o.tensorImport() && o.emitPython())
+        pp.addAutoImport(String.withCString("Tensor.xc"));
     // A secret's wipes call Memory.wipe (#1605): imported once the parse finds
     // one. As the reference.
     if (o.secretImport())
@@ -5036,14 +5044,62 @@ String* moduleNameOf(String* path)
 
 
 // ── --emit-python (#774) ─────────────────────────────────────────────────
-// A library's exported C-ABI definitions (an `extern` function with a body)
-// as a Python module: ctypes over the library, no C compiler and no CPython
+// A library's exported definitions (an `extern` function with a body) as a
+// Python module: ctypes over the library, no C compiler and no CPython
 // headers on the user's side. Integers, floats, bool and `string` (UTF-8)
-// cross; a function that throws is called through a shim that turns its
-// error into a status and a message, which Python raises as RuntimeError.
+// cross as themselves, and tensors through DLPack, with no copy either way.
+// A function that throws or takes or returns a tensor is called through a
+// shim: it converts the tensors and turns an error into a status and a
+// message, which Python raises as RuntimeError.
+
+// A tensor<T, R> type DLPack has a form for: T a plain integer, float or
+// bool. Its T and R through the out parameters.
+bool pyTensor(String* t, String** elem, u32* rank)
+{
+    if (t == (String*)0)
+        return false;
+    String* e = (String*)0;
+    String* r = (String*)0;
+    // As written (tensor<f32, 2>), or as sema names its class (__tensor_f32_2).
+    String* cls = String.withCString("__tensor_");
+    if (t.hasPrefix(String.withCString("tensor<")) && t.hasSuffix(String.withCString(">")))
+        {
+        String* inner = t.substringBytes((u32)7, t.byteLength() - (u32)8);
+        u32 comma = inner.byteLength();
+        while (comma > (u32)0 && inner.byteAt(comma - (u32)1) != (u8)',')
+            comma = comma - (u32)1;
+        if (comma == (u32)0)
+            return false;
+        e = inner.substringBytes((u32)0, comma - (u32)1).trimmed();
+        r = inner.substringFromByte(comma).trimmed();
+        }
+    else if (t.hasPrefix(cls) && t.byteLength() > cls.byteLength() + (u32)2)
+        {
+        u32 us = t.byteLength() - (u32)2;
+        if (t.byteAt(us) != (u8)'_')
+            return false;
+        e = t.substringBytes(cls.byteLength(), us - cls.byteLength());
+        r = t.substringFromByte(us + (u32)1);
+        }
+    else
+        return false;
+    u8* ok[13] = { "bool", "i8", "u8", "i16", "u16", "i32", "u32", "i64", "u64", "f16", "bf16", "f32", "f64" };
+    bool known = false;
+    for (u32 i = (u32)0; i < (u32)13; i = i + (u32)1)
+        if (e.equals(String.withCString(ok[i])))
+            known = true;
+    if (!known || r.byteLength() != (u32)1 || r.byteAt((u32)0) < (u8)'1' || r.byteAt((u32)0) > (u8)'8')
+        return false;
+    if (elem != (String**)0)
+        *elem = e;
+    if (rank != (u32*)0)
+        *rank = (u32)(r.byteAt((u32)0) - (u8)'0');
+    return true;
+}
 
 // The ctypes type for an xc parameter or result type, or null when it does
-// not cross (an object, a struct by value, a callback, a raw pointer).
+// not cross (an object, a struct by value, a callback, a raw pointer). A
+// tensor crosses as its DLManagedTensor's address.
 String* pyCType(String* t)
 {
     if (t == (String*)0) return (String*)0;
@@ -5056,6 +5112,8 @@ String* pyCType(String* t)
     // `string` is u8* once sema has read it: a NUL-terminated UTF-8 string.
     if (t.equals(String.withCString("u8*")))
         return String.withCString("c_char_p");
+    if (pyTensor(t, (String**)0, (u32*)0))
+        return String.withCString("c_void_p");
     return (String*)0;
 }
 
@@ -5092,8 +5150,44 @@ bool pyBindable(Node* d, String** why)
     return true;
 }
 
+// Does a bindable definition go through a shim: it throws, or a tensor
+// crosses.
+bool pyShimmed(Node* d)
+{
+    if (d.hasFlag((u32)NF_THROWS) || pyTensor(d.op(), (String**)0, (u32*)0))
+        return true;
+    for (u32 i = (u32)0; i < d.kidCount(); i = i + (u32)1)
+        {
+        Node* p = d.kid(i);
+        if (p.kind() == (u16)nkParam && pyTensor(p.op(), (String**)0, (u32*)0))
+            return true;
+        }
+    return false;
+}
+
+// Does any bindable definition take or return a tensor (the module then
+// carries Tensor.xc, whose Tensor.fromDLPack and toDLPack the shims call)?
+bool pyTakesTensors(Node* program)
+{
+    for (u32 i = (u32)0; i < program.kidCount(); i = i + (u32)1)
+        {
+        Node* d = program.kid(i);
+        String* why = (String*)0;
+        if (!pyBindable(d, &why)) continue;
+        if (pyTensor(d.op(), (String**)0, (u32*)0)) return true;
+        for (u32 j = (u32)0; j < d.kidCount(); j = j + (u32)1)
+            if (d.kid(j).kind() == (u16)nkParam && pyTensor(d.kid(j).op(), (String**)0, (u32*)0))
+                return true;
+        }
+    return false;
+}
+
 // __xcpy_<name>(params…, <result>* r, u8* msg, u32 cap) -> 0, or 1 with the
-// error's message in msg, for each bindable definition that throws.
+// error's message in msg, for each bindable definition that throws or takes
+// or returns a tensor. A tensor parameter arrives as a DLManagedTensor the
+// shim takes over (Tensor.fromDLPack, then a check of T and R), a tensor
+// result leaves as one (Tensor.toDLPack). Each DLManagedTensor not yet taken
+// when one is refused is released, so none leaks.
 void injectPythonShims(Node* program)
 {
     String* src = new String();
@@ -5101,27 +5195,67 @@ void injectPythonShims(Node* program)
         {
         Node* d = program.kid(i);
         String* why = (String*)0;
-        if (!pyBindable(d, &why) || !d.hasFlag((u32)NF_THROWS)) continue;
+        if (!pyBindable(d, &why) || !pyShimmed(d)) continue;
         bool hasRet = d.op() != (String*)0 && !d.op().equals(String.withCString("void"));
+        bool retTensor = hasRet && pyTensor(d.op(), (String**)0, (u32*)0);
         String* params = new String();
         String* args = new String();
+        String* take = new String();
+        String* drop = new String();
         u32 k = (u32)0;
         for (u32 j = (u32)0; j < d.kidCount(); j = j + (u32)1)
             {
             Node* p = d.kid(j);
             if (p.kind() != (u16)nkParam) continue;
-            params.appendFormat("%s __a%u, ", p.op().cString(), k);
+            String* elem = (String*)0;
+            u32 rank = (u32)0;
             if (k > (u32)0) args.appendCString(", ");
-            args.appendFormat("__a%u", k);
+            if (pyTensor(p.op(), &elem, &rank))
+                {
+                params.appendFormat("pointer __a%u, ", k);
+                take.appendFormat("__p%u = (pointer)0;\nTensor* __t%u = Tensor.fromDLPack(__a%u);\n"
+                                  "__t%u.__expect(\"%s\", (u64)%u, \"%s\", \"argument '%s'\");\n",
+                                  k, k, k, k, elem.cString(), rank, elem.cString(),
+                                  p.name() == (String*)0 ? "?" : p.name().cString());
+                drop.appendFormat("if (__p%u != (pointer)0) Tensor.dropDLPack(__p%u);\n", k, k);
+                args.appendFormat("__t%u.as<%s, %u>()", k, elem.cString(), rank);
+                }
+            else
+                {
+                params.appendFormat("%s __a%u, ", p.op().cString(), k);
+                args.appendFormat("__a%u", k);
+                }
             k = k + (u32)1;
             }
         src.appendFormat("extern i32 __xcpy_%s(%s%s%su8* __msg, u32 __cap)\n{\n", d.name().cString(), params.cString(),
-                         hasRet ? d.op().cString() : "", hasRet ? "* __r, " : "");
-        src.appendFormat("try { %s%s(%s); }\n", hasRet ? "*__r = " : "", d.name().cString(), args.cString());
-        src.appendCString("catch (e) {\nError* er = (Error*)(Object*)e;\nString* m = er.message();\nu32 n = (u32)0;\n"
+                         hasRet ? (retTensor ? "pointer" : d.op().cString()) : "", hasRet ? "* __r, " : "");
+        // Each tensor argument's DLManagedTensor, until the shim takes it.
+        for (u32 j = (u32)0; j < k; j = j + (u32)1)
+            {
+            Node* p = (Node*)0;
+            u32 seen = (u32)0;
+            for (u32 q = (u32)0; q < d.kidCount(); q = q + (u32)1)
+                if (d.kid(q).kind() == (u16)nkParam)
+                    {
+                    if (seen == j) p = d.kid(q);
+                    seen = seen + (u32)1;
+                    }
+            if (p != (Node*)0 && pyTensor(p.op(), (String**)0, (u32*)0))
+                src.appendFormat("pointer __p%u = __a%u;\n", j, j);
+            }
+        src.appendFormat("try {\n%s", take.cString());
+        if (retTensor)
+            src.appendFormat("*__r = Tensor.toDLPack(Tensor.of(%s(%s)));\n", d.name().cString(), args.cString());
+        else
+            src.appendFormat("%s%s(%s);\n", hasRet ? "*__r = " : "", d.name().cString(), args.cString());
+        src.appendFormat("}\ncatch (e) {\n%s", drop.cString());
+        src.appendCString("Error* er = (Error*)(Object*)e;\nString* m = er.message();\nu32 n = (u32)0;\n"
                           "if (m != (String*)0) { u8* b = m.cString(); while (b[n] != (u8)0 && n + (u32)1 < __cap) { __msg[n] = b[n]; n = n + (u32)1; } }\n"
                           "if (__cap > (u32)0) __msg[n] = (u8)0;\nreturn (i32)1;\n}\nreturn (i32)0;\n}\n");
         }
+    // What Python calls to free a returned tensor it never handed on.
+    if (pyTakesTensors(program))
+        src.appendCString("extern void __xcpy_dlpack_drop(pointer m) { Tensor.dropDLPack(m); }\n");
     if (src.byteLength() == (u32)0)
         return;
     Lexer* lex = Lexer.with(src, String.withCString("<python-shims>"));
@@ -5129,11 +5263,60 @@ void injectPythonShims(Node* program)
     parser.addTypeName(String.withCString("String"));
     parser.addTypeName(String.withCString("Error"));
     parser.addTypeName(String.withCString("Object"));
+    parser.addTypeName(String.withCString("Tensor"));
     Node* synth = parser.parse();
     if (synth == 0)
         return;
     for (u32 i = (u32)0; i < synth.kidCount(); i = i + (u32)1)
         program.add(synth.kid(i));
+}
+
+// The module's helpers for tensors: one taken in through DLPack (its
+// capsule's DLManagedTensor, which the shim takes over: the capsule is
+// renamed "used_dltensor", as the protocol says), and one given back (an
+// object with __dlpack__ and __dlpack_device__, so numpy.from_dlpack or
+// torch.from_dlpack take it without a copy).
+void pyTensorHelpers(String* py)
+{
+    py.appendCString(
+        "_capi_get = ctypes.PYFUNCTYPE(ctypes.c_void_p, ctypes.py_object, ctypes.c_char_p)((\"PyCapsule_GetPointer\", ctypes.pythonapi))\n"
+        "_capi_rename = ctypes.PYFUNCTYPE(ctypes.c_int, ctypes.py_object, ctypes.c_char_p)((\"PyCapsule_SetName\", ctypes.pythonapi))\n"
+        "_capi_valid = ctypes.PYFUNCTYPE(ctypes.c_int, ctypes.c_void_p, ctypes.c_char_p)((\"PyCapsule_IsValid\", ctypes.pythonapi))\n"
+        "_capi_ptr = ctypes.PYFUNCTYPE(ctypes.c_void_p, ctypes.c_void_p, ctypes.c_char_p)((\"PyCapsule_GetPointer\", ctypes.pythonapi))\n"
+        "_capi_new = ctypes.PYFUNCTYPE(ctypes.py_object, ctypes.c_void_p, ctypes.c_char_p, ctypes.c_void_p)((\"PyCapsule_New\", ctypes.pythonapi))\n"
+        "_DLTENSOR = b\"dltensor\"\n_USED = b\"used_dltensor\"\n"
+        "_lib.__xcpy_dlpack_drop.argtypes = [ctypes.c_void_p]\n_lib.__xcpy_dlpack_drop.restype = None\n\n"
+        "@ctypes.CFUNCTYPE(None, ctypes.c_void_p)\n"
+        "def _capsule_free(cap):\n"
+        "    # A capsule nobody took: its tensor is released.\n"
+        "    if _capi_valid(cap, _DLTENSOR):\n"
+        "        _lib.__xcpy_dlpack_drop(_capi_ptr(cap, _DLTENSOR))\n\n"
+        "_CAPSULE_FREE = ctypes.cast(_capsule_free, ctypes.c_void_p).value\n\n"
+        "def _tensor_in(x, what):\n"
+        "    if not hasattr(x, \"__dlpack__\"):\n"
+        "        raise TypeError(\"%s: a tensor is wanted (an object with __dlpack__, such as a numpy array), not %s\" % (what, type(x).__name__))\n"
+        "    if hasattr(x, \"__dlpack_device__\") and x.__dlpack_device__()[0] not in (1, 3):\n"
+        "        raise ValueError(\"%s: only a tensor in the CPU's memory is taken\" % what)\n"
+        "    cap = x.__dlpack__()\n"
+        "    p = _capi_get(cap, _DLTENSOR)\n"
+        "    _capi_rename(cap, _USED)\n"
+        "    return p\n\n"
+        "class Tensor:\n"
+        "    \"\"\"A tensor the library returned: hand it to numpy.from_dlpack or torch.from_dlpack, once.\"\"\"\n"
+        "    __slots__ = (\"_p\",)\n"
+        "    def __init__(self, p):\n"
+        "        self._p = p\n"
+        "    def __dlpack__(self, stream=None, **kwargs):\n"
+        "        if self._p is None:\n"
+        "            raise BufferError(\"this tensor was already handed on\")\n"
+        "        p, self._p = self._p, None\n"
+        "        return _capi_new(p, _DLTENSOR, _CAPSULE_FREE)\n"
+        "    def __dlpack_device__(self):\n"
+        "        return (1, 0)\n"
+        "    def __del__(self):\n"
+        "        if self._p is not None:\n"
+        "            _lib.__xcpy_dlpack_drop(self._p)\n"
+        "            self._p = None\n\n");
 }
 
 // The module itself, beside the library: <name>.py for lib<name>.<ext>.
@@ -5150,6 +5333,8 @@ void writePythonModule(Node* program, FeOptions* o)
     py.appendFormat("# %s.py: the xc library %s, through ctypes (xcc --emit-python).\n", mod.cString(), base.cString());
     py.appendCString("# Generated: edit the xc source instead.\nimport ctypes, os\n\n");
     py.appendFormat("_lib = ctypes.CDLL(os.path.join(os.path.dirname(os.path.abspath(__file__)), \"%s\"))\n\n", base.cString());
+    if (pyTakesTensors(program))
+        pyTensorHelpers(py);
     for (u32 i = (u32)0; i < program.kidCount(); i = i + (u32)1)
         {
         Node* d = program.kid(i);
@@ -5163,6 +5348,7 @@ void writePythonModule(Node* program, FeOptions* o)
         String* nm = d.name();
         bool hasRet = d.op() != (String*)0 && !d.op().equals(String.withCString("void"));
         bool str = hasRet && pyCType(d.op()).equals(String.withCString("c_char_p"));
+        bool retTensor = hasRet && pyTensor(d.op(), (String**)0, (u32*)0);
         String* argT = new String();
         String* params = new String();
         String* conv = new String();
@@ -5176,13 +5362,15 @@ void writePythonModule(Node* program, FeOptions* o)
             String* pn = p.name() != (String*)0 ? p.name() : String.withFormat("a%u", k);
             if (k > (u32)0) params.appendCString(", ");
             params.append(pn);
-            if (ct.equals(String.withCString("c_char_p")))
+            if (pyTensor(p.op(), (String**)0, (u32*)0))
+                conv.appendFormat("_tensor_in(%s, \"argument '%s'\"), ", pn.cString(), pn.cString());
+            else if (ct.equals(String.withCString("c_char_p")))
                 conv.appendFormat("%s.encode(\"utf-8\"), ", pn.cString());
             else
                 conv.appendFormat("%s, ", pn.cString());
             k = k + (u32)1;
             }
-        if (d.hasFlag((u32)NF_THROWS))
+        if (pyShimmed(d))
             {
             py.appendFormat("_lib.__xcpy_%s.argtypes = [%s%sctypes.c_char_p, ctypes.c_uint32]\n", nm.cString(), argT.cString(),
                             hasRet ? String.withFormat("ctypes.POINTER(ctypes.%s), ", pyCType(d.op()).cString()).cString() : "");
@@ -5193,7 +5381,9 @@ void writePythonModule(Node* program, FeOptions* o)
             py.appendCString("    m = ctypes.create_string_buffer(1024)\n");
             py.appendFormat("    if _lib.__xcpy_%s(%s%sm, 1024):\n", nm.cString(), conv.cString(), hasRet ? "ctypes.byref(r), " : "");
             py.appendCString("        raise RuntimeError(m.value.decode(\"utf-8\", \"replace\"))\n");
-            if (hasRet)
+            if (retTensor)
+                py.appendCString("    return Tensor(r.value)\n\n");
+            else if (hasRet)
                 py.appendCString(str ? "    return r.value.decode(\"utf-8\") if r.value is not None else None\n\n" : "    return r.value\n\n");
             else
                 py.appendCString("    return None\n\n");
