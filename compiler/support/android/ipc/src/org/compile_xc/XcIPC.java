@@ -10,6 +10,7 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.ServiceConnection;
+import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.Signature;
@@ -45,13 +46,16 @@ public class XcIPC {
     // A client's library was loaded by the framework for NativeActivity (a
     // plain dlopen, not through this app's class loader), so Java cannot see
     // its JNI entry points until the class loader has loaded it too. Loading
-    // the same file again just hands back the loaded library.
+    // the same file again just hands back the loaded library. The meta-data
+    // is read with GET_META_DATA: ApplicationInfo.metaData is null without it.
     private static boolean sLoaded = false;
     public static void load(Context ctx) {
         if (sLoaded || ctx == null) return;
         sLoaded = true;
         try {
-            String lib = ctx.getApplicationInfo().metaData.getString("org.compile_xc.app_lib");
+            ApplicationInfo ai = ctx.getPackageManager().getApplicationInfo(
+                    ctx.getPackageName(), PackageManager.GET_META_DATA);
+            String lib = ai.metaData != null ? ai.metaData.getString("org.compile_xc.app_lib") : null;
             if (lib != null) System.loadLibrary(lib);
         } catch (Exception e) {
         }
