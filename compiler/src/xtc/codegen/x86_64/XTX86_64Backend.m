@@ -3569,6 +3569,13 @@ static NSInteger sX86ThreadSafeARCOverride = -1;
     // VTables — one 4-byte function pointer per slot (heap-pointer width). Code
     // One 8-byte (.quad) function pointer per slot — host pointers are 8 bytes.
     NSMutableString* vtbl = [NSMutableString string];
+    // The win64 vtable words naming shared state, for the table below (#1696),
+    // and each symbol by name (the first of it), as the port's symNamed.
+    NSMutableArray<NSString*>* shWords = [NSMutableArray array];
+    NSMutableDictionary<NSString*, XTIRSymbol*>* symByName = [NSMutableDictionary dictionary];
+    for (XTIRSymbol* sym in mod.symbols)
+        if (sym.name && !symByName[sym.name])
+            symByName[sym.name] = sym;
     for (XTIRSymbol* sym in mod.symbols)
         {
         if (sym.kind != XTIRSymbolKindVTable)
@@ -3598,6 +3605,13 @@ static NSInteger sX86ThreadSafeARCOverride = -1;
             // Conformance itable (protoId, &table) pairs: the id is a literal value.
             if ([e hasPrefix:@"__protoid_"])
                 [vtbl appendFormat:@"\t.quad\t%@\n", [e substringFromIndex:[@"__protoid_" length]]];
+            // A word naming shared state (a parent's table) on win64: listed for
+            // the DLL's entry point to point at the copy the program uses.
+            else if (sWin64 && [symByName[e].attributes[@"interpose"] boolValue])
+                {
+                [vtbl appendFormat:@".Lxcc_shw%lu:\n\t.quad\t%@\n", (unsigned long)shWords.count, [self safeSym:e]];
+                [shWords addObject:e];
+                }
             else
                 [vtbl appendFormat:@"\t.quad\t%@\n", [self safeSym:e]];
             }
@@ -3670,6 +3684,33 @@ static NSInteger sX86ThreadSafeARCOverride = -1;
         for (NSString* initName in mod.moduleInitFunctionNames)
             [out appendFormat:@"\t.quad\t%@\n", [self safeSym:initName]];
         [out appendString:@"\t.globl\t__xt_ctors_end\n__xt_ctors_end:\n"];
+        }
+    // A win64 library's words for the standard-library state it shares with
+    // other libraries, and the table dllmain-win64.s walks to point them, and
+    // the vtable words naming that state, at the copy the program uses
+    // (#1696). As the port's emitSharedTable.
+    if (sWin64)
+        {
+        NSMutableArray<NSString*>* names = [NSMutableArray array];
+        for (XTIRSymbol* sym in mod.symbols)
+            if (!sym.isExternalGlobal && [sym.attributes[@"interpose"] boolValue]
+                && (sym.kind == XTIRSymbolKindDataGlobal || sym.kind == XTIRSymbolKindVTable))
+                [names addObject:sym.name];
+        if (names.count || shWords.count)
+            {
+            [out appendString:@"\t.data\n\t.p2align 3\n"];
+            for (NSString* n in names)
+                [out appendFormat:@"__xcc_sh_%@:\n\t.quad\t%@\n", [self safeSym:n], [self safeSym:n]];
+            [out appendFormat:@"__xcc_sh_tab:\n\t.quad\t%lu\n", (unsigned long)(names.count + shWords.count)];
+            for (NSUInteger i = 0; i < names.count; i++)
+                [out appendFormat:@"\t.quad\t__xcc_sh_%@, .Lxcc_shn%lu, 0\n", [self safeSym:names[i]], (unsigned long)i];
+            for (NSUInteger i = 0; i < shWords.count; i++)
+                [out appendFormat:@"\t.quad\t.Lxcc_shw%lu, .Lxcc_shn%lu, 0\n", (unsigned long)i, (unsigned long)(names.count + i)];
+            for (NSUInteger i = 0; i < names.count; i++)
+                [out appendFormat:@".Lxcc_shn%lu:\n\t.asciz\t\"%@\"\n", (unsigned long)i, [self safeSym:names[i]]];
+            for (NSUInteger i = 0; i < shWords.count; i++)
+                [out appendFormat:@".Lxcc_shn%lu:\n\t.asciz\t\"%@\"\n", (unsigned long)(names.count + i), [self safeSym:shWords[i]]];
+            }
         }
     return out;
     }
@@ -5964,6 +6005,14 @@ static BOOL xtConstThrough(XTIRValueId v, XTIRInsn* (^defOf)(XTIRValueId), int d
                 // PE uses IAT/__imp_ indirection — not wired for cross-module class
                 // casts yet; it keeps the plain lea.)
                 [out appendFormat:@"\tmov\trax, [rip+%@@GOTPCREL]\n", [self safeSym:sym.name] ?: @"0"];
+                }
+            else if (sWin64 && [sym.attributes[@"interpose"] boolValue])
+                {
+                // State shared with every library that carries it (#1696): its
+                // address is the content of this library's word for it, which
+                // the DLL's entry point points at the copy the program uses. As
+                // the port.
+                [out appendFormat:@"\tmov\trax, [rip+__xcc_sh_%@]\n", [self safeSym:sym.name] ?: @"0"];
                 }
             else if (imported && sWin64 && sym.kind == XTIRSymbolKindDataGlobal && [sym.attributes[@"dllimport"] boolValue])
                 {

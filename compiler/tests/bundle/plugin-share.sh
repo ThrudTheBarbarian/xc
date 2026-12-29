@@ -171,6 +171,20 @@ if command -v wine > /dev/null 2>&1; then
             wcheck w-plain "$OWN"
         fi
         [ $fail = $before ] && echo "PASS  win64: --bundle-plain plugins keep their own copies"
+        # A plugin the host does not import, carrying a file the host takes
+        # from a library it links (not from libRuntime): the plugin binds to
+        # that library's copy when it loads.
+        before=$fail; d="$L/w-lib"; mkdir -p "$d"
+        if wplugin "$d" d "$XC" \
+            && ( cd "$d" && "$ROOT/$XC" -q $(homeA "$XC" win64) -A win64 --emit-lib -o libLibD.dll "$ROOT/$T/plugshare-lib.xc" \
+                 && "$ROOT/$XC" -q $(homeA "$XC" win64) -A win64 -L . -o host.exe "$ROOT/$T/plugshare-libhost.xc" ) > "$d/host.err" 2>&1; then
+            got=$( cd "$d" && XCC_PLUGIN_STORE="Z:$d/store" perl -e 'alarm 120; exec @ARGV' \
+                   wine ./host.exe "Z:$d/pd" 2>/dev/null | tr -d '\r' )
+            [ "$got" = "casts 11 11 11" ] || { bad "win64 w-lib:"; echo "$got" | sed 's/^/        /'; }
+        else
+            bad "win64 w-lib: the library or host did not build"; sed 's/^/        /' "$d/host.err" | head -3
+        fi
+        [ $fail = $before ] && echo "PASS  win64: a plugin binds to the copy of a library its host links"
         if [ -x "$OLDXCC" ]; then
             before=$fail; d="$L/w-oldhost"; mkdir -p "$d"
             if wplugin "$d" a "$XC" && wplugin "$d" b "$XC" && whost "$d" "$OLDXCC"; then

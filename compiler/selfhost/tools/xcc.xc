@@ -3728,13 +3728,17 @@ Array* win64Pool(DriverOptions* d)
 }
 
 // The per-program inputs a win64 link adds to the runtime: the class
-// allocator stubs, and for a DLL whose module has no load-time constructors an
-// empty constructor table, so dllmain-win64.s always has one to walk.
+// allocator stubs, and for a DLL an empty constructor table and an empty table
+// of shared state where its module has none, so dllmain-win64.s always has both
+// to walk.
 String* win64StubSource(String* prog, bool shared)
 {
     String* stubs = x86ClassAllocStubs(prog, true);
     if (shared && !prog.contains(String.withCString("\n__xt_ctors_start:")))
         stubs.appendCString("\t.data\n__xt_ctors_start:\n__xt_ctors_end:\n\t.text\n");
+    // …and an empty table of shared state for its entry point (#1696).
+    if (shared && !prog.contains(String.withCString("\n__xcc_sh_tab:")))
+        stubs.appendCString("\t.data\n\t.p2align 3\n__xcc_sh_tab:\n\t.quad\t0\n\t.text\n");
     return stubs;
 }
 
