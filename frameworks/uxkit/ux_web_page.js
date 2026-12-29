@@ -812,6 +812,8 @@
     a.href = url; a.download = d.name || 'file'; a.style.display = 'none';
     document.body.appendChild(a); a.click(); a.remove();
     globalThis.uxLastDownload = { name: a.download, type: d.mime, size: d.bytes.length };  // tests
+    (globalThis.uxDownloads = globalThis.uxDownloads || []).push(
+      { name: a.download, length: d.bytes.length, text: new TextDecoder().decode(d.bytes) });  // tests
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
   globalThis.uxDownload = uxDownload;
@@ -2013,7 +2015,6 @@
     else if (p && p.uxColor !== undefined) pickColor(p.uxColor);
     else if (p && p.uxNotifyAsk !== undefined) notifyAsk();
     else if (p && p.uxCamera !== undefined) camera(p.uxCamera);
-    else if (p && p.uxDownload !== undefined) download(p.uxDownload);
     else if (p && p.uxPopup !== undefined) popup(p.uxPopup);
     else if (p && p.uxMenu !== undefined) build(p.uxMenu);
     else if (p && p.uxMenuState) state(p.uxMenuState);

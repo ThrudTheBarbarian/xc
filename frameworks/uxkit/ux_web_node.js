@@ -502,4 +502,21 @@ globalThis.xccImports = { env: {
     return 1;
   },
   ux_test_gl_presents: (h) => { const s = wins.get(h); return s && s.gl ? s.gl.presents : 0; },
+  // UXKit's web file store (UXFileIO, UXWorkspace.exists on wasm32): real files under node
+  ux_web_file_open: (pp, mp) => {
+    try { return require('fs').openSync(cstr(pp), cstr(mp).replace(/b/g, '')); } catch (e) { return -1; }
+  },
+  ux_web_file_read: (h, bp, n) => {
+    try { return require('fs').readSync(h, U8(), bp >>> 0, n >>> 0, null); } catch (e) { return -1; }
+  },
+  ux_web_file_write: (h, bp, n) => {
+    try { return require('fs').writeSync(h, U8(), bp >>> 0, n >>> 0); } catch (e) { return -1; }
+  },
+  ux_web_file_close: (h) => { try { require('fs').closeSync(h); } catch (e) {} },
+  ux_web_file_size: (pp) => {
+    try { return require('fs').statSync(cstr(pp)).size; } catch (e) { return -1; }
+  },
+  ux_web_file_exists: (pp) => {
+    try { return require('fs').existsSync(cstr(pp)) ? 1 : 0; } catch (e) { return 0; }
+  },
 } };

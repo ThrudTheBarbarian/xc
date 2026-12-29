@@ -52,6 +52,13 @@ extern void ux_menu_set(u8* json, i32 len);
 extern i32 ux_field_overlay_show(i32 win, i32 token, i32 x, i32 y, i32 w, i32 h, u8* text, i32 secure, i32 cap);
 extern void ux_field_overlay_hide(i32 token);
 extern void ux_web_download(u8* name, u8* mime, u8* bytes, i32 n); // UXWorkspace.openFile: the browser downloads the bytes as name
+// UXKit's own file store for UXFileIO on the web (ux_web_browser.js; ux_web_node.js in the Node rig):
+// files by path where the module runs; a write handle is downloaded when it is closed.
+extern i32 ux_web_file_open(u8* path, u8* mode);
+extern i32 ux_web_file_read(i32 handle, u8* buf, u32 n);
+extern i32 ux_web_file_write(i32 handle, u8* buf, u32 n);
+extern void ux_web_file_close(i32 handle);
+extern i32 ux_web_file_size(u8* path);
 extern i32 ux_web_bundle_take(i32 id, u8* out, i32 cap); // Foundation Bundle worker bridge: the page's bytes for request id
 extern i32 ux_web_open_url(u8* url); // UXWorkspace.openURL: window.open with no opener
 extern void ux_field_set_placeholder(i32 token, u8* text); // the field's placeholder on the page's <input> ("" none)

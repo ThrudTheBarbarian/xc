@@ -988,6 +988,15 @@ protocol UXViewDriver
     // Open an http/https URL in the system's browser (UXWorkspace.openURL): 1 when it was handed over,
     // 0 when nothing opened it.  UXWorkspace has already checked the scheme.
     optional i32 openURL(u8* url);
+    // UXKit's own file store (UXFileIO on wasm32): the web driver keeps files in the page's store
+    // instead of a disk -- a write is the browser's download when the handle is closed, and a file
+    // the user picks is put there.  A driver without these uses real files (stdio, or the host file
+    // layer on wasm32: real files under node, the Origin Private File System in a browser).
+    optional i32 storeOpen(u8* path, u8* mode);
+    optional i32 storeRead(i32 handle, u8* buf, u32 n);
+    optional i32 storeWrite(i32 handle, u8* buf, u32 n);
+    optional void storeClose(i32 handle);
+    optional i32 storeSize(u8* path);
 
     // Notifications and the icon badge (UXNotifier): whether the app may notify (UX_NOTIFY_*); ask
     // (1 when asked: the driver calls ux_notify_permission with the answer); show one now; take one

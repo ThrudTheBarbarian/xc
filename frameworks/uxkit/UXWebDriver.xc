@@ -476,6 +476,27 @@ class UXWebDriver : Object<UXViewDriver>
         {
         return ux_web_open_url(url);
         }
+    // UXKit's own file store on the web (UXFileIO): ux_web_browser.js's store of files by path.
+    i32 storeOpen(u8* path, u8* mode)
+        {
+        return ux_web_file_open(path, mode);
+        }
+    i32 storeRead(i32 handle, u8* buf, u32 n)
+        {
+        return ux_web_file_read(handle, buf, n);
+        }
+    i32 storeWrite(i32 handle, u8* buf, u32 n)
+        {
+        return ux_web_file_write(handle, buf, n);
+        }
+    void storeClose(i32 handle)
+        {
+        ux_web_file_close(handle);
+        }
+    i32 storeSize(u8* path)
+        {
+        return ux_web_file_size(path);
+        }
     // The camera: the page's getUserMedia, sampled into a canvas; ring type 27 for each frame or refusal.
     i32 cameraOpen(i32 facing)
         {

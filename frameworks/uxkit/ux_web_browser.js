@@ -337,11 +337,12 @@
     // a user's click), keeps the picked file by a token, and pushes the token through the ring as
     // type 15 (0: cancelled).  The worker then pulls the name and bytes with xccRequest, which
     // blocks until the page has copied them into a SharedArrayBuffer sent with the request.
-    // The loader's file primitives (UXFileIO and the stdlib's Files.xc use them), answered from
-    // the store: a handle is an open file, a write handle is downloaded when it is closed.
-    _xt_file_size: (pp) => { const f = files.get(ustr(pp)); return f ? f.length : -1; },
-    _xt_file_exists: (pp) => files.has(ustr(pp)) ? 1 : 0,
-    _xt_file_open: (pp, mp) => {
+    // UXKit's own file store for UXFileIO on the web (ux_web_file_*): a handle is an open file, a
+    // write handle is downloaded when it is closed.  Not the stdlib Files.xc names: those are the
+    // loader's host file layer (the Origin Private File System).
+    ux_web_file_size: (pp) => { const f = files.get(ustr(pp)); return f ? f.length : -1; },
+    ux_web_file_exists: (pp) => files.has(ustr(pp)) ? 1 : 0,
+    ux_web_file_open: (pp, mp) => {
       const path = ustr(pp), mode = ustr(mp);
       const write = mode.includes('w') || mode.includes('a');
       if (!write && !files.has(path)) return -1;
@@ -349,7 +350,7 @@
       open.set(h, { path, write, at: 0, chunks: mode.includes('a') && files.has(path) ? [files.get(path)] : [] });
       return h;
     },
-    _xt_file_read: (h, buf, n) => {
+    ux_web_file_read: (h, buf, n) => {
       const o = open.get(h);
       if (!o || o.write) return -1;
       const f = files.get(o.path);
@@ -358,13 +359,13 @@
       o.at += k;
       return k;
     },
-    _xt_file_write: (h, buf, n) => {
+    ux_web_file_write: (h, buf, n) => {
       const o = open.get(h);
       if (!o || !o.write) return -1;
       o.chunks.push(U8().slice(buf >>> 0, (buf >>> 0) + n));
       return n;
     },
-    _xt_file_close: (h) => {
+    ux_web_file_close: (h) => {
       const o = open.get(h);
       open.delete(h);
       if (!o || !o.write) return;

@@ -143,7 +143,7 @@ class UXWorkspace
     static bool exists(u8* path)
         {
 #if ARCH_wasm32
-        return _xt_file_size(path) >= (i32)0;
+        return UXFileIO.exists(path);
 #else
         pointer fh = fopen(path, (u8*)"rb");
         if (fh == (pointer)0)
