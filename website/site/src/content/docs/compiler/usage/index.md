@@ -21,7 +21,7 @@ xcc -A 6502 -o game.xex game.xc
 
 A successful build prints nothing on most targets. Errors and warnings go to the terminal with the source line and a caret under the position. A `wasm32` build prints one line naming the module and its loader; `-q` silences it.
 
-`xcc` compiles one source file per invocation. A program split across several files is built with `-c` and a separate link step; see [CLI → One source file per invocation](/compiler/usage/cli/#one-source-file-per-invocation).
+`xcc` compiles one source file per invocation. A program split across several files is built with `-c` and a separate link step; see [CLI → Several source files](/compiler/usage/cli/#several-source-files).
 
 ## What's where
 

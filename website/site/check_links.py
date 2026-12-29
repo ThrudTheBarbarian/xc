@@ -18,7 +18,9 @@ dls  = os.path.join(here, "..", "downloads")
 slugs = set()
 for p in glob.glob(root + "/**/*.md", recursive=True) + glob.glob(root + "/**/*.mdx", recursive=True):
     rel = os.path.relpath(p, root).rsplit(".", 1)[0]
-    if rel.endswith("/index"):
+    if rel == "index":          # the root index.mdx is the home page, "/"
+        rel = ""
+    elif rel.endswith("/index"):
         rel = rel[:-6]
     slugs.add("/" + rel.rstrip("/"))
 
@@ -41,7 +43,7 @@ for p in sorted(glob.glob(root + "/**/*.md", recursive=True) +
             # A docs page, or a page the site serves as it is from public/
             # (the demos: /demo/mandelbrot/ is public/demo/mandelbrot/index.html).
             served = os.path.join(pub, t.strip("/"))
-            if t.rstrip("/") not in slugs and not os.path.exists(os.path.join(served, "index.html")) \
+            if (t.rstrip("/") or "/") not in slugs and not os.path.exists(os.path.join(served, "index.html")) \
                     and not os.path.exists(served + ".html"):
                 bad.setdefault(os.path.relpath(p, root), set()).add(t)
 

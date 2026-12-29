@@ -154,7 +154,7 @@ the storage is in no block the GPU runtimes know. `copy()` the
 
 ## Views
 
-### as&lt;T, R&gt;
+### `as<T, R>`
 ```c
 tensor<T, R> as<T, R>()
 ```
