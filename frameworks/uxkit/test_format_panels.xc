@@ -88,6 +88,9 @@ void main(void)
         }
 
     Stdio.printf("-- the Format menu\n");
+    // the code's own shortcuts: UXKit's built-in per-platform preset has its own (Ctrl+D on Windows;
+    // none on the web, where the browser keeps them) — test_shortcuts checks those
+    UXShortcuts.setBuiltinPresets(false);
     UXMenu* m = new UXMenu();
     UXFormatPanels.addFormatItems(m);
     ck(m.items.count() == (u32)2, "two items: Show Fonts, Show Colours");
@@ -97,6 +100,7 @@ void main(void)
     ck(c.shortcutKeyFor(true) == (u8)'C' && c.shortcutModsFor(true) == (i32)(UX_MOD_COMMAND | UX_MOD_SHIFT), "Show Colours: Shift-Command-C");
     ck(f.shortcutKeyFor(false) == (u8)'T' && f.shortcutModsFor(false) == (i32)UX_MOD_CONTROL, "...Ctrl+T elsewhere");
     ck(c.shortcutKeyFor(false) == (u8)'C' && c.shortcutModsFor(false) == (i32)(UX_MOD_CONTROL | UX_MOD_SHIFT), "...Ctrl+Shift+C elsewhere");
+    UXShortcuts.setBuiltinPresets(true);
 
     Stdio.printf("-- nothing to act on\n");
     ck(UXFormatPanels.focusedText() == (UXTextView*)0, "no window: no focused text view");
