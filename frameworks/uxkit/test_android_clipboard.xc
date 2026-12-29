@@ -47,7 +47,8 @@ void check(void)
     {
     UXPasteboard* pb = UXPasteboard.general();
     pb.writeText((u8*)"x9-Bridge-Password");
-    ckk(ckSame(gDriver.clipboardText(), (u8*)"x9-Bridge-Password"), "writeText reaches the system clipboard");
+    callback clipText u8*(void) = &gDriver.clipboardText;
+    ckk(ckSame(clipText ? clipText() : (u8*)0, (u8*)"x9-Bridge-Password"), "writeText reaches the system clipboard");
     clipKindsChecks();
     ux_and_test_clip_cleanup();
     Stdio.printf(gCkFails == (i32)0 ? "PASS: the clipboard (Android)\n" : "FAIL: %d check(s)\n", gCkFails);
