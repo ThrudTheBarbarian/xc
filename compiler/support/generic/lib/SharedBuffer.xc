@@ -101,6 +101,22 @@ i32 close(i32 fd);
 #endif
 #define _SHB_SEALS 14               // F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_WRITE
 #endif
+#if OS_android
+#define _SHB_ASHMEM 1
+// ASharedMemory (libandroid.so, API 26): a buffer is a shared-memory
+// descriptor, passed between processes as a parcel file descriptor. Its
+// protection can only be reduced, and only for later mappings: sending
+// unmaps ours, and a copy goes when another mapping of the region is left.
+i32 ASharedMemory_create(u8* name, u64 size);
+u64 ASharedMemory_getSize(i32 fd);
+i32 ASharedMemory_setProt(i32 fd, i32 prot);
+i32 open(u8* path, i32 flags, ...);
+i32 read(i32 fd, u8* buf, i32 len);
+i32 close(i32 fd);
+#endif
+#if _SHB_MEMFD || _SHB_ASHMEM
+#define _SHB_FD 1
+#endif
 #endif
 pointer memcpy(pointer dst, pointer src, u64 n);
 
@@ -205,6 +221,22 @@ class SharedBuffer <SecureCodable>
                 return b;
                 }
             close(fd);
+            }
+#endif
+#if _SHB_ASHMEM
+        i32 afd = ASharedMemory_create((u8*)"xc-shared", size);
+        if (afd >= (i32)0)
+            {
+            pointer am = mmap((pointer)0, size, (i32)3, (i32)1, afd, (i64)0);   // PROT_READ|PROT_WRITE, MAP_SHARED
+            if ((i64)am != (i64)0 - (i64)1)
+                {
+                b._bytes = (u8*)am;
+                b._length = n;
+                b._size = size;
+                b._fd1 = afd + (i32)1;
+                return b;
+                }
+            close(afd);
             }
 #endif
 #if OS_windows
@@ -421,7 +453,7 @@ class SharedBuffer <SecureCodable>
         if (_bytes != (u8*)0)
             SharedBuffer._unmap(_bytes, _size);
         _bytes = (u8*)0;
-#if _SHB_MEMFD
+#if _SHB_FD
         if (_fd1 > (i32)0)
             close(_fd1 - (i32)1);
         _fd1 = (i32)0;
@@ -464,6 +496,16 @@ class SharedBuffer <SecureCodable>
             c._fail("a SharedBuffer", "length", " is longer than its region");
             return;
             }
+#if _SHB_ASHMEM
+        // An empty buffer travels as one page (ASharedMemory has no
+        // zero-size region): no bytes to read, so the mapping goes.
+        if (len == (u64)0 && r._bytes != (u8*)0)
+            {
+            SharedBuffer._unmap(r._bytes, r._size);
+            r._bytes = (u8*)0;
+            r._size = (u64)0;
+            }
+#endif
         bool sec = false;
 #if !ARCH_6502
         sec = c.decodeBool("$secret");
@@ -563,7 +605,7 @@ class SharedBuffer <SecureCodable>
         _length = (u64)0;
         _secret = false;
         _sealed = false;
-#if _SHB_MEMFD
+#if _SHB_FD
         if (_fd1 > (i32)0)
             close(_fd1 - (i32)1);
         _fd1 = (i32)0;
@@ -602,7 +644,7 @@ class SharedBuffer <SecureCodable>
         _size = (u64)0;
         _secret = false;
         _sealed = false;
-#if _SHB_MEMFD
+#if _SHB_FD
         if (_fd1 > (i32)0)
             close(_fd1 - (i32)1);
         _fd1 = (i32)0;
@@ -771,6 +813,169 @@ class SharedBuffer <SecureCodable>
             r._size = (u64)size;
             r._length = (u64)size;
             }
+        return r;
+        }
+#endif
+
+#if _SHB_ASHMEM
+    // A shared-memory region of `size` bytes; -1 when the system has none.
+    static i32 _ashmem(u64 size)
+        {
+        return ASharedMemory_create((u8*)"xc-shared", size);
+        }
+
+    // A read-only-protected region holding `len` bytes from `p`; -1 when
+    // none can be made. An empty buffer takes one page (the record's length
+    // is 0, and the receiver drops the mapping). A secret copy has its pages
+    // locked while it is written.
+    static i32 _sealedCopy(u8* p, u64 len, bool sec)
+        {
+        u64 size = len == (u64)0 ? (u64)4096 : SharedBuffer._pages(len);
+        i32 fd = SharedBuffer._ashmem(size);
+        if (fd < (i32)0)
+            return (i32)-1;
+        pointer m = mmap((pointer)0, size, (i32)3, (i32)1, fd, (i64)0);
+        if ((i64)m == (i64)0 - (i64)1)
+            {
+            close(fd);
+            return (i32)-1;
+            }
+        if (sec)
+            Memory.lockSecret(m, size);
+        if (len != (u64)0)
+            memcpy(m, (pointer)p, len);
+        if (sec)
+            Memory.unlockSecret(m, size);
+        munmap(m, size);
+        if (ASharedMemory_setProt(fd, (i32)1) != (i32)0)                 // PROT_READ only from now on
+            {
+            close(fd);
+            return (i32)-1;
+            }
+        return fd;
+        }
+
+    // Whether a mapping of some SharedBuffer region is still in this process
+    // after one buffer's own was unmapped: an alias the program kept (mremap
+    // of the same pages), or another buffer's mapping. Existing mappings are
+    // not changed by ASharedMemory_setProt, so any of them means the region
+    // cannot go as it is; a copy does. Every region is created under the name
+    // "xc-shared", which is what /proc/self/maps shows for it. When the maps
+    // cannot be read, a copy is sent.
+    static bool _otherMap(void)
+        {
+        i32 f = open((u8*)"/proc/self/maps", (i32)0);
+        if (f < (i32)0)
+            return true;
+        u8 w[9];
+        u32 wn = (u32)0;
+        u8 buf[4096];
+        bool found = false;
+        while (!found)
+            {
+            i32 n = read(f, &buf[0], (i32)4096);
+            if (n <= (i32)0)
+                break;
+            for (i32 i = (i32)0; i < n && !found; i++)
+                {
+                u8 c = buf[i];
+                if (wn < (u32)9)
+                    {
+                    w[wn] = c;
+                    wn++;
+                    }
+                else
+                    {
+                    for (u32 k = (u32)0; k < (u32)8; k++)
+                        w[k] = w[k + (u32)1];
+                    w[8] = c;
+                    }
+                if (wn == (u32)9 && w[0] == (u8)'x' && w[1] == (u8)'c'
+                    && w[2] == (u8)'-' && w[3] == (u8)'s' && w[4] == (u8)'h'
+                    && w[5] == (u8)'a' && w[6] == (u8)'r' && w[7] == (u8)'e'
+                    && w[8] == (u8)'d')
+                    found = true;
+                }
+            }
+        close(f);
+        return found;
+        }
+
+    // For sending: a descriptor for a read-only-protected region holding
+    // this buffer's bytes, which the caller owns, and this buffer emptied.
+    // The buffer's own region goes as it is when its only mapping was ours
+    // (unmapped first: the protection applies to later mappings only); a
+    // mapping the program kept means a copy goes instead. -1 when none can be
+    // made.
+    i32 _takeFd(void)
+        {
+        i32 fd = (i32)-1;
+        if (_fd1 > (i32)0 && _bytes != (u8*)0)
+            {
+            u8* p = _bytes;
+            u64 size = _size;
+            bool sec = _secret;
+            i32 own = _fd1 - (i32)1;
+            _fd1 = (i32)0;
+            if (sec)
+                Memory.unlockSecret((pointer)p, size);
+            munmap((pointer)p, size);
+            _bytes = (u8*)0;
+            if (!SharedBuffer._otherMap() && ASharedMemory_setProt(own, (i32)1) == (i32)0)
+                fd = own;
+            else
+                {
+                pointer m = mmap((pointer)0, size, (i32)1, (i32)1, own, (i64)0);   // PROT_READ, to copy from
+                if ((i64)m != (i64)0 - (i64)1)
+                    {
+                    fd = SharedBuffer._sealedCopy((u8*)m, _length, sec);
+                    munmap(m, size);
+                    }
+                close(own);
+                }
+            }
+        else
+            fd = SharedBuffer._sealedCopy(_bytes, _bytes == (u8*)0 ? (u64)0 : _length, _secret);
+        _empty();
+        return fd;
+        }
+
+    // A received shared-memory descriptor (this process owns `fd`): mapped
+    // read-only when its protection is read-only, so nothing can change it;
+    // null, and the descriptor closed, when it is not. The descriptor stays
+    // with the buffer, so sending it on passes the same region on without a
+    // copy.
+    static SharedBuffer* _fromFd(i32 fd)
+        {
+        if (fd < (i32)0)
+            return (SharedBuffer*)0;
+        u64 size = ASharedMemory_getSize(fd);
+        if (size == (u64)0)
+            {
+            close(fd);
+            return (SharedBuffer*)0;
+            }
+        // Read-only protection: a mapping that can write must be refused.
+        pointer w = mmap((pointer)0, size, (i32)3, (i32)1, fd, (i64)0);
+        if ((i64)w != (i64)0 - (i64)1)
+            {
+            munmap(w, size);
+            close(fd);
+            return (SharedBuffer*)0;
+            }
+        pointer m = mmap((pointer)0, size, (i32)1, (i32)1, fd, (i64)0);   // PROT_READ, MAP_SHARED
+        if ((i64)m == (i64)0 - (i64)1)
+            {
+            close(fd);
+            return (SharedBuffer*)0;
+            }
+        SharedBuffer* r = new SharedBuffer();
+        r._bytes = (u8*)m;
+        r._size = size;
+        r._length = size;
+        r._readOnly = true;
+        r._sealed = true;       // protected read-only: nothing can write it, nothing to wipe
+        r._fd1 = fd + (i32)1;
         return r;
         }
 #endif
