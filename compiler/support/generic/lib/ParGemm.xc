@@ -743,7 +743,7 @@ class ParGemm : ParChunk
         bool vec = false;
 #endif
         return ParGemm.tensorProduct(f, d._esz, a, b, c, &v[0], lo, hi,
-                                     (ParDevice.oneThread(proto) ? (u32)1 : (u32)0) | (vec ? (u32)2 : (u32)0));
+                                     (ParDevice.oneThread(proto, hi - lo) ? (u32)1 : (u32)0) | (vec ? (u32)2 : (u32)0));
 #endif
         }
 

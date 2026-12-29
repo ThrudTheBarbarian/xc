@@ -98,64 +98,73 @@ u64 clock_gettime_nsec_np(i32 clock);
 i32 sysctlbyname(u8* name, pointer oldp, u64* oldlenp, pointer newp, u64 newlen);
 #endif
 
-// Each block seen so far, by its name (the parName() string): the device it
-// was set to (0 auto, 1 CPU, 2 GPU) and, for auto, what each device took.
-u8* gParBlock[64];
-i32 gParSet[64];
-i64 gParGpuUs[64];
-i64 gParCpuUs[64];
-u32 gParGpuRuns[64];    // runs so far on each device: the first is a warm-up
-u32 gParCpuRuns[64];
+// Each block seen so far: the device it was set to (0 auto, 1 CPU, 2 GPU)
+// and, for auto, what each device took. A block is its name (the parName()
+// string) and its source (slotOf): blocks the compiler writes, such as the
+// kernels of tensor expressions, share a few names, and each is measured,
+// learned and kept apart (its learned record's key holds its source too).
+// Arrays of a record per block hold PAR_SLOTS records; those with several
+// per block, a multiple of it. A block past them all takes the last record,
+// which runs every block it holds on the CPU with nothing measured (choose).
+#define PAR_SLOTS 256
+u8* gParBlock[256];
+u8* gParBlockSrc[256];       // its source (slotOf); null for a name alone (setDevice)
+i64 gParOneUpTo[256];   // one CPU thread for runs of up to this many items (-1 none)
+i32 gParSet[256];
+i64 gParGpuUs[256];
+i64 gParCpuUs[256];
+u32 gParGpuRuns[256];    // runs so far on each device: the first is a warm-up
+u32 gParCpuRuns[256];
 u32 gParBlocks;
 i32 gParAll;            // Par.device("par", …): every block without its own
 // The kept choices (see the top): the user's setting per block (0 unread, 1
 // cpu, 2 gpu, 3 auto, 4 from gParUserN items up, 5 none), the learned bounds
 // (-1 none) and whether they were read, the size being measured, the last size.
-i32 gParUser[64];
-i64 gParUserN[64];
-i64 gParCpuUpTo[64];
-i64 gParGpuFrom[64];
+i32 gParUser[256];
+i64 gParUserN[256];
+i64 gParCpuUpTo[256];
+i64 gParGpuFrom[256];
 // The tile queue's two sets (par-tiles-and-devices.md step 3): "gpus" is
 // every GPU worker, "all" is those and the CPU pool. Measured after the
 // CPU and the one GPU, learned as the size each wins from.
-i64 gParGpusUs[64];
-i64 gParAllUs[64];
-u32 gParGpusRuns[64];
-u32 gParAllRuns[64];
-i64 gParGpusFrom[64];
-i64 gParAllFrom[64];
+i64 gParGpusUs[256];
+i64 gParAllUs[256];
+u32 gParGpusRuns[256];
+u32 gParAllRuns[256];
+i64 gParGpusFrom[256];
+i64 gParAllFrom[256];
 u32 gParGpuWorkers;     // GPU workers in the default set (ParTiles tells)
 // The third queue set (2026-10-17): the GPUs on other machines alone (xcd),
 // where one is far faster than this machine's own (an integrated GPU beside
 // a remote RTX: "GPUs" let the slow one hold the fast one back).
-i64 gParRemUs[64];
-u32 gParRemRuns[64];
-i64 gParRemFrom[64];
+i64 gParRemUs[256];
+u32 gParRemRuns[256];
+i64 gParRemFrom[256];
 // The CPU on one thread (issue 9): a bandwidth-bound block can be faster on
 // one thread than on all of them (saxpy on a Pi 5: 24.5 ms against 30.7).
 // Auto times it after the CPU's own timed run; the CPU's figure is the better
 // of the two, and gParCpuOne says the one thread won (saved as `,one` in the
 // learned record). gParOneNow: the run in progress is that one-thread run.
-i64 gParCpu1Us[64];
-bool gParCpuOne[64];
-bool gParOneNow[64];
-bool gParRateKept[64];          // noteCpuRate has looked at block i this run (#230)
+i64 gParCpu1Us[256];
+bool gParCpuOne[256];
+bool gParOneNow[256];
+bool gParRateKept[256];          // noteCpuRate has looked at block i this run (#230)
 u32 gParRemoteWorkers;  // remote GPU workers in the default set (ParTiles tells)
 // Measurements in progress, kept across processes of the program: up to four
 // size bands a block, each the size measured and the four candidates' times.
-i64 gParProgN[256];
-i64 gParProgUs[1280];   // five candidates an entry: cpu, gpu, gpus, all, remote
-i64 gParProgCpu1[256];  // and the one-thread run's, which the record carries last
-u32 gParProgCount[64];
-bool gParLearned[64];
+i64 gParProgN[1024];
+i64 gParProgUs[5120];   // five candidates an entry: cpu, gpu, gpus, all, remote
+i64 gParProgCpu1[1024];  // and the one-thread run's, which the record carries last
+u32 gParProgCount[256];
+bool gParLearned[256];
 // A block's two GPU kernels (#6): which one auto keeps per block and device
 // (0 not known, 1 plain, 2 trips), which one a measuring run is timing (0
 // none), and the two times (-1 not yet; [i*2] plain, [i*2+1] trips). The
 // slot of the block being run, for wantsTrips, which sees only its source.
-u32 gParVarKept[64];
-u32 gParVarNow[64];
-i64 gParVarUs[128];
-bool gParVarRead[64];
+u32 gParVarKept[256];
+u32 gParVarNow[256];
+i64 gParVarUs[512];
+bool gParVarRead[256];
 // Whether a block's GPU runs defer (#1692), learned per block and device as
 // the kernel above is: 0 not known, 1 wait, 2 defer; the host's blocked time
 // each way ([i*2] waiting, [i*2+1] deferred; -1 not yet); the way the block's
@@ -186,21 +195,21 @@ bool gParVarRead[64];
 // [(block*3 + interface)*PAR_DEFER_BANDS + size band]: interface 0 Metal (or
 // the only one), 1 CUDA, 2 Vulkan; the band from the run's items (deferBand).
 #define PAR_DEFER_BANDS 8
-u32 gParDefKept[1536];
-i64 gParDefUs[3072];
-u32 gParDefNow[1536];
-bool gParDefRead[1536];
-u32 gParDefSeen[1536];
-u32 gParDefCnt[3072];   // timed runs so far each way ([k*2] waiting, [k*2+1] deferred)
-u32 gParDefDrainAt[3072];// gParDefDrains when that way's window began
-u32 gParDefKeptRuns[1536];// runs since the choice was kept (PAR_DEFER_RECHECK)
-u32 gParDefDflt[1536];  // the back end's default way there (1 wait, 2 defer; 0 not seen)
+u32 gParDefKept[6144];
+i64 gParDefUs[12288];
+u32 gParDefNow[6144];
+bool gParDefRead[6144];
+u32 gParDefSeen[6144];
+u32 gParDefCnt[12288];   // timed runs so far each way ([k*2] waiting, [k*2+1] deferred)
+u32 gParDefDrainAt[12288];// gParDefDrains when that way's window began
+u32 gParDefKeptRuns[6144];// runs since the choice was kept (PAR_DEFER_RECHECK)
+u32 gParDefDflt[6144];  // the back end's default way there (1 wait, 2 defer; 0 not seen)
 u32 gParDefTrialsRun;   // trials this process has started
 u32 gParDefSinceTrial;  // GPU runs since its last trial ended (PAR_DEFER_TRIAL_GAP)
-u32 gParDefBand[64];    // the band of the block's run starting now
-u32 gParDefLastBand[64];// and of its last one
+u32 gParDefBand[256];    // the band of the block's run starting now
+u32 gParDefLastBand[256];// and of its last one
 u32 gParDefDrains;      // drains that have ended at least one run, so far
-i64 gParDefLast[64];    // when the block's last GPU run started (0: none to time from)
+i64 gParDefLast[256];    // when the block's last GPU run started (0: none to time from)
 // One block is timed at a time (gParDefTrial: its entry + 1, 0 none): a
 // block's way changes the others' periods (a waiting run drains the deferred
 // runs before it), so each is timed with the rest in their kept or default
@@ -209,53 +218,53 @@ i64 gParDefLast[64];    // when the block's last GPU run started (0: none to tim
 u32 gParDefTrial;
 u32 gParDefSkips;
 #define PAR_DEFER_HOLD 64
-bool gParDefLastWay[64];// whether it deferred
-u32 gParDefLastApi[64]; // and the interface it went through
+bool gParDefLastWay[256];// whether it deferred
+u32 gParDefLastApi[256]; // and the interface it went through
 i32 gParRunSlot = (i32)-1;
-bool gParProbed[64];    // XC_PAR_PROBE: the block's first run was the sweep
-i64 gParMeasN[64];
-i64 gParLastN[64];
-bool gParMeasuring[64]; // this run is one auto measures (not decided by a setting or the bounds)
+bool gParProbed[256];    // XC_PAR_PROBE: the block's first run was the sweep
+i64 gParMeasN[256];
+i64 gParLastN[256];
+bool gParMeasuring[256]; // this run is one auto measures (not decided by a setting or the bounds)
 // A run the learned bounds gave to a split set (3 the GPUs, 4 all devices),
 // and that set's runs and best time so far in this process (keepSet).
-bool gParBounded[64];
-u32 gParSetRuns[64];
-i64 gParSetBest[64];
+bool gParBounded[256];
+u32 gParSetRuns[256];
+i64 gParSetBest[256];
 // A split set about to win has the best single device timed once more first
 // (decide): 0 not yet, 1 that run is next, 2 done.
-u32 gParRecheck[64];
+u32 gParRecheck[256];
 // A block the program's last process ran only once while auto measured it: its
 // candidates' first runs are then their timings (warmTime), since a warm-up
 // would be all such a program ever runs. Read from the settings once, and
 // kept there by noteRun.
-bool gParOnce[64];
-bool gParOnceRead[64];
-u32 gParProcRuns[64];   // measured runs of the block in this process
+bool gParOnce[256];
+bool gParOnceRead[256];
+u32 gParProcRuns[256];   // measured runs of the block in this process
 // Warm measurement of a GPU candidate (warmTime below), per block and
 // candidate: 0 the GPU (through CUDA on Windows), 1 the GPU through Vulkan,
 // 2 the GPUs set, 3 the all-devices set, 4 the remote set.
 // The fastest worker's rate on the tile queue's last run of the block, in
 // items per us scaled by 1024: the next run sizes its tiles so each is worth
 // well over the queue's fixed cost per tile (ParTiles).
-i64 gParTileRate[64];
-u32 gParWarmRuns[320];
-i64 gParWarmBusy[320];  // the candidate's run time so far, us
-i64 gParWarmFirst[320]; // wall at its first run
-i64 gParWarmPrev[320];  // the run before this one, or -1
+i64 gParTileRate[256];
+u32 gParWarmRuns[1280];
+i64 gParWarmBusy[1280];  // the candidate's run time so far, us
+i64 gParWarmFirst[1280]; // wall at its first run
+i64 gParWarmPrev[1280];  // the run before this one, or -1
 #if PAR_CUDA
 // Windows and Linux reach an NVIDIA GPU two ways, CUDA and Vulkan, and auto measures
 // both: per block, the interface kept (0 none yet, 1 CUDA, 2 Vulkan), the
 // runs on each and what each took (-1 not yet, -2 the block cannot run
 // there), and the interface the current GPU run uses.
-i32 gParApi[64];
-u32 gParCudaRuns[64];
-u32 gParVkRuns[64];
-i64 gParCudaUs[64];
-i64 gParVkUs[64];
+i32 gParApi[256];
+u32 gParCudaRuns[256];
+u32 gParVkRuns[256];
+i64 gParCudaUs[256];
+i64 gParVkUs[256];
 i32 gParRanApi;
 // The kernel each interface ran while auto chose between them (#6), [i*2]
 // CUDA and [i*2+1] Vulkan: true the trips variant.
-bool gParApiTrips[128];
+bool gParApiTrips[512];
 #endif
 bool gParLastTrips;     // the kernel wantsTrips last chose
 
@@ -671,7 +680,7 @@ void _xt_thread_sleep_ms(u32 ms);
 u32 gParResRunTid;             // the thread inside a single-shot device run, plus one; 0 when none
 i32 gParResOn;                 // XC_PAR_RESIDENT: 0 not read yet, 1 on, 2 off, 3 learned per block
 Object* gParResFetcher;        // the fault hook's receiver, kept reachable
-u32 gParResBlock[PAR_RES];     // the block (ParDevice.slot) whose run left entry i resident
+u32 gParResBlock[PAR_RES];     // the block (ParDevice.slotOf) whose run left entry i resident
 // Eviction (#1800): when a device allocation fails, the kept block used
 // longest ago goes back to the host first. gParResUse is when each entry was
 // last kept or bound (gParResClock's count); a run starts at gParResRunFrom,
@@ -687,7 +696,7 @@ i64 gParResCap = (i64)-1;
 // from then on that block copies back after every run, in this process and
 // (the settings store) the next.
 bool gParPure;
-u8 gParResLearn[64];           // per block: 0 not known yet, 1 kept, 2 copied back
+u8 gParResLearn[256];           // per block: 0 not known yet, 1 kept, 2 copied back
 // A chain's links (#862): Par.chainNext marks this thread's next run as
 // one, Par.run takes the mark (chainTake). A link's outputs stay on the GPU
 // whatever the block learned, and are kept for no block (PAR_RES_CHAIN): a
@@ -721,7 +730,7 @@ i64 gParChainHeldGpu;
 i32 gParChainHeldApi;
 bool gParChainHeldTrips;
 bool gParChainClosing;                 // the held report is being made now
-bool gParResTouched[64];       // the host touched the block's resident output since its last run
+bool gParResTouched[256];       // the host touched the block's resident output since its last run
 
 // Deferred GPU completion (#1322): a GPU run whose every array the GPU shares
 // in place commits and returns without waiting, so a chain of GPU blocks runs
@@ -840,7 +849,7 @@ class ParHead : Object
     bool kernel;          // a GPU form (ParDevice.hasKernel)
     bool mm;              // a matrix product (` mm=`): runCpu has kernels for it
     i32 pairs;            // Par.pairsOf
-    i32 slot;             // ParDevice.slot of its name, -1 until asked
+    i32 slot;             // ParDevice.slotOf the block, -1 until asked
     i32 user;             // ParDevice.userSetting of that slot, 0 until asked
     i32 defDev;           // proto.defaultDevice()
     i64 ops;              // ` ops=`, -1 for none
@@ -1062,16 +1071,58 @@ class ParDevice
         return (i32)0; // "auto", or anything else
         }
 
-    // The record for a block, by its name string (made on first sight).
-    static u32 slot(u8* name)
+    // The record for a block, made on first sight: the record of `name`
+    // alone when src is null (setDevice), else of the block that name and
+    // source make. A block's record starts with the device set for its name.
+    static u32 slotFor(u8* name, u8* src)
         {
         for (u32 i = (u32)0; i < gParBlocks; i = i + (u32)1)
-            if (gParBlock[i] == name || parSameName(gParBlock[i], name))
+            if (gParBlockSrc[i] == src && (gParBlock[i] == name || parSameName(gParBlock[i], name)))
                 return i;
-        if (gParBlocks >= (u32)64)
-            return (u32)63;
+        if (gParBlocks >= (u32)(PAR_SLOTS - 1))
+            return overflowSlot();
         u32 i = gParBlocks;
+        initSlot(i, name);
+        gParBlockSrc[i] = src;
+        if (src != (u8*)0)
+            for (u32 k = (u32)0; k < gParBlocks; k = k + (u32)1)
+                if (gParBlockSrc[k] == (u8*)0 && parSameName(gParBlock[k], name))
+                    gParSet[i] = gParSet[k];
+        gParBlocks = gParBlocks + (u32)1;
+        return i;
+        }
+
+    // The record of the block a chunk runs, kept on its head (Par.headOf),
+    // so a run finds it without a search. A block's sliced stand-in
+    // (ParSliceChunk) is that block (recordChunk).
+    static u32 slotOf(ParChunk* proto)
+        {
+        ParHead* h = Par.headOf(proto.recordChunk());
+        if (h.slot < (i32)0)
+            h.slot = (i32)slotFor(h.name, h.src);
+        return (u32)h.slot;
+        }
+
+    // The record of every block past PAR_SLOTS - 1: set to the CPU, so none
+    // of them is measured, and none learns another's choice.
+    static bool _overflowMade;
+    static u32 overflowSlot(void)
+        {
+        u32 i = (u32)(PAR_SLOTS - 1);
+        if (!_overflowMade)
+            {
+            _overflowMade = true;
+            initSlot(i, "(more blocks)");
+            gParBlockSrc[i] = (u8*)0;
+            gParSet[i] = (i32)1;
+            }
+        return i;
+        }
+
+    static void initSlot(u32 i, u8* name)
+        {
         gParBlock[i] = name;
+        gParOneUpTo[i] = (i64)-1;
         gParSet[i] = (i32)-1;
         gParGpuUs[i] = (i64)-1;
         gParCpuUs[i] = (i64)-1;
@@ -1109,10 +1160,10 @@ class ParDevice
         gParCudaUs[i] = (i64)-1;
         gParVkUs[i] = (i64)-1;
 #endif
-        gParBlocks = gParBlocks + (u32)1;
-        return i;
         }
 
+    // Par.device(block, choice): the record of the name, which a block of
+    // that name made later starts from, and every block of that name now.
     static void setDevice(u8* block, u8* choice)
         {
         if (parSameName(block, "par"))
@@ -1120,7 +1171,11 @@ class ParDevice
             gParAll = parseDevice(choice) + (i32)1; // 0 = not set
             return;
             }
-        gParSet[slot(block)] = parseDevice(choice);
+        i32 dev = parseDevice(choice);
+        gParSet[slotFor(block, (u8*)0)] = dev;
+        for (u32 k = (u32)0; k < gParBlocks; k = k + (u32)1)
+            if (gParBlockSrc[k] != (u8*)0 && parSameName(gParBlock[k], block))
+                gParSet[k] = dev;
         }
 
     // XC_PAR_GPU=vulkan: on Windows, Vulkan even where CUDA is there.
@@ -1149,7 +1204,7 @@ class ParDevice
         i32 f = forcedApi();
         if (f != (i32)0)
             return f;
-        u32 i = slot(proto.parName());
+        u32 i = slotOf(proto);
         if (gParApi[i] != (i32)0)
             return gParApi[i];
         if (gParMeasuring[i] && gParCudaUs[i] != (i64)-1 && gParVkUs[i] == (i64)-1)
@@ -1169,7 +1224,7 @@ class ParDevice
         {
         if (forcedApi() != (i32)0)
             return;
-        u32 i = slot(proto.parName());
+        u32 i = slotOf(proto);
         if (gParApi[i] != (i32)0 || !gParMeasuring[i])
             return;
         if (api == (i32)1)
@@ -1440,7 +1495,7 @@ class ParDevice
         u8* src = proto.gpuSource();
         if (!hasKernel(src))
             return false;
-        u32 i = slot(proto.parName());
+        u32 i = slotOf(proto);
         if (_mode == (i32)4)
             {
             // choose's order: the user's setting, Par.device, the block's
@@ -1579,6 +1634,7 @@ class ParDevice
                 gParAllFrom[k] = (i64)-1;
                 gParRemFrom[k] = (i64)-1;
                 gParCpuOne[k] = false;
+                gParOneUpTo[k] = (i64)-1;
                 }
         if (reporting())
             Log.info("par: hardware key %s (%s)", _hw.cString(), both.cString());
@@ -1656,7 +1712,7 @@ class ParDevice
         if (last == (String*)0 || last.byteLength() == (u32)0)
             return false;
         String* ov = st.get(String.withFormat("par.open.%s", last.cString()));
-        u32 i = slot(proto.parName());
+        u32 i = slotOf(proto);
         String* rv = st.get(String.withFormat("par.cpurate.%s.%s.%08x", last.cString(), gParBlock[i], hash(src, (u32)2166136261)));
         if (ov == (String*)0 || rv == (String*)0)
             return false;
@@ -1683,7 +1739,7 @@ class ParDevice
         String* last = st.get(String.withCString("par.hw.last"));
         if (last == (String*)0 || last.byteLength() == (u32)0)
             return false;
-        u32 i = slot(proto.parName());
+        u32 i = slotOf(proto);
         String* key = keyHead("learned");
         key.append(last);
         key.appendCString(".");
@@ -1715,7 +1771,7 @@ class ParDevice
             _hw = store().get(String.withCString("par.hw.last"));
             _hwProv = true;
             if (reporting())
-                Log.info("par: %s: its choice at this size is the CPU; the GPU is not opened", gParBlock[slot(proto.parName())]);
+                Log.info("par: %s: its choice at this size is the CPU; the GPU is not opened", gParBlock[slotOf(proto)]);
             }
         return true;
         }
@@ -2089,7 +2145,7 @@ class ParDevice
         {
         if (!gParRunInChain)
             return (i32)0;
-        i32 i = (i32)slot(proto.parName());
+        i32 i = (i32)slotOf(proto);
         if (gParChainFirst || gParChainHead < (i32)0)
             {
             gParChainFirst = false;
@@ -2137,7 +2193,7 @@ class ParDevice
         {
         if (gParChainDev >= (i32)3)
             return choose(proto, n);
-        u32 i = slot(proto.parName());
+        u32 i = slotOf(proto);
         gParRunSlot = (i32)i;
         readVariant(i, proto);
         mode();
@@ -2235,7 +2291,7 @@ class ParDevice
         // soon as it returns. So is the plain run auto times against it.
         if (gParSliceRun)
             return false;
-        u32 i = slot(proto.parName());
+        u32 i = slotOf(proto);
         u32 api = deferApi();
         u32 k = deferIndex(i, api, gParDefBand[i]);
         if (gParMeasuring[i])
@@ -2319,11 +2375,11 @@ class ParDevice
         }
     static bool probed(ParChunk* proto)
         {
-        return gParProbed[slot(proto.parName())];
+        return gParProbed[slotOf(proto)];
         }
     static void setProbed(ParChunk* proto)
         {
-        gParProbed[slot(proto.parName())] = true;
+        gParProbed[slotOf(proto)] = true;
         }
     static String* probeKey(u32 i, ParChunk* proto)
         {
@@ -2339,7 +2395,7 @@ class ParDevice
         if (_hw == (String*)0)
             return;
         Settings* st = store();
-        st.set(probeKey(slot(proto.parName()), proto), record);
+        st.set(probeKey(slotOf(proto), proto), record);
         st.save();
         }
     // The probe's boundaries for one worker of a block, or false.
@@ -2347,7 +2403,7 @@ class ParDevice
         {
         if (_hw == (String*)0)
             return false;
-        String* v = store().get(probeKey(slot(proto.parName()), proto));
+        String* v = store().get(probeKey(slotOf(proto), proto));
         if (v == (String*)0)
             return false;
         Array* entries = v.splitOnByte((u8)';');
@@ -2499,10 +2555,16 @@ class ParDevice
         if (c[at] == (u8)',' && gParApi[i] == (i32)0)
             gParApi[i] = c[at + (u32)1] == (u8)'v' ? (i32)2 : c[at + (u32)1] == (u8)'c' ? (i32)1 : (i32)0;
 #endif
-        // ,one: the CPU runs the block on one thread (from 0.9.3).
+        // ,one=<n>: the CPU runs the block on one thread at up to n items. A
+        // bare ,one (0.9.3 to 1.1) said so at every size the CPU took, from
+        // whichever size was measured last, and is not read.
         for (; c[at] != (u8)0 && c[at] != (u8)';'; at = at + (u32)1)
-            if (c[at] == (u8)',' && c[at + (u32)1] == (u8)'o' && c[at + (u32)2] == (u8)'n' && c[at + (u32)3] == (u8)'e')
-                gParCpuOne[i] = true;
+            if (c[at] == (u8)',' && c[at + (u32)1] == (u8)'o' && c[at + (u32)2] == (u8)'n' && c[at + (u32)3] == (u8)'e'
+                && c[at + (u32)4] == (u8)'=' && c[at + (u32)5] >= (u8)'0' && c[at + (u32)5] <= (u8)'9')
+                {
+                u32 o = at + (u32)5;
+                gParOneUpTo[i] = num(c, &o);
+                }
         }
 
     // A one-thread run's time an item, in picoseconds, from auto's timing of
@@ -2510,7 +2572,7 @@ class ParDevice
     // none (#962).
     static i64 oneThreadPs(ParChunk* proto)
         {
-        u32 i = slot(proto.parName());
+        u32 i = slotOf(proto);
         if (gParCpu1Us[i] <= (i64)0 || gParMeasN[i] <= (i64)0)
             return (i64)0;
         return gParCpu1Us[i] * (i64)1000000 / gParMeasN[i] + (i64)1;
@@ -2524,13 +2586,15 @@ class ParDevice
         return gParCpuUs[i];
         }
 
-    // Whether this CPU run of the block takes one thread: auto's one-thread
-    // trial, or a block auto learned runs faster so (not while it measures
-    // the CPU's threads at a new size).
-    static bool oneThread(ParChunk* proto)
+    // Whether this CPU run of the block, over n items, takes one thread:
+    // auto's one-thread trial, or a size auto learned runs faster so (not
+    // while it measures the CPU's threads at a new size). Only up to the size
+    // that won (gParOneUpTo): a win at a few thousand items is no evidence for
+    // a million, where the threads' share of the memory's bandwidth decides.
+    static bool oneThread(ParChunk* proto, i64 n)
         {
-        u32 i = slot(proto.parName());
-        return gParOneNow[i] || (!gParMeasuring[i] && gParCpuOne[i]);
+        u32 i = slotOf(proto);
+        return gParOneNow[i] || (!gParMeasuring[i] && n <= gParOneUpTo[i]);
         }
 
     static u8* choiceName(i32 c)
@@ -2559,6 +2623,18 @@ class ParDevice
         if (winner == (i32)3 && (gParGpusFrom[i] < (i64)0 || n < gParGpusFrom[i])) gParGpusFrom[i] = n;
         if (winner == (i32)4 && (gParAllFrom[i] < (i64)0 || n < gParAllFrom[i])) gParAllFrom[i] = n;
         if (winner == (i32)5 && (gParRemFrom[i] < (i64)0 || n < gParRemFrom[i])) gParRemFrom[i] = n;
+        // One CPU thread's bound: where this measurement timed the CPU both
+        // ways, a one-thread win takes n in (as the CPU's own bound does), and
+        // a win of every thread, or of another device, at a size the bound
+        // took in ends it below that size.
+        i64 at = gParMeasN[i] > (i64)0 && gParMeasN[i] < n ? gParMeasN[i] : n;
+        if (winner == (i32)1 && gParCpu1Us[i] >= (i64)0 && gParCpuUs[i] >= (i64)0 && gParCpu1Us[i] < gParCpuUs[i])
+            {
+            if (n > gParOneUpTo[i])
+                gParOneUpTo[i] = n;
+            }
+        else if ((winner != (i32)1 || (gParCpu1Us[i] >= (i64)0 && gParCpuUs[i] >= (i64)0)) && gParOneUpTo[i] >= at)
+            gParOneUpTo[i] = at - (i64)1;
         if (winner != (i32)1)
             {
             if (gParCpuUpTo[i] >= n) gParCpuUpTo[i] = (i64)-1;
@@ -2574,8 +2650,8 @@ class ParDevice
         if (gParApi[i] != (i32)0)
             v.appendCString(gParApi[i] == (i32)2 ? ",vulkan" : ",cuda");
 #endif
-        if (gParCpuOne[i])
-            v.appendCString(",one");
+        if (gParOneUpTo[i] >= (i64)0)
+            v.appendFormat(",one=%ld", gParOneUpTo[i]);
 #if !ARCH_wasm32
         // When it was learned, in epoch seconds, in its own `;` segment so the
         // field parser (which stops at the fields it knows) never sees it.
@@ -2818,7 +2894,7 @@ class ParDevice
     // thread takes 26).
     static void gpuDeclined(ParChunk* proto)
         {
-        u32 i = slot(proto.parName());
+        u32 i = slotOf(proto);
         if (!gParMeasuring[i] || gParGpuUs[i] >= (i64)0)
             return;
         gParGpuUs[i] = (i64)1 << (i64)50;
@@ -2831,7 +2907,7 @@ class ParDevice
     // holds it): the set is out of the comparison, as if it never ended.
     static void setDeclined(ParChunk* proto, i32 set)
         {
-        u32 i = slot(proto.parName());
+        u32 i = slotOf(proto);
         if (!gParMeasuring[i])
             return;
         if (set == (i32)3) { gParGpusUs[i] = (i64)1 << (i64)50; gParGpusRuns[i] = (u32)2; }
@@ -2873,7 +2949,7 @@ class ParDevice
     // comparison; the second run of each is the one timed, as below.
     static void ranOnSet(ParChunk* proto, i32 set, i64 us)
         {
-        u32 i = slot(proto.parName());
+        u32 i = slotOf(proto);
         if (reporting())
             Log.info("par: %s: %ld us on %s", gParBlock[i], us, choiceName(set));
         if (!gParMeasuring[i])
@@ -2910,7 +2986,7 @@ class ParDevice
     // end runs the block until this is false (#148).
     static bool wouldMeasure(ParChunk* proto, i64 n)
         {
-        u32 i = slot(proto.parName());
+        u32 i = slotOf(proto);
         gParMeasuring[i] = false;
         choose(proto, n);
         return gParMeasuring[i];
@@ -2945,9 +3021,7 @@ class ParDevice
             return false;
         if (probing())
             return false;
-        if (h.slot < (i32)0)
-            h.slot = (i32)slot(h.name);
-        u32 i = (u32)h.slot;
+        u32 i = slotOf(proto);
         if (m == (i32)4)
             {
             if (h.user == (i32)0)
@@ -2981,18 +3055,21 @@ class ParDevice
 
     static i32 choose(ParChunk* proto, i64 n)
         {
-        gParRunSlot = (i32)slot(proto.parName());
+        gParRunSlot = (i32)slotOf(proto);
         readVariant((u32)gParRunSlot, proto);
         mode();
         // The item count is kept for the report whatever decides the device:
         // a forced XC_PAR=cpu run said "0 items" before.
         if (n >= (i64)0)
-            gParLastN[slot(proto.parName())] = n;
+            gParLastN[slotOf(proto)] = n;
         if (_mode == (i32)1 || _mode == (i32)2 || n < (i64)0)
             return _mode;
         if (_mode == (i32)5 || _mode == (i32)6)
             return _mode - (i32)2;
-        u32 i = slot(proto.parName());
+        u32 i = slotOf(proto);
+        // A block past the records (overflowSlot): the CPU, unmeasured.
+        if (i == (u32)(PAR_SLOTS - 1))
+            return (i32)1;
         gParMeasuring[i] = false;
         gParBounded[i] = false;
         gParOneNow[i] = false;
@@ -3196,7 +3273,7 @@ class ParDevice
     // CPU. The second run of each is the one compared.
     static void ranOnCpu(ParChunk* proto, i64 us)
         {
-        u32 i = slot(proto.parName());
+        u32 i = slotOf(proto);
         if (chainHold(i, (u32)1, (ParLayout*)0, us, (i64)-1))
             return;
         noteRun(i, proto);
@@ -3406,7 +3483,7 @@ class ParDevice
             return !wouldMeasure(proto, n);
         if (m != (i32)3)
             return false;
-        return resLearned(slot(proto.parName())) != (u8)2;
+        return resLearned(slotOf(proto)) != (u8)2;
         }
 
     // The program is all xc (the driver says so at main's entry): residency
@@ -3457,7 +3534,7 @@ class ParDevice
 #if ARCH_arm64 || ARCH_x86_64 || OS_windows
         if (gParResOn == (i32)3)
             {
-            u32 b = slot(proto.parName());
+            u32 b = slotOf(proto);
             if (gParResTouched[b])
                 {
                 gParResTouched[b] = false;
@@ -3661,7 +3738,7 @@ class ParDevice
             gParResOwner[at] = owner;
             gParResSlot[at] = slot;
             gParResBytes[at] = bytes;
-            gParResBlock[at] = gParRunLink ? (u32)PAR_RES_CHAIN : ParDevice.slot(proto.parName());
+            gParResBlock[at] = gParRunLink ? (u32)PAR_RES_CHAIN : ParDevice.slotOf(proto);
             }
         else if (at != (u32)PAR_RES && gParResHost[at] == host)
             gParResHost[at] = (pointer)0;
@@ -3674,7 +3751,7 @@ class ParDevice
     // block's output now, for what the host's next access teaches.
     static void residentNowOf(pointer host, ParChunk* proto)
         {
-        u32 b = gParRunLink ? (u32)PAR_RES_CHAIN : slot(proto.parName());
+        u32 b = gParRunLink ? (u32)PAR_RES_CHAIN : slotOf(proto);
         for (u32 i = (u32)0; i < (u32)PAR_RES; i = i + (u32)1)
             if (gParResHost[i] == host)
                 gParResBlock[i] = b;
@@ -3780,7 +3857,7 @@ class ParDevice
             hookFetch();
             deferHookExit();
             // The block's period from this run is a deferred one (#1692).
-            u32 bi = slot(proto.parName());
+            u32 bi = slotOf(proto);
             gParDefLastWay[bi] = true;
             gParDefLastApi[bi] = deferApi();
             }
@@ -3804,13 +3881,13 @@ class ParDevice
         {
         if (!deferOn())
             return true;
-        u32 i = slot(proto.parName());
+        u32 i = slotOf(proto);
         return gParDefKept[deferIndex(i, deferApi(), gParDefBand[i])] != (u32)0;
         }
 
     static void deferTick(ParChunk* proto, i64 n)
         {
-        u32 i = slot(proto.parName());
+        u32 i = slotOf(proto);
         gParDefLastBand[i] = gParDefBand[i];
         if (gParDefSinceTrial < (u32)0xFFFFFFF0)
             gParDefSinceTrial = gParDefSinceTrial + (u32)1;
@@ -3961,7 +4038,7 @@ class ParDevice
                 // The host touched it: if the block runs again, the access
                 // was between runs and the block copies back from then on
                 // (learned residency); a read after its last run is not.
-                if (fromFault && gParResActive == (i32)0 && gParResOn == (i32)3 && gParResBlock[i] < (u32)64)
+                if (fromFault && gParResActive == (i32)0 && gParResOn == (i32)3 && gParResBlock[i] < (u32)PAR_SLOTS)
                     gParResTouched[gParResBlock[i]] = true;
                 if (ParDevice.reporting())
                     Log.info("par: %ld bytes fetched from the GPU", gParResBytes[i]);
@@ -4303,7 +4380,7 @@ class ParDevice
     // one-off kernel build left out), gpuUs the GPU's own time (-1: not known).
     static void ranOnGpu(ParChunk* proto, ParLayout* l, i64 took, i64 gpuUs)
         {
-        u32 bi = slot(proto.parName());
+        u32 bi = slotOf(proto);
         if (chainHold(bi, (u32)2, l, took, gpuUs))
             return;
         noteRun(bi, proto);

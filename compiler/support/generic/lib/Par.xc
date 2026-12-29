@@ -204,6 +204,12 @@ class ParChunk : Object
         {
         return false;
         }
+    // The block whose auto record a run of this chunk keeps (ParDevice.slotOf):
+    // itself; a stand-in for a block (ParSliceChunk), that block.
+    ParChunk* recordChunk(void)
+        {
+        return self;
+        }
     // A hand-made block that runs its CPU share [lo, hi) itself, spread over
     // the threads its own way, and says true; Par.runCpu asks it before it
     // splits a run over more than one thread.
@@ -678,6 +684,10 @@ class ParSliceChunk : ParChunk
     u8* parName(void)
         {
         return _p.parName();
+        }
+    ParChunk* recordChunk(void)
+        {
+        return _p.recordChunk();
         }
     pointer gpuGlobal(u8* name)
         {
@@ -2911,7 +2921,7 @@ class Par
         i64 n = hi - lo;
         i32 k = Par.threads();
         // A block auto finds faster on one thread (issue 9) runs on one.
-        if (ParDevice.oneThread(proto))
+        if (ParDevice.oneThread(proto, n))
             k = (i32)1;
         if ((i64)k > n)
             k = (i32)n;

@@ -748,7 +748,7 @@ class ParTiles
         if (ParDevice.reporting() && cpuWholeUs > (i64)0)
             Log.info("par: probe: %s: the CPU path, whole: %ld us", proto.parName(), cpuWholeUs);
         if (cpu >= (i64)0 && _probeGpuUs >= (i64)0)
-            ParDevice.learn(ParDevice.slot(proto.parName()), proto, n, cpu <= _probeGpuUs ? (i32)1 : (i32)2);
+            ParDevice.learn(ParDevice.slotOf(proto), proto, n, cpu <= _probeGpuUs ? (i32)1 : (i32)2);
         _probeL = (ParLayout*)0;
         _probeKeptBuf = (Array*)0;
         _probeKeptGlob = (Array*)0;
@@ -942,7 +942,7 @@ class ParTiles
         // 575 us). Where auto has the single GPU's time for this size, the
         // tile count is capped so the fixed costs stay under a tenth of the
         // run, with at least two tiles a worker.
-        u32 bi = ParDevice.slot(proto.parName());
+        u32 bi = ParDevice.slotOf(proto);
         if (gParGpuUs[bi] > (i64)0 && gParMeasN[bi] > (i64)0)
             {
             i64 expect = gParGpuUs[bi] * n / gParMeasN[bi];
