@@ -747,20 +747,66 @@ class ParGemm : ParChunk
 #endif
         }
 
-    // Elements of `esz` bytes: dst[i * w + j] = src[o + i * y + j * x] for
-    // rows i < rows and columns j < cols.
-    static void gather(pointer dst, pointer src, u64 esz, i64 o, i64 y, i64 x, i64 rows, i64 cols)
+    // Elements of `esz` bytes: dst[i * cols + j] = src[o + i * y + j * x]
+    // for rows i < rows and columns j < cols: an operand laid out otherwise
+    // than the tile functions take it (a transposed view) copied into rows.
+    // Rows that lie in order are copied whole; any other layout goes 32 x 32
+    // elements at a time, so a transposed view's reads and the copy's writes
+    // both stay in the cache (element by element down a column of a
+    // 1024-wide matrix read a page an element). A copy of 65536 elements and
+    // more is cut into runs of rows over the CPU's threads, unless `alone`:
+    // the product runs on this thread.
+    static void gather(pointer dst, pointer src, u64 esz, i64 o, i64 y, i64 x, i64 rows, i64 cols, bool alone)
         {
-        for (i64 i = (i64)0; i < rows; i = i + (i64)1)
-            for (i64 j = (i64)0; j < cols; j = j + (i64)1)
+        if (alone || rows * cols < (i64)65536 || rows < (i64)64)
+            {
+            ParGemm.gatherRows(dst, src, esz, o, y, x, cols, (i64)0, rows);
+            return;
+            }
+        ParGather* g = new ParGather();
+        g._dst = dst;
+        g._src = src;
+        g._esz = esz;
+        g._o = o;
+        g._y = y;
+        g._x = x;
+        g._cols = cols;
+        Par.runCpu((ParChunk*)g, (i64)0, rows);
+        }
+
+    // gather's rows [r0, r1).
+    static void gatherRows(pointer dst, pointer src, u64 esz, i64 o, i64 y, i64 x, i64 cols, i64 r0, i64 r1)
+        {
+        if (x == (i64)1)
+            {
+            for (i64 i = r0; i < r1; i = i + (i64)1)
+                memcpy((pointer)((u8*)dst + (u64)(i * cols) * esz), (pointer)((u8*)src + (u64)(o + i * y) * esz), (u64)cols * esz);
+            return;
+            }
+        for (i64 jb = (i64)0; jb < cols; jb = jb + (i64)32)
+            {
+            i64 je = jb + (i64)32 < cols ? jb + (i64)32 : cols;
+            for (i64 ib = r0; ib < r1; ib = ib + (i64)32)
                 {
-                u64 at = (u64)(o + i * y + j * x) * esz;
-                u64 to = (u64)(i * cols + j) * esz;
+                i64 ie = ib + (i64)32 < r1 ? ib + (i64)32 : r1;
                 if (esz == (u64)8)
-                    *(u64*)((u8*)dst + to) = *(u64*)((u8*)src + at);
+                    for (i64 j = jb; j < je; j = j + (i64)1)
+                        {
+                        u64* s = (u64*)src + (o + j * x);
+                        u64* d = (u64*)dst + j;
+                        for (i64 i = ib; i < ie; i = i + (i64)1)
+                            d[i * cols] = s[i * y];
+                        }
                 else
-                    *(u32*)((u8*)dst + to) = *(u32*)((u8*)src + at);
+                    for (i64 j = jb; j < je; j = j + (i64)1)
+                        {
+                        u32* s = (u32*)src + (o + j * x);
+                        u32* d = (u32*)dst + j;
+                        for (i64 i = ib; i < ie; i = i + (i64)1)
+                            d[i * cols] = s[i * y];
+                        }
                 }
+            }
         }
 
     // C = A * B over the work items [lo, hi) of a grid v[0] wide: the
@@ -804,7 +850,7 @@ class ParGemm : ParChunk
             ta = ParGemm._alloc((u64)(rows * kk) * e);
             if (ta == (pointer)0)
                 return false;
-            ParGemm.gather(ta, a, e, v[3] + r0 * v[4], v[4], v[5], rows, kk);
+            ParGemm.gather(ta, a, e, v[3] + r0 * v[4], v[4], v[5], rows, kk, alone);
             pa = ta;
             lda = kk;
             }
@@ -820,7 +866,7 @@ class ParGemm : ParChunk
                     ParGemm._release(ta);
                 return false;
                 }
-            ParGemm.gather(tb, b, e, v[6], v[7], v[8], kk, w);
+            ParGemm.gather(tb, b, e, v[6], v[7], v[8], kk, w, alone);
             pb = tb;
             ldb = w;
             }
@@ -897,6 +943,43 @@ class ParGemm : ParChunk
         }
 #endif
     }
+
+#if PAR_MATMUL
+// ParGemm.gather's work items: rows of the copy.
+class ParGather : ParChunk
+    {
+    pointer _dst;
+    pointer _src;
+    u64 _esz;
+    i64 _o;
+    i64 _y;
+    i64 _x;
+    i64 _cols;
+
+    void run(void)
+        {
+        ParGemm.gatherRows(_dst, _src, _esz, _o, _y, _x, _cols, lo, hi);
+        }
+
+    ParChunk* copyChunk(void)
+        {
+        ParGather* g = new ParGather();
+        g._dst = _dst;
+        g._src = _src;
+        g._esz = _esz;
+        g._o = _o;
+        g._y = _y;
+        g._x = _x;
+        g._cols = _cols;
+        return (ParChunk*)g;
+        }
+
+    u8* parName(void)
+        {
+        return "matmul gather";
+        }
+    }
+#endif
 
 // ParGemm.skinny's work items: runs of outputs.
 class ParSkinny : ParChunk
