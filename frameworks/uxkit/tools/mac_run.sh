@@ -3,8 +3,8 @@
 #   ux_mac_run [-t seconds] [NAME=value ...] <binary> [args]
 #
 # runs a test program here, or, when UX_MAC_GUI_HOST names another Mac (build.env), on that Mac,
-# so its windows open on that Mac's screen and not on this one.  UX_MAC_GUI_HOST=local runs it here
-# for once (an empty value would not override build.env).
+# so its windows open on that Mac's screen and not on this one.  UX_MAC_GUI_HOST=local (or empty)
+# runs it here for once, overriding build.env.
 #
 # On another Mac the run waits until that Mac's 1-minute load average is under UX_MAC_MAX_LOAD (10), as
 # the hosts' rule is, checking every 30 s for up to UX_MAC_LOAD_WAIT seconds (3600), then fails;

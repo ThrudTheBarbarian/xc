@@ -22,10 +22,11 @@ if [ -n "$_xc_env_root" ] && [ -f "$_xc_env_root/build.env" ]; then
             *[!A-Za-z0-9_]*|[0-9]*|'') continue ;;
         esac
         [ -n "$_xc_value" ] || continue
-        eval "_xc_current=\${$_xc_name:-}"
-        if [ -z "$_xc_current" ]; then
+        # set in the environment at all (even to an empty value) counts as an override
+        eval "_xc_set=\${$_xc_name+x}"
+        if [ -z "${_xc_set:-}" ]; then
             export "$_xc_name=$_xc_value"
         fi
     done < "$_xc_env_root/build.env"
 fi
-unset _xc_env_root _xc_line _xc_name _xc_value _xc_current
+unset _xc_env_root _xc_line _xc_name _xc_value _xc_set
