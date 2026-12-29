@@ -10731,6 +10731,9 @@ Array* asmNeeds(String* text)
 // The IR after the optimiser, when --emit-ir-opt asked for it.
 void dumpOptIR(DriverOptions* d, IRModule* mod)
 {
+    // Every path calls this right after the optimiser: the front end's tree
+    // is read no more, the outliner's kernel printers included (#1989).
+    Frontend.releaseTree();
     if (!d.emitIROpt()) return;
     Stdio.error(mod.text());
 }

@@ -911,6 +911,19 @@ class FeOptions
         return out;
         }
 
+    // The program's tree, kept until the optimiser has run (#1989).
+    static Node* _tree;
+
+    // Take the program's tree apart: nothing reads it once the optimiser has
+    // run, not even the kernel printers its outliner calls, and what the
+    // analysis' tables still hold then keeps no subtree alive through code
+    // generation and assembly (#1989).
+    static void releaseTree(void)
+        {
+        Node.dismantle(_tree);
+        _tree = (Node*)0;
+        }
+
     static IRModule* lower(FeOptions* o)
         {
         o.setClassNames(false);
@@ -2464,9 +2477,10 @@ class FeOptions
                 Frontend.addPureMarker(mod, Frontend.ownIdxMarker(o.abiId(), (String*)ow.get(k)));
             }
 
-        // Nothing reads the tree after this: taken apart, so what the
-        // analysis' tables still hold keeps no subtree alive (#1989).
-        Node.dismantle(program);
+        // The tree is taken apart once the optimiser has run (releaseTree),
+        // not here: the lowering's kernel printers, which the optimiser calls
+        // for the blocks its outliner makes, still read it (#1989).
+        _tree = program;
         return mod;
         }
 
