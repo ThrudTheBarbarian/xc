@@ -1,4 +1,5 @@
-// web-client.xc — tests/ipc/web-node.sh's client, one case per run:
+// web-client.xc — the client tests/ipc/web-node.sh and web-browser.sh run,
+// one case per run:
 //
 //     web-client calls <name>              web-client older <name>
 //     web-client events <name>             web-client caller <name>
@@ -7,6 +8,12 @@
 //     web-client refused <name>            web-client otherreq <name>
 //     web-client shm <name>                web-client relay <name>
 //     web-client badframe <name>           web-client add <name>
+//     web-client none <name>               web-client gone <name>
+//     web-client idle <name>
+//
+// "none" connects requiring nothing of the worker; "gone" closes its
+// connection and asks a new one what the worker saw go; "idle" closes it
+// and waits 3.5 s for the worker to exit for exitWhenIdle.
 #import "Foundation.xc"
 #import "IPC.xc"
 #import "RunLoop.xc"
@@ -150,7 +157,11 @@ i32 main(void)
         }
     if (mode.equals(String.withCString("shm")))
         {
-        auto c = WebCalc.connect(name, nil);
+        // "any" as the fourth argument: connect requiring nothing of the
+        // worker (a worker on another origin, tests/ipc/web-browser.sh)
+        IPCRequirement* req = Process.argument((u32)3).equals(String.withCString("any"))
+                            ? IPCRequirement.none() : (IPCRequirement*)nil;
+        auto c = WebCalc.connect(name, req);
         u64 n = (u64)4 * (u64)1048576;
         SharedBuffer* b = SharedBuffer.withLength(n);
         u64 want = (u64)0;
@@ -191,6 +202,40 @@ i32 main(void)
         auto c = WebCalc.connect(name, nil);
         auto r = c.addWait((i32)3, (i32)4, (u32)0);
         Stdio.printf("add %ld (%s)\n", r.sum, msg(r.error));
+        return (i32)0;
+        }
+    if (mode.equals(String.withCString("none")))
+        {
+        auto c = WebCalc.connect(name, IPCRequirement.none());
+        auto r = c.addWait((i32)1, (i32)2, (u32)0);
+        Stdio.printf("none: add %ld (%s)\n", r.sum, msg(r.error));
+        return (i32)0;
+        }
+    if (mode.equals(String.withCString("gone")))
+        {
+        auto c = WebCalc.connect(name, nil);
+        auto r = c.addWait((i32)3, (i32)4, (u32)0);
+        Stdio.printf("add %ld (%s)\n", r.sum, msg(r.error));
+        IPC.connection(c).invalidate();
+        auto c2 = WebCalc.connect(name, nil);
+        auto g = c2.goneWait((u32)0);
+        u32 waited = (u32)0;
+        while (g.error == nil && g.n < (i32)1 && waited < (u32)10000)
+            {
+            Thread.sleepMs((u32)100);
+            waited = waited + (u32)100;
+            g = c2.goneWait((u32)0);
+            }
+        Stdio.printf("gone: the worker saw a client go: %s (%s)\n", g.n >= (i32)1 ? "yes" : "no, not within 10 s", msg(g.error));
+        return (i32)0;
+        }
+    if (mode.equals(String.withCString("idle")))
+        {
+        auto c = WebCalc.connect(name, nil);
+        auto r = c.addWait((i32)3, (i32)4, (u32)0);
+        Stdio.printf("add %ld (%s)\n", r.sum, msg(r.error));
+        IPC.connection(c).invalidate();
+        Thread.sleepMs((u32)3500);
         return (i32)0;
         }
     Stdio.printf("unknown case\n");

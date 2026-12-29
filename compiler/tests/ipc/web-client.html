@@ -1,0 +1,42 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>ipc web client</title></head><body><pre id="o"></pre>
+<script>
+// tests/ipc/web-browser.sh: a page that declares one worker service to the
+// page's broker (xcipc-page.js) and runs the client program (web-client.xc)
+// as the page's own program. Query: mode, extra, name, wk (worker|iframe),
+// wurl, warg, whash, restart (0: no), hook (exit).
+const q = new URLSearchParams(location.search);
+const put = (s) => { document.getElementById("o").textContent += s + "\n"; };
+globalThis.xccOut = (s) => put(s);
+globalThis.xccLog = (s) => put("LOG " + s);
+console.error = (...a) => put("ERR " + a.map(String).join(" "));
+window.addEventListener("error", (e) => put("ERR " + (e.message || e)));
+window.addEventListener("unhandledrejection", (e) => put("ERR " + ((e.reason && e.reason.stack) || e.reason)));
+globalThis.xccOnExit = (c) => setTimeout(() => put("EXIT " + c), 300);
+window.addEventListener("message", (e) => {
+  const d = e.data || {};
+  if (d.xccPageOut !== undefined) put(d.xccPageOut);
+  else if (d.xccPageLog !== undefined) put("LOG " + d.xccPageLog);
+  else if (d.xccPageExit !== undefined) put("FAREXIT " + d.xccPageExit);
+});
+</script>
+<script src="xcipc-page.js"></script>
+<script>
+const name = q.get("name") || "org.example.webtest";
+const warg = q.get("warg") || "";
+const wurl = q.get("wurl") || "worker.js.js";
+xccIpcHost.declare({ service: name, url: wurl, kind: q.get("wk") || "worker",
+                     worker: q.get("wworker") || "worker.js.js",
+                     argv: warg ? [name, warg] : [name],
+                     hash: q.get("whash") || null,
+                     restart: q.get("restart") !== "0" });
+if (q.get("hook") === "exit")
+  xccIpcHost.onExit = (svc, code) => put(code === 0 ? "worker exited when idle: yes" : "worker exited: " + code);
+const mode = q.get("mode") || "calls";
+const extra = q.get("extra") || "";
+const ipcArgv = [mode, name];
+if (extra) ipcArgv.push(extra);
+globalThis.xccConfig = { runLoop: "worker", ipc: "host", ipcScript: "client.js.js", ipcArgv: ipcArgv };
+</script>
+<script src="client.js.js"></script>
+</body></html>
