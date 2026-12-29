@@ -1,7 +1,7 @@
 client: start
 add: 5 (none)
 echo: hi! (none)
-empty: (nil) nothing to echo
+empty: (nil) (nothing to echo)
 notes: 9 (none)
 digest: 10 4 ro=1 (none)
 make: 3 7 ro=1 (none)
