@@ -1482,6 +1482,8 @@ class IPC
         {
         if (!d)
             return;
+        if (_ipc_peer == (ThreadLocal*)0)
+            _ipc_peer = new ThreadLocal();   // a plugin served without IPC.serve
         pointer before = _ipc_peer.get();
         _ipc_peer.set((pointer)who);
         d(impl, m, payload, r);
@@ -1509,3 +1511,5 @@ class IPC
 #elif _IPC_UNIX
 #import "IPCUnix.xc"
 #endif
+// The plugin's side of the in-process boundary (#1860, plugin-abi.md §4).
+#import "IPCPlugin.xc"

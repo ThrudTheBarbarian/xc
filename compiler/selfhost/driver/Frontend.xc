@@ -77,6 +77,10 @@ class FeOptions
     bool _closedWorld;
     bool _noParFuse;   // -fno-par-fuse: adjacent par blocks are never fused (#147)
     bool _noParChain;  // -fno-par-chain: adjacent par blocks are not run as a chain (#862)
+    // -fplugin-abi: a by-protocol plugin image (#1860): a unit's :ipc
+    // protocols get the boundary entry points and their manifest records.
+    // `xcc --bundle` passes it; nothing else does.
+    bool _pluginAbi;
     bool _pureProgram; // the driver links an executable of xc alone (#15: residency learned by default)
     bool _boundsReport; // -fbounds-check: the debug build (frames kept, a symbolised backtrace)
     bool _debugInfo;   // -g: source locations on the IR, for the line tables
@@ -639,6 +643,14 @@ class FeOptions
     void setNoParChain(bool b)
         {
         _noParChain = b;
+        }
+    bool pluginAbi(void)
+        {
+        return _pluginAbi;
+        }
+    void setPluginAbi(bool b)
+        {
+        _pluginAbi = b;
         }
     bool checkFreed(void)
         {
@@ -1208,6 +1220,7 @@ class FeOptions
         parser.setParDeviceDefault(o.parDeviceDefault());
         parser.setParNoFuse(o.noParFuse());
         parser.setParNoChain(o.noParChain());
+        parser.setPluginAbi(o.pluginAbi());
         // XC_PAR_AUTO_TRACE=1: a line on stderr for each loop --par-style=auto
         // looks at, what it decided and why. As the reference.
         String* trace = Platform.env(String.withCString("XC_PAR_AUTO_TRACE"));

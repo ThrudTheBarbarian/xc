@@ -200,5 +200,40 @@ if grep -qE '"abi": \{[^}]*\+rt"' "$L/spice/bundle.json"; then
     check "a host without libRuntime refuses it" "which this program does not link" "$L/hoststatic" "$L/spice" yes
 fi
 
+
+# By-protocol plugin images (#1860, plugin-abi.md §4, §5): a unit with :ipc
+# protocols gets the boundary entry points (xcplugin1_open/call/close/free)
+# and its manifest records them -- each protocol it provides, and each host
+# protocol it declares :requires, with its version, methods and hashes --
+# and its abi is protocol/1.
+"$XC" --bundle "$L/proto" --bundle-key "$L/key" --bundle-name proto -o "$L/proto.$EXT" tests/bundle/proto.xc > /dev/null \
+    || { echo "FAIL plugin build (protocol records)"; rc=1; }
+check "protocol abi recorded"  ': "protocol/1"}'  cat "$L/proto/bundle.json"
+check "protocol abi key"       '"abi": {'            cat "$L/proto/bundle.json"
+check "it provides Spice"      '"Spice": {"hashes": \["4def35861ba46f5c", "5a8f6e2d8fc2c206"\], "methods": \["render", "name"\], "version": "1.2"}' cat "$L/proto/bundle.json"
+check "it requires Fence"      '"Fence": {"hashes": \["0cd72ca4c5b3ed6d"\], "methods": \["emit"\], "version": "2.1"}' cat "$L/proto/bundle.json"
+plib=$(ls "$L"/proto/Exec/*/proto."$EXT" | head -1)
+syms=$(nm -g "$plib" 2>/dev/null | grep -cE ' T _?xcplugin1_(open|call|close|free)$')
+check "the boundary entry points are exported" "^4$" echo "$syms"
+
+# A by-protocol image may not drift from its declaration: Plugin.host(P)
+# for a protocol no `bundle requires P;` names is refused, and so is a class
+# conforming to a required protocol, a requires naming no :ipc protocol of
+# the unit, or two classes providing one protocol.
+sed '/^bundle requires Fence;$/d' tests/bundle/proto.xc > "$L/undeclared.xc"
+printf '\ni32 use(void) { Plugin.host(Fence.ipc()); return 0; }\n' >> "$L/undeclared.xc"
+check "host(undeclared) refused" "the bundle must declare the host protocol it requires" \
+    "$XC" --bundle "$L/badhost" --bundle-key "$L/key" --bundle-name badhost -o "$L/badhost.$EXT" "$L/undeclared.xc"
+cp tests/bundle/proto.xc "$L/reqconf.xc"
+printf '\nclass FenceImpl <Fence>\n    {\n    void emit(Data* bytes, block reply void(i32 used, Error* e)) { reply((i32)0, nil); }\n    }\n' >> "$L/reqconf.xc"
+check "conforming to a required protocol refused" "which this bundle requires" \
+    "$XC" --bundle "$L/badreq" --bundle-key "$L/key" --bundle-name badreq -o "$L/badreq.$EXT" "$L/reqconf.xc"
+sed 's/^bundle requires Fence;$/bundle requires Nonesuch;/' tests/bundle/proto.xc > "$L/nosuch.xc"
+check "requires an unknown protocol refused" "this unit declares no :ipc protocol Nonesuch" \
+    "$XC" --bundle "$L/badreq2" --bundle-key "$L/key" --bundle-name badreq2 -o "$L/badreq2.$EXT" "$L/nosuch.xc"
+{ cat tests/bundle/proto.xc; sed -n '/^class SpiceImpl/,$p' tests/bundle/proto.xc | sed 's/SpiceImpl/SpiceToo/'; } > "$L/twice.xc"
+check "two classes for one protocol refused" "both conform to Spice" \
+    "$XC" --bundle "$L/badtwo" --bundle-key "$L/key" --bundle-name badtwo -o "$L/badtwo.$EXT" "$L/twice.xc"
+
 [ $rc = 0 ] && echo "--- plugin: pass ---" || echo "--- plugin: FAIL ---"
 exit $rc

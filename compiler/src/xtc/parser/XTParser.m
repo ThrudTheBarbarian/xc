@@ -395,21 +395,41 @@ static inline BOOL XTIsPointerSigil(XTTokenType t)
     // expression is read (XTParser+Shapes.m).
     [self prescanOperatorShapes];
 
-    while (![self check:XTTokenEOF] && !_diagnostics.hasFatalError)
+    self.blkState[@"ipcDeclared"] = [NSMutableDictionary dictionary];
+    self.blkState[@"bundleRequires"] = [NSMutableDictionary dictionary];
+    BOOL pluginMore = NO;
+    for (;;)
         {
-        XTASTNode* decl = [self parseTopLevelDeclaration];
-        if (decl)
-            [decls addObject:decl];
-        // The program's globals so far, by name: a `par` body that uses one
-        // gets it on the GPU as a buffer (gpuGlobal, XTParser+Blocks.m).
-        if ([decl isKindOfClass:[XTVariableDeclNode class]] && ((XTVariableDeclNode*)decl).declaredType)
+        while (![self check:XTTokenEOF] && !_diagnostics.hasFatalError)
             {
-            NSMutableDictionary* tv = self.blkState[@"topVars"];
-            if (!tv)
-                self.blkState[@"topVars"] = tv = [NSMutableDictionary dictionary];
-            tv[((XTVariableDeclNode*)decl).varName] = ((XTVariableDeclNode*)decl).declaredType;
+            XTASTNode* decl = [self parseTopLevelDeclaration];
+            if (decl)
+                [decls addObject:decl];
+            // The program's globals so far, by name: a `par` body that uses one
+            // gets it on the GPU as a buffer (gpuGlobal, XTParser+Blocks.m).
+            if ([decl isKindOfClass:[XTVariableDeclNode class]] && ((XTVariableDeclNode*)decl).declaredType)
+                {
+                NSMutableDictionary* tv = self.blkState[@"topVars"];
+                if (!tv)
+                    self.blkState[@"topVars"] = tv = [NSMutableDictionary dictionary];
+                tv[((XTVariableDeclNode*)decl).varName] = ((XTVariableDeclNode*)decl).declaredType;
+                }
             }
+        // A by-protocol plugin image (#1860): the boundary entry points join
+        // the stream at its end, then the loop reads them.
+        if (!pluginMore && !_diagnostics.hasFatalError)
+            {
+            NSString* psrc = [self ipcPluginSourceFor:decls];
+            if (psrc)
+                {
+                [self appendSource:psrc file:@"<plugin>"];
+                pluginMore = YES;
+                continue;
+                }
+            }
+        break;
         }
+    [self ipcPluginHostCheck];
 
     // The tensor checks' errors (XTParser+Tensors.m), now the parse is done.
     [self tensorReportDeferred];
@@ -919,6 +939,26 @@ static inline BOOL XTIsPointerSigil(XTTokenType t)
         return [self parseClassDecl];
     if (cur.type == XTTokenProtocol)
         return [self parseProtocolDecl];
+    // `bundle requires P;` — the host protocol a by-protocol bundle requires
+    // (#1860, plugin-abi.md §5). Contextual, by shape, at the top level of
+    // the plugin's own source: `bundle requires NAME ;`.
+    if (cur.type == XTTokenIdentifier && [cur.value isEqualToString:@"bundle"]
+        && [self peekToken:1].type == XTTokenIdentifier && [[self peekToken:1].value isEqualToString:@"requires"]
+        && [self peekToken:2].type == XTTokenIdentifier && [self peekToken:3].type == XTTokenSemicolon)
+        {
+        XTToken* at = [self peekToken:1];
+        NSString* P = [self peekToken:2].value;
+        [self advance];
+        [self advance];
+        [self advance];
+        [self advance]; // ';'
+        NSMutableDictionary* br = self.blkState[@"bundleRequires"];
+        if (!br)
+            self.blkState[@"bundleRequires"] = br = [NSMutableDictionary dictionary];
+        if (!br[P])
+            br[P] = at.location;
+        return nil;
+        }
     // `use Klass;` — `use` is CONTEXTUAL (an identifier everywhere else, so
     // a parameter may be called use): the directive is exactly `use NAME ;`
     // at the top level of a file.
@@ -1829,6 +1869,7 @@ static inline BOOL XTIsPointerSigil(XTTokenType t)
                                       methods:ipcMethods]
                       file:@"<ipc>"];
         [self ipcRegister:nameTok.value methods:ipcMethods];
+        [self ipcDeclare:nameTok.value];
         }
     NSString* protoName = nameTok ? nameTok.value : @"<anonymous>";
     return [[XTProtocolDeclNode alloc] initWithName:protoName

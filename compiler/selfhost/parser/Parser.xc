@@ -1271,6 +1271,28 @@ class Parser
         return out;
     }
 
+    // The signature hash of one method of an :ipc protocol: its canonical
+    // text `name(types)->(replyTypes)` (with `!` when it has no reply block),
+    // hashed. The proxy, the manifest records and the hello all use it.
+    String* ipcMethodHash(Array* m)
+    {
+        String* canon = String.withString((String*)m.get((u32)0));
+        canon.appendByte((u8)'(');
+        Array* params = (Array*)m.get((u32)1);
+        for (u32 i = (u32)0; i < params.count(); i = i + (u32)1) {
+            if (i > (u32)0) canon.appendByte((u8)',');
+            canon.append((String*)((Array*)params.get(i)).get((u32)0));
+        }
+        canon.appendCString(")->(");
+        Array* reply = (Array*)m.get((u32)3);
+        for (u32 i = (u32)0; i < reply.count(); i = i + (u32)1) {
+            if (i > (u32)0) canon.appendByte((u8)',');
+            canon.append((String*)((Array*)reply.get(i)).get((u32)0));
+        }
+        canon.appendCString(((Number*)m.get((u32)2)).asU32() != (u32)0 ? ")" : ")!");
+        return Parser.ipcHash(canon);
+    }
+
     // The generated source for protocol P (ipc.md §3.3).
     String* ipcSource(String* P, String* major, String* minor, Array* methods)
     {
@@ -1393,21 +1415,7 @@ class Parser
                          pn, pn, major.cString(), minor.cString());
         for (u32 k = (u32)0; k < methods.count(); k = k + (u32)1) {
             Array* m = (Array*)methods.get(k);
-            String* canon = String.withString((String*)m.get((u32)0));
-            canon.appendByte((u8)'(');
-            Array* params = (Array*)m.get((u32)1);
-            for (u32 i = (u32)0; i < params.count(); i = i + (u32)1) {
-                if (i > (u32)0) canon.appendByte((u8)',');
-                canon.append((String*)((Array*)params.get(i)).get((u32)0));
-            }
-            canon.appendCString(")->(");
-            Array* reply = (Array*)m.get((u32)3);
-            for (u32 i = (u32)0; i < reply.count(); i = i + (u32)1) {
-                if (i > (u32)0) canon.appendByte((u8)',');
-                canon.append((String*)((Array*)reply.get(i)).get((u32)0));
-            }
-            canon.appendCString(((Number*)m.get((u32)2)).asU32() != (u32)0 ? ")" : ")!");
-            src.appendFormat("__i.method(\"%s\", \"%s\");\n", ((String*)m.get((u32)0)).cString(), Parser.ipcHash(canon).cString());
+            src.appendFormat("__i.method(\"%s\", \"%s\");\n", ((String*)m.get((u32)0)).cString(), ipcMethodHash(m).cString());
         }
         src.appendFormat("__i.makeProxy = &_XtIPC_%s_make;\n__i.dispatch = &_XtIPC_%s_dispatch;\nreturn __i;\n}\n", pn, pn);
         src.appendFormat("static _XtIPC_%s_Proxy* connect(String* __name, IPCRequirement* __worker) { return (_XtIPC_%s_Proxy*)IPC.connect(__name, _XtP_%s.ipc(), __worker); }\n", pn, pn, pn);
@@ -1442,6 +1450,183 @@ class Parser
         for (u32 k = (u32)0; k + (u32)1 < toks.count(); k = k + (u32)1) {
             _tokens.insert(at, toks.get(k));
             at = at + (u32)1;
+        }
+    }
+
+    // ── By-protocol plugin images (#1860, plugin-abi.md §4, §5) ─────────────
+    //
+    // `xcc --bundle` makes a by-protocol image of a unit with :ipc protocols
+    // (the front-end option setPluginAbi). A protocol with a conforming class
+    // is provided by the image; a host protocol the bundle calls is named by
+    // a `bundle requires P;` directive of the plugin's own source -- never
+    // inferred from call sites, and not marked on the protocol declaration,
+    // which the host compiles too, there meaning provides. The manifest
+    // records each with its version and method hashes (ipcSeen), and the
+    // image exports the boundary entry points. A unit that is not a bundle
+    // image is unchanged. Mirrored in the reference's XTParser+IPC.m.
+
+    // The :ipc protocols the unit declared: name -> record Map
+    // { "version": "M.m", "methods": [names], "hashes": [...] }.
+    Map* _ipcDeclared;
+
+    // The protocols a `bundle requires P;` directive names: name -> the
+    // `requires` Token of its first directive (for the diagnostic).
+    Map* _bundleReq;
+
+    void ipcDeclare(String* P, String* major, String* minor, Array* methods)
+    {
+        if (_ipcDeclared == (Map*)0) _ipcDeclared = new Map();
+        Map* rec = new Map();
+        String* vs = String.withString(major);
+        vs.appendByte((u8)'.');
+        vs.append(minor);
+        rec.set((Hashable*)String.withCString("version"), (Object*)vs);
+        Array* names = new Array();
+        Array* hashes = new Array();
+        for (u32 k = (u32)0; k < methods.count(); k = k + (u32)1) {
+            Array* m = (Array*)methods.get(k);
+            names.add((Object*)m.get((u32)0));
+            hashes.add((Object*)ipcMethodHash(m));
+        }
+        rec.set((Hashable*)String.withCString("methods"), (Object*)names);
+        rec.set((Hashable*)String.withCString("hashes"), (Object*)hashes);
+        _ipcDeclared.set((Hashable*)P, (Object*)rec);
+    }
+
+    // `bundle requires P;` — the plugin's own declaration of a host protocol
+    // its code calls. Contextual (not a keyword): the four tokens by shape at
+    // the top level of the unit, as `use NAME;`.
+    Node* parseBundleRequires(void)
+    {
+        advance();                                  // `bundle`
+        Token* at = advance();                      // `requires`
+        Token* name = expect((u16)tokIdentifier);
+        expect((u16)tokSemicolon);
+        if (name != 0) {
+            if (_bundleReq == (Map*)0) _bundleReq = new Map();
+            if (_bundleReq.get((Hashable*)name.value()) == (Object*)0)
+                _bundleReq.set((Hashable*)name.value(), (Object*)at);
+        }
+        return (Node*)0;
+    }
+
+    // What the last parse's :ipc protocols provide and require, for `xcc
+    // --bundle`'s manifest: name -> [record Map, "provides" | "requires"].
+    // Null unless the parse made a by-protocol image with at least one of
+    // either (provides: a class of the unit conforms; requires: a `bundle
+    // requires P;` directive names it).
+    static Map* _ipcSeen;
+    static Map* ipcSeen(void) { return _ipcSeen; }
+
+    // The classes conforming to the unit's :ipc protocols, the manifest
+    // records, and the source of the boundary entry points (xcplugin1_open,
+    // _call, _close, _free) that call IPCPluginSide. Appended to the stream
+    // for the main parse to read; false when the unit is not a by-protocol
+    // image or has no :ipc protocol to record.
+    bool pluginBoundary(Node* program)
+    {
+        // Each `bundle requires P;` names an :ipc protocol this unit declares.
+        if (_bundleReq != (Map*)0) {
+            Array* rk = _bundleReq.allKeys();
+            rk.sort();
+            for (u32 i = (u32)0; i < rk.count(); i = i + (u32)1) {
+                String* P = (String*)rk.get(i);
+                if (_ipcDeclared == (Map*)0 || _ipcDeclared.get((Hashable*)P) == (Object*)0)
+                    _errorAtTok(String.withFormat("bundle requires %s: this unit declares no :ipc protocol %s",
+                                                  P.cString(), P.cString()), (Token*)_bundleReq.get((Hashable*)P));
+            }
+        }
+        if (!_pluginAbi || _ipcDeclared == (Map*)0 || _ipcDeclared.count() == (u32)0)
+            return false;
+        Map* records = new Map();
+        String* routes = new String();
+        String* makes = new String();
+        Array* ks = _ipcDeclared.allKeys();
+        ks.sort();                                   // the routes' order: a function of the names alone
+        for (u32 i = (u32)0; i < ks.count(); i = i + (u32)1) {
+            String* P = (String*)ks.get(i);
+            Map* rec = (Map*)_ipcDeclared.get((Hashable*)P);
+            bool req = _bundleReq != (Map*)0 && _bundleReq.get((Hashable*)P) != (Object*)0;
+            String* conformer = (String*)0;
+            for (u32 d = (u32)0; d < program.kidCount(); d = d + (u32)1) {
+                Node* c = program.kid(d);
+                if (c.kind() != (u16)nkClassDecl || c.extra() == (String*)0 || !Parser.listHas(c.extra(), P)) continue;
+                // The generated proxy conforms to the protocol too; it is not
+                // a provider of it.
+                if (c.name().hasPrefix(String.withCString("_XtIPC_"))) continue;
+                if (req) {
+                    _errorAt(String.withFormat("class %s conforms to %s, which this bundle requires: a required protocol is the host's",
+                                               c.name().cString(), P.cString()), c);
+                    break;
+                }
+                if (conformer != (String*)0) {
+                    _errorAt(String.withFormat("classes %s and %s both conform to %s: a bundle provides %s from one class",
+                                               conformer.cString(), c.name().cString(), P.cString(), P.cString()), c);
+                    continue;
+                }
+                conformer = c.name();
+            }
+            Array* out = new Array();
+            out.add((Object*)rec);
+            if (req) {
+                out.add((Object*)String.withCString("requires"));
+                records.set((Hashable*)P, (Object*)out);
+            } else if (conformer != (String*)0) {
+                out.add((Object*)String.withCString("provides"));
+                records.set((Hashable*)P, (Object*)out);
+                routes.appendFormat("if (__n.equals(String.withCString(\"%s\"))) return _XtP_%s.ipc();\n", P.cString(), P.cString());
+                makes.appendFormat("if (__n.equals(String.withCString(\"%s\"))) return (Object*)new %s();\n", P.cString(), conformer.cString());
+            }
+        }
+        if (records.count() == (u32)0)
+            return false;
+        _ipcSeen = records;
+        String* src = new String();
+        src.appendCString("IPCInterface* _XtPlugin_iface(String* __n)\n{\n");
+        src.append(routes);
+        src.appendCString("return (IPCInterface*)0;\n}\n");
+        src.appendCString("Object* _XtPlugin_make(String* __n)\n{\n");
+        src.append(makes);
+        src.appendCString("return (Object*)0;\n}\n");
+        src.appendCString("extern pointer xcplugin1_open(u8* __hello, u32 __n, xcplugin1_host_t* __host, u8** __helloOut, u32* __helloOutN)\n{\n"
+                          "return IPCPluginSide.open(__hello, __n, __host, __helloOut, __helloOutN, &_XtPlugin_iface, &_XtPlugin_make);\n}\n");
+        src.appendCString("extern void xcplugin1_call(pointer __h, u8* __msg, u32 __n, xcplugin1_region_t* __regions, u32 __nregions, u64 __callId)\n{\n"
+                          "IPCPluginSide.call(__h, __msg, __n, __regions, __nregions, __callId);\n}\n");
+        src.appendCString("extern void xcplugin1_close(pointer __h)\n{\nIPCPluginSide.close(__h);\n}\n");
+        src.appendCString("extern void xcplugin1_free(pointer __p)\n{\nIPCPluginSide.freeBytes(__p);\n}\n");
+        appendSource(src, "<plugin>");
+        return true;
+    }
+
+    // In a bundle image (plugin-abi.md §1): Plugin.host(P.ipc()) for a P no
+    // `bundle requires P;` of the unit names is refused here, so what the
+    // code calls from the host and what the signed manifest records cannot
+    // drift.
+    void pluginHostCheck(void)
+    {
+        if (!_pluginAbi) return;
+        u32 n = _tokens.count();
+        for (u32 i = (u32)0; i + (u32)9 < n; i = i + (u32)1) {
+            Token* t0 = (Token*)_tokens.get(i);
+            if (t0.type() != (u16)tokIdentifier || !t0.value().equals(String.withCString("Plugin"))) continue;
+            if (((Token*)_tokens.get(i + (u32)1)).type() != (u16)tokDot) continue;
+            Token* h = (Token*)_tokens.get(i + (u32)2);
+            if (h.type() != (u16)tokIdentifier || !h.value().equals(String.withCString("host"))) continue;
+            if (((Token*)_tokens.get(i + (u32)3)).type() != (u16)tokLParen) continue;
+            Token* p = (Token*)_tokens.get(i + (u32)4);
+            if (p.type() != (u16)tokIdentifier) continue;
+            if (((Token*)_tokens.get(i + (u32)5)).type() != (u16)tokDot) continue;
+            Token* ip = (Token*)_tokens.get(i + (u32)6);
+            if (ip.type() != (u16)tokIdentifier || !ip.value().equals(String.withCString("ipc"))) continue;
+            if (((Token*)_tokens.get(i + (u32)7)).type() != (u16)tokLParen) continue;
+            if (((Token*)_tokens.get(i + (u32)8)).type() != (u16)tokRParen) continue;
+            // `P.ipc()` is rewritten to the protocol's companion `_XtP_P`.
+            String* pn = p.value();
+            if (pn.hasPrefix(String.withCString("_XtP_")))
+                pn = pn.substringFromByte((u32)5);
+            if (_bundleReq == (Map*)0 || _bundleReq.get((Hashable*)pn) == (Object*)0)
+                _errorAtTok(String.withFormat("Plugin.host(%s): the bundle must declare the host protocol it requires, as 'bundle requires %s;'",
+                                              pn.cString(), pn.cString()), h);
         }
     }
 
@@ -2345,6 +2530,11 @@ class Parser
     void setParDeviceDefault(u32 d) { _parDeviceDefault = d; }
     void setParNoFuse(bool b) { _parNoFuse = b; }
     void setParNoChain(bool b) { _parNoChain = b; }
+    // A by-protocol plugin image (#1860, plugin-abi.md §4): `xcc --bundle`
+    // passes it; the unit's :ipc protocols get the boundary entry points, and
+    // its manifest records.
+    bool _pluginAbi;
+    void setPluginAbi(bool b) { _pluginAbi = b; }
     void setLibraryFiles(Set* files) { _libFiles = files; }
 
     void _error(String* msg)
@@ -2589,20 +2779,36 @@ class Parser
         // any expression is read ("Operators a class defines").
         prescanOperatorShapes();
         Node* program = mk((u16)nkProgram);
-        while (!check((u16)tokEOF) && !_fatal) {
-            u32 before = _pos;
-            Node* decl = parseTopLevel();
-            if (decl != 0) program.add(decl);
-            // The program's globals so far, by name: a `par` body that uses
-            // one gets it on the GPU as a buffer (gpuGlobal, parDesugar).
-            if (decl != 0 && decl.kind() == (u16)nkVariableDecl && decl.op() != 0 && decl.name() != 0) {
-                if (_parTopVars == (Map*)0) _parTopVars = new Map();
-                _parTopVars.set((Hashable*)decl.name(), (Object*)decl.op());
+        _ipcDeclared = new Map();
+        _bundleReq = new Map();
+        // _ipcSeen is not cleared here: the driver parses synthesised text
+        // after the unit (Frontend), and the last unit's records stand until
+        // another unit with :ipc protocols replaces them, as _protocolsSeen.
+        bool pluginMore = false;
+        while (true) {
+            while (!check((u16)tokEOF) && !_fatal) {
+                u32 before = _pos;
+                Node* decl = parseTopLevel();
+                if (decl != 0) program.add(decl);
+                // The program's globals so far, by name: a `par` body that uses
+                // one gets it on the GPU as a buffer (gpuGlobal, parDesugar).
+                if (decl != 0 && decl.kind() == (u16)nkVariableDecl && decl.op() != 0 && decl.name() != 0) {
+                    if (_parTopVars == (Map*)0) _parTopVars = new Map();
+                    _parTopVars.set((Hashable*)decl.name(), (Object*)decl.op());
+                }
+                // Never spin: if a production consumed nothing, step over the
+                // token so a malformed file still terminates.
+                if (_pos == before) advance();
             }
-            // Never spin: if a production consumed nothing, step over the
-            // token so a malformed file still terminates.
-            if (_pos == before) advance();
+            // A by-protocol plugin image (#1860): the boundary entry points
+            // join the stream at its end, then the loop reads them.
+            if (!pluginMore && !_fatal && pluginBoundary(program)) {
+                pluginMore = true;
+                continue;
+            }
+            break;
         }
+        pluginHostCheck();
         // The tensor checks' errors, now the parse is done.
         tensorReportDeferred();
         blkAppendSynthesised(program);               // task #26
@@ -6456,6 +6662,13 @@ class Parser
             _currentPackage = Parser._same(ns, "__none") ? (String*)0 : ns;
             return (Node*)0;
         }
+        // `bundle requires P;` — the host protocol a by-protocol bundle
+        // requires (#1860, plugin-abi.md §5). Contextual, by shape, at the
+        // top level of the plugin's own source: `bundle requires NAME ;`.
+        if (check((u16)tokIdentifier) && Parser._same(cur().value(), "bundle")
+            && checkAt((u32)1, (u16)tokIdentifier) && Parser._same(peek((u32)1).value(), "requires")
+            && checkAt((u32)2, (u16)tokIdentifier) && checkAt((u32)3, (u16)tokSemicolon))
+            return parseBundleRequires();
         // `use Klass;` — `use` is CONTEXTUAL (an identifier everywhere else,
         // so a parameter may be called use): the directive is exactly
         // `use NAME ;` at the top level of a file. As the reference.
@@ -7189,6 +7402,7 @@ class Parser
             Array* v = (Array*)_pVersion.get((Hashable*)nameTok.value());
             appendSource(ipcSource(nameTok.value(), (String*)v.get((u32)0), (String*)v.get((u32)1), ipcMethods), "<ipc>");
             ipcRegister(nameTok.value(), ipcMethods);
+            ipcDeclare(nameTok.value(), (String*)v.get((u32)0), (String*)v.get((u32)1), ipcMethods);
         }
         if (declTok != 0) n.setPos(declTok.fileId(), declTok.line(), declTok.col());
         return n;

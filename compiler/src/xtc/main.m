@@ -6063,6 +6063,9 @@ static int dispatchIRPipeline(const char *argv0, XTCommandLineOptions *opts) {
     if (opts.parCpuOnly)              [feArgs addObject:@"--par-devices=cpu"];
     if (opts.noParFuse)               [feArgs addObject:@"-fno-par-fuse"];
     if (opts.noParChain)              [feArgs addObject:@"-fno-par-chain"];
+    // A by-protocol plugin image (#1860): the parse writes the boundary
+    // entry points, which runs in the front-end process.
+    if (opts.pluginAbi)               [feArgs addObject:@"-fplugin-abi"];
     // The style, spelled out: the front end's own default is auto.
     if (!opts.parAuto)                [feArgs addObject:@"--par-style=cpu"];
     else if (opts.parDeviceDefault == 1) [feArgs addObject:@"--par-style=threads"];

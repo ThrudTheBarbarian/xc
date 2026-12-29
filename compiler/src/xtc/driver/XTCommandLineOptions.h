@@ -290,6 +290,13 @@ NS_ASSUME_NONNULL_BEGIN
 |* starts (#862).
 \****************************************************************************/
 @property(nonatomic, readonly) BOOL noParChain;
+/****************************************************************************\
+|* `-fplugin-abi`: build a by-protocol plugin image (plugin-abi.md §4,
+|* #1860): a unit with :ipc protocols gets the boundary entry points
+|* (xcplugin1_open/call/close/free) and their routes. `xcc --bundle` passes
+|* it; a program compiled without it is unchanged.
+\****************************************************************************/
+@property(nonatomic, readonly) BOOL pluginAbi;
 // --par-style=auto — an outermost `for (T i in a..b)` loop in plain code becomes a
 // `par` block when its shape allows; one par-check cannot prove independent,
 // or a GPU cannot run, is demoted to a serial run (warning par-auto).

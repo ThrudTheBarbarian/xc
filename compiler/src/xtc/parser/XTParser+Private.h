@@ -297,6 +297,9 @@ NSString* _Nullable parMinMaxKey(XTASTNode* _Nullable node);
 - (NSString*)ipcSourceFor:(NSString*)P major:(NSString*)major minor:(NSString*)minor methods:(NSArray*)methods;
 - (void)appendSource:(NSString*)src file:(NSString*)file;
 - (void)ipcRegister:(NSString*)P methods:(NSArray*)methods;
+- (void)ipcDeclare:(NSString*)P;
+- (nullable NSString*)ipcPluginSourceFor:(NSArray<XTASTNode*>*)decls;
+- (void)ipcPluginHostCheck;
 @end
 
 @interface XTParser (Callbacks)

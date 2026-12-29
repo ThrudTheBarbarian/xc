@@ -449,6 +449,145 @@
             [self.typeTable registerType:[[XTType alloc] initWithKind:XTTypeKindClass displayName:n] forName:n];
     }
 
+// ── By-protocol plugin images (#1860, plugin-abi.md §4, §5) ─────────────────
+//
+// `-fplugin-abi` (which `xcc --bundle` passes) makes a by-protocol image of a
+// unit with :ipc protocols: a protocol with a conforming class is provided by
+// the image, a host protocol the bundle calls is named by a `bundle requires
+// P;` directive of the plugin's own source, and the image exports the
+// boundary entry points (xcplugin1_open/call/close/free) that call
+// IPCPluginSide. A unit that is not a bundle image is unchanged. Mirrored in
+// the port's Parser.xc (ipcDeclare, parseBundleRequires, pluginBoundary,
+// pluginHostCheck), text for text.
+
+- (void)ipcDeclare:(NSString*)P
+    {
+    NSMutableDictionary* d = self.blkState[@"ipcDeclared"];
+    if (!d)
+        self.blkState[@"ipcDeclared"] = d = [NSMutableDictionary dictionary];
+    d[P] = @YES;
+    }
+
+// The classes conforming to the unit's :ipc protocols, and the source of the
+// boundary entry points; nil when the unit is not a by-protocol image or has
+// no :ipc protocol to record.
+- (nullable NSString*)ipcPluginSourceFor:(NSArray<XTASTNode*>*)decls
+    {
+    NSDictionary* declared = self.blkState[@"ipcDeclared"];
+    NSDictionary* reqd = self.blkState[@"bundleRequires"];
+    // Each `bundle requires P;` names an :ipc protocol this unit declares.
+    NSMutableArray<NSString*>* rnames = [[reqd allKeys] mutableCopy];
+    [rnames sortUsingSelector:@selector(compare:)];
+    for (NSString* P in rnames)
+        if (!declared[P])
+            [self.diagnostics emitError:[NSString stringWithFormat:@"bundle requires %@: this unit declares no :ipc protocol %@", P, P]
+                                     at:reqd[P]];
+    if (!self.pluginAbi || declared.count == 0)
+        return nil;
+    NSMutableArray<NSString*>* names = [[declared allKeys] mutableCopy];
+    [names sortUsingSelector:@selector(compare:)];
+    NSMutableString* routes = [NSMutableString string];
+    NSMutableString* makes = [NSMutableString string];
+    BOOL any = NO;
+    for (NSString* P in names)
+        {
+        BOOL req = reqd[P] != nil;
+        NSString* conformer = nil;
+        for (XTASTNode* d in decls)
+            {
+            if (![d isKindOfClass:[XTClassDeclNode class]])
+                continue;
+            XTClassDeclNode* c = (XTClassDeclNode*)d;
+            // The generated proxy conforms to the protocol too; it is not a
+            // provider of it.
+            if (![c.protocolNames containsObject:P] || [c.className hasPrefix:@"_XtIPC_"])
+                continue;
+            if (req)
+                {
+                [self.diagnostics emitError:[NSString stringWithFormat:@"class %@ conforms to %@, which this bundle requires: a required protocol is the host's",
+                                                                       c.className, P]
+                                         at:c.location];
+                break;
+                }
+            if (conformer)
+                {
+                [self.diagnostics emitError:[NSString stringWithFormat:@"classes %@ and %@ both conform to %@: a bundle provides %@ from one class",
+                                                                       conformer, c.className, P, P]
+                                         at:c.location];
+                continue;
+                }
+            conformer = c.className;
+            }
+        if (req)
+            any = YES;
+        else if (conformer)
+            {
+            any = YES;
+            [routes appendFormat:@"if (__n.equals(String.withCString(\"%@\"))) return _XtP_%@.ipc();\n", P, P];
+            [makes appendFormat:@"if (__n.equals(String.withCString(\"%@\"))) return (Object*)new %@();\n", P, conformer];
+            }
+        }
+    if (!any)
+        return nil;
+    NSMutableString* src = [NSMutableString string];
+    [src appendString:@"IPCInterface* _XtPlugin_iface(String* __n)\n{\n"];
+    [src appendString:routes];
+    [src appendString:@"return (IPCInterface*)0;\n}\n"];
+    [src appendString:@"Object* _XtPlugin_make(String* __n)\n{\n"];
+    [src appendString:makes];
+    [src appendString:@"return (Object*)0;\n}\n"];
+    [src appendString:@"extern pointer xcplugin1_open(u8* __hello, u32 __n, xcplugin1_host_t* __host, u8** __helloOut, u32* __helloOutN)\n{\n"
+                      "return IPCPluginSide.open(__hello, __n, __host, __helloOut, __helloOutN, &_XtPlugin_iface, &_XtPlugin_make);\n}\n"];
+    [src appendString:@"extern void xcplugin1_call(pointer __h, u8* __msg, u32 __n, xcplugin1_region_t* __regions, u32 __nregions, u64 __callId)\n{\n"
+                      "IPCPluginSide.call(__h, __msg, __n, __regions, __nregions, __callId);\n}\n"];
+    [src appendString:@"extern void xcplugin1_close(pointer __h)\n{\nIPCPluginSide.close(__h);\n}\n"];
+    [src appendString:@"extern void xcplugin1_free(pointer __p)\n{\nIPCPluginSide.freeBytes(__p);\n}\n"];
+    return src;
+    }
+
+// In a bundle image (plugin-abi.md §1): Plugin.host(P.ipc()) for a P no
+// `bundle requires P;` of the unit names is refused here, so what the code
+// calls from the host and what the signed manifest records cannot drift.
+- (void)ipcPluginHostCheck
+    {
+    if (!self.pluginAbi)
+        return;
+    NSArray<XTToken*>* toks = self.tokens;
+    NSDictionary* reqd = self.blkState[@"bundleRequires"];
+    for (NSUInteger i = 0; i + 9 < toks.count; i++)
+        {
+        if (toks[i].type != XTTokenIdentifier || ![toks[i].value isEqualToString:@"Plugin"])
+            continue;
+        if (toks[i + 1].type != XTTokenDot)
+            continue;
+        XTToken* h = toks[i + 2];
+        if (h.type != XTTokenIdentifier || ![h.value isEqualToString:@"host"])
+            continue;
+        if (toks[i + 3].type != XTTokenLParen)
+            continue;
+        XTToken* p = toks[i + 4];
+        if (p.type != XTTokenIdentifier)
+            continue;
+        if (toks[i + 5].type != XTTokenDot)
+            continue;
+        XTToken* ip = toks[i + 6];
+        if (ip.type != XTTokenIdentifier || ![ip.value isEqualToString:@"ipc"])
+            continue;
+        if (toks[i + 7].type != XTTokenLParen)
+            continue;
+        if (toks[i + 8].type != XTTokenRParen)
+            continue;
+        // `P.ipc()` is rewritten to the protocol's companion `_XtP_P`.
+        NSString* pn = p.value;
+        if ([pn hasPrefix:@"_XtP_"])
+            pn = [pn substringFromIndex:5];
+        if (reqd[pn] == nil)
+            [self.diagnostics emitError:[NSString stringWithFormat:@"Plugin.host(%@): the bundle must declare the host protocol it requires, as 'bundle requires %@;'",
+                                                                   pn, pn]
+                                     at:h.location];
+        }
+    }
+
 // Lex `src` and put its tokens before the end of the stream, where the main
 // parse reaches them as ordinary declarations.
 - (void)appendSource:(NSString*)src file:(NSString*)file

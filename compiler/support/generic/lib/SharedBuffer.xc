@@ -285,6 +285,47 @@ class SharedBuffer <SecureCodable>
         return r;
         }
 
+    // A region another image handed over as its own (the plugin boundary of
+    // plugin-abi.md §4): this image's now, read-only, as _moved leaves it.
+    // Null when it is not a region (one with base null and a size, or a
+    // length past its size: unmapped).
+    static SharedBuffer* _fromRegion(u8* base, u64 size, u64 length)
+        {
+        if (length > size || (base == (u8*)0 && size != (u64)0))
+            {
+            if (base != (u8*)0)
+                SharedBuffer._unmap(base, size);
+            return (SharedBuffer*)0;
+            }
+        SharedBuffer* r = new SharedBuffer();
+        r._bytes = base;
+        r._size = size;
+        r._length = length;
+        r._readOnly = true;
+        if (base != (u8*)0)
+            SharedBuffer._protectRead(base, size);
+        return r;
+        }
+
+    // The region handed to another image (the plugin boundary): the pages
+    // with their size and length, and this buffer is empty after -- the
+    // receiver owns them and protects them read-only (_fromRegion).
+    u8* _takeRegion(u64* size, u64* length)
+        {
+        u8* p = _bytes;
+        *size = _size;
+        *length = _length;
+        _bytes = (u8*)0;
+        _size = (u64)0;
+        _length = (u64)0;
+#if _SHB_MEMFD
+        if (_fd1 > (i32)0)
+            close(_fd1 - (i32)1);
+        _fd1 = (i32)0;
+#endif
+        return p;
+        }
+
     // Sent: the region now belongs to the message.
     void _empty(void)
         {

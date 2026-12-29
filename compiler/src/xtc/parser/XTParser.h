@@ -52,6 +52,11 @@ NS_ASSUME_NONNULL_BEGIN
 // calls BETWEEN modules (an export of the provider, an import of everyone
 // else) and may pass only numbers, or a buffer and its length.
 @property(nonatomic) BOOL webModules;
+// A by-protocol plugin image (#1860, plugin-abi.md §4): `-fplugin-abi`,
+// passed by `xcc --bundle`. A unit's :ipc protocols then get the boundary
+// entry points (xcplugin1_open/call/close/free) and their routes. Mirrored in
+// the port.
+@property(nonatomic) BOOL pluginAbi;
 // The unit's default goal for loops and par blocks without a :goal(…) of
 // their own: 0 the built-in (loops accuracy, par blocks speed), 1 speed, 2
 // accuracy — from #goal, else -fgoal=. Under an explicit speed, --par-style=auto

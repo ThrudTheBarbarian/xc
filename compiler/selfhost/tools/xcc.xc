@@ -8838,10 +8838,15 @@ void makeBundle(DriverOptions* d)
     // build in Exec/, unless the plugin links an xc library, which only a
     // build that shares libRuntime can (it is then the one, in Exec/, as before).
     String* code = out;
-    String* abi = bundleAbiOf(d);
+    // A by-protocol plugin image (#1860, plugin-abi.md §2, §5): a unit with
+    // :ipc protocols provided or required says so in its manifest, and its
+    // abi is protocol/1 (the loader routes on it).
+    Map* ipc = Parser.ipcSeen();
+    bool byProtocol = ipc != (Map*)0 && ipc.count() > (u32)0;
+    String* abi = byProtocol ? String.withCString("protocol/1") : bundleAbiOf(d);
     String* sharedFile = (String*)0;
     String* sharedState = (String*)0;
-    if (Frontend.sharesStdState(d.targetRow()) && d.fe().runtimeLibFile() != (String*)0 && !bundleLinksXcLibrary(d)) {
+    if (!byProtocol && Frontend.sharesStdState(d.targetRow()) && d.fe().runtimeLibFile() != (String*)0 && !bundleLinksXcLibrary(d)) {
         String* plain = bundlePlainCopy(d, out);
         if (plain == (String*)0)
             return;
@@ -8875,6 +8880,19 @@ void makeBundle(DriverOptions* d)
         for (u32 i = (u32)0; i < ks.count(); i = i + (u32)1) {
             String* k = (String*)ks.get(i);
             Array* v = (Array*)seen.get((Hashable*)k);
+            if (((String*)v.get((u32)1)).equals(String.withCString("provides")))
+                provides.set((Hashable*)k, v.get((u32)0));
+            else
+                requires.set((Hashable*)k, v.get((u32)0));
+        }
+    }
+    // The :ipc protocols (#1860, plugin-abi.md §5): each with its version,
+    // method names and signature hashes -- the hello record.
+    if (ipc != (Map*)0) {
+        Array* ik = ipc.allKeys();
+        for (u32 i = (u32)0; i < ik.count(); i = i + (u32)1) {
+            String* k = (String*)ik.get(i);
+            Array* v = (Array*)ipc.get((Hashable*)k);
             if (((String*)v.get((u32)1)).equals(String.withCString("provides")))
                 provides.set((Hashable*)k, v.get((u32)0));
             else
@@ -11422,6 +11440,7 @@ enum DriverOptionId = {
     doptNoSign,
     doptBundlePlain,
     doptBundlePlainBuild,
+    doptPluginAbi,
     doptSignBundle,
     doptBundleLib,
     doptRotateFrom,
@@ -11568,6 +11587,7 @@ Array* driverOptions(void)
     driverOption((u32)doptNoSign, (u32)doptkExact, "--no-sign", (u32)0);
     driverOption((u32)doptBundlePlain, (u32)doptkExact, "--bundle-plain", (u32)0);
     driverOption((u32)doptBundlePlainBuild, (u32)doptkExact, "--bundle-plain-build", (u32)0);
+    driverOption((u32)doptPluginAbi, (u32)doptkExact, "-fplugin-abi", (u32)0);
     driverOption((u32)doptSignBundle, (u32)doptkExactValue, "--sign-bundle", (u32)0);
     driverOption((u32)doptBundleLib, (u32)doptkExactValue, "--bundle-lib", (u32)0);
     driverOption((u32)doptRotateFrom, (u32)doptkExactValue, "--rotate-from", (u32)0);
@@ -11947,6 +11967,9 @@ u32 applyOption(DriverOptions* d, u32 id, String* a, u32 i, u32 argc)
         // binding to the copy its host binds to (#1696).
         o.setEmitLib(true);
         o.setBundle(!d._bundlePlain && !d._bundlePlainBuild);
+        // A by-protocol plugin image (#1860, plugin-abi.md §4): its :ipc
+        // protocols get the boundary entry points and manifest records.
+        o.setPluginAbi(true);
         return (u32)2;
     }
     // --property k=v / --setting k=v: the bundle's developer properties.
@@ -11997,12 +12020,15 @@ u32 applyOption(DriverOptions* d, u32 id, String* a, u32 i, u32 argc)
     if (id == (u32)doptNoSign) {
         d._noSign = true; return (u32)1;
     }
+    if (id == (u32)doptPluginAbi) {
+        o.setPluginAbi(true); return (u32)1;
+    }
     if (id == (u32)doptBundlePlain) {
-        d._bundlePlain = true; o.setBundle(false); o.setPrivateStd(true); return (u32)1;
+        d._bundlePlain = true; o.setBundle(false); o.setPluginAbi(true); o.setPrivateStd(true); return (u32)1;
     }
     // makeBundle's second build: the plugin again, with its own copies.
     if (id == (u32)doptBundlePlainBuild) {
-        d._bundlePlainBuild = true; o.setBundle(false); o.setPrivateStd(true); return (u32)1;
+        d._bundlePlainBuild = true; o.setBundle(false); o.setPluginAbi(true); o.setPrivateStd(true); return (u32)1;
     }
     if (id == (u32)doptSignBundle) {
         d._signBundle = Process.argument(i + (u32)1); return (u32)2;

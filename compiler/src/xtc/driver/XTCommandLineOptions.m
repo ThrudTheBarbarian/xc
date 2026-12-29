@@ -95,6 +95,7 @@
 @property(nonatomic, readwrite) BOOL parCpuOnly;
 @property(nonatomic, readwrite) BOOL noParFuse;
 @property(nonatomic, readwrite) BOOL noParChain;
+@property(nonatomic, readwrite) BOOL pluginAbi;
 @property(nonatomic, readwrite) BOOL parAuto;
 @property(nonatomic, readwrite) NSInteger parDeviceDefault;
 @property(nonatomic, readwrite) NSUInteger goalDefault;
@@ -1402,6 +1403,10 @@ static NSString* sExecutablePath = nil;
         else if ([arg isEqualToString:@"-fno-par-chain"])
             {
             opts.noParChain = YES;
+            }
+        else if ([arg isEqualToString:@"-fplugin-abi"])
+            {
+            opts.pluginAbi = YES;
             }
         else if ([arg hasPrefix:@"--par-style="])
             {

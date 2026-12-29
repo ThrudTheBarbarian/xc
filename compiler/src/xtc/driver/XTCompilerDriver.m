@@ -1609,6 +1609,7 @@ static NSString* XTStructDeclaration(NSString* name, XTStructType* st,
     parser.parNoFuse = _options.noParFuse;
     parser.parNoChain = _options.noParChain;
     parser.webModules = _options.useWasm32Backend;
+    parser.pluginAbi = _options.pluginAbi;
     parser.goalDefault = _goalDirective ? _goalDirective : _options.goalDefault;
     parser.libraryFiles = _libraryFiles;
     XTProgramNode* synth = nil;
@@ -2009,6 +2010,7 @@ static NSString* libraryAbiId(NSString* output)
     parser.parNoFuse = _options.noParFuse;
     parser.parNoChain = _options.noParChain;
     parser.webModules = _options.useWasm32Backend;
+    parser.pluginAbi = _options.pluginAbi;
     parser.goalDefault = _goalDirective ? _goalDirective : _options.goalDefault;
     parser.libraryFiles = _libraryFiles;
     XTProgramNode* synth = [parser parse];
@@ -3109,6 +3111,7 @@ static NSString* libraryAbiId(NSString* output)
     const char* trace = getenv("XC_PAR_AUTO_TRACE");
     parser.parAutoTraceOn = trace && trace[0] && strcmp(trace, "0") != 0;
     parser.webModules = _options.useWasm32Backend;
+    parser.pluginAbi = _options.pluginAbi;
     parser.goalDefault = _goalDirective ? _goalDirective : _options.goalDefault;
     parser.libraryFiles = _libraryFiles;
     parser.defaultPointerPlacement = arm64

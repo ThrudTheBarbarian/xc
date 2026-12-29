@@ -142,7 +142,25 @@ class BundleSign
                     s.appendCString(", ");
                 s.append(BundleSign._quoted(k));
                 s.appendCString(": ");
-                s.append(BundleSign._quoted((String*)m.get((Hashable*)k)));
+                Object* val = m.get((Hashable*)k);
+                Map* sub = (Map* ?)val;
+                Array* arr = (Array* ?)val;
+                if (sub != (Map*)0)
+                    s.append(BundleSign._object(sub));
+                else if (arr != (Array*)0)
+                    {
+                    // A list of strings (an :ipc protocol's method names and hashes, #1860).
+                    s.appendCString("[");
+                    for (u32 j = (u32)0; j < arr.count(); j++)
+                        {
+                        if (j > (u32)0)
+                            s.appendCString(", ");
+                        s.append(BundleSign._quoted((String*)arr.get(j)));
+                        }
+                    s.appendCString("]");
+                    }
+                else
+                    s.append(BundleSign._quoted((String*)val));
                 }
             }
         s.appendCString("}");
