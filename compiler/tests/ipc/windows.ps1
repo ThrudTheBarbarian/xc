@@ -1,0 +1,72 @@
+# windows.ps1 — tests/ipc/windows.sh's cases, run on a Windows host in one
+# session (a worker started from one ssh command would end with it). Each
+# case prints "=== <case>" and then what the client printed; windows.sh
+# checks it. Run in the folder holding worker.exe and client.exe:
+#
+#   powershell -File windows.ps1 <name>
+param([string]$name)
+$ErrorActionPreference = "Continue"
+function Start-Worker([string[]]$wargs) {
+    $env:XC_IPC_SERVE = $name
+    $p = Start-Process -FilePath .\worker.exe -ArgumentList (@($name) + $wargs) -PassThru -WindowStyle Hidden -RedirectStandardError w.log -RedirectStandardOutput w.out
+    Remove-Item Env:XC_IPC_SERVE
+    # The pipe answers once the worker serves.
+    for ($i = 0; $i -lt 100; $i++) {
+        if ((.\client.exe status $name) -eq "status running") { break }
+        Start-Sleep -Milliseconds 50
+    }
+    return $p
+}
+function Stop-Worker($p) { if ($p -and -not $p.HasExited) { Stop-Process -Id $p.Id -Force; $p.WaitForExit() } }
+function Case([string]$c, [string[]]$cargs) { Write-Output "=== $c"; & .\client.exe @cargs 2>&1 }
+
+$w = Start-Worker @()
+Case W1 @("calls", $name)
+Case W2 @("caller", $name)
+$h = (Get-FileHash -Algorithm SHA256 .\worker.exe).Hash.ToLower()
+Write-Output "=== HASH"; Write-Output $h
+Case W3 @("hash", $name, $h)
+Case W3b @("hash", $name, "1111111111111111111111111111111111111111111111111111111111111111")
+Write-Output "=== IMAGE"; Write-Output (Get-Item .\worker.exe).FullName
+Case W4 @("at", $name, "C:\Windows\System32\cmd.exe")
+Case W4b @("at", $name, (Get-Item .\worker.exe).FullName)
+Case W5 @("none", $name)
+Case W6 @("gonecount", $name)
+Case W7 @("limits", $name)
+Case W13 @("shm", $name)
+Case W14 @("signed", $name, "Microsoft Windows")
+# A file with an embedded Authenticode signature (the Python launcher): its
+# signer and certificate as Windows reports them, accepted.
+$py = (Get-Command py -ErrorAction SilentlyContinue).Source
+if ($py) {
+    $sig = Get-AuthenticodeSignature $py
+    Case W14b @("signerof", $py, $sig.SignerCertificate.GetNameInfo("SimpleName", $false), $sig.SignerCertificate.GetCertHashString("SHA256").ToLower())
+}
+Case W15 @("status", $name)
+# A second worker for the same name: the pipe is another process's.
+$env:XC_IPC_SERVE = $name
+$w2 = Start-Process -FilePath .\worker.exe -ArgumentList $name -PassThru -WindowStyle Hidden -RedirectStandardError w2.log -RedirectStandardOutput w2.out
+Remove-Item Env:XC_IPC_SERVE
+Start-Sleep -Milliseconds 1500
+Stop-Worker $w2
+Write-Output "=== W12"; Get-Content w2.log
+Case W8 @("events", $name)
+$w.WaitForExit(5000) | Out-Null
+Case W15b @("status", $name)
+
+$w = Start-Worker @("old")
+Case W9 @("older", $name)
+Stop-Worker $w
+
+$w = Start-Worker @("deny")
+Case W10 @("refused", $name)
+Start-Sleep -Milliseconds 300
+Stop-Worker $w
+Write-Output "=== W10log"; Get-Content w.log
+
+$w = Start-Worker @("idle")
+Case W11 @("caller", $name)
+$gone = $w.WaitForExit(30000)
+Write-Output "=== W11idle"; Write-Output ("exited " + $gone)
+Stop-Worker $w
+Write-Output "=== END"

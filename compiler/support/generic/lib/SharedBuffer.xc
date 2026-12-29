@@ -61,6 +61,14 @@ i32 getpagesize(void);
 pointer VirtualAlloc(pointer addr, u64 size, u32 type, u32 protect);
 i32 VirtualFree(pointer addr, u64 size, u32 type);
 i32 VirtualProtect(pointer addr, u64 size, u32 protect, u32* old);
+pointer CreateFileMappingW(pointer file, pointer sa, u32 protect, u32 sizeHigh, u32 sizeLow, u16* name);
+pointer MapViewOfFile(pointer section, u32 access, u32 offHigh, u32 offLow, u64 n);
+i32 UnmapViewOfFile(pointer view);
+u64 VirtualQuery(pointer addr, pointer info, u64 n);
+i32 DuplicateHandle(pointer fromProcess, pointer h, pointer toProcess, pointer* out, u32 access, i32 inherit, u32 options);
+i32 CloseHandle(pointer h);
+pointer GetCurrentProcess(void);
+pointer memcpy(pointer dst, pointer src, u64 n);
 #else
 pointer mmap(pointer addr, u64 len, i32 prot, i32 flags, i32 fd, i64 off);
 i32 munmap(pointer addr, u64 len);
@@ -136,6 +144,7 @@ class SharedBuffer <SecureCodable>
     u64 _size;       // the region's size, whole pages
     bool _readOnly;  // a received buffer
     i32 _fd1;        // Linux: the memfd behind the region, + 1 (0: none)
+    pointer _sec;    // Windows: the section behind the region (null: none)
 
     // A writable buffer of `n` bytes, zero-filled; empty when the system
     // has no memory for it.
@@ -159,6 +168,24 @@ class SharedBuffer <SecureCodable>
                 return b;
                 }
             close(fd);
+            }
+#endif
+#if OS_windows
+        // A section of the paging file, so the region can go to another
+        // process as a handle, uncopied (IPCWin.xc).
+        pointer sec = CreateFileMappingW((pointer)(i64)-1, (pointer)0, (u32)4, (u32)(size >> (u64)32), (u32)size, (u16*)0);   // PAGE_READWRITE
+        if (sec != (pointer)0)
+            {
+            pointer v = MapViewOfFile(sec, (u32)2, (u32)0, (u32)0, size);    // FILE_MAP_WRITE
+            if (v != (pointer)0)
+                {
+                b._bytes = (u8*)v;
+                b._length = n;
+                b._size = size;
+                b._sec = sec;
+                return b;
+                }
+            CloseHandle(sec);
             }
 #endif
         u8* p = SharedBuffer._map(size);
@@ -210,6 +237,16 @@ class SharedBuffer <SecureCodable>
 
     void dealloc(void)
         {
+#if OS_windows
+        if (_sec != (pointer)0)
+            {
+            if (_bytes != (u8*)0)
+                UnmapViewOfFile((pointer)_bytes);
+            CloseHandle(_sec);
+            _sec = (pointer)0;
+            _bytes = (u8*)0;
+            }
+#endif
         if (_bytes != (u8*)0)
             SharedBuffer._unmap(_bytes, _size);
         _bytes = (u8*)0;
@@ -261,6 +298,8 @@ class SharedBuffer <SecureCodable>
         _readOnly = true;
         _fd1 = r._fd1;
         r._fd1 = (i32)0;
+        _sec = r._sec;
+        r._sec = (pointer)0;
         r._bytes = (u8*)0;
         r._size = (u64)0;
         r._length = (u64)0;
@@ -277,6 +316,8 @@ class SharedBuffer <SecureCodable>
         r._readOnly = true;
         r._fd1 = _fd1;
         _fd1 = (i32)0;
+        r._sec = _sec;
+        _sec = (pointer)0;
         if (r._bytes != (u8*)0)
             SharedBuffer._protectRead(r._bytes, r._size);
         _bytes = (u8*)0;            // the region is r's now: not unmapped
@@ -329,6 +370,16 @@ class SharedBuffer <SecureCodable>
     // Sent: the region now belongs to the message.
     void _empty(void)
         {
+#if OS_windows
+        if (_sec != (pointer)0)
+            {
+            if (_bytes != (u8*)0)
+                UnmapViewOfFile((pointer)_bytes);
+            CloseHandle(_sec);
+            _sec = (pointer)0;
+            _bytes = (u8*)0;
+            }
+#endif
         if (_bytes != (u8*)0)
             SharedBuffer._unmap(_bytes, _size);
         _bytes = (u8*)0;
@@ -481,6 +532,77 @@ class SharedBuffer <SecureCodable>
             }
         if (p != (u8*)0 && size != (u64)0)
             mach_vm_deallocate(mach_task_self_, (u64)(pointer)p, size);
+        return r;
+        }
+#endif
+
+#if OS_windows
+    // Sent to another process (IPCWin.xc): a read-only handle to a section
+    // holding the bytes, duplicated into the process `peer` names; 0 when
+    // none could be made. A section only this buffer can write (one it made,
+    // whose writable view this closes) goes as it is; any other region is
+    // copied into a fresh section first, since a section cannot be sealed.
+    // The buffer is emptied either way.
+    u64 _takeSection(pointer peer)
+        {
+        pointer sec = (pointer)0;
+        if (_sec != (pointer)0 && !_readOnly)
+            {
+            UnmapViewOfFile((pointer)_bytes);
+            _bytes = (u8*)0;
+            sec = _sec;
+            _sec = (pointer)0;
+            }
+        else
+            {
+            u64 size = _size > (u64)0 ? _size : (u64)4096;      // an empty buffer: one page
+            sec = CreateFileMappingW((pointer)(i64)-1, (pointer)0, (u32)4, (u32)(size >> (u64)32), (u32)size, (u16*)0);
+            if (sec == (pointer)0)
+                {
+                _empty();
+                return (u64)0;
+                }
+            if (_length > (u64)0)
+                {
+                pointer v = MapViewOfFile(sec, (u32)2, (u32)0, (u32)0, size);
+                if (v == (pointer)0)
+                    {
+                    CloseHandle(sec);
+                    _empty();
+                    return (u64)0;
+                    }
+                memcpy(v, (pointer)_bytes, _length);
+                UnmapViewOfFile(v);
+                }
+            }
+        pointer out = (pointer)0;
+        // FILE_MAP_READ only, and DUPLICATE_CLOSE_SOURCE: no handle that can
+        // write the section is left in this process.
+        i32 ok = DuplicateHandle(GetCurrentProcess(), sec, peer, &out, (u32)4, (i32)0, (u32)1);
+        _empty();
+        return ok != (i32)0 ? (u64)out : (u64)0;
+        }
+
+    // A section handle another process duplicated into this one, mapped
+    // read-only; null when it cannot be (the handle is closed).
+    static SharedBuffer* _fromSection(pointer h)
+        {
+        pointer v = MapViewOfFile(h, (u32)4, (u32)0, (u32)0, (u64)0);    // FILE_MAP_READ, the whole section
+        if (v == (pointer)0)
+            {
+            CloseHandle(h);
+            return (SharedBuffer*)0;
+            }
+        u8 mbi[48];                     // MEMORY_BASIC_INFORMATION: RegionSize at 24
+        u64 size = (u64)0;
+        if (VirtualQuery(v, (pointer)&mbi[0], (u64)48) != (u64)0)
+            size = *(u64*)(pointer)&mbi[24];
+        SharedBuffer* r = new SharedBuffer();
+        r._readOnly = true;
+        r._bytes = (u8*)v;
+        r._size = size;
+        r._length = size;
+        r._sec = h;
         return r;
         }
 #endif

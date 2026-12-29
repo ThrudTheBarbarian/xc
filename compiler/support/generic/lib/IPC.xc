@@ -74,13 +74,16 @@
 #import "SharedBuffer.xc"
 
 // The platforms with a transport between processes: XPC on macOS
-// (IPCXPC.xc), a Unix-domain socket on Linux (IPCUnix.xc).
+// (IPCXPC.xc), a Unix-domain socket on Linux (IPCUnix.xc), a named pipe on
+// Windows (IPCWin.xc).
 #if OS_macos
-#elif OS_windows || OS_android || OS_ios
+#elif OS_windows
+#define _IPC_WIN 1
+#elif OS_android || OS_ios
 #elif ARCH_x86_64 || OS_linux
 #define _IPC_UNIX 1
 #endif
-#if OS_macos || _IPC_UNIX
+#if OS_macos || _IPC_UNIX || _IPC_WIN
 #import "Process.xc"
 #import "MonotonicClock.xc"
 #endif
@@ -740,14 +743,18 @@ class IPCClient
     u64 _id;
     i32 _pid;
     u32 _euid;
+    String* _sid;       // Windows: the client's user, as a SID string
     bool _refused;      // it failed the worker's requirement: never a client
 
     // A number for this connection, unique in the worker while it runs.
     u64 id(void)  { return _id; }
     // The client's process; 0 for a client in this process.
     i32 pid(void) { return _pid; }
-    // The client's user ID (0 in this process: not asked).
+    // The client's user ID (0 in this process: not asked, and on Windows).
     u32 euid(void) { return _euid; }
+    // On Windows, the client's user as a SID string ("S-1-5-21-…"); empty
+    // elsewhere and in this process.
+    String* sid(void) { return _sid != (String*)0 ? _sid : String.withCString(""); }
 
     static IPCClient* make(i32 pid, u32 euid)
         {
@@ -1217,7 +1224,7 @@ class IPCIdle;
 
 // ── Serving and connecting ──────────────────────────────────────────────────
 
-#if OS_macos || _IPC_UNIX
+#if OS_macos || _IPC_UNIX || _IPC_WIN
 IPCIdle* _ipc_idle;
 
 // When a worker the system started exits for IPC.exitWhenIdle: no client
@@ -1323,6 +1330,8 @@ class IPC
         IPCXPC.serve(s, clients);
 #elif _IPC_UNIX
         IPCUnix.serve(s, clients);
+#elif _IPC_WIN
+        IPCWin.serve(s, clients);
 #endif
         }
 
@@ -1332,7 +1341,7 @@ class IPC
     // program that serves only in its own process never exits for this.
     static void exitWhenIdle(u32 seconds)
         {
-#if OS_macos || _IPC_UNIX
+#if OS_macos || _IPC_UNIX || _IPC_WIN
         IPCIdle.shared().setLimit(seconds);
 #endif
         }
@@ -1394,6 +1403,8 @@ class IPC
             IPCXPC.connect(c, name, worker);
 #elif _IPC_UNIX
             IPCUnix.connect(c, name, worker);
+#elif _IPC_WIN
+            IPCWin.connect(c, name, worker);
 #else
             c._fail(IPC._nothingServes(name));
 #endif
@@ -1447,6 +1458,8 @@ class IPC
         return IPCXPC.status(name);
 #elif _IPC_UNIX
         return IPCUnix.status(name);
+#elif _IPC_WIN
+        return IPCWin.status(name);
 #else
         return IPCStatus.notInstalled();
 #endif
@@ -1510,6 +1523,8 @@ class IPC
 #import "IPCXPC.xc"
 #elif _IPC_UNIX
 #import "IPCUnix.xc"
+#elif _IPC_WIN
+#import "IPCWin.xc"
 #endif
 // The plugin's side of the in-process boundary (#1860, plugin-abi.md §4).
 #import "IPCPlugin.xc"

@@ -20,9 +20,11 @@ the first call, and reached over XPC, with each side's identity checked by the
 system before any message is read. On Linux a worker can be its own program
 too, [installed](#a-worker-of-its-own-on-linux) as a systemd user service
 started with the first call and reached over a Unix-domain socket, with each
-side's identity checked from what the kernel says about the other. Windows
-comes next. A program written against this page keeps working when it
-arrives.
+side's identity checked from what the kernel says about the other. On
+Windows a worker is its own program
+[over a named pipe](#a-worker-of-its-own-on-windows), each side's identity
+checked from the other's process; installing one so the system starts it
+comes next.
 
 ## Overview
 
@@ -361,6 +363,73 @@ with the reason, never ignored. A client a worker refuses gets
 `authenticationFailed` ("the worker refused this program"), and the worker
 writes why on its error stream.
 
+## A worker of its own on Windows
+
+The worker serves its protocol and runs its main [`RunLoop`](/compiler/api/runloop/),
+as elsewhere. It serves a name when it was started for it, which today means
+`XC_IPC_SERVE` names it (`IPC.install`, so the system starts it, comes next):
+
+```sh
+set XC_IPC_SERVE=org.example.vault
+vaultd.exe
+```
+
+- It listens on a message-mode named pipe, `\\.\pipe\xc-ipc\<user SID>\<name>`,
+  so one user's names never meet another's.
+- Only the user it runs as (and SYSTEM) may open the pipe, and clients on
+  other machines are turned away.
+- It makes the pipe's first instance so that a pipe another process already
+  holds under that name is refused, not shared: the worker says so on its
+  error stream and serves no one.
+- Each message is one pipe message. A call that wants a reply carries an id
+  the reply repeats.
+- A worker that exits or crashes during a call fails that call with
+  `interrupted`, then the connection's `onInterrupted` runs. The next call
+  connects again; if nothing serves the name, it fails with `notInstalled`.
+- A call or reply over a side's [limits](#limits) is read and dropped, and
+  fails with `tooLarge`; the connection carries on.
+- A [`SharedBuffer`](#sharedbuffer) travels as a read-only handle to a section
+  of the paging file, duplicated into the receiver's process: the receiver
+  maps it read-only. A buffer the sender made goes uncopied, its writable view
+  closed by the send. A section cannot be sealed, so any other buffer (one
+  the sender received, say) is copied into a section of its own first, and
+  nothing the sender keeps can change what the receiver sees.
+- `IPC.exitWhenIdle(seconds)` works as elsewhere.
+- `IPC.status(name)` is `running` while a worker answers at the pipe, and
+  `notInstalled` otherwise.
+
+### Identity on Windows
+
+Each side names the other's process from the pipe and opens it, keeping the
+handle for as long as the connection lasts, so a reused process ID is never
+taken for it. Before each call, each side checks that the handle is still the
+live process the pipe names. From the process come its user (its token's SID)
+and its image. The image is read through a handle that keeps writers out
+while it is read.
+
+- The client checks the worker as soon as it connects, before anything is
+  sent: the process that made the pipe is the worker.
+- The worker checks a client when it connects.
+
+| Requirement | Met when |
+|---|---|
+| `sameUser()` | the peer runs as this user |
+| `executableHash(sha256)` | the SHA-256 of the peer's image is these 64 hex digits |
+| `installedAt(path)` | the peer's image is the file at `path`, and only SYSTEM, the Administrators or TrustedInstaller own or may write that file and every folder above it |
+| `authenticode(subject)` | the image's Authenticode signature verifies (`WinVerifyTrust`), and its signer's name is `subject` |
+| `signingCertificate(sha256)` | the signature verifies, and the SHA-256 of its signer's certificate is these 64 hex digits |
+| `none()`, `and`, `or` | as everywhere |
+
+| Side | Default (`nil`) |
+|---|---|
+| the client, of the worker | a program of this user's |
+| the worker, of its clients | a program of this user's |
+
+A requirement Windows cannot check, such as `team` or `cdhash`, refuses the
+peer with the reason, never ignored. A client a worker refuses gets
+`authenticationFailed` ("the worker refused this program"), and the worker
+writes why on its error stream.
+
 ## IPCError
 
 `code()` is one of:
@@ -462,7 +531,9 @@ static IPCClient* currentPeer(void)
 In the worker, inside an implementation's method: the client whose call it
 is, the same `IPCClient` that [`onClientGone`](#onclientgone) later names. It is
 set from the start of the method until it returns, and is null outside a call;
-keep it in a variable to use it in a reply sent later.
+keep it in a variable to use it in a reply sent later. `pid()` is its process.
+On Linux and macOS `euid()` is its user; on Windows `sid()` is, as a SID
+string (`S-1-5-21-…`).
 
 ### exitWhenIdle
 ```c

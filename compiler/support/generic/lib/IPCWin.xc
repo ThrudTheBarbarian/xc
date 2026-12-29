@@ -1,0 +1,1256 @@
+// xcc runtime library.
+//
+// Copyright (C) 2026 ThrudTheBarbarian@compile-xc.org
+//
+// This file is part of the xcc runtime library: the code that is combined
+// with a program when xcc compiles it. It is free software; you can
+// redistribute it and/or modify it under the terms of the GNU General Public
+// License as published by the Free Software Foundation, either version 3 of
+// the License, or (at your option) any later version.
+//
+// Under Section 7 of GPL version 3, you are granted additional permissions
+// described in the GCC Runtime Library Exception, version 3.1, as published
+// by the Free Software Foundation -- see COPYING.RUNTIME in this directory's
+// parent.
+//
+// The effect of that exception is the point: a program compiled by xcc
+// contains parts of this file, and the exception is what leaves that program
+// under whatever licence its author chooses, including a proprietary one.
+//
+// This file is distributed in the hope that it will be useful, but WITHOUT
+// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+// FITNESS FOR A PARTICULAR PURPOSE.
+
+// IPCUnix.xc — IPC's Linux transport: a Unix-domain stream socket.
+//
+// The worker listens at $XDG_RUNTIME_DIR/xc-ipc/<name>.sock (the directory
+// IPCWin.xc — IPC between processes on Windows (#1792): a worker that is
+// its own program, reached over a message-mode named pipe.
+//
+// The pipe is \\.\pipe\xc-ipc\<user SID>\<name>, so one user's names never
+// meet another's. The worker makes it with a security descriptor that
+// admits only the user it runs as (and SYSTEM), its first instance with
+// FILE_FLAG_FIRST_PIPE_INSTANCE, so it never serves a pipe another process
+// made first under that name, and rejects remote clients. Each IPC message
+// is one pipe message: the 28-byte header and payload, then one 64-bit
+// handle for each SharedBuffer, already duplicated into the reader's
+// process.
+//
+// Each side names the other's process from the pipe
+// (GetNamedPipeClientProcessId / GetNamedPipeServerProcessId) and opens it,
+// keeping the handle for the connection's life: its user (the token's SID)
+// and its image are checked against the requirement, and before each call
+// the handle is checked to be the same, live process the pipe names.
+//
+// The worker serves a name it was started for: XC_IPC_SERVE names it (the
+// system's ways of starting a worker come with IPC.install).
+//
+// IPC.xc imports this file on Windows; nothing else should.
+
+#import "IPC.xc"
+#import "Sha256.xc"
+#import "Memory.xc"
+#import "Thread.xc"
+#import "Files.xc"
+
+pointer CreateNamedPipeW(u16* name, u32 openMode, u32 pipeMode, u32 maxInstances, u32 outSize, u32 inSize, u32 timeout, pointer sa);
+i32 ConnectNamedPipe(pointer pipe, pointer ov);
+pointer CreateFileW(u16* name, u32 access, u32 share, pointer sa, u32 disposition, u32 flags, pointer templ);
+i32 ReadFile(pointer h, pointer buf, u32 n, u32* got, pointer ov);
+i32 WriteFile(pointer h, pointer buf, u32 n, u32* put, pointer ov);
+i32 GetOverlappedResult(pointer h, pointer ov, u32* n, i32 wait);
+i32 CancelIoEx(pointer h, pointer ov);
+pointer CreateEventW(pointer sa, i32 manual, i32 initial, u16* name);
+i32 CloseHandle(pointer h);
+u32 GetLastError(void);
+i32 SetNamedPipeHandleState(pointer pipe, u32* mode, u32* maxCollect, u32* timeout);
+i32 GetNamedPipeClientProcessId(pointer pipe, u32* pid);
+i32 GetNamedPipeServerProcessId(pointer pipe, u32* pid);
+i32 WaitNamedPipeW(u16* name, u32 timeout);
+pointer OpenProcess(u32 access, i32 inherit, u32 pid);
+pointer GetCurrentProcess(void);
+u32 GetCurrentProcessId(void);
+i32 OpenProcessToken(pointer process, u32 access, pointer* token);
+i32 GetTokenInformation(pointer token, u32 cls, pointer info, u32 n, u32* need);
+i32 ConvertSidToStringSidA(pointer sid, u8** text);
+i32 ConvertStringSecurityDescriptorToSecurityDescriptorW(u16* text, u32 revision, pointer* sd, u32* size);
+pointer LocalFree(pointer p);
+i32 QueryFullProcessImageNameW(pointer process, u32 flags, u16* name, u32* size);
+u32 WaitForSingleObject(pointer h, u32 ms);
+i32 DuplicateHandle(pointer fromProcess, pointer h, pointer toProcess, pointer* out, u32 access, i32 inherit, u32 options);
+i32 GetFileSizeEx(pointer file, i64* size);
+i32 MultiByteToWideChar(u32 codePage, u32 flags, u8* s, i32 n, u16* w, i32 wn);
+i32 WideCharToMultiByte(u32 codePage, u32 flags, u16* w, i32 wn, u8* s, i32 n, pointer dflt, pointer used);
+u32 GetNamedSecurityInfoW(u16* name, u32 type, u32 info, pointer* owner, pointer* group, pointer* dacl, pointer* sacl, pointer* sd);
+i32 GetAce(pointer acl, u32 index, pointer* ace);
+pointer LoadLibraryA(u8* name);
+pointer GetProcAddress(pointer module, u8* name);
+
+#define _IPCWIN_INVALID ((pointer)(i64)-1)
+#define _IPCWIN_PENDING 997             // ERROR_IO_PENDING
+#define _IPCWIN_MORE 234                // ERROR_MORE_DATA
+#define _IPCWIN_CONNECTED 535           // ERROR_PIPE_CONNECTED
+#define _IPCWIN_BUSY 231                // ERROR_PIPE_BUSY
+#define _IPCWIN_CHUNK 65536
+
+// ── Strings for the Windows calls ─────────────────────────────────────────
+
+class IPCWinText
+    {
+    // s as UTF-16, NUL-terminated: the caller deletes it.
+    static u16* wide(String* s)
+        {
+        i32 n = MultiByteToWideChar((u32)65001, (u32)0, s.cString(), (i32)-1, (u16*)0, (i32)0);
+        u16* w = new u16[(u32)(n < (i32)1 ? (i32)1 : n)];
+        w[0] = (u16)0;
+        if (n > (i32)0)
+            MultiByteToWideChar((u32)65001, (u32)0, s.cString(), (i32)-1, w, n);
+        return w;
+        }
+
+    // UTF-16 w (NUL-terminated) as a String.
+    static String* narrow(u16* w)
+        {
+        i32 n = WideCharToMultiByte((u32)65001, (u32)0, w, (i32)-1, (u8*)0, (i32)0, (pointer)0, (pointer)0);
+        if (n <= (i32)0)
+            return String.withCString("");
+        u8* b = new u8[(u32)n];
+        WideCharToMultiByte((u32)65001, (u32)0, w, (i32)-1, b, n, (pointer)0, (pointer)0);
+        String* s = String.withCString(b);
+        delete b;
+        return s;
+        }
+
+    // A process's user, as a SID string, or null.
+    static String* userOf(pointer process)
+        {
+        pointer tok = (pointer)0;
+        if (OpenProcessToken(process, (u32)8, &tok) == (i32)0)    // TOKEN_QUERY
+            return (String*)0;
+        u8 info[512];
+        u32 need = (u32)0;
+        String* out = (String*)0;
+        if (GetTokenInformation(tok, (u32)1, (pointer)&info[0], (u32)512, &need) != (i32)0)   // TokenUser
+            out = IPCWinText.sid(*(pointer*)(pointer)&info[0]);
+        CloseHandle(tok);
+        return out;
+        }
+
+    // A SID as its string form, or null.
+    static String* sid(pointer psid)
+        {
+        u8* text = (u8*)0;
+        if (psid == (pointer)0 || ConvertSidToStringSidA(psid, &text) == (i32)0)
+            return (String*)0;
+        String* s = String.withCString(text);
+        LocalFree((pointer)text);
+        return s;
+        }
+    }
+
+// ── The pipe ──────────────────────────────────────────────────────────────
+
+// One end of a connection, opened for overlapped I/O: a reader thread can
+// wait in ReadFile while another thread writes (a handle opened for
+// synchronous I/O would run the write only after the read).
+class IPCWinPipe
+    {
+    pointer h;
+    pointer rev;        // the reader's event
+    pointer wev;        // the writers' event
+    Mutex* wl;          // one writer at a time
+    bool open;
+
+    static IPCWinPipe* of(pointer h)
+        {
+        IPCWinPipe* p = new IPCWinPipe();
+        p.h = h;
+        p.rev = CreateEventW((pointer)0, (i32)1, (i32)0, (u16*)0);
+        p.wev = CreateEventW((pointer)0, (i32)1, (i32)0, (u16*)0);
+        p.wl = new Mutex();
+        p.open = true;
+        return p;
+        }
+
+    // One overlapped operation, waited for: the bytes moved, or -1 when it
+    // failed; *more is set when a message read did not fit.
+    i64 _finish(i32 started, pointer ov, bool* more)
+        {
+        u32 n = (u32)0;
+        *more = false;
+        if (started == (i32)0)
+            {
+            u32 e = GetLastError();
+            if (e == (u32)_IPCWIN_MORE)
+                {
+                *more = true;
+                GetOverlappedResult(h, ov, &n, (i32)0);
+                return (i64)n;
+                }
+            if (e != (u32)_IPCWIN_PENDING)
+                return (i64)-1;
+            }
+        if (GetOverlappedResult(h, ov, &n, (i32)1) == (i32)0)
+            {
+            if (GetLastError() == (u32)_IPCWIN_MORE)
+                {
+                *more = true;
+                return (i64)n;
+                }
+            return (i64)-1;
+            }
+        return (i64)n;
+        }
+
+    // Up to n bytes of the current message into b: the count, -1 when the
+    // pipe has closed; *more when the message goes on.
+    i64 readSome(u8* b, u32 n, bool* more)
+        {
+        u8 ov[32];
+        Memory.wipe((pointer)&ov[0], (u64)32);
+        *(pointer*)(pointer)&ov[24] = rev;
+        u32 got = (u32)0;
+        i32 r = ReadFile(h, (pointer)b, n, &got, (pointer)&ov[0]);
+        return _finish(r, (pointer)&ov[0], more);
+        }
+
+    // A whole message; false when the pipe has closed.
+    bool write(u8* b, u32 n)
+        {
+        if (!open)
+            return false;
+        wl.lock();
+        u8 ov[32];
+        Memory.wipe((pointer)&ov[0], (u64)32);
+        *(pointer*)(pointer)&ov[24] = wev;
+        u32 put = (u32)0;
+        i32 r = WriteFile(h, (pointer)b, n, &put, (pointer)&ov[0]);
+        bool more = false;
+        i64 done = _finish(r, (pointer)&ov[0], &more);
+        wl.unlock();
+        return done == (i64)n;
+        }
+
+    // The process at the other end, as the pipe names it; 0 when unknown.
+    u32 peerPid(bool server)
+        {
+        u32 pid = (u32)0;
+        if (server)
+            GetNamedPipeServerProcessId(h, &pid);
+        else
+            GetNamedPipeClientProcessId(h, &pid);
+        return pid;
+        }
+
+    void close(void)
+        {
+        if (!open)
+            return;
+        open = false;
+        CancelIoEx(h, (pointer)0);
+        CloseHandle(h);
+        }
+
+    void dealloc(void)
+        {
+        close();
+        if (rev != (pointer)0)
+            CloseHandle(rev);
+        if (wev != (pointer)0)
+            CloseHandle(wev);
+        }
+    }
+
+// ── Who the other side is ─────────────────────────────────────────────────
+
+typedef i32 _IPCWinTrust_t(pointer hwnd, u8* action, pointer data);
+typedef pointer _IPCWinProv_t(pointer state);
+typedef pointer _IPCWinSigner_t(pointer prov, u32 signer, i32 counter, u32 index);
+typedef u32 _IPCWinCertName_t(pointer cert, u32 type, u32 flags, pointer param, u16* name, u32 n);
+typedef i32 _IPCWinCertProp_t(pointer cert, u32 prop, pointer data, u32* n);
+
+// The process at the other end of a connection, opened once and held for
+// the connection's life, so a reused process ID is never taken for it.
+class IPCWinPeer
+    {
+    u32 pid;
+    pointer proc;
+    String* user;       // its token's user, a SID string
+    String* image;      // its image's path
+    String* _hash;
+
+    // The process `pid`, opened; null when it cannot be.
+    static IPCWinPeer* open(u32 pid)
+        {
+        if (pid == (u32)0)
+            return (IPCWinPeer*)0;
+        // PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_DUP_HANDLE | SYNCHRONIZE
+        pointer h = OpenProcess((u32)$101040, (i32)0, pid);
+        if (h == (pointer)0)
+            return (IPCWinPeer*)0;
+        IPCWinPeer* p = new IPCWinPeer();
+        p.pid = pid;
+        p.proc = h;
+        p.user = IPCWinText.userOf(h);
+        u16 name[1024];
+        u32 n = (u32)1024;
+        if (QueryFullProcessImageNameW(h, (u32)0, &name[0], &n) != (i32)0)
+            p.image = IPCWinText.narrow(&name[0]);
+        return p;
+        }
+
+    // Still the live process the pipe names at its other end: checked
+    // before each call, not only when the connection was made.
+    bool same(IPCWinPipe* pipe, bool server)
+        {
+        if (WaitForSingleObject(proc, (u32)0) != (u32)258)        // WAIT_TIMEOUT: still running
+            return false;
+        return pipe.peerPid(server) == pid;
+        }
+
+    // The SHA-256 of its image, lowercase hex; null when it cannot be read.
+    // The file is opened denying writers for as long as it is read.
+    String* hash(void)
+        {
+        if (_hash != (String*)0 || image == (String*)0)
+            return _hash;
+        u16* w = IPCWinText.wide(image);
+        // GENERIC_READ, FILE_SHARE_READ, OPEN_EXISTING
+        pointer f = CreateFileW(w, (u32)$80000000, (u32)1, (pointer)0, (u32)3, (u32)0, (pointer)0);
+        delete w;
+        if (f == _IPCWIN_INVALID)
+            return (String*)0;
+        i64 size = (i64)0;
+        if (GetFileSizeEx(f, &size) == (i32)0 || size < (i64)0 || size > (i64)$7FFFFFFF)
+            {
+            CloseHandle(f);
+            return (String*)0;
+            }
+        u32 n = (u32)size;
+        Data* d = Data.withLength(n);
+        u32 at = (u32)0;
+        while (at < n)
+            {
+            u32 got = (u32)0;
+            if (ReadFile(f, (pointer)(d.bytes() + at), n - at, &got, (pointer)0) == (i32)0 || got == (u32)0)
+                break;
+            at = at + got;
+            }
+        CloseHandle(f);
+        if (at != n)
+            return (String*)0;
+        _hash = Sha256.hex(d.bytes(), n);
+        return _hash;
+        }
+
+    // Why `path` (the file, then each folder above it) may be written by
+    // someone other than SYSTEM, the Administrators or TrustedInstaller, or
+    // null when it may not.
+    static String* _writable(String* path)
+        {
+        String* at = path;
+        while (at.byteLength() > (u32)3)
+            {
+            String* why = IPCWinPeer._writableOne(at);
+            if (why != (String*)0)
+                return why;
+            u32 cut = at.byteLength();
+            while (cut > (u32)0 && at.byteAt(cut - (u32)1) != (u8)'\\' && at.byteAt(cut - (u32)1) != (u8)'/')
+                cut = cut - (u32)1;
+            if (cut <= (u32)1)
+                break;
+            at = at.substringBytes((u32)0, cut - (u32)1);
+            }
+        return (String*)0;
+        }
+
+    static bool _trusted(String* sid)
+        {
+        return sid != (String*)0 && (sid.equals(String.withCString("S-1-5-18"))              // SYSTEM
+            || sid.equals(String.withCString("S-1-5-32-544"))                               // Administrators
+            || sid.equals(String.withCString("S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464")));   // TrustedInstaller
+        }
+
+    static String* _writableOne(String* path)
+        {
+        pointer owner = (pointer)0;
+        pointer dacl = (pointer)0;
+        pointer sd = (pointer)0;
+        u16* w = IPCWinText.wide(path);
+        // SE_FILE_OBJECT; OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION
+        u32 rc = GetNamedSecurityInfoW(w, (u32)1, (u32)5, &owner, (pointer*)0, &dacl, (pointer*)0, &sd);
+        delete w;
+        if (rc != (u32)0)
+            return String.withFormat("%s cannot be read for who may write it", path.cString());
+        String* why = (String*)0;
+        String* own = IPCWinText.sid(owner);
+        if (!IPCWinPeer._trusted(own))
+            why = String.withFormat("%s belongs to %s", path.cString(), own == (String*)0 ? "an unknown owner" : own.cString());
+        else if (dacl == (pointer)0)
+            why = String.withFormat("%s may be written by anyone (no access list)", path.cString());
+        else
+            {
+            u32 count = (u32)*(u16*)(pointer)((u8*)dacl + 4);
+            for (u32 i = (u32)0; i < count && why == (String*)0; i++)
+                {
+                pointer ace = (pointer)0;
+                if (GetAce(dacl, i, &ace) == (i32)0)
+                    continue;
+                u8* a = (u8*)ace;
+                // An allowing entry that applies to this object (not inherit
+                // only) and grants a write, append, delete, ownership or
+                // access-list change.
+                u32 mask = *(u32*)(pointer)(a + 4);
+                if (a[0] != (u8)0 || (a[1] & (u8)8) != (u8)0 || (mask & (u32)$500D0046) == (u32)0)
+                    continue;
+                String* who = IPCWinText.sid((pointer)(a + 8));
+                if (!IPCWinPeer._trusted(who))
+                    why = String.withFormat("%s may be written by %s", path.cString(), who == (String*)0 ? "an unknown user" : who.cString());
+                }
+            }
+        LocalFree(sd);
+        return why;
+        }
+
+    // The image's Authenticode signer, verified by WinVerifyTrust: its
+    // subject in *subject and its certificate's SHA-256 (hex) in *certHash;
+    // the reason when the image is not validly signed.
+    String* _signer(String** subject, String** certHash)
+        {
+        *subject = (String*)0;
+        *certHash = (String*)0;
+        if (image == (String*)0)
+            return String.withCString("its image cannot be named");
+        pointer wt = LoadLibraryA("wintrust.dll");
+        pointer c32 = LoadLibraryA("crypt32.dll");
+        if (wt == (pointer)0 || c32 == (pointer)0)
+            return String.withCString("WinVerifyTrust is not available here");
+        _IPCWinTrust_t* verify = (_IPCWinTrust_t*)GetProcAddress(wt, "WinVerifyTrust");
+        _IPCWinProv_t* prov = (_IPCWinProv_t*)GetProcAddress(wt, "WTHelperProvDataFromStateData");
+        _IPCWinSigner_t* signer = (_IPCWinSigner_t*)GetProcAddress(wt, "WTHelperGetProvSignerFromChain");
+        _IPCWinCertName_t* certName = (_IPCWinCertName_t*)GetProcAddress(c32, "CertGetNameStringW");
+        _IPCWinCertProp_t* certProp = (_IPCWinCertProp_t*)GetProcAddress(c32, "CertGetCertificateContextProperty");
+        if (verify == (_IPCWinTrust_t*)0 || prov == (_IPCWinProv_t*)0 || signer == (_IPCWinSigner_t*)0
+            || certName == (_IPCWinCertName_t*)0 || certProp == (_IPCWinCertProp_t*)0)
+            return String.withCString("WinVerifyTrust is not available here");
+        // WINTRUST_ACTION_GENERIC_VERIFY_V2 {00AAC56B-CD44-11d0-8CC2-00C04FC295EE}
+        u8 action[16] = { $6B, $C5, $AA, $00, $44, $CD, $D0, $11, $8C, $C2, $00, $C0, $4F, $C2, $95, $EE };
+        u16* path = IPCWinText.wide(image);
+        u8 file[32];                    // WINTRUST_FILE_INFO
+        Memory.wipe((pointer)&file[0], (u64)32);
+        *(u32*)(pointer)&file[0] = (u32)32;
+        *(pointer*)(pointer)&file[8] = (pointer)path;
+        u8 data[88];                    // WINTRUST_DATA
+        Memory.wipe((pointer)&data[0], (u64)88);
+        *(u32*)(pointer)&data[0] = (u32)88;
+        *(u32*)(pointer)&data[24] = (u32)2;                 // WTD_UI_NONE
+        *(u32*)(pointer)&data[32] = (u32)1;                 // WTD_CHOICE_FILE
+        *(pointer*)(pointer)&data[40] = (pointer)&file[0];
+        *(u32*)(pointer)&data[48] = (u32)1;                 // WTD_STATEACTION_VERIFY
+        i32 rc = verify((pointer)(i64)-1, &action[0], (pointer)&data[0]);
+        String* why = (String*)0;
+        if (rc != (i32)0)
+            why = String.withFormat("its image is not validly signed (WinVerifyTrust: 0x%08x)", (u32)rc);
+        else
+            {
+            pointer pd = prov(*(pointer*)(pointer)&data[56]);
+            pointer sg = pd == (pointer)0 ? (pointer)0 : signer(pd, (u32)0, (i32)0, (u32)0);
+            // CRYPT_PROVIDER_SGNR: its certificate chain at 16, whose first
+            // CRYPT_PROVIDER_CERT holds the signer's certificate at 8.
+            pointer chain = sg == (pointer)0 ? (pointer)0 : *(pointer*)(pointer)((u8*)sg + 16);
+            pointer cert = chain == (pointer)0 ? (pointer)0 : *(pointer*)(pointer)((u8*)chain + 8);
+            if (cert == (pointer)0)
+                why = String.withCString("its signature names no signer");
+            else
+                {
+                u16 nm[512];
+                nm[0] = (u16)0;
+                certName(cert, (u32)4, (u32)0, (pointer)0, &nm[0], (u32)512);   // CERT_NAME_SIMPLE_DISPLAY_TYPE
+                *subject = IPCWinText.narrow(&nm[0]);
+                u8 h[32];
+                u32 hn = (u32)32;
+                if (certProp(cert, (u32)107, (pointer)&h[0], &hn) != (i32)0 && hn == (u32)32)   // CERT_SHA256_HASH_PROP_ID
+                    {
+                    String* hex = new String();
+                    for (u32 i = (u32)0; i < (u32)32; i++)
+                        hex.appendFormat("%02x", (u32)h[i]);
+                    *certHash = hex;
+                    }
+                }
+            }
+        *(u32*)(pointer)&data[48] = (u32)2;                 // WTD_STATEACTION_CLOSE
+        verify((pointer)(i64)-1, &action[0], (pointer)&data[0]);
+        delete path;
+        return why;
+        }
+
+    // Why the peer does not meet `r`, or null when it does.
+    String* why(IPCRequirement* r)
+        {
+        String* what = r.kind();
+        if (what.equals(String.withCString("none")))
+            return (String*)0;
+        if (what.equals(String.withCString("sameUser")))
+            {
+            String* me = IPCWinText.userOf(GetCurrentProcess());
+            return user != (String*)0 && me != (String*)0 && user.equals(me) ? (String*)0
+                 : String.withCString("it runs as another user");
+            }
+        if (what.equals(String.withCString("executableHash")))
+            {
+            String* h = hash();
+            if (h == (String*)0)
+                return String.withCString("its executable cannot be read");
+            return h.equals(r.value().lowercased()) ? (String*)0
+                 : String.withFormat("its executable's SHA-256 is %s, not %s", h.cString(), r.value().cString());
+            }
+        if (what.equals(String.withCString("installedAt")))
+            {
+            if (image == (String*)0 || !image.lowercased().equals(r.value().lowercased()))
+                return String.withFormat("its executable is %s, not %s", image == (String*)0 ? "unknown" : image.cString(), r.value().cString());
+            return IPCWinPeer._writable(r.value());
+            }
+        if (what.equals(String.withCString("authenticode")) || what.equals(String.withCString("signingCertificate")))
+            {
+            String* subject = (String*)0;
+            String* certHash = (String*)0;
+            String* bad = _signer(&subject, &certHash);
+            if (bad != (String*)0)
+                return bad;
+            if (what.equals(String.withCString("authenticode")))
+                return subject != (String*)0 && subject.equals(r.value()) ? (String*)0
+                     : String.withFormat("it is signed by %s, not %s", subject == (String*)0 ? "an unnamed signer" : subject.cString(), r.value().cString());
+            return certHash != (String*)0 && certHash.equals(r.value().lowercased()) ? (String*)0
+                 : String.withFormat("its signing certificate's SHA-256 is %s, not %s", certHash == (String*)0 ? "unknown" : certHash.cString(), r.value().cString());
+            }
+        if (what.equals(String.withCString("and")))
+            {
+            String* a = why(r._a);
+            return a != (String*)0 ? a : why(r._b);
+            }
+        if (what.equals(String.withCString("or")))
+            {
+            String* a = why(r._a);
+            if (a == (String*)0)
+                return (String*)0;
+            String* b = why(r._b);
+            return b == (String*)0 ? (String*)0 : String.withFormat("%s; and %s", a.cString(), b.cString());
+            }
+        return String.withFormat("IPCRequirement.%s is not available on Windows", what.cString());
+        }
+
+    void dealloc(void)
+        {
+        if (proc != (pointer)0)
+            CloseHandle(proc);
+        proc = (pointer)0;
+        }
+    }
+
+// ── Messages on the pipe ──────────────────────────────────────────────────
+
+class IPCWinWire
+    {
+    // Writes one message, its SharedBuffers as read-only section handles
+    // duplicated into the reader's process `peer` (SharedBuffer._takeSection;
+    // each sender's buffer is emptied). 0 when it went, 1 when the
+    // connection has gone, 2 when there are more buffers than a message
+    // carries, 3 when no section could be made for one: nothing is sent then.
+    static i32 put(IPCWinPipe* pipe, pointer peer, u16 kind, u64 id, u32 method, Data* payload)
+        {
+        IPCMessage* m = IPCMessage.make(kind, id, method, payload);
+        Array* bs = IPCPayload.of(payload);
+        u32 nb = bs == (Array*)0 ? (u32)0 : bs.count();
+        if (nb > IPCMessage.maxDescriptors())
+            return (i32)2;
+        u64 hs[64];                     // IPCMessage.maxDescriptors()
+        for (u32 i = (u32)0; i < nb; i++)
+            {
+            hs[i] = ((SharedBuffer*)bs.get(i))._takeSection(peer);
+            if (hs[i] == (u64)0)
+                return (i32)3;
+            }
+        m.descriptors = nb;
+        Data* framed = m.encode();      // a secret payload's frame is secret storage too
+        if (nb > (u32)0)
+            for (u32 i = (u32)0; i < nb; i++)
+                for (u32 k = (u32)0; k < (u32)8; k++)
+                    framed.appendByte((u8)(hs[i] >> ((u64)8 * (u64)k)));
+        return pipe.write(framed.bytes(), framed.length()) ? (i32)0 : (i32)1;
+        }
+
+    // Why put returned 2 or 3.
+    static IPCError* _cannotSend(i32 rc)
+        {
+        return IPCError.withC(IPCError.tooLarge(), rc == (i32)3
+            ? "IPC: a SharedBuffer could not be sent: no section could be made for it"
+            : "IPC: a message carries at most 64 SharedBuffers on Windows");
+        }
+
+    // Exactly n bytes of the current message into b; false when the
+    // message ends first or the pipe has closed. *more says whether the
+    // message goes on past them.
+    static bool _exact(IPCWinPipe* pipe, u8* b, u32 n, bool* more)
+        {
+        u32 have = (u32)0;
+        *more = true;
+        while (have < n)
+            {
+            if (!*more)
+                return false;
+            u32 want = n - have > (u32)_IPCWIN_CHUNK ? (u32)_IPCWIN_CHUNK : n - have;
+            i64 got = pipe.readSome(b + have, want, more);
+            if (got < (i64)0 || (got == (i64)0 && !*more))
+                return false;
+            have = have + (u32)got;
+            }
+        return true;
+        }
+
+    // The next message, waiting as long as it takes. Null when the
+    // connection has closed (`why` null) or what came is not a message
+    // (`why` says so, and the connection is closed). A message over the
+    // limit is read and dropped: it comes back without its payload, `why`
+    // saying it was too large, and the connection carries on.
+    static IPCMessage* take(IPCWinPipe* pipe, CoderLimits* limits, IPCError** why)
+        {
+        why[0] = (IPCError*)0;
+        u8 h[28];
+        bool more = false;
+        if (!IPCWinWire._exact(pipe, &h[0], IPCMessage.headerBytes(), &more))
+            return (IPCMessage*)0;
+        u64 n = IPCMessage._get(&h[0], (u32)20, (u32)4);
+        u32 nf = (u32)IPCMessage._get(&h[0], (u32)24, (u32)4);
+        u32 cap = limits != (CoderLimits*)0 ? limits.maxBytes : (u32)16777216;
+        if (n > (u64)$10000000 || nf > IPCMessage.maxDescriptors() || h[0] != (u8)'x' || h[1] != (u8)'I' || h[2] != (u8)'P' || h[3] != (u8)'C')
+            {
+            why[0] = IPCError.withC(IPCError.decodeFailed(), "IPC: not an IPC message, or one past any limit");
+            pipe.close();
+            return (IPCMessage*)0;
+            }
+        // The archive and the header: what a message within the limit needs.
+        bool drop = n > (u64)cap + (u64)65536;
+        Data* f = Data.withLength(drop ? IPCMessage.headerBytes() : IPCMessage.headerBytes() + (u32)n);
+        u8* b = f.bytes();
+        for (u32 i = (u32)0; i < IPCMessage.headerBytes(); i++)
+            b[i] = h[i];
+        if (drop)
+            {
+            u8 junk[4096];
+            u64 left = n;
+            while (left > (u64)0)
+                {
+                u32 k = left > (u64)4096 ? (u32)4096 : (u32)left;
+                if (!IPCWinWire._exact(pipe, &junk[0], k, &more))
+                    return (IPCMessage*)0;
+                left = left - (u64)k;
+                }
+            }
+        else if (n > (u64)0 && !IPCWinWire._exact(pipe, b + IPCMessage.headerBytes(), (u32)n, &more))
+            return (IPCMessage*)0;
+        u64 hs[64];
+        for (u32 i = (u32)0; i < nf; i++)
+            {
+            u8 v[8];
+            if (!IPCWinWire._exact(pipe, &v[0], (u32)8, &more))
+                return (IPCMessage*)0;
+            u64 x = (u64)0;
+            for (u32 k = (u32)0; k < (u32)8; k++)
+                x = x | ((u64)v[k] << ((u64)8 * (u64)k));
+            hs[i] = x;
+            }
+        if (more)
+            {
+            why[0] = IPCError.withC(IPCError.decodeFailed(), "IPC: a message longer than its header says");
+            pipe.close();
+            return (IPCMessage*)0;
+            }
+        if (drop)
+            {
+            for (u32 i = (u32)0; i < nf; i++)
+                CloseHandle((pointer)hs[i]);
+            why[0] = IPCError.with(IPCError.tooLarge(), String.withFormat("IPC: the message is %lu bytes, more than the limit of %u", n, cap));
+            return IPCMessage.make((u16)IPCMessage._get(&h[0], (u32)6, (u32)2), IPCMessage._get(&h[0], (u32)8, (u32)8),
+                                   (u32)IPCMessage._get(&h[0], (u32)16, (u32)4), (Data*)0);
+            }
+        u32 len = IPCMessage.headerBytes() + (u32)n;
+        IPCMessage* m = IPCMessage.decode(b, (u64)len, nf, why);
+        // decode copied a secret payload into secret storage; these bytes
+        // are this transport's own.
+        if (IPCMessage.holdsSecret(b + IPCMessage.headerBytes(), (u32)n))
+            Memory.wipe((pointer)b, (u64)len);
+        if (m == (IPCMessage*)0)
+            {
+            for (u32 i = (u32)0; i < nf; i++)
+                CloseHandle((pointer)hs[i]);
+            pipe.close();
+            return m;
+            }
+        if (nf > (u32)0)
+            {
+            Array* regions = new Array();
+            for (u32 i = (u32)0; i < nf; i++)
+                {
+                SharedBuffer* sb = SharedBuffer._fromSection((pointer)hs[i]);
+                if (sb == (SharedBuffer*)0)
+                    {
+                    for (u32 j = i + (u32)1; j < nf; j++)
+                        CloseHandle((pointer)hs[j]);
+                    why[0] = IPCError.withC(IPCError.decodeFailed(), "IPC: a SharedBuffer whose section cannot be mapped");
+                    pipe.close();
+                    return (IPCMessage*)0;
+                    }
+                regions.add((Object*)sb);
+                }
+            m.payload = (Data*)IPCPayload.with(m.payload, regions);
+            }
+        return m;
+        }
+    }
+
+// A call sent and not yet answered.
+class IPCWinWait
+    {
+    u64 id;
+    IPCPending* p;
+    bool hello;
+    }
+
+class IPCWinTransport : IPCTransport
+    {
+    IPCConnection* _owner;
+    String* _name;
+    IPCRequirement* _req;
+    IPCWinPipe* _pipe;
+    IPCWinPeer* _peer;
+    Array* _waits;      // IPCWinWait, under the connection's lock
+    u64 _nextId;
+    bool _closed;       // this side closed it
+    bool _stale;        // the worker went away: the next call connects again
+    bool _helloDone;
+    IPCError* _refused;
+
+    // Connects and checks the worker; null with c failed when it cannot.
+    static IPCWinTransport* open(IPCConnection* c, String* name, IPCRequirement* req)
+        {
+        IPCWinTransport* t = new IPCWinTransport();
+        t._owner = c;
+        t._name = name;
+        t._req = req;
+        t._waits = new Array();
+        IPCError* e = t._connect();
+        if (e != (IPCError*)0)
+            {
+            c._fail(e);
+            return (IPCWinTransport*)0;
+            }
+        return t;
+        }
+
+    // A connection to the worker, checked before anything is sent; the
+    // reason when there is none.
+    IPCError* _connect(void)
+        {
+        pointer h = IPCWin.openPipe(_name);
+        if (h == (pointer)0)
+            return IPC._nothingServes(_name);
+        IPCWinPipe* p = IPCWinPipe.of(h);
+        IPCWinPeer* who = IPCWinPeer.open(p.peerPid(true));
+        if (who == (IPCWinPeer*)0)
+            {
+            p.close();
+            return IPCError.withC(IPCError.authenticationFailed(), "IPC: the system does not say who the worker is");
+            }
+        String* why = who.why(_req);
+        if (why != (String*)0)
+            {
+            p.close();
+            return IPCError.with(IPCError.authenticationFailed(), String.withFormat("IPC: the worker fails the requirement: %s", why.cString()));
+            }
+        _pipe = p;
+        _peer = who;
+        _stale = false;
+        _refused = (IPCError*)0;
+        Thread* th = Thread.spawn(&self.run);
+        th.detach();
+        return (IPCError*)0;
+        }
+
+    void send(IPCConnection* c, IPCPending* p, u16 kind, Data* payload)
+        {
+        if (kind == IPCMessage.call() && _stale)
+            {
+            IPCError* e = _connect();
+            if (e != (IPCError*)0)
+                {
+                c._replied(p, (Data*)0, (Error*)e);
+                return;
+                }
+            if (!_rehello(c))
+                {
+                c._replied(p, (Data*)0, (Error*)c._why);
+                return;
+                }
+            IPCError* bad = c._check(p.method);
+            if (bad != (IPCError*)0)
+                {
+                c._replied(p, (Data*)0, (Error*)bad);
+                return;
+                }
+            }
+        // The worker is still the process that was checked, at each call.
+        if (kind == IPCMessage.call() && !_peer.same(_pipe, true))
+            {
+            c._replied(p, (Data*)0, (Error*)IPCError.withC(IPCError.interrupted(), "IPC: the worker exited or crashed during the call"));
+            return;
+            }
+        _put(c, p, kind, payload, kind == IPCMessage.hello());
+        }
+
+    // A new worker's hello, before the call that found the old one gone.
+    bool _rehello(IPCConnection* c)
+        {
+        IPCPending* h = new IPCPending();
+        h.hasDone = true;
+        h.wake = Sem.withCount((i32)0);
+        IPCTimer* tm = IPCTimer.shared();
+        tm.add(h, c._defaultTimeout);
+        _put(c, h, IPCMessage.hello(), IPC._helloRecord(c._iface), true);
+        h.wake.wait();
+        tm.remove(h);
+        if (!h.finished || h.error != (Error*)0)
+            {
+            c._fail(h.error != (Error*)0 ? IPCError.from(h.error)
+                    : IPCError.withC(IPCError.timedOut(), "IPC: the worker did not answer the hello"));
+            return false;
+            }
+        IPCHello* hello = IPCWin.helloFrom(h.result);
+        if (hello == (IPCHello*)0)
+            {
+            c._fail(IPCError.withC(IPCError.decodeFailed(), "IPC: the worker's hello is not one"));
+            return false;
+            }
+        c._accept(hello);
+        return !c._invalid;
+        }
+
+    void _put(IPCConnection* c, IPCPending* p, u16 kind, Data* payload, bool hello)
+        {
+        u64 id = (u64)0;
+        IPCWinWait* w = (IPCWinWait*)0;
+        if (p.hasDone || p.wake != (Sem*)0)
+            {
+            c._lock.lock();
+            _nextId = _nextId + (u64)1;
+            id = _nextId;
+            w = new IPCWinWait();
+            w.id = id;
+            w.p = p;
+            w.hello = hello;
+            _waits.add((Object*)w);
+            c._lock.unlock();
+            }
+        i32 rc = IPCWinWire.put(_pipe, _peer.proc, kind, id, p.method, payload);
+        if (rc != (i32)0)
+            {
+            if (w != (IPCWinWait*)0)
+                _drop(w);
+            c._replied(p, (Data*)0, (Error*)(rc >= (i32)2 ? IPCWinWire._cannotSend(rc)
+                                                         : IPCError.withC(IPCError.interrupted(), "IPC: the worker went away")));
+            }
+        }
+
+    void _drop(IPCWinWait* w)
+        {
+        _owner._lock.lock();
+        for (u32 i = (u32)0; i < _waits.count(); i++)
+            if (_waits.get(i) == (Object*)w)
+                {
+                _waits.removeAt(i);
+                break;
+                }
+        _owner._lock.unlock();
+        }
+
+    IPCWinWait* _take(u64 id)
+        {
+        IPCWinWait* found = (IPCWinWait*)0;
+        _owner._lock.lock();
+        for (u32 i = (u32)0; i < _waits.count(); i++)
+            {
+            IPCWinWait* w = (IPCWinWait*)_waits.get(i);
+            if (w.id == id)
+                {
+                found = w;
+                _waits.removeAt(i);
+                break;
+                }
+            }
+        _owner._lock.unlock();
+        return found;
+        }
+
+    // The replies, until the connection closes.
+    void run(void)
+        {
+        IPCWinPipe* pipe = _pipe;
+        while (true)
+            {
+            IPCError* why = (IPCError*)0;
+            IPCMessage* m = IPCWinWire.take(pipe, _owner._limits, &why);
+            if (m == (IPCMessage*)0)
+                break;
+            if (m.callId == (u64)0)
+                {
+                // The worker's only unasked message: it refused this program.
+                if (m.kind == IPCMessage.error())
+                    _refused = IPCError.from((Error*)_ipc_errorFrom(m.payload));
+                continue;
+                }
+            IPCWinWait* w = _take(m.callId);
+            if (w == (IPCWinWait*)0)
+                continue;                       // a call that timed out
+            if (why != (IPCError*)0)
+                _owner._replied(w.p, (Data*)0, (Error*)why);
+            else if (m.kind == IPCMessage.error())
+                _owner._replied(w.p, (Data*)0, (Error*)_ipc_errorFrom(m.payload));
+            else if (m.kind != (w.hello ? IPCMessage.helloAck() : IPCMessage.reply()))
+                _owner._replied(w.p, (Data*)0, (Error*)IPCError.withC(IPCError.decodeFailed(), "IPC: the worker answered with the wrong kind of message"));
+            else
+                _owner._replied(w.p, m.payload, (Error*)0);
+            }
+        if (pipe != _pipe || _closed)
+            return;
+        // The worker went away: what was in flight fails first, then
+        // onInterrupted, and the next call connects again.
+        _stale = true;
+        _owner._lock.lock();
+        Array* left = _waits;
+        _waits = new Array();
+        _owner._lock.unlock();
+        IPCError* e = _refused != (IPCError*)0 ? _refused
+                    : IPCError.withC(IPCError.interrupted(), "IPC: the worker exited or crashed during the call");
+        for (u32 i = (u32)0; i < left.count(); i++)
+            _owner._replied(((IPCWinWait*)left.get(i)).p, (Data*)0, (Error*)e);
+        if (_refused != (IPCError*)0)
+            _owner._fail(_refused);
+        else if (_helloDone)
+            _owner._interrupted();
+        }
+
+    void close(void)
+        {
+        _closed = true;
+        if (_pipe != (IPCWinPipe*)0)
+            _pipe.close();
+        }
+    }
+
+class IPCWin
+    {
+    // A name is letters, digits, '.', '-' and '_', at most 200 bytes.
+    static bool nameOK(String* n)
+        {
+        if (n == (String*)0 || n.byteLength() == (u32)0 || n.byteLength() > (u32)200)
+            return false;
+        for (u32 i = (u32)0; i < n.byteLength(); i++)
+            {
+            u8 c = n.byteAt(i);
+            bool ok = (c >= (u8)'a' && c <= (u8)'z') || (c >= (u8)'A' && c <= (u8)'Z')
+                   || (c >= (u8)'0' && c <= (u8)'9') || c == (u8)'.' || c == (u8)'-' || c == (u8)'_';
+            if (!ok)
+                return false;
+            }
+        return true;
+        }
+
+    // This user's pipe for `name`: \\.\pipe\xc-ipc\<user SID>\<name>.
+    static String* pipeName(String* name)
+        {
+        String* me = IPCWinText.userOf(GetCurrentProcess());
+        String* p = String.withCString("\\\\.\\pipe\\xc-ipc\\");
+        p.append(me != (String*)0 ? me : String.withCString("unknown"));
+        p.appendCString("\\");
+        p.append(name);
+        return p;
+        }
+
+    // The client's end of `name`'s pipe, in message mode, or null when no
+    // worker serves it. A busy pipe (every instance taken) is waited for.
+    static pointer openPipe(String* name)
+        {
+        u16* w = IPCWinText.wide(IPCWin.pipeName(name));
+        pointer h = _IPCWIN_INVALID;
+        for (u32 tries = (u32)0; tries < (u32)3; tries++)
+            {
+            // GENERIC_READ | GENERIC_WRITE, OPEN_EXISTING; FILE_FLAG_OVERLAPPED,
+            // SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION: the worker may
+            // learn who this is, not act as it.
+            h = CreateFileW(w, (u32)$C0000000, (u32)0, (pointer)0, (u32)3, (u32)$40110000, (pointer)0);
+            if (h != _IPCWIN_INVALID || GetLastError() != (u32)_IPCWIN_BUSY)
+                break;
+            WaitNamedPipeW(w, (u32)2000);
+            }
+        delete w;
+        if (h == _IPCWIN_INVALID)
+            return (pointer)0;
+        u32 mode = (u32)2;                                  // PIPE_READMODE_MESSAGE
+        SetNamedPipeHandleState(h, &mode, (u32*)0, (u32*)0);
+        return h;
+        }
+
+    static IPCHello* helloFrom(Data* d)
+        {
+        Set* allowed = new Set();
+        allowed.add((Hashable*)String.withCString("IPCHello"));
+        try
+            {
+            return (IPCHello* ?)Coder.unarchiveStrict(d, allowed, (CoderLimits*)0);
+            }
+        catch (CoderError e)
+            {
+            }
+        return (IPCHello*)0;
+        }
+
+    // `running` while a worker answers at the pipe, else `notInstalled`
+    // (installing comes with IPC.install on Windows).
+    static i32 status(String* name)
+        {
+        if (!IPCWin.nameOK(name))
+            return IPCStatus.notInstalled();
+        pointer h = IPCWin.openPipe(name);
+        if (h == (pointer)0)
+            return IPCStatus.notInstalled();
+        CloseHandle(h);
+        return IPCStatus.running();
+        }
+
+    static void connect(IPCConnection* c, String* name, IPCRequirement* worker)
+        {
+        if (!IPCWin.nameOK(name))
+            {
+            c._fail(IPCError.withC(IPCError.notInstalled(), "IPC: a name is letters, digits, '.', '-' and '_'"));
+            return;
+            }
+        IPCRequirement* q = worker != (IPCRequirement*)0 ? worker : IPCRequirement.sameUser();
+        IPCWinTransport* t = IPCWinTransport.open(c, name, q);
+        if (t == (IPCWinTransport*)0)
+            return;
+        c._transport = (IPCTransport*)t;
+        c._handshake();
+        t._helloDone = true;
+        }
+
+    // ── The worker ──────────────────────────────────────────────────────
+
+    // An instance of `name`'s pipe: the first with FILE_FLAG_FIRST_PIPE_INSTANCE,
+    // so a pipe another process made first is refused, not shared. Null
+    // when it cannot be made.
+    static pointer makeInstance(String* name, pointer sa, bool first)
+        {
+        u16* w = IPCWinText.wide(IPCWin.pipeName(name));
+        // PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED [| FILE_FLAG_FIRST_PIPE_INSTANCE];
+        // PIPE_TYPE_MESSAGE | PIPE_READMODE_MESSAGE | PIPE_REJECT_REMOTE_CLIENTS
+        u32 mode = first ? (u32)$40080003 : (u32)$40000003;
+        pointer h = CreateNamedPipeW(w, mode, (u32)14, (u32)255, (u32)_IPCWIN_CHUNK, (u32)_IPCWIN_CHUNK, (u32)0, sa);
+        delete w;
+        return h == _IPCWIN_INVALID ? (pointer)0 : h;
+        }
+
+    // The security attributes the pipe is made with: only this user (and
+    // SYSTEM) may open it. Null when they cannot be made.
+    static pointer securityFor(void)
+        {
+        String* me = IPCWinText.userOf(GetCurrentProcess());
+        if (me == (String*)0)
+            return (pointer)0;
+        u16* w = IPCWinText.wide(String.withFormat("D:P(A;;GA;;;%s)(A;;GA;;;SY)", me.cString()));
+        pointer sd = (pointer)0;
+        i32 ok = ConvertStringSecurityDescriptorToSecurityDescriptorW(w, (u32)1, &sd, (u32*)0);
+        delete w;
+        if (ok == (i32)0)
+            return (pointer)0;
+        u8* sa = new u8[24];            // SECURITY_ATTRIBUTES, kept for the worker's life
+        Memory.wipe((pointer)sa, (u64)24);
+        *(u32*)(pointer)sa = (u32)24;
+        *(pointer*)(pointer)(sa + 8) = sd;
+        return (pointer)sa;
+        }
+
+    static void serve(IPCServed* s, IPCRequirement* clients)
+        {
+        bool asked = Platform.env(String.withCString("XC_IPC_SERVE")).equals(s.name);
+        if (!IPCWin.nameOK(s.name))
+            {
+            if (asked)
+                Stdio.error(String.withFormat("IPC.serve('%s'): a name is letters, digits, '.', '-' and '_'; serving no one\n", s.name.cString()));
+            return;
+            }
+        if (!asked)
+            return;
+        pointer sa = IPCWin.securityFor();
+        if (sa == (pointer)0)
+            {
+            Stdio.error(String.withFormat("IPC.serve('%s'): the pipe's access list cannot be made; serving no one\n", s.name.cString()));
+            return;
+            }
+        pointer first = IPCWin.makeInstance(s.name, sa, true);
+        if (first == (pointer)0)
+            {
+            Stdio.error(String.withFormat("IPC.serve('%s'): another process holds %s; serving no one\n", s.name.cString(),
+                                          IPCWin.pipeName(s.name).cString()));
+            return;
+            }
+        IPCWinServer* srv = new IPCWinServer();
+        srv.svc = s;
+        srv.sa = sa;
+        srv.next = first;
+        srv.req = clients != (IPCRequirement*)0 ? clients : IPCRequirement.sameUser();
+        Thread* th = Thread.spawn(&srv.run);
+        th.detach();
+        IPCIdle.shared().serving();
+        }
+    }
+
+// A worker's listener: each client checked, then read on a thread of its own.
+class IPCWinServer
+    {
+    IPCServed* svc;
+    pointer sa;
+    pointer next;       // the instance waiting for the next client
+    IPCRequirement* req;
+
+    void run(void)
+        {
+        pointer ev = CreateEventW((pointer)0, (i32)1, (i32)0, (u16*)0);
+        while (next != (pointer)0)
+            {
+            pointer h = next;
+            u8 ov[32];
+            Memory.wipe((pointer)&ov[0], (u64)32);
+            *(pointer*)(pointer)&ov[24] = ev;
+            bool ok = ConnectNamedPipe(h, (pointer)&ov[0]) != (i32)0;
+            if (!ok)
+                {
+                u32 e = GetLastError();
+                u32 n = (u32)0;
+                ok = e == (u32)_IPCWIN_CONNECTED
+                  || (e == (u32)_IPCWIN_PENDING && GetOverlappedResult(h, (pointer)&ov[0], &n, (i32)1) != (i32)0);
+                }
+            // The next instance waits before this one is served.
+            next = IPCWin.makeInstance(svc.name, sa, false);
+            if (!ok)
+                {
+                CloseHandle(h);
+                continue;
+                }
+            IPCWinClient* k = new IPCWinClient();
+            k.svc = svc;
+            k.pipe = IPCWinPipe.of(h);
+            k.req = req;
+            Thread* th = Thread.spawn(&k.run);
+            th.detach();
+            }
+        Stdio.error(String.withFormat("IPC.serve('%s'): no more instances of the pipe can be made; serving no one more\n", svc.name.cString()));
+        }
+    }
+
+// One client of a worker.
+class IPCWinClient
+    {
+    IPCServed* svc;
+    IPCWinPipe* pipe;
+    IPCWinPeer* peer;
+    IPCRequirement* req;
+
+    void run(void)
+        {
+        peer = IPCWinPeer.open(pipe.peerPid(false));
+        if (peer == (IPCWinPeer*)0)
+            {
+            pipe.close();
+            return;
+            }
+        String* why = peer.why(req);
+        if (why != (String*)0)
+            {
+            // The client hears only that it was refused; why goes to this
+            // worker's log.
+            Stdio.error(String.withFormat("IPC.serve('%s'): refused a client (pid %u): %s\n", svc.name.cString(), peer.pid, why.cString()));
+            IPCError* e = IPCError.withC(IPCError.authenticationFailed(),
+                                         "IPC: the worker refused this program: it does not meet the worker's requirement");
+            IPCWinWire.put(pipe, peer.proc, IPCMessage.error(), (u64)0, (u32)0, Coder.archive((Object*)e, (u8)0));
+            pipe.close();
+            return;
+            }
+        IPCClient* who = IPCClient.make((i32)peer.pid, (u32)0);
+        who._sid = peer.user;
+        IPCIdle* idle = IPCIdle.shared();
+        idle.clientIn();
+        while (true)
+            {
+            IPCError* bad = (IPCError*)0;
+            IPCMessage* m = IPCWinWire.take(pipe, svc.limits, &bad);
+            if (m == (IPCMessage*)0)
+                break;
+            // The client is still the process that was checked, at each call.
+            if (!peer.same(pipe, false))
+                break;
+            if (bad != (IPCError*)0)
+                {
+                if (m.callId != (u64)0)
+                    IPCWinWire.put(pipe, peer.proc, IPCMessage.error(), m.callId, (u32)0, Coder.archive((Object*)bad, (u8)0));
+                continue;
+                }
+            _received(m, who, idle);
+            }
+        pipe.close();
+        idle.enter();
+        svc._gone(who);
+        svc.queue.addBlock(block void(void) { idle.leave(); });
+        idle.clientOut();
+        }
+
+    void _received(IPCMessage* m, IPCClient* who, IPCIdle* idle)
+        {
+        IPCWinPipe* p = pipe;
+        pointer proc = peer.proc;
+        u64 id = m.callId;
+        if (m.kind == IPCMessage.hello())
+            {
+            IPCWinWire.put(p, proc, IPCMessage.helloAck(), id, (u32)0, IPC._helloRecord(svc.iface));
+            return;
+            }
+        if (m.kind != IPCMessage.call())
+            {
+            IPCError* e = IPCError.withC(IPCError.decodeFailed(), "IPC: a client sent a message that is not a call");
+            if (id != (u64)0)
+                IPCWinWire.put(p, proc, IPCMessage.error(), id, (u32)0, Coder.archive((Object*)e, (u8)0));
+            return;
+            }
+        IPCReplier* r = new IPCReplier();
+        r._wantsReply = id != (u64)0;
+        r._limits = svc.limits;
+        r._out = block void(Data* d, Error* e) {
+            if (e != (Error*)0)
+                IPCWinWire.put(p, proc, IPCMessage.error(), id, (u32)0, Coder.archive((Object*)IPCError.from(e), (u8)0));
+            else
+                {
+                i32 rc = IPCWinWire.put(p, proc, IPCMessage.reply(), id, (u32)0, d);
+                if (rc >= (i32)2)
+                    IPCWinWire.put(p, proc, IPCMessage.error(), id, (u32)0, Coder.archive((Object*)IPCWinWire._cannotSend(rc), (u8)0));
+                }
+        };
+        u32 method = m.method;
+        Data* payload = IPCPayload.limited(m.payload, svc.limits);
+        IPCServed* sv = svc;
+        idle.enter();
+        sv.queue.addBlock(block void(void) {
+            IPCDispatch_t^ d = sv.iface.dispatch;
+            if (d)
+                IPC._dispatch(d, sv.impl, method, payload, r, who);
+            idle.leave();
+        });
+        }
+    }
