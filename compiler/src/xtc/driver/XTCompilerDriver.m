@@ -54,6 +54,14 @@ static BOOL XTSharesStdState(XTTarget* t)
     return [t.cpu isEqualToString:@"x86_64"] && ([t.os isEqualToString:@"linux"] || [t.os isEqualToString:@"windows"]);
     }
 
+// The targets whose LIBRARIES share that state with each other (#1696): those
+// above, and wasm32, whose libraries share the program's memory. As the port's
+// Frontend.sharesLibStdState.
+static BOOL XTSharesLibStdState(XTTarget* t)
+    {
+    return XTSharesStdState(t) || (t && [t.cpu isEqualToString:@"wasm32"]);
+    }
+
 @implementation XTCompilerDriver
     {
     NSUInteger _goalDirective;   // the unit's #goal, read after preprocessing
@@ -788,7 +796,7 @@ static NSArray<NSString*>* stdOwnNames(NSArray<NSString*>* imports, NSSet<NSStri
         // should hold one copy (#1696). As the port.
         NSMutableSet<NSString*>* provFiles = [NSMutableSet set];
         // On the targets that share it so far. As the port.
-        for (NSString* n in XTSharesStdState(_options.effectiveTarget) ? _providedFiles : @[])
+        for (NSString* n in XTSharesLibStdState(_options.effectiveTarget) ? _providedFiles : @[])
             {
             NSString* p = stdlibPathOf(n, dirs);
             if (p && ![bound containsObject:p])
@@ -854,7 +862,7 @@ static NSArray<NSString*>* stdOwnNames(NSArray<NSString*>* imports, NSSet<NSStri
             // weak definition, used through the GOT, so dyld binds every
             // image's uses to one copy (#1696). As the port. Only that
             // state: a public global of the library's own stays its own.
-            if ([exportNames containsObject:sym.name] && XTSharesStdState(_options.effectiveTarget))
+            if ([exportNames containsObject:sym.name] && XTSharesLibStdState(_options.effectiveTarget))
                 a[@"interpose"] = @YES;
             sym.attributes = a;
             }

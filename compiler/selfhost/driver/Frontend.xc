@@ -818,6 +818,14 @@ class FeOptions
             && (r.os().equals(String.withCString("linux")) || r.os().equals(String.withCString("windows")));
         }
 
+    // The targets whose LIBRARIES share that state with each other (#1696):
+    // those above, and wasm32, whose libraries share the program's memory. A
+    // web plugin has a memory of its own, so wasm32 shares nothing with one.
+    static bool sharesLibStdState(TargetRow* r)
+        {
+        return Frontend.sharesStdState(r) || (r != (TargetRow*)0 && r.cpu().equals(String.withCString("wasm32")));
+        }
+
     // Whether every library the program imported is xcc's runtime itself
     // (libRuntime) or an xc library built of xc alone (its interface says
     // `pure`): any other may be C (#import <tls>, GTK, a framework) that hands
@@ -2080,7 +2088,7 @@ class FeOptions
             // the same file, and the process should hold one copy of its class
             // tables, statics and singletons (#1696). Exported and shared as
             // the files above are, on the targets that share it so far.
-            Array* pvp = Frontend.sharesStdState(o.targetRow()) ? pp.providedPaths() : new Array();
+            Array* pvp = Frontend.sharesLibStdState(o.targetRow()) ? pp.providedPaths() : new Array();
             Set* provFiles = new Set();
             for (u32 k = (u32)0; k < pvp.count(); k = k + (u32)1)
                 if (!boundFiles.contains((Hashable*)pvp.get(k)))
@@ -2297,7 +2305,7 @@ class FeOptions
                     // Shared with every other library that carries it: a weak
                     // definition, used through the GOT, so the loader binds
                     // every image's uses to one copy (#1696).
-                    if (Frontend.sharesStdState(kr))
+                    if (Frontend.sharesLibStdState(kr))
                         sym.setAttr(String.withCString("interpose"), true);
                     }
                 else if (o.emitLib() && !vtab && !sym.isExtern() && publicGlobals.contains((Hashable*)sym.name()))

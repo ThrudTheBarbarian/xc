@@ -2395,6 +2395,13 @@
     }
   }
   let dcur = order.length ? instance.exports.__data_end.value : 0;
+  // The library the program takes each library data address from, by its
+  // __addr_ getter's name (#1696).
+  const appAddr = new Map();
+  if (order.length)
+    for (const im of WebAssembly.Module.imports(wasmModule))
+      if (im.name.startsWith("__addr_") && order.includes(im.module) && !appAddr.has(im.name))
+        appAddr.set(im.name, im.module);
   // Grow the app's memory to at least `end` bytes.
   const growTo = (end) => {
     const mem = instance.exports.memory, have = mem.buffer.byteLength;
@@ -2412,6 +2419,25 @@
       __indirect_function_table: dtable,
       __memory_base: dbase, __table_base: dtbase,
       __sp: instance.exports.__sp, __stack_low: instance.exports.__stack_low,
+      // Two libraries built independently that carry the same standard-library
+      // file share its state (#1696). Once its relocations are done, a library
+      // hands over the words it reaches that state through (a count, then each
+      // word's offset and its symbol's name's, from its base), and each is
+      // pointed at the copy the program uses: the library the program takes
+      // that symbol's address from, or for one the program does not use, the
+      // first library before this one that exports it.
+      __xcc_std_bind: (tab) => {
+        const dv = new DataView(instance.exports.memory.buffer);
+        const n = dv.getUint32(tab, true), at = order.indexOf(d);
+        for (let i = 0; i < n; i++) {
+          const word = dbase + dv.getUint32(tab + 4 + 8 * i, true);
+          const g = "__addr_" + cstr(dbase + dv.getUint32(tab + 8 + 8 * i, true));
+          let from = appAddr.get(g);
+          if (from === undefined) from = order.slice(0, at).find((o) => depExports[o] && depExports[o][g]);
+          if (from && from !== d && depExports[from] && depExports[from][g])
+            dv.setUint32(word, depExports[from][g](), true);
+        }
+      },
     };
     const denv = new Proxy(denvBase, {
       get(t, n) {

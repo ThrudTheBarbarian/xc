@@ -907,6 +907,10 @@ class Wasm32
                                 //   or String@ the symbol name for kind 2
     Array*    _getterNames;     // emit-lib: String@ __addr_ getter symbols
     Array*    _getterOffs;      // emit-lib: Number@ their offsets
+    Map*      _shSlot;          // emit-lib: shared state's name -> its word (#1696)
+    Array*    _shWords;         // emit-lib: Number@ words the loader binds
+    Array*    _shNames;         // emit-lib: String@ the state each names
+    u32       _shTab;           // emit-lib: their table's offset, 0 for none
     Map*      _externAddrPkg;   // link-libs/emit-lib: extern data sym name -> pkg
     Array*    _externAddrOrder; // link-libs/emit-lib: registration order
     Array*    _fixupAddrs;      // link-libs: Number@ app vtable word addrs
@@ -1407,6 +1411,10 @@ class Wasm32
         _libRelocVal = new Array();
         _getterNames = new Array();
         _getterOffs = new Array();
+        _shSlot = new Map();
+        _shWords = new Array();
+        _shNames = new Array();
+        _shTab = (u32)0;
         _externAddrPkg = new Map();
         _externAddrOrder = new Array();
         _fixupAddrs = new Array();
@@ -1598,6 +1606,13 @@ class Wasm32
     }
 
     // emit-lib: write bytes into the single relative image at `at`.
+    // v as four little-endian bytes, appended to b.
+    static void putU32(Array* b, u32 v)
+    {
+        for (u32 k = (u32)0; k < (u32)4; k = k + (u32)1)
+            b.add((Object*)Number.with((v >> (k * (u32)8)) & (u32)$FF));
+    }
+
     void libPlace(Array* bytes, u32 at)
     {
         while (_libImage.count() < at + bytes.count())
@@ -2096,6 +2111,25 @@ class Wasm32
             u32 n = sym.slots() == 0 ? (u32)0 : sym.slots().count();
             _dataEnd = Wasm32.alignUp(_dataEnd + n * (u32)4, (u32)8);
         }
+        // A library's standard-library state shared with other libraries
+        // (#1696): reached through a word of its own, which its relocations
+        // point at its own copy and the loader then at the copy the program
+        // uses.
+        for (u32 i = (u32)0; _emitLib && i < mod.syms().count(); i = i + (u32)1) {
+            IRSymbol* sym = (IRSymbol*)mod.syms().get(i);
+            if (sym.isExtern() || !sym.attr(String.withCString("interpose"))) continue;
+            if (sym.kind() != (u8)SYM_DATAGLOBAL && sym.kind() != (u8)SYM_VTABLE) continue;
+            Number* own = (Number*)_symAddr.get((Hashable*)sym.name());
+            if (own == 0) continue;
+            _shSlot.set((Hashable*)sym.name(), (Object*)Number.with(_dataEnd));
+            _shWords.add((Object*)Number.with(_dataEnd));
+            _shNames.add((Object*)sym.name());
+            _libRelocAddr.add((Object*)Number.with(_dataEnd));
+            _libRelocIsFn.add((Object*)Number.with((u32)0));
+            _libRelocVal.add((Object*)own);
+            _dataEnd = _dataEnd + (u32)4;
+        }
+        _dataEnd = Wasm32.alignUp(_dataEnd, (u32)8);
         for (u32 i = (u32)0; i < mod.syms().count(); i = i + (u32)1) {
             IRSymbol* sym = (IRSymbol*)mod.syms().get(i);
             if (sym.kind() != (u8)SYM_VTABLE) continue;
@@ -2132,6 +2166,11 @@ class Wasm32
                                 _libRelocAddr.add((Object*)Number.with(vbase + k * (u32)4));
                                 _libRelocIsFn.add((Object*)Number.with((u32)0));
                                 _libRelocVal.add((Object*)addr);
+                                // …and bound with the state it names (#1696).
+                                if (_shSlot.get((Hashable*)e) != (Object*)0) {
+                                    _shWords.add((Object*)Number.with(vbase + k * (u32)4));
+                                    _shNames.add((Object*)e);
+                                }
                             } else w = addr.asU32();
                         } else {
                             // A word naming ANOTHER module's symbol: an
@@ -2186,6 +2225,32 @@ class Wasm32
                                  sym.name().cString());
                 _dataSegs.add((Object*)seg);
             }
+        }
+        // The words to bind (#1696): a count, then each word's offset and its
+        // symbol's name's, then the names; __wasm_apply_relocs hands it to
+        // the loader's env.__xcc_std_bind once its relocations are done.
+        if (_emitLib && _shWords.count() > (u32)0) {
+            u32 n = _shWords.count();
+            _shTab = _dataEnd;
+            Array* tb = new Array();
+            Wasm32.putU32(tb, n);
+            u32 nameAt = _shTab + (u32)4 + n * (u32)8;
+            for (u32 i = (u32)0; i < n; i = i + (u32)1) {
+                Wasm32.putU32(tb, ((Number*)_shWords.get(i)).asU32());
+                Wasm32.putU32(tb, nameAt);
+                nameAt = nameAt + ((String*)_shNames.get(i)).byteLength() + (u32)1;
+            }
+            for (u32 i = (u32)0; i < n; i = i + (u32)1) {
+                String* nm = (String*)_shNames.get(i);
+                for (u32 c = (u32)0; c < nm.byteLength(); c = c + (u32)1)
+                    tb.add((Object*)Number.with((u32)nm.byteAt(c)));
+                tb.add((Object*)Number.with((u32)0));
+            }
+            libPlace(tb, _shTab);
+            _dataEnd = Wasm32.alignUp(_dataEnd + tb.count(), (u32)8);
+            String* bind = String.withCString("__xcc_std_bind");
+            _importSigs.set((Hashable*)bind, (Object*)String.withCString("(param i32)"));
+            _importNames.add((Object*)bind);
         }
         // Constant-pool entries (string-kind byte images through the boundary).
         for (u32 i = (u32)0; i < mod.consts().count(); i = i + (u32)1) {
@@ -2421,6 +2486,10 @@ class Wasm32
             isFn ? "__table_base" : "__memory_base",
             ((Number*)_libRelocVal.get(i)).asU32());
         }
+        // The shared state's words, bound before the inits use it (#1696).
+        if (_shTab != (u32)0)
+            out.appendFormat("    global.get $__memory_base\n    i32.const %lu\n    i32.add\n"
+                             "    call $__xcc_std_bind\n", _shTab);
         for (u32 i = (u32)0; i < mod.modinits().count(); i = i + (u32)1)
             out.appendFormat("    call $%s\n",
                              ((String*)mod.modinits().get(i)).cString());
@@ -2862,6 +2931,11 @@ class Wasm32
             Number* fnIdx = sym == 0 ? (Number*)0 : (Number*)_fnTableIndex.get((Hashable*)sym.name());
             if (addr != 0 && threadVaBuf() && sym.name().equals(String.withCString("__xtc_va_buf")))
                 out.appendCString("    global.get $__va_buf ;; &__xtc_va_buf\n");
+            else if (addr != 0 && _emitLib && _shSlot.get((Hashable*)sym.name()) != (Object*)0)
+                // Shared with other libraries (#1696): from this library's word for it.
+                out.appendFormat("    global.get $__memory_base\n"
+                                 "    i32.const %lu\n    i32.add\n    i32.load ;; &%s (shared)\n",
+                                 ((Number*)_shSlot.get((Hashable*)sym.name())).asU32(), sym.name().cString());
             else if (addr != 0) {
                 if (_emitLib)
                     out.appendFormat("    global.get $__memory_base\n"

@@ -16,6 +16,8 @@
 #   android run over adb when a device or emulator is up
 #   win64   built here, run under Wine, and on $XTC_WIN64_HOST (a Windows
 #           host over ssh) when set
+#   wasm32  run under node: each library binds the shared state to the
+#           program's copy when the loader places it
 #
 #   bash tests/crossmod/std-share.sh
 XC_PLAT=${XC_PLAT:-$( [ "$(uname -s)" = Darwin ] && echo osx || echo linux )}
@@ -89,8 +91,8 @@ matrix() {  # <target> <library extension> <runner> [with a C object in LibB]
             set -- $order
             d="$TMP/$arch-$C-$1$2${4:+-obj}"; mkdir -p "$d"
             prog $1 $2 > "$d/prog.xc"
-            ( cd "$d" && "$BIN/$C" -q -A $arch -H "$(homefor $arch)" --emit-lib -o libLibA.$ext "$TMP/LibA.xc" \
-              && "$BIN/$C" -q -A $arch -H "$(homefor $arch)" --emit-lib -o libLibB.$ext "$TMP/LibB.xc" $ob \
+            ( cd "$d" && "$BIN/$C" -q -A $arch -H "$(homefor $arch)" --emit-lib -o libLibA${ext:+.$ext} "$TMP/LibA.xc" \
+              && "$BIN/$C" -q -A $arch -H "$(homefor $arch)" --emit-lib -o libLibB${ext:+.$ext} "$TMP/LibB.xc" $ob \
               && "$BIN/$C" -q -A $arch -H "$(homefor $arch)" -L . -o $exe prog.xc ) 2>"$d/err" \
                 || { bad "$arch $C, $1 then $2$tag: build failed"; sed 's/^/        /' "$d/err" | head -4; continue; }
             got=$($run "$d")
@@ -190,6 +192,15 @@ elif command -v wine >/dev/null 2>&1; then
     fi
 else
     echo "SKIP  win64: no wine — built nothing, ran nothing"
+fi
+
+before=$fail
+run_node() { ( cd "$1" && perl -e 'alarm 60; exec @ARGV' node prog.js ); }
+if command -v node >/dev/null 2>&1; then
+    matrix wasm32 "" run_node
+    [ $fail = $before ] && echo "PASS  wasm32: two libraries share their standard-library state (under node)"
+else
+    echo "SKIP  wasm32: no node — built nothing, ran nothing"
 fi
 
 [ $fail = 0 ] && echo "std-share: ok"

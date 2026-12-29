@@ -325,6 +325,13 @@ static BOOL sNeedsCa;    // the program holds the class-array arena (ClassArena.
 static NSMutableData *sLibImage;
 static NSMutableArray<NSArray *> *sLibRelocs;
 static NSMutableArray<NSArray *> *sAddrGetters;
+// A library's standard-library state shared with other libraries (#1696):
+// each name's word, the words the loader binds and the state each names, and
+// their table's offset (0 for none). As the port's _shSlot/_shWords/_shTab.
+static NSMutableDictionary<NSString *, NSNumber *> *sShSlot;
+static NSMutableArray<NSNumber *> *sShWords;
+static NSMutableArray<NSString *> *sShNames;
+static uint32_t sShTab;
 // ── link-libs state ────────────────────────────────────────────────────────
 // Extern data symbols resolved through an imported __addr_<name> getter
 // (name → package, plus a deterministic registration order; a library that
@@ -431,6 +438,10 @@ static NSString *watStringLit(NSData *bytes) {
     sLibImage = sEmitLib ? [NSMutableData data] : nil;
     sLibRelocs = sEmitLib ? [NSMutableArray array] : nil;
     sAddrGetters = sEmitLib ? [NSMutableArray array] : nil;
+    sShSlot = [NSMutableDictionary dictionary];
+    sShWords = [NSMutableArray array];
+    sShNames = [NSMutableArray array];
+    sShTab = 0;
     sExternAddrPkg = (sLinkLibs || sEmitLib) ? [NSMutableDictionary dictionary] : nil;
     sExternAddrOrder = (sLinkLibs || sEmitLib) ? [NSMutableArray array] : nil;
     sAppFixups = sLinkLibs ? [NSMutableArray array] : nil;
@@ -1009,6 +1020,22 @@ static NSString *wasmExportNameOf(XTIRSymbol *sym, NSString *fallback) {
         NSUInteger n = (sym.vtableEntryNames ?: @[]).count;
         sDataEnd = alignUp32(sDataEnd + (uint32_t)(n * 4), 8);
     }
+    // A library's standard-library state shared with other libraries
+    // (#1696): reached through a word of its own, which its relocations point
+    // at its own copy and the loader then at the copy the program uses. As
+    // the port.
+    for (XTIRSymbol *sym in (sEmitLib ? mod.symbols : @[])) {
+        if (sym.isExternalGlobal || ![sym.attributes[@"interpose"] boolValue]) continue;
+        if (sym.kind != XTIRSymbolKindDataGlobal && sym.kind != XTIRSymbolKindVTable) continue;
+        NSNumber *own = sSymAddr[sym.name];
+        if (!own) continue;
+        sShSlot[sym.name] = @(sDataEnd);
+        [sShWords addObject:@(sDataEnd)];
+        [sShNames addObject:sym.name];
+        [sLibRelocs addObject:@[@(sDataEnd), @"data", own]];
+        sDataEnd += 4;
+    }
+    sDataEnd = alignUp32(sDataEnd, 8);
     for (XTIRSymbol *sym in mod.symbols) {
         if (sym.kind != XTIRSymbolKindVTable) continue;
         if (sym.isExternalGlobal) continue;
@@ -1051,6 +1078,11 @@ static NSString *wasmExportNameOf(XTIRSymbol *sym, NSString *fallback) {
                 if (sEmitLib) {
                     w[i] = 0;
                     [sLibRelocs addObject:@[@(base + i * 4), @"data", addr]];
+                    // …and bound with the state it names (#1696).
+                    if (sShSlot[e]) {
+                        [sShWords addObject:@(base + (uint32_t)i * 4)];
+                        [sShNames addObject:e];
+                    }
                 } else {
                     w[i] = addr.unsignedIntValue;
                 }
@@ -1089,6 +1121,28 @@ static NSString *wasmExportNameOf(XTIRSymbol *sym, NSString *fallback) {
         else [sDataSegments addObject:
             [NSString stringWithFormat:@"  (data (i32.const %u) \"%@\") ;; %@\n",
                 base, watStringLit(words), sym.name]];
+    }
+    // The words to bind (#1696): a count, then each word's offset and its
+    // symbol's name's, then the names; __wasm_apply_relocs hands it to the
+    // loader's env.__xcc_std_bind once its relocations are done. As the port.
+    if (sEmitLib && sShWords.count) {
+        uint32_t n = (uint32_t)sShWords.count;
+        sShTab = sDataEnd;
+        NSMutableData *tb = [NSMutableData data];
+        uint32_t v = n;
+        [tb appendBytes:&v length:4];
+        uint32_t nameAt = sShTab + 4 + n * 8;
+        for (uint32_t i = 0; i < n; i++) {
+            v = sShWords[i].unsignedIntValue;
+            [tb appendBytes:&v length:4];
+            [tb appendBytes:&nameAt length:4];
+            nameAt += (uint32_t)[sShNames[i] lengthOfBytesUsingEncoding:NSUTF8StringEncoding] + 1;
+        }
+        for (NSString *nm in sShNames)
+            [tb appendBytes:nm.UTF8String length:[nm lengthOfBytesUsingEncoding:NSUTF8StringEncoding] + 1];
+        [self libPlace:tb at:sShTab];
+        sDataEnd = alignUp32(sDataEnd + (uint32_t)tb.length, 8);
+        sImportSigs[@"__xcc_std_bind"] = @"(param i32)";
     }
     // Constant-pool aggregates (ConstAgg operands) — flattened to bytes at
     // the RECORDED layout offsets; read-only, so the SSA value can alias the
@@ -1568,6 +1622,12 @@ static NSString *wasmExportNameOf(XTIRSymbol *sym, NSString *fallback) {
             NSNumber *fnIdx = sym ? sFnTableIndex[sym.name] : nil;
             if (addr && threadVaBuf() && [sym.name isEqualToString:@"__xtc_va_buf"]) {
                 [out appendString:@"    global.get $__va_buf ;; &__xtc_va_buf\n"];
+            } else if (addr && sEmitLib && sShSlot[sym.name]) {
+                // Shared with other libraries (#1696): from this library's
+                // word for it. As the port.
+                [out appendFormat:@"    global.get $__memory_base\n"
+                                  @"    i32.const %u\n    i32.add\n    i32.load ;; &%@ (shared)\n",
+                                  sShSlot[sym.name].unsignedIntValue, sym.name];
             } else if (addr) {
                 // A library's data addresses are RELATIVE — rebase off
                 // __memory_base at every constant site (decision 2).
@@ -3542,6 +3602,10 @@ static const char *kSimdUnregHook =
         isFn ? @"__table_base" : @"__memory_base",
         [r[2] unsignedIntValue]];
     }
+    // The shared state's words, bound before the inits use it (#1696).
+    if (sShTab)
+        [out appendFormat:@"    global.get $__memory_base\n    i32.const %u\n    i32.add\n"
+                          @"    call $__xcc_std_bind\n", sShTab];
     for (NSString *initName in mod.moduleInitFunctionNames)
         [out appendFormat:@"    call $%@\n", initName];
     [out appendString:@"  )\n"];
