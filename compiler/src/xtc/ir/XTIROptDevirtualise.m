@@ -253,9 +253,14 @@ static BOOL smallLeaf(XTIRFunction* f)
         {
         if (s.kind != XTIRSymbolKindVTable || !hasSlot(s, slot) || ![self vtable:s descends:root])
             continue;
+        // A class whose copy of the method is not a small leaf here (a
+        // library's, whose body the module only has when the interface
+        // carried it) keeps the dispatch: its objects fail the test and take
+        // the fallback, so the classes that qualify still count. As the port
+        // (#566).
         XTIRFunction* body = [self func:s.vtableEntryNames[(NSUInteger)slot]];
         if (!body || !smallLeaf(body))
-            return @[];
+            continue;
         [out addObject:s];
         if (out.count > DV_MAX)
             return @[];
