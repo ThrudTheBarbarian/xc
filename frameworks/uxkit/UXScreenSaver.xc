@@ -31,6 +31,9 @@
 #import "RunLoop.xc"      // the idle clock's timer, on the main run loop
 #define UX_SCREENSAVER_TIMER 1
 #endif
+#if OS_linux && !OS_android
+u8* getenv(u8* name);     // XSCREENSAVER_WINDOW: the xscreensaver hack's window
+#endif
 
 // How far the pointer may move after the cover opens before that counts as input: 8 px.
 #define UX_SAVER_MOVE_SLOP 8
@@ -410,7 +413,7 @@ class UXScreenSaver : Object
         }
     }
 
-// ---- native screensaver hosts: Windows .scr (/s show, /c configure, /p preview) ----------------
+// ---- native screensaver hosts: Windows .scr (/s, /c, /p) and the X11 xscreensaver hack ------------
 //
 // A program that can also be run by the desktop's screensaver host hands its arguments here:
 //
@@ -427,9 +430,11 @@ class UXScreenSaver : Object
 //         }
 //
 // On Windows the host runs the program with /s (show, full screen), /c or /c:<hwnd> (configure, owned
-// by that window) and /p <hwnd> (preview, an embedded child of that window).  parse answers 0 unless
-// the arguments are one of those and the backend has the hooks (windowCreateEmbedded); elsewhere the
-// program runs normally.
+// by that window) and /p <hwnd> (preview, an embedded child of that window).  On Linux X11 xscreensaver
+// runs it with XSCREENSAVER_WINDOW set to the window it owns (or -window-id <id>): the host draws the
+// content into that window through the GTK driver's X11 hooks (libUXX11.c) and ends when the window is
+// destroyed or unmapped.  parse answers 0 unless the invocation is one of those; elsewhere the program
+// runs normally.
 #define UX_HOST_NONE 0
 #define UX_HOST_SHOW 1
 #define UX_HOST_CONFIG 2
@@ -542,12 +547,39 @@ class UXScreenSaverHost : Object
         }
 
     // The host's invocation in the program's arguments, or 0 for a normal run: /s (show), /c or
-    // /c:<hwnd> (configure), /p <hwnd> (preview), in either case (with / or -).  Only where the backend
-    // has embedded child windows (Win32); 0 elsewhere.
+    // /c:<hwnd> (configure), /p <hwnd> (preview), in either case (with / or -) on Windows, and on
+    // Linux X11 the xscreensaver hack: XSCREENSAVER_WINDOW names the window to draw in, or
+    // -window-id <id> (the same window, for a standalone run).  0 elsewhere.
     static UXScreenSaverHost* parse(i32 argc, u8** argv)
         {
-#if !OS_windows
-        return (UXScreenSaverHost*)0; // the native host invocation exists on Windows (.scr /s /c /p)
+#if OS_linux && !OS_android
+        u8* xw = getenv((u8*)"XSCREENSAVER_WINDOW");
+        if (xw != (u8*)0 && xw[0] != (u8)0)
+            {
+            pointer xwin = _uxHostParseHandle(xw);
+            if (xwin != (pointer)0)
+                {
+                UXScreenSaverHost* h = new UXScreenSaverHost();
+                h.hostMode = (i32)UX_HOST_SHOW;
+                h.hostParent = xwin;
+                return h;
+                }
+            }
+        if (argc >= (i32)3 && argv[1] != (u8*)0
+            && (UXStr.same(argv[1], (u8*)"-window-id") || UXStr.same(argv[1], (u8*)"--window-id")))
+            {
+            pointer xwin = _uxHostParseHandle(argv[2]);
+            if (xwin != (pointer)0)
+                {
+                UXScreenSaverHost* h = new UXScreenSaverHost();
+                h.hostMode = (i32)UX_HOST_SHOW;
+                h.hostParent = xwin;
+                return h;
+                }
+            }
+        return (UXScreenSaverHost*)0;
+#elif !OS_windows
+        return (UXScreenSaverHost*)0; // the Windows invocation is below; nowhere else
 #endif
         if (argc < (i32)2)
             {
@@ -648,6 +680,17 @@ class UXScreenSaverHost : Object
         hostReady = true;
         if (hostMode == (i32)UX_HOST_SHOW)
             {
+#if OS_linux && !OS_android
+            if (hostParent != (pointer)0)
+                {
+                i32 hr = self.hostX11();
+                if (hr != (i32)-1)
+                    {
+                    return hr; // the xscreensaver hack: 0 when the window went, 1 on a failure
+                    }
+                // -1: no X11 host on this backend; the ordinary full-screen cover below
+                }
+#endif
             UXScreenSaver* s = UXScreenSaver.make();
             s.setContentView(makeContent);
             UXScreenSaverHost* me = self;
@@ -726,6 +769,117 @@ class UXScreenSaverHost : Object
             app.stop();
             }
         }
+
+#if OS_linux && !OS_android
+    // The X11 screensaver hack: draw the content in the X11 window the host was given
+    // ($XSCREENSAVER_WINDOW, or -window-id) until it is destroyed or unmapped (or, in a standalone
+    // run, a key or button is pressed), running RunLoop timers for animation.  -1 when the backend
+    // has no X11 host or the window cannot be opened; 1 when drawing failed; 0 when it ended as it
+    // should (the app is stopped).
+    i32 hostX11(void)
+        {
+        callback op pointer(pointer win, i32* w, i32* h) = &gDriver.x11Open;
+        callback sz void(pointer hd, i32* w, i32* h) = &gDriver.x11Size;
+        callback put i32(pointer hd, u32* px, i32 w, i32 h) = &gDriver.x11Put;
+        callback nx i32(pointer hd, i32 ms) = &gDriver.x11Next;
+        callback cl void(pointer hd) = &gDriver.x11Close;
+        if (!op || !sz || !put || !nx || !cl)
+            {
+            return (i32)-1;
+            }
+        UXView* cv = (UXView*)0;
+        block mk UXView*(i32 display) = makeContent;
+        if (mk)
+            {
+            cv = mk((i32)0);
+            }
+        if (cv == (UXView*)0)
+            {
+            cv = new SaverBlankView();
+            }
+        i32 w = 0;
+        i32 h = 0;
+        pointer hd = op(hostParent, &w, &h);
+        if (hd == (pointer)0)
+            {
+            return (i32)-1;
+            }
+        if (w <= 0 || h <= 0)
+            {
+            if (cl)
+                {
+                cl(hd);
+                }
+            return (i32)-1;
+            }
+        i32 rc = 0;
+        bool redraw = true;
+        bool done = false;
+        while (!done)
+            {
+            if (redraw)
+                {
+                UXImage* im = cv.renderAt(w, h);
+                if (im == (UXImage*)0)
+                    {
+                    rc = 1;
+                    break;
+                    }
+                if (!put)
+                    {
+                    rc = 1;
+                    break;
+                    }
+                bool shown = put(hd, im.px, w, h);
+                if (!shown)
+                    {
+                    break; // the window has gone
+                    }
+                redraw = false;
+                }
+            i32 ev = 0;
+            if (nx)
+                {
+                ev = nx(hd, (i32)25);
+                }
+            if (ev == 3 || ev == 4)
+                {
+                done = true; // destroyed or unmapped (a key or button: a standalone run dismissed)
+                }
+            else if (ev == 1)
+                {
+                redraw = true;
+                }
+            else if (ev == 2)
+                {
+                i32 nw = w;
+                i32 nh = h;
+                if (sz)
+                    {
+                    sz(hd, &nw, &nh);
+                    }
+                if (nw > 0 && nh > 0 && (nw != w || nh != h))
+                    {
+                    w = nw;
+                    h = nh;
+                    redraw = true;
+                    }
+                }
+#ifdef UX_SCREENSAVER_TIMER
+            if (RunLoop.main().runPending() > (u32)0)
+                {
+                redraw = true;
+                }
+#endif
+            }
+        if (cl)
+            {
+            cl(hd);
+            }
+        hostFinished(); // app.stop(): the run loop ends now, not after this returns
+        return rc;
+        }
+#endif
 
     // The preview's timer: follow the parent's size; when the parent is gone, close the window and end.
     void hostSync(void)

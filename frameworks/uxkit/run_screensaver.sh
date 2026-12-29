@@ -1,12 +1,15 @@
 #!/bin/sh
 # run_screensaver.sh — the screensaver-cover gates (appkit-, gtk-, win32-screensaver): test_uxscreensaver.xc,
 # one source, built for each desktop backend: displays listed, the cover opened by the idle clock, the
-# content drawn, input dismissed and consumed, show/hide/stop, and the timer opening it; and on Win32
-# test_scrhost.xc: the .scr host modes (/p embedded preview, /c owned settings window, /s show).  AppKit runs
-# interactive (through UX_MAC_GUI_HOST when set) and headless (UX_HEADLESS); GTK and Win32 once (each
-# window needs its display server: X11/Wayland, or Wine).  The headless leg runs on this Mac (no window
-# is shown); the others go through UX_MAC_GUI_HOST when it is set.  Each leg skips cleanly when its platform is absent.
-#   sh run_screensaver.sh [appkit|gtk|win32|all]
+# content drawn, input dismissed and consumed, show/hide/stop, and the timer opening it; on Win32
+# test_scrhost.xc: the .scr host modes (/p embedded preview, /c owned settings window, /s show); and on
+# Linux X11 (under Xvfb, libUXGtk.so with libUXX11.c) test_x11hack.xc: the xscreensaver hack drawing
+# into a foreign X11 window ($XSCREENSAVER_WINDOW or -window-id), following its resize, exiting 0 when
+# it is destroyed or unmapped.  AppKit runs interactive (through UX_MAC_GUI_HOST when set) and headless
+# (UX_HEADLESS); GTK and Win32 once (each window needs its display server: X11/Wayland, or Wine).  The
+# headless leg runs on this Mac (no window is shown); the others go through UX_MAC_GUI_HOST when it is
+# set.  Each leg skips cleanly when its platform is absent.
+#   sh run_screensaver.sh [appkit|gtk|win32|x11|all]
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
 . "$here/tools/mac_run.sh" # ux_mac_run: here, or on UX_MAC_GUI_HOST
@@ -60,6 +63,21 @@ if [ "$leg" = all ] || [ "$leg" = win32 ]; then
     if echo "$out" | grep -aq '^PASS'; then echo "== win32-scrhost: OK =="; else echo "== win32-scrhost: FAILED =="; fails=$((fails + 1)); fi
   else
     echo "== win32-screensaver: skipped (no wine) =="
+  fi
+fi
+if [ "$leg" = all ] || [ "$leg" = x11 ]; then
+  if [ "$(uname -s)" = Linux ] && pkg-config --exists gtk4 2>/dev/null && command -v Xvfb >/dev/null 2>&1; then
+    cc -shared -fPIC -O1 -I "$here" "$here/libUXGtk.c" "$here/libUXX11.c" $(pkg-config --cflags --libs gtk4) -ldl -o "$work/libUXGtk.so"
+    (cd "$work" && "$xcc" -D UX_GTK -I "$here" "$here/test_x11hack.xc" -Xlinker libUXGtk.so -o "$work/x11hack" -q)
+    Xvfb :97 -screen 0 1024x768x24 >/dev/null 2>&1 &
+    xvfb=$!
+    sleep 1
+    out=$(cd "$work" && DISPLAY=:97 LD_LIBRARY_PATH="$work" timeout 90 "$work/x11hack" 2>&1)
+    kill $xvfb 2>/dev/null
+    echo "$out" | grep -a '^  (\|^PASS\|^FAIL' | sed "s/^/  [x11] /"
+    if echo "$out" | grep -aq '^PASS'; then echo "== x11-hack: OK =="; else echo "== x11-hack: FAILED =="; fails=$((fails + 1)); fi
+  else
+    echo "== x11-hack: skipped (not Linux, or no gtk4 or Xvfb) =="
   fi
 fi
 [ $fails = 0 ] || exit 1

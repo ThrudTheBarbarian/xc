@@ -1,13 +1,16 @@
 ---
 title: UXScreenSaverHost
-description: "Run a program as a desktop's own screensaver host: the Windows .scr modes (/s show, /c configure, /p preview), with the same content view as UXScreenSaver."
+description: "Run a program as a desktop's own screensaver host: the Windows .scr modes (/s show, /c configure, /p preview) and the Linux X11 xscreensaver hack, with the same content view as UXScreenSaver."
 ---
 
 `UXScreenSaverHost` lets a program be run by the desktop's screensaver host as
 well as on its own. On Windows a screensaver is an executable with a `.scr`
 extension that the system starts with `/s` (show, full screen), `/c` or
-`/c:<hwnd>` (configure) or `/p <hwnd>` (preview into a window it owns).
-`parse` recognises those arguments; `run` opens what the mode asks for.
+`/c:<hwnd>` (configure) or `/p <hwnd>` (preview into a window it owns). On
+Linux X11, xscreensaver runs a hack with `XSCREENSAVER_WINDOW` set to the
+window it owns (or `-window-id <id>`), and the host draws the content into
+that window. `parse` recognises those invocations; `run` opens what the mode
+asks for.
 
 ```c
 #use <UXKit>            // or #import "UXScreenSaver.xc"
@@ -30,25 +33,27 @@ i32 main(i32 argc, u8** argv)
     }
 ```
 
-`parse` answers 0 for a normal run — any other arguments, or a platform whose
-backend has no embedded child windows (everything but Win32) — so the same
-executable runs as the app and, copied to a `.scr` file, as the screensaver.
+`parse` answers 0 for a normal run — any other arguments, or a platform with
+no screensaver host (macOS, iOS, Android, the web, GEM) — so the same
+executable runs as the app and, copied to a `.scr` file on Windows or run by
+xscreensaver on Linux X11, as the screensaver.
 
 | mode | arguments | what `run` does |
 | --- | --- | --- |
 | show | `/s` (or `/S`, `-s`) | opens the cover at once on every display with the content view (`UXScreenSaver.show()` with the idle clock off) and ends the program when any input dismisses it |
 | configure | `/c`, `/c:<hwnd>`, `-c <hwnd>` | opens a window titled "Settings" with the view from `setConfigView`, owned by the window handle given (the owner takes no input until it closes); without a config view, the client delegate's `applicationDidStart` runs |
 | preview | `/p <hwnd>` | opens an embedded child window in the window handle given, drawing the content view for display 0, filling the parent's client area and following its resizes, and ends when the parent window is destroyed |
+| show (X11) | `XSCREENSAVER_WINDOW=<id>`, or `-window-id <id>` | draws the content view for display 0 in the X11 window given, following its resizes, and ends when the window is destroyed or unmapped (or, with `-window-id`, a key or button is pressed) |
 
 The handle is read as a number: `0x…` or digits and letters (`1A2B`) in hex,
 plain digits in decimal.
 
 ## Platform support
 
-Only Win32. On macOS, Linux, iOS, Android, the web and GEM `parse` always
-answers 0. (The X11 xscreensaver hack and the macOS `.saver` shim are separate;
-macOS and Wayland have no third-party screensaver host that stays inside an app
-window, so the built-in cover is the path there.)
+Win32 and Linux X11 (the GTK backend). On macOS, Wayland/GNOME, iOS, Android,
+the web and GEM `parse` always answers 0, and the built-in cover is the only
+path. The macOS `.saver` shim is a separate question: the system's sandbox and
+signing rules for it are not settled, so UXKit does not provide one.
 
 ## The configure window
 
@@ -64,9 +69,24 @@ window of the parent handle, sized to the parent's client rectangle. The host
 checks it every 150 ms on the main run loop with `UXWindow.syncEmbedded`,
 refitting it to the parent and ending when the parent is gone.
 
+## The X11 xscreensaver hack
+
+xscreensaver starts a hack as an ordinary program with `XSCREENSAVER_WINDOW`
+set to the id of a window it owns and keeps reading input and killing the
+program itself. GTK 4 cannot draw into another program's X11 window, so the
+host has a small X11 path of its own: `UXScreenSaverHost` watches the window
+through the GTK driver's X11 hooks (`libUXX11.c`, Xlib loaded with `dlopen`),
+renders the content view offscreen with `UXView.renderAt` and puts the whole
+picture into the window with `XPutImage`. It redraws on `Expose` and
+`ConfigureNotify` (following the window's size), runs `RunLoop` timers so the
+content still animates, and ends the program when the window sends
+`DestroyNotify` or `UnmapNotify`; with `-window-id <id>` a key or button press
+also ends it, as input dismisses the built-in cover. The build links
+`libUXX11.c` into the GTK library (`libUXGtk.so`).
+
 ## Topics
 
-[parse](#parse) · [mode](#mode) · [parentWindow](#parentwindow) · [setContentView](#setcontentview) · [setConfigView](#setconfigview) · [setClientDelegate](#setclientdelegate) · [run](#run) · [hostStarted](#hoststarted) · [hostFinished](#hostfinished) · [hostSync](#hostsync)
+[parse](#parse) · [mode](#mode) · [parentWindow](#parentwindow) · [setContentView](#setcontentview) · [setConfigView](#setconfigview) · [setClientDelegate](#setclientdelegate) · [run](#run) · [hostStarted](#hoststarted) · [hostFinished](#hostfinished) · [hostSync](#hostsync) · [hostX11](#hostx11)
 
 ### parse
 
@@ -74,7 +94,10 @@ refitting it to the parent and ending when the parent is gone.
 static UXScreenSaverHost* parse(i32 argc, u8** argv)
 ```
 
-The host invocation in the program's arguments, or 0 for a normal run.
+The host invocation in the program's arguments, or 0 for a normal run. On
+Windows: `/s`, `/c`, `/c:<hwnd>`, `/p <hwnd>`. On Linux X11:
+`XSCREENSAVER_WINDOW` set to a window id, or `-window-id <id>` (or
+`--window-id <id>`).
 
 ### mode
 
@@ -91,8 +114,8 @@ i32 mode(void)
 pointer parentWindow(void)
 ```
 
-The foreign window handle the host was given: `/p`'s parent, `/c`'s owner; 0
-without one.
+The foreign window handle the host was given: `/p`'s parent, `/c`'s owner, the
+X11 window of the xscreensaver hack; 0 without one.
 
 ### setContentView
 
@@ -155,3 +178,14 @@ void hostSync(void)
 
 Internal: the preview's timer — follows the parent's size, and closes the
 window and ends the run when the parent is gone.
+
+### hostX11
+
+```c
+i32 hostX11(void)
+```
+
+Internal (Linux X11): the xscreensaver hack loop — draws the content view in
+the X11 window `parentWindow` names until it is destroyed or unmapped, then
+stops the app. Answers -1 when the backend has no X11 host or the window
+cannot be opened, 1 when drawing failed, 0 when it ended as it should.

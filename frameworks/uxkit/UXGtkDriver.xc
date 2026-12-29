@@ -80,6 +80,12 @@ i32 ux_gtk_window_create_cover(i32 x, i32 y, i32 w, i32 h, i32 display);
 void ux_gtk_window_open_cover(i32 handle);
 i32 ux_gtk_window_test_cover(i32 handle);
 i64 ux_gtk_idle_seconds(void);
+// The X11 host helper (libUXX11.c): a foreign X11 window, the xscreensaver hack.
+pointer ux_x11_open(pointer win, i32* w, i32* h);
+void ux_x11_size(pointer hd, i32* w, i32* h);
+i32 ux_x11_put(pointer hd, u32* px, i32 w, i32 h);
+i32 ux_x11_next(pointer hd, i32 timeoutMs);
+void ux_x11_close(pointer hd);
 void ux_gtk_window_set_title(i32 handle, u8* s);
 void ux_gtk_window_front(i32 handle);
 void ux_gtk_window_set_visible(i32 handle, i32 on);
@@ -1362,6 +1368,27 @@ class UXGtkDriver : Object<UXViewDriver>
     i64 idleSeconds(void)
         {
         return ux_gtk_idle_seconds();
+        }
+    // The X11 screensaver hack (UXScreenSaverHost): a foreign X11 window, through libUXX11.c.
+    pointer x11Open(pointer win, i32* w, i32* h)
+        {
+        return ux_x11_open(win, w, h);
+        }
+    void x11Size(pointer hd, i32* w, i32* h)
+        {
+        ux_x11_size(hd, w, h);
+        }
+    i32 x11Put(pointer hd, u32* px, i32 w, i32 h)
+        {
+        return ux_x11_put(hd, px, w, h);
+        }
+    i32 x11Next(pointer hd, i32 timeoutMs)
+        {
+        return ux_x11_next(hd, timeoutMs);
+        }
+    void x11Close(pointer hd)
+        {
+        ux_x11_close(hd);
         }
     void windowDestroy(i32 handle)
         {

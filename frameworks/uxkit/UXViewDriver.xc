@@ -630,6 +630,19 @@ protocol UXViewDriver
     // above the owner, which takes no input until this window closes.
     optional void windowSetOwner(i32 handle, pointer owner);
 
+    // A foreign X11 window the host draws into (the xscreensaver hack, $XSCREENSAVER_WINDOW): the
+    // raw steps UXScreenSaverHost's X11 loop calls, the Xlib side in libUXX11.c.  x11Open watches
+    // the window named by its id and gives its size, answering a handle (0 when it cannot be
+    // opened); x11Put puts the whole picture (u32 0xAARRGGBB) and answers 0 when the window has
+    // gone; x11Next waits up to timeoutMs for an event: 0 none, 1 Expose, 2 ConfigureNotify,
+    // 3 destroyed or unmapped, 4 a key or button press.  Optional: only a backend with an X11
+    // connection has them (the GTK driver).
+    optional pointer x11Open(pointer win, i32 * w, i32 * h);
+    optional void x11Size(pointer hd, i32 * w, i32 * h);
+    optional i32 x11Put(pointer hd, u32 * px, i32 w, i32 h);
+    optional i32 x11Next(pointer hd, i32 timeoutMs);
+    optional void x11Close(pointer hd);
+
     // Window chrome the native frame renders — neutral here, GEM's WF_*/hi-lo pack lives
     // in the driver (§11: "the toolkit is where types go; the [native layer] is where
     // compatibility goes").
