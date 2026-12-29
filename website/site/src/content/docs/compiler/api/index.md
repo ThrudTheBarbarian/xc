@@ -49,6 +49,7 @@ support/
     Date.xc             ← the wall clock, dates, RFC 3339 and RFC 5322
     FdWatch.xc          ← a run loop woken when a socket is ready
     MonotonicClock.xc   ← the monotonic clock
+    SystemState.xc      ← idle time, power, thermal pressure, the GPUs par can use
   arm64/lib/          ← macOS / Linux on 64-bit ARM
     Stdio.xc  Math.xc  Time.xc  Heap.xc  FILE.xc  Files.xc  Process.xc
     Gfx*.xc  GfxFactory.xc  Platform.xc
@@ -184,6 +185,7 @@ and every method grouped by task with a jump-list at the top.
 | [`FdWatch`](/compiler/api/fdwatch/) | a block posted to a run loop each time a socket is ready to read or write |
 | [`NetworkMonitor`](/compiler/api/networkmonitor/) | told when network connectivity changes: a notification on the main run loop with the new path |
 | [`MonotonicClock`](/compiler/api/monotonicclock/) | the host's monotonic clock in nanoseconds |
+| [`SystemState`](/compiler/api/systemstate/) | idle time, mains or battery, thermal pressure and the GPUs par can use, with a notification on the main run loop when any of it changes |
 
 **[6502 (8-bit)](/compiler/api/6502/)**: the utilities the 8-bit target provides in place of an OS: [`Time`](/compiler/api/time/), [`Heap`](/compiler/api/heap/), [`Vbi`](/compiler/api/vbi/), [`System`](/compiler/api/system/). On the native targets these are thin wrappers over the host. On the 6502 they are target-specific implementations.
 

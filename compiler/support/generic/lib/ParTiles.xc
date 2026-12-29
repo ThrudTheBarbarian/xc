@@ -439,6 +439,39 @@ class ParTiles
         return out;
         }
 
+    // Par.gpuInfo (SystemState.gpus()): one GPUInfo per GPU worker in the set,
+    // appended to `out`. Makes the set ready first. The CPU pool is left out;
+    // a worker whose peer drives the same card (Vulkan beside CUDA) is left
+    // out too, as count() leaves it out of the GPU count; remote workers are
+    // in, with the memory their daemon reported. totalBytes and freeBytes are
+    // what the worker's memory() says: CUDA cuMemGetInfo_v2 on its context;
+    // Vulkan the device-local heaps' total and VK_EXT_memory_budget's budget
+    // less usage (0 free without the extension); Metal the recommended
+    // working-set size and what is left of it (on Apple silicon a budget of
+    // unified memory, not physical VRAM).
+    static void gpuInfo(Array* out)
+        {
+        ParTiles.ready();
+        for (u32 i = (u32)0; i < _workers.count(); i = i + (u32)1)
+            {
+            ParWorker* w = (ParWorker*)_workers.get(i);
+            if (w._preferredPeer != (ParWorker*)0)
+                continue;
+            String* id = w.identity();
+            if (id.byteLength() == (u32)0 || id.equals(String.withCString("cpu")))
+                continue;
+            u64 total = (u64)0;
+            u64 free = (u64)0;
+            w.memory(&total, &free);
+            GPUInfo* g = new GPUInfo();
+            g.name = id;
+            g.totalBytes = total;
+            g.freeBytes = free;
+            g.remote = id.hasPrefix(String.withCString("remote:"));
+            out.add((Object*)g);
+            }
+        }
+
     // The named workers, GPUs before the CPU pool whatever the order given.
     static void makeWorkers(String* names)
         {

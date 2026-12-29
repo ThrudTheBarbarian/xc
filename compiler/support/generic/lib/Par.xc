@@ -1770,6 +1770,18 @@ class ParTrap
     }
 #endif
 
+// One GPU par can use, as Par.gpuInfo (and SystemState.gpus() over it) reports
+// it (#2109): the worker's identity as Par.ranOn gives it, and the device's
+// memory as its runtime tells it. Defined here, in the runtime, because
+// Par.gpuInfo makes them and SystemState.xc imports this file.
+class GPUInfo : Object
+    {
+    String* name;      // "cuda:<name>", "vulkan:<name>:…", "metal:<name>", "remote:<name>"
+    u64 totalBytes;    // the device's memory as its driver reports it; 0 unknown
+    u64 freeBytes;     // free now (see SystemState.gpus()); 0 unknown
+    bool remote;       // a par worker on another machine (name starts "remote:")
+    }
+
 #if ARCH_6502 || ARCH_m68k
 // The 6502 and the m68k have no threads and no devices: every block runs on
 // the calling thread, in one run over its range. This is all of Par there,
@@ -1874,6 +1886,16 @@ class Par
     static String* gpuIdentity(void)
         {
         return String.withCString("");
+        }
+
+    // No GPUs to report on this target (SystemState.gpus()).
+    static void gpuInfo(Array* out)
+        {
+        }
+
+    static bool gpuStarted(void)
+        {
+        return false;
         }
 
     static Array* ranOn(u8* block)
@@ -2764,6 +2786,32 @@ class Par
         return String.withCString("");
         }
 #endif
+
+    // The GPUs this program can use, appended to `out` as GPUInfo: each GPU
+    // worker of par's set — every card, local or remote, but not the CPU pool
+    // and not the Vulkan view of a card CUDA drives. Makes the worker set
+    // ready first: the first call opens every GPU (hundreds of milliseconds,
+    // as the first par block does). Empty with --par-devices=cpu or
+    // XC_PAR_WORKERS=cpu, on wasm32 (WebGPU reports no memory), and on
+    // targets without a GPU runtime. SystemState.gpus() returns these.
+    static void gpuInfo(Array* out)
+        {
+#if !ARCH_wasm32
+        ParTiles.gpuInfo(out);
+#endif
+        }
+
+    // Whether the GPU worker set has been started (opened) in this process:
+    // Par.gpuInfo and a par block's first run do; SystemState.start() watches
+    // the GPU list only once it is.
+    static bool gpuStarted(void)
+        {
+#if !ARCH_wasm32
+        return ParTiles.started();
+#else
+        return false;
+#endif
+        }
 
     // The hardware the block's last run used, as its runtimes name it: "cpu",
     // "metal:…", "cuda:…", "vulkan:…", "remote:…" — several when the run was
