@@ -67,7 +67,7 @@ if [ "$leg" = all ] || [ "$leg" = win32 ]; then
 fi
 if [ "$leg" = all ] || [ "$leg" = x11 ]; then
   if [ "$(uname -s)" = Linux ] && pkg-config --exists gtk4 2>/dev/null && command -v Xvfb >/dev/null 2>&1; then
-    cc -shared -fPIC -O1 -I "$here" "$here/libUXGtk.c" "$here/libUXX11.c" $(pkg-config --cflags --libs gtk4) -ldl -o "$work/libUXGtk.so"
+    cc -shared -fPIC -O1 -I "$here" "$here/libUXGtk.c" $(pkg-config --cflags --libs gtk4) -ldl -o "$work/libUXGtk.so"
     (cd "$work" && "$xcc" -D UX_GTK -I "$here" "$here/test_x11hack.xc" -Xlinker libUXGtk.so -o "$work/x11hack" -q)
     Xvfb :97 -screen 0 1024x768x24 >/dev/null 2>&1 &
     xvfb=$!

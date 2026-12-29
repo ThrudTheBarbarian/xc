@@ -1,6 +1,7 @@
 /* libUXX11.c — the X11 host helper for UXScreenSaverHost: draw the screensaver's view into an
  * X11 window the program does not own (the xscreensaver hack, $XSCREENSAVER_WINDOW), and the
- * window side of the Xvfb test of it.
+ * window side of the Xvfb test of it.  libUXGtk.c includes this file, so it is built with the
+ * GTK library; the test can also compile it on its own.
  *
  * Xlib is loaded with dlopen at the first call (libX11.so.6, then libX11.so), so nothing links
  * -lX11 and the file builds where there is no X11.  The pixels arrive as the u32 0xAARRGGBB the

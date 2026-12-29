@@ -8878,3 +8878,8 @@ void ux_gtk_node_gone(int handle, int n)
     gTvCss[handle][n] = NULL;
     gSens[handle][n] = 0;
     }
+
+/* The X11 host helper (UXScreenSaverHost's xscreensaver hack, libUXX11.c): the raw Xlib side is its
+ * own file, built with this one so every link of the GTK library carries it (it loads libX11 with
+ * dlopen at the first call and does nothing where there is no X11). */
+#include "libUXX11.c"
