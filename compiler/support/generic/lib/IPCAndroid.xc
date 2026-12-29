@@ -569,7 +569,10 @@ class IPCAndroidTransport : IPCTransport
         _jconn = xt_android_make_connection(_id);
         if (_jconn == (pointer)0)
             {
-            c._fail(IPCError.withC(IPCError.notInstalled(), "IPC: the worker's service helper is not in this APK (--ipc-peer)"));
+            // No bootstrap dex in this APK (it was built without --ipc-peer or
+            // --ipc-service): no other process's worker is reachable, so
+            // nothing serves the name.
+            c._fail(IPC._nothingServes(_name));
             return false;
             }
         i32 r = xt_android_bind(_jconn, _name.cString());
