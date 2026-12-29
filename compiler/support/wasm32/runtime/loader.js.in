@@ -223,7 +223,7 @@
         const w = new Worker(url);
         w.onerror = worker.onerror;
         w.onmessage = worker.onmessage;
-        w.postMessage({ xccThread: { module: p.module, memory: p.memory, queue: p.queue, fs: p.fs }, env: p.env });
+        w.postMessage({ xccThread: { module: p.module, memory: p.memory, queue: p.queue, fs: p.fs, ipc: p.ipc }, env: p.env });
       };
       for (let k = 0; k < p.want; k++) add();
       setInterval(() => {
@@ -248,6 +248,11 @@
   // method to run.
   const nodeWT = isNode ? require("worker_threads") : null;
   let threadBoot = isNode && nodeWT.workerData ? nodeWT.workerData.xccThread || null : null;
+  // IPC on the web (#1792): the host broker's control block and wake channel
+  // (the `xcipc` package), from the rig under Node or the page's boot message
+  // in a browser; a thread is handed the program's with its boot.
+  let ipcBoot = threadBoot ? threadBoot.ipc || null
+              : isNode && nodeWT.workerData ? nodeWT.workerData.xccIpc || null : null;
 
   // ── Node, plain browser, or the WORKER side: instantiate and run. ──
   let ringI32 = null, reqSeq = 0;
@@ -257,7 +262,8 @@
   let fsServe = null, fsForce = false;
   if (isWorker) {
     const boot = await new Promise((res) => { self.onmessage = (m) => res(m.data); });
-    if (boot.xccThread) threadBoot = boot.xccThread;
+    if (boot.xccThread) { threadBoot = boot.xccThread; if (boot.xccThread.ipc) ipcBoot = boot.xccThread.ipc; }
+    if (boot.xccIpc) ipcBoot = boot.xccIpc;
     if (boot.xccFs) fsServe = boot.xccFs;       // this worker serves files (#1170)
     if (boot.fsWorker) fsForce = true;
     if (boot.ring) ringI32 = new Int32Array(boot.ring);
@@ -277,7 +283,11 @@
   const flush = () => {
     if (!line.length) return;
     const text = outDec.decode(new Uint8Array(line), { stream: true }); line = [];
-    if (isNode) process.stdout.write(text);
+    // In a thread of a Node program, process.stdout would post through the
+    // creating thread's event loop, which is inside wasm and cannot run it:
+    // the descriptor directly.
+    if (isNode && threadBoot) { try { require("fs").writeSync(1, text); } catch (e) {} }
+    else if (isNode) process.stdout.write(text);
     else if (isWorker) self.postMessage({ xccOut: text.replace(/\n$/, "") });
     else (globalThis.xccOut || console.log)(text.replace(/\n$/, ""));
   };
@@ -393,7 +403,16 @@
       const s = (i >= 0 && i < args.length) ? args[i] : "";
       return argvPtr(i, s);
     },
-    _xt_exit: (c) => { if (isNode) process.exit(c | 0); throw new Error(`Process.exit(${c})`); },
+    _xt_exit: (c) => {
+      if (isNode) {
+        // A thread of a program under the IPC web broker: its own exit ends
+        // the program, which the broker does (a worker_thread's exit would
+        // end only the thread).
+        if (threadBoot && ipcCtl) { ipcReq(IPC.EXIT, c | 0); for (;;) Atomics.wait(ipcCtl, 11, 0); }
+        process.exit(c | 0);
+      }
+      throw new Error(`Process.exit(${c})`);
+    },
     // An integer divide or remainder by zero in an xc program: the site, then
     // exit status 70, as on every other target.
     _xt_div_zero: (p) => {
@@ -774,7 +793,8 @@
   const errFlush = () => {
     if (!errLine.length) return;
     const t = errDec.decode(new Uint8Array(errLine), { stream: true }); errLine = [];
-    if (isNode) process.stderr.write(t);
+    if (isNode && threadBoot) { try { require("fs").writeSync(2, t); } catch (e) {} }
+    else if (isNode) process.stderr.write(t);
     else if (isWorker) self.postMessage({ xccLog: t.replace(/\n$/, ""), lvl: 2 });
     else console.error(t.replace(/\n$/, ""));
   };
@@ -1083,6 +1103,118 @@
       catch (e) { return 0; }
     },
   }, extra.browser || {});
+  // The `xcipc` package (#package xcipc; IPCWeb.xc and SharedBuffer.xc on
+  // wasm32): the program side of IPC on the web (#1792). The host's broker —
+  // the rig's main thread under Node, the page in a browser — owns the
+  // services, the connections and the SharedBuffers, and reads and writes
+  // this program's linear memory itself. A request goes into a control
+  // block in shared memory, shared by the program's threads: word 0 state
+  // (0 idle, 1 asked, 2 answered), 1 op, 2..7 arguments, 8 lock, 9 and 10
+  // answers, 12 events. The broker is woken by a message on this program's
+  // BroadcastChannel, and answers by setting the state word and notifying.
+  // A blocking wait loads the event word, asks once, and sleeps on it until
+  // the broker bumps it (Atomics.wait on the event word, as the
+  // file-system worker's layer does on its state word).
+  const IPC = { LISTEN: 1, ACCEPT: 2, CONNECT: 3, SEND: 4, RECV: 5, TAKE: 6, DROP: 7, CLOSE: 8,
+                PEER: 9, SELF: 10, SHB_NEW: 11, SHB_PUT: 12, SHB_GET: 13, SHB_FREE: 14, EXIT: 15 };
+  const ipcCtl = ipcBoot && ipcBoot.ctl ? new Int32Array(ipcBoot.ctl) : null;
+  let ipcWake = () => {};
+  if (ipcCtl && ipcBoot.hub && typeof BroadcastChannel !== "undefined") {
+    const wbc = new BroadcastChannel(ipcBoot.hub);
+    // Under Node a program's thread exits when main returns and the host's
+    // timers are done, so the channel must not hold it open; a worker
+    // program's main realm stays open while it serves.
+    if (isNode && (threadBoot || !ipcBoot.keepAlive)) wbc.unref();
+    ipcWake = () => wbc.postMessage(1);
+  }
+  const ipcReq = (op, a, b, c, d, e, f) => {
+    while (Atomics.compareExchange(ipcCtl, 8, 0, 1) !== 0) Atomics.wait(ipcCtl, 8, 1);
+    try {
+      ipcCtl[1] = op | 0; ipcCtl[2] = a | 0; ipcCtl[3] = b | 0; ipcCtl[4] = c | 0;
+      ipcCtl[5] = d | 0; ipcCtl[6] = e | 0; ipcCtl[7] = f | 0;
+      Atomics.store(ipcCtl, 0, 1);
+      ipcWake();
+      while (Atomics.load(ipcCtl, 0) === 1) Atomics.wait(ipcCtl, 0, 1);
+      return [ipcCtl[9], ipcCtl[10]];
+    } finally {
+      Atomics.store(ipcCtl, 0, 0);
+      Atomics.store(ipcCtl, 8, 0);
+      Atomics.notify(ipcCtl, 8, 1);
+    }
+  };
+  const ipcWait = (poll, timeoutMs) => {
+    const end = timeoutMs < 0 ? Infinity : Date.now() + (timeoutMs | 0);
+    for (;;) {
+      const v = Atomics.load(ipcCtl, 12);
+      const r = poll();
+      if (r !== 0) return r;
+      const left = end === Infinity ? Infinity : end - Date.now();
+      if (left <= 0) return 0;
+      if (Atomics.wait(ipcCtl, 12, v, left) === "timed-out") return 0;
+    }
+  };
+  const ipcMissing = () => { throw new Error("xcc: this program uses IPC over workers, which needs the host broker (xccIpc: the Node rig, or the page's IPC host)"); };
+  // A program under Node exits when main returns and its event loop is
+  // empty. An asynchronous call in flight keeps the main realm's timer
+  // channel open until its reply has been handed over (IPCWeb.xc calls this
+  // through _x_ipc_hold).
+  let ipcHold = null;
+  const ipcReal = {
+    _x_ipc_listen: (p, n) => ipcReq(IPC.LISTEN, p, n)[0],
+    _x_ipc_accept: (timeoutMs) => ipcWait(() => ipcReq(IPC.ACCEPT)[0], timeoutMs),
+    _x_ipc_connect: (p, n) => ipcReq(IPC.CONNECT, p, n)[0],
+    _x_ipc_send: (conn, frame, len, ids, nIds) => ipcReq(IPC.SEND, conn, frame, len, ids, nIds)[0],
+    _x_ipc_recv: (conn, timeoutMs) => ipcWait(() => ipcReq(IPC.RECV, conn)[0], timeoutMs),
+    _x_ipc_take: (conn, buf, cap, desc, descCap) => ipcReq(IPC.TAKE, conn, buf, cap, desc, descCap)[0],
+    _x_ipc_drop: (conn) => ipcReq(IPC.DROP, conn)[0],
+    _x_ipc_close: (conn) => { ipcReq(IPC.CLOSE, conn); },
+    _x_ipc_peer: (conn, what, wn, buf, cap) => ipcReq(IPC.PEER, conn, what, wn, buf, cap)[0],
+    _x_ipc_self: (what, wn, buf, cap) => ipcReq(IPC.SELF, what, wn, buf, cap)[0],
+    _x_shb_new: (n) => ipcReq(IPC.SHB_NEW, n)[0],
+    _x_shb_put: (id, p, n) => ipcReq(IPC.SHB_PUT, id, p, n)[0],
+    _x_shb_get: (id, p, n) => ipcReq(IPC.SHB_GET, id, p, n)[0],
+    _x_shb_free: (id) => { ipcReq(IPC.SHB_FREE, id); },
+    _x_ipc_hold: (delta) => { if (ipcHold) ipcHold(delta | 0); },
+  };
+  const ipcImports = {};
+  for (const k of Object.keys(ipcReal)) ipcImports[k] = ipcCtl ? ipcReal[k] : ipcMissing;
+  imports.xcipc = Object.assign({}, ipcImports, extra.xcipc || {});
+  // Under Node a program's threads cannot wait on the main realm's timers;
+  // the main realm is the one whose event loop is free once main returns
+  // (or that never runs wasm at all). A thread that schedules a RunLoop
+  // timer under the IPC web broker sends it to the main realm, which holds
+  // its own event loop open while one is pending.
+  if (ipcCtl && isNode && ipcBoot.hub && typeof BroadcastChannel !== "undefined") {
+    const tname = ipcBoot.hub + "/t";
+    if (threadBoot) {
+      const tbc = new BroadcastChannel(tname); tbc.unref();
+      imports.browser._b_timer_start = (tok, ms, repeat) => tbc.postMessage({ start: tok | 0, ms: ms >>> 0, repeat: !!repeat });
+      imports.browser._b_timer_cancel = (tok) => tbc.postMessage({ cancel: tok | 0 });
+      ipcHold = (delta) => tbc.postMessage({ hold: delta | 0 });
+    } else {
+      const tbc = new BroadcastChannel(tname); tbc.unref();
+      const rt = new Map();
+      let holds = 0;
+      const keep = () => { if (rt.size || holds > 0) tbc.ref(); else tbc.unref(); };
+      ipcHold = (delta) => { holds += delta; keep(); };
+      tbc.onmessage = (e) => {
+        const d = e.data || {};
+        if (d.hold !== undefined) { holds += d.hold | 0; keep(); return; }
+        if (d.start !== undefined) {
+          if (rt.has(d.start)) return;
+          const fire = () => {
+            if (!d.repeat) { rt.delete(d.start); keep(); }
+            enterModule(() => ["_xt_timer_fire", [d.start]]);
+          };
+          rt.set(d.start, d.repeat ? { id: setInterval(fire, d.ms), repeat: true } : { id: setTimeout(fire, d.ms), repeat: false });
+          keep();
+        } else if (d.cancel !== undefined) {
+          const t = rt.get(d.cancel);
+          if (t) { if (t.repeat) clearInterval(t.id); else clearTimeout(t.id); rt.delete(d.cancel); keep(); }
+        }
+      };
+    }
+  }
   // Imported xtc libraries (W2): each dep package is satisfied by LAZY
   // thunks so the app can instantiate FIRST (it owns memory + table); the
   // thunks resolve once the dep's exports exist.
@@ -2002,6 +2134,10 @@
   const sharedMemory = !threaded ? null : threadBoot ? threadBoot.memory
                      : new WebAssembly.Memory({ initial: memPages(bytes), maximum: 16384, shared: true });
   if (sharedMemory) base.memory = sharedMemory;
+  // The IPC web broker reads and writes this program's memory itself: under
+  // Node the rig that started the program's thread is told of it.
+  if (ipcBoot && isNode && !threadBoot && nodeWT.parentPort && sharedMemory)
+    nodeWT.parentPort.postMessage({ xccIpcBoot: { memory: sharedMemory } });
   // ── Plugins (bundles-and-plugins.md §4): a protocol's static members are
   // calls between modules. The provider exports _XtP_<P>__<m> with
   // _XtP_<P>__shape (each member's "m:<params>:<result>", p a buffer whose
@@ -2306,8 +2442,9 @@
     spawnThread = (code, recv) => {
       const run = newRun(code, recv);
       if (isNode) {
-        new nodeWT.Worker(__filename, { workerData: { xccThread: Object.assign({ module: wasmModule, memory: sharedMemory }, run),
+        const tw = new nodeWT.Worker(__filename, { workerData: { xccThread: Object.assign({ module: wasmModule, memory: sharedMemory, ipc: ipcBoot }, run),
                                                        env: globalThis.xccEnv || null } });
+        if (ipcBoot) tw.unref();      // a thread does not hold the program open: main's return ends it
         return run.handle;
       }
       qPush(poolQ, run);
@@ -2320,8 +2457,9 @@
       const w = xalloc(4), tid = w >> 2;
       const run = { code: 0, recv: arg, handle: tid, sp: 0, low: 0 };
       if (isNode) {
-        new nodeWT.Worker(__filename, { workerData: { xccThread: Object.assign({ module: wasmModule, memory: sharedMemory }, run),
+        const tw = new nodeWT.Worker(__filename, { workerData: { xccThread: Object.assign({ module: wasmModule, memory: sharedMemory, ipc: ipcBoot }, run),
                                                        env: globalThis.xccEnv || null } });
+        if (ipcBoot) tw.unref();
         return tid;
       }
       qPush(poolQ, run);
@@ -2391,7 +2529,7 @@
       const want = (globalThis.xccConfig && globalThis.xccConfig.threadPool) ||
                    Math.max(4, Math.min(16, navigator.hardwareConcurrency || 4));
       self.postMessage({ xccPool: { module: wasmModule, memory: sharedMemory, queue: poolQ.buffer, want,
-                                    fs: fsBlocks, env: globalThis.xccEnv || null } });
+                                    fs: fsBlocks, env: globalThis.xccEnv || null, ipc: ipcBoot } });
     }
   }
   let dcur = order.length ? instance.exports.__data_end.value : 0;

@@ -69,6 +69,17 @@ i32 DuplicateHandle(pointer fromProcess, pointer h, pointer toProcess, pointer* 
 i32 CloseHandle(pointer h);
 pointer GetCurrentProcess(void);
 pointer memcpy(pointer dst, pointer src, u64 n);
+#elif ARCH_wasm32
+// On the web a buffer is bytes in the program's own heap while it is held,
+// and a buffer in the host's keeping (SharedArrayBuffer where cross-origin
+// isolation allows, a transferable ArrayBuffer otherwise) while it travels
+// in a message: IPCWeb.xc sends the host's buffer as a postMessage
+// transferable, and bytes() copies it into the heap once. See IPCWeb.xc.
+#package xcipc
+extern i32 _x_shb_new(u32 n);
+extern i32 _x_shb_put(i32 id, u8* p, u32 n);
+extern i32 _x_shb_get(i32 id, u8* p, u32 n);
+extern void _x_shb_free(i32 id);
 #else
 pointer mmap(pointer addr, u64 len, i32 prot, i32 flags, i32 fd, i64 off);
 i32 munmap(pointer addr, u64 len);
@@ -145,6 +156,9 @@ class SharedBuffer <SecureCodable>
     bool _readOnly;  // a received buffer
     i32 _fd1;        // Linux: the memfd behind the region, + 1 (0: none)
     pointer _sec;    // Windows: the section behind the region (null: none)
+#if ARCH_wasm32
+    i32 _hid;        // the host's buffer (xcipc) when the bytes are there, not in the heap
+#endif
 
     // A writable buffer of `n` bytes, zero-filled; empty when the system
     // has no memory for it.
@@ -153,6 +167,19 @@ class SharedBuffer <SecureCodable>
         SharedBuffer* b = new SharedBuffer();
         if (n == (u64)0)
             return b;
+#if ARCH_wasm32
+        // The program's own heap; the host's buffer is made when it is sent
+        // (_takeHandle).
+        if (n > (u64)2147483647)
+            return b;
+        u8* hp = new u8[(u32)n];
+        if (hp == (u8*)0)
+            return b;
+        b._bytes = hp;
+        b._length = n;
+        b._size = n;
+        return b;
+#else
         u64 size = SharedBuffer._pages(n);
 #if _SHB_MEMFD
         i32 fd = SharedBuffer._memfd(size);
@@ -195,11 +222,24 @@ class SharedBuffer <SecureCodable>
         b._length = n;
         b._size = size;
         return b;
+#endif
         }
 
     // The bytes; null for an empty buffer (one that was sent, or of length 0).
+    // On the web a received buffer's bytes are copied into the program's heap
+    // the first time they are asked for, and the heap's copy is what it reads.
     u8* bytes(void)
         {
+#if ARCH_wasm32
+        if (_bytes == (u8*)0 && _hid != (i32)0 && _length != (u64)0)
+            {
+            u8* p = new u8[(u32)_length];
+            if (p != (u8*)0 && _x_shb_get(_hid, p, (u32)_length) == (i32)0)
+                _bytes = p;
+            else
+                delete p;
+            }
+#endif
         return _bytes;
         }
 
@@ -218,6 +258,12 @@ class SharedBuffer <SecureCodable>
     SharedBuffer* copy(void)
         {
         SharedBuffer* b = SharedBuffer.withLength(_length);
+#if ARCH_wasm32
+        u8* src = bytes();
+        if (_length != (u64)0 && src != (u8*)0 && b._bytes != (u8*)0)
+            memcpy((pointer)b._bytes, (pointer)src, _length);
+        return b;
+#else
         if (_length != (u64)0 && b._bytes != (u8*)0)
             {
 #if OS_darwin
@@ -227,6 +273,7 @@ class SharedBuffer <SecureCodable>
 #endif
             }
         return b;
+#endif
         }
 
     // The same as copy(): a writable private copy (ipc.md §10's name).
@@ -237,6 +284,15 @@ class SharedBuffer <SecureCodable>
 
     void dealloc(void)
         {
+#if ARCH_wasm32
+        if (_bytes != (u8*)0)
+            delete _bytes;
+        _bytes = (u8*)0;
+        if (_hid != (i32)0)
+            _x_shb_free(_hid);
+        _hid = (i32)0;
+        return;
+#else
 #if OS_windows
         if (_sec != (pointer)0)
             {
@@ -254,6 +310,7 @@ class SharedBuffer <SecureCodable>
         if (_fd1 > (i32)0)
             close(_fd1 - (i32)1);
         _fd1 = (i32)0;
+#endif
 #endif
         }
 
@@ -300,6 +357,10 @@ class SharedBuffer <SecureCodable>
         r._fd1 = (i32)0;
         _sec = r._sec;
         r._sec = (pointer)0;
+#if ARCH_wasm32
+        _hid = r._hid;
+        r._hid = (i32)0;
+#endif
         r._bytes = (u8*)0;
         r._size = (u64)0;
         r._length = (u64)0;
@@ -318,6 +379,10 @@ class SharedBuffer <SecureCodable>
         _fd1 = (i32)0;
         r._sec = _sec;
         _sec = (pointer)0;
+#if ARCH_wasm32
+        r._hid = _hid;
+        _hid = (i32)0;
+#endif
         if (r._bytes != (u8*)0)
             SharedBuffer._protectRead(r._bytes, r._size);
         _bytes = (u8*)0;            // the region is r's now: not unmapped
@@ -370,6 +435,15 @@ class SharedBuffer <SecureCodable>
     // Sent: the region now belongs to the message.
     void _empty(void)
         {
+#if ARCH_wasm32
+        if (_bytes != (u8*)0)
+            delete _bytes;
+        _bytes = (u8*)0;
+        _length = (u64)0;
+        _size = (u64)0;
+        _hid = (i32)0;              // the host's buffer, if one was taken, went with the message
+        return;
+#else
 #if OS_windows
         if (_sec != (pointer)0)
             {
@@ -390,7 +464,47 @@ class SharedBuffer <SecureCodable>
             close(_fd1 - (i32)1);
         _fd1 = (i32)0;
 #endif
+#endif
         }
+
+#if ARCH_wasm32
+    // A buffer the transport received, as a host buffer (IPCWeb.xc): the
+    // bytes stay there until bytes() copies them into the heap, and are
+    // read-only to this program.
+    static SharedBuffer* _fromHandle(i32 hid, u64 len)
+        {
+        SharedBuffer* r = new SharedBuffer();
+        r._hid = hid;
+        r._length = len;
+        r._size = len;
+        r._readOnly = true;
+        return r;
+        }
+
+    // For sending: the host's buffer holding this buffer's bytes, which the
+    // message takes, and this buffer emptied. A received buffer forwards the
+    // host's buffer it holds; one made here is copied into a new host buffer.
+    // 0 when no host buffer could be made.
+    i32 _takeHandle(void)
+        {
+        i32 hid = _hid;
+        if (hid == (i32)0)
+            {
+            hid = _x_shb_new((u32)_length);
+            if (hid > (i32)0 && _length != (u64)0)
+                {
+                u8* src = bytes();
+                if (src == (u8*)0 || _x_shb_put(hid, src, (u32)_length) != (i32)0)
+                    {
+                    _x_shb_free(hid);
+                    hid = (i32)0;
+                    }
+                }
+            }
+        _empty();
+        return hid;
+        }
+#endif
 
 #if _SHB_MEMFD
     // A memfd of `size` bytes that can be sealed, close-on-exec; -1 when
@@ -611,17 +725,23 @@ class SharedBuffer <SecureCodable>
 
     static u64 _pages(u64 n)
         {
+#if ARCH_wasm32
+        return n;
+#else
 #if OS_windows
         u64 page = (u64)4096;
 #else
         u64 page = (u64)getpagesize();
 #endif
         return (n + page - (u64)1) / page * page;
+#endif
         }
 
     static u8* _map(u64 size)
         {
-#if OS_darwin
+#if ARCH_wasm32
+        return (u8*)0;
+#elif OS_darwin
         u64 at = (u64)0;
         if (mach_vm_allocate(mach_task_self_, &at, size, (i32)1) != (i32)0)
             return (u8*)0;
@@ -638,7 +758,9 @@ class SharedBuffer <SecureCodable>
 
     static void _unmap(u8* p, u64 size)
         {
-#if OS_darwin
+#if ARCH_wasm32
+        return;
+#elif OS_darwin
         mach_vm_deallocate(mach_task_self_, (u64)(pointer)p, size);
 #elif OS_windows
         VirtualFree((pointer)p, (u64)0, (u32)$8000);
@@ -649,7 +771,9 @@ class SharedBuffer <SecureCodable>
 
     static void _protectRead(u8* p, u64 size)
         {
-#if OS_darwin
+#if ARCH_wasm32
+        return;                     // no page protection: read-only is _readOnly and the copy rule
+#elif OS_darwin
         mach_vm_protect(mach_task_self_, (u64)(pointer)p, size, (i32)1, (i32)1);
 #elif OS_windows
         u32 old = (u32)0;
