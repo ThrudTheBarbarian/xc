@@ -1169,7 +1169,11 @@ class IPCProxy
 // user: a launchd job (~/Library/LaunchAgents/<name>.plist, `launchctl
 // bootstrap gui/<uid>`). Either way the worker's code directory hash is
 // recorded, so a client that is not team-signed can require exactly that
-// worker (ipc.md §5.1).
+// worker (ipc.md §5.1). On the web the page's broker fetches the worker
+// script, records its SHA-256 (checked against a.integrity, the script's
+// SRI value, when one is set) in the origin's storage, and starts it with
+// the first connect; it checks the fetched script against the record at
+// every start.
 
 // Whose a service is: this user's (the default), or the whole machine's,
 // which needs the administrator's approval.
@@ -1185,9 +1189,13 @@ class IPCScope
 class IPCService
     {
     String* name;
-    String* executable;     // an absolute path; in an app with the service's plist, the plist says
-    Array* arguments;       // String, after the executable's own name
+    String* executable;     // an absolute path; in an app with the service's plist, the plist says;
+                            // on the web, the worker script's URL: a path on this origin or an absolute URL
+    Array* arguments;       // String, after the executable's own name (not on the web)
     bool restartOnCrash;
+    String* integrity;      // optional: on the web, the worker script's SRI value (sha256-<base64>),
+                            // set at build time; the browser checks the script against it at install
+                            // and at every start, instead of only the hash recorded at install
     IPCScope* _scope;
 
     static IPCService* make(String* name, String* executable)
@@ -1204,6 +1212,13 @@ class IPCService
     IPCService* scope(IPCScope* s)
         {
         _scope = s != (IPCScope*)0 ? s : IPCScope.user();
+        return self;
+        }
+
+    // This service with the worker script's SRI integrity value `sri`; for chaining.
+    IPCService* withIntegrity(String* sri)
+        {
+        integrity = sri;
         return self;
         }
 
@@ -1241,8 +1256,8 @@ IPCIdle* _ipc_idle;
 // connected and nothing queued for `limit` ms, measured on the monotonic
 // clock. Its thread wakes every 100 ms, which macOS may stretch to seconds
 // for an idle background job; the clock, not the wake-ups, decides. The
-// thread starts once both a limit is set and the worker serves. macOS and
-// Linux.
+// thread starts once both a limit is set and the worker serves. macOS, Linux
+// and the web.
 class IPCIdle
     {
     Mutex* _lock;
@@ -1441,6 +1456,10 @@ class IPC
         IPCError* e = IPCUnix.install(a);
         if (e != (IPCError*)0)
             throw e;
+#elif _IPC_WEB
+        IPCError* e = IPCWeb.install(a);
+        if (e != (IPCError*)0)
+            throw e;
 #else
         throw IPCError.withC(IPCError.notInstalled(), "IPC.install: installing a worker is not implemented on this platform yet");
 #endif
@@ -1455,6 +1474,10 @@ class IPC
             throw e;
 #elif _IPC_UNIX
         IPCError* e = IPCUnix.uninstall(name);
+        if (e != (IPCError*)0)
+            throw e;
+#elif _IPC_WEB
+        IPCError* e = IPCWeb.uninstall(name);
         if (e != (IPCError*)0)
             throw e;
 #else
@@ -1474,6 +1497,8 @@ class IPC
         return IPCUnix.status(name);
 #elif _IPC_WIN
         return IPCWin.status(name);
+#elif _IPC_WEB
+        return IPCWeb.status(name);
 #else
         return IPCStatus.notInstalled();
 #endif

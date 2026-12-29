@@ -51,6 +51,15 @@ extern i32 _x_ipc_drop(i32 conn);
 extern void _x_ipc_close(i32 conn);
 extern i32 _x_ipc_peer(i32 conn, u8* what, u32 whatLen, u8* buf, u32 cap);
 extern i32 _x_ipc_self(u8* what, u32 whatLen, u8* buf, u32 cap);
+// Installing a worker: the install request (see IPCWeb.install) or a
+// name, and a reply the host writes: u32 code (0: done), u32 value, u32
+// message length, the message's UTF-8 bytes. Returns the bytes written.
+extern i32 _x_ipc_install(u8* req, u32 reqLen, u8* out, u32 outCap);
+extern i32 _x_ipc_uninstall(u8* name, u32 nameLen, u8* out, u32 outCap);
+extern i32 _x_ipc_status(u8* name, u32 nameLen, u8* out, u32 outCap);
+// The SHA-256 IPC.install recorded for the name, as 64 hex digits in the
+// reply's message, or an empty message when there is no record.
+extern i32 _x_ipc_record(u8* name, u32 nameLen, u8* out, u32 outCap);
 extern void _x_ipc_hold(i32 delta);
 
 #import "Memory.xc"
@@ -295,6 +304,11 @@ class IPCWebTransport : IPCTransport
             i32 code = (i32)0 - r;
             if (code == IPCError.notInstalled())
                 return IPC._nothingServes(_name);
+            if (code == IPCError.authenticationFailed())
+                // an installed worker whose script is no longer the one
+                // installed: the host will not start it
+                return IPCError.with(code, String.withFormat(
+                    "IPC: the worker's script changed since it was installed; install '%s' again", _name.cString()));
             return IPCError.with(code, String.withFormat("IPC: the broker did not connect '%s'", _name.cString()));
             }
         if (r == (i32)0)
@@ -681,9 +695,128 @@ class IPCWeb
         return (IPCHello*)0;
         }
 
+    // What a client wants of the worker by default: the worker script
+    // IPC.install recorded (its SHA-256), on this origin; with no record,
+    // the same origin.
     static IPCRequirement* workerDefault(String* name)
         {
+        String* h = IPCWeb.recordedHash(name);
+        if (h.byteLength() == (u32)64)
+            return IPCRequirement.sameOrigin().and(IPCRequirement.executableHash(h));
         return IPCRequirement.sameOrigin();
+        }
+
+    // ── Installing a worker ─────────────────────────────────────────────
+
+    static void _put32(Data* d, u32 v)
+        {
+        d.appendByte((u8)(v & (u32)0xFF));
+        d.appendByte((u8)((v >> (u32)8) & (u32)0xFF));
+        d.appendByte((u8)((v >> (u32)16) & (u32)0xFF));
+        d.appendByte((u8)((v >> (u32)24) & (u32)0xFF));
+        }
+
+    static void _putString(Data* d, String* s)
+        {
+        if (s == (String*)0)
+            {
+            _put32(d, (u32)0);
+            return;
+            }
+        _put32(d, s.byteLength());
+        if (s.byteLength() > (u32)0)
+            d.appendBytes(s.cString(), s.byteLength());
+        }
+
+    static u32 _get32(u8* p, u32 off)
+        {
+        return (u32)p[off] | ((u32)p[off + (u32)1] << (u32)8) | ((u32)p[off + (u32)2] << (u32)16)
+             | ((u32)p[off + (u32)3] << (u32)24);
+        }
+
+    // Why the host refused, or null when it answered `code` 0; `value` (may
+    // be null) gets the reply's value, `msg` (may be null) its message bytes.
+    static IPCError* _reply(i32 n, u8* out, u32 cap, u32* value, u8** msg, u32* msgLen)
+        {
+        if (n < (i32)12 || (u32)n > cap)
+            return IPCError.withC(IPCError.notInstalled(), "IPC: the host's broker did not answer");
+        u32 code = _get32(out, (u32)0);
+        if (value != (u32*)0)
+            value[0] = _get32(out, (u32)4);
+        u32 ml = _get32(out, (u32)8);
+        if (ml > (u32)n - (u32)12)
+            ml = (u32)n - (u32)12;
+        if (msg != (u8**)0)
+            msg[0] = &out[12];
+        if (msgLen != (u32*)0)
+            msgLen[0] = ml;
+        if (code == (u32)0)
+            return (IPCError*)0;
+        String* m = ml > (u32)0 ? String.withBytes(&out[12], ml)
+                                : String.withCString("IPC: the host's broker refused the request");
+        return IPCError.with((i32)code, m);
+        }
+
+    // Installs the worker script `a.executable` as `a.name`: the host
+    // fetches it, hashes it (checking `a.integrity` when set), records the
+    // name, URL and hash for this origin, and stops an earlier worker of the
+    // name. Arguments and the system scope are refused with the reason.
+    static IPCError* install(IPCService* a)
+        {
+        if (a == (IPCService*)0 || a.name == (String*)0)
+            return IPCError.withC(IPCError.notInstalled(), "IPC.install: a service needs a name and the worker script's URL");
+        Data* req = new Data();
+        _putString(req, a.name);
+        _putString(req, a.executable);
+        _putString(req, a.integrity);
+        u32 n = a.arguments == (Array*)0 ? (u32)0 : a.arguments.count();
+        _put32(req, n);
+        for (u32 i = (u32)0; i < n; i++)
+            _putString(req, (String*)a.arguments.get(i));
+        _put32(req, (a.isSystem() ? (u32)1 : (u32)0) | (a.restartOnCrash ? (u32)2 : (u32)0));
+        u8 out[1024];
+        i32 got = _x_ipc_install(req.bytes(), req.length(), &out[0], (u32)1024);
+        return _reply(got, &out[0], (u32)1024, (u32*)0, (u8**)0, (u32*)0);
+        }
+
+    // Removes the record IPC.install wrote for `name` and stops the worker
+    // the host started for it.
+    static IPCError* uninstall(String* name)
+        {
+        if (!IPCWeb.nameOK(name))
+            return IPCError.withC(IPCError.notInstalled(), "IPC.uninstall: a name is letters, digits, '.', '-' and '_'");
+        u8 out[512];
+        i32 got = _x_ipc_uninstall(name.cString(), name.byteLength(), &out[0], (u32)512);
+        return _reply(got, &out[0], (u32)512, (u32*)0, (u8**)0, (u32*)0);
+        }
+
+    // running while the worker program is alive, installed while only its
+    // record is, notInstalled otherwise.
+    static i32 status(String* name)
+        {
+        if (!IPCWeb.nameOK(name))
+            return IPCStatus.notInstalled();
+        u8 out[64];
+        u32 v = (u32)0;
+        i32 got = _x_ipc_status(name.cString(), name.byteLength(), &out[0], (u32)64);
+        if (_reply(got, &out[0], (u32)64, &v, (u8**)0, (u32*)0) != (IPCError*)0)
+            return IPCStatus.notInstalled();
+        return (i32)v;
+        }
+
+    // The SHA-256 IPC.install recorded for `name`, as 64 hex digits; empty
+    // when there is no record.
+    static String* recordedHash(String* name)
+        {
+        if (!IPCWeb.nameOK(name))
+            return String.withCString("");
+        u8 out[256];
+        u8* msg = (u8*)0;
+        u32 ml = (u32)0;
+        i32 got = _x_ipc_record(name.cString(), name.byteLength(), &out[0], (u32)256);
+        if (_reply(got, &out[0], (u32)256, (u32*)0, &msg, &ml) != (IPCError*)0 || ml == (u32)0)
+            return String.withCString("");
+        return String.withBytes(msg, ml);
         }
 
     // ── The client ──────────────────────────────────────────────────────

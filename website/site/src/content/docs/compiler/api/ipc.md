@@ -24,7 +24,11 @@ side's identity checked from what the kernel says about the other. On
 Windows a worker is its own program
 [over a named pipe](#a-worker-of-its-own-on-windows), each side's identity
 checked from the other's process; installing one so the system starts it
-comes next.
+comes next. On the web (wasm32) a worker can be its own program too, a Web
+Worker started by the page with the first call and reached through the
+page's broker, with each side's identity checked from its origin and its
+script's SHA-256. A program written against this page keeps working when
+it arrives.
 
 ## Overview
 
@@ -430,6 +434,112 @@ peer with the reason, never ignored. A client a worker refuses gets
 `authenticationFailed` ("the worker refused this program"), and the worker
 writes why on its error stream.
 
+## A worker on the web
+
+On wasm32 the worker runs as its own program too, a Web Worker started by
+the page with the first call. It serves its protocol and runs its main
+[`RunLoop`](/compiler/api/runloop/), as on macOS and Linux. The page is the
+broker: it owns the services, the connections (a `MessageChannel` pair each,
+`postMessage` with transferable `ArrayBuffer`s), the start and stop of the
+workers, and reads and writes each program's memory. The wasm32 runtime
+ships it as `xcipc-page.js`; copy it beside the page.
+
+The page must be cross-origin isolated — the broker shares memory with its
+programs — so serve it with
+
+```
+Cross-Origin-Opener-Policy: same-origin
+Cross-Origin-Embedder-Policy: require-corp
+```
+
+and include the broker and set the page's configuration before the program's
+script:
+
+```html
+<script src="xcipc-page.js"></script>
+<script>
+globalThis.xccConfig = { runLoop: "worker", ipc: "host", ipcScript: "vaultd.js.js", ipcArgv: ["vault"] };
+</script>
+<script src="vaultd.js.js"></script>
+```
+
+The page's program runs in a Web Worker of its own (the page thread cannot
+block), as a client of the broker. `ipcScript` is the URL of the program's
+loader, whose SHA-256 the broker reports as this program's identity;
+`ipcArgv` are the program's arguments. A page that is not cross-origin
+isolated is refused with the two headers named; a worker in the program's own
+process works without them.
+
+The application installs the worker once, then connects as on macOS and
+Linux:
+
+```c
+IPCService* a = IPCService.make(String.withCString("org.example.vault"),
+                                String.withCString("/vaultd.js.js"));
+IPC.install(a);                                          // throws an IPCError
+auto v = Vault.connect(String.withCString("org.example.vault"), nil);
+```
+
+- On the web `a.executable` is the worker script's URL: a path on this
+  origin (`/vaultd.js.js`) or an absolute URL on this origin. The broker
+  fetches it, hashes it, and records the name, URL and SHA-256 in the page
+  origin's storage (`localStorage`). An earlier install is replaced and its
+  worker stopped; installing again is how a new script is taken up.
+- `a.integrity` is optional: an SRI integrity value, `sha256-<base64>`, set
+  at build time with `IPCService.withIntegrity`. When present it is the
+  stronger check and wins: the browser checks the fetched script against it
+  at install and at every start, and the hash it names is the one recorded.
+  Without one, the hash of the script fetched at install is recorded, and
+  the script fetched at every start must hash the same.
+- `a.arguments` and `IPCScope.system()` are refused with the reason: a
+  worker on the web takes no arguments, and a page has no system scope.
+- `IPC.uninstall(name)` removes the record and stops the worker the broker
+  started for it, and nothing else.
+- `IPC.status(name)` is `running` while the worker program is alive,
+  `installed` while only its record is, and `notInstalled` otherwise.
+- On demand: the first connect to an installed name with no worker running
+  starts it, and a worker that exited is started again on the next call.
+  With `a.restartOnCrash` the broker starts a worker that crashed in a call
+  (a non-zero exit) again while clients remain connected, at most 5 times
+  in 60 s; a worker that exits cleanly, or for `exitWhenIdle`, is taken up
+  by the next connect.
+- A connect to an installed worker whose script at its URL changed since
+  the install fails with `authenticationFailed` ("the worker's script
+  changed since it was installed; install it again"): the broker does not
+  start a script that does not match the record.
+- A worker from another origin is an iframe, not an install: a page on that
+  origin includes `xcipc-page.js` and calls `xccIpcHost.serveParent()`, and
+  the application's page declares it for the broker with
+  `xccIpcHost.declare({ service, url, kind: "iframe", worker: "vaultd.js.js", argv, hash })`.
+  `url` is the page on that origin, `worker` the worker program's loader
+  relative to it, and the iframe's broker runs the worker and is its broker.
+  A `SharedArrayBuffer` cannot cross origins, so a connection to a worker on
+  another origin carries its buffers as transferred `ArrayBuffer`s.
+- On the web a [`SharedBuffer`](#sharedbuffer) is a transferred
+  `ArrayBuffer`: the sender's buffer is detached by the browser and the
+  receiver owns it; nothing is shared.
+- `IPC.exitWhenIdle(seconds)` works as on Unix.
+
+### Identity on the web
+
+A program's identity is its origin and the SHA-256 of its script. The
+worker's origin is its script URL's; its hash is its script's SHA-256 as the
+broker fetched and checked it.
+
+| Requirement | Met when |
+|---|---|
+| `sameOrigin()` | the peer's origin is the page's origin |
+| `executableHash(sha256)` | the peer's script's SHA-256 is these 64 hex digits |
+| `none()`, `and`, `or` | as everywhere |
+
+| Side | Default (`nil`) |
+|---|---|
+| the client, of the worker | the script `IPC.install` recorded (its SHA-256), on this origin; with no record, the same origin |
+| the worker, of its clients | the same origin |
+
+A requirement the web cannot check, such as `team` or `cdhash`, refuses the
+peer with the reason, never ignored.
+
 ## IPCError
 
 `code()` is one of:
@@ -472,7 +582,7 @@ What one side requires of the other: `none()`, `sameUser()`, `team(id)`,
 `authenticode(subject)`, `signingCertificate(sha256)`, `installedAt(path)`,
 `executableHash(sha256)`, `publisher(keyId)`, `sameOrigin()`, combined with
 `and` and `or`. `nil` means the platform's default ([macOS](#identity),
-[Linux](#identity-on-linux)). The
+[Linux](#identity-on-linux), [the web](#identity-on-the-web)). The
 transports between processes check them; in one process both sides are the
 same program.
 
@@ -486,12 +596,15 @@ SHA-256 of the key); on macOS one requirement may name one key.
 static void install(IPCService* a) throws
 static void uninstall(String* name) throws
 ```
-Install a worker, or remove it (macOS; elsewhere they throw `notInstalled`).
-`IPCService.make(name, executable)` takes an absolute path to a signed
-executable (xcc signs what it links); in an app that carries the service's
-plist, the plist names the worker instead. `scope(IPCScope.user())`, the
-default, or `scope(IPCScope.system())` says whose service it is; both return
-the service, so they chain.
+Install a worker, or remove it (macOS, Linux and [the web](#a-worker-on-the-web);
+elsewhere they throw `notInstalled`). `IPCService.make(name, executable)`
+takes an absolute path to a signed executable (xcc signs what it links); in
+an app that carries the service's plist, the plist names the worker instead;
+on the web, the worker script's URL. `scope(IPCScope.user())`, the default,
+or `scope(IPCScope.system())` says whose service it is, and
+`withIntegrity(sri)` sets the worker script's SRI value (the web); all return
+the service, so they chain. `arguments` and `restartOnCrash` are service
+fields.
 
 ### status
 ```c
@@ -508,8 +621,10 @@ One of `IPCStatus`'s values; `IPCStatus.name(status)` spells it.
 | `needsApproval()` | installed, but the user has turned it off; `openApprovalSettings()` opens the page where they can turn it on again |
 
 On Linux, `running` and `installed` come from systemd's
-[user service](#a-worker-of-its-own-on-linux). Elsewhere than macOS and Linux
-only a name served in this process is `running`; everything else is
+[user service](#a-worker-of-its-own-on-linux); on the web, from the worker
+the page's broker started and the record `IPC.install`
+made ([the web](#a-worker-on-the-web)). Elsewhere than macOS, Linux and the
+web only a name served in this process is `running`; everything else is
 `notInstalled`. `openApprovalSettings()` returns false except on macOS.
 
 ### SharedBuffer

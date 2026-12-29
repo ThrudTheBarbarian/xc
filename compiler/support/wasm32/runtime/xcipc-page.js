@@ -40,14 +40,30 @@
 //   xccIpcHost.onExit = (service, code) => {}   called when a worker
 //     program exits or crashes (optional).
 //
+// Installing a worker (IPC.install): the broker fetches the script, hashes
+// it (the browser checks its SRI integrity value when one is given), and
+// records the name, URL, hash and integrity value in localStorage, the
+// page's origin storage. A connect to a name with a record and no worker
+// running starts the worker from the record; the broker fetches the script
+// again at every start and checks it against the hash and the integrity
+// value, refusing to start it when it changed. With restartOnCrash the
+// broker starts a crashed worker again while clients remain connected, at
+// most 5 times in 60 s.
+//
 // Identity of a program is its origin and its script's SHA-256 (as in
 // xcipc-node.js, the Node rig).
 (function () {
   'use strict';
 
   const OP = { LISTEN: 1, ACCEPT: 2, CONNECT: 3, SEND: 4, RECV: 5, TAKE: 6, DROP: 7, CLOSE: 8,
-               PEER: 9, SELF: 10, SHB_NEW: 11, SHB_PUT: 12, SHB_GET: 13, SHB_FREE: 14, EXIT: 15 };
+               PEER: 9, SELF: 10, SHB_NEW: 11, SHB_PUT: 12, SHB_GET: 13, SHB_FREE: 14, EXIT: 15,
+               INSTALL: 16, UNINSTALL: 17, STATUS: 18, RECORD: 19 };
   const ERR_NOT_INSTALLED = 3;                  // IPCError.notInstalled()
+  const ERR_AUTH_FAILED = 4;                    // IPCError.authenticationFailed()
+  const INSTALL_KEY = 'xcc-ipc-install:';       // + the service name: its record, in localStorage
+  const RESTART_LIMIT = 5;                      // crash restarts of one service...
+  const RESTART_WINDOW = 60000;                 // ...at most this many in this many ms
+  const RESTART_DELAY = 100;                    // ms after the crash before starting it again
 
   const COI_MSG = 'a worker on the web needs a cross-origin isolated page: serve it with the headers ' +
     'Cross-Origin-Opener-Policy: same-origin and Cross-Origin-Embedder-Policy: require-corp; ' +
@@ -71,6 +87,19 @@
     return /^[0-9a-fA-F]{64}$/.test(s) ? s.toLowerCase() : '';
   }
 
+  // 64 lowercase hex digits -> "sha256-<base64>", an SRI integrity value.
+  function sriOf(hex) {
+    const b = new Uint8Array(32);
+    for (let i = 0; i < 32; i++) b[i] = parseInt(hex.substr(2 * i, 2), 16);
+    let s = '';
+    for (let i = 0; i < 32; i++) s += String.fromCharCode(b[i]);
+    return 'sha256-' + btoa(s);
+  }
+
+  // A service name: letters, digits, '.', '-' and '_', at most 200 bytes
+  // (as IPCWeb.xc's nameOK).
+  const nameOK = (n) => typeof n === 'string' && /^[A-Za-z0-9._-]{1,200}$/.test(n);
+
   const randId = () => hexOf(crypto.getRandomValues(new Uint8Array(12)));
 
   async function fetchHash(url) {
@@ -91,6 +120,7 @@
       this.remotes = new Map();                 // service name -> an iframe's broker
       this.pendingRemote = [];                  // far side: connects awaiting its worker's LISTEN
       this.remoteSpec = null;                   // far side: the worker program it runs
+      this.crashes = new Map();                 // service -> [times of its crash restarts]
       this.nextProg = 0;
       this.nextConn = 0;
       this.bufId = 0;
@@ -320,6 +350,189 @@
       }, 20);
     }
 
+    // ── Installing a worker: the record in this origin's storage ───────
+    //
+    // A record is { url (absolute, on this origin), hash (lowercase hex
+    // SHA-256 of the script), integrity (its SRI value, or ""), restartOnCrash }.
+    _record(name) {
+      try {
+        const s = globalThis.localStorage.getItem(INSTALL_KEY + name);
+        if (!s) return null;
+        const r = JSON.parse(s);
+        if (!r || typeof r.url !== 'string' || typeof r.hash !== 'string' || !/^[0-9a-f]{64}$/.test(r.hash))
+          return null;
+        return r;
+      } catch (e) { return null; }
+    }
+
+    // The spec of an installed worker, from its record; null when none.
+    _recordSpec(name) {
+      const r = this._record(name);
+      if (!r) return null;
+      return { service: name, url: r.url, absUrl: r.url, kind: 'worker', originStr: location.origin,
+               argv: [name], restart: true, restartOnCrash: !!r.restartOnCrash,
+               integrity: r.integrity || '', hash: r.hash, record: true, started: false };
+    }
+
+    // Fetches the script; `integrity`, when given, is the SRI value the
+    // browser checks the answer against.
+    async _fetchScript(url, integrity) {
+      const opt = { cache: 'no-store' };
+      if (integrity) opt.integrity = integrity;
+      const r = await fetch(url, opt);
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      return new Uint8Array(await r.arrayBuffer());
+    }
+
+    // An installed worker is fetched at every start: its hash must still be
+    // the recorded one (and its bytes must meet the SRI value, when one was
+    // recorded). Returns its hash; throws with xccCode when it changed.
+    async _verifyInstalled(spec) {
+      let bytes;
+      try { bytes = await this._fetchScript(spec.absUrl, spec.integrity); }
+      catch (e) {
+        const err = new Error(spec.integrity
+          ? 'the script at ' + spec.absUrl + ' does not match its integrity value ' + spec.integrity +
+            ' (or could not be fetched)'
+          : 'cannot fetch the script at ' + spec.absUrl + ': ' + (e && e.message || e));
+        err.xccCode = spec.integrity ? ERR_AUTH_FAILED : ERR_NOT_INSTALLED;
+        throw err;
+      }
+      const h = hexOf(await crypto.subtle.digest('SHA-256', bytes));
+      if (h !== spec.hash.toLowerCase()) {
+        const err = new Error('the script at ' + spec.absUrl + ' changed: its SHA-256 is ' + h +
+                              ', not ' + spec.hash);
+        err.xccCode = ERR_AUTH_FAILED;
+        throw err;
+      }
+      return h;
+    }
+
+    // The broker's answer to a program's install request: { code, msg },
+    // code 0 when it was recorded.
+    async install(req) {
+      const bad = (msg, code) => ({ code: code || ERR_NOT_INSTALLED, msg });
+      if (!nameOK(req.name))
+        return bad("IPC.install: a name is letters, digits, '.', '-' and '_'");
+      if (req.argv && req.argv.length)
+        return bad('IPC.install: arguments are not passed to a worker on the web');
+      if (req.system)
+        return bad('IPC.install: a system service is not installed on the web');
+      const u = String(req.url || '');
+      let abs;
+      if (!/^\/|^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(u))
+        return bad("IPC.install: the executable is the worker script's URL, a path on this origin or an absolute URL");
+      try { abs = new URL(u, location.href); }
+      catch (e) { return bad("IPC.install: the executable is the worker script's URL, a path on this origin or an absolute URL"); }
+      if ((abs.protocol !== 'http:' && abs.protocol !== 'https:') || abs.origin !== location.origin)
+        return bad('IPC.install: the worker script must be on this origin: a worker on another origin is an iframe page the page declares');
+      let integrity = String(req.integrity || '').trim();
+      let want = '';
+      if (integrity) {
+        want = parseHash(integrity);
+        if (!want)
+          return bad('IPC.install: the integrity value must be sha256-<base64> (an SRI value)');
+        integrity = sriOf(want);
+      }
+      let bytes;
+      try { bytes = await this._fetchScript(abs.href, integrity); }
+      catch (e) {
+        return bad(integrity
+          ? 'IPC.install: ' + abs.href + ' does not match its integrity value ' + integrity
+          : 'IPC.install: cannot fetch ' + abs.href + ': ' + (e && e.message || e));
+      }
+      const hash = hexOf(await crypto.subtle.digest('SHA-256', bytes));
+      if (want && hash !== want)
+        return bad('IPC.install: ' + abs.href + ' does not match its integrity value ' + integrity);
+      const rec = { url: abs.href, hash, integrity: integrity || '', restartOnCrash: !!req.restartOnCrash };
+      try { globalThis.localStorage.setItem(INSTALL_KEY + req.name, JSON.stringify(rec)); }
+      catch (e) { return bad('IPC.install: this browser does not let the page store the install: ' + (e && e.message || e)); }
+      // An earlier install of the name is replaced, and its worker stopped.
+      this._stopService(req.name);
+      return { code: 0 };
+    }
+
+    uninstall(name) {
+      if (!nameOK(name))
+        return { code: ERR_NOT_INSTALLED, msg: "IPC.uninstall: a name is letters, digits, '.', '-' and '_'" };
+      try { globalThis.localStorage.removeItem(INSTALL_KEY + name); } catch (e) {}
+      this._stopService(name);
+      return { code: 0 };
+    }
+
+    // running (2) while the worker program is alive; installed (1) while
+    // only its record is; notInstalled (0) otherwise.
+    status(name) {
+      if (!nameOK(name)) return { code: 0, value: 0 };
+      for (const p of this.progs.values())
+        if (p.role === 'worker' && p.service === name && p.alive) return { code: 0, value: 2 };
+      return { code: 0, value: this._record(name) ? 1 : 0 };
+    }
+
+    // The hash IPC.install recorded for `name`, or "" when there is no record.
+    record(name) {
+      const r = nameOK(name) ? this._record(name) : null;
+      return { code: 0, msg: r ? r.hash : '' };
+    }
+
+    // Stops the worker the broker started for `name`, if it is running.
+    _stopService(name) {
+      const l = this.services.get(name);
+      if (l && l.alive) {
+        l.noRestart = true;
+        this._exited(l, 0);                  // hangs up its clients; code 0: not a crash
+        this._kill(l);
+      }
+      for (const p of this.progs.values())
+        if (p.role === 'worker' && p.service === name && p.alive) {
+          p.noRestart = true;
+          this._exited(p, 0);
+          this._kill(p);
+        }
+    }
+
+    // The reply of an install, uninstall, status or record request, at
+    // outPtr: u32 code (0: ok), u32 value, u32 msgLen, the message's UTF-8
+    // bytes (cut to fit outCap). Returns the bytes written.
+    _writeReply(prog, outPtr, outCap, code, value, msg) {
+      if (outCap < 12) return 0;
+      const bytes = enc.encode(String(msg || ''));
+      const n = Math.min(bytes.length, outCap - 12);
+      const dv = new DataView(prog.memory.buffer);
+      dv.setUint32(outPtr, code >>> 0, true);
+      dv.setUint32(outPtr + 4, (value || 0) >>> 0, true);
+      dv.setUint32(outPtr + 8, n, true);
+      if (n) this._mem(prog).set(bytes.subarray(0, n), outPtr + 12);
+      return 12 + n;
+    }
+
+    // An install request (IPCWeb.xc writes it): u32 nameLen, name; u32
+    // urlLen, url; u32 integrityLen, integrity; u32 nArgs, each u32 len,
+    // arg; u32 flags (1: system scope, 2: restartOnCrash).
+    _parseInstall(prog, ptr, len) {
+      const m = this._mem(prog);
+      const dv = new DataView(prog.memory.buffer);
+      let o = ptr;
+      const end = ptr + len;
+      const u32 = () => {
+        if (o + 4 > end) throw new Error('short request');
+        const v = dv.getUint32(o, true); o += 4; return v;
+      };
+      const str = () => {
+        const n = u32();
+        if (o + n > end) throw new Error('short request');
+        const s = dec.decode(m.slice(o, o + n));
+        o += n; return s;
+      };
+      const name = str(), url = str(), integrity = str();
+      const argc = u32();
+      if (argc > 1024) throw new Error('short request');
+      const argv = [];
+      for (let i = 0; i < argc; i++) argv.push(str());
+      const flags = u32();
+      return { name, url, integrity, argv, system: !!(flags & 1), restartOnCrash: !!(flags & 2) };
+    }
+
     async _hashOf(spec) {
       const declared = parseHash(spec.hash);
       if (declared) return declared;
@@ -335,7 +548,7 @@
     }
 
     async _start(spec) {
-      const hash = await this._hashOf(spec);
+      const hash = spec.record ? await this._verifyInstalled(spec) : await this._hashOf(spec);
       const id = ++this.nextProg;
       const ctlSab = new SharedArrayBuffer(64);
       const ctl = new Int32Array(ctlSab);
@@ -352,7 +565,13 @@
       const w = new Worker(spec.absUrl);
       prog.worker = w;
       w.onmessage = (e) => this._handleMessage(prog, e.data || {});
-      w.onerror = (e) => console.error('xcipc: worker program error: ' + (e && e.message || e));
+      w.onerror = (e) => {
+        // A worker program that threw where its loader did not catch it has
+        // crashed: its clients hear the hangup, as when it exits.
+        console.error('xcipc: worker program error: ' + (e && e.message || e));
+        if (prog.alive) this._exited(prog, -1);
+        this._kill(prog);
+      };
       w.postMessage({ xccIpc: { ctl: ctlSab, hub, argv: prog.argv }, env: globalThis.xccEnv || null });
       return prog;
     }
@@ -361,10 +580,11 @@
       const service = spec ? spec.service : prog && prog.service;
       console.error('xcipc: ' + service + ' did not start: ' + (err && err.message || err));
       if (prog) { prog.alive = false; this._kill(prog); }
+      const code = (err && err.xccCode) || ERR_NOT_INSTALLED;
       const pend = this.pendingConnect.get(service);
       if (pend) {
         this.pendingConnect.delete(service);
-        for (const p of pend) this._answer(p, -ERR_NOT_INSTALLED, 0);
+        for (const p of pend) this._answer(p, -code, 0);
       }
       if (this.pendingRemote.length) {
         const p = this.pendingRemote;
@@ -393,11 +613,27 @@
       }
     }
 
+    // A worker program of `name` that is alive and has not listened yet.
+    _startingProg(name) {
+      for (const p of this.progs.values())
+        if (p.role === 'worker' && p.service === name && p.alive && !p.listening) return true;
+      return false;
+    }
+
     _exited(prog, code) {
       if (!prog.alive) return;
       prog.alive = false;
       prog.exitCode = code;
       if (prog.service && this.services.get(prog.service) === prog) this.services.delete(prog.service);
+      // Whether a client is still connected: some other end is a live
+      // program that has not closed its side.
+      let clients = 0;
+      for (const e of prog.conns.values()) {
+        const other = e.conn.ends[1 - e.side];
+        if (other.prog.remote ? other.prog.alive : (other.prog.alive && !e.conn.closed[1 - e.side]))
+          clients++;
+      }
+      prog.hadClients = clients > 0;
       // Every other end of its connections hears the hangup: a local end on
       // its queue, a remote one (an iframe's) on the link.
       for (const e of prog.conns.values()) {
@@ -413,9 +649,50 @@
         }
       }
       if (prog.bc) { try { prog.bc.close(); } catch (e) {} prog.bc = null; }
+      // Connects waiting for this worker to listen hear that none came, when
+      // no other worker of the name is starting.
+      if (prog.role === 'worker' && prog.service && !this._startingProg(prog.service)) {
+        const pend = this.pendingConnect.get(prog.service);
+        if (pend) {
+          this.pendingConnect.delete(prog.service);
+          for (const p of pend) this._answer(p, -ERR_NOT_INSTALLED, 0);
+        }
+      }
       if (prog.role === 'worker' && typeof this.onExit === 'function') {
         try { this.onExit(prog.service, code); } catch (e) {}
       }
+      if (prog.role === 'worker' && code !== 0 && !prog.noRestart && prog.hadClients)
+        this._maybeRestart(prog);
+    }
+
+    // restartOnCrash: when a worker the broker started crashed (a non-zero
+    // exit) while clients remain connected, it is started again, at most
+    // RESTART_LIMIT times in RESTART_WINDOW ms. A clean exit (a program's
+    // end, exitWhenIdle) is not a crash: the next connect starts it.
+    _maybeRestart(prog) {
+      const name = prog.service;
+      if (!name) return;
+      const spec = this.decl.get(name) || this._recordSpec(name);
+      if (!spec || !spec.restartOnCrash) return;
+      const now = Date.now();
+      let st = this.crashes.get(name);
+      if (!st) { st = []; this.crashes.set(name, st); }
+      while (st.length && now - st[0] >= RESTART_WINDOW) st.shift();
+      if (st.length >= RESTART_LIMIT) {
+        console.warn('xcipc: ' + name + ' keeps crashing; not starting it again');
+        return;
+      }
+      st.push(now);
+      setTimeout(() => {
+        const cur = this.services.get(name);
+        if (cur && cur.alive) return;
+        for (const p of this.progs.values())
+          if (p.role === 'worker' && p.service === name && p.alive) return;
+        const sp = this.decl.get(name) || this._recordSpec(name);
+        if (!sp || !sp.restartOnCrash) return;
+        sp.started = true;
+        this._startService(sp);
+      }, RESTART_DELAY);
     }
 
     _queue(prog, handle) {
@@ -513,17 +790,21 @@
             r1 = this._makeConn(prog, l);
             break;
           }
-          const spec = this.decl.get(name);
+          // A service the page declared, else one IPC.install recorded.
+          const spec = this.decl.get(name) || this._recordSpec(name);
           // Started on the first connect if not already running; started
-          // again later only when restarts are allowed (the default).
+          // again later only when restarts are allowed (the default; an
+          // installed worker is always started on demand).
           if (spec && (spec.restart !== false || !spec.started)) {
             spec.started = true;
             if (spec.kind === 'iframe') { this._remoteConnect(spec, prog); deferred = true; break; }
-            // Started on demand; the answer comes when it listens.
+            // Started on demand; the answer comes when it listens. A worker
+            // of the name that is already starting (loading, or started
+            // again after a crash) is waited for, not started twice.
             let pend = this.pendingConnect.get(name);
             if (!pend) { pend = []; this.pendingConnect.set(name, pend); }
             pend.push(prog);
-            this._startService(spec);
+            if (!this.starting.has(name) && !this._startingProg(name)) this._startService(spec);
             deferred = true;
             break;
           }
@@ -661,6 +942,36 @@
           prog.bufs.delete(a);
           r1 = 0;
           break;
+        case OP.INSTALL: {
+          let req;
+          try { req = this._parseInstall(prog, u(a), u(b)); }
+          catch (err) {
+            r1 = this._writeReply(prog, u(c), u(d), ERR_NOT_INSTALLED, 0, 'IPC.install: malformed request');
+            break;
+          }
+          const outPtr = u(c), outCap = u(d);
+          const answer = (code, msg) => {
+            if (prog.alive) this._answer(prog, this._writeReply(prog, outPtr, outCap, code, 0, msg), 0);
+          };
+          this.install(req).then((r) => answer(r.code, r.msg || ''),
+                                 (err) => answer(ERR_NOT_INSTALLED, 'IPC.install: ' + (err && err.message || err)));
+          return;
+        }
+        case OP.UNINSTALL: {
+          const r = this.uninstall(this._str(prog, u(a), u(b)));
+          r1 = this._writeReply(prog, u(c), u(d), r.code, 0, r.msg || '');
+          break;
+        }
+        case OP.STATUS: {
+          const r = this.status(this._str(prog, u(a), u(b)));
+          r1 = this._writeReply(prog, u(c), u(d), r.code, r.value, '');
+          break;
+        }
+        case OP.RECORD: {
+          const r = this.record(this._str(prog, u(a), u(b)));
+          r1 = this._writeReply(prog, u(c), u(d), r.code, 0, r.msg || '');
+          break;
+        }
         case OP.EXIT:
           this._answer(prog, 0, 0);
           this._exited(prog, a);

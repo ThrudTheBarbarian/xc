@@ -28,6 +28,20 @@
 #   B14 exitWhenIdle: the worker exits once its client has gone
 #   B15 a page that is not cross-origin isolated: the refusal names the two
 #       headers and the ipc page's web section
+#   I1  IPC.install: status, on-demand start, install again stops the
+#       worker, uninstall, nothing serves after
+#   I2  the record outlives the page: installed, then started by the next
+#       page's connect
+#   I3  an SRI integrity value at install: accepted; a wrong one refused
+#   I4  IPC.install refusals on the web: arguments, system scope, a
+#       relative URL, another origin, a value that is not an SRI value
+#   I5  restartOnCrash: a crashed worker is started again while its client
+#       stays connected
+#   I6  without restartOnCrash: the broker waits for the next connect
+#   I7  the script changed after install: the worker is not started, the
+#       connect fails with authenticationFailed's error; put back, it runs
+#   I8  with SRI: the changed script fails the integrity check the same way
+#   I9  an installed worker exits for exitWhenIdle, and stays installed
 #
 # XC names the compiler (default: $XCC, bin/osx/xcc-xc or bin/linux/xcc).
 # CHROME names the browser (skipped when absent or when there is no node).
@@ -238,6 +252,155 @@ if grep -qF "Cross-Origin-Opener-Policy: same-origin" "$WORK/out" \
 else
     echo "B15 FAILED:"; sed 's/^/    /' "$WORK/out"; fail=1
 fi
+
+# ── IPC.install on the web ──────────────────────────────────────────────
+WURL=$(enc "/worker.js.js")
+
+run "$(url "mode=install&name=org.example.inst1&decl=0&extra=$WURL")" 40
+expect_out I1 <<'EOF'
+status before: notInstalled
+install: ok
+status: installed
+add 7 (none)
+status: running
+install again: ok
+status: installed
+then add 11 (none)
+status: running
+uninstall: ok
+status: notInstalled
+then add 0 (IPC: nothing serves 'org.example.inst1')
+EXIT 0
+EOF
+
+run "$(url "mode=installonly&name=org.example.inst2&decl=0&extra=$WURL")" 40
+expect_out I2a <<'EOF'
+status before: notInstalled
+install: ok
+status: installed
+EXIT 0
+EOF
+run "$(url "mode=status&name=org.example.inst2&decl=0")" 40
+expect_out I2b <<'EOF'
+status: installed
+EXIT 0
+EOF
+run "$(url "mode=add&name=org.example.inst2&decl=0")" 40
+expect_out I2c <<'EOF'
+add 7 (none)
+EXIT 0
+EOF
+
+run "$(url "mode=installonly&name=org.example.inst3&decl=0&extra=$WURL&extra2=$(enc "$sri")")" 40
+expect_out I3a <<'EOF'
+status before: notInstalled
+install: ok
+status: installed
+EXIT 0
+EOF
+run "$(url "mode=add&name=org.example.inst3&decl=0")" 40
+expect_out I3b <<'EOF'
+add 7 (none)
+EXIT 0
+EOF
+zsri="sha256-$(node -e 'console.log(Buffer.alloc(32).toString("base64"))')"
+run "$(url "mode=installonly&name=org.example.inst4&decl=0&extra=$WURL&extra2=$(enc "$zsri")")" 40
+expect_out I3c <<EOF
+status before: notInstalled
+install: IPC.install: $O_SITE/worker.js.js does not match its integrity value $zsri
+status: notInstalled
+EXIT 0
+EOF
+
+run "$(url "mode=refuse&name=org.example.inst5&decl=0&extra=$WURL")" 40
+expect_out I4 <<'EOF'
+arguments: IPC.install: arguments are not passed to a worker on the web
+system: IPC.install: a system service is not installed on the web
+relative: IPC.install: the executable is the worker script's URL, a path on this origin or an absolute URL
+other: IPC.install: the worker script must be on this origin: a worker on another origin is an iframe page the page declares
+integrity: IPC.install: the integrity value must be sha256-<base64> (an SRI value)
+status: notInstalled
+EXIT 0
+EOF
+
+run "$(url "mode=crashrestart&name=org.example.inst6&decl=0&extra=$WURL")" 40
+expect_out I5 <<'EOF'
+add 7 (none)
+crash call: IPC: the worker exited or crashed during the call
+status after crash: running
+EXIT 0
+EOF
+run "$(url "mode=crashstop&name=org.example.inst7&decl=0&extra=$WURL")" 40
+expect_out I6 <<'EOF'
+add 7 (none)
+crash call: IPC: the worker exited or crashed during the call
+status after crash: installed
+EXIT 0
+EOF
+
+# I7: install the worker, change its script on disk, connect: the broker
+# will not start it. Put the script back and it runs again.
+cp "$WORK/site/worker.js.js" "$WORK/worker.js.js.orig"
+run "$(url "mode=installonly&name=org.example.inst8&decl=0&extra=$WURL")" 40
+expect_out I7a <<'EOF'
+status before: notInstalled
+install: ok
+status: installed
+EXIT 0
+EOF
+printf '\n// changed\n' >> "$WORK/site/worker.js.js"
+newhash=$(node -e 'const c=require("crypto"),f=require("fs");console.log(c.createHash("sha256").update(f.readFileSync(process.argv[1])).digest("hex"))' "$WORK/site/worker.js.js")
+run "$(url "mode=add&name=org.example.inst8&decl=0")" 40
+expect_out I7b <<EOF
+ERR xcipc: org.example.inst8 did not start: the script at $O_SITE/worker.js.js changed: its SHA-256 is $newhash, not $hash
+add 0 (IPC: the worker's script changed since it was installed; install 'org.example.inst8' again)
+EXIT 0
+EOF
+cp "$WORK/worker.js.js.orig" "$WORK/site/worker.js.js"
+run "$(url "mode=add&name=org.example.inst8&decl=0")" 40
+expect_out I7c <<'EOF'
+add 7 (none)
+EXIT 0
+EOF
+
+# I8: the same with an SRI integrity value recorded at install: the fetch
+# checks the changed script against it.
+run "$(url "mode=installonly&name=org.example.inst9&decl=0&extra=$WURL&extra2=$(enc "$sri")")" 40
+expect_out I8a <<'EOF'
+status before: notInstalled
+install: ok
+status: installed
+EXIT 0
+EOF
+printf '\n// changed\n' >> "$WORK/site/worker.js.js"
+run "$(url "mode=add&name=org.example.inst9&decl=0")" 40
+expect_out I8b <<EOF
+ERR xcipc: org.example.inst9 did not start: the script at $O_SITE/worker.js.js does not match its integrity value $sri (or could not be fetched)
+add 0 (IPC: the worker's script changed since it was installed; install 'org.example.inst9' again)
+EXIT 0
+EOF
+cp "$WORK/worker.js.js.orig" "$WORK/site/worker.js.js"
+
+# I9: an installed worker exits for exitWhenIdle (XCC_WEB_IDLE in the
+# page's environment), and its record stays: installed, not running.
+run "$(url "mode=installonly&name=org.example.inst10&decl=0&extra=$WURL")" 40
+expect_out I9a <<'EOF'
+status before: notInstalled
+install: ok
+status: installed
+EXIT 0
+EOF
+run "$(url "mode=idle&name=org.example.inst10&decl=0&wenv=idle&hook=exit")" 40
+expect_out I9b <<'EOF'
+add 7 (none)
+worker exited when idle: yes
+EXIT 0
+EOF
+run "$(url "mode=status&name=org.example.inst10&decl=0")" 40
+expect_out I9c <<'EOF'
+status: installed
+EXIT 0
+EOF
 
 if [ $fail = 0 ]; then echo "== ipc-web-browser: PASS"; exit 0; fi
 echo "== ipc-web-browser: FAILED =="

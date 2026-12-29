@@ -3,7 +3,8 @@
 //     web-worker <name> [old|idle|deny|small|open]
 //
 // "old" serves as an earlier version would: only `add`, and `echo` with a
-// different signature. "idle" exits 2 s after its last client goes.
+// different signature. "idle" (or XCC_WEB_IDLE=1 in the environment) exits
+// 2 s after its last client goes.
 // "deny" requires an executable hash no client has: every client is
 // refused. "small" limits a call to 1 MiB. "open" accepts any client (the
 // worker of another origin in tests/ipc/web-browser.sh).
@@ -90,7 +91,10 @@ i32 main(void)
     IPC.serve(name, i, (Object*)new WebCalcImpl(), who);
     if (Process.argument((u32)2).equals(String.withCString("small")))
         IPC.limits(name).maxBytes = (u32)1048576;
-    if (Process.argument((u32)2).equals(String.withCString("idle")))
+    // "idle" by argument, or by the page's environment (an installed worker
+    // takes no arguments; tests/ipc/web-browser.sh)
+    if (Process.argument((u32)2).equals(String.withCString("idle"))
+        || Platform.env(String.withCString("XCC_WEB_IDLE")).equals(String.withCString("1")))
         IPC.exitWhenIdle((u32)2);
     IPC.onClientGone(name, block void(IPCClient* c) { gGone = gGone + (i32)1; });
     return (i32)0;

@@ -28,7 +28,8 @@ const fs = require('fs');
 const wt = require('worker_threads');
 
 const OP = { LISTEN: 1, ACCEPT: 2, CONNECT: 3, SEND: 4, RECV: 5, TAKE: 6, DROP: 7, CLOSE: 8,
-             PEER: 9, SELF: 10, SHB_NEW: 11, SHB_PUT: 12, SHB_GET: 13, SHB_FREE: 14, EXIT: 15 };
+             PEER: 9, SELF: 10, SHB_NEW: 11, SHB_PUT: 12, SHB_GET: 13, SHB_FREE: 14, EXIT: 15,
+             INSTALL: 16, UNINSTALL: 17, STATUS: 18, RECORD: 19 };
 const ERR_NOT_INSTALLED = 3;                    // IPCError.notInstalled()
 
 let procSeq = 0;
@@ -161,6 +162,21 @@ class Rig {
     prog.ctl[10] = (r2 || 0) | 0;
     Atomics.store(prog.ctl, 0, 2);
     Atomics.notify(prog.ctl, 0);
+  }
+
+  // The reply of an install, uninstall, status or record request, at
+  // outPtr: u32 code (0: ok), u32 value, u32 msgLen, the message's UTF-8
+  // bytes (cut to fit outCap), as xcipc-page.js writes it.
+  _reply(prog, outPtr, outCap, code, value, msg) {
+    if (outCap < 12) return 0;
+    const bytes = Buffer.from(String(msg || ''), 'utf8');
+    const n = Math.min(bytes.length, outCap - 12);
+    const dv = new DataView(prog.memory.buffer);
+    dv.setUint32(outPtr, code >>> 0, true);
+    dv.setUint32(outPtr + 4, (value || 0) >>> 0, true);
+    dv.setUint32(outPtr + 8, n, true);
+    if (n) this._mem(prog).set(bytes.subarray(0, n), outPtr + 12);
+    return 12 + n;
   }
 
   _mem(prog) {
@@ -390,6 +406,21 @@ class Rig {
       case OP.SHB_FREE:
         prog.bufs.delete(a);
         r1 = 0;
+        break;
+      // Installing a worker needs a browser page (its origin storage):
+      // under Node there is no record, so no worker is installed, and a
+      // client's default requirement stays sameOrigin().
+      case OP.INSTALL:
+        r1 = this._reply(prog, u(c), u(d), ERR_NOT_INSTALLED, 0, 'IPC.install: a worker is installed by a browser page, not under Node');
+        break;
+      case OP.UNINSTALL:
+        r1 = this._reply(prog, u(c), u(d), 0, 0, '');
+        break;
+      case OP.STATUS:
+        r1 = this._reply(prog, u(c), u(d), 0, 0, '');
+        break;
+      case OP.RECORD:
+        r1 = this._reply(prog, u(c), u(d), 0, 0, '');
         break;
       case OP.EXIT:
         this._answer(prog, 0, 0);

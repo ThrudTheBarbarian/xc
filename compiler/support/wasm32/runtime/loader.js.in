@@ -1151,7 +1151,8 @@
   // the broker bumps it (Atomics.wait on the event word, as the
   // file-system worker's layer does on its state word).
   const IPC = { LISTEN: 1, ACCEPT: 2, CONNECT: 3, SEND: 4, RECV: 5, TAKE: 6, DROP: 7, CLOSE: 8,
-                PEER: 9, SELF: 10, SHB_NEW: 11, SHB_PUT: 12, SHB_GET: 13, SHB_FREE: 14, EXIT: 15 };
+                PEER: 9, SELF: 10, SHB_NEW: 11, SHB_PUT: 12, SHB_GET: 13, SHB_FREE: 14, EXIT: 15,
+                INSTALL: 16, UNINSTALL: 17, STATUS: 18, RECORD: 19 };
   const ipcCtl = ipcBoot && ipcBoot.ctl ? new Int32Array(ipcBoot.ctl) : null;
   let ipcWake = () => {};
   if (ipcCtl && ipcBoot.hub && typeof BroadcastChannel !== "undefined") {
@@ -1233,6 +1234,10 @@
     _x_shb_put: (id, p, n) => ipcReq(IPC.SHB_PUT, id, p, n)[0],
     _x_shb_get: (id, p, n) => ipcReq(IPC.SHB_GET, id, p, n)[0],
     _x_shb_free: (id) => { ipcReq(IPC.SHB_FREE, id); },
+    _x_ipc_install: (req, n, out, cap) => ipcReq(IPC.INSTALL, req, n, out, cap)[0],
+    _x_ipc_uninstall: (name, n, out, cap) => ipcReq(IPC.UNINSTALL, name, n, out, cap)[0],
+    _x_ipc_status: (name, n, out, cap) => ipcReq(IPC.STATUS, name, n, out, cap)[0],
+    _x_ipc_record: (name, n, out, cap) => ipcReq(IPC.RECORD, name, n, out, cap)[0],
     _x_ipc_hold: (delta) => { if (ipcHold) ipcHold(delta | 0); },
   };
   const ipcImports = {};

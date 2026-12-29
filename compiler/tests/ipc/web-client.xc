@@ -10,10 +10,15 @@
 //     web-client badframe <name>           web-client add <name>
 //     web-client none <name>               web-client gone <name>
 //     web-client idle <name>
+//     web-client status <name>
+//     web-client install <name> <url> [<sri>]      web-client installonly <name> <url> [<sri>]
+//     web-client refuse <name> <url>              web-client crashrestart <name> <url>
+//     web-client crashstop <name> <url>
 //
 // "none" connects requiring nothing of the worker; "gone" closes its
 // connection and asks a new one what the worker saw go; "idle" closes it
-// and waits 3.5 s for the worker to exit for exitWhenIdle.
+// and waits 3.5 s for the worker to exit for exitWhenIdle. The last modes
+// are IPC.install on the web (tests/ipc/web-browser.sh).
 #import "Foundation.xc"
 #import "IPC.xc"
 #import "RunLoop.xc"
@@ -236,6 +241,113 @@ i32 main(void)
         Stdio.printf("add %ld (%s)\n", r.sum, msg(r.error));
         IPC.connection(c).invalidate();
         Thread.sleepMs((u32)3500);
+        return (i32)0;
+        }
+    if (mode.equals(String.withCString("status")))
+        {
+        Stdio.printf("status: %s\n", IPCStatus.name(IPC.status(name)).cString());
+        return (i32)0;
+        }
+    if (mode.equals(String.withCString("install")) || mode.equals(String.withCString("installonly")))
+        {
+        // "install" <name> <url> [<sri>]: the whole life of an installed
+        // worker; "installonly" only installs, and says so (a later page
+        // load, or the same one after the script changed, connects to it).
+        bool full = mode.equals(String.withCString("install"));
+        Stdio.printf("status before: %s\n", IPCStatus.name(IPC.status(name)).cString());
+        IPCService* a = IPCService.make(name, Process.argument((u32)3));
+        String* sri = Process.argument((u32)4);
+        if (sri.byteLength() > (u32)0)
+            a.withIntegrity(sri);
+        try
+            {
+            IPC.install(a);
+            Stdio.printf("install: ok\n");
+            }
+        catch (IPCError e)
+            {
+            Stdio.printf("install: %s\n", msg((Error*)e));
+            Stdio.printf("status: %s\n", IPCStatus.name(IPC.status(name)).cString());
+            return (i32)0;
+            }
+        Stdio.printf("status: %s\n", IPCStatus.name(IPC.status(name)).cString());
+        if (!full)
+            return (i32)0;
+        auto c = WebCalc.connect(name, nil);
+        auto r = c.addWait((i32)3, (i32)4, (u32)0);
+        Stdio.printf("add %ld (%s)\n", r.sum, msg(r.error));
+        Stdio.printf("status: %s\n", IPCStatus.name(IPC.status(name)).cString());
+        try
+            {
+            IPC.install(a);                 // again: replaces the record and stops the worker
+            Stdio.printf("install again: ok\n");
+            }
+        catch (IPCError e)
+            {
+            Stdio.printf("install again: %s\n", msg((Error*)e));
+            }
+        Stdio.printf("status: %s\n", IPCStatus.name(IPC.status(name)).cString());
+        auto c2 = WebCalc.connect(name, nil);
+        auto r2 = c2.addWait((i32)5, (i32)6, (u32)0);
+        Stdio.printf("then add %ld (%s)\n", r2.sum, msg(r2.error));
+        Stdio.printf("status: %s\n", IPCStatus.name(IPC.status(name)).cString());
+        try
+            {
+            IPC.uninstall(name);
+            Stdio.printf("uninstall: ok\n");
+            }
+        catch (IPCError e)
+            {
+            Stdio.printf("uninstall: %s\n", msg((Error*)e));
+            }
+        Stdio.printf("status: %s\n", IPCStatus.name(IPC.status(name)).cString());
+        auto c3 = WebCalc.connect(name, nil);
+        auto r3 = c3.addWait((i32)1, (i32)2, (u32)0);
+        Stdio.printf("then add %ld (%s)\n", r3.sum, msg(r3.error));
+        return (i32)0;
+        }
+    if (mode.equals(String.withCString("refuse")))
+        {
+        // What IPC.install refuses on the web, and why.
+        String* url = Process.argument((u32)3);
+        IPCService* a1 = IPCService.make(name, url);
+        a1.arguments.add((Object*)String.withCString("x"));
+        try { IPC.install(a1); Stdio.printf("arguments: ok\n"); }
+        catch (IPCError e) { Stdio.printf("arguments: %s\n", msg((Error*)e)); }
+        IPCService* a2 = IPCService.make(name, url);
+        a2.scope(IPCScope.system());
+        try { IPC.install(a2); Stdio.printf("system: ok\n"); }
+        catch (IPCError e) { Stdio.printf("system: %s\n", msg((Error*)e)); }
+        IPCService* a3 = IPCService.make(name, String.withCString("worker.js.js"));
+        try { IPC.install(a3); Stdio.printf("relative: ok\n"); }
+        catch (IPCError e) { Stdio.printf("relative: %s\n", msg((Error*)e)); }
+        IPCService* a4 = IPCService.make(name, String.withCString("https://other.example/worker.js.js"));
+        try { IPC.install(a4); Stdio.printf("other: ok\n"); }
+        catch (IPCError e) { Stdio.printf("other: %s\n", msg((Error*)e)); }
+        IPCService* a5 = IPCService.make(name, url);
+        a5.withIntegrity(String.withCString("md5-abc"));
+        try { IPC.install(a5); Stdio.printf("integrity: ok\n"); }
+        catch (IPCError e) { Stdio.printf("integrity: %s\n", msg((Error*)e)); }
+        Stdio.printf("status: %s\n", IPCStatus.name(IPC.status(name)).cString());
+        return (i32)0;
+        }
+    if (mode.equals(String.withCString("crashrestart")) || mode.equals(String.withCString("crashstop")))
+        {
+        // A worker that crashes in a call: with restartOnCrash the broker
+        // starts it again while the client stays connected; without, it
+        // waits for the next connect.
+        IPCService* a = IPCService.make(name, Process.argument((u32)3));
+        a.restartOnCrash = mode.equals(String.withCString("crashrestart"));
+        try { IPC.install(a); }
+        catch (IPCError e) { Stdio.printf("install: %s\n", msg((Error*)e)); return (i32)0; }
+        auto c = WebCalc.connect(name, nil);
+        auto r = c.addWait((i32)3, (i32)4, (u32)0);
+        Stdio.printf("add %ld (%s)\n", r.sum, msg(r.error));
+        auto rc = c.crashWait((u32)0);
+        Stdio.printf("crash call: %s\n", msg(rc.error));
+        Thread.sleepMs((u32)400);
+        Stdio.printf("status after crash: %s\n", IPCStatus.name(IPC.status(name)).cString());
+        try { IPC.uninstall(name); } catch (IPCError e) {}
         return (i32)0;
         }
     Stdio.printf("unknown case\n");

@@ -4,7 +4,9 @@
 // tests/ipc/web-browser.sh: a page that declares one worker service to the
 // page's broker (xcipc-page.js) and runs the client program (web-client.xc)
 // as the page's own program. Query: mode, extra, name, wk (worker|iframe),
-// wurl, warg, whash, restart (0: no), hook (exit).
+// wurl, warg, whash, restart (0: no), hook (exit), decl (0: the page
+// declares no worker; the program installs or connects to a record), wenv
+// (idle: XCC_WEB_IDLE=1 in the page's environment, for an installed worker).
 const q = new URLSearchParams(location.search);
 const put = (s) => { document.getElementById("o").textContent += s + "\n"; };
 globalThis.xccOut = (s) => put(s);
@@ -25,17 +27,21 @@ window.addEventListener("message", (e) => {
 const name = q.get("name") || "org.example.webtest";
 const warg = q.get("warg") || "";
 const wurl = q.get("wurl") || "worker.js.js";
-xccIpcHost.declare({ service: name, url: wurl, kind: q.get("wk") || "worker",
-                     worker: q.get("wworker") || "worker.js.js",
-                     argv: warg ? [name, warg] : [name],
-                     hash: q.get("whash") || null,
-                     restart: q.get("restart") !== "0" });
+if (q.get("wenv") === "idle") globalThis.xccEnv = { XCC_WEB_IDLE: "1" };
+if (q.get("decl") !== "0")
+  xccIpcHost.declare({ service: name, url: wurl, kind: q.get("wk") || "worker",
+                       worker: q.get("wworker") || "worker.js.js",
+                       argv: warg ? [name, warg] : [name],
+                       hash: q.get("whash") || null,
+                       restart: q.get("restart") !== "0" });
 if (q.get("hook") === "exit")
   xccIpcHost.onExit = (svc, code) => put(code === 0 ? "worker exited when idle: yes" : "worker exited: " + code);
 const mode = q.get("mode") || "calls";
 const extra = q.get("extra") || "";
+const extra2 = q.get("extra2") || "";
 const ipcArgv = [mode, name];
 if (extra) ipcArgv.push(extra);
+if (extra2) ipcArgv.push(extra2);
 globalThis.xccConfig = { runLoop: "worker", ipc: "host", ipcScript: "client.js.js", ipcArgv: ipcArgv };
 </script>
 <script src="client.js.js"></script>
