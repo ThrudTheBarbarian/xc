@@ -601,7 +601,8 @@ auto v = Vault.connect(String.withCString("org.example.vault"), nil);
   started as its activity; the worker's service starts on the first bind.
 - Each message is one Binder transaction: the parcel holds the encoded call
   and any `SharedBuffer` descriptors. A call with a reply waits for its
-  transaction; a call without one is sent one-way.
+  transaction; a call without a reply block returns once the worker has
+  queued it, and calls keep their order.
 - The service's signature permission lets only an app signed with the
   worker's certificate bind. Each side also checks the other's signing
   certificate; the default requirement (`nil`) on both sides is the same
