@@ -121,6 +121,15 @@ Everything since 1.1.
 
 ### Added
 
+- **xc libraries as Python modules: `--emit-python`** (#774). It builds the
+  library as `--emit-lib` does, and beside it a Python module that loads it
+  with `ctypes`, so no C compiler or Python headers are needed. Each `extern`
+  definition taking and returning integers, floats, `bool`, `string` and
+  `tensor<T, R>` becomes a Python function; an error it throws is raised as
+  `RuntimeError`. Tensors cross through DLPack with no copy either way: a
+  numpy array or a PyTorch tensor is taken as one, and a returned tensor is
+  one numpy's or PyTorch's `from_dlpack` takes. `Tensor.fromDLPack`,
+  `Tensor.toDLPack` and `Tensor.dropDLPack` do the same for any C code.
 - **`--portable-rpath`** (#1919). A program built with it records no search
   path into xcc's install: `libRuntime` and the `3p` libraries it loads are
   looked for beside it only, as for a program shipped with them. A
