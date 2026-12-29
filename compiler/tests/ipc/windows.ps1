@@ -96,4 +96,54 @@ Case W16u @("uninstall", $name)
 Case W16n @("status", $name)
 $rec = Join-Path $env:LOCALAPPDATA "xc-ipc"
 Write-Output "=== W16rec"; Write-Output ("left " + (Test-Path (Join-Path $rec "$name.path")))
+
+# W17: a system worker, a service under the Service Control Manager: only
+# from an administrator's (elevated) session, and its executable in a folder
+# only administrators may change.
+$admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+Write-Output "=== W17admin"; Write-Output ("admin " + $admin)
+if ($admin) {
+    $sn = "$name.sys"
+    $sdir = Join-Path $env:ProgramFiles "xc-ipc-test-$PID"
+    New-Item -ItemType Directory -Force $sdir | Out-Null
+    Copy-Item .\worker.exe $sdir
+    $simg = Join-Path $sdir "worker.exe"
+    Case W17unsaid @("sysinstall", $sn, $simg, "unsaid", "own", $sn, "admins")
+    Case W17open @("sysinstall", $sn, $img, "admins", "own", $sn, "admins")
+    Case W17 @("sysinstall", $sn, $simg, "admins", "own", $sn, "admins", "idle")
+    Write-Output "=== W17acct"; (sc.exe qc "xc-ipc.$sn" | Select-String "SERVICE_START_NAME").ToString().Trim()
+    Case W17s @("status", $sn)
+    Case W17c @("calls", $sn)
+    Case W17shm @("shm", $sn)
+    Case W17x @("restarted", $sn)
+    for ($i = 0; $i -lt 120; $i++) { $st = .\client.exe status $sn; if ($st -ne "status running") { break }; Start-Sleep -Milliseconds 250 }
+    Write-Output "=== W17idle"; Write-Output $st
+    Write-Output "=== W17stop"; (sc.exe query "xc-ipc.$sn" | Select-String "WIN32_EXIT_CODE").ToString().Trim()
+    Case W17again @("pid", $sn)
+    # Another user's process holding the system pipe while the service is
+    # stopped (here the administrator's own): the client's default
+    # requirement, the service's account, refuses it.
+    Stop-Service "xc-ipc.$sn" -Force
+    $env:XC_IPC_SERVE = $sn; $env:XC_IPC_SERVICE = "1"
+    $sq = Start-Process -PassThru -WindowStyle Hidden $simg -ArgumentList $sn, "admins"
+    Remove-Item Env:XC_IPC_SERVE, Env:XC_IPC_SERVICE
+    for ($i = 0; $i -lt 40; $i++) { if ((.\client.exe status $sn) -eq "status running") { break }; Start-Sleep -Milliseconds 250 }
+    Case W17sq @("calls", $sn)
+    Stop-Process -Id $sq.Id -Force -ErrorAction SilentlyContinue
+    Start-Sleep -Milliseconds 500
+    # A worker for the users logged on here refuses this session (ssh's is
+    # a network logon); as LocalSystem.
+    Case W17u @("sysinstall", $sn, $simg, "users", "system", $sn, "users")
+    Write-Output "=== W17uacct"; (sc.exe qc "xc-ipc.$sn" | Select-String "SERVICE_START_NAME").ToString().Trim()
+    Case W17uc @("calls", $sn)
+    Stop-Service "xc-ipc.$sn" -Force
+    Copy-Item .\client.exe $simg -Force
+    Case W17w @("status", $sn)
+    Case W17z @("calls", $sn)
+    Case W17d @("uninstall", $sn)
+    Case W17n @("status", $sn)
+    Write-Output "=== W17svc"; Write-Output ("left " + [bool](Get-Service "xc-ipc.$sn" -ErrorAction SilentlyContinue))
+    Write-Output "=== W17rec"; Write-Output ("left " + (Test-Path (Join-Path $env:ProgramData "xc-ipc\$sn.path")))
+    Remove-Item -Recurse -Force $sdir -ErrorAction SilentlyContinue
+}
 Write-Output "=== END"

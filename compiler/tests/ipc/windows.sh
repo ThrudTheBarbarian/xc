@@ -134,6 +134,38 @@ after: add 7 (none), new process yes" "$(section W16x "$out")"
     expect $L W16 "uninstalled" "$(section W16u "$out")"
     expect $L W16 "status notInstalled" "$(section W16n "$out")"
     expect $L W16 "left False" "$(section W16rec "$out")"
+    if [ "$(section W17admin "$out")" != "admin True" ]; then
+        echo "SKIP-IPC-WINDOWS $L W17: a system worker is installed only from an administrator's session"
+        return 0
+    fi
+    has $L W17 "say which clients it accepts with clients()" "$(section W17unsaid "$out")"
+    has $L W17 "a system worker's executable must be one only administrators can change" "$(section W17open "$out")"
+    expect $L W17 "installed" "$(section W17 "$out")"
+    expect $L W17 "SERVICE_START_NAME : NT SERVICE\\xc-ipc.$name.sys" "$(section W17acct "$out")"
+    expect $L W17 "status installed" "$(section W17s "$out")"
+    expect $L W17 "add 42 (none)
+echo hello! (none)
+echo error: nothing to echo
+notes 2
+async add 42 (none)
+peer 1.4" "$(section W17c "$out")"
+    # A SharedBuffer does not go to a system worker; the sender keeps it.
+    has $L W17 "(IPC: a SharedBuffer does not travel to or from a system worker on Windows); sender's now 67108864 bytes" "$(section W17shm "$out")"
+    expect $L W17 "crash: IPC: the worker exited or crashed during the call
+after: add 7 (none), new process yes" "$(section W17x "$out")"
+    expect $L W17 "status installed" "$(section W17idle "$out")"
+    expect $L W17 "WIN32_EXIT_CODE    : 0  (0x0)" "$(section W17stop "$out")"
+    has $L W17 " none" "$(section W17again "$out")"
+    has $L W17 "IPC: the worker fails the requirement: it runs as S-1-5-21-" "$(section W17sq "$out")"
+    expect $L W17 "installed" "$(section W17u "$out")"
+    expect $L W17 "SERVICE_START_NAME : LocalSystem" "$(section W17uacct "$out")"
+    has $L W17 "IPC: the worker refused this program" "$(section W17uc "$out")"
+    expect $L W17 "status workerChanged" "$(section W17w "$out")"
+    has $L W17 "its executable is not the one installed" "$(section W17z "$out")"
+    expect $L W17 "uninstalled" "$(section W17d "$out")"
+    expect $L W17 "status notInstalled" "$(section W17n "$out")"
+    expect $L W17 "left False" "$(section W17svc "$out")"
+    expect $L W17 "left False" "$(section W17rec "$out")"
 }
 
 # On the Windows host.

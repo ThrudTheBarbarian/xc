@@ -178,6 +178,32 @@ i32 main(void)
             }
         return (i32)0;
         }
+    // W17: sysinstall NAME EXE CLIENTS ACCOUNT ARGS...: a system worker,
+    // CLIENTS admins, users or unsaid; ACCOUNT own or system
+    if (mode.equals(String.withCString("sysinstall")))
+        {
+        IPCService* a = IPCService.make(name, Process.argument((u32)3)).scope(IPCScope.system());
+        String* who = Process.argument((u32)4);
+        if (who.equals(String.withCString("admins")))
+            a.clients(IPCRequirement.administrators());
+        if (who.equals(String.withCString("users")))
+            a.clients(IPCRequirement.interactiveUsers());
+        if (Process.argument((u32)5).equals(String.withCString("system")))
+            a.runAsLocalSystem();
+        a.restartOnCrash = true;
+        for (u32 k = (u32)6; k < Process.argumentCount(); k++)
+            a.arguments.add((Object*)Process.argument(k));
+        try
+            {
+            IPC.install(a);
+            Stdio.printf("installed\n");
+            }
+        catch (IPCError e)
+            {
+            Stdio.printf("install: %s\n", msg((Error*)e));
+            }
+        return (i32)0;
+        }
     if (mode.equals(String.withCString("uninstall")))
         {
         try

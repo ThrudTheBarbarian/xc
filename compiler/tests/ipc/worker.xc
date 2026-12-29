@@ -133,9 +133,15 @@ i32 main(void)
     // tests/ipc/linux.sh: a requirement no client meets
     if (Process.argument((u32)2).equals(String.withCString("deny")))
         who = IPCRequirement.executableHash(String.withCString("0000000000000000000000000000000000000000000000000000000000000000"));
+    // tests/ipc/windows.ps1 W17: a system worker for administrators, or
+    // for the users logged on here
+    if (Process.argument((u32)2).equals(String.withCString("admins")))
+        who = IPCRequirement.administrators();
+    if (Process.argument((u32)2).equals(String.withCString("users")))
+        who = IPCRequirement.interactiveUsers();
     IPC.serve(name, i, (Object*)new CalcImpl(), who);
     IPC.limits(name).maxBytes = (u32)1048576;     // M12
-    if (Process.argument((u32)2).equals(String.withCString("idle")))
+    if (Process.argument((u32)2).equals(String.withCString("idle")) || Process.argument((u32)3).equals(String.withCString("idle")))
         IPC.exitWhenIdle((u32)2);                   // M13
     IPC.onClientGone(name, block void(IPCClient* c) { gGone = gGone + (i32)1; });
     RunLoop.main().run();

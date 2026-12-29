@@ -48,6 +48,12 @@
 // one itself, hidden and detached, once its SHA-256 still matches, with the
 // user's default environment and XC_IPC_SERVE.
 //
+// A system worker (IPCScope.system()) is a service under the Service Control
+// Manager, run as its own virtual account (NT SERVICE\xc-ipc.<name>) unless
+// installed to run as LocalSystem, reached over \\.\pipe\xc-ipc\system\<name>,
+// which it makes owned by its own account. Its record is in
+// %ProgramData%\xc-ipc, which only SYSTEM and the Administrators may write.
+//
 // IPC.xc imports this file on Windows; nothing else should.
 
 #import "IPC.xc"
@@ -92,6 +98,34 @@ i32 CreateProcessW(u16* app, u16* cmd, pointer pa, pointer ta, i32 inherit, u32 
 i32 TerminateProcess(pointer process, u32 code);
 void Sleep(u32 ms);
 u32 GetWindowsDirectoryW(u16* buf, u32 n);
+pointer OpenSCManagerW(u16* machine, u16* db, u32 access);
+pointer CreateServiceW(pointer scm, u16* name, u16* display, u32 access, u32 type, u32 start, u32 error, u16* path,
+                       u16* group, u32* tag, u16* deps, u16* account, u16* password);
+pointer OpenServiceW(pointer scm, u16* name, u32 access);
+i32 StartServiceW(pointer svc, u32 argc, pointer argv);
+i32 ControlService(pointer svc, u32 control, pointer status);
+i32 DeleteService(pointer svc);
+i32 CloseServiceHandle(pointer h);
+i32 QueryServiceStatus(pointer svc, pointer status);
+i32 ChangeServiceConfig2W(pointer svc, u32 level, pointer info);
+i32 SetServiceObjectSecurity(pointer svc, u32 info, pointer sd);
+i32 StartServiceCtrlDispatcherW(pointer table);
+pointer RegisterServiceCtrlHandlerExW(u16* name, pointer proc, pointer ctx);
+i32 SetServiceStatus(pointer h, pointer status);
+i32 RegSetKeyValueW(pointer key, u16* sub, u16* value, u32 type, pointer data, u32 n);
+i32 LookupAccountNameW(u16* system, u16* name, pointer sid, u32* sidLen, u16* domain, u32* domainLen, u32* use);
+i32 CreateDirectoryW(u16* name, pointer sa);
+i32 SetEvent(pointer h);
+void SetLastError(u32 e);
+i32 PeekNamedPipe(pointer h, pointer buf, u32 n, u32* read, u32* avail, u32* left);
+i32 ImpersonateNamedPipeClient(pointer h);
+i32 OpenThreadToken(pointer thread, u32 access, i32 asSelf, pointer* tok);
+i32 RevertToSelf();
+pointer GetCurrentThread();
+void ExitProcess(u32 code);
+i32 GetSecurityDescriptorDacl(pointer sd, i32* present, pointer* dacl, i32* defaulted);
+u32 SetSecurityInfo(pointer h, u32 type, u32 info, pointer owner, pointer group, pointer dacl, pointer sacl);
+u32 GetSecurityInfo(pointer h, u32 type, u32 info, pointer* owner, pointer* group, pointer* dacl, pointer* sacl, pointer* sd);
 i32 DeleteFileW(u16* name);
 typedef i32 _IPCWinEnv_t(pointer* env, pointer token, i32 inherit);
 typedef i32 _IPCWinEnvFree_t(pointer env);
@@ -137,12 +171,19 @@ class IPCWinText
         pointer tok = (pointer)0;
         if (OpenProcessToken(process, (u32)8, &tok) == (i32)0)    // TOKEN_QUERY
             return (String*)0;
+        String* out = IPCWinText.userOfToken(tok);
+        CloseHandle(tok);
+        return out;
+        }
+
+    // A token's user, as a SID string, or null.
+    static String* userOfToken(pointer tok)
+        {
         u8 info[512];
         u32 need = (u32)0;
         String* out = (String*)0;
         if (GetTokenInformation(tok, (u32)1, (pointer)&info[0], (u32)512, &need) != (i32)0)   // TokenUser
             out = IPCWinText.sid(*(pointer*)(pointer)&info[0]);
-        CloseHandle(tok);
         return out;
         }
 
@@ -170,6 +211,22 @@ class IPCWinPipe
     pointer wev;        // the writers' event
     Mutex* wl;          // one writer at a time
     bool open;
+
+    // Waits at most `ms` for the other end to have written something;
+    // whether it has.
+    bool waitData(u32 ms)
+        {
+        u32 avail = (u32)0;
+        for (u32 i = (u32)0; i <= ms / (u32)10; i++)
+            {
+            if (PeekNamedPipe(h, (pointer)0, (u32)0, (u32*)0, &avail, (u32*)0) == (i32)0)
+                return false;
+            if (avail > (u32)0)
+                return true;
+            Sleep((u32)10);
+            }
+        return false;
+        }
 
     static IPCWinPipe* of(pointer h)
         {
@@ -284,9 +341,12 @@ typedef i32 _IPCWinCertProp_t(pointer cert, u32 prop, pointer data, u32* n);
 class IPCWinPeer
     {
     u32 pid;
-    pointer proc;
+    pointer proc;       // null for a client whose process a system worker's account may not open
+    pointer token;      // then its token, from the pipe (identification only)
+    bool canDup;        // proc may take handles: SharedBuffers travel to it
     String* user;       // its token's user, a SID string
     String* image;      // its image's path
+    String* pipeOwner;  // the owner of the pipe it made (a worker), as a SID string
     String* _hash;
 
     // The process `pid`, opened; null when it cannot be.
@@ -294,11 +354,17 @@ class IPCWinPeer
         {
         if (pid == (u32)0)
             return (IPCWinPeer*)0;
-        // PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_DUP_HANDLE | SYNCHRONIZE
+        // PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_DUP_HANDLE | SYNCHRONIZE;
+        // without PROCESS_DUP_HANDLE for a process of another account (a
+        // system worker's), which then receives no SharedBuffer.
         pointer h = OpenProcess((u32)$101040, (i32)0, pid);
+        bool dup = h != (pointer)0;
+        if (h == (pointer)0)
+            h = OpenProcess((u32)$101000, (i32)0, pid);
         if (h == (pointer)0)
             return (IPCWinPeer*)0;
         IPCWinPeer* p = new IPCWinPeer();
+        p.canDup = dup;
         p.pid = pid;
         p.proc = h;
         p.user = IPCWinText.userOf(h);
@@ -309,14 +375,44 @@ class IPCWinPeer
         return p;
         }
 
+    // A client of a system worker: its process when the worker's account
+    // may open it, else its user and groups from its token, which the pipe
+    // gives once the client has written (at identification level only, as
+    // the client asks; the worker cannot act as it).
+    static IPCWinPeer* fromPipe(IPCWinPipe* pipe, u32 pid)
+        {
+        IPCWinPeer* p = IPCWinPeer.open(pid);
+        if (p != (IPCWinPeer*)0 || pid == (u32)0)
+            return p;
+        if (!pipe.waitData((u32)5000) || ImpersonateNamedPipeClient(pipe.h) == (i32)0)
+            return (IPCWinPeer*)0;
+        pointer tok = (pointer)0;
+        i32 ok = OpenThreadToken(GetCurrentThread(), (u32)8, (i32)1, &tok);   // TOKEN_QUERY, as this process
+        if (RevertToSelf() == (i32)0)
+            ExitProcess((u32)1);                                   // never go on as the client
+        if (ok == (i32)0)
+            return (IPCWinPeer*)0;
+        p = new IPCWinPeer();
+        p.pid = pid;
+        p.token = tok;
+        p.user = IPCWinText.userOfToken(tok);
+        return p;
+        }
+
     // Still the live process the pipe names at its other end: checked
     // before each call, not only when the connection was made.
     bool same(IPCWinPipe* pipe, bool server)
         {
+        if (proc == (pointer)0)
+            return pipe.peerPid(server) == pid;
         if (WaitForSingleObject(proc, (u32)0) != (u32)258)        // WAIT_TIMEOUT: still running
             return false;
         return pipe.peerPid(server) == pid;
         }
+
+    // The process SharedBuffers are handed to, or null when it may not take
+    // them (a system worker and its clients).
+    pointer target(void) { return canDup ? proc : (pointer)0; }
 
     // The SHA-256 of its image, lowercase hex; null when it cannot be read.
     // The file is opened denying writers for as long as it is read.
@@ -533,6 +629,19 @@ class IPCWinPeer
             return certHash != (String*)0 && certHash.equals(r.value().lowercased()) ? (String*)0
                  : String.withFormat("its signing certificate's SHA-256 is %s, not %s", certHash == (String*)0 ? "unknown" : certHash.cString(), r.value().cString());
             }
+        if (what.equals(String.withCString("windowsUser")))
+            {
+            // A worker's account: the owner it gave the pipe (only that
+            // account can name itself owner), or its token's user.
+            if ((pipeOwner != (String*)0 && pipeOwner.equals(r.value())) || (user != (String*)0 && user.equals(r.value())))
+                return (String*)0;
+            return String.withFormat("it runs as %s, not %s", pipeOwner != (String*)0 ? pipeOwner.cString()
+                                     : user != (String*)0 ? user.cString() : "an unknown account", r.value().cString());
+            }
+        if (what.equals(String.withCString("interactiveUsers")))
+            return _inGroup("S-1-5-4", false) ? (String*)0 : String.withCString("it is not a process of a user logged on here");
+        if (what.equals(String.withCString("administrators")))
+            return _inGroup("S-1-5-32-544", true) ? (String*)0 : String.withCString("it does not run as an administrator");
         if (what.equals(String.withCString("and")))
             {
             String* a = why(r._a);
@@ -549,11 +658,47 @@ class IPCWinPeer
         return String.withFormat("IPCRequirement.%s is not available on Windows", what.cString());
         }
 
+    // Whether the process's token holds group `sid` (enabled, when asked:
+    // an administrator's elevated token).
+    bool _inGroup(string sid, bool enabled)
+        {
+        pointer tok = token;
+        if (tok == (pointer)0 && OpenProcessToken(proc, (u32)8, &tok) == (i32)0)   // TOKEN_QUERY
+            return false;
+        u32 need = (u32)0;
+        GetTokenInformation(tok, (u32)2, (pointer)0, (u32)0, &need);    // TokenGroups
+        bool found = false;
+        if (need > (u32)0 && need < (u32)1048576)
+            {
+            u8* g = new u8[need];
+            if (GetTokenInformation(tok, (u32)2, (pointer)g, need, &need) != (i32)0)
+                {
+                // TOKEN_GROUPS: a count, then (SID, attributes) pairs of 16 bytes from 8.
+                u32 n = *(u32*)(pointer)g;
+                for (u32 i = (u32)0; i < n && !found; i++)
+                    {
+                    u8* e = g + (u32)8 + i * (u32)16;
+                    String* t = IPCWinText.sid(*(pointer*)(pointer)e);
+                    u32 attrs = *(u32*)(pointer)(e + 8);
+                    if (t != (String*)0 && t.equals(String.withCString(sid)) && (!enabled || (attrs & (u32)4) != (u32)0))   // SE_GROUP_ENABLED
+                        found = true;
+                    }
+                }
+            delete g;
+            }
+        if (tok != token)
+            CloseHandle(tok);
+        return found;
+        }
+
     void dealloc(void)
         {
         if (proc != (pointer)0)
             CloseHandle(proc);
         proc = (pointer)0;
+        if (token != (pointer)0)
+            CloseHandle(token);
+        token = (pointer)0;
         }
     }
 
@@ -565,7 +710,8 @@ class IPCWinWire
     // duplicated into the reader's process `peer` (SharedBuffer._takeSection;
     // each sender's buffer is emptied). 0 when it went, 1 when the
     // connection has gone, 2 when there are more buffers than a message
-    // carries, 3 when no section could be made for one: nothing is sent then.
+    // carries, 3 when no section could be made for one, 4 when the reader's
+    // process may not take handles (peer null): nothing is sent then.
     static i32 put(IPCWinPipe* pipe, pointer peer, u16 kind, u64 id, u32 method, Data* payload)
         {
         IPCMessage* m = IPCMessage.make(kind, id, method, payload);
@@ -573,6 +719,8 @@ class IPCWinWire
         u32 nb = bs == (Array*)0 ? (u32)0 : bs.count();
         if (nb > IPCMessage.maxDescriptors())
             return (i32)2;
+        if (nb > (u32)0 && peer == (pointer)0)
+            return (i32)4;
         u64 hs[64];                     // IPCMessage.maxDescriptors()
         for (u32 i = (u32)0; i < nb; i++)
             {
@@ -592,6 +740,8 @@ class IPCWinWire
     // Why put returned 2 or 3.
     static IPCError* _cannotSend(i32 rc)
         {
+        if (rc == (i32)4)
+            return IPCError.withC(IPCError.tooLarge(), "IPC: a SharedBuffer does not travel to or from a system worker on Windows");
         return IPCError.withC(IPCError.tooLarge(), rc == (i32)3
             ? "IPC: a SharedBuffer could not be sent: no section could be made for it"
             : "IPC: a message carries at most 64 SharedBuffers on Windows");
@@ -733,6 +883,7 @@ class IPCWinTransport : IPCTransport
     IPCRequirement* _req;
     IPCWinPipe* _pipe;
     IPCWinPeer* _peer;
+    bool _system;       // a system worker's pipe, started by the Service Control Manager
     Array* _waits;      // IPCWinWait, under the connection's lock
     u64 _nextId;
     bool _closed;       // this side closed it
@@ -741,12 +892,13 @@ class IPCWinTransport : IPCTransport
     IPCError* _refused;
 
     // Connects and checks the worker; null with c failed when it cannot.
-    static IPCWinTransport* open(IPCConnection* c, String* name, IPCRequirement* req)
+    static IPCWinTransport* open(IPCConnection* c, String* name, IPCRequirement* req, bool system)
         {
         IPCWinTransport* t = new IPCWinTransport();
         t._owner = c;
         t._name = name;
         t._req = req;
+        t._system = system;
         t._waits = new Array();
         IPCError* e = t._connect();
         if (e != (IPCError*)0)
@@ -761,14 +913,16 @@ class IPCWinTransport : IPCTransport
     // reason when there is none.
     IPCError* _connect(void)
         {
-        pointer h = IPCWin.openPipe(_name);
-        // An installed worker that is not running: started by this call.
+        String* full = _system ? IPCWin.systemPipeName(_name) : IPCWin.pipeName(_name);
+        pointer h = IPCWin.openPipeNamed(full);
+        // An installed worker that is not running: started by this call (a
+        // system worker by the Service Control Manager).
         String* unstarted = (String*)0;
-        if (h == (pointer)0 && IPCWin.recorded(_name, "path") != (String*)0)
+        if (h == (pointer)0 && (_system || IPCWin.recorded(_name, "path") != (String*)0))
             {
-            unstarted = IPCWin.launch(_name);
+            unstarted = _system ? IPCWin.startService(_name) : IPCWin.launch(_name);
             if (unstarted == (String*)0)
-                h = IPCWin.openPipe(_name);
+                h = IPCWin.openPipeNamed(full);
             }
         if (h == (pointer)0)
             {
@@ -783,6 +937,14 @@ class IPCWinTransport : IPCTransport
             {
             p.close();
             return IPCError.withC(IPCError.authenticationFailed(), "IPC: the system does not say who the worker is");
+            }
+        // The account the worker made the pipe as (it names itself owner).
+        pointer owner = (pointer)0;
+        pointer sd = (pointer)0;
+        if (GetSecurityInfo(h, (u32)6, (u32)1, &owner, (pointer*)0, (pointer*)0, (pointer*)0, &sd) == (u32)0)   // SE_KERNEL_OBJECT, OWNER
+            {
+            who.pipeOwner = IPCWinText.sid(owner);
+            LocalFree(sd);
             }
         String* why = who.why(_req);
         if (why != (String*)0)
@@ -873,7 +1035,7 @@ class IPCWinTransport : IPCTransport
             _waits.add((Object*)w);
             c._lock.unlock();
             }
-        i32 rc = IPCWinWire.put(_pipe, _peer.proc, kind, id, p.method, payload);
+        i32 rc = IPCWinWire.put(_pipe, _system ? (pointer)0 : _peer.target(), kind, id, p.method, payload);
         if (rc != (i32)0)
             {
             if (w != (IPCWinWait*)0)
@@ -1002,7 +1164,12 @@ class IPCWin
     // worker serves it. A busy pipe (every instance taken) is waited for.
     static pointer openPipe(String* name)
         {
-        u16* w = IPCWinText.wide(IPCWin.pipeName(name));
+        return IPCWin.openPipeNamed(IPCWin.pipeName(name));
+        }
+
+    static pointer openPipeNamed(String* full)
+        {
+        u16* w = IPCWinText.wide(full);
         pointer h = _IPCWIN_INVALID;
         for (u32 tries = (u32)0; tries < (u32)3; tries++)
             {
@@ -1027,7 +1194,12 @@ class IPCWin
     // pipe exists when a wait for an instance succeeds or times out.
     static bool serves(String* name)
         {
-        u16* w = IPCWinText.wide(IPCWin.pipeName(name));
+        return IPCWin.servesNamed(IPCWin.pipeName(name));
+        }
+
+    static bool servesNamed(String* full)
+        {
+        u16* w = IPCWinText.wide(full);
         bool yes = WaitNamedPipeW(w, (u32)1) != (i32)0 || GetLastError() == (u32)121;   // ERROR_SEM_TIMEOUT: every instance busy
         delete w;
         return yes;
@@ -1058,7 +1230,7 @@ class IPCWin
             return IPCStatus.running();
         String* path = IPCWin.recorded(name, "path");
         if (path == (String*)0)
-            return IPCStatus.notInstalled();
+            return IPCWin.systemStatus(name);
         String* hash = (String*)0;
         pointer f = IPCWin.openImage(path, &hash);
         if (f != (pointer)0)
@@ -1391,8 +1563,8 @@ class IPCWin
     // stopped. The first client to find no worker starts it.
     static IPCError* install(IPCService* a)
         {
-        if (a._scope != (IPCScope*)0 && a._scope._system)
-            return IPCError.withC(IPCError.notInstalled(), "IPC.install: a system worker is not installed on Windows yet");
+        if (a.isSystem())
+            return IPCWin.installSystem(a);
         if (!IPCWin.nameOK(a.name))
             return IPCError.withC(IPCError.notInstalled(), "IPC.install: a name is letters, digits, '.', '-' and '_'");
         String* exe = a.executable;
@@ -1428,11 +1600,452 @@ class IPCWin
         return (IPCError*)0;
         }
 
+    // The worker exits idle: a service tells the system it stopped.
+    static void leaving(void)
+        {
+        IPCWinService.stopped();
+        }
+
+    // ── A system worker: a service ──────────────────────────────────────
+
+    static String* systemPipeName(String* name)
+        {
+        String* p = String.withCString("\\\\.\\pipe\\xc-ipc\\system\\");
+        p.append(name);
+        return p;
+        }
+
+    static String* serviceName(String* name)
+        {
+        String* p = String.withCString("xc-ipc.");
+        p.append(name);
+        return p;
+        }
+
+    // Where system installs are recorded: %ProgramData%\xc-ipc, which only
+    // SYSTEM and the Administrators may write.
+    static String* systemDir(void)
+        {
+        String* base = Platform.env(String.withCString("ProgramData"));
+        if (base.byteLength() == (u32)0)
+            base = String.withCString("C:\\ProgramData");
+        String* d = String.withString(base);
+        d.appendCString("\\xc-ipc");
+        return d;
+        }
+
+    static String* _systemPath(String* name, string ext)
+        {
+        String* p = IPCWin.systemDir();
+        p.appendCString("\\");
+        p.append(name);
+        p.appendCString(".");
+        p.appendCString(ext);
+        return p;
+        }
+
+    // What the system install of `name` recorded under `ext`, or null: also
+    // null when the record or its folder may be written by anyone but
+    // SYSTEM and the Administrators, so no user can plant one.
+    static String* systemRecorded(String* name, string ext)
+        {
+        String* p = IPCWin._systemPath(name, ext);
+        if (!Files.exists(p) || IPCWinPeer._writableOne(IPCWin.systemDir()) != (String*)0 || IPCWinPeer._writableOne(p) != (String*)0)
+            return (String*)0;
+        return Files.readText(p);
+        }
+
+    static pointer _openService(String* name, u32 access)
+        {
+        pointer scm = OpenSCManagerW((u16*)0, (u16*)0, (u32)1);         // SC_MANAGER_CONNECT
+        if (scm == (pointer)0)
+            return (pointer)0;
+        u16* w = IPCWinText.wide(IPCWin.serviceName(name));
+        pointer svc = OpenServiceW(scm, w, access);
+        u32 err = GetLastError();
+        delete w;
+        CloseServiceHandle(scm);
+        if (svc == (pointer)0)
+            SetLastError(err);
+        return svc;
+        }
+
+    // Whether a service for `name` is installed.
+    static bool serviceExists(String* name)
+        {
+        pointer svc = IPCWin._openService(name, (u32)4);                // SERVICE_QUERY_STATUS
+        if (svc != (pointer)0)
+            {
+            CloseServiceHandle(svc);
+            return true;
+            }
+        return GetLastError() == (u32)5;                                // ERROR_ACCESS_DENIED: it exists
+        }
+
+    // The service's SID: SYSTEM, or its own virtual account's.
+    static String* serviceAccount(String* name)
+        {
+        String* a = IPCWin.systemRecorded(name, "account");
+        if (a == (String*)0)
+            return (String*)0;
+        if (a.equals(String.withCString("LocalSystem")))
+            return String.withCString("S-1-5-18");
+        u8 sid[68];
+        u32 sidLen = (u32)68;
+        u16 dom[256];
+        u32 domLen = (u32)256;
+        u32 use = (u32)0;
+        u16* w = IPCWinText.wide(String.withFormat("NT SERVICE\\%s", IPCWin.serviceName(name).cString()));
+        i32 ok = LookupAccountNameW((u16*)0, w, (pointer)&sid[0], &sidLen, &dom[0], &domLen, &use);
+        delete w;
+        return ok != (i32)0 ? IPCWinText.sid((pointer)&sid[0]) : (String*)0;
+        }
+
+    // A client's default requirement of a system worker: running as the
+    // service's account (it names itself the pipe's owner) and the
+    // executable installed; null when there is no trustworthy record.
+    static IPCRequirement* systemWorkerDefault(String* name)
+        {
+        String* h = IPCWin.systemRecorded(name, "sha256");
+        String* who = IPCWin.serviceAccount(name);
+        if (h == (String*)0 || who == (String*)0)
+            return (IPCRequirement*)0;
+        return IPCRequirement.make("windowsUser", who).and(IPCRequirement.executableHash(h));
+        }
+
+    // Starts the service for `name` and waits for its pipe; null, or why not.
+    static String* startService(String* name)
+        {
+        if (IPCWin.systemStatus(name) == IPCStatus.workerChanged())
+            return String.withCString("its executable is not the one installed");
+        pointer svc = IPCWin._openService(name, (u32)$14);              // SERVICE_START | SERVICE_QUERY_STATUS
+        if (svc == (pointer)0)
+            return String.withFormat("its service cannot be opened (error %u)", GetLastError());
+        if (StartServiceW(svc, (u32)0, (pointer)0) == (i32)0 && GetLastError() != (u32)1056)   // ERROR_SERVICE_ALREADY_RUNNING
+            {
+            u32 err = GetLastError();
+            CloseServiceHandle(svc);
+            return String.withFormat("its service did not start (error %u)", err);
+            }
+        String* full = IPCWin.systemPipeName(name);
+        for (u32 i = (u32)0; i < (u32)100; i++)
+            {
+            if (IPCWin.servesNamed(full))
+                {
+                CloseServiceHandle(svc);
+                return (String*)0;
+                }
+            // Still stopped: just after a crash the system may restart it
+            // itself (its failure action, after a second), or start it now
+            // a moment late; asked again once, given up after three seconds.
+            u32 st[7];
+            if (QueryServiceStatus(svc, (pointer)&st[0]) != (i32)0 && st[1] == (u32)1)          // SERVICE_STOPPED
+                {
+                if (i == (u32)15)
+                    StartServiceW(svc, (u32)0, (pointer)0);
+                if (i >= (u32)30)
+                    {
+                    CloseServiceHandle(svc);
+                    return String.withFormat("its service stopped (exit %u, %u)", st[3], st[4]);
+                    }
+                }
+            Sleep((u32)100);
+            }
+        CloseServiceHandle(svc);
+        return String.withCString("its service did not open its pipe within 10 seconds");
+        }
+
+    static i32 systemStatus(String* name)
+        {
+        if (IPCWin.servesNamed(IPCWin.systemPipeName(name)))
+            return IPCStatus.running();
+        if (!IPCWin.serviceExists(name))
+            return IPCStatus.notInstalled();
+        String* path = IPCWin.systemRecorded(name, "path");
+        String* want = IPCWin.systemRecorded(name, "sha256");
+        String* now = (String*)0;
+        pointer f = path != (String*)0 ? IPCWin.openImage(path, &now) : (pointer)0;
+        if (f != (pointer)0)
+            CloseHandle(f);
+        if (want == (String*)0 || now == (String*)0 || !now.equals(want))
+            return IPCStatus.workerChanged();
+        return IPCStatus.installed();
+        }
+
+    static void _stopService(pointer svc)
+        {
+        u32 st[7];
+        ControlService(svc, (u32)1, (pointer)&st[0]);                   // SERVICE_CONTROL_STOP
+        for (u32 i = (u32)0; i < (u32)100; i++)
+            {
+            if (QueryServiceStatus(svc, (pointer)&st[0]) == (i32)0 || st[1] == (u32)1)
+                return;
+            Sleep((u32)100);
+            }
+        }
+
+    // Installs `a` as a service, run as its own virtual account or as
+    // LocalSystem, started on demand by its first client; needs an
+    // administrator.
+    static IPCError* installSystem(IPCService* a)
+        {
+        if (!IPCWin.nameOK(a.name))
+            return IPCError.withC(IPCError.notInstalled(), "IPC.install: a name is letters, digits, '.', '-' and '_'");
+        if (a.clientRequirement() == (IPCRequirement*)0)
+            return IPCError.withC(IPCError.notInstalled(), "IPC.install: a system worker serves every user of the machine: say which clients it accepts "
+                                  "with clients(), for example IPCRequirement.interactiveUsers(), IPCRequirement.administrators() or a signer");
+        String* exe = a.executable;
+        if (exe == (String*)0 || exe.byteLength() < (u32)3 || exe.byteAt((u32)1) != (u8)':' || !Files.exists(exe))
+            return IPCError.with(IPCError.notInstalled(), String.withFormat("IPC.install: the executable must be a whole path to a file: %s",
+                                                                           exe == (String*)0 ? "none" : exe.cString()));
+        String* open = IPCWinPeer._writable(exe);
+        if (open != (String*)0)
+            return IPCError.with(IPCError.notInstalled(), String.withFormat("IPC.install: a system worker's executable must be one only "
+                                                                           "administrators can change, and %s", open.cString()));
+        String* hash = (String*)0;
+        pointer f = IPCWin.openImage(exe, &hash);
+        if (f == (pointer)0)
+            return IPCError.with(IPCError.notInstalled(), String.withFormat("IPC.install: %s cannot be read", exe.cString()));
+        CloseHandle(f);
+        pointer scm = OpenSCManagerW((u16*)0, (u16*)0, (u32)3);         // SC_MANAGER_CONNECT | SC_MANAGER_CREATE_SERVICE
+        if (scm == (pointer)0)
+            return IPCError.withC(IPCError.notInstalled(), "IPC.install: a system worker is installed by an administrator (an elevated process)");
+        // An earlier install replaced.
+        pointer old = IPCWin._openService(a.name, (u32)$10024);         // DELETE | SERVICE_STOP | SERVICE_QUERY_STATUS
+        if (old != (pointer)0)
+            {
+            IPCWin._stopService(old);
+            DeleteService(old);
+            CloseServiceHandle(old);
+            for (u32 i = (u32)0; i < (u32)50 && IPCWin.serviceExists(a.name); i++)
+                Sleep((u32)100);
+            }
+        // The record's folder, made with SYSTEM and the Administrators alone
+        // able to write it; one found that others may write is refused.
+        String* dir = IPCWin.systemDir();
+        if (!Files.exists(dir))
+            {
+            pointer sd = (pointer)0;
+            u16* t = IPCWinText.wide(String.withCString("D:P(A;OICI;GA;;;SY)(A;OICI;GA;;;BA)(A;OICI;GR;;;BU)"));
+            ConvertStringSecurityDescriptorToSecurityDescriptorW(t, (u32)1, &sd, (u32*)0);
+            delete t;
+            u64 sa[3];
+            sa[0] = (u64)24;
+            sa[1] = (u64)sd;
+            sa[2] = (u64)0;
+            u16* w = IPCWinText.wide(dir);
+            CreateDirectoryW(w, (pointer)&sa[0]);
+            delete w;
+            LocalFree(sd);
+            }
+        String* bad = IPCWinPeer._writableOne(dir);
+        if (bad != (String*)0)
+            {
+            CloseServiceHandle(scm);
+            return IPCError.with(IPCError.notInstalled(), String.withFormat("IPC.install: %s", bad.cString()));
+            }
+        String* cmd = IPCWin._quote(exe);
+        for (u32 i = (u32)0; a.arguments != (Array*)0 && i < a.arguments.count(); i++)
+            {
+            cmd.appendCString(" ");
+            cmd.append(IPCWin._quote((String*)a.arguments.get(i)));
+            }
+        String* account = a.isLocalSystem() ? String.withCString("LocalSystem") : String.withCString("virtual");
+        if (!Files.writeText(IPCWin._systemPath(a.name, "path"), exe) || !Files.writeText(IPCWin._systemPath(a.name, "sha256"), hash)
+            || !Files.writeText(IPCWin._systemPath(a.name, "account"), account)
+            || !Files.writeText(IPCWin._systemPath(a.name, "clients"), IPCWin.encode(a.clientRequirement())))
+            {
+            CloseServiceHandle(scm);
+            return IPCError.with(IPCError.notInstalled(), String.withFormat("IPC.install: %s cannot be written", dir.cString()));
+            }
+        String* svcName = IPCWin.serviceName(a.name);
+        u16* wn = IPCWinText.wide(svcName);
+        u16* wd = IPCWinText.wide(String.withFormat("xc IPC: %s", a.name.cString()));
+        u16* wc = IPCWinText.wide(cmd);
+        u16* wa = IPCWinText.wide(a.isLocalSystem() ? String.withCString("LocalSystem") : String.withFormat("NT SERVICE\\%s", svcName.cString()));
+        // SERVICE_ALL_ACCESS, SERVICE_WIN32_OWN_PROCESS, SERVICE_DEMAND_START, SERVICE_ERROR_NORMAL
+        pointer svc = CreateServiceW(scm, wn, wd, (u32)$F01FF, (u32)$10, (u32)3, (u32)1, wc, (u16*)0, (u32*)0, (u16*)0, wa, (u16*)0);
+        u32 err = GetLastError();
+        delete wd;
+        delete wc;
+        delete wa;
+        CloseServiceHandle(scm);
+        if (svc == (pointer)0)
+            {
+            delete wn;
+            return IPCError.with(IPCError.notInstalled(), String.withFormat("IPC.install: the service cannot be made (error %u)", err));
+            }
+        u32 sidType = (u32)1;                                           // SERVICE_SID_TYPE_UNRESTRICTED
+        ChangeServiceConfig2W(svc, (u32)5, (pointer)&sidType);          // SERVICE_CONFIG_SERVICE_SID_INFO
+        if (a.restartOnCrash)
+            {
+            // Restarted a second after a crash, three times a day at most.
+            u32 acts[6];
+            for (u32 i = (u32)0; i < (u32)3; i++)
+                {
+                acts[i * (u32)2] = (u32)1;                              // SC_ACTION_RESTART
+                acts[i * (u32)2 + (u32)1] = (u32)1000;
+                }
+            u64 fa[5];
+            fa[0] = (u64)86400;
+            fa[1] = (u64)0;
+            fa[2] = (u64)0;
+            fa[3] = (u64)3;
+            fa[4] = (u64)&acts[0];
+            ChangeServiceConfig2W(svc, (u32)2, (pointer)&fa[0]);        // SERVICE_CONFIG_FAILURE_ACTIONS
+            }
+        // Its environment, from the service's own registry key: the name it
+        // serves, and that it is a service.
+        String* env = String.withFormat("XC_IPC_SERVE=%s", a.name.cString());
+        u16* we = IPCWinText.wide(env);
+        u32 en = (u32)0;
+        while (we[en] != (u16)0)
+            en++;
+        u16* block = new u16[en + (u32)20];
+        for (u32 i = (u32)0; i < en; i++)
+            block[i] = we[i];
+        u16* tail = IPCWinText.wide(String.withCString("XC_IPC_SERVICE=1"));
+        u32 at = en + (u32)1;
+        block[en] = (u16)0;
+        for (u32 i = (u32)0; tail[i] != (u16)0; i++)
+            block[at++] = tail[i];
+        block[at++] = (u16)0;
+        block[at++] = (u16)0;
+        u16* key = IPCWinText.wide(String.withFormat("SYSTEM\\CurrentControlSet\\Services\\%s", svcName.cString()));
+        u16* val = IPCWinText.wide(String.withCString("Environment"));
+        i32 rc = RegSetKeyValueW((pointer)(u64)$80000002, key, val, (u32)7, (pointer)block, at * (u32)2);   // HKEY_LOCAL_MACHINE, REG_MULTI_SZ
+        delete key;
+        delete val;
+        delete we;
+        delete tail;
+        delete block;
+        // Who may start it: the system's default, and the logged-on users too.
+        pointer sd = (pointer)0;
+        u16* t = IPCWinText.wide(String.withCString("D:(A;;CCLCSWRPWPDTLOCRRC;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)"
+                                                    "(A;;CCLCSWRPLOCRRC;;;IU)(A;;CCLCSWLOCRRC;;;SU)"));
+        ConvertStringSecurityDescriptorToSecurityDescriptorW(t, (u32)1, &sd, (u32*)0);
+        delete t;
+        i32 secured = SetServiceObjectSecurity(svc, (u32)4, sd);        // DACL_SECURITY_INFORMATION
+        LocalFree(sd);
+        delete wn;
+        if (rc != (i32)0 || secured == (i32)0)
+            {
+            DeleteService(svc);
+            CloseServiceHandle(svc);
+            return IPCError.withC(IPCError.notInstalled(), "IPC.install: the service's environment or access list cannot be set");
+            }
+        CloseServiceHandle(svc);
+        return (IPCError*)0;
+        }
+
+    static IPCError* uninstallSystem(String* name)
+        {
+        pointer svc = IPCWin._openService(name, (u32)$10024);           // DELETE | SERVICE_STOP | SERVICE_QUERY_STATUS
+        if (svc == (pointer)0)
+            return IPCError.withC(IPCError.notInstalled(), "IPC.uninstall: a system worker is removed by an administrator (an elevated process)");
+        IPCWin._stopService(svc);
+        DeleteService(svc);
+        CloseServiceHandle(svc);
+        IPCWin._delete(IPCWin._systemPath(name, "path"));
+        IPCWin._delete(IPCWin._systemPath(name, "sha256"));
+        IPCWin._delete(IPCWin._systemPath(name, "account"));
+        IPCWin._delete(IPCWin._systemPath(name, "clients"));
+        return (IPCError*)0;
+        }
+
+    // A requirement as text, for the record: kind, ':' and its value, or
+    // and(a,b) / or(a,b); '%', '(', ')', ',' and ':' in a value as %XX.
+    static String* encode(IPCRequirement* r)
+        {
+        String* o = String.withString(r.kind());
+        if (r._a != (IPCRequirement*)0)
+            {
+            o.appendCString("(");
+            o.append(IPCWin.encode(r._a));
+            o.appendCString(",");
+            o.append(IPCWin.encode(r._b));
+            o.appendCString(")");
+            return o;
+            }
+        if (r.value() != (String*)0)
+            {
+            o.appendCString(":");
+            String* v = r.value();
+            for (u32 i = (u32)0; i < v.byteLength(); i++)
+                {
+                u8 c = v.byteAt(i);
+                if (c == (u8)'%' || c == (u8)'(' || c == (u8)')' || c == (u8)',' || c == (u8)':' || c < (u8)32)
+                    o.append(String.withFormat("%%%02X", (u32)c));
+                else
+                    o.appendByte(c);
+                }
+            }
+        return o;
+        }
+
+    static u32 _hex(u8 c)
+        {
+        if (c >= (u8)'0' && c <= (u8)'9')
+            return (u32)(c - (u8)'0');
+        if (c >= (u8)'A' && c <= (u8)'F')
+            return (u32)(c - (u8)'A') + (u32)10;
+        return (u32)0;
+        }
+
+    // The requirement encode wrote, from *at in t; null when it is not one.
+    static IPCRequirement* decode(String* t, u32* at)
+        {
+        u32 k = *at;
+        while (k < t.byteLength() && t.byteAt(k) != (u8)'(' && t.byteAt(k) != (u8)')' && t.byteAt(k) != (u8)',' && t.byteAt(k) != (u8)':')
+            k++;
+        String* kind = t.substringBytes(*at, k - *at);
+        if (kind.byteLength() == (u32)0)
+            return (IPCRequirement*)0;
+        IPCRequirement* r = IPCRequirement.make("none", (String*)0);
+        r._kind = kind;
+        if (k < t.byteLength() && t.byteAt(k) == (u8)'(')
+            {
+            k++;
+            r._a = IPCWin.decode(t, &k);
+            if (r._a == (IPCRequirement*)0 || k >= t.byteLength() || t.byteAt(k) != (u8)',')
+                return (IPCRequirement*)0;
+            k++;
+            r._b = IPCWin.decode(t, &k);
+            if (r._b == (IPCRequirement*)0 || k >= t.byteLength() || t.byteAt(k) != (u8)')')
+                return (IPCRequirement*)0;
+            k++;
+            }
+        else if (k < t.byteLength() && t.byteAt(k) == (u8)':')
+            {
+            k++;
+            String* v = new String();
+            while (k < t.byteLength() && t.byteAt(k) != (u8)')' && t.byteAt(k) != (u8)',')
+                {
+                u8 c = t.byteAt(k);
+                if (c == (u8)'%' && k + (u32)2 < t.byteLength())
+                    {
+                    v.appendByte((u8)(IPCWin._hex(t.byteAt(k + (u32)1)) * (u32)16 + IPCWin._hex(t.byteAt(k + (u32)2))));
+                    k = k + (u32)3;
+                    }
+                else
+                    {
+                    v.appendByte(c);
+                    k++;
+                    }
+                }
+            r._value = v;
+            }
+        *at = k;
+        return r;
+        }
+
     // Removes what install recorded for `name`, and stops its worker.
     static IPCError* uninstall(String* name)
         {
         if (!IPCWin.nameOK(name))
             return IPCError.withC(IPCError.notInstalled(), "IPC.uninstall: a name is letters, digits, '.', '-' and '_'");
+        if (IPCWin.recorded(name, "path") == (String*)0 && IPCWin.serviceExists(name))
+            return IPCWin.uninstallSystem(name);
         IPCWin._stopWorker(name);
         IPCWin._delete(IPCWin._recordPath(name, "path"));
         IPCWin._delete(IPCWin._recordPath(name, "sha256"));
@@ -1447,8 +2060,22 @@ class IPCWin
             c._fail(IPCError.withC(IPCError.notInstalled(), "IPC: a name is letters, digits, '.', '-' and '_'"));
             return;
             }
-        IPCRequirement* q = worker != (IPCRequirement*)0 ? worker : IPCWin.workerDefault(name);
-        IPCWinTransport* t = IPCWinTransport.open(c, name, q);
+        // This user's worker, else the machine's (a system worker).
+        bool system = !IPCWin.serves(name) && IPCWin.recorded(name, "path") == (String*)0
+                   && (IPCWin.servesNamed(IPCWin.systemPipeName(name)) || IPCWin.serviceExists(name));
+        IPCRequirement* q = worker;
+        if (q == (IPCRequirement*)0)
+            {
+            q = system ? IPCWin.systemWorkerDefault(name) : IPCWin.workerDefault(name);
+            if (q == (IPCRequirement*)0)
+                {
+                c._fail(IPCError.with(IPCError.authenticationFailed(), String.withFormat(
+                    "IPC: the system worker for '%s' has no record only administrators can write, in %s: state a requirement",
+                    name.cString(), IPCWin.systemDir().cString())));
+                return;
+                }
+            }
+        IPCWinTransport* t = IPCWinTransport.open(c, name, q, system);
         if (t == (IPCWinTransport*)0)
             return;
         c._transport = (IPCTransport*)t;
@@ -1461,9 +2088,9 @@ class IPCWin
     // An instance of `name`'s pipe: the first with FILE_FLAG_FIRST_PIPE_INSTANCE,
     // so a pipe another process made first is refused, not shared. Null
     // when it cannot be made.
-    static pointer makeInstance(String* name, pointer sa, bool first)
+    static pointer makeInstance(String* full, pointer sa, bool first)
         {
-        u16* w = IPCWinText.wide(IPCWin.pipeName(name));
+        u16* w = IPCWinText.wide(full);
         // PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED [| FILE_FLAG_FIRST_PIPE_INSTANCE];
         // PIPE_TYPE_MESSAGE | PIPE_READMODE_MESSAGE | PIPE_REJECT_REMOTE_CLIENTS
         u32 mode = first ? (u32)$40080003 : (u32)$40000003;
@@ -1474,12 +2101,16 @@ class IPCWin
 
     // The security attributes the pipe is made with: only this user (and
     // SYSTEM) may open it. Null when they cannot be made.
-    static pointer securityFor(void)
+    static pointer securityFor(bool system)
         {
         String* me = IPCWinText.userOf(GetCurrentProcess());
         if (me == (String*)0)
             return (pointer)0;
-        u16* w = IPCWinText.wide(String.withFormat("D:P(A;;GA;;;%s)(A;;GA;;;SY)", me.cString()));
+        // A system worker's pipe: owned by its account (so a client can tell
+        // it from one another user made), and open to the logged-on users.
+        String* sddl = system ? String.withFormat("O:%sD:P(A;;GA;;;%s)(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGW;;;IU)", me.cString(), me.cString())
+                              : String.withFormat("D:P(A;;GA;;;%s)(A;;GA;;;SY)", me.cString());
+        u16* w = IPCWinText.wide(sddl);
         pointer sd = (pointer)0;
         i32 ok = ConvertStringSecurityDescriptorToSecurityDescriptorW(w, (u32)1, &sd, (u32*)0);
         delete w;
@@ -1503,21 +2134,46 @@ class IPCWin
             }
         if (!asked)
             return;
-        pointer sa = IPCWin.securityFor();
+        bool system = Platform.env(String.withCString("XC_IPC_SERVICE")).equals(String.withCString("1"));
+        if (system)
+            {
+            // A service: the system is told it runs (it waits for that), and
+            // that it stopped when it cannot serve.
+            IPCWinService.start(s.name);
+            if (clients == (IPCRequirement*)0)
+                IPCWinService.refuse(String.withFormat("IPC.serve('%s'): a system worker serves every user of the machine: say which clients "
+                                     "it accepts, for example IPCRequirement.interactiveUsers(), IPCRequirement.administrators() or a signer\n",
+                                     s.name.cString()));
+            // The clients the install admitted, as well as the worker's own.
+            String* rec = IPCWin.systemRecorded(s.name, "clients");
+            u32 at = (u32)0;
+            IPCRequirement* installed = rec != (String*)0 ? IPCWin.decode(rec, &at) : (IPCRequirement*)0;
+            if (installed == (IPCRequirement*)0)
+                IPCWinService.refuse(String.withFormat("IPC.serve('%s'): no record of its install in %s\n", s.name.cString(),
+                                                       IPCWin.systemDir().cString()));
+            clients = clients.and(installed);
+            IPCWinService.openProcess();
+            }
+        String* full = system ? IPCWin.systemPipeName(s.name) : IPCWin.pipeName(s.name);
+        pointer sa = IPCWin.securityFor(system);
         if (sa == (pointer)0)
             {
+            if (system)
+                IPCWinService.refuse(String.withFormat("IPC.serve('%s'): the pipe's access list cannot be made\n", s.name.cString()));
             Stdio.error(String.withFormat("IPC.serve('%s'): the pipe's access list cannot be made; serving no one\n", s.name.cString()));
             return;
             }
-        pointer first = IPCWin.makeInstance(s.name, sa, true);
+        pointer first = IPCWin.makeInstance(full, sa, true);
         if (first == (pointer)0)
             {
-            Stdio.error(String.withFormat("IPC.serve('%s'): another process holds %s; serving no one\n", s.name.cString(),
-                                          IPCWin.pipeName(s.name).cString()));
+            if (system)
+                IPCWinService.refuse(String.withFormat("IPC.serve('%s'): another process holds %s\n", s.name.cString(), full.cString()));
+            Stdio.error(String.withFormat("IPC.serve('%s'): another process holds %s; serving no one\n", s.name.cString(), full.cString()));
             return;
             }
         IPCWinServer* srv = new IPCWinServer();
         srv.svc = s;
+        srv.full = full;
         srv.sa = sa;
         srv.next = first;
         srv.req = clients != (IPCRequirement*)0 ? clients : IPCRequirement.sameUser();
@@ -1531,6 +2187,7 @@ class IPCWin
 class IPCWinServer
     {
     IPCServed* svc;
+    String* full;       // the pipe's name
     pointer sa;
     pointer next;       // the instance waiting for the next client
     IPCRequirement* req;
@@ -1553,7 +2210,7 @@ class IPCWinServer
                   || (e == (u32)_IPCWIN_PENDING && GetOverlappedResult(h, (pointer)&ov[0], &n, (i32)1) != (i32)0);
                 }
             // The next instance waits before this one is served.
-            next = IPCWin.makeInstance(svc.name, sa, false);
+            next = IPCWin.makeInstance(full, sa, false);
             if (!ok)
                 {
                 CloseHandle(h);
@@ -1580,7 +2237,7 @@ class IPCWinClient
 
     void run(void)
         {
-        peer = IPCWinPeer.open(pipe.peerPid(false));
+        peer = IPCWinPeer.fromPipe(pipe, pipe.peerPid(false));
         if (peer == (IPCWinPeer*)0)
             {
             pipe.close();
@@ -1594,7 +2251,10 @@ class IPCWinClient
             Stdio.error(String.withFormat("IPC.serve('%s'): refused a client (pid %u): %s\n", svc.name.cString(), peer.pid, why.cString()));
             IPCError* e = IPCError.withC(IPCError.authenticationFailed(),
                                          "IPC: the worker refused this program: it does not meet the worker's requirement");
-            IPCWinWire.put(pipe, peer.proc, IPCMessage.error(), (u64)0, (u32)0, Coder.archive((Object*)e, (u8)0));
+            // After the client's first message, so that it is not writing
+            // into a pipe already closed when the refusal comes.
+            pipe.waitData((u32)5000);
+            IPCWinWire.put(pipe, peer.target(), IPCMessage.error(), (u64)0, (u32)0, Coder.archive((Object*)e, (u8)0));
             pipe.close();
             return;
             }
@@ -1614,7 +2274,7 @@ class IPCWinClient
             if (bad != (IPCError*)0)
                 {
                 if (m.callId != (u64)0)
-                    IPCWinWire.put(pipe, peer.proc, IPCMessage.error(), m.callId, (u32)0, Coder.archive((Object*)bad, (u8)0));
+                    IPCWinWire.put(pipe, peer.target(), IPCMessage.error(), m.callId, (u32)0, Coder.archive((Object*)bad, (u8)0));
                 continue;
                 }
             _received(m, who, idle);
@@ -1629,7 +2289,7 @@ class IPCWinClient
     void _received(IPCMessage* m, IPCClient* who, IPCIdle* idle)
         {
         IPCWinPipe* p = pipe;
-        pointer proc = peer.proc;
+        pointer proc = peer.target();
         u64 id = m.callId;
         if (m.kind == IPCMessage.hello())
             {
@@ -1666,5 +2326,120 @@ class IPCWinClient
                 IPC._dispatch(d, sv.impl, method, payload, r, who);
             idle.leave();
         });
+        }
+    }
+
+// ── The service side of a system worker ───────────────────────────────
+// The Service Control Manager's callbacks run on threads of its own; they
+// touch only these.
+u16* _ipcWinSvcName;
+pointer _ipcWinSvcStatus;
+pointer _ipcWinSvcStop;     // set once the system says it runs
+pointer _ipcWinSvcQuit;     // set when the system asks it to stop
+u32 _ipcWinSvcState;
+
+void _ipcWinSvcReport(u32 state, u32 exitCode, u32 specific)
+    {
+    if (_ipcWinSvcStatus == (pointer)0)
+        return;
+    u32 st[7];
+    st[0] = (u32)$10;                                       // SERVICE_WIN32_OWN_PROCESS
+    st[1] = state;
+    st[2] = state == (u32)4 ? (u32)5 : (u32)0;              // RUNNING: STOP | SHUTDOWN accepted
+    st[3] = exitCode;
+    st[4] = specific;
+    st[5] = (u32)0;
+    st[6] = state == (u32)3 ? (u32)5000 : (u32)0;           // STOP_PENDING: a wait hint
+    _ipcWinSvcState = state;
+    SetServiceStatus(_ipcWinSvcStatus, (pointer)&st[0]);
+    }
+
+u32 _ipcWinSvcControl(u32 control, u32 type, pointer data, pointer ctx)
+    {
+    if (control == (u32)1 || control == (u32)5)             // STOP, SHUTDOWN
+        {
+        // Answered at once; the service's main thread ends the process.
+        _ipcWinSvcReport((u32)3, (u32)0, (u32)0);
+        SetEvent(_ipcWinSvcQuit);
+        return (u32)0;
+        }
+    if (control == (u32)4)                                  // INTERROGATE
+        return (u32)0;
+    return (u32)120;                                        // ERROR_CALL_NOT_IMPLEMENTED
+    }
+
+void _ipcWinSvcMain(u32 argc, pointer argv)
+    {
+    _ipcWinSvcStatus = RegisterServiceCtrlHandlerExW(_ipcWinSvcName, (pointer)&_ipcWinSvcControl, (pointer)0);
+    _ipcWinSvcReport((u32)4, (u32)0, (u32)0);              // SERVICE_RUNNING
+    SetEvent(_ipcWinSvcStop);
+    // The process ends with the worker (IPCWinService.stopped) or here,
+    // when the system asks it to stop.
+    WaitForSingleObject(_ipcWinSvcQuit, (u32)$FFFFFFFF);
+    _ipcWinSvcReport((u32)1, (u32)0, (u32)0);
+    ExitProcess((u32)0);
+    }
+
+class IPCWinService
+    {
+    // Connects to the Service Control Manager, on a thread of its own, and
+    // waits until it says the service runs (at most 30 seconds).
+    static void start(String* name)
+        {
+        if (_ipcWinSvcName != (u16*)0)
+            return;
+        _ipcWinSvcName = IPCWinText.wide(IPCWin.serviceName(name));
+        _ipcWinSvcStop = CreateEventW((pointer)0, (i32)1, (i32)0, (u16*)0);
+        _ipcWinSvcQuit = CreateEventW((pointer)0, (i32)1, (i32)0, (u16*)0);
+        Thread* th = Thread.spawn(&IPCWinService.dispatch);
+        th.detach();
+        WaitForSingleObject(_ipcWinSvcStop, (u32)30000);
+        }
+
+    static void dispatch(void)
+        {
+        pointer table[4];
+        table[0] = (pointer)_ipcWinSvcName;
+        table[1] = (pointer)&_ipcWinSvcMain;
+        table[2] = (pointer)0;
+        table[3] = (pointer)0;
+        if (StartServiceCtrlDispatcherW((pointer)&table[0]) == (i32)0)
+            SetEvent(_ipcWinSvcStop);                      // not started as a service
+        }
+
+    // Tells the system the service stopped, as the worker exits idle.
+    static void stopped(void)
+        {
+        _ipcWinSvcReport((u32)1, (u32)0, (u32)0);
+        }
+
+    // The worker cannot serve: says why, tells the system it stopped with
+    // an error (which no failure action restarts), and exits.
+    static void refuse(String* why)
+        {
+        Stdio.error(why);
+        _ipcWinSvcReport((u32)1, (u32)1066, (u32)1);       // ERROR_SERVICE_SPECIFIC_ERROR
+        Process.exit((i32)1);
+        }
+
+    // Lets the logged-on users see who this process is (its image, to check
+    // its hash) and wait for it, which a service's account otherwise denies.
+    static void openProcess(void)
+        {
+        String* me = IPCWinText.userOf(GetCurrentProcess());
+        if (me == (String*)0)
+            return;
+        pointer sd = (pointer)0;
+        u16* t = IPCWinText.wide(String.withFormat("D:(A;;GA;;;SY)(A;;GA;;;%s)(A;;GA;;;BA)(A;;0x101000;;;IU)", me.cString()));
+        ConvertStringSecurityDescriptorToSecurityDescriptorW(t, (u32)1, &sd, (u32*)0);
+        delete t;
+        if (sd == (pointer)0)
+            return;
+        i32 present = (i32)0;
+        i32 defaulted = (i32)0;
+        pointer dacl = (pointer)0;
+        GetSecurityDescriptorDacl(sd, &present, &dacl, &defaulted);
+        SetSecurityInfo(GetCurrentProcess(), (u32)6, (u32)4, (pointer)0, (pointer)0, dacl, (pointer)0);   // SE_KERNEL_OBJECT, DACL
+        LocalFree(sd);
         }
     }

@@ -195,6 +195,11 @@ class IPCRequirement
     static IPCRequirement* signingCertificate(String* h) { return IPCRequirement.make("signingCertificate", h); }
     static IPCRequirement* installedAt(String* path)     { return IPCRequirement.make("installedAt", path); }
     static IPCRequirement* executableHash(String* h)     { return IPCRequirement.make("executableHash", h); }
+    // Windows: a process of a user logged on at this machine (the
+    // Interactive group), or one running as an administrator (the
+    // Administrators group, enabled: an elevated process).
+    static IPCRequirement* interactiveUsers(void)        { return IPCRequirement.make("interactiveUsers", (String*)0); }
+    static IPCRequirement* administrators(void)          { return IPCRequirement.make("administrators", (String*)0); }
     static IPCRequirement* publisher(String* keyId)      { return IPCRequirement.make("publisher", keyId); }
     static IPCRequirement* sameOrigin(void)              { return IPCRequirement.make("sameOrigin", (String*)0); }
     // macOS: exactly the code whose code directory hash is `hex` (40 hex
@@ -1209,6 +1214,8 @@ class IPCService
                             // set at build time; the browser checks the script against it at install
                             // and at every start, instead of only the hash recorded at install
     IPCScope* _scope;
+    bool _localSystem;      // Windows: a system service run as LocalSystem, not its own account
+    IPCRequirement* _clients;
 
     static IPCService* make(String* name, String* executable)
         {
@@ -1235,6 +1242,29 @@ class IPCService
         }
 
     bool isSystem(void) { return _scope.isSystem(); }
+
+    // On Windows, a system service (scope(IPCScope.system())) runs as its own
+    // virtual account, NT SERVICE\xc-ipc.<name>, with no rights it is not
+    // given. This makes it run as LocalSystem instead, for a worker that
+    // needs the machine's full rights; for chaining. Ignored elsewhere.
+    IPCService* runAsLocalSystem(void)
+        {
+        _localSystem = true;
+        return self;
+        }
+
+    bool isLocalSystem(void) { return _localSystem; }
+
+    // The clients a system worker accepts, recorded at install and required
+    // as well as the worker's own requirement; for chaining. On Windows a
+    // system worker is not installed without one.
+    IPCService* clients(IPCRequirement* r)
+        {
+        _clients = r;
+        return self;
+        }
+
+    IPCRequirement* clientRequirement(void) { return _clients; }
     }
 
 // What IPC.status(name) says about a worker.
@@ -1257,6 +1287,7 @@ class IPCStatus
     }
 
 class IPCXPC;
+class IPCWin;
 class IPCUnix;
 class IPCWin;
 class IPCAndroid;
@@ -1338,7 +1369,12 @@ class IPCIdle
             if (_limitMs == (u32)0 || _clients > (i32)0 || _pending > (i32)0)
                 _busyAt = now;
             else if (now - _busyAt >= (i64)_limitMs * (i64)1000000)
+                {
+#if _IPC_WIN
+                IPCWin.leaving();            // a service tells the system it stopped
+#endif
                 Process.exit((i32)0);        // under the lock: no client is let in meanwhile
+                }
             _lock.unlock();
             }
         }

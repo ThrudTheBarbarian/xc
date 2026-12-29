@@ -423,7 +423,43 @@ auto v = Vault.connect(String.withCString("org.example.vault"), nil);
 - A worker is not started when the user logs on, only by a client.
 - Installing again replaces the earlier install and stops its worker.
   `IPC.uninstall(name)` stops the worker and removes the record.
-- A system worker (`IPCScope.system()`) is not installed on Windows yet.
+
+A worker of the whole machine, for every user, is a service:
+
+```c
+IPCService* a = IPCService.make(String.withCString("org.example.vault"),
+                                String.withCString("C:\\Program Files\\Vault\\vaultd.exe"))
+                    .scope(IPCScope.system())
+                    .clients(IPCRequirement.interactiveUsers());
+IPC.install(a);                                          // by an administrator
+```
+
+- `IPC.install` makes it a service, `xc-ipc.<name>`, started on demand.
+  It needs an administrator (an elevated process).
+- It runs as its own virtual account, `NT SERVICE\xc-ipc.<name>`, with no
+  rights it is not given. `a.runAsLocalSystem()` runs it as LocalSystem
+  instead, for a worker that needs the machine's full rights.
+- Its executable must be a file only SYSTEM, the Administrators or
+  TrustedInstaller may change (under `C:\Program Files`, say); install
+  refuses one in a folder others may write.
+- It serves every user of the machine, so it is not installed without
+  `a.clients(...)`, which says which clients it accepts: for example
+  `interactiveUsers()`, `administrators()` or a signer. The worker's own
+  `IPC.serve` must state one too. A client must meet both.
+- The install is recorded in `%ProgramData%\xc-ipc`, which only SYSTEM and
+  the Administrators may write: the executable's path and SHA-256, its
+  account and the clients it accepts. The service's environment sets
+  `XC_IPC_SERVE`; `a.arguments` are passed to the worker.
+- A client finds this user's worker first, then the machine's. The first
+  client to find the service stopped starts it; any user logged on at the
+  machine may start it.
+- `a.restartOnCrash` restarts it a second after a crash, three times a day
+  at most. Without it, the next call starts it again. A worker that exits
+  for `IPC.exitWhenIdle` tells the system it stopped, which is not a crash.
+- Installing again replaces the service. `IPC.uninstall(name)`, by an
+  administrator, stops and removes it and its record.
+- A [`SharedBuffer`](#sharedbuffer) does not travel to or from a system
+  worker: the call fails with `tooLarge`, saying so.
 
 A worker can also be started some other way, for a test:
 
@@ -433,9 +469,12 @@ vaultd.exe
 ```
 
 - It listens on a message-mode named pipe, `\\.\pipe\xc-ipc\<user SID>\<name>`,
-  so one user's names never meet another's.
+  so one user's names never meet another's. A system worker's is
+  `\\.\pipe\xc-ipc\system\<name>`.
 - Only the user it runs as (and SYSTEM) may open the pipe, and clients on
-  other machines are turned away.
+  other machines are turned away. A system worker's pipe is owned by the
+  service's account, and the users logged on at the machine and the
+  Administrators may open it.
 - It makes the pipe's first instance so that a pipe another process already
   holds under that name is refused, not shared: the worker says so on its
   error stream and serves no one.
@@ -459,6 +498,16 @@ vaultd.exe
   is still the one recorded, `workerChanged` when it is not (it is then not
   started), and `notInstalled` otherwise.
 
+Not yet on Windows:
+
+- A worker is not started when the user logs on, only by a client.
+- A [`SharedBuffer`](#sharedbuffer) does not travel to or from a system
+  worker.
+- A system worker that runs as its own account cannot check a client's
+  image, so `executableHash`, `installedAt`, `authenticode` and
+  `signingCertificate` refuse every client of such a worker; one that runs
+  as LocalSystem can check them.
+
 ### Identity on Windows
 
 Each side names the other's process from the pipe and opens it, keeping the
@@ -471,6 +520,12 @@ while it is read.
 - The client checks the worker as soon as it connects, before anything is
   sent: the process that made the pipe is the worker.
 - The worker checks a client when it connects.
+- A system worker's account may not open a user's process. It takes the
+  client's user and groups from the client's token instead, which the pipe
+  gives it at identification level only: the worker cannot act as the
+  client. A requirement on the client's image (`executableHash`,
+  `installedAt`, `authenticode`, `signingCertificate`) then refuses it, saying
+  why, unless the worker runs as LocalSystem.
 
 | Requirement | Met when |
 |---|---|
@@ -479,12 +534,16 @@ while it is read.
 | `installedAt(path)` | the peer's image is the file at `path`, and only SYSTEM, the Administrators or TrustedInstaller own or may write that file and every folder above it |
 | `authenticode(subject)` | the image's Authenticode signature verifies (`WinVerifyTrust`), and its signer's name is `subject` |
 | `signingCertificate(sha256)` | the signature verifies, and the SHA-256 of its signer's certificate is these 64 hex digits |
+| `interactiveUsers()` | the peer runs as a user logged on at this machine (the Interactive group; not a network or service logon) |
+| `administrators()` | the peer runs as an administrator, elevated |
 | `none()`, `and`, `or` | as everywhere |
 
 | Side | Default (`nil`) |
 |---|---|
 | the client, of the worker | the executable `IPC.install` recorded (its SHA-256); with no record, a program of this user's |
+| the client, of a system worker | the service's account (the pipe's owner: the virtual account's SID, or SYSTEM's) and the executable recorded; with no record only administrators can write, the connection fails and asks for a requirement |
 | the worker, of its clients | a program of this user's |
+| a system worker, of its clients | none: it serves no one until it states one |
 
 A requirement Windows cannot check, such as `team` or `cdhash`, refuses the
 peer with the reason, never ignored. A client a worker refuses gets
@@ -637,7 +696,8 @@ Serve `impl`, an implementation of the protocol `iface` describes, under `name`.
 What one side requires of the other: `none()`, `sameUser()`, `team(id)`,
 `signingIdentity(id)`, `entitlement(name)`, `cdhash(hex)`,
 `authenticode(subject)`, `signingCertificate(sha256)`, `installedAt(path)`,
-`executableHash(sha256)`, `publisher(keyId)`, `sameOrigin()`, combined with
+`executableHash(sha256)`, `interactiveUsers()`, `administrators()`,
+`publisher(keyId)`, `sameOrigin()`, combined with
 `and` and `or`. `nil` means the platform's default ([macOS](#identity),
 [Linux](#identity-on-linux), [the web](#identity-on-the-web)). The
 transports between processes check them; in one process both sides are the
@@ -653,16 +713,19 @@ SHA-256 of the key); on macOS one requirement may name one key.
 static void install(IPCService* a) throws
 static void uninstall(String* name) throws
 ```
-Install a worker, or remove it (macOS, Linux and [the web](#a-worker-on-the-web);
-on iOS there is nothing to install, an iOS program serves in its own process;
-elsewhere they throw `notInstalled`). `IPCService.make(name, executable)`
-takes an absolute path to a signed executable (xcc signs what it links); in
-an app that carries the service's plist, the plist names the worker instead;
-on the web, the worker script's URL. `scope(IPCScope.user())`, the default,
-or `scope(IPCScope.system())` says whose service it is, and
-`withIntegrity(sri)` sets the worker script's SRI value (the web); all return
-the service, so they chain. `arguments` and `restartOnCrash` are service
-fields.
+Install a worker, or remove it (macOS, Linux, Windows and
+[the web](#a-worker-on-the-web); on iOS there is nothing to install, an iOS
+program serves in its own process; elsewhere they throw `notInstalled`).
+`IPCService.make(name, executable)` takes an absolute path to a signed
+executable (xcc signs what it links); in an app that carries the service's
+plist, the plist names the worker instead; on the web, the worker script's
+URL. `scope(IPCScope.user())`, the default, or `scope(IPCScope.system())`
+says whose service it is, `withIntegrity(sri)` sets the worker script's SRI
+value (the web), `clients(requirement)` the clients a system worker accepts
+and `runAsLocalSystem()` runs one as LocalSystem (Windows; see
+[a worker of its own on Windows](#a-worker-of-its-own-on-windows)); all
+return the service, so they chain. `arguments` and `restartOnCrash` are
+service fields.
 
 ### status
 ```c
