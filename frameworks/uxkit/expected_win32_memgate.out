@@ -1,3 +1,3 @@
-close   over 16 cycles: native=0 heap=0
-dealloc over 16 cycles: native=0 heap=0
+close   over 16 cycles: native=0 windows=0 views=0 buttons=0 fields=0
+dealloc over 16 cycles: native=0 windows=0 views=0 buttons=0 fields=0
 PASS: Win32 backend passes its §10 gate

@@ -3,9 +3,13 @@
 // §10 says every milestone carries a gate that opens and closes N windows in a loop and asserts
 // BOTH counters return to baseline:
 //   1. the driver's NATIVE-OBJECT counter (gDriver.liveNativeCount()) — a leaked HWND, which
-//      the heap probe below cannot see (it lives in the window manager + the handle table).
-//   2. the ALLOCATOR baseline — a leaked front object, view tree, shadow-tree node array, or
-//      field editor, all of which are heap.  Same malloc/free-address oracle as GEM's gate.
+//      lives in the window manager + the handle table.
+//   2. the FRONT-OBJECT count — the toolkit objects the cycle builds are tracked subclasses, so
+//      any window, view, button or field left alive is counted directly (the view tree, shadow
+//      nodes and field editors hang off them).  The malloc-address probe the GEM gate uses does
+//      not work on Win32: Windows' heap picks blocks from per-size free lists in address order,
+//      not LIFO, so the probe address drifts on both Wine and a real Windows host even with
+//      nothing leaked (negative deltas on Windows).
 //
 // This is the Win32 instance of the same gate the GEM backend passes (test_memgate.xc).  Each
 // cycle builds a real form — content view + button + text field — so it exercises windowCreate/
@@ -19,22 +23,73 @@
 
 #define CYCLES 16
 
-u32 probe(void)
+static i32 gLiveWindows = 0;
+static i32 gLiveViews = 0;
+static i32 gLiveButtons = 0;
+static i32 gLiveFields = 0;
+
+class GateWindow : UXWindow
     {
-    pointer p = malloc((u32)16);
-    free(p);
-    return (u32)p;
+    void init(void)
+        {
+        super.init();
+        gLiveWindows = gLiveWindows + (i32)1;
+        }
+    void dealloc(void)
+        {
+        gLiveWindows = gLiveWindows - (i32)1;
+        super.dealloc();
+        }
+    }
+class GateView : UXView
+    {
+    void init(void)
+        {
+        super.init();
+        gLiveViews = gLiveViews + (i32)1;
+        }
+    void dealloc(void)
+        {
+        gLiveViews = gLiveViews - (i32)1;
+        super.dealloc();
+        }
+    }
+class GateButton : UXButton
+    {
+    void init(void)
+        {
+        super.init();
+        gLiveButtons = gLiveButtons + (i32)1;
+        }
+    void dealloc(void)
+        {
+        gLiveButtons = gLiveButtons - (i32)1;
+        super.dealloc();
+        }
+    }
+class GateField : UXTextField
+    {
+    void init(void)
+        {
+        super.init();
+        gLiveFields = gLiveFields + (i32)1;
+        }
+    void dealloc(void)
+        {
+        gLiveFields = gLiveFields - (i32)1;
+        super.dealloc();
+        }
     }
 
 // One unit of work: open a window with a small form, then release it — by close() or by
 // dropping the only reference and letting dealloc walk the ARC -> native chain.
 void windowCycle(bool explicitClose)
     {
-    UXWindow* w = new UXWindow();
-    UXView* content = new UXView();
-    UXButton* b = new UXButton();
+    UXWindow* w = new GateWindow();
+    UXView* content = new GateView();
+    UXButton* b = new GateButton();
     b.setTitle((u8*)"ok");
-    UXTextField* f = new UXTextField();
+    UXTextField* f = new GateField();
     w.open((u8*)"gate", UXGeom.make((i32)4, (i32)4, (i32)160, (i32)90), content);
     content.addSubview(b, UXGeom.make((i32)8, (i32)8, (i32)56, (i32)18));
     content.addSubview(f, UXGeom.make((i32)8, (i32)34, (i32)120, (i32)20));
@@ -47,17 +102,14 @@ void windowCycle(bool explicitClose)
 void run(u8* what, bool explicitClose)
     {
     i32 nativeBefore = gDriver.liveNativeCount();
-    u32 allocBefore = probe();
     for (i32 i = (i32)0; i < (i32)CYCLES; i++)
         {
         windowCycle(explicitClose);
         }
-    u32 allocAfter = probe();
     i32 nativeAfter = gDriver.liveNativeCount();
 
     i32 nativeLeak = nativeAfter - nativeBefore;
-    i32 allocLeak = (i32)(allocAfter - allocBefore);
-    Stdio.printf("%s over %d cycles: native=%d heap=%d\n", what, (i32)CYCLES, nativeLeak, allocLeak);
+    Stdio.printf("%s over %d cycles: native=%d windows=%d views=%d buttons=%d fields=%d\n", what, (i32)CYCLES, nativeLeak, gLiveWindows, gLiveViews, gLiveButtons, gLiveFields);
     }
 
 void main(void)
