@@ -57,7 +57,7 @@ closes as a backstop. From a control's action, prefer
 
 ## Topics
 
-**Opening** · [open](#open) · [openWithTree](#openwithtree) · [openCover](#opencover--iscoverwindow) · [isCoverWindow](#opencover--iscoverwindow) · [openSheet](#opensheet) · [setOnSheetClose](#setonsheetclose--issheet) · [isSheet](#setonsheetclose--issheet) · [close](#close) · [isOpen](#isopen)
+**Opening** · [open](#open) · [openOwned](#openowned--openembedded--isembeddedwindow--syncembedded) · [openEmbedded](#openowned--openembedded--isembeddedwindow--syncembedded) · [isEmbeddedWindow](#openowned--openembedded--isembeddedwindow--syncembedded) · [syncEmbedded](#openowned--openembedded--isembeddedwindow--syncembedded) · [openWithTree](#openwithtree) · [openCover](#opencover--iscoverwindow) · [isCoverWindow](#opencover--iscoverwindow) · [openSheet](#opensheet) · [setOnSheetClose](#setonsheetclose--issheet) · [isSheet](#setonsheetclose--issheet) · [close](#close) · [isOpen](#isopen)
 **Hiding** · [setHidesOnClose](#sethidesonclose) · [onShouldClose](#onshouldclose) · [hide](#hide--show--isvisible) · [show](#hide--show--isvisible) · [isVisible](#hide--show--isvisible)
 **Chrome** · [setTitle](#settitle--setsubtitle--setmodified--setinfo--seticon) · [setSubtitle](#settitle--setsubtitle--setmodified--setinfo--seticon) · [setModified](#settitle--setsubtitle--setmodified--setinfo--seticon) · [setInfo](#settitle--setsubtitle--setmodified--setinfo--seticon) · [setIcon](#settitle--setsubtitle--setmodified--setinfo--seticon) · [orderFront](#orderfront) · [minimize](#minimize--zoom--restore) · [zoom](#minimize--zoom--restore) · [restore](#minimize--zoom--restore) · [isMinimized](#isminimized--iszoomed) · [isZoomed](#isminimized--iszoomed) · [setFullScreen](#setfullscreen--togglefullscreen--isfullscreen) · [toggleFullScreen](#setfullscreen--togglefullscreen--isfullscreen) · [isFullScreen](#setfullscreen--togglefullscreen--isfullscreen) · [canFullScreen](#canfullscreen) · [setPrivate](#setprivate--isprivate) · [isPrivate](#setprivate--isprivate) · [setToolbarVisible](#settoolbarvisible--istoolbarvisible) · [isToolbarVisible](#settoolbarvisible--istoolbarvisible) · [hasToolbar](#hastoolbar) · [setMinimumSize](#setminimumsize) · [toolbarInChrome](#toolbarinchrome) · [showLine](#showline--hideline) · [hideLine](#showline--hideline)
 **Scrolling** · [setContentSize](#setcontentsize) · [scrollTo](#scrollto--scrollx--scrolly) · [scrollX](#scrollto--scrollx--scrolly) · [scrollY](#scrollto--scrollx--scrolly)
@@ -346,6 +346,28 @@ the backend cannot make a cover window (the web, iOS, Android, GEM).
 [`UXScreenSaver`](/compiler/api/uxkit/uxscreensaver/) opens these. A cover
 window is not one of the app's own windows: closing every ordinary window still
 ends the app, and the Windows menu does not list it. `close()` destroys it.
+
+### openOwned / openEmbedded / isEmbeddedWindow / syncEmbedded
+
+```c
+bool openOwned(u8* title, UXRect f, UXView* content, pointer owner)
+bool openEmbedded(pointer parent, UXView* content)
+bool isEmbeddedWindow(void)
+bool syncEmbedded(void)
+```
+
+For the native screensaver hosts ([`UXScreenSaverHost`](/compiler/api/uxkit/uxscreensaverhost/)):
+
+- `openOwned` opens an ordinary window owned by a foreign window handle (the
+  Windows `.scr` `/c:<hwnd>` settings window): it stays above the owner, which
+  takes no input until this window closes, and the owner takes input again
+  when it closes. Answers false — and opens nothing — where the backend has no
+  owner hook (Win32 only).
+- `openEmbedded` opens the window as a **child** of a window another process
+  owns (the `.scr` `/p` preview), filling its client area; `syncEmbedded`
+  re-fits it to the parent's client area and answers false once the parent (or
+  the window) is gone. `isEmbeddedWindow` tells whether it is one. Win32 only;
+  false elsewhere.
 
 ### setInputFilter / inputFiltered
 

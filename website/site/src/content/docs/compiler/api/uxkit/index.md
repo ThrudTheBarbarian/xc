@@ -85,6 +85,7 @@ a platform. The platforms are grouped by realm:
 - [`UXPasteboard`](/compiler/api/uxkit/uxpasteboard/)
 - [`UXStatusItem`](/compiler/api/uxkit/uxstatusitem/)
 - [`UXScreenSaver`](/compiler/api/uxkit/uxscreensaver/)
+- [`UXScreenSaverHost`](/compiler/api/uxkit/uxscreensaverhost/)
 - [`UXTimer`](/compiler/api/uxkit/uxtimer/)
 - [`UXWindow`](/compiler/api/uxkit/uxwindow/)
 - [`UXWorkspace`](/compiler/api/uxkit/uxworkspace/)

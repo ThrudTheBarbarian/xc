@@ -36,6 +36,9 @@ instead of quitting.
 [`show`](#show) opens the cover at once and [`hide`](#hide) closes it without
 calling the dismiss hook.
 
+For a program that is also run by the desktop's own screensaver host (Windows
+`.scr`), see [`UXScreenSaverHost`](/compiler/api/uxkit/uxscreensaverhost/).
+
 ## Where the idle time comes from
 
 The clock is the **system's** idle time — seconds since the last keyboard,

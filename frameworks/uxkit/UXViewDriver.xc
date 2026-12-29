@@ -617,6 +617,19 @@ protocol UXViewDriver
     // reports none).  UXScreenSaver polls it to open itself after a period with no input.
     optional i64 idleSeconds(void);
 
+    // ---- native screensaver hosts (UXScreenSaverHost) ----
+    // A window embedded as a CHILD of a window another process owns (the Windows .scr /p preview): a
+    // child of `parent` at (x, y) w x h, shown with windowOpen and destroyed with windowDestroy.
+    // Answers the handle, or 0.  Optional: only a backend with embedded child windows has it, and
+    // elsewhere UXWindow.openEmbedded answers false.
+    optional i32 windowCreateEmbedded(pointer parent, i32 x, i32 y, i32 w, i32 h);
+    // Re-fit an embedded window to its parent's client area; answers 1 while the parent is there and
+    // 0 once it is gone (or the window is).
+    optional i32 windowEmbeddedSync(i32 handle);
+    // Make the window owned by a foreign window handle (Windows .scr /c:<hwnd> configure): it stays
+    // above the owner, which takes no input until this window closes.
+    optional void windowSetOwner(i32 handle, pointer owner);
+
     // Window chrome the native frame renders — neutral here, GEM's WF_*/hi-lo pack lives
     // in the driver (§11: "the toolkit is where types go; the [native layer] is where
     // compatibility goes").

@@ -205,6 +205,9 @@ class UXWindow : UXResponder
     // A screensaver cover window (openCover, UXScreenSaver): above the menu bar, borderless, not one of
     // the app's own windows.
     bool cover;
+    // A window embedded in a window another process owns (openEmbedded, the Windows .scr /p preview):
+    // a child of that window, refitted to its client area by syncEmbedded.
+    bool embedded;
     // Every input event that would reach this window is offered here first; true consumes it (setInputFilter).
     callback inputFilter bool(UXEvent* e);
 
@@ -232,12 +235,30 @@ class UXWindow : UXResponder
         prevW = (i32)0;
         prevH = (i32)0;
         cover = false;
+        embedded = false;
         inputFilter = (callback bool(UXEvent * e))0;
         }
 
     // The content view is the tree's ROOT object — a G_BOX, so GEM paints the
     // window's background for us.
     void open(u8* title, UXRect f, UXView* content)
+        {
+        self.openCore(title, f, content, (pointer)0);
+        }
+    // Open owned by a foreign window handle (Windows .scr /c:<hwnd>, UXScreenSaverHost): the window stays
+    // above the owner, and the owner (a control panel's window, say) is disabled — it takes no input until
+    // this window closes.  false — and nothing opened — where the backend has no owner hook.
+    bool openOwned(u8* title, UXRect f, UXView* content, pointer owner)
+        {
+        callback so void(i32 handle, pointer o) = &gDriver.windowSetOwner;
+        if (!so)
+            {
+            return false;
+            }
+        self.openCore(title, f, content, owner);
+        return true;
+        }
+    void openCore(u8* title, UXRect f, UXView* content, pointer owner)
         {
         contentView = content;
         content.attachTo(tree, UXGeom.make((i32)0, (i32)0, f.w, f.h));
@@ -252,10 +273,77 @@ class UXWindow : UXResponder
         tree.winHandle = handle; // so the tree can realize native objects on its own
         self.setTitle(title);
         gDriver.windowSetContent(handle, (pointer)&ux_window_draw, (pointer)self);
+        if (owner != (pointer)0)
+            {
+            callback so void(i32 h, pointer o) = &gDriver.windowSetOwner;
+            if (so)
+                {
+                so(handle, owner);
+                }
+            }
         self.applyPrivate(); // asked for before the window opened: nothing shows before it holds
         gDriver.windowOpen(handle, (i32)f.x, (i32)f.y, (i32)f.w, (i32)f.h);
         tree.finalise();
         self.displayAll(); // first paint: everything
+        }
+
+    // Open embedded as a CHILD of a window another process owns (the Windows .scr /p preview): the
+    // window fills the parent's client area, is shown with it and goes when it goes.  false — and
+    // nothing opened — where the backend has no embedded child windows.  Call syncEmbedded on a timer
+    // to follow the parent's resizes and learn when it is gone.
+    bool openEmbedded(pointer parent, UXView* content)
+        {
+        callback mk i32(pointer par, i32 x, i32 y, i32 w, i32 h) = &gDriver.windowCreateEmbedded;
+        if (!mk)
+            {
+            return false;
+            }
+        if (content == (UXView*)0 || parent == (pointer)0)
+            {
+            return false;
+            }
+        i32 hd = mk(parent, (i32)0, (i32)0, (i32)0, (i32)0);
+        if (hd == (i32)0)
+            {
+            return false;
+            }
+        handle = hd;
+        embedded = true;
+        i32 w = (i32)0;
+        i32 h = (i32)0;
+        gDriver.windowContentGeometry(handle, &w, &h);
+        if (w <= (i32)0 || h <= (i32)0)
+            {
+            w = (i32)320;
+            h = (i32)240;
+            }
+        contentView = content;
+        content.attachTo(tree, UXGeom.make((i32)0, (i32)0, w, h));
+        content.setNextResponder(self);
+        prevW = w;
+        prevH = h;
+        tree.winHandle = handle;
+        gDriver.windowSetContent(handle, (pointer)&ux_window_draw, (pointer)self);
+        gDriver.windowOpen(handle, (i32)0, (i32)0, w, h);
+        tree.finalise();
+        self.displayAll();
+        return true;
+        }
+    // Whether this is an embedded window (openEmbedded).
+    bool isEmbeddedWindow(void)
+        {
+        return embedded;
+        }
+    // Re-fit an embedded window to its parent's client area.  Answers false once the parent (or the
+    // window) is gone: the host ends then.
+    bool syncEmbedded(void)
+        {
+        callback f i32(i32 h) = &gDriver.windowEmbeddedSync;
+        if (!f || handle == (i32)0)
+            {
+            return false;
+            }
+        return f(handle) != (i32)0;
         }
 
     // Open as a screensaver cover on display `display` (an index into UXApplication.displays()): a

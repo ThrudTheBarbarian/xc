@@ -105,10 +105,14 @@ i32 gW32SheetOf[64];    // a sheet's parent handle (UXWindow.openSheet), or 0  /
 bool gW32Cover[64];      // a screensaver cover window (UXScreenSaver, UXWindow.openCover)
 i32 gW32CoverDisplay[64]; // the monitor it covers (index into the enumerated monitors)
 bool gW32CoverCursor[64]; // ShowCursor(FALSE) was called for it and not yet undone
+pointer gW32EmbedParent[64]; // an embedded window's parent HWND (windowCreateEmbedded), or 0
+pointer gW32Owner[64];   // a window owned by a foreign HWND (windowSetOwner), or 0
+bool gW32OwnerOff[64];   // the owner was disabled while the window is up
 i32 EnumDisplayMonitors(pointer hdc, pointer clip, pointer proc, pointer data);
 i32 ShowCursor(i32 show);
 i32 ProcessIdToSessionId(u32 pid, u32* session);
 i32 GetLastInputInfo(pointer plii);
+i32 IsWindow(pointer hwnd);
 i32 gW32Mons[40];        // up to 8 monitors: x, y, w, h, primary each
 i32 gW32MonCount;
 i32 w32MonProc(pointer hmon, pointer hdc, pointer rc, pointer data)
@@ -6732,6 +6736,7 @@ class UXWin32Driver : Object<UXViewDriver>
             {
             SetWindowPos(hw, (pointer)-1, gW32Mons[k], gW32Mons[k + (i32)1], gW32Mons[k + (i32)2], gW32Mons[k + (i32)3],
                          (u32)$0040); // SWP_SHOWWINDOW
+            ShowWindow(hw, (i32)SW_SHOW);
             }
         else
             {
@@ -6743,6 +6748,111 @@ class UXWin32Driver : Object<UXViewDriver>
             {
             ShowCursor((i32)0);
             gW32CoverCursor[handle] = true;
+            }
+        }
+    // An embedded window (UXWindow.openEmbedded, the Windows .scr /p preview): a child of the foreign
+    // parent HWND, sized to the parent's client area, shown with windowOpen.
+    i32 windowCreateEmbedded(pointer parent, i32 x, i32 y, i32 w, i32 h)
+        {
+        if (parent == (pointer)0)
+            {
+            return (i32)0;
+            }
+        i32 cw = w;
+        i32 ch = h;
+        RECT cr;
+        if (GetClientRect(parent, (pointer)&cr) != (i32)0)
+            {
+            cw = cr.right - cr.left;
+            ch = cr.bottom - cr.top;
+            }
+        if (cw < (i32)1)
+            {
+            cw = (i32)1;
+            }
+        if (ch < (i32)1)
+            {
+            ch = (i32)1;
+            }
+        pointer hwnd = w32Create((u32)0, (pointer) "UXWin32", (pointer) "UXKit",
+                                 (u32)(WS_CHILD | WS_VISIBLE), x, y, cw, ch, parent, (pointer)0, gW32Inst, (pointer)0);
+        if (hwnd == (pointer)0)
+            {
+            return (i32)0;
+            }
+        i32 handle = (i32)0;
+        for (i32 i = (i32)1; i < gW32NextHandle; i = i + (i32)1)
+            {
+            if (gW32Hwnds[i] == (pointer)0)
+                {
+                handle = i;
+                break;
+                }
+            }
+        if (handle == (i32)0)
+            {
+            handle = gW32NextHandle;
+            gW32NextHandle = gW32NextHandle + (i32)1;
+            }
+        gW32Hwnds[handle] = hwnd;
+        gW32EmbedParent[handle] = parent;
+        gW32MinW[handle] = (i32)0;
+        gW32MinH[handle] = (i32)0;
+        gW32WinW[handle] = cw;
+        gW32WinH[handle] = ch;
+        gW32Fs[handle] = false;
+        gW32Native = gW32Native + (i32)1;
+        return handle;
+        }
+    // Re-fit the embedded window to its parent's client area; 0 once the parent (or the window) is gone.
+    i32 windowEmbeddedSync(i32 handle)
+        {
+        if (handle <= (i32)0 || handle >= (i32)64 || gW32Hwnds[handle] == (pointer)0 || gW32EmbedParent[handle] == (pointer)0)
+            {
+            return (i32)0;
+            }
+        pointer parent = gW32EmbedParent[handle];
+        pointer hw = gW32Hwnds[handle];
+        if (IsWindow(parent) == (i32)0 || IsWindow(hw) == (i32)0)
+            {
+            return (i32)0;
+            }
+        RECT cr;
+        if (GetClientRect(parent, (pointer)&cr) == (i32)0)
+            {
+            return (i32)0;
+            }
+        i32 cw = cr.right - cr.left;
+        i32 ch = cr.bottom - cr.top;
+        if (cw < (i32)1)
+            {
+            cw = (i32)1;
+            }
+        if (ch < (i32)1)
+            {
+            ch = (i32)1;
+            }
+        RECT wr;
+        if (GetWindowRect(hw, (pointer)&wr) != (i32)0 && (wr.right - wr.left != cw || wr.bottom - wr.top != ch))
+            {
+            SetWindowPos(hw, (pointer)0, (i32)0, (i32)0, cw, ch, (u32)(SWP_NOZORDER | SWP_NOMOVE | SWP_NOACTIVATE));
+            }
+        return (i32)1;
+        }
+    // Owned by a foreign HWND (the .scr /c:<hwnd> configure window): the parent of the window, in the
+    // Win32 sense (GWLP_HWNDPARENT), which takes no input until the window closes.
+    void windowSetOwner(i32 handle, pointer owner)
+        {
+        if (handle <= (i32)0 || handle >= (i32)64 || gW32Hwnds[handle] == (pointer)0 || owner == (pointer)0)
+            {
+            return;
+            }
+        SetWindowLongPtrA(gW32Hwnds[handle], (i32)-8, owner); // GWLP_HWNDPARENT
+        gW32Owner[handle] = owner;
+        if (IsWindow(owner) != (i32)0 && IsWindowEnabled(owner) != (i32)0)
+            {
+            EnableWindow(owner, (i32)0);
+            gW32OwnerOff[handle] = true;
             }
         }
     // The system's idle time in seconds (no keyboard or mouse input on this desktop session), or -1
@@ -6812,6 +6922,16 @@ class UXWin32Driver : Object<UXViewDriver>
             gW32SegSig[handle * (i32)4096 + n] = (u32)0;
             gW32ToolbarGen[handle * (i32)4096 + n] = (i32)0;
             }
+        if (gW32Owner[handle] != (pointer)0)
+            {
+            if (gW32OwnerOff[handle] && IsWindow(gW32Owner[handle]) != (i32)0)
+                {
+                EnableWindow(gW32Owner[handle], (i32)1);
+                }
+            gW32Owner[handle] = (pointer)0;
+            gW32OwnerOff[handle] = false;
+            }
+        gW32EmbedParent[handle] = (pointer)0;
         if (gW32Cover[handle])
             {
             if (gW32CoverCursor[handle])

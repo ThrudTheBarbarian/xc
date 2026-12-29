@@ -409,3 +409,345 @@ class UXScreenSaver : Object
             }
         }
     }
+
+// ---- native screensaver hosts: Windows .scr (/s show, /c configure, /p preview) ----------------
+//
+// A program that can also be run by the desktop's screensaver host hands its arguments here:
+//
+//     i32 main(i32 argc, u8** argv)
+//         {
+//         UXApplication* app = new UXApplication();
+//         UXScreenSaverHost* host = UXScreenSaverHost.parse(argc, argv);
+//         if (host != (UXScreenSaverHost*)0)
+//             {
+//             host.setContentView(block make UXView* (i32 display) { return new ForestView(display); });
+//             return host.run(app);
+//             }
+//         ... the ordinary app ...
+//         }
+//
+// On Windows the host runs the program with /s (show, full screen), /c or /c:<hwnd> (configure, owned
+// by that window) and /p <hwnd> (preview, an embedded child of that window).  parse answers 0 unless
+// the arguments are one of those and the backend has the hooks (windowCreateEmbedded); elsewhere the
+// program runs normally.
+#define UX_HOST_NONE 0
+#define UX_HOST_SHOW 1
+#define UX_HOST_CONFIG 2
+#define UX_HOST_PREVIEW 3
+
+// A window handle written on a command line: "0x1a2b" or hex digits ("1A2B"), else decimal.  0 when
+// there is no number.
+pointer _uxHostParseHandle(u8* s)
+    {
+    if (s == (u8*)0)
+        {
+        return (pointer)0;
+        }
+    u8* p = s;
+    while (p[0] == (u8)' ' || p[0] == (u8)'\t')
+        {
+        p = p + 1;
+        }
+    bool hex = p[0] == (u8)'0' && (p[1] == (u8)'x' || p[1] == (u8)'X');
+    if (!hex)
+        {
+        for (u8* q = p; q[0] != (u8)0; q = q + 1)
+            {
+            u8 c = q[0];
+            if ((c >= (u8)'a' && c <= (u8)'f') || (c >= (u8)'A' && c <= (u8)'F'))
+                {
+                hex = true;
+                break;
+                }
+            if (c < (u8)'0' || c > (u8)'9')
+                {
+                break;
+                }
+            }
+        }
+    if (hex && p[0] == (u8)'0' && (p[1] == (u8)'x' || p[1] == (u8)'X'))
+        {
+        p = p + 2;
+        }
+    u64 v = (u64)0;
+    bool any = false;
+    for (u8* q = p; q[0] != (u8)0; q = q + 1)
+        {
+        u8 c = q[0];
+        i32 d = (i32)-1;
+        if (c >= (u8)'0' && c <= (u8)'9')
+            {
+            d = (i32)(c - (u8)'0');
+            }
+        else if (hex && c >= (u8)'a' && c <= (u8)'f')
+            {
+            d = (i32)(c - (u8)'a') + (i32)10;
+            }
+        else if (hex && c >= (u8)'A' && c <= (u8)'F')
+            {
+            d = (i32)(c - (u8)'A') + (i32)10;
+            }
+        if (d < (i32)0)
+            {
+            break;
+            }
+        v = v * (u64)(hex ? (i32)16 : (i32)10) + (u64)d;
+        any = true;
+        }
+    if (!any)
+        {
+        return (pointer)0;
+        }
+    return (pointer)v;
+    }
+
+class UXScreenSaverHostDelegate : Object<UXApplicationDelegate>
+    {
+    UXScreenSaverHost* host;
+    UXApplicationDelegate* client;
+
+    i32 applicationDidStart(UXApplication* app)
+        {
+        if (host == (UXScreenSaverHost*)0)
+            {
+            return (i32)2;
+            }
+        return host.hostStarted(app);
+        }
+    }
+
+class UXScreenSaverHost : Object
+    {
+    i32 hostMode;                       // UX_HOST_*
+    pointer hostParent;                 // the foreign window: /p's parent, /c's owner
+    block makeContent UXView*(i32 display);
+    block makeConfig UXView*(void);
+    UXApplicationDelegate* clientDelegate;
+    weak : UXApplication* hostApp;
+    UXScreenSaver* hostSaver;
+    UXWindow* hostWin;
+    bool hostReady;                     // hostStarted ran
+
+    void init(void)
+        {
+        hostMode = (i32)UX_HOST_NONE;
+        hostParent = (pointer)0;
+        makeContent = (block UXView*(i32 display))0;
+        makeConfig = (block UXView*(void))0;
+        clientDelegate = (UXApplicationDelegate*)0;
+        hostApp = (UXApplication*)0;
+        hostSaver = (UXScreenSaver*)0;
+        hostWin = (UXWindow*)0;
+        hostReady = false;
+        }
+
+    // The host's invocation in the program's arguments, or 0 for a normal run: /s (show), /c or
+    // /c:<hwnd> (configure), /p <hwnd> (preview), in either case (with / or -).  Only where the backend
+    // has embedded child windows (Win32); 0 elsewhere.
+    static UXScreenSaverHost* parse(i32 argc, u8** argv)
+        {
+#if !OS_windows
+        return (UXScreenSaverHost*)0; // the native host invocation exists on Windows (.scr /s /c /p)
+#endif
+        if (argc < (i32)2)
+            {
+            return (UXScreenSaverHost*)0;
+            }
+        u8* a = argv[1];
+        if (a == (u8*)0 || (a[0] != (u8)'/' && a[0] != (u8)'-'))
+            {
+            return (UXScreenSaverHost*)0;
+            }
+        u8 c = a[1];
+        if (c >= (u8)'A' && c <= (u8)'Z')
+            {
+            c = (u8)(c + (u8)32);
+            }
+        if (c != (u8)'s' && c != (u8)'c' && c != (u8)'p')
+            {
+            return (UXScreenSaverHost*)0;
+            }
+        UXScreenSaverHost* h = new UXScreenSaverHost();
+        if (c == (u8)'s')
+            {
+            h.hostMode = (i32)UX_HOST_SHOW;
+            return h;
+            }
+        u8* rest = a + 2;
+        if (rest[0] == (u8)':')
+            {
+            rest = rest + 1;
+            }
+        u8* arg = rest;
+        if (arg[0] == (u8)0 && argc >= (i32)3)
+            {
+            arg = argv[2];
+            }
+        pointer hwnd = _uxHostParseHandle(arg);
+        if (hwnd == (pointer)0)
+            {
+            if (c == (u8)'c')
+                {
+                h.hostMode = (i32)UX_HOST_CONFIG; // /c with no handle: the plain settings window
+                return h;
+                }
+            return (UXScreenSaverHost*)0;
+            }
+        h.hostParent = hwnd;
+        h.hostMode = c == (u8)'p' ? (i32)UX_HOST_PREVIEW : (i32)UX_HOST_CONFIG;
+        return h;
+        }
+
+    // UX_HOST_SHOW, UX_HOST_CONFIG, UX_HOST_PREVIEW or UX_HOST_NONE.
+    i32 mode(void)
+        {
+        return hostMode;
+        }
+    // The foreign window the host was given: /p's parent, /c's owner; 0 without one.
+    pointer parentWindow(void)
+        {
+        return hostParent;
+        }
+    // What the host draws: the same content block as UXScreenSaver (FOREST(display) for each display
+    // on /s, display 0 in the /p preview).
+    void setContentView(block make UXView* (i32 display))
+        {
+        makeContent = make;
+        }
+    // The settings view a /c run opens in a window owned by the handle given on the command line; without
+    // it, and with a delegate passed to run(), the delegate's applicationDidStart shows whatever it likes.
+    void setConfigView(block make UXView* (void))
+        {
+        makeConfig = make;
+        }
+    void setClientDelegate(UXApplicationDelegate* client)
+        {
+        clientDelegate = client;
+        }
+
+    // Run the host: app.run() with the host's own delegate, which starts the cover (/s), the settings
+    // window (/c) or the embedded preview window (/p).
+    i32 run(UXApplication* app)
+        {
+        if (app == (UXApplication*)0)
+            {
+            return (i32)2;
+            }
+        UXScreenSaverHostDelegate* d = new UXScreenSaverHostDelegate();
+        d.host = self;
+        d.client = clientDelegate;
+        app.setDelegate(d);
+        hostApp = app;
+        return app.run();
+        }
+
+    // The delegate's start: open what the mode asks for.  0 ok, nonzero an exit code.
+    i32 hostStarted(UXApplication* app)
+        {
+        hostApp = app;
+        hostReady = true;
+        if (hostMode == (i32)UX_HOST_SHOW)
+            {
+            UXScreenSaver* s = UXScreenSaver.make();
+            s.setContentView(makeContent);
+            UXScreenSaverHost* me = self;
+            s.onDismiss(block cb void(void) { me.hostFinished(); });
+            if (!s.show())
+                {
+                return (i32)1;
+                }
+            hostSaver = s;
+            return (i32)0;
+            }
+        if (hostMode == (i32)UX_HOST_PREVIEW)
+            {
+            UXView* cv = (UXView*)0;
+            block mk UXView*(i32 display) = makeContent;
+            if (mk)
+                {
+                cv = mk((i32)0);
+                }
+            if (cv == (UXView*)0)
+                {
+                cv = new SaverBlankView();
+                }
+            UXWindow* w = new UXWindow();
+            if (!w.openEmbedded(hostParent, cv))
+                {
+                return (i32)1;
+                }
+            hostWin = w;
+            app.addWindow(w); // resize events reach it like any window
+#ifdef UX_SCREENSAVER_TIMER
+            UXScreenSaverHost* me = self;
+            RunLoop.main().every((u32)150, block void(void) { me.hostSync(); });
+#endif
+            return (i32)0;
+            }
+        if (hostMode == (i32)UX_HOST_CONFIG)
+            {
+            UXView* cv = (UXView*)0;
+            block mk UXView*(void) = makeConfig;
+            if (mk)
+                {
+                cv = mk();
+                }
+            if (cv != (UXView*)0)
+                {
+                UXWindow* w = new UXWindow();
+                bool owned = false;
+                if (hostParent != (pointer)0)
+                    {
+                    owned = w.openOwned((u8*)"Settings", UXGeom.make((i32)80, (i32)80, (i32)420, (i32)300), cv, hostParent);
+                    }
+                if (!owned)
+                    {
+                    w.open((u8*)"Settings", UXGeom.make((i32)80, (i32)80, (i32)420, (i32)300), cv);
+                    }
+                hostWin = w;
+                app.addWindow(w);
+                return (i32)0;
+                }
+            if (clientDelegate != (UXApplicationDelegate*)0)
+                {
+                return clientDelegate.applicationDidStart(app);
+                }
+            return (i32)2;
+            }
+        return (i32)2;
+        }
+
+    // The cover was dismissed by input: the host's job is done, end the run.
+    void hostFinished(void)
+        {
+        UXApplication* app = hostApp;
+        if (app != (UXApplication*)0)
+            {
+            app.stop();
+            }
+        }
+
+    // The preview's timer: follow the parent's size; when the parent is gone, close the window and end.
+    void hostSync(void)
+        {
+        UXWindow* w = hostWin;
+        if (w == (UXWindow*)0 || !w.isEmbeddedWindow())
+            {
+            return;
+            }
+        if (w.syncEmbedded())
+            {
+            return;
+            }
+        hostWin = (UXWindow*)0;
+        UXApplication* app = hostApp;
+        if (app != (UXApplication*)0)
+            {
+            app.closeWindow(w);
+            }
+        else
+            {
+            w.close();
+            }
+        }
+    }

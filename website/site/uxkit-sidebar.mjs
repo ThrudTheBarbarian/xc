@@ -98,6 +98,7 @@ export default {
 				{ label: 'UXPasteboard', slug: 'compiler/api/uxkit/uxpasteboard' },
 				{ label: 'UXStatusItem', slug: 'compiler/api/uxkit/uxstatusitem' },
 				{ label: 'UXScreenSaver', slug: 'compiler/api/uxkit/uxscreensaver' },
+				{ label: 'UXScreenSaverHost', slug: 'compiler/api/uxkit/uxscreensaverhost' },
 				{ label: 'UXTimer', slug: 'compiler/api/uxkit/uxtimer' },
 				{ label: 'UXWindow', slug: 'compiler/api/uxkit/uxwindow' },
 			],

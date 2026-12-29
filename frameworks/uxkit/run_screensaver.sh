@@ -1,7 +1,8 @@
 #!/bin/sh
 # run_screensaver.sh — the screensaver-cover gates (appkit-, gtk-, win32-screensaver): test_uxscreensaver.xc,
 # one source, built for each desktop backend: displays listed, the cover opened by the idle clock, the
-# content drawn, input dismissed and consumed, show/hide/stop, and the timer opening it.  AppKit runs
+# content drawn, input dismissed and consumed, show/hide/stop, and the timer opening it; and on Win32
+# test_scrhost.xc: the .scr host modes (/p embedded preview, /c owned settings window, /s show).  AppKit runs
 # interactive (through UX_MAC_GUI_HOST when set) and headless (UX_HEADLESS); GTK and Win32 once (each
 # window needs its display server: X11/Wayland, or Wine).  The headless leg runs on this Mac (no window
 # is shown); the others go through UX_MAC_GUI_HOST when it is set.  Each leg skips cleanly when its platform is absent.
@@ -52,6 +53,11 @@ if [ "$leg" = all ] || [ "$leg" = win32 ]; then
   if command -v wine >/dev/null 2>&1; then
     "$xcc" -A win64 -I "$here" "$here/test_uxscreensaver.xc" -o "$work/ss.exe" -q
     run_leg win32 win_leg "$work/ss.exe" gui
+    # Windows .scr hosting: the embedded /p preview, the owned /c settings window, /s show
+    "$xcc" -A win64 -I "$here" "$here/test_scrhost.xc" -o "$work/scrhost.exe" -q
+    out=$(win_leg "$work/scrhost.exe" 2>&1)
+    echo "$out" | grep -a '^PASS\|^FAIL\|^  FAIL' | sed "s/^/  [scr host] /"
+    if echo "$out" | grep -aq '^PASS'; then echo "== win32-scrhost: OK =="; else echo "== win32-scrhost: FAILED =="; fails=$((fails + 1)); fi
   else
     echo "== win32-screensaver: skipped (no wine) =="
   fi
