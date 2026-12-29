@@ -2409,6 +2409,63 @@ static NSInteger xtIntWidth(XTType* t)
     }
 
 /****************************************************************************\
+|* The Crypto framework's hardware hooks (#1794), internal and with no stable
+|* API (private:docs/Design/crypto-builtins.md):
+|*   u32  __xc_crypto_caps()    bit 0 AES, bit 1 carry-less multiply,
+|*                              bit 2 SHA-256, as this CPU has them
+|*   void __xc_aes_ctr(u8* roundKeys, u32 rounds, u8* counter, u8* src, u8* dst, u32 blocks)
+|*   void __xc_ghash(u8* hTable, u8* y, u8* data, u32 blocks)
+|* Their argument count and kinds are checked here. As the port.
+|* @param node  The call expression node.
+|* @return YES when the call is one of them.
+\****************************************************************************/
+- (BOOL)resolveCryptoBuiltin:(XTCallExprNode*)node
+    {
+    NSString* nm = node.calleeName;
+    BOOL caps = [nm isEqualToString:@"__xc_crypto_caps"];
+    // One letter per parameter: p a pointer, i an integer.
+    NSString* sig = @"";
+    NSString* params = @"";
+    if ([nm isEqualToString:@"__xc_aes_ctr"])
+        {
+        sig = @"pipppi";
+        params = @"u8* roundKeys, u32 rounds, u8* counter, u8* src, u8* dst, u32 blocks";
+        }
+    else if ([nm isEqualToString:@"__xc_ghash"])
+        {
+        sig = @"pppi";
+        params = @"u8* hTable, u8* y, u8* data, u32 blocks";
+        }
+    else if (!caps)
+        return NO;
+    node.resolvedMangledName = [@"__intrinsic_" stringByAppendingString:nm];
+    node.resolvedType = caps ? [XTType u32Type] : [XTType voidType];
+    if (node.arguments.count != sig.length)
+        {
+        NSString* m = sig.length == 0
+                          ? [NSString stringWithFormat:@"'%@' takes no arguments", nm]
+                          : [NSString stringWithFormat:@"'%@' takes exactly %lu arguments (%@)", nm,
+                                                       (unsigned long)sig.length, params];
+        [self.diagnostics emitError:m at:node.location];
+        return YES;
+        }
+    for (NSUInteger i = 0; i < sig.length; i++)
+        {
+        XTType* at = node.arguments[i].resolvedType;
+        if (!at)
+            continue;
+        BOOL wantPtr = [sig characterAtIndex:i] == 'p';
+        if (wantPtr ? at.isPointerLike : at.isInteger)
+            continue;
+        [self.diagnostics emitError:[NSString stringWithFormat:@"argument %lu of '%@' must be %@ (%@)",
+                                                               (unsigned long)(i + 1), nm,
+                                                               wantPtr ? @"a pointer" : @"an integer", params]
+                                 at:node.location];
+        }
+    return YES;
+    }
+
+/****************************************************************************\
 |* Visit a function call expression: analyse arguments, resolve overloads,
 |* handle implicit self-method calls inside classes, and report case-mismatch
 |* suggestions for undeclared functions.
@@ -2463,6 +2520,11 @@ static NSInteger xtIntWidth(XTType* t)
         node.resolvedType = node.arguments.firstObject.resolvedType ?: [XTType voidType];
         return;
         }
+    // The Crypto framework's hardware hooks (#1794). INTERNAL: for
+    // frameworks/crypto only, with no stable API; they may change or go with
+    // any release. As the port.
+    if ([self resolveCryptoBuiltin:node])
+        return;
     // Same shape for the `bank(BANK_TYPE, idx)` builtin: a name-
     // matched intrinsic that returns a 3-byte raw bank pointer.
     // Codegen handles the target-banking gate (it has the memory

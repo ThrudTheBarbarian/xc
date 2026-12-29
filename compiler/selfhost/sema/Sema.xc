@@ -9065,6 +9065,11 @@ class Sema
         // so it is not an ordinary `u8@`.
         else if (_isOp(nm, "bank"))
             ty = String.withCString("raw:u8*");
+        // The Crypto framework's hardware hooks (#1794). INTERNAL: for
+        // frameworks/crypto only, with no stable API; they may change or go
+        // with any release. As the reference.
+        else if (_isOp(nm, "__xc_crypto_caps") || _isOp(nm, "__xc_aes_ctr") || _isOp(nm, "__xc_ghash"))
+            ty = typeCryptoBuiltin(n, nm);
         else
             return false;
         n.setTy(ty);
@@ -9072,6 +9077,69 @@ class Sema
         sym.append(nm);
         n.setSym(sym);
         return true;
+        }
+
+    // The Crypto framework's hardware hooks (#1794), internal and with no
+    // stable API (private:docs/Design/crypto-builtins.md):
+    //   u32  __xc_crypto_caps()    bit 0 AES, bit 1 carry-less multiply,
+    //                              bit 2 SHA-256, as this CPU has them
+    //   void __xc_aes_ctr(u8* roundKeys, u32 rounds, u8* counter, u8* src, u8* dst, u32 blocks)
+    //   void __xc_ghash(u8* hTable, u8* y, u8* data, u32 blocks)
+    // Their argument count and kinds are checked here; the type they yield is
+    // returned. As the reference.
+    String* typeCryptoBuiltin(Node* n, String* nm)
+        {
+        // One letter per parameter: p a pointer, i an integer.
+        String* sig = String.withCString("");
+        String* params = String.withCString("");
+        if (_isOp(nm, "__xc_aes_ctr"))
+            {
+            sig = String.withCString("pipppi");
+            params = String.withCString("u8* roundKeys, u32 rounds, u8* counter, u8* src, u8* dst, u32 blocks");
+            }
+        else if (_isOp(nm, "__xc_ghash"))
+            {
+            sig = String.withCString("pppi");
+            params = String.withCString("u8* hTable, u8* y, u8* data, u32 blocks");
+            }
+        String* ty = String.withCString(_isOp(nm, "__xc_crypto_caps") ? "u32" : "void");
+        if (n.kidCount() != sig.byteLength())
+            {
+            String* m = String.withCString("'");
+            m.append(nm);
+            if (sig.byteLength() == (u32)0)
+                m.appendCString("' takes no arguments");
+            else
+                {
+                m.appendCString("' takes exactly ");
+                m.append(String.withU32(sig.byteLength()));
+                m.appendCString(" arguments (");
+                m.append(params);
+                m.appendCString(")");
+                }
+            _errorAt(m, n);
+            return ty;
+            }
+        for (u32 i = (u32)0; i < sig.byteLength(); i = i + (u32)1)
+            {
+            String* at = n.kid(i).ty();
+            if (at == 0)
+                continue;
+            bool wantPtr = sig.byteAt(i) == (u8)'p';
+            bool ok = wantPtr ? (Types.isPointer(at) || isArrayLike(at))
+                              : (Types.isInteger(at) || Types.isEnumName(at));
+            if (ok)
+                continue;
+            String* m = String.withCString("argument ");
+            m.append(String.withU32(i + (u32)1));
+            m.appendCString(" of '");
+            m.append(nm);
+            m.appendCString(wantPtr ? "' must be a pointer (" : "' must be an integer (");
+            m.append(params);
+            m.appendCString(")");
+            _errorAt(m, n);
+            }
+        return ty;
         }
 
     // Choose among same-named declarations. `argBase` is the index of the first

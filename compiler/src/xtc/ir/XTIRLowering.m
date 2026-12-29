@@ -14056,6 +14056,40 @@ static const NSUInteger kVarargSlotBytes = 8;
     if ([intrinsic isEqualToString:@"declassify"])
         return node.arguments.count == 1 ? [self lowerExpression:node.arguments.firstObject] : nil;
 
+    // The Crypto framework's hardware hooks (#1794), internal and with no
+    // stable API: __xc_crypto_caps(), __xc_aes_ctr(...) and __xc_ghash(...)
+    // (XTSemanticAnalyzer resolveCryptoBuiltin:). No target has their kernels
+    // yet, so caps is the constant 0 and the other two, which the framework
+    // calls only when caps has the bits, evaluate their arguments and stop
+    // the program: a branch on a constant false goes to an Unreachable block
+    // (the back ends' trap), and the code after the call carries on in its
+    // other arm. A target that gains kernels makes these calls to symbols its
+    // back end emits on first use, as the matrix kernels are. As the port.
+    if ([intrinsic hasPrefix:@"__xc_"])
+        {
+        if ([intrinsic isEqualToString:@"__xc_crypto_caps"])
+            return [self emitInsnOpcode:XTIROpConst
+                                 result:[XTIRType u32Type]
+                               operands:@[ [XTIROperand immIWithType:[XTIRType u32Type] value:0] ]];
+        for (XTASTNode* a in node.arguments)
+            if (![self lowerExpression:a])
+                return nil;
+        XTIRValue* never = [self emitInsnOpcode:XTIROpConst
+                                         result:[XTIRType boolType]
+                                       operands:@[ [XTIROperand immIWithType:[XTIRType boolType] value:0] ]];
+        NSString* pfx = [NSString stringWithFormat:@"bb_%lu", (unsigned long)self.currentFunction.blocks.count];
+        XTIRBlock* cont = [self addBlockWithName:[pfx stringByAppendingString:@"_crypto_ok"]];
+        XTIRBlock* trap = [self addBlockWithName:[pfx stringByAppendingString:@"_crypto_trap"]];
+        [self emitTerminator:XTIROpCondBranch
+                    operands:@[ [XTIROperand useWithValueId:never.valueId],
+                                [XTIROperand blockWithRef:cont],
+                                [XTIROperand blockWithRef:trap] ]];
+        self.currentBlock = trap;
+        [self emitTerminator:XTIROpUnreachable operands:@[]];
+        self.currentBlock = cont;
+        return nil;
+        }
+
     // Library-level ARC primitives: lower the pointer argument and emit
     // the same Retain / Release opcode the compiler inserts for typed
     // strong references. Container code calls these to refcount its

@@ -25,15 +25,49 @@
 //     a.encrypt(&out[0], &in[0]);  // one 16-byte block
 //
 // The expanded key is secret: (wiped when the object is freed).
+// Aes.fipsSchedule gives the standard byte schedule, for the hardware path
+// AesGcm takes when Aes.hardware() says the CPU has one.
 #import "Foundation.xc"
 #import "Memory.xc"
 
 u8 _aesRcon[10] = { 0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40, 0x80, 0x1B, 0x36 };
 
+// Aes.caps' answer, and whether it has been read.
+u32 _aesCaps = 0;
+bool _aesCapsRead = false;
+
 class Aes
     {
     secret: u32 _skey[120];
     u32 _rounds;
+
+    // The CPU's crypto instructions, as xcc reports them: bit 0 AES, bit 1
+    // carry-less multiply, bit 2 SHA-256. Read once, at the first call.
+    // XC_CRYPTO_SOFT=1 in the environment makes it 0, so everything runs in
+    // software (for tests, and to compare the two paths); it never turns
+    // hardware on.
+    static u32 caps(void)
+        {
+        if (!_aesCapsRead)
+            {
+            u32 c = __xc_crypto_caps();
+#if ARCH_arm64 || ARCH_x86_64
+            u8* soft = _xt_getenv("XC_CRYPTO_SOFT");
+            if (soft != (u8*)0 && soft[0] == (u8)'1' && soft[1] == (u8)0)
+                c = 0;
+#endif
+            _aesCaps = c;
+            _aesCapsRead = true;
+            }
+        return _aesCaps;
+        }
+
+    // AES-GCM's hardware path: AES and carry-less multiply both present.
+    static bool hardware(void)
+        {
+        u32 c = Aes.caps();
+        return (c & 1) != 0 && (c & 2) != 0;
+        }
 
     static secret: u32 _ld32(secret: u8* p) : constantTime
         {
@@ -222,8 +256,11 @@ class Aes
         return r;
         }
 
-    // Take a key of 16, 24 or 32 bytes; false for any other length.
-    bool start(secret: u8* key, u32 n) : constantTime
+    // The key expansion of FIPS 197 §5.2: w[0 .. 4 * (rounds + 1) - 1],
+    // each word loaded little-endian from its four bytes, so _st32 gives
+    // back the standard bytes. The rounds, or 0 for a key that is not 16, 24
+    // or 32 bytes (w is then untouched). w holds up to 60 words.
+    static u32 _expand(secret: u32* w, secret: u8* key, u32 n) : constantTime
         {
         u32 rounds = 0;
         if (n == 16)
@@ -233,17 +270,14 @@ class Aes
         else if (n == 32)
             rounds = 14;
         else
-            return false;
+            return 0;
         u32 nk = n >> 2;
         u32 nkf = (rounds + 1) << 2;
-        secret: u32 sk[120];
-        secret: u32 comp[60];
         secret: u32 tmp = 0;
         for (u32 i = 0; i < nk; i++)
             {
             tmp = Aes._ld32(key + (i << 2));
-            sk[(i << 1)] = tmp;
-            sk[(i << 1) + 1] = tmp;
+            w[i] = tmp;
             }
         u32 j = 0;
         u32 k = 0;
@@ -256,15 +290,48 @@ class Aes
                 }
             else if (nk > 6 && j == 4)
                 tmp = Aes._subWord(tmp);
-            tmp = tmp ^ sk[(i - nk) << 1];
-            sk[(i << 1)] = tmp;
-            sk[(i << 1) + 1] = tmp;
+            tmp = tmp ^ w[i - nk];
+            w[i] = tmp;
             j = j + 1;
             if (j == nk)
                 {
                 j = 0;
                 k = k + 1;
                 }
+            }
+        tmp = 0;
+        return rounds;
+        }
+
+    // The round keys as FIPS 197 lays them out, w[0] first: 16 * (rounds + 1)
+    // bytes (at most 240) into out, the schedule the CPUs' AES instructions
+    // take. The S-box is the bitsliced one, as for start. The rounds, or 0
+    // for a key that is not 16, 24 or 32 bytes (out is then untouched).
+    static u32 fipsSchedule(secret: u8* out, secret: u8* key, u32 n) : constantTime
+        {
+        secret: u32 w[60];
+        u32 rounds = Aes._expand(&w[0], key, n);
+        u32 nkf = rounds != 0 ? (rounds + 1) << 2 : 0;
+        for (u32 i = 0; i < nkf; i++)
+            Aes._st32(out + (i << 2), w[i]);
+        Memory.wipe((pointer)&w[0], 240);
+        return rounds;
+        }
+
+    // Take a key of 16, 24 or 32 bytes; false for any other length.
+    bool start(secret: u8* key, u32 n) : constantTime
+        {
+        secret: u32 w[60];
+        u32 rounds = Aes._expand(&w[0], key, n);
+        if (rounds == 0)
+            return false;
+        u32 nkf = (rounds + 1) << 2;
+        secret: u32 sk[120];
+        secret: u32 comp[60];
+        for (u32 i = 0; i < nkf; i++)
+            {
+            sk[(i << 1)] = w[i];
+            sk[(i << 1) + 1] = w[i];
             }
         for (u32 i = 0; i < nkf; i = i + 4)
             Aes._ortho(&sk[i << 1]);
@@ -279,9 +346,9 @@ class Aes
             _skey[(u << 1) + 1] = y | (y >> 1);
             }
         _rounds = rounds;
+        Memory.wipe((pointer)&w[0], 240);
         Memory.wipe((pointer)&sk[0], 480);
         Memory.wipe((pointer)&comp[0], 240);
-        tmp = 0;
         return true;
         }
 

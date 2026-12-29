@@ -7942,6 +7942,44 @@ class ClassInfo
         return res;
         }
 
+    // The Crypto framework's hardware hooks (#1794), internal and with no
+    // stable API: __xc_crypto_caps(), __xc_aes_ctr(...) and __xc_ghash(...)
+    // (Sema.typeCryptoBuiltin). No target has their kernels yet, so caps is
+    // the constant 0 and the other two, which the framework calls only when
+    // caps has the bits, evaluate their arguments and stop the program: a
+    // branch on a constant false goes to an Unreachable block (the back ends'
+    // trap), and the code after the call carries on in its other arm. A target that
+    // gains kernels makes these calls to symbols its back end emits on first
+    // use, as the matrix kernels are (Arm64.xc). As the reference.
+    IRValue* lowerCryptoBuiltin(Node* n)
+        {
+        if (n.sym().equals(String.withCString("__intrinsic___xc_crypto_caps")))
+            return constOf((i64)0, String.withCString("u32"));
+        for (u32 i = (u32)0; i < n.kidCount(); i = i + (u32)1)
+            {
+            lowerExpr(n.kid(i));
+            if (_failed)
+                return (IRValue*)0;
+            }
+        IRValue* never = boolConst(false);
+        String* pre = blockPrefix();
+        String* cn = String.withString(pre);
+        cn.appendCString("_crypto_ok");
+        String* tn = String.withString(pre);
+        tn.appendCString("_crypto_trap");
+        IRBlock* contB = addBlock(cn);
+        IRBlock* trapB = addBlock(tn);
+        IRInsn* t = IRInsn.with(String.withCString("CondBranch"));
+        t.add(IROperand.useVal(never));
+        t.add(IROperand.block(contB));
+        t.add(IROperand.block(trapB));
+        _blk.setTerm(t);
+        _blk = trapB;
+        _blk.setTerm(IRInsn.with(String.withCString("Unreachable")));
+        _blk = contB;
+        return (IRValue*)0;
+        }
+
     IRValue* lowerCall(Node* n)
         {
         // Taken at once, as lowerMethodCall takes it: only an implicit-self
@@ -7952,6 +7990,8 @@ class ClassInfo
         // secret to the compile-time checks. As the reference.
         if (n.sym() != 0 && n.sym().equals(String.withCString("__intrinsic_declassify")))
             return n.kidCount() == (u32)1 ? lowerExpr(n.kid((u32)0)) : (IRValue*)0;
+        if (n.sym() != 0 && n.sym().hasPrefix(String.withCString("__intrinsic___xc_")))
+            return lowerCryptoBuiltin(n);
         if (n.sym() != 0 && n.sym().hasPrefix(String.withCString("__intrinsic_va_")))
             return lowerVaIntrinsic(n, n.sym());
         // `bank(type, idx)` is a raw pointer to byte 0 of a window in a given

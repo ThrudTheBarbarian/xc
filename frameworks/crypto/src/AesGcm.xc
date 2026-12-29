@@ -32,6 +32,13 @@
 // (Aes.xc) and GHASH multiplies in GF(2^128) with integer multiplies whose
 // carries are masked away, so nothing is indexed or branched on by key,
 // nonce or data. open checks the tag (in constant time) before it decrypts.
+//
+// Where the CPU has AES and carry-less multiply instructions (Aes.hardware),
+// the counter-mode blocks and GHASH go through xcc's kernels for them
+// instead, __xc_aes_ctr and __xc_ghash, which are constant time too; the
+// single blocks (H, the tag's mask, a partial last block) stay bitsliced.
+// The two paths give the same bytes. XC_CRYPTO_SOFT=1 keeps the bitsliced
+// code everywhere.
 #import "Foundation.xc"
 #import "Memory.xc"
 #import "SecureRandom.xc"
@@ -44,6 +51,7 @@ class Ghash
     secret: u64 _h[6];      // h0, h1, h2 = h0 ^ h1, and the three bit-reversed
     secret: u64 _y0;
     secret: u64 _y1;
+    secret: u8 _hb[16];     // H as bytes, for the hardware path
 
     // The carry-less product's low 64 bits: each integer multiply sees one
     // bit in four, so no carry reaches a bit that is kept.
@@ -101,6 +109,8 @@ class Ghash
         _h[5] = _h[3] ^ _h[4];
         _y0 = 0;
         _y1 = 0;
+        for (u32 i = 0; i < 16; i++)
+            _hb[i] = h[i];
         }
 
     // Y = (Y ^ block) * H.
@@ -139,15 +149,31 @@ class Ghash
         _y1 = v3;
         }
 
+    // count whole 16-byte blocks: by the CPU's carry-less multiply where
+    // Aes.hardware() says it has one, else bitsliced.
+    void _blocks(secret: u8* src, u32 count)
+        {
+        if (Aes.hardware())
+            {
+            secret: u8 y[16];
+            Ghash._st64(&y[0], _y1);
+            Ghash._st64(&y[8], _y0);
+            __xc_ghash(&_hb[0], &y[0], src, count);
+            _y1 = Ghash._ld64(&y[0]);
+            _y0 = Ghash._ld64(&y[8]);
+            Memory.wipe((pointer)&y[0], 16);
+            return;
+            }
+        for (u32 i = 0; i < count; i++)
+            self._block(src + (i << 4));
+        }
+
     // Hash n bytes, the last block padded with zeros.
     void update(u8* data, u32 n)
         {
-        u32 at = 0;
-        while (at + 16 <= n)
-            {
-            self._block(data + at);
-            at = at + 16;
-            }
+        u32 at = n & 0xFFFFFFF0;
+        if (at != 0)
+            self._blocks(data, n >> 4);
         if (at < n)
             {
             secret: u8 pad[16];
@@ -155,7 +181,7 @@ class Ghash
                 pad[i] = 0;
             for (u32 i = 0; at + i < n; i++)
                 pad[i] = data[at + i];
-            self._block(&pad[0]);
+            self._blocks(&pad[0], 1);
             Memory.wipe((pointer)&pad[0], 16);
             }
         }
@@ -166,7 +192,7 @@ class Ghash
         u8 b[16];
         Ghash._st64(&b[0], aBits);
         Ghash._st64(&b[8], cBits);
-        self._block(&b[0]);
+        self._blocks(&b[0], 1);
         }
 
     // The 16-byte result.
@@ -193,6 +219,15 @@ class AesGcm
         cb[13] = (u8)(c >> 16);
         cb[14] = (u8)(c >> 8);
         cb[15] = (u8)c;
+        }
+
+    // The FIPS 197 schedule into rk and its rounds when the hardware path
+    // is taken, else 0 (rk untouched).
+    static u32 _hwSchedule(secret: u8* rk, secret: u8* key, u32 keyLen)
+        {
+        if (!Aes.hardware())
+            return 0;
+        return Aes.fipsSchedule(rk, key, keyLen);
         }
 
     // H and the pre-counter block J0 for the nonce (§7.1 steps 1 and 2).
@@ -223,14 +258,35 @@ class AesGcm
         Memory.wipe((pointer)&h[0], 16);
         }
 
-    // CTR mode from the block after J0: out = in ^ keystream, n bytes.
-    static void _ctr(Aes* a, secret: u8* j0, u8* src, secret: u8* out, u32 n)
+    // CTR mode from the block after J0: out = in ^ keystream, n bytes. rk
+    // and rounds are the FIPS 197 schedule (Aes.fipsSchedule) for the
+    // hardware path, or rounds 0 for the bitsliced one.
+    static void _ctr(Aes* a, secret: u8* rk, u32 rounds, secret: u8* j0, u8* src, secret: u8* out, u32 n)
         {
         secret: u8 cb[16];
         secret: u8 cb2[16];
         secret: u8 ks[32];
         for (u32 i = 0; i < 16; i++)
             cb[i] = j0[i];
+        if (rounds != 0)
+            {
+            // The whole blocks by the CPU's AES, which leaves cb at the
+            // counter after them; a partial last block bitsliced.
+            AesGcm._inc32(&cb[0]);
+            u32 whole = n >> 4;
+            if (whole != 0)
+                __xc_aes_ctr(rk, rounds, &cb[0], src, out, whole);
+            u32 rest = whole << 4;
+            if (rest < n)
+                {
+                a.encrypt(&ks[0], &cb[0]);
+                for (u32 i = 0; rest + i < n; i++)
+                    out[rest + i] = src[rest + i] ^ ks[i];
+                }
+            Memory.wipe((pointer)&ks[0], 32);
+            Memory.wipe((pointer)&cb[0], 16);
+            return;
+            }
         u32 at = 0;
         while (at < n)
             {
@@ -274,10 +330,13 @@ class AesGcm
         a.start(key, keyLen);
         Ghash* g = new Ghash();
         secret: u8 j0[16];
+        secret: u8 rk[240];
+        u32 rounds = AesGcm._hwSchedule(&rk[0], key, keyLen);
         AesGcm._setup(a, g, &j0[0], nonce, nonceLen);
-        AesGcm._ctr(a, &j0[0], p, out, n);
+        AesGcm._ctr(a, &rk[0], rounds, &j0[0], p, out, n);
         AesGcm._tag(a, g, &j0[0], aad, aadLen, out, n, tag);
         Memory.wipe((pointer)&j0[0], 16);
+        Memory.wipe((pointer)&rk[0], 240);
         }
 
     static bool _open(secret: u8* key, u32 keyLen, u8* nonce, u32 nonceLen, u8* ct, u32 n, u8* tag,
@@ -287,13 +346,18 @@ class AesGcm
         a.start(key, keyLen);
         Ghash* g = new Ghash();
         secret: u8 j0[16];
+        secret: u8 rk[240];
         u8 want[16];
         AesGcm._setup(a, g, &j0[0], nonce, nonceLen);
         AesGcm._tag(a, g, &j0[0], aad, aadLen, ct, n, &want[0]);
         bool ok = Memory.equal((pointer)&want[0], (pointer)tag, 16);
         if (ok)
-            AesGcm._ctr(a, &j0[0], ct, out, n);
+            {
+            u32 rounds = AesGcm._hwSchedule(&rk[0], key, keyLen);
+            AesGcm._ctr(a, &rk[0], rounds, &j0[0], ct, out, n);
+            }
         Memory.wipe((pointer)&j0[0], 16);
+        Memory.wipe((pointer)&rk[0], 240);
         return ok;
         }
 
