@@ -50,7 +50,7 @@
 #import "Foundation.xc"
 #import "Coder.xc"
 
-#if OS_darwin
+#if OS_macos
 extern u32 mach_task_self_;
 i32 mach_vm_allocate(u32 task, u64* addr, u64 size, i32 flags);
 i32 mach_vm_deallocate(u32 task, u64 addr, u64 size);
@@ -370,7 +370,7 @@ class SharedBuffer <SecureCodable>
 #else
         if (_length != (u64)0 && b._bytes != (u8*)0)
             {
-#if OS_darwin
+#if OS_macos
             mach_vm_copy(mach_task_self_, (u64)(pointer)_bytes, _size, (u64)(pointer)b._bytes);
 #else
             memcpy((pointer)b._bytes, (pointer)_bytes, _length);
@@ -468,7 +468,7 @@ class SharedBuffer <SecureCodable>
 #if !ARCH_6502
         sec = c.decodeBool("$secret");
 #endif
-#if OS_darwin
+#if OS_macos
         if (r._xpc)
             r._resolveXpc(sec);
 #endif
@@ -775,7 +775,7 @@ class SharedBuffer <SecureCodable>
         }
 #endif
 
-#if OS_darwin
+#if OS_macos
     // A received region (`size` bytes mapped at `p`, which this process
     // owns): a copy-on-write snapshot of it, read-only, and the mapping
     // dropped. Empty when the system refuses.
@@ -922,13 +922,19 @@ class SharedBuffer <SecureCodable>
         {
 #if ARCH_wasm32
         return (u8*)0;
-#elif OS_darwin
+#elif OS_macos
         u64 at = (u64)0;
         if (mach_vm_allocate(mach_task_self_, &at, size, (i32)1) != (i32)0)
             return (u8*)0;
         return (u8*)(pointer)at;
 #elif OS_windows
         return (u8*)VirtualAlloc((pointer)0, size, (u32)$3000, (u32)4);
+#elif OS_darwin
+        // iOS: MAP_PRIVATE | MAP_ANON is 0x1002 on Darwin.
+        pointer m = mmap((pointer)0, size, (i32)3, (i32)$1002, (i32)0 - (i32)1, (i64)0);
+        if ((i64)m == (i64)0 - (i64)1)
+            return (u8*)0;
+        return (u8*)m;
 #else
         pointer m = mmap((pointer)0, size, (i32)3, (i32)$22, (i32)0 - (i32)1, (i64)0);
         if ((i64)m == (i64)0 - (i64)1)
@@ -941,7 +947,7 @@ class SharedBuffer <SecureCodable>
         {
 #if ARCH_wasm32
         return;
-#elif OS_darwin
+#elif OS_macos
         mach_vm_deallocate(mach_task_self_, (u64)(pointer)p, size);
 #elif OS_windows
         VirtualFree((pointer)p, (u64)0, (u32)$8000);
@@ -954,7 +960,7 @@ class SharedBuffer <SecureCodable>
         {
 #if ARCH_wasm32
         return;                     // no page protection: read-only is _readOnly and the copy rule
-#elif OS_darwin
+#elif OS_macos
         // The current protection only: the region is still read-only to the
         // program, and a secret one can be made writable again for its wipe.
         mach_vm_protect(mach_task_self_, (u64)(pointer)p, size, (i32)0, (i32)1);
@@ -973,7 +979,7 @@ class SharedBuffer <SecureCodable>
         {
 #if ARCH_wasm32
         return false;               // no page protection: nothing was made read-only to undo
-#elif OS_darwin
+#elif OS_macos
         return mach_vm_protect(mach_task_self_, (u64)(pointer)p, size, (i32)0, (i32)3) == (i32)0;
 #elif OS_windows
         u32 old = (u32)0;

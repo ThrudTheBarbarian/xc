@@ -133,6 +133,14 @@ Everything since 1.1.
   and at open (provides) naming both versions. A protocol/1 plugin loaded
   from the network is refused until the out-of-process runner is built. See
   [Plugin](/compiler/api/plugin/#by-protocol-plugins).
+- **`IPC` on iOS in-process** (#1792). The worker is the same code linked
+  into the program and serves in the same process: `serve`, `connect`, the
+  proxy and its calls work as on the other platforms, through the whole
+  encode, decode and dispatch path, and `IPC.status` is `running` for a name
+  the program serves. `IPC.install` and `IPC.uninstall` throw
+  `notInstalled`, since there is nothing to install on iOS; an
+  app-extension transport comes later. `SharedBuffer` on iOS uses `mmap`,
+  not Mach memory calls. See [IPC](/compiler/api/ipc/).
 - **Secret storage: `secret:` values are wiped, locked and kept out of core
   dumps** (#1605). A local, parameter, field or global declared `secret:` is
   wiped when its scope ends, and its function's stack frame is cleared before

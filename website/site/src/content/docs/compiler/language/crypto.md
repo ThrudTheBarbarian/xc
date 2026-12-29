@@ -171,8 +171,11 @@ alive:
 
 - Its pages are locked in memory where they are (`mlock`, or `VirtualLock`
   on Windows), so they are not swapped out, and on Linux and Android they
-  are left out of core dumps. A writable buffer is marked before the
-  program writes plaintext into it; its pages were already zero-filled.
+  are left out of core dumps. On iOS, as on macOS, the pages are locked but
+  not marked out of a core dump: the system provides no call for that (see
+  the table under [Out of swap and core dumps](#out-of-swap-and-core-dumps)).
+  A writable buffer is marked before the program writes plaintext into it;
+  its pages were already zero-filled.
 - `copy()` and `mutableCopy()` of a secret buffer are secret too, and
   writable.
 - It is wiped when its last holder lets it go. A region sealed against
@@ -182,7 +185,8 @@ alive:
 - Across processes on macOS a secret buffer is copied straight into secret
   storage on arrival, and the shared region is wiped through the receiver's
   own view before it is unmapped. Across processes on Linux the receiver
-  locks the sealed region in place.
+  locks the sealed region in place. On iOS the buffer stays in one process
+  and moves with its lock.
 - A `SharedBuffer` stored into a `secret:` variable typed `Object*` is found
   at run time, as `Data` and `String` are.
 

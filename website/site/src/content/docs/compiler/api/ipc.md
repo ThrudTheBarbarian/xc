@@ -24,11 +24,13 @@ side's identity checked from what the kernel says about the other. On
 Windows a worker is its own program
 [over a named pipe](#a-worker-of-its-own-on-windows), each side's identity
 checked from the other's process; installing one so the system starts it
-comes next. On the web (wasm32) a worker can be its own program too, a Web
-Worker started by the page with the first call and reached through the
-page's broker, with each side's identity checked from its origin and its
-script's SHA-256. A program written against this page keeps working when
-it arrives.
+comes next. On iOS a worker is the same code linked into the program: it
+serves in the process, over the same API, through the whole encode, decode
+and dispatch path; the app-extension transport comes later. On the web
+(wasm32) a worker can be its own program too, a Web Worker started by the
+page with the first call and reached through the page's broker, with each
+side's identity checked from its origin and its script's SHA-256. A
+program written against this page keeps working when it arrives.
 
 ## Overview
 
@@ -159,8 +161,9 @@ v.digest(b, block void(String* d, Error* e) { ... });
 - **Only in IPC.** A SharedBuffer travels only in an IPC message: archived
   with [`Coder`](/compiler/api/coder/) on its own, it does not decode.
 
-So far this is in one process and, between processes, on macOS and Linux; the
-other platforms follow with their transports.
+In one process this works on every platform with threads, iOS included;
+between processes it is on macOS, Linux and Windows, and the other platforms
+follow with their transports.
 
 ## Secrets
 
@@ -207,6 +210,9 @@ protocol Vault :version(1.0) :ipc
 - **Only `Data*` and `SharedBuffer*`.** `secret:` on any other type is
   refused where the protocol is compiled. Put a secret number or string in a
   `Data` first.
+- **In one process on every platform.** iOS has only the in-process
+  transport, so a `secret: SharedBuffer*` there moves with its lock as any
+  in-process buffer does.
 
 ## A worker of its own on macOS
 
@@ -616,6 +622,7 @@ static void install(IPCService* a) throws
 static void uninstall(String* name) throws
 ```
 Install a worker, or remove it (macOS, Linux and [the web](#a-worker-on-the-web);
+on iOS there is nothing to install, an iOS program serves in its own process;
 elsewhere they throw `notInstalled`). `IPCService.make(name, executable)`
 takes an absolute path to a signed executable (xcc signs what it links); in
 an app that carries the service's plist, the plist names the worker instead;
@@ -640,10 +647,12 @@ One of `IPCStatus`'s values; `IPCStatus.name(status)` spells it.
 | `needsApproval()` | installed, but the user has turned it off; `openApprovalSettings()` opens the page where they can turn it on again |
 
 On Linux, `running` and `installed` come from systemd's
-[user service](#a-worker-of-its-own-on-linux); on the web, from the worker
-the page's broker started and the record `IPC.install`
-made ([the web](#a-worker-on-the-web)). Elsewhere than macOS, Linux and the
-web only a name served in this process is `running`; everything else is
+[user service](#a-worker-of-its-own-on-linux). On Windows, `running` while a
+worker answers at the pipe; on the web, from the worker the page's broker
+started and the record `IPC.install` made
+([the web](#a-worker-on-the-web)). On iOS, and elsewhere than macOS, Linux,
+Windows and the web, only a name served in this process is `running`;
+everything else is
 `notInstalled`. `openApprovalSettings()` returns false except on macOS.
 
 ### SharedBuffer

@@ -1465,6 +1465,8 @@ class IPC
         IPCError* e = IPCUnix.install(a);
         if (e != (IPCError*)0)
             throw e;
+#elif OS_ios
+        throw IPCError.withC(IPCError.notInstalled(), "IPC.install: an iOS program serves in its own process; there is nothing to install");
 #elif _IPC_WEB
         IPCError* e = IPCWeb.install(a);
         if (e != (IPCError*)0)
@@ -1485,6 +1487,8 @@ class IPC
         IPCError* e = IPCUnix.uninstall(name);
         if (e != (IPCError*)0)
             throw e;
+#elif OS_ios
+        throw IPCError.withC(IPCError.notInstalled(), "IPC.uninstall: an iOS program serves in its own process; there is nothing to install");
 #elif _IPC_WEB
         IPCError* e = IPCWeb.uninstall(name);
         if (e != (IPCError*)0)
