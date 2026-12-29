@@ -53,6 +53,11 @@ globalThis.xccImports = { env: {
   ux_web_alert_show: () => 0, // the rig answers alerts through _xt_req_block instead
   // The clipboard: what was copied, for a test to read (globalThis.uxClip).
   ux_web_clip_set: (p) => { globalThis.uxClip = cstr(p); return 1; },
+  // A copy of several kinds (text and HTML as UTF-8, a picture as PNG): no page, so the text is kept.
+  ux_web_clip_items: (tp, hp, pp, pn) => {
+    if (tp) globalThis.uxClip = cstr(tp);
+    return 1;
+  },
   // The appearance: UX_TEST_DARK=1 for dark (globalThis.uxTestDark, when a test sets it, wins).
   ux_web_dark: () => (globalThis.uxTestDark !== undefined ? globalThis.uxTestDark : process.env.UX_TEST_DARK === '1' ? 1 : 0),
   ux_web_reduced_motion: () => (globalThis.uxTestMotion !== undefined ? globalThis.uxTestMotion : process.env.UX_TEST_MOTION === '1' ? 1 : 0),
