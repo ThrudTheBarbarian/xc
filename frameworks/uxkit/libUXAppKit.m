@@ -134,6 +134,7 @@ static NSPoint ak_tree_point(NSView* content, NSEvent* ev, int handle)
  * option $08, command $10.  The driver stamps them on every event it hands the toolkit, the press
  * and each step of a drag alike. */
 static int g_evMods; /* the modifiers of the event being handled (or of the latest drag step) */
+static int g_akTestPress; /* a press injected by ux_ak_test_input is held while its mouseDown runs */
 static int ak_mods_of(NSEvent* ev)
     {
     NSEventModifierFlags f = ev ? [ev modifierFlags] : [NSEvent modifierFlags];
@@ -4304,7 +4305,13 @@ int ux_ak_test_input(int handle, int kind, int x, int y, int mods, int ch)
     else if (kind == 18)
         [v otherMouseDown:e];
     else
+        {
+        /* no physical button is down: a drag that follows this press waits on the release the test
+         * posts, as one following a person's press does */
+        g_akTestPress = 1;
         [v mouseDown:e];
+        g_akTestPress = 0;
+        }
     return 1;
     }
 /* For tests: a key press offered to the main menu the way AppKit offers one before keyDown:
@@ -8427,7 +8434,8 @@ int ux_ak_drag_next_within(int* x, int* y, int ms)
     /* No button held: take a drag or release already queued (a real click's, or a posted one's), but do
      * not wait for one that will never come -- a press the app made up (a test's or a tour's
      * dispatchMouse) ends here, as Win32's and GTK's do, instead of blocking the run loop. */
-    if ([NSEvent pressedMouseButtons] == 0)
+    int held = [NSEvent pressedMouseButtons] != 0 || g_akTestPress;
+    if (!held)
         until = [NSDate distantPast];
     NSEvent* e = [NSApp nextEventMatchingMask:(NSEventMaskLeftMouseDragged | NSEventMaskLeftMouseUp |
                                                NSEventMaskRightMouseDragged | NSEventMaskRightMouseUp |
@@ -8435,7 +8443,7 @@ int ux_ak_drag_next_within(int* x, int* y, int ms)
                                     untilDate:until
                                        inMode:NSEventTrackingRunLoopMode
                                       dequeue:YES];
-    if (!e && ms > 0 && [NSEvent pressedMouseButtons] != 0)
+    if (!e && ms > 0 && held)
         return 2;
     if (e)
         g_evMods = ak_mods_of(e);
