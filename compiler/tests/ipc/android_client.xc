@@ -35,7 +35,8 @@ u8* bufBytes(SharedBuffer* b)
 i32 main(void)
     {
     Stdio.printf("client: start\n");
-    auto c = AndroidCalc.connect(String.withCString("org.example.ipcworker"), nil);
+    // On Android the name a client connects with is the worker's package.
+    auto c = AndroidCalc.connect(String.withCString("org.compile_xc.ipcworker"), nil);
     auto a = c.addWait((i32)2, (i32)3, (u32)0);
     Stdio.printf("add: %d (%s)\n", a.sum, msg(a.error));
     auto e = c.echoWait(String.withCString("hi"), (u32)0);

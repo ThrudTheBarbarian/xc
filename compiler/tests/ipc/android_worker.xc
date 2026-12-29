@@ -81,7 +81,8 @@ class AndroidCalcImpl <AndroidCalc>
 
 i32 main(void)
     {
-    AndroidCalc.serve(String.withCString("org.example.ipcworker"), new AndroidCalcImpl(), nil);
+    // On Android a client connects with the worker's package as the name.
+    AndroidCalc.serve(String.withCString("org.compile_xc.ipcworker"), new AndroidCalcImpl(), nil);
     while (true)
         Thread.sleepMs((u32)1000);
     return 0;
