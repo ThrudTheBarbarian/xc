@@ -2612,6 +2612,21 @@ class Par
 
     static void dispatchOne(ParChunk* proto, i64 lo, i64 hi)
         {
+#if (OS_windows || (ARCH_x86_64 && LIBC_glibc && !OS_android)) && !PAR_CPU_ONLY
+        // A block over memory only a CUDA device addresses (#774, a tensor
+        // from another library) runs there, as one run. Anywhere else its
+        // first access to that memory stops the program with an error.
+        if (ParDevice.anyExternal() && ParDevice.externalIn(proto, lo, hi) >= (i32)0)
+            {
+            ParDevice.useApi((i32)1);
+            if (ParCuda.run(proto, proto.gpuSource(), lo, hi))
+                {
+                ParDevice.ranAdd(proto, ParCuda.identity());
+                return;
+                }
+            ParDevice.cannotRun(proto, (i32)1);
+            }
+#endif
         // A chain is placed as one unit, by its first block (#862).
         i32 role = ParDevice.chainRole(proto);
         i32 choice = (i32)0;

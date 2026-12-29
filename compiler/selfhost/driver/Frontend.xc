@@ -1636,7 +1636,7 @@ class FeOptions
         // throws, so Python gets a status and a message. Before sema, so the
         // shims are analysed and exported like the program's own.
         if (o.emitPython())
-            injectPythonShims(program);
+            injectPythonShims(program, o);
 
         // #9 conformance downcast: on a backend that carries the conformance
         // itable, the `(P@ ?)obj` cast lowers to a call to a runtime helper that
@@ -4810,6 +4810,9 @@ Preprocessor* buildPP(FeOptions* o)
     // through DLPack (#774).
     if (o.tensorImport() && o.emitPython())
         pp.addAutoImport(String.withCString("Tensor.xc"));
+    // …and Par.xc where they adopt tensors in CUDA memory (ParCuda).
+    if (o.tensorImport() && o.emitPython() && pyCuda(o))
+        pp.addAutoImport(String.withCString("Par.xc"));
     // A secret's wipes call Memory.wipe (#1605): imported once the parse finds
     // one. As the reference.
     if (o.secretImport())
@@ -5218,6 +5221,18 @@ bool pyBindable(Node* d, String** why)
     return true;
 }
 
+// Does the library run par blocks on CUDA, so its module takes tensors in
+// CUDA memory without a copy (#774): x86-64 Windows, or x86-64 Linux on
+// glibc, with GPU kernels.
+bool pyCuda(FeOptions* o)
+{
+    TargetRow* r = o.targetRow();
+    if (r == (TargetRow*)0 || o.parCpuOnly() || !r.cpu().equals(String.withCString("x86_64")))
+        return false;
+    return r.os().equals(String.withCString("windows"))
+        || (r.os().equals(String.withCString("linux")) && r.libc().equals(String.withCString("glibc")));
+}
+
 // Does a bindable definition go through a shim: it throws, or a tensor
 // crosses.
 bool pyShimmed(Node* d)
@@ -5230,6 +5245,17 @@ bool pyShimmed(Node* d)
         if (p.kind() == (u16)nkParam && pyTensor(p.op(), (String**)0, (u32*)0))
             return true;
         }
+    return false;
+}
+
+// Does a bindable definition take or return a tensor?
+bool pyShimTensors(Node* d)
+{
+    if (pyTensor(d.op(), (String**)0, (u32*)0))
+        return true;
+    for (u32 i = (u32)0; i < d.kidCount(); i = i + (u32)1)
+        if (d.kid(i).kind() == (u16)nkParam && pyTensor(d.kid(i).op(), (String**)0, (u32*)0))
+            return true;
     return false;
 }
 
@@ -5256,8 +5282,9 @@ bool pyTakesTensors(Node* program)
 // shim takes over (Tensor.fromDLPack, then a check of T and R), a tensor
 // result leaves as one (Tensor.toDLPack). Each DLManagedTensor not yet taken
 // when one is refused is released, so none leaks.
-void injectPythonShims(Node* program)
+void injectPythonShims(Node* program, FeOptions* o)
 {
+    bool cuda = pyCuda(o);
     String* src = new String();
     for (u32 i = (u32)0; i < program.kidCount(); i = i + (u32)1)
         {
@@ -5281,10 +5308,19 @@ void injectPythonShims(Node* program)
             if (pyTensor(p.op(), &elem, &rank))
                 {
                 params.appendFormat("pointer __a%u, ", k);
-                take.appendFormat("__p%u = (pointer)0;\nTensor* __t%u = Tensor.fromDLPack(__a%u);\n"
-                                  "__t%u.__expect(\"%s\", (u64)%u, \"%s\", \"argument '%s'\");\n",
-                                  k, k, k, k, elem.cString(), rank, elem.cString(),
-                                  p.name() == (String*)0 ? "?" : p.name().cString());
+                String* pnm = p.name() == (String*)0 ? String.withCString("?") : p.name();
+                take.appendFormat("__p%u = (pointer)0;\n", k);
+                // In CUDA memory: adopted by the par runtime, no copy (#774).
+                if (cuda)
+                    take.appendFormat("String* __w%u = (String*)0;\nObject* __o%u = ParCuda.dlpackAdopt(__a%u, &__w%u);\n"
+                                      "if (__w%u != (String*)0) Tensor.__refuse(String.withFormat(\"argument '%s': %%s\", __w%u.cString()));\n"
+                                      "Tensor* __t%u = __o%u != (Object*)0 ? Tensor.fromDLPackOwned(__a%u, ParCuda.dlpackHost(__o%u), __o%u)"
+                                      " : Tensor.fromDLPack(__a%u);\n",
+                                      k, k, k, k, k, pnm.cString(), k, k, k, k, k, k, k);
+                else
+                    take.appendFormat("Tensor* __t%u = Tensor.fromDLPack(__a%u);\n", k, k);
+                take.appendFormat("__t%u.__expect(\"%s\", (u64)%u, \"%s\", \"argument '%s'\");\n",
+                                  k, elem.cString(), rank, elem.cString(), pnm.cString());
                 drop.appendFormat("if (__p%u != (pointer)0) Tensor.dropDLPack(__p%u);\n", k, k);
                 args.appendFormat("__t%u.as<%s, %u>()", k, elem.cString(), rank);
                 }
@@ -5312,10 +5348,17 @@ void injectPythonShims(Node* program)
                 src.appendFormat("pointer __p%u = __a%u;\n", j, j);
             }
         src.appendFormat("try {\n%s", take.cString());
-        if (retTensor)
+        if (retTensor && cuda)
+            src.appendFormat("pointer __m = Tensor.toDLPack(Tensor.of(%s(%s)));\nParCuda.dlpackDevice(__m);\n*__r = __m;\n",
+                             d.name().cString(), args.cString());
+        else if (retTensor)
             src.appendFormat("*__r = Tensor.toDLPack(Tensor.of(%s(%s)));\n", d.name().cString(), args.cString());
         else
             src.appendFormat("%s%s(%s);\n", hasRet ? "*__r = " : "", d.name().cString(), args.cString());
+        // What par has queued on a GPU is finished before Python sees the
+        // tensors again (#774).
+        if (cuda && pyShimTensors(d))
+            src.appendCString("ParDevice.deferDrain();\n");
         src.appendFormat("}\ncatch (e) {\n%s", drop.cString());
         src.appendCString("Error* er = (Error*)(Object*)e;\nString* m = er.message();\nu32 n = (u32)0;\n"
                           "if (m != (String*)0) { u8* b = m.cString(); while (b[n] != (u8)0 && n + (u32)1 < __cap) { __msg[n] = b[n]; n = n + (u32)1; } }\n"
@@ -5332,6 +5375,9 @@ void injectPythonShims(Node* program)
     parser.addTypeName(String.withCString("Error"));
     parser.addTypeName(String.withCString("Object"));
     parser.addTypeName(String.withCString("Tensor"));
+    parser.addTypeName(String.withCString("TensorError"));
+    parser.addTypeName(String.withCString("ParCuda"));
+    parser.addTypeName(String.withCString("ParDevice"));
     Node* synth = parser.parse();
     if (synth == 0)
         return;
@@ -5344,7 +5390,7 @@ void injectPythonShims(Node* program)
 // renamed "used_dltensor", as the protocol says), and one given back (an
 // object with __dlpack__ and __dlpack_device__, so numpy.from_dlpack or
 // torch.from_dlpack take it without a copy).
-void pyTensorHelpers(String* py)
+void pyTensorHelpers(String* py, bool cuda)
 {
     py.appendCString(
         "_capi_get = ctypes.PYFUNCTYPE(ctypes.c_void_p, ctypes.py_object, ctypes.c_char_p)((\"PyCapsule_GetPointer\", ctypes.pythonapi))\n"
@@ -5362,11 +5408,22 @@ void pyTensorHelpers(String* py)
         "_CAPSULE_FREE = ctypes.cast(_capsule_free, ctypes.c_void_p).value\n\n"
         "# Memory the CPU addresses: its own (kDLCPU), pinned host memory\n"
         "# (kDLCUDAHost, kDLROCMHost) and CUDA managed memory (kDLCUDAManaged).\n"
-        "_CPU_MEMORY = (1, 3, 11, 13)\n\n"
+        "_CPU_MEMORY = (1, 3, 11, 13)\n");
+    // Built for CUDA (#774): CUDA memory too (kDLCUDA), which the library's
+    // par runtime adopts without a copy.
+    py.appendCString(cuda ? "_GPU_MEMORY = (2,)\n\n" : "_GPU_MEMORY = ()\n\n");
+    py.appendCString(
         "def _tensor_in(x, what):\n"
         "    if not hasattr(x, \"__dlpack__\"):\n"
         "        raise TypeError(\"%s: a tensor is wanted (an object with __dlpack__, such as a numpy array), not %s\" % (what, type(x).__name__))\n"
         "    dev = x.__dlpack_device__() if hasattr(x, \"__dlpack_device__\") else (1, 0)\n"
+        "    if dev[0] in _GPU_MEMORY:\n"
+        "        # The producer's work is ordered before the library's, which runs\n"
+        "        # on CUDA's legacy default stream (DLPack's stream 1).\n"
+        "        cap = x.__dlpack__(stream=1)\n"
+        "        p = _capi_get(cap, _DLTENSOR)\n"
+        "        _capi_rename(cap, _USED)\n"
+        "        return p\n"
         "    if dev[0] not in _CPU_MEMORY:\n"
         "        raise ValueError(\"%s: a tensor on device type %d, whose memory the CPU cannot address\" % (what, dev[0]))\n"
         "    if dev[0] == 1:\n"
@@ -5393,7 +5450,10 @@ void pyTensorHelpers(String* py)
         "        p, self._p = self._p, None\n"
         "        return _capi_new(p, _DLTENSOR, _CAPSULE_FREE)\n"
         "    def __dlpack_device__(self):\n"
-        "        return (1, 0)\n"
+        "        # As its DLManagedTensor says: the CPU, or a CUDA device.\n"
+        "        if self._p is None:\n"
+        "            return (1, 0)\n"
+        "        return (ctypes.c_int32.from_address(self._p + 8).value, ctypes.c_int32.from_address(self._p + 12).value)\n"
         "    def __del__(self):\n"
         "        if self._p is not None:\n"
         "            _lib.__xcpy_dlpack_drop(self._p)\n"
@@ -5415,7 +5475,7 @@ void writePythonModule(Node* program, FeOptions* o)
     py.appendCString("# Generated: edit the xc source instead.\nimport ctypes, os\n\n");
     py.appendFormat("_lib = ctypes.CDLL(os.path.join(os.path.dirname(os.path.abspath(__file__)), \"%s\"))\n\n", base.cString());
     if (pyTakesTensors(program))
-        pyTensorHelpers(py);
+        pyTensorHelpers(py, pyCuda(o));
     for (u32 i = (u32)0; i < program.kidCount(); i = i + (u32)1)
         {
         Node* d = program.kid(i);

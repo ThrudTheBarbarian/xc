@@ -50,7 +50,7 @@ Every target with tensors (all but xt6502).
 
 **Views** · [as&lt;T, R&gt;](#ast-r) · [of](#of)
 
-**DLPack** · [fromDLPack](#fromdlpack) · [toDLPack](#todlpack) · [dropDLPack](#dropdlpack)
+**DLPack** · [fromDLPack](#fromdlpack) · [fromDLPackOwned](#fromdlpackowned) · [toDLPack](#todlpack) · [dropDLPack](#dropdlpack)
 
 **What it holds** · [name](#name) · [dtype](#dtype) · [elementType](#elementtype) · [rank, shape, stride](#rank-shape-stride) · [count, bits, byteCount](#count-bits-bytecount) · [bytes](#bytes) · [metadata](#metadata)
 
@@ -221,6 +221,20 @@ memory the CPU cannot address, whose element type no `tensor<T, R>`
 has (DLPack's integers, floats, bfloat16 and bool of one lane are taken), whose
 rank is not 1 to 8, which has a negative stride, or which starts part way
 into an element.
+
+[↑ Topics](#topics)
+
+### fromDLPackOwned
+```c
+static Tensor* fromDLPackOwned(pointer managed, pointer host, Object* owner) throws
+```
+`fromDLPack` for memory only a GPU addresses, which `owner` has already taken
+over and stands for at `host`: the tensor views `host` and keeps `owner`,
+whose last release gives the memory back. The par runtime adopts a tensor in
+CUDA memory this way for `xcc --emit-python`'s modules: a `par` block on that
+device works on it in place, and any other access to its elements stops the
+program with a run-time error naming the device. A refused tensor is left to
+`owner`.
 
 [↑ Topics](#topics)
 

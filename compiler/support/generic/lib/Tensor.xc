@@ -1377,6 +1377,20 @@ class Tensor
     // no tensor<T, R> has, a rank outside 1 to 8, or a negative stride.
     static Tensor* fromDLPack(pointer managed) throws
         {
+        return Tensor._fromDLPack(managed, (pointer)0, (Object*)0);
+        }
+
+    // The same over memory only a GPU addresses, which `owner` has taken
+    // over and stands for at `host` (the par runtime's adoption, #774): the
+    // tensor views `host`, and keeps `owner`, whose last release gives the
+    // memory back. A refused tensor is left to `owner`.
+    static Tensor* fromDLPackOwned(pointer managed, pointer host, Object* owner) throws
+        {
+        return Tensor._fromDLPack(managed, host, owner);
+        }
+
+    static Tensor* _fromDLPack(pointer managed, pointer host, Object* owner) throws
+        {
         u8* m = (u8*)managed;
         String* why = (String*)0;
         u8* data = *(u8**)(pointer)m;
@@ -1389,7 +1403,7 @@ class Tensor
         i64* strides = *(i64**)(pointer)(m + 32);
         u64 boff = *(u64*)(pointer)(m + 40);
         u32 c = _tensor_dlpack_dtype(code, bits);
-        if (dev != (i32)1 && dev != (i32)3 && dev != (i32)11 && dev != (i32)13)
+        if (owner == (Object*)0 && dev != (i32)1 && dev != (i32)3 && dev != (i32)11 && dev != (i32)13)
             why = String.withFormat("a DLPack tensor on device type %d, whose memory the CPU cannot address", dev);
         else if (lanes != (u32)1 || c == _TENSOR_NONE)
             why = String.withFormat("a DLPack tensor of element code %u, %u bits, %u lanes, which no tensor<T, R> has", code, bits, lanes);
@@ -1408,7 +1422,8 @@ class Tensor
             }
         if (why != (String*)0)
             {
-            _xc_dlpack_release(managed);
+            if (owner == (Object*)0)
+                _xc_dlpack_release(managed);
             throw new TensorError(why);
             }
         // Row major where DLPack gives no strides.
@@ -1433,10 +1448,22 @@ class Tensor
         t._spell = _tensor_dtype_spell(c);
         t._rank = (u64)ndim;
         t._offset = 0;
+        if (owner != (Object*)0)
+            {
+            t._storage = TensorStorage.borrow((u8*)host, span, (u64)bits, (pointer)owner);
+            return t;
+            }
         _DLPackOwner* o = new _DLPackOwner();
         o.managed = managed;
         t._storage = TensorStorage.borrow(data + boff, span, (u64)bits, (pointer)o);
         return t;
+        }
+
+    // A refusal as a TensorError, for code that cannot throw one itself (a
+    // Python module's shims, #774).
+    static void __refuse(String* message) throws
+        {
+        throw new TensorError(message);
         }
 
     // A DLManagedTensor released without being taken: its own deleter runs.

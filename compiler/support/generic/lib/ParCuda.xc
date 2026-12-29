@@ -157,6 +157,16 @@ cuDevicePrimaryCtxRelease_t* gCu_primaryRelease;
 i32 gParCuHeld[16];                     // the devices whose primary context is retained
 u32 gParCuHeldN;
 
+typedef void _ParDLPackDeleter_t(pointer managed);
+
+// A DLManagedTensor's own deleter, called with it (as Tensor.xc's).
+void parDLPackRelease(pointer managed)
+    {
+    _ParDLPackDeleter_t* d = *(_ParDLPackDeleter_t**)(pointer)((u8*)managed + 56);
+    if (d != (_ParDLPackDeleter_t*)0)
+        d(managed);
+    }
+
 // Each primary context retained, released (the drain at exit).
 void parCuReleaseAll(void)
     {
@@ -444,6 +454,91 @@ class ParCuda
 
     // The GPU, for the hardware key auto's learned choices are kept under, or
     // "" when CUDA has none.
+    // ── DLPack tensors in CUDA memory (#774) ──
+    // The DLManagedTensor at `managed`, if its memory is only this program's
+    // CUDA device's (kDLCUDA), adopted without a copy: the owner of it and of
+    // the host range standing for it (ParDevice.adoptExternal), whose last
+    // release gives both back. Null with *why empty for memory the CPU
+    // addresses; null with the reason in *why, the tensor released, for a
+    // device this runtime does not run blocks on.
+    static Object* dlpackAdopt(pointer managed, String** why)
+        {
+        *why = (String*)0;
+        u8* m = (u8*)managed;
+        i32 type = *(i32*)(pointer)(m + 8);
+        i32 id = *(i32*)(pointer)(m + 12);
+        if (type != (i32)2)
+            return (Object*)0;
+        if (!start())
+            *why = String.withFormat("a tensor on CUDA device %d, and this program has no CUDA device", id);
+        else if (id != _dev)
+            *why = String.withFormat("a tensor on CUDA device %d: par runs a block on CUDA device %d", id, _dev);
+        ParDLPackOwner* o = (ParDLPackOwner*)0;
+        if (*why == (String*)0)
+            {
+            u8* data = *(u8**)(pointer)m;
+            i32 ndim = *(i32*)(pointer)(m + 16);
+            u64 bytesEach = (u64)m[21] / (u64)8;
+            i64* shape = *(i64**)(pointer)(m + 24);
+            i64* strides = *(i64**)(pointer)(m + 32);
+            u64 boff = *(u64*)(pointer)(m + 40);
+            // The elements' span: the last one's offset plus one, row major
+            // where no strides are given.
+            u64 span = 1;
+            u64 st = 1;
+            i32 k = ndim;
+            while (k > (i32)0 && span != (u64)0)
+                {
+                k = k - (i32)1;
+                u64 n = shape[k] < (i64)0 ? (u64)0 : (u64)shape[k];
+                u64 sk = strides != (i64*)0 ? (u64)strides[k] : st;
+                if (n == (u64)0)
+                    span = 0;
+                else
+                    span = span + (n - (u64)1) * sk;
+                st = st * n;
+                }
+            if (bytesEach == (u64)0)
+                bytesEach = 1;
+            pointer host = ParDevice.adoptExternal((u64)data + boff, (i64)(span * bytesEach), id);
+            if (host == (pointer)0)
+                *why = String.withFormat("a tensor on CUDA device %d that par could not take (%lu bytes)", id, span * bytesEach);
+            else
+                {
+                o = new ParDLPackOwner();
+                o.managed = managed;
+                o.host = host;
+                }
+            }
+        if (o == (ParDLPackOwner*)0)
+            {
+            parDLPackRelease(managed);
+            return (Object*)0;
+            }
+        return (Object*)o;
+        }
+
+    // The host range an adopted tensor's owner stands for it with.
+    static pointer dlpackHost(Object* owner)
+        {
+        return ((ParDLPackOwner*)owner).host;
+        }
+
+    // A DLManagedTensor made of a tensor (Tensor.toDLPack) whose elements
+    // are in a device-only range: it names the device memory, on its device,
+    // instead of the range.
+    static void dlpackDevice(pointer managed)
+        {
+        u8* m = (u8*)managed;
+        pointer data = *(pointer*)(pointer)m;
+        i32 ord = ParDevice.externalOrdinal(data);
+        if (ord < (i32)0)
+            return;
+        *(u64*)(pointer)m = ParDevice.externalDevice(data, ord);
+        *(i32*)(pointer)(m + 8) = (i32)2;
+        *(i32*)(pointer)(m + 12) = ord;
+        }
+
     static String* identity(void)
         {
         if (!start() || _identity == (String*)0)
@@ -1747,7 +1842,8 @@ class ParCuda
             {
             pointer h = *(pointer*)(obj + l.bufOff[i]);
             pointer base = h != (pointer)0 ? ParDevice.simdBase(h) : (pointer)0;
-            if (base != (pointer)0 && base != h && ParDevice.resident(base))
+            // A device-only block's view is bound where it lies (#774).
+            if (base != (pointer)0 && base != h && ParDevice.resident(base) && ParDevice.externalOrdinal(base) < (i32)0)
                 ParDevice.fetchResident(base, false);
             }
         // A matrix product (ParGemmGpu): the runtime's tiled kernel, over the
@@ -1835,7 +1931,8 @@ class ParCuda
                 {
                 pointer want = *(pointer*)(obj + l.bufOff[i]);
                 u32 k = nd + i;
-                if (want == (pointer)0 || ParDevice.residentIn(gParCuOwner, k) == want
+                if (want == (pointer)0 || ParDevice.externalOrdinal(want) >= (i32)0
+                    || ParDevice.residentIn(gParCuOwner, k) == want
                     || ParDevice.residentBytes(want) != keepLen[i])
                     continue;
                 bool moved = false;
@@ -1852,6 +1949,11 @@ class ParCuda
                         moved = true;
                         }
                 }
+        // Device-only blocks (#774): bound where they lie on this device,
+        // never sent, kept or copied back.
+        bool extBuf[52];
+        for (u32 i = (u32)0; i < (u32)52; i = i + (u32)1)
+            extBuf[i] = false;
         for (u32 i = (u32)0; i < l.nbuf; i = i + (u32)1)
             {
             // An array written whole is not sent, but a copy of it kept in
@@ -1861,6 +1963,14 @@ class ParCuda
             // length: a run that writes part of an array the slot keeps
             // whole would otherwise replace the only copy of the rest.
             pointer h = *(pointer*)(obj + l.bufOff[i]);
+            u64 ext = i < (u32)52 ? ParDevice.externalDevice(h, _dev) : (u64)0;
+            if (ext != (u64)0)
+                {
+                extBuf[i] = true;
+                dev[nd] = ext;
+                nd = nd + (u32)1;
+                continue;
+                }
             if (l.bufOut[i] != (i64)0 && (ParDevice.residentIn(owner(), nd) != h || ParDevice.residentBytes(h) != keepLen[i]))
                 ParDevice.fetchResident(h, false);
             bool held = ParDevice.residentIn(owner(), nd) == h;
@@ -1969,6 +2079,12 @@ class ParCuda
             u32 at = (u32)2;
             for (u32 i = (u32)0; i < l.nbuf && ok; i = i + (u32)1)
                 {
+                // A device-only block's result is where it lies (#774).
+                if (i < (u32)52 && extBuf[i])
+                    {
+                    at = at + (u32)1;
+                    continue;
+                    }
                 if (l.bufIn[i] == (i64)0)
                     {
                     pointer h = *(pointer*)(obj + l.bufOff[i]);
@@ -2862,6 +2978,20 @@ class ParCudaWorker : ParWorker
 
 // CUDA's slots as a ParResidentOwner (#15): a resident block comes back by
 // DMA from the slot's device memory, and the slot's copy is then current.
+// An adopted DLPack tensor in CUDA memory (#774): its host range goes back,
+// then the producer's deleter runs, when the last view of it goes.
+class ParDLPackOwner
+    {
+    pointer managed;
+    pointer host;
+
+    void dealloc(void)
+        {
+        ParDevice.releaseExternal(host);
+        parDLPackRelease(managed);
+        }
+    }
+
 class ParCudaResident : ParResidentOwner
     {
     bool fetchBack(u32 slot, pointer host, i64 bytes)

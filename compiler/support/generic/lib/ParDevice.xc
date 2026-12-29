@@ -651,6 +651,7 @@ class ParSliceFlush
         return false;
         }
     }
+
 #define PAR_SLICE_AOS 16
 pointer gParSliceAos[PAR_SLICE_AOS];   // the arrays of structs parked for kept fields
 Object* gParSliceFlusher;
@@ -740,6 +741,37 @@ Object* gParDefExit;                   // the drain at exit, once
 // runtime releases the primary contexts it retained (ParCuda.xc).
 typedef void ParAtExit_t(void);
 ParAtExit_t* gParAtExitGpu;
+
+// Device-only blocks (#774): memory only a GPU addresses, taken from another
+// library (a DLPack tensor in CUDA memory) without a copy. A host range
+// stands for each: reserved, parked and never filled, in the registry so a
+// par block binds it like any block, and resident with the device memory as
+// its only copy. A run on that device binds the device memory itself; any
+// host access (an element read, memcpy, a C function) faults into a
+// run-time error that names the device.
+#define PAR_EXT 32
+pointer gParExtHost[PAR_EXT];          // the range's first byte, or null
+i64 gParExtBytes[PAR_EXT];             // its length, whole pages
+u64 gParExtDev[PAR_EXT];               // the device memory it stands for
+i32 gParExtOrd[PAR_EXT];               // the CUDA device
+pointer gParExtMap[PAR_EXT];           // the mapping: one readable page, then the range
+u64 gParExtMapLen[PAR_EXT];
+Object* gParExtOwner;                  // their residency owner (ParExternalOwner)
+#if OS_windows
+pointer VirtualAlloc(pointer addr, u64 size, u32 type, u32 protect);
+i32 VirtualProtect(pointer addr, u64 size, u32 protect, u32* old);
+i32 VirtualFree(pointer addr, u64 size, u32 type);
+#elif ARCH_x86_64 && OS_unix
+pointer mmap(pointer addr, u64 len, i32 prot, i32 flags, i32 fd, i64 off);
+i32 munmap(pointer addr, u64 len);
+i32 mprotect(pointer addr, u64 len, i32 prot);
+#endif
+#if OS_windows || (ARCH_x86_64 && OS_unix)
+void _xtc_simd_register(pointer p, u64 bytes);
+void _xtc_simd_unregister(pointer p);
+i32 write(i32 fd, u8* buf, i32 len);
+void _xt_exit(i32 code);
+#endif
 // WebGPU's matrix kernels (ParWebGpu's ParWebGpuMM, #1363): here, where every
 // target has it, so ParWebGpu.xc defines no global of its own.
 Object* gParWebGpuMM;
@@ -3954,6 +3986,214 @@ class ParDevice
 #endif
         }
 
+    // ── Device-only blocks (#774) ──
+    // A host range standing for `bytes` of CUDA device `ordinal`'s memory at
+    // `dev`: reserved (Linux) or committed no-access (Windows, whose page
+    // protection needs committed pages), never filled, with one readable
+    // page before it, as a heap block has its header there. In the registry
+    // and parked, and resident with an owner that stops the program on any
+    // host access. Its first byte, or null.
+    static pointer adoptExternal(u64 dev, i64 bytes, i32 ordinal)
+        {
+#if OS_windows || (ARCH_x86_64 && LIBC_glibc && !OS_android)
+        if (dev == (u64)0 || bytes <= (i64)0)
+            return (pointer)0;
+        u64 page = (u64)65536;
+        u64 len = ((u64)bytes + page - (u64)1) & ~(page - (u64)1);
+        u32 e = (u32)PAR_EXT;
+        resLock();
+        for (u32 i = (u32)0; i < (u32)PAR_EXT && e == (u32)PAR_EXT; i = i + (u32)1)
+            if (gParExtHost[i] == (pointer)0)
+                e = i;
+        resUnlock();
+        if (e == (u32)PAR_EXT)
+            return (pointer)0;
+#if OS_windows
+        // MEM_RESERVE | MEM_COMMIT, read-only: committed pages that are never
+        // written take no memory.
+        pointer map = VirtualAlloc((pointer)0, len + page, (u32)0x3000, (u32)0x02);
+        if (map == (pointer)0)
+            return (pointer)0;
+        pointer host = (pointer)((u64)map + page);
+        u32 old = (u32)0;
+        VirtualProtect(host, len, (u32)0x01, &old);      // PAGE_NOACCESS
+#else
+        // PROT_READ, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE.
+        pointer map = mmap((pointer)0, len + page, (i32)1, (i32)0x4022, (i32)-1, (i64)0);
+        if (map == (pointer)0 || (i64)(u64)map == (i64)-1)
+            return (pointer)0;
+        pointer host = (pointer)((u64)map + page);
+        mprotect(host, len, (i32)0);
+#endif
+        _xtc_simd_register(host, len);
+        if (_xtc_simd_park(host) == (i32)0)
+            {
+            _xtc_simd_unregister(host);
+#if OS_windows
+            VirtualFree(map, (u64)0, (u32)0x8000);
+#else
+            munmap(map, len + page);
+#endif
+            return (pointer)0;
+            }
+        hookFetch();
+        resLock();
+        u32 r = (u32)PAR_RES;
+        for (u32 i = (u32)0; i < (u32)PAR_RES && r == (u32)PAR_RES; i = i + (u32)1)
+            if (gParResHost[i] == (pointer)0)
+                r = i;
+        if (r == (u32)PAR_RES)
+            {
+            resUnlock();
+            _xtc_simd_unpark(host);
+            _xtc_simd_unregister(host);
+#if OS_windows
+            VirtualFree(map, (u64)0, (u32)0x8000);
+#else
+            munmap(map, len + page);
+#endif
+            return (pointer)0;
+            }
+        if (gParExtOwner == (Object*)0)
+            gParExtOwner = (Object*)new ParExternalOwner();
+        gParResHost[r] = host;
+        gParResOwner[r] = gParExtOwner;
+        gParResSlot[r] = e;
+        gParResBytes[r] = (i64)len;
+        gParResBlock[r] = (u32)PAR_RES_CHAIN;
+        gParResUse[r] = (u64)0;
+        gParResEver = true;
+        gParExtHost[e] = host;
+        gParExtBytes[e] = (i64)len;
+        gParExtDev[e] = dev;
+        gParExtOrd[e] = ordinal;
+        gParExtMap[e] = map;
+        gParExtMapLen[e] = len + page;
+        resUnlock();
+        return host;
+#else
+        return (pointer)0;
+#endif
+        }
+
+    // The range adoptExternal made for `host` goes: out of the residency
+    // table and the registry, and unmapped. The device memory is its
+    // producer's, untouched.
+    static void releaseExternal(pointer host)
+        {
+#if OS_windows || (ARCH_x86_64 && LIBC_glibc && !OS_android)
+        resLock();
+        u32 e = (u32)PAR_EXT;
+        for (u32 i = (u32)0; i < (u32)PAR_EXT; i = i + (u32)1)
+            if (gParExtHost[i] == host)
+                e = i;
+        for (u32 i = (u32)0; e != (u32)PAR_EXT && i < (u32)PAR_RES; i = i + (u32)1)
+            if (gParResHost[i] == host)
+                gParResHost[i] = (pointer)0;
+        if (e == (u32)PAR_EXT)
+            {
+            resUnlock();
+            return;
+            }
+        pointer map = gParExtMap[e];
+        u64 mlen = gParExtMapLen[e];
+        gParExtHost[e] = (pointer)0;
+        resUnlock();
+        _xtc_simd_unpark(host);
+        _xtc_simd_unregister(host);
+#if OS_windows
+        VirtualFree(map, (u64)0, (u32)0x8000);
+#else
+        munmap(map, mlen);
+#endif
+#endif
+        }
+
+    // The device memory standing behind host address h on CUDA device
+    // `ordinal`, or 0 when h is in no device-only range (or in another
+    // device's).
+    static u64 externalDevice(pointer h, i32 ordinal)
+        {
+        u64 a = (u64)h;
+        for (u32 i = (u32)0; i < (u32)PAR_EXT; i = i + (u32)1)
+            {
+            u64 b = (u64)gParExtHost[i];
+            if (b != (u64)0 && a >= b && a < b + (u64)gParExtBytes[i] && gParExtOrd[i] == ordinal)
+                return gParExtDev[i] + (a - b);
+            }
+        return (u64)0;
+        }
+
+    // Whether any device-only range exists: the check a block's dispatch
+    // makes before looking at its arrays.
+    static bool anyExternal(void)
+        {
+        for (u32 i = (u32)0; i < (u32)PAR_EXT; i = i + (u32)1)
+            if (gParExtHost[i] != (pointer)0)
+                return true;
+        return false;
+        }
+
+    // The CUDA device of the first device-only array a run of proto over
+    // [lo, hi) binds, or -1.
+    static i32 externalIn(ParChunk* proto, i64 lo, i64 hi)
+        {
+        u8* src = sectionFor(proto.gpuSource(), "ptx", true, (String*)0);
+        if (src == (u8*)0)
+            return (i32)-1;
+        ParLayout* l = layout(proto, src, lo, hi);
+        if (l == (ParLayout*)0)
+            return (i32)-1;
+        u8* obj = proto.objBytes();
+        for (u32 i = (u32)0; i < l.nbuf; i = i + (u32)1)
+            {
+            i32 o = externalOrdinal(*(pointer*)(obj + l.bufOff[i]));
+            if (o >= (i32)0)
+                return o;
+            }
+        return (i32)-1;
+        }
+
+    // The CUDA device of the device-only range holding h, or -1.
+    static i32 externalOrdinal(pointer h)
+        {
+        u64 a = (u64)h;
+        for (u32 i = (u32)0; i < (u32)PAR_EXT; i = i + (u32)1)
+            {
+            u64 b = (u64)gParExtHost[i];
+            if (b != (u64)0 && a >= b && a < b + (u64)gParExtBytes[i])
+                return gParExtOrd[i];
+            }
+        return (i32)-1;
+        }
+
+    // A host access to a device-only range: the program stops with a
+    // run-time error (status 70) saying which device holds the memory. Said
+    // with write() alone: this runs in the fault handler.
+    static void externalStop(pointer host)
+        {
+#if OS_windows || (ARCH_x86_64 && LIBC_glibc && !OS_android)
+        i32 ord = externalOrdinal(host);
+        u8 d[2];
+        d[0] = (u8)((u8)'0' + (u8)(ord < (i32)0 ? (i32)0 : ord % (i32)10));
+        d[1] = (u8)0;
+        extPut("\n=== xcc: a tensor in GPU memory was read or written on the CPU ===\n  its elements are on CUDA device ");
+        extPut(&d[0]);
+        extPut(", which only a par block running there reaches:\n  pass it in the CPU's memory, or use it only in par blocks that run on that device\n");
+        _xt_exit((i32)70);
+#endif
+        }
+
+    static void extPut(u8* s)
+        {
+#if OS_windows || (ARCH_x86_64 && LIBC_glibc && !OS_android)
+        i32 n = (i32)0;
+        while (s[n] != (u8)0)
+            n = n + (i32)1;
+        write((i32)2, s, n);
+#endif
+        }
+
     // Every resident block a run over l uses comes back (the paths that keep
     // nothing resident: the tiled and multi-device ones).
     static void fetchUsed(u8* obj, ParLayout* l)
@@ -5763,6 +6003,18 @@ class ParDeferExit
         ParDevice.deferDrain();
         if (gParAtExitGpu != (ParAtExit_t*)0)
             gParAtExitGpu();
+        }
+    }
+
+// A device-only block's owner (#774): there is nothing to copy back, so a
+// host access stops the program with a run-time error naming the device.
+class ParExternalOwner : ParResidentOwner
+    {
+    bool fetchBack(u32 slot, pointer host, i64 bytes)
+        {
+        ParDevice.resUnlock();
+        ParDevice.externalStop(host);
+        return false;
         }
     }
 

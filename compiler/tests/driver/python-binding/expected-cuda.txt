@@ -1,0 +1,5 @@
+scale [2.5, 5.0, 7.5, 10.0] freed 1
+same device (2, 0)
+same data is the producer's True freed 0
+same after release, freed 1
+device1: argument 't': a tensor on CUDA device 1: par runs a block on CUDA device 0 freed 1
