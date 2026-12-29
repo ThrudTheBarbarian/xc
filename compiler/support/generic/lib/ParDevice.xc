@@ -736,6 +736,10 @@ u32 gParDefHostN;
 i32 gParDefOn;                         // 0 not read yet, 1 on, 2 off (XC_PAR_DEFER=0), 3 asked for (XC_PAR_DEFER=1)
 i32 gParDefLock;
 Object* gParDefExit;                   // the drain at exit, once
+// A GPU runtime's own work at the process's end, after the drain: the CUDA
+// runtime releases the primary contexts it retained (ParCuda.xc).
+typedef void ParAtExit_t(void);
+ParAtExit_t* gParAtExitGpu;
 // WebGPU's matrix kernels (ParWebGpu's ParWebGpuMM, #1363): here, where every
 // target has it, so ParWebGpu.xc defines no global of its own.
 Object* gParWebGpuMM;
@@ -5757,6 +5761,8 @@ class ParDeferExit
         {
         Par.warmCancel();
         ParDevice.deferDrain();
+        if (gParAtExitGpu != (ParAtExit_t*)0)
+            gParAtExitGpu();
         }
     }
 

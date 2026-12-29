@@ -72,6 +72,8 @@ typedef i32 cuMemHostRegister_t(pointer host, u64 bytes, u32 flags);
 typedef i32 cuMemHostUnregister_t(pointer host);
 typedef i32 cuDeviceGetCount_t(i32* count);
 typedef i32 cuCtxSetCurrent_t(pointer ctx);
+typedef i32 cuDevicePrimaryCtxRetain_t(pointer* ctx, i32 dev);
+typedef i32 cuDevicePrimaryCtxRelease_t(i32 dev);
 typedef i32 cuMemGetInfo_t(u64* free, u64* total);
 typedef i32 cuEventQuery_t(pointer event);
 // The caller's arrays registered as pinned memory, so a tile's copies go
@@ -150,6 +152,43 @@ cuMemAlloc_t* gCu_alloc;
 cuDeviceGetAttribute_t* gCu_attr;
 cuCtxCreate_t* gCu_ctxCreate;
 cuCtxSetCurrent_t* gCu_ctxSetCurrent;
+cuDevicePrimaryCtxRetain_t* gCu_primaryRetain;
+cuDevicePrimaryCtxRelease_t* gCu_primaryRelease;
+i32 gParCuHeld[16];                     // the devices whose primary context is retained
+u32 gParCuHeldN;
+
+// Each primary context retained, released (the drain at exit).
+void parCuReleaseAll(void)
+    {
+    for (u32 i = (u32)0; gCu_primaryRelease != (cuDevicePrimaryCtxRelease_t*)0 && i < gParCuHeldN; i = i + (u32)1)
+        gCu_primaryRelease(gParCuHeld[i]);
+    gParCuHeldN = (u32)0;
+    }
+
+// Device `dev`'s primary context, retained and made current on this thread:
+// the one the CUDA runtime API and the libraries a program shares device
+// memory with use, rather than a context of xc's own. Its flags are left as
+// they are (other code shares it); it is released at the process's end.
+bool parCuPrimary(i32 dev, pointer* ctx)
+    {
+    if (gCu_primaryRetain == (cuDevicePrimaryCtxRetain_t*)0 || gCu_ctxSetCurrent == (cuCtxSetCurrent_t*)0)
+        return false;
+    if (gCu_primaryRetain(ctx, dev) != (i32)0)
+        return false;
+    if (gParCuHeldN < (u32)16)
+        {
+        gParCuHeld[gParCuHeldN] = dev;
+        gParCuHeldN = gParCuHeldN + (u32)1;
+        }
+    if (gCu_ctxSetCurrent(*ctx) != (i32)0)
+        return false;
+    if (gParCuHeldN == (u32)1)
+        {
+        gParAtExitGpu = &parCuReleaseAll;
+        ParDevice.deferHookExit();
+        }
+    return true;
+    }
 cuMemGetInfo_t* gCu_memGetInfo;
 cuDeviceGet_t* gCu_deviceGet;
 cuEventCreate_t* gCu_eventCreate;
@@ -315,6 +354,11 @@ class ParCuda
         _getName = (cuDeviceGetName_t*)parCuSym(lib, "cuDeviceGetName");
         _deviceGetCount = (cuDeviceGetCount_t*)parCuSym(lib, "cuDeviceGetCount");
         _ctxSetCurrent = (cuCtxSetCurrent_t*)parCuSym(lib, "cuCtxSetCurrent");
+        gCu_ctxSetCurrent = _ctxSetCurrent;
+        gCu_primaryRetain = (cuDevicePrimaryCtxRetain_t*)parCuSym(lib, "cuDevicePrimaryCtxRetain");
+        gCu_primaryRelease = (cuDevicePrimaryCtxRelease_t*)parCuSym(lib, "cuDevicePrimaryCtxRelease_v2");
+        if (gCu_primaryRelease == (cuDevicePrimaryCtxRelease_t*)0)
+            gCu_primaryRelease = (cuDevicePrimaryCtxRelease_t*)parCuSym(lib, "cuDevicePrimaryCtxRelease");
         gCu_memGetInfo = (cuMemGetInfo_t*)parCuSym(lib, "cuMemGetInfo_v2");
         _eventQuery = (cuEventQuery_t*)parCuSym(lib, "cuEventQuery");
         gCu_eventElapsed = (cuEventElapsedTime_t*)parCuSym(lib, "cuEventElapsedTime");
@@ -327,7 +371,7 @@ class ParCuda
                  _hostAlloc != (cuMemHostAlloc_t*)0 && _hostFree != (cuMemFreeHost_t*)0 &&
                  _toDeviceAsync != (cuMemcpyHtoDAsync_t*)0 && _toHostAsync != (cuMemcpyDtoHAsync_t*)0 &&
                  _streamWait != (cuStreamWaitEvent_t*)0;
-        if (init == (cuInit_t*)0 || deviceGet == (cuDeviceGet_t*)0 || ctxCreate == (cuCtxCreate_t*)0 ||
+        if (init == (cuInit_t*)0 || deviceGet == (cuDeviceGet_t*)0 || gCu_primaryRetain == (cuDevicePrimaryCtxRetain_t*)0 ||
             _load == (cuModuleLoadDataEx_t*)0 || _getFunction == (cuModuleGetFunction_t*)0 ||
             _alloc == (cuMemAlloc_t*)0 || _free == (cuMemFree_t*)0 || _toDevice == (cuMemcpyHtoD_t*)0 ||
             _toHost == (cuMemcpyDtoH_t*)0 || _launch == (cuLaunchKernel_t*)0 ||
@@ -335,7 +379,7 @@ class ParCuda
             return false;
         i32 dev = (i32)0;
         pointer ctx = (pointer)0;
-        if (init((u32)0) != (i32)0 || deviceGet(&dev, (i32)0) != (i32)0 || ctxCreate(&ctx, (u32)0, dev) != (i32)0)
+        if (init((u32)0) != (i32)0 || deviceGet(&dev, (i32)0) != (i32)0 || !parCuPrimary(dev, &ctx))
             return false;
         _ctx = ctx;
         _dev = dev;
@@ -2213,7 +2257,7 @@ class ParCudaWorker : ParWorker
         _ordinal = ordinal;
         i32 dev = (i32)0;
         pointer ctx = (pointer)0;
-        if (gCu_deviceGet(&dev, ordinal) != (i32)0 || gCu_ctxCreate(&ctx, (u32)0, dev) != (i32)0)
+        if (gCu_deviceGet(&dev, ordinal) != (i32)0 || !parCuPrimary(dev, &ctx))
             return false;
         _ctx = ctx;
         _identity = String.withCString("cuda:");
