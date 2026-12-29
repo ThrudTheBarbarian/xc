@@ -165,8 +165,8 @@ else
     echo "SKIP  android: no device or emulator up — built nothing, ran nothing"
 fi
 
-# win64: each library binds its uses of the shared state to the first copy
-# the program lists, in its entry point (#1696). Run under Wine, and on a
+# win64: each library binds its uses of the shared state, in its entry
+# point, to the copy the program imports (#1696). Run under Wine, and on a
 # Windows host over ssh when XTC_WIN64_HOST names one.
 before=$fail
 run_wine() { ( cd "$1" && WINEDLLOVERRIDES="winedbg.exe=d" WINEDEBUG=-all wine ./prog.exe 2>/dev/null | tr -d '\r' ); }
