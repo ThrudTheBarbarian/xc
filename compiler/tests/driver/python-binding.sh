@@ -4,12 +4,14 @@
 # tests/driver/python-binding/pylib.xc has integers, floats, bool, strings
 # in and out, a function that throws (raised as RuntimeError with its
 # message) and one taking an object, which is left out with a message;
-# check.py imports the module and calls each. Skipped without python3.
+# check.py imports the module and calls each. Skipped without python3 and
+# its ctypes module.
 #
 #   bash tests/driver/python-binding.sh
 set -u
 cd "$(dirname "$0")/../.." || exit 1
-command -v python3 > /dev/null || { echo "python-binding: skipped (no python3)"; exit 0; }
+python3 -c "import ctypes" > /dev/null 2>&1 \
+    || { echo "python-binding: SKIP (no python3 with ctypes)"; exit 0; }
 PLAT=$( [ "$(uname -s)" = Darwin ] && echo osx || echo linux )
 EXT=$( [ "$PLAT" = osx ] && echo dylib || echo so )
 XC=${XC:-bin/$PLAT/xcc-xc}
