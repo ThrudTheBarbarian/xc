@@ -53,7 +53,7 @@ i32 rmdir(u8* path);
 i32 getpid(void);
 pointer popen(u8* cmd, u8* mode);
 i32 pclose(pointer f);
-u64 fread(u8* p, u64 size, u64 n, pointer f);
+u32 fread(pointer p, u32 size, u32 n, pointer f);
 // launchctl with its error stream sent away (IPCXPC._launchctl).
 i32 posix_spawn_file_actions_init(pointer* fa);
 i32 posix_spawn_file_actions_addopen(pointer* fa, i32 fd, u8* path, i32 flags, u16 mode);
@@ -1287,11 +1287,11 @@ class IPCXPC
             return (String*)0;
         String* s = new String();
         u8[1024] buf;
-        u64 n = fread(&buf[0], (u64)1, (u64)1024, f);
-        while (n > (u64)0)
+        u32 n = fread((pointer)&buf[0], (u32)1, (u32)1024, f);
+        while (n > (u32)0)
             {
-            s.append(String.withBytes(&buf[0], (u32)n));
-            n = fread(&buf[0], (u64)1, (u64)1024, f);
+            s.append(String.withBytes(&buf[0], n));
+            n = fread((pointer)&buf[0], (u32)1, (u32)1024, f);
             }
         i32 rc = pclose(f);
         *status = (rc >> (i32)8) & (i32)$FF;
