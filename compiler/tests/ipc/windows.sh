@@ -129,7 +129,9 @@ if command -v wine > /dev/null 2>&1; then
     {
         startw
         c W1 calls "$name"; c W2 caller "$name"
-        h=$(shasum -a 256 worker.exe | cut -d' ' -f1); echo "=== HASH"; echo "$h"
+        if command -v sha256sum > /dev/null 2>&1; then h=$(sha256sum worker.exe | cut -d' ' -f1)
+        else h=$(shasum -a 256 worker.exe | cut -d' ' -f1); fi
+        echo "=== HASH"; echo "$h"
         c W3 hash "$name" "$h"; c W3b hash "$name" 1111111111111111111111111111111111111111111111111111111111111111
         img=$(winepath -w "$work/worker.exe" 2>/dev/null | tr -d '\r')
         echo "=== IMAGE"; echo "$img"
