@@ -59,6 +59,7 @@ class LlvmReader
     Map* _defined;          // "@name" -> 1 for a function defined in this file
     u32 _strN;
     u32 _ptrBytes;   // a pointer's size and alignment, from the IR's target datalayout (8 unless it says p:32)
+    bool _bigEndian; // the IR's target datalayout says E: an odd-width integer's pieces go high bytes first
     String* _path;          // the C file, for source lines (0: none)
     u32 _fileId;
     Map* _locs;             // "!N" -> Number@ line << 32 | column, from the DILocations
@@ -365,6 +366,7 @@ class LlvmReader
         // (wasm32, #1092): a struct of pointers is laid out as clang laid it
         // out, so a field xcc reads is where clang's half wrote it.
         _ptrBytes = (u32)8;
+        _bigEndian = false;
         for (u32 i = (u32)0; i < lines.count() && i < (u32)64; i = i + (u32)1)
             {
             String* l = (String*)lines.get(i);
@@ -376,6 +378,8 @@ class LlvmReader
                 String* pc = (String*)parts.get(k);
                 if (pc.hasPrefix(String.withCString("p:32")) || pc.hasPrefix(String.withCString("p0:32")))
                     _ptrBytes = (u32)4;
+                if (pc.equals(String.withCString("E")) || pc.equals(String.withCString("E\"")))
+                    _bigEndian = true;
                 }
             break;
             }
@@ -1831,6 +1835,94 @@ class LlvmReader
             return;
             }
         fail("a cast not read");
+        }
+
+    static bool isPow2(i64 n) { return n > (i64)0 && (n & (n - (i64)1)) == (i64)0; }
+
+    // An odd-width integer's store size, LLVM's: (n + 7) / 8 bytes, which
+    // for i17-i24 and i33-i56 is not a size one load or store has. Such a
+    // value goes in pieces of 4, 2 and 1 bytes, the low bytes at the lowest
+    // address (the highest on a big-endian target), so nothing past its
+    // last byte is read or written.
+    static String* pieceIr(u32 p)
+        {
+        if (p == (u32)4) return String.withCString("I32");
+        if (p == (u32)2) return String.withCString("I16");
+        return String.withCString("I8");
+        }
+    static u32 pieceAt(u32 left)
+        {
+        if (left >= (u32)4) return (u32)4;
+        if (left >= (u32)2) return (u32)2;
+        return (u32)1;
+        }
+    // The address of piece [j, j + p) of a size-byte value at addr.
+    IRValue* pieceAddr(IRValue* addr, u32 size, u32 j, u32 p)
+        {
+        u32 off = _bigEndian ? size - j - p : j;
+        IRValue* b = asPtrTo(addr, String.withCString("I8"));
+        if (off != (u32)0)
+            {
+            IRValue* ix = emit(String.withCString("Const"), String.withCString("I64"),
+                               IROperand.immI((i64)off, String.withCString("I64")), (IROperand*)0, (IROperand*)0);
+            b = emit(String.withCString("ElementAddr"), ptrTo(String.withCString("I8")), IROperand.useVal(b),
+                     IROperand.useVal(ix), (IROperand*)0);
+            }
+        return asPtrTo(b, pieceIr(p));
+        }
+    void storePieces(IRValue* addr, IRValue* v, String* wide, u32 size, bool vol)
+        {
+        u32 j = (u32)0;
+        while (j < size)
+            {
+            u32 p = LlvmReader.pieceAt(size - j);
+            String* pt = LlvmReader.pieceIr(p);
+            IRValue* x = v;
+            if (j != (u32)0)
+                x = emit(String.withCString("LShr"), wide, IROperand.useVal(v),
+                         IROperand.immI((i64)(j * (u32)8), wide), (IROperand*)0);
+            x = emit(String.withCString("Trunc"), pt, IROperand.useVal(x), (IROperand*)0, (IROperand*)0);
+            IRInsn* st = IRInsn.with(String.withCString(vol ? "StoreVolatile" : "Store"));
+            IRValue* mo = new IRValue(String.withCString("Mem"));
+            st.add(IROperand.useVal(pieceAddr(addr, size, j, p)));
+            st.add(IROperand.useVal(x));
+            st.add(IROperand.useVal(_mem));
+            st.setMemRes(mo);
+            _blk.add(st);
+            _mem = mo;
+            j = j + p;
+            }
+        }
+    IRValue* loadPieces(IRValue* addr, String* wide, u32 size, bool vol)
+        {
+        IRValue* acc = (IRValue*)0;
+        u32 j = (u32)0;
+        while (j < size)
+            {
+            u32 p = LlvmReader.pieceAt(size - j);
+            String* pt = LlvmReader.pieceIr(p);
+            IRInsn* ld = IRInsn.with(String.withCString(vol ? "LoadVolatile" : "Load"));
+            IRValue* r = new IRValue(pt);
+            r.setTy(pt);
+            IRValue* mo = new IRValue(String.withCString("Mem"));
+            ld.setRes(r);
+            ld.setMemRes(mo);
+            ld.add(IROperand.useVal(pieceAddr(addr, size, j, p)));
+            ld.add(IROperand.useVal(_mem));
+            _blk.add(ld);
+            _mem = mo;
+            // I8 and I16 are signed: the piece is masked to its own bytes
+            // after it is widened, so its sign never reaches the next.
+            IRValue* x = emit(String.withCString("ZExt"), wide, IROperand.useVal(r), (IROperand*)0, (IROperand*)0);
+            x = narrowMask(x, wide, (i64)(p * (u32)8));
+            if (j != (u32)0)
+                x = emit(String.withCString("Shl"), wide, IROperand.useVal(x),
+                         IROperand.immI((i64)(j * (u32)8), wide), (IROperand*)0);
+            acc = acc == (IRValue*)0 ? x
+                : emit(String.withCString("Or"), wide, IROperand.useVal(acc), IROperand.useVal(x), (IROperand*)0);
+            j = j + p;
+            }
+        return acc;
         }
 
     // v with only its low n bits kept.
@@ -3803,6 +3895,13 @@ class LlvmReader
                 fail("a load not read");
                 return;
                 }
+            if (nb != (i64)0 && !LlvmReader.isPow2((nb + (i64)7) / (i64)8))
+                {
+                IRValue* whole = loadPieces(addr, t, (u32)((nb + (i64)7) / (i64)8), vol);
+                define(res, String.withCString("And"), t, IROperand.useVal(whole),
+                       IROperand.immI(((i64)1 << nb) - (i64)1, t), (IROperand*)0, (String*)0);
+                return;
+                }
             if (nb != (i64)0)
                 {
                 addr = asPtrTo(addr, t);
@@ -3883,6 +3982,11 @@ class LlvmReader
             if (v == (IRValue*)0 || addr == (IRValue*)0)
                 {
                 fail("a store not read");
+                return;
+                }
+            if (nb != (i64)0 && !LlvmReader.isPow2((nb + (i64)7) / (i64)8))
+                {
+                storePieces(addr, v, vir, (u32)((nb + (i64)7) / (i64)8), vol);
                 return;
                 }
             addr = asPtrTo(addr, v.ty());
