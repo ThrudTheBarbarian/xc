@@ -17,12 +17,18 @@ fail=0
 for XC in $XCS; do
     [ -x "$XC" ] || continue
     C=$(basename "$XC")
-    if ! "$XC" -q -O2 -H . -o "$W/sums" tests/driver/par-fixed-order/sums.xc > "$W/build" 2>&1; then
+    if ! perl -e 'alarm 600; exec @ARGV' "$XC" -q -O2 -H . -o "$W/sums" tests/driver/par-fixed-order/sums.xc > "$W/build" 2>&1; then
         echo "FAIL par-fixed-order: $C does not build sums.xc"; cat "$W/build"; fail=1; continue
     fi
     first=""
     for t in 1 3 7 16; do
-        XC_PAR=cpu XC_PAR_THREADS=$t "$W/sums" > "$W/out.$t" 2>&1
+        # Bounded: a loop that never ends fails the test instead of running on
+        # (perl's alarm: the Macs have no timeout).
+        XC_PAR=cpu XC_PAR_THREADS=$t perl -e 'alarm 120; exec @ARGV' "$W/sums" > "$W/out.$t" 2>&1
+        rc=$?
+        if [ $rc != 0 ]; then
+            echo "FAIL par-fixed-order: $C at $t threads: exit $rc$( [ $rc = 142 ] && echo ', still running after 120 s')"; fail=1; continue
+        fi
         grep -q "the same$" "$W/out.$t" || { echo "FAIL par-fixed-order: $C at $t threads: not the documented order"; cat "$W/out.$t"; fail=1; }
         if [ -z "$first" ]; then first=$t
         elif ! cmp -s "$W/out.$first" "$W/out.$t"; then
