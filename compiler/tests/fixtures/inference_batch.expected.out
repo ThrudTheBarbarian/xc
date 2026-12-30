@@ -1,0 +1,13 @@
+linear 5x130 by 33, speed 0: 0 differ
+linear 5x130 by 33, speed 1: 0 differ
+linear 3x70 by 17, speed 1: 0 differ
+rows of 7 by 45: rmsNorm 0, l2Norm 0, rmsNormGated 0, softmax 0, silu 0, swiglu 0, sigmoid 0 differ
+rows of 1 by 45: rmsNorm 0, l2Norm 0, rmsNormGated 0, softmax 0, silu 0, swiglu 0, sigmoid 0 differ
+logSoftmax and logProb 7x61: 0 differ
+attention causal block 4 heads, 2 kv heads, 6 positions, d 8: 0 differ
+attention block after 4 cached positions: 0 differ
+attention batch 3 x 4 heads, 2 kv heads, 5 positions, d 8, causal: 0 differ
+attention batch without a mask: 0 differ
+causalConv batch 3 x 5 positions, 7 channels, width 4: 0 differ
+deltaRule sequence 2 key heads, 6 value heads, 8x5, 4 positions: 0 differ
+deltaRule batch 3 x 4 positions, 2 key heads, 4 value heads, 6x5: 0 differ

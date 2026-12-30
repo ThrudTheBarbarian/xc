@@ -1,12 +1,15 @@
 ---
 title: Qwen35
-description: "A decoder for the Qwen3.5 text architecture (gated DeltaNet and gated attention layers): a Hugging Face checkpoint loaded from its safetensors shards, one token at a time, in f32 on mapped bf16 weights."
+description: "A decoder for the Qwen3.5 text architecture (gated DeltaNet and gated attention layers): a Hugging Face checkpoint loaded from its safetensors shards, one token or a whole prompt at a time, and batched conditional log-probabilities, in f32 on mapped bf16 weights."
 ---
 
 `Qwen35` runs checkpoints of the Qwen3.5 architecture (`model_type`
-`qwen3_5`: Qwen3.5 and its successors with the same layout) one token at a
-time. It is built from the [`Inference`](/compiler/api/inference/)
-operations and reads the checkpoint with [`Tensor`](/compiler/api/tensor/).
+`qwen3_5`: Qwen3.5 and its successors with the same layout): a token at a
+time (`step`) or a whole prompt as a matrix (`prefill`), and the
+log-probability of a continuation after each of many prompts in one batched
+pass (`logProbs`). It is built from the
+[`Inference`](/compiler/api/inference/) operations and reads the checkpoint
+with [`Tensor`](/compiler/api/tensor/).
 
 ```c
 #import "Qwen35.xc"        // not in the Foundation umbrella: import it by name
@@ -34,6 +37,26 @@ for (u64 t = 0; t < 20; t++)
 [`Sampler`](/compiler/api/inference/#sampler) draws from the logits instead of
 taking the argmax.
 
+A prompt in one pass, then greedy decoding:
+
+```c
+tensor<f32, 1> logits = m.prefill(prompt)[n - 1, ..];
+for (u64 t = 0; t < 20; t++)
+    {
+    u64 next = Inference.argmax(logits);
+    logits = m.step(next);
+    }
+```
+
+and the conditional log-probability of a continuation after a prompt, or of
+one after each of several prompts at once:
+
+```c
+f32 lp = m.logProb(ids, promptLength);       // ids = prompt + continuation
+// four right-padded prompts in one pass; results in lp4[0..4)
+tensor<f32, 1> lp4 = m.logProbs(idsBatch, lengths, promptLengths);
+```
+
 :::note[Availability]
 Every target with tensors (all but xt6502). A checkpoint is mapped on macOS,
 Linux, Android and Windows; elsewhere each tensor is read into memory, and
@@ -44,7 +67,9 @@ files are limited to 2 GB.
 
 **Loading** · [load](#load) · [What it reads](#what-it-reads)
 
-**Decoding** · [step](#step) · [reset](#reset) · [position](#position) · [The forward pass](#the-forward-pass)
+**Decoding** · [step](#step) · [prefill](#prefill) · [reset](#reset) · [position](#position) · [The forward pass](#the-forward-pass)
+
+**Log-probabilities** · [logProbs](#logprobs) · [logProb](#logprob)
 
 **Cost** · [Cost](#cost)
 
@@ -133,6 +158,20 @@ logits [vocab] for the position after it. A prompt goes in one `step` per
 token. Past `capacity` positions an attention layer's cache stops the program
 with a report.
 
+### prefill
+```c
+tensor<f32, 2> prefill(tensor<i32, 1> ids)
+```
+Runs the tokens of `ids` at the next positions in one pass: the prompt as a
+matrix of tokens through every layer, the cached keys and values and the
+convolution and recurrent states carried on as `step` leaves them, and
+`position` advanced by `ids`' length. Returns the logits [n, vocab], row i
+for the token after `ids[i]`; row n − 1 is what `step(ids[n - 1])` returns.
+Every row is bit for bit the logits `step` gives for that token one at a
+time under the accuracy goal on the CPU. An empty `ids` returns an empty
+tensor and changes nothing; past `capacity` positions an attention layer's
+cache stops the program with a report.
+
 ### reset
 ```c
 void reset(void)
@@ -177,6 +216,42 @@ The mixer is the layer's kind in `layer_types`:
   [deltaRule](/compiler/api/inference/#deltarule) updates each value head's
   state, then [rmsNormGated](/compiler/api/inference/#rmsnormgated) with
   `in_proj_z` x as the gate, then `out_proj`.
+
+## Log-probabilities
+
+### logProbs
+```c
+tensor<f32, 1> logProbs(tensor<i32, 2> ids, tensor<i32, 1> lengths, tensor<i32, 1> promptLengths)
+```
+The conditional log-probability of a continuation after each of a batch of
+prompts, in one batched pass. `ids` is [batch, width]: row b holds
+`lengths[b]` tokens in its first `lengths[b]` entries, the rest ignored
+(they may be any value); `promptLengths[b]` of them are the prompt (0 when
+the row is empty, otherwise at least 1 and at most `lengths[b]`). The result
+[b] is the sum, from `+0.0` in token order, of the log-probability of each
+continuation token `ids[b, j]` for j from `promptLengths[b]` to
+`lengths[b] − 1` given `ids[b, 0..j-1]`: [Inference.logProb](/compiler/api/inference/#logsoftmax-logprob)
+on the row's logits at position j − 1 against the continuation id. A row
+with no continuation tokens gives `+0.0`.
+
+The pass starts every row at position 0 with state of its own (one layer's
+keys and values, convolution state and recurrent state at a time, freed
+after the layer), and leaves the model's `position` and the caches `step`
+and `prefill` use untouched. The output head runs only on the positions
+whose logits are needed. Each row's result is bit for bit the one
+`step` and [Inference.logProb](/compiler/api/inference/#logsoftmax-logprob)
+give for that sequence alone under the accuracy goal on the CPU. Lengths are
+limited by the ids' width, not by `capacity`; out-of-range lengths and prompt
+lengths stop the program with a report.
+
+### logProb
+```c
+f32 logProb(tensor<i32, 1> ids, u64 promptLength)
+```
+The same for one sequence: `ids` holds `promptLength` prompt tokens and then
+the continuation, and the result is the sum of the continuation tokens'
+log-probabilities as `logProbs` computes it with one row. As `logProbs`, it
+leaves the model's position and caches untouched.
 
 ## Cost
 

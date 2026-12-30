@@ -1,3 +1,8 @@
 loaded: 3 layers, hidden 96, vocabulary 61, rotary 8 of 16
 12 positions: 0 logits differ, 0 greedy ids differ
 after reset: 0 logits differ, position 12
+prefill 8 positions: 0 logits differ, position 8
+prefill after a step: 0 logits differ, position 8
+prefill 0 positions: rows 0, vocabulary 61, position 0
+logProb prompt 3: 0 differ, prompt 5: 0 differ
+logProbs batch of 5: 0 differ; single call: 0 differ; state: 0 differ
