@@ -106,5 +106,10 @@ for c in "$REF" "$XC"; do
     atfmt "$c" "$W/wrapper.xc" on
     atfmt "$c" "$W/use.xc" on
 done
+# The class-name table is a hash table, so a lookup's time per call does not
+# grow with the class count (#2148). Runs on the host's own target.
+if [ "$PLAT" = osx ] || [ -x bin/linux/xcc-xc ]; then
+    bash tests/driver/class-lookup-scale.sh || fail=1
+fi
 [ $fail = 0 ] && echo "runtime-switches: ok"
 exit $fail

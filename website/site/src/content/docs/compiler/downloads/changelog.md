@@ -22,6 +22,12 @@ Everything since 1.1.
 
 ### Changed
 
+- **`Object.newInstanceOfClass(name)` finds a class through a hash table**
+  (#2148) instead of comparing the name with every class on each call, so the
+  time per call does not grow with the number of classes. Each module's table
+  is built by the compiler and carried in the module's own image; classes from
+  libraries and plugins are found in theirs, with the same results as before,
+  including for an unknown name.
 - **A `Math` function called twice with the same arguments is computed
   once** (#2117), when optimising: `Math.exp(-x)` written twice, or repeated
   by inlining, is one call, in a block or in a branch of the one that made

@@ -173,9 +173,14 @@ imports, and every module those import, in import order. A class in a `-c`
 object or an `--emit-lib` library is found when the program `#import`s that
 module. A library cannot find a class that only its client defines.
 
+Each module looks its own classes up in a hash table built by the compiler
+from their names, so a lookup takes the same time however many classes a
+module has. A library or plugin carries its table in its own image, so every
+class it was built with is in the table that loads with it.
+
 A program that uses neither method and imports no module pays a few dozen
 bytes at most. A library, a `-c` object, or a program that imports one carries
-a small table: one name function per class, and one function that makes each
-class by name.
+a small table: one name function per class, and a hash table of the names with
+a function that makes each class.
 
 [↑ Topics](#topics)

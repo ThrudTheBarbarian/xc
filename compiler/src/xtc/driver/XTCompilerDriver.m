@@ -1826,8 +1826,11 @@ static NSString* libraryAbiId(NSString* output)
 |*   String* _xtc_cname_<C>(void)          one per class; its address goes in
 |*                                         C's itable (XTIRLowering), where
 |*                                         className() finds it
-|*   Object* _xtc_cnew_<hash>(String* n)   `new C()` for the class named n,
-|*                                         then each imported module's table
+|*   Object* _xtc_cnew_<hash>(String* n)   name n looked up in the module's
+|*                                         class hash table (names, buckets, a
+|*                                         callback per class that runs `new
+|*                                         C()`); then each imported module's
+|*                                         table
 |*   Object* _xtc_class_new(String* n)     the root, in the module that holds
 |*                                         main (or the library): calls the
 |*                                         table, or returns null without one
@@ -1840,8 +1843,9 @@ static NSString* libraryAbiId(NSString* output)
 |* first pass is built without the table and the front end starts again with
 |* `named` set when sema finds one. Otherwise only the root is emitted,
 |* returning null, and dead-function elimination removes it. The table's name
-|* is a hash of its body, so two objects that emit the same table merge
-|* harmlessly at link and two different ones cannot collide.
+|* is a hash of its class names and imported tables, so two objects that emit
+|* the same table merge harmlessly at link and two different ones cannot
+|* collide.
 |*
 |* *switchable is set when a call would change what is emitted: the program
 |* has the library Object, and nothing else has switched the table on.
@@ -1914,15 +1918,72 @@ static NSString* libraryAbiId(NSString* output)
         if (!m68k)
             for (NSString* n in names)
                 [src appendFormat:@"String* _xtc_cname_%@(void)\n{\nreturn String.withCString(\"%@\");\n}\n", n, n];
-        NSMutableString* body = [NSMutableString stringWithString:@"{\n"];
-        for (NSString* n in names)
-            [body appendFormat:@"if (_xtc_class_is(name, \"%@\")) return (Object*)new %@();\n", n, n];
         NSMutableArray<NSString*>* imported = [NSMutableArray array];
         for (NSString* json in ifaceJsons)
             {
             NSString* t = [XTInterfaceImporter classTableFromJSON:json];
             if (t.length && ![imported containsObject:t])
                 [imported addObject:t];
+            }
+        // The name is a hash of the classes and imported tables, which fixes
+        // the generated code, so equal tables merge at link and different
+        // ones cannot collide.
+        NSMutableString* key = [NSMutableString string];
+        for (NSString* n in names)
+            [key appendFormat:@"C %@\n", n];
+        for (NSString* t in imported)
+            [key appendFormat:@"I %@\n", t];
+        uint32_t h = 2166136261u;
+        for (const char* p = key.UTF8String; *p; p++)
+            {
+            h ^= (uint8_t)*p;
+            h *= 16777619u;
+            }
+        table = [NSString stringWithFormat:@"_xtc_cnew_%u", h];
+        NSUInteger n = names.count;
+        NSUInteger size = 0;
+        if (n)
+            {
+            size = 8;
+            while (size < n * 2)
+                size = size * 2;
+            NSMutableString* nl = [NSMutableString string];
+            for (NSUInteger i = 0; i < n; i++)
+                [nl appendFormat:@"%@\"%@\"", i ? @", " : @"", names[i]];
+            [src appendFormat:@"static u8* _xtc_cn_%u[%lu] = { %@ };\n", h, (unsigned long)n, nl];
+            NSMutableArray<NSNumber*>* buckets = [NSMutableArray array];
+            for (NSUInteger i = 0; i < size; i++)
+                [buckets addObject:@0];
+            for (NSUInteger i = 0; i < n; i++)
+                {
+                const char* p = names[i].UTF8String;
+                uint32_t nh = 2166136261u;
+                for (; *p; p++)
+                    {
+                    nh ^= (uint8_t)*p;
+                    nh *= 16777619u;
+                    }
+                NSUInteger b = nh & (size - 1);
+                while (buckets[b].unsignedIntegerValue != 0)
+                    b = (b + 1) & (size - 1);
+                buckets[b] = @(i + 1);
+                }
+            NSMutableString* bl = [NSMutableString string];
+            for (NSUInteger i = 0; i < size; i++)
+                [bl appendFormat:@"%@%lu", i ? @", " : @"", (unsigned long)buckets[i].unsignedIntegerValue];
+            [src appendFormat:@"static u32 _xtc_cb_%u[%lu] = { %@ };\n", h, (unsigned long)size, bl];
+            for (NSString* cn in names)
+                [src appendFormat:@"static Object* _xtc_cf_%@(void)\n{\nreturn (Object*)new %@();\n}\n", cn, cn];
+            NSMutableString* fl = [NSMutableString string];
+            for (NSUInteger i = 0; i < n; i++)
+                [fl appendFormat:@"%@&_xtc_cf_%@", i ? @", " : @"", names[i]];
+            [src appendFormat:@"static callback _xtc_cm_%u[%lu] Object*(void) = { %@ };\n", h, (unsigned long)n, fl];
+            }
+        NSMutableString* body = [NSMutableString stringWithString:@"{\n"];
+        if (n)
+            {
+            [body appendFormat:@"i32 k = _xtc_class_find(name, _xtc_cn_%u, _xtc_cb_%u, (u32)%lu);\n", h, h, (unsigned long)(size - 1)];
+            [body appendFormat:@"if (k >= (i32)0)\n    {\n    callback f Object*(void) = _xtc_cm_%u[k];\n    if (f)\n        return f();\n    }\n", h];
             }
         if (imported.count)
             {
@@ -1937,13 +1998,6 @@ static NSString* libraryAbiId(NSString* output)
                 }
             }
         [body appendString:@"return (Object*)0;\n}\n"];
-        uint32_t h = 2166136261u;
-        for (const char* p = body.UTF8String; *p; p++)
-            {
-            h ^= (uint8_t)*p;
-            h *= 16777619u;
-            }
-        table = [NSString stringWithFormat:@"_xtc_cnew_%u", h];
         for (NSString* t in imported)
             [src appendFormat:@"Object* %@(String* name);\n", t];
         [src appendFormat:@"Object* %@(String* name)\n%@", table, body];

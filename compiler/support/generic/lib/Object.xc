@@ -71,9 +71,10 @@
 //     targets that link several modules its address sits in C's conformance
 //     itable under the id _XTC_CLASSNAME_ID, so className() reads it from the
 //     receiver's own vtable, whichever module built the class.
-//   * `Object* _xtc_cnew_<hash>(String* name)`, which runs `new C()` for the
-//     class with that name, then asks each imported module's own function.
-//     A library or `-c` object names its function in its interface.
+//   * `Object* _xtc_cnew_<hash>(String* name)`, which looks `name` up in a
+//     hash table of the module's own classes (names, buckets, and a callback
+//     per class that runs `new C()`), then asks each imported module's own
+//     function. A library or `-c` object names its function in its interface.
 //   * `Object* _xtc_class_new(String* name)`, defined by the module that holds
 //     `main` (or by the library), which calls that module's function. Where
 //     nothing needs the table it returns null.
@@ -99,8 +100,8 @@ void _xtc_set_class_root(callback f Object*(String* name))
     }
 #endif
 
-// Does the String `name` spell the C string `lit`? Used by the generated
-// `_xtc_cnew_<hash>` functions.
+// Does the String `name` spell the C string `lit`? Older generated class
+// tables call it; kept so objects built by an earlier compiler still link.
 bool _xtc_class_is(String* name, u8* lit)
     {
     u8* a = name.cString();
@@ -108,6 +109,36 @@ bool _xtc_class_is(String* name, u8* lit)
     while (a[i] != (u8)0 && a[i] == lit[i])
         i = i + (i32)1;
     return a[i] == lit[i];
+    }
+
+// The index of `name` in a generated module's class hash table: `names` the
+// class names in index order, `buckets` the open-addressed slots (0 empty,
+// else index + 1) of the power-of-two size one more than `mask`. -1 when the
+// name is not one of the module's own classes. The hash is FNV-1a over the
+// name's bytes, as the compilers compute it to place the buckets.
+i32 _xtc_class_find(String* name, u8** names, u32* buckets, u32 mask)
+    {
+    u8* s = name.cString();
+    u32 h = (u32)2166136261;
+    i32 i = (i32)0;
+    while (s[i] != (u8)0)
+        {
+        h = (h ^ (u32)s[i]) * (u32)16777619;
+        i = i + (i32)1;
+        }
+    u32 b = h & mask;
+    while (buckets[b] != (u32)0)
+        {
+        u32 k = buckets[b] - (u32)1;
+        u8* q = names[k];
+        i32 j = (i32)0;
+        while (s[j] != (u8)0 && s[j] == q[j])
+            j = j + (i32)1;
+        if (s[j] == q[j])
+            return (i32)k;
+        b = (b + (u32)1) & mask;
+        }
+    return (i32)-1;
     }
 #endif
 

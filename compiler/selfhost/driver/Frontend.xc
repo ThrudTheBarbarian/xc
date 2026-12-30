@@ -3401,6 +3401,192 @@ bool injectClassAbi(Node* program, FeOptions* o, Array* libs, Array* ids)
     return true;
 }
 
+// The FNV-1a hash of a class table's class names and imported tables, which
+// fixes the generated code and so the table's symbol (#2148).
+static u32 classTableHash(Array* names, Array* imported)
+    {
+    String* key = String.withCString("");
+    for (u32 i = (u32)0; i < names.count(); i = i + (u32)1)
+        {
+        key.appendCString("C ");
+        key.append((String*)names.get(i));
+        key.appendCString("\n");
+        }
+    for (u32 i = (u32)0; i < imported.count(); i = i + (u32)1)
+        {
+        key.appendCString("I ");
+        key.append((String*)imported.get(i));
+        key.appendCString("\n");
+        }
+    u32 h = (u32)2166136261;
+    for (u32 i = (u32)0; i < key.byteLength(); i = i + (u32)1)
+        {
+        h = h ^ (u32)key.byteAt(i);
+        h = h * (u32)16777619;
+        }
+    return h;
+    }
+
+// The bucket list of a class hash table: names in index order placed by
+// FNV-1a with linear probing, each slot index + 1 or 0 (#2148).
+static String* classTableBuckets(Array* names, u32 size)
+    {
+    u32 n = names.count();
+    u32* buckets = new u32[size];
+    for (u32 i = (u32)0; i < size; i = i + (u32)1)
+        buckets[i] = (u32)0;
+    for (u32 i = (u32)0; i < n; i = i + (u32)1)
+        {
+        String* nm = (String*)names.get(i);
+        u32 nh = (u32)2166136261;
+        for (u32 j = (u32)0; j < nm.byteLength(); j = j + (u32)1)
+            {
+            nh = nh ^ (u32)nm.byteAt(j);
+            nh = nh * (u32)16777619;
+            }
+        u32 b = nh & (size - (u32)1);
+        while (buckets[b] != (u32)0)
+            b = (b + (u32)1) & (size - (u32)1);
+        buckets[b] = i + (u32)1;
+        }
+    String* bl = String.withCString("");
+    for (u32 i = (u32)0; i < size; i = i + (u32)1)
+        {
+        if (i > (u32)0)
+            bl.appendCString(", ");
+        bl.appendFormat("%lu", (i32)buckets[i]);
+        }
+    return bl;
+    }
+
+// The static arrays of a class hash table: the names, the buckets, a factory
+// per class, and the callbacks that run them (#2148).
+static void classTableDefs(String* src, String* hs, Array* names, u32 size)
+    {
+    u32 n = names.count();
+    String* nl = String.withCString("");
+    for (u32 i = (u32)0; i < n; i = i + (u32)1)
+        {
+        if (i > (u32)0)
+            nl.appendCString(", ");
+        nl.appendCString("\"");
+        nl.append((String*)names.get(i));
+        nl.appendCString("\"");
+        }
+    src.appendCString("static u8* _xtc_cn_");
+    src.append(hs);
+    src.appendCString("[");
+    src.appendFormat("%lu", (i32)n);
+    src.appendCString("] = { ");
+    src.append(nl);
+    src.appendCString(" };\n");
+    String* bl = classTableBuckets(names, size);
+    src.appendCString("static u32 _xtc_cb_");
+    src.append(hs);
+    src.appendCString("[");
+    src.appendFormat("%lu", (i32)size);
+    src.appendCString("] = { ");
+    src.append(bl);
+    src.appendCString(" };\n");
+    for (u32 i = (u32)0; i < n; i = i + (u32)1)
+        {
+        String* cn = (String*)names.get(i);
+        src.appendCString("static Object* _xtc_cf_");
+        src.append(cn);
+        src.appendCString("(void)\n{\nreturn (Object*)new ");
+        src.append(cn);
+        src.appendCString("();\n}\n");
+        }
+    String* fl = String.withCString("");
+    for (u32 i = (u32)0; i < n; i = i + (u32)1)
+        {
+        if (i > (u32)0)
+            fl.appendCString(", ");
+        fl.appendCString("&_xtc_cf_");
+        fl.append((String*)names.get(i));
+        }
+    src.appendCString("static callback _xtc_cm_");
+    src.append(hs);
+    src.appendCString("[");
+    src.appendFormat("%lu", (i32)n);
+    src.appendCString("] Object*(void) = { ");
+    src.append(fl);
+    src.appendCString(" };\n");
+    }
+
+// The body of a class table function: the hash lookup, then each imported
+// module's table in order (#2148).
+static void classTableBody(String* body, String* hs, u32 n, u32 size, Array* imported)
+    {
+    if (n > (u32)0)
+        {
+        body.appendCString("i32 k = _xtc_class_find(name, _xtc_cn_");
+        body.append(hs);
+        body.appendCString(", _xtc_cb_");
+        body.append(hs);
+        body.appendCString(", (u32)");
+        body.appendFormat("%lu", (i32)(size - (u32)1));
+        body.appendCString(");\nif (k >= (i32)0)\n    {\n    callback f Object*(void) = _xtc_cm_");
+        body.append(hs);
+        body.appendCString("[k];\n    if (f)\n        return f();\n    }\n");
+        }
+    if (imported.count() > (u32)0)
+        {
+        // The first library's answer is `o`'s first value: an initialiser
+        // overwritten at once was a dead store, warned in every program
+        // that imports libRuntime (2026-11-03). As the reference.
+        for (u32 i = (u32)0; i < imported.count(); i = i + (u32)1)
+            {
+            body.appendCString(i == (u32)0 ? "Object* o = " : "o = ");
+            body.append((String*)imported.get(i));
+            body.appendCString("(name);\nif (o != (Object*)0) return o;\n");
+            }
+        }
+    body.appendCString("return (Object*)0;\n}\n");
+    }
+
+// Emit `src`'s class-name functions (not on m68k), class hash table and table
+// function; returns the table function's name (`_xtc_cnew_<hash>`).
+static String* classTableSource(String* src, Array* names, Array* imported, bool m68k)
+    {
+    if (!m68k)
+        for (u32 i = (u32)0; i < names.count(); i = i + (u32)1)
+            {
+            String* n = (String*)names.get(i);
+            src.appendCString("String* _xtc_cname_");
+            src.append(n);
+            src.appendCString("(void)\n{\nreturn String.withCString(\"");
+            src.append(n);
+            src.appendCString("\");\n}\n");
+            }
+    String* hs = String.withCString("");
+    hs.appendFormat("%lu", (i32)classTableHash(names, imported));
+    String* table = String.withCString("_xtc_cnew_");
+    table.append(hs);
+    u32 n = names.count();
+    u32 size = (u32)0;
+    if (n > (u32)0)
+        {
+        size = (u32)8;
+        while (size < n * (u32)2)
+            size = size * (u32)2;
+        classTableDefs(src, hs, names, size);
+        }
+    String* body = String.withCString("{\n");
+    classTableBody(body, hs, n, size, imported);
+    for (u32 i = (u32)0; i < imported.count(); i = i + (u32)1)
+        {
+        src.appendCString("Object* ");
+        src.append((String*)imported.get(i));
+        src.appendCString("(String* name);\n");
+        }
+    src.appendCString("Object* ");
+    src.append(table);
+    src.appendCString("(String* name)\n");
+    src.append(body);
+    return table;
+    }
+
 // Runtime class names: the per-module half of `Object.className()` and
 // `Object.newInstanceOfClass(name)` (support/generic/lib/Object.xc), mirrored
 // from the reference's `injectClassNames:`. Generated as SOURCE, so it needs no
@@ -3409,8 +3595,11 @@ bool injectClassAbi(Node* program, FeOptions* o, Array* libs, Array* ids)
 //   String* _xtc_cname_<C>(void)          one per class; the lowering puts its
 //                                         address in C's itable, where
 //                                         className() finds it
-//   Object* _xtc_cnew_<hash>(String* n)   `new C()` for the class named n,
-//                                         then each imported module's table
+//   Object* _xtc_cnew_<hash>(String* n)   name n looked up in the module's
+//                                         class hash table (names, buckets, a
+//                                         callback per class that runs `new
+//                                         C()`); then each imported module's
+//                                         table
 //   Object* _xtc_class_new(String* n)     the root, in the module that holds
 //                                         main (or the library)
 //   String* _xtc_class_name(Object* o)    m68k only: downcasts, most derived
@@ -3422,8 +3611,8 @@ bool injectClassAbi(Node* program, FeOptions* o, Array* libs, Array* ids)
 // so this pass is built without the table and Frontend.lower starts again
 // with `o.classNames()` set when one is found. Otherwise only the root is
 // emitted, returning null, and dead-function elimination drops it. The
-// table's name is a hash of its body, so equal tables merge at link and
-// different ones cannot collide.
+// table's name is a hash of its class names and imported tables, so equal
+// tables merge at link and different ones cannot collide.
 //
 // Returns true when a call would change what is emitted here: the program has
 // the library Object, and nothing else has already switched the table on.
@@ -3489,26 +3678,6 @@ bool injectClassNames(Node* program, FeOptions* o, Array* ifaces, u32 xtcImports
     String* table = (String*)0;
     if (emit)
         {
-        if (!m68k)
-            for (u32 i = (u32)0; i < names.count(); i = i + (u32)1)
-                {
-                String* n = (String*)names.get(i);
-                src.appendCString("String* _xtc_cname_");
-                src.append(n);
-                src.appendCString("(void)\n{\nreturn String.withCString(\"");
-                src.append(n);
-                src.appendCString("\");\n}\n");
-                }
-        String* body = String.withCString("{\n");
-        for (u32 i = (u32)0; i < names.count(); i = i + (u32)1)
-            {
-            String* n = (String*)names.get(i);
-            body.appendCString("if (_xtc_class_is(name, \"");
-            body.append(n);
-            body.appendCString("\")) return (Object*)new ");
-            body.append(n);
-            body.appendCString("();\n");
-            }
         Array* imported = new Array();
         for (u32 i = (u32)0; i < ifaces.count(); i = i + (u32)1)
             {
@@ -3522,37 +3691,7 @@ bool injectClassNames(Node* program, FeOptions* o, Array* ifaces, u32 xtcImports
             if (!seen)
                 imported.add((Object*)t);
             }
-        if (imported.count() > (u32)0)
-            {
-            // The first library's answer is `o`'s first value: an initialiser
-            // overwritten at once was a dead store, warned in every program
-            // that imports libRuntime (2026-11-03). As the reference.
-            for (u32 i = (u32)0; i < imported.count(); i = i + (u32)1)
-                {
-                body.appendCString(i == (u32)0 ? "Object* o = " : "o = ");
-                body.append((String*)imported.get(i));
-                body.appendCString("(name);\nif (o != (Object*)0) return o;\n");
-                }
-            }
-        body.appendCString("return (Object*)0;\n}\n");
-        u32 h = (u32)2166136261;
-        for (u32 i = (u32)0; i < body.byteLength(); i = i + (u32)1)
-            {
-            h = h ^ (u32)body.byteAt(i);
-            h = h * (u32)16777619;
-            }
-        table = String.withCString("_xtc_cnew_");
-        table.appendFormat("%lu", (i32)h);
-        for (u32 i = (u32)0; i < imported.count(); i = i + (u32)1)
-            {
-            src.appendCString("Object* ");
-            src.append((String*)imported.get(i));
-            src.appendCString("(String* name);\n");
-            }
-        src.appendCString("Object* ");
-        src.append(table);
-        src.appendCString("(String* name)\n");
-        src.append(body);
+        table = classTableSource(src, names, imported, m68k);
         }
     if (isRoot)
         {

@@ -1453,8 +1453,8 @@ class IfaceWrite
             if (d.name() != (String*)0
                 && d.name().hasPrefix(String.withCString("_xtc_"))
                 // …but one a provided standard-library file defines (Object.xc's
-                // _xtc_class_is, which the class-name table calls) is the runtime
-                // library's to export (#566).
+                // _xtc_class_is and _xtc_class_find, which class-name tables
+                // call) is the runtime library's to export (#566).
                 && !(gIfaceProtoFiles != (Set*)0 && d.file() != (String*)0
                      && gIfaceProtoFiles.contains((Hashable*)d.file().lastPathComponent()))) continue;
             if (!first) out.appendCString(", ");
