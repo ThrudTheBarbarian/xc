@@ -65,9 +65,10 @@ static NSSet<NSString*>* allowedExternals(void)
             @"memcpy", @"memmove", @"memset",
             @"sqrt", @"sqrtf", @"sin", @"sinf", @"cos", @"cosf", @"exp", @"expf",
             @"log", @"logf", @"pow", @"powf", @"floor", @"floorf", @"fma", @"fmaf",
-            @"fabs", @"fabsf", @"abs",
+            @"fabs", @"fabsf", @"abs", @"tanh", @"tanhf",
             @"_xm_sqrt", @"_xm_sqrtf", @"_xm_sin", @"_xm_sinf", @"_xm_cos", @"_xm_cosf",
-            @"_xm_exp", @"_xm_expf", @"_xm_ln", @"_xm_lnf", @"_xm_pow", @"_xm_powf"
+            @"_xm_exp", @"_xm_expf", @"_xm_ln", @"_xm_lnf", @"_xm_pow", @"_xm_powf",
+            @"_xm_tanh", @"_xm_tanhf"
         ]];
     });
     return s;
@@ -83,10 +84,59 @@ BOOL XTIRParIsMathCallee(NSString* callee)
         c = [NSSet setWithArray:@[
             @"sqrt", @"sqrtf", @"sin", @"sinf", @"cos", @"cosf", @"exp", @"expf",
             @"log", @"logf", @"pow", @"powf", @"floor", @"floorf", @"fma", @"fmaf",
-            @"fabs", @"fabsf", @"abs"
+            @"fabs", @"fabsf", @"abs", @"tanh", @"tanhf"
         ]];
     });
     return [c containsObject:callee];
+    }
+
+// The deterministic routine a maths call is printed as under
+// :goal(accuracy) (#2107): Math.exp, ln, pow and tanh (and the C names
+// exp/expf, log/logf, pow/powf, tanh/tanhf) for a float result as
+// xcFdetExp, xcFdetLn, xcFdetPow and xcFdetTanh, and for a double as
+// xcFdetExp64 etc. (a GPU without double cannot print it, and the block
+// stays on the CPU, which runs the same routine). nil for any other call,
+// and for a pow overload whose arguments are not two of the same float type:
+// its wrapper body calls the routine with a converted argument. As the
+// port's parDetMathName.
+NSString* XTIRParDetMathName(NSString* callee, XTIRType* rt)
+    {
+    if (!rt || !XTIRParIsMathCallee(callee))
+        return nil;
+    BOOL d = rt.kind == XTIRTypeKindF64;
+    BOOL f = rt.kind == XTIRTypeKindF32;
+    if (!d && !f)
+        return nil;
+    NSString* m = callee;
+    NSString* tail = @"";
+    if ([m hasPrefix:@"Math$"])
+        {
+        m = [m substringFromIndex:5];
+        NSRange r = [m rangeOfString:@"__"];
+        if (r.location != NSNotFound)
+            {
+            tail = [m substringFromIndex:r.location + 2];
+            m = [m substringToIndex:r.location];
+            }
+        }
+    if ([m hasPrefix:@"_xm_"])
+        m = [m substringFromIndex:4];
+    if ([m hasSuffix:@"f"] && m.length > 3)
+        m = [m substringToIndex:m.length - 1];
+    BOOL oneOK = tail.length == 0 || [tail isEqualToString:(d ? @"double" : @"f")];
+    if ([m isEqualToString:@"exp"])
+        return oneOK ? (d ? @"xcFdetExp64" : @"xcFdetExp") : nil;
+    if ([m isEqualToString:@"ln"] || [m isEqualToString:@"log"])
+        return oneOK ? (d ? @"xcFdetLn64" : @"xcFdetLn") : nil;
+    if ([m isEqualToString:@"tanh"])
+        return oneOK ? (d ? @"xcFdetTanh64" : @"xcFdetTanh") : nil;
+    if ([m isEqualToString:@"pow"])
+        {
+        if (tail.length > 0 && ![tail isEqualToString:(d ? @"double_double" : @"f_f")])
+            return nil;
+        return d ? @"xcFdetPow64" : @"xcFdetPow";
+        }
+    return nil;
     }
 
 // The maths intrinsics (par-blocks.md §2), as Math's methods: allowed by name
@@ -977,8 +1027,10 @@ static NSString* _Nullable XTParMxTensorIn(XTIRModule* module, XTIRFunction* f, 
     }
 
 // The first maths function f calls whose GPU versions differ from the CPU's
-// library (sin, cos, tan, atan, exp, ln, pow, any overload), shown as the
-// source names it, or nil. Mirrored in the port (parTranscendentalIn).
+// library (sin, cos, tan, atan, any overload), shown as the source names it,
+// or nil. exp, ln and pow are no longer here: under :goal(accuracy) a GPU runs
+// the deterministic routines (#2107), and the printers say when they cannot.
+// Mirrored in the port (parTranscendentalIn).
 static NSString* _Nullable XTParTranscendentalIn(XTIRModule* module, XTIRFunction* f)
     {
     for (XTIRBlock* b in f.blocks)
@@ -993,7 +1045,7 @@ static NSString* _Nullable XTParTranscendentalIn(XTIRModule* module, XTIRFunctio
             NSRange r = [m rangeOfString:@"__"];
             if (r.location != NSNotFound)
                 m = [m substringToIndex:r.location];
-            if ([@[ @"sin", @"cos", @"tan", @"atan", @"exp", @"ln", @"pow" ] containsObject:m])
+            if ([@[ @"sin", @"cos", @"tan", @"atan" ] containsObject:m])
                 return [@"Math." stringByAppendingString:m];
             }
     return nil;

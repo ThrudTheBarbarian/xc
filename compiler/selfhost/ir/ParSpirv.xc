@@ -63,6 +63,7 @@ class SpvMod
     bool usesInt64;
     bool usesFloat64;
     bool uses8BitStorage;  // a byte array is a buffer of 8-bit integers
+    bool denorm;           // an accuracy block: keep float subnormals (#2107)
     u32 glsl;          // the GLSL.std.450 import, 0 until used
 
     void init(void)
@@ -76,6 +77,7 @@ class SpvMod
         usesInt64 = false;
         usesFloat64 = false;
         uses8BitStorage = false;
+        denorm = false;
         glsl = (u32)0;
         }
 
@@ -235,6 +237,8 @@ class SpvMod
             spvOp(all, (u32)SPV_CAPABILITY, spvW((u32)1, (u32)SPV_CAP_FLOAT64, (u32)0, (u32)0, (u32)0, (u32)0, (u32)0));
         if (uses8BitStorage)
             spvOp(all, (u32)SPV_CAPABILITY, spvW((u32)1, (u32)SPV_CAP_STORAGEBUFFER8BITACCESS, (u32)0, (u32)0, (u32)0, (u32)0, (u32)0));
+        if (denorm)
+            spvOp(all, (u32)SPV_CAPABILITY, spvW((u32)1, (u32)SPV_CAP_DENORMPRESERVE, (u32)0, (u32)0, (u32)0, (u32)0, (u32)0));
         Array* secs[5];
         secs[0] = head;
         secs[1] = decos;

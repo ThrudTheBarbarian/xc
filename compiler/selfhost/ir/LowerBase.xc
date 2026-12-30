@@ -21775,6 +21775,7 @@ class ClassInfo
         return c.equals(ptxS("sqrt")) || c.equals(ptxS("sqrtf")) || c.equals(ptxS("sin")) || c.equals(ptxS("sinf"))
             || c.equals(ptxS("cos")) || c.equals(ptxS("cosf")) || c.equals(ptxS("exp")) || c.equals(ptxS("expf"))
             || c.equals(ptxS("log")) || c.equals(ptxS("logf")) || c.equals(ptxS("pow")) || c.equals(ptxS("powf"))
+            || c.equals(ptxS("tanh")) || c.equals(ptxS("tanhf"))
             || c.equals(ptxS("floor")) || c.equals(ptxS("floorf")) || c.equals(ptxS("fma")) || c.equals(ptxS("fmaf"))
             || c.equals(ptxS("fabs")) || c.equals(ptxS("fabsf")) || c.equals(ptxS("abs"));
         }
@@ -21799,6 +21800,53 @@ class ClassInfo
         if (m.hasPrefix(ptxS("_xm_"))) m = m.substringBytes((u32)4, m.byteLength() - (u32)4);
         if (m.hasSuffix(ptxS("f")) && m.byteLength() > (u32)3) m = m.substringBytes((u32)0, m.byteLength() - (u32)1);
         return m;
+        }
+
+    // The deterministic routine a maths call is printed as under
+    // :goal(accuracy) (#2107): Math.exp, ln, pow and tanh (and the C names
+    // exp/expf, log/logf, pow/powf, tanh/tanhf) for a float result as
+    // xcFdetExp, xcFdetLn, xcFdetPow and xcFdetTanh, and for a double as
+    // xcFdetExp64 etc. (a GPU without double cannot print it, and the block
+    // stays on the CPU, which runs the same routine). 0 for any other call,
+    // and for a pow overload whose arguments are not two of the same float
+    // type: its wrapper body calls the routine with a converted argument. As
+    // the reference's XTIRParDetMathName.
+    String* parDetMathName(String* callee, String* rt)
+        {
+        if (rt == (String*)0 || !self.parIsMathCallee(callee))
+            return (String*)0;
+        bool d = IRType.is(rt, tyF64);
+        bool f = IRType.is(rt, tyF32);
+        if (!d && !f)
+            return (String*)0;
+        String* tail = ptxS("");
+        String* m = callee;
+        if (m.hasPrefix(ptxS("Math$")))
+            {
+            m = m.substringBytes((u32)5, m.byteLength() - (u32)5);
+            for (u32 i = (u32)0; i + (u32)1 < m.byteLength(); i = i + (u32)1)
+                if (m.byteAt(i) == (u8)'_' && m.byteAt(i + (u32)1) == (u8)'_')
+                    {
+                    tail = m.substringBytes(i + (u32)2, m.byteLength() - i - (u32)2);
+                    break;
+                    }
+            }
+        String* base = self.ptxMathName(callee);
+        String* one = d ? ptxS("double") : ptxS("f");
+        bool oneOK = tail.byteLength() == (u32)0 || tail.equals(one);
+        if (base.equals(ptxS("exp")))
+            return oneOK ? (d ? ptxS("xcFdetExp64") : ptxS("xcFdetExp")) : (String*)0;
+        if (base.equals(ptxS("ln")) || base.equals(ptxS("log")))
+            return oneOK ? (d ? ptxS("xcFdetLn64") : ptxS("xcFdetLn")) : (String*)0;
+        if (base.equals(ptxS("tanh")))
+            return oneOK ? (d ? ptxS("xcFdetTanh64") : ptxS("xcFdetTanh")) : (String*)0;
+        if (base.equals(ptxS("pow")))
+            {
+            if (tail.byteLength() > (u32)0 && !tail.equals(d ? ptxS("double_double") : ptxS("f_f")))
+                return (String*)0;
+            return d ? ptxS("xcFdetPow64") : ptxS("xcFdetPow");
+            }
+        return (String*)0;
         }
     void setParSPIRV(bool b) { _parSPIRV = b; }
     void setParWGSL(bool b) { _parWGSL = b; }

@@ -910,8 +910,10 @@ class ParMMScan
         }
 
     // The first maths function f calls whose GPU versions differ from the
-    // CPU's library (sin, cos, tan, atan, exp, ln, pow), as the source names
-    // it, or 0. As the reference's XTParTranscendentalIn.
+    // CPU's library (sin, cos, tan, atan), as the source names it, or 0. exp,
+    // ln and pow are no longer here: under :goal(accuracy) a GPU runs the
+    // deterministic routines (#2107), and the printers say when they cannot.
+    // As the reference's XTParTranscendentalIn.
     final String* parTranscendentalIn(IRFunc* f)
         {
         for (u32 b = 0; b < f.blocks().count(); b++)
@@ -935,8 +937,7 @@ class ParMMScan
                         }
                 m = m.substringBytes((u32)0, cut);
                 if (m.equals(String.withCString("sin")) || m.equals(String.withCString("cos")) || m.equals(String.withCString("tan"))
-                    || m.equals(String.withCString("atan")) || m.equals(String.withCString("exp")) || m.equals(String.withCString("ln"))
-                    || m.equals(String.withCString("pow")))
+                    || m.equals(String.withCString("atan")))
                     {
                     String* shown = String.withCString("Math.");
                     shown.append(m);
@@ -7253,9 +7254,8 @@ class ParMMScan
             lostWhy = String.withCString(tensorF4
                 ? "it writes f4 tensor elements, two to a byte, which its GPU threads cannot keep to whole bytes"
                 : "it uses a tensor other than by its elements (passed to a call, or its shape read), which GPU kernels do not take");
-        // A tensor expression's kernel that calls sin, cos, tan, atan, exp,
-        // ln or pow keeps the CPU unless its goal is speed (the reference
-        // explains).
+        // A tensor expression's kernel that calls sin, cos, tan or atan keeps
+        // the CPU unless its goal is speed (the reference explains).
         Set* tfr = Node.parFresh(fcls);
         bool tensorKernel = tfr != (Set*)0 && tfr.contains((Hashable*)String.withCString("*"));
         if (lostWhy == (String*)0 && !serialBlock && lost == (String*)0 && !arrRed && tensorKernel && !speedGoal)
@@ -7876,7 +7876,7 @@ class ParMMScan
     // -fbounds-check build, block copies, and the maths every GPU has natively.
     final bool parAllowedExternal(String* n)
         {
-        String* ok = String.withCString(" _xtc_sinit_run _xt_check_bounds _xt_check_bounds_end _xt_check_bounds_n _xt_check_object _xt_check_vtbl _xt_div_zero memcpy memmove memset sqrt sqrtf sin sinf cos cosf exp expf log logf pow powf floor floorf fma fmaf fabs fabsf abs _xm_sqrt _xm_sqrtf _xm_sin _xm_sinf _xm_cos _xm_cosf _xm_exp _xm_expf _xm_ln _xm_lnf _xm_pow _xm_powf ");
+        String* ok = String.withCString(" _xtc_sinit_run _xt_check_bounds _xt_check_bounds_end _xt_check_bounds_n _xt_check_object _xt_check_vtbl _xt_div_zero memcpy memmove memset sqrt sqrtf sin sinf cos cosf exp expf log logf pow powf floor floorf fma fmaf fabs fabsf abs tanh tanhf _xm_sqrt _xm_sqrtf _xm_sin _xm_sinf _xm_cos _xm_cosf _xm_exp _xm_expf _xm_ln _xm_lnf _xm_pow _xm_powf _xm_tanh _xm_tanhf ");
         String* key = String.withCString(" ");
         key.append(n);
         key.appendCString(" ");

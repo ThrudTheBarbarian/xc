@@ -837,12 +837,13 @@ class IfFrame
 
     // The standard-library files libRuntimeSupport and an xc library leave as
     // source, which a program compiles itself (with the library's state bound,
-    // #1695): ParSoftFloat.xc, whose bodies a GPU kernel
-    // inlines, and Url.xc, whose fetch takes a block, a type an interface
-    // cannot carry yet.
+    // #1695): ParSoftFloat.xc and MathDet.xc, whose bodies a GPU kernel
+    // inlines (xcFdet* for exp, ln, pow and tanh, #2107), and Url.xc, whose
+    // fetch takes a block, a type an interface cannot carry yet.
     static bool keepAsSource(String* nm)
         {
-        return nm.equals(String.withCString("ParSoftFloat.xc")) || nm.equals(String.withCString("Url.xc"));
+        return nm.equals(String.withCString("ParSoftFloat.xc")) || nm.equals(String.withCString("Url.xc"))
+            || nm.equals(String.withCString("MathDet.xc"));
         }
 
     // Which prebuilt runtime a program takes when it imports one of its files

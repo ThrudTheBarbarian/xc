@@ -270,6 +270,22 @@ Everything since 1.1.
   row for row bit for bit; with it true they do below 16 tokens, and from 16
   tokens are within the matrix kernel's rounding. See
   [Inference](/compiler/api/inference/) and [Qwen35](/compiler/api/qwen35/).
+- **`Math.exp`, `Math.ln`, `Math.pow` and `Math.tanh` give the same bits on
+  every target** (#2107). The four functions, `float` and `double` (`pow`'s
+  integer-exponent overloads included), now run one deterministic routine
+  written in xc instead of the platform's maths library: `exp`, `ln` and
+  `tanh` are within 1 ulp of the exact value and `pow` within 2 ulp in the
+  worst measured cases, and a NaN result is the canonical quiet NaN. Every
+  CPU target that runs them agrees bit for bit: arm64 (macOS, iOS, Linux,
+  Android), x86-64 (Linux, linked against glibc or freestanding), win64,
+  wasm32 and arm9; xt6502 and m68k keep their size-first versions and stay
+  outside the guarantee. In a `par` block with `:goal(accuracy)` GPU kernels
+  print the same routines as helpers, so `float` results are the CPU's bits
+  on Metal, CUDA, Vulkan and WebGPU (and `double` on CUDA); a block that
+  cannot print one, such as `double` on the other GPUs, runs on the CPU.
+  Under `:goal(speed)` the GPU keeps its fast approximations. The routines
+  use no tables and are slower than the platform libraries on the CPU. See
+  [Math](/compiler/api/math/#where-the-results-come-from).
 - **Plugins by protocol version (`protocol/1`), with `:ipc` protocols**
   (#1860). A bundle built from `:ipc` protocols exports the boundary entry
   points and records each protocol it provides and requires (version, methods

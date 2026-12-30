@@ -75,6 +75,7 @@ enum
     SpvDecDescriptorSet = 34, SpvDecOffset = 35, SpvBuiltInGlobalInvocationId = 28,
     SpvStorageWorkgroup = 4, SpvBuiltInWorkgroupId = 26, SpvBuiltInLocalInvocationId = 27,
     SpvCapShader = 1, SpvCapFloat64 = 10, SpvCapInt64 = 11, SpvCapStorageBuffer8BitAccess = 4448,
+    SpvCapDenormPreserve = 4464, SpvExecutionModeDenormPreserve = 4459,
     // GLSL.std.450
     GlslFAbs = 4, GlslSAbs = 5, GlslFloor = 8, GlslSin = 13, GlslCos = 14, GlslPow = 26, GlslExp = 27,
     GlslLog = 28, GlslSqrt = 31, GlslFMin = 37, GlslUMin = 38, GlslSMin = 39, GlslFMax = 40, GlslUMax = 41, GlslNMax = 80,
@@ -99,6 +100,7 @@ static const uint32_t kExit = 0xffffffffu;
 @property(nonatomic) BOOL usesInt64;
 @property(nonatomic) BOOL usesFloat64;
 @property(nonatomic) BOOL uses8BitStorage;                  // a byte array is a buffer of 8-bit integers
+@property(nonatomic) BOOL denorm;                           // an accuracy block: keep float subnormals (#2107)
 @property(nonatomic) uint32_t glsl;                         // the GLSL.std.450 import, 0 until used
 @end
 
@@ -272,6 +274,8 @@ static NSArray<NSNumber*>* spvString(NSString* s)
         spvOp(caps, SpvOpCapability, @[ @(SpvCapFloat64) ]);
     if (self.uses8BitStorage)
         spvOp(caps, SpvOpCapability, @[ @(SpvCapStorageBuffer8BitAccess) ]);
+    if (self.denorm)
+        spvOp(caps, SpvOpCapability, @[ @(SpvCapDenormPreserve) ]);
     [all addObjectsFromArray:caps];
     [all addObjectsFromArray:self.head];
     [all addObjectsFromArray:self.decos];
@@ -1338,6 +1342,14 @@ static char kSpv, kSf, kHelpers, kMember, kLocal, kLocalT, kDzVar, kDzHit, kDzTi
         return YES;
         }
     XTIRType* rt = i.result.type;
+    // Under :goal(accuracy) an accuracy block's exp, ln, pow and tanh are the
+    // deterministic routines (#2107).
+    if (!self.fast)
+        {
+        NSString* det = XTIRParDetMathName(callee, rt);
+        if (det)
+            callee = det;
+        }
     BOOL isVoid = !rt || rt.kind == XTIRTypeKindMemory;
     NSMutableArray<NSNumber*>* args = [NSMutableArray array];
     NSMutableArray<XTIRType*>* argTypes = [NSMutableArray array];
@@ -3382,9 +3394,18 @@ static BOOL spvArrTg(NSString* w)
         [fep addObjectsFromArray:shVars];
         spvOp(m.head, SpvOpEntryPoint, fep);
         }
+    // An accuracy block keeps subnormals on every Vulkan device (#2107):
+    // without DenormPreserve the NVIDIA driver flushes them to zero.
+    m.denorm = !self.fast;
     spvOp(m.head, SpvOpExecutionMode, @[ @(mainId), @17, @256, @1, @1 ]);   // LocalSize 256 1 1 (header wg=256)
     if (devred)
         spvOp(m.head, SpvOpExecutionMode, @[ @(foldId), @17, @256, @1, @1 ]);
+    if (!self.fast)
+        {
+        spvOp(m.head, SpvOpExecutionMode, @[ @(mainId), @(SpvExecutionModeDenormPreserve), @32 ]);
+        if (devred)
+            spvOp(m.head, SpvOpExecutionMode, @[ @(foldId), @(SpvExecutionModeDenormPreserve), @32 ]);
+        }
     // The kernel function goes after its helpers (already in funcs).
     [m.funcs addObjectsFromArray:header];
     [self spvFinish:self.sf into:m.funcs];

@@ -537,6 +537,13 @@
             s.appendCString("], %dzk;\n\tsetp.eq.u32 %dzh, %dzk, %dzk;\n");
             return s;
             }
+        // Under :goal(accuracy) an accuracy block's exp, ln, pow and tanh are
+        // the deterministic routines (#2107).
+        if (!_mFast)
+            {
+            String* det = self.parDetMathName(callee, rt);
+            if (det != (String*)0) callee = det;
+            }
         bool isVoid = rt == (String*)0 || IRType.is(rt, tyMem);
         Array* args = new Array();
         Array* argTypes = new Array();
@@ -550,11 +557,18 @@
             args.add((Object*)e);
             argTypes.add((Object*)at);
             }
-        // A float's bits and back (FloatPack.xc): a move. As the reference.
+        // A float's or double's bits and back (FloatPack.xc, ParSoftFloat.xc,
+        // MathDet.xc): a move. As the reference.
         if ((callee.equals(self.ptxS("_xt_fpk_bits")) || callee.equals(self.ptxS("_xt_fpk_float"))
-             || callee.equals(self.ptxS("_xt_fpk_bits64"))) && args.count() == (u32)1)
-            return String.withFormat("\tmov.b%s %s, %s;\n", callee.equals(self.ptxS("_xt_fpk_bits64")) ? "64" : "32",
+             || callee.equals(self.ptxS("_xt_fpk_bits64")) || callee.equals(self.ptxS("xcF32Bits"))
+             || callee.equals(self.ptxS("xcF32FromBits")) || callee.equals(self.ptxS("xcSf64Bits"))
+             || callee.equals(self.ptxS("xcSf64FromBits"))) && args.count() == (u32)1)
+            {
+            bool w64 = callee.equals(self.ptxS("_xt_fpk_bits64")) || callee.equals(self.ptxS("xcSf64Bits"))
+                || callee.equals(self.ptxS("xcSf64FromBits"));
+            return String.withFormat("\tmov.b%s %s, %s;\n", w64 ? "64" : "32",
                                      r.cString(), ((String*)args.get((u32)0)).cString());
+            }
         // The precise maths PTX has as instructions.
         String* m = self.ptxMathName(callee);
         bool fl = ptxFloat(rt);

@@ -955,6 +955,17 @@
                 return mslAssign(r, String.withFormat("(as_type<uint>(%s) & 0x7FFFFFFFu) > 0x7F800000u ? ushort(((as_type<uint>(%s) >> 16) & 0x8000u) | 0x7E00u | ((as_type<uint>(%s) >> 13) & 0x3FFu)) : as_type<ushort>(half(%s))",
                                                       hc, hc, hc, hc));
                 }
+            // Under :goal(accuracy) an accuracy block's exp, ln, pow and tanh
+            // are the deterministic routines (#2107).
+            if (!_mFast)
+                {
+                String* det = self.parDetMathName(callee, rt);
+                // pow(float, i16): the routine takes a float, and Metal
+                // converts the short argument as the wrapper does (#2107).
+                if (det == (String*)0 && IRType.is(rt, tyF32) && callee.equals(String.withCString("Math$pow__f_i16")))
+                    det = String.withCString("xcFdetPow");
+                if (det != (String*)0) callee = det;
+                }
             String* fn = mslIntrinsic(callee);
             // The speed goal: Metal's fast versions, in place of the precise ones.
             if (_mFast && fn != (String*)0 && fn.hasPrefix(String.withCString("precise::")))
