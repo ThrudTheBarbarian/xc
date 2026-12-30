@@ -309,7 +309,7 @@ float xcSfDetExpm1Big32(float x)
     float twopk = xcF32FromBits((u32)(127 + k) << (u32)23);
     e = r * (e - c) - c;
     e = e - hxs;
-    float y;
+    float y = 0.0f;
     if (k < 23)
         {
         float tm = xcF32FromBits((u32)(0x3F800000 - (0x1000000 >> k)));   // 1 - 2^-k
@@ -339,7 +339,7 @@ float xcFdetTanh(float x)
     if (ix < (u32)0x39800000)               // |x| < 2^-12
         return x;
     float ax = xcF32FromBits(ix);
-    float z;
+    float z = 0.0f;
     if (ix < (u32)0x3F0CCCCD)               // |x| < 0.55
         {
         float zz = ax * ax;
@@ -691,7 +691,7 @@ double xcSfDetExpm1Big64(double x)
     double twopk = xcSf64FromBits((u64)(1023 + k) << (u64)52);
     e = r * (e - c) - c;
     e = e - hxs;
-    double y;
+    double y = 0.0d;
     if (k > 56)
         {
         y = 1.0d - (e - r);
@@ -728,7 +728,7 @@ double xcFdetTanh64(double x)
     if (ix < (u64)0x3E30000000000000)       // |x| < 2^-28
         return x;
     double ax = xcSf64FromBits(ix);
-    double z;
+    double z = 0.0d;
     if (ix < (u64)0x3FE199999999999A)       // |x| < 0.55
         {
         double zz = ax * ax;
