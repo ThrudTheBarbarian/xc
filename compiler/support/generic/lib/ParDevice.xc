@@ -233,6 +233,38 @@ i64 gParSetBest[256];
 // A split set about to win has the best single device timed once more first
 // (decide): 0 not yet, 1 that run is next, 2 done.
 u32 gParRecheck[256];
+// A GPU choice the learned bounds make is watched (ranOnGpu, choose): auto
+// measured each candidate once, and a GPU won on one quiet run, or a CPU
+// timed while the machine was busy, is otherwise kept for good. Each GPU run
+// the bounds decide adds its whole time (buffers shared or copied, the
+// launch, the wait, the results back) to gParWatchUs, and its items to
+// gParWatchN, over gParWatchRuns runs, per block and size band (watchBand:
+// sizes within a factor of four; the first run of a process left out: it
+// makes the block's buffers). A run then goes to the CPU instead
+// (gParWatchCpu) when, in its band, the GPU's time a run is no longer
+// clearly under the CPU's, when the CPU's time is not known, or when the GPU
+// time spent since the band's last check is gParWatchGap times the CPU's (so
+// the checks cost at most about 1/gParWatchGap of it: 32 at first, doubled
+// at each check the GPU wins, to PAR_WATCH_GAP_MAX). The CPU's time is the
+// record's (gParRecCpuUs at gParRecCpuN items, scaled by items), or the last
+// check's. A check the CPU wins learns the CPU up to the band's largest run.
+#define PAR_WATCH_MIN 8
+#define PAR_WATCH_GAP_MAX 4096
+#define PAR_WATCH_BANDS 16
+bool gParWatch[256];     // this run is a GPU run the bounds chose
+bool gParWatchCpu[256];  // this run is the CPU's check
+bool gParWatchSeen[256]; // a watched run has been made in this process
+i64 gParWatchUs[4096];   // [block * PAR_WATCH_BANDS + band]
+i64 gParWatchN[4096];
+i64 gParWatchMaxN[4096];
+u32 gParWatchRuns[4096];
+i64 gParWatchGap[256];
+// The times a learned record carries (`,cpu=<us>:<n>` and `,gpu=<us>:<n>`):
+// what each device took at the size measured (-1 not known).
+i64 gParRecCpuUs[256];
+i64 gParRecCpuN[256];
+i64 gParRecGpuUs[256];
+i64 gParRecGpuN[256];
 // A block the program's last process ran only once while auto measured it: its
 // candidates' first runs are then their timings (warmTime), since a warm-up
 // would be all such a program ever runs. Read from the settings once, and
@@ -1153,6 +1185,22 @@ class ParDevice
         gParSetRuns[i] = (u32)0;
         gParSetBest[i] = (i64)-1;
         gParRecheck[i] = (u32)0;
+        gParWatch[i] = false;
+        gParWatchCpu[i] = false;
+        gParWatchSeen[i] = false;
+        for (u32 b = (u32)0; b < (u32)PAR_WATCH_BANDS; b = b + (u32)1)
+            {
+            u32 e = i * (u32)PAR_WATCH_BANDS + b;
+            gParWatchUs[e] = (i64)0;
+            gParWatchN[e] = (i64)0;
+            gParWatchMaxN[e] = (i64)0;
+            gParWatchRuns[e] = (u32)0;
+            }
+        gParWatchGap[i] = (i64)32;
+        gParRecCpuUs[i] = (i64)-1;
+        gParRecCpuN[i] = (i64)0;
+        gParRecGpuUs[i] = (i64)-1;
+        gParRecGpuN[i] = (i64)0;
 #if PAR_CUDA
         gParApi[i] = (i32)0;
         gParCudaRuns[i] = (u32)0;
@@ -2507,6 +2555,8 @@ class ParDevice
         if (gParLearned[i] || _hw == (String*)0)
             return;
         gParLearned[i] = true;
+        gParRecCpuUs[i] = (i64)-1;
+        gParRecGpuUs[i] = (i64)-1;
         readProgress(i, proto);
         String* v = store().get(learnedKey(i, proto));
         if (v == (String*)0)
@@ -2551,20 +2601,43 @@ class ParDevice
                 }
             }
 #if PAR_CUDA
-        // ,cuda or ,vulkan: the interface auto chose (none in a 0.73/0.74 record).
+        // ,cuda or ,vulkan: the interface auto chose (none in a 0.73/0.74
+        // record; ,cpu= is a time, below).
         if (c[at] == (u8)',' && gParApi[i] == (i32)0)
-            gParApi[i] = c[at + (u32)1] == (u8)'v' ? (i32)2 : c[at + (u32)1] == (u8)'c' ? (i32)1 : (i32)0;
+            gParApi[i] = c[at + (u32)1] == (u8)'v' ? (i32)2
+                       : c[at + (u32)1] == (u8)'c' && c[at + (u32)2] == (u8)'u' ? (i32)1 : (i32)0;
 #endif
         // ,one=<n>: the CPU runs the block on one thread at up to n items. A
         // bare ,one (0.9.3 to 1.1) said so at every size the CPU took, from
-        // whichever size was measured last, and is not read.
+        // whichever size was measured last, and is not read. ,cpu=<us>:<n>
+        // and ,gpu=<us>:<n>: each device's time at the size it was measured
+        // (the GPU choice's watch, gParWatch).
         for (; c[at] != (u8)0 && c[at] != (u8)';'; at = at + (u32)1)
-            if (c[at] == (u8)',' && c[at + (u32)1] == (u8)'o' && c[at + (u32)2] == (u8)'n' && c[at + (u32)3] == (u8)'e'
-                && c[at + (u32)4] == (u8)'=' && c[at + (u32)5] >= (u8)'0' && c[at + (u32)5] <= (u8)'9')
-                {
-                u32 o = at + (u32)5;
+            {
+            if (c[at] != (u8)',' || c[at + (u32)1] == (u8)0 || c[at + (u32)2] == (u8)0 || c[at + (u32)3] == (u8)0
+                || c[at + (u32)4] != (u8)'=' || c[at + (u32)5] < (u8)'0' || c[at + (u32)5] > (u8)'9')
+                continue;
+            u32 o = at + (u32)5;
+            u8 a1 = c[at + (u32)1];
+            u8 a2 = c[at + (u32)2];
+            u8 a3 = c[at + (u32)3];
+            if (a1 == (u8)'o' && a2 == (u8)'n' && a3 == (u8)'e')
                 gParOneUpTo[i] = num(c, &o);
+            bool rc = a1 == (u8)'c' && a2 == (u8)'p' && a3 == (u8)'u';
+            bool rg = a1 == (u8)'g' && a2 == (u8)'p' && a3 == (u8)'u';
+            if (rc || rg)
+                {
+                i64 us = num(c, &o);
+                if (c[o] != (u8)':' || c[o + (u32)1] < (u8)'0' || c[o + (u32)1] > (u8)'9')
+                    continue;
+                o = o + (u32)1;
+                i64 atN = num(c, &o);
+                if (atN <= (i64)0)
+                    continue;
+                if (rc) { gParRecCpuUs[i] = us; gParRecCpuN[i] = atN; }
+                else { gParRecGpuUs[i] = us; gParRecGpuN[i] = atN; }
                 }
+            }
         }
 
     // A one-thread run's time an item, in picoseconds, from auto's timing of
@@ -2655,6 +2728,32 @@ class ParDevice
             if (winner != (i32)4 && gParAllFrom[i] >= (i64)0 && gParAllFrom[i] <= n) gParAllFrom[i] = (i64)-1;
             if (winner != (i32)5 && gParRemFrom[i] >= (i64)0 && gParRemFrom[i] <= n) gParRemFrom[i] = (i64)-1;
             }
+        // The times this verdict rests on, where it was measured: the
+        // record carries them for the watch of a GPU choice (gParWatch).
+        if (gParMeasuring[i] && gParMeasN[i] > (i64)0)
+            {
+            i64 cb = cpuBestUs(i);
+            if (cb >= (i64)0 && cb < (i64)1 << (i64)50)
+                {
+                gParRecCpuUs[i] = cb;
+                gParRecCpuN[i] = gParMeasN[i];
+                }
+            if (gParGpuUs[i] >= (i64)0 && gParGpuUs[i] < (i64)1 << (i64)50)
+                {
+                gParRecGpuUs[i] = gParGpuUs[i];
+                gParRecGpuN[i] = gParMeasN[i];
+                }
+            }
+        saveLearned(i, proto);
+        if (reporting())
+            Log.info("par: %s: learned the %s wins at %ld items (CPU up to %ld, GPU from %ld, GPUs from %ld, all from %ld, remote from %ld)",
+                     gParBlock[i], choiceName(winner), n, gParCpuUpTo[i], gParGpuFrom[i], gParGpusFrom[i], gParAllFrom[i],
+                     gParRemFrom[i]);
+        }
+
+    // The block's learned record, written to the store.
+    static void saveLearned(u32 i, ParChunk* proto)
+        {
         Settings* st = store();
         String* v = String.withFormat("%ld,%ld,%ld,%ld,%ld", gParCpuUpTo[i], gParGpuFrom[i], gParGpusFrom[i], gParAllFrom[i],
                                       gParRemFrom[i]);
@@ -2664,6 +2763,10 @@ class ParDevice
 #endif
         if (gParOneUpTo[i] >= (i64)0)
             v.appendFormat(",one=%ld", gParOneUpTo[i]);
+        if (gParRecCpuUs[i] >= (i64)0)
+            v.appendFormat(",cpu=%ld:%ld", gParRecCpuUs[i], gParRecCpuN[i]);
+        if (gParRecGpuUs[i] >= (i64)0)
+            v.appendFormat(",gpu=%ld:%ld", gParRecGpuUs[i], gParRecGpuN[i]);
 #if !ARCH_wasm32
         // When it was learned, in epoch seconds, in its own `;` segment so the
         // field parser (which stops at the fields it knows) never sees it.
@@ -2671,10 +2774,6 @@ class ParDevice
 #endif
         st.set(learnedKey(i, proto), v);
         st.save();
-        if (reporting())
-            Log.info("par: %s: learned the %s wins at %ld items (CPU up to %ld, GPU from %ld, GPUs from %ld, all from %ld, remote from %ld)",
-                     gParBlock[i], choiceName(winner), n, gParCpuUpTo[i], gParGpuFrom[i], gParGpusFrom[i], gParAllFrom[i],
-                     gParRemFrom[i]);
         }
 
     // What is measured so far at this size, saved for the next process of
@@ -2801,12 +2900,12 @@ class ParDevice
         }
 
     // The best single device's time: the CPU (its better of all threads and
-    // one) or the GPU, whichever is faster; -1 while neither is known.
+    // one) or the GPU, whichever wins (gpuBeats); -1 while neither is known.
     static i64 singleUs(u32 i)
         {
         i64 cpu = cpuBestUs(i);
         i64 gpu = gParGpuUs[i];
-        if (gpu >= (i64)0 && (cpu < (i64)0 || gpu <= cpu))
+        if (gpu >= (i64)0 && (cpu < (i64)0 || gpuBeats(gpu, cpu)))
             return gpu;
         return cpu;
         }
@@ -2814,8 +2913,9 @@ class ParDevice
     // Which single device that is: 2 the GPU, 1 the CPU.
     static i32 singleWinner(u32 i)
         {
-        i64 single = singleUs(i);
-        return single >= (i64)0 && single == gParGpuUs[i] ? (i32)2 : (i32)1;
+        i64 cpu = cpuBestUs(i);
+        i64 gpu = gParGpuUs[i];
+        return gpu >= (i64)0 && (cpu < (i64)0 || gpuBeats(gpu, cpu)) ? (i32)2 : (i32)1;
         }
 
     // The best single device's second timed run (decide): the better of its
@@ -2841,11 +2941,23 @@ class ParDevice
     // the GPU alone and then ran every later run at 1.4 ms, where the GPU
     // alone takes 0.6 to 1.2 (its unified-memory GPU raises its clocks only
     // under sustained work, and its share of the split is too small for that).
+    //
+    // The GPU alone, too, must take under nine tenths of the CPU's time
+    // (gpuBeats): its one timed run sees none of the costs that come back
+    // only now and then (a buffer made again, other work on the GPU), and a
+    // near tie gains nothing on it. A skinny product (Inference.linear, one
+    // row) measured 410 us on the CPU and 407 on the GPU, and was learned
+    // as the GPU's.
+    static bool gpuBeats(i64 gpu, i64 cpu)
+        {
+        return gpu >= (i64)0 && cpu >= (i64)0 && gpu * (i64)10 < cpu * (i64)9;
+        }
+
     static i32 fastest(u32 i)
         {
         i64 cpu = cpuBestUs(i);
-        i32 winner = gParGpuUs[i] <= cpu ? (i32)2 : (i32)1;
-        i64 single = gParGpuUs[i] <= cpu ? gParGpuUs[i] : cpu;
+        i32 winner = gpuBeats(gParGpuUs[i], cpu) ? (i32)2 : (i32)1;
+        i64 single = winner == (i32)2 ? gParGpuUs[i] : cpu;
         i64 best = single;
         if (gParGpusUs[i] >= (i64)0 && gParGpusUs[i] < best && gParGpusUs[i] * (i64)10 < single * (i64)9)
             {
@@ -2860,6 +2972,105 @@ class ParDevice
         if (gParRemUs[i] >= (i64)0 && gParRemUs[i] < best)
             winner = (i32)5;
         return winner;
+        }
+
+    // The watch's entry for block i at n items: sizes within a factor of
+    // four share a band.
+    static u32 watchBand(u32 i, i64 n)
+        {
+        u32 bits = (u32)0;
+        for (i64 v = n; v > (i64)0; v = v >> (i64)1)
+            bits = bits + (u32)1;
+        u32 b = bits / (u32)2;
+        if (b >= (u32)PAR_WATCH_BANDS)
+            b = (u32)PAR_WATCH_BANDS - (u32)1;
+        return i * (u32)PAR_WATCH_BANDS + b;
+        }
+
+    // A GPU run the learned bounds chose (gParWatch): its whole time, toward
+    // the watch's mean. The first of a process makes the block's buffers
+    // (a mapped file's wrap, say) and is left out.
+    static void watchGpuRan(u32 i, i64 n, i64 took)
+        {
+        gParWatch[i] = false;
+        if (!gParWatchSeen[i])
+            {
+            gParWatchSeen[i] = true;
+            return;
+            }
+        u32 e = watchBand(i, n);
+        gParWatchUs[e] = gParWatchUs[e] + took;
+        gParWatchN[e] = gParWatchN[e] + n;
+        if (n > gParWatchMaxN[e])
+            gParWatchMaxN[e] = n;
+        gParWatchRuns[e] = gParWatchRuns[e] + (u32)1;
+        }
+
+    // Whether this run of a GPU choice, of n items, is the CPU's check
+    // (gParWatch's note).
+    static bool watchWantsCpu(u32 i, i64 n)
+        {
+        u32 e = watchBand(i, n);
+        if (gParWatchRuns[e] < (u32)PAR_WATCH_MIN || _hw == (String*)0)
+            return false;
+        if (gParRecCpuUs[i] < (i64)0 || gParRecCpuN[i] <= (i64)0)
+            return true;
+        i64 runs = (i64)gParWatchRuns[e];
+        i64 gpu = gParWatchUs[e] / runs;
+        i64 mean = gParWatchN[e] / runs;
+        i64 cpu = gParRecCpuUs[i] * mean / gParRecCpuN[i];
+        if (gpu * (i64)10 >= cpu * (i64)9)
+            return true;
+        // The GPU twice as slow as the record says (its time scaled up to a
+        // larger size, never down: a short run's time is mostly fixed).
+        if (gParRecGpuUs[i] >= (i64)0 && gParRecGpuN[i] > (i64)0)
+            {
+            i64 was = mean > gParRecGpuN[i] ? gParRecGpuUs[i] * mean / gParRecGpuN[i] : gParRecGpuUs[i];
+            if (gpu > was * (i64)2)
+                return true;
+            }
+        return gParWatchUs[e] >= cpu * gParWatchGap[i];
+        }
+
+    // The CPU's check ran n items in us. It is set against the GPU's time a
+    // run in n's band, scaled to n items: the CPU wins if it takes under
+    // nine tenths of that, and is learned up to the band's largest run (or
+    // n); else the GPU stays, and the next check waits twice as long. Either
+    // way the two times are the record's from now on.
+    static void watchCpuRan(u32 i, ParChunk* proto, i64 n, i64 us)
+        {
+        gParWatchCpu[i] = false;
+        u32 e = watchBand(i, n);
+        if (n <= (i64)0 || gParWatchRuns[e] == (u32)0)
+            return;
+        i64 runs = (i64)gParWatchRuns[e];
+        i64 mean = gParWatchN[e] / runs;
+        if (mean <= (i64)0)
+            mean = n;
+        i64 gpu = gParWatchUs[e] / runs * n / mean;
+        bool cpuWins = us * (i64)10 < gpu * (i64)9;
+        gParRecCpuUs[i] = us;
+        gParRecCpuN[i] = n;
+        gParRecGpuUs[i] = gParWatchUs[e] / runs;
+        gParRecGpuN[i] = mean;
+        i64 upTo = gParWatchMaxN[e] > n ? gParWatchMaxN[e] : n;
+        gParWatchUs[e] = (i64)0;
+        gParWatchN[e] = (i64)0;
+        gParWatchRuns[e] = (u32)0;
+        gParWatchMaxN[e] = (i64)0;
+        if (reporting())
+            Log.info("par: %s: auto checks its GPU choice at %ld items: the CPU %ld us, the GPU %ld us a run (over %ld runs)",
+                     gParBlock[i], n, us, gpu, runs);
+        if (cpuWins)
+            {
+            gParWatchGap[i] = (i64)32;
+            // learn() keeps the times of a measuring run only.
+            learn(i, proto, upTo, (i32)1);
+            return;
+            }
+        if (gParWatchGap[i] < (i64)PAR_WATCH_GAP_MAX)
+            gParWatchGap[i] = gParWatchGap[i] * (i64)2;
+        saveLearned(i, proto);
         }
 
     // Once every candidate is timed at the size being measured, the fastest
@@ -3001,6 +3212,8 @@ class ParDevice
         u32 i = slotOf(proto);
         gParMeasuring[i] = false;
         choose(proto, n);
+        gParWatch[i] = false;
+        gParWatchCpu[i] = false;
         return gParMeasuring[i];
         }
 
@@ -3085,6 +3298,8 @@ class ParDevice
         gParMeasuring[i] = false;
         gParBounded[i] = false;
         gParOneNow[i] = false;
+        gParWatch[i] = false;
+        gParWatchCpu[i] = false;
         // With no XC_PAR, in order (owner 2026-10-31): the user's setting
         // (par.<name>, par), then the program's Par.device, then the block's
         // own :device default, then auto. A user's explicit `auto` outranks
@@ -3137,7 +3352,15 @@ class ParDevice
             return (i32)3;
             }
         if (gParGpuFrom[i] >= (i64)0 && n >= gParGpuFrom[i])
+            {
+            if (watchWantsCpu(i, n))
+                {
+                gParWatchCpu[i] = true;
+                return (i32)1;
+                }
+            gParWatch[i] = true;
             return (i32)2;
+            }
         if (gParCpuUpTo[i] >= (i64)0 && n <= gParCpuUpTo[i])
             return (i32)1;
         // Measuring: a size more than twice or less than half the one being
@@ -3300,6 +3523,8 @@ class ParDevice
             return;
         noteRun(i, proto);
         noteCpuRate(i, proto, gParLastN[i], us);
+        if (gParWatchCpu[i])
+            watchCpuRan(i, proto, gParLastN[i], us);
         if (gParMeasuring[i] && gParRecheck[i] == (u32)1)
             {
             gParOneNow[i] = false;
@@ -4406,6 +4631,8 @@ class ParDevice
         if (chainHold(bi, (u32)2, l, took, gpuUs))
             return;
         noteRun(bi, proto);
+        if (gParWatch[bi])
+            watchGpuRan(bi, gParLastN[bi], took);
         // The interface the block's period is kept under (#1692); a deferred
         // run's report comes from the drain, after later runs, and says so in
         // deferBegin instead.

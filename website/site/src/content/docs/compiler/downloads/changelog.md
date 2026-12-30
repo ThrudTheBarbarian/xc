@@ -133,6 +133,22 @@ Everything since 1.1.
 
 ### Fixed
 
+- **Products of a few rows by the weights of a mapped tensor file no longer
+  stall on the GPU, and `par` auto no longer keeps a GPU choice that turns
+  out slower.** On macOS the GPU keeps a buffer over each block of memory it
+  reads in place, sixteen at most, and dropped them in turn: the buffer over
+  a whole mapped weights file was dropped every sixteen new buffers and made
+  again, 50 to 120 ms each time for a file of a few gigabytes. Now the buffer
+  used longest ago gives way. 1,400 `Inference.linear` products of 1 to 8
+  rows by bf16 weights of a 6 GB file took 21 s on the GPU and now take
+  0.36 s (0.41 s on the CPU). Auto, which times each device once at a size
+  and keeps the winner, now also adds up the whole time of every GPU run it
+  chose that way, and runs the block on the CPU now and then to compare:
+  when the GPU's time comes near the CPU's, when it doubles, and otherwise
+  after GPU time worth 32 CPU runs (then 64, 128, up to 4096), so the checks
+  cost at most a few percent. When the CPU is faster, auto learns the CPU. A
+  GPU must also be more than 10% faster than the CPU to win a measurement;
+  a near tie goes to the CPU. Learned records now carry each device's time.
 - **A getter that returns a class instance by value gives the right value**
   (#2121). Reading a field the class answers with such a getter, as an
   operand of a tensor expression (`x * o.grad`) or as a call's argument,

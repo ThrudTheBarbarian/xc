@@ -805,14 +805,16 @@ the block starts, its number of items (`n`) is compared with them:
 
 | `n` is… | the block runs on | and `auto`… |
 |---|---|---|
-| at least an arrangement's smallest win | that arrangement | measures nothing |
+| at least an arrangement's smallest win | that arrangement | measures nothing (the GPU alone is checked now and then, below) |
 | at most the CPU's largest win | the CPU | measures nothing |
 | between them, or they are unknown | each candidate in turn, GPUs first | measures this size and learns from it |
 
 Measuring a size takes several runs of the block in one run of the program,
 because each device's first run is a warm-up: each candidate runs twice and
 its second run is timed. If the CPU finishes in under a millisecond before any
-GPU has been timed, the CPU wins at `n`. A size the block meets once and never
+GPU has been timed, the CPU wins at `n`. The GPU wins only when its time is
+under nine tenths of the CPU's: one timed run does not show costs that come
+back only now and then, and a near tie gains nothing on the GPU. A size the block meets once and never
 again is not measured to the end in one run, unless the program runs with
 `XC_PAR_PROBE=1`, which measures each block to the end on its first run (see
 below); one it meets repeatedly is, and partial measurements carry over to the
@@ -848,6 +850,28 @@ To start again, delete the block's `par.learned.…` keys from the settings stor
 or set the block's own setting (below), which `auto` never overrides.
 `XC_PAR_REPORT=1` prints each decision, each measurement and each change to
 the two numbers as it happens.
+
+#### Checking a GPU choice
+
+A GPU win rests on one timed run of each device, which a busy machine or a
+cost that comes only now and then can mislead. So when the learned numbers
+send a run to the GPU, `auto` adds up the whole time of each such run (its
+arrays shared or copied, the launch, the wait and the results back), for
+sizes within a factor of four of each other, and every so often runs the
+block on the CPU instead to compare. It does so after at least eight GPU runs
+at those sizes, when:
+
+- the GPU's time a run has come within a tenth of the CPU's, or above it;
+- the GPU's time a run is twice what was measured;
+- the CPU's time is not known; or
+- the GPU time spent since the last check is 32 times the CPU's time, so the
+  checks cost about 3% at most. Each check the GPU wins doubles this, up to
+  4096 times.
+
+When the CPU's run is under nine tenths of the GPU's time a run at that size,
+the CPU wins at that size and the numbers change as for a measured win.
+The learned value also keeps each device's last time and the size it was
+taken at (`…,cpu=<µs>:<items>,gpu=<µs>:<items>`), and a check updates both.
 
 #### Small runs
 

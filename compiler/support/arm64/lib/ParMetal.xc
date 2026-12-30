@@ -72,11 +72,19 @@ pointer gMtlQueue;
 // (0.5 us a 16 KB page: 1.3 ms of GPU time for a 64 MB weight). A buffer is
 // kept per (block, length) until the block is freed: the runtime calls
 // parMetalFreed first (_xtc_simd_free_hook), which drops every buffer over
-// the freed range, as a no-copy buffer must not outlive its pages.
+// the freed range, as a no-copy buffer must not outlive its pages. When the
+// table is full, the buffer used longest ago gives way (gMtlShUse, a use's
+// stamp from gMtlShClock), and a free slot is taken before any is: a mapped
+// file of many gigabytes, whose wrap costs 50 ms and more, stays wrapped
+// while runs keep binding it, however many short-lived arrays come and go
+// beside it. Taken in turn, the slots dropped it every sixteen new buffers:
+// products of a few rows by the weights of a 6 GB file wrapped it again on
+// one run in ten, 118 ms each time, 97% of their time on the GPU.
 pointer gMtlShBase[16];
 u64 gMtlShLen[16];
 pointer gMtlShBuf[16];
-u32 gMtlShNext;
+u64 gMtlShUse[16];
+u64 gMtlShClock;
 i32 gMtlShLock;
 bool gMtlShHooked;
 void _xtc_simd_set_free_hook(pointer f);
@@ -209,7 +217,11 @@ class ParMetal
         shLock();
         for (u32 q = (u32)0; q < (u32)16 && b == (pointer)0; q = q + (u32)1)
             if (gMtlShBuf[q] != (pointer)0 && gMtlShBase[q] == base && gMtlShLen[q] == pages)
+                {
                 b = ((parMsg0_t*)_send)(gMtlShBuf[q], sel("retain"));
+                gMtlShClock = gMtlShClock + (u64)1;
+                gMtlShUse[q] = gMtlShClock;
+                }
         shUnlock();
         if (b != (pointer)0)
             return b;
@@ -222,11 +234,24 @@ class ParMetal
         // being dispatched), so the gap needs no care of its own.
         pointer keep = ((parMsg0_t*)_send)(b, sel("retain"));
         shLock();
-        pointer old = gMtlShBuf[gMtlShNext];
-        gMtlShBuf[gMtlShNext] = keep;
-        gMtlShBase[gMtlShNext] = base;
-        gMtlShLen[gMtlShNext] = pages;
-        gMtlShNext = (gMtlShNext + (u32)1) % (u32)16;
+        // A free slot, else the one used longest ago.
+        u32 at = (u32)0;
+        for (u32 q = (u32)0; q < (u32)16; q = q + (u32)1)
+            {
+            if (gMtlShBuf[q] == (pointer)0)
+                {
+                at = q;
+                break;
+                }
+            if (gMtlShUse[q] < gMtlShUse[at])
+                at = q;
+            }
+        pointer old = gMtlShBuf[at];
+        gMtlShBuf[at] = keep;
+        gMtlShBase[at] = base;
+        gMtlShLen[at] = pages;
+        gMtlShClock = gMtlShClock + (u64)1;
+        gMtlShUse[at] = gMtlShClock;
         shUnlock();
         if (old != (pointer)0)
             ((parMsg0_t*)_send)(old, sel("release"));
