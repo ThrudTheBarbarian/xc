@@ -19,221 +19,11 @@
 // process without that permission every multicast datagram on the network
 // (sendto fails with EHOSTUNREACH, and none arrives), on the loopback none.
 // A daemon that answers on both is taken once, at its network address.
-#import "Socket.xc"
+#import "UdpSocket.xc"
 #import "ParDevice.xc"   // the clock
 
 #define MDNS_PORT 5353
-#define MDNS_GROUP_BE 0xFB0000E0       // 224.0.0.251 in network byte order (as a u32 in memory)
 #define MDNS_SERVICE "_xcd._tcp.local"
-
-#if !_SOCKET_NO_TCP
-#if OS_windows
-i32 sendto(u64 s, u8* buf, i32 len, i32 flags, u8* to, i32 tolen);
-i32 recvfrom(u64 s, u8* buf, i32 len, i32 flags, u8* from, i32* fromlen);
-#else
-i64 sendto(i32 fd, u8* buf, u64 len, i32 flags, u8* to, u32 tolen);
-i64 recvfrom(i32 fd, u8* buf, u64 len, i32 flags, u8* from, u32* fromlen);
-#endif
-#endif
-
-// A UDP socket: the daemon's, bound to 5353 and joined to the group, or a
-// browser's on a port of its own.
-class MdnsSocket
-    {
-    i64 _fd;
-    bool _open;
-
-    static MdnsSocket* open(bool responder)
-        {
-#if _SOCKET_NO_TCP
-        return (MdnsSocket*)0;
-#else
-        if (!_socket_startup())
-            return (MdnsSocket*)0;
-        u8 sa[16];
-        for (u32 i = (u32)0; i < (u32)16; i = i + (u32)1)
-            sa[i] = (u8)0;
-#if OS_windows || ARCH_x86_64 || OS_linux || OS_android
-        sa[0] = (u8)2;
-#else
-        sa[0] = (u8)16;
-        sa[1] = (u8)2;
-#endif
-        if (responder)
-            {
-            sa[2] = (u8)(MDNS_PORT >> 8);
-            sa[3] = (u8)(MDNS_PORT & 255);
-            }
-        i32 one = (i32)1;
-        // ip_mreq: the group, then the interface (any).
-        u8 mreq[8];
-        for (u32 i = (u32)0; i < (u32)8; i = i + (u32)1)
-            mreq[i] = (u8)0;
-        mreq[0] = (u8)224;
-        mreq[3] = (u8)251;
-#if OS_windows
-        u64 h = socket((i32)2, (i32)2, (i32)17);
-        if (h == (u64)0xFFFFFFFFFFFFFFFF)
-            return (MdnsSocket*)0;
-        if (responder)
-            {
-            setsockopt(h, (i32)0xFFFF, (i32)4, (u8*)&one, (i32)4);          // SO_REUSEADDR
-            if (bind(h, &sa[0], (i32)16) != (i32)0)
-                {
-                closesocket(h);
-                return (MdnsSocket*)0;
-                }
-            setsockopt(h, (i32)0, (i32)12, &mreq[0], (i32)8);               // IP_ADD_MEMBERSHIP
-            mreq[4] = (u8)127;
-            mreq[7] = (u8)1;
-            setsockopt(h, (i32)0, (i32)12, &mreq[0], (i32)8);               // and on the loopback
-            }
-        i64 fd = (i64)h;
-#else
-        i32 h = socket((i32)2, (i32)2, (i32)17);
-        if (h < (i32)0)
-            return (MdnsSocket*)0;
-        if (responder)
-            {
-#if ARCH_x86_64 || OS_linux || OS_android
-            setsockopt(h, (i32)1, (i32)2, (u8*)&one, (u32)4);                // SO_REUSEADDR
-            setsockopt(h, (i32)1, (i32)15, (u8*)&one, (u32)4);               // SO_REUSEPORT
-#else
-            setsockopt(h, (i32)0xFFFF, (i32)4, (u8*)&one, (u32)4);           // SO_REUSEADDR
-            setsockopt(h, (i32)0xFFFF, (i32)0x0200, (u8*)&one, (u32)4);      // SO_REUSEPORT
-#endif
-            if (bind(h, &sa[0], (u32)16) != (i32)0)
-                {
-                _socket_closeFd((i64)h);
-                return (MdnsSocket*)0;
-                }
-            // The group on the default interface, then on the loopback (a
-            // system with no multicast there refuses the second: no matter).
-            for (u32 j = (u32)0; j < (u32)2; j = j + (u32)1)
-                {
-                if (j == (u32)1)
-                    {
-                    mreq[4] = (u8)127;
-                    mreq[7] = (u8)1;
-                    }
-#if ARCH_x86_64 || OS_linux || OS_android
-                setsockopt(h, (i32)0, (i32)35, &mreq[0], (u32)8);            // IP_ADD_MEMBERSHIP
-#else
-                setsockopt(h, (i32)0, (i32)12, &mreq[0], (u32)8);
-#endif
-                }
-            }
-        i64 fd = (i64)h;
-#endif
-        MdnsSocket* s = new MdnsSocket();
-        s._fd = fd;
-        s._open = true;
-        return s;
-#endif
-        }
-
-    // Multicast from here on goes out of the loopback, not the default
-    // interface.
-    void useLoopback(void)
-        {
-#if !_SOCKET_NO_TCP
-        u8 lo[4];
-        lo[0] = (u8)127;
-        lo[1] = (u8)0;
-        lo[2] = (u8)0;
-        lo[3] = (u8)1;
-#if OS_windows
-        setsockopt((u64)_fd, (i32)0, (i32)9, &lo[0], (i32)4);               // IP_MULTICAST_IF
-#elif ARCH_x86_64 || OS_linux || OS_android
-        setsockopt((i32)_fd, (i32)0, (i32)32, &lo[0], (u32)4);
-#else
-        setsockopt((i32)_fd, (i32)0, (i32)9, &lo[0], (u32)4);
-#endif
-#endif
-        }
-
-    void close(void)
-        {
-#if !_SOCKET_NO_TCP
-        if (_open)
-            _socket_closeFd(_fd);
-#endif
-        _open = false;
-        }
-
-    // A datagram to ip (network byte order, as four bytes) and port.
-    bool send(u8* p, u32 n, u8* ip, u16 port)
-        {
-#if _SOCKET_NO_TCP
-        return false;
-#else
-        u8 sa[16];
-        for (u32 i = (u32)0; i < (u32)16; i = i + (u32)1)
-            sa[i] = (u8)0;
-#if OS_windows || ARCH_x86_64 || OS_linux || OS_android
-        sa[0] = (u8)2;
-#else
-        sa[0] = (u8)16;
-        sa[1] = (u8)2;
-#endif
-        sa[2] = (u8)(port >> (u16)8);
-        sa[3] = (u8)(port & (u16)255);
-        sa[4] = ip[0];
-        sa[5] = ip[1];
-        sa[6] = ip[2];
-        sa[7] = ip[3];
-#if OS_windows
-        return sendto((u64)_fd, p, (i32)n, (i32)0, &sa[0], (i32)16) == (i32)n;
-#else
-        return sendto((i32)_fd, p, (u64)n, (i32)0, &sa[0], (u32)16) == (i64)n;
-#endif
-#endif
-        }
-
-    // The next datagram within ms: its length, or -1 when none came. The
-    // sender's address and port are written to ip (four bytes) and port.
-    i32 recv(u8* p, u32 cap, u8* ip, u16* port, i32 ms)
-        {
-#if _SOCKET_NO_TCP
-        return (i32)-1;
-#else
-        _SocketPoll pl;
-#if OS_windows
-        pl.fd = (u64)_fd;
-        pl._pad = (i32)0;
-#else
-        pl.fd = (i32)_fd;
-#endif
-        pl.events = (i16)_SOCKET_POLLIN;
-        pl.revents = (i16)0;
-#if OS_windows
-        i32 r = WSAPoll((pointer)&pl, (u32)1, ms);
-#elif LIBC_glibc || LIBC_musl
-        i32 r = poll((pointer)&pl, (u64)1, ms);
-#else
-        i32 r = poll((pointer)&pl, (u32)1, ms);
-#endif
-        if (r <= (i32)0 || ((i32)pl.revents & (i32)_SOCKET_POLLIN) == (i32)0)
-            return (i32)-1;
-        u8 sa[128];
-#if OS_windows
-        i32 len = (i32)128;
-        i32 n = recvfrom((u64)_fd, p, (i32)cap, (i32)0, &sa[0], &len);
-#else
-        u32 len = (u32)128;
-        i32 n = (i32)recvfrom((i32)_fd, p, (u64)cap, (i32)0, &sa[0], &len);
-#endif
-        if (n < (i32)0)
-            return (i32)-1;
-        *port = ((u16)sa[2] << (u16)8) | (u16)sa[3];
-        ip[0] = sa[4];
-        ip[1] = sa[5];
-        ip[2] = sa[6];
-        ip[3] = sa[7];
-        return n;
-#endif
-        }
-    }
 
 // A service found by a browse: where it is, and its pool.
 class MdnsService : Object
@@ -421,7 +211,7 @@ class Mdns
         }
     // A response's SRV port and TXT pool for the service, or null when the
     // packet is not one (the address is the sender's).
-    static MdnsService* parseAnswer(u8* p, u32 n, u8* ip, u8* version)
+    static MdnsService* parseAnswer(u8* p, u32 n, String* host, u8* version)
         {
         if (n < (u32)12 || ((u32)p[2] & (u32)0x80) == (u32)0)
             return (MdnsService*)0;
@@ -482,20 +272,9 @@ class Mdns
         if (!ours || port == (u16)0 || !sameVersion)
             return (MdnsService*)0;
         MdnsService* s = new MdnsService();
-        s.host = Mdns.dotted(ip);
+        s.host = host;
         s.port = port;
         s.pool = pool;
-        return s;
-        }
-    static String* dotted(u8* ip)
-        {
-        String* s = new String();
-        for (u32 i = (u32)0; i < (u32)4; i = i + (u32)1)
-            {
-            if (i > (u32)0)
-                s.appendByte((u8)'.');
-            s.append(String.withU32((u32)ip[i]));
-            }
         return s;
         }
 
@@ -511,26 +290,27 @@ class Mdns
     static Array* browse(u8* pool, u8* version, i32 first, i32 quiet, i32 most)
         {
         Array* found = new Array();
-        MdnsSocket* s = MdnsSocket.open(false);
-        if (s == (MdnsSocket*)0)
+        UdpSocket* s = (UdpSocket*)0;
+        try
+            {
+            s = UdpSocket.bind((u16)0);
+            }
+        catch (UdpSocketError e)
+            {
             return found;
-        u8 group[4];
-        group[0] = (u8)224;
-        group[1] = (u8)0;
-        group[2] = (u8)0;
-        group[3] = (u8)251;
+            }
+        String* group = String.withCString("224.0.0.251");
         Data* q = Mdns.query();
-        bool sent = s.send(q.bytes(), q.length(), &group[0], (u16)MDNS_PORT);
+        bool sent = s.send(q.bytes(), q.length(), group, (u16)MDNS_PORT);
         if (!sent && ParDevice.reporting())
-            Log.info("par: mdns: the query could not be sent on the local network (on macOS: is Local Network access allowed?)");
-        s.useLoopback();
-        if (!s.send(q.bytes(), q.length(), &group[0], (u16)MDNS_PORT) && ParDevice.reporting())
+            Log.info("par: mdns: the query could not be sent on the local network (on macOS: is Local Network Access allowed?)");
+        s.setMulticastInterface(String.withCString("127.0.0.1"));
+        if (!s.send(q.bytes(), q.length(), group, (u16)MDNS_PORT) && ParDevice.reporting())
             Log.info("par: mdns: the query could not be sent on the loopback");
         i64 start = ParDevice.nowUs() / (i64)1000;
         i64 last = (i64)-1;          // when the latest daemon's answer came
         u8 buf[1500];
-        u8 ip[4];
-        u16 port = (u16)0;
+        UdpPeer* from = new UdpPeer();
         while (true)
             {
             i64 until = start + (i64)most;
@@ -545,13 +325,13 @@ class Mdns
             i64 left = until - ParDevice.nowUs() / (i64)1000;
             if (left <= (i64)0)
                 break;
-            i32 n = s.recv(&buf[0], (u32)1500, &ip[0], &port, (i32)left);
+            i32 n = s.receiveWithin((i32)left, &buf[0], (u32)1500, from);
             if (n <= (i32)0)
                 continue;
-            MdnsService* svc = Mdns.parseAnswer(&buf[0], (u32)n, &ip[0], version);
+            MdnsService* svc = Mdns.parseAnswer(&buf[0], (u32)n, from.host(), version);
             if (ParDevice.reporting())
                 {
-                Log.info("par: mdns: %d bytes from %s:%u after %ld ms, %s", n, Mdns.dotted(&ip[0]).cString(), (u32)port,
+                Log.info("par: mdns: %d bytes from %s:%u after %ld ms, %s", n, from.host().cString(), (u32)from.port(),
                          ParDevice.nowUs() / (i64)1000 - start, svc == (MdnsService*)0 ? "not a daemon's answer" : "a daemon");
                 }
             if (svc == (MdnsService*)0 || !svc.pool.equals(String.withCString(pool)))
@@ -618,37 +398,42 @@ class MdnsResponder : Object
         }
     void run(void)
         {
-        MdnsSocket* s = MdnsSocket.open(true);
-        if (s == (MdnsSocket*)0)
+        UdpSocket* s = (UdpSocket*)0;
+        try
+            {
+            s = UdpSocket.open(false);
+            s.setReuse(true);
+            s.bindTo(String.withCString("0.0.0.0"), (u16)MDNS_PORT);
+            }
+        catch (UdpSocketError e)
             {
             Log.info("xcd: mdns: cannot open port 5353, not advertising");
             return;
             }
+        String* group = String.withCString("224.0.0.251");
+        // The group on the default interface, then on the loopback (a system
+        // with no multicast there refuses the second: no matter).
+        s.joinGroup(group);
+        s.joinGroupOn(group, String.withCString("127.0.0.1"));
         Data* a = Mdns.answer("xcd", _port, _pool.cString(), _version.cString());
-        u8 group[4];
-        group[0] = (u8)224;
-        group[1] = (u8)0;
-        group[2] = (u8)0;
-        group[3] = (u8)251;
         // The announcement fails when this process may not use the local
         // network (macOS's Local Network privacy): no program elsewhere can
         // find the daemon then, and those on this machine find it on the
         // loopback.
-        if (!s.send(a.bytes(), a.length(), &group[0], (u16)MDNS_PORT))
+        if (!s.send(a.bytes(), a.length(), group, (u16)MDNS_PORT))
             Log.info("xcd: mdns: cannot send on the local network (on macOS: is Local Network access allowed?); found on this machine only");
         u8 buf[1500];
-        u8 ip[4];
-        u16 port = (u16)0;
+        UdpPeer* from = new UdpPeer();
         while (!_stop)
             {
-            i32 n = s.recv(&buf[0], (u32)1500, &ip[0], &port, (i32)500);
+            i32 n = s.receiveWithin((i32)500, &buf[0], (u32)1500, from);
             if (n <= (i32)0)
                 continue;
             if (Mdns.asksForService(&buf[0], (u32)n))
                 {
                 if (ParDevice.reporting())
-                    Log.info("xcd: mdns: query from %s:%u, answered", Mdns.dotted(&ip[0]).cString(), (u32)port);
-                s.send(a.bytes(), a.length(), &ip[0], port);
+                    Log.info("xcd: mdns: query from %s:%u, answered", from.host().cString(), (u32)from.port());
+                s.sendTo(from, a.bytes(), a.length());
                 }
             }
         s.close();

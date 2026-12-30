@@ -53,6 +53,7 @@ All of it needs a real heap (**`-falloc=heap`**), which is the default on the
 | [`Validator`](/compiler/api/validator/) | Rules a field's text must pass, with a message for each. **Not** in the umbrella — import by name. |
 | [`SortDescriptor`](/compiler/api/sortdescriptor/) | A stable sort of records by one key and then the next. **Not** in the umbrella — import by name. |
 | [`Socket`](/compiler/api/socket/) | A TCP connection, the same calls on every hosted target. **Not** in the umbrella — import by name. |
+| [`UdpSocket`](/compiler/api/udpsocket/) | UDP datagrams, IPv4 and IPv6, unicast and multicast. **Not** in the umbrella — import by name. |
 | [`CSV`](/compiler/api/csv/) | Comma-separated values to rows of strings and back. **Not** in the umbrella — import by name. |
 | [`Coder`](/compiler/api/coder/) | Keyed archiving of an object graph to JSON, optionally gzipped. **Not** in the umbrella — import by name. |
 

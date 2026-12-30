@@ -93,6 +93,7 @@ const SIDEBAR = [
 								{ label: 'String', slug: 'compiler/api/string' },
 								{ label: 'Tensor', slug: 'compiler/api/tensor' },
 								{ label: 'Tokenizer', slug: 'compiler/api/tokenizer' },
+								{ label: 'UdpSocket', slug: 'compiler/api/udpsocket' },
 								{ label: 'UndoManager', slug: 'compiler/api/undomanager' },
 								{ label: 'Validator', slug: 'compiler/api/validator' },
 							],

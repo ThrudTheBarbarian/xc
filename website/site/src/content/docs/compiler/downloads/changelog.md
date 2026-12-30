@@ -133,6 +133,13 @@ Everything since 1.1.
 
 ### Added
 
+- **`UdpSocket`: UDP datagrams** (#2108). A UDP socket of the same shape as
+  `Socket`: `bind`, `bindLoopback`, `bindV6`, `bindV6Loopback` (IPv4 or
+  IPv6-only), `send`/`sendTo` and `receive`/`receiveWithin` with the peer's
+  address in a `UdpPeer`, multicast `joinGroup`/`leaveGroup` (with an
+  interface where needed), `setTtl`, and `fd()` for `FdWatch` on the run
+  loop. macOS, Linux and Windows (also iOS and Android). `Mdns` now uses it.
+  See [UdpSocket](/compiler/api/udpsocket/).
 - **Plugins by protocol version (`protocol/1`), with `:ipc` protocols**
   (#1860). A bundle built from `:ipc` protocols exports the boundary entry
   points and records each protocol it provides and requires (version, methods

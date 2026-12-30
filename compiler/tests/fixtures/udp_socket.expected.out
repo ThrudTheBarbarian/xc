@@ -1,0 +1,18 @@
+  ok   bind: two loopback sockets get free ports
+  ok   hole punch: both send before either receives
+  ok   hole punch: each receives the other's datagram with its address and port
+  ok   sendTo replies to the peer address
+  ok   sendData and receiveData
+  ok   an empty datagram has length 0
+  ok   nothing waiting: receive -1, waitReadable false
+  ok   a host name resolves (localhost)
+  ok   setTtl: 1..255, datagrams still arrive
+  ok   IPv6 loopback: bind, send, ::1 sender, sendTo reply
+  ok   IPv6 setTtl
+  ok   IPv6 empty datagram
+  ok   multicast IPv4: join on loopback, send, receive, leave
+  ok   multicast IPv4: join and leave the default interface
+  ok   multicast IPv6: interface, TTL, loopback, join and leave agree
+  ok   FdWatch on the run loop delivers a datagram
+  ok   a closed socket refuses everything
+PASS: udp_socket (0 failed)

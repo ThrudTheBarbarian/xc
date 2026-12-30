@@ -31,6 +31,7 @@ support/
     Validator.xc        ← rules a field's text must pass
     SortDescriptor.xc   ← sort records by keys
     Socket.xc           ← a TCP connection
+    UdpSocket.xc        ← UDP datagrams, IPv4 and IPv6, unicast and multicast
     WebSocket.xc        ← WebSocket clients and servers over it
     IPC.xc              ← a client and a worker through an agreed protocol
     Comparable.xc  Hashable.xc  Enumerable.xc  Copying.xc  Codable.xc  Error.xc   ← protocols
@@ -153,6 +154,7 @@ and every method grouped by task with a jump-list at the top.
 | [`Validator`](/compiler/api/validator/) | rules a field's text must pass |
 | [`SortDescriptor`](/compiler/api/sortdescriptor/) | sort records by keys |
 | [`Socket`](/compiler/api/socket/) | a TCP connection |
+| [`UdpSocket`](/compiler/api/udpsocket/) | UDP datagrams: bind, send and receive with the peer address, multicast, TTL, and on the run loop through FdWatch |
 | [`WebSocket`](/compiler/api/websocket/) | WebSocket (RFC 6455) clients and servers over Socket; wss through the TLS layer |
 | [`IPC`](/compiler/api/ipc/) | a client and a worker through an agreed `:ipc` protocol: generated proxies, every reply exactly once, blocking calls with a timeout |
 | [`CSV`](/compiler/api/csv/) | comma-separated values to rows and back |
