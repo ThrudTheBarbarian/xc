@@ -10,7 +10,12 @@
 #       test chain (`_dv<n>_c<k>`) and the dispatch as the fallback (`_virt`);
 #   (c) the four classes there include OpKeep, which inherits OpMul's method:
 #       its own vtable is a candidate (`_c3`) and it prints the right value;
-#   (d) runD: a method with a loop is not a small leaf: no `_dv` block.
+#   (d) runD: of the two implementations, Big.work has a loop and is not a
+#       small leaf, so it is no candidate; Bigger.work is. The candidates that
+#       are not leaves are passed over, not the site (#566): the loop is
+#       versioned on Bigger alone, one copy (`_v0`, no `_v1`) with no indirect
+#       call, and every other class, Big among them, takes the original loop
+#       and its dispatch.
 #   (e) runE: (a) with the loop at the function's very entry, where the memory
 #       token is the function's own parameter.
 #
@@ -138,8 +143,14 @@ for A in $TARGETS; do
     # (b), (c) the test chain over four classes and the fallback.
     grep -qE '_dv[0-9]+_c3:$' "$W/b" || { echo "FAIL -A $A: runB has no test for a fourth class (OpKeep)"; fail=1; }
     grep -qE '_dv[0-9]+_virt:$' "$W/b" || { echo "FAIL -A $A: runB has no fallback dispatch"; fail=1; }
-    # (d)
-    if grep -qE '_dv[0-9]+_' "$W/d"; then echo "FAIL -A $A: runD was devirtualised"; fail=1; fi
+    # (d) one copy, for Bigger, with no indirect call; the dispatch kept for
+    # the rest.
+    grep -qE '_dv[0-9]+_v0[^:]*:$' "$W/d" || { echo "FAIL -A $A: runD is not versioned on Bigger, its one small leaf"; fail=1; }
+    if grep -qE '_dv[0-9]+_v1[^:]*:$' "$W/d"; then echo "FAIL -A $A: runD has a copy for Big, whose method is not a small leaf"; fail=1; fi
+    dind=$(awk '/:$/ { c = ($0 ~ /_dv[0-9]+_v[0-9]+/) } c && /(^|[[:space:]])blr[[:space:]]|call[[:space:]]+(r[0-9a-z]+|qword|\*)/ { n++ } END { print n + 0 }' "$W/d")
+    [ "$dind" = 0 ] || { echo "FAIL -A $A: $dind indirect calls in runD's copy for Bigger"; fail=1; }
+    dvirt=$(awk '/:$/ { c = ($0 ~ /_dv[0-9]+_v[0-9]+/) } !c && /(^|[[:space:]])blr[[:space:]]|call[[:space:]]+(r[0-9a-z]+|qword|\*)/ { n++ } END { print n + 0 }' "$W/d")
+    [ "$dvirt" -ge 1 ] || { echo "FAIL -A $A: runD keeps no dispatch for Big"; fail=1; }
 done
 
 # This machine: -O0 (no devirtualisation) and -O3 print the same values.
