@@ -82,8 +82,15 @@ if command -v clang > /dev/null && [ "${XC##*/}" = xcc-xc ]; then
             [ "$(fused "$(cdot "$W/ca.s")")" = 0 ] || { echo "FAIL C on $t fused under -fgoal=accuracy $rt"; fail=1; }
         done
     done
-    "$XC" -q -O2 -A x86_64 -mavx2 -fgoal=accuracy -S -o "$W/cxa.s" "$W/c.c" || { echo "FAIL build C accuracy x86_64"; exit 1; }
-    [ "$(xfused "$W/cxa.s")" = 0 ] || { echo "FAIL C on x86-64 fused under -fgoal=accuracy"; fail=1; }
+    # dot's body here too, for the same reason: a host without the x86-64
+    # runtime library compiles the runtime in, and its matrix kernels (the
+    # speed form of Inference.linear) fuse by design.
+    xdot() { awk '/^dot:/{p=1;next} p&&/^[A-Za-z_$][^ ]*:/&&!/^\.L/{p=0} p' "$1" > "$1.dot"; echo "$1.dot"; }
+    for rt in "" --no-runtime-lib; do
+        "$XC" -q -O2 -A x86_64 -mavx2 -fgoal=accuracy $rt -S -o "$W/cxa.s" "$W/c.c" || { echo "FAIL build C accuracy x86_64 $rt"; exit 1; }
+        grep -q '^dot:' "$W/cxa.s" || { echo "FAIL fp-accuracy: no dot in the x86-64 C accuracy program ($rt)"; fail=1; }
+        [ "$(xfused "$(xdot "$W/cxa.s")")" = 0 ] || { echo "FAIL C on x86-64 fused under -fgoal=accuracy $rt"; fail=1; }
+    done
 fi
 # x86-64 xc code in an -mavx2 build: a speed loop fuses, an accuracy one does
 # not (both compilers).
