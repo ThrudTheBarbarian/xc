@@ -6226,8 +6226,10 @@ class ClassInfo
             // A PROPERTY read is a method call. The analyser chose the getter
             // — the ivar and the accessor can share a name, and which one a
             // mention means is its decision, not this one's.
+            // A class instance it hands back by value goes into a slot, as a
+            // call's does (#2121).
             if (n.getter() != 0)
-                return lowerPropertyGet(n);
+                return spillClassValue(lowerPropertyGet(n), n);
             Node* sid = staticMemberIdent(n);    // `Class.field` (#1991)
             if (sid != 0)
                 return lowerExpr(sid);

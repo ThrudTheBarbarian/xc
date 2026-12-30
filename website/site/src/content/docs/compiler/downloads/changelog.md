@@ -112,6 +112,13 @@ Everything since 1.1.
 
 ### Fixed
 
+- **A getter that returns a class instance by value gives the right value**
+  (#2121). Reading a field the class answers with such a getter, as an
+  operand of a tensor expression (`x * o.grad`) or as a call's argument,
+  passed something other than the instance, so the program stopped with a
+  shape that does not broadcast or crashed. The instance now goes into a
+  slot of the caller's frame, as a call's result does, and a read calls the
+  getter once.
 - **An argument read straight from a field stays alive through the call**
   (#2001). Passing a field, a global, an array element or a local whose
   address is taken, as in `h.put(two, h.leaf)`, to a callee that then dropped

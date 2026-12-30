@@ -1,0 +1,3 @@
+plain read: 3 x 3, getter called 1 time(s)
+operand: 3 x 3, d[2, 1] = 7.5, getter called 2 time(s)
+sum 13.5

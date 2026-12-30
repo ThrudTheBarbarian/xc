@@ -5305,7 +5305,16 @@ static NSString* XTDescribeNodeKind(XTASTNodeKind k)
     case XTASTNodeKindCastExpr:
         return [self lowerCastExpr:(XTCastExprNode*)node];
     case XTASTNodeKindMemberAccess:
-        return [self lowerMemberAccess:(XTMemberAccessNode*)node];
+        {
+        // A read the class answers with a getter is a call: a class instance
+        // it hands back by value goes into a slot, as a call's does (#2121).
+        XTMemberAccessNode* ma = (XTMemberAccessNode*)node;
+        XTIRValue* r = [self lowerMemberAccess:ma];
+        if ([ma.resolvedGetterMethod isKindOfClass:[XTMethodDeclNode class]] && ma.resolvedGetterClass && r &&
+            r.type.kind == XTIRTypeKindAgg && [self valueClassForASTType:node.resolvedType])
+            return [self spillClassValue:r ofAST:node.resolvedType];
+        return r;
+        }
     case XTASTNodeKindMethodCallExpr:
         {
         XTMethodCallExprNode* m = (XTMethodCallExprNode*)node;
