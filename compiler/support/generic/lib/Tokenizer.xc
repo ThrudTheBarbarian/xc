@@ -43,9 +43,10 @@
 //     normalizer      null, NFC, or a Sequence of those
 //     pre_tokenizer   null, Split, ByteLevel, or a Sequence of those, with
 //                     ByteLevel last. Split takes a literal String pattern,
-//                     or the Regex the Qwen 3.5 and later tokenizers use (a
-//                     scanner below follows that expression), with any
-//                     behavior and invert. ByteLevel takes add_prefix_space
+//                     or the Regex the Qwen 3.5 and later tokenizers use, or
+//                     the o200k expression the gpt-oss and GPT-4o tokenizers
+//                     use (scanners below follow those two expressions), with
+//                     any behavior and invert. ByteLevel takes add_prefix_space
 //                     and use_regex: with use_regex true (the GPT-2,
 //                     GPT-NeoX, Pythia and OLMoE layout) the text is first
 //                     split by the GPT-2 expression below (a scanner over
@@ -85,7 +86,7 @@
 // The character classes (letters, marks, numbers, white space) are Unicode
 // 16.0, as the package's regular expressions see them, and NFC composes by
 // Unicode 9.0, as its normaliser does, so both agree with it for every
-// character. TokenizerUnicode.xc holds the tables (about 19 KB of source),
+// character. TokenizerUnicode.xc holds the tables (about 23 KB of source),
 // decoded into lookup tables of about 170 KB the first time a tokenizer is
 // made. A text that is not valid UTF-8 is read with each bad byte as
 // U+FFFD.
@@ -148,6 +149,16 @@
 #define _TOK_PATTERN_LITERAL 0
 #define _TOK_PATTERN_QWEN 1
 #define _TOK_PATTERN_GPT2 2
+#define _TOK_PATTERN_O200K 3
+
+// A letter's general category, as _tok_lookup of _tok_cat gives it in the
+// high four bits (see gen-tokenizer-unicode.py).
+#define _TOK_SUB_NONE 0
+#define _TOK_SUB_LU 1
+#define _TOK_SUB_LL 2
+#define _TOK_SUB_LT 3
+#define _TOK_SUB_LM 4
+#define _TOK_SUB_LO 5
 
 // Added-token flags.
 #define _TOK_SPECIAL 1
@@ -156,11 +167,22 @@
 #define _TOK_SINGLE 8
 #define _TOK_NORMALIZED 16
 
-// The one Split expression the scanner follows (Qwen 3.5 and later).
+// The two Split expressions the scanners follow: the one of the Qwen 3.5
+// and later tokenizers, and the o200k one of the gpt-oss and GPT-4o
+// tokenizers. Anything else is refused.
 u8* _tok_qwen_pattern(void)
     {
     return "(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\\r\\n\\p{L}\\p{N}]?[\\p{L}\\p{M}]+|\\p{N}"
            "| ?[^\\s\\p{L}\\p{M}\\p{N}]+[\\r\\n]*|\\s*[\\r\\n]+|\\s+(?!\\S)|\\s+";
+    }
+
+u8* _tok_o200k_pattern(void)
+    {
+    return "[^\\r\\n\\p{L}\\p{N}]?[\\p{Lu}\\p{Lt}\\p{Lm}\\p{Lo}\\p{M}]*"
+           "[\\p{Ll}\\p{Lm}\\p{Lo}\\p{M}]+(?i:'s|'t|'re|'ve|'m|'ll|'d)?"
+           "|[^\\r\\n\\p{L}\\p{N}]?[\\p{Lu}\\p{Lt}\\p{Lm}\\p{Lo}\\p{M}]+"
+           "[\\p{Ll}\\p{Lm}\\p{Lo}\\p{M}]*(?i:'s|'t|'re|'ve|'m|'ll|'d)?"
+           "|\\p{N}{1,3}| ?[^\\s\\p{L}\\p{N}]+[\\r\\n/]*|\\s*[\\r\\n]+|\\s+(?!\\S)|\\s+";
     }
 
 // ═════════════════════════════════════════════════════════════════════════════
@@ -298,6 +320,12 @@ u8 _tok_cls(u32 cp)
     return _tok_lookup(_tok_cat, cp) & 7;
     }
 
+// The general category of cp when it is a letter (one of _TOK_SUB_LU and up).
+u8 _tok_lsub(u32 cp)
+    {
+    return _tok_lookup(_tok_cat, cp) >> 4;
+    }
+
 void _tok_add_decomposition(u32 cp, u32 first, u32 second)
     {
     u32 i = _tok_mix32(cp) & _tok_dmask;
@@ -374,8 +402,8 @@ void _tok_unicode_init(void)
     for (u32 k = 0; k < _TOK_CAT_RUNS; k++)
         {
         u32 v = r.next();
-        u32 n = (v >> 4) + 1;
-        u8 c = (u8)(v & 15);
+        u32 n = (v >> 8) + 1;
+        u8 c = (u8)(v & 255);
         for (u32 i = 0; i < n; i++)
             full[cp + i] = c;
         cp = cp + n;
@@ -1213,6 +1241,7 @@ class Tokenizer
     u32 _dcpCap;
     u32* _ccp;        // a piece's code points, classes and byte offsets
     u8* _ccl;
+    u8* _csub;        // a letter's general category, as _tok_lsub gives it
     u32* _cof;
     u32 _cCap;
     u32* _rng;        // a stack of byte ranges, one frame per step
@@ -1291,6 +1320,7 @@ class Tokenizer
         _cCap = 256;
         _ccp = new u32[256];
         _ccl = new u8[256];
+        _csub = new u8[256];
         _cof = new u32[257];
         _rngCap = 512;
         _rng = new u32[512];
@@ -1345,6 +1375,7 @@ class Tokenizer
         _tok_free((pointer)_dcp);
         _tok_free((pointer)_ccp);
         _tok_free((pointer)_ccl);
+        _tok_free((pointer)_csub);
         _tok_free((pointer)_cof);
         _tok_free((pointer)_rng);
         _tok_free((pointer)_pbuf);
@@ -1628,14 +1659,17 @@ class Tokenizer
                 {
                 j.at = j.pos[33];
                 j.str();
-                if (!j.strIs(_tok_qwen_pattern()))
+                if (j.strIs(_tok_qwen_pattern()))
+                    _stepPattern[k] = _TOK_PATTERN_QWEN;
+                else if (j.strIs(_tok_o200k_pattern()))
+                    _stepPattern[k] = _TOK_PATTERN_O200K;
+                else
                     {
                     String* s = String.withCString("the Split pattern ");
                     s.append(j.strValue());
                     s.appendCString(" is not one Tokenizer follows");
                     _fail(s);
                     }
-                _stepPattern[k] = _TOK_PATTERN_QWEN;
                 }
             else
                 _failC("a Split pattern is neither Regex nor String");
@@ -2683,9 +2717,11 @@ class Tokenizer
             c = c * 2;
         _tok_free((pointer)_ccp);
         _tok_free((pointer)_ccl);
+        _tok_free((pointer)_csub);
         _tok_free((pointer)_cof);
         _ccp = new u32[c];
         _ccl = new u8[c];
+        _csub = new u8[c];
         _cof = new u32[c + 1];
         _cCap = c;
         }
@@ -2782,6 +2818,191 @@ class Tokenizer
             while (j < n && _isOther(j))
                 j = j + 1;
             while (j < n && (_ccp[j] == 13 || _ccp[j] == 10))
+                j = j + 1;
+            return j;
+            }
+        // White space.
+        j = i;
+        u32 lastBreak = _TOK_NONE;
+        while (j < n && _ccl[j] == _TOK_WS)
+            {
+            if (_ccp[j] == 13 || _ccp[j] == 10)
+                lastBreak = j;
+            j = j + 1;
+            }
+        if (lastBreak != _TOK_NONE)
+            return lastBreak + 1;
+        if (j == n || j - 1 == i)
+            return j;
+        return j - 1;
+        }
+
+    // Whether character i is in [\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}] (an upper
+    // letter, or a letter that has no case, or a mark).
+    bool _isOUp(u32 i)
+        {
+        if (_ccl[i] == _TOK_M)
+            return true;
+        if (_ccl[i] != _TOK_L)
+            return false;
+        u8 s = _csub[i];
+        return s == _TOK_SUB_LU || s == _TOK_SUB_LT || s == _TOK_SUB_LM || s == _TOK_SUB_LO;
+        }
+
+    // Whether character i is in [\p{Ll}\p{Lm}\p{Lo}\p{M}] (a lower letter,
+    // or a letter that has no case, or a mark).
+    bool _isOLow(u32 i)
+        {
+        if (_ccl[i] == _TOK_M)
+            return true;
+        if (_ccl[i] != _TOK_L)
+            return false;
+        u8 s = _csub[i];
+        return s == _TOK_SUB_LL || s == _TOK_SUB_LM || s == _TOK_SUB_LO;
+        }
+
+    // Whether character i is in [^\r\n\p{L}\p{N}].
+    bool _isOX(u32 i)
+        {
+        u32 c = _ccp[i];
+        return c != 13 && c != 10 && _ccl[i] != _TOK_L && _ccl[i] != _TOK_N;
+        }
+
+    // Whether character i is in [^\s\p{L}\p{N}]: other characters, marks
+    // among them.
+    bool _isONot(u32 i)
+        {
+        u8 c = _ccl[i];
+        return c != _TOK_WS && c != _TOK_L && c != _TOK_N;
+        }
+
+    // The length in characters of the contraction at character i
+    // ((?i:'s|'t|'re|'ve|'m|'ll|'d), either case, ſ for s), or 0.
+    u32 _oContraction(u32 i, u32 n)
+        {
+        if (_ccp[i] != '\'' || i + 1 >= n)
+            return 0;
+        if (_fold(i + 1, 's') || _fold(i + 1, 't') || _fold(i + 1, 'm') || _fold(i + 1, 'd'))
+            return 2;
+        if (i + 2 < n)
+            {
+            if ((_fold(i + 1, 'r') && _fold(i + 2, 'e')) || (_fold(i + 1, 'v') && _fold(i + 2, 'e'))
+                || (_fold(i + 1, 'l') && _fold(i + 2, 'l')))
+                return 3;
+            }
+        return 0;
+        }
+
+    // The end (in characters) of V+ from the position after a U* run that
+    // stopped at k, having started at `start`: the V run starting at the
+    // last V character of [start, k), or _TOK_NONE when there is none.
+    u32 _oLowRun(u32 start, u32 k, u32 n)
+        {
+        if (k == start)
+            return _TOK_NONE;
+        u32 p = k - 1;
+        while (p > start && !_isOLow(p))
+            p = p - 1;
+        if (!_isOLow(p))
+            return _TOK_NONE;
+        u32 e = p + 1;
+        while (e < n && _isOLow(e))
+            e = e + 1;
+        return e;
+        }
+
+    // The end of the first alternative of the o200k expression from
+    // `start`, its optional leading character already taken:
+    //
+    //   [\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}]*[\p{Ll}\p{Lm}\p{Lo}\p{M}]+
+    //   (?i:'s|'t|'re|'ve|'m|'ll|'d)?
+    //
+    // U* and V+ are greedy; when V+ has nothing after U*, U* gives back
+    // characters one at a time until one is a V (the last one that is).
+    u32 _oWord1(u32 start, u32 n)
+        {
+        u32 k = start;
+        while (k < n && _isOUp(k))
+            k = k + 1;
+        u32 e = _TOK_NONE;
+        if (k < n && _isOLow(k))
+            {
+            e = k + 1;
+            while (e < n && _isOLow(e))
+                e = e + 1;
+            }
+        else
+            e = _oLowRun(start, k, n);
+        if (e == _TOK_NONE)
+            return e;
+        return e + _oContraction(e, n);
+        }
+
+    // The end of the second alternative from `start`, its optional leading
+    // character already taken:
+    //
+    //   [\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}]+[\p{Ll}\p{Lm}\p{Lo}\p{M}]*
+    //   (?i:'s|'t|'re|'ve|'m|'ll|'d)?
+    u32 _oWord2(u32 start, u32 n)
+        {
+        if (start >= n || !_isOUp(start))
+            return _TOK_NONE;
+        u32 e = start + 1;
+        while (e < n && _isOUp(e))
+            e = e + 1;
+        while (e < n && _isOLow(e))
+            e = e + 1;
+        return e + _oContraction(e, n);
+        }
+
+    // The end of the match of the o200k expression at character i of n.
+    // Every character starts a match, so the matches cover the text.
+    //
+    //   X? U* V+ C?            letters and marks after at most one character
+    //                          that is not a line break, letter or number;
+    //                          U = Lu, Lt, Lm, Lo, M; V = Ll, Lm, Lo, M;
+    //                          C = the contraction (?i:'s|'t|...)
+    //   X? U+ V* C?            the same, with a run of U before the V run
+    //   \p{N}{1,3}             one to three numbers
+    //    ?[^\s\p{L}\p{N}]+[\r\n/]*   other characters after at most one
+    //                          space, then any line breaks and slashes
+    //   \s*[\r\n]+             white space to its last line break
+    //   \s+(?!\S)              white space but its last character, unless it
+    //                          ends the text
+    //   \s+                    white space
+    //
+    // The alternatives are tried in order, as a backtracking engine does:
+    // the first whole, with and without its leading character, then the
+    // second.
+    u32 _o200kMatch(u32 i, u32 n)
+        {
+        bool x = _isOX(i);
+        u32 e = _TOK_NONE;
+        if (x)
+            e = _oWord1(i + 1, n);
+        if (e == _TOK_NONE)
+            e = _oWord1(i, n);
+        if (e == _TOK_NONE && x)
+            e = _oWord2(i + 1, n);
+        if (e == _TOK_NONE)
+            e = _oWord2(i, n);
+        if (e != _TOK_NONE)
+            return e;
+        if (_ccl[i] == _TOK_N)
+            {
+            u32 j = i + 1;
+            while (j < n && j - i < 3 && _ccl[j] == _TOK_N)
+                j = j + 1;
+            return j;
+            }
+        u32 j = i;
+        if (_ccp[i] == ' ' && i + 1 < n && _isONot(i + 1))
+            j = i + 1;
+        if (_isONot(j))
+            {
+            while (j < n && _isONot(j))
+                j = j + 1;
+            while (j < n && (_ccp[j] == 13 || _ccp[j] == 10 || _ccp[j] == '/'))
                 j = j + 1;
             return j;
             }
@@ -2941,8 +3162,9 @@ class Tokenizer
         if (n == 0)
             return;
         // The matches, as byte ranges on the range stack.
-        if (_stepPattern[k] == _TOK_PATTERN_QWEN)
+        if (_stepPattern[k] == _TOK_PATTERN_QWEN || _stepPattern[k] == _TOK_PATTERN_O200K)
             {
+            bool o200k = _stepPattern[k] == _TOK_PATTERN_O200K;
             _growChars(n);
             u32 nc = 0;
             u32 i = 0;
@@ -2952,6 +3174,8 @@ class Tokenizer
                 u32 cp = _tok_utf8(s, n, i, &len);
                 _ccp[nc] = cp;
                 _ccl[nc] = _tok_cls(cp);
+                if (o200k)
+                    _csub[nc] = _tok_lsub(cp);
                 _cof[nc] = i;
                 nc = nc + 1;
                 i = i + len;
@@ -2960,7 +3184,7 @@ class Tokenizer
             u32 c = 0;
             while (c < nc)
                 {
-                u32 e = _qwenMatch(c, nc);
+                u32 e = o200k ? _o200kMatch(c, nc) : _qwenMatch(c, nc);
                 _pushRange(_cof[c], _cof[e]);
                 c = e;
                 }

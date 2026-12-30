@@ -90,11 +90,17 @@ the special tokens of the `tokenizer_config.json` text `config`.
 | `post_processor` | `null`, `ByteLevel`, or `TemplateProcessing` whose single template is the one sequence `A` with no special tokens (none adds tokens) |
 | `decoder` | `null` or `ByteLevel` |
 
-A `Split` takes a literal `String` pattern, or the `Regex` of the Qwen 3.5 and
+A `Split` takes a literal `String` pattern, the `Regex` of the Qwen 3.5 and
 later tokenizers:
 
 ```
 (?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\r\n\p{L}\p{N}]?[\p{L}\p{M}]+|\p{N}| ?[^\s\p{L}\p{M}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+
+```
+
+or the o200k expression of the gpt-oss and GPT-4o tokenizers:
+
+```
+[^\r\n\p{L}\p{N}]?[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}]*[\p{Ll}\p{Lm}\p{Lo}\p{M}]+(?i:'s|'t|'re|'ve|'m|'ll|'d)?|[^\r\n\p{L}\p{N}]?[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}]+[\p{Ll}\p{Lm}\p{Lo}\p{M}]*(?i:'s|'t|'re|'ve|'m|'ll|'d)?|\p{N}{1,3}| ?[^\s\p{L}\p{N}]+[\r\n/]*|\s*[\r\n]+|\s+(?!\S)|\s+
 ```
 
 with any `behavior` (`Removed`, `Isolated`, `MergedWithPrevious`,
@@ -186,6 +192,14 @@ case only; letters, numbers, or other characters (marks among them) with at
 most one ASCII space before them; white space all but its last character,
 unless it ends the text. Only an ASCII space joins the run after it, so a
 run of spaces leaves its last space to the next piece.
+
+The o200k expression has its own scanner too: letters and marks after at
+most one character that is not a line break, letter or number — a run of
+upper-case letters (and caseless ones, and marks) then a run of lower-case
+letters (and caseless ones, and marks), or the upper run alone — with a
+contraction (either case) after them; one to three numbers; other characters
+(marks among them) after at most one ASCII space, then any line breaks and
+slashes; and white space as in the Qwen expression.
 
 Letters, marks, numbers, white space and word characters follow Unicode 16.0,
 and NFC follows Unicode 9.0, as the package's regular expressions and its

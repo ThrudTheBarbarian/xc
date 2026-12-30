@@ -150,6 +150,13 @@ Everything since 1.1.
   interface where needed), `setTtl`, and `fd()` for `FdWatch` on the run
   loop. macOS, Linux and Windows (also iOS and Android). `Mdns` now uses it.
   See [UdpSocket](/compiler/api/udpsocket/).
+- **`Tokenizer` loads the gpt-oss and GPT-4o tokenizers** (#2146). Their
+  `Split` pre-tokenizer uses the o200k expression, which is now followed by a
+  hand-written scanner over the Unicode categories (upper- and lower-case
+  letters, marks, numbers): words of letter runs with a contraction after
+  them, one to three numbers, other characters with line breaks and slashes
+  after them, and white space as before. The ids match the Hugging Face
+  `tokenizers` package. See [Tokenizer](/compiler/api/tokenizer/).
 - **Plugins by protocol version (`protocol/1`), with `:ipc` protocols**
   (#1860). A bundle built from `:ipc` protocols exports the boundary entry
   points and records each protocol it provides and requires (version, methods

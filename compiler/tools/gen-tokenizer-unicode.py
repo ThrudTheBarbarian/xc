@@ -18,11 +18,14 @@ for every string.
 Three tables, each a string of printable characters:
 
   _tok_cat_table  the character class of every code point 0..10FFFF, as
-                  runs ((length - 1) << 4 | class): 0 other, 1 letter (L),
-                  2 mark (M), 3 number (N), 4 white space (White_Space),
-                  plus 8 for a word character (Alphabetic, M, Nd, Pc or
-                  Join_Control: the \w of the regex crate, which
-                  single_word added tokens use).
+                  runs ((length - 1) << 8 | value): the low four bits of
+                  value are the class, 0 other, 1 letter (L), 2 mark (M),
+                  3 number (N), 4 white space (White_Space), plus 8 for a
+                  word character (Alphabetic, M, Nd, Pc or Join_Control:
+                  the \w of the regex crate, which single_word added tokens
+                  use); the high four bits are a letter's general category
+                  as the o200k Split expression asks for it: 1 Lu, 2 Ll,
+                  3 Lt, 4 Lm, 5 Lo (0 for every other class).
   _tok_ccc_table  canonical combining classes (9.0), as runs: length - 1,
                   class.
   _tok_dec_table  canonical decompositions (9.0), one level, in code point
@@ -140,6 +143,8 @@ def main():
         # A word character as the regex crate's Unicode \w has it.
         if c in alpha or g[0] == "M" or g == "Nd" or g == "Pc" or c in (0x200C, 0x200D):
             v |= 8
+        # A letter's general category, for \p{Lu} and the rest.
+        v |= {"Lu": 1, "Ll": 2, "Lt": 3, "Lm": 4, "Lo": 5}.get(g, 0) << 4
         cls.append(v)
 
     cat_out, n_cat = [], 0
@@ -148,7 +153,7 @@ def main():
         j = i
         while j < 0x110000 and cls[j] == cls[i]:
             j += 1
-        varint(((j - i - 1) << 4) | cls[i], cat_out)
+        varint(((j - i - 1) << 8) | cls[i], cat_out)
         n_cat += 1
         i = j
 
