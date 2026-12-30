@@ -262,6 +262,46 @@ void ghash(u32 n)
     delete cls;
     }
 
+// AES-256-GCM sealing 256 bytes on the path AesGcm takes here (the CPU's
+// AES and carry-less multiply where Aes.hardware() says so): under an
+// all-zero key against random keys, and one key on all-zero plaintext
+// against random plaintext.
+void aesGcm(u32 n, bool keyed)
+    {
+    i64* t = new i64[n];
+    u8* cls = new u8[n];
+    classes(cls, n);
+    u8 key[32];
+    u8 nonce[12];
+    u8 msg[256];
+    u8 out[256];
+    u8 tag[16];
+    SecureRandom.fill(&key[0], 32);
+    SecureRandom.fill(&nonce[0], 12);
+    SecureRandom.fill(&msg[0], 256);
+    for (u32 i = 0; i < n; i++)
+        {
+        if (keyed)
+            draw(&key[0], 32, cls[i]);
+        else
+            {
+            draw(&msg[0], 64, cls[i]);
+            draw(&msg[64], 64, cls[i]);
+            draw(&msg[128], 64, cls[i]);
+            draw(&msg[192], 64, cls[i]);
+            }
+        i64 s0 = MonotonicClock.monotonicNanos();
+        for (u32 r = 0; r < 2; r++)
+            AesGcm._seal(&key[0], 32, &nonce[0], 12, &msg[0], 256, (u8*)0, 0, &out[0], &tag[0]);
+        t[i] = MonotonicClock.monotonicNanos() - s0;
+        }
+    bool hw = Aes.hardware();
+    report(keyed ? (hw ? "AES-256-GCM hw (key)" : "AES-256-GCM (key)")
+                 : (hw ? "AES-256-GCM hw (data)" : "AES-256-GCM (data)"), welch(t, cls, n));
+    delete t;
+    delete cls;
+    }
+
 // The control: compare 64 bytes, stopping at the first difference, against
 // a buffer that differs in its first byte (class 0) or not at all (class 1).
 bool leakyEqual(u8* a, u8* b, u32 n)
@@ -402,6 +442,8 @@ i32 main(i32 argc, u8** argv)
     aes(n, true);
     aes(n, false);
     ghash(n);
+    aesGcm(n, true);
+    aesGcm(n, false);
     x25519(n / 10);
     p256(n / 10);
     ecdsa(n / 10);

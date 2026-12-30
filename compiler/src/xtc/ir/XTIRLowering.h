@@ -94,6 +94,8 @@ NS_ASSUME_NONNULL_BEGIN
 /// The target row's compact-objects field (compact-object-header.md).
 + (void)setCompactObjects:(BOOL)on;
 + (void)setTaggedElems:(BOOL)on;
+/// The back end emits the Crypto framework's kernels (arm64; #1794).
++ (void)setCryptoKernels:(BOOL)on;
 + (void)setClassArrayPointers:(BOOL)on;
 + (BOOL)vtableAncestry;
 

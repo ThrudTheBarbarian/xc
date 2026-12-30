@@ -1042,6 +1042,181 @@ static NSString *xtArm64SmeProbe(NSString *which) {
          "    strb w9, [x8, ___xt_%@_state@PAGEOFF]\n", which, which, which, which];
 }
 
+// ── The Crypto framework's kernels (#1794) ───────────────────────────────
+// On the arm64 rows __xc_crypto_caps(), __xc_aes_ctr(...) and __xc_ghash(...)
+// are calls of these (XTIRLowering lowerIntrinsicCall:), and each is emitted
+// once in a module that calls it, under a module-private label, as the matrix
+// kernels are. The AES and GHASH kernels are AAPCS64 leaves on v0-v7 and
+// v16-v31 (nothing callee-saved); no branch or address depends on a key or the
+// data, and the vector registers that held either are cleared before they
+// return. As the port.
+
+// One sysctl question: its value (an int) nonzero sets bit `bit` of w19.
+static NSString *xtArm64CryptoProbe(NSString *which, unsigned bit) {
+    return [NSString stringWithFormat:
+        @"    sub sp, sp, #16\n    str wzr, [sp]\n    mov x9, #4\n    str x9, [sp, #8]\n"
+         "    adrp x0, ___xc_crypto_%@@PAGE\n    add x0, x0, ___xc_crypto_%@@PAGEOFF\n"
+         "    mov x1, sp\n    add x2, sp, #8\n    mov x3, #0\n    mov x4, #0\n"
+         "    bl _sysctlbyname\n    ldr w9, [sp]\n    add sp, sp, #16\n"
+         "    cmp w0, #0\n    ccmp w9, #0, #4, eq\n    cset w9, ne\n"
+         "    orr w19, w19, w9, lsl #%u\n", which, which, bit];
+}
+
+// caps: bit 0 AES, bit 1 PMULL, bit 2 SHA-256, asked once and kept in
+// ___xc_crypto_state (0 not asked yet, else 0x80 | the bits). Apple's rows ask
+// sysctlbyname for hw.optional.arm.FEAT_AES, FEAT_PMULL and FEAT_SHA256; arm64
+// Linux and Android (`hwcap`) read getauxval(AT_HWCAP) bits 3, 4 and 6. A
+// question that fails leaves its bit 0. As the port.
+static NSString *xtArm64CryptoCapsKernel(BOOL hwcap) {
+    NSMutableString *o = [NSMutableString string];
+    [o appendString:@"\n// crypto kernel: caps\n    .p2align 2\n___xc_k_crypto_caps:\n"
+                     "    adrp x8, ___xc_crypto_state@PAGE\n    ldrb w0, [x8, ___xc_crypto_state@PAGEOFF]\n"
+                     "    cbz w0, Lxccaps_ask\n    and w0, w0, #7\n    ret\nLxccaps_ask:\n"];
+    if (hwcap) {
+        [o appendString:@"    stp x29, x30, [sp, #-16]!\n    mov x29, sp\n"
+                         "    mov x0, #16\n    bl _getauxval\n"
+                         "    lsr x9, x0, #3\n    and w10, w9, #3\n"
+                         "    lsr x9, x0, #6\n    and w9, w9, #1\n    orr w10, w10, w9, lsl #2\n"
+                         "    orr w10, w10, #0x80\n"
+                         "    adrp x8, ___xc_crypto_state@PAGE\n    strb w10, [x8, ___xc_crypto_state@PAGEOFF]\n"
+                         "    and w0, w10, #7\n    ldp x29, x30, [sp], #16\n    ret\n"];
+        return o;
+    }
+    [o appendString:@"    stp x29, x30, [sp, #-32]!\n    mov x29, sp\n    str x19, [sp, #16]\n    mov w19, #0x80\n"];
+    [o appendString:xtArm64CryptoProbe(@"aes", 0)];
+    [o appendString:xtArm64CryptoProbe(@"pmull", 1)];
+    [o appendString:xtArm64CryptoProbe(@"sha256", 2)];
+    [o appendString:@"    adrp x8, ___xc_crypto_state@PAGE\n    strb w19, [x8, ___xc_crypto_state@PAGEOFF]\n"
+                     "    and w0, w19, #7\n    ldr x19, [sp, #16]\n    ldp x29, x30, [sp], #32\n    ret\n"];
+    return o;
+}
+
+static NSString *xtArm64CryptoName(NSString *which, const char *feat) {
+    NSMutableString *o = [NSMutableString stringWithFormat:@"___xc_crypto_%@:\n", which];
+    for (const char *c = feat; ; c++) {
+        [o appendFormat:@"    .byte 0x%02X\n", (unsigned)(unsigned char)*c];
+        if (!*c) break;
+    }
+    return o;
+}
+
+// The caps kernel's state byte and, on Apple's rows, its sysctl names.
+static NSString *xtArm64CryptoCapsData(BOOL hwcap) {
+    NSMutableString *o = [NSMutableString string];
+    [o appendString:@"\n    .section __DATA,__data\n___xc_crypto_state:\n    .byte 0x00\n"];
+    if (!hwcap) {
+        [o appendString:xtArm64CryptoName(@"aes", "hw.optional.arm.FEAT_AES")];
+        [o appendString:xtArm64CryptoName(@"pmull", "hw.optional.arm.FEAT_PMULL")];
+        [o appendString:xtArm64CryptoName(@"sha256", "hw.optional.arm.FEAT_SHA256")];
+    }
+    [o appendString:@"    .text\n"];
+    return o;
+}
+
+// AES rounds on blocks v0..v(nb-1) with the keys v<from>..v<to>: AESE then
+// AESMC for each key, block by block (each pair fuses).
+static NSString *xtArm64AesRounds(unsigned nb, unsigned from, unsigned to) {
+    NSMutableString *o = [NSMutableString string];
+    for (unsigned k = from; k <= to; k++)
+        for (unsigned b = 0; b < nb; b++)
+            [o appendFormat:@"    aese v%u.16b, v%u.16b\n    aesmc v%u.16b, v%u.16b\n", b, k, b, b];
+    return o;
+}
+
+// Encrypt blocks v0..v(nb-1) under the schedule in v16-v30: 14 rounds from
+// v16, 12 from v18, 10 from v20 (w1 the rounds; public, so a branch on it is
+// fine). The last two keys are always v29 (AESE without AESMC) and v30 (EOR).
+static NSString *xtArm64AesBlocks(unsigned nb, NSString *L) {
+    NSMutableString *o = [NSMutableString stringWithFormat:@"    cmp w1, #12\n    b.lo Lxcaes_%@10\n    b.eq Lxcaes_%@12\n", L, L];
+    [o appendString:xtArm64AesRounds(nb, 16, 17)];
+    [o appendFormat:@"Lxcaes_%@12:\n", L];
+    [o appendString:xtArm64AesRounds(nb, 18, 19)];
+    [o appendFormat:@"Lxcaes_%@10:\n", L];
+    [o appendString:xtArm64AesRounds(nb, 20, 28)];
+    for (unsigned b = 0; b < nb; b++)
+        [o appendFormat:@"    aese v%u.16b, v29.16b\n", b];
+    for (unsigned b = 0; b < nb; b++)
+        [o appendFormat:@"    eor v%u.16b, v%u.16b, v30.16b\n", b, b];
+    return o;
+}
+
+// Clear the vector registers v<from>..v<to>.
+static NSString *xtArm64CryptoClear(unsigned from, unsigned to) {
+    NSMutableString *o = [NSMutableString string];
+    for (unsigned r = from; r <= to; r++)
+        [o appendFormat:@"    eor v%u.16b, v%u.16b, v%u.16b\n", r, r, r];
+    return o;
+}
+
+// aes_ctr(x0 roundKeys, w1 rounds, x2 counter, x3 src, x4 dst, w5 blocks): the
+// FIPS 197 byte schedule into v16-v30 (as xtArm64AesBlocks wants it); the
+// counter in v31 with each 32-bit lane in host order (REV32), so the last lane
+// steps by ADD of v6 = {0, 0, 0, 1}, mod 2^32, and REV32 gives each block. Four
+// blocks at a time, then one; every block's source is read before its output
+// is written, so src == dst is fine. The next counter is stored back.
+static NSString *xtArm64CryptoAesCtrKernel(void) {
+    NSMutableString *o = [NSMutableString string];
+    [o appendString:@"\n// crypto kernel: AES-CTR\n    .p2align 2\n___xc_k_aes_ctr:\n"
+                     "    cbz w5, Lxcaes_ret\n"
+                     "    ldr q31, [x2]\n    rev32 v31.16b, v31.16b\n"
+                     "    mov w10, #1\n    dup v6.4s, w10\n    eor v7.16b, v7.16b, v7.16b\n"
+                     "    ext v6.16b, v7.16b, v6.16b, #4\n"
+                     "    cmp w1, #12\n    b.lo Lxcaes_k10\n    b.eq Lxcaes_k12\n"
+                     "    ldp q16, q17, [x0], #32\nLxcaes_k12:\n    ldp q18, q19, [x0], #32\nLxcaes_k10:\n"
+                     "    ldp q20, q21, [x0], #32\n    ldp q22, q23, [x0], #32\n    ldp q24, q25, [x0], #32\n"
+                     "    ldp q26, q27, [x0], #32\n    ldp q28, q29, [x0], #32\n    ldr q30, [x0]\n"
+                     "    cmp w5, #4\n    b.lo Lxcaes_tail\nLxcaes_four:\n"];
+    for (unsigned b = 0; b < 4; b++)
+        [o appendFormat:@"    rev32 v%u.16b, v31.16b\n    add v31.4s, v31.4s, v6.4s\n", b];
+    [o appendString:xtArm64AesBlocks(4, @"f")];
+    [o appendString:@"    ldp q4, q5, [x3]\n    eor v0.16b, v0.16b, v4.16b\n    eor v1.16b, v1.16b, v5.16b\n"
+                     "    ldp q4, q5, [x3, #32]\n    eor v2.16b, v2.16b, v4.16b\n    eor v3.16b, v3.16b, v5.16b\n"
+                     "    add x3, x3, #64\n    stp q0, q1, [x4]\n    stp q2, q3, [x4, #32]\n    add x4, x4, #64\n"
+                     "    sub w5, w5, #4\n    cmp w5, #4\n    b.hs Lxcaes_four\n"
+                     "Lxcaes_tail:\n    cbz w5, Lxcaes_end\nLxcaes_one:\n"
+                     "    rev32 v0.16b, v31.16b\n    add v31.4s, v31.4s, v6.4s\n"];
+    [o appendString:xtArm64AesBlocks(1, @"o")];
+    [o appendString:@"    ldr q4, [x3], #16\n    eor v0.16b, v0.16b, v4.16b\n    str q0, [x4], #16\n"
+                     "    subs w5, w5, #1\n    b.ne Lxcaes_one\n"
+                     "Lxcaes_end:\n    rev32 v31.16b, v31.16b\n    str q31, [x2]\n"];
+    [o appendString:xtArm64CryptoClear(0, 7)];
+    [o appendString:xtArm64CryptoClear(16, 31)];
+    [o appendString:@"Lxcaes_ret:\n    ret\n"];
+    return o;
+}
+
+// ghash(x0 hTable, x1 y, x2 data, w3 blocks): y = (y ^ block) * H for each
+// block. RBIT on each byte turns GCM's bit order into the plain one (the
+// vector's bit i is the coefficient of x^i), where PMULL is the polynomial
+// product: four of them give the 256-bit product p3:p2:p1:p0 of 64-bit words
+// (v5 = p3:p2, v4 = p1:p0). Modulo x^128 + x^7 + x^2 + x + 1, x^128 is 0x87:
+// p3 * 0x87 folds into p2:p1, then p2 * 0x87 into p1:p0. Y stays in the plain
+// order between blocks. As the port.
+static NSString *xtArm64CryptoGhashKernel(void) {
+    NSMutableString *o = [NSMutableString string];
+    [o appendString:@"\n// crypto kernel: GHASH\n    .p2align 2\n___xc_k_ghash:\n"
+                     "    cbz w3, Lxcgh_ret\n"
+                     "    ldr q1, [x0]\n    rbit v1.16b, v1.16b\n    ext v3.16b, v1.16b, v1.16b, #8\n"
+                     "    ldr q0, [x1]\n    rbit v0.16b, v0.16b\n"
+                     "    mov x9, #0x87\n    dup v7.2d, x9\n    eor v6.16b, v6.16b, v6.16b\n"
+                     "Lxcgh_loop:\n    ldr q2, [x2], #16\n    rbit v2.16b, v2.16b\n    eor v0.16b, v0.16b, v2.16b\n"
+                     "    pmull v4.1q, v0.1d, v1.1d\n    pmull2 v5.1q, v0.2d, v1.2d\n"
+                     "    pmull v16.1q, v0.1d, v3.1d\n    pmull2 v17.1q, v0.2d, v3.2d\n"
+                     "    eor v16.16b, v16.16b, v17.16b\n"
+                     "    ext v17.16b, v6.16b, v16.16b, #8\n    eor v4.16b, v4.16b, v17.16b\n"
+                     "    ext v17.16b, v16.16b, v6.16b, #8\n    eor v5.16b, v5.16b, v17.16b\n"
+                     "    pmull2 v16.1q, v5.2d, v7.2d\n"
+                     "    ext v17.16b, v6.16b, v16.16b, #8\n    eor v4.16b, v4.16b, v17.16b\n"
+                     "    ext v17.16b, v16.16b, v6.16b, #8\n    eor v5.16b, v5.16b, v17.16b\n"
+                     "    pmull v16.1q, v5.1d, v7.1d\n    eor v0.16b, v4.16b, v16.16b\n"
+                     "    subs w3, w3, #1\n    b.ne Lxcgh_loop\n"
+                     "    rbit v0.16b, v0.16b\n    str q0, [x1]\n"];
+    [o appendString:xtArm64CryptoClear(0, 5)];
+    [o appendString:xtArm64CryptoClear(16, 17)];
+    [o appendString:@"Lxcgh_ret:\n    ret\n"];
+    return o;
+}
+
 static NSString *xtArm64SmeGemmIntKernel(BOOL signedK) {
     NSString *T = signedK ? @"i32" : @"u32";
     NSString *L = signedK ? @"Lsmei32_" : @"Lsmeu32_";
@@ -11742,6 +11917,14 @@ static BOOL sArm64LseAtomics = YES;  // Apple Silicon is ARMv8.5; Android's floo
         }
         [out appendString:@"    .text\n"];
     }
+    // The Crypto framework's kernels the module calls (#1794). The caps probe
+    // reads AT_HWCAP on the aapcs64 rows (arm64 Linux, Android) and asks sysctl
+    // on Apple's. As the port.
+    BOOL cryCaps = [mod referencesSymbolNamed:@"__xc_k_crypto_caps"];
+    if (cryCaps) [out appendString:xtArm64CryptoCapsKernel(sArm64Aapcs64Abi)];
+    if ([mod referencesSymbolNamed:@"__xc_k_aes_ctr"]) [out appendString:xtArm64CryptoAesCtrKernel()];
+    if ([mod referencesSymbolNamed:@"__xc_k_ghash"]) [out appendString:xtArm64CryptoGhashKernel()];
+    if (cryCaps) [out appendString:xtArm64CryptoCapsData(sArm64Aapcs64Abi)];
     // Module-level data. Uninit globals → `.lcomm _name, size, 1`
     // (Mach-O treats arg 3 as power-of-two alignment, 1 = 2 bytes).
     // Initialised globals → `.section __DATA,__data` + `.globl _name`

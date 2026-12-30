@@ -14,3 +14,5 @@ sha256h q0, q31, v30.4s
 sha256h2 q1, q2, v3.4s
 sha256su0 v1.4s, v2.4s
 sha256su1 v1.4s, v2.4s, v3.4s
+rbit v1.16b, v2.16b
+rbit v0.8b, v31.8b

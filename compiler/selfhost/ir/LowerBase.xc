@@ -809,6 +809,7 @@ class ClassInfo
     Set* _parFreshNow;   // the block's fields holding tensors each a storage of its own (Node.parFresh)
     bool _tagElem;       // lowerAddrOf: tag the class element elementAddr computes (#636 3b)
     bool _taggedElems;   // the target tags array elements (arm64, TBI; #636 3b)
+    bool _cryptoKernels; // the back end has the Crypto framework's kernels (arm64; #1794)
     bool _classArrayPointers; // the target keeps class arrays in the arena (#636 3b)
     Array* _parGuardList; // the run's checks parDependence collects ("slot:m:d0:k"), or 0
     Map* _parGuards;      // block class -> its guard list, for the header's guard= words
@@ -1158,6 +1159,13 @@ class ClassInfo
     void setTaggedElems(bool v)
         {
         _taggedElems = v;
+        }
+
+    // The target's back end emits the Crypto framework's kernels (#1794):
+    // the arm64 rows. As the reference.
+    void setCryptoKernels(bool v)
+        {
+        _cryptoKernels = v;
         }
 
     void setCompactObjects(bool v)
@@ -7946,16 +7954,39 @@ class ClassInfo
 
     // The Crypto framework's hardware hooks (#1794), internal and with no
     // stable API: __xc_crypto_caps(), __xc_aes_ctr(...) and __xc_ghash(...)
-    // (Sema.typeCryptoBuiltin). No target has their kernels yet, so caps is
-    // the constant 0 and the other two, which the framework calls only when
-    // caps has the bits, evaluate their arguments and stop the program: a
-    // branch on a constant false goes to an Unreachable block (the back ends'
-    // trap), and the code after the call carries on in its other arm. A target that
-    // gains kernels makes these calls to symbols its back end emits on first
-    // use, as the matrix kernels are (Arm64.xc). As the reference.
+    // (Sema.typeCryptoBuiltin). Where the back end has their kernels
+    // (setCryptoKernels: arm64), each is a plain call of its kernel,
+    // __xc_k_crypto_caps, __xc_k_aes_ctr or __xc_k_ghash, which the back end
+    // emits in a module that calls it (Arm64.xc), the integer arguments as
+    // u32. Elsewhere caps is the constant 0 and the other two, which the
+    // framework calls only when caps has the bits, evaluate their arguments
+    // and stop the program: a branch on a constant false goes to an
+    // Unreachable block (the back ends' trap), and the code after the call
+    // carries on in its other arm. As the reference.
     IRValue* lowerCryptoBuiltin(Node* n)
         {
-        if (n.sym().equals(String.withCString("__intrinsic___xc_crypto_caps")))
+        bool caps = n.sym().equals(String.withCString("__intrinsic___xc_crypto_caps"));
+        if (_cryptoKernels)
+            {
+            // One letter per parameter, as Sema's: p a pointer, i a u32.
+            bool aes = n.sym().equals(String.withCString("__intrinsic___xc_aes_ctr"));
+            String* sig = String.withCString(caps ? "" : aes ? "pipppi" : "pppi");
+            Array* args = new Array();
+            for (u32 i = (u32)0; i < n.kidCount() && i < sig.byteLength(); i = i + (u32)1)
+                {
+                IRValue* v = lowerExpr(n.kid(i));
+                if (_failed)
+                    return (IRValue*)0;
+                if (sig.byteAt(i) == (u8)'i')
+                    v = coerce(v, n.kid(i).ty(), String.withCString("u32"));
+                args.add((Object*)v);
+                }
+            if (caps)
+                return packCall("__xc_k_crypto_caps", args, irType(String.withCString("u32")));
+            emitHelperVoid(String.withCString(aes ? "__xc_k_aes_ctr" : "__xc_k_ghash"), args);
+            return (IRValue*)0;
+            }
+        if (caps)
             return constOf((i64)0, String.withCString("u32"));
         for (u32 i = (u32)0; i < n.kidCount(); i = i + (u32)1)
             {

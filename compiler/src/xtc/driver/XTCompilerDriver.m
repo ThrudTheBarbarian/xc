@@ -3729,6 +3729,9 @@ static NSString* libraryAbiId(NSString* output)
     // the top byte themselves, so there the arena lies below 4 GB and an
     // element pointer is its plain address. As the port.
     [XTIRLowering setTaggedElems:[@[ @"arm64-macos", @"arm64-ios", @"arm64-ios-sim" ] containsObject:[_options effectiveTarget].name]];
+    // The Crypto framework's builtins call kernels the back end emits on the
+    // arm64 rows (#1794); elsewhere caps is 0. As the port.
+    [XTIRLowering setCryptoKernels:[[_options effectiveTarget].cpu isEqualToString:@"arm64"]];
     sema.importedProtocolSlots = impProtoSlots.count ? impProtoSlots : nil;
     sema.importedMethodSlots = impMethodSlots.count ? impMethodSlots : nil;
     sema.tensorKernelsGiven = _tensorKernels;

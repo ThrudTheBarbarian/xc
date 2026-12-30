@@ -618,6 +618,8 @@ static BOOL sCompactObjects = NO;
 // The target tags an element of an array of instances (arm64, TBI; #636 3b),
 // and `&arr[i]` asks emitSubscriptAddress for the tagged form. As the port.
 static BOOL sTaggedElems = NO;
+// The target's back end emits the Crypto framework's kernels (arm64; #1794).
+static BOOL sCryptoKernels = NO;
 static BOOL sClassArrayPointers = NO;   // the target keeps class arrays in the arena (#636 3b)
 static BOOL sTagElemNext = NO;
 
@@ -928,6 +930,10 @@ static void setDbgLocFromNode(XTASTNode* node)
 + (void)setTaggedElems:(BOOL)on
     {
     sTaggedElems = on;
+    }
++ (void)setCryptoKernels:(BOOL)on
+    {
+    sCryptoKernels = on;
     }
 + (void)setClassArrayPointers:(BOOL)on
     {
@@ -14067,16 +14073,46 @@ static const NSUInteger kVarargSlotBytes = 8;
 
     // The Crypto framework's hardware hooks (#1794), internal and with no
     // stable API: __xc_crypto_caps(), __xc_aes_ctr(...) and __xc_ghash(...)
-    // (XTSemanticAnalyzer resolveCryptoBuiltin:). No target has their kernels
-    // yet, so caps is the constant 0 and the other two, which the framework
-    // calls only when caps has the bits, evaluate their arguments and stop
-    // the program: a branch on a constant false goes to an Unreachable block
-    // (the back ends' trap), and the code after the call carries on in its
-    // other arm. A target that gains kernels makes these calls to symbols its
-    // back end emits on first use, as the matrix kernels are. As the port.
+    // (XTSemanticAnalyzer resolveCryptoBuiltin:). Where the back end has their
+    // kernels (setCryptoKernels: arm64), each is a plain call of its kernel,
+    // __xc_k_crypto_caps, __xc_k_aes_ctr or __xc_k_ghash, which the back end
+    // emits in a module that calls it (XTArm64Backend), the integer arguments
+    // as u32. Elsewhere caps is the constant 0 and the other two, which the
+    // framework calls only when caps has the bits, evaluate their arguments
+    // and stop the program: a branch on a constant false goes to an
+    // Unreachable block (the back ends' trap), and the code after the call
+    // carries on in its other arm. As the port.
     if ([intrinsic hasPrefix:@"__xc_"])
         {
-        if ([intrinsic isEqualToString:@"__xc_crypto_caps"])
+        BOOL caps = [intrinsic isEqualToString:@"__xc_crypto_caps"];
+        if (sCryptoKernels)
+            {
+            // One letter per parameter, as the analyzer's: p a pointer, i a u32.
+            BOOL aes = [intrinsic isEqualToString:@"__xc_aes_ctr"];
+            NSString* sig = caps ? @"" : aes ? @"pipppi" : @"pppi";
+            NSMutableArray<XTIRValue*>* args = [NSMutableArray array];
+            for (NSUInteger i = 0; i < node.arguments.count && i < sig.length; i++)
+                {
+                XTASTNode* a = node.arguments[i];
+                XTIRValue* v = [self lowerExpression:a];
+                if (!v)
+                    return nil;
+                if ([sig characterAtIndex:i] == 'i' && a.resolvedType)
+                    v = [self coerceValue:v fromType:a.resolvedType toType:[XTType u32Type] location:a.location];
+                [args addObject:v];
+                }
+            if (caps)
+                return [self emitCall:[self runtimeHelperSymbolNamed:@"__xc_k_crypto_caps"]
+                             callConv:[XTIRCallConv standard]
+                            argValues:args
+                           resultType:[XTIRType u32Type]];
+            [self emitCall:[self runtimeHelperSymbolNamed:aes ? @"__xc_k_aes_ctr" : @"__xc_k_ghash"]
+                  callConv:[XTIRCallConv standard]
+                 argValues:args
+                resultType:nil];
+            return nil;
+            }
+        if (caps)
             return [self emitInsnOpcode:XTIROpConst
                                  result:[XTIRType u32Type]
                                operands:@[ [XTIROperand immIWithType:[XTIRType u32Type] value:0] ]];

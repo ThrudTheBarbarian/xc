@@ -996,7 +996,9 @@ static int xaEncodeCrypto(NSString *mn, NSArray<NSString *> *ops, uint32_t *w, N
                        @"faddp":@0x2E20D400u};
             // 2-reg misc, integer (size<<22):
             misc2i = @{@"neg":@0x2E20B800u,@"abs":@0x0E20B800u,@"not":@0x2E205800u,@"mvn":@0x2E205800u,
-                       @"cnt":@0x0E205800u,@"rev64":@0x0E200800u,@"rev16":@0x0E201800u,@"rev32":@0x2E200800u};
+                       @"cnt":@0x0E205800u,@"rev64":@0x0E200800u,@"rev16":@0x0E201800u,@"rev32":@0x2E200800u,
+                       // RBIT (vector): NOT with size 01, so .8b/.16b only, as NOT is.
+                       @"rbit":@0x2E605800u};
             // 2-reg misc, float (1-bit sz at bit22):
             misc2f = @{@"fneg":@0x2EA0F800u,@"fabs":@0x0EA0F800u,@"scvtf":@0x0E21D800u,@"ucvtf":@0x2E21D800u,
                        @"fcvtzs":@0x0EA1B800u,@"fcvtzu":@0x2EA1B800u,@"frintz":@0x0EA19800u,

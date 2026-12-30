@@ -181,7 +181,8 @@ enum Arm64Mnemonic = {
     a64Ushll, a64Ushll2, a64Shll, a64Shll2,
     a64Mrs, a64Msr,
     a64Aese, a64Aesd, a64Aesmc, a64Aesimc, a64Pmull, a64Pmull2,
-    a64Sha256h, a64Sha256h2, a64Sha256su0, a64Sha256su1
+    a64Sha256h, a64Sha256h2, a64Sha256su0, a64Sha256su1,
+    a64Rbit
 };
 
 class Arm64Mn
@@ -273,6 +274,7 @@ class Arm64Mn
         Arm64Mn.def(a64Aesimc, "aesimc"); Arm64Mn.def(a64Pmull, "pmull"); Arm64Mn.def(a64Pmull2, "pmull2");
         Arm64Mn.def(a64Sha256h, "sha256h"); Arm64Mn.def(a64Sha256h2, "sha256h2");
         Arm64Mn.def(a64Sha256su0, "sha256su0"); Arm64Mn.def(a64Sha256su1, "sha256su1");
+        Arm64Mn.def(a64Rbit, "rbit");
     }
 
     // The number of a mnemonic, or a64Unknown for one no encoder tests.
@@ -2318,6 +2320,8 @@ class Arm64Asm
         if (mc == a64Rev64) return $0E200800;
         if (mc == a64Rev16) return $0E201800;
         if (mc == a64Rev32) return $2E200800;
+        // RBIT (vector): NOT with size 01, so .8b/.16b only, as NOT is.
+        if (mc == a64Rbit)  return $2E605800;
         return (u32)0;
     }
 

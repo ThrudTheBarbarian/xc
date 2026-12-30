@@ -197,6 +197,8 @@ static const struct
         {"sha256h2 q1, q2, v3.4s", 0x5e035041u},
         {"sha256su0 v1.4s, v2.4s", 0x5e282841u},
         {"sha256su1 v1.4s, v2.4s, v3.4s", 0x5e036041u},
+        {"rbit v1.16b, v2.16b", 0x6e605841u},
+        {"rbit v1.8b, v2.8b", 0x2e605841u},
         // SME / streaming SVE: the matrix kernel's instructions (clang -mattr=+sme,+sme-f64f64)
         {"smstart", 0xd503477fu},
         {"smstop", 0xd503467fu},
