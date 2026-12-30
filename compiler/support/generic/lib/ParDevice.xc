@@ -2594,7 +2594,19 @@ class ParDevice
     static bool oneThread(ParChunk* proto, i64 n)
         {
         u32 i = slotOf(proto);
+        if (ownThreads(proto))
+            return false;
         return gParOneNow[i] || (!gParMeasuring[i] && n <= gParOneUpTo[i]);
+        }
+
+    // A block whose CPU run chooses its own threads from the work it finds:
+    // a tensor's matrix product (its ` mm=` word), which ParGemm cuts into
+    // tiles by M x N x K. Its items, C's elements, say nothing of K: auto's
+    // one thread, won at 512 x 512 elements of K 128 (one call of the kernel
+    // either way), put 512 x 1024 products of K 1024 on one thread.
+    static bool ownThreads(ParChunk* proto)
+        {
+        return Par.headOf(proto.recordChunk()).mm;
         }
 
     static u8* choiceName(i32 c)
@@ -3209,6 +3221,11 @@ class ParDevice
         // (22.9 s) tiles, and "all" came out as the GPU alone (19.2 s).
         if (gParCpuUs[i] < (i64)0)
             return (i32)1;
+        // A matrix product's CPU run picks its own threads from its work
+        // (ParGemm), which its items (C's elements) do not measure: no
+        // one-thread trial, taken as lost.
+        if (gParCpu1Us[i] < (i64)0 && ParDevice.ownThreads(proto))
+            gParCpu1Us[i] = (i64)1 << (i64)50;
         if (gParCpu1Us[i] < (i64)0)
             {
             gParOneNow[i] = true;
@@ -3236,6 +3253,11 @@ class ParDevice
             }
         if (gParCpuUs[i] < (i64)0)
             return (i32)1;
+        // A matrix product's CPU run picks its own threads from its work
+        // (ParGemm), which its items (C's elements) do not measure: no
+        // one-thread trial, taken as lost.
+        if (gParCpu1Us[i] < (i64)0 && ParDevice.ownThreads(proto))
+            gParCpu1Us[i] = (i64)1 << (i64)50;
         if (gParCpu1Us[i] < (i64)0)
             {
             gParOneNow[i] = true;
