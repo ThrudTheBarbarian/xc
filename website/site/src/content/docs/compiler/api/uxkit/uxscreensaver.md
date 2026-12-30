@@ -37,8 +37,8 @@ instead of quitting.
 calling the dismiss hook.
 
 For a program that is also run by the desktop's own screensaver host (Windows
-`.scr`, or the xscreensaver hack on Linux X11), see
-[`UXScreenSaverHost`](/compiler/api/uxkit/uxscreensaverhost/).
+`.scr`, the xscreensaver hack on Linux X11, or a macOS `.saver` bundle served
+over loopback), see [`UXScreenSaverHost`](/compiler/api/uxkit/uxscreensaverhost/).
 
 ## Where the idle time comes from
 

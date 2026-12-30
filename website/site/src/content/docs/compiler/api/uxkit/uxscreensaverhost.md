@@ -1,6 +1,6 @@
 ---
 title: UXScreenSaverHost
-description: "Run a program as a desktop's own screensaver host: the Windows .scr modes (/s show, /c configure, /p preview) and the Linux X11 xscreensaver hack, with the same content view as UXScreenSaver."
+description: "Run a program as a desktop's own screensaver host: the Windows .scr modes (/s show, /c configure, /p preview), the Linux X11 xscreensaver hack and the macOS .saver bridge, with the same content view as UXScreenSaver."
 ---
 
 `UXScreenSaverHost` lets a program be run by the desktop's screensaver host as
@@ -9,8 +9,12 @@ extension that the system starts with `/s` (show, full screen), `/c` or
 `/c:<hwnd>` (configure) or `/p <hwnd>` (preview into a window it owns). On
 Linux X11, xscreensaver runs a hack with `XSCREENSAVER_WINDOW` set to the
 window it owns (or `-window-id <id>`), and the host draws the content into
-that window. `parse` recognises those invocations; `run` opens what the mode
-asks for.
+that window. On macOS the system's screen saver loads a `.saver` bundle
+in its own sandboxed process: build one with `tools/build_saver.sh` and keep
+the app running — `UXScreenSaverHost.bridge` serves the content view to the
+bundle's view over a loopback socket. `parse` recognises the Windows and
+Linux invocations and `run` opens what the mode asks for; the macOS bridge is
+started by the app itself with `start`.
 
 ```c
 #use <UXKit>            // or #import "UXScreenSaver.xc"
@@ -36,7 +40,19 @@ i32 main(i32 argc, u8** argv)
 `parse` answers 0 for a normal run — any other arguments, or a platform with
 no screensaver host (macOS, iOS, Android, the web, GEM) — so the same
 executable runs as the app and, copied to a `.scr` file on Windows or run by
-xscreensaver on Linux X11, as the screensaver.
+xscreensaver on Linux X11, as the screensaver. On macOS the app stays the
+ordinary app and serves its content to a `.saver` bundle while it runs: build
+the bundle once with `tools/build_saver.sh Forest.saver forest "Forest"`,
+install it in `~/Library/Screen Savers`, and start the bridge in the app:
+
+```c
+UXScreenSaverHost* host = UXScreenSaverHost.bridge((u8*)"forest");
+if (host != (UXScreenSaverHost*)0)
+    {
+    host.setContentView(block make UXView* (i32 display) { return new ForestView(display); });
+    host.start(); // while the app runs; stop() when it ends
+    }
+```
 
 | mode | arguments | what `run` does |
 | --- | --- | --- |
@@ -44,16 +60,17 @@ xscreensaver on Linux X11, as the screensaver.
 | configure | `/c`, `/c:<hwnd>`, `-c <hwnd>` | opens a window titled "Settings" with the view from `setConfigView`, owned by the window handle given (the owner takes no input until it closes); without a config view, the client delegate's `applicationDidStart` runs |
 | preview | `/p <hwnd>` | opens an embedded child window in the window handle given, drawing the content view for display 0, filling the parent's client area and following its resizes, and ends when the parent window is destroyed |
 | show (X11) | `XSCREENSAVER_WINDOW=<id>`, or `-window-id <id>` | draws the content view for display 0 in the X11 window given, following its resizes, and ends when the window is destroyed or unmapped (or, with `-window-id`, a key or button is pressed) |
+| bridge (macOS) | — | `UXScreenSaverHost.bridge(ident)`: serves the content view to the `.saver` bundle built with `tools/build_saver.sh` for `ident` while `start()` runs, and stops with `stop()` |
 
 The handle is read as a number: `0x…` or digits and letters (`1A2B`) in hex,
 plain digits in decimal.
 
 ## Platform support
 
-Win32 and Linux X11 (the GTK backend). On macOS, Wayland/GNOME, iOS, Android,
-the web and GEM `parse` always answers 0, and the built-in cover is the only
-path. The macOS `.saver` shim is a separate question: the system's sandbox and
-signing rules for it are not settled, so UXKit does not provide one.
+Win32 and Linux X11 (the GTK backend) through `parse`/`run`. The macOS
+`.saver` bridge (`bridge`, `start`, `stop`) is macOS only and answers 0 (or
+false) on the other platforms; `parse` always answers 0 on macOS, Wayland/GNOME,
+iOS, Android, the web and GEM, where the built-in cover is the only path.
 
 ## The configure window
 
@@ -84,9 +101,35 @@ content still animates, and ends the program when the window sends
 also ends it, as input dismisses the built-in cover. The build links
 `libUXX11.c` into the GTK library (`libUXGtk.so`).
 
+## The macOS .saver bundle
+
+macOS's screen saver runs a `.saver` bundle in the system's own sandboxed
+process (`legacyScreenSaver`). That process cannot run the app's code and can
+talk to it only over loopback (its entitlements allow reading any file and
+loopback networking), so the bundle's view is a client of the running app:
+
+* `tools/build_saver.sh <out.saver> <ident> [name] [--sign <identity>]` builds
+  a bundle from `UXSaverView.m` (a `ScreenSaverView`): its `Info.plist`
+  carries `UXSaverBridge` = `<ident>`. Without `--sign` it is signed ad hoc;
+  a bundle given to other people wants a Developer ID signature, the hardened
+  runtime and notarisation like the app.
+* The app calls `UXScreenSaverHost.bridge(ident)` and `start()`. It listens on
+  `127.0.0.1` on an ephemeral port and writes `127.0.0.1:<port>` to
+  `~/Library/Application Support/UXKit/ScreenSaver/<ident>.bridge`.
+* Each time the system animates the view (`animateOneFrame`), the view asks
+  for a frame at its pixel size (bounds × backing scale): 12 bytes `UXS1`,
+  width, height (little-endian), and the app answers `UXF1`, width, height and
+  width × height RGBA bytes, row 0 the top (`renderAt` of the content view at
+  that size). The view draws the picture scaled into its bounds, black behind
+  it.
+* Without the app running (or `stop()`), or while it restarts, the view is
+  black; it finds the bridge file again and reconnects by itself. A small
+  frame takes a few milliseconds; full-screen frames go over loopback at the
+  system's animation interval (twice a second by default; 1/20 s here).
+
 ## Topics
 
-[parse](#parse) · [mode](#mode) · [parentWindow](#parentwindow) · [setContentView](#setcontentview) · [setConfigView](#setconfigview) · [setClientDelegate](#setclientdelegate) · [run](#run) · [hostStarted](#hoststarted) · [hostFinished](#hostfinished) · [hostSync](#hostsync) · [hostX11](#hostx11)
+[parse](#parse) · [mode](#mode) · [parentWindow](#parentwindow) · [setContentView](#setcontentview) · [setConfigView](#setconfigview) · [setClientDelegate](#setclientdelegate) · [run](#run) · [bridge](#bridge) · [start](#start) · [stop](#stop) · [isServing](#isserving) · [bridgePath](#bridgepath) · [hostStarted](#hoststarted) · [hostFinished](#hostfinished) · [hostSync](#hostsync) · [hostX11](#hostx11) · [bridgeTick](#bridgetick)
 
 ### parse
 
@@ -105,8 +148,8 @@ Windows: `/s`, `/c`, `/c:<hwnd>`, `/p <hwnd>`. On Linux X11:
 i32 mode(void)
 ```
 
-`UX_HOST_SHOW` (1), `UX_HOST_CONFIG` (2), `UX_HOST_PREVIEW` (3) or
-`UX_HOST_NONE` (0).
+`UX_HOST_SHOW` (1), `UX_HOST_CONFIG` (2), `UX_HOST_PREVIEW` (3),
+`UX_HOST_BRIDGE` (4) or `UX_HOST_NONE` (0).
 
 ### parentWindow
 
@@ -153,6 +196,53 @@ i32 run(UXApplication* app)
 Runs the host on `app`: installs the host's delegate (which starts the cover,
 the settings window or the preview window) and returns `app.run()`'s exit code.
 
+### bridge
+
+```c
+static UXScreenSaverHost* bridge(u8* ident)
+```
+
+The macOS `.saver` bridge host for `ident` (the bundle's `UXSaverBridge`
+key), or 0 when `ident` is empty and on every platform but macOS. The app
+then calls `start()`; it is not run through `run`.
+
+### start
+
+```c
+bool start(void)
+```
+
+Starts serving: opens the loopback socket, writes the bridge file and answers
+the bundle view's frame requests from the main run loop every 16 ms until
+`stop()`. False when the host is not a bridge, `ident` is unusable, or it is
+already serving.
+
+### stop
+
+```c
+void stop(void)
+```
+
+Stops serving: cancels the tick, closes the socket and removes the bridge
+file. The bundle's view goes black.
+
+### isServing
+
+```c
+bool isServing(void)
+```
+
+True between `start()` and `stop()`.
+
+### bridgePath
+
+```c
+u8* bridgePath(void)
+```
+
+The bridge file's path while serving
+(`~/Library/Application Support/UXKit/ScreenSaver/<ident>.bridge`), else `""`.
+
 ### hostStarted
 
 ```c
@@ -189,3 +279,15 @@ Internal (Linux X11): the xscreensaver hack loop — draws the content view in
 the X11 window `parentWindow` names until it is destroyed or unmapped, then
 stops the app. Answers -1 when the backend has no X11 host or the window
 cannot be opened, 1 when drawing failed, 0 when it ended as it should.
+
+### bridgeTick
+
+```c
+void bridgeTick(void)
+```
+
+Internal (macOS): the bridge's timer — accepts the bundle view's connection,
+and when it has asked for a frame renders the content view at that size with
+`UXView.renderAt` and sends it (black when there is no image). The content
+view is made on the first request (`makeContent(0)`, or `SaverBlankView`
+without one) and kept until `stop()`.

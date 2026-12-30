@@ -5,11 +5,12 @@
 # test_scrhost.xc: the .scr host modes (/p embedded preview, /c owned settings window, /s show); and on
 # Linux X11 (under Xvfb, libUXGtk.so with libUXX11.c) test_x11hack.xc: the xscreensaver hack drawing
 # into a foreign X11 window ($XSCREENSAVER_WINDOW or -window-id), following its resize, exiting 0 when
-# it is destroyed or unmapped.  AppKit runs interactive (through UX_MAC_GUI_HOST when set) and headless
-# (UX_HEADLESS); GTK and Win32 once (each window needs its display server: X11/Wayland, or Wine).  The
-# headless leg runs on this Mac (no window is shown); the others go through UX_MAC_GUI_HOST when it is
-# set.  Each leg skips cleanly when its platform is absent.
-#   sh run_screensaver.sh [appkit|gtk|win32|x11|all]
+# it is destroyed or unmapped.  On macOS the .saver bridge also runs (run_saver.sh: test_saver_bridge.xc
+# with UXSaverView.m and test_saver_view.m).  AppKit runs interactive (through UX_MAC_GUI_HOST when set)
+# and headless (UX_HEADLESS); GTK and Win32 once (each window needs its display server: X11/Wayland, or
+# Wine).  The headless leg runs on this Mac (no window is shown); the others go through UX_MAC_GUI_HOST
+# when it is set.  Each leg skips cleanly when its platform is absent.
+#   sh run_screensaver.sh [appkit|gtk|win32|x11|saver|all]
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
 . "$here/tools/mac_run.sh" # ux_mac_run: here, or on UX_MAC_GUI_HOST
@@ -42,6 +43,13 @@ if [ "$leg" = all ] || [ "$leg" = appkit ]; then
   "$xcc" -A arm64 -I "$here" "$here/test_uxscreensaver.xc" -Xlinker "$work/libUXAppKit.dylib" \
      -framework Cocoa -framework OpenGL -o "$work/ss_appkit" -q
   run_leg appkit mac_leg "$work/ss_appkit" gui headless
+fi
+if [ "$leg" = all ] || [ "$leg" = appkit ] || [ "$leg" = saver ]; then
+  if [ "$(uname -s)" = Darwin ]; then
+    if sh "$here/run_saver.sh"; then echo "== saver-view: OK =="; else echo "== saver-view: FAILED =="; fails=$((fails + 1)); fi
+  else
+    echo "== saver-view: skipped (not macOS) =="
+  fi
 fi
 if [ "$leg" = all ] || [ "$leg" = gtk ]; then
   if pkg-config --exists gtk4 2>/dev/null; then

@@ -34,6 +34,15 @@
 #if OS_linux && !OS_android
 u8* getenv(u8* name);     // XSCREENSAVER_WINDOW: the xscreensaver hack's window
 #endif
+#if OS_macos
+// The macOS .saver bridge (libUXAppKit.m): a loopback socket serving the content to the .saver
+// bundle's view (UXSaverView, built by tools/build_saver.sh) while the app runs.
+i32 ux_ak_bridge_open(u8* ident);
+void ux_ak_bridge_close(void);
+i32 ux_ak_bridge_poll(i32* w, i32* h);
+i32 ux_ak_bridge_frame(u32* px, i32 w, i32 h);
+u8* ux_ak_bridge_path(void);
+#endif
 
 // How far the pointer may move after the cover opens before that counts as input: 8 px.
 #define UX_SAVER_MOVE_SLOP 8
@@ -435,10 +444,19 @@ class UXScreenSaver : Object
 // content into that window through the GTK driver's X11 hooks (libUXX11.c) and ends when the window is
 // destroyed or unmapped.  parse answers 0 unless the invocation is one of those; elsewhere the program
 // runs normally.
+//
+// On macOS the system's screen saver (legacyScreenSaver, sandboxed) loads a .saver bundle instead:
+// build one with tools/build_saver.sh <out.saver> <ident> [name] and keep the app running — it calls
+// UXScreenSaverHost.bridge(ident).start() (macOS only; 0 elsewhere) and serves its content view to
+// the bundle's view (UXSaverView.m) over a loopback socket advertised in
+// ~/Library/Application Support/UXKit/ScreenSaver/<ident>.bridge.  The view asks for a frame at its
+// own pixel size each time the system animates it and draws what the app sends (black while the app
+// is not running or after stop()).  The bridge host is not run through run(); stop() ends it.
 #define UX_HOST_NONE 0
 #define UX_HOST_SHOW 1
 #define UX_HOST_CONFIG 2
 #define UX_HOST_PREVIEW 3
+#define UX_HOST_BRIDGE 4
 
 // A window handle written on a command line: "0x1a2b" or hex digits ("1A2B"), else decimal.  0 when
 // there is no number.
@@ -532,6 +550,12 @@ class UXScreenSaverHost : Object
     UXScreenSaver* hostSaver;
     UXWindow* hostWin;
     bool hostReady;                     // hostStarted ran
+#if OS_macos
+    u8* bridgeIdent;                    // bridge(): the .saver's UXSaverBridge key
+    UXView* bridgeView;                 // the content view rendered for the .saver's requests
+    Timer* bridgeTimer;                 // polls the socket on the main run loop
+    bool bridgeServing;                 // bridge start() ran and stop() has not
+#endif
 
     void init(void)
         {
@@ -544,6 +568,24 @@ class UXScreenSaverHost : Object
         hostSaver = (UXScreenSaver*)0;
         hostWin = (UXWindow*)0;
         hostReady = false;
+#if OS_macos
+        bridgeIdent = (u8*)0;
+        bridgeView = (UXView*)0;
+        bridgeTimer = (Timer*)0;
+        bridgeServing = false;
+#endif
+        }
+
+    void dealloc(void)
+        {
+#if OS_macos
+        self.stop();
+        if (bridgeIdent != (u8*)0)
+            {
+            UXStr.drop(bridgeIdent);
+            bridgeIdent = (u8*)0;
+            }
+#endif
         }
 
     // The host's invocation in the program's arguments, or 0 for a normal run: /s (show), /c or
@@ -769,6 +811,133 @@ class UXScreenSaverHost : Object
             app.stop();
             }
         }
+
+    // ---- macOS .saver bridge ----------------------------------------------------------------
+    // A host that serves the content view to a .saver bundle's view (UXSaverView.m, built by
+    // tools/build_saver.sh <out.saver> <ident> [name]) while the app runs: the view asks for a frame
+    // at its pixel size over a loopback socket and the app answers with the content rendered at
+    // that size (renderAt), so any ordinary UXView works as the saver's picture.  The bridge file
+    // ~/Library/Application Support/UXKit/ScreenSaver/<ident>.bridge names the port; the .saver's
+    // Info.plist must carry the same ident as its UXSaverBridge key.  0 on other platforms.
+    static UXScreenSaverHost* bridge(u8* ident)
+        {
+#if OS_macos
+        if (ident == (u8*)0 || ident[0] == (u8)0)
+            {
+            return (UXScreenSaverHost*)0;
+            }
+        UXScreenSaverHost* h = new UXScreenSaverHost();
+        h.hostMode = (i32)UX_HOST_BRIDGE;
+        h.bridgeIdent = UXStr.keep(ident);
+        return h;
+#else
+        (void)ident;
+        return (UXScreenSaverHost*)0;
+#endif
+        }
+    // Start serving (mode UX_HOST_BRIDGE): open the loopback socket and write the bridge file, then
+    // answer the view's frame requests from the main run loop until stop().  False when the socket
+    // or bridge file could not be made, or the host is not a bridge or is already serving.
+    bool start(void)
+        {
+#if OS_macos
+        if (hostMode != (i32)UX_HOST_BRIDGE || bridgeServing)
+            {
+            return false;
+            }
+        if (ux_ak_bridge_open(bridgeIdent) == (i32)0)
+            {
+            return false;
+            }
+        bridgeServing = true;
+        UXScreenSaverHost* me = self;
+        bridgeTimer = RunLoop.main().every((u32)16, block void(void) { me.bridgeTick(); });
+        return true;
+#else
+        return false;
+#endif
+        }
+    // Stop serving: cancel the tick, close the socket and remove the bridge file (the .saver's view
+    // goes black).
+    void stop(void)
+        {
+#if OS_macos
+        if (!bridgeServing)
+            {
+            return;
+            }
+        bridgeServing = false;
+        if (bridgeTimer != (Timer*)0)
+            {
+            bridgeTimer.cancel();
+            bridgeTimer = (Timer*)0;
+            }
+        ux_ak_bridge_close();
+        bridgeView = (UXView*)0;
+#endif
+        }
+    bool isServing(void)
+        {
+#if OS_macos
+        return bridgeServing;
+#else
+        return false;
+#endif
+        }
+    // The bridge file's path while serving ("~/Library/Application Support/UXKit/ScreenSaver/
+    // <ident>.bridge"), else "".  For diagnostics and tests.
+    u8* bridgePath(void)
+        {
+#if OS_macos
+        if (!bridgeServing)
+            {
+            return (u8*)"";
+            }
+        return ux_ak_bridge_path();
+#else
+        return (u8*)"";
+#endif
+        }
+#if OS_macos
+    // The tick: accept the view and, when it asks for a frame, render the content at that size and
+    // send it (black when there is no image).  The content view is made on the first request
+    // (makeContent(0), or SaverBlankView without one) and kept until stop().
+    void bridgeTick(void)
+        {
+        i32 w = (i32)0;
+        i32 h = (i32)0;
+        if (ux_ak_bridge_poll(&w, &h) <= (i32)0)
+            {
+            return;
+            }
+        if (w < (i32)1 || h < (i32)1 || w > (i32)8192 || h > (i32)8192)
+            {
+            ux_ak_bridge_frame((u32*)0, (i32)0, (i32)0);
+            return;
+            }
+        UXView* v = bridgeView;
+        if (v == (UXView*)0)
+            {
+            block mk UXView*(i32 display) = makeContent;
+            if (mk)
+                {
+                v = mk((i32)0);
+                }
+            if (v == (UXView*)0)
+                {
+                v = new SaverBlankView();
+                }
+            bridgeView = v;
+            }
+        UXImage* im = v.renderAt(w, h);
+        if (im == (UXImage*)0 || im.px == (u32*)0)
+            {
+            ux_ak_bridge_frame((u32*)0, (i32)0, (i32)0);
+            return;
+            }
+        ux_ak_bridge_frame(im.px, im.w, im.h);
+        }
+#endif
 
 #if OS_linux && !OS_android
     // The X11 screensaver hack: draw the content in the X11 window the host was given

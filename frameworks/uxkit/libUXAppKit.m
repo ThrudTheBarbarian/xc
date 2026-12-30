@@ -19,6 +19,13 @@
 #import <QuartzCore/QuartzCore.h> // CADisplayLink, for the turn
 #include <mach/mach.h>
 #include <sys/time.h>
+#include <sys/socket.h>
+#include <netinet/in.h>
+#include <arpa/inet.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#include <fcntl.h>
+#include <errno.h>
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
@@ -2842,6 +2849,247 @@ int64_t ux_ak_idle_seconds(void)
     if (s < 0)
         return -1;
     return (int64_t)s;
+    }
+// ---- the macOS .saver bridge (UXScreenSaverHost.bridge) ------------------------------------------
+/* The system's screen saver is its own sandboxed process (legacyScreenSaver) loading the .saver
+ * bundle we build with tools/build_saver.sh: a ScreenSaverView (UXSaverView.m) that cannot run the
+ * app's code or talk XPC to it (only the network client/server entitlements are granted, which
+ * allow loopback TCP).  So the running app serves its content view to that view over a loopback
+ * socket: the view asks for a frame at its pixel size ("UXS1", width, height: three little-endian
+ * 32-bit words) and the app answers with "UXF1", width, height and width*height RGBA bytes (row 0
+ * the top; 0x0 for black).  The socket listens on 127.0.0.1 on an ephemeral port advertised in
+ * ~/Library/Application Support/UXKit/ScreenSaver/<ident>.bridge ("127.0.0.1:<port>\n", readable by
+ * the sandboxed view, which may read any file); the view retries while no app serves.  All calls
+ * are on the main thread. */
+static int g_bridgeListen = -1;         /* the listening socket, or -1 */
+static int g_bridgeClient = -1;         /* the connected view, or -1 */
+static char g_bridgePath[1100];         /* the advertisement file, "" when not listening */
+static unsigned char g_bridgeReq[12];   /* request bytes received so far */
+static int g_bridgeReqLen = 0;
+static int ak_bridge_sendall(int fd, const void* buf, size_t n)
+    {
+    const unsigned char* p = (const unsigned char*)buf;
+    while (n > 0)
+        {
+        ssize_t k = send(fd, p, n, 0);
+        if (k < 0 && errno == EINTR)
+            continue;
+        if (k <= 0)
+            return 0;
+        p += k;
+        n -= (size_t)k;
+        }
+    return 1;
+    }
+static void ak_bridge_drop_client(void)
+    {
+    if (g_bridgeClient >= 0)
+        close(g_bridgeClient);
+    g_bridgeClient = -1;
+    g_bridgeReqLen = 0;
+    }
+static int ak_mkdir_p(const char* path)
+    {
+    char tmp[1100];
+    snprintf(tmp, sizeof tmp, "%s", path);
+    size_t n = strlen(tmp);
+    while (n > 1 && tmp[n - 1] == '/')
+        tmp[--n] = 0;
+    for (char* p = tmp + 1; *p; p++)
+        {
+        if (*p == '/')
+            {
+            *p = 0;
+            int ok = mkdir(tmp, 0755) == 0 || errno == EEXIST;
+            *p = '/';
+            if (!ok)
+                return 0;
+            }
+        }
+    return mkdir(tmp, 0755) == 0 || errno == EEXIST;
+    }
+void ux_ak_bridge_close(void);
+/* Start serving ident's content: listen on a loopback port and write the bridge file.  1 ok, 0 no. */
+int ux_ak_bridge_open(const char* ident)
+    {
+    if (g_bridgeListen >= 0 || g_bridgeClient >= 0)
+        ux_ak_bridge_close();
+    if (!ident || !ident[0] || strchr(ident, '/') || strstr(ident, ".."))
+        return 0;
+    const char* home = getenv("HOME");
+    if (!home || !home[0])
+        return 0;
+    char dir[1024];
+    snprintf(dir, sizeof dir, "%s/Library/Application Support/UXKit/ScreenSaver", home);
+    if (!ak_mkdir_p(dir))
+        return 0;
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    if (fd < 0)
+        return 0;
+    int one = 1;
+    setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
+    struct sockaddr_in a;
+    memset(&a, 0, sizeof a);
+    a.sin_family = AF_INET;
+    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    a.sin_port = 0;
+    if (bind(fd, (struct sockaddr*)&a, sizeof a) != 0 || listen(fd, 4) != 0)
+        {
+        close(fd);
+        return 0;
+        }
+    socklen_t alen = sizeof a;
+    if (getsockname(fd, (struct sockaddr*)&a, &alen) != 0)
+        {
+        close(fd);
+        return 0;
+        }
+    int port = ntohs(a.sin_port);
+    fcntl(fd, F_SETFL, fcntl(fd, F_GETFL, 0) | O_NONBLOCK);
+    char path[1100], tmp[1200];
+    snprintf(path, sizeof path, "%s/%s.bridge", dir, ident);
+    snprintf(tmp, sizeof tmp, "%s.tmp.%d", path, (int)getpid());
+    FILE* f = fopen(tmp, "w");
+    if (!f)
+        {
+        close(fd);
+        return 0;
+        }
+    fprintf(f, "127.0.0.1:%d\n", port);
+    fclose(f);
+    if (rename(tmp, path) != 0)
+        {
+        unlink(tmp);
+        close(fd);
+        return 0;
+        }
+    snprintf(g_bridgePath, sizeof g_bridgePath, "%s", path);
+    g_bridgeListen = fd;
+    g_bridgeClient = -1;
+    g_bridgeReqLen = 0;
+    return 1;
+    }
+/* Stop serving: close the sockets and remove the bridge file. */
+void ux_ak_bridge_close(void)
+    {
+    ak_bridge_drop_client();
+    if (g_bridgeListen >= 0)
+        close(g_bridgeListen);
+    g_bridgeListen = -1;
+    if (g_bridgePath[0])
+        unlink(g_bridgePath);
+    g_bridgePath[0] = 0;
+    }
+/* The bridge file's path while serving, else "". */
+const char* ux_ak_bridge_path(void)
+    {
+    return g_bridgePath;
+    }
+/* Accept the view if it is connecting and collect its request: 1 and the size it asked for when a
+ * complete "UXS1" request is in (consumed), 0 when there is none yet, -1 when not listening.  Never
+ * blocks. */
+int ux_ak_bridge_poll(int* w, int* h)
+    {
+    if (g_bridgeListen < 0)
+        return -1;
+    int c;
+    while ((c = accept(g_bridgeListen, NULL, NULL)) >= 0)
+        {
+        if (g_bridgeClient >= 0)
+            close(g_bridgeClient); /* a reconnecting view replaces the old one */
+        int one = 1;
+        setsockopt(c, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof one);
+        struct timeval tv;
+        tv.tv_sec = 1;
+        tv.tv_usec = 0;
+        setsockopt(c, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
+        g_bridgeClient = c;
+        g_bridgeReqLen = 0;
+        break; /* one view at a time; the rest wait in the backlog */
+        }
+    if (g_bridgeClient < 0)
+        return 0;
+    while (g_bridgeReqLen < 12)
+        {
+        ssize_t k = recv(g_bridgeClient, g_bridgeReq + g_bridgeReqLen, (size_t)(12 - g_bridgeReqLen), MSG_DONTWAIT);
+        if (k > 0)
+            {
+            g_bridgeReqLen += (int)k;
+            continue;
+            }
+        if (k == 0)
+            {
+            ak_bridge_drop_client();
+            return 0;
+            }
+        if (errno == EINTR)
+            continue;
+        if (errno == EAGAIN || errno == EWOULDBLOCK)
+            return 0;
+        ak_bridge_drop_client();
+        return 0;
+        }
+    if (memcmp(g_bridgeReq, "UXS1", 4) != 0)
+        {
+        ak_bridge_drop_client();
+        return 0;
+        }
+    unsigned ww = (unsigned)g_bridgeReq[4] | ((unsigned)g_bridgeReq[5] << 8) | ((unsigned)g_bridgeReq[6] << 16) | ((unsigned)g_bridgeReq[7] << 24);
+    unsigned hh = (unsigned)g_bridgeReq[8] | ((unsigned)g_bridgeReq[9] << 8) | ((unsigned)g_bridgeReq[10] << 16) | ((unsigned)g_bridgeReq[11] << 24);
+    g_bridgeReqLen = 0;
+    if (ww > 16384 || hh > 16384)
+        return 0;
+    *w = (int)ww;
+    *h = (int)hh;
+    return 1;
+    }
+/* Answer the view's request with px (0x00RRGGBB words, row 0 the top), or with black when px is NULL
+ * or w/h are not positive.  1 sent, 0 no view or the send failed (the view is dropped then). */
+int ux_ak_bridge_frame(const unsigned* px, int w, int h)
+    {
+    if (g_bridgeClient < 0)
+        return 0;
+    unsigned char* out;
+    int use = px != NULL && w > 0 && h > 0;
+    size_t np = use ? (size_t)w * (size_t)h : 0;
+    if (np > (size_t)16384 * (size_t)16384)
+        use = 0;
+    if (!use)
+        {
+        w = 0;
+        h = 0;
+        }
+    size_t n = 12 + np * 4;
+    out = (unsigned char*)malloc(n);
+    if (!out)
+        return 0;
+    memcpy(out, "UXF1", 4);
+    out[4] = (unsigned char)(w & 255);
+    out[5] = (unsigned char)((w >> 8) & 255);
+    out[6] = (unsigned char)((w >> 16) & 255);
+    out[7] = (unsigned char)((w >> 24) & 255);
+    out[8] = (unsigned char)(h & 255);
+    out[9] = (unsigned char)((h >> 8) & 255);
+    out[10] = (unsigned char)((h >> 16) & 255);
+    out[11] = (unsigned char)((h >> 24) & 255);
+    unsigned char* q = out + 12;
+    for (size_t i = 0; i < np; i++)
+        {
+        unsigned v = px[i];
+        q[0] = (unsigned char)((v >> 16) & 255);
+        q[1] = (unsigned char)((v >> 8) & 255);
+        q[2] = (unsigned char)(v & 255);
+        q[3] = (unsigned char)((v >> 24) & 255);
+        q += 4;
+        }
+    int ok = ak_bridge_sendall(g_bridgeClient, out, n);
+    free(out);
+    if (!ok)
+        {
+        ak_bridge_drop_client();
+        return 0;
+        }
+    return 1;
     }
 // Raise an already-open window to the front and make it key (a Windows-menu pick).
 /* UXWindow.hide/show: off the screen and back, keeping the window and all it holds.  Recorded too, so
