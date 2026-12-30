@@ -28,6 +28,9 @@
 #       signed file's (the Python launcher's) signer and certificate SHA-256,
 #       as Windows reports them, are accepted, and another subject is not
 #   W15 status: running while served, notInstalled once it is not
+#   W18 a secret SharedBuffer (#1605): it arrives as secret storage, read-only
+#       (a sealed section, locked in memory), and so does the reply's; a copy
+#       is secret and writable; a plain buffer stays plain
 #
 # XC names the compiler (default bin/<platform>/xcc).
 set -u
@@ -99,6 +102,14 @@ shm: a received buffer sent on: kept 300000 bytes, first 5 (none)" "$(section W1
     fi
     expect $L W15 "status running" "$(section W15 "$out")"
     expect $L W15 "status notInstalled" "$(section W15b "$out")"
+    # A secret SharedBuffer arrives as secret storage, read-only (a sealed
+    # section, locked in memory); the reply's too; a copy is secret and
+    # writable; a plain buffer stays plain.
+    expect $L W18 "seal: worker's argument secret 1, read-only 1; reply secret 1, read-only 1 (none)
+seal: reply 4 bytes, plaintext ABC!
+seal: sender's now 0 bytes, bytes null
+seal: copy secret 1, writable 1
+seal: plain parameter stays plain: worker secret 0, sender's now 0 bytes, bytes null (none)" "$(section W18 "$out")"
 }
 
 # On the Windows host.
@@ -136,7 +147,7 @@ if command -v wine > /dev/null 2>&1; then
         img=$(winepath -w "$work/worker.exe" 2>/dev/null | tr -d '\r')
         echo "=== IMAGE"; echo "$img"
         c W4 at "$name" 'C:\Windows\System32\cmd.exe'; c W4b at "$name" "$img"
-        c W5 none "$name"; c W6 gonecount "$name"; c W7 limits "$name"; c W13 shm "$name"
+        c W5 none "$name"; c W6 gonecount "$name"; c W7 limits "$name"; c W13 shm "$name"; c W18 seal "$name"
         c W14 signed "$name" "Microsoft Windows"; c W15 status "$name"
         XC_IPC_SERVE="$name" wine worker.exe "$name" > w2.out 2> w2.log & w2=$!
         sleep 2; kill $w2 2>/dev/null; wait $w2 2>/dev/null

@@ -205,7 +205,12 @@ protocol Vault :version(1.0) :ipc
   - On macOS the receiver's copy is made straight into secret storage, and
     the shared region is wiped through the receiver's own view before it is
     unmapped.
-  - On Windows this follows with the Windows IPC transport.
+  - On Windows it is a section of the paging file that the sender keeps no
+    handle to write: the receiver maps it read-only and locks its view in
+    memory (`VirtualLock`). A copy the sender makes into a new section is
+    locked while it is written, and the sender's own buffer is wiped after.
+    Nothing can write the section, so there is nothing to wipe: the system
+    frees its pages when both sides have let it go.
   See [Secret SharedBuffer](/compiler/language/crypto/#secret-sharedbuffer).
 - **Only `Data*` and `SharedBuffer*`.** `secret:` on any other type is
   refused where the protocol is compiled. Put a secret number or string in a

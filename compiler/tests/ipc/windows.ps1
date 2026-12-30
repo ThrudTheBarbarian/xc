@@ -34,6 +34,7 @@ Case W5 @("none", $name)
 Case W6 @("gonecount", $name)
 Case W7 @("limits", $name)
 Case W13 @("shm", $name)
+Case W18 @("seal", $name)
 Case W14 @("signed", $name, "Microsoft Windows")
 # A file with an embedded Authenticode signature (the Python launcher): its
 # signer and certificate as Windows reports them, accepted.

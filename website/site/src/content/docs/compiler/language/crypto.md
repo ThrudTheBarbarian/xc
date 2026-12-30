@@ -179,14 +179,14 @@ alive:
 - `copy()` and `mutableCopy()` of a secret buffer are secret too, and
   writable.
 - It is wiped when its last holder lets it go. A region sealed against
-  writing (a Linux memfd sent between processes) cannot be written, so there
-  is nothing to wipe: the kernel frees its pages when the last mapping and
-  descriptor close.
+  writing (a Linux memfd, or a Windows section, sent between processes)
+  cannot be written, so there is nothing to wipe: the system frees its pages
+  when the last mapping and handle close.
 - Across processes on macOS a secret buffer is copied straight into secret
   storage on arrival, and the shared region is wiped through the receiver's
-  own view before it is unmapped. Across processes on Linux the receiver
-  locks the sealed region in place. On iOS the buffer stays in one process
-  and moves with its lock.
+  own view before it is unmapped. Across processes on Linux and Windows the
+  receiver locks the sealed region in place. On iOS the buffer stays in one
+  process and moves with its lock.
 - A `SharedBuffer` stored into a `secret:` variable typed `Object*` is found
   at run time, as `Data` and `String` are.
 

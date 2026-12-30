@@ -1068,7 +1068,13 @@ class SharedBuffer <SecureCodable>
                     _empty();
                     return (u64)0;
                     }
+                // A secret's copy is kept in memory while it is written
+                // (#1605); the receiver's view locks itself.
+                if (_secret)
+                    Memory.lockSecret(v, size);
                 memcpy(v, (pointer)_bytes, _length);
+                if (_secret)
+                    Memory.unlockSecret(v, size);
                 UnmapViewOfFile(v);
                 }
             // The section holds a copy now: the last writable holder wipes.
@@ -1103,6 +1109,12 @@ class SharedBuffer <SecureCodable>
         r._size = size;
         r._length = size;
         r._sec = h;
+        // Sealed: the sender kept no handle that can write the section
+        // (_takeSection), and this one maps it for reading only, so nothing
+        // can write it and there is nothing to wipe: a secret one is locked
+        // in memory (_asSecret), and the system zeroes its pages when the
+        // last view and handle go (#1605).
+        r._sealed = true;
         return r;
         }
 #endif
