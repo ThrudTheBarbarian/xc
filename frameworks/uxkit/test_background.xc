@@ -33,6 +33,8 @@ extern u8* ux_ak_test_menu_titles();
 #if OS_linux
 i32 setenv(u8* name, u8* value, i32 overwrite);
 i32 getpid(void);
+extern i32 ux_gtk_test_status_click(i32 id, i32 button);
+extern i32 ux_gtk_test_status_info(i32 id, u8* out, i32 cap);
 #endif
 
 i32 gFails;
@@ -98,6 +100,7 @@ void click(UXStatusItem* s, i32 button)
 #if OS_windows
     SendMessageA(gW32TrayWin, (u32)UX_W32_WM_TRAY, (pointer)(i64)s.ident, (pointer)(i64)(button == (i32)0 ? (i32)WM_LBUTTONUP : (i32)WM_RBUTTONUP));
 #elif OS_linux
+    ux_gtk_test_status_click(s.ident, button);
 #else
     ux_ak_test_status_click(s.ident, button);
 #endif
@@ -106,16 +109,19 @@ void click(UXStatusItem* s, i32 button)
 void testStatusItem(void)
     {
     Stdio.printf("-- the status item\n");
-#if OS_linux
-    ck(!UXStatusItem.supported(), "GTK: no status items (GTK 4 has no tray)");
-    UXStatusItem* none = UXStatusItem.make();
-    none.setCount((i32)3);
-    none.setToolTip((u8*)"3 unread");
-    none.remove();
-    ck(none.ident == (i32)0 && !none.isShown(), "...and an item made there takes every call and does nothing");
-#else
     ck(UXStatusItem.supported(), "status items here");
     UXStatusItem* s = UXStatusItem.make();
+#if OS_linux
+    String* busAddr = Platform.env(String.withCString((u8*)"DBUS_SESSION_BUS_ADDRESS"));
+    if (busAddr == (String*)0 || busAddr.byteLength() == (u32)0)
+        {
+        s.setCount((i32)3);
+        s.setToolTip((u8*)"3 unread");
+        s.remove();
+        ck(s.ident == (i32)0 && !s.isShown(), "no session bus: an item takes every call and does nothing");
+        return;
+        }
+#endif
     ck(s.ident > (i32)0 && s.isShown(), "an item made: it has an id, and shows");
     UXImage* im = UXImage.make((i32)16, (i32)16);
     for (i32 y = (i32)3; y < (i32)13; y = y + (i32)1)
@@ -137,6 +143,11 @@ void testStatusItem(void)
     ck(gW32TrayLastOk == (i32)1, "the shell took the icon (Shell_NotifyIconA)");
     ck(gW32TrayIcon[s.ident] != (pointer)0, "...with its picture as an icon");
     ck(same(&gW32TrayLastTip[0], (u8*)"3 unread (3)"), "...the tooltip, then the badge in brackets");
+#elif OS_linux
+    u8 info[512];
+    ux_gtk_test_status_info(s.ident, &info[0], (i32)512);
+    Stdio.printf("  (item: %s)\n", &info[0]);
+    ck(same(&info[0], (u8*)"1|3|3 unread|Mail|16x16|/"), "StatusNotifierItem: shown, \"3\" badge, tooltip, label, 16x16 picture, no menu yet");
 #else
     u8 info[512];
     ux_ak_test_status_info(s.ident, &info[0], (i32)512);
@@ -149,6 +160,13 @@ void testStatusItem(void)
     m.addSeparator();
     m.addItem((u8*)"Quit", &p.quit);
     s.setMenu(m);
+#if OS_linux
+    ux_gtk_test_status_info(s.ident, &info[0], (i32)512);
+    ck(same(&info[0], (u8*)"1|3|3 unread|Mail|16x16|/MenuBar"), "setMenu(): the DBusMenu object path, /MenuBar");
+    s.onClick = &p.clicked;
+    click(s, (i32)0);
+    ck(p.clicks == (i32)1, "with onClick: a primary click calls it");
+#else
     menuAnswer((i32)0);
     click(s, (i32)0);
     ck(p.opens == (i32)1 && same(menuTitles(), (u8*)"Open|-|Quit"), "a primary click, no onClick: the menu shows, and \"Open\" picked fires");
@@ -160,6 +178,7 @@ void testStatusItem(void)
     click(s, (i32)0);
     ck(p.clicks == (i32)1 && p.opens == (i32)1, "with onClick: a primary click calls it, and no menu shows");
     menuAnswer((i32)-2);
+#endif
     s.hide();
 #if OS_windows
     ck(gW32TrayHidden[s.ident] && gW32TrayLastOk == (i32)1, "hide(): the icon hidden (NIS_HIDDEN)");
@@ -171,6 +190,9 @@ void testStatusItem(void)
     SendMessageA(gW32TrayWin, gW32TaskbarCreated, (pointer)0, (pointer)0);
     ck(gW32TaskbarCreated != (u32)0 && gW32TrayReadded == readd0 + (i32)1 && gW32TrayLastOk == (i32)1 && gW32TrayAdded[s.ident],
        "TaskbarCreated (Explorer restarted): the icon is added to the new taskbar again");
+#elif OS_linux
+    ux_gtk_test_status_info(s.ident, &info[0], (i32)512);
+    ck(info[0] == (u8)'0', "hide(): the item not shown (Status Passive)");
 #else
     ux_ak_test_status_info(s.ident, &info[0], (i32)512);
     ck(info[0] == (u8)'0', "hide(): the item not visible");
@@ -183,9 +205,10 @@ void testStatusItem(void)
     ck(s.ident == (i32)0 && !s.isShown(), "remove(): gone");
 #if OS_windows
     ck(!gW32TrayUsed[was], "...and its tray slot freed");
+#elif OS_linux
+    ck(ux_gtk_test_status_info(was, &info[0], (i32)512) == (i32)0, "...and its objects taken off the bus");
 #else
     ck(ux_ak_test_status_info(was, &info[0], (i32)512) == (i32)0, "...and out of the menu bar");
-#endif
 #endif
     }
 

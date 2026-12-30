@@ -1,7 +1,8 @@
-// UXStatusItem.xc — the app's item in the system's own corner: a menu-bar extra on macOS (NSStatusItem)
-// and a tray icon on Windows (Shell_NotifyIcon).  It is how an app that keeps running with no window
-// open (UXApplication.setQuitsWhenLastWindowCloses(false)) stays within reach: a picture, a count beside
-// it, a tooltip, and a menu or a click.
+// UXStatusItem.xc — the app's item in the system's own corner: a menu-bar extra on macOS (NSStatusItem),
+// a tray icon on Windows (Shell_NotifyIcon), and on the Linux desktop a StatusNotifierItem with its
+// menu over DBusMenu on the session bus (KDE Plasma's tray, GNOME with the AppIndicator extension).  It
+// is how an app that keeps running with no window open (UXApplication.setQuitsWhenLastWindowCloses(false))
+// stays within reach: a picture, a count beside it, a tooltip, and a menu or a click.
 //
 //     UXStatusItem* s = UXStatusItem.make();
 //     s.setImage(icon, true);                  // a template on macOS: drawn in the menu bar's colour
@@ -13,9 +14,17 @@
 // calls onClick if the app set one, else shows the menu; with neither, it tells the app as the Dock
 // icon does (UXApplicationShouldReopenNotification), so the app shows its window again.
 //
-// Where the platform has no such corner (iOS, Android, the web, and GTK: GTK 4 has no tray, and a
-// StatusNotifierItem's menu needs the DBusMenu protocol besides) supported() is false, make() still
-// returns an item, and every call on it does nothing.
+// On the Linux desktop the tray host draws the menu itself, from the item's DBusMenu: the item tells
+// its driver whether a primary click is the menu's (a menu and no onClick; the host's ItemIsMenu) and
+// pushes the menu as a flat list whenever it is set or the host asks for it again (it may have changed
+// in place), and fires the item the host reports picked.  The count has no badge of its own there: it
+// follows the tooltip in brackets, as on Windows, and the Title is the accessibility label (else the
+// tooltip, else the count).
+//
+// Where the platform has no such corner (iOS, Android, the web), supported() is false, make() still
+// returns an item, and every call on it does nothing.  On a Linux desktop with no session bus for the
+// item to reach, supported() is true (the platform has the tray) but make() returns an item with no
+// id, and every call on it does nothing.
 #import "UXViewDriver.xc"
 #import "UXImage.xc"
 #import "UXMenu.xc"
@@ -66,6 +75,9 @@ class UXStatusItem : Object
                 }
             gUXStatusItems.add(s);
             gUXStatusClickHook = &UXStatusItem.dispatch;
+            gUXStatusMenuAskHook = &UXStatusItem.menuAsked;
+            gUXStatusMenuPickHook = &UXStatusItem.menuPicked;
+            gUXStatusIsMenuHook = &UXStatusItem.isMenu;
             }
         return s;
         }
@@ -154,6 +166,174 @@ class UXStatusItem : Object
     void setMenu(UXMenu* m)
         {
         menu = m;
+        if (ident > (i32)0)
+            {
+            self.pushMenu();
+            }
+        }
+    // Push the menu as it is now to a driver whose tray draws it itself (Linux: DBusMenu): the items in
+    // pre-order, each with its parent's index (-1: top level) and its flags (see statusItemMenuTree).
+    void pushMenu(void)
+        {
+        callback f void(i32 id, pointer parents, pointer titles, pointer flags, i32 n) = &gDriver.statusItemMenuTree;
+        if (!f)
+            {
+            return;
+            }
+        i32 n = (i32)0;
+        if (menu != (UXMenu*)0)
+            {
+            n = self.countItems(menu.items);
+            }
+        if (n <= (i32)0)
+            {
+            f(ident, (pointer)0, (pointer)0, (pointer)0, (i32)0);
+            return;
+            }
+        i32* parents = (i32*)malloc((u32)n * (u32)4);
+        i32* flags = (i32*)malloc((u32)n * (u32)4);
+        pointer tbuf = malloc((u32)n * (u32)sizeof(pointer)); // char*[]: pointer-width
+        u8** titles = (u8**)tbuf;
+        self.fillItems(menu.items, (i32)-1, (i32)0, parents, titles, flags);
+        f(ident, (pointer)parents, (pointer)titles, (pointer)flags, n);
+        free(parents);
+        free(flags);
+        free(tbuf);
+        }
+    i32 countItems(Array* items)
+        {
+        i32 n = (i32)items.count();
+        i32 total = n;
+        for (i32 i = (i32)0; i < n; i = i + (i32)1)
+            {
+            UXMenuItem* it = (UXMenuItem* ?)items.get((u32)i);
+            if (it.sub != (UXMenu*)0)
+                {
+                total = total + self.countItems(it.sub.items);
+                }
+            }
+        return total;
+        }
+    i32 fillItems(Array* items, i32 parent, i32 at, i32* parents, u8** titles, i32* flags)
+        {
+        i32 n = (i32)items.count();
+        for (i32 i = (i32)0; i < n; i = i + (i32)1)
+            {
+            UXMenuItem* it = (UXMenuItem* ?)items.get((u32)i);
+            i32 idx = at;
+            i32 fl = (i32)0;
+            parents[at] = parent;
+            titles[at] = it.title != (u8*)0 ? it.title : (u8*)"";
+            if (it.isSeparator)
+                {
+                fl = (i32)1;
+                }
+            else if (it.sub != (UXMenu*)0)
+                {
+                fl = (i32)16;
+                if (!it.enabled || !it.sub.anyEnabled())
+                    {
+                    fl = fl | (i32)2;
+                    }
+                }
+            else
+                {
+                if (!it.enabled)
+                    {
+                    fl = fl | (i32)2;
+                    }
+                if (it.checked)
+                    {
+                    fl = fl | (i32)(4 | 8);
+                    }
+                }
+            flags[at] = fl;
+            at = at + (i32)1;
+            if (it.sub != (UXMenu*)0)
+                {
+                at = self.fillItems(it.sub.items, idx, at, parents, titles, flags);
+                }
+            }
+        return at;
+        }
+    static UXStatusItem* byId(i32 id)
+        {
+        if (gUXStatusItems == (Array*)0)
+            {
+            return (UXStatusItem*)0;
+            }
+        for (u32 i = (u32)0; i < gUXStatusItems.count(); i = i + (u32)1)
+            {
+            UXStatusItem* s = (UXStatusItem* ?)gUXStatusItems.get(i);
+            if (s != (UXStatusItem*)0 && s.ident == id)
+                {
+                return s;
+                }
+            }
+        return (UXStatusItem*)0;
+        }
+    // The driver asks for the menu again (the Linux tray's host is about to show it, or reads its layout):
+    // push it as the UXMenu is now, so changes made to its items in place show.
+    static void menuAsked(i32 id)
+        {
+        UXStatusItem* s = UXStatusItem.byId(id);
+        if (s != (UXStatusItem*)0)
+            {
+            s.pushMenu();
+            }
+        }
+    // The host picked the menu item at `index` in the flat list last pushed: fire it.
+    static void menuPicked(i32 id, i32 index)
+        {
+        UXStatusItem* s = UXStatusItem.byId(id);
+        if (s == (UXStatusItem*)0 || s.menu == (UXMenu*)0 || index < (i32)0)
+            {
+            return;
+            }
+        i32 at = (i32)0;
+        UXMenuItem* it = UXStatusItem.itemAt(s.menu.items, &at, index);
+        if (it == (UXMenuItem*)0 || it.isSeparator || it.sub != (UXMenu*)0 || !it.enabled)
+            {
+            return;
+            }
+        it.fire();
+        }
+    static UXMenuItem* itemAt(Array* items, i32* at, i32 target)
+        {
+        i32 n = (i32)items.count();
+        for (i32 i = (i32)0; i < n; i = i + (i32)1)
+            {
+            UXMenuItem* it = (UXMenuItem* ?)items.get((u32)i);
+            i32 idx = *at;
+            *at = *at + (i32)1;
+            if (idx == target)
+                {
+                return it;
+                }
+            if (it.sub != (UXMenu*)0)
+                {
+                UXMenuItem* r = UXStatusItem.itemAt(it.sub.items, at, target);
+                if (r != (UXMenuItem*)0)
+                    {
+                    return r;
+                    }
+                }
+            }
+        return (UXMenuItem*)0;
+        }
+    // Whether a primary click shows the menu itself (the Linux tray's ItemIsMenu): a menu, and no onClick.
+    static i32 isMenu(i32 id)
+        {
+        UXStatusItem* s = UXStatusItem.byId(id);
+        if (s == (UXStatusItem*)0 || s.onClick)
+            {
+            return (i32)0;
+            }
+        if (s.menu == (UXMenu*)0 || s.menu.items.count() == (u32)0)
+            {
+            return (i32)0;
+            }
+        return (i32)1;
         }
     void show(void)
         {

@@ -2914,6 +2914,986 @@ int64_t ux_gtk_idle_seconds(void)
         return s;
     return gtk_x11_idle();
     }
+
+/* ---- status items (UXStatusItem) on the Linux tray: StatusNotifierItem + DBusMenu (#2115) -------
+ * GTK 4 has no tray widget: a Linux desktop's tray is the StatusNotifierItem protocol on the session
+ * bus (KDE Plasma's tray, GNOME with the AppIndicator extension).  GTK is built on GIO, which libUXGtk
+ * already links, so the D-Bus side is GDBus: each item exports org.kde.StatusNotifierItem at
+ * /StatusNotifierItem (a second item at /StatusNotifierItem/<id>, ...) and com.canonical.dbusmenu at
+ * /MenuBar (/MenuBar/<id>), and registers its object path with org.kde.StatusNotifierWatcher when a
+ * watcher is on the bus: at once if there is one, and again whenever one appears (a name watch).
+ * UXStatusItem pushes its menu as a flat pre-order list (ux_gtk_status_menu_tree), and the app's hooks,
+ * set by UXGtkDriver through ux_gtk_set_status_hooks, fire a picked item, answer whether a primary
+ * click shows the menu (ItemIsMenu: a menu and no onClick), push the menu again when the host is about
+ * to show it or asks for its layout (so changes made to the menu's items in place show), and say
+ * whether the host's primary click belongs to the item (Activate).  Calls arrive on the main thread:
+ * GDBus dispatches them from the default main context the run loop iterates. */
+#define UXGTK_MAX_TRAY 16
+
+typedef struct UxTrayNode
+    {
+    int parent; /* index of the parent node in the flat list, or -1 for a top-level item */
+    int flags;  /* 1 separator, 2 disabled, 4 checkable, 8 checked, 16 submenu */
+    char* label;
+    } UxTrayNode;
+
+typedef struct UxTrayItem
+    {
+    int used;
+    int shown;
+    unsigned* px; /* copy of the picture: pw*ph 0xAARRGGBB words */
+    int pw, ph;
+    char* badge;
+    char* tip;
+    char* label;
+    char path[48];     /* the StatusNotifierItem object path */
+    char menuPath[48]; /* the DBusMenu object path */
+    guint sniReg;      /* register_object ids (0: none) */
+    guint menuReg;
+    UxTrayNode* nodes; /* the menu as last pushed, pre-order; DBusMenu id = index + 1, root 0 */
+    int nnodes;
+    guint revision; /* DBusMenu revision, grows each time the layout changes */
+    } UxTrayItem;
+
+static UxTrayItem gTray[UXGTK_MAX_TRAY];
+static GDBusConnection* gTrayBus = NULL;
+static int gTrayBusTried = 0;
+static guint gTrayWatch = 0;
+static int gTrayWatcherPresent = 0;
+static GDBusNodeInfo* gTraySniInfo = NULL;
+static GDBusNodeInfo* gTrayMenuInfo = NULL;
+static void (*gTrayClickFn)(int id, int button) = NULL;
+static void (*gTrayPickFn)(int id, int index) = NULL;
+static void (*gTrayAskFn)(int id) = NULL;
+static int (*gTrayIsMenuFn)(int id) = NULL;
+static int gTrayInRebuild = 0; /* the app is pushing its tree because we asked: no signal */
+
+static const char* const gTraySniXml =
+    "<node>"
+    "<interface name='org.kde.StatusNotifierItem'>"
+    "<property name='Category' type='s' access='read'/>"
+    "<property name='Id' type='s' access='read'/>"
+    "<property name='Title' type='s' access='read'/>"
+    "<property name='Status' type='s' access='read'/>"
+    "<property name='WindowId' type='i' access='read'/>"
+    "<property name='IconThemePath' type='s' access='read'/>"
+    "<property name='Menu' type='o' access='read'/>"
+    "<property name='ItemIsMenu' type='b' access='read'/>"
+    "<property name='IconName' type='s' access='read'/>"
+    "<property name='IconPixmap' type='a(iiay)' access='read'/>"
+    "<property name='OverlayIconName' type='s' access='read'/>"
+    "<property name='OverlayIconPixmap' type='a(iiay)' access='read'/>"
+    "<property name='AttentionIconName' type='s' access='read'/>"
+    "<property name='AttentionIconPixmap' type='a(iiay)' access='read'/>"
+    "<property name='AttentionMovieName' type='s' access='read'/>"
+    "<property name='ToolTip' type='(sa(iiay)ss)' access='read'/>"
+    "<method name='ContextMenu'><arg name='x' type='i' direction='in'/><arg name='y' type='i' direction='in'/></method>"
+    "<method name='Activate'><arg name='x' type='i' direction='in'/><arg name='y' type='i' direction='in'/></method>"
+    "<method name='SecondaryActivate'><arg name='x' type='i' direction='in'/><arg name='y' type='i' direction='in'/></method>"
+    "<method name='Scroll'><arg name='delta' type='i' direction='in'/><arg name='orientation' type='s' direction='in'/></method>"
+    "<signal name='NewTitle'/>"
+    "<signal name='NewIcon'/>"
+    "<signal name='NewAttentionIcon'/>"
+    "<signal name='NewOverlayIcon'/>"
+    "<signal name='NewToolTip'/>"
+    "<signal name='NewStatus'><arg name='status' type='s'/></signal>"
+    "</interface>"
+    "</node>";
+
+static const char* const gTrayMenuXml =
+    "<node>"
+    "<interface name='com.canonical.dbusmenu'>"
+    "<property name='Version' type='u' access='read'/>"
+    "<property name='TextDirection' type='s' access='read'/>"
+    "<property name='Status' type='s' access='read'/>"
+    "<property name='IconThemePath' type='as' access='read'/>"
+    "<method name='GetLayout'>"
+    "<arg name='parentId' type='i' direction='in'/><arg name='recursionDepth' type='i' direction='in'/>"
+    "<arg name='propertyNames' type='as' direction='in'/>"
+    "<arg name='revision' type='u' direction='out'/><arg name='layout' type='(ia{sv}av)' direction='out'/>"
+    "</method>"
+    "<method name='GetGroupProperties'>"
+    "<arg name='ids' type='ai' direction='in'/><arg name='propertyNames' type='as' direction='in'/>"
+    "<arg name='properties' type='a(ia{sv})' direction='out'/>"
+    "</method>"
+    "<method name='GetProperty'>"
+    "<arg name='id' type='i' direction='in'/><arg name='name' type='s' direction='in'/>"
+    "<arg name='value' type='v' direction='out'/>"
+    "</method>"
+    "<method name='Event'>"
+    "<arg name='id' type='i' direction='in'/><arg name='eventId' type='s' direction='in'/>"
+    "<arg name='data' type='v' direction='in'/><arg name='timestamp' type='u' direction='in'/>"
+    "</method>"
+    "<method name='EventGroup'>"
+    "<arg name='events' type='a(isvu)' direction='in'/>"
+    "</method>"
+    "<method name='AboutToShow'>"
+    "<arg name='id' type='i' direction='in'/><arg name='needUpdate' type='b' direction='out'/>"
+    "</method>"
+    "<method name='AboutToShowGroup'>"
+    "<arg name='ids' type='ai' direction='in'/><arg name='updatesNeeded' type='ai' direction='out'/>"
+    "<arg name='idErrors' type='ai' direction='out'/>"
+    "</method>"
+    "<signal name='ItemsPropertiesUpdated'>"
+    "<arg name='updatedProps' type='a(ia{sv})'/><arg name='removedProps' type='a(ia{as})'/>"
+    "</signal>"
+    "<signal name='LayoutUpdated'><arg name='revision' type='u'/><arg name='parent' type='i'/></signal>"
+    "<signal name='ItemActivationRequested'><arg name='id' type='i'/><arg name='timestamp' type='u'/></signal>"
+    "</interface>"
+    "</node>";
+
+static UxTrayItem* tray_item(int id)
+    {
+    if (id <= 0 || id >= UXGTK_MAX_TRAY || !gTray[id].used)
+        return NULL;
+    return &gTray[id];
+    }
+
+/* The icon as a StatusNotifierItem IconPixmap: a(iiay), each pixel ARGB32 in network byte order
+ * (0xAARRGGBB in memory, so the bytes go A, R, G, B). */
+static GVariant* tray_pixmap_variant(const UxTrayItem* it)
+    {
+    GVariantBuilder b;
+    g_variant_builder_init(&b, G_VARIANT_TYPE("a(iiay)"));
+    if (it->px && it->pw > 0 && it->ph > 0)
+        {
+        gsize np = (gsize)it->pw * (gsize)it->ph;
+        guint8* bytes = g_malloc(np * 4);
+        for (gsize i = 0; i < np; i++)
+            {
+            guint32 v = it->px[i];
+            bytes[4 * i + 0] = (guint8)(v >> 24);
+            bytes[4 * i + 1] = (guint8)(v >> 16);
+            bytes[4 * i + 2] = (guint8)(v >> 8);
+            bytes[4 * i + 3] = (guint8)v;
+            }
+        GVariant* data = g_variant_new_from_data(G_VARIANT_TYPE("ay"), bytes, np * 4, TRUE, g_free, bytes);
+        g_variant_builder_add(&b, "(ii@ay)", it->pw, it->ph, data);
+        }
+    return g_variant_builder_end(&b);
+    }
+
+static const char* tray_title(const UxTrayItem* it)
+    {
+    if (it->label && it->label[0])
+        return it->label;
+    if (it->tip && it->tip[0])
+        return it->tip;
+    if (it->badge && it->badge[0])
+        return it->badge;
+    return "";
+    }
+
+/* ToolTip text: the tooltip (the label where there is none), then the badge in brackets, as Windows
+ * puts the count after the tooltip. */
+static char* tray_tip_text(const UxTrayItem* it)
+    {
+    const char* base = (it->tip && it->tip[0]) ? it->tip : ((it->label && it->label[0]) ? it->label : "");
+    const char* badge = (it->badge && it->badge[0]) ? it->badge : "";
+    if (!badge[0])
+        return g_strdup(base);
+    if (!base[0])
+        return g_strdup(badge);
+    return g_strdup_printf("%s (%s)", base, badge);
+    }
+
+static GVariant* tray_tooltip(const UxTrayItem* it)
+    {
+    char* text = tray_tip_text(it);
+    GVariant* tip = g_variant_new("(s@a(iiay)ss)", "", tray_pixmap_variant(it), tray_title(it), text);
+    g_free(text);
+    return tip;
+    }
+
+static void tray_emit(UxTrayItem* it, const char* iface, const char* name, GVariant* params)
+    {
+    if (!gTrayBus || !it->used)
+        return;
+    g_dbus_connection_emit_signal(gTrayBus, NULL, it->path, iface, name, params, NULL);
+    }
+
+/* org.freedesktop.DBus.Properties.PropertiesChanged: the changed StatusNotifierItem properties. */
+static void tray_changed(UxTrayItem* it, GVariantBuilder* d)
+    {
+    if (!gTrayBus || !it->used)
+        return;
+    GVariant* params = g_variant_new("(s@a{sv}@as)", "org.kde.StatusNotifierItem", g_variant_builder_end(d),
+                                     g_variant_new_strv(NULL, 0));
+    g_dbus_connection_emit_signal(gTrayBus, NULL, it->path, "org.freedesktop.DBus.Properties", "PropertiesChanged", params, NULL);
+    }
+
+static void tray_emit_menu(UxTrayItem* it, const char* name, GVariant* params)
+    {
+    if (!gTrayBus || !it->used)
+        return;
+    g_dbus_connection_emit_signal(gTrayBus, NULL, it->menuPath, "com.canonical.dbusmenu", name, params, NULL);
+    }
+
+static GVariant* tray_sni_get_prop(GDBusConnection* conn, const char* sender, const char* path, const char* iface,
+                                   const char* prop, GError** error, gpointer ud)
+    {
+    (void)conn;
+    (void)sender;
+    (void)path;
+    (void)iface;
+    (void)error;
+    UxTrayItem* it = (UxTrayItem*)ud;
+    int id = (int)(it - gTray);
+    if (g_str_equal(prop, "Category"))
+        return g_variant_new_string("ApplicationStatus");
+    if (g_str_equal(prop, "Id"))
+        {
+        char buf[128];
+        const char* base = g_get_prgname();
+        if (!base || !base[0])
+            base = "uxkit";
+        if (id == 1)
+            snprintf(buf, sizeof buf, "%s", base);
+        else
+            snprintf(buf, sizeof buf, "%s-%d", base, id);
+        return g_variant_new_string(buf);
+        }
+    if (g_str_equal(prop, "Title"))
+        return g_variant_new_string(tray_title(it));
+    if (g_str_equal(prop, "Status"))
+        return g_variant_new_string(it->shown ? "Active" : "Passive");
+    if (g_str_equal(prop, "WindowId"))
+        return g_variant_new_int32(0);
+    if (g_str_equal(prop, "IconThemePath"))
+        return g_variant_new_string("");
+    if (g_str_equal(prop, "Menu"))
+        return g_variant_new_object_path(it->nnodes > 0 ? it->menuPath : "/");
+    if (g_str_equal(prop, "ItemIsMenu"))
+        return g_variant_new_boolean(gTrayIsMenuFn ? gTrayIsMenuFn(id) != 0 : FALSE);
+    if (g_str_equal(prop, "IconName") || g_str_equal(prop, "OverlayIconName") || g_str_equal(prop, "AttentionIconName")
+        || g_str_equal(prop, "AttentionMovieName"))
+        return g_variant_new_string("");
+    if (g_str_equal(prop, "IconPixmap"))
+        return tray_pixmap_variant(it);
+    if (g_str_equal(prop, "OverlayIconPixmap") || g_str_equal(prop, "AttentionIconPixmap"))
+        return g_variant_new_array(G_VARIANT_TYPE("(iiay)"), NULL, 0);
+    if (g_str_equal(prop, "ToolTip"))
+        return tray_tooltip(it);
+    return NULL;
+    }
+
+static void tray_sni_call(GDBusConnection* conn, const char* sender, const char* path, const char* iface,
+                          const char* method, GVariant* params, GDBusMethodInvocation* inv, gpointer ud)
+    {
+    (void)conn;
+    (void)sender;
+    (void)path;
+    (void)iface;
+    (void)params;
+    UxTrayItem* it = (UxTrayItem*)ud;
+    int id = (int)(it - gTray);
+    int button = -1;
+    if (g_str_equal(method, "Activate") || g_str_equal(method, "SecondaryActivate"))
+        button = 0; /* the item's action: onClick, else the menu or the reopen, as a primary click */
+    else if (g_str_equal(method, "ContextMenu"))
+        button = 1;
+    /* Scroll: nothing to scroll in a status item */
+    g_dbus_method_invocation_return_value(inv, NULL); /* reply first: the handler may remove the item */
+    if (button >= 0 && gTrayClickFn)
+        gTrayClickFn(id, button);
+    }
+
+static const GDBusInterfaceVTable gTraySniVtable = { .method_call = tray_sni_call,
+                                                     .get_property = tray_sni_get_prop,
+                                                     .set_property = NULL };
+
+/* ---- the DBusMenu side ---- */
+static int tray_want(const char** names, int nnames, const char* name)
+    {
+    if (!names || nnames <= 0)
+        return 1;
+    for (int i = 0; i < nnames; i++)
+        {
+        if (names[i] && g_str_equal(names[i], name))
+            return 1;
+        }
+    return 0;
+    }
+
+/* A DBusMenu label: '_' is the mnemonic marker, so a literal one is doubled. */
+static char* tray_label(const char* s)
+    {
+    const char* p = s ? s : "";
+    gsize n = 0;
+    for (const char* q = p; *q; q++)
+        n += (*q == '_') ? 2 : 1;
+    char* out = g_malloc(n + 1);
+    char* o = out;
+    for (const char* q = p; *q; q++)
+        {
+        if (*q == '_')
+            *o++ = '_';
+        *o++ = *q;
+        }
+    *o = 0;
+    return out;
+    }
+
+static void tray_menu_props(UxTrayItem* it, int idx, GVariantBuilder* b, const char** names, int nnames)
+    {
+    UxTrayNode* n = &it->nodes[idx];
+    if (n->flags & 1)
+        {
+        if (tray_want(names, nnames, "type"))
+            g_variant_builder_add(b, "{sv}", "type", g_variant_new_string("separator"));
+        return;
+        }
+    if (tray_want(names, nnames, "label"))
+        {
+        char* lab = tray_label(n->label);
+        g_variant_builder_add(b, "{sv}", "label", g_variant_new_string(lab));
+        g_free(lab);
+        }
+    if (tray_want(names, nnames, "enabled"))
+        g_variant_builder_add(b, "{sv}", "enabled", g_variant_new_boolean((n->flags & 2) == 0));
+    if (tray_want(names, nnames, "visible"))
+        g_variant_builder_add(b, "{sv}", "visible", g_variant_new_boolean(TRUE));
+    if ((n->flags & (4 | 8)) != 0)
+        {
+        if (tray_want(names, nnames, "toggle-type"))
+            g_variant_builder_add(b, "{sv}", "toggle-type", g_variant_new_string("checkmark"));
+        if (tray_want(names, nnames, "toggle-state"))
+            g_variant_builder_add(b, "{sv}", "toggle-state", g_variant_new_int32((n->flags & 8) ? 1 : 0));
+        }
+    if ((n->flags & 16) != 0 && tray_want(names, nnames, "children-display"))
+        g_variant_builder_add(b, "{sv}", "children-display", g_variant_new_string("submenu"));
+    }
+
+static GVariant* tray_menu_node(UxTrayItem* it, int idx, int depth, const char** names, int nnames)
+    {
+    GVariantBuilder props;
+    g_variant_builder_init(&props, G_VARIANT_TYPE("a{sv}"));
+    tray_menu_props(it, idx, &props, names, nnames);
+    GVariantBuilder kids;
+    g_variant_builder_init(&kids, G_VARIANT_TYPE("av"));
+    if (depth != 0)
+        {
+        int cd = depth < 0 ? -1 : depth - 1;
+        for (int i = idx + 1; i < it->nnodes; i++)
+            {
+            if (it->nodes[i].parent == idx)
+                g_variant_builder_add(&kids, "v", tray_menu_node(it, i, cd, names, nnames));
+            }
+        }
+    return g_variant_new("(i@a{sv}@av)", idx + 1, g_variant_builder_end(&props), g_variant_builder_end(&kids));
+    }
+
+/* The layout of node parentId (0: the root) to depth: -1 all, 0 the node alone, n its children to n. */
+static GVariant* tray_menu_layout(UxTrayItem* it, int parentId, int depth, const char** names, int nnames)
+    {
+    GVariantBuilder props;
+    g_variant_builder_init(&props, G_VARIANT_TYPE("a{sv}"));
+    GVariantBuilder kids;
+    g_variant_builder_init(&kids, G_VARIANT_TYPE("av"));
+    int pidx = parentId == 0 ? -1 : parentId - 1;
+    if (pidx == -1 || (pidx >= 0 && pidx < it->nnodes))
+        {
+        if (depth != 0)
+            {
+            int cd = depth < 0 ? -1 : depth - 1;
+            for (int i = 0; i < it->nnodes; i++)
+                {
+                if (it->nodes[i].parent == pidx)
+                    g_variant_builder_add(&kids, "v", tray_menu_node(it, i, cd, names, nnames));
+                }
+            }
+        }
+    return g_variant_new("(i@a{sv}@av)", parentId, g_variant_builder_end(&props), g_variant_builder_end(&kids));
+    }
+
+static void tray_nodes_free(UxTrayItem* it)
+    {
+    if (it->nodes)
+        {
+        for (int i = 0; i < it->nnodes; i++)
+            g_free(it->nodes[i].label);
+        g_free(it->nodes);
+        }
+    it->nodes = NULL;
+    it->nnodes = 0;
+    }
+
+static int tray_nodes_same(const UxTrayItem* it, const UxTrayNode* nodes, int n)
+    {
+    if (n != it->nnodes)
+        return 0;
+    for (int i = 0; i < n; i++)
+        {
+        const char* a = nodes[i].label ? nodes[i].label : "";
+        const char* b = it->nodes[i].label ? it->nodes[i].label : "";
+        if (nodes[i].parent != it->nodes[i].parent || nodes[i].flags != it->nodes[i].flags || !g_str_equal(a, b))
+            return 0;
+        }
+    return 1;
+    }
+
+/* Ask the app to push its menu again (it may have changed in place); 1 when the tree changed. */
+static int tray_menu_refresh(int id)
+    {
+    UxTrayItem* it = tray_item(id);
+    if (!it)
+        return 0;
+    guint rev = it->revision;
+    if (gTrayAskFn)
+        {
+        gTrayInRebuild = 1;
+        gTrayAskFn(id);
+        gTrayInRebuild = 0;
+        }
+    it = tray_item(id);
+    return it && it->revision != rev;
+    }
+
+static void tray_menu_fire(UxTrayItem* it, int nid, const char* evId)
+    {
+    int id = (int)(it - gTray);
+    int idx = nid - 1;
+    if (!g_str_equal(evId, "clicked") || idx < 0 || idx >= it->nnodes)
+        return;
+    UxTrayNode* n = &it->nodes[idx];
+    if ((n->flags & (1 | 2 | 16)) != 0)
+        return;
+    if (gTrayPickFn)
+        gTrayPickFn(id, idx);
+    }
+
+static void tray_menu_call(GDBusConnection* conn, const char* sender, const char* path, const char* iface,
+                           const char* method, GVariant* params, GDBusMethodInvocation* inv, gpointer ud)
+    {
+    (void)conn;
+    (void)sender;
+    (void)path;
+    (void)iface;
+    UxTrayItem* it = (UxTrayItem*)ud;
+    int id = (int)(it - gTray);
+    if (g_str_equal(method, "GetLayout"))
+        {
+        gint32 parentId = 0, depth = -1;
+        GVariant* namesV = NULL;
+        g_variant_get(params, "(ii@as)", &parentId, &depth, &namesV);
+        gsize nn = namesV ? g_variant_n_children(namesV) : 0;
+        const char** names = nn > 0 ? g_new0(const char*, nn + 1) : NULL;
+        for (gsize i = 0; i < nn; i++)
+            g_variant_get_child(namesV, i, "&s", &names[i]); /* borrowed from namesV: it lives until the end */
+        tray_menu_refresh(id);
+        it = tray_item(id);
+        if (!it)
+            {
+            if (namesV)
+                g_variant_unref(namesV);
+            g_free(names);
+            GVariantBuilder ep, ek;
+            g_variant_builder_init(&ep, G_VARIANT_TYPE("a{sv}"));
+            g_variant_builder_init(&ek, G_VARIANT_TYPE("av"));
+            GVariant* empty = g_variant_new("(i@a{sv}@av)", (gint32)0, g_variant_builder_end(&ep), g_variant_builder_end(&ek));
+            g_dbus_method_invocation_return_value(inv, g_variant_new("(u@(ia{sv}av))", (guint32)0, empty));
+            return;
+            }
+        GVariant* layout = tray_menu_layout(it, parentId, depth, names, (int)nn);
+        guint rev = it->revision;
+        if (namesV)
+            g_variant_unref(namesV);
+        g_free(names);
+        g_dbus_method_invocation_return_value(inv, g_variant_new("(u@(ia{sv}av))", rev, layout));
+        return;
+        }
+    if (g_str_equal(method, "GetGroupProperties"))
+        {
+        GVariant* idsV = NULL;
+        GVariant* namesV = NULL;
+        g_variant_get(params, "(@ai@as)", &idsV, &namesV);
+        gsize nn = namesV ? g_variant_n_children(namesV) : 0;
+        const char** names = nn > 0 ? g_new0(const char*, nn + 1) : NULL;
+        for (gsize i = 0; i < nn; i++)
+            g_variant_get_child(namesV, i, "&s", &names[i]); /* borrowed from namesV: it lives until the end */
+        tray_menu_refresh(id);
+        it = tray_item(id);
+        GVariantBuilder out;
+        g_variant_builder_init(&out, G_VARIANT_TYPE("a(ia{sv})"));
+        if (it)
+            {
+            gsize nids = idsV ? g_variant_n_children(idsV) : 0;
+            if (nids == 0)
+                {
+                for (int i = 0; i < it->nnodes; i++)
+                    {
+                    GVariantBuilder pb;
+                    g_variant_builder_init(&pb, G_VARIANT_TYPE("a{sv}"));
+                    tray_menu_props(it, i, &pb, names, (int)nn);
+                    g_variant_builder_add(&out, "(i@a{sv})", i + 1, g_variant_builder_end(&pb));
+                    }
+                }
+            else
+                {
+                for (gsize k = 0; k < nids; k++)
+                    {
+                    gint32 nid = 0;
+                    g_variant_get_child(idsV, k, "i", &nid);
+                    if (nid == 0)
+                        {
+                        GVariantBuilder pb;
+                        g_variant_builder_init(&pb, G_VARIANT_TYPE("a{sv}"));
+                        g_variant_builder_add(&out, "(i@a{sv})", nid, g_variant_builder_end(&pb));
+                        }
+                    else if (nid > 0 && nid <= it->nnodes)
+                        {
+                        GVariantBuilder pb;
+                        g_variant_builder_init(&pb, G_VARIANT_TYPE("a{sv}"));
+                        tray_menu_props(it, nid - 1, &pb, names, (int)nn);
+                        g_variant_builder_add(&out, "(i@a{sv})", nid, g_variant_builder_end(&pb));
+                        }
+                    }
+                }
+            }
+        if (idsV)
+            g_variant_unref(idsV);
+        if (namesV)
+            g_variant_unref(namesV);
+        g_free(names);
+        g_dbus_method_invocation_return_value(inv, g_variant_new("(@a(ia{sv}))", g_variant_builder_end(&out)));
+        return;
+        }
+    if (g_str_equal(method, "GetProperty"))
+        {
+        gint32 nid = 0;
+        const char* pname = NULL;
+        g_variant_get(params, "(i&s)", &nid, &pname);
+        GVariant* val = NULL;
+        if (nid > 0 && nid <= it->nnodes)
+            {
+            GVariantBuilder pb;
+            g_variant_builder_init(&pb, G_VARIANT_TYPE("a{sv}"));
+            const char* one[1] = { pname };
+            tray_menu_props(it, nid - 1, &pb, one, 1);
+            GVariant* d = g_variant_builder_end(&pb);
+            val = g_variant_lookup_value(d, pname, NULL);
+            g_variant_unref(g_variant_ref_sink(d));
+            }
+        if (!val)
+            {
+            g_dbus_method_invocation_return_dbus_error(inv, "com.canonical.dbusmenu.Error", "no such property");
+            return;
+            }
+        GVariant* boxed = g_variant_new_variant(val);
+        g_dbus_method_invocation_return_value(inv, g_variant_new_tuple(&boxed, 1));
+        return;
+        }
+    if (g_str_equal(method, "Event"))
+        {
+        gint32 nid = 0;
+        const char* evId = NULL;
+        GVariant* data = NULL;
+        guint32 ts = 0;
+        g_variant_get(params, "(i&svu)", &nid, &evId, &data, &ts);
+        if (data)
+            g_variant_unref(data);
+        g_dbus_method_invocation_return_value(inv, NULL); /* reply first: the handler may remove the item */
+        tray_menu_fire(it, nid, evId);
+        return;
+        }
+    if (g_str_equal(method, "EventGroup"))
+        {
+        GVariant* evs = NULL;
+        g_variant_get(params, "(@a(isvu))", &evs);
+        g_dbus_method_invocation_return_value(inv, NULL);
+        if (evs)
+            {
+            gsize n = g_variant_n_children(evs);
+            for (gsize i = 0; i < n; i++)
+                {
+                GVariant* e = g_variant_get_child_value(evs, i);
+                gint32 nid = 0;
+                const char* evId = NULL;
+                GVariant* data = NULL;
+                guint32 ts = 0;
+                g_variant_get(e, "(i&svu)", &nid, &evId, &data, &ts);
+                if (data)
+                    g_variant_unref(data);
+                g_variant_unref(e);
+                tray_menu_fire(it, nid, evId);
+                }
+            g_variant_unref(evs);
+            }
+        return;
+        }
+    if (g_str_equal(method, "AboutToShow"))
+        {
+        gint32 nid = 0;
+        g_variant_get(params, "(i)", &nid);
+        int changed = tray_menu_refresh(id);
+        GVariant* r = g_variant_new_boolean(changed);
+        g_dbus_method_invocation_return_value(inv, g_variant_new_tuple(&r, 1));
+        return;
+        }
+    if (g_str_equal(method, "AboutToShowGroup"))
+        {
+        GVariant* idsV = NULL;
+        g_variant_get(params, "(@ai)", &idsV);
+        int changed = tray_menu_refresh(id);
+        it = tray_item(id);
+        int nn = it ? it->nnodes : 0;
+        GVariantBuilder upd, errs;
+        g_variant_builder_init(&upd, G_VARIANT_TYPE("ai"));
+        g_variant_builder_init(&errs, G_VARIANT_TYPE("ai"));
+        gsize nids = idsV ? g_variant_n_children(idsV) : 0;
+        for (gsize i = 0; i < nids; i++)
+            {
+            gint32 nid = 0;
+            g_variant_get_child(idsV, i, "i", &nid);
+            if (nid == 0 || (nid > 0 && nid <= nn))
+                {
+                if (changed)
+                    g_variant_builder_add(&upd, "i", nid);
+                }
+            else
+                g_variant_builder_add(&errs, "i", nid);
+            }
+        if (idsV)
+            g_variant_unref(idsV);
+        g_dbus_method_invocation_return_value(inv, g_variant_new("(@ai@ai)", g_variant_builder_end(&upd),
+                                                                 g_variant_builder_end(&errs)));
+        return;
+        }
+    g_dbus_method_invocation_return_dbus_error(inv, "org.freedesktop.DBus.Error.UnknownMethod", "no such method");
+    }
+
+static GVariant* tray_menu_get_prop(GDBusConnection* conn, const char* sender, const char* path, const char* iface,
+                                    const char* prop, GError** error, gpointer ud)
+    {
+    (void)conn;
+    (void)sender;
+    (void)path;
+    (void)iface;
+    (void)error;
+    (void)ud;
+    if (g_str_equal(prop, "Version"))
+        return g_variant_new_uint32(3);
+    if (g_str_equal(prop, "TextDirection"))
+        return g_variant_new_string("ltr");
+    if (g_str_equal(prop, "Status"))
+        return g_variant_new_string("normal");
+    if (g_str_equal(prop, "IconThemePath"))
+        return g_variant_new_strv(NULL, 0);
+    return NULL;
+    }
+
+static const GDBusInterfaceVTable gTrayMenuVtable = { .method_call = tray_menu_call,
+                                                      .get_property = tray_menu_get_prop,
+                                                      .set_property = NULL };
+
+static void tray_register(UxTrayItem* it);
+
+static void tray_watcher_appeared(GDBusConnection* conn, const char* name, const char* owner, gpointer ud)
+    {
+    (void)conn;
+    (void)name;
+    (void)owner;
+    (void)ud;
+    gTrayWatcherPresent = 1;
+    for (int i = 1; i < UXGTK_MAX_TRAY; i++)
+        {
+        if (gTray[i].used)
+            tray_register(&gTray[i]);
+        }
+    }
+
+static void tray_watcher_vanished(GDBusConnection* conn, const char* name, gpointer ud)
+    {
+    (void)conn;
+    (void)name;
+    (void)ud;
+    gTrayWatcherPresent = 0;
+    }
+
+static void tray_register(UxTrayItem* it)
+    {
+    if (!gTrayBus || !it->used)
+        return;
+    g_dbus_connection_call(gTrayBus, "org.kde.StatusNotifierWatcher", "/StatusNotifierWatcher", "org.kde.StatusNotifierWatcher",
+                           "RegisterStatusNotifierItem", g_variant_new("(s)", it->path), NULL, G_DBUS_CALL_FLAGS_NONE, 2000, NULL,
+                           NULL, NULL);
+    }
+
+/* The session bus, once; NULL where there is none (no DBUS_SESSION_BUS_ADDRESS, or it refuses). */
+static GDBusConnection* tray_bus(void)
+    {
+    if (!gTrayBusTried)
+        {
+        gTrayBusTried = 1;
+        GError* err = NULL;
+        gTrayBus = g_bus_get_sync(G_BUS_TYPE_SESSION, NULL, &err);
+        if (err)
+            g_error_free(err);
+        if (gTrayBus)
+            {
+            g_dbus_connection_set_exit_on_close(gTrayBus, FALSE);
+            gTraySniInfo = g_dbus_node_info_new_for_xml(gTraySniXml, NULL);
+            gTrayMenuInfo = g_dbus_node_info_new_for_xml(gTrayMenuXml, NULL);
+            gTrayWatch = g_bus_watch_name_on_connection(gTrayBus, "org.kde.StatusNotifierWatcher", G_BUS_NAME_WATCHER_FLAGS_NONE,
+                                                        tray_watcher_appeared, tray_watcher_vanished, NULL, NULL);
+            }
+        }
+    return gTrayBus;
+    }
+
+void ux_gtk_set_status_hooks(void* click, void* pick, void* ask, void* ismenu)
+    {
+    gTrayClickFn = (void (*)(int, int))click;
+    gTrayPickFn = (void (*)(int, int))pick;
+    gTrayAskFn = (void (*)(int))ask;
+    gTrayIsMenuFn = (int (*)(int))ismenu;
+    }
+
+int ux_gtk_status_create(void)
+    {
+    if (!tray_bus())
+        return 0;
+    for (int i = 1; i < UXGTK_MAX_TRAY; i++)
+        {
+        UxTrayItem* it = &gTray[i];
+        if (it->used)
+            continue;
+        memset(it, 0, sizeof *it);
+        it->used = 1;
+        it->shown = 1;
+        if (i == 1)
+            {
+            snprintf(it->path, sizeof it->path, "%s", "/StatusNotifierItem");
+            snprintf(it->menuPath, sizeof it->menuPath, "%s", "/MenuBar");
+            }
+        else
+            {
+            snprintf(it->path, sizeof it->path, "/StatusNotifierItem/%d", i);
+            snprintf(it->menuPath, sizeof it->menuPath, "/MenuBar/%d", i);
+            }
+        GError* err = NULL;
+        it->sniReg = g_dbus_connection_register_object(gTrayBus, it->path, gTraySniInfo->interfaces[0], &gTraySniVtable, it, NULL, &err);
+        if (!it->sniReg)
+            {
+            if (err)
+                g_error_free(err);
+            it->used = 0;
+            return 0;
+            }
+        it->menuReg = g_dbus_connection_register_object(gTrayBus, it->menuPath, gTrayMenuInfo->interfaces[0], &gTrayMenuVtable, it, NULL, &err);
+        if (!it->menuReg)
+            {
+            if (err)
+                g_error_free(err);
+            g_dbus_connection_unregister_object(gTrayBus, it->sniReg);
+            it->sniReg = 0;
+            it->used = 0;
+            return 0;
+            }
+        if (gTrayWatcherPresent)
+            tray_register(it);
+        return i;
+        }
+    return 0;
+    }
+
+void ux_gtk_status_image(int id, const unsigned* px, int w, int h, int tmpl)
+    {
+    (void)tmpl; /* there is no template picture in StatusNotifierItem: the pixels show as given */
+    UxTrayItem* it = tray_item(id);
+    if (!it || !px || w <= 0 || h <= 0)
+        return;
+    unsigned* copy = g_malloc((gsize)w * (gsize)h * sizeof(unsigned));
+    memcpy(copy, px, (gsize)w * (gsize)h * sizeof(unsigned));
+    g_free(it->px);
+    it->px = copy;
+    it->pw = w;
+    it->ph = h;
+    if (gTrayBus)
+        {
+        GVariantBuilder d;
+        g_variant_builder_init(&d, G_VARIANT_TYPE("a{sv}"));
+        g_variant_builder_add(&d, "{sv}", "IconPixmap", tray_pixmap_variant(it));
+        g_variant_builder_add(&d, "{sv}", "ToolTip", tray_tooltip(it));
+        tray_changed(it, &d);
+        tray_emit(it, "org.kde.StatusNotifierItem", "NewIcon", NULL);
+        tray_emit(it, "org.kde.StatusNotifierItem", "NewToolTip", NULL);
+        }
+    }
+
+/* The words (badge, tooltip, label) changed: ToolTip and Title follow, with NewToolTip and NewTitle. */
+static void tray_words_changed(UxTrayItem* it, const char* oldTitle)
+    {
+    if (!gTrayBus)
+        return;
+    GVariantBuilder d;
+    g_variant_builder_init(&d, G_VARIANT_TYPE("a{sv}"));
+    g_variant_builder_add(&d, "{sv}", "ToolTip", tray_tooltip(it));
+    g_variant_builder_add(&d, "{sv}", "Title", g_variant_new_string(tray_title(it)));
+    tray_changed(it, &d);
+    tray_emit(it, "org.kde.StatusNotifierItem", "NewToolTip", NULL);
+    if (!g_str_equal(oldTitle ? oldTitle : "", tray_title(it)))
+        tray_emit(it, "org.kde.StatusNotifierItem", "NewTitle", NULL);
+    }
+
+void ux_gtk_status_title(int id, const char* title)
+    {
+    UxTrayItem* it = tray_item(id);
+    if (!it)
+        return;
+    char* copy = g_strdup(title ? title : "");
+    if (it->badge && g_str_equal(it->badge, copy))
+        {
+        g_free(copy);
+        return;
+        }
+    char* oldTitle = g_strdup(tray_title(it));
+    g_free(it->badge);
+    it->badge = copy;
+    tray_words_changed(it, oldTitle);
+    g_free(oldTitle);
+    }
+
+void ux_gtk_status_tooltip(int id, const char* tip)
+    {
+    UxTrayItem* it = tray_item(id);
+    if (!it)
+        return;
+    char* copy = g_strdup(tip ? tip : "");
+    if (it->tip && g_str_equal(it->tip, copy))
+        {
+        g_free(copy);
+        return;
+        }
+    char* oldTitle = g_strdup(tray_title(it));
+    g_free(it->tip);
+    it->tip = copy;
+    tray_words_changed(it, oldTitle);
+    g_free(oldTitle);
+    }
+
+void ux_gtk_status_label(int id, const char* label)
+    {
+    UxTrayItem* it = tray_item(id);
+    if (!it)
+        return;
+    char* copy = g_strdup(label ? label : "");
+    if (it->label && g_str_equal(it->label, copy))
+        {
+        g_free(copy);
+        return;
+        }
+    char* oldTitle = g_strdup(tray_title(it));
+    g_free(it->label);
+    it->label = copy;
+    tray_words_changed(it, oldTitle);
+    g_free(oldTitle);
+    }
+
+void ux_gtk_status_visible(int id, int on)
+    {
+    UxTrayItem* it = tray_item(id);
+    if (!it)
+        return;
+    on = on != 0;
+    if (it->shown == on)
+        return;
+    it->shown = on;
+    if (gTrayBus)
+        {
+        GVariantBuilder d;
+        g_variant_builder_init(&d, G_VARIANT_TYPE("a{sv}"));
+        g_variant_builder_add(&d, "{sv}", "Status", g_variant_new_string(on ? "Active" : "Passive"));
+        tray_changed(it, &d);
+        tray_emit(it, "org.kde.StatusNotifierItem", "NewStatus", g_variant_new("(s)", on ? "Active" : "Passive"));
+        }
+    }
+
+/* Replace the item's menu with the flat pre-order list the app pushed (DBusMenu id = index + 1). */
+void ux_gtk_status_menu_tree(int id, const int* parents, const char** titles, const int* flags, int n)
+    {
+    UxTrayItem* it = tray_item(id);
+    if (!it)
+        return;
+    if (n < 0)
+        n = 0;
+    UxTrayNode* nodes = n > 0 ? g_new0(UxTrayNode, n) : NULL;
+    for (int i = 0; i < n; i++)
+        {
+        nodes[i].parent = parents ? parents[i] : -1;
+        nodes[i].flags = flags ? flags[i] : 0;
+        nodes[i].label = g_strdup((titles && titles[i]) ? titles[i] : "");
+        }
+    int had = it->nnodes;
+    int changed = !tray_nodes_same(it, nodes, n);
+    if (changed)
+        {
+        tray_nodes_free(it);
+        it->nodes = nodes;
+        it->nnodes = n;
+        it->revision++;
+        }
+    else
+        {
+        for (int i = 0; i < n; i++)
+            g_free(nodes[i].label);
+        g_free(nodes);
+        }
+    if (changed && !gTrayInRebuild && gTrayBus)
+        {
+        if ((had == 0) != (n == 0))
+            {
+            GVariantBuilder d;
+            g_variant_builder_init(&d, G_VARIANT_TYPE("a{sv}"));
+            g_variant_builder_add(&d, "{sv}", "Menu", g_variant_new_object_path(n > 0 ? it->menuPath : "/"));
+            g_variant_builder_add(&d, "{sv}", "ItemIsMenu",
+                                  g_variant_new_boolean(gTrayIsMenuFn ? gTrayIsMenuFn(id) != 0 : FALSE));
+            tray_changed(it, &d);
+            }
+        tray_emit_menu(it, "LayoutUpdated", g_variant_new("(ui)", it->revision, 0));
+        }
+    }
+
+void ux_gtk_status_remove(int id)
+    {
+    UxTrayItem* it = tray_item(id);
+    if (!it)
+        return;
+    if (gTrayBus)
+        {
+        if (it->sniReg)
+            g_dbus_connection_unregister_object(gTrayBus, it->sniReg);
+        if (it->menuReg)
+            g_dbus_connection_unregister_object(gTrayBus, it->menuReg);
+        }
+    tray_nodes_free(it);
+    g_free(it->px);
+    g_free(it->badge);
+    g_free(it->tip);
+    g_free(it->label);
+    memset(it, 0, sizeof *it);
+    }
+
+/* For tests: a primary or secondary click as the tray host delivers it (Activate / ContextMenu). */
+int ux_gtk_test_status_click(int id, int button)
+    {
+    if (!tray_item(id) || !gTrayClickFn)
+        return 0;
+    gTrayClickFn(id, button);
+    return 1;
+    }
+
+/* For tests: what the item holds: "shown|badge|tooltip|label|WxH|menu-path". 0 when there is none. */
+int ux_gtk_test_status_info(int id, char* out, int cap)
+    {
+    UxTrayItem* it = tray_item(id);
+    if (!it || cap <= 0)
+        return 0;
+    snprintf(out, (size_t)cap, "%d|%s|%s|%s|%dx%d|%s", it->shown ? 1 : 0, it->badge ? it->badge : "", it->tip ? it->tip : "",
+             it->label ? it->label : "", it->pw, it->ph, it->nnodes > 0 ? it->menuPath : "/");
+    return 1;
+    }
+
 void ux_gtk_window_set_title(int handle, const char* s)
     {
     gtk_window_set_title(gWin[handle], s);

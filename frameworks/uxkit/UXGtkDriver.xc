@@ -86,6 +86,17 @@ void ux_x11_size(pointer hd, i32* w, i32* h);
 i32 ux_x11_put(pointer hd, u32* px, i32 w, i32 h);
 i32 ux_x11_next(pointer hd, i32 timeoutMs);
 void ux_x11_close(pointer hd);
+// Status items (UXStatusItem) on the Linux tray: org.kde.StatusNotifierItem + com.canonical.dbusmenu
+// over the session bus (libUXGtk.c, GDBus).
+void ux_gtk_set_status_hooks(pointer click, pointer pick, pointer ask, pointer ismenu);
+i32 ux_gtk_status_create(void);
+void ux_gtk_status_image(i32 id, u32* px, i32 w, i32 h, i32 tmpl);
+void ux_gtk_status_title(i32 id, u8* title);
+void ux_gtk_status_tooltip(i32 id, u8* tip);
+void ux_gtk_status_label(i32 id, u8* label);
+void ux_gtk_status_visible(i32 id, i32 on);
+void ux_gtk_status_remove(i32 id);
+void ux_gtk_status_menu_tree(i32 id, pointer parents, pointer titles, pointer flags, i32 n);
 void ux_gtk_window_set_title(i32 handle, u8* s);
 void ux_gtk_window_front(i32 handle);
 void ux_gtk_window_set_visible(i32 handle, i32 on);
@@ -1389,6 +1400,41 @@ class UXGtkDriver : Object<UXViewDriver>
     void x11Close(pointer hd)
         {
         ux_x11_close(hd);
+        }
+    // Status items (UXStatusItem): a StatusNotifierItem with its DBusMenu on the session bus.
+    i32 statusItemCreate(void)
+        {
+        ux_gtk_set_status_hooks((pointer)&ux_status_clicked, (pointer)&uxStatusMenuPicked, (pointer)&uxStatusMenuAsk,
+                                (pointer)&uxStatusItemIsMenu);
+        return ux_gtk_status_create();
+        }
+    void statusItemImage(i32 id, u32* px, i32 w, i32 h, i32 template)
+        {
+        ux_gtk_status_image(id, px, w, h, template);
+        }
+    void statusItemTitle(i32 id, u8* title)
+        {
+        ux_gtk_status_title(id, title);
+        }
+    void statusItemToolTip(i32 id, u8* tip)
+        {
+        ux_gtk_status_tooltip(id, tip);
+        }
+    void statusItemAccessibilityLabel(i32 id, u8* label)
+        {
+        ux_gtk_status_label(id, label);
+        }
+    void statusItemVisible(i32 id, i32 on)
+        {
+        ux_gtk_status_visible(id, on);
+        }
+    void statusItemRemove(i32 id)
+        {
+        ux_gtk_status_remove(id);
+        }
+    void statusItemMenuTree(i32 id, pointer parents, pointer titles, pointer flags, i32 n)
+        {
+        ux_gtk_status_menu_tree(id, parents, titles, flags, n);
         }
     void windowDestroy(i32 handle)
         {

@@ -1066,12 +1066,17 @@ protocol UXViewDriver
     optional i32 notifyCategory(u8* ident, u8* spec);
     optional i32 notifyPostCategory(u8* ident, u8* title, u8* body, u8* category);
 
-    // A status item (UXStatusItem): a menu-bar extra on macOS, a tray icon on Windows.  Create one (an id
-    // above 0, or 0 where there are none); its picture (w*h 0xAARRGGBB pixels; template: drawn in the
-    // menu bar's own colour, as a macOS template image); the words beside it (a count); its tooltip;
-    // its accessibility label; shown or hidden; removed.  A click on it is ux_status_clicked(id, button),
-    // 0 for the primary button and 1 for the secondary.  statusItemMenu shows a menu at the item and
-    // returns the pick, or -1.
+    // A status item (UXStatusItem): a menu-bar extra on macOS, a tray icon on Windows, a
+    // StatusNotifierItem on the Linux desktop.  Create one (an id above 0, or 0 where there are none);
+    // its picture (w*h 0xAARRGGBB pixels; template: drawn in the menu bar's own colour, as a macOS
+    // template image); the words beside it (a count); its tooltip; its accessibility label; shown or
+    // hidden; removed.  A click on it is ux_status_clicked(id, button), 0 for the primary button and 1
+    // for the secondary.  statusItemMenu shows a menu at the item and returns the pick, or -1.  Where
+    // the platform's tray draws the menu itself (Linux: DBusMenu), statusItemMenuTree gives it the
+    // menu as a flat pre-order list: n items, parents[i] the index of the item's parent in the list
+    // (-1 for a top-level item), titles[i] its title, flags[i] 1 separator, 2 disabled, 4 checkable,
+    // 8 checked, 16 submenu; uxStatusMenuAsk asks the item for the list again (the host is about to
+    // show it or reads its layout), and a pick comes back as uxStatusMenuPicked(id, index).
     optional i32 statusItemCreate(void);
     optional void statusItemImage(i32 id, u32* px, i32 w, i32 h, i32 template);
     optional void statusItemTitle(i32 id, u8* title);
@@ -1080,6 +1085,7 @@ protocol UXViewDriver
     optional void statusItemVisible(i32 id, i32 on);
     optional void statusItemRemove(i32 id);
     optional i32 statusItemMenu(i32 id, pointer titles, pointer flags, i32 n);
+    optional void statusItemMenuTree(i32 id, pointer parents, pointer titles, pointer flags, i32 n);
 
     // Opening at login (UXLoginItem), under the app's identifier: 1 on, 0 off, -1 where this platform
     // or this build cannot (an unbundled macOS program); set it (1 when done).  A login launch carries
@@ -1682,6 +1688,37 @@ void ux_status_clicked(i32 id, i32 button)
         {
         gUXStatusClickHook(id, button);
         }
+    }
+// A status item's menu for a host that draws the menu itself (the Linux tray's DBusMenu): the driver
+// asks for the list again with uxStatusMenuAsk (the host is about to show it or reads its layout), and
+// reports a pick with uxStatusMenuPicked (its index in the list last given to statusItemMenuTree).  The
+// status items set the hooks.
+callback gUXStatusMenuAskHook void(i32 id);
+void uxStatusMenuAsk(i32 id)
+    {
+    if (gUXStatusMenuAskHook)
+        {
+        gUXStatusMenuAskHook(id);
+        }
+    }
+callback gUXStatusMenuPickHook void(i32 id, i32 index);
+void uxStatusMenuPicked(i32 id, i32 index)
+    {
+    if (gUXStatusMenuPickHook)
+        {
+        gUXStatusMenuPickHook(id, index);
+        }
+    }
+// Whether a primary click on a status item shows its menu itself (the Linux tray's ItemIsMenu: a menu
+// and no onClick): the driver asks uxStatusItemIsMenu(id); 1 when so.
+callback gUXStatusIsMenuHook i32(i32 id);
+i32 uxStatusItemIsMenu(i32 id)
+    {
+    if (gUXStatusIsMenuHook)
+        {
+        return gUXStatusIsMenuHook(id);
+        }
+    return (i32)0;
     }
 // The appearance as last asked (cheap enough for a drawRect): the driver is asked the first time, and
 // again on each change (UXApplication.appearanceChanged).  false with no driver, or one with no dark.
