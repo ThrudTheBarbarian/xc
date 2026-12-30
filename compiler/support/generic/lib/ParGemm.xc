@@ -768,12 +768,12 @@ class ParGemm : ParChunk
     // Rows that lie in order are copied whole; any other layout goes 32 x 32
     // elements at a time, so a transposed view's reads and the copy's writes
     // both stay in the cache (element by element down a column of a
-    // 1024-wide matrix read a page an element). A copy of 65536 elements and
+    // 1024-wide matrix read a page an element). A copy of 262144 elements and
     // more is cut into runs of rows over the CPU's threads, unless `alone`:
     // the product runs on this thread.
     static void gather(pointer dst, pointer src, u64 esz, i64 o, i64 y, i64 x, i64 rows, i64 cols, bool alone)
         {
-        if (alone || rows * cols < (i64)65536 || rows < (i64)64)
+        if (alone || rows * cols < (i64)262144 || rows < (i64)64)
             {
             ParGemm.gatherRows(dst, src, esz, o, y, x, cols, (i64)0, rows);
             return;
