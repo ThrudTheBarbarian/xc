@@ -180,6 +180,7 @@ class Parser
     Map*    _parTopVars;    // the program's globals so far: name -> type spelling
     Map*    _blkBases;      // mangled -> Map{"ret": spelling, "params": Array<Node nkParam>}
     Map*    _blkFirstFile;  // mangled -> the file that first named it (#1853), or none
+    Map*    _blkFirstAt;    // mangled -> a node at where it was first named (#2119)
     Map*    _blkImplBase;   // impl name -> base name
     Map*    _blkFnRet;      // function name -> return spelling
     // Own-index writers (#1774): a function's name -> the pairs (pointer
@@ -254,6 +255,7 @@ class Parser
         _parCounter = (u32)0;
         _blkBases   = new Map();
         _blkFirstFile = new Map();
+        _blkFirstAt = new Map();
         _blkImplBase = new Map();
         _blkFnRet   = new Map();
         _ownIdxFns  = new Map();
@@ -1839,6 +1841,11 @@ class Parser
             Token* ft = _pos > (u32)0 ? (Token*)_tokens.get(_pos - (u32)1) : cur();
             if (ft != (Token*)0 && ft.file() != (String*)0)
                 _blkFirstFile.set((Hashable*)String.withString(mangled), (Object*)String.withString(ft.file()));
+            if (ft != (Token*)0) {
+                Node* where = mk((u16)nkBlock);
+                where.setPos(ft.fileId(), ft.line(), ft.col());
+                _blkFirstAt.set((Hashable*)String.withString(mangled), (Object*)where);
+            }
         }
         _lastBlkName = declName;
         _lastBlkBase = mangled;
@@ -1866,11 +1873,43 @@ class Parser
         return out;
     }
 
-    // `{ return (RET)0; }` — the base placeholder; void gets an empty block.
+    // Whether a type spelling is a value held by value that no cast of 0
+    // makes: a tensor, a struct, or a class instance (not a pointer, an
+    // enum, a protocol or a number), through typedefs.
+    bool blkHeldByValue(String* t)
+    {
+        for (u32 guard = (u32)0; t != (String*)0 && guard < (u32)16; guard = guard + (u32)1) {
+            u32 n = t.byteLength();
+            if (n == (u32)0) return false;
+            u8 last = t.byteAt(n - (u32)1);
+            if (last == (u8)'*' || last == (u8)'@' || last == (u8)'^' || last == (u8)']') return false;
+            if (t.hasPrefix(String.withCString("__tensor_"))) return true;
+            if (_structNames.contains((Hashable*)t)) return true;
+            String* td = (String*)_typedefs.get((Hashable*)t);
+            if (td != (String*)0) { t = td; continue; }
+            if (!_typeNames.contains((Hashable*)t)) return false;
+            String* k = (String*)_declKinds.get((Hashable*)t);
+            return k == (String*)0 || Parser._same(k, "class");
+        }
+        return false;
+    }
+
+    // `{ return (RET)0; }` — the base placeholder; void gets an empty block,
+    // and a value no cast of 0 makes (a class instance held by value, a
+    // tensor, a struct) `{ RET r; return r; }` (#2119).
     Node* blkDefaultBody(String* ret)
     {
         Node* b = mk((u16)nkBlock);
         if (Parser._same(ret, "void")) return b;
+        if (blkHeldByValue(ret)) {
+            Node* r = mkNamed((u16)nkVariableDecl, String.withCString("r"));
+            r.setOp(ret);
+            Node* back = mk((u16)nkReturn);
+            back.add(mkNamed((u16)nkIdent, String.withCString("r")));
+            b.add(r);
+            b.add(back);
+            return b;
+        }
         Node* zero = mk((u16)nkInt);
         zero.setNum((i64)0);
         Node* cast = mkNamed((u16)nkCast, ret);
@@ -1918,9 +1957,11 @@ class Parser
             invoke.add(blkDefaultBody(ret));
             Node* cls = mkNamed((u16)nkClassDecl, name);
             cls.add(invoke);
-            // The reference builds these at the PROGRAM's position (its first
-            // token), not where the parse ended; -g gives the invoke body it.
-            restampTree(cls, program);
+            // Where the signature was first named, so that what is said about
+            // the base class points there (#2119); else the PROGRAM's position
+            // (its first token), as the reference has it.
+            Node* at = (Node*)_blkFirstAt.get((Hashable*)name);
+            restampTree(cls, at != 0 ? at : program);
             program.add(cls);
         }
         for (u32 i = (u32)0; i < _blkClasses.count(); i = i + (u32)1)

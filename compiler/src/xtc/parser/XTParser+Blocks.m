@@ -206,6 +206,7 @@ NS_ASSUME_NONNULL_BEGIN
         st[@"classes"] = [NSMutableArray array];         // synthesised XTClassDeclNode, emit order
         st[@"bases"] = [NSMutableDictionary dictionary]; // mangled → @[ret, params(XTParamNode)]
         st[@"firstFile"] = [NSMutableDictionary dictionary]; // mangled → the file that first named it (#1853)
+        st[@"firstAt"] = [NSMutableDictionary dictionary];   // mangled → where it was first named (#2119)
         st[@"counter"] = @(0);
         st[@"classIvars"] = [NSMutableDictionary dictionary];  // class → its own ivar names
         st[@"classParents"] = [NSMutableDictionary dictionary]; // class → parent class
@@ -1056,6 +1057,8 @@ static NSString* blkMangleFragment(XTType* ty)
         NSString* ff = [self previousToken].location.filename;
         if (ff.length)
             self.blkState[@"firstFile"][(NSString*)mangled] = ff;
+        if ([self previousToken].location)
+            self.blkState[@"firstAt"][(NSString*)mangled] = [self previousToken].location;
         }
 
     self.lastBlockDeclName = declName;
@@ -1071,12 +1074,21 @@ static NSString* blkMangleFragment(XTType* ty)
 // ── synthesis ─────────────────────────────────────────────────────────────
 
 // `return (RET)0;` — the base class's placeholder body. A cast keeps one
-// shape for every return type; void gets a bare empty body instead.
+// shape for every return type; void gets a bare empty body instead, and a
+// value no cast of 0 makes (a class instance held by value, a tensor, a
+// struct) `RET r; return r;` (#2119).
 - (XTBlockNode*)blkDefaultBodyForRet:(XTType*)ret at:(XTSourceLocation*)loc
     {
     if (ret.kind == XTTypeKindVoid)
         {
         return [[XTBlockNode alloc] initWithStatements:@[] location:loc];
+        }
+    if ((ret.kind == XTTypeKindClass && ![ret isKindOfClass:[XTPointerType class]]) || ret.kind == XTTypeKindStruct)
+        {
+        XTVariableDeclNode* r = [[XTVariableDeclNode alloc] initWithName:@"r" type:ret initialiser:nil location:loc];
+        XTReturnNode* back = [[XTReturnNode alloc] initWithValues:@[ [[XTIdentifierNode alloc] initWithName:@"r" location:loc] ]
+                                                         location:loc];
+        return [[XTBlockNode alloc] initWithStatements:@[ r, back ] location:loc];
         }
     XTASTNode* zero = [[XTLiteralIntNode alloc] initWithValue:0 location:loc];
     XTASTNode* cast = [[XTCastExprNode alloc] initWithType:ret
@@ -1100,6 +1112,9 @@ static NSString* blkMangleFragment(XTType* ty)
         {
         NSArray* sig = [self blkBases][name];
         XTType* ret = sig[0];
+        // Where the signature was first named, so that what is said about
+        // the base class points there, not at the end of the parse.
+        XTSourceLocation* at = self.blkState[@"firstAt"][name] ?: loc;
         NSArray<XTParamNode*>* declared = sig[1];
         // The base's params use positional names — a signature is shared by
         // every literal of that shape, so the user's names cannot appear here.
@@ -1110,7 +1125,7 @@ static NSString* blkMangleFragment(XTType* ty)
             [params addObject:[[XTParamNode alloc]
                                   initWithType:d.paramType
                                           name:[NSString stringWithFormat:@"p%lu", (unsigned long)i]
-                                      location:loc]];
+                                      location:at]];
             }
         XTMethodDeclNode* invoke = [[XTMethodDeclNode alloc]
             initWithName:@"invoke"
@@ -1118,15 +1133,15 @@ static NSString* blkMangleFragment(XTType* ty)
               parameters:params
                 isStatic:NO
                isVarArgs:NO
-                    body:[self blkDefaultBodyForRet:ret at:loc]
-                location:loc];
+                    body:[self blkDefaultBodyForRet:ret at:at]
+                location:at];
         XTClassDeclNode* base = [[XTClassDeclNode alloc]
              initWithName:name
                parentName:nil
             protocolNames:@[]
                     ivars:@[]
                   methods:@[ invoke ]
-                 location:loc];
+                 location:at];
         [out addObject:base];
         }
     [out addObjectsFromArray:[self blkClasses]];

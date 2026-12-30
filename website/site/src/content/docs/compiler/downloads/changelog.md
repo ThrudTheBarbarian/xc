@@ -157,6 +157,12 @@ Everything since 1.1.
   shape that does not broadcast or crashed. The instance now goes into a
   slot of the caller's frame, as a call's result does, and a read calls the
   getter once.
+- **A block can return a tensor** (#2119). `block make tensor<f32, 2>(u64 n)
+  = { ... };` was refused with "a cast to tensor<f32, 2> takes a tensor, not
+  u8", reported at an unrelated line of the standard library. A block now
+  returns a tensor, or any value held by value, as a function does. A
+  message about a block's type now points at where that type is first
+  written.
 - **An argument read straight from a field stays alive through the call**
   (#2001). Passing a field, a global, an array element or a local whose
   address is taken, as in `h.put(two, h.leaf)`, to a callee that then dropped
