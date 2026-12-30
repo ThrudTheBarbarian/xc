@@ -1,6 +1,6 @@
 ---
 title: Inference
-description: "The operations of a transformer's forward pass and its sampling on tensor<T, R> values: rmsNorm, rotary embeddings, softmax, silu and swiglu, grouped-query attention with a KV cache, embedding, projections on stored bf16 weights, the gated DeltaNet step, and seeded sampling with temperature, top-k and top-p."
+description: "The operations of a transformer's forward pass and its sampling on tensor<T, R> values: rmsNorm, rotary embeddings, softmax and logSoftmax, log-probabilities, silu and swiglu, grouped-query attention with a KV cache, batched attention, causalConv and the gated DeltaNet over sequences, embedding, projections on stored bf16 weights, and seeded sampling with temperature, top-k and top-p."
 ---
 
 `Inference` holds the operations a transformer's forward pass is made of, as
@@ -50,7 +50,7 @@ Every target with tensors (all but xt6502).
 
 **Exactness** · [The reference loops](#the-reference-loops) · [Where each part runs](#where-each-part-runs)
 
-**Operations** · [rmsNorm](#rmsnorm) · [ropePairs, ropeHalves](#ropepairs-ropehalves) · [positions](#positions) · [softmax](#softmax) · [silu, swiglu](#silu-swiglu) · [attention](#attention) · [embedding](#embedding) · [argmax](#argmax)
+**Operations** · [rmsNorm](#rmsnorm) · [ropePairs, ropeHalves](#ropepairs-ropehalves) · [positions](#positions) · [softmax](#softmax) · [logSoftmax, logProb](#logsoftmax-logprob) · [silu, swiglu](#silu-swiglu) · [attention](#attention) · [embedding](#embedding) · [argmax](#argmax)
 
 **Gated DeltaNet and projections** · [linear](#linear) · [l2Norm](#l2norm) · [rmsNormGated](#rmsnormgated) · [sigmoid](#sigmoid) · [causalConv](#causalconv) · [deltaRule](#deltarule)
 
@@ -82,11 +82,12 @@ between runs.
   expression runs: on the calling thread under 32768 elements, otherwise on
   the CPU's threads or a GPU as par decides. Under accuracy an expression
   calling `Math.exp` (silu, swiglu) stays on the CPU.
-- The row reductions (rmsNorm's sum of squares, softmax) and attention run
-  on the CPU's threads, a row (or, for attention, a query position of a
-  group of heads) to a thread, each sum in index order. So do linear (the
-  skinny product tensor matmul uses) and deltaRule (a value head to a work
-  item); causalConv runs on the calling thread.
+- The row reductions (rmsNorm's sum of squares, softmax, logSoftmax,
+  logProb) and attention run on the CPU's threads, a row (or, for attention,
+  a query position of a group of heads, of a sequence in the batched form)
+  to a thread, each sum in index order. So do linear (the skinny product
+  tensor matmul uses) and deltaRule (a value head, of a sequence in the
+  batched form, to a work item); causalConv runs on the calling thread.
 - argmax and sampling run on the calling thread.
 
 On a GPU the element-wise parts give the CPU's bits; see
@@ -99,6 +100,14 @@ On a GPU the element-wise parts give the CPU's bits; see
 Most operations come in two forms: one that makes a new tensor for its
 result, and one that writes into `out`, a tensor of the result's shape the
 caller made, so a loop over tokens allocates nothing. `out` may be a view.
+
+Every operation on rows takes a matrix of tokens: row `i` of `x` is one
+token, and each row's result is, bit for bit, what the same call on that row
+alone gives (`linear` with its `speed` order too). `rmsNorm`, `l2Norm`,
+`rmsNormGated`, `softmax`, `logSoftmax`, `logProb`, `silu`, `swiglu`,
+`sigmoid`, `embedding` and the rotary embeddings are used that way to run a
+prompt through a layer; `attention`, `causalConv` and `deltaRule` also have
+forms over a sequence and over a batch of right-padded sequences below.
 
 ### rmsNorm
 ```c
@@ -186,6 +195,30 @@ for (u64 j = 0; j < n; j++)
     out[i, j] = e[j] / s;
 ```
 
+### logSoftmax, logProb
+```c
+static tensor<f32, 2> logSoftmax(tensor<f32, 2> x)
+static void logSoftmax(tensor<f32, 2> out, tensor<f32, 2> x)
+static tensor<f32, 1> logProb(tensor<f32, 2> logits, tensor<i32, 1> ids)
+static void logProb(tensor<f32, 1> out, tensor<f32, 2> logits, tensor<i32, 1> ids)
+```
+`logSoftmax` gives the natural logarithm of `softmax` for each row of `x`
+[rows, n], as its plain loop computes it: the row's largest `m`, the sum `s`
+of `Math.exp(x[i, j] - m)` from `+0.0`, then
+
+```c
+f32 l = Math.ln(s);
+out[i, j] = (x[i, j] - m) - l;
+```
+
+`out` may be `x`. `logProb` computes one log-probability for each row of
+`logits` [rows, vocab] at the token `ids[i]` (0 to vocab − 1; any other id
+stops the program with a report): the same `m`, `s` and `l` over the whole
+row, then `(logits[i, ids[i]] - m) - l`, without writing the row's other
+log-probabilities. `logSoftmax` and `logProb` agree bit for bit on every
+entry; a sum of `logProb` over a continuation's positions, from `+0.0` in
+token order, is its conditional log-probability.
+
 ### silu, swiglu
 ```c
 static tensor<f32, 2> silu(tensor<f32, 2> x)
@@ -204,14 +237,30 @@ its operands once; `up` broadcasts to `gate`. Large negative values give
 static tensor<f32, 3> attention(tensor<f32, 3> q, tensor<f32, 3> k, tensor<f32, 3> v, bool causal)
 static void attention(tensor<f32, 3> out, tensor<f32, 3> q, tensor<f32, 3> k, tensor<f32, 3> v, bool causal)
 static void attention(tensor<f32, 3> out, tensor<f32, 3> q, tensor<f32, 3> k, tensor<f32, 3> v, bool causal, f32 scale)
+static tensor<f32, 4> attention(tensor<f32, 4> q, tensor<f32, 4> k, tensor<f32, 4> v, tensor<i32, 1> lengths, bool causal)
+static void attention(tensor<f32, 4> out, tensor<f32, 4> q, tensor<f32, 4> k, tensor<f32, 4> v, tensor<i32, 1> lengths, bool causal)
+static void attention(tensor<f32, 4> out, tensor<f32, 4> q, tensor<f32, 4> k, tensor<f32, 4> v, tensor<i32, 1> lengths, bool causal, f32 scale)
 ```
 Scaled dot-product attention. `q` and `out` are [heads, seq, d], `k` and `v`
 [kvHeads, kvLen, d]. heads must be a multiple of kvHeads (grouped-query
 attention, multi-query when kvHeads is 1); head h reads kv head
 h / (heads / kvHeads). The queries are the last seq of the kvLen positions,
-so a decode step has seq 1 and a prefill has seq equal to kvLen. With
-`causal`, query i sees the keys 0 to kvLen − seq + i. The scale is
+so a decode step has seq 1 and a prefill has seq equal to kvLen (a causal
+mask over the prompt block), or equal to a block appended to a
+[KVCache](#kvcache) (kvLen = cached + seq). With `causal`, query i sees the
+keys 0 to kvLen − seq + i. The scale is
 `1.0 / Math.sqrt((f32)d)` unless given.
+
+The rank-4 forms take a batch of right-padded sequences: `q` and `out` are
+[batch, heads, seq, d], `k` and `v` [batch, kvHeads, kvLen, d], and
+`lengths` [batch] gives each sequence's valid positions (0 to kvLen; more
+stops the program with a report). Query i of a sequence of length n sees the
+keys 0 to i with `causal` or 0 to n − 1 without; a query at or past n writes
+zeros. Each query of each sequence is computed as the rank-3 form computes
+it, so for example sequence b of length n equals
+`attention(q[b, .., 0..n], k[b, .., 0..n], v[b, .., 0..n], causal)` bit for
+bit, and a block over a prompt of length n appended to a cache equals n
+rank-3 decode calls one token at a time bit for bit.
 
 For query i of head h, reading kv head g, with lim the number of keys it
 sees:
@@ -363,6 +412,10 @@ static tensor<f32, 2> causalConv(tensor<f32, 2> x, tensor<f32, 2> weight, tensor
 static tensor<f32, 2> causalConv(tensor<f32, 2> x, tensor<bf16, 2> weight, tensor<f32, 2> state)
 static void causalConv(tensor<f32, 2> out, tensor<f32, 2> x, tensor<f32, 2> weight, tensor<f32, 2> state)
 static void causalConv(tensor<f32, 2> out, tensor<f32, 2> x, tensor<bf16, 2> weight, tensor<f32, 2> state)
+static tensor<f32, 3> causalConv(tensor<f32, 3> x, tensor<f32, 2> weight, tensor<f32, 3> state, tensor<i32, 1> lengths)
+static tensor<f32, 3> causalConv(tensor<f32, 3> x, tensor<bf16, 2> weight, tensor<f32, 3> state, tensor<i32, 1> lengths)
+static void causalConv(tensor<f32, 3> out, tensor<f32, 3> x, tensor<f32, 2> weight, tensor<f32, 3> state, tensor<i32, 1> lengths)
+static void causalConv(tensor<f32, 3> out, tensor<f32, 3> x, tensor<bf16, 2> weight, tensor<f32, 3> state, tensor<i32, 1> lengths)
 ```
 A depthwise causal convolution over time. `x` and `out` are [seq, channels],
 `weight` [channels, width] (a checkpoint's [channels, 1, width] viewed as
@@ -384,10 +437,21 @@ out[s, c] = a;
 The activation is the caller's (silu in a gated DeltaNet layer). `out` may be
 `x`.
 
+The rank-3 forms take a batch of right-padded sequences: `x` and `out`
+[batch, seq, channels], `state` [batch, channels, width − 1], and `lengths`
+[batch] the valid positions (0 to seq). Sequence b runs its first
+`lengths[b]` positions as the rank-2 form runs them (with `state[b]`), so the
+result and the state match the same sequence run alone bit for bit;
+positions past its length leave its state alone and are written zeros.
+
 ### deltaRule
 ```c
 static tensor<f32, 2> deltaRule(tensor<f32, 2> q, tensor<f32, 2> k, tensor<f32, 2> v, tensor<f32, 1> g, tensor<f32, 1> beta, tensor<f32, 3> state)
 static void deltaRule(tensor<f32, 2> out, tensor<f32, 2> q, tensor<f32, 2> k, tensor<f32, 2> v, tensor<f32, 1> g, tensor<f32, 1> beta, tensor<f32, 3> state)
+static tensor<f32, 3> deltaRule(tensor<f32, 3> q, tensor<f32, 3> k, tensor<f32, 3> v, tensor<f32, 2> g, tensor<f32, 2> beta, tensor<f32, 3> state)
+static void deltaRule(tensor<f32, 3> out, tensor<f32, 3> q, tensor<f32, 3> k, tensor<f32, 3> v, tensor<f32, 2> g, tensor<f32, 2> beta, tensor<f32, 3> state)
+static tensor<f32, 4> deltaRule(tensor<f32, 4> q, tensor<f32, 4> k, tensor<f32, 4> v, tensor<f32, 3> g, tensor<f32, 3> beta, tensor<i32, 1> lengths, tensor<f32, 4> state)
+static void deltaRule(tensor<f32, 4> out, tensor<f32, 4> q, tensor<f32, 4> k, tensor<f32, 4> v, tensor<f32, 3> g, tensor<f32, 3> beta, tensor<i32, 1> lengths, tensor<f32, 4> state)
 ```
 One position of a gated DeltaNet layer's recurrence (Qwen3.5, Qwen3-Next).
 `q` and `k` are [keyHeads, dk], `v` and `out` [valueHeads, dv], `g` and
@@ -409,6 +473,18 @@ out[h, j] = sum over i in order, from +0.0, of S[i, j] * q[kq, i];
 length ([l2Norm](#l2norm)) and `q` then by sqrt(dk). One work item is one
 value head, on the CPU's threads; with a state whose last stride is 1 the
 inner loops run along j and the vectoriser takes them.
+
+The rank-3 form runs a sequence: `out` and `v` are [seq, valueHeads, dv],
+`q` and `k` [seq, keyHeads, dk], `g` and `beta` [seq, valueHeads], `state`
+[valueHeads, dk, dv]. The positions run in order, each with the one-position
+rule's arithmetic and the state updated in place, so a run and the same
+positions one at a time give the same bits and the next call carries on.
+The rank-4 form runs a batch of right-padded sequences: `out` and `v`
+[batch, seq, valueHeads, dv], `q` and `k` [batch, seq, keyHeads, dk], `g`
+and `beta` [batch, seq, valueHeads], `state` [batch, valueHeads, dk, dv],
+and `lengths` [batch] the valid positions (0 to seq). One work item is one
+value head of one sequence, on the CPU's threads; positions past a
+sequence's length leave its state alone and are written zeros.
 
 ---
 
@@ -539,7 +615,9 @@ A shape an operation cannot take stops the program with a report and status
 
 Each operation checks its operands' shapes against each other and against
 `out`'s, the head counts of attention and deltaRule, the rotary dimension, a causal mask over fewer keys than queries,
-embedding ids outside the table, and appending past a KV cache's capacity.
+embedding ids outside the table, logProb ids outside the vocabulary, the
+batched forms' lengths beyond a sequence's positions, and appending past a
+KV cache's capacity.
 
 ### Cost
 
