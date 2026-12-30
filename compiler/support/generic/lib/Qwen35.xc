@@ -57,8 +57,12 @@
 // Vision weights and the multi-token prediction head are not read.
 //
 // step(token) runs one position through every layer and returns the logits
-// for the next one; a prompt is fed with step() one token at a time. reset()
-// forgets every position.
+// for the next one; prefill(ids) runs a whole prompt as a matrix of tokens
+// through every layer, with the same bits per position, and returns the
+// logits for every position. logProbs(ids, lengths, promptLengths) computes
+// log p(continuation | prompt) for a batch of right-padded prompts in one
+// batched pass without sampling, and logProb(ids, promptLength) does one.
+// reset() forgets every position.
 
 #import "Inference.xc"
 #import "Tensor.xc"
@@ -529,6 +533,453 @@ class Qwen35
         _position++;
         tensor<f32, 2> logits = Inference.linear(Inference.rmsNorm(h, _norm, eps), _lmHead, true);
         return logits[0, ..];
+        }
+
+    // A block of n positions through a full-attention layer: every position
+    // of the block at once, appended to the layer's cache.
+    tensor<f32, 2> _attentionBlock(_Qwen35Layer* L, tensor<f32, 2> x)
+        {
+        u64 n = x.shape(0);
+        u64 d = headDim;
+        tensor<f32, 2> qg = Inference.linear(x, L.qProj, true);
+        tensor<f32, 4> qg4 = qg.view(n, heads, 2, d);
+        tensor<f32, 2> q = Inference.rmsNorm(qg4[.., .., 0, ..].reshape(n * heads, d), L.qNorm, eps);
+        tensor<f32, 3> q3 = q.view(n, heads, d).permute(1, 0, 2);
+        tensor<f32, 3> k3 = Inference.rmsNorm(Inference.linear(x, L.kProj, true).view(n * kvHeads, d), L.kNorm, eps).view(n, kvHeads, d).permute(1, 0, 2);
+        tensor<f32, 3> v3 = Inference.linear(x, L.vProj, true).view(n, kvHeads, d).permute(1, 0, 2);
+        Inference.ropeHalves(q3, _position, theta, rotaryDim);
+        Inference.ropeHalves(k3, _position, theta, rotaryDim);
+        L.cache.append(k3, v3);
+        tensor<f32, 3> o = Inference.attention(q3, L.cache.keys(), L.cache.values(), true);
+        tensor<f32, 3> gate = Inference.sigmoid(qg4[.., .., 1, ..].reshape(n * heads, d)).view(n, heads, d).permute(1, 0, 2);
+        tensor<f32, 3> gated = o * gate;
+        return Inference.linear(gated.permute(1, 0, 2).reshape(n, heads * d), L.oProj, true);
+        }
+
+    // A block of n positions through a linear-attention (DeltaNet) layer:
+    // the convolution over the block with its state, then the delta rule
+    // over the block with the recurrent state.
+    tensor<f32, 2> _deltaNetBlock(_Qwen35Layer* L, tensor<f32, 2> x)
+        {
+        u64 n = x.shape(0);
+        u64 kd = keyHeads * keyDim;
+        u64 vd = valueHeads * valueDim;
+        tensor<f32, 2> mixed = Inference.linear(x, L.qkvProj, true);
+        tensor<f32, 2> z = Inference.linear(x, L.zProj, true);
+        tensor<f32, 2> b = Inference.linear(x, L.bProj, true);
+        tensor<f32, 2> a = Inference.linear(x, L.aProj, true);
+        tensor<f32, 2> c = Inference.silu(Inference.causalConv(mixed, L.convWeight, L.convState));
+        tensor<f32, 2> q = Inference.l2Norm(c[.., 0..kd].reshape(n * keyHeads, keyDim), 0.000001);
+        q = q / Math.sqrt((f32)keyDim);
+        tensor<f32, 2> k = Inference.l2Norm(c[.., kd..2 * kd].reshape(n * keyHeads, keyDim), 0.000001);
+        tensor<f32, 2> v = c[.., 2 * kd..2 * kd + vd].reshape(n * valueHeads, valueDim);
+        tensor<f32, 2> beta = Inference.sigmoid(b);
+        tensor<f32, 2> g = new tensor<f32, 2>(n, valueHeads);
+        for (u64 s = 0; s < n; s++)
+            for (u64 hh = 0; hh < valueHeads; hh++)
+                {
+                f32 t = a[s, hh] + L.dtBias[hh];
+                f32 sp = t;
+                if (t <= 20.0)
+                    sp = (f32)Math.ln(1.0 + Math.exp((f64)t));
+                g[s, hh] = L.decay[hh] * sp;
+                }
+        tensor<f32, 3> o3 = Inference.deltaRule(q.view(n, keyHeads, keyDim), k.view(n, keyHeads, keyDim), v.view(n, valueHeads, valueDim), g, beta, L.state);
+        tensor<f32, 2> o = Inference.rmsNormGated(o3.view(n * valueHeads, valueDim), L.norm, z.view(n * valueHeads, valueDim), eps);
+        return Inference.linear(o.view(n, vd), L.outProj, true);
+        }
+
+    // A whole prompt in one pass: the tokens at the next positions as a
+    // matrix through every layer, continuing from the current position (the
+    // KV caches and the DeltaNet states carry on, and position advances by
+    // ids' length). Returns the logits [n, vocab], row i for the token after
+    // ids[i]; row n - 1 is what step would return for the last token.
+    tensor<f32, 2> prefill(tensor<i32, 1> ids)
+        {
+        u64 n = ids.shape(0);
+        if (n == 0)
+            return new tensor<f32, 2>(0, vocab);
+        tensor<f32, 2> h = Inference.embedding(_embed, ids);
+        for (u64 i = 0; i < layerCount; i++)
+            {
+            _Qwen35Layer* L = (_Qwen35Layer*)_layers.get(i);
+            tensor<f32, 2> x = Inference.rmsNorm(h, L.inNorm, eps);
+            tensor<f32, 2> y;
+            if (L.full)
+                y = _attentionBlock(L, x);
+            else
+                y = _deltaNetBlock(L, x);
+            h = h + y;
+            x = Inference.rmsNorm(h, L.postNorm, eps);
+            tensor<f32, 2> act = Inference.swiglu(Inference.linear(x, L.gateProj, true), Inference.linear(x, L.upProj, true));
+            h = h + Inference.linear(act, L.downProj, true);
+            }
+        _position = _position + n;
+        return Inference.linear(Inference.rmsNorm(h, _norm, eps), _lmHead, true);
+        }
+
+    // Conditional log-probabilities of continuations after prompts, for a
+    // batch of right-padded sequences in one pass. ids is [batch, width];
+    // lengths[b] is the tokens of row b (its first lengths[b] entries, the
+    // rest ignored), promptLengths[b] how many of them are the prompt (0
+    // when the row is empty, else at least 1 and at most lengths[b]). out[b]
+    // is the sum, from +0.0 in token order, of the log-probability of each
+    // continuation token ids[b, j] (j from promptLengths[b] to lengths[b] - 1)
+    // given ids[b, 0..j-1]: Inference.logProb on the row's logits at position
+    // j - 1. The pass starts each row at position 0 with state of its own,
+    // and leaves the model's position and caches untouched. The tokens of all
+    // the rows are laid out one row after the other, compact, so no padding
+    // goes through the products; the padded forms of attention, causalConv
+    // and deltaRule see the rows in their own places.
+    tensor<f32, 1> logProbs(tensor<i32, 2> ids, tensor<i32, 1> lengths, tensor<i32, 1> promptLengths)
+        {
+        u8* op = "Qwen35.logProbs";
+        u64 batch = ids.shape(0);
+        u64 width = ids.shape(1);
+        _xt_inf_dim(op, "lengths", "elements", lengths.shape(0), "ids", batch);
+        _xt_inf_dim(op, "promptLengths", "elements", promptLengths.shape(0), "ids", batch);
+        i32* lp = lengths.data();
+        u64 lst = lengths.stride(0);
+        i32* pl = promptLengths.data();
+        u64 pst = promptLengths.stride(0);
+        u64 count = 0;
+        u64 total = 0;
+        for (u64 b = 0; b < batch; b++)
+            {
+            i32 ln = lp[b * lst];
+            i32 pn = pl[b * pst];
+            if (ln < 0 || (u64)ln > width)
+                _xt_inf_fail(op, "sequence ", b, " has ", (u64)ln, " positions, more than the ids give");
+            if (pn < 0 || pn > ln || (ln > 0 && pn == 0))
+                _xt_inf_fail(op, "the prompt length of sequence ", b, " is ", (u64)pn, " tokens, not between 1 and the sequence's length");
+            count = count + (u64)(ln - pn);
+            total = total + (u64)ln;
+            }
+        tensor<f32, 1> out = new tensor<f32, 1>(batch);
+        out[..] = 0.0;
+        if (batch == 0 || count == 0)
+            return out;
+        // The valid tokens, one row each, rows in sequence order.
+        tensor<i32, 1> flat = new tensor<i32, 1>(total);
+        tensor<i32, 1> pos = new tensor<i32, 1>(total);
+        u64 r = 0;
+        for (u64 b = 0; b < batch; b++)
+            {
+            u64 n = (u64)lp[b * lst];
+            for (u64 s = 0; s < n; s++)
+                {
+                flat[r] = ids[b, s];
+                pos[r] = (i32)s;
+                r++;
+                }
+            }
+        tensor<f32, 2> h = Inference.embedding(_embed, flat);
+        for (u64 li = 0; li < layerCount; li++)
+            {
+            _Qwen35Layer* L = (_Qwen35Layer*)_layers.get(li);
+            tensor<f32, 2> x = Inference.rmsNorm(h, L.inNorm, eps);
+            tensor<f32, 2> y;
+            if (L.full)
+                {
+                u64 d = headDim;
+                tensor<f32, 2> qg = Inference.linear(x, L.qProj, true);
+                tensor<f32, 3> qg4 = qg.view(total, heads, 2 * d);
+                tensor<f32, 2> qn = Inference.rmsNorm(qg4[.., .., 0..d].reshape(total * heads, d), L.qNorm, eps);
+                tensor<f32, 3> q3 = qn.view(total, heads, d).permute(1, 0, 2);
+                Inference.ropeHalves(q3, pos, theta, rotaryDim);
+                tensor<f32, 2> kn = Inference.rmsNorm(Inference.linear(x, L.kProj, true).view(total * kvHeads, d), L.kNorm, eps);
+                tensor<f32, 3> k3 = kn.view(total, kvHeads, d).permute(1, 0, 2);
+                Inference.ropeHalves(k3, pos, theta, rotaryDim);
+                tensor<f32, 2> vflat = Inference.linear(x, L.vProj, true);
+                tensor<f32, 4> qp = new tensor<f32, 4>(batch, heads, width, d);
+                tensor<f32, 4> kp = new tensor<f32, 4>(batch, kvHeads, d, width);
+                tensor<f32, 4> vp = new tensor<f32, 4>(batch, kvHeads, width, d);
+                f32* qpp = qp.data();
+                u64 qs0 = qp.stride(0);
+                u64 qs1 = qp.stride(1);
+                u64 qs2 = qp.stride(2);
+                u64 qs3 = qp.stride(3);
+                f32* q3p = q3.data();
+                u64 q3h = q3.stride(0);
+                u64 q3r = q3.stride(1);
+                u64 q3t = q3.stride(2);
+                f32* kpp = kp.data();
+                u64 ks0 = kp.stride(0);
+                u64 ks1 = kp.stride(1);
+                u64 ks2 = kp.stride(2);
+                u64 ks3 = kp.stride(3);
+                f32* k3p = k3.data();
+                u64 k3h = k3.stride(0);
+                u64 k3r = k3.stride(1);
+                u64 k3t = k3.stride(2);
+                f32* vpp = vp.data();
+                u64 vs0 = vp.stride(0);
+                u64 vs1 = vp.stride(1);
+                u64 vs2 = vp.stride(2);
+                u64 vs3 = vp.stride(3);
+                f32* vfp = vflat.data();
+                u64 vfr = vflat.stride(0);
+                u64 vfc = vflat.stride(1);
+                r = 0;
+                for (u64 b = 0; b < batch; b++)
+                    {
+                    u64 n = (u64)lp[b * lst];
+                    for (u64 s = 0; s < n; s++)
+                        {
+                        for (u64 hh = 0; hh < heads; hh++)
+                            for (u64 t = 0; t < d; t++)
+                                qpp[b * qs0 + hh * qs1 + s * qs2 + t * qs3] = q3p[hh * q3h + r * q3r + t * q3t];
+                        for (u64 hh = 0; hh < kvHeads; hh++)
+                            for (u64 t = 0; t < d; t++)
+                                {
+                                kpp[b * ks0 + hh * ks1 + t * ks2 + s * ks3] = k3p[hh * k3h + r * k3r + t * k3t];
+                                vpp[b * vs0 + hh * vs1 + s * vs2 + t * vs3] = vfp[r * vfr + (hh * d + t) * vfc];
+                                }
+                        r++;
+                        }
+                    }
+                tensor<f32, 4> o = Inference.attention(qp, kp.permute(0, 1, 3, 2), vp, lengths, true);
+                tensor<f32, 3> oc = new tensor<f32, 3>(total, heads, d);
+                f32* oo = o.data();
+                u64 os0 = o.stride(0);
+                u64 os1 = o.stride(1);
+                u64 os2 = o.stride(2);
+                u64 os3 = o.stride(3);
+                f32* ocp = oc.data();
+                u64 ocr = oc.stride(0);
+                u64 och = oc.stride(1);
+                u64 oct = oc.stride(2);
+                r = 0;
+                for (u64 b = 0; b < batch; b++)
+                    {
+                    u64 n = (u64)lp[b * lst];
+                    for (u64 s = 0; s < n; s++)
+                        {
+                        for (u64 hh = 0; hh < heads; hh++)
+                            for (u64 t = 0; t < d; t++)
+                                ocp[r * ocr + hh * och + t * oct] = oo[b * os0 + hh * os1 + s * os2 + t * os3];
+                        r++;
+                        }
+                    }
+                tensor<f32, 2> gs = Inference.sigmoid(qg4[.., .., d..2 * d].reshape(total * heads, d));
+                tensor<f32, 3> gate = gs.view(total, heads, d);
+                tensor<f32, 3> gated = oc * gate;
+                y = Inference.linear(gated.reshape(total, heads * d), L.oProj, true);
+                }
+            else
+                {
+                u64 kd = keyHeads * keyDim;
+                u64 vd = valueHeads * valueDim;
+                u64 conv = 2 * kd + vd;
+                tensor<f32, 2> mixed = Inference.linear(x, L.qkvProj, true);
+                tensor<f32, 2> z = Inference.linear(x, L.zProj, true);
+                tensor<f32, 2> bproj = Inference.linear(x, L.bProj, true);
+                tensor<f32, 2> aproj = Inference.linear(x, L.aProj, true);
+                tensor<f32, 3> mx = new tensor<f32, 3>(batch, width, conv);
+                f32* mxp = mx.data();
+                u64 mxs0 = mx.stride(0);
+                u64 mxs1 = mx.stride(1);
+                u64 mxs2 = mx.stride(2);
+                f32* mixp = mixed.data();
+                u64 mixr = mixed.stride(0);
+                u64 mixc = mixed.stride(1);
+                r = 0;
+                for (u64 b = 0; b < batch; b++)
+                    {
+                    u64 n = (u64)lp[b * lst];
+                    for (u64 s = 0; s < n; s++)
+                        {
+                        for (u64 c = 0; c < conv; c++)
+                            mxp[b * mxs0 + s * mxs1 + c * mxs2] = mixp[r * mixr + c * mixc];
+                        r++;
+                        }
+                    }
+                tensor<f32, 3> cs = new tensor<f32, 3>(batch, conv, convWidth - 1);
+                cs[.., .., ..] = 0.0;
+                tensor<f32, 3> cv = Inference.causalConv(mx, L.convWeight, cs, lengths);
+                tensor<f32, 2> c = new tensor<f32, 2>(total, conv);
+                f32* cvp = cv.data();
+                u64 cvs0 = cv.stride(0);
+                u64 cvs1 = cv.stride(1);
+                u64 cvs2 = cv.stride(2);
+                f32* cp = c.data();
+                u64 cr = c.stride(0);
+                u64 cc = c.stride(1);
+                r = 0;
+                for (u64 b = 0; b < batch; b++)
+                    {
+                    u64 n = (u64)lp[b * lst];
+                    for (u64 s = 0; s < n; s++)
+                        {
+                        for (u64 ch = 0; ch < conv; ch++)
+                            cp[r * cr + ch * cc] = cvp[b * cvs0 + s * cvs1 + ch * cvs2];
+                        r++;
+                        }
+                    }
+                c = Inference.silu(c);
+                tensor<f32, 2> qflat = Inference.l2Norm(c[.., 0..kd].reshape(total * keyHeads, keyDim), 0.000001);
+                qflat = qflat / Math.sqrt((f32)keyDim);
+                tensor<f32, 2> kflat = Inference.l2Norm(c[.., kd..2 * kd].reshape(total * keyHeads, keyDim), 0.000001);
+                tensor<f32, 2> vflat = c[.., 2 * kd..2 * kd + vd].reshape(total * valueHeads, valueDim);
+                tensor<f32, 2> beta = Inference.sigmoid(bproj);
+                tensor<f32, 2> gf = new tensor<f32, 2>(total, valueHeads);
+                for (u64 q = 0; q < total; q++)
+                    for (u64 hh = 0; hh < valueHeads; hh++)
+                        {
+                        f32 t = aproj[q, hh] + L.dtBias[hh];
+                        f32 sp = t;
+                        if (t <= 20.0)
+                            sp = (f32)Math.ln(1.0 + Math.exp((f64)t));
+                        gf[q, hh] = L.decay[hh] * sp;
+                        }
+                tensor<f32, 4> qp = new tensor<f32, 4>(batch, width, keyHeads, keyDim);
+                tensor<f32, 4> kp = new tensor<f32, 4>(batch, width, keyHeads, keyDim);
+                tensor<f32, 4> vp = new tensor<f32, 4>(batch, width, valueHeads, valueDim);
+                tensor<f32, 3> gp = new tensor<f32, 3>(batch, width, valueHeads);
+                tensor<f32, 3> bp = new tensor<f32, 3>(batch, width, valueHeads);
+                f32* qpp = qp.data();
+                u64 qs0 = qp.stride(0);
+                u64 qs1 = qp.stride(1);
+                u64 qs2 = qp.stride(2);
+                u64 qs3 = qp.stride(3);
+                f32* kpp = kp.data();
+                u64 ks0 = kp.stride(0);
+                u64 ks1 = kp.stride(1);
+                u64 ks2 = kp.stride(2);
+                u64 ks3 = kp.stride(3);
+                f32* vpp = vp.data();
+                u64 vs0 = vp.stride(0);
+                u64 vs1 = vp.stride(1);
+                u64 vs2 = vp.stride(2);
+                u64 vs3 = vp.stride(3);
+                f32* qfp = qflat.data();
+                u64 qfr = qflat.stride(0);
+                u64 qfc = qflat.stride(1);
+                f32* kfp = kflat.data();
+                u64 kfr = kflat.stride(0);
+                u64 kfc = kflat.stride(1);
+                f32* vfp = vflat.data();
+                u64 vfr = vflat.stride(0);
+                u64 vfc = vflat.stride(1);
+                f32* gpp = gp.data();
+                u64 gs0 = gp.stride(0);
+                u64 gs1 = gp.stride(1);
+                u64 gs2 = gp.stride(2);
+                f32* bpp = bp.data();
+                u64 bs0 = bp.stride(0);
+                u64 bs1 = bp.stride(1);
+                u64 bs2 = bp.stride(2);
+                f32* gfp = gf.data();
+                u64 gfr = gf.stride(0);
+                u64 gfc = gf.stride(1);
+                f32* btp = beta.data();
+                u64 btr = beta.stride(0);
+                u64 btc = beta.stride(1);
+                r = 0;
+                for (u64 b = 0; b < batch; b++)
+                    {
+                    u64 n = (u64)lp[b * lst];
+                    for (u64 s = 0; s < n; s++)
+                        {
+                        for (u64 hh = 0; hh < keyHeads; hh++)
+                            for (u64 t = 0; t < keyDim; t++)
+                                {
+                                qpp[b * qs0 + s * qs1 + hh * qs2 + t * qs3] = qfp[(r * keyHeads + hh) * qfr + t * qfc];
+                                kpp[b * ks0 + s * ks1 + hh * ks2 + t * ks3] = kfp[(r * keyHeads + hh) * kfr + t * kfc];
+                                }
+                        for (u64 hh = 0; hh < valueHeads; hh++)
+                            {
+                            for (u64 t = 0; t < valueDim; t++)
+                                vpp[b * vs0 + s * vs1 + hh * vs2 + t * vs3] = vfp[(r * valueHeads + hh) * vfr + t * vfc];
+                            gpp[b * gs0 + s * gs1 + hh * gs2] = gfp[r * gfr + hh * gfc];
+                            bpp[b * bs0 + s * bs1 + hh * bs2] = btp[r * btr + hh * btc];
+                            }
+                        r++;
+                        }
+                    }
+                tensor<f32, 4> st = new tensor<f32, 4>(batch, valueHeads, keyDim, valueDim);
+                st[.., .., .., ..] = 0.0;
+                tensor<f32, 4> o4 = Inference.deltaRule(qp, kp, vp, gp, bp, lengths, st);
+                tensor<f32, 2> oc = new tensor<f32, 2>(total * valueHeads, valueDim);
+                f32* oo = o4.data();
+                u64 os0 = o4.stride(0);
+                u64 os1 = o4.stride(1);
+                u64 os2 = o4.stride(2);
+                u64 os3 = o4.stride(3);
+                f32* ocp = oc.data();
+                u64 ocr = oc.stride(0);
+                u64 occ = oc.stride(1);
+                r = 0;
+                for (u64 b = 0; b < batch; b++)
+                    {
+                    u64 n = (u64)lp[b * lst];
+                    for (u64 s = 0; s < n; s++)
+                        {
+                        for (u64 hh = 0; hh < valueHeads; hh++)
+                            for (u64 t = 0; t < valueDim; t++)
+                                ocp[(r * valueHeads + hh) * ocr + t * occ] = oo[b * os0 + s * os1 + hh * os2 + t * os3];
+                        r++;
+                        }
+                    }
+                tensor<f32, 2> o = Inference.rmsNormGated(oc, L.norm, z.view(total * valueHeads, valueDim), eps);
+                y = Inference.linear(o.view(total, vd), L.outProj, true);
+                }
+            h = h + y;
+            x = Inference.rmsNorm(h, L.postNorm, eps);
+            tensor<f32, 2> act = Inference.swiglu(Inference.linear(x, L.gateProj, true), Inference.linear(x, L.upProj, true));
+            h = h + Inference.linear(act, L.downProj, true);
+            }
+        tensor<f32, 2> hn = Inference.rmsNorm(h, _norm, eps);
+        tensor<f32, 2> pick = new tensor<f32, 2>(count, hidden);
+        tensor<i32, 1> targ = new tensor<i32, 1>(count);
+        u64 at = 0;
+        u64 base = 0;
+        for (u64 b = 0; b < batch; b++)
+            {
+            i32 ln = lp[b * lst];
+            i32 pn = pl[b * pst];
+            for (i32 j = pn; j < ln; j++)
+                {
+                u64 src = base + (u64)(j - 1);
+                for (u64 k = 0; k < hidden; k++)
+                    pick[at, k] = hn[src, k];
+                targ[at] = ids[b, (u64)j];
+                at++;
+                }
+            base = base + (u64)ln;
+            }
+        tensor<f32, 2> logits = Inference.linear(pick, _lmHead, true);
+        tensor<f32, 1> prob = Inference.logProb(logits, targ);
+        at = 0;
+        for (u64 b = 0; b < batch; b++)
+            {
+            i32 ln = lp[b * lst];
+            i32 pn = pl[b * pst];
+            f32 s = 0.0;
+            for (i32 j = pn; j < ln; j++)
+                {
+                s = s + prob[at];
+                at++;
+                }
+            out[b] = s;
+            }
+        return out;
+        }
+
+    // The conditional log-probability of ids[promptLength..] after
+    // ids[0..promptLength), for one sequence, as logProbs with one row.
+    f32 logProb(tensor<i32, 1> ids, u64 promptLength)
+        {
+        u64 n = ids.shape(0);
+        if (promptLength > n)
+            _xt_inf_fail("Qwen35.logProb", "the prompt has ", promptLength, " tokens, more than the sequence's ", n, "");
+        tensor<i32, 2> ids2 = ids.view(1, n);
+        tensor<i32, 1> lens = new tensor<i32, 1>(1);
+        lens[0] = (i32)n;
+        tensor<i32, 1> plen = new tensor<i32, 1>(1);
+        plen[0] = (i32)promptLength;
+        tensor<f32, 1> o = logProbs(ids2, lens, plen);
+        return o[0];
         }
     }
 

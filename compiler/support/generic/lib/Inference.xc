@@ -37,16 +37,20 @@
 //     ropePairs           rotary embedding, pairs (2i, 2i + 1) (GPT-J)
 //     ropeHalves          rotary embedding, pairs (i, i + d/2) (GPT-NeoX)
 //     softmax             over the last axis, the row's largest subtracted
+//     logSoftmax          the log of softmax; logProb, each row's log p at an id
 //     silu, swiglu        silu(x) = x / (1 + exp(-x)); swiglu(g, u) = silu(g) * u
 //     attention           scaled dot-product attention, grouped-query, causal
+//                         over a block; a batch of padded sequences too
 //     embedding           rows of a table gathered by token id
 //     argmax              the first index of the largest logit
 //     linear              x times w^T, w f32, f16 or bf16 [out, in] as stored
 //     l2Norm              each row divided by its length
 //     rmsNormGated        rmsNorm times silu(gate) (a gated DeltaNet's norm)
 //     sigmoid             1 / (1 + exp(-x)) (an attention output gate)
-//     causalConv          a short depthwise causal convolution with its state
-//     deltaRule           one step of the gated delta rule, a state per head
+//     causalConv          a short depthwise causal convolution with its state,
+//                         over a run of positions or a batch of sequences
+//     deltaRule           the gated delta rule's state per head, one position,
+//                         a run of positions, or a batch of sequences
 //
 // KVCache keeps the keys and values of past positions in two preallocated
 // tensors and hands out views of the filled part. Sampler draws a token from
@@ -553,6 +557,358 @@ class _InfAttnRows : ParChunk
         }
     }
 
+// Attention over a batch of right-padded sequences: the same arithmetic as
+// _InfAttnRows, one query position i of one group of heads of one sequence b
+// per work item. A sequence's length is its valid positions [0, n): query i
+// sees keys 0..i with causal, or 0..n-1 without; a query at or past n writes
+// zeros.
+class _InfAttnBatchRows : ParChunk
+    {
+    f32* q;
+    u64 qb;
+    u64 qh;
+    u64 qs;
+    u64 qt;
+    f32* k;
+    u64 kb;
+    u64 kh;
+    u64 kj;
+    u64 kt;
+    f32* v;
+    u64 vb;
+    u64 vh;
+    u64 vj;
+    u64 vt;
+    f32* o;
+    u64 ob;
+    u64 oh;
+    u64 os;
+    u64 ot;
+    i32* lens;
+    u64 ls;
+    u64 kvHeads;
+    u64 seq;
+    u64 kvLen;
+    u64 d;
+    u64 group;
+    f32 scale;
+    u32 causal;
+
+    void run(void)
+        {
+        f32* q_ = q;
+        f32* k_ = k;
+        f32* v_ = v;
+        f32* o_ = o;
+        u64 qb_ = qb;
+        u64 qh_ = qh;
+        u64 qs_ = qs;
+        u64 qt_ = qt;
+        u64 kb_ = kb;
+        u64 kh_ = kh;
+        u64 kj_ = kj;
+        u64 kt_ = kt;
+        u64 vb_ = vb;
+        u64 vh_ = vh;
+        u64 vj_ = vj;
+        u64 vt_ = vt;
+        u64 ob_ = ob;
+        u64 oh_ = oh;
+        u64 os_ = os;
+        u64 ot_ = ot;
+        i32* lens_ = lens;
+        u64 ls_ = ls;
+        u64 kvHeads_ = kvHeads;
+        u64 seq_ = seq;
+        u64 n0 = kvLen;
+        u64 d_ = d;
+        u64 group_ = group;
+        f32 scale_ = scale;
+        bool causal_ = causal != 0;
+        u64 scap = n0 * group_;
+        if (scap == 0)
+            scap = 1;
+        f32* sa = new f32[scap];
+        f32* acca = new f32[d_ * group_];
+        for (i64 item = lo; item < hi; item++)
+            {
+            u64 i = (u64)item % seq_;
+            u64 t1 = (u64)item / seq_;
+            u64 g = t1 % kvHeads_;
+            u64 b = t1 / kvHeads_;
+            u64 n = (u64)lens_[b * ls_];
+            if (n > n0)
+                n = n0;
+            if (i >= n)
+                {
+                for (u64 hh = 0; hh < group_; hh++)
+                    {
+                    f32* orow = o_ + b * ob_ + ((g * group_ + hh) * oh_ + i * os_);
+                    for (u64 t = 0; t < d_; t++)
+                        orow[t * ot_] = 0.0;
+                    }
+                continue;
+                }
+            u64 lim = n;
+            if (causal_)
+                lim = i + 1;
+            f32* kg = k_ + b * kb_ + g * kh_;
+            f32* vg = v_ + b * vb_ + g * vh_;
+            for (u64 j = 0; j < lim * group_; j++)
+                sa[j] = 0.0;
+            if (kj_ == 1)
+                {
+                u64 t = 0;
+                for (; t + 4 <= d_; t = t + 4)
+                    {
+                    f32* k0 = kg + t * kt_;
+                    f32* k1 = kg + (t + 1) * kt_;
+                    f32* k2 = kg + (t + 2) * kt_;
+                    f32* k3 = kg + (t + 3) * kt_;
+                    u64 hh = 0;
+                    for (; hh + 2 <= group_; hh = hh + 2)
+                        {
+                        f32* qa = q_ + b * qb_ + ((g * group_ + hh) * qh_ + i * qs_);
+                        f32* qb2 = qa + qh_;
+                        f32* sx = sa + hh * lim;
+                        f32* sy = sx + lim;
+                        f32 a0 = qa[t * qt_];
+                        f32 a1 = qa[(t + 1) * qt_];
+                        f32 a2 = qa[(t + 2) * qt_];
+                        f32 a3 = qa[(t + 3) * qt_];
+                        f32 b0 = qb2[t * qt_];
+                        f32 b1 = qb2[(t + 1) * qt_];
+                        f32 b2 = qb2[(t + 2) * qt_];
+                        f32 b3 = qb2[(t + 3) * qt_];
+                        for (u64 j = 0; j < lim; j++)
+                            {
+                            f32 x0 = k0[j];
+                            f32 x1 = k1[j];
+                            f32 x2 = k2[j];
+                            f32 x3 = k3[j];
+                            f32 a = sx[j];
+                            f32 b = sy[j];
+                            a = a + a0 * x0;
+                            b = b + b0 * x0;
+                            a = a + a1 * x1;
+                            b = b + b1 * x1;
+                            a = a + a2 * x2;
+                            b = b + b2 * x2;
+                            a = a + a3 * x3;
+                            b = b + b3 * x3;
+                            sx[j] = a;
+                            sy[j] = b;
+                            }
+                        }
+                    if (hh < group_)
+                        {
+                        f32* qr = q_ + b * qb_ + ((g * group_ + hh) * qh_ + i * qs_);
+                        f32* s = sa + hh * lim;
+                        f32 q0 = qr[t * qt_];
+                        f32 q1 = qr[(t + 1) * qt_];
+                        f32 q2 = qr[(t + 2) * qt_];
+                        f32 q3 = qr[(t + 3) * qt_];
+                        for (u64 j = 0; j < lim; j++)
+                            {
+                            f32 a = s[j];
+                            a = a + q0 * k0[j];
+                            a = a + q1 * k1[j];
+                            a = a + q2 * k2[j];
+                            a = a + q3 * k3[j];
+                            s[j] = a;
+                            }
+                        }
+                    }
+                for (; t < d_; t++)
+                    {
+                    f32* kr = kg + t * kt_;
+                    for (u64 hh = 0; hh < group_; hh++)
+                        {
+                        f32 qv = q_[b * qb_ + (g * group_ + hh) * qh_ + i * qs_ + t * qt_];
+                        f32* s = sa + hh * lim;
+                        for (u64 j = 0; j < lim; j++)
+                            s[j] = s[j] + qv * kr[j];
+                        }
+                    }
+                }
+            else
+                {
+                for (u64 j = 0; j < lim; j++)
+                    {
+                    f32* kr = kg + j * kj_;
+                    for (u64 hh = 0; hh < group_; hh++)
+                        {
+                        f32* qr = q_ + b * qb_ + ((g * group_ + hh) * qh_ + i * qs_);
+                        f32 dot = 0.0;
+                        for (u64 t = 0; t < d_; t++)
+                            dot = dot + qr[t * qt_] * kr[t * kt_];
+                        sa[hh * lim + j] = dot;
+                        }
+                    }
+                }
+            for (u64 hh = 0; hh < group_; hh++)
+                {
+                f32* s = sa + hh * lim;
+                f32 m = s[0] * scale_;
+                for (u64 j = 0; j < lim; j++)
+                    {
+                    f32 x = s[j] * scale_;
+                    s[j] = x;
+                    if (x > m)
+                        m = x;
+                    }
+                f32 sum = 0.0;
+                for (u64 j = 0; j < lim; j++)
+                    {
+                    f32 e = Math.exp(s[j] - m);
+                    s[j] = e;
+                    sum = sum + e;
+                    }
+                for (u64 j = 0; j < lim; j++)
+                    s[j] = s[j] / sum;
+                }
+            for (u64 t = 0; t < d_ * group_; t++)
+                acca[t] = 0.0;
+            if (vt_ == 1)
+                {
+                u64 j = 0;
+                for (; j + 4 <= lim; j = j + 4)
+                    {
+                    f32* v0 = vg + j * vj_;
+                    f32* v1 = vg + (j + 1) * vj_;
+                    f32* v2 = vg + (j + 2) * vj_;
+                    f32* v3 = vg + (j + 3) * vj_;
+                    u64 hh = 0;
+                    for (; hh + 2 <= group_; hh = hh + 2)
+                        {
+                        f32* sx = sa + hh * lim;
+                        f32* sy = sx + lim;
+                        f32* ax = acca + hh * d_;
+                        f32* ay = ax + d_;
+                        f32 p0 = sx[j];
+                        f32 p1 = sx[j + 1];
+                        f32 p2 = sx[j + 2];
+                        f32 p3 = sx[j + 3];
+                        f32 r0 = sy[j];
+                        f32 r1 = sy[j + 1];
+                        f32 r2 = sy[j + 2];
+                        f32 r3 = sy[j + 3];
+                        for (u64 t = 0; t < d_; t++)
+                            {
+                            f32 x0 = v0[t];
+                            f32 x1 = v1[t];
+                            f32 x2 = v2[t];
+                            f32 x3 = v3[t];
+                            f32 a = ax[t];
+                            f32 b = ay[t];
+                            a = a + p0 * x0;
+                            b = b + r0 * x0;
+                            a = a + p1 * x1;
+                            b = b + r1 * x1;
+                            a = a + p2 * x2;
+                            b = b + r2 * x2;
+                            a = a + p3 * x3;
+                            b = b + r3 * x3;
+                            ax[t] = a;
+                            ay[t] = b;
+                            }
+                        }
+                    if (hh < group_)
+                        {
+                        f32* s = sa + hh * lim;
+                        f32* acc = acca + hh * d_;
+                        f32 p0 = s[j];
+                        f32 p1 = s[j + 1];
+                        f32 p2 = s[j + 2];
+                        f32 p3 = s[j + 3];
+                        for (u64 t = 0; t < d_; t++)
+                            {
+                            f32 a = acc[t];
+                            a = a + p0 * v0[t];
+                            a = a + p1 * v1[t];
+                            a = a + p2 * v2[t];
+                            a = a + p3 * v3[t];
+                            acc[t] = a;
+                            }
+                        }
+                    }
+                for (; j < lim; j++)
+                    {
+                    f32* vr = vg + j * vj_;
+                    for (u64 hh = 0; hh < group_; hh++)
+                        {
+                        f32 p = sa[hh * lim + j];
+                        f32* acc = acca + hh * d_;
+                        for (u64 t = 0; t < d_; t++)
+                            acc[t] = acc[t] + p * vr[t];
+                        }
+                    }
+                }
+            else
+                {
+                for (u64 j = 0; j < lim; j++)
+                    {
+                    f32* vr = vg + j * vj_;
+                    for (u64 hh = 0; hh < group_; hh++)
+                        {
+                        f32 p = sa[hh * lim + j];
+                        f32* acc = acca + hh * d_;
+                        for (u64 t = 0; t < d_; t++)
+                            acc[t] = acc[t] + p * vr[t * vt_];
+                        }
+                    }
+                }
+            for (u64 hh = 0; hh < group_; hh++)
+                {
+                f32* acc = acca + hh * d_;
+                f32* orow = o_ + b * ob_ + ((g * group_ + hh) * oh_ + i * os_);
+                for (u64 t = 0; t < d_; t++)
+                    orow[t * ot_] = acc[t];
+                }
+            }
+        delete sa;
+        delete acca;
+        }
+    ParChunk* copyChunk(void)
+        {
+        _InfAttnBatchRows* c = new _InfAttnBatchRows();
+        c.q = q;
+        c.qb = qb;
+        c.qh = qh;
+        c.qs = qs;
+        c.qt = qt;
+        c.k = k;
+        c.kb = kb;
+        c.kh = kh;
+        c.kj = kj;
+        c.kt = kt;
+        c.v = v;
+        c.vb = vb;
+        c.vh = vh;
+        c.vj = vj;
+        c.vt = vt;
+        c.o = o;
+        c.ob = ob;
+        c.oh = oh;
+        c.os = os;
+        c.ot = ot;
+        c.lens = lens;
+        c.ls = ls;
+        c.kvHeads = kvHeads;
+        c.seq = seq;
+        c.kvLen = kvLen;
+        c.d = d;
+        c.group = group;
+        c.scale = scale;
+        c.causal = causal;
+        return (ParChunk*)c;
+        }
+    u8* parName(void)
+        {
+        return "Inference.attention";
+        }
+    }
+
 // One step of the gated delta rule for each value head: work item h decays
 // the head's state, reads it at the key, writes the correction, and reads
 // the result at the query. With S the head's state [dk, dv], kq the key head
@@ -714,6 +1070,346 @@ class _InfDeltaRows : ParChunk
         }
     }
 
+// The gated delta rule over a run of positions of a batch of sequences: one
+// work item is one value head of one sequence, which steps through its
+// positions in order, with _InfDeltaRows' arithmetic at each and the state
+// updated in place. With no lengths (lens null) every sequence runs its
+// whole seq; a single sequence is batch 1.
+class _InfDeltaSeqRows : ParChunk
+    {
+    f32* q;
+    u64 qb;
+    u64 qs;
+    u64 qh;
+    u64 qt;
+    f32* k;
+    u64 kb;
+    u64 ks;
+    u64 kh;
+    u64 kt;
+    f32* v;
+    u64 vb;
+    u64 vs;
+    u64 vh;
+    u64 vt;
+    f32* g;
+    u64 gb;
+    u64 gs;
+    u64 gv;
+    f32* beta;
+    u64 bb;
+    u64 bs;
+    u64 bv;
+    f32* s;
+    u64 sb;
+    u64 sh;
+    u64 si;
+    u64 sj;
+    f32* o;
+    u64 ob;
+    u64 os;
+    u64 oh;
+    u64 ot;
+    i32* lens;
+    u64 ls;
+    u64 seq;
+    u64 dk;
+    u64 dv;
+    u64 group;
+    u64 heads;
+
+    void run(void)
+        {
+        f32* q_ = q;
+        f32* k_ = k;
+        f32* v_ = v;
+        f32* g_ = g;
+        f32* beta_ = beta;
+        f32* s_ = s;
+        f32* o_ = o;
+        u64 qb_ = qb;
+        u64 qs_ = qs;
+        u64 qh_ = qh;
+        u64 qt_ = qt;
+        u64 kb_ = kb;
+        u64 ks_ = ks;
+        u64 kh_ = kh;
+        u64 kt_ = kt;
+        u64 vb_ = vb;
+        u64 vs_ = vs;
+        u64 vh_ = vh;
+        u64 vt_ = vt;
+        u64 gb_ = gb;
+        u64 gs_ = gs;
+        u64 gv_ = gv;
+        u64 bb_ = bb;
+        u64 bs_ = bs;
+        u64 bv_ = bv;
+        u64 sb_ = sb;
+        u64 sh_ = sh;
+        u64 si_ = si;
+        u64 sj_ = sj;
+        u64 ob_ = ob;
+        u64 os_ = os;
+        u64 oh_ = oh;
+        u64 ot_ = ot;
+        i32* lens_ = lens;
+        u64 ls_ = ls;
+        u64 seq_ = seq;
+        u64 dk_ = dk;
+        u64 dv_ = dv;
+        u64 group_ = group;
+        u64 heads_ = heads;
+        f32* kv = new f32[dv_];
+        f32* dd = new f32[dv_];
+        f32* acc = new f32[dv_];
+        for (i64 item = lo; item < hi; item++)
+            {
+            u64 h = (u64)item % heads_;
+            u64 b = (u64)item / heads_;
+            u64 kq = h / group_;
+            u64 lim = seq_;
+            if (lens_ != (i32*)0)
+                lim = (u64)lens_[b * ls_];
+            if (lim > seq_)
+                lim = seq_;
+            f32* sm = s_ + b * sb_ + h * sh_;
+            for (u64 p = 0; p < lim; p++)
+                {
+                f32* kr = k_ + b * kb_ + p * ks_ + kq * kh_;
+                f32* qr = q_ + b * qb_ + p * qs_ + kq * qh_;
+                f32* vr = v_ + b * vb_ + p * vs_ + h * vh_;
+                f32 e = Math.exp(g_[b * gb_ + p * gs_ + h * gv_]);
+                f32 bt = beta_[b * bb_ + p * bs_ + h * bv_];
+                for (u64 j = 0; j < dv_; j++)
+                    kv[j] = 0.0;
+                for (u64 i = 0; i < dk_; i++)
+                    {
+                    f32* row = sm + i * si_;
+                    f32 ki = kr[i * kt_];
+                    if (sj_ == 1)
+                        for (u64 j = 0; j < dv_; j++)
+                            {
+                            f32 x = row[j] * e;
+                            row[j] = x;
+                            kv[j] = kv[j] + x * ki;
+                            }
+                    else
+                        for (u64 j = 0; j < dv_; j++)
+                            {
+                            f32 x = row[j * sj_] * e;
+                            row[j * sj_] = x;
+                            kv[j] = kv[j] + x * ki;
+                            }
+                    }
+                for (u64 j = 0; j < dv_; j++)
+                    {
+                    dd[j] = (vr[j * vt_] - kv[j]) * bt;
+                    acc[j] = 0.0;
+                    }
+                for (u64 i = 0; i < dk_; i++)
+                    {
+                    f32* row = sm + i * si_;
+                    f32 ki = kr[i * kt_];
+                    f32 qi = qr[i * qt_];
+                    if (sj_ == 1)
+                        for (u64 j = 0; j < dv_; j++)
+                            {
+                            f32 x = row[j] + ki * dd[j];
+                            row[j] = x;
+                            acc[j] = acc[j] + x * qi;
+                            }
+                    else
+                        for (u64 j = 0; j < dv_; j++)
+                            {
+                            f32 x = row[j * sj_] + ki * dd[j];
+                            row[j * sj_] = x;
+                            acc[j] = acc[j] + x * qi;
+                            }
+                    }
+                f32* orow = o_ + b * ob_ + p * os_ + h * oh_;
+                for (u64 j = 0; j < dv_; j++)
+                    orow[j * ot_] = acc[j];
+                }
+            for (u64 p = lim; p < seq_; p++)
+                {
+                f32* orow = o_ + b * ob_ + p * os_ + h * oh_;
+                for (u64 j = 0; j < dv_; j++)
+                    orow[j * ot_] = 0.0;
+                }
+            }
+        delete kv;
+        delete dd;
+        delete acc;
+        }
+    ParChunk* copyChunk(void)
+        {
+        _InfDeltaSeqRows* c = new _InfDeltaSeqRows();
+        c.q = q;
+        c.qb = qb;
+        c.qs = qs;
+        c.qh = qh;
+        c.qt = qt;
+        c.k = k;
+        c.kb = kb;
+        c.ks = ks;
+        c.kh = kh;
+        c.kt = kt;
+        c.v = v;
+        c.vb = vb;
+        c.vs = vs;
+        c.vh = vh;
+        c.vt = vt;
+        c.g = g;
+        c.gb = gb;
+        c.gs = gs;
+        c.gv = gv;
+        c.beta = beta;
+        c.bb = bb;
+        c.bs = bs;
+        c.bv = bv;
+        c.s = s;
+        c.sb = sb;
+        c.sh = sh;
+        c.si = si;
+        c.sj = sj;
+        c.o = o;
+        c.ob = ob;
+        c.os = os;
+        c.oh = oh;
+        c.ot = ot;
+        c.lens = lens;
+        c.ls = ls;
+        c.seq = seq;
+        c.dk = dk;
+        c.dv = dv;
+        c.group = group;
+        c.heads = heads;
+        return (ParChunk*)c;
+        }
+    u8* parName(void)
+        {
+        return "Inference.deltaRule";
+        }
+    }
+
+// The log-softmax of each row: its largest element m, the sum s of
+// Math.exp(x - m) in order, and (x[j] - m) - Math.ln(s). dst may be src.
+class _InfLogSoftmaxRows : ParChunk
+    {
+    f32* src;
+    u64 sr;
+    u64 sc;
+    f32* dst;
+    u64 dr;
+    u64 dc;
+    u64 n;
+
+    void run(void)
+        {
+        f32* src_ = src;
+        f32* dst_ = dst;
+        u64 sr_ = sr;
+        u64 sc_ = sc;
+        u64 dr_ = dr;
+        u64 dc_ = dc;
+        u64 n_ = n;
+        for (i64 row = lo; row < hi; row++)
+            {
+            f32* a = src_ + (u64)row * sr_;
+            f32* b = dst_ + (u64)row * dr_;
+            f32 m = a[0];
+            for (u64 j = 1; j < n_; j++)
+                {
+                f32 v = a[j * sc_];
+                if (v > m)
+                    m = v;
+                }
+            f32 sum = 0.0;
+            for (u64 j = 0; j < n_; j++)
+                sum = sum + Math.exp(a[j * sc_] - m);
+            f32 l = Math.ln(sum);
+            for (u64 j = 0; j < n_; j++)
+                b[j * dc_] = (a[j * sc_] - m) - l;
+            }
+        }
+    ParChunk* copyChunk(void)
+        {
+        _InfLogSoftmaxRows* c = new _InfLogSoftmaxRows();
+        c.src = src;
+        c.sr = sr;
+        c.sc = sc;
+        c.dst = dst;
+        c.dr = dr;
+        c.dc = dc;
+        c.n = n;
+        return (ParChunk*)c;
+        }
+    u8* parName(void)
+        {
+        return "Inference.logSoftmax";
+        }
+    }
+
+// One log-probability for each row of src at ids[row]: m and s over the
+// whole row as logSoftmax takes them, then (src[row, id] - m) - Math.ln(s).
+class _InfLogProbRows : ParChunk
+    {
+    f32* src;
+    u64 sr;
+    u64 sc;
+    i32* ids;
+    u64 is;
+    f32* dst;
+    u64 ds;
+    u64 n;
+
+    void run(void)
+        {
+        f32* src_ = src;
+        i32* ids_ = ids;
+        f32* dst_ = dst;
+        u64 sr_ = sr;
+        u64 sc_ = sc;
+        u64 is_ = is;
+        u64 ds_ = ds;
+        u64 n_ = n;
+        for (i64 row = lo; row < hi; row++)
+            {
+            f32* a = src_ + (u64)row * sr_;
+            f32 m = a[0];
+            for (u64 j = 1; j < n_; j++)
+                {
+                f32 v = a[j * sc_];
+                if (v > m)
+                    m = v;
+                }
+            f32 sum = 0.0;
+            for (u64 j = 0; j < n_; j++)
+                sum = sum + Math.exp(a[j * sc_] - m);
+            u64 id = (u64)ids_[(u64)row * is_];
+            dst_[(u64)row * ds_] = (a[id * sc_] - m) - Math.ln(sum);
+            }
+        }
+    ParChunk* copyChunk(void)
+        {
+        _InfLogProbRows* c = new _InfLogProbRows();
+        c.src = src;
+        c.sr = sr;
+        c.sc = sc;
+        c.ids = ids;
+        c.is = is;
+        c.dst = dst;
+        c.ds = ds;
+        c.n = n;
+        return (ParChunk*)c;
+        }
+    u8* parName(void)
+        {
+        return "Inference.logProb";
+        }
+    }
+
 // ── The operations ─────────────────────────────────────────────────────────
 
 class Inference
@@ -818,6 +1514,80 @@ class Inference
         {
         tensor<f32, 2> out = new tensor<f32, 2>(x.shape(0), x.shape(1));
         Inference.softmax(out, x);
+        return out;
+        }
+
+    // ── logSoftmax and logProb ───────────────────────────────────────────
+    //
+    // logSoftmax, each row of x [rows, n]:
+    //
+    //     f32 m = x[i, 0];
+    //     for (j = 1; j < n; j++) if (x[i, j] > m) m = x[i, j];
+    //     f32 s = 0.0;
+    //     for (j = 0; j < n; j++) s = s + Math.exp(x[i, j] - m);
+    //     f32 l = Math.ln(s);
+    //     for (j = 0; j < n; j++) out[i, j] = (x[i, j] - m) - l;
+    //
+    // logProb, one log-probability for each row of logits [rows, vocab] at
+    // the token ids[i] (0 <= ids[i] < vocab): the same m, s and l over the
+    // whole row, then (logits[i, ids[i]] - m) - l, without writing the row's
+    // other log-probabilities. `out` may be x in logSoftmax.
+    static void logSoftmax(tensor<f32, 2> out, tensor<f32, 2> x)
+        {
+        u64 rows = x.shape(0);
+        u64 n = x.shape(1);
+        _xt_inf_dim("Inference.logSoftmax", "out", "rows", out.shape(0), "x", rows);
+        _xt_inf_dim("Inference.logSoftmax", "a row of out", "elements", out.shape(1), "a row of x", n);
+        if (n == 0)
+            return;
+        _InfLogSoftmaxRows* c = new _InfLogSoftmaxRows();
+        c.src = x.data();
+        c.sr = x.stride(0);
+        c.sc = x.stride(1);
+        c.dst = out.data();
+        c.dr = out.stride(0);
+        c.dc = out.stride(1);
+        c.n = n;
+        _xt_tensor_run((ParChunk*)c, (i64)rows, rows * n, false);
+        }
+    static tensor<f32, 2> logSoftmax(tensor<f32, 2> x)
+        {
+        tensor<f32, 2> out = new tensor<f32, 2>(x.shape(0), x.shape(1));
+        Inference.logSoftmax(out, x);
+        return out;
+        }
+    static void logProb(tensor<f32, 1> out, tensor<f32, 2> logits, tensor<i32, 1> ids)
+        {
+        u8* op = "Inference.logProb";
+        u64 rows = logits.shape(0);
+        u64 vocab = logits.shape(1);
+        _xt_inf_dim(op, "ids", "elements", ids.shape(0), "logits", rows);
+        _xt_inf_dim(op, "out", "elements", out.shape(0), "logits", rows);
+        i32* ip = ids.data();
+        u64 is = ids.stride(0);
+        for (u64 i = 0; i < rows; i++)
+            {
+            i32 id = ip[i * is];
+            if (id < 0 || (u64)id >= vocab)
+                _xt_inf_fail(op, "the token id at ", i, " is outside the vocabulary, which has ", vocab, " entries");
+            }
+        if (rows == 0 || vocab == 0)
+            return;
+        _InfLogProbRows* c = new _InfLogProbRows();
+        c.src = logits.data();
+        c.sr = logits.stride(0);
+        c.sc = logits.stride(1);
+        c.ids = ip;
+        c.is = is;
+        c.dst = out.data();
+        c.ds = out.stride(0);
+        c.n = vocab;
+        _xt_tensor_run((ParChunk*)c, (i64)rows, rows * vocab, false);
+        }
+    static tensor<f32, 1> logProb(tensor<f32, 2> logits, tensor<i32, 1> ids)
+        {
+        tensor<f32, 1> out = new tensor<f32, 1>(logits.shape(0));
+        Inference.logProb(out, logits, ids);
         return out;
         }
 
@@ -1007,6 +1777,86 @@ class Inference
         {
         tensor<f32, 3> out = new tensor<f32, 3>(q.shape(0), q.shape(1), q.shape(2));
         Inference.attention(out, q, k, v, causal, 1.0 / Math.sqrt((f32)q.shape(2)));
+        return out;
+        }
+    // Attention over a batch of right-padded sequences: q and out [batch,
+    // heads, seq, d], k and v [batch, kvHeads, kvLen, d], lengths [batch] the
+    // valid positions of each sequence (0 to kvLen). Query i of a sequence of
+    // length n sees keys 0..i with causal, or 0..n-1 without; a query at or
+    // past n writes zeros. Each query's arithmetic is attention's.
+    static void attention(tensor<f32, 4> out, tensor<f32, 4> q, tensor<f32, 4> k, tensor<f32, 4> v, tensor<i32, 1> lengths, bool causal, f32 scale)
+        {
+        u64 batch = q.shape(0);
+        u64 heads = q.shape(1);
+        u64 seq = q.shape(2);
+        u64 d = q.shape(3);
+        u64 kvHeads = k.shape(1);
+        u64 kvLen = k.shape(2);
+        u8* op = "Inference.attention";
+        if (kvHeads == 0 || heads % kvHeads != 0)
+            _xt_inf_fail(op, "q has ", heads, " heads, which is not a multiple of k's ", kvHeads, "");
+        _xt_inf_dim(op, "k", "batches", k.shape(0), "q", batch);
+        _xt_inf_dim(op, "a row of k", "elements", k.shape(3), "a row of q", d);
+        _xt_inf_dim(op, "v", "batches", v.shape(0), "q", batch);
+        _xt_inf_dim(op, "v", "heads", v.shape(1), "k", kvHeads);
+        _xt_inf_dim(op, "v", "positions", v.shape(2), "k", kvLen);
+        _xt_inf_dim(op, "a row of v", "elements", v.shape(3), "a row of k", d);
+        _xt_inf_dim(op, "lengths", "elements", lengths.shape(0), "q's batch", batch);
+        _xt_inf_dim(op, "out", "batches", out.shape(0), "q", batch);
+        _xt_inf_dim(op, "out", "heads", out.shape(1), "q", heads);
+        _xt_inf_dim(op, "out", "positions", out.shape(2), "q", seq);
+        _xt_inf_dim(op, "a row of out", "elements", out.shape(3), "a row of q", d);
+        i32* lp = lengths.data();
+        u64 lst = lengths.stride(0);
+        for (u64 b = 0; b < batch; b++)
+            {
+            i32 ln = lp[b * lst];
+            if (ln < 0 || (u64)ln > kvLen)
+                _xt_inf_fail(op, "sequence ", b, " has ", (u64)ln, " positions, more than the sequences give");
+            }
+        if (batch == 0 || heads == 0 || seq == 0 || d == 0)
+            return;
+        u64 r = heads / kvHeads;
+        _InfAttnBatchRows* c = new _InfAttnBatchRows();
+        c.q = q.data();
+        c.qb = q.stride(0);
+        c.qh = q.stride(1);
+        c.qs = q.stride(2);
+        c.qt = q.stride(3);
+        c.k = k.data();
+        c.kb = k.stride(0);
+        c.kh = k.stride(1);
+        c.kj = k.stride(2);
+        c.kt = k.stride(3);
+        c.v = v.data();
+        c.vb = v.stride(0);
+        c.vh = v.stride(1);
+        c.vj = v.stride(2);
+        c.vt = v.stride(3);
+        c.o = out.data();
+        c.ob = out.stride(0);
+        c.oh = out.stride(1);
+        c.os = out.stride(2);
+        c.ot = out.stride(3);
+        c.lens = lp;
+        c.ls = lst;
+        c.kvHeads = kvHeads;
+        c.seq = seq;
+        c.kvLen = kvLen;
+        c.d = d;
+        c.group = r;
+        c.scale = scale;
+        c.causal = causal ? 1 : 0;
+        _xt_tensor_run((ParChunk*)c, (i64)(batch * kvHeads * seq), batch * heads * seq * kvLen * d, false);
+        }
+    static void attention(tensor<f32, 4> out, tensor<f32, 4> q, tensor<f32, 4> k, tensor<f32, 4> v, tensor<i32, 1> lengths, bool causal)
+        {
+        Inference.attention(out, q, k, v, lengths, causal, 1.0 / Math.sqrt((f32)q.shape(3)));
+        }
+    static tensor<f32, 4> attention(tensor<f32, 4> q, tensor<f32, 4> k, tensor<f32, 4> v, tensor<i32, 1> lengths, bool causal)
+        {
+        tensor<f32, 4> out = new tensor<f32, 4>(q.shape(0), q.shape(1), q.shape(2), q.shape(3));
+        Inference.attention(out, q, k, v, lengths, causal, 1.0 / Math.sqrt((f32)q.shape(3)));
         return out;
         }
 
@@ -1413,6 +2263,64 @@ class Inference
         Inference.causalConv(out, x, weight, state);
         return out;
         }
+    // causalConv over a batch of right-padded sequences: x and out [batch,
+    // seq, channels], weight [channels, width], state [batch, channels,
+    // width - 1], lengths [batch] the valid positions (0 to seq). Each
+    // sequence runs its positions in order as causalConv does; positions past
+    // its length leave its state alone and are written zeros.
+    static void causalConv(tensor<f32, 3> out, tensor<f32, 3> x, tensor<f32, 2> weight, tensor<f32, 3> state, tensor<i32, 1> lengths)
+        {
+        u8* op = "Inference.causalConv";
+        u64 batch = x.shape(0);
+        u64 seq = x.shape(1);
+        u64 ch = x.shape(2);
+        u64 width = weight.shape(1);
+        _xt_inf_dim(op, "weight", "channels", weight.shape(0), "x", ch);
+        if (width == 0)
+            _xt_inf_fail(op, "the weight has ", 0, " taps for each of ", ch, " channels; it needs at least 1");
+        _xt_inf_dim(op, "state", "batches", state.shape(0), "x", batch);
+        _xt_inf_dim(op, "state", "channels", state.shape(1), "x", ch);
+        _xt_inf_dim(op, "a row of state", "elements", state.shape(2), "the weight's width less one", width - 1);
+        _xt_inf_dim(op, "out", "batches", out.shape(0), "x", batch);
+        _xt_inf_dim(op, "out", "positions", out.shape(1), "x", seq);
+        _xt_inf_dim(op, "a row of out", "elements", out.shape(2), "a row of x", ch);
+        _xt_inf_dim(op, "lengths", "elements", lengths.shape(0), "x's batch", batch);
+        i32* lp = lengths.data();
+        u64 lst = lengths.stride(0);
+        for (u64 b = 0; b < batch; b++)
+            {
+            i32 ln = lp[b * lst];
+            if (ln < 0 || (u64)ln > seq)
+                _xt_inf_fail(op, "sequence ", b, " has ", (u64)ln, " positions, more than the sequences give");
+            }
+        for (u64 b = 0; b < batch; b++)
+            {
+            u64 n = (u64)lp[b * lst];
+            if (n < seq)
+                out[b, n..seq, ..] = 0.0;
+            if (n == 0)
+                continue;
+            Inference.causalConv(out[b, 0..n, ..], x[b, 0..n, ..], weight, state[b, .., ..]);
+            }
+        }
+    static void causalConv(tensor<f32, 3> out, tensor<f32, 3> x, tensor<bf16, 2> weight, tensor<f32, 3> state, tensor<i32, 1> lengths)
+        {
+        tensor<f32, 2> wf = new tensor<f32, 2>(weight.shape(0), weight.shape(1));
+        wf[.., ..] = weight;
+        Inference.causalConv(out, x, wf, state, lengths);
+        }
+    static tensor<f32, 3> causalConv(tensor<f32, 3> x, tensor<f32, 2> weight, tensor<f32, 3> state, tensor<i32, 1> lengths)
+        {
+        tensor<f32, 3> out = new tensor<f32, 3>(x.shape(0), x.shape(1), x.shape(2));
+        Inference.causalConv(out, x, weight, state, lengths);
+        return out;
+        }
+    static tensor<f32, 3> causalConv(tensor<f32, 3> x, tensor<bf16, 2> weight, tensor<f32, 3> state, tensor<i32, 1> lengths)
+        {
+        tensor<f32, 3> out = new tensor<f32, 3>(x.shape(0), x.shape(1), x.shape(2));
+        Inference.causalConv(out, x, weight, state, lengths);
+        return out;
+        }
 
     // ── deltaRule ────────────────────────────────────────────────────────
     //
@@ -1483,6 +2391,184 @@ class Inference
         {
         tensor<f32, 2> out = new tensor<f32, 2>(v.shape(0), v.shape(1));
         Inference.deltaRule(out, q, k, v, g, beta, state);
+        return out;
+        }
+    // A run of positions of the delta rule, for prefill: out and v [seq,
+    // valueHeads, dv], q and k [seq, keyHeads, dk], g and beta [seq,
+    // valueHeads], state [valueHeads, dk, dv]. The positions run in order,
+    // each with the one-position deltaRule's arithmetic and the state updated
+    // in place, so a run and the same positions one at a time give the same
+    // bits, and the next call carries on.
+    static void deltaRule(tensor<f32, 3> out, tensor<f32, 3> q, tensor<f32, 3> k, tensor<f32, 3> v, tensor<f32, 2> g, tensor<f32, 2> beta, tensor<f32, 3> state)
+        {
+        u8* op = "Inference.deltaRule";
+        u64 seq = q.shape(0);
+        u64 kh = k.shape(1);
+        u64 dk = k.shape(2);
+        u64 vh = v.shape(1);
+        u64 dv = v.shape(2);
+        if (kh == 0 || vh % kh != 0)
+            _xt_inf_fail(op, "v has ", vh, " heads, which is not a multiple of k's ", kh, "");
+        _xt_inf_dim(op, "q", "key heads", q.shape(1), "k", kh);
+        _xt_inf_dim(op, "a row of q", "elements", q.shape(2), "a row of k", dk);
+        _xt_inf_dim(op, "k", "positions", k.shape(0), "q", seq);
+        _xt_inf_dim(op, "v", "positions", v.shape(0), "q", seq);
+        _xt_inf_dim(op, "g", "positions", g.shape(0), "q", seq);
+        _xt_inf_dim(op, "a row of g", "elements", g.shape(1), "v's heads", vh);
+        _xt_inf_dim(op, "beta", "positions", beta.shape(0), "q", seq);
+        _xt_inf_dim(op, "a row of beta", "elements", beta.shape(1), "v's heads", vh);
+        _xt_inf_dim(op, "state", "heads", state.shape(0), "v", vh);
+        _xt_inf_dim(op, "state", "rows", state.shape(1), "a row of k", dk);
+        _xt_inf_dim(op, "a row of state", "elements", state.shape(2), "a row of v", dv);
+        _xt_inf_dim(op, "out", "positions", out.shape(0), "q", seq);
+        _xt_inf_dim(op, "out", "heads", out.shape(1), "v", vh);
+        _xt_inf_dim(op, "a row of out", "elements", out.shape(2), "a row of v", dv);
+        if (seq == 0 || vh == 0 || dv == 0)
+            return;
+        _InfDeltaSeqRows* c = new _InfDeltaSeqRows();
+        c.q = q.data();
+        c.qb = 0;
+        c.qs = q.stride(0);
+        c.qh = q.stride(1);
+        c.qt = q.stride(2);
+        c.k = k.data();
+        c.kb = 0;
+        c.ks = k.stride(0);
+        c.kh = k.stride(1);
+        c.kt = k.stride(2);
+        c.v = v.data();
+        c.vb = 0;
+        c.vs = v.stride(0);
+        c.vh = v.stride(1);
+        c.vt = v.stride(2);
+        c.g = g.data();
+        c.gb = 0;
+        c.gs = g.stride(0);
+        c.gv = g.stride(1);
+        c.beta = beta.data();
+        c.bb = 0;
+        c.bs = beta.stride(0);
+        c.bv = beta.stride(1);
+        c.s = state.data();
+        c.sb = 0;
+        c.sh = state.stride(0);
+        c.si = state.stride(1);
+        c.sj = state.stride(2);
+        c.o = out.data();
+        c.ob = 0;
+        c.os = out.stride(0);
+        c.oh = out.stride(1);
+        c.ot = out.stride(2);
+        c.lens = (i32*)0;
+        c.ls = 0;
+        c.seq = seq;
+        c.dk = dk;
+        c.dv = dv;
+        c.group = vh / kh;
+        c.heads = vh;
+        _xt_tensor_run((ParChunk*)c, (i64)vh, seq * vh * dk * dv * 4, false);
+        }
+    static tensor<f32, 3> deltaRule(tensor<f32, 3> q, tensor<f32, 3> k, tensor<f32, 3> v, tensor<f32, 2> g, tensor<f32, 2> beta, tensor<f32, 3> state)
+        {
+        tensor<f32, 3> out = new tensor<f32, 3>(q.shape(0), v.shape(1), v.shape(2));
+        Inference.deltaRule(out, q, k, v, g, beta, state);
+        return out;
+        }
+    // The delta rule over a batch of right-padded sequences: out and v
+    // [batch, seq, valueHeads, dv], q and k [batch, seq, keyHeads, dk], g
+    // and beta [batch, seq, valueHeads], state [batch, valueHeads, dk, dv],
+    // lengths [batch] the valid positions (0 to seq). Each sequence runs its
+    // positions in order with the one-position rule's arithmetic; positions
+    // past its length leave its state alone and are written zeros.
+    static void deltaRule(tensor<f32, 4> out, tensor<f32, 4> q, tensor<f32, 4> k, tensor<f32, 4> v, tensor<f32, 3> g, tensor<f32, 3> beta, tensor<i32, 1> lengths, tensor<f32, 4> state)
+        {
+        u8* op = "Inference.deltaRule";
+        u64 batch = q.shape(0);
+        u64 seq = q.shape(1);
+        u64 kh = k.shape(2);
+        u64 dk = k.shape(3);
+        u64 vh = v.shape(2);
+        u64 dv = v.shape(3);
+        if (kh == 0 || vh % kh != 0)
+            _xt_inf_fail(op, "v has ", vh, " heads, which is not a multiple of k's ", kh, "");
+        _xt_inf_dim(op, "k", "batches", k.shape(0), "q", batch);
+        _xt_inf_dim(op, "k", "positions", k.shape(1), "q", seq);
+        _xt_inf_dim(op, "q", "key heads", q.shape(2), "k", kh);
+        _xt_inf_dim(op, "a row of q", "elements", q.shape(3), "a row of k", dk);
+        _xt_inf_dim(op, "v", "batches", v.shape(0), "q", batch);
+        _xt_inf_dim(op, "v", "positions", v.shape(1), "q", seq);
+        _xt_inf_dim(op, "g", "batches", g.shape(0), "q", batch);
+        _xt_inf_dim(op, "g", "positions", g.shape(1), "q", seq);
+        _xt_inf_dim(op, "g", "heads", g.shape(2), "v", vh);
+        _xt_inf_dim(op, "beta", "batches", beta.shape(0), "q", batch);
+        _xt_inf_dim(op, "beta", "positions", beta.shape(1), "q", seq);
+        _xt_inf_dim(op, "beta", "heads", beta.shape(2), "v", vh);
+        _xt_inf_dim(op, "lengths", "elements", lengths.shape(0), "q's batch", batch);
+        _xt_inf_dim(op, "state", "batches", state.shape(0), "q", batch);
+        _xt_inf_dim(op, "state", "heads", state.shape(1), "v", vh);
+        _xt_inf_dim(op, "state", "rows", state.shape(2), "a row of k", dk);
+        _xt_inf_dim(op, "a row of state", "elements", state.shape(3), "a row of v", dv);
+        _xt_inf_dim(op, "out", "batches", out.shape(0), "q", batch);
+        _xt_inf_dim(op, "out", "positions", out.shape(1), "q", seq);
+        _xt_inf_dim(op, "out", "heads", out.shape(2), "v", vh);
+        _xt_inf_dim(op, "a row of out", "elements", out.shape(3), "a row of v", dv);
+        i32* lp = lengths.data();
+        u64 lst = lengths.stride(0);
+        for (u64 b = 0; b < batch; b++)
+            {
+            i32 ln = lp[b * lst];
+            if (ln < 0 || (u64)ln > seq)
+                _xt_inf_fail(op, "sequence ", b, " has ", (u64)ln, " positions, more than the sequences give");
+            }
+        if (batch == 0 || seq == 0 || vh == 0 || dv == 0)
+            return;
+        _InfDeltaSeqRows* c = new _InfDeltaSeqRows();
+        c.q = q.data();
+        c.qb = q.stride(0);
+        c.qs = q.stride(1);
+        c.qh = q.stride(2);
+        c.qt = q.stride(3);
+        c.k = k.data();
+        c.kb = k.stride(0);
+        c.ks = k.stride(1);
+        c.kh = k.stride(2);
+        c.kt = k.stride(3);
+        c.v = v.data();
+        c.vb = v.stride(0);
+        c.vs = v.stride(1);
+        c.vh = v.stride(2);
+        c.vt = v.stride(3);
+        c.g = g.data();
+        c.gb = g.stride(0);
+        c.gs = g.stride(1);
+        c.gv = g.stride(2);
+        c.beta = beta.data();
+        c.bb = beta.stride(0);
+        c.bs = beta.stride(1);
+        c.bv = beta.stride(2);
+        c.s = state.data();
+        c.sb = state.stride(0);
+        c.sh = state.stride(1);
+        c.si = state.stride(2);
+        c.sj = state.stride(3);
+        c.o = out.data();
+        c.ob = out.stride(0);
+        c.os = out.stride(1);
+        c.oh = out.stride(2);
+        c.ot = out.stride(3);
+        c.lens = lp;
+        c.ls = lst;
+        c.seq = seq;
+        c.dk = dk;
+        c.dv = dv;
+        c.group = vh / kh;
+        c.heads = vh;
+        _xt_tensor_run((ParChunk*)c, (i64)(batch * vh), batch * seq * vh * dk * dv * 4, false);
+        }
+    static tensor<f32, 4> deltaRule(tensor<f32, 4> q, tensor<f32, 4> k, tensor<f32, 4> v, tensor<f32, 3> g, tensor<f32, 3> beta, tensor<i32, 1> lengths, tensor<f32, 4> state)
+        {
+        tensor<f32, 4> out = new tensor<f32, 4>(q.shape(0), q.shape(1), v.shape(2), v.shape(3));
+        Inference.deltaRule(out, q, k, v, g, beta, lengths, state);
         return out;
         }
 

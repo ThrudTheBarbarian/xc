@@ -6,8 +6,11 @@
 // bit for bit against a plain scalar implementation of the same forward pass
 // below, written from the architecture with the operations of Inference
 // spelled out as loops. Then greedy decoding against the reference's argmax,
-// reset() giving the same logits again, and a single-file text-only
-// checkpoint (prefix model., tied embeddings absent: lm_head present).
+// reset() giving the same logits again, prefill() of a prompt (and of a block
+// after a step) row for row against step(), logProb() and a batched logProbs()
+// of padded prompts against the plain loop over the step() logits (and the
+// batch leaving the model's position and state alone), and a single-file
+// text-only checkpoint (prefix model., tied embeddings absent: lm_head present).
 // Files go in tmp/qwen35/ (ignored by git) and are overwritten on every run.
 //xtc-na: xt6502, m68k, arm9 — a tensor value is wider than the 16 bytes xt6502 returns by value; on the ST the tiny model at -O0 runs past the simulator's two billion instructions; arm9 has no network, and Qwen35 loads its weights through Bundle's URL fetch
 #import "Stdio.xc"
@@ -480,6 +483,20 @@ u64 rargmax(f32* l)
     return best;
     }
 
+// The conditional log-probability of token `id` under logits `l`, as the
+// plain loop of logSoftmax computes it.
+f32 rlogp(tensor<f32, 1> l, u64 id)
+    {
+    f32 m = l[0];
+    for (u64 j = 1; j < VOCAB; j++) : serial
+        if (l[j] > m)
+            m = l[j];
+    f32 sum = 0.0;
+    for (u64 j = 0; j < VOCAB; j++) : serial
+        sum = sum + Math.exp(l[j] - m);
+    return (l[id] - m) - Math.ln(sum);
+    }
+
 u32 differ(tensor<f32, 1> a, f32* b)
     {
     u32 bad = 0;
@@ -543,5 +560,107 @@ i32 main(void)
         token = p + 1 < 4 ? prompt[p + 1] : Inference.argmax(l);
         }
     Stdio.printf("after reset: %u logits differ, position %d\n", bad, (i32)m.position());
+
+    // prefill: a block of tokens in one pass, against step one at a time.
+    u64 toks[8] = {7, 42, 3, 60, 9, 11, 4, 20};
+    tensor<f32, 2> wantSeq = new tensor<f32, 2>(8, VOCAB);
+    m.reset();
+    for (u64 p = 0; p < 8; p++) : serial
+        wantSeq[p, ..] = m.step(toks[p]);
+    tensor<i32, 1> idsAll = new tensor<i32, 1>(8);
+    for (u64 p = 0; p < 8; p++) : serial
+        idsAll[p] = (i32)toks[p];
+    m.reset();
+    tensor<f32, 2> gotBlock = m.prefill(idsAll);
+    u32 pbad = 0;
+    for (u64 p = 0; p < 8; p++) : serial
+        for (u64 i = 0; i < VOCAB; i++) : serial
+            if (!same(gotBlock[p, i], wantSeq[p, i]))
+                pbad++;
+    Stdio.printf("prefill 8 positions: %u logits differ, position %d\n", pbad, (i32)m.position());
+    // prefill continuing after a step.
+    m.reset();
+    m.step(toks[0]);
+    tensor<i32, 1> rest = new tensor<i32, 1>(7);
+    for (u64 p = 0; p < 7; p++) : serial
+        rest[p] = (i32)toks[p + 1];
+    tensor<f32, 2> gotRest = m.prefill(rest);
+    u32 pbad2 = 0;
+    for (u64 p = 0; p < 7; p++) : serial
+        for (u64 i = 0; i < VOCAB; i++) : serial
+            if (!same(gotRest[p, i], wantSeq[p + 1, i]))
+                pbad2++;
+    Stdio.printf("prefill after a step: %u logits differ, position %d\n", pbad2, (i32)m.position());
+    // An empty prefill changes nothing.
+    m.reset();
+    tensor<i32, 1> none = new tensor<i32, 1>(0);
+    tensor<f32, 2> noLogits = m.prefill(none);
+    Stdio.printf("prefill 0 positions: rows %d, vocabulary %d, position %d\n", (i32)noLogits.shape(0), (i32)noLogits.shape(1), (i32)m.position());
+
+    // Conditional log-probabilities: one prompt against the plain loop over
+    // the sequential logits, then a batch of five (four with continuations,
+    // one empty row) against those and a single call, and the batch leaves
+    // the model's position and state alone.
+    f32 wantP3 = 0.0;
+    for (u64 j = 3; j < 8; j++) : serial
+        wantP3 = wantP3 + rlogp(wantSeq[j - 1, ..], toks[j]);
+    f32 wantP5 = 0.0;
+    for (u64 j = 5; j < 8; j++) : serial
+        wantP5 = wantP5 + rlogp(wantSeq[j - 1, ..], toks[j]);
+    f32 gotP3 = m.logProb(idsAll, 3);
+    f32 gotP5 = m.logProb(idsAll, 5);
+    Stdio.printf("logProb prompt 3: %u differ, prompt 5: %u differ\n", same(gotP3, wantP3) ? 0 : 1, same(gotP5, wantP5) ? 0 : 1);
+    tensor<i32, 2> idsB = new tensor<i32, 2>(5, 8);
+    for (u64 b = 0; b < 5; b++) : serial
+        for (u64 s = 0; s < 8; s++) : serial
+            idsB[b, s] = 999;
+    for (u64 s = 0; s < 8; s++) : serial
+        idsB[0, s] = (i32)toks[s];
+    for (u64 s = 0; s < 5; s++) : serial
+        idsB[1, s] = (i32)toks[s];
+    for (u64 s = 0; s < 6; s++) : serial
+        idsB[2, s] = (i32)toks[s];
+    idsB[3, 0] = (i32)toks[0];
+    tensor<i32, 1> lenB = new tensor<i32, 1>(5);
+    lenB[0] = 8;
+    lenB[1] = 5;
+    lenB[2] = 6;
+    lenB[3] = 1;
+    lenB[4] = 0;
+    tensor<i32, 1> prB = new tensor<i32, 1>(5);
+    prB[0] = 3;
+    prB[1] = 5;
+    prB[2] = 1;
+    prB[3] = 1;
+    prB[4] = 0;
+    m.reset();
+    m.step(toks[0]);
+    u64 posBefore = m.position();
+    tensor<f32, 1> batchLP = m.logProbs(idsB, lenB, prB);
+    f32 wantP1 = 0.0;
+    for (u64 j = 1; j < 6; j++) : serial
+        wantP1 = wantP1 + rlogp(wantSeq[j - 1, ..], toks[j]);
+    u32 lbad = 0;
+    if (!same(batchLP[0], wantP3))
+        lbad++;
+    if (!same(batchLP[1], 0.0))
+        lbad++;
+    if (!same(batchLP[2], wantP1))
+        lbad++;
+    if (!same(batchLP[3], 0.0))
+        lbad++;
+    if (!same(batchLP[4], 0.0))
+        lbad++;
+    tensor<i32, 1> six = new tensor<i32, 1>(6);
+    for (u64 s = 0; s < 6; s++) : serial
+        six[s] = (i32)toks[s];
+    f32 gotP1 = m.logProb(six, 1);
+    u32 oneBad = same(gotP1, batchLP[2]) ? 0 : 1;
+    u32 stBad = m.position() == posBefore ? 0 : 1;
+    tensor<f32, 1> afterLP = m.step(toks[1]);
+    for (u64 i = 0; i < VOCAB; i++) : serial
+        if (!same(afterLP[i], wantSeq[1, i]))
+            stBad++;
+    Stdio.printf("logProbs batch of 5: %u differ; single call: %u differ; state: %u differ\n", lbad, oneBad, stBad);
     return 0;
     }

@@ -229,6 +229,19 @@ Everything since 1.1.
   them, one to three numbers, other characters with line breaks and slashes
   after them, and white space as before. The ids match the Hugging Face
   `tokenizers` package. See [Tokenizer](/compiler/api/tokenizer/).
+- **Batched prefill and conditional log-probabilities in `Inference` and
+  `Qwen35`** (#2110). `Inference` gains `logSoftmax` and `logProb` (the log p
+  of given token ids for each row of logits), a batched `attention`
+  ([batch, heads, seq, d] with per-sequence lengths), `causalConv` and
+  `deltaRule` over a batch of right-padded sequences, and `deltaRule` over a
+  run of positions; every batched result equals the one-row or one-position
+  call bit for bit. `Qwen35.prefill(ids)` runs a whole prompt through every
+  layer as a matrix of tokens and returns the logits for every position, row
+  for row the same as `step`; `Qwen35.logProbs(ids, lengths, promptLengths)`
+  and `Qwen35.logProb(ids, promptLength)` compute log p(continuation | prompt)
+  for many prompts in one batched pass without sampling, leaving the model's
+  position and caches untouched. See [Inference](/compiler/api/inference/)
+  and [Qwen35](/compiler/api/qwen35/).
 - **Plugins by protocol version (`protocol/1`), with `:ipc` protocols**
   (#1860). A bundle built from `:ipc` protocols exports the boundary entry
   points and records each protocol it provides and requires (version, methods
