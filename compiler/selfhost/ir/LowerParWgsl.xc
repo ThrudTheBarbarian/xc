@@ -574,6 +574,13 @@
             return true;
             }
         String* rt = ip.res() != (IRValue*)0 ? ip.res().ty() : (String*)0;
+        // Under :goal(accuracy) an accuracy block's exp, ln, pow and tanh are
+        // the deterministic routines (#2107).
+        if (!_mFast)
+            {
+            String* det = self.parDetMathName(callee, rt);
+            if (det != (String*)0) callee = det;
+            }
         bool isVoid = rt == (String*)0 || IRType.is(rt, tyMem);
         Array* args = new Array();
         for (u32 k = (u32)1; k < ip.ops().count(); k = k + (u32)1)

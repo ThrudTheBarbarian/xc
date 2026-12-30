@@ -1300,6 +1300,14 @@ static NSString* ptxNarrowFix(XTIRType* t, NSString* r)
                                                   @"\t@!%%dzh atom.global.min.u32 %%dzr, [%%dzp+%ld], %%dzk;\n\tsetp.eq.u32 %%dzh, %%dzk, %%dzk;\n",
                                                   (long)(k * 4)];
                 }
+            // Under :goal(accuracy) an accuracy block's exp, ln, pow and tanh
+            // are the deterministic routines (#2107).
+            if (!self.fast)
+                {
+                NSString* det = XTIRParDetMathName(callee, rt);
+                if (det)
+                    callee = det;
+                }
             BOOL isVoid = !rt || rt.kind == XTIRTypeKindMemory;
             NSMutableArray<NSString*>* args = [NSMutableArray array];
             NSMutableArray<XTIRType*>* argTypes = [NSMutableArray array];
@@ -1314,11 +1322,17 @@ static NSString* ptxNarrowFix(XTIRType* t, NSString* r)
                 [args addObject:e];
                 [argTypes addObject:at];
                 }
-            // A float's bits and back (FloatPack.xc): a move.
+            // A float's or double's bits and back (FloatPack.xc,
+            // ParSoftFloat.xc, MathDet.xc): a move.
             if (([callee isEqualToString:@"_xt_fpk_bits"] || [callee isEqualToString:@"_xt_fpk_float"]
-                 || [callee isEqualToString:@"_xt_fpk_bits64"]) && args.count == 1)
-                return [NSString stringWithFormat:@"\tmov.b%@ %@, %@;\n",
-                                                  [callee isEqualToString:@"_xt_fpk_bits64"] ? @"64" : @"32", r, args[0]];
+                 || [callee isEqualToString:@"_xt_fpk_bits64"] || [callee isEqualToString:@"xcF32Bits"]
+                 || [callee isEqualToString:@"xcF32FromBits"] || [callee isEqualToString:@"xcSf64Bits"]
+                 || [callee isEqualToString:@"xcSf64FromBits"]) && args.count == 1)
+                {
+                BOOL w64 = [callee isEqualToString:@"_xt_fpk_bits64"] || [callee isEqualToString:@"xcSf64Bits"]
+                    || [callee isEqualToString:@"xcSf64FromBits"];
+                return [NSString stringWithFormat:@"\tmov.b%@ %@, %@;\n", w64 ? @"64" : @"32", r, args[0]];
+                }
             // The precise maths PTX has as instructions. A function of the
             // program spelled like one is not (XTIRParIsMathCallee).
             NSString* m = XTIRParIsMathCallee(callee) ? callee : @"";

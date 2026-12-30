@@ -38,14 +38,17 @@
 //   • PRNG (setSeed / step / rand*): the same Marsaglia xorshift
 //     (7, 9, 8) reimplemented in pure xtc on the 16-bit state, so the
 //     sequence matches the Atari version bit-for-bit.
-//   • Transcendentals (sqrt / sin / cos / tan / atan / ln / exp / pow):
-//     thin wrappers over the host C library (libm), provided by the
-//     corpus C stub as `_xm_*` externs (mirrors `_putc`).
+//   • Transcendentals (sqrt / sin / cos / tan / atan): thin wrappers over the
+//     host C library (libm), provided by the corpus C stub as `_xm_*` externs
+//     (mirrors `_putc`).  ln, exp, pow and tanh are the deterministic
+//     routines of MathDet.xc instead: the same bits on every target (#2107).
 //   • Constants: float / double literals (the Atari version's byte-list
 //     {$..} encodings are 5-byte-Atari-format-specific and would not
 //     decode on arm64's IEEE floats).
 //
 // abs() and the integer helpers are plain xtc arithmetic.
+
+#import "MathDet.xc"   // exp, ln, pow and tanh: one deterministic implementation
 
 // ── libm wrappers, provided by the corpus C stub (no body here) ──────
 float _xm_sqrtf(float x);
@@ -276,21 +279,21 @@ class Math
     // ── ln / exp ─────────────────────────────────────────────────────
     static float ln(float val)
         {
-        return _xm_lnf(val);
+        return xcFdetLn(val);
         }
     static float exp(float x)
         {
-        return _xm_expf(x);
+        return xcFdetExp(x);
         }
 
     // ── pow (float) ──────────────────────────────────────────────────
     static float pow(float val, float power)
         {
-        return _xm_powf(val, power);
+        return xcFdetPow(val, power);
         }
     static float pow(float val, i16 power)
         {
-        return _xm_powf(val, (float)power);
+        return xcFdetPow(val, (float)power);
         }
 
     // ── trig (float) ─────────────────────────────────────────────────
@@ -330,29 +333,29 @@ class Math
         }
     static double ln(double val)
         {
-        return _xm_ln(val);
+        return xcFdetLn64(val);
         }
     static double exp(double x)
         {
-        return _xm_exp(x);
+        return xcFdetExp64(x);
         }
 
     // ── pow (double) ─────────────────────────────────────────────────
     static double pow(double val, double power)
         {
-        return _xm_pow(val, power);
+        return xcFdetPow64(val, power);
         }
     static double pow(double val, i16 power)
         {
-        return _xm_pow(val, (double)power);
+        return xcFdetPow64(val, (double)power);
         }
     static double pow(double val, i32 power)
         {
-        return _xm_pow(val, (double)power);
+        return xcFdetPow64(val, (double)power);
         }
     static double pow(double val, u32 power)
         {
-        return _xm_pow(val, (double)power);
+        return xcFdetPow64(val, (double)power);
         }
 
     // ── the rest of Math (#1469) ─────────────────────────────────────
@@ -399,11 +402,11 @@ class Math
     // hyperbolic tangent
     static double tanh(double x)
         {
-        return _xm_tanh(x);
+        return xcFdetTanh64(x);
         }
     static float tanh(float x)
         {
-        return _xm_tanhf(x);
+        return xcFdetTanh(x);
         }
     // base-10 logarithm; -inf at 0, NaN below
     static double log10(double x)

@@ -1848,6 +1848,18 @@ static NSString* intrinsicFor(NSString* callee)
                                                   @"0x7E00u | ((as_type<uint>(%@) >> 13) & 0x3FFu)) : as_type<ushort>(half(%@));",
                                                   r, e, e, e, e];
                 }
+            // Under :goal(accuracy) an accuracy block's exp, ln, pow and tanh
+            // are the deterministic routines (#2107).
+            if (!self.fast)
+                {
+                NSString* det = XTIRParDetMathName(callee, rt);
+                // pow(float, i16): the routine takes a float, and Metal
+                // converts the short argument as the wrapper does (#2107).
+                if (!det && rt.kind == XTIRTypeKindF32 && [callee isEqualToString:@"Math$pow__f_i16"])
+                    det = @"xcFdetPow";
+                if (det)
+                    callee = det;
+                }
             NSString* fn = intrinsicFor(callee);
             // The speed goal: Metal's fast versions, in place of the precise ones.
             if (self.fast && [fn hasPrefix:@"precise::"])

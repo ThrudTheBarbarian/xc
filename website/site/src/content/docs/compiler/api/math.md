@@ -401,26 +401,72 @@ A zero result keeps its sign wherever C's does, so `asin(-0)`, `sinh(-0)` and
 
 ### Where the results come from
 
-- **arm64** (macOS, Linux, Android) and **arm9**: the platform's C maths
-  library, correctly rounded or within 1 ulp of it for these functions.
-- **x86-64** (Linux, `-static` or not) and **win64**: xcc's own maths library,
-  linked into the program. The worst errors measured against the true value
-  are under 1 ulp for `sin`, `cos`, `tan`, `atan`, `asin`, `acos`, `ln`,
-  `log2`, `log10`, `hypot` and `cbrt`; 1.11 for `exp`, 1.25 for `atan2` and
-  1.55 for `sinh`, `cosh` and `tanh`. `sin`, `cos` and `tan` reduce the angle
-  with as many bits of π as it needs, so they stay within 1 ulp for any
-  angle, however large.
-- **wasm32**: the JavaScript engine's `Math`.
-- **Atari ST** and **xt6502**: built in xc on that target's own `sqrt`,
-  `atan`, `ln` and `exp`, so as accurate as those are.
-- **xt6502 `sin`, `cos` and `tan` of an `f64`**: within **1e-7 relative** of
-  the true value (`tan` 2e-7) for angles below about 1.6e6, by design: a short
-  series is enough for that, and every routine a 6502 program links costs it
-  memory. The bound holds next to a multiple of π/2 too, where a result near
-  zero keeps its sign and `tan` stays finite. Beyond 1.6e6 the error grows
-  with the angle, and past about 3.4e9 the result is NaN.
-- **xt6502 `atan`, `asin`, `acos` and `atan2` of an `f64`**: within **1e-7
-  relative** over their whole domain, by the same design.
+`Math.exp`, `Math.ln`, `Math.pow` (every overload, the integer-exponent ones
+included) and `Math.tanh` are **deterministic**: one routine written in xc
+(`MathDet.xc`), in both `float` and `double`, gives the same bits on every
+target that runs it, and the same bits under `:goal(accuracy)` and
+`:goal(speed)` on a CPU, since a call has no goal of its own.
+
+- **CPU targets**: arm64 (macOS, iOS, Linux, Android), x86-64 (Linux, linked
+  against glibc or freestanding), win64, wasm32 and arm9 give the same
+  result. The routines use no tables and no fused multiply-add: only IEEE
+  add, subtract, multiply, compare, integer bit operations and one correctly
+  rounded divide in `tanh`. `float` values are carried in float-float pairs
+  and `double` values in double-double pairs; subnormal inputs are normalised
+  and subnormal results rounded from the bits, so a device that flushes
+  subnormals in its arithmetic still gives the same bits.
+- **GPUs**: in a `par` block with `:goal(accuracy)` the four functions are
+  printed as helpers in the GPU's own language instead of the device's
+  transcendental instruction, so `float` gives the CPU's bits on Metal,
+  CUDA, Vulkan and WebGPU. `double` does on CUDA; Metal, WebGPU and a Vulkan
+  device without `double` run the block on the CPU, which runs the same
+  routine. Where a GPU cannot print a routine at all, the block falls back to
+  the CPU for the same reason. Under `:goal(speed)` the GPU keeps its fast
+  approximations, as before.
+- **Bounds**: measured against a high-precision reference — exhaustively over
+  all 2^32 `float` inputs for `exp`, `ln` and `tanh`, and over a 20-million
+  input sample plus sweeps around the boundaries (results near 0 and 1,
+  overflow and underflow, inputs near 1, subnormal edges) for `pow` and all
+  four `double` functions — the worst error is:
+
+  | Function | `f32` worst | `f64` worst |
+  |---|---|---|
+  | `exp` | 0.5011 ulp | 0.5252 ulp |
+  | `ln` | 0.5001 ulp | 0.5001 ulp |
+  | `tanh` | 0.5001 ulp | 0.5001 ulp |
+  | `pow` | 0.5001 ulp | 0.5129 ulp |
+
+  (Each worst case is rounded up to 0.0001 ulp.)
+
+  The target bounds are 1 ulp for `exp`, `ln` and `tanh` and 2 ulp for
+  `pow`, in both precisions. A NaN input gives the canonical quiet NaN
+  (`0x7fc00000` for `float`, `0x7ff8000000000000` for `double`) on every
+  device, rather than the device's own payload. The edge values are those in
+  the table above, and `exp`/`pow` overflow to ±∞ and underflow to ±0 or a
+  subnormal with the sign Annex F gives.
+- **Atari ST** and **xt6502**: these four functions keep the target's
+  size-first versions and are outside the guarantee.
+- **The other functions**:
+  - **arm64** (macOS, Linux, Android) and **arm9**: the platform's C maths
+    library, correctly rounded or within 1 ulp of it for these functions.
+  - **x86-64** (Linux, `-static` or not) and **win64**: xcc's own maths
+    library, linked into the program. The worst errors measured against the
+    true value are under 1 ulp for `sin`, `cos`, `tan`, `atan`, `asin`,
+    `acos`, `log2`, `log10`, `hypot` and `cbrt`; 1.25 for `atan2` and 1.55
+    for `sinh` and `cosh`. `sin`, `cos` and `tan` reduce the angle with as
+    many bits of π as it needs, so they stay within 1 ulp for any angle,
+    however large.
+  - **wasm32**: the JavaScript engine's `Math`.
+  - **Atari ST** and **xt6502**: built in xc on that target's own `sqrt` and
+    `atan`, so as accurate as those are.
+  - **xt6502 `sin`, `cos` and `tan` of an `f64`**: within **1e-7 relative**
+    of the true value (`tan` 2e-7) for angles below about 1.6e6, by design: a
+    short series is enough for that, and every routine a 6502 program links
+    costs it memory. The bound holds next to a multiple of π/2 too, where a
+    result near zero keeps its sign and `tan` stays finite. Beyond 1.6e6 the
+    error grows with the angle, and past about 3.4e9 the result is NaN.
+  - **xt6502 `atan`, `asin`, `acos` and `atan2` of an `f64`**: within **1e-7
+    relative** over their whole domain, by the same design.
 
 `floor`, `ceil`, `round`, `trunc` and `fmod` are exact everywhere. The `f32`
 forms round the `f64` result once where the platform has no `f32` function of

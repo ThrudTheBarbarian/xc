@@ -859,6 +859,14 @@ static char kWf, kWgHelpers, kWgHelperText, kWgWordBufs, kWgBufName;
         return YES;
         }
     XTIRType* rt = i.result.type;
+    // Under :goal(accuracy) an accuracy block's exp, ln, pow and tanh are the
+    // deterministic routines (#2107).
+    if (!self.fast)
+        {
+        NSString* det = XTIRParDetMathName(callee, rt);
+        if (det)
+            callee = det;
+        }
     BOOL isVoid = !rt || rt.kind == XTIRTypeKindMemory;
     NSMutableArray<NSString*>* args = [NSMutableArray array];
     for (NSUInteger k = 1; k < i.operands.count; k++)
