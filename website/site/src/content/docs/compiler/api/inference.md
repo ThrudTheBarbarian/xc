@@ -281,8 +281,11 @@ output features first. An `f16` or `bf16` weight is widened to `f32` element
 by element as the product reads it, so the weights of a
 [loaded](/compiler/api/tensor/#load) checkpoint are used where they are
 mapped, with no `f32` copy. `out` may share `x`'s storage; `x` is then copied
-first, as it is when its elements in a row are not adjacent. A weight whose
-elements in a row are not adjacent is copied once.
+first, as it is when its elements in a row are not adjacent. A `w` that is
+the transpose of a `[k, n]` weight with adjacent elements in its rows
+(`W.transpose()`) is read where it lies, along `W`'s rows, with the same sums
+in the same order. Any other weight whose elements in a row are not adjacent
+is copied once.
 
 The product is the skinny product [tensor matmul](/compiler/language/tensors/)
 uses for a few rows. By default each output element is the k-ordered chain,

@@ -2207,3 +2207,322 @@ class ParGemm (MatVec)
         Par.run((ParChunk*)g, (i64)0, m * n);
         }
     }
+
+// ═════════════════════════════════════════════════════════════════════════════
+// ParLinT — Inference.linear's product with a transposed weight: out[i, o] =
+// the sum over j of x[i, j] * w[j, o], x f32 [m, k] with contiguous rows, the
+// weight W [k, n] with contiguous rows (row stride ld) in f32, bf16 or f16,
+// read where it lies: the [n, k] view Inference.linear is given is Wᵀ. Each
+// row of W is contiguous along the outputs, so the sums run along them, one
+// lane an output, a tile of outputs at a time; W is read once for every block
+// of rows, with no copy.
+//
+// Accuracy (`_lanes` false): each output's sum starts at +0.0 and adds
+// x[i, j] * w[j, o] for j = 0, 1, ..., k - 1, each multiply and add rounded:
+// the chain of skinnyW's accuracy order. Speed: skinnyW's 64 lanes, lane l
+// the chain from +0.0 of the terms whose j is l modulo 64, the lanes then
+// added in order from +0.0. Here lane l's chain is a partial tile of its own,
+// and the tile's total, from +0.0, adds the partials for l = 0, 1, ... 63:
+// the same additions in the same order. A lane with no terms (k < 64) would
+// add +0.0, which leaves the total as it is (the total, from +0.0, is never
+// -0.0), so it is left out.
+//
+// The work items are tiles of rows by outputs, the outputs of a tile
+// consecutive items, so a thread reads its columns of W once for all its
+// rows; within a tile, four rows of W (four j) a pass go to every pair of
+// rows of x, each pass one loop along the tile's outputs that the back end
+// runs in vector lanes (a multiply and an add each rounded, never fused: the
+// library's goal is accuracy).
+// ═════════════════════════════════════════════════════════════════════════════
+
+class ParLinT : ParChunk
+    {
+    u32 _wt;        // the weight's element: 0 f32, 1 bf16, 2 f16
+    bool _lanes;    // skinnyW's speed order
+    pointer _x;
+    i64 _yx;        // x's row stride
+    pointer _w;
+    i64 _ld;        // W's row stride (the view's stride along k)
+    pointer _c;
+    i64 _yc;
+    i64 _jc;
+    i64 _m;
+    i64 _n;
+    i64 _kk;
+    i64 _mb;        // rows a tile
+    i64 _nb;        // outputs a tile
+    i64 _rt;        // tiles down out
+    i64 _tiles;
+    i64 _items;
+
+    // Tiles [lo, hi) of _items (one item, all of them).
+    void run(void)
+        {
+        i64 t0 = lo * _tiles / _items;
+        i64 t1 = hi * _tiles / _items;
+        if (t1 <= t0)
+            return;
+        i64 cells = _mb * _nb;
+        pointer buf = ParGemm._alloc((u64)(_lanes ? (i64)2 * cells : cells) * (u64)4);
+        if (buf == (pointer)0)
+            return;
+        for (i64 t = t0; t < t1; t = t + (i64)1) : serial
+            {
+            i64 r0 = (t % _rt) * _mb;
+            i64 o0 = (t / _rt) * _nb;
+            i64 r1 = r0 + _mb < _m ? r0 + _mb : _m;
+            i64 o1 = o0 + _nb < _n ? o0 + _nb : _n;
+            tile((f32*)buf, (f32*)buf + cells, r0, r1 - r0, o0, o1 - o0);
+            }
+        ParGemm._release(buf);
+        }
+
+    // Rows [r0, r0 + mt) by outputs [o0, o0 + nj), summed in `tot` (and
+    // lane by lane in `part`).
+    void tile(f32* tot, f32* part, i64 r0, i64 mt, i64 o0, i64 nj)
+        {
+        i64 cells = mt * nj;
+        for (i64 t = (i64)0; t < cells; t = t + (i64)1) : serial
+            tot[t] = 0.0;
+        if (!_lanes)
+            pass(tot, r0, mt, o0, nj, (i64)0, (i64)1, _kk);
+        else
+            {
+            i64 nl = _kk < (i64)64 ? _kk : (i64)64;
+            for (i64 l = (i64)0; l < nl; l = l + (i64)1) : serial
+                {
+                for (i64 t = (i64)0; t < cells; t = t + (i64)1) : serial
+                    part[t] = 0.0;
+                pass(part, r0, mt, o0, nj, l, (i64)64, (_kk - l + (i64)63) / (i64)64);
+                for (i64 t = (i64)0; t < cells; t = t + (i64)1) : serial
+                    tot[t] = tot[t] + part[t];
+                }
+            }
+        f32* c = (f32*)_c;
+        for (i64 i = (i64)0; i < mt; i = i + (i64)1) : serial
+            {
+            f32* cr = c + (r0 + i) * _yc + o0 * _jc;
+            f32* a = tot + i * nj;
+            if (_jc == (i64)1)
+                {
+                for (i64 t = (i64)0; t < nj; t = t + (i64)1) : serial
+                    cr[t] = a[t];
+                }
+            else
+                for (i64 t = (i64)0; t < nj; t = t + (i64)1) : serial
+                    cr[t * _jc] = a[t];
+            }
+        }
+
+    // Adds to the sums `a` (mt rows of nj) the terms of j = j0 + q * js for
+    // q = 0 .. cnt - 1, in that order: four j a pass, then one at a time.
+    void pass(f32* a, i64 r0, i64 mt, i64 o0, i64 nj, i64 j0, i64 js, i64 cnt)
+        {
+        i64 es = _wt == (u32)0 ? (i64)4 : (i64)2;
+        u8* wb = (u8*)_w + o0 * es;
+        f32* x = (f32*)_x + r0 * _yx;
+        i64 q = (i64)0;
+        while (q + (i64)4 <= cnt)
+            {
+            i64 ja = j0 + q * js;
+            i64 jb = ja + js;
+            i64 jc = jb + js;
+            i64 jd = jc + js;
+            pointer w0 = (pointer)(wb + ja * _ld * es);
+            pointer w1 = (pointer)(wb + jb * _ld * es);
+            pointer w2 = (pointer)(wb + jc * _ld * es);
+            pointer w3 = (pointer)(wb + jd * _ld * es);
+            i64 i = (i64)0;
+            while (i + (i64)2 <= mt)
+                {
+                f32* xr = x + i * _yx;
+                f32* xs = xr + _yx;
+                f32* p = a + i * nj;
+                if (_wt == (u32)1)
+                    ParLinT.two4B(p, p + nj, (bf16*)w0, (bf16*)w1, (bf16*)w2, (bf16*)w3,
+                                  xr[ja], xr[jb], xr[jc], xr[jd], xs[ja], xs[jb], xs[jc], xs[jd], nj);
+                else if (_wt == (u32)2)
+                    ParLinT.two4H(p, p + nj, (f16*)w0, (f16*)w1, (f16*)w2, (f16*)w3,
+                                  xr[ja], xr[jb], xr[jc], xr[jd], xs[ja], xs[jb], xs[jc], xs[jd], nj);
+                else
+                    ParLinT.two4F(p, p + nj, (f32*)w0, (f32*)w1, (f32*)w2, (f32*)w3,
+                                  xr[ja], xr[jb], xr[jc], xr[jd], xs[ja], xs[jb], xs[jc], xs[jd], nj);
+                i = i + (i64)2;
+                }
+            if (i < mt)
+                {
+                f32* xr = x + i * _yx;
+                f32* p = a + i * nj;
+                if (_wt == (u32)1)
+                    ParLinT.one4B(p, (bf16*)w0, (bf16*)w1, (bf16*)w2, (bf16*)w3, xr[ja], xr[jb], xr[jc], xr[jd], nj);
+                else if (_wt == (u32)2)
+                    ParLinT.one4H(p, (f16*)w0, (f16*)w1, (f16*)w2, (f16*)w3, xr[ja], xr[jb], xr[jc], xr[jd], nj);
+                else
+                    ParLinT.one4F(p, (f32*)w0, (f32*)w1, (f32*)w2, (f32*)w3, xr[ja], xr[jb], xr[jc], xr[jd], nj);
+                }
+            q = q + (i64)4;
+            }
+        while (q < cnt)
+            {
+            i64 j = j0 + q * js;
+            pointer w0 = (pointer)(wb + j * _ld * es);
+            for (i64 i = (i64)0; i < mt; i = i + (i64)1) : serial
+                {
+                f32* p = a + i * nj;
+                f32 xv = x[i * _yx + j];
+                if (_wt == (u32)1)
+                    ParLinT.one1B(p, (bf16*)w0, xv, nj);
+                else if (_wt == (u32)2)
+                    ParLinT.one1H(p, (f16*)w0, xv, nj);
+                else
+                    ParLinT.one1F(p, (f32*)w0, xv, nj);
+                }
+            q = q + (i64)1;
+            }
+        }
+
+    // The passes along the outputs, each sum's terms added in j's order:
+    // two rows (a, b) or one, four rows of W or one.
+    static void two4B(f32* a, f32* b, bf16* w0, bf16* w1, bf16* w2, bf16* w3,
+                      f32 x0, f32 x1, f32 x2, f32 x3, f32 y0, f32 y1, f32 y2, f32 y3, i64 nj)
+        {
+        for (i64 t = (i64)0; t < nj; t = t + (i64)1) : serial
+            {
+            f32 v0 = (f32)w0[t];
+            f32 v1 = (f32)w1[t];
+            f32 v2 = (f32)w2[t];
+            f32 v3 = (f32)w3[t];
+            a[t] = (((a[t] + x0 * v0) + x1 * v1) + x2 * v2) + x3 * v3;
+            b[t] = (((b[t] + y0 * v0) + y1 * v1) + y2 * v2) + y3 * v3;
+            }
+        }
+    static void two4H(f32* a, f32* b, f16* w0, f16* w1, f16* w2, f16* w3,
+                      f32 x0, f32 x1, f32 x2, f32 x3, f32 y0, f32 y1, f32 y2, f32 y3, i64 nj)
+        {
+        for (i64 t = (i64)0; t < nj; t = t + (i64)1) : serial
+            {
+            f32 v0 = (f32)w0[t];
+            f32 v1 = (f32)w1[t];
+            f32 v2 = (f32)w2[t];
+            f32 v3 = (f32)w3[t];
+            a[t] = (((a[t] + x0 * v0) + x1 * v1) + x2 * v2) + x3 * v3;
+            b[t] = (((b[t] + y0 * v0) + y1 * v1) + y2 * v2) + y3 * v3;
+            }
+        }
+    static void two4F(f32* a, f32* b, f32* w0, f32* w1, f32* w2, f32* w3,
+                      f32 x0, f32 x1, f32 x2, f32 x3, f32 y0, f32 y1, f32 y2, f32 y3, i64 nj)
+        {
+        for (i64 t = (i64)0; t < nj; t = t + (i64)1) : serial
+            {
+            f32 v0 = w0[t];
+            f32 v1 = w1[t];
+            f32 v2 = w2[t];
+            f32 v3 = w3[t];
+            a[t] = (((a[t] + x0 * v0) + x1 * v1) + x2 * v2) + x3 * v3;
+            b[t] = (((b[t] + y0 * v0) + y1 * v1) + y2 * v2) + y3 * v3;
+            }
+        }
+    static void one4B(f32* a, bf16* w0, bf16* w1, bf16* w2, bf16* w3, f32 x0, f32 x1, f32 x2, f32 x3, i64 nj)
+        {
+        for (i64 t = (i64)0; t < nj; t = t + (i64)1) : serial
+            a[t] = (((a[t] + x0 * (f32)w0[t]) + x1 * (f32)w1[t]) + x2 * (f32)w2[t]) + x3 * (f32)w3[t];
+        }
+    static void one4H(f32* a, f16* w0, f16* w1, f16* w2, f16* w3, f32 x0, f32 x1, f32 x2, f32 x3, i64 nj)
+        {
+        for (i64 t = (i64)0; t < nj; t = t + (i64)1) : serial
+            a[t] = (((a[t] + x0 * (f32)w0[t]) + x1 * (f32)w1[t]) + x2 * (f32)w2[t]) + x3 * (f32)w3[t];
+        }
+    static void one4F(f32* a, f32* w0, f32* w1, f32* w2, f32* w3, f32 x0, f32 x1, f32 x2, f32 x3, i64 nj)
+        {
+        for (i64 t = (i64)0; t < nj; t = t + (i64)1) : serial
+            a[t] = (((a[t] + x0 * w0[t]) + x1 * w1[t]) + x2 * w2[t]) + x3 * w3[t];
+        }
+    static void one1B(f32* a, bf16* w, f32 xv, i64 nj)
+        {
+        for (i64 t = (i64)0; t < nj; t = t + (i64)1) : serial
+            a[t] = a[t] + xv * (f32)w[t];
+        }
+    static void one1H(f32* a, f16* w, f32 xv, i64 nj)
+        {
+        for (i64 t = (i64)0; t < nj; t = t + (i64)1) : serial
+            a[t] = a[t] + xv * (f32)w[t];
+        }
+    static void one1F(f32* a, f32* w, f32 xv, i64 nj)
+        {
+        for (i64 t = (i64)0; t < nj; t = t + (i64)1) : serial
+            a[t] = a[t] + xv * w[t];
+        }
+
+    ParChunk* copyChunk(void)
+        {
+        ParLinT* g = new ParLinT();
+        g._wt = _wt; g._lanes = _lanes; g._x = _x; g._yx = _yx; g._w = _w; g._ld = _ld;
+        g._c = _c; g._yc = _yc; g._jc = _jc; g._m = _m; g._n = _n; g._kk = _kk;
+        g._mb = _mb; g._nb = _nb; g._rt = _rt; g._tiles = _tiles; g._items = _items;
+        return (ParChunk*)g;
+        }
+
+    void merge(ParChunk* other)
+        {
+        }
+
+    u8* parName(void)
+        {
+        return "matmul";
+        }
+    }
+
+class ParGemm (LinearT)
+    {
+    // Inference.linear with a transposed weight (ParLinT): x f32 [m, k],
+    // rows contiguous with stride yx; W [k, n] (wt 0 f32, 1 bf16, 2 f16),
+    // rows contiguous with stride ld; out f32 [m, n] with strides yc and jc;
+    // `how` bit 0 skinnyW's speed order. On the CPU's threads, as skinnyW8
+    // runs its blocks.
+    static void linearT(u32 wt, pointer x, i64 yx, pointer w, i64 ld, pointer c, i64 yc, i64 jc,
+                        i64 m, i64 n, i64 kk, u32 how)
+        {
+        if (m <= (i64)0 || n <= (i64)0 || wt > (u32)2)
+            return;
+        ParLinT* g = new ParLinT();
+        g._wt = wt;
+        g._lanes = (how & (u32)1) != (u32)0;
+        g._x = x;
+        g._yx = yx;
+        g._w = w;
+        g._ld = ld;
+        g._c = c;
+        g._yc = yc;
+        g._jc = jc;
+        g._m = m;
+        g._n = n;
+        g._kk = kk;
+        // A tile's sums at most 8192 (32 KB, in the first-level cache with
+        // the four rows of W a pass reads): 128 outputs by up to 64 rows,
+        // narrower while there are fewer than two tiles a thread.
+        i64 th = (i64)Par.threads();
+        i64 nb = (i64)128;
+        i64 mb = m < (i64)8192 / nb ? m : (i64)8192 / nb;
+        i64 tiles = ((m + mb - (i64)1) / mb) * ((n + nb - (i64)1) / nb);
+        while (tiles < (i64)2 * th && nb > (i64)32)
+            {
+            nb = nb / (i64)2;
+            mb = m < (i64)8192 / nb ? m : (i64)8192 / nb;
+            tiles = ((m + mb - (i64)1) / mb) * ((n + nb - (i64)1) / nb);
+            }
+        g._nb = nb < n ? nb : n;
+        g._mb = mb;
+        g._rt = (m + mb - (i64)1) / mb;
+        g._tiles = g._rt * ((n + g._nb - (i64)1) / g._nb);
+        g._items = m * n * kk < (i64)65536 ? (i64)1 : g._tiles;
+        if (g._items <= (i64)1)
+            {
+            g._items = (i64)1;
+            g.lo = (i64)0;
+            g.hi = (i64)1;
+            g.run();
+            }
+        else
+            Par.runCpuShared((ParChunk*)g, (i64)0, g._items);
+        }
+    }

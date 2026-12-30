@@ -1083,8 +1083,11 @@ class Inference
     //     out[r, o] = s;
     //
     // Each multiply and add is rounded on its own in both orders. `out` may
-    // share x's storage (x is then copied first); a w whose rows are not
-    // contiguous is copied once.
+    // share x's storage (x is then copied first). A w that is the transpose
+    // of a weight W [k, n] with contiguous rows (w.transpose() of a [k, n]
+    // tensor: w's stride along n is 1) is read where it lies, along W's
+    // rows (ParGemm.linearT), with the same sums in the same orders; a w
+    // whose rows are not contiguous otherwise is copied once.
     static u64 _extent(u64 rows, u64 rs, u64 cols, u64 cs)
         {
         if (rows == 0 || cols == 0)
@@ -1132,9 +1135,26 @@ class Inference
                         (i64)xs.shape(0), (i64)n, (i64)xs.shape(1), speed ? (u32)1 : (u32)0);
 #endif
         }
+    // w [n, k] the transpose of a W [k, n] whose rows are contiguous: its
+    // stride along n 1, along k at least n (and not 1, which skinnyW takes).
+    static bool _linT(u64 sn, u64 sk, u64 n)
+        {
+        return sk != 1 && sn == 1 && sk >= n;
+        }
+    static void _linTRun(u32 wt, tensor<f32, 2> out, tensor<f32, 2> xs, pointer w, u64 ld, u64 n, bool speed)
+        {
+        ParGemm.linearT(wt, (pointer)xs.data(), (i64)xs.stride(0), w, (i64)ld,
+                        (pointer)out.data(), (i64)out.stride(0), (i64)out.stride(1),
+                        (i64)xs.shape(0), (i64)n, (i64)xs.shape(1), speed ? (u32)1 : (u32)0);
+        }
     static void linear(tensor<f32, 2> out, tensor<f32, 2> x, tensor<f32, 2> w, bool speed)
         {
         tensor<f32, 2> xs = Inference._linX(out, x, w.shape(0), w.shape(1));
+        if (Inference._linT(w.stride(0), w.stride(1), w.shape(0)))
+            {
+            Inference._linTRun((u32)0, out, xs, (pointer)w.data(), w.stride(1), w.shape(0), speed);
+            return;
+            }
         tensor<f32, 2> wc = w;
         if (w.stride(1) != 1)
             wc = w.copy();
@@ -1143,6 +1163,11 @@ class Inference
     static void linear(tensor<f32, 2> out, tensor<f32, 2> x, tensor<bf16, 2> w, bool speed)
         {
         tensor<f32, 2> xs = Inference._linX(out, x, w.shape(0), w.shape(1));
+        if (Inference._linT(w.stride(0), w.stride(1), w.shape(0)))
+            {
+            Inference._linTRun((u32)1, out, xs, (pointer)w.data(), w.stride(1), w.shape(0), speed);
+            return;
+            }
         tensor<bf16, 2> wc = w;
         if (w.stride(1) != 1)
             wc = w.copy();
@@ -1151,6 +1176,11 @@ class Inference
     static void linear(tensor<f32, 2> out, tensor<f32, 2> x, tensor<f16, 2> w, bool speed)
         {
         tensor<f32, 2> xs = Inference._linX(out, x, w.shape(0), w.shape(1));
+        if (Inference._linT(w.stride(0), w.stride(1), w.shape(0)))
+            {
+            Inference._linTRun((u32)2, out, xs, (pointer)w.data(), w.stride(1), w.shape(0), speed);
+            return;
+            }
         tensor<f16, 2> wc = w;
         if (w.stride(1) != 1)
             wc = w.copy();
