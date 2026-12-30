@@ -40,9 +40,10 @@ Everything since 1.1.
   combined by a fixed tree, then the groups by the same tree. Before, each
   thread summed its own share and the shares were added in turn, so a block
   gave different bits on 1 thread and on 16. The order is described on the
-  `par` page. Such a reduction takes longer on the CPU: a sum and a product
-  over 10 million doubles took about 1.45 ms, against 0.95 ms. GPU runs, and
-  runs split into tiles across devices, still combine in their own order.
+  `par` page. It costs no time on the CPU: a sum and a product over 10
+  million doubles take about as long as before on 16 threads, and less on
+  one, where the tree's independent adds overlap. GPU runs, and runs split
+  into tiles across devices, still combine in their own order.
 - **A large program with `par` blocks compiles in minutes, not hours**
   (#1988). Preparing each `par` block looked up every function its code calls
   by scanning all the functions of the program, once per call. A program of

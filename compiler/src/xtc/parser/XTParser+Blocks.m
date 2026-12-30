@@ -2457,8 +2457,9 @@ static BOOL XTParMayBeMatMul(XTBlockNode* body)
             }
         [st addObject:[[XTVariableDeclNode alloc] initWithName:@"__par_s" type:i64T initialiser:cast(i64T, rangeRef(@"lo")) location:loc]];
         [st addObject:[[XTVariableDeclNode alloc] initWithName:@"__par_e" type:i64T initialiser:nil location:loc]];
-        // One chunk: its items, each in a pass of its own (a `continue` in
-        // the body ends the item), then the tree into its slot.
+        // One chunk: its items, then the tree into its slot. An item's body
+        // runs in a pass of its own when a `continue` or `break` in it would
+        // end the item; else as it is, which the optimiser keeps straight.
         NSMutableArray<XTASTNode*>* chunk = [NSMutableArray array];
         XTASTNode* end256 = bin(XTBinaryOpAdd, ident(@"__par_s"), lit(256));
         [chunk addObject:assign(ident(@"__par_e"),
@@ -2478,7 +2479,10 @@ static BOOL XTParMayBeMatMul(XTBlockNode* body)
                                                                      body:XTASTDeepCopy(loop.body)
                                                                  location:loc];
         pass.goal = 2;
-        [item addObject:pass];
+        if (XTParItemExits(loop.body))
+            [item addObject:pass];
+        else
+            [item addObject:XTASTDeepCopy(loop.body)];
         for (NSArray<NSString*>* r in treeRed)
             {
             XTASTNode* slot = [[XTSubscriptExprNode alloc] initWithBase:ident([@"__par_lv_" stringByAppendingString:r[1]])

@@ -16369,6 +16369,23 @@ class Parser
     // A float reduction's fixed order (#2118): f32 or f64, by its spelling.
     static bool parTreeF32(String* t) { return Parser._same(t, "f32") || Parser._same(t, "float"); }
     static bool parTreeFloat(String* t) { return Parser.parTreeF32(t) || Parser._same(t, "f64") || Parser._same(t, "double"); }
+    // Whether a `break` or `continue` under n leaves it: one not inside a
+    // loop of n's own (a `break` not inside its switch either). A fixed-order
+    // block's item runs its body in a pass of its own only then (#2118). As
+    // the reference's XTParItemExits.
+    static bool parItemExits(Node* n, u32 loops, u32 switches) {
+        if (n == (Node*)0) return false;
+        u16 k = n.kind();
+        if (k == (u16)nkContinue) return loops == (u32)0;
+        if (k == (u16)nkBreak) return loops == (u32)0 && switches == (u32)0;
+        u32 l = loops;
+        u32 w = switches;
+        if (k == (u16)nkForCStyle || k == (u16)nkForIn || k == (u16)nkWhile) l = l + (u32)1;
+        if (k == (u16)nkSwitch) w = w + (u32)1;
+        for (u32 i = (u32)0; i < n.kidCount(); i = i + (u32)1)
+            if (Parser.parItemExits(n.kid(i), l, w)) return true;
+        return false;
+    }
     static String* parTreeFn(string level, Node* r, String* t)
     {
         String* f = String.withCString(level);
@@ -17133,7 +17150,13 @@ class Parser
                 pass.add(pincm);
                 pass.add(loop.kid((u32)3).deepCopy());
                 pass.addFlag((u32)NF_GOAL_ACCURACY);
-                item.add(pass);
+                // In a pass of its own only when a `continue` or `break` in
+                // the body would end the item; else as it is, which the
+                // optimiser keeps straight. As the reference.
+                if (Parser.parItemExits(loop.kid((u32)3), (u32)0, (u32)0))
+                    item.add(pass);
+                else
+                    item.add(loop.kid((u32)3).deepCopy());
                 for (u32 i = (u32)0; i < treeRed.count(); i = i + (u32)1) {
                     Node* r = (Node*)treeRed.get(i);
                     Node* slot = parIndex(parIdent(String.withFormat("__par_lv_%s", r.name().cString())),
