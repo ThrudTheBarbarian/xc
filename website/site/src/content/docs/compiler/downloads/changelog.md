@@ -284,8 +284,8 @@ Everything since 1.1.
   on Metal, CUDA, Vulkan and WebGPU (and `double` on CUDA); a block that
   cannot print one, such as `double` on the other GPUs, runs on the CPU.
   Under `:goal(speed)` the GPU keeps its fast approximations. The routines
-  use no tables and are slower than the platform libraries on the CPU. See
-  [Math](/compiler/api/math/#where-the-results-come-from).
+  are FreeBSD's (from Sun's fdlibm), ported to xc: no tables, no fused
+  multiply-add. See [Math](/compiler/api/math/#where-the-results-come-from).
 - **Plugins by protocol version (`protocol/1`), with `:ipc` protocols**
   (#1860). A bundle built from `:ipc` protocols exports the boundary entry
   points and records each protocol it provides and requires (version, methods

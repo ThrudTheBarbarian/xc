@@ -409,12 +409,16 @@ target that runs it, and the same bits under `:goal(accuracy)` and
 
 - **CPU targets**: arm64 (macOS, iOS, Linux, Android), x86-64 (Linux, linked
   against glibc or freestanding), win64, wasm32 and arm9 give the same
-  result. The routines use no tables and no fused multiply-add: only IEEE
-  add, subtract, multiply, compare, integer bit operations and one correctly
-  rounded divide in `tanh`. `float` values are carried in float-float pairs
-  and `double` values in double-double pairs; subnormal inputs are normalised
-  and subnormal results rounded from the bits, so a device that flushes
-  subnormals in its arithmetic still gives the same bits.
+  result. The algorithms are those of FreeBSD's maths library (from Sun's
+  fdlibm), ported to xc, with polynomials of their own for `tanh` below 1.
+  They use no tables and no fused multiply-add: only IEEE add, subtract,
+  multiply, divide, compare, conversions between float and integer, and
+  integer bit operations. The `float` routines use only `float` and 32-bit
+  integers, and none of their operations has a subnormal operand or result:
+  subnormal inputs are normalised and subnormal results rounded from the bits,
+  so a device that flushes subnormals in its arithmetic still gives the same
+  bits. `pow(x, 0.5)` is not computed as `sqrt(x)`, so the two can differ in
+  the last bit.
 - **GPUs**: in a `par` block with `:goal(accuracy)` the four functions are
   printed as helpers in the GPU's own language instead of the device's
   transcendental instruction, so `float` gives the CPU's bits on Metal,
@@ -423,20 +427,21 @@ target that runs it, and the same bits under `:goal(accuracy)` and
   routine. Where a GPU cannot print a routine at all, the block falls back to
   the CPU for the same reason. Under `:goal(speed)` the GPU keeps its fast
   approximations, as before.
-- **Bounds**: measured against a high-precision reference — exhaustively over
-  all 2^32 `float` inputs for `exp`, `ln` and `tanh`, and over a 20-million
-  input sample plus sweeps around the boundaries (results near 0 and 1,
-  overflow and underflow, inputs near 1, subnormal edges) for `pow` and all
+- **Bounds**: measured against a high-precision reference (`float` against
+  `double`, `double` against `__float128`) — exhaustively over all 2^32
+  `float` inputs for `exp`, `ln` and `tanh`, and over samples of 20 to 100
+  million inputs plus sweeps around the boundaries (results near 0 and 1,
+  overflow and underflow, inputs near 1, subnormal edges) for `pow` and the
   four `double` functions — the worst error is:
 
   | Function | `f32` worst | `f64` worst |
   |---|---|---|
-  | `exp` | 0.5011 ulp | 0.5252 ulp |
-  | `ln` | 0.5001 ulp | 0.5001 ulp |
-  | `tanh` | 0.5001 ulp | 0.5001 ulp |
-  | `pow` | 0.5001 ulp | 0.5129 ulp |
+  | `exp` | 0.911 ulp | 0.898 ulp |
+  | `ln` | 0.888 ulp | 0.890 ulp |
+  | `tanh` | 0.947 ulp | 0.941 ulp |
+  | `pow` | 0.868 ulp | 0.849 ulp |
 
-  (Each worst case is rounded up to 0.0001 ulp.)
+  (Each worst case is rounded up to 0.001 ulp.)
 
   The target bounds are 1 ulp for `exp`, `ln` and `tanh` and 2 ulp for
   `pow`, in both precisions. A NaN input gives the canonical quiet NaN

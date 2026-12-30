@@ -192,5 +192,47 @@ i32 main(void)
         mixd(Math.pow(f64b(xb), (i32)((i & (u32)15) - (u32)7)));
         }
     Stdio.printf("pow f64 %016llx\n", h);
+
+    // The same routines called from a :goal(speed) loop, where a multiply
+    // may fuse into the add after it, give the same bits as plain calls: the
+    // fusion never reaches inside them.
+    u32 n = (u32)512;
+    float* fx = new float[n];
+    float* fy = new float[n];
+    double* dx = new double[n];
+    double* dy = new double[n];
+    float* fo = new float[n * (u32)4];
+    double* dout = new double[n * (u32)4];
+    for (u32 i = (u32)0; i < n; i++)
+        {
+        fx[i] = f32b((next() & (u32)0x807FFFFF) | (((u32)118 + (next() & (u32)15)) << (u32)23));
+        fy[i] = f32b((next() & (u32)0x007FFFFF) | (((u32)120 + (next() & (u32)15)) << (u32)23));
+        dx[i] = f64b((next64() & (u64)0x800FFFFFFFFFFFFF) | (((u64)1018 + (next64() & (u64)15)) << (u64)52));
+        dy[i] = f64b((next64() & (u64)0x000FFFFFFFFFFFFF) | (((u64)1020 + (next64() & (u64)15)) << (u64)52));
+        }
+    for (u32 i = (u32)0; i < n; i++) :goal(speed)
+        {
+        fo[i * (u32)4] = Math.exp(fx[i]);
+        fo[i * (u32)4 + (u32)1] = Math.ln(fy[i]);
+        fo[i * (u32)4 + (u32)2] = Math.tanh(fx[i]);
+        fo[i * (u32)4 + (u32)3] = Math.pow(fy[i], fx[i]);
+        dout[i * (u32)4] = Math.exp(dx[i]);
+        dout[i * (u32)4 + (u32)1] = Math.ln(dy[i]);
+        dout[i * (u32)4 + (u32)2] = Math.tanh(dx[i]);
+        dout[i * (u32)4 + (u32)3] = Math.pow(dy[i], dx[i]);
+        }
+    u32 bad = (u32)0;
+    for (u32 i = (u32)0; i < n; i++)
+        {
+        if (f32bits(fo[i * (u32)4]) != f32bits(Math.exp(fx[i]))) bad++;
+        if (f32bits(fo[i * (u32)4 + (u32)1]) != f32bits(Math.ln(fy[i]))) bad++;
+        if (f32bits(fo[i * (u32)4 + (u32)2]) != f32bits(Math.tanh(fx[i]))) bad++;
+        if (f32bits(fo[i * (u32)4 + (u32)3]) != f32bits(Math.pow(fy[i], fx[i]))) bad++;
+        if (f64bits(dout[i * (u32)4]) != f64bits(Math.exp(dx[i]))) bad++;
+        if (f64bits(dout[i * (u32)4 + (u32)1]) != f64bits(Math.ln(dy[i]))) bad++;
+        if (f64bits(dout[i * (u32)4 + (u32)2]) != f64bits(Math.tanh(dx[i]))) bad++;
+        if (f64bits(dout[i * (u32)4 + (u32)3]) != f64bits(Math.pow(dy[i], dx[i]))) bad++;
+        }
+    Stdio.printf("speed loop: %u differ\n", bad);
     return 0;
     }
