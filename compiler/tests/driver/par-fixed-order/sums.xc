@@ -5,7 +5,8 @@
 // :goal(accuracy) over values of very different magnitudes (an item adding
 // twice, a size that is no multiple of 256), printed as their bits, then the
 // first sum computed by hand in the documented order: each 256-item chunk by
-// the stride-halving tree, the chunks by the same tree.
+// the stride-halving tree, the chunks by the same tree. A second block's body
+// ends some items early with `continue`.
 i32 main()
     {
     i64 n = 1000003;
@@ -36,7 +37,19 @@ i32 main()
             pr *= 1.0 + a[i] * 1.0e-15;
             }
         }
-    Stdio.printf("%016lx %016lx %08x %016lx\n", *(u64*)(pointer)&s, *(u64*)(pointer)&s2, *(u32*)(pointer)&sf, *(u64*)(pointer)&pr);
+    f64 sk = 0.0;
+    par skips :reduce(+ sk) :goal(accuracy)
+        {
+        for (i64 i in 0..n)
+            {
+            sk += a[i];
+            if (i % 7 == 0)
+                continue;
+            sk += a[i] * 1.0e-3;
+            }
+        }
+    Stdio.printf("%016lx %016lx %08x %016lx %016lx\n", *(u64*)(pointer)&s, *(u64*)(pointer)&s2, *(u32*)(pointer)&sf, *(u64*)(pointer)&pr,
+                 *(u64*)(pointer)&sk);
     i64 nc = (n + 255) / 256;
     f64* parts = new f64[nc];
     f64 lv[256];

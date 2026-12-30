@@ -227,6 +227,7 @@ NSString* XTPrecedenceSpecOf(NSArray<XTToken*>* t);
 // A lifted loop's copy (XTParser+ParFrame.m): the tree copied, and the goals
 // a parse in the block's frame gives its loops.
 XTASTNode* XTASTDeepCopy(XTASTNode* n);
+BOOL XTParItemExits(XTASTNode* body);
 void XTASTRename(XTASTNode* n, NSString* from, NSString* to);
 void XTASTEachChild(id obj, void (^f)(id child));
 // Adjacent par blocks fused (#147; XTParser+ParFrame.m).

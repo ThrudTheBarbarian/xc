@@ -118,6 +118,40 @@ static void pfwEachIvar(id obj, void (^f)(Ivar iv, id val))
         }
     }
 
+// Whether a `break` or `continue` under `n` leaves it: one not inside a loop
+// of n's own (a `break` not inside its switch either). A fixed-order block's
+// item runs its body in a pass of its own only then (#2118). The port's
+// Parser.parItemExits.
+static BOOL pfwExitsIn(id _Nullable n, NSUInteger loops, NSUInteger switches)
+    {
+    if (!n)
+        return NO;
+    if ([n isKindOfClass:[XTContinueNode class]])
+        return loops == 0;
+    if ([n isKindOfClass:[XTBreakNode class]])
+        return loops == 0 && switches == 0;
+    BOOL loop = [n isKindOfClass:[XTForCStyleNode class]] || [n isKindOfClass:[XTForInNode class]] || [n isKindOfClass:[XTWhileNode class]];
+    BOOL sw = [n isKindOfClass:[XTSwitchNode class]];
+    __block BOOL found = NO;
+    pfwEachIvar(n, ^(Ivar iv, id val) {
+      (void)iv;
+      if (found)
+          return;
+      if (pfwTreeObject(val))
+          found = pfwExitsIn(val, loops + (loop ? 1 : 0), switches + (sw ? 1 : 0));
+      else
+          for (id e in (NSArray*)val)
+              if (!found && pfwTreeObject(e))
+                  found = pfwExitsIn(e, loops + (loop ? 1 : 0), switches + (sw ? 1 : 0));
+    });
+    return found;
+    }
+
+BOOL XTParItemExits(XTASTNode* body)
+    {
+    return pfwExitsIn(body, 0, 0);
+    }
+
 // Each name `from` in the tree under `obj` made `to`.
 static void pfwRename(id obj, NSString* from, NSString* to)
     {
