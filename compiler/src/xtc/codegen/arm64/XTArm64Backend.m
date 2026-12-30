@@ -3280,17 +3280,17 @@ static BOOL a64InsnReads(XTIRInsn *n, XTIRValueId x) {
             k == XTIRTypeKindVoid || k == XTIRTypeKindVec) continue;  // Vec → NEON v-regs
         if ([uses countForObject:@(vid)] == 0) continue;   // never read
         if (XTIRTypeKindIsFloating(k)) {
-            // Float homes live in d8-d15 (callee-saved), but feeding /
-            // retrieving them at call boundaries needs a GP↔FP `fmov`, and
-            // value moves between FP regs are `fmov` too. In a straight-line
-            // float function (e.g. a print/format helper) those boundary
-            // fmovs cost more than the slot traffic they replace, so only
-            // home a float that is loop-resident — a loop-carried FP
-            // accumulator, where the per-iteration reload it eliminates far
-            // outweighs the one-time bracket. (GP values win even in
-            // straight-line hot functions — no GP↔mem penalty — so they are
-            // not gated this way.)
-            if ([hot containsObject:@(vid)]) [fp addObject:@(vid)];
+            // Every float is a candidate, in a loop or not. Floats were once
+            // homed only when used in a loop, when the only homes were the
+            // callee-saved d8-d15 and straight-line code was thought cheaper
+            // in slots. With the caller-saved tiers below, a straight-line
+            // float function kept every value in the frame: each operation
+            // was a load, the operation and a store, and a chain of them
+            // waited on store-to-load forwarding at every step (the maths
+            // routines of MathDet.xc ran several times slower than on
+            // x86-64, which homes them). The rank below still puts loop
+            // values first.
+            [fp addObject:@(vid)];
         } else {
             [gp addObject:@(vid)];
         }

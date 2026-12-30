@@ -13058,8 +13058,10 @@ class Arm64
             if (isMemTy(t) || isAggTy(t) || isVecTy(t)
                 || IRType.is(t, tyVoid)) continue;
             if (useCount(v) == (u32)0) continue;
+            // Every float is a candidate, in a loop or not (the reference
+            // explains); the rank still puts loop values first.
             if (CgCommon.isFloatTy(t)) {
-                if (hotDepthOf(v) > (u32)0) fp.add((Object*)v);
+                fp.add((Object*)v);
             } else {
                 gp.add((Object*)v);
             }
