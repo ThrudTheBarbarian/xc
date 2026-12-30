@@ -96,6 +96,7 @@ NSString* _Nullable XTParStructsRewrite(XTIRFunction* f, NSMutableString* _Nulla
 // name. A function of the program called `max` is the program's (#336: a
 // kernel called Metal's max in its place).
 BOOL XTIRParIsMathCallee(NSString* callee);
+NSString* XTIRParDetMathName(NSString* callee, XTIRType* rt);
 
 // A comparison of a bool with a constant other than 0 or 1, as a narrowing
 // cast of the bool leaves it (in `(u8)(x != y) < (u8)100` the cast is no

@@ -852,6 +852,13 @@
             return true;
             }
         String* rt = ip.res() != (IRValue*)0 ? ip.res().ty() : (String*)0;
+        // Under :goal(accuracy) an accuracy block's exp, ln, pow and tanh are
+        // the deterministic routines (#2107).
+        if (!_mFast)
+            {
+            String* det = self.parDetMathName(callee, rt);
+            if (det != (String*)0) callee = det;
+            }
         bool isVoid = rt == (String*)0 || IRType.is(rt, tyMem);
         Array* args = new Array();
         for (u32 k = (u32)1; k < ip.ops().count(); k = k + (u32)1)
@@ -2687,9 +2694,18 @@
             for (u32 i = (u32)0; i < shVars.count(); i = i + (u32)1) fep.add(shVars.get(i));
             spvOp(m.head, (u32)SPV_ENTRYPOINT, fep);
             }
+        // An accuracy block keeps subnormals on every Vulkan device (#2107):
+        // without DenormPreserve the NVIDIA driver flushes them to zero.
+        m.denorm = !_mFast;
         spvOp(m.head, (u32)SPV_EXECUTIONMODE, spvW((u32)5, mainId, (u32)17, (u32)256, (u32)1, (u32)1, (u32)0));
         if (devred)
             spvOp(m.head, (u32)SPV_EXECUTIONMODE, spvW((u32)5, foldId, (u32)17, (u32)256, (u32)1, (u32)1, (u32)0));
+        if (!_mFast)
+            {
+            spvOp(m.head, (u32)SPV_EXECUTIONMODE, spvW((u32)3, mainId, (u32)SPV_EXEC_DENORMPRESERVE, (u32)32, (u32)0, (u32)0, (u32)0));
+            if (devred)
+                spvOp(m.head, (u32)SPV_EXECUTIONMODE, spvW((u32)3, foldId, (u32)SPV_EXEC_DENORMPRESERVE, (u32)32, (u32)0, (u32)0, (u32)0));
+            }
         for (u32 i = (u32)0; i < header.count(); i = i + (u32)1) m.funcs.add(header.get(i));
         spvFinish(fn, m.funcs);
 

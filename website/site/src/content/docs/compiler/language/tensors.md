@@ -222,6 +222,11 @@ scalar: `t * 2.0`, `1 - t`. Other operators (`&`, `<<`, `&&`, `~`, `!`) and
 other `Math` functions take no tensors.
 
 Each element is computed as the same expression on scalars would compute it.
+Under the default goal, accuracy, `Math.exp`, `Math.ln`, `Math.pow` and
+`Math.tanh` give the CPU's bits on every device that runs the element loop,
+as they do on scalars; a `par` block under `:goal(accuracy)` prints those
+routines as GPU helpers rather than using the device's approximations (see
+[Speed or accuracy](/compiler/language/par/#speed-or-accuracy)).
 An operation works in its operands' type and rounds its result to that type,
 so an `f16` expression rounds after every operation, and `Math` functions on
 `f16`, `bf16`, `f8` and `f4` work in `f32` and round the result. Integer

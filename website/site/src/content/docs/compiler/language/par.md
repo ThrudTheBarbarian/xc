@@ -675,19 +675,28 @@ Under speed:
 
 Under accuracy, every `float` and `double` `+`, `-` and `*` is rounded on its
 own, on the CPU and on the GPU, so those give the same bits whichever device
-runs the block. The maths functions are precise, and their float results land
-within about one ULP of the CPU's. NVIDIA GPUs have no precise `sin`, `cos`, `exp`, `ln` or
-`pow`, so there a block that calls them runs on the CPU. Vulkan and WebGPU
+runs the block. `Math.exp`, `Math.ln`, `Math.pow` (including its
+integer-exponent overloads) and `Math.tanh` are deterministic: they give the
+CPU's bits on every CPU and, for `float`, on every GPU that runs the block.
+Metal, CUDA, Vulkan and WebGPU print the routines as helpers in the GPU's own
+language; for `double` they are deterministic on CUDA too, and a block that
+calls them on `double` on Metal, WebGPU or a Vulkan device without `double`
+runs on the CPU. Their bounds are on the [Math
+page](/compiler/api/math/#where-the-results-come-from). Under the default
+goal, speed, the GPU keeps its fast approximations. Other maths functions are
+precise on Metal and within about one ULP of the CPU's where they run: NVIDIA
+GPUs, Vulkan and WebGPU have no precise `sin` or `cos`, so a block whose goal
+is accuracy and that calls them runs on the CPU. Vulkan and WebGPU
 round `+`, `-` and `*` exactly, and through Vulkan a block whose goal is
 accuracy forbids the driver to fuse a multiply into the add after it, but not
 division or square roots; a
 block whose goal is accuracy divides and takes square roots of `float`s there
-in integer arithmetic, correctly rounded, so its results are the CPU's. They have no precise `sin`, `cos`, `exp`,
-`ln` or `pow`, so a block whose goal is accuracy and that calls them runs on
-the CPU. Apple GPUs flush subnormal `float`s (below about 1.2e-38) to zero, so
-results that pass through them can differ from the CPU's there. Choose
-accuracy for a block that depends on NaN or infinity, or on exact float
-results.
+in integer arithmetic, correctly rounded, so its results are the CPU's.
+Apple GPUs flush subnormal `float`s (below about 1.2e-38) to zero in their
+arithmetic; the four deterministic routines handle subnormals as bit
+patterns, so they stay exact there too, while other float operations can
+still differ from the CPU's. Choose accuracy for a block that depends on NaN
+or infinity, or on exact float results.
 
 Even under accuracy, a NaN's payload bits are not kept from one device to
 another. A NaN stays a NaN and every other value is exact, but an operation

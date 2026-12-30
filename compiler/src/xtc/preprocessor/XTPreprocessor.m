@@ -168,12 +168,14 @@ static NSString* XTCanonRelPath(NSString* p)
     }
 
 // The standard-library files an xc library leaves as source, which a program
-// compiles itself (with the library's state bound): ParSoftFloat.xc, whose
-// bodies a GPU kernel inlines, and Url.xc, whose fetch takes a block, a type
+// compiles itself (with the library's state bound): ParSoftFloat.xc and
+// MathDet.xc, whose bodies a GPU kernel inlines (xcFdet* for exp, ln, pow and
+// tanh, #2107), and Url.xc, whose fetch takes a block, a type
 // an interface cannot carry yet. As the port's keepAsSource.
 + (BOOL)keepAsSource:(NSString*)name
     {
-    return [name isEqualToString:@"ParSoftFloat.xc"] || [name isEqualToString:@"Url.xc"];
+    return [name isEqualToString:@"ParSoftFloat.xc"] || [name isEqualToString:@"Url.xc"]
+        || [name isEqualToString:@"MathDet.xc"];
     }
 
 - (NSArray<NSString*>*)lateProvided
