@@ -34,6 +34,16 @@ cd "$(dirname "$0")/../.." || exit 1
 BIN=bin/$XC_PLAT; [ -x "$BIN/xcc" ] || BIN=bin/linux
 LEVEL=${1:-0}
 PATTERN=${2:-}
+# The host row's runtime library: without it the two drivers bind the
+# standard library differently and every program differs, in one large diff
+# that looks like a miscompile. Refused here instead.
+case "$XC_PLAT" in (osx) HOST_ROW=$XC_HOST_ARCH-macos; HOST_EXT=dylib ;; (*) HOST_ROW=$XC_HOST_ARCH-linux; HOST_EXT=so ;; esac
+if [ ! -f "support/runtime-lib/$HOST_ROW/libRuntime.$HOST_EXT" ]; then
+    echo "--- xcc-diff: REFUSED: support/runtime-lib/$HOST_ROW/libRuntime.$HOST_EXT is not built."
+    echo "    Without it the two drivers bind the standard library differently and every"
+    echo "    program differs. Build it first: make runtime-libs (RUNTIME_ROWS=$HOST_ROW for this row alone)."
+    exit 2
+fi
 WORK=${TMPDIR:-/tmp}/xccdiff.$$
 mkdir -p "$WORK"; trap 'rm -rf "$WORK"' EXIT
 
