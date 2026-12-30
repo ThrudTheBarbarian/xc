@@ -16356,6 +16356,26 @@ class Parser
     }
 
     Node* parIdent(String* n) { return mkNamed((u16)nkIdent, String.withString(n)); }
+    Node* parIdentC(string n) { return mkNamed((u16)nkIdent, String.withCString(n)); }
+    Node* parTernary(Node* c, Node* t, Node* e) { Node* n = mk((u16)nkTernary); n.add(c); n.add(t); n.add(e); return n; }
+    Node* parIndex(Node* b, Node* i) { Node* n = mk((u16)nkSubscript); n.add(b); n.add(i); return n; }
+    Node* parCall0(string recv, string m)
+    {
+        Node* c = mkNamed((u16)nkMethodCall, String.withCString(m));
+        c.add(parIdentC(recv));
+        c.setNum((i64)0);
+        return c;
+    }
+    // A float reduction's fixed order (#2118): f32 or f64, by its spelling.
+    static bool parTreeF32(String* t) { return Parser._same(t, "f32") || Parser._same(t, "float"); }
+    static bool parTreeFloat(String* t) { return Parser.parTreeF32(t) || Parser._same(t, "f64") || Parser._same(t, "double"); }
+    static String* parTreeFn(string level, Node* r, String* t)
+    {
+        String* f = String.withCString(level);
+        f.appendCString(Parser._same(r.op(), "+") ? "Add" : "Mul");
+        f.appendCString(Parser.parTreeF32(t) ? "F32" : "F64");
+        return f;
+    }
     Node* parMember(String* b, String* m)
     {
         Node* n = mkNamed((u16)nkMember, String.withString(m));
@@ -16945,6 +16965,243 @@ class Parser
             m.add(rb);
             cls.add(m);
         }
+        // A float reduction's fixed order under :goal(accuracy) (#2118): a +
+        // or * over f32 or f64 in a one-dimensional block whose goal is
+        // accuracy. runTree() computes the items as 256-item chunks aligned to
+        // the range's start, each item's own updates making its value; a
+        // chunk's values combined by the fixed tree into its slot of the parts
+        // the site gave; the site combines the chunks by the same tree when
+        // every piece took it. As the reference.
+        Array* treeRed = new Array();
+        if (frame.get((Hashable*)String.withCString("fast")) == 0 && frame.get((Hashable*)String.withCString("grid")) == 0
+            && gridDecls.count() == (u32)0)
+            for (u32 i = (u32)0; i < reds.count(); i = i + (u32)1) {
+                Node* r = (Node*)reds.get(i);
+                if (r.num() == (i64)0 && (Parser._same(r.op(), "+") || Parser._same(r.op(), "*"))
+                    && Parser.parTreeFloat((String*)redTypes.get((Hashable*)r.name())))
+                    treeRed.add((Object*)r);
+            }
+        if (treeRed.count() > (u32)0) {
+            // The parts' address as an integer: a pointer field would be one
+            // of the block's arrays to the runtime, which the parts are not.
+            // With the other fields, ahead of the methods, as the reference.
+            u32 at = (u32)0;
+            while (at < cls.kidCount() && cls.kid(at).kind() != (u16)nkMethodDecl)
+                at = at + (u32)1;
+            for (u32 i = (u32)0; i < treeRed.count(); i = i + (u32)1) {
+                Node* r = (Node*)treeRed.get(i);
+                Node* tv = mkNamed((u16)nkVariableDecl, String.withFormat("__par_tp_%s", r.name().cString()));
+                tv.setOp(String.withCString("u64"));
+                cls.insertKid(at, tv);
+                at = at + (u32)1;
+            }
+            Node* tb = mkNamed((u16)nkVariableDecl, String.withCString("__par_tbase"));
+            tb.setOp(String.withCString("i64"));
+            cls.insertKid(at, tb);
+            Node* te = mkNamed((u16)nkVariableDecl, String.withCString("__par_tend"));
+            te.setOp(String.withCString("i64"));
+            cls.insertKid(at + (u32)1, te);
+            Node* td = mkNamed((u16)nkVariableDecl, String.withCString("__par_treed"));
+            td.setOp(String.withCString("bool"));
+            cls.insertKid(at + (u32)2, td);
+            // treeOrder(): this block has one.
+            {
+                Node* m = mkNamed((u16)nkMethodDecl, String.withCString("treeOrder"));
+                m.setOp(String.withCString("bool"));
+                Node* b = mk((u16)nkBlock);
+                Node* ret = mk((u16)nkReturn);
+                Node* yes = mk((u16)nkBool);
+                yes.setNum((i64)1);
+                ret.add(yes);
+                b.add(ret);
+                m.add(b);
+                cls.add(m);
+            }
+            // runTree()
+            {
+                Node* m = mkNamed((u16)nkMethodDecl, String.withCString("runTree"));
+                m.setOp(String.withCString("void"));
+                Node* rb = mk((u16)nkBlock);
+                // A piece not on chunk boundaries (a tile's) runs as run() does.
+                Node* rel = parBin("-", parRangeRef(frameNames, "lo"), parMember(String.withCString("self"), String.withCString("__par_tbase")));
+                Node* relHi = parBin("-", parRangeRef(frameNames, "hi"), parMember(String.withCString("self"), String.withCString("__par_tbase")));
+                Node* offLo = parBin("!=", parBin("%", rel, parInt((i64)256)), parInt((i64)0));
+                Node* offHi = parBin("&&", parBin("!=", parRangeRef(frameNames, "hi"), parMember(String.withCString("self"), String.withCString("__par_tend"))),
+                                     parBin("!=", parBin("%", relHi, parInt((i64)256)), parInt((i64)0)));
+                Node* off = mk((u16)nkIf);
+                off.add(parBin("||", offLo, offHi));
+                Node* offB = mk((u16)nkBlock);
+                // Through a ParChunk*, as Par.run calls it: called on this
+                // class, run() would count as a method called on the heap and
+                // retain self, which no GPU kernel may. As the reference.
+                Node* plain = mkNamed((u16)nkMethodCall, String.withCString("run"));
+                plain.add(parCast(String.withCString("ParChunk*"), parIdentC("self")));
+                plain.setNum((i64)0);
+                offB.add(parStmt(plain));
+                offB.add(mk((u16)nkReturn));
+                off.add(offB);
+                rb.add(off);
+                Node* yes = mk((u16)nkBool);
+                yes.setNum((i64)1);
+                rb.add(parAssign(parMember(String.withCString("self"), String.withCString("__par_treed")), yes));
+                // The captures and reductions as run() reads them: locals.
+                for (u32 i = (u32)0; i < caps.count(); i = i + (u32)1) {
+                    String* cn = (String*)caps.get(i);
+                    String* t = String.withString((String*)frameTypes.get((Hashable*)cn));
+                    u32 lb = t.indexOfByte((u8)'[');
+                    if (lb != (u32)$FFFFFFFF) { t = t.substringBytes((u32)0, lb); t.appendByte((u8)'*'); }
+                    bool isPtr = t.byteLength() > (u32)0 && t.byteAt(t.byteLength() - (u32)1) == (u8)'*';
+                    bool isScalar = Parser._same(t, "i8") || Parser._same(t, "u8") || Parser._same(t, "i16")
+                        || Parser._same(t, "u16") || Parser._same(t, "i32") || Parser._same(t, "u32")
+                        || Parser._same(t, "i64") || Parser._same(t, "u64") || Parser._same(t, "float")
+                        || Parser._same(t, "double") || Parser._same(t, "bool") || Parser._same(t, "pointer")
+                        || Parser._same(t, "string");
+                    if (!isPtr && !isScalar)
+                        continue;
+                    Node* d = mkNamed((u16)nkVariableDecl, cn);
+                    d.setOp(t);
+                    d.add(parMember(String.withCString("self"), Parser.parFieldOf(cn)));
+                    rb.add(d);
+                }
+                for (u32 i = (u32)0; i < reds.count(); i = i + (u32)1) {
+                    Node* r = (Node*)reds.get(i);
+                    Node* d = mkNamed((u16)nkVariableDecl, r.name());
+                    if (r.num() != (i64)0) {
+                        String* pt = Parser.parArrElem((String*)redTypes.get((Hashable*)r.name()));
+                        pt.appendByte((u8)'*');
+                        d.setOp(pt);
+                    } else
+                        d.setOp((String*)redTypes.get((Hashable*)r.name()));
+                    d.add(parMember(String.withCString("self"), Parser.parFieldOf(r.name())));
+                    rb.add(d);
+                }
+                for (u32 i = (u32)0; i < treeRed.count(); i = i + (u32)1) {
+                    Node* r = (Node*)treeRed.get(i);
+                    String* rt = (String*)redTypes.get((Hashable*)r.name());
+                    Node* lv = mkNamed((u16)nkVariableDecl, String.withFormat("__par_lv_%s", r.name().cString()));
+                    String* at = String.withString(rt);
+                    at.appendCString("[256]");
+                    lv.setOp(at);
+                    rb.add(lv);
+                    Node* idd = mkNamed((u16)nkVariableDecl, String.withFormat("__par_id_%s", r.name().cString()));
+                    idd.setOp(rt);
+                    idd.add(Parser._same(r.op(), "+") ? parCall0("Par", Parser.parTreeF32(rt) ? "negZeroF32" : "negZeroF64")
+                                                      : parCast(rt, parInt((i64)1)));
+                    rb.add(idd);
+                    Node* rn = mkNamed((u16)nkVariableDecl, String.withFormat("__par_run_%s", r.name().cString()));
+                    rn.setOp(rt);
+                    // The running value, for a run whose pieces did not all
+                    // take the tree: the chunks' values folded in order.
+                    rn.add(parIdent(r.name()));
+                    rb.add(rn);
+                }
+                Node* sd = mkNamed((u16)nkVariableDecl, String.withCString("__par_s"));
+                sd.setOp(String.withCString("i64"));
+                sd.add(parCast(String.withCString("i64"), parRangeRef(frameNames, "lo")));
+                rb.add(sd);
+                Node* ed = mkNamed((u16)nkVariableDecl, String.withCString("__par_e"));
+                ed.setOp(String.withCString("i64"));
+                rb.add(ed);
+                // One chunk: its items, each in a pass of its own (a `continue`
+                // in the body ends the item), then the tree into its slot.
+                Node* chunk = mk((u16)nkBlock);
+                chunk.add(parAssign(parIdentC("__par_e"),
+                                    parTernary(parBin("<", parBin("+", parIdentC("__par_s"), parInt((i64)256)),
+                                                      parCast(String.withCString("i64"), parRangeRef(frameNames, "hi"))),
+                                               parBin("+", parIdentC("__par_s"), parInt((i64)256)),
+                                               parCast(String.withCString("i64"), parRangeRef(frameNames, "hi")))));
+                Node* item = mk((u16)nkBlock);
+                for (u32 i = (u32)0; i < treeRed.count(); i = i + (u32)1) {
+                    Node* r = (Node*)treeRed.get(i);
+                    item.add(parAssign(parIdent(r.name()), parIdent(String.withFormat("__par_id_%s", r.name().cString()))));
+                }
+                Node* pass = mk((u16)nkForCStyle);
+                Node* pim = mk((u16)nkMarkerInit);
+                Node* once = mkNamed((u16)nkVariableDecl, String.withCString("__par_once"));
+                once.setOp(String.withCString("u8"));
+                once.add(parCast(String.withCString("u8"), parInt((i64)0)));
+                pim.add(once);
+                pass.add(pim);
+                Node* pcm = mk((u16)nkMarkerCond);
+                pcm.add(parBin("<", parIdentC("__par_once"), parCast(String.withCString("u8"), parInt((i64)1))));
+                pass.add(pcm);
+                Node* pinc = mk((u16)nkPostfix);
+                pinc.setOp(String.withCString("++"));
+                pinc.add(parIdentC("__par_once"));
+                Node* pincm = mk((u16)nkMarkerStep);
+                pincm.add(pinc);
+                pass.add(pincm);
+                pass.add(loop.kid((u32)3).deepCopy());
+                pass.addFlag((u32)NF_GOAL_ACCURACY);
+                item.add(pass);
+                for (u32 i = (u32)0; i < treeRed.count(); i = i + (u32)1) {
+                    Node* r = (Node*)treeRed.get(i);
+                    Node* slot = parIndex(parIdent(String.withFormat("__par_lv_%s", r.name().cString())),
+                                          parBin("-", parCast(String.withCString("i64"), parIdent(iv.name())), parIdentC("__par_s")));
+                    item.add(parAssign(slot, parIdent(r.name())));
+                }
+                Node* items = mk((u16)nkForCStyle);
+                Node* iim = mk((u16)nkMarkerInit);
+                Node* ii = mkNamed((u16)nkVariableDecl, iv.name());
+                ii.setOp(ivT);
+                ii.add(parCast(ivT, parIdentC("__par_s")));
+                iim.add(ii);
+                items.add(iim);
+                Node* icm = mk((u16)nkMarkerCond);
+                icm.add(parBin("<", parIdent(iv.name()), parCast(ivT, parIdentC("__par_e"))));
+                items.add(icm);
+                Node* iinc = mk((u16)nkPostfix);
+                iinc.setOp(String.withCString("++"));
+                iinc.add(parIdent(iv.name()));
+                Node* iincm = mk((u16)nkMarkerStep);
+                iincm.add(iinc);
+                items.add(iincm);
+                items.add(item);
+                items.addFlag((u32)NF_GOAL_ACCURACY);
+                chunk.add(items);
+                for (u32 i = (u32)0; i < treeRed.count(); i = i + (u32)1) {
+                    Node* r = (Node*)treeRed.get(i);
+                    String* rt = (String*)redTypes.get((Hashable*)r.name());
+                    String* ppt = String.withString(rt);
+                    ppt.appendByte((u8)'*');
+                    Node* parts = parCast(ppt, parCast(String.withCString("pointer"),
+                                                       parMember(String.withCString("self"), String.withFormat("__par_tp_%s", r.name().cString()))));
+                    Node* at = parIndex(parts,
+                                        parBin("/", parBin("-", parIdentC("__par_s"), parMember(String.withCString("self"), String.withCString("__par_tbase"))),
+                                               parInt((i64)256)));
+                    Node* lv0 = mk((u16)nkUnary);
+                    lv0.setOp(String.withCString("&"));
+                    lv0.add(parIndex(parIdent(String.withFormat("__par_lv_%s", r.name().cString())), parInt((i64)0)));
+                    Node* tree = mkNamed((u16)nkMethodCall, Parser.parTreeFn("chunkTree", r, rt));
+                    tree.add(parIdentC("Par"));
+                    tree.add(lv0);
+                    tree.add(parCast(String.withCString("u32"), parBin("-", parIdentC("__par_e"), parIdentC("__par_s"))));
+                    tree.setNum((i64)2);
+                    chunk.add(parAssign(at, tree));
+                    Node* again = parIndex(parts.deepCopy(),
+                                           parBin("/", parBin("-", parIdentC("__par_s"), parMember(String.withCString("self"), String.withCString("__par_tbase"))),
+                                                  parInt((i64)256)));
+                    chunk.add(parFold(r.op(), parIdent(String.withFormat("__par_run_%s", r.name().cString())),
+                                      parIdent(String.withFormat("__par_run_%s", r.name().cString())), again));
+                }
+                chunk.add(parAssign(parIdentC("__par_s"), parIdentC("__par_e")));
+                Node* wh = mk((u16)nkWhile);
+                wh.add(parBin("<", parIdentC("__par_s"), parCast(String.withCString("i64"), parRangeRef(frameNames, "hi"))));
+                wh.add(chunk);
+                rb.add(wh);
+                for (u32 i = (u32)0; i < treeRed.count(); i = i + (u32)1) {
+                    Node* r = (Node*)treeRed.get(i);
+                    rb.add(parAssign(parIdent(r.name()), parIdent(String.withFormat("__par_run_%s", r.name().cString()))));
+                }
+                for (u32 i = (u32)0; i < reds.count(); i = i + (u32)1) {
+                    Node* r = (Node*)reds.get(i);
+                    if (r.num() != (i64)0) continue;
+                    rb.add(parAssign(parMember(String.withCString("self"), Parser.parFieldOf(r.name())), parIdent(r.name())));
+                }
+                m.add(rb);
+                cls.add(m);
+            }
+        }
         // copyChunk(): a fresh chunk with the same captures, reductions at their start.
         {
             Node* m = mkNamed((u16)nkMethodDecl, String.withCString("copyChunk"));
@@ -16969,6 +17226,17 @@ class Parser
                 for (u32 k = (u32)0; k < hn.count(); k = k + (u32)1)
                     b.add(parAssign(parMember(String.withCString("__par_t"), (String*)hn.get(k)),
                                     parMember(String.withCString("self"), (String*)hn.get(k))));
+            }
+            // The fixed order's parts and range, shared by every piece (#2118).
+            for (u32 i = (u32)0; i < treeRed.count(); i = i + (u32)1) {
+                String* tp = String.withFormat("__par_tp_%s", ((Node*)treeRed.get(i)).name().cString());
+                b.add(parAssign(parMember(String.withCString("__par_t"), tp), parMember(String.withCString("self"), tp)));
+            }
+            if (treeRed.count() > (u32)0) {
+                b.add(parAssign(parMember(String.withCString("__par_t"), String.withCString("__par_tbase")),
+                                parMember(String.withCString("self"), String.withCString("__par_tbase"))));
+                b.add(parAssign(parMember(String.withCString("__par_t"), String.withCString("__par_tend")),
+                                parMember(String.withCString("self"), String.withCString("__par_tend"))));
             }
             for (u32 i = (u32)0; i < reds.count(); i = i + (u32)1) {
                 Node* r = (Node*)reds.get(i);
@@ -17529,6 +17797,11 @@ class Parser
                 b.add(parFold(r.op(), parFieldRef(r.name()), parFieldRef(r.name()),
                               parMember(String.withCString("__par_o"), Parser.parFieldOf(r.name()))));
             }
+            // The fixed order holds only when every piece took it (#2118).
+            if (treeRed.count() > (u32)0)
+                b.add(parAssign(parMember(String.withCString("self"), String.withCString("__par_treed")),
+                                parBin("&&", parMember(String.withCString("self"), String.withCString("__par_treed")),
+                                       parMember(String.withCString("__par_o"), String.withCString("__par_treed")))));
             m.add(b);
             cls.add(m);
         }
@@ -17621,6 +17894,48 @@ class Parser
         }
         Node* hi = cond.kid((u32)1);
         if (Parser._same(cond.op(), "<=")) hi = parBin("+", parCast(String.withCString("i64"), hi), parInt((i64)1));
+        // The fixed order's parts (#2118): the range read once into locals, a
+        // slot per 256-item chunk for each float reduction. As the reference.
+        Node* runLo = parCast(String.withCString("i64"), iv.kid((u32)0));
+        Node* runHi = parCast(String.withCString("i64"), hi);
+        String* tlo = String.withFormat("$partlo%u", counter);
+        String* thi = String.withFormat("$parthi%u", counter);
+        String* tn = String.withFormat("$partn%u", counter);
+        if (treeRed.count() > (u32)0) {
+            Node* dlo = mkNamed((u16)nkVariableDecl, tlo);
+            dlo.setOp(String.withCString("i64"));
+            dlo.add(runLo);
+            site.add(dlo);
+            Node* dhi = mkNamed((u16)nkVariableDecl, thi);
+            dhi.setOp(String.withCString("i64"));
+            dhi.add(runHi);
+            site.add(dhi);
+            Node* chunks = parBin("/", parBin("+", parBin("-", parIdent(thi), parIdent(tlo)), parInt((i64)255)), parInt((i64)256));
+            Node* dn = mkNamed((u16)nkVariableDecl, tn);
+            dn.setOp(String.withCString("i64"));
+            dn.add(parTernary(parBin(">", parIdent(thi), parIdent(tlo)), chunks, parCast(String.withCString("i64"), parInt((i64)0))));
+            site.add(dn);
+            for (u32 i = (u32)0; i < treeRed.count(); i = i + (u32)1) {
+                Node* r = (Node*)treeRed.get(i);
+                String* rt = (String*)redTypes.get((Hashable*)r.name());
+                String* tp = String.withFormat("$partp%u_%s", counter, r.name().cString());
+                Node* nw = mkNamed((u16)nkNew, rt);
+                nw.add(parTernary(parBin(">", parIdent(tn), parCast(String.withCString("i64"), parInt((i64)0))), parIdent(tn),
+                                  parCast(String.withCString("i64"), parInt((i64)1))));
+                Node* dp = mkNamed((u16)nkVariableDecl, tp);
+                String* pt = String.withString(rt);
+                pt.appendByte((u8)'*');
+                dp.setOp(pt);
+                dp.add(nw);
+                site.add(dp);
+                site.add(parAssign(parMember(pv, String.withFormat("__par_tp_%s", r.name().cString())),
+                                   parCast(String.withCString("u64"), parCast(String.withCString("pointer"), parIdent(tp)))));
+            }
+            site.add(parAssign(parMember(pv, String.withCString("__par_tbase")), parIdent(tlo)));
+            site.add(parAssign(parMember(pv, String.withCString("__par_tend")), parIdent(thi)));
+            runLo = parIdent(tlo);
+            runHi = parIdent(thi);
+        }
         // A link of a chain (#862): the run is told the next statement is a
         // block, so it need not wait for this one or set its arrays aside.
         if (frame.get((Hashable*)String.withCString("chain")) != (Object*)0) {
@@ -17633,8 +17948,8 @@ class Parser
             Node* call = mkNamed((u16)nkMethodCall, String.withCString("run"));
             call.add(parIdent(String.withCString("Par")));
             call.add(parIdent(pv));
-            call.add(parCast(String.withCString("i64"), iv.kid((u32)0)));
-            call.add(parCast(String.withCString("i64"), hi));
+            call.add(runLo);
+            call.add(runHi);
             call.setNum((i64)3);
             site.add(parStmt(call));
         } else {
@@ -17648,14 +17963,15 @@ class Parser
             phi.append(String.withU32(counter));
             Node* dlo = mkNamed((u16)nkVariableDecl, plo);
             dlo.setOp(String.withCString("i64"));
-            dlo.add(parCast(String.withCString("i64"), iv.kid((u32)0)));
+            dlo.add(runLo);
             site.add(dlo);
             Node* dhi = mkNamed((u16)nkVariableDecl, phi);
             dhi.setOp(String.withCString("i64"));
-            dhi.add(parCast(String.withCString("i64"), hi));
+            dhi.add(runHi);
             site.add(dhi);
-            // Through a ParChunk*, as Par.run calls it.
-            Node* one = mkNamed((u16)nkMethodCall, String.withCString("run"));
+            // Through a ParChunk*, as Par.run calls it (cpuRun: the fixed order
+            // when the block has one, #2118).
+            Node* one = mkNamed((u16)nkMethodCall, String.withCString(treeRed.count() > (u32)0 ? "cpuRun" : "run"));
             one.add(parCast(String.withCString("ParChunk*"), parIdent(pv)));
             one.setNum((i64)0);
             Node* serial = mk((u16)nkBlock);
@@ -17680,6 +17996,34 @@ class Parser
         for (u32 i = (u32)0; i < reds.count(); i = i + (u32)1) {
             Node* r = (Node*)reds.get(i);
             if (r.num() != (i64)0) continue;
+            bool isTree = false;
+            for (u32 k = (u32)0; k < treeRed.count(); k = k + (u32)1)
+                if ((Node*)treeRed.get(k) == r)
+                    isTree = true;
+            if (isTree) {
+                // The chunks by the fixed tree when every piece took it, else
+                // the running value as before (a GPU's or a tile's run).
+                String* rt = (String*)redTypes.get((Hashable*)r.name());
+                String* tp = String.withFormat("$partp%u_%s", counter, r.name().cString());
+                Node* tree = mkNamed((u16)nkMethodCall, Parser.parTreeFn("tree", r, rt));
+                tree.add(parIdent(String.withCString("Par")));
+                tree.add(parIdent(tp));
+                tree.add(parCast(String.withCString("u64"), parIdent(tn)));
+                tree.setNum((i64)2);
+                Node* pick = mk((u16)nkIf);
+                pick.add(parMember(pv, String.withCString("__par_treed")));
+                Node* yes = mk((u16)nkBlock);
+                yes.add(parFold(r.op(), parIdent(r.name()), parIdent(r.name()), tree));
+                Node* no = mk((u16)nkBlock);
+                no.add(parFold(r.op(), parIdent(r.name()), parIdent(r.name()), parMember(pv, Parser.parFieldOf(r.name()))));
+                pick.add(yes);
+                pick.add(no);
+                site.add(pick);
+                Node* del = mk((u16)nkDelete);
+                del.add(parIdent(tp));
+                site.add(del);
+                continue;
+            }
             if (parIdem(r.op())) site.add(parAssign(parIdent(r.name()), parMember(pv, Parser.parFieldOf(r.name()))));
             else site.add(parFold(r.op(), parIdent(r.name()), parIdent(r.name()), parMember(pv, Parser.parFieldOf(r.name()))));
         }

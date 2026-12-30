@@ -689,6 +689,28 @@ results that pass through them can differ from the CPU's there. Choose
 accuracy for a block that depends on NaN or infinity, or on exact float
 results.
 
+#### The order a reduction adds in, under accuracy
+
+Under `:goal(accuracy)` a `float` or `double` `:reduce(+ …)` or
+`:reduce(* …)` combines its values in one fixed order, which depends on the
+number of items alone:
+
+1. Each item's own updates, in the order the body makes them, starting from
+   the operation's identity (`-0.0` for `+`, which leaves every value as it
+   is; `1.0` for `*`).
+2. Items `0` to `255` of the range, `256` to `511`, and so on, each group
+   combined by a fixed tree: for `s` = 128, 64, … 1, element `i` becomes
+   element `i` op element `i + s`. A group cut short by the end of the range
+   is filled out with the identity.
+3. The groups' values combined by the same tree, 256 at a time, level after
+   level, until one is left.
+4. The variable's starting value, op that one.
+
+The CPU's threads use this order whatever their number (`XC_PAR_THREADS`)
+and however the range is split among them, so a block gives the same bits
+on 1 thread or 16. A run on a GPU, or across devices as tiles, still
+combines in its own order. Under `:goal(speed)` the order is not fixed.
+
 Even under accuracy, a NaN's payload bits are not kept from one device to
 another. A NaN stays a NaN and every other value is exact, but an operation
 on a NaN returns the device's own NaN (a GPU's is not the CPU's). Code that

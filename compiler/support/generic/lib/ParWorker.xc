@@ -245,11 +245,11 @@ class ParCpuJob : Object
                 if (i >= end)
                     break;
                 ParChunk* c = (ParChunk*)_parts.get((u32)i);
-                c.lo = Par.cut(_lo, _n, (i64)i, (i64)_pieces, _pair);
-                c.hi = Par.cut(_lo, _n, (i64)(i + (i32)1), (i64)_pieces, _pair);
+                c.lo = Par.cutFor(c, _lo, _n, (i64)i, (i64)_pieces, _pair);
+                c.hi = Par.cutFor(c, _lo, _n, (i64)(i + (i32)1), (i64)_pieces, _pair);
                 if (tc != (ParTrapCtx*)0)
                     tc.lo = c.lo;
-                c.run();
+                c.cpuRun();
                 }
             }
         }
@@ -328,7 +328,7 @@ class ParCpuLane : Object
                 {
                 _chunk.lo = _lo;
                 _chunk.hi = _hi;
-                _chunk.run();
+                _chunk.cpuRun();
                 }
             _done.store((i32)1);
             }
@@ -537,8 +537,8 @@ class ParCpuLanes
         lw.k = k;
         ParTrapCtx* tc = ParTrap.enter(job._trap, true, (Atomic*)0, (Object*)lw);
         proto.lo = lo;
-        proto.hi = Par.cut(lo, n, (i64)1, pieces, job._pair);
-        proto.run();
+        proto.hi = Par.cutFor(proto, lo, n, (i64)1, pieces, job._pair);
+        proto.cpuRun();
         job.work((i32)0, tc);
         ParTrap.leave(tc);
         for (i32 j = (i32)1; j < k; j = j + (i32)1)

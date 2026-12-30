@@ -2353,6 +2353,185 @@ static BOOL XTParMayBeMatMul(XTBlockNode* body)
         [methods addObject:[[XTMethodDeclNode alloc] initWithName:@"run" returnTypes:@[ [XTType voidType] ]
                                                        parameters:@[] isStatic:NO isVarArgs:NO body:rb location:loc]];
         }
+    // ── A float reduction's fixed order under :goal(accuracy) (#2118) ──
+    // A + or * over f32 or f64 in a one-dimensional block whose goal is
+    // accuracy: runTree() computes the items as 256-item chunks, aligned to
+    // the range's start. Each item's own updates make its value (from the
+    // operation's identity); a chunk's values are combined by the fixed tree
+    // (Par.chunkTree...) into its slot of the parts array the site gave; the
+    // site combines the chunks by the same tree when every piece took it
+    // (__par_treed). The running value is kept too, so a piece cut elsewhere
+    // (a tile's) runs run() and the site folds the running values as before.
+    XTType* f32T = [self.typeTable typeForName:@"f32"];
+    XTType* f64T = [self.typeTable typeForName:@"f64"];
+    NSMutableArray<NSArray<NSString*>*>* treeRed = [NSMutableArray array];
+    if (!frame[@"fast"] && !frame[@"grid"] && gridDecls.count == 0)
+        for (NSArray<NSString*>* r in reductions)
+            if (r.count == 2 && ([r[0] isEqualToString:@"+"] || [r[0] isEqualToString:@"*"]) &&
+                (redTypes[r[1]] == f32T || redTypes[r[1]] == f64T))
+                [treeRed addObject:r];
+    NSString* (^treeFn)(NSString*, NSArray<NSString*>*) = ^NSString*(NSString* level, NSArray<NSString*>* r) {
+        return [NSString stringWithFormat:@"%@%@%@", level, [r[0] isEqualToString:@"+"] ? @"Add" : @"Mul",
+                                          redTypes[r[1]] == f32T ? @"F32" : @"F64"];
+    };
+    XTType* boolT = [self.typeTable typeForName:@"bool"];
+    if (treeRed.count)
+        {
+        // The parts' address as an integer: a pointer field would be one of
+        // the block's arrays to the runtime (its overlap guard, the GPU's
+        // buffers), which the parts are not.
+        for (NSArray<NSString*>* r in treeRed)
+            [ivars addObject:[[XTVariableDeclNode alloc] initWithName:[@"__par_tp_" stringByAppendingString:r[1]]
+                                                                type:[self.typeTable typeForName:@"u64"]
+                                                         initialiser:nil
+                                                            location:loc]];
+        [ivars addObject:[[XTVariableDeclNode alloc] initWithName:@"__par_tbase" type:i64T initialiser:nil location:loc]];
+        [ivars addObject:[[XTVariableDeclNode alloc] initWithName:@"__par_tend" type:i64T initialiser:nil location:loc]];
+        [ivars addObject:[[XTVariableDeclNode alloc] initWithName:@"__par_treed" type:boolT initialiser:nil location:loc]];
+        XTASTNode* (^lit)(int64_t) = ^XTASTNode*(int64_t v) {
+          return [[XTLiteralIntNode alloc] initWithValue:v location:loc];
+        };
+        XTASTNode* (^bin)(XTBinaryOp, XTASTNode*, XTASTNode*) = ^XTASTNode*(XTBinaryOp op, XTASTNode* l, XTASTNode* r) {
+          return [[XTBinaryExprNode alloc] initWithOp:op left:l right:r location:loc];
+        };
+        // treeOrder(): this block has one.
+        [methods addObject:[[XTMethodDeclNode alloc]
+                               initWithName:@"treeOrder" returnTypes:@[ boolT ] parameters:@[] isStatic:NO isVarArgs:NO
+                                       body:[[XTBlockNode alloc] initWithStatements:@[ [[XTReturnNode alloc]
+                                                                                        initWithValues:@[ [[XTLiteralBoolNode alloc] initWithBool:YES location:loc] ]
+                                                                                              location:loc] ]
+                                                                           location:loc]
+                                   location:loc]];
+        // runTree()
+        NSMutableArray<XTASTNode*>* st = [NSMutableArray array];
+        // A piece not on chunk boundaries (a tile's) runs as run() does.
+        XTASTNode* rel = bin(XTBinaryOpSub, rangeRef(@"lo"), member(@"self", @"__par_tbase"));
+        XTASTNode* relHi = bin(XTBinaryOpSub, rangeRef(@"hi"), member(@"self", @"__par_tbase"));
+        XTASTNode* offLo = bin(XTBinaryOpNeq, bin(XTBinaryOpMod, rel, lit(256)), lit(0));
+        XTASTNode* offHi = bin(XTBinaryOpLogAnd, bin(XTBinaryOpNeq, rangeRef(@"hi"), member(@"self", @"__par_tend")),
+                               bin(XTBinaryOpNeq, bin(XTBinaryOpMod, relHi, lit(256)), lit(0)));
+        // Through a ParChunk*, as Par.run calls it: called on this class,
+        // run() would count as a method called on the heap and retain self,
+        // which no GPU kernel may.
+        XTASTNode* plain = [[XTMethodCallExprNode alloc] initWithReceiver:cast(chunkPtr, ident(@"self")) methodName:@"run" arguments:@[]
+                                                                 location:loc];
+        [st addObject:[[XTIfNode alloc] initWithCondition:bin(XTBinaryOpLogOr, offLo, offHi)
+                                                thenBlock:[[XTBlockNode alloc] initWithStatements:@[ stmt(plain),
+                                                                                                     [[XTReturnNode alloc] initWithValues:@[] location:loc] ]
+                                                                                         location:loc]
+                                                elseBlock:nil
+                                                 location:loc]];
+        [st addObject:assign(member(@"self", @"__par_treed"), [[XTLiteralBoolNode alloc] initWithBool:YES location:loc])];
+        // The captures and reductions as run() reads them: locals.
+        for (NSString* cn in caps)
+            {
+            XTType* t = frameTypes[cn];
+            if ([t isKindOfClass:[XTArrayType class]])
+                t = [XTPointerType pointerToType:((XTArrayType*)t).elementType];
+            if ((t.kind != XTTypeKindPointer && !t.isInteger && !t.isFloating && t.kind != XTTypeKindBool) ||
+                t.kind == XTTypeKindEnum)
+                continue;
+            [st addObject:[[XTVariableDeclNode alloc] initWithName:cn type:t initialiser:member(@"self", fieldOf(cn)) location:loc]];
+            }
+        for (NSArray<NSString*>* r in reductions)
+            [st addObject:[[XTVariableDeclNode alloc] initWithName:r[1] type:redIvarType(r)
+                                                       initialiser:member(@"self", fieldOf(r[1])) location:loc]];
+        for (NSArray<NSString*>* r in treeRed)
+            {
+            XTType* rt = redTypes[r[1]];
+            [st addObject:[[XTVariableDeclNode alloc] initWithName:[@"__par_lv_" stringByAppendingString:r[1]]
+                                                             type:[XTArrayType arrayOfType:rt count:256]
+                                                      initialiser:nil
+                                                         location:loc]];
+            XTASTNode* idv = [r[0] isEqualToString:@"+"]
+                ? [[XTMethodCallExprNode alloc] initWithReceiver:ident(@"Par")
+                                                      methodName:rt == f32T ? @"negZeroF32" : @"negZeroF64"
+                                                       arguments:@[] location:loc]
+                : cast(rt, lit(1));
+            [st addObject:[[XTVariableDeclNode alloc] initWithName:[@"__par_id_" stringByAppendingString:r[1]] type:rt
+                                                       initialiser:idv location:loc]];
+            // The running value, for a run whose pieces did not all take the
+            // tree: the chunks' values folded in order (any order serves it).
+            [st addObject:[[XTVariableDeclNode alloc] initWithName:[@"__par_run_" stringByAppendingString:r[1]] type:rt
+                                                       initialiser:ident(r[1]) location:loc]];
+            }
+        [st addObject:[[XTVariableDeclNode alloc] initWithName:@"__par_s" type:i64T initialiser:cast(i64T, rangeRef(@"lo")) location:loc]];
+        [st addObject:[[XTVariableDeclNode alloc] initWithName:@"__par_e" type:i64T initialiser:nil location:loc]];
+        // One chunk: its items, each in a pass of its own (a `continue` in
+        // the body ends the item), then the tree into its slot.
+        NSMutableArray<XTASTNode*>* chunk = [NSMutableArray array];
+        XTASTNode* end256 = bin(XTBinaryOpAdd, ident(@"__par_s"), lit(256));
+        [chunk addObject:assign(ident(@"__par_e"),
+                                [[XTTernaryExprNode alloc] initWithCondition:bin(XTBinaryOpLt, end256, cast(i64T, rangeRef(@"hi")))
+                                                                    thenExpr:bin(XTBinaryOpAdd, ident(@"__par_s"), lit(256))
+                                                                    elseExpr:cast(i64T, rangeRef(@"hi"))
+                                                                    location:loc])];
+        NSMutableArray<XTASTNode*>* item = [NSMutableArray array];
+        for (NSArray<NSString*>* r in treeRed)
+            [item addObject:assign(ident(r[1]), ident([@"__par_id_" stringByAppendingString:r[1]]))];
+        XTVariableDeclNode* once = [[XTVariableDeclNode alloc] initWithName:@"__par_once" type:[self.typeTable typeForName:@"u8"]
+                                                                initialiser:cast([self.typeTable typeForName:@"u8"], lit(0)) location:loc];
+        XTASTNode* onceInc = [[XTPostfixExprNode alloc] initWithOp:XTPostfixOpInc operand:ident(@"__par_once") location:loc];
+        XTForCStyleNode* pass = [[XTForCStyleNode alloc] initWithLoopInit:once
+                                                                condition:bin(XTBinaryOpLt, ident(@"__par_once"), cast([self.typeTable typeForName:@"u8"], lit(1)))
+                                                                increment:onceInc
+                                                                     body:XTASTDeepCopy(loop.body)
+                                                                 location:loc];
+        pass.goal = 2;
+        [item addObject:pass];
+        for (NSArray<NSString*>* r in treeRed)
+            {
+            XTASTNode* slot = [[XTSubscriptExprNode alloc] initWithBase:ident([@"__par_lv_" stringByAppendingString:r[1]])
+                                                                  index:bin(XTBinaryOpSub, cast(i64T, ident(iv.varName)), ident(@"__par_s"))
+                                                               location:loc];
+            [item addObject:assign(slot, ident(r[1]))];
+            }
+        XTVariableDeclNode* ii = [[XTVariableDeclNode alloc] initWithName:iv.varName type:ivT
+                                                              initialiser:cast(ivT, ident(@"__par_s")) location:loc];
+        XTForCStyleNode* items = [[XTForCStyleNode alloc]
+            initWithLoopInit:ii
+                   condition:bin(XTBinaryOpLt, ident(iv.varName), cast(ivT, ident(@"__par_e")))
+                   increment:[[XTPostfixExprNode alloc] initWithOp:XTPostfixOpInc operand:ident(iv.varName) location:loc]
+                        body:[[XTBlockNode alloc] initWithStatements:item location:loc]
+                    location:loc];
+        items.goal = 2;
+        [chunk addObject:items];
+        for (NSArray<NSString*>* r in treeRed)
+            {
+            XTASTNode* parts = cast([XTPointerType pointerToType:redTypes[r[1]]],
+                                    cast([self.typeTable typeForName:@"pointer"], member(@"self", [@"__par_tp_" stringByAppendingString:r[1]])));
+            XTASTNode* at = [[XTSubscriptExprNode alloc] initWithBase:parts
+                                                                index:bin(XTBinaryOpDiv, bin(XTBinaryOpSub, ident(@"__par_s"), member(@"self", @"__par_tbase")), lit(256))
+                                                             location:loc];
+            XTASTNode* lv0 = [[XTUnaryExprNode alloc] initWithOp:XTUnaryOpAddrOf
+                                                         operand:[[XTSubscriptExprNode alloc] initWithBase:ident([@"__par_lv_" stringByAppendingString:r[1]])
+                                                                                                      index:lit(0) location:loc]
+                                                        location:loc];
+            XTASTNode* tree = [[XTMethodCallExprNode alloc] initWithReceiver:ident(@"Par") methodName:treeFn(@"chunkTree", r)
+                                                                  arguments:@[ lv0, cast([self.typeTable typeForName:@"u32"],
+                                                                                         bin(XTBinaryOpSub, ident(@"__par_e"), ident(@"__par_s"))) ]
+                                                                   location:loc];
+            [chunk addObject:assign(at, tree)];
+            XTASTNode* again = [[XTSubscriptExprNode alloc] initWithBase:XTASTDeepCopy(parts)
+                                                                   index:bin(XTBinaryOpDiv, bin(XTBinaryOpSub, ident(@"__par_s"), member(@"self", @"__par_tbase")), lit(256))
+                                                                location:loc];
+            [chunk addObject:fold(r[0], ident([@"__par_run_" stringByAppendingString:r[1]]),
+                                  ident([@"__par_run_" stringByAppendingString:r[1]]), again)];
+            }
+        [chunk addObject:assign(ident(@"__par_s"), ident(@"__par_e"))];
+        [st addObject:[[XTWhileNode alloc] initWithCondition:bin(XTBinaryOpLt, ident(@"__par_s"), cast(i64T, rangeRef(@"hi")))
+                                                        body:[[XTBlockNode alloc] initWithStatements:chunk location:loc]
+                                                    location:loc]];
+        for (NSArray<NSString*>* r in treeRed)
+            [st addObject:assign(ident(r[1]), ident([@"__par_run_" stringByAppendingString:r[1]]))];
+        for (NSArray<NSString*>* r in reductions)
+            if (r.count <= 2)
+                [st addObject:assign(member(@"self", fieldOf(r[1])), ident(r[1]))];
+        [methods addObject:[[XTMethodDeclNode alloc] initWithName:@"runTree" returnTypes:@[ [XTType voidType] ]
+                                                       parameters:@[] isStatic:NO isVarArgs:NO
+                                                             body:[[XTBlockNode alloc] initWithStatements:st location:loc]
+                                                         location:loc]];
+        }
     // copyChunk(): a fresh chunk with the same captures, reductions at their start.
         {
         NSMutableArray<XTASTNode*>* st = [NSMutableArray array];
@@ -2368,6 +2547,15 @@ static BOOL XTParMayBeMatMul(XTBlockNode* body)
         for (NSString* cn in tensorCaps)
             for (NSString* h in tensorHidden(cn))
                 [st addObject:assign(member(@"__par_t", h), member(@"self", h))];
+        // The fixed order's parts and range, shared by every piece (#2118).
+        for (NSArray<NSString*>* r in treeRed)
+            [st addObject:assign(member(@"__par_t", [@"__par_tp_" stringByAppendingString:r[1]]),
+                                 member(@"self", [@"__par_tp_" stringByAppendingString:r[1]]))];
+        if (treeRed.count)
+            {
+            [st addObject:assign(member(@"__par_t", @"__par_tbase"), member(@"self", @"__par_tbase"))];
+            [st addObject:assign(member(@"__par_t", @"__par_tend"), member(@"self", @"__par_tend"))];
+            }
         for (NSArray<NSString*>* r in reductions)
             {
             // An array reduction: a private copy of the array, every element
@@ -2907,6 +3095,11 @@ static BOOL XTParMayBeMatMul(XTBlockNode* body)
                 }
             [st addObject:fold(r[0], fieldRef(r[1]), fieldRef(r[1]), member(@"__par_o", fieldOf(r[1])))];
             }
+        // The fixed order holds only when every piece took it (#2118).
+        if (treeRed.count)
+            [st addObject:assign(member(@"self", @"__par_treed"),
+                                 [[XTBinaryExprNode alloc] initWithOp:XTBinaryOpLogAnd left:member(@"self", @"__par_treed")
+                                                                right:member(@"__par_o", @"__par_treed") location:loc])];
         XTParamNode* p = [[XTParamNode alloc] initWithType:chunkPtr name:@"__par_other" location:loc];
         [methods addObject:[[XTMethodDeclNode alloc] initWithName:@"merge" returnTypes:@[ [XTType voidType] ]
                                                        parameters:@[ p ] isStatic:NO isVarArgs:NO
@@ -3049,6 +3242,53 @@ static BOOL XTParMayBeMatMul(XTBlockNode* body)
     if (cond.op == XTBinaryOpLe)
         hi = [[XTBinaryExprNode alloc] initWithOp:XTBinaryOpAdd left:cast(i64T, hi)
                                             right:[[XTLiteralIntNode alloc] initWithValue:1 location:loc] location:loc];
+    // The fixed order's parts (#2118): the range read once into locals, a
+    // slot per 256-item chunk for each float reduction, handed to the block.
+    XTASTNode* runLo = cast(i64T, iv.initialiser);
+    XTASTNode* runHi = cast(i64T, hi);
+    NSString* tlo = [NSString stringWithFormat:@"$partlo%lu", (unsigned long)counter];
+    NSString* thi = [NSString stringWithFormat:@"$parthi%lu", (unsigned long)counter];
+    NSString* tn = [NSString stringWithFormat:@"$partn%lu", (unsigned long)counter];
+    NSString* (^tpOf)(NSArray<NSString*>*) = ^NSString*(NSArray<NSString*>* r) {
+        return [NSString stringWithFormat:@"$partp%lu_%@", (unsigned long)counter, r[1]];
+    };
+    if (treeRed.count)
+        {
+        XTASTNode* one = [[XTLiteralIntNode alloc] initWithValue:1 location:loc];
+        [site addObject:[[XTVariableDeclNode alloc] initWithName:tlo type:i64T initialiser:runLo location:loc]];
+        [site addObject:[[XTVariableDeclNode alloc] initWithName:thi type:i64T initialiser:runHi location:loc]];
+        XTASTNode* span = [[XTBinaryExprNode alloc] initWithOp:XTBinaryOpSub left:ident(thi) right:ident(tlo) location:loc];
+        XTASTNode* chunks = [[XTBinaryExprNode alloc]
+            initWithOp:XTBinaryOpDiv
+                  left:[[XTBinaryExprNode alloc] initWithOp:XTBinaryOpAdd left:span
+                                                      right:[[XTLiteralIntNode alloc] initWithValue:255 location:loc] location:loc]
+                 right:[[XTLiteralIntNode alloc] initWithValue:256 location:loc]
+              location:loc];
+        XTASTNode* has = [[XTBinaryExprNode alloc] initWithOp:XTBinaryOpGt left:ident(thi) right:ident(tlo) location:loc];
+        [site addObject:[[XTVariableDeclNode alloc] initWithName:tn type:i64T
+                                                     initialiser:[[XTTernaryExprNode alloc] initWithCondition:has thenExpr:chunks
+                                                                                                     elseExpr:cast(i64T, [[XTLiteralIntNode alloc] initWithValue:0 location:loc])
+                                                                                                     location:loc]
+                                                        location:loc]];
+        for (NSArray<NSString*>* r in treeRed)
+            {
+            XTType* rt = redTypes[r[1]];
+            XTASTNode* count = [[XTTernaryExprNode alloc] initWithCondition:[[XTBinaryExprNode alloc] initWithOp:XTBinaryOpGt left:ident(tn)
+                                                                                                           right:cast(i64T, [[XTLiteralIntNode alloc] initWithValue:0 location:loc])
+                                                                                                        location:loc]
+                                                                   thenExpr:ident(tn)
+                                                                   elseExpr:cast(i64T, one)
+                                                                   location:loc];
+            XTASTNode* mk = [[XTNewExprNode alloc] initWithClassName:rt.displayName arguments:@[] countExpr:count location:loc];
+            [site addObject:[[XTVariableDeclNode alloc] initWithName:tpOf(r) type:[XTPointerType pointerToType:rt] initialiser:mk location:loc]];
+            [site addObject:assign(member(pv, [@"__par_tp_" stringByAppendingString:r[1]]),
+                                   cast([self.typeTable typeForName:@"u64"], cast([self.typeTable typeForName:@"pointer"], ident(tpOf(r)))))];
+            }
+        [site addObject:assign(member(pv, @"__par_tbase"), ident(tlo))];
+        [site addObject:assign(member(pv, @"__par_tend"), ident(thi))];
+        runLo = ident(tlo);
+        runHi = ident(thi);
+        }
     // A link of a chain (#862): the run is told the next statement is a
     // block, so it need not wait for this one or set its arrays aside.
     if (frame[@"chain"])
@@ -3060,7 +3300,7 @@ static BOOL XTParMayBeMatMul(XTBlockNode* body)
         {
         XTASTNode* run = [[XTMethodCallExprNode alloc] initWithReceiver:ident(@"Par")
                                                              methodName:@"run"
-                                                              arguments:@[ ident(pv), cast(i64T, iv.initialiser), cast(i64T, hi) ]
+                                                              arguments:@[ ident(pv), runLo, runHi ]
                                                                location:loc];
         [site addObject:stmt(run)];
         }
@@ -3072,10 +3312,12 @@ static BOOL XTParMayBeMatMul(XTBlockNode* body)
         // (parTensorGuardFor).
         NSString* plo = [NSString stringWithFormat:@"$parlo%lu", (unsigned long)counter];
         NSString* phi = [NSString stringWithFormat:@"$parhi%lu", (unsigned long)counter];
-        [site addObject:[[XTVariableDeclNode alloc] initWithName:plo type:i64T initialiser:cast(i64T, iv.initialiser) location:loc]];
-        [site addObject:[[XTVariableDeclNode alloc] initWithName:phi type:i64T initialiser:cast(i64T, hi) location:loc]];
-        // Through a ParChunk*, as Par.run calls it.
-        XTASTNode* one = [[XTMethodCallExprNode alloc] initWithReceiver:cast(chunkPtr, ident(pv)) methodName:@"run" arguments:@[]
+        [site addObject:[[XTVariableDeclNode alloc] initWithName:plo type:i64T initialiser:runLo location:loc]];
+        [site addObject:[[XTVariableDeclNode alloc] initWithName:phi type:i64T initialiser:runHi location:loc]];
+        // Through a ParChunk*, as Par.run calls it (cpuRun: the fixed order
+        // when the block has one, #2118).
+        XTASTNode* one = [[XTMethodCallExprNode alloc] initWithReceiver:cast(chunkPtr, ident(pv))
+                                                             methodName:treeRed.count ? @"cpuRun" : @"run" arguments:@[]
                                                                location:loc];
         XTBlockNode* serial = [[XTBlockNode alloc] initWithStatements:@[ assign(member(pv, @"lo"), ident(plo)),
                                                                          assign(member(pv, @"hi"), ident(phi)), stmt(one) ]
@@ -3094,6 +3336,20 @@ static BOOL XTParMayBeMatMul(XTBlockNode* body)
         NSString* op = r[0];
         BOOL idem = [op isEqualToString:@"&"] || [op isEqualToString:@"|"] || [op isEqualToString:@"min"]
                     || [op isEqualToString:@"max"];
+        if ([treeRed containsObject:r])
+            {
+            // The chunks by the fixed tree when every piece took it, else
+            // the running value as before (a GPU's or a tile's run).
+            XTASTNode* tree = [[XTMethodCallExprNode alloc] initWithReceiver:ident(@"Par") methodName:treeFn(@"tree", r)
+                                                                  arguments:@[ ident(tpOf(r)), cast([self.typeTable typeForName:@"u64"], ident(tn)) ]
+                                                                   location:loc];
+            XTBlockNode* yes = [[XTBlockNode alloc] initWithStatements:@[ fold(op, ident(r[1]), ident(r[1]), tree) ] location:loc];
+            XTBlockNode* no = [[XTBlockNode alloc] initWithStatements:@[ fold(op, ident(r[1]), ident(r[1]), member(pv, fieldOf(r[1]))) ]
+                                                             location:loc];
+            [site addObject:[[XTIfNode alloc] initWithCondition:member(pv, @"__par_treed") thenBlock:yes elseBlock:no location:loc]];
+            [site addObject:[[XTDeleteNode alloc] initWithOperand:ident(tpOf(r)) location:loc]];
+            continue;
+            }
         [site addObject:idem ? assign(ident(r[1]), member(pv, fieldOf(r[1])))
                              : fold(op, ident(r[1]), ident(r[1]), member(pv, fieldOf(r[1])))];
         }

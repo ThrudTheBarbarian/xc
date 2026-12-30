@@ -27,6 +27,16 @@ Everything since 1.1.
   by inlining, is one call, in a block or in a branch of the one that made
   it. `sqrt`, `sin`, `cos`, `tan`, `atan`, `ln`, `exp`, `pow` and the rest
   of `Math`'s functions of `float` and `double`; not the random numbers.
+- **Under `:goal(accuracy)`, a `par` block's float sums and products no
+  longer depend on the number of CPU threads** (#2118). A `float` or
+  `double` `:reduce(+ …)` or `:reduce(* …)` now combines its values in one
+  fixed order, set by the number of items alone: 256-item groups, each
+  combined by a fixed tree, then the groups by the same tree. Before, each
+  thread summed its own share and the shares were added in turn, so a block
+  gave different bits on 1 thread and on 16. The order is described on the
+  `par` page. Such a reduction takes longer on the CPU: a sum and a product
+  over 10 million doubles took about 1.45 ms, against 0.95 ms. GPU runs, and
+  runs split into tiles across devices, still combine in their own order.
 - **A large program with `par` blocks compiles in minutes, not hours**
   (#1988). Preparing each `par` block looked up every function its code calls
   by scanning all the functions of the program, once per call. A program of

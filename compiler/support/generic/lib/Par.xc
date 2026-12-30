@@ -118,6 +118,30 @@ class ParChunk : Object
     void run(void)
         {
         }
+
+    // A float + or * reduction's fixed order under :goal(accuracy) (#2118):
+    // such a block overrides treeOrder() and runTree(), which computes its
+    // items as 256-item chunks combined by a fixed tree (Par.chunkTree…) and
+    // keeps its running value too. The CPU's paths call cpuRun() and cut the
+    // range on chunk boundaries (Par.cutFor); the block's site folds the
+    // chunks when every piece took the tree, and its running value otherwise
+    // (a GPU's or a tile's run). Methods only: a field here would move the
+    // block's own, which its GPU tag numbers.
+    bool treeOrder(void)
+        {
+        return false;
+        }
+    void runTree(void)
+        {
+        run();
+        }
+    void cpuRun(void)
+        {
+        if (treeOrder())
+            runTree();
+        else
+            run();
+        }
     ParChunk* copyChunk(void)
         {
         return (ParChunk*)0;
@@ -1613,7 +1637,7 @@ class ParTrapRunner : Object
         {
         ParTrapCtx* c = ParTrap.enter(slot, false, done, (Object*)0);
         c.lo = chunk.lo;
-        chunk.run();
+        chunk.cpuRun();
         ParTrap.leave(c);
         done.store((i32)1);
         }
@@ -1837,16 +1861,25 @@ class Par
             return;
         proto.lo = lo;
         proto.hi = hi;
-        proto.run();
+        proto.cpuRun();
         }
 
     static void runInOrder(ParChunk* proto, i64 lo, i64 hi)
         {
+        // A fixed reduction order (#2118): its runTree() takes the items in
+        // order too, over the whole range at once.
+        if (proto.treeOrder())
+            {
+            proto.lo = lo;
+            proto.hi = hi;
+            proto.cpuRun();
+            return;
+            }
         for (i64 k = lo; k < hi; k = k + (i64)1)
             {
             proto.lo = k;
             proto.hi = k + (i64)1;
-            proto.run();
+            proto.cpuRun();
             }
         proto.lo = lo;
         proto.hi = hi;
@@ -2050,7 +2083,7 @@ class Par
                 }
             proto.lo = lo;
             proto.hi = hi;
-            proto.run();
+            proto.cpuRun();
             return;
             }
         Par._runOwned(proto, lo, hi);
@@ -2240,7 +2273,7 @@ class Par
             ParDevice.dispatchBegins(proto);
         proto.lo = lo;
         proto.hi = hi;
-        proto.run();
+        proto.cpuRun();
         if (res)
             ParDevice.dispatchEnds();
         i64 took = timed ? ParDevice.nowUs() - t0 : (i64)0;
@@ -2320,11 +2353,20 @@ class Par
     // item order, as the loop does.
     static void runInOrder(ParChunk* proto, i64 lo, i64 hi)
         {
+        // A fixed reduction order (#2118): its runTree() takes the items in
+        // order too, over the whole range at once.
+        if (proto.treeOrder())
+            {
+            proto.lo = lo;
+            proto.hi = hi;
+            proto.cpuRun();
+            return;
+            }
         for (i64 k = lo; k < hi; k = k + (i64)1)
             {
             proto.lo = k;
             proto.hi = k + (i64)1;
-            proto.run();
+            proto.cpuRun();
             }
         proto.lo = lo;
         proto.hi = hi;
@@ -2412,7 +2454,7 @@ class Par
             {
             proto.lo = lo;
             proto.hi = hi;
-            proto.run();
+            proto.cpuRun();
             ParDevice.ranOnly(proto, h, "serial");
             return;
             }
@@ -2451,7 +2493,7 @@ class Par
             {
             proto.lo = lo;
             proto.hi = hi;
-            proto.run();
+            proto.cpuRun();
             ParDevice.ranOnly(proto, h, "serial");
             return;
             }
@@ -2867,6 +2909,150 @@ class Par
         return (i32)-1;
         }
 
+    // Where chunk j of k starts for this block: cut's, but for a block with
+    // a fixed reduction order (treeOrder) on a multiple of 256 items from lo,
+    // so no 256-item chunk of its tree is split between two pieces.
+    static i64 cutFor(ParChunk* c, i64 lo, i64 n, i64 j, i64 k, i32 pair)
+        {
+        if (!c.treeOrder())
+            return Par.cut(lo, n, j, k, pair);
+        if (j >= k)
+            return lo + n;
+        return lo + ((n * j) / k) / (i64)256 * (i64)256;
+        }
+
+    // ── The fixed reduction order (#2118) ──────────────────────────────────
+    // Chunk: m items' values (m <= 256) in a[0..m), the rest the operation's
+    // identity (-0.0 for +, which leaves every value as it is, -0.0
+    // included; 1.0 for *), combined by the 256-wide stride-halving tree:
+    // for s = 128, 64, ... 1, a[i] = a[i] op a[i + s]. Above the chunks: the
+    // chunk values combined by the same tree, 256 at a time, level after
+    // level, until one is left. A GPU's group of 256 threads uses this tree.
+    static f64 chunkTreeAddF64(f64* a, u32 m)
+        {
+        for (u32 i = m; i < (u32)256; i = i + (u32)1)
+            a[i] = Par.negZeroF64();
+        for (u32 s = (u32)128; s > (u32)0; s = s >> (u32)1)
+            for (u32 i = (u32)0; i < s; i = i + (u32)1)
+                a[i] = a[i] + a[i + s];
+        return a[0];
+        }
+    static f64 chunkTreeMulF64(f64* a, u32 m)
+        {
+        for (u32 i = m; i < (u32)256; i = i + (u32)1)
+            a[i] = 1.0;
+        for (u32 s = (u32)128; s > (u32)0; s = s >> (u32)1)
+            for (u32 i = (u32)0; i < s; i = i + (u32)1)
+                a[i] = a[i] * a[i + s];
+        return a[0];
+        }
+    static f32 chunkTreeAddF32(f32* a, u32 m)
+        {
+        for (u32 i = m; i < (u32)256; i = i + (u32)1)
+            a[i] = Par.negZeroF32();
+        for (u32 s = (u32)128; s > (u32)0; s = s >> (u32)1)
+            for (u32 i = (u32)0; i < s; i = i + (u32)1)
+                a[i] = a[i] + a[i + s];
+        return a[0];
+        }
+    static f32 chunkTreeMulF32(f32* a, u32 m)
+        {
+        for (u32 i = m; i < (u32)256; i = i + (u32)1)
+            a[i] = (f32)1.0;
+        for (u32 s = (u32)128; s > (u32)0; s = s >> (u32)1)
+            for (u32 i = (u32)0; i < s; i = i + (u32)1)
+                a[i] = a[i] * a[i + s];
+        return a[0];
+        }
+    // The levels above the chunks: p[0..n) the chunks' values, overwritten.
+    static f64 treeAddF64(f64* p, u64 n)
+        {
+        f64 t[256];
+        if (n == (u64)0)
+            return Par.negZeroF64();
+        while (n > (u64)1)
+            {
+            u64 g = (n + (u64)255) / (u64)256;
+            for (u64 k = (u64)0; k < g; k = k + (u64)1)
+                {
+                u64 m = n - k * (u64)256 < (u64)256 ? n - k * (u64)256 : (u64)256;
+                for (u64 i = (u64)0; i < m; i = i + (u64)1)
+                    t[i] = p[k * (u64)256 + i];
+                p[k] = Par.chunkTreeAddF64(&t[0], (u32)m);
+                }
+            n = g;
+            }
+        return p[0];
+        }
+    static f64 treeMulF64(f64* p, u64 n)
+        {
+        f64 t[256];
+        if (n == (u64)0)
+            return 1.0;
+        while (n > (u64)1)
+            {
+            u64 g = (n + (u64)255) / (u64)256;
+            for (u64 k = (u64)0; k < g; k = k + (u64)1)
+                {
+                u64 m = n - k * (u64)256 < (u64)256 ? n - k * (u64)256 : (u64)256;
+                for (u64 i = (u64)0; i < m; i = i + (u64)1)
+                    t[i] = p[k * (u64)256 + i];
+                p[k] = Par.chunkTreeMulF64(&t[0], (u32)m);
+                }
+            n = g;
+            }
+        return p[0];
+        }
+    static f32 treeAddF32(f32* p, u64 n)
+        {
+        f32 t[256];
+        if (n == (u64)0)
+            return Par.negZeroF32();
+        while (n > (u64)1)
+            {
+            u64 g = (n + (u64)255) / (u64)256;
+            for (u64 k = (u64)0; k < g; k = k + (u64)1)
+                {
+                u64 m = n - k * (u64)256 < (u64)256 ? n - k * (u64)256 : (u64)256;
+                for (u64 i = (u64)0; i < m; i = i + (u64)1)
+                    t[i] = p[k * (u64)256 + i];
+                p[k] = Par.chunkTreeAddF32(&t[0], (u32)m);
+                }
+            n = g;
+            }
+        return p[0];
+        }
+    static f32 treeMulF32(f32* p, u64 n)
+        {
+        f32 t[256];
+        if (n == (u64)0)
+            return (f32)1.0;
+        while (n > (u64)1)
+            {
+            u64 g = (n + (u64)255) / (u64)256;
+            for (u64 k = (u64)0; k < g; k = k + (u64)1)
+                {
+                u64 m = n - k * (u64)256 < (u64)256 ? n - k * (u64)256 : (u64)256;
+                for (u64 i = (u64)0; i < m; i = i + (u64)1)
+                    t[i] = p[k * (u64)256 + i];
+                p[k] = Par.chunkTreeMulF32(&t[0], (u32)m);
+                }
+            n = g;
+            }
+        return p[0];
+        }
+    // -0.0, from its bits: a literal -0.0 could be folded to +0.0.
+    static f64 negZeroF64(void)
+        {
+        u64 b = (u64)1 << (u64)63;
+        return *(f64*)(pointer)&b;
+        }
+    static f32 negZeroF32(void)
+        {
+        u32 b = (u32)1 << (u32)31;
+        return *(f32*)(pointer)&b;
+        }
+
     // Where chunk j of k starts in [lo, lo + n): an equal cut, moved up one
     // item for a block that needs another parity (pairsOf), so a chunk is
     // one item longer or shorter; pair -1 leaves it.
@@ -2892,7 +3078,7 @@ class Par
             {
             proto.lo = lo;
             proto.hi = hi;
-            proto.run();
+            proto.cpuRun();
             return;
             }
         Par.runCpu(proto, lo, hi);
@@ -2900,7 +3086,7 @@ class Par
 #else
         proto.lo = lo;
         proto.hi = hi;
-        proto.run();
+        proto.cpuRun();
 #endif
         }
 
@@ -2916,7 +3102,7 @@ class Par
         gParRanOne = true;
         proto.lo = lo;
         proto.hi = hi;
-        proto.run();
+        proto.cpuRun();
 #else
         i64 n = hi - lo;
         i32 k = Par.threads();
@@ -2930,7 +3116,7 @@ class Par
             gParRanOne = true;
             proto.lo = lo;
             proto.hi = hi;
-            proto.run();
+            proto.cpuRun();
             return;
             }
         // After the clamp, so a learned one-thread choice or XC_PAR_THREADS=1
@@ -2961,8 +3147,8 @@ class Par
         for (i32 j = (i32)1; j < k; j = j + (i32)1)
             {
             ParChunk* c = proto.copyChunk();
-            c.lo = Par.cut(lo, n, (i64)j, (i64)k, pair);
-            c.hi = Par.cut(lo, n, (i64)(j + (i32)1), (i64)k, pair);
+            c.lo = Par.cutFor(proto, lo, n, (i64)j, (i64)k, pair);
+            c.hi = Par.cutFor(proto, lo, n, (i64)(j + (i32)1), (i64)k, pair);
             chunks.add((Object*)c);
             ParTrapRunner* r = new ParTrapRunner();
             r.chunk = c;
@@ -2975,8 +3161,8 @@ class Par
         // run meets, and is reported at once.
         ParTrapCtx* tc = ParTrap.enter(trap, true, (Atomic*)0, (Object*)0);
         proto.lo = lo;
-        proto.hi = Par.cut(lo, n, (i64)1, (i64)k, pair);
-        proto.run();
+        proto.hi = Par.cutFor(proto, lo, n, (i64)1, (i64)k, pair);
+        proto.cpuRun();
         ParTrap.leave(tc);
         // A chunk that trapped has stopped without ending its thread.
         for (u32 j = (u32)0; j < runners.count(); j = j + (u32)1)
