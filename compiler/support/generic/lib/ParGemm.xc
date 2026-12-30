@@ -414,6 +414,19 @@ class ParGemm : ParChunk
         return "matmul";
         }
 
+    // A product's arrays back on the host before any kernel reads them. An
+    // array a GPU run left on the device (residency, or a run still pending)
+    // comes back on its first touch, through the fault handler; a touch from
+    // inside the SME kernel, in streaming mode, cannot run it (the handler's
+    // own floating-point and NEON code is illegal there), and the process
+    // stopped with SIGILL. Nothing happens for an array that is not kept.
+    static void fetch(pointer a, pointer b, pointer c)
+        {
+        Par.sync(a);
+        Par.sync(b);
+        Par.sync(c);
+        }
+
     // The product C = A * B over M x N x K, as the kernel at `k` computes it,
     // in tiles; false when the nest must run instead. esz: bytes per element
     // in its low byte; above it, driveOn's `how` (the compiler sets vec for
@@ -435,6 +448,7 @@ class ParGemm : ParChunk
         {
         bool held = (how & (u32)1) != (u32)0;
         bool vec = (how & (u32)2) != (u32)0;
+        ParGemm.fetch(a, b, c);
         u32 m = (u32)(mn & (u64)4294967295);
         u32 n = (u32)(mn >> (u64)32);
         if ((u64)m * (u64)n * (u64)kk <= (vec ? (u64)524288 : ParGemm.threshold()))
@@ -736,6 +750,7 @@ class ParGemm : ParChunk
         pointer a = *(pointer*)(obj + d._fa);
         pointer b = *(pointer*)(obj + d._fb);
         pointer c = *(pointer*)(obj + d._fc);
+        ParGemm.fetch(a, b, c);
 #if ARCH_arm64
         // arm64's tile functions for accuracy are the exact loops.
         bool vec = f == _tt0 || f == _tt1;
