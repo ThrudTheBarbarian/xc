@@ -2526,3 +2526,177 @@ class ParGemm (LinearT)
             Par.runCpuShared((ParChunk*)g, (i64)0, g._items);
         }
     }
+
+// ParGemm.linearGemm's tile, with a matrix kernel's signature (the top of
+// this file): C = A * B over m x n x kk, a matrix nest under speed, which the
+// compiler hands to the back end's matrix kernel (each multiply fused into its
+// add on arm64), as TensorPar's tile function for a tensor's product under
+// speed. The loops start from row s, which is 0 (kk is below 2^31): the nest
+// calls the kernel itself, not the tiled driver.
+#if (ARCH_arm64 && !OS_ios && !OS_android) || (ARCH_x86_64 && !OS_windows)
+bool _xt_lin_tile_f32(pointer pa, pointer pb, pointer pc, u64 mn, u32 kk, u32 lda, u32 ldb, u32 ldc)
+{
+    f32* a = (f32*)pa;
+    f32* b = (f32*)pb;
+    f32* c = (f32*)pc;
+    u32 m = (u32)mn;
+    u32 n = (u32)(mn >> 32);
+    u32 s = kk >> 31;
+    for (u32 i = s; i < m; i++) :goal(speed)
+        for (u32 j = 0; j < n; j++)
+        {
+            f32 t = 0.0;
+            for (u32 k = 0; k < kk; k++)
+                t = t + a[i * lda + k] * b[k * ldb + j];
+            c[i * ldc + j] = t;
+        }
+    return true;
+}
+#endif
+
+// ParGemm.linearGemm's widening of a weight: rows k of B (k rows of n f32),
+// B[k * n + j] = w[j * jw + k * kw] (wt 0 f32, 1 bf16, 2 f16), 32 x 32
+// elements at a time so the reads along the weight and the writes along B's
+// rows both stay in the cache, whichever way the weight lies. The work items
+// are B's rows.
+class ParWiden : ParChunk
+    {
+    pointer _dst;
+    pointer _src;
+    u32 _wt;
+    i64 _jw;
+    i64 _kw;
+    i64 _n;
+
+    void run(void)
+        {
+        f32* d = (f32*)_dst;
+        for (i64 jb = (i64)0; jb < _n; jb = jb + (i64)32) : serial
+            {
+            i64 je = jb + (i64)32 < _n ? jb + (i64)32 : _n;
+            for (i64 kb = lo; kb < hi; kb = kb + (i64)32) : serial
+                {
+                i64 ke = kb + (i64)32 < hi ? kb + (i64)32 : hi;
+                for (i64 j = jb; j < je; j = j + (i64)1) : serial
+                    {
+                    if (_wt == (u32)1)
+                        {
+                        bf16* s = (bf16*)_src + j * _jw;
+                        for (i64 k = kb; k < ke; k = k + (i64)1) : serial
+                            d[k * _n + j] = (f32)s[k * _kw];
+                        }
+                    else if (_wt == (u32)2)
+                        {
+                        f16* s = (f16*)_src + j * _jw;
+                        for (i64 k = kb; k < ke; k = k + (i64)1) : serial
+                            d[k * _n + j] = (f32)s[k * _kw];
+                        }
+                    else
+                        {
+                        f32* s = (f32*)_src + j * _jw;
+                        for (i64 k = kb; k < ke; k = k + (i64)1) : serial
+                            d[k * _n + j] = s[k * _kw];
+                        }
+                    }
+                }
+            }
+        }
+
+    ParChunk* copyChunk(void)
+        {
+        ParWiden* g = new ParWiden();
+        g._dst = _dst; g._src = _src; g._wt = _wt; g._jw = _jw; g._kw = _kw; g._n = _n;
+        return (ParChunk*)g;
+        }
+
+    void merge(ParChunk* other)
+        {
+        }
+
+    u8* parName(void)
+        {
+        return "matmul widen";
+        }
+    }
+
+// The products ParGemm.linearGemm has run in this process (a test reads it).
+i64 gParLinGemmRuns;
+
+class ParGemm (LinearGemm)
+    {
+    static i64 gemmRuns(void)
+        {
+        return gParLinGemmRuns;
+        }
+
+    // Inference.linear under speed at 16 rows and more: x f32 [m, k] (rows
+    // contiguous, stride yx) times the weight, element (o, j) at w + o * jw +
+    // j * kw (wt 0 f32, 1 bf16, 2 f16), into out f32 [m, n] (strides yc, jc).
+    // The weight is laid out as B, k rows of n in f32 (widened exactly; an f32
+    // weight that is B already, the transpose of a [k, n] tensor, is used as
+    // it lies), and C = x * B runs in the tiles of a tensor's product under
+    // speed (driveOn, each tile _xt_lin_tile_f32: the matrix kernel). False
+    // where it cannot (no matrix kernel on the target, an index past 31 bits,
+    // no memory, the kernel declining): the caller's own order runs then.
+    static bool linearGemm(u32 wt, pointer x, i64 yx, pointer w, i64 jw, i64 kw,
+                           pointer c, i64 yc, i64 jc, i64 m, i64 n, i64 kk)
+        {
+#if (ARCH_arm64 && !OS_ios && !OS_android) || (ARCH_x86_64 && !OS_windows)
+        pointer k = (pointer)&_xt_lin_tile_f32;
+        i64 lim = (i64)2147483647;
+        if (m <= (i64)0 || n <= (i64)0 || kk <= (i64)0 || wt > (u32)2 || m >= lim || n >= lim || kk >= lim
+            || yx >= lim || (m - (i64)1) * yx + kk >= lim || kk * n >= lim)
+            return false;
+        bool asB = wt == (u32)0 && jw == (i64)1 && kw >= n && (kk - (i64)1) * kw + n < lim;
+        pointer b = asB ? w : ParGemm._alloc((u64)(kk * n) * (u64)4);
+        if (b == (pointer)0)
+            return false;
+        i64 ldb = asB ? kw : n;
+        if (!asB)
+            {
+            ParWiden* g = new ParWiden();
+            g._dst = b;
+            g._src = w;
+            g._wt = wt;
+            g._jw = jw;
+            g._kw = kw;
+            g._n = n;
+            if (kk * n < (i64)65536 || kk < (i64)64)
+                {
+                g.lo = (i64)0;
+                g.hi = kk;
+                g.run();
+                }
+            else
+                Par.runCpuShared((ParChunk*)g, (i64)0, kk);
+            }
+        // C straight into out where its rows are contiguous, else a copy.
+        bool direct = jc == (i64)1 && yc < lim && (m - (i64)1) * yc + n < lim;
+        pointer cp = direct ? c : ParGemm._alloc((u64)(m * n) * (u64)4);
+        bool ok = cp != (pointer)0;
+        if (ok)
+            {
+            i64 ldc = direct ? yc : n;
+            ok = ParGemm.driveOn(k, x, b, cp, (u64)m | ((u64)n << (u64)32), (u32)kk, (u32)yx, (u32)ldb, (u32)ldc,
+                                 (u32)4, (u32)0);
+            if (ok && !direct)
+                {
+                f32* s = (f32*)cp;
+                f32* d = (f32*)c;
+                for (i64 i = (i64)0; i < m; i = i + (i64)1) : serial
+                    for (i64 j = (i64)0; j < n; j = j + (i64)1) : serial
+                        d[i * yc + j * jc] = s[i * n + j];
+                }
+            if (!direct)
+                ParGemm._release(cp);
+            }
+        if (!asB)
+            ParGemm._release(b);
+        if (ok)
+            gParLinGemmRuns = gParLinGemmRuns + (i64)1;
+        return ok;
+#else
+        return false;
+#endif
+        }
+    }

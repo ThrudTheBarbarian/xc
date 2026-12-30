@@ -61,8 +61,8 @@
 // parts are tensor expressions, so they run where those run (the CPU's
 // threads or a GPU) with the same bits; the row reductions (rmsNorm's sums,
 // softmax) and attention run on the CPU's threads, each sum in index order;
-// linear's sums are k-ordered chains, or 64 lanes when asked for speed, as
-// its comment shows.
+// linear's sums are k-ordered chains, or when asked for speed 64 lanes below
+// 16 rows and the matrix kernel's order from 16 rows, as its comment shows.
 // Under `#goal speed` the compiler may reorder and fuse those loops.
 
 #import "Math.xc"
@@ -1073,8 +1073,8 @@ class Inference
     //     for (j = 0; j < k; j++) s = s + x[r, j] * (f32)w[o, j];
     //     out[r, o] = s;
     //
-    // With `speed` true the sum runs in 64 lanes, an order a vector unit runs
-    // at its width:
+    // With `speed` true and fewer than 16 rows the sum runs in 64 lanes, an
+    // order a vector unit runs at its width:
     //
     //     f32 acc[64] = +0.0;
     //     for (j = 0; j < k; j++) acc[j % 64] = acc[j % 64] + x[r, j] * (f32)w[o, j];
@@ -1082,11 +1082,20 @@ class Inference
     //     for (l = 0; l < 64; l++) s = s + acc[l];
     //     out[r, o] = s;
     //
-    // Each multiply and add is rounded on its own in both orders. `out` may
-    // share x's storage (x is then copied first). A w that is the transpose
-    // of a weight W [k, n] with contiguous rows (w.transpose() of a [k, n]
-    // tensor: w's stride along n is 1) is read where it lies, along W's
-    // rows (ParGemm.linearT), with the same sums in the same orders; a w
+    // Each multiply and add is rounded on its own in both orders. With
+    // `speed` true and 16 rows or more, where the CPU has a matrix kernel
+    // (arm64 and x86-64, not on iOS, Android or Windows), the weight is
+    // widened to f32 and the product runs in that kernel's tiles, as a
+    // tensor's product whose goal is speed does (ParGemm.linearGemm): its
+    // order is the kernel's (on arm64 each multiply fused into its add), not
+    // the 64 lanes, and can depend on the number of rows. Elsewhere it is
+    // the 64 lanes at every size. The GPU forms (ParGemm.matVec) take at
+    // most PAR_SKINNY_ROWS rows, so they keep the 64 lanes.
+    //
+    // `out` may share x's storage (x is then copied first). A w that is the
+    // transpose of a weight W [k, n] with contiguous rows (w.transpose() of a
+    // [k, n] tensor: w's stride along n is 1) is read where it lies, along
+    // W's rows (ParGemm.linearT), with the same sums in the same orders; a w
     // whose rows are not contiguous otherwise is copied once.
     static u64 _extent(u64 rows, u64 rs, u64 cols, u64 cs)
         {
@@ -1135,6 +1144,17 @@ class Inference
                         (i64)xs.shape(0), (i64)n, (i64)xs.shape(1), speed ? (u32)1 : (u32)0);
 #endif
         }
+    // The speed order at 16 rows and more: the matrix kernel's tiles, the
+    // weight's element (o, j) at w + o * jw + j * kw. False where there is
+    // no matrix kernel or it does not take the product.
+    static bool _linGemm(u32 wt, tensor<f32, 2> out, tensor<f32, 2> xs, pointer w, u64 jw, u64 kw, u64 n)
+        {
+        if (xs.shape(0) < 16 || n == 0 || xs.shape(1) == 0)
+            return false;
+        return ParGemm.linearGemm(wt, (pointer)xs.data(), (i64)xs.stride(0), w, (i64)jw, (i64)kw,
+                                  (pointer)out.data(), (i64)out.stride(0), (i64)out.stride(1),
+                                  (i64)xs.shape(0), (i64)n, (i64)xs.shape(1));
+        }
     // w [n, k] the transpose of a W [k, n] whose rows are contiguous: its
     // stride along n 1, along k at least n (and not 1, which skinnyW takes).
     static bool _linT(u64 sn, u64 sk, u64 n)
@@ -1150,6 +1170,8 @@ class Inference
     static void linear(tensor<f32, 2> out, tensor<f32, 2> x, tensor<f32, 2> w, bool speed)
         {
         tensor<f32, 2> xs = Inference._linX(out, x, w.shape(0), w.shape(1));
+        if (speed && Inference._linGemm((u32)0, out, xs, (pointer)w.data(), w.stride(0), w.stride(1), w.shape(0)))
+            return;
         if (Inference._linT(w.stride(0), w.stride(1), w.shape(0)))
             {
             Inference._linTRun((u32)0, out, xs, (pointer)w.data(), w.stride(1), w.shape(0), speed);
@@ -1163,6 +1185,8 @@ class Inference
     static void linear(tensor<f32, 2> out, tensor<f32, 2> x, tensor<bf16, 2> w, bool speed)
         {
         tensor<f32, 2> xs = Inference._linX(out, x, w.shape(0), w.shape(1));
+        if (speed && Inference._linGemm((u32)1, out, xs, (pointer)w.data(), w.stride(0), w.stride(1), w.shape(0)))
+            return;
         if (Inference._linT(w.stride(0), w.stride(1), w.shape(0)))
             {
             Inference._linTRun((u32)1, out, xs, (pointer)w.data(), w.stride(1), w.shape(0), speed);
@@ -1176,6 +1200,8 @@ class Inference
     static void linear(tensor<f32, 2> out, tensor<f32, 2> x, tensor<f16, 2> w, bool speed)
         {
         tensor<f32, 2> xs = Inference._linX(out, x, w.shape(0), w.shape(1));
+        if (speed && Inference._linGemm((u32)2, out, xs, (pointer)w.data(), w.stride(0), w.stride(1), w.shape(0)))
+            return;
         if (Inference._linT(w.stride(0), w.stride(1), w.shape(0)))
             {
             Inference._linTRun((u32)2, out, xs, (pointer)w.data(), w.stride(1), w.shape(0), speed);

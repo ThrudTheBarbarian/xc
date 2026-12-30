@@ -418,7 +418,8 @@ The skinny product behind [`Inference.linear`](/compiler/api/inference/), an
 f32 `x` of a few rows times the transpose of an f32, bf16 or f16 weight read
 where it lies, follows the goals too. Under accuracy each element is the
 chain above, k in order from +0.0, the weight widened to f32 exactly. Under
-speed it is summed in 64 lanes, an order a vector unit runs at its width:
+speed, with fewer than 16 rows, it is summed in 64 lanes, an order a vector
+unit runs at its width:
 
 1. lane l is the chain from +0.0 of the products whose k is l modulo 64,
    below the last whole multiple of 64;
@@ -427,6 +428,13 @@ speed it is summed in 64 lanes, an order a vector unit runs at its width:
 3. the result is the 64 lanes added in order from +0.0.
 
 Every multiply and every add is rounded on its own in both orders.
+
+From 16 rows, speed runs it as the product above under speed: the weight is
+widened to f32 and the matrix kernel computes each element, fused on arm64.
+The 64-lane order is promised bit for bit only below 16 rows; from 16 rows
+the result is the matrix kernel's, which can depend on the number of rows.
+Where there is no matrix kernel (iOS, Android, Windows, wasm32) the 64 lanes
+are used at every size.
 
 ### Where it runs
 

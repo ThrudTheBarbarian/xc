@@ -1,0 +1,6 @@
+f32 as stored: 15 rows accuracy 0 differ, speed 0 differ from the lanes; 16 rows accuracy 0 differ, speed 0 outside the bound, matrix path as expected
+f32 transposed: 15 rows accuracy 0 differ, speed 0 differ from the lanes; 16 rows accuracy 0 differ, speed 0 outside the bound, matrix path as expected
+bf16 as stored: 15 rows accuracy 0 differ, speed 0 differ from the lanes; 16 rows accuracy 0 differ, speed 0 outside the bound, matrix path as expected
+bf16 transposed: 15 rows accuracy 0 differ, speed 0 differ from the lanes; 16 rows accuracy 0 differ, speed 0 outside the bound, matrix path as expected
+f16 as stored: 15 rows accuracy 0 differ, speed 0 differ from the lanes; 16 rows accuracy 0 differ, speed 0 outside the bound, matrix path as expected
+f16 transposed: 15 rows accuracy 0 differ, speed 0 differ from the lanes; 16 rows accuracy 0 differ, speed 0 outside the bound, matrix path as expected

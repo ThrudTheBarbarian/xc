@@ -298,9 +298,9 @@ for (u64 j = 0; j < k; j++)
 out[r, o] = s;
 ```
 
-With `speed` true the sum runs in 64 lanes, an order a vector unit runs at
-its width: product j goes into partial sum j % 64, and the partial sums are
-then added in order.
+With `speed` true and fewer than 16 rows the sum runs in 64 lanes, an order
+a vector unit runs at its width: product j goes into partial sum j % 64, and
+the partial sums are then added in order.
 
 ```c
 f32 acc[64];                                  // each +0.0
@@ -312,7 +312,17 @@ for (u64 l = 0; l < 64; l++)
 out[r, o] = s;
 ```
 
-Each multiply and add is rounded on its own in both orders. On an M4 Max, a
+Each multiply and add is rounded on its own in both orders.
+
+From 16 rows, `speed` runs the product as a `tensor` matrix product whose
+goal is speed: the weight is widened to `f32`, and the CPU's matrix kernel
+computes the sums in its own order (on arm64 each multiply is fused into its
+add). The 64-lane result is promised only below 16 rows; from 16 rows the
+result is the matrix kernel's, which can depend on the number of rows. On a
+target without a matrix kernel (iOS, Android, Windows, wasm32) the 64 lanes
+are used at every size. The default order does not change.
+
+On an M4 Max, a
 bf16 weight of 17408 × 5120 times one row takes about 1.5 ms by default and
 about 1 ms with `speed`. [Qwen35](/compiler/api/qwen35/) uses `speed`.
 
@@ -320,7 +330,9 @@ The product is a [par block](/compiler/language/par/), so the CPU's threads
 or a GPU run it as par decides, on every target with a GPU runtime. In a
 browser (wasm32) the CPU's share runs on the calling thread, and WebGPU runs
 both orders as the skinny kernel, an `f16` or `bf16` weight widened as the
-kernel reads it, with the CPU's bits.
+kernel reads it, with the CPU's bits. A GPU takes products of up to 8 rows
+of a weight with contiguous rows, which keep the orders above; larger
+products and transposed weights run on the CPU.
 
 ### l2Norm
 ```c
