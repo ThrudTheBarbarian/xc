@@ -22,6 +22,11 @@ Everything since 1.1.
 
 ### Changed
 
+- **A `Math` function called twice with the same arguments is computed
+  once** (#2117), when optimising: `Math.exp(-x)` written twice, or repeated
+  by inlining, is one call, in a block or in a branch of the one that made
+  it. `sqrt`, `sin`, `cos`, `tan`, `atan`, `ln`, `exp`, `pow` and the rest
+  of `Math`'s functions of `float` and `double`; not the random numbers.
 - **A large program with `par` blocks compiles in minutes, not hours**
   (#1988). Preparing each `par` block looked up every function its code calls
   by scanning all the functions of the program, once per call. A program of

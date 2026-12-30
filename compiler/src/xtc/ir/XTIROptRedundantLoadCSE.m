@@ -7,6 +7,7 @@
 #import "XTIROpcode.h"
 #import "XTIRValue.h"
 #import "XTIRType.h"
+#import "XTIRSymbol.h"
 
 // ── Pure, deterministic, memory-free ops safe to value-number ──────────
 // (Anything with a memoryResult is excluded by the caller, which also
@@ -67,6 +68,29 @@ static BOOL isPureCSEable(XTIROpcode op)
 
 // Bank-state ops change which physical page a pointer addresses, so they
 // invalidate cached loads even though they don't "touch memory".
+// ── The Math library's pure functions (#2117) ──────────────────────────
+// `Math.exp(x)` and the others call these, the same names on every target:
+// each one's result depends on its arguments alone, and it writes no memory
+// a program can read (xc's Math has no errno). A call of one is
+// value-numbered on its name, result type and arguments, not its memory
+// token. As the port's cseIsPureLibCall.
+static BOOL isPureLibCall(NSString* name)
+    {
+    static NSSet<NSString*>* pure;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+      NSMutableSet* m = [NSMutableSet set];
+      for (NSString* f in @[ @"sqrt", @"sin", @"cos", @"tan", @"atan", @"ln", @"exp", @"pow", @"asin", @"acos", @"sinh", @"cosh",
+                             @"tanh", @"log10", @"log2", @"cbrt", @"atan2", @"hypot", @"fmod" ])
+          {
+          [m addObject:[@"_xm_" stringByAppendingString:f]];
+          [m addObject:[NSString stringWithFormat:@"_xm_%@f", f]];
+          }
+      pure = m;
+    });
+    return [pure containsObject:name];
+    }
+
 static BOOL isBankStateOp(XTIROpcode op)
     {
     return op == XTIROpBankSave || op == XTIROpBankRestore || op == XTIROpBankSelectFor;
@@ -219,6 +243,9 @@ static XTIRInsn* rebuiltInsn(XTIRInsn* insn, NSArray<XTIROperand*>* newOps)
     }
 
 @implementation XTIROptRedundantLoadCSE
+    {
+    NSMutableSet<NSNumber*>* _pureSyms;    // the module's symbols of isPureLibCall's functions
+    }
 
 - (NSString*)passName
     {
@@ -233,6 +260,10 @@ static XTIRInsn* rebuiltInsn(XTIRInsn* insn, NSArray<XTIROperand*>* newOps)
              errors:(NSMutableArray<NSString*>* _Nullable* _Nullable)outErrors
     {
     (void)outErrors;
+    _pureSyms = [NSMutableSet set];
+    for (NSUInteger i = 0; i < mod.symbols.count; i++)
+        if (isPureLibCall(mod.symbols[i].name))
+            [_pureSyms addObject:@(i)];
     for (XTIRFunction* fn in mod.functions)
         [self runOnFunction:fn];
     return YES;
@@ -427,6 +458,32 @@ static XTIRInsn* rebuiltInsn(XTIRInsn* insn, NSArray<XTIROperand*>* newOps)
             if ((op == XTIROpFMul || op == XTIROpVMul) && insn.result
                 && [keepProducts containsObject:@(insn.result.valueId)])
                 continue;
+
+            // ── A pure library call (#2117) ──────────────────────────
+            // [callee, args..., mem-in]: keyed without its memory token; a
+            // repeat takes the first's result, and its memory token is the
+            // one it took in.
+            if (op == XTIROpCall && insn.result && insn.memoryResult && insn.operands.count >= 2 &&
+                insn.operands[0].kind == XTIROperandKindSym && insn.operands.lastObject.kind == XTIROperandKindUse &&
+                [_pureSyms containsObject:@(insn.operands[0].symbolId)])
+                {
+                NSMutableString* key = [NSMutableString stringWithFormat:@"o%u|p%u|t%@", (unsigned)op, (unsigned)insn.predicate,
+                                                                         typeKey(insn.result.type)];
+                for (NSUInteger k = 0; k + 1 < insn.operands.count; k++)
+                    [key appendFormat:@"|%@", operandKey(insn.operands[k], replace)];
+                NSNumber* have = availPure[key];
+                if (have)
+                    {
+                    replace[@(insn.result.valueId)] = have;
+                    replace[@(insn.memoryResult.valueId)] = @(resolveVid(replace, insn.operands.lastObject.valueId));
+                    [toDelete addObject:insn];
+                    }
+                else
+                    {
+                    availPure[key] = @(insn.result.valueId);
+                    }
+                continue;
+                }
 
             // ── Pure-op CSE ──────────────────────────────────────────
             if (insn.result && !insn.memoryResult && isPureCSEable(op))

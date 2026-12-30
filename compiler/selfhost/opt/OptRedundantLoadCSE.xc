@@ -25,12 +25,19 @@
     IRValue* _u2;
     Array* _uMore; // the fourth use onwards
     u32 _nUses;
+    u32 _nOps;     // the leading operands the key compares (a pure call's leave out its memory token)
     u32 _h;
 
     void init(void)
         {
         _nUses = (u32)0;
+        _nOps = (u32)0;
         _h = (u32)0;
+        }
+
+    void setOps(u32 n)
+        {
+        _nOps = n;
         }
 
     IRInsn* insn(void)
@@ -150,7 +157,7 @@
             return false;
         if (o == self)
             return true;
-        if (_h != o._h || _nUses != o._nUses)
+        if (_h != o._h || _nUses != o._nUses || _nOps != o._nOps)
             return false;
         IRInsn* a = _n;
         IRInsn* b = o._n;
@@ -160,7 +167,7 @@
             || !strEq(a.res().ty(), b.res().ty()))
             return false;
         u32 u = (u32)0;
-        for (u32 k = (u32)0; k < a.ops().count(); k = k + (u32)1)
+        for (u32 k = (u32)0; k < _nOps; k = k + (u32)1)
             {
             IROperand* x = (IROperand*)a.ops().get(k);
             IROperand* y = (IROperand*)b.ops().get(k);
@@ -412,6 +419,30 @@
             if ((n.isOp(opFMul) || n.isOp(opVMul)) && n.res() != (IRValue*)0
                 && _cseKeepProducts.contains((Hashable*)n.res()))
                 continue;
+            // A pure library call (#2117): [callee, args..., mem-in], keyed
+            // without its memory token; a repeat takes the first's result,
+            // and its memory token is the one it took in.
+            u32 nk = n.ops().count();
+            if (n.isOp(opCall) && n.res() != 0 && n.memRes() != 0 && nk >= (u32)2
+                && ((IROperand*)n.ops().get((u32)0)).kind() == (u8)OPK_SYM
+                && ((IROperand*)n.ops().get(nk - (u32)1)).kind() == (u8)OPK_USE
+                && Opt.cseIsPureLibCall(((IROperand*)n.ops().get((u32)0)).name()))
+                {
+                CSEKey* ck = keyOf(n, replace, nk - (u32)1);
+                Object* had = availPure.get((Hashable*)ck);
+                if (had != 0)
+                    {
+                    replace.set((Hashable*)n.res(), had);
+                    replace.set((Hashable*)n.memRes(),
+                                (Object*)resolveReplace(replace, ((IROperand*)n.ops().get(nk - (u32)1)).val()));
+                    dead.add((Object*)n);
+                    }
+                else
+                    {
+                    availPure.set((Hashable*)ck, (Object*)n.res());
+                    }
+                continue;
+                }
             if (n.res() != 0 && n.memRes() == 0 && isCSEable(n.opc()))
                 {
                 CSEKey* key = pureKey(n, replace);
@@ -539,12 +570,19 @@
     // its operands, with uses resolved through the replacements so far.
     final CSEKey* pureKey(IRInsn* n, Map* replace)
         {
+        return keyOf(n, replace, n.ops().count());
+        }
+
+    // The key of n's first `nOps` operands.
+    final CSEKey* keyOf(IRInsn* n, Map* replace, u32 nOps)
+        {
         CSEKey* key = new CSEKey();
         key.setInsn(n);
+        key.setOps(nOps);
         u32 h = CSEKey.strHash(n.op());
         h = (h ^ CSEKey.strHash(n.pred())) * (u32)16777619;
         h = (h ^ CSEKey.strHash(n.res().ty())) * (u32)16777619;
-        for (u32 k = (u32)0; k < n.ops().count(); k = k + (u32)1)
+        for (u32 k = (u32)0; k < nOps; k = k + (u32)1)
             {
             IROperand* o = (IROperand*)n.ops().get(k);
             u32 oh = (u32)0;
@@ -596,6 +634,25 @@
                 continue;
             n.ops().set(k, (Object*)IROperand.useVal(r));
             }
+        }
+
+    // The Math library's pure functions (#2117): `Math.exp(x)` and the
+    // others call these, the same names on every target. Each one's result
+    // depends on its arguments alone, and it writes no memory a program can
+    // read (xc's Math has no errno). As the reference's isPureLibCall.
+    static bool cseIsPureLibCall(String* name)
+        {
+        if (name == 0 || !name.hasPrefix(String.withCString("_xm_")))
+            return false;
+        String* f = name.substringBytes((u32)4, name.byteLength() - (u32)4);
+        if (f.hasSuffix(String.withCString("f")) && !f.equals(String.withCString("fmod")))
+            f = f.substringBytes((u32)0, f.byteLength() - (u32)1);
+        string all[19] = { "sqrt", "sin", "cos", "tan", "atan", "ln", "exp", "pow", "asin", "acos", "sinh", "cosh",
+                           "tanh", "log10", "log2", "cbrt", "atan2", "hypot", "fmod" };
+        for (u32 i = (u32)0; i < (u32)19; i = i + (u32)1)
+            if (f.equals(String.withCString(all[i])))
+                return true;
+        return false;
         }
 
     // Pure, deterministic and memory-free: safe to value-number. Div and Rem
