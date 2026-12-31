@@ -237,6 +237,8 @@
         _mParams = (Map*)0;
         _mGlobals = new Array();
         _mGlobalOf = new Map();
+        _mTables = new Array();
+        _mTableOf = new Map();
         if (f.params().count() == (u32)0) return (String*)0;
         _mObj = self.mslLayoutOf(mslPointee(((IRValue*)f.params().get((u32)0)).ty()));
         // lo and hi are ParChunk's two i64 ivars, fields 1 and 2 (0 is the vtable).
@@ -394,6 +396,18 @@
         if (_mFast) meta.appendCString(" fast");
         String* out = String.withString(meta);
         out.appendCString("\n#include <metal_stdlib>\nusing namespace metal;\n");
+        for (u32 ti = (u32)0; ti < _mTables.count(); ti = ti + (u32)1)
+            {
+            String* td = self.mslTableDecl((String*)_mTables.get(ti), ti);
+            if (td == (String*)0)
+                {
+                String* w = String.withCString("it uses the global ");
+                w.append(self.parShown((String*)_mTables.get(ti)));
+                self.parBecause(w);
+                return (String*)0;
+                }
+            out.append(td);
+            }
         for (u32 i = (u32)0; i < _mHelperText.count(); i = i + (u32)1)
             out.append((String*)_mHelperText.get(i));
         out.appendCString("kernel void par_kernel("); out.append(params);

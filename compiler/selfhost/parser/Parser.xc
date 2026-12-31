@@ -189,6 +189,7 @@ class Parser
     // reference builds it, not wherever the parse has got to (0 otherwise).
     Token*  _mkAt;
     Map*    _parTopVars;    // the program's globals so far: name -> type spelling
+    Map*    _parTopFns;     // the functions parsed, by name: their declaration nodes (#2161)
     Map*    _blkBases;      // mangled -> Map{"ret": spelling, "params": Array<Node nkParam>}
     Map*    _blkFirstFile;  // mangled -> the file that first named it (#1853), or none
     Map*    _blkFirstAt;    // mangled -> a node at where it was first named (#2119)
@@ -9250,6 +9251,8 @@ class Parser
                 _fnTok = _pos;
                 _ctBody = f.hasFlag((u32)NF_CONSTTIME);
                 f.add(parseBlock());
+                if (_parTopFns == (Map*)0) _parTopFns = new Map();
+                _parTopFns.set((Hashable*)String.withString(name), (Object*)f);
                 _parFn = outerFn;
                 _fnTok = outerTok;
                 _ctBody = outerCt;
@@ -16578,6 +16581,78 @@ class Parser
     Node* parCast(String* t, Node* e) { Node* c = mkNamed((u16)nkCast, String.withString(t)); c.add(e); return c; }
     Node* parInt(i64 v) { Node* n = mk((u16)nkInt); n.setNum(v); return n; }
     // `parSameName(name, "<g>")`: the test gpuGlobal() makes per global.
+    // Whether a holds s.
+    static bool parHasStr(Array* a, String* s)
+        {
+        for (u32 i = (u32)0; i < a.count(); i = i + (u32)1)
+            if (((String*)a.get(i)).equals(s)) return true;
+        return false;
+        }
+    static void parPushStr(Array* a, String* s)
+        {
+        if (!parHasStr(a, s)) a.add((Object*)s);
+        }
+    // The identifier names and called function names under n, in tree order,
+    // for the globals a par block reaches through the helper functions it
+    // calls (#2161). As the reference's XTParCollectNames.
+    static void parCollectNames(Node* n, Array* ids, Array* calls)
+        {
+        if (n == (Node*)0) return;
+        u16 k = n.kind();
+        if (k == (u16)nkIdent) { parPushStr(ids, n.name()); return; }
+        if (k == (u16)nkCall)
+            {
+            String* cn = n.name();
+            if (cn.byteLength() > (u32)0 && !cn.equals(String.withCString("<indirect>")))
+                parPushStr(calls, cn);
+            }
+        for (u32 i = (u32)0; i < n.kidCount(); i = i + (u32)1)
+            parCollectNames(n.kid(i), ids, calls);
+        }
+    // A scalar type spelling's bytes, or 0 when it is not one the parser
+    // knows (a typedef: then the table takes the helper's constant-data path).
+    static u32 parElemBytes(String* e)
+        {
+        if (e.equals(String.withCString("bool")) || e.equals(String.withCString("u8")) || e.equals(String.withCString("i8"))
+            || e.equals(String.withCString("char")) || e.equals(String.withCString("uchar"))) return (u32)1;
+        if (e.equals(String.withCString("i16")) || e.equals(String.withCString("u16")) || e.equals(String.withCString("short"))
+            || e.equals(String.withCString("ushort"))) return (u32)2;
+        if (e.equals(String.withCString("i32")) || e.equals(String.withCString("u32")) || e.equals(String.withCString("int"))
+            || e.equals(String.withCString("uint")) || e.equals(String.withCString("f32")) || e.equals(String.withCString("float")))
+            return (u32)4;
+        if (e.equals(String.withCString("i64")) || e.equals(String.withCString("u64")) || e.equals(String.withCString("long"))
+            || e.equals(String.withCString("ulong")) || e.equals(String.withCString("f64")) || e.equals(String.withCString("double"))
+            || e.equals(String.withCString("pointer"))) return (u32)8;
+        return (u32)0;
+        }
+    // The bytes of an array type spelling `E[c]` (0: not an array of a known
+    // scalar size). As the reference's threshold on its XTArrayType.
+    static i64 parArrayBytes(String* gt)
+        {
+        u32 lb = gt.indexOfByte((u8)'[');
+        if (lb == (u32)$FFFFFFFF) return (i64)0;
+        u32 ew = parElemBytes(gt.substringBytes((u32)0, lb));
+        if (ew == (u32)0) return (i64)0;
+        i64 count = (i64)0;
+        for (u32 q = lb + (u32)1; q < gt.byteLength() && gt.byteAt(q) >= (u8)'0' && gt.byteAt(q) <= (u8)'9'; q = q + (u32)1)
+            count = count * (i64)10 + (i64)(gt.byteAt(q) - (u8)'0');
+        return count * (i64)ew;
+        }
+    // In place, by String.compare, so the order is the reference's too.
+    static void parSortStr(Array* a)
+        {
+        for (u32 i = (u32)1; i < a.count(); i = i + (u32)1)
+            {
+            Object* v = a.get(i);
+            u32 j = i;
+            while (j > (u32)0 && ((String*)a.get(j - (u32)1)).compare((String*)v) > (i8)0)
+                {
+                a.set(j, a.get(j - (u32)1));
+                j = j - (u32)1;
+                }
+            a.set(j, v);
+            }
+        }
     Node* parSameNameCall(String* g)
     {
         Node* c = mkNamed((u16)nkCall, String.withCString("parSameName"));
@@ -17674,6 +17749,44 @@ class Parser
                     if (!arr)
                         globs.add(outer.get(i));
                 }
+            // The globals the helper functions this body calls read,
+            // transitively (#2161): a read-only table a helper reads is bound
+            // by the runtime as a read-only storage buffer (glob=).
+            Array* helperGlobs = new Array();
+            {
+                Array* calls = new Array();
+                parCollectNames(body, new Array(), calls);
+                parSortStr(calls);
+                Array* seenFns = new Array();
+                Array* queue = new Array();
+                for (u32 q = (u32)0; q < calls.count(); q = q + (u32)1) queue.add(calls.get(q));
+                u32 qi = (u32)0;
+                while (qi < queue.count()) {
+                    String* fn = (String*)queue.get(qi); qi = qi + (u32)1;
+                    if (parHasStr(seenFns, fn)) continue;
+                    seenFns.add((Object*)fn);
+                    Node* f = _parTopFns != (Map*)0 ? (Node*)_parTopFns.get((Hashable*)fn) : (Node*)0;
+                    if (f == (Node*)0) continue;
+                    Array* ids = new Array();
+                    Array* cs = new Array();
+                    parCollectNames(f, ids, cs);
+                    parSortStr(ids);
+                    parSortStr(cs);
+                    for (u32 q = (u32)0; q < ids.count(); q = q + (u32)1) {
+                        String* nm = (String*)ids.get(q);
+                        if (_parTopVars == (Map*)0) continue;
+                        String* gt = (String*)_parTopVars.get((Hashable*)nm);
+                        if (gt == (String*)0 || parHasStr(globs, nm) || parHasStr(helperGlobs, nm)) continue;
+                        // Only a table of 1 KB or more (kParTableBufBytes):
+                        // the optimised kernel reads it as a global buffer.
+                        if (parArrayBytes(gt) < (i64)1024) continue;
+                        helperGlobs.add((Object*)nm);
+                    }
+                    for (u32 q = (u32)0; q < cs.count(); q = q + (u32)1)
+                        if (!parHasStr(seenFns, (String*)cs.get(q))) queue.add(cs.get(q));
+                }
+                for (u32 q = (u32)0; q < helperGlobs.count(); q = q + (u32)1) globs.add(helperGlobs.get(q));
+            }
             Node* ma = mkNamed((u16)nkMethodDecl, String.withCString("gpuGlobal"));
             ma.setOp(String.withCString("pointer"));
             Node* pa = mkNamed((u16)nkParam, String.withCString("__par_name"));
@@ -17714,7 +17827,8 @@ class Parser
                             && sub.kid((u32)1).kind() == (u16)nkIdent && sub.kid((u32)1).name().equals(iv.name()))
                             wall = true;
                     }
-                if (gt.indexOfByte((u8)'[') != (u32)$FFFFFFFF && Parser.parReadsOnly(frame, g)) {
+                bool helperRO = parHasStr(helperGlobs, g);
+                if (gt.indexOfByte((u8)'[') != (u32)$FFFFFFFF && (Parser.parReadsOnly(frame, g) || helperRO)) {
                     Node* ifR = mk((u16)nkIf);
                     ifR.add(parSameNameCall(g));
                     Node* thenR = mk((u16)nkBlock);

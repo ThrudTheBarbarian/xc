@@ -791,6 +791,70 @@
                m.equals(spvS("max"));
         }
 
+    // A read-only table's variable: an array of its SPIR-V element type,
+    // filled from the symbol's static initialiser by a constant composite the
+    // first invocation copies in (Workgroup storage while the budget holds it,
+    // else a Private variable with that initialiser). Returns the variable's
+    // id, or 0.
+    final u32 spvDeclareTable(String* name)
+        {
+        IRSymbol* gs = self.mslSymNamed(name);
+        if (gs == (IRSymbol*)0) return (u32)0;
+        IRLayout* l = self.mslLayoutOf(gs.dataType());
+        if (l == (IRLayout*)0 || !l.isArray() || !mslTableElem(l.elemType())) return (u32)0;
+        String* et = l.elemType();
+        u32 ety = spvType(et);
+        if (ety == (u32)0 || l.elemCount64() > (u64)0xFFFFFFFF) return (u32)0;
+        u32 n = (u32)l.elemCount64();
+        SpvMod* m = _sMod;
+        String* key = spvS("tblarr");
+        key.append(String.withU32(ety)); key.appendCString("_"); key.append(String.withU32(n));
+        u32 nc = m.u32c(n);
+        u32 arrT = m.cached(key, (u32)SPV_TYPEARRAY, spvA2(ety, nc), true);
+        u32 ew = self.gpuBytes(et);
+        bool wide = ew == (u32)8;
+        Array* words = new Array();
+        words.add((Object*)Number.withU32(arrT));
+        words.add((Object*)Number.withU32((u32)0));
+        for (u64 k = (u64)0; k < l.elemCount64(); k = k + (u64)1)
+            {
+            u64 raw = self.mslTableBits(gs, k, ew);
+            u64 bits = raw;
+            if (IRType.is(et, tyI8)) bits = (u64)(i64)(i8)raw;
+            else if (IRType.is(et, tyI16)) bits = (u64)(i64)(i16)raw;
+            else if (IRType.is(et, tyU8)) bits = raw & (u64)0xff;
+            else if (IRType.is(et, tyU16)) bits = raw & (u64)0xffff;
+            else if (IRType.is(et, tyI32) || IRType.is(et, tyU32) || IRType.is(et, tyF32)) bits = (u64)(u32)raw;
+            else if (IRType.is(et, tyI64) || IRType.is(et, tyU64)) { }
+            else return (u32)0;
+            u32 c = m.constant(ety, bits, wide);
+            words.add((Object*)Number.withU32(c));
+            }
+        u32 comp = m.newId();
+        words.set((u32)1, (Object*)Number.withU32(comp));
+        spvOp(m.globals, (u32)SPV_CONSTANTCOMPOSITE, words);
+        u32 var = m.newId();
+        // Workgroup storage where the kernel's workgroup budget holds the
+        // table: one shared copy the workgroup's first invocation writes the
+        // constant array into; Private would be a copy in every invocation
+        // (#2161). As the reference.
+        u64 bytes = l.elemCount64() * (u64)ew;
+        if ((u64)_sTblUsed + bytes <= (u64)_sTblBudget)
+            {
+            u32 ptw = m.ptrType((u32)SPV_ST_WORKGROUP, arrT);
+            spvOp(m.globals, (u32)SPV_VARIABLE, spvA3(ptw, var, (u32)SPV_ST_WORKGROUP));
+            _sTblUsed = _sTblUsed + (u32)bytes;
+            if (_sTableComp == (Map*)0) _sTableComp = new Map();
+            _sTableComp.set((Hashable*)name, (Object*)Number.withU32(comp));
+            }
+        else
+            {
+            u32 pt = m.ptrType((u32)SPV_ST_PRIVATE, arrT);
+            spvOp(m.globals, (u32)SPV_VARIABLE, spvW((u32)4, pt, var, (u32)SPV_ST_PRIVATE, comp, (u32)0, (u32)0));
+            }
+        return var;
+        }
+
     // The SPIR-V function of a function of the program the kernel calls,
     // printed once as a helper; 0 (with the reason) when it cannot be. As the
     // reference's spvHelperId.
@@ -1428,6 +1492,28 @@
                 _spvFn.recipeOf.set((Hashable*)self.mslKey(res), (Object*)lr);
                 return true;
                 }
+            String* tn = res != (IRValue*)0 ? (String*)_mTableOf.get((Hashable*)self.mslKey(res)) : (String*)0;
+            if (tn != (String*)0)
+                {
+                Number* tv = (Number*)_sTableVar.get((Hashable*)tn);
+                u32 var = (u32)0;
+                if (tv != (Number*)0) var = tv.asU32();
+                else
+                    {
+                    var = spvDeclareTable(tn);
+                    if (var == (u32)0) return false;
+                    _sTableVar.set((Hashable*)tn, (Object*)Number.withU32(var));
+                    }
+                SpvRecipe* tr = new SpvRecipe();
+                tr.base = var;
+                tr.storage = (_sTableComp != (Map*)0 && _sTableComp.get((Hashable*)tn) != (Object*)0)
+                                 ? (u32)SPV_ST_WORKGROUP : (u32)SPV_ST_PRIVATE;
+                tr.members = new Array();
+                tr.pointee = self.mslPointee(rt);
+                tr.local = true;
+                _spvFn.recipeOf.set((Hashable*)self.mslKey(res), (Object*)tr);
+                return true;
+                }
             String* g = res != (IRValue*)0 ? (String*)_mGlobalOf.get((Hashable*)self.mslKey(res)) : (String*)0;
             if (g == (String*)0) return false;
             u32 gi = (u32)0;
@@ -1866,7 +1952,7 @@
         Map* sBlk = _mBlk; Map* sBufs = _mBufs; Map* sReds = _mReds; IRLayout* sObj = _mObj;
         bool sFailed = _mFailed; bool sHelper = _mHelper; Map* sParams = _mParams; Map* sSinit = _mSinit; Map* sDz = _mDz; bool sUsesDz = _mUsesDz; String* sDzFile = _mDzFile; String* sWhy = _mWhy;
         Map* sLocalOf = _mLocalOf; Map* sLocalIndex = _mLocalIndex; Array* sLocalDecls = _mLocalDecls; Array* sLocalBytes = _mLocalBytes; Array* sLocalElem = _mLocalElem;
-        Array* sGlobals = _mGlobals; Map* sGlobalOf = _mGlobalOf; SpvFn* sFn = _spvFn;
+        Array* sGlobals = _mGlobals; Map* sGlobalOf = _mGlobalOf; Map* sTableOf = _mTableOf; SpvFn* sFn = _spvFn;
         Array* sSucc = _sSucc; Array* sRpo = _sRpo; Array* sFwd = _sFwd; Map* sLoop = _sLoop; Map* sExit = _sExit;
         Array* sIpdom = _sIpdom; IRFunc* sSFn = _sFn;
         u32 out = spvHelperBody(g);
@@ -1876,7 +1962,7 @@
         _mBlk = sBlk; _mBufs = sBufs; _mReds = sReds; _mObj = sObj;
         _mFailed = sFailed; _mHelper = sHelper; _mParams = sParams; _mSinit = sSinit; _mDz = sDz; _mUsesDz = sUsesDz; _mDzFile = sDzFile; _mWhy = sWhy;
         _mLocalOf = sLocalOf; _mLocalIndex = sLocalIndex; _mLocalDecls = sLocalDecls; _mLocalBytes = sLocalBytes; _mLocalElem = sLocalElem;
-        _mGlobals = sGlobals; _mGlobalOf = sGlobalOf; _spvFn = sFn;
+        _mGlobals = sGlobals; _mGlobalOf = sGlobalOf; _mTableOf = sTableOf; _spvFn = sFn;
         return out;
         }
 
@@ -1887,7 +1973,7 @@
         _mHelper = true;
         _mParams = new Map();
         _mObj = (IRLayout*)0;
-        _mGlobals = new Array();
+        if (_mGlobals == (Array*)0) _mGlobals = new Array();
         _mGlobalOf = new Map();
         if (!self.mslAnalyse(g)) return (u32)0;
         SpvFn* fn = new SpvFn();
@@ -2151,11 +2237,14 @@
         _mParams = (Map*)0;
         _mGlobals = new Array();
         _mGlobalOf = new Map();
+        _mTables = new Array();
+        _mTableOf = new Map();
         if (f.params().count() == (u32)0) return false;
         _mObj = self.mslLayoutOf(mslPointee(((IRValue*)f.params().get((u32)0)).ty()));
         if (_mObj == (IRLayout*)0 || _mObj.fieldCount() < 3 || !IRType.is(_mObj.typeAt(1), tyI64) || !IRType.is(_mObj.typeAt(2), tyI64))
             return false;
         if (!self.mslAnalyse(f)) return false;
+        self.addLargeHelperTables(f);
         SpvFn* fn = new SpvFn();
         for (u32 bi = (u32)0; bi < f.blocks().count(); bi = bi + (u32)1)
             {
@@ -2168,6 +2257,9 @@
         _sMod = m;
         _sHelpers = new Map();
         _sBufVar = new Map();
+        _sTableVar = new Map();
+        _sTableComp = new Map();
+        _sTblUsed = (u32)0;
         _sDzVar = (u32)0;
         _sMember = new Map();
         _sNarrowShift = new Map();
@@ -2497,6 +2589,21 @@
             meta.append(self.mslDzList());
             }
 
+        // The workgroup-memory budget for read-only tables: 16 KB minus what
+        // the device reduction's and array reductions' workgroup copies take.
+        {
+        u32 wgOther = (u32)0;
+        if (devred)
+            for (u32 k = (u32)0; k < _mObj.fieldCount(); k = k + (u32)1)
+                if (_mReds.get((Hashable*)String.withI64((i64)k)) != (Object*)0) wgOther = wgOther + (u32)(256 * 4);
+        for (u32 k = (u32)0; _mArrUsed != (Map*)0 && k < _mObj.fieldCount(); k = k + (u32)1)
+            {
+            if (_mArrUsed.get((Hashable*)String.withI64((i64)k)) == (Object*)0 || !spvArrTg((i64)k)) continue;
+            String* aw = (String*)_mArrRed.get((Hashable*)String.withI64((i64)k));
+            wgOther = wgOther + (u32)(self.mslArrElems(aw) * (i64)4);
+            }
+        _sTblBudget = wgOther >= (u32)16384 ? (u32)0 : (u32)16384 - wgOther;
+        }
         // The kernel function.
         u32 voidT = m.typeVoid();
         String* fkey = spvS("fn");
@@ -2507,6 +2614,7 @@
         Array* header = new Array();
         spvOp(header, (u32)SPV_FUNCTION, spvW((u32)4, voidT, mainId, (u32)0, fnT, (u32)0, (u32)0));
         spvPlace(spvLabel());
+        u32 tblInitAt = fn.code.count();
         _sLocalObj = spvLocalVar(localT);
         if (!spvDeclareValues(f)) return false;
 
@@ -2656,11 +2764,72 @@
         spvEmit((u32)SPV_RETURN, new Array());
         spvEmit((u32)SPV_FUNCTIONEND, new Array());
         }
+        // A read-only table in Workgroup storage: the workgroup's first
+        // invocation stores the constant array into the shared copy, then the
+        // barrier, at the head of the entry block (#2161).
+        {
+        Array* wt = new Array();
+        for (u32 ti = (u32)0; ti < _mTables.count(); ti = ti + (u32)1)
+            {
+            String* tn = (String*)_mTables.get(ti);
+            Number* tv = (Number*)_sTableVar.get((Hashable*)tn);
+            Number* tc = _sTableComp != (Map*)0 ? (Number*)_sTableComp.get((Hashable*)tn) : (Number*)0;
+            if (tv != (Number*)0 && tc != (Number*)0)
+                {
+                Array* pr = new Array();
+                pr.add((Object*)Number.withU32(tv.asU32()));
+                pr.add((Object*)Number.withU32(tc.asU32()));
+                wt.add((Object*)pr);
+                }
+            }
+        if (wt.count() > (u32)0)
+            {
+            if (lidV == (u32)0)
+                {
+                lidV = m.newId();
+                spvOp(m.globals, (u32)SPV_VARIABLE, spvA3(m.ptrType((u32)SPV_ST_INPUT, uvec3), lidV, (u32)SPV_ST_INPUT));
+                spvOp(m.decos, (u32)SPV_DECORATE, spvA3(lidV, (u32)SPV_DEC_BUILTIN, (u32)SPV_BUILTIN_LOCALINVOCATIONID));
+                iface.add((Object*)Number.withU32(lidV));
+                }
+            SpvFn* kfn = _spvFn;
+            SpvFn* initFn = new SpvFn();
+            _spvFn = initFn;
+            u32 boolT = m.typeBool();
+            u32 lidLoad = spvEmitR((u32)SPV_LOAD, uvec3, spvA1(lidV));
+            u32 lidx = spvEmitR((u32)SPV_COMPOSITEEXTRACT, u32t, spvA2(lidLoad, (u32)0));
+            u32 is0 = spvEmitR((u32)SPV_IEQUAL, boolT, spvA2(lidx, m.u32c((u32)0)));
+            u32 thenL = spvLabel();
+            u32 mergeL = spvLabel();
+            spvEmit((u32)SPV_SELECTIONMERGE, spvA2(mergeL, (u32)0));
+            spvEmit((u32)SPV_BRANCHCONDITIONAL, spvA3(is0, thenL, mergeL));
+            spvPlace(thenL);
+            for (u32 i = (u32)0; i < wt.count(); i = i + (u32)1)
+                {
+                Array* pr = (Array*)wt.get(i);
+                spvEmit((u32)SPV_STORE, spvA2(((Number*)pr.get((u32)0)).asU32(), ((Number*)pr.get((u32)1)).asU32()));
+                }
+            spvEmit((u32)SPV_BRANCH, spvA1(mergeL));
+            spvPlace(mergeL);
+            u32 scope = m.u32c((u32)2);     // Workgroup
+            u32 sem = m.u32c((u32)0x108);   // AcquireRelease | WorkgroupMemory
+            spvEmit((u32)SPV_CONTROLBARRIER, spvA3(scope, scope, sem));
+            _spvFn = kfn;
+            for (u32 i = (u32)0; i < initFn.code.count(); i = i + (u32)1)
+                kfn.code.insert(tblInitAt + i, initFn.code.get(i));
+            }
+        }
         if (_mWhy != (String*)0)
             return false;
 
         // The head, now that the interface is known.
         spvOp(m.head, (u32)SPV_MEMORYMODEL, spvA2((u32)0, (u32)1));
+        // A read-only table's Private variable is an interface variable too
+        // (declared while the body or a helper was printed).
+        for (u32 ti = (u32)0; ti < _mTables.count(); ti = ti + (u32)1)
+            {
+            Number* tv = (Number*)_sTableVar.get((Hashable*)_mTables.get(ti));
+            if (tv != (Number*)0) iface.add((Object*)Number.withU32(tv.asU32()));
+            }
         Array* ep = new Array();
         ep.add((Object*)Number.withU32((u32)5));
         ep.add((Object*)Number.withU32(mainId));

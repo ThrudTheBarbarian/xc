@@ -152,6 +152,40 @@ BOOL XTParItemExits(XTASTNode* body)
     return pfwExitsIn(body, 0, 0);
     }
 
+// The identifier names and called function names under n, in tree order, for
+// the globals a `par` block reaches through the helper functions it calls
+// (#2161). As the port's Parser.parCollectNames.
+static void pfwCollectNames(id n, NSMutableOrderedSet* ids, NSMutableOrderedSet* calls)
+    {
+    if (!n)
+        return;
+    if ([n isKindOfClass:[XTIdentifierNode class]])
+        {
+        [ids addObject:((XTIdentifierNode*)n).identName];
+        return;
+        }
+    if ([n isKindOfClass:[XTCallExprNode class]])
+        {
+        XTCallExprNode* c = (XTCallExprNode*)n;
+        if (!c.isIndirectCall && c.calleeName.length)
+            [calls addObject:c.calleeName];
+        }
+    pfwEachIvar(n, ^(Ivar iv, id val) {
+      (void)iv;
+      if (pfwTreeObject(val))
+          pfwCollectNames(val, ids, calls);
+      else
+          for (id e in (NSArray*)val)
+              if (pfwTreeObject(e))
+                  pfwCollectNames(e, ids, calls);
+    });
+    }
+
+void XTParCollectNames(XTASTNode* n, NSMutableOrderedSet* ids, NSMutableOrderedSet* calls)
+    {
+    pfwCollectNames(n, ids, calls);
+    }
+
 // Each name `from` in the tree under `obj` made `to`.
 static void pfwRename(id obj, NSString* from, NSString* to)
     {

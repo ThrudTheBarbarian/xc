@@ -138,9 +138,84 @@
     // How a pointer's address space is spelt: device, constant, else thread.
     final String* mslSpaceName(String* space)
         {
-        if (space != (String*)0 && (space.equals(String.withCString("device")) || space.equals(String.withCString("constant"))))
+        if (space != (String*)0 && space.equals(String.withCString("device")))
             return String.withString(space);
+        if (space != (String*)0 && (space.equals(String.withCString("constant")) || space.equals(String.withCString("table"))))
+            return String.withCString("constant");
         return String.withCString("thread");
+        }
+    // A finite float's exact C hex literal, as `0x1.99999ap-4f` (six fraction
+    // digits: all 24 bits, no rounding), `0x0.<6>p-126f` for a subnormal and
+    // `0x0p+0f` for zero; the sign first. As the reference's mslHexFloat.
+    final String* mslHexFloat(u32 u)
+        {
+        String* s = new String();
+        if ((u & (u32)0x80000000) != (u32)0) s.appendCString("-");
+        u32 e = (u >> (u32)23) & (u32)0xff;
+        u32 f = (u << (u32)1) & (u32)0xffffff;   // the 24-bit significand below its leading 1
+        if (e == (u32)0 && f == (u32)0) { s.appendCString("0x0p+0"); return s; }
+        if (e == (u32)0)
+            {
+            s.appendCString("0x0.");
+            s.append(self.ptxHex((u64)f, (i32)6));
+            s.appendCString("p-126");
+            return s;
+            }
+        s.appendCString("0x1.");
+        s.append(self.ptxHex((u64)f, (i32)6));
+        s.appendCString("p");
+        i32 ex = (i32)e - (i32)127;
+        if (ex >= (i32)0) s.appendCString("+");
+        s.append(String.withI32(ex));
+        return s;
+        }
+    // A read-only table's declaration: `constant <type> tbl_<ti>[<count>] =
+    // {...};`, its values from the symbol's static initialiser.
+    final String* mslTableDecl(String* name, u32 ti)
+        {
+        IRSymbol* gs = self.mslSymNamed(name);
+        if (gs == (IRSymbol*)0) return (String*)0;
+        IRLayout* l = self.mslLayoutOf(gs.dataType());
+        if (l == (IRLayout*)0 || !l.isArray() || !mslTableElem(l.elemType())) return (String*)0;
+        String* et = l.elemType();
+        String* tn = self.mslScalar(et);
+        if (tn == (String*)0) return (String*)0;
+        u32 ew = self.gpuBytes(et);
+        u64 count = l.elemCount64();
+        String* out = String.withFormat("constant %s tbl_%u[%llu] = {", tn.cString(), ti, count);
+        for (u64 k = (u64)0; k < count; k = k + (u64)1)
+            {
+            u64 bits = self.mslTableBits(gs, k, ew);
+            u32 u = (u32)bits;
+            String* lit = (String*)0;
+            if (IRType.is(et, tyI8)) lit = String.withI64((i64)(i8)u);
+            else if (IRType.is(et, tyI16)) lit = String.withI64((i64)(i16)u);
+            else if (IRType.is(et, tyI32)) lit = String.withI64((i64)(i32)u);
+            else if (IRType.is(et, tyU8)) lit = String.withU32((u32)(u8)u);
+            else if (IRType.is(et, tyU16)) lit = String.withU32((u32)(u16)u);
+            else if (IRType.is(et, tyU32)) { lit = String.withU32(u); lit.appendCString("u"); }
+            else if (IRType.is(et, tyI64))
+                {
+                if (bits == (u64)0x8000000000000000)
+                    lit = String.withCString("(-9223372036854775807LL - 1LL)");
+                else
+                    {
+                    lit = String.withI64((i64)bits);
+                    lit.appendCString("LL");
+                    }
+                }
+            else if (IRType.is(et, tyU64)) lit = String.withFormat("%lluULL", bits);
+            else if (IRType.is(et, tyF32))
+                {
+                if (((u >> (u32)23) & (u32)0xff) == (u32)0xff) return (String*)0; // infinity or NaN: keep it on the CPU
+                lit = self.mslHexFloat(u); lit.appendCString("f");
+                }
+            else return (String*)0;
+            if (k > (u64)0) out.appendCString(", ");
+            out.append(lit);
+            }
+        out.appendCString("};\n");
+        return out;
         }
     final String* mslDecl(IRValue* v)
         {
@@ -917,6 +992,14 @@
             String* lk = (String*)_mLocalOf.get((Hashable*)self.mslKey(r));
             if (lk != (String*)0)
                 return mslAssign(r, mslCat3(String.withCString("loc_"), "", lk));
+            String* tn = (String*)_mTableOf.get((Hashable*)self.mslKey(r));
+            if (tn != (String*)0)
+                {
+                u32 ti = (u32)0;
+                for (u32 q = (u32)0; q < _mTables.count(); q = q + (u32)1)
+                    if (((String*)_mTables.get(q)).equals(tn)) ti = q;
+                return mslAssign(r, mslCat3(String.withCString("tbl_"), "", String.withU32(ti)));
+                }
             String* g = (String*)_mGlobalOf.get((Hashable*)self.mslKey(r));
             if (g == (String*)0) return (String*)0;
             u32 gi = (u32)0;
@@ -1036,6 +1119,7 @@
         Map* sBlk = _mBlk; Map* sBufs = _mBufs; Map* sReds = _mReds; IRLayout* sObj = _mObj;
         bool sFailed = _mFailed; bool sHelper = _mHelper; Map* sParams = _mParams; Map* sSinit = _mSinit; Map* sDz = _mDz; Array* sDzSites = _mDzSites; Map* sDzIdx = _mDzIdx; bool sUsesDz = _mUsesDz; String* sDzFile = _mDzFile; String* sWhy = _mWhy;
         Map* sLocalOf = _mLocalOf; Map* sLocalIndex = _mLocalIndex; Array* sLocalDecls = _mLocalDecls; Array* sLocalBytes = _mLocalBytes; Array* sLocalElem = _mLocalElem;
+        Map* sTableOf = _mTableOf;
         Array* sSucc = _sSucc; Array* sRpo = _sRpo; Array* sFwd = _sFwd; Map* sLoop = _sLoop; Map* sExit = _sExit;
         Array* sIpdom = _sIpdom; IRFunc* sFn = _sFn;
         String* out = mslHelperText(g, name);
@@ -1044,6 +1128,7 @@
         _mBlk = sBlk; _mBufs = sBufs; _mReds = sReds; _mObj = sObj;
         _mFailed = sFailed; _mHelper = sHelper; _mParams = sParams; _mSinit = sSinit; _mDz = sDz; _mDzSites = sDzSites; _mDzIdx = sDzIdx; _mUsesDz = sUsesDz; _mDzFile = sDzFile; _mWhy = sWhy;
         _mLocalOf = sLocalOf; _mLocalIndex = sLocalIndex; _mLocalDecls = sLocalDecls; _mLocalBytes = sLocalBytes; _mLocalElem = sLocalElem;
+        _mTableOf = sTableOf;
         _sSucc = sSucc; _sRpo = sRpo; _sFwd = sFwd; _sLoop = sLoop; _sExit = sExit; _sIpdom = sIpdom; _sFn = sFn;
         return out;
         }

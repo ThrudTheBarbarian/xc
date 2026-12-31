@@ -14,6 +14,9 @@ float scaled(float x)
     }
 void main(void)
     {
+    // A global the program writes: not a read-only table (#2161), so the
+    // helper that reads it stays on the CPU and warns.
+    factor[0] = 1.5;
     par dbl { for (u32 i in 0..4096) { double x = (double)i * 0.5; out[i] = (float)(x * x); } }
     par arr { for (u32 i in 0..4096) { table[i] = (double)i; } }
     par help { for (u32 i in 0..4096) { out[i] = scaled((float)i); } }

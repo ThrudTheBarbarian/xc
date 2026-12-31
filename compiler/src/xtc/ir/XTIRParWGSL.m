@@ -825,6 +825,10 @@ static char kWf, kWgHelpers, kWgHelperText, kWgWordBufs, kWgBufName;
     h.fast = self.fast;
     h.wgHelpers = self.wgHelpers;
     h.wgHelperText = self.wgHelperText;
+    h.tables = self.tables;
+    h.globals = self.globals;
+    h.wgBufName = self.wgBufName;
+    h.wgWordBufs = self.wgWordBufs;
     name = [NSString stringWithFormat:@"h%lu", (unsigned long)self.wgHelpers.count];
     self.wgHelpers[callee] = name;
     if (![h wgHelperNamed:name])
@@ -1307,6 +1311,15 @@ static NSString* wgArrFnW(NSString* w)
                 self.wf.recipeOf[@(i.result.valueId)] = r;
                 return YES;
                 }
+            NSString* tn = self.tableOf[@(i.result.valueId)];
+            if (tn)
+                {
+                XTWgRecipe* r = [XTWgRecipe new];
+                r.base = [NSString stringWithFormat:@"tbl_%lu", (unsigned long)[self.tables indexOfObject:tn]];
+                r.pointee = rt.pointeeType;
+                self.wf.recipeOf[@(i.result.valueId)] = r;
+                return YES;
+                }
             NSString* g = self.globalOf[@(i.result.valueId)];
             if (!g)
                 return NO;
@@ -1726,7 +1739,8 @@ static NSString* wgArrFnW(NSString* w)
     self.bufferFields = [NSMutableIndexSet indexSet];
     self.reductionFields = [NSMutableIndexSet indexSet];
     self.blockIndex = [NSMutableDictionary dictionary];
-    self.globals = [NSMutableArray array];
+    if (!self.globals)
+        self.globals = [NSMutableArray array];
     self.globalOf = [NSMutableDictionary dictionary];
     }
 
@@ -1792,9 +1806,50 @@ static NSString* wgArrFnW(NSString* w)
         }
     }
 
+// A read-only table's value: `array<T, K>(...)` with its exact bits (floats
+// through bitcast), or nil.
+- (nullable NSString*)wgTableValues:(XTIRSymbol*)g layout:(XTIRLayout*)l
+    {
+    if (!g || !l || !l.isArray || !parTableElem(l.elementType))
+        return nil;
+    XTIRType* et = l.elementType;
+    NSString* ty = wgType(et);
+    if (!ty || et.kind == XTIRTypeKindF64)
+        return nil;
+    uint32_t ew = et.byteWidth;
+    NSMutableString* out = [NSMutableString stringWithFormat:@"array<%@, %llu>(", ty,
+                                                              (unsigned long long)l.elementCount64];
+    for (uint64_t k = 0; k < l.elementCount64; k++)
+        {
+        uint64_t raw = parTableBits(g, k, ew);
+        NSString* lit = nil;
+        switch (et.kind)
+            {
+            case XTIRTypeKindI8: lit = [NSString stringWithFormat:@"0x%08xu", (unsigned)(uint32_t)(int32_t)(int8_t)raw]; break;
+            case XTIRTypeKindI16: lit = [NSString stringWithFormat:@"0x%08xu", (unsigned)(uint32_t)(int32_t)(int16_t)raw]; break;
+            case XTIRTypeKindU8: lit = [NSString stringWithFormat:@"0x%08xu", (unsigned)(raw & 0xff)]; break;
+            case XTIRTypeKindU16: lit = [NSString stringWithFormat:@"0x%08xu", (unsigned)(raw & 0xffff)]; break;
+            case XTIRTypeKindI32: case XTIRTypeKindU32:
+                lit = [NSString stringWithFormat:@"0x%08xu", (unsigned)(uint32_t)raw]; break;
+            case XTIRTypeKindF32:
+                lit = [NSString stringWithFormat:@"bitcast<f32>(0x%08xu)", (unsigned)(uint32_t)raw]; break;
+            case XTIRTypeKindI64: case XTIRTypeKindU64:
+                lit = [NSString stringWithFormat:@"vec2<u32>(0x%08xu, 0x%08xu)", (unsigned)(uint32_t)raw,
+                                                        (unsigned)(uint32_t)(raw >> 32)]; break;
+            default: return nil;
+            }
+        if (k)
+            [out appendString:@", "];
+        [out appendString:lit];
+        }
+    [out appendString:@")"];
+    return out;
+    }
+
 - (nullable NSString*)wgPrint
     {
     [self wgResetAnalysis];
+    self.tables = [NSMutableArray array];
     XTIRType* selfT = self.fn.paramTypes.count ? self.fn.paramTypes[0] : nil;
     self.objLayout = selfT.kind == XTIRTypeKindPtr ? selfT.pointeeType.layout : nil;
     NSArray<XTIRLayoutField*>* fl = self.objLayout.fields;
@@ -1802,6 +1857,7 @@ static NSString* wgArrFnW(NSString* w)
         return nil;
     if (![self analyse])
         return nil;
+    [self addLargeHelperTables];
     NSUInteger bi = 0;
     for (XTIRBlock* b in self.fn.blocks)
         self.blockIndex[b.name] = @(bi++);
@@ -1900,6 +1956,7 @@ static NSString* wgArrFnW(NSString* w)
     // value with an operator its type takes: workgroups of 256, combined
     // through workgroup memory; thread 0 writes the group's partial.
     __block BOOL devred = self.redOps != nil && self.reductionFields.count > 0;
+    uint64_t wgOther = 0;
     NSMutableString* wgDecls = [NSMutableString string];
     NSMutableString* wgTail = [NSMutableString string];
     [self.reductionFields enumerateIndexesUsingBlock:^(NSUInteger k, BOOL* stop) {
@@ -1944,6 +2001,8 @@ static NSString* wgArrFnW(NSString* w)
     }];
     if (bad)
         return nil;
+    if (devred)
+        wgOther += (uint64_t)self.reductionFields.count * 256 * 4;
     // The array reductions (#143): `arr=<off>:<bytes>:<tg>` each, the array a
     // binding of atomics after the reductions'; one of at most 16 KB also a
     // copy in workgroup memory. As the port.
@@ -1978,6 +2037,7 @@ static NSString* wgArrFnW(NSString* w)
             NSString* idv = c == '&' ? (sgn ? @"-1i" : @"0xffffffffu")
                             : mm ? (isMin ? (sgn ? @"2147483647i" : @"0xffffffffu") : (sgn ? @"(-2147483647i - 1i)" : @"0u"))
                             : (sgn ? @"0i" : @"0u");
+            wgOther += (uint64_t)n * 4;
             [arrDecls appendFormat:@"var<workgroup> xc_tg%lu: array<atomic<%@>, %lld>;\n", (unsigned long)k, ty, n];
             [arrFill appendFormat:@"  for (var i = lid; i < %lldu; i = i + %uu) { atomicStore(&xc_tg%lu[i], %@); }\n", n, wgSize,
                                   (unsigned long)k, idv];
@@ -2046,8 +2106,45 @@ static NSString* wgArrFnW(NSString* w)
         [meta appendString:@" wgsl fast"];
     else
         [meta appendString:@" wgsl"];
+    // Read-only tables: one copy in workgroup memory, written once by the
+    // workgroup's first invocation at the head of the entry point, where the
+    // kernel's 16 KB workgroup budget holds them; a Private array would be a
+    // copy in every invocation (#2161), measured 4x slower at 256 entries on
+    // WebGPU. Past the budget: Private, as before.
+    uint64_t tblBudget = wgOther >= 16384 ? 0 : 16384 - wgOther;
+    uint64_t tblUsed = 0;
+    BOOL anyWgTbl = NO;
+    NSMutableString* tblDecls = [NSMutableString string];
+    NSMutableString* tblInit = [NSMutableString string];
+    for (NSUInteger ti = 0; ti < self.tables.count; ti++)
+        {
+        XTIRLayout* l = nil;
+        XTIRSymbol* g = [self tableSymbolNamed:self.tables[ti] layout:&l];
+        NSString* vals = [self wgTableValues:g layout:l];
+        if (!vals)
+            {
+            [self because:[NSString stringWithFormat:@"it uses the global %@", wgShownName(self.tables[ti])]];
+            return nil;
+            }
+        NSString* ty = wgType(l.elementType);
+        uint64_t bytes = l.elementCount64 * l.elementType.byteWidth;
+        if (tblUsed + bytes <= tblBudget)
+            {
+            [tblDecls appendFormat:@"var<workgroup> tbl_%lu: array<%@, %llu>;\n", (unsigned long)ti, ty,
+                                    (unsigned long long)l.elementCount64];
+            [tblInit appendFormat:@"  if (lid == 0u) { tbl_%lu = %@; }\n", (unsigned long)ti, vals];
+            tblUsed += bytes;
+            anyWgTbl = YES;
+            }
+        else
+            [tblDecls appendFormat:@"var<private> tbl_%lu: array<%@, %llu> = %@;\n", (unsigned long)ti, ty,
+                                    (unsigned long long)l.elementCount64, vals];
+        }
+    if (anyWgTbl)
+        [body insertString:[NSString stringWithFormat:@"%@  workgroupBarrier();\n", tblInit] atIndex:0];
     NSMutableString* out = [NSMutableString stringWithFormat:@"%@\n", meta];
     [out appendString:decls];
+    [out appendString:tblDecls];
     if (!self.fast)
         [out appendString:@"var<private> xc_zero: u32;\n"];
     if (devred)
@@ -2059,7 +2156,7 @@ static NSString* wgArrFnW(NSString* w)
         [out appendFormat:@"@compute @workgroup_size(256)\nfn main(@builtin(global_invocation_id) gid: vec3<u32>, "
                           @"@builtin(local_invocation_index) lid: u32, @builtin(workgroup_id) wid: vec3<u32>) {\n%@%@}\n",
                           self.wf.vars, body];
-    else if (anyTg)
+    else if (anyTg || anyWgTbl)
         [out appendFormat:@"@compute @workgroup_size(64)\nfn main(@builtin(global_invocation_id) gid: vec3<u32>, "
                           @"@builtin(local_invocation_index) lid: u32) {\n%@%@}\n",
                           self.wf.vars, body];

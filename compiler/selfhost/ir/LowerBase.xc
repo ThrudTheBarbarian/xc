@@ -870,6 +870,13 @@ class ClassInfo
     // runtime can ask the block for its address and size (gpuGlobal).
     Array* _mGlobals;
     Map* _mGlobalOf;  // value seq -> global name
+    // Read-only tables a helper reads (helpers only): data globals no function
+    // in the module writes or lets its address escape, whose values the kernel
+    // embeds as constant data instead of the host binding a buffer. Shared
+    // with the helpers the kernel prints; a table's index in the list names
+    // it tbl_<k>. As the reference's tables/tableOf.
+    Array* _mTables;
+    Map* _mTableOf;   // value seq -> table name
     // Helpers (functions the kernel calls, transitively): printed once each,
     // in the order they finish, so a callee is defined before its caller.
     // The printer's state is per function, so printing a helper from inside
@@ -984,6 +991,10 @@ class ClassInfo
     Map* _sWordBufs;  // buffer variable (String) -> 1: a buffer of 32-bit words
     u32 _sLocalObj;
     Map* _sBufVar;    // "f<k>" for a captured array field, "g<i>" for a global -> variable (Number)
+    Map* _sTableVar;  // a read-only table's name -> its array variable (Number)
+    Map* _sTableComp; // a read-only table in workgroup storage -> its constant composite (Number)
+    u32 _sTblUsed;    // workgroup bytes the kernel's read-only tables take so far
+    u32 _sTblBudget;  // bytes available to them (16 KB minus other workgroup copies)
     u32 _sDzVar;      // the divide-by-zero flag word's variable (the last binding), or 0
     u32 _sDzHit;      // …the thread's "has divided by zero" (a Function bool), and
     u32 _sDzTid;      // …its index, which it lowers its site's word to (#1926)

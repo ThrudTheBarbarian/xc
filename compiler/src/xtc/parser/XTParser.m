@@ -405,6 +405,15 @@ static inline BOOL XTIsPointerSigil(XTTokenType t)
             XTASTNode* decl = [self parseTopLevelDeclaration];
             if (decl)
                 [decls addObject:decl];
+            // A function's tree, by name: a `par` block's gpuGlobal methods name
+            // the globals its helper functions read too (#2161).
+            if ([decl isKindOfClass:[XTFunctionDeclNode class]] && ((XTFunctionDeclNode*)decl).body)
+                {
+                NSMutableDictionary* fb = self.blkState[@"fnBodies"];
+                if (!fb)
+                    self.blkState[@"fnBodies"] = fb = [NSMutableDictionary dictionary];
+                fb[((XTFunctionDeclNode*)decl).funcName] = decl;
+                }
             // The program's globals so far, by name: a `par` body that uses one
             // gets it on the GPU as a buffer (gpuGlobal, XTParser+Blocks.m).
             if ([decl isKindOfClass:[XTVariableDeclNode class]] && ((XTVariableDeclNode*)decl).declaredType)

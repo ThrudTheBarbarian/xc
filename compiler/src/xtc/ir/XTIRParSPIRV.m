@@ -65,11 +65,12 @@ enum
     SpvOpBitwiseOr = 197, SpvOpBitwiseXor = 198, SpvOpBitwiseAnd = 199, SpvOpNot = 200,
     SpvOpLoopMerge = 246, SpvOpSelectionMerge = 247, SpvOpLabel = 248, SpvOpBranch = 249,
     SpvOpBranchConditional = 250, SpvOpSwitch = 251, SpvOpReturn = 253, SpvOpReturnValue = 254, SpvOpUnreachable = 255,
-    SpvOpTypeArray = 28, SpvOpControlBarrier = 224,
+    SpvOpTypeArray = 28, SpvOpConstantComposite = 44, SpvOpControlBarrier = 224,
 };
 enum
 {
     SpvStorageInput = 1, SpvStoragePushConstant = 9, SpvStorageStorageBuffer = 12, SpvStorageFunction = 7,
+    SpvStoragePrivate = 6,
     SpvDecBlock = 2, SpvDecNoContraction = 42, SpvDecArrayStride = 6, SpvDecNonWritable = 24, SpvDecBuiltIn = 11, SpvDecBinding = 33,
     SpvDecDescriptorSet = 34, SpvDecOffset = 35, SpvBuiltInGlobalInvocationId = 28,
     SpvStorageWorkgroup = 4, SpvBuiltInWorkgroupId = 26, SpvBuiltInLocalInvocationId = 27,
@@ -416,6 +417,9 @@ static BOOL spvNarrowSigned(XTIRType* t)
 @property(nonatomic) uint32_t dzTid;               // …and its index, which it lowers its site's word to
 @property(nonatomic) uint32_t localObjType;
 @property(nonatomic) NSMutableDictionary<NSNumber*, NSNumber*>* bufVar;       // field / global index -> variable
+@property(nonatomic) NSMutableDictionary<NSString*, NSNumber*>* spvTableVar;   // table name -> its array variable
+@property(nonatomic) NSMutableDictionary<NSString*, NSNumber*>* spvTableComp;  // workgroup table name -> its constant composite
+@property(nonatomic) NSMutableDictionary<NSString*, NSNumber*>* spvTblWg;      // workgroup table bytes: "used", "budget"
 @property(nonatomic) BOOL span32;                                             // the 32-bit span form (no Int64)
 @property(nonatomic) NSMutableSet<NSNumber*>* narrowVals;                     // in it, lo/hi loads held as u32
 @property(nonatomic) NSDictionary<NSNumber*, NSString*>* fullCmps;            // the full form's compares: "h" / "l"
@@ -426,7 +430,7 @@ static BOOL spvNarrowSigned(XTIRType* t)
 
 @implementation XTIRParMSL (SPIRVState)
 
-static char kSpv, kSf, kHelpers, kMember, kLocal, kLocalT, kDzVar, kDzHit, kDzTid, kBufVar, kNarrowShift, kWordBufs, kByteBufs, kSpan32, kNarrowVals, kFullCmps, kFullC;
+static char kSpv, kSf, kHelpers, kMember, kLocal, kLocalT, kDzVar, kDzHit, kDzTid, kBufVar, kNarrowShift, kWordBufs, kByteBufs, kSpan32, kNarrowVals, kFullCmps, kFullC, kTableVar, kTableComp, kTblWg;
 
 - (NSDictionary*)fullCmps { return objc_getAssociatedObject(self, &kFullCmps); }
 - (void)setFullCmps:(NSDictionary*)v { objc_setAssociatedObject(self, &kFullCmps, v, OBJC_ASSOCIATION_RETAIN); }
@@ -465,6 +469,12 @@ static char kSpv, kSf, kHelpers, kMember, kLocal, kLocalT, kDzVar, kDzHit, kDzTi
 - (void)setLocalObjType:(uint32_t)v { objc_setAssociatedObject(self, &kLocalT, @(v), OBJC_ASSOCIATION_RETAIN); }
 - (NSMutableDictionary*)bufVar { return objc_getAssociatedObject(self, &kBufVar); }
 - (void)setBufVar:(NSMutableDictionary*)v { objc_setAssociatedObject(self, &kBufVar, v, OBJC_ASSOCIATION_RETAIN); }
+- (NSMutableDictionary*)spvTableVar { return objc_getAssociatedObject(self, &kTableVar); }
+- (void)setSpvTableVar:(NSMutableDictionary*)v { objc_setAssociatedObject(self, &kTableVar, v, OBJC_ASSOCIATION_RETAIN); }
+- (NSMutableDictionary*)spvTableComp { return objc_getAssociatedObject(self, &kTableComp); }
+- (void)setSpvTableComp:(NSMutableDictionary*)v { objc_setAssociatedObject(self, &kTableComp, v, OBJC_ASSOCIATION_RETAIN); }
+- (NSMutableDictionary*)spvTblWg { return objc_getAssociatedObject(self, &kTblWg); }
+- (void)setSpvTblWg:(NSMutableDictionary*)v { objc_setAssociatedObject(self, &kTblWg, v, OBJC_ASSOCIATION_RETAIN); }
 
 @end
 
@@ -1273,6 +1283,14 @@ static char kSpv, kSf, kHelpers, kMember, kLocal, kLocalT, kDzVar, kDzHit, kDzTi
     h.fast = self.fast;
     h.spv = self.spv;
     h.spvHelpers = self.spvHelpers;
+    h.tables = self.tables;
+    h.spvTableVar = self.spvTableVar;
+    h.spvTableComp = self.spvTableComp;
+    h.spvTblWg = self.spvTblWg;
+    h.globals = self.globals;
+    h.bufVar = self.bufVar;
+    h.wordBufs = self.wordBufs;
+    h.byteBufs = self.byteBufs;
     uint32_t f = [h spvHelper];
     if (!f)
         {
@@ -1942,6 +1960,29 @@ static BOOL spvArrTg(NSString* w)
                 self.sf.recipeOf[@(i.result.valueId)] = r;
                 return YES;
                 }
+            NSString* tn = self.tableOf[@(i.result.valueId)];
+            if (tn)
+                {
+                NSNumber* tv = self.spvTableVar[tn];
+                uint32_t var = 0;
+                if (tv)
+                    var = tv.unsignedIntValue;
+                else
+                    {
+                    var = [self spvDeclareTable:tn];
+                    if (!var)
+                        return NO;
+                    self.spvTableVar[tn] = @(var);
+                    }
+                XTSpvRecipe* r = [XTSpvRecipe new];
+                r.base = var;
+                r.storage = self.spvTableComp[tn] ? SpvStorageWorkgroup : SpvStoragePrivate;
+                r.members = @[];
+                r.pointee = rt.pointeeType;
+                r.local = YES;
+                self.sf.recipeOf[@(i.result.valueId)] = r;
+                return YES;
+                }
             NSString* g = self.globalOf[@(i.result.valueId)];
             if (!g)
                 return NO;
@@ -2451,6 +2492,71 @@ static BOOL spvArrTg(NSString* w)
     [out addObjectsFromArray:[f.code subarrayWithRange:NSMakeRange(2, f.code.count - 2)]];
     }
 
+// A read-only table's variable: an array of its SPIR-V element type, filled
+// from the symbol's static initialiser by a constant composite the first
+// invocation copies in (Workgroup storage while the budget holds it, else a
+// Private variable with that initialiser). Returns the variable's id, or 0.
+- (uint32_t)spvDeclareTable:(NSString*)name
+    {
+    XTIRLayout* l = nil;
+    XTIRSymbol* g = [self tableSymbolNamed:name layout:&l];
+    if (!g || !l || !l.isArray || !parTableElem(l.elementType))
+        return 0;
+    XTIRType* et = l.elementType;
+    uint32_t ety = [self spvType:et];
+    if (!ety || l.elementCount64 > 0xffffffffull)
+        return 0;
+    uint32_t n = (uint32_t)l.elementCount64;
+    XTSpvModule* m = self.spv;
+    uint32_t arrT = [m cached:[NSString stringWithFormat:@"tblarr%u_%u", ety, n] op:SpvOpTypeArray
+                         words:@[ @(ety), @([m u32:n]) ] resultFirst:YES];
+    uint32_t ew = et.byteWidth;
+    BOOL wide = ew == 8;
+    NSMutableArray<NSNumber*>* words = [NSMutableArray arrayWithObjects:@(arrT), @0, nil];
+    for (uint64_t k = 0; k < l.elementCount64; k++)
+        {
+        uint64_t raw = parTableBits(g, k, ew);
+        uint64_t bits = raw;
+        switch (et.kind)
+            {
+            case XTIRTypeKindI8: bits = (uint64_t)(int64_t)(int8_t)raw; break;
+            case XTIRTypeKindI16: bits = (uint64_t)(int64_t)(int16_t)raw; break;
+            case XTIRTypeKindU8: bits = raw & 0xff; break;
+            case XTIRTypeKindU16: bits = raw & 0xffff; break;
+            case XTIRTypeKindI32: case XTIRTypeKindU32: case XTIRTypeKindF32: bits = (uint32_t)raw; break;
+            case XTIRTypeKindI64: case XTIRTypeKindU64: break;
+            default: return 0;
+            }
+        uint32_t c = [m constant:ety bits:bits wide:wide];
+        [words addObject:@(c)];
+        }
+    uint32_t comp = [m newId];
+    words[1] = @(comp);
+    spvOp(m.globals, SpvOpConstantComposite, words);
+    uint32_t var = [m newId];
+    // Workgroup storage where the kernel's workgroup budget holds the table:
+    // the workgroup's first invocation writes the constant array into the one
+    // copy shared by its threads (spvPrint's init). Private storage would be
+    // a copy in every invocation (#2161): measured 10x slower at 256 entries
+    // on NVIDIA Vulkan and 4x on WebGPU.
+    uint64_t bytes = l.elementCount64 * ew;
+    uint64_t have = [self.spvTblWg[@"used"] unsignedLongLongValue];
+    uint64_t budget = [self.spvTblWg[@"budget"] unsignedLongLongValue];
+    if (have + bytes <= budget)
+        {
+        spvOp(m.globals, SpvOpVariable, @[ @([m pointer:SpvStorageWorkgroup to:arrT]), @(var),
+                                           @(SpvStorageWorkgroup) ]);
+        self.spvTblWg[@"used"] = @(have + bytes);
+        if (!self.spvTableComp)
+            self.spvTableComp = [NSMutableDictionary dictionary];
+        self.spvTableComp[name] = @(comp);
+        }
+    else
+        spvOp(m.globals, SpvOpVariable, @[ @([m pointer:SpvStoragePrivate to:arrT]), @(var),
+                                           @(SpvStoragePrivate), @(comp) ]);
+    return var;
+    }
+
 // ── a helper ────────────────────────────────────────────────────────────────
 
 // This (helper-mode) printer's function as a SPIR-V function of scalars: its id, or 0.
@@ -2462,7 +2568,8 @@ static BOOL spvArrTg(NSString* w)
     self.bufferFields = [NSMutableIndexSet indexSet];
     self.reductionFields = [NSMutableIndexSet indexSet];
     self.blockIndex = [NSMutableDictionary dictionary];
-    self.globals = [NSMutableArray array];
+    if (!self.globals)
+        self.globals = [NSMutableArray array];
     self.globalOf = [NSMutableDictionary dictionary];
     if (![self analyse])
         return 0;
@@ -2697,11 +2804,13 @@ static BOOL spvArrTg(NSString* w)
     self.objLayout = selfT.kind == XTIRTypeKindPtr ? selfT.pointeeType.layout : nil;
     self.globals = [NSMutableArray array];
     self.globalOf = [NSMutableDictionary dictionary];
+    self.tables = [NSMutableArray array];
     NSArray<XTIRLayoutField*>* fl = self.objLayout.fields;
     if (!self.objLayout || fl.count < 3 || fl[1].type.kind != XTIRTypeKindI64 || fl[2].type.kind != XTIRTypeKindI64)
         return nil;
     if (![self analyse])
         return nil;
+    [self addLargeHelperTables];
     NSUInteger bi = 0;
     for (XTIRBlock* b in self.fn.blocks)
         self.blockIndex[b.name] = @(bi++);
@@ -2709,6 +2818,7 @@ static BOOL spvArrTg(NSString* w)
     XTSpvModule* m = [XTSpvModule new];
     self.spv = m;
     self.spvHelpers = [NSMutableDictionary dictionary];
+    self.spvTableVar = [NSMutableDictionary dictionary];
     self.bufVar = [NSMutableDictionary dictionary];
     self.memberOf = [NSMutableDictionary dictionary];
     self.narrowShiftOf = [NSMutableDictionary dictionary];
@@ -3010,6 +3120,20 @@ static BOOL spvArrTg(NSString* w)
         [meta appendString:[self dzList]];
         }
 
+    // The workgroup-memory budget for read-only tables: 16 KB minus what
+    // the device reduction's and array reductions' workgroup copies take.
+    {
+    uint64_t wgOther = devred ? (uint64_t)self.reductionFields.count * 256 * 4 : 0;
+    for (NSUInteger k = 0; self.arrUsed && k < fl.count; k++)
+        {
+        NSString* aw = [self.arrUsed containsIndex:k] ? [XTIRParMSL arrayReductionOf:k] : nil;
+        if (aw && spvArrTg(aw))
+            wgOther += (uint64_t)XTParArrElems(aw) * 4;
+        }
+    uint64_t budget = wgOther >= 16384 ? 0 : 16384 - wgOther;
+    self.spvTableComp = [NSMutableDictionary dictionary];
+    self.spvTblWg = [NSMutableDictionary dictionaryWithObjectsAndKeys:@(0u), @"used", @(budget), @"budget", nil];
+    }
     // The kernel function.
     uint32_t voidT = [m typeVoid];
     uint32_t fnT = [m cached:[NSString stringWithFormat:@"fn%u", voidT] op:SpvOpTypeFunction words:@[ @(voidT) ]
@@ -3019,6 +3143,7 @@ static BOOL spvArrTg(NSString* w)
     NSMutableArray<NSNumber*>* header = [NSMutableArray array];
     spvOp(header, SpvOpFunction, @[ @(voidT), @(mainId), @0, @(fnT) ]);
     [self place:[self label]];
+    NSUInteger tblInitAt = self.sf.code.count;
     self.localObj = [self localVar:localT];
     if (![self spvDeclareValues])
         return nil;
@@ -3184,11 +3309,59 @@ static BOOL spvArrTg(NSString* w)
     [self emit:SpvOpReturn words:@[]];
     [self emit:SpvOpFunctionEnd words:@[]];
     }
+    // A read-only table in Workgroup storage: the workgroup's first
+    // invocation stores the constant array into the shared copy, then the
+    // barrier, at the head of the entry block (#2161).
+    {
+    NSMutableArray<NSArray<NSNumber*>*>* wt = [NSMutableArray array];
+    for (NSString* tn in self.tables)
+        if (self.spvTableComp[tn] && self.spvTableVar[tn])
+            [wt addObject:@[ self.spvTableVar[tn], self.spvTableComp[tn] ]];
+    if (wt.count)
+        {
+        if (lidV == 0)
+            {
+            lidV = [m newId];
+            spvOp(m.globals, SpvOpVariable, @[ @([m pointer:SpvStorageInput to:uvec3]), @(lidV), @(SpvStorageInput) ]);
+            spvOp(m.decos, SpvOpDecorate, @[ @(lidV), @(SpvDecBuiltIn), @(SpvBuiltInLocalInvocationId) ]);
+            [interface addObject:@(lidV)];
+            }
+        XTSpvFunc* kernelSf = self.sf;
+        XTSpvFunc* initSf = [self spvNewFunc];
+        self.sf = initSf;
+        uint32_t boolT = [m typeBool];
+        uint32_t lidLoad = [self emit:SpvOpLoad type:uvec3 args:@[ @(lidV) ]];
+        uint32_t lidx = [self emit:SpvOpCompositeExtract type:u32t args:@[ @(lidLoad), @0 ]];
+        uint32_t is0 = [self emit:SpvOpIEqual type:boolT args:@[ @(lidx), @([m u32:0]) ]];
+        uint32_t thenL = [self label], mergeL = [self label];
+        [self emit:SpvOpSelectionMerge words:@[ @(mergeL), @0 ]];
+        [self emit:SpvOpBranchConditional words:@[ @(is0), @(thenL), @(mergeL) ]];
+        [self place:thenL];
+        for (NSArray<NSNumber*>* p in wt)
+            [self emit:SpvOpStore words:@[ p[0], p[1] ]];
+        [self emit:SpvOpBranch words:@[ @(mergeL) ]];
+        [self place:mergeL];
+        uint32_t scope = [m u32:2];      // Workgroup
+        uint32_t sem = [m u32:0x108];    // AcquireRelease | WorkgroupMemory
+        [self emit:SpvOpControlBarrier words:@[ @(scope), @(scope), @(sem) ]];
+        self.sf = kernelSf;
+        [kernelSf.code insertObjects:initSf.code
+                            atIndexes:[NSIndexSet indexSetWithIndexesInRange:NSMakeRange(tblInitAt, initSf.code.count)]];
+        }
+    }
     if (self.why)
         return nil;
 
     // The head, now that the interface is known.
     spvOp(m.head, SpvOpMemoryModel, @[ @0, @1 ]);   // Logical, GLSL450
+    // A read-only table's Private variable is an interface variable too
+    // (declared while the body or a helper was printed).
+    for (NSString* tn in self.tables)
+        {
+        NSNumber* tv = self.spvTableVar[tn];
+        if (tv)
+            [interface addObject:tv];
+        }
     NSMutableArray* ep = [NSMutableArray arrayWithObjects:@5, @(mainId), nil];   // GLCompute
     [ep addObjectsFromArray:spvString(@"main")];
     [ep addObjectsFromArray:interface];

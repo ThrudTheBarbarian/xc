@@ -430,6 +430,14 @@ static NSString* ptxRedStep(NSString* op, XTIRType* t, NSString* d, NSString* a,
     return [NSString stringWithFormat:@"\t%@ %@, %@, %@;\n", ins, d, a, b];
     }
 
+// A global's name as it is shown in the par-gpu warning.
+static NSString* ptxShownName(NSString* irName)
+    {
+    NSRange r = [irName rangeOfString:@"__"];
+    NSString* s = (r.location != NSNotFound && r.location > 0) ? [irName substringToIndex:r.location] : irName;
+    return [s stringByReplacingOccurrencesOfString:@"$" withString:@"."];
+    }
+
 static NSString* ptxMem(XTIRType* t)
     {
     switch (t.kind)
@@ -444,6 +452,46 @@ static NSString* ptxMem(XTIRType* t)
         case XTIRTypeKindF64: return @"f64";
         default: return nil;
         }
+    }
+
+// A read-only table's declaration: `.global .align <w> .<type> tbl_<ti>[<count>]
+// = { ... };` at module scope, its values from the symbol's static initialiser.
+static NSString* ptxTableDecl(XTIRSymbol* g, XTIRLayout* l, NSUInteger ti)
+    {
+    XTIRType* et = l.elementType;
+    NSString* m = ptxMem(et);
+    if (!m || !parTableElem(et))
+        return nil;
+    uint32_t ew = et.byteWidth;
+    // Device memory, not `.const`: a warp indexing a constant-bank table
+    // divergently serialises on it (16x slower for 256 entries, #2161).
+    NSMutableString* out = [NSMutableString stringWithFormat:@".global .align %u .%@ tbl_%lu[%llu] = {", ew, m,
+                                                              (unsigned long)ti,
+                                                              (unsigned long long)l.elementCount64];
+    for (uint64_t k = 0; k < l.elementCount64; k++)
+        {
+        uint64_t bits = parTableBits(g, k, ew);
+        NSString* lit = nil;
+        switch (et.kind)
+            {
+            case XTIRTypeKindI8: lit = [NSString stringWithFormat:@"%d", (int)(int8_t)bits]; break;
+            case XTIRTypeKindI16: lit = [NSString stringWithFormat:@"%d", (int)(int16_t)bits]; break;
+            case XTIRTypeKindU8: lit = [NSString stringWithFormat:@"%u", (unsigned)(uint8_t)bits]; break;
+            case XTIRTypeKindU16: lit = [NSString stringWithFormat:@"%u", (unsigned)(uint16_t)bits]; break;
+            case XTIRTypeKindI32: case XTIRTypeKindU32:
+                lit = [NSString stringWithFormat:@"0x%08X", (unsigned)(uint32_t)bits]; break;
+            case XTIRTypeKindI64: case XTIRTypeKindU64:
+                lit = [NSString stringWithFormat:@"0x%016llX", (unsigned long long)bits]; break;
+            case XTIRTypeKindF32:
+                lit = [NSString stringWithFormat:@"0f%08X", (unsigned)(uint32_t)bits]; break;
+            default: return nil;
+            }
+        if (k)
+            [out appendString:@", "];
+        [out appendString:lit];
+        }
+    [out appendString:@"};\n"];
+    return out;
     }
 
 // A constant of type t in its register form: a narrow one extended by its own
@@ -636,6 +684,8 @@ static NSString* ptxNarrowFix(XTIRType* t, NSString* r)
 - (NSString*)ptxSpaceOf:(XTIROperand*)addr
     {
     XTParSpace sp = (XTParSpace)[self.space[@(addr.valueId)] unsignedIntegerValue];
+    if (sp == XTParSpaceTable)
+        return @"global";
     return sp == XTParSpaceDevice || sp == XTParSpaceConstant ? @"global" : @"local";
     }
 
@@ -1235,6 +1285,10 @@ static NSString* ptxNarrowFix(XTIRType* t, NSString* r)
             NSNumber* loc = self.localOf[@(i.result.valueId)];
             if (loc)
                 return [NSString stringWithFormat:@"\tmov.u64 %@, loc_%@;\n", r, loc];
+            NSString* tn = self.tableOf[@(i.result.valueId)];
+            if (tn)
+                return [NSString stringWithFormat:@"\tmov.u64 %@, tbl_%lu;\n", r,
+                                                  (unsigned long)[self.tables indexOfObject:tn]];
             NSString* g = self.globalOf[@(i.result.valueId)];
             if (!g)
                 return nil;
@@ -1405,6 +1459,7 @@ static NSString* ptxNarrowFix(XTIRType* t, NSString* r)
                 h.helperBodies = self.helperBodies;
                 h.helperCalled = self.helperCalled;
                 h.inlineSerial = self.inlineSerial;
+                h.tables = self.tables;
                 NSString* text = [h ptxHelper:fn];
                 if (!text)
                     {
@@ -1759,6 +1814,18 @@ static NSString* ptxNarrowFix(XTIRType* t, NSString* r)
     // then puts it back to 0 for the next launch (a module global starts at 0).
     if (devred)
         [out appendString:@".global .align 4 .u32 par_done;\n"];
+    for (NSUInteger ti = 0; ti < self.tables.count; ti++)
+        {
+        XTIRLayout* tl = nil;
+        XTIRSymbol* g = [self tableSymbolNamed:self.tables[ti] layout:&tl];
+        NSString* decl = g && tl ? ptxTableDecl(g, tl, ti) : nil;
+        if (!decl)
+            {
+            [self because:[NSString stringWithFormat:@"it uses the global %@", ptxShownName(self.tables[ti])]];
+            return nil;
+            }
+        [out appendString:decl];
+        }
     for (NSString* h in self.helperText)
         [out appendString:h];
     [out appendFormat:@".visible .entry par_kernel(%@)\n{\n", [params componentsJoinedByString:@", "]];

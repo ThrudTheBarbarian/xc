@@ -48,6 +48,10 @@
 #import "XTTypeTable.h"
 #import <objc/runtime.h>
 
+// XTParser+ParFrame.m: the identifier names and called function names under
+// an AST node (#2161).
+void XTParCollectNames(XTASTNode* n, NSMutableOrderedSet* ids, NSMutableOrderedSet* calls);
+
 // The value of an expression made of integer literals, casts and + - *, else
 // `*ok` stays NO: a grid's extent when it is a constant. Mirrored in the port.
 static int64_t parFoldConstant(XTASTNode* e, BOOL* ok)
@@ -2860,6 +2864,53 @@ static BOOL XTParMayBeMatMul(XTBlockNode* body)
             if (!arr)
                 [globs addObject:n];
             }
+        // The globals the helper functions this body calls read, transitively
+        // (#2161): a read-only table a helper reads is bound by the runtime as
+        // a read-only storage buffer (glob=), so gpuGlobal must name it too.
+        NSMutableArray<NSString*>* helperGlobs = [NSMutableArray array];
+        {
+        NSMutableOrderedSet* calls = [NSMutableOrderedSet orderedSet];
+        // Sorted the same way as the port's Parser.parSortStr: the walk's
+        // order is not the tree's.
+        XTParCollectNames(body, [NSMutableOrderedSet orderedSet], calls);
+        NSDictionary* fnBodies = self.blkState[@"fnBodies"];
+        NSMutableOrderedSet* seenFns = [NSMutableOrderedSet orderedSet];
+        NSMutableArray<NSString*>* queue = [NSMutableArray arrayWithArray:[calls.array sortedArrayUsingSelector:@selector(compare:)]];
+        while (queue.count)
+            {
+            NSString* fn = queue.firstObject;
+            [queue removeObjectAtIndex:0];
+            if ([seenFns containsObject:fn])
+                continue;
+            [seenFns addObject:fn];
+            XTFunctionDeclNode* f = fnBodies[fn];
+            if (!f || !f.body)
+                continue;
+            NSMutableOrderedSet* ids = [NSMutableOrderedSet orderedSet];
+            NSMutableOrderedSet* cs = [NSMutableOrderedSet orderedSet];
+            XTParCollectNames(f.body, ids, cs);
+            for (NSString* n in [ids.array sortedArrayUsingSelector:@selector(compare:)])
+                {
+                XTType* t = topVars[n];
+                if (!t || [globs containsObject:n] || [helperGlobs containsObject:n])
+                    continue;
+                // Only a table of kParTableBufBytes (1 KB) or more: one the
+                // optimised kernel reads as a global buffer, bound read-only
+                // by the runtime. A smaller table stays on the helper's
+                // constant-data path (#2161).
+                if (![t isKindOfClass:[XTArrayType class]])
+                    continue;
+                XTArrayType* at = (XTArrayType*)t;
+                if ((uint64_t)at.elementCount * (uint64_t)at.elementType.byteWidth < 1024)
+                    continue;
+                [helperGlobs addObject:n];
+                }
+            for (NSString* c in [cs.array sortedArrayUsingSelector:@selector(compare:)])
+                if (![seenFns containsObject:c])
+                    [queue addObject:c];
+            }
+        [globs addObjectsFromArray:helperGlobs];
+        }
         XTType* u8p = [XTPointerType pointerToType:[self.typeTable typeForName:@"u8"]];
         XTType* ptrT = [self.typeTable typeForName:@"pointer"];
         NSMutableArray<XTASTNode*>* addrSt = [NSMutableArray array];
@@ -2922,7 +2973,9 @@ static BOOL XTParMayBeMatMul(XTBlockNode* body)
                         && [((XTIdentifierNode*)sub.index).identName isEqualToString:iv.varName])
                         wall = YES;
                     }
-            if ([topVars[g] isKindOfClass:[XTArrayType class]] && readsOnly(g))
+            // A global only a helper reads is the kernel's to read, nothing
+            // the block writes (a written one keeps the helper on the CPU).
+            if ([topVars[g] isKindOfClass:[XTArrayType class]] && (readsOnly(g) || [helperGlobs containsObject:g]))
                 {
                 XTBlockNode* thenR = [[XTBlockNode alloc]
                     initWithStatements:@[ [[XTReturnNode alloc]

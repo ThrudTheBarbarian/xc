@@ -61,6 +61,41 @@
         if (IRType.is(t, tyF64)) return self.ptxS("f64");
         return (String*)0;
         }
+    // A read-only table's declaration: `.global .align <w> .<type> tbl_<ti>[<count>]
+    // = { ... };` at module scope, its values from the symbol's static initialiser.
+    final String* ptxTableDecl(String* name, u32 ti)
+        {
+        IRSymbol* gs = self.mslSymNamed(name);
+        if (gs == (IRSymbol*)0) return (String*)0;
+        IRLayout* l = self.mslLayoutOf(gs.dataType());
+        if (l == (IRLayout*)0 || !l.isArray() || !mslTableElem(l.elemType())) return (String*)0;
+        String* et = l.elemType();
+        String* m = ptxMem(et);
+        if (m == (String*)0) return (String*)0;
+        u32 ew = self.gpuBytes(et);
+        u64 count = l.elemCount64();
+        // Device memory, not `.const`: a warp indexing a constant-bank table
+        // divergently serialises on it (16x slower for 256 entries, #2161).
+        String* out = String.withFormat(".global .align %u .%s tbl_%u[%llu] = {", ew, m.cString(), ti, count);
+        for (u64 k = (u64)0; k < count; k = k + (u64)1)
+            {
+            u64 bits = self.mslTableBits(gs, k, ew);
+            u32 u = (u32)bits;
+            String* lit = (String*)0;
+            if (IRType.is(et, tyI8)) lit = String.withI64((i64)(i8)u);
+            else if (IRType.is(et, tyI16)) lit = String.withI64((i64)(i16)u);
+            else if (IRType.is(et, tyU8)) lit = String.withU32((u32)(u8)u);
+            else if (IRType.is(et, tyU16)) lit = String.withU32((u32)(u16)u);
+            else if (IRType.is(et, tyI32) || IRType.is(et, tyU32)) { lit = self.ptxS("0x"); lit.append(self.ptxHex((u64)u, (i32)8)); }
+            else if (IRType.is(et, tyI64) || IRType.is(et, tyU64)) { lit = self.ptxS("0x"); lit.append(self.ptxHex(bits, (i32)16)); }
+            else if (IRType.is(et, tyF32)) { lit = self.ptxS("0f"); lit.append(self.ptxHex((u64)u, (i32)8)); }
+            else return (String*)0;
+            if (k > (u64)0) out.appendCString(", ");
+            out.append(lit);
+            }
+        out.appendCString("};\n");
+        return out;
+        }
     final String* ptxReg(IRValue* v)
         {
         if (_mHelper && _mParams != (Map*)0)
@@ -256,6 +291,7 @@
     final String* ptxSpaceOf(IROperand* addr)
         {
         String* sp = self.mslSpaceOfOp(addr);
+        if (sp != (String*)0 && sp.equals(self.ptxS("table"))) return self.ptxS("global");
         return sp != (String*)0 && (sp.equals(self.ptxS("device")) || sp.equals(self.ptxS("constant"))) ? self.ptxS("global") : self.ptxS("local");
         }
 
@@ -1091,6 +1127,16 @@
                 s.append(r); s.appendCString(", loc_"); s.append(lk); s.appendCString(";\n");
                 return s;
                 }
+            String* tn = (String*)_mTableOf.get((Hashable*)self.mslKey(rv));
+            if (tn != (String*)0)
+                {
+                u32 ti = (u32)0;
+                for (u32 q = (u32)0; q < _mTables.count(); q = q + (u32)1)
+                    if (((String*)_mTables.get(q)).equals(tn)) { ti = q; break; }
+                String* ts = self.ptxS("\tmov.u64 ");
+                ts.append(r); ts.appendCString(", tbl_"); ts.append(String.withU32(ti)); ts.appendCString(";\n");
+                return ts;
+                }
             String* g = (String*)_mGlobalOf.get((Hashable*)self.mslKey(rv));
             if (g == (String*)0) return (String*)0;
             u32 gi = (u32)0;
@@ -1632,6 +1678,7 @@
         Map* sBlk = _mBlk; Map* sBufs = _mBufs; Map* sReds = _mReds; IRLayout* sObj = _mObj;
         bool sFailed = _mFailed; bool sHelper = _mHelper; Map* sParams = _mParams; Map* sSinit = _mSinit; Map* sDz = _mDz; bool sUsesDz = _mUsesDz; String* sDzFile = _mDzFile; String* sWhy = _mWhy;
         Map* sLocalOf = _mLocalOf; Map* sLocalIndex = _mLocalIndex; Array* sLocalDecls = _mLocalDecls; Array* sLocalBytes = _mLocalBytes; Array* sLocalElem = _mLocalElem;
+        Map* sTableOf = _mTableOf;
         u32 sEdge = _pEdge;
         String* out = ptxHelperText(g, name);
         _mHelperWhy = _mWhy;
@@ -1639,6 +1686,7 @@
         _mBlk = sBlk; _mBufs = sBufs; _mReds = sReds; _mObj = sObj;
         _mFailed = sFailed; _mHelper = sHelper; _mParams = sParams; _mSinit = sSinit; _mDz = sDz; _mUsesDz = sUsesDz; _mDzFile = sDzFile; _mWhy = sWhy;
         _mLocalOf = sLocalOf; _mLocalIndex = sLocalIndex; _mLocalDecls = sLocalDecls; _mLocalBytes = sLocalBytes; _mLocalElem = sLocalElem;
+        _mTableOf = sTableOf;
         _pEdge = sEdge;
         return out;
         }
@@ -1723,6 +1771,8 @@
         _mParams = (Map*)0;
         _mGlobals = new Array();
         _mGlobalOf = new Map();
+        _mTables = new Array();
+        _mTableOf = new Map();
         _pEdge = (u32)0;
         if (f.params().count() == (u32)0) return (String*)0;
         _mObj = self.mslLayoutOf(mslPointee(((IRValue*)f.params().get((u32)0)).ty()));
@@ -1886,6 +1936,18 @@
         // How many workgroups have finished (the reference explains).
         if (devred)
             out.appendCString(".global .align 4 .u32 par_done;\n");
+        for (u32 ti = (u32)0; ti < _mTables.count(); ti = ti + (u32)1)
+            {
+            String* td = self.ptxTableDecl((String*)_mTables.get(ti), ti);
+            if (td == (String*)0)
+                {
+                String* w = String.withCString("it uses the global ");
+                w.append(self.parShown((String*)_mTables.get(ti)));
+                self.parBecause(w);
+                return (String*)0;
+                }
+            out.append(td);
+            }
         for (u32 i = (u32)0; i < _mHelperText.count(); i = i + (u32)1)
             out.append((String*)_mHelperText.get(i));
         out.appendCString(".visible .entry par_kernel("); out.append(params); out.appendCString(")\n{\n");

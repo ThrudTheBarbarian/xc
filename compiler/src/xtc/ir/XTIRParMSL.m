@@ -117,7 +117,140 @@ static const int64_t kParArrTgBytes = 16384;
 // How a pointer's address space is spelt.
 static NSString* spaceName(XTParSpace s)
     {
-    return s == XTParSpaceDevice ? @"device" : s == XTParSpaceConstant ? @"constant" : @"thread";
+    return s == XTParSpaceDevice ? @"device"
+         : (s == XTParSpaceConstant || s == XTParSpaceTable) ? @"constant" : @"thread";
+    }
+
+// ── read-only tables ────────────────────────────────────────────────────────
+// A helper may read a data global array of numeric scalars that no function
+// in the module writes and whose address never escapes: the kernel's compiler
+// then knows the values and embeds them as constant data, rather than the
+// runtime binding a buffer (par-blocks.md, #2161). A table too large stays a
+// buffer on the CPU-only path. Mirrored in the port (parTableOk).
+static const uint64_t kParTableMaxBytes = 16384;
+static const uint64_t kParTableMaxElems = 4096;
+
+// Whether no function of the module writes through, or lets escape, the
+// address of the global g: every AddrOf of it is only element-indexed,
+// copied, or read as a scalar.
+static BOOL parTableUntouched(XTIRModule* module, XTIRSymbol* g)
+    {
+    for (XTIRFunction* f in module.functions)
+        {
+        // The lowering's generated chunk accessor for the runtime's buffer
+        // binding returns the address (it is not called when the table is
+        // not bound, and never writes).
+        if ([f.name hasSuffix:@"$gpuGlobal"])
+            continue;
+        NSMutableSet<NSNumber*>* taint = [NSMutableSet set];
+        for (XTIRBlock* b in f.blocks)
+            {
+            for (XTIRInsn* i in b.instructions)
+                {
+                BOOL refs = NO;
+                for (XTIROperand* o in i.operands)
+                    if (o.kind == XTIROperandKindSym && [module symbolForId:o.symbolId] == g)
+                        refs = YES;
+                if (!refs)
+                    continue;
+                if (i.opcode != XTIROpAddrOf || !i.result || i.result.type.kind != XTIRTypeKindPtr ||
+                    i.operands.count != 1)
+                    return NO;
+                [taint addObject:@(i.result.valueId)];
+                }
+            }
+        if (!taint.count)
+            continue;
+        BOOL changed = YES;
+        while (changed)
+            {
+            changed = NO;
+            for (XTIRBlock* b in f.blocks)
+                {
+                for (XTIRInsn* i in b.phiNodes)
+                    for (XTIROperand* o in i.operands)
+                        if (o.kind == XTIROperandKindUse && [taint containsObject:@(o.valueId)])
+                            return NO;
+                for (XTIRInsn* i in b.instructions)
+                    {
+                    BOOL any = NO;
+                    for (XTIROperand* o in i.operands)
+                        if (o.kind == XTIROperandKindUse && [taint containsObject:@(o.valueId)])
+                            any = YES;
+                    if (!any)
+                        continue;
+                    if (i.opcode == XTIROpCopy && i.result && i.operands.count == 1)
+                        {
+                        if (i.result.type.kind != XTIRTypeKindPtr)
+                            return NO;
+                        if (![taint containsObject:@(i.result.valueId)])
+                            {
+                            [taint addObject:@(i.result.valueId)];
+                            changed = YES;
+                            }
+                        continue;
+                        }
+                    if (i.opcode == XTIROpElementAddr && i.result && i.operands.count == 2 &&
+                        i.operands[0].kind == XTIROperandKindUse &&
+                        [taint containsObject:@(i.operands[0].valueId)] &&
+                        !(i.operands[1].kind == XTIROperandKindUse &&
+                          [taint containsObject:@(i.operands[1].valueId)]))
+                        {
+                        if (i.result.type.kind != XTIRTypeKindPtr)
+                            return NO;
+                        if (![taint containsObject:@(i.result.valueId)])
+                            {
+                            [taint addObject:@(i.result.valueId)];
+                            changed = YES;
+                            }
+                        continue;
+                        }
+                    if (i.opcode == XTIROpLoad && i.result && i.operands.count >= 1 &&
+                        i.operands[0].kind == XTIROperandKindUse &&
+                        [taint containsObject:@(i.operands[0].valueId)])
+                        {
+                        if (i.result.type.kind == XTIRTypeKindPtr || i.result.type.kind == XTIRTypeKindMemory)
+                            return NO;
+                        BOOL other = NO;
+                        for (NSUInteger k = 1; k < i.operands.count; k++)
+                            if (i.operands[k].kind == XTIROperandKindUse &&
+                                [taint containsObject:@(i.operands[k].valueId)])
+                                other = YES;
+                        if (!other)
+                            continue;
+                        }
+                    return NO;
+                    }
+                }
+            }
+        }
+    return YES;
+    }
+
+// Whether g is a read-only table, and its array layout.
+static BOOL parTableInfo(XTIRModule* module, XTIRSymbol* g, XTIRLayout** _Nullable layoutOut)
+    {
+    if (!g || g.kind != XTIRSymbolKindDataGlobal || g.isExternalGlobal || g.volatileAccess || g.taskLocal)
+        return NO;
+    XTIRType* gt = g.globalType;
+    if (!gt || gt.kind != XTIRTypeKindAgg)
+        return NO;
+    XTIRLayout* l = gt.layout;
+    if (!l || !l.isArray || !parTableElem(l.elementType))
+        return NO;
+    uint64_t count = l.elementCount64;
+    uint32_t ew = l.elementType.byteWidth;
+    if (!count || !ew || count > kParTableMaxElems || count > kParTableMaxBytes / ew ||
+        l.elementStride != ew || l.size64 != count * (uint64_t)ew)
+        return NO;
+    NSData* init = g.initialBytes;
+    if (init && (uint64_t)init.length > l.size64)
+        return NO;
+    if (!parTableUntouched(module, g))
+        return NO;
+    if (layoutOut)
+        *layoutOut = l;
+    return YES;
     }
 
 @implementation XTIRParMSL
@@ -387,6 +520,78 @@ static BOOL isTranscendental(NSString* callee)
     return [self.fn valueForId:v].type;
     }
 
+// The symbol and array layout of a read-only table by name (nil if none).
+- (nullable XTIRSymbol*)tableSymbolNamed:(NSString*)name layout:(XTIRLayout* _Nullable* _Nullable)layoutOut
+    {
+    XTIRSymbol* g = [self.module symbolForName:name];
+    if (!g)
+        return nil;
+    XTIRType* gt = g.globalType;
+    XTIRLayout* l = gt && gt.kind == XTIRTypeKindAgg ? gt.layout : nil;
+    if (!l || !l.isArray)
+        return nil;
+    if (layoutOut)
+        *layoutOut = l;
+    return g;
+    }
+
+// Add to `globals` every read-only table of kParTableBufBytes or more a
+// helper this kernel calls, transitively, reads (#2161). As the port.
+- (void)addLargeHelperTables
+    {
+    if (!self.globals)
+        self.globals = [NSMutableArray array];
+    NSMutableOrderedSet<NSString*>* seen = [NSMutableOrderedSet orderedSet];
+    NSMutableArray<NSString*>* queue = [NSMutableArray array];
+    for (XTIRBlock* b in self.fn.blocks)
+        for (XTIRInsn* i in b.instructions)
+            if (i.opcode == XTIROpCall && i.operands.count && i.operands[0].kind == XTIROperandKindSym)
+                {
+                XTIRSymbol* s = [self.module symbolForId:i.operands[0].symbolId];
+                if (s && s.name.length)
+                    [queue addObject:s.name];
+                }
+    while (queue.count)
+        {
+        NSString* name = queue.firstObject;
+        [queue removeObjectAtIndex:0];
+        if ([seen containsObject:name])
+            continue;
+        [seen addObject:name];
+        XTIRFunction* f = nil;
+        for (XTIRFunction* g in self.module.functions)
+            if ([g.name isEqualToString:name])
+                {
+                f = g;
+                break;
+                }
+        if (!f)
+            continue;
+        for (XTIRBlock* b in f.blocks)
+            for (XTIRInsn* i in b.instructions)
+                {
+                if (i.opcode == XTIROpAddrOf && i.result && i.result.type.kind == XTIRTypeKindPtr &&
+                    i.operands.count && i.operands[0].kind == XTIROperandKindSym)
+                    {
+                    XTIRSymbol* g = [self.module symbolForId:i.operands[0].symbolId];
+                    XTIRLayout* tl = nil;
+                    if (g && parTableInfo(self.module, g, &tl) && parTableElem(i.result.type.pointeeType) &&
+                        i.result.type.pointeeType.kind == tl.elementType.kind &&
+                        i.result.type.pointeeType.byteWidth == tl.elementType.byteWidth &&
+                        tl.elementCount64 * (uint64_t)tl.elementType.byteWidth >= kParTableBufBytes &&
+                        ![self.globals containsObject:g.name])
+                        [self.globals addObject:g.name];
+                    }
+                else if (i.opcode == XTIROpCall && i.operands.count && i.operands[0].kind == XTIROperandKindSym)
+                    {
+                    XTIRSymbol* s = [self.module symbolForId:i.operands[0].symbolId];
+                    if (s && ![seen containsObject:s.name])
+                        [queue addObject:s.name];
+                    }
+                }
+        }
+    }
+
 // Values are named by their order in the walk (each block's phis, then its
 // instructions), not by id: the port numbers its values differently, and both
 // compilers must print the same kernel.
@@ -461,6 +666,9 @@ static BOOL isTranscendental(NSString* callee)
     self.arrSkip = [NSMutableSet set];
     self.arrUses = [NSMutableDictionary dictionary];
     self.arrUsed = [NSMutableIndexSet indexSet];
+    self.tableOf = [NSMutableDictionary dictionary];
+    if (!self.tables)
+        self.tables = [NSMutableArray array];
     for (XTIRBlock* b in self.fn.blocks)
         {
         for (XTIRInsn* i in b.phiNodes)
@@ -598,6 +806,29 @@ static BOOL isTranscendental(NSString* callee)
                         }
                     if (self.helperMode)
                         {
+                        // A read-only table: constant data in the kernel,
+                        // no buffer from the host (#2161).
+                        XTIRLayout* tl = nil;
+                        if (i.result.type.kind == XTIRTypeKindPtr && parTableInfo(self.module, g, &tl) &&
+                            parTableElem(i.result.type.pointeeType) &&
+                            i.result.type.pointeeType.kind == tl.elementType.kind &&
+                            i.result.type.pointeeType.byteWidth == tl.elementType.byteWidth)
+                            {
+                            // A large table the kernel chose to bind as a
+                            // storage buffer (addLargeHelperTables): the
+                            // kernel-mode global path below (#2161).
+                            if ([self.globals containsObject:g.name])
+                                {
+                                self.space[@(r)] = @(XTParSpaceDevice);
+                                self.globalOf[@(r)] = g.name;
+                                break;
+                                }
+                            if (![self.tables containsObject:g.name])
+                                [self.tables addObject:g.name];
+                            self.space[@(r)] = @(XTParSpaceTable);
+                            self.tableOf[@(r)] = g.name;
+                            break;
+                            }
                         [self because:[NSString stringWithFormat:@"it uses the global %@", shownName(g.name)]];
                         return NO;
                         }
@@ -1383,6 +1614,7 @@ static NSString* arrFnW(NSString* w)
         h.fast = self.fast;
         h.helperText = self.helperText;
         h.helperNames = self.helperNames;
+        h.tables = self.tables;
         NSString* text = [h printHelper:fn];
         if (!text)
             {
@@ -1886,6 +2118,10 @@ static NSString* intrinsicFor(NSString* callee)
             NSNumber* loc = self.localOf[@(i.result.valueId)];
             if (loc)
                 return [NSString stringWithFormat:@"%@ = loc_%@;", r, loc];
+            NSString* tn = self.tableOf[@(i.result.valueId)];
+            if (tn)
+                return [NSString stringWithFormat:@"%@ = tbl_%lu;", r,
+                                                  (unsigned long)[self.tables indexOfObject:tn]];
             NSString* g = self.globalOf[@(i.result.valueId)];
             if (!g)
                 return nil;
@@ -2244,6 +2480,73 @@ static NSString* intrinsicFor(NSString* callee)
     return out;
     }
 
+// A finite float's exact C hex literal, as `0x1.99999ap-4f` (six fraction
+// digits: all 24 bits, no rounding), `0x0.<6>p-126f` for a subnormal and
+// `0x0p+0f` for zero; the sign first. Deterministic, as the port's too.
+static NSString* mslHexFloat(uint32_t u)
+    {
+    NSString* sign = (u & 0x80000000u) ? @"-" : @"";
+    uint32_t e = (u >> 23) & 0xff;
+    uint32_t f = (u << 1) & 0xffffff;   // the 24-bit significand below its leading 1
+    if (e == 0 && f == 0)
+        return [NSString stringWithFormat:@"%@0x0p+0", sign];
+    if (e == 0)
+        return [NSString stringWithFormat:@"%@0x0.%06xp-126", sign, f];
+    int ex = (int)e - 127;
+    return [NSString stringWithFormat:@"%@0x1.%06xp%@%d", sign, f, ex >= 0 ? @"+" : @"", ex];
+    }
+
+// A read-only table's declaration: `constant <type> tbl_<ti>[<count>] = {...};`,
+// its values from the symbol's static initialiser.
+- (nullable NSString*)mslTableDecl:(NSUInteger)ti
+    {
+    XTIRLayout* l = nil;
+    XTIRSymbol* g = [self tableSymbolNamed:self.tables[ti] layout:&l];
+    if (!g || !l || !l.isArray)
+        return nil;
+    XTIRType* et = l.elementType;
+    NSString* tn = scalarName(et);
+    if (!tn || !parTableElem(et))
+        return nil;
+    uint32_t ew = et.byteWidth;
+    NSMutableString* out = [NSMutableString stringWithFormat:@"constant %@ tbl_%lu[%llu] = {", tn,
+                                                              (unsigned long)ti,
+                                                              (unsigned long long)l.elementCount64];
+    for (uint64_t k = 0; k < l.elementCount64; k++)
+        {
+        uint64_t bits = parTableBits(g, k, ew);
+        NSString* lit = nil;
+        switch (et.kind)
+            {
+            case XTIRTypeKindI8: lit = [NSString stringWithFormat:@"%d", (int)(int8_t)bits]; break;
+            case XTIRTypeKindI16: lit = [NSString stringWithFormat:@"%d", (int)(int16_t)bits]; break;
+            case XTIRTypeKindI32: lit = [NSString stringWithFormat:@"%d", (int)(int32_t)bits]; break;
+            case XTIRTypeKindU8: lit = [NSString stringWithFormat:@"%u", (unsigned)(uint8_t)bits]; break;
+            case XTIRTypeKindU16: lit = [NSString stringWithFormat:@"%u", (unsigned)(uint16_t)bits]; break;
+            case XTIRTypeKindU32: lit = [NSString stringWithFormat:@"%uu", (unsigned)(uint32_t)bits]; break;
+            case XTIRTypeKindI64:
+                lit = bits == 0x8000000000000000ull ? @"(-9223372036854775807LL - 1LL)"
+                                                    : [NSString stringWithFormat:@"%lldLL", (long long)(int64_t)bits];
+                break;
+            case XTIRTypeKindU64: lit = [NSString stringWithFormat:@"%lluULL", (unsigned long long)bits]; break;
+            case XTIRTypeKindF32:
+                {
+                uint32_t u = (uint32_t)bits;
+                if (((u >> 23) & 0xff) == 0xff)
+                    return nil;   // infinity or NaN: no MSL literal; keep it on the CPU
+                lit = [mslHexFloat(u) stringByAppendingString:@"f"];
+                break;
+                }
+            default: return nil;
+            }
+        if (k)
+            [out appendString:@", "];
+        [out appendString:lit];
+        }
+    [out appendString:@"};\n"];
+    return out;
+    }
+
 - (nullable NSString*)print
     {
     self.def = [NSMutableDictionary dictionary];
@@ -2258,6 +2561,7 @@ static NSString* intrinsicFor(NSString* callee)
     // lo and hi are ParChunk's two i64 ivars, fields 1 and 2 (field 0 is the vtable).
     self.globals = [NSMutableArray array];
     self.globalOf = [NSMutableDictionary dictionary];
+    self.tables = [NSMutableArray array];
     if (!self.objLayout || self.objLayout.fields.count < 3 ||
         self.objLayout.fields[1].type.kind != XTIRTypeKindI64 || self.objLayout.fields[2].type.kind != XTIRTypeKindI64)
         return nil;
@@ -2415,6 +2719,16 @@ static NSString* intrinsicFor(NSString* callee)
         [meta appendString:@" fast"];
     [out appendFormat:@"%@\n", meta];
     [out appendString:@"#include <metal_stdlib>\nusing namespace metal;\n"];
+    for (NSUInteger ti = 0; ti < self.tables.count; ti++)
+        {
+        NSString* decl = [self mslTableDecl:ti];
+        if (!decl)
+            {
+            [self because:[NSString stringWithFormat:@"it uses the global %@", shownName(self.tables[ti])]];
+            return nil;
+            }
+        [out appendString:decl];
+        }
     for (NSString* h in self.helperText)
         [out appendString:h];
     if (devred)

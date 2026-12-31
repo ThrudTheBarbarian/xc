@@ -529,6 +529,42 @@
         return (String*)0;
         }
 
+    // A read-only table's value: `array<T, K>(...)` with its exact bits
+    // (floats through bitcast), or 0.
+    final String* wgTableValues(u32 ti)
+        {
+        String* tn = (String*)_mTables.get(ti);
+        IRSymbol* gs = self.mslSymNamed(tn);
+        if (gs == (IRSymbol*)0) return (String*)0;
+        IRLayout* l = self.mslLayoutOf(gs.dataType());
+        if (l == (IRLayout*)0 || !l.isArray() || !mslTableElem(l.elemType())) return (String*)0;
+        String* et = l.elemType();
+        String* ty = wgType(et);
+        if (ty == (String*)0 || IRType.is(et, tyF64)) return (String*)0;
+        u32 ew = self.gpuBytes(et);
+        u64 count = l.elemCount64();
+        String* out = String.withFormat("array<%s, %llu>(", ty.cString(), count);
+        for (u64 k = (u64)0; k < count; k = k + (u64)1)
+            {
+            u64 raw = self.mslTableBits(gs, k, ew);
+            u32 u = (u32)raw;
+            String* lit = (String*)0;
+            if (IRType.is(et, tyI8)) lit = String.withFormat("0x%08xu", (u32)(i32)(i8)u);
+            else if (IRType.is(et, tyI16)) lit = String.withFormat("0x%08xu", (u32)(i32)(i16)u);
+            else if (IRType.is(et, tyU8)) lit = String.withFormat("0x%08xu", (u32)(u8)u);
+            else if (IRType.is(et, tyU16)) lit = String.withFormat("0x%08xu", (u32)(u16)u);
+            else if (IRType.is(et, tyI32) || IRType.is(et, tyU32)) lit = String.withFormat("0x%08xu", u);
+            else if (IRType.is(et, tyF32)) lit = String.withFormat("bitcast<f32>(0x%08xu)", u);
+            else if (IRType.is(et, tyI64) || IRType.is(et, tyU64))
+                lit = String.withFormat("vec2<u32>(0x%08xu, 0x%08xu)", (u32)raw, (u32)(raw >> (u64)32));
+            else return (String*)0;
+            if (k > (u64)0) out.appendCString(", ");
+            out.append(lit);
+            }
+        out.appendCString(")");
+        return out;
+        }
+
     // The WGSL name of a function of the program the kernel calls, printed
     // once as a helper; 0 (with the reason) when it cannot be. As the
     // reference's wgHelperName.
@@ -1007,6 +1043,20 @@
                 _wf.recipeOf.set((Hashable*)self.mslKey(res), (Object*)lr);
                 return true;
                 }
+            String* tn = res != (IRValue*)0 ? (String*)_mTableOf.get((Hashable*)self.mslKey(res)) : (String*)0;
+            if (tn != (String*)0)
+                {
+                u32 ti = (u32)0;
+                for (u32 q = (u32)0; q < _mTables.count(); q = q + (u32)1)
+                    if (((String*)_mTables.get(q)).equals(tn)) ti = q;
+                WgRecipe* tr = new WgRecipe();
+                tr.base = String.withFormat("tbl_%u", ti);
+                tr.index = (String*)0;
+                tr.pointee = self.mslPointee(rt);
+                tr.words = false;
+                _wf.recipeOf.set((Hashable*)self.mslKey(res), (Object*)tr);
+                return true;
+                }
             String* g = res != (IRValue*)0 ? (String*)_mGlobalOf.get((Hashable*)self.mslKey(res)) : (String*)0;
             if (g == (String*)0) return false;
             u32 gi = (u32)0;
@@ -1383,7 +1433,7 @@
         Map* sBlk = _mBlk; Map* sBufs = _mBufs; Map* sReds = _mReds; IRLayout* sObj = _mObj;
         bool sFailed = _mFailed; bool sHelper = _mHelper; Map* sParams = _mParams; Map* sSinit = _mSinit; Map* sDz = _mDz; bool sUsesDz = _mUsesDz; String* sDzFile = _mDzFile; String* sWhy = _mWhy;
         Map* sLocalOf = _mLocalOf; Map* sLocalIndex = _mLocalIndex; Array* sLocalDecls = _mLocalDecls; Array* sLocalBytes = _mLocalBytes; Array* sLocalElem = _mLocalElem;
-        Array* sGlobals = _mGlobals; Map* sGlobalOf = _mGlobalOf; WgFn* sFn = _wf;
+        Array* sGlobals = _mGlobals; Map* sGlobalOf = _mGlobalOf; Map* sTableOf = _mTableOf; WgFn* sFn = _wf;
         Array* sSucc = _sSucc; Array* sRpo = _sRpo; Array* sFwd = _sFwd; Map* sLoop = _sLoop; Map* sExit = _sExit;
         Array* sIpdom = _sIpdom; IRFunc* sSFn = _sFn;
         bool ok = wgHelperBody(g, name);
@@ -1393,7 +1443,7 @@
         _mBlk = sBlk; _mBufs = sBufs; _mReds = sReds; _mObj = sObj;
         _mFailed = sFailed; _mHelper = sHelper; _mParams = sParams; _mSinit = sSinit; _mDz = sDz; _mUsesDz = sUsesDz; _mDzFile = sDzFile; _mWhy = sWhy;
         _mLocalOf = sLocalOf; _mLocalIndex = sLocalIndex; _mLocalDecls = sLocalDecls; _mLocalBytes = sLocalBytes; _mLocalElem = sLocalElem;
-        _mGlobals = sGlobals; _mGlobalOf = sGlobalOf; _wf = sFn;
+        _mGlobals = sGlobals; _mGlobalOf = sGlobalOf; _mTableOf = sTableOf; _wf = sFn;
         return ok;
         }
 
@@ -1404,7 +1454,7 @@
         _mHelper = true;
         _mParams = new Map();
         _mObj = (IRLayout*)0;
-        _mGlobals = new Array();
+        if (_mGlobals == (Array*)0) _mGlobals = new Array();
         _mGlobalOf = new Map();
         if (!self.mslAnalyse(g)) return false;
         for (u32 bi = (u32)0; bi < g.blocks().count(); bi = bi + (u32)1)
@@ -1486,11 +1536,14 @@
         _mParams = (Map*)0;
         _mGlobals = new Array();
         _mGlobalOf = new Map();
+        _mTables = new Array();
+        _mTableOf = new Map();
         if (f.params().count() == (u32)0) return false;
         _mObj = self.mslLayoutOf(mslPointee(((IRValue*)f.params().get((u32)0)).ty()));
         if (_mObj == (IRLayout*)0 || _mObj.fieldCount() < 3 || !IRType.is(_mObj.typeAt(1), tyI64) || !IRType.is(_mObj.typeAt(2), tyI64))
             return false;
         if (!self.mslAnalyse(f)) return false;
+        self.addLargeHelperTables(f);
         for (u32 bi = (u32)0; bi < f.blocks().count(); bi = bi + (u32)1)
             _mBlk.set((Hashable*)((IRBlock*)f.blocks().get(bi)).name(), (Object*)String.withU32(bi));
         _wgHelpers = new Map();
@@ -1586,12 +1639,15 @@
         // 32-bit value with an operator its type takes (the reference explains).
         bool devred = _mRedOps != (Map*)0;
         bool anyRed = false;
+        u32 nRed = (u32)0;
+        u32 wgOther = (u32)0;
         String* wgDecls = new String();
         String* wgTail = new String();
         for (u32 k = (u32)0; k < _mObj.fieldCount(); k = k + (u32)1)
             {
             if (_mReds.get((Hashable*)String.withI64((i64)k)) == (Object*)0) continue;
             anyRed = true;
+            nRed = nRed + (u32)1;
             String* t = _mObj.typeAt(k);
             if (wgType(t) == (String*)0 || used.get((Hashable*)String.withU32(k)) == (Object*)0)
                 {
@@ -1630,6 +1686,7 @@
             }
         if (!anyRed)
             devred = false;
+        if (devred) wgOther = wgOther + nRed * (u32)(256 * 4);
         // The array reductions (#143): `arr=<off>:<bytes>:<tg>` each, the
         // array a binding of atomics after the reductions'; one of at most
         // 16 KB also a copy in workgroup memory, filled with the operator's
@@ -1669,6 +1726,7 @@
                 string idv = c == (u8)'&' ? (sgn ? "-1i" : "0xffffffffu")
                            : mm ? (isMin ? (sgn ? "2147483647i" : "0xffffffffu") : (sgn ? "(-2147483647i - 1i)" : "0u"))
                            : (sgn ? "0i" : "0u");
+                wgOther = wgOther + (u32)(n * (i64)4);
                 arrDecls.append(String.withFormat("var<workgroup> xc_tg%u: array<atomic<%s>, %ld>;\n", k, ty.cString(), n));
                 arrFill.append(String.withFormat("  for (var i = lid; i < %ldu; i = i + %uu) { atomicStore(&xc_tg%u[i], %s); }\n", n, wgSize, k, idv));
                 arrFold.append(String.withFormat("  for (var i = lid; i < %ldu; i = i + %uu) { let v = atomicLoad(&xc_tg%u[i]); if (v != %s) { %s(&xc_arr%u[i], v); } }\n",
@@ -1736,9 +1794,45 @@
         if (_mWhy != (String*)0) return false;
         if (devred) meta.appendCString(" devred");
         meta.appendCString(_mFast ? " wgsl fast" : " wgsl");
+        // Read-only tables: one copy in workgroup memory, written once by the
+        // workgroup's first invocation at the head of the entry point, where
+        // the kernel's 16 KB workgroup budget holds them; a Private array
+        // would be a copy in every invocation (#2161). As the reference.
+        u32 tblBudget = wgOther >= (u32)16384 ? (u32)0 : (u32)16384 - wgOther;
+        u32 tblUsed = (u32)0;
+        bool anyWgTbl = false;
+        String* tblDecls = new String();
+        String* tblInit = new String();
+        for (u32 ti = (u32)0; ti < _mTables.count(); ti = ti + (u32)1)
+            {
+            String* tn = (String*)_mTables.get(ti);
+            IRSymbol* gs = self.mslSymNamed(tn);
+            IRLayout* l = gs != (IRSymbol*)0 ? self.mslLayoutOf(gs.dataType()) : (IRLayout*)0;
+            String* vals = wgTableValues(ti);
+            if (vals == (String*)0)
+                {
+                String* w = self.spvS("it uses the global ");
+                w.append(self.parShown(tn));
+                self.parBecause(w);
+                return false;
+                }
+            String* ty = wgType(l.elemType());
+            u64 bytes = l.elemCount64() * (u64)self.gpuBytes(l.elemType());
+            if ((u64)tblUsed + bytes <= (u64)tblBudget)
+                {
+                tblDecls.append(String.withFormat("var<workgroup> tbl_%u: array<%s, %llu>;\n", ti, ty.cString(), l.elemCount64()));
+                tblInit.append(String.withFormat("  if (lid == 0u) { tbl_%u = %s; }\n", ti, vals.cString()));
+                tblUsed = tblUsed + (u32)bytes;
+                anyWgTbl = true;
+                }
+            else
+                tblDecls.append(String.withFormat("var<private> tbl_%u: array<%s, %llu> = %s;\n", ti, ty.cString(), l.elemCount64(), vals.cString()));
+            }
+        if (anyWgTbl) tblInit.appendCString("  workgroupBarrier();\n");
         String* out = String.withString(meta);
         out.appendCString("\n");
         out.append(decls);
+        out.append(tblDecls);
         if (!_mFast) out.appendCString("var<private> xc_zero: u32;\n");
         if (devred) out.append(wgDecls);
         out.append(arrDecls);
@@ -1746,11 +1840,12 @@
         out.append(_wgHelperText);
         if (devred)
             out.appendCString("@compute @workgroup_size(256)\nfn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(local_invocation_index) lid: u32, @builtin(workgroup_id) wid: vec3<u32>) {\n");
-        else if (anyTg)
+        else if (anyTg || anyWgTbl)
             out.appendCString("@compute @workgroup_size(64)\nfn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(local_invocation_index) lid: u32) {\n");
         else
             out.appendCString("@compute @workgroup_size(64)\nfn main(@builtin(global_invocation_id) gid: vec3<u32>) {\n");
         out.append(_wf.vars);
+        out.append(tblInit);
         out.append(body);
         out.appendCString("}\n");
         _wgOut = out;

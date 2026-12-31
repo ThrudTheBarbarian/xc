@@ -7,6 +7,7 @@
 #import "XTIRValue.h"
 #import "XTIRType.h"
 #import "XTIRLayout.h"
+#import "XTIRSymbol.h"
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -20,7 +21,38 @@ typedef NS_ENUM(uint8_t, XTParSpace) {
     XTParSpaceThread,
     XTParSpaceDevice,
     XTParSpaceConstant,   // a :constant capture: read-only, broadcast (Metal `constant`)
+    XTParSpaceTable,      // a read-only global table embedded in the kernel's constant data (helpers)
 };
+
+// Whether a read-only table's elements are of type t: integers (not bool) and
+// float (not double: the GPUs' printers refuse it for globals already).
+static inline BOOL parTableElem(XTIRType* t)
+    {
+    if (!t || t.kind == XTIRTypeKindBool || t.kind == XTIRTypeKindF64)
+        return NO;
+    return XTIRTypeKindIsInteger(t.kind) || t.kind == XTIRTypeKindF32;
+    }
+
+// A read-only table of this many bytes or more is bound as a read-only
+// storage buffer on SPIR-V and WGSL, not embedded (#2161): a per-workgroup
+// copy indexed at random was 2x slower on RADV and 12x on WebGPU at 1024
+// entries (measured).
+static const uint64_t kParTableBufBytes = 1024;
+
+// A read-only table's element bytes from its symbol's static initialiser (zeros
+// past it): little-endian, `width` bytes at `index`. Shared by the printers.
+static inline uint64_t parTableBits(XTIRSymbol* g, uint64_t index, uint32_t width)
+    {
+    NSData* d = g.initialBytes;
+    const uint8_t* p = d.bytes;
+    NSUInteger len = d.length;
+    uint64_t off = index * (uint64_t)width;
+    uint64_t v = 0;
+    for (uint32_t k = 0; k < width && k < 8; k++)
+        if (off + k < len)
+            v |= (uint64_t)p[off + k] << (8 * k);
+    return v;
+    }
 
 @interface XTIRParMSL ()
 @property(nonatomic) XTIRModule* module;
@@ -36,6 +68,12 @@ typedef NS_ENUM(uint8_t, XTParSpace) {
 // runtime can ask the block for its address and size (gpuGlobal).
 @property(nonatomic) NSMutableArray<NSString*>* globals;
 @property(nonatomic) NSMutableDictionary<NSNumber*, NSString*>* globalOf; // value -> global name
+// Read-only tables a helper reads (helpers only): data globals no function in
+// the module writes or lets its address escape, whose values the kernel then
+// embeds as constant data instead of the host binding a buffer. Shared with the
+// helpers the kernel prints; a table's index in the list names it tbl_<k>.
+@property(nonatomic) NSMutableArray<NSString*>* tables;
+@property(nonatomic) NSMutableDictionary<NSNumber*, NSString*>* tableOf; // AddrOf value -> table name
 @property(nonatomic) NSMutableDictionary<NSString*, NSNumber*>* blockIndex;
 @property(nonatomic) NSMutableDictionary<NSNumber*, NSNumber*>* ordinal; // value -> its name's number
 @property(nonatomic) BOOL failed;
@@ -106,6 +144,12 @@ typedef NS_ENUM(uint8_t, XTParSpace) {
 
 @interface XTIRParMSL (Analysis)
 - (nullable XTIRType*)typeOf:(XTIRValueId)v;
+// The symbol and array layout of a read-only table by name (nil if none).
+- (nullable XTIRSymbol*)tableSymbolNamed:(NSString*)name layout:(XTIRLayout* _Nullable* _Nullable)layoutOut;
+// Add to `globals` every read-only table of kParTableBufBytes or more that a
+// helper this kernel calls, transitively, reads (#2161). SPIR-V and WGSL call
+// it before their buffers are declared, so the table is a storage buffer.
+- (void)addLargeHelperTables;
 - (NSString*)name:(XTIRValueId)v;
 - (NSInteger)selfFieldOf:(XTIROperand*)op;
 - (BOOL)analyse;

@@ -282,8 +282,244 @@
                && ((IROperand*)ip.ops().get((u32)0)).name().equals(String.withCString("_xt_div_zero"));
         }
 
+    // ── read-only tables ────────────────────────────────────────────────────
+    // A helper may read a data global array of numeric scalars that no
+    // function in the module writes and whose address never escapes: the
+    // kernel's compiler then knows the values and embeds them as constant
+    // data, rather than the runtime binding a buffer (#2161). A table too
+    // large stays a buffer on the CPU-only path. As the reference.
+    final bool mslTableElem(String* t)
+        {
+        if (t == (String*)0) return false;
+        if (IRType.is(t, tyBool) || IRType.is(t, tyF64)) return false;
+        return IRType.is(t, tyI8) || IRType.is(t, tyU8) || IRType.is(t, tyI16) || IRType.is(t, tyU16)
+            || IRType.is(t, tyI32) || IRType.is(t, tyU32) || IRType.is(t, tyI64) || IRType.is(t, tyU64)
+            || IRType.is(t, tyF32);
+        }
+    // An element's bytes from the symbol's static initialiser (zeros past
+    // it): little-endian, `width` bytes at `index`.
+    final u64 mslTableBits(IRSymbol* gs, u64 index, u32 width)
+        {
+        Array* d = gs.bytes();
+        u64 off = index * (u64)width;
+        u64 v = (u64)0;
+        for (u32 k = (u32)0; k < width && k < (u32)8; k = k + (u32)1)
+            if (d != (Array*)0 && off + (u64)k < (u64)d.count())
+                v = v | (((u64)((Number*)d.get((u32)(off + (u64)k))).asU32()) << (u64)(8 * (u64)k));
+        return v;
+        }
+    // Whether a holds s (a list of strings).
+    static bool mslStrsHas(Array* a, String* s)
+        {
+        if (a == (Array*)0) return false;
+        for (u32 i = (u32)0; i < a.count(); i = i + (u32)1)
+            if (((String*)a.get(i)).equals(s)) return true;
+        return false;
+        }
+    // The symbol of the global named nm, or 0.
+    final IRSymbol* mslSymNamed(String* nm)
+        {
+        for (u32 q = (u32)0; q < _m.syms().count(); q = q + (u32)1)
+            if (((IRSymbol*)_m.syms().get(q)).name().equals(nm))
+                return (IRSymbol*)_m.syms().get(q);
+        return (IRSymbol*)0;
+        }
+    // Whether no function of the module writes through, or lets escape, the
+    // address of the global gs: every AddrOf of it is only element-indexed,
+    // copied, or read as a scalar.
+    final bool mslTableUntouched(IRSymbol* gs)
+        {
+        for (u32 fi = (u32)0; fi < _m.funcs().count(); fi = fi + (u32)1)
+            {
+            IRFunc* f = (IRFunc*)_m.funcs().get(fi);
+            // The lowering's generated chunk accessor for the runtime's buffer
+            // binding returns the address (it is not called when the table is
+            // not bound, and never writes).
+            if (f.name().hasSuffix(String.withCString("$gpuGlobal"))) continue;
+            Map* taint = new Map();
+            for (u32 b = (u32)0; b < f.blocks().count(); b = b + (u32)1)
+                {
+                IRBlock* bb = (IRBlock*)f.blocks().get(b);
+                for (u32 i = (u32)0; i < bb.insns().count(); i = i + (u32)1)
+                    {
+                    IRInsn* ip = (IRInsn*)bb.insns().get(i);
+                    bool refs = false;
+                    for (u32 k = (u32)0; k < ip.ops().count(); k = k + (u32)1)
+                        {
+                        IROperand* o = (IROperand*)ip.ops().get(k);
+                        if (o.kind() == (u8)OPK_SYM && o.name().equals(gs.name())) refs = true;
+                        }
+                    if (!refs) continue;
+                    if (!ip.isOp(opAddrOf) || ip.res() == (IRValue*)0 || !mslIsPtr(ip.res().ty()) || ip.ops().count() != (u32)1)
+                        return false;
+                    taint.set((Hashable*)mslKey(ip.res()), (Object*)String.withCString("1"));
+                    }
+                }
+            if (taint.count() == (u32)0) continue;
+            bool changed = true;
+            while (changed)
+                {
+                changed = false;
+                for (u32 b = (u32)0; b < f.blocks().count(); b = b + (u32)1)
+                    {
+                    IRBlock* bb = (IRBlock*)f.blocks().get(b);
+                    for (u32 i = (u32)0; i < bb.phis().count(); i = i + (u32)1)
+                        {
+                        IRInsn* ph = (IRInsn*)bb.phis().get(i);
+                        for (u32 k = (u32)0; k < ph.ops().count(); k = k + (u32)1)
+                            {
+                            IROperand* o = (IROperand*)ph.ops().get(k);
+                            if (o.kind() == (u8)OPK_USE && taint.get((Hashable*)mslKey(o.val())) != (Object*)0)
+                                return false;
+                            }
+                        }
+                    for (u32 i = (u32)0; i < bb.insns().count(); i = i + (u32)1)
+                        {
+                        IRInsn* ip = (IRInsn*)bb.insns().get(i);
+                        bool any = false;
+                        for (u32 k = (u32)0; k < ip.ops().count(); k = k + (u32)1)
+                            {
+                            IROperand* o = (IROperand*)ip.ops().get(k);
+                            if (o.kind() == (u8)OPK_USE && taint.get((Hashable*)mslKey(o.val())) != (Object*)0)
+                                any = true;
+                            }
+                        if (!any) continue;
+                        if (ip.isOp(opCopy) && ip.res() != (IRValue*)0 && ip.ops().count() == (u32)1)
+                            {
+                            if (!mslIsPtr(ip.res().ty())) return false;
+                            if (taint.get((Hashable*)mslKey(ip.res())) == (Object*)0)
+                                {
+                                taint.set((Hashable*)mslKey(ip.res()), (Object*)String.withCString("1"));
+                                changed = true;
+                                }
+                            continue;
+                            }
+                        if (ip.isOp(opElementAddr) && ip.res() != (IRValue*)0 && ip.ops().count() == (u32)2)
+                            {
+                            IROperand* a = (IROperand*)ip.ops().get((u32)0);
+                            IROperand* x = (IROperand*)ip.ops().get((u32)1);
+                            if (a.kind() == (u8)OPK_USE && taint.get((Hashable*)mslKey(a.val())) != (Object*)0 &&
+                                !(x.kind() == (u8)OPK_USE && taint.get((Hashable*)mslKey(x.val())) != (Object*)0))
+                                {
+                                if (!mslIsPtr(ip.res().ty())) return false;
+                                if (taint.get((Hashable*)mslKey(ip.res())) == (Object*)0)
+                                    {
+                                    taint.set((Hashable*)mslKey(ip.res()), (Object*)String.withCString("1"));
+                                    changed = true;
+                                    }
+                                continue;
+                                }
+                            return false;
+                            }
+                        if (ip.isOp(opLoad) && ip.res() != (IRValue*)0 && ip.ops().count() >= (u32)1)
+                            {
+                            IROperand* a = (IROperand*)ip.ops().get((u32)0);
+                            if (a.kind() == (u8)OPK_USE && taint.get((Hashable*)mslKey(a.val())) != (Object*)0)
+                                {
+                                if (mslIsPtr(ip.res().ty()) || IRType.is(ip.res().ty(), tyMem)) return false;
+                                bool other = false;
+                                for (u32 k = (u32)1; k < ip.ops().count(); k = k + (u32)1)
+                                    {
+                                    IROperand* o = (IROperand*)ip.ops().get(k);
+                                    if (o.kind() == (u8)OPK_USE && taint.get((Hashable*)mslKey(o.val())) != (Object*)0)
+                                        other = true;
+                                    }
+                                if (!other) continue;
+                                }
+                            return false;
+                            }
+                        return false;
+                        }
+                    }
+                }
+            }
+        return true;
+        }
+    // Whether gs is a read-only table, and its array layout (0 if not).
+    final IRLayout* mslTableLayout(IRSymbol* gs)
+        {
+        if (gs == (IRSymbol*)0 || gs.kind() != (u8)SYM_DATAGLOBAL || gs.isExtern() || gs.isVolatile() || gs.isTaskLocal())
+            return (IRLayout*)0;
+        IRLayout* l = self.mslLayoutOf(gs.dataType());
+        if (l == (IRLayout*)0 || !l.isArray()) return (IRLayout*)0;
+        String* et = l.elemType();
+        if (!mslTableElem(et)) return (IRLayout*)0;
+        u64 count = l.elemCount64();
+        u32 ew = self.gpuBytes(et);
+        if (count == (u64)0 || ew == (u32)0 || count > (u64)4096 || count > (u64)16384 / (u64)ew) return (IRLayout*)0;
+        if (count > (u64)1 && l.offsetAt((u32)1) != ew) return (IRLayout*)0;
+        if (l.size64() != count * (u64)ew) return (IRLayout*)0;
+        Array* init = gs.bytes();
+        if (init != (Array*)0 && (u64)init.count() > l.size64()) return (IRLayout*)0;
+        if (!mslTableUntouched(gs)) return (IRLayout*)0;
+        return l;
+        }
+
+    // Add to _mGlobals every read-only table of 1 KB or more a helper this
+    // kernel calls, transitively, reads (#2161). As the reference.
+    // SPIR-V and WGSL bind it as a read-only storage buffer instead of
+    // embedding it (a per-workgroup copy was 2x slower on RADV and 12x on
+    // WebGPU at 1024 entries).
+    final void addLargeHelperTables(IRFunc* root)
+        {
+        if (_mGlobals == (Array*)0) _mGlobals = new Array();
+        Array* seen = new Array();
+        Array* queue = new Array();
+        for (u32 b = (u32)0; b < root.blocks().count(); b = b + (u32)1)
+            {
+            IRBlock* bb = (IRBlock*)root.blocks().get(b);
+            for (u32 i = (u32)0; i < bb.insns().count(); i = i + (u32)1)
+                {
+                IRInsn* ip = (IRInsn*)bb.insns().get(i);
+                if (ip.isOp(opCall) && ip.ops().count() > (u32)0 && ((IROperand*)ip.ops().get((u32)0)).kind() == (u8)OPK_SYM)
+                    {
+                    String* sn = ((IROperand*)ip.ops().get((u32)0)).name();
+                    if (sn.byteLength() > (u32)0 && !mslStrsHas(queue, sn)) queue.add((Object*)sn);
+                    }
+                }
+            }
+        u32 qi = (u32)0;
+        while (qi < queue.count())
+            {
+            String* nm = (String*)queue.get(qi); qi = qi + (u32)1;
+            if (mslStrsHas(seen, nm)) continue;
+            seen.add((Object*)nm);
+            IRFunc* fn = (IRFunc*)0;
+            for (u32 k = (u32)0; k < _m.funcs().count(); k = k + (u32)1)
+                if (((IRFunc*)_m.funcs().get(k)).name().equals(nm)) { fn = (IRFunc*)_m.funcs().get(k); break; }
+            if (fn == (IRFunc*)0) continue;
+            for (u32 b = (u32)0; b < fn.blocks().count(); b = b + (u32)1)
+                {
+                IRBlock* bb = (IRBlock*)fn.blocks().get(b);
+                for (u32 i = (u32)0; i < bb.insns().count(); i = i + (u32)1)
+                    {
+                    IRInsn* ip = (IRInsn*)bb.insns().get(i);
+                    if (ip.isOp(opAddrOf) && ip.res() != (IRValue*)0 && mslIsPtr(ip.res().ty()) &&
+                        ip.ops().count() > (u32)0 && ((IROperand*)ip.ops().get((u32)0)).kind() == (u8)OPK_SYM)
+                        {
+                        IRSymbol* gs = self.mslSymNamed(((IROperand*)ip.ops().get((u32)0)).name());
+                        IRLayout* tl = self.mslTableLayout(gs);
+                        if (tl != (IRLayout*)0 && mslTableElem(mslPointee(ip.res().ty())) &&
+                            IRType.tagOf(mslPointee(ip.res().ty())) == IRType.tagOf(tl.elemType()) &&
+                            self.gpuBytes(mslPointee(ip.res().ty())) == self.gpuBytes(tl.elemType()) &&
+                            tl.elemCount64() * (u64)self.gpuBytes(tl.elemType()) >= (u64)1024 &&
+                            !mslStrsHas(_mGlobals, gs.name()))
+                            _mGlobals.add((Object*)gs.name());
+                        }
+                    else if (ip.isOp(opCall) && ip.ops().count() > (u32)0 && ((IROperand*)ip.ops().get((u32)0)).kind() == (u8)OPK_SYM)
+                        {
+                        String* sn = ((IROperand*)ip.ops().get((u32)0)).name();
+                        if (sn.byteLength() > (u32)0 && !mslStrsHas(seen, sn)) queue.add((Object*)sn);
+                        }
+                    }
+                }
+            }
+        }
+
     final bool mslAnalyse(IRFunc* f)
         {
+        _mTableOf = new Map();
+        if (_mTables == (Array*)0) _mTables = new Array();
         if (!_mHelper)
             {
             _mArrOf = new Map();
@@ -427,17 +663,39 @@
                     if (ip.ops().count() == (u32)0 || ((IROperand*)ip.ops().get((u32)0)).kind() != (u8)OPK_SYM)
                         { parBecause(String.withCString("it uses an operation its GPU version cannot express yet (IR op AddrOf)")); return false; }
                     String* gn = ((IROperand*)ip.ops().get((u32)0)).name();
+                    IRSymbol* gs = self.mslSymNamed(gn);
                     if (_mHelper)
                         {
+                        // A read-only table: constant data in the kernel, no
+                        // buffer from the host (#2161).
+                        IRLayout* tl = self.mslTableLayout(gs);
+                        if (tl != (IRLayout*)0 && r != (IRValue*)0 && mslIsPtr(r.ty()) &&
+                            mslTableElem(mslPointee(r.ty())) &&
+                            IRType.tagOf(mslPointee(r.ty())) == IRType.tagOf(tl.elemType()) &&
+                            self.gpuBytes(mslPointee(r.ty())) == self.gpuBytes(tl.elemType()))
+                            {
+                            // A large table the kernel chose to bind as a
+                            // storage buffer (addLargeHelperTables): the
+                            // kernel-mode global path below (#2161).
+                            if (mslStrsHas(_mGlobals, gn))
+                                {
+                                _mSpace.set((Hashable*)mslKey(r), (Object*)String.withCString("device"));
+                                _mGlobalOf.set((Hashable*)mslKey(r), (Object*)gn);
+                                continue;
+                                }
+                            bool have = false;
+                            for (u32 q = (u32)0; q < _mTables.count(); q = q + (u32)1)
+                                if (((String*)_mTables.get(q)).equals(gn)) have = true;
+                            if (!have) _mTables.add((Object*)gn);
+                            _mSpace.set((Hashable*)mslKey(r), (Object*)String.withCString("table"));
+                            _mTableOf.set((Hashable*)mslKey(r), (Object*)gn);
+                            continue;
+                            }
                         String* w = String.withCString("it uses the global ");
                         w.append(parShown(gn));
                         parBecause(w);
                         return false;
                         }
-                    IRSymbol* gs = (IRSymbol*)0;
-                    for (u32 q = (u32)0; q < _m.syms().count(); q = q + (u32)1)
-                        if (((IRSymbol*)_m.syms().get(q)).name().equals(gn))
-                            gs = (IRSymbol*)_m.syms().get(q);
                     // A string: the site a checked build's subscript check
                     // reports (`file:line:col`), or one the body names. Said
                     // as that, not as the literal's internal name. As the
