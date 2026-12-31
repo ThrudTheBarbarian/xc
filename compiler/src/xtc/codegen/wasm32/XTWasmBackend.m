@@ -1105,6 +1105,7 @@ static NSString *watStringLit(NSData *bytes) {
         else
             [out appendFormat:@"  (global $__heap (mut i32) (i32.const %u))\n", sHeapBase];
         [out appendString:@"  (global $__bins (mut i32) (i32.const 0))\n"];
+        [out appendString:@"  (global $__freed (mut i32) (i32.const 0))\n"];
         if (sNeedsSimd)
             [out appendString:@"  (global $__simd (mut i32) (i32.const 0))\n"];
     }
@@ -3055,6 +3056,8 @@ static NSString *opPrefix(XTIRType *t) { return wasmValType(t); }
     r = [r stringByReplacingOccurrencesOfString:@"global.set $__heap\n" withString:@"call $__heap_set\n"];
     r = [r stringByReplacingOccurrencesOfString:@"global.get $__bins\n" withString:@"call $__bins_get\n"];
     r = [r stringByReplacingOccurrencesOfString:@"global.set $__bins\n" withString:@"call $__bins_set\n"];
+    r = [r stringByReplacingOccurrencesOfString:@"global.get $__freed\n" withString:@"call $__freed_get\n"];
+    r = [r stringByReplacingOccurrencesOfString:@"global.set $__freed\n" withString:@"call $__freed_set\n"];
     if (sNeedsSimd) {
         r = [r stringByReplacingOccurrencesOfString:@"global.get $__simd\n" withString:@"call $__simd_get\n"];
         r = [r stringByReplacingOccurrencesOfString:@"global.set $__simd\n" withString:@"call $__simd_set\n"];
@@ -3065,8 +3068,10 @@ static NSString *opPrefix(XTIRType *t) { return wasmValType(t); }
     "  (func $__heap_get (result i32)\n    i32.const %u\n    i32.atomic.load\n  )\n"
     "  (func $__heap_set (param $v i32)\n    i32.const %u\n    local.get $v\n    i32.atomic.store\n  )\n"
     "  (func $__bins_get (result i32)\n    i32.const %u\n    i32.atomic.load\n  )\n"
-    "  (func $__bins_set (param $v i32)\n    i32.const %u\n    local.get $v\n    i32.atomic.store\n  )\n",
-    heapW, heapW, sRtWords + 24, sRtWords + 24];
+    "  (func $__bins_set (param $v i32)\n    i32.const %u\n    local.get $v\n    i32.atomic.store\n  )\n"
+    "  (func $__freed_get (result i32)\n    i32.const %u\n    i32.atomic.load\n  )\n"
+    "  (func $__freed_set (param $v i32)\n    i32.const %u\n    local.get $v\n    i32.atomic.store\n  )\n",
+    heapW, heapW, sRtWords + 24, sRtWords + 24, sRtWords + 28, sRtWords + 28];
     // The registry's table (#1544), past the loader's TLS key counter at +16.
     if (sNeedsSimd)
         [h appendFormat:@""
@@ -3586,6 +3591,19 @@ static const char *kSimdUnregHook =
     "    local.get $swept\n"
     "    i32.eqz\n"
     "    i32.and\n"
+    "    ;; and enough has been freed since the last sweep (an eighth of the\n"
+    "    ;; heap): a program leaving many small gaps otherwise sorts them again\n"
+    "    ;; for every megabyte it grows (#2196)\n"
+    "    global.get $__freed\n"
+    "    memory.size\n"
+    "    i32.const 16\n"
+    "    i32.shl\n"
+    "    global.get $__heap_base\n"
+    "    i32.sub\n"
+    "    i32.const 3\n"
+    "    i32.shr_u\n"
+    "    i32.ge_u\n"
+    "    i32.and\n"
     "    if\n"
     "      i32.const 1\n"
     "      local.set $swept\n"
@@ -3637,8 +3655,12 @@ static const char *kSimdUnregHook =
     "    i32.eqz\n"
     "    if\n"
     "      i32.const 0\n"
+    "      global.set $__freed\n"
+    "      i32.const 0\n"
     "      return\n"
     "    end\n"
+    "    i32.const 0\n"
+    "    global.set $__freed\n"
     "    i32.const 0\n"
     "    local.set $head\n"
     "    i32.const 0\n"
@@ -3946,6 +3968,10 @@ static const char *kSimdUnregHook =
     "    local.get $blk\n"
     "    i32.const 0\n"
     "    i32.store\n"
+    "    global.get $__freed\n"
+    "    local.get $sz\n"
+    "    i32.add\n"
+    "    global.set $__freed\n"
     "    local.get $blk\n"
     "    local.get $sz\n"
     "    call $__xtc_file\n"

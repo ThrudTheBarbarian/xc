@@ -6,8 +6,9 @@
 # threads; growth.xc frees 64 MB of small blocks and then allocates 32 MB,
 # which must fit in them instead of growing the heap; gaps.xc times 2,000
 # allocations after 64,000 gaps against 4,000 gaps and checks blocks over
-# 1024 bytes and small blocks are reused by size (#2166). All run under node,
-# at -O0 and -O2.
+# 1024 bytes and small blocks are reused by size (#2166); regrow.xc grows the
+# heap in 1 MB blocks after 128,000 small gaps and checks the gaps are not
+# sorted again for every growth (#2196). All run under node, at -O0 and -O2.
 # Usage: bash tests/wasm32/alloc-gaps/run.sh   (from compiler/; XC=... to choose the compiler)
 set -e
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
@@ -44,6 +45,12 @@ for O in 0 2; do
         [ "$out" = "gaps: ok" ] && echo "PASS alloc-gaps gaps -O$O" || { echo "FAIL alloc-gaps gaps -O$O: $out"; fail=1; }
     else
         echo "FAIL alloc-gaps gaps -O$O: does not build"; sed 's/^/  /' b.log | head -10; fail=1
+    fi
+    if "$XC" -A wasm32 -H "$ROOT" -q -O$O -o q$O "$D/regrow.xc" > b.log 2>&1; then
+        out="$(node q$O.js 2>&1)"
+        [ "$out" = "regrow: ok" ] && echo "PASS alloc-gaps regrow -O$O" || { echo "FAIL alloc-gaps regrow -O$O: $out"; fail=1; }
+    else
+        echo "FAIL alloc-gaps regrow -O$O: does not build"; sed 's/^/  /' b.log | head -10; fail=1
     fi
 done
 exit $fail
