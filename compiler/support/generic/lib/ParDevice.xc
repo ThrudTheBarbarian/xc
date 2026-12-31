@@ -247,12 +247,23 @@ u32 gParRecheck[256];
 // the checks cost at most about 1/gParWatchGap of it: 32 at first, doubled
 // at each check the GPU wins, to PAR_WATCH_GAP_MAX). The CPU's time is the
 // record's (gParRecCpuUs at gParRecCpuN items, scaled by items), or the last
-// check's. A check the CPU wins learns the CPU up to the band's largest run.
+// check's. The check times the CPU as auto would choose to run it: on all
+// its threads, and then on one (gParWatchStage; not a matrix product, which
+// picks its own threads), the better kept: where the threads took under a
+// millisecond (where one thread can be faster, and its run costs little),
+// beat the GPU (the CPU is learned, and how many threads it takes matters),
+// or where one thread, even as many times slower as there are threads,
+// costs no more than twice the GPU time spent since the last check (a busy
+// machine slows the threads' run most). A check the CPU wins learns the
+// CPU up to the band's largest run, and one thread there if one won.
 #define PAR_WATCH_MIN 8
 #define PAR_WATCH_GAP_MAX 4096
 #define PAR_WATCH_BANDS 16
 bool gParWatch[256];     // this run is a GPU run the bounds chose
 bool gParWatchCpu[256];  // this run is the CPU's check
+u32 gParWatchStage[256]; // 1: the threads' run is timed, the one-thread run is next
+i64 gParWatchCpuUs[256]; // the threads' run: its time and items
+i64 gParWatchCpuN[256];
 bool gParWatchSeen[256]; // a watched run has been made in this process
 i64 gParWatchUs[4096];   // [block * PAR_WATCH_BANDS + band]
 i64 gParWatchN[4096];
@@ -1187,6 +1198,7 @@ class ParDevice
         gParRecheck[i] = (u32)0;
         gParWatch[i] = false;
         gParWatchCpu[i] = false;
+        gParWatchStage[i] = (u32)0;
         gParWatchSeen[i] = false;
         for (u32 b = (u32)0; b < (u32)PAR_WATCH_BANDS; b = b + (u32)1)
             {
@@ -3022,14 +3034,30 @@ class ParDevice
         if (gpu * (i64)10 >= cpu * (i64)9)
             return true;
         // The GPU twice as slow as the record says (its time scaled up to a
-        // larger size, never down: a short run's time is mostly fixed).
-        if (gParRecGpuUs[i] >= (i64)0 && gParRecGpuN[i] > (i64)0)
+        // larger size, never down: a short run's time is mostly fixed), once
+        // the GPU time spent is four CPU runs: a CPU a hundred times slower
+        // is not run for a check on every few GPU runs.
+        if (gParRecGpuUs[i] >= (i64)0 && gParRecGpuN[i] > (i64)0 && gParWatchUs[e] >= cpu * (i64)4)
             {
             i64 was = mean > gParRecGpuN[i] ? gParRecGpuUs[i] * mean / gParRecGpuN[i] : gParRecGpuUs[i];
             if (gpu > was * (i64)2)
                 return true;
             }
         return gParWatchUs[e] >= cpu * gParWatchGap[i];
+        }
+
+    // Whether us at n items is under nine tenths of the GPU's time a run in
+    // n's band, scaled to n.
+    static bool watchCpuWins(u32 i, i64 n, i64 us)
+        {
+        u32 e = watchBand(i, n);
+        if (gParWatchRuns[e] == (u32)0)
+            return false;
+        i64 runs = (i64)gParWatchRuns[e];
+        i64 mean = gParWatchN[e] / runs;
+        if (mean <= (i64)0)
+            mean = n;
+        return us * (i64)10 < gParWatchUs[e] / runs * n / mean * (i64)9;
         }
 
     // The CPU's check ran n items in us. It is set against the GPU's time a
@@ -3040,8 +3068,35 @@ class ParDevice
     static void watchCpuRan(u32 i, ParChunk* proto, i64 n, i64 us)
         {
         gParWatchCpu[i] = false;
+        if (n <= (i64)0)
+            return;
+        bool one = oneThread(proto, n);
+        bool oneWon = false;
+        if (gParWatchStage[i] == (u32)1)
+            {
+            // The one-thread run, its time scaled to the threads' run's size.
+            gParWatchStage[i] = (u32)0;
+            i64 at = gParWatchCpuN[i];
+            i64 us1 = us * at / n;
+            n = at;
+            oneWon = us1 < gParWatchCpuUs[i];
+            us = oneWon ? us1 : gParWatchCpuUs[i];
+            if (reporting())
+                Log.info("par: %s: auto checks its GPU choice on one CPU thread: %ld us at %ld items, %ld us on all threads",
+                         gParBlock[i], us1, n, gParWatchCpuUs[i]);
+            }
+        else if (!one && !ownThreads(proto) && (us < (i64)1000 || watchCpuWins(i, n, us)
+                 || us * (i64)Par.threads() <= gParWatchUs[watchBand(i, n)] * (i64)2))
+            {
+            gParWatchStage[i] = (u32)1;
+            gParWatchCpuUs[i] = us;
+            gParWatchCpuN[i] = n;
+            return;
+            }
+        else
+            oneWon = one;
         u32 e = watchBand(i, n);
-        if (n <= (i64)0 || gParWatchRuns[e] == (u32)0)
+        if (gParWatchRuns[e] == (u32)0)
             return;
         i64 runs = (i64)gParWatchRuns[e];
         i64 mean = gParWatchN[e] / runs;
@@ -3066,6 +3121,11 @@ class ParDevice
             gParWatchGap[i] = (i64)32;
             // learn() keeps the times of a measuring run only.
             learn(i, proto, upTo, (i32)1);
+            if (oneWon && gParOneUpTo[i] < upTo)
+                {
+                gParOneUpTo[i] = upTo;
+                saveLearned(i, proto);
+                }
             return;
             }
         if (gParWatchGap[i] < (i64)PAR_WATCH_GAP_MAX)
@@ -3353,6 +3413,12 @@ class ParDevice
             }
         if (gParGpuFrom[i] >= (i64)0 && n >= gParGpuFrom[i])
             {
+            if (gParWatchStage[i] == (u32)1)
+                {
+                gParWatchCpu[i] = true;
+                gParOneNow[i] = true;
+                return (i32)1;
+                }
             if (watchWantsCpu(i, n))
                 {
                 gParWatchCpu[i] = true;
