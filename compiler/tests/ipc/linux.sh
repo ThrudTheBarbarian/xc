@@ -63,15 +63,27 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 1' INT TERM HUP
 
+# Waits, up to 30 s, for the socket at $1 and, when $2 is given, for that
+# line in the listener's output: a fixed or short wait lost the race under a
+# loaded gate host, where the client found nothing serving the name. Stops
+# the run with what it saw when the time is up.
+waitsock() {
+    local s=$1 line=${2:-}
+    for i in $(seq 1 300); do
+        if [ -S "$s" ] && { [ -z "$line" ] || grep -q "$line" "$work/w.log" 2>/dev/null; }; then return 0; fi
+        sleep 0.1
+    done
+    local alive=no; kill -0 "$wpid" 2>/dev/null && alive=yes
+    echo "== ipc-linux: FAILED: no socket listening at $s after 30 s (process running: $alive; its output: $(head -c 300 "$work/w.log")) =="; exit 1
+}
+
 # Starts the worker with these arguments and waits for its socket.
 startworker() {
     stopworker
     XC_IPC_SERVE="$name" "$work/worker" "$name" "$@" > "$work/w.log" 2>&1 &
     wpid=$!
     sock="$sockdir/$name.sock"
-    for i in $(seq 1 100); do [ -S "$sock" ] && return 0; sleep 0.05; done
-    local alive=no; kill -0 "$wpid" 2>/dev/null && alive=yes
-    echo "== ipc-linux: FAILED: no socket at $sock after 5 s (worker running: $alive; its output: $(head -c 300 "$work/w.log")) =="; exit 1
+    waitsock "$sock"
 }
 run() {     # run <timeout seconds> <client args...>
     local t=$1; shift
@@ -175,7 +187,9 @@ if command -v systemd-socket-activate > /dev/null 2>&1; then
     rm -f "$sock"
     systemd-socket-activate -l "$sock" "$work/worker" "$name" > "$work/w.log" 2>&1 &
     wpid=$!
-    for i in $(seq 1 100); do [ -S "$sock" ] && break; sleep 0.05; done
+    # The socket, and systemd-socket-activate saying it listens on it: the
+    # worker starts on the first connection.
+    waitsock "$sock" "Listening on"
     expect L12 "hash: add 3 (none)" "$(run 30 hash "$name" "$h")"
     expect L12 "caller: the worker sees this process: yes, this user: yes (none)" "$(run 30 caller "$name")"
 else
