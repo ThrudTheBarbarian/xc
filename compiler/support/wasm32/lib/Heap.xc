@@ -28,13 +28,13 @@
 // support/generic/lib on the include path), keyed by backend
 // ARCHITECTURE like the wasm32 Stdio.xc.
 //
-// The wasm32 allocator is the generated in-module coalescing free-list
-// (XTWasmBackend emitRuntimeInto): a bump frontier above the heap
-// base, growing linear memory on demand, with freed blocks on an
-// address-ordered coalescing list. The three externs below are emitted
-// INTO the module alongside it (they read the allocator's $__heap /
-// $__free state directly), so these numbers are the allocator's own —
-// not layout constants.
+// The wasm32 allocator is the generated in-module size-class free
+// lists (XTWasmBackend emitRuntimeInto): a bump frontier above the
+// heap base, growing linear memory on demand, with freed blocks on
+// lists by size (merged by address when the heap would grow). The
+// three externs below are emitted INTO the module alongside it (they
+// read the allocator's $__heap / $__bins state directly), so these
+// numbers are the allocator's own — not layout constants.
 //
 // Byte accounting matches the reference Heap API: counts include each
 // block's header, and totalSize() grows when the allocator grows the
