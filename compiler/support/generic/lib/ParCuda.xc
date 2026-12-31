@@ -46,6 +46,7 @@ typedef i32 cuDeviceGetName_t(u8* name, i32 len, i32 dev);
 typedef i32 cuCtxCreate_t(pointer* ctx, u32 flags, i32 dev);
 typedef i32 cuModuleLoadDataEx_t(pointer* mod, pointer image, u32 n, pointer options, pointer values);
 typedef i32 cuModuleGetFunction_t(pointer* fn, pointer mod, u8* name);
+typedef i32 cuModuleGetGlobal_t(u64* dptr, u64* bytes, pointer mod, u8* name);
 typedef i32 cuMemAlloc_t(u64* dptr, u64 bytes);
 typedef i32 cuMemFree_t(u64 dptr);
 typedef i32 cuMemcpyHtoD_t(u64 dst, pointer src, u64 n);
@@ -217,6 +218,12 @@ u32* gParCuDeferFlags;
 u32 gParCuDeferFlagAt;
 cuMemFree_t* gCu_free;
 cuModuleGetFunction_t* gCu_getFunction;
+cuModuleGetGlobal_t* gCu_getGlobal;
+// A fixed-order kernel's tile (#2118 part 3): its par_done counter is set
+// past any workgroup count before the launch, so no workgroup folds and the
+// partials stay one a 256-item group, and back to 0 after it.
+i32 gParCuDoneFar = (i32)1073741824;
+i32 gParCuDoneZero;
 cuDeviceGetName_t* gCu_getName;
 cuMemHostAlloc_t* gCu_hostAlloc;
 cuMemFreeHost_t* gCu_hostFree;
@@ -340,6 +347,7 @@ class ParCuda
         cuCtxCreate_t* ctxCreate = (cuCtxCreate_t*)parCuSym(lib, "cuCtxCreate_v2");
         _load = (cuModuleLoadDataEx_t*)parCuSym(lib, "cuModuleLoadDataEx");
         _getFunction = (cuModuleGetFunction_t*)parCuSym(lib, "cuModuleGetFunction");
+        gCu_getGlobal = (cuModuleGetGlobal_t*)parCuSym(lib, "cuModuleGetGlobal_v2");
         _alloc = (cuMemAlloc_t*)parCuSym(lib, "cuMemAlloc_v2");
         _free = (cuMemFree_t*)parCuSym(lib, "cuMemFree_v2");
         _toDevice = (cuMemcpyHtoD_t*)parCuSym(lib, "cuMemcpyHtoD_v2");
@@ -2315,7 +2323,9 @@ class ParCudaWorker : ParWorker
     // Kernels compiled on this device.
     pointer _src[64];
     pointer _fn[64];
+    pointer _mod[64];
     u32 _nk;
+    u64 _doneAt;        // a fixed-order kernel's par_done on the device, or 0
     // Blocks this device refused (holds memo).
     pointer _refused[64];
     u32 _nrefused;
@@ -2449,9 +2459,28 @@ class ParCudaWorker : ParWorker
             {
             _src[_nk] = (pointer)src;
             _fn[_nk] = fn;
+            _mod[_nk] = mod;
             _nk = _nk + (u32)1;
             }
         return fn;
+        }
+
+    // The device address of par_done in src's module (a fixed-order kernel's
+    // tiles set it), or 0.
+    u64 doneCounter(u8* src)
+        {
+        if (gCu_getGlobal == (cuModuleGetGlobal_t*)0)
+            return (u64)0;
+        for (u32 i = (u32)0; i < _nk; i = i + (u32)1)
+            if (_src[i] == (pointer)src && _mod[i] != (pointer)0)
+                {
+                u64 at = (u64)0;
+                u64 bytes = (u64)0;
+                if (gCu_getGlobal(&at, &bytes, _mod[i], "par_done") != (i32)0 || bytes != (u64)4)
+                    return (u64)0;
+                return at;
+                }
+        return (u64)0;
         }
 
     bool holds(ParChunk* proto, u8* src, ParLayout* l)
@@ -2567,6 +2596,9 @@ class ParCudaWorker : ParWorker
         _kernel = kernel(src);
         if (_kernel == (pointer)0)
             return false;
+        // A tile sent back as raw partials (to a coordinator that folds them
+        // by its own count) keeps the device fold.
+        _doneAt = l.tree != (i64)0 && !proto.rawPartials() ? doneCounter(src) : (u64)0;
         u8* obj = proto.objBytes();
         _snap = (u8*)malloc((u64)l.size);
         if (_snap == (u8*)0)
@@ -2653,7 +2685,7 @@ class ParCudaWorker : ParWorker
             }
         _q = q;
         for (u32 r = (u32)0; r < l.nred; r = r + (u32)1)
-            downMax = downMax + l.nback * l.redStride[r];
+            downMax = downMax + (_doneAt != (u64)0 ? l.nparts : l.nback) * l.redStride[r];
         for (u32 d = (u32)0; d < (u32)PAR_CU_DEPTH && ok; d = d + (u32)1)
             {
             for (u32 b = (u32)0; b < q; b = b + (u32)1)
@@ -2798,8 +2830,12 @@ class ParCudaWorker : ParWorker
         _params[d * (u32)52 + 1] = (pointer)&_span[d * (u32)3 + 0];
         u32 group = (u32)256;
         u32 grid = (u32)((l.threads + (i64)group - (i64)1) / (i64)group);
+        if (_doneAt != (u64)0 && gCu_toDeviceAsync(_doneAt, (pointer)&gParCuDoneFar, (u64)4, _compute) != (i32)0)
+            return false;
         if (gCu_launch(_kernel, grid, (u32)1, (u32)1, group, (u32)1, (u32)1, (u32)0, _compute, &_params[d * (u32)52 + 0],
                             (pointer*)0) != (i32)0)
+            return false;
+        if (_doneAt != (u64)0 && gCu_toDeviceAsync(_doneAt, (pointer)&gParCuDoneZero, (u64)4, _compute) != (i32)0)
             return false;
         _tLaunched[d] = ParDevice.nowUs();
         if (gCu_eventRecord(_kernelDone[d], _compute) != (i32)0 || gCu_streamWait(_copy[d], _kernelDone[d], (u32)0) != (i32)0)
@@ -2839,7 +2875,7 @@ class ParCudaWorker : ParWorker
             }
         for (u32 r = (u32)0; r < l.nred; r = r + (u32)1)
             {
-            i64 bytes = l.nback * l.redStride[r];
+            i64 bytes = (_doneAt != (u64)0 ? l.nparts : l.nback) * l.redStride[r];
             if (gCu_toHostAsync((pointer)(down + at), _partDev[d * (u32)16 + r], (u64)bytes, _copy[d]) != (i32)0)
                 ok = false;
             at = at + bytes;
@@ -2899,7 +2935,7 @@ class ParCudaWorker : ParWorker
             for (u32 r = (u32)0; r < l.nred; r = r + (u32)1)
                 {
                 parts[r] = down + at;
-                at = at + l.nback * l.redStride[r];
+                at = at + (_doneAt != (u64)0 ? l.nparts : l.nback) * l.redStride[r];
                 }
             if (_proto.rawPartials())
                 {
@@ -2907,6 +2943,8 @@ class ParCudaWorker : ParWorker
                 for (u32 r = (u32)0; r < l.nred; r = r + (u32)1)
                     t.raw.appendBytes(parts[r], (u32)(l.nback * l.redStride[r]));
                 }
+            else if (_doneAt != (u64)0)
+                t.partial = l.treeTile(_proto, &parts[0], t.lo);
             else
                 {
                 ParChunk* c = _proto.copyChunk();
