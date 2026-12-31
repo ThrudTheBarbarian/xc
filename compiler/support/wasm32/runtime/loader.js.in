@@ -334,7 +334,7 @@
   // A threaded program's memory is shared, which TextDecoder will not read
   // from: a copy, then.
   const cdecode = (v) => cdec.decode(typeof SharedArrayBuffer !== "undefined" && v.buffer instanceof SharedArrayBuffer ? v.slice() : v);
-  const cstr = (p) => { const m = mem8(); let e = p; while (m[e]) e++; return cdecode(m.subarray(p, e)); };
+  const cstr = (p) => { p = p >>> 0; const m = mem8(); let e = p; while (m[e]) e++; return cdecode(m.subarray(p, e)); };
   const xccEnvValue = (k) => {
     const e = isNode ? process.env : (globalThis.xccEnv || cfg.env || {});
     const v = e[k];
@@ -345,7 +345,7 @@
     const key = i < 0 ? -1 : i;
     if (argvCache.has(key)) return argvCache.get(key);
     const bytes = new TextEncoder().encode(s);
-    const p = XCC.instance.exports._xt_browser_alloc(bytes.length + 1);
+    const p = XCC.instance.exports._xt_browser_alloc(bytes.length + 1) >>> 0;
     mem8().set(bytes, p); mem8()[p + bytes.length] = 0;   // re-derive: alloc may grow memory
     argvCache.set(key, p);
     return p;
@@ -367,6 +367,7 @@
     // SecureRandom.xc: the platform's CSPRNG, through a plain buffer
     // (getRandomValues refuses a view of shared memory), 64 KiB at a time.
     _xt_random_fill: (p, n) => {
+      p = p >>> 0; n = n >>> 0;
       const c = globalThis.crypto;
       if (!c || !c.getRandomValues) return -1;
       for (let at = 0; at < n; at += 65536) {
@@ -391,10 +392,12 @@
       try { return require("fs").openSync(cstr(p), cstr(m).replace(/b/g, "")); } catch (e) { return -1; }
     },
     _xt_file_read: (fd, buf, n) => {
+      buf = buf >>> 0; n = n >>> 0;
       if (!isNode) return hf.read(fd, buf, n);
       try { return require("fs").readSync(fd, mem8(), buf, n, null); } catch (e) { return -1; }
     },
     _xt_file_write: (fd, buf, n) => {
+      buf = buf >>> 0; n = n >>> 0;
       if (!isNode) return hf.write(fd, buf, n);
       try { return require("fs").writeSync(fd, mem8(), buf, n); } catch (e) { return -1; }
     },
@@ -490,16 +493,19 @@
     // The environment (Platform.env): Node's, or in a browser the page's
     // globalThis.xccEnv. The value's UTF-8 length, then its bytes.
     _xt_env_len: (p, n) => {
+      p = p >>> 0; n = n >>> 0;
       const v = xccEnvValue(cdecode(mem8().subarray(p, p + n)));
       return v === undefined ? 0 : new TextEncoder().encode(v).length;
     },
     _xt_env_copy: (p, n, dst) => {
+      p = p >>> 0; n = n >>> 0; dst = dst >>> 0;
       const v = xccEnvValue(cdecode(mem8().subarray(p, p + n)));
       if (v !== undefined) mem8().set(new TextEncoder().encode(v), dst);
     },
     // clock 0 is CLOCK_REALTIME (Date.xc: the wall clock, from the page's time origin); any other the
     // monotonic one (MonotonicClock.xc)
     clock_gettime: (clk, ts) => {
+      ts = ts >>> 0;
       const ms = clk === 0 ? performance.timeOrigin + performance.now() : performance.now();
       const ns = BigInt(Math.round(ms * 1e6));
       const dv = new DataView(XCC.memory.buffer);
@@ -521,8 +527,8 @@
     if (!napWord) napWord = new Int32Array(new SharedArrayBuffer(4));
     Atomics.wait(napWord, 0, 0, ms);
   };
-  const xalloc = (n) => XCC.instance.exports._xtc_alloc(1, n, 0);
-  const xfree = (p) => { if (p) XCC.instance.exports._xtc_free(p - 40); };
+  const xalloc = (n) => XCC.instance.exports._xtc_alloc(1, n, 0) >>> 0;
+  const xfree = (p) => { p = p >>> 0; if (p) XCC.instance.exports._xtc_free(p - 40); };
   const mutexLock = (m, i) => {
     let c = Atomics.compareExchange(m, i, 0, 1);
     if (c === 0) return;
@@ -532,7 +538,7 @@
   const mutexUnlock = (m, i) => {
     if (Atomics.sub(m, i, 1) !== 1) { Atomics.store(m, i, 0); Atomics.notify(m, i, 1); }
   };
-  const word = (v) => { const p = xalloc(4); Atomics.store(i32v(), p >> 2, v | 0); return p; };
+  const word = (v) => { const p = xalloc(4); Atomics.store(i32v(), p >>> 2, v | 0); return p; };
   const tls = new Map();
   const sinitMine = new Set();
   let spawnThread = () => 0;   // set once the module is known
@@ -541,19 +547,21 @@
     _xt_thread_create: (code, recv) => XCC.instance.exports.__xt_c_spawn
       ? XCC.instance.exports.__xt_c_spawn(code, recv) : spawnThread(code, recv),
     _xt_thread_join: (h) => {
+      h = h >>> 0;
       if (!h) return -1;
       if (XCC.instance.exports.__xt_c_join) { XCC.instance.exports.__xt_c_join(h); return 0; }
       const m = i32v();
-      while (Atomics.load(m, h >> 2) === 0) Atomics.wait(m, h >> 2, 0);
-      xfree(m[(h >> 2) + 1]);
+      while (Atomics.load(m, h >>> 2) === 0) Atomics.wait(m, h >>> 2, 0);
+      xfree(m[(h >>> 2) + 1]);
       xfree(h);
       return 0;
     },
     // Word 2 of the handle: 1 detached, 2 finished. Whichever of the two
     // comes second frees the thread's stack and handle.
     _xt_thread_detach: (h) => {
+      h = h >>> 0;
       if (h && XCC.instance.exports.__xt_c_detach) { XCC.instance.exports.__xt_c_detach(h); return; }
-      if (h && Atomics.exchange(i32v(), (h >> 2) + 2, 1) === 2) { xfree(i32v()[(h >> 2) + 1]); xfree(h); }
+      if (h && Atomics.exchange(i32v(), (h >>> 2) + 2, 1) === 2) { xfree(i32v()[(h >>> 2) + 1]); xfree(h); }
     },
     _xt_thread_yield: () => nap(0),
     _xt_thread_sleep_ms: (ms) => nap(ms >>> 0),
@@ -561,24 +569,26 @@
     _xt_thread_cpu_count: () => isNode ? require("os").cpus().length : (navigator.hardwareConcurrency || 1),
     _xt_mutex_new: () => word(0),
     _xt_mutex_free: xfree,
-    _xt_mutex_lock: (p) => mutexLock(i32v(), p >> 2),
-    _xt_mutex_unlock: (p) => mutexUnlock(i32v(), p >> 2),
-    _xt_mutex_trylock: (p) => Atomics.compareExchange(i32v(), p >> 2, 0, 1) === 0 ? 1 : 0,
+    _xt_mutex_lock: (p) => mutexLock(i32v(), (p >>> 0) >>> 2),
+    _xt_mutex_unlock: (p) => mutexUnlock(i32v(), (p >>> 0) >>> 2),
+    _xt_mutex_trylock: (p) => Atomics.compareExchange(i32v(), (p >>> 0) >>> 2, 0, 1) === 0 ? 1 : 0,
     // A condition is a sequence number: a waiter sleeps while it is unchanged.
     _xt_cond_new: () => word(0),
     _xt_cond_free: xfree,
     _xt_cond_wait: (c, mu) => {
-      const m = i32v(), seq = Atomics.load(m, c >> 2);
-      mutexUnlock(m, mu >> 2);
-      Atomics.wait(m, c >> 2, seq);
-      mutexLock(i32v(), mu >> 2);
+      c = c >>> 0; mu = mu >>> 0;
+      const m = i32v(), seq = Atomics.load(m, c >>> 2);
+      mutexUnlock(m, mu >>> 2);
+      Atomics.wait(m, c >>> 2, seq);
+      mutexLock(i32v(), mu >>> 2);
     },
-    _xt_cond_signal: (c) => { const m = i32v(); Atomics.add(m, c >> 2, 1); Atomics.notify(m, c >> 2, 1); },
-    _xt_cond_broadcast: (c) => { const m = i32v(); Atomics.add(m, c >> 2, 1); Atomics.notify(m, c >> 2); },
+    _xt_cond_signal: (c) => { c = c >>> 0; const m = i32v(); Atomics.add(m, c >>> 2, 1); Atomics.notify(m, c >>> 2, 1); },
+    _xt_cond_broadcast: (c) => { c = c >>> 0; const m = i32v(); Atomics.add(m, c >>> 2, 1); Atomics.notify(m, c >>> 2); },
     _xt_sem_new: (n) => word(n),
     _xt_sem_free: xfree,
     _xt_sem_wait: (sp) => {
-      const m = i32v(), i = sp >> 2;
+      sp = sp >>> 0;
+      const m = i32v(), i = sp >>> 2;
       for (;;) {
         const v = Atomics.load(m, i);
         if (v > 0) { if (Atomics.compareExchange(m, i, v, v - 1) === v) return; }
@@ -586,28 +596,30 @@
       }
     },
     _xt_sem_trywait: (sp) => {
-      const m = i32v(), i = sp >> 2;
+      sp = sp >>> 0;
+      const m = i32v(), i = sp >>> 2;
       for (;;) {
         const v = Atomics.load(m, i);
         if (v <= 0) return 0;
         if (Atomics.compareExchange(m, i, v, v - 1) === v) return 1;
       }
     },
-    _xt_sem_post: (sp) => { const m = i32v(); Atomics.add(m, sp >> 2, 1); Atomics.notify(m, sp >> 2, 1); },
-    _xt_atomic_load_i32: (p) => p ? Atomics.load(i32v(), p >> 2) : 0,
-    _xt_atomic_store_i32: (p, v) => { if (p) Atomics.store(i32v(), p >> 2, v); },
-    _xt_atomic_add_i32: (p, d) => p ? (Atomics.add(i32v(), p >> 2, d) + d) | 0 : 0,
-    _xt_atomic_xchg_i32: (p, v) => p ? Atomics.exchange(i32v(), p >> 2, v) : 0,
-    _xt_atomic_cas_i32: (p, e, d) => p && Atomics.compareExchange(i32v(), p >> 2, e, d) === e ? 1 : 0,
+    _xt_sem_post: (sp) => { sp = sp >>> 0; const m = i32v(); Atomics.add(m, sp >>> 2, 1); Atomics.notify(m, sp >>> 2, 1); },
+    _xt_atomic_load_i32: (p) => p ? Atomics.load(i32v(), (p >>> 0) >>> 2) : 0,
+    _xt_atomic_store_i32: (p, v) => { if (p) Atomics.store(i32v(), (p >>> 0) >>> 2, v); },
+    _xt_atomic_add_i32: (p, d) => p ? (Atomics.add(i32v(), (p >>> 0) >>> 2, d) + d) | 0 : 0,
+    _xt_atomic_xchg_i32: (p, v) => p ? Atomics.exchange(i32v(), (p >>> 0) >>> 2, v) : 0,
+    _xt_atomic_cas_i32: (p, e, d) => p && Atomics.compareExchange(i32v(), (p >>> 0) >>> 2, e, d) === e ? 1 : 0,
     // Keys from a counter every thread shares (the module's __xt_rt + 16);
     // the values are this thread's own.
-    _xt_tls_new: () => (Atomics.add(i32v(), (XCC.instance.exports.__xt_rt.value + 16) >> 2, 1) + 1) >>> 0,
+    _xt_tls_new: () => (Atomics.add(i32v(), ((XCC.instance.exports.__xt_rt.value >>> 0) + 16) >>> 2, 1) + 1) >>> 0,
     _xt_tls_set: (k, v) => { tls.set(k, v); },
     _xt_tls_get: (k) => tls.get(k) || 0,
     // A class's statics, initialised once whichever thread gets there first:
     // 0 → 1 claims, 2 publishes; the owner re-entering returns at once, any
     // other thread waits for 2.
     _xtc_sinit_run: (flag, init, sdata) => {
+      flag = flag >>> 0; sdata = sdata >>> 0;
       if (!flag) return;
       for (;;) {
         const st = Atomics.load(mem8(), flag);
@@ -694,20 +706,20 @@
           if (kind === 1)
             asyncDeliver(nested, (e) => {
               if (!have) return ["_xt_browser_dispatch", [tok, st, 0, 0]];
-              const p = e._xt_browser_alloc(n);
+              const p = e._xt_browser_alloc(n) >>> 0;
               new Uint8Array(XCC.memory.buffer).set(new Uint8Array(sab, 16, n), p);
               return ["_xt_browser_dispatch", [tok, st, p, n]];
             });
           else if (kind === 4)            // a WebSocket's event (#1956): its kind in st, its code in have
             asyncDeliver(nested, (e) => {
-              const p = n ? e._xt_browser_alloc(n) : 0;
+              const p = n ? e._xt_browser_alloc(n) >>> 0 : 0;
               if (n) new Uint8Array(XCC.memory.buffer).set(new Uint8Array(sab, 16, n), p);
               return ["_xt_ws_event", [tok, st, have, p, n]];
             });
           else if (kind === 2)
             asyncDeliver(nested, (e) => {
               if (!have) return ["_xt_bundle_cache_done", [tok, 0, 0, 0]];
-              const p = n ? e._xt_browser_alloc(n) : 0;
+              const p = n ? e._xt_browser_alloc(n) >>> 0 : 0;
               if (n) new Uint8Array(XCC.memory.buffer).set(new Uint8Array(sab, 16, n), p);
               return ["_xt_bundle_cache_done", [tok, 1, p, n]];
             });
@@ -724,6 +736,7 @@
         return r === "timed-out" ? 0 : 1;
       },
       _xt_ring_read: (ptr) => {
+        ptr = ptr >>> 0;
         runHeldNested();
         asyncDrain(true);
         const r = Atomics.load(ri, 1);
@@ -731,7 +744,7 @@
         const cap = (ri.length - 8) >> 3;
         const s = 8 + (r % cap) * 8;
         const m = new Int32Array(XCC.memory.buffer);
-        for (let k = 0; k < 8; k++) m[(ptr >> 2) + k] = ri[s + k];
+        for (let k = 0; k < 8; k++) m[(ptr >>> 2) + k] = ri[s + k];
         Atomics.store(ri, 1, r + 1);
         return ri[s];
       },
@@ -839,6 +852,7 @@
     else console.error(t.replace(/\n$/, ""));
   };
   const wasiStrings = (list, ptrs, buf) => {
+    ptrs = ptrs >>> 0; buf = buf >>> 0;
     const enc = new TextEncoder();
     let at = buf;
     list.forEach((s, i) => {
@@ -850,6 +864,7 @@
     return 0;
   };
   const wasiSizes = (list, cp, sp) => {
+    cp = cp >>> 0; sp = sp >>> 0;
     const dv = new DataView(XCC.memory.buffer);
     const enc = new TextEncoder();
     dv.setUint32(cp, list.length, true);
@@ -859,6 +874,7 @@
   const wasiFns = {
     fd_write(fd, iovs, n, written) {
       if (fd !== 1 && fd !== 2) return 8;              // EBADF
+      iovs = iovs >>> 0; n = n >>> 0; written = written >>> 0;
       const dv = new DataView(XCC.memory.buffer), m = mem8();
       let total = 0;
       for (let i = 0; i < n; i++) {
@@ -875,6 +891,7 @@
     },
     fd_read(fd, iovs, n, nread) {
       if (fd !== 0) return 8;
+      iovs = iovs >>> 0; n = n >>> 0; nread = nread >>> 0;
       let total = 0;
       if (isNode) {
         const fs = require("fs");
@@ -896,6 +913,7 @@
     fd_sync: (fd) => { if (fd === 1) flush(); if (fd === 2) errFlush(); return fd <= 2 ? 0 : 8; },
     fd_fdstat_get(fd, p) {
       if (fd > 2) return 8;
+      p = p >>> 0;
       const dv = new DataView(XCC.memory.buffer);
       for (let i = 0; i < 24; i++) dv.setUint8(p + i, 0);
       dv.setUint8(p, 2);                               // a character device
@@ -912,13 +930,15 @@
     args_get: (ptrs, buf) => wasiStrings(wasiArgs(), ptrs, buf),
     environ_sizes_get: (cp, sp) => wasiSizes(wasiEnv(), cp, sp),
     environ_get: (ptrs, buf) => wasiStrings(wasiEnv(), ptrs, buf),
-    clock_res_get(id, p) { new DataView(XCC.memory.buffer).setBigUint64(p, 1000n, true); return 0; },
+    clock_res_get(id, p) { new DataView(XCC.memory.buffer).setBigUint64(p >>> 0, 1000n, true); return 0; },
     clock_time_get(id, prec, p) {
+      p = p >>> 0;
       const ns = id === 0 ? BigInt(Date.now()) * 1000000n : BigInt(Math.round(performance.now() * 1e6));
       new DataView(XCC.memory.buffer).setBigUint64(p, ns, true);
       return 0;
     },
     random_get(p, len) {
+      p = p >>> 0; len = len >>> 0;
       for (let at = 0; at < len; at += 65536)
         crypto.getRandomValues(mem8().subarray(p + at, p + Math.min(len, at + 65536)));
       return 0;
@@ -945,7 +965,7 @@
   const bdec = new TextDecoder();
   const bmem = () => new Uint8Array(XCC.memory.buffer);
   // Through cdecode: a threaded program's memory is shared.
-  const bstr = (p, n) => cdecode(bmem().subarray(p, p + n));
+  const bstr = (p, n) => cdecode(bmem().subarray(p >>> 0, (p >>> 0) + (n >>> 0)));
   const bcache = isNode ? (() => {
     const fs = require("fs"), path = require("path"), os = require("os");
     // $XCC_CACHE_DIR is the cache itself, as natively; the others hold one
@@ -985,7 +1005,7 @@
         .then(r => r.arrayBuffer().then(buf => {
           const b = new Uint8Array(buf);
           enterModule((e) => {
-            const p = e._xt_browser_alloc(b.length);
+            const p = e._xt_browser_alloc(b.length) >>> 0;
             bmem().set(b, p);            // re-derive: alloc may grow memory
             return ["_xt_browser_dispatch", [tok, r.status, p, b.length]];
           });
@@ -1003,14 +1023,14 @@
       if (asyncProxy) { self.postMessage({ xccAsync: { op: 2, tok, key: k } }); return; }
       const done = (b) => enterModule((e) => {
         if (!b) return ["_xt_bundle_cache_done", [tok, 0, 0, 0]];
-        const p = b.length ? e._xt_browser_alloc(b.length) : 0;
+        const p = b.length ? e._xt_browser_alloc(b.length) >>> 0 : 0;
         if (b.length) bmem().set(b, p);
         return ["_xt_bundle_cache_done", [tok, 1, p, b.length]];
       });
       Promise.resolve().then(() => bcache.get(k)).then(done, () => done(null));
     },
     _b_cache_put(kp, kn, p, n) {
-      const k = bstr(kp, kn), b = bmem().slice(p, p + n);
+      const k = bstr(kp, kn), b = bmem().slice(p >>> 0, (p >>> 0) + (n >>> 0));
       if (asyncProxy) { self.postMessage({ xccAsync: { op: 3, key: k, bytes: b } }); return; }
       Promise.resolve().then(() => bcache.put(k, b)).catch(() => {});
     },
@@ -1029,7 +1049,7 @@
       }
       const give = (kind, code, bytes) => enterModule((e) => {
         let p = 0;
-        if (bytes && bytes.length) { p = e._xt_browser_alloc(bytes.length); bmem().set(bytes, p); }
+        if (bytes && bytes.length) { p = e._xt_browser_alloc(bytes.length) >>> 0; bmem().set(bytes, p); }
         return ["_xt_ws_event", [tok, kind, code, p, bytes ? bytes.length : 0]];
       });
       let ws;
@@ -1046,6 +1066,7 @@
       };
     },
     _b_ws_send(tok, text, p, n) {
+      p = p >>> 0; n = n >>> 0;
       if (asyncProxy) { self.postMessage({ xccAsync: { op: 5, tok, text, bytes: bmem().slice(p, p + n) } }); return; }
       const c = wsOpen[tok];
       if (!c) return;
@@ -1133,7 +1154,7 @@
       try { if (!isNode) o = JSON.parse(globalThis.localStorage.getItem(bstr(dp, dn)) || "{}"); } catch (e) {}
       const t = new TextEncoder().encode(Object.keys(o).sort()
         .map(k => k + " = " + String(o[k])).join("\n"));
-      const p = XCC.instance.exports._xt_browser_alloc(t.length + 4);
+      const p = XCC.instance.exports._xt_browser_alloc(t.length + 4) >>> 0;
       new DataView(XCC.memory.buffer).setUint32(p, t.length, true);
       bmem().set(t, p + 4);
       return p;
@@ -1407,6 +1428,7 @@
   // (ParDevice.xc): "webgpu:vendor:architecture:device:description" written
   // at buf (at most cap bytes); its length, or 0 with no adapter.
   const gpuInfo = async (buf, cap) => {
+    buf = buf >>> 0; cap = cap >>> 0;
     await gpuOpen();
     if (!gpuAdapter) return 0;
     let i = gpuAdapter.info;
@@ -1431,6 +1453,7 @@
     }
   };
   const gpuRun = async (src, n, desc, nb, groups) => {
+    src = src >>> 0; n = n >>> 0; desc = desc >>> 0;
     const dev = await gpuOpen();
     if (!dev) return 0;
     // More buffers, or a larger one, than the device can bind: the block runs
@@ -1864,6 +1887,7 @@
   // bytes written (cap too small: -FILE_ERR_INVALID).
   const fsList = (r, buf, cap) => {
     if (typeof r === "number") return r;
+    buf = buf >>> 0; cap = cap >>> 0;
     const enc = new TextEncoder();
     let o = 0;
     const m = mem8();
@@ -1881,8 +1905,8 @@
   const fsWait = (f) => isNode || fsRemote ? f : fsJspi ? new WebAssembly.Suspending(async (...a) => f(...a)) : () => -FE_ACCESS;
   imports.xcfs = {
     _xcfs_open: fsWait((p, flags) => fsLayer.open(cstr(p), flags)),
-    _xcfs_read: (h, buf, n, off) => fsLayer.readAt(h, mem8().subarray(buf, buf + n), off),
-    _xcfs_write: (h, buf, n, off) => fsLayer.writeAt(h, mem8().subarray(buf, buf + n), off),
+    _xcfs_read: (h, buf, n, off) => fsLayer.readAt(h, mem8().subarray(buf >>> 0, (buf >>> 0) + (n >>> 0)), off),
+    _xcfs_write: (h, buf, n, off) => fsLayer.writeAt(h, mem8().subarray(buf >>> 0, (buf >>> 0) + (n >>> 0)), off),
     _xcfs_size: (h) => fsLayer.size(h),
     _xcfs_truncate: (h, n) => fsLayer.truncate(h, n),
     _xcfs_sync: (h) => fsLayer.sync(h),
@@ -1928,6 +1952,7 @@
     read: (id, buf, n) => {
       const f = hfFiles.get(id);
       if (!f) return -1;
+      buf = buf >>> 0; n = n >>> 0;
       const r = fsLayer.readAt(f.h, mem8().subarray(buf, buf + n), f.pos);
       if (r > 0) f.pos += r;
       return r < 0 ? -1 : r;
@@ -1935,6 +1960,7 @@
     write: (id, buf, n) => {
       const f = hfFiles.get(id);
       if (!f) return -1;
+      buf = buf >>> 0; n = n >>> 0;
       if (f.app) { const z = fsLayer.size(f.h); if (z >= 0) f.pos = z; }
       const r = fsLayer.writeAt(f.h, mem8().subarray(buf, buf + n), f.pos);
       if (r > 0) f.pos += r;
@@ -1981,8 +2007,9 @@
   const wasiErr = (r) => [0, 44, 20, 10, 51, 2, 28, 29][-r] || 29;   // FILE_ERR_ -> ENOENT EEXIST EBUSY ENOSPC EACCES EINVAL EIO
   const wasiFd = new Map();        // fd -> { h, pos, append }
   let wasiNextFd = 4;
-  const wasiPath = (p, n) => "/" + cdecode(mem8().subarray(p, p + n));
+  const wasiPath = (p, n) => "/" + cdecode(mem8().subarray((p >>> 0), (p >>> 0) + (n >>> 0)));
   const wasiIov = (iovs, n, f) => {
+    iovs = iovs >>> 0; n = n >>> 0;
     const dv = new DataView(XCC.memory.buffer);
     let total = 0;
     for (let i = 0; i < n; i++) {
@@ -1997,24 +2024,26 @@
   // A layer call's answer, a number or (a browser's opening and directory
   // calls) a promise of one: k of it, as a number or a promise.
   const thenv = (v, k) => (v && typeof v.then === "function") ? v.then(k) : k(v);
-  const wasiPut64 = (at, v) => new DataView(XCC.memory.buffer).setBigUint64(at, BigInt(v), true);
+  const wasiPut64 = (at, v) => new DataView(XCC.memory.buffer).setBigUint64(at >>> 0, BigInt(v), true);
   const stdioFns = { fd_write: wasiFns.fd_write, fd_read: wasiFns.fd_read, fd_close: wasiFns.fd_close,
                      fd_seek: wasiFns.fd_seek, fd_tell: wasiFns.fd_tell, fd_sync: wasiFns.fd_sync,
                      fd_fdstat_get: wasiFns.fd_fdstat_get };
   Object.assign(wasiFns, {
     fd_prestat_get(fd, p) {
       if (fd !== 3) return 8;
+      p = p >>> 0;
       const dv = new DataView(XCC.memory.buffer);
       dv.setUint32(p, 0, true); dv.setUint32(p + 4, 1, true);      // a directory, its name one byte long
       return 0;
     },
     fd_prestat_dir_name(fd, p, n) {
       if (fd !== 3 || n < 1) return 8;
-      mem8()[p] = 47;                                               // "/"
+      mem8()[p >>> 0] = 47;                                               // "/"
       return 0;
     },
     path_open: fsWait((dirfd, dirflags, path, plen, oflags, rbase, rinh, fdflags, out) => {
       if (dirfd !== 3) return 8;
+      out = out >>> 0;
       if (oflags & 2) return 54;                                    // O_DIRECTORY: ENOTDIR (no directory handles)
       const rb = BigInt(rbase);
       let flags = 0;
@@ -2035,6 +2064,7 @@
     fd_read(fd, iovs, n, nread) {
       const f = wasiFd.get(fd);
       if (!f) return stdioFns.fd_read(fd, iovs, n, nread);
+      nread = nread >>> 0;
       let at = f.pos;
       const r = wasiIov(iovs, n, (v) => { const g = fsLayer.readAt(f.h, v, at); if (g > 0) at += g; return g; });
       if (r < 0) return wasiErr(r);
@@ -2045,6 +2075,7 @@
     fd_write(fd, iovs, n, written) {
       const f = wasiFd.get(fd);
       if (!f) return stdioFns.fd_write(fd, iovs, n, written);
+      written = written >>> 0;
       if (f.append) { const sz = fsLayer.size(f.h); if (sz < 0) return wasiErr(sz); f.pos = sz; }
       let at = f.pos;
       const r = wasiIov(iovs, n, (v) => { const w = fsLayer.writeAt(f.h, v, at); if (w > 0) at += w; return w; });
@@ -2056,6 +2087,7 @@
     fd_pread(fd, iovs, n, off, nread) {
       const f = wasiFd.get(fd);
       if (!f) return 8;
+      nread = nread >>> 0;
       let at = Number(off);
       const r = wasiIov(iovs, n, (v) => { const g = fsLayer.readAt(f.h, v, at); if (g > 0) at += g; return g; });
       if (r < 0) return wasiErr(r);
@@ -2065,6 +2097,7 @@
     fd_pwrite(fd, iovs, n, off, written) {
       const f = wasiFd.get(fd);
       if (!f) return 8;
+      written = written >>> 0;
       let at = Number(off);
       const r = wasiIov(iovs, n, (v) => { const w = fsLayer.writeAt(f.h, v, at); if (w > 0) at += w; return w; });
       if (r < 0) return wasiErr(r);
@@ -2106,6 +2139,7 @@
     fd_fdstat_get(fd, p) {
       const f = wasiFd.get(fd);
       if (!f && fd !== 3) return stdioFns.fd_fdstat_get(fd, p);
+      p = p >>> 0;
       const dv = new DataView(XCC.memory.buffer);
       for (let i = 0; i < 24; i++) dv.setUint8(p + i, 0);
       dv.setUint8(p, f ? 4 : 3);                                    // a regular file, or the directory
@@ -2122,6 +2156,7 @@
     },
     fd_filestat_get(fd, p) {
       const f = wasiFd.get(fd);
+      p = p >>> 0;
       const dv = new DataView(XCC.memory.buffer);
       for (let i = 0; i < 64; i++) dv.setUint8(p + i, 0);
       if (!f) { if (fd > 3) return 8; dv.setUint8(p + 16, fd === 3 ? 3 : 2); return 0; }
@@ -2140,6 +2175,7 @@
     },
     path_filestat_get: fsWait((dirfd, flags, path, plen, p) => {
       if (dirfd !== 3) return 8;
+      p = p >>> 0;
       const name = wasiPath(path, plen);
       const dv = () => new DataView(XCC.memory.buffer);
       for (let i = 0; i < 64; i++) dv().setUint8(p + i, 0);
@@ -2237,7 +2273,7 @@
   const shapeOf = (inst, mem, ns) => {
     const f = inst.exports[`_XtP_${ns}__shape`];
     if (!f) return null;
-    const m = new Uint8Array(mem().buffer), p = f();
+    const m = new Uint8Array(mem().buffer), p = f() >>> 0;
     let e = p;
     while (m[e]) e++;
     const out = {};
@@ -2304,6 +2340,7 @@
           ["putc", "_putc", "_xtc_pf", "_xtc_pd", "_xtc_pfp", "_xtc_pdp", "time_ms", "getpid", "abs", "_xt_srand"].includes(k))
         e[k] = base[k];
     e._xt_random_fill = (p, n) => {
+      p = p >>> 0; n = n >>> 0;
       const c = globalThis.crypto;
       if (!c || !c.getRandomValues) return -1;
       for (let at = 0; at < n; at += 65536) {
@@ -2314,6 +2351,7 @@
       return 0;
     };
     e.clock_gettime = (clk, ts) => {
+      ts = ts >>> 0;
       // clock 0 is CLOCK_REALTIME (Date.xc), any other the monotonic one
       const ms = clk === 0 ? performance.timeOrigin + performance.now() : performance.now();
       const ns = BigInt(Math.round(ms * 1e6));
@@ -2374,24 +2412,26 @@
   };
   imports.xcplugin = Object.assign({
     _xt_plugin_cache_put: (up, un, p, n) => {
+      up = up >>> 0; un = un >>> 0; p = p >>> 0; n = n >>> 0;
       const u = cdecode(mem8().subarray(up, up + un));
       cachePut(u, mem8().slice(p, p + n)).catch(() => {});
     },
     _xt_plugin_cache_get: (tok, up, un) => {
+      up = up >>> 0; un = un >>> 0;
       const u = cdecode(mem8().subarray(up, up + un));
       cacheGet(u).catch(() => null).then((b) => enterModule((ex) => {
         if (!b) return ["_xt_plugin_cached", [tok, 0, 0]];
-        const q = ex._xt_browser_alloc(b.length);
+        const q = ex._xt_browser_alloc(b.length) >>> 0;
         mem8().set(b, q);
         return ["_xt_plugin_cached", [tok, q, b.length]];
       }));
     },
     _xt_plugin_trust_len: () => new TextEncoder().encode(trustRead()).length,
-    _xt_plugin_trust_copy: (dst) => mem8().set(new TextEncoder().encode(trustRead()), dst),
-    _xt_plugin_trust_set: (p, n) => trustWrite(cdecode(mem8().subarray(p, p + n))),
+    _xt_plugin_trust_copy: (dst) => mem8().set(new TextEncoder().encode(trustRead()), dst >>> 0),
+    _xt_plugin_trust_set: (p, n) => trustWrite(cdecode(mem8().subarray(p >>> 0, (p >>> 0) + (n >>> 0)))),
     // P.bind(t) in this program: t is a plugin's handle (Plugin.table).
     _xt_proto_bind: (p, n, h) => {
-      const ns = cdecode(mem8().subarray(p, p + n));
+      const ns = cdecode(mem8().subarray(p >>> 0, (p >>> 0) + (n >>> 0)));
       if (!h) { delete protoSlots[ns]; return; }
       const P = plugins[h];
       const shape = P && shapeOf(P.inst, () => P.inst.exports.memory, ns);
@@ -2404,11 +2444,12 @@
     // The verified code: copied out of this program's memory NOW (the bytes
     // just hashed), compiled and instantiated, then _xt_plugin_ready.
     _xt_plugin_instantiate: (tok, p, n) => {
+      p = p >>> 0; n = n >>> 0;
       const code = new Uint8Array(XCC.memory.buffer).slice(p, p + n);
       const ex = XCC.instance.exports;   // the host's exports a plugin imports (below)
       const answer = (h, why) => enterModule((e) => {
         if (!why) return ["_xt_plugin_ready", [tok, h, 0, 0]];
-        const b = new TextEncoder().encode(why), q = e._xt_browser_alloc(b.length);
+        const b = new TextEncoder().encode(why), q = e._xt_browser_alloc(b.length) >>> 0;
         mem8().set(b, q);
         return ["_xt_plugin_ready", [tok, 0, q, b.length]];
       });
@@ -2487,9 +2528,9 @@
     // A program with C code (its thread-locals, #1235): C stacks as deep as
     // the main thread's (1 MiB), as clang's code cannot check its bound.
     const STACK = XCC.instance.exports.__wasm_init_tls ? 1024 * 1024 : STACK_XC;
-    const h = xalloc(16), stack = xalloc(STACK);
+    const h = xalloc(16), stack = xalloc(STACK), hi = h >>> 2;
     const m = i32v();
-    m[h >> 2] = 0; m[(h >> 2) + 1] = stack; m[(h >> 2) + 2] = 0;
+    m[hi] = 0; m[hi + 1] = stack; m[hi + 2] = 0;
     return { code, recv, handle: h, sp: (stack + STACK) & ~15, low: stack };
   };
   const qPush = (q, r) => {
@@ -2541,7 +2582,7 @@
     // start record. Its id is a word of the heap, held while it runs (libc
     // wants an id in 1..2^29-1, unique among running threads).
     spawnWasi = (arg) => {
-      const w = xalloc(4), tid = w >> 2;
+      const w = xalloc(4), tid = w >>> 2;
       const run = { code: 0, recv: arg, handle: tid, sp: 0, low: 0 };
       if (isNode) {
         const tw = new nodeWT.Worker(__filename, { workerData: { xccThread: Object.assign({ module: wasmModule, memory: sharedMemory, ipc: ipcBoot }, run),
@@ -2593,12 +2634,12 @@
       if (vaBuf) xfree(vaBuf);
       if (tlsRaw) xfree(tlsRaw);
       flush();
-      const m = i32v();
-      Atomics.store(m, t.handle >> 2, 1);
-      Atomics.notify(m, t.handle >> 2);
+      const m = i32v(), h = t.handle >>> 0;
+      Atomics.store(m, h >>> 2, 1);
+      Atomics.notify(m, h >>> 2);
       // Detached: nobody joins, so the thread frees its own stack (no longer
       // in use: the call has returned) and handle.
-      if (Atomics.exchange(m, (t.handle >> 2) + 2, 2) === 1) { xfree(t.low); xfree(t.handle); }
+      if (Atomics.exchange(m, (h >>> 2) + 2, 2) === 1) { xfree(t.low); xfree(h); }
     };
     if (!poolQ) {
       runThread(threadBoot);
@@ -2619,7 +2660,7 @@
                                     fs: fsBlocks, env: globalThis.xccEnv || null, ipc: ipcBoot } });
     }
   }
-  let dcur = order.length ? instance.exports.__data_end.value : 0;
+  let dcur = order.length ? instance.exports.__data_end.value >>> 0 : 0;
   // The library the program takes each library data address from, by its
   // __addr_ getter's name (#1696).
   const appAddr = new Map();
@@ -2629,12 +2670,13 @@
         appAddr.set(im.name, im.module);
   // Grow the app's memory to at least `end` bytes.
   const growTo = (end) => {
+    end = end >>> 0;
     const mem = instance.exports.memory, have = mem.buffer.byteLength;
     if (end > have) mem.grow(Math.ceil((end - have) / 65536));
   };
   for (const d of order) {
     const dbytes = libBytes[d], dmeta = libMeta[d];
-    const dbase = (dcur + 15) & ~15;
+    const dbase = ((dcur + 15) & ~15) >>> 0;
     if (dbase < 0x10000) throw new Error(`xcc: lib${d} data base ${dbase} below 0x10000 (classid guard)`);
     growTo(dbase + dmeta.dataSize);
     const dtable = instance.exports.__indirect_function_table;
@@ -2652,6 +2694,7 @@
       // that symbol's address from, or for one the program does not use, the
       // first library before this one that exports it.
       __xcc_std_bind: (tab) => {
+        tab = tab >>> 0;
         const dv = new DataView(instance.exports.memory.buffer);
         const n = dv.getUint32(tab, true), at = order.indexOf(d);
         for (let i = 0; i < n; i++) {
@@ -2686,7 +2729,7 @@
     for (const o of order) if (o !== d) dimp[o] = depExports[o] || imports[o];
     const di = await WebAssembly.instantiate(dbytes, dimp);   // a compiled module: an Instance
     depExports[d] = di.exports;
-    dcur = dbase + dmeta.dataSize;
+    dcur = (dbase + dmeta.dataSize) >>> 0;
   }
   // Relocate after every dep exists: a library's vtable words can name
   // another library's data, read through that library's __addr_ getter.
@@ -2695,14 +2738,14 @@
   // The heap starts above the last dep's data, before anything is allocated
   // (relocating runs library code, which may allocate), with one starter MiB.
   if (order.length) {
-    const ex = instance.exports, hb = (dcur + 0xffff) & ~0xffff;
-    if (hb > ex.__heap_base.value) {
+    const ex = instance.exports, hb = ((dcur + 0xffff) & ~0xffff) >>> 0;
+    if (hb > (ex.__heap_base.value >>> 0)) {
       if (ex.__heap.value !== ex.__heap_base.value)
         throw new Error("xcc: the heap was used before the libraries were placed");
       ex.__heap_base.value = hb;
       ex.__heap.value = hb;
     }
-    growTo(ex.__heap_base.value + 0x100000);
+    growTo((ex.__heap_base.value >>> 0) + 0x100000);
   }
   for (const d of order) depExports[d].__wasm_apply_relocs();
   // main(argc, argv), as C gives it (#457): argv[0] is the program (under node
@@ -2714,7 +2757,7 @@
   let argc = 0, argvArr = 0;
   if (instance.exports.main.length > 0 && instance.exports._xt_browser_alloc) {
     argc = base._xt_argc();
-    argvArr = instance.exports._xt_browser_alloc(4 * (argc + 1));
+    argvArr = instance.exports._xt_browser_alloc(4 * (argc + 1)) >>> 0;
     for (let i = 0; i <= argc; i++) {
       const p = i < argc ? base._xt_argv(i) : 0;          // may grow memory: re-derive below
       new DataView(mem8().buffer).setUint32(argvArr + 4 * i, p, true);
