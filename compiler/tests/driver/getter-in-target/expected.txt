@@ -1,0 +1,3 @@
+30:7: 'p' is read through its getter 'p()' on the way to the target of the assignment; the write goes into what the getter returns, not into the field
+31:7: 'p' is read through its getter 'p()' on the way to the target of the assignment; the write goes into what the getter returns, not into the field
+34:7: 'p' is read through its getter 'p()' on the way to the target of the assignment; the write goes into what the getter returns, not into the field

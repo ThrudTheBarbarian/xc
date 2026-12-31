@@ -140,12 +140,6 @@
 |* is recursive.
 \****************************************************************************/
 @property(nonatomic, nullable) XTType* expectedType;
-// Property-accessor feature: when visitAssignExpr analyses its LHS,
-// it sets this flag so visitMemberAccess skips the zero-arg-method
-// "getter" rewrite — the LHS is a write target, not a read, and the
-// setter path kicks in instead. Saved and restored around the LHS
-// analysis so nested assigns don't lose context.
-@property(nonatomic) BOOL memberAccessAsLValue;
 @property(nonatomic) NSMutableDictionary<NSString*, XTClassDeclNode*>* classesByName;
 // A use that needs class `name` itself, its layout or its methods, where only
 // `class X;` declares it (#1755): reported, and YES. As the port.
@@ -359,6 +353,7 @@
 - (void)escClassifyAssignTarget:(XTASTNode*)lhs
                          origin:(NSString*)origin
                        location:(XTSourceLocation*)loc;
+- (void)warnGetterReadsInTarget:(nullable XTASTNode*)target;
 - (BOOL)statementCanFallThrough:(nullable XTASTNode*)stmt;
 - (void)checkReturnReachabilityFor:(nullable NSString*)funcName
                         returnTypes:(nullable NSArray<XTType*>*)returnTypes

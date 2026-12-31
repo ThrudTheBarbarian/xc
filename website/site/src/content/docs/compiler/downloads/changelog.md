@@ -202,6 +202,12 @@ Everything since 1.1.
 
 ### Added
 
+- **An assignment target that reads a field through its getter is warned**
+  (#2134). In `bx.p.a = 1` only `a` is written; `bx.p` is a read, so a getter
+  `p()` is called and the write lands in what it returns. xcc now warns
+  (`getter-in-target`, on by default; `-Wno-getter-in-target` silences it), and
+  the [properties documentation](/compiler/language/classes/#properties)
+  states that getters and setters apply only to the last step of an access.
 - **`UdpSocket`: UDP datagrams** (#2108). A UDP socket of the same shape as
   `Socket`: `bind`, `bindLoopback`, `bindV6`, `bindV6Loopback` (IPv4 or
   IPv6-only), `send`/`sendTo` and `receive`/`receiveWithin` with the peer's

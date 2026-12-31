@@ -10536,7 +10536,7 @@ String* warningCategoryNames(void)
         "cloaked-transitive, unreachable-catch, comment, range-init-count, "
         "covariant-return, toolchain-fallback, unguarded-action, return-type, "
         "par-scatter, par-auto, par-gpu, retain-cycle, value-copy, ct-division, asm-clobbers, "
-        "secret-copy, secret-timing");
+        "secret-copy, secret-timing, getter-in-target");
 }
 
 bool isWarningCategory(String* c)

@@ -454,6 +454,7 @@ Suppress a category with `-Wno-<category>`. All are on by default except `par-au
 | `class-init` | a bad initialiser on a stack-allocated class |
 | `ct-division` | a `/` or `%` by a value that is not a constant in a [`:constantTime`](/compiler/language/functions/#constant-time) function: most CPUs take data-dependent time to divide |
 | `escape` | a stack address stored into a longer-lived slot (global, heap field, outer scope), which is likely to dangle |
+| `getter-in-target` | an assignment target reads a field through its getter on the way to the member written (`bx.p.a = 1` where `p` has a `p()` getter): the write goes into what the getter returns, not into the field |
 | `secret-copy` | a secret number copied where it is not secret: a local, field, global, array element or parameter not declared `secret:`, or the result of a function that is not (see [Cryptographic support](/compiler/language/crypto/#copies-that-leave-secret-storage)) |
 | `secret-timing` | a secret value that decides a branch, is an array index or is a divisor, outside a `:constantTime` function (see [Cryptographic support](/compiler/language/crypto/#timing)) |
 | `printf-format` | a `printf`-family format string whose arguments are the wrong kind (a `double` for `%d`) or the wrong count |

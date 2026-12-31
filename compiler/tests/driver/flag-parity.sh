@@ -624,6 +624,7 @@ same "--migrate=0.3:0.4"    $A --migrate=0.3:0.4 -o @OUT@ ret.xc
 # ── warnings ────────────────────────────────────────────────────────────
 cover -Wno- -W -Wanalyze
 same "-Wno-escape"          $A -Wno-escape -o @OUT@ ret.xc
+same "-Wno-getter-in-target" $A -Wno-getter-in-target -o @OUT@ ret.xc
 same "-Wno-<unknown>"       $A -Wno-nosuchcategory -o @OUT@ ret.xc
 # The reference warns "unknown option" for these and carries on: it takes
 # the command line, it just does not know the flag.

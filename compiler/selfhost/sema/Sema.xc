@@ -4439,6 +4439,7 @@ class Sema
             _opIndexTarget = n.kid(0);
             typeExpr(n.kid((u32)0));
             _opIndexTarget = prevTarget;
+            warnGetterReadsInTarget(n.kid(0));
             // A compound assignment on a class that defines the operator (in
             // place, or as `a = a op b`) is decided before a property write.
             if (opCompoundApplies(n))
@@ -14188,6 +14189,38 @@ class Sema
         if (cls == 0)
             return false;
         return fieldTypeUpChain(cls, member.name()) != 0;
+        }
+
+    // An assignment writes its last step; every step before it is read. When
+    // a getter is called on the way — `bx.p.a = 1` with a `p()` getter — the
+    // write lands in what the getter returns, not in a field of `bx` (#2134).
+    // Follow the target's base chain (the expressions it is computed from)
+    // and warn for each getter call on it; the root itself is the written
+    // step, not a read.
+    void warnGetterReadsInTarget(Node* target)
+        {
+        Node* cur = target;
+        bool first = true;
+        while (cur != 0)
+            {
+            u16 k = cur.kind();
+            if (k == (u16)nkMember)
+                {
+                if (!first && cur.getter() != 0)
+                    {
+                    String* nm = cur.name();
+                    _warnAt(String.withCString("getter-in-target"),
+                            String.withFormat("'%s' is read through its getter '%s()' on the way to the target of the assignment; the write goes into what the getter returns, not into the field",
+                                              nm.cString(), nm.cString()), cur);
+                    }
+                cur = cur.kidCount() > (u32)0 ? cur.kid((u32)0) : (Node*)0;
+                }
+            else if (k == (u16)nkSubscript || k == (u16)nkUnary || k == (u16)nkPostfix || k == (u16)nkCast)
+                cur = cur.kidCount() > (u32)0 ? cur.kid((u32)0) : (Node*)0;
+            else
+                break;
+            first = false;
+            }
         }
 
     String* fieldTypeUpChain(Node* cls, String* name)

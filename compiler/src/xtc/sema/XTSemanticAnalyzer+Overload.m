@@ -5202,7 +5202,7 @@ static NSInteger XTFmtWrapperIndex(BOOL isVarArgs, NSArray<XTParamNode*>* params
         // call; `resolvedType` is set to the getter's return type
         // rather than the ivar's type. Static and varargs methods
         // don't qualify.
-        if (!self.memberAccessAsLValue && cls)
+        if (cls)
             {
             NSString* ownerCls = nil;
             XTMethodDeclNode* getter =

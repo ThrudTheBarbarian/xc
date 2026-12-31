@@ -64,6 +64,8 @@ NSString* XTWarningCategoryName(XTWarningCategory cat)
         return @"secret-copy";
     case XTWarnSecretTiming:
         return @"secret-timing";
+    case XTWarnGetterInTarget:
+        return @"getter-in-target";
         }
     return @"";
     }
@@ -123,6 +125,8 @@ XTWarningCategory XTWarningCategoryFromName(NSString* name)
         return XTWarnSecretCopy;
     if ([name isEqualToString:@"secret-timing"])
         return XTWarnSecretTiming;
+    if ([name isEqualToString:@"getter-in-target"])
+        return XTWarnGetterInTarget;
     return XTWarnNone;
     }
 
@@ -159,7 +163,8 @@ NSArray<NSString*>* XTWarningCategoryAllNames(void)
         @"ct-division",
         @"asm-clobbers",
         @"secret-copy",
-        @"secret-timing"
+        @"secret-timing",
+        @"getter-in-target"
     ];
     }
 

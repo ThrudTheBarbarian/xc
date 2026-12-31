@@ -406,6 +406,8 @@ Dot-syntax member access becomes a method call **when a method by that name exis
 
 Each side is resolved independently. You can provide a getter, a setter, or both; a side without an accessor uses direct ivar access. With neither, the access is a plain ivar read or write.
 
+In an assignment target, a setter applies to the **last step** only: in `bx.p.a = 1` the write is to `a`, so the setter question is about `a`. Every earlier step is a read like any other; if `bx`'s class has a getter `p()`, that getter is called and `a` is written in what it returns, not in the field `p`. Writing `bx.p = x` is different: that write is to `p` itself, and uses its setter or field. xcc warns when the target of an assignment reads a field through its getter on the way to the member written (`getter-in-target`, on by default; `-Wno-getter-in-target` turns it off), because the value written is almost never the one meant.
+
 ```c
 class Box {
     u8 _w;                          // backing ivar (underscored by convention)

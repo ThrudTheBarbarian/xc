@@ -118,6 +118,10 @@ typedef NS_ENUM(NSInteger, XTWarningCategory) {
                              // divisor computed from a secret, outside a
                              // `:constantTime` function: its timing can
                              // reveal the secret (#1605)
+    XTWarnGetterInTarget,    // -Wno-getter-in-target — an assignment's target
+                             // reads a field through its getter on the way to
+                             // the member written: the write goes into what
+                             // the getter returns (#2134)
 };
 
 /****************************************************************************\

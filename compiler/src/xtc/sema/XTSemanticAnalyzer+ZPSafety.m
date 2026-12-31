@@ -3208,22 +3208,68 @@ static void XTCheckF4Unary(XTDiagnosticEngine* diags, XTUnaryExprNode* node)
 |* Visit an assignment expression: analyse LHS and RHS, resolve to LHS type.
 |* @param node  The assignment expression node.
 \****************************************************************************/
+// An assignment writes its last step; every step before it is read. When a
+// getter is called on the way — `bx.p.a = 1` with a `p()` getter — the write
+// lands in what the getter returns, not in a field of `bx` (#2134). Follow
+// the target's base chain (the expressions it is computed from) and warn for
+// each getter call on it; the root itself is the written step, not a read.
+- (void)warnGetterReadsInTarget:(nullable XTASTNode*)target
+    {
+    XTASTNode* cur = target;
+    BOOL first = YES;
+    while (cur)
+        {
+        if ([cur isKindOfClass:[XTMemberAccessNode class]])
+            {
+            XTMemberAccessNode* ma = (XTMemberAccessNode*)cur;
+            if (!first && ma.resolvedGetterMethod)
+                {
+                NSString* name = ma.memberName;
+                [self.diagnostics emitWarning:[NSString stringWithFormat:
+                    @"'%@' is read through its getter '%@()' on the way to the target of the assignment; "
+                     "the write goes into what the getter returns, not into the field",
+                    name, name]
+                                      category:XTWarnGetterInTarget
+                                            at:ma.location];
+                }
+            cur = ma.base;
+            }
+        else if ([cur isKindOfClass:[XTSubscriptExprNode class]])
+            cur = ((XTSubscriptExprNode*)cur).base;
+        else if ([cur isKindOfClass:[XTUnaryExprNode class]])
+            cur = ((XTUnaryExprNode*)cur).operand;
+        else if ([cur isKindOfClass:[XTPostfixExprNode class]])
+            cur = ((XTPostfixExprNode*)cur).operand;
+        else if ([cur isKindOfClass:[XTCastExprNode class]])
+            cur = ((XTCastExprNode*)cur).operand;
+        else
+            break;
+        first = NO;
+        }
+    }
+
 - (void)visitAssignExpr:(XTAssignExprNode*)node
     {
     // Already made a call or rewrite by an operator.
     if (node.operatorCall || node.operatorFallback)
         return;
-    // Property-accessor feature: suppress the getter rewrite while
-    // resolving the LHS — the LHS is a write target, not a read.
-    BOOL prevLV = self.memberAccessAsLValue;
-    self.memberAccessAsLValue = YES;
     // A subscript on the left is the target of an index operator's set form,
     // if its base's class has one, and is not read.
     XTASTNode* prevTarget = self.operatorIndexTarget;
     self.operatorIndexTarget = node.lhs;
     [self analyzeNode:node.lhs];
     self.operatorIndexTarget = prevTarget;
-    self.memberAccessAsLValue = prevLV;
+    // The last step of the target is written, not read: a getter the read of
+    // it would call does not apply (a setter does, below). Anything before
+    // the last step is a read like any other, so `bx.p` in `bx.p.a = 1` keeps
+    // its getter (#2134).
+    if ([node.lhs isKindOfClass:[XTMemberAccessNode class]])
+        {
+        XTMemberAccessNode* ma = (XTMemberAccessNode*)node.lhs;
+        ma.resolvedGetterMethod = nil;
+        ma.resolvedGetterClass = nil;
+        }
+    [self warnGetterReadsInTarget:node.lhs];
 
     // Analyse the RHS first. We need a resolved type on it to
     // evaluate setter-candidate compatibility for the compound
@@ -3382,10 +3428,7 @@ static void XTCheckF4Unary(XTDiagnosticEngine* diags, XTUnaryExprNode* node)
                               memberName:ma.memberName
                                  isArrow:ma.isArrow
                                 location:ma.location];
-                    BOOL savedLV2 = self.memberAccessAsLValue;
-                    self.memberAccessAsLValue = NO;
                     [self analyzeNode:readSide];
-                    self.memberAccessAsLValue = savedLV2;
                     XTBinaryExprNode* bin =
                         [[XTBinaryExprNode alloc] initWithOp:binOp
                                                         left:readSide
