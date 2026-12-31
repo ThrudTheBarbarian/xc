@@ -382,5 +382,68 @@ if [ "$(uname -s)" = Darwin ] && command -v xattr > /dev/null 2>&1; then
     export XCC_PLUGIN_STORE="$L/pstore"
 fi
 
+# Windows, out of process under Wine when it is installed: the runner sits
+# beside the host as <host>-plugin-runner.exe, the channel is a message-mode
+# named pipe, and SharedBuffer regions travel as section handles. Builds the
+# win64 row where the tree holds only the host's.
+if command -v wine > /dev/null 2>&1; then
+    ROOT=$PWD; BIN=$(cd "$(dirname "$XC")" && pwd); TMP=$L
+    . tests/crossmod/row-home.sh
+    ROW=x86_64-windows
+    if rowok win64 > /dev/null 2>&1; then
+        export WINEPREFIX="${WINEPREFIX:-$HOME/.wine-gates}" WINEDLLOVERRIDES="winedbg.exe=d"
+        W="$L/win"; mkdir -p "$W"
+        WH=$(homefor win64)
+        "$XC" -H "$WH" -A win64 --bundle "$W/proto" --bundle-key "$L/key" --bundle-name proto \
+            -o "$W/proto.dll" tests/bundle/proto.xc > /dev/null 2>&1 \
+            || { echo "FAIL plugin build (win64 protocol bundle)"; rc=1; }
+        "$XC" -q -H "$WH" -A win64 -o "$W/protohost.exe" tests/bundle/protohost.xc > /dev/null 2>&1 \
+            || { echo "FAIL plugin build (win64 protocol host)"; rc=1; }
+        "$XC" -q -H "$WH" -A win64 -o "$W/protorun.exe" tests/bundle/protorun.xc > /dev/null 2>&1 \
+            || { echo "FAIL plugin build (win64 runner host)"; rc=1; }
+        "$XC" -q -H "$WH" -A win64 -o "$W/runner.exe" support/generic/plugin-runner/PluginRunner.xc > /dev/null 2>&1 \
+            || { echo "FAIL plugin build (win64 runner)"; rc=1; }
+        sed 's/Spice\* s = (Spice\* ?)p.open(Spice.ipc());/Spice* s = (Spice* ?)p.openIsolated(Spice.ipc());/' \
+            tests/bundle/protohost.xc > "$W/iso.xc"
+        "$XC" -q -H "$WH" -A win64 -o "$W/iso.exe" "$W/iso.xc" > /dev/null 2>&1 \
+            || { echo "FAIL plugin build (win64 isolated host)"; rc=1; }
+        cp "$(dirname "$(rowlib win64)")"/libRuntime*.dll "$W/" 2> /dev/null
+        cp "$W/runner.exe" "$W/protohost-plugin-runner.exe"
+        cp "$W/runner.exe" "$W/protorun-plugin-runner.exe"
+        cp "$W/runner.exe" "$W/iso-plugin-runner.exe"
+        wcheck() { # name, wanted text, program and arguments
+            local n="$1" want="$2"; shift 2
+            ( cd "$W" && env -u XCC_PLUGIN_RUNNER XCC_PLUGIN_STORE="Z:$W/store" \
+                perl -e 'alarm 120; exec @ARGV' wine "$@" ) 2> /dev/null | tr -d '\r' > "$W/out"
+            if grep -q -- "$want" "$W/out"; then
+                echo "PASS plugin win64 runner $n"
+            else
+                echo "FAIL plugin win64 runner $n (wanted '$want')"; sed 's/^/    /' "$W/out" | head -6; rc=1
+            fi
+        }
+        wcheck "opens in process and calls" "name spice (none)" ./protohost.exe "Z:$W/proto" yes
+        wcheck "render replies a SharedBuffer" "render 6 bytes, read-only yes: 13 23 33 43 13 23 (none)" \
+            ./protohost.exe "Z:$W/proto" yes
+        wcheck "the plugin calls the host" "host emit 6 bytes: 13 23 33 43 13 23" \
+            ./protohost.exe "Z:$W/proto" yes
+        wcheck "openIsolated runs the plugin out of process" "render 6 bytes, read-only yes: 13 23 33 43 13 23 (none)" \
+            ./iso.exe "Z:$W/proto" yes
+        wcheck "the plugin calls the host out of process" "host emit 6 bytes: 13 23 33 43 13 23" \
+            ./iso.exe "Z:$W/proto" yes
+        wcheck "a crashed runner fails the call interrupted" "crash 0: IPC: the plugin runner exited or crashed during the call" \
+            ./protorun.exe "Z:$W/proto" crash
+        wcheck "the next call starts a new runner" "round 0: spice (none)" ./protorun.exe "Z:$W/proto" crash
+        wcheck "a restart cap invalidates the connection" "round 4: nil (IPC: the plugin runner stopped too many times in a minute)" \
+            ./protorun.exe "Z:$W/proto" crash
+        wcheck "a copy tampered after load is refused by the runner" "the plugin copy failed verification" \
+            ./protorun.exe "Z:$W/proto" tamper
+        wcheck "closing the connection ends the runner" "closed" ./protorun.exe "Z:$W/proto" close
+    else
+        echo "SKIP plugin win64 runner: this host cannot build the win64 libRuntime"
+    fi
+else
+    echo "SKIP plugin win64 runner: no wine"
+fi
+
 [ $rc = 0 ] && echo "--- plugin: pass ---" || echo "--- plugin: FAIL ---"
 exit $rc

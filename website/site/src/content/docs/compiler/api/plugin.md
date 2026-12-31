@@ -354,7 +354,8 @@ IPCProxy* openIsolated(IPCInterface* iface)  // out of process, for crash isolat
 `open` returns the generated proxy cast to the protocol; it is never null,
 and a connection that cannot be made fails every call with the reason. A
 plugin loaded from the network runs out of process only: `open` starts a
-plugin runner (below) and the calls cross a socket pair, and `openInProcess`
+plugin runner (below) and the calls cross a socket pair (macOS and Linux) or a
+named pipe (Windows), and `openInProcess`
 refuses it with the reason. `openIsolated` runs a local plugin out of process
 the same way, for crash isolation or sandboxing; a shared-state plugin cannot
 run out of process and is refused, as is a protocol the plugin does not
@@ -364,8 +365,9 @@ can only run in process.
 **Out of process: the plugin runner.** A protocol/1 plugin opened out of
 process is served by a small, protocol-agnostic xc program, the plugin
 runner, that verifies the private copy again, loads the plain image with the
-system loader and serves its `xcplugin1` entry points over a socket pair to
-the host. Calls, `SharedBuffer` regions (read-only, moving in one direction
+system loader and serves its `xcplugin1` entry points over a socket pair
+(macOS and Linux) or a message-mode named pipe (Windows) to the host. Calls,
+`SharedBuffer` regions (read-only, moving in one direction
 each way), `Plugin.host` calls back into the host's protocols, errors and
 the hello checks are the same as in process. A runner that crashes fails the
 calls in flight with `interrupted`, and the next call starts a new runner, at
@@ -376,18 +378,18 @@ The runner's source ships with xcc, in
 `<prefix>/lib/xc/generic/plugin-runner/PluginRunner.xc` beside the installed
 standard library sources (`support/generic/plugin-runner/PluginRunner.xc` in
 a source tree). Build it with the host app and ship it beside it as
-`<host>-plugin-runner` (the host looks for its own executable's name with
-`-plugin-runner` appended, next to the executable), or point
-`XCC_PLUGIN_RUNNER` at its path:
+`<host>-plugin-runner` (`<host>-plugin-runner.exe` on Windows; the host looks
+for its own executable's name with `-plugin-runner` appended, next to the
+executable), or point `XCC_PLUGIN_RUNNER` at its path:
 
 ```sh
 xcc -O2 --par-style=cpu /opt/xcc/1.1/lib/xc/generic/plugin-runner/PluginRunner.xc \
     -o MyApp-plugin-runner
 ```
 
-Linux and macOS have the runner; on iOS a network plugin is refused (local
-`openIsolated` fails `notInstalled`), and the other platforms refuse a
-network protocol/1 plugin at load until their runner is built.
+Linux, macOS and Windows have the runner; on iOS a network plugin is
+refused (local `openIsolated` fails `notInstalled`), and the other platforms
+refuse a network protocol/1 plugin at load until their runner is built.
 
 **A plain build.** A `--bundle` protocol/1 image is a plain build: its
 bundle has `Exec/<os>-<arch>/` only, with no `Shared/` build and no

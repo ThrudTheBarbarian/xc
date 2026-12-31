@@ -1021,7 +1021,7 @@ class Plugin : Object
 #if OS_ios
             return Plugin._fail(String.withFormat("%s: loaded from the network, and plugins from the network are not "
                                                   "allowed on iOS", name.cString()));
-#elif !(OS_macos || OS_linux)
+#elif !(OS_macos || OS_linux || OS_windows)
             return Plugin._fail(String.withFormat("%s: loaded from the network, and a protocol/1 plugin runs out of "
                                                   "process only; there is no plugin runner for this platform", name.cString()));
 #endif
@@ -1613,7 +1613,7 @@ class Plugin : Object
     // the platform.
     void _openRemote(IPCConnection* c, IPCInterface* iface)
         {
-#if OS_macos || OS_linux
+#if OS_macos || OS_linux || OS_windows
         IPCPluginRemoteTransport* t = IPCPluginRemoteTransport.open(c, iface, _dir, _codeRel);
         if (t != (IPCPluginRemoteTransport*)0)
             c._transport = (IPCTransport*)t;

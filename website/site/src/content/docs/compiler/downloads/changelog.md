@@ -267,16 +267,18 @@ Everything since 1.1.
   network runs out of process only: `Plugin.open` starts a plugin runner, a
   small protocol-agnostic xc worker built from the source xcc ships at
   `lib/xc/generic/plugin-runner/PluginRunner.xc` (installed layout) and found beside the host as
-  `<host>-plugin-runner` (or named by `XCC_PLUGIN_RUNNER`). The runner verifies
-  the private copy again, loads the plain image and serves the same boundary
-  over a socket pair, with calls, `SharedBuffer` regions and host protocol
+  `<host>-plugin-runner`, `<host>-plugin-runner.exe` on Windows, or named by
+  `XCC_PLUGIN_RUNNER`). The runner verifies the private copy again, loads the
+  plain image and serves the same boundary over a socket pair (macOS and
+  Linux) or a message-mode named pipe (Windows), with calls, `SharedBuffer`
+  regions and host protocol
   callbacks the same as in process; `openIsolated` opens a local plugin the
   same way for crash isolation. A crashed runner fails the calls in flight
   with `interrupted` and the next call starts a new one (at most five starts
   a minute); closing the proxy ends the runner. `openInProcess` refuses a
   network plugin, a shared-state plugin from the network is refused at load,
   and a network protocol/1 plugin is still refused on platforms without a
-  runner (Windows and iOS). See
+  runner (iOS and the others). See
   [Plugin](/compiler/api/plugin/#by-protocol-plugins).
 - **`IPC` on iOS in-process** (#1792). The worker is the same code linked
   into the program and serves in the same process: `serve`, `connect`, the

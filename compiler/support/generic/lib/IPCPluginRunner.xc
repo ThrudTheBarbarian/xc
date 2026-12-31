@@ -24,26 +24,34 @@
 // IPCPluginRunner.xc — plugins out of process (#1860, plugin-abi.md §6, §8,
 // §9). The host starts one plugin runner per open: a small xc program
 // (support/generic/plugin-runner/PluginRunner.xc) that verifies the copy
-// again, loads the plain image and serves its xcplugin1 boundary over a
-// socket pair to its parent.
+// again, loads the plain image and serves its xcplugin1 boundary to its
+// parent: over a socket pair on macOS and Linux, a message-mode named pipe on
+// Windows (IPCPluginLink).
 //
 // The outer messages are IPC's wire messages too (IPCMessage), carrying the
 // inner boundary message (a call, reply or error of the plugin boundary) as
 // their payload, with the SharedBuffers beside it as descriptors: memfds on
-// Linux, POSIX shared-memory descriptors on macOS, each sent with SCM_RIGHTS.
-// The inner bytes never change: the runner hands them to xcplugin1_call as
-// they are, and the image's own decoder reads them.
+// Linux, POSIX shared-memory descriptors on macOS, each sent with SCM_RIGHTS;
+// on Windows read-only section handles duplicated into the other process
+// (IPCWinWire). The inner bytes never change: the runner hands them to
+// xcplugin1_call as they are, and the image's own decoder reads them.
 //
 // IPC.xc imports this file after IPCPluginHost.xc.
 
-#if OS_macos || OS_linux
+#if OS_macos || OS_linux || OS_windows
 
+#if OS_macos || OS_linux
 i32 socketpair(i32 domain, i32 type, i32 proto, i32* sv);
 i32 kill(i32 pid, i32 sig);
 i32 waitpid(i32 pid, i32* status, i32 options);
 i32 _NSGetExecutablePath(u8* buf, u32* size);
 i64 readlink(u8* path, u8* buf, u64 size);
+#else
+u32 GetCurrentProcessId(void);
+u32 GetModuleFileNameA(pointer module, u8* buf, u32 size);
+#endif
 
+#if OS_macos || OS_linux
 // One message over the runner's socket: put writes it with its SharedBuffers
 // as descriptors, take reads one. SharedBuffer._takeFd makes the descriptor
 // on Linux (sealed memfd) and macOS (POSIX shared memory); _fromFd maps a
@@ -198,6 +206,43 @@ class IPCPluginWire
         return m;
         }
 
+    }
+
+#endif
+
+// The channel to one runner: a socket pair on macOS and Linux, a named pipe
+// on Windows (message mode, overlapped, created by the host). put sends one
+// outer message with its regions, take reads the next.
+#if OS_macos || OS_linux
+class IPCPluginLink
+    {
+    Socket* sock;
+    Mutex* wl;
+
+    static IPCPluginLink* fromSocket(Socket* s)
+        {
+        if (s == (Socket*)0)
+            return (IPCPluginLink*)0;
+        IPCPluginLink* l = new IPCPluginLink();
+        l.sock = s;
+        l.wl = new Mutex();
+        return l;
+        }
+
+    i32 put(u16 kind, u64 id, u32 method, Data* payload)
+        {
+        if (sock == (Socket*)0)
+            return (i32)1;
+        return IPCPluginWire.put(sock, wl, kind, id, method, payload);
+        }
+
+    IPCMessage* take(CoderLimits* limits, IPCError** why)
+        {
+        if (sock == (Socket*)0)
+            return (IPCMessage*)0;
+        return IPCPluginWire.take(sock, limits, why);
+        }
+
     // The boundary regions of a message as SharedBuffers for the outer
     // message: each takes its region from the image (the image no longer
     // owns it).
@@ -227,7 +272,90 @@ class IPCPluginWire
             }
         return n;
         }
+
+    static IPCError* cannotSend(i32 rc) { return IPCPluginWire._cannotSend(rc); }
+
+    void close(void)
+        {
+        if (sock != (Socket*)0)
+            {
+            sock.close();
+            sock = (Socket*)0;
+            }
+        }
     }
+#else
+class IPCPluginLink
+    {
+    IPCWinPipe* pipe;
+    pointer peer;               // the other process, for DuplicateHandle
+
+    static IPCPluginLink* of(IPCWinPipe* p, pointer peer)
+        {
+        if (p == (IPCWinPipe*)0)
+            return (IPCPluginLink*)0;
+        IPCPluginLink* l = new IPCPluginLink();
+        l.pipe = p;
+        l.peer = peer;
+        return l;
+        }
+
+    i32 put(u16 kind, u64 id, u32 method, Data* payload)
+        {
+        if (pipe == (IPCWinPipe*)0)
+            return (i32)1;
+        return IPCWinWire.put(pipe, peer, kind, id, method, payload);
+        }
+
+    IPCMessage* take(CoderLimits* limits, IPCError** why)
+        {
+        if (pipe == (IPCWinPipe*)0)
+            return (IPCMessage*)0;
+        return IPCWinWire.take(pipe, limits, why);
+        }
+
+    // The boundary regions of a message as SharedBuffers for the outer
+    // message: each takes its region from the image (the image no longer
+    // owns it).
+    static Array* regionsOf(xcplugin1_region_t* regs, u32 n)
+        {
+        Array* bs = new Array();
+        for (u32 i = (u32)0; i < n; i++)
+            {
+            SharedBuffer* b = SharedBuffer._fromRegion(regs[i].base, regs[i].size, regs[i].length);
+            if (b != (SharedBuffer*)0)
+                bs.add((Object*)b);
+            }
+        return bs;
+        }
+
+    // Outer regions as boundary regions for the image: this side's mappings,
+    // which the image now owns.
+    static u32 toRegions(Array* bs, xcplugin1_region_t* regs)
+        {
+        if (bs == (Array*)0)
+            return (u32)0;
+        u32 n = bs.count();
+        for (u32 i = (u32)0; i < n; i++)
+            {
+            SharedBuffer* b = (SharedBuffer*)bs.get(i);
+            regs[i].base = b._takeRegion(&regs[i].size, &regs[i].length);
+            }
+        return n;
+        }
+
+    static IPCError* cannotSend(i32 rc) { return IPCWinWire._cannotSend(rc); }
+
+    void close(void)
+        {
+        if (pipe != (IPCWinPipe*)0)
+            {
+            pipe.close();
+            pipe = (IPCWinPipe*)0;
+            }
+        }
+    }
+#endif
 
 class IPCPluginRemoteWait : Object
     {
@@ -255,13 +383,13 @@ class IPCPluginRemoteTransport : IPCTransport
     String* _dir;
     String* _code;
     String* _runner;
-    Mutex* _wl;                 // one writer to the runner at a time
+    IPCPluginLink* _link;
+    i32 _pid;
+    pointer _winProc;           // Windows: the runner's process handle
     Mutex* _lock;               // state and waits
     Mutex* _startLock;          // one start or restart at a time
     Array* _waits;              // IPCPluginRemoteWait: calls to the plugin, under _lock
     u64 _nextId;
-    Socket* _sock;
-    i32 _pid;
     bool _closed;
     bool _dead;
     // The open handshake in progress, under _lock.
@@ -273,6 +401,9 @@ class IPCPluginRemoteTransport : IPCTransport
     IPCError* _openErr;
     // Runner starts in the last minute, for the restart cap.
     Array* _starts;
+#if OS_windows
+    static u32 _winSeq;
+#endif
 
     static i32 _maxStarts(void) { return (i32)5; }
 
@@ -289,6 +420,11 @@ class IPCPluginRemoteTransport : IPCTransport
         u32 size = (u32)1024;
         if (_NSGetExecutablePath(&buf[0], &size) == (i32)0)
             exe = String.withCString(&buf[0]);
+#elif OS_windows
+        u8 wbuf[1024];
+        u32 wn = GetModuleFileNameA((pointer)0, &wbuf[0], (u32)1024);
+        if (wn > (u32)0 && wn < (u32)1024)
+            exe = String.withBytes(&wbuf[0], wn);
 #else
         u8 lbuf[1024];
         i64 ln = readlink((u8*)"/proc/self/exe", &lbuf[0], (u64)1023);
@@ -299,13 +435,24 @@ class IPCPluginRemoteTransport : IPCTransport
             return (String*)0;
         u32 slash = String.notFound();
         for (u32 i = (u32)0; i < exe.byteLength(); i++)
-            if (exe.byteAt(i) == (u8)'/')
+            if (exe.byteAt(i) == (u8)'/' || exe.byteAt(i) == (u8)'\\')
                 slash = i;
+#if OS_windows
+        String* wdir = slash == String.notFound() ? String.withCString("") : exe.substringBytes((u32)0, slash);
+        String* wbase = slash == String.notFound() ? exe : exe.substringFromByte(slash + (u32)1);
+        u32 bl = wbase.byteLength();
+        if (bl >= (u32)4 && wbase.byteAt(bl - (u32)1) == (u8)'e' && wbase.byteAt(bl - (u32)2) == (u8)'x'
+            && wbase.byteAt(bl - (u32)3) == (u8)'e' && wbase.byteAt(bl - (u32)4) == (u8)'.')
+            wbase = wbase.substringBytes((u32)0, bl - (u32)4);
+        return slash == String.notFound() ? String.withFormat("%s-plugin-runner.exe", wbase.cString())
+                                          : String.withFormat("%s\\%s-plugin-runner.exe", wdir.cString(), wbase.cString());
+#else
         if (slash == String.notFound())
             return String.withFormat("%s-plugin-runner", exe.cString());
         String* dir = exe.substringBytes((u32)0, slash);
         String* base = exe.substringFromByte(slash + (u32)1);
         return String.withFormat("%s/%s-plugin-runner", dir.cString(), base.cString());
+#endif
         }
 
     // Starts the runner (and, at open, completes the hello exchange): null
@@ -314,7 +461,15 @@ class IPCPluginRemoteTransport : IPCTransport
     // c failed and returns null (the caller sees c._invalid).
     IPCError* _start(IPCConnection* c, bool initial)
         {
-        String* se = (String*)0;
+        IPCPluginLink* link = (IPCPluginLink*)0;
+        i32 pid = (i32)0;
+        pointer proc = (pointer)0;
+#if OS_windows
+        String* se2 = _winSpawn(&link, &pid, &proc);
+        if (se2 != (String*)0)
+            return IPCError.with(IPCError.notInstalled(),
+                   String.withFormat("the plugin runner could not be started: %s", se2.cString()));
+#else
         Socket* sock = (Socket*)0;
         i32 sv[2];
         if (socketpair((i32)1, (i32)1, (i32)0, &sv[0]) != (i32)0)
@@ -326,7 +481,7 @@ class IPCPluginRemoteTransport : IPCTransport
         args.add((Object*)String.withFormat("%d", sv[1]));
         args.add((Object*)_dir);
         args.add((Object*)_code);
-        i32 pid = Process.spawn(_runner, args, sv[1]);
+        pid = Process.spawn(_runner, args, sv[1]);
         if (pid < (i32)0)
             {
             Socket.closeFd(sv[0]);
@@ -344,10 +499,21 @@ class IPCPluginRemoteTransport : IPCTransport
             waitpid(pid, &st, (i32)0);
             return IPCError.withC(IPCError.notInstalled(), "the plugin runner could not be reached");
             }
+        link = IPCPluginLink.fromSocket(sock);
+        if (link == (IPCPluginLink*)0)
+            {
+            sock.close();
+            kill(pid, (i32)9);
+            i32 st = (i32)0;
+            waitpid(pid, &st, (i32)0);
+            return IPCError.withC(IPCError.notInstalled(), "the plugin runner could not be reached");
+            }
+#endif
         Sem* sem = new Sem();
         _lock.lock();
-        _sock = sock;
+        _link = link;
         _pid = pid;
+        _winProc = proc;
         _dead = false;
         _opening = true;
         _openDone = false;
@@ -366,13 +532,13 @@ class IPCPluginRemoteTransport : IPCTransport
         Data* hb = Coder.archive((Object*)IPCHello.of(_iface), (u8)0);
         if (hb == (Data*)0)
             {
-            _abortStart(sock);
+            _abortStart(link);
             return IPCError.withC(IPCError.noReply(), "IPC: the hello could not be made");
             }
-        i32 rc = IPCPluginWire.put(sock, _wl, IPCMessage.hello(), (u64)0, (u32)0, hb);
+        i32 rc = link.put(IPCMessage.hello(), (u64)0, (u32)0, hb);
         if (rc != (i32)0)
             {
-            _abortStart(sock);
+            _abortStart(link);
             return IPCError.withC(IPCError.interrupted(), "IPC: the plugin runner went away before the hello");
             }
         u64 t0 = MonotonicClock.monotonicNanos();
@@ -398,12 +564,12 @@ class IPCPluginRemoteTransport : IPCTransport
         _lock.unlock();
         if (!got || !done)
             {
-            _abortStart(sock);
+            _abortStart(link);
             return IPCError.withC(IPCError.timedOut(), "IPC: the plugin runner did not answer the hello");
             }
         if (err != (IPCError*)0)
             {
-            _abortStart(sock);
+            _abortStart(link);
             return err;
             }
         if (initial)
@@ -424,7 +590,7 @@ class IPCPluginRemoteTransport : IPCTransport
                 }
             if (ph == (IPCHello*)0)
                 {
-                _abortStart(sock);
+                _abortStart(link);
                 return IPCError.with(IPCError.decodeFailed(),
                        hello != (Data*)0 && hello.length() > (u32)0
                            ? String.withCString("IPC: the plugin's hello is not one")
@@ -433,13 +599,13 @@ class IPCPluginRemoteTransport : IPCTransport
             c._accept(ph);
             if (c._invalid)
                 {
-                _abortStart(sock);
+                _abortStart(link);
                 return (IPCError*)0;
                 }
             }
         if (!ok)
             {
-            _abortStart(sock);
+            _abortStart(link);
             return IPCError.with(IPCError.decodeFailed(),
                    String.withFormat("IPC: the plugin did not open the protocol %s", _iface.name.cString()));
             }
@@ -447,23 +613,34 @@ class IPCPluginRemoteTransport : IPCTransport
         }
 
     // A start that failed: close the connection, the runner exits.
-    void _abortStart(Socket* sock)
+    void _abortStart(IPCPluginLink* link)
         {
         _lock.lock();
-        if (_sock == sock)
-            _sock = (Socket*)0;
+        if (_link == link)
+            _link = (IPCPluginLink*)0;
         _dead = true;
         i32 pid = _pid;
+        pointer proc = _winProc;
         _pid = (i32)0;
+        _winProc = (pointer)0;
         _lock.unlock();
-        sock.close();
-        if (pid > (i32)0)
-            _reap(pid);
+        if (link != (IPCPluginLink*)0)
+            link.close();
+        _reapOne(pid, proc);
         }
 
-    // Waits for the runner's process to go, killing it after a second.
-    void _reap(i32 pid)
+    // Waits for a runner to go (terminating it after a second on Windows).
+    void _reapOne(i32 pid, pointer proc)
         {
+#if OS_windows
+        if (proc != (pointer)0)
+            {
+            if (WaitForSingleObject(proc, (u32)1000) != (u32)0)
+                TerminateProcess(proc, (u32)1);
+            WaitForSingleObject(proc, (u32)2000);
+            CloseHandle(proc);
+            }
+#else
         if (pid <= (i32)0)
             return;
         i32 st = (i32)0;
@@ -476,7 +653,83 @@ class IPCPluginRemoteTransport : IPCTransport
             }
         kill(pid, (i32)9);
         waitpid(pid, &st, (i32)0);
+#endif
         }
+
+#if OS_windows
+    // Starts the runner on Windows: a unique message-mode named pipe for
+    // this user, the runner started hidden with --pipe, connected, and a
+    // link naming the child process for DuplicateHandle.
+    String* _winSpawn(IPCPluginLink** linkOut, i32* pidOut, pointer* procOut)
+        {
+        linkOut[0] = (IPCPluginLink*)0;
+        pidOut[0] = (i32)0;
+        procOut[0] = (pointer)0;
+        IPCPluginRemoteTransport._winSeq = IPCPluginRemoteTransport._winSeq + (u32)1;
+        String* name = String.withFormat("runner-%u-%u", GetCurrentProcessId(), IPCPluginRemoteTransport._winSeq);
+        String* full = IPCWin.pipeName(name);
+        pointer sa = IPCWin.securityFor(false);
+        pointer h = IPCWin.makeInstance(full, sa, true);
+        if (h == (pointer)0)
+            return String.withCString("its pipe cannot be made");
+        String* cmd = IPCWin._quote(_runner).copy();   // _quote returns its argument when it is plain
+        cmd.appendCString(" --pipe ");
+        cmd.append(IPCWin._quote(full));
+        cmd.appendCString(" ");
+        cmd.append(IPCWin._quote(_dir));
+        cmd.appendCString(" ");
+        cmd.append(IPCWin._quote(_code));
+        u16* wcmd = IPCWinText.wide(cmd);
+        u8 si[104];                     // STARTUPINFOW
+        Memory.wipe((pointer)&si[0], (u64)104);
+        *(u32*)(pointer)&si[0] = (u32)104;
+        u8 pi[24];                      // PROCESS_INFORMATION
+        Memory.wipe((pointer)&pi[0], (u64)24);
+        i32 ok = CreateProcessW((u16*)0, wcmd, (pointer)0, (pointer)0, (i32)0, (u32)$08000000, (pointer)0,
+                                (pointer)0, (pointer)&si[0], (pointer)&pi[0]);
+        u32 err = ok == (i32)0 ? GetLastError() : (u32)0;
+        delete wcmd;
+        if (ok == (i32)0)
+            {
+            CloseHandle(h);
+            return String.withFormat("CreateProcessW failed (error %u)", err);
+            }
+        pointer proc = *(pointer*)(pointer)&pi[0];
+        CloseHandle(*(pointer*)(pointer)&pi[8]);
+        pointer ev = CreateEventW((pointer)0, (i32)1, (i32)0, (u16*)0);
+        u8 ov[32];
+        Memory.wipe((pointer)&ov[0], (u64)32);
+        *(pointer*)(pointer)&ov[24] = ev;
+        i32 conn = ConnectNamedPipe(h, (pointer)&ov[0]);
+        bool connected = conn != (i32)0;
+        if (!connected)
+            {
+            u32 e = GetLastError();
+            if (e == (u32)_IPCWIN_CONNECTED)
+                connected = true;
+            else if (e == (u32)_IPCWIN_PENDING)
+                {
+                u32 n = (u32)0;
+                if (WaitForSingleObject(ev, (u32)10000) == (u32)0
+                    && GetOverlappedResult(h, (pointer)&ov[0], &n, (i32)0) != (i32)0)
+                    connected = true;
+                }
+            }
+        CloseHandle(ev);
+        if (!connected)
+            {
+            TerminateProcess(proc, (u32)1);
+            WaitForSingleObject(proc, (u32)2000);
+            CloseHandle(proc);
+            CloseHandle(h);
+            return String.withCString("the runner did not connect to its pipe");
+            }
+        IPCWinPipe* pipe = IPCWinPipe.of(h);
+        linkOut[0] = IPCPluginLink.of(pipe, proc);
+        procOut[0] = proc;
+        return (String*)0;
+        }
+#endif
 
     IPCPluginRemoteWait* _takeWait(u64 id)
         {
@@ -512,11 +765,11 @@ class IPCPluginRemoteTransport : IPCTransport
     // Sends one outer message to the runner; 0 when it went.
     i32 _put(u16 kind, u64 id, u32 method, Data* payload)
         {
-        Socket* s = _sock;
-        if (s == (Socket*)0)
+        IPCPluginLink* l = _link;
+        if (l == (IPCPluginLink*)0)
             return (i32)1;
-        i32 rc = IPCPluginWire.put(s, _wl, kind, id, method, payload);
-        if (rc == (i32)2 || rc == (i32)3)
+        i32 rc = l.put(kind, id, method, payload);
+        if (rc == (i32)2 || rc == (i32)3 || rc == (i32)4)
             return rc;
         if (rc != (i32)0)
             return (i32)1;
@@ -545,11 +798,13 @@ class IPCPluginRemoteTransport : IPCTransport
     // the connection closes.
     void run(void)
         {
-        Socket* s = _sock;
+        IPCPluginLink* l = _link;
+        if (l == (IPCPluginLink*)0)
+            return;
         while (true)
             {
             IPCError* why = (IPCError*)0;
-            IPCMessage* m = IPCPluginWire.take(s, _owner._limits, &why);
+            IPCMessage* m = l.take(_owner._limits, &why);
             if (m == (IPCMessage*)0)
                 {
                 if (why != (IPCError*)0)
@@ -565,7 +820,7 @@ class IPCPluginRemoteTransport : IPCTransport
             else if (m.kind == IPCMessage.call())
                 _onCall(m);
             }
-        _gone(s);
+        _gone(l);
         }
 
     void _onHelloAck(IPCMessage* m)
@@ -745,19 +1000,21 @@ class IPCPluginRemoteTransport : IPCTransport
 
     // The runner went away while running: fail what was in flight with
     // interrupted and let the next call start a new runner.
-    void _gone(Socket* s)
+    void _gone(IPCPluginLink* l)
         {
         _lock.lock();
-        if (s != _sock)
+        if (l != _link)
             {
             _lock.unlock();
             return;
             }
-        _sock = (Socket*)0;
+        _link = (IPCPluginLink*)0;
         bool closing = _closed;
         _dead = true;
         i32 pid = _pid;
+        pointer proc = _winProc;
         _pid = (i32)0;
+        _winProc = (pointer)0;
         Array* left = _waits;
         _waits = new Array();
         Sem* sem = (Sem*)0;
@@ -769,8 +1026,8 @@ class IPCPluginRemoteTransport : IPCTransport
             _openSem = (Sem*)0;
             }
         _lock.unlock();
-        if (pid > (i32)0)
-            _reap(pid);
+        l.close();
+        _reapOne(pid, proc);
         if (closing)
             return;
         IPCError* e = IPCError.withC(IPCError.interrupted(), "IPC: the plugin runner exited or crashed during the call");
@@ -792,7 +1049,7 @@ class IPCPluginRemoteTransport : IPCTransport
             return IPCError.withC(IPCError.invalidated(), "IPC: the plugin is closed");
             }
         _lock.lock();
-        bool live = !_dead && _sock != (Socket*)0;
+        bool live = !_dead && _link != (IPCPluginLink*)0;
         _lock.unlock();
         if (live)
             {
@@ -839,7 +1096,6 @@ class IPCPluginRemoteTransport : IPCTransport
         t._dir = dir;
         t._code = code;
         t._runner = runner;
-        t._wl = new Mutex();
         t._lock = new Mutex();
         t._startLock = new Mutex();
         t._waits = new Array();
@@ -864,22 +1120,23 @@ class IPCPluginRemoteTransport : IPCTransport
             return;
             }
         _closed = true;
-        Socket* s = _sock;
+        IPCPluginLink* l = _link;
         i32 pid = _pid;
+        pointer proc = _winProc;
         _pid = (i32)0;
+        _winProc = (pointer)0;
         _lock.unlock();
-        if (s != (Socket*)0)
+        if (l != (IPCPluginLink*)0)
             {
-            IPCPluginWire.put(s, _wl, IPCMessage.goodbye(), (u64)0, (u32)0, Data.withLength((u32)0));
+            l.put(IPCMessage.goodbye(), (u64)0, (u32)0, Data.withLength((u32)0));
             _lock.lock();
-            if (_sock == s)
-                _sock = (Socket*)0;
+            if (_link == l)
+                _link = (IPCPluginLink*)0;
             _dead = true;
             _lock.unlock();
-            s.close();
+            l.close();
             }
-        if (pid > (i32)0)
-            _reap(pid);
+        _reapOne(pid, proc);
         }
 
     void send(IPCConnection* c, IPCPending* p, u16 kind, Data* payload)
@@ -927,7 +1184,7 @@ class IPCPluginRemoteTransport : IPCTransport
             {
             if (id != (u64)0)
                 _takeWait(id);
-            c._replied(p, (Data*)0, (Error*)(rc >= (i32)2 ? IPCPluginWire._cannotSend(rc)
+            c._replied(p, (Data*)0, (Error*)(rc >= (i32)2 ? IPCPluginLink.cannotSend(rc)
                     : IPCError.withC(IPCError.interrupted(), "IPC: the plugin runner went away")));
             }
         }

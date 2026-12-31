@@ -1235,8 +1235,10 @@ class SharedBuffer <SecureCodable>
         return ok != (i32)0 ? (u64)out : (u64)0;
         }
 
-    // A section handle another process duplicated into this one, mapped
-    // read-only; null when it cannot be (the handle is closed).
+    // A section handle another process duplicated into this one: copied
+    // into a private read-only region and the handle closed, so a sender
+    // that kept another view cannot change what the receiver checked (as
+    // the Unix descriptors are); null when it cannot be.
     static SharedBuffer* _fromSection(pointer h)
         {
         pointer v = MapViewOfFile(h, (u32)4, (u32)0, (u32)0, (u64)0);    // FILE_MAP_READ, the whole section
@@ -1249,17 +1251,26 @@ class SharedBuffer <SecureCodable>
         u64 size = (u64)0;
         if (VirtualQuery(v, (pointer)&mbi[0], (u64)48) != (u64)0)
             size = *(u64*)(pointer)&mbi[24];
+        if (size == (u64)0)
+            size = (u64)4096;
+        u8* copy = SharedBuffer._map(size);
+        if (copy == (u8*)0)
+            {
+            UnmapViewOfFile(v);
+            CloseHandle(h);
+            return (SharedBuffer*)0;
+            }
+        memcpy((pointer)copy, v, size);
+        UnmapViewOfFile(v);
+        CloseHandle(h);
         SharedBuffer* r = new SharedBuffer();
         r._readOnly = true;
-        r._bytes = (u8*)v;
+        r._bytes = copy;
         r._size = size;
         r._length = size;
-        r._sec = h;
-        // Sealed: the sender kept no handle that can write the section
-        // (_takeSection), and this one maps it for reading only, so nothing
-        // can write it and there is nothing to wipe: a secret one is locked
-        // in memory (_asSecret), and the system zeroes its pages when the
-        // last view and handle go (#1605).
+        SharedBuffer._protectRead(copy, size);
+        // Sealed: nothing can write it any more and there is nothing to
+        // wipe: a secret one is locked in memory (_asSecret).
         r._sealed = true;
         return r;
         }
