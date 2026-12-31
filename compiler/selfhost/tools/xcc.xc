@@ -2760,6 +2760,57 @@ u32 uintAfter(String* s, String* key)
     return v;
 }
 
+// wasm32 has no link after the back end, so the linker flags (-Xlinker,
+// -Wl,, $XTC_LDFLAGS) are applied here: `--export=<name>` exports the
+// module's function <name> under that name (#2165); any other is not taken,
+// and says so rather than vanishing. The text with the exports, or 0 after
+// an error.
+String* wasmLinkFlags(DriverOptions* d, String* wat)
+{
+    Array* fl = d.rawLinkFlags();
+    String* pre = String.withCString("--export=");
+    for (u32 i = (u32)0; i < fl.count(); i = i + (u32)1) {
+        String* f = (String*)fl.get(i);
+        if (!f.hasPrefix(pre)) {
+            Stdio.printf("xcc: warning: '%s' is not taken for wasm32, which is written without a linker; "
+                         "only --export=<name> is\n", f.cString());
+            continue;
+        }
+        String* nm = f.substringFromByte(pre.byteLength());
+        // The function's header line: `  (func $<name> ...`.
+        String* key = String.withCString("\n  (func $");
+        key.append(nm);
+        u32 at = wat.byteIndexOf(key);
+        while (at != String.notFound()) {
+            u8 c = wat.byteAt(at + key.byteLength());
+            if (c == (u8)32 || c == (u8)10) break;
+            String* rest = wat.substringFromByte(at + (u32)1);
+            u32 nx = rest.byteIndexOf(key);
+            at = nx == String.notFound() ? String.notFound() : at + (u32)1 + nx;
+        }
+        if (at == String.notFound()) {
+            Stdio.printf("xcc: error: --export=%s: the wasm32 module has no function '%s'\n", nm.cString(), nm.cString());
+            return (String*)0;
+        }
+        u32 hs = at + (u32)1;
+        String* tail = wat.substringFromByte(hs);
+        u32 he = tail.indexOfByte((u8)10);
+        String* hdr = he == (u32)$FFFFFFFF ? tail : tail.substringBytes((u32)0, he);
+        String* want = String.withFormat("(export \"%s\")", nm.cString());
+        if (hdr.contains(want)) continue;
+        if (hdr.contains(String.withCString("(export \""))) {
+            Stdio.printf("xcc: error: --export=%s: '%s' is already exported under another name\n", nm.cString(), nm.cString());
+            return (String*)0;
+        }
+        u32 ins = hs + key.byteLength() - (u32)1;
+        String* r = wat.substringBytes((u32)0, ins);
+        r.appendFormat(" (export \"%s\")", nm.cString());
+        r.append(wat.substringFromByte(ins));
+        wat = r;
+    }
+    return wat;
+}
+
 void emitWasm(DriverOptions* d, IRModule* mod)
 {
     OptProfile* pw = OptProfile.forTarget(String.withCString("wasm32"));
@@ -2883,6 +2934,10 @@ void emitWasm(DriverOptions* d, IRModule* mod)
     String* wat = be.assembly(mod);
     if (!be.fatalImport())
         ctAudit(d, mod, wat, "wasm32");
+    if (!be.fatalImport()) {
+        wat = wasmLinkFlags(d, wat);
+        if (wat == (String*)0) { driverExit((i32)1); return; }
+    }
     // The wasm back end reports a fatal unresolved import rather than a
     // generic failure — a module that imports something the host will not
     // supply cannot be instantiated, so it is refused here rather than

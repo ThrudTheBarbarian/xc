@@ -191,6 +191,15 @@ Everything since 1.1.
   caller now keeps such an argument alive until the end of the statement, as
   the rule that a parameter stays alive for the whole call says.
 
+- **A wasm32 program that uses a `Mutex` runs in the browser** (#2165). The
+  loader allocates its word through the module's `_xtc_alloc` and
+  `_xtc_free`, which only a program linking libraries exported: the first
+  `Mutex.new` stopped with "_xtc_alloc is not a function". Every module now
+  exports them, with C code or without. And `-Xlinker --export=<name>` now
+  exports `<name>` (an error when the module has no such function); other
+  linker flags, which a wasm32 build has no linker for, are reported
+  instead of dropped.
+
 ### Added
 
 - **`UdpSocket`: UDP datagrams** (#2108). A UDP socket of the same shape as

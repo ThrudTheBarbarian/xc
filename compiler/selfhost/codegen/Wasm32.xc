@@ -479,6 +479,35 @@ class Wasm32
         return w != (Number*)0 && (w.asU32() & (u32)$7FFFFFFF) == k;
     }
 
+    // f (a function's text, from its leading newline) with every
+    // ` (export "...")` of its header line taken out.
+    static String* withoutHeaderExports(String* f)
+    {
+        u32 he = (u32)1;
+        while (he < f.byteLength() && f.byteAt(he) != (u8)10)
+            he = he + (u32)1;
+        String* hdr = f.substringBytes((u32)0, he);
+        String* key = String.withCString(" (export \"");
+        String* r = String.withCString("");
+        u32 i = (u32)0;
+        while (i < hdr.byteLength()) {
+            if (i + key.byteLength() <= hdr.byteLength() && hdr.substringBytes(i, key.byteLength()).equals(key)) {
+                u32 j = i + key.byteLength();
+                while (j < hdr.byteLength() && hdr.byteAt(j) != (u8)34)
+                    j = j + (u32)1;
+                i = j + (u32)2;   // past the closing quote and parenthesis
+                continue;
+            }
+            r.appendByte(hdr.byteAt(i));
+            i = i + (u32)1;
+        }
+        r.append(f.substringFromByte(he));
+        return r;
+    }
+
+    // _xtc_alloc and _xtc_free are exported in every module, linked with
+    // libraries or not: the loader allocates a Mutex's word, a thread's
+    // stack and other runtime objects from the program's heap (#2165).
     // An app linking libraries (#1234): a C function a library imports, to
     // export when the app's C side defines it; the C heap if a library needs it.
     void addCExport(String* name)
@@ -4587,7 +4616,9 @@ class Wasm32
                 g.append(name);
                 g.appendCString("__nl");
                 g.append(f.substringFromByte((u32)9 + name.byteLength()));
-                f = g;
+                // The exports go to the wrapper (sig carries them), not to
+                // the body: one name, one export (#2165). As the reference.
+                f = Wasm32.withoutHeaderExports(g);
                 String* args = String.withCString("");
                 bool result = sig.contains(String.withCString("(result"));
                 // The result's own type: the registry's span is an i64.
@@ -4607,8 +4638,9 @@ class Wasm32
                     t = t + (u32)1;
                 }
                 // The loader allocates thread stacks and sync words from the heap.
-                u8* ex = name.equals(String.withCString("$_xtc_alloc")) ? " (export \"_xtc_alloc\")"
-                       : (name.equals(String.withCString("$_xtc_free")) ? " (export \"_xtc_free\")" : "");
+                u8* ex = sig.contains(String.withCString("(export ")) ? ""
+                       : (name.equals(String.withCString("$_xtc_alloc")) ? " (export \"_xtc_alloc\")"
+                       : (name.equals(String.withCString("$_xtc_free")) ? " (export \"_xtc_free\")" : ""));
                 String* rloc = String.withFormat("    (local $__r %s)\n", rty);
                 wrappers.appendFormat("  (func %s%s%s\n%s    call $__xt_lock\n%s    call %s__nl\n%s    call $__xt_unlock\n%s  )\n",
                                       name.cString(), ex, sig.cString(), result ? rloc.cString() : "",
@@ -5087,7 +5119,7 @@ class Wasm32
         "    local.get $p\n    i32.const 28\n    i32.add\n    i32.const 0\n    i32.store\n"
         "    local.get $p\n    i32.const 32\n    i32.add\n    local.get $total\n    i32.store\n"
         "    local.get $p\n    i32.const 36\n    i32.add\n    i32.const 1\n    i32.store\n%s  )\n"
-        "  (func $_xtc_free (param $blk i32)\n"
+        "  (func $_xtc_free (export \"_xtc_free\") (param $blk i32)\n"
         "    (local $sz i32) (local $prev i32) (local $cur i32)\n"
         "%s"
         "    local.get $blk\n    i32.const 32\n    i32.add\n    i32.load\n    local.set $sz\n"
@@ -5142,7 +5174,7 @@ class Wasm32
         "    else\n"
         "      local.get $blk\n      global.set $__free\n"
         "    end\n  )\n",
-        rtExp(String.withCString("_xtc_alloc")).cString(),
+        " (export \"_xtc_alloc\")",
         _needsSimd ? Wasm32.simdRegHook() : "", _needsSimd ? Wasm32.simdUnregHook() : "");
 
         if (_needsSimd)

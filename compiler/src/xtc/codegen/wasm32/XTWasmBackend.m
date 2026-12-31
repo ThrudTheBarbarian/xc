@@ -2662,6 +2662,13 @@ static NSString *opPrefix(XTIRType *t) { return wasmValType(t); }
             NSString *sig = [hdr substringFromIndex:8 + name.length];
             f = [f stringByReplacingCharactersInRange:NSMakeRange(9, name.length)
                                            withString:[name stringByAppendingString:@"__nl"]];
+            // The exports go to the wrapper (sig carries them), not to the
+            // body: one name, one export (#2165).
+            NSRange nlHdr = [f rangeOfString:@"\n" options:0 range:NSMakeRange(1, f.length - 1)];
+            NSString* bare = [[NSRegularExpression regularExpressionWithPattern:@" \\(export \"[^\"]*\"\\)" options:0 error:nil]
+                stringByReplacingMatchesInString:[f substringToIndex:nlHdr.location] options:0
+                                           range:NSMakeRange(0, nlHdr.location) withTemplate:@""];
+            f = [bare stringByAppendingString:[f substringFromIndex:nlHdr.location]];
             NSArray *toks = [sig componentsSeparatedByString:@" "];
             NSMutableString *args = [NSMutableString string];
             BOOL result = [sig containsString:@"(result"];
@@ -2672,7 +2679,8 @@ static NSString *opPrefix(XTIRType *t) { return wasmValType(t); }
                 if ([toks[k] isEqualToString:@"(param"])
                     [args appendFormat:@"    local.get %@\n", toks[k + 1]];
             // The loader allocates thread stacks and sync words from the heap.
-            NSString *ex = [name isEqualToString:@"$_xtc_alloc"]  ? @" (export \"_xtc_alloc\")"
+            NSString *ex = [sig containsString:@"(export "]           ? @""
+                         : [name isEqualToString:@"$_xtc_alloc"]  ? @" (export \"_xtc_alloc\")"
                          : [name isEqualToString:@"$_xtc_free"]   ? @" (export \"_xtc_free\")" : @"";
             [wrappers appendFormat:@"  (func %@%@%@\n%@    call $__xt_lock\n%@    call %@__nl\n%@    call $__xt_unlock\n%@  )\n",
                                    name, ex, sig, result ? rloc : @"", args, name,
@@ -2920,6 +2928,9 @@ static const char *kSimdUnregHook =
         return sLinkLibs ? [NSString stringWithFormat:@" (export \"%@\")", n] : @"";
     };
 
+    // _xtc_alloc and _xtc_free are exported in every module, linked with
+    // libraries or not: the loader allocates a Mutex's word, a thread's stack
+    // and other runtime objects from the program's heap through them (#2165).
     // The allocator is a COALESCING FREE-LIST over the bump region: the
     // header's unused word at base+32 records the block's TOTAL size, free
     // blocks carry [size, next] in their first two words on an
@@ -3140,7 +3151,7 @@ static const char *kSimdUnregHook =
     "    local.get $p\n    i32.const 28\n    i32.add\n    i32.const 0\n    i32.store\n"
     "    local.get $p\n    i32.const 32\n    i32.add\n    local.get $total\n    i32.store\n"
     "    local.get $p\n    i32.const 36\n    i32.add\n    i32.const 1\n    i32.store\n%s  )\n"
-    "  (func $_xtc_free (param $blk i32)\n"
+    "  (func $_xtc_free (export \"_xtc_free\") (param $blk i32)\n"
     "    (local $sz i32) (local $prev i32) (local $cur i32)\n"
     "%s"
     "    local.get $blk\n    i32.const 32\n    i32.add\n    i32.load\n    local.set $sz\n"
@@ -3194,7 +3205,7 @@ static const char *kSimdUnregHook =
     "      local.get $prev\n      local.get $blk\n      i32.store offset=4\n"
     "    else\n"
     "      local.get $blk\n      global.set $__free\n"
-    "    end\n  )\n", X(@"_xtc_alloc"), sNeedsSimd ? kSimdRegHook : "", sNeedsSimd ? kSimdUnregHook : ""];
+    "    end\n  )\n", @" (export \"_xtc_alloc\")", sNeedsSimd ? kSimdRegHook : "", sNeedsSimd ? kSimdUnregHook : ""];
     if (sNeedsSimd)
         [out appendFormat:@(kSimdRuntime), X(@"_xtc_simd_span").UTF8String];
 
