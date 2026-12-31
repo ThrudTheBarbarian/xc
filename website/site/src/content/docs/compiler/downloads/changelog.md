@@ -264,6 +264,12 @@ Everything since 1.1.
   that field freed the argument while the callee was still using it. The
   caller now keeps such an argument alive until the end of the statement, as
   the rule that a parameter stays alive for the whole call says.
+- **A block called straight from a field stays alive while it runs** (#2197).
+  Calling a stored block through its field (`onTap()`), an array element or
+  a global while the block itself replaced that slot freed the block before
+  its body finished, so reading a capture afterwards used freed memory. The
+  block is now kept alive until the call returns, as a copy in a local
+  already was.
 
 - **A wasm32 program that uses a `Mutex` runs in the browser** (#2165). The
   loader allocates its word through the module's `_xtc_alloc` and

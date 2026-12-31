@@ -1,0 +1,13 @@
+ivar:
+actor 0 sees arg 11
+  freed 0
+local copy:
+actor 1 sees arg 21
+  freed 1
+array element:
+actor 2 sees arg 31
+  freed 2
+global:
+actor 3 sees arg 41
+  freed 3
+live 0

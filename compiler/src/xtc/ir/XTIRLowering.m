@@ -12632,6 +12632,17 @@ static XTIROpcode binaryOpcodeFor(XTBinaryOp op, XTType* resolvedType, BOOL* isC
         if (!recvVal)
             return nil;
         [self emitFreedCheck:recvVal recv:receiver at:node]; // -fcheck-freed (#2000)
+        // A BLOCK invoke does not retain its `self` on entry the way an
+        // ordinary method does: the block body is the call. A receiver read
+        // out of a slot (an ivar, an element, a global) can be dropped by the
+        // call itself — replacing the ivar frees the last reference while the
+        // block is still running — so hold our own strong reference for the
+        // full-expression, as a local copy gets (#2197).
+        if ([pointeeAST.displayName hasPrefix:@"Blk$"] && [self argReadsSlot:receiver])
+            {
+            [self emitRetain:recvVal];
+            [self registerOwnedTemp:recvVal];
+            }
         }
     else
         {
