@@ -269,6 +269,12 @@ static NSSet<NSValue*>* XTIRCyclicBlocks(XTIRFunction* fn)
     // C's noinline: kept a call (the reader marks it).
     if (callee.noInline)
         return nil;
+    // The deterministic maths routines of MathDet.xc (xcFdet*) never inline:
+    // a speed loop's fp-contract marks the adds of the code inside it, so an
+    // inlined routine would fuse a multiply-add on arm64 and lose the
+    // same-bits-on-every-target guarantee (#2163).
+    if ([sym.name hasPrefix:@"xcFdet"])
+        return nil;
     // A `:constantTime` function goes inline only into another one (#1040,
     // rule 5). As the port.
     if (callee.constantTime && !caller.constantTime)
