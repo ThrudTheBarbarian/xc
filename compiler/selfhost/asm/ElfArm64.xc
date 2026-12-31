@@ -1307,6 +1307,8 @@ class ElfArm64
             p8((u32)0);
             }
         padTo(symOff);
+        // Data symbols' sizes (#2155): see ElfDyn.dataSizes.
+        Map* dataSizeOf = ElfDyn.dataSizes(symbols, dataSyms, (Map*)0, data.length());
         for (u32 i = (u32)0; i < symOrder.count(); i = i + (u32)1)
             {
             String* n = (String*)symOrder.get(i);
@@ -1320,11 +1322,15 @@ class ElfArm64
             p32(isNull ? (u32)0 : ElfDyn.lookup(strOff, n));
             p8(isNull ? (u32)0 : ((u32)1 << (u32)4) | stt);
             p8((u32)0);
-            p16((isNull || off == (Object*)0) ? (u32)0 : (u32)1); // st_shndx
+            // st_shndx: 0 = undefined; else 1, .dynamic, the one writable
+            // section this file has headers for: a linker that copies a data
+            // symbol makes its copy writable, as the symbol is (#2155).
+            p16((isNull || off == (Object*)0) ? (u32)0 : (u32)1);
             p64(off != (Object*)0
                     ? (inData ? dataAddr : textAddr) + ((Number*)off).asU32()
                     : (u32)0);
-            p64((u32)0); // st_size
+            Object* dsz = off != (Object*)0 && inData ? dataSizeOf.get((Hashable*)n) : (Object*)0;
+            p64(dsz != (Object*)0 ? ((Number*)dsz).asU32() : (u32)0); // st_size
             }
         padTo(strOffB);
         _out.append(dynstr);

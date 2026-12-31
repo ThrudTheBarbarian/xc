@@ -756,6 +756,31 @@ static BOOL patchLo12(uint8_t* p, uint64_t off, uint64_t target, uint32_t scale,
         }
     while (out.length < symOff)
         put8v(out, 0);
+    // A data symbol's size: to the next data symbol, or to the end of the data
+    // (padding included). A program that uses one gets a copy relocation the
+    // symbol's size, which 0 made empty (#2155). As the x86-64 writer.
+    NSMutableDictionary<NSString*, NSNumber*>* dataSizeOf = [NSMutableDictionary dictionary];
+        {
+        NSMutableArray<NSString*>* dn = [NSMutableArray array];
+        for (NSString* n in symbols)
+            if ([dataSymbols containsObject:n])
+                [dn addObject:n];
+        [dn sortUsingComparator:^NSComparisonResult(NSString* a, NSString* b) {
+          return [symbols[a] compare:symbols[b]];
+        }];
+        for (NSUInteger k = 0; k < dn.count; k++)
+            {
+            uint64_t o = symbols[dn[k]].unsignedLongLongValue;
+            uint64_t e = data.length;
+            for (NSUInteger q = k + 1; q < dn.count; q++)
+                if (symbols[dn[q]].unsignedLongLongValue > o)
+                    {
+                    e = symbols[dn[q]].unsignedLongLongValue;
+                    break;
+                    }
+            dataSizeOf[dn[k]] = @(e > o ? e - o : 0);
+            }
+        }
     for (NSUInteger i = 0; i < symOrder.count; i++)
         {
         NSString* n = symOrder[i];
@@ -769,9 +794,12 @@ static BOOL patchLo12(uint8_t* p, uint64_t off, uint64_t target, uint32_t scale,
         put32v(out, isNull ? 0 : intern(n)); // st_name
         put8v(out, isNull ? 0 : (uint8_t)((STB_GLOBAL << 4) | stt));
         put8v(out, 0);                         // st_other
-        put16v(out, (isNull || !off) ? 0 : 1); // st_shndx: 0 = undefined
+        // st_shndx: 0 = undefined; else 1, .dynamic, the one writable section
+        // this file has headers for: a linker that copies a data symbol makes
+        // its copy writable, as the symbol is (#2155).
+        put16v(out, (isNull || !off) ? 0 : 1);
         put64v(out, off ? (inData ? dataAddr : textAddr) + off.unsignedLongLongValue : 0);
-        put64v(out, 0); // st_size — unknown, unused
+        put64v(out, (off && inData) ? dataSizeOf[n].unsignedLongLongValue : 0); // st_size
         }
     while (out.length < strOffB)
         put8v(out, 0);

@@ -1276,6 +1276,8 @@ class ElfSharedInfo
             p8((u32)0);
             }
         padTo(symOffB);
+        // Data symbols' sizes (#2155): see ElfDyn.dataSizes.
+        Map* dataSizeOf = ElfDyn.dataSizes(symbols, dataSyms, absSet, data.length() + (u32)_tailExtent);
         for (u32 i = (u32)0; i < symOrder.count(); i = i + (u32)1)
             {
             String* n = (String*)symOrder.get(i);
@@ -1294,13 +1296,20 @@ class ElfSharedInfo
             p8((u32)0);
             bool isAbs = off != (Object*)0 && Elf64.inSet(absSet, n);
             // SHN_ABS: the value is the answer, and the loader must not add a
-            // section base to it.
+            // section base to it. Else the section the symbol is in: .text,
+            // .data, or the .bss past the data's file bytes (5, 6 and 7 in the
+            // section list below): a linker copying a data symbol makes its
+            // copy in a section like it, which .dynsym's index 1 made
+            // read-only (#2155). As the reference.
+            u32 shx = !inData ? (u32)5
+                              : (off != (Object*)0 && ((Number*)off).asU32() >= dataFileSz && data.length() > dataFileSz ? (u32)7 : (u32)6);
             p16(isNull || off == (Object*)0 ? (u32)0
-                                            : (isAbs ? (u32)$FFF1 : (u32)1));
+                                            : (isAbs ? (u32)$FFF1 : shx));
             p64(off == (Object*)0 ? (u32)0
                                   : (isAbs ? ((Number*)off).asU32()
                                            : (inData ? dataAddr : textAddr) + ((Number*)off).asU32()));
-            p64((u32)0);
+            Object* dsz = off != (Object*)0 && inData && !isAbs ? dataSizeOf.get((Hashable*)n) : (Object*)0;
+            p64(dsz != (Object*)0 ? ((Number*)dsz).asU32() : (u32)0); // st_size
             }
         padTo(strOffB);
         _out.append(dynstr);

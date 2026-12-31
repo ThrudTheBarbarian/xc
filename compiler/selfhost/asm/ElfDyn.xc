@@ -23,6 +23,63 @@ class ElfDyn
         return h;
     }
 
+    // Each data symbol's size for .dynsym: to the next data symbol's offset,
+    // or to dataEnd (padding included, which a copy holds harmlessly). A
+    // program that uses one (a class's __sinit_ flag) gets a copy relocation
+    // the symbol's size, which 0 made empty (#2155). Names in skip (absolute
+    // symbols) have none. As the reference's writers.
+    static Map* dataSizes(Map* symbols, Array* dataNames, Map* skip, u32 dataEnd)
+    {
+        Map* r = new Map();
+        u32 n = (u32)0;
+        u32* offs = new u32[dataNames.count() + (u32)1];
+        for (u32 i = (u32)0; i < dataNames.count(); i = i + (u32)1)
+        {
+            String* nm = (String*)dataNames.get(i);
+            Object* o = symbols.get((Hashable*)nm);
+            if (o == (Object*)0 || (skip != (Map*)0 && skip.get((Hashable*)nm) != (Object*)0))
+                continue;
+            offs[n] = ((Number*)o).asU32();
+            n = n + (u32)1;
+        }
+        // Shell sort, gaps n/2, n/4 … 1.
+        for (u32 gap = n / (u32)2; gap > (u32)0; gap = gap / (u32)2)
+            for (u32 i = gap; i < n; i = i + (u32)1)
+            {
+                u32 v = offs[i];
+                u32 j = i;
+                while (j >= gap && offs[j - gap] > v)
+                {
+                    offs[j] = offs[j - gap];
+                    j = j - gap;
+                }
+                offs[j] = v;
+            }
+        for (u32 i = (u32)0; i < dataNames.count(); i = i + (u32)1)
+        {
+            String* nm = (String*)dataNames.get(i);
+            Object* o = symbols.get((Hashable*)nm);
+            if (o == (Object*)0 || (skip != (Map*)0 && skip.get((Hashable*)nm) != (Object*)0))
+                continue;
+            u32 at = ((Number*)o).asU32();
+            // The first offset above at: binary search.
+            u32 lo = (u32)0;
+            u32 hi = n;
+            while (lo < hi)
+            {
+                u32 mid = lo + (hi - lo) / (u32)2;
+                if (offs[mid] <= at)
+                    lo = mid + (u32)1;
+                else
+                    hi = mid;
+            }
+            u32 e = lo < n ? offs[lo] : dataEnd;
+            r.set((Hashable*)nm, (Object*)Number.withU32(e > at ? e - at : (u32)0));
+        }
+        delete offs;
+        return r;
+    }
+
     // s's offset in blob, appending it (NUL-terminated) the first time.
     static u32 intern(Data* blob, Map* off, String* s)
     {

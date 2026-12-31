@@ -1985,6 +1985,36 @@ static NSSet<NSString*>* sElfInterposed;
         }
     while (out.length < symOff)
         put8v(out, 0);
+    // A data symbol's size: to the next data symbol, or to the end of the data
+    // (padding included, which a copy holds harmlessly). A program that uses
+    // one (a class's __sinit_ flag) gets a copy relocation, and the linker
+    // makes the copy the symbol's size, in a section like the one the
+    // symbol's st_shndx names: .bss for ours. With the size 0 and the index
+    // .dynsym's, GNU ld put a zero-sized copy in .data.rel.ro, which -z relro
+    // made read-only before xt_sinit wrote the flag (#2155).
+    NSMutableDictionary<NSString*, NSNumber*>* dataSizeOf = [NSMutableDictionary dictionary];
+        {
+        NSMutableArray<NSString*>* dn = [NSMutableArray array];
+        for (NSString* n in symbols)
+            if ([dataSymbols containsObject:n] && ![absSymbols containsObject:n])
+                [dn addObject:n];
+        [dn sortUsingComparator:^NSComparisonResult(NSString* a, NSString* b) {
+          return [symbols[a] compare:symbols[b]];
+        }];
+        uint64_t dataEnd = data.length + sTailExtent;
+        for (NSUInteger k = 0; k < dn.count; k++)
+            {
+            uint64_t o = symbols[dn[k]].unsignedLongLongValue;
+            uint64_t e = dataEnd;
+            for (NSUInteger q = k + 1; q < dn.count; q++)
+                if (symbols[dn[q]].unsignedLongLongValue > o)
+                    {
+                    e = symbols[dn[q]].unsignedLongLongValue;
+                    break;
+                    }
+            dataSizeOf[dn[k]] = @(e > o ? e - o : 0);
+            }
+        }
     for (NSUInteger i = 0; i < symOrder.count; i++)
         {
         NSString* n = symOrder[i];
@@ -2003,13 +2033,16 @@ static NSSet<NSString*>* sElfInterposed;
         put8v(out, isNull ? 0 : (uint8_t)((STB_GLOBAL << 4) | stt));
         put8v(out, 0); // st_other
         // st_shndx: 0 = undefined. SHN_ABS for an absolute symbol: its value is
-        // the answer, and the loader must not add a base to it.
+        // the answer, and the loader must not add a base to it. Else the
+        // section the symbol is in: .text, .data, or the .bss past the data's
+        // file bytes (the section list below: 5, 6 and 7).
         BOOL isAbs = off && [absSymbols containsObject:n];
-        put16v(out, (isNull || !off) ? 0 : (isAbs ? 0xFFF1 : 1));
+        uint16_t shx = !inData ? 5 : (off.unsignedLongLongValue >= dataFileSz && data.length > dataFileSz ? 7 : 6);
+        put16v(out, (isNull || !off) ? 0 : (isAbs ? 0xFFF1 : shx));
         put64v(out, off ? (isAbs ? off.unsignedLongLongValue
                                  : (inData ? dataAddr : textAddr) + off.unsignedLongLongValue)
                         : 0);
-        put64v(out, 0); // st_size — unknown, unused
+        put64v(out, (off && inData && !isAbs) ? dataSizeOf[n].unsignedLongLongValue : 0); // st_size
         }
     while (out.length < strOffB)
         put8v(out, 0);

@@ -143,6 +143,12 @@ Everything since 1.1.
 
 ### Fixed
 
+- **A program built as objects with `--shared-runtime` and linked by gcc
+  with its defaults runs on x86-64 Linux** (#2155). It died on its first use
+  of a class with a static initialiser: `libRuntime.so` listed its data
+  symbols with no size and in the wrong section, so the linker copied a
+  class's start-up flag into memory that `-z relro` then made read-only.
+
 - **Products of a few rows by the weights of a mapped tensor file no longer
   stall on the GPU, and `par` auto no longer keeps a GPU choice that turns
   out slower.** On macOS the GPU keeps a buffer over each block of memory it
