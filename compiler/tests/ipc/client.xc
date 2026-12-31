@@ -18,6 +18,7 @@
 #import "XPC.xc"
 #import "calc.xc"
 #import "BundleSign.xc"
+#import "MonotonicClock.xc"
 
 extern u32 mach_task_self_;
 i32 getpid(void);
@@ -187,20 +188,25 @@ i32 main(void)
         Thread.sleepMs((u32)3500);
         auto p2 = c.pidWait((u32)0);
         Stdio.printf("idle: kept while a client is connected: %s (%s)\n", p1.pid == p2.pid ? "yes" : "no", msg(p2.error));
+        // Wall time from here: invalidate may take a moment under load, and
+        // sleep plus status calls can stretch, so the loop's count of sleeps
+        // is not the time the worker had to be idle. The limit is 2 s; wait
+        // for the worker to go, up to 30 s.
+        i64 t0 = MonotonicClock.monotonicNanos();
         IPC.connection(c).invalidate();
-        // The worker's limit is 2 s; wait for it to go, up to 30 s.
         i32 st = IPC.status(name);
-        u32 waited = (u32)0;
-        while (st == IPCStatus.running() && waited < (u32)30000)
+        while (st == IPCStatus.running())
             {
+            if ((MonotonicClock.monotonicNanos() - t0) / (i64)1000000 >= (i64)30000)
+                break;
             Thread.sleepMs((u32)250);
-            waited = waited + (u32)250;
             st = IPC.status(name);
             }
+        u32 elapsed = (u32)((MonotonicClock.monotonicNanos() - t0) / (i64)1000000);
         if (st == IPCStatus.running())
             Stdio.printf("idle: after the client left: still running after 30 s (pid %d)\n", p1.pid);
-        else if (waited < (u32)1500)
-            Stdio.printf("idle: after the client left: %s too soon, after %u ms\n", IPCStatus.name(st).cString(), waited);
+        else if (elapsed < (u32)1500)
+            Stdio.printf("idle: after the client left: %s too soon, after %u ms\n", IPCStatus.name(st).cString(), elapsed);
         else
             Stdio.printf("idle: after the client left: %s\n", IPCStatus.name(st).cString());
         auto c2 = Calc.connect(name, nil);
