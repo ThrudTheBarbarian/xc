@@ -345,6 +345,7 @@ class OperationQueue : Object
     u32 _workers;
     u32 _idle;          // workers waiting for work
     bool _suspended;
+    bool _stopped;      // stop(): workers return once the operation they run ends
     bool _onCaller;     // runs on the thread that waits (no threads, or main without a run loop)
     bool _isMain;
 #if !(ARCH_6502 || ARCH_m68k || ARCH_wasm32)
@@ -356,6 +357,7 @@ class OperationQueue : Object
         {
         _ready = new Array();
         _all = new Array();
+        _stopped = false;
 #if ARCH_6502 || ARCH_m68k || ARCH_wasm32
         _max = (i32)1;
         _onCaller = true;
@@ -472,6 +474,19 @@ class OperationQueue : Object
         {
         _opqEnter();
         _suspended = true;
+        _opqLeave();
+        }
+
+    // Stop the queue for good: no operation starts after the one running;
+    // its workers return when that one ends. A plain plugin's last session
+    // calls this (plugin-abi.md §3) so its image leaves no thread behind.
+    void stop(void)
+        {
+        _opqEnter();
+        _stopped = true;
+#if !(ARCH_6502 || ARCH_m68k || ARCH_wasm32)
+        _work.broadcast();
+#endif
         _opqLeave();
         }
 
@@ -611,6 +626,12 @@ class OperationQueue : Object
         _opqEnter();
         while (true)
             {
+            if (_stopped)
+                {
+                _workers = _workers - (u32)1;
+                _opqLeave();
+                return;
+                }
             Operation* op = _take();
             if (op == (Operation*)0)
                 {

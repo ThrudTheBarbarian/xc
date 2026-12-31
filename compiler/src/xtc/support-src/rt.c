@@ -202,6 +202,8 @@ long _xtc_simd_span(void *p){_xt_rt_lock();unsigned long i=xt_simd_find((uint8_t
    The header (payload-40) is in the page before the payload and stays
    writable, so reference counts and the weak list are unaffected. */
 static struct sigaction xt_simd_old[2]; static int xt_simd_installed;
+/* 1 in a plain plugin image (xcplugin1_open sets it): the host owns the process's fault handlers, so the image never installs its own nor protects pages it could not fault back. */
+static int xt_plain_plugin;
 static unsigned long xt_simd_pages(unsigned long i){return ((unsigned long)(xt_simd_tab[2*i+1]-xt_simd_tab[2*i])+XT_PAGE-1)&~(XT_PAGE-1);}
 /* A GPU runtime's resident outputs (#15): a block left on a device after a
    run is PARKED, its pages no-access, and any host access faults into the
@@ -222,21 +224,21 @@ static void xt_simd_fault(int sig,siginfo_t*si,void*uc){(void)uc;uint8_t*a=(uint
     if(fb&&!(xt_simd_hook_code&&((int(*)(void*,void*,int))xt_simd_hook_code)(xt_simd_hook_recv,fb,0)))ours=0;
     if(!ours)sigaction(sig,&xt_simd_old[sig==SIGSEGV?0:1],0);}
 /* Field by field, not a memset: the NDK's clang zeroes a struct with `movi`, which XAArm64Assembler does not take. */
-static void xt_simd_install(void){if(!xt_simd_installed){struct sigaction sa;sa.sa_sigaction=xt_simd_fault;sa.sa_flags=SA_SIGINFO|SA_NODEFER;sigemptyset(&sa.sa_mask);
+static void xt_simd_install(void){if(xt_plain_plugin||xt_simd_installed){return;}{struct sigaction sa;sa.sa_sigaction=xt_simd_fault;sa.sa_flags=SA_SIGINFO|SA_NODEFER;sigemptyset(&sa.sa_mask);
 #ifdef __linux__
         sa.sa_restorer=0;
 #endif
         sigaction(SIGSEGV,&sa,&xt_simd_old[0]);sigaction(SIGBUS,&sa,&xt_simd_old[1]);xt_simd_installed=1;}}
 /* Watch the block at payload p (its start): 1 when it is one and its pages
    could be protected, else 0. */
-int _xtc_simd_watch(void *p){int ok=0;_xt_rt_lock();unsigned long i=xt_simd_find((uint8_t*)p);
+int _xtc_simd_watch(void *p){int ok=0;if(xt_plain_plugin)return 0;_xt_rt_lock();unsigned long i=xt_simd_find((uint8_t*)p);
     /* A parked block stays no-access: it is the par runtime's to fetch. */
     if(i>0&&xt_simd_tab[2*(i-1)]==(uint8_t*)p&&!(xt_simd_flag[i-1]&XT_SIMD_ONDEV)){xt_simd_install();
         if(mprotect(XT_UNTAG(p),xt_simd_pages(i-1),PROT_READ)==0){xt_simd_flag[i-1]|=XT_SIMD_WATCHED;ok=1;}}
     _xt_rt_unlock();return ok;}
 /* Park the block at payload p on a device (#15): no access until the hook
    copies it back. 1 when it is one and its pages could be protected. */
-int _xtc_simd_park(void *p){int ok=0;_xt_rt_lock();unsigned long i=xt_simd_find((uint8_t*)p);
+int _xtc_simd_park(void *p){int ok=0;if(xt_plain_plugin)return 0;_xt_rt_lock();unsigned long i=xt_simd_find((uint8_t*)p);
     if(i>0&&xt_simd_tab[2*(i-1)]==(uint8_t*)p){xt_simd_install();
         if(mprotect(XT_UNTAG(p),xt_simd_pages(i-1),PROT_NONE)==0){xt_simd_flag[i-1]=(unsigned char)((xt_simd_flag[i-1]&~XT_SIMD_WATCHED)|XT_SIMD_ONDEV);ok=1;}}
     _xt_rt_unlock();return ok;}
@@ -970,3 +972,6 @@ void _xtc_check_live(void *o,const char *site,const char *cls){
     if(w)fprintf(stderr,"xcc: %s: use of a freed %s (freed by the release at %s)\n",site,cls,w);
     else fprintf(stderr,"xcc: %s: use of a freed %s\n",site,cls);
     _exit(70);}
+
+/* Set from xcplugin1_open in a plain plugin image (plugin-abi.md §3). */
+void _xtc_set_plain_plugin(int on){xt_plain_plugin=on;}

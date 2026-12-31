@@ -1008,7 +1008,14 @@ class ParRemoteWorker : ParWorker
             key.append(_host);
             key.appendCString(":");
             key.append(String.withU32((u32)_port));
+#if XTC_PLUGIN_PLAIN
+            // A plain plugin keeps its remote pins for this process only, as
+            // it keeps its learned par choices: the host's settings are the
+            // host's, not a plugin's to change (plugin-abi.md §3).
+            Settings* st = Settings.memory();
+#else
             Settings* st = Settings.standard(String.withCString("par"));
+#endif
             String* known = st.get(key);
             if (fp.byteLength() == (u32)0)
                 why = String.withCString("the daemon sent no certificate");

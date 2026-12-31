@@ -4046,9 +4046,10 @@ void linkWin64(DriverOptions* d, String* prog)
             for (u32 i = (u32)0; i < ij.byteLength(); i = i + (u32)1)
                 iface.appendByte(ij.byteAt(i));
         }
+        Array* peExports = boundaryOnlyImage(d) ? boundaryExports(a.globalSyms()) : a.globalSyms();
         pe.dll(a.text(), a.data(), a.symbols(), a.dataSyms(), a.fixups(),
                String.withCString("_xt_dll_main"), dlls, syms,
-               d.fe().output().lastPathComponent(), a.globalSyms(), iface);
+               d.fe().output().lastPathComponent(), peExports, iface);
     } else
         pe.executable(a.text(), a.data(), a.symbols(), a.dataSyms(), a.fixups(),
                       String.withCString("_start"), dlls, syms);
@@ -4400,6 +4401,33 @@ Array* globlNames(String* prog)
     return out;
 }
 
+// A by-protocol plugin image (#1860, plugin-abi.md §4): the image exports
+// the four boundary entry points and nothing else. Everything else it
+// defines (its own runtime, standard library, class tables) is local to the
+// image, so the host's symbols cannot preempt it and it exports none of them.
+bool boundaryOnlyImage(DriverOptions* d)
+{
+    if (!d.fe().pluginAbi() || !d.fe().privateStd())
+        return false;
+    Map* ipc = Parser.ipcSeen();
+    return ipc != (Map*)0 && ipc.count() > (u32)0;
+}
+
+Array* boundaryExports(Array* all)
+{
+    Array* out = new Array();
+    for (u32 i = (u32)0; i < all.count(); i++) {
+        String* n = (String*)all.get(i);
+        String* b = n;
+        if (b.byteLength() > (u32)1 && b.byteAt((u32)0) == (u8)'_')
+            b = b.substringFromByte((u32)1);
+        if (b.equals(String.withCString("xcplugin1_open")) || b.equals(String.withCString("xcplugin1_call"))
+            || b.equals(String.withCString("xcplugin1_close")) || b.equals(String.withCString("xcplugin1_free")))
+            out.add((Object*)n);
+    }
+    return out;
+}
+
 bool isGlibcOwnLib(String* base)
 {
     return base.equals(String.withCString("c")) || base.equals(String.withCString("m"))
@@ -4573,8 +4601,12 @@ void linkX86_64Glibc(DriverOptions* d, String* prog)
             for (u32 i = (u32)0; i < ij.byteLength(); i = i + (u32)1)
                 iface.add((Object*)Number.withU32((u32)ij.byteAt(i)));
         Array* exports = globlNames(prog);
-        addMissing(exports, rtExports);
-        Elf64.sortStrings(exports);
+        if (boundaryOnlyImage(d))
+            exports = boundaryExports(exports);
+        else {
+            addMissing(exports, rtExports);
+            Elf64.sortStrings(exports);
+        }
         img = ln.linkGlibcShared(srcs, objs, ars, sos, mapText, baseNameOf(d.fe().output()),
                                  exports, runpath, iface);
     } else {
@@ -8907,7 +8939,7 @@ bool bundleLinksXcLibrary(DriverOptions* d)
 // The plugin's plain build, with its own copies of everything (bundlePlainBuild):
 // this driver again, with the same arguments and --bundle-plain-build, to a
 // file of its own. The file, or 0 after the error is printed.
-String* bundlePlainCopy(DriverOptions* d, String* out)
+String* bundlePlainCopy(DriverOptions* d, String* out, bool plainPlugin)
 {
     u32 dot = out.byteLength();
     while (dot > (u32)0 && out.byteAt(dot - (u32)1) != (u8)'.' && out.byteAt(dot - (u32)1) != (u8)'/')
@@ -8923,6 +8955,8 @@ String* bundlePlainCopy(DriverOptions* d, String* out)
         argv.add((Object*)a);
     }
     argv.add((Object*)String.withCString("--bundle-plain-build"));
+    if (plainPlugin)
+        argv.add((Object*)String.withCString("-DXTC_PLUGIN_PLAIN=1"));
     argv.add((Object*)String.withCString("-o"));
     argv.add((Object*)tmp);
     if (External.run(argv) != (i32)0) {
@@ -8956,8 +8990,28 @@ void makeBundle(DriverOptions* d)
     String* abi = byProtocol ? String.withCString("protocol/1") : bundleAbiOf(d);
     String* sharedFile = (String*)0;
     String* sharedState = (String*)0;
-    if (!byProtocol && Frontend.sharesStdState(d.targetRow()) && d.fe().runtimeLibFile() != (String*)0 && !bundleLinksXcLibrary(d)) {
-        String* plain = bundlePlainCopy(d, out);
+    if (byProtocol) {
+        // A by-protocol plugin is a plain build (plugin-abi.md §2, §3): its
+        // own runtime and standard library, no libRuntime import, exported
+        // only at the boundary. It may not link an xc library, which only a
+        // build sharing libRuntime can.
+        if (d._bundleLibs != (Array*)0 && d._bundleLibs.count() > (u32)0) {
+            Stdio.printf("xcc: error: --bundle: a by-protocol plugin is a plain build and cannot ship or link an xc library (--bundle-lib); it may import only system libraries\n");
+            driverExit((i32)1); return;
+        }
+        if (bundleLinksXcLibrary(d)) {
+            Stdio.printf("xcc: error: --bundle: a by-protocol plugin is a plain build and cannot link an xc library; it may import only system libraries\n");
+            driverExit((i32)1); return;
+        }
+        if (Frontend.sharesStdState(d.targetRow())) {
+            String* plain = bundlePlainCopy(d, out, true);
+            if (plain == (String*)0)
+                return;
+            code = plain;
+            abi = String.withCString("protocol/1");
+        }
+    } else if (Frontend.sharesStdState(d.targetRow()) && d.fe().runtimeLibFile() != (String*)0 && !bundleLinksXcLibrary(d)) {
+        String* plain = bundlePlainCopy(d, out, false);
         if (plain == (String*)0)
             return;
         String* st = IfaceImport.runtimeStateOf(d.fe().runtimeLibFile());
@@ -9012,7 +9066,7 @@ void makeBundle(DriverOptions* d)
     // What the code loads must be the system's, or shipped in the bundle
     // (bundles-and-plugins.md, review 2): the OS would otherwise load an
     // unverified library from wherever it found one.
-    Array* deps = Exports.needs(Files.readData(out));
+    Array* deps = Exports.needs(Files.readData(code));
     for (u32 k = (u32)0; deps != (Array*)0 && k < deps.count(); k = k + (u32)1) {
         String* dep = (String*)deps.get(k);
         if (Exports.isSystem(dep, bundlePlatform(d)))
@@ -9523,7 +9577,9 @@ void emitModule(DriverOptions* d, IRModule* mod)
             // runtime's globals stay private — and a soname naming the file.
             Array* exports = globlNames(stripLeadingUnderscore(prog), as.symbols());
             // …and libRuntime the runtime's: it is the one copy.
-            if (d.emitRuntime()) {
+            if (boundaryOnlyImage(d))
+                exports = boundaryExports(exports);
+            else if (d.emitRuntime()) {
                 // The runtime is ELF-flavoured already: its names as they are.
                 Array* rx = globlNames(rt, as.symbols());
                 addMissing(exports, rx);
@@ -9614,7 +9670,10 @@ void emitModule(DriverOptions* d, IRModule* mod)
             // for a client's binds. Mirrors the reference's rule exactly.
             Array* exports = globlNames(prog, as.symbols());
             // …and libRuntime the runtime's as well: it is the one copy.
-            if (d.emitRuntime()) {
+            if (boundaryOnlyImage(d)) {
+                exports = boundaryExports(exports);
+                m.setTwoLevel(true);
+            } else if (d.emitRuntime()) {
                 Array* rx = globlNames(rt, as.symbols());
                 addMissing(exports, rx);
                 Elf64.sortStrings(exports);

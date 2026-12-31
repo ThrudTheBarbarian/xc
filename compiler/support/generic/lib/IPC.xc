@@ -617,6 +617,18 @@ IPCTimer* _ipc_timer;       // made by the first connect
 Map* _ipc_services;         // name -> IPCServed, in this process
 ThreadLocal* _ipc_peer;     // the IPCClient whose call this thread runs
 
+#if XTC_PLUGIN_PLAIN
+// A plain plugin's timer thread belongs to its image: the close hook stops
+// it with the last session, as it stops par's lanes (plugin-abi.md §3).
+class IPCTimerCloseHook : Object
+    {
+    void stop(void)
+        {
+        IPCTimer.shutdownShared();
+        }
+    }
+#endif
+
 // The one thread that ends blocking waits at their deadlines. It sleeps on
 // a semaphore while no wait has a deadline, and in short steps while one does.
 class IPCTimer
@@ -625,6 +637,12 @@ class IPCTimer
     Array* _waits;      // IPCPending
     Sem* _idle;
     i64 _now;           // ms since the thread started, in its steps
+    Thread* _thread;    // kept to join it when a plain plugin closes
+    bool _quit;
+#if XTC_PLUGIN_PLAIN
+    static bool _hooked;
+    static IPCTimerCloseHook* _hookKeep;
+#endif
 
     static IPCTimer* shared(void)
         {
@@ -635,12 +653,48 @@ class IPCTimer
             t._waits = new Array();
             t._idle = Sem.withCount((i32)0);
             t._now = (i64)0;
+            t._quit = false;
             _ipc_timer = t;
-            Thread* th = Thread.spawn(&t.run);
-            th.detach();
+            t._thread = Thread.spawn(&t.run);
+#if XTC_PLUGIN_PLAIN
+            if (!_hooked)
+                {
+                _hooked = true;
+                IPCTimerCloseHook* h = new IPCTimerCloseHook();
+                _hookKeep = h;
+                callback cb void(void) = &h.stop;
+                _xtc_plugin_on_close(cb);
+                }
+#endif
             }
         return _ipc_timer;
         }
+
+#if XTC_PLUGIN_PLAIN
+    // The last session of a plain plugin closed: stop the timer and let the
+    // next open make a new one.
+    static void shutdownShared(void)
+        {
+        IPCTimer* t = _ipc_timer;
+        if (t == (IPCTimer*)0)
+            return;
+        _ipc_timer = (IPCTimer*)0;
+        t.stop();
+        }
+
+    void stop(void)
+        {
+        _lock.lock();
+        _quit = true;
+        _lock.unlock();
+        _idle.post();
+        if (_thread != (Thread*)0)
+            {
+            _thread.join();
+            _thread = (Thread*)0;
+            }
+        }
+#endif
 
     i64 now(void)
         {
@@ -678,12 +732,29 @@ class IPCTimer
         while (true)
             {
             _lock.lock();
+            if (_quit)
+                {
+                _lock.unlock();
+                return;
+                }
             bool empty = _waits.count() == (u32)0;
             _lock.unlock();
             if (empty)
+                {
                 _idle.wait();
+                _lock.lock();
+                bool q = _quit;
+                _lock.unlock();
+                if (q)
+                    return;
+                }
             Thread.sleepMs((u32)5);
             _lock.lock();
+            if (_quit)
+                {
+                _lock.unlock();
+                return;
+                }
             _now = _now + (i64)5;
             u32 i = (u32)0;
             while (i < _waits.count())

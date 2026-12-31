@@ -238,8 +238,14 @@ Everything since 1.1.
   messages and `SharedBuffer`s move read-only beside them), and the plugin
   calls back through `Plugin.host(Fence.ipc())` after declaring
   `bundle requires Fence;`. Version mismatches are refused at load (requires)
-  and at open (provides) naming both versions. A protocol/1 plugin loaded
-  from the network is refused until the out-of-process runner is built. See
+  and at open (provides) naming both versions. Every protocol/1 image is a
+  plain build: its own runtime and standard library in `Exec/` only, only the
+  four boundary entry points exported, system imports only (linking an xc
+  library is refused), and its par lanes and session threads stop when its
+  last session closes; each plain plugin carries its own runtime and standard
+  library (about 2.8 MB for a small protocol on x86-64 Linux, about 4.8 MB
+  with `par` and `SharedBuffer`). A protocol/1 plugin loaded from the network
+  is refused until the out-of-process runner is built. See
   [Plugin](/compiler/api/plugin/#by-protocol-plugins).
 - **`IPC` on iOS in-process** (#1792). The worker is the same code linked
   into the program and serves in the same process: `serve`, `connect`, the

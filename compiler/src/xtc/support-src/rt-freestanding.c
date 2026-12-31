@@ -866,6 +866,8 @@ static int xt_simd_protect(uint8_t* p, uint64_t n, int ro)
     }
 #endif
 static int xt_simd_installed;
+/* 1 in a plain plugin image (xcplugin1_open sets it): the host owns the process's fault handlers, so the image never installs its own nor protects pages it could not fault back. */
+static int xt_plain_plugin;
 /* A write at a: when it is inside a watched block, the block is marked
    written and made writable, and 1 is returned; else 0. Inside a block that
    is no longer watched it is 1 too: another thread's write faulted first and
@@ -936,7 +938,7 @@ static long xt_simd_veh(void* ep)
     }
 static void xt_simd_install(void)
     {
-    if (xt_simd_installed)
+    if (xt_plain_plugin || xt_simd_installed)
         return;
     AddVectoredExceptionHandler(1, (void*)&xt_simd_veh);
     xt_simd_installed = 1;
@@ -951,7 +953,7 @@ static void xt_simd_fault(int sig, void* si, void* uc)
     }
 static void xt_simd_install(void)
     {
-    if (xt_simd_installed)
+    if (xt_plain_plugin || xt_simd_installed)
         return;
     struct xt_ksa sa;
     sa.handler = (void*)&xt_simd_fault;
@@ -968,6 +970,8 @@ static void xt_simd_install(void)
 int _xtc_simd_watch(void* p)
     {
     int ok = 0;
+    if (xt_plain_plugin)
+        return 0;
     _xt_rt_lock();
     uint64_t i = xt_simd_find((uint8_t*)p);
     /* A parked block stays no-access: it is the par runtime's to fetch. */
@@ -988,6 +992,8 @@ int _xtc_simd_watch(void* p)
 int _xtc_simd_park(void* p)
     {
     int ok = 0;
+    if (xt_plain_plugin)
+        return 0;
     _xt_rt_lock();
     uint64_t i = xt_simd_find((uint8_t*)p);
     if (i > 0 && xt_simd_tab[2 * (i - 1)] == (uint8_t*)p)
@@ -3446,3 +3452,6 @@ void _xtc_check_live(void* o, const char* site, const char* cls)
         write(2, d + 1, 1);
     _xt_exit(70);
     }
+
+/* Set from xcplugin1_open in a plain plugin image (plugin-abi.md §3). */
+void _xtc_set_plain_plugin(int on){xt_plain_plugin=on;}

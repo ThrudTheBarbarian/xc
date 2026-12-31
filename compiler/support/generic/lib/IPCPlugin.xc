@@ -78,6 +78,22 @@ typedef IPCInterface* IPCPluginIface_t(String* name);
 typedef Object* IPCPluginMake_t(String* name);
 
 Array* _ipc_plugin_live;    // the open sessions: a handle names one of these
+// What the image wants done when its last session closes (plugin-abi.md §3):
+// a plain plugin's par runtime stops its threads here. Hooks stay registered
+// (the image is not unmapped, and a new open may use them again).
+Array* _ipc_plugin_closeHooks;
+class IPCPluginCloseHook : Object
+    {
+    callback cb void(void);
+    }
+void _xtc_plugin_on_close(callback cb void(void))
+    {
+    if (_ipc_plugin_closeHooks == (Array*)0)
+        _ipc_plugin_closeHooks = new Array();
+    IPCPluginCloseHook* h = new IPCPluginCloseHook();
+    h.cb = cb;
+    _ipc_plugin_closeHooks.add((Object*)h);
+    }
 
 // ── Calls this image makes to the host (Plugin.host) ────────────────────────
 //
@@ -508,7 +524,24 @@ class IPCPluginSide
                 {
                 _ipc_plugin_live.removeAt(i);
                 if (_ipc_plugin_live.count() == (u32)0)
+                    {
                     IPCPluginSide._host = (xcplugin1_host_t*)0;
+#if XTC_PLUGIN_PLAIN
+                    // This image's session queue worker returns once this
+                    // drop (its running operation) ends.
+                    s.queue.stop();
+#endif
+                    if (_ipc_plugin_closeHooks != (Array*)0)
+                        {
+                        Array* hs = _ipc_plugin_closeHooks;
+                        for (u32 k = (u32)0; k < hs.count(); k++)
+                            {
+                            callback cb void(void) = ((IPCPluginCloseHook*)hs.get(k)).cb;
+                            if (cb)
+                                cb();
+                            }
+                        }
+                    }
                 return;
                 }
         }

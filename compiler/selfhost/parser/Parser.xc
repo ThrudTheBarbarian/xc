@@ -1611,7 +1611,9 @@ class Parser
         src.appendCString("Object* _XtPlugin_make(String* __n)\n{\n");
         src.append(makes);
         src.appendCString("return (Object*)0;\n}\n");
+        src.appendCString("void _xtc_set_plain_plugin(i32 on);\n");
         src.appendCString("extern pointer xcplugin1_open(u8* __hello, u32 __n, xcplugin1_host_t* __host, u8** __helloOut, u32* __helloOutN)\n{\n"
+                          "_xtc_set_plain_plugin((i32)1);\n"
                           "return IPCPluginSide.open(__hello, __n, __host, __helloOut, __helloOutN, &_XtPlugin_iface, &_XtPlugin_make);\n}\n");
         src.appendCString("extern void xcplugin1_call(pointer __h, u8* __msg, u32 __n, xcplugin1_region_t* __regions, u32 __nregions, u64 __callId)\n{\n"
                           "IPCPluginSide.call(__h, __msg, __n, __regions, __nregions, __callId);\n}\n");

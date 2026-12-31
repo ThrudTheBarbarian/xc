@@ -193,7 +193,8 @@ whose libRuntime is that one loads the shared build; any other host, older or
 newer, loads the plain one. A plugin is never refused for its runtime, and
 never runs against state it was not built for. `--bundle-plain` lays out the
 plain build alone, for a smaller bundle when sharing is not needed. `--bundle`
-compiles the plugin twice unless it is given.
+compiles the plugin twice unless it is given. A by-protocol (`protocol/1`)
+bundle is always the plain build alone ([Plugin](/compiler/api/plugin/#by-protocol-plugins)).
 
 With `-A wasm32` the entry is `Exec/wasm32/<name>.wasm`, a module with its
 own memory that a web page loads. [Plugin](/compiler/api/plugin/) loads a

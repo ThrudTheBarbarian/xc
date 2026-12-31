@@ -215,6 +215,28 @@ check "it requires Fence"      '"Fence": {"hashes": \["0cd72ca4c5b3ed6d"\], "met
 plib=$(ls "$L"/proto/Exec/*/proto."$EXT" | head -1)
 syms=$(nm -g "$plib" 2>/dev/null | grep -cE ' T _?xcplugin1_(open|call|close|free)$')
 check "the boundary entry points are exported" "^4$" echo "$syms"
+# A by-protocol image is a plain build (plugin-abi.md §2, §3): own runtime
+# and standard library, Exec only, no libRuntime, and only those four
+# symbols exported.
+[ -d "$L/proto/Shared" ] && { echo "FAIL plugin a by-protocol bundle has a Shared build"; rc=1; }
+if [ "$(uname -s)" = Darwin ]; then
+    otool -L "$plib" 2>/dev/null | grep -q libRuntime && { echo "FAIL plugin a by-protocol image needs libRuntime"; rc=1; }
+    nex=$(nm -gU "$plib" 2>/dev/null | grep -c ' _')
+else
+    readelf -d "$plib" 2>/dev/null | grep -q libRuntime && { echo "FAIL plugin a by-protocol image needs libRuntime"; rc=1; }
+    nex=$(nm -D --defined-only "$plib" 2>/dev/null | grep -cE ' [TDBR] ')
+fi
+check "a by-protocol image exports only the boundary" "^4$" echo "$nex"
+check "a by-protocol plugin linking an xc library is refused" "cannot ship or link an xc library" \
+    "$XC" --bundle "$L/badlibproto" --bundle-key "$L/key" --bundle-name badlibproto \
+    --bundle-lib "$L/deplib/libSpicelib.$EXT" -o "$L/badlibproto.$EXT" tests/bundle/proto.xc
+# ...and one that imports an xc library without --bundle-lib is refused too.
+awk '{ print } /#import "Plugin.xc"/{ print "#import <Spicelib>" }' tests/bundle/proto.xc | \
+    sed 's|reply(String.withCString("spice"), nil);|i32 t = Helper.twice((i32)3); reply(t == (i32)6 ? String.withCString("spice") : String.withCString("bad"), nil);|' \
+    > "$L/importlib.xc"
+check "a by-protocol plugin importing an xc library is refused" "cannot link an xc library" \
+    "$XC" --bundle "$L/badimp" --bundle-key "$L/key" --bundle-name badimp \
+    -L "$L/deplib" -o "$L/badimp.$EXT" "$L/importlib.xc"
 
 # A by-protocol image may not drift from its declaration: Plugin.host(P)
 # for a protocol no `bundle requires P;` names is refused, and so is a class

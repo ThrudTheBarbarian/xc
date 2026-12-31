@@ -1216,28 +1216,37 @@ __xtc_simd_watch:                       ; @_xtc_simd_watch
 	.cfi_offset w24, -64
 	.cfi_offset w25, -72
 	.cfi_offset w26, -80
-	mov	x19, x0
-	adrp	x21, __xt_threads_active@PAGE
-	ldr	w8, [x21, __xt_threads_active@PAGEOFF]
+	adrp	x19, _xt_plain_plugin@PAGE
+	ldr	w8, [x19, _xt_plain_plugin@PAGEOFF]
 	cbz	w8, LBB26_2
 ; %bb.1:
-Lloh70:
-	adrp	x0, _xt_rt_mtx@PAGE
-Lloh71:
-	add	x0, x0, _xt_rt_mtx@PAGEOFF
-	bl	_pthread_mutex_lock
+	mov	w0, #0                          ; =0x0
+	b	LBB26_16
 LBB26_2:
+	adrp	x20, __xt_threads_active@PAGE
+	ldr	w8, [x20, __xt_threads_active@PAGEOFF]
+	cbz	w8, LBB26_4
+; %bb.3:
+Lloh70:
+	adrp	x8, _xt_rt_mtx@PAGE
+Lloh71:
+	add	x8, x8, _xt_rt_mtx@PAGEOFF
+	mov	x21, x0
+	mov	x0, x8
+	bl	_pthread_mutex_lock
+	mov	x0, x21
+LBB26_4:
 Lloh72:
 	adrp	x8, _xt_simd_n@PAGE
 Lloh73:
 	ldr	x9, [x8, _xt_simd_n@PAGEOFF]
-	adrp	x22, _xt_simd_tab@PAGE
+	adrp	x21, _xt_simd_tab@PAGE
 	mov	x8, #0                          ; =0x0
-	cbz	x9, LBB26_5
-; %bb.3:
-	ldr	x10, [x22, _xt_simd_tab@PAGEOFF]
-	and	x11, x19, #0xffffffffffffff
-LBB26_4:                                ; =>This Inner Loop Header: Depth=1
+	cbz	x9, LBB26_7
+; %bb.5:
+	ldr	x10, [x21, _xt_simd_tab@PAGEOFF]
+	and	x11, x0, #0xffffffffffffff
+LBB26_6:                                ; =>This Inner Loop Header: Depth=1
 	add	x12, x9, x8
 	and	x13, x12, #0x1ffffffffffffffe
 	ldr	x13, [x10, x13, lsl #3]
@@ -1247,26 +1256,29 @@ LBB26_4:                                ; =>This Inner Loop Header: Depth=1
 	csel	x9, x12, x9, hi
 	csinc	x8, x8, x12, hi
 	cmp	x8, x9
-	b.lo	LBB26_4
-LBB26_5:
-	cbz	x8, LBB26_11
-; %bb.6:
-	ldr	x9, [x22, _xt_simd_tab@PAGEOFF]
-	sub	x23, x8, #1
-	lsl	x8, x23, #4
-	ldr	x8, [x9, x8]
-	cmp	x8, x19
-	b.ne	LBB26_11
-; %bb.7:
-	adrp	x24, _xt_simd_flag@PAGE
-	ldr	x8, [x24, _xt_simd_flag@PAGEOFF]
-	ldrb	w8, [x8, x23]
-	tbnz	w8, #1, LBB26_11
+	b.lo	LBB26_6
+LBB26_7:
+	cbz	x8, LBB26_14
 ; %bb.8:
-	adrp	x25, _xt_simd_installed@PAGE
-	ldrb	w8, [x25, _xt_simd_installed@PAGEOFF]
-	tbnz	w8, #0, LBB26_10
+	ldr	x9, [x21, _xt_simd_tab@PAGEOFF]
+	sub	x22, x8, #1
+	lsl	x8, x22, #4
+	ldr	x8, [x9, x8]
+	cmp	x8, x0
+	b.ne	LBB26_14
 ; %bb.9:
+	adrp	x23, _xt_simd_flag@PAGE
+	ldr	x8, [x23, _xt_simd_flag@PAGEOFF]
+	ldrb	w8, [x8, x22]
+	tbnz	w8, #1, LBB26_14
+; %bb.10:
+	ldr	w8, [x19, _xt_plain_plugin@PAGEOFF]
+	cbnz	w8, LBB26_13
+; %bb.11:
+	adrp	x24, _xt_simd_installed@PAGE
+	ldrb	w8, [x24, _xt_simd_installed@PAGEOFF]
+	tbnz	w8, #0, LBB26_13
+; %bb.12:
 Lloh74:
 	adrp	x8, _xt_simd_fault@PAGE
 Lloh75:
@@ -1274,43 +1286,47 @@ Lloh75:
 	mov	x9, #343597383680               ; =0x5000000000
 	stp	x8, x9, [sp]
 Lloh76:
-	adrp	x20, _xt_simd_old@PAGE
+	adrp	x19, _xt_simd_old@PAGE
 Lloh77:
-	add	x20, x20, _xt_simd_old@PAGEOFF
+	add	x19, x19, _xt_simd_old@PAGEOFF
 	mov	x1, sp
+	mov	x25, x0
 	mov	w0, #11                         ; =0xb
-	mov	x2, x20
+	mov	x2, x19
 	bl	_sigaction
 	mov	x1, sp
-	add	x2, x20, #16
+	add	x2, x19, #16
 	mov	w0, #10                         ; =0xa
 	bl	_sigaction
+	mov	x0, x25
 	mov	w8, #1                          ; =0x1
-	strb	w8, [x25, _xt_simd_installed@PAGEOFF]
-LBB26_10:
-	ldr	x8, [x22, _xt_simd_tab@PAGEOFF]
-	add	x8, x8, x23, lsl #4
+	strb	w8, [x24, _xt_simd_installed@PAGEOFF]
+LBB26_13:
+	ldr	x8, [x21, _xt_simd_tab@PAGEOFF]
+	add	x8, x8, x22, lsl #4
 	ldp	x8, x9, [x8]
 	mov	w10, #16383                     ; =0x3fff
 	sub	x8, x9, x8
 	add	x8, x8, x10
-	and	x0, x19, #0xffffffffffffff
+	and	x0, x0, #0xffffffffffffff
 	and	x1, x8, #0xffffffffffffc000
 	mov	w2, #1                          ; =0x1
 	bl	_mprotect
-	cbz	w0, LBB26_14
-LBB26_11:
-	mov	w19, #0                         ; =0x0
-	ldr	w8, [x21, __xt_threads_active@PAGEOFF]
-	cbz	w8, LBB26_13
-LBB26_12:
+	cbz	w0, LBB26_17
+LBB26_14:
+	mov	w0, #0                          ; =0x0
+	ldr	w8, [x20, __xt_threads_active@PAGEOFF]
+	cbz	w8, LBB26_16
+LBB26_15:
 Lloh78:
-	adrp	x0, _xt_rt_mtx@PAGE
+	adrp	x8, _xt_rt_mtx@PAGE
 Lloh79:
-	add	x0, x0, _xt_rt_mtx@PAGEOFF
+	add	x8, x8, _xt_rt_mtx@PAGEOFF
+	mov	x19, x0
+	mov	x0, x8
 	bl	_pthread_mutex_unlock
-LBB26_13:
 	mov	x0, x19
+LBB26_16:
 	ldp	x29, x30, [sp, #80]             ; 16-byte Folded Reload
 	ldp	x20, x19, [sp, #64]             ; 16-byte Folded Reload
 	ldp	x22, x21, [sp, #48]             ; 16-byte Folded Reload
@@ -1318,15 +1334,15 @@ LBB26_13:
 	ldp	x26, x25, [sp, #16]             ; 16-byte Folded Reload
 	add	sp, sp, #96
 	ret
-LBB26_14:
-	ldr	x8, [x24, _xt_simd_flag@PAGEOFF]
-	ldrb	w9, [x8, x23]
+LBB26_17:
+	ldr	x8, [x23, _xt_simd_flag@PAGEOFF]
+	ldrb	w9, [x8, x22]
 	orr	w9, w9, #0x1
-	strb	w9, [x8, x23]
-	mov	w19, #1                         ; =0x1
-	ldr	w8, [x21, __xt_threads_active@PAGEOFF]
-	cbnz	w8, LBB26_12
-	b	LBB26_13
+	strb	w9, [x8, x22]
+	mov	w0, #1                          ; =0x1
+	ldr	w8, [x20, __xt_threads_active@PAGEOFF]
+	cbnz	w8, LBB26_15
+	b	LBB26_16
 	.loh AdrpAdd	Lloh70, Lloh71
 	.loh AdrpLdr	Lloh72, Lloh73
 	.loh AdrpAdd	Lloh76, Lloh77
@@ -1353,28 +1369,37 @@ __xtc_simd_park:                        ; @_xtc_simd_park
 	.cfi_offset w22, -48
 	.cfi_offset w23, -56
 	.cfi_offset w24, -64
-	mov	x19, x0
-	adrp	x21, __xt_threads_active@PAGE
-	ldr	w8, [x21, __xt_threads_active@PAGEOFF]
+	adrp	x19, _xt_plain_plugin@PAGE
+	ldr	w8, [x19, _xt_plain_plugin@PAGEOFF]
 	cbz	w8, LBB27_2
 ; %bb.1:
-Lloh80:
-	adrp	x0, _xt_rt_mtx@PAGE
-Lloh81:
-	add	x0, x0, _xt_rt_mtx@PAGEOFF
-	bl	_pthread_mutex_lock
+	mov	w0, #0                          ; =0x0
+	b	LBB27_15
 LBB27_2:
+	adrp	x20, __xt_threads_active@PAGE
+	ldr	w8, [x20, __xt_threads_active@PAGEOFF]
+	cbz	w8, LBB27_4
+; %bb.3:
+Lloh80:
+	adrp	x8, _xt_rt_mtx@PAGE
+Lloh81:
+	add	x8, x8, _xt_rt_mtx@PAGEOFF
+	mov	x21, x0
+	mov	x0, x8
+	bl	_pthread_mutex_lock
+	mov	x0, x21
+LBB27_4:
 Lloh82:
 	adrp	x8, _xt_simd_n@PAGE
 Lloh83:
 	ldr	x9, [x8, _xt_simd_n@PAGEOFF]
-	adrp	x22, _xt_simd_tab@PAGE
+	adrp	x21, _xt_simd_tab@PAGE
 	mov	x8, #0                          ; =0x0
-	cbz	x9, LBB27_5
-; %bb.3:
-	ldr	x10, [x22, _xt_simd_tab@PAGEOFF]
-	and	x11, x19, #0xffffffffffffff
-LBB27_4:                                ; =>This Inner Loop Header: Depth=1
+	cbz	x9, LBB27_7
+; %bb.5:
+	ldr	x10, [x21, _xt_simd_tab@PAGEOFF]
+	and	x11, x0, #0xffffffffffffff
+LBB27_6:                                ; =>This Inner Loop Header: Depth=1
 	add	x12, x9, x8
 	and	x13, x12, #0x1ffffffffffffffe
 	ldr	x13, [x10, x13, lsl #3]
@@ -1384,21 +1409,24 @@ LBB27_4:                                ; =>This Inner Loop Header: Depth=1
 	csel	x9, x12, x9, hi
 	csinc	x8, x8, x12, hi
 	cmp	x8, x9
-	b.lo	LBB27_4
-LBB27_5:
-	cbz	x8, LBB27_10
-; %bb.6:
-	ldr	x9, [x22, _xt_simd_tab@PAGEOFF]
-	sub	x23, x8, #1
-	lsl	x8, x23, #4
-	ldr	x8, [x9, x8]
-	cmp	x8, x19
-	b.ne	LBB27_10
-; %bb.7:
-	adrp	x24, _xt_simd_installed@PAGE
-	ldrb	w8, [x24, _xt_simd_installed@PAGEOFF]
-	tbnz	w8, #0, LBB27_9
+	b.lo	LBB27_6
+LBB27_7:
+	cbz	x8, LBB27_13
 ; %bb.8:
+	ldr	x9, [x21, _xt_simd_tab@PAGEOFF]
+	sub	x22, x8, #1
+	lsl	x8, x22, #4
+	ldr	x8, [x9, x8]
+	cmp	x8, x0
+	b.ne	LBB27_13
+; %bb.9:
+	ldr	w8, [x19, _xt_plain_plugin@PAGEOFF]
+	cbnz	w8, LBB27_12
+; %bb.10:
+	adrp	x23, _xt_simd_installed@PAGE
+	ldrb	w8, [x23, _xt_simd_installed@PAGEOFF]
+	tbnz	w8, #0, LBB27_12
+; %bb.11:
 Lloh84:
 	adrp	x8, _xt_simd_fault@PAGE
 Lloh85:
@@ -1406,62 +1434,66 @@ Lloh85:
 	mov	x9, #343597383680               ; =0x5000000000
 	stp	x8, x9, [sp]
 Lloh86:
-	adrp	x20, _xt_simd_old@PAGE
+	adrp	x19, _xt_simd_old@PAGE
 Lloh87:
-	add	x20, x20, _xt_simd_old@PAGEOFF
+	add	x19, x19, _xt_simd_old@PAGEOFF
 	mov	x1, sp
+	mov	x24, x0
 	mov	w0, #11                         ; =0xb
-	mov	x2, x20
+	mov	x2, x19
 	bl	_sigaction
 	mov	x1, sp
-	add	x2, x20, #16
+	add	x2, x19, #16
 	mov	w0, #10                         ; =0xa
 	bl	_sigaction
+	mov	x0, x24
 	mov	w8, #1                          ; =0x1
-	strb	w8, [x24, _xt_simd_installed@PAGEOFF]
-LBB27_9:
-	ldr	x8, [x22, _xt_simd_tab@PAGEOFF]
-	add	x8, x8, x23, lsl #4
+	strb	w8, [x23, _xt_simd_installed@PAGEOFF]
+LBB27_12:
+	ldr	x8, [x21, _xt_simd_tab@PAGEOFF]
+	add	x8, x8, x22, lsl #4
 	ldp	x8, x9, [x8]
 	mov	w10, #16383                     ; =0x3fff
 	sub	x8, x9, x8
 	add	x8, x8, x10
-	and	x0, x19, #0xffffffffffffff
+	and	x0, x0, #0xffffffffffffff
 	and	x1, x8, #0xffffffffffffc000
 	mov	w2, #0                          ; =0x0
 	bl	_mprotect
-	cbz	w0, LBB27_13
-LBB27_10:
-	mov	w19, #0                         ; =0x0
-	ldr	w8, [x21, __xt_threads_active@PAGEOFF]
-	cbz	w8, LBB27_12
-LBB27_11:
+	cbz	w0, LBB27_16
+LBB27_13:
+	mov	w0, #0                          ; =0x0
+	ldr	w8, [x20, __xt_threads_active@PAGEOFF]
+	cbz	w8, LBB27_15
+LBB27_14:
 Lloh88:
-	adrp	x0, _xt_rt_mtx@PAGE
+	adrp	x8, _xt_rt_mtx@PAGE
 Lloh89:
-	add	x0, x0, _xt_rt_mtx@PAGEOFF
+	add	x8, x8, _xt_rt_mtx@PAGEOFF
+	mov	x19, x0
+	mov	x0, x8
 	bl	_pthread_mutex_unlock
-LBB27_12:
 	mov	x0, x19
+LBB27_15:
 	ldp	x29, x30, [sp, #64]             ; 16-byte Folded Reload
 	ldp	x20, x19, [sp, #48]             ; 16-byte Folded Reload
 	ldp	x22, x21, [sp, #32]             ; 16-byte Folded Reload
 	ldp	x24, x23, [sp, #16]             ; 16-byte Folded Reload
 	add	sp, sp, #80
 	ret
-LBB27_13:
+LBB27_16:
 Lloh90:
 	adrp	x8, _xt_simd_flag@PAGE
 Lloh91:
 	ldr	x8, [x8, _xt_simd_flag@PAGEOFF]
-	ldrb	w9, [x8, x23]
+	ldrb	w9, [x8, x22]
 	and	w9, w9, #0xfc
 	orr	w9, w9, #0x2
-	strb	w9, [x8, x23]
-	mov	w19, #1                         ; =0x1
-	ldr	w8, [x21, __xt_threads_active@PAGEOFF]
-	cbnz	w8, LBB27_11
-	b	LBB27_12
+	strb	w9, [x8, x22]
+	mov	w0, #1                          ; =0x1
+	ldr	w8, [x20, __xt_threads_active@PAGEOFF]
+	cbnz	w8, LBB27_14
+	b	LBB27_15
 	.loh AdrpAdd	Lloh80, Lloh81
 	.loh AdrpLdr	Lloh82, Lloh83
 	.loh AdrpAdd	Lloh86, Lloh87
@@ -7072,6 +7104,16 @@ LBB179_14:
 	.loh AdrpAdd	Lloh394, Lloh395
 	.cfi_endproc
                                         ; -- End function
+	.globl	__xtc_set_plain_plugin          ; -- Begin function _xtc_set_plain_plugin
+	.p2align	2
+__xtc_set_plain_plugin:                 ; @_xtc_set_plain_plugin
+	.cfi_startproc
+; %bb.0:
+	adrp	x8, _xt_plain_plugin@PAGE
+	str	w0, [x8, _xt_plain_plugin@PAGEOFF]
+	ret
+	.cfi_endproc
+                                        ; -- End function
 	.p2align	2                               ; -- Begin function xt_simd_fault
 _xt_simd_fault:                         ; @xt_simd_fault
 	.cfi_startproc
@@ -7090,14 +7132,14 @@ _xt_simd_fault:                         ; @xt_simd_fault
 	ldr	x20, [x1, #24]
 	adrp	x21, __xt_threads_active@PAGE
 	ldr	w8, [x21, __xt_threads_active@PAGEOFF]
-	cbz	w8, LBB180_2
+	cbz	w8, LBB181_2
 ; %bb.1:
 Lloh396:
 	adrp	x0, _xt_rt_mtx@PAGE
 Lloh397:
 	add	x0, x0, _xt_rt_mtx@PAGEOFF
 	bl	_pthread_mutex_lock
-LBB180_2:
+LBB181_2:
 Lloh398:
 	adrp	x8, _xt_simd_n@PAGE
 Lloh399:
@@ -7105,11 +7147,11 @@ Lloh399:
 Lloh400:
 	adrp	x8, _xt_simd_tab@PAGE
 	mov	x9, #0                          ; =0x0
-	cbz	x10, LBB180_5
+	cbz	x10, LBB181_5
 ; %bb.3:
 	ldr	x11, [x8, _xt_simd_tab@PAGEOFF]
 	and	x12, x20, #0xffffffffffffff
-LBB180_4:                               ; =>This Inner Loop Header: Depth=1
+LBB181_4:                               ; =>This Inner Loop Header: Depth=1
 	add	x13, x10, x9
 	and	x14, x13, #0x1ffffffffffffffe
 	ldr	x14, [x11, x14, lsl #3]
@@ -7119,9 +7161,9 @@ LBB180_4:                               ; =>This Inner Loop Header: Depth=1
 	csel	x10, x13, x10, hi
 	csinc	x9, x9, x13, hi
 	cmp	x9, x10
-	b.lo	LBB180_4
-LBB180_5:
-	cbz	x9, LBB180_11
+	b.lo	LBB181_4
+LBB181_5:
+	cbz	x9, LBB181_11
 ; %bb.6:
 	and	x11, x20, #0xffffffffffffff
 	ldr	x8, [x8, _xt_simd_tab@PAGEOFF]
@@ -7130,7 +7172,7 @@ LBB180_5:
 	ldr	x9, [x9, #8]
 	and	x12, x9, #0xffffffffffffff
 	cmp	x11, x12
-	b.hs	LBB180_11
+	b.hs	LBB181_11
 ; %bb.7:
 	lsl	x11, x10, #1
 Lloh401:
@@ -7138,9 +7180,9 @@ Lloh401:
 Lloh402:
 	ldr	x12, [x12, _xt_simd_flag@PAGEOFF]
 	ldrb	w13, [x12, x10]
-	tbnz	w13, #1, LBB180_20
+	tbnz	w13, #1, LBB181_20
 ; %bb.8:
-	tbz	w13, #0, LBB180_10
+	tbz	w13, #0, LBB181_10
 ; %bb.9:
 	and	w13, w13, #0xfc
 	strb	w13, [x12, x10]
@@ -7152,28 +7194,28 @@ Lloh402:
 	and	x1, x9, #0xffffffffffffc000
 	mov	w2, #3                          ; =0x3
 	bl	_mprotect
-LBB180_10:
+LBB181_10:
 	mov	x20, #0                         ; =0x0
-	b	LBB180_21
-LBB180_11:
+	b	LBB181_21
+LBB181_11:
 	mov	x20, #0                         ; =0x0
 	mov	w22, #0                         ; =0x0
 	ldr	w8, [x21, __xt_threads_active@PAGEOFF]
-	cbz	w8, LBB180_13
-LBB180_12:
+	cbz	w8, LBB181_13
+LBB181_12:
 Lloh403:
 	adrp	x0, _xt_rt_mtx@PAGE
 Lloh404:
 	add	x0, x0, _xt_rt_mtx@PAGEOFF
 	bl	_pthread_mutex_unlock
-LBB180_13:
-	cbz	x20, LBB180_17
+LBB181_13:
+	cbz	x20, LBB181_17
 ; %bb.14:
 Lloh405:
 	adrp	x8, _xt_simd_hook_code@PAGE
 Lloh406:
 	ldr	x8, [x8, _xt_simd_hook_code@PAGEOFF]
-	cbz	x8, LBB180_16
+	cbz	x8, LBB181_16
 ; %bb.15:
 Lloh407:
 	adrp	x9, _xt_simd_hook_recv@PAGE
@@ -7182,17 +7224,17 @@ Lloh408:
 	mov	x1, x20
 	mov	w2, #0                          ; =0x0
 	blr	x8
-	cbnz	w0, LBB180_17
-LBB180_16:
+	cbnz	w0, LBB181_17
+LBB181_16:
 	mov	w22, #0                         ; =0x0
-LBB180_17:
-	cbz	w22, LBB180_19
+LBB181_17:
+	cbz	w22, LBB181_19
 ; %bb.18:
 	ldp	x29, x30, [sp, #32]             ; 16-byte Folded Reload
 	ldp	x20, x19, [sp, #16]             ; 16-byte Folded Reload
 	ldp	x22, x21, [sp], #48             ; 16-byte Folded Reload
 	ret
-LBB180_19:
+LBB181_19:
 	cmp	w19, #11
 	cset	w8, ne
 Lloh409:
@@ -7206,13 +7248,13 @@ Lloh410:
 	ldp	x20, x19, [sp, #16]             ; 16-byte Folded Reload
 	ldp	x22, x21, [sp], #48             ; 16-byte Folded Reload
 	b	_sigaction
-LBB180_20:
+LBB181_20:
 	ldr	x20, [x8, x11, lsl #3]
-LBB180_21:
+LBB181_21:
 	mov	w22, #1                         ; =0x1
 	ldr	w8, [x21, __xt_threads_active@PAGEOFF]
-	cbnz	w8, LBB180_12
-	b	LBB180_13
+	cbnz	w8, LBB181_12
+	b	LBB181_13
 	.loh AdrpAdd	Lloh396, Lloh397
 	.loh AdrpAdrp	Lloh398, Lloh400
 	.loh AdrpLdr	Lloh398, Lloh399
@@ -7257,7 +7299,7 @@ _xt_wtab_put:                           ; @xt_wtab_put
 	adrp	x25, _xt_wtab@PAGE
 	adrp	x23, _xt_wtab_n@PAGE
 	cmp	x8, x26
-	b.ls	LBB181_10
+	b.ls	LBB182_10
 ; %bb.1:
 	ldr	x21, [x25, _xt_wtab@PAGEOFF]
 	lsl	x8, x26, #1
@@ -7266,40 +7308,40 @@ _xt_wtab_put:                           ; @xt_wtab_put
 	csel	x8, x9, x8, eq
 	ldr	x9, [x23, _xt_wtab_n@PAGEOFF]
 	lsl	x9, x9, #1
-LBB181_2:                               ; =>This Inner Loop Header: Depth=1
+LBB182_2:                               ; =>This Inner Loop Header: Depth=1
 	mov	x0, x8
 	lsl	x8, x8, #1
 	cmp	x9, x0
-	b.hs	LBB181_2
+	b.hs	LBB182_2
 ; %bb.3:
 	str	x0, [x24, _xt_wtab_cap@PAGEOFF]
 	mov	w1, #16                         ; =0x10
 	bl	_calloc
 	str	x0, [x25, _xt_wtab@PAGEOFF]
-	cbz	x0, LBB181_15
+	cbz	x0, LBB182_15
 ; %bb.4:
 	str	xzr, [x23, _xt_wtab_n@PAGEOFF]
 	str	xzr, [x22, _xt_wtab_used@PAGEOFF]
-	cbz	x26, LBB181_9
+	cbz	x26, LBB182_9
 ; %bb.5:
 	add	x27, x21, #8
-	b	LBB181_7
-LBB181_6:                               ;   in Loop: Header=BB181_7 Depth=1
+	b	LBB182_7
+LBB182_6:                               ;   in Loop: Header=BB182_7 Depth=1
 	add	x27, x27, #16
 	subs	x26, x26, #1
-	b.eq	LBB181_9
-LBB181_7:                               ; =>This Inner Loop Header: Depth=1
+	b.eq	LBB182_9
+LBB182_7:                               ; =>This Inner Loop Header: Depth=1
 	ldur	x0, [x27, #-8]
 	cmp	x0, #2
-	b.lo	LBB181_6
-; %bb.8:                                ;   in Loop: Header=BB181_7 Depth=1
+	b.lo	LBB182_6
+; %bb.8:                                ;   in Loop: Header=BB182_7 Depth=1
 	ldr	x1, [x27]
 	bl	_xt_wtab_put
-	b	LBB181_6
-LBB181_9:
+	b	LBB182_6
+LBB182_9:
 	mov	x0, x21
 	bl	_free
-LBB181_10:
+LBB182_10:
 	lsr	x8, x20, #3
 	eor	x8, x8, x20, lsr #20
 	mov	w9, #54459                      ; =0xd4bb
@@ -7309,21 +7351,21 @@ LBB181_10:
 	ldr	x8, [x24, _xt_wtab_cap@PAGEOFF]
 	sub	x9, x8, #1
 	ldr	x8, [x25, _xt_wtab@PAGEOFF]
-LBB181_11:                              ; =>This Inner Loop Header: Depth=1
+LBB182_11:                              ; =>This Inner Loop Header: Depth=1
 	and	x12, x10, x9
 	lsl	x10, x12, #4
 	ldr	x11, [x8, x10]
 	add	x10, x12, #1
 	cmp	x11, #1
-	b.hi	LBB181_11
+	b.hi	LBB182_11
 ; %bb.12:
 	add	x8, x8, x12, lsl #4
-	cbnz	x11, LBB181_14
+	cbnz	x11, LBB182_14
 ; %bb.13:
 	ldr	x9, [x22, _xt_wtab_used@PAGEOFF]
 	add	x9, x9, #1
 	str	x9, [x22, _xt_wtab_used@PAGEOFF]
-LBB181_14:
+LBB182_14:
 	stp	x20, x19, [x8]
 	ldr	x8, [x23, _xt_wtab_n@PAGEOFF]
 	add	x8, x8, #1
@@ -7335,7 +7377,7 @@ LBB181_14:
 	ldp	x26, x25, [sp, #16]             ; 16-byte Folded Reload
 	ldp	x28, x27, [sp], #96             ; 16-byte Folded Reload
 	ret
-LBB181_15:
+LBB182_15:
 	bl	_xt_wtab_put.cold.1
 	.cfi_endproc
                                         ; -- End function
@@ -7489,6 +7531,7 @@ l_.str.1:                               ; @.str.1
 .zerofill __DATA,__bss,_xt_simd_tab,8,3 ; @xt_simd_tab
 .zerofill __DATA,__bss,_xt_simd_hook_recv,8,3 ; @xt_simd_hook_recv
 .zerofill __DATA,__bss,_xt_simd_hook_code,8,3 ; @xt_simd_hook_code
+.zerofill __DATA,__bss,_xt_plain_plugin,4,2 ; @xt_plain_plugin
 .zerofill __DATA,__bss,_xt_simd_flag,8,3 ; @xt_simd_flag
 .zerofill __DATA,__bss,_xt_btab,8,3     ; @xt_btab
 l_.str.2:                               ; @.str.2

@@ -1050,28 +1050,37 @@ _xtc_simd_on_fetch:                     // @_xtc_simd_on_fetch
 _xtc_simd_watch:                        // @_xtc_simd_watch
 // %bb.0:
 	sub	sp, sp, #224
-	stp	x22, x21, [sp, #192]            // 16-byte Folded Spill
-	adrp	x21, _xt_threads_active
-	ldr	w8, [x21, :lo12:_xt_threads_active]
 	stp	x20, x19, [sp, #208]            // 16-byte Folded Spill
-	mov	x19, x0
+	adrp	x19, xt_plain_plugin
+	ldr	w8, [x19, :lo12:xt_plain_plugin]
 	stp	x30, x25, [sp, #160]            // 16-byte Folded Spill
 	stp	x24, x23, [sp, #176]            // 16-byte Folded Spill
+	stp	x22, x21, [sp, #192]            // 16-byte Folded Spill
 	cbz	w8, .Lrt_BB26_2
 // %bb.1:
-	adrp	x0, xt_rt_mtx
-	add	x0, x0, :lo12:xt_rt_mtx
-	bl	pthread_mutex_lock
+	mov	w0, wzr
+	b	.Lrt_BB26_16
 .Lrt_BB26_2:
+	adrp	x20, _xt_threads_active
+	ldr	w8, [x20, :lo12:_xt_threads_active]
+	cbz	w8, .Lrt_BB26_4
+// %bb.3:
+	adrp	x8, xt_rt_mtx
+	add	x8, x8, :lo12:xt_rt_mtx
+	mov	x21, x0
+	mov	x0, x8
+	bl	pthread_mutex_lock
+	mov	x0, x21
+.Lrt_BB26_4:
 	adrp	x8, xt_simd_n
-	adrp	x22, xt_simd_tab
+	adrp	x21, xt_simd_tab
 	ldr	x9, [x8, :lo12:xt_simd_n]
 	mov	x8, xzr
-	cbz	x9, .Lrt_BB26_5
-// %bb.3:
-	ldr	x10, [x22, :lo12:xt_simd_tab]
-	and	x11, x19, #0xffffffffffffff
-.Lrt_BB26_4:                               // =>This Inner Loop Header: Depth=1
+	cbz	x9, .Lrt_BB26_7
+// %bb.5:
+	ldr	x10, [x21, :lo12:xt_simd_tab]
+	and	x11, x0, #0xffffffffffffff
+.Lrt_BB26_6:                               // =>This Inner Loop Header: Depth=1
 	add	x12, x9, x8
 	and	x13, x12, #0x1ffffffffffffffe
 	lsr	x12, x12, #1
@@ -1081,28 +1090,32 @@ _xtc_simd_watch:                        // @_xtc_simd_watch
 	csel	x9, x12, x9, hi
 	csinc	x8, x8, x12, hi
 	cmp	x8, x9
-	b.lo	.Lrt_BB26_4
-.Lrt_BB26_5:
-	cbz	x8, .Lrt_BB26_11
-// %bb.6:
-	sub	x23, x8, #1
-	ldr	x8, [x22, :lo12:xt_simd_tab]
-	lsl	x9, x23, #4
-	ldr	x8, [x8, x9]
-	cmp	x8, x19
-	b.ne	.Lrt_BB26_11
-// %bb.7:
-	adrp	x24, xt_simd_flag
-	ldr	x8, [x24, :lo12:xt_simd_flag]
-	ldrb	w8, [x8, x23]
-	tbnz	w8, #1, .Lrt_BB26_11
+	b.lo	.Lrt_BB26_6
+.Lrt_BB26_7:
+	cbz	x8, .Lrt_BB26_14
 // %bb.8:
-	adrp	x25, xt_simd_installed
-	ldrb	w8, [x25, :lo12:xt_simd_installed]
-	tbnz	w8, #0, .Lrt_BB26_10
+	sub	x22, x8, #1
+	ldr	x8, [x21, :lo12:xt_simd_tab]
+	lsl	x9, x22, #4
+	ldr	x8, [x8, x9]
+	cmp	x8, x0
+	b.ne	.Lrt_BB26_14
 // %bb.9:
+	adrp	x23, xt_simd_flag
+	ldr	x8, [x23, :lo12:xt_simd_flag]
+	ldrb	w8, [x8, x22]
+	tbnz	w8, #1, .Lrt_BB26_14
+// %bb.10:
+	ldr	w8, [x19, :lo12:xt_plain_plugin]
+	cbnz	w8, .Lrt_BB26_13
+// %bb.11:
+	adrp	x24, xt_simd_installed
+	ldrb	w8, [x24, :lo12:xt_simd_installed]
+	tbnz	w8, #0, .Lrt_BB26_13
+// %bb.12:
 	adrp	x8, xt_simd_fault
 	add	x8, x8, :lo12:xt_simd_fault
+	mov	x25, x0
 	str	x8, [sp, #8]
 	mov	w8, #4                          // =0x4
 	movk	w8, #16384, lsl #16
@@ -1110,56 +1123,59 @@ _xtc_simd_watch:                        // @_xtc_simd_watch
 	add	x8, sp, #8
 	add	x0, x8, #8
 	bl	sigemptyset
-	adrp	x20, xt_simd_old
-	add	x20, x20, :lo12:xt_simd_old
+	adrp	x19, xt_simd_old
+	add	x19, x19, :lo12:xt_simd_old
 	add	x1, sp, #8
 	mov	w0, #11                         // =0xb
-	mov	x2, x20
+	mov	x2, x19
 	str	xzr, [sp, #152]
 	bl	sigaction
 	add	x1, sp, #8
-	add	x2, x20, #152
+	add	x2, x19, #152
 	mov	w0, #7                          // =0x7
 	bl	sigaction
+	mov	x0, x25
 	mov	w8, #1                          // =0x1
-	strb	w8, [x25, :lo12:xt_simd_installed]
-.Lrt_BB26_10:
-	ldr	x8, [x22, :lo12:xt_simd_tab]
-	and	x0, x19, #0xffffffffffffff
+	strb	w8, [x24, :lo12:xt_simd_installed]
+.Lrt_BB26_13:
+	ldr	x8, [x21, :lo12:xt_simd_tab]
+	and	x0, x0, #0xffffffffffffff
 	mov	w2, #1                          // =0x1
-	add	x8, x8, x23, lsl #4
+	add	x8, x8, x22, lsl #4
 	ldp	x8, x9, [x8]
 	sub	x8, x9, x8
 	mov	w9, #16383                      // =0x3fff
 	add	x8, x8, x9
 	and	x1, x8, #0xffffffffffffc000
 	bl	mprotect
-	cbz	w0, .Lrt_BB26_14
-.Lrt_BB26_11:
-	mov	w19, wzr
-	ldr	w8, [x21, :lo12:_xt_threads_active]
-	cbz	w8, .Lrt_BB26_13
-.Lrt_BB26_12:
-	adrp	x0, xt_rt_mtx
-	add	x0, x0, :lo12:xt_rt_mtx
+	cbz	w0, .Lrt_BB26_17
+.Lrt_BB26_14:
+	mov	w0, wzr
+	ldr	w8, [x20, :lo12:_xt_threads_active]
+	cbz	w8, .Lrt_BB26_16
+.Lrt_BB26_15:
+	adrp	x8, xt_rt_mtx
+	add	x8, x8, :lo12:xt_rt_mtx
+	mov	w19, w0
+	mov	x0, x8
 	bl	pthread_mutex_unlock
-.Lrt_BB26_13:
 	mov	w0, w19
+.Lrt_BB26_16:
 	ldp	x20, x19, [sp, #208]            // 16-byte Folded Reload
 	ldp	x22, x21, [sp, #192]            // 16-byte Folded Reload
 	ldp	x24, x23, [sp, #176]            // 16-byte Folded Reload
 	ldp	x30, x25, [sp, #160]            // 16-byte Folded Reload
 	add	sp, sp, #224
 	ret
-.Lrt_BB26_14:
-	ldr	x8, [x24, :lo12:xt_simd_flag]
-	mov	w19, #1                         // =0x1
-	ldrb	w9, [x8, x23]
+.Lrt_BB26_17:
+	ldr	x8, [x23, :lo12:xt_simd_flag]
+	mov	w0, #1                          // =0x1
+	ldrb	w9, [x8, x22]
 	orr	w9, w9, #0x1
-	strb	w9, [x8, x23]
-	ldr	w8, [x21, :lo12:_xt_threads_active]
-	cbnz	w8, .Lrt_BB26_12
-	b	.Lrt_BB26_13
+	strb	w9, [x8, x22]
+	ldr	w8, [x20, :lo12:_xt_threads_active]
+	cbnz	w8, .Lrt_BB26_15
+	b	.Lrt_BB26_16
 .Lrt_func_end26:
 	.size	_xtc_simd_watch, .Lrt_func_end26-_xtc_simd_watch
                                         // -- End function
@@ -1169,28 +1185,37 @@ _xtc_simd_watch:                        // @_xtc_simd_watch
 _xtc_simd_park:                         // @_xtc_simd_park
 // %bb.0:
 	sub	sp, sp, #224
-	stp	x22, x21, [sp, #192]            // 16-byte Folded Spill
-	adrp	x21, _xt_threads_active
-	ldr	w8, [x21, :lo12:_xt_threads_active]
 	stp	x20, x19, [sp, #208]            // 16-byte Folded Spill
-	mov	x19, x0
+	adrp	x19, xt_plain_plugin
+	ldr	w8, [x19, :lo12:xt_plain_plugin]
 	str	x30, [sp, #160]                 // 8-byte Folded Spill
 	stp	x24, x23, [sp, #176]            // 16-byte Folded Spill
+	stp	x22, x21, [sp, #192]            // 16-byte Folded Spill
 	cbz	w8, .Lrt_BB27_2
 // %bb.1:
-	adrp	x0, xt_rt_mtx
-	add	x0, x0, :lo12:xt_rt_mtx
-	bl	pthread_mutex_lock
+	mov	w0, wzr
+	b	.Lrt_BB27_15
 .Lrt_BB27_2:
+	adrp	x20, _xt_threads_active
+	ldr	w8, [x20, :lo12:_xt_threads_active]
+	cbz	w8, .Lrt_BB27_4
+// %bb.3:
+	adrp	x8, xt_rt_mtx
+	add	x8, x8, :lo12:xt_rt_mtx
+	mov	x21, x0
+	mov	x0, x8
+	bl	pthread_mutex_lock
+	mov	x0, x21
+.Lrt_BB27_4:
 	adrp	x8, xt_simd_n
-	adrp	x22, xt_simd_tab
+	adrp	x21, xt_simd_tab
 	ldr	x9, [x8, :lo12:xt_simd_n]
 	mov	x8, xzr
-	cbz	x9, .Lrt_BB27_5
-// %bb.3:
-	ldr	x10, [x22, :lo12:xt_simd_tab]
-	and	x11, x19, #0xffffffffffffff
-.Lrt_BB27_4:                               // =>This Inner Loop Header: Depth=1
+	cbz	x9, .Lrt_BB27_7
+// %bb.5:
+	ldr	x10, [x21, :lo12:xt_simd_tab]
+	and	x11, x0, #0xffffffffffffff
+.Lrt_BB27_6:                               // =>This Inner Loop Header: Depth=1
 	add	x12, x9, x8
 	and	x13, x12, #0x1ffffffffffffffe
 	lsr	x12, x12, #1
@@ -1200,23 +1225,27 @@ _xtc_simd_park:                         // @_xtc_simd_park
 	csel	x9, x12, x9, hi
 	csinc	x8, x8, x12, hi
 	cmp	x8, x9
-	b.lo	.Lrt_BB27_4
-.Lrt_BB27_5:
-	cbz	x8, .Lrt_BB27_10
-// %bb.6:
-	sub	x23, x8, #1
-	ldr	x8, [x22, :lo12:xt_simd_tab]
-	lsl	x9, x23, #4
-	ldr	x8, [x8, x9]
-	cmp	x8, x19
-	b.ne	.Lrt_BB27_10
-// %bb.7:
-	adrp	x24, xt_simd_installed
-	ldrb	w8, [x24, :lo12:xt_simd_installed]
-	tbnz	w8, #0, .Lrt_BB27_9
+	b.lo	.Lrt_BB27_6
+.Lrt_BB27_7:
+	cbz	x8, .Lrt_BB27_13
 // %bb.8:
+	sub	x22, x8, #1
+	ldr	x8, [x21, :lo12:xt_simd_tab]
+	lsl	x9, x22, #4
+	ldr	x8, [x8, x9]
+	cmp	x8, x0
+	b.ne	.Lrt_BB27_13
+// %bb.9:
+	ldr	w8, [x19, :lo12:xt_plain_plugin]
+	cbnz	w8, .Lrt_BB27_12
+// %bb.10:
+	adrp	x23, xt_simd_installed
+	ldrb	w8, [x23, :lo12:xt_simd_installed]
+	tbnz	w8, #0, .Lrt_BB27_12
+// %bb.11:
 	adrp	x8, xt_simd_fault
 	add	x8, x8, :lo12:xt_simd_fault
+	mov	x24, x0
 	str	x8, [sp, #8]
 	mov	w8, #4                          // =0x4
 	movk	w8, #16384, lsl #16
@@ -1224,58 +1253,61 @@ _xtc_simd_park:                         // @_xtc_simd_park
 	add	x8, sp, #8
 	add	x0, x8, #8
 	bl	sigemptyset
-	adrp	x20, xt_simd_old
-	add	x20, x20, :lo12:xt_simd_old
+	adrp	x19, xt_simd_old
+	add	x19, x19, :lo12:xt_simd_old
 	add	x1, sp, #8
 	mov	w0, #11                         // =0xb
-	mov	x2, x20
+	mov	x2, x19
 	str	xzr, [sp, #152]
 	bl	sigaction
 	add	x1, sp, #8
-	add	x2, x20, #152
+	add	x2, x19, #152
 	mov	w0, #7                          // =0x7
 	bl	sigaction
+	mov	x0, x24
 	mov	w8, #1                          // =0x1
-	strb	w8, [x24, :lo12:xt_simd_installed]
-.Lrt_BB27_9:
-	ldr	x8, [x22, :lo12:xt_simd_tab]
-	and	x0, x19, #0xffffffffffffff
+	strb	w8, [x23, :lo12:xt_simd_installed]
+.Lrt_BB27_12:
+	ldr	x8, [x21, :lo12:xt_simd_tab]
+	and	x0, x0, #0xffffffffffffff
 	mov	w2, wzr
-	add	x8, x8, x23, lsl #4
+	add	x8, x8, x22, lsl #4
 	ldp	x8, x9, [x8]
 	sub	x8, x9, x8
 	mov	w9, #16383                      // =0x3fff
 	add	x8, x8, x9
 	and	x1, x8, #0xffffffffffffc000
 	bl	mprotect
-	cbz	w0, .Lrt_BB27_13
-.Lrt_BB27_10:
-	mov	w19, wzr
-	ldr	w8, [x21, :lo12:_xt_threads_active]
-	cbz	w8, .Lrt_BB27_12
-.Lrt_BB27_11:
-	adrp	x0, xt_rt_mtx
-	add	x0, x0, :lo12:xt_rt_mtx
+	cbz	w0, .Lrt_BB27_16
+.Lrt_BB27_13:
+	mov	w0, wzr
+	ldr	w8, [x20, :lo12:_xt_threads_active]
+	cbz	w8, .Lrt_BB27_15
+.Lrt_BB27_14:
+	adrp	x8, xt_rt_mtx
+	add	x8, x8, :lo12:xt_rt_mtx
+	mov	w19, w0
+	mov	x0, x8
 	bl	pthread_mutex_unlock
-.Lrt_BB27_12:
 	mov	w0, w19
+.Lrt_BB27_15:
 	ldp	x20, x19, [sp, #208]            // 16-byte Folded Reload
-	ldp	x22, x21, [sp, #192]            // 16-byte Folded Reload
 	ldr	x30, [sp, #160]                 // 8-byte Folded Reload
+	ldp	x22, x21, [sp, #192]            // 16-byte Folded Reload
 	ldp	x24, x23, [sp, #176]            // 16-byte Folded Reload
 	add	sp, sp, #224
 	ret
-.Lrt_BB27_13:
+.Lrt_BB27_16:
 	adrp	x8, xt_simd_flag
-	mov	w19, #1                         // =0x1
+	mov	w0, #1                          // =0x1
 	ldr	x8, [x8, :lo12:xt_simd_flag]
-	ldrb	w9, [x8, x23]
+	ldrb	w9, [x8, x22]
 	and	w9, w9, #0xfc
 	orr	w9, w9, #0x2
-	strb	w9, [x8, x23]
-	ldr	w8, [x21, :lo12:_xt_threads_active]
-	cbnz	w8, .Lrt_BB27_11
-	b	.Lrt_BB27_12
+	strb	w9, [x8, x22]
+	ldr	w8, [x20, :lo12:_xt_threads_active]
+	cbnz	w8, .Lrt_BB27_14
+	b	.Lrt_BB27_15
 .Lrt_func_end27:
 	.size	_xtc_simd_park, .Lrt_func_end27-_xtc_simd_park
                                         // -- End function
@@ -6459,6 +6491,17 @@ _xtc_check_live:                        // @_xtc_check_live
 .Lrt_func_end179:
 	.size	_xtc_check_live, .Lrt_func_end179-_xtc_check_live
                                         // -- End function
+	.globl	_xtc_set_plain_plugin           // -- Begin function _xtc_set_plain_plugin
+	.p2align	2
+	.type	_xtc_set_plain_plugin,@function
+_xtc_set_plain_plugin:                  // @_xtc_set_plain_plugin
+// %bb.0:
+	adrp	x8, xt_plain_plugin
+	str	w0, [x8, :lo12:xt_plain_plugin]
+	ret
+.Lrt_func_end180:
+	.size	_xtc_set_plain_plugin, .Lrt_func_end180-_xtc_set_plain_plugin
+                                        // -- End function
 	.p2align	2                               // -- Begin function xt_simd_fault
 	.type	xt_simd_fault,@function
 xt_simd_fault:                          // @xt_simd_fault
@@ -6470,21 +6513,21 @@ xt_simd_fault:                          // @xt_simd_fault
 	ldr	w8, [x21, :lo12:_xt_threads_active]
 	ldr	x20, [x1, #16]
 	mov	w19, w0
-	cbz	w8, .Lrt_BB180_2
+	cbz	w8, .Lrt_BB181_2
 // %bb.1:
 	adrp	x0, xt_rt_mtx
 	add	x0, x0, :lo12:xt_rt_mtx
 	bl	pthread_mutex_lock
-.Lrt_BB180_2:
+.Lrt_BB181_2:
 	adrp	x8, xt_simd_n
 	mov	x9, xzr
 	ldr	x10, [x8, :lo12:xt_simd_n]
 	adrp	x8, xt_simd_tab
-	cbz	x10, .Lrt_BB180_5
+	cbz	x10, .Lrt_BB181_5
 // %bb.3:
 	ldr	x11, [x8, :lo12:xt_simd_tab]
 	and	x12, x20, #0xffffffffffffff
-.Lrt_BB180_4:                              // =>This Inner Loop Header: Depth=1
+.Lrt_BB181_4:                              // =>This Inner Loop Header: Depth=1
 	add	x13, x10, x9
 	and	x14, x13, #0x1ffffffffffffffe
 	lsr	x13, x13, #1
@@ -6494,9 +6537,9 @@ xt_simd_fault:                          // @xt_simd_fault
 	csel	x10, x13, x10, hi
 	csinc	x9, x9, x13, hi
 	cmp	x9, x10
-	b.lo	.Lrt_BB180_4
-.Lrt_BB180_5:
-	cbz	x9, .Lrt_BB180_11
+	b.lo	.Lrt_BB181_4
+.Lrt_BB181_5:
+	cbz	x9, .Lrt_BB181_11
 // %bb.6:
 	ldr	x8, [x8, :lo12:xt_simd_tab]
 	sub	x9, x9, #1
@@ -6505,15 +6548,15 @@ xt_simd_fault:                          // @xt_simd_fault
 	ldr	x10, [x10, #8]
 	and	x12, x10, #0xffffffffffffff
 	cmp	x11, x12
-	b.hs	.Lrt_BB180_11
+	b.hs	.Lrt_BB181_11
 // %bb.7:
 	adrp	x11, xt_simd_flag
 	ldr	x12, [x11, :lo12:xt_simd_flag]
 	lsl	x11, x9, #1
 	ldrb	w13, [x12, x9]
-	tbnz	w13, #1, .Lrt_BB180_20
+	tbnz	w13, #1, .Lrt_BB181_20
 // %bb.8:
-	tbz	w13, #0, .Lrt_BB180_10
+	tbz	w13, #0, .Lrt_BB181_10
 // %bb.9:
 	and	w13, w13, #0xfc
 	strb	w13, [x12, x9]
@@ -6525,41 +6568,41 @@ xt_simd_fault:                          // @xt_simd_fault
 	add	x9, x9, x10
 	and	x1, x9, #0xffffffffffffc000
 	bl	mprotect
-.Lrt_BB180_10:
+.Lrt_BB181_10:
 	mov	x20, xzr
-	b	.Lrt_BB180_21
-.Lrt_BB180_11:
+	b	.Lrt_BB181_21
+.Lrt_BB181_11:
 	mov	x20, xzr
 	mov	w22, wzr
 	ldr	w8, [x21, :lo12:_xt_threads_active]
-	cbz	w8, .Lrt_BB180_13
-.Lrt_BB180_12:
+	cbz	w8, .Lrt_BB181_13
+.Lrt_BB181_12:
 	adrp	x0, xt_rt_mtx
 	add	x0, x0, :lo12:xt_rt_mtx
 	bl	pthread_mutex_unlock
-.Lrt_BB180_13:
-	cbz	x20, .Lrt_BB180_17
+.Lrt_BB181_13:
+	cbz	x20, .Lrt_BB181_17
 // %bb.14:
 	adrp	x8, xt_simd_hook_code
 	ldr	x8, [x8, :lo12:xt_simd_hook_code]
-	cbz	x8, .Lrt_BB180_16
+	cbz	x8, .Lrt_BB181_16
 // %bb.15:
 	adrp	x9, xt_simd_hook_recv
 	mov	x1, x20
 	mov	w2, wzr
 	ldr	x0, [x9, :lo12:xt_simd_hook_recv]
 	blr	x8
-	cbnz	w0, .Lrt_BB180_17
-.Lrt_BB180_16:
+	cbnz	w0, .Lrt_BB181_17
+.Lrt_BB181_16:
 	mov	w22, wzr
-.Lrt_BB180_17:
-	cbz	w22, .Lrt_BB180_19
+.Lrt_BB181_17:
+	cbz	w22, .Lrt_BB181_19
 // %bb.18:
 	ldp	x20, x19, [sp, #32]             // 16-byte Folded Reload
 	ldp	x22, x21, [sp, #16]             // 16-byte Folded Reload
 	ldr	x30, [sp], #48                  // 8-byte Folded Reload
 	ret
-.Lrt_BB180_19:
+.Lrt_BB181_19:
 	cmp	w19, #11
 	mov	w0, w19
 	mov	w9, #152                        // =0x98
@@ -6572,15 +6615,15 @@ xt_simd_fault:                          // @xt_simd_fault
 	mov	x2, xzr
 	ldr	x30, [sp], #48                  // 8-byte Folded Reload
 	b	sigaction
-.Lrt_BB180_20:
+.Lrt_BB181_20:
 	ldr	x20, [x8, x11, lsl #3]
-.Lrt_BB180_21:
+.Lrt_BB181_21:
 	mov	w22, #1                         // =0x1
 	ldr	w8, [x21, :lo12:_xt_threads_active]
-	cbnz	w8, .Lrt_BB180_12
-	b	.Lrt_BB180_13
-.Lrt_func_end180:
-	.size	xt_simd_fault, .Lrt_func_end180-xt_simd_fault
+	cbnz	w8, .Lrt_BB181_12
+	b	.Lrt_BB181_13
+.Lrt_func_end181:
+	.size	xt_simd_fault, .Lrt_func_end181-xt_simd_fault
                                         // -- End function
 	.p2align	2                               // -- Begin function xt_wtab_put
 	.type	xt_wtab_put,@function
@@ -6602,7 +6645,7 @@ xt_wtab_put:                            // @xt_wtab_put
 	adrp	x23, xt_wtab_n
 	add	x8, x8, #2
 	cmp	x8, x26
-	b.ls	.Lrt_BB181_10
+	b.ls	.Lrt_BB182_10
 // %bb.1:
 	ldr	x8, [x23, :lo12:xt_wtab_n]
 	lsl	x9, x26, #1
@@ -6611,40 +6654,40 @@ xt_wtab_put:                            // @xt_wtab_put
 	mov	w10, #64                        // =0x40
 	lsl	x8, x8, #1
 	csel	x9, x10, x9, eq
-.Lrt_BB181_2:                              // =>This Inner Loop Header: Depth=1
+.Lrt_BB182_2:                              // =>This Inner Loop Header: Depth=1
 	mov	x0, x9
 	lsl	x9, x9, #1
 	cmp	x8, x0
-	b.hs	.Lrt_BB181_2
+	b.hs	.Lrt_BB182_2
 // %bb.3:
 	mov	w1, #16                         // =0x10
 	str	x0, [x24, :lo12:xt_wtab_cap]
 	bl	calloc
 	str	x0, [x25, :lo12:xt_wtab]
-	cbz	x0, .Lrt_BB181_15
+	cbz	x0, .Lrt_BB182_15
 // %bb.4:
 	str	xzr, [x23, :lo12:xt_wtab_n]
 	str	xzr, [x22, :lo12:xt_wtab_used]
-	cbz	x26, .Lrt_BB181_9
+	cbz	x26, .Lrt_BB182_9
 // %bb.5:
 	add	x27, x21, #8
-	b	.Lrt_BB181_7
-.Lrt_BB181_6:                              //   in Loop: Header=BB181_7 Depth=1
+	b	.Lrt_BB182_7
+.Lrt_BB182_6:                              //   in Loop: Header=BB182_7 Depth=1
 	subs	x26, x26, #1
 	add	x27, x27, #16
-	b.eq	.Lrt_BB181_9
-.Lrt_BB181_7:                              // =>This Inner Loop Header: Depth=1
+	b.eq	.Lrt_BB182_9
+.Lrt_BB182_7:                              // =>This Inner Loop Header: Depth=1
 	ldur	x0, [x27, #-8]
 	cmp	x0, #2
-	b.lo	.Lrt_BB181_6
-// %bb.8:                               //   in Loop: Header=BB181_7 Depth=1
+	b.lo	.Lrt_BB182_6
+// %bb.8:                               //   in Loop: Header=BB182_7 Depth=1
 	ldr	x1, [x27]
 	bl	xt_wtab_put
-	b	.Lrt_BB181_6
-.Lrt_BB181_9:
+	b	.Lrt_BB182_6
+.Lrt_BB182_9:
 	mov	x0, x21
 	bl	free
-.Lrt_BB181_10:
+.Lrt_BB182_10:
 	lsr	x8, x20, #3
 	mov	w9, #54459                      // =0xd4bb
 	movk	w9, #60762, lsl #16
@@ -6654,20 +6697,20 @@ xt_wtab_put:                            // @xt_wtab_put
 	sub	x10, x9, #1
 	eor	x11, x8, x8, lsr #11
 	ldr	x8, [x25, :lo12:xt_wtab]
-.Lrt_BB181_11:                             // =>This Inner Loop Header: Depth=1
+.Lrt_BB182_11:                             // =>This Inner Loop Header: Depth=1
 	and	x9, x11, x10
 	lsl	x11, x9, #4
 	ldr	x12, [x8, x11]
 	add	x11, x9, #1
 	cmp	x12, #1
-	b.hi	.Lrt_BB181_11
+	b.hi	.Lrt_BB182_11
 // %bb.12:
-	cbnz	x12, .Lrt_BB181_14
+	cbnz	x12, .Lrt_BB182_14
 // %bb.13:
 	ldr	x10, [x22, :lo12:xt_wtab_used]
 	add	x10, x10, #1
 	str	x10, [x22, :lo12:xt_wtab_used]
-.Lrt_BB181_14:
+.Lrt_BB182_14:
 	add	x8, x8, x9, lsl #4
 	ldr	x9, [x23, :lo12:xt_wtab_n]
 	ldp	x22, x21, [sp, #48]             // 16-byte Folded Reload
@@ -6679,7 +6722,7 @@ xt_wtab_put:                            // @xt_wtab_put
 	ldp	x26, x25, [sp, #16]             // 16-byte Folded Reload
 	ldp	x30, x27, [sp], #80             // 16-byte Folded Reload
 	ret
-.Lrt_BB181_15:
+.Lrt_BB182_15:
 	adrp	x8, :got:stderr
 	adrp	x0, .Lrt_.str.22
 	add	x0, x0, :lo12:.Lrt_.str.22
@@ -6689,8 +6732,8 @@ xt_wtab_put:                            // @xt_wtab_put
 	ldr	x3, [x8]
 	bl	fwrite
 	bl	abort
-.Lrt_func_end181:
-	.size	xt_wtab_put, .Lrt_func_end181-xt_wtab_put
+.Lrt_func_end182:
+	.size	xt_wtab_put, .Lrt_func_end182-xt_wtab_put
                                         // -- End function
 	.type	.Lrt_.str,@object                  // @.str
 	.section	.rodata.str1.1,"aMS",@progbits,1
@@ -6720,6 +6763,9 @@ _xtc_simd_free_hook:
 	.type	xt_simd_hook_code,@object       // @xt_simd_hook_code
 	.local	xt_simd_hook_code
 	.comm	xt_simd_hook_code,8,8
+	.type	xt_plain_plugin,@object         // @xt_plain_plugin
+	.local	xt_plain_plugin
+	.comm	xt_plain_plugin,4,4
 	.type	xt_simd_flag,@object            // @xt_simd_flag
 	.local	xt_simd_flag
 	.comm	xt_simd_flag,8,8

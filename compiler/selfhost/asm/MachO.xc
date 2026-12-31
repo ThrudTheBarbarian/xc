@@ -640,6 +640,7 @@ class MachOSha256
     u32 _dataSegIdx;
     u32 _baseHi;
     bool _flatBind;
+    bool _twoLevel;       // a plugin image: imports bind by the library that exports them, never flat
     Array* _deps; // MachODep@ — the dylibs this image loads
     Array* _rpaths; // String@ — LC_RPATH entries after @loader_path (-rpath)
 
@@ -651,6 +652,7 @@ class MachOSha256
         _dataSegIdx = (u32)2;
         _baseHi = (u32)1;
         _flatBind = false;
+        _twoLevel = false;
         _deps = new Array();
         _platformId = (u32)1;
         _platformVer = (u32)11 << (u32)16;
@@ -2161,6 +2163,7 @@ class MachOSha256
         dylib(text, installName, exports, iface, symbols, data, dataSyms, fixups,
               modInitLength, objcSects, (u32)0);
         }
+    void setTwoLevel(bool b)    { _twoLevel = b; }
     // bssLength: as the executable's (bug 642).
     void dylib(SectionBytes* text, String* installName, Array* exports, Array* iface,
                Map* symbols, SectionBytes* data, Array* dataSyms, Array* fixups,
@@ -2172,7 +2175,7 @@ class MachOSha256
         _dataSegIdx = (u32)1; // no __PAGEZERO: __TEXT=0, __DATA=1
         gMachOTextExtra = (u32)0;
         _baseHi = (u32)0;     // based at 0; the loader slides it
-        _flatBind = true;
+        _flatBind = !_twoLevel;
 
         bool hasData = data.length() > (u32)0;
         bool hasBss = bssLength > (u32)0;

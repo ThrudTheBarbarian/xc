@@ -349,9 +349,28 @@ from a URL is refused at load until the plugin runner is built, and
 `openInProcess` refuses it. `openIsolated` (the runner) is not built yet and
 fails with `notInstalled`.
 
-**Limit until the plain build lands:** a `--bundle` protocol/1 image is still
-built the default way, so on a target with `libRuntime` it links the host's
-copy: it loads into a host built by the same xcc that links `libRuntime`.
+**A plain build.** A `--bundle` protocol/1 image is a plain build: its
+bundle has `Exec/<os>-<arch>/` only, with no `Shared/` build and no
+`libRuntime` it needs from the host. It carries its own runtime and standard
+library, exports only the four boundary entry points (`xcplugin1_open`,
+`xcplugin1_call`, `xcplugin1_close`, `xcplugin1_free`), and imports only
+system libraries; linking an xc library (`--bundle-lib` or otherwise) is
+refused. Whether or not `--bundle-plain` is given, it is laid out this way.
+Each plain plugin therefore
+carries its own copy of the runtime and standard library: its image is larger
+than a shared-state build (measured on x86-64 Linux: about 2.8 MB for a small
+protocol, about 4.8 MB with `par` and `SharedBuffer` in use) and its memory
+cost is its own, not shared with the host.
+
+A plain plugin's runtime stays out of process-wide state it does not need. It
+leaves the process's signal handlers as the host set them (the flag set at
+`open` turns the runtime's SIMD fault-handler installation off), its par
+runtime is lazy (no warm-up thread, no GPU device opened until a block asks
+for one), and its learned par choices and remote par pins are kept in memory
+for the process only, never read from or written to the host's settings. When its last session closes, the image stops and joins its
+par lanes and lets its session queue and IPC timer threads return, so closing
+a plain plugin leaves no thread of its own behind; opening it again starts
+fresh lanes.
 
 ## The loaded plugin
 

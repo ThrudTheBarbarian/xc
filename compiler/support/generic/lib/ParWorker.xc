@@ -351,6 +351,17 @@ u32 gParLanesBusy;
 Mutex* gParLanesLock;   // held by whoever runs on the lanes; a loser spawns
 i32 gParLanesFirstCpu;  // the calling thread's CPU during a run when the lanes are pinned (home), else -1
 
+#if XTC_PLUGIN_PLAIN
+void _xtc_plugin_on_close(callback cb void(void));
+class ParCloseHook : Object
+    {
+    void stop(void)
+        {
+        ParCpuLanes.stop();
+        }
+    }
+#endif
+
 class ParCpuLanes
     {
     // Whether a block's items all cost about the same: its kernel header
@@ -426,10 +437,53 @@ class ParCpuLanes
             gParLanesLock = new Mutex();
         return gParLanesLock;
         }
+#if XTC_PLUGIN_PLAIN
+    static bool _closeHooked;
+    static ParCloseHook* _closer;
+    // A plain plugin: the host closes it with xcplugin1_close; the lanes stop
+    // then (IPCPluginSide runs this hook once the last session has drained).
+    static void hookClose(void)
+        {
+        if (_closeHooked)
+            return;
+        _closeHooked = true;
+        ParCloseHook* h = new ParCloseHook();
+        _closer = h;
+        callback cb void(void) = &h.stop;
+        _xtc_plugin_on_close(cb);
+        }
+    // Stop every lane and join it; the next run makes new lanes.
+    static void stop(void)
+        {
+        if (gParLanes == (Array*)0)
+            return;
+        ParCpuLanes.lock().lock();
+        Array* ls = gParLanes;
+        gParLanes = (Array*)0;
+        gParLanesFirstCpu = (i32)-1;
+        for (u32 j = 0; j < ls.count(); j++)
+            {
+            ParCpuLane* lane = (ParCpuLane*)ls.get(j);
+            lane._quit = true;
+            lane._go.post();
+            }
+        ParCpuLanes.lock().unlock();
+        for (u32 j = 0; j < ls.count(); j++)
+            {
+            ParCpuLane* lane = (ParCpuLane*)ls.get(j);
+            lane._thread.join();
+            }
+        gParLanesBusy = (u32)0;
+        }
+#endif
+
     static Array* lanes(void)
         {
         if (gParLanes == (Array*)0)
             {
+#if XTC_PLUGIN_PLAIN
+            ParCpuLanes.hookClose();
+#endif
             gParLanes = new Array();
             i32 n = Par.threads();
             Array* cpus = ParCpuLanes.pinCpus(n);

@@ -1469,6 +1469,12 @@ class ParDevice
 
     static Settings* openStore(void)
         {
+#if XTC_PLUGIN_PLAIN
+        // A plain plugin (plugin-abi.md §3) keeps its learned choices for
+        // this process only: the host's settings are the host's, not a
+        // plugin's to read, purge or write.
+        return Settings.memory();
+#else
         String* name = String.withCString("xc-program");
         Array* av = Process.arguments();
         if (av != (Array*)0 && av.count() > (u32)0)
@@ -1480,6 +1486,7 @@ class ParDevice
                 name = a0;
             }
         return Settings.standard(name);
+#endif
         }
 
     // XC_PAR as this run sees it: `cpu` once --par-devices=cpu has taken the
