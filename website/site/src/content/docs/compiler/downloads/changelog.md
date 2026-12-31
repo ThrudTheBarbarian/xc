@@ -149,6 +149,12 @@ Everything since 1.1.
   symbols with no size and in the wrong section, so the linker copied a
   class's start-up flag into memory that `-z relro` then made read-only.
 
+- **A loop with a `break` or `continue` inside a nest no longer loses it
+  when `--par-style=auto` lifts the outer loop** (#2151). The inner loop was
+  made a second grid level, so a loop of 8 over a loop of 16 ran as 128 work
+  items and a `break` ended a thread's whole run of them: a count of 1
+  instead of 4 on one thread. Such a level now stays a loop.
+
 - **Products of a few rows by the weights of a mapped tensor file no longer
   stall on the GPU, and `par` auto no longer keeps a GPU choice that turns
   out slower.** On macOS the GPU keeps a buffer over each block of memory it

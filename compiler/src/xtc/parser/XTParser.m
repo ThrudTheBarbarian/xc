@@ -4730,6 +4730,13 @@ static BOOL parAutoAnyAssignOp(XTTokenType t)
         ibs = k + 1;
     for (NSUInteger i = ibs; i < ibe; i++)
         {
+        // A `break` or `continue` in the level's body leaves or skips one turn
+        // of a loop, which a grid level has none of: it would end the whole
+        // work item, or the chunk's run of them (#2151). Any one keeps the
+        // level a loop, even one a deeper loop or a switch owns.
+        XTTokenType t = [self parTokType:i];
+        if (t == XTTokenBreak || t == XTTokenContinue)
+            return level - 1;
         if (![self parAutoIsVarTok:i] || ![self parAutoWritesAt:i])
             continue;
         if ([names containsObject:[self parTokValue:i]])

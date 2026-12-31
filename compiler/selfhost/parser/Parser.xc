@@ -10775,6 +10775,11 @@ class Parser
         u32 ibe = e;
         if (parTokType(k) == tokLBrace) ibs = k + 1;
         for (u32 i = ibs; i < ibe; i++) {
+            // A `break` or `continue` in the level's body leaves or skips one
+            // turn of a loop, which a grid level has none of (#2151). Any one
+            // keeps the level a loop. As the reference.
+            u32 bt = parTokType(i);
+            if (bt == tokBreak || bt == tokContinue) return level - 1;
             if (!parAutoIsVarTok(i) || !parAutoWritesAt(i)) continue;
             String* nm = parTokValue(i);
             for (u32 q = 0; q < names.count(); q++)
