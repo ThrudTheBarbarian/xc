@@ -93,6 +93,23 @@
             }
         return s;
         }
+    // A float constant in t's PTX literal form: 0fXXXXXXXX (f32, the double
+    // rounded to float) or 0dXXXXXXXXXXXXXXXX (f64). As the reference.
+    final String* ptxFloatLit(String* t, double d)
+        {
+        if (t != (String*)0 && IRType.is(t, tyF64))
+            {
+            u64 raw = *(u64*)(pointer)&d;
+            String* s = self.ptxS("0d");
+            s.append(ptxHex(raw, (i32)16));
+            return s;
+            }
+        float fv = (float)d;
+        u32 bits = *(u32*)(pointer)&fv;
+        String* s = self.ptxS("0f");
+        s.append(ptxHex((u64)bits, (i32)8));
+        return s;
+        }
     // A constant of type t in its register form: a narrow one extended by
     // its own signedness.
     final i64 ptxNarrowValue(String* t, i64 v)
@@ -120,6 +137,11 @@
             return ptxReg(op.val());
         if (op.kind() == (u8)OPK_IMMI)
             {
+            // An integer immediate where a float register's type is wanted
+            // (the zero starting value of a float local) is a float constant:
+            // ptxas refuses mov.f32 %r, 0.
+            if (t != (String*)0 && (IRType.is(t, tyF32) || IRType.is(t, tyF64)))
+                return ptxFloatLit(t, (double)op.imm());
             return String.withI64(ptxNarrowValue(t, op.imm()));
             }
         if (op.kind() == (u8)OPK_IMMF)
@@ -132,18 +154,8 @@
                 u64 d = c >= (u8)'a' ? (u64)(c - (u8)'a' + (u8)10) : c >= (u8)'A' ? (u64)(c - (u8)'A' + (u8)10) : (u64)(c - (u8)'0');
                 raw = (raw << (u64)4) | d;
                 }
-            if (IRType.is(t, tyF64))
-                {
-                String* s = self.ptxS("0d");
-                s.append(ptxHex(raw, (i32)16));
-                return s;
-                }
             double dv = *(double*)(pointer)&raw;
-            float fv = (float)dv;
-            u32 bits = *(u32*)(pointer)&fv;
-            String* s = self.ptxS("0f");
-            s.append(ptxHex((u64)bits, (i32)8));
-            return s;
+            return ptxFloatLit(t, dv);
             }
         return (String*)0;
         }

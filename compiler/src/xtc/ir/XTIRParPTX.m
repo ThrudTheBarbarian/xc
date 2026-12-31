@@ -73,6 +73,22 @@ static NSString* ptxArith(XTIRType* t)
         }
     }
 
+// A float constant in t's PTX literal form: 0fXXXXXXXX (f32, the double
+// rounded to float) or 0dXXXXXXXXXXXXXXXX (f64). As the port.
+static NSString* ptxFloatLit(XTIRType* t, double d)
+    {
+    if (t && t.kind == XTIRTypeKindF64)
+        {
+        uint64_t raw;
+        memcpy(&raw, &d, sizeof raw);
+        return [NSString stringWithFormat:@"0d%016llX", (unsigned long long)raw];
+        }
+    float f = (float)d;
+    uint32_t bits;
+    memcpy(&bits, &f, sizeof bits);
+    return [NSString stringWithFormat:@"0f%08X", bits];
+    }
+
 // A load or store's width suffix for a memory value of type t.
 // One step of a device-side reduction (bug 645): d = a <op> b in t's PTX
 // spelling, or nil for an operator t cannot take (a bitwise one on a float).
@@ -522,19 +538,19 @@ static NSString* ptxNarrowFix(XTIRType* t, NSString* r)
         return [self ptxReg:op.valueId];
     if (op.kind == XTIROperandKindImmI)
         {
+        // An integer immediate where a float register's type is wanted (the
+        // zero starting value of a float local) is a float constant: ptxas
+        // refuses mov.f32 %r, 0.
+        if (t && (t.kind == XTIRTypeKindF32 || t.kind == XTIRTypeKindF64))
+            return ptxFloatLit(t, (double)op.intValue);
         return [NSString stringWithFormat:@"%lld", ptxNarrowValue(t, (long long)op.intValue)];
         }
     if (op.kind == XTIROperandKindImmF)
         {
         uint64_t raw = op.floatRawBytes;
-        if (t.kind == XTIRTypeKindF64)
-            return [NSString stringWithFormat:@"0d%016llX", (unsigned long long)raw];
         double d;
         memcpy(&d, &raw, sizeof d);
-        float f = (float)d;
-        uint32_t bits;
-        memcpy(&bits, &f, sizeof bits);
-        return [NSString stringWithFormat:@"0f%08X", bits];
+        return ptxFloatLit(t, d);
         }
     return nil;
     }
