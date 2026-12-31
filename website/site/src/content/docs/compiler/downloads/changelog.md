@@ -208,6 +208,13 @@ Everything since 1.1.
   (`getter-in-target`, on by default; `-Wno-getter-in-target` silences it), and
   the [properties documentation](/compiler/language/classes/#properties)
   states that getters and setters apply only to the last step of an access.
+- **`Files.readData` keeps no copy of what it reads** (#2154). It read into
+  a buffer of its own and copied that into the `Data` it returned, and never
+  freed the buffer: a copy of every file read stayed in memory, a key read
+  into a `secret:` variable too, and each time the buffer grew the old one
+  was freed unwiped. It now reads straight into the `Data`, wipes a buffer it
+  outgrows, and wipes and frees what it read when a read fails.
+
 - **`UdpSocket`: UDP datagrams** (#2108). A UDP socket of the same shape as
   `Socket`: `bind`, `bindLoopback`, `bindV6`, `bindV6Loopback` (IPv4 or
   IPv6-only), `send`/`sendTo` and `receive`/`receiveWithin` with the peer's

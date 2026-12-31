@@ -118,12 +118,17 @@ class Files
         if (h < (i32)0)
             return (Data*)0;
 
-        u8* buf = new u8[(u32)size + (u32)1];
-        i32 got = (size > (i32)0) ? _xt_file_read(h, buf, (u32)size) : (i32)0;
+        // Straight into the Data returned, its buffer the only copy (#2154).
+        Data* d = Data.withLength((u32)size + (u32)1);
+        i32 got = (size > (i32)0) ? _xt_file_read(h, d.bytes(), (u32)size) : (i32)0;
         _xt_file_close(h);
         if (got < (i32)0)
+            {
+            Memory.wipe((pointer)d.bytes(), (u64)size);
             return (Data*)0;
-        return Data.withBytes(buf, (u32)got);
+            }
+        d.setLength((u32)got);
+        return d;
         }
 
     // ── Whole-file writes ────────────────────────────────────────

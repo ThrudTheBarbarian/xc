@@ -169,26 +169,36 @@ class Files
         // content, and this returned null or empty for them (/proc/cpuinfo, for
         // -mnative). The size is only the first guess; a regular file is still
         // one read. Only a file that cannot be OPENED is unreadable.
+        //
+        // The bytes are read straight into the Data returned, so its buffer is
+        // the only copy: stored into a `secret:` variable it is wiped when
+        // freed, and no other copy is left in freed memory (#2154). A buffer
+        // outgrown is wiped before it goes; on a read error the bytes read so
+        // far are wiped and the Data freed.
         i32 size = _xt_file_size(path.cString());
         u32 cap = size > (i32)0 ? (u32)size + (u32)1 : (u32)4096;
-        u8* buf = new u8[cap];
+        Data* d = Data.withLength(cap);
         u32 len = (u32)0;
         while (true)
             {
             if (len == cap)
                 {
                 u32 ncap = cap * (u32)2;
-                u8* nbuf = new u8[ncap];
+                Data* nd = Data.withLength(ncap);
+                u8* from = d.bytes();
+                u8* to = nd.bytes();
                 for (u32 i = (u32)0; i < len; i = i + (u32)1)
-                    nbuf[i] = buf[i];
-                delete buf;
-                buf = nbuf;
+                    to[i] = from[i];
+                Memory.wipe((pointer)from, (u64)len);
+                d = nd;
                 cap = ncap;
                 }
-            i32 got = _xt_file_read(h, &buf[len], cap - len);
+            u8* at = d.bytes();
+            i32 got = _xt_file_read(h, &at[len], cap - len);
             if (got < (i32)0)
                 {
                 _xt_file_close(h);
+                Memory.wipe((pointer)d.bytes(), (u64)len);
                 return (Data*)0;
                 }
             if (got == (i32)0)
@@ -196,7 +206,8 @@ class Files
             len = len + (u32)got;
             }
         _xt_file_close(h);
-        return Data.withBytes(buf, len);
+        d.setLength(len);   // truncates: the bytes stay as read
+        return d;
         }
 
     // ── Whole-file writes ────────────────────────────────────────
