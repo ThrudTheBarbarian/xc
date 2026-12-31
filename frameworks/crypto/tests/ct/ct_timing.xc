@@ -29,6 +29,7 @@
 #import "AesGcm.xc"
 #import "X25519.xc"
 #import "P256.xc"
+#import "MlKem.xc"
 #import "Memory.xc"
 
 u32 gFails;
@@ -420,6 +421,82 @@ void ecdsa(u32 n)
     delete cls;
     }
 
+// ML-KEM-768 encapsulation under one fixed public key: the fixed class is
+// an all-zero message m, the other random m (both drawn the same way). The
+// key generation is not timed here: its matrix sampling reads rho, which is
+// part of the public key and may branch on it.
+void mlkemEncaps(u32 n)
+    {
+    i64* t = new i64[n];
+    u8* cls = new u8[n];
+    classes(cls, n);
+    u8 d[32];
+    u8 z[32];
+    Memory.wipe((pointer)&d[0], 32);
+    Memory.wipe((pointer)&z[0], 32);
+    u8 ek[1184];
+    u8 h[32];
+    u8 dk[2400];
+    MlKem768._keyGen(&ek[0], &h[0], &dk[0], &d[0], &z[0]);
+    u8 m[32];
+    u8 c[1088];
+    u8 key[32];
+    for (u32 i = 0; i < n; i++)
+        {
+        draw(&m[0], 32, cls[i]);
+        i64 a = MonotonicClock.monotonicNanos();
+        for (u32 r = 0; r < 4; r++)
+            MlKem768._encaps(&c[0], &key[0], &ek[0], &m[0]);
+        t[i] = MonotonicClock.monotonicNanos() - a;
+        }
+    report("ML-KEM-768 encaps (m)", welch(t, cls, n));
+    delete t;
+    delete cls;
+    }
+
+// ML-KEM-768 decapsulation under one fixed key: the fixed class is a
+// ciphertext that decapsulates normally, the other the same ciphertext with
+// one bit changed, which takes the implicit-rejection selection. Both are
+// copied into the working buffer the same way.
+void mlkemDecaps(u32 n)
+    {
+    i64* t = new i64[n];
+    u8* cls = new u8[n];
+    classes(cls, n);
+    u8 d[32];
+    u8 z[32];
+    Memory.wipe((pointer)&d[0], 32);
+    Memory.wipe((pointer)&z[0], 32);
+    u8 ek[1184];
+    u8 h[32];
+    u8 dk[2400];
+    MlKem768._keyGen(&ek[0], &h[0], &dk[0], &d[0], &z[0]);
+    u8 m[32];
+    Memory.wipe((pointer)&m[0], 32);
+    u8 good[1088];
+    u8 key[32];
+    MlKem768._encaps(&good[0], &key[0], &ek[0], &m[0]);
+    u8 bad[1088];
+    for (u32 k = 0; k < 1088; k++)
+        bad[k] = good[k];
+    bad[100] = bad[100] ^ (u8)1;
+    u8 ct[1088];
+    u8 out[32];
+    for (u32 i = 0; i < n; i++)
+        {
+        u8* from = cls[i] == 0 ? &good[0] : &bad[0];
+        for (u32 k = 0; k < 1088; k++)
+            ct[k] = from[k];
+        i64 a = MonotonicClock.monotonicNanos();
+        for (u32 r = 0; r < 4; r++)
+            MlKem768._decaps(&out[0], &dk[0], &ek[0], &h[0], &ct[0]);
+        t[i] = MonotonicClock.monotonicNanos() - a;
+        }
+    report("ML-KEM-768 decaps (ct)", welch(t, cls, n));
+    delete t;
+    delete cls;
+    }
+
 i32 main(i32 argc, u8** argv)
     {
     u32 n = 20000;
@@ -447,6 +524,8 @@ i32 main(i32 argc, u8** argv)
     x25519(n / 10);
     p256(n / 10);
     ecdsa(n / 10);
+    mlkemEncaps(n / 10);
+    mlkemDecaps(n / 10);
     if (gFails > 0)
         {
         Stdio.printf("FAIL ct_timing (%u)\n", gFails);
