@@ -6,4 +6,12 @@ exp f64 71706cfceef23720
 ln f64 38231f91b91507b4
 tanh f64 8b06ff4b35c2d84a
 pow f64 81a7aded58ff4929
+sin f32 729b8a255f3047d7
+cos f32 89987380d020293b
+atan f32 1aa1b7512ef00e46
+atan2 f32 27ec475ae48372f5
+sin f64 b9902733c3fa1141
+cos f64 990dcba1a1113ef9
+atan f64 6ae3fd05e3409b9c
+atan2 f64 daa5c3b7b7cf3f91
 speed loop: 0 differ

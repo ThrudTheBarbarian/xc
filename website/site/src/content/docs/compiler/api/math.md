@@ -402,37 +402,45 @@ A zero result keeps its sign wherever C's does, so `asin(-0)`, `sinh(-0)` and
 ### Where the results come from
 
 `Math.exp`, `Math.ln`, `Math.pow` (every overload, the integer-exponent ones
-included) and `Math.tanh` are **deterministic**: one routine written in xc
-(`MathDet.xc`), in both `float` and `double`, gives the same bits on every
-target that runs it, and the same bits under `:goal(accuracy)` and
-`:goal(speed)` on a CPU, since a call has no goal of its own.
+included), `Math.tanh`, `Math.sin`, `Math.cos`, `Math.atan` and `Math.atan2`
+are **deterministic**: one routine written in xc (`MathDet.xc`), in both
+`float` and `double`, gives the same bits on every target that runs it, and
+the same bits under `:goal(accuracy)` and `:goal(speed)` on a CPU, since a
+call has no goal of its own.
 
 - **CPU targets**: arm64 (macOS, iOS, Linux, Android), x86-64 (Linux, linked
   against glibc or freestanding), win64, wasm32 and arm9 give the same
   result. The algorithms are those of FreeBSD's maths library (from Sun's
   fdlibm), ported to xc, with polynomials of their own for `tanh` below 1.
-  They use no tables and no fused multiply-add: only IEEE add, subtract,
-  multiply, divide, compare, conversions between float and integer, and
-  integer bit operations. The `float` routines use only `float` and 32-bit
-  integers, and none of their operations has a subnormal operand or result:
-  subnormal inputs are normalised and subnormal results rounded from the bits,
-  so a device that flushes subnormals in its arithmetic still gives the same
-  bits. `pow(x, 0.5)` is not computed as `sqrt(x)`, so the two can differ in
-  the last bit.
-- **GPUs**: in a `par` block with `:goal(accuracy)` the four functions are
-  printed as helpers in the GPU's own language instead of the device's
-  transcendental instruction, so `float` gives the CPU's bits on Metal,
-  CUDA, Vulkan and WebGPU. `double` does on CUDA; Metal, WebGPU and a Vulkan
-  device without `double` run the block on the CPU, which runs the same
-  routine. Where a GPU cannot print a routine at all, the block falls back to
-  the CPU for the same reason. Under `:goal(speed)` the GPU keeps its fast
-  approximations, as before.
+  They use no fused multiply-add: only IEEE add, subtract, multiply, divide,
+  compare, conversions between float and integer, and integer bit
+  operations, plus read-only integer tables of under 1 KB for `sin` and
+  `cos`. Those two reduce the angle exactly: a few Cody-Waite steps for
+  moderate angles, and an integer Payne-Hanek reduction (96 bits for `float`,
+  the double routine's table of 2/π words) for large ones, so the result is
+  within 1 ulp for any angle, however large. `atan` and `atan2` carry the
+  rounding error of the polynomial and of the quotient `y / x` into the final
+  sum, which is rounded once. The `float` routines use only `float` and
+  32-bit integers, and none of their operations has a subnormal operand or
+  result: subnormal inputs are normalised and subnormal results rounded from
+  the bits, so a device that flushes subnormals in its arithmetic still gives
+  the same bits. `pow(x, 0.5)` is not computed as `sqrt(x)`, so the two can
+  differ in the last bit.
+- **GPUs**: in a `par` block with `:goal(accuracy)` `exp`, `ln`, `pow` and
+  `tanh` are printed as helpers in the GPU's own language instead of the
+  device's transcendental instruction, so `float` gives the CPU's bits on
+  Metal, CUDA, Vulkan and WebGPU. `double` does on CUDA; Metal, WebGPU and a
+  Vulkan device without `double` run the block on the CPU, which runs the
+  same routine. Where a GPU cannot print a routine at all, the block falls
+  back to the CPU for the same reason. Under `:goal(speed)` the GPU keeps its
+  fast approximations, as before.
 - **Bounds**: measured against a high-precision reference (`float` against
   `double`, `double` against `__float128`) — exhaustively over all 2^32
-  `float` inputs for `exp`, `ln` and `tanh`, and over samples of 20 to 100
-  million inputs plus sweeps around the boundaries (results near 0 and 1,
-  overflow and underflow, inputs near 1, subnormal edges) for `pow` and the
-  four `double` functions — the worst error is:
+  `float` inputs for `exp`, `ln`, `tanh`, `sin`, `cos` and `atan`, and over
+  samples of 20 to 100 million inputs plus sweeps around the boundaries
+  (results near 0 and 1, overflow and underflow, inputs near 1, subnormal
+  edges, multiples of π/2 and the atan/atan2 cutoffs) for `pow`, `atan2` and
+  the eight `double` functions — the worst error is:
 
   | Function | `f32` worst | `f64` worst |
   |---|---|---|
@@ -440,27 +448,32 @@ target that runs it, and the same bits under `:goal(accuracy)` and
   | `ln` | 0.888 ulp | 0.890 ulp |
   | `tanh` | 0.947 ulp | 0.941 ulp |
   | `pow` | 0.868 ulp | 0.849 ulp |
+  | `sin` | 0.826 ulp | 0.789 ulp |
+  | `cos` | 0.846 ulp | 0.779 ulp |
+  | `atan` | 0.853 ulp | 0.853 ulp |
+  | `atan2` | 0.750 ulp | 0.700 ulp |
 
   (Each worst case is rounded up to 0.001 ulp.)
 
-  The target bounds are 1 ulp for `exp`, `ln` and `tanh` and 2 ulp for
-  `pow`, in both precisions. A NaN input gives the canonical quiet NaN
+  The target bounds are 1 ulp for all of these except `pow`, which is 2 ulp,
+  in both precisions. A NaN input gives the canonical quiet NaN
   (`0x7fc00000` for `float`, `0x7ff8000000000000` for `double`) on every
   device, rather than the device's own payload. The edge values are those in
   the table above, and `exp`/`pow` overflow to ±∞ and underflow to ±0 or a
-  subnormal with the sign Annex F gives.
-- **Atari ST** and **xt6502**: these four functions keep the target's
+  subnormal with the sign Annex F gives. With `FPCR.FZ` set on arm64 (floats
+  below the normal range flushed to zero in arithmetic), the `float` routines
+  return the same bits.
+- **Atari ST** and **xt6502**: these eight functions keep the target's
   size-first versions and are outside the guarantee.
 - **The other functions**:
   - **arm64** (macOS, Linux, Android) and **arm9**: the platform's C maths
     library, correctly rounded or within 1 ulp of it for these functions.
   - **x86-64** (Linux, `-static` or not) and **win64**: xcc's own maths
     library, linked into the program. The worst errors measured against the
-    true value are under 1 ulp for `sin`, `cos`, `tan`, `atan`, `asin`,
-    `acos`, `log2`, `log10`, `hypot` and `cbrt`; 1.25 for `atan2` and 1.55
-    for `sinh` and `cosh`. `sin`, `cos` and `tan` reduce the angle with as
-    many bits of π as it needs, so they stay within 1 ulp for any angle,
-    however large.
+    true value are under 1 ulp for `tan`, `asin`, `acos`, `log2`, `log10`,
+    `hypot` and `cbrt`; 1.55 for `sinh` and `cosh`. `tan` reduces the angle
+    with as many bits of π as it needs, so it stays within 1 ulp for any
+    angle, however large.
   - **wasm32**: the JavaScript engine's `Math`.
   - **Atari ST** and **xt6502**: built in xc on that target's own `sqrt` and
     `atan`, so as accurate as those are.

@@ -1,10 +1,11 @@
 #!/bin/bash
-# run.sh — measures the deterministic Math routines (MathDet.xc, #2107)
-# against a high-precision reference and prints the worst error of each.
-# The float measurement is exhaustive over all 2^32 inputs for exp, ln and
-# tanh (calls lasting a few seconds with -fopenmp on a 32-thread host); pow
-# and the double functions use a large random sample plus the ranges around
-# 1, overflow and underflow. Long double is the reference for float; for
+# run.sh — measures the deterministic Math routines (MathDet.xc, #2107,
+# #2145) against a high-precision reference and prints the worst error of
+# each. The float measurement is exhaustive over all 2^32 inputs for exp, ln,
+# tanh, sin, cos and atan (calls lasting a few seconds with -fopenmp on a
+# 32-thread host); pow, atan2 and the double functions use a large random
+# sample plus the ranges around 1, overflow and underflow, multiples of pi/2
+# and the atan/atan2 cutoffs. Long double is the reference for float; for
 # double it is __float128 (quadmath, x86-64 Linux with gcc) or x86-64's
 # 80-bit long double. Other hosts (arm64 macOS, where long double is double)
 # skip the double part.

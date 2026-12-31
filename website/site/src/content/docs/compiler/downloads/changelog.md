@@ -335,6 +335,23 @@ Everything since 1.1.
   Under `:goal(speed)` the GPU keeps its fast approximations. The routines
   are FreeBSD's (from Sun's fdlibm), ported to xc: no tables, no fused
   multiply-add. See [Math](/compiler/api/math/#where-the-results-come-from).
+- **`Math.sin`, `Math.cos`, `Math.atan` and `Math.atan2` give the same bits
+  on every target** (#2145). The four functions, `float` and `double`, now
+  run deterministic routines written in xc instead of the platform's maths
+  library, as `exp`, `ln`, `pow` and `tanh` already did (#2107). The worst
+  measured errors are 0.826 ulp (`float`) and 0.789 ulp (`double`) for `sin`,
+  0.846 and 0.779 for `cos`, 0.853 and 0.853 for `atan`, and 0.750 and 0.700
+  for `atan2`; all are within 1 ulp, and a NaN result is the canonical quiet
+  NaN. `sin` and `cos` reduce the angle exactly, with a 96-bit integer
+  Payne-Hanek for large `float` arguments and the `double` routine's table of
+  2/π words, so they stay within 1 ulp for any angle; `atan` and `atan2`
+  carry the quotient's rounding error into the final sum, rounded once. Every
+  CPU target agrees bit for bit: arm64 (macOS, iOS, Linux, Android), x86-64
+  (Linux, static or dynamic), win64, wasm32 and arm9; xt6502 and Atari ST
+  keep their size-first versions. No fused multiply-add, and the `float`
+  routines return the same bits with subnormals flushed to zero in
+  arithmetic. They are FreeBSD's fdlibm routines ported to xc; see
+  [Math](/compiler/api/math/#where-the-results-come-from).
 - **Plugins by protocol version (`protocol/1`), with `:ipc` protocols**
   (#1860). A bundle built from `:ipc` protocols exports the boundary entry
   points and records each protocol it provides and requires (version, methods

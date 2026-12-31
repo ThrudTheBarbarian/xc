@@ -185,3 +185,199 @@ dpow -2^3-i32 c020000000000000
 dpow 2^10-u32 4090000000000000
 dpow 1e308*10 7ff0000000000000
 dpow 1e-308*10 0000000000000000
+sin 0 00000000
+sin -0 80000000
+sin inf 7fc00000
+sin -inf 7fc00000
+sin nan 7fc00000
+sin snan 7fc00000
+sin sub 00000001
+sin -sub 80000001
+sin max bf0599b3
+sin pi/4- 3f3504f1
+sin pi/4+ 3f3504f2
+sin pi/2 3f800000
+sin pi/2+ 3f800000
+sin -pi/2 bf800000
+sin pi b3bbbd2e
+sin medium b8fae227
+sin -medium 38fae227
+sin threshold- bab5443f
+sin threshold+ bab3443f
+sin huge 3f39843f
+sin -huge bf39843f
+cos 0 3f800000
+cos -0 3f800000
+cos inf 7fc00000
+cos -inf 7fc00000
+cos nan 7fc00000
+cos snan 7fc00000
+cos sub 3f800000
+cos max 3f5a5f96
+cos pi/4- 3f3504f5
+cos pi/4+ 3f3504f4
+cos pi/2 b33bbd2e
+cos pi/2+ b52bbbd3
+cos -pi/2 b33bbd2e
+cos pi bf800000
+cos medium 38b17de1
+cos threshold- 3f7ffff0
+cos threshold+ 3f7ffff0
+cos huge 3f3759a5
+atan 0 00000000
+atan -0 80000000
+atan inf 3fc90fdb
+atan -inf bfc90fdb
+atan nan 7fc00000
+atan snan 7fc00000
+atan sub 00000001
+atan -sub 80000001
+atan max 3fc90fdb
+atan 1 3f490fdb
+atan -1 bf490fdb
+atan 0.4375- 3ed32775
+atan 0.4375 3ed32776
+atan 1.1875 3f5ef387
+atan 2.4375 3f973ab9
+atan 2^-29- 30ffffff
+atan 2^-29 31000000
+atan 2^34- 3fc90fdb
+atan 2^34 3fc90fdb
+atan -2^34 bfc90fdb
+atan2 0 0 00000000
+atan2 -0 0 80000000
+atan2 0 -0 40490fda
+atan2 -0 -0 c0490fda
+atan2 0 1 00000000
+atan2 -0 1 80000000
+atan2 0 -1 40490fda
+atan2 -0 -1 c0490fda
+atan2 1 0 3fc90fdb
+atan2 -1 0 bfc90fdb
+atan2 1 -0 3fc90fdb
+atan2 -1 -0 bfc90fdb
+atan2 inf 1 3fc90fdb
+atan2 -inf 1 bfc90fdb
+atan2 inf -1 3fc90fdb
+atan2 -inf -1 bfc90fdb
+atan2 1 inf 00000000
+atan2 -1 inf 80000000
+atan2 1 -inf 40490fda
+atan2 -1 -inf c0490fda
+atan2 inf inf 3f490fdb
+atan2 inf -inf 4016cbe4
+atan2 -inf inf bf490fdb
+atan2 -inf -inf c016cbe4
+atan2 nan 1 7fc00000
+atan2 1 nan 7fc00000
+atan2 snan 1 7fc00000
+atan2 1 1 3f490fdb
+atan2 1 -1 4016cbe4
+atan2 -1 1 bf490fdb
+atan2 -1 -1 c016cbe4
+atan2 sub sub 3f490fdb
+atan2 sub 1 00000001
+atan2 1 sub 3fc90fdb
+atan2 1 subneg 3fc90fdb
+atan2 -1 tiny 80000001
+atan2 max max 3f490fdb
+atan2 max -max 4016cbe4
+atan2 huge 3fc90fdb
+atan2 tiny 00000000
+atan2 tiny1 40490fdb
+atan2 tiny2 c0490fdb
+dsin 0 0000000000000000
+dsin -0 8000000000000000
+dsin inf 7ff8000000000000
+dsin -inf 7ff8000000000000
+dsin nan 7ff8000000000000
+dsin snan 7ff8000000000000
+dsin sub 0000000000000001
+dsin -sub 8000000000000001
+dsin max 3f7452fc98b34e97
+dsin pi/4- 3fe6a09e667f3bcc
+dsin pi/4+ 3fe6a09e667f3bcd
+dsin pi/2 3ff0000000000000
+dsin pi/2+ 3ff0000000000000
+dsin -pi/2 bff0000000000000
+dsin pi 3ca1a62633145c07
+dsin 2^19 bdd1a62633145c07
+dsin 2^41 bfc97b16c2c7f89e
+dsin -2^41 3fc97b16c2c7f89e
+dcos 0 3ff0000000000000
+dcos -0 3ff0000000000000
+dcos inf 7ff8000000000000
+dcos -inf 7ff8000000000000
+dcos nan 7ff8000000000000
+dcos snan 7ff8000000000000
+dcos sub 3ff0000000000000
+dcos max bfefffe62ecfab75
+dcos pi/4- 3fe6a09e667f3bcd
+dcos pi/4+ 3fe6a09e667f3bcc
+dcos pi/2 3c91a62633145c07
+dcos pi/2+ bcbb9676733ae8fe
+dcos -pi/2 3c91a62633145c07
+dcos pi bff0000000000000
+dcos 2^41 bfef5c0a8dda3078
+datan 0 0000000000000000
+datan -0 8000000000000000
+datan inf 3ff921fb54442d18
+datan -inf bff921fb54442d18
+datan nan 7ff8000000000000
+datan snan 7ff8000000000000
+datan sub 0000000000000001
+datan -sub 8000000000000001
+datan max 3ff921fb54442d18
+datan 1 3fe921fb54442d18
+datan -1 bfe921fb54442d18
+datan 0.4375- 3fda64eec3cc23fc
+datan 0.4375 3fda64eec3cc23fd
+datan 1.1875 3febde70ed439fe7
+datan 2.4375 3ff2e75728833a54
+datan 2^-27- 3e3fffff00000000
+datan 2^-27 3e40000000000000
+datan 2^66- 3ff921fb54442d18
+datan 2^66 3ff921fb54442d18
+datan -2^66 bff921fb54442d18
+datan2 0 0 0000000000000000
+datan2 -0 0 8000000000000000
+datan2 0 -0 400921fb54442d18
+datan2 -0 -0 c00921fb54442d18
+datan2 0 1 0000000000000000
+datan2 -0 1 8000000000000000
+datan2 0 -1 400921fb54442d18
+datan2 -0 -1 c00921fb54442d18
+datan2 1 0 3ff921fb54442d18
+datan2 -1 0 bff921fb54442d18
+datan2 1 -0 3ff921fb54442d18
+datan2 -1 -0 bff921fb54442d18
+datan2 inf 1 3ff921fb54442d18
+datan2 -inf 1 bff921fb54442d18
+datan2 inf -1 3ff921fb54442d18
+datan2 -inf -1 bff921fb54442d18
+datan2 1 inf 0000000000000000
+datan2 -1 inf 8000000000000000
+datan2 1 -inf 400921fb54442d18
+datan2 -1 -inf c00921fb54442d18
+datan2 inf inf 3fe921fb54442d18
+datan2 inf -inf 4002d97c7f3321d2
+datan2 -inf inf bfe921fb54442d18
+datan2 -inf -inf c002d97c7f3321d2
+datan2 nan 1 7ff8000000000000
+datan2 1 nan 7ff8000000000000
+datan2 snan 1 7ff8000000000000
+datan2 1 1 3fe921fb54442d18
+datan2 1 -1 4002d97c7f3321d2
+datan2 -1 1 bfe921fb54442d18
+datan2 -1 -1 c002d97c7f3321d2
+datan2 sub sub 3fe921fb54442d18
+datan2 sub 1 0000000000000001
+datan2 1 sub 3ff921fb54442d18
+datan2 1 subneg 3ff921fb54442d18
+datan2 -1 tiny 8000000000000001
+datan2 max max 3fe921fb54442d18
+datan2 max -max 4002d97c7f3321d2
+datan2 huge 3ff921fb54442d18
+datan2 tiny 0000000000000000
+datan2 tiny1 400921fb54442d18
+datan2 tiny2 c00921fb54442d18

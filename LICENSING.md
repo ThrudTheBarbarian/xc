@@ -113,7 +113,7 @@ above.
 | --- | --- | --- |
 | **mbedTLS** 4.2.0 (prebuilt `libmbedtls`, `libmbedcrypto`, `libmbedx509`, `libtfpsacrypto`) | Apache-2.0 **OR** GPL-2.0-or-later (dual) | `frameworks/3p/tls/` |
 | **pycparser** 3.0 | BSD-3-Clause | `tools/c2xc/vendor/` |
-| **FreeBSD msun** (Sun fdlibm): `exp`, `log`, `pow`, `expm1`, float and double, ported to xc | Sun's permissive notice | `compiler/support/generic/lib/MathDet.xc` |
+| **FreeBSD msun** (Sun fdlibm): `exp`, `log`, `pow`, `expm1`, `sin`, `cos`, `atan`, `atan2` (`e_rem_pio2`, `k_rem_pio2`), float and double, ported to xc | Sun's permissive notice | `compiler/support/generic/lib/MathDet.xc` |
 
 mbedTLS is redistributed here in binary form, so its licence travels with it in
 `frameworks/3p/tls/LICENSE-mbedtls.txt`, with the details in
@@ -126,10 +126,14 @@ pycparser is vendored unmodified with its own `dist-info`, licence included.
 Upstream: <https://github.com/eliben/pycparser>.
 
 `MathDet.xc` ports FreeBSD's `e_exp.c`, `e_expf.c`, `e_log.c`, `e_logf.c`,
-`e_pow.c`, `e_powf.c`, `s_expm1.c` and `s_expm1f.c`, which carry Sun
-Microsystems' notice: permission to use, copy, modify and distribute is
-granted provided that the notice is preserved. The notice is kept at the top
-of the file. Upstream: <https://github.com/freebsd/freebsd-src/tree/main/lib/msun/src>.
+`e_pow.c`, `e_powf.c`, `s_expm1.c`, `s_expm1f.c`, `s_sinf.c`, `s_cosf.c`,
+`k_sinf.c`, `k_cosf.c`, `s_sin.c`, `s_cos.c`, `k_sin.c`, `k_cos.c`,
+`e_rem_pio2.c`, `k_rem_pio2.c`, `s_atanf.c`, `e_atan2f.c`, `s_atan.c` and
+`e_atan2.c`, which carry Sun Microsystems' notice: permission to use, copy,
+modify and distribute is granted provided that the notice is preserved. The
+notice is kept at the top of the file. The 2/pi table of the `sin`/`cos`
+large-argument reduction is FreeBSD's. Upstream:
+<https://github.com/freebsd/freebsd-src/tree/main/lib/msun/src>.
 
 ## Contributing
 

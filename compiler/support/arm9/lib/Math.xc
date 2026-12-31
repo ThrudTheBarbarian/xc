@@ -40,15 +40,16 @@
 //     sequence matches the Atari version bit-for-bit.
 //   • Transcendentals (sqrt / sin / cos / tan / atan): thin wrappers over the
 //     host C library (libm), provided by the corpus C stub as `_xm_*` externs
-//     (mirrors `_putc`).  ln, exp, pow and tanh are the deterministic
-//     routines of MathDet.xc instead: the same bits on every target (#2107).
+//     (mirrors `_putc`).  ln, exp, pow, tanh, sin, cos, atan and atan2 are
+//     the deterministic routines of MathDet.xc instead: the same bits on
+//     every target (#2107, #2145).
 //   • Constants: float / double literals (the Atari version's byte-list
 //     {$..} encodings are 5-byte-Atari-format-specific and would not
 //     decode on arm64's IEEE floats).
 //
 // abs() and the integer helpers are plain xtc arithmetic.
 
-#import "MathDet.xc"   // exp, ln, pow and tanh: one deterministic implementation
+#import "MathDet.xc"   // exp, ln, pow, tanh, sin, cos, atan, atan2: deterministic
 
 // ── Transcendentals: call the device libm.so directly (DT_NEEDED) ────
 // The arm9 arch lib is the right home for this — no `_xm_*` C adapter to vend or
@@ -298,11 +299,11 @@ class Math
     // ── trig (float) ─────────────────────────────────────────────────
     static float sin(float angle)
         {
-        return sinf(angle);
+        return xcFdetSin(angle);
         }
     static float cos(float angle)
         {
-        return cosf(angle);
+        return xcFdetCos(angle);
         }
     static float tan(float angle)
         {
@@ -310,17 +311,17 @@ class Math
         }
     static float atan(float x)
         {
-        return atanf(x);
+        return xcFdetAtan(x);
         }
 
     // ── trig / transcendental (double) ───────────────────────────────
     static double sin(double angle)
         {
-        return sin(angle);
+        return xcFdetSin64(angle);
         }
     static double cos(double angle)
         {
-        return cos(angle);
+        return xcFdetCos64(angle);
         }
     static double tan(double angle)
         {
@@ -328,7 +329,7 @@ class Math
         }
     static double atan(double x)
         {
-        return atan(x);
+        return xcFdetAtan64(x);
         }
     static double ln(double val)
         {
@@ -473,11 +474,11 @@ class Math
     // the angle of (x, y), in [-pi, pi]; atan2(+-0, -0) is +-pi
     static double atan2(double y, double x)
         {
-        return atan2(y, x);
+        return xcFdetAtan264(y, x);
         }
     static float atan2(float y, float x)
         {
-        return atan2f(y, x);
+        return xcFdetAtan2(y, x);
         }
     // sqrt(x^2 + y^2) without overflow; +inf if either is infinite, even beside a NaN
     static double hypot(double x, double y)
