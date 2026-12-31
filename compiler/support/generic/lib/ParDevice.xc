@@ -649,6 +649,28 @@ class ParLayout : Object
             }
         }
 
+    // A fixed-order block's tile run on a GPU (#2118 part 3), its kernel's
+    // workgroup partials not folded on the device (one a 256-item group,
+    // from the tile's first item lo, a multiple of 256 from the range's
+    // start): each group's values into the block's group values (treeGroup),
+    // then the tile's value folded as any other's, for a block a tile of
+    // which does not take the tree. The tile's chunk, marked as taking it.
+    ParChunk* treeTile(ParChunk* proto, u8** parts, i64 lo)
+        {
+        ParChunk* c = proto.copyChunk();
+        ParChunk* g = proto.copyChunk();
+        u8* gb = g.objBytes();
+        for (i64 k = (i64)0; k < nparts; k = k + (i64)1)
+            {
+            for (u32 r = (u32)0; r < nred; r = r + (u32)1)
+                memcpy((pointer)(gb + redOff[r]), (pointer)(parts[r] + k * redStride[r]), (u64)redSize[r]);
+            c.treeGroup(lo + k * (i64)256, g);
+            }
+        foldN(c, parts, nparts);
+        c.treeBegin();
+        return c;
+        }
+
     // The fixed order's fold of `count` partials (#2118), in place: while
     // more than one is left, each 256 of them combined by the stride-halving
     // tree (slot i with slot i + s, s = 128 down to 1) into slot b, level by

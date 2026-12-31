@@ -988,7 +988,9 @@ class ParMetalWorker : ParWorker
             }
         else
             ((parMsgDispatch_t*)gMtlSend)(enc, ParMetal.sel("dispatchThreads:threadsPerThreadgroup:"), &grid, &group);
-        if (l.devlast != (i64)0 && _fpso != (pointer)0)
+        // A fixed-order block's tile keeps its workgroups' partials, each a
+        // 256-item group of the block's (#2118 part 3): no device fold.
+        if (l.devlast != (i64)0 && _fpso != (pointer)0 && l.tree == (i64)0)
             {
             ((parMsgP_t*)gMtlSend)(enc, ParMetal.sel("setComputePipelineState:"), _fpso);
             ((parMsgSetU_t*)gMtlSend)(enc, ParMetal.sel("memoryBarrierWithScope:"), (u64)1);
@@ -1052,6 +1054,8 @@ class ParMetalWorker : ParWorker
                 for (u32 r = (u32)0; r < l.nred; r = r + (u32)1)
                     t.raw.appendBytes(parts[r], (u32)(l.nback * l.redStride[r]));
                 }
+            else if (l.tree != (i64)0)
+                t.partial = l.treeTile(_proto, &parts[0], t.lo);
             else
                 {
                 ParChunk* c = _proto.copyChunk();

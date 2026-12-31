@@ -694,8 +694,10 @@ class ParCpuWorker : ParWorker
             {
             ParCpuLane* lane = (ParCpuLane*)_lanes.get(j);
             lane._chunk = proto.copyChunk();
-            lane._lo = Par.cut(t.lo, n, (i64)j, (i64)k, pair);
-            lane._hi = Par.cut(t.lo, n, (i64)(j + (u32)1), (i64)k, pair);
+            // A fixed-order block's parts are whole 256-item groups (cutFor),
+            // the tile's start being one's (#2118 part 3).
+            lane._lo = Par.cutFor(proto, t.lo, n, (i64)j, (i64)k, pair);
+            lane._hi = Par.cutFor(proto, t.lo, n, (i64)(j + (u32)1), (i64)k, pair);
             lane._tile = t;
             lane._busy = true;
             lane._done.store((i32)0);

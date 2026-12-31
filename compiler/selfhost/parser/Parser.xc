@@ -18142,6 +18142,49 @@ class Parser
             m.add(b);
             cls.add(m);
         }
+        // A run cut into tiles (#2118 part 3): treeBegin() and treeGroup(lo,
+        // g), which stores the 256-item group at item lo, held in g's
+        // reductions, into the parts the site made. As the reference.
+        if (treeRed.count() > (u32)0) {
+            Node* tbm = mkNamed((u16)nkMethodDecl, String.withCString("treeBegin"));
+            tbm.setOp(String.withCString("void"));
+            Node* tbb = mk((u16)nkBlock);
+            Node* tyes = mk((u16)nkBool);
+            tyes.setNum((i64)1);
+            tbb.add(parAssign(parMember(String.withCString("self"), String.withCString("__par_treed")), tyes));
+            tbm.add(tbb);
+            cls.add(tbm);
+            Node* tgm = mkNamed((u16)nkMethodDecl, String.withCString("treeGroup"));
+            tgm.setOp(String.withCString("void"));
+            Node* plo = mkNamed((u16)nkParam, String.withCString("__par_glo"));
+            plo.setOp(String.withCString("i64"));
+            tgm.add(plo);
+            Node* pg = mkNamed((u16)nkParam, String.withCString("__par_g"));
+            pg.setOp(String.withCString("ParChunk*"));
+            tgm.add(pg);
+            Node* tgb = mk((u16)nkBlock);
+            Node* go = mkNamed((u16)nkVariableDecl, String.withCString("__par_o"));
+            go.setOp(implPtr);
+            go.add(parCast(implPtr, parIdentC("__par_g")));
+            tgb.add(go);
+            Node* gk = mkNamed((u16)nkVariableDecl, String.withCString("__par_k"));
+            gk.setOp(String.withCString("i64"));
+            gk.add(parBin("/", parBin("-", parIdentC("__par_glo"), parMember(String.withCString("self"), String.withCString("__par_tbase"))),
+                          parInt((i64)256)));
+            tgb.add(gk);
+            for (u32 i = (u32)0; i < treeRed.count(); i = i + (u32)1) {
+                Node* r = (Node*)treeRed.get(i);
+                String* rt = (String*)redTypes.get((Hashable*)r.name());
+                String* ppt = String.withString(rt);
+                ppt.appendByte((u8)'*');
+                Node* parts = parCast(ppt, parCast(String.withCString("pointer"),
+                                                   parMember(String.withCString("self"), String.withFormat("__par_tp_%s", r.name().cString()))));
+                tgb.add(parAssign(parIndex(parts, parIdentC("__par_k")),
+                                  parMember(String.withCString("__par_o"), Parser.parFieldOf(r.name()))));
+            }
+            tgm.add(tgb);
+            cls.add(tgm);
+        }
         _blkClasses.add((Object*)cls);
 
         // The site.

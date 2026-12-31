@@ -1007,6 +1007,13 @@ class ParTiles
         if (half < floor) half = floor;
         if (even && (half & (i64)1) != (i64)0)
             half = half + (i64)1;
+        // A fixed-order block (#2118 part 3): tiles of whole 256-item groups
+        // from the range's start, so each tile's groups are the block's.
+        if (proto.treeOrder())
+            {
+            tile = (tile + (i64)255) & ~(i64)255;
+            half = (half + (i64)255) & ~(i64)255;
+            }
         while (at < hi)
             {
             i64 left = hi - at;
@@ -1048,6 +1055,9 @@ class ParTiles
                 ParDevice.setDeclined(proto, set);
             return false;
             }
+        // The tiles go ahead: a fixed-order block takes the tree unless a
+        // tile does not (its partial's merge clears it).
+        proto.treeBegin();
         i64 next = (i64)0;      // the next tile to hand out from the front
         i64 back = (i64)0;      // and from the back (set below)
         i64 folded = (i64)0;    // tiles folded so far, in order

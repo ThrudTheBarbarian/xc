@@ -142,6 +142,16 @@ class ParChunk : Object
         else
             run();
         }
+    // A fixed-order block cut into tiles (#2118 part 3): treeBegin() before
+    // the tiles; treeGroup(lo, g) stores the 256-item group starting at item
+    // lo, held in g's reductions, into the block's group values. Nothing for
+    // any other block.
+    void treeBegin(void)
+        {
+        }
+    void treeGroup(i64 lo, ParChunk* g)
+        {
+        }
     ParChunk* copyChunk(void)
         {
         return (ParChunk*)0;

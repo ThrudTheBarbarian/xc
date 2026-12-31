@@ -3194,6 +3194,46 @@ static BOOL XTParMayBeMatMul(XTBlockNode* body)
                                                              body:[[XTBlockNode alloc] initWithStatements:st location:loc]
                                                          location:loc]];
         }
+    // A run cut into tiles (#2118 part 3): treeBegin() before them, so the
+    // block takes the tree unless a tile did not; treeGroup(lo, g) stores the
+    // values of the 256-item group starting at item lo, held in chunk g's
+    // reductions (a GPU tile's group partials), into the parts the site made.
+    if (treeRed.count)
+        {
+        [methods addObject:[[XTMethodDeclNode alloc] initWithName:@"treeBegin" returnTypes:@[ [XTType voidType] ]
+                                                       parameters:@[] isStatic:NO isVarArgs:NO
+                                                             body:[[XTBlockNode alloc] initWithStatements:@[
+                                                                      assign(member(@"self", @"__par_treed"),
+                                                                             [[XTLiteralBoolNode alloc] initWithBool:YES location:loc]) ]
+                                                                                                location:loc]
+                                                         location:loc]];
+        NSMutableArray<XTASTNode*>* st = [NSMutableArray array];
+        [st addObject:[[XTVariableDeclNode alloc] initWithName:@"__par_o" type:implPtr
+                                                   initialiser:cast(implPtr, ident(@"__par_g")) location:loc]];
+        [st addObject:[[XTVariableDeclNode alloc] initWithName:@"__par_k" type:i64T
+                                                   initialiser:[[XTBinaryExprNode alloc]
+                                                                    initWithOp:XTBinaryOpDiv
+                                                                          left:[[XTBinaryExprNode alloc] initWithOp:XTBinaryOpSub
+                                                                                                               left:ident(@"__par_glo")
+                                                                                                              right:member(@"self", @"__par_tbase")
+                                                                                                           location:loc]
+                                                                         right:[[XTLiteralIntNode alloc] initWithValue:256 location:loc]
+                                                                      location:loc]
+                                                      location:loc]];
+        for (NSArray<NSString*>* r in treeRed)
+            {
+            XTASTNode* parts = cast([XTPointerType pointerToType:redTypes[r[1]]],
+                                    cast([self.typeTable typeForName:@"pointer"], member(@"self", [@"__par_tp_" stringByAppendingString:r[1]])));
+            XTASTNode* at = [[XTSubscriptExprNode alloc] initWithBase:parts index:ident(@"__par_k") location:loc];
+            [st addObject:assign(at, member(@"__par_o", fieldOf(r[1])))];
+            }
+        XTParamNode* plo = [[XTParamNode alloc] initWithType:i64T name:@"__par_glo" location:loc];
+        XTParamNode* pg = [[XTParamNode alloc] initWithType:chunkPtr name:@"__par_g" location:loc];
+        [methods addObject:[[XTMethodDeclNode alloc] initWithName:@"treeGroup" returnTypes:@[ [XTType voidType] ]
+                                                       parameters:@[ plo, pg ] isStatic:NO isVarArgs:NO
+                                                             body:[[XTBlockNode alloc] initWithStatements:st location:loc]
+                                                         location:loc]];
+        }
     XTClassDeclNode* impl = [[XTClassDeclNode alloc] initWithName:implName
                                                        parentName:@"ParChunk"
                                                     protocolNames:@[]

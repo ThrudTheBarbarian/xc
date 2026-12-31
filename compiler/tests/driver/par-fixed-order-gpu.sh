@@ -3,7 +3,8 @@
 # reduction in the CPU's fixed order (#2118): each 256-item group of the range
 # by the stride-halving tree, the groups' partials by the same tree, level by
 # level. tests/driver/par-fixed-order-gpu/sums.xc runs on the CPU with 1 and 7
-# threads and with XC_PAR=gpu: the bits must be the same. Where the GPU run
+# threads, with XC_PAR=gpu and with XC_PAR=all (tiles across the devices):
+# the bits must be the same. Where the GPU run
 # did not take the GPU (none here, or it cannot run the block), the GPU leg is
 # skipped and says so.
 #
@@ -30,5 +31,10 @@ if grep "ran on" "$W/g" | grep -qv "ran on cpu"; then
 else
     echo "par-fixed-order-gpu: the GPU leg skipped (the block did not run on a GPU here)"
 fi
+# Every device at once (XC_PAR=all): a run cut into tiles over the GPU and
+# the CPU takes the same order, tile by tile (#2118 part 3).
+run XC_PAR=all > "$W/a"
+grep -v "ran on" "$W/a" > "$W/a.bits"
+cmp -s "$W/c1.bits" "$W/a.bits" || { echo "FAIL par-fixed-order-gpu: XC_PAR=all (tiles) differs from the CPU"; diff "$W/c1.bits" "$W/a.bits"; fail=1; }
 [ $fail = 0 ] && echo "par-fixed-order-gpu: ok ($(grep "ran on" "$W/g" | head -1 | sed 's/^sums //'))"
 exit $fail

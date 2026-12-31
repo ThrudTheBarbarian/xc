@@ -1376,7 +1376,7 @@ class ParVulkan
     static u32 _mmGx;
     static u32 _mmGy;
 
-    static void record(pointer cb, i32 slot, u64* set, ParLayout* l, i64 lo, i64 hi, bool plainFull)
+    static void record(pointer cb, i32 slot, u64* set, ParLayout* l, i64 lo, i64 hi, bool plainFull, bool keepParts)
         {
         if (_mmGx != (u32)0 && plainFull)
             {
@@ -1449,8 +1449,9 @@ class ParVulkan
             }
         // And when the module has a fold entry point, one more dispatch
         // combines the partials on the device: the dispatch boundary is the
-        // execution dependency, the barrier the memory one.
-        if (l.devlast != (i64)0)
+        // execution dependency, the barrier the memory one. Not for a tile
+        // that keeps its partials (keepParts).
+        if (l.devlast != (i64)0 && !keepParts)
             {
             u8 mb[24];
             memset((pointer)&mb[0], (i32)0, (u64)24);
@@ -1921,7 +1922,7 @@ class ParVulkan
             _vk32(&mb[0], (u32)20, (u32)0x60);
             _barrier(cb, (u32)0x1000, (u32)0x800, (u32)0, (u32)1, (pointer)&mb[0], (u32)0, (pointer)0, (u32)0, (pointer)0);
             }
-        ParVulkan.record(cb, slot, &set, l, lo, hi, true);
+        ParVulkan.record(cb, slot, &set, l, lo, hi, true, false);
         if (_discrete)
             {
             _vk32(&mb[0], (u32)16, (u32)0x40);
@@ -2646,7 +2647,7 @@ class ParVulkan
                     _barrier(cb, (u32)0x1000, (u32)0x800, (u32)0, (u32)1, (pointer)&mb[0],
                              (u32)0, (pointer)0, (u32)0, (pointer)0);
                     }
-                ParVulkan.record(cb, slot, &set, l, lo, hi, true);
+                ParVulkan.record(cb, slot, &set, l, lo, hi, true, false);
                 if (_discrete)
                     {
                     _vk32(&mb[0], (u32)16, (u32)0x40);
@@ -3523,7 +3524,9 @@ class ParVulkanWorker : ParWorker
             gVk_barrier(cb, (u32)0x1000, (u32)0x800, (u32)0, (u32)1, (pointer)&mb[0], (u32)0, (pointer)0, (u32)0, (pointer)0);
             sat = _upMax;
             }
-        ParVulkan.record(cb, _slot, &_set[d], l, t.lo, t.hi, false);
+        // A fixed-order block's tile keeps its workgroups' partials (#2118
+        // part 3).
+        ParVulkan.record(cb, _slot, &_set[d], l, t.lo, t.hi, false, l.tree != (i64)0);
         if (gVkDiscrete)
             {
             // The tile's written slices and its partials, back to the host-visible side.
@@ -3644,6 +3647,8 @@ class ParVulkanWorker : ParWorker
                 for (u32 r = (u32)0; r < l.nred; r = r + (u32)1)
                     t.raw.appendBytes(parts[r], (u32)(l.nback * l.redStride[r]));
                 }
+            else if (l.tree != (i64)0)
+                t.partial = l.treeTile(_proto, &parts[0], t.lo);
             else
                 {
                 ParChunk* c = _proto.copyChunk();
