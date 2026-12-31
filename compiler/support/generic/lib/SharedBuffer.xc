@@ -57,6 +57,14 @@ i32 mach_vm_deallocate(u32 task, u64 addr, u64 size);
 i32 mach_vm_protect(u32 task, u64 addr, u64 size, i32 setMaximum, i32 prot);
 i32 mach_vm_copy(u32 task, u64 src, u64 size, u64 dst);
 i32 getpagesize(void);
+pointer mmap(pointer addr, u64 len, i32 prot, i32 flags, i32 fd, i64 off);
+i32 munmap(pointer addr, u64 len);
+i32 shm_open(u8* name, i32 oflag, u32 mode);
+i32 shm_unlink(u8* name);
+i32 ftruncate(i32 fd, i64 length);
+i32 fstat(i32 fd, pointer buf);
+i32 close(i32 fd);
+i32 getpid(void);
 #elif OS_windows
 pointer VirtualAlloc(pointer addr, u64 size, u32 type, u32 protect);
 i32 VirtualFree(pointer addr, u64 size, u32 type);
@@ -1028,6 +1036,144 @@ class SharedBuffer <SecureCodable>
         s._bytes = (u8*)0;
         s._size = (u64)0;
         s._length = (u64)0;
+        }
+
+    // A POSIX shared-memory name, unused: "/xc-sh-<pid>-<n>". This process's
+    // pid and a counter keep two senders apart within it.
+    static u32 _shmCount;
+    static void _shmName(u8* out)
+        {
+        i32 pid = getpid();
+        SharedBuffer._shmCount = SharedBuffer._shmCount + (u32)1;
+        u32 at = (u32)0;
+        out[at] = (u8)'/'; at++;
+        out[at] = (u8)'x'; at++;
+        out[at] = (u8)'c'; at++;
+        out[at] = (u8)'-'; at++;
+        out[at] = (u8)'s'; at++;
+        out[at] = (u8)'h'; at++;
+        out[at] = (u8)'-'; at++;
+        u8 d[20];
+        u32 dn = (u32)0;
+        if (pid == (i32)0)
+            d[dn++] = (u8)'0';
+        while (pid > (i32)0)
+            {
+            d[dn++] = (u8)((u8)'0' + (u8)(pid % (i32)10));
+            pid = pid / (i32)10;
+            }
+        while (dn > (u32)0)
+            out[at++] = d[--dn];
+        out[at++] = (u8)'-';
+        u32 c = SharedBuffer._shmCount;
+        dn = (u32)0;
+        while (c > (u32)0)
+            {
+            d[dn++] = (u8)((u8)'0' + (u8)(c % (u32)10));
+            c = c / (u32)10;
+            }
+        while (dn > (u32)0)
+            out[at++] = d[--dn];
+        out[at] = (u8)0;
+        }
+
+    // For sending over a Unix socket (the plugin runner): a POSIX
+    // shared-memory descriptor holding this buffer's bytes, which the caller
+    // owns, and this buffer emptied. -1 when none can be made.
+    i32 _takeFd(void)
+        {
+        u64 len = _bytes == (u8*)0 ? (u64)0 : _length;
+        bool sec = _secret && _bytes != (u8*)0;
+        u64 size = SharedBuffer._pages(len == (u64)0 ? (u64)4096 : len);
+        i32 fd = (i32)-1;
+        u8 nm[48];
+        for (u32 tries = (u32)0; tries < (u32)16; tries++)
+            {
+            SharedBuffer._shmName(&nm[0]);
+            fd = shm_open(&nm[0], (i32)(0x2 | 0x200 | 0x800), (u32)0x180);   // O_RDWR|O_CREAT|O_EXCL, 0600
+            if (fd >= (i32)0)
+                {
+                shm_unlink(&nm[0]);
+                break;
+                }
+            }
+        if (fd < (i32)0)
+            {
+            _empty();
+            return (i32)-1;
+            }
+        if (ftruncate(fd, (i64)size) != (i32)0)
+            {
+            close(fd);
+            _empty();
+            return (i32)-1;
+            }
+        pointer m = mmap((pointer)0, size, (i32)3, (i32)1, fd, (i64)0);   // PROT_READ|PROT_WRITE, MAP_SHARED
+        if ((i64)m == (i64)0 - (i64)1)
+            {
+            close(fd);
+            _empty();
+            return (i32)-1;
+            }
+        if (sec)
+            Memory.lockSecret(m, size);
+        if (len != (u64)0)
+            memcpy(m, (pointer)_bytes, len);
+        if (sec)
+            Memory.unlockSecret(m, size);
+        munmap(m, size);
+        _empty();
+        return fd;
+        }
+
+    // A received shared-memory descriptor (this process owns `fd`): copied
+    // into a private read-only region and the descriptor closed, so a sender
+    // that kept another view cannot change what the receiver checked. Null
+    // when it is not one.
+    static SharedBuffer* _fromFd(i32 fd)
+        {
+        if (fd < (i32)0)
+            return (SharedBuffer*)0;
+        // macOS struct stat: st_size at byte 96 (arm64 and x86_64).
+        u8 sb[160];
+        for (u32 i = (u32)0; i < (u32)160; i++)
+            sb[i] = (u8)0;
+        if (fstat(fd, &sb[0]) != (i32)0)
+            {
+            close(fd);
+            return (SharedBuffer*)0;
+            }
+        i64* szp = (i64*)&sb[96];
+        i64 sz = szp[0];
+        if (sz <= (i64)0)
+            {
+            close(fd);
+            return (SharedBuffer*)0;
+            }
+        u64 size = (u64)sz;
+        pointer m = mmap((pointer)0, size, (i32)1, (i32)1, fd, (i64)0);   // PROT_READ, MAP_SHARED
+        if ((i64)m == (i64)0 - (i64)1)
+            {
+            close(fd);
+            return (SharedBuffer*)0;
+            }
+        SharedBuffer* r = new SharedBuffer();
+        u64 at = (u64)0;
+        if (mach_vm_allocate(mach_task_self_, &at, size, (i32)1) != (i32)0)
+            {
+            munmap(m, size);
+            close(fd);
+            return (SharedBuffer*)0;
+            }
+        memcpy((pointer)at, m, size);
+        munmap(m, size);
+        close(fd);
+        r._bytes = (u8*)(pointer)at;
+        r._size = size;
+        r._length = size;
+        r._readOnly = true;
+        SharedBuffer._protectRead(r._bytes, size);
+        return r;
         }
 #endif
 

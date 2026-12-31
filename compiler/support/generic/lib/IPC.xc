@@ -1718,3 +1718,4 @@ class IPC
 // host's.
 #import "IPCPlugin.xc"
 #import "IPCPluginHost.xc"
+#import "IPCPluginRunner.xc"

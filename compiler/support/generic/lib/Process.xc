@@ -51,6 +51,7 @@ void _xtc_exit_wait(void);
 #if OS_macos || OS_linux
 i32 posix_spawnp(i32* pid, u8* file, pointer actions, pointer attrs, pointer argv, pointer envp);
 i32 waitpid(i32 pid, i32* status, i32 options);
+i32 fcntl(i32 fd, i32 cmd, ...);
 #if OS_darwin
 pointer* _NSGetEnviron(void);
 #else
@@ -137,6 +138,45 @@ class Process
         if (sig != (i32)0)
             return (i32)128 + sig;
         return (status >> (i32)8) & (i32)$FF;
+#else
+        return (i32)-1;
+#endif
+        }
+
+    // Start another program without waiting for it, handing it one open
+    // descriptor `inheritFd` (kept open across the exec; the caller closes
+    // its own copy). Returns its pid, or -1 when it could not be started.
+    // macOS and Linux only; elsewhere -1.
+    static i32 spawn(String* path, Array* args, i32 inheritFd)
+        {
+#if _PROCESS_CAN_SPAWN
+        u32 n = args == (Array*)0 ? (u32)0 : args.count();
+        pointer* argv = new pointer[n + (u32)2];
+        Array* keep = new Array();          // the Strings whose bytes argv points at
+        keep.add((Object*)path);
+        argv[0] = (pointer)path.cString();
+        for (u32 i = (u32)0; i < n; i++)
+            {
+            String* a = (String*)args.get(i);
+            keep.add((Object*)a);
+            argv[i + (u32)1] = (pointer)a.cString();
+            }
+        argv[n + (u32)1] = (pointer)0;
+#if OS_darwin
+        pointer envp = *_NSGetEnviron();
+#else
+        pointer envp = __environ;
+#endif
+        if (inheritFd >= (i32)0)
+            fcntl(inheritFd, (i32)2, (i32)0);                               // F_SETFD, clear FD_CLOEXEC
+        i32 pid = (i32)0;
+        i32 rc = posix_spawnp(&pid, path.cString(), (pointer)0, (pointer)0, (pointer)argv, envp);
+        if (inheritFd >= (i32)0)
+            fcntl(inheritFd, (i32)2, (i32)1);
+        delete argv;
+        if (rc != (i32)0)
+            return (i32)-1;
+        return pid;
 #else
         return (i32)-1;
 #endif

@@ -715,6 +715,46 @@ class Socket
 #endif
         }
 
+    // A socket over a descriptor this process already has (a socket pair's
+    // end): the Socket owns it and close() closes it. Null where there are
+    // no Unix-domain sockets or the descriptor is negative. On macOS SIGPIPE
+    // is switched off for writes, as connect does.
+    static Socket* fromFd(i32 fd)
+        {
+#if _SOCKET_UNIX
+        if (fd < (i32)0)
+            return (Socket*)0;
+#if OS_macos
+        i32 one = (i32)1;
+        setsockopt(fd, (i32)0xFFFF, (i32)0x1022, (u8*)&one, (u32)4);      // SO_NOSIGPIPE
+#endif
+        Socket* s = new Socket();
+        s._fd = (i64)fd;
+        s._open = true;
+        s._unix = true;
+        return s;
+#else
+        return (Socket*)0;
+#endif
+        }
+
+    // Whether a descriptor survives exec (close-on-exec), for a socket pair
+    // whose child end is inherited by a program this one starts.
+    static void setCloseOnExec(i32 fd, bool on)
+        {
+#if _SOCKET_UNIX
+        fcntl(fd, (i32)2, on ? (i32)1 : (i32)0);                            // F_SETFD, FD_CLOEXEC
+#endif
+        }
+
+    // Closes a descriptor this process owns (a socket pair's end before it
+    // becomes a Socket, or one received with writeWithFds and refused).
+    static void closeFd(i32 fd)
+        {
+        if (fd >= (i32)0)
+            _socket_closeFd((i64)fd);
+        }
+
     // A socket listening at `path`, its file made 0600. accept() takes the
     // connections. Throws a SocketError saying why when it cannot be made.
     static Socket* listenUnix(String* path) throws

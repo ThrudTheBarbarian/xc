@@ -168,6 +168,7 @@ class Plugin : Object
 #if !ARCH_wasm32 && !ARCH_6502 && !ARCH_m68k
     bool _remote;           // its origin record says network (plugin-abi.md §7)
     bool _byProtocol;       // the manifest's abi for this platform is protocol/1
+    String* _codeRel;       // the manifest's code file: what the runner loads
     IPCPluginOpen_t* _ipcOpen;
     IPCPluginCall_t* _ipcCall;
     IPCPluginClose_t* _ipcClose;
@@ -1006,27 +1007,37 @@ class Plugin : Object
             return Plugin._fail(err);
         bool network = Plugin._originRecordNetwork(dir);
 #if !ARCH_wasm32 && !ARCH_6502 && !ARCH_m68k
+        bool byProto = Plugin._isByProtocol(m);
         // plugin-abi.md §6: a plugin loaded from the network runs out of
-        // process only. A protocol/1 plugin's runner (§9) is not built yet,
-        // so it is refused here; a shared-state plugin can only run in
-        // process and is refused from the network altogether. Nothing of it
-        // is loaded before this check.
-        if (Plugin._isByProtocol(m))
+        // process only. A protocol/1 plugin opens through the runner (§9); a
+        // shared-state plugin can only run in process and is refused from the
+        // network altogether. Nothing of it is loaded before this check.
+        if (network)
             {
-            if (network)
-                return Plugin._fail(String.withFormat("%s: loaded from the network, and a protocol/1 plugin runs out of "
-                                                      "process only; the plugin runner is not built yet", name.cString()));
+            if (!byProto)
+                return Plugin._fail(String.withFormat("%s: loaded from the network, and a shared-state plugin can only run "
+                                                      "in process; it is refused: a plugin loaded from the network must be "
+                                                      "built by protocol (protocol/1)", name.cString()));
+#if OS_ios
+            return Plugin._fail(String.withFormat("%s: loaded from the network, and plugins from the network are not "
+                                                  "allowed on iOS", name.cString()));
+#elif !(OS_macos || OS_linux)
+            return Plugin._fail(String.withFormat("%s: loaded from the network, and a protocol/1 plugin runs out of "
+                                                  "process only; there is no plugin runner for this platform", name.cString()));
+#endif
             }
-        else if (network)
-            return Plugin._fail(String.withFormat("%s: loaded from the network, and a shared-state plugin can only run "
-                                                  "in process; it is refused: a plugin loaded from the network must be "
-                                                  "built by protocol (protocol/1)", name.cString()));
+        // A network protocol/1 image is loaded only by its runner, never in
+        // this process.
+        bool remoteOnly = network && byProto;
+#else
+        bool remoteOnly = false;
 #endif
         // The build that shares this program's libRuntime, when the bundle has
         // one built against exactly it; else the plain one (#1696). The object
-        // ABI above is both builds'.
+        // ABI above is both builds'. A network plugin loads only its runner's
+        // plain image.
         String* shared = Plugin._sharedCodeFor(m);
-        if (shared != (String*)0)
+        if (shared != (String*)0 && !remoteOnly)
             code = shared;
         err = Plugin._checkRequires(m);
         if (err != (String*)0)
@@ -1044,7 +1055,7 @@ class Plugin : Object
         for (u32 i = (u32)0; i < fk.count(); i = i + (u32)1)
             {
             String* f = (String*)fk.get(i);
-            if (!f.hasPrefix(execDir) || f.equals(code))
+            if (!f.hasPrefix(execDir) || f.equals(code) || remoteOnly)
                 continue;
             String* full = BundleSign._join(dir, f);
 #if OS_windows
@@ -1064,23 +1075,27 @@ class Plugin : Object
         p._dir = dir;
 #if !ARCH_wasm32 && !ARCH_6502 && !ARCH_m68k
         p._remote = network;
+        p._codeRel = code;
 #endif
         p._adopt(m);
-#if OS_windows
-        // LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32
-        p._handle = LoadLibraryExA(Plugin._winFull(lib).cString(), (pointer)0, (u32)0x00000900);
-        if (p._handle == (pointer)0)
-            return Plugin._fail(String.withFormat("%s: the system would not load %s (error %u)", name.cString(), code.cString(), GetLastError()));
-#elif ARCH_arm64 || ARCH_x86_64
-        p._handle = dlopen(lib.cString(), (i32)2);
-        if (p._handle == (pointer)0)
+        if (!remoteOnly)
             {
-            u8* why = dlerror();
-            return Plugin._fail(String.withFormat("%s: %s", name.cString(), why != (u8*)0 ? why : "the system would not load it"));
-            }
+#if OS_windows
+            // LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32
+            p._handle = LoadLibraryExA(Plugin._winFull(lib).cString(), (pointer)0, (u32)0x00000900);
+            if (p._handle == (pointer)0)
+                return Plugin._fail(String.withFormat("%s: the system would not load %s (error %u)", name.cString(), code.cString(), GetLastError()));
+#elif ARCH_arm64 || ARCH_x86_64
+            p._handle = dlopen(lib.cString(), (i32)2);
+            if (p._handle == (pointer)0)
+                {
+                u8* why = dlerror();
+                return Plugin._fail(String.withFormat("%s: %s", name.cString(), why != (u8*)0 ? why : "the system would not load it"));
+                }
 #else
-        return Plugin._fail(String.withCString("plugins are not loaded on this target yet"));
+            return Plugin._fail(String.withCString("plugins are not loaded on this target yet"));
 #endif
+            }
         if (highest == (String*)0 || Plugin._cmpVersion(version, highest) > (i32)0 || rotated != (String*)0)
             Plugin._record(keyId, name, Plugin._cmpVersion(version, highest == (String*)0 ? version : highest) >= (i32)0
                                         ? version : highest);
@@ -1092,14 +1107,17 @@ class Plugin : Object
         // tables but called through the host table (Plugin.host).
         if (Plugin._isByProtocol(m))
             {
-            p._ipcOpen = (IPCPluginOpen_t*)p.symbol(String.withCString("xcplugin1_open"));
-            p._ipcCall = (IPCPluginCall_t*)p.symbol(String.withCString("xcplugin1_call"));
-            p._ipcClose = (IPCPluginClose_t*)p.symbol(String.withCString("xcplugin1_close"));
-            p._ipcFree = (IPCPluginFree_t*)p.symbol(String.withCString("xcplugin1_free"));
-            if (p._ipcOpen == (IPCPluginOpen_t*)0 || p._ipcCall == (IPCPluginCall_t*)0
-                || p._ipcClose == (IPCPluginClose_t*)0 || p._ipcFree == (IPCPluginFree_t*)0)
-                return Plugin._fail(String.withFormat("%s: the system did not resolve the xcplugin1 boundary entry points",
-                                                      name.cString()));
+            if (!remoteOnly)
+                {
+                p._ipcOpen = (IPCPluginOpen_t*)p.symbol(String.withCString("xcplugin1_open"));
+                p._ipcCall = (IPCPluginCall_t*)p.symbol(String.withCString("xcplugin1_call"));
+                p._ipcClose = (IPCPluginClose_t*)p.symbol(String.withCString("xcplugin1_close"));
+                p._ipcFree = (IPCPluginFree_t*)p.symbol(String.withCString("xcplugin1_free"));
+                if (p._ipcOpen == (IPCPluginOpen_t*)0 || p._ipcCall == (IPCPluginCall_t*)0
+                    || p._ipcClose == (IPCPluginClose_t*)0 || p._ipcFree == (IPCPluginFree_t*)0)
+                    return Plugin._fail(String.withFormat("%s: the system did not resolve the xcplugin1 boundary entry points",
+                                                          name.cString()));
+                }
             return p;
             }
 #endif
@@ -1559,14 +1577,61 @@ class Plugin : Object
 #if !ARCH_wasm32 && !ARCH_6502 && !ARCH_m68k
     // ── By-protocol plugins (plugin-abi.md §1, §4, §6; #1860) ──────────────
 
+    // Why `iface` cannot be opened on this plugin: not a by-protocol plugin,
+    // a protocol it does not provide, or a major version it does not have.
+    IPCError* _proxyError(IPCInterface* iface)
+        {
+        if (!_byProtocol)
+            return IPCError.with(IPCError.notInstalled(),
+                  String.withFormat("%s is not a by-protocol plugin (plugin-abi.md §1)", _name.cString()));
+        Map* rec = _provides == (Map*)0 ? (Map*)0 : (Map* ?)_provides.get((Hashable*)iface.name);
+        if (rec == (Map*)0)
+            return IPCError.with(IPCError.notInstalled(),
+                  String.withFormat("%s does not provide the protocol %s", _name.cString(), iface.name.cString()));
+        String* v = (String* ?)rec.get((Hashable*)String.withCString("version"));
+        if (v == (String*)0)
+            v = String.withCString("0.0");
+        u32 dot = v.indexOfByte((u8)'.');
+        u32 maj = (u32)BundleSign._num(dot == String.notFound() ? v : v.substringBytes((u32)0, dot));
+        if (maj != iface.major)
+            {
+            String* m = String.withCString("IPC: the plugin has ");
+            m.append(iface.name);
+            m.appendCString(" ");
+            m.append(v);
+            m.appendCString("; this program uses ");
+            m.append(iface.name);
+            m.appendFormat(" %lu.x", iface.major);
+            return IPCError.with(IPCError.versionMismatch(), m);
+            }
+        return (IPCError*)0;
+        }
+
+    // Opens the runner for a protocol/1 plugin, out of process: the runner
+    // verifies the copy again, loads the plain image and serves the boundary
+    // over its socket pair. Null with c failed where there is no runner for
+    // the platform.
+    void _openRemote(IPCConnection* c, IPCInterface* iface)
+        {
+#if OS_macos || OS_linux
+        IPCPluginRemoteTransport* t = IPCPluginRemoteTransport.open(c, iface, _dir, _codeRel);
+        if (t != (IPCPluginRemoteTransport*)0)
+            c._transport = (IPCTransport*)t;
+#else
+        c._fail(IPCError.withC(IPCError.notInstalled(),
+               "IPC: opening a plugin out of process is not available on this platform"));
+#endif
+        }
+
     // A proxy for `iface`, one of the :ipc protocols this plugin provides
     // (`Spice.ipc()`), cast to the protocol. The calls go through the
     // boundary (xcplugin1_call) and the replies come back through the host
     // table; the same calls, blocking forms, timeouts and errors as
     // IPC.connect apply. It is never null: a connection that cannot be made
     // is invalidated, and every call on it fails with the reason.
-    // In-process (the default for a local bundle, §6); openIsolated and
-    // openInProcess name the choice where the app makes it.
+    // In-process for a local bundle, out of process for one loaded from the
+    // network (§6); openIsolated and openInProcess name the choice where the
+    // app makes it.
     IPCProxy* open(IPCInterface* iface)
         {
         if (iface == (IPCInterface*)0)
@@ -1579,38 +1644,11 @@ class Plugin : Object
         c._limits = new CoderLimits();
         c._peerMajor = iface.major;
         c._peerHashes = new Array();
-        IPCError* why = (IPCError*)0;
-        if (!_byProtocol)
-            why = IPCError.with(IPCError.notInstalled(),
-                  String.withFormat("%s is not a by-protocol plugin (plugin-abi.md §1)", _name.cString()));
-        else
-            {
-            Map* rec = _provides == (Map*)0 ? (Map*)0 : (Map* ?)_provides.get((Hashable*)iface.name);
-            if (rec == (Map*)0)
-                why = IPCError.with(IPCError.notInstalled(),
-                      String.withFormat("%s does not provide the protocol %s", _name.cString(), iface.name.cString()));
-            else
-                {
-                String* v = (String* ?)rec.get((Hashable*)String.withCString("version"));
-                if (v == (String*)0)
-                    v = String.withCString("0.0");
-                u32 dot = v.indexOfByte((u8)'.');
-                u32 maj = (u32)BundleSign._num(dot == String.notFound() ? v : v.substringBytes((u32)0, dot));
-                if (maj != iface.major)
-                    {
-                    String* m = String.withCString("IPC: the plugin has ");
-                    m.append(iface.name);
-                    m.appendCString(" ");
-                    m.append(v);
-                    m.appendCString("; this program uses ");
-                    m.append(iface.name);
-                    m.appendFormat(" %lu.x", iface.major);
-                    why = IPCError.with(IPCError.versionMismatch(), m);
-                    }
-                }
-            }
+        IPCError* why = _proxyError(iface);
         if (why != (IPCError*)0)
             c._fail(why);
+        else if (_remote)
+            _openRemote(c, iface);
         else
             {
             IPCPluginTransport* t = IPCPluginTransport.open(c, iface, _ipcOpen, _ipcCall, _ipcClose, _ipcFree);
@@ -1624,8 +1662,7 @@ class Plugin : Object
         }
 
     // In-process, always: refused for a plugin loaded from the network (§6),
-    // which runs out of process only (and is refused at load until the
-    // runner exists).
+    // which runs out of process only.
     IPCProxy* openInProcess(IPCInterface* iface)
         {
         if (iface == (IPCInterface*)0)
@@ -1645,18 +1682,30 @@ class Plugin : Object
         }
 
     // Out of process, for crash isolation or sandboxing of a local plugin
-    // (§6, §9): not built yet, so a proxy whose calls fail with the reason.
+    // (§6, §9): a runner process serves the protocol. A shared-state plugin
+    // cannot run out of process and is refused, as a protocol the plugin
+    // does not provide is.
     IPCProxy* openIsolated(IPCInterface* iface)
         {
         if (iface == (IPCInterface*)0)
             return (IPCProxy*)0;
+        IPCTimer.shared();
         IPCConnection* c = new IPCConnection();
         c._iface = iface;
         c._lock = new Mutex();
-        c._fail(IPCError.with(IPCError.notInstalled(),
-               String.withFormat("%s: opening a plugin out of process is not built yet (plugin-abi.md §9)", _name.cString())));
+        c._defaultTimeout = (u32)30000;
+        c._limits = new CoderLimits();
+        c._peerMajor = iface.major;
+        c._peerHashes = new Array();
+        IPCError* why = _proxyError(iface);
+        if (why != (IPCError*)0)
+            c._fail(why);
+        else
+            _openRemote(c, iface);
         IPCMakeProxy_t^ mk = iface.makeProxy;
-        return mk ? mk(c) : (IPCProxy*)0;
+        if (!mk)
+            return (IPCProxy*)0;
+        return mk(c);
         }
 
     // In a by-protocol image: a proxy for a protocol the HOST provides (the

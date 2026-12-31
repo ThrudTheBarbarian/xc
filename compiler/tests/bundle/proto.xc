@@ -10,6 +10,8 @@
 #import "IPC.xc"
 #import "Plugin.xc"
 
+void abort(void);
+
 bundle requires Fence;
 
 protocol Fence :version(2.1) :ipc
@@ -30,6 +32,10 @@ class SpiceImpl <Spice>
     // and the host's count is checked before the buffer is the reply.
     void render(SharedBuffer* src, u32 w, u32 h, block reply void(SharedBuffer* out, Error* e))
         {
+        // A width of 0xDEAD ends this process (a crashed plugin, for the
+        // out-of-process tests in plugin.sh, #1860 §9).
+        if (w == (u32)0xDEAD)
+            abort();
         if (src == (SharedBuffer*)0)
             {
             reply((SharedBuffer*)0, IPCError.withC(IPCError.remote(), "no source"));

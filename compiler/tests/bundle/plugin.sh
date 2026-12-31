@@ -304,10 +304,16 @@ check "two classes for one protocol refused" "both conform to Spice" \
 # back into the host through Fence (Plugin.host on the plugin's side,
 # Plugin.provide(iface, impl) on the host's). Version checks at load
 # (requires: same major, host minor >= plugin's) and at open (provides:
-# same major) refuse before a method runs; out-of-process is not built yet;
-# a protocol/1 plugin from the network is refused.
+# same major) refuse before a method runs. Out of process (§9): the plugin
+# runner is built from its shipped source and handed to the host through
+# XCC_PLUGIN_RUNNER (or found beside the host as <host>-plugin-runner).
 "$XC" -q -H . -o "$L/protohost" tests/bundle/protohost.xc > /dev/null \
     || { echo "FAIL plugin build (protocol host)"; rc=1; }
+"$XC" -q -H . -o "$L/protorun" tests/bundle/protorun.xc > /dev/null \
+    || { echo "FAIL plugin build (protocol runner host)"; rc=1; }
+"$XC" -q -H . -o "$L/runner" support/generic/plugin-runner/PluginRunner.xc > /dev/null \
+    || { echo "FAIL plugin build (runner)"; rc=1; }
+export XCC_PLUGIN_RUNNER="$L/runner"
 export XCC_PLUGIN_STORE="$L/pstore"
 check "a by-protocol plugin opens and calls" "name spice (none)" "$L/protohost" "$L/proto" yes
 check "render replies a SharedBuffer" "render 6 bytes, read-only yes: 13 23 33 43 13 23 (none)" "$L/protohost" "$L/proto" yes
@@ -327,23 +333,53 @@ sed 's/protocol Spice :version(1.2) :ipc/protocol Spice :version(2.0) :ipc/' tes
 check "a provided protocol's major mismatch" "the plugin has Spice 1.2; this program uses Spice 2.x" "$L/spice20" "$L/proto" yes
 sed 's/Spice\* s = (Spice\* ?)p.open(Spice.ipc());/Spice* s = (Spice* ?)p.openIsolated(Spice.ipc());/' tests/bundle/protohost.xc > "$L/iso.xc"
 "$XC" -q -H . -o "$L/iso" "$L/iso.xc" > /dev/null
-check "out of process is not built yet" "opening a plugin out of process is not built yet" "$L/iso" "$L/proto" yes
+check "openIsolated runs the plugin out of process" "render 6 bytes, read-only yes: 13 23 33 43 13 23 (none)" "$L/iso" "$L/proto" yes
+check "the plugin calls the host out of process" "host emit 6 bytes: 13 23 33 43 13 23" "$L/iso" "$L/proto" yes
+check "an error crosses the runner" "render without a source: no source" "$L/iso" "$L/proto" yes
+cp "$L/runner" "$L/protohost-plugin-runner"
+check "the runner is found beside the host" "name spice (none)" env -u XCC_PLUGIN_RUNNER "$L/protohost" "$L/proto" yes
+rm -f "$L/protohost-plugin-runner"
+check "a crashed runner fails the call interrupted" "crash 0: IPC: the plugin runner exited or crashed during the call" "$L/protorun" "$L/proto" crash
+check "the next call starts a new runner" "round 0: spice (none)" "$L/protorun" "$L/proto" crash
+check "a restart cap invalidates the connection" "round 4: nil (IPC: the plugin runner stopped too many times in a minute)" "$L/protorun" "$L/proto" crash
+check "a copy tampered after load is refused by the runner" "the plugin copy failed verification" "$L/protorun" "$L/proto" tamper
+"$L/protorun" "$L/proto" close > "$L/out" 2>&1
+if grep -q "name spice" "$L/out" && grep -q "closed" "$L/out" && ! pgrep -f "$L/runner --fd" > /dev/null; then
+    echo "PASS plugin closing the connection ends the runner"
+else
+    echo "FAIL plugin closing the connection ends the runner"; sed 's/^/    /' "$L/out" | head -6; rc=1
+fi
+sed 's/Spice\* s = (Spice\* ?)p.open(Spice.ipc());/Spice* s = (Spice* ?)p.openInProcess(Spice.ipc());/' tests/bundle/protohost.xc > "$L/nopin.xc"
+"$XC" -q -H . -o "$L/nopin" "$L/nopin.xc" > /dev/null
 if command -v python3 > /dev/null 2>&1; then
     PORT=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1]); s.close()')
     (cd "$L/proto" && exec python3 -m http.server "$PORT" --bind 127.0.0.1) > /dev/null 2>&1 &
     HP=$!
     sleep 1
     export XCC_PLUGIN_STORE="$L/nstore"
-    check "a network protocol/1 plugin is refused" "loaded from the network, and a protocol/1 plugin runs out of process only" \
+    check "a network protocol/1 plugin opens out of process" "name spice (none)" \
         "$L/protohost" "http://127.0.0.1:$PORT" yes
+    check "its calls cross the runner" "render 6 bytes, read-only yes: 13 23 33 43 13 23 (none)" \
+        "$L/protohost" "http://127.0.0.1:$PORT" yes
+    check "its host calls cross the runner" "host emit 6 bytes: 13 23 33 43 13 23" \
+        "$L/protohost" "http://127.0.0.1:$PORT" yes
+    check "openInProcess refuses a network plugin" "was loaded from the network: it runs out of process only" \
+        "$L/nopin" "http://127.0.0.1:$PORT" yes
     kill $HP 2>/dev/null; wait $HP 2>/dev/null; HP=""
+    check "a cached network plugin still opens out of process" "name spice (none)" \
+        "$L/protohost" "http://127.0.0.1:$PORT" yes
     export XCC_PLUGIN_STORE="$L/pstore"
 fi
 if [ "$(uname -s)" = Darwin ] && command -v xattr > /dev/null 2>&1; then
+    export XCC_PLUGIN_STORE="$L/qstore"
     cp -R "$L/proto" "$L/protq"
+    rm -f "$L/protq/bundle.json.origin" 2>/dev/null
     xattr -w com.apple.quarantine "0081;00000000;Safari;" "$L/protq"
-    check "d2: a quarantined protocol/1 path bundle is network" "loaded from the network, and a protocol/1 plugin runs out of process only" \
+    check "d2: a quarantined protocol/1 path bundle runs out of process" "name spice (none)" \
         "$L/protohost" "$L/protq" yes
+    check "d2: openInProcess refuses a quarantined protocol/1 bundle" "was loaded from the network: it runs out of process only" \
+        "$L/nopin" "$L/protq" yes
+    export XCC_PLUGIN_STORE="$L/pstore"
 fi
 
 [ $rc = 0 ] && echo "--- plugin: pass ---" || echo "--- plugin: FAIL ---"
