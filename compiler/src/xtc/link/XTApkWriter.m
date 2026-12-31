@@ -757,11 +757,16 @@ static void fragEmit(NSMutableData* body, XTApkPool* p, uint32_t sNsUri, XTApkFr
         [appExtras addObject:a];
         }
     // --ipc-service: the signature permission and <service> attributes.
+    // One APK serving and using its own service: the service runs in its
+    // own :ipc process, apart from the activity's main.
+    BOOL ipcOwn = ipcService.length && ipcPeer.length && [ipcService isEqualToString:ipcPeer];
     if (ipcService.length)
         {
         [table addObject:@[ @"permission", @0x01010006 ]];
         [table addObject:@[ @"protectionLevel", @0x01010009 ]];
         }
+    if (ipcOwn)
+        [table addObject:@[ @"process", @0x01010011 ]];
     // …and each attribute a --manifest-fragment element uses (#1671).
     fragCollectAttrs(fragments, table);
     [table sortUsingComparator:^NSComparisonResult(NSArray* x, NSArray* y) {
@@ -822,8 +827,8 @@ static void fragEmit(NSMutableData* body, XTApkPool* p, uint32_t sNsUri, XTApkFr
     // --ipc-service / --ipc-peer: interned only when given, so a manifest
     // without them stays byte for byte as it was.
     uint32_t sIpcPerm = NO_ENTRY, sIpcPermName = NO_ENTRY, sIpcService = NO_ENTRY,
-             sIpcLibKey = NO_ENTRY, sQueries = NO_ENTRY, sIpcPkg = NO_ENTRY;
-    uint32_t aPerm = 0, aProt = 0;
+             sIpcLibKey = NO_ENTRY, sQueries = NO_ENTRY, sIpcPkg = NO_ENTRY, sIpcProcess = NO_ENTRY;
+    uint32_t aPerm = 0, aProt = 0, aProcess = 0;
     if (ipcService.length)
         {
         sIpcPerm = [p intern:@"permission"];
@@ -832,6 +837,11 @@ static void fragEmit(NSMutableData* body, XTApkPool* p, uint32_t sNsUri, XTApkFr
         sIpcLibKey = [p intern:@"org.compile_xc.ipc_lib"];
         aPerm = A[@"permission"].unsignedIntValue;
         aProt = A[@"protectionLevel"].unsignedIntValue;
+        if (ipcOwn)
+            {
+            sIpcProcess = [p intern:@":ipc"];
+            aProcess = A[@"process"].unsignedIntValue;
+            }
         }
     if (ipcPeer.length)
         {
@@ -982,8 +992,10 @@ static void fragEmit(NSMutableData* body, XTApkPool* p, uint32_t sNsUri, XTApkFr
         writeAttr(a, sNsUri, aName, sIpcService, TYPE_STRING, sIpcService);
         writeAttr(a, sNsUri, aPerm, sIpcPermName, TYPE_STRING, sIpcPermName);
         writeAttr(a, sNsUri, aExported, NO_ENTRY, TYPE_INT_BOOLEAN, 0xFFFFFFFFu);
+        if (ipcOwn)
+            writeAttr(a, sNsUri, aProcess, sIpcProcess, TYPE_STRING, sIpcProcess);
         uint32_t sSvc = [p intern:@"service"];
-        writeStartElem(body, NO_ENTRY, sSvc, a, 3);
+        writeStartElem(body, NO_ENTRY, sSvc, a, ipcOwn ? 4 : 3);
         // The library the Java service loads: meta-data inside the <service>,
         // where its getServiceInfo(..., GET_META_DATA) finds it.
         NSMutableData* m = [NSMutableData data];

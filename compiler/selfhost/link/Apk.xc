@@ -359,11 +359,20 @@ class Crc32
             appExtras.add((Object*)Number.withU32((u32)at));
             }
         // --ipc-service: the signature permission and <service> attributes.
+        // One APK serving and using its own service: the service runs in its
+        // own :ipc process, apart from the activity's main.
+        bool ipcOwn = ipcService != (String*)0 && ipcService.byteLength() > (u32)0
+                   && ipcPeer != (String*)0 && ipcPeer.byteLength() > (u32)0
+                   && ipcService.equals(ipcPeer);
         if (ipcService != (String*)0 && ipcService.byteLength() > (u32)0) {
             tNames.add((Object*)String.withCString("permission"));
             tIds.add((Object*)Number.withU32((u32)$01010006));
             tNames.add((Object*)String.withCString("protectionLevel"));
             tIds.add((Object*)Number.withU32((u32)$01010009));
+        }
+        if (ipcOwn) {
+            tNames.add((Object*)String.withCString("process"));
+            tIds.add((Object*)Number.withU32((u32)$01010011));
         }
         // …and each attribute a --manifest-fragment element uses (#1671).
         ApkFragment.collectAttrs(frags, tNames, tIds);
@@ -429,8 +438,8 @@ class Crc32
             }
         // --ipc-service / --ipc-peer: interned only when given.
         u32 sIpcPerm = NONE, sIpcPermName = NONE, sIpcService = NONE, sIpcLibKey = NONE,
-            sQueries = NONE, sIpcPkg = NONE;
-        u32 aPerm = (u32)0, aProt = (u32)0;
+            sQueries = NONE, sIpcPkg = NONE, sIpcProcess = NONE;
+        u32 aPerm = (u32)0, aProt = (u32)0, aProcess = (u32)0;
         if (ipcService != (String*)0 && ipcService.byteLength() > (u32)0) {
             sIpcPerm = p.intern(String.withCString("permission"));
             String* pn = String.withString(ipcService);
@@ -440,6 +449,10 @@ class Crc32
             sIpcLibKey = p.intern(String.withCString("org.compile_xc.ipc_lib"));
             aPerm = p.intern(String.withCString("permission"));
             aProt = p.intern(String.withCString("protectionLevel"));
+            if (ipcOwn) {
+                sIpcProcess = p.intern(String.withCString(":ipc"));
+                aProcess = p.intern(String.withCString("process"));
+            }
         }
         if (ipcPeer != (String*)0 && ipcPeer.byteLength() > (u32)0) {
             sQueries = p.intern(String.withCString("queries"));
@@ -573,8 +586,10 @@ class Crc32
             attr(a, sNsUri, aName, sIpcService, T_STR, sIpcService);
             attr(a, sNsUri, aPerm, sIpcPermName, T_STR, sIpcPermName);
             attr(a, sNsUri, aExported, NONE, T_BOOL, (u32)$FFFFFFFF);
+            if (ipcOwn)
+                attr(a, sNsUri, aProcess, sIpcProcess, T_STR, sIpcProcess);
             u32 sServiceTag = p.intern(String.withCString("service"));
-            startElem(body, NONE, sServiceTag, a, (u32)3);
+            startElem(body, NONE, sServiceTag, a, ipcOwn ? (u32)4 : (u32)3);
             a = new Data();
             attr(a, sNsUri, aName, sIpcLibKey, T_STR, sIpcLibKey);
             u32 sIpcLib = p.intern(appLib);

@@ -595,6 +595,25 @@ the worker package. It connects with the worker's package as the name:
 auto v = Vault.connect(String.withCString("org.example.vault"), nil);
 ```
 
+### One APK, serving its own package
+
+An app can serve its own protocol from a service in another process of the
+same APK. Build one APK with both options naming its own package:
+
+```sh
+xcc -A android --emit-apk --bundle-id org.example.vault \
+    --ipc-service org.example.vault --ipc-peer org.example.vault \
+    -o vault.apk vault.xc
+```
+
+The service is declared with `android:process=":ipc"`, so the service's
+process and the activity's process each run the program's `main`: the
+service's process has `XC_IPC_SERVICE=1` in its environment, as a Windows
+service does, and the activity's does not. `main` serves in the former and
+connects with its own package as the name in the latter. The signing checks
+are as for two APKs; the app binds to its own service under its own
+certificate.
+
 - Both sides use the Binder NDK (`libbinder_ndk.so`, API 29). The two
   `--ipc-*` options set the APK's `minSdkVersion` to 29 and refuse a lower
   `--min-sdk`; `--min-sdk` sets another value. The client is normally

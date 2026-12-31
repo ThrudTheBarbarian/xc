@@ -296,8 +296,11 @@ Everything since 1.1.
   Binder transactions, a `SharedBuffer` as an `ASharedMemory` region whose
   descriptor travels with the message, and a `secret: SharedBuffer*` as a
   read-only region locked in the receiver. The default requirement on both
-  sides is the same signing certificate. `--min-sdk` defaults to 29 with the
-  IPC options. See [IPC](/compiler/api/ipc/#a-worker-of-its-own-on-android).
+  sides is the same signing certificate. One APK can also serve its own
+  package: built with both options naming it, its service runs in a `:ipc`
+  process (`XC_IPC_SERVICE=1` in that process's environment) while the
+  activity's `main` connects to it. `--min-sdk` defaults to 29 with the IPC
+  options. See [IPC](/compiler/api/ipc/#a-worker-of-its-own-on-android).
 - **Secret storage: `secret:` values are wiped, locked and kept out of core
   dumps** (#1605). A local, parameter, field or global declared `secret:` is
   wiped when its scope ends, and its function's stack frame is cleared before

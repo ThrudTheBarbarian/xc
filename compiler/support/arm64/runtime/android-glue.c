@@ -432,10 +432,12 @@ static void* xt_activity_main(void* a)
     }
 
 // The service process: the same program's main, with the same pipe to logcat,
-// kept alive by the framework's bound <service>.
+// kept alive by the framework's bound <service>. XC_IPC_SERVICE=1, as in a
+// Windows service, tells a one-APK program which process its main runs in.
 static void* xt_service_main(void* a)
     {
     (void)a;
+    setenv("XC_IPC_SERVICE", "1", 1);
     int p[2];
     if (pipe(p) == 0)
         {

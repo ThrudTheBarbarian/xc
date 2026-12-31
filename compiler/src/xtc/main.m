@@ -3156,6 +3156,13 @@ static int linkAndroidApk(const char *argv0, XTCommandLineOptions *opts,
                 opts.ipcService.UTF8String, pkg.UTF8String);
         return 1;
     }
+    // A client of the APK's own service (one APK, the service in its :ipc
+    // process) names its own package as the peer as well as the service.
+    if (opts.ipcPeer.length && [opts.ipcPeer isEqualToString:pkg] && !opts.ipcService.length) {
+        fprintf(stderr, "xcc: error: --ipc-peer '%s' is this APK's own package: a client of its own service needs --ipc-service '%s' too\n",
+                opts.ipcPeer.UTF8String, pkg.UTF8String);
+        return 1;
+    }
     if ((opts.ipcService.length || opts.ipcPeer.length) && minSdk < 29) {
         fprintf(stderr, "xcc: error: --ipc-service and --ipc-peer need minSdk 29 or later (AIBinder)\n");
         return 1;

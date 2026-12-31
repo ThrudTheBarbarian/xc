@@ -2471,6 +2471,13 @@ void packageApk(DriverOptions* d, String* name, String* soname, Data* soBytes)
                      c.ipcService().cString(), pkg.cString());
         driverExit((i32)1); return;
     }
+    // A client of the APK's own service (one APK, the service in its :ipc
+    // process) names its own package as the peer as well as the service.
+    if (c.hasIpcPeer() && c.ipcPeer().equals(pkg) && !c.hasIpcService()) {
+        Stdio.printf("xcc: error: --ipc-peer '%s' is this APK's own package: a client of its own service needs --ipc-service '%s' too\n",
+                     c.ipcPeer().cString(), pkg.cString());
+        driverExit((i32)1); return;
+    }
     if (ipc && minSdk < (i32)29) {
         Stdio.printf("xcc: error: --ipc-service and --ipc-peer need minSdk 29 or later (AIBinder)\n");
         driverExit((i32)1); return;

@@ -1487,8 +1487,14 @@ Java_org_compile_1xc_XcIPCService_nativeStart: // @Java_org_compile_1xc_XcIPCSer
 xt_service_main:                        // @xt_service_main
 // %bb.0:
 	sub	sp, sp, #32
-	add	x0, sp, #8
+	adrp	x0, .Lglue_.str.21
+	add	x0, x0, :lo12:.Lglue_.str.21
+	adrp	x1, .Lglue_.str.22
+	add	x1, x1, :lo12:.Lglue_.str.22
+	mov	w2, #1                          // =0x1
 	stp	x30, x19, [sp, #16]             // 16-byte Folded Spill
+	bl	setenv
+	add	x0, sp, #8
 	bl	pipe
 	cbnz	w0, .Lglue_BB13_2
 // %bb.1:
@@ -1519,10 +1525,10 @@ xt_service_main:                        // @xt_service_main
 	mov	x1, xzr
 	bl	pthread_create
 .Lglue_BB13_2:
-	adrp	x19, .Lglue_.str.21
-	add	x19, x19, :lo12:.Lglue_.str.21
-	adrp	x2, .Lglue_.str.22
-	add	x2, x2, :lo12:.Lglue_.str.22
+	adrp	x19, .Lglue_.str.23
+	add	x19, x19, :lo12:.Lglue_.str.23
+	adrp	x2, .Lglue_.str.24
+	add	x2, x2, :lo12:.Lglue_.str.24
 	mov	w0, #4                          // =0x4
 	mov	x1, x19
 	bl	__android_log_write
@@ -1532,8 +1538,8 @@ xt_service_main:                        // @xt_service_main
 	mov	w0, #3392                       // =0xd40
 	movk	w0, #3, lsl #16
 	bl	usleep
-	adrp	x2, .Lglue_.str.23
-	add	x2, x2, :lo12:.Lglue_.str.23
+	adrp	x2, .Lglue_.str.25
+	add	x2, x2, :lo12:.Lglue_.str.25
 	mov	w0, #4                          // =0x4
 	mov	x1, x19
 	bl	__android_log_write
@@ -1685,10 +1691,10 @@ xt_activity_main:                       // @xt_activity_main
 	mov	x1, xzr
 	bl	pthread_create
 .Lglue_BB16_2:
-	adrp	x20, .Lglue_.str.21
-	add	x20, x20, :lo12:.Lglue_.str.21
-	adrp	x2, .Lglue_.str.22
-	add	x2, x2, :lo12:.Lglue_.str.22
+	adrp	x20, .Lglue_.str.23
+	add	x20, x20, :lo12:.Lglue_.str.23
+	adrp	x2, .Lglue_.str.24
+	add	x2, x2, :lo12:.Lglue_.str.24
 	mov	w0, #4                          // =0x4
 	mov	x1, x20
 	bl	__android_log_write
@@ -1698,8 +1704,8 @@ xt_activity_main:                       // @xt_activity_main
 	mov	w0, #3392                       // =0xd40
 	movk	w0, #3, lsl #16
 	bl	usleep
-	adrp	x2, .Lglue_.str.23
-	add	x2, x2, :lo12:.Lglue_.str.23
+	adrp	x2, .Lglue_.str.25
+	add	x2, x2, :lo12:.Lglue_.str.25
 	mov	w0, #4                          // =0x4
 	mov	x1, x20
 	bl	__android_log_write
@@ -1733,8 +1739,8 @@ xt_log_pump:                            // @xt_log_pump
 // %bb.1:
 	mov	x23, xzr
 	mov	x22, sp
-	adrp	x20, .Lglue_.str.21
-	add	x20, x20, :lo12:.Lglue_.str.21
+	adrp	x20, .Lglue_.str.23
+	add	x20, x20, :lo12:.Lglue_.str.23
 	b	.Lglue_BB17_3
 .Lglue_BB17_2:                               //   in Loop: Header=BB17_3 Depth=1
 	add	x1, sp, #1024
@@ -1786,8 +1792,8 @@ xt_log_pump:                            // @xt_log_pump
 	cbz	x23, .Lglue_BB17_14
 // %bb.13:
 	mov	x8, sp
-	adrp	x1, .Lglue_.str.21
-	add	x1, x1, :lo12:.Lglue_.str.21
+	adrp	x1, .Lglue_.str.23
+	add	x1, x1, :lo12:.Lglue_.str.23
 	mov	x2, sp
 	mov	w0, #4                          // =0x4
 	strb	wzr, [x8, x23]
@@ -1941,18 +1947,28 @@ xt_android_hook_bind:
 
 	.type	.Lglue_.str.21,@object               // @.str.21
 .Lglue_.str.21:
-	.asciz	"xcapp"
-	.size	.Lglue_.str.21, 6
+	.asciz	"XC_IPC_SERVICE"
+	.size	.Lglue_.str.21, 15
 
 	.type	.Lglue_.str.22,@object               // @.str.22
 .Lglue_.str.22:
-	.asciz	"=== xc start ==="
-	.size	.Lglue_.str.22, 17
+	.asciz	"1"
+	.size	.Lglue_.str.22, 2
 
 	.type	.Lglue_.str.23,@object               // @.str.23
 .Lglue_.str.23:
+	.asciz	"xcapp"
+	.size	.Lglue_.str.23, 6
+
+	.type	.Lglue_.str.24,@object               // @.str.24
+.Lglue_.str.24:
+	.asciz	"=== xc start ==="
+	.size	.Lglue_.str.24, 17
+
+	.type	.Lglue_.str.25,@object               // @.str.25
+.Lglue_.str.25:
 	.asciz	"=== xc finished ==="
-	.size	.Lglue_.str.23, 20
+	.size	.Lglue_.str.25, 20
 
 	.ident	"Android (12027248, +pgo, -bolt, +lto, -mlgo, based on r522817) clang version 18.0.1 (https://android.googlesource.com/toolchain/llvm-project d8003a456d14a3deb8054cdaa529ffbf02d9b262)"
 	.section	".note.GNU-stack","",@progbits

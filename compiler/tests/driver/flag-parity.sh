@@ -838,6 +838,12 @@ same "--ipc-peer (minSdk below 29, refused)" -q -A android --emit-apk --ipc-peer
                              --min-sdk 28 -o @OUT@.apk ret.xc
 same "--ipc-peer (no --emit-apk, refused)" -q -A android --ipc-peer org.example.worker \
                              -o @OUT@ ret.xc
+same "--ipc own package (one APK)" -q -A android --emit-apk --bundle-id org.example.ret \
+                             --ipc-service org.example.ret --ipc-peer org.example.ret \
+                             -o @OUT@.apk ret.xc
+same "--ipc-peer (own package without --ipc-service, refused)" -q -A android --emit-apk \
+                             --bundle-id org.example.ret --ipc-peer org.example.ret \
+                             -o @OUT@.apk ret.xc
 same "--manifest-attr"      -q -A android --emit-apk --manifest-attr label=Rocks \
                              --manifest-attr enableOnBackInvokedCallback=true -o @OUT@.apk ret.xc
 same "--manifest-attr (unknown, refused)" -q -A android --emit-apk --manifest-attr theme=x -o @OUT@.apk ret.xc

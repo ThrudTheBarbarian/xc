@@ -4,12 +4,17 @@
 # (private:docs/Design/ipc.md §11, phase 7).
 #
 #   A1  every IPC fixture compiles with -A android -S (no device needed)
-#   A2  the in-process fixtures run as APKs: built with --emit-apk,
+#   A2  one APK that serves its own package: built with --ipc-service and
+#       --ipc-peer naming it; the manifest puts the service in its :ipc
+#       process (no device needed)
+#   A3  the in-process fixtures run as APKs: built with --emit-apk,
 #       installed, launched, and their output (logcat tag xcapp) diffed
 #       against the expected files
 #   B   a worker APK (--ipc-service) and a client APK (--ipc-peer) talk over
 #       Binder: calls, a remote error, one-way notes, SharedBuffers (plain
 #       and secret), and the worker exiting mid-call followed by a reconnect
+#   C   the one-APK app: its activity's main is the client and the service's
+#       process serves, the same expected output as B
 #
 # Skips the run cleanly when ANDROID_HOME (or ~/Library/Android/sdk) has no
 # adb, or adb sees no device.
@@ -35,7 +40,42 @@ for f in tests/fixtures/ipc_*.xc; do
 done
 [ $fail = 0 ] && echo "A1 compile: $(ls tests/fixtures/ipc_*.xc | wc -l | tr -d ' ') fixtures for android"
 
-# A2: run the in-process fixtures on a device.
+# A2: one APK serving and using its own package: the service is in its :ipc
+# process, with the signature permission and the library its meta-data names.
+bo=org.compile_xc.ipcone
+one_ok=0
+if ! "$XC" -q -A android --emit-apk -H . -o "$work/one.apk" \
+        --bundle-id "$bo" --ipc-service "$bo" --ipc-peer "$bo" tests/ipc/android_oneapk.xc \
+        2> "$work/one.build"; then
+    echo "FAIL one-APK --emit-apk: $(sed 's/\x1b\[[0-9;]*m//g' "$work/one.build" | grep -m1 'error' | cut -c1-160)"
+    fail=1
+else
+    one_ok=1
+    AAPT2=$(ls -d "$A"/build-tools/*/aapt2 2>/dev/null | tail -1)
+    if [ -n "$AAPT2" ] && [ -x "$AAPT2" ]; then
+        "$AAPT2" dump xmltree --file AndroidManifest.xml "$work/one.apk" > "$work/one.xml" 2>&1
+        if grep -q 'process(0x01010011)=":ipc"' "$work/one.xml"; then :; else
+            echo "FAIL one-APK: the service is not in the :ipc process: $(grep -m2 -A4 'XcIPCService' "$work/one.xml" | tr '\n' ' ' | cut -c1-200)"
+            fail=1
+        fi
+        if grep -q "uses-permission" "$work/one.xml" && grep -q "XC_IPC" "$work/one.xml"; then :; else
+            echo "FAIL one-APK: no uses-permission for its own XC_IPC permission"
+            fail=1
+        fi
+    fi
+fi
+# A client naming its own package needs the service there too.
+if "$XC" -q -A android --emit-apk -H . -o "$work/none.apk" --bundle-id "$bo" --ipc-peer "$bo" \
+        tests/ipc/android_oneapk.xc > "$work/none.out" 2>&1; then
+    echo "FAIL one-APK: --ipc-peer naming the own package without --ipc-service was accepted"
+    fail=1
+elif grep -q "needs --ipc-service" "$work/none.out"; then :; else
+    echo "FAIL one-APK: --ipc-peer own package error: $(head -1 "$work/none.out" | cut -c1-160)"
+    fail=1
+fi
+[ $fail = 0 ] && echo "A2 one-APK: manifest service process :ipc, own peer needs service"
+
+# A3: run the in-process fixtures on a device.
 if [ ! -x "$ADB" ]; then
     echo "== ipc-android: SKIPPED run (no adb at $ADB; set ANDROID_HOME) =="
     exit $fail
@@ -123,6 +163,27 @@ else
 fi
 "$ADB" uninstall "$bw" > /dev/null 2>&1
 "$ADB" uninstall "$bc" > /dev/null 2>&1
+
+# C: the one-APK app: its activity is the client, its :ipc service process
+# serves, and its output is the same as B's.
+if [ $one_ok = 1 ]; then
+    "$ADB" uninstall "$bo" > /dev/null 2>&1
+    if ! "$ADB" install "$work/one.apk" > "$work/one.install" 2>&1; then
+        echo "FAIL one-APK: install: $(tail -1 "$work/one.install")"
+        fail=1
+    else
+        run_apk "$bo" "$work/oneapk.out"
+        if cmp -s "$work/oneapk.out" tests/ipc/android_binder.expected; then
+            echo "PASS one-APK"
+        else
+            echo "FAIL one-APK: output differs"
+            diff -u tests/ipc/android_binder.expected "$work/oneapk.out" | head -20
+            fail=1
+        fi
+        "$ADB" shell am force-stop "$bo" > /dev/null 2>&1
+        "$ADB" uninstall "$bo" > /dev/null 2>&1
+    fi
+fi
 
 echo "--- ipc-android: $([ $fail = 0 ] && echo pass || echo FAIL) ---"
 exit $fail
