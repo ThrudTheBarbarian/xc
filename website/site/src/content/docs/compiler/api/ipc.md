@@ -470,8 +470,15 @@ IPC.install(a);                                          // by an administrator
   for `IPC.exitWhenIdle` tells the system it stopped, which is not a crash.
 - Installing again replaces the service. `IPC.uninstall(name)`, by an
   administrator, stops and removes it and its record.
-- A [`SharedBuffer`](#sharedbuffer) does not travel to or from a system
-  worker: the call fails with `tooLarge`, saying so.
+- A [`SharedBuffer`](#sharedbuffer) travels to and from a system worker as
+  it does with a worker of this user. Once a client has checked the worker
+  it connects to, it adds `PROCESS_DUP_HANDLE` (the right to take handles
+  from its process) to its process's access list for the service's account,
+  so the worker can open the client's process, duplicate the sections sent
+  to it out of it, and duplicate its own sections into it. The right is for
+  that process's lifetime. A call with a buffer to an older worker, which
+  takes no such handles, fails with `tooLarge` and the sender keeps the
+  buffer.
 
 A worker can also be started some other way, for a test:
 
@@ -502,7 +509,12 @@ vaultd.exe
   maps it read-only. A buffer the sender made goes uncopied, its writable view
   closed by the send. A section cannot be sealed, so any other buffer (one
   the sender received, say) is copied into a section of its own first, and
-  nothing the sender keeps can change what the receiver sees.
+  nothing the sender keeps can change what the receiver sees. With a system
+  worker the client sends the section's handle as it is in its own process
+  and the worker duplicates it from there; the worker's own buffers are
+  duplicated into the client's process as usual. Both directions use the
+  handle the worker opened on the client, which the client's grant lets it
+  open for duplicating.
 - `IPC.exitWhenIdle(seconds)` works as elsewhere.
 - `IPC.status(name)` is `running` while a worker serves the pipe (asked
   without connecting to it, so asking does not keep an idle worker running).
@@ -513,12 +525,10 @@ vaultd.exe
 Not yet on Windows:
 
 - A worker is not started when the user logs on, only by a client.
-- A [`SharedBuffer`](#sharedbuffer) does not travel to or from a system
-  worker.
-- A system worker that runs as its own account cannot check a client's
-  image, so `executableHash`, `installedAt`, `authenticode` and
-  `signingCertificate` refuse every client of such a worker; one that runs
-  as LocalSystem can check them.
+- A system worker that runs as its own account reads a client's image as
+  that account, so `executableHash`, `installedAt`, `authenticode` and
+  `signingCertificate` may refuse a client whose image or folder it cannot
+  read; one that runs as LocalSystem can read them all.
 
 ### Identity on Windows
 
@@ -532,12 +542,17 @@ while it is read.
 - The client checks the worker as soon as it connects, before anything is
   sent: the process that made the pipe is the worker.
 - The worker checks a client when it connects.
-- A system worker's account may not open a user's process. It takes the
-  client's user and groups from the client's token instead, which the pipe
-  gives it at identification level only: the worker cannot act as the
-  client. A requirement on the client's image (`executableHash`,
-  `installedAt`, `authenticode`, `signingCertificate`) then refuses it, saying
-  why, unless the worker runs as LocalSystem.
+- A system worker's account may not open a user's process by itself. A
+  client that connects to a service lets the worker's account open its
+  process for taking handles (the right noted for a system-worker
+  `SharedBuffer` above), and the worker checks the client through that
+  handle. Without the grant (an older client) the worker takes the client's
+  user and groups from the client's token, which the pipe gives it at
+  identification level only: the worker cannot act as the client. A
+  requirement on the client's image (`executableHash`, `installedAt`,
+  `authenticode`, `signingCertificate`) refuses a client whose image the
+  worker cannot read as its own account, saying why, unless the worker runs
+  as LocalSystem.
 
 | Requirement | Met when |
 |---|---|

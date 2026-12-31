@@ -149,8 +149,18 @@ echo error: nothing to echo
 notes 2
 async add 42 (none)
 peer 1.4" "$(section W17c "$out")"
-    # A SharedBuffer does not go to a system worker; the sender keeps it.
-    has $L W17 "(IPC: a SharedBuffer does not travel to or from a system worker on Windows); sender's now 67108864 bytes" "$(section W17shm "$out")"
+    # SharedBuffers cross a system worker's pipe both ways: the worker
+    # duplicates them from and into the client's process, which lets the
+    # worker's account open it once the worker's requirement is checked.
+    expect $L W17 "shm: sum right, 67108864 bytes, read-only in the worker: yes (none); sender's now 0 bytes
+shm: reply buffer 300000 bytes, ends 5 5, read-only yes (none)
+shm: a received buffer sent on: kept 300000 bytes, first 5 (none)" "$(section W17shm "$out")"
+    # secret SharedBuffers cross it too, locked at both ends as for any worker.
+    expect $L W17 "seal: worker's argument secret 1, read-only 1; reply secret 1, read-only 1 (none)
+seal: reply 4 bytes, plaintext ABC!
+seal: sender's now 0 bytes, bytes null
+seal: copy secret 1, writable 1
+seal: plain parameter stays plain: worker secret 0, sender's now 0 bytes, bytes null (none)" "$(section W17seal "$out")"
     expect $L W17 "crash: IPC: the worker exited or crashed during the call
 after: add 7 (none), new process yes" "$(section W17x "$out")"
     expect $L W17 "status installed" "$(section W17idle "$out")"

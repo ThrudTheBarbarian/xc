@@ -311,7 +311,7 @@ class IPCPluginLink
         {
         if (pipe == (IPCWinPipe*)0)
             return (IPCMessage*)0;
-        return IPCWinWire.take(pipe, limits, why);
+        return IPCWinWire.take(pipe, limits, why, (pointer)0, false);
         }
 
     // The boundary regions of a message as SharedBuffers for the outer

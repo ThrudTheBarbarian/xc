@@ -1235,6 +1235,54 @@ class SharedBuffer <SecureCodable>
         return ok != (i32)0 ? (u64)out : (u64)0;
         }
 
+    // Sent to another process that takes it from here: the section handle
+    // stays open in this process (the caller closes it once the receiver has
+    // duplicated it), and the buffer is emptied. 0 when none could be made.
+    // A system worker's client sends regions this way: the worker, which the
+    // client let open its process, duplicates the handle into itself.
+    u64 _takeSectionLocal(void)
+        {
+        pointer sec = (pointer)0;
+        if (_sec != (pointer)0 && !_readOnly)
+            {
+            if (_secret && _bytes != (u8*)0)
+                Memory.unlockSecret((pointer)_bytes, _size);
+            UnmapViewOfFile((pointer)_bytes);
+            _bytes = (u8*)0;
+            sec = _sec;
+            _sec = (pointer)0;
+            _empty();
+            return (u64)sec;
+            }
+        u64 size = _size > (u64)0 ? _size : (u64)4096;      // an empty buffer: one page
+        sec = CreateFileMappingW((pointer)(i64)-1, (pointer)0, (u32)4, (u32)(size >> (u64)32), (u32)size, (u16*)0);
+        if (sec == (pointer)0)
+            {
+            _empty();
+            return (u64)0;
+            }
+        if (_length > (u64)0)
+            {
+            pointer v = MapViewOfFile(sec, (u32)2, (u32)0, (u32)0, size);
+            if (v == (pointer)0)
+                {
+                CloseHandle(sec);
+                _empty();
+                return (u64)0;
+                }
+            if (_secret)
+                Memory.lockSecret(v, size);
+            memcpy(v, (pointer)_bytes, _length);
+            if (_secret)
+                Memory.unlockSecret(v, size);
+            UnmapViewOfFile(v);
+            }
+        if (_secret && _bytes != (u8*)0 && _length > (u64)0 && SharedBuffer._protectWrite(_bytes, _size))
+            Memory.wipe((pointer)_bytes, (u64)_length);
+        _empty();
+        return (u64)sec;
+        }
+
     // A section handle another process duplicated into this one: copied
     // into a private read-only region and the handle closed, so a sender
     // that kept another view cannot change what the receiver checked (as

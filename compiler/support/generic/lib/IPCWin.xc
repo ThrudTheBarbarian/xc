@@ -83,6 +83,8 @@ i32 OpenProcessToken(pointer process, u32 access, pointer* token);
 i32 GetTokenInformation(pointer token, u32 cls, pointer info, u32 n, u32* need);
 i32 ConvertSidToStringSidA(pointer sid, u8** text);
 i32 ConvertStringSecurityDescriptorToSecurityDescriptorW(u16* text, u32 revision, pointer* sd, u32* size);
+i32 ConvertStringSidToSidA(u8* text, pointer* sid);
+u32 SetEntriesInAclW(u32 count, pointer entries, pointer oldAcl, pointer* newAcl);
 pointer LocalFree(pointer p);
 i32 QueryFullProcessImageNameW(pointer process, u32 flags, u16* name, u32* size);
 u32 WaitForSingleObject(pointer h, u32 ms);
@@ -355,8 +357,9 @@ class IPCWinPeer
         if (pid == (u32)0)
             return (IPCWinPeer*)0;
         // PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_DUP_HANDLE | SYNCHRONIZE;
-        // without PROCESS_DUP_HANDLE for a process of another account (a
-        // system worker's), which then receives no SharedBuffer.
+        // without PROCESS_DUP_HANDLE for a process of another account that
+        // has not let this worker take handles from it (an older client of a
+        // system worker, which then receives no SharedBuffer).
         pointer h = OpenProcess((u32)$101040, (i32)0, pid);
         bool dup = h != (pointer)0;
         if (h == (pointer)0)
@@ -384,7 +387,15 @@ class IPCWinPeer
         IPCWinPeer* p = IPCWinPeer.open(pid);
         if (p != (IPCWinPeer*)0 || pid == (u32)0)
             return p;
-        if (!pipe.waitData((u32)5000) || ImpersonateNamedPipeClient(pipe.h) == (i32)0)
+        // A client of a system worker lets that worker's account take handles
+        // from its process (IPCWinPeer.grantDup) before its hello, which is
+        // the pipe's first data.
+        if (!pipe.waitData((u32)5000))
+            return (IPCWinPeer*)0;
+        p = IPCWinPeer.open(pid);
+        if (p != (IPCWinPeer*)0)
+            return p;
+        if (ImpersonateNamedPipeClient(pipe.h) == (i32)0)
             return (IPCWinPeer*)0;
         pointer tok = (pointer)0;
         i32 ok = OpenThreadToken(GetCurrentThread(), (u32)8, (i32)1, &tok);   // TOKEN_QUERY, as this process
@@ -411,8 +422,49 @@ class IPCWinPeer
         }
 
     // The process SharedBuffers are handed to, or null when it may not take
-    // them (a system worker and its clients).
+    // them (a system worker and an older client of one).
     pointer target(void) { return canDup ? proc : (pointer)0; }
+
+    // Lets the worker whose account `sid` names (a system worker's pipe
+    // owner) take handles from this process: PROCESS_DUP_HANDLE, and what
+    // its OpenProcess asks beside it, added to this process's own DACL. A
+    // client of a system worker calls this once the worker's requirement is
+    // checked, so the worker can open this process and pass SharedBuffer
+    // sections both ways. False when the DACL cannot be changed.
+    static bool grantDup(String* sid)
+        {
+        if (sid == (String*)0 || sid.byteLength() == (u32)0)
+            return false;
+        pointer psid = (pointer)0;
+        if (ConvertStringSidToSidA(sid.cString(), &psid) == (i32)0 || psid == (pointer)0)
+            return false;
+        pointer old = (pointer)0;
+        pointer sd = (pointer)0;
+        if (GetSecurityInfo(GetCurrentProcess(), (u32)6, (u32)4, (pointer*)0, (pointer*)0, &old, (pointer*)0, &sd) != (u32)0)
+            {
+            LocalFree(psid);
+            return false;
+            }
+        // EXPLICIT_ACCESS_W, 48 bytes: access, mode, inheritance, padding;
+        // TRUSTEE_W: multiple trustee, its operation, form, type, padding, SID.
+        u8 ea[48];
+        Memory.wipe((pointer)&ea[0], (u64)48);
+        *(u32*)(pointer)(ea + 0) = (u32)$101040;    // PROCESS_DUP_HANDLE | QUERY_LIMITED_INFORMATION | SYNCHRONIZE
+        *(u32*)(pointer)(ea + 4) = (u32)1;          // GRANT_ACCESS
+        *(u32*)(pointer)(ea + 8) = (u32)0;          // NO_INHERITANCE
+        *(u32*)(pointer)(ea + 28) = (u32)0;         // TRUSTEE_IS_SID
+        *(pointer*)(pointer)(ea + 40) = psid;       // ptstrName: the SID
+        pointer dacl = (pointer)0;
+        u32 rc = SetEntriesInAclW((u32)1, (pointer)&ea[0], old, &dacl);
+        bool ok = false;
+        if (rc == (u32)0 && dacl != (pointer)0)
+            ok = SetSecurityInfo(GetCurrentProcess(), (u32)6, (u32)4, (pointer)0, (pointer)0, dacl, (pointer)0) == (u32)0;
+        if (dacl != (pointer)0)
+            LocalFree(dacl);
+        LocalFree(sd);
+        LocalFree(psid);            // ConvertStringSidToSidA allocates it with LocalAlloc
+        return ok;
+        }
 
     // The SHA-256 of its image, lowercase hex; null when it cannot be read.
     // The file is opened denying writers for as long as it is read.
@@ -704,6 +756,14 @@ class IPCWinPeer
 
 // ── Messages on the pipe ──────────────────────────────────────────────────
 
+// A section handle this process still holds open for a message sent to a
+// system worker: the worker duplicates it from this process when it reads
+// the message (IPCWinWire.putLocal).
+class IPCWinHandle : Object
+    {
+    u64 h;
+    }
+
 class IPCWinWire
     {
     // Writes one message, its SharedBuffers as read-only section handles
@@ -726,7 +786,11 @@ class IPCWinWire
             {
             hs[i] = ((SharedBuffer*)bs.get(i))._takeSection(peer);
             if (hs[i] == (u64)0)
+                {
+                for (u32 j = (u32)0; j < i; j++)
+                    CloseHandle((pointer)hs[j]);
                 return (i32)3;
+                }
             }
         m.descriptors = nb;
         Data* framed = m.encode();      // a secret payload's frame is secret storage too
@@ -735,6 +799,64 @@ class IPCWinWire
                 for (u32 k = (u32)0; k < (u32)8; k++)
                     framed.appendByte((u8)(hs[i] >> ((u64)8 * (u64)k)));
         return pipe.write(framed.bytes(), framed.length()) ? (i32)0 : (i32)1;
+        }
+
+    // Writes one message to a system worker, its SharedBuffers as section
+    // handles in this process (SharedBuffer._takeSectionLocal; each buffer
+    // emptied); the handles are added to `keep` for the caller to close once
+    // the worker has read the message (the worker duplicates each from this
+    // process). 0 when it went, 1 when the connection has gone, 2 when there
+    // are more buffers than a message carries, 3 when no section could be
+    // made for one.
+    static i32 putLocal(IPCWinPipe* pipe, u16 kind, u64 id, u32 method, Data* payload, Array* keep)
+        {
+        IPCMessage* m = IPCMessage.make(kind, id, method, payload);
+        Array* bs = IPCPayload.of(payload);
+        u32 nb = bs == (Array*)0 ? (u32)0 : bs.count();
+        if (nb > IPCMessage.maxDescriptors())
+            return (i32)2;
+        u64 hs[64];                     // IPCMessage.maxDescriptors()
+        for (u32 i = (u32)0; i < nb; i++)
+            {
+            hs[i] = ((SharedBuffer*)bs.get(i))._takeSectionLocal();
+            if (hs[i] == (u64)0)
+                {
+                for (u32 j = (u32)0; j < i; j++)
+                    CloseHandle((pointer)hs[j]);
+                return (i32)3;
+                }
+            }
+        m.descriptors = nb;
+        Data* framed = m.encode();
+        if (nb > (u32)0)
+            for (u32 i = (u32)0; i < nb; i++)
+                for (u32 k = (u32)0; k < (u32)8; k++)
+                    framed.appendByte((u8)(hs[i] >> ((u64)8 * (u64)k)));
+        bool ok = pipe.write(framed.bytes(), framed.length());
+        if (!ok)
+            {
+            for (u32 i = (u32)0; i < nb; i++)
+                CloseHandle((pointer)hs[i]);
+            return (i32)1;
+            }
+        for (u32 i = (u32)0; i < nb; i++)
+            {
+            IPCWinHandle* kh = new IPCWinHandle();
+            kh.h = hs[i];
+            keep.add((Object*)kh);
+            }
+        return (i32)0;
+        }
+
+    // Closes the section handles of a message sent with putLocal, once the
+    // worker has read it, and empties the list.
+    static void _closeHandles(Array* a)
+        {
+        if (a == (Array*)0)
+            return;
+        for (u32 i = (u32)0; i < a.count(); i++)
+            CloseHandle((pointer)((IPCWinHandle*)a.get(i)).h);
+        a.removeAll();
         }
 
     // Why put returned 2 or 3.
@@ -772,7 +894,13 @@ class IPCWinWire
     // (`why` says so, and the connection is closed). A message over the
     // limit is read and dropped: it comes back without its payload, `why`
     // saying it was too large, and the connection carries on.
-    static IPCMessage* take(IPCWinPipe* pipe, CoderLimits* limits, IPCError** why)
+    // `raw`: the descriptors are handles in the sender's process, to be
+    // duplicated into this one from `fromProc` (a system worker reading a
+    // client's message, putLocal); a message with descriptors and no
+    // `fromProc` is refused without touching them. Otherwise each is already
+    // a handle in this process. Null `fromProc` with `raw` false on the
+    // client side.
+    static IPCMessage* take(IPCWinPipe* pipe, CoderLimits* limits, IPCError** why, pointer fromProc, bool raw)
         {
         why[0] = (IPCError*)0;
         u8 h[28];
@@ -809,19 +937,42 @@ class IPCWinWire
         else if (n > (u64)0 && !IPCWinWire._exact(pipe, b + IPCMessage.headerBytes(), (u32)n, &more))
             return (IPCMessage*)0;
         u64 hs[64];
+        bool noPull = raw && fromProc == (pointer)0 && nf > (u32)0;
+        u32 got = (u32)0;
         for (u32 i = (u32)0; i < nf; i++)
             {
             u8 v[8];
             if (!IPCWinWire._exact(pipe, &v[0], (u32)8, &more))
+                {
+                for (u32 j = (u32)0; j < got; j++)
+                    CloseHandle((pointer)hs[j]);
                 return (IPCMessage*)0;
+                }
             u64 x = (u64)0;
             for (u32 k = (u32)0; k < (u32)8; k++)
                 x = x | ((u64)v[k] << ((u64)8 * (u64)k));
+            if (raw)
+                {
+                pointer dup = (pointer)0;
+                x = (!noPull && DuplicateHandle(fromProc, (pointer)x, GetCurrentProcess(), &dup,
+                                                (u32)4, (i32)0, (u32)0) != (i32)0)
+                    ? (u64)dup : (u64)0;
+                }
             hs[i] = x;
+            got = i + (u32)1;
             }
         if (more)
             {
+            for (u32 j = (u32)0; j < got; j++)
+                CloseHandle((pointer)hs[j]);
             why[0] = IPCError.withC(IPCError.decodeFailed(), "IPC: a message longer than its header says");
+            pipe.close();
+            return (IPCMessage*)0;
+            }
+        if (noPull)
+            {
+            why[0] = IPCError.withC(IPCError.decodeFailed(),
+                   "IPC: a SharedBuffer from a client whose process this worker cannot open");
             pipe.close();
             return (IPCMessage*)0;
             }
@@ -872,8 +1023,18 @@ class IPCWinWire
 class IPCWinWait
     {
     u64 id;
+    u64 seq;            // the send's place in the connection's order
     IPCPending* p;
     bool hello;
+    Array* raw;         // section handles the worker has yet to duplicate (putLocal)
+    }
+
+// A one-way call whose section handles the worker has not yet duplicated
+// (putLocal): closed once a later call is answered.
+class IPCWinRaw : Object
+    {
+    u64 seq;
+    Array* hs;
     }
 
 class IPCWinTransport : IPCTransport
@@ -890,6 +1051,9 @@ class IPCWinTransport : IPCTransport
     bool _stale;        // the worker went away: the next call connects again
     bool _helloDone;
     IPCError* _refused;
+    bool _rawOk;        // this process let the system worker open it (grantDup)
+    Array* _rawSends;   // IPCWinRaw: one-way sends with local handles, under the connection's lock
+    u64 _sendSeq;       // the order of this connection's sends, under the connection's lock
 
     // Connects and checks the worker; null with c failed when it cannot.
     static IPCWinTransport* open(IPCConnection* c, String* name, IPCRequirement* req, bool system)
@@ -900,6 +1064,7 @@ class IPCWinTransport : IPCTransport
         t._req = req;
         t._system = system;
         t._waits = new Array();
+        t._rawSends = new Array();
         IPCError* e = t._connect();
         if (e != (IPCError*)0)
             {
@@ -952,6 +1117,10 @@ class IPCWinTransport : IPCTransport
             p.close();
             return IPCError.with(IPCError.authenticationFailed(), String.withFormat("IPC: the worker fails the requirement: %s", why.cString()));
             }
+        // A system worker's account may not open this process: grant it
+        // taking handles from here, now that it is the worker checked above
+        // (before the hello, which the worker waits for before opening us).
+        _rawOk = _system && IPCWinPeer.grantDup(who.pipeOwner);
         _pipe = p;
         _peer = who;
         _stale = false;
@@ -1022,18 +1191,60 @@ class IPCWinTransport : IPCTransport
     void _put(IPCConnection* c, IPCPending* p, u16 kind, Data* payload, bool hello)
         {
         u64 id = (u64)0;
+        u64 seq = (u64)0;
         IPCWinWait* w = (IPCWinWait*)0;
+        c._lock.lock();
+        _sendSeq = _sendSeq + (u64)1;
+        seq = _sendSeq;
         if (p.hasDone || p.wake != (Sem*)0)
             {
-            c._lock.lock();
             _nextId = _nextId + (u64)1;
             id = _nextId;
             w = new IPCWinWait();
             w.id = id;
+            w.seq = seq;
             w.p = p;
             w.hello = hello;
             _waits.add((Object*)w);
-            c._lock.unlock();
+            }
+        c._lock.unlock();
+        Array* bs = IPCPayload.of(payload);
+        u32 nb = bs == (Array*)0 ? (u32)0 : bs.count();
+        if (_system && nb > (u32)0)
+            {
+            // To a system worker this process's section handles go as they
+            // are: the worker duplicates each from here. It says in its
+            // hello that it can, and this process let it open us.
+            if (!_rawOk || (c._peerCaps & IPCHello.capRawBuffers()) == (u32)0)
+                {
+                if (w != (IPCWinWait*)0)
+                    _drop(w);
+                c._replied(p, (Data*)0, (Error*)IPCWinWire._cannotSend((i32)4));
+                return;
+                }
+            Array* keep = new Array();
+            i32 rc = IPCWinWire.putLocal(_pipe, kind, id, p.method, payload, keep);
+            if (rc != (i32)0)
+                {
+                IPCWinWire._closeHandles(keep);
+                if (w != (IPCWinWait*)0)
+                    _drop(w);
+                c._replied(p, (Data*)0, (Error*)(rc >= (i32)2 ? IPCWinWire._cannotSend(rc)
+                                                             : IPCError.withC(IPCError.interrupted(), "IPC: the worker went away")));
+                return;
+                }
+            if (w != (IPCWinWait*)0)
+                w.raw = keep;
+            else
+                {
+                IPCWinRaw* r = new IPCWinRaw();
+                r.seq = seq;
+                r.hs = keep;
+                c._lock.lock();
+                _rawSends.add((Object*)r);
+                c._lock.unlock();
+                }
+            return;
             }
         i32 rc = IPCWinWire.put(_pipe, _system ? (pointer)0 : _peer.target(), kind, id, p.method, payload);
         if (rc != (i32)0)
@@ -1045,8 +1256,35 @@ class IPCWinTransport : IPCTransport
             }
         }
 
+    // Releases the one-way calls' section handles sent before `seq`: the
+    // answer to the call at `seq` means the worker read them all (it reads
+    // its pipe in order).
+    void _releaseBefore(u64 seq)
+        {
+        Array* done = new Array();
+        _owner._lock.lock();
+        Array* keep = new Array();
+        for (u32 i = (u32)0; i < _rawSends.count(); i++)
+            {
+            IPCWinRaw* r = (IPCWinRaw*)_rawSends.get(i);
+            if (r.seq < seq)
+                done.add((Object*)r);
+            else
+                keep.add((Object*)r);
+            }
+        _rawSends = keep;
+        _owner._lock.unlock();
+        for (u32 i = (u32)0; i < done.count(); i++)
+            IPCWinWire._closeHandles(((IPCWinRaw*)done.get(i)).hs);
+        }
+
     void _drop(IPCWinWait* w)
         {
+        if (w.raw != (Array*)0)
+            {
+            IPCWinWire._closeHandles(w.raw);
+            w.raw = (Array*)0;
+            }
         _owner._lock.lock();
         for (u32 i = (u32)0; i < _waits.count(); i++)
             if (_waits.get(i) == (Object*)w)
@@ -1082,7 +1320,7 @@ class IPCWinTransport : IPCTransport
         while (true)
             {
             IPCError* why = (IPCError*)0;
-            IPCMessage* m = IPCWinWire.take(pipe, _owner._limits, &why);
+            IPCMessage* m = IPCWinWire.take(pipe, _owner._limits, &why, (pointer)0, false);
             if (m == (IPCMessage*)0)
                 break;
             if (m.callId == (u64)0)
@@ -1095,6 +1333,12 @@ class IPCWinTransport : IPCTransport
             IPCWinWait* w = _take(m.callId);
             if (w == (IPCWinWait*)0)
                 continue;                       // a call that timed out
+            if (w.raw != (Array*)0)
+                {
+                IPCWinWire._closeHandles(w.raw);
+                w.raw = (Array*)0;
+                }
+            _releaseBefore(w.seq);
             if (why != (IPCError*)0)
                 _owner._replied(w.p, (Data*)0, (Error*)why);
             else if (m.kind == IPCMessage.error())
@@ -1104,15 +1348,30 @@ class IPCWinTransport : IPCTransport
             else
                 _owner._replied(w.p, m.payload, (Error*)0);
             }
+        // The connection is gone: the section handles the worker never
+        // duplicated are closed, and the calls in flight collected.
+        _owner._lock.lock();
+        Array* left = _waits;
+        _waits = new Array();
+        Array* raws = _rawSends;
+        _rawSends = new Array();
+        _owner._lock.unlock();
+        for (u32 i = (u32)0; i < left.count(); i++)
+            {
+            IPCWinWait* w = (IPCWinWait*)left.get(i);
+            if (w.raw != (Array*)0)
+                {
+                IPCWinWire._closeHandles(w.raw);
+                w.raw = (Array*)0;
+                }
+            }
+        for (u32 i = (u32)0; i < raws.count(); i++)
+            IPCWinWire._closeHandles(((IPCWinRaw*)raws.get(i)).hs);
         if (pipe != _pipe || _closed)
             return;
         // The worker went away: what was in flight fails first, then
         // onInterrupted, and the next call connects again.
         _stale = true;
-        _owner._lock.lock();
-        Array* left = _waits;
-        _waits = new Array();
-        _owner._lock.unlock();
         IPCError* e = _refused != (IPCError*)0 ? _refused
                     : IPCError.withC(IPCError.interrupted(), "IPC: the worker exited or crashed during the call");
         for (u32 i = (u32)0; i < left.count(); i++)
@@ -2177,6 +2436,7 @@ class IPCWin
         srv.sa = sa;
         srv.next = first;
         srv.req = clients != (IPCRequirement*)0 ? clients : IPCRequirement.sameUser();
+        srv.system = system;
         Thread* th = Thread.spawn(&srv.run);
         th.detach();
         IPCIdle.shared().serving();
@@ -2191,6 +2451,7 @@ class IPCWinServer
     pointer sa;
     pointer next;       // the instance waiting for the next client
     IPCRequirement* req;
+    bool system;        // a service under the Service Control Manager
 
     void run(void)
         {
@@ -2220,6 +2481,7 @@ class IPCWinServer
             k.svc = svc;
             k.pipe = IPCWinPipe.of(h);
             k.req = req;
+            k.system = system;
             Thread* th = Thread.spawn(&k.run);
             th.detach();
             }
@@ -2234,6 +2496,7 @@ class IPCWinClient
     IPCWinPipe* pipe;
     IPCWinPeer* peer;
     IPCRequirement* req;
+    bool system;        // a system worker's client: raw section handles from the client's process
 
     void run(void)
         {
@@ -2265,7 +2528,8 @@ class IPCWinClient
         while (true)
             {
             IPCError* bad = (IPCError*)0;
-            IPCMessage* m = IPCWinWire.take(pipe, svc.limits, &bad);
+            IPCMessage* m = IPCWinWire.take(pipe, svc.limits, &bad,
+                                            system && peer.canDup ? peer.proc : (pointer)0, system);
             if (m == (IPCMessage*)0)
                 break;
             // The client is still the process that was checked, at each call.
@@ -2293,7 +2557,10 @@ class IPCWinClient
         u64 id = m.callId;
         if (m.kind == IPCMessage.hello())
             {
-            IPCWinWire.put(p, proc, IPCMessage.helloAck(), id, (u32)0, IPC._helloRecord(svc.iface));
+            // A system worker says it takes section handles from its
+            // clients' processes (IPCHello.capRawBuffers).
+            IPCWinWire.put(p, proc, IPCMessage.helloAck(), id, (u32)0,
+                           IPC._helloRecordCaps(svc.iface, system ? IPCHello.capRawBuffers() : (u32)0));
             return;
             }
         if (m.kind != IPCMessage.call())

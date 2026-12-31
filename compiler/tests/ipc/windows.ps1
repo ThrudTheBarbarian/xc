@@ -115,6 +115,7 @@ if ($admin) {
     Case W17s @("status", $sn)
     Case W17c @("calls", $sn)
     Case W17shm @("shm", $sn)
+    Case W17seal @("seal", $sn)
     Case W17x @("restarted", $sn)
     for ($i = 0; $i -lt 120; $i++) { $st = .\client.exe status $sn; if ($st -ne "status running") { break }; Start-Sleep -Milliseconds 250 }
     Write-Output "=== W17idle"; Write-Output $st

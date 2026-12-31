@@ -278,6 +278,12 @@ class IPCHello <SecureCodable>
     u32 major;
     u32 minor;
     String* hashes;     // each method's signature hash, by index, comma-separated
+    u32 caps;           // what the worker can do beyond the base protocol (0 when none)
+
+    // The worker takes SharedBuffer regions as handles in the sender's
+    // process, duplicated from it (Windows: a system worker, whose clients
+    // grant it PROCESS_DUP_HANDLE on their own processes).
+    static u32 capRawBuffers(void) { return (u32)1; }
 
     static IPCHello* of(IPCInterface* i)
         {
@@ -316,6 +322,8 @@ class IPCHello <SecureCodable>
         c.encodeU32(major, "major");
         c.encodeU32(minor, "minor");
         c.encodeObject(hashes, "hashes");
+        if (caps != (u32)0)
+            c.encodeU32(caps, "caps");
         }
 
     void initWithCoder(Coder* c)
@@ -324,6 +332,7 @@ class IPCHello <SecureCodable>
         major = c.decodeU32("major");
         minor = c.decodeU32("minor");
         hashes = (String* ?)c.decodeObjectOfClass("hashes", "String");
+        caps = c.containsKey("caps") ? c.decodeU32("caps") : (u32)0;
         if (name == (String*)0)
             name = String.withCString("");
         if (hashes == (String*)0)
@@ -941,6 +950,7 @@ class IPCConnection
     IPCError* _why;     // why it is invalid
     u32 _peerMajor;
     u32 _peerMinor;
+    u32 _peerCaps;      // the worker's IPCHello.caps
     Array* _peerHashes;
     block _onInvalidated void(void);
     bool _hasOnInvalidated;
@@ -1025,6 +1035,7 @@ class IPCConnection
         _lock.lock();
         _peerMajor = h.major;
         _peerMinor = h.minor;
+        _peerCaps = h.caps;
         _peerHashes = h.hashList();
         _lock.unlock();
         }
@@ -1523,7 +1534,14 @@ class IPC
     // the hello with this.
     static Data* _helloRecord(IPCInterface* iface)
         {
-        return Coder.archive((Object*)IPCHello.of(iface), (u8)0);
+        return IPC._helloRecordCaps(iface, (u32)0);
+        }
+
+    static Data* _helloRecordCaps(IPCInterface* iface, u32 caps)
+        {
+        IPCHello* h = IPCHello.of(iface);
+        h.caps = caps;
+        return Coder.archive((Object*)h, (u8)0);
         }
 
     // A proxy for the worker serving `name`: cast it to the protocol. It is
