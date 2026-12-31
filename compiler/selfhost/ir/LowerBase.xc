@@ -541,6 +541,11 @@ class ClassInfo
     // a load-time constructor of its own, named here).
     Map* _valueGlobals;
     String* _globalInitFn;
+    // A program with a main: the constructor above is created before
+    // lowering so main's prologue can call it, and its body is lowered after
+    // the declarations (#2164).
+    bool _mainCallsGlobalInit;
+    Node* _mainGlobalInitCtor;
     IRModule* _m;
     IRFunc* _fn;
     IRBlock* _blk;
@@ -22484,7 +22489,9 @@ class ClassInfo
         // no main, the load-time constructor made for them does all of this
         // (#1455).
         bool globalInitFn = _globalInitFn != 0 && _fn.name().equals(_globalInitFn);
-        if ((isName(_fn.name(), "main") || globalInitFn) && _pendingGlobalInits.count() > (u32)0)
+        if (isName(_fn.name(), "main") && _mainCallsGlobalInit && _globalInitFn != 0)
+            emitMethodCall(_globalInitFn, (IRValue*)0, new Array(), String.withCString("void"), false);
+        if (globalInitFn && _pendingGlobalInits.count() > (u32)0)
             {
             Array* pend = _pendingGlobalInits;
             _pendingGlobalInits = new Array();

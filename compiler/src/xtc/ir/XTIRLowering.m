@@ -562,6 +562,11 @@
 // load-time constructor of its own, named here).
 @property(nonatomic) NSMutableDictionary<NSString*, XTIRClassInfo*>* valueClassGlobals;
 @property(nonatomic, copy, nullable) NSString* globalInitFunctionName;
+// A program with a main: the constructor above is created before lowering so
+// main's prologue can call it, and its body is lowered after the declarations
+// (#2164).
+@property(nonatomic) BOOL mainCallsGlobalInit;
+@property(nonatomic, strong, nullable) XTFunctionDeclNode* mainGlobalInitCtor;
 
 // Per-class static-data block: className → symbol-id of the
 // `__sdata_<Class>` DataGlobal (sized to the instance layout, zeroed).
@@ -24770,9 +24775,20 @@ static void xtCollectAsmIdentifiers(NSString* line, NSMutableSet<NSString*>* out
     // A global instance (#641) is set up here too, in declaration order with
     // the initialisers: its storage starts zeroed, so its vtable is seeded, its
     // members are set up and its init runs. In a module with no main, the
-    // load-time constructor made for them does all of this (#1455).
+    // load-time constructor made for them does all of this (#1455); in a
+    // program with a main they live in a function of their own, inserted
+    // before main's first statement (#2164).
     BOOL globalInitFn = self.globalInitFunctionName && [fn.name isEqualToString:self.globalInitFunctionName];
-    if (([fn.name isEqualToString:@"main"] || globalInitFn) && self.pendingGlobalInits.count)
+    if ([fn.name isEqualToString:@"main"] && self.mainCallsGlobalInit && self.globalInitFunctionName)
+        {
+        XTIRSymbol* gs = [self.module symbolForName:self.globalInitFunctionName];
+        if (gs)
+            [self emitCall:[self.module.symbols indexOfObjectIdenticalTo:gs]
+                  callConv:[XTIRCallConv standard]
+                 argValues:@[]
+                resultType:nil];
+        }
+    if (globalInitFn && self.pendingGlobalInits.count)
         {
         NSArray<XTVariableDeclNode*>* pend = [self.pendingGlobalInits copy];
         [self.pendingGlobalInits removeAllObjects];
@@ -26921,6 +26937,42 @@ static void xtCollectAsmIdentifiers(NSString* line, NSMutableSet<NSString*>* out
         [L preScanGlobalVariable:(XTVariableDeclNode*)decl];
         }
 
+    // A program with a main puts its deferred global initialisers in a
+    // function of their own, __xtc_ginit_<first global> — the constructor a
+    // module with no main gets, but called once from main's prologue instead
+    // of at load time (#2164): main's locals no longer grow with the number
+    // of globals. The symbol is registered here, before any body lowers, so
+    // main's call can name it; the body is lowered after the declarations.
+    BOOL programHasMain = NO;
+    for (XTASTNode* decl in program.declarations)
+        {
+        if (decl.nodeKind != XTASTNodeKindFunctionDecl)
+            continue;
+        XTFunctionDeclNode* f = (XTFunctionDeclNode*)decl;
+        if (f.body && [f.funcName isEqualToString:@"main"])
+            {
+            programHasMain = YES;
+            break;
+            }
+        }
+    if (programHasMain && L.pendingGlobalInits.count > 0)
+        {
+        XTVariableDeclNode* g = L.pendingGlobalInits.firstObject;
+        L.globalInitFunctionName = [@"__xtc_ginit_" stringByAppendingString:g.varName];
+        XTFunctionDeclNode* ctor =
+            [[XTFunctionDeclNode alloc] initWithName:L.globalInitFunctionName
+                                         returnTypes:@[ [XTType voidType] ]
+                                          parameters:@[]
+                                           isVarArgs:NO
+                                                body:[[XTBlockNode alloc] initWithStatements:@[]
+                                                                                   location:g.location]
+                                            location:g.location];
+        ctor.isModuleInit = NO;
+        L.mainCallsGlobalInit = YES;
+        L.mainGlobalInitCtor = ctor;
+        [L preScanFunction:ctor];
+        }
+
     // ARC: classify which functions/methods return a RETAINED (+1) class
     // pointer (task #123). Needs the whole program (fixpoint over the call
     // graph) and runs before any body lowers so the temp-release path can
@@ -26980,6 +27032,16 @@ static void xtCollectAsmIdentifiers(NSString* line, NSMutableSet<NSString*>* out
             [sym setValue:@(YES) forKey:@"escapes"];
             }
         }
+
+    // The main-program global constructor whose symbol was registered before
+    // lowering (#2164): its body is the deferred global initialisers.
+    if (L.mainGlobalInitCtor)
+        {
+        [L lowerFunction:L.mainGlobalInitCtor];
+        L.mainGlobalInitCtor = nil;
+        }
+    if (diag.hasFatalError)
+        return nil;
 
     // The globals a module with no main (a library, an object built with -c)
     // cannot fold, instances and string literals and expressions alike, are

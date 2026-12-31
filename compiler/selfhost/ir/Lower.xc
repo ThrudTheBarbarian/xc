@@ -73,6 +73,8 @@
         {
         _pendingGlobalInits = new Array();
         _valueGlobals = new Map();
+        _mainCallsGlobalInit = false;
+        _mainGlobalInitCtor = (Node*)0;
         _m = new IRModule();
         _m.setName(moduleName);
 
@@ -408,6 +410,38 @@
                     _pendingGlobalInits.add((Object*)d);
                 }
             }
+        // A program with a main puts its deferred global initialisers in a
+        // function of their own, __xtc_ginit_<first global> -- the
+        // constructor a module with no main gets, but called once from main's
+        // prologue instead of at load time (#2164): main's locals no longer
+        // grow with the number of globals. The symbol is registered here,
+        // before any body lowers, so main's call can name it; the body is
+        // lowered after the declarations.
+        bool programHasMain = false;
+        for (u32 i = (u32)0; i < program.kidCount(); i = i + (u32)1)
+            {
+            Node* d = program.kid(i);
+            if (d.kind() != (u16)nkFunctionDecl) continue;
+            if (!isName(d.name(), "main")) continue;
+            bool hasBody = false;
+            for (u32 b = (u32)0; b < d.kidCount(); b = b + (u32)1)
+                if (d.kid(b).kind() == (u16)nkBlock) hasBody = true;
+            if (hasBody) { programHasMain = true; break; }
+            }
+        if (programHasMain && _pendingGlobalInits.count() > (u32)0)
+            {
+            Node* g = (Node*)_pendingGlobalInits.get((u32)0);
+            _globalInitFn = String.withFormat("__xtc_ginit_%s", g.name().cString());
+            Node* ctor = Node.withName((u16)nkFunctionDecl, _globalInitFn);
+            ctor.setOp(String.withCString("void"));
+            ctor.setPos(g.fileId(), g.line(), g.col());
+            Node* body = Node.with((u16)nkBlock);
+            body.setPos(g.fileId(), g.line(), g.col());
+            ctor.add(body);
+            _m.addSym(IRSymbol.func(_globalInitFn, self.signatureOf(ctor), false, false));
+            _mainGlobalInitCtor = ctor;
+            _mainCallsGlobalInit = true;
+            }
         for (u32 i = (u32)0; i < program.kidCount(); i = i + (u32)1)
             {
             Node* d = program.kid(i);
@@ -422,6 +456,17 @@
                 }
             else if (d.kind() == (u16)nkClassDecl)
                 self.lowerClass(d);
+            if (_failed)
+                return (IRModule*)0;
+            }
+        // The main-program global constructor whose symbol was registered
+        // before lowering (#2164): its body is the deferred global
+        // initialisers.
+        if (_mainGlobalInitCtor != (Node*)0)
+            {
+            Node* ctor = _mainGlobalInitCtor;
+            _mainGlobalInitCtor = (Node*)0;
+            self.lowerFunction(ctor);
             if (_failed)
                 return (IRModule*)0;
             }

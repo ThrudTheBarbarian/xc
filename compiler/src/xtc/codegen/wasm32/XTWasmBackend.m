@@ -376,20 +376,396 @@ static uint32_t sHeapBase = 1u << 20;
     sStackSize = bytes ? (uint32_t)((bytes + 15) & ~(NSUInteger)15) : kWasmStackSize;
 }
 
-// ── Local naming (-O1+): dense rank instead of raw value id ────────────────
-// The opt passes allocate value ids for values that later die (an aborted
-// narrowing, a DCE'd clone), so raw ids carry GAPS whose exact pattern only
-// the original's allocation history knows. The self-hosted twin numbers its
-// pass-created values densely after the fact (numberFreshValues), so raw ids
-// can never agree above -O0. Both sides therefore name locals by the RANK of
-// the value id among the ids that appear in the FINAL body (params included)
-// — a set both sides provably share, in an order (ascending id) both sides'
-// monotone creation order preserves. At -O0 the map is nil and raw ids keep
-// the wasm-diff oracle text byte for byte.
+// ── Local naming: value id → wasm local number ──────────────────────────────
+// The map is built per function by assignLocalsForFn:ctx: (below): the ids
+// that appear in the FINAL body at -O1+ (so dead registered values — id gaps
+// from aborted narrowings, DCE'd clones — get no local), every registered id
+// at -O0. Locals are REUSED by live-range colouring per wasm value type
+// (#2164); parameters keep the leading numbers, and every declared local is
+// named after the smallest number its colour was given. The walk over the
+// ids is ASCENDING, a set both compilers share, so the names agree.
 static NSDictionary<NSNumber *, NSNumber *> *sValueRank;  // raw id → local number
 static uint32_t vnum(uint32_t vid) {
     NSNumber *r = sValueRank ? sValueRank[@(vid)] : nil;
     return r ? r.unsignedIntValue : vid;
+}
+
+// ── Local reuse by live-range colouring ──────────────────────────────────────
+// One wasm local per SSA value made a function's locals grow with its length
+// (#2164). Values of the same wasm type whose live ranges do not overlap now
+// share a local. The analysis has the shape of the arm64 back end's slot
+// colouring:
+//   * backward dataflow liveness with the SSA phi rule: a phi operand is an
+//     edge use at the END of its predecessor (live-out of the predecessor);
+//     a phi result is a def in its block;
+//   * positions are DOUBLED and laid out in reverse postorder (so a definition
+//     precedes its uses): a use sits at 2p, a definition at 2p+1;
+//   * a value's interval starts at its definition and ends at the later of
+//     its last read and the end of every block it is live-out of (a
+//     block-granular over-approximation);
+//   * loop extension, per back edge (target at or before the source in RPO):
+//     a value live at the loop header (live-in of the header, or an edge read
+//     into it) spans the whole loop, as does a value defined inside the loop
+//     and live into a block outside it.
+// Refused a shared local (each keeps a private local): parameters, values
+// holding a frame address (pinned locals and aggregate slots), phi results
+// and their inputs (a phi copy runs at a predecessor's end, outside the phi
+// result's interval), terminators' results, and values with no remaining
+// definition or no interval. The rest are assigned greedily by interval start
+// (ties by value id) to the lowest-numbered local of their wasm type whose
+// previous occupant's interval ended strictly before the new start.
++ (NSArray<NSString *> *)assignLocalsForFn:(XTIRFunction *)fn
+                                       ctx:(XTWasmFnCtx *)ctx {
+    NSArray<XTIRBlock *> *blocks = fn.blocks;
+    NSUInteger nb = blocks.count;
+    NSUInteger nIds = fn.nextValueId;
+
+    NSMutableDictionary<NSNumber *, NSNumber *> *localOf = [NSMutableDictionary dictionary];
+    uint32_t nextLocal = 0;
+    // Parameters keep the wasm param locals they had (vnum before the new map).
+    for (NSUInteger i = 0; i < fn.paramTypes.count; i++) {
+        uint32_t num = vnum((uint32_t)i);
+        localOf[@(i)] = @(num);
+        if (num + 1 > nextLocal) nextLocal = num + 1;
+    }
+
+    // Values a shared local is refused for.
+    NSMutableSet<NSNumber *> *defined = [NSMutableSet set];
+    NSMutableSet<NSNumber *> *noShare = [NSMutableSet set];
+    for (XTIRBlock *bb in blocks) {
+        for (XTIRInsn *phi in bb.phiNodes) {
+            if (phi.result) {
+                [defined addObject:@(phi.result.valueId)];
+                [noShare addObject:@(phi.result.valueId)];
+            }
+            for (XTIROperand *o in phi.operands)
+                if (o.kind == XTIROperandKindUse) [noShare addObject:@(o.valueId)];
+        }
+        for (XTIRInsn *ins in bb.instructions)
+            if (ins.result) [defined addObject:@(ins.result.valueId)];
+        if (bb.terminator && bb.terminator.result)
+            [noShare addObject:@(bb.terminator.result.valueId)];
+    }
+    for (NSNumber *k in ctx.pinnedOffset) [noShare addObject:k];
+    for (NSNumber *k in ctx.aggSlot) [noShare addObject:k];
+
+    // Successors (terminator block operands, in operand order) and phi-edge
+    // reads (phi operand (pred, value) is a use at the end of pred).
+    NSMutableArray<NSArray<NSNumber *> *> *succIdx = [NSMutableArray array];
+    for (NSUInteger bi = 0; bi < nb; bi++) {
+        NSMutableArray<NSNumber *> *s = [NSMutableArray array];
+        XTIRInsn *t = blocks[bi].terminator;
+        if (t) for (XTIROperand *o in t.operands)
+            if (o.kind == XTIROperandKindBlock && o.blockRef) {
+                NSUInteger si = [blocks indexOfObjectIdenticalTo:o.blockRef];
+                if (si != NSNotFound) [s addObject:@(si)];
+            }
+        [succIdx addObject:s];
+    }
+    NSMutableArray<NSMutableArray<NSNumber *> *> *phiEdgeByPred = [NSMutableArray array];
+    for (NSUInteger bi = 0; bi < nb; bi++) [phiEdgeByPred addObject:[NSMutableArray array]];
+    for (NSUInteger bi = 0; bi < nb; bi++)
+        for (XTIRInsn *phi in blocks[bi].phiNodes)
+            for (NSUInteger k = 0; k + 1 < phi.operands.count; k += 2) {
+                XTIROperand *bo = phi.operands[k], *vo = phi.operands[k + 1];
+                if (bo.kind != XTIROperandKindBlock || !bo.blockRef) continue;
+                if (vo.kind != XTIROperandKindUse) continue;
+                NSUInteger predBi = [blocks indexOfObjectIdenticalTo:bo.blockRef];
+                if (predBi != NSNotFound)
+                    [phiEdgeByPred[predBi] addObject:@(vo.valueId)];
+            }
+    // Reverse postorder over the CFG (successors in operand order; any block
+    // unreachable from the entry is rooted in block order after it) — the
+    // block layout the positions below are numbered in.
+    NSMutableArray<NSNumber *> *rpoOf = [NSMutableArray array];   // per block
+    for (NSUInteger i = 0; i < nb; i++) [rpoOf addObject:@(-1)];
+    {
+        NSMutableArray<NSNumber *> *visited = [NSMutableArray array];
+        for (NSUInteger i = 0; i < nb; i++) [visited addObject:@0];
+        NSMutableArray<NSNumber *> *post = [NSMutableArray array];
+        for (NSUInteger root = 0; root < nb; root++) {
+            if (visited[root].boolValue) continue;
+            visited[root] = @1;
+            NSMutableArray<NSNumber *> *stackB = [NSMutableArray arrayWithObject:@(root)];
+            NSMutableArray<NSNumber *> *stackI = [NSMutableArray arrayWithObject:@0];
+            while (stackB.count) {
+                NSUInteger b = stackB.lastObject.unsignedIntegerValue;
+                NSUInteger i = stackI.lastObject.unsignedIntegerValue;
+                NSArray<NSNumber *> *s = succIdx[b];
+                if (i < s.count) {
+                    stackI[stackI.count - 1] = @(i + 1);
+                    NSUInteger t = s[i].unsignedIntegerValue;
+                    if (!visited[t].boolValue) {
+                        visited[t] = @1;
+                        [stackB addObject:@(t)];
+                        [stackI addObject:@0];
+                    }
+                } else {
+                    [post addObject:@(b)];
+                    [stackB removeLastObject];
+                    [stackI removeLastObject];
+                }
+            }
+        }
+        for (NSUInteger k = 0; k < nb; k++)
+            rpoOf[post[nb - 1 - k].unsignedIntegerValue] = @(k);
+    }
+    NSMutableArray<NSNumber *> *rpoBlock = [NSMutableArray array];    // rpo → block index
+    for (NSUInteger k = 0; k < nb; k++) [rpoBlock addObject:@0];
+    for (NSUInteger bi = 0; bi < nb; bi++)
+        rpoBlock[rpoOf[bi].unsignedIntegerValue] = @(bi);
+
+    // ── Positions, defs and uses. ─────────────────────────────────────────
+    NSMutableArray<NSMutableSet<NSNumber *> *> *defSet = [NSMutableArray array];
+    NSMutableArray<NSMutableSet<NSNumber *> *> *ueUse = [NSMutableArray array];
+    NSMutableArray<NSMutableSet<NSNumber *> *> *phiResAt = [NSMutableArray array];
+    NSMutableArray<NSMutableSet<NSNumber *> *> *phiEdge = [NSMutableArray array];
+    NSMutableArray<NSNumber *> *blkEnd = [NSMutableArray array];      // per block
+    NSMutableArray<NSNumber *> *blkStart = [NSMutableArray array];    // per block
+    for (NSUInteger i = 0; i < nb; i++) {
+        [defSet addObject:[NSMutableSet set]];
+        [ueUse addObject:[NSMutableSet set]];
+        [phiResAt addObject:[NSMutableSet set]];
+        [phiEdge addObject:[NSMutableSet set]];
+        [blkEnd addObject:@0];
+        [blkStart addObject:@0];
+    }
+    NSMutableDictionary<NSNumber *, NSNumber *> *defPos = [NSMutableDictionary dictionary];
+    NSMutableDictionary<NSNumber *, NSNumber *> *defBlock = [NSMutableDictionary dictionary];
+    NSMutableDictionary<NSNumber *, NSNumber *> *lastUse = [NSMutableDictionary dictionary];
+    NSInteger pos = 0;
+    for (NSUInteger rk = 0; rk < nb; rk++) {
+        NSUInteger bi = rpoBlock[rk].unsignedIntegerValue;
+        XTIRBlock *b = blocks[bi];
+        [blkStart replaceObjectAtIndex:bi withObject:@(pos)];
+        NSMutableSet<NSNumber *> *defs = defSet[bi], *ue = ueUse[bi];
+        for (XTIRInsn *phi in b.phiNodes) {
+            if (phi.result) {
+                defPos[@(phi.result.valueId)] = @(pos);
+                defBlock[@(phi.result.valueId)] = @(bi);
+                [defs addObject:@(phi.result.valueId)];
+                [phiResAt[bi] addObject:@(phi.result.valueId)];
+            }
+            pos++;
+        }
+        for (XTIRInsn *insn in b.instructions) {
+            for (XTIROperand *o in insn.operands) {
+                if (o.kind != XTIROperandKindUse) continue;
+                NSNumber *v = @(o.valueId);
+                if (![defs containsObject:v]) [ue addObject:v];
+                lastUse[v] = @(pos);
+            }
+            if (insn.result) {
+                defPos[@(insn.result.valueId)] = @(pos);
+                defBlock[@(insn.result.valueId)] = @(bi);
+                [defs addObject:@(insn.result.valueId)];
+            }
+            pos++;
+        }
+        if (b.terminator) {
+            for (XTIROperand *o in b.terminator.operands) {
+                if (o.kind != XTIROperandKindUse) continue;
+                NSNumber *v = @(o.valueId);
+                if (![defs containsObject:v]) [ue addObject:v];
+                lastUse[v] = @(pos);
+            }
+            pos++;
+        }
+        blkEnd[bi] = @(pos - 1);
+    }
+    for (NSUInteger bi = 0; bi < nb; bi++)
+        for (NSNumber *v in phiEdgeByPred[bi]) [phiEdge[bi] addObject:v];
+
+    // Backward dataflow to a fixpoint.
+    NSMutableArray<NSMutableSet<NSNumber *> *> *liveIn = [NSMutableArray array];
+    NSMutableArray<NSMutableSet<NSNumber *> *> *liveOut = [NSMutableArray array];
+    for (NSUInteger i = 0; i < nb; i++) {
+        [liveIn addObject:[NSMutableSet set]];
+        [liveOut addObject:[NSMutableSet set]];
+    }
+    BOOL changed = YES;
+    while (changed) {
+        changed = NO;
+        for (NSUInteger ri = nb; ri > 0; ri--) {
+            NSUInteger bi = rpoBlock[ri - 1].unsignedIntegerValue;
+            NSMutableSet<NSNumber *> *out = [phiEdge[bi] mutableCopy];
+            for (NSNumber *sn in succIdx[bi]) {
+                NSMutableSet *sin = [liveIn[sn.unsignedIntegerValue] mutableCopy];
+                [sin minusSet:phiResAt[sn.unsignedIntegerValue]];
+                [out unionSet:sin];
+            }
+            NSMutableSet<NSNumber *> *in = [ueUse[bi] mutableCopy];
+            NSMutableSet *od = [out mutableCopy];
+            [od minusSet:defSet[bi]];
+            [in unionSet:od];
+            if (![out isEqualToSet:liveOut[bi]] || ![in isEqualToSet:liveIn[bi]]) {
+                liveOut[bi] = out; liveIn[bi] = in; changed = YES;
+            }
+        }
+    }
+
+    // Interval end = max(last read, end of any block the value is live-out of).
+    NSMutableDictionary<NSNumber *, NSNumber *> *endByVal = [NSMutableDictionary dictionary];
+    for (NSUInteger bi = 0; bi < nb; bi++) {
+        NSInteger be = 2 * blkEnd[bi].integerValue + 2;
+        for (NSNumber *v in liveOut[bi]) {
+            NSNumber *cur = endByVal[v];
+            if (!cur || be > cur.integerValue) endByVal[v] = @(be);
+        }
+    }
+    NSMutableSet<NSNumber *> *allVals = [NSMutableSet setWithArray:defPos.allKeys];
+    [allVals addObjectsFromArray:lastUse.allKeys];
+    [allVals addObjectsFromArray:endByVal.allKeys];
+    NSMutableDictionary<NSNumber *, NSNumber *> *ivStart = [NSMutableDictionary dictionary];
+    NSMutableDictionary<NSNumber *, NSNumber *> *ivEnd = [NSMutableDictionary dictionary];
+    for (NSNumber *v in allVals) {
+        NSInteger st = defPos[v] ? 2 * defPos[v].integerValue + 1 : 0;  // 0 = param/entry-live
+        NSInteger en = st;
+        if (lastUse[v]) en = MAX(en, 2 * lastUse[v].integerValue);
+        if (endByVal[v]) en = MAX(en, endByVal[v].integerValue);
+        ivStart[v] = @(st);
+        ivEnd[v] = @(en);
+    }
+
+    // Loop extension per back edge (target at or before the source in RPO; a
+    // cross edge to an earlier RPO block is treated the same, which only
+    // lengthens intervals).
+    if (nb > 0) {
+        NSMutableArray<NSMutableArray<NSNumber *> *> *predIdx = [NSMutableArray array];
+        for (NSUInteger bi = 0; bi < nb; bi++) [predIdx addObject:[NSMutableArray array]];
+        for (NSUInteger bi = 0; bi < nb; bi++)
+            for (NSNumber *s in succIdx[bi]) [predIdx[s.unsignedIntegerValue] addObject:@(bi)];
+        for (NSUInteger bi = 0; bi < nb; bi++) {
+            XTIRInsn *t = blocks[bi].terminator;
+            if (!t) continue;
+            for (XTIROperand *o in t.operands) {
+                if (o.kind != XTIROperandKindBlock || !o.blockRef) continue;
+                NSUInteger hb = [blocks indexOfObjectIdenticalTo:o.blockRef];
+                if (hb == NSNotFound) continue;
+                if (rpoOf[hb].integerValue > rpoOf[bi].integerValue) continue;
+                // Natural loop: hb plus everything that reaches bi without hb.
+                NSMutableSet<NSNumber *> *inLoop = [NSMutableSet setWithObject:@(hb)];
+                NSMutableArray<NSNumber *> *stack = [NSMutableArray array];
+                if (bi != hb) { [inLoop addObject:@(bi)]; [stack addObject:@(bi)]; }
+                while (stack.count) {
+                    NSUInteger x = stack.lastObject.unsignedIntegerValue;
+                    [stack removeLastObject];
+                    for (NSNumber *pn in predIdx[x]) {
+                        NSUInteger p = pn.unsignedIntegerValue;
+                        if (p == hb || [inLoop containsObject:@(p)]) continue;
+                        [inLoop addObject:@(p)];
+                        [stack addObject:@(p)];
+                    }
+                }
+                NSInteger loopLo = -1, loopHi = -1;
+                for (NSNumber *bn in inLoop) {
+                    NSUInteger b = bn.unsignedIntegerValue;
+                    NSInteger lo = 2 * blkStart[b].integerValue;
+                    NSInteger hi = 2 * blkEnd[b].integerValue + 2;
+                    if (loopLo < 0 || lo < loopLo) loopLo = lo;
+                    if (hi > loopHi) loopHi = hi;
+                }
+                NSMutableSet<NSNumber *> *liveAt = [NSMutableSet setWithSet:liveIn[hb]];
+                [liveAt unionSet:liveOut[bi]];
+                NSMutableSet<NSNumber *> *outsideLive = [NSMutableSet set];
+                for (NSUInteger b = 0; b < nb; b++)
+                    if (![inLoop containsObject:@(b)])
+                        [outsideLive unionSet:liveIn[b]];
+                for (NSNumber *v in ivStart.allKeys) {
+                    NSInteger st = ivStart[v].integerValue;
+                    NSInteger en = ivEnd[v].integerValue;
+                    if ([liveAt containsObject:v]) {
+                        if (loopLo < st) st = loopLo;
+                        if (loopHi > en) en = loopHi;
+                    }
+                    NSNumber *db = defBlock[v];
+                    if (db && [inLoop containsObject:db] && [outsideLive containsObject:v]) {
+                        if (loopHi > en) en = loopHi;
+                    }
+                    ivStart[v] = @(st);
+                    ivEnd[v] = @(en);
+                }
+            }
+        }
+    }
+
+    // ── Assignment. Private locals first (in ascending id order), then the
+    // shareable values greedily by interval start, ties by id.
+    NSMutableArray<NSDictionary *> *declList = [NSMutableArray array];
+    NSMutableArray<NSNumber *> *cands = [NSMutableArray array];
+    NSUInteger declIdCount = ctx.orderedIds ? ctx.orderedIds.count : nIds;
+    for (NSUInteger di = 0; di < declIdCount; di++) {
+        XTIRValueId vid = ctx.orderedIds
+            ? (XTIRValueId)ctx.orderedIds[di].unsignedIntegerValue : (XTIRValueId)di;
+        if (vid < fn.paramTypes.count) continue;         // params are wasm params
+        XTIRValue *v = fn.values[@(vid)];
+        if (!v || isMemOrVoid(v.type)) continue;
+        // A PINNED local (one whose address is taken) holds its frame ADDRESS,
+        // not its value — the prologue below seeds it with `$fp + off`. Its
+        // declared type must therefore be i32 whatever the value's type is.
+        // Declaring it from the value type was invisible while every pinned
+        // local was 32 bits or narrower (i32 either way), but `u64 v; u64@ p =
+        // &v;` declared an i64 local and then `local.set` an i32 address into
+        // it — a module the engine rejects outright ("local.set[0] expected
+        // type i64, found i32.add of type i32"). A pinned f32/f64 was the same
+        // shape waiting to happen.
+        BOOL holdsAddr = (ctx.pinnedOffset[@(vid)] != nil) || (ctx.aggSlot[@(vid)] != nil);
+        BOOL priv = holdsAddr || ![defined containsObject:@(vid)]
+                 || [noShare containsObject:@(vid)]
+                 || !ivStart[@(vid)] || !ivEnd[@(vid)];
+        if (priv) {
+            uint32_t num = nextLocal++;
+            localOf[@(vid)] = @(num);
+            [declList addObject:@{@"num":@(num),
+                                  @"type":(holdsAddr ? @"i32" : wasmValType(v.type))}];
+            [ctx.declared addObject:@(vid)];
+        } else {
+            [cands addObject:@(vid)];
+        }
+    }
+    [cands sortUsingComparator:^NSComparisonResult(NSNumber *a, NSNumber *b) {
+        NSInteger sa = ivStart[a].integerValue, sb = ivStart[b].integerValue;
+        if (sa != sb) return sa < sb ? NSOrderedAscending : NSOrderedDescending;
+        return [a compare:b];
+    }];
+    NSMutableDictionary<NSString *, NSMutableArray<NSNumber *> *> *poolNums = [NSMutableDictionary dictionary];
+    NSMutableDictionary<NSString *, NSMutableArray<NSNumber *> *> *poolEnds = [NSMutableDictionary dictionary];
+    for (NSNumber *vn in cands) {
+        XTIRValue *v = fn.values[vn];
+        NSString *ty = wasmValType(v.type);
+        NSInteger st = ivStart[vn].integerValue;
+        NSInteger en = ivEnd[vn].integerValue;
+        NSMutableArray<NSNumber *> *nums = poolNums[ty];
+        if (!nums) {
+            nums = [NSMutableArray array];
+            poolNums[ty] = nums;
+            poolEnds[ty] = [NSMutableArray array];
+        }
+        NSMutableArray<NSNumber *> *ends = poolEnds[ty];
+        NSInteger pick = -1;
+        for (NSUInteger i = 0; i < nums.count; i++) {
+            if (ends[i].integerValue < st) {              // strictly before
+                pick = nums[i].integerValue;
+                ends[i] = @(en);
+                break;
+            }
+        }
+        if (pick < 0) {
+            pick = nextLocal++;
+            [nums addObject:@(pick)];
+            [ends addObject:@(en)];
+            [declList addObject:@{@"num":@(pick), @"type":ty}];
+        }
+        localOf[vn] = @(pick);
+        [ctx.declared addObject:vn];
+    }
+
+    NSMutableArray<NSString *> *lines = [NSMutableArray arrayWithCapacity:declList.count];
+    for (NSDictionary *d in declList)
+        [lines addObject:[NSString stringWithFormat:@"    (local $v%u %@)\n",
+                          [d[@"num"] unsignedIntValue], d[@"type"]]];
+    sValueRank = localOf;
+    return lines;
 }
 
 static uint32_t alignUp32(uint32_t v, uint32_t a) { return (v + a - 1) & ~(a - 1); }
@@ -1364,6 +1740,11 @@ static NSString *wasmExportNameOf(XTIRSymbol *sym, NSString *fallback) {
     }
     ctx.frameSize = alignUp32(frame, 16);
 
+    // ── Local numbers: colour the values of the final body by live range
+    // (#2164). Sets sValueRank (id → local number) and returns the local
+    // declarations in creation order; parameters keep their wasm param names.
+    NSArray<NSString *> *localDecls = [self assignLocalsForFn:fn ctx:ctx];
+
     // ── Signature. Wasm params ARE locals 0..n-1, so declare params in
     // value-id order (the memory token, always last, gets no wasm param —
     // it has no representation). An Agg return adds a leading $sret param.
@@ -1407,31 +1788,11 @@ static NSString *wasmExportNameOf(XTIRSymbol *sym, NSString *fallback) {
                     fn.name.UTF8String);
     }
 
-    // ── Locals: $pc (dispatch mode only) + frame pointer + one per
-    // remaining value id.
+    // ── Locals: $pc (dispatch mode only) + frame pointer, then the coloured
+    // value locals from assignLocalsForFn.
     if (plan) [out appendString:@"    (local $fp i32)\n"];
     else      [out appendString:@"    (local $pc i32) (local $fp i32)\n"];
-    NSUInteger declIdCount = ctx.orderedIds ? ctx.orderedIds.count : fn.nextValueId;
-    for (NSUInteger di = 0; di < declIdCount; di++) {
-        XTIRValueId vid = ctx.orderedIds
-            ? (XTIRValueId)ctx.orderedIds[di].unsignedIntegerValue : (XTIRValueId)di;
-        if ([ctx.declared containsObject:@(vid)]) continue;
-        XTIRValue *v = fn.values[@(vid)];
-        if (!v || isMemOrVoid(v.type)) continue;
-        // A PINNED local (one whose address is taken) holds its frame ADDRESS,
-        // not its value — the prologue below seeds it with `$fp + off`. Its
-        // declared type must therefore be i32 whatever the value's type is.
-        // Declaring it from the value type was invisible while every pinned
-        // local was 32 bits or narrower (i32 either way), but `u64 v; u64@ p =
-        // &v;` declared an i64 local and then `local.set` an i32 address into
-        // it — a module the engine rejects outright ("local.set[0] expected
-        // type i64, found i32.add of type i32"). A pinned f32/f64 was the same
-        // shape waiting to happen.
-        BOOL holdsAddr = (ctx.pinnedOffset[@(vid)] != nil) || (ctx.aggSlot[@(vid)] != nil);
-        [out appendFormat:@"    (local $v%u %@)\n", vnum(vid),
-                          holdsAddr ? @"i32" : wasmValType(v.type)];
-        [ctx.declared addObject:@(vid)];
-    }
+    for (NSString *ld in localDecls) [out appendString:ld];
 
     // ── Prologue: push the shadow frame, trap on overflow (§3), ZERO it
     // (ARC enrolment and out-parameters assume fresh locals read nil — a

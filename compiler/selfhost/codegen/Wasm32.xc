@@ -1001,6 +1001,549 @@ class Wasm32
         }
     }
 
+    // ── Local reuse by live-range colouring (#2164) ──────────────────────
+    // One wasm local per SSA value made a function's locals grow with its
+    // length. Values of the same wasm type whose live ranges do not overlap
+    // now share a local. The analysis has the shape of the arm64 back end's
+    // slot colouring:
+    //   * backward dataflow liveness with the SSA phi rule: a phi operand is
+    //     an edge use at the END of its predecessor (live-out of the
+    //     predecessor); a phi result is a def in its block;
+    //   * positions are DOUBLED and laid out in reverse postorder (so a
+    //     definition precedes its uses): a use sits at 2p, a definition at
+    //     2p+1;
+    //   * a value's interval starts at its definition and ends at the later
+    //     of its last read and the end of every block it is live-out of (a
+    //     block-granular over-approximation);
+    //   * loop extension, per back edge (target at or before the source in
+    //     RPO): a value live at the loop header (live-in of the header, or an
+    //     edge read into it) spans the whole loop, as does a value defined
+    //     inside the loop and live into a block outside it.
+    // Refused a shared local (each keeps a private local): parameters, values
+    // holding a frame address (pinned locals and aggregate slots), phi results
+    // and their inputs (a phi copy runs at a predecessor's end, outside the phi
+    // result's interval), terminators' results, and values with no remaining
+    // definition or no interval. The rest are assigned greedily by interval
+    // start (ties by value id) to the lowest-numbered local of their wasm
+    // type whose previous occupant's interval ended strictly before the new
+    // start.
+    static bool mHas(Map* m, Object* k)
+    {
+        return m.get((Hashable*)k) != (Object*)0;
+    }
+
+    static void mAdd(Map* m, Object* k)
+    {
+        m.set((Hashable*)k, k);
+    }
+
+    static Map* mCopy(Map* src)
+    {
+        Map* out = new Map();
+        Array* ks = src.allKeys();
+        for (u32 i = (u32)0; i < ks.count(); i = i + (u32)1) {
+            Hashable* k = (Hashable*)ks.get(i);
+            out.set(k, src.get(k));
+        }
+        return out;
+    }
+
+    static void mUnion(Map* dst, Map* src)
+    {
+        Array* ks = src.allKeys();
+        for (u32 i = (u32)0; i < ks.count(); i = i + (u32)1) {
+            Hashable* k = (Hashable*)ks.get(i);
+            dst.set(k, src.get(k));
+        }
+    }
+
+    static void mMinus(Map* dst, Map* src)
+    {
+        Array* ks = src.allKeys();
+        for (u32 i = (u32)0; i < ks.count(); i = i + (u32)1)
+            dst.remove((Hashable*)ks.get(i));
+    }
+
+    static bool mSame(Map* a, Map* b)
+    {
+        Array* ks = a.allKeys();
+        if (ks.count() != b.allKeys().count()) return false;
+        for (u32 i = (u32)0; i < ks.count(); i = i + (u32)1)
+            if (b.get((Hashable*)ks.get(i)) == (Object*)0) return false;
+        return true;
+    }
+
+    i32 blockIdxOf(IRFunc* fn, IRBlock* b)
+    {
+        Array* bs = fn.blocks();
+        for (u32 i = (u32)0; i < bs.count(); i = i + (u32)1)
+            if ((IRBlock*)bs.get(i) == b) return (i32)i;
+        return (i32)-1;
+    }
+
+    // Stable merge sort of the value array by interval start; the candidates
+    // arrive in ascending value-id order, so equal starts keep that order.
+    void sortCandsByStart(Array* a, Map* startMap)
+    {
+        u32 n = a.count();
+        if (n < (u32)2) return;
+        i32* key = new i32[n];
+        u32* src = new u32[n];
+        u32* dst = new u32[n];
+        for (u32 i = (u32)0; i < n; i = i + (u32)1) {
+            key[i] = ((Number*)startMap.get((Hashable*)a.get(i))).asI32();
+            src[i] = i;
+        }
+        u32 width = (u32)1;
+        while (width < n) {
+            u32 lo = (u32)0;
+            while (lo < n) {
+                u32 mid = lo + width < n ? lo + width : n;
+                u32 hi = mid + width < n ? mid + width : n;
+                u32 x = lo;
+                u32 y = mid;
+                for (u32 k = lo; k < hi; k = k + (u32)1) {
+                    if (x >= mid || (y < hi && key[src[y]] < key[src[x]])) {
+                        dst[k] = src[y];
+                        y = y + (u32)1;
+                    } else {
+                        dst[k] = src[x];
+                        x = x + (u32)1;
+                    }
+                }
+                lo = hi;
+            }
+            u32* t = src; src = dst; dst = t;
+            width = width + width;
+        }
+        Array* orig = new Array();
+        for (u32 i = (u32)0; i < n; i = i + (u32)1) orig.add(a.get(i));
+        for (u32 i = (u32)0; i < n; i = i + (u32)1) a.set(i, orig.get(src[i]));
+        delete src;
+        delete dst;
+        delete key;
+    }
+
+    Array* assignLocals(IRFunc* fn, WasmFnCtx* ctx, Array* orderedIds)
+    {
+        Array* blocks = fn.blocks();
+        u32 nb = blocks.count();
+        u32 nIds = fn.byId().count();
+        u32 m0 = nIds == (u32)0 ? (u32)1 : nIds;
+        u32 mb = nb == (u32)0 ? (u32)1 : nb;
+
+        u32 nParams = fn.params().count();
+        u32* paramOld = new u32[nParams == (u32)0 ? (u32)1 : nParams];
+        for (u32 i = (u32)0; i < nParams; i = i + (u32)1) paramOld[i] = vnum(i);
+        if (_vRank == (u32*)0) {
+            _vRank = new u32[m0];
+            _vRankN = nIds;
+        }
+        // Every id not mapped below keeps the raw-id fallback, as the
+        // original's fresh map does.
+        for (u32 i = (u32)0; i < m0; i = i + (u32)1) _vRank[i] = (u32)$FFFFFFFF;
+        u32 nextLocal = (u32)0;
+        for (u32 i = (u32)0; i < nParams; i = i + (u32)1) {
+            if (i < nIds) _vRank[i] = paramOld[i];
+            if (paramOld[i] + (u32)1 > nextLocal) nextLocal = paramOld[i] + (u32)1;
+        }
+
+        // Values a shared local is refused for.
+        Map* defined = new Map();
+        Map* noShare = new Map();
+        for (u32 bi = 0; bi < nb; bi = bi + (u32)1) {
+            IRBlock* bb = (IRBlock*)blocks.get(bi);
+            for (u32 p = (u32)0; p < bb.phis().count(); p = p + (u32)1) {
+                IRInsn* phi = (IRInsn*)bb.phis().get(p);
+                if (phi.res() != 0) {
+                    mAdd(defined, (Object*)phi.res());
+                    mAdd(noShare, (Object*)phi.res());
+                }
+                for (u32 k = (u32)0; k < phi.ops().count(); k = k + (u32)1) {
+                    IROperand* o = (IROperand*)phi.ops().get(k);
+                    if (o.kind() == (u8)OPK_USE && o.val() != 0)
+                        mAdd(noShare, (Object*)o.val());
+                }
+            }
+            for (u32 i = (u32)0; i < bb.insns().count(); i = i + (u32)1) {
+                IRInsn* n = (IRInsn*)bb.insns().get(i);
+                if (n.res() != 0) mAdd(defined, (Object*)n.res());
+            }
+            if (bb.term() != 0 && bb.term().res() != 0)
+                mAdd(noShare, (Object*)bb.term().res());
+        }
+        for (u32 vid = 0; vid < nIds; vid = vid + (u32)1) {
+            if (ctx._pinnedOff[vid] == (u32)$FFFFFFFF && ctx._aggSlot[vid] == (u32)$FFFFFFFF)
+                continue;
+            IRValue* v = fn.valueWithId(vid);
+            if (v != (IRValue*)0) mAdd(noShare, (Object*)v);
+        }
+
+        // Successors (terminator block operands, in operand order) and
+        // phi-edge reads (phi operand (pred, value) is a use at pred's end).
+        Array* succIdx = new Array();
+        for (u32 bi = 0; bi < nb; bi = bi + (u32)1) {
+            Array* s = new Array();
+            IRBlock* bb = (IRBlock*)blocks.get(bi);
+            IRInsn* t = bb.term();
+            if (t != 0) {
+                for (u32 k = (u32)0; k < t.ops().count(); k = k + (u32)1) {
+                    IROperand* o = (IROperand*)t.ops().get(k);
+                    if (o.kind() != (u8)OPK_BLOCK || o.blk() == 0) continue;
+                    i32 si = blockIdxOf(fn, o.blk());
+                    if (si >= 0) s.add((Object*)Number.with((u32)si));
+                }
+            }
+            succIdx.add((Object*)s);
+        }
+        Array* phiEdge = new Array();
+        for (u32 bi = 0; bi < nb; bi = bi + (u32)1) phiEdge.add((Object*)new Map());
+        for (u32 si = 0; si < nb; si = si + (u32)1) {
+            IRBlock* bb = (IRBlock*)blocks.get(si);
+            for (u32 p = (u32)0; p < bb.phis().count(); p = p + (u32)1) {
+                IRInsn* phi = (IRInsn*)bb.phis().get(p);
+                for (u32 k = (u32)0; k + (u32)1 < phi.ops().count(); k = k + (u32)2) {
+                    IROperand* bo = (IROperand*)phi.ops().get(k);
+                    IROperand* vo = (IROperand*)phi.ops().get(k + (u32)1);
+                    if (bo.kind() != (u8)OPK_BLOCK || bo.blk() == 0) continue;
+                    if (vo.kind() != (u8)OPK_USE || vo.val() == 0) continue;
+                    i32 predBi = blockIdxOf(fn, bo.blk());
+                    if (predBi >= 0)
+                        mAdd((Map*)phiEdge.get((u32)predBi), (Object*)vo.val());
+                }
+            }
+        }
+
+        // Reverse postorder over the CFG (successors in operand order; any
+        // block unreachable from the entry is rooted in block order after it).
+        u32* rpoOf = new u32[mb];
+        u32* rpoBlock = new u32[mb];
+        for (u32 i = (u32)0; i < mb; i = i + (u32)1) { rpoOf[i] = (u32)0; rpoBlock[i] = (u32)0; }
+        {
+            bool* visited = new bool[mb];
+            for (u32 i = (u32)0; i < mb; i = i + (u32)1) visited[i] = false;
+            u32* post = new u32[mb];
+            u32 postN = (u32)0;
+            u32* stackB = new u32[mb + (u32)2];
+            u32* stackI = new u32[mb + (u32)2];
+            for (u32 root = 0; root < nb; root = root + (u32)1) {
+                if (visited[root]) continue;
+                visited[root] = true;
+                u32 sp = (u32)1;
+                stackB[0] = root;
+                stackI[0] = (u32)0;
+                while (sp > (u32)0) {
+                    u32 b = stackB[sp - (u32)1];
+                    u32 i = stackI[sp - (u32)1];
+                    Array* s = (Array*)succIdx.get(b);
+                    if (i < s.count()) {
+                        stackI[sp - (u32)1] = i + (u32)1;
+                        u32 t = ((Number*)s.get(i)).asU32();
+                        if (!visited[t]) {
+                            visited[t] = true;
+                            stackB[sp] = t;
+                            stackI[sp] = (u32)0;
+                            sp = sp + (u32)1;
+                        }
+                    } else {
+                        post[postN] = b;
+                        postN = postN + (u32)1;
+                        sp = sp - (u32)1;
+                    }
+                }
+            }
+            for (u32 k = (u32)0; k < nb; k = k + (u32)1) {
+                u32 b = post[nb - (u32)1 - k];
+                rpoOf[b] = k;
+                rpoBlock[k] = b;
+            }
+            delete visited;
+            delete post;
+            delete stackB;
+            delete stackI;
+        }
+
+        // Positions, defs and uses.
+        Array* defSet = new Array();
+        Array* ueUse = new Array();
+        Array* phiResAt = new Array();
+        i32* blkEnd = new i32[mb];
+        i32* blkStart = new i32[mb];
+        for (u32 i = (u32)0; i < nb; i = i + (u32)1) {
+            defSet.add((Object*)new Map());
+            ueUse.add((Object*)new Map());
+            phiResAt.add((Object*)new Map());
+            blkEnd[i] = 0;
+            blkStart[i] = 0;
+        }
+        Map* defPos = new Map();
+        Map* defBlock = new Map();
+        Map* lastUse = new Map();
+        i32 pos = (i32)0;
+        for (u32 rk = (u32)0; rk < nb; rk = rk + (u32)1) {
+            u32 bi = rpoBlock[rk];
+            IRBlock* b = (IRBlock*)blocks.get(bi);
+            blkStart[bi] = pos;
+            Map* defs = (Map*)defSet.get(bi);
+            Map* ue = (Map*)ueUse.get(bi);
+            for (u32 p = (u32)0; p < b.phis().count(); p = p + (u32)1) {
+                IRInsn* phi = (IRInsn*)b.phis().get(p);
+                if (phi.res() != 0) {
+                    defPos.set((Hashable*)phi.res(), (Object*)Number.withI32(pos));
+                    defBlock.set((Hashable*)phi.res(), (Object*)Number.with(bi));
+                    mAdd(defs, (Object*)phi.res());
+                    mAdd((Map*)phiResAt.get(bi), (Object*)phi.res());
+                }
+                pos = pos + 1;
+            }
+            for (u32 i = (u32)0; i < b.insns().count(); i = i + (u32)1) {
+                IRInsn* insn = (IRInsn*)b.insns().get(i);
+                Array* ops = insn.ops();
+                for (u32 k = (u32)0; k < ops.count(); k = k + (u32)1) {
+                    IROperand* o = (IROperand*)ops.get(k);
+                    if (o.kind() != (u8)OPK_USE || o.val() == 0) continue;
+                    if (!mHas(defs, (Object*)o.val())) mAdd(ue, (Object*)o.val());
+                    lastUse.set((Hashable*)o.val(), (Object*)Number.withI32(pos));
+                }
+                if (insn.res() != 0) {
+                    defPos.set((Hashable*)insn.res(), (Object*)Number.withI32(pos));
+                    defBlock.set((Hashable*)insn.res(), (Object*)Number.with(bi));
+                    mAdd(defs, (Object*)insn.res());
+                }
+                pos = pos + 1;
+            }
+            if (b.term() != 0) {
+                Array* ops = b.term().ops();
+                for (u32 k = (u32)0; k < ops.count(); k = k + (u32)1) {
+                    IROperand* o = (IROperand*)ops.get(k);
+                    if (o.kind() != (u8)OPK_USE || o.val() == 0) continue;
+                    if (!mHas(defs, (Object*)o.val())) mAdd(ue, (Object*)o.val());
+                    lastUse.set((Hashable*)o.val(), (Object*)Number.withI32(pos));
+                }
+                pos = pos + 1;
+            }
+            blkEnd[bi] = pos - 1;
+        }
+
+        // Backward dataflow to a fixpoint.
+        Array* liveIn = new Array();
+        Array* liveOut = new Array();
+        for (u32 i = (u32)0; i < nb; i = i + (u32)1) {
+            liveIn.add((Object*)new Map());
+            liveOut.add((Object*)new Map());
+        }
+        bool changed = true;
+        while (changed) {
+            changed = false;
+            for (u32 ri = nb; ri > (u32)0; ri = ri - (u32)1) {
+                u32 bi = rpoBlock[ri - (u32)1];
+                Map* out = mCopy((Map*)phiEdge.get(bi));
+                Array* ss = (Array*)succIdx.get(bi);
+                for (u32 k = (u32)0; k < ss.count(); k = k + (u32)1) {
+                    u32 sn = ((Number*)ss.get(k)).asU32();
+                    Map* sin = mCopy((Map*)liveIn.get(sn));
+                    mMinus(sin, (Map*)phiResAt.get(sn));
+                    mUnion(out, sin);
+                }
+                Map* inS = mCopy((Map*)ueUse.get(bi));
+                Map* od = mCopy(out);
+                mMinus(od, (Map*)defSet.get(bi));
+                mUnion(inS, od);
+                if (!mSame(out, (Map*)liveOut.get(bi)) || !mSame(inS, (Map*)liveIn.get(bi))) {
+                    liveOut.set(bi, (Object*)out);
+                    liveIn.set(bi, (Object*)inS);
+                    changed = true;
+                }
+            }
+        }
+
+        // Interval end = max(last read, end of any block the value is live-out of).
+        Map* endByVal = new Map();
+        for (u32 bi = (u32)0; bi < nb; bi = bi + (u32)1) {
+            i32 be = (i32)2 * blkEnd[bi] + (i32)2;
+            Array* lks = ((Map*)liveOut.get(bi)).allKeys();
+            for (u32 q = (u32)0; q < lks.count(); q = q + (u32)1) {
+                Object* v = lks.get(q);
+                Number* cur = (Number*)endByVal.get((Hashable*)v);
+                if (cur == (Number*)0 || be > cur.asI32())
+                    endByVal.set((Hashable*)v, (Object*)Number.withI32(be));
+            }
+        }
+        Map* allVals = new Map();
+        Array* dk = defPos.allKeys();
+        for (u32 q = (u32)0; q < dk.count(); q = q + (u32)1) mAdd(allVals, dk.get(q));
+        Array* lk = lastUse.allKeys();
+        for (u32 q = (u32)0; q < lk.count(); q = q + (u32)1) mAdd(allVals, lk.get(q));
+        Array* ek = endByVal.allKeys();
+        for (u32 q = (u32)0; q < ek.count(); q = q + (u32)1) mAdd(allVals, ek.get(q));
+        Map* ivStart = new Map();
+        Map* ivEnd = new Map();
+        Array* avs = allVals.allKeys();
+        for (u32 q = (u32)0; q < avs.count(); q = q + (u32)1) {
+            IRValue* v = (IRValue*)avs.get(q);
+            i32 st = (i32)0;
+            Number* dp = (Number*)defPos.get((Hashable*)v);
+            if (dp != (Number*)0) st = (i32)2 * dp.asI32() + (i32)1;
+            i32 en = st;
+            Number* lu = (Number*)lastUse.get((Hashable*)v);
+            if (lu != (Number*)0) {
+                i32 le = (i32)2 * lu.asI32();
+                if (le > en) en = le;
+            }
+            Number* ev = (Number*)endByVal.get((Hashable*)v);
+            if (ev != (Number*)0) {
+                if (ev.asI32() > en) en = ev.asI32();
+            }
+            ivStart.set((Hashable*)v, (Object*)Number.withI32(st));
+            ivEnd.set((Hashable*)v, (Object*)Number.withI32(en));
+        }
+
+        // Loop extension per back edge (target at or before the source in
+        // RPO; a cross edge to an earlier RPO block is treated the same,
+        // which only lengthens intervals).
+        if (nb > (u32)0) {
+            Array* predIdx = new Array();
+            for (u32 bi = (u32)0; bi < nb; bi = bi + (u32)1) predIdx.add((Object*)new Array());
+            for (u32 bi = (u32)0; bi < nb; bi = bi + (u32)1) {
+                Array* ss = (Array*)succIdx.get(bi);
+                for (u32 k = (u32)0; k < ss.count(); k = k + (u32)1) {
+                    u32 t = ((Number*)ss.get(k)).asU32();
+                    ((Array*)predIdx.get(t)).add((Object*)Number.with(bi));
+                }
+            }
+            for (u32 bi = (u32)0; bi < nb; bi = bi + (u32)1) {
+                IRBlock* bb = (IRBlock*)blocks.get(bi);
+                IRInsn* t = bb.term();
+                if (t == 0) continue;
+                Array* tops = t.ops();
+                for (u32 k = (u32)0; k < tops.count(); k = k + (u32)1) {
+                    IROperand* o = (IROperand*)tops.get(k);
+                    if (o.kind() != (u8)OPK_BLOCK || o.blk() == 0) continue;
+                    i32 hbi = blockIdxOf(fn, o.blk());
+                    if (hbi < 0) continue;
+                    u32 hb = (u32)hbi;
+                    if (rpoOf[hb] > rpoOf[bi]) continue;
+                    bool* inLoop = new bool[mb];
+                    for (u32 z = (u32)0; z < mb; z = z + (u32)1) inLoop[z] = false;
+                    inLoop[hb] = true;
+                    Array* stack = new Array();
+                    if (bi != hb) {
+                        inLoop[bi] = true;
+                        stack.add((Object*)Number.with(bi));
+                    }
+                    while (stack.count() > (u32)0) {
+                        u32 x = ((Number*)stack.get(stack.count() - (u32)1)).asU32();
+                        stack.removeLast();
+                        Array* ps = (Array*)predIdx.get(x);
+                        for (u32 k2 = (u32)0; k2 < ps.count(); k2 = k2 + (u32)1) {
+                            u32 p = ((Number*)ps.get(k2)).asU32();
+                            if (p == hb || inLoop[p]) continue;
+                            inLoop[p] = true;
+                            stack.add((Object*)Number.with(p));
+                        }
+                    }
+                    i32 loopLo = (i32)-1;
+                    i32 loopHi = (i32)-1;
+                    for (u32 z = (u32)0; z < nb; z = z + (u32)1) {
+                        if (!inLoop[z]) continue;
+                        i32 lo = (i32)2 * blkStart[z];
+                        i32 hi = (i32)2 * blkEnd[z] + (i32)2;
+                        if (loopLo < (i32)0 || lo < loopLo) loopLo = lo;
+                        if (hi > loopHi) loopHi = hi;
+                    }
+                    Map* liveAt = mCopy((Map*)liveIn.get(hb));
+                    mUnion(liveAt, (Map*)liveOut.get(bi));
+                    Map* outsideLive = new Map();
+                    for (u32 z = (u32)0; z < nb; z = z + (u32)1)
+                        if (!inLoop[z]) mUnion(outsideLive, (Map*)liveIn.get(z));
+                    Array* vs = ivStart.allKeys();
+                    for (u32 q = (u32)0; q < vs.count(); q = q + (u32)1) {
+                        IRValue* v = (IRValue*)vs.get(q);
+                        i32 st = ((Number*)ivStart.get((Hashable*)v)).asI32();
+                        i32 en = ((Number*)ivEnd.get((Hashable*)v)).asI32();
+                        if (mHas(liveAt, (Object*)v)) {
+                            if (loopLo < st) st = loopLo;
+                            if (loopHi > en) en = loopHi;
+                        }
+                        Number* db = (Number*)defBlock.get((Hashable*)v);
+                        if (db != (Number*)0 && inLoop[db.asU32()]
+                            && mHas(outsideLive, (Object*)v)) {
+                            if (loopHi > en) en = loopHi;
+                        }
+                        ivStart.set((Hashable*)v, (Object*)Number.withI32(st));
+                        ivEnd.set((Hashable*)v, (Object*)Number.withI32(en));
+                    }
+                    delete inLoop;
+                }
+            }
+        }
+
+        // Assignment: private locals first (ascending id order), then the
+        // shareable values greedily by interval start, ties by id.
+        Array* declLines = new Array();
+        Array* cands = new Array();
+        u32 declCount = orderedIds != (Array*)0 ? orderedIds.count() : nIds;
+        for (u32 di = (u32)0; di < declCount; di = di + (u32)1) {
+            u32 vid = orderedIds != (Array*)0 ? ((Number*)orderedIds.get(di)).asU32() : di;
+            if (vid < nParams) continue;                 // params are wasm params
+            IRValue* v = fn.valueWithId(vid);
+            if (v == (IRValue*)0 || Wasm32.memOrVoid(v.ty())) continue;
+            bool holdsAddr = vid < nIds
+                          && (ctx._pinnedOff[vid] != (u32)$FFFFFFFF
+                           || ctx._aggSlot[vid]  != (u32)$FFFFFFFF);
+            bool priv = holdsAddr || !mHas(defined, (Object*)v)
+                     || mHas(noShare, (Object*)v)
+                     || ivStart.get((Hashable*)v) == (Object*)0
+                     || ivEnd.get((Hashable*)v) == (Object*)0;
+            if (priv) {
+                u32 num = nextLocal;
+                nextLocal = nextLocal + (u32)1;
+                if (vid < _vRankN) _vRank[vid] = num;
+                if (vid < nIds) ctx._declared[vid] = true;
+                String* ty = holdsAddr ? String.withCString("i32") : Wasm32.valType(v.ty());
+                declLines.add((Object*)String.withFormat("    (local $v%lu %s)\n",
+                                                         num, ty.cString()));
+            } else {
+                cands.add((Object*)v);
+            }
+        }
+        sortCandsByStart(cands, ivStart);
+        Map* poolNums = new Map();
+        Map* poolEnds = new Map();
+        for (u32 ci = (u32)0; ci < cands.count(); ci = ci + (u32)1) {
+            IRValue* v = (IRValue*)cands.get(ci);
+            String* ty = Wasm32.valType(v.ty());
+            i32 st = ((Number*)ivStart.get((Hashable*)v)).asI32();
+            i32 en = ((Number*)ivEnd.get((Hashable*)v)).asI32();
+            Array* nums = (Array*)poolNums.get((Hashable*)ty);
+            if (nums == (Array*)0) {
+                nums = new Array();
+                poolNums.set((Hashable*)ty, (Object*)nums);
+                poolEnds.set((Hashable*)ty, (Object*)new Array());
+            }
+            Array* ends = (Array*)poolEnds.get((Hashable*)ty);
+            i32 pick = (i32)-1;
+            for (u32 i = (u32)0; i < nums.count(); i = i + (u32)1) {
+                if (((Number*)ends.get(i)).asI32() < st) {
+                    pick = (i32)((Number*)nums.get(i)).asU32();
+                    ends.set(i, (Object*)Number.withI32(en));
+                    break;
+                }
+            }
+            if (pick < 0) {
+                pick = (i32)nextLocal;
+                nextLocal = nextLocal + (u32)1;
+                nums.add((Object*)Number.with((u32)pick));
+                ends.add((Object*)Number.withI32(en));
+                declLines.add((Object*)String.withFormat("    (local $v%lu %s)\n",
+                                                         (u32)pick, ty.cString()));
+            }
+            if (v.pid() < _vRankN) _vRank[v.pid()] = (u32)pick;
+            if (v.pid() < nIds) ctx._declared[v.pid()] = true;
+        }
+        return declLines;
+    }
+
     // Mirrors +[XTWasmBackend setOptLevel:]: at -O1+ every reducible
     // function is emitted as real nested block/loop/if; -O0 keeps the
     // br_table dispatch loop byte for byte.
@@ -2734,6 +3277,12 @@ class Wasm32
         }
         ctx._frameSize = Wasm32.alignUp(frame, (u32)16);
 
+        // Local numbers: colour the values of the final body by live range
+        // (#2164). Sets _vRank (id → local number) and returns the local
+        // declarations in creation order; parameters keep their wasm param
+        // names.
+        Array* localDecls = assignLocals(fn, ctx, orderedIds);
+
         // Signature. Params ARE locals 0..n-1; Mem gets no wasm param.
         // --emit-lib: every defined function IS the public surface.
         IRSymbol* fnSym = symbolNamed(fn.name());
@@ -2768,29 +3317,12 @@ class Wasm32
         WasmCFGPlan* plan = (WasmCFGPlan*)0;
         if (_optLevel >= (u32)1) plan = structurePlan(fn);
 
-        // Locals: $pc (dispatch mode only) + $fp + one per remaining value id.
+        // Locals: $pc (dispatch mode only) + $fp, then the coloured value
+        // locals from assignLocals.
         if (plan != 0) out.appendCString("    (local $fp i32)\n");
         else           out.appendCString("    (local $pc i32) (local $fp i32)\n");
-        u32 declIdCount = orderedIds != 0 ? orderedIds.count() : nIds;
-        for (u32 di = (u32)0; di < declIdCount; di = di + (u32)1) {
-            u32 vid = orderedIds != 0 ? ((Number*)orderedIds.get(di)).asU32() : di;
-            if (ctx._declared[vid]) continue;
-            IRValue* v = fn.valueWithId(vid);
-            if (v == 0 || Wasm32.memOrVoid(v.ty())) continue;
-            // A PINNED local (one whose address is taken) holds its frame
-            // ADDRESS, not its value — the prologue below seeds it with
-            // `$fp + off`. Its declared type must therefore be i32 whatever
-            // the value's type is. Declaring it from the value type was
-            // invisible while every pinned local was 32 bits or narrower, but
-            // `u64 v; u64@ p = &v;` declared an i64 local and then local.set an
-            // i32 address into it — a module the engine rejects outright.
-            bool holdsAddr = vid < nIds
-                          && (ctx._pinnedOff[vid] != (u32)$FFFFFFFF
-                           || ctx._aggSlot[vid]  != (u32)$FFFFFFFF);
-            out.appendFormat("    (local $v%lu %s)\n", vnum(vid),
-                             holdsAddr ? "i32" : Wasm32.valType(v.ty()).cString());
-            ctx._declared[vid] = true;
-        }
+        for (u32 di = (u32)0; di < localDecls.count(); di = di + (u32)1)
+            out.append((String*)localDecls.get(di));
 
         // Prologue: push the shadow frame, trap on overflow, zero it, and
         // seed the address locals — in the ORIGINAL's dictionary order.
