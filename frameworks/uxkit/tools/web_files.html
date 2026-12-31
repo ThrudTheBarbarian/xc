@@ -17,8 +17,11 @@
     out.push(s);
     if (/^(PASS|FAIL)/.test(s)) setTimeout(() => {
       const dl = globalThis.uxDownloads || [];
-      want(dl.length === 1 && dl[0].name === 'notes.txt' && dl[0].text === 'saved from the worker',
-           'the save did not arrive as a download: ' + JSON.stringify(dl));
+      const wantDl = [['notes.txt', 'saved from the worker'],
+                      ['from files.txt', 'written by Files'],
+                      ['from uxfileio.txt', 'written by UXFileIO']];
+      want(dl.length === wantDl.length && wantDl.every(([name, text], i) => dl[i].name === name && dl[i].text === text),
+           'the saves did not arrive as downloads: ' + JSON.stringify(dl.map((d) => [d.name, d.text])));
       report();
     }, 300);
   };

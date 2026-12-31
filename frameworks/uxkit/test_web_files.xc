@@ -9,6 +9,7 @@
 #import "UXOpenPanel.xc"
 #import "UXSavePanel.xc"
 #import "UXFileIO.xc"
+#import "Files.xc"
 
 i32 gFails;
 void ck(u8* what, bool ok)
@@ -64,9 +65,36 @@ void main(void)
             ok = sameBytes(got.bytes(), (u8*)"héllo from the disk, 日本");
             }
         ck((u8*)"...whose bytes UXFileIO reads, UTF-8 intact", ok);
+        String* pf = Files.readText(String.withCString("/picked/from disk.txt"));
+        ck((u8*)"...and Files.readText sees the same picked file", pf != (String*)0 && sameBytes(pf.cString(), (u8*)"héllo from the disk, 日本"));
         }
     u8* none = UXOpenPanel.run((u8*)"Open another", (u8*)"");
     ck((u8*)"a cancelled open gives nothing", none == (u8*)0);
+
+    // ONE FILE LAYER PER PAGE (#2167): Files.xc in a page that loads UXKit uses the same store as
+    // UXFileIO, so what one writes the other reads, and each closed write is downloaded once.
+    String* fp = String.withCString("/from files.txt");
+    ck((u8*)"Files.writeData in the UXKit page succeeds", Files.writeData(fp, UXStr.toData((u8*)"written by Files")));
+    Data* fr = Files.readData(fp);
+    bool fok = fr != (Data*)0 && fr.length() == (i32)16;
+    if (fok)
+        {
+        fr.appendByte((u8)0);
+        fok = sameBytes(fr.bytes(), (u8*)"written by Files");
+        }
+    ck((u8*)"...and Files.readData reads it back", fok);
+    Data* ur = UXFileIO.read((u8*)"/from files.txt");
+    bool uok = ur != (Data*)0 && ur.length() == (i32)16;
+    if (uok)
+        {
+        ur.appendByte((u8)0);
+        uok = sameBytes(ur.bytes(), (u8*)"written by Files");
+        }
+    ck((u8*)"...and UXFileIO.read sees the same file", uok);
+    ck((u8*)"...and Files.exists and Files.size agree", Files.exists(fp) && Files.size(fp) == (i32)16);
+    ck((u8*)"UXFileIO.write lands in the same store as Files", UXFileIO.write((u8*)"/from uxfileio.txt", UXStr.toData((u8*)"written by UXFileIO")));
+    String* ft = Files.readText(String.withCString("/from uxfileio.txt"));
+    ck((u8*)"...which Files.readText reads back", ft != (String*)0 && sameBytes(ft.cString(), (u8*)"written by UXFileIO"));
 
     Stdio.printf(gFails == (i32)0 ? "PASS: web files -- a save is a download, an open is the browser's picker, both through UXFileIO\n" : "FAIL: %d\n", gFails);
     }

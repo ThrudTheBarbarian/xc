@@ -743,6 +743,16 @@
   // (in worker mode: inside cfg.workerScript, which runs in the WORKER).
   const extra = globalThis.xccImports || {};
   if (extra.env) Object.assign(base, extra.env);
+  // A page that brings its own file hooks is the page's file layer (#2167): Files.xc and the
+  // loader's _xt_hf_* calls go to the page's hooks, answering at once (no OPFS wait, no
+  // file-system worker), so one page never has two file stores. The page supplies _xt_file_open
+  // (the plain layer, which the hf names below then alias), or the full _xt_hf_open plus
+  // _xt_file_read/_write/_close set.
+  const pageEnv = extra.env || {};
+  const hasOwn = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+  const pageFileLayer = hasOwn(pageEnv, "_xt_file_open")
+    || (hasOwn(pageEnv, "_xt_hf_open") && hasOwn(pageEnv, "_xt_file_read")
+        && hasOwn(pageEnv, "_xt_file_write") && hasOwn(pageEnv, "_xt_file_close"));
   const env = new Proxy(base, {
     get(t, name) {
       if (name in t) return t[name];
@@ -1891,9 +1901,12 @@
   // only when _xt_hf_can_wait says it may (main's promising frame, not
   // already waiting), else the plain ones, which answer as for a missing
   // file. A file read or written is read or written at once either way.
+  // A page that brings its own file hooks (pageFileLayer above) is the
+  // page's file layer instead: the names below alias the page's hooks and
+  // _xt_hf_can_wait answers 0.
   const hfFiles = new Map();       // number -> { h, pos, app }
   let hfNext = 1;
-  const hfOpfs = !isNode && isWorker && fsJspi && !fsRemote;
+  const hfOpfs = !isNode && isWorker && fsJspi && !fsRemote && !pageFileLayer;
   const hfFlags = (m) => {
     const plus = m.includes("+");
     if (m[0] === "r") return plus ? 3 : 1;
@@ -1947,7 +1960,7 @@
     mkdir: (p) => thenv(fsLayer.mkdir(cstr(p)), (r) => r < 0 ? -1 : 0),
   };
   const hfWait = (plain, f) => hfOpfs ? new WebAssembly.Suspending(async (...a) => f(...a)) : plain;
-  Object.assign(base, {
+  const hfHooks = {
     _xt_hf_can_wait: () => hfOpfs && gpuInMain ? 1 : 0,
     _xt_hf_open: base._xt_file_open,
     _xt_hf_size: base._xt_file_size,
@@ -1958,7 +1971,8 @@
     _xt_hf_size_wait: hfWait(base._xt_file_size, hf.size),
     _xt_hf_exists_wait: hfWait(base._xt_file_exists, hf.exists),
     _xt_hf_mkdir_wait: hfWait(base._xt_mkdir, hf.mkdir),
-  });
+  };
+  for (const k in hfHooks) if (!hasOwn(pageEnv, k)) base[k] = hfHooks[k];
   // A C program's files (#1092): the WASI shim's file calls over fsLayer.
   // One preopened directory, "/", the file layer's root (OPFS in a browser,
   // the working directory under node), as descriptor 3; each file opened is
@@ -2184,7 +2198,7 @@
     return 32;
   };
   const wasmModule = threadBoot ? threadBoot.module : await WebAssembly.compile(bytes);
-  if (fsMain && WebAssembly.Module.imports(wasmModule).some((m) => m.module === "xcfs"
+  if (fsMain && !pageFileLayer && WebAssembly.Module.imports(wasmModule).some((m) => m.module === "xcfs"
                 || (m.module === "wasi_snapshot_preview1" && m.name === "path_open")
                 || (m.module === "env" && m.name === "_xt_hf_open")))      // Files.xc (#1808)
     await fsStart();

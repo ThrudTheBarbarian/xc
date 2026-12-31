@@ -338,8 +338,8 @@
     // type 15 (0: cancelled).  The worker then pulls the name and bytes with xccRequest, which
     // blocks until the page has copied them into a SharedArrayBuffer sent with the request.
     // UXKit's own file store for UXFileIO on the web (ux_web_file_*): a handle is an open file, a
-    // write handle is downloaded when it is closed.  Not the stdlib Files.xc names: those are the
-    // loader's host file layer (the Origin Private File System).
+    // write handle is downloaded when it is closed.  Below, the stdlib Files.xc names (_xt_file_*)
+    // are aliased to these same functions, so a page has one file layer (#2167).
     ux_web_file_size: (pp) => { const f = files.get(ustr(pp)); return f ? f.length : -1; },
     ux_web_file_exists: (pp) => files.has(ustr(pp)) ? 1 : 0,
     ux_web_file_open: (pp, mp) => {
@@ -1348,6 +1348,20 @@
     U8().set(new Uint8Array(sab).subarray(0, n), out >>> 0);
     return n;
   };
+  // ONE FILE LAYER PER PAGE (#2167): Files.xc's host file layer (_xt_file_*, and the loader's
+  // _xt_hf_* forms that Files.xc calls on wasm32) is this same store, not the Origin Private File
+  // System: the loader sees the page's _xt_file_open and answers _xt_hf_can_wait with 0.  So
+  // Files.writeData and UXFileIO.write land in the same files, and a closed write is downloaded once.
+  const dirs = new Set();
+  env._xt_file_open = env.ux_web_file_open;
+  env._xt_file_read = env.ux_web_file_read;
+  env._xt_file_write = env.ux_web_file_write;
+  env._xt_file_close = env.ux_web_file_close;
+  env._xt_file_size = env.ux_web_file_size;
+  env._xt_file_exists = (pp) => (dirs.has(ustr(pp)) || env.ux_web_file_exists(pp)) ? 1 : 0;
+  env._xt_file_exists_exact = env._xt_file_exists;
+  env._xt_mkdir = (pp) => { dirs.add(ustr(pp)); return 0; };
+  env._xt_file_chmod_exec = () => -1;
   const xccImp = globalThis.xccImports = Object.assign(globalThis.xccImports || {}, { env });
   if (typeof importScripts === 'function') {
     const btake = (p, n) => new TextDecoder().decode(U8().subarray(p >>> 0, (p >>> 0) + n));
