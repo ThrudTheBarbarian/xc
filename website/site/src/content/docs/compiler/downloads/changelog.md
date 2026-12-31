@@ -236,12 +236,15 @@ Everything since 1.1.
   `deltaRule` over a batch of right-padded sequences, and `deltaRule` over a
   run of positions; every batched result equals the one-row or one-position
   call bit for bit. `Qwen35.prefill(ids)` runs a whole prompt through every
-  layer as a matrix of tokens and returns the logits for every position, row
-  for row the same as `step`; `Qwen35.logProbs(ids, lengths, promptLengths)`
-  and `Qwen35.logProb(ids, promptLength)` compute log p(continuation | prompt)
+  layer as a matrix of tokens and returns the logits for every position;
+  `Qwen35.logProbs(ids, lengths, promptLengths)` and
+  `Qwen35.logProb(ids, promptLength)` compute log p(continuation | prompt)
   for many prompts in one batched pass without sampling, leaving the model's
-  position and caches untouched. See [Inference](/compiler/api/inference/)
-  and [Qwen35](/compiler/api/qwen35/).
+  position and caches untouched. A new `Qwen35.speed` field picks linear's
+  order (true by default): with it false, prefill and logProbs equal `step`
+  row for row bit for bit; with it true they do below 16 tokens, and from 16
+  tokens are within the matrix kernel's rounding. See
+  [Inference](/compiler/api/inference/) and [Qwen35](/compiler/api/qwen35/).
 - **Plugins by protocol version (`protocol/1`), with `:ipc` protocols**
   (#1860). A bundle built from `:ipc` protocols exports the boundary entry
   points and records each protocol it provides and requires (version, methods

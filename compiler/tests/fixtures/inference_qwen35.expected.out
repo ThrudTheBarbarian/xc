@@ -1,8 +1,17 @@
-loaded: 3 layers, hidden 96, vocabulary 61, rotary 8 of 16
-12 positions: 0 logits differ, 0 greedy ids differ
-after reset: 0 logits differ, position 12
-prefill 8 positions: 0 logits differ, position 8
-prefill after a step: 0 logits differ, position 8
-prefill 0 positions: rows 0, vocabulary 61, position 0
-logProb prompt 3: 0 differ, prompt 5: 0 differ
-logProbs batch of 5: 0 differ; single call: 0 differ; state: 0 differ
+loaded: 3 layers, hidden 96, vocabulary 61, rotary 8 of 16, speed 1
+accuracy: 12 positions: 0 logits differ, 0 greedy ids differ
+accuracy: after reset: 0 logits differ, position 12
+accuracy: prefill 8 positions: 0 logits differ, position 8
+accuracy: prefill after a step: 0 logits differ, position 8
+accuracy: prefill 0 positions: rows 0, vocabulary 61, position 0
+accuracy: prefill 20 positions: 0 logits differ, position 20
+accuracy: logProb prompt 3: 0 differ, prompt 5: 0 differ
+accuracy: logProbs batch of 5: 0 differ; single call: 0 differ; state: 0 differ
+speed: 12 positions: 0 logits differ, 0 greedy ids differ
+speed: after reset: 0 logits differ, position 12
+speed: prefill 8 positions: 0 logits differ, position 8
+speed: prefill after a step: 0 logits differ, position 8
+speed: prefill 0 positions: rows 0, vocabulary 61, position 0
+speed: prefill 20 positions: 0 logits outside the bound, position 20
+speed: logProb prompt 3: 0 differ, prompt 5: 0 differ
+speed: logProbs batch of 5: 0 outside the bound; single call: 0 outside the bound; state: 0 differ

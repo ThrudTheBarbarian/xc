@@ -103,7 +103,9 @@ caller made, so a loop over tokens allocates nothing. `out` may be a view.
 
 Every operation on rows takes a matrix of tokens: row `i` of `x` is one
 token, and each row's result is, bit for bit, what the same call on that row
-alone gives (`linear` with its `speed` order too). `rmsNorm`, `l2Norm`,
+alone gives (`linear` in its default order, and in its `speed` order below
+16 rows; from 16 rows the `speed` order is the matrix kernel's, within its
+rounding of the row alone). `rmsNorm`, `l2Norm`,
 `rmsNormGated`, `softmax`, `logSoftmax`, `logProb`, `silu`, `swiglu`,
 `sigmoid`, `embedding` and the rotary embeddings are used that way to run a
 prompt through a layer; `attention`, `causalConv` and `deltaRule` also have
@@ -373,7 +375,8 @@ are used at every size. The default order does not change.
 
 On an M4 Max, a
 bf16 weight of 17408 × 5120 times one row takes about 1.5 ms by default and
-about 1 ms with `speed`. [Qwen35](/compiler/api/qwen35/) uses `speed`.
+about 1 ms with `speed`. [Qwen35](/compiler/api/qwen35/) uses `speed` unless
+its [speed](/compiler/api/qwen35/#speed) field is false.
 
 The product is a [par block](/compiler/language/par/), so the CPU's threads
 or a GPU run it as par decides, on every target with a GPU runtime. In a

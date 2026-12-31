@@ -1,6 +1,8 @@
 linear 5x130 by 33, speed 0: 0 differ
 linear 5x130 by 33, speed 1: 0 differ
 linear 3x70 by 17, speed 1: 0 differ
+linear 20x130 by 33, speed 0: 0 differ
+linear 20x130 by 33, speed 1: 0 outside the bound
 rows of 7 by 45: rmsNorm 0, l2Norm 0, rmsNormGated 0, softmax 0, silu 0, swiglu 0, sigmoid 0 differ
 rows of 1 by 45: rmsNorm 0, l2Norm 0, rmsNormGated 0, softmax 0, silu 0, swiglu 0, sigmoid 0 differ
 logSoftmax and logProb 7x61: 0 differ

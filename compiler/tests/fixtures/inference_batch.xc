@@ -6,7 +6,9 @@
 // same positions one at a time, and with a KV cache prefix; batched
 // attention, causalConv and deltaRule over sequences of different lengths
 // against the same sequences run alone; deltaRule over a sequence against
-// repeated one-position calls. Every comparison is bit for bit.
+// repeated one-position calls. Every comparison is bit for bit, but for
+// linear's speed order from 16 rows (the matrix kernel's sums), which must
+// be within a rounding bound of each row alone.
 //xtc-na: xt6502, m68k — a tensor value is wider than the 16 bytes xt6502 returns by value
 #import "Stdio.xc"
 #import "Inference.xc"
@@ -83,6 +85,35 @@ u32 differ4(tensor<f32, 4> a, tensor<f32, 4> b)
 
 // ── linear and the row operations ────────────────────────────────────────
 
+f32 absf(f32 v)
+    {
+    return v < 0.0 ? 0.0 - v : v;
+    }
+
+// Outputs of a batch product that miss the same row alone: bits other than
+// its (`exact`), or else further from it than k units in the last place of
+// the sum of the terms' magnitudes (w the weight widened to f32).
+u32 missRows(tensor<f32, 2> got, tensor<f32, 2> alone, u64 r, tensor<f32, 2> x, tensor<f32, 2> w, bool exact)
+    {
+    if (exact)
+        return differ2(got[r..r + 1, ..], alone);
+    u32 bad = 0;
+    u64 k = x.shape(1);
+    for (u64 o = 0; o < w.shape(0); o++) : serial
+        {
+        f32 mag = 0.0;
+        for (u64 j = 0; j < k; j++) : serial
+            mag = mag + absf(x[r, j] * w[o, j]);
+        if (absf(got[r, o] - alone[0, o]) > (f32)k * mag * 1.2e-7)
+            bad++;
+        }
+    return bad;
+    }
+
+// linear over `rows` rows against each row alone: bit for bit in the
+// default order and in the speed order below 16 rows; from 16 rows the speed
+// order runs the matrix kernel's sums, within a rounding bound of the row's
+// 64 lanes.
 void linearBatch(u64 rows, u64 k, u64 n, bool speed)
     {
     tensor<f32, 2> x = new tensor<f32, 2>(rows, k);
@@ -90,13 +121,22 @@ void linearBatch(u64 rows, u64 k, u64 n, bool speed)
     tensor<f32, 2> wf = new tensor<f32, 2>(n, k);
     fill2(wf, 0.2);
     tensor<bf16, 2> wb = new tensor<bf16, 2>(n, k);
+    tensor<f32, 2> wbf = new tensor<f32, 2>(n, k);
     for (u64 i = 0; i < n; i++) : serial
         for (u64 j = 0; j < k; j++) : serial
+            {
             wb[i, j] = (bf16)wf[i, j];
+            wbf[i, j] = (f32)wb[i, j];
+            }
     tensor<f16, 2> wh = new tensor<f16, 2>(n, k);
+    tensor<f32, 2> whf = new tensor<f32, 2>(n, k);
     for (u64 i = 0; i < n; i++) : serial
         for (u64 j = 0; j < k; j++) : serial
+            {
             wh[i, j] = (f16)wf[i, j];
+            whf[i, j] = (f32)wh[i, j];
+            }
+    bool exact = !speed || rows < 16;
     u32 bad = 0;
     tensor<f32, 2> gf = Inference.linear(x, wf, speed);
     tensor<f32, 2> gb = Inference.linear(x, wb, speed);
@@ -105,11 +145,11 @@ void linearBatch(u64 rows, u64 k, u64 n, bool speed)
         {
         tensor<f32, 2> xr = new tensor<f32, 2>(1, k);
         xr[0, ..] = x[r, ..];
-        bad = bad + differ2(gf[r..r + 1, ..], Inference.linear(xr, wf, speed));
-        bad = bad + differ2(gb[r..r + 1, ..], Inference.linear(xr, wb, speed));
-        bad = bad + differ2(gh[r..r + 1, ..], Inference.linear(xr, wh, speed));
+        bad = bad + missRows(gf, Inference.linear(xr, wf, speed), r, x, wf, exact);
+        bad = bad + missRows(gb, Inference.linear(xr, wb, speed), r, x, wbf, exact);
+        bad = bad + missRows(gh, Inference.linear(xr, wh, speed), r, x, whf, exact);
         }
-    Stdio.printf("linear %ux%u by %u, speed %d: %u differ\n", (u32)rows, (u32)k, (u32)n, speed ? 1 : 0, bad);
+    Stdio.printf("linear %ux%u by %u, speed %d: %u %s\n", (u32)rows, (u32)k, (u32)n, speed ? 1 : 0, bad, exact ? "differ" : "outside the bound");
     }
 
 // One rows-by-n operation's batch result against its rows one at a time.
@@ -401,6 +441,8 @@ i32 main(void)
     linearBatch(5, 130, 33, false);
     linearBatch(5, 130, 33, true);
     linearBatch(3, 70, 17, true);
+    linearBatch(20, 130, 33, false);
+    linearBatch(20, 130, 33, true);
     rowOps(7, 45);
     rowOps(1, 45);
     logProbs(7, 61);

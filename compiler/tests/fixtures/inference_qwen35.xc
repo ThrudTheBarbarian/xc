@@ -2,15 +2,19 @@
 // small synthetic model: two gated DeltaNet layers and one attention layer,
 // with weights made here from a fixed seed and written as a checkpoint
 // (config.json in the multimodal layout, two safetensors shards and their
-// index). Qwen35.load reads it back, and every position's logits are checked
-// bit for bit against a plain scalar implementation of the same forward pass
-// below, written from the architecture with the operations of Inference
-// spelled out as loops. Then greedy decoding against the reference's argmax,
-// reset() giving the same logits again, prefill() of a prompt (and of a block
-// after a step) row for row against step(), logProb() and a batched logProbs()
-// of padded prompts against the plain loop over the step() logits (and the
-// batch leaving the model's position and state alone), and a single-file
-// text-only checkpoint (prefix model., tied embeddings absent: lm_head present).
+// index). Qwen35.load reads it back, and every check runs in both orders.
+// With speed false, every position's logits are checked bit for bit against
+// a plain scalar implementation of the same forward pass below, written from
+// the architecture with the operations of Inference spelled out as loops
+// (linear as the k-ordered chain). Then greedy decoding against the
+// reference's argmax, reset() giving the same logits again, prefill() of a
+// prompt (and of a block after a step, and of 20 positions) row for row
+// against step(), logProb() and a batched logProbs() of padded prompts
+// against the plain loop over the step() logits (and the batch leaving the
+// model's position and state alone), all bit for bit. With speed true (the
+// default), the reference's linear is the 64 lanes and blocks below 16
+// tokens stay bit for bit; the 20-position prefill and the batch of 20
+// tokens run the matrix kernel's order and must be within a bound.
 // Files go in tmp/qwen35/ (ignored by git) and are overwritten on every run.
 //xtc-na: xt6502, m68k, arm9 — a tensor value is wider than the 16 bytes xt6502 returns by value; on the ST the tiny model at -O0 runs past the simulator's two billion instructions; arm9 has no network, and Qwen35 loads its weights through Bundle's URL fetch
 #import "Stdio.xc"
@@ -220,20 +224,30 @@ bool writeModel(void)
 
 // ── The reference: the forward pass in scalar loops ──────────────────────
 
-// out[n] = x times w^T, w [n, k], in linear's 64 lanes.
+// out[n] = x times w^T, w [n, k]: the k-ordered chain (linear's order with
+// speed false), or with gLanes linear's 64 lanes (its speed order below 16
+// rows).
+bool gLanes;
+
 void rlin(f32* out, f32* x, tensor<bf16, 2> w)
     {
     u64 k = w.shape(1);
     f32 acc[64];
     for (u64 o = 0; o < w.shape(0); o++) : serial
         {
-        for (u64 l = 0; l < 64; l++) : serial
-            acc[l] = 0.0;
-        for (u64 j = 0; j < k; j++) : serial
-            acc[j % 64] = acc[j % 64] + x[j] * (f32)w[o, j];
         f32 s = 0.0;
-        for (u64 l = 0; l < 64; l++) : serial
-            s = s + acc[l];
+        if (gLanes)
+            {
+            for (u64 l = 0; l < 64; l++) : serial
+                acc[l] = 0.0;
+            for (u64 j = 0; j < k; j++) : serial
+                acc[j % 64] = acc[j % 64] + x[j] * (f32)w[o, j];
+            for (u64 l = 0; l < 64; l++) : serial
+                s = s + acc[l];
+            }
+        else
+            for (u64 j = 0; j < k; j++) : serial
+                s = s + x[j] * (f32)w[o, j];
         out[o] = s;
         }
     }
@@ -269,6 +283,15 @@ f32 gS[2 * VH * DK * DV];
 f32 gK[STEPS * KVH * HD];
 f32 gV[STEPS * KVH * HD];
 u64 gPos;
+
+void rreset(void)
+    {
+    for (u64 i = 0; i < 2 * CONV * (CW - 1); i++) : serial
+        gConv[i] = 0.0;
+    for (u64 i = 0; i < 2 * VH * DK * DV; i++) : serial
+        gS[i] = 0.0;
+    gPos = 0;
+    }
 
 void rdelta(u32 li, f32* x, f32* y)
     {
@@ -506,25 +529,43 @@ u32 differ(tensor<f32, 1> a, f32* b)
     return bad;
     }
 
-i32 main(void)
+
+// With speed, a block of 16 tokens or more runs its products in the matrix
+// kernel's order: its results must be within TOL of the sequential ones,
+// relative to 1 + the value's magnitude. The two orders differ by a few
+// units in 1e-5 on this model; a wrong product differs by whole units.
+#define TOL 0.001
+#define LONG 20
+#define CAP 24
+
+f32 absf(f32 v)
     {
-    gSeed = 2024;
-    if (!writeModel())
-        {
-        Stdio.printf("the checkpoint could not be written\n");
-        return 1;
-        }
-    Qwen35* m;
-    try
-        {
-        m = Qwen35.load(String.withCString("tmp/qwen35"), STEPS);
-        }
-    catch (TensorError e)
-        {
-        Stdio.printf("load: %s\n", e.message().cString());
-        return 1;
-        }
-    Stdio.printf("loaded: %d layers, hidden %d, vocabulary %d, rotary %d of %d\n", (i32)m.layerCount, (i32)m.hidden, (i32)m.vocab, (i32)m.rotaryDim, (i32)m.headDim);
+    return v < 0.0 ? 0.0 - v : v;
+    }
+
+bool near(f32 got, f32 want)
+    {
+    return absf(got - want) <= TOL * (1.0 + absf(want));
+    }
+
+// Logits that miss: bits other than want's (`exact`), or else further than TOL.
+u32 miss(f32 got, f32 want, bool exact)
+    {
+    if (exact)
+        return same(got, want) ? 0 : 1;
+    return near(got, want) ? 0 : 1;
+    }
+
+// Every check in one order: m.speed false (every result bit for bit, the
+// reference in k-ordered chains) or true (the reference in 64 lanes, blocks
+// below 16 tokens bit for bit, blocks of 16 or more within TOL).
+void run(Qwen35* m, bool speed)
+    {
+    u8* tag = speed ? "speed" : "accuracy";
+    m.speed = speed;
+    m.reset();
+    rreset();
+    gLanes = speed;
 
     // Four prompt tokens, then greedy decoding, each position against the
     // reference.
@@ -545,7 +586,7 @@ i32 main(void)
             ids++;
         token = p + 1 < 4 ? prompt[p + 1] : next;
         }
-    Stdio.printf("%d positions: %u logits differ, %u greedy ids differ\n", STEPS, bad, ids);
+    Stdio.printf("%s: %d positions: %u logits differ, %u greedy ids differ\n", tag, STEPS, bad, ids);
 
     // reset() and the same positions again: the same logits.
     m.reset();
@@ -559,7 +600,7 @@ i32 main(void)
                 bad++;
         token = p + 1 < 4 ? prompt[p + 1] : Inference.argmax(l);
         }
-    Stdio.printf("after reset: %u logits differ, position %d\n", bad, (i32)m.position());
+    Stdio.printf("%s: after reset: %u logits differ, position %d\n", tag, bad, (i32)m.position());
 
     // prefill: a block of tokens in one pass, against step one at a time.
     u64 toks[8] = {7, 42, 3, 60, 9, 11, 4, 20};
@@ -577,7 +618,7 @@ i32 main(void)
         for (u64 i = 0; i < VOCAB; i++) : serial
             if (!same(gotBlock[p, i], wantSeq[p, i]))
                 pbad++;
-    Stdio.printf("prefill 8 positions: %u logits differ, position %d\n", pbad, (i32)m.position());
+    Stdio.printf("%s: prefill 8 positions: %u logits differ, position %d\n", tag, pbad, (i32)m.position());
     // prefill continuing after a step.
     m.reset();
     m.step(toks[0]);
@@ -590,17 +631,35 @@ i32 main(void)
         for (u64 i = 0; i < VOCAB; i++) : serial
             if (!same(gotRest[p, i], wantSeq[p + 1, i]))
                 pbad2++;
-    Stdio.printf("prefill after a step: %u logits differ, position %d\n", pbad2, (i32)m.position());
+    Stdio.printf("%s: prefill after a step: %u logits differ, position %d\n", tag, pbad2, (i32)m.position());
     // An empty prefill changes nothing.
     m.reset();
     tensor<i32, 1> none = new tensor<i32, 1>(0);
     tensor<f32, 2> noLogits = m.prefill(none);
-    Stdio.printf("prefill 0 positions: rows %d, vocabulary %d, position %d\n", (i32)noLogits.shape(0), (i32)noLogits.shape(1), (i32)m.position());
+    Stdio.printf("%s: prefill 0 positions: rows %d, vocabulary %d, position %d\n", tag, (i32)noLogits.shape(0), (i32)noLogits.shape(1), (i32)m.position());
+    // A block of LONG tokens, past 16: bit for bit under accuracy, within
+    // TOL with speed.
+    tensor<i32, 1> idsLong = new tensor<i32, 1>(LONG);
+    tensor<f32, 2> wantLong = new tensor<f32, 2>(LONG, VOCAB);
+    m.reset();
+    for (u64 p = 0; p < LONG; p++) : serial
+        {
+        idsLong[p] = (i32)((p * 13 + 7) % VOCAB);
+        wantLong[p, ..] = m.step((u64)idsLong[p]);
+        }
+    m.reset();
+    tensor<f32, 2> gotLong = m.prefill(idsLong);
+    u32 lgbad = 0;
+    for (u64 p = 0; p < LONG; p++) : serial
+        for (u64 i = 0; i < VOCAB; i++) : serial
+            lgbad = lgbad + miss(gotLong[p, i], wantLong[p, i], !speed);
+    Stdio.printf("%s: prefill %d positions: %u logits %s, position %d\n", tag, LONG, lgbad, speed ? "outside the bound" : "differ", (i32)m.position());
 
-    // Conditional log-probabilities: one prompt against the plain loop over
-    // the sequential logits, then a batch of five (four with continuations,
-    // one empty row) against those and a single call, and the batch leaves
-    // the model's position and state alone.
+    // Conditional log-probabilities: one prompt (8 tokens, bit for bit)
+    // against the plain loop over the sequential logits, then a batch of five
+    // (four with continuations, one empty row; 20 tokens in all) against
+    // those and a single call, and the batch leaves the model's position and
+    // state alone.
     f32 wantP3 = 0.0;
     for (u64 j = 3; j < 8; j++) : serial
         wantP3 = wantP3 + rlogp(wantSeq[j - 1, ..], toks[j]);
@@ -609,7 +668,7 @@ i32 main(void)
         wantP5 = wantP5 + rlogp(wantSeq[j - 1, ..], toks[j]);
     f32 gotP3 = m.logProb(idsAll, 3);
     f32 gotP5 = m.logProb(idsAll, 5);
-    Stdio.printf("logProb prompt 3: %u differ, prompt 5: %u differ\n", same(gotP3, wantP3) ? 0 : 1, same(gotP5, wantP5) ? 0 : 1);
+    Stdio.printf("%s: logProb prompt 3: %u differ, prompt 5: %u differ\n", tag, same(gotP3, wantP3) ? 0 : 1, same(gotP5, wantP5) ? 0 : 1);
     tensor<i32, 2> idsB = new tensor<i32, 2>(5, 8);
     for (u64 b = 0; b < 5; b++) : serial
         for (u64 s = 0; s < 8; s++) : serial
@@ -640,12 +699,8 @@ i32 main(void)
     f32 wantP1 = 0.0;
     for (u64 j = 1; j < 6; j++) : serial
         wantP1 = wantP1 + rlogp(wantSeq[j - 1, ..], toks[j]);
-    u32 lbad = 0;
-    if (!same(batchLP[0], wantP3))
-        lbad++;
+    u32 lbad = miss(batchLP[0], wantP3, !speed) + miss(batchLP[2], wantP1, !speed);
     if (!same(batchLP[1], 0.0))
-        lbad++;
-    if (!same(batchLP[2], wantP1))
         lbad++;
     if (!same(batchLP[3], 0.0))
         lbad++;
@@ -655,12 +710,36 @@ i32 main(void)
     for (u64 s = 0; s < 6; s++) : serial
         six[s] = (i32)toks[s];
     f32 gotP1 = m.logProb(six, 1);
-    u32 oneBad = same(gotP1, batchLP[2]) ? 0 : 1;
+    u32 oneBad = miss(batchLP[2], gotP1, !speed);
     u32 stBad = m.position() == posBefore ? 0 : 1;
     tensor<f32, 1> afterLP = m.step(toks[1]);
     for (u64 i = 0; i < VOCAB; i++) : serial
         if (!same(afterLP[i], wantSeq[1, i]))
             stBad++;
-    Stdio.printf("logProbs batch of 5: %u differ; single call: %u differ; state: %u differ\n", lbad, oneBad, stBad);
+    Stdio.printf("%s: logProbs batch of 5: %u %s; single call: %u %s; state: %u differ\n", tag,
+                 lbad, speed ? "outside the bound" : "differ", oneBad, speed ? "outside the bound" : "differ", stBad);
+    }
+
+i32 main(void)
+    {
+    gSeed = 2024;
+    if (!writeModel())
+        {
+        Stdio.printf("the checkpoint could not be written\n");
+        return 1;
+        }
+    Qwen35* m;
+    try
+        {
+        m = Qwen35.load(String.withCString("tmp/qwen35"), CAP);
+        }
+    catch (TensorError e)
+        {
+        Stdio.printf("load: %s\n", e.message().cString());
+        return 1;
+        }
+    Stdio.printf("loaded: %d layers, hidden %d, vocabulary %d, rotary %d of %d, speed %d\n", (i32)m.layerCount, (i32)m.hidden, (i32)m.vocab, (i32)m.rotaryDim, (i32)m.headDim, m.speed ? 1 : 0);
+    run(m, false);
+    run(m, true);
     return 0;
     }

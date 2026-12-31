@@ -58,11 +58,17 @@
 //
 // step(token) runs one position through every layer and returns the logits
 // for the next one; prefill(ids) runs a whole prompt as a matrix of tokens
-// through every layer, with the same bits per position, and returns the
-// logits for every position. logProbs(ids, lengths, promptLengths) computes
-// log p(continuation | prompt) for a batch of right-padded prompts in one
-// batched pass without sampling, and logProb(ids, promptLength) does one.
-// reset() forgets every position.
+// through every layer and returns the logits for every position.
+// logProbs(ids, lengths, promptLengths) computes log p(continuation | prompt)
+// for a batch of right-padded prompts in one batched pass without sampling,
+// and logProb(ids, promptLength) does one. reset() forgets every position.
+//
+// `speed` picks the order of every product: true (the default) asks linear
+// for its speed order, false for the k-ordered chains. With speed false,
+// prefill and logProbs give, row for row, the same bits as step. With speed
+// true they do on blocks of fewer than 16 tokens; from 16 tokens the
+// products run in the matrix kernel's order, and the results are within its
+// rounding of step's.
 
 #import "Inference.xc"
 #import "Tensor.xc"
@@ -123,6 +129,7 @@ class Qwen35
     f32 eps;
     f32 theta;
     u64 capacity;
+    bool speed;         // linear's speed order (the default), else the k-ordered chains
     u64 _position;
     Array* _layers;
     Map<String, Tensor>* _w;
@@ -357,6 +364,7 @@ class Qwen35
             partial = Qwen35._num(dir, rope, "partial_rotary_factor").asDouble();
         m.rotaryDim = (u64)((f64)m.headDim * partial);
         m.capacity = capacity;
+        m.speed = true;
         if (m.kvHeads == 0 || m.heads % m.kvHeads != 0 || m.keyHeads == 0 || m.valueHeads % m.keyHeads != 0 || m.convWidth == 0)
             Qwen35._fail(dir, String.withCString("config.json's head counts do not divide"));
         m._cfg = cfg;
@@ -465,10 +473,10 @@ class Qwen35
         {
         u64 d = headDim;
         // q_proj gives each head its query and then its gate.
-        tensor<f32, 2> qg = Inference.linear(x, L.qProj, true).view(heads, 2 * d);
+        tensor<f32, 2> qg = Inference.linear(x, L.qProj, speed).view(heads, 2 * d);
         tensor<f32, 2> q = Inference.rmsNorm(qg[.., 0..d], L.qNorm, eps);
-        tensor<f32, 2> k = Inference.rmsNorm(Inference.linear(x, L.kProj, true).view(kvHeads, d), L.kNorm, eps);
-        tensor<f32, 2> v = Inference.linear(x, L.vProj, true).view(kvHeads, d);
+        tensor<f32, 2> k = Inference.rmsNorm(Inference.linear(x, L.kProj, speed).view(kvHeads, d), L.kNorm, eps);
+        tensor<f32, 2> v = Inference.linear(x, L.vProj, speed).view(kvHeads, d);
         tensor<f32, 3> q3 = q.view(heads, 1, d);
         tensor<f32, 3> k3 = k.view(kvHeads, 1, d);
         Inference.ropeHalves(q3, _position, theta, rotaryDim);
@@ -476,17 +484,17 @@ class Qwen35
         L.cache.append(k3, v.view(kvHeads, 1, d));
         tensor<f32, 3> o = Inference.attention(q3, L.cache.keys(), L.cache.values(), true);
         tensor<f32, 2> gated = o.view(heads, d) * Inference.sigmoid(qg[.., d..2 * d]);
-        return Inference.linear(gated.view(1, heads * d), L.oProj, true);
+        return Inference.linear(gated.view(1, heads * d), L.oProj, speed);
         }
 
     tensor<f32, 2> _deltaNet(_Qwen35Layer* L, tensor<f32, 2> x)
         {
         u64 kd = keyHeads * keyDim;
         u64 vd = valueHeads * valueDim;
-        tensor<f32, 2> mixed = Inference.linear(x, L.qkvProj, true);
-        tensor<f32, 2> z = Inference.linear(x, L.zProj, true);
-        tensor<f32, 2> b = Inference.linear(x, L.bProj, true);
-        tensor<f32, 2> a = Inference.linear(x, L.aProj, true);
+        tensor<f32, 2> mixed = Inference.linear(x, L.qkvProj, speed);
+        tensor<f32, 2> z = Inference.linear(x, L.zProj, speed);
+        tensor<f32, 2> b = Inference.linear(x, L.bProj, speed);
+        tensor<f32, 2> a = Inference.linear(x, L.aProj, speed);
         tensor<f32, 2> conv = Inference.silu(Inference.causalConv(mixed, L.convWeight, L.convState));
         tensor<f32, 1> c = conv[0, ..];
         tensor<f32, 2> q = Inference.l2Norm(c[0..kd].view(keyHeads, keyDim), 0.000001);
@@ -506,7 +514,7 @@ class Qwen35
             }
         tensor<f32, 2> o = Inference.deltaRule(q, k, v, g, beta[0, ..], L.state);
         o = Inference.rmsNormGated(o, L.norm, z.view(valueHeads, valueDim), eps);
-        return Inference.linear(o.view(1, vd), L.outProj, true);
+        return Inference.linear(o.view(1, vd), L.outProj, speed);
         }
 
     // One position: the token's embedding through every layer, and the
@@ -527,11 +535,11 @@ class Qwen35
                 y = _deltaNet(L, x);
             h = h + y;
             x = Inference.rmsNorm(h, L.postNorm, eps);
-            tensor<f32, 2> act = Inference.swiglu(Inference.linear(x, L.gateProj, true), Inference.linear(x, L.upProj, true));
-            h = h + Inference.linear(act, L.downProj, true);
+            tensor<f32, 2> act = Inference.swiglu(Inference.linear(x, L.gateProj, speed), Inference.linear(x, L.upProj, speed));
+            h = h + Inference.linear(act, L.downProj, speed);
             }
         _position++;
-        tensor<f32, 2> logits = Inference.linear(Inference.rmsNorm(h, _norm, eps), _lmHead, true);
+        tensor<f32, 2> logits = Inference.linear(Inference.rmsNorm(h, _norm, eps), _lmHead, speed);
         return logits[0, ..];
         }
 
@@ -541,19 +549,21 @@ class Qwen35
         {
         u64 n = x.shape(0);
         u64 d = headDim;
-        tensor<f32, 2> qg = Inference.linear(x, L.qProj, true);
+        tensor<f32, 2> qg = Inference.linear(x, L.qProj, speed);
         tensor<f32, 4> qg4 = qg.view(n, heads, 2, d);
         tensor<f32, 2> q = Inference.rmsNorm(qg4[.., .., 0, ..].reshape(n * heads, d), L.qNorm, eps);
         tensor<f32, 3> q3 = q.view(n, heads, d).permute(1, 0, 2);
-        tensor<f32, 3> k3 = Inference.rmsNorm(Inference.linear(x, L.kProj, true).view(n * kvHeads, d), L.kNorm, eps).view(n, kvHeads, d).permute(1, 0, 2);
-        tensor<f32, 3> v3 = Inference.linear(x, L.vProj, true).view(n, kvHeads, d).permute(1, 0, 2);
+        tensor<f32, 3> k3 = Inference.rmsNorm(Inference.linear(x, L.kProj, speed).view(n * kvHeads, d), L.kNorm, eps).view(n, kvHeads, d).permute(1, 0, 2);
+        tensor<f32, 3> v3 = Inference.linear(x, L.vProj, speed).view(n, kvHeads, d).permute(1, 0, 2);
         Inference.ropeHalves(q3, _position, theta, rotaryDim);
         Inference.ropeHalves(k3, _position, theta, rotaryDim);
         L.cache.append(k3, v3);
         tensor<f32, 3> o = Inference.attention(q3, L.cache.keys(), L.cache.values(), true);
-        tensor<f32, 3> gate = Inference.sigmoid(qg4[.., .., 1, ..].reshape(n * heads, d)).view(n, heads, d).permute(1, 0, 2);
-        tensor<f32, 3> gated = o * gate;
-        return Inference.linear(gated.permute(1, 0, 2).reshape(n, heads * d), L.oProj, true);
+        // The gate in [n, heads, d], and the product in that layout, so the
+        // rows go to o_proj without a copy.
+        tensor<f32, 3> gate = Inference.sigmoid(qg4[.., .., 1, ..].reshape(n * heads, d)).view(n, heads, d);
+        tensor<f32, 3> gated = o.permute(1, 0, 2) * gate;
+        return Inference.linear(gated.reshape(n, heads * d), L.oProj, speed);
         }
 
     // A block of n positions through a linear-attention (DeltaNet) layer:
@@ -564,10 +574,10 @@ class Qwen35
         u64 n = x.shape(0);
         u64 kd = keyHeads * keyDim;
         u64 vd = valueHeads * valueDim;
-        tensor<f32, 2> mixed = Inference.linear(x, L.qkvProj, true);
-        tensor<f32, 2> z = Inference.linear(x, L.zProj, true);
-        tensor<f32, 2> b = Inference.linear(x, L.bProj, true);
-        tensor<f32, 2> a = Inference.linear(x, L.aProj, true);
+        tensor<f32, 2> mixed = Inference.linear(x, L.qkvProj, speed);
+        tensor<f32, 2> z = Inference.linear(x, L.zProj, speed);
+        tensor<f32, 2> b = Inference.linear(x, L.bProj, speed);
+        tensor<f32, 2> a = Inference.linear(x, L.aProj, speed);
         tensor<f32, 2> c = Inference.silu(Inference.causalConv(mixed, L.convWeight, L.convState));
         tensor<f32, 2> q = Inference.l2Norm(c[.., 0..kd].reshape(n * keyHeads, keyDim), 0.000001);
         q = q / Math.sqrt((f32)keyDim);
@@ -586,14 +596,15 @@ class Qwen35
                 }
         tensor<f32, 3> o3 = Inference.deltaRule(q.view(n, keyHeads, keyDim), k.view(n, keyHeads, keyDim), v.view(n, valueHeads, valueDim), g, beta, L.state);
         tensor<f32, 2> o = Inference.rmsNormGated(o3.view(n * valueHeads, valueDim), L.norm, z.view(n * valueHeads, valueDim), eps);
-        return Inference.linear(o.view(n, vd), L.outProj, true);
+        return Inference.linear(o.view(n, vd), L.outProj, speed);
         }
 
     // A whole prompt in one pass: the tokens at the next positions as a
     // matrix through every layer, continuing from the current position (the
     // KV caches and the DeltaNet states carry on, and position advances by
     // ids' length). Returns the logits [n, vocab], row i for the token after
-    // ids[i]; row n - 1 is what step would return for the last token.
+    // ids[i]; row n - 1 is what step would return for the last token (the
+    // same bits with speed false, or with speed true below 16 tokens).
     tensor<f32, 2> prefill(tensor<i32, 1> ids)
         {
         u64 n = ids.shape(0);
@@ -611,11 +622,11 @@ class Qwen35
                 y = _deltaNetBlock(L, x);
             h = h + y;
             x = Inference.rmsNorm(h, L.postNorm, eps);
-            tensor<f32, 2> act = Inference.swiglu(Inference.linear(x, L.gateProj, true), Inference.linear(x, L.upProj, true));
-            h = h + Inference.linear(act, L.downProj, true);
+            tensor<f32, 2> act = Inference.swiglu(Inference.linear(x, L.gateProj, speed), Inference.linear(x, L.upProj, speed));
+            h = h + Inference.linear(act, L.downProj, speed);
             }
         _position = _position + n;
-        return Inference.linear(Inference.rmsNorm(h, _norm, eps), _lmHead, true);
+        return Inference.linear(Inference.rmsNorm(h, _norm, eps), _lmHead, speed);
         }
 
     // Conditional log-probabilities of continuations after prompts, for a
@@ -682,15 +693,15 @@ class Qwen35
             if (L.full)
                 {
                 u64 d = headDim;
-                tensor<f32, 2> qg = Inference.linear(x, L.qProj, true);
+                tensor<f32, 2> qg = Inference.linear(x, L.qProj, speed);
                 tensor<f32, 3> qg4 = qg.view(total, heads, 2 * d);
                 tensor<f32, 2> qn = Inference.rmsNorm(qg4[.., .., 0..d].reshape(total * heads, d), L.qNorm, eps);
                 tensor<f32, 3> q3 = qn.view(total, heads, d).permute(1, 0, 2);
                 Inference.ropeHalves(q3, pos, theta, rotaryDim);
-                tensor<f32, 2> kn = Inference.rmsNorm(Inference.linear(x, L.kProj, true).view(total * kvHeads, d), L.kNorm, eps);
+                tensor<f32, 2> kn = Inference.rmsNorm(Inference.linear(x, L.kProj, speed).view(total * kvHeads, d), L.kNorm, eps);
                 tensor<f32, 3> k3 = kn.view(total, kvHeads, d).permute(1, 0, 2);
                 Inference.ropeHalves(k3, pos, theta, rotaryDim);
-                tensor<f32, 2> vflat = Inference.linear(x, L.vProj, true);
+                tensor<f32, 2> vflat = Inference.linear(x, L.vProj, speed);
                 tensor<f32, 4> qp = new tensor<f32, 4>(batch, heads, width, d);
                 tensor<f32, 4> kp = new tensor<f32, 4>(batch, kvHeads, d, width);
                 tensor<f32, 4> vp = new tensor<f32, 4>(batch, kvHeads, width, d);
@@ -764,17 +775,17 @@ class Qwen35
                 tensor<f32, 2> gs = Inference.sigmoid(qg4[.., .., d..2 * d].reshape(total * heads, d));
                 tensor<f32, 3> gate = gs.view(total, heads, d);
                 tensor<f32, 3> gated = oc * gate;
-                y = Inference.linear(gated.reshape(total, heads * d), L.oProj, true);
+                y = Inference.linear(gated.reshape(total, heads * d), L.oProj, speed);
                 }
             else
                 {
                 u64 kd = keyHeads * keyDim;
                 u64 vd = valueHeads * valueDim;
                 u64 conv = 2 * kd + vd;
-                tensor<f32, 2> mixed = Inference.linear(x, L.qkvProj, true);
-                tensor<f32, 2> z = Inference.linear(x, L.zProj, true);
-                tensor<f32, 2> bproj = Inference.linear(x, L.bProj, true);
-                tensor<f32, 2> aproj = Inference.linear(x, L.aProj, true);
+                tensor<f32, 2> mixed = Inference.linear(x, L.qkvProj, speed);
+                tensor<f32, 2> z = Inference.linear(x, L.zProj, speed);
+                tensor<f32, 2> bproj = Inference.linear(x, L.bProj, speed);
+                tensor<f32, 2> aproj = Inference.linear(x, L.aProj, speed);
                 tensor<f32, 3> mx = new tensor<f32, 3>(batch, width, conv);
                 f32* mxp = mx.data();
                 u64 mxs0 = mx.stride(0);
@@ -922,12 +933,12 @@ class Qwen35
                         }
                     }
                 tensor<f32, 2> o = Inference.rmsNormGated(oc, L.norm, z.view(total * valueHeads, valueDim), eps);
-                y = Inference.linear(o.view(total, vd), L.outProj, true);
+                y = Inference.linear(o.view(total, vd), L.outProj, speed);
                 }
             h = h + y;
             x = Inference.rmsNorm(h, L.postNorm, eps);
-            tensor<f32, 2> act = Inference.swiglu(Inference.linear(x, L.gateProj, true), Inference.linear(x, L.upProj, true));
-            h = h + Inference.linear(act, L.downProj, true);
+            tensor<f32, 2> act = Inference.swiglu(Inference.linear(x, L.gateProj, speed), Inference.linear(x, L.upProj, speed));
+            h = h + Inference.linear(act, L.downProj, speed);
             }
         tensor<f32, 2> hn = Inference.rmsNorm(h, _norm, eps);
         tensor<f32, 2> pick = new tensor<f32, 2>(count, hidden);
@@ -948,7 +959,7 @@ class Qwen35
                 }
             base = base + (u64)ln;
             }
-        tensor<f32, 2> logits = Inference.linear(pick, _lmHead, true);
+        tensor<f32, 2> logits = Inference.linear(pick, _lmHead, speed);
         tensor<f32, 1> prob = Inference.logProb(logits, targ);
         at = 0;
         for (u64 b = 0; b < batch; b++)

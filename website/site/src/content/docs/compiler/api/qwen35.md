@@ -65,7 +65,7 @@ files are limited to 2 GB.
 
 ## Topics
 
-**Loading** · [load](#load) · [What it reads](#what-it-reads)
+**Loading** · [load](#load) · [speed](#speed) · [What it reads](#what-it-reads)
 
 **Decoding** · [step](#step) · [prefill](#prefill) · [reset](#reset) · [position](#position) · [The forward pass](#the-forward-pass)
 
@@ -93,6 +93,19 @@ The configuration's sizes are fields of the model: `hidden`, `layerCount`,
 `heads`, `kvHeads`, `headDim`, `rotaryDim`, `intermediate`, `vocab`,
 `keyHeads`, `valueHeads`, `keyDim`, `valueDim`, `convWidth`, `eps`, `theta`
 and `capacity`.
+
+### speed
+```c
+bool speed
+```
+The order of every product: true (the default) asks
+[linear](/compiler/api/inference/#linear) for its `speed` order, false for
+its default order, the k-ordered chains. With `speed` false, `prefill` and
+`logProbs` give, row for row, the same bits as `step` one token at a time
+on the CPU. With `speed` true they do on blocks of fewer than 16 tokens;
+from 16 tokens the products run in the CPU's matrix kernel, whose sums can
+differ in their last bits from the 64 lanes `step` uses, so results are
+within that kernel's rounding of `step`'s.
 
 ### withWeights
 ```c
@@ -143,7 +156,8 @@ Qwen35.loadResources(Bundle.main(), String.withCString("https://example.org/qwen
 - The projection matrices and the embedding table must be `BF16`. They stay
   in the mapped files, and [linear](/compiler/api/inference/#linear) widens
   each element as it reads it, so memory holds no `f32` copy of them; the
-  decoder asks linear for its `speed` order (64 lanes). The
+  decoder asks linear for its `speed` order unless [speed](#speed) is
+  false. The
   norms, convolution weights, `A_log` and `dt_bias` may be `BF16` or `F32`
   and are copied to `f32`.
 
@@ -168,7 +182,9 @@ convolution and recurrent states carried on as `step` leaves them, and
 `position` advanced by `ids`' length. Returns the logits [n, vocab], row i
 for the token after `ids[i]`; row n − 1 is what `step(ids[n - 1])` returns.
 Every row is bit for bit the logits `step` gives for that token one at a
-time under the accuracy goal on the CPU. An empty `ids` returns an empty
+time on the CPU with [speed](#speed) false, or with `speed` true for fewer
+than 16 tokens; from 16 tokens with `speed` true, within the matrix kernel's
+rounding of them. An empty `ids` returns an empty
 tensor and changes nothing; past `capacity` positions an attention layer's
 cache stops the program with a report.
 
@@ -240,7 +256,9 @@ after the layer), and leaves the model's `position` and the caches `step`
 and `prefill` use untouched. The output head runs only on the positions
 whose logits are needed. Each row's result is bit for bit the one
 `step` and [Inference.logProb](/compiler/api/inference/#logsoftmax-logprob)
-give for that sequence alone under the accuracy goal on the CPU. Lengths are
+give for that sequence alone on the CPU with [speed](#speed) false, or with
+`speed` true when the batch holds fewer than 16 tokens in all; from 16
+tokens with `speed` true, within the matrix kernel's rounding of it. Lengths are
 limited by the ids' width, not by `capacity`; out-of-range lengths and prompt
 lengths stop the program with a report.
 
