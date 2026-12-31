@@ -862,14 +862,20 @@ block on the CPU instead to compare. It does so after at least eight GPU runs
 at those sizes, when:
 
 - the GPU's time a run has come within a tenth of the CPU's, or above it;
-- the GPU's time a run is twice what was measured;
+- the GPU's time a run is twice what was measured, and the GPU time spent
+  is four times the CPU's time;
 - the CPU's time is not known; or
 - the GPU time spent since the last check is 32 times the CPU's time, so the
   checks cost about 3% at most. Each check the GPU wins doubles this, up to
   4096 times.
 
-When the CPU's run is under nine tenths of the GPU's time a run at that size,
-the CPU wins at that size and the numbers change as for a measured win.
+The CPU runs the block on all its threads, and then once more on one thread
+when the threads took under a millisecond, beat the GPU, or took so little
+that one thread, even that many times slower, costs no more than twice the
+GPU time spent since the last check. The faster counts. When the CPU's
+time is under nine tenths of the GPU's time a run at that size, the CPU wins
+at that size (on one thread, if that was faster) and the numbers change as
+for a measured win.
 The learned value also keeps each device's last time and the size it was
 taken at (`…,cpu=<µs>:<items>,gpu=<µs>:<items>`), and a check updates both.
 
