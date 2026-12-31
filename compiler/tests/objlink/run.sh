@@ -699,9 +699,15 @@ PYEOF
 }
 "$XCC" -q -A win64 -c "$W/modA.xc"    -o "$W/modA-win.o"    2>"$W/wa.err"
 "$XCC" -q -A win64 -c "$W/modMain.xc" -o "$W/modMain-win.o" 2>>"$W/wa.err"
+# Three sections: .text, .data and .CRT$XCU. Since #2148 every module carries
+# a hash table of the class names compiled into it (the standard library's
+# prelude classes too) for Object.newInstanceOfClass, an array of string
+# pointers that a load-time constructor fills; in an object without main the
+# writer puts that constructor in .CRT$XCU, as it puts it in .init_array on
+# ELF.
 if [ -f "$W/modA-win.o" ]; then
-    [ "$(coffchk "$W/modA-win.o")" = "coff 2" ] \
-        && ok "win64 -c emits a bare COFF object (.text + .data)" \
+    [ "$(coffchk "$W/modA-win.o")" = "coff 3" ] \
+        && ok "win64 -c emits a bare COFF object (.text + .data + .CRT\$XCU)" \
         || bad "win64 -c object: $(coffchk "$W/modA-win.o")"
 else
     bad "win64 -c produced no object"; cat "$W/wa.err"

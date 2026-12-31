@@ -27,7 +27,9 @@ trap 'rm -rf "${W:?}"' EXIT
 
 fail=0
 : > "$W/got"
-for src in tests/fixtures/par_auto_*.xc; do
+# In byte order: a glob sorts by the locale, and glibc's en_GB and macOS put
+# par_auto_nest3 and par_auto_nest_break the other way round.
+for src in $(printf '%s\n' tests/fixtures/par_auto_*.xc | LC_ALL=C sort); do
     name=$(basename "$src" .xc)
     if ! XC_PAR_AUTO_TRACE=1 "$XC" -q -H . -A x86_64 -O2 -S -o "$W/$name.on.s" "$src" > "$W/$name.err" 2>&1; then
         echo "FAIL $name: does not build"; sed 's/^/    /' "$W/$name.err" | head -5
