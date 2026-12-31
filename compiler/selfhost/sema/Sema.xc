@@ -10387,7 +10387,13 @@ class Sema
         // expression was actually written. A heap pointer and a stack instance can both
         // reach the same method in one program, so these are cumulative facts
         // about the method, not about this call.
-        if (recv != 0 && Types.isPointer(recv))
+        // `self.m()` takes the outer method's receiver, which can be an
+        // instance held by value (a tensor's reshape calling self.copy() on a
+        // stack temporary): the target may then run on no heap object and
+        // must not retain self on entry (#2185). As the reference.
+        Node* recvNode = n.kidCount() > (u32)0 ? n.kid((u32)0) : (Node*)0;
+        bool viaSelf = recvNode != 0 && recvNode.kind() == (u16)nkIdent && _isOp(recvNode.name(), "self");
+        if (recv != 0 && Types.isPointer(recv) && !viaSelf)
             m.setHeapRecv();
         else
             m.setStackRecv();

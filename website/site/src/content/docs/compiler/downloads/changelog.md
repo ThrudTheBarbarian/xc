@@ -155,6 +155,13 @@ Everything since 1.1.
   items and a `break` ended a thread's whole run of them: a count of 1
   instead of 4 on one thread. Such a level now stays a loop.
 
+- **A method called as `self.m()` no longer retains `self` on entry**
+  (#2185). Its receiver is the outer method's, which can be an instance held
+  by value: a tensor's `reshape` calls `self.copy()` on a stack temporary,
+  the result of `permute()`. The retain bumped a word of the caller's stack,
+  and on x86-64 its release could free the stack address, a crash that
+  depended on the stack's layout and came on every run built with `-g`.
+
 - **Products of a few rows by the weights of a mapped tensor file no longer
   stall on the GPU, and `par` auto no longer keeps a GPU choice that turns
   out slower.** On macOS the GPU keeps a buffer over each block of memory it

@@ -4160,7 +4160,18 @@ static NSInteger XTFmtWrapperIndex(BOOL isVarArgs, NSArray<XTParamNode*>* params
                     if (pointee && pointee.kind == XTTypeKindClass)
                         {
                         tn = pointee.displayName;
-                        recvIsHeap = YES;
+                        // `self.m()` takes the outer method's receiver, which
+                        // can be an instance held by value (a tensor's
+                        // reshape calling self.copy() on a stack temporary):
+                        // as a bare `m()` does, the target may then be called
+                        // on no heap object, and must not retain self on
+                        // entry. That retain bumped a word of the caller's
+                        // stack, and its release freed the stack address
+                        // (#2185). As the port.
+                        if ([recvName isEqualToString:@"self"])
+                            recvIsNonHeap = YES;
+                        else
+                            recvIsHeap = YES;
                         }
                     }
                 if (tn == nil)
