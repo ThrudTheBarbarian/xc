@@ -90,10 +90,15 @@ pointer LoadLibraryExA(u8* path, pointer file, u32 flags);
 pointer GetProcAddress(pointer module, u8* name);
 u32 GetFullPathNameA(u8* name, u32 size, u8* buf, pointer filePart);
 u32 GetLastError(void);
+pointer CreateFileA(u8* name, u32 access, u32 share, pointer sec, u32 disp, u32 flags, pointer template);
+i32 CloseHandle(pointer h);
 #elif ARCH_arm64 || ARCH_x86_64
 pointer dlopen(u8* path, i32 mode);
 pointer dlsym(pointer handle, u8* name);
 u8* dlerror(void);
+#endif
+#if OS_macos
+i64 getxattr(u8* path, u8* name, pointer value, u64 size, u32 position, i32 options);
 #endif
 
 class PluginProvided : Object
@@ -161,7 +166,7 @@ class Plugin : Object
     static String* _error;
     static Map* _provided;
 #if !ARCH_wasm32 && !ARCH_6502 && !ARCH_m68k
-    bool _remote;           // loaded from a URL (until origin records are kept, plugin-abi.md §7)
+    bool _remote;           // its origin record says network (plugin-abi.md §7)
     bool _byProtocol;       // the manifest's abi for this platform is protocol/1
     IPCPluginOpen_t* _ipcOpen;
     IPCPluginCall_t* _ipcCall;
@@ -258,6 +263,93 @@ class Plugin : Object
         Files.createDirectory(h);
         h.appendCString("/plugins");
         return h;
+        }
+
+    // Where a bundle came from (plugin-abi.md §7): a file beside the copy in
+    // the private store, "<entry>.origin", one line "network <url>", "local
+    // <path>" (or the marked path of a download). It is the app's record,
+    // never read from the bundle; once network, the entry stays network
+    // until its store entry is removed.
+    static String* _originRecordPath(String* dir)
+        {
+        String* s = String.withString(dir);
+        s.appendCString(".origin");
+        return s;
+        }
+
+    static String* _originRecordRead(String* dir)
+        {
+        String* t = Files.readText(_originRecordPath(dir));
+        if (t == (String*)0)
+            return (String*)0;
+        while (t.byteLength() > (u32)0)
+            {
+            u8 c = t.byteAt(t.byteLength() - (u32)1);
+            if (c != (u8)'\n' && c != (u8)'\r' && c != (u8)' ')
+                break;
+            t = t.substringBytes((u32)0, t.byteLength() - (u32)1);
+            }
+        return t.byteLength() > (u32)0 ? t : (String*)0;
+        }
+
+    static bool _originRecordNetwork(String* dir)
+        {
+        String* t = _originRecordRead(dir);
+        return t != (String*)0 && t.hasPrefix(String.withCString("network "));
+        }
+
+    // Record the origin: a network record is never replaced by a local one,
+    // and the first local path is kept. False when the record could not be
+    // written (the caller refuses the load rather than guess).
+    static bool _originRecordWrite(String* dir, bool network, String* where)
+        {
+        String* old = _originRecordRead(dir);
+        if (old != (String*)0 && old.hasPrefix(String.withCString("network ")))
+            return true;
+        if (old != (String*)0 && !network)
+            return true;
+        String* t = String.withCString(network ? "network " : "local ");
+        t.append(where);
+        t.appendCString("\n");
+        return Files.writeText(_originRecordPath(dir), t);
+        }
+
+    // Whether the operating system marks a path as downloaded (plugin-abi.md
+    // §7, D2): macOS's quarantine attribute, Windows' Mark of the Web. The
+    // mark on bundle.json counts too, for a bundle given as a directory whose
+    // files were extracted individually. Linux has no such mark.
+    static bool _zoneMark(String* p)
+        {
+#if OS_windows
+        String* z = String.withString(p);
+        z.appendCString(":Zone.Identifier");
+        pointer h = CreateFileA(z.cString(), (u32)0x80000000, (u32)7, (pointer)0, (u32)3, (u32)0x80, (pointer)0);
+        if (h == (pointer)(i64)-1)
+            return false;
+        CloseHandle(h);
+        return true;
+#else
+        return false;
+#endif
+        }
+
+    static bool _quarantineMark(String* p)
+        {
+#if OS_macos
+        return getxattr(p.cString(), "com.apple.quarantine", (pointer)0, (u64)0, (u32)0, (i32)0) >= (i64)0;
+#else
+        return false;
+#endif
+        }
+
+    static bool _markedDownloaded(String* path)
+        {
+        if (_quarantineMark(path) || _zoneMark(path))
+            return true;
+        String* bj = BundleSign._join(path, String.withCString("bundle.json"));
+        if (Files.exists(bj) && (_quarantineMark(bj) || _zoneMark(bj)))
+            return true;
+        return false;
         }
 
     // "1.10" against "1.9", part by part.
@@ -706,6 +798,8 @@ class Plugin : Object
         err = BundleSign.verify(dir);
         if (err != (String*)0)
             return Plugin._fail(String.withFormat("the private copy of %s: %s", name.cString(), err.cString()));
+        if (!Plugin._originRecordWrite(dir, Plugin._markedDownloaded(path), path))
+            return Plugin._fail(String.withFormat("%s: cannot record where the bundle came from in the private store", name.cString()));
         return Plugin._loadCopy(m, dir, consent, pin != (String*)0, String.withCString(""), false, false, false);
 #endif
         }
@@ -760,6 +854,8 @@ class Plugin : Object
                 {
                 return Plugin._fail(e.message());
                 }
+            if (!Plugin._originRecordWrite(dir, true, base))
+                return Plugin._fail(String.withFormat("%s: cannot record where the bundle came from in the private store", base.cString()));
             return Plugin._loadCopy(cm, dir, consent, pin != (String*)0, String.withCString(""), true, false, false);
             }
         if (mr.status() != (u32)200)
@@ -866,6 +962,8 @@ class Plugin : Object
         if (!Directory.move(part, dir))
             return Plugin._fail(String.withFormat("cannot put the copy of %s in place", name.cString()));
         Files.writeText(mapFile, dn);
+        if (!Plugin._originRecordWrite(dir, true, base))
+            return Plugin._fail(String.withFormat("%s: cannot record where the bundle came from in the private store", name.cString()));
         return Plugin._loadCopy(m, dir, consent, pin != (String*)0, vouched ? domain : String.withCString(""), true,
                                 reached, vouched);
 #endif
@@ -906,13 +1004,23 @@ class Plugin : Object
         err = Plugin._checkAbi(m);
         if (err != (String*)0)
             return Plugin._fail(err);
+        bool network = Plugin._originRecordNetwork(dir);
 #if !ARCH_wasm32 && !ARCH_6502 && !ARCH_m68k
         // plugin-abi.md §6: a plugin loaded from the network runs out of
-        // process only, and the runner (§9) is not built yet, so it is
-        // refused here, before anything of it is loaded.
-        if (Plugin._isByProtocol(m) && domainChecked)
-            return Plugin._fail(String.withFormat("%s: loaded from the network, and a protocol/1 plugin runs out of "
-                                                  "process only; the plugin runner is not built yet", name.cString()));
+        // process only. A protocol/1 plugin's runner (§9) is not built yet,
+        // so it is refused here; a shared-state plugin can only run in
+        // process and is refused from the network altogether. Nothing of it
+        // is loaded before this check.
+        if (Plugin._isByProtocol(m))
+            {
+            if (network)
+                return Plugin._fail(String.withFormat("%s: loaded from the network, and a protocol/1 plugin runs out of "
+                                                      "process only; the plugin runner is not built yet", name.cString()));
+            }
+        else if (network)
+            return Plugin._fail(String.withFormat("%s: loaded from the network, and a shared-state plugin can only run "
+                                                  "in process; it is refused: a plugin loaded from the network must be "
+                                                  "built by protocol (protocol/1)", name.cString()));
 #endif
         // The build that shares this program's libRuntime, when the bundle has
         // one built against exactly it; else the plain one (#1696). The object
@@ -955,7 +1063,7 @@ class Plugin : Object
         p._name = name;
         p._dir = dir;
 #if !ARCH_wasm32 && !ARCH_6502 && !ARCH_m68k
-        p._remote = domainChecked;
+        p._remote = network;
 #endif
         p._adopt(m);
 #if OS_windows

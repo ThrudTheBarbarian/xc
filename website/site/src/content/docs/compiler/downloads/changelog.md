@@ -260,9 +260,13 @@ Everything since 1.1.
   library is refused), and its par lanes and session threads stop when its
   last session closes; each plain plugin carries its own runtime and standard
   library (about 2.8 MB for a small protocol on x86-64 Linux, about 4.8 MB
-  with `par` and `SharedBuffer`). A protocol/1 plugin loaded from the network
-  is refused until the out-of-process runner is built. See
-  [Plugin](/compiler/api/plugin/#by-protocol-plugins).
+  with `par` and `SharedBuffer`). The private store now records where each
+  bundle came from beside its copy (`network <url>` or `local <path>`; a path
+  bundle the system still marks as downloaded counts as network), and a
+  network record stays until the entry is removed. A protocol/1 plugin loaded
+  from the network is refused until the out-of-process runner is built; a
+  shared-state plugin from the network is refused at load, as it can only run
+  in process. See [Plugin](/compiler/api/plugin/#by-protocol-plugins).
 - **`IPC` on iOS in-process** (#1792). The worker is the same code linked
   into the program and serves in the same process: `serve`, `connect`, the
   proxy and its calls work as on the other platforms, through the whole

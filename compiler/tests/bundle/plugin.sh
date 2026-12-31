@@ -31,6 +31,14 @@ export XCC_PLUGIN_STORE="$L/store"
 check "no consent callback"   "refused: spice is not trusted yet" "$L/host" "$L/spice" none
 check "consent refused"       "refused: spice was not trusted"   "$L/host" "$L/spice" no
 check "consent given"         "run -> 17"                        "$L/host" "$L/spice" yes
+# The origin record (plugin-abi.md §7) sits beside the store copy: a path load
+# records local <path>.
+orig_spice=$(ls "$XCC_PLUGIN_STORE"/*-spice-1.1.origin 2>/dev/null | head -1)
+if [ -n "$orig_spice" ] && grep -q "^local $L/spice$" "$orig_spice"; then
+    echo "PASS plugin a path load records a local origin"
+else
+    echo "FAIL plugin a path load records a local origin ($orig_spice: $(cat "$orig_spice" 2>/dev/null))"; rc=1
+fi
 check "unprovided protocol"   "does not provide: none"           "$L/host" "$L/spice" yes
 check "callback into the host" "host emit spice 5"               "$L/host" "$L/spice" yes
 check "trusted after"         "run -> 17"                        "$L/host" "$L/spice" none
@@ -132,14 +140,47 @@ PORT=$((8300 + RANDOM % 600))
 for i in $(seq 1 40); do curl -s -o /dev/null "http://127.0.0.1:$PORT/" && break; perl -e 'select(undef,undef,undef,0.25)'; done
 U="http://127.0.0.1:$PORT"
 check "url: domain vouches"   "asked about net from '' (domain '127.0.0.1')" "$L/host" "$U/net" yes
-check "url: loaded"           "run -> 17"                       "$L/host" "$U/net" none
+# §6: a shared-state plugin cannot run out of process, so it is refused from
+# the network at load, after the copy is stored and its origin recorded.
+check "url: shared-state refused" "loaded from the network, and a shared-state plugin can only run in process" "$L/host" "$U/net" yes
+orig_net=$(ls "$XCC_PLUGIN_STORE"/*-net-1.0.origin 2>/dev/null | head -1)
+if [ -n "$orig_net" ] && grep -q "^network $U/net$" "$orig_net"; then
+    echo "PASS plugin a URL load records a network origin"
+else
+    echo "FAIL plugin a URL load records a network origin ($orig_net: $(cat "$orig_net" 2>/dev/null))"; rc=1
+fi
 check "url: tampered"         "has changed since it was signed" "$L/host" "$U/badnet" yes
 check "url: not there"        "bundle.json: HTTP 404"           "$L/host" "$U/nothing" yes
 check "url: revoked key"      "has revoked the key"             "$L/host" "$U/gone" yes
 kill $HP; wait $HP 2>/dev/null; HP=""
-check "url: offline copy"     "run -> 17"                       "$L/host" "$U/net" none
+check "url: offline copy"     "loaded from the network, and a shared-state plugin can only run in process" "$L/host" "$U/net" yes
+check "url: path load keeps network origin" "loaded from the network, and a shared-state plugin can only run in process" "$L/host" "$L/site/net" yes
+if [ -n "$orig_net" ] && grep -q "^network " "$orig_net"; then
+    echo "PASS plugin a network origin is not downgraded by a path load"
+else
+    echo "FAIL plugin a network origin is not downgraded by a path load ($(cat "$orig_net" 2>/dev/null))"; rc=1
+fi
 printf x >> "$XCC_PLUGIN_STORE/"*-net-1.0/Exec/*/net.$EXT
 check "url: changed copy"     "has changed since it was signed" "$L/host" "$U/net" none
+# Removing the store entry and its origin record is what clears the record:
+# the same bundle by path is local again.
+rm -rf "$XCC_PLUGIN_STORE/"*-net-1.0 "$XCC_PLUGIN_STORE/"*-net-1.0.origin
+check "url: removed entry is local by path" "run -> 17" "$L/host" "$L/site/net" yes
+
+# D2: a bundle given by path that the OS still marks as downloaded is
+# network, and clearing the mark does not undo a network record.
+if [ "$(uname -s)" = Darwin ] && command -v xattr > /dev/null 2>&1; then
+    "$XC" --bundle "$L/q1" --bundle-key "$L/key" --bundle-name q1 --bundle-version 1.0 \
+        -o "$L/q1.$EXT" tests/bundle/spice.xc > /dev/null
+    cp -R "$L/q1" "$L/q1dl"
+    xattr -w com.apple.quarantine "0081;00000000;Safari;" "$L/q1dl"
+    check "d2: a quarantined path bundle is network" "loaded from the network, and a shared-state plugin can only run in process" "$L/host" "$L/q1dl" yes
+    xattr -d com.apple.quarantine "$L/q1dl" 2>/dev/null
+    check "d2: clearing the mark does not undo a network record" "loaded from the network, and a shared-state plugin can only run in process" "$L/host" "$L/q1dl" yes
+    "$XC" --bundle "$L/q2" --bundle-key "$L/key" --bundle-name q2 --bundle-version 1.0 \
+        -o "$L/q2.$EXT" tests/bundle/spice.xc > /dev/null
+    check "d2: an unmarked path bundle is local" "run -> 17" "$L/host" "$L/q2" yes
+fi
 
 # Built in one place, signed in another: --no-sign lays a bundle out (for
 # two platforms here) with no signature, nothing loads it, --sign-bundle
@@ -297,6 +338,12 @@ if command -v python3 > /dev/null 2>&1; then
         "$L/protohost" "http://127.0.0.1:$PORT" yes
     kill $HP 2>/dev/null; wait $HP 2>/dev/null; HP=""
     export XCC_PLUGIN_STORE="$L/pstore"
+fi
+if [ "$(uname -s)" = Darwin ] && command -v xattr > /dev/null 2>&1; then
+    cp -R "$L/proto" "$L/protq"
+    xattr -w com.apple.quarantine "0081;00000000;Safari;" "$L/protq"
+    check "d2: a quarantined protocol/1 path bundle is network" "loaded from the network, and a protocol/1 plugin runs out of process only" \
+        "$L/protohost" "$L/protq" yes
 fi
 
 [ $rc = 0 ] && echo "--- plugin: pass ---" || echo "--- plugin: FAIL ---"

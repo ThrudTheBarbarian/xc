@@ -58,6 +58,15 @@ copy's place only once it verifies. When nothing answers, the copy from an
 earlier load is used, checked again. `https:` needs Http's TLS layer
 (`HttpTls.xc`).
 
+The store also records where each bundle came from, in a file beside its
+copy: `network <url>` for a URL load (the cached copy keeps it), or
+`local <path>` for a path load. A path bundle the operating system still
+marks as downloaded - macOS's quarantine attribute, Windows' Mark of the
+Web - counts as `network` until the user clears the mark; Linux has no such
+mark. The record is never read from the bundle. Once an entry is `network`
+it stays `network` until its store entry is removed, so the same bytes do
+not become local by also being given by path.
+
 Nothing from the bundle runs until every check has passed:
 
 1. The signature over the manifest verifies, and the manifest parses strictly
@@ -344,10 +353,12 @@ IPCProxy* openIsolated(IPCInterface* iface)  // out of process, for crash isolat
 
 `open` returns the generated proxy cast to the protocol; it is never null,
 and a connection that cannot be made fails every call with the reason. A
-network-loaded plugin runs out of process only: a protocol/1 plugin loaded
-from a URL is refused at load until the plugin runner is built, and
-`openInProcess` refuses it. `openIsolated` (the runner) is not built yet and
-fails with `notInstalled`.
+plugin loaded from the network runs out of process only: a protocol/1 plugin
+loaded from a URL, or from a path the system still marks as downloaded, is
+refused at load until the plugin runner is built, and `openInProcess` refuses
+it with the reason. A shared-state plugin is refused at load from the network,
+since it can only run in process. `openIsolated` (the runner) is not built yet
+and fails with `notInstalled`.
 
 **A plain build.** A `--bundle` protocol/1 image is a plain build: its
 bundle has `Exec/<os>-<arch>/` only, with no `Shared/` build and no
