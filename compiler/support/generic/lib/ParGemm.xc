@@ -67,6 +67,10 @@ i64 __xt_neon_skinny_f32(_XtSkinnyArgs* a);
 i64 __xt_neon_skinny_bf16(_XtSkinnyArgs* a);
 i64 __xt_neon_skinny_f16(_XtSkinnyArgs* a);
 i64 __xt_neon_skinnyc_f32(_XtSkinnyArgs* a);
+// skinnyW's speed order, the 64 lanes (#2188): x row-major (m x k).
+i64 __xt_neon_lanes_f32(_XtSkinnyArgs* a);
+i64 __xt_neon_lanes_bf16(_XtSkinnyArgs* a);
+i64 __xt_neon_lanes_f16(_XtSkinnyArgs* a);
 #endif
 // System V only: Inference imports this file on Windows too, where the loops
 // run (the kernels take their arguments in rdi and keep only its callee-saved
@@ -614,6 +618,14 @@ class ParGemm : ParChunk
         {
         if (m <= (i64)0 || n <= (i64)0 || kw != (i64)1 || wt > (u32)2)
             return false;
+        // The 64 lanes take every row in one pass: their kernel and loops
+        // keep one output's sums at a time, so each block of the weight is
+        // read once for all the rows.
+        if ((how & (u32)1) != (u32)0)
+            {
+            ParGemm.skinnyW8(wt, x, ox, yx, kx, w, ow, jw, kw, c, oc, yc, jc, m, n, kk, how);
+            return true;
+            }
         // Up to 8 rows of x a pass (the kernel's sums are 8 rows by 8 outputs).
         for (i64 i0 = (i64)0; i0 < m; i0 = i0 + (i64)8)
             {
@@ -641,19 +653,42 @@ class ParGemm : ParChunk
         g._m = m;
         g._n = n;
         g._kk = kk;
-        g._x = ParGemm._alloc((u64)(m * (kk > (i64)0 ? kk : (i64)1)) * (u64)4);
-        if (g._x == (pointer)0)
-            return;
-        for (i64 i = (i64)0; i < m; i = i + (i64)1)
-            for (i64 k = (i64)0; k < kk; k = k + (i64)1)
-                *(u32*)((u8*)g._x + (u64)(i * kk + k) * (u64)4) = *(u32*)((u8*)x + (u64)(ox + i * yx + k * kx) * (u64)4);
+        // x's rows as they lie where they are contiguous (each piece of a
+        // split over the threads read and copied all of x: a quarter of a
+        // decode step's time at one row), else one copy
+        if (kx == (i64)1 && (m == (i64)1 || yx == kk))
+            {
+            g._x = (pointer)((u8*)x + (u64)ox * (u64)4);
+            g._xLent = true;
+            }
+        else
+            {
+            g._x = ParGemm._alloc((u64)(m * (kk > (i64)0 ? kk : (i64)1)) * (u64)4);
+            if (g._x == (pointer)0)
+                return;
+            for (i64 i = (i64)0; i < m; i = i + (i64)1)
+                for (i64 k = (i64)0; k < kk; k = k + (i64)1)
+                    *(u32*)((u8*)g._x + (u64)(i * kk + k) * (u64)4) = *(u32*)((u8*)x + (u64)(ox + i * yx + k * kx) * (u64)4);
+            }
         // One work item a block of 8 outputs (64 with the kernel), on the
         // CPU's threads directly (as the tensor operations run theirs):
         // Par.run's choice of device cost a third of the time of a decode
         // step's product.
-        g._jb = !g._lanes && g.useKernel() ? (i64)64 : (i64)8;
+        g._jb = (g._lanes ? g.useLanesKernel() : g.useKernel()) ? (i64)64 : (i64)8;
         g._blocks = (n + g._jb - (i64)1) / g._jb;
         g._items = m * n * kk < (i64)65536 || (how & (u32)2) != (u32)0 ? (i64)1 : g._blocks;
+        // The lanes kernel's items each at least 2^19 multiply-adds (some 30
+        // us of one core): a thread woken for less costs more than its share
+        // saves (bf16 [1, 2048] . [1024, 2048] on an M4 Max: 4 items 0.045
+        // ms, 16 0.078).
+        if (g._kern && g._lanes && g._items > (i64)1)
+            {
+            i64 want = m * n * kk / (i64)524288;
+            if (want < (i64)1)
+                want = (i64)1;
+            if (want < g._items)
+                g._items = want;
+            }
         if (g._items <= (i64)1)
             {
             g._items = (i64)1;
@@ -1003,6 +1038,7 @@ class ParSkinny : ParChunk
     u32 _wt;        // the weight's element: 0 as x's, 1 bf16, 2 f16
     bool _lanes;    // skinnyW's speed order: 64 lanes, then the lanes in order
     pointer _x;     // x's rows, contiguous: m x kk
+    bool _xLent;    // _x is the caller's x, not a copy
     pointer _w;
     i64 _ow;
     i64 _jw;        // the weight's stride between outputs
@@ -1096,7 +1132,8 @@ class ParSkinny : ParChunk
 
     void release(void)
         {
-        ParGemm._release(_x);
+        if (!_xLent)
+            ParGemm._release(_x);
         _x = (pointer)0;
         if (_xk != (pointer)0)
             ParGemm._release(_xk);
@@ -1149,6 +1186,146 @@ class ParSkinny : ParChunk
 #else
         return (i64)0;
 #endif
+        }
+
+    // Whether this product's lanes (skinnyW's speed order) run in the back
+    // end's lanes kernel (#2188): arm64, a row-contiguous weight, c's outputs
+    // contiguous, the kernel's self-test passed. x stays row-major.
+    bool useLanesKernel(void)
+        {
+#if ARCH_arm64
+        if (_esz != (u32)4 || _jc != (i64)1 || _kw != (i64)1 || !ParSkinny.kernelOkL(_wt))
+            return false;
+        _kern = true;
+        return true;
+#else
+        return false;
+#endif
+        }
+
+    // The lanes kernel over outputs [j0, j1): the outputs done.
+    i64 lanesKernel(i64 j0, i64 j1)
+        {
+#if ARCH_arm64
+        u64 es = _wt == (u32)0 ? (u64)4 : (u64)2;
+        _XtSkinnyArgs q;
+        q.x = _x;
+        q.w = (pointer)((u8*)_w + (u64)(_ow + j0 * _jw) * es);
+        q.c = (pointer)((u8*)_c + (u64)(_oc + j0) * (u64)4);
+        q.m = _m;
+        q.n = j1 - j0;
+        q.kk = _kk;
+        q.jw = _jw * (i64)es;
+        q.yc = _yc * (i64)4;
+        if (_wt == (u32)1)
+            return __xt_neon_lanes_bf16(&q);
+        if (_wt == (u32)2)
+            return __xt_neon_lanes_f16(&q);
+        return __xt_neon_lanes_f32(&q);
+#else
+        return (i64)0;
+#endif
+        }
+
+    // The lanes kernel's self-test, once a weight type (0 untried, 1 passed,
+    // 2 failed): every m from 1 to 8, outputs past the kernel's passes, k
+    // with whole blocks of 64 and a rest, against the loops, bit for bit. A
+    // failure keeps the loops for the process.
+    static i32 _okl0;
+    static i32 _okl1;
+    static i32 _okl2;
+    static bool kernelOkL(u32 wt)
+        {
+        i32 st = wt == (u32)0 ? _okl0 : (wt == (u32)1 ? _okl1 : _okl2);
+        if (st == (i32)0)
+            {
+            st = ParSkinny.selfTestL(wt) ? (i32)1 : (i32)2;
+            if (wt == (u32)0)
+                _okl0 = st;
+            else if (wt == (u32)1)
+                _okl1 = st;
+            else
+                _okl2 = st;
+            }
+        return st == (i32)1;
+        }
+
+    static bool selfTestL(u32 wt)
+        {
+        i64 n = (i64)10;
+        i64 kk = (i64)141;
+        u64 es = wt == (u32)0 ? (u64)4 : (u64)2;
+        pointer x = ParGemm._alloc((u64)(8 * kk) * (u64)4);
+        pointer w = ParGemm._alloc((u64)(n * kk) * es);
+        pointer c0 = ParGemm._alloc((u64)(8 * n) * (u64)4);
+        pointer c1 = ParGemm._alloc((u64)(8 * n) * (u64)4);
+        if (x == (pointer)0 || w == (pointer)0 || c0 == (pointer)0 || c1 == (pointer)0)
+            return false;
+        // Values of mixed sign and exponent, so a sum in another order or
+        // fused rounds differently.
+        u32 r = (u32)2463534242;
+        for (i64 i = (i64)0; i < (i64)8 * kk; i = i + (i64)1)
+            {
+            r = r ^ (r << (u32)13); r = r ^ (r >> (u32)17); r = r ^ (r << (u32)5);
+            ((u32*)x)[i] = (r & (u32)0x807fffff) | (((r >> (u32)8) % (u32)12 + (u32)121) << (u32)23);
+            }
+        for (i64 i = (i64)0; i < n * kk; i = i + (i64)1)
+            {
+            r = r ^ (r << (u32)13); r = r ^ (r >> (u32)17); r = r ^ (r << (u32)5);
+            u32 f = (r & (u32)0x807fffff) | (((r >> (u32)8) % (u32)12 + (u32)121) << (u32)23);
+            if (wt == (u32)0)
+                ((u32*)w)[i] = f;
+            else if (wt == (u32)1)
+                ((u16*)w)[i] = (u16)(f >> (u32)16);
+            else
+                ((u16*)w)[i] = (u16)((r & (u32)0x83ff) | (((r >> (u32)10) % (u32)10 + (u32)10) << (u32)10));
+            }
+        bool ok = true;
+        bool did = true;
+        for (i64 m = (i64)1; m <= (i64)8 && ok; m = m + (i64)1)
+            {
+            for (u32 pass = (u32)0; pass < (u32)2; pass = pass + (u32)1)
+                {
+                ParSkinny* g = new ParSkinny();
+                g._esz = (u32)4;
+                g._wt = wt;
+                g._lanes = true;
+                g._w = w;
+                g._jw = kk;
+                g._kw = (i64)1;
+                g._c = pass == (u32)0 ? c0 : c1;
+                g._yc = n;
+                g._jc = (i64)1;
+                g._m = m;
+                g._n = n;
+                g._kk = kk;
+                g._x = ParGemm._alloc((u64)(m * kk) * (u64)4);
+                if (g._x == (pointer)0)
+                    return false;
+                memcpy(g._x, x, (u64)(m * kk) * (u64)4);
+                g._jb = n;
+                g._blocks = (i64)1;
+                g._items = (i64)1;
+                g.lo = (i64)0;
+                g.hi = (i64)1;
+                if (pass == (u32)1)
+                    {
+                    g._kern = true;
+                    if (g.lanesKernel((i64)0, n) != (n / (i64)4) * (i64)4)
+                        did = false;
+                    }
+                g.run();
+                g.release();
+                }
+            for (i64 i = (i64)0; i < m * n; i = i + (i64)1)
+                if (((u32*)c0)[i] != ((u32*)c1)[i])
+                    ok = false;
+            }
+        ParGemm._release(x);
+        ParGemm._release(w);
+        ParGemm._release(c0);
+        ParGemm._release(c1);
+        return ok && did;
         }
 
     // The kernel's self-test, once a weight type (0 untried, 1 passed, 2
@@ -1349,12 +1526,16 @@ class ParSkinny : ParChunk
             i64 j1 = j0 + _jb < _n ? j0 + _jb : _n;
             if (_lanes)
                 {
+                // the kernel's passes first, the loops for the rest
+                i64 jl = _kern ? j0 + lanesKernel(j0, j1) : j0;
+                if (jl >= j1)
+                    continue;
                 if (_wt == (u32)1)
-                    lanesBf(j0, j1);
+                    lanesBf(jl, j1);
                 else if (_wt == (u32)2)
-                    lanesH(j0, j1);
+                    lanesH(jl, j1);
                 else
-                    lanes32(j0, j1);
+                    lanes32(jl, j1);
                 }
             else if (_kw == (i64)1)
                 {
@@ -1785,7 +1966,7 @@ class ParSkinny : ParChunk
         ParSkinny* g = new ParSkinny();
         g._esz = _esz; g._wt = _wt; g._lanes = _lanes; g._x = _x; g._w = _w; g._ow = _ow; g._jw = _jw; g._kw = _kw;
         g._c = _c; g._oc = _oc; g._yc = _yc; g._jc = _jc; g._m = _m; g._n = _n; g._kk = _kk;
-        g._jb = _jb; g._blocks = _blocks; g._items = _items; g._kern = _kern; g._xk = _xk;
+        g._jb = _jb; g._blocks = _blocks; g._items = _items; g._kern = _kern; g._xk = _xk; g._xLent = _xLent;
         return (ParChunk*)g;
         }
 
@@ -1880,14 +2061,16 @@ class ParMatVecChunk : ParChunk
     // runs as Par.run's pieces. On x86-64 always, as measured at decode's
     // [1, 5120] . [17408, 5120] bf16: there the blocks take 4.49 ms against
     // Par.run's equal shares of single outputs 4.88 (i5-14500). On arm64
-    // for more than one row only: at one row the equal shares win, 0.80 ms
-    // against 0.93 (M4 Max), but with several each share falls inside a
-    // row, and every row read its part of the weight on its own (#1453).
+    // for more than one row, or under speed (the lanes kernel's blocks:
+    // bf16 [1, 2048] . [1024, 2048] 0.075 ms against 0.099, M4 Max, #2188):
+    // at one row under accuracy the equal shares win, 0.80 ms against 0.93
+    // (M4 Max), but with several each share falls inside a row, and every
+    // row read its part of the weight on its own (#1453).
     bool runCpuSelf(i64 lo, i64 hi)
         {
 #if ARCH_x86_64 || ARCH_arm64
 #if ARCH_arm64
-        if (_m <= (i64)1)
+        if (_m <= (i64)1 && (_how & (u32)1) == (u32)0)
             return false;
 #endif
         if (_n <= (i64)0 || lo % _n != (i64)0 || hi % _n != (i64)0 || hi <= lo)
@@ -2631,6 +2814,172 @@ class ParWiden : ParChunk
         }
     }
 
+#if ARCH_arm64 && !OS_ios && !OS_android
+// ParGemm.linearGemm with the weight's rows along k (a Hugging Face [out,
+// in] weight as stored, kw 1): C's transpose, W x^T, so the weight is the
+// kernel's A and is read along its rows, a block of rows at a time; an f16 or
+// bf16 block is widened to f32 (exactly) into this chunk's own buffer, which
+// stays in the cache, never the whole weight. B is x^T (k rows of m, _xt)
+// and the block's C^T (its outputs by m) goes back to out, transposed. Each
+// element is the kernel's chain over k for out[i, j] as in the product x * B
+// (a fused multiply-add's two factors commute), so the bits are those of
+// the untransposed product. The work items share out runs of blocks.
+class ParLinGemmT : ParChunk
+    {
+    pointer _k;     // the tile function
+    pointer _x;     // x: m rows of kk, stride _yx
+    pointer _xt;    // x^T: kk rows of m
+    pointer _w;     // the weight, element (o, j) at _w + o * _jw + j
+    pointer _c;     // out, strides _yc and _jc
+    u32 _wt;
+    i64 _yx;
+    i64 _jw;
+    i64 _yc;
+    i64 _jc;
+    i64 _m;
+    i64 _n;
+    i64 _kk;
+    i64 _nb;        // the weight's rows a block
+    i64 _blocks;
+    i64 _items;
+    bool _trans;    // this pass transposes x (items: runs of k), not the product
+    i32 _fail;
+
+    void run(void)
+        {
+        if (_trans)
+            {
+            transposeX();
+            return;
+            }
+        i64 b0 = lo * _blocks / _items;
+        i64 b1 = hi * _blocks / _items;
+        if (b1 <= b0)
+            return;
+        u64 rows = (u64)(_nb < _n ? _nb : _n);
+        pointer wb = _wt == (u32)0 ? (pointer)0 : ParGemm._alloc(rows * (u64)_kk * (u64)4);
+        pointer ct = ParGemm._alloc(rows * (u64)_m * (u64)4);
+        if ((_wt != (u32)0 && wb == (pointer)0) || ct == (pointer)0)
+            {
+            _fail = (i32)1;
+            if (wb != (pointer)0)
+                ParGemm._release(wb);
+            if (ct != (pointer)0)
+                ParGemm._release(ct);
+            return;
+            }
+        for (i64 b = b0; b < b1; b = b + (i64)1)
+            {
+            i64 j0 = b * _nb;
+            i64 nr = _n - j0 < _nb ? _n - j0 : _nb;
+            pointer a = wb;
+            i64 lda = _kk;
+            if (_wt == (u32)0)
+                {
+                a = (pointer)((f32*)_w + j0 * _jw);
+                lda = _jw;
+                }
+            else
+                widen(wb, j0, nr);
+            if (!ParGemm.call(_k, a, _xt, ct, (u64)nr | ((u64)_m << (u64)32), (u32)_kk, (u32)lda, (u32)_m, (u32)_m))
+                {
+                _fail = (i32)1;
+                break;
+                }
+            f32* s_ = (f32*)ct;
+            f32* d_ = (f32*)_c;
+            u64 m_ = (u64)_m;
+            u64 yc_ = (u64)_yc;
+            u64 jc_ = (u64)_jc;
+            u64 nr_ = (u64)nr;
+            for (u64 i = 0; i < m_; i++)
+                {
+                f32* dr = d_ + i * yc_ + (u64)j0 * jc_;
+                for (u64 j = 0; j < nr_; j++)
+                    dr[j * jc_] = s_[j * m_ + i];
+                }
+            }
+        if (wb != (pointer)0)
+            ParGemm._release(wb);
+        ParGemm._release(ct);
+        }
+
+    // The weight's rows [j0, j0 + nr) widened into wb, rows of kk. (The
+    // fields in locals, so the loops vectorise.)
+    void widen(pointer wb, i64 j0, i64 nr)
+        {
+        f32* d_ = (f32*)wb;
+        u64 k_ = (u64)_kk;
+        u64 jw_ = (u64)_jw;
+        u64 nr_ = (u64)nr;
+        if (_wt == (u32)1)
+            {
+            bf16* s_ = (bf16*)_w + (u64)j0 * jw_;
+            for (u64 j = 0; j < nr_; j++)
+                {
+                f32* dr = d_ + j * k_;
+                bf16* sr = s_ + j * jw_;
+                for (u64 k = 0; k < k_; k++)
+                    dr[k] = (f32)sr[k];
+                }
+            }
+        else
+            {
+            f16* s_ = (f16*)_w + (u64)j0 * jw_;
+            for (u64 j = 0; j < nr_; j++)
+                {
+                f32* dr = d_ + j * k_;
+                f16* sr = s_ + j * jw_;
+                for (u64 k = 0; k < k_; k++)
+                    dr[k] = (f32)sr[k];
+                }
+            }
+        }
+
+    // x^T's rows [lo, hi) (k), 16 at a time, so each row of x is read a
+    // cache line at a time.
+    void transposeX(void)
+        {
+        f32* s_ = (f32*)_x;
+        f32* d_ = (f32*)_xt;
+        u64 m_ = (u64)_m;
+        u64 yx_ = (u64)_yx;
+        u64 hi_ = (u64)hi;
+        for (u64 kb = (u64)lo; kb < hi_; kb = kb + 16)
+            {
+            u64 ke = kb + 16 < hi_ ? kb + 16 : hi_;
+            for (u64 i = 0; i < m_; i++)
+                {
+                f32* sr = s_ + i * yx_;
+                for (u64 k = kb; k < ke; k++)
+                    d_[k * m_ + i] = sr[k];
+                }
+            }
+        }
+
+    ParChunk* copyChunk(void)
+        {
+        ParLinGemmT* g = new ParLinGemmT();
+        g._k = _k; g._x = _x; g._xt = _xt; g._w = _w; g._c = _c; g._wt = _wt; g._yx = _yx; g._jw = _jw;
+        g._yc = _yc; g._jc = _jc; g._m = _m; g._n = _n; g._kk = _kk; g._nb = _nb; g._blocks = _blocks;
+        g._items = _items; g._trans = _trans; g._fail = (i32)0;
+        return (ParChunk*)g;
+        }
+
+    void merge(ParChunk* other)
+        {
+        if (((ParLinGemmT*)other)._fail != (i32)0)
+            _fail = (i32)1;
+        }
+
+    u8* parName(void)
+        {
+        return "matmul";
+        }
+    }
+
+#endif
+
 // The products ParGemm.linearGemm has run in this process (a test reads it).
 i64 gParLinGemmRuns;
 
@@ -2644,12 +2993,15 @@ class ParGemm (LinearGemm)
     // Inference.linear under speed at 16 rows and more: x f32 [m, k] (rows
     // contiguous, stride yx) times the weight, element (o, j) at w + o * jw +
     // j * kw (wt 0 f32, 1 bf16, 2 f16), into out f32 [m, n] (strides yc, jc).
-    // The weight is laid out as B, k rows of n in f32 (widened exactly; an f32
-    // weight that is B already, the transpose of a [k, n] tensor, is used as
-    // it lies), and C = x * B runs in the tiles of a tensor's product under
-    // speed (driveOn, each tile _xt_lin_tile_f32: the matrix kernel). False
-    // where it cannot (no matrix kernel on the target, an index past 31 bits,
-    // no memory, the kernel declining): the caller's own order runs then.
+    // On arm64 a weight whose rows run along k is the kernel's A instead, a
+    // block of rows at a time (linearGemmT, ParLinGemmT), with no copy of the
+    // whole weight. Otherwise it is laid out as B, k rows of n in f32
+    // (widened exactly; an f32 weight that is B already, the transpose of a
+    // [k, n] tensor, is used as it lies), and C = x * B runs in the tiles of
+    // a tensor's product under speed (driveOn, each tile _xt_lin_tile_f32:
+    // the matrix kernel). False where it cannot (no matrix kernel on the
+    // target, an index past 31 bits, no memory, the kernel declining): the
+    // caller's own order runs then.
     static bool linearGemm(u32 wt, pointer x, i64 yx, pointer w, i64 jw, i64 kw,
                            pointer c, i64 yc, i64 jc, i64 m, i64 n, i64 kk)
         {
@@ -2659,6 +3011,10 @@ class ParGemm (LinearGemm)
         if (m <= (i64)0 || n <= (i64)0 || kk <= (i64)0 || wt > (u32)2 || m >= lim || n >= lim || kk >= lim
             || yx >= lim || (m - (i64)1) * yx + kk >= lim || kk * n >= lim)
             return false;
+#if ARCH_arm64
+        if (kw == (i64)1 && jw >= kk && (n - (i64)1) * jw + kk < lim && kk * m < lim)
+            return ParGemm.linearGemmT(k, wt, x, yx, w, jw, c, yc, jc, m, n, kk);
+#endif
         bool asB = wt == (u32)0 && jw == (i64)1 && kw >= n && (kk - (i64)1) * kw + n < lim;
         pointer b = asB ? w : ParGemm._alloc((u64)(kk * n) * (u64)4);
         if (b == (pointer)0)
@@ -2711,4 +3067,74 @@ class ParGemm (LinearGemm)
         return false;
 #endif
         }
+
+#if ARCH_arm64 && !OS_ios && !OS_android
+    // linearGemm for a weight whose rows run along k (ParLinGemmT): x^T
+    // first, on the threads, then the weight's blocks of rows on the threads,
+    // as many at once as the matrix kernel's units take (workers).
+    static bool linearGemmT(pointer k, u32 wt, pointer x, i64 yx, pointer w, i64 jw,
+                            pointer c, i64 yc, i64 jc, i64 m, i64 n, i64 kk)
+        {
+        pointer xt = ParGemm._alloc((u64)(kk * m) * (u64)4);
+        if (xt == (pointer)0)
+            return false;
+        ParGemm.fetch(x, w, c);
+        ParLinGemmT* g = new ParLinGemmT();
+        g._k = k; g._x = x; g._xt = xt; g._w = w; g._c = c; g._wt = wt; g._yx = yx; g._jw = jw;
+        g._yc = yc; g._jc = jc; g._m = m; g._n = n; g._kk = kk; g._fail = (i32)0;
+        g._trans = true;
+        if (kk * m < (i64)65536)
+            {
+            g.lo = (i64)0;
+            g.hi = kk;
+            g.run();
+            }
+        else
+            Par.runCpuShared((ParChunk*)g, (i64)0, kk);
+        g._trans = false;
+        g._nb = (i64)64;
+        g._blocks = (n + g._nb - (i64)1) / g._nb;
+        i64 cap = (i64)ParGemm.workers((u64)m * (u64)n * (u64)kk, (u32)4);
+        i64 want = cap > (i64)0 ? cap : (i64)Par.threads();
+        g._items = g._blocks < want ? g._blocks : want;
+        // the kernel's one-time choices on this thread, before any other
+        // thread calls it: the first block alone, the first time
+        if (g._items <= (i64)1 || m * n * kk < (i64)1048576)
+            {
+            g._items = (i64)1;
+            g.lo = (i64)0;
+            g.hi = (i64)1;
+            g.run();
+            }
+        else if (gParLinGemmRuns > (i64)0)
+            Par.runCpuShared((ParChunk*)g, (i64)0, g._items);
+        else
+            {
+            ParLinGemmT* h = (ParLinGemmT*)g.copyChunk();
+            h._blocks = (i64)1;
+            h._items = (i64)1;
+            h.lo = (i64)0;
+            h.hi = (i64)1;
+            h.run();
+            g._fail = h._fail;
+            if (g._fail == (i32)0)
+                {
+                // the rest of the blocks, the first one skipped
+                g._w = (pointer)((u8*)w + (u64)(g._nb * jw) * (wt == (u32)0 ? (u64)4 : (u64)2));
+                g._c = (pointer)((f32*)c + g._nb * jc);
+                g._n = n - g._nb;
+                g._blocks = g._blocks - (i64)1;
+                if (g._items > g._blocks)
+                    g._items = g._blocks;
+                if (g._blocks > (i64)0)
+                    Par.runCpuShared((ParChunk*)g, (i64)0, g._items);
+                }
+            }
+        ParGemm._release(xt);
+        bool ok = g._fail == (i32)0;
+        if (ok)
+            gParLinGemmRuns = gParLinGemmRuns + (i64)1;
+        return ok;
+        }
+#endif
     }

@@ -919,6 +919,143 @@ static NSString *xtArm64NeonSkinnyColKernel(void) {
     return o;
 }
 
+// The skinny product's speed order (#2188): ParSkinny's 64 lanes for m rows
+// of x and a row-contiguous weight of f32, bf16 or f16 (`t` 0, 1, 2). The
+// port's neonLanesKernel (selfhost/codegen/Arm64.xc) says the interface; the
+// text is the same.
+static void xtLnWeight(NSMutableString *o, unsigned t, const char *adv) {
+    if (t == 0)
+        [o appendFormat:@"    ldp q4, q5, [x13]\n    ldp q6, q7, [x13, #32]\n    add x13, x13, #%s\n", adv];
+    else {
+        [o appendFormat:@"    ldp q0, q1, [x13], #%s\n", adv];
+        xtSkWiden(o, t, 4, 0, NO);
+        xtSkWiden(o, t, 5, 0, YES);
+        xtSkWiden(o, t, 6, 1, NO);
+        xtSkWiden(o, t, 7, 1, YES);
+    }
+}
+
+static void xtLnRowMath(NSMutableString *o, int p, int a) {
+    [o appendFormat:@"    ldp q0, q1, [x%d]\n    ldp q2, q3, [x%d, #32]\n    add x%d, x%d, #256\n", p, p, p, p];
+    for (int i = 0; i < 4; i++)
+        [o appendFormat:@"    fmul v%d.4s, v%d.4s, v%d.4s\n", i, i, i + 4];
+    for (int i = 0; i < 4; i++)
+        [o appendFormat:@"    fadd v%d.4s, v%d.4s, v%d.4s\n", a + i, a + i, i];
+}
+
+static void xtLnTail(NSMutableString *o, unsigned t, const char *L, const char *lab) {
+    [o appendFormat:@"%s%s:\n    ldr s0, [x12], #4\n", L, lab];
+    if (t == 0)
+        [o appendString:@"    ldr s1, [x13], #4\n"];
+    else {
+        [o appendString:@"    ldr h1, [x13], #2\n"];
+        xtSkWiden(o, t, 1, 1, NO);
+    }
+    [o appendFormat:@"    ldr s2, [x19]\n    fmul s0, s0, s1\n    fadd s2, s2, s0\n    str s2, [x19], #4\n    subs x14, x14, #1\n    b.ne %s%s\n", L, lab];
+}
+
+static NSString *xtArm64NeonLanesKernel(unsigned t) {
+    const char *name = t == 0 ? "f32" : (t == 1 ? "bf16" : "f16");
+    char L[32];
+    snprintf(L, sizeof L, "Lnln%s_", name);
+    int es = t == 0 ? 4 : 2;
+    const char *blk = t == 0 ? "256" : "128";
+    int wsh = t == 0 ? 8 : 7;
+    NSMutableString *o = [NSMutableString string];
+    [o appendFormat:@"\n// NEON skinny lanes kernel (%s)\n    .p2align 2\n___xt_neon_lanes_%s:\n", name, name];
+    [o appendString:@"    stp x29, x30, [sp, #-48]!\n    stp x19, x20, [sp, #16]\n    stp x21, x22, [sp, #32]\n    mov x29, sp\n"
+                     @"    sub sp, sp, #2048\n    sub sp, sp, #2048\n"];
+    [o appendString:@"    ldp x1, x2, [x0]\n    ldp x3, x9, [x0, #16]\n    ldp x5, x6, [x0, #32]\n    ldp x7, x8, [x0, #48]\n"];
+    [o appendString:@"    lsl x0, x6, #2\n    lsr x4, x6, #6\n    mov x10, #0\n"];
+    [o appendFormat:@"%sb:\n    sub x11, x5, x10\n    cmp x11, #4\n    b.lo %sd\n    mov x11, #0\n", L, L];
+    [o appendFormat:@"%sg:\n    sub x14, x9, x11\n    cmp x14, #4\n    b.lo %sr\n    mov x15, sp\n    madd x16, x10, x7, x2\n    mov x17, #0\n", L, L];
+    [o appendFormat:@"%sgq:\n    madd x22, x11, x0, x1\n", L];
+    for (unsigned p = 0; p < 4; p++) {
+        [o appendFormat:@"    add x12, x22, #%d\n    add x19, x12, x0\n    add x20, x19, x0\n    add x21, x20, x0\n", (int)(64 * p)];
+        [o appendFormat:@"    add x13, x16, #%d\n", (int)(16 * p) * es];
+        for (unsigned v = 16; v < 32; v++)
+            [o appendFormat:@"    eor v%d.16b, v%d.16b, v%d.16b\n", (int)v, (int)v, (int)v];
+        [o appendFormat:@"    mov x14, x4\n    cbz x14, %sq%de\n%sq%dk:\n", L, (int)p, L, (int)p];
+        xtLnWeight(o, t, blk);
+        xtLnRowMath(o, 12, 16);
+        xtLnRowMath(o, 19, 20);
+        xtLnRowMath(o, 20, 24);
+        xtLnRowMath(o, 21, 28);
+        [o appendFormat:@"    subs x14, x14, #1\n    b.ne %sq%dk\n%sq%de:\n", L, (int)p, L, (int)p];
+        for (unsigned r = 0; r < 4; r++) {
+            int off = (int)(256 * r + 64 * p);
+            int a = (int)(16 + 4 * r);
+            [o appendFormat:@"    stp q%d, q%d, [x15, #%d]\n    stp q%d, q%d, [x15, #%d]\n", a, a + 1, off, a + 2, a + 3, off + 32];
+        }
+    }
+    [o appendFormat:@"    and x14, x6, #63\n    cbz x14, %sgt\n    add x20, x22, x4, lsl #8\n    add x21, x16, x4, lsl #%d\n", L, wsh];
+    for (unsigned r = 0; r < 4; r++) {
+        [o appendFormat:@"    mov x12, x20\n    mov x13, x21\n    add x19, x15, #%d\n    and x14, x6, #63\n", (int)(256 * r)];
+        char lab[16];
+        snprintf(lab, sizeof lab, "gt%d", (int)r);
+        xtLnTail(o, t, L, lab);
+        if (r < 3)
+            [o appendString:@"    add x20, x20, x0\n"];
+    }
+    [o appendFormat:@"%sgt:\n    add x15, x15, #1024\n    add x16, x16, x7\n    add x17, x17, #1\n    cmp x17, #4\n    b.lo %sgq\n", L, L];
+    [o appendString:@"    eor v16.16b, v16.16b, v16.16b\n    eor v17.16b, v17.16b, v17.16b\n"
+                     @"    eor v18.16b, v18.16b, v18.16b\n    eor v19.16b, v19.16b, v19.16b\n    mov x19, sp\n    mov x14, #16\n"];
+    [o appendFormat:@"%sgf:\n", L];
+    for (unsigned r = 0; r < 4; r++) {
+        int b = (int)(256 * r);
+        [o appendFormat:@"    ldr q0, [x19, #%d]\n    ldr q1, [x19, #%d]\n    ldr q2, [x19, #%d]\n    ldr q3, [x19, #%d]\n",
+                        b, b + 1024, b + 2048, b + 3072];
+        [o appendString:@"    trn1 v4.4s, v0.4s, v1.4s\n    trn2 v5.4s, v0.4s, v1.4s\n    trn1 v6.4s, v2.4s, v3.4s\n    trn2 v7.4s, v2.4s, v3.4s\n"];
+        [o appendString:@"    trn1 v0.2d, v4.2d, v6.2d\n    trn1 v1.2d, v5.2d, v7.2d\n    trn2 v2.2d, v4.2d, v6.2d\n    trn2 v3.2d, v5.2d, v7.2d\n"];
+        int sv = (int)(16 + r);
+        for (int i = 0; i < 4; i++)
+            [o appendFormat:@"    fadd v%d.4s, v%d.4s, v%d.4s\n", sv, sv, i];
+    }
+    [o appendFormat:@"    add x19, x19, #16\n    subs x14, x14, #1\n    b.ne %sgf\n", L];
+    [o appendString:@"    madd x19, x11, x8, x3\n    add x19, x19, x10, lsl #2\n    str q16, [x19]\n    add x19, x19, x8\n    str q17, [x19]\n"
+                     @"    add x19, x19, x8\n    str q18, [x19]\n    add x19, x19, x8\n    str q19, [x19]\n"];
+    [o appendFormat:@"    add x11, x11, #4\n    b %sg\n", L];
+    [o appendFormat:@"%sr:\n    cmp x11, x9\n    b.hs %srn\n    mov x15, sp\n    madd x16, x10, x7, x2\n    mov x17, #0\n", L, L];
+    [o appendFormat:@"%sq:\n    madd x12, x11, x0, x1\n    mov x13, x16\n", L];
+    for (unsigned v = 16; v < 32; v++)
+        [o appendFormat:@"    eor v%d.16b, v%d.16b, v%d.16b\n", (int)v, (int)v, (int)v];
+    [o appendFormat:@"    mov x14, x4\n    cbz x14, %skt\n%sk:\n", L, L];
+    for (unsigned g = 0; g < 4; g++) {
+        if (t == 0)
+            [o appendString:@"    ldp q4, q5, [x13]\n    ldp q6, q7, [x13, #32]\n    add x13, x13, #64\n"];
+        else {
+            [o appendString:@"    ldp q0, q1, [x13], #32\n"];
+            xtSkWiden(o, t, 4, 0, NO);
+            xtSkWiden(o, t, 5, 0, YES);
+            xtSkWiden(o, t, 6, 1, NO);
+            xtSkWiden(o, t, 7, 1, YES);
+        }
+        [o appendString:@"    ldp q0, q1, [x12]\n    ldp q2, q3, [x12, #32]\n    add x12, x12, #64\n"];
+        for (int i = 0; i < 4; i++)
+            [o appendFormat:@"    fmul v%d.4s, v%d.4s, v%d.4s\n", i, i, i + 4];
+        for (int i = 0; i < 4; i++) {
+            int a = (int)(16 + 4 * g) + i;
+            [o appendFormat:@"    fadd v%d.4s, v%d.4s, v%d.4s\n", a, a, i];
+        }
+    }
+    [o appendFormat:@"    subs x14, x14, #1\n    b.ne %sk\n%skt:\n", L, L];
+    for (unsigned v = 0; v < 8; v++)
+        [o appendFormat:@"    stp q%d, q%d, [x15, #%d]\n", (int)(16 + 2 * v), (int)(17 + 2 * v), (int)(32 * v)];
+    [o appendFormat:@"    and x14, x6, #63\n    cbz x14, %sqd\n    mov x19, x15\n", L];
+    xtLnTail(o, t, L, "tl");
+    [o appendFormat:@"%sqd:\n    add x15, x15, #1024\n    add x16, x16, x7\n    add x17, x17, #1\n    cmp x17, #4\n    b.lo %sq\n", L, L];
+    [o appendFormat:@"    eor v16.16b, v16.16b, v16.16b\n    mov x19, sp\n    mov x14, #16\n%sf:\n", L];
+    [o appendString:@"    ldr q0, [x19]\n    ldr q1, [x19, #1024]\n    ldr q2, [x19, #2048]\n    ldr q3, [x19, #3072]\n    add x19, x19, #16\n"];
+    [o appendString:@"    trn1 v4.4s, v0.4s, v1.4s\n    trn2 v5.4s, v0.4s, v1.4s\n    trn1 v6.4s, v2.4s, v3.4s\n    trn2 v7.4s, v2.4s, v3.4s\n"];
+    [o appendString:@"    trn1 v0.2d, v4.2d, v6.2d\n    trn1 v1.2d, v5.2d, v7.2d\n    trn2 v2.2d, v4.2d, v6.2d\n    trn2 v3.2d, v5.2d, v7.2d\n"];
+    [o appendString:@"    fadd v16.4s, v16.4s, v0.4s\n    fadd v16.4s, v16.4s, v1.4s\n    fadd v16.4s, v16.4s, v2.4s\n    fadd v16.4s, v16.4s, v3.4s\n"];
+    [o appendFormat:@"    subs x14, x14, #1\n    b.ne %sf\n", L];
+    [o appendFormat:@"    madd x19, x11, x8, x3\n    add x19, x19, x10, lsl #2\n    str q16, [x19]\n    add x11, x11, #1\n    b %sr\n", L];
+    [o appendFormat:@"%srn:\n    add x10, x10, #4\n    b %sb\n%sd:\n    mov x0, x10\n", L, L, L];
+    [o appendString:@"    mov sp, x29\n    ldp x21, x22, [sp, #32]\n    ldp x19, x20, [sp, #16]\n    ldp x29, x30, [sp], #48\n    ret\n"];
+    return o;
+}
+
 // The integer SME matrix kernel (idiom-matmul, u32 and i32 nests):
 //
 //   bool __xt_sme_gemm_<u32|i32>(T* A, T* B, T* C, u64 M | N << 32,
@@ -11877,6 +12014,9 @@ static BOOL sArm64LseAtomics = YES;  // Apple Silicon is ARMv8.5; Android's floo
     if ([mod referencesSymbolNamed:@"__xt_neon_skinny_bf16"]) [out appendString:xtArm64NeonSkinnyKernel(1)];
     if ([mod referencesSymbolNamed:@"__xt_neon_skinny_f16"]) [out appendString:xtArm64NeonSkinnyKernel(2)];
     if ([mod referencesSymbolNamed:@"__xt_neon_skinnyc_f32"]) [out appendString:xtArm64NeonSkinnyColKernel()];
+    if ([mod referencesSymbolNamed:@"__xt_neon_lanes_f32"]) [out appendString:xtArm64NeonLanesKernel(0)];
+    if ([mod referencesSymbolNamed:@"__xt_neon_lanes_bf16"]) [out appendString:xtArm64NeonLanesKernel(1)];
+    if ([mod referencesSymbolNamed:@"__xt_neon_lanes_f16"]) [out appendString:xtArm64NeonLanesKernel(2)];
     // A blocking driver's question (T4a): on a Mac, through the selection.
     if (mmTilesRef)
         [out appendString:xtArm64MatMulTiles(mmSel)];

@@ -1935,8 +1935,9 @@ class Inference
     // Each multiply and add is rounded on its own in both orders. With
     // `speed` true and 16 rows or more, where the CPU has a matrix kernel
     // (arm64 and x86-64, not on iOS, Android or Windows), the weight is
-    // widened to f32 and the product runs in that kernel's tiles, as a
-    // tensor's product whose goal is speed does (ParGemm.linearGemm): its
+    // widened to f32 (on arm64 a block of its rows at a time, as the kernel
+    // reads them) and the product runs in that kernel's tiles, as a tensor's
+    // product whose goal is speed does (ParGemm.linearGemm): its
     // order is the kernel's (on arm64 each multiply fused into its add), not
     // the 64 lanes, and can depend on the number of rows. Elsewhere it is
     // the 64 lanes at every size. The GPU forms (ParGemm.matVec) take at

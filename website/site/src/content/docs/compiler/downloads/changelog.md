@@ -172,6 +172,16 @@ Everything since 1.1.
   blocks refer to one another. It is now freed once it has been copied, and
   the copy once its assembly text is made, which took a program of about
   1,500 files from 17.3 GB to 16.6 GB at its peak.
+- **`Inference.linear` under speed is faster on arm64** (#2188), with the
+  same results as before, bit for bit. Below 16 rows the 64 lanes run in a
+  NEON kernel, four rows sharing each widened piece of the weight, and all
+  the rows go in one pass over the weight. From 16 rows an f16 or bf16
+  weight stored `[out, in]` is no longer copied, widened to f32, on every
+  call: the matrix kernel reads it 64 rows at a time, each block widened
+  where it stays in the cache. An expert block of a mixture-of-experts layer
+  (bf16, 2048 to 1024 gate and up, SwiGLU, 1024 to 2048) on an M4 Max's CPU
+  takes 0.14 ms for 1 token (from 0.33), 0.48 ms for 16 (1.72), 1.02 ms for
+  64 (2.05) and 1.89 ms for 256 (3.02).
 
 ### Fixed
 

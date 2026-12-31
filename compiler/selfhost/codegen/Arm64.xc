@@ -381,6 +381,9 @@ class Arm64
         if (CgCommon.referencesSymbol(m, String.withCString("__xt_neon_skinny_bf16"))) _out.append(neonSkinnyKernel((u32)1));
         if (CgCommon.referencesSymbol(m, String.withCString("__xt_neon_skinny_f16"))) _out.append(neonSkinnyKernel((u32)2));
         if (CgCommon.referencesSymbol(m, String.withCString("__xt_neon_skinnyc_f32"))) _out.append(neonSkinnyColKernel());
+        if (CgCommon.referencesSymbol(m, String.withCString("__xt_neon_lanes_f32"))) _out.append(neonLanesKernel((u32)0));
+        if (CgCommon.referencesSymbol(m, String.withCString("__xt_neon_lanes_bf16"))) _out.append(neonLanesKernel((u32)1));
+        if (CgCommon.referencesSymbol(m, String.withCString("__xt_neon_lanes_f16"))) _out.append(neonLanesKernel((u32)2));
         // A blocking driver's question (T4a): on a Mac, through the selection.
         if (mmTilesRef)
             _out.append(mmTiles(mmSel));
@@ -1471,6 +1474,177 @@ class Arm64
         }
         o.appendCString("Lnskc_ret:\n    ldp d8, d9, [sp, #16]\n    ldp d10, d11, [sp, #32]\n"
                          "    ldp d12, d13, [sp, #48]\n    ldp d14, d15, [sp, #64]\n    ldp x29, x30, [sp], #80\n    ret\n");
+        return o;
+    }
+
+    // The skinny product's speed order (#2188): ParSkinny's lanes for m rows
+    // of x (row-major, m x k) and a row-contiguous weight of f32, bf16 or f16
+    // (`t` 0, 1, 2), widened in the registers; the same eight words as
+    // neonSkinnyKernel's. Per output and row the sum runs in 64 lanes, lane l
+    // the chain from +0.0 of x[k] * w[k] for k = l modulo 64 below the last
+    // whole 64, the rest of k added to lanes 0, 1, ... in order, then the 64
+    // lanes added in order from +0.0; x the multiply's first operand and the
+    // sum the add's, each multiply and add rounded: the loops' results, bit
+    // for bit. Four outputs a pass. Rows four at a time: a quarter of the
+    // lanes at a time (sixteen, v16-v31 four rows' worth), so each widened
+    // piece of the weight serves four rows; the rest of the rows one at a
+    // time, all 64 lanes in v16-v31. Each output's lanes go to a frame buffer
+    // (four outputs by four rows by 64), the rest of k is added there, then
+    // a row's four outputs are added up in one vector, their lanes in order,
+    // a 4 x 4 block of the buffer transposed at a time. The result is the
+    // outputs done (a multiple of 4); the rest are the caller's.
+    void lnWeight(String* o, u32 t, u8* adv)
+    {
+        if (t == (u32)0)
+            o.append(String.withFormat("    ldp q4, q5, [x13]\n    ldp q6, q7, [x13, #32]\n    add x13, x13, #%s\n", adv));
+        else
+        {
+            o.append(String.withFormat("    ldp q0, q1, [x13], #%s\n", adv));
+            skWiden(o, t, (i32)4, (i32)0, false);
+            skWiden(o, t, (i32)5, (i32)0, true);
+            skWiden(o, t, (i32)6, (i32)1, false);
+            skWiden(o, t, (i32)7, (i32)1, true);
+        }
+    }
+
+    // x's sixteen lanes from x`p` (then 64 on) times the weight's, into
+    // accumulators v`a`..v`a`+3.
+    void lnRowMath(String* o, i32 p, i32 a)
+    {
+        o.append(String.withFormat("    ldp q0, q1, [x%d]\n    ldp q2, q3, [x%d, #32]\n    add x%d, x%d, #256\n", p, p, p, p));
+        for (i32 i = (i32)0; i < (i32)4; i++)
+            o.append(String.withFormat("    fmul v%d.4s, v%d.4s, v%d.4s\n", i, i, i + (i32)4));
+        for (i32 i = (i32)0; i < (i32)4; i++)
+            o.append(String.withFormat("    fadd v%d.4s, v%d.4s, v%d.4s\n", a + i, a + i, i));
+    }
+
+    // The rest of k for one row: x from x12, the weight from x13, into the
+    // buffer at x19, x14 elements.
+    void lnTail(String* o, u32 t, u8* L, u8* lab)
+    {
+        o.append(String.withFormat("%s%s:\n    ldr s0, [x12], #4\n", L, lab));
+        if (t == (u32)0)
+            o.appendCString("    ldr s1, [x13], #4\n");
+        else
+        {
+            o.appendCString("    ldr h1, [x13], #2\n");
+            skWiden(o, t, (i32)1, (i32)1, false);
+        }
+        o.append(String.withFormat("    ldr s2, [x19]\n    fmul s0, s0, s1\n    fadd s2, s2, s0\n    str s2, [x19], #4\n    subs x14, x14, #1\n    b.ne %s%s\n", L, lab));
+    }
+
+    String* neonLanesKernel(u32 t)
+    {
+        u8* name = t == (u32)0 ? "f32" : (t == (u32)1 ? "bf16" : "f16");
+        String* ls = String.withFormat("Lnln%s_", name);
+        u8* L = ls.cString();
+        i32 es = t == (u32)0 ? (i32)4 : (i32)2;
+        u8* blk = t == (u32)0 ? "256" : "128";        // a block of 64 of the weight, in bytes
+        i32 wsh = t == (u32)0 ? (i32)8 : (i32)7;
+        String* o = new String();
+        o.append(String.withFormat("\n// NEON skinny lanes kernel (%s)\n    .p2align 2\n___xt_neon_lanes_%s:\n", name, name));
+        o.appendCString("    stp x29, x30, [sp, #-48]!\n    stp x19, x20, [sp, #16]\n    stp x21, x22, [sp, #32]\n    mov x29, sp\n"
+                         "    sub sp, sp, #2048\n    sub sp, sp, #2048\n");
+        o.appendCString("    ldp x1, x2, [x0]\n    ldp x3, x9, [x0, #16]\n    ldp x5, x6, [x0, #32]\n    ldp x7, x8, [x0, #48]\n");
+        o.appendCString("    lsl x0, x6, #2\n    lsr x4, x6, #6\n    mov x10, #0\n");
+        // four outputs a pass (x10 the first)
+        o.append(String.withFormat("%sb:\n    sub x11, x5, x10\n    cmp x11, #4\n    b.lo %sd\n    mov x11, #0\n", L, L));
+        // rows four at a time (x11 the first): each output (x17 of the pass)
+        // in four passes of sixteen lanes, x12 and x19-x21 the rows
+        o.append(String.withFormat("%sg:\n    sub x14, x9, x11\n    cmp x14, #4\n    b.lo %sr\n    mov x15, sp\n    madd x16, x10, x7, x2\n    mov x17, #0\n", L, L));
+        o.append(String.withFormat("%sgq:\n    madd x22, x11, x0, x1\n", L));
+        for (u32 p = (u32)0; p < (u32)4; p++)
+        {
+            o.append(String.withFormat("    add x12, x22, #%d\n    add x19, x12, x0\n    add x20, x19, x0\n    add x21, x20, x0\n", (i32)((u32)64 * p)));
+            o.append(String.withFormat("    add x13, x16, #%d\n", (i32)((u32)16 * p) * es));
+            for (u32 v = (u32)16; v < (u32)32; v++)
+                o.append(String.withFormat("    eor v%d.16b, v%d.16b, v%d.16b\n", (i32)v, (i32)v, (i32)v));
+            o.append(String.withFormat("    mov x14, x4\n    cbz x14, %sq%de\n%sq%dk:\n", L, (i32)p, L, (i32)p));
+            lnWeight(o, t, blk);
+            lnRowMath(o, (i32)12, (i32)16);
+            lnRowMath(o, (i32)19, (i32)20);
+            lnRowMath(o, (i32)20, (i32)24);
+            lnRowMath(o, (i32)21, (i32)28);
+            o.append(String.withFormat("    subs x14, x14, #1\n    b.ne %sq%dk\n%sq%de:\n", L, (i32)p, L, (i32)p));
+            for (u32 r = (u32)0; r < (u32)4; r++)
+            {
+                i32 off = (i32)((u32)256 * r + (u32)64 * p);
+                i32 a = (i32)((u32)16 + (u32)4 * r);
+                o.append(String.withFormat("    stp q%d, q%d, [x15, #%d]\n    stp q%d, q%d, [x15, #%d]\n", a, a + (i32)1, off, a + (i32)2, a + (i32)3, off + (i32)32));
+            }
+        }
+        // the rest of k, each row's into its lanes 0, 1, ... in the buffer
+        o.append(String.withFormat("    and x14, x6, #63\n    cbz x14, %sgt\n    add x20, x22, x4, lsl #8\n    add x21, x16, x4, lsl #%d\n", L, wsh));
+        for (u32 r = (u32)0; r < (u32)4; r++)
+        {
+            o.append(String.withFormat("    mov x12, x20\n    mov x13, x21\n    add x19, x15, #%d\n    and x14, x6, #63\n", (i32)((u32)256 * r)));
+            String* lab = String.withFormat("gt%d", (i32)r);
+            lnTail(o, t, L, lab.cString());
+            if (r < (u32)3)
+                o.appendCString("    add x20, x20, x0\n");
+        }
+        o.append(String.withFormat("%sgt:\n    add x15, x15, #1024\n    add x16, x16, x7\n    add x17, x17, #1\n    cmp x17, #4\n    b.lo %sgq\n", L, L));
+        // each row's four outputs: their lanes in order, four at a time
+        o.appendCString("    eor v16.16b, v16.16b, v16.16b\n    eor v17.16b, v17.16b, v17.16b\n"
+                         "    eor v18.16b, v18.16b, v18.16b\n    eor v19.16b, v19.16b, v19.16b\n    mov x19, sp\n    mov x14, #16\n");
+        o.append(String.withFormat("%sgf:\n", L));
+        for (u32 r = (u32)0; r < (u32)4; r++)
+        {
+            i32 b = (i32)((u32)256 * r);
+            o.append(String.withFormat("    ldr q0, [x19, #%d]\n    ldr q1, [x19, #%d]\n    ldr q2, [x19, #%d]\n    ldr q3, [x19, #%d]\n",
+                                       b, b + (i32)1024, b + (i32)2048, b + (i32)3072));
+            o.appendCString("    trn1 v4.4s, v0.4s, v1.4s\n    trn2 v5.4s, v0.4s, v1.4s\n    trn1 v6.4s, v2.4s, v3.4s\n    trn2 v7.4s, v2.4s, v3.4s\n");
+            o.appendCString("    trn1 v0.2d, v4.2d, v6.2d\n    trn1 v1.2d, v5.2d, v7.2d\n    trn2 v2.2d, v4.2d, v6.2d\n    trn2 v3.2d, v5.2d, v7.2d\n");
+            i32 sv = (i32)((u32)16 + r);
+            for (i32 i = (i32)0; i < (i32)4; i++)
+                o.append(String.withFormat("    fadd v%d.4s, v%d.4s, v%d.4s\n", sv, sv, i));
+        }
+        o.append(String.withFormat("    add x19, x19, #16\n    subs x14, x14, #1\n    b.ne %sgf\n", L));
+        o.appendCString("    madd x19, x11, x8, x3\n    add x19, x19, x10, lsl #2\n    str q16, [x19]\n    add x19, x19, x8\n    str q17, [x19]\n"
+                         "    add x19, x19, x8\n    str q18, [x19]\n    add x19, x19, x8\n    str q19, [x19]\n");
+        o.append(String.withFormat("    add x11, x11, #4\n    b %sg\n", L));
+        // the rest of the rows one at a time (x11): each output all 64 lanes
+        o.append(String.withFormat("%sr:\n    cmp x11, x9\n    b.hs %srn\n    mov x15, sp\n    madd x16, x10, x7, x2\n    mov x17, #0\n", L, L));
+        o.append(String.withFormat("%sq:\n    madd x12, x11, x0, x1\n    mov x13, x16\n", L));
+        for (u32 v = (u32)16; v < (u32)32; v++)
+            o.append(String.withFormat("    eor v%d.16b, v%d.16b, v%d.16b\n", (i32)v, (i32)v, (i32)v));
+        o.append(String.withFormat("    mov x14, x4\n    cbz x14, %skt\n%sk:\n", L, L));
+        for (u32 g = (u32)0; g < (u32)4; g++)
+        {
+            if (t == (u32)0)
+                o.appendCString("    ldp q4, q5, [x13]\n    ldp q6, q7, [x13, #32]\n    add x13, x13, #64\n");
+            else
+            {
+                o.appendCString("    ldp q0, q1, [x13], #32\n");
+                skWiden(o, t, (i32)4, (i32)0, false);
+                skWiden(o, t, (i32)5, (i32)0, true);
+                skWiden(o, t, (i32)6, (i32)1, false);
+                skWiden(o, t, (i32)7, (i32)1, true);
+            }
+            o.appendCString("    ldp q0, q1, [x12]\n    ldp q2, q3, [x12, #32]\n    add x12, x12, #64\n");
+            for (i32 i = (i32)0; i < (i32)4; i++)
+                o.append(String.withFormat("    fmul v%d.4s, v%d.4s, v%d.4s\n", i, i, i + (i32)4));
+            for (i32 i = (i32)0; i < (i32)4; i++)
+            {
+                i32 a = (i32)((u32)16 + (u32)4 * g) + i;
+                o.append(String.withFormat("    fadd v%d.4s, v%d.4s, v%d.4s\n", a, a, i));
+            }
+        }
+        o.append(String.withFormat("    subs x14, x14, #1\n    b.ne %sk\n%skt:\n", L, L));
+        for (u32 v = (u32)0; v < (u32)8; v++)
+            o.append(String.withFormat("    stp q%d, q%d, [x15, #%d]\n", (i32)((u32)16 + (u32)2 * v), (i32)((u32)17 + (u32)2 * v), (i32)((u32)32 * v)));
+        o.append(String.withFormat("    and x14, x6, #63\n    cbz x14, %sqd\n    mov x19, x15\n", L));
+        lnTail(o, t, L, "tl");
+        o.append(String.withFormat("%sqd:\n    add x15, x15, #1024\n    add x16, x16, x7\n    add x17, x17, #1\n    cmp x17, #4\n    b.lo %sq\n", L, L));
+        o.append(String.withFormat("    eor v16.16b, v16.16b, v16.16b\n    mov x19, sp\n    mov x14, #16\n%sf:\n", L));
+        o.appendCString("    ldr q0, [x19]\n    ldr q1, [x19, #1024]\n    ldr q2, [x19, #2048]\n    ldr q3, [x19, #3072]\n    add x19, x19, #16\n");
+        o.appendCString("    trn1 v4.4s, v0.4s, v1.4s\n    trn2 v5.4s, v0.4s, v1.4s\n    trn1 v6.4s, v2.4s, v3.4s\n    trn2 v7.4s, v2.4s, v3.4s\n");
+        o.appendCString("    trn1 v0.2d, v4.2d, v6.2d\n    trn1 v1.2d, v5.2d, v7.2d\n    trn2 v2.2d, v4.2d, v6.2d\n    trn2 v3.2d, v5.2d, v7.2d\n");
+        o.appendCString("    fadd v16.4s, v16.4s, v0.4s\n    fadd v16.4s, v16.4s, v1.4s\n    fadd v16.4s, v16.4s, v2.4s\n    fadd v16.4s, v16.4s, v3.4s\n");
+        o.append(String.withFormat("    subs x14, x14, #1\n    b.ne %sf\n", L));
+        o.append(String.withFormat("    madd x19, x11, x8, x3\n    add x19, x19, x10, lsl #2\n    str q16, [x19]\n    add x11, x11, #1\n    b %sr\n", L));
+        o.append(String.withFormat("%srn:\n    add x10, x10, #4\n    b %sb\n%sd:\n    mov x0, x10\n", L, L, L));
+        o.appendCString("    mov sp, x29\n    ldp x21, x22, [sp, #32]\n    ldp x19, x20, [sp, #16]\n    ldp x29, x30, [sp], #48\n    ret\n");
         return o;
     }
 

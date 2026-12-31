@@ -1,0 +1,4 @@
+bf16 n, k 1024 and 2048, 1 to 15 rows: accuracy 0 differ, speed 0 differ from the lanes
+f32 odd sizes, 1 to 15 rows: accuracy 0 differ, speed 0 differ from the lanes; 16 to 40 rows speed 0 outside the bound, matrix path as expected
+bf16 odd sizes, 1 to 15 rows: accuracy 0 differ, speed 0 differ from the lanes; 16 to 40 rows speed 0 outside the bound, matrix path as expected
+f16 odd sizes, 1 to 15 rows: accuracy 0 differ, speed 0 differ from the lanes; 16 to 40 rows speed 0 outside the bound, matrix path as expected
