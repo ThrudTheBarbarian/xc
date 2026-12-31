@@ -32,7 +32,7 @@ else
   [ -n "$host" ] || { echo "build_libuxgtk: not Linux, and no UX_LINUX_HOST in build.env"; exit 1; }
   rdir=$(ssh -o BatchMode=yes "$host" 'mktemp -d')
   trap 'ssh -o BatchMode=yes "$host" "rm -rf $rdir" 2>/dev/null' EXIT
-  scp -q "$here/libUXGtk.c" "$here/ux_posix_fs.h" "$host:$rdir/"
+  scp -q "$here/libUXGtk.c" "$here/libUXX11.c" "$here/ux_posix_fs.h" "$host:$rdir/"
   ssh -o BatchMode=yes "$host" "cd $rdir && $build"
   scp -q "$host:$rdir/libUXGtk.so" "$out/"
   if [ $inputs = 1 ]; then
