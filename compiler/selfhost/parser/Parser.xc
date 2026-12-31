@@ -16692,8 +16692,13 @@ class Parser
     }
     // A reduction's starting value: the identity for + * ^, else the
     // variable's current value (the idempotent & | min max).
-    Node* parStart(String* op, String* ty, Node* cur)
+    // Under accuracy (acc) a float sum starts from -0.0, the identity that
+    // keeps every value as it is: what the fixed order (#2118) pads with, on
+    // the CPU and on a GPU alike. As the reference.
+    Node* parStart(String* op, String* ty, Node* cur, bool acc)
     {
+        if (acc && Parser._same(op, "+") && Parser.parTreeFloat(ty))
+            return parCall0("Par", Parser.parTreeF32(ty) ? "negZeroF32" : "negZeroF64");
         if (Parser._same(op, "+") || Parser._same(op, "^")) return parCast(ty, parInt((i64)0));
         if (Parser._same(op, "*")) return parCast(ty, parInt((i64)1));
         return cur;
@@ -17538,7 +17543,8 @@ class Parser
                     continue;
                 }
                 b.add(parAssign(parMember(String.withCString("__par_t"), Parser.parFieldOf(r.name())),
-                                parStart(r.op(), (String*)redTypes.get((Hashable*)r.name()), parFieldRef(r.name()))));
+                                parStart(r.op(), (String*)redTypes.get((Hashable*)r.name()), parFieldRef(r.name()),
+                                         frame.get((Hashable*)String.withCString("fast")) == 0)));
             }
             Node* ret = mk((u16)nkReturn);
             ret.add(parIdent(String.withCString("__par_t")));
@@ -18219,7 +18225,8 @@ class Parser
                 continue;
             }
             site.add(parAssign(parMember(pv, Parser.parFieldOf(r.name())),
-                               parStart(r.op(), (String*)redTypes.get((Hashable*)r.name()), parIdent(r.name()))));
+                               parStart(r.op(), (String*)redTypes.get((Hashable*)r.name()), parIdent(r.name()),
+                                        frame.get((Hashable*)String.withCString("fast")) == 0)));
             blkNoteUse(r.name());
             if (_pfwNoted != (Array*)0) _pfwNoted.add((Object*)r.name());
         }

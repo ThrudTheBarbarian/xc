@@ -1799,7 +1799,18 @@
             body.appendCString("\n  }\n");
             }
         if (_mWhy != (String*)0) return false;
-        if (devred) meta.appendCString(" devred");
+        // The fixed order (#2118): the host folds the workgroups' partials by
+        // the tree (ParLayout.foldTree). As the reference.
+        bool tree = false;
+        if (devred && !_mFast)
+            for (u32 k = (u32)0; k < _mObj.fieldCount(); k = k + (u32)1) {
+                if (_mReds.get((Hashable*)String.withI64((i64)k)) == (Object*)0) continue;
+                String* trop = _mRedOps != (Map*)0 ? (String*)_mRedOps.get((Hashable*)String.withU32(k)) : (String*)0;
+                if ((IRType.is(_mObj.typeAt(k), tyF32) || IRType.is(_mObj.typeAt(k), tyF64)) && trop != (String*)0
+                    && (trop.equals(self.spvS("+")) || trop.equals(self.spvS("*"))))
+                    tree = true;
+            }
+        if (devred) meta.appendCString(tree ? " devred tree" : " devred");
         meta.appendCString(_mFast ? " wgsl fast" : " wgsl");
         // Read-only tables: one copy in workgroup memory, written once by the
         // workgroup's first invocation at the head of the entry point, where

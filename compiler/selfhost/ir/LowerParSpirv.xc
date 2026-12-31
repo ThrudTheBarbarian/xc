@@ -87,6 +87,130 @@
     final u32 spvLabel(void) { return _sMod.newId(); }
     final void spvPlace(u32 l) { spvEmit((u32)SPV_LABEL, spvA1(l)); }
 
+    // The fixed order's fold (#2118), for one reduction: while more than one
+    // partial is left, each 256 of them (a missing one the identity)
+    // combined by the workgroup tree into slot b of the same buffer, level
+    // after level, until slot 0 holds the result. The barriers order the
+    // buffer's writes for the workgroup as well as its shared memory. Ids,
+    // types and constants are made in the reference's order.
+    final void spvTreeFold(String* op, bool isF, bool sgn, u32 t, u32 sv, u32 redV, u32 idv, u32 flid, u32 nparts)
+    {
+        SpvMod* m = _sMod;
+        u32 u32t = m.typeInt((u32)32);
+        u32 bT = m.typeBool();
+        u32 pW = m.ptrType((u32)SPV_ST_WORKGROUP, t);
+        u32 pRv = m.ptrType((u32)SPV_ST_STORAGEBUFFER, t);
+        u32 scope = m.u32c((u32)2);
+        u32 semAll = m.u32c((u32)0x148);
+        u32 semW = m.u32c((u32)0x108);
+        u32 c1 = m.u32c((u32)1);
+        u32 c255 = m.u32c((u32)255);
+        u32 c256 = m.u32c((u32)256);
+        u32 zero = m.u32c((u32)0);
+        u32 nv = spvLocalVar(u32t);
+        u32 mv = spvLocalVar(u32t);
+        u32 bv = spvLocalVar(u32t);
+        spvEmit((u32)SPV_STORE, spvA2(nv, nparts));
+        u32 h1 = spvLabel();
+        u32 k1 = spvLabel();
+        u32 b1 = spvLabel();
+        u32 c1l = spvLabel();
+        u32 e1 = spvLabel();
+        spvEmit((u32)SPV_BRANCH, spvA1(h1));
+        spvPlace(h1);
+        spvEmit((u32)SPV_LOOPMERGE, spvA3(e1, c1l, (u32)0));
+        spvEmit((u32)SPV_BRANCH, spvA1(k1));
+        spvPlace(k1);
+        u32 n0 = spvEmitR((u32)SPV_LOAD, u32t, spvA1(nv));
+        u32 gt = spvEmitR((u32)SPV_UGREATERTHAN, bT, spvA2(n0, c1));
+        spvEmit((u32)SPV_BRANCHCONDITIONAL, spvA3(gt, b1, e1));
+        spvPlace(b1);
+        u32 np = spvEmitR((u32)SPV_IADD, u32t, spvA2(n0, c255));
+        u32 mval = spvEmitR((u32)SPV_UDIV, u32t, spvA2(np, c256));
+        spvEmit((u32)SPV_STORE, spvA2(mv, mval));
+        spvEmit((u32)SPV_STORE, spvA2(bv, zero));
+        u32 h2 = spvLabel();
+        u32 k2 = spvLabel();
+        u32 b2 = spvLabel();
+        u32 c2 = spvLabel();
+        u32 e2 = spvLabel();
+        spvEmit((u32)SPV_BRANCH, spvA1(h2));
+        spvPlace(h2);
+        spvEmit((u32)SPV_LOOPMERGE, spvA3(e2, c2, (u32)0));
+        spvEmit((u32)SPV_BRANCH, spvA1(k2));
+        spvPlace(k2);
+        u32 bcur = spvEmitR((u32)SPV_LOAD, u32t, spvA1(bv));
+        u32 mcur = spvEmitR((u32)SPV_LOAD, u32t, spvA1(mv));
+        u32 lt = spvEmitR((u32)SPV_ULESSTHAN, bT, spvA2(bcur, mcur));
+        spvEmit((u32)SPV_BRANCHCONDITIONAL, spvA3(lt, b2, e2));
+        spvPlace(b2);
+        u32 nn = spvEmitR((u32)SPV_LOAD, u32t, spvA1(nv));
+        u32 bm = spvEmitR((u32)SPV_IMUL, u32t, spvA2(bcur, c256));
+        u32 j = spvEmitR((u32)SPV_IADD, u32t, spvA2(bm, flid));
+        u32 mine = spvEmitR((u32)SPV_ACCESSCHAIN, pW, spvA2(sv, flid));
+        u32 inb = spvEmitR((u32)SPV_ULESSTHAN, bT, spvA2(j, nn));
+        u32 tIn = spvLabel();
+        u32 tOut = spvLabel();
+        u32 tM = spvLabel();
+        spvEmit((u32)SPV_SELECTIONMERGE, spvA2(tM, (u32)0));
+        spvEmit((u32)SPV_BRANCHCONDITIONAL, spvA3(inb, tIn, tOut));
+        spvPlace(tIn);
+        u32 pj = spvEmitR((u32)SPV_ACCESSCHAIN, pRv, spvA3(redV, zero, j));
+        u32 vj = spvEmitR((u32)SPV_LOAD, t, spvA1(pj));
+        spvEmit((u32)SPV_STORE, spvA2(mine, vj));
+        spvEmit((u32)SPV_BRANCH, spvA1(tM));
+        spvPlace(tOut);
+        spvEmit((u32)SPV_STORE, spvA2(mine, idv));
+        spvEmit((u32)SPV_BRANCH, spvA1(tM));
+        spvPlace(tM);
+        spvEmit((u32)SPV_CONTROLBARRIER, spvA3(scope, scope, semAll));
+        for (u32 lvl = (u32)128; lvl >= (u32)1; lvl = lvl / (u32)2)
+            {
+            u32 swc = m.u32c(lvl);
+            u32 c = spvEmitR((u32)SPV_ULESSTHAN, bT, spvA2(flid, swc));
+            u32 tb = spvLabel();
+            u32 tm = spvLabel();
+            spvEmit((u32)SPV_SELECTIONMERGE, spvA2(tm, (u32)0));
+            spvEmit((u32)SPV_BRANCHCONDITIONAL, spvA3(c, tb, tm));
+            spvPlace(tb);
+            u32 pa = spvEmitR((u32)SPV_ACCESSCHAIN, pW, spvA2(sv, flid));
+            u32 ta = spvEmitR((u32)SPV_LOAD, t, spvA1(pa));
+            u32 other = spvEmitR((u32)SPV_IADD, u32t, spvA2(flid, swc));
+            u32 pbo = spvEmitR((u32)SPV_ACCESSCHAIN, pW, spvA2(sv, other));
+            u32 tbo = spvEmitR((u32)SPV_LOAD, t, spvA1(pbo));
+            spvEmit((u32)SPV_STORE, spvA2(pa, spvReduceVal(op, isF, sgn, t, bT, ta, tbo)));
+            spvEmit((u32)SPV_BRANCH, spvA1(tm));
+            spvPlace(tm);
+            spvEmit((u32)SPV_CONTROLBARRIER, spvA3(scope, scope, semW));
+            }
+        u32 w0 = spvEmitR((u32)SPV_IEQUAL, bT, spvA2(flid, zero));
+        u32 wb = spvLabel();
+        u32 wm = spvLabel();
+        spvEmit((u32)SPV_SELECTIONMERGE, spvA2(wm, (u32)0));
+        spvEmit((u32)SPV_BRANCHCONDITIONAL, spvA3(w0, wb, wm));
+        spvPlace(wb);
+        u32 s0 = spvEmitR((u32)SPV_ACCESSCHAIN, pW, spvA2(sv, zero));
+        u32 pdst = spvEmitR((u32)SPV_ACCESSCHAIN, pRv, spvA3(redV, zero, bcur));
+        u32 v0 = spvEmitR((u32)SPV_LOAD, t, spvA1(s0));
+        spvEmit((u32)SPV_STORE, spvA2(pdst, v0));
+        spvEmit((u32)SPV_BRANCH, spvA1(wm));
+        spvPlace(wm);
+        spvEmit((u32)SPV_CONTROLBARRIER, spvA3(scope, scope, semAll));
+        spvEmit((u32)SPV_BRANCH, spvA1(c2));
+        spvPlace(c2);
+        u32 bl = spvEmitR((u32)SPV_LOAD, u32t, spvA1(bv));
+        u32 bi = spvEmitR((u32)SPV_IADD, u32t, spvA2(bl, c1));
+        spvEmit((u32)SPV_STORE, spvA2(bv, bi));
+        spvEmit((u32)SPV_BRANCH, spvA1(h2));
+        spvPlace(e2);
+        spvEmit((u32)SPV_BRANCH, spvA1(c1l));
+        spvPlace(c1l);
+        u32 ml = spvEmitR((u32)SPV_LOAD, u32t, spvA1(mv));
+        spvEmit((u32)SPV_STORE, spvA2(nv, ml));
+        spvEmit((u32)SPV_BRANCH, spvA1(h1));
+        spvPlace(e1);
+    }
+
     // a combined with b under a reduction's operator, as t. The kernel's
     // workgroup tree and the module's fold entry point (bug 645) both need it,
     // with the same instructions in the same order.
@@ -2882,6 +3006,19 @@
         // one workgroup of 256, each lane accumulating the partials it owns
         // from the identity the block object holds, then the same workgroup
         // tree the kernel's own device reduction runs, and the result in slot 0.
+        // The fixed order (#2118): an accuracy-goal block with a float + or *
+        // reduction. One item a thread (the header word `tree`), and the fold
+        // takes the groups' partials 256 at a time, level by level. As the
+        // reference.
+        bool tree = false;
+        if (devred && !_mFast)
+            for (u32 ti = (u32)0; ti < redFields.count(); ti = ti + (u32)1) {
+                u32 tk = ((Number*)redFields.get(ti)).asU32();
+                String* trop = (String*)_mRedOps.get((Hashable*)String.withU32(tk));
+                if ((IRType.is(_mObj.typeAt(tk), tyF32) || IRType.is(_mObj.typeAt(tk), tyF64)) && trop != (String*)0
+                    && (trop.equals(spvS("+")) || trop.equals(spvS("*"))))
+                    tree = true;
+            }
         if (devred)
             {
             SpvFn* ffn = new SpvFn();
@@ -2914,6 +3051,11 @@
                 // own leaves the answer unchanged.
                 u32 idSrc = spvEmitR((u32)SPV_ACCESSCHAIN, m.ptrType((u32)SPV_ST_STORAGEBUFFER, t),
                                      spvA2(argsV, m.u32c(((Number*)_sMember.get((Hashable*)String.withU32(k))).asU32())));
+                if (tree) {
+                    u32 tidv = spvEmitR((u32)SPV_LOAD, t, spvA1(idSrc));
+                    spvTreeFold(op, isF, sgn, t, sv, ((Number*)redVars.get(di)).asU32(), tidv, flid, fnparts);
+                    continue;
+                }
                 u32 acc = spvLocalVar(t);
                 spvEmit((u32)SPV_STORE, spvA2(acc, spvEmitR((u32)SPV_LOAD, t, spvA1(idSrc))));
                 u32 jv = spvLocalVar(u32t);
@@ -2986,7 +3128,7 @@
             }
 
         Array* words = m.bytes();
-        if (devred) meta.appendCString(" devred devlast goff");
+        if (devred) meta.appendCString(tree ? " devred devlast goff tree" : " devred devlast goff");
         meta.appendCString(" spirv=");
         meta.append(String.withU32(words.count() / (u32)4));
         if (_mFast) meta.appendCString(" fast");

@@ -556,6 +556,110 @@ static char kSpv, kSf, kHelpers, kMember, kLocal, kLocalT, kDzVar, kDzHit, kDzTi
 // a combined with b under a reduction's operator, as t. The kernel's workgroup
 // tree and the module's fold entry point (bug 645) both need it, with the same
 // instructions in the same order.
+// The fixed order's fold (#2118), for one reduction: while more than one
+// partial is left, each 256 of them (a missing one the identity) combined by
+// the workgroup tree into slot b of the same buffer, level after level, until
+// slot 0 holds the result. Slot b is written after the 256 that hold it were
+// read, and read only at the next level; the barriers order the buffer's
+// writes for the workgroup as well as its shared memory. As the port.
+- (void)spvTreeFold:(NSString*)op isF:(BOOL)isF sgn:(BOOL)sgn type:(uint32_t)t sh:(uint32_t)sv red:(uint32_t)redV
+           identity:(uint32_t)idv lid:(uint32_t)flid nparts:(uint32_t)nparts
+    {
+    XTSpvModule* m = self.spv;
+    uint32_t u32t = [m typeInt:32];
+    uint32_t bT = [m typeBool];
+    uint32_t pW = [m pointer:SpvStorageWorkgroup to:t];
+    uint32_t pRv = [m pointer:SpvStorageStorageBuffer to:t];
+    uint32_t scope = [m u32:2];      // Workgroup
+    uint32_t semAll = [m u32:0x148]; // AcquireRelease | UniformMemory | WorkgroupMemory
+    uint32_t semW = [m u32:0x108];   // AcquireRelease | WorkgroupMemory
+    uint32_t c1 = [m u32:1], c255 = [m u32:255], c256 = [m u32:256], zero = [m u32:0];
+    uint32_t nv = [self localVar:u32t];
+    uint32_t mv = [self localVar:u32t];
+    uint32_t bv = [self localVar:u32t];
+    [self emit:SpvOpStore words:@[ @(nv), @(nparts) ]];
+    // while (n > 1)
+    uint32_t h1 = [self label], k1 = [self label], b1 = [self label], c1l = [self label], e1 = [self label];
+    [self emit:SpvOpBranch words:@[ @(h1) ]];
+    [self place:h1];
+    [self emit:SpvOpLoopMerge words:@[ @(e1), @(c1l), @0 ]];
+    [self emit:SpvOpBranch words:@[ @(k1) ]];
+    [self place:k1];
+    uint32_t n0 = [self emit:SpvOpLoad type:u32t args:@[ @(nv) ]];
+    [self emit:SpvOpBranchConditional words:@[ @([self emit:SpvOpUGreaterThan type:bT args:@[ @(n0), @(c1) ]]), @(b1), @(e1) ]];
+    [self place:b1];
+    uint32_t mval = [self emit:SpvOpUDiv type:u32t args:@[ @([self emit:SpvOpIAdd type:u32t args:@[ @(n0), @(c255) ]]), @(c256) ]];
+    [self emit:SpvOpStore words:@[ @(mv), @(mval) ]];
+    [self emit:SpvOpStore words:@[ @(bv), @(zero) ]];
+    // for (b = 0; b < m; b++)
+    uint32_t h2 = [self label], k2 = [self label], b2 = [self label], c2 = [self label], e2 = [self label];
+    [self emit:SpvOpBranch words:@[ @(h2) ]];
+    [self place:h2];
+    [self emit:SpvOpLoopMerge words:@[ @(e2), @(c2), @0 ]];
+    [self emit:SpvOpBranch words:@[ @(k2) ]];
+    [self place:k2];
+    uint32_t bcur = [self emit:SpvOpLoad type:u32t args:@[ @(bv) ]];
+    uint32_t mcur = [self emit:SpvOpLoad type:u32t args:@[ @(mv) ]];
+    [self emit:SpvOpBranchConditional words:@[ @([self emit:SpvOpULessThan type:bT args:@[ @(bcur), @(mcur) ]]), @(b2), @(e2) ]];
+    [self place:b2];
+    uint32_t nn = [self emit:SpvOpLoad type:u32t args:@[ @(nv) ]];
+    uint32_t j = [self emit:SpvOpIAdd type:u32t args:@[ @([self emit:SpvOpIMul type:u32t args:@[ @(bcur), @(c256) ]]), @(flid) ]];
+    uint32_t mine = [self emit:SpvOpAccessChain type:pW args:@[ @(sv), @(flid) ]];
+    // sh[lid] = j < n ? red[j] : identity
+    uint32_t inb = [self emit:SpvOpULessThan type:bT args:@[ @(j), @(nn) ]];
+    uint32_t tIn = [self label], tOut = [self label], tM = [self label];
+    [self emit:SpvOpSelectionMerge words:@[ @(tM), @0 ]];
+    [self emit:SpvOpBranchConditional words:@[ @(inb), @(tIn), @(tOut) ]];
+    [self place:tIn];
+    uint32_t pj = [self emit:SpvOpAccessChain type:pRv args:@[ @(redV), @(zero), @(j) ]];
+    [self emit:SpvOpStore words:@[ @(mine), @([self emit:SpvOpLoad type:t args:@[ @(pj) ]]) ]];
+    [self emit:SpvOpBranch words:@[ @(tM) ]];
+    [self place:tOut];
+    [self emit:SpvOpStore words:@[ @(mine), @(idv) ]];
+    [self emit:SpvOpBranch words:@[ @(tM) ]];
+    [self place:tM];
+    [self emit:SpvOpControlBarrier words:@[ @(scope), @(scope), @(semAll) ]];
+    for (uint32_t sw = 128; sw >= 1; sw /= 2)
+        {
+        uint32_t swc = [m u32:sw];
+        uint32_t c = [self emit:SpvOpULessThan type:bT args:@[ @(flid), @(swc) ]];
+        uint32_t tb = [self label], tm = [self label];
+        [self emit:SpvOpSelectionMerge words:@[ @(tm), @0 ]];
+        [self emit:SpvOpBranchConditional words:@[ @(c), @(tb), @(tm) ]];
+        [self place:tb];
+        uint32_t pa = [self emit:SpvOpAccessChain type:pW args:@[ @(sv), @(flid) ]];
+        uint32_t ta = [self emit:SpvOpLoad type:t args:@[ @(pa) ]];
+        uint32_t pbo = [self emit:SpvOpAccessChain type:pW args:@[ @(sv), @([self emit:SpvOpIAdd type:u32t args:@[ @(flid), @(swc) ]]) ]];
+        uint32_t tbo = [self emit:SpvOpLoad type:t args:@[ @(pbo) ]];
+        [self emit:SpvOpStore words:@[ @(pa), @([self spvCombine:op isF:isF sgn:sgn type:t boolT:bT a:ta b:tbo]) ]];
+        [self emit:SpvOpBranch words:@[ @(tm) ]];
+        [self place:tm];
+        [self emit:SpvOpControlBarrier words:@[ @(scope), @(scope), @(semW) ]];
+        }
+    // lid 0: red[b] = sh[0]
+    uint32_t w0 = [self emit:SpvOpIEqual type:bT args:@[ @(flid), @(zero) ]];
+    uint32_t wb = [self label], wm = [self label];
+    [self emit:SpvOpSelectionMerge words:@[ @(wm), @0 ]];
+    [self emit:SpvOpBranchConditional words:@[ @(w0), @(wb), @(wm) ]];
+    [self place:wb];
+    uint32_t s0 = [self emit:SpvOpAccessChain type:pW args:@[ @(sv), @(zero) ]];
+    uint32_t pdst = [self emit:SpvOpAccessChain type:pRv args:@[ @(redV), @(zero), @(bcur) ]];
+    [self emit:SpvOpStore words:@[ @(pdst), @([self emit:SpvOpLoad type:t args:@[ @(s0) ]]) ]];
+    [self emit:SpvOpBranch words:@[ @(wm) ]];
+    [self place:wm];
+    [self emit:SpvOpControlBarrier words:@[ @(scope), @(scope), @(semAll) ]];
+    [self emit:SpvOpBranch words:@[ @(c2) ]];
+    [self place:c2];
+    [self emit:SpvOpStore words:@[ @(bv), @([self emit:SpvOpIAdd type:u32t args:@[ @([self emit:SpvOpLoad type:u32t args:@[ @(bv) ]]), @(c1) ]]) ]];
+    [self emit:SpvOpBranch words:@[ @(h2) ]];
+    [self place:e2];
+    [self emit:SpvOpBranch words:@[ @(c1l) ]];
+    [self place:c1l];
+    [self emit:SpvOpStore words:@[ @(nv), @([self emit:SpvOpLoad type:u32t args:@[ @(mv) ]]) ]];
+    [self emit:SpvOpBranch words:@[ @(h1) ]];
+    [self place:e1];
+    }
+
 - (uint32_t)spvCombine:(NSString*)op isF:(BOOL)isF sgn:(BOOL)sgn
                   type:(uint32_t)t boolT:(uint32_t)boolT a:(uint32_t)a b:(uint32_t)b
     {
@@ -3414,6 +3518,20 @@ static BOOL spvArrTg(NSString* w)
     // workgroup of 256, each lane accumulating the partials it owns from the
     // identity the block object holds, then the same workgroup tree the
     // kernel's own device reduction runs, and the result in slot 0.
+    //
+    // The fixed order (#2118): an accuracy-goal block with a float + or *
+    // reduction. One item a thread (the runtime's plan, told by the header
+    // word `tree`), so each workgroup of 256 is one 256-item group of the
+    // range, and the fold takes the groups' partials 256 at a time, level by
+    // level, as the CPU does. As the Metal form and the port.
+    __block BOOL tree = NO;
+    if (devred && !self.fast)
+        [self.reductionFields enumerateIndexesUsingBlock:^(NSUInteger k, BOOL* stop) {
+          NSString* rop = self.redOps[@(k)];
+          if ((fl[k].type.kind == XTIRTypeKindF32 || fl[k].type.kind == XTIRTypeKindF64) &&
+              ([rop isEqualToString:@"+"] || [rop isEqualToString:@"*"]))
+              tree = YES;
+        }];
     if (devred)
         {
         uint32_t i64f = self.span32 ? [m typeInt:32] : [m typeInt:64];
@@ -3444,6 +3562,13 @@ static BOOL spvArrTg(NSString* w)
             // leaves the answer unchanged.
             uint32_t idSrc = [self emit:SpvOpAccessChain type:[m pointer:SpvStorageStorageBuffer to:t]
                                    args:@[ @(argsV), @([m u32:[self.memberOf[@(k)] unsignedIntValue]]) ]];
+            if (tree)
+                {
+                [self spvTreeFold:op isF:isF sgn:sgn type:t sh:sv red:redVars[fdi].unsignedIntValue
+                         identity:[self emit:SpvOpLoad type:t args:@[ @(idSrc) ]] lid:flid nparts:nparts];
+                fdi++;
+                return;
+                }
             uint32_t acc = [self localVar:t];
             [self emit:SpvOpStore words:@[ @(acc), @([self emit:SpvOpLoad type:t args:@[ @(idSrc) ]]) ]];
             uint32_t jv = [self localVar:u32t];
@@ -3514,7 +3639,7 @@ static BOOL spvArrTg(NSString* w)
 
     NSData* words = [m words];
     if (devred)
-        [meta appendString:@" devred devlast goff"];
+        [meta appendString:tree ? @" devred devlast goff tree" : @" devred devlast goff"];
     // spirv= before fast: ParDevice.isFast reads the line's last word.
     [meta appendFormat:@" spirv=%lu", (unsigned long)(words.length / 4)];
     if (self.fast)

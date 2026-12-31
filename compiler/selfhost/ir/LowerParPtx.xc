@@ -1850,6 +1850,18 @@
             if (_mReds.get((Hashable*)String.withI64((i64)k)) != (Object*)0)
                 anyRed = true;
         bool devred = _mRedOps != (Map*)0 && anyRed;
+        // The fixed order (#2118): under accuracy a float + or * reduction's
+        // partials are folded 256 at a time, level by level, by the last
+        // workgroup (the header word `tree`). As the reference.
+        bool tree = false;
+        if (devred && !_mFast)
+            for (u32 k = (u32)0; k < _mObj.fieldCount(); k = k + (u32)1) {
+                if (_mReds.get((Hashable*)String.withI64((i64)k)) == (Object*)0) continue;
+                String* trop = (String*)_mRedOps.get((Hashable*)String.withU32(k));
+                if ((IRType.is(_mObj.typeAt(k), tyF32) || IRType.is(_mObj.typeAt(k), tyF64)) && trop != (String*)0
+                    && (trop.equals(self.ptxS("+")) || trop.equals(self.ptxS("*"))))
+                    tree = true;
+            }
         for (u32 k = (u32)0; k < _mObj.fieldCount(); k = k + (u32)1)
             {
             if (_mReds.get((Hashable*)String.withI64((i64)k)) == (Object*)0) continue;
@@ -1891,6 +1903,40 @@
                 dtail.appendFormat("\tld.param.u64 %%x, [red_%u];\n\tcvta.to.global.u64 %%x, %%x;\n", k);
                 dtail.appendFormat("\tmad.lo.u64 %%x, %%cta64, %u, %%x;\n\tst.global.%s [%%x], %s;\nRN_%u:\n\tbar.sync 0;\n",
                                    gpuBytes(t), m.cString(), tmp.cString(), k);
+                bool isFT = IRType.is(t, tyF32) || IRType.is(t, tyF64);
+                if (tree && isFT && (rop.equals(self.ptxS("+")) || rop.equals(self.ptxS("*"))))
+                    {
+                    // The fixed order: each 256 partials (a missing one the
+                    // identity) by the tree into slot b, level after level.
+                    bool f64 = IRType.is(t, tyF64);
+                    u8* idv = rop.equals(self.ptxS("+")) ? (f64 ? "0d8000000000000000" : "0f80000000")
+                                                         : (f64 ? "0d3FF0000000000000" : "0f3F800000");
+                    ftail.appendFormat("\tld.param.u64 %%x, [red_%u];\n\tcvta.to.global.u64 %%x, %%x;\n\tmov.u32 %%tn, %%nc;\n", k);
+                    ftail.appendFormat("TL_%u:\n\tsetp.le.u32 %%pz, %%tn, 1;\n\t@%%pz bra TE_%u;\n", k, k);
+                    ftail.appendCString("\tadd.u32 %tm, %tn, 255;\n\tshr.u32 %tm, %tm, 8;\n\tmov.u32 %tb, 0;\n");
+                    ftail.appendFormat("TB_%u:\n\tsetp.ge.u32 %%pz, %%tb, %%tm;\n\t@%%pz bra TN_%u;\n", k, k);
+                    ftail.appendCString("\tshl.b32 %j, %tb, 8;\n\tadd.u32 %j, %j, %tx;\n");
+                    ftail.appendFormat("\tsetp.ge.u32 %%pz, %%j, %%tn;\n\t@%%pz bra TI_%u;\n", k);
+                    ftail.appendFormat("\tmul.wide.u32 %%fa, %%j, %u;\n\tadd.u64 %%fa, %%fa, %%x;\n\tld.global.cg.%s %s, [%%fa];\n",
+                                       gpuBytes(t), m.cString(), tmp.cString());
+                    ftail.appendFormat("\tbra.uni TS_%u;\nTI_%u:\n\tmov%s %s, %s;\nTS_%u:\n\tst.shared.%s [%%sha], %s;\n\tbar.sync 0;\n",
+                                       k, k, rt.cString(), tmp.cString(), idv, k, m.cString(), tmp.cString());
+                    for (u32 sw = (u32)128; sw >= (u32)1; sw = sw / (u32)2)
+                        {
+                        ftail.appendFormat("\tsetp.ge.u32 %%pz, %%tx, %u;\n\t@%%pz bra TR_%u_%u;\n", sw, k, sw);
+                        ftail.appendFormat("\tld.shared.%s %s, [%%sha];\n\tld.shared.%s %s, [%%sha+%u];\n", m.cString(), tmp.cString(),
+                                           m.cString(), tmp2.cString(), sw * (u32)8);
+                        ftail.append(step);
+                        ftail.appendFormat("\tst.shared.%s [%%sha], %s;\nTR_%u_%u:\n\tbar.sync 0;\n", m.cString(), tmp.cString(), k, sw);
+                        }
+                    ftail.appendFormat("\tsetp.ne.u32 %%pz, %%tx, 0;\n\t@%%pz bra TW_%u;\n\tld.shared.%s %s, [%%shb];\n", k, m.cString(),
+                                       tmp.cString());
+                    ftail.appendFormat("\tmul.wide.u32 %%fa, %%tb, %u;\n\tadd.u64 %%fa, %%fa, %%x;\n\tst.global.%s [%%fa], %s;\n",
+                                       gpuBytes(t), m.cString(), tmp.cString());
+                    ftail.appendFormat("TW_%u:\n\tbar.sync 0;\n\tadd.u32 %%tb, %%tb, 1;\n\tbra.uni TB_%u;\n", k, k);
+                    ftail.appendFormat("TN_%u:\n\tmov.u32 %%tn, %%tm;\n\tbra.uni TL_%u;\nTE_%u:\n\tbar.sync 0;\n", k, k, k);
+                    continue;
+                    }
                 // The last workgroup's fold of this field (the reference
                 // explains; bug 645).
                 ftail.appendFormat("\tld.param.u64 %%x, [red_%u];\n\tcvta.to.global.u64 %%x, %%x;\n", k);
@@ -1942,7 +1988,7 @@
             meta.append(self.mslDzList());
             params.appendCString(", .param .u64 xflag");
             }
-        if (devred) meta.appendCString(" devred devlast");
+        if (devred) meta.appendCString(tree ? " devred devlast tree" : " devred devlast");
         if (byval) meta.appendCString(" byval");
         if (_mFast) meta.appendCString(" fast");
         String* out = String.withString(meta);
@@ -1974,6 +2020,8 @@
             }
         if (devred)
             out.appendCString("\t.shared .align 8 .b8 sh[2056];\n\t.reg .b64 %sha, %shb, %cta64, %y2, %fa;\n\t.reg .b32 %k2, %nc, %nv, %j;\n\t.reg .f32 %fk2;\n\t.reg .f64 %dk2;\n\t.reg .pred %pl;\n");
+        if (devred && tree)
+            out.appendCString("\t.reg .b32 %tn, %tm, %tb;\n");
         out.appendCString("\t.reg .b64 %stp, %ga, %gs, %lo, %hi, %end, %per, %tid64, %x, %y;\n");
         out.appendCString("\t.reg .b32 %gid, %k, %nt, %ct, %tx;\n\t.reg .f32 %fk;\n\t.reg .f64 %dk;\n\t.reg .pred %pz;\n");
         out.append(ptxArrTgText((u32)0));

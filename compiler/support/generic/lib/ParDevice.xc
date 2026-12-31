@@ -443,6 +443,11 @@ class ParLayout : Object
     // Items a thread a device reduction asks for instead of plan's own choice
     // (0: plan's), from the runtime's measurement of two settings (issue #13).
     i64 wantPer;
+    // 1: the kernel's header says `tree`: an accuracy-goal float + or *
+    // reduction, combined in the fixed order (#2118). One item a thread, so
+    // each workgroup of 256 is one 256-item group of the range, and the fold
+    // takes the workgroups' partials 256 at a time, level by level.
+    i64 tree;
     // 1: the kernel takes the block object and its range as launch parameters
     // (header word `byval`, bug 645), so they are not copied to the device.
     i64 byval;
@@ -590,9 +595,12 @@ class ParLayout : Object
             most = maxThreads;
         if (n > most)
             per = (n + most - (i64)1) / most;
+        // The fixed order (#2118): one item a thread, whatever the size.
+        if (tree != (i64)0 && devred != (i64)0 && pairs == (i64)0)
+            per = (i64)1;
         // A device reduction run as one dispatch: no more items a thread
         // than asked, nor more workgroups than one dispatch takes.
-        if (wantPer > (i64)0 && devred != (i64)0)
+        else if (wantPer > (i64)0 && devred != (i64)0)
             {
             per = wantPer;
             if (maxThreads > (i64)0 && (n + per - (i64)1) / per > maxThreads)
@@ -622,6 +630,13 @@ class ParLayout : Object
         {
         if (nred == (u32)0)
             return;
+        // A fixed-order kernel's partials (#2118), the workgroups' in range
+        // order, as a host folds them (WebGPU): by the tree.
+        if (tree != (i64)0 && count > (i64)1)
+            {
+            foldTree(proto, parts, count);
+            return;
+            }
         ParChunk* c = proto.copyChunk();
         // The block's bytes (its object, for a generated block; its record,
         // for one the IR outliner made).
@@ -632,6 +647,53 @@ class ParLayout : Object
                 memcpy((pointer)(cb + redOff[i]), (pointer)(parts[i] + t * redStride[i]), (u64)redSize[i]);
             proto.merge(c);
             }
+        }
+
+    // The fixed order's fold of `count` partials (#2118), in place: while
+    // more than one is left, each 256 of them combined by the stride-halving
+    // tree (slot i with slot i + s, s = 128 down to 1) into slot b, level by
+    // level, as the CPU and the device folds do; then into the block. Two
+    // partials combine through the block's own merge(), on two scratch
+    // chunks. A slot past the count is the identity, which leaves a value as
+    // it is, so it is skipped.
+    void foldTree(ParChunk* proto, u8** parts, i64 count)
+        {
+        ParChunk* a = proto.copyChunk();
+        ParChunk* b = proto.copyChunk();
+        u8* ab = a.objBytes();
+        u8* bb = b.objBytes();
+        i64 n = count;
+        while (n > (i64)1)
+            {
+            i64 m = (n + (i64)255) / (i64)256;
+            for (i64 g = (i64)0; g < m; g = g + (i64)1)
+                {
+                i64 base = g * (i64)256;
+                for (i64 sw = (i64)128; sw >= (i64)1; sw = sw / (i64)2)
+                    for (i64 i = (i64)0; i < sw; i = i + (i64)1)
+                        {
+                        i64 x = base + i;
+                        i64 y = base + i + sw;
+                        if (y >= n)
+                            continue;
+                        for (u32 r = (u32)0; r < nred; r = r + (u32)1)
+                            {
+                            memcpy((pointer)(ab + redOff[r]), (pointer)(parts[r] + x * redStride[r]), (u64)redSize[r]);
+                            memcpy((pointer)(bb + redOff[r]), (pointer)(parts[r] + y * redStride[r]), (u64)redSize[r]);
+                            }
+                        a.merge(b);
+                        for (u32 r = (u32)0; r < nred; r = r + (u32)1)
+                            memcpy((pointer)(parts[r] + x * redStride[r]), (pointer)(ab + redOff[r]), (u64)redSize[r]);
+                        }
+                if (g != (i64)0)
+                    for (u32 r = (u32)0; r < nred; r = r + (u32)1)
+                        memcpy((pointer)(parts[r] + g * redStride[r]), (pointer)(parts[r] + base * redStride[r]), (u64)redSize[r]);
+                }
+            n = m;
+            }
+        for (u32 r = (u32)0; r < nred; r = r + (u32)1)
+            memcpy((pointer)(ab + redOff[r]), (pointer)(parts[r]), (u64)redSize[r]);
+        proto.merge(a);
         }
     }
 
@@ -6253,6 +6315,15 @@ class ParDevice
                 {
                 l.devlast = (i64)1;
                 at = at + (u32)7;
+                continue;
+                }
+            // tree: its reductions combine in the fixed order (#2118).
+            if (src[at] == (u8)' ' && src[at + (u32)1] == (u8)'t' && src[at + (u32)2] == (u8)'r' &&
+                src[at + (u32)3] == (u8)'e' && src[at + (u32)4] == (u8)'e' &&
+                (src[at + (u32)5] == (u8)' ' || src[at + (u32)5] == (u8)'\n' || src[at + (u32)5] == (u8)0))
+                {
+                l.tree = (i64)1;
+                at = at + (u32)5;
                 continue;
                 }
             // goff: its partial slots start at the span's fourth word (issue #12).

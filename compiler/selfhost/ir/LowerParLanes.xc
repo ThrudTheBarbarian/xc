@@ -339,6 +339,23 @@
                 mDtail.appendFormat("    if (lid == 0) red_%u[gid] = sh_%u[0];\n", k, k);
                 }
             }
+        // The fixed order (#2118): an accuracy-goal block with a float + or *
+        // reduction the device combines. One item a thread (the runtime's
+        // plan, told by the header word `tree`), so each threadgroup of 256 is
+        // one 256-item group of the range; par_fold then takes the groups'
+        // partials 256 at a time, level by level. As the reference.
+        bool mTree = false;
+        if (mDevred && !_mFast)
+            for (u32 k = (u32)0; k < _mObj.fieldCount(); k = k + (u32)1)
+                {
+                if (_mReds.get((Hashable*)String.withI64((i64)k)) == (Object*)0) continue;
+                String* rop = (String*)_mRedOps.get((Hashable*)String.withU32(k));
+                if ((IRType.is(_mObj.typeAt(k), tyF32) || IRType.is(_mObj.typeAt(k), tyF64)) && rop != (String*)0
+                    && (rop.equals(self.ptxS("+")) || rop.equals(self.ptxS("*"))))
+                    mTree = true;
+                }
+        if (mTree)
+            laneBody = (String*)0;
         // The array reductions (mslArrCheck), each bound after the reductions'
         // partials as `arr_<k>`, which the GPU updates in place: `arr=<off>:
         // <bytes>:<1 a threadgroup copy | 0 atomics on the array>`. A
@@ -391,7 +408,7 @@
             m.append(mArrMerge);
             mArrMerge = m;
             }
-        if (mDevred) meta.appendCString(" devred devlast");
+        if (mDevred) meta.appendCString(mTree ? " devred devlast tree" : " devred devlast");
         // A speed-goal block's runtime compiles it with fast maths (MTLMathModeFast).
         if (_mFast) meta.appendCString(" fast");
         String* out = String.withString(meta);
@@ -497,6 +514,30 @@
                     }
                 if (accop == (String*)0)
                     continue;
+                // The fixed order: level by level, each 256 partials (the
+                // missing ones the starting value) by the tree into slot b,
+                // until one is left in slot 0. As the reference.
+                if (mTree)
+                    {
+                    out.appendCString("    {\n");
+                    out.appendFormat("    %s idv_%u = *(constant %s*)(args + %u);\n", et.cString(), k, et.cString(), _mObj.offsetAt(k));
+                    out.appendCString("    for (long n = nparts; n > 1; n = (n + 255) / 256) {\n"
+                                      "        long m = (n + 255) / 256;\n"
+                                      "        for (long b = 0; b < m; b++) {\n"
+                                      "            long j = b * 256 + (long)lid;\n");
+                    out.appendFormat("            sh_%u[lid] = j < n ? red_%u[j] : idv_%u;\n", k, k, k);
+                    out.appendCString("            threadgroup_barrier(mem_flags::mem_threadgroup | mem_flags::mem_device);\n"
+                                      "            for (uint s = 128; s > 0; s >>= 1) {\n");
+                    out.appendFormat("                if (lid < s) sh_%u[lid] = %s;\n", k, cmb.cString());
+                    out.appendCString("                threadgroup_barrier(mem_flags::mem_threadgroup);\n"
+                                      "            }\n");
+                    out.appendFormat("            if (lid == 0) red_%u[b] = sh_%u[0];\n", k, k);
+                    out.appendCString("            threadgroup_barrier(mem_flags::mem_threadgroup | mem_flags::mem_device);\n"
+                                      "        }\n"
+                                      "    }\n"
+                                      "    }\n");
+                    continue;
+                    }
                 out.appendFormat("    %s acc_%u = *(constant %s*)(args + %u);\n",
                                  et.cString(), k, et.cString(), _mObj.offsetAt(k));
                 out.appendFormat("    for (long j = (long)lid; j < nparts; j += 256) acc_%u = %s;\n",

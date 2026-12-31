@@ -1725,6 +1725,19 @@ static NSString* ptxNarrowFix(XTIRType* t, NSString* r)
     NSMutableString* dtail = [NSMutableString string];
     NSMutableString* ftail = [NSMutableString string];
     __block BOOL devred = self.redOps != nil && self.reductionFields.count > 0;
+    // The fixed order (#2118): under accuracy, a float + or * reduction's
+    // partials are folded 256 at a time, level by level, by the last
+    // workgroup, as the CPU and the other GPUs do; one item a thread (the
+    // header word `tree`). Other reductions keep their fold: their result is
+    // exact in any order. As the port.
+    __block BOOL tree = NO;
+    if (devred && !self.fast)
+        [self.reductionFields enumerateIndexesUsingBlock:^(NSUInteger k, BOOL* stop) {
+          NSString* rop = self.redOps[@(k)];
+          if ((fl[k].type.kind == XTIRTypeKindF32 || fl[k].type.kind == XTIRTypeKindF64) &&
+              ([rop isEqualToString:@"+"] || [rop isEqualToString:@"*"]))
+              tree = YES;
+        }];
     [self.reductionFields enumerateIndexesUsingBlock:^(NSUInteger k, BOOL* stop) {
         XTIRType* t = fl[k].type;
         NSString* m = ptxMem(t);
@@ -1761,6 +1774,40 @@ static NSString* ptxNarrowFix(XTIRType* t, NSString* r)
                                 @"\tld.param.u64 %%x, [red_%lu];\n\tcvta.to.global.u64 %%x, %%x;\n"
                                 @"\tmad.lo.u64 %%x, %%cta64, %u, %%x;\n\tst.global.%@ [%%x], %@;\nRN_%lu:\n\tbar.sync 0;\n",
                                 (unsigned long)k, m, tmp, (unsigned long)k, t.byteWidth, m, tmp, (unsigned long)k];
+            BOOL treeField = tree && (t.kind == XTIRTypeKindF32 || t.kind == XTIRTypeKindF64) &&
+                             ([rop isEqualToString:@"+"] || [rop isEqualToString:@"*"]);
+            if (treeField)
+                {
+                // The fixed order: while n > 1, each 256 partials (a missing
+                // one the identity, -0.0 for + and 1.0 for *) by the tree into
+                // slot b, level after level; slot 0 then holds the result.
+                // bar.sync orders the block's global writes as well.
+                BOOL f64 = t.kind == XTIRTypeKindF64;
+                NSString* idv = [rop isEqualToString:@"+"] ? (f64 ? @"0d8000000000000000" : @"0f80000000")
+                                                           : (f64 ? @"0d3FF0000000000000" : @"0f3F800000");
+                unsigned long kk = (unsigned long)k;
+                [ftail appendFormat:@"\tld.param.u64 %%x, [red_%lu];\n\tcvta.to.global.u64 %%x, %%x;\n\tmov.u32 %%tn, %%nc;\n"
+                                    @"TL_%lu:\n\tsetp.le.u32 %%pz, %%tn, 1;\n\t@%%pz bra TE_%lu;\n"
+                                    @"\tadd.u32 %%tm, %%tn, 255;\n\tshr.u32 %%tm, %%tm, 8;\n\tmov.u32 %%tb, 0;\n"
+                                    @"TB_%lu:\n\tsetp.ge.u32 %%pz, %%tb, %%tm;\n\t@%%pz bra TN_%lu;\n"
+                                    @"\tshl.b32 %%j, %%tb, 8;\n\tadd.u32 %%j, %%j, %%tx;\n"
+                                    @"\tsetp.ge.u32 %%pz, %%j, %%tn;\n\t@%%pz bra TI_%lu;\n"
+                                    @"\tmul.wide.u32 %%fa, %%j, %u;\n\tadd.u64 %%fa, %%fa, %%x;\n\tld.global.cg.%@ %@, [%%fa];\n"
+                                    @"\tbra.uni TS_%lu;\nTI_%lu:\n\tmov%@ %@, %@;\nTS_%lu:\n\tst.shared.%@ [%%sha], %@;\n\tbar.sync 0;\n",
+                                    kk, kk, kk, kk, kk, kk, t.byteWidth, m, tmp, kk, kk, rt, tmp, idv, kk, m, tmp];
+                for (unsigned sw = 128; sw >= 1; sw /= 2)
+                    [ftail appendFormat:@"\tsetp.ge.u32 %%pz, %%tx, %u;\n\t@%%pz bra TR_%lu_%u;\n"
+                                        @"\tld.shared.%@ %@, [%%sha];\n\tld.shared.%@ %@, [%%sha+%u];\n%@"
+                                        @"\tst.shared.%@ [%%sha], %@;\nTR_%lu_%u:\n\tbar.sync 0;\n",
+                                        sw, kk, sw, m, tmp, m, tmp2, sw * 8, step, m, tmp, kk, sw];
+                [ftail appendFormat:@"\tsetp.ne.u32 %%pz, %%tx, 0;\n\t@%%pz bra TW_%lu;\n\tld.shared.%@ %@, [%%shb];\n"
+                                    @"\tmul.wide.u32 %%fa, %%tb, %u;\n\tadd.u64 %%fa, %%fa, %%x;\n\tst.global.%@ [%%fa], %@;\n"
+                                    @"TW_%lu:\n\tbar.sync 0;\n\tadd.u32 %%tb, %%tb, 1;\n\tbra.uni TB_%lu;\n"
+                                    @"TN_%lu:\n\tmov.u32 %%tn, %%tm;\n\tbra.uni TL_%lu;\nTE_%lu:\n\tbar.sync 0;\n",
+                                    kk, m, tmp, t.byteWidth, m, tmp, kk, kk, kk, kk, kk];
+                }
+            else
+                {
             // The last workgroup's fold of this field (bug 645): thread tx
             // combines partials tx, tx+256, … in that order, then the
             // threads holding one combine in the same fixed tree as above,
@@ -1786,6 +1833,7 @@ static NSString* ptxNarrowFix(XTIRType* t, NSString* r)
             [ftail appendFormat:@"\tsetp.ne.u32 %%pz, %%tx, 0;\n\t@%%pz bra FN_%lu;\n\tld.shared.%@ %@, [%%shb];\n"
                                 @"\tst.global.%@ [%%x], %@;\nFN_%lu:\n\tbar.sync 0;\n",
                                 (unsigned long)k, m, tmp, m, tmp, (unsigned long)k];
+                }
             }
         [tail appendFormat:@"\tld.local.%@ %@, [%%stp+%u];\n\tld.param.u64 %%x, [red_%lu];\n\tcvta.to.global.u64 %%x, %%x;\n"
                            @"\tmad.lo.u64 %%x, %%tid64, %u, %%x;\n\tst.global.%@ [%%x], %@;\n",
@@ -1818,7 +1866,7 @@ static NSString* ptxNarrowFix(XTIRType* t, NSString* r)
         }
     NSMutableString* out = [NSMutableString string];
     if (devred)
-        [meta appendString:@" devred devlast"];
+        [meta appendString:tree ? @" devred devlast tree" : @" devred devlast"];
     if (byval)
         [meta appendString:@" byval"];
     if (self.fast)
@@ -1850,6 +1898,8 @@ static NSString* ptxNarrowFix(XTIRType* t, NSString* r)
     if (devred)
         [out appendString:@"\t.shared .align 8 .b8 sh[2056];\n\t.reg .b64 %sha, %shb, %cta64, %y2, %fa;\n"
                           @"\t.reg .b32 %k2, %nc, %nv, %j;\n\t.reg .f32 %fk2;\n\t.reg .f64 %dk2;\n\t.reg .pred %pl;\n"];
+    if (devred && tree)
+        [out appendString:@"\t.reg .b32 %tn, %tm, %tb;\n"];
     [out appendString:@"\t.reg .b64 %stp, %ga, %gs, %lo, %hi, %end, %per, %tid64, %x, %y;\n"
                       @"\t.reg .b32 %gid, %k, %nt, %ct, %tx;\n\t.reg .f32 %fk;\n\t.reg .f64 %dk;\n\t.reg .pred %pz;\n"];
     [out appendString:[self ptxArrTgText:0]];

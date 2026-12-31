@@ -2108,8 +2108,20 @@ static NSString* wgArrFnW(NSString* w)
     if (self.why)
         return nil;
 
+    // The fixed order (#2118): an accuracy-goal float + or * reduction's
+    // partials, one workgroup of 256 items each (the runtime's plan runs one
+    // item a thread), folded by the host by the tree (ParLayout.foldTree).
+    // As the port.
+    __block BOOL tree = NO;
+    if (devred && !self.fast)
+        [self.reductionFields enumerateIndexesUsingBlock:^(NSUInteger k, BOOL* stop) {
+          NSString* rop = self.redOps[@(k)];
+          if ((fl[k].type.kind == XTIRTypeKindF32 || fl[k].type.kind == XTIRTypeKindF64) &&
+              ([rop isEqualToString:@"+"] || [rop isEqualToString:@"*"]))
+              tree = YES;
+        }];
     if (devred)
-        [meta appendString:@" devred"];
+        [meta appendString:tree ? @" devred tree" : @" devred"];
     if (self.fast)
         [meta appendString:@" wgsl fast"];
     else

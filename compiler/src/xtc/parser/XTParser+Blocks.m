@@ -2223,6 +2223,14 @@ static BOOL XTParMayBeMatMul(XTBlockNode* body)
     XTASTNode* (^startOf)(NSArray<NSString*>*, XTASTNode*) = ^XTASTNode*(NSArray<NSString*>* r, XTASTNode* cur) {
       NSString* op = r[0];
       XTType* t = redTypes[r[1]];
+      // Under accuracy a float sum starts from -0.0, the identity that keeps
+      // every value as it is (+0.0 turns a -0.0 into +0.0): what the fixed
+      // order (#2118) pads with, on the CPU and on a GPU alike.
+      XTType* sf32 = [self.typeTable typeForName:@"f32"];
+      if ([op isEqualToString:@"+"] && !frame[@"fast"] && (t == sf32 || t == [self.typeTable typeForName:@"f64"]))
+          return [[XTMethodCallExprNode alloc] initWithReceiver:ident(@"Par")
+                                                     methodName:t == sf32 ? @"negZeroF32" : @"negZeroF64"
+                                                      arguments:@[] location:loc];
       if ([op isEqualToString:@"+"] || [op isEqualToString:@"^"])
           return cast(t, [[XTLiteralIntNode alloc] initWithValue:0 location:loc]);
       if ([op isEqualToString:@"*"])

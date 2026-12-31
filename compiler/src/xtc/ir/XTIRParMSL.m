@@ -2670,6 +2670,21 @@ static NSString* mslHexFloat(uint32_t u)
     }];
     if (bad)
         return nil;
+    // The fixed order (#2118): an accuracy-goal block with a float + or *
+    // reduction the device combines. One item a thread (the runtime's plan,
+    // told by the header word `tree`), so each threadgroup of 256 is one
+    // 256-item group of the range, combined by the tree above; par_fold then
+    // takes the groups' partials 256 at a time, level by level. As the port.
+    __block BOOL tree = NO;
+    if (devred && !self.fast)
+        [self.reductionFields enumerateIndexesUsingBlock:^(NSUInteger k, BOOL* stop) {
+          NSString* rop = self.redOps[@(k)];
+          if ((fl[k].type.kind == XTIRTypeKindF32 || fl[k].type.kind == XTIRTypeKindF64) &&
+              ([rop isEqualToString:@"+"] || [rop isEqualToString:@"*"]))
+              tree = YES;
+        }];
+    if (tree)
+        laneBody = nil;
 
     // The array reductions (arrayCheck), each bound after the reductions'
     // partials as `arr_<k>`, which the GPU updates in place: `arr=<off>:
@@ -2725,7 +2740,7 @@ static NSString* mslHexFloat(uint32_t u)
     if (devred)
         // devlast: the module carries a fold kernel the host dispatches after
         // this one, so one partial comes back instead of nparts (bug 645).
-        [meta appendString:@" devred devlast"];
+        [meta appendString:tree ? @" devred devlast tree" : @" devred devlast"];
     // A speed-goal block's runtime compiles it with fast maths (MTLMathModeFast).
     if (self.fast)
         [meta appendString:@" fast"];
@@ -2834,6 +2849,34 @@ static NSString* mslHexFloat(uint32_t u)
                 }
             if (!accop)
                 return;
+            // The fixed order: level by level, each 256 partials (the missing
+            // ones the starting value, the identity) by the tree into slot b,
+            // until one is left in slot 0. Slot b is written after the block
+            // that holds it was read, and read only at the next level.
+            if (tree)
+                {
+                [out appendFormat:@"    {\n"
+                                  @"    %@ idv_%lu = *(constant %@*)(args + %u);\n"
+                                  @"    for (long n = nparts; n > 1; n = (n + 255) / 256) {\n"
+                                  @"        long m = (n + 255) / 256;\n"
+                                  @"        for (long b = 0; b < m; b++) {\n"
+                                  @"            long j = b * 256 + (long)lid;\n"
+                                  @"            sh_%lu[lid] = j < n ? red_%lu[j] : idv_%lu;\n"
+                                  @"            threadgroup_barrier(mem_flags::mem_threadgroup | mem_flags::mem_device);\n"
+                                  @"            for (uint s = 128; s > 0; s >>= 1) {\n"
+                                  @"                if (lid < s) sh_%lu[lid] = %@;\n"
+                                  @"                threadgroup_barrier(mem_flags::mem_threadgroup);\n"
+                                  @"            }\n"
+                                  @"            if (lid == 0) red_%lu[b] = sh_%lu[0];\n"
+                                  @"            threadgroup_barrier(mem_flags::mem_threadgroup | mem_flags::mem_device);\n"
+                                  @"        }\n"
+                                  @"    }\n"
+                                  @"    }\n",
+                                  et, (unsigned long)k, et, fl[k].byteOffset,
+                                  (unsigned long)k, (unsigned long)k, (unsigned long)k,
+                                  (unsigned long)k, cmb, (unsigned long)k, (unsigned long)k];
+                return;
+                }
             [out appendFormat:@"    %@ acc_%lu = *(constant %@*)(args + %u);\n"
                               @"    for (long j = (long)lid; j < nparts; j += 256) acc_%lu = %@;\n"
                               @"    sh_%lu[lid] = acc_%lu;\n"

@@ -717,8 +717,12 @@ number of items alone:
 
 The CPU's threads use this order whatever their number (`XC_PAR_THREADS`)
 and however the range is split among them, so a block gives the same bits
-on 1 thread or 16. A run on a GPU, or across devices as tiles, still
-combines in its own order. Under `:goal(speed)` the order is not fixed.
+on 1 thread or 16. A GPU uses it too, with Metal, Vulkan, CUDA and WebGPU
+alike: each workgroup of 256 is one group of items (a GPU thread takes one
+item), and the groups' values are combined by the same tree, level by
+level, so a block gives the CPU's bits on a GPU as well. A run split across
+devices as tiles still combines its tiles in its own order. Under
+`:goal(speed)` the order is not fixed.
 
 Even under accuracy, a NaN's payload bits are not kept from one device to
 another. A NaN stays a NaN and every other value is exact, but an operation

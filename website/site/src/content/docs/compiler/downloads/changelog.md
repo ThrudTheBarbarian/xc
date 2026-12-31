@@ -73,8 +73,9 @@ Everything since 1.1.
   gave different bits on 1 thread and on 16. The order is described on the
   `par` page. It costs no time on the CPU: a sum and a product over 10
   million doubles take about as long as before on 16 threads, and less on
-  one, where the tree's independent adds overlap. GPU runs, and runs split
-  into tiles across devices, still combine in their own order.
+  one, where the tree's independent adds overlap. A GPU uses the same order
+  (Metal, Vulkan, CUDA and WebGPU), so such a block gives the same bits on
+  a GPU as on the CPU; a run split into tiles across devices does not yet.
 - **A tensor temporary read only by a later statement is computed in that
   statement's loop and never made**, when optimising. In
   `s = 1.0 / (1.0 + Math.exp(-x)); dx += dy * s * (1.0 + x * (1.0 - s));`,
