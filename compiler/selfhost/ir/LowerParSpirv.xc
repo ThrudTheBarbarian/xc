@@ -2987,18 +2987,9 @@
             for (u32 i = (u32)0; i < shVars.count(); i = i + (u32)1) fep.add(shVars.get(i));
             spvOp(m.head, (u32)SPV_ENTRYPOINT, fep);
             }
-        // An accuracy block keeps subnormals on every Vulkan device (#2107):
-        // without DenormPreserve the NVIDIA driver flushes them to zero.
-        m.denorm = !_mFast;
         spvOp(m.head, (u32)SPV_EXECUTIONMODE, spvW((u32)5, mainId, (u32)17, (u32)256, (u32)1, (u32)1, (u32)0));
         if (devred)
             spvOp(m.head, (u32)SPV_EXECUTIONMODE, spvW((u32)5, foldId, (u32)17, (u32)256, (u32)1, (u32)1, (u32)0));
-        if (!_mFast)
-            {
-            spvOp(m.head, (u32)SPV_EXECUTIONMODE, spvW((u32)3, mainId, (u32)SPV_EXEC_DENORMPRESERVE, (u32)32, (u32)0, (u32)0, (u32)0));
-            if (devred)
-                spvOp(m.head, (u32)SPV_EXECUTIONMODE, spvW((u32)3, foldId, (u32)SPV_EXEC_DENORMPRESERVE, (u32)32, (u32)0, (u32)0, (u32)0));
-            }
         for (u32 i = (u32)0; i < header.count(); i = i + (u32)1) m.funcs.add(header.get(i));
         spvFinish(fn, m.funcs);
 
@@ -3127,6 +3118,21 @@
             spvFinish(ffn, m.funcs);
             }
 
+        // An accuracy block keeps subnormals on every Vulkan device (#2107,
+        // #2118 part 4): DenormPreserve for a kernel computing in float or
+        // double, not one computing in a pack. As the reference.
+        if (!_mFast && !_mSubn && (m.usesFloat32 || m.usesFloat64))
+            {
+            m.denorm = true;
+            for (u32 e = (u32)0; e < (foldId != (u32)0 ? (u32)2 : (u32)1); e = e + (u32)1)
+                {
+                u32 ep = e == (u32)0 ? mainId : foldId;
+                if (m.usesFloat32)
+                    spvOp(m.head, (u32)SPV_EXECUTIONMODE, spvW((u32)3, ep, (u32)SPV_EXEC_DENORMPRESERVE, (u32)32, (u32)0, (u32)0, (u32)0));
+                if (m.usesFloat64)
+                    spvOp(m.head, (u32)SPV_EXECUTIONMODE, spvW((u32)3, ep, (u32)SPV_EXEC_DENORMPRESERVE, (u32)64, (u32)0, (u32)0, (u32)0));
+                }
+            }
         Array* words = m.bytes();
         if (devred) meta.appendCString(tree ? " devred devlast goff tree" : " devred devlast goff");
         meta.appendCString(" spirv=");

@@ -761,12 +761,44 @@
         if (e == (String*)0) return (String*)0;
         String* s = self.mslName(r); s.appendCString(" = "); s.append(e); s.appendCString(";"); return s;
         }
+    // Whether t is F32 or a vector of F32 lanes. As the reference.
+    static bool mslIsF32(String* t)
+        {
+        return t != (String*)0 && (IRType.is(t, tyF32) || (IRType.isVec(t) && t.hasPrefix(String.withCString("Vec(F32"))));
+        }
+    // Whether the instruction computes on F32 values in a way an Apple GPU
+    // flushes below the normal range (#2118 part 4). As the reference.
+    final bool mslFlushes(IRInsn* ip)
+        {
+        u16 oc = ip.opc();
+        if (!(oc == opFAdd || oc == opFSub || oc == opFMul || oc == opFDiv || oc == opFNeg || oc == opFCmp || oc == opFSqrt
+              || oc == opCall || oc == opVAdd || oc == opVSub || oc == opVMul || oc == opVDiv || oc == opVFCmp || oc == opVSqrt
+              || oc == opVReduceAdd || oc == opVMax || oc == opVMin || oc == opVReduceMax || oc == opVReduceMin))
+            return false;
+        if (ip.res() != (IRValue*)0 && Lower.mslIsF32(ip.res().ty()))
+            return true;
+        for (u32 k = (u32)0; k < ip.ops().count(); k = k + (u32)1)
+            {
+            IROperand* o = (IROperand*)ip.ops().get(k);
+            if ((o.kind() == (u8)OPK_USE || o.kind() == (u8)OPK_IMMF) && Lower.mslIsF32(self.mslTypeOf(o)))
+                return true;
+            }
+        return false;
+        }
     final String* mslStatement(IRInsn* ip)
         {
         u16 oc = ip.opc();
         IRValue* r = ip.res();
         String* rt = r != (IRValue*)0 ? r.ty() : (String*)0;
         IROperand* o0 = ip.ops().count() > (u32)0 ? (IROperand*)ip.ops().get((u32)0) : (IROperand*)0;
+        // An Apple GPU flushes float subnormals to zero even in the safe maths
+        // mode: an accuracy block computing in float stays on the CPU (#2118
+        // part 4). As the reference.
+        if (!_mFast && !_mHelper && !_mSubn && self.mslFlushes(ip))
+            {
+            self.parBecause(String.withCString("it computes in float, and an Apple GPU flushes float values below the normal range to zero, and the block's goal is accuracy"));
+            return (String*)0;
+            }
         // An array reduction's update (mslArrCheck): its load and operation
         // print as nothing, its store as one atomic.
         if (!_mHelper && _mArrSkip != (Map*)0)
