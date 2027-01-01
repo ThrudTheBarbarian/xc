@@ -25,6 +25,7 @@
 #import "SecureRandom.xc"
 #import "ChaCha20.xc"
 #import "Poly1305.xc"
+#import "EcVrf.xc"
 #import "ChaChaPoly.xc"
 #import "AesGcm.xc"
 #import "X25519.xc"
@@ -393,6 +394,66 @@ void p256(u32 n)
     delete cls;
     }
 
+// ECVRF proving with Elligator 2 under a fixed valid seed, the fixed
+// class, against random seeds: the hash-to-curve salt is the public key
+// (which follows from the seed), and the nonce, the point multiplications
+// and the proof scalar all follow from the secret.
+void ecvrfEll2(u32 n)
+    {
+    i64* t = new i64[n];
+    u8* cls = new u8[n];
+    classes(cls, n);
+    u8 fixed[32];
+    u8 seed[32];
+    SecureRandom.fill(&fixed[0], 32);
+    Data* alpha = Data.withLength(16);
+    SecureRandom.fill(alpha.bytes(), 16);
+    for (u32 i = 0; i < n; i++)
+        {
+        drawFrom(&seed[0], 32, cls[i], &fixed[0]);
+        i64 a = MonotonicClock.monotonicNanos();
+        EcVrfPrivateKey* k = EcVrfPrivateKey.withSecret(Data.withBytes(&seed[0], 32));
+        EcVrfResult* r = k.proveEll2(alpha);
+        t[i] = MonotonicClock.monotonicNanos() - a;
+        }
+    report("ECVRF ELL2 prove (seed)", welch(t, cls, n));
+    delete t;
+    delete cls;
+    }
+
+// ECVRF proving with try-and-increment: its hash-to-curve loop repeats a
+// data-dependent number of times, but only on public data (the public key
+// and alpha), so the public key and alpha are held fixed here and only the
+// secret scalar and nonce prefix vary, as for ELL2: the fixed class is one
+// fixed scalar and prefix (clamped as a key's are), the other random ones.
+void ecvrfTai(u32 n)
+    {
+    i64* t = new i64[n];
+    u8* cls = new u8[n];
+    classes(cls, n);
+    u8 sec[64];
+    u8 fixed[64];
+    SecureRandom.fill(&fixed[0], 64);
+    fixed[0] = fixed[0] & 248;
+    fixed[31] = (fixed[31] & 127) | 64;
+    // A valid public key (the RFC 9381 B.3 Example 16 key) and alpha.
+    u8 pk[32] = { 0xd7, 0x5a, 0x98, 0x01, 0x82, 0xb1, 0x0a, 0xb7, 0xd5, 0x4b, 0xfe, 0xd3, 0xc9, 0x64, 0x07, 0x3a, 0x0e, 0xe1, 0x72, 0xf3, 0xda, 0xa6, 0x23, 0x25, 0xaf, 0x02, 0x1a, 0x68, 0xf7, 0x07, 0x51, 0x1a };
+    Data* alpha = Data.withLength(16);
+    SecureRandom.fill(alpha.bytes(), 16);
+    for (u32 i = 0; i < n; i++)
+        {
+        drawFrom(&sec[0], 64, cls[i], &fixed[0]);
+        sec[0] = sec[0] & 248;
+        sec[31] = (sec[31] & 127) | 64;
+        i64 a = MonotonicClock.monotonicNanos();
+        EcVrfResult* r = EcVrf._prove((u8)3, &sec[0], &sec[32], &pk[0], alpha);
+        t[i] = MonotonicClock.monotonicNanos() - a;
+        }
+    report("ECVRF TAI prove (secret)", welch(t, cls, n));
+    delete t;
+    delete cls;
+    }
+
 // ECDSA signing of one digest under a fixed valid key, the fixed class,
 // against random keys: the RFC 6979 nonce, kG, 1/k and s all follow from
 // the key. A random key of n or more, about one in 2^32, is refused at once.
@@ -523,6 +584,8 @@ i32 main(i32 argc, u8** argv)
     aesGcm(n, false);
     x25519(n / 10);
     p256(n / 10);
+    ecvrfEll2(n / 10);
+    ecvrfTai(n / 10);
     ecdsa(n / 10);
     mlkemEncaps(n / 10);
     mlkemDecaps(n / 10);

@@ -11,6 +11,7 @@
 #import "Sha256.xc"
 #import "Sha512.xc"
 #import "Ed25519.xc"
+#import "EcVrf.xc"
 #import "SecureRandom.xc"
 #import "ChaCha20.xc"
 #import "Poly1305.xc"

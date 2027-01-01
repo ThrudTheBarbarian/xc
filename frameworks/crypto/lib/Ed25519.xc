@@ -495,4 +495,101 @@ class Ed25519
             diff = diff | (u32)(t[i] ^ sig[i]);
         return diff == (u32)0;
         }
+
+    // ── point and scalar helpers for ECVRF (EcVrf.xc) ─────────────────────
+    // A point is four field elements (X, Y, Z, T) in an i64[64], as above.
+
+    // Decode a 32-byte point encoding strictly, as RFC 8032 §5.1.3: the
+    // encoding must be the canonical one (y below p, x = 0 with the sign
+    // bit set rejected) and lie on the curve. True and the point when it
+    // does. Public data only: this branches on the encoding.
+    static bool decodePoint(i64* p, u8* enc)
+        {
+        if (!Ed25519._unpackNeg(p, enc))
+            return false;
+        // _unpackNeg gives -A; negate X and T to get A.
+        i64 zero[16];
+        Ed25519._zero(&zero[0]);
+        Ed25519._sub(p, &zero[0], p);
+        Ed25519._sub(p + (u32)48, &zero[0], p + (u32)48);
+        u8 canon[32];
+        Ed25519._ppack(&canon[0], p);
+        for (u32 i = (u32)0; i < (u32)32; i = i + (u32)1)
+            if (canon[i] != enc[i])
+                return false;
+        return true;
+        }
+
+    // The canonical 32-byte encoding of a point.
+    static void encodePoint(u8* out, secret: i64* p) : constantTime
+        {
+        Ed25519._ppack(out, p);
+        }
+
+    // p += q.
+    static void pointAdd(secret: i64* p, secret: i64* q) : constantTime
+        {
+        Ed25519._padd(p, q);
+        }
+
+    // p = -p (negate X and T).
+    static void pointNegate(secret: i64* p) : constantTime
+        {
+        secret: i64 zero[16];
+        Ed25519._zero(&zero[0]);
+        Ed25519._sub(p, &zero[0], p);
+        Ed25519._sub(p + (u32)48, &zero[0], p + (u32)48);
+        Memory.wipe((pointer)&zero[0], (u64)128);
+        }
+
+    // out = s * point, leaving point as it was. s is a 32-byte scalar.
+    static void pointMul(secret: i64* out, secret: i64* point, secret: u8* s) : constantTime
+        {
+        secret: i64 q[64];
+        for (u32 i = (u32)0; i < (u32)64; i = i + (u32)1)
+            q[i] = point[i];
+        Ed25519._smul(out, &q[0], s);
+        Memory.wipe((pointer)&q[0], (u64)512);
+        }
+
+    // out = s * B, the base point multiplied by a 32-byte scalar.
+    static void scalarBase(secret: i64* out, secret: u8* s) : constantTime
+        {
+        Ed25519._sbase(out, s);
+        }
+
+    // The point (v, w) in extended coordinates: X = v, Y = w, Z = 1,
+    // T = v * w.
+    static void pointFromAffine(secret: i64* p, secret: i64* v, secret: i64* w) : constantTime
+        {
+        Ed25519._set(p, v);
+        Ed25519._set(p + (u32)16, w);
+        Ed25519._one(p + (u32)32);
+        Ed25519._mul(p + (u32)48, v, w);
+        }
+
+    // Whether the point has small order: 8p is the identity.
+    static bool pointSmallOrder(i64* p)
+        {
+        return Ed25519._smallOrder(p);
+        }
+
+    // Reduce a 64-byte little-endian integer mod L, in place: the first 32
+    // bytes of r become the scalar, the rest zero.
+    static void scalarReduce(secret: u8* r) : constantTime
+        {
+        Ed25519._reduce(r);
+        }
+
+    // Reduce the 64-limb little-endian integer x mod L into out (32 bytes).
+    static void scalarModL(secret: u8* out, secret: i64* x) : constantTime
+        {
+        Ed25519._modL(out, x);
+        }
+
+    // Whether the 32-byte little-endian scalar is below L.
+    static bool scalarBelowL(u8* s)
+        {
+        return Ed25519._belowL(s);
+        }
     }

@@ -25,3 +25,6 @@ SHAKE128 and SHAKE256).
 
 To refresh the Wycheproof files, fetch the same paths at a newer commit and
 update the commit above.
+
+The ECVRF inline vectors come from RFC 9381 Appendix B.3 and B.4 (both
+Ed25519 suites).
