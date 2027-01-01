@@ -23,3 +23,11 @@
 #define X86MN_PUNPCKHBW 302
 #define X86MN_PUNPCKLWD 303
 #define X86MN_PUNPCKHWD 304
+// The Crypto framework's kernels (#1794): SSSE3's byte shuffle, AES-NI's
+// rounds, the carry-less multiply and the whole-register byte shifts.
+#define X86MN_PSHUFB 305
+#define X86MN_AESENC 306
+#define X86MN_AESENCLAST 307
+#define X86MN_PCLMULQDQ 308
+#define X86MN_PSLLDQ 309
+#define X86MN_PSRLDQ 310

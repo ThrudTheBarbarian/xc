@@ -814,7 +814,7 @@ class ClassInfo
     Set* _parFreshNow;   // the block's fields holding tensors each a storage of its own (Node.parFresh)
     bool _tagElem;       // lowerAddrOf: tag the class element elementAddr computes (#636 3b)
     bool _taggedElems;   // the target tags array elements (arm64, TBI; #636 3b)
-    bool _cryptoKernels; // the back end has the Crypto framework's kernels (arm64; #1794)
+    bool _cryptoKernels; // the back end has the Crypto framework's kernels (arm64, x86-64; #1794)
     bool _classArrayPointers; // the target keeps class arrays in the arena (#636 3b)
     Array* _parGuardList; // the run's checks parDependence collects ("slot:m:d0:k"), or 0
     Map* _parGuards;      // block class -> its guard list, for the header's guard= words
@@ -1178,7 +1178,7 @@ class ClassInfo
         }
 
     // The target's back end emits the Crypto framework's kernels (#1794):
-    // the arm64 rows. As the reference.
+    // the arm64 and x86-64 rows. As the reference.
     void setCryptoKernels(bool v)
         {
         _cryptoKernels = v;
@@ -7971,12 +7971,12 @@ class ClassInfo
     // The Crypto framework's hardware hooks (#1794), internal and with no
     // stable API: __xc_crypto_caps(), __xc_aes_ctr(...) and __xc_ghash(...)
     // (Sema.typeCryptoBuiltin). Where the back end has their kernels
-    // (setCryptoKernels: arm64), each is a plain call of its kernel,
+    // (setCryptoKernels: arm64, x86-64), each is a plain call of its kernel,
     // __xc_k_crypto_caps, __xc_k_aes_ctr or __xc_k_ghash, which the back end
-    // emits in a module that calls it (Arm64.xc), the integer arguments as
-    // u32. Elsewhere caps is the constant 0 and the other two, which the
-    // framework calls only when caps has the bits, evaluate their arguments
-    // and stop the program: a branch on a constant false goes to an
+    // emits in a module that calls it (Arm64.xc, X86_64.xc), the integer
+    // arguments as u32. Elsewhere caps is the constant 0 and the other two,
+    // which the framework calls only when caps has the bits, evaluate their
+    // arguments and stop the program: a branch on a constant false goes to an
     // Unreachable block (the back ends' trap), and the code after the call
     // carries on in its other arm. As the reference.
     IRValue* lowerCryptoBuiltin(Node* n)
