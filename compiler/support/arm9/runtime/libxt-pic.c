@@ -57,6 +57,20 @@ __attribute__((noreturn)) void _exit(int code)
 // (The PRNG is no longer vended here — arm9 Math.xc calls libc srandom/random
 // directly, deterministically seeded via random()'s default seed 1.)
 
+// A heap array's element-dealloc slot (#1605), as rt-arm9.c's: the C-compiled
+// stub path has no rtgen-arm9.s, so the two accessors Memory.xc calls for a
+// secret array are provided here for that link (the in-house link takes
+// rtgen-arm9.s's copies first).
+void* _xtc_dealloc_get(void* p)
+    {
+    return *(void**)((uint8_t*)p - 24 + 12);
+    }
+
+void _xtc_dealloc_set(void* p, void (*fn)(void*))
+    {
+    *(void (**)(void*))((uint8_t*)p - 24 + 12) = fn;
+    }
+
 // ── Time (Time.xc) — monotonic counter (Tier-2 will read a real xtos clock) ──
 static uint32_t xt_ticks;
 void _xt_clk_reset(void)
@@ -139,6 +153,29 @@ int32_t _xt_file_write(int32_t h, const void* buf, uint32_t n)
 void _xt_file_close(int32_t h)
     {
     xt_sc(XT_SYS_CLOSE, h, 0, 0);
+    }
+
+// ── pipe() and poll() ────────────────────────────────────────────────────────
+// libc.so localizes its read/pipe/poll symbols (libc-hide.map: the XTOS POSIX
+// shim owns them and only shim-linked programs carry them), so an xc program
+// has no definition of pipe or poll to link against. The kernel has both
+// (SYS_pipe, SYS_poll); these two wrappers give programs the POSIX names over
+// the raw syscalls, the way _xt_file_* gives Files.xc its file calls.
+#define XT_SYS_PIPE 0x30F
+#define XT_SYS_POLL 0x503
+struct xt_pollfd_abi
+    {
+    int fd;
+    short events;
+    short revents;
+    };
+int pipe(int fd[2])
+    {
+    return (int)xt_sc(XT_SYS_PIPE, (long)fd, 0, 0);
+    }
+int poll(struct xt_pollfd_abi* fds, unsigned int nfds, int timeout)
+    {
+    return (int)xt_sc(XT_SYS_POLL, (long)fds, (long)nfds, (long)timeout);
     }
 
 int32_t _xt_file_size(const char* path)

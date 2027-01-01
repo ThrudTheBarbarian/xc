@@ -39,9 +39,10 @@ socket and each queue of results, as the loop would after any wait.
 | macOS, iOS | `kqueue`, woken through an `EVFILT_USER` event |
 | Linux, Android | `epoll`, woken through an `eventfd` |
 | Windows | `WSAPoll` over the watched sockets and a loopback UDP socket that `wake` sends a byte to |
+| arm9 (XTOS) | `poll` over the watched descriptors, woken through a pipe `wake` writes a byte to |
 
-On wasm32 and the retro targets `make` returns 0. There is nothing there to
-wait on, so a caller keeps a timed wait.
+On wasm32, m68k and xt6502 `make` returns 0. There is nothing there to wait
+on, so a caller keeps a timed wait.
 
 ## Calls
 

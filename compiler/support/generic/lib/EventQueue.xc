@@ -37,13 +37,12 @@
 //   Windows  WSAPoll over the sockets and a loopback UDP socket the wake
 //            sends a byte to (WSAEventSelect would make the watched sockets
 //            non-blocking, which the TLS layer's reads are not written for)
+//   arm9 (XTOS)  poll() over the watched descriptors, woken through a pipe
 //
 // A wake that comes while nobody waits is kept, so the next wait returns at
 // once: a completion between "nothing finished" and "wait" is not lost.
-// make() gives 0 where there is nothing to wait on (wasm32, the retro
-// targets, and arm9: XTOS gives a program no poll(), pipe() or sockets yet,
-// its POSIX shim being toybox's own, #996); callers then keep their timed
-// wait.
+// make() gives 0 where there is nothing to wait on (wasm32, xt6502 and m68k);
+// callers then keep their timed wait.
 #import "Foundation.xc"
 #import "Socket.xc"
 
@@ -68,6 +67,19 @@ i32 eventfd(u32 initval, i32 flags);
 i32 write(i32 fd, u8* buf, i32 len);
 i32 read(i32 fd, u8* buf, i32 len);
 #define _EVQ_EPOLL 1
+#define _EVQ_OK 1
+#elif OS_xtos
+// struct pollfd on arm9: i32 fd, i16 events, i16 revents (8 bytes).
+i32 poll(pointer fds, u32 nfds, i32 timeout);
+i32 pipe(pointer fds);
+i32 _xt_file_read(i32 handle, u8* buf, u32 n);
+i32 _xt_file_write(i32 handle, u8* buf, u32 n);
+void _xt_file_close(i32 handle);
+void _evq_closeFd(i64 fd)
+    {
+    _xt_file_close((i32)fd);
+    }
+#define _EVQ_POLL 1
 #define _EVQ_OK 1
 #endif
 
@@ -131,6 +143,13 @@ class EventQueue : Object
             return false;
         _wakeFd = (i64)s;
         return true;
+#elif _EVQ_POLL
+        i32 pfd[2];
+        if (pipe(&pfd[0]) != (i32)0)
+            return false;
+        _q = (i64)pfd[0];
+        _wakeFd = (i64)pfd[1];
+        return true;
 #else
         return false;
 #endif
@@ -170,7 +189,7 @@ class EventQueue : Object
         return kevent((i32)_q, (pointer)&ev, (i32)1, (pointer)0, (i32)0, (pointer)0) == (i32)0;
 #elif _EVQ_EPOLL
         return self._add(fd);
-#elif OS_windows
+#elif OS_windows || _EVQ_POLL
         _fds.add((Object*)Number.with((u64)fd));
         return true;
 #else
@@ -195,7 +214,7 @@ class EventQueue : Object
 #elif _EVQ_EPOLL
         u8[16] ev;
         epoll_ctl((i32)_q, (i32)2, (i32)fd, (pointer)&ev[0]);   // EPOLL_CTL_DEL
-#elif OS_windows
+#elif OS_windows || _EVQ_POLL
         for (u32 i = (u32)0; i < _fds.count(); i = i + (u32)1)
             if (((Number*)_fds.get(i)).asU64() == (u64)fd)
                 {
@@ -219,6 +238,9 @@ class EventQueue : Object
         _socket_closeFd(_wakeFd);
 #elif OS_windows
         _socket_closeFd(_wakeFd);
+#elif _EVQ_POLL
+        _evq_closeFd(_q);
+        _evq_closeFd(_wakeFd);
 #endif
         }
 
@@ -242,6 +264,9 @@ class EventQueue : Object
 #elif OS_windows
         u8 b = (u8)1;
         sendto((u64)_wakeFd, &b, (i32)1, (i32)0, &_self[0], (i32)16);
+#elif _EVQ_POLL
+        u8 b = (u8)1;
+        _xt_file_write((i32)_wakeFd, &b, (u32)1);
 #endif
         }
 
@@ -293,6 +318,39 @@ class EventQueue : Object
                 recvfrom((u64)_wakeFd, &b[0], (i32)64, (i32)0, &from[0], &fl);
                 *(i16*)&polls[10] = (i16)0;
                 if (WSAPoll((pointer)polls, (u32)1, (i32)0) <= (i32)0 || *(i16*)&polls[10] == (i16)0)
+                    break;
+                }
+            }
+        delete polls;
+        return r > (i32)0;
+#elif _EVQ_POLL
+        u32 n = _fds.count() + (u32)1;
+        u8* polls = new u8[n * (u32)8];
+        for (u32 i = (u32)0; i < n * (u32)8; i = i + (u32)1)
+            polls[i] = (u8)0;
+        *(i32*)&polls[0] = (i32)_q;
+        *(i16*)&polls[4] = (i16)0x0001;                    // POLLIN
+        for (u32 i = (u32)1; i < n; i = i + (u32)1)
+            {
+            *(i32*)&polls[i * (u32)8] = (i32)((Number*)_fds.get(i - (u32)1)).asU64();
+            *(i16*)&polls[i * (u32)8 + (u32)4] = (i16)0x0001;
+            }
+        i32 r = poll((pointer)polls, n, ms);
+        if (r > (i32)0)
+            {
+            // Drain every wake byte there: poll(0) says when the pipe has
+            // none left, so no read here blocks.
+            u8 drain[64];
+            for (u32 guard = (u32)0; guard < (u32)65; guard = guard + (u32)1)
+                {
+                u8 w[8];
+                for (u32 i = (u32)0; i < (u32)8; i = i + (u32)1)
+                    w[i] = (u8)0;
+                *(i32*)&w[0] = (i32)_q;
+                *(i16*)&w[4] = (i16)0x0001;
+                if (poll((pointer)&w[0], (u32)1, (i32)0) <= (i32)0)
+                    break;
+                if (_xt_file_read((i32)_q, &drain[0], (u32)64) <= (i32)0)
                     break;
                 }
             }

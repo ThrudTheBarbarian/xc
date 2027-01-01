@@ -205,6 +205,10 @@ Everything since 1.1.
   operator of a class's own (`m + 1` on an object) stands between the two or
   in either, since such an operator is a method call. A tensor's own
   operators and elements still fuse.
+- **`EventQueue` has an arm9 (XTOS) backend** (#996). `make()` now returns a
+  queue there, backed by `poll` over the watched descriptors and a pipe for
+  `wake()`, instead of 0, so a wait ends on a readable descriptor or a wake
+  as on the other targets.
 
 - **A program built as objects with `--shared-runtime` and linked by gcc
   with its defaults runs on x86-64 Linux** (#2155). It died on its first use
