@@ -39,6 +39,16 @@ Everything since 1.1.
   `XC_PAR=gpu`, its result read after each call, takes 0.19 ms (from 0.39)
   in the k order and 0.15 ms (from 0.23) in the 64 lanes; some 0.1 ms of
   that is Metal's own time to run a command buffer and report it done.
+- **A `par` run of few items on Metal spreads over the GPU's cores**
+  (#2189). A run of fewer than 64 full groups now goes in smaller groups,
+  down to 32 threads, instead of groups as wide as the pipeline allows: 1024
+  items made one group, on one core. `Inference.linear`'s own Metal kernel,
+  used where a program does not link the prebuilt runtime library, also
+  reads each row in order: the 64 lanes' sums go side by side, and in the k
+  order eight elements are read before any is added, with the same results
+  bit for bit. In such a program, an expert block of a mixture-of-experts
+  layer (bf16, 2048 to 1024 gate and up, SwiGLU, 1024 to 2048) at one token
+  under `XC_PAR=gpu` takes 0.5 ms, from 3.2 ms.
 - **A `Math` function called twice with the same arguments is computed
   once** (#2117), when optimising: `Math.exp(-x)` written twice, or repeated
   by inlining, is one call, in a block or in a branch of the one that made

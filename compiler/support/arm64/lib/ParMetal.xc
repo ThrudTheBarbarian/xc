@@ -651,7 +651,16 @@ class ParMetal
             ((parMsgDispatch_t*)_send)(enc, sel("dispatchThreadgroups:threadsPerThreadgroup:"), &grid, &group);
             }
         else
+            {
+            // A thread's work does not depend on its group here, so a grid
+            // of few threads goes in smaller groups, at least 64 of them
+            // where a group keeps 32 threads: in groups as wide as the
+            // pipeline allows (1024), the 1024 outputs of a one-row product
+            // ran as one group, on one of the GPU's cores (#2189).
+            while (group.w > (u64)32 && (u64)threads < group.w * (u64)64)
+                group.w = group.w / (u64)2;
             ((parMsgDispatch_t*)_send)(enc, sel("dispatchThreads:threadsPerThreadgroup:"), &grid, &group);
+            }
         // And when the module has a fold kernel, one more dispatch combines the
         // partials on the device (bug 645). The buffer barrier is the memory
         // dependency; the dispatch boundary is the execution one. The bindings

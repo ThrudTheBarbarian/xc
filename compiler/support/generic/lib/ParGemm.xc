@@ -1997,15 +1997,27 @@ class ParMatVecChunk : ParChunk
                        "    for (long i = lo; i < hi; i++) {\n"
                        "        long y = i / n, x = i %% n;\n        float s = 0.0f;\n");
         // The lanes order: each lane's chain whole, added to the sum in lane
-        // order (the same lanes and the same final order as skinnyW's).
+        // order (the same lanes and the same final order as skinnyW's). The
+        // 64 chains go side by side, a step of 64 consecutive elements at a
+        // time, so a thread reads its row in order and no add waits for the
+        // one before it in another lane; in the k order, eight elements a
+        // step are read before any is added. A lane at a time, reading every
+        // 64th element, one output took 2 ms for k = 2048 (#2189).
         if (lanes)
-            s.appendFormat("        const long kb = kk - kk %% 64;\n"
-                           "        for (long l = 0; l < 64; l++) {\n            float a = 0.0f;\n"
-                           "            for (long k = l; k < kb; k += 64) { float p = xs[yx * y + k] * %s; a = a + p; }\n"
-                           "            if (kb + l < kk) { const long k = kb + l; float p = xs[yx * y + k] * %s; a = a + p; }\n"
-                           "            s = s + a;\n        }\n", wid, wid);
+            s.appendFormat("        const long kb = kk - kk %% 64;\n        float a[64];\n"
+                           "        for (int l = 0; l < 64; l++) a[l] = 0.0f;\n"
+                           "        for (long k0 = 0; k0 < kb; k0 += 64) {\n"
+                           "            for (int l = 0; l < 64; l++) { const long k = k0 + l; float p = xs[yx * y + k] * %s; a[l] = a[l] + p; }\n"
+                           "        }\n"
+                           "        for (int l = 0; l < 64; l++) {\n"
+                           "            if (kb + l < kk) { const long k = kb + l; float p = xs[yx * y + k] * %s; a[l] = a[l] + p; }\n"
+                           "            s = s + a[l];\n        }\n", wid, wid);
         else
-            s.appendFormat("        for (long k = 0; k < kk; k++) { float p = xs[yx * y + k] * %s; s = s + p; }\n", wid);
+            s.appendFormat("        long k0 = 0;\n"
+                           "        for (; k0 + 8 <= kk; k0 += 8) {\n            float q[8];\n"
+                           "            for (int e = 0; e < 8; e++) { const long k = k0 + e; q[e] = xs[yx * y + k] * %s; }\n"
+                           "            for (int e = 0; e < 8; e++) s = s + q[e];\n        }\n"
+                           "        for (long k = k0; k < kk; k++) { float p = xs[yx * y + k] * %s; s = s + p; }\n", wid, wid);
         s.appendCString("        c[yc * y + jc * x] = s;\n    }\n}\n");
         String* p = String.withCString("// xcpar ptx");
         p.append(hd);
