@@ -7214,6 +7214,21 @@ class Sema
         return k == (u16)nkInt || k == (u16)nkFloat || k == (u16)nkBool;
         }
 
+    // Whether an operand's type can carry a user operator: a class, or a
+    // pointer to one, that is not a tensor (#2207). As the reference.
+    bool fuseObjectOperand(Node* n)
+        {
+        if (n == 0)
+            return false;
+        String* t = n.ty();
+        if (t == 0 && n.kind() == (u16)nkIdent)
+            t = lookup(n.name());
+        if (t == 0)
+            return false;
+        String* c = classNameOf(t);
+        return c != 0 && _classes.get((Hashable*)c) != 0 && !c.hasPrefix(String.withCString("__tensor_"));
+        }
+
     // Whether n is an element-wise tree over names and literals (c, d): each
     // name in names, and *uses counts `s` among them.
     bool fuseTree(Node* n, String* s, Array* names, u32* uses)
@@ -7249,10 +7264,13 @@ class Sema
             if (!(_isOp(op, "+") || _isOp(op, "-") || _isOp(op, "*") || _isOp(op, "/") || _isOp(op, "%") || _isOp(op, "==")
                   || _isOp(op, "!=") || _isOp(op, "<") || _isOp(op, ">") || _isOp(op, "<=") || _isOp(op, ">=")))
                 return false;
+            // An operator of a class's own is a call (#2207).
+            if (fuseObjectOperand(n.kid((u32)0)) || fuseObjectOperand(n.kid((u32)1)))
+                return false;
             return fuseTree(n.kid((u32)0), s, names, uses) && fuseTree(n.kid((u32)1), s, names, uses);
             }
         if (k == (u16)nkUnary)
-            return _isOp(n.op(), "-") && fuseTree(n.kid((u32)0), s, names, uses);
+            return _isOp(n.op(), "-") && !fuseObjectOperand(n.kid((u32)0)) && fuseTree(n.kid((u32)0), s, names, uses);
         if (k == (u16)nkCast)
             return fuseTree(n.kid((u32)0), s, names, uses);
         if (k == (u16)nkMethodCall)
@@ -7266,6 +7284,40 @@ class Sema
             return true;
             }
         return false;
+        }
+
+    // Whether a reader's assignment target calls nothing (#2207): a name, a
+    // field read (never a getter), or a subscript of such a target whose
+    // indices, ranges and slices are trees of names, literals and field
+    // reads, with no index operator of a class's own. As the reference.
+    bool fuseTarget(Node* n, Array* names)
+        {
+        if (n == 0)
+            return true;
+        u16 k = n.kind();
+        if (k == (u16)nkIdent || k == (u16)nkMember)
+            {
+            u32 none = (u32)0;
+            return fuseTree(n, (String*)0, names, &none);
+            }
+        if (k == (u16)nkSubscript)
+            {
+            if (n.kidCount() == (u32)0 || fuseObjectOperand(n.kid((u32)0)))
+                return false;
+            for (u32 i = (u32)0; i < n.kidCount(); i = i + (u32)1)
+                if (!fuseTarget(n.kid(i), names))
+                    return false;
+            return true;
+            }
+        if (k == (u16)nkRange || k == (u16)nkSlice)
+            {
+            for (u32 i = (u32)0; i < n.kidCount(); i = i + (u32)1)
+                if (!fuseTarget(n.kid(i), names))
+                    return false;
+            return true;
+            }
+        u32 none2 = (u32)0;
+        return fuseTree(n, (String*)0, names, &none2);
         }
 
     // Whether st may stand between the temporary and its reader (ii): a
@@ -7355,6 +7407,9 @@ class Sema
         if (!(_isOp(op, "=") || _isOp(op, "+=") || _isOp(op, "-=") || _isOp(op, "*=") || _isOp(op, "/=") || _isOp(op, "%=")))
             return false;
         if (Sema.fuseNames(a.kid((u32)0), s))
+            return false;
+        Array* targetNames = new Array();
+        if (!fuseTarget(a.kid((u32)0), targetNames))
             return false;
         return fuseTree(a.kid((u32)1), s, names, &uses) && uses > (u32)0;
         }

@@ -191,6 +191,15 @@ Everything since 1.1.
   so a sum gave 15 on one thread and 500019 on four. Use `continue` to end a
   work item. A `break` inside a loop or a `switch` of the body's own is
   unchanged.
+- **Fusing a tensor temporary into the statement that reads it no longer
+  moves the temporary's reads past a call** (#2207). At -O1 and above,
+  `tensor<f32, 2> s = a * b; dest().t = s;` computed `a * b` after `dest()`
+  had run, and so saw anything `dest()` changed. Fusion is now skipped when
+  the reading statement's target calls something (a function or method in
+  its base, a getter in its chain, a class's own index operator), or when an
+  operator of a class's own (`m + 1` on an object) stands between the two or
+  in either, since such an operator is a method call. A tensor's own
+  operators and elements still fuse.
 
 - **A program built as objects with `--shared-runtime` and linked by gcc
   with its defaults runs on x86-64 Linux** (#2155). It died on its first use

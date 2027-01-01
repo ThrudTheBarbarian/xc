@@ -977,6 +977,19 @@ static BOOL XTFuseLiteral(XTASTNode* n)
            [n isKindOfClass:[XTLiteralBoolNode class]];
     }
 
+// Whether an operand's type can carry a user operator: a class, or a
+// pointer to one, that is not a tensor. `m + 1` on a Mut* is a method call,
+// which may change anything (#2207).
+static BOOL XTFuseObjectOperand(XTSemanticAnalyzer* sa, XTASTNode* n)
+    {
+    XTType* t = n.resolvedType;
+    if (!t && [n isKindOfClass:[XTIdentifierNode class]])
+        t = [[sa currentScope] lookupSymbol:((XTIdentifierNode*)n).identName].symbolType;
+    if ([t isKindOfClass:[XTPointerType class]])
+        t = ((XTPointerType*)t).pointeeType;
+    return t && t.kind == XTTypeKindClass && ![t isKindOfClass:[XTPointerType class]] && ![t.displayName hasPrefix:@"__tensor_"];
+    }
+
 // Whether n is an element-wise tree over names and literals (c, d): each
 // name in *names, and *uses counts `s` among them.
 static BOOL XTFuseTree(XTSemanticAnalyzer* sa, XTASTNode* n, NSString* _Nullable s, NSMutableSet<NSString*>* names, NSUInteger* uses)
@@ -1004,6 +1017,9 @@ static BOOL XTFuseTree(XTSemanticAnalyzer* sa, XTASTNode* n, NSString* _Nullable
     if ([n isKindOfClass:[XTBinaryExprNode class]])
         {
         XTBinaryExprNode* b = (XTBinaryExprNode*)n;
+        // An operator of a class's own is a call (#2207).
+        if (XTFuseObjectOperand(sa, b.left) || XTFuseObjectOperand(sa, b.right))
+            return NO;
         switch (b.op)
             {
         case XTBinaryOpAdd: case XTBinaryOpSub: case XTBinaryOpMul: case XTBinaryOpDiv: case XTBinaryOpMod:
@@ -1014,7 +1030,8 @@ static BOOL XTFuseTree(XTSemanticAnalyzer* sa, XTASTNode* n, NSString* _Nullable
             }
         }
     if ([n isKindOfClass:[XTUnaryExprNode class]])
-        return ((XTUnaryExprNode*)n).op == XTUnaryOpNeg && XTFuseTree(sa, ((XTUnaryExprNode*)n).operand, s, names, uses);
+        return ((XTUnaryExprNode*)n).op == XTUnaryOpNeg && !XTFuseObjectOperand(sa, ((XTUnaryExprNode*)n).operand)
+               && XTFuseTree(sa, ((XTUnaryExprNode*)n).operand, s, names, uses);
     if ([n isKindOfClass:[XTCastExprNode class]])
         return XTFuseTree(sa, ((XTCastExprNode*)n).operand, s, names, uses);
     if ([n isKindOfClass:[XTMethodCallExprNode class]])
@@ -1029,6 +1046,45 @@ static BOOL XTFuseTree(XTSemanticAnalyzer* sa, XTASTNode* n, NSString* _Nullable
         return YES;
         }
     return NO;
+    }
+
+// Whether a reader's assignment target calls nothing (#2207): a name, a
+// field read (never a getter), or a subscript of such a target whose indices,
+// ranges and slices are trees of names, literals and field reads, with no
+// index operator of a class's own. `dest().t = s` ran dest() after the
+// fused expression's operands were read, where the temporary had been made
+// before it. Its names go into *names.
+static BOOL XTFuseTarget(XTSemanticAnalyzer* sa, XTASTNode* _Nullable n, NSMutableSet<NSString*>* names)
+    {
+    if (!n)
+        return YES;
+    if ([n isKindOfClass:[XTIdentifierNode class]] || [n isKindOfClass:[XTMemberAccessNode class]])
+        {
+        NSUInteger none = 0;
+        return XTFuseTree(sa, n, nil, names, &none);
+        }
+    if ([n isKindOfClass:[XTSubscriptExprNode class]])
+        {
+        XTSubscriptExprNode* sub = (XTSubscriptExprNode*)n;
+        // A class's own index operator is a call; a tensor's element is not.
+        if (XTFuseObjectOperand(sa, sub.base) || !XTFuseTarget(sa, sub.base, names) || !XTFuseTarget(sa, sub.index, names))
+            return NO;
+        for (XTASTNode* e in sub.extraIndices)
+            if (!XTFuseTarget(sa, e, names))
+                return NO;
+        return YES;
+        }
+    if ([n isKindOfClass:[XTRangeExprNode class]] || [n isKindOfClass:[XTSliceExprNode class]])
+        {
+        __block BOOL ok = YES;
+        XTASTEachChild(n, ^(id c) {
+          if (ok && !XTFuseTarget(sa, c, names))
+              ok = NO;
+        });
+        return ok;
+        }
+    NSUInteger none = 0;
+    return XTFuseTree(sa, n, nil, names, &none);
     }
 
 // Whether st may stand between the temporary and its reader (ii): a
@@ -1121,6 +1177,9 @@ static BOOL XTFuseReader(XTSemanticAnalyzer* sa, XTASTNode* st, NSString* s)
         return NO;
         }
     if (XTFuseNames(a.lhs, s))
+        return NO;
+    NSMutableSet<NSString*>* targetNames = [NSMutableSet set];
+    if (!XTFuseTarget(sa, a.lhs, targetNames))
         return NO;
     return XTFuseTree(sa, a.rhs, s, names, &uses) && uses > 0;
     }
